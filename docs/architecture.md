@@ -176,8 +176,31 @@ flowchart LR
 - **意图**（与平台无关）：`tap{node|point}`、`longPress`、`swipe`、`type{text, node?}`、`key{HOME|BACK|…}`。
 - **InputBackend 声明能力**：支持哪些意图、是否接受节点、能否操作系统 UI。
 - **选择策略**：按平台配置的优先级链执行，前一个返回 `UNSUPPORTED` 就试下一个。v1：Android `[adb]`，iOS `[WDA]`。以后加 App 内合成触摸，只需新增一个 InputBackend 并改配置。
-- **坐标换算只在 InputRouter 做**：用节点 bounds（来自 SDK）和 hello 中的 `screen` 参数换算成设备坐标。
+- **坐标换算只在 InputRouter 做**：用 SDK 给出的 `tapPoint`（屏幕坐标）和 hello 中的 `screen` 参数，换算成设备坐标。
 - 结果携带 `via`，说明实际由谁执行。
+
+### 7.1 可点位置 `tapPoint`
+
+按节点操作时，不固定点中心，由 SDK 按需计算一个真正可点的位置：
+
+1. 可见区域 = 节点 bounds ∩ 屏幕 ∩ 各级父节点的裁剪区域，再减去上层会拦截触摸的区域：模态窗口、层级更高且消费触摸的节点、软键盘、系统栏（WindowInsets / 键盘 frame）。
+2. 在剩余区域中取最大矩形的中心，并向内缩进几个像素，避开边缘。
+3. 用命中测试复核该点（iOS 用 `hitTest` 精确复核；Android 推断）；不通过就退回到网格采样。
+4. 节点完全在屏幕外时返回 `OFFSCREEN`，并给出滑动方向提示；这个坐标在屏幕上不存在，用户也点不到。
+
+### 7.2 实际命中观察
+
+交互不做预判拦截：照常通过 adb / WDA 注入手势，和真实用户一致；由 SDK 旁听触摸分发，报告**实际接收者**。
+
+| 平台 | 观察方式 |
+|---|---|
+| iOS | swizzle `UIApplication.sendEvent(_:)`，读 `UITouch.view` |
+| Android View | 包装各窗口的 `Window.Callback.dispatchTouchEvent`；按下事件分发完成后，沿 `ViewGroup.mFirstTouchTarget` 链找到消费者 |
+| Compose | 在 `AndroidComposeView` 内用 Compose 的命中测试定位到具体节点 |
+
+- 在按下的那一刻登记接收者（点击后页面可能跳转，节点随即销毁）。
+- 命中目标或其子孙：成功。被其他节点接走：`TAP_MISSED`，附 `hit`。App 完全没收到触摸：`NOT_DELIVERED`，说明被系统 UI 或其他 App 拦住。
+- 长按、滑动、输入同样报告实际接收者；滑动报告接收手势的滚动容器。
 
 ## 8. SDK
 
@@ -210,6 +233,7 @@ flowchart TB
 ```text
 Node { id, role, className, text, label, hint, value, resourceId,
        bounds(屏幕坐标), state{visible, enabled, checked, selected, focused, scrollable},
+       visibility{hidden | offscreen | blocked(by, inferred)},
        actions[click|longClick|setText|scroll…], source, ext{命名空间扩展} }
 ```
 
