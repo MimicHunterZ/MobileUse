@@ -13,7 +13,7 @@
 
 | 参数 | 环境变量 | 说明 |
 |---|---|---|
-| `-d, --device <id>` | `MUSE_DEVICE` | 目标设备；只有一台时可省略 |
+| `-d, --device <id>` | `MUSE_DEVICE` | 目标设备；只有一台或已携带 `--lock` / `MUSE_LOCK` 时可省略（同时指定且冲突时返回 `INVALID_ARGS`） |
 | `-a, --app <appId>` | `MUSE_APP` | 目标 App；设备上只有一个接入 SDK 的 App 时可省略 |
 | `-l, --lock <lockId>` | `MUSE_LOCK` | 持有的锁；触达设备的命令必填 |
 | `--timeout <dur>` | | 单条命令超时，默认 `10s` |
@@ -25,8 +25,8 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 
 | 概念 | 格式 | 示例 |
 |---|---|---|
-| 节点引用 | `@<ref>`：节点的短编号（见下） | `@12` |
-| 坐标 | `x,y`（设备像素） | `540,1200` |
+| 节点引用 | `@<ref>`：节点的短编号（主路径，见下） | `@12` |
+| 坐标 | `x,y`（与全屏 `screenshot` 对齐的物理像素；仅作为节点树缺失时的兜底） | `540,1200` |
 | 查询定位 | `--find <text>`，可配合 `--role` | `--find 登录 --role button` |
 | 时长 | 数字加单位 | `500ms`、`5s`、`10m` |
 
@@ -35,7 +35,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 **节点引用 `@ref`**（思路同 Playwright MCP 的 `ref=e12`）：
 
 - SDK 内部的节点 id 是长而不透明的字符串，`mused` 把它映射成短编号，省 token，Agent 也不容易抄错。
-- **同一个对象只要还活着，编号就不变**，跨多次快照也一样（比 Playwright 每次快照重编号更稳定）。对象被销毁后再用，返回 `NOT_FOUND`。
+- **同一个对象只要还活着且未被列表复用到其他内容，编号就不变**，跨多次快照也一样（比 Playwright 每次快照重编号更稳定）。对象被销毁、列表复用重绑定或 App 重启后再用，返回 `NOT_FOUND`。
 - 压缩模式和完整模式下，同一节点的编号相同。
 
 ## 4. 命令
@@ -94,47 +94,47 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 | 命令 | 说明 |
 |---|---|
 | `muse lock [--ttl 10m] [--note <text>]` | 锁定目标设备，返回 `lockId` |
-| `muse unlock` | 释放当前锁 |
+| `muse unlock [--force]` | 释放当前锁；`--force` 强制释放目标设备的残留锁（如原 Agent 异常退出） |
 | `muse locks` | 所有设备的锁：持有者备注、获取时间、剩余时间 |
 
 ### 看
 
 | 命令 | 说明 |
 |---|---|
-| `muse tree [@ref] [--full] [--depth N] [--format yaml\|json]` | 节点树快照；默认压缩（见 §4.1），`--full` 不压缩，给出 `@ref` 时只看该子树；返回 `snapshotId` |
-| `muse find <text> [--role R] [--class C] [--id RID] [--exact]` | 在**完整树**上搜索，压缩掉的节点也能搜到，返回匹配的 `@ref` 列表 |
-| `muse props <@ref>` | 节点的完整属性（不压缩，含各 Provider 的扩展属性） |
-| `muse screenshot [@ref] [-o file]` | 全屏截图；给出节点时只截该节点；返回文件路径 |
+| `muse tree [@ref] [--full] [--depth N] [--format yaml\|json]` | 节点树快照；默认压缩（见 §4.1）并输出**裸 YAML**（含 `snapshotId`，不输出坐标），`--format json` 输出统一 JSON 信封，`--full` 不压缩，给出 `@ref` 时只看该子树 |
+| `muse find [text] [--role R] [--class C] [--id RID] [--exact]` | 在**完整树**上搜索（至少提供一个条件，支持无文本图标按 `--id`/`--role`/`--class` 查找），压缩掉的节点也能搜到，返回匹配的 `@ref` 列表 |
+| `muse props <@ref>` | 节点的完整属性（不压缩，含统一像素坐标 `bounds` 与各 Provider 的扩展属性） |
+| `muse screenshot [@ref] [-o file]` | 全屏截图；给出节点时只截该节点；默认落盘到 `~/.mobileuse/artifacts/`（自动滚动清理）并返回文件路径 |
 
 ### 验
 
 | 命令 | 说明 |
 |---|---|
-| `muse assert <@ref\|--find T> [--exists\|--gone] [--text T] [--enabled] [--checked] [--visible] [--wait 5s]` | 断言节点状态；`--wait` 表示在时限内轮询直到成立 |
+| `muse assert <@ref\|--find T> [--exists\|--gone] [--text T] [--enabled] [--checked] [--visible] [--wait 5s]` | 断言节点状态（多条件为 AND 关系）；`--gone` 时目标不存在即通过；`--wait` 表示在时限内轮询直到成立 |
 | `muse diff <snapshotId>` | 当前树和某次快照的差异 |
 
 ### 动
 
 | 命令 | 说明 |
 |---|---|
-| `muse tap <@ref\|x,y\|--find T>` | 点击 |
+| `muse tap <@ref\|x,y\|--find T>` | 点击（主路径用 `@ref` / `--find`，`x,y` 仅兜底） |
 | `muse longpress <@ref\|x,y\|--find T> [--duration 1s]` | 长按 |
-| `muse swipe <@ref\|x,y> <up\|down\|left\|right\|x,y> [--distance N]` | 滑动；从节点出发时在节点内滑动 |
-| `muse type <text> [@ref\|--find T] [--append] [--submit]` | 输入文本；默认替换，`--submit` 输入后按回车 |
+| `muse swipe <@ref\|x,y\|--find T> <up\|down\|left\|right\|x,y> [--distance N]` | 滑动；从节点出发时在节点内滑动；`--distance` 支持像素（如 `400`）或屏幕/容器比例（如 `0.6`，默认 `0.5`） |
+| `muse type <text> [@ref\|--find T] [--append] [--submit]` | 输入文本；带目标时先聚焦再走 SDK 语义写入（默认替换，支持中文）；无目标时优先写当前焦点节点，不在 App 内再退回设备输入；`--submit` 输入后提交/回车 |
 | `muse key <name>` | 按系统键。通用：`HOME`、`ENTER`、`DELETE`、`VOLUME_UP`、`VOLUME_DOWN`；仅 Android：`BACK`、`APP_SWITCH`。不支持的键返回 `UNSUPPORTED` |
 
 交互类命令的共同行为：
 
-- 全部是模拟用户手势（adb / WDA 注入），不做预判拦截。
-- 按节点操作时点击 SDK 算出的可点位置 `tapPoint`，不固定点中心；节点部分被遮挡时，点露出来的部分。
-- 结果带 `via`（`adb` / `wda`）和实际接收者 `hit`。没命中目标时返回 `TAP_MISSED`；App 没收到触摸（被系统弹窗等拦住）时返回 `NOT_DELIVERED`；节点在屏幕外时返回 `OFFSCREEN`（不执行）。
+- 除 `type` 优先走 SDK 语义输入外，其余全部通过设备级真实手势注入（adb / WDA），不做预判拦截。
+- 按节点点击/滑动时命中 SDK 算出的可点位置 `tapPoint`，不固定点中心；节点部分被遮挡时，点露出来的部分。
+- 结果带 `via`（`adb` / `wda` / `sdk`）和实际接收者 `hit`（`type` 报告实际接收输入的焦点节点）。没命中目标时返回 `TAP_MISSED`；App 没收到触摸（被系统弹窗等拦住）时返回 `NOT_DELIVERED`；节点在屏幕外时返回 `OFFSCREEN`（不执行）。
 
 ### 深入
 
 | 命令 | 说明 |
 |---|---|
 | `muse locate <@ref>` | 源码定位：创建位置、设置文本的位置等 |
-| `muse eval <code> [@ref] [-f file]` | 在 App 内执行 JS；给出节点时 `this` 指向该节点对象 |
+| `muse eval [code] [-f file] [--node @ref]` | 在 App 内执行 JS（传内联 `code` 或 `-f file`）；给出 `--node @ref` 时 `this` 指向该节点对象 |
 | `muse call <module.method> [json]` | 直接调用 SDK 模块方法，用于新能力或调试 |
 
 ### 设备
@@ -144,13 +144,28 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 | `muse install <apk\|ipa\|app>` | 安装 |
 | `muse open <appId> [--restart]` | 启动 App；`--restart` 先结束再启动 |
 | `muse pull <path> [-o dir]` | 从目标 App 的沙盒拉取文件 |
-| `muse logs [-f] [--since 1m] [--grep T]` | 设备或 App 日志；`-f` 以 NDJSON 持续输出 |
+| `muse logs [-f] [--since 1m] [--grep T]` | 设备或 App 日志（传 `-a/--app` 时按目标 App 过滤）；`-f` 以 NDJSON 持续输出，且不阻塞同锁下的其他命令 |
 
 ## 5. 输出与退出码
 
+常规命令成功与所有命令失败统一使用 JSON 信封（全链路统一单层 `error.code`）：
+
 ```json
-{"ok": true, "command": "tap", "data": {"via": "adb"}, "meta": {"schema": "muse.v1", "ms": 132}}
+{"ok": true, "command": "tap", "data": {"via": "adb", "hit": "@12"}, "meta": {"schema": "muse.v1", "ms": 132}}
 {"ok": false, "command": "tap", "error": {"code": "DEVICE_BUSY", "message": "…", "data": {"note": "agent-A: login test", "since": "…", "expiresIn": "6m"}}}
+{"ok": false, "command": "props", "error": {"code": "NOT_FOUND", "message": "…", "data": {"kind": "node", "ref": "@12"}}}
+```
+
+`muse tree` 默认直接输出裸 YAML（不含节点坐标，省 token；加 `--format json` 时改用上面的 JSON 信封）：
+
+```yaml
+snapshotId: snap_01
+app: com.example
+tree:
+  - @1 window "登录":
+      - @4 input hint="用户名"
+      - @5 button "登录" [click]
+      - @6 list (+3 folded, +12 below)
 ```
 
 | 退出码 | 错误码 |
