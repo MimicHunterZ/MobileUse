@@ -1,0 +1,91 @@
+import { type Static, Type } from "@sinclair/typebox";
+import { ErrorCodeSchema, PlatformSchema, ScreenInfoSchema } from "./common.ts";
+
+export const SdkInfoSchema = Type.Object(
+  {
+    version: Type.String(),
+    platform: PlatformSchema,
+  },
+  { $id: "SdkInfo", additionalProperties: false },
+);
+export type SdkInfo = Static<typeof SdkInfoSchema>;
+
+export const AppInfoSchema = Type.Object(
+  {
+    id: Type.String(),
+    name: Type.String(),
+    version: Type.String(),
+    pid: Type.Integer(),
+  },
+  { $id: "AppInfo", additionalProperties: false },
+);
+export type AppInfo = Static<typeof AppInfoSchema>;
+
+export const DeviceInfoSchema = Type.Object(
+  {
+    osVersion: Type.String(),
+    model: Type.String(),
+    simulatorUdid: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+  },
+  { $id: "DeviceInfo", additionalProperties: false },
+);
+export type DeviceInfo = Static<typeof DeviceInfoSchema>;
+
+export const ModuleDescriptorSchema = Type.Object(
+  {
+    name: Type.String(),
+    version: Type.Integer(),
+    methods: Type.Array(Type.String()),
+  },
+  { $id: "ModuleDescriptor", additionalProperties: false },
+);
+export type ModuleDescriptor = Static<typeof ModuleDescriptorSchema>;
+
+export const SessionHelloParamsSchema = Type.Object(
+  {
+    protocol: Type.Integer(),
+    sdk: SdkInfoSchema,
+    app: AppInfoSchema,
+    device: DeviceInfoSchema,
+    screen: ScreenInfoSchema,
+    modules: Type.Array(ModuleDescriptorSchema),
+  },
+  { $id: "SessionHelloParams", additionalProperties: false },
+);
+export type SessionHelloParams = Static<typeof SessionHelloParamsSchema>;
+
+export const SessionWelcomeParamsSchema = Type.Object(
+  {
+    protocol: Type.Integer(),
+    daemonVersion: Type.String(),
+    sessionId: Type.String(),
+  },
+  { $id: "SessionWelcomeParams", additionalProperties: false },
+);
+export type SessionWelcomeParams = Static<typeof SessionWelcomeParamsSchema>;
+
+export const SessionRejectParamsSchema = Type.Object(
+  {
+    code: ErrorCodeSchema,
+    message: Type.String(),
+    expectedProtocol: Type.Optional(Type.Integer()),
+  },
+  { $id: "SessionRejectParams", additionalProperties: false },
+);
+export type SessionRejectParams = Static<typeof SessionRejectParamsSchema>;
+
+export const PingParamsSchema = Type.Object(
+  {
+    ts: Type.Integer({ format: "int64" }),
+  },
+  { $id: "PingParams", additionalProperties: false },
+);
+export type PingParams = Static<typeof PingParamsSchema>;
+
+export const PongParamsSchema = Type.Object(
+  {
+    ts: Type.Integer({ format: "int64" }),
+  },
+  { $id: "PongParams", additionalProperties: false },
+);
+export type PongParams = Static<typeof PongParamsSchema>;

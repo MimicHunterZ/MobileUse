@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  typescript:
+    name: TypeScript & Codegen
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+
+  android:
+    name: Android / Kotlin SDK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile and test Kotlin modules
+        working-directory: sdk/android
+        run: ./gradlew :mobileuse-protocol:test :mobileuse-core:compileKotlin
+
+  ios:
+    name: iOS / Swift SDK
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test SwiftPM targets
+        run: swift test

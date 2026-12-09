@@ -1,0 +1,133 @@
+import { type Static, type TSchema, Type } from "@sinclair/typebox";
+import {
+  JsonObjectSchema,
+  type JsonValue,
+  type Rect,
+  RectSchema,
+  ScreenInfoSchema,
+} from "./common.ts";
+
+export const NodeActionKindValues = ["click", "longClick", "setText", "scroll"] as const;
+export const NodeActionKindSchema = Type.Union(
+  NodeActionKindValues.map((value) => Type.Literal(value)),
+  { $id: "NodeActionKind" },
+);
+export type NodeActionKind = (typeof NodeActionKindValues)[number];
+
+export const OffscreenDirectionValues = ["above", "below", "left", "right"] as const;
+export const OffscreenDirectionSchema = Type.Union(
+  OffscreenDirectionValues.map((value) => Type.Literal(value)),
+  { $id: "OffscreenDirection" },
+);
+export type OffscreenDirection = (typeof OffscreenDirectionValues)[number];
+
+export const NodeStateSchema = Type.Object(
+  {
+    enabled: Type.Boolean(),
+    checked: Type.Optional(Type.Boolean()),
+    selected: Type.Optional(Type.Boolean()),
+    focused: Type.Optional(Type.Boolean()),
+    scrollable: Type.Optional(Type.Boolean()),
+  },
+  { $id: "NodeState", additionalProperties: false },
+);
+export type NodeState = Static<typeof NodeStateSchema>;
+
+export const NodeVisibilityHiddenSchema = Type.Object(
+  {
+    kind: Type.Literal("hidden"),
+  },
+  { $id: "NodeVisibilityHidden", additionalProperties: false },
+);
+
+export const NodeVisibilityOffscreenSchema = Type.Object(
+  {
+    kind: Type.Literal("offscreen"),
+    direction: Type.Optional(OffscreenDirectionSchema),
+  },
+  { $id: "NodeVisibilityOffscreen", additionalProperties: false },
+);
+
+export const NodeVisibilityBlockedSchema = Type.Object(
+  {
+    kind: Type.Literal("blocked"),
+    byId: Type.Integer(),
+    byName: Type.String(),
+    inferred: Type.Optional(Type.Boolean()),
+  },
+  { $id: "NodeVisibilityBlocked", additionalProperties: false },
+);
+
+export const NodeVisibilitySchema = Type.Union(
+  [NodeVisibilityHiddenSchema, NodeVisibilityOffscreenSchema, NodeVisibilityBlockedSchema],
+  { $id: "NodeVisibility" },
+);
+export type NodeVisibility = Static<typeof NodeVisibilitySchema>;
+
+export interface RawNode {
+  id: number;
+  className: string;
+  simpleName: string;
+  role?: string;
+  text?: string;
+  label?: string;
+  hint?: string;
+  value?: string;
+  resourceId?: string;
+  bounds: Rect;
+  state: NodeState;
+  visibility?: NodeVisibility;
+  actions: NodeActionKind[];
+  origin: string;
+  ext?: Record<string, JsonValue>;
+  children?: RawNode[];
+}
+
+export const RawNodeSchema: TSchema = Type.Recursive(
+  (Self) =>
+    Type.Object(
+      {
+        id: Type.Integer(),
+        className: Type.String(),
+        simpleName: Type.String(),
+        role: Type.Optional(Type.String()),
+        text: Type.Optional(Type.String()),
+        label: Type.Optional(Type.String()),
+        hint: Type.Optional(Type.String()),
+        value: Type.Optional(Type.String()),
+        resourceId: Type.Optional(Type.String()),
+        bounds: RectSchema,
+        state: NodeStateSchema,
+        visibility: Type.Optional(NodeVisibilitySchema),
+        actions: Type.Array(NodeActionKindSchema),
+        origin: Type.String(),
+        ext: Type.Optional(JsonObjectSchema),
+        children: Type.Optional(Type.Array(Self)),
+      },
+      { additionalProperties: false },
+    ),
+  { $id: "RawNode" },
+);
+
+export const UiGetTreeParamsSchema = Type.Object(
+  {
+    rootId: Type.Optional(Type.Integer()),
+    includeHidden: Type.Optional(Type.Boolean()),
+  },
+  { $id: "UiGetTreeParams", additionalProperties: false },
+);
+export type UiGetTreeParams = Static<typeof UiGetTreeParamsSchema>;
+
+export const UiGetTreeResultSchema = Type.Object(
+  {
+    screen: ScreenInfoSchema,
+    roots: Type.Array(RawNodeSchema),
+    truncated: Type.Optional(Type.Boolean()),
+  },
+  { $id: "UiGetTreeResult", additionalProperties: false },
+);
+export type UiGetTreeResult = {
+  screen: Static<typeof ScreenInfoSchema>;
+  roots: RawNode[];
+  truncated?: boolean;
+};

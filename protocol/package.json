@@ -1,0 +1,17 @@
+{
+  "name": "@mobileuse/protocol-source",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./schema": "./schema/index.ts"
+  },
+  "scripts": {
+    "codegen": "node codegen/generate.ts",
+    "codegen:check": "node codegen/generate.ts --check",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@sinclair/typebox": "^0.34.52"
+  }
+}

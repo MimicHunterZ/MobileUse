@@ -1,0 +1,54 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { MAX_FRAME_BYTES, PROTOCOL_SCHEMAS, PROTOCOL_VERSION } from "../schema/index.ts";
+import { emitKotlin } from "./emit-kotlin.ts";
+import { emitSwift } from "./emit-swift.ts";
+import { buildIR } from "./ir.ts";
+
+const repoRoot = resolve(import.meta.dirname, "../..");
+const checkOnly = process.argv.includes("--check");
+
+const ir = buildIR(PROTOCOL_SCHEMAS);
+const constants = {
+  protocolVersion: PROTOCOL_VERSION,
+  maxFrameBytes: MAX_FRAME_BYTES,
+};
+
+const targets = [
+  {
+    label: "Kotlin",
+    path: resolve(
+      repoRoot,
+      "sdk/android/mobileuse-protocol/src/main/kotlin/io/github/mimichunterz/mobileuse/protocol/GeneratedProtocol.kt",
+    ),
+    content: emitKotlin(ir, constants),
+  },
+  {
+    label: "Swift",
+    path: resolve(repoRoot, "sdk/ios/Sources/MobileUseProtocol/GeneratedProtocol.swift"),
+    content: emitSwift(ir, constants),
+  },
+];
+
+let drifted = false;
+
+for (const target of targets) {
+  const existing = existsSync(target.path) ? readFileSync(target.path, "utf8") : null;
+  if (checkOnly) {
+    if (existing !== target.content) {
+      console.error(`[codegen:check] Out of sync: ${target.label} (${target.path})`);
+      drifted = true;
+    } else {
+      console.log(`[codegen:check] OK: ${target.label}`);
+    }
+  } else {
+    mkdirSync(dirname(target.path), { recursive: true });
+    writeFileSync(target.path, target.content, "utf8");
+    console.log(`[codegen] Generated ${target.label}: ${target.path}`);
+  }
+}
+
+if (checkOnly && drifted) {
+  console.error("Run `pnpm run codegen` to update generated protocol files.");
+  process.exit(1);
+}

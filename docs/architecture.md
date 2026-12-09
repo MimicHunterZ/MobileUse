@@ -61,7 +61,7 @@ MobileUse/
 ├── protocol/                 # 协议 schema（TypeBox，单一真源）+ 代码生成
 │   ├── schema/
 │   ├── script-prelude/       #   两端共享的 JS 探针 prelude
-│   └── codegen/              #   JSON Schema → Kotlin / Swift（M0 验证 quicktype，必要时换轻量自研）
+│   └── codegen/              #   JSON Schema → Kotlin / Swift（轻量自研，零第三方序列化依赖）
 ├── packages/                 # TypeScript（pnpm workspace）
 │   ├── protocol/             #   TS 类型 + 运行时校验
 │   ├── rpc/                  #   RPC 引擎、分帧、心跳、取消
@@ -75,7 +75,7 @@ MobileUse/
 └── docs/
 ```
 
-**TS 工具链**：Node 26（Active LTS）、pnpm workspace、TypeScript、tsdown（打包）、vitest（测试）、Biome（检查与格式化）。
+**TS 工具链**：Node 24+（LTS）、pnpm workspace、TypeScript、tsdown（打包）、vitest（测试）、Biome（检查与格式化）。
 
 ## 4. 协议
 
@@ -355,5 +355,4 @@ interface NodeAdapter<T> {                              // 用组件的公开 AP
 ## 12. 待定问题
 
 1. **iOS 端口段**：多 App 发现用固定端口段（27100–27119）探测，还是用 Bonjour？倾向端口段，简单可控。
-2. **M0 Codegen 验证**：实测 `quicktype` 对判别联合类型（`response`、`visibility`、`NodeAction`）生成的 Kotlin / Swift 质量及序列化依赖隔离，如不理想则改用受限 schema 子集的轻量自研生成器。
-3. **M3 iOS 模拟器无 WDA 输入方案**：`xcrun simctl` 无触摸命令，在 IndigoHID 轻量自研桥与 `idb_companion` 之间选型。
+2. **M3 iOS 模拟器无 WDA 输入方案**：`xcrun simctl` 无触摸命令，在 IndigoHID 轻量自研桥与 `idb_companion` 之间选型。

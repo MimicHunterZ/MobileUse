@@ -1,0 +1,26 @@
+{
+  "name": "@mimichunterz/mobileuse",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "muse": "./dist/bin.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mimichunterz/mobileuse-mused": "workspace:*",
+    "@mimichunterz/mobileuse-protocol": "workspace:*",
+    "@mimichunterz/mobileuse-rpc": "workspace:*"
+  }
+}

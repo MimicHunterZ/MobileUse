@@ -1,0 +1,27 @@
+{
+  "name": "mobileuse-workspace",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "packageManager": "pnpm@12.11.2",
+  "scripts": {
+    "codegen": "pnpm --filter @mobileuse/protocol-source run codegen",
+    "codegen:check": "pnpm --filter @mobileuse/protocol-source run codegen:check",
+    "build": "pnpm -r --filter './packages/*' run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "vitest run",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "check": "pnpm run lint && pnpm run codegen:check && pnpm run build && pnpm run typecheck && pnpm run test"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/node": "^24.0.0",
+    "tsdown": "^0.23.9",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

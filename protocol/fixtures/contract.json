@@ -1,0 +1,202 @@
+{
+  "rpcMessages": [
+    {
+      "id": "req-1",
+      "method": "ui.getTree",
+      "params": {
+        "includeHidden": true
+      },
+      "timeoutMs": 5000
+    },
+    {
+      "id": "req-1",
+      "result": {
+        "ok": true,
+        "count": 2,
+        "tags": ["a", 1, false, null]
+      }
+    },
+    {
+      "id": "req-null",
+      "result": null
+    },
+    {
+      "id": "req-2",
+      "error": {
+        "code": "NOT_FOUND",
+        "message": "Node @99 no longer exists",
+        "data": {
+          "kind": "node",
+          "ref": 99
+        }
+      }
+    },
+    {
+      "id": "req-3"
+    },
+    {
+      "method": "ping",
+      "params": {
+        "ts": 1733760000000
+      }
+    }
+  ],
+  "sessionHello": {
+    "protocol": 1,
+    "sdk": {
+      "version": "0.1.0",
+      "platform": "android"
+    },
+    "app": {
+      "id": "com.example.demo",
+      "name": "Demo",
+      "version": "1.0.0",
+      "pid": 12345
+    },
+    "device": {
+      "osVersion": "15",
+      "model": "Pixel 8",
+      "simulatorUdid": null
+    },
+    "screen": {
+      "width": 1080,
+      "height": 2400,
+      "unit": "px",
+      "scale": 2.625,
+      "rotation": 0
+    },
+    "modules": [
+      {
+        "name": "ui",
+        "version": 1,
+        "methods": ["getTree", "search", "getNodes", "getTapPoint", "perform"]
+      }
+    ]
+  },
+  "uiGetTreeResult": {
+    "screen": {
+      "width": 1080,
+      "height": 2400,
+      "unit": "px",
+      "scale": 2.625,
+      "rotation": 90,
+      "windowOrigin": {
+        "x": 0,
+        "y": 48
+      }
+    },
+    "truncated": false,
+    "roots": [
+      {
+        "id": 1,
+        "className": "com.android.internal.policy.DecorView",
+        "simpleName": "DecorView",
+        "bounds": {
+          "x": 0,
+          "y": 0,
+          "width": 1080,
+          "height": 2400
+        },
+        "state": {
+          "enabled": true
+        },
+        "actions": [],
+        "origin": "view",
+        "children": [
+          {
+            "id": 2,
+            "className": "androidx.appcompat.widget.AppCompatEditText",
+            "simpleName": "EditText",
+            "text": "alice",
+            "hint": "用户名",
+            "resourceId": "input_user",
+            "bounds": {
+              "x": 40,
+              "y": 200,
+              "width": 1000,
+              "height": 120
+            },
+            "state": {
+              "enabled": true,
+              "focused": true
+            },
+            "actions": ["click", "setText"],
+            "origin": "view",
+            "ext": {
+              "compose.testTag": "login_user",
+              "nested": {
+                "list": [1, "two", true, null]
+              }
+            }
+          },
+          {
+            "id": 3,
+            "className": "android.widget.TextView",
+            "simpleName": "TextView",
+            "text": "隐藏文案",
+            "bounds": {
+              "x": 0,
+              "y": 0,
+              "width": 0,
+              "height": 0
+            },
+            "state": {
+              "enabled": true
+            },
+            "visibility": {
+              "kind": "hidden"
+            },
+            "actions": [],
+            "origin": "view"
+          },
+          {
+            "id": 4,
+            "className": "android.widget.TextView",
+            "simpleName": "TextView",
+            "text": "屏幕下方项",
+            "bounds": {
+              "x": 40,
+              "y": 2600,
+              "width": 1000,
+              "height": 100
+            },
+            "state": {
+              "enabled": true
+            },
+            "visibility": {
+              "kind": "offscreen",
+              "direction": "below"
+            },
+            "actions": ["click"],
+            "origin": "view"
+          },
+          {
+            "id": 5,
+            "className": "com.google.android.material.button.MaterialButton",
+            "simpleName": "MaterialButton",
+            "role": "button",
+            "text": "提交",
+            "bounds": {
+              "x": 40,
+              "y": 500,
+              "width": 1000,
+              "height": 120
+            },
+            "state": {
+              "enabled": false,
+              "checked": false
+            },
+            "visibility": {
+              "kind": "blocked",
+              "byId": 30,
+              "byName": "DialogMaskView",
+              "inferred": true
+            },
+            "actions": ["click", "longClick"],
+            "origin": "view"
+          }
+        ]
+      }
+    ]
+  }
+}
