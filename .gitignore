@@ -1,0 +1,35 @@
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.iml
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+.pnpm-store/
+coverage/
+
+# Gradle / Android
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+captures/
+.cxx/
+.externalNativeBuild/
+
+# Xcode / Swift
+DerivedData/
+.build/
+.swiftpm/
+xcuserdata/
+*.xcuserstate
+Pods/
+*.xcframework
+
+# Env
+.env
+.env.*
