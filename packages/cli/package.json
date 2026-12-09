@@ -22,5 +22,8 @@
     "@mimichunterz/mobileuse-mused": "workspace:*",
     "@mimichunterz/mobileuse-protocol": "workspace:*",
     "@mimichunterz/mobileuse-rpc": "workspace:*"
+  },
+  "devDependencies": {
+    "yaml": "^2.9.1"
   }
 }

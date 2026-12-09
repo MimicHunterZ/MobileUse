@@ -1,0 +1,43 @@
+package io.github.mimichunterz.mobileuse.core
+
+import android.os.Handler
+import android.os.Looper
+import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+public object MainThread {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    public fun <T> runBlocking(timeoutMs: Long = 3_000L, block: () -> T): T {
+        if (Looper.myLooper() === Looper.getMainLooper()) {
+            return block()
+        }
+        val latch = CountDownLatch(1)
+        val resultRef = AtomicReference<T>()
+        val errorRef = AtomicReference<Throwable>()
+
+        mainHandler.post {
+            try {
+                resultRef.set(block())
+            } catch (t: Throwable) {
+                errorRef.set(t)
+            } finally {
+                latch.countDown()
+            }
+        }
+
+        if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+            throw MobileUseException(
+                ErrorCode.TIMEOUT,
+                "Main thread UI task timed out after ${timeoutMs}ms",
+            )
+        }
+        errorRef.get()?.let { err ->
+            if (err is MobileUseException) throw err
+            throw RuntimeException("Main thread execution failed: ${err.message}", err)
+        }
+        return resultRef.get()
+    }
+}

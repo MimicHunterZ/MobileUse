@@ -1,0 +1,330 @@
+package io.github.mimichunterz.mobileuse.sdk
+
+import android.graphics.Rect as AndroidRect
+import android.view.View
+import android.view.ViewGroup
+import android.widget.AbsListView
+import android.widget.CompoundButton
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.ScrollView
+import android.widget.TextView
+import io.github.mimichunterz.mobileuse.core.NodeAdapter
+import io.github.mimichunterz.mobileuse.core.NodeHandle
+import io.github.mimichunterz.mobileuse.core.NodeMetadataBuilder
+import io.github.mimichunterz.mobileuse.core.NodeProvider
+import io.github.mimichunterz.mobileuse.core.SnapshotContext
+import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
+import io.github.mimichunterz.mobileuse.protocol.NodeState
+import io.github.mimichunterz.mobileuse.protocol.NodeVisibility
+import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityBlocked
+import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
+import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityOffscreen
+import io.github.mimichunterz.mobileuse.protocol.OffscreenDirection
+import io.github.mimichunterz.mobileuse.protocol.RawNode
+import io.github.mimichunterz.mobileuse.protocol.Rect
+
+internal class ViewProvider(
+    private val otherProviders: () -> List<NodeProvider>,
+    private val adapters: () -> List<NodeAdapter<*>>,
+) : NodeProvider {
+    override val id: String = "view"
+    override val priority: Int = 0
+
+    override fun claims(host: Any): Boolean = host is View
+
+    override fun snapshot(mount: Any, ctx: SnapshotContext): RawNode? {
+        val view = mount as? View ?: return null
+        val screenRect = computeScreenRect(view)
+        return snapshotView(
+            view = view,
+            ctx = ctx,
+            clipRect = screenRect,
+            scrollBounds = null,
+            accumulatedAlpha = 1.0f,
+            modalBlocker = null,
+            higherSiblings = emptyList(),
+        )
+    }
+
+    fun snapshotWindow(
+        root: View,
+        ctx: SnapshotContext,
+        screenRect: AndroidRect,
+        modalBlocker: Pair<Int, String>?,
+    ): RawNode {
+        return snapshotView(
+            view = root,
+            ctx = ctx,
+            clipRect = screenRect,
+            scrollBounds = null,
+            accumulatedAlpha = 1.0f,
+            modalBlocker = modalBlocker,
+            higherSiblings = emptyList(),
+        )
+    }
+
+    override fun resolve(localKey: String): NodeHandle? = null
+
+    private fun snapshotView(
+        view: View,
+        ctx: SnapshotContext,
+        clipRect: AndroidRect,
+        scrollBounds: AndroidRect?,
+        accumulatedAlpha: Float,
+        modalBlocker: Pair<Int, String>?,
+        higherSiblings: List<View>,
+    ): RawNode {
+        val id = ctx.registry.idForView(view)
+        val className = view.javaClass.name
+        val simpleName = resolveSimpleName(view.javaClass)
+
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        val boundsRect = AndroidRect(loc[0], loc[1], loc[0] + view.width, loc[1] + view.height)
+        val effectiveAlpha = accumulatedAlpha * view.alpha
+
+        val scrollable = isScrollableView(view)
+        val actions = collectActions(view, scrollable)
+
+        // Extract semantic fields (NodeAdapter first, then built-in descriptors)
+        var role: String? = null
+        var text: String? = null
+        var label: String? = null
+        var hint: String? = null
+        var value: String? = null
+        var origin = "view"
+        var ext: MutableMap<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
+
+        val matchedAdapter = findAdapter(view)
+        if (matchedAdapter != null) {
+            val builder = NodeMetadataBuilder()
+            @Suppress("UNCHECKED_CAST")
+            (matchedAdapter as NodeAdapter<Any>).describe(view, builder)
+            role = builder.role
+            text = builder.text
+            label = builder.label
+            hint = builder.hint
+            value = builder.value
+            if (builder.ext.isNotEmpty()) {
+                ext = builder.ext
+            }
+            origin = "adapter:${matchedAdapter.javaClass.simpleName}"
+        } else {
+            if (view is TextView) {
+                text = view.text?.toString()?.takeIf { it.isNotEmpty() }
+                hint = view.hint?.toString()?.takeIf { it.isNotEmpty() }
+            }
+            label = view.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
+        }
+
+        val resourceId = resolveResourceId(view)
+        val state = NodeState(
+            enabled = view.isEnabled,
+            checked = if (view is CompoundButton) view.isChecked else null,
+            selected = if (view.isSelected) true else null,
+            focused = if (view.isFocused) true else null,
+            scrollable = if (scrollable) true else null,
+        )
+
+        // Tri-state visibility: hidden -> offscreen -> blocked
+        val visibility: NodeVisibility? = when {
+            isHiddenView(view, effectiveAlpha) -> NodeVisibilityHidden
+            !AndroidRect.intersects(boundsRect, clipRect) -> {
+                val refRect = scrollBounds ?: clipRect
+                NodeVisibilityOffscreen(direction = computeOffscreenDirection(boundsRect, refRect))
+            }
+            modalBlocker != null -> {
+                NodeVisibilityBlocked(
+                    byId = modalBlocker.first,
+                    byName = modalBlocker.second,
+                    inferred = true,
+                )
+            }
+            actions.isNotEmpty() -> {
+                inferSiblingBlocker(view, boundsRect, higherSiblings, ctx)
+            }
+            else -> null
+        }
+
+        val childrenNodes = if (
+            view is ViewGroup &&
+            visibility !is NodeVisibilityHidden &&
+            ctx.checkBudget()
+        ) {
+            val nextClip = if (view.clipChildren) {
+                val intersected = AndroidRect(clipRect)
+                if (!intersected.intersect(boundsRect)) {
+                    AndroidRect(0, 0, 0, 0)
+                } else {
+                    intersected
+                }
+            } else {
+                clipRect
+            }
+            val nextScrollBounds = if (scrollable) boundsRect else scrollBounds
+            val childCount = view.childCount
+            val list = ArrayList<RawNode>(childCount)
+            val allChildren = (0 until childCount).map { view.getChildAt(it) }
+
+            for (i in 0 until childCount) {
+                if (!ctx.checkBudget()) break
+                val child = allChildren[i]
+                // Delegate to higher-priority NodeProvider (e.g. ComposeProvider) if claimed
+                val delegate = otherProviders().firstOrNull { it !== this && it.claims(child) }
+                if (delegate != null) {
+                    delegate.snapshot(child, ctx)?.let { list.add(it) }
+                    continue
+                }
+                val siblingsAbove = if (i + 1 < childCount) allChildren.subList(i + 1, childCount) else emptyList()
+                list.add(
+                    snapshotView(
+                        view = child,
+                        ctx = ctx,
+                        clipRect = nextClip,
+                        scrollBounds = nextScrollBounds,
+                        accumulatedAlpha = effectiveAlpha,
+                        modalBlocker = null,
+                        higherSiblings = siblingsAbove,
+                    ),
+                )
+            }
+            list.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+
+        return RawNode(
+            id = id,
+            className = className,
+            simpleName = simpleName,
+            role = role,
+            text = text,
+            label = label,
+            hint = hint,
+            value = value,
+            resourceId = resourceId,
+            bounds = Rect(
+                x = boundsRect.left.toDouble(),
+                y = boundsRect.top.toDouble(),
+                width = boundsRect.width().toDouble(),
+                height = boundsRect.height().toDouble(),
+            ),
+            state = state,
+            visibility = visibility,
+            actions = actions,
+            origin = origin,
+            ext = ext,
+            children = childrenNodes,
+        )
+    }
+
+    private fun isHiddenView(view: View, effectiveAlpha: Float): Boolean {
+        return view.visibility != View.VISIBLE ||
+            effectiveAlpha < 0.01f ||
+            view.width <= 0 ||
+            view.height <= 0
+    }
+
+    private fun computeOffscreenDirection(bounds: AndroidRect, refRect: AndroidRect): OffscreenDirection? {
+        return when {
+            bounds.bottom <= refRect.top -> OffscreenDirection.ABOVE
+            bounds.top >= refRect.bottom -> OffscreenDirection.BELOW
+            bounds.right <= refRect.left -> OffscreenDirection.LEFT
+            bounds.left >= refRect.right -> OffscreenDirection.RIGHT
+            else -> null
+        }
+    }
+
+    private fun inferSiblingBlocker(
+        target: View,
+        targetBounds: AndroidRect,
+        higherSiblings: List<View>,
+        ctx: SnapshotContext,
+    ): NodeVisibilityBlocked? {
+        if (higherSiblings.isEmpty()) return null
+        val cx = targetBounds.centerX()
+        val cy = targetBounds.centerY()
+        val loc = IntArray(2)
+        for (i in higherSiblings.lastIndex downTo 0) {
+            val sib = higherSiblings[i]
+            if (sib.visibility != View.VISIBLE || sib.width <= 0 || sib.height <= 0) continue
+            if (sib.z < target.z) continue
+            val consumesTouch = sib.isClickable || sib.isLongClickable || sib.isFocusable
+            if (!consumesTouch) continue
+            sib.getLocationOnScreen(loc)
+            val sibRect = AndroidRect(loc[0], loc[1], loc[0] + sib.width, loc[1] + sib.height)
+            if (sibRect.contains(cx, cy)) {
+                val byId = ctx.registry.idForView(sib)
+                return NodeVisibilityBlocked(
+                    byId = byId,
+                    byName = resolveSimpleName(sib.javaClass),
+                    inferred = true,
+                )
+            }
+        }
+        return null
+    }
+
+    private fun collectActions(view: View, scrollable: Boolean): List<NodeActionKind> {
+        val actions = ArrayList<NodeActionKind>(3)
+        if (view.isClickable || view is CompoundButton) {
+            actions.add(NodeActionKind.CLICK)
+        }
+        if (view.isLongClickable) {
+            actions.add(NodeActionKind.LONG_CLICK)
+        }
+        if (view is EditText) {
+            actions.add(NodeActionKind.SET_TEXT)
+        }
+        if (scrollable) {
+            actions.add(NodeActionKind.SCROLL)
+        }
+        return actions
+    }
+
+    private fun isScrollableView(view: View): Boolean {
+        if (view is ScrollView || view is HorizontalScrollView || view is AbsListView) {
+            return true
+        }
+        val name = view.javaClass.name
+        if (name.contains("RecyclerView") || name.contains("NestedScrollView") || name.contains("ViewPager")) {
+            return true
+        }
+        return view.canScrollVertically(1) ||
+            view.canScrollVertically(-1) ||
+            view.canScrollHorizontally(1) ||
+            view.canScrollHorizontally(-1)
+    }
+
+    private fun findAdapter(view: View): NodeAdapter<*>? {
+        return adapters().firstOrNull { it.targetType.isInstance(view) }
+    }
+
+    private fun resolveResourceId(view: View): String? {
+        val resId = view.id
+        if (resId == View.NO_ID || resId == 0) return null
+        return try {
+            view.resources.getResourceEntryName(resId)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun computeScreenRect(view: View): AndroidRect {
+        val dm = view.resources.displayMetrics
+        return AndroidRect(0, 0, dm.widthPixels, dm.heightPixels)
+    }
+
+    companion object {
+        fun resolveSimpleName(clazz: Class<*>): String {
+            var current: Class<*>? = clazz
+            while (current != null) {
+                val simple = current.simpleName
+                if (simple.isNotEmpty()) return simple
+                current = current.superclass
+            }
+            return clazz.name.substringAfterLast('.')
+        }
+    }
+}

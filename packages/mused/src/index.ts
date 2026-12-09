@@ -1,6 +1,34 @@
 import { PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
+import { MUSED_VERSION } from "./server.ts";
 
-export const MUSED_VERSION = "0.1.0";
+export {
+  AdbBackend,
+  type DeviceDiscoveryBackend,
+  type DiscoveredDevice,
+  type DiscoveredSocket,
+  type ForwardHandle,
+} from "./adb-backend.ts";
+export { AppLink, type AppLinkOptions } from "./app-link.ts";
+export { formatRemainingDuration, parseDurationMs } from "./duration.ts";
+export {
+  DEFAULT_LOCK_TTL_MS,
+  type DeviceLockRecord,
+  type DeviceLockView,
+  LockManager,
+} from "./lock-manager.ts";
+export { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
+export { type AppSummaryView, type ConnectedApp, Registry } from "./registry.ts";
+export { MUSED_VERSION, MusedServer, type MusedServerOptions } from "./server.ts";
+export {
+  buildDisplayTree,
+  type DisplayNode,
+  type JsonTreeNode,
+  SnapshotStore,
+  serializeTreeJson,
+  serializeTreeYaml,
+  type TreeSnapshot,
+  truncateText,
+} from "./tree-service.ts";
 
 export function getDaemonMetadata(): { version: string; protocol: number } {
   return {

@@ -1,0 +1,260 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { type AddressInfo, createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type DeviceDiscoveryBackend,
+  MusedServer,
+  resolveMusePaths,
+} from "@mimichunterz/mobileuse-mused";
+import {
+  type JsonValue,
+  PROTOCOL_VERSION,
+  type RawNode,
+  type UiGetTreeResult,
+} from "@mimichunterz/mobileuse-protocol";
+import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
+import { runCli } from "./index.ts";
+
+function findNodeById(nodes: RawNode[], id: number): RawNode | undefined {
+  for (const n of nodes) {
+    if (n.id === id) return n;
+    if (n.children) {
+      const hit = findNodeById(n.children, id);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+const SAMPLE_TREE: UiGetTreeResult = {
+  screen: {
+    width: 1080,
+    height: 2400,
+    unit: "px",
+    scale: 2.625,
+    rotation: 0,
+  },
+  roots: [
+    {
+      id: 1,
+      className: "com.android.internal.policy.DecorView",
+      simpleName: "DecorView",
+      bounds: { x: 0, y: 0, width: 1080, height: 2400 },
+      state: { enabled: true },
+      actions: [],
+      origin: "view",
+      children: [
+        {
+          id: 2,
+          className: "android.widget.FrameLayout",
+          simpleName: "FrameLayout",
+          bounds: { x: 0, y: 0, width: 1080, height: 2400 },
+          state: { enabled: true },
+          actions: [],
+          origin: "view",
+          children: [
+            {
+              id: 4,
+              className: "android.widget.EditText",
+              simpleName: "EditText",
+              text: "alice",
+              hint: "用户名",
+              bounds: { x: 40, y: 200, width: 1000, height: 120 },
+              state: { enabled: true, focused: true },
+              actions: ["click", "setText"],
+              origin: "view",
+            },
+            {
+              id: 5,
+              className: "android.widget.LinearLayout",
+              simpleName: "LinearLayout",
+              bounds: { x: 40, y: 360, width: 1000, height: 120 },
+              state: { enabled: true },
+              actions: ["click"],
+              origin: "view",
+              children: [
+                {
+                  id: 6,
+                  className: "android.widget.TextView",
+                  simpleName: "TextView",
+                  text: "登录",
+                  bounds: { x: 460, y: 390, width: 160, height: 60 },
+                  state: { enabled: true },
+                  actions: [],
+                  origin: "view",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+describe("muse CLI + mused + fake Android SDK end-to-end", () => {
+  let tmpHome: string;
+  let fakeSdkServer: Server;
+  let fakeSdkPort: number;
+  let daemon: MusedServer;
+  const sdkConnections: RpcConnection[] = [];
+
+  beforeEach(async () => {
+    tmpHome = mkdtempSync(join(tmpdir(), "muse-e2e-"));
+
+    // Start a fake SDK TCP server speaking the exact MobileUse wire protocol
+    fakeSdkServer = createServer((socket) => {
+      const rpc = new RpcConnection(socket);
+      sdkConnections.push(rpc);
+
+      rpc.onRequest(async (req) => {
+        if (req.method === "ui.getTree") {
+          const rootId = typeof req.params?.rootId === "number" ? req.params.rootId : undefined;
+          if (rootId !== undefined) {
+            const sub = findNodeById(SAMPLE_TREE.roots, rootId);
+            if (!sub) {
+              throw new RpcProtocolError("NOT_FOUND", `Node @${rootId} not found`, {
+                kind: "node",
+                ref: `@${rootId}`,
+              });
+            }
+            return { screen: SAMPLE_TREE.screen, roots: [sub] } as unknown as JsonValue;
+          }
+          return SAMPLE_TREE as unknown as JsonValue;
+        }
+        throw new RpcProtocolError("UNSUPPORTED", `Unsupported method ${req.method}`);
+      });
+
+      rpc.sendEvent("session.hello", {
+        protocol: PROTOCOL_VERSION,
+        sdk: { version: "0.1.0", platform: "android" },
+        app: { id: "com.example.demo", name: "Demo", version: "1.0.0", pid: 4242 },
+        device: { osVersion: "15", model: "Pixel 8", simulatorUdid: null },
+        screen: SAMPLE_TREE.screen,
+        modules: [{ name: "ui", version: 1, methods: ["getTree"] }],
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      fakeSdkServer.listen(0, "127.0.0.1", () => {
+        fakeSdkPort = (fakeSdkServer.address() as AddressInfo).port;
+        resolve();
+      });
+    });
+
+    const fakeBackend: DeviceDiscoveryBackend = {
+      async listDevices() {
+        return [
+          {
+            id: "emulator-5554",
+            platform: "android",
+            model: "Pixel 8",
+            osVersion: "15",
+            state: "online",
+          },
+        ];
+      },
+      async listAppSockets(deviceId) {
+        return [{ deviceId, socketName: "mobileuse_4242", pid: 4242 }];
+      },
+      async openForward(deviceId, socketName) {
+        return {
+          deviceId,
+          socketName,
+          host: "127.0.0.1",
+          port: fakeSdkPort,
+          async close() {},
+        };
+      },
+      async cleanupStaleForwards() {},
+    };
+
+    const paths = resolveMusePaths(tmpHome);
+    daemon = new MusedServer({ paths, backend: fakeBackend, pollIntervalMs: 0 });
+    await daemon.start();
+  });
+
+  afterEach(async () => {
+    for (const c of sdkConnections.splice(0)) {
+      c.close();
+    }
+    await daemon.stop();
+    await new Promise<void>((resolve) => fakeSdkServer.close(() => resolve()));
+    rmSync(tmpHome, { recursive: true, force: true });
+  });
+
+  it("executes devices -> lock -> apps -> tree (yaml/json/subtree) -> unlock", async () => {
+    const paths = resolveMusePaths(tmpHome);
+    const run = (args: string[], env: Record<string, string | undefined> = {}) =>
+      runCli(args, { paths, env });
+
+    // 1. devices
+    const devRes = await run(["devices"]);
+    expect(devRes.exitCode).toBe(0);
+    const devJson = JSON.parse(devRes.stdout);
+    expect(devJson.ok).toBe(true);
+    expect(devJson.data.devices[0].id).toBe("emulator-5554");
+
+    // 2. tree without lock -> LOCK_REQUIRED (exit 4)
+    const noLockRes = await run(["tree"]);
+    expect(noLockRes.exitCode).toBe(4);
+    expect(JSON.parse(noLockRes.stdout).error.code).toBe("LOCK_REQUIRED");
+
+    // 3. lock
+    const lockRes = await run(["lock", "--ttl", "5m", "--note", "agent-e2e"]);
+    expect(lockRes.exitCode).toBe(0);
+    const lockId = JSON.parse(lockRes.stdout).data.lockId as string;
+    expect(lockId).toMatch(/^lock_/);
+
+    // 4. duplicate lock -> DEVICE_BUSY (exit 4)
+    const busyRes = await run(["lock", "--note", "agent-2"]);
+    expect(busyRes.exitCode).toBe(4);
+    const busyJson = JSON.parse(busyRes.stdout);
+    expect(busyJson.error.code).toBe("DEVICE_BUSY");
+    expect(busyJson.error.data.note).toBe("agent-e2e");
+
+    // 5. apps
+    const appsRes = await run(["apps"]);
+    expect(appsRes.exitCode).toBe(0);
+    expect(JSON.parse(appsRes.stdout).data.apps[0].target).toBe("emulator-5554/com.example.demo");
+
+    // 6. tree (raw YAML default) using MUSE_LOCK env
+    const treeRes = await run(["tree"], { MUSE_LOCK: lockId });
+    expect(treeRes.exitCode).toBe(0);
+    const parsedYaml = parseYaml(treeRes.stdout) as { snapshotId: string; tree: unknown[] };
+    expect(parsedYaml.snapshotId).toBe("snap_01");
+    expect(treeRes.stdout).toContain("DecorView @1 [+1 folded]:");
+    expect(treeRes.stdout).toContain("LinearLayout @5 [click]:");
+    expect(treeRes.stdout).toContain('TextView @6: "登录"');
+    expect(treeRes.stdout).not.toContain("bounds");
+
+    // 7. subtree + --full
+    const subRes = await run(["tree", "@5", "--full", "--lock", lockId]);
+    expect(subRes.exitCode).toBe(0);
+    expect(subRes.stdout).toContain("snapshotId: snap_02");
+    expect(subRes.stdout).toContain("LinearLayout @5 [click]:");
+
+    // 8. --format json
+    const jsonRes = await run(["tree", "--format", "json"], { MUSE_LOCK: lockId });
+    expect(jsonRes.exitCode).toBe(0);
+    const treeJson = JSON.parse(jsonRes.stdout);
+    expect(treeJson.ok).toBe(true);
+    expect(treeJson.command).toBe("tree");
+    expect(treeJson.data.snapshotId).toBe("snap_03");
+    expect(treeJson.data.tree[0].bounds.width).toBe(1080);
+
+    // 9. conflicting -d and --lock -> INVALID_ARGS (exit 2)
+    const conflictRes = await run(["tree", "-d", "other-device", "--lock", lockId]);
+    expect(conflictRes.exitCode).toBe(2);
+    expect(JSON.parse(conflictRes.stdout).error.code).toBe("INVALID_ARGS");
+
+    // 10. unlock
+    const unlockRes = await run(["unlock"], { MUSE_LOCK: lockId });
+    expect(unlockRes.exitCode).toBe(0);
+    const locksRes = await run(["locks"]);
+    expect(JSON.parse(locksRes.stdout).data.locks).toEqual([]);
+  });
+});

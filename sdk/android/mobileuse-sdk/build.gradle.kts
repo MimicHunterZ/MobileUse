@@ -1,0 +1,28 @@
+plugins {
+    id("com.android.library")
+    kotlin("android")
+}
+
+android {
+    namespace = "io.github.mimichunterz.mobileuse.sdk"
+    compileSdk = 35
+
+    defaultConfig {
+        minSdk = 26
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    api(project(":mobileuse-core"))
+    implementation("androidx.startup:startup-runtime:1.2.0")
+    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
+}

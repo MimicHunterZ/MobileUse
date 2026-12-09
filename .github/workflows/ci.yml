@@ -29,9 +29,9 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - name: Compile and test Kotlin modules
+      - name: Compile and test Kotlin & Android SDK modules
         working-directory: sdk/android
-        run: ./gradlew :mobileuse-protocol:test :mobileuse-core:compileKotlin
+        run: ./gradlew :mobileuse-protocol:test :mobileuse-core:assembleDebug :mobileuse-sdk:assembleDebug :demo-app:assembleDebug
 
   ios:
     name: iOS / Swift SDK

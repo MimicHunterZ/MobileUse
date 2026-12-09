@@ -1,24 +1,27 @@
 plugins {
-    kotlin("jvm")
+    id("com.android.library")
+    kotlin("android")
 }
 
-kotlin {
-    jvmToolchain(21)
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+android {
+    namespace = "io.github.mimichunterz.mobileuse.core"
+    compileSdk = 35
+
+    defaultConfig {
+        minSdk = 26
     }
-}
 
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
 }
 
 dependencies {
     api(project(":mobileuse-protocol"))
     testImplementation(kotlin("test"))
-}
-
-tasks.test {
-    useJUnitPlatform()
 }

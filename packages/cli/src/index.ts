@@ -1,35 +1,433 @@
-import { getDaemonMetadata } from "@mimichunterz/mobileuse-mused";
+import { getDaemonMetadata, type MusePaths, parseDurationMs } from "@mimichunterz/mobileuse-mused";
+import type { JsonValue } from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { connectToDaemon } from "./daemon-client.ts";
+import { exitCodeForError } from "./exit-codes.ts";
 
 export const CLI_VERSION = "0.1.0";
 
-export function runCli(argv: readonly string[]): { exitCode: number; stdout: string } {
-  if (argv.includes("--version") || argv.includes("-v")) {
-    const daemon = getDaemonMetadata();
-    return {
-      exitCode: 0,
-      stdout: `${JSON.stringify({
-        ok: true,
-        command: "version",
-        data: {
-          cli: CLI_VERSION,
-          daemon: daemon.version,
-          protocol: daemon.protocol,
-        },
-        meta: { schema: "muse.v1" },
-      })}\n`,
-    };
+export interface CliRunOptions {
+  paths?: MusePaths;
+  env?: Record<string, string | undefined>;
+  daemonBinPath?: string;
+}
+
+export interface CliRunResult {
+  exitCode: number;
+  stdout: string;
+}
+
+interface ParsedArgs {
+  positionals: string[];
+  flags: Map<string, string | boolean>;
+}
+
+const VALUE_FLAGS = new Set([
+  "-d",
+  "--device",
+  "-a",
+  "--app",
+  "-l",
+  "--lock",
+  "--timeout",
+  "--ttl",
+  "--note",
+  "--depth",
+  "--format",
+]);
+
+const BOOL_FLAGS = new Set(["--pretty", "--full", "--force", "--version", "-v", "--help", "-h"]);
+
+function parseArgv(argv: readonly string[]): ParsedArgs {
+  const positionals: string[] = [];
+  const flags = new Map<string, string | boolean>();
+
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (token === undefined) continue;
+
+    if (token.startsWith("-") && token !== "-") {
+      const eqIdx = token.indexOf("=");
+      const name = eqIdx >= 0 ? token.slice(0, eqIdx) : token;
+      const inlineVal = eqIdx >= 0 ? token.slice(eqIdx + 1) : undefined;
+
+      if (VALUE_FLAGS.has(name)) {
+        const val = inlineVal ?? argv[++i];
+        if (val === undefined) {
+          throw new RpcProtocolError("INVALID_ARGS", `Missing value for option ${name}`);
+        }
+        flags.set(normalizeFlag(name), val);
+        continue;
+      }
+
+      if (BOOL_FLAGS.has(name)) {
+        if (inlineVal !== undefined) {
+          throw new RpcProtocolError("INVALID_ARGS", `Flag ${name} does not accept a value`);
+        }
+        flags.set(normalizeFlag(name), true);
+        continue;
+      }
+
+      throw new RpcProtocolError("INVALID_ARGS", `Unknown option: ${name}`);
+    }
+
+    positionals.push(token);
   }
 
-  return {
-    exitCode: 0,
-    stdout: `${JSON.stringify({
-      ok: true,
-      command: "help",
-      data: {
-        usage: "muse [--version]",
-        note: "M0 skeleton — subcommands are implemented starting in M1.",
-      },
-      meta: { schema: "muse.v1" },
-    })}\n`,
-  };
+  return { positionals, flags };
+}
+
+function normalizeFlag(flag: string): string {
+  switch (flag) {
+    case "-d":
+      return "device";
+    case "-a":
+      return "app";
+    case "-l":
+      return "lock";
+    case "-v":
+      return "version";
+    case "-h":
+      return "help";
+    default:
+      return flag.replace(/^--/, "");
+  }
+}
+
+function getStringFlag(flags: Map<string, string | boolean>, key: string): string | undefined {
+  const v = flags.get(key);
+  return typeof v === "string" ? v : undefined;
+}
+
+function formatJson(value: unknown, pretty: boolean): string {
+  return `${JSON.stringify(value, null, pretty ? 2 : undefined)}\n`;
+}
+
+function parseNodeRef(raw: string): number {
+  const match = /^@(\d+)$/.exec(raw);
+  if (!match?.[1]) {
+    throw new RpcProtocolError("INVALID_ARGS", `Invalid node reference "${raw}": expected @<id>`);
+  }
+  const id = Number.parseInt(match[1], 10);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new RpcProtocolError("INVALID_ARGS", `Invalid node reference "${raw}": id must be > 0`);
+  }
+  return id;
+}
+
+export async function runCli(
+  argv: readonly string[],
+  options: CliRunOptions = {},
+): Promise<CliRunResult> {
+  const startedAt = Date.now();
+  const env = options.env ?? process.env;
+  let commandName = "muse";
+  let pretty = argv.includes("--pretty");
+
+  try {
+    const { positionals, flags } = parseArgv(argv);
+    pretty = flags.get("pretty") === true;
+
+    if (flags.get("version") === true) {
+      const daemon = getDaemonMetadata();
+      return {
+        exitCode: 0,
+        stdout: formatJson(
+          {
+            ok: true,
+            command: "version",
+            data: { cli: CLI_VERSION, daemon: daemon.version, protocol: daemon.protocol },
+            meta: { schema: "muse.v1", ms: Date.now() - startedAt },
+          },
+          pretty,
+        ),
+      };
+    }
+
+    const cmd = positionals[0];
+    if (!cmd || flags.get("help") === true) {
+      return {
+        exitCode: 0,
+        stdout: formatJson(
+          {
+            ok: true,
+            command: "help",
+            data: {
+              commands: [
+                "daemon status",
+                "daemon stop",
+                "devices",
+                "apps",
+                "lock [--ttl 10m] [--note <text>]",
+                "unlock [--force]",
+                "locks",
+                "tree [@ref] [--full] [--depth N] [--format yaml|json]",
+              ],
+            },
+            meta: { schema: "muse.v1", ms: Date.now() - startedAt },
+          },
+          pretty,
+        ),
+      };
+    }
+
+    commandName = cmd;
+    const device = getStringFlag(flags, "device") ?? env.MUSE_DEVICE;
+    const app = getStringFlag(flags, "app") ?? env.MUSE_APP;
+    const lock = getStringFlag(flags, "lock") ?? env.MUSE_LOCK;
+    const timeoutRaw = getStringFlag(flags, "timeout");
+    const timeoutMs = timeoutRaw ? parseDurationMs(timeoutRaw, "timeout") : 10_000;
+
+    if (cmd === "daemon") {
+      const sub = positionals[1];
+      commandName = sub ? `daemon ${sub}` : "daemon";
+      if (sub === "status") {
+        const rpc = await connectToDaemon({
+          paths: options.paths,
+          autoStart: false,
+          daemonBinPath: options.daemonBinPath,
+        });
+        if (!rpc) {
+          return {
+            exitCode: 0,
+            stdout: formatJson(
+              {
+                ok: true,
+                command: commandName,
+                data: { running: false },
+                meta: { schema: "muse.v1", ms: Date.now() - startedAt },
+              },
+              pretty,
+            ),
+          };
+        }
+        try {
+          const data = await rpc.request("daemon.status", {}, { timeoutMs });
+          return {
+            exitCode: 0,
+            stdout: formatJson(
+              {
+                ok: true,
+                command: commandName,
+                data,
+                meta: { schema: "muse.v1", ms: Date.now() - startedAt },
+              },
+              pretty,
+            ),
+          };
+        } finally {
+          rpc.close();
+        }
+      }
+
+      if (sub === "stop") {
+        const rpc = await connectToDaemon({
+          paths: options.paths,
+          autoStart: false,
+          daemonBinPath: options.daemonBinPath,
+        });
+        if (!rpc) {
+          return {
+            exitCode: 0,
+            stdout: formatJson(
+              {
+                ok: true,
+                command: commandName,
+                data: { stopping: false, running: false },
+                meta: { schema: "muse.v1", ms: Date.now() - startedAt },
+              },
+              pretty,
+            ),
+          };
+        }
+        try {
+          const data = await rpc.request("daemon.stop", {}, { timeoutMs });
+          return {
+            exitCode: 0,
+            stdout: formatJson(
+              {
+                ok: true,
+                command: commandName,
+                data,
+                meta: { schema: "muse.v1", ms: Date.now() - startedAt },
+              },
+              pretty,
+            ),
+          };
+        } finally {
+          rpc.close();
+        }
+      }
+
+      throw new RpcProtocolError(
+        "INVALID_ARGS",
+        `Unknown daemon subcommand "${sub ?? ""}": expected status or stop`,
+      );
+    }
+
+    const rpc = await connectToDaemon({
+      paths: options.paths,
+      autoStart: true,
+      daemonBinPath: options.daemonBinPath,
+    });
+    if (!rpc) {
+      throw new RpcProtocolError("DISCONNECTED", "Could not connect to mused");
+    }
+
+    try {
+      let data: JsonValue;
+
+      switch (cmd) {
+        case "devices":
+          data = await rpc.request("devices.list", {}, { timeoutMs });
+          break;
+
+        case "apps":
+          data = await rpc.request("apps.list", { ...(device ? { device } : {}) }, { timeoutMs });
+          break;
+
+        case "lock": {
+          const ttl = getStringFlag(flags, "ttl");
+          const note = getStringFlag(flags, "note");
+          data = await rpc.request(
+            "lock.acquire",
+            {
+              ...(device ? { device } : {}),
+              ...(ttl ? { ttl } : {}),
+              ...(note ? { note } : {}),
+            },
+            { timeoutMs },
+          );
+          break;
+        }
+
+        case "unlock": {
+          const force = flags.get("force") === true;
+          data = await rpc.request(
+            "lock.release",
+            {
+              ...(lock ? { lock } : {}),
+              ...(device ? { device } : {}),
+              ...(force ? { force: true } : {}),
+            },
+            { timeoutMs },
+          );
+          break;
+        }
+
+        case "locks":
+          data = await rpc.request("lock.list", {}, { timeoutMs });
+          break;
+
+        case "tree": {
+          const refArg = positionals[1];
+          if (positionals.length > 2) {
+            throw new RpcProtocolError("INVALID_ARGS", `Unexpected argument: ${positionals[2]}`);
+          }
+          const rootId = refArg ? parseNodeRef(refArg) : undefined;
+          const full = flags.get("full") === true;
+          const formatRaw = getStringFlag(flags, "format") ?? "yaml";
+          if (formatRaw !== "yaml" && formatRaw !== "json") {
+            throw new RpcProtocolError(
+              "INVALID_ARGS",
+              `Invalid --format "${formatRaw}": expected yaml or json`,
+            );
+          }
+          const depthRaw = getStringFlag(flags, "depth");
+          let depth: number | undefined;
+          if (depthRaw !== undefined) {
+            if (!/^\d+$/.test(depthRaw)) {
+              throw new RpcProtocolError(
+                "INVALID_ARGS",
+                `Invalid --depth "${depthRaw}": expected integer >= 1`,
+              );
+            }
+            depth = Number.parseInt(depthRaw, 10);
+            if (depth < 1) {
+              throw new RpcProtocolError("INVALID_ARGS", "--depth must be >= 1");
+            }
+          }
+
+          data = await rpc.request(
+            "tree.get",
+            {
+              ...(lock ? { lock } : {}),
+              ...(device ? { device } : {}),
+              ...(app ? { app } : {}),
+              ...(rootId !== undefined ? { rootId } : {}),
+              ...(full ? { full: true } : {}),
+              ...(depth !== undefined ? { depth } : {}),
+              format: formatRaw,
+            },
+            { timeoutMs },
+          );
+
+          if (formatRaw === "yaml") {
+            const yaml =
+              data &&
+              typeof data === "object" &&
+              !Array.isArray(data) &&
+              typeof data.yaml === "string"
+                ? data.yaml
+                : "";
+            return { exitCode: 0, stdout: yaml };
+          }
+          break;
+        }
+
+        default:
+          throw new RpcProtocolError("INVALID_ARGS", `Unknown command: ${cmd}`);
+      }
+
+      return {
+        exitCode: 0,
+        stdout: formatJson(
+          {
+            ok: true,
+            command: commandName,
+            data,
+            meta: { schema: "muse.v1", ms: Date.now() - startedAt },
+          },
+          pretty,
+        ),
+      };
+    } finally {
+      rpc.close();
+    }
+  } catch (err) {
+    if (err instanceof RpcProtocolError) {
+      return {
+        exitCode: exitCodeForError(err.code),
+        stdout: formatJson(
+          {
+            ok: false,
+            command: commandName,
+            error: {
+              code: err.code,
+              message: err.message,
+              ...(err.data !== undefined ? { data: err.data } : {}),
+            },
+            meta: { schema: "muse.v1", ms: Date.now() - startedAt },
+          },
+          pretty,
+        ),
+      };
+    }
+
+    return {
+      exitCode: 1,
+      stdout: formatJson(
+        {
+          ok: false,
+          command: commandName,
+          error: {
+            code: "INTERNAL",
+            message: err instanceof Error ? err.message : String(err),
+          },
+          meta: { schema: "muse.v1", ms: Date.now() - startedAt },
+        },
+        pretty,
+      ),
+    };
+  }
 }

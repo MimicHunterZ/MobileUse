@@ -1,0 +1,193 @@
+import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import { describe, expect, it } from "vitest";
+import { parse as parseYaml } from "yaml";
+import { SnapshotStore, serializeTreeJson, serializeTreeYaml } from "./tree-service.ts";
+
+const baseScreen = {
+  width: 1080,
+  height: 2400,
+  unit: "px" as const,
+  scale: 2.625,
+  rotation: 0 as const,
+};
+
+function makeNode(overrides: Partial<RawNode> & { id: number; simpleName: string }): RawNode {
+  return {
+    className: `android.widget.${overrides.simpleName}`,
+    bounds: { x: 0, y: 0, width: 100, height: 50 },
+    state: { enabled: true },
+    actions: [],
+    origin: "view",
+    ...overrides,
+  };
+}
+
+describe("TreeService compression and YAML 1.2 serialization", () => {
+  it("produces valid YAML 1.2 without coordinates or app header and preserves hierarchy (no single-text hoisting)", () => {
+    const raw: UiGetTreeResult = {
+      screen: baseScreen,
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "DecorView",
+          children: [
+            makeNode({
+              id: 4,
+              simpleName: "EditText",
+              hint: "用户名",
+              text: "alice",
+              state: { enabled: true, focused: true },
+              actions: ["setText"],
+            }),
+            makeNode({
+              id: 5,
+              simpleName: "LinearLayout",
+              actions: ["click"],
+              children: [
+                makeNode({
+                  id: 6,
+                  simpleName: "TextView",
+                  text: "登录",
+                }),
+              ],
+            }),
+            makeNode({
+              id: 7,
+              simpleName: "MaterialButton",
+              text: "获取验证码",
+              state: { enabled: false },
+              actions: ["click"],
+            }),
+          ],
+        }),
+      ],
+    };
+
+    const yaml = serializeTreeYaml("snap_01", raw);
+    // Must parse with standard YAML 1.2 parser
+    const parsed = parseYaml(yaml) as { snapshotId: string; tree: unknown[] };
+    expect(parsed.snapshotId).toBe("snap_01");
+    expect(yaml).not.toContain("app:");
+    expect(yaml).not.toContain("bounds");
+    // No single-text hoisting: LinearLayout @5 and TextView @6 stay separate levels
+    expect(yaml).toContain("LinearLayout @5 [click]:");
+    expect(yaml).toContain('TextView @6: "登录"');
+    expect(yaml).toContain('EditText @4 [hint="用户名", focused, setText]: "alice"');
+    expect(yaml).toContain('MaterialButton @7 [disabled, click]: "获取验证码"');
+  });
+
+  it("folds deep pure layout wrappers BEFORE applying --depth N", () => {
+    const leaf = makeNode({ id: 10, simpleName: "Button", text: "确认", actions: ["click"] });
+    let wrapped: RawNode = leaf;
+    for (let i = 9; i >= 4; i--) {
+      wrapped = makeNode({ id: i, simpleName: "FrameLayout", children: [wrapped] });
+    }
+    const raw: UiGetTreeResult = {
+      screen: baseScreen,
+      roots: [makeNode({ id: 1, simpleName: "DecorView", children: [wrapped] })],
+    };
+
+    const yaml = serializeTreeYaml("snap_02", raw, { depth: 3 });
+    expect(() => parseYaml(yaml)).not.toThrow();
+    expect(yaml).toContain("DecorView @1 [+6 folded]:");
+    expect(yaml).toContain('Button @10 [click]: "确认"');
+  });
+
+  it("collapses blocked modal layer and counts hidden/offscreen/deeper nodes", () => {
+    const raw: UiGetTreeResult = {
+      screen: baseScreen,
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "DecorView",
+          visibility: { kind: "blocked", byId: 30, byName: "DialogMaskView", inferred: true },
+          children: [
+            makeNode({ id: 2, simpleName: "TextView", text: "底层1" }),
+            makeNode({ id: 3, simpleName: "TextView", text: "底层2" }),
+          ],
+        }),
+        makeNode({
+          id: 30,
+          simpleName: "DialogDecorView",
+          children: [
+            makeNode({
+              id: 31,
+              simpleName: "RecyclerView",
+              state: { enabled: true, scrollable: true },
+              actions: ["scroll"],
+              children: [
+                makeNode({ id: 32, simpleName: "TextView", text: "可见项" }),
+                makeNode({
+                  id: 33,
+                  simpleName: "TextView",
+                  text: "下方项",
+                  visibility: { kind: "offscreen", direction: "below" },
+                }),
+                makeNode({
+                  id: 34,
+                  simpleName: "View",
+                  visibility: { kind: "hidden" },
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    };
+
+    const yaml = serializeTreeYaml("snap_03", raw);
+    expect(() => parseYaml(yaml)).not.toThrow();
+    expect(yaml).toContain("DecorView @1 [blocked? by @30, +2 nodes]");
+    expect(yaml).toContain("RecyclerView @31 [scroll, +1 hidden, +1 below]:");
+  });
+
+  it("safely escapes special YAML characters and truncates strings > 160 chars", () => {
+    const longText = "A".repeat(200);
+    const raw: UiGetTreeResult = {
+      screen: baseScreen,
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "$Obfuscated:View",
+          children: [
+            makeNode({
+              id: 2,
+              simpleName: "TextView",
+              text: 'price: "¥99" #tag\nline2 🚀',
+              hint: "a: b #c",
+            }),
+            makeNode({
+              id: 3,
+              simpleName: "TextView",
+              text: longText,
+            }),
+          ],
+        }),
+      ],
+    };
+
+    const yaml = serializeTreeYaml("snap_04", raw);
+    const parsed = parseYaml(yaml);
+    expect(parsed).toBeTruthy();
+    expect(yaml).toContain("…(len=200)");
+  });
+
+  it("converts pt bounds to physical pixels in json format and manages ring snapshot store", () => {
+    const store = new SnapshotStore();
+    const raw: UiGetTreeResult = {
+      screen: { width: 390, height: 844, unit: "pt", scale: 3, rotation: 0 },
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "UIWindow",
+          bounds: { x: 10, y: 20, width: 100, height: 50 },
+        }),
+      ],
+    };
+
+    const snap = store.save("dev/app", raw);
+    expect(snap.snapshotId).toBe("snap_01");
+    const json = serializeTreeJson(snap.snapshotId, raw);
+    expect(json.tree[0]?.bounds).toEqual({ x: 30, y: 60, width: 300, height: 150 });
+  });
+});

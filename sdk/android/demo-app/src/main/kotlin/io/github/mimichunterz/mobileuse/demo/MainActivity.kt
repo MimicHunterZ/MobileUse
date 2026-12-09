@@ -1,0 +1,139 @@
+package io.github.mimichunterz.mobileuse.demo
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+class MainActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val dp = resources.displayMetrics.density
+        val pad = (16 * dp).toInt()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+
+        // 1. EditText with hint + value
+        val userInput = EditText(this).apply {
+            hint = "用户名"
+            setText("alice")
+        }
+        root.addView(userInput)
+
+        // 2. Clickable LinearLayout wrapping TextView (verifies no single-text hoisting)
+        val loginRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isClickable = true
+            setPadding(0, pad / 2, 0, pad / 2)
+            setOnClickListener {
+                title = "已点击登录"
+            }
+            addView(
+                TextView(this@MainActivity).apply {
+                    text = "登录"
+                    textSize = 18f
+                },
+            )
+        }
+        root.addView(loginRow)
+
+        // 3. Disabled button
+        root.addView(
+            Button(this).apply {
+                text = "获取验证码"
+                isEnabled = false
+            },
+        )
+
+        // 4. Checked checkbox
+        root.addView(
+            CheckBox(this).apply {
+                text = "记住登录"
+                isChecked = true
+            },
+        )
+
+        // 5. Special YAML characters text
+        root.addView(
+            TextView(this).apply {
+                text = "价格: \"¥99\" #promo\n限时特惠 🚀"
+            },
+        )
+
+        // 6. Hidden node
+        root.addView(
+            TextView(this).apply {
+                text = "隐藏文案"
+                visibility = View.GONE
+            },
+        )
+
+        // 7. 6-level pure FrameLayout wrapper around a button (verifies layout folding)
+        var nested: View = Button(this).apply {
+            text = "深层确认"
+            setOnClickListener { title = "深层已点击" }
+        }
+        repeat(6) {
+            val wrapper = FrameLayout(this)
+            wrapper.addView(nested)
+            nested = wrapper
+        }
+        root.addView(nested)
+
+        // 8. Dialog trigger button
+        val showModalDialog = {
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("确认操作")
+                .setMessage("底层页面应显示为被遮挡")
+                .setPositiveButton("确定", null)
+                .setNegativeButton("取消", null)
+                .show()
+        }
+        root.addView(
+            Button(this).apply {
+                text = "打开弹窗"
+                setOnClickListener { showModalDialog() }
+            },
+        )
+
+        // 9. Scrollable list with many items to trigger offscreen (+N below)
+        val scrollList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        for (i in 1..20) {
+            scrollList.addView(
+                TextView(this).apply {
+                    text = "列表项 #$i"
+                    setPadding(0, pad, 0, pad)
+                },
+            )
+        }
+        val scrollView = ScrollView(this).apply {
+            addView(scrollList)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            )
+        }
+        root.addView(scrollView)
+
+        setContentView(root)
+        if (intent.getBooleanExtra("show_dialog", false)) {
+            Handler(Looper.getMainLooper()).post { showModalDialog() }
+        }
+    }
+}
