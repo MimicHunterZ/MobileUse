@@ -12,4 +12,4 @@
 - Swift：模块 `MobileUse`。
 
 ## 文档
-- `docs/design/discussion.md`（仅本地，不入库）— 已确认决策（D1…）与待定问题；做**架构或范围决策**前先读，新决策追加到该表。
+- `docs/design/discussion.md`（仅本地，不入库，如存在则参考）— 历史决策记录（D1…）；架构以 `docs/architecture.md` 为单一真源。
