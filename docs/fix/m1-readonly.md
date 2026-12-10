@@ -11,8 +11,8 @@
 | D-b | 心跳改单向 | `mused` 发 `ping`、SDK 回 `pong`；SDK 不主动 `ping`。依据：模拟器 `kill -9 mused`、`adb kill-server`、真机拔 USB 三种场景，SDK 均直接收到断开 |
 | D-c | 设备发现 | 常驻 `adb track-devices` 实时接收设备上下线；App 按需扫描 `/proc/net/unix`（`apps`、`lock`、命令目标 App 未连接时），去掉 1.5s 后台轮询 |
 | D-d | Module 发现 | Android 通过 ServiceLoader 发现 `MobileUseModule`（与 NodeProvider / NodeAdapter 同一机制）；UiModule 从 `MobileUseContext` 读取 provider / adapter 列表（因此 context 重新带上这两个列表，此时有真实使用方） |
-| D-e | `@ref` 按快照编号 | 同 Playwright：完整 `tree` 开新快照从 `@1` 编号；`tree @ref` 与 `find` 沿用当前快照续编；尚无快照时 `find` 开新快照 |
-| D-f | `STALE_REF` 语义（C1） | 编号总按最近快照解释；没有有效快照时返回 `STALE_REF`（App 重启后未 `tree`；M1.5 起交互后）。已知缺口：连续两次 `tree` 后用第一份编号无法检测 |
+| D-e | `@ref` 按快照编号 + 全局递增 | 完整 `tree` 开新快照；SDK 快照内从 `1` 编号，`mused` 按 App 换算为全局递增、从不复用的 `@ref`（`@ref = base + localId - 1`，下一份快照从未用过的编号起）；`tree @ref` 与 `find` 沿用当前快照续编；尚无快照时 `find` 开新快照；App 重连保留计数器 |
+| D-f | `STALE_REF` 语义（C2） | `@ref` 不属于当前快照即 `STALE_REF`：编号小于当前快照 `base`，或没有有效快照（App / `mused` 重启后未 `tree`；M1.5 起交互后）；超过当前快照最大编号或对象已脱离 → `NOT_FOUND`。替代原 C1，补上「连续两次 `tree` 后用第一份编号」无法检测的缺口。剩余边界：`mused` 重启后计数器归 `1`，暂不持久化 |
 | D-g | 列表复用 | 不做 ViewHolder / Cell 复用监听，由 D-e + D-f 覆盖 |
 | D-h | 文本字段分离 | `text` / `hint` / `label` / `value` / `testId` 各取节点自身值；Compose 读未合并语义树；`label == text` 时省略 `label`；输入框内容算 `text` |
 | D-i | `testId` | 统一跨平台稳定标识：Android resource entry 名 / Compose `testTag` / iOS `accessibilityIdentifier`；替换原 `resourceId` 与 `ext["compose.testTag"]` |
@@ -41,16 +41,17 @@
 ### `mused`
 - [ ] `AdbBackend.watchDevices()`：`adb track-devices -l`（4 位十六进制长度前缀帧），进程退出后退避重启；首帧到达前 `start()` 等待（带超时）
 - [ ] `AppLink`：删除 `pollTimer` / `pollIntervalMs`；`scanApps()` 仅按需调用；`devices.list` 不再扫描 App
+- [ ] `@ref` 换算（tree.md §4.4）：按 App 维护 `nextRef` 与快照记录 `{base, maxLocal, valid}`；完整 `tree` 开新快照；输出时 `localId → @ref`，入参 `@ref → localId`（`tree @ref` 的 `rootId`）；App 断开时丢弃快照记录、保留 `nextRef`
 - [ ] `find` 处理：参数校验（至少一个条件）、`ui.getTree {keepRefs: true, includeHidden: true}`、TS 匹配、输出 `FindMatch[]`（visibility 复用树的格式化函数）
 - [ ] `tree-service`：`id=` / `label=` 元信息，冒号值只取 `text` / `value`；删除 `tag=`；JSON 输出填充 `counters`
-- [ ] 测试：find 匹配规则、counters、track-devices 帧解析
+- [ ] 测试：find 匹配规则、counters、track-devices 帧解析、`@ref` 换算（跨快照递增、旧编号 `STALE_REF`、越界 `NOT_FOUND`、App 重连后继续递增）
 
 ### CLI
 - [ ] `find` 命令与 `--class` / `--id` / `--exact`；help 列表；`STALE_REF` → 退出码 3
 
 ### demo 与 e2e
 - [ ] demo 增加：带 `testId` + `contentDescription` 的图标按钮（`ids.xml` 声明 id）、`label == text` 的节点
-- [ ] `e2e/`：独立 vitest 配置，`pnpm e2e:android` 安装 demo、启动、跑「加锁 → 看树 → 子树 → 搜索」与 `STALE_REF`（App 重启后 `tree @5`）、文本字段分离、弹窗 blocked 等结构断言
+- [ ] `e2e/`：独立 vitest 配置，`pnpm e2e:android` 安装 demo、启动、跑「加锁 → 看树 → 子树 → 搜索」与 `STALE_REF`（连续两次 `tree` 后用第一份编号；App 重启后 `tree @<旧编号>`）、编号跨快照递增、文本字段分离、弹窗 blocked 等结构断言
 
 ### 验证
 - [ ] `pnpm run check`、`./gradlew test assembleDebug`、`swift build && swift test`

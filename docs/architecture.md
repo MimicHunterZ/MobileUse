@@ -98,7 +98,7 @@ event     {method, params}                 // 无 id，单向推送（含 ping /
 ```
 
 - **方法命名空间**：`<module>.<method>`，例如 `ui.getTree`、`script.eval`、`source.resolve`。
-- **错误码**：全链路（SDK ↔ `mused` ↔ CLI）统一为单层字符串枚举，直接放在 `error.code`：`INVALID_ARGS`、`AMBIGUOUS`、`NOT_FOUND`（`data.kind: "device" | "app" | "node"`）、`STALE_REF`（当前没有有效快照，需重新 `tree`）、`OFFSCREEN`、`LOCK_REQUIRED`、`DEVICE_BUSY`、`ASSERTION_FAILED`、`UNSUPPORTED`、`PROTOCOL_MISMATCH`、`TIMEOUT`、`APP_NOT_FOREGROUND`、`DISCONNECTED`、`TAP_MISSED`、`NOT_DELIVERED`、`INTERNAL`（未预期的内部异常）。CLI 退出码由 `error.code` 直接映射。
+- **错误码**：全链路（SDK ↔ `mused` ↔ CLI）统一为单层字符串枚举，直接放在 `error.code`：`INVALID_ARGS`、`AMBIGUOUS`、`NOT_FOUND`（`data.kind: "device" | "app" | "node"`）、`STALE_REF`（`@ref` 不属于当前快照，需重新 `tree`）、`OFFSCREEN`、`LOCK_REQUIRED`、`DEVICE_BUSY`、`ASSERTION_FAILED`、`UNSUPPORTED`、`PROTOCOL_MISMATCH`、`TIMEOUT`、`APP_NOT_FOREGROUND`、`DISCONNECTED`、`TAP_MISSED`、`NOT_DELIVERED`、`INTERNAL`（未预期的内部异常）。CLI 退出码由 `error.code` 直接映射。
 
 ### 4.3 会话握手、心跳与能力声明
 
@@ -233,7 +233,7 @@ flowchart TB
 ```
 
 - **Module**：`name`、`version`、`methods`、`onAttach(ctx)`、`onDetach()`。Android 通过 ServiceLoader 自动发现，iOS 通过注册表自动发现。
-- **NodeRegistry**：按快照编号，规则与 Playwright 快照一致：每次完整 `tree` 开启新快照、从 `@1` 编号；`tree @ref` 与 `find` 沿用当前快照续编。SDK 为当前快照维护「编号 ↔ 对象」两张弱引用表（按对象身份匹配，不往视图上挂标记）；编号不存在或对象已脱离界面返回 `NOT_FOUND`（`data.kind: "node"`），没有有效快照（App 重启后未 `tree`、M1.5 起交互之后）返回 `STALE_REF`。列表复用无需监听，由「交互后作废 + 重新快照」覆盖。详见 [tree.md §4.4](commands/tree.md)。
+- **NodeRegistry**：SDK 只管快照内编号：每次完整 `tree` 开启新快照、快照内从 `1` 编号；`tree @ref` 与 `find` 沿用当前快照续编。SDK 为当前快照维护「编号 ↔ 对象」两张弱引用表（按对象身份匹配，不往视图上挂标记）。`mused` 按 App 把快照内编号换算为全局递增、从不复用的 `@ref`：旧快照的编号或没有有效快照（App / `mused` 重启后未 `tree`、M1.5 起交互之后）返回 `STALE_REF`；编号不存在或对象已脱离界面返回 `NOT_FOUND`（`data.kind: "node"`）。列表复用无需监听，由「交互后作废 + 重新快照」覆盖。详见 [tree.md §4.4](commands/tree.md)。
 - **MainThread**：所有 UI 读取在主线程执行，带时间预算；App 不在前台时返回 `APP_NOT_FOREGROUND`。
 
 ### 8.2 节点模型、NodeProvider 与 NodeAdapter
@@ -352,7 +352,7 @@ interface NodeAdapter<T> {                              // 用组件的公开 AP
 | 里程碑 | 内容 | 验收 |
 |---|---|---|
 | **M0 骨架** | monorepo、protocol + codegen、`packages/rpc`、CI | 三端生成类型可编译 |
-| **M1 Android 只读** | SDK 内核 + ViewProvider + ui 模块（Module 经 ServiceLoader 发现）；`mused`（AdbBackend + track-devices、AppLink 按需发现、单向心跳、锁）；CLI 的发现、锁、节点树、搜索；按快照编号与 `STALE_REF`；文本字段分离与 `testId` | demo App 上跑通"加锁 → 看树 → 子树 → 搜索"，`e2e/` 结构断言通过 |
+| **M1 Android 只读** | SDK 内核 + ViewProvider + ui 模块（Module 经 ServiceLoader 发现）；`mused`（AdbBackend + track-devices、AppLink 按需发现、单向心跳、锁）；CLI 的发现、锁、节点树、搜索；全局递增 `@ref` 与 `STALE_REF`；文本字段分离与 `testId` | demo App 上跑通"加锁 → 看树 → 子树 → 搜索"，`e2e/` 结构断言通过 |
 | **M1.5 Android 点击** | InputRouter + adb 输入；`ui.getTapPoint`、触摸观察（`via` / `hit`）；`TAP_MISSED` / `NOT_DELIVERED` / `OFFSCREEN`；交互后作废编号 | demo App 上跑通"加锁 → 看树 → 搜索 → 点击" |
 | **M2 Android 完整** | ComposeProvider、全屏截图、属性 / 断言 / diff、script（Rhino）、source + Gradle 插件、设备命令 | Compose demo 金样通过 |
 | **M3 iOS** | Swift 内核 + UIKitProvider；`mused` iOS（usbmux、simctl、devicectl、模拟器无 WDA 输入、WDA、Symbolicator）；script（JSC）；source | 模拟器与真机跑通 M1/M2 同等命令 |

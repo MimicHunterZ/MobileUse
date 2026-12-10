@@ -11,8 +11,8 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json]
 | 层 | 职责 |
 |---|---|
 | `muse` CLI | 参数解析、将 `mused` 返回的 RPC 结果按模式输出为裸 YAML 或统一 JSON 信封 |
-| `mused` | 校验设备锁、向 SDK 发 `ui.getTree`、缓存完整快照（生成 `snapshotId`）、执行压缩与 YAML 序列化、在 `--format json` 时统一换算像素 `bounds` |
-| SDK | 主线程采集节点树与三态可见性、通过 `NodeRegistry` 按快照分配整数 `@ref`、附带实时 `screen` 参数 |
+| `mused` | 校验设备锁、向 SDK 发 `ui.getTree`、缓存完整快照（生成 `snapshotId`）、把 SDK 快照内编号换算为全局递增的 `@ref`（§4.4）、执行压缩与 YAML 序列化、在 `--format json` 时统一换算像素 `bounds` |
+| SDK | 主线程采集节点树与三态可见性、通过 `NodeRegistry` 分配快照内整数编号、附带实时 `screen` 参数 |
 
 **为什么压缩和 YAML 序列化放在 `mused` 而不是 SDK**：
 1. 规则只用 TypeScript 写一份，避免 Android / iOS 双端漂移；
@@ -31,7 +31,7 @@ sequenceDiagram
   D->>SDK: ui.getTree {rootId?, includeHidden: true, keepRefs?}
   SDK->>SDK: 主线程采集窗口 + NodeProvider + 可见性 + 分配整数 id
   SDK-->>D: {screen, roots[]}
-  D->>D: 存完整快照 → snapshotId
+  D->>D: 快照内编号 → 全局 @ref，存完整快照 → snapshotId
   alt format == yaml (默认)
     D->>D: 压缩折叠(非 --full) → 按 --depth 截断 → 序列化为裸 YAML
     D-->>CLI: RPC result {snapshotId, yaml, truncated?}
@@ -48,9 +48,9 @@ sequenceDiagram
 ```ts
 // Request
 interface UiGetTreeParams {
-  rootId?: number;          // 指定 @ref 时仅采集该节点子树；省略则采集全部可见窗口
+  rootId?: number;          // 快照内编号（mused 由 @ref 换算），仅采集该节点子树；省略则采集全部可见窗口
   includeHidden?: boolean;  // 默认 true，供 mused 统计 +N hidden 与 diff
-  keepRefs?: boolean;       // true：沿用当前快照编号（新节点续编）；false/省略：开启新快照从 @1 编号。传 rootId 时视为 true
+  keepRefs?: boolean;       // true：沿用当前快照编号（新节点续编）；false/省略：开启新快照，快照内编号从 1 开始。传 rootId 时视为 true
 }
 
 // Response
@@ -68,7 +68,7 @@ interface UiGetTreeResult {
 }
 
 interface RawNode {
-  id: number;               // 当前快照内的编号（CLI 写作 @<id>），见 §4.4
+  id: number;               // 快照内编号（从 1 开始）；mused 换算为全局 @ref 后对外展示，见 §4.4
   className: string;        // 完整类名，如 androidx.appcompat.widget.AppCompatTextView
   simpleName: string;       // 简短类名或虚拟节点类型，如 TextView / CouponCardView / Compose.Button
   role?: string;            // 仅框架显式声明的无障碍 / Compose 语义角色，不强行推断
@@ -132,21 +132,36 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
   - Compose 不读合并语义树：合并树会把子 `Text` 的文字并到 `Button` 上，与 View 侧「不做单文本子孙上提」规则冲突。
   - 通用规则：`label` 与 `text` 完全相同时省略 `label`。
 
-### 4.4 `NodeRegistry`（按快照编号）
-编号规则与 Playwright 快照一致：**每次完整 `tree` 开启一份新快照，从 `@1` 重新编号**，Agent 操作前应基于最新快照。
+### 4.4 `@ref` 编号（快照内编号 + 全局递增）
+**每次完整 `tree` 开启一份新快照，`@ref` 在同一 App 上全局递增、从不复用**：第一份快照用 `@1…@80`，下一份从 `@81` 起。Agent 只能使用最新快照的编号；旧快照的编号一律返回 `STALE_REF`，不会被静默解释成新快照里的另一个节点。
 
+分两层实现：SDK 只管快照内编号，`mused` 负责全局换算。
+
+**SDK：`NodeRegistry`（快照内编号）**
 - **快照边界**：
-  - `ui.getTree` 不带 `rootId` 且 `keepRefs != true`（即完整 `tree`）时开启新快照：清空映射、计数器归 `1`。
+  - `ui.getTree` 不带 `rootId` 且 `keepRefs != true`（即完整 `tree`）时开启新快照：清空映射，快照内编号从 `1` 开始。
   - `tree @ref`（带 `rootId`）、`find`（`keepRefs: true`）沿用当前快照：已编号对象保持原号，新遇到的对象续编；尚无快照时 `find` 开启一份新快照。
 - **映射**：SDK 为当前快照维护「编号 → 弱引用对象」与「对象 → 编号」两张表，均为弱引用不阻止回收；按对象身份（identity）匹配，不使用 `equals()`。不再往 View / UIView 上挂载任何标记。
 - **解析结果**：
   - 编号在当前快照中存在且对象仍挂在界面上：返回该对象。
   - 编号不存在，或对象已回收 / 已脱离窗口：`NOT_FOUND`。
-  - 当前没有有效快照：`STALE_REF`（App 重启后尚未执行 `tree`；M1.5 起每次交互后、下一次 `tree` 前同样作废）。
-- **已知边界**：编号总按最近一份快照解释。Agent 连续两次 `tree` 后拿第一份的编号操作无法被检测；两次 `tree` 之间无交互时界面通常不变，交互后的误用由 `STALE_REF` 兜住，点击结果的实际命中节点（`hit`）再做事后核对。
-- **列表复用**：无需监听 `ViewHolder` / Cell 复用。新快照会按当前内容重新编号；交互作废旧编号，滚动后必须重新 `tree`。
+  - 当前没有快照（如 App 重启后）：`STALE_REF`（兜底，正常情况下 `mused` 已先行拦截）。
+
+**`mused`：全局换算**
+- **状态**：按 App（设备 + appId）维护 `nextRef`（下一份快照的起始编号，初始 `1`）与当前快照记录 `{base, maxLocal, valid}`。App 断开重连时**保留** `nextRef`、丢弃快照记录，保证 App 重启前后的编号不会撞上。
+- **开新快照**（完整 `tree`，或尚无快照时的 `find`）：`base = nextRef`，对外 `@ref = base + localId - 1`。
+- **沿用快照**（`tree @ref`、`find`）：同样按 `base` 换算，新续编的节点更新 `maxLocal`；每次更新后 `nextRef = base + maxLocal`，下一份快照从未用过的编号开始。
+- **解析 `@N`**：
+  - 没有有效快照记录（App 重启后未 `tree`、`mused` 重启后未 `tree`；M1.5 起交互之后）：`STALE_REF`。
+  - `N < base`（属于旧快照）：`STALE_REF`。
+  - `N > base + maxLocal - 1`：`NOT_FOUND`。
+  - 其余换算为 `localId = N - base + 1` 发给 SDK，由 SDK 判定 `NOT_FOUND`。
+- **已知边界**：`nextRef` 只存在 `mused` 内存中；`mused` 重启后编号从 `@1` 重新开始，此前输出的旧编号可能与新快照重号。`mused` 重启本身会让所有快照记录失效，Agent 须先重新 `tree`，影响有限，暂不持久化。
+
+**其他**
+- **列表复用**：无需监听 `ViewHolder` / Cell 复用。每份快照按当前内容重新编号；交互作废旧编号，滚动后必须重新 `tree`。
 - **虚拟节点（Compose / 无障碍，M2）**：Provider 自行把虚拟节点映射为对象键（如 `<composeViewId>:<semanticsNode.id>`），由 `NodeRegistry` 统一按快照编号；目标已从语义树消失时返回 `NOT_FOUND`。
-- **内部稳定身份**：对外编号每份快照不同；M2 的 `diff` 依赖 SDK 内部按对象身份维护的不对外 id 对齐两份快照，输出时换成新快照编号。
+- **内部稳定身份**：同一对象在不同快照中的 `@ref` 不同；M2 的 `diff` 依赖 SDK 内部按对象身份维护的不对外 id 对齐两份快照，输出时换成新快照编号。
 
 ### 4.5 三态可见性判定
 按 `hidden` → `offscreen` → `blocked` 顺序判定，互不混淆：
@@ -238,7 +253,7 @@ tree:
 | `INVALID_ARGS` | 参数非法（如 `--depth 0`、`--format` 非法、`-d` 与 `--lock` 冲突） |
 | `LOCK_REQUIRED` / `DEVICE_BUSY` | 未持锁或设备被其他 Agent 锁定 |
 | `NOT_FOUND` | 指定的设备、App 或 `@ref` 不存在/已失效（`data.kind` 标明类型） |
-| `STALE_REF` | 当前没有有效快照（App 重启后未执行 `tree`；M1.5 起交互后未重新 `tree`），需重新 `tree` |
+| `STALE_REF` | `@ref` 不属于当前快照：来自旧快照，或当前没有有效快照（App / `mused` 重启后未执行 `tree`；M1.5 起交互后未重新 `tree`），需重新 `tree` |
 | `UNSUPPORTED` | 目标 App 未声明 `ui.getTree` 能力 |
 | `APP_NOT_FOREGROUND` | 目标 App 不在前台 |
 | `TIMEOUT` | 主线程采集超时或连接超时 |
@@ -248,7 +263,7 @@ tree:
 
 1. **基础页面**：含 `EditText`、`LinearLayout[click]`、禁用按钮、开关的登录页，验证裸 YAML 合法（标准 YAML 解析器通过）且不含坐标。
 2. **深层布局折叠 + `--depth`**：6 层无语义 `FrameLayout` 嵌套一个按钮，验证 `--depth 3` 仍能看到按钮且父节点标 `+N folded`。
-3. **按快照编号**：每次完整 `tree` 根节点为 `@1`；`tree @ref` 与 `find` 不改变已有编号；App 重启后直接 `tree @5` 返回 `STALE_REF`；编号超出当前快照返回 `NOT_FOUND`。
+3. **全局递增编号**：首份快照根节点为 `@1`；第二次完整 `tree` 的最小编号大于第一份的最大编号；此时用第一份的编号 `tree @ref` 返回 `STALE_REF`；`tree @ref` 与 `find` 不改变已有编号；App 重启后直接 `tree @<旧编号>` 返回 `STALE_REF`，重新 `tree` 后编号接着重启前继续递增；编号大于当前快照最大值返回 `NOT_FOUND`。
 4. **弹窗遮罩与透明拦截**：弹窗覆盖底层页面时底层折叠为 `[blocked by @30, +N nodes]`；透明可点击 View 自身被省略记 `+1 hidden`，同时下层按钮标 `blocked? by @<transparentRef>`。
 5. **文本字段分离**：同时带 `testId`、`contentDescription` 的图标按钮输出 `[id="…", label="…"]` 且无冒号值；`label` 与 `text` 相同时只输出 `text`。
 6. **特殊文本安全性**：节点文本与 `hint` 含 `: `、`#tag`、双引号、换行、Emoji 时，输出仍能通过标准 YAML 解析。
