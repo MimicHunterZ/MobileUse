@@ -88,14 +88,15 @@ internal class ViewProvider(
         val effectiveAlpha = accumulatedAlpha * view.alpha
 
         val scrollable = isScrollableView(view)
-        val actions = collectActions(view, scrollable)
+        val actions = collectActions(view, scrollable).toMutableList()
 
-        // Extract semantic fields (NodeAdapter first, then built-in descriptors)
+        // Extract semantic fields (NodeAdapter -> built-in descriptors -> accessibility fallback)
         var role: String? = null
         var text: String? = null
         var label: String? = null
         var hint: String? = null
         var value: String? = null
+        var checkedOverride: Boolean? = null
         var origin = "view"
         var testId = resolveTestId(view)
         var ext: MutableMap<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
@@ -121,13 +122,24 @@ internal class ViewProvider(
                 hint = view.hint?.toString()?.takeIf { it.isNotEmpty() }
             }
             label = view.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
+
+            val a11y = A11ySupport.readViewFallback(view)
+            if (a11y != null) {
+                if (text == null && a11y.text != null) text = a11y.text
+                if (value == null && a11y.value != null) value = a11y.value
+                if (label == null && a11y.label != null) label = a11y.label
+                if (view !is CompoundButton && a11y.checked != null) checkedOverride = a11y.checked
+                for (act in a11y.extraActions) {
+                    if (act !in actions) actions.add(act)
+                }
+            }
         }
 
         // label carries only extra information: drop it when it merely repeats the visible text
         if (label != null && label == text) label = null
         val state = NodeState(
             enabled = view.isEnabled,
-            checked = if (view is CompoundButton) view.isChecked else null,
+            checked = if (view is CompoundButton) view.isChecked else checkedOverride,
             selected = if (view.isSelected) true else null,
             focused = if (view.isFocused) true else null,
             scrollable = if (scrollable) true else null,
@@ -222,6 +234,15 @@ internal class ViewProvider(
                         list.add(snapshotVirtualNode(extra, boundsRect, visibility, ctx))
                     }
                 }
+            } else if (matchedAdapter == null && ctx.checkBudget()) {
+                val a11yChildren = A11ySupport.snapshotVirtualChildren(
+                    hostView = view,
+                    clipRect = clipRect,
+                    scrollBounds = scrollBounds,
+                    modalBlocker = modalBlocker,
+                    ctx = ctx,
+                )
+                list.addAll(a11yChildren)
             }
             list.takeIf { it.isNotEmpty() }
         } else {

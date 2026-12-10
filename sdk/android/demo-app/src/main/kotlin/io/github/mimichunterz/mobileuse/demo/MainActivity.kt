@@ -13,6 +13,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 
 class MainActivity : Activity() {
@@ -148,6 +149,23 @@ class MainActivity : Activity() {
                     MockCanvasWidget("Title", "自研引擎面板"),
                     MockCanvasWidget("Button", "立即体验", clickable = true, testTag = "canvas_cta"),
                 ),
+            ),
+        )
+
+        // 8d. Standard SeekBar (verifies built-in ProgressBar/SeekBar value extraction)
+        root.addView(
+            SeekBar(this).apply {
+                max = 100
+                progress = 65
+                contentDescription = "音量"
+            },
+        )
+
+        // 8e. Zero-config self-drawn View with AccessibilityNodeProvider (no NodeAdapter registered)
+        root.addView(
+            AccessibleChartView(
+                context = this,
+                bars = listOf("Q1营收" to 40, "Q2营收" to 85),
             ),
         )
 

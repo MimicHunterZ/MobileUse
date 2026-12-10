@@ -115,7 +115,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 - 单次树采集设软预算（默认 `150ms`，只计节点遍历，不含窗口查找），超过预算停止继续展开低优先分支并设 `truncated: true`，避免阻塞宿主 UI 造成 ANR / Watchdog。
 
 ### 4.2 多窗口采集顺序
-- **Android**：通过成熟纯 Java hidden API bypass 库（如 `AndroidHiddenApiBypass`，无 native `.so`）读 `WindowManagerGlobal.mViews` 获取当前进程全部活跃窗口根 View（Activity `DecorView`、`Dialog`、`BottomSheetDialog`、`PopupWindow` 的 `PopupDecorView`），过滤 `GONE` / 尚未 attach 的窗口，按窗口数组顺序（即 zOrder 从低到高）排列；若极端 ROM 反射失效，自动降级为 `ActivityLifecycleCallbacks` 追踪的当前顶层 Activity 窗口。
+- **Android**：通过成熟纯 Java hidden API bypass 库（如 `AndroidHiddenApiBypass`，无 native `.so`）读 `WindowManagerGlobal.mViews` 获取当前进程全部活跃窗口根 View（Activity `DecorView`、`Dialog`、`BottomSheetDialog`、`PopupWindow` 的 `PopupDecorView`），过滤非 `VISIBLE`（`GONE` / `INVISIBLE`）或尚未 attach 的窗口，按窗口数组顺序（即 zOrder 从低到高）排列；若极端 ROM 反射失效，自动降级为 `ActivityLifecycleCallbacks` 追踪的当前顶层 Activity 窗口。
 - **iOS**：遍历前台活跃 `UIWindowScene.windows`，过滤 `isHidden == true` 与 `alpha < 0.01` 的窗口，按 `windowLevel` 升序排列；软键盘区域额外通过 `UIKeyboardWillChangeFrameNotification` 记录（适配 iOS 16+ 独立进程键盘）。
 
 ### 4.3 `NodeProvider` 与节点描述
@@ -123,7 +123,9 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 - 单个 View / UIView 的语义字段提取按优先级取第一个命中：
   1. `NodeAdapter<T>`（自动发现的外部 debug 适配器）
   2. 内置描述器（`TextView`、`EditText`、`CompoundButton`、`RecyclerView`、`UILabel`、`UIButton`、`UITextField`、`UISwitch`、`UIScrollView` 等）
-  3. 无障碍语义（Android `AccessibilityNodeProvider` 虚拟节点 / `AccessibilityNodeInfo`；iOS `accessibilityElements`）
+  3. 无障碍语义（仅未命中 `NodeAdapter` 时触发）：
+     - 普通 View 语义兜底（只补空缺字段，不覆盖已提取值，且普通布局零开销）：`ProgressBar` / `SeekBar` 读 `progress/max` 作 `value`；API 30+ `stateDescription` 作 `value`；带 `AccessibilityDelegate` 的 View 调 `createAccessibilityNodeInfo()` 补齐缺失的 `text`、`value`（`stateDescription` / `rangeInfo`）、`label`、`checked`、`actions`。
+     - 虚拟子节点：Android `View.accessibilityNodeProvider`（如 `ExploreByTouchHelper`、合规自绘控件）自动展开虚拟子树，标 `origin: "a11y"`，由 `NodeRegistry` 在单次快照内按稳定 key 复用句柄；iOS 对应 `accessibilityElements`。
   4. 启发式反射（默认关闭，显式开启时标 `origin: "heuristic"`）
 - **显示名称 `simpleName`**：
   - View / UIKit：取 `simpleName`（匿名内部类回退到父类短名）。

@@ -26,6 +26,8 @@ public class NodeRegistry {
 
     private val idToObject = HashMap<Int, WeakReference<Any>>()
     private val objectToId = HashMap<IdentityKey, Int>()
+    /** Keeps lightweight virtual handles alive and deduplicated by stable key within a snapshot. */
+    private val virtualHandlesByKey = HashMap<String, Any>()
     private var nextId = 1
 
     public var hasSnapshot: Boolean = false
@@ -34,6 +36,7 @@ public class NodeRegistry {
     public fun beginSnapshot() {
         idToObject.clear()
         objectToId.clear()
+        virtualHandlesByKey.clear()
         nextId = 1
         hasSnapshot = true
     }
@@ -47,6 +50,17 @@ public class NodeRegistry {
         objectToId[key] = assigned
         idToObject[assigned] = WeakReference(target)
         return assigned
+    }
+
+    /**
+     * Registers or reuses a synthetic handle keyed by [virtualKey] within the current snapshot
+     * (so `keepRefs: true` calls such as `find` keep the exact same id). The handle is pinned
+     * until the next [beginSnapshot] and must only hold weak references to Android Views.
+     */
+    public fun idForVirtual(virtualKey: String, handleFactory: () -> Any): Pair<Int, Any> {
+        if (!hasSnapshot) beginSnapshot()
+        val handle = virtualHandlesByKey.getOrPut(virtualKey, handleFactory)
+        return idFor(handle) to handle
     }
 
     /** Returns the object's existing number in the current snapshot without assigning a new one. */
