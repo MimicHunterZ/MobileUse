@@ -133,7 +133,7 @@ function decodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
 
 export function emitKotlin(
   defs: readonly TypeDef[],
-  constants: { protocolVersion: number; maxFrameBytes: number },
+  constants: { protocolVersion: number; maxFrameBytes: number; methods: Record<string, string> },
 ): string {
   // Track which sealed interfaces each object or union implements
   const superInterfaces = new Map<string, string[]>();
@@ -191,6 +191,12 @@ export function emitKotlin(
     "public object ProtocolConstants {",
     `    public const val PROTOCOL_VERSION: Int = ${constants.protocolVersion}`,
     `    public const val MAX_FRAME_BYTES: Int = ${constants.maxFrameBytes}`,
+    "}",
+    "",
+    "public object ProtocolMethods {",
+    ...Object.entries(constants.methods).map(
+      ([name, value]) => `    public const val ${name}: String = "${value}"`,
+    ),
     "}",
     "",
   ];

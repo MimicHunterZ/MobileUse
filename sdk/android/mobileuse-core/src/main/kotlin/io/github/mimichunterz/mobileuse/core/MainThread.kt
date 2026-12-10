@@ -5,6 +5,7 @@ import android.os.Looper
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 public object MainThread {
@@ -17,8 +18,11 @@ public object MainThread {
         val latch = CountDownLatch(1)
         val resultRef = AtomicReference<T>()
         val errorRef = AtomicReference<Throwable>()
+        // Set on timeout so a block that has not started yet is skipped instead of running late.
+        val abandoned = AtomicBoolean(false)
 
         mainHandler.post {
+            if (abandoned.get()) return@post
             try {
                 resultRef.set(block())
             } catch (t: Throwable) {
@@ -29,6 +33,7 @@ public object MainThread {
         }
 
         if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+            abandoned.set(true)
             throw MobileUseException(
                 ErrorCode.TIMEOUT,
                 "Main thread UI task timed out after ${timeoutMs}ms",

@@ -43,6 +43,7 @@ export const ErrorCodeValues = [
   "DISCONNECTED",
   "TAP_MISSED",
   "NOT_DELIVERED",
+  "INTERNAL",
 ] as const;
 
 export const ErrorCodeSchema = Type.Union(

@@ -37,19 +37,16 @@ const MOBILEUSE_SOCKET_RE = /@(mobileuse_(\d+))\b/g;
 
 export class AdbBackend implements DeviceDiscoveryBackend {
   private readonly adbPath: string;
+  /** `ro.build.version.release` never changes while a device stays connected. */
+  private readonly osVersionCache = new Map<string, string>();
 
   constructor(adbPath = "adb") {
     this.adbPath = adbPath;
   }
 
+  /** Throws when adb itself fails so callers can tell "no devices" from "adb unavailable". */
   public async listDevices(): Promise<DiscoveredDevice[]> {
-    let stdout: string;
-    try {
-      const res = await this.execAdb(["devices", "-l"], 5000);
-      stdout = res.stdout;
-    } catch {
-      return [];
-    }
+    const { stdout } = await this.execAdb(["devices", "-l"], 5000);
 
     const devices: DiscoveredDevice[] = [];
     for (const rawLine of stdout.split(/\r?\n/)) {
@@ -74,15 +71,7 @@ export class AdbBackend implements DeviceDiscoveryBackend {
 
       let osVersion = "";
       if (state === "online") {
-        try {
-          const prop = await this.execAdb(
-            ["-s", id, "shell", "getprop", "ro.build.version.release"],
-            3000,
-          );
-          osVersion = prop.stdout.trim();
-        } catch {
-          osVersion = "";
-        }
+        osVersion = await this.readOsVersion(id);
       }
 
       devices.push({
@@ -94,7 +83,27 @@ export class AdbBackend implements DeviceDiscoveryBackend {
       });
     }
 
+    const seenIds = new Set(devices.map((d) => d.id));
+    for (const cachedId of this.osVersionCache.keys()) {
+      if (!seenIds.has(cachedId)) this.osVersionCache.delete(cachedId);
+    }
     return devices;
+  }
+
+  private async readOsVersion(deviceId: string): Promise<string> {
+    const cached = this.osVersionCache.get(deviceId);
+    if (cached !== undefined) return cached;
+    try {
+      const prop = await this.execAdb(
+        ["-s", deviceId, "shell", "getprop", "ro.build.version.release"],
+        3000,
+      );
+      const version = prop.stdout.trim();
+      this.osVersionCache.set(deviceId, version);
+      return version;
+    } catch {
+      return "";
+    }
   }
 
   public async listAppSockets(deviceId: string): Promise<DiscoveredSocket[]> {

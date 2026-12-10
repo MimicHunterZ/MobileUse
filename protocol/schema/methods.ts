@@ -1,0 +1,13 @@
+/**
+ * Wire method names between `mused` and the App-side SDK.
+ * Codegen emits these as `ProtocolMethods` constants for Kotlin and Swift.
+ */
+export const SdkMethod = {
+  SESSION_HELLO: "session.hello",
+  SESSION_WELCOME: "session.welcome",
+  SESSION_REJECT: "session.reject",
+  PING: "ping",
+  PONG: "pong",
+  UI_GET_TREE: "ui.getTree",
+} as const;
+export type SdkMethodName = (typeof SdkMethod)[keyof typeof SdkMethod];

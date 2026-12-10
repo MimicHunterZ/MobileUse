@@ -151,7 +151,7 @@ tree:
 | 7 | `TIMEOUT` |
 | 8 | `APP_NOT_FOREGROUND`、`DISCONNECTED` |
 | 9 | `TAP_MISSED`、`NOT_DELIVERED`（手势已执行，但没有落到目标上） |
-| 1 | 其他内部错误 |
+| 1 | `INTERNAL`（未预期的内部异常） |
 
 ## 6. 典型流程
 

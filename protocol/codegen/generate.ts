@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { MAX_FRAME_BYTES, PROTOCOL_SCHEMAS, PROTOCOL_VERSION } from "../schema/index.ts";
+import { MAX_FRAME_BYTES, PROTOCOL_SCHEMAS, PROTOCOL_VERSION, SdkMethod } from "../schema/index.ts";
 import { emitKotlin } from "./emit-kotlin.ts";
 import { emitSwift } from "./emit-swift.ts";
 import { buildIR } from "./ir.ts";
@@ -12,6 +12,7 @@ const ir = buildIR(PROTOCOL_SCHEMAS);
 const constants = {
   protocolVersion: PROTOCOL_VERSION,
   maxFrameBytes: MAX_FRAME_BYTES,
+  methods: SdkMethod,
 };
 
 const targets = [

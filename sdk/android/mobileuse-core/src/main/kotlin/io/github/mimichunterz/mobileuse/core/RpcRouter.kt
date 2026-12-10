@@ -89,7 +89,7 @@ public class RpcRouter {
             RpcErrorResponse(
                 id = request.id,
                 error = RpcError(
-                    code = ErrorCode.UNSUPPORTED,
+                    code = ErrorCode.INTERNAL,
                     message = t.message ?: t::class.java.simpleName,
                 ),
             )

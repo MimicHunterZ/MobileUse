@@ -3,7 +3,11 @@ import { closeSync, openSync, statSync, unlinkSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "@mimichunterz/mobileuse-mused";
-import { PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
+import {
+  type CliHelloParams,
+  DaemonMethod,
+  PROTOCOL_VERSION,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
 const START_LOCK_STALE_MS = 15_000;
@@ -123,7 +127,8 @@ export async function connectToDaemon(options: {
 
   const rpc = new RpcConnection(socket);
   try {
-    await rpc.request("cli.hello", { protocol: PROTOCOL_VERSION }, { timeoutMs: 3000 });
+    const hello: CliHelloParams = { protocol: PROTOCOL_VERSION };
+    await rpc.request(DaemonMethod.CLI_HELLO, hello, { timeoutMs: 3000 });
   } catch (err) {
     rpc.close();
     throw err;

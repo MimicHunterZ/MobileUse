@@ -42,6 +42,8 @@ import {
 } from "./ui.ts";
 
 export * from "./common.ts";
+export * from "./daemon.ts";
+export * from "./methods.ts";
 export * from "./rpc.ts";
 export * from "./session.ts";
 export * from "./ui.ts";

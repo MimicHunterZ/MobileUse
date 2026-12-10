@@ -8,7 +8,7 @@ import android.view.WindowManager
 import io.github.mimichunterz.mobileuse.core.ForegroundTracker
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
-internal object WindowInspector {
+internal object WindowRoots {
     @Volatile
     private var hiddenApiExempted = false
 

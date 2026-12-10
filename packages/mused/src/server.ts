@@ -1,10 +1,34 @@
 import { chmodSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
-import { createServer, type Server, type Socket } from "node:net";
+import { createConnection, createServer, type Server, type Socket } from "node:net";
 import {
+  type AppsListParams,
+  AppsListParamsSchema,
+  type AppsListResult,
+  type CliHelloParams,
+  CliHelloParamsSchema,
+  type CliHelloResult,
+  DaemonMethod,
+  type DaemonStatusResult,
+  type DaemonStopResult,
+  type DevicesListResult,
+  EmptyParamsSchema,
   isUiGetTreeResult,
   type JsonValue,
+  type LockAcquireParams,
+  LockAcquireParamsSchema,
+  type LockListResult,
+  type LockReleaseParams,
+  LockReleaseParamsSchema,
+  type LockReleaseResult,
+  type LockView,
   PROTOCOL_VERSION,
   type RpcRequest,
+  SdkMethod,
+  type TreeGetJsonResult,
+  type TreeGetParams,
+  TreeGetParamsSchema,
+  type TreeGetYamlResult,
+  validateSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { AdbBackend, type DeviceDiscoveryBackend } from "./adb-backend.ts";
@@ -16,6 +40,37 @@ import { Registry } from "./registry.ts";
 import { serializeTreeJson, serializeTreeYaml } from "./tree-service.ts";
 
 export const MUSED_VERSION = "0.1.0";
+
+const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
+/** Leaves room for the SDK's TIMEOUT error to reach the CLI before the CLI's own deadline fires. */
+const SDK_TIMEOUT_MARGIN_MS = 200;
+
+function parseParams<T>(
+  schema: Parameters<typeof validateSchema>[0],
+  params: unknown,
+  method: string,
+): T {
+  const checked = validateSchema<T>(schema, params ?? {});
+  if (!checked.ok) {
+    throw new RpcProtocolError(
+      "INVALID_ARGS",
+      `Invalid params for ${method}: ${checked.errors.join("; ")}`,
+    );
+  }
+  return checked.value;
+}
+
+/** Resolves true when another process is already accepting connections on the socket. */
+function isSocketAlive(socketPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = createConnection(socketPath);
+    probe.once("connect", () => {
+      probe.destroy();
+      resolve(true);
+    });
+    probe.once("error", () => resolve(false));
+  });
+}
 
 export interface MusedServerOptions {
   paths?: MusePaths;
@@ -50,6 +105,9 @@ export class MusedServer {
   public async start(): Promise<void> {
     ensureMuseHome(this.paths);
     if (existsSync(this.paths.socketPath)) {
+      if (await isSocketAlive(this.paths.socketPath)) {
+        throw new Error(`Another mused is already listening on ${this.paths.socketPath}`);
+      }
       try {
         unlinkSync(this.paths.socketPath);
       } catch {
@@ -119,26 +177,42 @@ export class MusedServer {
   }
 
   private async handleCliRequest(req: RpcRequest, signal: AbortSignal): Promise<JsonValue> {
-    const params = req.params ?? {};
+    return (await this.dispatchCliRequest(req, signal)) as unknown as JsonValue;
+  }
 
-    // Protocol version check for CLI handshake
-    if (req.method === "cli.hello") {
-      const clientProtocol = params.protocol;
-      if (clientProtocol !== PROTOCOL_VERSION) {
-        throw new RpcProtocolError(
-          "PROTOCOL_MISMATCH",
-          `CLI protocol ${String(clientProtocol)} is incompatible with mused protocol ${PROTOCOL_VERSION}`,
-          { expectedProtocol: PROTOCOL_VERSION },
-        );
+  private async dispatchCliRequest(
+    req: RpcRequest,
+    signal: AbortSignal,
+  ): Promise<
+    | CliHelloResult
+    | DaemonStatusResult
+    | DaemonStopResult
+    | DevicesListResult
+    | AppsListResult
+    | LockView
+    | LockReleaseResult
+    | LockListResult
+    | TreeGetYamlResult
+    | TreeGetJsonResult
+  > {
+    const method = req.method;
+    const noParams = () => parseParams(EmptyParamsSchema, req.params, method);
+
+    switch (method) {
+      case DaemonMethod.CLI_HELLO: {
+        const params = parseParams<CliHelloParams>(CliHelloParamsSchema, req.params, method);
+        if (params.protocol !== PROTOCOL_VERSION) {
+          throw new RpcProtocolError(
+            "PROTOCOL_MISMATCH",
+            `CLI protocol ${params.protocol} is incompatible with mused protocol ${PROTOCOL_VERSION}`,
+            { expectedProtocol: PROTOCOL_VERSION },
+          );
+        }
+        return { protocol: PROTOCOL_VERSION, daemonVersion: MUSED_VERSION };
       }
-      return {
-        protocol: PROTOCOL_VERSION,
-        daemonVersion: MUSED_VERSION,
-      };
-    }
 
-    switch (req.method) {
-      case "daemon.status":
+      case DaemonMethod.DAEMON_STATUS:
+        noParams();
         return {
           running: true,
           version: MUSED_VERSION,
@@ -150,7 +224,8 @@ export class MusedServer {
           locks: this.locks.list().length,
         };
 
-      case "daemon.stop":
+      case DaemonMethod.DAEMON_STOP:
+        noParams();
         // Reply first, then schedule graceful shutdown on next tick
         setImmediate(() => {
           void this.stop().finally(() => {
@@ -159,7 +234,8 @@ export class MusedServer {
         });
         return { stopping: true };
 
-      case "devices.list": {
+      case DaemonMethod.DEVICES_LIST: {
+        noParams();
         await this.appLink.refreshNow();
         const devices = this.registry.listDevices().map((d) => ({
           id: d.id,
@@ -169,82 +245,61 @@ export class MusedServer {
           state: d.state,
           lock: this.locks.getLockForDevice(d.id),
         }));
-        return { devices } as unknown as JsonValue;
+        return { devices };
       }
 
-      case "apps.list": {
+      case DaemonMethod.APPS_LIST: {
+        const params = parseParams<AppsListParams>(AppsListParamsSchema, req.params, method);
         await this.appLink.refreshNow();
-        const deviceId = typeof params.device === "string" ? params.device : undefined;
-        return {
-          apps: this.registry.listApps(deviceId),
-        } as unknown as JsonValue;
+        return { apps: this.registry.listApps(params.device) };
       }
 
-      case "lock.acquire": {
+      case DaemonMethod.LOCK_ACQUIRE: {
+        const params = parseParams<LockAcquireParams>(LockAcquireParamsSchema, req.params, method);
         await this.appLink.refreshNow();
-        const explicitDevice = typeof params.device === "string" ? params.device : undefined;
-        const dev = this.registry.resolveSingleDevice(explicitDevice);
-        const ttlMs =
-          typeof params.ttl === "string" ? parseDurationMs(params.ttl, "ttl") : undefined;
-        const note = typeof params.note === "string" ? params.note : undefined;
-        const view = this.locks.acquire(dev.id, { ttlMs, note });
-        return view as unknown as JsonValue;
+        const dev = this.registry.resolveSingleDevice(params.device);
+        const ttlMs = params.ttl !== undefined ? parseDurationMs(params.ttl, "ttl") : undefined;
+        return this.locks.acquire(dev.id, { ttlMs, note: params.note });
       }
 
-      case "lock.release": {
+      case DaemonMethod.LOCK_RELEASE: {
+        const params = parseParams<LockReleaseParams>(LockReleaseParamsSchema, req.params, method);
         const force = params.force === true;
-        const lockId = typeof params.lock === "string" ? params.lock : undefined;
-        let deviceId = typeof params.device === "string" ? params.device : undefined;
+        let deviceId = params.device;
         if (force && !deviceId) {
           await this.appLink.refreshNow();
           deviceId = this.registry.resolveSingleDevice().id;
         }
-        return this.locks.release({ lockId, deviceId, force }) as unknown as JsonValue;
+        return this.locks.release({ lockId: params.lock, deviceId, force });
       }
 
-      case "lock.list":
-        return { locks: this.locks.list() } as unknown as JsonValue;
+      case DaemonMethod.LOCK_LIST:
+        noParams();
+        return { locks: this.locks.list() };
 
-      case "tree.get":
-        return this.handleTreeGet(params, signal);
+      case DaemonMethod.TREE_GET: {
+        const params = parseParams<TreeGetParams>(TreeGetParamsSchema, req.params, method);
+        const timeoutMs = req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+        return this.handleTreeGet(params, timeoutMs, signal);
+      }
 
       default:
-        throw new RpcProtocolError("UNSUPPORTED", `Unknown mused method: ${req.method}`);
+        throw new RpcProtocolError("UNSUPPORTED", `Unknown mused method: ${method}`);
     }
   }
 
   private async handleTreeGet(
-    params: Record<string, JsonValue>,
+    params: TreeGetParams,
+    timeoutMs: number,
     signal: AbortSignal,
-  ): Promise<JsonValue> {
-    const lockId = typeof params.lock === "string" ? params.lock : undefined;
-    const explicitDevice = typeof params.device === "string" ? params.device : undefined;
-    const explicitApp = typeof params.app === "string" ? params.app : undefined;
+  ): Promise<TreeGetYamlResult | TreeGetJsonResult> {
+    const { rootId, depth } = params;
+    const explicitApp = params.app;
     const full = params.full === true;
-    const format = params.format === "json" ? "json" : "yaml";
-
-    let rootId: number | undefined;
-    if (params.rootId !== undefined) {
-      if (
-        typeof params.rootId !== "number" ||
-        !Number.isInteger(params.rootId) ||
-        params.rootId <= 0
-      ) {
-        throw new RpcProtocolError("INVALID_ARGS", "rootId must be a positive integer");
-      }
-      rootId = params.rootId;
-    }
-
-    let depth: number | undefined;
-    if (params.depth !== undefined) {
-      if (typeof params.depth !== "number" || !Number.isInteger(params.depth) || params.depth < 1) {
-        throw new RpcProtocolError("INVALID_ARGS", "--depth must be an integer >= 1");
-      }
-      depth = params.depth;
-    }
+    const format = params.format ?? "yaml";
 
     // Validate & renew lock, resolving bound device
-    const deviceId = this.locks.requireAndRenew(lockId, explicitDevice);
+    const deviceId = this.locks.requireAndRenew(params.lock, params.device);
 
     return this.locks.enqueue(deviceId, async () => {
       // Refresh if no app currently known on this device
@@ -252,8 +307,9 @@ export class MusedServer {
         await this.appLink.refreshNow();
       }
       const app = this.registry.resolveApp(deviceId, explicitApp);
-      const uiModule = app.hello.modules.find((m) => m.name === "ui");
-      if (!uiModule?.methods.includes("getTree")) {
+      const [moduleName, methodName] = SdkMethod.UI_GET_TREE.split(".");
+      const uiModule = app.hello.modules.find((m) => m.name === moduleName);
+      if (!methodName || !uiModule?.methods.includes(methodName)) {
         throw new RpcProtocolError(
           "UNSUPPORTED",
           `App ${app.appId} does not declare ui.getTree capability`,
@@ -265,8 +321,8 @@ export class MusedServer {
         ...(rootId !== undefined ? { rootId } : {}),
       };
 
-      const rawResult = await app.connection.request("ui.getTree", sdkParams, {
-        timeoutMs: 10_000,
+      const rawResult = await app.connection.request(SdkMethod.UI_GET_TREE, sdkParams, {
+        timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS),
         signal,
       });
 
@@ -277,18 +333,14 @@ export class MusedServer {
         );
       }
 
-      const snap = this.registry.snapshots.save(
-        this.registry.appSnapshotKey(app),
-        rawResult,
-        rootId,
-      );
+      const snap = this.registry.saveSnapshot(app, rawResult, rootId);
 
       if (format === "json") {
         return serializeTreeJson(snap.snapshotId, rawResult, {
           full,
           depth,
           explicitRoot: rootId !== undefined,
-        }) as unknown as JsonValue;
+        });
       }
 
       const yaml = serializeTreeYaml(snap.snapshotId, rawResult, {
@@ -300,7 +352,7 @@ export class MusedServer {
         snapshotId: snap.snapshotId,
         yaml,
         ...(rawResult.truncated ? { truncated: true } : {}),
-      } as unknown as JsonValue;
+      };
     });
   }
 }

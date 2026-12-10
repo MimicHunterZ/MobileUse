@@ -11,6 +11,7 @@ import {
   type JsonValue,
   PROTOCOL_VERSION,
   type RawNode,
+  SdkMethod,
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -111,7 +112,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       sdkConnections.push(rpc);
 
       rpc.onRequest(async (req) => {
-        if (req.method === "ui.getTree") {
+        if (req.method === SdkMethod.UI_GET_TREE) {
           const rootId = typeof req.params?.rootId === "number" ? req.params.rootId : undefined;
           if (rootId !== undefined) {
             const sub = findNodeById(SAMPLE_TREE.roots, rootId);
@@ -128,7 +129,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         throw new RpcProtocolError("UNSUPPORTED", `Unsupported method ${req.method}`);
       });
 
-      rpc.sendEvent("session.hello", {
+      rpc.sendEvent(SdkMethod.SESSION_HELLO, {
         protocol: PROTOCOL_VERSION,
         sdk: { version: "0.1.0", platform: "android" },
         app: { id: "com.example.demo", name: "Demo", version: "1.0.0", pid: 4242 },
@@ -246,15 +247,29 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(treeJson.data.snapshotId).toBe("snap_03");
     expect(treeJson.data.tree[0].bounds.width).toBe(1080);
 
-    // 9. conflicting -d and --lock -> INVALID_ARGS (exit 2)
+    // 9. SDK error -> NOT_FOUND (exit 3), and mused keeps serving afterwards
+    const missingRes = await run(["tree", "@999"], { MUSE_LOCK: lockId });
+    expect(missingRes.exitCode).toBe(3);
+    expect(JSON.parse(missingRes.stdout).error.code).toBe("NOT_FOUND");
+    await new Promise((resolve) => setImmediate(resolve));
+    expect((await run(["locks"])).exitCode).toBe(0);
+
+    // 10. conflicting -d and --lock -> INVALID_ARGS (exit 2)
     const conflictRes = await run(["tree", "-d", "other-device", "--lock", lockId]);
     expect(conflictRes.exitCode).toBe(2);
     expect(JSON.parse(conflictRes.stdout).error.code).toBe("INVALID_ARGS");
 
-    // 10. unlock
+    // 11. unlock
     const unlockRes = await run(["unlock"], { MUSE_LOCK: lockId });
     expect(unlockRes.exitCode).toBe(0);
     const locksRes = await run(["locks"]);
     expect(JSON.parse(locksRes.stdout).data.locks).toEqual([]);
+  });
+
+  it("refuses to start a second mused on a live socket", async () => {
+    const second = new MusedServer({ paths: resolveMusePaths(tmpHome), pollIntervalMs: 0 });
+    await expect(second.start()).rejects.toThrow(/already listening/);
+    const res = await runCli(["locks"], { paths: resolveMusePaths(tmpHome), env: {} });
+    expect(res.exitCode).toBe(0);
   });
 });

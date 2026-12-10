@@ -6,6 +6,15 @@ public enum ProtocolConstants {
     public static let maxFrameBytes: Int = 16777216
 }
 
+public enum ProtocolMethods {
+    public static let sessionHello = "session.hello"
+    public static let sessionWelcome = "session.welcome"
+    public static let sessionReject = "session.reject"
+    public static let ping = "ping"
+    public static let pong = "pong"
+    public static let uiGetTree = "ui.getTree"
+}
+
 public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
     case invalidArgs = "INVALID_ARGS"
     case ambiguous = "AMBIGUOUS"
@@ -21,6 +30,7 @@ public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
     case disconnected = "DISCONNECTED"
     case tapMissed = "TAP_MISSED"
     case notDelivered = "NOT_DELIVERED"
+    case `internal` = "INTERNAL"
 }
 
 public enum Platform: String, Codable, Equatable, Sendable, CaseIterable {

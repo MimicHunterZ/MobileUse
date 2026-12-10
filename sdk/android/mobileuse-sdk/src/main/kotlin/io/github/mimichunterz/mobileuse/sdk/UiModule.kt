@@ -12,6 +12,7 @@ import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.JsonString
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
+import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
@@ -21,7 +22,7 @@ internal class UiModule(
 ) : MobileUseModule {
     override val name: String = "ui"
     override val version: Int = 1
-    override val methods: List<String> = listOf("getTree")
+    override val methods: List<String> = listOf(GET_TREE)
 
     private lateinit var ctx: MobileUseContext
 
@@ -35,7 +36,7 @@ internal class UiModule(
         cancellation: RequestCancellation,
     ): JsonValue {
         return when (method) {
-            "getTree" -> handleGetTree(UiGetTreeParams.fromJson(JsonObject(params)))
+            GET_TREE -> handleGetTree(UiGetTreeParams.fromJson(JsonObject(params)))
             else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported ui method: $method")
         }
     }
@@ -70,7 +71,7 @@ internal class UiModule(
                 }
                 listOf(viewProvider.snapshotWindow(targetView, snapCtx, screenRect, modalBlocker = null))
             } else {
-                val windowRoots = WindowInspector.activeWindowRoots(ctx.foregroundTracker)
+                val windowRoots = WindowRoots.activeWindowRoots(ctx.foregroundTracker)
                 if (windowRoots.isEmpty()) {
                     throw MobileUseException(
                         ErrorCode.APP_NOT_FOREGROUND,
@@ -80,7 +81,7 @@ internal class UiModule(
 
                 // Determine the topmost modal window index so lower windows short-circuit as blocked
                 val topModalIndex = windowRoots.indexOfLast { idxView ->
-                    WindowInspector.isModalWindow(idxView)
+                    WindowRoots.isModalWindow(idxView)
                 }
                 val topModalInfo: Pair<Int, String>? = if (topModalIndex > 0) {
                     val modalRoot = windowRoots[topModalIndex]
@@ -101,5 +102,9 @@ internal class UiModule(
                 truncated = if (snapCtx.truncated) true else null,
             ).toJson()
         }
+    }
+
+    private companion object {
+        private val GET_TREE = ProtocolMethods.UI_GET_TREE.substringAfter('.')
     }
 }

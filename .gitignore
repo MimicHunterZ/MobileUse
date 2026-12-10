@@ -3,6 +3,11 @@
 .idea/
 .vscode/
 *.iml
+# Eclipse JDT / VS Code Java output
+bin/
+.project
+.classpath
+.settings/
 
 # Node
 node_modules/

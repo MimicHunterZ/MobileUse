@@ -3,10 +3,13 @@ import { createConnection } from "node:net";
 import {
   isSessionHelloParams,
   PROTOCOL_VERSION,
+  SdkMethod,
   type SessionHelloParams,
+  type SessionRejectParams,
+  type SessionWelcomeParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
-import type { DeviceDiscoveryBackend, DiscoveredSocket } from "./adb-backend.ts";
+import type { DeviceDiscoveryBackend, DiscoveredDevice, DiscoveredSocket } from "./adb-backend.ts";
 import type { ConnectedApp, Registry } from "./registry.ts";
 
 export interface AppLinkOptions {
@@ -26,6 +29,7 @@ export class AppLink {
 
   private readonly connectingKeys = new Set<string>();
   private pollTimer?: ReturnType<typeof setInterval>;
+  private inflightRefresh?: Promise<void>;
   private stopped = false;
 
   constructor(backend: DeviceDiscoveryBackend, registry: Registry, options: AppLinkOptions) {
@@ -57,9 +61,24 @@ export class AppLink {
     await this.backend.cleanupStaleForwards();
   }
 
-  public async refreshNow(): Promise<void> {
+  /** Concurrent callers share one in-flight scan so slow adb calls never pile up. */
+  public refreshNow(): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    this.inflightRefresh ??= this.scan().finally(() => {
+      this.inflightRefresh = undefined;
+    });
+    return this.inflightRefresh;
+  }
+
+  private async scan(): Promise<void> {
+    let devices: DiscoveredDevice[];
+    try {
+      devices = await this.backend.listDevices();
+    } catch {
+      // adb hiccup: keep the last known device list instead of dropping every device.
+      return;
+    }
     if (this.stopped) return;
-    const devices = await this.backend.listDevices();
     this.registry.updateDevices(devices);
 
     const onlineDevices = devices.filter((d) => d.state === "online");
@@ -117,22 +136,23 @@ export class AppLink {
       });
 
       if (hello.protocol !== PROTOCOL_VERSION) {
-        rpc.sendEvent("session.reject", {
+        const reject: SessionRejectParams = {
           code: "PROTOCOL_MISMATCH",
           message: `Protocol version ${hello.protocol} is incompatible with mused protocol ${PROTOCOL_VERSION}`,
           expectedProtocol: PROTOCOL_VERSION,
-        });
+        };
+        rpc.sendEvent(SdkMethod.SESSION_REJECT, reject);
         rpc.close();
         await forward.close();
         return;
       }
 
-      const sessionId = `sess_${randomBytes(6).toString("hex")}`;
-      rpc.sendEvent("session.welcome", {
+      const welcome: SessionWelcomeParams = {
         protocol: PROTOCOL_VERSION,
         daemonVersion: this.daemonVersion,
-        sessionId,
-      });
+        sessionId: `sess_${randomBytes(6).toString("hex")}`,
+      };
+      rpc.sendEvent(SdkMethod.SESSION_WELCOME, welcome);
 
       const connected: ConnectedApp = {
         socketKey,
@@ -143,6 +163,11 @@ export class AppLink {
         connection: rpc,
         forward,
       };
+      if (this.stopped) {
+        rpc.close();
+        await forward.close();
+        return;
+      }
       this.registry.registerApp(connected);
     } catch {
       // Socket may have closed before handshake completed; next scan will retry if still alive.
@@ -159,7 +184,7 @@ export class AppLink {
       }, timeoutMs);
 
       const off = rpc.onEvent((event) => {
-        if (event.method !== "session.hello") return;
+        if (event.method !== SdkMethod.SESSION_HELLO) return;
         clearTimeout(timer);
         off();
         if (!isSessionHelloParams(event.params)) {

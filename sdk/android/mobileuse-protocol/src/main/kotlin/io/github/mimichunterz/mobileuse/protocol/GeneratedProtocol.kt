@@ -8,6 +8,15 @@ public object ProtocolConstants {
     public const val MAX_FRAME_BYTES: Int = 16777216
 }
 
+public object ProtocolMethods {
+    public const val SESSION_HELLO: String = "session.hello"
+    public const val SESSION_WELCOME: String = "session.welcome"
+    public const val SESSION_REJECT: String = "session.reject"
+    public const val PING: String = "ping"
+    public const val PONG: String = "pong"
+    public const val UI_GET_TREE: String = "ui.getTree"
+}
+
 public enum class ErrorCode(public val wireValue: String) {
     INVALID_ARGS("INVALID_ARGS"),
     AMBIGUOUS("AMBIGUOUS"),
@@ -22,7 +31,8 @@ public enum class ErrorCode(public val wireValue: String) {
     APP_NOT_FOREGROUND("APP_NOT_FOREGROUND"),
     DISCONNECTED("DISCONNECTED"),
     TAP_MISSED("TAP_MISSED"),
-    NOT_DELIVERED("NOT_DELIVERED");
+    NOT_DELIVERED("NOT_DELIVERED"),
+    INTERNAL("INTERNAL");
 
     public fun toJson(): JsonValue = JsonString(wireValue)
 

@@ -58,7 +58,7 @@ flowchart LR
 
 ```text
 MobileUse/
-├── protocol/                 # 协议 schema（TypeBox，单一真源）+ 代码生成
+├── protocol/                 # 协议 schema（TypeBox，单一真源，含 SDK↔mused 与 CLI↔mused 方法名和参数）+ 代码生成
 │   ├── schema/
 │   ├── script-prelude/       #   两端共享的 JS 探针 prelude
 │   └── codegen/              #   JSON Schema → Kotlin / Swift（轻量自研，零第三方序列化依赖）
@@ -98,7 +98,7 @@ event     {method, params}                 // 无 id，单向推送（含 ping /
 ```
 
 - **方法命名空间**：`<module>.<method>`，例如 `ui.getTree`、`script.eval`、`source.resolve`。
-- **错误码**：全链路（SDK ↔ `mused` ↔ CLI）统一为单层字符串枚举，直接放在 `error.code`：`INVALID_ARGS`、`AMBIGUOUS`、`NOT_FOUND`（`data.kind: "device" | "app" | "node"`）、`OFFSCREEN`、`LOCK_REQUIRED`、`DEVICE_BUSY`、`ASSERTION_FAILED`、`UNSUPPORTED`、`PROTOCOL_MISMATCH`、`TIMEOUT`、`APP_NOT_FOREGROUND`、`DISCONNECTED`、`TAP_MISSED`、`NOT_DELIVERED`。CLI 退出码由 `error.code` 直接映射。
+- **错误码**：全链路（SDK ↔ `mused` ↔ CLI）统一为单层字符串枚举，直接放在 `error.code`：`INVALID_ARGS`、`AMBIGUOUS`、`NOT_FOUND`（`data.kind: "device" | "app" | "node"`）、`OFFSCREEN`、`LOCK_REQUIRED`、`DEVICE_BUSY`、`ASSERTION_FAILED`、`UNSUPPORTED`、`PROTOCOL_MISMATCH`、`TIMEOUT`、`APP_NOT_FOREGROUND`、`DISCONNECTED`、`TAP_MISSED`、`NOT_DELIVERED`、`INTERNAL`（未预期的内部异常）。CLI 退出码由 `error.code` 直接映射。
 
 ### 4.3 会话握手、心跳与能力声明
 

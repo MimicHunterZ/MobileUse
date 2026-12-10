@@ -10,6 +10,7 @@ import {
   type RpcMessage,
   type RpcRequest,
   type RpcSuccessResponse,
+  SdkMethod,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcCancelledError, RpcProtocolError } from "./errors.ts";
 import { encodeFrame, FrameDecoder } from "./framing.ts";
@@ -243,7 +244,7 @@ export class RpcConnection {
         // Previous ping still unacknowledged
         return;
       }
-      this.sendEvent("ping", { ts: Date.now() });
+      this.sendEvent(SdkMethod.PING, { ts: Date.now() });
       this.heartbeatTimeout = setTimeout(() => {
         this.heartbeatTimeout = undefined;
         this.close(
@@ -338,7 +339,7 @@ export class RpcConnection {
       } else {
         this.sendErrorResponse(
           req.id,
-          "UNSUPPORTED",
+          "INTERNAL",
           err instanceof Error ? err.message : String(err),
         );
       }
@@ -398,12 +399,12 @@ export class RpcConnection {
   }
 
   private handleEvent(event: RpcEvent): void {
-    if (event.method === "ping") {
+    if (event.method === SdkMethod.PING) {
       const ts = typeof event.params?.ts === "number" ? event.params.ts : Date.now();
-      this.sendEvent("pong", { ts });
+      this.sendEvent(SdkMethod.PONG, { ts });
       return;
     }
-    if (event.method === "pong") {
+    if (event.method === SdkMethod.PONG) {
       if (this.heartbeatTimeout) {
         clearTimeout(this.heartbeatTimeout);
         this.heartbeatTimeout = undefined;

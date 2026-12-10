@@ -1,5 +1,12 @@
 import { getDaemonMetadata, type MusePaths, parseDurationMs } from "@mimichunterz/mobileuse-mused";
-import type { JsonValue } from "@mimichunterz/mobileuse-protocol";
+import {
+  type AppsListParams,
+  DaemonMethod,
+  type JsonValue,
+  type LockAcquireParams,
+  type LockReleaseParams,
+  type TreeGetParams,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { connectToDaemon } from "./daemon-client.ts";
 import { exitCodeForError } from "./exit-codes.ts";
@@ -202,7 +209,7 @@ export async function runCli(
           };
         }
         try {
-          const data = await rpc.request("daemon.status", {}, { timeoutMs });
+          const data = await rpc.request(DaemonMethod.DAEMON_STATUS, {}, { timeoutMs });
           return {
             exitCode: 0,
             stdout: formatJson(
@@ -241,7 +248,7 @@ export async function runCli(
           };
         }
         try {
-          const data = await rpc.request("daemon.stop", {}, { timeoutMs });
+          const data = await rpc.request(DaemonMethod.DAEMON_STOP, {}, { timeoutMs });
           return {
             exitCode: 0,
             stdout: formatJson(
@@ -279,23 +286,27 @@ export async function runCli(
 
       switch (cmd) {
         case "devices":
-          data = await rpc.request("devices.list", {}, { timeoutMs });
+          data = await rpc.request(DaemonMethod.DEVICES_LIST, {}, { timeoutMs });
           break;
 
         case "apps":
-          data = await rpc.request("apps.list", { ...(device ? { device } : {}) }, { timeoutMs });
+          data = await rpc.request(
+            DaemonMethod.APPS_LIST,
+            { ...(device ? { device } : {}) } satisfies AppsListParams,
+            { timeoutMs },
+          );
           break;
 
         case "lock": {
           const ttl = getStringFlag(flags, "ttl");
           const note = getStringFlag(flags, "note");
           data = await rpc.request(
-            "lock.acquire",
+            DaemonMethod.LOCK_ACQUIRE,
             {
               ...(device ? { device } : {}),
               ...(ttl ? { ttl } : {}),
               ...(note ? { note } : {}),
-            },
+            } satisfies LockAcquireParams,
             { timeoutMs },
           );
           break;
@@ -304,19 +315,19 @@ export async function runCli(
         case "unlock": {
           const force = flags.get("force") === true;
           data = await rpc.request(
-            "lock.release",
+            DaemonMethod.LOCK_RELEASE,
             {
               ...(lock ? { lock } : {}),
               ...(device ? { device } : {}),
               ...(force ? { force: true } : {}),
-            },
+            } satisfies LockReleaseParams,
             { timeoutMs },
           );
           break;
         }
 
         case "locks":
-          data = await rpc.request("lock.list", {}, { timeoutMs });
+          data = await rpc.request(DaemonMethod.LOCK_LIST, {}, { timeoutMs });
           break;
 
         case "tree": {
@@ -349,7 +360,7 @@ export async function runCli(
           }
 
           data = await rpc.request(
-            "tree.get",
+            DaemonMethod.TREE_GET,
             {
               ...(lock ? { lock } : {}),
               ...(device ? { device } : {}),
@@ -358,7 +369,7 @@ export async function runCli(
               ...(full ? { full: true } : {}),
               ...(depth !== undefined ? { depth } : {}),
               format: formatRaw,
-            },
+            } satisfies TreeGetParams,
             { timeoutMs },
           );
 

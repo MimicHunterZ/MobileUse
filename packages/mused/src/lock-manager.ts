@@ -154,11 +154,14 @@ export class LockManager {
   public enqueue<T>(deviceId: string, task: () => Promise<T>): Promise<T> {
     const previous = this.queues.get(deviceId) ?? Promise.resolve();
     const run = previous.catch(() => undefined).then(task);
-    const tail = run.finally(() => {
-      if (this.queues.get(deviceId) === tail) {
-        this.queues.delete(deviceId);
-      }
-    });
+    // `tail` only tracks queue position; the caller observes failures through `run`.
+    const tail = run
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.queues.get(deviceId) === tail) {
+          this.queues.delete(deviceId);
+        }
+      });
     this.queues.set(deviceId, tail);
     return run;
   }

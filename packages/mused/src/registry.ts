@@ -1,7 +1,11 @@
-import type { SessionHelloParams } from "@mimichunterz/mobileuse-protocol";
+import type {
+  AppView,
+  SessionHelloParams,
+  UiGetTreeResult,
+} from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice, ForwardHandle } from "./adb-backend.ts";
-import { SnapshotStore } from "./tree-service.ts";
+import { SnapshotStore, type TreeSnapshot } from "./tree-service.ts";
 
 export interface ConnectedApp {
   /** Stable key for socket connection (`<deviceId>:<socketName>`). */
@@ -14,21 +18,12 @@ export interface ConnectedApp {
   forward?: ForwardHandle;
 }
 
-export interface AppSummaryView {
-  target: string;
-  deviceId: string;
-  appId: string;
-  name: string;
-  version: string;
-  pid: number;
-  platform: string;
-  modules: string[];
-}
+export type AppSummaryView = AppView;
 
 export class Registry {
   private readonly devices = new Map<string, DiscoveredDevice>();
   private readonly appsBySocketKey = new Map<string, ConnectedApp>();
-  public readonly snapshots = new SnapshotStore();
+  private readonly snapshots = new SnapshotStore();
 
   public updateDevices(list: DiscoveredDevice[]): void {
     const nextIds = new Set(list.map((d) => d.id));
@@ -90,11 +85,13 @@ export class Registry {
     this.appsBySocketKey.set(app.socketKey, app);
   }
 
+  /** Drops the app and releases its connection and forward. Safe to call repeatedly. */
   public unregisterApp(socketKey: string): void {
     const existing = this.appsBySocketKey.get(socketKey);
     if (!existing) return;
     this.appsBySocketKey.delete(socketKey);
     this.snapshots.clearApp(this.appSnapshotKey(existing));
+    existing.connection.close();
     void existing.forward?.close();
   }
 
@@ -181,14 +178,17 @@ export class Registry {
     return single;
   }
 
-  public appSnapshotKey(app: ConnectedApp): string {
+  public saveSnapshot(app: ConnectedApp, raw: UiGetTreeResult, rootId?: number): TreeSnapshot {
+    return this.snapshots.save(this.appSnapshotKey(app), raw, rootId);
+  }
+
+  private appSnapshotKey(app: ConnectedApp): string {
     return `${app.deviceId}/${app.appId}:${app.pid}`;
   }
 
   public closeAll(): void {
-    for (const [key, app] of [...this.appsBySocketKey.entries()]) {
+    for (const key of [...this.appsBySocketKey.keys()]) {
       this.unregisterApp(key);
-      app.connection.close();
     }
   }
 }
