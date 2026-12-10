@@ -36,6 +36,7 @@ import {
   NodeVisibilityOffscreenSchema,
   NodeVisibilitySchema,
   OffscreenDirectionSchema,
+  PageNodeSchema,
   RawNodeSchema,
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
@@ -89,6 +90,7 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   NodeVisibilityBlockedSchema,
   NodeVisibilitySchema,
   RawNodeSchema,
+  PageNodeSchema,
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
 ];

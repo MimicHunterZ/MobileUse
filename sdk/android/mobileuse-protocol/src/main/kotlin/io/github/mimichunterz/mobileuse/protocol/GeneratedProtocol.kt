@@ -772,6 +772,37 @@ public data class RawNode(
     }
 }
 
+public data class PageNode(
+    public val id: Int,
+    public val className: String,
+    public val simpleName: String,
+    public val rootId: Int? = null,
+    public val children: List<PageNode>? = null
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["id"] = JsonNumber.of(id)
+        map["className"] = JsonString(className)
+        map["simpleName"] = JsonString(simpleName)
+        rootId?.let { map["rootId"] = JsonNumber.of(it) }
+        children?.let { map["children"] = JsonArray(it.map { it.toJson() }) }
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): PageNode {
+            val obj = JsonCodec.asObject(value, "PageNode")
+            return PageNode(
+                id = JsonCodec.asInt(obj.require("id", "PageNode"), "PageNode.id"),
+                className = JsonCodec.asString(obj.require("className", "PageNode"), "PageNode.className"),
+                simpleName = JsonCodec.asString(obj.require("simpleName", "PageNode"), "PageNode.simpleName"),
+                rootId = obj.entries["rootId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "PageNode.rootId") },
+                children = obj.entries["children"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "PageNode.children").items.map { PageNode.fromJson(it) } }
+            )
+        }
+    }
+}
+
 public data class UiGetTreeParams(
     public val rootId: Int? = null,
     public val includeHidden: Boolean? = null,
@@ -800,12 +831,14 @@ public data class UiGetTreeParams(
 public data class UiGetTreeResult(
     public val screen: ScreenInfo,
     public val roots: List<RawNode>,
+    public val pages: List<PageNode>? = null,
     public val truncated: Boolean? = null
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["screen"] = screen.toJson()
         map["roots"] = JsonArray(roots.map { it.toJson() })
+        pages?.let { map["pages"] = JsonArray(it.map { it.toJson() }) }
         truncated?.let { map["truncated"] = JsonBool(it) }
         return JsonObject(map)
     }
@@ -816,6 +849,7 @@ public data class UiGetTreeResult(
             return UiGetTreeResult(
                 screen = ScreenInfo.fromJson(obj.require("screen", "UiGetTreeResult")),
                 roots = JsonCodec.asArray(obj.require("roots", "UiGetTreeResult"), "UiGetTreeResult.roots").items.map { RawNode.fromJson(it) },
+                pages = obj.entries["pages"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "UiGetTreeResult.pages").items.map { PageNode.fromJson(it) } },
                 truncated = obj.entries["truncated"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeResult.truncated") }
             )
         }

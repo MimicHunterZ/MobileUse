@@ -49,6 +49,12 @@ public class NodeRegistry {
         return assigned
     }
 
+    /** Returns the object's existing number in the current snapshot without assigning a new one. */
+    public fun existingIdFor(target: Any): Int? {
+        if (!hasSnapshot) return null
+        return objectToId[IdentityKey(target)]
+    }
+
     /** Returns the object numbered [id] in the current snapshot, or null if unknown or collected. */
     public fun resolve(id: Int): Any? = idToObject[id]?.get()
 }

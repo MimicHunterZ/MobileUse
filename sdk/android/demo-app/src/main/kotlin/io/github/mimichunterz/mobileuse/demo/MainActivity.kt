@@ -128,6 +128,29 @@ class MainActivity : Activity() {
             },
         )
 
+        // 8b. Custom self-drawn View subclass (verifies NodeAdapter superclass fallback + virtual children)
+        root.addView(
+            VipBadgeView(
+                context = this,
+                badgeTitle = "会员专属",
+                tags = listOf(
+                    BadgeTag("tag_vip", "VIP"),
+                    BadgeTag("tag_discount", "9折"),
+                ),
+            ),
+        )
+
+        // 8c. Mock embedded framework host (verifies external NodeProvider via ServiceLoader)
+        root.addView(
+            MockCanvasHostView(
+                context = this,
+                widgets = listOf(
+                    MockCanvasWidget("Title", "自研引擎面板"),
+                    MockCanvasWidget("Button", "立即体验", clickable = true, testTag = "canvas_cta"),
+                ),
+            ),
+        )
+
         // 9. Scrollable list with many items to trigger offscreen (+N below)
         val scrollList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

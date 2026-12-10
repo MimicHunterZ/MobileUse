@@ -645,6 +645,28 @@ public struct RawNode: Codable, Equatable, Sendable {
     }
 }
 
+public struct PageNode: Codable, Equatable, Sendable {
+    public let id: Int
+    public let className: String
+    public let simpleName: String
+    public let rootId: Int?
+    public let children: [PageNode]?
+
+    public init(
+        id: Int,
+        className: String,
+        simpleName: String,
+        rootId: Int? = nil,
+        children: [PageNode]? = nil
+    ) {
+        self.id = id
+        self.className = className
+        self.simpleName = simpleName
+        self.rootId = rootId
+        self.children = children
+    }
+}
+
 public struct UiGetTreeParams: Codable, Equatable, Sendable {
     public let rootId: Int?
     public let includeHidden: Bool?
@@ -664,15 +686,18 @@ public struct UiGetTreeParams: Codable, Equatable, Sendable {
 public struct UiGetTreeResult: Codable, Equatable, Sendable {
     public let screen: ScreenInfo
     public let roots: [RawNode]
+    public let pages: [PageNode]?
     public let truncated: Bool?
 
     public init(
         screen: ScreenInfo,
         roots: [RawNode],
+        pages: [PageNode]? = nil,
         truncated: Bool? = nil
     ) {
         self.screen = screen
         self.roots = roots
+        self.pages = pages
         self.truncated = truncated
     }
 }

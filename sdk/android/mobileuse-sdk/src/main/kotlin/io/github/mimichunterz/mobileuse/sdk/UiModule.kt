@@ -112,9 +112,16 @@ internal class UiModule : MobileUseModule {
                 }
             }
 
+            val pages = if (rootId == null) {
+                PageCollector.collect(ctx.foregroundTracker, registry)
+            } else {
+                null
+            }
+
             UiGetTreeResult(
                 screen = screen,
                 roots = roots,
+                pages = pages,
                 truncated = if (snapCtx.truncated) true else null,
             ).toJson()
         }

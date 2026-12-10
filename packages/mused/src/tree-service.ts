@@ -1,5 +1,6 @@
 import type {
   NodeVisibility,
+  PageNode,
   TreeCounters as ProtocolTreeCounters,
   RawNode,
   Rect,
@@ -128,8 +129,22 @@ function isStructuralNode(node: RawNode, isRoot: boolean): boolean {
   return false;
 }
 
-function shouldKeepNode(node: RawNode, isRoot: boolean): boolean {
+function collectPageAnchorIds(pages?: readonly PageNode[], into = new Set<number>()): Set<number> {
+  if (!pages) return into;
+  for (const page of pages) {
+    if (page.rootId !== undefined) into.add(page.rootId);
+    if (page.children) collectPageAnchorIds(page.children, into);
+  }
+  return into;
+}
+
+function shouldKeepNode(
+  node: RawNode,
+  isRoot: boolean,
+  pageAnchorIds: ReadonlySet<number>,
+): boolean {
   if (isRoot) return true;
+  if (pageAnchorIds.has(node.id)) return true;
   if (node.actions.length > 0) return true;
   if (getDisplayText(node) !== undefined) return true;
   if (node.label !== undefined && node.label.length > 0) return true;
@@ -167,13 +182,21 @@ function reduceNode(
   isExplicitRoot: boolean,
   parentScrollable: boolean,
   full: boolean,
+  pageAnchorIds: ReadonlySet<number>,
 ): ReduceOutcome {
   const counters = emptyCounters();
 
   if (full) {
     const children: DisplayNode[] = [];
     for (const child of node.children ?? []) {
-      const sub = reduceNode(child, false, false, Boolean(node.state.scrollable), true);
+      const sub = reduceNode(
+        child,
+        false,
+        false,
+        Boolean(node.state.scrollable),
+        true,
+        pageAnchorIds,
+      );
       children.push(...sub.kept);
     }
     return {
@@ -223,13 +246,13 @@ function reduceNode(
   const inScrollable = parentScrollable || Boolean(node.state.scrollable);
 
   for (const child of node.children ?? []) {
-    const sub = reduceNode(child, false, false, inScrollable, false);
+    const sub = reduceNode(child, false, false, inScrollable, false, pageAnchorIds);
     keptChildren.push(...sub.kept);
     mergeCounters(childCounters, sub.counters);
   }
 
   // Rule 5: Keep if explicit root or meets keep criteria.
-  if (isExplicitRoot || shouldKeepNode(node, isRoot)) {
+  if (isExplicitRoot || shouldKeepNode(node, isRoot, pageAnchorIds)) {
     return {
       kept: [{ node, counters: childCounters, collapsedBlocked: false, children: keptChildren }],
       counters: emptyCounters(),
@@ -274,10 +297,11 @@ export function buildDisplayTree(
 ): DisplayNode[] {
   const full = Boolean(options.full);
   const explicitRoot = Boolean(options.explicitRoot);
+  const pageAnchorIds = collectPageAnchorIds(raw.pages);
   let result: DisplayNode[] = [];
 
   for (const root of raw.roots) {
-    const reduced = reduceNode(root, true, explicitRoot, false, full);
+    const reduced = reduceNode(root, true, explicitRoot, false, full, pageAnchorIds);
     result.push(...reduced.kept);
   }
 
@@ -403,6 +427,23 @@ function buildYamlNode(display: DisplayNode, full: boolean): YAMLMap | Scalar {
   return new Scalar(key);
 }
 
+function buildYamlPageNode(page: PageNode): YAMLMap | Scalar {
+  const key =
+    page.rootId !== undefined
+      ? `${page.simpleName} @${page.id} [root=@${page.rootId}]`
+      : `${page.simpleName} @${page.id}`;
+  if (page.children && page.children.length > 0) {
+    const seq = new YAMLSeq();
+    for (const child of page.children) {
+      seq.add(buildYamlPageNode(child));
+    }
+    const map = new YAMLMap();
+    map.add(new Pair(key, seq));
+    return map;
+  }
+  return new Scalar(key);
+}
+
 /**
  * Serializes a tree snapshot into strictly valid raw YAML 1.2 (no app header, no coordinates).
  */
@@ -416,6 +457,13 @@ export function serializeTreeYaml(
 
   const rootMap = new YAMLMap();
   rootMap.add(new Pair("snapshotId", snapshotId));
+  if (raw.pages && raw.pages.length > 0) {
+    const pageSeq = new YAMLSeq();
+    for (const page of raw.pages) {
+      pageSeq.add(buildYamlPageNode(page));
+    }
+    rootMap.add(new Pair("pages", pageSeq));
+  }
   if (raw.truncated) {
     rootMap.add(new Pair("truncated", true));
   }
@@ -486,6 +534,7 @@ export function serializeTreeJson(
 ): {
   snapshotId: string;
   screen: ScreenInfo;
+  pages?: PageNode[];
   tree: JsonTreeNode[];
   counters?: Record<string, ProtocolTreeCounters>;
   truncated?: boolean;
@@ -496,6 +545,7 @@ export function serializeTreeJson(
   return {
     snapshotId,
     screen: raw.screen,
+    ...(raw.pages && raw.pages.length > 0 ? { pages: raw.pages } : {}),
     tree: displayRoots.map((r) => toJsonTreeNode(r, raw.screen)),
     ...(Object.keys(counters).length > 0 ? { counters } : {}),
     ...(raw.truncated ? { truncated: true } : {}),

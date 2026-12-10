@@ -1,6 +1,6 @@
 import { type Static, Type } from "@sinclair/typebox";
 import { PlatformSchema, ScreenInfoSchema } from "./common.ts";
-import { RawNodeSchema } from "./ui.ts";
+import { PageNodeSchema, RawNodeSchema } from "./ui.ts";
 
 /**
  * CLI ↔ `mused` contract. Only TypeScript speaks it, so these schemas are not fed to codegen.
@@ -203,6 +203,7 @@ export const TreeGetJsonResultSchema = Type.Object(
   {
     snapshotId: Type.String(),
     screen: ScreenInfoSchema,
+    pages: Type.Optional(Type.Array(PageNodeSchema)),
     tree: Type.Array(RawNodeSchema),
     /** Keyed by ref (`"@12"`); only nodes with at least one non-zero counter appear. */
     counters: Type.Optional(Type.Record(Type.String(), TreeCountersSchema)),

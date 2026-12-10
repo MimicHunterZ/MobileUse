@@ -64,7 +64,16 @@ interface UiGetTreeResult {
     windowOrigin?: { x: number; y: number }; // 分屏/小窗时相对屏幕原点偏移
   };
   roots: RawNode[];         // 按窗口 zOrder 从低到高排列，最后一项为最顶层窗口
+  pages?: PageNode[];       // 可选：页面控制器层级（Android: Activity/Fragment；iOS: UIViewController），与 View 树解耦但共用 NodeRegistry 编号
   truncated?: boolean;      // 超出主线程时间预算被部分截断时为 true
+}
+
+interface PageNode {
+  id: number;               // 快照内编号（经 NodeRegistry 分配，mused 换算为 @ref，可用于 props / script.eval / source.resolve）
+  className: string;        // 完整类名
+  simpleName: string;       // 简短类名（自带平台语义，如 MainActivity / HomeFragment / HomeViewController）
+  rootId?: number;          // 对应的根 View 节点 id（DecorView / Fragment.view / VC.view），用于标定 View 子树归属
+  children?: PageNode[];    // 嵌套子页面（子 Fragment / childViewControllers）
 }
 
 interface RawNode {
@@ -131,6 +140,11 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 
   - Compose 不读合并语义树：合并树会把子 `Text` 的文字并到 `Button` 上，与 View 侧「不做单文本子孙上提」规则冲突。
   - 通用规则：`label` 与 `text` 完全相同时省略 `label`。
+- **多框架混排演进约束（M2+ 按需补齐，M1 不提前引入）**：
+  1. **外层上下文传递**：`NodeProvider.snapshot(mount, ctx)` 需接收外层 `clipRect`、`accumulatedAlpha`、`modalBlocker`，确保嵌套的 Compose / Flutter 等子树能正确计算 `offscreen` / `blocked`。
+  2. **嵌套回交**：异构框架内部再嵌原生视图（如 Compose `AndroidView`、Flutter `PlatformView`）时，子 `NodeProvider` 可通过 `ctx` 回调默认宿主 Provider，不重复实现 View 遍历。
+  3. **非 View 节点解析**：`tree @ref` / `props` / `perform` 解析目标时不得强转 `as? View`，需统一走 `NodeProvider.resolve()` / `NodeHandle`。
+  4. **异步来源**：WebView 等跨进程异步框架落地时启用 `snapshotAsync` 并设独立截止时间。
 
 ### 4.4 `@ref` 编号（快照内编号 + 全局递增）
 **每次完整 `tree` 开启一份新快照，`@ref` 在同一 App 上全局递增、从不复用**：第一份快照用 `@1…@80`，下一份从 `@81` 起。Agent 只能使用最新快照的编号；旧快照的编号一律返回 `STALE_REF`，不会被静默解释成新快照里的另一个节点。
@@ -180,6 +194,11 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
      - **Android**：结合上层兄弟/窗口的 Z 值、`bounds` 覆盖关系与触摸消费能力（`clickable` / `focusable` / `OnTouchListener` / 模态窗口标志）推断拦截者，标记 `blocked(byId, byName, inferred: true)`。
    - 透明但会消费触摸的 Android View 本身是 `hidden`，仍可作为其他节点的 `byId` 拦截者。
 
+### 4.6 页面归属采集（`pages`）
+- **不混入 UI 节点树**：页面控制器（Android `Activity` / `Fragment`，iOS `UIViewController`）没有屏幕几何（`bounds` / `clip` / `blocked`），不进入 `ViewProvider` / `UIKitProvider` 遍历，避免污染可见性与遮挡计算。
+- **独立 `pages` 字段 + 共用 `NodeRegistry`**：由 `UiModule` 在采集窗口时一并收集页面控制器层级，通过 `NodeRegistry.idFor(...)` 分配快照内编号，并记录各自对应的根 View 编号 `rootId`（`DecorView` / `Fragment.view` / `UIViewController.view`）。多窗口或模态弹出页作为 `pages` 的多个顶层项。
+- **用途**：Agent 既可通过 `root=@ref` 直接看出任意 View 子树归属哪个页面，也可直接对页面控制器自身的 `@ref` 调用 `props`、`script.eval`（查 `ViewModel`/字段）或 `source.resolve`。
+
 ## 5. `mused` 侧压缩算法与裸 YAML 序列化
 
 ### 5.1 快照缓存
@@ -196,7 +215,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 5. **节点保留条件**（满足任一即保留）：
    - 可交互：`actions` 非空；
    - 带信息：`text` / `label` / `hint` / `value` 非空（空字符串 `""` 不算）；`testId` 单独存在不算（大量布局容器带 resource id，算入会让折叠失效），可用 `find --id` 定位；
-   - 结构性：窗口根、滚动容器（`state.scrollable`）、弹窗、Tab、外部 `NodeProvider` 挂载点（如 `AndroidComposeView`、未来的 WebView）；
+   - 结构性：窗口根、滚动容器（`state.scrollable`）、弹窗、Tab、外部 `NodeProvider` 挂载点（如 `AndroidComposeView`、未来的 WebView）、被 `pages` 中 `rootId` 引用的页面锚点（保证 `root=@ref` 在压缩树中始终可对应）；
    - 单个被遮挡的可见节点（保留并附 `blocked[?] by @<byId> (<byName>)`）。
 6. **折叠纯布局包装层**：不满足保留条件的节点移除自身，将其保留子节点上提到父级，并向父级累加 `foldedCount`。
 7. **`--depth N` 截断**：窗口根（或显式 `@ref` 根）深度为 `1`（`N >= 1`），在压缩后的树上限制深度，被截断的保留后代在父节点标注 `+<N> deeper`。
@@ -209,7 +228,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 ### 5.3 裸 YAML 序列化规范
 要求产出 **100% 合法 YAML 1.2**（使用标准 YAML 序列化库生成，不手写易漏的黑名单转义），同时不包含 `app` 与任何坐标：
 
-- **顶层结构**：固定为 `snapshotId`、`truncated`（仅超预算为 `true` 时输出）与 `tree`。
+- **顶层结构**：固定为 `snapshotId`、`pages`（仅 SDK 返回页面信息时输出，树形展示页面控制器的 `@ref` 及 `root=@ref` 锚点）、`truncated`（仅超预算为 `true` 时输出）与 `tree`。
 - **文本长度截断**：为省 token 并彻底规避 YAML 1.2 隐式键 1024 字符上限，树输出中的单个文本字段（`text`、`value`、`label`、`hint`、`testId`）超过 **160 字符**时自动截断为 `前160字…(len=N)`；完整全文通过 `muse props @ref` 获取。
 - **节点键格式**：`<simpleName> @<id>[ [<meta>]]`，由 YAML 序列化库自动处理混淆类名（如 `$` 开头）或特殊字符引号转义。
   - `<meta>` 字段按固定顺序输出（保证金样稳定）：
@@ -231,19 +250,22 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 
 ```yaml
 snapshotId: snap_01
+pages:
+  - MainActivity @1 [root=@3]:
+      - HomeFragment @2 [root=@5]
 tree:
-  - DecorView @1:
-      - ImageButton @2 [id="back_btn", label="返回", click]
-      - EditText @4 [id="input_user", hint="用户名", focused, setText]: "alice"
+  - DecorView @3:
+      - ImageButton @4 [id="back_btn", label="返回", click]
+      - EditText @6 [id="input_user", hint="用户名", focused, setText]: "alice"
       - LinearLayout @5 [click]:
-          - TextView @6: "登录"
-      - MaterialButton @7 [disabled, click]: "获取验证码"
-      - RecyclerView @8 [scroll, +3 folded, +12 below]:
-          - CouponCardView @9 [click]:
-              - TextView @10: "价格: ¥99"
-              - SwitchCompat @11 [checked, click]
-      - TextView @12 [click, blocked? by @30 (DialogMaskView)]: "提交"
-      - FrameLayout @13 [blocked? by @30, +42 nodes]
+          - TextView @7: "登录"
+      - MaterialButton @8 [disabled, click]: "获取验证码"
+      - RecyclerView @9 [scroll, +3 folded, +12 below]:
+          - CouponCardView @10 [click]:
+              - TextView @11: "价格: ¥99"
+              - SwitchCompat @12 [checked, click]
+      - TextView @13 [click, blocked? by @30 (DialogMaskView)]: "提交"
+      - FrameLayout @14 [blocked? by @30, +42 nodes]
 ```
 
 ## 6. 错误码

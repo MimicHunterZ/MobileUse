@@ -154,46 +154,74 @@ internal class ViewProvider(
         }
 
         val childrenNodes = if (
-            view is ViewGroup &&
             visibility !is NodeVisibilityHidden &&
             ctx.checkBudget()
         ) {
-            val nextClip = if (view.clipChildren) {
-                val intersected = AndroidRect(clipRect)
-                if (!intersected.intersect(boundsRect)) {
-                    AndroidRect(0, 0, 0, 0)
+            val list = ArrayList<RawNode>()
+            if (view is ViewGroup) {
+                val nextClip = if (view.clipChildren) {
+                    val intersected = AndroidRect(clipRect)
+                    if (!intersected.intersect(boundsRect)) {
+                        AndroidRect(0, 0, 0, 0)
+                    } else {
+                        intersected
+                    }
                 } else {
-                    intersected
+                    clipRect
                 }
-            } else {
-                clipRect
-            }
-            val nextScrollBounds = if (scrollable) boundsRect else scrollBounds
-            val childCount = view.childCount
-            val list = ArrayList<RawNode>(childCount)
-            val allChildren = (0 until childCount).map { view.getChildAt(it) }
+                val nextScrollBounds = if (scrollable) boundsRect else scrollBounds
+                val childCount = view.childCount
+                val allChildren = (0 until childCount).map { view.getChildAt(it) }
 
-            for (i in 0 until childCount) {
-                if (!ctx.checkBudget()) break
-                val child = allChildren[i]
-                // Delegate to higher-priority NodeProvider (e.g. ComposeProvider) if claimed
-                val delegate = delegates.firstOrNull { it.claims(child) }
-                if (delegate != null) {
-                    delegate.snapshot(child, ctx)?.let { list.add(it) }
-                    continue
+                for (i in 0 until childCount) {
+                    if (!ctx.checkBudget()) break
+                    val child = allChildren[i]
+                    // Delegate to higher-priority NodeProvider (e.g. ComposeProvider) if claimed
+                    val delegate = delegates.firstOrNull { it.claims(child) }
+                    if (delegate != null) {
+                        delegate.snapshot(child, ctx)?.let { list.add(it) }
+                        continue
+                    }
+                    val siblingsAbove = if (i + 1 < childCount) allChildren.subList(i + 1, childCount) else emptyList()
+                    list.add(
+                        snapshotView(
+                            view = child,
+                            ctx = ctx,
+                            clipRect = nextClip,
+                            scrollBounds = nextScrollBounds,
+                            accumulatedAlpha = effectiveAlpha,
+                            modalBlocker = null,
+                            higherSiblings = siblingsAbove,
+                        ),
+                    )
                 }
-                val siblingsAbove = if (i + 1 < childCount) allChildren.subList(i + 1, childCount) else emptyList()
-                list.add(
-                    snapshotView(
-                        view = child,
-                        ctx = ctx,
-                        clipRect = nextClip,
-                        scrollBounds = nextScrollBounds,
-                        accumulatedAlpha = effectiveAlpha,
-                        modalBlocker = null,
-                        higherSiblings = siblingsAbove,
-                    ),
-                )
+            }
+            if (matchedAdapter != null && ctx.checkBudget()) {
+                @Suppress("UNCHECKED_CAST")
+                val extraChildren = (matchedAdapter as NodeAdapter<Any>).children(view)
+                for (extra in extraChildren) {
+                    if (!ctx.checkBudget()) break
+                    val delegate = delegates.firstOrNull { it.claims(extra) }
+                    if (delegate != null) {
+                        delegate.snapshot(extra, ctx)?.let { list.add(it) }
+                        continue
+                    }
+                    if (extra is View) {
+                        list.add(
+                            snapshotView(
+                                view = extra,
+                                ctx = ctx,
+                                clipRect = clipRect,
+                                scrollBounds = scrollBounds,
+                                accumulatedAlpha = effectiveAlpha,
+                                modalBlocker = modalBlocker,
+                                higherSiblings = emptyList(),
+                            ),
+                        )
+                    } else {
+                        list.add(snapshotVirtualNode(extra, boundsRect, visibility, ctx))
+                    }
+                }
             }
             list.takeIf { it.isNotEmpty() }
         } else {
@@ -303,8 +331,98 @@ internal class ViewProvider(
             view.canScrollHorizontally(-1)
     }
 
-    private fun findAdapter(view: View): NodeAdapter<*>? {
-        return adapters.firstOrNull { it.targetType.isInstance(view) }
+    private fun snapshotVirtualNode(
+        target: Any,
+        parentBounds: AndroidRect,
+        parentVisibility: NodeVisibility?,
+        ctx: SnapshotContext,
+    ): RawNode {
+        val id = ctx.registry.idFor(target)
+        val className = target.javaClass.name
+        val simpleName = resolveSimpleName(target.javaClass)
+
+        var role: String? = null
+        var text: String? = null
+        var label: String? = null
+        var hint: String? = null
+        var value: String? = null
+        var testId: String? = null
+        var origin = "adapter"
+        var ext: MutableMap<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
+
+        val matchedAdapter = findAdapter(target)
+        if (matchedAdapter != null) {
+            val builder = NodeMetadataBuilder()
+            @Suppress("UNCHECKED_CAST")
+            (matchedAdapter as NodeAdapter<Any>).describe(target, builder)
+            role = builder.role
+            text = builder.text
+            label = builder.label
+            hint = builder.hint
+            value = builder.value
+            testId = builder.testId
+            if (builder.ext.isNotEmpty()) {
+                ext = builder.ext
+            }
+            origin = "adapter:${matchedAdapter.javaClass.simpleName}"
+        }
+        if (label != null && label == text) label = null
+
+        val childrenNodes = if (matchedAdapter != null && ctx.checkBudget()) {
+            @Suppress("UNCHECKED_CAST")
+            val nested = (matchedAdapter as NodeAdapter<Any>).children(target)
+            if (nested.isEmpty()) {
+                null
+            } else {
+                val list = ArrayList<RawNode>(nested.size)
+                for (child in nested) {
+                    if (!ctx.checkBudget()) break
+                    list.add(snapshotVirtualNode(child, parentBounds, parentVisibility, ctx))
+                }
+                list.takeIf { it.isNotEmpty() }
+            }
+        } else {
+            null
+        }
+
+        return RawNode(
+            id = id,
+            className = className,
+            simpleName = simpleName,
+            role = role,
+            text = text,
+            label = label,
+            hint = hint,
+            value = value,
+            testId = testId,
+            bounds = Rect(
+                x = parentBounds.left.toDouble(),
+                y = parentBounds.top.toDouble(),
+                width = parentBounds.width().toDouble(),
+                height = parentBounds.height().toDouble(),
+            ),
+            state = NodeState(enabled = true),
+            visibility = parentVisibility,
+            actions = emptyList(),
+            origin = origin,
+            ext = ext,
+            children = childrenNodes,
+        )
+    }
+
+    /**
+     * Resolves the most specific adapter for [target]: walks the concrete superclass chain first,
+     * then falls back to interface matches. Unregistered subclasses automatically inherit their
+     * nearest registered superclass adapter.
+     */
+    private fun findAdapter(target: Any): NodeAdapter<*>? {
+        if (adapters.isEmpty()) return null
+        var current: Class<*>? = target.javaClass
+        while (current != null) {
+            adapters.firstOrNull { it.targetType == current }?.let { return it }
+            current = current.superclass
+        }
+        return adapters.firstOrNull { it.targetType.isInstance(target) }
     }
 
     private fun resolveTestId(view: View): String? {

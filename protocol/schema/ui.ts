@@ -110,6 +110,30 @@ export const RawNodeSchema: TSchema = Type.Recursive(
   { $id: "RawNode" },
 );
 
+export interface PageNode {
+  id: number;
+  className: string;
+  simpleName: string;
+  /** Snapshot-local id of the root View owned by this page (e.g. DecorView / Fragment.view / VC.view). */
+  rootId?: number;
+  children?: PageNode[];
+}
+
+export const PageNodeSchema: TSchema = Type.Recursive(
+  (Self) =>
+    Type.Object(
+      {
+        id: Type.Integer(),
+        className: Type.String(),
+        simpleName: Type.String(),
+        rootId: Type.Optional(Type.Integer()),
+        children: Type.Optional(Type.Array(Self)),
+      },
+      { additionalProperties: false },
+    ),
+  { $id: "PageNode" },
+);
+
 export const UiGetTreeParamsSchema = Type.Object(
   {
     /** Snapshot-local node id (mused converts the CLI's global @ref before sending). */
@@ -129,6 +153,7 @@ export const UiGetTreeResultSchema = Type.Object(
   {
     screen: ScreenInfoSchema,
     roots: Type.Array(RawNodeSchema),
+    pages: Type.Optional(Type.Array(PageNodeSchema)),
     truncated: Type.Optional(Type.Boolean()),
   },
   { $id: "UiGetTreeResult", additionalProperties: false },
@@ -136,5 +161,6 @@ export const UiGetTreeResultSchema = Type.Object(
 export type UiGetTreeResult = {
   screen: Static<typeof ScreenInfoSchema>;
   roots: RawNode[];
+  pages?: PageNode[];
   truncated?: boolean;
 };

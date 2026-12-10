@@ -253,4 +253,48 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     expect(json.counters).toEqual({ "@1": { folded: 1, hidden: 1 } });
     expect(json.tree[0]).not.toHaveProperty("metaCounters");
   });
+
+  it("serializes pages hierarchy and preserves pure-layout fragment root anchors", () => {
+    const raw: UiGetTreeResult = {
+      screen: baseScreen,
+      pages: [
+        {
+          id: 10,
+          className: "com.example.MainActivity",
+          simpleName: "MainActivity",
+          rootId: 1,
+          children: [
+            {
+              id: 11,
+              className: "com.example.HomeFragment",
+              simpleName: "HomeFragment",
+              rootId: 2,
+            },
+          ],
+        },
+      ],
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "DecorView",
+          children: [
+            makeNode({
+              id: 2,
+              simpleName: "FrameLayout",
+              children: [makeNode({ id: 3, simpleName: "TextView", text: "首页" })],
+            }),
+          ],
+        }),
+      ],
+    };
+    const yaml = serializeTreeYaml("snap_07", raw);
+    const parsed = parseYaml(yaml) as Record<string, unknown>;
+    expect(parsed.snapshotId).toBe("snap_07");
+    expect(yaml).toContain("MainActivity @10 [root=@1]:");
+    expect(yaml).toContain("HomeFragment @11 [root=@2]");
+    // FrameLayout @2 is referenced by HomeFragment.rootId, so it must NOT be folded away
+    expect(yaml).toContain("FrameLayout @2:");
+    const json = serializeTreeJson("snap_07", raw);
+    expect(json.pages).toEqual(raw.pages);
+  });
 });

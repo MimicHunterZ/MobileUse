@@ -1,4 +1,4 @@
-import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
 interface SnapshotRange {
@@ -76,6 +76,16 @@ export class RefSpace {
       if (node.children) out.children = node.children.map(mapNode);
       return out;
     };
-    return { ...raw, roots: raw.roots.map(mapNode) };
+    const mapPage = (page: PageNode): PageNode => {
+      const out: PageNode = { ...page, id: toGlobal(page.id) };
+      if (page.rootId !== undefined) out.rootId = toGlobal(page.rootId);
+      if (page.children) out.children = page.children.map(mapPage);
+      return out;
+    };
+    return {
+      ...raw,
+      roots: raw.roots.map(mapNode),
+      ...(raw.pages ? { pages: raw.pages.map(mapPage) } : {}),
+    };
   }
 }
