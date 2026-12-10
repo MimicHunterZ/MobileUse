@@ -15,8 +15,6 @@ public class MobileUseContext(
     public val application: Application,
     public val registry: NodeRegistry,
     public val foregroundTracker: ForegroundTracker,
-    public val providers: List<NodeProvider>,
-    public val adapters: List<NodeAdapter<*>>,
 )
 
 public class RpcRouter {

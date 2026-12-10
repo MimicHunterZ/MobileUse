@@ -24,9 +24,12 @@ import io.github.mimichunterz.mobileuse.protocol.OffscreenDirection
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.Rect
 
+/**
+ * @param delegates providers for other UI frameworks embedded in the View tree, highest priority first.
+ */
 internal class ViewProvider(
-    private val otherProviders: () -> List<NodeProvider>,
-    private val adapters: () -> List<NodeAdapter<*>>,
+    private val delegates: List<NodeProvider>,
+    private val adapters: List<NodeAdapter<*>>,
 ) : NodeProvider {
     override val id: String = "view"
     override val priority: Int = 0
@@ -171,7 +174,7 @@ internal class ViewProvider(
                 if (!ctx.checkBudget()) break
                 val child = allChildren[i]
                 // Delegate to higher-priority NodeProvider (e.g. ComposeProvider) if claimed
-                val delegate = otherProviders().firstOrNull { it !== this && it.claims(child) }
+                val delegate = delegates.firstOrNull { it.claims(child) }
                 if (delegate != null) {
                     delegate.snapshot(child, ctx)?.let { list.add(it) }
                     continue
@@ -298,7 +301,7 @@ internal class ViewProvider(
     }
 
     private fun findAdapter(view: View): NodeAdapter<*>? {
-        return adapters().firstOrNull { it.targetType.isInstance(view) }
+        return adapters.firstOrNull { it.targetType.isInstance(view) }
     }
 
     private fun resolveResourceId(view: View): String? {

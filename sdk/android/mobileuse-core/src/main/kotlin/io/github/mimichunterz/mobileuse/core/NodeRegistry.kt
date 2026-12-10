@@ -12,7 +12,6 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 public class NodeRegistry {
     private data class RefRecord(val id: Int, val reuseEpoch: Int)
-    public data class VirtualKey(val providerId: String, val localKey: String)
 
     private class TrackedViewRef(
         val id: Int,
@@ -23,8 +22,6 @@ public class NodeRegistry {
     private val nextId = AtomicInteger(1)
     private val viewRefQueue = ReferenceQueue<View>()
     private val idToView = ConcurrentHashMap<Int, TrackedViewRef>()
-    private val virtualKeyToId = ConcurrentHashMap<VirtualKey, Int>()
-    private val idToVirtualKey = ConcurrentHashMap<Int, VirtualKey>()
 
     public fun idForView(view: View, reuseEpoch: Int = 0): Int {
         drainDeadViews()
@@ -60,22 +57,6 @@ public class NodeRegistry {
             return null
         }
         return view
-    }
-
-    public fun idForVirtual(providerId: String, localKey: String): Int {
-        val key = VirtualKey(providerId, localKey)
-        return virtualKeyToId.computeIfAbsent(key) {
-            val id = nextId.getAndIncrement()
-            idToVirtualKey[id] = key
-            id
-        }
-    }
-
-    public fun resolveVirtual(id: Int): VirtualKey? = idToVirtualKey[id]
-
-    public fun invalidateVirtual(id: Int) {
-        val key = idToVirtualKey.remove(id) ?: return
-        virtualKeyToId.remove(key)
     }
 
     public fun drainDeadViews() {

@@ -12,33 +12,19 @@ import io.github.mimichunterz.mobileuse.core.NodeProvider
 import java.util.ServiceLoader
 
 public object MobileUseSdk {
+    private fun <T> loadServices(type: Class<T>): List<T> =
+        try {
+            ServiceLoader.load(type).toList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+
     public fun init(application: Application) {
-        val discoveredProviders = ArrayList<NodeProvider>()
-        val discoveredAdapters = ArrayList<NodeAdapter<*>>()
-
-        try {
-            ServiceLoader.load(NodeProvider::class.java).forEach { discoveredProviders.add(it) }
-        } catch (_: Throwable) {
-        }
-        try {
-            ServiceLoader.load(NodeAdapter::class.java).forEach { discoveredAdapters.add(it) }
-        } catch (_: Throwable) {
-        }
-
-        lateinit var viewProvider: ViewProvider
-        viewProvider = ViewProvider(
-            otherProviders = { discoveredProviders },
-            adapters = { discoveredAdapters },
+        val viewProvider = ViewProvider(
+            delegates = loadServices(NodeProvider::class.java).sortedByDescending { it.priority },
+            adapters = loadServices(NodeAdapter::class.java),
         )
-        discoveredProviders.add(viewProvider)
-
-        val uiModule = UiModule(viewProvider)
-        MobileUseCore.start(
-            application = application,
-            modules = listOf(uiModule),
-            providers = discoveredProviders,
-            adapters = discoveredAdapters,
-        )
+        MobileUseCore.start(application = application, modules = listOf(UiModule(viewProvider)))
     }
 }
 
