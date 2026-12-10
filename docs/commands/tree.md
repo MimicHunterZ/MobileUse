@@ -12,7 +12,7 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json]
 |---|---|
 | `muse` CLI | 参数解析、将 `mused` 返回的 RPC 结果按模式输出为裸 YAML 或统一 JSON 信封 |
 | `mused` | 校验设备锁、向 SDK 发 `ui.getTree`、缓存完整快照（生成 `snapshotId`）、执行压缩与 YAML 序列化、在 `--format json` 时统一换算像素 `bounds` |
-| SDK | 主线程采集节点树与三态可见性、通过 `NodeRegistry` 分配稳定的整数 `@ref`、附带实时 `screen` 参数 |
+| SDK | 主线程采集节点树与三态可见性、通过 `NodeRegistry` 按快照分配整数 `@ref`、附带实时 `screen` 参数 |
 
 **为什么压缩和 YAML 序列化放在 `mused` 而不是 SDK**：
 1. 规则只用 TypeScript 写一份，避免 Android / iOS 双端漂移；
@@ -28,7 +28,7 @@ sequenceDiagram
   participant SDK as App SDK
   CLI->>D: tree {rootRef?, full, depth?, format}
   D->>D: 校验锁 & 排队
-  D->>SDK: ui.getTree {rootId?, includeHidden: true}
+  D->>SDK: ui.getTree {rootId?, includeHidden: true, keepRefs?}
   SDK->>SDK: 主线程采集窗口 + NodeProvider + 可见性 + 分配整数 id
   SDK-->>D: {screen, roots[]}
   D->>D: 存完整快照 → snapshotId
@@ -50,6 +50,7 @@ sequenceDiagram
 interface UiGetTreeParams {
   rootId?: number;          // 指定 @ref 时仅采集该节点子树；省略则采集全部可见窗口
   includeHidden?: boolean;  // 默认 true，供 mused 统计 +N hidden 与 diff
+  keepRefs?: boolean;       // true：沿用当前快照编号（新节点续编）；false/省略：开启新快照从 @1 编号。传 rootId 时视为 true
 }
 
 // Response
@@ -67,15 +68,15 @@ interface UiGetTreeResult {
 }
 
 interface RawNode {
-  id: number;               // NodeRegistry 分配的递增整数（CLI 写作 @<id>）
+  id: number;               // 当前快照内的编号（CLI 写作 @<id>），见 §4.4
   className: string;        // 完整类名，如 androidx.appcompat.widget.AppCompatTextView
   simpleName: string;       // 简短类名或虚拟节点类型，如 TextView / CouponCardView / Compose.Button
   role?: string;            // 仅框架显式声明的无障碍 / Compose 语义角色，不强行推断
-  text?: string;
-  label?: string;           // contentDescription / accessibilityLabel
-  hint?: string;
-  value?: string;
-  resourceId?: string;      // Android id 名称 / iOS accessibilityIdentifier
+  text?: string;            // 节点自身渲染的文字（含输入框当前内容），见 §4.3 字段规则
+  label?: string;           // 开发者显式设置的无障碍文字；与 text 相同时省略
+  hint?: string;            // 内容为空时的占位提示
+  value?: string;           // 非文字控件的当前值（滑块、进度、开关状态描述）
+  testId?: string;          // 开发者设置的稳定标识：Android resource 名 / Compose testTag / iOS accessibilityIdentifier
   bounds: { x: number; y: number; width: number; height: number }; // 平台原生坐标（屏幕系）
   state: {
     enabled: boolean;
@@ -117,22 +118,35 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
   4. 启发式反射（默认关闭，显式开启时标 `origin: "heuristic"`）
 - **显示名称 `simpleName`**：
   - View / UIKit：取 `simpleName`（匿名内部类回退到父类短名）。
-  - Compose 虚拟节点：有显式 `SemanticsProperties.Role` 时用 `Compose.<Role>`（如 `Compose.Button`），否则用 `ComposeNode`；若存在 `testTag` 写入 `ext["compose.testTag"]`。
+  - Compose 虚拟节点：有显式 `SemanticsProperties.Role` 时用 `Compose.<Role>`（如 `Compose.Button`），否则用 `ComposeNode`。
+- **文本类字段规则**：每个字段只取节点**自身**的值，不取子孙、不取系统自动推导值。
 
-### 4.4 `NodeRegistry`（`@ref` 整数 id 分配）
-由 SDK 内核统一维护，不再由 `mused` 二次映射：
+  | 字段 | Android View | Compose（读**未合并**语义树） | iOS UIKit |
+  |---|---|---|---|
+  | `text` | `TextView.getText()`（含 `EditText` 输入内容） | `Text`；输入框取 `EditableText` | `UILabel.text`、按钮标题、`UITextField.text` / `UITextView.text` |
+  | `hint` | `TextView.getHint()` | 无对应语义（placeholder 本身是子 `Text` 节点，以子节点 `text` 出现） | `UITextField.placeholder` |
+  | `label` | `contentDescription` | `ContentDescription` | `accessibilityLabel`；与 `text` 相同时视为系统推导，不输出 |
+  | `value` | 滑块 / 进度等控件值、`stateDescription` | `StateDescription`、`ProgressBarRangeInfo` | `accessibilityValue` |
+  | `testId` | resource entry 名（不带包名前缀） | `TestTag` | `accessibilityIdentifier` |
 
-- 全局递增计数器 `nextId`（从 `1` 开始，每次 App 进程启动归零）。
-- **原生 View / UIView**：
-  - **Android**：通过 AAR `ids.xml` 声明 `R.id.mobileuse_ref`，用 `view.setTag(R.id.mobileuse_ref, RefRecord(id, reuseEpoch))` 直接挂载在 View 实例上（天然按对象内存身份隔离，避免 `WeakHashMap` 按 `equals()` 冲突，且 `RefRecord` 不反向引用 View，随 View 自动 GC）；
-  - **iOS**：通过 `objc_setAssociatedObject` 挂载值类型 `RefRecord(id, reuseEpoch)`，不强引用视图，随对象自动释放；
-  - 反向表 `Map<Int, WeakReference<Any>>` 供 `resolve(id)` 快速反查，配合 `ReferenceQueue`（Android）或在每次 `getTree` 时顺手清理已回收的死弱引用。
-- **列表复用防串味**：
-  - Android：与 `mobileuse-core` 解耦（不静态引用 `RecyclerView`，避免纯 Compose App `NoClassDefFoundError`），通过可选视图复用适配层检测 `ViewHolder` detach/rebind（不以 `position` 变化直接作废，防止列表上方删行误杀可见项编号）；世代变化时作废子树旧 `id` 并重新分配。
-  - iOS：在 `MobileUseRuntime` 中轻度 swizzle `UICollectionViewCell.prepareForReuse` / `UITableViewCell.prepareForReuse`，每次复用自增 cell 的关联世代号；世代变化时作废子树旧 `id`。
-- **虚拟节点（Compose / 无障碍）**：
-  - 以 `(providerId, localKey)` 为键双向映射到整数 `id`（Compose 通过公开 `RootForTest` 获取 `SemanticsOwner`，`localKey` 为 `<composeViewId>:<semanticsNode.id>`；`merged` / `unmerged` 语义树与嵌套 `AndroidView` 混排在 M2 细化）。
-  - `resolve(id)` 反查出 `(providerId, localKey)` 后交由对应 Provider 解析；若目标已从当前语义树消失，清理映射并返回 `NOT_FOUND`。
+  - Compose 不读合并语义树：合并树会把子 `Text` 的文字并到 `Button` 上，与 View 侧「不做单文本子孙上提」规则冲突。
+  - 通用规则：`label` 与 `text` 完全相同时省略 `label`。
+
+### 4.4 `NodeRegistry`（按快照编号）
+编号规则与 Playwright 快照一致：**每次完整 `tree` 开启一份新快照，从 `@1` 重新编号**，Agent 操作前应基于最新快照。
+
+- **快照边界**：
+  - `ui.getTree` 不带 `rootId` 且 `keepRefs != true`（即完整 `tree`）时开启新快照：清空映射、计数器归 `1`。
+  - `tree @ref`（带 `rootId`）、`find`（`keepRefs: true`）沿用当前快照：已编号对象保持原号，新遇到的对象续编；尚无快照时 `find` 开启一份新快照。
+- **映射**：SDK 为当前快照维护「编号 → 弱引用对象」与「对象 → 编号」两张表，均为弱引用不阻止回收；按对象身份（identity）匹配，不使用 `equals()`。不再往 View / UIView 上挂载任何标记。
+- **解析结果**：
+  - 编号在当前快照中存在且对象仍挂在界面上：返回该对象。
+  - 编号不存在，或对象已回收 / 已脱离窗口：`NOT_FOUND`。
+  - 当前没有有效快照：`STALE_REF`（App 重启后尚未执行 `tree`；M1.5 起每次交互后、下一次 `tree` 前同样作废）。
+- **已知边界**：编号总按最近一份快照解释。Agent 连续两次 `tree` 后拿第一份的编号操作无法被检测；两次 `tree` 之间无交互时界面通常不变，交互后的误用由 `STALE_REF` 兜住，点击结果的实际命中节点（`hit`）再做事后核对。
+- **列表复用**：无需监听 `ViewHolder` / Cell 复用。新快照会按当前内容重新编号；交互作废旧编号，滚动后必须重新 `tree`。
+- **虚拟节点（Compose / 无障碍，M2）**：Provider 自行把虚拟节点映射为对象键（如 `<composeViewId>:<semanticsNode.id>`），由 `NodeRegistry` 统一按快照编号；目标已从语义树消失时返回 `NOT_FOUND`。
+- **内部稳定身份**：对外编号每份快照不同；M2 的 `diff` 依赖 SDK 内部按对象身份维护的不对外 id 对齐两份快照，输出时换成新快照编号。
 
 ### 4.5 三态可见性判定
 按 `hidden` → `offscreen` → `blocked` 顺序判定，互不混淆：
@@ -158,7 +172,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 - 每个 App 默认保留最近 **20** 份快照，超限按 FIFO 淘汰；App 断连或重启时清空。
 
 ### 5.2 压缩归约规则（未传 `--full` 时执行）
-压缩**只影响显示**：每个节点都有 `@ref`，压缩模式与 `--full` 模式下同一节点的 `@ref` 相同，`find`/`props`/`locate`/`eval` 对被压缩掉的节点同样可用。采用**单遍后序遍历**（先压缩折叠，再按 `--depth N` 截断，避免深层布局包装层先被 depth 切掉导致底层按钮消失）；**不做单文本子孙上提**，严格保留真实节点层级：
+压缩**只影响显示**：每个节点都有 `@ref`，同一份快照内压缩模式与 `--full` 模式下同一节点的 `@ref` 相同，`find`/`props`/`locate`/`eval` 对被压缩掉的节点同样可用。采用**单遍后序遍历**（先压缩折叠，再按 `--depth N` 截断，避免深层布局包装层先被 depth 切掉导致底层按钮消失）；**不做单文本子孙上提**，严格保留真实节点层级：
 
 1. **显式根强制保留**：若用户指定了 `muse tree @ref`，该根节点无论是否纯布局或 `hidden` 均强制保留。
 2. **丢弃 `hidden` 节点**：不输出，向最近保留父节点累加 `hiddenCount`（透明拦截者不强制在压缩树中展开，遮挡标记里的 `@30 (SimpleName)` 已足够，`--full` 模式包含它）。
@@ -166,14 +180,14 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 4. **整层 `blocked` 折叠**：由 §4.5 模态窗口短路整层标记为 `blocked` 的窗口/容器，折叠为单行摘要：`<simpleName> @<id> [blocked[?] by @<byId>, +<N> nodes]`（`N` 为被折叠的压缩前可见节点数）。
 5. **节点保留条件**（满足任一即保留）：
    - 可交互：`actions` 非空；
-   - 带信息：`text` / `label` / `hint` / `value` 非空（空字符串 `""` 不算），或有描述的图片节点；
+   - 带信息：`text` / `label` / `hint` / `value` 非空（空字符串 `""` 不算）；`testId` 单独存在不算（大量布局容器带 resource id，算入会让折叠失效），可用 `find --id` 定位；
    - 结构性：窗口根、滚动容器（`state.scrollable`）、弹窗、Tab、外部 `NodeProvider` 挂载点（如 `AndroidComposeView`、未来的 WebView）；
    - 单个被遮挡的可见节点（保留并附 `blocked[?] by @<byId> (<byName>)`）。
 6. **折叠纯布局包装层**：不满足保留条件的节点移除自身，将其保留子节点上提到父级，并向父级累加 `foldedCount`。
 7. **`--depth N` 截断**：窗口根（或显式 `@ref` 根）深度为 `1`（`N >= 1`），在压缩后的树上限制深度，被截断的保留后代在父节点标注 `+<N> deeper`。
 
 **渐进展开建议**（需要查看被压缩内容时，从小到大取，避免一上来拉全量）：
-1. `muse find` 按文字、类名或 resourceId 定位，再用 `muse props @ref`；
+1. `muse find` 按文字、类名或 `testId` 定位，再用 `muse props @ref`；
 2. `muse tree @ref --full` 只展开目标子树的全量；
 3. `muse tree --full` 拉整棵树全量。
 
@@ -181,18 +195,20 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 要求产出 **100% 合法 YAML 1.2**（使用标准 YAML 序列化库生成，不手写易漏的黑名单转义），同时不包含 `app` 与任何坐标：
 
 - **顶层结构**：固定为 `snapshotId`、`truncated`（仅超预算为 `true` 时输出）与 `tree`。
-- **文本长度截断**：为省 token 并彻底规避 YAML 1.2 隐式键 1024 字符上限，树输出中的单个文本字段（`text`、`value`、`label`、`hint`）超过 **160 字符**时自动截断为 `前160字…(len=N)`；完整全文通过 `muse props @ref` 获取。
+- **文本长度截断**：为省 token 并彻底规避 YAML 1.2 隐式键 1024 字符上限，树输出中的单个文本字段（`text`、`value`、`label`、`hint`、`testId`）超过 **160 字符**时自动截断为 `前160字…(len=N)`；完整全文通过 `muse props @ref` 获取。
 - **节点键格式**：`<simpleName> @<id>[ [<meta>]]`，由 YAML 序列化库自动处理混淆类名（如 `$` 开头）或特殊字符引号转义。
   - `<meta>` 字段按固定顺序输出（保证金样稳定）：
     1. `role=<role>`（仅 `role` 非空且与 `simpleName` 不同时）
-    2. `tag="<testTag>"`（Compose `testTag` 等）
-    3. `hint="<hint>"`
-    4. 状态标签：`disabled`（仅 `enabled == false` 时）、`checked`、`selected`、`focused`；`--full` 模式下额外输出 `hidden` / `offscreen`
-    5. 动作标签：`click`、`longClick`、`setText`、`scroll`
-    6. 遮挡标签：`blocked by @30 (MaskView)`（Android 推断时加 `?`：`blocked? by @30 (MaskView)`）
-    7. 折叠统计：`+N folded`、`+N hidden`、`+N below`、`+N above`、`+N left`、`+N right`、`+N offscreen`、`+N deeper`、`+N nodes`
+    2. `id="<testId>"`
+    3. `label="<label>"`（与 `text` 相同时已在 SDK 侧省略）
+    4. `hint="<hint>"`
+    5. `text="<text>"`（仅有子节点的容器自身带文字时，见下方放置规则）
+    6. 状态标签：`disabled`（仅 `enabled == false` 时）、`checked`、`selected`、`focused`；`--full` 模式下额外输出 `hidden` / `offscreen`
+    7. 动作标签：`click`、`longClick`、`setText`、`scroll`
+    8. 遮挡标签：`blocked by @30 (MaskView)`（Android 推断时加 `?`：`blocked? by @30 (MaskView)`）
+    9. 折叠统计：`+N folded`、`+N hidden`、`+N below`、`+N above`、`+N left`、`+N right`、`+N offscreen`、`+N deeper`、`+N nodes`
 - **文本放置规则**：
-  - **无子节点且有展示文本**（非空 `text`，其次 `value` / `label`）：输出为键值映射 `<key>: "<escaped>"`，文本放入标准双引号字符串。
+  - **无子节点且有展示文本**（非空 `text`，其次 `value`）：输出为键值映射 `<key>: "<escaped>"`，文本放入标准双引号字符串。`label` / `hint` / `testId` 永远只出现在 `<meta>` 中，不作为冒号后的值，保证四类文本可区分。
   - **无子节点且无文本**：输出为纯字符串列表项 `- <key>`。
   - **有子节点**：输出为映射 `- <key>:` 并在下级缩进输出子节点；若容器自身也有非空文本，写入 `<meta>` 的 `text="..."`。
 
@@ -202,14 +218,15 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 snapshotId: snap_01
 tree:
   - DecorView @1:
-      - EditText @4 [hint="用户名", setText, focused]: "alice"
+      - ImageButton @2 [id="back_btn", label="返回", click]
+      - EditText @4 [id="input_user", hint="用户名", focused, setText]: "alice"
       - LinearLayout @5 [click]:
           - TextView @6: "登录"
-      - MaterialButton @7 [click, disabled]: "获取验证码"
+      - MaterialButton @7 [disabled, click]: "获取验证码"
       - RecyclerView @8 [scroll, +3 folded, +12 below]:
           - CouponCardView @9 [click]:
               - TextView @10: "价格: ¥99"
-              - SwitchCompat @11 [click, checked]
+              - SwitchCompat @11 [checked, click]
       - TextView @12 [click, blocked? by @30 (DialogMaskView)]: "提交"
       - FrameLayout @13 [blocked? by @30, +42 nodes]
 ```
@@ -221,6 +238,7 @@ tree:
 | `INVALID_ARGS` | 参数非法（如 `--depth 0`、`--format` 非法、`-d` 与 `--lock` 冲突） |
 | `LOCK_REQUIRED` / `DEVICE_BUSY` | 未持锁或设备被其他 Agent 锁定 |
 | `NOT_FOUND` | 指定的设备、App 或 `@ref` 不存在/已失效（`data.kind` 标明类型） |
+| `STALE_REF` | 当前没有有效快照（App 重启后未执行 `tree`；M1.5 起交互后未重新 `tree`），需重新 `tree` |
 | `UNSUPPORTED` | 目标 App 未声明 `ui.getTree` 能力 |
 | `APP_NOT_FOREGROUND` | 目标 App 不在前台 |
 | `TIMEOUT` | 主线程采集超时或连接超时 |
@@ -230,8 +248,9 @@ tree:
 
 1. **基础页面**：含 `EditText`、`LinearLayout[click]`、禁用按钮、开关的登录页，验证裸 YAML 合法（标准 YAML 解析器通过）且不含坐标。
 2. **深层布局折叠 + `--depth`**：6 层无语义 `FrameLayout` 嵌套一个按钮，验证 `--depth 3` 仍能看到按钮且父节点标 `+N folded`。
-3. **列表复用失效**：`RecyclerView` / `UICollectionView` 滚动触发 ViewHolder / Cell 复用后，旧 `@ref` 调 `props`/`tap` 返回 `NOT_FOUND`，新树分配新 `@ref`。
+3. **按快照编号**：每次完整 `tree` 根节点为 `@1`；`tree @ref` 与 `find` 不改变已有编号；App 重启后直接 `tree @5` 返回 `STALE_REF`；编号超出当前快照返回 `NOT_FOUND`。
 4. **弹窗遮罩与透明拦截**：弹窗覆盖底层页面时底层折叠为 `[blocked by @30, +N nodes]`；透明可点击 View 自身被省略记 `+1 hidden`，同时下层按钮标 `blocked? by @<transparentRef>`。
-5. **特殊文本安全性**：节点文本与 `hint` 含 `: `、`#tag`、双引号、换行、Emoji 时，输出仍能通过标准 YAML 解析。
-6. **子树与全量模式**：`muse tree @7 --full` 返回完整未折叠子树，且同一节点 `@ref` 与压缩模式完全一致。
-7. **混排框架（M2）**：View + `AndroidComposeView` 混排页面，Compose 节点按 `Compose.<Role>` / `ComposeNode` 正常挂入同一棵树。
+5. **文本字段分离**：同时带 `testId`、`contentDescription` 的图标按钮输出 `[id="…", label="…"]` 且无冒号值；`label` 与 `text` 相同时只输出 `text`。
+6. **特殊文本安全性**：节点文本与 `hint` 含 `: `、`#tag`、双引号、换行、Emoji 时，输出仍能通过标准 YAML 解析。
+7. **子树与全量模式**：`muse tree @7 --full` 返回完整未折叠子树，且同一节点 `@ref` 与压缩模式完全一致。
+8. **混排框架（M2）**：View + `AndroidComposeView` 混排页面，Compose 节点按 `Compose.<Role>` / `ComposeNode` 正常挂入同一棵树。

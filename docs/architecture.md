@@ -98,7 +98,7 @@ event     {method, params}                 // 无 id，单向推送（含 ping /
 ```
 
 - **方法命名空间**：`<module>.<method>`，例如 `ui.getTree`、`script.eval`、`source.resolve`。
-- **错误码**：全链路（SDK ↔ `mused` ↔ CLI）统一为单层字符串枚举，直接放在 `error.code`：`INVALID_ARGS`、`AMBIGUOUS`、`NOT_FOUND`（`data.kind: "device" | "app" | "node"`）、`OFFSCREEN`、`LOCK_REQUIRED`、`DEVICE_BUSY`、`ASSERTION_FAILED`、`UNSUPPORTED`、`PROTOCOL_MISMATCH`、`TIMEOUT`、`APP_NOT_FOREGROUND`、`DISCONNECTED`、`TAP_MISSED`、`NOT_DELIVERED`、`INTERNAL`（未预期的内部异常）。CLI 退出码由 `error.code` 直接映射。
+- **错误码**：全链路（SDK ↔ `mused` ↔ CLI）统一为单层字符串枚举，直接放在 `error.code`：`INVALID_ARGS`、`AMBIGUOUS`、`NOT_FOUND`（`data.kind: "device" | "app" | "node"`）、`STALE_REF`（当前没有有效快照，需重新 `tree`）、`OFFSCREEN`、`LOCK_REQUIRED`、`DEVICE_BUSY`、`ASSERTION_FAILED`、`UNSUPPORTED`、`PROTOCOL_MISMATCH`、`TIMEOUT`、`APP_NOT_FOREGROUND`、`DISCONNECTED`、`TAP_MISSED`、`NOT_DELIVERED`、`INTERNAL`（未预期的内部异常）。CLI 退出码由 `error.code` 直接映射。
 
 ### 4.3 会话握手、心跳与能力声明
 
@@ -112,7 +112,7 @@ App 链路建立后，SDK 先发 `session.hello`，`mused` 回复 `session.welco
   "device": {"osVersion": "15", "model": "Pixel 8", "simulatorUdid": null},
   "screen": {"width": 1080, "height": 2400, "unit": "px", "scale": 2.625, "rotation": 0},
   "modules": [
-    {"name": "ui", "version": 1, "methods": ["getTree", "search", "getNodes", "getTapPoint", "perform", "observeTouchStart", "observeTouchEnd"]},
+    {"name": "ui", "version": 1, "methods": ["getTree", "getNodes", "getTapPoint", "perform", "observeTouchStart", "observeTouchEnd"]},
     {"name": "script", "version": 1, "methods": ["eval"]},
     {"name": "source", "version": 1, "methods": ["resolve"]}
   ]
@@ -120,7 +120,11 @@ App 链路建立后，SDK 先发 `session.hello`，`mused` 回复 `session.welco
 ```
 
 - 没有初始化步骤：声明即可调用，调用无状态。
-- **心跳与连接抢占**：双向周期 `ping`/`pong` 及时发现 USB 拔线、Android App Freezer 或 iOS 后台挂起导致的 TCP 半开连接；SDK 仅维持单活跃会话，新连接到来时抢占并关闭旧半开连接。
+- **心跳与连接抢占**：
+  - **单向心跳**：`mused` 周期发 `ping`，SDK 回 `pong`；超时未回即判定 App 失联（App Freezer、iOS 后台挂起、进程卡死），清理 Registry 与端口转发。
+  - SDK 不主动发 `ping`：`mused` 崩溃、adb server 重启、USB 拔线时 adbd 会关闭转发连接，SDK 直接收到断开（Android 已实测三种场景）；即使残留半开会话也只占一个空闲线程。
+  - SDK 仅维持单活跃会话，新连接到来时抢占并关闭旧会话。
+  - iOS（usbmux）在 M3 实测确认同样结论。
 - `hello.screen` 仅作为初始信息；`ui.getTree`、`ui.getTapPoint` 等调用会附带实时 `screen`（含当前旋转、缩放与窗口原点偏移），避免旋转、折叠屏或分屏后坐标换算失效。
 - `modules` 用于提前判定能力，不支持时直接返回 `UNSUPPORTED`。
 - 协议主版本不兼容时，`mused` 返回 `session.reject`（`PROTOCOL_MISMATCH`）并关闭会话；模块版本独立演进。
@@ -131,7 +135,7 @@ App 内的 SDK 在设备本地**监听**一个 socket，然后等待；`mused` �
 
 | 平台 | SDK 监听 | `mused` 发现与连接 |
 |---|---|---|
-| Android | abstract socket `mobileuse_<pid>` | 结合 `adb track-devices`、`open` 后主动探测与低频扫描读 `/proc/net/unix` → `adb -s <serial> forward tcp:0 localabstract:mobileuse_<pid>`（启动与断连时按 `adb forward --list` 精准清理 `localabstract:mobileuse_*`，禁止 `--remove-all`） |
+| Android | abstract socket `mobileuse_<pid>` | 设备：常驻 `adb track-devices` 实时接收上下线；App：**按需扫描** `/proc/net/unix`（执行 `apps`、`lock`，或命令目标 App 尚未连接时），不做后台轮询 → `adb -s <serial> forward tcp:0 localabstract:mobileuse_<pid>`（启动与断连时按 `adb forward --list` 精准清理 `localabstract:mobileuse_*`，禁止 `--remove-all`） |
 | iOS 真机 | `127.0.0.1` 端口段 `27100–27119` 中第一个空闲端口 | 经 usbmux 对该设备探测未占用的端口段 |
 | iOS 模拟器 | 同上（与宿主共享网络） | 直连 localhost 端口段；用 hello 中的 `simulatorUdid`（取自 `SIMULATOR_UDID` 环境变量）归属到具体模拟器 |
 
@@ -149,7 +153,7 @@ App 内的 SDK 在设备本地**监听**一个 socket，然后等待；`mused` �
 | LockManager | 设备锁（§6） |
 | Router | 分为**核心内建编排**（`tree` / `find` / `props` / `diff` / `assert` / `locate` / `input.*` / `device.*`，由 `mused` 做快照缓存、压缩、坐标换算、符号化）与**扩展透传**（`app.call {target, method, params}` 直接透传给 SDK，`mused` 不解析扩展业务语义） |
 | InputRouter | 交互意图 → 选择 InputBackend → 坐标换算 → 触摸观察编排 → 执行（§7） |
-| AppLink | 按 §4.4 发现并连接 App，维持心跳与断线重连 |
+| AppLink | 按 §4.4 发现并连接 App（设备实时推送、App 按需扫描），维持单向心跳，断连后在下一次需要时重新发现 |
 | Backends | `AdbBackend`、`WdaBackend`、`SimctlBackend`、`DevicectlBackend`、`UsbmuxBackend`：设备发现、shell、输入、全屏截图、安装、拉取文件、打开 App、日志 |
 | Symbolicator | iOS 源码定位：按 `imageUUID` + `loadAddress` 查找 Debug `.app/<Binary>` 或 `.dSYM`，用 `atos` 符号化 |
 
@@ -229,7 +233,7 @@ flowchart TB
 ```
 
 - **Module**：`name`、`version`、`methods`、`onAttach(ctx)`、`onDetach()`。Android 通过 ServiceLoader 自动发现，iOS 通过注册表自动发现。
-- **NodeRegistry**：由 SDK 内核直接为节点分配递增整数 id（`1, 2, 3…`，CLI 展示为 `@1`、`@2`）。原生 View / UIView 通过 `View.setTag(R.id.mobileuse_ref, record)`（Android AAR 资源 ID）和 `objc_setAssociatedObject`（iOS）挂载编号（天然按对象内存身份隔离，避免 `WeakHashMap` 按 `equals()` 冲突，且随对象自动 GC），配反向 `Int -> WeakReference` 表并定期清理死引用；虚拟节点（Compose / 无障碍等）按 `(providerId, localKey)` 双向映射并可重新解析；列表复用重新绑定后作废旧 id 并分配新 id；页面重建或节点失效后返回 `NOT_FOUND`（`data.kind: "node"`）。`mused` 不额外维护编号映射，重启重连不丢失编号。
+- **NodeRegistry**：按快照编号，规则与 Playwright 快照一致：每次完整 `tree` 开启新快照、从 `@1` 编号；`tree @ref` 与 `find` 沿用当前快照续编。SDK 为当前快照维护「编号 ↔ 对象」两张弱引用表（按对象身份匹配，不往视图上挂标记）；编号不存在或对象已脱离界面返回 `NOT_FOUND`（`data.kind: "node"`），没有有效快照（App 重启后未 `tree`、M1.5 起交互之后）返回 `STALE_REF`。列表复用无需监听，由「交互后作废 + 重新快照」覆盖。详见 [tree.md §4.4](commands/tree.md)。
 - **MainThread**：所有 UI 读取在主线程执行，带时间预算；App 不在前台时返回 `APP_NOT_FOREGROUND`。
 
 ### 8.2 节点模型、NodeProvider 与 NodeAdapter
@@ -243,7 +247,7 @@ flowchart TB
 
 ```text
 Node { id(整数), className(完整类名), simpleName(简短类名/虚拟节点类型), role?(显式无障碍或 Compose 语义角色),
-       text, label, hint, value, resourceId,
+       text, label, hint, value, testId(跨平台稳定标识),
        bounds(平台原生坐标), state{enabled, checked, selected, focused, scrollable},
        visibility?{hidden | offscreen | blocked(by, inferred)},
        actions[click|longClick|setText|scroll…], origin, ext{命名空间 JsonValue 扩展} }
@@ -280,7 +284,7 @@ interface NodeAdapter<T> {                              // 用组件的公开 AP
 
 | 模块 | 方法 | Android | iOS |
 |---|---|---|---|
-| ui | `getTree`、`search`、`getNodes`、`getTapPoint`、`perform`、`observeTouchStart`、`observeTouchEnd` | View + Compose（SemanticsOwner） | UIKit |
+| ui | `getTree`（`find` 也经由它：`keepRefs: true` 采集后在 `mused` 匹配，规则只写一份）、`getNodes`、`getTapPoint`、`perform`、`observeTouchStart`、`observeTouchEnd` | View + Compose（SemanticsOwner） | UIKit |
 | source | `resolve` | Gradle 插件对 debug 构建做 ASM 插桩记录调用点；Compose 取 SourceInformation | swizzle + backtrace，由 `mused` 符号化 |
 | script | `eval` | Rhino（解释模式 `optimizationLevel = -1` + 指令计数超时） | JavaScriptCore + ObjC runtime 桥（KVC 全面 `@try/@catch`、NSInvocation；只读和调用，不做热修复） |
 
@@ -341,14 +345,15 @@ interface NodeAdapter<T> {                              // 用组件的公开 AP
 | 协议 | schema 校验；三端生成类型的编译检查 |
 | SDK | 各模块单测；NodeProvider 在 demo App 上的金样快照 |
 | `mused` | 单测，加上假 Backend / 假 SDK 的集成测试 |
-| 端到端 | `e2e/`：demo App + 真机或模拟器，执行 `muse` 命令序列并比对金样 |
+| 端到端 | `e2e/`：demo App + 真机或模拟器，执行 `muse` 命令序列并做结构断言（不逐字比对，避免分辨率、系统栏差异导致脆弱）；先本地运行，不进 CI |
 
 ## 11. 里程碑
 
 | 里程碑 | 内容 | 验收 |
 |---|---|---|
 | **M0 骨架** | monorepo、protocol + codegen、`packages/rpc`、CI | 三端生成类型可编译 |
-| **M1 Android 竖切** | SDK 内核 + ViewProvider + ui 模块；`mused`（AdbBackend、AppLink、锁）；CLI 的发现、锁、节点树、搜索、点击 | demo App 上跑通"加锁 → 看树 → 搜索 → 点击" |
+| **M1 Android 只读** | SDK 内核 + ViewProvider + ui 模块（Module 经 ServiceLoader 发现）；`mused`（AdbBackend + track-devices、AppLink 按需发现、单向心跳、锁）；CLI 的发现、锁、节点树、搜索；按快照编号与 `STALE_REF`；文本字段分离与 `testId` | demo App 上跑通"加锁 → 看树 → 子树 → 搜索"，`e2e/` 结构断言通过 |
+| **M1.5 Android 点击** | InputRouter + adb 输入；`ui.getTapPoint`、触摸观察（`via` / `hit`）；`TAP_MISSED` / `NOT_DELIVERED` / `OFFSCREEN`；交互后作废编号 | demo App 上跑通"加锁 → 看树 → 搜索 → 点击" |
 | **M2 Android 完整** | ComposeProvider、全屏截图、属性 / 断言 / diff、script（Rhino）、source + Gradle 插件、设备命令 | Compose demo 金样通过 |
 | **M3 iOS** | Swift 内核 + UIKitProvider；`mused` iOS（usbmux、simctl、devicectl、模拟器无 WDA 输入、WDA、Symbolicator）；script（JSC）；source | 模拟器与真机跑通 M1/M2 同等命令 |
 

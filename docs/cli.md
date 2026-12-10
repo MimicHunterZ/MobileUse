@@ -32,11 +32,23 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 
 凡是接受目标的命令，都同时支持 `@ref`、`x,y`（仅交互类）和 `--find`。`--find` 命中多个时返回 `AMBIGUOUS`，并在 `data` 中列出候选节点。
 
-**节点引用 `@ref`**（思路同 Playwright MCP 的 `ref=e12`）：
+**节点引用 `@ref`**（规则同 Playwright MCP 快照的 `ref`）：
 
-- SDK 的 `NodeRegistry` 直接为每个节点分配递增整数 id（`1, 2, 3…`），CLI 侧写作 `@1`、`@2`，`mused` 无需二次映射，省 token 且 `mused` 重启重连不丢编号。
-- **同一个对象只要还活着且未被列表复用到其他内容，编号就不变**，跨多次快照也一样（比 Playwright 每次快照重编号更稳定）。对象被销毁、列表复用重绑定或 App 重启后再用，返回 `NOT_FOUND`。
-- 压缩模式和完整模式下，同一节点的编号相同。
+- **每次完整 `muse tree` 开启一份新快照，从 `@1` 重新编号**；Agent 应基于最新一份快照操作。
+- `muse tree @ref`、`muse find` 沿用当前快照：已有编号不变，新出现的节点接着往后编。
+- 同一份快照内，压缩模式和完整模式下同一节点的编号相同。
+- 编号不存在或节点已从界面移除返回 `NOT_FOUND`；当前没有有效快照（App 重启后还没 `tree`；M1.5 起每次交互之后）返回 `STALE_REF`，重新 `tree` 即可。
+- 编号总按最近一份快照解释：滚动、点击等交互后必须重新 `tree`，不要拿旧快照的编号操作。
+
+**节点文本字段**（树、`find`、`props` 中含义一致，详见 [commands/tree.md §4.3](commands/tree.md)）：
+
+| 字段 | 树中写法 | 含义 |
+|---|---|---|
+| `text` | 冒号后的值 | 节点自身渲染的文字（含输入框内容） |
+| `value` | 无 `text` 时作为冒号后的值 | 滑块、进度、开关等控件的当前值 |
+| `label` | `label="…"` | 开发者显式设置的无障碍文字（与 `text` 相同时省略） |
+| `hint` | `hint="…"` | 内容为空时的占位提示 |
+| `testId` | `id="…"` | 开发者设置的稳定标识（Android resource 名 / Compose testTag / iOS accessibilityIdentifier） |
 
 ## 4. 命令
 
@@ -68,7 +80,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 | 命令 | 说明 |
 |---|---|
 | `muse tree [@ref] [--full] [--depth N] [--format yaml\|json]` | 节点树快照；默认压缩并输出**裸 YAML**（含 `snapshotId`，用简短类名 + `@ref`，不输出坐标），`--format json` 输出统一 JSON 信封，`--full` 不压缩，给出 `@ref` 时只看该子树；压缩规则与实现细节见 [commands/tree.md](commands/tree.md) |
-| `muse find [text] [--class C] [--id RID] [--exact]` | 在**完整树**上搜索（至少提供一个条件，支持无文本图标按 `--id`/`--class` 查找），压缩掉的节点也能搜到，返回匹配的 `@ref` 列表 |
+| `muse find [text] [--class C] [--id ID] [--exact]` | 在**完整树**上搜索，压缩掉的节点也能搜到；至少提供一个条件，多个条件为 AND。`text` 匹配 `text` / `hint` / `label` / `value`，默认不区分大小写的子串匹配，`--exact` 改为全等；`--class` 全等匹配简短或完整类名；`--id` 全等匹配 `testId`。沿用当前快照编号（尚无快照时开启一份），命中多个全部返回，输出格式见 §5 |
 | `muse props <@ref>` | 节点的完整属性（不压缩，含统一像素坐标 `bounds` 与各 Provider 的扩展属性） |
 | `muse screenshot [-o file]` | 全屏截图；默认落盘到 `~/.mobileuse/artifacts/`（由 `mused` 滚动清理）并返回文件路径；Android `FLAG_SECURE` 页面返回明确错误 |
 
@@ -114,7 +126,19 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 
 ## 5. 输出与退出码
 
-常规命令成功与所有命令失败统一使用 JSON 信封（全链路统一单层 `error.code`）：
+常规命令成功与所有命令失败统一使用 JSON 信封（全链路统一单层 `error.code`）。`find` 的 `data`：
+
+```json
+{"matches": [
+  {"ref": "@2", "className": "ImageButton", "label": "返回", "testId": "back_btn", "actions": ["click"], "parent": "@1"},
+  {"ref": "@31", "className": "TextView", "text": "列表项 #10", "actions": [], "visibility": "offscreen(below)", "parent": "@21"}
+]}
+```
+
+- 文本类字段与树一致，分开列出，未设置的字段省略；`disabled: true` 仅在禁用时出现。
+- `visibility` 与树中写法一致（`hidden`、`offscreen(below)`、`blocked? by @47 (DecorView)`），正常可见时省略。
+
+其他示例：
 
 ```json
 {"ok": true, "command": "tap", "data": {"via": "adb", "hit": "@12"}, "meta": {"schema": "muse.v1", "ms": 132}}
@@ -128,14 +152,15 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 snapshotId: snap_01
 tree:
   - DecorView @1:
-      - EditText @4 [hint="用户名", setText, focused]: "alice"
+      - ImageButton @2 [id="back_btn", label="返回", click]
+      - EditText @4 [id="input_user", hint="用户名", focused, setText]: "alice"
       - LinearLayout @5 [click]:
           - TextView @6: "登录"
-      - MaterialButton @7 [click, disabled]: "获取验证码"
+      - MaterialButton @7 [disabled, click]: "获取验证码"
       - RecyclerView @8 [scroll, +3 folded, +12 below]:
           - CouponCardView @9 [click]:
               - TextView @10: "价格: ¥99"
-              - SwitchCompat @11 [click, checked]
+              - SwitchCompat @11 [checked, click]
       - TextView @12 [click, blocked? by @30 (DialogMaskView)]: "提交"
       - FrameLayout @13 [blocked? by @30, +42 nodes]
 ```
@@ -144,7 +169,7 @@ tree:
 |---|---|
 | 0 | 成功 |
 | 2 | `INVALID_ARGS`、`AMBIGUOUS` |
-| 3 | `NOT_FOUND`（设备、App、节点）、`OFFSCREEN` |
+| 3 | `NOT_FOUND`（设备、App、节点）、`STALE_REF`、`OFFSCREEN` |
 | 4 | `LOCK_REQUIRED`、`DEVICE_BUSY` |
 | 5 | `ASSERTION_FAILED` |
 | 6 | `UNSUPPORTED`、`PROTOCOL_MISMATCH` |
