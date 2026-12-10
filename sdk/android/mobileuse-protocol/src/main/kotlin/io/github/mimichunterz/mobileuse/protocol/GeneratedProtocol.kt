@@ -21,6 +21,7 @@ public enum class ErrorCode(public val wireValue: String) {
     INVALID_ARGS("INVALID_ARGS"),
     AMBIGUOUS("AMBIGUOUS"),
     NOT_FOUND("NOT_FOUND"),
+    STALE_REF("STALE_REF"),
     OFFSCREEN("OFFSCREEN"),
     LOCK_REQUIRED("LOCK_REQUIRED"),
     DEVICE_BUSY("DEVICE_BUSY"),
@@ -716,7 +717,7 @@ public data class RawNode(
     public val label: String? = null,
     public val hint: String? = null,
     public val value: String? = null,
-    public val resourceId: String? = null,
+    public val testId: String? = null,
     public val bounds: Rect,
     public val state: NodeState,
     public val visibility: NodeVisibility? = null,
@@ -735,7 +736,7 @@ public data class RawNode(
         label?.let { map["label"] = JsonString(it) }
         hint?.let { map["hint"] = JsonString(it) }
         value?.let { map["value"] = JsonString(it) }
-        resourceId?.let { map["resourceId"] = JsonString(it) }
+        testId?.let { map["testId"] = JsonString(it) }
         map["bounds"] = bounds.toJson()
         map["state"] = state.toJson()
         visibility?.let { map["visibility"] = it.toJson() }
@@ -758,7 +759,7 @@ public data class RawNode(
                 label = obj.entries["label"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.label") },
                 hint = obj.entries["hint"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.hint") },
                 value = obj.entries["value"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.value") },
-                resourceId = obj.entries["resourceId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.resourceId") },
+                testId = obj.entries["testId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.testId") },
                 bounds = Rect.fromJson(obj.require("bounds", "RawNode")),
                 state = NodeState.fromJson(obj.require("state", "RawNode")),
                 visibility = obj.entries["visibility"]?.takeUnless { it is JsonNull }?.let { NodeVisibility.fromJson(it) },
@@ -773,12 +774,14 @@ public data class RawNode(
 
 public data class UiGetTreeParams(
     public val rootId: Int? = null,
-    public val includeHidden: Boolean? = null
+    public val includeHidden: Boolean? = null,
+    public val keepRefs: Boolean? = null
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         rootId?.let { map["rootId"] = JsonNumber.of(it) }
         includeHidden?.let { map["includeHidden"] = JsonBool(it) }
+        keepRefs?.let { map["keepRefs"] = JsonBool(it) }
         return JsonObject(map)
     }
 
@@ -787,7 +790,8 @@ public data class UiGetTreeParams(
             val obj = JsonCodec.asObject(value, "UiGetTreeParams")
             return UiGetTreeParams(
                 rootId = obj.entries["rootId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "UiGetTreeParams.rootId") },
-                includeHidden = obj.entries["includeHidden"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.includeHidden") }
+                includeHidden = obj.entries["includeHidden"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.includeHidden") },
+                keepRefs = obj.entries["keepRefs"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.keepRefs") }
             )
         }
     }

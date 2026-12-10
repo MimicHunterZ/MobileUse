@@ -190,4 +190,67 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     const json = serializeTreeJson(snap.snapshotId, raw);
     expect(json.tree[0]?.bounds).toEqual({ x: 30, y: 60, width: 300, height: 150 });
   });
+
+  it("keeps text fields apart: id/label/hint only in meta, scalar is text or value", () => {
+    const raw: UiGetTreeResult = {
+      screen: baseScreen,
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "DecorView",
+          children: [
+            makeNode({
+              id: 2,
+              simpleName: "ImageButton",
+              testId: "back_btn",
+              label: "返回",
+              actions: ["click"],
+            }),
+            makeNode({
+              id: 3,
+              simpleName: "EditText",
+              testId: "input_user",
+              hint: "用户名",
+              text: "alice",
+              actions: ["setText"],
+            }),
+            makeNode({ id: 4, simpleName: "ImageView", label: "头像" }),
+            makeNode({ id: 5, simpleName: "View", testId: "spacer" }),
+            makeNode({ id: 6, simpleName: "SeekBar", value: "30%" }),
+          ],
+        }),
+      ],
+    };
+    const yaml = serializeTreeYaml("snap_05", raw);
+    expect(yaml).toContain('ImageButton @2 [id="back_btn", label="返回", click]');
+    expect(yaml).not.toContain('ImageButton @2 [id="back_btn", label="返回", click]:');
+    expect(yaml).toContain('EditText @3 [id="input_user", hint="用户名", setText]: "alice"');
+    // label alone keeps a node; testId alone does not
+    expect(yaml).toContain('ImageView @4 [label="头像"]');
+    expect(yaml).not.toContain("spacer");
+    expect(yaml).toContain('SeekBar @6: "30%"');
+  });
+
+  it("reports non-zero counters keyed by ref in json format", () => {
+    const raw: UiGetTreeResult = {
+      screen: baseScreen,
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "DecorView",
+          children: [
+            makeNode({
+              id: 2,
+              simpleName: "FrameLayout",
+              children: [makeNode({ id: 3, simpleName: "TextView", text: "hi" })],
+            }),
+            makeNode({ id: 4, simpleName: "View", visibility: { kind: "hidden" } }),
+          ],
+        }),
+      ],
+    };
+    const json = serializeTreeJson("snap_06", raw);
+    expect(json.counters).toEqual({ "@1": { folded: 1, hidden: 1 } });
+    expect(json.tree[0]).not.toHaveProperty("metaCounters");
+  });
 });

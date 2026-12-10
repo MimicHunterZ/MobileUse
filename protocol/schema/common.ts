@@ -32,6 +32,7 @@ export const ErrorCodeValues = [
   "INVALID_ARGS",
   "AMBIGUOUS",
   "NOT_FOUND",
+  "STALE_REF",
   "OFFSCREEN",
   "LOCK_REQUIRED",
   "DEVICE_BUSY",

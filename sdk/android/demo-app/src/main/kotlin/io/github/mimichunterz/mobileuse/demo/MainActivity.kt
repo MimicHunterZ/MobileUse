@@ -10,6 +10,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -26,12 +27,30 @@ class MainActivity : Activity() {
             setPadding(pad, pad, pad, pad)
         }
 
-        // 1. EditText with hint + value
+        // 0. Icon button: testId from resource id + label from contentDescription, no text
+        root.addView(
+            ImageButton(this).apply {
+                id = R.id.back_btn
+                contentDescription = "返回"
+                setImageResource(android.R.drawable.ic_media_previous)
+            },
+        )
+
+        // 1. EditText with testId + hint + value
         val userInput = EditText(this).apply {
+            id = R.id.input_user
             hint = "用户名"
             setText("alice")
         }
         root.addView(userInput)
+
+        // 1b. contentDescription equal to the text: label must be omitted
+        root.addView(
+            TextView(this).apply {
+                text = "帮助"
+                contentDescription = "帮助"
+            },
+        )
 
         // 2. Clickable LinearLayout wrapping TextView (verifies no single-text hoisting)
         val loginRow = LinearLayout(this).apply {

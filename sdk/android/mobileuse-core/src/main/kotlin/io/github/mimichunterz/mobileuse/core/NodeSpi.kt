@@ -46,5 +46,7 @@ public class NodeMetadataBuilder {
     public var label: String? = null
     public var hint: String? = null
     public var value: String? = null
+    /** Overrides the default stable id (the View's resource entry name) when set. */
+    public var testId: String? = null
     public val ext: MutableMap<String, JsonValue> = LinkedHashMap()
 }

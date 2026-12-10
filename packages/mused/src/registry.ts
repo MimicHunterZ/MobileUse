@@ -5,6 +5,7 @@ import type {
 } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice, ForwardHandle } from "./adb-backend.ts";
+import { RefSpace } from "./ref-space.ts";
 import { SnapshotStore, type TreeSnapshot } from "./tree-service.ts";
 
 export interface ConnectedApp {
@@ -24,6 +25,8 @@ export class Registry {
   private readonly devices = new Map<string, DiscoveredDevice>();
   private readonly appsBySocketKey = new Map<string, ConnectedApp>();
   private readonly snapshots = new SnapshotStore();
+  /** Keyed by `<deviceId>/<appId>` (no pid) so numbering keeps increasing across App restarts. */
+  private readonly refSpaces = new Map<string, RefSpace>();
 
   public updateDevices(list: DiscoveredDevice[]): void {
     const nextIds = new Set(list.map((d) => d.id));
@@ -180,6 +183,16 @@ export class Registry {
 
   public saveSnapshot(app: ConnectedApp, raw: UiGetTreeResult, rootId?: number): TreeSnapshot {
     return this.snapshots.save(this.appSnapshotKey(app), raw, rootId);
+  }
+
+  public refSpace(app: ConnectedApp): RefSpace {
+    const key = `${app.deviceId}/${app.appId}`;
+    let space = this.refSpaces.get(key);
+    if (!space) {
+      space = new RefSpace();
+      this.refSpaces.set(key, space);
+    }
+    return space;
   }
 
   private appSnapshotKey(app: ConnectedApp): string {

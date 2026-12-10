@@ -11,10 +11,16 @@ import io.github.mimichunterz.mobileuse.protocol.RpcResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
 import java.util.concurrent.ConcurrentHashMap
 
+/**
+ * @param providers NodeProviders for UI frameworks embedded in the View tree, highest priority first.
+ * @param adapters NodeAdapters describing specific component types through their public API.
+ */
 public class MobileUseContext(
     public val application: Application,
     public val registry: NodeRegistry,
     public val foregroundTracker: ForegroundTracker,
+    public val providers: List<NodeProvider>,
+    public val adapters: List<NodeAdapter<*>>,
 )
 
 public class RpcRouter {

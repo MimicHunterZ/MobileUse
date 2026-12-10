@@ -103,7 +103,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 ### 4.1 主线程调度与时间预算
 - 采集在主线程同步执行（未来 WebView 等异步 Provider 走 `snapshotAsync` 并设独立截止时间）。
 - App 不在前台时直接返回 `APP_NOT_FOREGROUND`。
-- 单次树采集设软预算（默认 `150ms`），超过预算停止继续展开低优先分支并设 `truncated: true`，避免阻塞宿主 UI 造成 ANR / Watchdog。
+- 单次树采集设软预算（默认 `150ms`，只计节点遍历，不含窗口查找），超过预算停止继续展开低优先分支并设 `truncated: true`，避免阻塞宿主 UI 造成 ANR / Watchdog。
 
 ### 4.2 多窗口采集顺序
 - **Android**：通过成熟纯 Java hidden API bypass 库（如 `AndroidHiddenApiBypass`，无 native `.so`）读 `WindowManagerGlobal.mViews` 获取当前进程全部活跃窗口根 View（Activity `DecorView`、`Dialog`、`BottomSheetDialog`、`PopupWindow` 的 `PopupDecorView`），过滤 `GONE` / 尚未 attach 的窗口，按窗口数组顺序（即 zOrder 从低到高）排列；若极端 ROM 反射失效，自动降级为 `ActivityLifecycleCallbacks` 追踪的当前顶层 Activity 窗口。

@@ -19,6 +19,7 @@ public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
     case invalidArgs = "INVALID_ARGS"
     case ambiguous = "AMBIGUOUS"
     case notFound = "NOT_FOUND"
+    case staleRef = "STALE_REF"
     case offscreen = "OFFSCREEN"
     case lockRequired = "LOCK_REQUIRED"
     case deviceBusy = "DEVICE_BUSY"
@@ -598,7 +599,7 @@ public struct RawNode: Codable, Equatable, Sendable {
     public let label: String?
     public let hint: String?
     public let value: String?
-    public let resourceId: String?
+    public let testId: String?
     public let bounds: Rect
     public let state: NodeState
     public let visibility: NodeVisibility?
@@ -616,7 +617,7 @@ public struct RawNode: Codable, Equatable, Sendable {
         label: String? = nil,
         hint: String? = nil,
         value: String? = nil,
-        resourceId: String? = nil,
+        testId: String? = nil,
         bounds: Rect,
         state: NodeState,
         visibility: NodeVisibility? = nil,
@@ -633,7 +634,7 @@ public struct RawNode: Codable, Equatable, Sendable {
         self.label = label
         self.hint = hint
         self.value = value
-        self.resourceId = resourceId
+        self.testId = testId
         self.bounds = bounds
         self.state = state
         self.visibility = visibility
@@ -647,13 +648,16 @@ public struct RawNode: Codable, Equatable, Sendable {
 public struct UiGetTreeParams: Codable, Equatable, Sendable {
     public let rootId: Int?
     public let includeHidden: Bool?
+    public let keepRefs: Bool?
 
     public init(
         rootId: Int? = nil,
-        includeHidden: Bool? = nil
+        includeHidden: Bool? = nil,
+        keepRefs: Bool? = nil
     ) {
         self.rootId = rootId
         self.includeHidden = includeHidden
+        self.keepRefs = keepRefs
     }
 }
 

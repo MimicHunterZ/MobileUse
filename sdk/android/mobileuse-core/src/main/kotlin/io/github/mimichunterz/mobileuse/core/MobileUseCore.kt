@@ -25,6 +25,8 @@ public object MobileUseCore {
     public fun start(
         application: Application,
         modules: List<MobileUseModule>,
+        providers: List<NodeProvider> = emptyList(),
+        adapters: List<NodeAdapter<*>> = emptyList(),
     ) {
         if (!started.compareAndSet(false, true)) return
 
@@ -36,6 +38,8 @@ public object MobileUseCore {
             application = application,
             registry = registry,
             foregroundTracker = foregroundTracker,
+            providers = providers.sortedByDescending { it.priority },
+            adapters = adapters,
         )
 
         val rpcRouter = RpcRouter()

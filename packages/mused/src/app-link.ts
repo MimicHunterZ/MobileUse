@@ -9,83 +9,83 @@ import {
   type SessionWelcomeParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
-import type { DeviceDiscoveryBackend, DiscoveredDevice, DiscoveredSocket } from "./adb-backend.ts";
+import type { DeviceDiscoveryBackend, DeviceWatch, DiscoveredSocket } from "./adb-backend.ts";
 import type { ConnectedApp, Registry } from "./registry.ts";
 
 export interface AppLinkOptions {
   daemonVersion: string;
-  pollIntervalMs?: number;
   heartbeatIntervalMs?: number;
   heartbeatTimeoutMs?: number;
+  /** How long `start()` waits for the first device list before serving anyway. */
+  initialDevicesTimeoutMs?: number;
 }
 
+/**
+ * Devices arrive live from the backend's watch; apps are discovered only on demand through
+ * `scanApps()` (when a command needs them), never by background polling.
+ */
 export class AppLink {
   private readonly backend: DeviceDiscoveryBackend;
   private readonly registry: Registry;
   private readonly daemonVersion: string;
-  private readonly pollIntervalMs: number;
   private readonly heartbeatIntervalMs: number;
   private readonly heartbeatTimeoutMs: number;
+  private readonly initialDevicesTimeoutMs: number;
 
   private readonly connectingKeys = new Set<string>();
-  private pollTimer?: ReturnType<typeof setInterval>;
-  private inflightRefresh?: Promise<void>;
+  private deviceWatch?: DeviceWatch;
+  private inflightScan?: Promise<void>;
   private stopped = false;
 
   constructor(backend: DeviceDiscoveryBackend, registry: Registry, options: AppLinkOptions) {
     this.backend = backend;
     this.registry = registry;
     this.daemonVersion = options.daemonVersion;
-    this.pollIntervalMs = options.pollIntervalMs ?? 1500;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 5000;
     this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 10_000;
+    this.initialDevicesTimeoutMs = options.initialDevicesTimeoutMs ?? 3000;
   }
 
   public async start(): Promise<void> {
     await this.backend.cleanupStaleForwards();
-    await this.refreshNow();
-    if (this.pollIntervalMs > 0 && !this.stopped) {
-      this.pollTimer = setInterval(() => {
-        void this.refreshNow();
-      }, this.pollIntervalMs);
-    }
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, this.initialDevicesTimeoutMs);
+      this.deviceWatch = this.backend.watchDevices((devices) => {
+        if (this.stopped) return;
+        this.registry.updateDevices(devices);
+        clearTimeout(timer);
+        resolve();
+      });
+    });
   }
 
   public async stop(): Promise<void> {
     this.stopped = true;
-    if (this.pollTimer) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = undefined;
-    }
+    this.deviceWatch?.close();
+    this.deviceWatch = undefined;
     this.registry.closeAll();
     await this.backend.cleanupStaleForwards();
   }
 
-  /** Concurrent callers share one in-flight scan so slow adb calls never pile up. */
-  public refreshNow(): Promise<void> {
+  /**
+   * Scans online devices for MobileUse sockets and connects to new ones. Concurrent callers share
+   * one in-flight scan so slow adb calls never pile up.
+   */
+  public scanApps(): Promise<void> {
     if (this.stopped) return Promise.resolve();
-    this.inflightRefresh ??= this.scan().finally(() => {
-      this.inflightRefresh = undefined;
+    this.inflightScan ??= this.scan().finally(() => {
+      this.inflightScan = undefined;
     });
-    return this.inflightRefresh;
+    return this.inflightScan;
   }
 
   private async scan(): Promise<void> {
-    let devices: DiscoveredDevice[];
-    try {
-      devices = await this.backend.listDevices();
-    } catch {
-      // adb hiccup: keep the last known device list instead of dropping every device.
-      return;
-    }
-    if (this.stopped) return;
-    this.registry.updateDevices(devices);
-
-    const onlineDevices = devices.filter((d) => d.state === "online");
+    const onlineDevices = this.registry.listDevices().filter((d) => d.state === "online");
     const connectPromises: Promise<void>[] = [];
 
     for (const dev of onlineDevices) {
       const sockets = await this.backend.listAppSockets(dev.id);
+      if (this.stopped) return;
       for (const sock of sockets) {
         const key = `${sock.deviceId}:${sock.socketName}`;
         if (this.registry.hasSocketKey(key) || this.connectingKeys.has(key)) {
@@ -170,7 +170,7 @@ export class AppLink {
       }
       this.registry.registerApp(connected);
     } catch {
-      // Socket may have closed before handshake completed; next scan will retry if still alive.
+      // Socket may have closed before handshake completed; the next on-demand scan retries.
     } finally {
       this.connectingKeys.delete(socketKey);
     }

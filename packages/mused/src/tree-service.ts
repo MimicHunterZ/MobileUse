@@ -1,5 +1,6 @@
 import type {
   NodeVisibility,
+  TreeCounters as ProtocolTreeCounters,
   RawNode,
   Rect,
   ScreenInfo,
@@ -103,8 +104,9 @@ export function truncateText(raw: string, limit = MAX_TEXT_CHARS): string {
   return `${chars.slice(0, limit).join("")}…(len=${chars.length})`;
 }
 
+/** The scalar shown after the colon: visible text, else value. label/hint/testId never qualify. */
 function getDisplayText(node: RawNode): string | undefined {
-  for (const candidate of [node.text, node.value, node.label]) {
+  for (const candidate of [node.text, node.value]) {
     if (candidate !== undefined && candidate.length > 0) {
       return candidate;
     }
@@ -130,6 +132,7 @@ function shouldKeepNode(node: RawNode, isRoot: boolean): boolean {
   if (isRoot) return true;
   if (node.actions.length > 0) return true;
   if (getDisplayText(node) !== undefined) return true;
+  if (node.label !== undefined && node.label.length > 0) return true;
   if (node.hint !== undefined && node.hint.length > 0) return true;
   if (isStructuralNode(node, isRoot)) return true;
   if (node.visibility?.kind === "blocked") return true;
@@ -289,7 +292,7 @@ function quoteMetaValue(value: string): string {
   return JSON.stringify(truncateText(value));
 }
 
-function formatVisibilityMeta(
+export function formatVisibilityMeta(
   visibility: NodeVisibility,
   collapsedBlocked: boolean,
 ): string | null {
@@ -317,24 +320,28 @@ function formatNodeKey(display: DisplayNode, full: boolean, hasChildren: boolean
     meta.push(`role=${node.role}`);
   }
 
-  // 2. tag (e.g. Compose testTag)
-  const testTag = node.ext?.["compose.testTag"];
-  if (typeof testTag === "string" && testTag.length > 0) {
-    meta.push(`tag=${quoteMetaValue(testTag)}`);
+  // 2. testId
+  if (node.testId && node.testId.length > 0) {
+    meta.push(`id=${quoteMetaValue(node.testId)}`);
   }
 
-  // 3. hint
+  // 3. label (accessibility text that differs from the visible text)
+  if (node.label && node.label.length > 0) {
+    meta.push(`label=${quoteMetaValue(node.label)}`);
+  }
+
+  // 4. hint
   if (node.hint && node.hint.length > 0) {
     meta.push(`hint=${quoteMetaValue(node.hint)}`);
   }
 
-  // 3b. text on container with children
+  // 5. text on container with children
   const displayText = getDisplayText(node);
   if (hasChildren && displayText !== undefined) {
     meta.push(`text=${quoteMetaValue(displayText)}`);
   }
 
-  // 4. state labels
+  // 6. state labels
   if (!node.state.enabled) meta.push("disabled");
   if (node.state.checked) meta.push("checked");
   if (node.state.selected) meta.push("selected");
@@ -344,18 +351,18 @@ function formatNodeKey(display: DisplayNode, full: boolean, hasChildren: boolean
     if (vis) meta.push(vis);
   }
 
-  // 5. actions
+  // 7. actions
   for (const action of node.actions) {
     meta.push(action);
   }
 
-  // 6. blocked visibility
+  // 8. blocked visibility
   if (node.visibility?.kind === "blocked") {
     const vis = formatVisibilityMeta(node.visibility, collapsedBlocked);
     if (vis) meta.push(vis);
   }
 
-  // 7. counters in fixed order
+  // 9. counters in fixed order
   if (counters.folded > 0) meta.push(`+${counters.folded} folded`);
   if (counters.hidden > 0) meta.push(`+${counters.hidden} hidden`);
   if (counters.below > 0) meta.push(`+${counters.below} below`);
@@ -437,7 +444,27 @@ function scaleRectToPixels(rect: Rect, screen: ScreenInfo): Rect {
 
 export interface JsonTreeNode extends Omit<RawNode, "children"> {
   children?: JsonTreeNode[];
-  metaCounters?: Partial<TreeCounters>;
+}
+
+function toProtocolCounters(counters: TreeCounters): ProtocolTreeCounters | undefined {
+  const out: ProtocolTreeCounters = {};
+  const { collapsedNodes, ...rest } = counters;
+  for (const [key, value] of Object.entries(rest) as [keyof typeof rest, number][]) {
+    if (value > 0) out[key] = value;
+  }
+  if (collapsedNodes > 0) out.nodes = collapsedNodes;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function collectCounters(
+  nodes: readonly DisplayNode[],
+  into: Record<string, ProtocolTreeCounters>,
+): void {
+  for (const item of nodes) {
+    const counters = toProtocolCounters(item.counters);
+    if (counters) into[`@${item.node.id}`] = counters;
+    collectCounters(item.children, into);
+  }
 }
 
 function toJsonTreeNode(display: DisplayNode, screen: ScreenInfo): JsonTreeNode {
@@ -460,13 +487,17 @@ export function serializeTreeJson(
   snapshotId: string;
   screen: ScreenInfo;
   tree: JsonTreeNode[];
+  counters?: Record<string, ProtocolTreeCounters>;
   truncated?: boolean;
 } {
   const displayRoots = buildDisplayTree(raw, options);
+  const counters: Record<string, ProtocolTreeCounters> = {};
+  collectCounters(displayRoots, counters);
   return {
     snapshotId,
     screen: raw.screen,
     tree: displayRoots.map((r) => toJsonTreeNode(r, raw.screen)),
+    ...(Object.keys(counters).length > 0 ? { counters } : {}),
     ...(raw.truncated ? { truncated: true } : {}),
   };
 }

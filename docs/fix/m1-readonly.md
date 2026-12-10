@@ -23,40 +23,40 @@
 ## 2. 实施清单
 
 ### 协议（`protocol/schema`）
-- [ ] `RawNode.resourceId` → `testId`；fixture 同步（删除 `ext["compose.testTag"]` 示例）
-- [ ] `UiGetTreeParams.keepRefs?: boolean`
-- [ ] 错误码新增 `STALE_REF`（CLI 退出码 3）
-- [ ] `daemon.ts`：`DaemonMethod.FIND`、`FindParams` / `FindMatch` / `FindResult`；`TreeGetJsonResult.counters?: Record<ref, TreeCounters>`（⑤ JSON 折叠统计）
-- [ ] `pnpm run codegen`，三端编译通过
+- [x] `RawNode.resourceId` → `testId`；fixture 同步（删除 `ext["compose.testTag"]` 示例）
+- [x] `UiGetTreeParams.keepRefs?: boolean`
+- [x] 错误码新增 `STALE_REF`（CLI 退出码 3）
+- [x] `daemon.ts`：`DaemonMethod.FIND`、`FindParams` / `FindMatch` / `FindResult`；`TreeGetJsonResult.counters?: Record<ref, TreeCounters>`（⑤ JSON 折叠统计）
+- [x] `pnpm run codegen`，三端编译通过
 
 > 已有草稿：`git stash list` 中的 `wip: M1 read-only protocol draft (testId/keepRefs/STALE_REF/find)`，覆盖上面前四项，可 `git stash pop` 后继续。
 
 ### Android SDK
-- [ ] `NodeRegistry` 重写为按快照编号：`beginSnapshot()`、`idFor(obj)`、`resolve(id)`、`hasSnapshot`；identity 弱引用双表；删除 `setTag` / `R.id.mobileuse_ref` / `reuseEpoch`
-- [ ] `UiModule`：无 `rootId` 且 `keepRefs != true` 时开新快照；`rootId` 且无快照 → `STALE_REF`；`keepRefs` 且无快照 → 开新快照
-- [ ] `ViewProvider`：`testId`；`label == text` 省略；`NodeMetadataBuilder` 增加 `testId`
-- [ ] ServiceLoader 发现 Module：`META-INF/services/io.github.mimichunterz.mobileuse.core.MobileUseModule`；`MobileUseContext` 带回 providers（按 priority 排序）与 adapters；`MobileUseCore.start` 签名同步
-- [ ] SDK 心跳：确认只回 `pong`、不主动发（当前已是如此），更新注释
+- [x] `NodeRegistry` 重写为按快照编号：`beginSnapshot()`、`idFor(obj)`、`resolve(id)`、`hasSnapshot`；identity 弱引用双表；删除 `setTag` / `R.id.mobileuse_ref` / `reuseEpoch`
+- [x] `UiModule`：无 `rootId` 且 `keepRefs != true` 时开新快照；`rootId` 且无快照 → `STALE_REF`；`keepRefs` 且无快照 → 开新快照
+- [x] `ViewProvider`：`testId`；`label == text` 省略；`NodeMetadataBuilder` 增加 `testId`
+- [x] ServiceLoader 发现 Module：`META-INF/services/io.github.mimichunterz.mobileuse.core.MobileUseModule`；`MobileUseContext` 带回 providers（按 priority 排序）与 adapters；`MobileUseCore.start` 签名同步
+- [x] SDK 心跳：确认只回 `pong`、不主动发（当前已是如此），更新注释
 
 ### `mused`
-- [ ] `AdbBackend.watchDevices()`：`adb track-devices -l`（4 位十六进制长度前缀帧），进程退出后退避重启；首帧到达前 `start()` 等待（带超时）
-- [ ] `AppLink`：删除 `pollTimer` / `pollIntervalMs`；`scanApps()` 仅按需调用；`devices.list` 不再扫描 App
-- [ ] `@ref` 换算（tree.md §4.4）：按 App 维护 `nextRef` 与快照记录 `{base, maxLocal, valid}`；完整 `tree` 开新快照；输出时 `localId → @ref`，入参 `@ref → localId`（`tree @ref` 的 `rootId`）；App 断开时丢弃快照记录、保留 `nextRef`
-- [ ] `find` 处理：参数校验（至少一个条件）、`ui.getTree {keepRefs: true, includeHidden: true}`、TS 匹配、输出 `FindMatch[]`（visibility 复用树的格式化函数）
-- [ ] `tree-service`：`id=` / `label=` 元信息，冒号值只取 `text` / `value`；删除 `tag=`；JSON 输出填充 `counters`
-- [ ] 测试：find 匹配规则、counters、track-devices 帧解析、`@ref` 换算（跨快照递增、旧编号 `STALE_REF`、越界 `NOT_FOUND`、App 重连后继续递增）
+- [x] `AdbBackend.watchDevices()`：`adb track-devices -l`（4 位十六进制长度前缀帧），进程退出后退避重启；首帧到达前 `start()` 等待（带超时）
+- [x] `AppLink`：删除 `pollTimer` / `pollIntervalMs`；`scanApps()` 仅按需调用；`devices.list` 不再扫描 App
+- [x] `@ref` 换算（tree.md §4.4）：按 App 维护 `nextRef` 与快照记录 `{base, maxLocal, valid}`；完整 `tree` 开新快照；输出时 `localId → @ref`，入参 `@ref → localId`（`tree @ref` 的 `rootId`）；App 断开时丢弃快照记录、保留 `nextRef`
+- [x] `find` 处理：参数校验（至少一个条件）、`ui.getTree {keepRefs: true, includeHidden: true}`、TS 匹配、输出 `FindMatch[]`（visibility 复用树的格式化函数）
+- [x] `tree-service`：`id=` / `label=` 元信息，冒号值只取 `text` / `value`；删除 `tag=`；JSON 输出填充 `counters`
+- [x] 测试：find 匹配规则、counters、track-devices 帧解析、`@ref` 换算（跨快照递增、旧编号 `STALE_REF`、越界 `NOT_FOUND`、App 重连后继续递增）
 
 ### CLI
-- [ ] `find` 命令与 `--class` / `--id` / `--exact`；help 列表；`STALE_REF` → 退出码 3
+- [x] `find` 命令与 `--class` / `--id` / `--exact`；help 列表；`STALE_REF` → 退出码 3
 
 ### demo 与 e2e
-- [ ] demo 增加：带 `testId` + `contentDescription` 的图标按钮（`ids.xml` 声明 id）、`label == text` 的节点
-- [ ] `e2e/`：独立 vitest 配置，`pnpm e2e:android` 安装 demo、启动、跑「加锁 → 看树 → 子树 → 搜索」与 `STALE_REF`（连续两次 `tree` 后用第一份编号；App 重启后 `tree @<旧编号>`）、编号跨快照递增、文本字段分离、弹窗 blocked 等结构断言
+- [x] demo 增加：带 `testId` + `contentDescription` 的图标按钮（`ids.xml` 声明 id）、`label == text` 的节点
+- [x] `e2e/`：独立 vitest 配置，`pnpm e2e:android` 安装 demo、启动、跑「加锁 → 看树 → 子树 → 搜索」与 `STALE_REF`（连续两次 `tree` 后用第一份编号；App 重启后 `tree @<旧编号>`）、编号跨快照递增、文本字段分离、弹窗 blocked 等结构断言
 
 ### 验证
-- [ ] `pnpm run check`、`./gradlew test assembleDebug`、`swift build && swift test`
-- [ ] 模拟器 + 真机各跑一遍 `pnpm e2e:android`
-- [ ] 本地提交，不 push（push 前征求确认）
+- [x] `pnpm run check`、`./gradlew test assembleDebug`、`swift build && swift test`
+- [x] 模拟器 + 真机各跑一遍 `pnpm e2e:android`
+- [x] 本地提交，不 push（push 前征求确认）
 
 ## 3. 本轮之前已完成（供上下文）
 - 修复：锁队列未处理 rejection 致 `mused` 崩溃、socket 抢占、AppLink 竞态与轮询叠加、Registry 旧连接泄漏、`--timeout` 透传、SDK 超大响应与主线程超时、`INTERNAL` 错误码、Swift codegen 关键字转义

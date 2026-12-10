@@ -15,6 +15,7 @@ export const DaemonMethod = {
   LOCK_RELEASE: "lock.release",
   LOCK_LIST: "lock.list",
   TREE_GET: "tree.get",
+  FIND: "find",
 } as const;
 export type DaemonMethodName = (typeof DaemonMethod)[keyof typeof DaemonMethod];
 
@@ -181,13 +182,73 @@ export const TreeGetYamlResultSchema = Type.Object(
 );
 export type TreeGetYamlResult = Static<typeof TreeGetYamlResultSchema>;
 
+/** Non-zero fold/omit counts of one displayed node, mirroring the `+N ...` markers of the YAML view. */
+export const TreeCountersSchema = Type.Object(
+  {
+    folded: Type.Optional(Type.Integer()),
+    hidden: Type.Optional(Type.Integer()),
+    below: Type.Optional(Type.Integer()),
+    above: Type.Optional(Type.Integer()),
+    left: Type.Optional(Type.Integer()),
+    right: Type.Optional(Type.Integer()),
+    offscreen: Type.Optional(Type.Integer()),
+    deeper: Type.Optional(Type.Integer()),
+    nodes: Type.Optional(Type.Integer()),
+  },
+  { $id: "TreeCounters", ...strict },
+);
+export type TreeCounters = Static<typeof TreeCountersSchema>;
+
 export const TreeGetJsonResultSchema = Type.Object(
   {
     snapshotId: Type.String(),
     screen: ScreenInfoSchema,
     tree: Type.Array(RawNodeSchema),
+    /** Keyed by ref (`"@12"`); only nodes with at least one non-zero counter appear. */
+    counters: Type.Optional(Type.Record(Type.String(), TreeCountersSchema)),
     truncated: Type.Optional(Type.Boolean()),
   },
   { $id: "TreeGetJsonResult", ...strict },
 );
 export type TreeGetJsonResult = Static<typeof TreeGetJsonResultSchema>;
+
+export const FindParamsSchema = Type.Object(
+  {
+    lock: Type.Optional(Type.String()),
+    device: Type.Optional(Type.String()),
+    app: Type.Optional(Type.String()),
+    /** Matches text, hint, label and value; case-insensitive substring unless `exact`. */
+    text: Type.Optional(Type.String({ minLength: 1 })),
+    /** Simple or fully qualified class name, exact. */
+    className: Type.Optional(Type.String({ minLength: 1 })),
+    testId: Type.Optional(Type.String({ minLength: 1 })),
+    exact: Type.Optional(Type.Boolean()),
+  },
+  { $id: "FindParams", ...strict },
+);
+export type FindParams = Static<typeof FindParamsSchema>;
+
+export const FindMatchSchema = Type.Object(
+  {
+    ref: Type.String(),
+    className: Type.String(),
+    text: Type.Optional(Type.String()),
+    hint: Type.Optional(Type.String()),
+    label: Type.Optional(Type.String()),
+    value: Type.Optional(Type.String()),
+    testId: Type.Optional(Type.String()),
+    disabled: Type.Optional(Type.Literal(true)),
+    actions: Type.Array(Type.String()),
+    /** Same wording as the tree view, e.g. `offscreen(below)` or `blocked? by @47 (DecorView)`. */
+    visibility: Type.Optional(Type.String()),
+    parent: Type.Optional(Type.String()),
+  },
+  { $id: "FindMatch", ...strict },
+);
+export type FindMatch = Static<typeof FindMatchSchema>;
+
+export const FindResultSchema = Type.Object(
+  { matches: Type.Array(FindMatchSchema) },
+  { $id: "FindResult", ...strict },
+);
+export type FindResult = Static<typeof FindResultSchema>;

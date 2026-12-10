@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Process
 import androidx.startup.Initializer
 import io.github.mimichunterz.mobileuse.core.MobileUseCore
+import io.github.mimichunterz.mobileuse.core.MobileUseModule
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import java.util.ServiceLoader
@@ -14,17 +15,19 @@ import java.util.ServiceLoader
 public object MobileUseSdk {
     private fun <T> loadServices(type: Class<T>): List<T> =
         try {
-            ServiceLoader.load(type).toList()
+            ServiceLoader.load(type, MobileUseSdk::class.java.classLoader).toList()
         } catch (_: Throwable) {
             emptyList()
         }
 
+    /** Modules, NodeProviders and NodeAdapters are all discovered through `META-INF/services`. */
     public fun init(application: Application) {
-        val viewProvider = ViewProvider(
-            delegates = loadServices(NodeProvider::class.java).sortedByDescending { it.priority },
+        MobileUseCore.start(
+            application = application,
+            modules = loadServices(MobileUseModule::class.java),
+            providers = loadServices(NodeProvider::class.java),
             adapters = loadServices(NodeAdapter::class.java),
         )
-        MobileUseCore.start(application = application, modules = listOf(UiModule(viewProvider)))
     }
 }
 

@@ -13,6 +13,7 @@
     "build": "pnpm -r --filter './packages/*' run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "vitest run",
+    "e2e:android": "pnpm run build && vitest run --config e2e/vitest.config.ts",
     "lint": "biome check .",
     "format": "biome format --write .",
     "check": "pnpm run lint && pnpm run codegen:check && pnpm run build && pnpm run typecheck && pnpm run test"
@@ -22,6 +23,7 @@
     "@types/node": "^24.0.0",
     "tsdown": "^0.23.9",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
   }
 }

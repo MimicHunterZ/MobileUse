@@ -6,6 +6,7 @@ export function exitCodeForError(code: ErrorCode | string): number {
     case "AMBIGUOUS":
       return 2;
     case "NOT_FOUND":
+    case "STALE_REF":
     case "OFFSCREEN":
       return 3;
     case "LOCK_REQUIRED":

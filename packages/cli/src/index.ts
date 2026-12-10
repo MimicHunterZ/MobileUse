@@ -2,6 +2,7 @@ import { getDaemonMetadata, type MusePaths, parseDurationMs } from "@mimichunter
 import {
   type AppsListParams,
   DaemonMethod,
+  type FindParams,
   type JsonValue,
   type LockAcquireParams,
   type LockReleaseParams,
@@ -41,9 +42,20 @@ const VALUE_FLAGS = new Set([
   "--note",
   "--depth",
   "--format",
+  "--class",
+  "--id",
 ]);
 
-const BOOL_FLAGS = new Set(["--pretty", "--full", "--force", "--version", "-v", "--help", "-h"]);
+const BOOL_FLAGS = new Set([
+  "--pretty",
+  "--full",
+  "--force",
+  "--exact",
+  "--version",
+  "-v",
+  "--help",
+  "-h",
+]);
 
 function parseArgv(argv: readonly string[]): ParsedArgs {
   const positionals: string[] = [];
@@ -169,6 +181,7 @@ export async function runCli(
                 "unlock [--force]",
                 "locks",
                 "tree [@ref] [--full] [--depth N] [--format yaml|json]",
+                "find [text] [--class C] [--id ID] [--exact]",
               ],
             },
             meta: { schema: "muse.v1", ms: Date.now() - startedAt },
@@ -383,6 +396,35 @@ export async function runCli(
                 : "";
             return { exitCode: 0, stdout: yaml };
           }
+          break;
+        }
+
+        case "find": {
+          if (positionals.length > 2) {
+            throw new RpcProtocolError("INVALID_ARGS", `Unexpected argument: ${positionals[2]}`);
+          }
+          const text = positionals[1];
+          const className = getStringFlag(flags, "class");
+          const testId = getStringFlag(flags, "id");
+          if (text === undefined && className === undefined && testId === undefined) {
+            throw new RpcProtocolError(
+              "INVALID_ARGS",
+              "find needs at least one of <text>, --class or --id",
+            );
+          }
+          data = await rpc.request(
+            DaemonMethod.FIND,
+            {
+              ...(lock ? { lock } : {}),
+              ...(device ? { device } : {}),
+              ...(app ? { app } : {}),
+              ...(text !== undefined ? { text } : {}),
+              ...(className !== undefined ? { className } : {}),
+              ...(testId !== undefined ? { testId } : {}),
+              ...(flags.get("exact") === true ? { exact: true } : {}),
+            } satisfies FindParams,
+            { timeoutMs },
+          );
           break;
         }
 

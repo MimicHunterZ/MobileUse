@@ -78,7 +78,7 @@ internal class ViewProvider(
         modalBlocker: Pair<Int, String>?,
         higherSiblings: List<View>,
     ): RawNode {
-        val id = ctx.registry.idForView(view)
+        val id = ctx.registry.idFor(view)
         val className = view.javaClass.name
         val simpleName = resolveSimpleName(view.javaClass)
 
@@ -97,6 +97,7 @@ internal class ViewProvider(
         var hint: String? = null
         var value: String? = null
         var origin = "view"
+        var testId = resolveTestId(view)
         var ext: MutableMap<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
 
         val matchedAdapter = findAdapter(view)
@@ -109,6 +110,7 @@ internal class ViewProvider(
             label = builder.label
             hint = builder.hint
             value = builder.value
+            builder.testId?.let { testId = it }
             if (builder.ext.isNotEmpty()) {
                 ext = builder.ext
             }
@@ -121,7 +123,8 @@ internal class ViewProvider(
             label = view.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
         }
 
-        val resourceId = resolveResourceId(view)
+        // label carries only extra information: drop it when it merely repeats the visible text
+        if (label != null && label == text) label = null
         val state = NodeState(
             enabled = view.isEnabled,
             checked = if (view is CompoundButton) view.isChecked else null,
@@ -206,7 +209,7 @@ internal class ViewProvider(
             label = label,
             hint = hint,
             value = value,
-            resourceId = resourceId,
+            testId = testId,
             bounds = Rect(
                 x = boundsRect.left.toDouble(),
                 y = boundsRect.top.toDouble(),
@@ -258,7 +261,7 @@ internal class ViewProvider(
             sib.getLocationOnScreen(loc)
             val sibRect = AndroidRect(loc[0], loc[1], loc[0] + sib.width, loc[1] + sib.height)
             if (sibRect.contains(cx, cy)) {
-                val byId = ctx.registry.idForView(sib)
+                val byId = ctx.registry.idFor(sib)
                 return NodeVisibilityBlocked(
                     byId = byId,
                     byName = resolveSimpleName(sib.javaClass),
@@ -304,7 +307,7 @@ internal class ViewProvider(
         return adapters.firstOrNull { it.targetType.isInstance(view) }
     }
 
-    private fun resolveResourceId(view: View): String? {
+    private fun resolveTestId(view: View): String? {
         val resId = view.id
         if (resId == View.NO_ID || resId == 0) return null
         return try {

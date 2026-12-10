@@ -12,6 +12,9 @@ import {
   type DaemonStopResult,
   type DevicesListResult,
   EmptyParamsSchema,
+  type FindParams,
+  FindParamsSchema,
+  type FindResult,
   isUiGetTreeResult,
   type JsonValue,
   type LockAcquireParams,
@@ -28,15 +31,17 @@ import {
   type TreeGetParams,
   TreeGetParamsSchema,
   type TreeGetYamlResult,
+  type UiGetTreeResult,
   validateSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { AdbBackend, type DeviceDiscoveryBackend } from "./adb-backend.ts";
 import { AppLink } from "./app-link.ts";
 import { parseDurationMs } from "./duration.ts";
+import { findNodes } from "./find.ts";
 import { LockManager } from "./lock-manager.ts";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
-import { Registry } from "./registry.ts";
+import { type ConnectedApp, Registry } from "./registry.ts";
 import { serializeTreeJson, serializeTreeYaml } from "./tree-service.ts";
 
 export const MUSED_VERSION = "0.1.0";
@@ -75,7 +80,6 @@ function isSocketAlive(socketPath: string): Promise<boolean> {
 export interface MusedServerOptions {
   paths?: MusePaths;
   backend?: DeviceDiscoveryBackend;
-  pollIntervalMs?: number;
   onStopRequested?: () => void;
 }
 
@@ -97,7 +101,6 @@ export class MusedServer {
     const backend = options.backend ?? new AdbBackend();
     this.appLink = new AppLink(backend, this.registry, {
       daemonVersion: MUSED_VERSION,
-      pollIntervalMs: options.pollIntervalMs,
     });
     this.onStopRequested = options.onStopRequested;
   }
@@ -194,6 +197,7 @@ export class MusedServer {
     | LockListResult
     | TreeGetYamlResult
     | TreeGetJsonResult
+    | FindResult
   > {
     const method = req.method;
     const noParams = () => parseParams(EmptyParamsSchema, req.params, method);
@@ -236,7 +240,6 @@ export class MusedServer {
 
       case DaemonMethod.DEVICES_LIST: {
         noParams();
-        await this.appLink.refreshNow();
         const devices = this.registry.listDevices().map((d) => ({
           id: d.id,
           platform: d.platform,
@@ -250,13 +253,13 @@ export class MusedServer {
 
       case DaemonMethod.APPS_LIST: {
         const params = parseParams<AppsListParams>(AppsListParamsSchema, req.params, method);
-        await this.appLink.refreshNow();
+        await this.appLink.scanApps();
         return { apps: this.registry.listApps(params.device) };
       }
 
       case DaemonMethod.LOCK_ACQUIRE: {
         const params = parseParams<LockAcquireParams>(LockAcquireParamsSchema, req.params, method);
-        await this.appLink.refreshNow();
+        await this.appLink.scanApps();
         const dev = this.registry.resolveSingleDevice(params.device);
         const ttlMs = params.ttl !== undefined ? parseDurationMs(params.ttl, "ttl") : undefined;
         return this.locks.acquire(dev.id, { ttlMs, note: params.note });
@@ -267,7 +270,6 @@ export class MusedServer {
         const force = params.force === true;
         let deviceId = params.device;
         if (force && !deviceId) {
-          await this.appLink.refreshNow();
           deviceId = this.registry.resolveSingleDevice().id;
         }
         return this.locks.release({ lockId: params.lock, deviceId, force });
@@ -283,30 +285,28 @@ export class MusedServer {
         return this.handleTreeGet(params, timeoutMs, signal);
       }
 
+      case DaemonMethod.FIND: {
+        const params = parseParams<FindParams>(FindParamsSchema, req.params, method);
+        const timeoutMs = req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+        return this.handleFind(params, timeoutMs, signal);
+      }
+
       default:
         throw new RpcProtocolError("UNSUPPORTED", `Unknown mused method: ${method}`);
     }
   }
 
-  private async handleTreeGet(
-    params: TreeGetParams,
-    timeoutMs: number,
-    signal: AbortSignal,
-  ): Promise<TreeGetYamlResult | TreeGetJsonResult> {
-    const { rootId, depth } = params;
-    const explicitApp = params.app;
-    const full = params.full === true;
-    const format = params.format ?? "yaml";
-
-    // Validate & renew lock, resolving bound device
+  /** Validates & renews the lock, then runs `fn` on the device queue with the resolved app. */
+  private withApp<T>(
+    params: { lock?: string; device?: string; app?: string },
+    fn: (app: ConnectedApp) => Promise<T>,
+  ): Promise<T> {
     const deviceId = this.locks.requireAndRenew(params.lock, params.device);
-
     return this.locks.enqueue(deviceId, async () => {
-      // Refresh if no app currently known on this device
       if (this.registry.listApps(deviceId).length === 0) {
-        await this.appLink.refreshNow();
+        await this.appLink.scanApps();
       }
-      const app = this.registry.resolveApp(deviceId, explicitApp);
+      const app = this.registry.resolveApp(deviceId, params.app);
       const [moduleName, methodName] = SdkMethod.UI_GET_TREE.split(".");
       const uiModule = app.hello.modules.find((m) => m.name === moduleName);
       if (!methodName || !uiModule?.methods.includes(methodName)) {
@@ -315,44 +315,119 @@ export class MusedServer {
           `App ${app.appId} does not declare ui.getTree capability`,
         );
       }
+      return fn(app);
+    });
+  }
 
-      const sdkParams: Record<string, JsonValue> = {
-        includeHidden: true,
-        ...(rootId !== undefined ? { rootId } : {}),
-      };
+  /**
+   * Fetches a tree and rewrites its snapshot-local ids into global refs (see RefSpace):
+   * - `full`: starts a new snapshot;
+   * - `subtree`: continues the current snapshot rooted at `ref`;
+   * - `extend`: continues the current snapshot, or starts one when there is none.
+   */
+  private async fetchTree(
+    app: ConnectedApp,
+    mode: { kind: "full" } | { kind: "subtree"; ref: number } | { kind: "extend" },
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<UiGetTreeResult> {
+    const space = this.registry.refSpace(app);
+    const owner = app.connection;
+    const sdkParams: Record<string, JsonValue> = { includeHidden: true };
+    let fresh = false;
+    if (mode.kind === "subtree") {
+      sdkParams.rootId = space.toLocal(owner, mode.ref);
+    } else if (mode.kind === "extend" && space.hasSnapshot(owner)) {
+      sdkParams.keepRefs = true;
+    } else {
+      fresh = true;
+      space.invalidate();
+    }
 
-      const rawResult = await app.connection.request(SdkMethod.UI_GET_TREE, sdkParams, {
+    let rawResult: JsonValue;
+    try {
+      rawResult = await app.connection.request(SdkMethod.UI_GET_TREE, sdkParams, {
         timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS),
         signal,
       });
-
-      if (!isUiGetTreeResult(rawResult)) {
-        throw new RpcProtocolError(
-          "PROTOCOL_MISMATCH",
-          "SDK ui.getTree returned payload violating protocol schema",
-        );
+    } catch (err) {
+      if (err instanceof RpcProtocolError && mode.kind === "subtree") {
+        const ref = `@${mode.ref}`;
+        if (err.code === "STALE_REF") {
+          space.invalidate();
+          throw new RpcProtocolError(
+            "STALE_REF",
+            `${ref} is stale: the app has no snapshot; run tree`,
+            { ref },
+          );
+        }
+        if (err.code === "NOT_FOUND") {
+          throw new RpcProtocolError("NOT_FOUND", `${ref} no longer exists or is detached`, {
+            kind: "node",
+            ref,
+          });
+        }
       }
+      throw err;
+    }
 
-      const snap = this.registry.saveSnapshot(app, rawResult, rootId);
+    if (!isUiGetTreeResult(rawResult)) {
+      throw new RpcProtocolError(
+        "PROTOCOL_MISMATCH",
+        "SDK ui.getTree returned payload violating protocol schema",
+      );
+    }
+    if (fresh) space.begin(owner);
+    return space.globalize(rawResult);
+  }
+
+  private async handleTreeGet(
+    params: TreeGetParams,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<TreeGetYamlResult | TreeGetJsonResult> {
+    const { rootId, depth } = params;
+    const full = params.full === true;
+    const format = params.format ?? "yaml";
+
+    return this.withApp(params, async (app) => {
+      const mode =
+        rootId !== undefined
+          ? { kind: "subtree" as const, ref: rootId }
+          : { kind: "full" as const };
+      const tree = await this.fetchTree(app, mode, timeoutMs, signal);
+      const snap = this.registry.saveSnapshot(app, tree, rootId);
+      const options = { full, depth, explicitRoot: rootId !== undefined };
 
       if (format === "json") {
-        return serializeTreeJson(snap.snapshotId, rawResult, {
-          full,
-          depth,
-          explicitRoot: rootId !== undefined,
-        });
+        return serializeTreeJson(snap.snapshotId, tree, options);
       }
-
-      const yaml = serializeTreeYaml(snap.snapshotId, rawResult, {
-        full,
-        depth,
-        explicitRoot: rootId !== undefined,
-      });
       return {
         snapshotId: snap.snapshotId,
-        yaml,
-        ...(rawResult.truncated ? { truncated: true } : {}),
+        yaml: serializeTreeYaml(snap.snapshotId, tree, options),
+        ...(tree.truncated ? { truncated: true } : {}),
       };
+    });
+  }
+
+  private async handleFind(
+    params: FindParams,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<FindResult> {
+    if (
+      params.text === undefined &&
+      params.className === undefined &&
+      params.testId === undefined
+    ) {
+      throw new RpcProtocolError(
+        "INVALID_ARGS",
+        "find needs at least one of text, --class or --id",
+      );
+    }
+    return this.withApp(params, async (app) => {
+      const tree = await this.fetchTree(app, { kind: "extend" }, timeoutMs, signal);
+      return { matches: findNodes(tree, params) };
     });
   }
 }

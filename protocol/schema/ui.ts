@@ -73,7 +73,8 @@ export interface RawNode {
   label?: string;
   hint?: string;
   value?: string;
-  resourceId?: string;
+  /** Developer-assigned stable id: Android resource entry name / Compose testTag / iOS accessibilityIdentifier. */
+  testId?: string;
   bounds: Rect;
   state: NodeState;
   visibility?: NodeVisibility;
@@ -95,7 +96,7 @@ export const RawNodeSchema: TSchema = Type.Recursive(
         label: Type.Optional(Type.String()),
         hint: Type.Optional(Type.String()),
         value: Type.Optional(Type.String()),
-        resourceId: Type.Optional(Type.String()),
+        testId: Type.Optional(Type.String()),
         bounds: RectSchema,
         state: NodeStateSchema,
         visibility: Type.Optional(NodeVisibilitySchema),
@@ -111,8 +112,14 @@ export const RawNodeSchema: TSchema = Type.Recursive(
 
 export const UiGetTreeParamsSchema = Type.Object(
   {
+    /** Snapshot-local node id (mused converts the CLI's global @ref before sending). */
     rootId: Type.Optional(Type.Integer()),
     includeHidden: Type.Optional(Type.Boolean()),
+    /**
+     * Keep the current snapshot's numbering (new nodes get the next numbers) instead of
+     * starting a new snapshot whose local ids restart at 1. Implied when `rootId` is set.
+     */
+    keepRefs: Type.Optional(Type.Boolean()),
   },
   { $id: "UiGetTreeParams", additionalProperties: false },
 );

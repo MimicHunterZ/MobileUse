@@ -1,68 +1,54 @@
 package io.github.mimichunterz.mobileuse.core
 
-import android.view.View
-import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Assigns monotonically increasing integer IDs (rendered as @1, @2...) directly on View instances
- * via `View.setTag(R.id.mobileuse_ref, RefRecord)` to isolate by object identity and allow GC.
+ * Snapshot-local node numbering. A new snapshot clears every mapping and restarts at 1; within a
+ * snapshot the same object (matched by identity, never `equals()`) keeps its number and newly seen
+ * objects get the next one. Both directions hold weak references only, so the registry never keeps
+ * a view alive. mused maps these local ids to the global `@ref` numbers shown to agents.
+ *
+ * Not thread-safe: call from the main thread only.
  */
 public class NodeRegistry {
-    private data class RefRecord(val id: Int, val reuseEpoch: Int)
+    private class IdentityKey(target: Any) : WeakReference<Any>(target) {
+        private val hash = System.identityHashCode(target)
 
-    private class TrackedViewRef(
-        val id: Int,
-        view: View,
-        queue: ReferenceQueue<View>,
-    ) : WeakReference<View>(view, queue)
+        override fun hashCode(): Int = hash
 
-    private val nextId = AtomicInteger(1)
-    private val viewRefQueue = ReferenceQueue<View>()
-    private val idToView = ConcurrentHashMap<Int, TrackedViewRef>()
-
-    public fun idForView(view: View, reuseEpoch: Int = 0): Int {
-        drainDeadViews()
-        val existing = view.getTag(R.id.mobileuse_ref) as? RefRecord
-        if (existing != null && existing.reuseEpoch == reuseEpoch) {
-            // Re-ensure reverse entry exists if previously pruned
-            val currentRef = idToView[existing.id]?.get()
-            if (currentRef === view) {
-                return existing.id
-            }
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is IdentityKey) return false
+            val mine = get() ?: return false
+            return mine === other.get()
         }
-        if (existing != null) {
-            idToView.remove(existing.id)
-        }
-        val assigned = nextId.getAndIncrement()
-        view.setTag(R.id.mobileuse_ref, RefRecord(assigned, reuseEpoch))
-        idToView[assigned] = TrackedViewRef(assigned, view, viewRefQueue)
+    }
+
+    private val idToObject = HashMap<Int, WeakReference<Any>>()
+    private val objectToId = HashMap<IdentityKey, Int>()
+    private var nextId = 1
+
+    public var hasSnapshot: Boolean = false
+        private set
+
+    public fun beginSnapshot() {
+        idToObject.clear()
+        objectToId.clear()
+        nextId = 1
+        hasSnapshot = true
+    }
+
+    /** Returns the object's number in the current snapshot, assigning the next one if unseen. */
+    public fun idFor(target: Any): Int {
+        if (!hasSnapshot) beginSnapshot()
+        val key = IdentityKey(target)
+        objectToId[key]?.let { return it }
+        val assigned = nextId++
+        objectToId[key] = assigned
+        idToObject[assigned] = WeakReference(target)
         return assigned
     }
 
-    public fun invalidateView(view: View) {
-        val existing = view.getTag(R.id.mobileuse_ref) as? RefRecord ?: return
-        view.setTag(R.id.mobileuse_ref, null)
-        idToView.remove(existing.id)
-    }
-
-    public fun resolveView(id: Int): View? {
-        drainDeadViews()
-        val view = idToView[id]?.get() ?: return null
-        val record = view.getTag(R.id.mobileuse_ref) as? RefRecord
-        if (record == null || record.id != id) {
-            idToView.remove(id)
-            return null
-        }
-        return view
-    }
-
-    public fun drainDeadViews() {
-        while (true) {
-            val dead = viewRefQueue.poll() as? TrackedViewRef ?: break
-            idToView.remove(dead.id, dead)
-        }
-    }
+    /** Returns the object numbered [id] in the current snapshot, or null if unknown or collected. */
+    public fun resolve(id: Int): Any? = idToObject[id]?.get()
 }

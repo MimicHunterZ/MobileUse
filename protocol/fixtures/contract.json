@@ -109,7 +109,7 @@
             "simpleName": "EditText",
             "text": "alice",
             "hint": "用户名",
-            "resourceId": "input_user",
+            "testId": "input_user",
             "bounds": {
               "x": 40,
               "y": 200,
@@ -123,7 +123,6 @@
             "actions": ["click", "setText"],
             "origin": "view",
             "ext": {
-              "compose.testTag": "login_user",
               "nested": {
                 "list": [1, "two", true, null]
               }

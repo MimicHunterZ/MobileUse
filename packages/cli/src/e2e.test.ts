@@ -147,16 +147,19 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     });
 
     const fakeBackend: DeviceDiscoveryBackend = {
-      async listDevices() {
-        return [
-          {
-            id: "emulator-5554",
-            platform: "android",
-            model: "Pixel 8",
-            osVersion: "15",
-            state: "online",
-          },
-        ];
+      watchDevices(onDevices) {
+        queueMicrotask(() =>
+          onDevices([
+            {
+              id: "emulator-5554",
+              platform: "android",
+              model: "Pixel 8",
+              osVersion: "15",
+              state: "online",
+            },
+          ]),
+        );
+        return { close() {} };
       },
       async listAppSockets(deviceId) {
         return [{ deviceId, socketName: "mobileuse_4242", pid: 4242 }];
@@ -174,7 +177,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     };
 
     const paths = resolveMusePaths(tmpHome);
-    daemon = new MusedServer({ paths, backend: fakeBackend, pollIntervalMs: 0 });
+    daemon = new MusedServer({ paths, backend: fakeBackend });
     await daemon.start();
   });
 
@@ -246,6 +249,25 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(treeJson.command).toBe("tree");
     expect(treeJson.data.snapshotId).toBe("snap_03");
     expect(treeJson.data.tree[0].bounds.width).toBe(1080);
+    // A new full snapshot continues numbering after the first one (6 nodes -> starts at @7)
+    expect(treeJson.data.tree[0].id).toBe(7);
+
+    // 8b. ref from the older snapshot -> STALE_REF (exit 3)
+    const staleRes = await run(["tree", "@5"], { MUSE_LOCK: lockId });
+    expect(staleRes.exitCode).toBe(3);
+    expect(JSON.parse(staleRes.stdout).error.code).toBe("STALE_REF");
+
+    // 8c. find continues the current snapshot and reports separated fields
+    const findRes = await run(["find", "登录"], { MUSE_LOCK: lockId });
+    expect(findRes.exitCode).toBe(0);
+    expect(JSON.parse(findRes.stdout).data.matches).toEqual([
+      { ref: "@12", className: "TextView", text: "登录", actions: [], parent: "@11" },
+    ]);
+    const byClass = JSON.parse(
+      (await run(["find", "--class", "EditText"], { MUSE_LOCK: lockId })).stdout,
+    );
+    expect(byClass.data.matches.map((m: { ref: string }) => m.ref)).toEqual(["@10"]);
+    expect((await run(["find"], { MUSE_LOCK: lockId })).exitCode).toBe(2);
 
     // 9. SDK error -> NOT_FOUND (exit 3), and mused keeps serving afterwards
     const missingRes = await run(["tree", "@999"], { MUSE_LOCK: lockId });
@@ -267,7 +289,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   });
 
   it("refuses to start a second mused on a live socket", async () => {
-    const second = new MusedServer({ paths: resolveMusePaths(tmpHome), pollIntervalMs: 0 });
+    const second = new MusedServer({ paths: resolveMusePaths(tmpHome) });
     await expect(second.start()).rejects.toThrow(/already listening/);
     const res = await runCli(["locks"], { paths: resolveMusePaths(tmpHome), env: {} });
     expect(res.exitCode).toBe(0);

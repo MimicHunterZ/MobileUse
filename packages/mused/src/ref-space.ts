@@ -1,0 +1,81 @@
+import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+
+interface SnapshotRange {
+  /** Connection that produced the snapshot; a reconnect (e.g. App restart) invalidates it. */
+  owner: object;
+  /** Global ref of the snapshot's local id 1. */
+  base: number;
+  /** Highest local id seen in this snapshot so far. */
+  maxLocal: number;
+}
+
+/**
+ * Maps the SDK's snapshot-local node ids to global `@ref` numbers that keep increasing per App
+ * and are never reused, so a ref from an older snapshot is detected (`STALE_REF`) instead of
+ * silently resolving to a different node in the newer one.
+ */
+export class RefSpace {
+  private nextRef = 1;
+  private current?: SnapshotRange;
+
+  /** Starts a new snapshot whose local id 1 maps to the next unused global ref. */
+  public begin(owner: object): void {
+    this.current = { owner, base: this.nextRef, maxLocal: 0 };
+  }
+
+  /** Drops the current snapshot; every ref becomes `STALE_REF` until the next `begin`. */
+  public invalidate(): void {
+    this.current = undefined;
+  }
+
+  public hasSnapshot(owner: object): boolean {
+    return this.current?.owner === owner;
+  }
+
+  /** Converts a CLI `@ref` into the SDK's local id, rejecting refs outside the current snapshot. */
+  public toLocal(owner: object, ref: number): number {
+    const snap = this.current;
+    if (!snap || snap.owner !== owner) {
+      throw new RpcProtocolError("STALE_REF", `@${ref} is stale: no current snapshot; run tree`, {
+        ref: `@${ref}`,
+      });
+    }
+    if (ref < snap.base) {
+      throw new RpcProtocolError(
+        "STALE_REF",
+        `@${ref} belongs to an older snapshot (current starts at @${snap.base}); run tree`,
+        { ref: `@${ref}` },
+      );
+    }
+    if (ref > snap.base + snap.maxLocal - 1) {
+      throw new RpcProtocolError("NOT_FOUND", `@${ref} does not exist in the current snapshot`, {
+        kind: "node",
+        ref: `@${ref}`,
+      });
+    }
+    return ref - snap.base + 1;
+  }
+
+  /** Returns a copy of `raw` with every node id and blocker id rewritten to global refs. */
+  public globalize(raw: UiGetTreeResult): UiGetTreeResult {
+    const snap = this.current;
+    if (!snap) throw new Error("RefSpace.globalize called without a snapshot");
+    const toGlobal = (localId: number): number => {
+      if (localId > snap.maxLocal) {
+        snap.maxLocal = localId;
+        this.nextRef = snap.base + snap.maxLocal;
+      }
+      return snap.base + localId - 1;
+    };
+    const mapNode = (node: RawNode): RawNode => {
+      const out: RawNode = { ...node, id: toGlobal(node.id) };
+      if (node.visibility?.kind === "blocked") {
+        out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
+      }
+      if (node.children) out.children = node.children.map(mapNode);
+      return out;
+    };
+    return { ...raw, roots: raw.roots.map(mapNode) };
+  }
+}

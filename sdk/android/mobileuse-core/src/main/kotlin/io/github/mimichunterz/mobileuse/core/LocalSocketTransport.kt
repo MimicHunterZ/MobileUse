@@ -173,6 +173,8 @@ public class LocalSocketTransport(
                 }
                 is RpcEvent -> {
                     when (message.method) {
+                        // Heartbeat is one-way: mused pings, the SDK only answers. A dead peer
+                        // surfaces as EOF / IOException on the blocking read, so no SDK-side ping.
                         ProtocolMethods.PING -> {
                             val ping = PingParams.fromJson(JsonObject(message.params ?: emptyMap()))
                             sendMessage(
