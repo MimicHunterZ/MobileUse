@@ -116,13 +116,13 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 ### 4.1 主线程调度与取消
 - UI 树读取在主线程同步执行（View / Compose `SemanticsOwner` 均非线程安全）；JSON 序列化（`toJson()`）与 Socket 传输放在主线程外的工作线程，将主线程占用压到最低（正常页面仅数毫秒）。
 - App 不在前台时直接返回 `APP_NOT_FOREGROUND`。
-- **无 150ms 软截断 + 2s 防 ANR 硬上限**：默认不做遍历软截断，确保输出完整准确；外层 `MainThread.runBlocking` 设 `2s` 硬上限，并与 `SnapshotContext` 的协作取消标志（以及 RPC `RequestCancellation`）联动——超时即跳过未启动任务或协作中止正在运行的遍历并返回 `TIMEOUT` 错误（不返回残缺树，防止拖入 5s ANR）。协议字段 `truncated` 预留供后续按需开启。
+- **无 150ms 软截断 + 2s 防 ANR 硬上限**：默认不做遍历软截断，确保输出完整准确；外层 `MainThread.runBlocking` 设 `2s` 硬上限，并与 `SnapshotContext.isActive()`（同时检查 RPC `RequestCancellation`）联动——超时即跳过未启动任务或协作中止正在运行的遍历并返回 `TIMEOUT` 错误（不返回残缺树，防止拖入 5s ANR）。**SPI 契约要求所有 `NodeProvider` 在遍历循环中检查 `ctx.isActive()`**，确保协作中止生效。协议字段 `truncated` 预留供后续按需开启。
 
 ### 4.2 多窗口采集顺序与坐标系
 - **Android**：
   - 通过成熟纯 Java hidden API bypass 库（如 `AndroidHiddenApiBypass`，无 native `.so`）读 `WindowManagerGlobal.mViews` 获取当前进程全部活跃窗口根 View（Activity `DecorView`、`Dialog`、`BottomSheetDialog`、`PopupWindow` 的 `PopupDecorView`），过滤非 `VISIBLE`（`GONE` / `INVISIBLE`）、宽高 `<= 0` 或尚未 attach 的窗口；若极端 ROM 反射失效，自动降级为 `ActivityLifecycleCallbacks` 追踪的当前顶层 Activity 窗口。
   - **窗口层级排序**：不假设 `mViews` 添加顺序等同 WMS 层级；按 `WindowManager.LayoutParams.type` 的系统层级为主序、`mViews` 原始顺序为稳定次序排列（从低到高）。
-  - **预扫窗口元数据 + 低到高遍历**：遍历前先 $O(\text{窗口数})$ 预扫一遍 `windowRoots`，算出各窗口的 `windowFrame`、模态遮挡关系以及非模态上层窗口的跨窗口 `OverlayBlocker`，再按 zOrder **从低到高**依次遍历窗口，既拿到完整跨窗口遮挡，又保证底层主窗口根维持 `@1`。
+  - **预扫窗口元数据 + 低到高遍历**：遍历前先 $O(\text{窗口数})$ 预扫一遍 `windowRoots`，算出各窗口的 `windowFrame`、模态遮挡关系以及非模态上层窗口的跨窗口 `OverlayBlocker`（**预扫阶段不得调用 `registry.idFor`，`modalBlocker` 与 `OverlayBlocker` 均采用惰性 `resolveId(registry)`**），再按 zOrder **从低到高**依次遍历窗口，既拿到完整跨窗口遮挡，又保证底层主窗口根恒为 `@1`。
   - **分屏 / 小窗坐标**：每个窗口以 `screenRect ∩ windowFrame` 作为初始 `clipRect`；当主应用窗口相对屏幕原点存在偏移时，填充 `screen.windowOrigin`。
 - **iOS**：遍历前台活跃 `UIWindowScene.windows`，过滤 `isHidden == true` 与 `alpha < 0.01` 的窗口，按 `windowLevel` 升序排列；软键盘区域额外通过 `UIKeyboardWillChangeFrameNotification` 记录（适配 iOS 16+ 独立进程键盘）。
 
@@ -234,9 +234,9 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
    - 独立 debug 产物，通过 `compileOnly` 依赖 `androidx.compose.ui:ui`（不锁宿主版本），经 `META-INF/services` 自动发现（`priority = 100`）。
    - 仅认领 `AndroidComposeView`（实现公开接口 `RootForTest`，免私有反射读取 `semanticsOwner.unmergedRootSemanticsNode`）；外层 `ComposeView` / `AbstractComposeView` 作为普通 View 容器在压缩时折叠，由内层 `AndroidComposeView` 触发唯一的 `view → compose` 边界保留。
    - **三态可见性与坐标规格**：
-     - 坐标：宿主 `AndroidComposeView` 调一次 `getLocationOnScreen` 取基准原点，Compose 语义节点以公开 `boundsInRoot` 叠加宿主原点得到屏幕坐标。
-     - `hidden`：`traversal.accumulatedAlpha < 0.01f`、存在 `SemanticsProperties.InvisibleToUser`（兼容旧版等价无障碍隐藏属性）或宽高 `<= 0`（注：纯 `Modifier.alpha(0f)` 在语义树不可见，属已知边界）。
-     - `offscreen`：节点屏幕矩形与外层 `traversal.clipRect`（含屏幕、窗口与祖先裁剪）交集为空即判 `offscreen`，方向相对最近滚动容器（含 Compose 自身带 `VerticalScrollAxisRange` / `HorizontalScrollAxisRange` 的节点）或 `clipRect` 计算。
+     - 坐标与内部裁剪：利用 `SemanticsNode` 公开 API 区分未裁剪布局与裁剪后可见区域——未裁剪布局由 `positionInRoot` + `size`（叠加宿主原点/变换）得到，用于 `bounds` 与 `offscreen` 方向计算；裁剪后可见矩形取 `boundsInWindow` 叠加宿主窗口屏幕原点（天然包含 Compose 内部 `LazyColumn` / `verticalScroll` / `Modifier.clip` 裁剪与宿主在窗口内的平移/缩放/旋转变换）。
+     - `hidden`：`traversal.accumulatedAlpha < 0.01f` 或自身未裁剪布局尺寸 `node.size.width <= 0 || node.size.height <= 0`（不把 `SemanticsProperties.InvisibleToUser` / `HideFromAccessibility` 判为 `hidden`，该属性仅表示对无障碍服务隐藏而非视觉不可见；纯 `Modifier.alpha(0f)` 在语义树不可见，属已知边界）。
+     - `offscreen`：Compose 自身裁剪后矩形（`boundsInWindow`）为空，或其与外层 `traversal.clipRect`（含屏幕、窗口与 View 祖先裁剪）交集为空即判 `offscreen`；方向用未裁剪矩形相对最近滚动容器（含 Compose 自身带 `VerticalScrollAxisRange` / `HorizontalScrollAxisRange` 的节点）或 `clipRect` 计算。
      - `blocked`：透传外层 `modalBlocker`；其余可交互节点结合外层 `traversal.overlayBlockers` 与 Compose 同级高绘制序可交互节点（裁剪后屏幕矩形）做中心点推断（`inferred: true`）。
    - **双向回交 `AndroidView`（零 internal API）**：不依赖 Compose 内部的 `LayoutNode.interopViewFactoryHolder`。`AndroidComposeView` 本身是 `ViewGroup`，采集时通过公开 `ViewGroup` API 收集其下挂载的原生 interop 子 View 及其屏幕矩形；遍历 `SemanticsNode` 树时按屏幕 `bounds` 匹配并通过 `traversal.snapshotChild(interopView, childTraversal)` 挂回对应语义节点；未匹配到的残留 interop 子 View 兜底挂在 `AndroidComposeView` 根节点下，确保绝不漏节点。
 5. **异步框架演进路径（WebView / Flutter 跨进程）**
@@ -254,7 +254,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 
 1. **显式根强制保留**：若用户指定了 `muse tree @ref`，该根节点无论是否纯布局或 `hidden` 均强制保留。
 2. **丢弃 `hidden` 节点**：不输出，向最近保留父节点累加 `hiddenCount`（透明拦截者不强制在压缩树中展开，遮挡标记里的 `@30 (SimpleName)` 已足够，`--full` 模式包含它）。
-3. **丢弃 `offscreen` 节点**：不输出，在滚动容器上按方向累加 `aboveCount` / `belowCount` / `leftCount` / `rightCount`（非滚动容器累加 `offscreenCount`）。
+3. **丢弃 `offscreen` 节点**：不输出，在滚动容器上按方向累加 `aboveCount` / `belowCount` / `leftCount` / `rightCount`（非滚动容器累加 `offscreenCount`；仅统计当前已挂载到视图树的离屏子节点，不等同列表 Adapter / Lazy 数据总量）。
 4. **整层 `blocked` 折叠**：由 §4.5 模态窗口短路整层标记为 `blocked` 的窗口/容器，折叠为单行摘要：`<simpleName> @<id> [blocked[?] by @<byId>, +<N> nodes]`（`N` 为被折叠的压缩前可见节点数）。
 5. **节点保留条件**（满足任一即保留）：
    - 可交互：`actions` 非空；

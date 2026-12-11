@@ -129,7 +129,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 常规命令成功与所有命令失败统一使用 JSON 信封（全链路统一单层 `error.code`）。`find` 的 `data`：
 
 ```json
-{"matches": [
+{"snapshotId": "snap_01", "matches": [
   {"ref": "@2", "className": "ImageButton", "label": "返回", "testId": "back_btn", "actions": ["click"], "parent": "@1"},
   {"ref": "@31", "className": "TextView", "text": "列表项 #10", "actions": [], "visibility": "offscreen(below)", "parent": "@21"}
 ]}
