@@ -234,11 +234,11 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
    - 独立 debug 产物，通过 `compileOnly` 依赖 `androidx.compose.ui:ui`（不锁宿主版本），经 `META-INF/services` 自动发现（`priority = 100`）。
    - 仅认领 `AndroidComposeView`（实现公开接口 `RootForTest`，免私有反射读取 `semanticsOwner.unmergedRootSemanticsNode`）；外层 `ComposeView` / `AbstractComposeView` 作为普通 View 容器在压缩时折叠，由内层 `AndroidComposeView` 触发唯一的 `view → compose` 边界保留。
    - **三态可见性与坐标规格**：
-     - 坐标与内部裁剪：利用 `SemanticsNode` 公开 API 区分未裁剪布局与裁剪后可见区域——未裁剪布局由 `positionInRoot` + `size`（叠加宿主原点/变换）得到，用于 `bounds` 与 `offscreen` 方向计算；裁剪后可见矩形取 `boundsInWindow` 叠加宿主窗口屏幕原点（天然包含 Compose 内部 `LazyColumn` / `verticalScroll` / `Modifier.clip` 裁剪与宿主在窗口内的平移/缩放/旋转变换）。
+     - 坐标与内部裁剪（统一窗口原点口径）：以宿主窗口根 `windowRoot` 的屏幕坐标作为唯一偏移基准——裁剪后可见矩形取 `node.boundsInWindow` 叠加窗口屏幕原点（天然包含 Compose 内部 `LazyColumn` / `verticalScroll` / `Modifier.clip` 裁剪与宿主平移/缩放/旋转变换）；未裁剪布局矩形优先通过公开 `node.layoutCoordinates` 将节点四角映射到窗口坐标求轴对齐包围盒（叠加同一窗口屏幕原点），若 `layoutCoordinates` 不可用则退回 `node.positionInWindow` + `node.size` 叠加窗口屏幕原点（此时宿主带缩放/旋转时未裁剪 `bounds` 仅作近似）。未裁剪矩形用于 `bounds`、`offscreen` 方向计算及 `AndroidView` 匹配，保证与 `offscreen` / `blocked` 共用同一窗口坐标基准。
      - `hidden`：`traversal.accumulatedAlpha < 0.01f` 或自身未裁剪布局尺寸 `node.size.width <= 0 || node.size.height <= 0`（不把 `SemanticsProperties.InvisibleToUser` / `HideFromAccessibility` 判为 `hidden`，该属性仅表示对无障碍服务隐藏而非视觉不可见；纯 `Modifier.alpha(0f)` 在语义树不可见，属已知边界）。
-     - `offscreen`：Compose 自身裁剪后矩形（`boundsInWindow`）为空，或其与外层 `traversal.clipRect`（含屏幕、窗口与 View 祖先裁剪）交集为空即判 `offscreen`；方向用未裁剪矩形相对最近滚动容器（含 Compose 自身带 `VerticalScrollAxisRange` / `HorizontalScrollAxisRange` 的节点）或 `clipRect` 计算。
+     - `offscreen`：Compose 自身裁剪后矩形（`boundsInWindow` 叠窗口原点）为空，或其与外层 `traversal.clipRect`（含屏幕、窗口与 View 祖先裁剪）交集为空即判 `offscreen`；方向用未裁剪矩形相对最近滚动容器（含 Compose 自身带 `VerticalScrollAxisRange` / `HorizontalScrollAxisRange` 的节点）或 `clipRect` 计算。
      - `blocked`：透传外层 `modalBlocker`；其余可交互节点结合外层 `traversal.overlayBlockers` 与 Compose 同级高绘制序可交互节点（裁剪后屏幕矩形）做中心点推断（`inferred: true`）。
-   - **双向回交 `AndroidView`（零 internal API）**：不依赖 Compose 内部的 `LayoutNode.interopViewFactoryHolder`。`AndroidComposeView` 本身是 `ViewGroup`，采集时通过公开 `ViewGroup` API 收集其下挂载的原生 interop 子 View 及其屏幕矩形；遍历 `SemanticsNode` 树时按屏幕 `bounds` 匹配并通过 `traversal.snapshotChild(interopView, childTraversal)` 挂回对应语义节点；未匹配到的残留 interop 子 View 兜底挂在 `AndroidComposeView` 根节点下，确保绝不漏节点。
+   - **双向回交 `AndroidView`（零 internal API）**：不依赖 Compose 内部的 `LayoutNode.interopViewFactoryHolder`。`AndroidComposeView` 本身是 `ViewGroup`，采集时通过公开 `ViewGroup` API 收集其下挂载的原生 interop 子 View 及其完整布局屏幕矩形；遍历 `SemanticsNode` 树时以**未裁剪屏幕矩形**（容忍 1~2px 取整误差、去重已消费 holder）匹配并通过 `traversal.snapshotChild(interopView, childTraversal)` 挂回对应语义节点（避免部分滚出视口时裁剪矩形缩小导致失配）；未匹配到的残留 interop 子 View 兜底挂在 `AndroidComposeView` 根节点下，确保绝不漏节点。
 5. **异步框架演进路径（WebView / Flutter 跨进程）**
    - `WebView.evaluateJavascript`、Flutter 跨通道拉树等无法在主线程同步阻塞的框架，后续落地时在 `UiModule` 采用**两阶段采集**：主线程同步遍历时为异步挂载点留占位并记录其 `TraversalContext` → 并发触发 `snapshotAsync`（各自带独立超时）→ 回填对应位置并复用同一 `NodeRegistry`。该扩展不改动 `ViewProvider`、`ComposeProvider`、`mused` 与协议。
 
@@ -272,7 +272,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 ### 5.3 裸 YAML 序列化规范
 要求产出 **100% 合法 YAML 1.2**（使用标准 YAML 序列化库生成，不手写易漏的黑名单转义），同时不包含 `app` 与任何坐标：
 
-- **顶层结构**：固定为 `snapshotId`、`pages`（仅 SDK 返回页面信息时输出，树形展示页面控制器的 `@ref` 及 `root=@ref` 锚点）、`truncated`（仅超预算为 `true` 时输出）与 `tree`。
+- **顶层结构**：固定为 `snapshotId`、`pages`（仅 SDK 返回页面信息时输出，树形展示页面控制器的 `@ref` 及 `root=@ref` 锚点）、`truncated`（预留，当前默认不输出）与 `tree`。
 - **文本长度截断**：为省 token 并彻底规避 YAML 1.2 隐式键 1024 字符上限，树输出中的单个文本字段（`text`、`value`、`label`、`hint`、`testId`）超过 **160 字符**时自动截断为 `前160字…(len=N)`；完整全文通过 `muse props @ref` 获取。
 - **节点键格式**：`<simpleName> @<id>[ [<meta>]]`，由 YAML 序列化库自动处理混淆类名（如 `$` 开头）或特殊字符引号转义。
   - `<meta>` 字段按固定顺序输出（保证金样稳定）：
@@ -295,21 +295,21 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 ```yaml
 snapshotId: snap_01
 pages:
-  - MainActivity @1 [root=@3]:
-      - HomeFragment @2 [root=@5]
+  - MainActivity @31 [root=@1]:
+      - HomeFragment @32 [root=@4]
 tree:
-  - DecorView @3:
-      - ImageButton @4 [id="back_btn", label="返回", click]
-      - EditText @6 [id="input_user", hint="用户名", focused, setText]: "alice"
-      - LinearLayout @5 [click]:
-          - TextView @7: "登录"
-      - MaterialButton @8 [disabled, click]: "获取验证码"
-      - RecyclerView @9 [scroll, +3 folded, +12 below]:
-          - CouponCardView @10 [click]:
-              - TextView @11: "价格: ¥99"
-              - SwitchCompat @12 [checked, click]
-      - TextView @13 [click, blocked? by @30 (DialogMaskView)]: "提交"
-      - FrameLayout @14 [blocked? by @30, +42 nodes]
+  - DecorView @1:
+      - ImageButton @2 [id="back_btn", label="返回", click]
+      - EditText @3 [id="input_user", hint="用户名", focused, setText]: "alice"
+      - LinearLayout @4 [click]:
+          - TextView @5: "登录"
+      - MaterialButton @6 [disabled, click]: "获取验证码"
+      - RecyclerView @7 [scroll, +3 folded, +12 below]:
+          - CouponCardView @8 [click]:
+              - TextView @9: "价格: ¥99"
+              - SwitchCompat @10 [checked, click]
+      - TextView @11 [click, blocked? by @30 (DialogMaskView)]: "提交"
+      - FrameLayout @12 [blocked? by @30, +42 nodes]
 ```
 
 > **`--format json` 像素单位**：返回 JSON 时，若 SDK 上报 `screen.unit == "pt"`，`mused` 会按 `screen.scale` 将 `screen`（含 `width`、`height` 与可选 `windowOrigin`，并将 `unit` 置为 `"px"`）与 `tree[*].bounds` 同步换算为物理像素，保证两者单位自洽。
