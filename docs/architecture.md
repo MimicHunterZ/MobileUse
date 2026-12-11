@@ -233,8 +233,8 @@ flowchart TB
 ```
 
 - **Module**：`name`、`version`、`methods`、`onAttach(ctx)`、`onDetach()`。Android 通过 ServiceLoader 自动发现，iOS 通过注册表自动发现。
-- **NodeRegistry**：SDK 只管快照内编号：每次完整 `tree` 开启新快照、快照内从 `1` 编号；`tree @ref` 与 `find` 沿用当前快照续编。SDK 为当前快照维护「编号 ↔ 对象」两张弱引用表（按对象身份匹配，不往视图上挂标记）。`mused` 按 App 把快照内编号换算为全局递增、从不复用的 `@ref`：旧快照的编号或没有有效快照（App / `mused` 重启后未 `tree`、M1.5 起交互之后）返回 `STALE_REF`；编号不存在或对象已脱离界面返回 `NOT_FOUND`（`data.kind: "node"`）。列表复用无需监听，由「交互后作废 + 重新快照」覆盖。详见 [tree.md §4.4](commands/tree.md)。
-- **MainThread**：所有 UI 读取在主线程执行，带时间预算；App 不在前台时返回 `APP_NOT_FOREGROUND`。
+- **NodeRegistry**：纯冻结快照模型。每次完整 `tree` 清空映射并从 `1` 重新编号，SDK 为当前快照维护「编号 ↔ 弱引用对象 / 轻量 `NodeHandle`」两张表（按对象身份匹配，不往视图上挂标记），并在响应中显式上报 `maxLocalId`。`mused` 按 App 把快照内编号换算为全局递增、从不复用的 `@ref`（每份快照区间严格隔开；App 断连重连保留计数器、仅作废当前快照）；`tree @ref` 与 `find` 默认直接查 `mused` 当前完整快照缓存，不续编。旧快照的编号或无有效快照返回 `STALE_REF`，越界或对象已脱离界面返回 `NOT_FOUND`（`data.kind: "node"`）。详见 [tree.md §4.4](commands/tree.md)。
+- **MainThread**：所有 UI 读取在主线程执行，带外层等待超时与协作取消（当前不设遍历软截断，保证输出完整）；App 不在前台时返回 `APP_NOT_FOREGROUND`。
 
 ### 8.2 节点模型、NodeProvider 与 NodeAdapter
 
@@ -250,7 +250,7 @@ Node { id(整数), className(完整类名), simpleName(简短类名/虚拟节点
        text, label, hint, value, testId(跨平台稳定标识),
        bounds(平台原生坐标), state{enabled, checked, selected, focused, scrollable},
        visibility?{hidden | offscreen | blocked(by, inferred)},
-       actions[click|longClick|setText|scroll…], origin, ext{命名空间 JsonValue 扩展} }
+       actions[click|longClick|setText|scroll…], origin(UI 框架层), source?(采集来源), ext{命名空间 JsonValue 扩展} }
 ```
 
 ```kotlin
@@ -258,33 +258,32 @@ interface NodeProvider {
   val id: String
   val priority: Int
   fun claims(host: Any): Boolean                       // 认领挂载点
-  fun snapshot(mount: Any, ctx: SnapshotContext): NodeSubtree
-  suspend fun snapshotAsync(mount: Any, ctx: SnapshotContext): NodeSubtree = snapshot(mount, ctx)  // 异步来源，如 WebView
-  fun resolve(localKey: String): NodeHandle?
+  fun snapshot(mount: Any, ctx: SnapshotContext, traversal: TraversalContext): RawNode?
+  // 异步来源（如 WebView）后续通过 UiModule 两阶段 backfill 扩展
 }
 interface NodeHandle {
-  fun describe(): Node
-  fun perform(action: NodeAction): ActionResult         // 语义动作
-  val target: Any?                                      // 交给 script 模块的原始对象
+  val target: Any?                                      // 宿主或原始对象（弱引用）
+  fun isAlive(): Boolean                                // 校验对象/虚拟节点仍存活
+  // M1.5/M2 逐步补齐 getBounds / readProps / perform(action)
 }
 interface NodeAdapter<T> {                              // 用组件的公开 API 描述它
-  fun describe(target: T, b: NodeBuilder)
+  fun describe(target: T, b: NodeMetadataBuilder)
   fun children(target: T): List<Any> = emptyList()
 }
 ```
 
-**组件语义来源**（同一节点有多个来源时，按以下顺序取第一个）：
+**组件语义来源**（同一节点有多个来源时，按以下顺序取第一个；不覆盖 `origin`）：
 
-1. `NodeAdapter`（独立的 debug 库，自动发现；以后也可由 script 在运行时注册）
-2. 内置描述（TextView、UILabel 等）
-3. 无障碍语义（Android `AccessibilityNodeProvider` 虚拟节点；iOS `accessibilityElements`）
-4. 启发式反射：默认关闭，开启后节点标记 `origin: heuristic`
+1. `NodeAdapter`（独立的 debug 库，自动发现；设置 `source: "adapter:<Name>"`）
+2. 内置描述（TextView、UILabel 等，`source` 省略）
+3. 无障碍语义（普通 View 兜底；Android `AccessibilityNodeProvider` / iOS `accessibilityElements` 虚拟节点标 `origin: "a11y"`）
+4. 启发式反射：默认关闭，开启后节点标记 `source: "heuristic"`
 
 ### 8.3 内置模块
 
 | 模块 | 方法 | Android | iOS |
 |---|---|---|---|
-| ui | `getTree`（`find` 也经由它：`keepRefs: true` 采集后在 `mused` 匹配，规则只写一份）、`getNodes`、`getTapPoint`、`perform`、`observeTouchStart`、`observeTouchEnd` | View + Compose（SemanticsOwner） | UIKit |
+| ui | `getTree`（每次完整采集冻结快照；`tree @ref` 与 `find` 默认直接查 `mused` 缓存，规则只写一份）、`getNodes`、`getTapPoint`、`perform`、`observeTouchStart`、`observeTouchEnd` | View + Compose（SemanticsOwner） | UIKit |
 | source | `resolve` | Gradle 插件对 debug 构建做 ASM 插桩记录调用点；Compose 取 SourceInformation | swizzle + backtrace，由 `mused` 符号化 |
 | script | `eval` | Rhino（解释模式 `optimizationLevel = -1` + 指令计数超时） | JavaScriptCore + ObjC runtime 桥（KVC 全面 `@try/@catch`、NSInvocation；只读和调用，不做热修复） |
 

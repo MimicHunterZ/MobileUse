@@ -28,10 +28,14 @@ sequenceDiagram
   participant SDK as App SDK
   CLI->>D: tree {rootRef?, full, depth?, format}
   D->>D: 校验锁 & 排队
-  D->>SDK: ui.getTree {rootId?, includeHidden: true, keepRefs?}
-  SDK->>SDK: 主线程采集窗口 + NodeProvider + 可见性 + 分配整数 id
-  SDK-->>D: {screen, roots[]}
-  D->>D: 快照内编号 → 全局 @ref，存完整快照 → snapshotId
+  alt 无 rootRef（拍新冻结快照）
+    D->>SDK: ui.getTree {includeHidden: true}
+    SDK->>SDK: 主线程采集窗口 + NodeProvider + 可见性 + 分配本地 id (1..N)
+    SDK-->>D: {screen, roots[], pages?, maxLocalId}
+    D->>D: 本地 id → 全局递增 @ref，存完整冻结快照 → snapshotId
+  else 指定 rootRef（查当前快照缓存）
+    D->>D: 校验 RefSpace，直接从当前完整快照中定位 rootRef 子树（0 RPC）
+  end
   alt format == yaml (默认)
     D->>D: 压缩折叠(非 --full) → 按 --depth 截断 → 序列化为裸 YAML
     D-->>CLI: RPC result {snapshotId, yaml, truncated?}
@@ -48,9 +52,7 @@ sequenceDiagram
 ```ts
 // Request
 interface UiGetTreeParams {
-  rootId?: number;          // 快照内编号（mused 由 @ref 换算），仅采集该节点子树；省略则采集全部可见窗口
-  includeHidden?: boolean;  // 默认 true，供 mused 统计 +N hidden 与 diff
-  keepRefs?: boolean;       // true：沿用当前快照编号（新节点续编）；false/省略：开启新快照，快照内编号从 1 开始。传 rootId 时视为 true
+  includeHidden?: boolean;  // 默认 true，供 mused 统计 +N hidden、tree @ref 局部展开与 diff
 }
 
 // Response
@@ -65,7 +67,8 @@ interface UiGetTreeResult {
   };
   roots: RawNode[];         // 按窗口 zOrder 从低到高排列，最后一项为最顶层窗口
   pages?: PageNode[];       // 可选：页面控制器层级（Android: Activity/Fragment；iOS: UIViewController），与 View 树解耦但共用 NodeRegistry 编号
-  truncated?: boolean;      // 超出主线程时间预算被部分截断时为 true
+  maxLocalId?: number;      // 可选：SDK 本次快照已分配的最大本地 id，供 mused 精确推进 RefSpace 上界（不依赖从响应树反推）
+  truncated?: boolean;      // 预留字段：启用遍历时间预算并发生截断时为 true（当前默认不截断）
 }
 
 interface PageNode {
@@ -99,7 +102,8 @@ interface RawNode {
     | { kind: "offscreen"; direction?: "above" | "below" | "left" | "right" }
     | { kind: "blocked"; byId: number; byName: string; inferred?: boolean };
   actions: ("click" | "longClick" | "setText" | "scroll")[];
-  origin: string;           // view / uikit / compose / a11y / adapter:<Name> / heuristic
+  origin: string;           // 节点所属 UI 框架/渲染层：view / uikit / compose / a11y / <provider.id>（仅用于标识框架边界）
+  source?: string;          // 可选：元数据提取来源（adapter:<Name> / heuristic）；默认内置描述器时省略，不参与框架边界判定
   ext?: Record<string, JsonValue>; // 显式递归 JsonValue，保证 Kotlin/Swift codegen 可序列化
   children?: RawNode[];
 }
@@ -109,24 +113,28 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 
 ## 4. SDK 侧实现细节
 
-### 4.1 主线程调度与时间预算
+### 4.1 主线程调度与取消
 - 采集在主线程同步执行（未来 WebView 等异步 Provider 走 `snapshotAsync` 并设独立截止时间）。
 - App 不在前台时直接返回 `APP_NOT_FOREGROUND`。
-- 单次树采集设软预算（默认 `150ms`，只计节点遍历，不含窗口查找），超过预算停止继续展开低优先分支并设 `truncated: true`，避免阻塞宿主 UI 造成 ANR / Watchdog。
+- **暂不设遍历软时间预算截断**：当前优先保证输出完整、准确，遍历不做 150ms 软截断；仅保留外层 `3s` 主线程等待超时（`MainThread.runBlocking`，超时置 `abandoned` 跳过尚未启动的任务）与 `RequestCancellation` 协作取消检查。协议字段 `truncated` 预留供后续按需开启。
 
-### 4.2 多窗口采集顺序
-- **Android**：通过成熟纯 Java hidden API bypass 库（如 `AndroidHiddenApiBypass`，无 native `.so`）读 `WindowManagerGlobal.mViews` 获取当前进程全部活跃窗口根 View（Activity `DecorView`、`Dialog`、`BottomSheetDialog`、`PopupWindow` 的 `PopupDecorView`），过滤非 `VISIBLE`（`GONE` / `INVISIBLE`）或尚未 attach 的窗口，按窗口数组顺序（即 zOrder 从低到高）排列；若极端 ROM 反射失效，自动降级为 `ActivityLifecycleCallbacks` 追踪的当前顶层 Activity 窗口。
+### 4.2 多窗口采集顺序与坐标系
+- **Android**：
+  - 通过成熟纯 Java hidden API bypass 库（如 `AndroidHiddenApiBypass`，无 native `.so`）读 `WindowManagerGlobal.mViews` 获取当前进程全部活跃窗口根 View（Activity `DecorView`、`Dialog`、`BottomSheetDialog`、`PopupWindow` 的 `PopupDecorView`），过滤非 `VISIBLE`（`GONE` / `INVISIBLE`）、宽高 `<= 0` 或尚未 attach 的窗口；若极端 ROM 反射失效，自动降级为 `ActivityLifecycleCallbacks` 追踪的当前顶层 Activity 窗口。
+  - **窗口层级排序**：不假设 `mViews` 添加顺序等同 WMS 层级；按 `WindowManager.LayoutParams.type` 的系统层级为主序、`mViews` 原始顺序为稳定次序排列（从低到高）。
+  - **采集顺序**：SDK 内部**按 zOrder 从高到低遍历窗口**，以便上层窗口（模态或非模态浮层）先产出自身与跨窗口遮挡信息，再传递给下层窗口；返回 `roots` 前反转恢复为协议规定的从低到高顺序。
+  - **分屏 / 小窗坐标**：每个窗口以 `screenRect ∩ windowFrame` 作为初始 `clipRect`；当主应用窗口相对屏幕原点存在偏移时，填充 `screen.windowOrigin`。
 - **iOS**：遍历前台活跃 `UIWindowScene.windows`，过滤 `isHidden == true` 与 `alpha < 0.01` 的窗口，按 `windowLevel` 升序排列；软键盘区域额外通过 `UIKeyboardWillChangeFrameNotification` 记录（适配 iOS 16+ 独立进程键盘）。
 
 ### 4.3 `NodeProvider` 与节点描述
-- 默认宿主 Provider（`ViewProvider` / `UIKitProvider`）深度优先遍历；遇到任一更高优先级 Provider `claims(host) == true`（如 `AndroidComposeView`）时，将该子树交给对应 Provider 产出。
-- 单个 View / UIView 的语义字段提取按优先级取第一个命中：
-  1. `NodeAdapter<T>`（自动发现的外部 debug 适配器）
-  2. 内置描述器（`TextView`、`EditText`、`CompoundButton`、`RecyclerView`、`UILabel`、`UIButton`、`UITextField`、`UISwitch`、`UIScrollView` 等）
+- 窗口根与任意子树统一走 Provider 优先级分发链（高优外部 `NodeProvider` → 默认宿主 `ViewProvider` / `UIKitProvider`）；遇到 `claims(host) == true`（如 `AndroidComposeView`）时，将该子树连同外层 `TraversalContext` 交给对应 Provider 产出。
+- 单个 View / UIView 的语义字段提取按优先级取第一个命中（命中后保持 `origin = "view"` / `"uikit"` 不变，仅按需记录 `source`）：
+  1. `NodeAdapter<T>`（自动发现的外部 debug 适配器，设 `source: "adapter:<Name>"`；若通过 `children()` 产出非 View 虚拟子对象，须提供稳定身份并经 `NodeHandle` 挂入，见 §4.7）
+  2. 内置描述器（`TextView`、`EditText`、`CompoundButton`、`RecyclerView`、`UILabel`、`UIButton`、`UITextField`、`UISwitch`、`UIScrollView` 等，`source` 省略）
   3. 无障碍语义（仅未命中 `NodeAdapter` 时触发）：
      - 普通 View 语义兜底（只补空缺字段，不覆盖已提取值，且普通布局零开销）：`ProgressBar` / `SeekBar` 读 `progress/max` 作 `value`；API 30+ `stateDescription` 作 `value`；带 `AccessibilityDelegate` 的 View 调 `createAccessibilityNodeInfo()` 补齐缺失的 `text`、`value`（`stateDescription` / `rangeInfo`）、`label`、`checked`、`actions`。
-     - 虚拟子节点：Android `View.accessibilityNodeProvider`（如 `ExploreByTouchHelper`、合规自绘控件）自动展开虚拟子树，标 `origin: "a11y"`，由 `NodeRegistry` 在单次快照内按稳定 key 复用句柄；iOS 对应 `accessibilityElements`。
-  4. 启发式反射（默认关闭，显式开启时标 `origin: "heuristic"`）
+     - 虚拟子节点：Android `View.accessibilityNodeProvider`（如 `ExploreByTouchHelper`、合规自绘控件）自动展开虚拟子树，标 `origin: "a11y"`，由 `NodeRegistry` 在当前编号周期内按稳定 key 绑定实时 `NodeHandle`；iOS 对应 `accessibilityElements`。
+  4. 启发式反射（默认关闭，显式开启时设 `source: "heuristic"`）
 - **显示名称 `simpleName`**：
   - View / UIKit：取 `simpleName`（匿名内部类回退到父类短名）。
   - Compose 虚拟节点：有显式 `SemanticsProperties.Role` 时用 `Compose.<Role>`（如 `Compose.Button`），否则用 `ComposeNode`。
@@ -142,40 +150,47 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 
   - Compose 不读合并语义树：合并树会把子 `Text` 的文字并到 `Button` 上，与 View 侧「不做单文本子孙上提」规则冲突。
   - 通用规则：`label` 与 `text` 完全相同时省略 `label`。
-- **多框架混排**：见 §4.7（通过 `TraversalContext` 向下透传裁剪/透明/遮挡上下文、经 `snapshotChild` 双向回交统一分发链、虚拟节点统一经 `NodeHandle` 实时重采）。
+- **多框架混排**：见 §4.7（通过 `TraversalContext` 向下透传裁剪/透明/遮挡上下文、经 `snapshotChild` 双向回交统一分发链、虚拟节点统一经 `NodeHandle` 供后续交互与属性读取使用）。
 
-### 4.4 `@ref` 编号（快照内编号 + 全局递增）
-**每次完整 `tree` 开启一份新快照，`@ref` 在同一 App 上全局递增、从不复用**：第一份快照用 `@1…@80`，下一份从 `@81` 起。Agent 只能使用最新快照的编号；旧快照的编号一律返回 `STALE_REF`，不会被静默解释成新快照里的另一个节点。
+### 4.4 `@ref` 编号（纯冻结快照 + 全局递增）
 
-分两层实现：SDK 只管快照内编号，`mused` 负责全局换算。
+**纯冻结快照原则**：
+- 每次完整 `muse tree` 拍一份全新的冻结快照（含完整未压缩树与 `pages`），分配一个严格闭合、全局递增且从不复用的 `@ref` 区间（例如快照 1：`@1…@80`，快照 2：`@81…@140`）。
+- `muse tree @ref` 与 `muse find` **默认直接读取 `mused` 内存中当前这份冻结快照的缓存**，不向 SDK 发 `ui.getTree`，不续编任何新号，保证单一时间点一致性以及压缩/全量/子树视图 100% 一致。
+  - 若 `muse tree @ref` 的 `@ref` 指向 `pages` 中的页面节点（`Activity` / `Fragment` / `UIViewController`），`mused` 直接解析其 `rootId` 对应的 View 子树返回。
+  - 若当前尚无快照，或用户显式传 `muse find --fresh`，`find` 先拍一份全新冻结快照再匹配。
+- Agent 只能使用最新一份快照的 `@ref`；旧快照的编号一律返回 `STALE_REF`，绝不会被静默解释成新快照里的另一个节点。页面更新或交互后，重新执行 `muse tree` 拍新快照。
 
-**SDK：`NodeRegistry`（快照内编号）**
-- **快照边界**：
-  - `ui.getTree` 不带 `rootId` 且 `keepRefs != true`（即完整 `tree`）时开启新快照：清空映射，快照内编号从 `1` 开始。
-  - `tree @ref`（带 `rootId`）、`find`（`keepRefs: true`）沿用当前快照：已编号对象保持原号，新遇到的对象续编；尚无快照时 `find` 开启一份新快照。
-- **映射**：SDK 为当前快照维护「编号 → 弱引用对象」与「对象 → 编号」两张表，均为弱引用不阻止回收；按对象身份（identity）匹配，不使用 `equals()`。不再往 View / UIView 上挂载任何标记。
-- **解析结果**：
-  - 编号在当前快照中存在且对象仍挂在界面上：返回该对象。
-  - 编号不存在，或对象已回收 / 已脱离窗口：`NOT_FOUND`。
+分两层实现：SDK 只管单次快照内的本地编号，`mused` 负责全局换算与快照缓存。
+
+**SDK：`NodeRegistry`（快照内本地编号）**
+- **单模式**：每次 `ui.getTree` 均调用 `beginSnapshot()` 清空映射，本地编号从 `1` 重新开始；协议无 `rootId` / `keepRefs` 续编状态。
+- **映射**：SDK 为当前快照维护「本地编号 → 弱引用对象 / 轻量 `NodeHandle`」与「对象 → 本地编号」两张表，均为弱引用不阻止回收；按对象身份（identity）匹配，不使用 `equals()`。不再往 View / UIView 上挂载任何标记。
+- **显式上界上报**：每次 `ui.getTree` 返回时，SDK 在 `UiGetTreeResult.maxLocalId` 显式上报 `NodeRegistry` 已分配的最大本地编号（`nextId - 1`），不依赖 `mused` 仅凭返回树推断。
+- **解析结果**（供 M1.5/M2 交互与属性命令使用）：
+  - 编号在当前快照中存在且目标对象 / `NodeHandle.isAlive()` 仍有效：返回该目标。
+  - 编号不存在，或对象已回收 / 已脱离窗口 / 虚拟节点已消失：`NOT_FOUND`。
   - 当前没有快照（如 App 重启后）：`STALE_REF`（兜底，正常情况下 `mused` 已先行拦截）。
 
-**`mused`：全局换算**
-- **状态**：按 App（设备 + appId）维护 `nextRef`（下一份快照的起始编号，初始 `1`）与当前快照记录 `{base, maxLocal, valid}`。App 断开重连时**保留** `nextRef`、丢弃快照记录，保证 App 重启前后的编号不会撞上。
-- **开新快照**（完整 `tree`，或尚无快照时的 `find`）：发起新的全量 `tree` 即作废当前快照（fail-closed；即使该次采集因切后台或超时失败，旧 `@ref` 也返回 `STALE_REF`）。采集成功后设置 `base = nextRef`，对外 `@ref = base + localId - 1`。
-- **沿用快照**（`tree @ref`、`find`）：同样按 `base` 换算，新续编的节点更新 `maxLocal`；每次更新后 `nextRef = base + maxLocal`，下一份快照从未用过的编号开始。
+**`mused`：全局换算与缓存**
+- **状态**：按 App（`<deviceId>/<appId>`，不含 `pid`）维护 `nextRef`（下份快照起始编号，初始 `1`）与当前冻结快照记录 `{owner, base, maxLocal, snapshot}`。App 断开重连或崩溃重启时**保留 `nextRef`**、作废并清空当前快照，保证重启前后的编号不会撞上。
+- **拍新快照**（完整 `tree`、无快照时的 `find` 或 `find --fresh`）：发起采集前立即作废当前快照（fail-closed；即使因切后台或超时失败，旧 `@ref` 也返回 `STALE_REF`）。采集成功后设置 `base = nextRef`，`maxLocal = max(响应最大 localId, raw.maxLocalId ?? 0)`，对外 `@ref = base + localId - 1`，并推进 `nextRef = base + maxLocal`。
+- **查当前快照**（`tree @ref`、`find`）：直接复用当前冻结快照缓存（`tree @ref` 复用当前 `snapshotId`，不产生重复缓存条目）。
 - **解析 `@N`**：
-  - 没有有效快照记录（App 重启后未 `tree`、`mused` 重启后未 `tree`；M1.5 起交互之后）：`STALE_REF`。
+  - 没有有效快照记录（App / `mused` 重启后未 `tree`；M1.5 起交互之后）：`STALE_REF`。
   - `N < base`（属于旧快照）：`STALE_REF`。
   - `N > base + maxLocal - 1`：`NOT_FOUND`。
-  - 其余换算为 `localId = N - base + 1` 发给 SDK，由 SDK 判定 `NOT_FOUND`。
-- **已知边界**：`nextRef` 只存在 `mused` 内存中；`mused` 重启后编号从 `@1` 重新开始，此前输出的旧编号可能与新快照重号。`mused` 重启本身会让所有快照记录失效，Agent 须先重新 `tree`，影响有限，暂不持久化。
+  - 查当前快照缓存（`tree @ref`）或换算为 `localId = N - base + 1` 发给 SDK（M1.5/M2 交互与属性读取）。
+- **已知边界**：`nextRef` 只存在 `mused` 内存中；`mused` 重启后所有快照失效且 `nextRef` 重置回 `1`，Agent 须先重新 `tree`，影响有限，暂不持久化。
 
 **其他**
-- **列表复用**：无需监听 `ViewHolder` / Cell 复用。每份快照按当前内容重新编号；交互作废旧编号，滚动后必须重新 `tree`。
-- **虚拟节点（Compose / 无障碍，M1.2）**：Provider 自行把虚拟节点映射为对象键（如 `<composeViewId>:<semanticsNode.id>`），由 `NodeRegistry` 统一按快照编号；目标已从语义树消失时返回 `NOT_FOUND`。
+- **列表复用与重组**：无需监听 `ViewHolder` / Cell 复用或 Compose `LazyLayout` slot 复用。每份快照独立冻结；交互后作废旧快照，滚动/操作后重新 `tree`。
+- **虚拟节点（Compose / 无障碍 / `NodeAdapter`）**：统一经 `NodeRegistry.idForVirtual(key)` 绑定轻量 `NodeHandle`（仅弱引用宿主 View + 稳定虚拟 key），供 M1.5/M2 校验存活、计算点击坐标、读取实时属性与执行语义动作。
 - **内部稳定身份**：同一对象在不同快照中的 `@ref` 不同；M2 的 `diff` 依赖 SDK 内部按对象身份维护的不对外 id 对齐两份快照，输出时换成新快照编号。
 
-### 4.5 三态可见性判定
+### 4.5 三态可见性判定与坐标计算
+坐标计算在 DFS 遍历中增量推进（无矩阵变换时 $O(1)$ 累加 `left/top - scroll`，存在缩放/旋转等非单位矩阵变换时按矩阵映射四角求屏幕轴对齐包围盒），避免逐节点回溯父链调 `getLocationOnScreen`。
+
 按 `hidden` → `offscreen` → `blocked` 顺序判定，互不混淆：
 
 1. **`hidden`**（节点自身）：
@@ -183,14 +198,16 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
    - iOS：`isHidden == true`、累计 `alpha < 0.01`、宽高 `<= 0`。
    - `hidden` 子树无需继续计算 `offscreen` / `blocked`。
 2. **`offscreen`**（裁剪与屏幕外）：
-   - 维护沿途裁剪矩形 `clipRect = screenRect ∩ 各级开启裁剪的父容器 bounds`；
+   - 每窗口初始 `clipRect = screenRect ∩ windowFrame`，沿途维护 `clipRect = clipRect ∩ 各级开启裁剪的父容器 bounds`；
    - 节点 `bounds ∩ clipRect` 为空则判为 `offscreen`，并相对于最近滚动容器或屏幕计算 `direction`（`above` / `below` / `left` / `right`）。
 3. **`blocked`**（遮挡拦截）：
-   - **模态窗口短路**：若存在上层模态窗口（全屏/带遮罩的 Dialog、Alert、BottomSheet），其下方窗口整体直接标记 `blocked`（`byId` 指向该上层窗口根或遮罩节点），不再对下层逐个节点做命中测试。
+   - **模态窗口短路**：当上层窗口满足可触摸（无 `FLAG_NOT_TOUCHABLE`）、可聚焦（无 `FLAG_NOT_FOCUSABLE`）且非非模态（无 `FLAG_NOT_TOUCH_MODAL`）时（排除多窗口分屏下与目标窗口互不重叠的独立窗口），其下方窗口整体直接标记 `blocked`（`byId` 指向该上层窗口根），不再对下层逐个节点做命中测试；不依赖 `DecorView` 类名字符串匹配。
+   - **非模态上层窗口的区域遮挡**：非模态但可触摸的上层窗口（如 `FLAG_NOT_TOUCH_MODAL` 浮层、非模态 `PopupWindow`）不触发整层短路，而是将其可见边界作为跨窗口 `OverlayBlocker` 传递给下层窗口参与节点级遮挡判定。
    - **单节点命中测试**（仅对非模态短路下的可见且可交互节点计算）：
      - **iOS**：对候选节点的采样中心点按 zOrder **从高到低遍历全部可见窗口**调用 `hitTest(_:with:)`，取首个非 `nil` 返回视图；若不是自身或其子孙，标记 `blocked(byId, byName, inferred: false)`。
-     - **Android**：结合上层兄弟/窗口的 Z 值、`bounds` 覆盖关系与触摸消费能力（`clickable` / `focusable` / `OnTouchListener` / 模态窗口标志）推断拦截者，标记 `blocked(byId, byName, inferred: true)`。
+     - **Android**：结合上层兄弟/跨窗口的 Z 值、**经父裁剪后的 `OverlayBlocker.bounds`（`bounds ∩ clipRect`）** 覆盖关系与触摸消费能力（`clickable` / `longClickable` / `OnTouchListener`，**不含 `focusable`**）推断拦截者，标记 `blocked(byId, byName, inferred: true)`。
    - 透明但会消费触摸的 Android View 本身是 `hidden`，仍可作为其他节点的 `byId` 拦截者。
+   - **Android 静态推断已知边界**：`tree` 阶段采用目标中心点启发式（避免角标/FAB 擦边大面积误报）；不静态预测自定义 `ViewGroup.onInterceptTouchEvent` 逻辑，也不强行反射 `protected` 的 `getChildDrawingOrder`。以上均通过 `blocked?`（`inferred: true`）提示，并由 M1.5 `getTapPoint` 可见面积裁切与真实点击触摸观察兜底。
 
 ### 4.6 页面归属采集（`pages`）
 - **不混入 UI 节点树**：页面控制器（Android `Activity` / `Fragment`，iOS `UIViewController`）没有屏幕几何（`bounds` / `clip` / `blocked`），不进入 `ViewProvider` / `UIKitProvider` 遍历，避免污染可见性与遮挡计算。
@@ -202,27 +219,29 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 为支持任意层数的异构框架互嵌（如 `View → Compose → AndroidView → CustomProvider → View`），且后续新增框架（Compose / 自研渲染 / Flutter / WebView）无需大改内核与 `mused`，SDK 侧采用**统一分发 + 框架无关遍历上下文 + 句柄化虚拟节点**模型：
 
 1. **不可变遍历上下文 `TraversalContext`（框架无关）**
-   - 随 `NodeProvider.snapshot(mount, ctx, traversal)` 向下传递：
-     - `screenRect`、`clipRect`、`scrollBounds`、`accumulatedAlpha`、`modalBlocker`：保证内嵌异构子树正确计算 `hidden` / `offscreen` / `blocked`，与宿主保持同一屏幕坐标系；
-     - `overlayBlockers: List<OverlayBlocker>`：抽象为框架无关的遮挡项（提供屏幕 `bounds`、`byName` 与惰性 `resolveId(registry)`），不绑定 `android.view.View`，使 View 蒙层与 Compose 蒙层可跨框架互相推断遮挡；
-     - `snapshotChild(child: Any, traversal: TraversalContext): RawNode?`：**统一回交入口**，内部走完整 Provider 优先级分发链（先匹配高优 `NodeProvider`，未命中再交默认宿主 `ViewProvider`）。异构框架内再嵌原生视图（如 Compose `AndroidView`、Flutter `PlatformView`）或嵌套另一框架时，直接调 `snapshotChild` 递归路由，不重复实现遍历。
+   - 随 `NodeProvider.snapshot(mount, ctx, traversal)` 向下传递，**覆盖窗口根与所有子节点**（纯冻结快照下 `tree @ref` 直接查 `mused` 缓存，SDK 无需维护脆弱的“单节点沿父链反推上下文”路径）：
+     - `screenRect`、`clipRect`（已含窗口 frame 与祖先裁剪）、`scrollBounds`、`accumulatedAlpha`、`modalBlocker`：保证内嵌异构子树正确计算 `hidden` / `offscreen` / `blocked`，与宿主保持同一屏幕坐标系；
+     - `overlayBlockers: List<OverlayBlocker>`：框架无关的遮挡项（缓存**裁剪后的屏幕 `bounds`**、`byName` 与惰性 `resolveId(registry)`），不绑定 `android.view.View`，既支持跨框架互遮，也支持非模态上层窗口跨窗口遮挡，并消除重复坐标查询；
+     - `snapshotChild(child: Any, traversal: TraversalContext): RawNode?`：**统一分发与回交入口**，窗口根与子节点均经由完整 Provider 优先级链路由（先匹配高优 `NodeProvider`，未命中再交默认宿主 `ViewProvider`）。异构框架内再嵌原生视图（如 Compose `AndroidView`、Flutter `PlatformView`）或嵌套另一框架时，直接调 `snapshotChild` 递归路由，不重复实现遍历。
 2. **跨框架边界识别（`mused` 零硬编码）**
-   - 每个 `NodeProvider` 为自身产出的节点打标独立 `origin`（`view` / `uikit` / `compose` / `a11y` / `flutter` / `webview` 等）。
-   - `mused` 压缩时通过 `parentOrigin !== node.origin` 自动识别所有跨框架挂载点并保留，同框架内部纯布局节点照常走统一压缩规则（§5.2），新增框架无需改 `mused`。
-3. **虚拟节点与 `NodeHandle` 统一解析**
-   - 非原生视图对象（Compose 语义节点、`AccessibilityNodeProvider` 虚拟节点、外部 Provider 虚拟控件）由对应 Provider 经 `NodeRegistry.idForVirtual(key)` 绑定轻量 `NodeHandle`（仅持宿主 View 弱引用 + 稳定虚拟 id）。
-   - `NodeHandle` 提供 `isAlive(): Boolean` 与 `snapshot(ctx, traversal): RawNode?`：`UiModule` 处理 `tree @ref`（以及后续 `props` / `getTapPoint` / `perform`）时统一先走 `NodeHandle`，确保对任意虚拟节点拉子树时实时重采最新状态，对象脱离界面或从语义树消失时返回 `NOT_FOUND`。
+   - 每个 `NodeProvider` 为自身产出的节点打标独立框架层 `origin`（`view` / `uikit` / `compose` / `a11y` / `flutter` / `webview` / `<provider.id>`）；元数据提取来源（`adapter:<Name>` / `heuristic`）放入独立字段 `source`，不覆盖 `origin`。
+   - `mused` 压缩时通过 `parentOrigin !== node.origin` 自动识别所有跨框架挂载点并保留，同框架内部纯布局节点（即便命中 `NodeAdapter`）照常走统一压缩规则（§5.2），新增框架无需改 `mused`。
+3. **虚拟节点与 `NodeHandle` 统一抽象（移除 `NodeProvider.resolve` 死接口）**
+   - 所有非原生视图节点（Compose 语义节点、`AccessibilityNodeProvider` 虚拟节点、外部 Provider 虚拟控件，以及 `NodeAdapter.children()` 产出的非 View 虚拟对象）均经 `NodeRegistry.idForVirtual(key)` 绑定轻量 `NodeHandle`（仅持宿主 View 弱引用 + 稳定虚拟 key/引用）。
+   - `NodeAdapter.children()` SPI 契约明示：返回的非 View 虚拟对象需在快照生命周期内具备稳定身份（或提供稳定 key），避免临时 DTO 在采集后被 GC 回收导致后续 `props` / `eval` 报 `NOT_FOUND`。
+   - `NodeHandle` 保持极简：只承载 `target`（弱引用）与 `isAlive(): Boolean`（后续 M1.5/M2 逐步扩展 `getBounds` / `readProps` / `perform`），不再要求每个框架实现“从单个虚拟节点反推父链重采子树”。
 4. **Android Compose 落地要点（`mobileuse-compose`）**
    - 独立 debug 产物，通过 `compileOnly` 依赖 `androidx.compose.ui:ui`（不锁宿主版本），经 `META-INF/services` 自动发现（`priority = 100`）。
-   - 认领 `AndroidComposeView`（实现公开接口 `RootForTest`，免私有反射读取 `semanticsOwner.unmergedRootSemanticsNode`）；外层 `ComposeView` 作为普通 View 容器在压缩时折叠，由 `AndroidComposeView` 触发 `view → compose` 边界保留。
-   - 坐标统一用 `boundsInRoot` 叠加 `hostView.getLocationOnScreen`；遇到挂载 `AndroidViewHolder` 的语义节点时，通过 `traversal.snapshotChild(holder, childTraversal)` 精确挂回原生 View 子树。
+   - 仅认领 `AndroidComposeView`（实现公开接口 `RootForTest`，免私有反射读取 `semanticsOwner.unmergedRootSemanticsNode`）；外层 `ComposeView` / `AbstractComposeView` 作为普通 View 容器在压缩时折叠，由内层 `AndroidComposeView` 触发唯一的 `view → compose` 边界保留。
+   - 坐标统一用 `boundsInRoot` 叠加 `hostView` 屏幕坐标；遇到挂载 `AndroidViewHolder` 的语义节点时，通过 `traversal.snapshotChild(holder, childTraversal)` 精确挂回原生 View 子树。
 5. **异步框架演进路径（WebView / Flutter 跨进程）**
    - `WebView.evaluateJavascript`、Flutter 跨通道拉树等无法在主线程同步阻塞的框架，后续落地时在 `UiModule` 采用**两阶段采集**：主线程同步遍历时为异步挂载点留占位并记录其 `TraversalContext` → 并发触发 `snapshotAsync`（各自带独立超时）→ 回填对应位置并复用同一 `NodeRegistry`。该扩展不改动 `ViewProvider`、`ComposeProvider`、`mused` 与协议。
 
 ## 5. `mused` 侧压缩算法与裸 YAML 序列化
 
 ### 5.1 快照缓存
-- 每次 `muse tree` 成功后，将完整树连同请求范围元数据（`rootId`）存入该 App 的内存环形缓存，分配递增短 ID（`snap_01`、`snap_02`…），供 `muse diff` 按相同范围比对。
+- 每次完整 `muse tree`（以及无快照时的 `find` / `find --fresh`）成功后，将完整未压缩树连同 `pages` 和采集时间戳存入该 App 的内存环形缓存，分配递增短 ID（`snap_01`、`snap_02`…）。
+- `muse tree @ref` 直接从当前最新快照缓存中切出对应子树视图并复用同一 `snapshotId`，不产生重复缓存项；每份缓存快照都是严格的单一时间点全量树，M2 `muse diff <snapshotId>` 直接全量比对。
 - 每个 App 默认保留最近 **20** 份快照，超限按 FIFO 淘汰；App 断连或重启时清空。
 
 ### 5.2 压缩归约规则（未传 `--full` 时执行）
@@ -307,7 +326,7 @@ tree:
 
 1. **基础页面**：含 `EditText`、`LinearLayout[click]`、禁用按钮、开关的登录页，验证裸 YAML 合法（标准 YAML 解析器通过）且不含坐标。
 2. **深层布局折叠 + `--depth`**：6 层无语义 `FrameLayout` 嵌套一个按钮，验证 `--depth 3` 仍能看到按钮且父节点标 `+N folded`。
-3. **全局递增编号**：首份快照根节点为 `@1`；第二次完整 `tree` 的最小编号大于第一份的最大编号；此时用第一份的编号 `tree @ref` 返回 `STALE_REF`；`tree @ref` 与 `find` 不改变已有编号；App 重启后直接 `tree @<旧编号>` 返回 `STALE_REF`，重新 `tree` 后编号接着重启前继续递增；编号大于当前快照最大值返回 `NOT_FOUND`。
+3. **全局递增冻结快照**：首份快照根节点为 `@1`；第二次完整 `tree` 的最小编号大于第一份的最大编号；用第一份的编号 `tree @ref` 返回 `STALE_REF`；`tree @ref` 与 `find` 直接读当前快照缓存且不改变任何编号；App 重启后直接 `tree @<旧编号>` 返回 `STALE_REF`，重新 `tree` 后编号接着重启前继续递增；编号大于当前快照最大值返回 `NOT_FOUND`。
 4. **弹窗遮罩与透明拦截**：弹窗覆盖底层页面时底层折叠为 `[blocked by @30, +N nodes]`；透明可点击 View 自身被省略记 `+1 hidden`，同时下层按钮标 `blocked? by @<transparentRef>`。
 5. **文本字段分离**：同时带 `testId`、`contentDescription` 的图标按钮输出 `[id="…", label="…"]` 且无冒号值；`label` 与 `text` 相同时只输出 `text`。
 6. **特殊文本安全性**：节点文本与 `hint` 含 `: `、`#tag`、双引号、换行、Emoji 时，输出仍能通过标准 YAML 解析。

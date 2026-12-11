@@ -8,7 +8,7 @@
 |---|---|---|
 | **M0 骨架** | 已完成 | monorepo、协议 schema + 三端 codegen、`packages/rpc`、CI，三端生成类型可编译 |
 | **M1 Android View 只读** | 已完成 | demo App 跑通「加锁 → 看树 → 子树 → 搜索」，`e2e/` 结构断言通过 |
-| **M1.2 Android 多框架混排与 Compose 只读** | 进行中（方案对齐） | `NodeProvider` 混排 SPI 完备 + `mobileuse-compose` 落地；View ↔ Compose 双向混排 demo 与 `e2e/` 通过 |
+| **M1.2 Android 多框架混排与 Compose 只读** | 进行中 | `NodeProvider` 混排 SPI 完备 + `mobileuse-compose` 落地；View ↔ Compose 双向混排 demo 与 `e2e/` 通过 |
 | **M1.5 Android 点击** | 未开始 | demo App 跑通「加锁 → 看树 → 搜索 → 点击」，含 `via` / `hit` 与交互后 `@ref` 失效 |
 | **M2 Android 完整** | 未开始 | 覆盖截图、属性、断言、diff、script、source 与设备命令 |
 | **M3 iOS** | 未开始 | 模拟器（iOS 15+）与真机（iOS 17+）跑通 M1/M2 同等命令 |
@@ -52,21 +52,13 @@
 
 ---
 
-## M1.2 Android 多框架混排与 Compose 只读（方案对齐中）
+## M1.2 Android 多框架混排与 Compose 只读（进行中）
 
-> 目标：在进入交互层前把只读快照与多框架 `NodeProvider` SPI 底座彻底封板，避免 M1.5 `getTapPoint` / `NodeHandle` 返工。
+> 目标：在进入交互层前将只读快照内核与多框架混排 SPI 底座封板，避免 M1.5 `getTapPoint` / `NodeHandle` 返工。详细架构设计以 [commands/tree.md](commands/tree.md) 为单一真源，具体修复与实施检查单见 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md)。
 
-- [ ] **多框架混排 SPI（`mobileuse-core` + `mobileuse-sdk`）**：
-  - `SnapshotContext` / 遍历参数传递外层上下文（`screenRect`、`clipRect`、`scrollBounds`、`accumulatedAlpha`、`modalBlocker`、`overlayBlockers`）与宿主回交回调（如 Compose `AndroidView` 嵌套原生 View 时回调 `ViewProvider`）
-  - 统一 `NodeHandle` 语义（承载实时 `describe()` 与有效性检查），`UiModule` 的 `tree @ref` 统一经 `NodeHandle` / `NodeProvider.resolve()` 解析，消除对虚拟子节点的兜底空壳
-- [ ] **`mobileuse-compose` 新模块**：
-  - `ComposeProvider`（ServiceLoader 自动发现，`priority > 0`，认领 `AndroidComposeView` / `AbstractComposeView`）
-  - 读取**未合并**语义树（`SemanticsOwner.unmergedRootSemanticsNode`），按 [tree.md §4.3](commands/tree.md) 提取 `Compose.<Role>` / `ComposeNode`、`text` / `EditableText`、`label`、`value`、`testTag`、`state`、`actions`、`origin = "compose"`
-  - Compose 虚拟节点句柄（弱引用宿主 View + `semanticsNode.id`，`NodeRegistry.idForVirtual` 快照内去重），支持 `tree @<composeRef>` 实时刷新子树
-  - 混排回交：遇到 `AndroidView`（`LayoutNode.interopViewFactoryHolder` / 关联的原生 `View`）时通过上下文回调 `ViewProvider` 挂回原生子树
-- [ ] **demo 与验收**：
-  - `demo-app` 增加 View → Compose → `AndroidView` 双向混排页面
-  - 补齐单测与 `e2e/android.test.ts`（覆盖 `pages`、`NodeAdapter`、`NodeProvider`、`A11ySupport`、View/Compose 双向混排与子树采集）
+- [ ] **只读内核加固、冻结快照与多框架混排 SPI**（协议、`mobileuse-core`、`mobileuse-sdk`、`mused`、`cli`）：按 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md) 落地纯冻结快照（`tree @ref`/`find` 读缓存）、`origin`/`source` 拆分、`maxLocalId` 上报、无软预算截断、窗口排序与跨窗口遮挡、DFS 增量坐标与分屏原点、`TraversalContext` 统一分发与轻量 `NodeHandle`
+- [ ] **`mobileuse-compose` 新模块**：ServiceLoader 自动发现、`ComposeProvider` 认领 `AndroidComposeView`、未合并语义树采集、轻量 `ComposeNodeHandle` 与 `AndroidView` 双向回交
+- [ ] **demo 与验收**：`demo-app` 增加 View ↔ Compose 双向混排页面，补齐单测与 `e2e/android.test.ts`（含 `pages`、`NodeAdapter`、`NodeProvider`、`A11ySupport`、混排与子树验收）
 
 ---
 
