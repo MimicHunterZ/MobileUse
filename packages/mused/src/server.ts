@@ -303,10 +303,17 @@ export class MusedServer {
   ): Promise<T> {
     const deviceId = this.locks.requireAndRenew(params.lock, params.device);
     return this.locks.enqueue(deviceId, async () => {
-      if (this.registry.listApps(deviceId).length === 0) {
-        await this.appLink.scanApps();
+      let app: ConnectedApp;
+      try {
+        app = this.registry.resolveApp(deviceId, params.app);
+      } catch (err) {
+        if (err instanceof RpcProtocolError && err.code === "NOT_FOUND") {
+          await this.appLink.scanApps();
+          app = this.registry.resolveApp(deviceId, params.app);
+        } else {
+          throw err;
+        }
       }
-      const app = this.registry.resolveApp(deviceId, params.app);
       const [moduleName, methodName] = SdkMethod.UI_GET_TREE.split(".");
       const uiModule = app.hello.modules.find((m) => m.name === moduleName);
       if (!methodName || !uiModule?.methods.includes(methodName)) {

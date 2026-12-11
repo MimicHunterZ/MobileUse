@@ -387,14 +387,18 @@ export async function runCli(
           );
 
           if (formatRaw === "yaml") {
-            const yaml =
-              data &&
-              typeof data === "object" &&
-              !Array.isArray(data) &&
-              typeof data.yaml === "string"
-                ? data.yaml
-                : "";
-            return { exitCode: 0, stdout: yaml };
+            if (
+              !data ||
+              typeof data !== "object" ||
+              Array.isArray(data) ||
+              typeof data.yaml !== "string"
+            ) {
+              throw new RpcProtocolError(
+                "PROTOCOL_MISMATCH",
+                "mused tree.get did not return YAML payload",
+              );
+            }
+            return { exitCode: 0, stdout: data.yaml };
           }
           break;
         }

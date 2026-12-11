@@ -23,7 +23,7 @@ internal object WindowRoots {
             mViewsField.isAccessible = true
             @Suppress("UNCHECKED_CAST")
             val views = mViewsField.get(instance) as? List<View>
-            views?.filter { it.isAttachedToWindow && it.visibility == View.VISIBLE }
+            views?.filter { it.isAttachedToWindow && it.visibility == View.VISIBLE && it.width > 0 && it.height > 0 }
         } catch (t: Throwable) {
             Log.w("MobileUseWindows", "WindowManagerGlobal reflection failed, falling back to Activity tracker", t)
             null
@@ -36,7 +36,7 @@ internal object WindowRoots {
         // Fallback to ActivityLifecycleCallbacks tracked windows if reflection fails on custom ROMs
         return tracker.liveActivities()
             .mapNotNull { it.window?.decorView }
-            .filter { it.isAttachedToWindow && it.visibility == View.VISIBLE }
+            .filter { it.isAttachedToWindow && it.visibility == View.VISIBLE && it.width > 0 && it.height > 0 }
     }
 
     fun isModalWindow(root: View): Boolean {

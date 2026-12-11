@@ -1,9 +1,30 @@
-import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { mkdtempSync, rmSync } from "node:fs";
+import { type AddressInfo, createConnection, createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import {
+  DaemonMethod,
+  type JsonValue,
+  PROTOCOL_VERSION,
+  type RawNode,
+  SdkMethod,
+  type SessionHelloParams,
+  type UiGetTreeResult,
+} from "@mimichunterz/mobileuse-protocol";
+import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { describe, expect, it } from "vitest";
-import { parseDeviceLines, TrackDevicesParser } from "./adb-backend.ts";
+import {
+  type DeviceDiscoveryBackend,
+  type DiscoveredSocket,
+  parseDeviceLines,
+  TrackDevicesParser,
+} from "./adb-backend.ts";
 import { findNodes } from "./find.ts";
+import { resolveMusePaths } from "./paths.ts";
 import { RefSpace } from "./ref-space.ts";
+import { Registry } from "./registry.ts";
+import { MusedServer } from "./server.ts";
 
 const screen = {
   width: 1080,
@@ -177,5 +198,188 @@ describe("adb track-devices parsing", () => {
       "unauthorized",
       "offline",
     ]);
+  });
+});
+
+function makeHello(appId: string, pid: number): SessionHelloParams {
+  return {
+    protocol: PROTOCOL_VERSION,
+    sdk: { version: "0.1.0", platform: "android" },
+    app: { id: appId, name: appId, version: "1.0.0", pid },
+    device: { osVersion: "15", model: "Pixel 8", simulatorUdid: null },
+    screen,
+    modules: [{ name: "ui", version: 1, methods: ["getTree"] }],
+  };
+}
+
+async function startFakeSdk(
+  appId: string,
+  pid: number,
+): Promise<{
+  port: number;
+  close(): Promise<void>;
+}> {
+  const connections: RpcConnection[] = [];
+  const server: Server = createServer((socket) => {
+    const rpc = new RpcConnection(socket);
+    connections.push(rpc);
+    rpc.onRequest(async (req) => {
+      if (req.method === SdkMethod.UI_GET_TREE) {
+        return {
+          screen,
+          roots: [
+            node(1, {
+              simpleName: "DecorView",
+              children: [node(2, { simpleName: "TextView", text: appId })],
+            }),
+          ],
+        } as unknown as JsonValue;
+      }
+      throw new RpcProtocolError("UNSUPPORTED", `Unsupported ${req.method}`);
+    });
+    rpc.sendEvent(SdkMethod.SESSION_HELLO, makeHello(appId, pid));
+  });
+
+  const port = await new Promise<number>((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      resolve((server.address() as AddressInfo).port);
+    });
+  });
+
+  return {
+    port,
+    async close() {
+      for (const c of connections.splice(0)) c.close();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
+  it("invalidates the active RefSpace snapshot on unregisterApp while keeping nextRef", () => {
+    const registry = new Registry();
+    const conn1 = new RpcConnection(new PassThrough());
+    const app1 = {
+      socketKey: "emu:mobileuse_1001",
+      deviceId: "emu",
+      appId: "com.example.a",
+      pid: 1001,
+      hello: makeHello("com.example.a", 1001),
+      connection: conn1,
+    };
+    registry.registerApp(app1);
+
+    const space = registry.refSpace(app1);
+    space.begin(conn1);
+    space.globalize(sampleTree());
+    expect(space.hasSnapshot(conn1)).toBe(true);
+
+    registry.unregisterApp(app1.socketKey);
+    expect(space.hasSnapshot(conn1)).toBe(false);
+    expect(codeOf(() => space.toLocal(conn1, 1))).toBe("STALE_REF");
+
+    const conn2 = new RpcConnection(new PassThrough());
+    const app2 = {
+      socketKey: "emu:mobileuse_1002",
+      deviceId: "emu",
+      appId: "com.example.a",
+      pid: 1002,
+      hello: makeHello("com.example.a", 1002),
+      connection: conn2,
+    };
+    registry.registerApp(app2);
+    const sameSpace = registry.refSpace(app2);
+    sameSpace.begin(conn2);
+    expect(sameSpace.globalize(sampleTree()).roots[0]?.id).toBe(4);
+    conn2.close();
+  });
+
+  it("triggers on-demand scanApps when requesting a newly launched second app", async () => {
+    const tmpHome = mkdtempSync(join(tmpdir(), "muse-multi-app-"));
+    const sdkA = await startFakeSdk("com.example.a", 1001);
+    const sdkB = await startFakeSdk("com.example.b", 1002);
+    const portsBySocket = new Map<string, number>([
+      ["mobileuse_1001", sdkA.port],
+      ["mobileuse_1002", sdkB.port],
+    ]);
+
+    let activeSockets: DiscoveredSocket[] = [
+      { deviceId: "emulator-5554", socketName: "mobileuse_1001", pid: 1001 },
+    ];
+    let listSocketCalls = 0;
+
+    const backend: DeviceDiscoveryBackend = {
+      watchDevices(onDevices) {
+        queueMicrotask(() =>
+          onDevices([
+            {
+              id: "emulator-5554",
+              platform: "android",
+              model: "Pixel 8",
+              osVersion: "15",
+              state: "online",
+            },
+          ]),
+        );
+        return { close() {} };
+      },
+      async listAppSockets() {
+        listSocketCalls += 1;
+        return [...activeSockets];
+      },
+      async openForward(deviceId, socketName) {
+        const port = portsBySocket.get(socketName);
+        if (!port) throw new Error(`Unknown socket ${socketName}`);
+        return { deviceId, socketName, host: "127.0.0.1", port, async close() {} };
+      },
+      async cleanupStaleForwards() {},
+    };
+
+    const paths = resolveMusePaths(tmpHome);
+    const daemon = new MusedServer({ paths, backend });
+    await daemon.start();
+
+    const cliSocket = await new Promise<ReturnType<typeof createConnection>>((resolve, reject) => {
+      const s = createConnection(paths.socketPath);
+      s.once("connect", () => resolve(s));
+      s.once("error", reject);
+    });
+    const cli = new RpcConnection(cliSocket);
+
+    try {
+      const lock = (await cli.request(DaemonMethod.LOCK_ACQUIRE, {})) as { lockId: string };
+
+      const treeA = (await cli.request(DaemonMethod.TREE_GET, {
+        lock: lock.lockId,
+        app: "com.example.a",
+      })) as { yaml: string };
+      expect(treeA.yaml).toContain('"com.example.a"');
+
+      // Launch App B while App A is already connected on the same device.
+      activeSockets = [
+        ...activeSockets,
+        { deviceId: "emulator-5554", socketName: "mobileuse_1002", pid: 1002 },
+      ];
+      const scansBeforeB = listSocketCalls;
+      const treeB = (await cli.request(DaemonMethod.TREE_GET, {
+        lock: lock.lockId,
+        app: "com.example.b",
+      })) as { yaml: string };
+      expect(listSocketCalls).toBe(scansBeforeB + 1);
+      expect(treeB.yaml).toContain('"com.example.b"');
+
+      // AMBIGUOUS must propagate directly without triggering another scanApps().
+      const scansBeforeAmbiguous = listSocketCalls;
+      await expect(cli.request(DaemonMethod.TREE_GET, { lock: lock.lockId })).rejects.toMatchObject(
+        { code: "AMBIGUOUS" },
+      );
+      expect(listSocketCalls).toBe(scansBeforeAmbiguous);
+    } finally {
+      cli.close();
+      await daemon.stop();
+      await sdkA.close();
+      await sdkB.close();
+      rmSync(tmpHome, { recursive: true, force: true });
+    }
   });
 });

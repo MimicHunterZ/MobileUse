@@ -11,7 +11,7 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json]
 | 层 | 职责 |
 |---|---|
 | `muse` CLI | 参数解析、将 `mused` 返回的 RPC 结果按模式输出为裸 YAML 或统一 JSON 信封 |
-| `mused` | 校验设备锁、向 SDK 发 `ui.getTree`、缓存完整快照（生成 `snapshotId`）、把 SDK 快照内编号换算为全局递增的 `@ref`（§4.4）、执行压缩与 YAML 序列化、在 `--format json` 时统一换算像素 `bounds` |
+| `mused` | 校验设备锁、向 SDK 发 `ui.getTree`、缓存完整快照（生成 `snapshotId`）、把 SDK 快照内编号换算为全局递增的 `@ref`（§4.4）、执行压缩与 YAML 序列化、在 `--format json` 时将 `screen` 与 `bounds` 同步换算为物理像素（`unit: "px"`） |
 | SDK | 主线程采集节点树与三态可见性、通过 `NodeRegistry` 分配快照内整数编号、附带实时 `screen` 参数 |
 
 **为什么压缩和 YAML 序列化放在 `mused` 而不是 SDK**：
@@ -37,7 +37,7 @@ sequenceDiagram
     D-->>CLI: RPC result {snapshotId, yaml, truncated?}
     CLI->>CLI: 直接输出 result.yaml
   else format == json
-    D->>D: 换算 bounds 为截图物理像素 → 可选压缩/截断
+    D->>D: 将 screen 与 bounds 同步换算为物理像素（unit="px"）→ 可选压缩/截断
     D-->>CLI: RPC result {snapshotId, screen, tree, truncated?}
     CLI->>CLI: 封装输出 JSON 信封 {ok, command, data, meta}
   end
@@ -165,7 +165,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 
 **`mused`：全局换算**
 - **状态**：按 App（设备 + appId）维护 `nextRef`（下一份快照的起始编号，初始 `1`）与当前快照记录 `{base, maxLocal, valid}`。App 断开重连时**保留** `nextRef`、丢弃快照记录，保证 App 重启前后的编号不会撞上。
-- **开新快照**（完整 `tree`，或尚无快照时的 `find`）：`base = nextRef`，对外 `@ref = base + localId - 1`。
+- **开新快照**（完整 `tree`，或尚无快照时的 `find`）：发起新的全量 `tree` 即作废当前快照（fail-closed；即使该次采集因切后台或超时失败，旧 `@ref` 也返回 `STALE_REF`）。采集成功后设置 `base = nextRef`，对外 `@ref = base + localId - 1`。
 - **沿用快照**（`tree @ref`、`find`）：同样按 `base` 换算，新续编的节点更新 `maxLocal`；每次更新后 `nextRef = base + maxLocal`，下一份快照从未用过的编号开始。
 - **解析 `@N`**：
   - 没有有效快照记录（App 重启后未 `tree`、`mused` 重启后未 `tree`；M1.5 起交互之后）：`STALE_REF`。
@@ -217,7 +217,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 5. **节点保留条件**（满足任一即保留）：
    - 可交互：`actions` 非空；
    - 带信息：`text` / `label` / `hint` / `value` 非空（空字符串 `""` 不算）；`testId` 单独存在不算（大量布局容器带 resource id，算入会让折叠失效），可用 `find --id` 定位；
-   - 结构性：窗口根、滚动容器（`state.scrollable`）、弹窗、Tab、外部 `NodeProvider` 挂载点（如 `AndroidComposeView`、未来的 WebView）、被 `pages` 中 `rootId` 引用的页面锚点（保证 `root=@ref` 在压缩树中始终可对应）；
+   - 结构性：窗口根、滚动容器（`state.scrollable`）、弹窗、Tab、外部 `NodeProvider` 挂载点（通过节点与父节点的 `origin` 切换自动识别，同框架内部纯布局节点照常走统一压缩）、被 `pages` 中 `rootId` 引用的页面锚点（保证 `root=@ref` 在压缩树中始终可对应）；
    - 单个被遮挡的可见节点（保留并附 `blocked[?] by @<byId> (<byName>)`）。
 6. **折叠纯布局包装层**：不满足保留条件的节点移除自身，将其保留子节点上提到父级，并向父级累加 `foldedCount`。
 7. **`--depth N` 截断**：窗口根（或显式 `@ref` 根）深度为 `1`（`N >= 1`），在压缩后的树上限制深度，被截断的保留后代在父节点标注 `+<N> deeper`。
@@ -269,6 +269,8 @@ tree:
       - TextView @13 [click, blocked? by @30 (DialogMaskView)]: "提交"
       - FrameLayout @14 [blocked? by @30, +42 nodes]
 ```
+
+> **`--format json` 像素单位**：返回 JSON 时，若 SDK 上报 `screen.unit == "pt"`，`mused` 会按 `screen.scale` 将 `screen`（含 `width`、`height` 与可选 `windowOrigin`，并将 `unit` 置为 `"px"`）与 `tree[*].bounds` 同步换算为物理像素，保证两者单位自洽。
 
 ## 6. 错误码
 

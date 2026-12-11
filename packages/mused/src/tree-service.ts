@@ -115,15 +115,19 @@ function getDisplayText(node: RawNode): string | undefined {
   return undefined;
 }
 
-function isStructuralNode(node: RawNode, isRoot: boolean): boolean {
+function isStructuralNode(
+  node: RawNode,
+  isRoot: boolean,
+  parentOrigin: string | undefined,
+): boolean {
   if (isRoot) return true;
   if (node.state.scrollable) return true;
-  if (node.origin !== "view" && node.origin !== "uikit") return true;
+  if (parentOrigin !== undefined && node.origin !== parentOrigin) return true;
   const roleLower = node.role?.toLowerCase();
   if (roleLower === "dialog" || roleLower === "tab" || roleLower === "tablist") {
     return true;
   }
-  if (/(Dialog|Popup|TabLayout|TabBar|ComposeView|WebView)/.test(node.simpleName)) {
+  if (/(Dialog|Popup|TabLayout|TabBar|WebView)/.test(node.simpleName)) {
     return true;
   }
   return false;
@@ -141,6 +145,7 @@ function collectPageAnchorIds(pages?: readonly PageNode[], into = new Set<number
 function shouldKeepNode(
   node: RawNode,
   isRoot: boolean,
+  parentOrigin: string | undefined,
   pageAnchorIds: ReadonlySet<number>,
 ): boolean {
   if (isRoot) return true;
@@ -149,16 +154,17 @@ function shouldKeepNode(
   if (getDisplayText(node) !== undefined) return true;
   if (node.label !== undefined && node.label.length > 0) return true;
   if (node.hint !== undefined && node.hint.length > 0) return true;
-  if (isStructuralNode(node, isRoot)) return true;
+  if (isStructuralNode(node, isRoot, parentOrigin)) return true;
   if (node.visibility?.kind === "blocked") return true;
   return false;
 }
 
-function countNonHiddenSubtreeNodes(node: RawNode): number {
+function countVisibleSubtreeNodes(node: RawNode): number {
   let count = 0;
   for (const child of node.children ?? []) {
-    if (child.visibility?.kind === "hidden") continue;
-    count += 1 + countNonHiddenSubtreeNodes(child);
+    const vis = child.visibility?.kind;
+    if (vis === "hidden" || vis === "offscreen") continue;
+    count += 1 + countVisibleSubtreeNodes(child);
   }
   return count;
 }
@@ -181,6 +187,7 @@ function reduceNode(
   isRoot: boolean,
   isExplicitRoot: boolean,
   parentScrollable: boolean,
+  parentOrigin: string | undefined,
   full: boolean,
   pageAnchorIds: ReadonlySet<number>,
 ): ReduceOutcome {
@@ -194,6 +201,7 @@ function reduceNode(
         false,
         false,
         Boolean(node.state.scrollable),
+        node.origin,
         true,
         pageAnchorIds,
       );
@@ -231,7 +239,7 @@ function reduceNode(
     (node.children?.length ?? 0) > 0 &&
     (isRoot || node.actions.length === 0)
   ) {
-    const collapsedCount = countNonHiddenSubtreeNodes(node);
+    const collapsedCount = countVisibleSubtreeNodes(node);
     const nodeCounters = emptyCounters();
     nodeCounters.collapsedNodes = collapsedCount;
     return {
@@ -246,13 +254,13 @@ function reduceNode(
   const inScrollable = parentScrollable || Boolean(node.state.scrollable);
 
   for (const child of node.children ?? []) {
-    const sub = reduceNode(child, false, false, inScrollable, false, pageAnchorIds);
+    const sub = reduceNode(child, false, false, inScrollable, node.origin, false, pageAnchorIds);
     keptChildren.push(...sub.kept);
     mergeCounters(childCounters, sub.counters);
   }
 
   // Rule 5: Keep if explicit root or meets keep criteria.
-  if (isExplicitRoot || shouldKeepNode(node, isRoot, pageAnchorIds)) {
+  if (isExplicitRoot || shouldKeepNode(node, isRoot, parentOrigin, pageAnchorIds)) {
     return {
       kept: [{ node, counters: childCounters, collapsedBlocked: false, children: keptChildren }],
       counters: emptyCounters(),
@@ -301,7 +309,7 @@ export function buildDisplayTree(
   let result: DisplayNode[] = [];
 
   for (const root of raw.roots) {
-    const reduced = reduceNode(root, true, explicitRoot, false, full, pageAnchorIds);
+    const reduced = reduceNode(root, true, explicitRoot, false, undefined, full, pageAnchorIds);
     result.push(...reduced.kept);
   }
 
@@ -527,6 +535,27 @@ function toJsonTreeNode(display: DisplayNode, screen: ScreenInfo): JsonTreeNode 
   return out;
 }
 
+function scaleScreenToPixels(screen: ScreenInfo): ScreenInfo {
+  if (screen.unit === "px") {
+    return { ...screen };
+  }
+  const scale = screen.scale;
+  return {
+    ...screen,
+    width: Math.round(screen.width * scale),
+    height: Math.round(screen.height * scale),
+    unit: "px",
+    ...(screen.windowOrigin
+      ? {
+          windowOrigin: {
+            x: Math.round(screen.windowOrigin.x * scale),
+            y: Math.round(screen.windowOrigin.y * scale),
+          },
+        }
+      : {}),
+  };
+}
+
 export function serializeTreeJson(
   snapshotId: string,
   raw: UiGetTreeResult,
@@ -544,7 +573,7 @@ export function serializeTreeJson(
   collectCounters(displayRoots, counters);
   return {
     snapshotId,
-    screen: raw.screen,
+    screen: scaleScreenToPixels(raw.screen),
     ...(raw.pages && raw.pages.length > 0 ? { pages: raw.pages } : {}),
     tree: displayRoots.map((r) => toJsonTreeNode(r, raw.screen)),
     ...(Object.keys(counters).length > 0 ? { counters } : {}),

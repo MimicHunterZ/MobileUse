@@ -172,10 +172,17 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     expect(yaml).toContain("…(len=200)");
   });
 
-  it("converts pt bounds to physical pixels in json format and manages ring snapshot store", () => {
+  it("converts pt screen and bounds to physical pixels in json format and manages ring snapshot store", () => {
     const store = new SnapshotStore();
     const raw: UiGetTreeResult = {
-      screen: { width: 390, height: 844, unit: "pt", scale: 3, rotation: 0 },
+      screen: {
+        width: 390,
+        height: 844,
+        unit: "pt",
+        scale: 3,
+        rotation: 0,
+        windowOrigin: { x: 10, y: 20 },
+      },
       roots: [
         makeNode({
           id: 1,
@@ -188,7 +195,16 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     const snap = store.save("dev/app", raw);
     expect(snap.snapshotId).toBe("snap_01");
     const json = serializeTreeJson(snap.snapshotId, raw);
+    expect(json.screen).toEqual({
+      width: 1170,
+      height: 2532,
+      unit: "px",
+      scale: 3,
+      rotation: 0,
+      windowOrigin: { x: 30, y: 60 },
+    });
     expect(json.tree[0]?.bounds).toEqual({ x: 30, y: 60, width: 300, height: 150 });
+    expect(raw.screen.unit).toBe("pt");
   });
 
   it("keeps text fields apart: id/label/hint only in meta, scalar is text or value", () => {
@@ -296,5 +312,101 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     expect(yaml).toContain("FrameLayout @2:");
     const json = serializeTreeJson("snap_07", raw);
     expect(json.pages).toEqual(raw.pages);
+  });
+
+  it("keeps provider mount points on origin transition while folding same-origin pure layout nodes", () => {
+    const raw: UiGetTreeResult = {
+      screen: baseScreen,
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "DecorView",
+          origin: "view",
+          children: [
+            makeNode({
+              id: 2,
+              simpleName: "ComposeView",
+              origin: "view",
+              children: [
+                makeNode({
+                  id: 3,
+                  simpleName: "AndroidComposeView",
+                  origin: "compose",
+                  children: [
+                    makeNode({
+                      id: 4,
+                      simpleName: "ComposeNode",
+                      origin: "compose",
+                      children: [
+                        makeNode({
+                          id: 5,
+                          simpleName: "ComposeNode",
+                          origin: "compose",
+                          children: [
+                            makeNode({
+                              id: 6,
+                              simpleName: "Compose.Button",
+                              origin: "compose",
+                              text: "提交",
+                              actions: ["click"],
+                            }),
+                          ],
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    };
+
+    const yaml = serializeTreeYaml("snap_08", raw);
+    expect(() => parseYaml(yaml)).not.toThrow();
+    // ComposeView with same origin ("view") folds into DecorView; AndroidComposeView (origin view->compose) is kept.
+    expect(yaml).toContain("DecorView @1 [+1 folded]:");
+    expect(yaml).not.toContain("ComposeView @2");
+    expect(yaml).toContain("AndroidComposeView @3 [+2 folded]:");
+    expect(yaml).not.toContain("ComposeNode");
+    expect(yaml).toContain('Compose.Button @6 [click]: "提交"');
+  });
+
+  it("excludes both hidden and offscreen subtrees from blocked modal +N nodes count", () => {
+    const raw: UiGetTreeResult = {
+      screen: baseScreen,
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "DecorView",
+          visibility: { kind: "blocked", byId: 30, byName: "DialogMaskView", inferred: true },
+          children: [
+            makeNode({
+              id: 2,
+              simpleName: "LinearLayout",
+              children: [makeNode({ id: 3, simpleName: "TextView", text: "可见文字" })],
+            }),
+            makeNode({
+              id: 4,
+              simpleName: "FrameLayout",
+              visibility: { kind: "hidden" },
+              children: [makeNode({ id: 5, simpleName: "TextView", text: "隐藏文字" })],
+            }),
+            makeNode({
+              id: 6,
+              simpleName: "FrameLayout",
+              visibility: { kind: "offscreen", direction: "below" },
+              children: [makeNode({ id: 7, simpleName: "TextView", text: "屏外文字" })],
+            }),
+          ],
+        }),
+      ],
+    };
+
+    const yaml = serializeTreeYaml("snap_09", raw);
+    expect(yaml).toContain("DecorView @1 [blocked? by @30, +2 nodes]");
+    const json = serializeTreeJson("snap_09", raw);
+    expect(json.counters).toEqual({ "@1": { nodes: 2 } });
   });
 });

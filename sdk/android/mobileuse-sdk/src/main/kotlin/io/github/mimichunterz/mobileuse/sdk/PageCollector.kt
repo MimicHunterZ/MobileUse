@@ -45,9 +45,14 @@ internal object PageCollector {
             if (!isAdded || isHidden) continue
 
             val view = invokeNoArg(fragment, "getView") as? View
-            val rootViewId = view?.let { registry.existingIdFor(it) }
+            val hasVisibleRoot = view != null && view.isAttachedToWindow && view.visibility == View.VISIBLE
+            val rootViewId = if (hasVisibleRoot) registry.existingIdFor(view) else null
             val childFm = invokeNoArg(fragment, "getChildFragmentManager")
             val childPages = if (childFm != null) collectFromFragmentManager(childFm, registry) else emptyList()
+
+            if (rootViewId == null && childPages.isEmpty()) {
+                continue
+            }
 
             result.add(
                 PageNode(

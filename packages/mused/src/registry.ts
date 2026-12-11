@@ -94,6 +94,10 @@ export class Registry {
     if (!existing) return;
     this.appsBySocketKey.delete(socketKey);
     this.snapshots.clearApp(this.appSnapshotKey(existing));
+    const space = this.refSpaces.get(`${existing.deviceId}/${existing.appId}`);
+    if (space?.hasSnapshot(existing.connection)) {
+      space.invalidate();
+    }
     existing.connection.close();
     void existing.forward?.close();
   }

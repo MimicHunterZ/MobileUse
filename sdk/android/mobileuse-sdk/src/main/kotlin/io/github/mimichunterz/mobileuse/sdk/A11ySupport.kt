@@ -71,33 +71,35 @@ internal object A11ySupport {
             return null
         }
 
-        var value: String? = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            value = view.stateDescription?.toString()?.takeIf { it.isNotEmpty() }
+        val viewStateDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            view.stateDescription?.toString()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
         }
-        if (value == null && view is ProgressBar) {
-            value = "${view.progress}/${view.max}"
-        }
+        val progressFallback = if (view is ProgressBar) "${view.progress}/${view.max}" else null
 
         if (!hasDelegate) {
-            return if (value != null) A11yFallbackFields(value = value) else null
+            val resolvedValue = resolveFallbackValue(viewStateDesc, null, null, progressFallback)
+            return if (resolvedValue != null) A11yFallbackFields(value = resolvedValue) else null
         }
 
         val info = try {
             view.createAccessibilityNodeInfo()
         } catch (_: Throwable) {
             null
-        } ?: return if (value != null) A11yFallbackFields(value = value) else null
+        } ?: return resolveFallbackValue(viewStateDesc, null, null, progressFallback)
+            ?.let { A11yFallbackFields(value = it) }
 
         try {
             val text = info.text?.toString()?.takeIf { it.isNotEmpty() }
             val label = info.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
-            if (value == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                value = info.stateDescription?.toString()?.takeIf { it.isNotEmpty() }
+            val infoStateDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                info.stateDescription?.toString()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
             }
-            if (value == null) {
-                value = formatRangeInfo(info.rangeInfo)
-            }
+            val rangeValue = formatRangeInfo(info.rangeInfo)
+            val value = resolveFallbackValue(viewStateDesc, infoStateDesc, rangeValue, progressFallback)
             val checked = if (info.isCheckable) info.isChecked else null
             val extraActions = ArrayList<NodeActionKind>(2)
             if (info.isClickable) extraActions.add(NodeActionKind.CLICK)
@@ -113,13 +115,17 @@ internal object A11ySupport {
                 extraActions = extraActions,
             )
         } finally {
-            @Suppress("DEPRECATION")
-            try {
-                info.recycle()
-            } catch (_: Throwable) {
-                // Ignore recycle errors on newer API levels where recycle is a no-op
-            }
+            safeRecycle(info)
         }
+    }
+
+    internal fun resolveFallbackValue(
+        viewStateDescription: String?,
+        infoStateDescription: String?,
+        infoRangeValue: String?,
+        progressFallback: String?,
+    ): String? {
+        return viewStateDescription ?: infoStateDescription ?: infoRangeValue ?: progressFallback
     }
 
     /**
@@ -128,6 +134,7 @@ internal object A11ySupport {
      */
     fun snapshotVirtualChildren(
         hostView: View,
+        screenRect: AndroidRect,
         clipRect: AndroidRect,
         scrollBounds: AndroidRect?,
         modalBlocker: Pair<Int, String>?,
@@ -162,6 +169,7 @@ internal object A11ySupport {
                 virtualId = virtualId,
                 depth = 1,
                 visited = visited,
+                screenRect = screenRect,
                 clipRect = clipRect,
                 scrollBounds = scrollBounds,
                 modalBlocker = modalBlocker,
@@ -177,6 +185,7 @@ internal object A11ySupport {
         virtualId: Int,
         depth: Int,
         visited: MutableSet<Int>,
+        screenRect: AndroidRect,
         clipRect: AndroidRect,
         scrollBounds: AndroidRect?,
         modalBlocker: Pair<Int, String>?,
@@ -240,7 +249,7 @@ internal object A11ySupport {
         val visibility: NodeVisibility? = when {
             !visibleToUser || boundsRect.width() <= 0 || boundsRect.height() <= 0 -> NodeVisibilityHidden
             !AndroidRect.intersects(boundsRect, clipRect) -> {
-                val refRect = scrollBounds ?: clipRect
+                val refRect = scrollBounds ?: if (clipRect.isEmpty) screenRect else clipRect
                 NodeVisibilityOffscreen(direction = computeOffscreenDirection(boundsRect, refRect))
             }
             modalBlocker != null -> {
@@ -274,6 +283,7 @@ internal object A11ySupport {
                     virtualId = childId,
                     depth = depth + 1,
                     visited = visited,
+                    screenRect = screenRect,
                     clipRect = clipRect,
                     scrollBounds = scrollBounds,
                     modalBlocker = modalBlocker,
