@@ -349,13 +349,7 @@ interface NodeAdapter<T> {                              // 用组件的公开 AP
 
 ## 11. 里程碑
 
-| 里程碑 | 内容 | 验收 |
-|---|---|---|
-| **M0 骨架** | monorepo、protocol + codegen、`packages/rpc`、CI | 三端生成类型可编译 |
-| **M1 Android 只读** | SDK 内核 + ViewProvider + ui 模块（Module 经 ServiceLoader 发现）；`mused`（AdbBackend + track-devices、AppLink 按需发现、单向心跳、锁）；CLI 的发现、锁、节点树、搜索；全局递增 `@ref` 与 `STALE_REF`；文本字段分离与 `testId` | demo App 上跑通"加锁 → 看树 → 子树 → 搜索"，`e2e/` 结构断言通过 |
-| **M1.5 Android 点击** | InputRouter + adb 输入；`ui.getTapPoint`、触摸观察（`via` / `hit`）；`TAP_MISSED` / `NOT_DELIVERED` / `OFFSCREEN`；交互后作废编号 | demo App 上跑通"加锁 → 看树 → 搜索 → 点击" |
-| **M2 Android 完整** | ComposeProvider、全屏截图、属性 / 断言 / diff、script（Rhino）、source + Gradle 插件、设备命令 | Compose demo 金样通过 |
-| **M3 iOS** | Swift 内核 + UIKitProvider；`mused` iOS（usbmux、simctl、devicectl、模拟器无 WDA 输入、WDA、Symbolicator）；script（JSC）；source | 模拟器与真机跑通 M1/M2 同等命令 |
+阶段规划、细粒度任务拆分与当前进度独立维护在 [plan.md](plan.md)（按 **M0 骨架 → M1 Android 只读 → M1.5 Android 点击 → M2 Android 完整 → M3 iOS** 推进）。
 
 ## 12. 待定问题
 
