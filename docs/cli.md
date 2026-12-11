@@ -35,7 +35,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 **节点引用 `@ref`**（纯冻结快照，与 Playwright 快照用法一致）：
 
 - **每次完整 `muse tree` 拍一份全新的冻结快照；编号在同一 App 上全局递增、从不复用**：第一份快照 `@1…@80`，下一份从 `@81` 起，每份快照区间严格隔开。Agent 应基于最新一份快照操作。
-- `muse tree @ref`、`muse find` 默认直接读取 `mused` 当前完整快照缓存，不重新采集、不续编新号；`muse find` 在尚无快照或显式传 `--fresh` 时才向 App 拍一份新快照。
+- `muse tree @ref`、`muse find` 直接读取 `mused` 当前完整快照缓存，不重新采集、不续编新号、不破坏已有 `@ref`；仅在尚无快照时首次 `muse find` 会自动拍第一份快照。要看页面最新变化统一显式执行 `muse tree`。
 - 同一份快照内，压缩模式、子树模式和 `--full` 模式下同一节点的编号、坐标与可见性完全一致。
 - 编号属于旧快照，或当前没有有效快照（App / `mused` 重启后还没 `tree`；M1.5 起每次交互之后）返回 `STALE_REF`，重新 `tree` 即可；编号在当前快照中不存在返回 `NOT_FOUND`。
 - 滚动、点击等交互或页面刷新后重新 `tree`，不要拿旧快照的编号操作。
@@ -80,7 +80,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 | 命令 | 说明 |
 |---|---|
 | `muse tree [@ref] [--full] [--depth N] [--format yaml\|json]` | 节点树快照；无 `@ref` 时采集全新冻结快照，给出 `@ref` 时直接从当前完整快照缓存展开该子树。默认压缩并输出**裸 YAML**（含 `snapshotId`，用简短类名 + `@ref`，不输出坐标），`--format json` 输出统一 JSON 信封，`--full` 不压缩；规则与实现细节见 [commands/tree.md](commands/tree.md) |
-| `muse find [text] [--class C] [--id ID] [--exact] [--fresh]` | 在当前快照的**完整树**上搜索，压缩掉的节点也能搜到；至少提供一个条件，多个条件为 AND。`text` 匹配 `text` / `hint` / `label` / `value`，默认不区分大小写的子串匹配，`--exact` 改为全等；`--class` 全等匹配简短或完整类名；`--id` 全等匹配 `testId`。默认直接查当前快照缓存（尚无快照或传 `--fresh` 时先拍一份新快照），命中多个全部返回，输出格式见 §5 |
+| `muse find [text] [--class C] [--id ID] [--exact]` | 在当前快照的**完整树**上搜索，压缩掉的节点也能搜到；至少提供一个条件，多个条件为 AND。`text` 匹配 `text` / `hint` / `label` / `value`，默认不区分大小写的子串匹配，`--exact` 改为全等；`--class` 全等匹配简短或完整类名；`--id` 全等匹配 `testId`。直接查 `mused` 当前快照缓存（仅尚无快照时首次自动拍一份），命中多个全部返回，输出格式见 §5 |
 | `muse props <@ref>` | 节点的完整属性（不压缩，含统一像素坐标 `bounds` 与各 Provider 的扩展属性） |
 | `muse screenshot [-o file]` | 全屏截图；默认落盘到 `~/.mobileuse/artifacts/`（由 `mused` 滚动清理）并返回文件路径；Android `FLAG_SECURE` 页面返回明确错误 |
 
