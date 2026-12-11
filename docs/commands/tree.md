@@ -142,11 +142,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 
   - Compose 不读合并语义树：合并树会把子 `Text` 的文字并到 `Button` 上，与 View 侧「不做单文本子孙上提」规则冲突。
   - 通用规则：`label` 与 `text` 完全相同时省略 `label`。
-- **多框架混排演进约束（M2+ 按需补齐，M1 不提前引入）**：
-  1. **外层上下文传递**：`NodeProvider.snapshot(mount, ctx)` 需接收外层 `clipRect`、`accumulatedAlpha`、`modalBlocker`，确保嵌套的 Compose / Flutter 等子树能正确计算 `offscreen` / `blocked`。
-  2. **嵌套回交**：异构框架内部再嵌原生视图（如 Compose `AndroidView`、Flutter `PlatformView`）时，子 `NodeProvider` 可通过 `ctx` 回调默认宿主 Provider，不重复实现 View 遍历。
-  3. **非 View 节点解析**：`tree @ref` / `props` / `perform` 解析目标时不得强转 `as? View`，需统一走 `NodeProvider.resolve()` / `NodeHandle`。
-  4. **异步来源**：WebView 等跨进程异步框架落地时启用 `snapshotAsync` 并设独立截止时间。
+- **多框架混排**：见 §4.7（通过 `TraversalContext` 向下透传裁剪/透明/遮挡上下文、经 `snapshotChild` 双向回交统一分发链、虚拟节点统一经 `NodeHandle` 实时重采）。
 
 ### 4.4 `@ref` 编号（快照内编号 + 全局递增）
 **每次完整 `tree` 开启一份新快照，`@ref` 在同一 App 上全局递增、从不复用**：第一份快照用 `@1…@80`，下一份从 `@81` 起。Agent 只能使用最新快照的编号；旧快照的编号一律返回 `STALE_REF`，不会被静默解释成新快照里的另一个节点。
@@ -176,7 +172,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 
 **其他**
 - **列表复用**：无需监听 `ViewHolder` / Cell 复用。每份快照按当前内容重新编号；交互作废旧编号，滚动后必须重新 `tree`。
-- **虚拟节点（Compose / 无障碍，M2）**：Provider 自行把虚拟节点映射为对象键（如 `<composeViewId>:<semanticsNode.id>`），由 `NodeRegistry` 统一按快照编号；目标已从语义树消失时返回 `NOT_FOUND`。
+- **虚拟节点（Compose / 无障碍，M1.2）**：Provider 自行把虚拟节点映射为对象键（如 `<composeViewId>:<semanticsNode.id>`），由 `NodeRegistry` 统一按快照编号；目标已从语义树消失时返回 `NOT_FOUND`。
 - **内部稳定身份**：同一对象在不同快照中的 `@ref` 不同；M2 的 `diff` 依赖 SDK 内部按对象身份维护的不对外 id 对齐两份快照，输出时换成新快照编号。
 
 ### 4.5 三态可见性判定
@@ -200,6 +196,28 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 - **不混入 UI 节点树**：页面控制器（Android `Activity` / `Fragment`，iOS `UIViewController`）没有屏幕几何（`bounds` / `clip` / `blocked`），不进入 `ViewProvider` / `UIKitProvider` 遍历，避免污染可见性与遮挡计算。
 - **独立 `pages` 字段 + 共用 `NodeRegistry`**：由 `UiModule` 在采集窗口时一并收集页面控制器层级，通过 `NodeRegistry.idFor(...)` 分配快照内编号，并记录各自对应的根 View 编号 `rootId`（`DecorView` / `Fragment.view` / `UIViewController.view`）。多窗口或模态弹出页作为 `pages` 的多个顶层项。
 - **用途**：Agent 既可通过 `root=@ref` 直接看出任意 View 子树归属哪个页面，也可直接对页面控制器自身的 `@ref` 调用 `props`、`script.eval`（查 `ViewModel`/字段）或 `source.resolve`。
+
+### 4.7 多框架混排机制（M1.2）
+
+为支持任意层数的异构框架互嵌（如 `View → Compose → AndroidView → CustomProvider → View`），且后续新增框架（Compose / 自研渲染 / Flutter / WebView）无需大改内核与 `mused`，SDK 侧采用**统一分发 + 框架无关遍历上下文 + 句柄化虚拟节点**模型：
+
+1. **不可变遍历上下文 `TraversalContext`（框架无关）**
+   - 随 `NodeProvider.snapshot(mount, ctx, traversal)` 向下传递：
+     - `screenRect`、`clipRect`、`scrollBounds`、`accumulatedAlpha`、`modalBlocker`：保证内嵌异构子树正确计算 `hidden` / `offscreen` / `blocked`，与宿主保持同一屏幕坐标系；
+     - `overlayBlockers: List<OverlayBlocker>`：抽象为框架无关的遮挡项（提供屏幕 `bounds`、`byName` 与惰性 `resolveId(registry)`），不绑定 `android.view.View`，使 View 蒙层与 Compose 蒙层可跨框架互相推断遮挡；
+     - `snapshotChild(child: Any, traversal: TraversalContext): RawNode?`：**统一回交入口**，内部走完整 Provider 优先级分发链（先匹配高优 `NodeProvider`，未命中再交默认宿主 `ViewProvider`）。异构框架内再嵌原生视图（如 Compose `AndroidView`、Flutter `PlatformView`）或嵌套另一框架时，直接调 `snapshotChild` 递归路由，不重复实现遍历。
+2. **跨框架边界识别（`mused` 零硬编码）**
+   - 每个 `NodeProvider` 为自身产出的节点打标独立 `origin`（`view` / `uikit` / `compose` / `a11y` / `flutter` / `webview` 等）。
+   - `mused` 压缩时通过 `parentOrigin !== node.origin` 自动识别所有跨框架挂载点并保留，同框架内部纯布局节点照常走统一压缩规则（§5.2），新增框架无需改 `mused`。
+3. **虚拟节点与 `NodeHandle` 统一解析**
+   - 非原生视图对象（Compose 语义节点、`AccessibilityNodeProvider` 虚拟节点、外部 Provider 虚拟控件）由对应 Provider 经 `NodeRegistry.idForVirtual(key)` 绑定轻量 `NodeHandle`（仅持宿主 View 弱引用 + 稳定虚拟 id）。
+   - `NodeHandle` 提供 `isAlive(): Boolean` 与 `snapshot(ctx, traversal): RawNode?`：`UiModule` 处理 `tree @ref`（以及后续 `props` / `getTapPoint` / `perform`）时统一先走 `NodeHandle`，确保对任意虚拟节点拉子树时实时重采最新状态，对象脱离界面或从语义树消失时返回 `NOT_FOUND`。
+4. **Android Compose 落地要点（`mobileuse-compose`）**
+   - 独立 debug 产物，通过 `compileOnly` 依赖 `androidx.compose.ui:ui`（不锁宿主版本），经 `META-INF/services` 自动发现（`priority = 100`）。
+   - 认领 `AndroidComposeView`（实现公开接口 `RootForTest`，免私有反射读取 `semanticsOwner.unmergedRootSemanticsNode`）；外层 `ComposeView` 作为普通 View 容器在压缩时折叠，由 `AndroidComposeView` 触发 `view → compose` 边界保留。
+   - 坐标统一用 `boundsInRoot` 叠加 `hostView.getLocationOnScreen`；遇到挂载 `AndroidViewHolder` 的语义节点时，通过 `traversal.snapshotChild(holder, childTraversal)` 精确挂回原生 View 子树。
+5. **异步框架演进路径（WebView / Flutter 跨进程）**
+   - `WebView.evaluateJavascript`、Flutter 跨通道拉树等无法在主线程同步阻塞的框架，后续落地时在 `UiModule` 采用**两阶段采集**：主线程同步遍历时为异步挂载点留占位并记录其 `TraversalContext` → 并发触发 `snapshotAsync`（各自带独立超时）→ 回填对应位置并复用同一 `NodeRegistry`。该扩展不改动 `ViewProvider`、`ComposeProvider`、`mused` 与协议。
 
 ## 5. `mused` 侧压缩算法与裸 YAML 序列化
 
@@ -294,4 +312,4 @@ tree:
 5. **文本字段分离**：同时带 `testId`、`contentDescription` 的图标按钮输出 `[id="…", label="…"]` 且无冒号值；`label` 与 `text` 相同时只输出 `text`。
 6. **特殊文本安全性**：节点文本与 `hint` 含 `: `、`#tag`、双引号、换行、Emoji 时，输出仍能通过标准 YAML 解析。
 7. **子树与全量模式**：`muse tree @7 --full` 返回完整未折叠子树，且同一节点 `@ref` 与压缩模式完全一致。
-8. **混排框架（M2）**：View + `AndroidComposeView` 混排页面，Compose 节点按 `Compose.<Role>` / `ComposeNode` 正常挂入同一棵树。
+8. **混排框架（M1.2）**：View + `AndroidComposeView` 混排页面，Compose 节点按 `Compose.<Role>` / `ComposeNode` 正常挂入同一棵树。

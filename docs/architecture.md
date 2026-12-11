@@ -349,7 +349,7 @@ interface NodeAdapter<T> {                              // 用组件的公开 AP
 
 ## 11. 里程碑
 
-阶段规划、细粒度任务拆分与当前进度独立维护在 [plan.md](plan.md)（按 **M0 骨架 → M1 Android 只读 → M1.5 Android 点击 → M2 Android 完整 → M3 iOS** 推进）。
+阶段规划、细粒度任务拆分与当前进度独立维护在 [plan.md](plan.md)（按 **M0 骨架 → M1 Android View 只读 → M1.2 Android 混排与 Compose 只读 → M1.5 Android 点击 → M2 Android 完整 → M3 iOS** 推进）。
 
 ## 12. 待定问题
 

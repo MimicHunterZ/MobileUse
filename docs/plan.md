@@ -7,9 +7,10 @@
 | 里程碑 | 状态 | 验收目标 |
 |---|---|---|
 | **M0 骨架** | 已完成 | monorepo、协议 schema + 三端 codegen、`packages/rpc`、CI，三端生成类型可编译 |
-| **M1 Android 只读** | 已完成（待收尾 CR 项） | demo App 跑通「加锁 → 看树 → 子树 → 搜索」，`e2e/` 结构断言通过 |
+| **M1 Android View 只读** | 已完成 | demo App 跑通「加锁 → 看树 → 子树 → 搜索」，`e2e/` 结构断言通过 |
+| **M1.2 Android 多框架混排与 Compose 只读** | 进行中（方案对齐） | `NodeProvider` 混排 SPI 完备 + `mobileuse-compose` 落地；View ↔ Compose 双向混排 demo 与 `e2e/` 通过 |
 | **M1.5 Android 点击** | 未开始 | demo App 跑通「加锁 → 看树 → 搜索 → 点击」，含 `via` / `hit` 与交互后 `@ref` 失效 |
-| **M2 Android 完整** | 未开始 | Compose demo 金样通过，覆盖截图、属性、断言、diff、script、source 与设备命令 |
+| **M2 Android 完整** | 未开始 | 覆盖截图、属性、断言、diff、script、source 与设备命令 |
 | **M3 iOS** | 未开始 | 模拟器（iOS 15+）与真机（iOS 17+）跑通 M1/M2 同等命令 |
 
 ---
@@ -51,6 +52,24 @@
 
 ---
 
+## M1.2 Android 多框架混排与 Compose 只读（方案对齐中）
+
+> 目标：在进入交互层前把只读快照与多框架 `NodeProvider` SPI 底座彻底封板，避免 M1.5 `getTapPoint` / `NodeHandle` 返工。
+
+- [ ] **多框架混排 SPI（`mobileuse-core` + `mobileuse-sdk`）**：
+  - `SnapshotContext` / 遍历参数传递外层上下文（`screenRect`、`clipRect`、`scrollBounds`、`accumulatedAlpha`、`modalBlocker`、`overlayBlockers`）与宿主回交回调（如 Compose `AndroidView` 嵌套原生 View 时回调 `ViewProvider`）
+  - 统一 `NodeHandle` 语义（承载实时 `describe()` 与有效性检查），`UiModule` 的 `tree @ref` 统一经 `NodeHandle` / `NodeProvider.resolve()` 解析，消除对虚拟子节点的兜底空壳
+- [ ] **`mobileuse-compose` 新模块**：
+  - `ComposeProvider`（ServiceLoader 自动发现，`priority > 0`，认领 `AndroidComposeView` / `AbstractComposeView`）
+  - 读取**未合并**语义树（`SemanticsOwner.unmergedRootSemanticsNode`），按 [tree.md §4.3](commands/tree.md) 提取 `Compose.<Role>` / `ComposeNode`、`text` / `EditableText`、`label`、`value`、`testTag`、`state`、`actions`、`origin = "compose"`
+  - Compose 虚拟节点句柄（弱引用宿主 View + `semanticsNode.id`，`NodeRegistry.idForVirtual` 快照内去重），支持 `tree @<composeRef>` 实时刷新子树
+  - 混排回交：遇到 `AndroidView`（`LayoutNode.interopViewFactoryHolder` / 关联的原生 `View`）时通过上下文回调 `ViewProvider` 挂回原生子树
+- [ ] **demo 与验收**：
+  - `demo-app` 增加 View → Compose → `AndroidView` 双向混排页面
+  - 补齐单测与 `e2e/android.test.ts`（覆盖 `pages`、`NodeAdapter`、`NodeProvider`、`A11ySupport`、View/Compose 双向混排与子树采集）
+
+---
+
 ## M1.5 Android 点击（未开始）
 
 - [ ] **协议**：`ui.getTapPoint`、`ui.observeTouchStart`、`ui.observeTouchEnd`、`ui.perform`（如需要），以及 `mused` / CLI 交互方法与参数（`@ref` / `x,y` / `--find`）
@@ -67,8 +86,7 @@
 
 ## M2 Android 完整（未开始）
 
-- [ ] **多框架混排补齐**：`NodeProvider.snapshot(mount, ctx)` 传递外层裁剪/alpha/modalBlocker、异构嵌套回交宿主 Provider、统一走 `NodeProvider.resolve()` / `NodeHandle`
-- [ ] **`mobileuse-compose`**：`ComposeProvider`（读取未合并语义树、`Compose.<Role>` / `ComposeNode`、`testTag`、虚拟节点句柄与语义 bounds 触摸推断）
+- [ ] **Compose 交互与定位补齐**：Compose 语义 bounds 触摸推断（`inferred: true`）、`perform(setText)` 与 `SourceInformation`
 - [ ] **看与验命令**：
   - `muse props <@ref>`（`ui.getNodes`，完整属性 + 统一物理像素 `bounds` + `ext`）
   - `muse screenshot [-o file]`（设备侧全屏截图落盘与滚动清理、`FLAG_SECURE` 明确报错）
@@ -80,7 +98,7 @@
   - `source` 模块 + `mobileuse-gradle-plugin`（debug variant ASM 插桩 + Compose `SourceInformation`）与 `muse locate`
   - `muse call <module.method>` 通用扩展透传
 - [ ] **设备与环境命令**：`install`、`open [--restart]`、`pull`、`logs [-f]`（绕过锁串行队列的 NDJSON 流）、`doctor`
-- [ ] **验收**：Compose demo 金样与 Android 完整命令 `e2e/` 通过
+- [ ] **验收**：Android 完整命令与 Compose demo 金样 `e2e/` 通过
 
 ---
 
