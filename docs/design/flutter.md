@@ -1,6 +1,6 @@
 # Flutter 接入设计记录
 
-> 状态：调研完成，Android 首轮原型已验证（§6.1），正式接入未排期。源码依据为 Flutter 3.47.6。§8 保留接入草案，多挂载点与切页验证后再确定 SPI 和超时策略。
+> 状态：调研完成，Android 两轮原型已验证（§6.1），正式接入未排期。源码依据为 Flutter 3.47.6。§8 保留接入草案，正式 SPI 待定，超时策略留待真实业务验证。
 >
 > 范围：只覆盖 UI 快照（`ui.getTree`）。点击等交互暂不讨论。
 
@@ -122,7 +122,12 @@ await prober.tap(computedFinder);
 - 宿主遍历至回填首次 12–36 ms，后五次各页中位数 3–12 ms，含 MethodChannel 和 Dart 编码，未走 SDK RPC。暂留 2 s 预算。
 - Inspector 摘要缺少 `ModalBarrier`，自定义 Header 与 Text 共用 RenderBox。直接遍历可识别 5 个编辑按钮及 FAB 的遮挡。混排页按工厂登记的 platformViewId 回挂 TextView，宿主纵向偏移 189 px。
 - 未聚焦输入框的语义缺少 setText。禁用按钮压缩后只剩文字，透明拦截节点被隐藏后 YAML 仍引用其编号。
-- 待测通用 PlatformView 查找、多挂载点、采集中切页、主线程连续占用及独立坐标对照。
+
+**第二轮实测**（同分支 `e95f4bd`、`de61ad7`）。10 页各采 6 次，按 [ADR 0003](../adr/0003-preserve-ui-node-structure.md) 验证完整树与压缩视图。
+
+- 商品页保留 399 个 Element。两个 ProductCard 分组和嵌套动作独立展示，禁用按钮可见。局部展开与 find 命中同一 InkWell，换快照后旧引用失效。业务分组仍用创建位置和内容数量推断。
+- 两个 FlutterView 各绑定独立引擎。按所属引擎的 `platformViewsControllerDelegator.getPlatformViewById` 查找，两端 ID 0 均回挂正确。3 个原生控件与 2 个缩放色块对照截图，边界各分量误差 ≤ 1 px。
+- 采集后、回填前替换路由，宿主检测到路由版本变化，丢弃旧结果并重采一次。同路由内更新未覆盖。
 
 **摘要树对照方案**。沿用 §4.3 的弹窗 demo，Dart 半边按以下步骤产出 `AsyncSubtree` JSON：
 
@@ -156,10 +161,10 @@ await prober.tap(computedFinder);
 1. Kotlin 半边如何依赖 Flutter embedding：`compileOnly` Flutter 官方 Maven 仓库中的 embedding 产物，还是全用反射？
 2. Android SDK 经 JVMTI 动态注入时，Kotlin 半边与 pub 包的 Android 侧代码在类加载上如何协作（注入的 dex 与 App 自带的 Flutter 插件不在同一个 ClassLoader）。
 3. 异步挂载点超时时，整份快照报 `TIMEOUT`，还是允许把该挂载点标记为“未采集”并返回其余部分（需改协议）。
-4. 多 `FlutterEngine` / 多 `FlutterView`（add-to-app、FlutterFragment）场景下 Inspector 对象组如何区分。
+4. 多挂载点如何检测宿主重挂及同路由内的内容变化。
 5. release 包是否需要支持：需要的话，退路是不用摘要树，直接遍历 Element 树或读语义树。
 
-## 8. 接入草案（待原型验证）
+## 8. 接入草案（SPI 待定）
 
 ### 8.1 异步挂载点（WebView / Flutter）
 
@@ -188,7 +193,7 @@ await prober.tap(computedFinder);
 
 - **两半结构**：Kotlin 半边（SDK 内）认领 `io.flutter.embedding.android.FlutterView`，提供 `MountContext` 并负责坐标换算、回填与 `PlatformView` 回交；Dart 半边（App 内的 pub 包 `mobileuse_flutter`）遍历 Flutter 树并产出 `AsyncSubtree`。两半经 MethodChannel 通信，走 §8.1 的两阶段采集。
 - **数据源**（均在 Dart isolate 进程内调用，不经 VM Service）：
-  - 结构与类型名：`WidgetInspectorService.instance.getRootWidgetSummaryTree(group)`（即 Inspector 摘要树）；`toObject(valueId, group)` 取回 `Element`。一个 Inspector 对象组对应一份冻结快照，拍新快照时 `disposeGroup` 释放上一组。
+  - 结构与类型名：从 `rootElement` 递归遍历已挂载 Element，读取 `widget.runtimeType`。Inspector 摘要仅供对照。
   - 几何：`Element` 向下找到首个 `RenderBox`，用 `getTransformTo(null)` 映射 `paintBounds` 得到 FlutterView 局部逻辑像素矩形；Kotlin 半边乘 `devicePixelRatio` 并叠加挂载点屏幕原点。
   - 遮挡：照搬 flutter_driver `hitTestable()` 的做法，在节点中心点调 `WidgetsBinding.instance.hitTestInView`，命中路径不含自身 `RenderObject` 即 `blocked`，`byId` 取命中路径首个可映射到已编号节点的对象，`inferred: false`。外层 `MountContext.modalBlocker` / `overlayBlockers` 照常透传。
   - 语义字段与动作：读节点自身语义（`actions`、`enabled`、`checked`、`label`、`value`、`identifier`）；`text` 取 `RenderParagraph` 文本或 `EditableText` 的 `controller.text`。
