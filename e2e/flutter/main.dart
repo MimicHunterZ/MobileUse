@@ -1,13 +1,36 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:ui' show DartPluginRegistrant;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 const channel = MethodChannel('probe');
 final nav = GlobalKey<NavigatorState>();
 
-void main() async {
+class DemoBinding extends WidgetsFlutterBinding {}
+
+Future<void> main(List<String> args) async {
+  if (args.contains('dual-C')) {
+    await Future<void>.delayed(const Duration(seconds: 11));
+    BindingBase.debugZoneErrorsAreFatal = true;
+    await runZoned(() async {
+      DemoBinding();
+      await Isolate.run(() {
+        DartPluginRegistrant.ensureInitialized();
+        assert(BindingBase.debugBindingType() == null);
+      });
+      await start();
+    });
+    return;
+  }
   WidgetsFlutterBinding.ensureInitialized();
+  await start();
+}
+
+Future<void> start() async {
   final scene = await channel.invokeMethod<String>('scene');
   runApp(
     MaterialApp(
@@ -115,6 +138,7 @@ Widget page(String scene) {
       );
     case 'dual-A':
     case 'dual-B':
+    case 'dual-C':
       return Column(
         children: [
           const SizedBox(height: 72, child: AndroidView(viewType: 'native')),
@@ -132,7 +156,12 @@ Widget page(String scene) {
               ),
             ),
           ),
-          ElevatedButton(onPressed: () {}, child: Text(scene)),
+          ElevatedButton(
+            onPressed: () {
+              if (scene == 'dual-A') channel.invokeMethod<void>('restart');
+            },
+            child: Text(scene),
+          ),
         ],
       );
     case 'groups':

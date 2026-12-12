@@ -645,6 +645,40 @@ describe("Android demo App end-to-end", () => {
         );
       });
 
+      it("recovers after a slow engine replacement with a custom binding and Zone", async () => {
+        const { nodes, snapshotId } = await capture("dual");
+        const primary = requireNode(
+          nodes.find((n) => n.text === "dual-A"),
+          "restart button",
+        );
+        const pid = adb(device, "shell", "pidof", app);
+        tapNode(device, primary);
+        const refresh = () => museJson("tree", "--format", "json", "--app", app).body;
+        await expect
+          .poll(() => refresh().error, { timeout: 5000 })
+          .toMatchObject({
+            code: "NOT_FOUND",
+            message: "Flutter snapshot channel not ready",
+          });
+        await expect.poll(() => refresh().ok, { timeout: 20000, interval: 500 }).toBe(true);
+        const next = parseYaml(tree("--app", app));
+        expect(next.snapshotId).not.toBe(snapshotId);
+        expect(adb(device, "shell", "pidof", app)).toBe(pid);
+        const full = JSON.parse(readFileSync(next.snapshotPath, "utf8"));
+        const hosts = flatten(full.tree).filter((n) => n.simpleName === "FlutterView");
+        expect(hosts).toHaveLength(2);
+        for (const [i, tag] of ["dual-A", "dual-C"].entries()) {
+          const subtree = flatten([hosts[i]]);
+          expect(subtree.some((n) => n.text === `Snapshot / ${tag}`)).toBe(true);
+          const mount = requireNode(
+            subtree.find((n) => n.ext?.platformViewId === 0),
+            tag,
+          );
+          expect(mount.children?.map((n) => n.text)).toContain(`Android TextView #0 ${tag}`);
+        }
+        expect(flatten(full.tree).some((n) => n.text?.includes("dual-B"))).toBe(false);
+      });
+
       it("keeps the published snapshot through navigation", async () => {
         const { nodes, expand, full, snapshotPath } = await capture("transition");
         const old = requireNode(

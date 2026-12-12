@@ -174,7 +174,7 @@ await prober.tap(computedFinder);
 沿用现有快照协议和 `SnapshotContext.defer`。临时构建、VM Service 与原生动态注入不进入正式接入链路。
 
 1. **单依赖接入**。本地插件在 Debug 源集编译 `sdk/android` 的 protocol、core、sdk、flutter 源码，复用清单与 ServiceLoader 声明。插件引入 AndroidX Startup 和 HiddenApiBypass，Flutter 工具提供匹配引擎的 embedding。宿主仅声明开发依赖，移除手动挂载的 AAR、JAR 和 Dart 初始化。
-2. **启动与多引擎**。Flutter 3.47.6 在用户 `main()` 前调用 `dartPluginClass.registerWith()`。等宿主自行初始化 Binding 后再安装通道，避免抢先绑定 Zone。每个引擎的根 isolate 仅注册一次，跳过后台 isolate。验证自定义 Binding、延迟启动、双引擎同编号 PlatformView、引擎重建和冷启动。原型每 50 ms 检查一次、最多 10 s，仅验证时序，正式实现需避免慢启动后永久漏注册。
+2. **启动与多引擎**。Flutter 3.47.6 在用户 `main()` 前调用 `dartPluginClass.registerWith()`。每个根 isolate 只注册一次，等待宿主创建 Binding，检查间隔从 16 ms 递增至 1024 ms。开启语义并等首帧渲染后，向所属引擎报告就绪。替换第二个引擎时，示例延迟 11 秒再在自定义 Zone 内创建 Binding，超过原型的 10 秒上限。CLI 在等待期间返回 `NOT_FOUND`，随后自动恢复，两个 ID 为 0 的 PlatformView 分别挂回对应引擎。
 3. **Release 隔离**。同一工程构建 Debug 和 Release，检查依赖图、合并清单、DEX 及 Dart AOT 产物，确认 Release 不含 MobileUse 代码和启动入口。仅检查运行时开关无法覆盖打包结果。回归无 Flutter 依赖的原生示例。
 
 复现入口为 `codex/flutter-connect-probe:e2e/flutter-connect-probe/README.md`。正式验收沿用[设备测试](../../sdk/flutter/README.md#设备验收)，核对同一冻结快照的 YAML、完整 JSON、`find`、局部展开和截图。

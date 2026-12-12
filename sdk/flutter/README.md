@@ -16,7 +16,7 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 取得设备锁后运行 `muse tree`，读取 YAML 中的 `snapshotId` 和 `snapshotPath`。压缩树保留业务分组、独立动作和禁用控件。`+N folded` 表示已折叠的节点数。使用 `muse find --class InkWell` 搜索内部节点，将结果里的引用传给 `muse tree @ref --full`。三个视图共用相同的快照和编号。
 
-再次执行无引用的 `muse tree` 会立即作废旧引用。采集超时返回 `TIMEOUT`，旧引用返回 `STALE_REF`。同一次采集允许不同框架之间存在帧差。未聚焦输入框的 `setText` 见 [#3](https://github.com/MimicHunterZ/MobileUse/issues/3)。
+再次执行无引用的 `muse tree` 会立即作废旧引用。引擎启动时若收到 `NOT_FOUND: Flutter snapshot channel not ready`，待首帧显示后重新采集。采集超时返回 `TIMEOUT`，旧引用返回 `STALE_REF`。同一次采集允许不同框架之间存在帧差。未聚焦输入框的 `setText` 见 [#3](https://github.com/MimicHunterZ/MobileUse/issues/3)。
 
 ## 设备验收
 
@@ -29,4 +29,4 @@ bash e2e/flutter/build.sh
 MUSE_E2E_FLUTTER=1 pnpm e2e:android
 ```
 
-测试通过独立的 `MUSE_HOME` 启动真实守护进程，安装原生和 Flutter 两个 Debug 应用。Flutter 场景覆盖分组、表单、列表、弹窗、底部面板、浮层、透明遮挡、混排、双引擎、切页及超时恢复。截图测试分别测量原生控件和缩放色块的像素范围，允许误差为 2 px。
+测试通过独立的 `MUSE_HOME` 启动真实守护进程，安装原生和 Flutter 两个 Debug 应用。Flutter 场景覆盖分组、表单、列表、弹窗、底部面板、浮层、透明遮挡、混排、双引擎及延迟重建、自定义 Binding 和 Zone、切页及超时恢复。截图测试分别测量原生控件和缩放色块的像素范围，允许误差为 2 px。

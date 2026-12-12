@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
-const _channel = MethodChannel('io.github.mimichunterz.mobileuse/tree');
+const _channel = OptionalMethodChannel('io.github.mimichunterz.mobileuse/tree');
 
 abstract final class MobileUseFlutter {
   static bool _registered = false;
@@ -27,6 +27,7 @@ abstract final class MobileUseFlutter {
     final binding = WidgetsBinding.instance;
     binding.ensureSemantics();
     await binding.endOfFrame;
+    await binding.waitUntilFirstFrameRasterized;
     _channel.setMethodCallHandler((call) async {
       if (call.method != 'snapshot') throw MissingPluginException();
       return jsonEncode(_capture());

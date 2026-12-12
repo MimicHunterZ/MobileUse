@@ -24,15 +24,7 @@ class MainActivity : FlutterActivity() {
         if (scene == "dual") {
             val half = resources.displayMetrics.heightPixels / 2
             content.getChildAt(0).layoutParams = FrameLayout.LayoutParams(-1, half)
-            val engine = FlutterEngine(this)
-            register(engine, "dual-B")
-            engine.platformViewsControllerDelegator.attach(this, engine.renderer, engine.dartExecutor)
-            val view = FlutterView(this)
-            extraView = view
-            content.addView(view, FrameLayout.LayoutParams(-1, -1).apply { topMargin = half })
-            view.attachToFlutterEngine(engine)
-            engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
-            engine.lifecycleChannel.appIsResumed()
+            attachExtra("dual-B")
         }
         if (scene == "hybrid") {
             val offset = (72 * resources.displayMetrics.density).toInt()
@@ -48,17 +40,36 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
-        register(engine, if(scene == "dual") "dual-A" else scene)
+        register(engine, if (scene == "dual") "dual-A" else scene)
+    }
+
+    private fun attachExtra(page: String) {
+        val engine = FlutterEngine(this)
+        register(engine, page)
+        engine.platformViewsControllerDelegator.attach(this, engine.renderer, engine.dartExecutor)
+        val view = FlutterView(this)
+        extraView = view
+        content.addView(view, FrameLayout.LayoutParams(-1, -1).apply {
+            topMargin = resources.displayMetrics.heightPixels / 2
+        })
+        view.attachToFlutterEngine(engine)
+        engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault(), listOf(page))
+        engine.lifecycleChannel.appIsResumed()
+    }
+
+    private fun detachExtra() {
+        val view = extraView ?: return
+        extraView = null
+        val engine = view.attachedFlutterEngine
+        content.removeView(view)
+        view.detachFromFlutterEngine()
+        engine?.platformViewsController?.detach()
+        engine?.platformViewsController2?.detach()
+        engine?.destroy()
     }
 
     override fun onDestroy() {
-        extraView?.let { view ->
-            val engine = view.attachedFlutterEngine
-            view.detachFromFlutterEngine()
-            engine?.platformViewsController?.detach()
-            engine?.platformViewsController2?.detach()
-            engine?.destroy()
-        }
+        detachExtra()
         super.onDestroy()
     }
 
@@ -78,7 +89,15 @@ class MainActivity : FlutterActivity() {
         })
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "probe")
         channel.setMethodCallHandler { call, result ->
-            if (call.method == "scene") result.success(page) else result.notImplemented()
+            when (call.method) {
+                "scene" -> result.success(page)
+                "restart" -> {
+                    detachExtra()
+                    attachExtra("dual-C")
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
         }
     }
 }

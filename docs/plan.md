@@ -124,5 +124,5 @@
 - [x] **`sdk/flutter/` pub 包 `mobileuse_flutter`**（Dart 半边）：完整 Element 树 + RenderObject 几何 + `hitTestInView` 遮挡 + 语义字段
 - [x] 纯 Flutter 与内嵌 `PlatformView` 页面设备验收（手动接入）
 - [x] 单插件依赖接入，宿主业务代码零修改
-- [ ] 启动时机、多引擎及重建验收
+- [x] 启动时机、多引擎及重建验收
 - [ ] Debug 与 Release 产物隔离验收
