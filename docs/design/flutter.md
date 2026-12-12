@@ -108,7 +108,7 @@ await prober.tap(computedFinder);
 |---|---|---|
 | 直接以 Inspector 摘要树作为 Flutter 子树 | 否决 | 缺 `bounds` / `state` / `actions` / `visibility`，压缩规则失效，遮挡场景会误导 Agent（§4.3） |
 | `mused` 经 VM Service 拉树并做多源合并 | 否决 | 见 §3；仅 debug 可用，且要把挂载点上下文暴露给 `mused` |
-| VM Service `evaluate` 动态注入序列化代码（零集成） | 否决 | 依赖 flutter tool 编译服务与本地源码，大段表达式难维护 |
+| VM Service `evaluate` 读取 Flutter 子树 | 调试备选（§6.3） | 依赖 flutter tool 编译服务、本地源码和表达式所在库的导入环境 |
 | 只做 Dart 版 SDK 直连 `mused` | 否决 | 传输、RPC、`NodeRegistry` 要再写一套；看不到原生部分（`PlatformView`、`pages` 中的 Activity）；混合 App 仍需回到原生入口 |
 | 原生侧读 Flutter `AccessibilityBridge` | 降级为兜底 | 不需要 Dart 依赖且可同步读取，但默认在系统无障碍关闭时不暴露；语义已被框架合并（违反“不做文本上提”），无 Widget 类型名，被弹窗挡住的下层语义直接消失而非标记 `blocked` |
 | VM Service 补充信息（类型名、源码位置） | 保留为可选增强 | 进程内已能拿到，暂不需要；若后续 release 包需要，再评估 |
@@ -152,6 +152,14 @@ await prober.tap(computedFinder);
 ### 6.2 Android 接入结果
 
 `SnapshotContext.defer` 支持异步子树，沿用同步 `NodeProvider` 接口。可选模块 `mobileuse-flutter` 以 `compileOnly` 引入对应引擎的 Flutter embedding，Dart 包 `mobileuse_flutter` 在每个引擎注册采集通道。超时返回 `TIMEOUT`，宿主解绑或更换引擎时丢弃旧回复。首版不检查帧或路由版本。
+
+### 6.3 免改宿主源码原型
+
+本地分支 `codex/flutter-connect-probe`（`1c70bda`、`2798496`）。Flutter 3.47.6、Android arm64、单引擎静态示例，宿主自行初始化 Binding 和 Zone。
+
+- 未集成 SDK 的 Debug App 在 `flutter run` 下可通过 VM Service 读取 Flutter 子树。工具退出后 Inspector 仍可读，`evaluate` 缺少编译服务。用匹配源码执行 `flutter attach` 后，同一进程恢复采集。此路径未合并原生树。
+- 临时工程副本添加 Dart 插件和 Android Debug 依赖，`dartPluginClass` 注册后等待宿主初始化 Binding。原工程文件哈希不变，重建安装后 `muse tree`、`find` 可用。忽略节点编号，两条路径的 262 个 Flutter 节点逐项一致。
+- 优先评估临时构建以保留完整混排能力。自动注册时机、多引擎、路径依赖及自定义构建配置仍需覆盖。正式接入方式见 §6.2。
 
 ## 7. 后续问题
 
