@@ -8,6 +8,7 @@ import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.mimichunterz.mobileuse.core.MountedView
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
 import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.NodeMetadataBuilder
@@ -50,6 +51,7 @@ internal class ViewProvider(
         parentVisibility: NodeVisibility?,
     ): RawNode? {
         if (!ctx.isActive()) return null
+        if (target is MountedView) return snapshotView(target.view, ctx, traversal, target.geometry)
         val delegate = delegates.firstOrNull { it.claims(target) }
         if (delegate != null) return delegate.snapshot(target, ctx, traversal)
         if (target !is View) {

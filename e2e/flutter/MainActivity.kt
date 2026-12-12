@@ -1,0 +1,84 @@
+package dev.mobileuse.snapshot_demo
+
+import android.content.Context
+import android.os.Bundle
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.TextView
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterView
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMessageCodec
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
+
+class MainActivity : FlutterActivity() {
+    private val scene get() = intent.getStringExtra("scene") ?: "form"
+    private var extraView: FlutterView? = null
+    private val content get() = findViewById<FrameLayout>(android.R.id.content)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (scene == "dual") {
+            val half = resources.displayMetrics.heightPixels / 2
+            content.getChildAt(0).layoutParams = FrameLayout.LayoutParams(-1, half)
+            val engine = FlutterEngine(this)
+            register(engine, "dual-B")
+            engine.platformViewsControllerDelegator.attach(this, engine.renderer, engine.dartExecutor)
+            val view = FlutterView(this)
+            extraView = view
+            content.addView(view, FrameLayout.LayoutParams(-1, -1).apply { topMargin = half })
+            view.attachToFlutterEngine(engine)
+            engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
+            engine.lifecycleChannel.appIsResumed()
+        }
+        if (scene == "hybrid") {
+            val offset = (72 * resources.displayMetrics.density).toInt()
+            val host = content.getChildAt(0)
+            host.layoutParams = FrameLayout.LayoutParams(-1, -1).apply { topMargin = offset }
+            content.addView(TextView(this).apply {
+                text = "    Android / Native host"
+                gravity = android.view.Gravity.BOTTOM
+                setBackgroundColor(0xffe0e7ff.toInt())
+            }, FrameLayout.LayoutParams(-1, offset))
+        }
+    }
+
+    override fun configureFlutterEngine(engine: FlutterEngine) {
+        super.configureFlutterEngine(engine)
+        register(engine, if(scene == "dual") "dual-A" else scene)
+    }
+
+    override fun onDestroy() {
+        extraView?.let { view ->
+            val engine = view.attachedFlutterEngine
+            view.detachFromFlutterEngine()
+            engine?.platformViewsController?.detach()
+            engine?.platformViewsController2?.detach()
+            engine?.destroy()
+        }
+        super.onDestroy()
+    }
+
+    private fun register(engine: FlutterEngine, page: String) {
+        engine.platformViewsController.registry.registerViewFactory("native", object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+            override fun create(context: Context, id: Int, args: Any?): PlatformView {
+                val label = TextView(context).apply {
+                    text = "Android TextView #$id" + if (scene == "dual") " $page" else ""
+                    gravity = android.view.Gravity.CENTER
+                    setBackgroundColor(0xfffce7bc.toInt())
+                }
+                return object : PlatformView {
+                    override fun getView(): View = label
+                    override fun dispose() {}
+                }
+            }
+        })
+        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "probe")
+        channel.setMethodCallHandler { call, result ->
+            if (call.method == "scene") result.success(page) else result.notImplemented()
+        }
+    }
+}
