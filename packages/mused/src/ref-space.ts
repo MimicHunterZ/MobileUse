@@ -8,6 +8,7 @@ interface SnapshotRange {
   base: number;
   /** Highest local id seen in this snapshot so far. */
   maxLocal: number;
+  ids: Set<number>;
 }
 
 /**
@@ -21,7 +22,7 @@ export class RefSpace {
 
   /** Starts a new snapshot whose local id 1 maps to the next unused global ref. */
   public begin(owner: object): void {
-    this.current = { owner, base: this.nextRef, maxLocal: 0 };
+    this.current = { owner, base: this.nextRef, maxLocal: 0, ids: new Set() };
   }
 
   /** Drops the current snapshot; every ref becomes `STALE_REF` until the next `begin`. */
@@ -48,7 +49,7 @@ export class RefSpace {
         { ref: `@${ref}` },
       );
     }
-    if (ref > snap.base + snap.maxLocal - 1) {
+    if (!snap.ids.has(ref)) {
       throw new RpcProtocolError("NOT_FOUND", `@${ref} does not exist in the current snapshot`, {
         kind: "node",
         ref: `@${ref}`,
@@ -61,6 +62,9 @@ export class RefSpace {
   public globalize(raw: UiGetTreeResult): UiGetTreeResult {
     const snap = this.current;
     if (!snap) throw new Error("RefSpace.globalize called without a snapshot");
+    if (snap.ids.size) throw new Error("Snapshot already frozen");
+    snap.maxLocal = raw.maxLocalId ?? 0;
+    this.nextRef = snap.base + snap.maxLocal;
     const toGlobal = (localId: number): number => {
       if (localId > snap.maxLocal) {
         snap.maxLocal = localId;
@@ -70,6 +74,7 @@ export class RefSpace {
     };
     const mapNode = (node: RawNode): RawNode => {
       const out: RawNode = { ...node, id: toGlobal(node.id) };
+      snap.ids.add(out.id);
       if (node.visibility?.kind === "blocked") {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
@@ -78,6 +83,7 @@ export class RefSpace {
     };
     const mapPage = (page: PageNode): PageNode => {
       const out: PageNode = { ...page, id: toGlobal(page.id) };
+      snap.ids.add(out.id);
       if (page.rootId !== undefined) out.rootId = toGlobal(page.rootId);
       if (page.children) out.children = page.children.map(mapPage);
       return out;

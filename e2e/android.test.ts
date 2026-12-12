@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -110,6 +110,23 @@ describe("Android demo App end-to-end", () => {
     expect(yaml).not.toContain('label="帮助"');
     expect(yaml).toMatch(/\+\d+ folded/);
     expect(yaml).toMatch(/\+\d+ below/);
+  });
+
+  it("keeps one complete file across depth, page and search views", () => {
+    const view = parseYaml(tree("--depth", "1"));
+    const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
+    expect(full.snapshotId).toBe(view.snapshotId);
+    expect(full.tree[0].children.length).toBeGreaterThan(0);
+    const page = full.pages[0];
+    const sub = museJson("tree", `@${page.id}`, "--format", "json").body.data;
+    expect(sub.tree[0].id).toBe(page.rootId);
+    const found = museJson("find", "--id", "input_user").body.data;
+    for (const data of [sub, found]) {
+      expect(data.snapshotPath).toBe(view.snapshotPath);
+      expect(data.snapshotId).toBe(view.snapshotId);
+    }
+    expect(parseYaml(tree()).snapshotPath).not.toBe(view.snapshotPath);
+    expect(JSON.parse(readFileSync(view.snapshotPath, "utf8"))).toEqual(full);
   });
 
   it("numbering: global across snapshots, old refs are STALE_REF, subtree keeps refs", () => {

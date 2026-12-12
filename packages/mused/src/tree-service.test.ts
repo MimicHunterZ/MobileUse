@@ -1,7 +1,7 @@
 import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { SnapshotStore, serializeTreeJson, serializeTreeYaml } from "./tree-service.ts";
+import { serializeTreeJson, serializeTreeYaml } from "./tree-service.ts";
 
 const baseScreen = {
   width: 1080,
@@ -172,8 +172,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     expect(yaml).toContain("…(len=200)");
   });
 
-  it("converts pt screen and bounds to physical pixels in json format and manages ring snapshot store", () => {
-    const store = new SnapshotStore();
+  it("converts pt screen and bounds to physical pixels in json format", () => {
     const raw: UiGetTreeResult = {
       screen: {
         width: 390,
@@ -192,9 +191,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
       ],
     };
 
-    const snap = store.save("dev/app", raw);
-    expect(snap.snapshotId).toBe("snap_01");
-    const json = serializeTreeJson(snap.snapshotId, raw);
+    const json = serializeTreeJson("snap_01", raw);
     expect(json.screen).toEqual({
       width: 1170,
       height: 2532,

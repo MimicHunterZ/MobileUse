@@ -11,9 +11,9 @@ import java.util.concurrent.atomic.AtomicReference
 public object MainThread {
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    public fun <T> runBlocking(timeoutMs: Long = 3_000L, block: () -> T): T {
+    public fun <T> runBlocking(timeoutMs: Long = 3_000L, block: (abandoned: () -> Boolean) -> T): T {
         if (Looper.myLooper() === Looper.getMainLooper()) {
-            return block()
+            return block { false }
         }
         val latch = CountDownLatch(1)
         val resultRef = AtomicReference<T>()
@@ -24,7 +24,7 @@ public object MainThread {
         mainHandler.post {
             if (abandoned.get()) return@post
             try {
-                resultRef.set(block())
+                resultRef.set(block(abandoned::get))
             } catch (t: Throwable) {
                 errorRef.set(t)
             } finally {

@@ -605,6 +605,7 @@ public struct RawNode: Codable, Equatable, Sendable {
     public let visibility: NodeVisibility?
     public let actions: [NodeActionKind]
     public let origin: String
+    public let source: String?
     public let ext: [String: JsonValue]?
     public let children: [RawNode]?
 
@@ -623,6 +624,7 @@ public struct RawNode: Codable, Equatable, Sendable {
         visibility: NodeVisibility? = nil,
         actions: [NodeActionKind],
         origin: String,
+        source: String? = nil,
         ext: [String: JsonValue]? = nil,
         children: [RawNode]? = nil
     ) {
@@ -640,6 +642,7 @@ public struct RawNode: Codable, Equatable, Sendable {
         self.visibility = visibility
         self.actions = actions
         self.origin = origin
+        self.source = source
         self.ext = ext
         self.children = children
     }
@@ -668,34 +671,31 @@ public struct PageNode: Codable, Equatable, Sendable {
 }
 
 public struct UiGetTreeParams: Codable, Equatable, Sendable {
-    public let rootId: Int?
     public let includeHidden: Bool?
-    public let keepRefs: Bool?
 
     public init(
-        rootId: Int? = nil,
-        includeHidden: Bool? = nil,
-        keepRefs: Bool? = nil
+        includeHidden: Bool? = nil
     ) {
-        self.rootId = rootId
         self.includeHidden = includeHidden
-        self.keepRefs = keepRefs
     }
 }
 
 public struct UiGetTreeResult: Codable, Equatable, Sendable {
     public let screen: ScreenInfo
+    public let maxLocalId: Int?
     public let roots: [RawNode]
     public let pages: [PageNode]?
     public let truncated: Bool?
 
     public init(
         screen: ScreenInfo,
+        maxLocalId: Int? = nil,
         roots: [RawNode],
         pages: [PageNode]? = nil,
         truncated: Bool? = nil
     ) {
         self.screen = screen
+        self.maxLocalId = maxLocalId
         self.roots = roots
         self.pages = pages
         self.truncated = truncated

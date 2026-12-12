@@ -28,7 +28,6 @@ export {
   buildDisplayTree,
   type DisplayNode,
   type JsonTreeNode,
-  SnapshotStore,
   serializeTreeJson,
   serializeTreeYaml,
   type TreeSnapshot,

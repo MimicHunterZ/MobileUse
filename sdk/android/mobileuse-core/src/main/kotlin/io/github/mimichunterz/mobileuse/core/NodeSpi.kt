@@ -6,23 +6,10 @@ import io.github.mimichunterz.mobileuse.protocol.RawNode
 public class SnapshotContext(
     public val registry: NodeRegistry,
     public val includeHidden: Boolean,
-    public val budgetMs: Long = 150L,
-    public val cancellation: RequestCancellation? = null,
+    private val cancellation: RequestCancellation,
+    private val abandoned: () -> Boolean,
 ) {
-    private val deadlineNanos: Long = System.nanoTime() + budgetMs * 1_000_000L
-    public var truncated: Boolean = false
-        private set
-
-    public fun checkBudget(): Boolean {
-        if (cancellation?.isCancelled == true) {
-            return false
-        }
-        if (System.nanoTime() >= deadlineNanos) {
-            truncated = true
-            return false
-        }
-        return true
-    }
+    public fun isActive(): Boolean = !abandoned() && !cancellation.isCancelled
 }
 
 public interface NodeHandle {

@@ -175,6 +175,7 @@ export type TreeGetParams = Static<typeof TreeGetParamsSchema>;
 export const TreeGetYamlResultSchema = Type.Object(
   {
     snapshotId: Type.String(),
+    snapshotPath: Type.String(),
     yaml: Type.String(),
     truncated: Type.Optional(Type.Boolean()),
   },
@@ -202,6 +203,7 @@ export type TreeCounters = Static<typeof TreeCountersSchema>;
 export const TreeGetJsonResultSchema = Type.Object(
   {
     snapshotId: Type.String(),
+    snapshotPath: Type.String(),
     screen: ScreenInfoSchema,
     pages: Type.Optional(Type.Array(PageNodeSchema)),
     tree: Type.Array(RawNodeSchema),
@@ -249,7 +251,11 @@ export const FindMatchSchema = Type.Object(
 export type FindMatch = Static<typeof FindMatchSchema>;
 
 export const FindResultSchema = Type.Object(
-  { matches: Type.Array(FindMatchSchema) },
+  {
+    snapshotId: Type.Optional(Type.String()),
+    snapshotPath: Type.String(),
+    matches: Type.Array(FindMatchSchema),
+  },
   { $id: "FindResult", ...strict },
 );
 export type FindResult = Static<typeof FindResultSchema>;

@@ -31,7 +31,6 @@ import {
   type TreeGetParams,
   TreeGetParamsSchema,
   type TreeGetYamlResult,
-  type UiGetTreeResult,
   validateSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -42,7 +41,12 @@ import { findNodes } from "./find.ts";
 import { LockManager } from "./lock-manager.ts";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
 import { type ConnectedApp, Registry } from "./registry.ts";
-import { serializeTreeJson, serializeTreeYaml } from "./tree-service.ts";
+import {
+  serializeTreeJson,
+  serializeTreeYaml,
+  subtree,
+  type TreeSnapshot,
+} from "./tree-service.ts";
 
 export const MUSED_VERSION = "0.1.0";
 
@@ -326,66 +330,36 @@ export class MusedServer {
     });
   }
 
-  /**
-   * Fetches a tree and rewrites its snapshot-local ids into global refs (see RefSpace):
-   * - `full`: starts a new snapshot;
-   * - `subtree`: continues the current snapshot rooted at `ref`;
-   * - `extend`: continues the current snapshot, or starts one when there is none.
-   */
-  private async fetchTree(
+  private async capture(
     app: ConnectedApp,
-    mode: { kind: "full" } | { kind: "subtree"; ref: number } | { kind: "extend" },
     timeoutMs: number,
     signal: AbortSignal,
-  ): Promise<UiGetTreeResult> {
-    const space = this.registry.refSpace(app);
-    const owner = app.connection;
-    const sdkParams: Record<string, JsonValue> = { includeHidden: true };
-    let fresh = false;
-    if (mode.kind === "subtree") {
-      sdkParams.rootId = space.toLocal(owner, mode.ref);
-    } else if (mode.kind === "extend" && space.hasSnapshot(owner)) {
-      sdkParams.keepRefs = true;
-    } else {
-      fresh = true;
-      space.invalidate();
-    }
-
-    let rawResult: JsonValue;
-    try {
-      rawResult = await app.connection.request(SdkMethod.UI_GET_TREE, sdkParams, {
+  ): Promise<TreeSnapshot> {
+    this.registry.invalidateSnapshot(app);
+    const raw = await app.connection.request(
+      SdkMethod.UI_GET_TREE,
+      { includeHidden: true },
+      {
         timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS),
         signal,
-      });
+      },
+    );
+    if (!isUiGetTreeResult(raw))
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK tree");
+    if (raw.truncated) throw new RpcProtocolError("TIMEOUT", "SDK returned an incomplete tree");
+    const space = this.registry.refSpace(app);
+    space.begin(app.connection);
+    try {
+      return await this.registry.saveSnapshot(
+        app,
+        space.globalize(raw),
+        this.paths.artifactsDir,
+        signal,
+      );
     } catch (err) {
-      if (err instanceof RpcProtocolError && mode.kind === "subtree") {
-        const ref = `@${mode.ref}`;
-        if (err.code === "STALE_REF") {
-          space.invalidate();
-          throw new RpcProtocolError(
-            "STALE_REF",
-            `${ref} is stale: the app has no snapshot; run tree`,
-            { ref },
-          );
-        }
-        if (err.code === "NOT_FOUND") {
-          throw new RpcProtocolError("NOT_FOUND", `${ref} no longer exists or is detached`, {
-            kind: "node",
-            ref,
-          });
-        }
-      }
+      if (space.hasSnapshot(app.connection)) this.registry.invalidateSnapshot(app);
       throw err;
     }
-
-    if (!isUiGetTreeResult(rawResult)) {
-      throw new RpcProtocolError(
-        "PROTOCOL_MISMATCH",
-        "SDK ui.getTree returned payload violating protocol schema",
-      );
-    }
-    if (fresh) space.begin(owner);
-    return space.globalize(rawResult);
   }
 
   private async handleTreeGet(
@@ -398,20 +372,21 @@ export class MusedServer {
     const format = params.format ?? "yaml";
 
     return this.withApp(params, async (app) => {
-      const mode =
-        rootId !== undefined
-          ? { kind: "subtree" as const, ref: rootId }
-          : { kind: "full" as const };
-      const tree = await this.fetchTree(app, mode, timeoutMs, signal);
-      const snap = this.registry.saveSnapshot(app, tree, rootId);
-      const options = { full, depth, explicitRoot: rootId !== undefined };
-
-      if (format === "json") {
-        return serializeTreeJson(snap.snapshotId, tree, options);
-      }
+      const snap =
+        rootId === undefined
+          ? await this.capture(app, timeoutMs, signal)
+          : this.registry.currentSnapshot(app);
+      if (!snap) throw new RpcProtocolError("STALE_REF", "No current snapshot; run tree");
+      if (rootId !== undefined) this.registry.refSpace(app).toLocal(app.connection, rootId);
+      const tree = rootId === undefined ? snap.raw : subtree(snap.raw, rootId);
+      const { snapshotId, snapshotPath } = snap;
+      const options = { full, depth, explicitRoot: rootId !== undefined, snapshotPath };
+      if (format === "json")
+        return { ...serializeTreeJson(snapshotId, tree, options), snapshotPath };
       return {
-        snapshotId: snap.snapshotId,
-        yaml: serializeTreeYaml(snap.snapshotId, tree, options),
+        snapshotId,
+        snapshotPath,
+        yaml: serializeTreeYaml(snapshotId, tree, options),
         ...(tree.truncated ? { truncated: true } : {}),
       };
     });
@@ -433,8 +408,9 @@ export class MusedServer {
       );
     }
     return this.withApp(params, async (app) => {
-      const tree = await this.fetchTree(app, { kind: "extend" }, timeoutMs, signal);
-      return { matches: findNodes(tree, params) };
+      const { raw, snapshotId, snapshotPath } =
+        this.registry.currentSnapshot(app) ?? (await this.capture(app, timeoutMs, signal));
+      return { snapshotId, snapshotPath, matches: findNodes(raw, params) };
     });
   }
 }

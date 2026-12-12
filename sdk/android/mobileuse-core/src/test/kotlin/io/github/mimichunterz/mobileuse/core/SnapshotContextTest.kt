@@ -6,55 +6,15 @@ import kotlin.test.assertTrue
 
 class SnapshotContextTest {
     @Test
-    fun withinBudgetReturnsTrueAndNotTruncated() {
-        val ctx = SnapshotContext(
-            registry = NodeRegistry(),
-            includeHidden = true,
-            budgetMs = 5_000L,
-        )
-        assertTrue(ctx.checkBudget())
-        assertFalse(ctx.truncated)
-    }
-
-    @Test
-    fun expiredBudgetSetsTruncated() {
-        val ctx = SnapshotContext(
-            registry = NodeRegistry(),
-            includeHidden = true,
-            budgetMs = -1L,
-        )
-        assertFalse(ctx.checkBudget())
-        assertTrue(ctx.truncated)
-    }
-
-    @Test
-    fun cancelledRequestStopsWithoutMarkingTruncated() {
+    fun stopsWhenCallerAbandonsOrRpcIsCancelled() {
         val cancellation = RequestCancellation()
-        val ctx = SnapshotContext(
-            registry = NodeRegistry(),
-            includeHidden = true,
-            budgetMs = 5_000L,
-            cancellation = cancellation,
-        )
-        assertTrue(ctx.checkBudget())
-        assertFalse(ctx.truncated)
-
+        var abandoned = false
+        val ctx = SnapshotContext(NodeRegistry(), true, cancellation) { abandoned }
+        assertTrue(ctx.isActive())
+        abandoned = true
+        assertFalse(ctx.isActive())
+        val other = SnapshotContext(NodeRegistry(), true, cancellation) { false }
         cancellation.cancel()
-        assertFalse(ctx.checkBudget())
-        assertFalse(ctx.truncated)
-    }
-
-    @Test
-    fun preCancelledRequestDoesNotMarkTruncatedEvenWhenBudgetExpired() {
-        val cancellation = RequestCancellation()
-        cancellation.cancel()
-        val ctx = SnapshotContext(
-            registry = NodeRegistry(),
-            includeHidden = false,
-            budgetMs = -1L,
-            cancellation = cancellation,
-        )
-        assertFalse(ctx.checkBudget())
-        assertFalse(ctx.truncated)
+        assertFalse(other.isActive())
     }
 }

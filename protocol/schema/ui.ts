@@ -80,6 +80,7 @@ export interface RawNode {
   visibility?: NodeVisibility;
   actions: NodeActionKind[];
   origin: string;
+  source?: string;
   ext?: Record<string, JsonValue>;
   children?: RawNode[];
 }
@@ -102,6 +103,7 @@ export const RawNodeSchema: TSchema = Type.Recursive(
         visibility: Type.Optional(NodeVisibilitySchema),
         actions: Type.Array(NodeActionKindSchema),
         origin: Type.String(),
+        source: Type.Optional(Type.String()),
         ext: Type.Optional(JsonObjectSchema),
         children: Type.Optional(Type.Array(Self)),
       },
@@ -136,14 +138,7 @@ export const PageNodeSchema: TSchema = Type.Recursive(
 
 export const UiGetTreeParamsSchema = Type.Object(
   {
-    /** Snapshot-local node id (mused converts the CLI's global @ref before sending). */
-    rootId: Type.Optional(Type.Integer()),
     includeHidden: Type.Optional(Type.Boolean()),
-    /**
-     * Keep the current snapshot's numbering (new nodes get the next numbers) instead of
-     * starting a new snapshot whose local ids restart at 1. Implied when `rootId` is set.
-     */
-    keepRefs: Type.Optional(Type.Boolean()),
   },
   { $id: "UiGetTreeParams", additionalProperties: false },
 );
@@ -152,6 +147,7 @@ export type UiGetTreeParams = Static<typeof UiGetTreeParamsSchema>;
 export const UiGetTreeResultSchema = Type.Object(
   {
     screen: ScreenInfoSchema,
+    maxLocalId: Type.Optional(Type.Integer({ minimum: 0 })),
     roots: Type.Array(RawNodeSchema),
     pages: Type.Optional(Type.Array(PageNodeSchema)),
     truncated: Type.Optional(Type.Boolean()),
@@ -161,6 +157,7 @@ export const UiGetTreeResultSchema = Type.Object(
 export type UiGetTreeResult = {
   screen: Static<typeof ScreenInfoSchema>;
   roots: RawNode[];
+  maxLocalId?: number;
   pages?: PageNode[];
   truncated?: boolean;
 };

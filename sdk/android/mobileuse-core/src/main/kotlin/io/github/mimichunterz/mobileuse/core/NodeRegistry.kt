@@ -52,11 +52,8 @@ public class NodeRegistry {
         return assigned
     }
 
-    /**
-     * Registers or reuses a synthetic handle keyed by [virtualKey] within the current snapshot
-     * (so `keepRefs: true` calls such as `find` keep the exact same id). The handle is pinned
-     * until the next [beginSnapshot] and must only hold weak references to Android Views.
-     */
+    public val maxIssuedId: Int get() = nextId - 1
+
     public fun idForVirtual(virtualKey: String, handleFactory: () -> Any): Pair<Int, Any> {
         if (!hasSnapshot) beginSnapshot()
         val handle = virtualHandlesByKey.getOrPut(virtualKey, handleFactory)

@@ -10,7 +10,6 @@ import {
 import {
   type JsonValue,
   PROTOCOL_VERSION,
-  type RawNode,
   SdkMethod,
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
@@ -18,17 +17,6 @@ import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { runCli } from "./index.ts";
-
-function findNodeById(nodes: RawNode[], id: number): RawNode | undefined {
-  for (const n of nodes) {
-    if (n.id === id) return n;
-    if (n.children) {
-      const hit = findNodeById(n.children, id);
-      if (hit) return hit;
-    }
-  }
-  return undefined;
-}
 
 const SAMPLE_TREE: UiGetTreeResult = {
   screen: {
@@ -97,6 +85,7 @@ const SAMPLE_TREE: UiGetTreeResult = {
 };
 
 describe("muse CLI + mused + fake Android SDK end-to-end", () => {
+  let captures = 0;
   let tmpHome: string;
   let fakeSdkServer: Server;
   let fakeSdkPort: number;
@@ -104,6 +93,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   const sdkConnections: RpcConnection[] = [];
 
   beforeEach(async () => {
+    captures = 0;
     tmpHome = mkdtempSync(join(tmpdir(), "muse-e2e-"));
 
     // Start a fake SDK TCP server speaking the exact MobileUse wire protocol
@@ -113,17 +103,8 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
       rpc.onRequest(async (req) => {
         if (req.method === SdkMethod.UI_GET_TREE) {
-          const rootId = typeof req.params?.rootId === "number" ? req.params.rootId : undefined;
-          if (rootId !== undefined) {
-            const sub = findNodeById(SAMPLE_TREE.roots, rootId);
-            if (!sub) {
-              throw new RpcProtocolError("NOT_FOUND", `Node @${rootId} not found`, {
-                kind: "node",
-                ref: `@${rootId}`,
-              });
-            }
-            return { screen: SAMPLE_TREE.screen, roots: [sub] } as unknown as JsonValue;
-          }
+          expect(req.params).toEqual({ includeHidden: true });
+          captures++;
           return SAMPLE_TREE as unknown as JsonValue;
         }
         throw new RpcProtocolError("UNSUPPORTED", `Unsupported method ${req.method}`);
@@ -238,8 +219,10 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     // 7. subtree + --full
     const subRes = await run(["tree", "@5", "--full", "--lock", lockId]);
     expect(subRes.exitCode).toBe(0);
-    expect(subRes.stdout).toContain("snapshotId: snap_02");
+    expect(subRes.stdout).toContain("snapshotId: snap_01");
     expect(subRes.stdout).toContain("LinearLayout @5 [click]:");
+
+    expect(captures).toBe(1);
 
     // 8. --format json
     const jsonRes = await run(["tree", "--format", "json"], { MUSE_LOCK: lockId });
@@ -247,7 +230,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     const treeJson = JSON.parse(jsonRes.stdout);
     expect(treeJson.ok).toBe(true);
     expect(treeJson.command).toBe("tree");
-    expect(treeJson.data.snapshotId).toBe("snap_03");
+    expect(treeJson.data.snapshotId).toBe("snap_02");
     expect(treeJson.data.tree[0].bounds.width).toBe(1080);
     // A new full snapshot continues numbering after the first one (6 nodes -> starts at @7)
     expect(treeJson.data.tree[0].id).toBe(7);
@@ -269,7 +252,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(byClass.data.matches.map((m: { ref: string }) => m.ref)).toEqual(["@10"]);
     expect((await run(["find"], { MUSE_LOCK: lockId })).exitCode).toBe(2);
 
-    // 9. SDK error -> NOT_FOUND (exit 3), and mused keeps serving afterwards
+    expect(captures).toBe(2);
+
+    // 9. Missing node -> NOT_FOUND (exit 3), and mused keeps serving afterwards
     const missingRes = await run(["tree", "@999"], { MUSE_LOCK: lockId });
     expect(missingRes.exitCode).toBe(3);
     expect(JSON.parse(missingRes.stdout).error.code).toBe("NOT_FOUND");

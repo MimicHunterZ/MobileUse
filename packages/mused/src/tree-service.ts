@@ -7,49 +7,36 @@ import type {
   ScreenInfo,
   UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { Document, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 
 const MAX_TEXT_CHARS = 160;
-const MAX_SNAPSHOTS_PER_APP = 20;
-
 export interface TreeSnapshot {
   snapshotId: string;
-  rootId?: number;
-  capturedAt: number;
+  snapshotPath: string;
   raw: UiGetTreeResult;
 }
 
-export class SnapshotStore {
-  private readonly perApp = new Map<string, { seq: number; items: TreeSnapshot[] }>();
-
-  public save(appKey: string, raw: UiGetTreeResult, rootId?: number): TreeSnapshot {
-    let bucket = this.perApp.get(appKey);
-    if (!bucket) {
-      bucket = { seq: 0, items: [] };
-      this.perApp.set(appKey, bucket);
+function lookup<T extends { id: number; children?: T[] }>(nodes: T[], id: number): T | undefined {
+  for (const node of nodes) {
+    if (node.id === id) return node;
+    if (node.children) {
+      const found = lookup(node.children, id);
+      if (found) return found;
     }
-    bucket.seq += 1;
-    const snapshotId = `snap_${String(bucket.seq).padStart(2, "0")}`;
-    const snap: TreeSnapshot = {
-      snapshotId,
-      ...(rootId !== undefined ? { rootId } : {}),
-      capturedAt: Date.now(),
-      raw,
-    };
-    bucket.items.push(snap);
-    if (bucket.items.length > MAX_SNAPSHOTS_PER_APP) {
-      bucket.items.shift();
-    }
-    return snap;
   }
+}
 
-  public get(appKey: string, snapshotId: string): TreeSnapshot | undefined {
-    return this.perApp.get(appKey)?.items.find((s) => s.snapshotId === snapshotId);
-  }
-
-  public clearApp(appKey: string): void {
-    this.perApp.delete(appKey);
-  }
+export function subtree(raw: UiGetTreeResult, ref: number): UiGetTreeResult {
+  const page = raw.pages && lookup(raw.pages, ref);
+  const id = page ? page.rootId : ref;
+  const root = id !== undefined && lookup(raw.roots, id);
+  if (!root)
+    throw new RpcProtocolError("NOT_FOUND", `No node for @${ref}`, {
+      kind: "node",
+      ref: `@${ref}`,
+    });
+  return { screen: raw.screen, roots: [root] };
 }
 
 interface TreeCounters {
@@ -458,13 +445,14 @@ function buildYamlPageNode(page: PageNode): YAMLMap | Scalar {
 export function serializeTreeYaml(
   snapshotId: string,
   raw: UiGetTreeResult,
-  options: { full?: boolean; depth?: number; explicitRoot?: boolean } = {},
+  options: { full?: boolean; depth?: number; explicitRoot?: boolean; snapshotPath?: string } = {},
 ): string {
   const full = Boolean(options.full);
   const displayRoots = buildDisplayTree(raw, options);
 
   const rootMap = new YAMLMap();
   rootMap.add(new Pair("snapshotId", snapshotId));
+  if (options.snapshotPath) rootMap.add(new Pair("snapshotPath", options.snapshotPath));
   if (raw.pages && raw.pages.length > 0) {
     const pageSeq = new YAMLSeq();
     for (const page of raw.pages) {

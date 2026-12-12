@@ -100,12 +100,11 @@ describe("RefSpace", () => {
     expect(codeOf(() => space.toLocal(owner, 7))).toBe("NOT_FOUND");
   });
 
-  it("extends the current range when a continued snapshot sees new local ids", () => {
+  it("reserves issued ids but rejects gaps in the tree", () => {
     const space = new RefSpace();
     space.begin(owner);
-    space.globalize(sampleTree());
-    space.globalize({ screen, roots: [node(9)] });
-    expect(space.toLocal(owner, 9)).toBe(9);
+    space.globalize({ ...sampleTree(), maxLocalId: 9 });
+    expect(codeOf(() => space.toLocal(owner, 9))).toBe("NOT_FOUND");
     space.begin(owner);
     expect(space.globalize({ screen, roots: [node(1)] }).roots[0]?.id).toBe(10);
   });

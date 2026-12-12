@@ -162,7 +162,7 @@ internal object A11ySupport {
         val visited = HashSet<Int>()
         val result = ArrayList<RawNode>(childIds.size)
         for (virtualId in childIds) {
-            if (!ctx.checkBudget()) break
+            if (!ctx.isActive()) break
             snapshotVirtualNode(
                 hostView = hostView,
                 provider = provider,
@@ -272,11 +272,11 @@ internal object A11ySupport {
         val childrenNodes = if (
             childVirtualIds.isNotEmpty() &&
             visibility !is NodeVisibilityHidden &&
-            ctx.checkBudget()
+            ctx.isActive()
         ) {
             val list = ArrayList<RawNode>(childVirtualIds.size)
             for (childId in childVirtualIds) {
-                if (!ctx.checkBudget()) break
+                if (!ctx.isActive()) break
                 snapshotVirtualNode(
                     hostView = hostView,
                     provider = provider,

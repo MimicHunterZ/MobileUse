@@ -70,85 +70,6 @@ internal class ViewProvider(
         )
     }
 
-    fun snapshotSubtree(
-        targetView: View,
-        ctx: SnapshotContext,
-        screenRect: AndroidRect,
-        modalBlocker: Pair<Int, String>?,
-    ): RawNode {
-        // Walk the parent chain up to the window root so clipRect, alpha, scrollBounds,
-        // and ancestor-level overlay blockers are faithfully reconstructed top-down.
-        val path = ArrayList<View>()
-        var current: View? = targetView
-        while (current != null) {
-            path.add(current)
-            current = current.parent as? View
-        }
-
-        var clipRect = AndroidRect(screenRect)
-        var accumulatedAlpha = 1.0f
-        var scrollBounds: AndroidRect? = null
-        var overlayBlockers: List<View> = emptyList()
-        val loc = IntArray(2)
-
-        for (i in path.lastIndex downTo 1) {
-            val ancestor = path[i]
-            val childOnPath = path[i - 1]
-            ancestor.getLocationOnScreen(loc)
-            val ancestorBounds = AndroidRect(
-                loc[0],
-                loc[1],
-                loc[0] + ancestor.width,
-                loc[1] + ancestor.height,
-            )
-            accumulatedAlpha = if (ancestor.visibility != View.VISIBLE) {
-                0f
-            } else {
-                accumulatedAlpha * ancestor.alpha
-            }
-            if (ancestor is ViewGroup) {
-                if (ancestor.clipChildren) {
-                    clipRect = intersectRect(clipRect, ancestorBounds)
-                }
-                val localBlockers = collectBlockersAboveChild(ancestor, childOnPath)
-                if (localBlockers.isNotEmpty()) {
-                    overlayBlockers = if (overlayBlockers.isEmpty()) {
-                        localBlockers
-                    } else {
-                        localBlockers + overlayBlockers
-                    }
-                }
-            }
-            if (isScrollableView(ancestor)) {
-                scrollBounds = ancestorBounds
-            }
-        }
-
-        return snapshotView(
-            view = targetView,
-            ctx = ctx,
-            screenRect = screenRect,
-            clipRect = clipRect,
-            scrollBounds = scrollBounds,
-            accumulatedAlpha = accumulatedAlpha,
-            modalBlocker = modalBlocker,
-            overlayBlockers = overlayBlockers,
-        )
-    }
-
-    fun snapshotVirtualTarget(
-        target: Any,
-        fallbackBounds: AndroidRect,
-        ctx: SnapshotContext,
-    ): RawNode {
-        return snapshotVirtualNode(
-            target = target,
-            parentBounds = fallbackBounds,
-            parentVisibility = null,
-            ctx = ctx,
-        )
-    }
-
     override fun resolve(localKey: String): NodeHandle? = null
 
     private fun snapshotView(
@@ -180,7 +101,7 @@ internal class ViewProvider(
         var hint: String? = null
         var value: String? = null
         var checkedOverride: Boolean? = null
-        var origin = "view"
+        var source: String? = null
         var testId = resolveTestId(view)
         var ext: MutableMap<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
 
@@ -198,7 +119,7 @@ internal class ViewProvider(
             if (builder.ext.isNotEmpty()) {
                 ext = builder.ext
             }
-            origin = "adapter:${matchedAdapter.javaClass.simpleName}"
+            source = "adapter:${matchedAdapter.javaClass.simpleName}"
         } else {
             if (view is TextView) {
                 text = view.text?.toString()?.takeIf { it.isNotEmpty() }
@@ -250,7 +171,7 @@ internal class ViewProvider(
 
         val childrenNodes = if (
             visibility !is NodeVisibilityHidden &&
-            ctx.checkBudget()
+            ctx.isActive()
         ) {
             val nextClip = if (view is ViewGroup) {
                 if (view.clipChildren) intersectRect(clipRect, boundsRect) else clipRect
@@ -287,7 +208,7 @@ internal class ViewProvider(
                 }
 
                 for (i in 0 until childCount) {
-                    if (!ctx.checkBudget()) break
+                    if (!ctx.isActive()) break
                     val child = allChildren[i]
                     // Delegate to higher-priority NodeProvider (e.g. ComposeProvider) if claimed
                     val delegate = delegates.firstOrNull { it.claims(child) }
@@ -322,11 +243,11 @@ internal class ViewProvider(
                     )
                 }
             }
-            if (matchedAdapter != null && ctx.checkBudget()) {
+            if (matchedAdapter != null && ctx.isActive()) {
                 @Suppress("UNCHECKED_CAST")
                 val extraChildren = (matchedAdapter as NodeAdapter<Any>).children(view)
                 for (extra in extraChildren) {
-                    if (!ctx.checkBudget()) break
+                    if (!ctx.isActive()) break
                     val delegate = delegates.firstOrNull { it.claims(extra) }
                     if (delegate != null) {
                         delegate.snapshot(extra, ctx)?.let { list.add(it) }
@@ -349,7 +270,7 @@ internal class ViewProvider(
                         list.add(snapshotVirtualNode(extra, boundsRect, visibility, ctx))
                     }
                 }
-            } else if (matchedAdapter == null && ctx.checkBudget()) {
+            } else if (matchedAdapter == null && ctx.isActive()) {
                 val a11yChildren = A11ySupport.snapshotVirtualChildren(
                     hostView = view,
                     screenRect = screenRect,
@@ -384,7 +305,8 @@ internal class ViewProvider(
             state = state,
             visibility = visibility,
             actions = actions,
-            origin = origin,
+            origin = "view",
+            source = source,
             ext = ext,
             children = childrenNodes,
         )
@@ -524,7 +446,7 @@ internal class ViewProvider(
         var hint: String? = null
         var value: String? = null
         var testId: String? = null
-        var origin = "adapter"
+        var source: String? = null
         var ext: MutableMap<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
 
         val matchedAdapter = findAdapter(target)
@@ -541,11 +463,11 @@ internal class ViewProvider(
             if (builder.ext.isNotEmpty()) {
                 ext = builder.ext
             }
-            origin = "adapter:${matchedAdapter.javaClass.simpleName}"
+            source = "adapter:${matchedAdapter.javaClass.simpleName}"
         }
         if (label != null && label == text) label = null
 
-        val childrenNodes = if (matchedAdapter != null && ctx.checkBudget()) {
+        val childrenNodes = if (matchedAdapter != null && ctx.isActive()) {
             @Suppress("UNCHECKED_CAST")
             val nested = (matchedAdapter as NodeAdapter<Any>).children(target)
             if (nested.isEmpty()) {
@@ -553,7 +475,7 @@ internal class ViewProvider(
             } else {
                 val list = ArrayList<RawNode>(nested.size)
                 for (child in nested) {
-                    if (!ctx.checkBudget()) break
+                    if (!ctx.isActive()) break
                     list.add(snapshotVirtualNode(child, parentBounds, parentVisibility, ctx))
                 }
                 list.takeIf { it.isNotEmpty() }
@@ -581,7 +503,8 @@ internal class ViewProvider(
             state = NodeState(enabled = true),
             visibility = parentVisibility,
             actions = emptyList(),
-            origin = origin,
+            origin = "view",
+            source = source,
             ext = ext,
             children = childrenNodes,
         )
