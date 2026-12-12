@@ -59,9 +59,20 @@ List<_Node> _capture() {
         : Rect.zero;
     final rect = transformed.isFinite ? transformed : Rect.zero;
     final local = debugIsWidgetLocalCreation(w);
-    final gesture =
-        w is GestureDetector && w.onTap != null && (local || control == null);
+    final gesture = w is GestureDetector && w.onTap != null;
     final visible = rect.intersect(clip);
+    final independent =
+        local || control == null || control['state']['scrollable'] == true;
+    final ownsAction =
+        independent &&
+        (w is ButtonStyleButton ||
+            w is FloatingActionButton ||
+            w is Switch ||
+            w is IconButton ||
+            w is Checkbox ||
+            w is TextField ||
+            w is ListView ||
+            gesture);
     final name = w.runtimeType.toString();
     final node = <String, dynamic>{
       'id': ++id,
@@ -106,12 +117,16 @@ List<_Node> _capture() {
       },
       if (hidden)
         'visibility': {'kind': 'hidden'}
-      else if (laidOut &&
-          visible.isEmpty &&
-          (w is Text || w is ButtonStyleButton))
+      else if (laidOut && !rect.isEmpty && visible.isEmpty)
         'visibility': {
           'kind': 'offscreen',
-          'direction': rect.bottom <= clip.top ? 'above' : 'below',
+          'direction': rect.bottom <= clip.top
+              ? 'above'
+              : rect.top >= clip.bottom
+              ? 'below'
+              : rect.right <= clip.left
+              ? 'left'
+              : 'right',
         },
       'children': <_Node>[],
     };
@@ -121,14 +136,7 @@ List<_Node> _capture() {
         (w is ModalBarrier || w is AlertDialog || w is BottomSheet)) {
       boxes[box] = node;
     }
-    if (w is ButtonStyleButton ||
-        w is FloatingActionButton ||
-        w is Switch ||
-        w is IconButton ||
-        w is Checkbox ||
-        w is TextField ||
-        w is ListView ||
-        gesture) {
+    if (ownsAction) {
       control = node;
       if (gesture) node['actions'].add('click');
       if (laidOut && w is! ListView) {
@@ -140,8 +148,9 @@ List<_Node> _capture() {
     if (data != null && control != null) {
       final actions = control['actions'] as List<String>;
       void add(String name) {
-        if (control!['state']['enabled'] && !actions.contains(name))
+        if (control!['state']['enabled'] && !actions.contains(name)) {
           actions.add(name);
+        }
       }
 
       if (data.hasAction(SemanticsAction.tap)) add('click');
@@ -152,7 +161,7 @@ List<_Node> _capture() {
       }
     }
     final beforeChildren = contents;
-    if (w is Text || identical(control, node)) contents++;
+    if ((w is Text && control == null) || ownsAction) contents++;
     var localChild = false;
     e.visitChildren((child) {
       localChild |= debugIsWidgetLocalCreation(child.widget);

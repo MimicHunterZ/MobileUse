@@ -593,6 +593,14 @@ describe("Android demo App end-to-end", () => {
         expect(disabled?.text).toBeUndefined();
         expect(yaml).toContain('hint="邮箱"');
         expect(yaml).toMatch(/Switch @\d+ \[checked/);
+        const icon = requireNode(byClass("IconButton")[0], "selected button");
+        expect(yaml).toContain(`IconButton @${icon.id} [selected, click`);
+        expect(
+          flatten([icon])
+            .filter((n) => n.actions.includes("click"))
+            .map((n) => n.id),
+        ).toEqual([icon.id]);
+        expect(icon.children?.length).toBeGreaterThan(0);
       });
 
       it("resolves a hidden blocker in the frozen tree", async () => {
@@ -635,6 +643,39 @@ describe("Android demo App end-to-end", () => {
             maxBuffer: 16 * 1024 * 1024,
           }),
         );
+      });
+
+      it("keeps the published snapshot through navigation", async () => {
+        const { nodes, expand, full, snapshotPath } = await capture("transition");
+        const old = requireNode(
+          nodes.find((n) => n.text === "旧页面"),
+          "old page",
+        );
+        tapNode(device, old);
+        await sleep(700);
+        expect(expand(old.id).text).toBe("旧页面");
+        expect(tree("--app", app)).toContain("新页面");
+        expect(JSON.parse(readFileSync(snapshotPath, "utf8"))).toEqual(full);
+        expect(museJson("tree", `@${old.id}`, "--app", app).body.error.code).toBe("STALE_REF");
+      });
+
+      it.each(["10s", "700ms"])("rejects delayed replies with a %s CLI budget", async (budget) => {
+        const { nodes } = await capture("timeout");
+        const pause = requireNode(
+          nodes.find((n) => n.text === "暂停"),
+          "pause button",
+        );
+        tapNode(device, pause);
+        const failed = museJson("tree", "--app", app, "--timeout", budget, "--format", "json").body;
+        expect(failed.error?.code).toBe("TIMEOUT");
+        expect(museJson("tree", `@${pause.id}`, "--app", app).body.error.code).toBe("STALE_REF");
+        await sleep(3200);
+        expect(museJson("tree", `@${pause.id}`, "--app", app).body.error.code).toBe("STALE_REF");
+        const next = parseYaml(tree("--app", app));
+        await sleep(350);
+        const found = museJson("find", "暂停", "--app", app).body.data;
+        expect(found.snapshotId).toBe(next.snapshotId);
+        expect(found.matches).toHaveLength(1);
       });
     });
 });

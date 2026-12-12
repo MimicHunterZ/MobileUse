@@ -29,50 +29,50 @@ public class FlutterProvider : NodeProvider {
             accumulatedAlpha = if (host.visibility == View.VISIBLE) traversal.accumulatedAlpha * host.alpha else 0f,
         )
         val children = mutableListOf<RawNode>()
-        ctx.defer(requestTree(engine).thenApply { roots ->
-            fun merge() {
-                if (!ctx.isActive() || !host.isAttachedToWindow || host.attachedFlutterEngine !== engine) {
-                    throw MobileUseException(ErrorCode.TIMEOUT, "Flutter host changed during capture")
-                }
-                val ids = mutableMapOf<Int, Int>()
-                fun register(node: RawNode) {
-                    check(ids.put(node.id, ctx.registry.idFor(node)) == null)
-                    node.children?.forEach(::register)
-                }
-                roots.forEach(::register)
-                val mounted = mutableSetOf<View>()
-                fun convert(node: RawNode): RawNode {
-                    if (!ctx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Flutter capture cancelled")
-                    val rect = with(node.bounds) {
-                        RectF(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat())
-                    }
-                    val bounds = geometry.map(rect)
-                    val local = node.visibility
-                    val visibility = when {
-                        local is NodeVisibilityHidden -> local
-                        bounds.empty -> local
-                        else -> current.visibility(bounds, node.actions.isNotEmpty(), ctx.registry)
-                            ?: if (local is NodeVisibilityBlocked) local.copy(byId = ids.getValue(local.byId)) else local
-                    }
-                    val nested = node.children.orEmpty().mapTo(mutableListOf(), ::convert)
-                    val platformId = (node.ext?.get("platformViewId") as? JsonNumber)?.toInt()
-                    if (platformId != null) {
-                        val native = checkNotNull(engine.platformViewsControllerDelegator.getPlatformViewById(platformId))
-                        if (mounted.add(native)) {
-                            val next = current.copy(
-                                clipRect = current.clipRect.intersect(bounds),
-                                accumulatedAlpha = if (visibility is NodeVisibilityHidden) 0f else current.accumulatedAlpha,
-                            )
-                            nested.add(checkNotNull(next.snapshotChild(geometry.mount(native, rect), next)))
-                        }
-                    }
-                    return node.copy(id = ids.getValue(node.id), bounds = bounds.toRect(),
-                        visibility = visibility, children = nested.takeIf { it.isNotEmpty() })
-                }
-                roots.mapTo(children, ::convert)
+        ctx.defer(requestTree(engine)) { roots ->
+            if (!ctx.isActive() || !host.isAttachedToWindow || host.attachedFlutterEngine !== engine) {
+                throw MobileUseException(ErrorCode.TIMEOUT, "Flutter host changed during capture")
             }
-            ::merge
-        })
+            val ids = mutableMapOf<Int, Int>()
+            fun register(node: RawNode) {
+                check(ids.put(node.id, ctx.registry.idFor(node)) == null)
+                node.children?.forEach(::register)
+            }
+            roots.forEach(::register)
+            val mounted = mutableSetOf<View>()
+            fun convert(node: RawNode): RawNode {
+                if (!ctx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Flutter capture cancelled")
+                val rect = with(node.bounds) {
+                    RectF(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat())
+                }
+                val bounds = geometry.map(rect)
+                val local = when (val value = node.visibility) {
+                    is NodeVisibilityBlocked -> value.copy(byId = ids.getValue(value.byId))
+                    else -> value
+                }
+                val visibility = if (local is NodeVisibilityHidden || bounds.empty) local
+                    else current.visibility(bounds, node.actions.isNotEmpty(), ctx.registry) ?: local
+                val nested = node.children.orEmpty().mapTo(mutableListOf(), ::convert)
+                val platformId = (node.ext?.get("platformViewId") as? JsonNumber)?.toInt()
+                if (platformId != null) {
+                    val native = checkNotNull(engine.platformViewsControllerDelegator.getPlatformViewById(platformId))
+                    if (mounted.add(native)) {
+                        val next = current.copy(
+                            clipRect = current.clipRect.intersect(bounds),
+                            accumulatedAlpha = if (visibility is NodeVisibilityHidden) 0f else current.accumulatedAlpha,
+                        )
+                        nested.add(checkNotNull(next.snapshotChild(geometry.mount(native, rect), next)))
+                    }
+                }
+                return node.copy(
+                    id = ids.getValue(node.id),
+                    bounds = bounds.toRect(),
+                    visibility = visibility,
+                    children = nested.takeIf { it.isNotEmpty() },
+                )
+            }
+            roots.mapTo(children, ::convert)
+        }
         return RawNode(
             id = ctx.registry.idFor(host),
             className = host.javaClass.name,

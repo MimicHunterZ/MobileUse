@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobileuse_flutter/mobileuse_flutter.dart';
@@ -95,7 +97,23 @@ class ProductCard extends StatelessWidget {
 Widget page(String scene) {
   switch (scene) {
     case 'transition':
-      return const Text('旧页面');
+      return Center(
+        child: ElevatedButton(
+          onPressed: () => nav.currentState!.pushReplacement(
+            MaterialPageRoute<void>(
+              builder: (_) => const Scaffold(body: Center(child: Text('新页面'))),
+            ),
+          ),
+          child: const Text('旧页面'),
+        ),
+      );
+    case 'timeout':
+      return Center(
+        child: ElevatedButton(
+          onPressed: () => sleep(const Duration(seconds: 3)),
+          child: const Text('暂停'),
+        ),
+      );
     case 'dual-A':
     case 'dual-B':
       return Column(
@@ -132,6 +150,11 @@ Widget page(String scene) {
         child: Column(
           children: [
             const TextField(decoration: InputDecoration(hintText: '邮箱')),
+            IconButton(
+              isSelected: true,
+              onPressed: () {},
+              icon: const Icon(Icons.star),
+            ),
             Switch(value: true, onChanged: (v) {}),
             FilledButton(onPressed: () {}, child: const Text('提交')),
             const OutlinedButton(onPressed: null, child: Text('禁用')),

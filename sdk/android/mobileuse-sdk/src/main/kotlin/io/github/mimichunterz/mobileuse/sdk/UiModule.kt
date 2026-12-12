@@ -1,8 +1,6 @@
 package io.github.mimichunterz.mobileuse.sdk
 
 import android.os.SystemClock
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.MobileUseException
@@ -21,6 +19,8 @@ import io.github.mimichunterz.mobileuse.protocol.Point
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /** Discovered through `META-INF/services`; ServiceLoader needs the no-arg constructor. */
 internal class UiModule : MobileUseModule {
@@ -119,15 +119,20 @@ internal class UiModule : MobileUseModule {
         while (true) {
             val pending = snapCtx.takePending()
             if (pending.isEmpty()) break
-            val merges = pending.map { future ->
-                while (!future.isDone) {
-                    try {
-                        future.get(minOf(remaining(), 25L), TimeUnit.MILLISECONDS)
-                    } catch (_: TimeoutException) {
-                        continue
+            val merges = try {
+                pending.map { future ->
+                    while (!future.isDone) {
+                        if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture cancelled")
+                        try {
+                            future.get(minOf(remaining(), 25L), TimeUnit.MILLISECONDS)
+                        } catch (_: TimeoutException) {
+                            continue
+                        }
                     }
+                    future.get()
                 }
-                future.get()
+            } finally {
+                pending.forEach { it.cancel(false) }
             }
             maxId = MainThread.runBlocking(remaining()) {
                 for (merge in merges) {
@@ -137,8 +142,9 @@ internal class UiModule : MobileUseModule {
                 snapCtx.registry.maxIssuedId
             }
         }
-        remaining()
-        return tree.copy(maxLocalId = maxId).toJson()
+        val result = tree.copy(maxLocalId = maxId).toJson()
+        if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture expired")
+        return result
     }
 
     private fun checkNotCancelled(cancellation: RequestCancellation) {

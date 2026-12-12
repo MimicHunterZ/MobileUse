@@ -16,8 +16,8 @@ public class SnapshotContext(
     public fun isActive(): Boolean =
         generation == registry.generation && !abandoned() && !cancellation.isCancelled
 
-    public fun defer(merge: CompletableFuture<() -> Unit>) {
-        pending.add(merge)
+    public fun <T> defer(reply: CompletableFuture<T>, merge: (T) -> Unit) {
+        pending.add(reply.thenApply { value -> { merge(value) } })
     }
 
     public fun takePending(): List<CompletableFuture<() -> Unit>> =
