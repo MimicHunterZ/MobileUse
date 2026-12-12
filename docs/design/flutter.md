@@ -1,6 +1,6 @@
 # Flutter 接入设计记录
 
-> 状态：调研完成，未排期。源码依据为 Flutter 3.47.6。§8 保留接入草案，原型验证后再确定 SPI 和超时策略。
+> 状态：调研完成，Android 首轮原型已验证（§6.1），正式接入未排期。源码依据为 Flutter 3.47.6。§8 保留接入草案，多挂载点与切页验证后再确定 SPI 和超时策略。
 >
 > 范围：只覆盖 UI 快照（`ui.getTree`）。点击等交互暂不讨论。
 
@@ -9,8 +9,8 @@
 | # | 结论 |
 |---|---|
 | F1 | 自研 `FlutterProvider`，拆成两半：Kotlin 半边在 SDK 内，认领 `FlutterView`；Dart 半边是 App 内的 pub 包 `mobileuse_flutter`，负责遍历 Flutter 的树。两半经 MethodChannel 通信。 |
-| F2 | Flutter 子树在 **SDK 内**通过两阶段采集拼进原生树，不在 `mused` 做多源合并。`mused`、协议、压缩、YAML 均不改。 |
-| F3 | 数据源与 Flutter 官方调试工具相同（Element 树 + RenderObject + 语义），但在进程内直接调用，不经 VM Service：结构取 Inspector 摘要树，几何与遮挡照搬 flutter_driver，语义字段与动作读语义节点。 |
+| F2 | Flutter 子树在 **SDK 内**通过两阶段采集拼进原生树，不在 `mused` 做多源合并。`mused`、协议沿用现有结构。压缩问题见 §6.1。 |
+| F3 | 数据源与 Flutter 官方调试工具相同（Element 树 + RenderObject + 语义），但在进程内直接调用，不经 VM Service：直接遍历 Element，Inspector 摘要树作对照，几何与遮挡用坐标变换和命中测试，语义字段与动作读语义节点。 |
 | F4 | Flutter 引擎的无障碍桥（`AccessibilityBridge`）只作兜底，不作主数据源。 |
 | F5 | 当前只支持 debug 构建（摘要树依赖 `--track-widget-creation`）。App 需加一个 pub 依赖并在 `main()` 中初始化一行。 |
 
@@ -117,7 +117,14 @@ await prober.tap(computedFinder);
 
 ### 6.1 原型（scratch 中先行，验证后再入库）
 
-沿用 §4.3 的弹窗 demo，Dart 半边按以下步骤产出 `AsyncSubtree` JSON：
+**首轮实测**（本地分支 `codex/flutter-snapshot-probe`，`8ab18d4`）。Android API 37 arm64 模拟器、Flutter 3.47.6 debug。表单、列表、弹窗、底部面板、浮层、透明遮挡、混排各采 6 次。每页末次 JSON 通过协议校验，使用现有 `serializeTreeYaml` 压缩。
+
+- 宿主遍历至回填首次 12–36 ms，后五次各页中位数 3–12 ms，含 MethodChannel 和 Dart 编码，未走 SDK RPC。暂留 2 s 预算。
+- Inspector 摘要缺少 `ModalBarrier`，自定义 Header 与 Text 共用 RenderBox。直接遍历可识别 5 个编辑按钮及 FAB 的遮挡。混排页按工厂登记的 platformViewId 回挂 TextView，宿主纵向偏移 189 px。
+- 未聚焦输入框的语义缺少 setText。禁用按钮压缩后只剩文字，透明拦截节点被隐藏后 YAML 仍引用其编号。
+- 待测通用 PlatformView 查找、多挂载点、采集中切页、主线程连续占用及独立坐标对照。
+
+**摘要树对照方案**。沿用 §4.3 的弹窗 demo，Dart 半边按以下步骤产出 `AsyncSubtree` JSON：
 
 1. 调 `getRootWidgetSummaryTree(group)` 得到结构、类型名、文字。
 2. 对每个 `valueId` 调 `toObject` 拿到 `Element`，向下找到首个 `RenderBox`。

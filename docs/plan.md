@@ -12,7 +12,7 @@
 | **M1.5 Android 点击** | 未开始 | demo App 跑通「加锁 → 看树 → 搜索 → 点击」，含 `via` / `hit` 与交互后 `@ref` 失效 |
 | **M2 Android 完整** | 未开始 | 覆盖截图、属性、断言、diff、script、source 与设备命令 |
 | **M3 iOS** | 未开始 | 模拟器（iOS 15+）与真机（iOS 17+）跑通 M1/M2 同等命令 |
-| **Flutter 只读** | 调研完成，未排期 | 纯 Flutter 与内嵌 `PlatformView` 页面的 `tree` 输出带 `bounds` / `actions` / `blocked`，`e2e/` 通过 |
+| **Flutter 只读** | 调研完成，首轮原型已验证 | 纯 Flutter 与内嵌 `PlatformView` 页面的 `tree` 输出带 `bounds` / `actions` / `blocked`，`e2e/` 通过 |
 
 ---
 
@@ -112,11 +112,12 @@
 
 ---
 
-## Flutter 只读（调研完成，未排期）
+## Flutter 只读（调研完成，首轮原型已验证）
 
 调研依据与候选方案见 [Flutter 接入设计记录](design/flutter.md)。原型通过后再确定接入方式。
 
-- [ ] **原型**（scratch）：弹窗 demo 中 Dart 半边产出带 `bounds` / `actions` / `blocked` 的子树，经 `mused` 压缩验证（验收项见 design/flutter.md §6.1）
+- [x] Android 宿主与 Flutter 七场景原型，验证 JSON、压缩 YAML 和采集耗时（见 design/flutter.md §6.1）
+- [ ] **补充验证**：多挂载点、切页一致性、通用 PlatformView 查找、独立坐标对照与主线程占用
 - [ ] **SDK 异步采集（候选）**：`AsyncNodeProvider` / `MountContext` / `AsyncSubtree`、主线程外等待与回填、`pages` 贡献、`maxLocalId` 读取时机
 - [ ] **`mobileuse-flutter`**（Kotlin 半边）：认领 `FlutterView`、坐标换算、`PlatformView` 回交
 - [ ] **`sdk/flutter/` pub 包 `mobileuse_flutter`**（Dart 半边）：摘要树 + RenderObject 几何 + `hitTestInView` 遮挡 + 语义字段
