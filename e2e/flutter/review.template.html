@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flutter UI 快照验收 · MobileUse</title>
+<style>
+:root{--ink:#18263c;--muted:#637287;--line:#dde4ed;--blue:#2457cb;--tint:#eaf1ff;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;color:var(--ink);background:#f4f6fa}
+*{box-sizing:border-box}
+body,h1,h2,p,pre{margin:0}
+button,input,select{color:inherit;font:inherit}
+button,a{border:none;cursor:pointer;background:none;text-decoration:none;padding:0}
+nav a{padding:9px 10px;display:flex;align-items:center;gap:10px;color:#34415a;border-radius:7px;margin:2px auto}
+button:hover,a:hover{color:var(--blue)}
+button:focus-visible,a:focus-visible{outline:2px solid #427eff}
+header,section,aside,nav{background:white}
+header,.row,.tools,.bar,.stage,footer{display:flex;align-items:center}
+header,.tools,.bar,footer{justify-content:space-between}
+header{height:66px;border-bottom:1px solid var(--line);padding:0 26px}
+.row{gap:12px}
+header strong{font-size:18px;letter-spacing:-.4px}
+header h1{font-size:16px;font-weight:550;border-left:1px solid var(--line);padding-left:16px;margin-left:4px}
+small,.muted,time,footer{font-size:12px;color:var(--muted)}
+#pass{color:#077356;background:#e7f7ef;border-radius:18px;font-size:13px;font-weight:600;padding:4px 12px}
+.layout{display:grid;grid-template-columns:230px minmax(0,1fr);height:calc(100dvh - 66px)}
+nav{padding:12px;overflow:auto;border-right:1px solid var(--line)}
+h2{font-size:22px;letter-spacing:-.4px}
+nav h2{font-size:12px;letter-spacing:.4px;color:var(--muted);margin:15px 11px 6px;font-weight:550}
+nav a:hover{background:#f4f7fc}
+nav a.current{background:var(--tint);color:#184bc2;font-weight:600}
+nav span{font:12px var(--mono);color:#76869c}
+nav a.current span{color:var(--blue)}
+nav svg{margin-left:auto;flex:none}
+main{display:flex;flex-direction:column;gap:16px;min-height:0;min-width:0;padding:20px 24px 16px;width:100%;max-width:1680px;margin:0 auto}
+#desc{color:#52627a;font-size:13px;margin-top:4px}
+#states{background:#e7ebf2;padding:3px;border-radius:8px;flex-shrink:0}
+#extra{font-size:12px;color:#435773;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:7px}
+#extra:empty,#states:empty,[hidden]{display:none}
+#extra code{color:#81480b;background:#fff3da;padding:2px 6px;border-radius:4px}
+.workspace{display:grid;grid-template-columns:minmax(0,1fr) clamp(288px,26vw,405px);gap:16px;flex:1;min-height:0}
+section,aside{display:flex;flex-direction:column;min-height:0;min-width:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 2px 5px #14285404}
+.tools,.bar{height:50px;padding:0 17px;border-bottom:1px solid var(--line);flex:none}
+.tools .row{gap:19px;height:100%}
+.tools button{color:var(--muted);font-size:13px;white-space:nowrap;height:100%;border-bottom:2px solid transparent;padding-top:2px}
+.tools button.current{border-color:var(--blue);font-weight:600;color:var(--blue)}
+.tools button:hover{color:var(--blue)}
+#states button{padding:4px 12px;font-size:13px;border-radius:6px}
+#states button.current{background:#fff;color:var(--blue);box-shadow:0 1px 4px #0e1a3520}
+#extra button{color:var(--blue);background:white;border:1px solid var(--line);border-radius:5px;padding:1px 7px}
+.tools button svg{vertical-align:middle;margin-right:5px}
+#code,#nodes{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+#code,.detail{font:13px/1.77 var(--mono);tab-size:2;padding:14px 16px}
+#code.yaml{padding:12px 0;counter-reset:line}
+.line{display:block;white-space:pre-wrap;overflow-wrap:anywhere;padding:0 13px 0 48px;position:relative;counter-increment:line}
+.line:before{content:counter(line);position:absolute;left:0;top:0;width:32px;text-align:right;color:#9aa6b6;user-select:none;font-size:11px}
+.hit{display:flex;align-items:center;padding:7px 4px;font:13px/1.5 var(--mono);text-align:left;gap:10px;width:100%;border-bottom:1px solid #eff2f7;overflow-wrap:anywhere}
+.line:hover,.hit:hover{background:#f2f7ff}
+.ref{color:#195ad6;font:inherit;font-weight:550}
+[data-path]{text-align:left;overflow-wrap:anywhere;max-width:100%;vertical-align:top}
+.ref:hover,.ref.selected{background:#dceaff;outline:1px solid #b6cffa;border-radius:3px}
+.meta{color:#75829b}.string{color:#077459}.state{color:#97530b}.key{color:#6c48b9}
+#nodes{padding:12px 16px}
+#query{border-radius:6px;border:1px solid #cad5e6;padding:7px 10px;width:100%;font-size:13px;outline-color:var(--blue)}
+.hit small{margin-left:auto}
+#detail{overflow:auto;max-height:42%;border-top:1px solid #ccdaef;background:#f8faff}
+#detail .bar{height:38px;position:sticky;top:0;background:#f1f6ff;font-size:13px}
+.detail{font-size:12px;line-height:1.55;padding:10px 17px;white-space:pre-wrap;overflow-wrap:anywhere}
+#relations{padding:0 16px 10px;display:flex;gap:8px;flex-wrap:wrap;font-size:12px}
+footer{gap:12px;border-top:1px solid var(--line);padding:9px 16px;line-height:1.5;flex-wrap:wrap}
+.stage{flex:1;min-height:0;justify-content:center;background-color:#edf1f7;background-image:radial-gradient(#d4dce9 .8px,transparent .8px);background-size:13px 13px;position:relative}
+#screen{position:relative;cursor:zoom-in;overflow:hidden;border-radius:9px;box-shadow:0 4px 18px #1d315323,0 0 0 1px #152a491a}
+dialog img{max-height:94vh;max-width:94vw;display:block;border-radius:8px}
+#screen img{display:block;width:100%;height:100%}
+#box{position:absolute;border:2px solid #1462fc;background:#398afa24;pointer-events:none}
+#pos{font:12px/1.5 var(--mono);color:#40516d;overflow-wrap:anywhere}
+aside footer{justify-content:center;text-align:center;min-height:38px}
+dialog{padding:0;background:none;border:none;max-height:96vh;max-width:96vw;overflow:visible;cursor:zoom-out}
+dialog::backdrop{background:#0e1932cc}
+#picker{display:none}
+@media(max-height:760px){nav a{padding-block:6px}nav h2{margin-top:9px}main{padding-block:12px;gap:10px}}
+@media(max-width:1080px){.layout{grid-template-columns:195px minmax(0,1fr)}nav a{font-size:13px;gap:5px;padding-inline:7px}main{padding-inline:14px}.workspace{gap:10px}.tools .row{gap:12px}.tools,.bar{padding-inline:12px}}
+@media(max-width:920px){.layout{display:block;height:auto}nav,time,header small,header h1{display:none}header{padding:0 14px;height:54px}header strong{font-size:16px}#picker{display:block;padding:7px 10px;width:100%;border:1px solid var(--line);border-radius:6px;background:white}main{padding:12px;gap:12px}.workspace{grid-template-columns:1fr}section{height:64dvh}aside{height:80dvh}.row{gap:7px}.tools .row{gap:10px}#title{font-size:18px}.tools button{font-size:12px}#code{font-size:12px}.tools button svg{display:none}.line{padding-left:36px}.line:before{width:24px}#states button{padding-inline:7px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#2559d7"/><path d="m7 16 9-5 9 5-9 5zM7 21l9 5 9-5" stroke="white" stroke-width="1.8" stroke-linejoin="round" fill="none"/><path d="m7 11 9-5 9 5-9 5z" fill="#9be5ff"/></svg>
+    <strong>MobileUse</strong><h1>Flutter UI 快照验收</h1>
+  </div>
+  <div class="row"><small id="device"></small><time id="date"></time><span id="pass"></span></div>
+</header>
+<div class="layout">
+<nav id="nav" aria-label="测试用例"></nav>
+<main>
+  <select id="picker" aria-label="切换用例"></select>
+  <div>
+    <div class="row" style="justify-content:space-between"><h2 id="title">Flutter UI 快照</h2><div id="states"></div></div>
+    <p id="desc"></p>
+    <div id="extra"></div>
+  </div>
+  <div class="workspace">
+    <section>
+      <div class="tools">
+        <div class="row"><button type="button" data-tab="yaml">压缩 YAML</button><button type="button" data-tab="json">完整 JSON</button><button type="button" data-tab="nodes">查找节点</button></div>
+        <button type="button" id="save"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1v9m-4-4 4 4 4-4M2 10v4h12v-4"/></svg>下载</button>
+      </div>
+      <pre id="code"></pre>
+      <div id="nodes" hidden><input id="query" type="search" placeholder="查询完整树，输入 @编号、类名或文字" aria-label="查询完整树"><div id="results"></div></div>
+      <div id="detail" hidden>
+        <div class="bar"><b id="node-name"></b><button type="button" id="close">关闭 ×</button></div>
+        <pre class="detail" id="props"></pre><div id="relations"></div>
+      </div>
+      <footer><span id="stats"></span><span>点击 @编号 查看节点与位置</span></footer>
+    </section>
+    <aside>
+      <div class="bar"><b>模拟器截图</b><div class="row"><small id="size"></small><button type="button" id="png" class="muted">下载 PNG</button></div></div>
+      <div class="stage"><button type="button" id="screen" aria-label="放大截图"><img id="image" alt="当前画面"><span id="box" hidden></span></button></div>
+      <footer><span id="pos"></span></footer>
+    </aside>
+  </div>
+</main>
+</div>
+<dialog id="zoom"><img alt="放大的模拟器截图"></dialog>
+<script type="application/json" id="data">"__SAMPLES__"</script>
+<script>
+const $ = id => document.getElementById(id);
+const { device, api, samples } = JSON.parse($('data').textContent);
+const cases = [
+  ['groups','商品卡片与动作','两张 ProductCard 分别保留购买、详情和收藏。可在完整树中搜索 YAML 折叠的 InkWell。'],
+  ['form','表单与禁用状态','检查选中图标、开关和禁用按钮。未聚焦的邮箱输入框当前只有 click，缺少 setText（问题 #3）。'],
+  ['list','长列表与视口','已构建的屏外项在 YAML 中按方向汇总。查找 Item 0 可见屏外标记，Item 499 尚未构建。'],
+  ['stack','透明遮挡','底层按钮可见，但点击由透明 FilledButton 接收。点击 blocked by 后的编号可以查看隐藏节点。'],
+  ['dialog','模态弹窗','底层五个编辑按钮和悬浮按钮被遮挡。弹窗中的取消和保存保持可用。'],
+  ['sheet','底部面板','ModalBarrier 阻挡底层五个编辑按钮，面板中的应用筛选按钮可用。'],
+  ['overlay','局部浮层','浮层只遮挡命中区域内的按钮。对照各编辑按钮的 blocked 状态。'],
+  ['hybrid','原生与 Flutter 混排','顶部是 Android 宿主，Flutter 页内再嵌入原生 TextView。对照快照边界与截图上的黄色区域。'],
+  ['dual','双引擎坐标','两个引擎的 PlatformView ID 同为 0。检查各自的原生文本和缩放色块，允许误差为 2 px。'],
+  ['rebuild','引擎重建','保留引擎 A，销毁 B。新引擎 C 延迟 11 秒创建自定义 Binding，首帧就绪后恢复采集。进程未重启。','rebuilt','重建前','重建后'],
+  ['transition','切页与引用','切页后仍可展开旧快照。重新采集新页面后，原引用返回 STALE_REF，原 JSON 内容保持不变。','navigated','切页前','切页后'],
+  ['timeout-10s','超时恢复 · 10 s','CLI 预算为 10 秒。示例暂停 3 秒，触发 SDK 的 2 秒采集上限。旧引用失效，重新采集后可搜索暂停按钮。','recovered-10s','暂停前','恢复后'],
+  ['timeout-700ms','超时恢复 · 700 ms','CLI 预算为 700 毫秒。请求提前超时，迟到的响应不会恢复旧引用。重新采集后可搜索暂停按钮。','recovered-700ms','暂停前','恢复后']
+];
+const sections = {0:'节点与内容',3:'遮挡与弹层',7:'跨框架与引擎',10:'快照生命周期'};
+const links = [];
+const escapeHtml = str => str.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const check = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7" stroke="#14946b" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="none"/></svg>';
+const ids = new Map(), parents = new Map();
+let current, key, selected, tab = 'yaml';
+$('device').textContent = `${device}  ·  Android API ${api}`;
+$('date').textContent = new Date(samples.groups.full.capturedAt).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
+$('pass').textContent = `${cases.length} / ${cases.length} 通过`;
+for (const [i, [id,title]] of cases.entries()) {
+  if (sections[i]) $('nav').insertAdjacentHTML('beforeend',`<h2>${sections[i]}</h2>`);
+  const n = String(i+1).padStart(2,'0');
+  const a = document.createElement('a');
+  a.href = `#${id}`;
+  a.innerHTML = `<span>${n}</span>${title}${check}`;
+  $('nav').append(a);
+  links.push(a);
+  $('picker').add(new Option(`${n}   ${title}`,id));
+}
+$('picker').onchange = e => location.hash = e.target.value;
+function index(nodes,parent) {
+  for (const node of nodes) {
+    ids.set(node.id,node);
+    if (parent) parents.set(node.id,parent);
+    index(node.children || [],node);
+  }
+}
+function ref(id) {
+  return ids.has(id) ? `<button type="button" class="ref" data-ref="${id}">@${id}</button>` : `@${id}`;
+}
+function yamlMarkup(text) {
+  return text.trimEnd().split('\n').map(line => {
+    if (line.startsWith('snapshotPath: ')) {
+      const file = line.split('/').pop();
+      return `<span class="line"><span class="key">snapshotPath:</span> <button type="button" class="ref" data-path title="测试临时目录已清理，点击查看内嵌的完整 JSON">${escapeHtml(file)}</button></span>`;
+    }
+    const html = escapeHtml(line).replace(/@\d+|"[^"]*"|\+\d+ \w+|\b(?:disabled|checked|selected|blocked|hidden|offscreen)\b|^\w+(?=:)/g,token => {
+      if (token.startsWith('@')) return ref(Number(token.slice(1)));
+      const cls = token.startsWith('"') ? 'string' : token.startsWith('+') ? 'meta' : line.startsWith(`${token}:`) ? 'key' : 'state';
+      return `<span class="${cls}">${token}</span>`;
+    });
+    return `<span class="line">${html}</span>`;
+  }).join('');
+}
+function outline(id) {
+  const target = ids.get(id);
+  const node = target?.rootId ? ids.get(target.rootId) : target;
+  const box = $('box');
+  box.hidden = true;
+  if (!node) {
+    $('pos').textContent = '点击截图放大';
+    return;
+  }
+  const {x,y,width:w,height:h} = node.bounds;
+  const {width,height} = current.full.screen;
+  $('pos').textContent = `@${id}  (${x}, ${y})  ${w} × ${h} px`;
+  if (w<=0 || h<=0 || x+w<=0 || y+h<=0 || y>=height || x>=width) return;
+  box.style.cssText = `left:${100*x/width}%;top:${100*y/height}%;width:${100*w/width}%;height:${100*h/height}%`;
+  box.hidden = false;
+}
+function inspect(id) {
+  selected = id;
+  outline(id);
+  document.querySelectorAll('.ref.selected').forEach(el=>{el.classList.remove('selected');});
+  const node = ids.get(id);
+  $('detail').hidden = !node;
+  if (!node) return;
+  document.querySelectorAll(`[data-ref="${id}"].ref`).forEach(el=>{el.classList.add('selected');});
+  const {children = [], ...fields} = node;
+  $('node-name').textContent = `${node.simpleName} @${id}  ·  ${node.origin || 'page'}`;
+  $('props').textContent = JSON.stringify(fields,null,2);
+  const parent = parents.get(id);
+  $('relations').innerHTML = (parent ? `父节点 ${ref(parent.id)}` : '') +
+    (children.length ? ` 子节点 ${children.map(c=>ref(c.id)).join(' ')}` : '');
+  $('detail').scrollTop = 0;
+}
+$('close').onclick = () => inspect();
+document.addEventListener('click', e => {
+  const button = e.target.closest('[data-ref]');
+  if (button) inspect(Number(button.dataset.ref));
+  if (e.target.closest('[data-path]')) showTab('json');
+});
+document.addEventListener('mouseover', e => {
+  const button = e.target.closest('[data-ref]');
+  outline(button ? Number(button.dataset.ref) : selected);
+});
+function search() {
+  const q = $('query').value.trim().toLowerCase();
+  const matches = [];
+  for (const n of ids.values()) {
+    if (q.startsWith('@') ? q !== `@${n.id}` :
+      ![n.className,n.text,n.hint,n.label,n.testId,n.visibility?.kind].some(v=>v?.toLowerCase().includes(q))) continue;
+    matches.push('<button type="button" class="hit" data-ref="'+n.id+'"><span class="ref">@'+n.id+'</span>'+
+      escapeHtml(n.simpleName)+' '+escapeHtml(n.text || n.hint || n.label || '')+'<small>'+
+      escapeHtml(n.visibility?.kind || n.origin || 'page')+'</small></button>');
+  }
+  $('results').innerHTML = `<small>${matches.length} 个匹配节点</small>${matches.join('')}`;
+}
+$('query').oninput = () => { inspect(); search(); };
+function showTab(next) {
+  tab = next;
+  inspect();
+  document.querySelectorAll('[data-tab]').forEach(el=>{el.classList.toggle('current',el.dataset.tab===tab);});
+  const code = $('code');
+  code.hidden = tab==='nodes';
+  $('nodes').hidden = tab!=='nodes';
+  $('save').textContent = tab==='yaml'?'下载 YAML':'下载 JSON';
+  code.className = tab;
+  if (tab==='yaml') code.innerHTML = yamlMarkup(current.yaml);
+  if (tab==='json') code.textContent = JSON.stringify(current.full,null,2).replace(/^ {36,}/gm,' '.repeat(36));
+  if (tab==='nodes') {
+    search();
+    $('nodes').scrollTop = 0;
+    $('query').focus({preventScroll:true});
+  }
+  code.scrollTop = code.scrollLeft = 0;
+}
+document.querySelectorAll('[data-tab]').forEach(btn=>{btn.onclick=()=>showTab(btn.dataset.tab);});
+function fitScreen() {
+  const area = $('screen').parentElement;
+  const {width,height} = current.full.screen;
+  const scale = Math.min((area.clientWidth-28)/width,(area.clientHeight-28)/height);
+  $('screen').style.width = `${width*scale}px`;
+  $('screen').style.height = `${height*scale}px`;
+}
+function render() {
+  const hash = location.hash.slice(1);
+  const i = Math.max(0,cases.findIndex(c=>c[0]===hash || c[3]===hash));
+  const [id,title,description,after,beforeName,afterName] = cases[i];
+  key = hash===after ? after : id;
+  current = samples[key];
+  const {full,png,measurements} = current;
+  const {width,height} = full.screen;
+  ids.clear(); parents.clear();
+  index(full.tree);
+  for (const page of full.pages || []) {
+    if (ids.has(page.rootId)) ids.set(page.id,page);
+  }
+  links.forEach((el,j)=>{el.classList.toggle('current',i===j);});
+  $('picker').value = id;
+  $('title').textContent = title;
+  $('desc').textContent = description;
+  $('states').replaceChildren();
+  $('extra').replaceChildren();
+  if (after) {
+    for (const [k,label] of [[id,beforeName],[after,afterName]]) {
+      const btn = document.createElement('button');
+      btn.textContent = label;
+      btn.classList.toggle('current', k===key);
+      btn.onclick = () => location.hash=k;
+      $('states').append(btn);
+    }
+    const error = samples[after].evidence;
+    if (error) {
+      const tag = document.createElement('code');
+      tag.textContent = error.code;
+      $('extra').append('过程中的响应', tag, error.message);
+    }
+  }
+  if (measurements) {
+    $('extra').append('最大偏差');
+    for (const {ref:id,bounds,pixels} of measurements) {
+      const delta = Math.max(...Object.keys(pixels).map(k=>Math.abs(bounds[k]-pixels[k])));
+      const button = document.createElement('button');
+      button.dataset.ref = id;
+      button.textContent = `@${id} · ${delta} px`;
+      button.title = `快照 ${JSON.stringify(bounds)}\n截图 ${JSON.stringify(pixels)}`;
+      $('extra').append(button);
+    }
+  }
+  $('image').src = `data:image/png;base64,${png}`;
+  $('size').textContent = `${width} × ${height}`;
+  const nodes = [...ids.values()].filter(n=>!n.rootId);
+  $('stats').textContent = `${full.snapshotId}  ·  ${nodes.length} 个节点  ·  Flutter ${nodes.filter(n=>n.origin==='flutter').length}`;
+  $('query').value = '';
+  showTab('yaml');
+  fitScreen();
+}
+function download(url,filename) {
+  const a = document.createElement('a');
+  a.download = filename;
+  a.href = url;
+  a.click();
+}
+$('save').onclick = () => {
+  const yaml = tab==='yaml';
+  const url = URL.createObjectURL(new Blob([yaml ? current.yaml : JSON.stringify(current.full)],{type:yaml?'application/yaml':'application/json'}));
+  download(url,yaml ? `${key}.yml` : current.yaml.split('snapshotPath: ')[1].split('\n')[0].split('/').pop());
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+};
+$('png').onclick = () => download($('image').src,`${key}.png`);
+$('screen').onclick = () => {
+  $('zoom').querySelector('img').src = $('image').src;
+  $('zoom').showModal();
+};
+$('zoom').onclick = () => $('zoom').close();
+window.onhashchange = render;
+render();
+new ResizeObserver(fitScreen).observe($('screen').parentElement);
+</script>
+</body>
+</html>

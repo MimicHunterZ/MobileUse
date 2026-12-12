@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -501,6 +501,26 @@ describe("Android demo App end-to-end", () => {
   if (process.env.MUSE_E2E_FLUTTER === "1")
     describe("Flutter", () => {
       const app = "dev.mobileuse.snapshot_demo";
+      const reportFile = process.env.MUSE_FLUTTER_REPORT;
+      const samples: Record<
+        string,
+        { yaml: string; full: unknown; png: string; evidence?: unknown; measurements?: unknown }
+      > = {};
+      const screenshot = () =>
+        execFileSync("adb", ["-s", device, "exec-out", "screencap", "-p"], {
+          maxBuffer: 16 * 1024 * 1024,
+        });
+
+      function snapshot(key: string, evidence?: unknown) {
+        const yaml = tree("--app", app);
+        const { snapshotId, snapshotPath } = parseYaml(yaml);
+        const full = JSON.parse(readFileSync(snapshotPath, "utf8"));
+        expect(full.snapshotId).toBe(snapshotId);
+        const png = reportFile ? screenshot() : undefined;
+        if (png) samples[key] = { yaml, full, png: png.toString("base64"), evidence };
+        return { yaml, full, snapshotId, snapshotPath, png };
+      }
+
       beforeAll(() => {
         adb(device, "shell", "am", "force-stop", APP_ID);
         adb(
@@ -512,9 +532,13 @@ describe("Android demo App end-to-end", () => {
       });
       afterAll(() => {
         adb(device, "shell", "am", "force-stop", app);
+        if (reportFile) {
+          const api = adb(device, "shell", "getprop", "ro.build.version.sdk").trim();
+          writeFileSync(reportFile, JSON.stringify({ device, api, samples }));
+        }
       });
 
-      async function capture(scene: string) {
+      async function capture(scene: string, key = scene) {
         adb(
           device,
           "shell",
@@ -538,10 +562,8 @@ describe("Android demo App end-to-end", () => {
           )
           .toBe(true);
         await sleep(1100);
-        const yaml = tree("--app", app);
-        const { snapshotId, snapshotPath } = parseYaml(yaml);
-        const full = JSON.parse(readFileSync(snapshotPath, "utf8"));
-        expect(full.snapshotId).toBe(snapshotId);
+        const result = snapshot(key);
+        const { full, snapshotId, snapshotPath } = result;
         const nodes = flatten(full.tree);
         const ids = new Set(nodes.map((n) => n.id));
         expect(ids.size).toBe(nodes.length);
@@ -556,7 +578,7 @@ describe("Android demo App end-to-end", () => {
           expect(data.tree[0].id).toBe(id);
           return data.tree[0];
         };
-        return { yaml, full, nodes, byClass, expand, snapshotId, snapshotPath };
+        return { ...result, nodes, byClass, expand };
       }
 
       it("retains product groups, nested actions and searchable folded nodes", async () => {
@@ -634,19 +656,14 @@ describe("Android demo App end-to-end", () => {
       });
 
       it.each(["hybrid", "dual"])("matches %s screenshot within 2 px", async (scene) => {
-        const { full, yaml } = await capture(scene);
+        const { full, yaml, png } = await capture(scene);
         if (scene === "hybrid") expect(yaml).toContain("Android / Native host");
-        verifyPixels(
-          scene,
-          full,
-          execFileSync("adb", ["-s", device, "exec-out", "screencap", "-p"], {
-            maxBuffer: 16 * 1024 * 1024,
-          }),
-        );
+        const measurements = verifyPixels(scene, full, png ?? screenshot());
+        if (samples[scene]) samples[scene].measurements = measurements;
       });
 
       it("recovers after a slow engine replacement with a custom binding and Zone", async () => {
-        const { nodes, snapshotId } = await capture("dual");
+        const { nodes, snapshotId } = await capture("dual", "rebuild");
         const primary = requireNode(
           nodes.find((n) => n.text === "dual-A"),
           "restart button",
@@ -654,17 +671,18 @@ describe("Android demo App end-to-end", () => {
         const pid = adb(device, "shell", "pidof", app);
         tapNode(device, primary);
         const refresh = () => museJson("tree", "--format", "json", "--app", app).body;
+        let pending: unknown;
         await expect
-          .poll(() => refresh().error, { timeout: 5000 })
+          .poll(() => (pending = refresh().error), { timeout: 5000 })
           .toMatchObject({
             code: "NOT_FOUND",
             message: "Flutter snapshot channel not ready",
           });
         await expect.poll(() => refresh().ok, { timeout: 20000, interval: 500 }).toBe(true);
-        const next = parseYaml(tree("--app", app));
+        const next = snapshot("rebuilt", pending);
         expect(next.snapshotId).not.toBe(snapshotId);
         expect(adb(device, "shell", "pidof", app)).toBe(pid);
-        const full = JSON.parse(readFileSync(next.snapshotPath, "utf8"));
+        const { full } = next;
         const hosts = flatten(full.tree).filter((n) => n.simpleName === "FlutterView");
         expect(hosts).toHaveLength(2);
         for (const [i, tag] of ["dual-A", "dual-C"].entries()) {
@@ -688,13 +706,13 @@ describe("Android demo App end-to-end", () => {
         tapNode(device, old);
         await sleep(700);
         expect(expand(old.id).text).toBe("旧页面");
-        expect(tree("--app", app)).toContain("新页面");
+        expect(snapshot("navigated").yaml).toContain("新页面");
         expect(JSON.parse(readFileSync(snapshotPath, "utf8"))).toEqual(full);
         expect(museJson("tree", `@${old.id}`, "--app", app).body.error.code).toBe("STALE_REF");
       });
 
       it.each(["10s", "700ms"])("rejects delayed replies with a %s CLI budget", async (budget) => {
-        const { nodes } = await capture("timeout");
+        const { nodes } = await capture("timeout", `timeout-${budget}`);
         const pause = requireNode(
           nodes.find((n) => n.text === "暂停"),
           "pause button",
@@ -705,7 +723,7 @@ describe("Android demo App end-to-end", () => {
         expect(museJson("tree", `@${pause.id}`, "--app", app).body.error.code).toBe("STALE_REF");
         await sleep(3200);
         expect(museJson("tree", `@${pause.id}`, "--app", app).body.error.code).toBe("STALE_REF");
-        const next = parseYaml(tree("--app", app));
+        const next = snapshot(`recovered-${budget}`, failed.error);
         await sleep(350);
         const found = museJson("find", "暂停", "--app", app).body.data;
         expect(found.snapshotId).toBe(next.snapshotId);
