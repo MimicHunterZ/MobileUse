@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import type { RawNode } from "../protocol/schema/ui.ts";
+import { verifyPixels } from "./flutter/pixels.mjs";
 
 /**
  * Structural e2e against the demo App on a real device or emulator.
@@ -497,4 +498,143 @@ describe("Android demo App end-to-end", () => {
       expect(flatten(current.tree).some((node) => node.text === "底层点击次数：1")).toBe(true);
     },
   );
+  if (process.env.MUSE_E2E_FLUTTER === "1")
+    describe("Flutter", () => {
+      const app = "dev.mobileuse.snapshot_demo";
+      beforeAll(() => {
+        adb(device, "shell", "am", "force-stop", APP_ID);
+        adb(
+          device,
+          "install",
+          "-r",
+          join(ROOT, "e2e/flutter/build/snapshot_demo/build/app/outputs/flutter-apk/app-debug.apk"),
+        );
+      });
+      afterAll(() => {
+        adb(device, "shell", "am", "force-stop", app);
+      });
+
+      async function capture(scene: string) {
+        adb(
+          device,
+          "shell",
+          "am",
+          "start",
+          "-S",
+          "-W",
+          "--es",
+          "scene",
+          scene,
+          "-n",
+          `${app}/.MainActivity`,
+        );
+        await expect
+          .poll(
+            () =>
+              museJson("apps", "-d", device).body.data.apps.some(
+                (entry: { appId: string }) => entry.appId === app,
+              ),
+            { timeout: 20000 },
+          )
+          .toBe(true);
+        await sleep(1100);
+        const yaml = tree("--app", app);
+        const { snapshotId, snapshotPath } = parseYaml(yaml);
+        const full = JSON.parse(readFileSync(snapshotPath, "utf8"));
+        expect(full.snapshotId).toBe(snapshotId);
+        const nodes = flatten(full.tree);
+        const ids = new Set(nodes.map((n) => n.id));
+        expect(ids.size).toBe(nodes.length);
+        for (const n of nodes) {
+          if (n.visibility?.kind === "blocked") expect(ids.has(n.visibility.byId)).toBe(true);
+        }
+        const byClass = (name: string) => nodes.filter((n) => n.simpleName === name);
+        const expand = (id: number) => {
+          const data = museJson("tree", `@${id}`, "--full", "--format", "json", "--app", app).body
+            .data;
+          expect(data).toMatchObject({ snapshotId, snapshotPath });
+          expect(data.tree[0].id).toBe(id);
+          return data.tree[0];
+        };
+        return { yaml, full, nodes, byClass, expand, snapshotId, snapshotPath };
+      }
+
+      it("retains product groups, nested actions and searchable folded nodes", async () => {
+        const { yaml, byClass, nodes, expand, snapshotId, snapshotPath } = await capture("groups");
+        expect(yaml.match(/ProductCard @/g)).toHaveLength(2);
+        expect(yaml).toMatch(/\+\d+ folded/);
+        for (const [i, card] of byClass("ProductCard").entries()) {
+          const entries = flatten([card]);
+          expect(entries.flatMap((n) => (n.text ? [n.text] : []))).toEqual([
+            i === 0 ? "键盘" : "鼠标",
+            "¥299",
+            "加入购物车",
+            "详情",
+            "收藏",
+          ]);
+          expect(
+            entries.filter((n) => n.actions.includes("click")).map((n) => n.simpleName),
+          ).toEqual(["ElevatedButton", "GestureDetector", "TextButton"]);
+        }
+        expect(nodes.find((n) => n.text === "保留隐藏内容")?.visibility?.kind).toBe("hidden");
+        expect(yaml).not.toContain("InkWell");
+        const ink = requireNode(byClass("InkWell")[0], "InkWell");
+        const found = museJson("find", "--class", "InkWell", "--app", app).body.data;
+        expect(found).toMatchObject({ snapshotId, snapshotPath });
+        expect(found.matches[0].ref).toBe(`@${ink.id}`);
+        expect(expand(ink.id).simpleName).toBe("InkWell");
+      });
+
+      it("keeps disabled controls and their child text", async () => {
+        const { yaml, byClass } = await capture("form");
+        expect(yaml).toMatch(/OutlinedButton @\d+ \[disabled[^\n]*\n +.*Text @.*"禁用"/);
+        const disabled = byClass("OutlinedButton")[0];
+        expect(disabled?.actions).toEqual([]);
+        expect(disabled?.text).toBeUndefined();
+        expect(yaml).toContain('hint="邮箱"');
+        expect(yaml).toMatch(/Switch @\d+ \[checked/);
+      });
+
+      it("resolves a hidden blocker in the frozen tree", async () => {
+        const { yaml, byClass, expand } = await capture("stack");
+        const blocker = requireNode(byClass("FilledButton")[0], "transparent button");
+        expect(yaml).toContain(`blocked by @${blocker.id} (FilledButton)`);
+        expect(yaml).toMatch(/\+\d+ hidden/);
+        expect(yaml).not.toContain("透明拦截");
+        expect(expand(blocker.id).visibility.kind).toBe("hidden");
+      });
+
+      it("distinguishes cached rows from unbuilt rows", async () => {
+        const { nodes, yaml } = await capture("list");
+        expect(nodes.find((n) => n.text === "Item 0")?.visibility?.kind).toBe("offscreen");
+        expect(nodes.some((n) => n.text === "Item 499")).toBe(false);
+        expect(yaml).toMatch(/\+\d+ above/);
+        expect(yaml).toMatch(/\+\d+ below/);
+      });
+
+      it.each(["dialog", "sheet", "overlay"])("resolves blockers in %s", async (scene) => {
+        const { byClass, yaml } = await capture(scene);
+        const blocked = byClass("ElevatedButton").filter((n) => n.visibility?.kind === "blocked");
+        if (scene === "overlay") expect(blocked.length).toBeGreaterThan(0);
+        else expect(blocked).toHaveLength(5);
+        expect(byClass("FilledButton")[0]?.visibility).toBeUndefined();
+        if (scene === "dialog") {
+          expect(byClass("FloatingActionButton")[0]?.visibility?.kind).toBe("blocked");
+          expect(byClass("TextButton")[0]?.visibility).toBeUndefined();
+          expect(yaml).toContain("保存修改？");
+        } else expect(yaml).toContain(scene === "sheet" ? "应用筛选" : "浮层操作");
+      });
+
+      it.each(["hybrid", "dual"])("matches %s screenshot within 2 px", async (scene) => {
+        const { full, yaml } = await capture(scene);
+        if (scene === "hybrid") expect(yaml).toContain("Android / Native host");
+        verifyPixels(
+          scene,
+          full,
+          execFileSync("adb", ["-s", device, "exec-out", "screencap", "-p"], {
+            maxBuffer: 16 * 1024 * 1024,
+          }),
+        );
+      });
+    });
 });

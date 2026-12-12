@@ -137,6 +137,7 @@ function shouldKeepNode(
 ): boolean {
   if (isRoot) return true;
   if (pageAnchorIds.has(node.id)) return true;
+  if (node.role === "group" || !node.state.enabled) return true;
   if (node.actions.length > 0) return true;
   if (getDisplayText(node) !== undefined) return true;
   if (node.label !== undefined && node.label.length > 0) return true;
