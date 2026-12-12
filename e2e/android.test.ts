@@ -16,6 +16,26 @@ const ROOT = resolve(import.meta.dirname, "..");
 const CLI = join(ROOT, "packages/cli/dist/bin.mjs");
 const APK = join(ROOT, "sdk/android/demo-app/build/outputs/apk/debug/demo-app-debug.apk");
 const APP_ID = "io.github.mimichunterz.mobileuse.demo";
+const CASE_IDS = [
+  ...Array.from({ length: 34 }, (_, index) => `A${String(index + 1).padStart(2, "0")}`),
+  ...Array.from({ length: 8 }, (_, index) => `B${String(index + 1).padStart(2, "0")}`),
+];
+const NATIVE_CASE_IDS = new Set([
+  "A01",
+  "A17",
+  "A20",
+  "A22",
+  "A27",
+  "A30",
+  "B01",
+  "B02",
+  "B03",
+  "B04",
+  "B05",
+  "B06",
+  "B07",
+  "B08",
+]);
 
 function adb(device: string, ...args: string[]): string {
   return execFileSync("adb", ["-s", device, ...args], { encoding: "utf8" });
@@ -297,6 +317,26 @@ describe("Android demo App end-to-end", () => {
       expect(sub).toContain("提交");
     },
   );
+
+  it("opens every dedicated Android case and captures its page tree", async () => {
+    for (const caseId of CASE_IDS) {
+      await launch(["--es", "case_id", caseId], ".debug.CaseScenarioActivity");
+      const response = museJson("tree", "--full", "--format", "json");
+      expect(response.code, `${caseId}: ${JSON.stringify(response.body)}`).toBe(0);
+      expect(response.body.data.pages[0].simpleName, caseId).toBe("CaseScenarioActivity");
+      const nodes = flatten(response.body.data.tree);
+      expect(
+        nodes.some((node) => node.text?.includes(caseId)),
+        caseId,
+      ).toBe(true);
+      if (!NATIVE_CASE_IDS.has(caseId)) {
+        expect(
+          nodes.some((node) => node.origin === "compose"),
+          caseId,
+        ).toBe(true);
+      }
+    }
+  });
 
   it("dialog: lower window collapses as blocked", async () => {
     await launch(["--ez", "show_dialog", "true"]);
