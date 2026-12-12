@@ -1,4 +1,5 @@
 ---
+
 name: mobileuse-android-demo-review
 description: 在 MobileUse 仓库生成或刷新 Android View、Compose 和 Flutter 示例的离线 HTML 验收报告。用于对照设备截图、压缩 YAML 和完整 JSON，按节点编号定位控件，检查混排、弹窗、遮挡及引擎重建。
 ---
