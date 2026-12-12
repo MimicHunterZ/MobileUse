@@ -1,12 +1,11 @@
-package io.github.mimichunterz.mobileuse.sdk
+package io.github.mimichunterz.mobileuse.core
 
 import android.graphics.Matrix
 import android.graphics.RectF
 import android.view.View
-import io.github.mimichunterz.mobileuse.core.RectPx
 import kotlin.math.roundToInt
 
-internal class ViewGeometry private constructor(val bounds: RectPx, private val matrix: Matrix?) {
+public class ViewGeometry private constructor(val bounds: RectPx, private val matrix: Matrix?) {
     fun child(parent: View, view: View): ViewGeometry {
         val x = view.left - parent.scrollX
         val y = view.top - parent.scrollY

@@ -16,6 +16,7 @@ import io.github.mimichunterz.mobileuse.core.OverlayBlocker
 import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
+import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibility

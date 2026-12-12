@@ -1,9 +1,12 @@
 plugins {
     id("com.android.application")
     kotlin("android")
+    kotlin("plugin.compose")
 }
 
 android {
+    buildFeatures { compose = true }
+    packaging.resources.merges += "META-INF/services/io.github.mimichunterz.mobileuse.core.NodeProvider"
     namespace = "io.github.mimichunterz.mobileuse.demo"
     compileSdk = 35
 
@@ -11,6 +14,7 @@ android {
         applicationId = "io.github.mimichunterz.mobileuse.demo"
         minSdk = 26
         targetSdk = 35
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "0.1.0"
     }
@@ -32,5 +36,11 @@ android {
 }
 
 dependencies {
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    releaseCompileOnly("androidx.compose.runtime:runtime:1.7.8")
     debugImplementation(project(":mobileuse-sdk"))
+    debugImplementation(project(":mobileuse-compose"))
+    debugImplementation("androidx.activity:activity:1.9.3")
+    debugImplementation("androidx.compose.material:material:1.7.8")
 }

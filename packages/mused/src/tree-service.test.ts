@@ -80,7 +80,12 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     const leaf = makeNode({ id: 10, simpleName: "Button", text: "确认", actions: ["click"] });
     let wrapped: RawNode = leaf;
     for (let i = 9; i >= 4; i--) {
-      wrapped = makeNode({ id: i, simpleName: "FrameLayout", children: [wrapped] });
+      wrapped = makeNode({
+        id: i,
+        simpleName: "FrameLayout",
+        source: "adapter:Layout",
+        children: [wrapped],
+      });
     }
     const raw: UiGetTreeResult = {
       screen: baseScreen,

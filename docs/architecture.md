@@ -301,7 +301,7 @@ interface NodeAdapter<T> {                              // 用组件的公开 AP
 | `mobileuse-compose` | ComposeProvider |
 | `mobileuse-gradle-plugin` | 只对 debug variant 插桩，记录源码定位的调用点 |
 
-宿主接入：`debugImplementation("io.github.mimichunterz:mobileuse-sdk:<v>")`，按需应用 Gradle 插件。
+宿主接入：`debugImplementation("io.github.mimichunterz:mobileuse-sdk:<v>")`，Compose 宿主另加 `debugImplementation("io.github.mimichunterz:mobileuse-compose:<v>")`。多个 Provider 共存时按 [demo-app](../sdk/android/demo-app/build.gradle.kts) 合并 ServiceLoader 注册文件。
 
 **iOS**（SPM，iOS 15+）
 

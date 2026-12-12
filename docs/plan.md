@@ -8,7 +8,7 @@
 |---|---|---|
 | **M0 骨架** | 已完成 | monorepo、协议 schema + 三端 codegen、`packages/rpc`、CI，三端生成类型可编译 |
 | **M1 Android View 只读** | 已完成 | demo App 跑通「加锁 → 看树 → 子树 → 搜索」，`e2e/` 结构断言通过 |
-| **M1.2 Android 多框架混排与 Compose 只读** | 进行中 | `NodeProvider` 混排 SPI 完备 + `mobileuse-compose` 落地；View ↔ Compose 双向混排 demo 与 `e2e/` 通过 |
+| **M1.2 Android 多框架混排与 Compose 只读** | 已完成 | `NodeProvider` 混排 SPI 完备 + `mobileuse-compose` 落地；View ↔ Compose 双向混排 demo 与 `e2e/` 通过 |
 | **M1.5 Android 点击** | 未开始 | demo App 跑通「加锁 → 看树 → 搜索 → 点击」，含 `via` / `hit` 与交互后 `@ref` 失效 |
 | **M2 Android 完整** | 未开始 | 覆盖截图、属性、断言、diff、script、source 与设备命令 |
 | **M3 iOS** | 未开始 | 模拟器（iOS 15+）与真机（iOS 17+）跑通 M1/M2 同等命令 |
@@ -42,7 +42,7 @@
   - `AppLink`（按需扫描 `/proc/net/unix`、单向心跳 `ping`/`pong`）
   - `LockManager`（设备锁、续期、TTL、串行队列、`DEVICE_BUSY`）
   - `RefSpace`（按 App 全局递增 `@ref`、旧快照 `STALE_REF`、越界 `NOT_FOUND`）
-  - `tree-service`（单遍后序压缩、`--full` / `--depth`、裸 YAML 1.2 与 JSON + `counters` 输出、初版环形缓存，M1.2 计划改为单份）
+  - `tree-service`（单遍后序压缩、`--full` / `--depth`、裸 YAML 1.2 与 JSON + `counters` 输出、初版环形缓存，M1.2 已改为单份）
   - `find`（完整树多条件 AND 搜索）
 - [x] **CLI**：`daemon status|stop`、`devices`、`apps`、`lock` / `unlock` / `locks`、`tree`、`find`，统一 JSON 信封与退出码映射
 - [x] **验证与 demo**：`pnpm run check`（28 TS 单测）、Android/Swift 编译与单测、`e2e/android.test.ts` 真机/模拟器结构断言
@@ -53,14 +53,14 @@
 
 ---
 
-## M1.2 Android 多框架混排与 Compose 只读（进行中）
+## M1.2 Android 多框架混排与 Compose 只读（已完成）
 
-> 目标：在进入交互层前将只读快照内核与多框架混排 SPI 底座封板，避免 M1.5 `getTapPoint` / `NodeHandle` 返工。详细架构设计以 [commands/tree.md](commands/tree.md) 为单一真源，具体修复与实施检查单见 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md)。
+> 已在 API 37 模拟器、Compose 1.7.8 上验证。详细架构设计以 [commands/tree.md](commands/tree.md) 为单一真源，具体修复与实施检查单见 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md)。
 
-- [ ] **当前快照**：按 [ADR-0001](adr/0001-current-snapshot.md) 每个 App 仅缓存当前完整树，完整 JSON 落盘并返回 `snapshotPath`。
-- [ ] **只读内核加固、冻结快照与多框架混排 SPI**（协议、`mobileuse-core`、`mobileuse-sdk`、`mused`、`cli`）：按 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md) 落地纯冻结快照（`tree @ref`/`find` 读缓存）、`origin`/`source` 拆分、`maxLocalId` 上报、无软预算截断、窗口排序与跨窗口遮挡、DFS 增量坐标与分屏原点、`TraversalContext` 统一分发与轻量 `NodeHandle`
-- [ ] **`mobileuse-compose` 新模块**：ServiceLoader 自动发现、`ComposeProvider` 认领 `AndroidComposeView`、未合并语义树采集、轻量 `ComposeNodeHandle` 与 `AndroidView` 双向回交
-- [ ] **demo 与验收**：`demo-app` 增加 View ↔ Compose 双向混排页面，补齐单测与 `e2e/android.test.ts`（含 `pages`、`NodeAdapter`、`NodeProvider`、`A11ySupport`、混排与子树验收）
+- [x] **当前快照**：按 [ADR-0001](adr/0001-current-snapshot.md) 每个 App 仅缓存当前完整树，完整 JSON 落盘并返回 `snapshotPath`。
+- [x] **只读内核加固、冻结快照与多框架混排 SPI**（协议、`mobileuse-core`、`mobileuse-sdk`、`mused`、`cli`）：按 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md) 落地纯冻结快照（`tree @ref`/`find` 读缓存）、`origin`/`source` 拆分、`maxLocalId` 上报、无软预算截断、窗口排序与跨窗口遮挡、DFS 增量坐标与分屏原点、`TraversalContext` 统一分发与轻量 `NodeHandle`
+- [x] **`mobileuse-compose` 新模块**：ServiceLoader 自动发现、`ComposeProvider` 认领 `AndroidComposeView`、未合并语义树采集、轻量 `ComposeNodeHandle` 与 `AndroidView` 双向回交
+- [x] **demo 与验收**：`demo-app` 增加 View ↔ Compose 双向混排页面，补齐单测与 `e2e/android.test.ts`（含 `pages`、`NodeAdapter`、`NodeProvider`、`A11ySupport`、混排与子树验收）
 
 ---
 

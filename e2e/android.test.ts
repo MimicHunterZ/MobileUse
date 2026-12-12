@@ -71,9 +71,19 @@ describe("Android demo App end-to-end", () => {
     return res.stdout;
   };
 
-  const launch = async (extraArgs: string[] = []) => {
+  const launch = async (extraArgs: string[] = [], activity = ".MainActivity") => {
     adb(device, "shell", "am", "force-stop", APP_ID);
-    adb(device, "shell", "am", "start", "-W", "-n", `${APP_ID}/.MainActivity`, ...extraArgs);
+    adb(
+      device,
+      "shell",
+      "am",
+      "start",
+      "-W",
+      "--activity-clear-task",
+      "-n",
+      `${APP_ID}/${activity}`,
+      ...extraArgs,
+    );
     for (let i = 0; i < 30; i++) {
       const apps = museJson("apps", "-d", device).body;
       if (apps.ok && apps.data.apps.some((a: { appId: string }) => a.appId === APP_ID)) return;
@@ -89,6 +99,7 @@ describe("Android demo App end-to-end", () => {
   };
 
   beforeAll(async () => {
+    adb(device, "shell", "am", "force-stop", APP_ID);
     adb(device, "install", "-r", APK);
     await launch();
     const lock = museJson("lock", "-d", device, "--note", "e2e");
@@ -100,6 +111,19 @@ describe("Android demo App end-to-end", () => {
     if (lockId) muse("unlock");
     muse("daemon", "stop");
     rmSync(home, { recursive: true, force: true });
+  });
+
+  it("captures on first find, then invalidates references when a refresh fails", async () => {
+    const first = museJson("find", "--id", "input_user").body.data;
+    const ref = first.matches[0].ref;
+    expect(parseYaml(tree(ref)).snapshotPath).toBe(first.snapshotPath);
+    adb(device, "shell", "input", "keyevent", "KEYCODE_HOME");
+    try {
+      await expect.poll(() => museJson("tree").body.error?.code).toBe("APP_NOT_FOREGROUND");
+      expect(museJson("tree", ref).body.error.code).toBe("STALE_REF");
+    } finally {
+      await launch();
+    }
   });
 
   it("tree: valid YAML, separated text fields, label omitted when equal to text", () => {
@@ -227,6 +251,52 @@ describe("Android demo App end-to-end", () => {
     expect(bars.map((n) => n.text)).toEqual(["图表甲", "图表乙"]);
     expect(new Set(bars.map((n) => n.id)).size).toBe(2);
   });
+
+  it.each([false, true])(
+    "captures mixed Compose and AndroidView nodes with transform=%s",
+    async (transform) => {
+      await launch(["--ez", "transform", String(transform)], ".debug.ComposeActivity");
+      const yaml = tree();
+      const { snapshotPath, snapshotId } = parseYaml(yaml);
+      const nodes = flatten(JSON.parse(readFileSync(snapshotPath, "utf8")).tree);
+      const byTag = (tag: string) => nodes.find((n) => n.testId === tag);
+      const button = byTag("submit");
+      expect(button).toMatchObject({
+        simpleName: "Compose.Button",
+        origin: "compose",
+        actions: ["click"],
+        visibility: { kind: "blocked", inferred: true },
+      });
+      expect(button?.text).toBeUndefined();
+      expect(button?.children?.[0]?.text).toBe("提交");
+      expect(byTag("input")?.actions).toContain("setText");
+      expect(byTag("input")?.text).toBe("alice");
+      expect(byTag("enabled")?.state.checked).toBe(true);
+      expect(byTag("list")?.state.scrollable).toBe(true);
+      expect(byTag("clipped")?.visibility).toMatchObject({ kind: "offscreen", direction: "below" });
+      for (const [tag, text] of [
+        ["interop", "内嵌原生文本"],
+        ["partial", "部分裁剪"],
+      ] as const) {
+        const mount = byTag(tag);
+        const native = mount?.children?.[0];
+        expect(native).toMatchObject({ text, origin: "view" });
+        expect(native?.bounds).toEqual(mount?.bounds);
+        expect(native?.visibility).toBeUndefined();
+      }
+      const root = nodes.find((n) => n.origin === "compose");
+      for (const text of ["重叠原生1", "重叠原生2"]) {
+        expect(nodes.filter((n) => n.text === text)).toHaveLength(1);
+        expect(root?.children?.some((n) => n.text === text)).toBe(true);
+      }
+      const find = museJson("find", "--id", "submit").body.data;
+      expect(find.snapshotId).toBe(snapshotId);
+      expect(find.matches[0].ref).toBe(`@${button?.id}`);
+      const sub = tree(find.matches[0].ref, "--full");
+      expect(parseYaml(sub).snapshotPath).toBe(snapshotPath);
+      expect(sub).toContain("提交");
+    },
+  );
 
   it("dialog: lower window collapses as blocked", async () => {
     await launch(["--ez", "show_dialog", "true"]);

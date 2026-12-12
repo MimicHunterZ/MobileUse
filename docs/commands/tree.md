@@ -246,7 +246,7 @@ M1.2 覆盖 Android View、Compose、无障碍虚拟节点和组件适配器。F
 ### 5.1 当前快照与完整 JSON
 每个 App 在 `mused` 内存中至多保留一份完整树，包含 `screen`、`pages` 和采集时间。采集成功后分配递增的 `snapshotId`，缓存读取复用该标识。快照失效即释放，计数器独立维护（§4.4）。
 
-每次完整采集（含无缓存时的 `find`）在压缩和深度截断前，将完整 JSON 写入 `~/.mobileuse/artifacts/` 下的独立文件，沿用截图的滚动清理规则，跳过当前快照文件。文件包含 `snapshotId`、采集时间、`screen`、`pages`（如有）及完整 `tree`，编号与页面、遮挡引用统一换算为对外编号，坐标统一为屏幕 px。
+每次完整采集（含无缓存时的 `find`）在压缩和深度截断前，将完整 JSON 写入 `~/.mobileuse/artifacts/` 下的独立文件，按文件时间保留最近 20 份 JSON，清理时跳过各 App 当前快照文件。文件包含 `snapshotId`、采集时间、`screen`、`pages`（如有）及完整 `tree`，编号与页面、遮挡引用统一换算为对外编号，坐标统一为屏幕 px。
 
 默认 YAML 和 JSON 结果用 `snapshotPath` 返回绝对路径。子树查询和搜索复用原路径。历史文件仅供查阅，旧引用仍按 §4.4 失效。见 [ADR-0001](../adr/0001-current-snapshot.md)。
 
