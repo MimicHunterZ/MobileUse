@@ -1,0 +1,4 @@
+interface:
+  display_name: "MobileUse 文档维护"
+  short_description: "按代码和验收结果同步项目架构、命令契约、术语表与决策记录"
+  default_prompt: "使用 $mobileuse-docs 核对本次变更和现有文档，更新受影响的内容并验证。"
