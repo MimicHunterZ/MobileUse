@@ -11,8 +11,10 @@ flutter create --overwrite --platforms android --empty --no-pub --org dev.mobile
 cd "$app"
 cp "$src/main.dart" lib/
 cp "$src/MainActivity.kt" android/app/src/main/kotlin/dev/mobileuse/snapshot_demo/
-flutter pub add --offline mobileuse_flutter --path="$sdk/flutter/mobileuse_flutter"
+flutter pub add --offline mobileuse_flutter --path="$sdk/flutter/mobileuse_flutter" ||
+    flutter pub add mobileuse_flutter --path="$sdk/flutter/mobileuse_flutter"
 sed -i.bak 's/minSdk = flutter.minSdkVersion/minSdk = 26/' android/app/build.gradle.kts
+rm android/app/build.gradle.kts.bak
 cat >>android/app/build.gradle.kts <<GRADLE
 dependencies {
     debugImplementation(files("$sdk/android/mobileuse-protocol/build/libs/mobileuse-protocol-0.1.0.jar"))

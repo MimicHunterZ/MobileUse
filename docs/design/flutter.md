@@ -1,6 +1,6 @@
 # Flutter 接入设计记录
 
-> 状态：调研完成，Android 两轮原型已验证（§6.1），正式接入未排期。源码依据为 Flutter 3.47.6。§8 保留接入草案，正式 SPI 待定，超时策略留待真实业务验证。
+> Android Debug 只读快照已接入。当前行为见[架构](../architecture.md)与[接入说明](../../sdk/flutter/README.md)。下文保留 Flutter 3.47.6 调研、原型结果和早期方案。
 >
 > 范围：只覆盖 UI 快照（`ui.getTree`）。点击等交互暂不讨论。
 
@@ -149,22 +149,15 @@ await prober.tap(computedFinder);
 
 另测 Android 宿主端到端耗时，分别记录 Dart 遍历与序列化、MethodChannel 往返、原生拼接和主线程连续占用。对比直接遍历 Element 的结果，验证滚动、缩放和多个挂载点下的节点归属。
 
-### 6.2 入库（原型通过后）
+### 6.2 Android 接入结果
 
-- [ ] SDK：异步采集流程（`AsyncNodeProvider`、`MountContext`、`AsyncSubtree`、回填、`pages` 贡献），候选设计见 §8.1。
-- [ ] SDK：`mobileuse-flutter` 模块（Kotlin 半边）：认领 `FlutterView`、坐标换算、`PlatformView` 回交。
-- [ ] `sdk/flutter/`：pub 包 `mobileuse_flutter`（Dart 半边）。
-- [ ] demo 与 `e2e/`：纯 Flutter 页面 + 内嵌 `PlatformView` 场景。
+`SnapshotContext.defer` 支持异步子树，沿用同步 `NodeProvider` 接口。可选模块 `mobileuse-flutter` 以 `compileOnly` 引入对应引擎的 Flutter embedding，Dart 包 `mobileuse_flutter` 在每个引擎注册采集通道。超时返回 `TIMEOUT`，宿主解绑或更换引擎时丢弃旧回复。首版不检查帧或路由版本。
 
-## 7. 待确认问题
+## 7. 后续问题
 
-1. Kotlin 半边如何依赖 Flutter embedding：`compileOnly` Flutter 官方 Maven 仓库中的 embedding 产物，还是全用反射？
-2. Android SDK 经 JVMTI 动态注入时，Kotlin 半边与 pub 包的 Android 侧代码在类加载上如何协作（注入的 dex 与 App 自带的 Flutter 插件不在同一个 ClassLoader）。
-3. 异步挂载点超时时，整份快照报 `TIMEOUT`，还是允许把该挂载点标记为“未采集”并返回其余部分（需改协议）。
-4. 多挂载点如何检测宿主重挂及同路由内的内容变化。
-5. release 包是否需要支持：需要的话，退路是不用摘要树，直接遍历 Element 树或读语义树。
+动态注入、release 支持与严格跨帧一致性留待后续评估。
 
-## 8. 接入草案（SPI 待定）
+## 8. 原型阶段接入草案
 
 ### 8.1 异步挂载点（WebView / Flutter）
 

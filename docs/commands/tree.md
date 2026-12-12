@@ -216,7 +216,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 
 ### 4.7 多框架混排机制（M1.2）
 
-M1.2 覆盖 Android View、Compose、无障碍虚拟节点和组件适配器。Flutter 的采集方式留待[原型验证](../design/flutter.md)，同步混排支持多层嵌套，如 `View → Compose → AndroidView → CustomProvider → View`。
+Android 支持 View、Compose、无障碍虚拟节点、组件适配器和可选的 Flutter 子树。同步混排支持多层嵌套，如 `View → Compose → AndroidView → CustomProvider → View`。
 
 1. **不可变遍历上下文 `TraversalContext`（框架无关）**
    - 随 `NodeProvider.snapshot(mount, ctx, traversal)` 向下传递，**覆盖窗口根与所有子节点**（纯冻结快照下 `tree @ref` 直接查 `mused` 缓存，SDK 无需维护脆弱的“单节点沿父链反推上下文”路径）：
@@ -241,6 +241,11 @@ M1.2 覆盖 Android View、Compose、无障碍虚拟节点和组件适配器。F
      - `blocked`：透传外层 `modalBlocker`；其余可交互节点结合外层 `traversal.overlayBlockers` 与 Compose 同级高绘制序可交互节点（裁剪后屏幕矩形）做中心点推断（`inferred: true`）。
    - **回挂 `AndroidView`**：用公开 `ViewGroup` API 枚举原生子视图，按未裁剪屏幕矩形匹配语义节点（容差 1～2 px）。仅在双方唯一匹配时调用 `snapshotChild` 挂回对应节点。歧义项和未匹配项挂到 Compose 根下，每个原生视图只出现一次。
 
+5. **Android Flutter 只读快照**
+   - 每个 `FlutterView` 通过所属引擎的 MethodChannel 请求完整 Element 树。所有已挂载节点保留各自编号，包括共享绘制对象的包装层、隐藏内容和视口外缓存项。未构建的列表项不入树。
+   - Dart 根据创建位置和多项独立内容标记 `role: "group"`，把语义动作归给对应控件。中心点命中测试用于定位遮挡者。透明拦截者可通过遮挡引用展开。
+   - Android 按挂载点重编节点和遮挡引用，将宿主局部物理像素转换为屏幕物理像素。通过所属引擎的 `PlatformViewsControllerDelegator` 查找原生视图，再交给 View 遍历。详见[接入与验收](../../sdk/flutter/README.md)。
+
 ## 5. `mused` 侧压缩算法与裸 YAML 序列化
 
 ### 5.1 当前快照与完整 JSON
@@ -259,6 +264,7 @@ M1.2 覆盖 Android View、Compose、无障碍虚拟节点和组件适配器。F
 4. **整层 `blocked` 折叠**：由 §4.5 模态窗口短路整层标记为 `blocked` 的窗口/容器，折叠为单行摘要：`<simpleName> @<id> [blocked[?] by @<byId>, +<N> nodes]`（`N` 为被折叠的压缩前可见节点数）。
 5. **节点保留条件**（满足任一即保留）：
    - 可交互：`actions` 非空；
+   - 业务分组（`role === "group"`）和禁用控件（`state.enabled === false`）。
    - 带信息：`text` / `label` / `hint` / `value` 非空（空字符串 `""` 不算）；`testId` 单独存在不算（大量布局容器带 resource id，算入会让折叠失效），可用 `find --id` 定位；
    - 结构性：窗口根、滚动容器（`state.scrollable`）、弹窗、Tab、外部 `NodeProvider` 挂载点（通过节点与父节点的 `origin` 切换自动识别，同框架内部纯布局节点照常走统一压缩）、被 `pages` 中 `rootId` 引用的页面锚点（保证 `root=@ref` 在压缩树中始终可对应）；
    - 单个被遮挡的可见节点（保留并附 `blocked[?] by @<byId> (<byName>)`）。

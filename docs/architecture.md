@@ -13,7 +13,7 @@ MobileUse 让 AI Agent 像人一样**使用手机**：读懂运行中 App 的 UI
 | `muse` CLI：看树、搜索、属性、断言、截图、交互、源码定位、JS 探针 | 实时预览与可视化控制 |
 | `mused`：设备与 App 发现、设备锁、命令路由、输入分发 | 视频流 / 录屏 |
 | Android（adb）、iOS 真机（iOS 17+，WDA + devicectl + usbmux）与模拟器（iOS 15+，simctl + SimHID/WDA） | 页面变化订阅 |
-| Android SDK：View + Compose；iOS SDK：UIKit | App 内合成触摸（iOS）；SwiftUI / WebView / Flutter |
+| Android SDK：View、Compose、可选 Flutter 只读快照；iOS SDK：UIKit | App 内合成触摸（iOS）；SwiftUI / WebView |
 
 **设计原则**
 
@@ -229,7 +229,8 @@ flowchart TB
   MODS --> NS["NodeProvider SPI"]
   NS --> S1["ViewProvider / UIKitProvider"]
   NS --> S2["ComposeProvider"]
-  NS --> S3["以后：SwiftUI / WebView / Flutter"]
+  NS --> S3["FlutterProvider（Android Debug）"]
+  NS --> S4["以后：SwiftUI / WebView"]
 ```
 
 - **Module**：`name`、`version`、`methods`、`onAttach(ctx)`、`onDetach()`。Android 通过 ServiceLoader 自动发现，iOS 通过注册表自动发现。
@@ -238,7 +239,9 @@ flowchart TB
 
 ### 8.2 节点模型、NodeProvider 与 NodeAdapter
 
-M1.2 以 Android View 与 Compose 的同步混排为范围。Flutter 的采集与拼接方式留待[原型验证](design/flutter.md)，WebView 在接入时单独评估。
+Android View 与 Compose 同步采集。可选的 [FlutterProvider](../sdk/flutter/README.md) 在主线程遍历时记录宿主几何、可见性上下文和所属引擎，向每个引擎并发请求 Element 树。工作线程等待回包，主线程校验宿主后回填子树。所有挂载点共享 2 秒采集预算。任一挂载点失败时整次采集失败。
+
+同一次请求内允许各框架在不同帧采样。SDK 只返回合并后的完整结果，沿用 `ui.getTree` 与 `RawNode`。刷新开始时 `mused` 作废旧引用，后续局部展开和搜索共用新快照。
 
 两个扩展接口，粒度不同：
 
