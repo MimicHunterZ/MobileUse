@@ -161,6 +161,14 @@ await prober.tap(computedFinder);
 - 临时工程副本添加 Dart 插件和 Android Debug 依赖，`dartPluginClass` 注册后等待宿主初始化 Binding。原工程文件哈希不变，重建安装后 `muse tree`、`find` 可用。忽略节点编号，两条路径的 262 个 Flutter 节点逐项一致。
 - 优先评估临时构建以保留完整混排能力。自动注册时机、多引擎、路径依赖及自定义构建配置仍需覆盖。正式接入方式见 §6.2。
 
+### 6.4 已集成 Android SDK，免 Dart 包
+
+同分支 `93bba1a`，示例 APK 已包含原生 SDK 与 FlutterProvider。通过匹配源码的 `flutter attach` 为每个主 isolate 注册采集回调，原生 SDK 沿用 MethodChannel 合并子树。此原型依赖示例的库导入环境。
+
+- 单引擎混排和双引擎均通过 CLI 采集、搜索、局部展开和旧引用失效检查。两个引擎的 PlatformView ID 均为 0，回挂正确，截图边界误差 ≤ 1 px。
+- 调试连接断开后，同进程仍可重新采集。冷启动后回调丢失，实测首次采集返回 `TIMEOUT`，重新注册后恢复。正式接入需区分通道未就绪与采集超时。
+- 未集成 Android SDK 的已安装应用目前只验证了 §6.3 的 Flutter 子树读取。
+
 ## 7. 后续问题
 
 动态注入、release 支持与严格跨帧一致性留待后续评估。
