@@ -8,19 +8,17 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.ProgressBar
 import io.github.mimichunterz.mobileuse.core.NodeHandle
+import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
+import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
-import io.github.mimichunterz.mobileuse.protocol.NodeVisibility
-import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityBlocked
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
-import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityOffscreen
-import io.github.mimichunterz.mobileuse.protocol.OffscreenDirection
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.Rect
-import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 /**
  * Lightweight handle for an accessibility virtual node. Holds only a [WeakReference] to its
@@ -31,15 +29,17 @@ internal class A11yVirtualNodeHandle(
     val virtualViewId: Int,
 ) : NodeHandle {
     private val hostRef = WeakReference(hostView)
-    internal lateinit var snapshotNode: RawNode
+    override val target: Any? get() = hostRef.get()
 
-    val hostView: View?
-        get() = hostRef.get()
-
-    override val target: Any?
-        get() = hostRef.get()
-
-    override fun describe(): RawNode = snapshotNode
+    @Suppress("DEPRECATION")
+    override fun isAlive(): Boolean {
+        val host = hostRef.get()?.takeIf { it.isAttachedToWindow } ?: return false
+        return runCatching {
+            val info = host.accessibilityNodeProvider?.createAccessibilityNodeInfo(virtualViewId) ?: return false
+            info.recycle()
+            true
+        }.getOrDefault(false)
+    }
 }
 
 internal data class A11yFallbackFields(
@@ -134,10 +134,7 @@ internal object A11ySupport {
      */
     fun snapshotVirtualChildren(
         hostView: View,
-        screenRect: AndroidRect,
-        clipRect: AndroidRect,
-        scrollBounds: AndroidRect?,
-        modalBlocker: Pair<Int, String>?,
+        traversal: TraversalContext,
         ctx: SnapshotContext,
     ): List<RawNode> {
         val provider = try {
@@ -169,10 +166,7 @@ internal object A11ySupport {
                 virtualId = virtualId,
                 depth = 1,
                 visited = visited,
-                screenRect = screenRect,
-                clipRect = clipRect,
-                scrollBounds = scrollBounds,
-                modalBlocker = modalBlocker,
+                traversal = traversal,
                 ctx = ctx,
             )?.let { result.add(it) }
         }
@@ -185,10 +179,7 @@ internal object A11ySupport {
         virtualId: Int,
         depth: Int,
         visited: MutableSet<Int>,
-        screenRect: AndroidRect,
-        clipRect: AndroidRect,
-        scrollBounds: AndroidRect?,
-        modalBlocker: Pair<Int, String>?,
+        traversal: TraversalContext,
         ctx: SnapshotContext,
     ): RawNode? {
         if (depth > MAX_VIRTUAL_DEPTH || !visited.add(virtualId)) return null
@@ -246,28 +237,11 @@ internal object A11ySupport {
             safeRecycle(info)
         }
 
-        val visibility: NodeVisibility? = when {
-            !visibleToUser || boundsRect.width() <= 0 || boundsRect.height() <= 0 -> NodeVisibilityHidden
-            !AndroidRect.intersects(boundsRect, clipRect) -> {
-                val refRect = scrollBounds ?: if (clipRect.isEmpty) screenRect else clipRect
-                NodeVisibilityOffscreen(direction = computeOffscreenDirection(boundsRect, refRect))
-            }
-            modalBlocker != null -> {
-                NodeVisibilityBlocked(
-                    byId = modalBlocker.first,
-                    byName = modalBlocker.second,
-                    inferred = true,
-                )
-            }
-            else -> null
-        }
-
-        val hostId = ctx.registry.idFor(hostView)
-        val virtualKey = "a11y:$hostId:$virtualId"
-        val (assignedId, rawHandle) = ctx.registry.idForVirtual(virtualKey) {
+        val bounds = RectPx(boundsRect.left, boundsRect.top, boundsRect.right, boundsRect.bottom)
+        val visibility = if (!visibleToUser) NodeVisibilityHidden else traversal.visibility(bounds, actions.isNotEmpty(), ctx.registry)
+        val assignedId = ctx.registry.idForVirtual("a11y", hostView, virtualId.toString()) {
             A11yVirtualNodeHandle(hostView, virtualId)
         }
-        val handle = rawHandle as A11yVirtualNodeHandle
 
         val childrenNodes = if (
             childVirtualIds.isNotEmpty() &&
@@ -283,10 +257,7 @@ internal object A11ySupport {
                     virtualId = childId,
                     depth = depth + 1,
                     visited = visited,
-                    screenRect = screenRect,
-                    clipRect = clipRect,
-                    scrollBounds = scrollBounds,
-                    modalBlocker = modalBlocker,
+                    traversal = traversal,
                     ctx = ctx,
                 )?.let { list.add(it) }
             }
@@ -321,7 +292,6 @@ internal object A11ySupport {
             origin = "a11y",
             children = childrenNodes,
         )
-        handle.snapshotNode = node
         return node
     }
 
@@ -380,16 +350,6 @@ internal object A11ySupport {
     private fun formatNumber(v: Float): String {
         val asInt = v.toInt()
         return if (v == asInt.toFloat()) asInt.toString() else v.toString()
-    }
-
-    private fun computeOffscreenDirection(bounds: AndroidRect, refRect: AndroidRect): OffscreenDirection? {
-        return when {
-            bounds.bottom <= refRect.top -> OffscreenDirection.ABOVE
-            bounds.top >= refRect.bottom -> OffscreenDirection.BELOW
-            bounds.right <= refRect.left -> OffscreenDirection.LEFT
-            bounds.left >= refRect.right -> OffscreenDirection.RIGHT
-            else -> null
-        }
     }
 
     @Suppress("DEPRECATION")

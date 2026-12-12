@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
+import type { RawNode } from "../protocol/schema/ui.ts";
 
 /**
  * Structural e2e against the demo App on a real device or emulator.
@@ -35,6 +36,10 @@ function pickDevice(): string {
     );
   }
   return online[0] as string;
+}
+
+function flatten(roots: RawNode[]): RawNode[] {
+  return roots.flatMap((node) => [node, ...flatten(node.children ?? [])]);
 }
 
 interface CliResult {
@@ -129,6 +134,27 @@ describe("Android demo App end-to-end", () => {
     expect(JSON.parse(readFileSync(view.snapshotPath, "utf8"))).toEqual(full);
   });
 
+  it("routes adapter, provider and accessibility nodes into the same snapshot", () => {
+    const data = museJson("tree", "--full", "--format", "json").body.data;
+    const nodes = flatten(data.tree);
+    expect(nodes.find((n) => n.text === "会员专属")).toMatchObject({
+      origin: "view",
+      source: "adapter:CustomBadgeViewAdapter",
+    });
+    expect(nodes.find((n) => n.testId === "tag_vip")).toMatchObject({
+      origin: "view",
+      source: "adapter:BadgeTagAdapter",
+    });
+    expect(nodes.find((n) => n.testId === "canvas_cta")).toMatchObject({
+      origin: "mock-canvas",
+      actions: ["click"],
+    });
+    const bar = nodes.find((n) => n.text === "Q1营收");
+    expect(bar).toMatchObject({ origin: "a11y", actions: ["click"] });
+    expect(tree(`@${bar?.id}`, "--full")).toContain("Q1营收");
+    expect(new Set(nodes.map((n) => n.id)).size).toBe(nodes.length);
+  });
+
   it("numbering: global across snapshots, old refs are STALE_REF, subtree keeps refs", () => {
     const first = tree();
     const firstRange = refRange(first);
@@ -187,6 +213,19 @@ describe("Android demo App end-to-end", () => {
     expect(stale.body.error.code).toBe("STALE_REF");
     const after = refRange(tree());
     expect(after.min).toBeGreaterThan(before.max);
+  });
+
+  it("applies ancestor transforms, ignores focus-only overlays and scopes virtual IDs", async () => {
+    await launch(["--ez", "geometry", "true"]);
+    const nodes = flatten(museJson("tree", "--full", "--format", "json").body.data.tree);
+    const target = nodes.find((n) => n.text === "覆盖目标");
+    expect(target?.bounds).toMatchObject({ width: 120, height: 90 });
+    const blocker = target?.visibility;
+    if (blocker?.kind !== "blocked") throw new Error("expected transparent overlay");
+    expect(nodes.find((n) => n.id === blocker.byId)?.visibility?.kind).toBe("hidden");
+    const bars = nodes.filter((n) => n.origin === "a11y");
+    expect(bars.map((n) => n.text)).toEqual(["图表甲", "图表乙"]);
+    expect(new Set(bars.map((n) => n.id)).size).toBe(2);
   });
 
   it("dialog: lower window collapses as blocked", async () => {

@@ -30,7 +30,7 @@ internal object WindowRoots {
         }
 
         if (!reflected.isNullOrEmpty()) {
-            return reflected
+            return reflected.sortedBy { (it.layoutParams as? WindowManager.LayoutParams)?.type ?: 0 }
         }
 
         // Fallback to ActivityLifecycleCallbacks tracked windows if reflection fails on custom ROMs
@@ -39,14 +39,15 @@ internal object WindowRoots {
             .filter { it.isAttachedToWindow && it.visibility == View.VISIBLE && it.width > 0 && it.height > 0 }
     }
 
+    fun touchable(root: View): Boolean {
+        val flags = (root.layoutParams as? WindowManager.LayoutParams)?.flags ?: return false
+        return flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE == 0
+    }
+
     fun isModalWindow(root: View): Boolean {
         val lp = root.layoutParams as? WindowManager.LayoutParams ?: return false
-        val notTouchModal = (lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) != 0
-        val notFocusable = (lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0
-        // Dialog / Alert / Modal sub-windows intercept touches outside their bounds
-        return !notTouchModal && !notFocusable &&
-            (lp.type >= WindowManager.LayoutParams.FIRST_SUB_WINDOW ||
-                root.javaClass.simpleName.contains("DecorView"))
+        val excluded = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        return touchable(root) && lp.flags and excluded == 0
     }
 
     private fun ensureHiddenApiExemption() {
@@ -56,6 +57,8 @@ internal object WindowRoots {
                 HiddenApiBypass.addHiddenApiExemptions(
                     "Landroid/view/WindowManagerGlobal;",
                     "Landroid/view/ViewGroup;",
+                    "Landroid/view/View;",
+                    "Landroid/view/View\$ListenerInfo;",
                 )
             } catch (_: Throwable) {
                 // Best effort; fallback handles failure gracefully

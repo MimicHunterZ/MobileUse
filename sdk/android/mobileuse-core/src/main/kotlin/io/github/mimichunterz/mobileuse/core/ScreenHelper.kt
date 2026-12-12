@@ -19,7 +19,7 @@ public object ScreenHelper {
         val rotationEnum: Int
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = wm.currentWindowMetrics.bounds
+            val bounds = wm.maximumWindowMetrics.bounds
             width = bounds.width()
             height = bounds.height()
             rotationEnum = try {

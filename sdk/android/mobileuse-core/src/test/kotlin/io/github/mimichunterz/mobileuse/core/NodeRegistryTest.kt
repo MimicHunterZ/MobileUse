@@ -52,16 +52,22 @@ class NodeRegistryTest {
     fun idForVirtualReusesHandleWithinSnapshotAndClearsOnNewSnapshot() {
         val registry = NodeRegistry()
         registry.beginSnapshot()
-        val (id1, handle1) = registry.idForVirtual("a11y:1:10") { Node("v1") }
-        val (id2, handle2) = registry.idForVirtual("a11y:1:10") { Node("v1-dup") }
-        assertEquals(1, id1)
-        assertEquals(id1, id2)
-        assertSame(handle1, handle2)
-        assertSame(handle1, registry.resolve(id1))
-
+        val host = Node("host")
+        val other = Node("host")
+        val handle = object : NodeHandle {
+            override val target = host
+            override fun isAlive() = true
+        }
+        fun id(mount: Node) = registry.idForVirtual("a11y", mount, "10") {
+            if (mount === host) handle else object : NodeHandle by handle {}
+        }
+        assertEquals(1, id(host))
+        assertEquals(1, id(host))
+        assertEquals(2, id(other))
+        assertSame(handle, registry.resolve(1))
+        assertEquals(2, registry.maxIssuedId)
         registry.beginSnapshot()
-        val (id3, handle3) = registry.idForVirtual("a11y:1:10") { Node("v1-new") }
-        assertEquals(1, id3)
-        assertFalse(handle1 === handle3)
+        assertNull(registry.resolve(1))
+        assertEquals(0, registry.maxIssuedId)
     }
 }

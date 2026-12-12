@@ -1,5 +1,6 @@
 package io.github.mimichunterz.mobileuse.sdk
 
+import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.protocol.OffscreenDirection
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -25,22 +26,22 @@ class TreeLogicTest {
         // Screen / scroll viewport: [0, 100, 1080, 1800]
         assertEquals(
             OffscreenDirection.ABOVE,
-            ViewProvider.computeOffscreenDirection(10, 0, 100, 100, 0, 100, 1080, 1800),
+            RectPx(10, 0, 100, 100).directionFrom(RectPx(0, 100, 1080, 1800)),
         )
         assertEquals(
             OffscreenDirection.BELOW,
-            ViewProvider.computeOffscreenDirection(10, 1800, 100, 1900, 0, 100, 1080, 1800),
+            RectPx(10, 1800, 100, 1900).directionFrom(RectPx(0, 100, 1080, 1800)),
         )
         assertEquals(
             OffscreenDirection.LEFT,
-            ViewProvider.computeOffscreenDirection(-100, 200, 0, 300, 0, 100, 1080, 1800),
+            RectPx(-100, 200, 0, 300).directionFrom(RectPx(0, 100, 1080, 1800)),
         )
         assertEquals(
             OffscreenDirection.RIGHT,
-            ViewProvider.computeOffscreenDirection(1080, 200, 1200, 300, 0, 100, 1080, 1800),
+            RectPx(1080, 200, 1200, 300).directionFrom(RectPx(0, 100, 1080, 1800)),
         )
         assertNull(
-            ViewProvider.computeOffscreenDirection(100, 200, 300, 400, 0, 100, 1080, 1800),
+            RectPx(100, 200, 300, 400).directionFrom(RectPx(0, 100, 1080, 1800)),
         )
     }
 

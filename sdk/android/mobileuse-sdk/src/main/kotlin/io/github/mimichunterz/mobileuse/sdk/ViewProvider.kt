@@ -1,6 +1,5 @@
 package io.github.mimichunterz.mobileuse.sdk
 
-import android.graphics.Rect as AndroidRect
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AbsListView
@@ -13,17 +12,16 @@ import io.github.mimichunterz.mobileuse.core.NodeAdapter
 import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.NodeMetadataBuilder
 import io.github.mimichunterz.mobileuse.core.NodeProvider
-import io.github.mimichunterz.mobileuse.core.ScreenHelper
+import io.github.mimichunterz.mobileuse.core.OverlayBlocker
+import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
+import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibility
-import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityBlocked
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
-import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityOffscreen
-import io.github.mimichunterz.mobileuse.protocol.OffscreenDirection
 import io.github.mimichunterz.mobileuse.protocol.RawNode
-import io.github.mimichunterz.mobileuse.protocol.Rect
+import java.lang.ref.WeakReference
 
 /**
  * @param delegates providers for other UI frameworks embedded in the View tree, highest priority first.
@@ -37,59 +35,41 @@ internal class ViewProvider(
 
     override fun claims(host: Any): Boolean = host is View
 
-    override fun snapshot(mount: Any, ctx: SnapshotContext): RawNode? {
+    override fun snapshot(mount: Any, ctx: SnapshotContext, traversal: TraversalContext): RawNode? {
         val view = mount as? View ?: return null
-        val screenRect = computeScreenRect(view)
-        return snapshotView(
-            view = view,
-            ctx = ctx,
-            screenRect = screenRect,
-            clipRect = screenRect,
-            scrollBounds = null,
-            accumulatedAlpha = 1.0f,
-            modalBlocker = null,
-            overlayBlockers = emptyList(),
-        )
+        return snapshotView(view, ctx, traversal, ViewGeometry.at(view))
     }
 
-    fun snapshotWindow(
-        root: View,
+    fun dispatch(
+        target: Any,
         ctx: SnapshotContext,
-        screenRect: AndroidRect,
-        modalBlocker: Pair<Int, String>?,
-    ): RawNode {
-        return snapshotView(
-            view = root,
-            ctx = ctx,
-            screenRect = screenRect,
-            clipRect = screenRect,
-            scrollBounds = null,
-            accumulatedAlpha = 1.0f,
-            modalBlocker = modalBlocker,
-            overlayBlockers = emptyList(),
-        )
+        traversal: TraversalContext,
+        parent: View?,
+        geometry: ViewGeometry?,
+        parentVisibility: NodeVisibility?,
+    ): RawNode? {
+        if (!ctx.isActive()) return null
+        val delegate = delegates.firstOrNull { it.claims(target) }
+        if (delegate != null) return delegate.snapshot(target, ctx, traversal)
+        if (target !is View) {
+            return snapshotVirtualNode(target, requireNotNull(parent), requireNotNull(geometry).bounds, parentVisibility, ctx, traversal)
+        }
+        if (parent == null || geometry == null || target.parent !== parent) return snapshot(target, ctx, traversal)
+        return snapshotView(target, ctx, traversal, geometry.child(parent, target))
     }
-
-    override fun resolve(localKey: String): NodeHandle? = null
 
     private fun snapshotView(
         view: View,
         ctx: SnapshotContext,
-        screenRect: AndroidRect,
-        clipRect: AndroidRect,
-        scrollBounds: AndroidRect?,
-        accumulatedAlpha: Float,
-        modalBlocker: Pair<Int, String>?,
-        overlayBlockers: List<View>,
+        traversal: TraversalContext,
+        geometry: ViewGeometry,
     ): RawNode {
         val id = ctx.registry.idFor(view)
         val className = view.javaClass.name
         val simpleName = resolveSimpleName(view.javaClass)
 
-        val loc = IntArray(2)
-        view.getLocationOnScreen(loc)
-        val boundsRect = AndroidRect(loc[0], loc[1], loc[0] + view.width, loc[1] + view.height)
-        val effectiveAlpha = accumulatedAlpha * view.alpha
+        val boundsRect = geometry.bounds
+        val effectiveAlpha = if (view.visibility == View.VISIBLE) traversal.accumulatedAlpha * view.alpha else 0f
 
         val scrollable = isScrollableView(view)
         val actions = collectActions(view, scrollable).toMutableList()
@@ -149,141 +129,49 @@ internal class ViewProvider(
             scrollable = if (scrollable) true else null,
         )
 
-        // Tri-state visibility: hidden -> offscreen -> blocked
-        val visibility: NodeVisibility? = when {
-            isHiddenView(view, effectiveAlpha) -> NodeVisibilityHidden
-            !AndroidRect.intersects(boundsRect, clipRect) -> {
-                val refRect = scrollBounds ?: if (clipRect.isEmpty) screenRect else clipRect
-                NodeVisibilityOffscreen(direction = computeOffscreenDirection(boundsRect, refRect))
-            }
-            modalBlocker != null -> {
-                NodeVisibilityBlocked(
-                    byId = modalBlocker.first,
-                    byName = modalBlocker.second,
-                    inferred = true,
-                )
-            }
-            actions.isNotEmpty() -> {
-                inferSiblingBlocker(boundsRect, overlayBlockers, ctx)
-            }
-            else -> null
-        }
-
-        val childrenNodes = if (
-            visibility !is NodeVisibilityHidden &&
-            ctx.isActive()
-        ) {
-            val nextClip = if (view is ViewGroup) {
-                if (view.clipChildren) intersectRect(clipRect, boundsRect) else clipRect
-            } else {
-                intersectRect(clipRect, boundsRect)
-            }
-            val nextScrollBounds = if (scrollable) boundsRect else scrollBounds
-            val list = ArrayList<RawNode>()
+        val current = traversal.copy(accumulatedAlpha = effectiveAlpha)
+        val visibility = current.visibility(boundsRect, actions.isNotEmpty(), ctx.registry)
+        val childrenNodes = ArrayList<RawNode>()
+        if (visibility !is NodeVisibilityHidden && ctx.isActive()) {
+            val clip = if (view is ViewGroup && !view.clipChildren) current.clipRect else current.clipRect.intersect(boundsRect)
+            val next = current.copy(
+                clipRect = clip,
+                scrollBounds = if (scrollable) boundsRect else current.scrollBounds,
+                snapshotChild = { target, childTraversal ->
+                    dispatch(target, ctx, childTraversal, view, geometry, visibility)
+                },
+            )
             if (view is ViewGroup) {
-                val childCount = view.childCount
-                val allChildren = Array(childCount) { view.getChildAt(it) }
-                val drawOrderPos = IntArray(childCount) { -1 }
-                val blockingCandidates = ArrayList<Pair<Int, View>>()
-                if (childCount > 1) {
-                    val visibleIndices = ArrayList<Int>(childCount)
-                    for (i in 0 until childCount) {
-                        val c = allChildren[i]
-                        if (c.visibility == View.VISIBLE && c.width > 0 && c.height > 0) {
-                            visibleIndices.add(i)
-                        }
-                    }
-                    if (visibleIndices.size > 1) {
-                        val zValues = FloatArray(visibleIndices.size) { allChildren[visibleIndices[it]].z }
-                        val sortedPositions = orderIndicesByDrawZ(zValues)
-                        for (drawPos in sortedPositions.indices) {
-                            val origIndex = visibleIndices[sortedPositions[drawPos]]
-                            drawOrderPos[origIndex] = drawPos
-                            val candidate = allChildren[origIndex]
-                            if (isTouchBlockingCandidate(candidate)) {
-                                blockingCandidates.add(drawPos to candidate)
-                            }
-                        }
-                    }
-                }
-
-                for (i in 0 until childCount) {
+                val children = Array(view.childCount) { view.getChildAt(it) }
+                val drawOrder = orderIndicesByDrawZ(FloatArray(children.size) { children[it].z })
+                val positions = IntArray(children.size)
+                val blockers = ArrayList<Pair<Int, OverlayBlocker>>()
+                for (pos in drawOrder.indices.reversed()) {
                     if (!ctx.isActive()) break
-                    val child = allChildren[i]
-                    // Delegate to higher-priority NodeProvider (e.g. ComposeProvider) if claimed
-                    val delegate = delegates.firstOrNull { it.claims(child) }
-                    if (delegate != null) {
-                        delegate.snapshot(child, ctx)?.let { list.add(it) }
-                        continue
-                    }
-                    val childOverlays = if (blockingCandidates.isEmpty() || drawOrderPos[i] < 0) {
-                        overlayBlockers
-                    } else {
-                        val myDrawPos = drawOrderPos[i]
-                        val localAbove = blockingCandidates
-                            .filter { (pos, _) -> pos > myDrawPos }
-                            .map { (_, v) -> v }
-                        when {
-                            localAbove.isEmpty() -> overlayBlockers
-                            overlayBlockers.isEmpty() -> localAbove
-                            else -> localAbove + overlayBlockers
-                        }
-                    }
-                    list.add(
-                        snapshotView(
-                            view = child,
-                            ctx = ctx,
-                            screenRect = screenRect,
-                            clipRect = nextClip,
-                            scrollBounds = nextScrollBounds,
-                            accumulatedAlpha = effectiveAlpha,
-                            modalBlocker = modalBlocker,
-                            overlayBlockers = childOverlays,
-                        ),
-                    )
+                    val index = drawOrder[pos]
+                    positions[index] = pos
+                    val child = children[index]
+                    if (pos == 0 || !isTouchBlockingCandidate(child)) continue
+                    val rect = geometry.child(view, child).bounds.intersect(clip)
+                    if (!rect.empty) blockers.add(pos to OverlayBlocker(rect, resolveSimpleName(child.javaClass)) { it.idFor(child) })
+                }
+                for ((index, child) in children.withIndex()) {
+                    if (!ctx.isActive()) break
+                    val above = blockers.takeWhile { it.first > positions[index] }.map { it.second }
+                    val childCtx = if (above.isEmpty()) next else next.copy(overlayBlockers = next.overlayBlockers + above)
+                    next.snapshotChild(child, childCtx)?.let(childrenNodes::add)
                 }
             }
-            if (matchedAdapter != null && ctx.isActive()) {
+            if (matchedAdapter != null) {
                 @Suppress("UNCHECKED_CAST")
-                val extraChildren = (matchedAdapter as NodeAdapter<Any>).children(view)
-                for (extra in extraChildren) {
+                for (child in (matchedAdapter as NodeAdapter<Any>).children(view)) {
                     if (!ctx.isActive()) break
-                    val delegate = delegates.firstOrNull { it.claims(extra) }
-                    if (delegate != null) {
-                        delegate.snapshot(extra, ctx)?.let { list.add(it) }
-                        continue
-                    }
-                    if (extra is View) {
-                        list.add(
-                            snapshotView(
-                                view = extra,
-                                ctx = ctx,
-                                screenRect = screenRect,
-                                clipRect = nextClip,
-                                scrollBounds = nextScrollBounds,
-                                accumulatedAlpha = effectiveAlpha,
-                                modalBlocker = modalBlocker,
-                                overlayBlockers = overlayBlockers,
-                            ),
-                        )
-                    } else {
-                        list.add(snapshotVirtualNode(extra, boundsRect, visibility, ctx))
-                    }
+                    if (child is View && child.parent === view) continue
+                    next.snapshotChild(child, next)?.let(childrenNodes::add)
                 }
-            } else if (matchedAdapter == null && ctx.isActive()) {
-                val a11yChildren = A11ySupport.snapshotVirtualChildren(
-                    hostView = view,
-                    screenRect = screenRect,
-                    clipRect = nextClip,
-                    scrollBounds = nextScrollBounds,
-                    modalBlocker = modalBlocker,
-                    ctx = ctx,
-                )
-                list.addAll(a11yChildren)
+            } else if (ctx.isActive()) {
+                childrenNodes.addAll(A11ySupport.snapshotVirtualChildren(view, next, ctx))
             }
-            list.takeIf { it.isNotEmpty() }
-        } else {
-            null
         }
 
         return RawNode(
@@ -296,107 +184,22 @@ internal class ViewProvider(
             hint = hint,
             value = value,
             testId = testId,
-            bounds = Rect(
-                x = boundsRect.left.toDouble(),
-                y = boundsRect.top.toDouble(),
-                width = boundsRect.width().toDouble(),
-                height = boundsRect.height().toDouble(),
-            ),
+            bounds = boundsRect.toRect(),
             state = state,
             visibility = visibility,
             actions = actions,
             origin = "view",
             source = source,
             ext = ext,
-            children = childrenNodes,
+            children = childrenNodes.takeIf { it.isNotEmpty() },
         )
-    }
-
-    private fun isHiddenView(view: View, effectiveAlpha: Float): Boolean {
-        return view.visibility != View.VISIBLE ||
-            effectiveAlpha < 0.01f ||
-            view.width <= 0 ||
-            view.height <= 0
-    }
-
-    private fun computeOffscreenDirection(bounds: AndroidRect, refRect: AndroidRect): OffscreenDirection? {
-        return computeOffscreenDirection(
-            left = bounds.left,
-            top = bounds.top,
-            right = bounds.right,
-            bottom = bounds.bottom,
-            refLeft = refRect.left,
-            refTop = refRect.top,
-            refRight = refRect.right,
-            refBottom = refRect.bottom,
-        )
-    }
-
-    private fun intersectRect(a: AndroidRect, b: AndroidRect): AndroidRect {
-        val intersected = AndroidRect(a)
-        return if (intersected.intersect(b)) intersected else AndroidRect(0, 0, 0, 0)
     }
 
     private fun isTouchBlockingCandidate(view: View): Boolean {
         return view.visibility == View.VISIBLE &&
             view.width > 0 &&
             view.height > 0 &&
-            (view.isClickable || view.isLongClickable || view.isFocusable)
-    }
-
-    private fun collectBlockersAboveChild(parent: ViewGroup, targetChild: View): List<View> {
-        val childCount = parent.childCount
-        if (childCount <= 1) return emptyList()
-        val visibleIndices = ArrayList<Int>(childCount)
-        var targetVisibleIdx = -1
-        for (i in 0 until childCount) {
-            val c = parent.getChildAt(i)
-            if (c === targetChild) {
-                targetVisibleIdx = visibleIndices.size
-                visibleIndices.add(i)
-            } else if (c.visibility == View.VISIBLE && c.width > 0 && c.height > 0) {
-                visibleIndices.add(i)
-            }
-        }
-        if (targetVisibleIdx < 0 || visibleIndices.size <= 1) return emptyList()
-        val zValues = FloatArray(visibleIndices.size) { parent.getChildAt(visibleIndices[it]).z }
-        val sortedPositions = orderIndicesByDrawZ(zValues)
-        val targetDrawPos = sortedPositions.indexOf(targetVisibleIdx)
-        if (targetDrawPos < 0 || targetDrawPos == sortedPositions.lastIndex) return emptyList()
-        val result = ArrayList<View>()
-        for (pos in (targetDrawPos + 1) until sortedPositions.size) {
-            val sib = parent.getChildAt(visibleIndices[sortedPositions[pos]])
-            if (isTouchBlockingCandidate(sib)) {
-                result.add(sib)
-            }
-        }
-        return result
-    }
-
-    private fun inferSiblingBlocker(
-        targetBounds: AndroidRect,
-        overlayBlockers: List<View>,
-        ctx: SnapshotContext,
-    ): NodeVisibilityBlocked? {
-        if (overlayBlockers.isEmpty()) return null
-        val cx = targetBounds.centerX()
-        val cy = targetBounds.centerY()
-        val loc = IntArray(2)
-        for (i in overlayBlockers.lastIndex downTo 0) {
-            val blocker = overlayBlockers[i]
-            if (!isTouchBlockingCandidate(blocker)) continue
-            blocker.getLocationOnScreen(loc)
-            val blockerRect = AndroidRect(loc[0], loc[1], loc[0] + blocker.width, loc[1] + blocker.height)
-            if (blockerRect.contains(cx, cy)) {
-                val byId = ctx.registry.idFor(blocker)
-                return NodeVisibilityBlocked(
-                    byId = byId,
-                    byName = resolveSimpleName(blocker.javaClass),
-                    inferred = true,
-                )
-            }
-        }
-        return null
+            (view.isClickable || view.isLongClickable || TouchListenerLookup.hasListener(view))
     }
 
     private fun collectActions(view: View, scrollable: Boolean): List<NodeActionKind> {
@@ -432,11 +235,15 @@ internal class ViewProvider(
 
     private fun snapshotVirtualNode(
         target: Any,
-        parentBounds: AndroidRect,
+        host: View,
+        parentBounds: RectPx,
         parentVisibility: NodeVisibility?,
         ctx: SnapshotContext,
+        traversal: TraversalContext,
     ): RawNode {
-        val id = ctx.registry.idFor(target)
+        val id = ctx.registry.idForAdapterChild(host, target) {
+            AdapterVirtualNodeHandle(host, target)
+        }
         val className = target.javaClass.name
         val simpleName = resolveSimpleName(target.javaClass)
 
@@ -476,7 +283,7 @@ internal class ViewProvider(
                 val list = ArrayList<RawNode>(nested.size)
                 for (child in nested) {
                     if (!ctx.isActive()) break
-                    list.add(snapshotVirtualNode(child, parentBounds, parentVisibility, ctx))
+                    traversal.snapshotChild(child, traversal)?.let(list::add)
                 }
                 list.takeIf { it.isNotEmpty() }
             }
@@ -494,12 +301,7 @@ internal class ViewProvider(
             hint = hint,
             value = value,
             testId = testId,
-            bounds = Rect(
-                x = parentBounds.left.toDouble(),
-                y = parentBounds.top.toDouble(),
-                width = parentBounds.width().toDouble(),
-                height = parentBounds.height().toDouble(),
-            ),
+            bounds = parentBounds.toRect(),
             state = NodeState(enabled = true),
             visibility = parentVisibility,
             actions = emptyList(),
@@ -535,11 +337,6 @@ internal class ViewProvider(
         }
     }
 
-    private fun computeScreenRect(view: View): AndroidRect {
-        val screen = ScreenHelper.currentScreen(view.context)
-        return AndroidRect(0, 0, screen.width, screen.height)
-    }
-
     companion object {
         fun resolveSimpleName(clazz: Class<*>): String {
             var current: Class<*>? = clazz
@@ -560,24 +357,27 @@ internal class ViewProvider(
             indices.sortWith(compareBy<Int>({ zValues[it] }, { it }))
             return IntArray(indices.size) { indices[it] }
         }
+    }
+}
 
-        internal fun computeOffscreenDirection(
-            left: Int,
-            top: Int,
-            right: Int,
-            bottom: Int,
-            refLeft: Int,
-            refTop: Int,
-            refRight: Int,
-            refBottom: Int,
-        ): OffscreenDirection? {
-            return when {
-                bottom <= refTop -> OffscreenDirection.ABOVE
-                top >= refBottom -> OffscreenDirection.BELOW
-                right <= refLeft -> OffscreenDirection.LEFT
-                left >= refRight -> OffscreenDirection.RIGHT
-                else -> null
-            }
-        }
+private class AdapterVirtualNodeHandle(host: View, child: Any) : NodeHandle {
+    private val hostRef = WeakReference(host)
+    private val childRef = WeakReference(child)
+    override val target: Any? get() = childRef.get()
+    override fun isAlive() = hostRef.get()?.isAttachedToWindow == true && target != null
+}
+
+private object TouchListenerLookup {
+    private val fields by lazy {
+        runCatching {
+            val info = View::class.java.getDeclaredField("mListenerInfo").apply { isAccessible = true }
+            val listener = info.type.getDeclaredField("mOnTouchListener").apply { isAccessible = true }
+            info to listener
+        }.getOrNull()
+    }
+
+    fun hasListener(view: View): Boolean {
+        val (info, listener) = fields ?: return false
+        return runCatching { info.get(view)?.let { listener.get(it) } != null }.getOrDefault(false)
     }
 }

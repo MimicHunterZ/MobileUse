@@ -1,16 +1,19 @@
 package io.github.mimichunterz.mobileuse.sdk
 
-import android.graphics.Rect as AndroidRect
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.MobileUseModule
+import io.github.mimichunterz.mobileuse.core.OverlayBlocker
+import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.RequestCancellation
 import io.github.mimichunterz.mobileuse.core.ScreenHelper
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
+import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
+import io.github.mimichunterz.mobileuse.protocol.Point
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
@@ -56,7 +59,7 @@ internal class UiModule : MobileUseModule {
 
             val includeHidden = params.includeHidden ?: true
             val screen = ScreenHelper.currentScreen(ctx.application)
-            val screenRect = AndroidRect(0, 0, screen.width, screen.height)
+            val screenRect = RectPx(0, 0, screen.width, screen.height)
             val registry = ctx.registry
             registry.beginSnapshot()
             val snapCtx = SnapshotContext(registry, includeHidden, cancellation, abandoned)
@@ -68,26 +71,31 @@ internal class UiModule : MobileUseModule {
                 )
             }
 
-            // Determine the topmost modal window index so lower windows short-circuit as blocked
-            val topModalIndex = windowRoots.indexOfLast { idxView ->
-                WindowRoots.isModalWindow(idxView)
+            val windows = windowRoots.map { root ->
+                OverlayBlocker(ViewGeometry.at(root).bounds, ViewProvider.resolveSimpleName(root.javaClass)) {
+                    it.idFor(root)
+                }
             }
-            val topModalInfo: Pair<Int, String>? = if (topModalIndex > 0) {
-                val modalRoot = windowRoots[topModalIndex]
-                registry.idFor(modalRoot) to ViewProvider.resolveSimpleName(modalRoot.javaClass)
-            } else {
-                null
+            val frame = windows.first().bounds
+            val origin = if (frame.left == 0 && frame.top == 0) null else Point(frame.left.toDouble(), frame.top.toDouble())
+            val roots = windowRoots.mapIndexedNotNull { index, root ->
+                if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture cancelled")
+                val clip = screenRect.intersect(windows[index].bounds)
+                val above = (windowRoots.lastIndex downTo index + 1).filter {
+                    WindowRoots.touchable(windowRoots[it]) && !windows[it].bounds.intersect(clip).empty
+                }
+                val modal = above.firstOrNull { WindowRoots.isModalWindow(windowRoots[it]) }
+                val overlays = above.map { windows[it] }
+                val traversal = TraversalContext(screenRect, clip, null, 1f, modal?.let(windows::get), overlays) { child, next ->
+                    viewProvider.dispatch(child, snapCtx, next, null, null, null)
+                }
+                traversal.snapshotChild(root, traversal)
             }
-
-            val roots = windowRoots.mapIndexed { index, windowRoot ->
-                val blocker = if (topModalInfo != null && index < topModalIndex) topModalInfo else null
-                viewProvider.snapshotWindow(windowRoot, snapCtx, screenRect, modalBlocker = blocker)
-            }
-            checkNotCancelled(cancellation)
+            if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture cancelled")
             val pages = PageCollector.collect(ctx.foregroundTracker, registry)
             checkNotCancelled(cancellation)
             UiGetTreeResult(
-                screen = screen,
+                screen = screen.copy(windowOrigin = origin),
                 roots = roots,
                 pages = pages,
                 maxLocalId = registry.maxIssuedId,

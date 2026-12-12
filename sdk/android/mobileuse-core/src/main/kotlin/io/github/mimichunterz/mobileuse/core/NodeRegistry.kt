@@ -27,7 +27,8 @@ public class NodeRegistry {
     private val idToObject = HashMap<Int, WeakReference<Any>>()
     private val objectToId = HashMap<IdentityKey, Int>()
     /** Keeps lightweight virtual handles alive and deduplicated by stable key within a snapshot. */
-    private val virtualHandlesByKey = HashMap<String, Any>()
+    private data class VirtualKey(val provider: String, val host: IdentityKey, val local: Any)
+    private val virtualHandlesByKey = HashMap<VirtualKey, NodeHandle>()
     private var nextId = 1
 
     public var hasSnapshot: Boolean = false
@@ -54,10 +55,16 @@ public class NodeRegistry {
 
     public val maxIssuedId: Int get() = nextId - 1
 
-    public fun idForVirtual(virtualKey: String, handleFactory: () -> Any): Pair<Int, Any> {
+    public fun idForVirtual(provider: String, host: Any, localKey: String, handleFactory: () -> NodeHandle): Int =
+        registerVirtual(VirtualKey(provider, IdentityKey(host), localKey), handleFactory)
+
+    public fun idForAdapterChild(host: Any, child: Any, handleFactory: () -> NodeHandle): Int =
+        registerVirtual(VirtualKey("adapter", IdentityKey(host), IdentityKey(child)), handleFactory)
+
+    private fun registerVirtual(virtualKey: VirtualKey, handleFactory: () -> NodeHandle): Int {
         if (!hasSnapshot) beginSnapshot()
         val handle = virtualHandlesByKey.getOrPut(virtualKey, handleFactory)
-        return idFor(handle) to handle
+        return idFor(handle)
     }
 
     /** Returns the object's existing number in the current snapshot without assigning a new one. */

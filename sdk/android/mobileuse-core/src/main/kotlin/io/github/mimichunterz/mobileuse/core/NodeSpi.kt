@@ -13,7 +13,7 @@ public class SnapshotContext(
 }
 
 public interface NodeHandle {
-    public fun describe(): RawNode
+    public fun isAlive(): Boolean
     public val target: Any?
 }
 
@@ -21,8 +21,7 @@ public interface NodeProvider {
     public val id: String
     public val priority: Int
     public fun claims(host: Any): Boolean
-    public fun snapshot(mount: Any, ctx: SnapshotContext): RawNode?
-    public fun resolve(localKey: String): NodeHandle?
+    public fun snapshot(mount: Any, ctx: SnapshotContext, traversal: TraversalContext): RawNode?
 }
 
 public interface NodeAdapter<T : Any> {

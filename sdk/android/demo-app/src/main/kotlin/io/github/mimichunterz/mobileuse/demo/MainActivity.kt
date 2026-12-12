@@ -20,6 +20,24 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        if (intent.getBooleanExtra("geometry", false)) {
+            val group = FrameLayout(this).apply {
+                pivotX = 0f
+                scaleX = 0.5f
+                addView(TextView(context).apply { text = "覆盖目标"; isClickable = true }, 240, 90)
+                addView(View(context).apply { alpha = 0f; isClickable = true }, 240, 90)
+                addView(View(context).apply { isFocusable = true }, 240, 90)
+            }
+            setContentView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(group, 240, 90)
+                for (name in listOf("图表甲", "图表乙")) {
+                    addView(AccessibleChartView(context, listOf(name to 50)))
+                }
+            })
+            return
+        }
+
         val dp = resources.displayMetrics.density
         val pad = (16 * dp).toInt()
 
