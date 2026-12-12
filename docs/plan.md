@@ -42,7 +42,7 @@
   - `AppLink`（按需扫描 `/proc/net/unix`、单向心跳 `ping`/`pong`）
   - `LockManager`（设备锁、续期、TTL、串行队列、`DEVICE_BUSY`）
   - `RefSpace`（按 App 全局递增 `@ref`、旧快照 `STALE_REF`、越界 `NOT_FOUND`）
-  - `tree-service`（单遍后序压缩、`--full` / `--depth`、裸 YAML 1.2 与 JSON + `counters` 输出、20 份环形快照缓存）
+  - `tree-service`（单遍后序压缩、`--full` / `--depth`、裸 YAML 1.2 与 JSON + `counters` 输出、初版环形缓存，M1.2 计划改为单份）
   - `find`（完整树多条件 AND 搜索）
 - [x] **CLI**：`daemon status|stop`、`devices`、`apps`、`lock` / `unlock` / `locks`、`tree`、`find`，统一 JSON 信封与退出码映射
 - [x] **验证与 demo**：`pnpm run check`（28 TS 单测）、Android/Swift 编译与单测、`e2e/android.test.ts` 真机/模拟器结构断言
@@ -57,6 +57,7 @@
 
 > 目标：在进入交互层前将只读快照内核与多框架混排 SPI 底座封板，避免 M1.5 `getTapPoint` / `NodeHandle` 返工。详细架构设计以 [commands/tree.md](commands/tree.md) 为单一真源，具体修复与实施检查单见 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md)。
 
+- [ ] **当前快照**：按 [ADR-0001](adr/0001-current-snapshot.md) 每个 App 仅缓存当前完整树，完整 JSON 落盘并返回 `snapshotPath`。
 - [ ] **只读内核加固、冻结快照与多框架混排 SPI**（协议、`mobileuse-core`、`mobileuse-sdk`、`mused`、`cli`）：按 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md) 落地纯冻结快照（`tree @ref`/`find` 读缓存）、`origin`/`source` 拆分、`maxLocalId` 上报、无软预算截断、窗口排序与跨窗口遮挡、DFS 增量坐标与分屏原点、`TraversalContext` 统一分发与轻量 `NodeHandle`
 - [ ] **`mobileuse-compose` 新模块**：ServiceLoader 自动发现、`ComposeProvider` 认领 `AndroidComposeView`、未合并语义树采集、轻量 `ComposeNodeHandle` 与 `AndroidView` 双向回交
 - [ ] **demo 与验收**：`demo-app` 增加 View ↔ Compose 双向混排页面，补齐单测与 `e2e/android.test.ts`（含 `pages`、`NodeAdapter`、`NodeProvider`、`A11ySupport`、混排与子树验收）
@@ -84,7 +85,7 @@
   - `muse props <@ref>`（`ui.getNodes`，完整属性 + 统一物理像素 `bounds` + `ext`）
   - `muse screenshot [-o file]`（设备侧全屏截图落盘与滚动清理、`FLAG_SECURE` 明确报错）
   - `muse assert`（多条件 AND、`--exists` / `--gone`、`--wait` 轮询）
-  - `muse diff <snapshotId>`（基于 SDK 内部稳定对象身份对齐两份快照）
+  - `muse diff`（先确定比较范围、基线来源、节点匹配规则与命令参数）
 - [ ] **完整交互命令**：`longpress`、`swipe`、`type`（SDK 语义 `perform(setText)` 支持中文 + 焦点回退）、`key`
 - [ ] **深入能力**：
   - `script` 模块（Rhino 解释模式 + 指令计数超时 + `protocol/script-prelude/`）与 `muse eval`
@@ -100,7 +101,7 @@
 - [ ] **iOS SDK**：
   - `MobileUseCore`（Swift，Network.framework 本地 loopback 监听 `27100–27119`、后台恢复重建 `NWListener`、单向心跳、Router、Kernel、`NodeRegistry`）
   - `MobileUseRuntime`（ObjC，`+load` 自启、runtime 桥、swizzle `UIApplication.sendEvent(_:)`、backtrace）
-  - `MobileUseUIKit`（Swift，`UIKitProvider`、`UIWindowScene.windows` 多窗口与 `hitTest` 精确遮挡、`UIViewController` 页面层级、`accessibilityElements` 虚拟节点）
+  - `MobileUseUIKit`（Swift，目标 Scene 内的多窗口采集、局部坐标命中测试、页面层级和无障碍虚拟节点）
   - 内置模块：`ui`（含 `getTapPoint` / 触摸观察 / `perform(setText)` 补发通知）、`script`（JSC + ObjC 桥）、`source`
 - [ ] **`mused` iOS 后端**：
   - `SimctlBackend`（iOS 15+ 模拟器管理与实时日志）
@@ -113,10 +114,10 @@
 
 ## Flutter 只读（调研完成，未排期）
 
-> 规格见 [commands/tree.md §4.7 第 5、6 点](commands/tree.md)，调研依据、否决方案与待确认问题见 [design/flutter.md](design/flutter.md)。依赖 M1.2 的 `TraversalContext` / `NodeRegistry.idForVirtual` 落地。
+调研依据与候选方案见 [Flutter 接入设计记录](design/flutter.md)。原型通过后再确定接入方式。
 
 - [ ] **原型**（scratch）：弹窗 demo 中 Dart 半边产出带 `bounds` / `actions` / `blocked` 的子树，经 `mused` 压缩验证（验收项见 design/flutter.md §6.1）
-- [ ] **SDK 异步采集**：`AsyncNodeProvider` / `MountContext` / `AsyncSubtree`、主线程外等待与回填、`pages` 贡献、`maxLocalId` 读取时机
+- [ ] **SDK 异步采集（候选）**：`AsyncNodeProvider` / `MountContext` / `AsyncSubtree`、主线程外等待与回填、`pages` 贡献、`maxLocalId` 读取时机
 - [ ] **`mobileuse-flutter`**（Kotlin 半边）：认领 `FlutterView`、坐标换算、`PlatformView` 回交
 - [ ] **`sdk/flutter/` pub 包 `mobileuse_flutter`**（Dart 半边）：摘要树 + RenderObject 几何 + `hitTestInView` 遮挡 + 语义字段
 - [ ] **验收**：纯 Flutter 页面与内嵌 `PlatformView` 页面 demo、`e2e/` 通过

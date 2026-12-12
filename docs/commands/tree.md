@@ -16,7 +16,7 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json]
 
 **为什么压缩和 YAML 序列化放在 `mused` 而不是 SDK**：
 1. 规则只用 TypeScript 写一份，避免 Android / iOS 双端漂移；
-2. `mused` 本来就要留存完整快照供 `muse diff <snapshotId>` 使用；
+2. `tree @ref` 和 `find` 共用当前完整树，压缩时可直接读取这份数据；
 3. 后续调整折叠启发式或 YAML 模板无需发版更新 SDK。
 
 ## 2. 端到端数据流
@@ -32,17 +32,17 @@ sequenceDiagram
     D->>SDK: ui.getTree {includeHidden: true}
     SDK->>SDK: 主线程采集窗口 + NodeProvider + 可见性 + 分配本地 id (1..N)
     SDK-->>D: {screen, roots[], pages?, maxLocalId}
-    D->>D: 本地 id → 全局递增 @ref，存完整冻结快照 → snapshotId
+    D->>D: 本地 id → 全局递增 @ref，缓存完整树并写入 JSON → snapshotId, snapshotPath
   else 指定 rootRef（查当前快照缓存）
     D->>D: 校验 RefSpace，直接从当前完整快照中定位 rootRef 子树（0 RPC）
   end
   alt format == yaml (默认)
     D->>D: 压缩折叠(非 --full) → 按 --depth 截断 → 序列化为裸 YAML
-    D-->>CLI: RPC result {snapshotId, yaml, truncated?}
+    D-->>CLI: RPC result {snapshotId, snapshotPath, yaml, truncated?}
     CLI->>CLI: 直接输出 result.yaml
   else format == json
     D->>D: 将 screen 与 bounds 同步换算为物理像素（unit="px"）→ 可选压缩/截断
-    D-->>CLI: RPC result {snapshotId, screen, tree, truncated?}
+    D-->>CLI: RPC result {snapshotId, snapshotPath, screen, tree, truncated?}
     CLI->>CLI: 封装输出 JSON 信封 {ok, command, data, meta}
   end
 ```
@@ -52,7 +52,7 @@ sequenceDiagram
 ```ts
 // Request
 interface UiGetTreeParams {
-  includeHidden?: boolean;  // 默认 true，供 mused 统计 +N hidden、tree @ref 局部展开与 diff
+  includeHidden?: boolean;  // 默认 true，供 mused 统计 +N hidden、tree @ref 局部展开
 }
 
 // Response
@@ -116,7 +116,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 ### 4.1 主线程调度与取消
 - UI 树读取在主线程同步执行（View / Compose `SemanticsOwner` 均非线程安全）；JSON 序列化（`toJson()`）与 Socket 传输放在主线程外的工作线程，将主线程占用压到最低（正常页面仅数毫秒）。
 - App 不在前台时直接返回 `APP_NOT_FOREGROUND`。
-- **无 150ms 软截断 + 2s 防 ANR 硬上限**：默认不做遍历软截断，确保输出完整准确；外层 `MainThread.runBlocking` 设 `2s` 硬上限，并与 `SnapshotContext.isActive()`（同时检查 RPC `RequestCancellation`）联动——超时即跳过未启动任务或协作中止正在运行的遍历并返回 `TIMEOUT` 错误（不返回残缺树，防止拖入 5s ANR）。**SPI 契约要求所有 `NodeProvider` 在遍历循环中检查 `ctx.isActive()`**，确保协作中止生效。协议字段 `truncated` 预留供后续按需开启。
+- **等待超时与协作取消**：默认不按遍历耗时截断树。`MainThread.runBlocking` 最多等待 2s，超时返回 `TIMEOUT` 并取消未启动的任务。所有 Provider 在遍历循环中检查 `ctx.isActive()`，响应超时与 RPC 取消，丢弃未完成的结果。单次同步调用可能在等待超时后才返回，因此需单独测量主线程连续占用时间。
 
 ### 4.2 多窗口采集顺序与坐标系
 - **Android**：
@@ -124,7 +124,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
   - **窗口层级排序**：不假设 `mViews` 添加顺序等同 WMS 层级；按 `WindowManager.LayoutParams.type` 的系统层级为主序、`mViews` 原始顺序为稳定次序排列（从低到高）。
   - **预扫窗口元数据 + 低到高遍历**：遍历前先 $O(\text{窗口数})$ 预扫一遍 `windowRoots`，算出各窗口的 `windowFrame`、模态遮挡关系以及非模态上层窗口的跨窗口 `OverlayBlocker`（**预扫阶段不得调用 `registry.idFor`，`modalBlocker` 与 `OverlayBlocker` 均采用惰性 `resolveId(registry)`**），再按 zOrder **从低到高**依次遍历窗口，既拿到完整跨窗口遮挡，又保证底层主窗口根恒为 `@1`。
   - **分屏 / 小窗坐标**：每个窗口以 `screenRect ∩ windowFrame` 作为初始 `clipRect`；当主应用窗口相对屏幕原点存在偏移时，填充 `screen.windowOrigin`。
-- **iOS**：遍历前台活跃 `UIWindowScene.windows`，过滤 `isHidden == true` 与 `alpha < 0.01` 的窗口，按 `windowLevel` 升序排列；软键盘区域额外通过 `UIKeyboardWillChangeFrameNotification` 记录（适配 iOS 16+ 独立进程键盘）。
+- **iOS**：M3 首版建议以一个目标前台 `UIWindowScene` 及其屏幕为范围，只在该 Scene 内遍历 `windows`，过滤 `isHidden == true` 与 `alpha < 0.01` 的窗口，按 `windowLevel` 升序排列；软键盘区域额外通过 `UIKeyboardWillChangeFrameNotification` 记录（适配 iOS 16+ 独立进程键盘）。
 
 ### 4.3 `NodeProvider` 与节点描述
 - 窗口根与任意子树统一走 Provider 优先级分发链（高优外部 `NodeProvider` → 默认宿主 `ViewProvider` / `UIKitProvider`）；遇到 `claims(host) == true`（如 `AndroidComposeView`）时，将该子树连同外层 `TraversalContext` 交给对应 Provider 产出。
@@ -165,7 +165,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 
 **SDK：`NodeRegistry`（快照内本地编号）**
 - **单模式**：每次 `ui.getTree` 均调用 `beginSnapshot()` 清空映射，本地编号从 `1` 重新开始；协议无 `rootId` / `keepRefs` 续编状态。
-- **映射**：SDK 为当前快照维护「本地编号 → 弱引用对象 / 轻量 `NodeHandle`」与「对象 → 本地编号」两张表，均为弱引用不阻止回收；按对象身份（identity）匹配，不使用 `equals()`。不再往 View / UIView 上挂载任何标记。
+- **映射**：原生对象与本地编号双向映射，对象按身份（identity）弱引用。当前快照强持有虚拟节点的轻量 `NodeHandle`，句柄弱引用宿主，清空映射时释放句柄。不再往 View / UIView 上挂载任何标记。
 - **显式上界上报与读取时机**：必须在**所有窗口遍历、所有惰性 `OverlayBlocker.resolveId` 调用与 `PageCollector` 收集全部完成后**，最后一步读取 `NodeRegistry.maxIssuedId`（`nextId - 1`）写入 `UiGetTreeResult.maxLocalId`，不依赖 `mused` 仅凭返回树推断。
 - **解析结果**（供 M1.5/M2 交互与属性命令使用）：
   - 编号在当前快照中存在且目标对象 / `NodeHandle.isAlive()` 仍有效：返回该目标。
@@ -186,7 +186,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 **其他**
 - **列表复用与重组**：无需监听 `ViewHolder` / Cell 复用或 Compose `LazyLayout` slot 复用。每份快照独立冻结；交互后作废旧快照，滚动/操作后重新 `tree`。
 - **虚拟节点（Compose / 无障碍 / `NodeAdapter`）**：统一经 `NodeRegistry.idForVirtual(key)` 绑定轻量 `NodeHandle`（仅弱引用宿主 View + 稳定虚拟 key），供 M1.5/M2 校验存活、计算点击坐标、读取实时属性与执行语义动作。
-- **内部稳定身份**：同一对象在不同快照中的 `@ref` 不同；M2 的 `diff` 依赖 SDK 内部按对象身份维护的不对外 id 对齐两份快照，输出时换成新快照编号。
+- **跨快照身份**：同一对象在不同快照中的 `@ref` 不同。M2 再评估以 SDK 内部稳定身份对齐节点的方案。
 
 ### 4.5 三态可见性判定与坐标计算
 `ViewProvider` 内部在 DFS 遍历中增量推进坐标（无矩阵变换时 $O(1)$ 累加 `left/top - scroll`，存在缩放/旋转等非单位矩阵变换时按矩阵映射四角求屏幕轴对齐包围盒），避免逐节点回溯父链调 `getLocationOnScreen`；跨框架挂载点（整页仅极少数）直接以挂载根 View 的屏幕坐标对齐基准，无需将 Android `Matrix` 泄漏进框架无关的 `TraversalContext`。
@@ -204,7 +204,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
    - **模态窗口短路**：当上层窗口满足可触摸（无 `FLAG_NOT_TOUCHABLE`）、可聚焦（无 `FLAG_NOT_FOCUSABLE`）且非非模态（无 `FLAG_NOT_TOUCH_MODAL`）时（排除多窗口分屏下与目标窗口互不重叠的独立窗口），其下方窗口整体直接标记 `blocked`（`byId` 指向该上层窗口根），不再对下层逐个节点做命中测试；不依赖 `DecorView` 类名字符串匹配。
    - **非模态上层窗口的区域遮挡**：非模态但可触摸的上层窗口（如 `FLAG_NOT_TOUCH_MODAL` 浮层、非模态 `PopupWindow`）不触发整层短路，而是将其可见边界作为跨窗口 `OverlayBlocker` 传递给下层窗口参与节点级遮挡判定。
    - **单节点命中测试**（仅对非模态短路下的可见且可交互节点计算）：
-     - **iOS**：对候选节点的采样中心点按 zOrder **从高到低遍历全部可见窗口**调用 `hitTest(_:with:)`，取首个非 `nil` 返回视图；若不是自身或其子孙，标记 `blocked(byId, byName, inferred: false)`。
+     - **iOS**：对候选节点的采样中心点按 zOrder 从高到低遍历目标 Scene 的可见窗口。先将屏幕 pt 转为各窗口局部坐标，再调用 `hitTest(_:with:)`。由 Provider 判断首个命中视图与目标的归属关系，虚拟节点需考虑宿主。仅凭中心点推断整节点受阻时标 `inferred: true`。
      - **Android**：结合上层兄弟/跨窗口的 Z 值、**经父裁剪后的 `OverlayBlocker.bounds`（`bounds ∩ clipRect`）** 覆盖关系与触摸消费能力（`clickable` / `longClickable` / `OnTouchListener`，**不含 `focusable`**）推断拦截者，标记 `blocked(byId, byName, inferred: true)`。
    - 透明但会消费触摸的 Android View 本身是 `hidden`，仍可作为其他节点的 `byId` 拦截者。
    - **Android 静态推断已知边界**：`tree` 阶段采用目标中心点启发式（避免角标/FAB 擦边大面积误报）；不静态预测自定义 `ViewGroup.onInterceptTouchEvent` 逻辑，不强行反射 `protected` 的 `getChildDrawingOrder`，也无法捕获 Compose 中仅用 `Modifier.pointerInput`（无语义节点）实现的遮罩蒙层。以上均通过 `blocked?`（`inferred: true`）提示，并由 M1.5 `getTapPoint` 可见面积裁切与真实点击触摸观察兜底。
@@ -212,23 +212,23 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 ### 4.6 页面归属采集（`pages`）
 - **不混入 UI 节点树**：页面控制器（Android `Activity` / `Fragment`，iOS `UIViewController`）没有屏幕几何（`bounds` / `clip` / `blocked`），不进入 `ViewProvider` / `UIKitProvider` 遍历，避免污染可见性与遮挡计算。
 - **独立 `pages` 字段 + 共用 `NodeRegistry`**：由 `UiModule` 在采集窗口时一并收集页面控制器层级，通过 `NodeRegistry.idFor(...)` 分配快照内编号，并记录各自对应的根 View 编号 `rootId`（`DecorView` / `Fragment.view` / `UIViewController.view`）。多窗口或模态弹出页作为 `pages` 的多个顶层项。
-- **Provider 贡献页面**：异构框架内的页面概念（如 Flutter `Navigator` 的 `Route`）由对应 Provider 随子树一并上报（§4.7 第 5 点 `AsyncSubtree.pages`），`UiModule` 将其作为宿主页面控制器（如承载 `FlutterView` 的 `Activity`）的子页面合并进 `pages`，`rootId` 指向该 Route 在节点树中的根节点；同样经 `NodeRegistry` 分配编号。
 - **用途**：Agent 既可通过 `root=@ref` 直接看出任意 View 子树归属哪个页面，也可直接对页面控制器自身的 `@ref` 调用 `props`、`script.eval`（查 `ViewModel`/字段）或 `source.resolve`。
 
 ### 4.7 多框架混排机制（M1.2）
 
-为支持任意层数的异构框架互嵌（如 `View → Compose → AndroidView → CustomProvider → View`），且后续新增框架（Compose / 自研渲染 / Flutter / WebView）无需大改内核与 `mused`，SDK 侧采用**统一分发 + 框架无关遍历上下文 + 句柄化虚拟节点**模型：
+M1.2 覆盖 Android View、Compose、无障碍虚拟节点和组件适配器。Flutter 的采集方式留待[原型验证](../design/flutter.md)，同步混排支持多层嵌套，如 `View → Compose → AndroidView → CustomProvider → View`。
 
 1. **不可变遍历上下文 `TraversalContext`（框架无关）**
    - 随 `NodeProvider.snapshot(mount, ctx, traversal)` 向下传递，**覆盖窗口根与所有子节点**（纯冻结快照下 `tree @ref` 直接查 `mused` 缓存，SDK 无需维护脆弱的“单节点沿父链反推上下文”路径）：
      - `screenRect`、`clipRect`（已含窗口 frame 与祖先裁剪）、`scrollBounds`、`accumulatedAlpha`、`modalBlocker`：保证内嵌异构子树正确计算 `hidden` / `offscreen` / `blocked`，与宿主保持同一屏幕坐标系；
      - `overlayBlockers: List<OverlayBlocker>`：框架无关的遮挡项（缓存**裁剪后的屏幕 `bounds`**、`byName` 与惰性 `resolveId(registry)`），不绑定 `android.view.View`，既支持跨框架互遮，也支持非模态上层窗口跨窗口遮挡，并消除重复坐标查询；
-     - `snapshotChild(child: Any, traversal: TraversalContext): RawNode?`：**统一分发与回交入口**，窗口根与子节点均经由完整 Provider 优先级链路由（先匹配高优 `NodeProvider`，未命中再交默认宿主 `ViewProvider`）。异构框架内再嵌原生视图（如 Compose `AndroidView`、Flutter `PlatformView`）或嵌套另一框架时，直接调 `snapshotChild` 递归路由，不重复实现遍历。
+     - `snapshotChild(child: Any, traversal: TraversalContext): RawNode?`：**统一分发与回交入口**，窗口根与子节点均经由完整 Provider 优先级链路由（先匹配高优 `NodeProvider`，未命中再交默认宿主 `ViewProvider`）。异构框架内再嵌原生视图（如 Compose `AndroidView`）或嵌套另一框架时，直接调 `snapshotChild` 递归路由，不重复实现遍历。
 2. **跨框架边界识别（`mused` 零硬编码）**
-   - 每个 `NodeProvider` 为自身产出的节点打标独立框架层 `origin`（`view` / `uikit` / `compose` / `a11y` / `flutter` / `webview` / `<provider.id>`）；元数据提取来源（`adapter:<Name>` / `heuristic`）放入独立字段 `source`，不覆盖 `origin`。其中 `a11y` 虚拟子树作为独立于原生 `View` 的虚拟节点层，首次进入时保留挂载边界，虚拟子树内部同源纯容器仍正常折叠。
+   - 每个 `NodeProvider` 为自身产出的节点打标独立框架层 `origin`（`view` / `uikit` / `compose` / `a11y` / `<provider.id>`）；元数据提取来源（`adapter:<Name>` / `heuristic`）放入独立字段 `source`，不覆盖 `origin`。其中 `a11y` 虚拟子树作为独立于原生 `View` 的虚拟节点层，首次进入时保留挂载边界，虚拟子树内部同源纯容器仍正常折叠。
    - `mused` 压缩时通过 `parentOrigin !== node.origin` 自动识别所有跨框架挂载点并保留，同框架内部纯布局节点（即便命中 `NodeAdapter`）照常走统一压缩规则（§5.2），新增框架无需改 `mused`。
 3. **虚拟节点与 `NodeHandle` 统一抽象（移除 `NodeProvider.resolve` 死接口）**
-   - 所有非原生视图节点（Compose 语义节点、`AccessibilityNodeProvider` 虚拟节点、外部 Provider 虚拟控件，以及 `NodeAdapter.children()` 产出的非 View 虚拟对象）均经 `NodeRegistry.idForVirtual(key)` 绑定轻量 `NodeHandle`（仅持宿主 View 弱引用 + 稳定虚拟 key/引用）。
+   - 虚拟节点的 `key` 由提供方标识、当前快照内的挂载实例标识和框架局部键组成。同一宿主内同一来源的同一节点复用编号，不同宿主的相同局部键分配不同编号。
+   - `NodeRegistry.idForVirtual(key)` 绑定轻量 `NodeHandle`，生命周期见 §4.4。
    - `NodeAdapter.children()` SPI 契约明示：返回的非 View 虚拟对象需在快照生命周期内具备稳定身份（或提供稳定 key），避免临时 DTO 在采集后被 GC 回收导致后续 `props` / `eval` 报 `NOT_FOUND`。
    - `NodeHandle` 保持极简：只承载 `target`（弱引用）与 `isAlive(): Boolean`（后续 M1.5/M2 逐步扩展 `getBounds` / `readProps` / `perform`），不再要求每个框架实现“从单个虚拟节点反推父链重采子树”。
 4. **Android Compose 落地要点（`mobileuse-compose`）**
@@ -239,50 +239,16 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
      - `hidden`：`traversal.accumulatedAlpha < 0.01f` 或自身未裁剪布局尺寸 `node.size.width <= 0 || node.size.height <= 0`（不把 `SemanticsProperties.InvisibleToUser` / `HideFromAccessibility` 判为 `hidden`，该属性仅表示对无障碍服务隐藏而非视觉不可见；纯 `Modifier.alpha(0f)` 在语义树不可见，属已知边界）。
      - `offscreen`：Compose 自身裁剪后矩形（`boundsInWindow` 叠窗口原点）为空，或其与外层 `traversal.clipRect`（含屏幕、窗口与 View 祖先裁剪）交集为空即判 `offscreen`；方向用未裁剪矩形相对最近滚动容器（含 Compose 自身带 `VerticalScrollAxisRange` / `HorizontalScrollAxisRange` 的节点）或 `clipRect` 计算。
      - `blocked`：透传外层 `modalBlocker`；其余可交互节点结合外层 `traversal.overlayBlockers` 与 Compose 同级高绘制序可交互节点（裁剪后屏幕矩形）做中心点推断（`inferred: true`）。
-   - **双向回交 `AndroidView`（零 internal API）**：不依赖 Compose 内部的 `LayoutNode.interopViewFactoryHolder`。`AndroidComposeView` 本身是 `ViewGroup`，采集时通过公开 `ViewGroup` API 收集其下挂载的原生 interop 子 View 及其完整布局屏幕矩形；遍历 `SemanticsNode` 树时以**未裁剪屏幕矩形**（容忍 1~2px 取整误差、去重已消费 holder）匹配并通过 `traversal.snapshotChild(interopView, childTraversal)` 挂回对应语义节点（避免部分滚出视口时裁剪矩形缩小导致失配）；未匹配到的残留 interop 子 View 兜底挂在 `AndroidComposeView` 根节点下，确保绝不漏节点。
-5. **异步挂载点：两阶段采集（WebView / Flutter）**
-   - **适用范围**：子树数据不在 Android 主线程 / JVM 内、只能发消息后等待回复的框架——Flutter（UI 树在 Dart isolate，经 MethodChannel 获取）、WebView（DOM 在渲染进程，经 `evaluateJavascript` 获取）。Compose 与 View 同处主线程，仍走同步 `snapshot`，不受影响。拼接发生在 **SDK 内**（不在 `mused` 做多源合并），`mused`、协议、压缩与 YAML 均不感知。
-   - **SPI**：异步 Provider 在同步 SPI 之上追加一个方法，`snapshot()` 只产出挂载点占位：
-     ```kotlin
-     interface AsyncNodeProvider : NodeProvider {
-       // 阶段 1 由 snapshot() 返回挂载点自身节点（origin 仍为宿主框架，children 留空）并登记 PendingMount
-       // 阶段 2 在主线程之外等待结果；回调在主线程投递
-       fun snapshotAsync(mount: Any, mountCtx: MountContext, ctx: SnapshotContext, done: (AsyncSubtree) -> Unit)
-     }
-     ```
-     - `MountContext`：阶段 1 结束前由 `TraversalContext` 冻结成**可序列化**的值对象——挂载点屏幕矩形、`clipRect`、`accumulatedAlpha`、`scrollBounds`、`modalBlocker` 与 `overlayBlockers`（**惰性 `resolveId` 在冻结时立即求值为本地 id**，因为阶段 2 不能再访问宿主 View）。Provider 可按需把它换算到子框架自身坐标系后下发（如 Flutter 换算为 FlutterView 局部逻辑像素）。
-     - `AsyncSubtree`：子框架返回的节点树，节点用子框架内的稳定 key 标识（如 Flutter Inspector `valueId`），尚未分配本地 id；`blocked.byId` 同样先用 key 表示；可选附带 `pages` 贡献（§4.6）与内嵌原生视图占位（如 Flutter `platformViewId`）。
-   - **流程**（各阶段共享 §4.1 的 `2s` 总预算；只有阶段 1、3、4 占用主线程）：
-     1. **阶段 1（主线程，同步）**：照常遍历全部窗口；遇到 `AsyncNodeProvider` 认领的挂载点，产出占位节点、冻结 `MountContext`、登记 `PendingMount`。遍历结束即**释放主线程**。
-     2. **阶段 2（主线程空闲等待）**：对所有 `PendingMount` 并发调用 `snapshotAsync`，每个挂载点使用剩余预算作为独立超时。**等待期间不得阻塞主线程**——Flutter 3.29+ 默认合并 UI 线程与平台线程，MethodChannel 回复也经主线程消息循环投递，阻塞等待即死锁。
-     3. **回填（主线程，同步）**：逐个把 `AsyncSubtree` 挂到占位节点的 `children`；按 key 调 `NodeRegistry.idForVirtual(key)` 分配本地 id（`NodeRegistry` 非线程安全，只在主线程写），同时把 `blocked.byId` 的 key 换成 id；坐标由 Provider 换算回屏幕物理像素。
-     4. **内嵌原生视图（主线程，同步）**：`AsyncSubtree` 中的原生视图占位（如 Flutter `platformViewId`）由 Provider 解析为真实 View 后调 `traversal.snapshotChild(...)` 挂回；若因此又遇到新的异步挂载点，重复阶段 2~4，直到没有待处理挂载点或预算耗尽。
-     5. 全部完成后才合并 `pages` 贡献并读取 `NodeRegistry.maxIssuedId` 写入 `maxLocalId`（§4.4 的“最后一步”顺延到这里）。
-   - **超时与取消**：任一挂载点超时或报错，整份快照返回 `TIMEOUT`，不返回残缺树（与 §4.1 一致）；RPC 取消或 `SnapshotContext.isActive() == false` 时放弃所有未完成的 `snapshotAsync`。
-   - **已知边界**：异步子树比阶段 1 的原生树晚若干毫秒到一帧采集，快照不再严格处于同一时间点；交互后统一重新 `tree`，不额外处理。
-   - 不改动 `ViewProvider`、`ComposeProvider`、`mused` 与协议。
-6. **Flutter 落地要点（`FlutterProvider`，未开始）**
-   - 设计依据与讨论过程见 [design/flutter.md](../design/flutter.md)。
-   - **两半结构**：Kotlin 半边（SDK 内）认领 `io.flutter.embedding.android.FlutterView`，提供 `MountContext` 并负责坐标换算、回填与 `PlatformView` 回交；Dart 半边（App 内的 pub 包 `mobileuse_flutter`）遍历 Flutter 树并产出 `AsyncSubtree`。两半经 MethodChannel 通信，走本节第 5 点两阶段采集。
-   - **数据源**（均在 Dart isolate 进程内调用，不经 VM Service）：
-     - 结构与类型名：`WidgetInspectorService.instance.getRootWidgetSummaryTree(group)`（即 Inspector 摘要树）；`toObject(valueId, group)` 取回 `Element`。一个 Inspector 对象组对应一份冻结快照，拍新快照时 `disposeGroup` 释放上一组。
-     - 几何：`Element` 向下找到首个 `RenderBox`，用 `getTransformTo(null)` 映射 `paintBounds` 得到 FlutterView 局部逻辑像素矩形；Kotlin 半边乘 `devicePixelRatio` 并叠加挂载点屏幕原点。
-     - 遮挡：照搬 flutter_driver `hitTestable()` 的做法，在节点中心点调 `WidgetsBinding.instance.hitTestInView`，命中路径不含自身 `RenderObject` 即 `blocked`，`byId` 取命中路径首个可映射到已编号节点的对象，`inferred: false`。外层 `MountContext.modalBlocker` / `overlayBlockers` 照常透传。
-     - 语义字段与动作：读节点自身语义（`actions`、`enabled`、`checked`、`label`、`value`、`identifier`）；`text` 取 `RenderParagraph` 文本或 `EditableText` 的 `controller.text`。
-   - **字段映射**：`simpleName` / `className` = `widgetRuntimeType`；`testId` 优先 `Semantics.identifier`，其次 `ValueKey<String>`；`origin = "flutter"`；Widget 创建位置写入 `ext.flutter.creationLocation`（供后续 `source.resolve`）。按 Widget 树逐节点输出，不读合并语义树，因此与 §4.3「不做文本子孙上提」规则一致。
-   - **前提与已知边界**：
-     - App 需加 `mobileuse_flutter` 依赖并在 `main()` 中初始化（可限 `kDebugMode`）；Dart 代码无法像 Android 那样经 JVMTI 免集成注入。
-     - 摘要树与 Widget 类型名依赖 `--track-widget-creation`，默认仅 debug 构建开启；当前只支持 debug。
-     - 初始化时即开启语义树（`ensureSemantics()` 句柄随 SDK 生命周期持有）；**不得在 `snapshotAsync` 内临时开启**，语义树要等下一帧才生成。
-     - 懒加载列表（`ListView.builder` 等）只统计已构建的子项，与 §5.2 第 3 条同口径。
-     - iOS 侧 Kotlin 半边对应 Swift 实现，随 M3 落地；Dart 半边两端共用。
+   - **回挂 `AndroidView`**：用公开 `ViewGroup` API 枚举原生子视图，按未裁剪屏幕矩形匹配语义节点（容差 1～2 px）。仅在双方唯一匹配时调用 `snapshotChild` 挂回对应节点。歧义项和未匹配项挂到 Compose 根下，每个原生视图只出现一次。
 
 ## 5. `mused` 侧压缩算法与裸 YAML 序列化
 
-### 5.1 快照缓存
-- 每次完整 `muse tree`（以及尚无快照时的首次 `find`）成功后，将完整未压缩树连同 `pages` 和采集时间戳存入该 App 的内存环形缓存，分配递增短 ID（`snap_01`、`snap_02`…）。
-- `muse tree @ref` 直接从当前最新快照缓存中切出对应子树视图并复用同一 `snapshotId`，不产生重复缓存项；每份缓存快照都是严格的单一时间点全量树，M2 `muse diff <snapshotId>` 直接全量比对。
-- 每个 App 默认保留最近 **20** 份快照，超限按 FIFO 淘汰；App 断连或重启时清空。
+### 5.1 当前快照与完整 JSON
+每个 App 在 `mused` 内存中至多保留一份完整树，包含 `screen`、`pages` 和采集时间。采集成功后分配递增的 `snapshotId`，缓存读取复用该标识。快照失效即释放，计数器独立维护（§4.4）。
+
+每次完整采集（含无缓存时的 `find`）在压缩和深度截断前，将完整 JSON 写入 `~/.mobileuse/artifacts/` 下的独立文件，沿用截图的滚动清理规则，跳过当前快照文件。文件包含 `snapshotId`、采集时间、`screen`、`pages`（如有）及完整 `tree`，编号与页面、遮挡引用统一换算为对外编号，坐标统一为屏幕 px。
+
+默认 YAML 和 JSON 结果用 `snapshotPath` 返回绝对路径。子树查询和搜索复用原路径。历史文件仅供查阅，旧引用仍按 §4.4 失效。见 [ADR-0001](../adr/0001-current-snapshot.md)。
 
 ### 5.2 压缩归约规则（未传 `--full` 时执行）
 压缩**只影响显示**：每个节点都有 `@ref`，同一份快照内压缩模式与 `--full` 模式下同一节点的 `@ref` 相同，`find`/`props`/`locate`/`eval` 对被压缩掉的节点同样可用。采用**单遍后序遍历**（先压缩折叠，再按 `--depth N` 截断，避免深层布局包装层先被 depth 切掉导致底层按钮消失）；**不做单文本子孙上提**，严格保留真实节点层级：
@@ -307,7 +273,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 ### 5.3 裸 YAML 序列化规范
 要求产出 **100% 合法 YAML 1.2**（使用标准 YAML 序列化库生成，不手写易漏的黑名单转义），同时不包含 `app` 与任何坐标：
 
-- **顶层结构**：固定为 `snapshotId`、`pages`（仅 SDK 返回页面信息时输出，树形展示页面控制器的 `@ref` 及 `root=@ref` 锚点）、`truncated`（预留，当前默认不输出）与 `tree`。
+- **顶层结构**：固定为 `snapshotId`、`snapshotPath`、`pages`（仅 SDK 返回页面信息时输出，树形展示页面控制器的 `@ref` 及 `root=@ref` 锚点）、`truncated`（预留，当前默认不输出）与 `tree`。
 - **文本长度截断**：为省 token 并彻底规避 YAML 1.2 隐式键 1024 字符上限，树输出中的单个文本字段（`text`、`value`、`label`、`hint`、`testId`）超过 **160 字符**时自动截断为 `前160字…(len=N)`；完整全文通过 `muse props @ref` 获取。
 - **节点键格式**：`<simpleName> @<id>[ [<meta>]]`，由 YAML 序列化库自动处理混淆类名（如 `$` 开头）或特殊字符引号转义。
   - `<meta>` 字段按固定顺序输出（保证金样稳定）：
@@ -329,6 +295,7 @@ type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]:
 
 ```yaml
 snapshotId: snap_01
+snapshotPath: /Users/demo/.mobileuse/artifacts/tree-7d31-snap_01.json
 pages:
   - MainActivity @31 [root=@1]:
       - HomeFragment @32 [root=@4]

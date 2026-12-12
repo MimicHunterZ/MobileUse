@@ -35,6 +35,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 **节点引用 `@ref`**（纯冻结快照，与 Playwright 快照用法一致）：
 
 - **每次完整 `muse tree` 拍一份全新的冻结快照；编号在同一 App 上全局递增、从不复用**：第一份快照 `@1…@80`，下一份从 `@81` 起，每份快照区间严格隔开。Agent 应基于最新一份快照操作。
+- 每个 App 仅在内存中保留当前快照。`tree` 和 `find` 返回完整 JSON 的本地路径 `snapshotPath`，按需读取。历史文件随截图滚动清理，旧引用照常失效。
 - `muse tree @ref`、`muse find` 直接读取 `mused` 当前完整快照缓存，不重新采集、不续编新号、不破坏已有 `@ref`；仅在尚无快照时首次 `muse find` 会自动拍第一份快照。要看页面最新变化统一显式执行 `muse tree`。
 - 同一份快照内，压缩模式、子树模式和 `--full` 模式下同一节点的编号、坐标与可见性完全一致。
 - 编号属于旧快照，或当前没有有效快照（App / `mused` 重启后还没 `tree`；M1.5 起每次交互之后）返回 `STALE_REF`，重新 `tree` 即可；编号在当前快照中不存在返回 `NOT_FOUND`。
@@ -89,7 +90,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 | 命令 | 说明 |
 |---|---|
 | `muse assert <@ref\|--find T> [--exists\|--gone] [--text T] [--enabled] [--checked] [--visible] [--wait 5s]` | 断言节点状态（多条件为 AND 关系）；`--gone` 时目标不存在即通过；`--wait` 表示在时限内轮询直到成立 |
-| `muse diff <snapshotId>` | 当前树和某次快照的差异 |
+| `muse diff`（M2 待设计） | 比较界面变化，基线来源和参数待定 |
 
 ### 动
 
@@ -129,7 +130,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 常规命令成功与所有命令失败统一使用 JSON 信封（全链路统一单层 `error.code`）。`find` 的 `data`：
 
 ```json
-{"snapshotId": "snap_01", "matches": [
+{"snapshotId": "snap_01", "snapshotPath": "/Users/demo/.mobileuse/artifacts/tree-7d31-snap_01.json", "matches": [
   {"ref": "@2", "className": "ImageButton", "label": "返回", "testId": "back_btn", "actions": ["click"], "parent": "@1"},
   {"ref": "@31", "className": "TextView", "text": "列表项 #10", "actions": [], "visibility": "offscreen(below)", "parent": "@21"}
 ]}
@@ -150,6 +151,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 
 ```yaml
 snapshotId: snap_01
+snapshotPath: /Users/demo/.mobileuse/artifacts/tree-7d31-snap_01.json
 tree:
   - DecorView @1:
       - ImageButton @2 [id="back_btn", label="返回", click]

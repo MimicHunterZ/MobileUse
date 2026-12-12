@@ -149,7 +149,7 @@ App 内的 SDK 在设备本地**监听**一个 socket，然后等待；`mused` �
 | 模块 | 说明 |
 |---|---|
 | Gateway | 监听 Unix socket，处理 CLI 请求（含版本校验）并返回标准 RPC `{id, result}` |
-| Registry | 设备 → App 两级注册表；维护每个 App 的 `snapshotId` 缓存（设上限，App 断连或重启时清理） |
+| Registry | 设备 → App 两级注册表；每个 App 在内存中至多保留一份当前完整快照，失效即释放。完整 JSON 落盘供按需查阅，见 [ADR-0001](adr/0001-current-snapshot.md) |
 | LockManager | 设备锁（§6） |
 | Router | 分为**核心内建编排**（`tree` / `find` / `props` / `diff` / `assert` / `locate` / `input.*` / `device.*`，由 `mused` 做快照缓存、压缩、坐标换算、符号化）与**扩展透传**（`app.call {target, method, params}` 直接透传给 SDK，`mused` 不解析扩展业务语义） |
 | InputRouter | 交互意图 → 选择 InputBackend → 坐标换算 → 触摸观察编排 → 执行（§7） |
@@ -238,6 +238,8 @@ flowchart TB
 
 ### 8.2 节点模型、NodeProvider 与 NodeAdapter
 
+M1.2 以 Android View 与 Compose 的同步混排为范围。Flutter 的采集与拼接方式留待[原型验证](design/flutter.md)，WebView 在接入时单独评估。
+
 两个扩展接口，粒度不同：
 
 - **NodeProvider**：接管**一整个 UI 框架**的子树。例如在 View 树里遇到 `AndroidComposeView`，由 ComposeProvider 接管它下面的所有节点。
@@ -259,7 +261,6 @@ interface NodeProvider {
   val priority: Int
   fun claims(host: Any): Boolean                       // 认领挂载点
   fun snapshot(mount: Any, ctx: SnapshotContext, traversal: TraversalContext): RawNode?
-  // 异步来源（WebView / Flutter）通过 UiModule 两阶段采集扩展，见 commands/tree.md §4.7 第 5 点
 }
 interface NodeHandle {
   val target: Any?                                      // 宿主或原始对象（弱引用）
@@ -333,7 +334,7 @@ interface NodeAdapter<T> {                              // 用组件的公开 AP
 **输出**：
 
 - 常规命令输出统一 JSON 信封：`{"ok": true, "command": "...", "data": {...}, "meta": {"schema": "muse.v1"}}`；失败时所有命令统一输出 `ok: false` 与 `error.code`；`--pretty` 只负责缩进。
-- **唯一特例**：`muse tree` 默认直接输出严格合法的**裸 YAML**（顶部带 `snapshotId`，以简短类名与 `@ref` 表达节点，不输出节点坐标，尽量省 token；详见 [commands/tree.md](commands/tree.md)）；加 `--format json` 时输出统一 JSON 信封。
+- **唯一特例**：`muse tree` 默认直接输出严格合法的**裸 YAML**（顶部带 `snapshotId` 和 `snapshotPath`，以简短类名与 `@ref` 表达节点，不输出节点坐标，尽量省 token；详见 [commands/tree.md](commands/tree.md)）；加 `--format json` 时输出统一 JSON 信封。
 - 流式命令（日志跟随）输出 NDJSON。
 - 输出不随是否在 TTY 中运行而变化。
 
