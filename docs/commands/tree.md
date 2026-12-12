@@ -282,7 +282,7 @@ M1.2 覆盖 Android View、Compose、无障碍虚拟节点和组件适配器。F
     3. `label="<label>"`（与 `text` 相同时已在 SDK 侧省略）
     4. `hint="<hint>"`
     5. `text="<text>"`（仅有子节点的容器自身带文字时，见下方放置规则）
-    6. 状态标签：`disabled`（仅 `enabled == false` 时）、`checked`、`selected`、`focused`；`--full` 模式下额外输出 `hidden` / `offscreen`
+    6. 状态标签：`disabled`（仅 `enabled == false` 时）、`checked` / `unchecked`（分别对应 `state.checked == true` / `false`）、`selected`、`focused`；`--full` 模式下额外输出 `hidden` / `offscreen`
     7. 动作标签：`click`、`longClick`、`setText`、`scroll`
     8. 遮挡标签：`blocked by @30 (MaskView)`（Android 推断时加 `?`：`blocked? by @30 (MaskView)`）
     9. 折叠统计：`+N folded`、`+N hidden`、`+N below`、`+N above`、`+N left`、`+N right`、`+N offscreen`、`+N deeper`、`+N nodes`

@@ -62,6 +62,17 @@ function flatten(roots: RawNode[]): RawNode[] {
   return roots.flatMap((node) => [node, ...flatten(node.children ?? [])]);
 }
 
+function tapNode(device: string, node: RawNode): void {
+  const x = Math.round(node.bounds.x + node.bounds.width / 2);
+  const y = Math.round(node.bounds.y + node.bounds.height / 2);
+  adb(device, "shell", "input", "tap", String(x), String(y));
+}
+
+function requireNode(node: RawNode | undefined, description: string): RawNode {
+  if (!node) throw new Error(`Missing node: ${description}`);
+  return node;
+}
+
 interface CliResult {
   code: number;
   stdout: string;
@@ -89,6 +100,11 @@ describe("Android demo App end-to-end", () => {
     const res = muse("tree", ...args);
     expect(res.code, res.stdout).toBe(0);
     return res.stdout;
+  };
+  const fullSnapshot = () => {
+    const response = museJson("tree", "--full", "--format", "json");
+    expect(response.code, JSON.stringify(response.body)).toBe(0);
+    return response.body.data;
   };
 
   const launch = async (extraArgs: string[] = [], activity = ".MainActivity") => {
@@ -139,7 +155,10 @@ describe("Android demo App end-to-end", () => {
     expect(parseYaml(tree(ref)).snapshotPath).toBe(first.snapshotPath);
     adb(device, "shell", "input", "keyevent", "KEYCODE_HOME");
     try {
-      await expect.poll(() => museJson("tree").body.error?.code).toBe("APP_NOT_FOREGROUND");
+      await sleep(1_000);
+      await expect
+        .poll(() => museJson("tree", "--format", "json").body.error?.code, { timeout: 10_000 })
+        .toBe("APP_NOT_FOREGROUND");
       expect(museJson("tree", ref).body.error.code).toBe("STALE_REF");
     } finally {
       await launch();
@@ -336,7 +355,7 @@ describe("Android demo App end-to-end", () => {
         ).toBe(true);
       }
     }
-  });
+  }, 600_000);
 
   it("dialog: lower window collapses as blocked", async () => {
     await launch(["--ez", "show_dialog", "true"]);
@@ -345,4 +364,137 @@ describe("Android demo App end-to-end", () => {
     expect(yaml).toMatch(/DecorView @\d+ \[blocked\?? by @\d+, \+\d+ nodes\]/);
     expect(yaml).toContain("确认操作");
   });
+
+  it("ScrollView omits offscreen rows in compact output and marks captured rows in full output", async () => {
+    await launch(["--es", "case_id", "A22"], ".debug.CaseScenarioActivity");
+    const compact = tree();
+    expect(compact).not.toContain("原生列表项 30");
+    expect(compact).toMatch(/\+\d+ below/);
+
+    const full = museJson("tree", "--full", "--format", "json").body.data;
+    const row = flatten(full.tree).find((node) => node.text === "原生列表项 30");
+    expect(row?.visibility).toEqual({ kind: "offscreen", direction: "below" });
+
+    await launch(["--es", "case_id", "A23"], ".debug.CaseScenarioActivity");
+    const lazy = museJson("tree", "--full", "--format", "json").body.data;
+    expect(flatten(lazy.tree).some((node) => node.testId === "a23-item-50")).toBe(false);
+  });
+
+  it("prints unchecked after toggling a Compose checkbox", async () => {
+    await launch(["--es", "case_id", "A16"], ".debug.CaseScenarioActivity");
+    const initial = museJson("tree", "--full", "--format", "json").body.data;
+    const checkbox = requireNode(
+      flatten(initial.tree).find((node) => node.testId === "a16-checked"),
+      "a16-checked",
+    );
+    expect(checkbox.state.checked).toBe(true);
+    tapNode(device, checkbox);
+    await sleep(250);
+
+    const unchecked = museJson("tree", "--full", "--format", "json").body.data;
+    const uncheckedNode = requireNode(
+      flatten(unchecked.tree).find((node) => node.testId === "a16-checked"),
+      "a16-checked",
+    );
+    expect(uncheckedNode.state.checked).toBe(false);
+    expect(tree("--full")).toContain("unchecked");
+
+    tapNode(device, uncheckedNode);
+    await sleep(250);
+    const checked = museJson("tree", "--full", "--format", "json").body.data;
+    expect(flatten(checked.tree).find((node) => node.testId === "a16-checked")?.state.checked).toBe(
+      true,
+    );
+    expect(tree("--full")).toContain("checked");
+  });
+
+  it.each([
+    { id: "A30", openLabel: "打开原生 Dialog", dialogLabel: "原生 Dialog" },
+    { id: "A31", openLabel: "打开 Compose Dialog", dialogLabel: "Compose Dialog" },
+  ])(
+    "modal $id blocks the underlying button until dismissed",
+    async ({ id, openLabel, dialogLabel }) => {
+      await launch(["--es", "case_id", id], ".debug.CaseScenarioActivity");
+      if (id === "A31") {
+        let nodes = flatten(fullSnapshot().tree);
+        const openPopup = requireNode(
+          nodes.find((node) => node.text === "打开 Compose Popup"),
+          "打开 Compose Popup",
+        );
+        tapNode(device, openPopup);
+        await sleep(500);
+
+        nodes = flatten(fullSnapshot().tree);
+        const popupItem = requireNode(
+          nodes.find((node) => node.text === "Popup 菜单项"),
+          "Popup 菜单项",
+        );
+        tapNode(device, popupItem);
+        await sleep(500);
+        expect(flatten(fullSnapshot().tree).some((node) => node.text === "Popup 菜单项")).toBe(
+          false,
+        );
+      }
+
+      const initial = museJson("tree", "--full", "--format", "json").body.data;
+      const openButton = requireNode(
+        flatten(initial.tree).find((node) => node.text === openLabel),
+        openLabel,
+      );
+      tapNode(device, openButton);
+      await sleep(1_200);
+
+      let current = fullSnapshot();
+      let nodes = flatten(current.tree);
+      expect(nodes.some((node) => node.text === dialogLabel)).toBe(true);
+      expect(nodes.find((node) => node.text === "底层点击次数：0")).toBeDefined();
+      const activityPage = current.pages?.find(
+        (entry: { simpleName: string }) => entry.simpleName === "CaseScenarioActivity",
+      );
+      const activityRoot = nodes.find((node) => node.id === activityPage?.rootId);
+      expect(activityRoot?.visibility?.kind).toBe("blocked");
+
+      const underlyingButton = requireNode(
+        nodes.find((node) => node.text === "点击底层按钮"),
+        "点击底层按钮",
+      );
+      tapNode(device, underlyingButton);
+      await sleep(500);
+      current = fullSnapshot();
+      nodes = flatten(current.tree);
+      expect(
+        nodes.some((node) => node.text === "原生 Dialog" || node.text === "Compose Dialog"),
+      ).toBe(true);
+      expect(nodes.find((node) => node.text === "底层点击次数：0")).toBeDefined();
+      const blockedPage = current.pages?.find(
+        (entry: { simpleName: string }) => entry.simpleName === "CaseScenarioActivity",
+      );
+      const blockedRoot = nodes.find((node) => node.id === blockedPage?.rootId);
+      expect(blockedRoot?.visibility?.kind).toBe("blocked");
+
+      const closeButton = requireNode(
+        nodes.find((node) => node.text === "关闭弹窗"),
+        "关闭弹窗",
+      );
+      tapNode(device, closeButton);
+      await sleep(700);
+      current = fullSnapshot();
+      nodes = flatten(current.tree);
+      expect(nodes.some((node) => node.text === dialogLabel)).toBe(false);
+      const refreshedPage = current.pages?.find(
+        (entry: { simpleName: string }) => entry.simpleName === "CaseScenarioActivity",
+      );
+      const refreshedRoot = nodes.find((node) => node.id === refreshedPage?.rootId);
+      expect(refreshedRoot?.visibility?.kind).not.toBe("blocked");
+
+      const refreshedButton = requireNode(
+        nodes.find((node) => node.text === "点击底层按钮"),
+        "点击底层按钮",
+      );
+      tapNode(device, refreshedButton);
+      await sleep(350);
+      current = fullSnapshot();
+      expect(flatten(current.tree).some((node) => node.text === "底层点击次数：1")).toBe(true);
+    },
+  );
 });

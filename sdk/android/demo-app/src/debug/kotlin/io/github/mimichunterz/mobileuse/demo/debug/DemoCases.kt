@@ -93,8 +93,8 @@ internal object DemoCases {
         DemoCase("A27", "GONE、INVISIBLE 与透明度", "滚动与坐标", "三种不可见情况按各自规则呈现。"),
         DemoCase("A28", "缩放与旋转坐标", "滚动与坐标", "变换后的节点屏幕坐标和可见区域正确。"),
         DemoCase("A29", "重叠兄弟节点", "遮挡与可见性", "绘制顺序、命中目标与被挡节点状态可观察。"),
-        DemoCase("A30", "原生 Dialog", "窗口与生命周期", "Dialog 单独成层，底层节点标记遮挡。"),
-        DemoCase("A31", "Compose Dialog 与 Popup", "窗口与生命周期", "Compose 弹层内容可见，底层节点标记遮挡。"),
+        DemoCase("A30", "原生 Dialog", "窗口与生命周期", "弹窗打开时底层按钮无响应，关闭后恢复响应。"),
+        DemoCase("A31", "Compose Dialog 与 Popup", "窗口与生命周期", "Compose 弹窗打开时底层按钮无响应，关闭后恢复响应。"),
         DemoCase("A32", "输入焦点与系统键盘", "窗口与生命周期", "焦点输入节点、输入值和键盘调整布局可观察。"),
         DemoCase("A33", "Activity 重建与恢复", "窗口与生命周期", "旋转或重建后宿主、状态和节点句柄刷新。"),
         DemoCase("A34", "多 Activity 页面", "窗口与生命周期", "页面根节点和 Activity 标识随页面切换更新。"),
@@ -283,17 +283,29 @@ class CaseScenarioActivity : ComponentActivity() {
                 body.addView(TextView(this).apply { text = "INVISIBLE 节点"; visibility = View.INVISIBLE })
                 body.addView(TextView(this).apply { text = "透明节点 alpha=0"; alpha = 0f })
             }
-            "A30" -> body.addView(NativeButton(this).apply {
-                text = "打开原生 Dialog"
-                setOnClickListener {
-                    AlertDialog.Builder(this@CaseScenarioActivity)
-                        .setTitle("原生 Dialog")
-                        .setMessage("确认底层节点被遮挡，并检查 Dialog 自身节点。")
-                        .setPositiveButton("确认", null)
-                        .setNegativeButton("取消", null)
-                        .show()
-                }
-            })
+            "A30" -> {
+                var clickCount = 0
+                val countLabel = TextView(this).apply { text = "底层点击次数：0" }
+                body.addView(countLabel)
+                body.addView(NativeButton(this).apply {
+                    text = "点击底层按钮"
+                    setOnClickListener {
+                        clickCount += 1
+                        countLabel.text = "底层点击次数：$clickCount"
+                    }
+                })
+                body.addView(NativeButton(this).apply {
+                    text = "打开原生 Dialog"
+                    setOnClickListener {
+                        AlertDialog.Builder(this@CaseScenarioActivity)
+                            .setTitle("原生 Dialog")
+                            .setMessage("弹窗打开时底层按钮不能响应。")
+                            .setPositiveButton("关闭弹窗", null)
+                            .setCancelable(false)
+                            .show()
+                    }
+                })
+            }
         }
         return body
     }
@@ -338,6 +350,7 @@ private fun CaseContent(item: DemoCase) {
         val showNode = remember { mutableStateOf(true) }
         val checked = remember { mutableStateOf(true) }
         val enabled = remember { mutableStateOf(true) }
+        val underClickCount = remember { mutableStateOf(0) }
         val textValue = remember { mutableStateOf("初始文本") }
         val dialog = remember { mutableStateOf(false) }
         val menuOpen = remember { mutableStateOf(false) }
@@ -455,10 +468,14 @@ private fun CaseContent(item: DemoCase) {
                         DropdownMenuItem(onClick = { menuOpen.value = false }) { Text("Popup 菜单项", Modifier.testTag("a31-popup-item")) }
                     }
                     Text("Dialog 背后的节点", Modifier.testTag("a31-under-dialog"))
-                    if (dialog.value) Dialog(onDismissRequest = { dialog.value = false }) {
+                    Text("底层点击次数：${underClickCount.value}", Modifier.testTag("a31-under-count"))
+                    Button(onClick = { underClickCount.value++ }, Modifier.testTag("a31-under-button")) {
+                        Text("点击底层按钮")
+                    }
+                    if (dialog.value) Dialog(onDismissRequest = {}) {
                         Column(Modifier.background(androidx.compose.ui.graphics.Color.White).padding(24.dp)) {
                             Text("Compose Dialog", Modifier.testTag("a31-dialog-title"))
-                            Button(onClick = { dialog.value = false }, Modifier.testTag("a31-dialog-close")) { Text("关闭") }
+                            Button(onClick = { dialog.value = false }, Modifier.testTag("a31-dialog-close")) { Text("关闭弹窗") }
                         }
                     }
                 }

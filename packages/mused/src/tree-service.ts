@@ -362,7 +362,8 @@ function formatNodeKey(display: DisplayNode, full: boolean, hasChildren: boolean
 
   // 6. state labels
   if (!node.state.enabled) meta.push("disabled");
-  if (node.state.checked) meta.push("checked");
+  if (node.state.checked === true) meta.push("checked");
+  if (node.state.checked === false) meta.push("unchecked");
   if (node.state.selected) meta.push("selected");
   if (node.state.focused) meta.push("focused");
   if (full && node.visibility && node.visibility.kind !== "blocked") {
