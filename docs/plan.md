@@ -12,7 +12,7 @@
 | **M1.5 Android 点击** | 未开始 | demo App 跑通「加锁 → 看树 → 搜索 → 点击」，含 `via` / `hit` 与交互后 `@ref` 失效 |
 | **M2 Android 完整** | 未开始 | 覆盖截图、属性、断言、diff、script、source 与设备命令 |
 | **M3 iOS** | 未开始 | 模拟器（iOS 15+）与真机（iOS 17+）跑通 M1/M2 同等命令 |
-| **Flutter 只读** | Android Debug 已接入，单插件接入待实现 | 纯 Flutter 与内嵌 `PlatformView` 页面的 `tree` 输出带 `bounds` / `actions` / `blocked`，`e2e/` 通过 |
+| **Flutter 只读** | Android Debug 单插件接入 | 纯 Flutter 与内嵌 `PlatformView` 页面的 `tree` 输出带 `bounds` / `actions` / `blocked`，`e2e/` 通过 |
 
 ---
 
@@ -112,9 +112,9 @@
 
 ---
 
-## Flutter 只读（Android Debug 已接入，单插件接入待实现）
+## Flutter 只读（Android Debug 单插件接入）
 
-下一步见 [Flutter 接入设计记录 §7](design/flutter.md#7-下一步flutter-单插件接入-android-debug)。
+见 [Flutter 接入设计记录 §7](design/flutter.md#7-flutter-单插件接入-android-debug)。
 
 - [x] Android 宿主与 Flutter 七场景原型，验证 JSON、压缩 YAML 和采集耗时（见 design/flutter.md §6.1）
 - [x] 完整 Element 遍历、分组和引用、双引擎 PlatformView 查找、切页重采、截图坐标对照
@@ -123,6 +123,6 @@
 - [x] **`mobileuse-flutter`**（Kotlin 半边）：认领 `FlutterView`、坐标换算、`PlatformView` 回交
 - [x] **`sdk/flutter/` pub 包 `mobileuse_flutter`**（Dart 半边）：完整 Element 树 + RenderObject 几何 + `hitTestInView` 遮挡 + 语义字段
 - [x] 纯 Flutter 与内嵌 `PlatformView` 页面设备验收（手动接入）
-- [ ] 单插件依赖接入，宿主业务代码零修改
+- [x] 单插件依赖接入，宿主业务代码零修改
 - [ ] 启动时机、多引擎及重建验收
 - [ ] Debug 与 Release 产物隔离验收

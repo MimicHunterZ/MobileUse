@@ -1,23 +1,38 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 const _channel = MethodChannel('io.github.mimichunterz.mobileuse/tree');
-bool _installed = false;
 
-void installMobileUse() {
-  assert(() {
-    if (_installed) return true;
-    _installed = true;
-    WidgetsFlutterBinding.ensureInitialized().ensureSemantics();
+abstract final class MobileUseFlutter {
+  static bool _registered = false;
+
+  static void registerWith() {
+    if (!kDebugMode || RootIsolateToken.instance == null || _registered) return;
+    _registered = true;
+    unawaited(_install());
+  }
+
+  static Future<void> _install() async {
+    // The registrant runs before main. Only the host can choose the binding and Zone.
+    var delay = 16;
+    while (BindingBase.debugBindingType() == null) {
+      await Future<void>.delayed(Duration(milliseconds: delay));
+      if (delay < 1024) delay *= 2;
+    }
+    final binding = WidgetsBinding.instance;
+    binding.ensureSemantics();
+    await binding.endOfFrame;
     _channel.setMethodCallHandler((call) async {
       if (call.method != 'snapshot') throw MissingPluginException();
       return jsonEncode(_capture());
     });
-    return true;
-  }());
+    await _channel.invokeMethod<void>('ready');
+  }
 }
 
 typedef _Node = Map<String, dynamic>;

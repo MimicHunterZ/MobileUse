@@ -6,3 +6,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: io.github.mimichunterz.mobileuse.flutter
+        pluginClass: MobileUsePlugin
+        dartPluginClass: MobileUseFlutter

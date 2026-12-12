@@ -2,13 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:mobileuse_flutter/mobileuse_flutter.dart';
 
 const channel = MethodChannel('probe');
 final nav = GlobalKey<NavigatorState>();
 
 void main() async {
-  installMobileUse();
+  WidgetsFlutterBinding.ensureInitialized();
   final scene = await channel.invokeMethod<String>('scene');
   runApp(
     MaterialApp(

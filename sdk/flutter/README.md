@@ -4,33 +4,13 @@
 
 ## 应用接入
 
-1. 在 Flutter 工程中添加本地包，将路径替换为本机仓库路径。
+Android 最低 API 26。在宿主工程中添加一个开发依赖，路径指向完整仓库中的插件目录。
 
-   ```sh
-   flutter pub add mobileuse_flutter --path=/path/to/MobileUse/sdk/flutter/mobileuse_flutter
-   ```
+```sh
+flutter pub add --dev mobileuse_flutter --path=/path/to/MobileUse/sdk/flutter/mobileuse_flutter
+```
 
-2. 每个引擎的 Dart 入口在 `runApp` 前调用一次安装函数。函数仅在断言开启时启用语义并注册 MethodChannel。
-
-   ```dart
-   import 'package:mobileuse_flutter/mobileuse_flutter.dart';
-
-   void main() {
-     installMobileUse();
-     runApp(const MyApp());
-   }
-   ```
-
-3. Android 最低 API 26。将 `FLUTTER_ROOT` 指向宿主使用的 Flutter SDK，在仓库根目录构建匹配该引擎版本的 Android 库。
-
-   ```sh
-   engine="$(cat "$FLUTTER_ROOT/bin/cache/engine.stamp")"
-   (cd sdk/android && ./gradlew -PflutterEngineVersion="$engine" \
-     :mobileuse-core:assembleDebug :mobileuse-sdk:assembleDebug \
-     :mobileuse-flutter:assembleDebug :mobileuse-protocol:jar)
-   ```
-
-4. 通过 `debugImplementation` 引入上述三个 AAR 和协议 JAR。直接使用本地文件时还需加入 AndroidX Startup 和 HiddenApiBypass 依赖，完整 Gradle 配置见 [demo 构建脚本](../../e2e/flutter/build.sh)。宿主提供 Flutter embedding，SDK 通过 ServiceLoader 发现 FlutterProvider。
+Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启动 SDK，ServiceLoader 加载 FlutterProvider。Flutter 自动注册每个引擎的采集通道，应用自行初始化 Binding。旧版接入需移除手动配置的 AAR、JAR、Dart 导入与 `installMobileUse()`，执行 `flutter clean` 后重新构建。
 
 ## 查询
 

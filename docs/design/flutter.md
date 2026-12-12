@@ -12,7 +12,7 @@
 | F2 | Flutter 子树在 **SDK 内**通过两阶段采集拼进原生树，不在 `mused` 做多源合并。`mused`、协议沿用现有结构。压缩问题见 §6.1。 |
 | F3 | 数据源与 Flutter 官方调试工具相同（Element 树 + RenderObject + 语义），但在进程内直接调用，不经 VM Service：直接遍历 Element，Inspector 摘要树作对照，几何与遮挡用坐标变换和命中测试，语义字段与动作读语义节点。 |
 | F4 | Flutter 引擎的无障碍桥（`AccessibilityBridge`）只作兜底，不作主数据源。 |
-| F5 | 当前只支持 debug 构建（摘要树依赖 `--track-widget-creation`）。App 需加一个 pub 依赖并在 `main()` 中初始化一行。 |
+| F5 | 当前只支持 debug 构建（摘要树依赖 `--track-widget-creation`）。宿主只需在 `dev_dependencies` 添加 `mobileuse_flutter`。 |
 
 ## 2. 背景：为什么纯 Flutter 也算混排
 
@@ -159,7 +159,7 @@ await prober.tap(computedFinder);
 
 - 未集成 SDK 的 Debug App 在 `flutter run` 下可通过 VM Service 读取 Flutter 子树。工具退出后 Inspector 仍可读，`evaluate` 缺少编译服务。用匹配源码执行 `flutter attach` 后，同一进程恢复采集。此路径未合并原生树。
 - 临时工程副本添加 Dart 插件和 Android Debug 依赖，`dartPluginClass` 注册后等待宿主初始化 Binding。原工程文件哈希不变，重建安装后 `muse tree`、`find` 可用。忽略节点编号，两条路径的 262 个 Flutter 节点逐项一致。
-- 按 [ADR 0004](../adr/0004-build-only-integration.md)，后续以单插件依赖接入，临时构建保留为可选方案。当前接入方式见 §6.2。
+- 按 [ADR 0004](../adr/0004-build-only-integration.md)，采用单插件接入，临时构建保留为可选方案。当前接入方式见 §7。
 
 ### 6.4 已集成 Android SDK，免 Dart 包
 
@@ -169,11 +169,11 @@ await prober.tap(computedFinder);
 - 调试连接断开后，同进程仍可重新采集。冷启动后回调丢失，实测首次采集返回 `TIMEOUT`，重新注册后恢复。正式接入需区分通道未就绪与采集超时。
 - 未集成 Android SDK 的已安装应用目前只验证了 §6.3 的 Flutter 子树读取。
 
-## 7. 下一步：Flutter 单插件接入 Android Debug
+## 7. Flutter 单插件接入 Android Debug
 
-宿主只声明 `mobileuse_flutter`，保留现有快照协议和 `SnapshotContext.defer`。先完成 1，再分别验证 2、3。临时构建、VM Service 与原生动态注入不进入正式接入链路。
+沿用现有快照协议和 `SnapshotContext.defer`。临时构建、VM Service 与原生动态注入不进入正式接入链路。
 
-1. **单依赖接入**。插件自动引入 Android Debug 所需的 core、sdk、flutter、protocol 及传递依赖。沿用 AndroidX Startup 和 ServiceLoader，embedding 由宿主提供。以现有 API 26+ 示例验收，移除宿主手动挂载 AAR/JAR 和 Dart 初始化后，由 CLI 采到原生 → Flutter → 原生完整树。§6.3 原型仍在副本里写入 Gradle 依赖，插件分发方式待实现。
+1. **单依赖接入**。本地插件在 Debug 源集编译 `sdk/android` 的 protocol、core、sdk、flutter 源码，复用清单与 ServiceLoader 声明。插件引入 AndroidX Startup 和 HiddenApiBypass，Flutter 工具提供匹配引擎的 embedding。宿主仅声明开发依赖，移除手动挂载的 AAR、JAR 和 Dart 初始化。
 2. **启动与多引擎**。Flutter 3.47.6 在用户 `main()` 前调用 `dartPluginClass.registerWith()`。等宿主自行初始化 Binding 后再安装通道，避免抢先绑定 Zone。每个引擎的根 isolate 仅注册一次，跳过后台 isolate。验证自定义 Binding、延迟启动、双引擎同编号 PlatformView、引擎重建和冷启动。原型每 50 ms 检查一次、最多 10 s，仅验证时序，正式实现需避免慢启动后永久漏注册。
 3. **Release 隔离**。同一工程构建 Debug 和 Release，检查依赖图、合并清单、DEX 及 Dart AOT 产物，确认 Release 不含 MobileUse 代码和启动入口。仅检查运行时开关无法覆盖打包结果。回归无 Flutter 依赖的原生示例。
 
