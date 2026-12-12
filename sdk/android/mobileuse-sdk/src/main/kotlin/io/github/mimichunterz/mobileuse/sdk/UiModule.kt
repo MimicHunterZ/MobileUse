@@ -1,5 +1,8 @@
 package io.github.mimichunterz.mobileuse.sdk
 
+import android.os.SystemClock
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.MobileUseException
@@ -49,7 +52,15 @@ internal class UiModule : MobileUseModule {
         cancellation: RequestCancellation,
     ): JsonValue {
         checkNotCancelled(cancellation)
-        return MainThread.runBlocking(timeoutMs = 2_000L) { abandoned ->
+        val deadline = SystemClock.elapsedRealtime() + 2_000L
+        fun remaining(): Long {
+            checkNotCancelled(cancellation)
+            val ms = deadline - SystemClock.elapsedRealtime()
+            if (ms <= 0) throw MobileUseException(ErrorCode.TIMEOUT, "Capture timed out")
+            return ms
+        }
+        lateinit var snapCtx: SnapshotContext
+        val tree = MainThread.runBlocking(remaining()) { abandoned ->
             checkNotCancelled(cancellation)
             if (!ctx.foregroundTracker.isForeground) {
                 throw MobileUseException(
@@ -63,7 +74,9 @@ internal class UiModule : MobileUseModule {
             val screenRect = RectPx(0, 0, screen.width, screen.height)
             val registry = ctx.registry
             registry.beginSnapshot()
-            val snapCtx = SnapshotContext(registry, includeHidden, cancellation, abandoned)
+            snapCtx = SnapshotContext(registry, includeHidden, cancellation) {
+                abandoned() || SystemClock.elapsedRealtime() >= deadline
+            }
             val windowRoots = WindowRoots.activeWindowRoots(ctx.foregroundTracker)
             if (windowRoots.isEmpty()) {
                 throw MobileUseException(
@@ -101,7 +114,31 @@ internal class UiModule : MobileUseModule {
                 pages = pages,
                 maxLocalId = registry.maxIssuedId,
             )
-        }.toJson()
+        }
+        var maxId = tree.maxLocalId
+        while (true) {
+            val pending = snapCtx.takePending()
+            if (pending.isEmpty()) break
+            val merges = pending.map { future ->
+                while (!future.isDone) {
+                    try {
+                        future.get(minOf(remaining(), 25L), TimeUnit.MILLISECONDS)
+                    } catch (_: TimeoutException) {
+                        continue
+                    }
+                }
+                future.get()
+            }
+            maxId = MainThread.runBlocking(remaining()) {
+                for (merge in merges) {
+                    if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
+                    merge()
+                }
+                snapCtx.registry.maxIssuedId
+            }
+        }
+        remaining()
+        return tree.copy(maxLocalId = maxId).toJson()
     }
 
     private fun checkNotCancelled(cancellation: RequestCancellation) {

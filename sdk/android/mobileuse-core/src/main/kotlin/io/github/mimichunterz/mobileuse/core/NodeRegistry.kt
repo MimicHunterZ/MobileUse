@@ -34,7 +34,12 @@ public class NodeRegistry {
     public var hasSnapshot: Boolean = false
         private set
 
+    @Volatile
+    public var generation: Long = 0
+        private set
+
     public fun beginSnapshot() {
+        generation++
         idToObject.clear()
         objectToId.clear()
         virtualHandlesByKey.clear()

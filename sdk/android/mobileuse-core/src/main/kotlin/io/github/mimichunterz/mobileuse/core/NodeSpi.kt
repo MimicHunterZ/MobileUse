@@ -2,6 +2,7 @@ package io.github.mimichunterz.mobileuse.core
 
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import io.github.mimichunterz.mobileuse.protocol.RawNode
+import java.util.concurrent.CompletableFuture
 
 public class SnapshotContext(
     public val registry: NodeRegistry,
@@ -9,7 +10,18 @@ public class SnapshotContext(
     private val cancellation: RequestCancellation,
     private val abandoned: () -> Boolean,
 ) {
-    public fun isActive(): Boolean = !abandoned() && !cancellation.isCancelled
+    private val generation = registry.generation
+    private val pending = mutableListOf<CompletableFuture<() -> Unit>>()
+
+    public fun isActive(): Boolean =
+        generation == registry.generation && !abandoned() && !cancellation.isCancelled
+
+    public fun defer(merge: CompletableFuture<() -> Unit>) {
+        pending.add(merge)
+    }
+
+    public fun takePending(): List<CompletableFuture<() -> Unit>> =
+        pending.toList().also { pending.clear() }
 }
 
 public interface NodeHandle {

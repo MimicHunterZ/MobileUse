@@ -6,6 +6,12 @@ import android.view.View
 import kotlin.math.roundToInt
 
 public class ViewGeometry private constructor(val bounds: RectPx, private val matrix: Matrix?) {
+    fun map(rect: RectF): RectPx {
+        val box = RectF(rect)
+        if (matrix == null) box.offset(bounds.left.toFloat(), bounds.top.toFloat()) else matrix.mapRect(box)
+        return RectPx(box.left.roundToInt(), box.top.roundToInt(), box.right.roundToInt(), box.bottom.roundToInt())
+    }
+
     fun child(parent: View, view: View): ViewGeometry {
         val x = view.left - parent.scrollX
         val y = view.top - parent.scrollY
