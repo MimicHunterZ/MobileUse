@@ -169,9 +169,15 @@ await prober.tap(computedFinder);
 - 调试连接断开后，同进程仍可重新采集。冷启动后回调丢失，实测首次采集返回 `TIMEOUT`，重新注册后恢复。正式接入需区分通道未就绪与采集超时。
 - 未集成 Android SDK 的已安装应用目前只验证了 §6.3 的 Flutter 子树读取。
 
-## 7. 后续问题
+## 7. 下一步：Flutter 单插件接入 Android Debug
 
-插件需验证启动时机、多引擎重建和 Release 产物隔离。严格跨帧一致性另行评估。
+宿主只声明 `mobileuse_flutter`，保留现有快照协议和 `SnapshotContext.defer`。先完成 1，再分别验证 2、3。临时构建、VM Service 与原生动态注入不进入正式接入链路。
+
+1. **单依赖接入**。插件自动引入 Android Debug 所需的 core、sdk、flutter、protocol 及传递依赖。沿用 AndroidX Startup 和 ServiceLoader，embedding 由宿主提供。以现有 API 26+ 示例验收，移除宿主手动挂载 AAR/JAR 和 Dart 初始化后，由 CLI 采到原生 → Flutter → 原生完整树。§6.3 原型仍在副本里写入 Gradle 依赖，插件分发方式待实现。
+2. **启动与多引擎**。Flutter 3.47.6 在用户 `main()` 前调用 `dartPluginClass.registerWith()`。等宿主自行初始化 Binding 后再安装通道，避免抢先绑定 Zone。每个引擎的根 isolate 仅注册一次，跳过后台 isolate。验证自定义 Binding、延迟启动、双引擎同编号 PlatformView、引擎重建和冷启动。原型每 50 ms 检查一次、最多 10 s，仅验证时序，正式实现需避免慢启动后永久漏注册。
+3. **Release 隔离**。同一工程构建 Debug 和 Release，检查依赖图、合并清单、DEX 及 Dart AOT 产物，确认 Release 不含 MobileUse 代码和启动入口。仅检查运行时开关无法覆盖打包结果。回归无 Flutter 依赖的原生示例。
+
+复现入口为 `codex/flutter-connect-probe:e2e/flutter-connect-probe/README.md`。正式验收沿用[设备测试](../../sdk/flutter/README.md#设备验收)，核对同一冻结快照的 YAML、完整 JSON、`find`、局部展开和截图。
 
 ## 8. 原型阶段接入草案
 
