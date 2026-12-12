@@ -1,6 +1,6 @@
 # Android Debug 接入 Flutter 只读快照
 
-接入后，`muse tree` 在同一份快照中展示 Android 宿主、Flutter 内容及内嵌的原生视图。纯原生应用继续使用原有构建命令。
+接入后，`muse tree` 在同一份快照中展示 Android 宿主、Flutter 内容及内嵌的原生视图。纯原生应用继续使用原有构建命令。引擎生命周期、采集和回填见 [Flutter 快照架构](../../docs/architecture/flutter.md)。
 
 ## 应用接入
 

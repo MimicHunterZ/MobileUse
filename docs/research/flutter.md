@@ -1,10 +1,8 @@
-# Flutter 接入设计记录
+# Flutter 调研与原型记录
 
-> Android Debug 只读快照已接入。当前行为见[架构](../architecture.md)与[接入说明](../../sdk/flutter/README.md)。下文保留 Flutter 3.47.6 调研、原型结果和早期方案。
->
-> 范围：只覆盖 UI 快照（`ui.getTree`）。点击等交互暂不讨论。
+> 本文保留 Flutter 3.47.6 的实验环境、对照数据、方案取舍和早期接口。现行实现见 [Flutter 快照架构](../architecture/flutter.md)，接入与复现见 [SDK 说明](../../sdk/flutter/README.md)。
 
-## 1. 调研结论与推荐方案
+## 1. 调研结论
 
 | # | 结论 |
 |---|---|
@@ -12,7 +10,7 @@
 | F2 | Flutter 子树在 **SDK 内**通过两阶段采集拼进原生树，不在 `mused` 做多源合并。`mused`、协议沿用现有结构。压缩问题见 §6.1。 |
 | F3 | 数据源与 Flutter 官方调试工具相同（Element 树 + RenderObject + 语义），但在进程内直接调用，不经 VM Service：直接遍历 Element，Inspector 摘要树作对照，几何与遮挡用坐标变换和命中测试，语义字段与动作读语义节点。 |
 | F4 | Flutter 引擎的无障碍桥（`AccessibilityBridge`）只作兜底，不作主数据源。 |
-| F5 | 当前只支持 debug 构建（摘要树依赖 `--track-widget-creation`）。宿主只需在 `dev_dependencies` 添加 `mobileuse_flutter`。 |
+| F5 | 在 Debug 构建中验证创建位置与 Widget 类型。正式插件依赖见 §7。 |
 
 ## 2. 背景：为什么纯 Flutter 也算混排
 
@@ -75,7 +73,7 @@ Demo：`Scaffold` 中有一个 5 项 `ListView`（每项 `Card > ListTile > Text
 | `visibility.blocked` | **无** | `AlertDialog` 与 `Home` 同级，`Home` 内 5 个“编辑”按钮看起来可点，实际被弹窗遮罩挡住 |
 | `visibility.offscreen` | **无** | 只能看到已构建的 5 项，得不出 `+N below` |
 
-对 `mused` 的影响：tree.md §5.2 压缩依赖 `actions`，缺失时 `ElevatedButton`（无动作、自身无文字）会被当作纯布局折叠，只剩子节点 `Text "编辑"`，按钮语义丢失。实测中“合并同构兄弟节点（`×N`）”的有损压缩违背“每个节点都有 `@ref`”，不采用。
+对 `mused` 的影响：[压缩规则](../commands/tree.md#3-压缩与深度)中，节点保留依赖 `actions`，缺失时 `ElevatedButton`（无动作、自身无文字）会被当作纯布局折叠，只剩子节点 `Text "编辑"`，按钮语义丢失。实测中“合并同构兄弟节点（`×N`）”的有损压缩违背“每个节点都有 `@ref`”，不采用。
 
 ### 4.4 flutter_driver 的点击实现：证明几何与遮挡可得
 
@@ -113,9 +111,9 @@ await prober.tap(computedFinder);
 | 原生侧读 Flutter `AccessibilityBridge` | 降级为兜底 | 不需要 Dart 依赖且可同步读取，但默认在系统无障碍关闭时不暴露；语义已被框架合并（违反“不做文本上提”），无 Widget 类型名，被弹窗挡住的下层语义直接消失而非标记 `blocked` |
 | VM Service 补充信息（类型名、源码位置） | 保留为可选增强 | 进程内已能拿到，暂不需要；若后续 release 包需要，再评估 |
 
-## 6. 实施计划
+## 6. 原型验证结果
 
-### 6.1 原型（scratch 中先行，验证后再入库）
+### 6.1 两轮快照原型
 
 **首轮实测**（本地分支 `codex/flutter-snapshot-probe`，`8ab18d4`）。Android API 37 arm64 模拟器、Flutter 3.47.6 debug。表单、列表、弹窗、底部面板、浮层、透明遮挡、混排各采 6 次。每页末次 JSON 通过协议校验，使用现有 `serializeTreeYaml` 压缩。
 
@@ -127,9 +125,9 @@ await prober.tap(computedFinder);
 
 - 商品页保留 399 个 Element。两个 ProductCard 分组和嵌套动作独立展示，禁用按钮可见。局部展开与 find 命中同一 InkWell，换快照后旧引用失效。业务分组仍用创建位置和内容数量推断。
 - 两个 FlutterView 各绑定独立引擎。按所属引擎的 `platformViewsControllerDelegator.getPlatformViewById` 查找，两端 ID 0 均回挂正确。3 个原生控件与 2 个缩放色块对照截图，边界各分量误差 ≤ 1 px。
-- 采集后、回填前替换路由，宿主检测到路由版本变化，丢弃旧结果并重采一次。同路由内更新未覆盖。
+- 采集后、回填前替换路由，宿主检测到路由版本变化，丢弃旧结果并重采一次。同路由内更新未覆盖。正式实现只校验宿主与引擎，跨帧一致性另见 [#1](https://github.com/MimicHunterZ/MobileUse/issues/1)。
 
-**摘要树对照方案**。沿用 §4.3 的弹窗 demo，Dart 半边按以下步骤产出 `AsyncSubtree` JSON：
+**早期摘要树对照方案**。沿用 §4.3 的弹窗 demo，Dart 半边按以下步骤产出 `AsyncSubtree` JSON：
 
 1. 调 `getRootWidgetSummaryTree(group)` 得到结构、类型名、文字。
 2. 对每个 `valueId` 调 `toObject` 拿到 `Element`，向下找到首个 `RenderBox`。
@@ -159,7 +157,7 @@ await prober.tap(computedFinder);
 
 - 未集成 SDK 的 Debug App 在 `flutter run` 下可通过 VM Service 读取 Flutter 子树。工具退出后 Inspector 仍可读，`evaluate` 缺少编译服务。用匹配源码执行 `flutter attach` 后，同一进程恢复采集。此路径未合并原生树。
 - 临时工程副本添加 Dart 插件和 Android Debug 依赖，`dartPluginClass` 注册后等待宿主初始化 Binding。原工程文件哈希不变，重建安装后 `muse tree`、`find` 可用。忽略节点编号，两条路径的 262 个 Flutter 节点逐项一致。
-- 按 [ADR 0004](../adr/0004-build-only-integration.md)，采用单插件接入，临时构建保留为可选方案。当前接入方式见 §7。
+- 按 [ADR 0004](../adr/0004-build-only-integration.md)，采用单插件接入，临时构建保留为可选方案。单插件验证见 §7。
 
 ### 6.4 已集成 Android SDK，免 Dart 包
 
@@ -169,7 +167,7 @@ await prober.tap(computedFinder);
 - 调试连接断开后，同进程仍可重新采集。冷启动后回调丢失，实测首次采集返回 `TIMEOUT`，重新注册后恢复。正式接入需区分通道未就绪与采集超时。
 - 未集成 Android SDK 的已安装应用目前只验证了 §6.3 的 Flutter 子树读取。
 
-## 7. Flutter 单插件接入 Android Debug
+## 7. 单插件接入验证
 
 沿用现有快照协议和 `SnapshotContext.defer`。临时构建、VM Service 与原生动态注入不进入正式接入链路。
 
@@ -179,7 +177,9 @@ await prober.tap(computedFinder);
 
 复现入口为 `codex/flutter-connect-probe:e2e/flutter-connect-probe/README.md`。正式验收沿用[设备测试](../../sdk/flutter/README.md#设备验收)，核对同一冻结快照的 YAML、完整 JSON、`find`、局部展开和截图。
 
-## 8. 原型阶段接入草案
+## 8. 早期接口与正式实现的差异
+
+以下保留最初的设计供追溯。代码采用统一的 `NodeProvider` 与 `SnapshotContext.defer`。早期的 `AsyncNodeProvider`、`AsyncSubtree` 和 Route 上报未进入正式链路。首版的手动初始化已由插件自动注册取代。有关采集顺序、节点和引用，见 [UI 快照架构](../architecture/ui-snapshot.md)。
 
 ### 8.1 异步挂载点（WebView / Flutter）
 
@@ -193,14 +193,14 @@ await prober.tap(computedFinder);
   }
   ```
   - `MountContext`：阶段 1 结束前由 `TraversalContext` 冻结成**可序列化**的值对象——挂载点屏幕矩形、`clipRect`、`accumulatedAlpha`、`scrollBounds`、`modalBlocker` 与 `overlayBlockers`（**惰性 `resolveId` 在冻结时立即求值为本地 id**，因为阶段 2 不能再访问宿主 View）。Provider 可按需把它换算到子框架自身坐标系后下发（如 Flutter 换算为 FlutterView 局部逻辑像素）。
-  - `AsyncSubtree`：子框架返回的节点树，节点用子框架内的稳定 key 标识（如 Flutter Inspector `valueId`），尚未分配本地 id；`blocked.byId` 同样先用 key 表示；可选附带 `pages` 贡献（tree.md §4.6）与内嵌原生视图占位（如 Flutter `platformViewId`）。
-- **流程**（原型可先按 tree.md §4.1 的 `2s` 等待上限测量；只有阶段 1、3、4 占用主线程）：
+  - `AsyncSubtree`：子框架返回的节点树，节点用子框架内的稳定 key 标识（如 Flutter Inspector `valueId`），尚未分配本地 id；`blocked.byId` 同样先用 key 表示；可选附带 `pages` 贡献（页面归属）与内嵌原生视图占位（如 Flutter `platformViewId`）。
+- **流程**（原型按当时的 2 秒等待上限测量；只有阶段 1、3、4 占用主线程）：
   1. **阶段 1（主线程，同步）**：照常遍历全部窗口；遇到 `AsyncNodeProvider` 认领的挂载点，产出占位节点、冻结 `MountContext`、登记 `PendingMount`。遍历结束即**释放主线程**。
   2. **阶段 2（主线程空闲等待）**：对所有 `PendingMount` 并发调用 `snapshotAsync`，每个挂载点使用剩余预算作为独立超时。**等待期间不得阻塞主线程**——Flutter 3.29+ 默认合并 UI 线程与平台线程，MethodChannel 回复也经主线程消息循环投递，阻塞等待即死锁。
   3. **回填（主线程，同步）**：逐个把 `AsyncSubtree` 挂到占位节点的 `children`；按 key 调 `NodeRegistry.idForVirtual(key)` 分配本地 id（`NodeRegistry` 非线程安全，只在主线程写），同时把 `blocked.byId` 的 key 换成 id；坐标由 Provider 换算回屏幕坐标（Android px、iOS pt）。
   4. **内嵌原生视图（主线程，同步）**：`AsyncSubtree` 中的原生视图占位（如 Flutter `platformViewId`）由 Provider 解析为真实 View 后调 `traversal.snapshotChild(...)` 挂回；若因此又遇到新的异步挂载点，重复阶段 2~4，直到没有待处理挂载点或预算耗尽。
-  5. 全部完成后才合并 `pages` 贡献并读取 `NodeRegistry.maxIssuedId` 写入 `maxLocalId`（tree.md §4.4 的“最后一步”顺延到这里）。
-- **超时与取消（候选）**：任一挂载点超时，整份快照返回 `TIMEOUT`，不返回残缺树（与 tree.md §4.1 一致）；RPC 取消或 `SnapshotContext.isActive() == false` 时放弃所有未完成的 `snapshotAsync`。
+  5. 全部完成后才合并 `pages` 贡献并读取 `NodeRegistry.maxIssuedId` 写入 `maxLocalId`。
+- **超时与取消（候选）**：任一挂载点超时，整份快照返回 `TIMEOUT`，不返回残缺树；RPC 取消或 `SnapshotContext.isActive() == false` 时放弃所有未完成的 `snapshotAsync`。
 - **已知边界**：原生树与异步子树的采集时刻可能不同。原型需测量时间差，并检查等待期间页面切换的影响。
 - 不改动 `ViewProvider`、`ComposeProvider`、`mused` 与协议。
 
@@ -212,12 +212,12 @@ await prober.tap(computedFinder);
   - 几何：`Element` 向下找到首个 `RenderBox`，用 `getTransformTo(null)` 映射 `paintBounds` 得到 FlutterView 局部逻辑像素矩形；Kotlin 半边乘 `devicePixelRatio` 并叠加挂载点屏幕原点。
   - 遮挡：照搬 flutter_driver `hitTestable()` 的做法，在节点中心点调 `WidgetsBinding.instance.hitTestInView`，命中路径不含自身 `RenderObject` 即 `blocked`，`byId` 取命中路径首个可映射到已编号节点的对象，`inferred: false`。外层 `MountContext.modalBlocker` / `overlayBlockers` 照常透传。
   - 语义字段与动作：读节点自身语义（`actions`、`enabled`、`checked`、`label`、`value`、`identifier`）；`text` 取 `RenderParagraph` 文本或 `EditableText` 的 `controller.text`。
-- **字段映射**：`simpleName` / `className` = `widgetRuntimeType`；`testId` 优先 `Semantics.identifier`，其次 `ValueKey<String>`；`origin = "flutter"`；Widget 创建位置写入 `ext.flutter.creationLocation`（供后续 `source.resolve`）。按 Widget 树逐节点输出，不读合并语义树，因此与 tree.md §4.3「不做文本子孙上提」规则一致。
+- **字段映射**：`simpleName` / `className` = `widgetRuntimeType`；`testId` 优先 `Semantics.identifier`，其次 `ValueKey<String>`；`origin = "flutter"`；Widget 创建位置写入 `ext.flutter.creationLocation`（供后续 `source.resolve`）。按 Widget 树逐节点输出，不读合并语义树，因此与节点文字不上提的规则一致。
 - **前提与已知边界**：
   - App 需加 `mobileuse_flutter` 依赖并在 `main()` 中初始化（可限 `kDebugMode`）；Dart 代码无法像 Android 那样经 JVMTI 免集成注入。
-  - 摘要树与 Widget 类型名依赖 `--track-widget-creation`，默认仅 debug 构建开启；当前只支持 debug。
+  - 摘要树与 Widget 类型名依赖 `--track-widget-creation`，默认仅 debug 构建开启；该原型只支持 debug。
   - 初始化时即开启语义树（`ensureSemantics()` 句柄随 SDK 生命周期持有）；**不得在 `snapshotAsync` 内临时开启**，语义树要等下一帧才生成。
-  - 懒加载列表（`ListView.builder` 等）只统计已构建的子项，与 tree.md §5.2 第 3 条同口径。
+  - 懒加载列表（`ListView.builder` 等）只统计已构建的子项，与压缩视图的视口外统计同口径。
   - iOS 侧可用 Swift 对接，排期待定；Dart 半边两端共用。
 
 - **Provider 贡献页面**：异构框架内的页面概念（如 Flutter `Navigator` 的 `Route`）由对应 Provider 随子树一并上报（§8.1 `AsyncSubtree.pages`），`UiModule` 将其作为宿主页面控制器（如承载 `FlutterView` 的 `Activity`）的子页面合并进 `pages`，`rootId` 指向该 Route 在节点树中的根节点；同样经 `NodeRegistry` 分配编号。

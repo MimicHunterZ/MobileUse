@@ -1,11 +1,7 @@
 # MobileUse
 
-让 AI Agent 像人一样"使用手机"：读懂运行中 App 的 UI 与内部状态，并在真机上操作和验证。
+MobileUse 让 AI Agent 通过 `muse` 查询运行中 App 的 UI 快照。当前支持 Android Debug 的 View、Compose 和 Flutter 混排。iOS 已有协议类型和工程骨架。
 
-- `muse` CLI：面向 Agent 的结构化命令行（看树、搜索、交互、断言、源码定位、JS 探针）。
-- `mused`：本机常驻守护进程（设备与 App 发现、设备锁、命令路由、输入分发；基于 adb、WDA、simctl、devicectl、usbmux）。
-- Android / iOS SDK：App 进程内的运行时探针，可通过 NodeProvider 扩展任意 UI 框架。
-
-详见 [docs/architecture.md](docs/architecture.md) 与 [docs/cli.md](docs/cli.md)。
-
-> 状态：设计阶段。
+- [系统架构](docs/architecture.md) · [UI 快照](docs/architecture/ui-snapshot.md) · [Flutter 采集](docs/architecture/flutter.md)
+- [CLI](docs/cli.md) · [tree 命令](docs/commands/tree.md) · [Flutter 接入与验收](sdk/flutter/README.md)
+- [开发计划](docs/plan.md) · [Flutter 调研](docs/research/flutter.md)

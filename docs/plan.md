@@ -1,6 +1,6 @@
 # MobileUse 里程碑与进度
 
-> 架构设计单一真源见 [architecture.md](architecture.md)，CLI 规范见 [cli.md](cli.md)，`tree` 细节见 [commands/tree.md](commands/tree.md)。本文独立记录各里程碑范围、任务拆分与当前进度。
+> 架构设计单一真源见 [architecture.md](architecture.md)，CLI 规范见 [cli.md](cli.md)，[UI 快照架构](architecture/ui-snapshot.md)与 [tree 命令契约](commands/tree.md)分别记录采集机制和对外行为。本文独立记录各里程碑范围、任务拆分与当前进度。
 
 ## 总览
 
@@ -27,10 +27,10 @@
 
 ---
 
-## M1 Android 只读（已完成，待收尾）
+## M1 Android 只读（已完成，真机验收待补）
 
 ### 已完成
-- [x] **协议与三端契约**：`RawNode`（文本字段分离 + `testId`）、`PageNode`、`UiGetTreeParams`（含 `keepRefs`）、`STALE_REF`、`DaemonMethod` / `SdkMethod` 统一入 schema
+- [x] **协议与三端契约**：`RawNode`（文本字段分离 + `testId`）、`PageNode`、`UiGetTreeParams`（早期的 `keepRefs` 已在 M1.2 移除）、`STALE_REF`、`DaemonMethod` / `SdkMethod` 统一入 schema
 - [x] **Android SDK 内核**：`LocalSocketTransport`（abstract socket + uid 校验 + 单会话抢占）、`RpcRouter`、`ForegroundTracker`、`MainThread`、`ScreenHelper`、`NodeRegistry`（快照内 identity 弱引用双表 + 虚拟句柄去重）、ServiceLoader 自动发现 `MobileUseModule` / `NodeProvider` / `NodeAdapter`
 - [x] **Android `ui.getTree` 采集**：
   - `WindowRoots`（`WindowManagerGlobal.mViews` + 可见窗口过滤 + 降级 `ActivityLifecycleCallbacks` + 模态窗口判定）
@@ -47,15 +47,15 @@
 - [x] **CLI**：`daemon status|stop`、`devices`、`apps`、`lock` / `unlock` / `locks`、`tree`、`find`，统一 JSON 信封与退出码映射
 - [x] **验证与 demo**：`pnpm run check`（28 TS 单测）、Android/Swift 编译与单测、`e2e/android.test.ts` 真机/模拟器结构断言
 
-### M1 收尾待办
-- [x] `tree` CR 修复项：`tree @ref` 支持外部 `NodeProvider` 挂载点、虚拟节点与页面节点并沿父链还原上下文；`modalBlocker` 透传到下层子树；多 App 按需扫描触发条件；`origin` 切换挂载点判定；JSON `screen` 与 `bounds` 单位统一；裁剪与遮挡推断（`z` 序 + 跨父级覆盖层）；`PageCollector` 过滤不可见 Fragment；`A11ySupport` `stateDescription` 优先级；`SnapshotContext` 接入取消与单测补充
+### M1 收尾记录
+- [x] `tree` CR 修复项：`tree @ref` 支持外部 `NodeProvider` 挂载点、虚拟节点与页面节点（M1.2 起直接读取冻结快照）；`modalBlocker` 透传到下层子树；多 App 按需扫描触发条件；`origin` 切换挂载点判定；JSON `screen` 与 `bounds` 单位统一；裁剪与遮挡推断（`z` 序 + 跨父级覆盖层）；`PageCollector` 过滤不可见 Fragment；`A11ySupport` `stateDescription` 优先级；`SnapshotContext` 接入取消与单测补充
 - [ ] 补齐 `e2e/android.test.ts` 对 `pages` / `NodeAdapter` / `NodeProvider` / `A11ySupport` / 子树采集的真机验收用例
 
 ---
 
 ## M1.2 Android 多框架混排与 Compose 只读（已完成）
 
-> 已在 API 37 模拟器、Compose 1.7.8 上验证。详细架构设计以 [commands/tree.md](commands/tree.md) 为单一真源，具体修复与实施检查单见 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md)。
+> 已在 API 37 模拟器、Compose 1.7.8 上验证。当前实现见 [UI 快照架构](architecture/ui-snapshot.md)，具体修复与实施检查单见 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md)。
 
 - [x] **当前快照**：按 [ADR-0001](adr/0001-current-snapshot.md) 每个 App 仅缓存当前完整树，完整 JSON 落盘并返回 `snapshotPath`。
 - [x] **只读内核加固、冻结快照与多框架混排 SPI**（协议、`mobileuse-core`、`mobileuse-sdk`、`mused`、`cli`）：按 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md) 落地纯冻结快照（`tree @ref`/`find` 读缓存）、`origin`/`source` 拆分、`maxLocalId` 上报、无软预算截断、窗口排序与跨窗口遮挡、DFS 增量坐标与分屏原点、`TraversalContext` 统一分发与轻量 `NodeHandle`
@@ -114,15 +114,112 @@
 
 ## Flutter 只读（Android Debug 单插件接入）
 
-见 [Flutter 接入设计记录 §7](design/flutter.md#7-flutter-单插件接入-android-debug)。
+见 [Flutter 快照架构](architecture/flutter.md) 和[单插件接入验证](research/flutter.md#7-单插件接入验证)。
 
-- [x] Android 宿主与 Flutter 七场景原型，验证 JSON、压缩 YAML 和采集耗时（见 design/flutter.md §6.1）
+- [x] Android 宿主与 Flutter 七场景原型，验证 JSON、压缩 YAML 和采集耗时（见[两轮快照原型](research/flutter.md#61-两轮快照原型)）
 - [x] 完整 Element 遍历、分组和引用、双引擎 PlatformView 查找、切页重采、截图坐标对照
+- [ ] [跨框架动态一致性](https://github.com/MimicHunterZ/MobileUse/issues/1)、[未聚焦输入框的 setText](https://github.com/MimicHunterZ/MobileUse/issues/3) 和仅 Dart 热重启时的就绪状态
 - [ ] 真实业务验证：主线程占用、传输量、内存和超时预算
 - [x] SDK 通过 `SnapshotContext.defer` 异步采集与回填，沿用同步 `NodeProvider` 接口
 - [x] **`mobileuse-flutter`**（Kotlin 半边）：认领 `FlutterView`、坐标换算、`PlatformView` 回交
 - [x] **`sdk/flutter/` pub 包 `mobileuse_flutter`**（Dart 半边）：完整 Element 树 + RenderObject 几何 + `hitTestInView` 遮挡 + 语义字段
-- [x] 纯 Flutter 与内嵌 `PlatformView` 页面设备验收（手动接入）
+- [x] 纯 Flutter 与内嵌 `PlatformView` 页面设备验收（早期手动接入，已迁移至单插件）
 - [x] 单插件依赖接入，宿主业务代码零修改
 - [x] 启动时机、多引擎及重建验收
 - [x] Debug 与 Release 产物隔离验收
+
+---
+
+## 后续阶段的设计依据
+
+以下为 M1.5 至 M3 的候选设计。v1 范围包括交互、断言、快照差异、源码定位和 JS 探针。实时控制、视频与录屏、页面订阅、SwiftUI 和 WebView 留作扩展。已实现的模块和方法见[系统架构](architecture.md)。
+
+<details>
+<summary>交互路由、触摸观察与命中判断</summary>
+
+### InputRouter 与 InputBackend
+
+```mermaid
+flowchart LR
+  CLI["muse tap / type / swipe / key"] --> IR["InputRouter"]
+  IR --> DEV["设备输入：adb / SimHID / WDA"]
+  IR --> SEM["语义动作：节点的 perform（经 SDK）"]
+  IR -.->|"以后"| INAPP["App 内合成触摸（iOS 真机）"]
+```
+
+- **意图**（与平台无关）：`tap{node|point}`、`longPress`、`swipe`、`type{text, node?}`、`key{HOME|BACK|…}`。
+- **InputBackend 声明能力**：支持哪些意图、是否接受节点、能否操作系统 UI。
+- **选择策略**：
+  - `tap`、`longPress`、`swipe`、`key` 走设备级真实手势注入，尽量模拟真实用户：
+    - Android：`[adb]`
+    - iOS 真机：`[WDA]`（真机无法绕开签名/XCTest 限制）
+    - iOS 模拟器：优先验证**无 WDA 模拟器 HID 注入**（M3 选型，如 IndigoHID 桥或 `idb_companion`；因 `xcrun simctl` 本身无点击命令），不支持时回退 `[WDA]`
+  - `type` 带目标节点时优先走 **SDK 语义 `perform(setText)`**（先聚焦目标节点再写入，解决 Android `adb input text` 不支持中文与难以可靠替换文本的问题；iOS 写入后补发 `.editingChanged` 与 `textDidChangeNotification`）；不带目标节点时 `perform(setText)` 省略 `nodeId` 写入当前焦点节点，不在 App 内再退回设备键盘输入。
+  - 以后加 iOS 真机 App 内合成触摸，只需新增 InputBackend 并调整优先级链配置。
+- **坐标约定与换算只在 InputRouter 做**：
+  - Agent 主路径始终用 `@ref` / `--find` 操作，正常节点树输出不包含坐标，Agent 无需关心坐标单位。
+  - 仅在节点树缺失时的兜底坐标输入（`muse tap x,y` 等）及 `props` 的 `bounds` 对外统一为**全屏截图物理像素**（与 `muse screenshot` 一致，抹平 Android px 与 iOS pt 差异）。
+  - SDK 内部上报 `tapPoint` / `bounds` 时附带原生单位（Android `px` / iOS `pt`）与实时屏幕参数，`InputRouter` 统一换算为目标后端坐标（`adb` px / `WDA` & 模拟器 pt）。
+- 结果携带 `via`（如 `adb` / `simhid` / `wda` / `sdk`），说明实际由谁执行。
+
+#### 可点位置 `tapPoint`
+
+按节点操作时，不固定点中心，由 `InputRouter` 向 SDK 调用 `ui.getTapPoint` 按需计算一个真正可点的位置（附带实时屏幕与窗口参数）：
+
+1. 可见区域 = 节点 bounds ∩ 屏幕 ∩ 各级父节点的裁剪区域，再减去上层会拦截触摸的区域：模态窗口、层级更高且消费触摸的节点、软键盘、系统栏（WindowInsets / iOS 通过 `UIKeyboardWillChangeFrameNotification` 维护的键盘 frame）。
+2. 在剩余区域中取最大矩形的中心，并向内缩进几个像素，避开边缘。
+3. 用命中测试复核该点（iOS 按 zOrder 从高到低遍历全部可见窗口调用 `hitTest` 精确复核；Android 推断）；不通过就退回到网格采样。
+4. 节点完全在屏幕外时返回 `OFFSCREEN`，并给出滑动方向提示；这个坐标在屏幕上不存在，用户也点不到。
+
+#### 实际命中观察
+
+触摸类交互不做预判拦截：由 `InputRouter` 在注入手势前后分别调用 `ui.observeTouchStart` / `ui.observeTouchEnd`，中间照常注入设备手势，由 SDK 旁听触摸分发并报告**实际接收者**。
+
+| 平台 | 观察方式 |
+|---|---|
+| iOS | swizzle `UIApplication.sendEvent(_:)`，读 `UITouch.view` 及 `UITouch.gestureRecognizers`（覆盖 `UIScrollView` 滑动与手势接管） |
+| Android View | 监听全部窗口（Activity / Dialog 包装 `Window.Callback`，`PopupWindow` 代理 `PopupDecorView` 触摸分发）；debug 构建内复用成熟纯 Java hidden API bypass 库（如 `AndroidHiddenApiBypass`，无 native `.so`、不手写 Unsafe）读取 `ViewGroup.mFirstTouchTarget` 链定位真实消费者；若极端 ROM 反射失效，自动降级为坐标命中推断并标记 `inferred: true` |
+| Compose | 无公开 `hitTest` API，M2 在 `AndroidComposeView` 内基于语义树 bounds 推断（标记 `inferred: true`） |
+
+- 按下（`ACTION_DOWN` / `.began`）时登记初始接收者（防止点击后页面跳转、节点立即销毁）；若在 `ACTION_MOVE` 阶段被父级滚动容器通过 `onInterceptTouchEvent` 接管（`mFirstTouchTarget` 清空），更新记录为实际拦截的滚动容器。`observeTouchStart` 在 SDK 侧自带超时自动撤销（如 5s），防止异常断连后残留监听。
+- 命中目标或其子孙：成功。被其他节点接走：`TAP_MISSED`，附 `hit`。App 完全没收到触摸：`NOT_DELIVERED`，说明被系统 UI 或其他 App 拦住。
+- 长按、滑动同样报告实际接收者（滑动报告接收手势的滚动容器）；输入（`type`）不走触摸分发，直接报告当前实际接收输入的焦点节点（Android `findFocus()` / iOS `firstResponder`）。
+
+</details>
+
+<details>
+<summary>扩展模块与源码定位</summary>
+
+| 模块 | 方法 | Android | iOS |
+|---|---|---|---|
+| ui | `getTree`（每次完整采集冻结快照；`tree @ref` 与 `find` 默认直接查 `mused` 缓存，规则只写一份）、`getNodes`、`getTapPoint`、`perform`、`observeTouchStart`、`observeTouchEnd` | View、Compose、可选 Flutter 只读 | UIKit |
+| source | `resolve` | Gradle 插件对 debug 构建做 ASM 插桩记录调用点；Compose 取 SourceInformation | swizzle + backtrace，由 `mused` 符号化 |
+| script | `eval` | Rhino（解释模式 `optimizationLevel = -1` + 指令计数超时） | JavaScriptCore + ObjC runtime 桥（KVC 全面 `@try/@catch`、NSInvocation；只读和调用，不做热修复） |
+
+**script prelude**（两端共享，位于 `protocol/script-prelude/`）：`$node(id)`、`$get(obj, 'a.b')`、`$set`、`$call(obj, name, ...args)`、`$classOf`、`$fields`、`console.*`。默认在主线程执行，带超时。
+
+`mobileuse-gradle-plugin` 计划只对 Debug 变体插桩。`getNodes` 等实时读取需校验对象或虚拟节点仍有效，避免把列表复用后的新内容当作旧对象。跨快照身份匹配留给 `diff` 设计。扩展调用拟由 `app.call` 透传，`mused` 无需解释自定义业务语义。
+
+</details>
+
+<details>
+<summary>iOS 发现、宿主集成和快照边界</summary>
+
+**iOS**（SPM，iOS 15+）
+
+| target | 语言 | 内容 |
+|---|---|---|
+| `MobileUseCore` | Swift | Transport（Network.framework）、Router、Kernel、NodeProvider SPI |
+| `MobileUseRuntime` | ObjC | `+load` 自启、ObjC runtime 桥、swizzle、backtrace；以后的私有 API |
+| `MobileUseUIKit` | Swift | UIKitProvider |
+| `MobileUse` | Swift | 聚合 product：core + UIKit + ui / source / script 模块 |
+
+宿主接入：只在 Debug 配置链接 `MobileUse`。
+
+- 真机用 usbmux 探测约定的本地端口段。模拟器直连 localhost，以 `simulatorUdid` 区分设备。App 恢复时重建监听，验证单向心跳和重连。发现方式仍需比较端口探测与 Bonjour。
+- 模拟器面向 iOS 15+，真机管理面向 iOS 17+。设备管理、输入注入、日志和符号化按 M3 列表分工。模拟器无 WDA 方案仍需验证。
+- UIKit 限定目标前台 `UIWindowScene`。按 `windowLevel` 升序采集可见窗口，排除隐藏、透明度低于 0.01 或尺寸为空的节点。键盘区域由 `UIKeyboardWillChangeFrameNotification` 跟踪。
+- 屏幕点按窗口从上到下转换为局部坐标，调用 `hitTest(_:with:)`，区分目标视图和虚拟节点的宿主。仅用中心点推断整节点受阻时标记 `inferred: true`。
+- `UIViewController` 与其子控制器写入 `pages`，`rootId` 指向对应 View。文字取 UILabel 或输入控件文本、按钮标题。占位、标签、值和标识分别取 `placeholder`、`accessibilityLabel`、`accessibilityValue` 和 `accessibilityIdentifier`。`accessibilityElements` 提供虚拟节点。
+
+</details>

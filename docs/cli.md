@@ -1,6 +1,6 @@
-# `muse` CLI 设计
+# `muse` CLI 规范
 
-> 状态：草案 v0.1。架构背景见 [architecture.md](architecture.md)。
+> 当前支持守护进程管理、Android 设备和 App 发现、设备锁、`tree` 和 `find`。本文同时保留后续命令的接口设计，进度见[开发计划](plan.md)。
 
 ## 1. 命名原则
 
@@ -30,26 +30,11 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 | 查询定位 | `--find <text>`（可配合 `--class` / `--id`） | `--find 登录 --class Button` |
 | 时长 | 数字加单位 | `500ms`、`5s`、`10m` |
 
-凡是接受目标的命令，都同时支持 `@ref`、`x,y`（仅交互类）和 `--find`。`--find` 命中多个时返回 `AMBIGUOUS`，并在 `data` 中列出候选节点。
+规划中的交互命令支持 `@ref`、`x,y` 和 `--find`。`--find` 命中多个时返回 `AMBIGUOUS`，并在 `data` 中列出候选节点。
 
-**节点引用 `@ref`**（纯冻结快照，与 Playwright 快照用法一致）：
+**节点引用**。无引用的 `tree` 刷新快照，请求 SDK 前作废旧引用。`tree @ref` 和 `find` 读取同一份完整树。没有快照时 `find` 会先采集。使用 `snapshotPath` 查看完整 JSON。文件保留、错误码和示例见 [tree 命令契约](commands/tree.md)。
 
-- **每次完整 `muse tree` 拍一份全新的冻结快照；编号在同一 App 上全局递增、从不复用**：第一份快照 `@1…@80`，下一份从 `@81` 起，每份快照区间严格隔开。Agent 应基于最新一份快照操作。
-- 每个 App 仅在内存中保留当前快照。`tree` 和 `find` 返回完整 JSON 的本地路径 `snapshotPath`，按需读取。历史文件随截图滚动清理，旧引用照常失效。
-- `muse tree @ref`、`muse find` 直接读取 `mused` 当前完整快照缓存，不重新采集、不续编新号、不破坏已有 `@ref`；仅在尚无快照时首次 `muse find` 会自动拍第一份快照。要看页面最新变化统一显式执行 `muse tree`。
-- 同一份快照内，压缩模式、子树模式和 `--full` 模式下同一节点的编号、坐标与可见性完全一致。
-- 编号属于旧快照，或当前没有有效快照（App / `mused` 重启后还没 `tree`；M1.5 起每次交互之后）返回 `STALE_REF`，重新 `tree` 即可；编号在当前快照中不存在返回 `NOT_FOUND`。
-- 滚动、点击等交互或页面刷新后重新 `tree`，不要拿旧快照的编号操作。
-
-**节点文本字段**（树、`find`、`props` 中含义一致，详见 [commands/tree.md §4.3](commands/tree.md)）：
-
-| 字段 | 树中写法 | 含义 |
-|---|---|---|
-| `text` | 冒号后的值 | 节点自身渲染的文字（含输入框内容） |
-| `value` | 无 `text` 时作为冒号后的值 | 滑块、进度、开关等控件的当前值 |
-| `label` | `label="…"` | 开发者显式设置的无障碍文字（与 `text` 相同时省略） |
-| `hint` | `hint="…"` | 内容为空时的占位提示 |
-| `testId` | `id="…"` | 开发者设置的稳定标识（Android resource 名 / Compose testTag / iOS accessibilityIdentifier） |
+**节点文本**。展示时优先使用自身 `text`，其次使用 `value`。`label`、`hint` 和 `testId` 分别对应 YAML 的 `label`、`hint`、`id`。框架差异见[字段来源](architecture/ui-snapshot.md#字段来源)。
 
 ## 4. 命令
 
@@ -59,7 +44,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 |---|---|
 | `muse daemon status` | `mused` 状态、版本、已连接设备数 |
 | `muse daemon stop` | 停止 `mused`（下次任意命令会自动拉起） |
-| `muse doctor` | 检查 adb、Xcode 工具、WDA 等依赖 |
+| （规划）`muse doctor` | 检查 adb、Xcode 工具、WDA 等依赖 |
 
 ### 发现
 
@@ -80,19 +65,19 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 
 | 命令 | 说明 |
 |---|---|
-| `muse tree [@ref] [--full] [--depth N] [--format yaml\|json]` | 节点树快照；无 `@ref` 时采集全新冻结快照，给出 `@ref` 时直接从当前完整快照缓存展开该子树。默认压缩并输出**裸 YAML**（含 `snapshotId`，用简短类名 + `@ref`，不输出坐标），`--format json` 输出统一 JSON 信封，`--full` 不压缩；规则与实现细节见 [commands/tree.md](commands/tree.md) |
+| `muse tree [@ref] [--full] [--depth N] [--format yaml\|json]` | 节点树快照；无 `@ref` 时采集全新冻结快照，给出 `@ref` 时直接从当前完整快照缓存展开该子树。默认压缩并输出**裸 YAML**（含 `snapshotId`、`snapshotPath`，用简短类名 + `@ref`，不输出坐标），`--format json` 输出统一 JSON 信封，`--full` 不压缩；规则与实现细节见 [commands/tree.md](commands/tree.md) |
 | `muse find [text] [--class C] [--id ID] [--exact]` | 在当前快照的**完整树**上搜索，压缩掉的节点也能搜到；至少提供一个条件，多个条件为 AND。`text` 匹配 `text` / `hint` / `label` / `value`，默认不区分大小写的子串匹配，`--exact` 改为全等；`--class` 全等匹配简短或完整类名；`--id` 全等匹配 `testId`。直接查 `mused` 当前快照缓存（仅尚无快照时首次自动拍一份），命中多个全部返回，输出格式见 §5 |
-| `muse props <@ref>` | 节点的完整属性（不压缩，含统一像素坐标 `bounds` 与各 Provider 的扩展属性） |
-| `muse screenshot [-o file]` | 全屏截图；默认落盘到 `~/.mobileuse/artifacts/`（由 `mused` 滚动清理）并返回文件路径；Android `FLAG_SECURE` 页面返回明确错误 |
+| （规划）`muse props <@ref>` | 节点的完整属性（不压缩，含统一像素坐标 `bounds` 与各 Provider 的扩展属性） |
+| （规划）`muse screenshot [-o file]` | 全屏截图；默认落盘到 `~/.mobileuse/artifacts/`（由 `mused` 滚动清理）并返回文件路径；Android `FLAG_SECURE` 页面返回明确错误 |
 
-### 验
+### 验（规划）
 
 | 命令 | 说明 |
 |---|---|
 | `muse assert <@ref\|--find T> [--exists\|--gone] [--text T] [--enabled] [--checked] [--visible] [--wait 5s]` | 断言节点状态（多条件为 AND 关系）；`--gone` 时目标不存在即通过；`--wait` 表示在时限内轮询直到成立 |
 | `muse diff`（M2 待设计） | 比较界面变化，基线来源和参数待定 |
 
-### 动
+### 动（规划）
 
 | 命令 | 说明 |
 |---|---|
@@ -108,7 +93,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 - 按节点点击/滑动时命中 SDK 算出的可点位置 `tapPoint`，不固定点中心；节点部分被遮挡时，点露出来的部分。
 - 结果带 `via`（`adb` / `simhid` / `wda` / `sdk`）和实际接收者 `hit`（`type` 报告实际接收输入的焦点节点）。没命中目标时返回 `TAP_MISSED`；App 没收到触摸（被系统弹窗等拦住）时返回 `NOT_DELIVERED`；节点在屏幕外时返回 `OFFSCREEN`（不执行）。
 
-### 深入
+### 深入（规划）
 
 | 命令 | 说明 |
 |---|---|
@@ -116,7 +101,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 | `muse eval [code] [-f file] [--node @ref]` | 在 App 内执行 JS（传内联 `code` 或 `-f file`）；给出 `--node @ref` 时 `this` 指向该节点对象 |
 | `muse call <module.method> [json]` | 直接调用 SDK 模块方法，用于新能力或调试 |
 
-### 设备
+### 设备（规划）
 
 | 命令 | 说明 |
 |---|---|
@@ -130,7 +115,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 常规命令成功与所有命令失败统一使用 JSON 信封（全链路统一单层 `error.code`）。`find` 的 `data`：
 
 ```json
-{"snapshotId": "snap_01", "snapshotPath": "/Users/demo/.mobileuse/artifacts/tree-7d31-snap_01.json", "matches": [
+{"snapshotId": "snap_01", "snapshotPath": "/Users/demo/.mobileuse/artifacts/tree-1797088661099-2cd09a7b-c7d9-4634-958b-0bab0d8e893d.json", "matches": [
   {"ref": "@2", "className": "ImageButton", "label": "返回", "testId": "back_btn", "actions": ["click"], "parent": "@1"},
   {"ref": "@31", "className": "TextView", "text": "列表项 #10", "actions": [], "visibility": "offscreen(below)", "parent": "@21"}
 ]}
@@ -139,9 +124,9 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 - 文本类字段与树一致，分开列出，未设置的字段省略；`disabled: true` 仅在禁用时出现。
 - `visibility` 与树中写法一致（`hidden`、`offscreen(below)`、`blocked? by @47 (DecorView)`），正常可见时省略。
 
-其他示例：
+规划中的交互与属性命令示例，每行一个响应。
 
-```json
+```jsonl
 {"ok": true, "command": "tap", "data": {"via": "adb", "hit": "@12"}, "meta": {"schema": "muse.v1", "ms": 132}}
 {"ok": false, "command": "tap", "error": {"code": "DEVICE_BUSY", "message": "…", "data": {"note": "agent-A: login test", "since": "…", "expiresIn": "6m"}}}
 {"ok": false, "command": "props", "error": {"code": "NOT_FOUND", "message": "…", "data": {"kind": "node", "ref": "@12"}}}
@@ -151,7 +136,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 
 ```yaml
 snapshotId: snap_01
-snapshotPath: /Users/demo/.mobileuse/artifacts/tree-7d31-snap_01.json
+snapshotPath: /Users/demo/.mobileuse/artifacts/tree-1797088661099-2cd09a7b-c7d9-4634-958b-0bab0d8e893d.json
 tree:
   - DecorView @1:
       - ImageButton @2 [id="back_btn", label="返回", click]
@@ -171,7 +156,7 @@ tree:
 |---|---|
 | 0 | 成功 |
 | 2 | `INVALID_ARGS`、`AMBIGUOUS` |
-| 3 | `NOT_FOUND`（设备、App、节点）、`STALE_REF`、`OFFSCREEN` |
+| 3 | `NOT_FOUND`（设备、App、节点或 Flutter 采集通道尚未就绪）、`STALE_REF`、`OFFSCREEN` |
 | 4 | `LOCK_REQUIRED`、`DEVICE_BUSY` |
 | 5 | `ASSERTION_FAILED` |
 | 6 | `UNSUPPORTED`、`PROTOCOL_MISMATCH` |
@@ -186,8 +171,7 @@ tree:
 muse devices
 export MUSE_LOCK=$(muse lock --note "agent-A: 登录流程" | jq -r .data.lockId)
 muse tree --depth 4
-muse tap @5
-muse type "alice" @4
-muse assert --find 欢迎 --exists --wait 5s
+muse find --id input_user
+muse tree @4 --full --format json   # 示例中搜索返回 @4
 muse unlock
 ```

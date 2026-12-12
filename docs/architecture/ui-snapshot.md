@@ -1,0 +1,152 @@
+# UI 快照架构
+
+Android SDK 在 App 进程内把各窗口和框架的节点合成一份完整树。`mused` 负责发布冻结快照、换算引用、保存 JSON 并生成展示结果。Agent 通过 [`muse tree`](../commands/tree.md) 查看和展开，通过 `find` 搜索。
+
+## 1. 采集与查询
+
+```mermaid
+sequenceDiagram
+    participant CLI as muse
+    participant D as mused
+    participant W as UiModule 工作线程
+    participant M as Android 主线程
+    participant F as Flutter 根 isolate
+    CLI->>D: tree.get（可带 rootId）
+    D->>D: 锁、队列、目标与能力校验
+    alt 无 rootId
+        D->>D: 作废当前快照
+        D->>W: ui.getTree（includeHidden = true）
+        W->>M: 开始采集，枚举窗口
+        M->>M: 遍历原生与 Compose 节点
+        opt 遇到 FlutterView
+            M->>F: 所属引擎请求 snapshot
+            M->>M: defer 登记回填
+        end
+        M-->>W: 初始树和 pages
+        loop 仍有待回填子树
+            F-->>M: MethodChannel 回包
+            M-->>W: 异步解码，完成本批等待
+            W->>M: 校验宿主并回填
+            M-->>W: 更新最大本地编号
+        end
+        W-->>D: screen、roots、pages、maxLocalId
+        D->>D: 换算引用、写文件并发布
+    else 指定 rootId
+        D->>D: 从当前快照定位子树
+    end
+    D-->>CLI: 按参数生成展示结果
+```
+
+同一份冻结快照的内容和编号保持不变。各框架可在不同帧采样，冻结发生在合并完成后。页面在采集期间发生变化时，Flutter 回填检查宿主连接状态和引擎身份，未比较路由版本或帧号。
+
+## 2. 采集内核
+
+[AndroidX Startup 初始化器](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/MobileUseInitializer.kt) 在主进程启动 SDK。`ServiceLoader` 发现模块、Provider 和适配器。`UiModule` 注册 `ui.getTree`，创建内置 `ViewProvider` 并传入按优先级降序排列的外部 Provider。
+
+| 对象 | 职责与作用范围 |
+|---|---|
+| [UiModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/UiModule.kt) | 一次请求的截止时间、窗口遍历、等待与回填、最终序列化 |
+| [SnapshotContext](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeSpi.kt) | 整次采集共用注册表、取消状态、快照代次和待回填任务 |
+| [TraversalContext](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/TraversalContext.kt) | 每条遍历路径携带屏幕、裁剪区、最近滚动区域、累计透明度、模态与局部遮挡者、`snapshotChild` |
+| [NodeRegistry](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeRegistry.kt) | 主线程分配本地编号，维护对象身份与虚拟节点句柄 |
+| `NodeProvider` | `claims(host)` 认领框架挂载点，`snapshot(mount, ctx, traversal)` 返回节点或跳过该子树 |
+| `NodeAdapter` | 按 `targetType` 描述一类组件。`describe` 填写元数据，`children` 补充子对象 |
+
+### 分发与回交
+
+窗口根与普通子节点经 [ViewProvider.dispatch](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewProvider.kt) 分发。首个认领目标的 Provider 接管整棵子树。普通 View 由内置逻辑读取，适配器提供的非 View 对象走虚拟节点分支。框架内嵌原生视图时调用 `traversal.snapshotChild` 交回遍历。带自定义几何的 `MountedView` 直接按给定变换进入原生遍历。
+
+```text
+DecorView                                  ViewProvider
+├── AndroidComposeView                     ComposeProvider 读取未合并语义树
+│   └── AndroidView 内嵌的 TextView          回交 ViewProvider
+└── FlutterView                            FlutterProvider 保留宿主节点
+    └── RootWidget … AndroidView           Dart 遍历 Element
+        └── TextView                       按所属引擎和 platformViewId 回挂
+```
+
+### 异步子树与失败处理
+
+1. 主线程读 UI。同步 Provider 直接返回子树。异步 Provider 先返回挂载节点，用 `ctx.defer(reply, merge)` 登记回填函数。各挂载点在遍历途中发出请求，可同时等待。
+2. 工作线程通过 `takePending()` 取出一批任务，等待期间主线程可处理通道消息。回包只生成待执行的合并操作，注册表和 UI 访问仍留在主线程。
+3. 本批结果全部就绪后回主线程合并。回挂原生视图时可能发现新的异步挂载点，继续分批处理。每轮读取 `maxIssuedId`，最终上报涵盖窗口、页面、遮挡引用与全部回填节点的 `maxLocalId`。
+4. SDK 为整次采集设置 **2 秒**预算，主线程任务和所有批次共享剩余时间。CLI 的 RPC 可能更早超时。`isActive()` 检查快照代次、截止时间、任务放弃和 RPC 取消。取消是协作式的，已开始的同步工作或 Dart 遍历可能继续执行，迟到结果不会发布。
+
+任一挂载点失败，整次请求失败。`mused` 也拒绝 `truncated: true` 的 SDK 结果。取舍见 [ADR 0005](../adr/0005-sdk-subtree-assembly.md)。
+
+## 3. 节点与页面
+
+[SDK 协议](../../protocol/schema/ui.ts) 定义 `UiGetTreeParams`、`UiGetTreeResult`、`RawNode` 和 `PageNode`。[守护进程协议](../../protocol/schema/daemon.ts) 定义 CLI 的参数和输出。SDK 只接收采集参数，子树范围、深度、格式和压缩都由 `mused` 处理。
+
+- `screen` 记录尺寸、单位、缩放、旋转和可选窗口偏移。`roots` 按窗口从低到高排列。`bounds` 表示屏幕坐标系中的布局矩形，Android 使用物理像素。
+- `RawNode` 包含编号、类名、语义字段、`state`、`actions`、可见性和子节点。`role` 可表示显式语义角色或 Flutter 推断的业务分组。交互标记描述控件能力，启用状态另见 `state.enabled`。
+- `origin` 标识节点来源（`view`、`compose`、`a11y`、`flutter` 或扩展 Provider）。`source` 记录提取方式，例如 `adapter:<Name>`。`ext` 保存框架扩展字段。压缩时按父子 `origin` 的变化识别框架边界。
+- [PageCollector](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/PageCollector.kt) 在同步遍历后读取已登记 DecorView 的 Activity 和可见 AndroidX Fragment 层级。`pages` 独立于节点树，与节点共用编号。`rootId` 指向已采集的根 View，只有子页面可定位时父页面可缺少 `rootId`。Dialog、Popup 窗口不会自动变成页面，Flutter Route 当前也不写入 `pages`。
+
+### 字段来源
+
+| 字段 | Android View | Compose 未合并语义 | Flutter |
+|---|---|---|---|
+| `text` | `TextView.text`，含 EditText 当前内容 | `EditableText` 优先，其次 `Text` | `Text.data` 或 `textSpan` 纯文本 |
+| `hint` | `TextView.hint` | placeholder 通常是独立 Text | `TextField.decoration.hintText` |
+| `label` | `contentDescription` 或无障碍补充 | `ContentDescription` | 当前未单独映射 |
+| `value` | 状态描述、滑块或进度值 | `StateDescription` 优先，其次范围进度 | 非密码 TextField 显式控制器的值 |
+| `testId` | resource entry 名或适配器覆盖值 | `TestTag` | 本地创建 Widget 的 `ValueKey<String>` |
+
+文字保留在提供它的节点上。View 与 Compose 省略和 `text` 相同的 `label`。子节点文字不会提升到按钮上。
+
+## 4. Android 窗口、坐标与可见性
+
+[WindowRoots](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/WindowRoots.kt) 通过 `WindowManagerGlobal.mViews` 获取 Activity、Dialog、BottomSheetDialog、PopupWindow 等根视图，筛选已挂载、可见、宽高为正的窗口。按 `LayoutParams.type` 稳定升序排列，同类型沿用列表顺序。反射失败或无可用根时回退到生命周期跟踪的 Activity 窗口，可能缺失弹窗。
+
+`UiModule` 在 App 前台且有活动窗口时开始遍历，先记录各窗口矩形，逐个查找与其相交的上层可触摸窗口。遮挡者通过 `OverlayBlocker.resolveId` 按需取号，预扫不占用编号。初始裁剪区为屏幕与窗口的交集。最低层窗口相对屏幕有偏移时，`screen.windowOrigin` 记录该原点。
+
+[ViewGeometry](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/ViewGeometry.kt) 从根视图的屏幕位置逐层计算。无变换时累加子视图 `left/top` 并减去父级滚动量。有缩放或旋转时组合矩阵，映射矩形得到轴对齐包围盒。父容器开启 `clipChildren` 时，后代裁剪区继续与容器边界取交集。
+
+可见性按下列顺序判定，正常可见时省略 `visibility`。
+
+| 状态 | 条件 |
+|---|---|
+| `hidden` | View 非 `VISIBLE`、累计透明度低于 0.01 或矩形为空。原生遍历保留该节点，跳过其后代 |
+| `offscreen` | 布局矩形与有效裁剪区无交集。优先相对最近滚动区域判断方向，其次用有效裁剪区或屏幕 |
+| `blocked` | 上层模态窗口遮挡，或可交互节点的可见区域中心落入局部遮挡者范围。`byId` 和 `byName` 标识遮挡者 |
+
+上层窗口可触摸、可聚焦且未设置 `FLAG_NOT_TOUCH_MODAL` 时按模态处理。非模态可触摸窗口只提供区域遮挡。View 兄弟节点按 Z 值和原顺序判断覆盖，使用裁剪后矩形。可点击、可长按或有触摸监听器的透明 View 仍可能拦截触摸，仅有焦点能力不会触发该判断。
+
+Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEvent`、自定义绘制顺序，以及只有 `pointerInput` 而无语义节点的 Compose 遮罩，可能与实际命中不同。
+
+## 5. 各框架采集
+
+### View 与虚拟节点
+
+- 优先匹配 `NodeAdapter`，先沿具体类型和父类查找，再尝试接口匹配。适配器可提供字段和额外子对象，真实直接子 View 不重复加入。普通 View 的 `simpleName` 对匿名类回退到父类短名。
+- 未命中适配器时，读取 TextView、CompoundButton 等内置字段，由 [A11ySupport](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/A11ySupport.kt) 补充进度、状态描述、标签、选中状态或动作。仅在有状态描述、无障碍代理或进度值时读取补充字段。`value` 依次取 View 的 `stateDescription`、无障碍节点的 `stateDescription`、`rangeInfo` 或 `progress/max`。带 `AccessibilityNodeProvider` 的自绘控件可展开独立的 `a11y` 虚拟子树。
+- `NodeRegistry.beginSnapshot()` 清空映射并递增代次。对象用身份而非 `equals` 匹配，双向映射使用弱引用。Compose 和无障碍虚拟节点以提供方、宿主身份和局部键区分，当前快照强持有轻量 `NodeHandle`，句柄弱引用宿主。适配器子对象按宿主和对象身份登记。`NodeHandle` 只提供 `target` 和 `isAlive()`，查询冻结快照无需访问实时对象。
+
+### Compose
+
+[ComposeProvider](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeProvider.kt) 以 `compileOnly` 引入 Compose UI。外层 ComposeView 走原生遍历。实现 `RootForTest` 的 ViewGroup 由 Provider 接管，读取 `semanticsOwner.unmergedRootSemanticsNode`，保留按钮和文字各自的节点。角色明确时命名为 `Compose.<Role>`，否则为 `ComposeNode`。
+
+- 几何以宿主窗口根的屏幕原点为基准。`boundsInWindow` 提供裁剪后区域，未裁剪矩形用 `localToWindow` 映射四角。坐标对象未挂载时退回 `positionInWindow + size`，变换下可能有近似误差。
+- 可见区域继续与外层裁剪区相交。零尺寸节点标记隐藏。无障碍隐藏标志与视觉隐藏分开处理，单独的 `Modifier.alpha(0f)` 可能无法从语义树识别。滚动轴语义或滚动动作提供滚动范围。高绘制序的可交互兄弟节点参与遮挡推断。
+- 枚举内嵌原生 View，按未裁剪屏幕矩形四边分别匹配，容差 2 px。双方唯一匹配时回挂到语义节点，存在歧义或未匹配的 View 统一挂到 Compose 根，每个 View 只出现一次。
+
+### Flutter
+
+`FlutterProvider` 保留原生 `FlutterView`，向所属引擎请求已挂载的 Element 树。回填时为子树重新编号，换算遮挡引用和坐标，再按引擎查找内嵌的原生 View。详见 [Flutter 快照架构](flutter.md)。
+
+## 6. 引用与快照生命周期
+
+[server.ts](../../packages/mused/src/server.ts) 在请求 SDK 前作废旧快照。响应通过协议校验后，[RefSpace](../../packages/mused/src/ref-space.ts) 按 `<deviceId>/<appId>` 管理编号区间，当前区间绑定产出快照的 App 连接。
+
+- SDK 本地编号每次从 1 开始。`base = nextRef`，`ref = base + localId - 1`。节点、页面、`rootId`、`visibility.byId` 同步换算。`maxLocal` 取 SDK 上报值与响应中出现的最大编号两者的较大值。`nextRef = base + maxLocal`。
+- 只有实际返回的节点和页面进入可查询编号集合。低于当前区间、无当前快照或连接已更换时返回 `STALE_REF`。编号越界或区间内没有对应实体时返回 `NOT_FOUND`。
+- [Registry](../../packages/mused/src/registry.ts) 写入完整 JSON，确认连接仍有效后发布 `snapshotId`、`snapshotPath` 和完整树。每个 App 在内存中至多保留一份。失败时旧快照不会恢复。App 断连后保留编号进度，`mused` 重启后计数器重置。
+- `tree @ref` 和 `find` 共享当前树。展示层按需折叠、限深和序列化，保留节点使用相同编号。文件保留与查询细节见 [命令契约](../commands/tree.md)。
+
+## 7. 设备验收
+
+[端到端测试](../../e2e/android.test.ts) 通过真实 CLI 验证结构、局部展开、搜索、刷新失效、混排坐标与超时恢复。离线报告可点击编号对照截图，查看同一快照的压缩 YAML 与完整 JSON。
+
+- [Android View 与 Compose](../../e2e/mobileuse-android-demo-review.html) 覆盖混排、裁剪、重叠、窗口、适配器和虚拟节点。
+- [Flutter](../../e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../sdk/flutter/README.md#设备验收)。

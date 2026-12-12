@@ -1,0 +1,76 @@
+# Flutter UI 快照架构
+
+Android Debug 使用 `mobileuse_flutter` 接入。即使页面全部由 Flutter 绘制，采集入口仍是 Android 窗口。`FlutterProvider` 负责宿主和引擎，Dart 负责已挂载的 Element，Android SDK 在 App 内合并后返回一次 `ui.getTree` 响应。
+
+## 1. 构建与注册
+
+宿主只需在 `dev_dependencies` 中声明本地插件，最低 Android API 26。应用自行创建 Binding、选择 Zone 并调用 `runApp`。具体命令见 [SDK 接入说明](../../sdk/flutter/README.md)。
+
+- [插件构建脚本](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts) 在 Debug 源集编译仓库里的 protocol、core、sdk、flutter 源码，复用初始化清单和 ServiceLoader 注册文件。Flutter 工具提供与宿主匹配的 embedding。独立 Android Gradle 模块 `mobileuse-flutter` 使用 `compileOnly` 编译对应版本的 embedding。
+- AndroidX Startup 启动进程级 SDK。Flutter 工具按 [pubspec.yaml](../../sdk/flutter/mobileuse_flutter/pubspec.yaml) 分别生成原生和 Dart 插件注册入口。原生插件每个引擎一个实例，Dart 在每个根 isolate 注册一次。
+- Release 构建通过开发依赖隔离原生 SDK，Dart 的 `kDebugMode` 分支使采集器可被裁剪。切换构建模式需要重新生成注册文件。已验证的依赖图和产物边界见 [实验记录](../research/flutter.md#7-单插件接入验证)。
+
+## 2. 引擎生命周期与通道
+
+双方使用同一个引擎的 `io.github.mimichunterz.mobileuse/tree` 通道。
+
+```mermaid
+sequenceDiagram
+    participant K as MobileUsePlugin
+    participant D as MobileUseFlutter
+    participant H as 宿主应用
+    participant P as FlutterProvider
+    K->>K: onAttachedToEngine，监听 ready
+    D->>D: registerWith，跳过非 Debug、后台 isolate 和重复注册
+    H->>H: 在应用选择的 Zone 中初始化 Binding
+    D->>D: 开启语义，等待帧结束与首帧栅格化
+    D->>D: 安装 snapshot 处理器
+    D->>K: ready
+    P->>K: 检查所属引擎的就绪状态
+    P->>D: snapshot
+    D-->>P: 已挂载 Element 树的 JSON 字符串
+```
+
+[原生插件](../../sdk/flutter/mobileuse_flutter/android/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt) 在解绑时移除处理器并重置 `ready`。Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 等待 `BindingBase.debugBindingType()` 非空，检查间隔从 16 ms 逐次翻倍至 1024 ms，之后保持该间隔。慢启动不会因固定的等待上限漏注册。
+
+| 场景 | 行为 |
+|---|---|
+| 冷启动、新增或重建引擎 | 已挂载原生插件但尚未收到 `ready` 时，[FlutterChannel](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterChannel.kt) 立即返回 `NOT_FOUND`，消息为 `Flutter snapshot channel not ready` |
+| 普通切页、Widget 重建 | 沿用原引擎的通道，刷新 `tree` 取得新内容 |
+| 多个可见引擎 | 各自判断就绪状态。任一挂载点失败，本次快照整体失败 |
+| 已就绪但采集超时 | 返回 `TIMEOUT`，丢弃迟到结果 |
+| 仅 Dart 热重启 | 原生插件可能继续保留旧的 `ready` 值，此路径尚未完成设备验证 |
+
+## 3. Dart 子树
+
+`snapshot` 从 `WidgetsBinding.instance.rootElement` 开始递归 `visitChildren`。每个 Element 独立编号，多个包装节点可共享同一个绘制对象。隐藏节点和已构建的视口外缓存项仍在完整树中，未构建的列表项没有节点。当前按 `platformDispatcher.views.single` 读取单个引擎的视图。
+
+| 数据 | 采集方式 |
+|---|---|
+| 结构与身份 | `widget.runtimeType` 生成 `simpleName` 和 `flutter.<类型>`。`debugIsWidgetLocalCreation` 标记 `ext.local`，本地 Widget 的 `ValueKey<String>` 对应 `testId` |
+| 几何 | `findRenderObject()` 取得已布局的 RenderBox，用 `getTransformTo(null)` 映射布局矩形。乘 `devicePixelRatio` 并取整，得到 FlutterView 局部物理像素。未布局时标记 `ext.noBox` |
+| 可见性 | `Offstage` 和透明度为零的 `Opacity` 向后代传播隐藏状态。视口和 `ClipRect` 参与裁剪，完全移出裁剪区时记录方向 |
+| 文字与状态 | 读取 Text、TextField、开关、按钮等自身属性。字段对应关系见 [统一节点模型](ui-snapshot.md#3-节点与页面) |
+| 语义与动作 | 从 `RenderObject.debugSemantics` 读取 tap、setText 和滚动动作。带 `onTap` 的 GestureDetector 可直接提供 `click` |
+| 原生挂载点 | `RenderAndroidView.controller.viewId` 写入 `ext.platformViewId`，供原生回填 |
+
+**动作归属。** 遍历时记录当前控件。按钮、Switch、Checkbox、TextField、ListView 等满足独立控件条件时接管动作。内部语义动作向所属控件归并、去重并检查启用状态。业务代码创建的嵌套控件可单独拥有动作。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。
+
+**业务分组。** 本地创建的 StatelessWidget 或 StatefulWidget 有本地直接子节点，且子树含多项独立内容时，可标记 `role: "group"`。Text 和当前动作控件排除在外。这是展示启发式，完整树保留原层级。
+
+**遮挡。** 对可见、可独立交互的非列表控件，用可见矩形中心调用 `hitTestInView`。命中路径缺少目标绘制对象时，从路径中查找可映射的控件或遮罩，记录 `visibility.byId` 并标记 `inferred: false`。该结果描述采样点。透明拦截者可从被挡节点的编号展开。
+
+## 4. Android 回填
+
+[FlutterProvider](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterProvider.kt) 使用[通用异步回填机制](ui-snapshot.md#异步子树与失败处理)。挂载节点保留 `origin: "view"`，Dart 后代使用 `origin: "flutter"`。
+
+1. 记录 `FlutterView`、当前引擎、宿主变换与裁剪上下文，发出 `snapshot` 并调用 `ctx.defer`。回包在主线程外解码为 `List<RawNode>`。
+2. 回到主线程，检查采集仍有效、宿主仍挂载且引擎对象未更换。先为所有 Dart 节点分配 SDK 本地编号，再改写节点编号和 `visibility.byId`，允许遮挡者位于遍历顺序的后方。
+3. `ViewGeometry.map` 将局部物理像素映射到屏幕。保留 Dart 的隐藏状态，其他有效矩形优先应用宿主裁剪、透明度和遮挡关系。
+4. 用所属引擎的 `platformViewsControllerDelegator.getPlatformViewById` 找到原生视图。`ViewGeometry.mount` 按目标矩形和实际尺寸定位、缩放原生子树，交回 `snapshotChild`。每个挂载点内按 View 去重。两个引擎都使用 ID 0 时，查找范围仍各自独立。
+
+Flutter 的快照编号绑定解码后的节点，未建立到实时 Dart Element 的对象映射。`tree @ref` 和 `find` 在冻结快照内查询。当前不采集 Navigator Route 层级，也不按路由版本重试。未聚焦输入框缺少 `setText` 的情况见 [#3](https://github.com/MimicHunterZ/MobileUse/issues/3)。
+
+## 5. 验收
+
+[Flutter 设备报告](../../e2e/mobileuse-flutter-demo-review.html) 可对照截图、YAML 和完整 JSON。双引擎用例检查同编号原生视图的归属，重建用例让新引擎延迟 11 秒初始化自定义 Binding 和 Zone，切页用例核对旧记录与新引用。运行方式见 [SDK 验收](../../sdk/flutter/README.md#设备验收)。
