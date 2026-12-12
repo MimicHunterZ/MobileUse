@@ -17,4 +17,4 @@ flutter pub add --offline --dev mobileuse_flutter --path="$sdk/flutter/mobileuse
     flutter pub add --dev mobileuse_flutter --path="$sdk/flutter/mobileuse_flutter"
 sed -i.bak 's/minSdk = flutter.minSdkVersion/minSdk = 26/' android/app/build.gradle.kts
 rm android/app/build.gradle.kts.bak
-flutter build apk --debug --no-pub --target-platform android-arm64
+flutter build apk --debug --target-platform android-arm64

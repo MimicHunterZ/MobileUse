@@ -125,4 +125,4 @@
 - [x] 纯 Flutter 与内嵌 `PlatformView` 页面设备验收（手动接入）
 - [x] 单插件依赖接入，宿主业务代码零修改
 - [x] 启动时机、多引擎及重建验收
-- [ ] Debug 与 Release 产物隔离验收
+- [x] Debug 与 Release 产物隔离验收

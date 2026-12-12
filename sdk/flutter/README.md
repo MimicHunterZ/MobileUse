@@ -12,6 +12,8 @@ flutter pub add --dev mobileuse_flutter --path=/path/to/MobileUse/sdk/flutter/mo
 
 Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启动 SDK，ServiceLoader 加载 FlutterProvider。Flutter 自动注册每个引擎的采集通道，应用自行初始化 Binding。旧版接入需移除手动配置的 AAR、JAR、Dart 导入与 `installMobileUse()`，执行 `flutter clean` 后重新构建。
 
+保留 `--dev`，让 Flutter 从 Release 依赖图中排除插件。切换构建模式时使用 `flutter build apk --debug` 或 `flutter build apk --release`。在 Flutter 3.47.6 中，`--no-pub` 会复用上次的原生注册文件，可能导致 Release 编译失败或 Debug 缺少插件注册。
+
 ## 查询
 
 取得设备锁后运行 `muse tree`，读取 YAML 中的 `snapshotId` 和 `snapshotPath`。压缩树保留业务分组、独立动作和禁用控件。`+N folded` 表示已折叠的节点数。使用 `muse find --class InkWell` 搜索内部节点，将结果里的引用传给 `muse tree @ref --full`。三个视图共用相同的快照和编号。
@@ -20,13 +22,14 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 ## 设备验收
 
-验证环境为 Flutter 3.47.6、Android API 37 arm64、JDK 21、Node.js 24、pnpm 和 ImageMagick 7。确保 `adb`、`flutter`、`magick` 在 PATH 中。连接一台 arm64 设备，或通过 `MUSE_E2E_DEVICE` 指定设备序列号。
+验证环境为 Flutter 3.47.6、Android API 37 arm64、JDK 21、Node.js 24、pnpm 和 ImageMagick 7。确保 `adb`、`flutter`、`magick`、`apkanalyzer`、`unzip` 在 PATH 中。连接一台 arm64 设备，或通过 `MUSE_E2E_DEVICE` 指定设备序列号。
 
 ```sh
 pnpm install --frozen-lockfile
 (cd sdk/android && ./gradlew testDebugUnitTest :demo-app:assembleDebug)
 bash e2e/flutter/build.sh
 MUSE_E2E_FLUTTER=1 pnpm e2e:android
+node e2e/flutter/check-release.mjs
 ```
 
 测试通过独立的 `MUSE_HOME` 启动真实守护进程，安装原生和 Flutter 两个 Debug 应用。Flutter 场景覆盖分组、表单、列表、弹窗、底部面板、浮层、透明遮挡、混排、双引擎及延迟重建、自定义 Binding 和 Zone、切页及超时恢复。截图测试分别测量原生控件和缩放色块的像素范围，允许误差为 2 px。
