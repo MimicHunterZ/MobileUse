@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Flutter UI 快照验收 · MobileUse</title>
+<title>UI 快照验收 · MobileUse</title>
 <style>
 :root{--ink:#18263c;--muted:#637287;--line:#dde4ed;--blue:#2457cb;--tint:#eaf1ff;--mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;color:var(--ink);background:#f4f6fa}
 *{box-sizing:border-box}
@@ -22,18 +22,23 @@ header strong{font-size:18px;letter-spacing:-.4px}
 header h1{font-size:16px;font-weight:550;border-left:1px solid var(--line);padding-left:16px;margin-left:4px}
 small,.muted,time,footer{font-size:12px;color:var(--muted)}
 #pass{color:#077356;background:#e7f7ef;border-radius:18px;font-size:13px;font-weight:600;padding:4px 12px}
-.layout{display:grid;grid-template-columns:230px minmax(0,1fr);height:calc(100dvh - 66px)}
-nav{padding:12px;overflow:auto;border-right:1px solid var(--line)}
+.layout{display:grid;grid-template-columns:254px minmax(0,1fr);height:calc(100dvh - 66px)}
+nav{padding:0 12px 12px;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line)}
 h2{font-size:22px;letter-spacing:-.4px}
 nav h2{font-size:12px;letter-spacing:.4px;color:var(--muted);margin:15px 11px 6px;font-weight:550}
 nav a:hover{background:#f4f7fc}
 nav a.current{background:var(--tint);color:#184bc2;font-weight:600}
-nav span{font:12px var(--mono);color:#76869c}
+nav span{flex:none;font:12px var(--mono);color:#76869c}
 nav a.current span{color:var(--blue)}
 nav svg{margin-left:auto;flex:none}
+#nav{overflow:auto;min-height:0;scrollbar-width:thin}
+#filters{display:grid;gap:8px;padding:14px 2px 10px;border-bottom:1px solid var(--line)}
+#filters input,#filters select{width:100%;min-width:0;font-size:13px;padding:7px 9px;border-radius:6px;border:1px solid var(--line);color:var(--ink);background:white}
+#empty{padding:20px 10px;color:var(--muted)}
+#nav a b{font-weight:inherit;min-width:0;overflow-wrap:anywhere}
 main{display:flex;flex-direction:column;gap:16px;min-height:0;min-width:0;padding:20px 24px 16px;width:100%;max-width:1680px;margin:0 auto}
 #desc{color:#52627a;font-size:13px;margin-top:4px}
-#states{background:#e7ebf2;padding:3px;border-radius:8px;flex-shrink:0}
+#states{display:flex;gap:2px;flex-wrap:wrap;max-width:100%;background:#e7ebf2;padding:3px;border-radius:8px;flex-shrink:1}
 #extra{font-size:12px;color:#435773;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:7px}
 #extra:empty,#states:empty,[hidden]{display:none}
 #extra code{color:#81480b;background:#fff3da;padding:2px 6px;border-radius:4px}
@@ -86,16 +91,22 @@ dialog::backdrop{background:#0e1932cc}
 <header>
   <div class="row">
     <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#2559d7"/><path d="m7 16 9-5 9 5-9 5zM7 21l9 5 9-5" stroke="white" stroke-width="1.8" stroke-linejoin="round" fill="none"/><path d="m7 11 9-5 9 5-9 5z" fill="#9be5ff"/></svg>
-    <strong>MobileUse</strong><h1>Flutter UI 快照验收</h1>
+    <strong>MobileUse</strong><h1 id="heading">UI 快照验收</h1>
   </div>
   <div class="row"><small id="device"></small><time id="date"></time><span id="pass"></span></div>
 </header>
 <div class="layout">
-<nav id="nav" aria-label="测试用例"></nav>
+<nav aria-label="测试用例">
+  <div id="filters">
+    <input id="filter" type="search" placeholder="搜索编号、场景或分组" aria-label="筛选场景">
+    <select id="group" aria-label="按分组筛选"><option value="">全部分组</option></select>
+  </div>
+  <div id="nav"></div><p id="empty" hidden>没有匹配的场景</p>
+</nav>
 <main>
   <select id="picker" aria-label="切换用例"></select>
   <div>
-    <div class="row" style="justify-content:space-between"><h2 id="title">Flutter UI 快照</h2><div id="states"></div></div>
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:6px"><h2 id="title">UI 快照</h2><div id="states"></div></div>
     <p id="desc"></p>
     <div id="extra"></div>
   </div>
@@ -106,7 +117,7 @@ dialog::backdrop{background:#0e1932cc}
         <button type="button" id="save"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1v9m-4-4 4 4 4-4M2 10v4h12v-4"/></svg>下载</button>
       </div>
       <pre id="code"></pre>
-      <div id="nodes" hidden><input id="query" type="search" placeholder="查询完整树，输入 @编号、类名或文字" aria-label="查询完整树"><div id="results"></div></div>
+      <div id="nodes" hidden><input id="query" type="search" placeholder="查询完整树，输入 @编号、类名、文字或 testId" aria-label="查询完整树"><div id="results"></div></div>
       <div id="detail" hidden>
         <div class="bar"><b id="node-name"></b><button type="button" id="close">关闭 ×</button></div>
         <pre class="detail" id="props"></pre><div id="relations"></div>
@@ -114,7 +125,7 @@ dialog::backdrop{background:#0e1932cc}
       <footer><span id="stats"></span><span>点击 @编号 查看节点与位置</span></footer>
     </section>
     <aside>
-      <div class="bar"><b>模拟器截图</b><div class="row"><small id="size"></small><button type="button" id="png" class="muted">下载 PNG</button></div></div>
+      <div class="bar"><b>设备截图</b><div class="row"><small id="size"></small><button type="button" id="png" class="muted">下载 PNG</button></div></div>
       <div class="stage"><button type="button" id="screen" aria-label="放大截图"><img id="image" alt="当前画面"><span id="box" hidden></span></button></div>
       <footer><span id="pos"></span></footer>
     </aside>
@@ -125,41 +136,50 @@ dialog::backdrop{background:#0e1932cc}
 <script type="application/json" id="data">"__SAMPLES__"</script>
 <script>
 const $ = id => document.getElementById(id);
-const { device, api, samples } = JSON.parse($('data').textContent);
-const cases = [
-  ['groups','商品卡片与动作','两张 ProductCard 分别保留购买、详情和收藏。可在完整树中搜索 YAML 折叠的 InkWell。'],
-  ['form','表单与禁用状态','检查选中图标、开关和禁用按钮。未聚焦的邮箱输入框当前只有 click，缺少 setText（问题 #3）。'],
-  ['list','长列表与视口','已构建的屏外项在 YAML 中按方向汇总。查找 Item 0 可见屏外标记，Item 499 尚未构建。'],
-  ['stack','透明遮挡','底层按钮可见，但点击由透明 FilledButton 接收。点击 blocked by 后的编号可以查看隐藏节点。'],
-  ['dialog','模态弹窗','底层五个编辑按钮和悬浮按钮被遮挡。弹窗中的取消和保存保持可用。'],
-  ['sheet','底部面板','ModalBarrier 阻挡底层五个编辑按钮，面板中的应用筛选按钮可用。'],
-  ['overlay','局部浮层','浮层只遮挡命中区域内的按钮。对照各编辑按钮的 blocked 状态。'],
-  ['hybrid','原生与 Flutter 混排','顶部是 Android 宿主，Flutter 页内再嵌入原生 TextView。对照快照边界与截图上的黄色区域。'],
-  ['dual','双引擎坐标','两个引擎的 PlatformView ID 同为 0。检查各自的原生文本和缩放色块，允许误差为 2 px。'],
-  ['rebuild','引擎重建','保留引擎 A，销毁 B。新引擎 C 延迟 11 秒创建自定义 Binding，首帧就绪后恢复采集。进程未重启。','rebuilt','重建前','重建后'],
-  ['transition','切页与引用','切页后仍可展开旧快照。重新采集新页面后，原引用返回 STALE_REF，原 JSON 内容保持不变。','navigated','切页前','切页后'],
-  ['timeout-10s','超时恢复 · 10 s','CLI 预算为 10 秒。示例暂停 3 秒，触发 SDK 的 2 秒采集上限。旧引用失效，重新采集后可搜索暂停按钮。','recovered-10s','暂停前','恢复后'],
-  ['timeout-700ms','超时恢复 · 700 ms','CLI 预算为 700 毫秒。请求提前超时，迟到的响应不会恢复旧引用。重新采集后可搜索暂停按钮。','recovered-700ms','暂停前','恢复后']
-];
-const sections = {0:'节点与内容',3:'遮挡与弹层',7:'跨框架与引擎',10:'快照生命周期'};
+const { title, device, api, cases, verified } = JSON.parse($('data').textContent);
+document.title = `${title} · MobileUse`;
+$('heading').textContent = title;
 const links = [];
-const escapeHtml = str => str.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const escapeHtml = str => String(str).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const check = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7" stroke="#14946b" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="none"/></svg>';
 const ids = new Map(), parents = new Map();
 let current, key, selected, tab = 'yaml';
 $('device').textContent = `${device}  ·  Android API ${api}`;
-$('date').textContent = new Date(samples.groups.full.capturedAt).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
-$('pass').textContent = `${cases.length} / ${cases.length} 通过`;
-for (const [i, [id,title]] of cases.entries()) {
-  if (sections[i]) $('nav').insertAdjacentHTML('beforeend',`<h2>${sections[i]}</h2>`);
-  const n = String(i+1).padStart(2,'0');
+$('date').textContent = new Date(cases[0].states[0].full.capturedAt).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
+$('pass').textContent = verified ? `${cases.length} / ${cases.length} 通过` :
+  `${cases.length} 个场景 · ${cases.reduce((sum,c)=>sum+c.states.length,0)} 份快照`;
+const groups = new Map();
+for (const [i, item] of cases.entries()) {
+  const {id,title,group} = item;
+  if (!groups.has(group)) {
+    const block = document.createElement('div');
+    const heading = document.createElement('h2');
+    heading.textContent = group;
+    block.append(heading);
+    $('nav').append(block);
+    groups.set(group,block);
+    $('group').add(new Option(group,group));
+  }
+  const n = verified ? String(i+1).padStart(2,'0') : id;
   const a = document.createElement('a');
   a.href = `#${id}`;
-  a.innerHTML = `<span>${n}</span>${title}${check}`;
-  $('nav').append(a);
+  a.innerHTML = `<span>${escapeHtml(n)}</span><b>${escapeHtml(title)}</b>${verified ? check : ''}`;
+  groups.get(group).append(a);
   links.push(a);
   $('picker').add(new Option(`${n}   ${title}`,id));
 }
+function filterCases() {
+  const q = $('filter').value.trim().toLowerCase();
+  const group = $('group').value;
+  cases.forEach((item,i) => {
+    const matches = [item.id,item.title,item.group].some(value=>value.toLowerCase().includes(q));
+    links[i].hidden = !matches || Boolean(group && group!==item.group);
+  });
+  for(const block of groups.values()) block.hidden = !block.querySelector('a:not([hidden])');
+  $('empty').hidden = links.some(link=>!link.hidden);
+}
+$('filter').oninput = filterCases;
+$('group').onchange = filterCases;
 $('picker').onchange = e => location.hash = e.target.value;
 function index(nodes,parent) {
   for (const node of nodes) {
@@ -174,8 +194,8 @@ function ref(id) {
 function yamlMarkup(text) {
   return text.trimEnd().split('\n').map(line => {
     if (line.startsWith('snapshotPath: ')) {
-      const file = line.split('/').pop();
-      return `<span class="line"><span class="key">snapshotPath:</span> <button type="button" class="ref" data-path title="测试临时目录已清理，点击查看内嵌的完整 JSON">${escapeHtml(file)}</button></span>`;
+      const file = current.filename;
+      return `<span class="line"><span class="key">snapshotPath:</span> <button type="button" class="ref" data-path title="点击查看内嵌的完整 JSON">${escapeHtml(file)}</button></span>`;
     }
     const html = escapeHtml(line).replace(/@\d+|"[^"]*"|\+\d+ \w+|\b(?:disabled|checked|selected|blocked|hidden|offscreen)\b|^\w+(?=:)/g,token => {
       if (token.startsWith('@')) return ref(Number(token.slice(1)));
@@ -232,7 +252,7 @@ function search() {
   const matches = [];
   for (const n of ids.values()) {
     if (q.startsWith('@') ? q !== `@${n.id}` :
-      ![n.className,n.text,n.hint,n.label,n.testId,n.visibility?.kind].some(v=>v?.toLowerCase().includes(q))) continue;
+      ![n.simpleName,n.className,n.text,n.hint,n.label,n.value,n.testId,n.origin,n.visibility?.kind].some(v=>String(v ?? '').toLowerCase().includes(q))) continue;
     matches.push('<button type="button" class="hit" data-ref="'+n.id+'"><span class="ref">@'+n.id+'</span>'+
       escapeHtml(n.simpleName)+' '+escapeHtml(n.text || n.hint || n.label || '')+'<small>'+
       escapeHtml(n.visibility?.kind || n.origin || 'page')+'</small></button>');
@@ -268,10 +288,10 @@ function fitScreen() {
 }
 function render() {
   const hash = location.hash.slice(1);
-  const i = Math.max(0,cases.findIndex(c=>c[0]===hash || c[3]===hash));
-  const [id,title,description,after,beforeName,afterName] = cases[i];
-  key = hash===after ? after : id;
-  current = samples[key];
+  const i = Math.max(0,cases.findIndex(c=>c.states.some(state=>state.key===hash)));
+  const {id,title,expected,states} = cases[i];
+  current = states.find(state=>state.key===hash) || states[0];
+  key = current.key;
   const {full,png,measurements} = current;
   const {width,height} = full.screen;
   ids.clear(); parents.clear();
@@ -281,19 +301,20 @@ function render() {
   }
   links.forEach((el,j)=>{el.classList.toggle('current',i===j);});
   $('picker').value = id;
-  $('title').textContent = title;
-  $('desc').textContent = description;
+  if (links[i].offsetParent) links[i].scrollIntoView({block:'nearest'});
+  $('title').textContent = verified ? title : `${id} · ${title}`;
+  $('desc').textContent = current.expected || expected;
   $('states').replaceChildren();
   $('extra').replaceChildren();
-  if (after) {
-    for (const [k,label] of [[id,beforeName],[after,afterName]]) {
+  if (states.length>1) {
+    for (const {key:k,label} of states) {
       const btn = document.createElement('button');
       btn.textContent = label;
       btn.classList.toggle('current', k===key);
       btn.onclick = () => location.hash=k;
       $('states').append(btn);
     }
-    const error = samples[after].evidence;
+    const error = states.find(state=>state.evidence)?.evidence;
     if (error) {
       const tag = document.createElement('code');
       tag.textContent = error.code;
@@ -314,7 +335,10 @@ function render() {
   $('image').src = `data:image/png;base64,${png}`;
   $('size').textContent = `${width} × ${height}`;
   const nodes = [...ids.values()].filter(n=>!n.rootId);
-  $('stats').textContent = `${full.snapshotId}  ·  ${nodes.length} 个节点  ·  Flutter ${nodes.filter(n=>n.origin==='flutter').length}`;
+  const origins = new Map();
+  for (const {origin} of nodes) origins.set(origin, (origins.get(origin) || 0) + 1);
+  const names = {view:'View', compose:'Compose', flutter:'Flutter'};
+  $('stats').textContent = [full.snapshotId, `${nodes.length} 个节点`, ...Array.from(origins,([origin,count])=>`${names[origin] || origin} ${count}`)].join(' · ');
   $('query').value = '';
   showTab('yaml');
   fitScreen();
@@ -328,7 +352,7 @@ function download(url,filename) {
 $('save').onclick = () => {
   const yaml = tab==='yaml';
   const url = URL.createObjectURL(new Blob([yaml ? current.yaml : JSON.stringify(current.full)],{type:yaml?'application/yaml':'application/json'}));
-  download(url,yaml ? `${key}.yml` : current.yaml.split('snapshotPath: ')[1].split('\n')[0].split('/').pop());
+  download(url,yaml ? `${key}.yml` : current.filename);
   setTimeout(()=>URL.revokeObjectURL(url),2000);
 };
 $('png').onclick = () => download($('image').src,`${key}.png`);
