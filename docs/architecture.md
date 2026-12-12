@@ -259,7 +259,7 @@ interface NodeProvider {
   val priority: Int
   fun claims(host: Any): Boolean                       // 认领挂载点
   fun snapshot(mount: Any, ctx: SnapshotContext, traversal: TraversalContext): RawNode?
-  // 异步来源（如 WebView）后续通过 UiModule 两阶段 backfill 扩展
+  // 异步来源（WebView / Flutter）通过 UiModule 两阶段采集扩展，见 commands/tree.md §4.7 第 5 点
 }
 interface NodeHandle {
   val target: Any?                                      // 宿主或原始对象（弱引用）

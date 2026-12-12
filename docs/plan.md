@@ -12,6 +12,7 @@
 | **M1.5 Android 点击** | 未开始 | demo App 跑通「加锁 → 看树 → 搜索 → 点击」，含 `via` / `hit` 与交互后 `@ref` 失效 |
 | **M2 Android 完整** | 未开始 | 覆盖截图、属性、断言、diff、script、source 与设备命令 |
 | **M3 iOS** | 未开始 | 模拟器（iOS 15+）与真机（iOS 17+）跑通 M1/M2 同等命令 |
+| **Flutter 只读** | 调研完成，未排期 | 纯 Flutter 与内嵌 `PlatformView` 页面的 `tree` 输出带 `bounds` / `actions` / `blocked`，`e2e/` 通过 |
 
 ---
 
@@ -107,3 +108,15 @@
   - 模拟器无 WDA 输入方案选型与落地（IndigoHID 桥 vs `idb_companion`）+ `WdaBackend`
   - `Symbolicator`（`imageUUID` + `loadAddress` → `atos` 符号化）
 - [ ] **验收**：iOS 模拟器与真机跑通 M1/M2 同等命令并补充 `e2e/`
+
+---
+
+## Flutter 只读（调研完成，未排期）
+
+> 规格见 [commands/tree.md §4.7 第 5、6 点](commands/tree.md)，调研依据、否决方案与待确认问题见 [design/flutter.md](design/flutter.md)。依赖 M1.2 的 `TraversalContext` / `NodeRegistry.idForVirtual` 落地。
+
+- [ ] **原型**（scratch）：弹窗 demo 中 Dart 半边产出带 `bounds` / `actions` / `blocked` 的子树，经 `mused` 压缩验证（验收项见 design/flutter.md §6.1）
+- [ ] **SDK 异步采集**：`AsyncNodeProvider` / `MountContext` / `AsyncSubtree`、主线程外等待与回填、`pages` 贡献、`maxLocalId` 读取时机
+- [ ] **`mobileuse-flutter`**（Kotlin 半边）：认领 `FlutterView`、坐标换算、`PlatformView` 回交
+- [ ] **`sdk/flutter/` pub 包 `mobileuse_flutter`**（Dart 半边）：摘要树 + RenderObject 几何 + `hitTestInView` 遮挡 + 语义字段
+- [ ] **验收**：纯 Flutter 页面与内嵌 `PlatformView` 页面 demo、`e2e/` 通过
