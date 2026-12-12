@@ -20,7 +20,7 @@ MobileUse 让 AI Agent 像人一样**使用手机**：读懂运行中 App 的 UI
 1. **只面向 Agent**：所有输出都是稳定的结构化数据，错误码可判定；不做按终端切换的人类渲染层。
 2. **协议即契约**：CLI、`mused`、SDK 之间只通过 `protocol/` 定义的消息交互，三端类型都从 schema 生成。
 3. **`mused` 不认识业务**：App 能力由 SDK 模块声明，`mused` 只做发现、权限、路由；新增 App 能力不改 `mused`。
-4. **宿主零侵入**：接入只需加 debug 依赖；扩展通过独立库加自动发现，Release 包里不含 MobileUse 代码。
+4. **业务代码零修改**。通过构建配置接入 Debug 依赖，自动发现扩展，Release 产物不含 MobileUse 代码。见 [ADR 0004](adr/0004-build-only-integration.md)。
 
 ## 2. 总体架构
 

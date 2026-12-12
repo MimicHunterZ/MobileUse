@@ -159,7 +159,7 @@ await prober.tap(computedFinder);
 
 - 未集成 SDK 的 Debug App 在 `flutter run` 下可通过 VM Service 读取 Flutter 子树。工具退出后 Inspector 仍可读，`evaluate` 缺少编译服务。用匹配源码执行 `flutter attach` 后，同一进程恢复采集。此路径未合并原生树。
 - 临时工程副本添加 Dart 插件和 Android Debug 依赖，`dartPluginClass` 注册后等待宿主初始化 Binding。原工程文件哈希不变，重建安装后 `muse tree`、`find` 可用。忽略节点编号，两条路径的 262 个 Flutter 节点逐项一致。
-- 优先评估临时构建以保留完整混排能力。自动注册时机、多引擎、路径依赖及自定义构建配置仍需覆盖。正式接入方式见 §6.2。
+- 按 [ADR 0004](../adr/0004-build-only-integration.md)，后续以单插件依赖接入，临时构建保留为可选方案。当前接入方式见 §6.2。
 
 ### 6.4 已集成 Android SDK，免 Dart 包
 
@@ -171,7 +171,7 @@ await prober.tap(computedFinder);
 
 ## 7. 后续问题
 
-动态注入、release 支持与严格跨帧一致性留待后续评估。
+插件需验证启动时机、多引擎重建和 Release 产物隔离。严格跨帧一致性另行评估。
 
 ## 8. 原型阶段接入草案
 
