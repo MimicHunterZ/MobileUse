@@ -80,7 +80,7 @@ DecorView                                  ViewProvider
 
 - `screen` 记录尺寸、单位、缩放、旋转和可选窗口偏移。`roots` 按窗口从低到高排列。`bounds` 表示屏幕坐标系中的布局矩形，Android 使用物理像素。
 - `RawNode` 包含编号、类名、语义字段、`state`、`actions`、可见性和子节点。`role` 可表示显式语义角色或 Flutter 推断的业务分组。交互标记描述控件能力，启用状态另见 `state.enabled`。
-- `origin` 标识节点来源（`view`、`compose`、`a11y`、`flutter` 或扩展 Provider）。`source` 记录提取方式，例如 `adapter:<Name>`。`ext` 保存框架扩展字段。压缩时按父子 `origin` 的变化识别框架边界。
+- `origin` 标识节点来源（`view`、`compose`、`a11y`、`flutter`、`uikit`、`swiftui` 或扩展 Provider）。`source` 记录提取方式，例如 `adapter:<Name>`。`ext` 保存框架扩展字段。压缩时按父子 `origin` 的变化识别框架边界。
 - [PageCollector](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/PageCollector.kt) 在同步遍历后读取已登记 DecorView 的 Activity 和可见 AndroidX Fragment 层级。`pages` 独立于节点树，与节点共用编号。`rootId` 指向已采集的根 View，只有子页面可定位时父页面可缺少 `rootId`。Dialog、Popup 窗口不会自动变成页面，Flutter Route 当前也不写入 `pages`。
 
 ### 字段来源
@@ -148,7 +148,23 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 
 iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift) 收到 `ui.getTree` 后，在主线程执行一次 [UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)，在后台编码并传输结果。请求取消或超时后，迟到的结果不会再次发送。
 
-窗口和视图使用屏幕坐标，原始单位为 pt，完整 JSON 由 `mused` 换算为 px。视图与控制器共享本次采集的编号。控制器只通过 `viewIfLoaded` 关联已登记的根视图。当前遇到 SwiftUI 宿主时整次请求返回 `UNSUPPORTED`，避免发布缺少 SwiftUI 子树的快照。
+采集器按前台应用场景筛选可见窗口。多个场景都满足条件时返回 `AMBIGUOUS` 并列出场景标识，应用不活跃或没有可见窗口时返回 `APP_NOT_FOREGROUND`。旧式宿主通过应用委托的窗口进入视图树。窗口按层级升序排列，标签页和导航控制器按选中页和栈顶关联页面，模态页面归到实际展示它的控制器。
+
+视图、虚拟节点和控制器共享本次采集的编号。控制器只通过 `viewIfLoaded` 关联已登记的根视图。列表仅采集已构建的视图，刷新后按复用单元格的当前内容重新编号。
+
+[UIKitControl](../../sdk/ios/Sources/MobileUseUIKit/UIKitControl.swift) 分开记录可见文字、无障碍标签、提示、值和标识。标签与文字相同时省略标签，安全输入框及其后代省略 `text`、`label` 和 `value`。控件事件、无障碍特征和手势决定 `click` 与 `longClick`。可编辑且启用交互的输入控件提供 `setText`。滚动容器标记 `scrollable`，只有允许滚动且内容连同边距超过视口时才提供 `scroll`。
+
+[无障碍容器](../../sdk/ios/Sources/MobileUseUIKit/AccessibilityElements.swift) 优先读取非空的 `accessibilityElements`，否则按索引读取。虚拟节点标记 `origin=a11y`，`source` 记录读取方式。采集器按对象身份去重，跳过已由视图树负责的 `UIView`。
+
+采集器按当前屏幕方向将视图边界转换为屏幕坐标，包含窗口偏移、滚动和变换。首个窗口的非零原点写入 `screen.windowOrigin`。原始单位为 pt，`mused` 将完整 JSON 换算为 px。隐藏或完全透明的视图及其后代标记 `hidden`。屏幕、窗口和启用 `clipsToBounds` 的祖先共同限定裁剪区。非空矩形完全在裁剪区外时标记 `offscreen`，部分可见时保留原始边界。未裁剪的父视图即使在视口外，后代也可能可见，展示规则见 [tree 压缩与深度](../commands/tree.md#3-压缩与深度)。
+
+### SwiftUI
+
+[SwiftUIProvider](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 从已挂载的 `_UIHostingView` 读取调试记录，按原有层级生成 `origin=swiftui` 的子树，与 UIKit 共用编号和屏幕坐标。文字和无障碍标签保留在 `Text` 节点上，标识写入 `testId`。同名文字各自拥有独立引用。
+
+采集器根据同一记录中的手势和动作识别按钮，优先将 `click` 归给单子节点链上带标识的节点，其次选择带布局的节点，最后使用动作节点本身。`state.enabled` 取自动作所在的环境。禁用按钮仍有 `click`，继承禁用状态的内部节点也会保留在默认 YAML 中。
+
+缺少调试记录、无法取得启用状态所需的环境、记录格式无法解析或布局的位置与尺寸仅有一项时，整次请求返回 `UNSUPPORTED`。位置和尺寸均缺失时，采集器尝试沿单子节点链共享布局或合并子节点边界，仍无法确定边界时返回 `INTERNAL`。失败时不发布部分快照。
 
 ## 6. 引用与快照生命周期
 
@@ -167,3 +183,4 @@ iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk
 
 - [Android View 与 Compose](../../e2e/mobileuse-android-demo-review.html) 覆盖混排、裁剪、重叠、窗口、适配器和虚拟节点。
 - [Flutter](../../e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../sdk/flutter/README.md#设备验收)。
+- [iOS 模拟器](../../sdk/ios/README.md#应用会话与快照验收) 覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树及搜索。

@@ -37,7 +37,7 @@ Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示采
 |---|---|---|
 | 1 | 显式指定 `@ref` | 强制保留根，即使它隐藏、在视口外或只是布局容器 |
 | 2 | `hidden` | 省略该分支，最近保留的祖先累加 `+N hidden` |
-| 3 | `offscreen` | 滚动区域内有方向时汇总为 `+N above/below/left/right`，其他情况为 `+N offscreen` |
+| 3 | `offscreen` | 省略节点，将归约后仍保留的后代提升到最近保留的祖先。滚动区域内有方向时汇总为 `+N above/below/left/right`，其他情况为 `+N offscreen` |
 | 4 | `blocked` 且有子节点，属于窗口根或自身没有动作 | 折叠为 `blocked[?] by @N, +M nodes`。M 为可见后代数，跳过隐藏及视口外分支 |
 | 5 | 有信息、动作、状态或结构意义的节点 | 保留节点自身和归约后的子节点 |
 | 6 | 其余纯布局包装层 | 子节点提升到最近保留的祖先，累计 `+N folded`，文字仍归原节点 |
@@ -46,7 +46,7 @@ Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示采
 前四步优先。第 5 步的保留条件满足任一即可：
 
 - 有动作、非空 `text`、`value`、`hint` 或 `label`。单独存在 `testId` 不足以保留节点，可以用 `find --id` 查找。
-- 业务分组 `role=group`、禁用控件或单个被遮挡的节点。
+- 业务分组 `role=group`、禁用节点（含继承禁用状态的 SwiftUI 内部节点）或单个被遮挡的节点。
 - 窗口根、页面根、滚动容器、父子 `origin` 不同的框架边界、弹窗或标签页等结构节点。
 
 ## 4. YAML 与 JSON
@@ -110,11 +110,12 @@ tree:
 |---|---|
 | `INVALID_ARGS` | 编号、深度、格式或参数组合非法 |
 | `LOCK_REQUIRED` / `DEVICE_BUSY` | 缺少有效锁或设备被占用 |
-| `AMBIGUOUS` | 有多个候选设备或 App，需明确目标 |
+| `AMBIGUOUS` | 有多个候选设备或 App，需明确目标。iOS 应用有多个带可见窗口的活跃前台场景时，错误消息列出场景标识，保留一个前台场景后重试 |
 | `STALE_REF` | 无有效快照、连接已更换或引用属于旧快照 |
 | `NOT_FOUND` | 设备或 App 不存在、当前快照中没有该编号，或指定页面没有可展开根节点 |
 | `NOT_FOUND` 且消息为 `Flutter snapshot channel not ready` | 引擎的采集通道尚未就绪，待首帧显示后重新采集 |
-| `UNSUPPORTED` | App 未声明 `ui.getTree` |
+| `UNSUPPORTED` | App 未声明 `ui.getTree`，或 SwiftUI 调试记录缺失、环境不可用、布局字段不全或记录格式无法解析 |
+| `INTERNAL` | SwiftUI 节点缺少可合并的布局信息，或 SDK 采集、编码失败 |
 | `APP_NOT_FOREGROUND` | App 不在前台或没有活动窗口 |
 | `TIMEOUT` | 采集或 RPC 超时、Flutter 宿主在采集中失效，或 SDK 返回不完整树 |
 | `DISCONNECTED` / `PROTOCOL_MISMATCH` | 连接中断或响应不符合协议 |

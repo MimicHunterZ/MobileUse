@@ -26,10 +26,42 @@ MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/startup.py
 
 [验收脚本](../../e2e/ios/startup.py) 为纯 UIKit、SwiftUI App 和混排宿主分别构建同源 Debug 对照版、Release 版与接入 SDK 的 Debug 版。脚本核对部署版本、符号和依赖，安装并冷启动接入版。独立测试代码在入口执行前读取记录配置，在应用激活时检查已挂载宿主的调试根。默认情况下 UIKit 页面没有 SwiftUI 调试根，SwiftUI 与混排页面应存在调试根。额外一次启动验证宿主预设的记录配置。
 
-## 应用会话与纯 UIKit 快照验收
+## 应用会话与快照验收
 
-先构建 CLI，再执行[会话脚本](../../e2e/ios/session.py)。脚本使用独立的 `MUSE_HOME`，在指定模拟器安装并依次启动 UIKit 和 SwiftUI 宿主，核对应用与进程归属、重复发现、心跳、端口冲突及退出后的会话清理。宿主不链接自动初始化验收的观察代码。脚本在纯 UIKit 页面加锁并执行一次 `tree`，读取 `snapshotPath`，通过 `find --id save` 取得按钮引用，再按按钮和页面引用展开同一份快照，最后解锁。包含 SwiftUI 宿主的页面目前返回 `UNSUPPORTED`。
+先构建 CLI，再执行[会话脚本](../../e2e/ios/session.py)。脚本使用独立的 `MUSE_HOME`，在指定模拟器安装并依次启动 UIKit 和 SwiftUI 宿主，核对应用与进程归属、重复发现、心跳、端口冲突及退出后的会话清理。宿主不链接自动初始化验收的观察代码。
+
+- UIKit 页面加锁后执行一次 `tree`，读取 `snapshotPath`，通过 `find --id save` 取得按钮引用，再按按钮和页面引用展开同一份快照，最后解锁。
+- SwiftUI 页面冷启动后，`find Save --exact` 返回两个同名文字节点的引用，`find --id save` 定位禁用按钮。脚本按按钮引用执行 `tree @ref --full --format json`，与同一快照中的子树比对。
+
+脚本还会分别预设 `SWIFTUI_VIEW_DEBUG` 并冷启动 SwiftUI 宿主。下表中的值仅用于在本次验收的运行时上复现错误，含义随 SwiftUI 内部实现而变。
+
+| 预设值 | 场景 | `tree` 错误码 | 退出码 |
+|---|---|---|---|
+| `0` | 缺少调试记录 | `UNSUPPORTED` | 6 |
+| `31` | 缺少环境信息 | `UNSUPPORTED` | 6 |
+| `55` | 布局字段不全 | `UNSUPPORTED` | 6 |
+| `35` | 无法合并布局 | `INTERNAL` | 1 |
 
 ```sh
 MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/session.py
+```
+
+## 设备隔离、生命周期与 UIKit 验收
+
+在同一台 Mac 上依次运行各组验收。每组使用独立的守护进程，SDK 同一时刻只接受一个会话。
+
+- [设备隔离](../../e2e/ios/isolation.py) 需要两台已启动的 iOS 模拟器和一台已安装 Android Debug demo 的设备。验证缺少 adb、同一应用跨设备运行、同机切换应用、锁冲突、命令队列、重复发现和连接断开后的引用归属。
+- [快照生命周期](../../e2e/ios/lifecycle.py) 在测试宿主内切换文字、焦点、开关和滚动位置，核对刷新、排队取消、采集中取消、超时、后台恢复与进程重建。测试期间会暂时挂起该宿主，结束后恢复运行。
+- [窗口与页面](../../e2e/ios/pages.py) 覆盖窗口原点和层级、同级窗口切换、导航与标签页、模态弹窗和无可见窗口。支持分屏的 iPad 可额外设置 `MUSE_IOS_MULTISCENE=1`，验证同时存在两个前台场景时返回 `AMBIGUOUS`。
+- [控件与虚拟节点](../../e2e/ios/controls.py) 核对文字与无障碍属性、密码隐藏、状态与动作归属、嵌套虚拟节点的去重和引用展开，并检查采集未触发整表加载。
+- [几何与裁剪](../../e2e/ios/geometry.py) 需要 ImageMagick 的 `magick` 命令。脚本在初始、滚动后和横屏三个状态下对照模拟器截图，核对像素坐标、嵌套裁剪、视口外方向、压缩计数和列表复用。
+
+```sh
+export MUSE_IOS_SIMULATOR="<UDID>"
+MUSE_IOS_SIMULATOR_2="<另一台模拟器的 UDID>" MUSE_E2E_DEVICE="<Android 设备 ID>" python3 -B e2e/ios/isolation.py
+python3 -B e2e/ios/lifecycle.py
+python3 -B e2e/ios/pages.py
+python3 -B e2e/ios/controls.py
+python3 -B e2e/ios/geometry.py
+MUSE_IOS_SIMULATOR="<支持分屏的 iPad UDID>" MUSE_IOS_MULTISCENE=1 python3 -B e2e/ios/pages.py
 ```

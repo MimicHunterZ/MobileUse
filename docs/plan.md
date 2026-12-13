@@ -114,6 +114,10 @@
 
 已在 iOS 16.0 和 26.5 模拟器通过 #13–#16 的首轮验收。通过[会话脚本](../e2e/ios/session.py)普通启动纯 UIKit 应用，依次执行 `devices`、`apps`、`lock`、`tree`、`find`、`tree @ref --full` 和 `unlock`。通过搜索结果和页面引用展开同一份冻结快照，核对 `snapshotId`、`snapshotPath`、完整 JSON 和压缩视图。
 
+[设备隔离与 UIKit 验收](../sdk/ios/README.md#设备隔离生命周期与-uikit-验收)覆盖两台 iOS 模拟器与 Android 设备并存，同机多应用通过切换前台验证隔离（#17）。iOS 16.0 和 26.5 均通过快照生命周期、窗口与页面、控件与虚拟节点、几何与裁剪验收（#18–#21）。其中 #19 的双前台场景在 iPadOS 16 分屏下验证了 `AMBIGUOUS`，iPadOS 26.5 使用默认全屏模式。
+
+iOS 16.0 和 26.5 的 iPhone 模拟器均通过 [SwiftUI 调试树与语义验收](../sdk/ios/README.md#应用会话与快照验收)（#22），覆盖冷启动、同名文字搜索、禁用按钮的引用展开以及调试记录、环境与布局异常。UIKit 与 SwiftUI 双向混排及动作归属（#23）、SwiftUI 布局与滚动（#24）待验收。
+
 原型保留在本地分支 `codex/swiftui-snapshot-prototype`。通过 `git show e388be0:docs/research/ios-ui-snapshot.md` 查阅跨版本调研记录。原型使用通知和临时文件，正式 SDK 通过 RPC 采集。普通启动时冻结预测，之后用同源独立应用执行交互对照，单列预测与实际回调的差异。
 
 ### 后续阶段　iOS 完整能力
