@@ -199,7 +199,7 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 - SwiftUI 在同一宿主内读取 ZStack 声明元组，通过修饰器存储对象、唯一文字或唯一剩余分支一一关联。先按 `zIndex` 排序，同值按声明顺序排列，分支记录 `ext.zIndex` 与 `ext.stackIndex`。关联不唯一时标记 `ext.paintOrder=ambiguous`，保留原树。参与推断的层级标记 `zIndex+tuple`。排除 `allowsHitTesting(false)` 分支。空输入框正下层仅有一条条件文字且完全位于框内时，标记 `ext.placeholder=true`，仅排除该输入框对提示文字的遮挡。
 - 按钮采用手势绑定处的布局，独立文字采用自身布局或绘制范围。按钮外层宽度和文字宽度都可能与手势区域不同。依次减去各遮挡者实际贡献的矩形，保留孔洞和窄边。多个矩形联合覆盖时，标准引用指向首个贡献者。
 - [SwiftUI 命中路径](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIInteractions.swift)取自非矩形 `contentShape`。采集时调用形状的 `path(in:)`，传入局部布局大小，按当前宿主或滚动内容坐标系将端点和控制点变换到屏幕。保留填充规则、所有子路径和独立的裁剪范围。沿单子节点链关联到所属按钮，独立内层按钮的路径留在内层。矩形扣除后，若目标或相交的遮挡者有路径，则保留候选矩形并标记 `coverage=path`。通过 `byId` 读取上层路径，按点核对。该证据描述声明的命中范围，绘制填充和实际触摸分发另行判断。
-- [手势声明](../commands/tree.md#swiftui-路径和手势)保留绑定节点和父子关系。iOS 16.0 从不同的手势修饰器读取优先级，26.5 从修饰器的组合器读取。两版都按手势本身的属性读取掩码和参数，按声明顺序解析组合分支。采集器不调用手势回调。独立交互对照见 [iOS 验收](../../sdk/ios/README.md#路径和手势验收)。
+- [手势声明](../commands/tree.md#swiftui-路径和手势)保留绑定节点和父子关系。iOS 16.0 从不同的手势修饰器读取优先级，26.5 从修饰器的组合器读取。两版都按手势本身的属性读取掩码和参数，按声明顺序解析组合分支。采集器不调用手势回调。独立交互对照见 [iOS 验收](../research/ios-validation.md#路径和手势验收)。
 
 ## 6. 引用与快照生命周期
 
@@ -218,4 +218,4 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 - [Android View 与 Compose](../../e2e/mobileuse-android-demo-review.html) 覆盖混排、裁剪、重叠、窗口、适配器和虚拟节点。
 - [Flutter](../../e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../sdk/flutter/README.md#设备验收)。
-- [iOS 模拟器](../../sdk/ios/README.md#双版本快照报告)覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树、双向混排及搜索。[性能验收](../research/ios-performance.md)分别测量主线程采集、后台编码与完整响应帧大小。按引用展开和搜索当前快照均无需重复采集。
+- [iOS 模拟器](../research/ios-validation.md#双版本快照报告)覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树、双向混排及搜索。[性能验收](../research/ios-performance.md)分别测量主线程采集、后台编码与完整响应帧大小。按引用展开和搜索当前快照均无需重复采集。

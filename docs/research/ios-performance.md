@@ -52,11 +52,11 @@
 |---|---|
 | macOS | Swift 构建和 5 项测试通过。变更的 Swift 文件经 SourceKit-LSP 检查，0 错误、0 警告 |
 | iOS 15.0 | 仅编译 arm64 模拟器与真机目标。两组各 16 个对象的 `LC_BUILD_VERSION` 均为 `minos 15.0` |
-| iOS 16.0、26.5 | [双版本报告](../../sdk/ios/README.md#双版本快照报告)各保留 20 份真实 CLI 快照、截图及 47 条独立输入，预测一致 43/47、46/47。复核了两台模拟器与 Android 并存、无 adb、锁与连接隔离、两版刷新取消、超时、前后台恢复与进程重建 |
+| iOS 16.0、26.5 | [双版本报告](ios-validation.md#双版本快照报告)各保留 20 份真实 CLI 快照、截图及 47 条独立输入，预测一致 43/47、46/47。复核了两台模拟器与 Android 并存、无 adb、锁与连接隔离、两版刷新取消、超时、前后台恢复与进程重建 |
 | Android API 37 | `MobileUse_API37` 只读无快照实例，协议测试与 Debug 构建通过，默认 View 和 Compose 设备测试 21/21 |
 | 工作区 | `pnpm run check` 通过，Kotlin 和 Swift 协议生成一致，TypeScript 构建、类型检查与 40 项测试通过。Biome 报告本地 6 份 HTML 超过配置的 1 MiB，未对这些文件执行静态检查 |
 
-从仓库根目录执行以下命令。模拟器运行步骤见 [iOS 接入与验收](../../sdk/ios/README.md)，依次执行双版本快照、设备隔离、生命周期和[性能脚本](../../sdk/ios/README.md#性能与交付验收)。Android 测试选择已启动的 API 37 模拟器，设备隔离步骤复用安装好的 Debug demo。
+从仓库根目录执行以下命令。模拟器运行步骤见 [iOS SDK 开发验收](ios-validation.md)，依次执行双版本快照、设备隔离、生命周期和[性能脚本](ios-validation.md#性能与交付验收)。Android 测试选择已启动的 API 37 模拟器，设备隔离步骤复用安装好的 Debug demo。
 
 ```sh
 pnpm run check
