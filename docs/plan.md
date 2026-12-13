@@ -124,7 +124,7 @@ iOS 16.0 和 26.5 的 iPhone 模拟器均通过 [SwiftUI 调试树与语义验�
 
 独立同源应用各执行 47 次输入，iOS 16.0 有 43 次与预测一致，26.5 有 46 次。16.0 的两次窄边点击和长按优先组合中的轻点均无新增回调。子视图纵拖时，16.0 仅列表滚动，首项 y 从 621.2 pt 移至 334.5 pt，26.5 仅触发子视图回调，首项保持 633.5 pt。两版从普通行纵拖均滚动。
 
-[双版本报告](research/ios-validation.md#双版本快照报告)（#27）保留 40 份快照和 94 条输入对照。[交付验收](research/ios-performance.md)（#28）记录模拟器采集与持续渲染开销、包体、Release 隔离、最低版本编译、多设备与异常恢复、Android 回归。iOS 15.0 仅完成模拟器及真机目标编译。
+[双版本报告](research/ios-validation.md#双版本快照报告)（#27）保留 40 份快照和 94 条输入对照。[交付验收](research/ios-performance.md)（#28）记录模拟器采集与持续渲染开销、包体、Release 隔离、最低版本编译、多设备与异常恢复、Android 回归。iOS 15.0 仅完成模拟器及真机目标编译。后续已完成核心节点 SPI 重构，`MobileUseCore` 对齐 Android 落地 `NodeRegistry`、`NodeHandle`、`SnapshotContext`、`TraversalContext`、`NodeProvider` 与 `NodeAdapter`，`SwiftUIProvider` 拆分为解析模型、外部挂载表与冻结器接入 SPI，供后续 iOS Flutter 复用。
 
 原型保留在本地分支 `codex/swiftui-snapshot-prototype`。通过 `git show e388be0:docs/research/ios-ui-snapshot.md` 查阅跨版本调研记录。原型使用通知和临时文件，正式 SDK 通过 RPC 采集。普通启动时冻结预测，之后用同源独立应用执行交互对照，单列预测与实际回调的差异。
 
@@ -242,7 +242,7 @@ flowchart LR
 
 宿主接入：只在 Debug 配置链接 `MobileUse`。
 
-- 真机用 usbmux 探测约定的本地端口段。模拟器候选方案为 Network.framework 回环监听 `27100–27119`，按本机端点去重，握手后核对 `simulatorUdid` 再登记设备与进程。App 恢复时重建监听，验证单向心跳和重连。发现方式仍需比较端口探测与 Bonjour。
+- 真机用 usbmux 探测约定的本地端口段。模拟器采用 Network.framework 回环监听协议定义的端口区间 `27100–27119`，按本机端点去重，握手后核对 `simulatorUdid` 与 `launchctl` 进程信息再登记设备与进程。App 恢复时重建监听，验证单向心跳和重连。
 - 模拟器面向 iOS 15+，真机管理面向 iOS 17+。设备管理、输入注入、日志和符号化按 M3 列表分工。模拟器无 WDA 方案仍需验证。
 - UIKit 限定目标前台 `UIWindowScene`。按 `windowLevel` 升序采集可见窗口，按完整树契约保留可检查的已构建节点，分别判断隐藏、裁剪和视口外状态。键盘区域由 `UIKeyboardWillChangeFrameNotification` 跟踪。
 - 屏幕点按窗口从上到下转换为局部坐标，调用 `hitTest(_:with:)`，区分目标视图和虚拟节点的宿主。单点命中用于查找拦截者。结合裁剪和已知拦截范围区分局部与完整覆盖，推断关系标记 `inferred: true`。
