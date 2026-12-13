@@ -164,6 +164,19 @@ iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk
 
 采集器根据同一记录中的手势和动作识别按钮，优先将 `click` 归给单子节点链上带标识的节点，其次选择带布局的节点，最后使用动作节点本身。`state.enabled` 取自动作所在的环境。禁用按钮仍有 `click`，继承禁用状态的内部节点也会保留在默认 YAML 中。
 
+[SwiftUIMounts](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIMounts.swift) 在每个宿主内分别识别平台视图、控制器和滚动容器。iOS 16.0 的平台叶节点与 26.5 的独立适配器各登记一次挂载点。滚动容器内的内容以对应的原生滚动视图为坐标空间。遍历 UIKit 时，已关联的子树只在 SwiftUI 挂载点下输出一次，嵌套宿主独立解析。
+
+挂载点将同一坐标空间中各边相差不超过一个显示像素的候选数记入 `ext.mountCandidates`。`ext.mountSource` 给出关联依据。
+
+| 值 | 关联依据 |
+|---|---|
+| `layout` | 挂载点与原生候选按布局双向唯一匹配 |
+| `stackOrder` | 同一 ZStack 的每个分支都能通过修饰器存储对象唯一对应声明，完整候选集合相同且没有其他挂载点竞争。按 `zIndex`、声明顺序与同一原生父视图下的图层顺序配对 |
+| `ambiguous` | 有候选但无法唯一配对，保留原生层级 |
+| `unmatched` | 未找到布局匹配的候选，保留原生层级 |
+
+SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没有标识时转移给原生控件。SwiftUI 按钮保留自己的标识和动作，内部的独立按钮分别记录动作。状态与输入、滚动能力仍取自 UIKit。主线程完成合并后，[响应编码器](../../sdk/ios/Sources/MobileUseCore/TreeResponse.swift) 在后台按显式栈逐节点编码视图和页面，避免深层混排耗尽工作线程栈。
+
 缺少调试记录、无法取得启用状态所需的环境、记录格式无法解析或布局的位置与尺寸仅有一项时，整次请求返回 `UNSUPPORTED`。位置和尺寸均缺失时，采集器尝试沿单子节点链共享布局或合并子节点边界，仍无法确定边界时返回 `INTERNAL`。失败时不发布部分快照。
 
 ## 6. 引用与快照生命周期
@@ -183,4 +196,4 @@ iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk
 
 - [Android View 与 Compose](../../e2e/mobileuse-android-demo-review.html) 覆盖混排、裁剪、重叠、窗口、适配器和虚拟节点。
 - [Flutter](../../e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../sdk/flutter/README.md#设备验收)。
-- [iOS 模拟器](../../sdk/ios/README.md#应用会话与快照验收) 覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树及搜索。
+- [iOS 模拟器](../../sdk/ios/README.md#应用会话与快照验收) 覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树、双向混排及搜索。

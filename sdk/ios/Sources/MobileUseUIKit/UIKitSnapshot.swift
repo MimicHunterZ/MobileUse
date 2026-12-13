@@ -58,7 +58,7 @@ extension MobileUseUIKit {
         let origin = first.convert(first.bounds, to: screen.coordinateSpace).origin
         let reader = SnapshotReader(screen: screen, includeHidden: params.includeHidden ?? true)
         let roots = try windows.compactMap {
-            try reader.visit($0, source: nil, clip: screen.bounds, parentHidden: false, parent: .init())
+            try reader.visit($0, source: nil, clip: screen.bounds, parentHidden: false, parent: .init(), mounts: nil)
         }
         let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
         return UiGetTreeResult(
@@ -119,7 +119,8 @@ private final class SnapshotReader {
     }
 
     func visit(
-        _ object: NSObject, source: String?, clip: CGRect, parentHidden: Bool, parent: UIKitControl.Context
+        _ object: NSObject, source: String?, clip: CGRect, parentHidden: Bool, parent: UIKitControl.Context,
+        mounts: SwiftUIMounts?
     ) throws -> RawNode? {
         try Task.checkCancellation()
         let view = object as? UIView
@@ -133,14 +134,21 @@ private final class SnapshotReader {
         var children: [RawNode] = []
         if let view {
             views[ObjectIdentifier(view)] = id
-            testID = view.accessibilityIdentifier
+            testID = view.accessibilityIdentifier ?? mounts?.identifier(for: view, control: control)
             frame = view.convert(view.bounds, to: screen.coordinateSpace)
             childClip = view is UIWindow || view.clipsToBounds ? clip.intersection(frame) : clip
+            let provider = try SwiftUIProvider(view, screen: screen)
+            let childMounts = provider?.mounts ?? mounts
             children = try view.subviews.compactMap {
-                try visit($0, source: nil, clip: childClip, parentHidden: hidden, parent: control.context)
+                try visit($0, source: nil, clip: childClip, parentHidden: hidden, parent: control.context, mounts: childMounts)
             }
-            children += try SwiftUIProvider.capture(view, screen: screen, issueID: issueID) { bounds in
-                hidden ? .hidden(.init()) : offscreen(bounds, clip: childClip)
+            if let provider {
+                if includeHidden, provider.mounts.hasUnresolvedAssignments {
+                    throw CaptureError(.internal, "SwiftUI snapshot merge failed: native mount disappeared")
+                }
+                children += try provider.freeze(host: view, screen: screen, issueID: issueID) { bounds in
+                    hidden ? .hidden(.init()) : offscreen(bounds, clip: childClip)
+                }
             }
         } else {
             testID = (object as? UIAccessibilityIdentification)?.accessibilityIdentifier
@@ -148,9 +156,9 @@ private final class SnapshotReader {
             childClip = clip
         }
         children += try accessibility.children(of: object) { child, source in
-            try visit(child, source: source, clip: childClip, parentHidden: hidden, parent: control.context)
+            try visit(child, source: source, clip: childClip, parentHidden: hidden, parent: control.context, mounts: nil)
         }
-        return RawNode(
+        let node = RawNode(
             id: id, className: NSStringFromClass(type(of: object)), simpleName: String(describing: type(of: object)),
             role: control.state.checked == nil ? nil : "switch", text: control.text, label: control.label,
             hint: control.hint, value: control.value, testId: testID,
@@ -159,6 +167,8 @@ private final class SnapshotReader {
             actions: control.actions, origin: view == nil ? "a11y" : MobileUseUIKit.providerId,
             source: source, children: children.isEmpty ? nil : children
         )
+        if let view, mounts?.attach(node, for: view) == true { return nil }
+        return node
     }
 
     private func offscreen(_ frame: CGRect, clip: CGRect) -> NodeVisibility? {

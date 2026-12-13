@@ -3,11 +3,6 @@ import Foundation
 import MobileUseProtocol
 import Network
 
-private struct TreeResponse: Encodable {
-    let id: String
-    let result: UiGetTreeResult
-}
-
 final class SimulatorSession: @unchecked Sendable {
     let connection: NWConnection
     private let queue: DispatchQueue
@@ -114,7 +109,7 @@ final class SimulatorSession: @unchecked Sendable {
                 try Task.checkCancellation()
                 let tree = try await getTree(options)
                 try Task.checkCancellation()
-                let payload = try JSONEncoder().encode(TreeResponse(id: id, result: tree))
+                let payload = try encodeTreeResponse(id: id, result: tree)
                 guard payload.count <= ProtocolConstants.maxFrameBytes else {
                     throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
                 }

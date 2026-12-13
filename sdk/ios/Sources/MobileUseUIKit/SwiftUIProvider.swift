@@ -12,24 +12,34 @@ private protocol SwiftUIDebugHost {
 extension _UIHostingView: SwiftUIDebugHost {}
 
 @MainActor
-enum SwiftUIProvider {
-    static func capture(
-        _ view: UIView, screen: UIScreen, issueID: () -> Int, visibility: (CGRect) -> NodeVisibility?
-    ) throws -> [RawNode] {
-        guard let host = view as? any SwiftUIDebugHost else { return [] }
+struct SwiftUIProvider {
+    let mounts = SwiftUIMounts()
+    private let trees: [Node]
+
+    init?(_ view: UIView, screen: UIScreen) throws {
+        guard let host = view as? any SwiftUIDebugHost else { return nil }
         try Task.checkCancellation()
         let roots = host._viewDebugData()
         guard !roots.isEmpty else {
             throw CaptureError(.unsupported, "SwiftUI debug records unavailable for mounted host")
         }
-        return try roots.map { root in
-            let tree = try read(root, inherited: nil, shared: nil, identifier: nil, layout: nil)
-            return try tree.freeze(host: view, screen: screen, issueID: issueID, visibility: visibility)
+        trees = try roots.map {
+            try Self.read($0, inherited: nil, shared: nil, identifier: nil, layout: nil, parentMount: nil)
+        }
+        try mounts.associate(trees, in: view, pixel: 1 / screen.scale)
+    }
+
+    func freeze(
+        host: UIView, screen: UIScreen, issueID: () -> Int, visibility: (CGRect) -> NodeVisibility?
+    ) throws -> [RawNode] {
+        try trees.map {
+            try $0.freeze(host: host, screen: screen, issueID: issueID, visibility: visibility)
         }
     }
 
     private static func read(
-        _ record: _ViewDebug.Data, inherited: Bool?, shared: CGRect?, identifier: Node?, layout: Node?
+        _ record: _ViewDebug.Data, inherited: Bool?, shared: CGRect?, identifier: Node?, layout: Node?,
+        parentMount: MountKind?
     ) throws -> Node {
         try Task.checkCancellation()
         let mirror = Mirror(reflecting: record)
@@ -57,6 +67,7 @@ enum SwiftUIProvider {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(type)")
         }
         let node = Node(type: type, value: value, enabled: enabled, inherited: environment == nil)
+        node.mount = MountKind(type, parent: parentMount)
         let tagged = node.testID == nil ? identifier : node
         let measured = frame == nil ? layout : node
         let button = field(value, "gesture") is any Gesture && field(value, "action") is () -> Void
@@ -72,7 +83,8 @@ enum SwiftUIProvider {
         for child in children {
             let branch = try read(
                 child, inherited: enabled, shared: unary ? frame ?? shared : nil,
-                identifier: unary && !button ? tagged : nil, layout: unary && !button ? measured : nil
+                identifier: unary && !button ? tagged : nil, layout: unary && !button ? measured : nil,
+                parentMount: node.mount
             )
             node.children.append(branch)
         }
@@ -82,9 +94,15 @@ enum SwiftUIProvider {
 }
 
 @MainActor
-private final class Node {
+final class Node {
+    var mount: MountKind?
+    var native: RawNode?
+    var scroll: UIScrollView?
+    weak var identifierOwner: Node?
+    var slots: [StackSlot] = []
+    let storage: ObjectIdentifier?
     let name: String
-    let testID: String?
+    var testID: String?
     var text: String?
     var label: String?
     var enabled: Bool
@@ -96,6 +114,14 @@ private final class Node {
 
     init(type: Any.Type, value: Any, enabled: Bool, inherited: Bool) {
         name = String(describing: type).prefix { $0 != "<" }.description
+        storage = storageKey(value)
+        if field(value, "root") is _ZStackLayout, let tuple = field(value, "content", "value") {
+            let items = Mirror(reflecting: tuple)
+            if items.displayStyle == .tuple {
+                let declarations = items.children.compactMap { StackSlot($0.value) }
+                if declarations.count == items.children.count { slots = declarations }
+            }
+        }
         testID = identifier(value)
         self.enabled = enabled
         ext["enabledSource"] = .string(inherited ? "inherited" : "environment")
@@ -122,7 +148,7 @@ private final class Node {
         if let frame {
             bounds = frame
             ext["geometry"] = .string("layout")
-        } else if let shared, isButton || (text != nil && textSizes.contains(shared.size)) {
+        } else if let shared, mount != nil || isButton || (text != nil && textSizes.contains(shared.size)) {
             bounds = shared
             ext["geometry"] = .string("shared")
         } else {
@@ -147,9 +173,10 @@ private final class Node {
         try Task.checkCancellation()
         let id = issueID()
         let rect = host.convert(bounds, to: screen.coordinateSpace)
-        let nested = try children.map {
-            try $0.freeze(host: host, screen: screen, issueID: issueID, visibility: visibility)
+        var nested = try children.map {
+            try $0.freeze(host: scroll ?? host, screen: screen, issueID: issueID, visibility: visibility)
         }
+        if let native { nested.append(native) }
         return RawNode(
             id: id, className: name, simpleName: name, role: isButton ? "button" : nil,
             text: text, label: label, testId: testID,
@@ -160,7 +187,7 @@ private final class Node {
     }
 }
 
-private func field(_ value: Any, _ path: String...) -> Any? {
+func field(_ value: Any, _ path: String...) -> Any? {
     var current = value
     for name in path {
         var mirror = Mirror(reflecting: current)

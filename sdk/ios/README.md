@@ -46,6 +46,16 @@ MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/startup.py
 MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/session.py
 ```
 
+## 双向混排验收
+
+构建 CLI 后，在 iOS 16.0 和 26.5 的 iPhone 模拟器上分别运行[混排脚本](../../e2e/ios/mixed.py)。
+
+```sh
+MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/mixed.py
+```
+
+脚本在 UIKit 页面嵌入多个 SwiftUI 宿主，再通过原生控制器嵌套独立宿主。它按页面和按钮引用展开同一份快照，核对原生输入、开关、滚动、嵌套动作以及[同位置控件的关联证据](../../docs/architecture/ui-snapshot.md#swiftui)。宿主切换并恢复状态时，旧引用继续读取冻结值。守护进程退出后，脚本通过 `lsof` 定位测试进程自己的监听端口，另发一次 `ui.getTree` 核对 `maxLocalId`。关闭调试记录后，`tree` 和按纯 UIKit 标识执行的 `find` 都应返回 `UNSUPPORTED`。
+
 ## 设备隔离、生命周期与 UIKit 验收
 
 在同一台 Mac 上依次运行各组验收。每组使用独立的守护进程，SDK 同一时刻只接受一个会话。

@@ -34,11 +34,7 @@ final class Host: UIResponder, UIApplicationDelegate {
         addControls(to: root.view)
         #endif
         #if MIXED
-        let child = UIHostingController(rootView: Text("Mixed page"))
-        root.addChild(child)
-        child.view.frame = CGRect(x: 0, y: 100, width: root.view.bounds.width, height: 60)
-        root.view.addSubview(child.view)
-        child.didMove(toParent: root)
+        addMixedHosts(to: root)
         #endif
         window.rootViewController = root
         self.window = window

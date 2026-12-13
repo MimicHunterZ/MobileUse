@@ -1,6 +1,6 @@
 # `muse` CLI 规范
 
-> 当前支持守护进程管理、Android 设备与 iOS 模拟器上的应用发现、设备锁，以及 Android、UIKit 和[基础 SwiftUI 页面](architecture/ui-snapshot.md#swiftui)的 `tree` 和 `find`。本文同时保留后续命令的接口设计，进度见[开发计划](plan.md)。
+> 当前支持守护进程管理、Android 设备与 iOS 模拟器上的应用发现和设备锁。`tree` 和 `find` 可用于 Android 应用及 iOS 模拟器上的 UIKit、[SwiftUI 和混排页面](architecture/ui-snapshot.md#swiftui)。本文同时保留后续命令的接口设计，进度见[开发计划](plan.md)。
 
 ## 1. 命名原则
 
