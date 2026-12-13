@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 const channel = MethodChannel('probe');
 final nav = GlobalKey<NavigatorState>();
+final explicitFocus = FocusNode();
 
 class DemoBinding extends WidgetsFlutterBinding {}
 
@@ -173,11 +174,23 @@ Widget page(String scene) {
         ],
       );
     case 'form':
-      return Padding(
+      return SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
           children: [
             const TextField(decoration: InputDecoration(hintText: '邮箱')),
+            TextField(
+              focusNode: explicitFocus,
+              decoration: const InputDecoration(hintText: '姓名'),
+            ),
+            const TextField(
+              readOnly: true,
+              decoration: InputDecoration(hintText: '只读'),
+            ),
+            const TextField(
+              enabled: false,
+              decoration: InputDecoration(hintText: '停用'),
+            ),
             IconButton(
               isSelected: true,
               onPressed: () {},

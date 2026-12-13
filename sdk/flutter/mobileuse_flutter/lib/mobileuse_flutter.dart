@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show CheckedState;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -38,12 +39,55 @@ abstract final class MobileUseFlutter {
 
 typedef _Node = Map<String, dynamic>;
 
+void _readSemantics(_Node node, SemanticsData data) {
+  final state = node['state'] as Map<String, dynamic>;
+  final flags = data.flagsCollection;
+  final enabled = flags.isEnabled.toBoolOrNull();
+  final checked = switch (flags.isChecked) {
+    CheckedState.isTrue => true,
+    CheckedState.isFalse => false,
+    CheckedState.none => flags.isToggled.toBoolOrNull(),
+    CheckedState.mixed => null,
+  };
+  final selected = flags.isSelected.toBoolOrNull();
+  final focused = flags.isFocused.toBoolOrNull();
+  if (enabled != null) state['enabled'] = enabled;
+  if (checked != null) state['checked'] = checked;
+  if (selected != null) state['selected'] = selected;
+  if (focused != null) state['focused'] = focused;
+  if (flags.isSlider && data.value.isNotEmpty) node['value'] = data.value;
+  final scroll =
+      data.hasAction(SemanticsAction.scrollUp) ||
+      data.hasAction(SemanticsAction.scrollDown) ||
+      data.hasAction(SemanticsAction.scrollLeft) ||
+      data.hasAction(SemanticsAction.scrollRight) ||
+      data.hasAction(SemanticsAction.scrollToOffset);
+  if (scroll || data.scrollPosition != null) state['scrollable'] = true;
+  final actions = node['actions'] as List<String>;
+  if (!state['enabled']) {
+    actions.clear();
+    return;
+  }
+  void add(String name) {
+    if (!actions.contains(name)) actions.add(name);
+  }
+
+  if (data.hasAction(SemanticsAction.tap)) add('click');
+  if (data.hasAction(SemanticsAction.longPress)) add('longClick');
+  if (!flags.isReadOnly &&
+      (flags.isTextField || data.hasAction(SemanticsAction.setText))) {
+    add('setText');
+  }
+  if (scroll) add('scroll');
+}
+
 List<_Node> _capture() {
   final binding = WidgetsBinding.instance;
   final view = binding.platformDispatcher.views.single;
   final scale = view.devicePixelRatio;
   final roots = <_Node>[];
   final boxes = <RenderObject, _Node>{};
+  final sources = <SemanticsNode>{};
   final checks = <(RenderBox, _Node, Rect)>[];
   var id = 0;
   var contents = 0;
@@ -114,23 +158,7 @@ List<_Node> _capture() {
         'height': (rect.height * scale).round(),
       },
       'actions': <String>[],
-      'state': {
-        'enabled': switch (w) {
-          ButtonStyleButton() => w.enabled,
-          Switch() => w.onChanged != null,
-          TextField() => w.enabled ?? w.decoration?.enabled ?? true,
-          FloatingActionButton() => w.onPressed != null,
-          IconButton() => w.onPressed != null,
-          Checkbox() => w.onChanged != null,
-          _ => true,
-        },
-        if (w is Checkbox) 'checked': w.value,
-        if (w is IconButton && w.isSelected != null) 'selected': w.isSelected,
-        if (w is TextField && w.focusNode != null)
-          'focused': w.focusNode!.hasFocus,
-        if (w is Switch) 'checked': w.value,
-        if (w is ListView) 'scrollable': true,
-      },
+      'state': <String, dynamic>{'enabled': true},
       if (hidden)
         'visibility': {'kind': 'hidden'}
       else if (laidOut && !rect.isEmpty && visible.isEmpty)
@@ -160,20 +188,19 @@ List<_Node> _capture() {
         if (!hidden && !visible.isEmpty) checks.add((box, node, visible));
       }
     }
-    final data = r?.debugSemantics?.getSemanticsData();
-    if (data != null && control != null) {
+    final semantics = r?.debugSemantics;
+    if (semantics != null) sources.add(semantics);
+    if (control != null && semantics != null && !semantics.isMergedIntoParent) {
+      _readSemantics(control, semantics.getSemanticsData());
+    }
+    if (control != null && r is RenderEditable) {
+      final state = control['state'];
       final actions = control['actions'] as List<String>;
-      void add(String name) {
-        if (control!['state']['enabled'] && !actions.contains(name)) {
-          actions.add(name);
-        }
-      }
-
-      if (data.hasAction(SemanticsAction.tap)) add('click');
-      if (data.hasAction(SemanticsAction.setText)) add('setText');
-      if (data.hasAction(SemanticsAction.scrollDown) ||
-          data.hasAction(SemanticsAction.scrollUp)) {
-        add('scroll');
+      state['focused'] = r.hasFocus;
+      if (r.readOnly || !state['enabled']) {
+        actions.remove('setText');
+      } else if (!actions.contains('setText')) {
+        actions.add('setText');
       }
     }
     final beforeChildren = contents;
@@ -183,6 +210,17 @@ List<_Node> _capture() {
       localChild |= debugIsWidgetLocalCreation(child.widget);
       visit(child, out, clip, hidden, control);
     });
+    if (control != null && semantics != null && !semantics.isMergedIntoParent) {
+      // A viewport may expose scrolling on a synthetic node with no Element.
+      semantics.visitChildren((child) {
+        if (!sources.contains(child) &&
+            !child.isMergedIntoParent &&
+            child.scrollPosition != null) {
+          _readSemantics(control!, child.getSemanticsData());
+        }
+        return true;
+      });
+    }
     if (local &&
         localChild &&
         contents - beforeChildren > 1 &&

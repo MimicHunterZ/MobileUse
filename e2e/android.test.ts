@@ -607,8 +607,28 @@ describe("Android demo App end-to-end", () => {
         expect(expand(ink.id).simpleName).toBe("InkWell");
       });
 
-      it("keeps disabled controls and their child text", async () => {
-        const { yaml, byClass } = await capture("form");
+      it("reports actual editability and focus without focusing a field on capture", async () => {
+        const initial = await capture("form");
+        const { yaml, byClass } = initial;
+        const checkFields = (view: { yaml: string; full: { tree: RawNode[] } }, focused?: string) => {
+          const fields = flatten(view.full.tree).filter((n) => n.simpleName === "TextField");
+          expect(fields.map((n) => n.hint)).toEqual(["邮箱", "姓名", "只读", "停用"]);
+          for (const field of fields) {
+            const editable = field.hint === "邮箱" || field.hint === "姓名";
+            const disabled = field.hint === "停用";
+            const line = view.yaml.split("\n").find((l) => l.includes(`TextField @${field.id} `));
+            expect(field.state.enabled).toBe(!disabled);
+            expect(field.state.focused).toBe(field.hint === focused);
+            expect(field.actions.includes("setText")).toBe(editable);
+            expect(line).toContain(`hint="${field.hint}"`);
+            expect(line?.includes("disabled")).toBe(disabled);
+            expect(line?.includes("focused")).toBe(field.hint === focused);
+            expect(line?.includes("setText")).toBe(editable);
+            expect(flatten([field]).flatMap((n) => n.actions)).toEqual([...new Set(field.actions)]);
+          }
+          return fields;
+        };
+        const fields = checkFields(initial);
         expect(yaml).toMatch(/OutlinedButton @\d+ \[disabled[^\n]*\n +.*Text @.*"禁用"/);
         const disabled = byClass("OutlinedButton")[0];
         expect(disabled?.actions).toEqual([]);
@@ -623,6 +643,12 @@ describe("Android demo App end-to-end", () => {
             .map((n) => n.id),
         ).toEqual([icon.id]);
         expect(icon.children?.length).toBeGreaterThan(0);
+        tapNode(device, fields[0]!);
+        await sleep(750);
+        const next = checkFields(snapshot("focused"), "邮箱");
+        tapNode(device, next[1]!);
+        await sleep(500);
+        checkFields(snapshot("explicit"), "姓名");
       });
 
       it("resolves a hidden blocker in the frozen tree", async () => {
@@ -635,7 +661,11 @@ describe("Android demo App end-to-end", () => {
       });
 
       it("distinguishes cached rows from unbuilt rows", async () => {
-        const { nodes, yaml } = await capture("list");
+        const { nodes, yaml, byClass } = await capture("list");
+        const list = requireNode(byClass("ListView")[0], "scroll host");
+        expect(list.state.scrollable).toBe(true);
+        expect(list.actions).toEqual(["scroll"]);
+        expect(yaml).toContain(`ListView @${list.id} [scroll`);
         expect(nodes.find((n) => n.text === "Item 0")?.visibility?.kind).toBe("offscreen");
         expect(nodes.some((n) => n.text === "Item 499")).toBe(false);
         expect(yaml).toMatch(/\+\d+ above/);
