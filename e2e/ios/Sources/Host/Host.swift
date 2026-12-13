@@ -8,7 +8,7 @@ import SwiftUI
 struct Host: App {
     var body: some Scene {
         WindowGroup {
-            Text("SwiftUI page")
+            SwiftUISample()
         }
     }
 }

@@ -37,10 +37,16 @@ def muse_cli():
 
 
 @contextmanager
-def running_app(device, host):
+def running_app(device, host, *, debug_mask=None):
     app, bundle = build(host, "debug", check_startup=False)
     output("xcrun", "simctl", "install", device, app)
-    launch = output("xcrun", "simctl", "launch", "--terminate-running-process", device, bundle)
+    env = os.environ.copy()
+    env.pop("SIMCTL_CHILD_SWIFTUI_VIEW_DEBUG", None)
+    if debug_mask is not None:
+        env["SIMCTL_CHILD_SWIFTUI_VIEW_DEBUG"] = str(debug_mask)
+    launch = subprocess.check_output([
+        "xcrun", "simctl", "launch", "--terminate-running-process", device, bundle
+    ], env=env, text=True).strip()
     try:
         app_id, pid = launch.rsplit(": ", 1)
         assert app_id == bundle, launch
@@ -111,6 +117,65 @@ def verify_snapshot(muse, bundle, lock):
     print(yaml, "find", match, "expanded", ref, page_ref, "nodes", len(nodes), flush=True)
 
 
+def verify_swiftui(muse, bundle, lock):
+    target = ("--app", bundle, "--lock", lock)
+    yaml = muse("tree", *target)
+    view = json.loads(subprocess.check_output([YAML, "--single", "--strict", "--json"], input=yaml, text=True))
+    full = json.loads(Path(view["snapshotPath"]).read_text())
+    assert full["snapshotId"] == view["snapshotId"] and "truncated" not in full
+    nodes = list(walk(full["tree"]))
+    items = nodes + list(walk(full["pages"]))
+    assert len({item["id"] for item in items}) == len(items)
+    sample, = [n for n in nodes if n["simpleName"] == "SwiftUISample"]
+    contents = list(walk([sample]))
+    assert all(n["origin"] == "swiftui" for n in contents)
+    title, = [n for n in contents if n.get("testId") == "heading"]
+    heading, = [n for n in walk([title]) if n.get("text") == "SwiftUI page"]
+    assert heading["label"] == "Page heading", heading
+    buttons = [n for n in contents if "click" in n["actions"]]
+    assert len(buttons) == 2
+    labels = set()
+    for button in buttons:
+        assert button["role"] == "button"
+        assert button.get("testId") == (None if button["state"]["enabled"] else "save")
+        label, = [n for n in walk([button]) if n.get("text") == "Save"]
+        labels.add(f"@{label['id']}")
+        assert label["state"]["enabled"] == button["state"]["enabled"]
+        assert label["bounds"]["width"] > 0 and label["bounds"]["height"] > 0
+        row, = [line for line in yaml.splitlines() if f" @{button['id']} [" in line]
+        assert "click" in row and ("disabled" in row) != button["state"]["enabled"], row
+    assert len(labels) == 2
+    found = muse("find", "Save", "--exact", *target)
+    assert {match["ref"] for match in found["matches"]} == labels
+    match, = muse("find", "--id", "save", *target)["matches"]
+    disabled, = [button for button in buttons if not button["state"]["enabled"]]
+    expanded = muse("tree", match["ref"], "--full", "--format", "json", *target)
+    assert expanded["tree"] == [disabled]
+    assert expanded["snapshotId"] == found["snapshotId"] == view["snapshotId"]
+    assert expanded["snapshotPath"] == found["snapshotPath"] == view["snapshotPath"]
+    print(yaml, "SwiftUI labels", sorted(labels), "disabled", match["ref"], flush=True)
+
+
+def verify_swiftui_failures(muse, device):
+    for mask, exit_code, code, reason in (
+        (0, 6, "UNSUPPORTED", "SwiftUI debug records unavailable"),
+        (31, 6, "UNSUPPORTED", "SwiftUI debug environment unavailable"),
+        (55, 6, "UNSUPPORTED", "Unrecognized SwiftUI debug layout"),
+        (35, 1, "INTERNAL", "SwiftUI snapshot merge failed"),
+    ):
+        with running_app(device, "SwiftUI", debug_mask=mask) as (bundle, pid):
+            wait_app(muse, device, bundle, pid)
+            lock = muse("lock", "-d", device)["lockId"]
+            try:
+                target = ("--app", bundle, "--lock", lock)
+                error = muse("tree", "--format", "json", *target, exit_code=exit_code)
+                assert error["code"] == code and reason in error["message"], error
+                print("SwiftUI mask", mask, error, flush=True)
+            finally:
+                muse("unlock", "--lock", lock)
+        wait_app(muse, device, bundle, None)
+
+
 def verify_session(muse, device, host):
     with running_app(device, host) as (bundle, pid):
         devices = muse("devices")["devices"]
@@ -125,9 +190,7 @@ def verify_session(muse, device, host):
             if host == "UIKit":
                 verify_snapshot(muse, bundle, lock)
             else:
-                error = muse("tree", "--format", "json", "--app", bundle, "--lock", lock, exit_code=6)
-                assert error["code"] == "UNSUPPORTED", error
-                print(host, error, flush=True)
+                verify_swiftui(muse, bundle, lock)
         finally:
             muse("unlock", "--lock", lock)
 
@@ -154,6 +217,7 @@ def main():
                 if error.errno != errno.EADDRINUSE:
                     raise
             verify_session(muse, device, "SwiftUI")
+        verify_swiftui_failures(muse, device)
 
 
 if __name__ == "__main__":

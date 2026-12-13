@@ -1,11 +1,7 @@
 #if DEBUG && os(iOS)
 import MobileUseCore
 import MobileUseProtocol
-import SwiftUI
 import UIKit
-
-private protocol SwiftUIHost {}
-extension _UIHostingView: SwiftUIHost {}
 
 @MainActor
 extension MobileUseUIKit {
@@ -126,9 +122,6 @@ private final class SnapshotReader {
         _ object: NSObject, source: String?, clip: CGRect, parentHidden: Bool, parent: UIKitControl.Context
     ) throws -> RawNode? {
         try Task.checkCancellation()
-        guard !(object is any SwiftUIHost) else {
-            throw CaptureError(.unsupported, "SwiftUI snapshot capture is not supported")
-        }
         let view = object as? UIView
         let hidden = parentHidden || view?.isHidden == true || view?.alpha == 0
         guard includeHidden || !hidden else { return nil }
@@ -145,6 +138,9 @@ private final class SnapshotReader {
             childClip = view is UIWindow || view.clipsToBounds ? clip.intersection(frame) : clip
             children = try view.subviews.compactMap {
                 try visit($0, source: nil, clip: childClip, parentHidden: hidden, parent: control.context)
+            }
+            children += try SwiftUIProvider.capture(view, screen: screen, issueID: issueID) { bounds in
+                hidden ? .hidden(.init()) : offscreen(bounds, clip: childClip)
             }
         } else {
             testID = (object as? UIAccessibilityIdentification)?.accessibilityIdentifier
