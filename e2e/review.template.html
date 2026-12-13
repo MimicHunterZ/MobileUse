@@ -44,7 +44,7 @@ main{display:flex;flex-direction:column;gap:16px;min-height:0;min-width:0;paddin
 #extra code{color:#81480b;background:#fff3da;padding:2px 6px;border-radius:4px}
 .workspace{display:grid;grid-template-columns:minmax(0,1fr) clamp(288px,26vw,405px);gap:16px;flex:1;min-height:0}
 section,aside{display:flex;flex-direction:column;min-height:0;min-width:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 2px 5px #14285404}
-.tools,.bar{height:50px;padding:0 17px;border-bottom:1px solid var(--line);flex:none}
+.tools{overflow-x:auto;gap:14px}.tools,.bar{height:50px;padding:0 17px;border-bottom:1px solid var(--line);flex:none}
 .tools .row{gap:19px;height:100%}
 .tools button{color:var(--muted);font-size:13px;white-space:nowrap;height:100%;border-bottom:2px solid transparent;padding-top:2px}
 .tools button.current{border-color:var(--blue);font-weight:600;color:var(--blue)}
@@ -74,6 +74,12 @@ section,aside{display:flex;flex-direction:column;min-height:0;min-width:0;border
 footer{gap:12px;border-top:1px solid var(--line);padding:9px 16px;line-height:1.5;flex-wrap:wrap}
 .stage{flex:1;min-height:0;justify-content:center;background-color:#edf1f7;background-image:radial-gradient(#d4dce9 .8px,transparent .8px);background-size:13px 13px;position:relative}
 #screen{position:relative;cursor:zoom-in;overflow:hidden;border-radius:9px;box-shadow:0 4px 18px #1d315323,0 0 0 1px #152a491a}
+#mark{pointer-events:none;position:absolute;transform:translate(-50%,-50%);border-radius:100%;width:12px;height:12px;background:#a41255;border:2px solid white;box-shadow:0 0 0 1px #a41255}
+#code.points{white-space:normal}
+#code.points .hit{display:grid;grid-template-columns:1.3fr 1fr 1fr auto}
+#code.points.gestures .hit{grid-template-columns:1fr 1fr 1.35fr 1.35fr auto}
+#code.points .different{background:#fff3dc;color:#874206}
+#code.points .hit:hover,#code.points .hit:focus{background:#edf3ff}
 dialog img{max-height:94vh;max-width:94vw;display:block;border-radius:8px}
 #screen img{display:block;width:100%;height:100%}
 #box{position:absolute;border:2px solid #1462fc;background:#398afa24;pointer-events:none}
@@ -113,7 +119,7 @@ dialog::backdrop{background:#0e1932cc}
   <div class="workspace">
     <section>
       <div class="tools">
-        <div class="row"><button type="button" data-tab="yaml">压缩 YAML</button><button type="button" data-tab="json">完整 JSON</button><button type="button" data-tab="nodes">查找节点</button></div>
+        <div class="row"><button type="button" data-tab="yaml">压缩 YAML</button><button type="button" data-tab="json">完整 JSON</button><button type="button" data-tab="nodes">查找节点</button><button hidden type="button" data-tab="points" id="points">点击对照</button></div>
         <button type="button" id="save"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1v9m-4-4 4 4 4-4M2 10v4h12v-4"/></svg>下载</button>
       </div>
       <pre id="code"></pre>
@@ -126,7 +132,7 @@ dialog::backdrop{background:#0e1932cc}
     </section>
     <aside>
       <div class="bar"><b>设备截图</b><div class="row"><small id="size"></small><button type="button" id="png" class="muted">下载 PNG</button></div></div>
-      <div class="stage"><button type="button" id="screen" aria-label="放大截图"><img id="image" alt="当前画面"><span id="box" hidden></span></button></div>
+      <div class="stage"><button type="button" id="screen" aria-label="放大截图"><img id="image" alt="当前画面"><span id="box" hidden></span><span id="mark" hidden></span></button></div>
       <footer><span id="pos"></span></footer>
     </aside>
   </div>
@@ -136,7 +142,7 @@ dialog::backdrop{background:#0e1932cc}
 <script type="application/json" id="data">"__SAMPLES__"</script>
 <script>
 const $ = id => document.getElementById(id);
-const { title, device, api, cases, verified } = JSON.parse($('data').textContent);
+const { title, device, api, os, cases, verified, summary, environment } = JSON.parse($('data').textContent);
 document.title = `${title} · MobileUse`;
 $('heading').textContent = title;
 const links = [];
@@ -144,10 +150,11 @@ const escapeHtml = str => String(str).replaceAll('&','&amp;').replaceAll('<','&l
 const check = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7" stroke="#14946b" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="none"/></svg>';
 const ids = new Map(), parents = new Map();
 let current, key, selected, tab = 'yaml';
-$('device').textContent = `${device}  ·  Android API ${api}`;
+$('device').textContent = `${device}  ·  ${os ?? `Android API ${api}`}`;
 $('date').textContent = new Date(cases[0].states[0].full.capturedAt).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
-$('pass').textContent = verified ? `${cases.length} / ${cases.length} 通过` :
-  `${cases.length} 个场景 · ${cases.reduce((sum,c)=>sum+c.states.length,0)} 份快照`;
+if (environment) $('device').title = `macOS ${environment.system} · ${environment.xcode} · 最低部署目标 ${environment.minOS}`;
+$('pass').textContent = summary || (verified ? `${cases.length} / ${cases.length} 通过` :
+  `${cases.length} 个场景 · ${cases.reduce((sum,c)=>sum+c.states.length,0)} 份快照`);
 const groups = new Map();
 for (const [i, item] of cases.entries()) {
   const {id,title,group} = item;
@@ -206,17 +213,20 @@ function yamlMarkup(text) {
   }).join('');
 }
 function outline(id) {
+  $('mark').hidden = true;
   const target = ids.get(id);
   const node = target?.rootId ? ids.get(target.rootId) : target;
   const box = $('box');
   box.hidden = true;
-  if (!node) {
+  if (!node?.bounds) {
     $('pos').textContent = '点击截图放大';
     return;
   }
   const {x,y,width:w,height:h} = node.bounds;
   const {width,height} = current.full.screen;
   $('pos').textContent = `@${id}  (${x}, ${y})  ${w} × ${h} px`;
+  const source = {layout:'独立布局',drawing:'文字绘制',mount:'原生挂载',children:'子节点并集',shared:'共享布局',unknown:'无定位信息'}[node.ext?.geometry];
+  if (source) $('pos').textContent += ` · ${source}`;
   if (w<=0 || h<=0 || x+w<=0 || y+h<=0 || y>=height || x>=width) return;
   box.style.cssText = `left:${100*x/width}%;top:${100*y/height}%;width:${100*w/width}%;height:${100*h/height}%`;
   box.hidden = false;
@@ -233,7 +243,8 @@ function inspect(id) {
   $('node-name').textContent = `${node.simpleName} @${id}  ·  ${node.origin || 'page'}`;
   $('props').textContent = JSON.stringify(fields,null,2);
   const parent = parents.get(id);
-  $('relations').innerHTML = (parent ? `父节点 ${ref(parent.id)}` : '') +
+  $('relations').innerHTML = (node.rootId ? `页面根 ${ref(node.rootId)} ` : '') +
+    (parent ? `父节点 ${ref(parent.id)}` : '') +
     (children.length ? ` 子节点 ${children.map(c=>ref(c.id)).join(' ')}` : '');
   $('detail').scrollTop = 0;
 }
@@ -244,6 +255,7 @@ document.addEventListener('click', e => {
   if (e.target.closest('[data-path]')) showTab('json');
 });
 document.addEventListener('mouseover', e => {
+  if (e.target.closest('#code.points .hit')) return;
   const button = e.target.closest('[data-ref]');
   outline(button ? Number(button.dataset.ref) : selected);
 });
@@ -271,6 +283,39 @@ function showTab(next) {
   code.className = tab;
   if (tab==='yaml') code.innerHTML = yamlMarkup(current.yaml);
   if (tab==='json') code.textContent = JSON.stringify(current.full,null,2).replace(/^ {36,}/gm,' '.repeat(36));
+  if (tab==='points') {
+    const gestures = current.key === 'gestures';
+    code.classList.toggle('gestures',gestures);
+    const operations = {tap:"单击", double:"双击", hold:"长按", drag:"横拖", holdDrag:"长按后拖", vertical:"纵拖", control:"列表对照"};
+    code.innerHTML = gestures
+      ? '<div class="hit"><b>起点（pt）</b><b>输入</b><b>声明推测</b><b>实测结果</b><b>核验</b></div>'
+      : '<div class="hit"><b>坐标（pt）</b><b>单击预测</b><b>实际接收</b><b>核验</b></div>';
+    const {width,height,scale} = current.full.screen;
+    for (const [i,{x,y,operation,expected,actual,scroll}] of current.touches.entries()) {
+      const id = current.inputRefs[i];
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = expected===actual ? 'hit' : 'hit different';
+      for (const value of [`${x.toFixed(1)}, ${y.toFixed(1)}`,...(gestures?[operations[operation]]:[]),expected,actual,expected===actual?'✓':'×']) {
+        const cell = document.createElement('span');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      const locate = () => {
+        outline(id);
+        const mark = $('mark');
+        mark.style.left = `${100*x*scale/width}%`;
+        mark.style.top = `${100*y*scale/height}%`;
+        mark.hidden = false;
+        $('pos').textContent = scroll
+          ? `@${id} · 列表首项 y · ${scroll.before.toFixed(1)} → ${scroll.after?.toFixed(1) ?? "不可见"} pt`
+          : `@${id} · 实际接收 · ${actual}`;
+      };
+      row.onmouseenter = row.onfocus = locate;
+      row.onclick = () => { inspect(id); locate(); };
+      code.append(row);
+    }
+  }
   if (tab==='nodes') {
     search();
     $('nodes').scrollTop = 0;
@@ -296,9 +341,7 @@ function render() {
   const {width,height} = full.screen;
   ids.clear(); parents.clear();
   index(full.tree);
-  for (const page of full.pages || []) {
-    if (ids.has(page.rootId)) ids.set(page.id,page);
-  }
+  index(full.pages || []);
   links.forEach((el,j)=>{el.classList.toggle('current',i===j);});
   $('picker').value = id;
   if (links[i].offsetParent) links[i].scrollIntoView({block:'nearest'});
@@ -321,6 +364,19 @@ function render() {
       $('extra').append('过程中的响应', tag, error.message);
     }
   }
+  if (current.cli) {
+    const {query, match, expanded} = current.cli;
+    $('extra').append(`muse find ${query.join(' ')} →`);
+    for (const reference of expanded) {
+      const button = document.createElement('button');
+      button.dataset.ref = reference.slice(1);
+      button.textContent = reference;
+      button.title = `muse tree ${reference} --full --format json`;
+      if (reference === match.ref) button.title += `\n${JSON.stringify(match,null,2)}`;
+      else if (reference === expanded[1]) $('extra').append('页面展开');
+      $('extra').append(button);
+    }
+  }
   if (measurements) {
     $('extra').append('最大偏差');
     for (const {ref:id,bounds,pixels} of measurements) {
@@ -332,6 +388,8 @@ function render() {
       $('extra').append(button);
     }
   }
+  $('points').hidden = !current.touches?.length;
+  if (current.touches?.length) $('points').textContent = `${current.key==="gestures" ? "手势对照" : "点击对照"} (${current.touches.length})`;
   $('image').src = `data:image/png;base64,${png}`;
   $('size').textContent = `${width} × ${height}`;
   const nodes = [...ids.values()].filter(n=>!n.rootId);
@@ -340,7 +398,7 @@ function render() {
   const names = {view:'View', compose:'Compose', flutter:'Flutter'};
   $('stats').textContent = [full.snapshotId, `${nodes.length} 个节点`, ...Array.from(origins,([origin,count])=>`${names[origin] || origin} ${count}`)].join(' · ');
   $('query').value = '';
-  showTab('yaml');
+  showTab(current.touches?.length ? 'points' : 'yaml');
   fitScreen();
 }
 function download(url,filename) {
@@ -351,8 +409,9 @@ function download(url,filename) {
 }
 $('save').onclick = () => {
   const yaml = tab==='yaml';
-  const url = URL.createObjectURL(new Blob([yaml ? current.yaml : JSON.stringify(current.full)],{type:yaml?'application/yaml':'application/json'}));
-  download(url,yaml ? `${key}.yml` : current.filename);
+  const content = tab==='points' ? current.touches : current.full;
+  const url = URL.createObjectURL(new Blob([yaml ? current.yaml : JSON.stringify(content)],{type:yaml?'application/yaml':'application/json'}));
+  download(url, yaml ? `${key}.yml` : tab==='points' ? `${key}-hits.json` : current.filename);
   setTimeout(()=>URL.revokeObjectURL(url),2000);
 };
 $('png').onclick = () => download($('image').src,`${key}.png`);

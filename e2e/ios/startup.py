@@ -22,7 +22,7 @@ def build(host, variant, *, check_startup):
     sdk = output("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path")
     swift = output("xcrun", "--find", "swift")
     scratch = BUILD / ("session" if linked and not check_startup else variant)
-    if host in ("Pages", "Lifecycle", "Controls", "Geometry", "Occlusion", "Interactions"):
+    if host in ("Pages", "Lifecycle", "Controls", "Geometry", "Occlusion", "Interactions", "Review"):
         scratch = BUILD / host.lower()
     env = dict(os.environ, LINK_MOBILEUSE=str(int(linked)), CHECK_STARTUP=str(int(check_startup)))
     subprocess.run([
@@ -41,7 +41,7 @@ def build(host, variant, *, check_startup):
                 MinimumOSVersion="15.0", UILaunchScreen={})
     if host == "SwiftUI":
         info["UIApplicationSceneManifest"] = {"UIApplicationSupportsMultipleScenes": False}
-    if host in ("Pages", "Geometry", "Occlusion", "Interactions"):
+    if host in ("Pages", "Geometry", "Occlusion", "Interactions", "Review"):
         info["UIDeviceFamily"] = [1, 2]
         info["UISupportedInterfaceOrientations"] = [
             f"UIInterfaceOrientation{direction}" for direction in
