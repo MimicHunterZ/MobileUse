@@ -6,16 +6,19 @@ import android.os.Build
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import android.widget.Checkable
 import android.widget.ProgressBar
+import android.widget.TextView
+import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
+import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.RawNode
-import io.github.mimichunterz.mobileuse.protocol.Rect
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import org.lsposed.hiddenapibypass.HiddenApiBypass
@@ -42,16 +45,21 @@ internal class A11yVirtualNodeHandle(
     }
 }
 
-internal data class A11yFallbackFields(
-    val text: String? = null,
-    val value: String? = null,
-    val label: String? = null,
-    val checked: Boolean? = null,
-    val extraActions: List<NodeActionKind> = emptyList(),
+internal data class ViewFields(
+    val text: String?,
+    val value: String?,
+    val label: String?,
+    val hint: String?,
+    val state: NodeState,
+    val actions: List<NodeActionKind>,
+    val childIds: List<Int>,
 )
 
 internal object A11ySupport {
-    private const val MAX_VIRTUAL_DEPTH = 16
+    // compileSdk 35 exposes only the boolean accessor, which loses partial checks.
+    private val getChecked by lazy {
+        AccessibilityNodeInfo::class.java.getMethod("getChecked")
+    }
 
     @Volatile
     private var hiddenApiChecked = false
@@ -59,64 +67,86 @@ internal object A11ySupport {
     @Volatile
     private var getChildIdMethod: Method? = null
 
-    /**
-     * Reads accessibility fallback metadata for a real [View] only when it carries explicit
-     * accessibility/range semantics, keeping normal layout views allocation-free.
-     */
-    fun readViewFallback(view: View): A11yFallbackFields? {
-        val hasStateDesc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !view.stateDescription.isNullOrEmpty()
-        val hasDelegate = view.accessibilityDelegate != null
-        val isProgress = view is ProgressBar
-        if (!hasStateDesc && !hasDelegate && !isProgress) {
-            return null
-        }
-
-        val viewStateDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            view.stateDescription?.toString()?.takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
-        val progressFallback = if (view is ProgressBar) "${view.progress}/${view.max}" else null
-
-        if (!hasDelegate) {
-            val resolvedValue = resolveFallbackValue(viewStateDesc, null, null, progressFallback)
-            return if (resolvedValue != null) A11yFallbackFields(value = resolvedValue) else null
-        }
-
-        val info = try {
-            view.createAccessibilityNodeInfo()
-        } catch (_: Throwable) {
-            null
-        } ?: return resolveFallbackValue(viewStateDesc, null, null, progressFallback)
-            ?.let { A11yFallbackFields(value = it) }
-
+    fun readView(view: View, ctx: SnapshotContext): ViewFields {
+        val info = view.createAccessibilityNodeInfo()
         try {
-            val text = info.text?.toString()?.takeIf { it.isNotEmpty() }
-            val label = info.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
-            val infoStateDesc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                info.stateDescription?.toString()?.takeIf { it.isNotEmpty() }
-            } else {
-                null
-            }
-            val rangeValue = formatRangeInfo(info.rangeInfo)
-            val value = resolveFallbackValue(viewStateDesc, infoStateDesc, rangeValue, progressFallback)
-            val checked = if (info.isCheckable) info.isChecked else null
-            val extraActions = ArrayList<NodeActionKind>(2)
-            if (info.isClickable) extraActions.add(NodeActionKind.CLICK)
-            if (info.isLongClickable) extraActions.add(NodeActionKind.LONG_CLICK)
-            if (text == null && value == null && label == null && checked == null && extraActions.isEmpty()) {
-                return null
-            }
-            return A11yFallbackFields(
-                text = text,
-                value = value,
-                label = label,
-                checked = checked,
-                extraActions = extraActions,
-            )
+            val childIds = if (info != null && view.accessibilityNodeProvider != null) {
+                extractChildVirtualIds(info, ctx)
+            } else emptyList()
+            return readFields(view, info, childIds)
         } finally {
-            safeRecycle(info)
+            if (info != null) safeRecycle(info)
         }
+    }
+
+    private fun readFields(view: View?, info: AccessibilityNodeInfo?, childIds: List<Int>): ViewFields {
+        val viewState = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) view?.stateDescription?.toString()?.ifEmpty { null } else null
+        val infoState = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info?.stateDescription?.toString()?.ifEmpty { null } else null
+        val progress = if (view is ProgressBar) "${view.progress}/${view.max}" else null
+        val value = resolveFallbackValue(viewState, infoState, formatRangeInfo(info?.rangeInfo), progress)
+        val enabled = view?.isEnabled != false && info?.isEnabled != false
+        val checked = when {
+            info?.isCheckable == true && Build.VERSION.SDK_INT >= 36 -> when (getChecked.invoke(info)) {
+                0 -> false
+                1 -> true
+                else -> null
+            }
+            view is Checkable -> view.isChecked
+            info?.isCheckable == true -> info.isChecked
+            else -> null
+        }
+        val canScroll = (view != null && (view.canScrollVertically(1) || view.canScrollVertically(-1) ||
+            view.canScrollHorizontally(1) || view.canScrollHorizontally(-1))) ||
+            info?.actionList?.any { isScrollAction(it.id, info) } == true
+        val scrollable = canScroll || view?.isScrollContainer == true || info?.isScrollable == true
+        val state = NodeState(
+            enabled = enabled,
+            checked = checked,
+            selected = true.takeIf { view?.isSelected == true || info?.isSelected == true },
+            focused = true.takeIf { view?.isFocused == true || info?.isFocused == true ||
+                (view == null && info?.isAccessibilityFocused == true) },
+            scrollable = true.takeIf { scrollable },
+        )
+        val actions = buildList {
+            if (!enabled) return@buildList
+            if (view?.isClickable == true || info?.isClickable == true || info.hasAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                add(NodeActionKind.CLICK)
+            }
+            if (view?.isLongClickable == true || info?.isLongClickable == true || info.hasAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
+                add(NodeActionKind.LONG_CLICK)
+            }
+            // A read-only TextView can keep an editable buffer and advertise ACTION_SET_TEXT.
+            val editable = if (view is TextView && view.editableText != null) {
+                view.onCheckIsTextEditor() && view.keyListener != null
+            } else {
+                info?.isEditable == true || info.hasAction(AccessibilityNodeInfo.ACTION_SET_TEXT) || view?.onCheckIsTextEditor() == true
+            }
+            if (editable) add(NodeActionKind.SET_TEXT)
+            if (canScroll) add(NodeActionKind.SCROLL)
+        }
+        val text = info?.text?.toString()?.takeIf { it.isNotEmpty() && !info.isShowingHintText }
+        val label = info?.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
+        val hint = info?.hintText?.toString()?.takeIf { it.isNotEmpty() }
+        return ViewFields(text, value, label, hint, state, actions, childIds)
+    }
+
+    private fun AccessibilityNodeInfo?.hasAction(id: Int) = this?.actionList?.any { it.id == id } == true
+
+    private fun isScrollAction(id: Int, info: AccessibilityNodeInfo): Boolean = when (id) {
+        // Range controls also use forward/backward to adjust their value.
+        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD,
+        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> info.isScrollable || info.rangeInfo == null
+        android.R.id.accessibilityActionScrollUp,
+        android.R.id.accessibilityActionScrollDown,
+        android.R.id.accessibilityActionScrollLeft,
+        android.R.id.accessibilityActionScrollRight,
+        android.R.id.accessibilityActionScrollToPosition,
+        android.R.id.accessibilityActionScrollInDirection,
+        android.R.id.accessibilityActionPageLeft,
+        android.R.id.accessibilityActionPageRight,
+        android.R.id.accessibilityActionPageUp,
+        android.R.id.accessibilityActionPageDown -> true
+        else -> false
     }
 
     internal fun resolveFallbackValue(
@@ -128,185 +158,78 @@ internal object A11ySupport {
         return viewStateDescription ?: infoStateDescription ?: infoRangeValue ?: progressFallback
     }
 
-    /**
-     * Collects virtual children exposed by [View.getAccessibilityNodeProvider] (e.g.
-     * `ExploreByTouchHelper` or custom self-drawn controls with accessibility support).
-     */
+    private data class Pending(val id: Int, val destination: MutableList<RawNode>)
+
     fun snapshotVirtualChildren(
         hostView: View,
+        childIds: List<Int>,
         traversal: TraversalContext,
         ctx: SnapshotContext,
     ): List<RawNode> {
-        val provider = try {
-            hostView.accessibilityNodeProvider
-        } catch (_: Throwable) {
-            null
-        } ?: return emptyList()
-
-        val rootInfo = try {
-            provider.createAccessibilityNodeInfo(AccessibilityNodeProvider.HOST_VIEW_ID)
-        } catch (_: Throwable) {
-            null
-        } ?: return emptyList()
-
-        val childIds = try {
-            extractChildVirtualIds(rootInfo)
-        } finally {
-            safeRecycle(rootInfo)
-        }
         if (childIds.isEmpty()) return emptyList()
-
+        val provider = checkNotNull(hostView.accessibilityNodeProvider)
         val visited = HashSet<Int>()
         val result = ArrayList<RawNode>(childIds.size)
-        for (virtualId in childIds) {
-            if (!ctx.isActive()) break
-            snapshotVirtualNode(
-                hostView = hostView,
-                provider = provider,
-                virtualId = virtualId,
-                depth = 1,
-                visited = visited,
-                traversal = traversal,
-                ctx = ctx,
-            )?.let { result.add(it) }
+        val pending = ArrayDeque<Pending>()
+        for (id in childIds.asReversed()) pending.addLast(Pending(id, result))
+        while (pending.isNotEmpty()) {
+            ctx.checkActive()
+            val (virtualId, destination) = pending.removeLast()
+            if (!visited.add(virtualId)) continue
+            val info = checkNotNull(provider.createAccessibilityNodeInfo(virtualId)) {
+                "Missing accessibility child $virtualId"
+            }
+            try {
+                val rect = AndroidRect()
+                info.getBoundsInScreen(rect)
+                val bounds = RectPx(rect.left, rect.top, rect.right, rect.bottom)
+                val fields = readFields(null, info, extractChildVirtualIds(info, ctx))
+                val visibility = if (info.isVisibleToUser) {
+                    traversal.visibility(bounds, fields.actions.isNotEmpty(), ctx.registry)
+                } else NodeVisibilityHidden
+                val className = info.className?.toString()?.takeIf { it.isNotEmpty() } ?: "android.view.View"
+                val children = if (fields.childIds.isNotEmpty() && visibility !is NodeVisibilityHidden) {
+                    val nodes = ArrayList<RawNode>(fields.childIds.size)
+                    for (id in fields.childIds.asReversed()) pending.addLast(Pending(id, nodes))
+                    nodes
+                } else null
+                destination.add(RawNode(
+                    id = ctx.registry.idForVirtual("a11y", hostView, virtualId.toString()) {
+                        A11yVirtualNodeHandle(hostView, virtualId)
+                    },
+                    className = className,
+                    simpleName = className.substringAfterLast('.'),
+                    text = fields.text,
+                    label = fields.label?.takeUnless { it == fields.text },
+                    hint = fields.hint,
+                    value = fields.value,
+                    bounds = bounds.toRect(),
+                    state = fields.state,
+                    visibility = visibility,
+                    actions = fields.actions,
+                    origin = "a11y",
+                    children = children,
+                ))
+            } finally {
+                safeRecycle(info)
+            }
         }
         return result
     }
 
-    private fun snapshotVirtualNode(
-        hostView: View,
-        provider: AccessibilityNodeProvider,
-        virtualId: Int,
-        depth: Int,
-        visited: MutableSet<Int>,
-        traversal: TraversalContext,
-        ctx: SnapshotContext,
-    ): RawNode? {
-        if (depth > MAX_VIRTUAL_DEPTH || !visited.add(virtualId)) return null
-        val info = try {
-            provider.createAccessibilityNodeInfo(virtualId)
-        } catch (_: Throwable) {
-            null
-        } ?: return null
-
-        val boundsRect = AndroidRect()
-        val className: String
-        val simpleName: String
-        val text: String?
-        var label: String?
-        val hint: String?
-        val value: String?
-        val enabled: Boolean
-        val checked: Boolean?
-        val selected: Boolean?
-        val focused: Boolean?
-        val scrollable: Boolean?
-        val visibleToUser: Boolean
-        val actions: List<NodeActionKind>
-        val childVirtualIds: List<Int>
-
-        try {
-            info.getBoundsInScreen(boundsRect)
-            className = info.className?.toString()?.takeIf { it.isNotEmpty() } ?: "android.view.View"
-            simpleName = className.substringAfterLast('.')
-            text = info.text?.toString()?.takeIf { it.isNotEmpty() }
-            label = info.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
-            if (label != null && label == text) label = null
-            hint = info.hintText?.toString()?.takeIf { it.isNotEmpty() }
-            value = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                info.stateDescription?.toString()?.takeIf { it.isNotEmpty() }
-            } else {
-                null
-            }) ?: formatRangeInfo(info.rangeInfo)
-            enabled = info.isEnabled
-            checked = if (info.isCheckable) info.isChecked else null
-            selected = if (info.isSelected) true else null
-            focused = if (info.isFocused || info.isAccessibilityFocused) true else null
-            scrollable = if (info.isScrollable) true else null
-            visibleToUser = info.isVisibleToUser
-
-            val actionList = ArrayList<NodeActionKind>(3)
-            if (info.isClickable) actionList.add(NodeActionKind.CLICK)
-            if (info.isLongClickable) actionList.add(NodeActionKind.LONG_CLICK)
-            if (info.isEditable) actionList.add(NodeActionKind.SET_TEXT)
-            if (info.isScrollable) actionList.add(NodeActionKind.SCROLL)
-            actions = actionList
-
-            childVirtualIds = extractChildVirtualIds(info)
-        } finally {
-            safeRecycle(info)
-        }
-
-        val bounds = RectPx(boundsRect.left, boundsRect.top, boundsRect.right, boundsRect.bottom)
-        val visibility = if (!visibleToUser) NodeVisibilityHidden else traversal.visibility(bounds, actions.isNotEmpty(), ctx.registry)
-        val assignedId = ctx.registry.idForVirtual("a11y", hostView, virtualId.toString()) {
-            A11yVirtualNodeHandle(hostView, virtualId)
-        }
-
-        val childrenNodes = if (
-            childVirtualIds.isNotEmpty() &&
-            visibility !is NodeVisibilityHidden &&
-            ctx.isActive()
-        ) {
-            val list = ArrayList<RawNode>(childVirtualIds.size)
-            for (childId in childVirtualIds) {
-                if (!ctx.isActive()) break
-                snapshotVirtualNode(
-                    hostView = hostView,
-                    provider = provider,
-                    virtualId = childId,
-                    depth = depth + 1,
-                    visited = visited,
-                    traversal = traversal,
-                    ctx = ctx,
-                )?.let { list.add(it) }
-            }
-            list.takeIf { it.isNotEmpty() }
-        } else {
-            null
-        }
-
-        val node = RawNode(
-            id = assignedId,
-            className = className,
-            simpleName = simpleName,
-            text = text,
-            label = label,
-            hint = hint,
-            value = value,
-            bounds = Rect(
-                x = boundsRect.left.toDouble(),
-                y = boundsRect.top.toDouble(),
-                width = boundsRect.width().toDouble(),
-                height = boundsRect.height().toDouble(),
-            ),
-            state = NodeState(
-                enabled = enabled,
-                checked = checked,
-                selected = selected,
-                focused = focused,
-                scrollable = scrollable,
-            ),
-            visibility = visibility,
-            actions = actions,
-            origin = "a11y",
-            children = childrenNodes,
-        )
-        return node
+    private fun SnapshotContext.checkActive() {
+        if (!isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture cancelled")
     }
 
     @SuppressLint("PrivateApi")
-    private fun extractChildVirtualIds(info: AccessibilityNodeInfo): List<Int> {
+    private fun extractChildVirtualIds(info: AccessibilityNodeInfo, ctx: SnapshotContext): List<Int> {
         val count = info.childCount
         if (count <= 0) return emptyList()
-        val method = resolveGetChildIdMethod() ?: return emptyList()
+        val method = checkNotNull(resolveGetChildIdMethod()) { "Cannot enumerate accessibility children" }
         val ids = ArrayList<Int>(count)
         for (i in 0 until count) {
-            val packedId = try {
-                method.invoke(info, i) as? Long
-            } catch (_: Throwable) {
-                null
-            } ?: continue
+            ctx.checkActive()
+            val packedId = method.invoke(info, i) as Long
             // In Android AccessibilityNodeInfo, the upper 32 bits store the virtual descendant id.
             val virtualId = (packedId ushr 32).toInt()
             if (virtualId != AccessibilityNodeProvider.HOST_VIEW_ID) {

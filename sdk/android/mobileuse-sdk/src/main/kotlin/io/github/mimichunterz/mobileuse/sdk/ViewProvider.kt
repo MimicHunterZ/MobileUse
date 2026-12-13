@@ -2,11 +2,6 @@ package io.github.mimichunterz.mobileuse.sdk
 
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AbsListView
-import android.widget.CompoundButton
-import android.widget.EditText
-import android.widget.HorizontalScrollView
-import android.widget.ScrollView
 import android.widget.TextView
 import io.github.mimichunterz.mobileuse.core.MountedView
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
@@ -18,7 +13,6 @@ import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
-import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibility
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
@@ -74,8 +68,8 @@ internal class ViewProvider(
         val boundsRect = geometry.bounds
         val effectiveAlpha = if (view.visibility == View.VISIBLE) traversal.accumulatedAlpha * view.alpha else 0f
 
-        val scrollable = isScrollableView(view)
-        val actions = collectActions(view, scrollable).toMutableList()
+        val fields = A11ySupport.readView(view, ctx)
+        val scrollable = fields.state.scrollable == true
 
         // Extract semantic fields (NodeAdapter -> built-in descriptors -> accessibility fallback)
         var role: String? = null
@@ -83,7 +77,6 @@ internal class ViewProvider(
         var label: String? = null
         var hint: String? = null
         var value: String? = null
-        var checkedOverride: Boolean? = null
         var source: String? = null
         var testId = resolveTestId(view)
         var ext: MutableMap<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
@@ -110,30 +103,16 @@ internal class ViewProvider(
             }
             label = view.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
 
-            val a11y = A11ySupport.readViewFallback(view)
-            if (a11y != null) {
-                if (text == null && a11y.text != null) text = a11y.text
-                if (a11y.value != null) value = a11y.value
-                if (label == null && a11y.label != null) label = a11y.label
-                if (view !is CompoundButton && a11y.checked != null) checkedOverride = a11y.checked
-                for (act in a11y.extraActions) {
-                    if (act !in actions) actions.add(act)
-                }
-            }
+            if (text == null) text = fields.text
+            if (hint == null) hint = fields.hint
+            value = fields.value
+            if (label == null) label = fields.label
         }
 
-        // label carries only extra information: drop it when it merely repeats the visible text
-        if (label != null && label == text) label = null
-        val state = NodeState(
-            enabled = view.isEnabled,
-            checked = if (view is CompoundButton) view.isChecked else checkedOverride,
-            selected = if (view.isSelected) true else null,
-            focused = if (view.isFocused) true else null,
-            scrollable = if (scrollable) true else null,
-        )
-
+        if (label == text) label = null
         val current = traversal.copy(accumulatedAlpha = effectiveAlpha)
-        val visibility = current.visibility(boundsRect, actions.isNotEmpty(), ctx.registry)
+        val interactive = fields.actions.isNotEmpty() || isTouchBlockingCandidate(view)
+        val visibility = current.visibility(boundsRect, interactive, ctx.registry)
         val childrenNodes = ArrayList<RawNode>()
         if (visibility !is NodeVisibilityHidden && ctx.isActive()) {
             val clip = if (view is ViewGroup && !view.clipChildren) current.clipRect else current.clipRect.intersect(boundsRect)
@@ -173,7 +152,7 @@ internal class ViewProvider(
                     next.snapshotChild(child, next)?.let(childrenNodes::add)
                 }
             } else if (ctx.isActive()) {
-                childrenNodes.addAll(A11ySupport.snapshotVirtualChildren(view, next, ctx))
+                childrenNodes.addAll(A11ySupport.snapshotVirtualChildren(view, fields.childIds, next, ctx))
             }
         }
 
@@ -188,9 +167,9 @@ internal class ViewProvider(
             value = value,
             testId = testId,
             bounds = boundsRect.toRect(),
-            state = state,
+            state = fields.state,
             visibility = visibility,
-            actions = actions,
+            actions = fields.actions,
             origin = "view",
             source = source,
             ext = ext,
@@ -203,37 +182,6 @@ internal class ViewProvider(
             view.width > 0 &&
             view.height > 0 &&
             (view.isClickable || view.isLongClickable || TouchListenerLookup.hasListener(view))
-    }
-
-    private fun collectActions(view: View, scrollable: Boolean): List<NodeActionKind> {
-        val actions = ArrayList<NodeActionKind>(3)
-        if (view.isClickable || view is CompoundButton) {
-            actions.add(NodeActionKind.CLICK)
-        }
-        if (view.isLongClickable) {
-            actions.add(NodeActionKind.LONG_CLICK)
-        }
-        if (view is EditText) {
-            actions.add(NodeActionKind.SET_TEXT)
-        }
-        if (scrollable) {
-            actions.add(NodeActionKind.SCROLL)
-        }
-        return actions
-    }
-
-    private fun isScrollableView(view: View): Boolean {
-        if (view is ScrollView || view is HorizontalScrollView || view is AbsListView) {
-            return true
-        }
-        val name = view.javaClass.name
-        if (name.contains("RecyclerView") || name.contains("NestedScrollView") || name.contains("ViewPager")) {
-            return true
-        }
-        return view.canScrollVertically(1) ||
-            view.canScrollVertically(-1) ||
-            view.canScrollHorizontally(1) ||
-            view.canScrollHorizontally(-1)
     }
 
     private fun snapshotVirtualNode(

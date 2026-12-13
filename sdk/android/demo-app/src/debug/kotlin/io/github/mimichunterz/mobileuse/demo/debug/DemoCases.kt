@@ -109,6 +109,10 @@ internal object DemoCases {
         DemoCase("B06", "NodeAdapter 与虚拟子节点", "扩展节点", "自定义 View 适配器和虚拟 tag 适配器出现在同一子树。"),
         DemoCase("B07", "NodeProvider 虚拟子树", "扩展节点", "通过 ServiceLoader 注册的 Provider 返回带动作和 testId 的节点。"),
         DemoCase("B08", "SeekBar 当前值", "原生 View 专项", "进度条输出描述与当前值。"),
+        DemoCase("B09", "自定义控件与只读输入", "原生 View 专项", "识别自定义输入与勾选状态，只读和禁用字段无 setText。"),
+        DemoCase("B10", "深层无障碍树", "扩展节点", "32 层虚拟节点保留末端操作，循环引用不重复展开。"),
+        DemoCase("B11", "滚动容器与边界", "滚动与坐标", "区分容器、可用的滚动动作和类名相似的普通文本。"),
+        DemoCase("B12", "触摸拦截与控件动作", "遮挡与可见性", "透明监听器和禁用遮罩均拦截触摸，底层按钮标记遮挡者。"),
     )
 
     val all = core + supplemental
@@ -126,7 +130,7 @@ class CaseCatalogActivity : Activity() {
             setPadding(dp(16), dp(16), dp(16), dp(8))
         }
         root.addView(label("Android 混合 UI 验证", 22f, true))
-        root.addView(label("34 个核心 case 与 8 个原生 View 专项。每项独立进入和采集。", 14f))
+        root.addView(label("${DemoCases.core.size} 个核心用例与 ${DemoCases.supplemental.size} 个原生 View 专项。每项独立进入和采集。", 14f))
         val scroll = ScrollView(this)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         (DemoCases.core + DemoCases.supplemental).groupBy { it.group }.forEach { (group, cases) ->
@@ -183,7 +187,7 @@ class CaseScenarioActivity : ComponentActivity() {
                 setPadding(dp(8), dp(8), dp(8), dp(8))
             })
         })
-        val nativeCase = item.id in setOf("A01", "A17", "A20", "A22", "A27", "A30", "B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08")
+        val nativeCase = item in DemoCases.supplemental || item.id in setOf("A01", "A17", "A20", "A22", "A27", "A30")
         val caseRoot = if (nativeCase) {
             nativeScene(item)
         } else if (item.id in setOf("A10", "A11", "A12")) {
@@ -265,6 +269,68 @@ class CaseScenarioActivity : ComponentActivity() {
                 progress = 65
                 contentDescription = "音量"
             })
+            "B09" -> {
+                body.addView(EditText(this).apply { hint = "可编辑" })
+                body.addView(EditText(this).apply { hint = "只读"; keyListener = null })
+                body.addView(EditText(this).apply { hint = "禁用"; isEnabled = false })
+                body.addView(AccessibleEditor(this))
+                if (android.os.Build.VERSION.SDK_INT >= 36) {
+                    body.addView(PartialSelection(this).apply { text = "部分勾选" })
+                }
+                body.addView(android.widget.CheckedTextView(this).apply {
+                    text = "备用通知"
+                    isChecked = false
+                    setOnClickListener { toggle() }
+                })
+            }
+            "B10" -> body.addView(DeepTreeView(this))
+            "B11" -> {
+                body.addView(RecyclerViewTitle(this).apply { text = "静态标题" })
+                body.addView(ScrollView(this).apply {
+                    contentDescription = "空容器"
+                    isScrollContainer = true
+                }, -1, dp(32))
+                body.addView(ScrollView(this).apply {
+                    contentDescription = "短内容"
+                    isScrollContainer = true
+                    addView(TextView(context).apply { text = "仅一行" })
+                }, -1, dp(48))
+                val strip = HorizontalStrip(this).apply {
+                    contentDescription = "横向内容"
+                    addView(LinearLayout(context).apply {
+                        for (i in 1..12) addView(TextView(context).apply { text = "列 $i" }, dp(160), -1)
+                    })
+                }
+                body.addView(strip, -1, dp(56))
+                body.addView(NativeButton(this).apply {
+                    text = "滚到末列"
+                    setOnClickListener { strip.scrollTo(strip.getChildAt(0).width, 0) }
+                })
+                body.addView(DeclaredScroller(this))
+            }
+            "B12" -> {
+                for (disabled in listOf(false, true)) {
+                    body.addView(FrameLayout(this).apply {
+                        addView(NativeButton(context).apply {
+                            text = if (disabled) "禁用遮罩下方" else "触摸监听器下方"
+                            setOnClickListener { text = "已触发" }
+                        }, -1, -1)
+                        addView(View(context).apply {
+                            elevation = dp(16).toFloat()
+                            if (disabled) {
+                                isEnabled = false
+                                isClickable = true
+                                contentDescription = "禁用遮罩"
+                                setBackgroundColor(0x33000000)
+                            } else {
+                                alpha = 0f
+                                contentDescription = "透明监听器"
+                                setOnTouchListener { _, _ -> true }
+                            }
+                        }, -1, -1)
+                    }, -1, dp(56))
+                }
+            }
             "A17" -> {
                 body.addView(NativeButton(this).apply { text = "禁用按钮"; isEnabled = false })
                 body.addView(CheckBox(this).apply { text = "已选中"; isChecked = true })
