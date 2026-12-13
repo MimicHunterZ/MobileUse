@@ -184,7 +184,7 @@ final class SnapshotReader {
         return PageNode(
             id: ctx.registry.idFor(controller),
             className: NSStringFromClass(type(of: controller)),
-            simpleName: String(describing: type(of: controller)),
+            simpleName: simpleTypeName(type(of: controller)),
             rootId: root,
             children: children.isEmpty ? nil : children
         )
@@ -339,7 +339,7 @@ final class SnapshotReader {
         let node = RawNode(
             id: id,
             className: NSStringFromClass(type(of: object)),
-            simpleName: String(describing: type(of: object)),
+            simpleName: simpleTypeName(type(of: object)),
             role: role,
             text: text,
             label: label,
@@ -393,7 +393,7 @@ final class SnapshotReader {
         return RawNode(
             id: id,
             className: String(reflecting: childType),
-            simpleName: String(describing: childType),
+            simpleName: simpleTypeName(childType),
             role: builder.role,
             text: builder.text,
             label: builder.label,
@@ -434,5 +434,9 @@ final class SnapshotReader {
         else { direction = nil }
         return .offscreen(.init(direction: direction))
     }
+}
+
+func simpleTypeName(_ type: Any.Type) -> String {
+    String(describing: type).prefix { $0 != "<" }.description
 }
 #endif

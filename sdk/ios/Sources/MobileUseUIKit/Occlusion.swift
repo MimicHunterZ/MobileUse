@@ -240,7 +240,7 @@ final class Occlusion {
                 blockers.append(
                     Blocker(
                         id: id,
-                        name: String(describing: type(of: hit)),
+                        name: simpleTypeName(type(of: hit)),
                         source: "windowHitTest",
                         rect: cell,
                         hasPath: false
