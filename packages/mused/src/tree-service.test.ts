@@ -157,6 +157,43 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     expect(yaml).toContain("RecyclerView @31 [scroll, +1 hidden, +1 below]:");
   });
 
+  it("lifts visible descendants of offscreen views and counts fully clipped branches once", () => {
+    const visible = makeNode({ id: 4, simpleName: "TextView", text: "可见后代" });
+    const outside = makeNode({
+      id: 2,
+      simpleName: "FrameLayout",
+      visibility: { kind: "offscreen", direction: "right" },
+      children: [makeNode({ id: 3, simpleName: "FrameLayout", children: [visible] })],
+    });
+    const clipped = makeNode({
+      id: 5,
+      simpleName: "FrameLayout",
+      visibility: { kind: "offscreen", direction: "below" },
+      children: [
+        makeNode({
+          id: 6,
+          simpleName: "TextView",
+          visibility: { kind: "offscreen" },
+          text: "已裁剪",
+        }),
+      ],
+    });
+    const root = makeNode({
+      id: 1,
+      simpleName: "ScrollView",
+      state: { enabled: true, scrollable: true },
+      children: [outside, clipped],
+    });
+    const raw = { screen: baseScreen, roots: [root] };
+    const compact = serializeTreeJson("snap_overflow", raw);
+    expect(compact.tree[0]?.children).toEqual([visible]);
+    expect(compact.counters).toEqual({ "@1": { right: 1, below: 1, folded: 1 } });
+    expect(serializeTreeYaml("snap_overflow", raw)).toContain('TextView @4: "可见后代"');
+    expect(serializeTreeJson("snap_overflow", raw, { full: true }).tree).toEqual([root]);
+    const local = serializeTreeJson("snap_overflow", subtree(raw, 2), { explicitRoot: true });
+    expect(local.tree).toEqual([{ ...outside, children: [visible] }]);
+  });
+
   it("safely escapes special YAML characters and truncates strings > 160 chars", () => {
     const longText = "A".repeat(200);
     const raw: UiGetTreeResult = {

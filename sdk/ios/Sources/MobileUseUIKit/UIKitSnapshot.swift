@@ -61,7 +61,9 @@ extension MobileUseUIKit {
         let screen = first.screen
         let origin = first.convert(first.bounds, to: screen.coordinateSpace).origin
         let reader = SnapshotReader(screen: screen, includeHidden: params.includeHidden ?? true)
-        let roots = try windows.compactMap { try reader.visit($0, source: nil, clip: screen.bounds, parent: .init()) }
+        let roots = try windows.compactMap {
+            try reader.visit($0, source: nil, clip: screen.bounds, parentHidden: false, parent: .init())
+        }
         let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
         return UiGetTreeResult(
             screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
@@ -121,14 +123,14 @@ private final class SnapshotReader {
     }
 
     func visit(
-        _ object: NSObject, source: String?, clip: CGRect, parent: UIKitControl.Context
+        _ object: NSObject, source: String?, clip: CGRect, parentHidden: Bool, parent: UIKitControl.Context
     ) throws -> RawNode? {
         try Task.checkCancellation()
         guard !(object is any SwiftUIHost) else {
             throw CaptureError(.unsupported, "SwiftUI snapshot capture is not supported")
         }
         let view = object as? UIView
-        let hidden = view?.isHidden == true || view?.alpha == 0
+        let hidden = parentHidden || view?.isHidden == true || view?.alpha == 0
         guard includeHidden || !hidden else { return nil }
         let id = issueID()
         let control = UIKitControl(object, parent: parent)
@@ -142,7 +144,7 @@ private final class SnapshotReader {
             frame = view.convert(view.bounds, to: screen.coordinateSpace)
             childClip = view is UIWindow || view.clipsToBounds ? clip.intersection(frame) : clip
             children = try view.subviews.compactMap {
-                try visit($0, source: nil, clip: childClip, parent: control.context)
+                try visit($0, source: nil, clip: childClip, parentHidden: hidden, parent: control.context)
             }
         } else {
             testID = (object as? UIAccessibilityIdentification)?.accessibilityIdentifier
@@ -150,7 +152,7 @@ private final class SnapshotReader {
             childClip = clip
         }
         children += try accessibility.children(of: object) { child, source in
-            try visit(child, source: source, clip: childClip, parent: control.context)
+            try visit(child, source: source, clip: childClip, parentHidden: hidden, parent: control.context)
         }
         return RawNode(
             id: id, className: NSStringFromClass(type(of: object)), simpleName: String(describing: type(of: object)),
@@ -164,9 +166,9 @@ private final class SnapshotReader {
     }
 
     private func offscreen(_ frame: CGRect, clip: CGRect) -> NodeVisibility? {
-        guard !frame.isEmpty, !frame.intersects(clip) else { return nil }
+        guard !frame.isEmpty, frame.intersection(clip).isEmpty else { return nil }
         let direction: OffscreenDirection?
-        if clip.isNull { direction = nil }
+        if clip.isEmpty { direction = nil }
         else if frame.maxY <= clip.minY { direction = .above }
         else if frame.minY >= clip.maxY { direction = .below }
         else if frame.maxX <= clip.minX { direction = .left }

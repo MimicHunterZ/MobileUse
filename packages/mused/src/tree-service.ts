@@ -201,26 +201,13 @@ function reduceNode(
     };
   }
 
-  // Rule 1: Explicit @ref root is always retained even if hidden or pure layout.
-  if (!isExplicitRoot) {
-    // Rule 2: Discard hidden nodes.
-    if (node.visibility?.kind === "hidden") {
-      counters.hidden += 1;
-      return { kept: [], counters };
-    }
-
-    // Rule 3: Discard offscreen nodes.
-    if (node.visibility?.kind === "offscreen") {
-      if (parentScrollable && node.visibility.direction) {
-        counters[node.visibility.direction] += 1;
-      } else {
-        counters.offscreen += 1;
-      }
-      return { kept: [], counters };
-    }
+  // Explicit @ref root is always retained even if hidden or pure layout.
+  if (!isExplicitRoot && node.visibility?.kind === "hidden") {
+    counters.hidden += 1;
+    return { kept: [], counters };
   }
 
-  // Rule 4: Whole-layer blocked modal collapse (window root or container marked blocked with children).
+  // Whole-layer blocked modal collapse (window root or container marked blocked with children).
   if (
     !isExplicitRoot &&
     node.visibility?.kind === "blocked" &&
@@ -247,7 +234,18 @@ function reduceNode(
     mergeCounters(childCounters, sub.counters);
   }
 
-  // Rule 5: Keep if explicit root or meets keep criteria.
+  // An offscreen view can draw descendants outside its bounds when it does not clip.
+  if (!isExplicitRoot && node.visibility?.kind === "offscreen") {
+    if (parentScrollable && node.visibility.direction) {
+      counters[node.visibility.direction] += 1;
+    } else {
+      counters.offscreen += 1;
+    }
+    if (keptChildren.length > 0) mergeCounters(counters, childCounters);
+    return { kept: keptChildren, counters };
+  }
+
+  // Keep if explicit root or meets keep criteria.
   if (isExplicitRoot || shouldKeepNode(node, isRoot, parentOrigin, pageAnchorIds)) {
     return {
       kept: [{ node, counters: childCounters, collapsedBlocked: false, children: keptChildren }],
@@ -255,7 +253,7 @@ function reduceNode(
     };
   }
 
-  // Rule 6: Fold pure layout wrapper, lifting kept children & accumulating folded count.
+  // Fold pure layout wrapper, lifting kept children & accumulating folded count.
   childCounters.folded += 1;
   return {
     kept: keptChildren,
