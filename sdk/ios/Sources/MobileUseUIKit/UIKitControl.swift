@@ -13,6 +13,7 @@ struct UIKitControl {
     }
 
     let context: Context
+    let role: String?
     let text: String?
     let label: String?
     let hint: String?
@@ -30,6 +31,7 @@ struct UIKitControl {
         let toggle = view as? UISwitch
         let input = view is UIKeyInput
         let traits = object.accessibilityTraits
+        role = toggle == nil ? nil : "switch"
         let enabled = (control?.isEnabled ?? true) && !traits.contains(.notEnabled)
         state = NodeState(
             enabled: enabled, checked: toggle?.isOn,

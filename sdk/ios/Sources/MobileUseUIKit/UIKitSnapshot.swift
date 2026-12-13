@@ -289,7 +289,7 @@ final class SnapshotReader {
             mounts: nil
         )
 
-        var role = control.state.checked == nil ? nil : "switch"
+        var role = control.role
         var text = control.text
         var label = control.label
         var hint = control.hint
