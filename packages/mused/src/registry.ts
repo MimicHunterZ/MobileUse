@@ -5,7 +5,6 @@ import { resolveMusePaths } from "./paths.ts";
 import { SnapshotStore } from "./snapshot-store.ts";
 
 export interface ConnectedApp {
-  /** Stable key for socket connection (`<deviceId>:<socketName>`). */
   socketKey: string;
   deviceId: string;
   appId: string;
@@ -30,6 +29,11 @@ export class Registry {
     for (const existingId of this.devices.keys()) {
       if (!nextIds.has(existingId)) {
         this.devices.delete(existingId);
+      }
+    }
+    for (const app of this.appsBySocketKey.values()) {
+      if (app.hello.sdk.platform === "ios" && !nextIds.has(app.deviceId)) {
+        this.unregisterApp(app.socketKey);
       }
     }
     for (const dev of list) {

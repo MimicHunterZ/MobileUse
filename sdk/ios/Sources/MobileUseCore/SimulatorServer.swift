@@ -1,0 +1,83 @@
+#if DEBUG && (os(macOS) || (os(iOS) && targetEnvironment(simulator)))
+import Foundation
+import MobileUseProtocol
+import Network
+
+// All mutable listener and session state belongs to the same serial Network queue.
+package final class SimulatorServer: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "io.github.mimichunterz.mobileuse.simulator")
+    private let ports: ClosedRange<UInt16>
+    private var listener: NWListener?
+    private var session: SimulatorSession?
+
+    package init(ports: ClosedRange<UInt16>) {
+        self.ports = ports
+    }
+
+    package func start(hello: SessionHelloParams, onReady: @Sendable @escaping (UInt16) -> Void) {
+        queue.async {
+            guard self.listener == nil else { return }
+            self.listen(self.ports.lowerBound, hello: hello, onReady: onReady)
+        }
+    }
+
+    package func stop() {
+        queue.async {
+            self.listener?.cancel()
+            self.listener = nil
+            self.session?.connection.cancel()
+            self.session = nil
+        }
+    }
+
+    private func listen(_ number: UInt16, hello: SessionHelloParams, onReady: @Sendable @escaping (UInt16) -> Void) {
+        let parameters = NWParameters.tcp
+        guard let port = NWEndpoint.Port(rawValue: number) else { return }
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
+        do {
+            let listener = try NWListener(using: parameters)
+            self.listener = listener
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                guard let self, let listener, self.listener === listener else { return }
+                switch state {
+                case .ready:
+                    if let bound = listener.port { onReady(bound.rawValue) }
+                case .failed(let error), .waiting(let error):
+                    listener.cancel()
+                    self.listener = nil
+                    if error == .posix(.EADDRINUSE), number < self.ports.upperBound {
+                        self.listen(number + 1, hello: hello, onReady: onReady)
+                    } else {
+                        NSLog("MobileUse: cannot listen on 127.0.0.1:%d: %@", number, error.localizedDescription)
+                    }
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self, weak listener] connection in
+                guard let self, let listener, self.listener === listener else {
+                    connection.cancel()
+                    return
+                }
+                self.session?.connection.cancel()
+                let session = SimulatorSession(connection: connection)
+                self.session = session
+                connection.stateUpdateHandler = { [weak self, weak connection] state in
+                    guard let self, let connection, self.session?.connection === connection else { return }
+                    switch state {
+                    case .cancelled, .failed, .waiting:
+                        connection.cancel()
+                        self.session = nil
+                    default:
+                        break
+                    }
+                }
+                session.start(queue: self.queue, hello: hello)
+            }
+            listener.start(queue: queue)
+        } catch {
+            NSLog("MobileUse: cannot create listener: %@", error.localizedDescription)
+        }
+    }
+}
+#endif

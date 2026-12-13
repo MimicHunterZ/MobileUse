@@ -1,0 +1,126 @@
+#if DEBUG && os(macOS)
+import Darwin
+import Foundation
+import MobileUseCore
+import MobileUseProtocol
+import Testing
+
+private struct Client {
+    let fd: Int32
+
+    init(port: UInt16) throws {
+        let socket = socket(AF_INET, SOCK_STREAM, 0)
+        guard socket >= 0 else { throw POSIXError(.EIO) }
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout)))
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard result == 0 else {
+            close(socket)
+            throw POSIXError(.ECONNREFUSED)
+        }
+        fd = socket
+    }
+
+    func send(_ data: Data) throws {
+        let sent = data.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, data.count, 0) }
+        try #require(sent == data.count)
+    }
+
+    func receive(_ count: Int) throws -> Data {
+        var data = Data(count: count)
+        let size = data.withUnsafeMutableBytes { recv(fd, $0.baseAddress, count, MSG_WAITALL) }
+        try #require(size == count)
+        return data
+    }
+
+    func readMessage() throws -> RpcMessage {
+        let size = try receive(4).reduce(0) { ($0 << 8) | Int($1) }
+        try #require(size > 0 && size <= ProtocolConstants.maxFrameBytes)
+        return try JSONDecoder().decode(RpcMessage.self, from: receive(size))
+    }
+
+    func expectDisconnect() {
+        var byte: UInt8 = 0
+        let length = recv(fd, &byte, 1, 0)
+        #expect(length == 0 || (length == -1 && errno == ECONNRESET))
+    }
+}
+
+private func frame(_ json: String) -> Data {
+    var length = UInt32(json.utf8.count).bigEndian
+    return withUnsafeBytes(of: &length) { Data($0) } + Data(json.utf8)
+}
+
+private func start(_ server: SimulatorServer, hello: SessionHelloParams) async throws -> UInt16 {
+    let (ports, continuation) = AsyncStream<UInt16>.makeStream()
+    server.start(hello: hello) { continuation.yield($0) }
+    var iterator = ports.makeAsyncIterator()
+    let port = await iterator.next()
+    return try #require(port)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func simulatorSession() async throws {
+    let hello = SessionHelloParams(
+        protocol: ProtocolConstants.protocolVersion,
+        sdk: SdkInfo(version: "1", platform: .ios),
+        app: AppInfo(id: "test", name: "Test", version: "1", pid: Int(getpid())),
+        device: DeviceInfo(osVersion: "16", model: "Simulator", simulatorUdid: UUID().uuidString),
+        screen: ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0),
+        modules: []
+    )
+    let occupied = SimulatorServer(ports: 49152...65535)
+    defer { occupied.stop() }
+    let firstPort = try await start(occupied, hello: hello)
+    let server = SimulatorServer(ports: firstPort...65535)
+    defer { server.stop() }
+    let port = try await start(server, hello: hello)
+    try #require(port > firstPort)
+
+    let client = try Client(port: port)
+    defer { close(client.fd) }
+    let message = try client.readMessage()
+    guard case .event(let event) = message else {
+        Issue.record("Expected session hello")
+        return
+    }
+    #expect(event.method == ProtocolMethods.sessionHello)
+    let params = try JSONEncoder().encode(event.params)
+    #expect(try JSONDecoder().decode(SessionHelloParams.self, from: params) == hello)
+
+    let welcome = frame(#"{"method":"session.welcome","params":{"protocol":1,"daemonVersion":"1","sessionId":"s"}}"#)
+    let ping = frame(#"{"method":"ping","params":{"ts":1733760000000}}"#)
+    let request = frame(#"{"id":"1","method":"ui.getTree"}"#)
+    try client.send(welcome.prefix(2))
+    try client.send(welcome.dropFirst(2).prefix(5))
+    try client.send(welcome.dropFirst(7) + ping + request)
+    #expect(try client.readMessage() == .event(RpcEvent(method: "pong", params: ["ts": .int(1733760000000)])))
+    guard case .errorResponse(let response) = try client.readMessage() else {
+        Issue.record("Expected error response")
+        return
+    }
+    #expect(response.id == "1")
+    #expect(response.error.code == .unsupported)
+
+    for invalid in [
+        frame(#"{"method":"session.reject","params":{"code":"PROTOCOL_MISMATCH","message":"unsupported"}}"#),
+        frame(#"{"method":"session.welcome","params":{"protocol":0,"daemonVersion":"1","sessionId":"s"}}"#),
+        Data([1, 0, 0, 1]),
+    ] {
+        let next = try Client(port: port)
+        defer { close(next.fd) }
+        #expect(try next.readMessage() == message)
+        try next.send(invalid)
+        next.expectDisconnect()
+    }
+    client.expectDisconnect()
+}
+#endif

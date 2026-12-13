@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { createConnection } from "node:net";
+import { createConnection, type Socket } from "node:net";
 import {
   isSessionHelloParams,
   PROTOCOL_VERSION,
@@ -14,9 +14,50 @@ import type {
   DeviceWatch,
   DiscoveredDevice,
   DiscoveredSocket,
+  ForwardHandle,
 } from "./adb-backend.ts";
-import type { ConnectedApp, Registry } from "./registry.ts";
+import type { Registry } from "./registry.ts";
 import type { SimctlBackend } from "./simctl-backend.ts";
+
+const SIMULATOR_HOST = "127.0.0.1";
+const FIRST_SIMULATOR_PORT = 27100;
+const LAST_SIMULATOR_PORT = 27119;
+
+export async function resolveSession(
+  hello: SessionHelloParams,
+  source: DiscoveredSocket | SimctlBackend,
+  registry: Registry,
+): Promise<string | SessionRejectParams> {
+  if (hello.protocol !== PROTOCOL_VERSION) {
+    return {
+      code: "PROTOCOL_MISMATCH",
+      message: `Protocol version ${hello.protocol} is incompatible with mused protocol ${PROTOCOL_VERSION}`,
+      expectedProtocol: PROTOCOL_VERSION,
+    };
+  }
+  if ("deviceId" in source) {
+    if (hello.sdk.platform !== "android" || hello.app.pid !== source.pid) {
+      return { code: "INVALID_ARGS", message: "SDK does not match the forwarded Android socket" };
+    }
+    return source.deviceId;
+  }
+
+  const udid = hello.device.simulatorUdid;
+  const device = udid && registry.getDevice(udid);
+  if (
+    hello.sdk.platform !== "ios" ||
+    !device ||
+    device.platform !== "ios" ||
+    device.state !== "online"
+  ) {
+    return { code: "NOT_FOUND", message: "SDK does not match a booted iOS simulator" };
+  }
+  const apps = await source.listRunningApps(device.id);
+  if (apps.get(hello.app.pid) !== hello.app.id || !registry.getDevice(device.id)) {
+    return { code: "NOT_FOUND", message: "SDK does not match a running simulator app" };
+  }
+  return device.id;
+}
 
 export interface AppLinkOptions {
   daemonVersion: string;
@@ -36,12 +77,13 @@ export class AppLink {
   private readonly heartbeatTimeoutMs: number;
   private readonly initialDevicesTimeoutMs: number;
 
-  private readonly connectingKeys = new Set<string>();
+  private readonly pending = new Set<RpcConnection>();
   private deviceWatch?: DeviceWatch;
   private watchedDevices: DiscoveredDevice[] = [];
   private bootedSimulators: DiscoveredDevice[] = [];
   private inflightDevices?: Promise<void>;
-  private inflightScan?: Promise<void>;
+  private inflightAndroid?: Promise<void>;
+  private inflightSimulators?: Promise<void>;
   private stopped = false;
 
   constructor(backend: DeviceDiscoveryBackend, registry: Registry, options: AppLinkOptions) {
@@ -91,132 +133,134 @@ export class AppLink {
     this.stopped = true;
     this.deviceWatch?.close();
     this.deviceWatch = undefined;
+    for (const rpc of this.pending) rpc.close();
     this.registry.closeAll();
     await this.backend.cleanupStaleForwards();
   }
 
-  /**
-   * Scans online devices for MobileUse sockets and connects to new ones. Concurrent callers share
-   * one in-flight scan so slow adb calls never pile up.
-   */
-  public scanApps(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
-    this.inflightScan ??= this.scan().finally(() => {
-      this.inflightScan = undefined;
-    });
-    return this.inflightScan;
-  }
-
-  private async scan(): Promise<void> {
+  public async scanApps(deviceId?: string): Promise<void> {
     await this.refreshDevices();
     if (this.stopped) return;
-    const connectPromises: Promise<void>[] = [];
+    const platform = deviceId ? this.registry.getDevice(deviceId)?.platform : undefined;
+    const scans: Promise<void>[] = [];
+    if (!deviceId || platform === "android") {
+      this.inflightAndroid ??= this.scanAndroid().finally(() => {
+        this.inflightAndroid = undefined;
+      });
+      scans.push(this.inflightAndroid);
+    }
+    if (this.simulators && this.bootedSimulators.length && (!deviceId || platform === "ios")) {
+      this.inflightSimulators ??= this.scanSimulators(this.simulators).finally(() => {
+        this.inflightSimulators = undefined;
+      });
+      scans.push(this.inflightSimulators);
+    }
+    await Promise.all(scans);
+  }
 
+  private async scanAndroid(): Promise<void> {
+    const connections = new Map<string, Promise<void>>();
     for (const dev of this.watchedDevices) {
       if (dev.state !== "online") continue;
       const sockets = await this.backend.listAppSockets(dev.id);
       if (this.stopped) return;
       for (const sock of sockets) {
         const key = `${sock.deviceId}:${sock.socketName}`;
-        if (this.registry.hasSocketKey(key) || this.connectingKeys.has(key)) {
-          continue;
-        }
-        connectPromises.push(this.connectToSocket(sock, key));
+        if (this.registry.hasSocketKey(key) || connections.has(key)) continue;
+        const pending = this.backend
+          .openForward(sock.deviceId, sock.socketName)
+          .then((forward) => this.connect(key, sock, forward))
+          .catch(() => {
+            // A device can disappear while other devices are still being enumerated.
+          });
+        connections.set(key, pending);
       }
     }
-
-    await Promise.allSettled(connectPromises);
+    await Promise.all(connections.values());
   }
 
-  private async connectToSocket(sock: DiscoveredSocket, socketKey: string): Promise<void> {
-    this.connectingKeys.add(socketKey);
-    try {
-      const forward = await this.backend.openForward(sock.deviceId, sock.socketName);
-      const tcp = await new Promise<ReturnType<typeof createConnection>>((resolve, reject) => {
-        const s = createConnection({ host: forward.host, port: forward.port });
-        const onErr = (err: Error) => {
-          s.off("connect", onConnect);
-          reject(err);
-        };
-        const onConnect = () => {
-          s.off("error", onErr);
-          resolve(s);
-        };
-        s.once("error", onErr);
-        s.once("connect", onConnect);
-      }).catch(async (err) => {
-        await forward.close();
-        throw err;
-      });
+  private async scanSimulators(simulators: SimctlBackend): Promise<void> {
+    const connections: Promise<void>[] = [];
+    for (let port = FIRST_SIMULATOR_PORT; port <= LAST_SIMULATOR_PORT; port++) {
+      const key = `${SIMULATOR_HOST}:${port}`;
+      if (this.registry.hasSocketKey(key)) continue;
+      connections.push(this.connect(key, simulators, { host: SIMULATOR_HOST, port }));
+    }
+    await Promise.allSettled(connections);
+  }
 
-      const rpc = new RpcConnection(tcp, {
+  private async connect(
+    socketKey: string,
+    source: DiscoveredSocket | SimctlBackend,
+    endpoint: { host: string; port: number } | ForwardHandle,
+  ): Promise<void> {
+    const forward = "close" in endpoint ? endpoint : undefined;
+    let rpc: RpcConnection | undefined;
+    let registered = false;
+    try {
+      if (this.stopped) return;
+      const tcp = createConnection({ host: endpoint.host, port: endpoint.port });
+      rpc = new RpcConnection(tcp, {
         heartbeat: {
           intervalMs: this.heartbeatIntervalMs,
           timeoutMs: this.heartbeatTimeoutMs,
         },
         onClose: () => {
-          this.registry.unregisterApp(socketKey);
+          if (registered) this.registry.unregisterApp(socketKey);
         },
       });
-
-      const hello = await this.waitForHello(rpc, 5000).catch(async (err) => {
-        rpc.close();
-        await forward.close();
-        throw err;
-      });
-
-      if (hello.protocol !== PROTOCOL_VERSION) {
-        const reject: SessionRejectParams = {
-          code: "PROTOCOL_MISMATCH",
-          message: `Protocol version ${hello.protocol} is incompatible with mused protocol ${PROTOCOL_VERSION}`,
-          expectedProtocol: PROTOCOL_VERSION,
-        };
-        rpc.sendEvent(SdkMethod.SESSION_REJECT, reject);
-        rpc.close();
-        await forward.close();
+      this.pending.add(rpc);
+      const hello = await this.waitForHello(rpc, tcp);
+      const deviceId = await resolveSession(hello, source, this.registry);
+      if (this.stopped || rpc.isClosed) return;
+      if (typeof deviceId !== "string") {
+        rpc.sendEvent(SdkMethod.SESSION_REJECT, deviceId);
         return;
       }
-
       const welcome: SessionWelcomeParams = {
         protocol: PROTOCOL_VERSION,
         daemonVersion: this.daemonVersion,
         sessionId: `sess_${randomBytes(6).toString("hex")}`,
       };
       rpc.sendEvent(SdkMethod.SESSION_WELCOME, welcome);
-
-      const connected: ConnectedApp = {
+      this.registry.registerApp({
         socketKey,
-        deviceId: sock.deviceId,
+        deviceId,
         appId: hello.app.id,
         pid: hello.app.pid,
         hello,
         connection: rpc,
         forward,
-      };
-      if (this.stopped) {
-        rpc.close();
-        await forward.close();
-        return;
-      }
-      this.registry.registerApp(connected);
-    } catch {
-      // Socket may have closed before handshake completed; the next on-demand scan retries.
+      });
+      registered = true;
     } finally {
-      this.connectingKeys.delete(socketKey);
+      if (rpc) this.pending.delete(rpc);
+      if (!registered) {
+        rpc?.close();
+        await forward?.close();
+      }
     }
   }
 
-  private waitForHello(rpc: RpcConnection, timeoutMs: number): Promise<SessionHelloParams> {
+  private waitForHello(rpc: RpcConnection, tcp: Socket): Promise<SessionHelloParams> {
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        tcp.off("close", onClose);
         off();
+      };
+      const onClose = () => {
+        cleanup();
+        reject(new Error("Connection closed before session.hello"));
+      };
+      const timer = setTimeout(() => {
+        cleanup();
         reject(new Error("Timed out waiting for session.hello"));
-      }, timeoutMs);
-
+      }, 5000);
+      tcp.once("close", onClose);
       const off = rpc.onEvent((event) => {
         if (event.method !== SdkMethod.SESSION_HELLO) return;
-        clearTimeout(timer);
-        off();
+        cleanup();
         if (!isSessionHelloParams(event.params)) {
           reject(new Error("Invalid session.hello payload"));
           return;

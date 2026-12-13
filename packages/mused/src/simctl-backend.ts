@@ -34,7 +34,30 @@ export function parseSimulators(json: string): DiscoveredDevice[] {
   return result;
 }
 
+export function parseRunningApps(listing: string): Map<number, string> {
+  const apps = new Map<number, string>();
+  for (const line of listing.split(/\r?\n/)) {
+    const match = /^\s*(\d+)\s+\S+\s+UIKitApplication:([^\s[]+)\[/.exec(line);
+    if (match?.[2]) apps.set(Number(match[1]), match[2]);
+  }
+  return apps;
+}
+
 export class SimctlBackend {
+  private readonly runningApps = new Map<string, Promise<Map<number, string>>>();
+
+  public listRunningApps(udid: string): Promise<Map<number, string>> {
+    const current = this.runningApps.get(udid);
+    if (current) return current;
+    const pending = execFileAsync("xcrun", ["simctl", "spawn", udid, "launchctl", "list"], {
+      maxBuffer: Number.POSITIVE_INFINITY,
+    })
+      .then(({ stdout }) => parseRunningApps(stdout))
+      .finally(() => this.runningApps.delete(udid));
+    this.runningApps.set(udid, pending);
+    return pending;
+  }
+
   public async listDevices(): Promise<DiscoveredDevice[]> {
     try {
       const { stdout } = await execFileAsync("xcrun", ["simctl", "list", "--json"], {

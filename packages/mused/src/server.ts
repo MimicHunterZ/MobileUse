@@ -256,13 +256,13 @@ export class MusedServer {
 
       case DaemonMethod.APPS_LIST: {
         const params = parseParams<AppsListParams>(AppsListParamsSchema, req.params, method);
-        await this.appLink.scanApps();
+        await this.appLink.scanApps(params.device);
         return { apps: this.registry.listApps(params.device) };
       }
 
       case DaemonMethod.LOCK_ACQUIRE: {
         const params = parseParams<LockAcquireParams>(LockAcquireParamsSchema, req.params, method);
-        await this.appLink.scanApps();
+        await this.appLink.scanApps(params.device);
         const dev = this.registry.resolveSingleDevice(params.device);
         const ttlMs = params.ttl !== undefined ? parseDurationMs(params.ttl, "ttl") : undefined;
         return this.locks.acquire(dev.id, { ttlMs, note: params.note });
@@ -314,7 +314,7 @@ export class MusedServer {
         app = this.registry.resolveApp(deviceId, params.app);
       } catch (err) {
         if (err instanceof RpcProtocolError && err.code === "NOT_FOUND") {
-          await this.appLink.scanApps();
+          await this.appLink.scanApps(deviceId);
           app = this.registry.resolveApp(deviceId, params.app);
         } else {
           throw err;

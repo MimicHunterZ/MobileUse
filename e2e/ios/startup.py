@@ -16,13 +16,13 @@ def output(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
-def build(host, variant):
+def build(host, variant, *, check_startup):
     linked = variant == "debug"
     config = "release" if variant == "release" else "debug"
     sdk = output("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path")
     swift = output("xcrun", "--find", "swift")
-    scratch = BUILD / variant
-    env = dict(os.environ, LINK_MOBILEUSE=str(int(linked)), CHECK_STARTUP=str(int(linked)))
+    scratch = BUILD / ("session" if linked and not check_startup else variant)
+    env = dict(os.environ, LINK_MOBILEUSE=str(int(linked)), CHECK_STARTUP=str(int(check_startup)))
     subprocess.run([
         swift, "build", "--product", "Host", "-c", config, "--triple", TARGET, "--sdk", sdk, "--scratch-path", scratch,
         "-Xcc", "-isysroot", "-Xcc", sdk, "-Xswiftc", f"-D{host.upper()}", "-Xlinker", "-dead_strip",
@@ -42,10 +42,12 @@ def build(host, variant):
     build_info = output("xcrun", "vtool", "-show-build", executable)
     assert "platform IOSSIMULATOR" in build_info and "minos 15.0" in build_info, build_info
     symbols = output("xcrun", "nm", executable)
+    if not check_startup:
+        assert "checkStartup" not in symbols and "recordedRoots" not in symbols
     if linked:
         assert "+[MobileUseBootstrap load]" in symbols
     else:
-        assert "MobileUse" not in symbols and "checkStartup" not in symbols
+        assert "MobileUse" not in symbols
         assert b"SWIFTUI_VIEW_DEBUG" not in executable.read_bytes()
         libraries = output("xcrun", "otool", "-L", executable).splitlines()[1:]
         assert all("MobileUse" not in line for line in libraries)
@@ -82,9 +84,9 @@ def launch(device, bundle, host, override):
 def main():
     device = os.environ["MUSE_IOS_SIMULATOR"]
     for host in ("UIKit", "SwiftUI", "Mixed"):
-        build(host, "control")
-        build(host, "release")
-        app, bundle = build(host, "debug")
+        build(host, "control", check_startup=False)
+        build(host, "release", check_startup=False)
+        app, bundle = build(host, "debug", check_startup=True)
         subprocess.run(["xcrun", "simctl", "install", device, app], check=True)
         launch(device, bundle, host, None)
         if host == "SwiftUI":

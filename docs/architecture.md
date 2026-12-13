@@ -1,6 +1,6 @@
 # MobileUse 架构
 
-MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Debug App 的 View、Compose 与 Flutter 只读快照。macOS 上的 `mused` 也能发现已启动的 iOS 模拟器。iOS 应用连接与只读快照见[开发计划](plan.md)。
+MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Debug App 的 View、Compose 与 Flutter 只读快照。macOS 上的 `mused` 也能发现已启动的 iOS 模拟器及接入 SDK 的 Debug 应用。
 
 本文是系统架构入口。各层细节分别维护在以下文档中。
 
@@ -128,7 +128,11 @@ SDK 方法使用 `<module>.<method>` 命名。[协议错误码](../protocol/sche
 
 ## 6. iOS SDK
 
-[Debug 宿主](../sdk/ios/README.md) 通过 SwiftPM 链接 `MobileUse`，由 [MobileUseRuntime](../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 的 ObjC `+load` 在应用入口执行前启用 SwiftUI 调试记录。已有记录配置由宿主决定。Release 构建不链接 SDK。iOS 的应用会话和界面采集见[开发计划](plan.md)。
+[Debug 宿主](../sdk/ios/README.md) 通过 SwiftPM 链接 `MobileUse`，由 [MobileUseRuntime](../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 的 ObjC `+load` 在应用入口执行前启用 SwiftUI 调试记录。已有记录配置由宿主决定。Release 构建不链接 SDK。
+
+应用激活后，[SimulatorServer](../sdk/ios/Sources/MobileUseCore/SimulatorServer.swift) 在模拟器回环地址 `127.0.0.1` 上监听，依次尝试端口 27100 至 27119。应用进入后台后关闭监听器和会话。新连接替换旧会话，SDK 在串行队列上处理 RPC 分帧与心跳。
+
+同一台 Mac 上的模拟器共享回环地址。AppLink 按本机端点去重，收到 `session.hello` 后核对平台和已启动模拟器的 `simulatorUdid`，再用目标模拟器的 `launchctl list` 核对应用标识与 PID。匹配后才发送 `session.welcome` 并登记会话。
 
 ## 7. 快照与测试
 

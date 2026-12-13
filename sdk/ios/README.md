@@ -11,9 +11,10 @@
 ```sh
 pnpm run build
 node packages/cli/dist/bin.mjs devices
+node packages/cli/dist/bin.mjs apps -d "<UDID>"
 ```
 
-已启动的 iOS 模拟器以 UDID 作为设备标识。设备发现和设备锁可独立使用，应用会话与只读快照的进度见[开发计划](../../docs/plan.md)。
+已启动的 iOS 模拟器以 UDID 作为设备标识。普通启动接入 SDK 的 Debug 应用后，通过 `apps` 查看目标、应用标识、PID 和模块。应用进入后台或退出后，连接随之关闭。
 
 ## 自动初始化验收
 
@@ -24,3 +25,11 @@ MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/startup.py
 ```
 
 [验收脚本](../../e2e/ios/startup.py) 为纯 UIKit、SwiftUI App 和混排宿主分别构建同源 Debug 对照版、Release 版与接入 SDK 的 Debug 版。脚本核对部署版本、符号和依赖，安装并冷启动接入版。独立测试代码在入口执行前读取记录配置，在应用激活时检查已挂载宿主的调试根。默认情况下 UIKit 页面没有 SwiftUI 调试根，SwiftUI 与混排页面应存在调试根。额外一次启动验证宿主预设的记录配置。
+
+## 应用会话验收
+
+先构建 CLI，再执行[会话脚本](../../e2e/ios/session.py)。脚本使用独立的 `MUSE_HOME`，在指定模拟器安装并依次启动 UIKit 和 SwiftUI 宿主，核对应用与进程归属、重复发现、心跳、端口冲突及退出后的会话清理。宿主不链接自动初始化验收的观察代码。
+
+```sh
+MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/session.py
+```
