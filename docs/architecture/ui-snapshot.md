@@ -117,8 +117,11 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 
 ## 5. 各框架采集
 
+以下描述当前实现。跨框架的控件能力识别规则见 [ADR 0006](../adr/0006-control-capabilities.md)。
+
 ### View 与虚拟节点
 
+- [ViewProvider](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewProvider.kt) 当前按 `EditText` 类型标记 `setText`。滚动判断依次检查平台容器类型、类名是否包含 `RecyclerView`、`NestedScrollView` 或 `ViewPager`，最后查询各方向的滚动能力。
 - 优先匹配 `NodeAdapter`，先沿具体类型和父类查找，再尝试接口匹配。适配器可提供字段和额外子对象，真实直接子 View 不重复加入。普通 View 的 `simpleName` 对匿名类回退到父类短名。
 - 未命中适配器时，读取 TextView、CompoundButton 等内置字段，由 [A11ySupport](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/A11ySupport.kt) 补充进度、状态描述、标签、选中状态或动作。仅在有状态描述、无障碍代理或进度值时读取补充字段。`value` 依次取 View 的 `stateDescription`、无障碍节点的 `stateDescription`、`rangeInfo` 或 `progress/max`。带 `AccessibilityNodeProvider` 的自绘控件可展开独立的 `a11y` 虚拟子树。
 - `NodeRegistry.beginSnapshot()` 清空映射并递增代次。对象用身份而非 `equals` 匹配，双向映射使用弱引用。Compose 和无障碍虚拟节点以提供方、宿主身份和局部键区分，当前快照强持有轻量 `NodeHandle`，句柄弱引用宿主。适配器子对象按宿主和对象身份登记。`NodeHandle` 只提供 `target` 和 `isAlive()`，查询冻结快照无需访问实时对象。
@@ -127,6 +130,7 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 
 [ComposeProvider](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeProvider.kt) 以 `compileOnly` 引入 Compose UI。外层 ComposeView 走原生遍历。实现 `RootForTest` 的 ViewGroup 由 Provider 接管，读取 `semanticsOwner.unmergedRootSemanticsNode`，保留按钮和文字各自的节点。角色明确时命名为 `Compose.<Role>`，否则为 `ComposeNode`。
 
+- 状态来自 `SemanticsProperties`。点击、长按、输入和滚动动作来自 `SemanticsActions`，无需枚举具体的 Composable。
 - 几何以宿主窗口根的屏幕原点为基准。`boundsInWindow` 提供裁剪后区域，未裁剪矩形用 `localToWindow` 映射四角。坐标对象未挂载时退回 `positionInWindow + size`，变换下可能有近似误差。
 - 可见区域继续与外层裁剪区相交。零尺寸节点标记隐藏。无障碍隐藏标志与视觉隐藏分开处理，单独的 `Modifier.alpha(0f)` 可能无法从语义树识别。滚动轴语义或滚动动作提供滚动范围。高绘制序的可交互兄弟节点参与遮挡推断。
 - 枚举内嵌原生 View，按未裁剪屏幕矩形四边分别匹配，容差 2 px。双方唯一匹配时回挂到语义节点，存在歧义或未匹配的 View 统一挂到 Compose 根，每个 View 只出现一次。

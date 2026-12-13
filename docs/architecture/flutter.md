@@ -54,7 +54,7 @@ sequenceDiagram
 | 语义与动作 | 从 `RenderObject.debugSemantics` 读取 tap、setText 和滚动动作。带 `onTap` 的 GestureDetector 可直接提供 `click` |
 | 原生挂载点 | `RenderAndroidView.controller.viewId` 写入 `ext.platformViewId`，供原生回填 |
 
-**动作归属。** 遍历时记录当前控件。按钮、Switch、Checkbox、TextField、ListView 等满足独立控件条件时接管动作。内部语义动作向所属控件归并、去重并检查启用状态。业务代码创建的嵌套控件可单独拥有动作。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。
+**动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 当前按 Widget 类型和独立控件条件选择动作所属节点。按钮、Switch、Checkbox、TextField、ListView 等可接管动作。内部语义动作向所属控件归并、去重并检查启用状态。业务代码创建的嵌套控件可单独拥有动作。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。通用采集规则见 [ADR 0006](../adr/0006-control-capabilities.md)。
 
 **业务分组。** 本地创建的 StatelessWidget 或 StatefulWidget 有本地直接子节点，且子树含多项独立内容时，可标记 `role: "group"`。Text 和当前动作控件排除在外。这是展示启发式，完整树保留原层级。
 
