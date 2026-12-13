@@ -50,7 +50,7 @@ Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示采
 前四步优先。第 5 步的保留条件满足任一即可：
 
 - 有动作、非空 `text`、`value`、`hint` 或 `label`。单独存在 `testId` 不足以保留节点，可以用 `find --id` 查找。
-- 业务分组 `role=group`、禁用节点（含继承禁用状态的 SwiftUI 内部节点）或单个被遮挡的节点。
+- 业务分组 `role=group`、首个禁用节点（父节点已禁用时，仅继承禁用状态的纯布局包装层仍可折叠）或单个被遮挡的节点。
 - 窗口根、页面根、滚动容器、父子 `origin` 不同的框架边界、弹窗或标签页等结构节点。
 
 ## 4. YAML 与 JSON

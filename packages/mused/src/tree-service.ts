@@ -135,10 +135,11 @@ function shouldKeepNode(
   isRoot: boolean,
   parentOrigin: string | undefined,
   pageAnchorIds: ReadonlySet<number>,
+  parentDisabled: boolean,
 ): boolean {
   if (isRoot) return true;
   if (pageAnchorIds.has(node.id)) return true;
-  if (node.role === "group" || !node.state.enabled) return true;
+  if (node.role === "group" || (!node.state.enabled && !parentDisabled)) return true;
   if (node.actions.length > 0) return true;
   if (getDisplayText(node) !== undefined) return true;
   if (node.label !== undefined && node.label.length > 0) return true;
@@ -179,8 +180,10 @@ function reduceNode(
   parentOrigin: string | undefined,
   full: boolean,
   pageAnchorIds: ReadonlySet<number>,
+  parentDisabled: boolean,
 ): ReduceOutcome {
   const counters = emptyCounters();
+  const inDisabled = parentDisabled || !node.state.enabled;
 
   if (full) {
     const children: DisplayNode[] = [];
@@ -193,6 +196,7 @@ function reduceNode(
         node.origin,
         true,
         pageAnchorIds,
+        inDisabled,
       );
       children.push(...sub.kept);
     }
@@ -230,7 +234,16 @@ function reduceNode(
   const inScrollable = parentScrollable || Boolean(node.state.scrollable);
 
   for (const child of node.children ?? []) {
-    const sub = reduceNode(child, false, false, inScrollable, node.origin, false, pageAnchorIds);
+    const sub = reduceNode(
+      child,
+      false,
+      false,
+      inScrollable,
+      node.origin,
+      false,
+      pageAnchorIds,
+      inDisabled,
+    );
     keptChildren.push(...sub.kept);
     mergeCounters(childCounters, sub.counters);
   }
@@ -247,7 +260,7 @@ function reduceNode(
   }
 
   // Keep if explicit root or meets keep criteria.
-  if (isExplicitRoot || shouldKeepNode(node, isRoot, parentOrigin, pageAnchorIds)) {
+  if (isExplicitRoot || shouldKeepNode(node, isRoot, parentOrigin, pageAnchorIds, parentDisabled)) {
     return {
       kept: [{ node, counters: childCounters, collapsedBlocked: false, children: keptChildren }],
       counters: emptyCounters(),
@@ -296,7 +309,16 @@ export function buildDisplayTree(
   let result: DisplayNode[] = [];
 
   for (const root of raw.roots) {
-    const reduced = reduceNode(root, true, explicitRoot, false, undefined, full, pageAnchorIds);
+    const reduced = reduceNode(
+      root,
+      true,
+      explicitRoot,
+      false,
+      undefined,
+      full,
+      pageAnchorIds,
+      false,
+    );
     result.push(...reduced.kept);
   }
 

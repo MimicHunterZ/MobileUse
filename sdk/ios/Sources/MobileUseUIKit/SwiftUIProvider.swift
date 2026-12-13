@@ -57,6 +57,7 @@ public final class SwiftUIProvider: NodeProvider {
 @MainActor
 final class ParsedSwiftUINode {
     let name: String
+    let displayName: String?
     let storage: ObjectIdentifier?
     let frame: CGRect?
     let sharedFrame: CGRect?
@@ -82,6 +83,7 @@ final class ParsedSwiftUINode {
 
     init(
         name: String,
+        displayName: String?,
         storage: ObjectIdentifier?,
         frame: CGRect?,
         sharedFrame: CGRect?,
@@ -101,6 +103,7 @@ final class ParsedSwiftUINode {
         children: [ParsedSwiftUINode]
     ) {
         self.name = name
+        self.displayName = displayName
         self.storage = storage
         self.frame = frame
         self.sharedFrame = sharedFrame
@@ -135,6 +138,7 @@ private enum SwiftUIParser {
     @MainActor
     private final class DraftNode {
         let name: String
+        var displayName: String?
         let storage: ObjectIdentifier?
         let frame: CGRect?
         let sharedFrame: CGRect?
@@ -217,6 +221,7 @@ private enum SwiftUIParser {
         func seal() -> ParsedSwiftUINode {
             ParsedSwiftUINode(
                 name: name,
+                displayName: displayName,
                 storage: storage,
                 frame: frame,
                 sharedFrame: sharedFrame,
@@ -246,7 +251,8 @@ private enum SwiftUIParser {
                 sharedFrame: nil,
                 identifierOwner: nil,
                 layoutOwner: nil,
-                parentMount: nil
+                parentMount: nil,
+                customViewName: nil
             ).seal()
         }
     }
@@ -257,7 +263,8 @@ private enum SwiftUIParser {
         sharedFrame: CGRect?,
         identifierOwner: DraftNode?,
         layoutOwner: DraftNode?,
-        parentMount: MountKind?
+        parentMount: MountKind?,
+        customViewName: String?
     ) throws -> DraftNode {
         try Task.checkCancellation()
         let mirror = Mirror(reflecting: record)
@@ -296,11 +303,15 @@ private enum SwiftUIParser {
         )
         let tagged = draft.testID == nil ? identifierOwner : draft
         let measured = frame == nil ? layoutOwner : draft
+        let isCustomView = value is any View && !draft.name.hasPrefix("_") &&
+            !String(reflecting: type).hasPrefix("SwiftUI.")
+        let currentCustomView = customViewName ?? (isCustomView ? draft.name : nil)
         let isButton = SwiftUIReflection.field(value, "gesture") is any Gesture &&
             SwiftUIReflection.field(value, "action") is () -> Void
         if isButton {
             let owner = tagged ?? measured ?? draft
             owner.isButton = true
+            owner.displayName = currentCustomView ?? "Button"
             owner.gestureBounds = measured?.frame
             owner.enabled = enabled
             owner.ext["enabledSource"] = .string("actionEnvironment")
@@ -317,7 +328,8 @@ private enum SwiftUIParser {
                 sharedFrame: unary ? frame ?? sharedFrame : nil,
                 identifierOwner: unary && !isButton ? tagged : nil,
                 layoutOwner: unary && !isButton ? measured : nil,
-                parentMount: draft.mount
+                parentMount: draft.mount,
+                customViewName: unary && !isButton ? currentCustomView : nil
             )
             draft.children.append(branch)
         }
@@ -495,7 +507,7 @@ private final class SwiftUIFreezer {
         let raw = RawNode(
             id: id,
             className: node.name,
-            simpleName: node.name,
+            simpleName: node.displayName ?? node.name,
             role: node.isButton ? "button" : nil,
             text: node.text,
             label: node.label,

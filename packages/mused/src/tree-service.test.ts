@@ -98,6 +98,46 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     expect(yaml).toContain('Button @10 [click]: "确认"');
   });
 
+  it("folds inherited disabled layout wrappers inside a disabled control", () => {
+    const label = makeNode({
+      id: 10,
+      origin: "swiftui",
+      simpleName: "Text",
+      text: "受启用状态控制",
+      state: { enabled: false },
+    });
+    let wrapped: RawNode = label;
+    for (let i = 9; i >= 4; i--) {
+      wrapped = makeNode({
+        id: i,
+        origin: "swiftui",
+        simpleName: `Wrapper${i}`,
+        state: { enabled: false },
+        children: [wrapped],
+      });
+    }
+    const button = makeNode({
+      id: 3,
+      origin: "swiftui",
+      simpleName: "Button",
+      role: "button",
+      testId: "a16-action",
+      state: { enabled: false },
+      actions: ["click"],
+      children: [wrapped],
+    });
+    const raw: UiGetTreeResult = {
+      screen: baseScreen,
+      roots: [makeNode({ id: 1, origin: "uikit", simpleName: "UIWindow", children: [button] })],
+    };
+
+    const yaml = serializeTreeYaml("snap_disabled", raw);
+    expect(() => parseYaml(yaml)).not.toThrow();
+    expect(yaml).toContain('Button @3 [id="a16-action", disabled, click, +6 folded]:');
+    expect(yaml).toContain('Text @10 [disabled]: "受启用状态控制"');
+    expect(yaml).not.toContain("Wrapper4");
+  });
+
   it("renders a full deep Flutter tree through its last leaf", () => {
     let root = makeNode({ id: 1000, origin: "flutter", simpleName: "Text", text: "底部" });
     for (let id = 999; id > 0; id--) {
