@@ -79,7 +79,7 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
     fun snapshot(root: SemanticsNode, traversal: TraversalContext): RawNode? {
         val entries = mutableListOf<Entry>()
         fun collect(node: SemanticsNode): Entry? {
-            if (!ctx.isActive()) return null
+            if (!ctx.isActive() || !node.layoutInfo.isPlaced) return null
             val bounds = layoutBounds(node)
             val clip = node.boundsInWindow
             val visible = rect(clip.left, clip.top, clip.right, clip.bottom)
