@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show CheckedState;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -38,12 +39,57 @@ abstract final class MobileUseFlutter {
 
 typedef _Node = Map<String, dynamic>;
 
+void _readSemantics(_Node node, SemanticsData data) {
+  final state = node['state'] as Map<String, dynamic>;
+  final flags = data.flagsCollection;
+  final enabled = flags.isEnabled.toBoolOrNull();
+  final checked = switch (flags.isChecked) {
+    CheckedState.isTrue => true,
+    CheckedState.isFalse => false,
+    CheckedState.none => flags.isToggled.toBoolOrNull(),
+    CheckedState.mixed => null,
+  };
+  final selected = flags.isSelected.toBoolOrNull();
+  final focused = flags.isFocused.toBoolOrNull();
+  if (enabled != null) state['enabled'] = enabled;
+  if (checked != null) state['checked'] = checked;
+  if (selected != null) state['selected'] = selected;
+  if (focused != null) state['focused'] = focused;
+  if (flags.isSlider && data.value.isNotEmpty) node['value'] = data.value;
+  final scroll =
+      data.hasAction(SemanticsAction.scrollUp) ||
+      data.hasAction(SemanticsAction.scrollDown) ||
+      data.hasAction(SemanticsAction.scrollLeft) ||
+      data.hasAction(SemanticsAction.scrollRight) ||
+      data.hasAction(SemanticsAction.scrollToOffset);
+  if (scroll || data.scrollPosition != null) state['scrollable'] = true;
+  final actions = node['actions'] as List<String>;
+  if (!state['enabled']) {
+    actions.clear();
+    return;
+  }
+  void add(String name) {
+    if (!actions.contains(name)) actions.add(name);
+  }
+
+  if (data.hasAction(SemanticsAction.tap)) add('click');
+  if (data.hasAction(SemanticsAction.longPress)) add('longClick');
+  if (!flags.isReadOnly &&
+      (flags.isTextField || data.hasAction(SemanticsAction.setText))) {
+    add('setText');
+  }
+  if (scroll) add('scroll');
+}
+
 List<_Node> _capture() {
   final binding = WidgetsBinding.instance;
   final view = binding.platformDispatcher.views.single;
   final scale = view.devicePixelRatio;
   final roots = <_Node>[];
   final boxes = <RenderObject, _Node>{};
+  final absorbers = <RenderObject, List<(RenderAbsorbPointer, _Node)>>{};
+  final sources = <SemanticsNode>{};
+  final owners = <_Node>{};
   final checks = <(RenderBox, _Node, Rect)>[];
   var id = 0;
   var contents = 0;
@@ -75,20 +121,7 @@ List<_Node> _capture() {
         : Rect.zero;
     final rect = transformed.isFinite ? transformed : Rect.zero;
     final local = debugIsWidgetLocalCreation(w);
-    final gesture = w is GestureDetector && w.onTap != null;
     final visible = rect.intersect(clip);
-    final independent =
-        local || control == null || control['state']['scrollable'] == true;
-    final ownsAction =
-        independent &&
-        (w is ButtonStyleButton ||
-            w is FloatingActionButton ||
-            w is Switch ||
-            w is IconButton ||
-            w is Checkbox ||
-            w is TextField ||
-            w is ListView ||
-            gesture);
     final name = w.runtimeType.toString();
     final node = <String, dynamic>{
       'id': ++id,
@@ -114,23 +147,7 @@ List<_Node> _capture() {
         'height': (rect.height * scale).round(),
       },
       'actions': <String>[],
-      'state': {
-        'enabled': switch (w) {
-          ButtonStyleButton() => w.enabled,
-          Switch() => w.onChanged != null,
-          TextField() => w.enabled ?? w.decoration?.enabled ?? true,
-          FloatingActionButton() => w.onPressed != null,
-          IconButton() => w.onPressed != null,
-          Checkbox() => w.onChanged != null,
-          _ => true,
-        },
-        if (w is Checkbox) 'checked': w.value,
-        if (w is IconButton && w.isSelected != null) 'selected': w.isSelected,
-        if (w is TextField && w.focusNode != null)
-          'focused': w.focusNode!.hasFocus,
-        if (w is Switch) 'checked': w.value,
-        if (w is ListView) 'scrollable': true,
-      },
+      'state': <String, dynamic>{'enabled': true},
       if (hidden)
         'visibility': {'kind': 'hidden'}
       else if (laidOut && !rect.isEmpty && visible.isEmpty)
@@ -148,47 +165,95 @@ List<_Node> _capture() {
     };
     out.add(node);
     out = node['children'];
-    if (laidOut &&
-        (w is ModalBarrier || w is AlertDialog || w is BottomSheet)) {
+    final semantics = r?.debugSemantics;
+    final separate =
+        semantics != null &&
+        sources.add(semantics) &&
+        !semantics.isMergedIntoParent;
+    final data = separate ? semantics.getSemanticsData() : null;
+    final barrier =
+        box is RenderBlockSemantics && box.blocking && w is StatelessWidget;
+    if (local ||
+        barrier ||
+        control == null ||
+        data?.flagsCollection.scopesRoute == true) {
+      control = node;
+    }
+    if (data != null &&
+        owners.contains(control) &&
+        (data.hasAction(SemanticsAction.tap) ||
+            data.hasAction(SemanticsAction.longPress) ||
+            data.hasAction(SemanticsAction.setText) ||
+            data.scrollPosition != null ||
+            data.flagsCollection.isTextField ||
+            data.flagsCollection.isChecked != CheckedState.none ||
+            data.flagsCollection.isToggled.toBoolOrNull() != null)) {
+      // Independent boundaries can share a single local wrapper.
+      control = node;
+    }
+    final target = control;
+    if (data != null) {
+      owners.add(target);
+      _readSemantics(target, data);
+    }
+    if (r is RenderSemanticsAnnotations) {
+      final props = r.properties;
+      if (local && props.label != null) node['label'] = props.label;
+      if (hidden && props.enabled != null) {
+        target['state']['enabled'] = props.enabled;
+      }
+    }
+    if (r is RenderEditable) {
+      final state = target['state'];
+      final actions = target['actions'] as List<String>;
+      state['focused'] = r.hasFocus;
+      if (r.readOnly || !state['enabled']) {
+        actions.remove('setText');
+      } else if (!actions.contains('setText')) {
+        actions.add('setText');
+      }
+    }
+
+    if (r is RenderAbsorbPointer && r.absorbing && r.parent != null) {
+      (absorbers[r.parent!] ??= []).add((r, target));
+    }
+    if (r is RenderPointerListener || r is RenderSemanticsGestureHandler) {
+      boxes[r!] = target;
+    }
+    if (laidOut && (local || barrier)) {
       boxes[box] = node;
     }
-    if (ownsAction) {
-      control = node;
-      if (gesture) node['actions'].add('click');
-      if (laidOut && w is! ListView) {
-        boxes[box] = node;
-        if (!hidden && !visible.isEmpty) checks.add((box, node, visible));
-      }
-    }
-    final data = r?.debugSemantics?.getSemanticsData();
-    if (data != null && control != null) {
-      final actions = control['actions'] as List<String>;
-      void add(String name) {
-        if (control!['state']['enabled'] && !actions.contains(name)) {
-          actions.add(name);
-        }
-      }
-
-      if (data.hasAction(SemanticsAction.tap)) add('click');
-      if (data.hasAction(SemanticsAction.setText)) add('setText');
-      if (data.hasAction(SemanticsAction.scrollDown) ||
-          data.hasAction(SemanticsAction.scrollUp)) {
-        add('scroll');
-      }
-    }
     final beforeChildren = contents;
-    if ((w is Text && control == null) || ownsAction) contents++;
     var localChild = false;
     e.visitChildren((child) {
       localChild |= debugIsWidgetLocalCreation(child.widget);
-      visit(child, out, clip, hidden, control);
+      visit(child, out, clip, hidden, target);
     });
+    if (separate) {
+      // A viewport may expose scrolling on a synthetic node with no Element.
+      semantics.visitChildren((child) {
+        if (!sources.contains(child) &&
+            !child.isMergedIntoParent &&
+            child.scrollPosition != null) {
+          _readSemantics(target, child.getSemanticsData());
+        }
+        return true;
+      });
+    }
+    final interactive =
+        node['actions'].isNotEmpty ||
+        node['state']['enabled'] == false ||
+        node['state']['checked'] != null;
+    if (laidOut && interactive && !hidden && !visible.isEmpty) {
+      checks.add((box, node, visible));
+    }
+    if (interactive || w is Text) contents++;
     if (local &&
         localChild &&
         contents - beforeChildren > 1 &&
         (w is StatelessWidget || w is StatefulWidget) &&
         w is! Text &&
-        !identical(control, node)) {
+        !interactive) {
       node['role'] = 'group';
     }
   }
@@ -204,19 +269,44 @@ List<_Node> _capture() {
     final hit = HitTestResult();
     binding.hitTestInView(hit, rect.center, view.viewId);
     if (hit.path.any((entry) => entry.target == box)) continue;
-    for (final entry in hit.path) {
-      final other = boxes[entry.target];
-      if (other == null || other == node) {
-        continue;
-      }
-      node['visibility'] = {
-        'kind': 'blocked',
-        'byId': other['id'],
-        'byName': other['simpleName'],
-        'inferred': false,
-      };
-      break;
+    final ancestors = <RenderObject>{};
+    for (var p = box.parent; p != null; p = p.parent) {
+      ancestors.add(p);
     }
+    _Node? blocker;
+    var inferred = false;
+    for (final entry in hit.path) {
+      final object = entry.target;
+      // An absorbing render object returns true without adding a hit entry.
+      final candidates = absorbers[object];
+      if (entry == hit.path.first && candidates != null) {
+        for (final (absorber, owner) in candidates.reversed) {
+          if (!absorber.hasSize ||
+              !absorber.size.contains(absorber.globalToLocal(rect.center))) {
+            continue;
+          }
+          blocker = owner;
+          inferred = true;
+          break;
+        }
+      }
+      if (inferred || ancestors.contains(object)) break;
+      final other = boxes[object];
+      if (other == null) continue;
+      if (object is RenderPointerListener ||
+          object is RenderSemanticsGestureHandler) {
+        blocker = other;
+        break;
+      }
+      blocker ??= other;
+    }
+    if (blocker == null || identical(blocker, node)) continue;
+    node['visibility'] = {
+      'kind': 'blocked',
+      'byId': blocker['id'],
+      'byName': blocker['simpleName'],
+      'inferred': inferred,
+    };
   }
   return roots;
 }

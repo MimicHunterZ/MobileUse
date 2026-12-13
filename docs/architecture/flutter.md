@@ -50,15 +50,17 @@ sequenceDiagram
 | 结构与身份 | `widget.runtimeType` 生成 `simpleName` 和 `flutter.<类型>`。`debugIsWidgetLocalCreation` 标记 `ext.local`，本地 Widget 的 `ValueKey<String>` 对应 `testId` |
 | 几何 | `findRenderObject()` 取得已布局的 RenderBox，用 `getTransformTo(null)` 映射布局矩形。乘 `devicePixelRatio` 并取整，得到 FlutterView 局部物理像素。未布局时标记 `ext.noBox` |
 | 可见性 | `Offstage` 和透明度为零的 `Opacity` 向后代传播隐藏状态。视口和 `ClipRect` 参与裁剪，完全移出裁剪区时记录方向 |
-| 文字与状态 | 读取 Text、TextField、开关、按钮等自身属性。字段对应关系见 [统一节点模型](ui-snapshot.md#3-节点与页面) |
-| 语义与动作 | 从 `RenderObject.debugSemantics` 读取 tap、setText 和滚动动作。带 `onTap` 的 GestureDetector 可直接提供 `click` |
+| 文字与状态 | 文字来自 Text，输入提示和显式控制器内容来自 TextField。状态优先取自语义标志，输入框结合 RenderEditable 的只读和焦点状态。字段对应关系见 [统一节点模型](ui-snapshot.md#3-节点与页面) |
+| 语义与动作 | 读取 `RenderObject.debugSemantics` 中的点击、长按、输入和四向滚动及偏移滚动动作。勾选与开关状态共用 `checked`，混合状态省略该字段。禁用控件保留状态并清空动作 |
 | 原生挂载点 | `RenderAndroidView.controller.viewId` 写入 `ext.platformViewId`，供原生回填 |
 
-**动作归属。** 遍历时记录当前控件。按钮、Switch、Checkbox、TextField、ListView 等满足独立控件条件时接管动作。内部语义动作向所属控件归并、去重并检查启用状态。业务代码创建的嵌套控件可单独拥有动作。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。
+**动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
+
+**输入与滚动。** 未聚焦时 Flutter 可能不发布 `setText`。采集器结合可编辑语义及 `RenderEditable` 的实际状态判断，不主动聚焦。滚动位置可标记 `state.scrollable`，有滚动动作才提供 `scroll`。部分视口把滚动信息放在无独立 Element 的子语义节点上，遍历结束时将其补给宿主，列表项的点击仍属于各自的节点。
 
 **业务分组。** 本地创建的 StatelessWidget 或 StatefulWidget 有本地直接子节点，且子树含多项独立内容时，可标记 `role: "group"`。Text 和当前动作控件排除在外。这是展示启发式，完整树保留原层级。
 
-**遮挡。** 对可见、可独立交互的非列表控件，用可见矩形中心调用 `hitTestInView`。命中路径缺少目标绘制对象时，从路径中查找可映射的控件或遮罩，记录 `visibility.byId` 并标记 `inferred: false`。该结果描述采样点。透明拦截者可从被挡节点的编号展开。
+**遮挡。** 采集器独立登记触摸监听器、手势处理器和吸收触摸的绘制对象。对可见控件的可见矩形中心调用 `hitTestInView`。路径缺少目标绘制对象时，在与目标的共同祖先之前查找遮挡者。直接命中时写入 `visibility.byId` 和 `inferred: false`。吸收触摸的 `RenderAbsorbPointer` 自身不加入路径，按首个命中对象与子对象的空间关系推断，标记 `inferred: true`。透明控件和禁用控件即使没有动作也可拦截触摸。中心点落空且找不到遮挡者时不标记遮挡。见[原型对照](../research/flutter.md#9-控件能力动作归属与触摸命中)。
 
 ## 4. Android 回填
 
@@ -69,7 +71,7 @@ sequenceDiagram
 3. `ViewGeometry.map` 将局部物理像素映射到屏幕。保留 Dart 的隐藏状态，其他有效矩形优先应用宿主裁剪、透明度和遮挡关系。
 4. 用所属引擎的 `platformViewsControllerDelegator.getPlatformViewById` 找到原生视图。`ViewGeometry.mount` 按目标矩形和实际尺寸定位、缩放原生子树，交回 `snapshotChild`。每个挂载点内按 View 去重。两个引擎都使用 ID 0 时，查找范围仍各自独立。
 
-Flutter 的快照编号绑定解码后的节点，未建立到实时 Dart Element 的对象映射。`tree @ref` 和 `find` 在冻结快照内查询。当前不采集 Navigator Route 层级，也不按路由版本重试。未聚焦输入框缺少 `setText` 的情况见 [#3](https://github.com/MimicHunterZ/MobileUse/issues/3)。
+Flutter 的快照编号绑定解码后的节点，未建立到实时 Dart Element 的对象映射。`tree @ref` 和 `find` 在冻结快照内查询。当前不采集 Navigator Route 层级，也不按路由版本重试。
 
 ## 5. 验收
 

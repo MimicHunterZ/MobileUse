@@ -221,3 +221,62 @@ await prober.tap(computedFinder);
   - iOS 侧可用 Swift 对接，排期待定；Dart 半边两端共用。
 
 - **Provider 贡献页面**：异构框架内的页面概念（如 Flutter `Navigator` 的 `Route`）由对应 Provider 随子树一并上报（§8.1 `AsyncSubtree.pages`），`UiModule` 将其作为宿主页面控制器（如承载 `FlutterView` 的 `Activity`）的子页面合并进 `pages`，`rootId` 指向该 Route 在节点树中的根节点；同样经 `NodeRegistry` 分配编号。
+
+## 9. 控件能力、动作归属与触摸命中
+
+针对 [#4](https://github.com/MimicHunterZ/MobileUse/issues/4)，在 Flutter 3.47.6、Android API 37 arm64 Debug 示例上扩展表单、卡片、列表与透明遮罩。首帧后遍历 Element，记录创建位置、绘制对象、`debugSemantics`、父子语义编号及合并标志。对各控件布局中心调用 `hitTestInView`。下表的 S 编号来自单次实验，各场景独立编号。第一列为 Agent 应引用的 Element，实际 `@ref` 由每份冻结快照分配。
+
+| 展示与引用目标 | 语义来源 | 中心点命中路径节选 |
+|---|---|---|
+| ProductCard 内的 ElevatedButton | 按钮下的 RenderSemanticsAnnotations S6 提供 tap，内部 InkWell 无需另记一次 | 文字的 RenderParagraph、内层 RenderPointerListener、RenderSemanticsAnnotations，路径包含按钮对应的绘制对象 |
+| 详情区 GestureDetector 与独立收藏 TextButton | RenderSemanticsGestureHandler S7 与子节点 S8 各有 tap | 详情行中心落在空白处，只命中背景。收藏按钮中心命中 RenderParagraph 和 RenderPointerListener |
+| MergeSemantics 包裹的文字与勾选框 | RenderMergeSemantics S11 提供合并的 tap，子勾选框无独立动作节点 | 行中心落在空白处，勾选框中心命中 RenderCustomPaint、RenderSemanticsGestureHandler |
+| ExcludeSemantics 内的手势区域 | 手势未发布独立语义 | RenderParagraph、RenderPointerListener、RenderSemanticsGestureHandler 仍在路径上 |
+| CupertinoSwitch 与 CupertinoTextField | 各自外层 RenderSemanticsAnnotations S5、S6 提供 tap 和 focus | 分别命中 RenderCustomPaint、RenderEditable |
+| 长列表 ListView | 外层 S4 没有滚动动作。其子 S35 提供 scrollUp、scrollDown、scrollToOffset 和滚动范围，列表项另有独立语义 | 列表中心命中子项 RenderPointerListener，路径也包含列表的 RenderClipRect |
+| 透明 Listener、透明禁用按钮 | 透明子树没有发布 tap | 分别命中 RenderPointerListener、按钮内 RenderParagraph 和 RenderPointerListener，未命中底层按钮 |
+| 透明 AbsorbPointer | 无语义动作 | 路径从 RenderOpacity 开始。RenderAbsorbPointer 吸收触摸时直接返回命中结果，自身未加入路径 |
+
+列表漏报的原因是 Flutter 在视口使用双层语义时把滚动配置交给额外的子语义节点。该节点没有独立的 Element。只读绘制对象直接对应的语义会漏掉它，递归收集所有后代动作又会误收列表项的点击。应按语义边界区分滚动宿主与子项，并覆盖水平和垂直方向。
+
+[输入框实验 #3](https://github.com/MimicHunterZ/MobileUse/issues/3) 中，默认 TextField 在未聚焦时的语义为 tap，聚焦后增加 setText。RenderEditable 两次均可读到非只读状态，焦点由 false 变为 true。只读及禁用样本的 RenderEditable 均为只读。采集无需主动改变焦点。
+
+这些对照支持分别记录语义来源、展示目标与命中路径。Widget 创建位置可辅助选择展示节点，语义父子关系用于区分独立操作。中心点落空不能单独判定遮挡，必须找到拦截路径上的其他节点。后续实现交互时仍需验证实际操作点和事件响应。
+
+设备回归时，在[触摸拦截场景](../../e2e/mobileuse-flutter-demo-review.html#touch)依次点击四个底层按钮的中心。透明 AbsorbPointer、禁用按钮和 Listener 均阻止了底层回调。只有 IgnorePointer 下方的按钮触发。前三个遮挡引用在同一份完整 JSON 中均可解析，遮挡者的动作列表为空。弹窗和底部面板的遮罩能定位到 ModalBarrier，外层 MaterialApp 不再承接点击动作。
+
+[滚动边界场景](../../e2e/mobileuse-flutter-demo-review.html#axes)中，横向列表和纵向网格到达末尾后都能反向滚动。起点和末尾的压缩视图均显示 `scroll`，空列表和短内容仅保留 `state.scrollable`。长列表的滚动动作只属于 ListView，列表项分别保留自己的点击动作。
+
+### 9.1 采集耗时对照
+
+Android API 37 arm64 模拟器，Debug 构建。原生场景每个版本连续执行 25 次 `muse tree --full --format json`，前 5 次预热。下表为后 20 次的中位数，单位为毫秒。主线程从同步采集开始计至页面收集结束，SDK 从请求处理开始计至结果转为 JSON，CLI 包含进程启动和结果解析。
+
+| 原生场景 | 主线程改前 → 改后 | SDK 改前 → 改后 | CLI 改前 → 改后 |
+|---|---|---|---|
+| A01 表单 | 0.611 → 1.260 | 2.406 → 2.123 | 77.200 → 73.339 |
+| A20 自绘图表 | 0.645 → 1.368 | 2.394 → 4.744 | 74.255 → 83.753 |
+| A22 纵向列表 | 1.266 → 1.300 | 2.995 → 1.920 | 91.503 → 70.520 |
+
+逐个读取 View 的无障碍信息后，表单与图表主线程中位数分别增加 0.649 和 0.723 毫秒，主线程 P95 分别从 0.907、1.359 增至 6.012、8.446 毫秒。三场景 SDK 最大耗时从 36.603 变为 35.182 毫秒。这轮对照在补充 API 36 三态勾选读取前完成。
+
+Flutter 3.47.6 的商品卡片和长列表在首次采集后各执行 10 次压缩 `muse tree`。Dart UI isolate 计时包含 Element 遍历、命中测试和 JSON 编码，CLI 计时包含拉起进程及压缩输出。单位为毫秒。
+
+| Flutter 场景 | Dart 中位数改前 → 改后 | CLI 中位数改前 → 改后 |
+|---|---|---|
+| 商品卡片 | 12.77 → 3.67 | 143.5 → 86.5 |
+| 长列表 | 31.05 → 8.46 | 226.0 → 112.5 |
+
+以上采集中均未超时。模拟器负载和 Debug 预热差异较大，尤其是改造前的长列表前几次采集。数据用于检查示例在现有 2 秒预算下的表现，真实业务页面的耗时仍需单独测量。
+
+### 9.2 Android View 按需读取无障碍信息
+
+本轮比较 `88b5dbb` 与按需读取版本。使用同一台 API 37 arm64 模拟器和 Debug 应用，每个场景每版连续执行 25 次 `muse tree --full --format json`，前 5 次预热。计时从同步任务确认前台状态后开始，至页面收集结束。调用次数只统计 SDK 对宿主 View 的 `createAccessibilityNodeInfo()` 调用，虚拟子节点仍逐个读取。
+
+| 场景 | 每份快照调用次数 | 主线程中位数（毫秒） | 主线程 P95（毫秒） |
+|---|---|---|---|
+| A01 表单 | 15 → 0 | 0.798 → 0.569 | 2.273 → 0.808 |
+| A22 纵向列表 | 43 → 0 | 1.382 → 1.064 | 4.199 → 3.306 |
+| A20 自绘图表 | 12 → 1 | 0.805 → 0.773 | 2.371 → 2.285 |
+| B09 自定义输入与勾选 | 17 → 2 | 0.858 → 0.657 | 2.902 → 0.951 |
+
+A20 保留图表宿主的虚拟子树，B09 保留自定义输入和部分勾选的语义。另对照 A17、B05、B08、B10、B11，九个场景各取最后一份完整树，按遍历顺序比较节点数量、类型、状态、动作、文本、值、提示和标签，结果一致。耗时受模拟器负载影响，按需读取的直接收益是减少节点构造次数。

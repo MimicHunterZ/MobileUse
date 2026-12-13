@@ -34,7 +34,7 @@ flowchart TB
 
 - **`muse`** 每次调用启动一个短进程，解析命令和选项，打印结构化结果。常规命令使用 JSON 信封。`tree` 默认输出带 `snapshotId` 和 `snapshotPath` 的裸 YAML。
 - **`mused`** 跨命令维护连接、设备锁、编号和当前快照。它处理通用的树查询、压缩、文件保存与搜索，框架差异留在 SDK。
-- **App SDK** 随 Debug 构建接入，在应用进程内读取窗口、视图和框架子树，返回一次完整的 `ui.getTree` 结果。接入边界见 [ADR 0004](adr/0004-build-only-integration.md)。
+- **App SDK** 随 Debug 构建接入，在应用进程内读取窗口、视图和框架子树，返回一次完整的 `ui.getTree` 结果。接入边界见 [ADR 0004](adr/0004-build-only-integration.md)，控件能力识别规则见 [ADR 0006](adr/0006-control-capabilities.md)。
 
 ## 2. 仓库结构
 

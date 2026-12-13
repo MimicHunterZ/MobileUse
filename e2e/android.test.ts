@@ -19,7 +19,7 @@ const APK = join(ROOT, "sdk/android/demo-app/build/outputs/apk/debug/demo-app-de
 const APP_ID = "io.github.mimichunterz.mobileuse.demo";
 const CASE_IDS = [
   ...Array.from({ length: 34 }, (_, index) => `A${String(index + 1).padStart(2, "0")}`),
-  ...Array.from({ length: 8 }, (_, index) => `B${String(index + 1).padStart(2, "0")}`),
+  ...Array.from({ length: 12 }, (_, index) => `B${String(index + 1).padStart(2, "0")}`),
 ];
 const NATIVE_CASE_IDS = new Set([
   "A01",
@@ -36,6 +36,10 @@ const NATIVE_CASE_IDS = new Set([
   "B06",
   "B07",
   "B08",
+  "B09",
+  "B10",
+  "B11",
+  "B12",
 ]);
 
 function adb(device: string, ...args: string[]): string {
@@ -381,6 +385,108 @@ describe("Android demo App end-to-end", () => {
     expect(flatten(lazy.tree).some((node) => node.testId === "a23-item-50")).toBe(false);
   });
 
+  async function nativeCase(id: string) {
+    await launch(["--es", "case_id", id], ".debug.CaseScenarioActivity");
+    const yaml = tree();
+    const { snapshotId, snapshotPath } = parseYaml(yaml);
+    const full = JSON.parse(readFileSync(snapshotPath, "utf8"));
+    expect(full.snapshotId).toBe(snapshotId);
+    const nodes = flatten(full.tree);
+    const named = (name: string) =>
+      requireNode(
+        nodes.find((n) => [n.label, n.text, n.hint].includes(name)),
+        name,
+      );
+    return { yaml, nodes, named, snapshotId };
+  }
+
+  it("native capabilities distinguish editable fields, read-only buffers and checked text", async () => {
+    const { yaml, named } = await nativeCase("B09");
+    for (const title of ["可编辑", "自定义输入"]) {
+      const field = named(title);
+      expect(field.actions).toContain("setText");
+      expect(yaml).toMatch(new RegExp(`@${field.id} [^\\n]*setText`));
+    }
+    for (const title of ["只读", "禁用"]) {
+      const field = named(title);
+      expect(field.state.enabled).toBe(title !== "禁用");
+      expect(field.actions).not.toContain("setText");
+      expect(yaml).not.toMatch(new RegExp(`@${field.id} [^\\n]*setText`));
+    }
+    if (Number(adb(device, "shell", "getprop", "ro.build.version.sdk")) >= 36) {
+      const partial = named("部分勾选");
+      expect(partial.state.checked).toBeUndefined();
+      expect(yaml).not.toMatch(new RegExp(`@${partial.id} [^\\n]*checked`));
+    }
+    const check = named("备用通知");
+    expect(check.state.checked).toBe(false);
+    expect(check.label).toBeUndefined();
+    expect(yaml).toContain(`@${check.id} [unchecked`);
+    tapNode(device, check);
+    const changed = flatten(fullSnapshot().tree).find((n) => n.text === "备用通知");
+    expect(changed?.state.checked).toBe(true);
+    expect(changed?.label).toBe("已开启备用通知");
+    tapNode(device, requireNode(changed, "enabled backup notifications"));
+    const restored = flatten(fullSnapshot().tree).find((n) => n.text === "备用通知");
+    expect(restored?.state.checked).toBe(false);
+    expect(restored?.label).toBeUndefined();
+  });
+
+  it("native capabilities retain deep virtual descendants and terminate back edges", async () => {
+    const { yaml, nodes, named, snapshotId } = await nativeCase("B10");
+    const branch = nodes.filter((node) => node.origin === "a11y");
+    expect(branch).toHaveLength(32);
+    const leaf = named("末级目录");
+    expect(leaf.actions).toEqual(["click"]);
+    expect(yaml).toContain(`@${leaf.id} [click`);
+    const found = museJson("find", "末级目录", "--exact").body.data;
+    expect(found.snapshotId).toBe(snapshotId);
+    expect(found.matches.map((m: { ref: string }) => m.ref)).toEqual([`@${leaf.id}`]);
+    const expanded = museJson("tree", `@${branch[0]?.id}`, "--full", "--format", "json").body.data;
+    expect(expanded.snapshotId).toBe(snapshotId);
+    expect(flatten(expanded.tree).at(-1)?.id).toBe(leaf.id);
+  });
+
+  it("native capabilities separate declared containers, scroll actions and class names", async () => {
+    const { named, yaml } = await nativeCase("B11");
+    expect(named("静态标题").state.scrollable).toBeUndefined();
+    expect(named("静态标题").actions).not.toContain("scroll");
+    for (const title of ["空容器", "短内容", "滚动容器声明"]) {
+      expect(named(title).state.scrollable).toBe(true);
+      expect(named(title).actions).not.toContain("scroll");
+    }
+    const strip = named("横向内容");
+    expect(strip.state.scrollable).toBe(true);
+    expect(strip.actions).toContain("scroll");
+    expect(yaml).toMatch(new RegExp(`@${strip.id} [^\\n]*scroll`));
+    expect(named("列 12").visibility).toMatchObject({ kind: "offscreen", direction: "right" });
+    tapNode(device, named("滚到末列"));
+    const end = flatten(fullSnapshot().tree);
+    expect(end.find((n) => n.text === "列 1")?.visibility).toMatchObject({
+      kind: "offscreen",
+      direction: "left",
+    });
+    expect(end.find((n) => n.label === "横向内容")?.actions).toContain("scroll");
+  });
+
+  it("native capabilities keep transparent listeners and disabled controls as touch blockers", async () => {
+    const { named, yaml } = await nativeCase("B12");
+    for (const [target, blocker] of [
+      ["触摸监听器下方", "透明监听器"],
+      ["禁用遮罩下方", "禁用遮罩"],
+    ] as const) {
+      const lower = named(target);
+      const overlay = named(blocker);
+      expect(lower.visibility).toMatchObject({ kind: "blocked", byId: overlay.id });
+      expect(yaml).toContain(`blocked? by @${overlay.id}`);
+      expect(overlay.actions).toEqual([]);
+      tapNode(device, lower);
+    }
+    expect(named("透明监听器").visibility?.kind).toBe("hidden");
+    expect(named("禁用遮罩").state.enabled).toBe(false);
+    expect(flatten(fullSnapshot().tree).some((node) => node.text === "已触发")).toBe(false);
+  });
+
   it("prints unchecked after toggling a Compose checkbox", async () => {
     await launch(["--es", "case_id", "A16"], ".debug.CaseScenarioActivity");
     const initial = museJson("tree", "--full", "--format", "json").body.data;
@@ -607,8 +713,31 @@ describe("Android demo App end-to-end", () => {
         expect(expand(ink.id).simpleName).toBe("InkWell");
       });
 
-      it("keeps disabled controls and their child text", async () => {
-        const { yaml, byClass } = await capture("form");
+      it("reports actual editability and focus without focusing a field on capture", async () => {
+        const initial = await capture("form");
+        const { yaml, byClass } = initial;
+        const checkFields = (
+          view: { yaml: string; full: { tree: RawNode[] } },
+          focused?: string,
+        ) => {
+          const fields = flatten(view.full.tree).filter((n) => n.simpleName === "TextField");
+          expect(fields.map((n) => n.hint)).toEqual(["邮箱", "姓名", "只读", "停用"]);
+          for (const field of fields) {
+            const editable = field.hint === "邮箱" || field.hint === "姓名";
+            const disabled = field.hint === "停用";
+            const line = view.yaml.split("\n").find((l) => l.includes(`TextField @${field.id} `));
+            expect(field.state.enabled).toBe(!disabled);
+            expect(field.state.focused).toBe(field.hint === focused);
+            expect(field.actions.includes("setText")).toBe(editable);
+            expect(line).toContain(`hint="${field.hint}"`);
+            expect(line?.includes("disabled")).toBe(disabled);
+            expect(line?.includes("focused")).toBe(field.hint === focused);
+            expect(line?.includes("setText")).toBe(editable);
+            expect(flatten([field]).flatMap((n) => n.actions)).toEqual([...new Set(field.actions)]);
+          }
+          return fields;
+        };
+        const fields = checkFields(initial);
         expect(yaml).toMatch(/OutlinedButton @\d+ \[disabled[^\n]*\n +.*Text @.*"禁用"/);
         const disabled = byClass("OutlinedButton")[0];
         expect(disabled?.actions).toEqual([]);
@@ -623,6 +752,130 @@ describe("Android demo App end-to-end", () => {
             .map((n) => n.id),
         ).toEqual([icon.id]);
         expect(icon.children?.length).toBeGreaterThan(0);
+        tapNode(device, requireNode(fields[0], "default focus"));
+        await sleep(750);
+        const next = checkFields(snapshot("focused"), "邮箱");
+        tapNode(device, requireNode(next[1], "explicit focus"));
+        await sleep(500);
+        checkFields(snapshot("explicit"), "姓名");
+      });
+
+      it("maps independent, merged and excluded semantics across widget libraries", async () => {
+        const { byClass, yaml, nodes, expand } = await capture("capabilities");
+        for (const name of ["FilledButton", "CupertinoButton"]) {
+          const button = requireNode(byClass(name)[0], name);
+          expect(button.actions).toEqual(["click"]);
+          expect(yaml).toContain(`${name} @${button.id} [click`);
+        }
+        const custom = requireNode(
+          nodes.find((n) => n.label === "自绘"),
+          "painted control",
+        );
+        expect(custom.actions).toEqual(["click", "longClick"]);
+        expect(yaml).toContain(`@${custom.id} [label="自绘", click, longClick`);
+        for (const name of ["Switch", "CupertinoSwitch"]) {
+          const toggle = requireNode(byClass(name)[0], name);
+          expect(toggle.state.checked).toBe(false);
+          expect(toggle.actions).toEqual(["click"]);
+          expect(yaml).toContain(`@${toggle.id} [unchecked, click`);
+        }
+        expect(
+          nodes.filter((n) => n.state.checked === false && n.actions.includes("click")),
+        ).toHaveLength(4);
+        const editor = requireNode(byClass("CupertinoTextField")[0], "Cupertino editor");
+        expect(editor.actions).toContain("setText");
+        expect(editor.state.focused).toBe(false);
+        const checks = byClass("Checkbox");
+        expect(checks[0]?.state.checked).toBe(false);
+        expect(checks[1]?.state.checked).toBeUndefined();
+        expect(checks[2]?.state).toMatchObject({ enabled: false, checked: true });
+        expect(checks[2]?.actions).toEqual([]);
+        expect(byClass("Slider")[0]?.value).toMatch(/50/);
+        const merged = requireNode(
+          byClass("MergeSemantics").find((n) => n.state.checked === true),
+          "merged control",
+        );
+        expect(merged.actions).toEqual(["click"]);
+        expect(flatten([expand(merged.id)]).flatMap((n) => n.actions)).toEqual(["click"]);
+        const excluded = requireNode(
+          byClass("ExcludeSemantics").find((n) => flatten([n]).some((c) => c.text === "排除语义")),
+          "excluded control",
+        );
+        expect(flatten([excluded]).flatMap((n) => n.actions)).toEqual([]);
+        const card = requireNode(
+          nodes.find((n) => n.testId === "card"),
+          "parent action",
+        );
+        expect(card.actions).toEqual(["click", "longClick"]);
+        expect(
+          flatten([card])
+            .filter((n) => n.actions.includes("click"))
+            .map((n) => n.simpleName),
+        ).toEqual(["GestureDetector", "TextButton"]);
+      });
+
+      it("preserves scroll actions at both ends of both axes and distinguishes short content", async () => {
+        const initial = await capture("axes");
+        function verify(view: { yaml: string; full: { tree: RawNode[] } }) {
+          const nodes = flatten(view.full.tree);
+          for (const id of ["horizontal", "vertical", "empty", "short"]) {
+            const host = requireNode(
+              nodes.find((n) => n.testId === id),
+              id,
+            );
+            const canScroll = id === "horizontal" || id === "vertical";
+            expect(host.state.scrollable, id).toBe(true);
+            expect(host.actions, id).toEqual(canScroll ? ["scroll"] : []);
+            const line = view.yaml.split("\n").find((l) => l.includes(`@${host.id} `));
+            expect(line).toContain(`id="${id}"`);
+            expect(line?.includes("scroll")).toBe(canScroll);
+          }
+          expect(nodes.filter((n) => n.actions.includes("scroll"))).toHaveLength(2);
+        }
+        verify(initial);
+        expect(initial.yaml).toContain("横 0");
+        expect(initial.yaml).toContain("格 0");
+        tapNode(
+          device,
+          requireNode(
+            initial.nodes.find((n) => n.text === "滚至末尾"),
+            "jump",
+          ),
+        );
+        await sleep(450);
+        const end = snapshot("ends");
+        verify(end);
+        expect(end.yaml).toContain("横 7");
+        expect(end.yaml).toContain("格 17");
+      });
+
+      it("keeps pointer interception independent of enabled state and semantic actions", async () => {
+        const { nodes, expand } = await capture("touch");
+        for (const name of ["AbsorbPointer", "FilledButton", "Listener", "IgnorePointer"]) {
+          const target = requireNode(
+            nodes.find(
+              (n) =>
+                n.simpleName === "FilledButton" &&
+                flatten([n]).some((c) => c.text === `底层 ${name}`),
+            ),
+            name,
+          );
+          expect(target.actions).toEqual(["click"]);
+          tapNode(device, target);
+          if (name === "IgnorePointer") {
+            expect(target.visibility).toBeUndefined();
+            continue;
+          }
+          expect(target.visibility).toMatchObject({ kind: "blocked", byName: name });
+          if (target.visibility?.kind !== "blocked") throw new Error(name);
+          const blocker = expand(target.visibility.byId);
+          expect(blocker.simpleName).toBe(name);
+          expect(blocker.visibility.kind).toBe("hidden");
+          expect(blocker.actions).toEqual([]);
+          if (name === "FilledButton") expect(blocker.state.enabled).toBe(false);
+        }
+        await sleep(350);
+        expect(snapshot("tapped").yaml).toContain('"已触发 IgnorePointer"');
       });
 
       it("resolves a hidden blocker in the frozen tree", async () => {
@@ -635,7 +888,11 @@ describe("Android demo App end-to-end", () => {
       });
 
       it("distinguishes cached rows from unbuilt rows", async () => {
-        const { nodes, yaml } = await capture("list");
+        const { nodes, yaml, byClass } = await capture("list");
+        const list = requireNode(byClass("ListView")[0], "scroll host");
+        expect(list.state.scrollable).toBe(true);
+        expect(list.actions).toEqual(["scroll"]);
+        expect(yaml).toContain(`ListView @${list.id} [scroll`);
         expect(nodes.find((n) => n.text === "Item 0")?.visibility?.kind).toBe("offscreen");
         expect(nodes.some((n) => n.text === "Item 499")).toBe(false);
         expect(yaml).toMatch(/\+\d+ above/);
@@ -644,9 +901,17 @@ describe("Android demo App end-to-end", () => {
 
       it.each(["dialog", "sheet", "overlay"])("resolves blockers in %s", async (scene) => {
         const { byClass, yaml } = await capture(scene);
+        expect(byClass("MaterialApp")[0]?.actions).toEqual([]);
         const blocked = byClass("ElevatedButton").filter((n) => n.visibility?.kind === "blocked");
         if (scene === "overlay") expect(blocked.length).toBeGreaterThan(0);
-        else expect(blocked).toHaveLength(5);
+        else {
+          expect(blocked).toHaveLength(5);
+          expect(
+            blocked.some(
+              (n) => n.visibility?.kind === "blocked" && n.visibility.byName === "ModalBarrier",
+            ),
+          ).toBe(true);
+        }
         expect(byClass("FilledButton")[0]?.visibility).toBeUndefined();
         if (scene === "dialog") {
           expect(byClass("FloatingActionButton")[0]?.visibility?.kind).toBe("blocked");

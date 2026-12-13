@@ -87,10 +87,10 @@ DecorView                                  ViewProvider
 
 | 字段 | Android View | Compose 未合并语义 | Flutter |
 |---|---|---|---|
-| `text` | `TextView.text`，含 EditText 当前内容 | `EditableText` 优先，其次 `Text` | `Text.data` 或 `textSpan` 纯文本 |
-| `hint` | `TextView.hint` | placeholder 通常是独立 Text | `TextField.decoration.hintText` |
-| `label` | `contentDescription` 或无障碍补充 | `ContentDescription` | 当前未单独映射 |
-| `value` | 状态描述、滑块或进度值 | `StateDescription` 优先，其次范围进度 | 非密码 TextField 显式控制器的值 |
+| `text` | `TextView.text`，含 EditText 当前内容，缺失时取无障碍文本 | `EditableText` 优先，其次 `Text` | `Text.data` 或 `textSpan` 纯文本 |
+| `hint` | `TextView.hint` 或无障碍提示 | placeholder 通常是独立 Text | `TextField.decoration.hintText` |
+| `label` | `contentDescription` 或无障碍补充 | `ContentDescription` | 本地语义注解显式提供的标签 |
+| `value` | 状态描述、滑块或进度值 | `StateDescription` 优先，其次范围进度 | 非密码 TextField 显式控制器的值或滑块语义值 |
 | `testId` | resource entry 名或适配器覆盖值 | `TestTag` | 本地创建 Widget 的 `ValueKey<String>` |
 
 文字保留在提供它的节点上。View 与 Compose 省略和 `text` 相同的 `label`。子节点文字不会提升到按钮上。
@@ -117,16 +117,25 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 
 ## 5. 各框架采集
 
+以下描述当前实现。跨框架的控件能力识别规则见 [ADR 0006](../adr/0006-control-capabilities.md)。
+
 ### View 与虚拟节点
 
-- 优先匹配 `NodeAdapter`，先沿具体类型和父类查找，再尝试接口匹配。适配器可提供字段和额外子对象，真实直接子 View 不重复加入。普通 View 的 `simpleName` 对匿名类回退到父类短名。
-- 未命中适配器时，读取 TextView、CompoundButton 等内置字段，由 [A11ySupport](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/A11ySupport.kt) 补充进度、状态描述、标签、选中状态或动作。仅在有状态描述、无障碍代理或进度值时读取补充字段。`value` 依次取 View 的 `stateDescription`、无障碍节点的 `stateDescription`、`rangeInfo` 或 `progress/max`。带 `AccessibilityNodeProvider` 的自绘控件可展开独立的 `a11y` 虚拟子树。
+- [ViewProvider](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewProvider.kt) 结合 View 行为、`Checkable` 和无障碍信息采集状态与动作。输入能力来自编辑语义、设置文本动作或编辑器接口。对持有可编辑缓冲区的 TextView 还检查编辑器状态和按键监听器，排除只读字段。禁用节点不提供动作。
+- 四向滚动能力或无障碍滚动动作提供 `scroll`。仅声明为滚动容器时保留 `state.scrollable`。滑块的前进、后退动作可用于调值，不能单独据此标记滚动。遮挡判断另检查点击、长按和触摸监听器。
+- `NodeAdapter` 按具体类型、父类、接口的顺序匹配。命中后，适配器负责描述性字段与额外子对象，宿主状态和动作仍由 SDK 采集。真实子 View 照常遍历，额外子对象取自适配器的 `children`，不会同时展开无障碍虚拟子树。普通 View 的 `simpleName` 对匿名类回退到父类短名。
+- [A11ySupport](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/A11ySupport.kt) 默认直接读取 View。存在无障碍代理、虚拟节点提供方、重写的 `onInitializeAccessibilityNodeInfo` 或 `createAccessibilityNodeInfo` 时，才额外构造宿主无障碍节点。进度控件缺少自身状态描述时也读取该节点，保留系统生成的本地化描述。
+- 方法重写情况按运行时类弱引用缓存，继承的重写同样有效。代理和提供方每次按实例检查。API 29 起直接查询代理。API 26–28 通过字段检查，字段不可访问时仍读取无障碍节点以保留代理语义。
+- 未匹配适配器时，无障碍节点可补充文字、提示和标签。API 36 起读取无障碍节点的三态勾选值，部分勾选时省略 `checked`。`value` 依次取 View 的 `stateDescription`、无障碍节点的 `stateDescription`、`rangeInfo` 或 `progress/max`。
+- 带 `AccessibilityNodeProvider` 的自绘控件通过显式栈按深度优先顺序展开 `a11y` 虚拟子树。同一宿主内按虚拟编号去重，循环引用停止展开。遍历不设固定层数，枚举子节点和出栈时检查取消与超时。已声明的子节点无法读取时整次采集失败。
+- [自绘图表](../../e2e/mobileuse-android-demo-review.html#A20)通过 Android 无障碍接口公开各柱的范围、边界和点击能力。若业务信息只存在于对象属性中，可像[徽章适配器](../../e2e/mobileuse-android-demo-review.html#B06)一样将标题和标签映射到快照。适配器返回的普通虚拟对象沿用父节点边界，动作列表为空。
 - `NodeRegistry.beginSnapshot()` 清空映射并递增代次。对象用身份而非 `equals` 匹配，双向映射使用弱引用。Compose 和无障碍虚拟节点以提供方、宿主身份和局部键区分，当前快照强持有轻量 `NodeHandle`，句柄弱引用宿主。适配器子对象按宿主和对象身份登记。`NodeHandle` 只提供 `target` 和 `isAlive()`，查询冻结快照无需访问实时对象。
 
 ### Compose
 
 [ComposeProvider](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeProvider.kt) 以 `compileOnly` 引入 Compose UI。外层 ComposeView 走原生遍历。实现 `RootForTest` 的 ViewGroup 由 Provider 接管，读取 `semanticsOwner.unmergedRootSemanticsNode`，保留按钮和文字各自的节点。角色明确时命名为 `Compose.<Role>`，否则为 `ComposeNode`。
 
+- 状态来自 `SemanticsProperties`。点击、长按、输入和滚动动作来自 `SemanticsActions`，无需枚举具体的 Composable。
 - 几何以宿主窗口根的屏幕原点为基准。`boundsInWindow` 提供裁剪后区域，未裁剪矩形用 `localToWindow` 映射四角。坐标对象未挂载时退回 `positionInWindow + size`，变换下可能有近似误差。
 - 可见区域继续与外层裁剪区相交。零尺寸节点标记隐藏。无障碍隐藏标志与视觉隐藏分开处理，单独的 `Modifier.alpha(0f)` 可能无法从语义树识别。滚动轴语义或滚动动作提供滚动范围。高绘制序的可交互兄弟节点参与遮挡推断。
 - 枚举内嵌原生 View，按未裁剪屏幕矩形四边分别匹配，容差 2 px。双方唯一匹配时回挂到语义节点，存在歧义或未匹配的 View 统一挂到 Compose 根，每个 View 只出现一次。
