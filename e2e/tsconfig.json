@@ -1,0 +1,5 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "allowJs": true, "allowImportingTsExtensions": true, "noEmit": true },
+  "include": ["android.test.ts", "vitest.config.ts"]
+}

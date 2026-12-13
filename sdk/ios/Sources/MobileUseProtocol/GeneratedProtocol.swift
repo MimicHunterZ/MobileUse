@@ -83,6 +83,7 @@ public struct ScreenInfo: Codable, Equatable, Sendable {
     public let scale: Double
     public let rotation: Int
     public let windowOrigin: Point?
+    public let hasWindowFocus: Bool?
 
     public init(
         width: Int,
@@ -90,7 +91,8 @@ public struct ScreenInfo: Codable, Equatable, Sendable {
         unit: ScreenUnit,
         scale: Double,
         rotation: Int,
-        windowOrigin: Point? = nil
+        windowOrigin: Point? = nil,
+        hasWindowFocus: Bool? = nil
     ) {
         self.width = width
         self.height = height
@@ -98,6 +100,7 @@ public struct ScreenInfo: Codable, Equatable, Sendable {
         self.scale = scale
         self.rotation = rotation
         self.windowOrigin = windowOrigin
+        self.hasWindowFocus = hasWindowFocus
     }
 }
 
@@ -672,11 +675,14 @@ public struct PageNode: Codable, Equatable, Sendable {
 
 public struct UiGetTreeParams: Codable, Equatable, Sendable {
     public let includeHidden: Bool?
+    public let includeWindowFocus: Bool?
 
     public init(
-        includeHidden: Bool? = nil
+        includeHidden: Bool? = nil,
+        includeWindowFocus: Bool? = nil
     ) {
         self.includeHidden = includeHidden
+        self.includeWindowFocus = includeWindowFocus
     }
 }
 

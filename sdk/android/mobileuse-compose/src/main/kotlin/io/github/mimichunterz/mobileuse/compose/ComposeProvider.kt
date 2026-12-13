@@ -62,6 +62,14 @@ private class Entry(
     val role = config.getOrNull(SemanticsProperties.Role)?.toString()
     val name = role?.let { "Compose.$it" } ?: "ComposeNode"
     val actions = config.actions()
+    val textLeaf = children.isEmpty() && config.contains(SemanticsProperties.Text)
+
+    fun isHintFor(editor: Entry): Boolean {
+        if (!textLeaf || actions.isNotEmpty() || NodeActionKind.SET_TEXT !in editor.actions) return false
+        if (editor.config.getOrNull(SemanticsProperties.EditableText)?.text != "") return false
+        return node.layoutInfo.parentInfo === editor.node.layoutInfo.parentInfo &&
+            !visible.empty && visible.intersect(editor.visible) == visible
+    }
 }
 
 internal fun SemanticsConfiguration.actions() = buildList<NodeActionKind> {
@@ -133,19 +141,26 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
         val visibility = if (entry.node.size.width <= 0 || entry.node.size.height <= 0) {
             NodeVisibilityHidden
         } else {
-            current.visibility(entry.bounds, entry.actions.isNotEmpty(), ctx.registry)
+            current.visibility(entry.bounds, entry.actions.isNotEmpty() || entry.textLeaf, ctx.registry)
         }
         val next = if (scrollable && !clip.empty) traversal.copy(scrollBounds = clip) else traversal
         val children = mutableListOf<RawNode>()
         val above = mutableListOf<OverlayBlocker>()
+        var previous: Entry? = null
         for (child in entry.children.asReversed()) {
             if (!ctx.isActive()) return null
-            val childCtx = if (above.isEmpty()) next else next.copy(overlayBlockers = next.overlayBlockers + above)
-            render(child, childCtx)?.let(children::add)
-            if (child.actions.isNotEmpty() && !child.visible.empty) {
-                above.add(OverlayBlocker(child.visible.intersect(traversal.clipRect), child.name) { id(child) })
-            }
+            val childCtx = next.forChild(above)
+            // An empty editor may draw its hint as a separate text sibling underneath.
+            val editor = previous
+            val context = if (editor != null && child.isHintFor(editor) &&
+                above.lastOrNull()?.resolveId?.invoke(ctx.registry) == id(editor)
+            ) {
+                childCtx.copy(overlayBlockers = childCtx.overlayBlockers.dropLast(1))
+            } else childCtx
+            render(child, context)?.let(children::add)
+            previous = child
         }
+        traversal.publishBlockers(clip, entry.name, id, entry.actions.isNotEmpty(), above)
         children.reverse()
         val native = next.copy(clipRect = clip)
         interop[entry.node.id]?.let { native.snapshotChild(it, native)?.let(children::add) }

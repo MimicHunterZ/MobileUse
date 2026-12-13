@@ -25,7 +25,7 @@ import java.util.concurrent.TimeoutException
 /** Discovered through `META-INF/services`; ServiceLoader needs the no-arg constructor. */
 internal class UiModule : MobileUseModule {
     override val name: String = "ui"
-    override val version: Int = 1
+    override val version: Int = 2
     override val methods: List<String> = listOf(GET_TREE)
 
     private lateinit var ctx: MobileUseContext
@@ -109,7 +109,10 @@ internal class UiModule : MobileUseModule {
             val pages = PageCollector.collect(ctx.foregroundTracker, registry)
             checkNotCancelled(cancellation)
             UiGetTreeResult(
-                screen = screen.copy(windowOrigin = origin),
+                screen = screen.copy(
+                    windowOrigin = origin,
+                    hasWindowFocus = if (params.includeWindowFocus == true) windowRoots.any { it.hasWindowFocus() } else null,
+                ),
                 roots = roots,
                 pages = pages,
                 maxLocalId = registry.maxIssuedId,

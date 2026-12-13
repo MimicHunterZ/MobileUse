@@ -21,6 +21,8 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json]
 
 `@ref` 可以指向页面。此时通过 `pages` 中的 `rootId` 展开对应 View 子树。局部结果沿用原 `snapshotId` 和 `snapshotPath`，压缩时仍保留子树内的页面根节点，输出时省略整份 `pages`。想查看**同一份**完整树时直接读取 `snapshotPath`，再执行无引用的 `tree` 会刷新。
 
+Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示采集时至少一个应用窗口是否拥有焦点。所有应用窗口均失焦时，YAML 在顶层显示 `hasWindowFocus: false`。系统权限框、切换窗口等都可能触发失焦。此时先检查设备画面，再决定是否按应用树操作。系统按钮不会出现在应用树内。旧版 SDK 未提供该字段时，焦点状态未知。
+
 ## 2. 引用与文件
 
 - 每个设备上的每个 App 在 `mused` 内存中至多保留一份当前快照。应用内容变化不会改写已发布的记录。要观察滚动、切页或重组后的画面，执行 `muse tree`。
@@ -51,7 +53,7 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json]
 
 ### YAML
 
-默认输出裸 YAML 1.2。顶层包括 `snapshotId`、`snapshotPath`、可选的 `pages` 和 `tree`。节点键用 `<simpleName> @<编号> [元数据]` 表示，省略坐标和 App 信息。元数据按以下顺序排列。
+默认输出裸 YAML 1.2。顶层包括 `snapshotId`、`snapshotPath` 和 `tree`，按需附加 `hasWindowFocus` 和 `pages`。节点键用 `<simpleName> @<编号> [元数据]` 表示，省略坐标和 App 信息。元数据按以下顺序排列。
 
 1. `role`（与类名不同时）、`id`（即 `testId`）、`label`、`hint`、容器自身的 `text`。
 2. `disabled`、`checked` 或 `unchecked`、`selected`、`focused`。全量模式额外显示 `hidden`、`offscreen` 和方向。

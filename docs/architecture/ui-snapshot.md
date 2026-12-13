@@ -99,7 +99,7 @@ DecorView                                  ViewProvider
 
 [WindowRoots](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/WindowRoots.kt) 通过 `WindowManagerGlobal.mViews` 获取 Activity、Dialog、BottomSheetDialog、PopupWindow 等根视图，筛选已挂载、可见、宽高为正的窗口。按 `LayoutParams.type` 稳定升序排列，同类型沿用列表顺序。反射失败或无可用根时回退到生命周期跟踪的 Activity 窗口，可能缺失弹窗。
 
-`UiModule` 在 App 前台且有活动窗口时开始遍历，先记录各窗口矩形，逐个查找与其相交的上层可触摸窗口。遮挡者通过 `OverlayBlocker.resolveId` 按需取号，预扫不占用编号。初始裁剪区为屏幕与窗口的交集。最低层窗口相对屏幕有偏移时，`screen.windowOrigin` 记录该原点。
+`UiModule` 在 App 前台且有活动窗口时开始遍历，先记录各窗口矩形，逐个查找与其相交的上层可触摸窗口。上层窗口通过 `OverlayBlocker.resolveId` 按需取号。请求焦点信息时，`screen.hasWindowFocus` 记录本次枚举到的窗口中是否至少有一个持有焦点。系统权限框不属于应用进程，未获得焦点的应用仍保留自己的树。初始裁剪区为屏幕与窗口的交集。最低层窗口相对屏幕有偏移时，`screen.windowOrigin` 记录该原点。
 
 [ViewGeometry](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/ViewGeometry.kt) 从根视图的屏幕位置逐层计算。无变换时累加子视图 `left/top` 并减去父级滚动量。有缩放或旋转时组合矩阵，映射矩形得到轴对齐包围盒。父容器开启 `clipChildren` 时，后代裁剪区继续与容器边界取交集。
 
@@ -109,9 +109,9 @@ DecorView                                  ViewProvider
 |---|---|
 | `hidden` | View 非 `VISIBLE`、累计透明度低于 0.01 或矩形为空。原生遍历保留该节点，跳过其后代 |
 | `offscreen` | 布局矩形与有效裁剪区无交集。优先相对最近滚动区域判断方向，其次用有效裁剪区或屏幕 |
-| `blocked` | 上层模态窗口遮挡，或可交互节点的可见区域中心落入局部遮挡者范围。`byId` 和 `byName` 标识遮挡者 |
+| `blocked` | 上层模态窗口遮挡，或可交互节点、原生文本及 Compose 文本叶节点的裁剪后中心落入局部遮挡者范围。`byId` 和 `byName` 标识遮挡者 |
 
-上层窗口可触摸、可聚焦且未设置 `FLAG_NOT_TOUCH_MODAL` 时按模态处理。非模态可触摸窗口只提供区域遮挡。View 兄弟节点按 Z 值和原顺序判断覆盖，使用裁剪后矩形。可点击、可长按或有触摸监听器的透明 View 仍可能拦截触摸，仅有焦点能力不会触发该判断。
+上层窗口可触摸、可聚焦且未设置 `FLAG_NOT_TOUCH_MODAL` 时按模态处理。非模态可触摸窗口只提供区域遮挡。View 按 Z 值和原顺序从上到下采集，按原子节点顺序输出。View 与 Compose 共用局部遮挡判断。上层容器自身能拦截触摸时使用其裁剪后的矩形，否则向下层兄弟传递其后代的遮挡矩形。这样可以保留嵌套按钮的引用，同时避免将空白容器整个视为遮挡物。该推断不计算任意形状的剩余可点击区域。可点击、可长按或有触摸监听器的透明 View 仍可能拦截触摸，仅有焦点能力不会触发该判断。
 
 Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEvent`、自定义绘制顺序，以及只有 `pointerInput` 而无语义节点的 Compose 遮罩，可能与实际命中不同。
 
@@ -137,7 +137,7 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 
 - 状态来自 `SemanticsProperties`。点击、长按、输入和滚动动作来自 `SemanticsActions`，无需枚举具体的 Composable。
 - 几何以宿主窗口根的屏幕原点为基准。`boundsInWindow` 提供裁剪后区域，未裁剪矩形用 `localToWindow` 映射四角。坐标对象未挂载时退回 `positionInWindow + size`，变换下可能有近似误差。
-- 可见区域继续与外层裁剪区相交。零尺寸节点标记隐藏。无障碍隐藏标志与视觉隐藏分开处理，单独的 `Modifier.alpha(0f)` 可能无法从语义树识别。滚动轴语义或滚动动作提供滚动范围。高绘制序的可交互兄弟节点参与遮挡推断。
+- 可见区域继续与外层裁剪区相交。零尺寸节点标记隐藏。无障碍隐藏标志与视觉隐藏分开处理，单独的 `Modifier.alpha(0f)` 可能无法从语义树识别。滚动轴语义或滚动动作提供滚动范围。按语义子节点的逆绘制顺序采集。与空编辑框共用布局父节点、紧邻其下且完全位于框内的无动作文本叶节点，视为占位提示，保留其他遮挡判断。跳过 `layoutInfo.isPlaced == false` 的子树，已放置但处于视口外的节点仍按裁剪范围标记。
 - 枚举内嵌原生 View，按未裁剪屏幕矩形四边分别匹配，容差 2 px。双方唯一匹配时回挂到语义节点，存在歧义或未匹配的 View 统一挂到 Compose 根，每个 View 只出现一次。
 
 ### Flutter

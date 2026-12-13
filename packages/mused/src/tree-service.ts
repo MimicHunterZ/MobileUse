@@ -460,6 +460,7 @@ export function serializeTreeYaml(
   const rootMap = new YAMLMap();
   rootMap.add(new Pair("snapshotId", snapshotId));
   if (options.snapshotPath) rootMap.add(new Pair("snapshotPath", options.snapshotPath));
+  if (raw.screen.hasWindowFocus === false) rootMap.add(new Pair("hasWindowFocus", false));
   if (!options.explicitRoot && raw.pages && raw.pages.length > 0) {
     const pageSeq = new YAMLSeq();
     for (const page of raw.pages) {

@@ -91,6 +91,7 @@ export const ScreenInfoSchema = Type.Object(
     scale: Type.Number(),
     rotation: Type.Union([Type.Literal(0), Type.Literal(90), Type.Literal(180), Type.Literal(270)]),
     windowOrigin: Type.Optional(PointSchema),
+    hasWindowFocus: Type.Optional(Type.Boolean()),
   },
   { $id: "ScreenInfo", additionalProperties: false },
 );

@@ -175,7 +175,7 @@ describe("Android demo App end-to-end", () => {
     const parsed = parseYaml(yaml) as { snapshotId: string; tree: unknown[] };
     expect(parsed.tree.length).toBeGreaterThan(0);
     expect(yaml).not.toContain("bounds");
-    expect(yaml).toMatch(/ImageButton @\d+ \[id="back_btn", label="返回", click\]/);
+    expect(yaml).toMatch(/ImageButton @\d+ \[id="back_btn", label="返回", (?:focused, )?click\]/);
     expect(yaml).toMatch(
       /EditText @\d+ \[id="input_user", hint="用户名", [^\]]*setText\]: "alice"/,
     );
@@ -283,6 +283,15 @@ describe("Android demo App end-to-end", () => {
     expect(after.min).toBeGreaterThan(before.max);
   });
 
+  it("reports loss of window focus without hiding the application tree", async () => {
+    await launch(["--ez", "unfocused", "true"]);
+    const yaml = parseYaml(tree());
+    const full = JSON.parse(readFileSync(yaml.snapshotPath, "utf8"));
+    expect(yaml.hasWindowFocus).toBe(false);
+    expect(full.screen.hasWindowFocus).toBe(false);
+    expect(full.tree.length).toBeGreaterThan(0);
+  });
+
   it("applies ancestor transforms, ignores focus-only overlays and scopes virtual IDs", async () => {
     await launch(["--ez", "geometry", "true"]);
     const nodes = flatten(museJson("tree", "--full", "--format", "json").body.data.tree);
@@ -304,6 +313,11 @@ describe("Android demo App end-to-end", () => {
       const { snapshotPath, snapshotId } = parseYaml(yaml);
       const nodes = flatten(JSON.parse(readFileSync(snapshotPath, "utf8")).tree);
       const byTag = (tag: string) => nodes.find((n) => n.testId === tag);
+      expect(requireNode(byTag("search-hint"), "search-hint").visibility).toBeUndefined();
+      expect(byTag("under-title")?.visibility).toMatchObject({
+        kind: "blocked",
+        byId: requireNode(byTag("overlay-target"), "overlay-target").id,
+      });
       const button = byTag("submit");
       expect(button).toMatchObject({
         simpleName: "Compose.Button",
@@ -1007,7 +1021,7 @@ describe("Android demo App end-to-end", () => {
         const hosts = flatten(full.tree).filter((n) => n.simpleName === "FlutterView");
         expect(hosts).toHaveLength(2);
         for (const [i, tag] of ["dual-A", "dual-C"].entries()) {
-          const subtree = flatten([hosts[i]]);
+          const subtree = flatten([requireNode(hosts[i], tag)]);
           expect(subtree.some((n) => n.text === `Snapshot / ${tag}`)).toBe(true);
           const mount = requireNode(
             subtree.find((n) => n.ext?.platformViewId === 0),

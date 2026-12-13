@@ -331,10 +331,11 @@ export class MusedServer {
     timeoutMs: number,
     signal: AbortSignal,
   ): Promise<TreeSnapshot> {
+    const focus = app.hello.modules.some((m) => m.name === "ui" && m.version >= 2);
     return this.registry.snapshotStore(app).refresh(app.connection, signal, () =>
       app.connection.request(
         SdkMethod.UI_GET_TREE,
-        { includeHidden: true },
+        { includeHidden: true, ...(focus && { includeWindowFocus: true }) },
         {
           timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS),
           signal,

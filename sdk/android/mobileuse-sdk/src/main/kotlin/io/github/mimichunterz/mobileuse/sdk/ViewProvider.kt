@@ -111,9 +111,11 @@ internal class ViewProvider(
 
         if (label == text) label = null
         val current = traversal.copy(accumulatedAlpha = effectiveAlpha)
-        val interactive = fields.actions.isNotEmpty() || isTouchBlockingCandidate(view)
-        val visibility = current.visibility(boundsRect, interactive, ctx.registry)
+        val intercepts = isTouchBlockingCandidate(view)
+        val checkOverlay = fields.actions.isNotEmpty() || intercepts || (view is TextView && !text.isNullOrEmpty())
+        val visibility = current.visibility(boundsRect, checkOverlay, ctx.registry)
         val childrenNodes = ArrayList<RawNode>()
+        val above = mutableListOf<OverlayBlocker>()
         if (visibility !is NodeVisibilityHidden && ctx.isActive()) {
             val clip = if (view is ViewGroup && !view.clipChildren) current.clipRect else current.clipRect.intersect(boundsRect)
             val next = current.copy(
@@ -126,23 +128,13 @@ internal class ViewProvider(
             if (view is ViewGroup) {
                 val children = Array(view.childCount) { view.getChildAt(it) }
                 val drawOrder = orderIndicesByDrawZ(FloatArray(children.size) { children[it].z })
-                val positions = IntArray(children.size)
-                val blockers = ArrayList<Pair<Int, OverlayBlocker>>()
+                val nodes = arrayOfNulls<RawNode>(children.size)
                 for (pos in drawOrder.indices.reversed()) {
                     if (!ctx.isActive()) break
                     val index = drawOrder[pos]
-                    positions[index] = pos
-                    val child = children[index]
-                    if (pos == 0 || !isTouchBlockingCandidate(child)) continue
-                    val rect = geometry.child(view, child).bounds.intersect(clip)
-                    if (!rect.empty) blockers.add(pos to OverlayBlocker(rect, resolveSimpleName(child.javaClass)) { it.idFor(child) })
+                    nodes[index] = next.snapshotChild(children[index], next.forChild(above))
                 }
-                for ((index, child) in children.withIndex()) {
-                    if (!ctx.isActive()) break
-                    val above = blockers.takeWhile { it.first > positions[index] }.map { it.second }
-                    val childCtx = if (above.isEmpty()) next else next.copy(overlayBlockers = next.overlayBlockers + above)
-                    next.snapshotChild(child, childCtx)?.let(childrenNodes::add)
-                }
+                nodes.filterNotNullTo(childrenNodes)
             }
             if (matchedAdapter != null) {
                 for (child in matchedAdapter.children(view)) {
@@ -155,6 +147,7 @@ internal class ViewProvider(
             }
         }
 
+        traversal.publishBlockers(boundsRect.intersect(current.clipRect), simpleName, id, intercepts, above)
         return RawNode(
             id = id,
             className = className,

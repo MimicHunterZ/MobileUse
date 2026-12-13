@@ -42,16 +42,30 @@ data class TraversalContext(
     val accumulatedAlpha: Float,
     val modalBlocker: OverlayBlocker?,
     val overlayBlockers: List<OverlayBlocker>,
+    val siblingBlockers: MutableList<OverlayBlocker> = mutableListOf(),
     val snapshotChild: (Any, TraversalContext) -> RawNode?,
 ) {
-    fun visibility(bounds: RectPx, interactive: Boolean, registry: NodeRegistry): NodeVisibility? {
+    fun forChild(above: MutableList<OverlayBlocker>): TraversalContext = copy(
+        overlayBlockers = if (above.isEmpty()) overlayBlockers else overlayBlockers + above,
+        siblingBlockers = above,
+    )
+
+    fun publishBlockers(bounds: RectPx, name: String, id: Int, intercepts: Boolean, descendants: List<OverlayBlocker>) {
+        if (intercepts && !bounds.empty) {
+            siblingBlockers.add(OverlayBlocker(bounds, name) { id })
+        } else {
+            siblingBlockers.addAll(descendants)
+        }
+    }
+
+    fun visibility(bounds: RectPx, checkOverlay: Boolean, registry: NodeRegistry): NodeVisibility? {
         if (accumulatedAlpha < 0.01f || bounds.empty) return NodeVisibilityHidden
         val visible = bounds.intersect(clipRect)
         if (visible.empty) {
             val ref = scrollBounds ?: clipRect.takeUnless { it.empty } ?: screenRect
             return NodeVisibilityOffscreen(bounds.directionFrom(ref))
         }
-        val blocker = modalBlocker ?: if (interactive) {
+        val blocker = modalBlocker ?: if (checkOverlay) {
             overlayBlockers.firstOrNull { it.bounds.containsCenter(visible) }
         } else null
         return blocker?.let { NodeVisibilityBlocked(it.resolveId(registry), it.byName, inferred = true) }

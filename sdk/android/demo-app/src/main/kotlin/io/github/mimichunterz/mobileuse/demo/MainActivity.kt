@@ -20,12 +20,17 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        if (intent.getBooleanExtra("unfocused", false)) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        }
         if (intent.getBooleanExtra("geometry", false)) {
             val group = FrameLayout(this).apply {
                 pivotX = 0f
                 scaleX = 0.5f
                 addView(TextView(context).apply { text = "覆盖目标"; isClickable = true }, 240, 90)
-                addView(View(context).apply { alpha = 0f; isClickable = true }, 240, 90)
+                addView(FrameLayout(context).apply {
+                    addView(View(context).apply { alpha = 0f; isClickable = true }, 240, 90)
+                }, 240, 90)
                 addView(View(context).apply { isFocusable = true }, 240, 90)
             }
             setContentView(LinearLayout(this).apply {

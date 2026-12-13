@@ -82,12 +82,12 @@ SDK 发出 [`session.hello`](../protocol/schema/session.ts)，声明协议版本
   "device": {"osVersion": "15", "model": "Pixel 8", "simulatorUdid": null},
   "screen": {"width": 1080, "height": 2400, "unit": "px", "scale": 2.625, "rotation": 0},
   "modules": [
-    {"name": "ui", "version": 1, "methods": ["getTree"]}
+    {"name": "ui", "version": 2, "methods": ["getTree"]}
   ]
 }
 ```
 
-协议兼容时 `mused` 回复 `session.welcome`。版本不兼容时回复 `session.reject` 并关闭会话。调用前检查 `modules`，缺少目标能力时返回 `UNSUPPORTED`。握手里的 `screen` 是初始值，每次 `ui.getTree` 都重新读取。
+协议兼容时 `mused` 回复 `session.welcome`。版本不兼容时回复 `session.reject` 并关闭会话。调用前检查 `modules`，缺少目标能力时返回 `UNSUPPORTED`。握手里的 `screen` 是初始值，每次 `ui.getTree` 都重新读取。Android 的 `ui` 模块从版本 2 开始支持 `includeWindowFocus`。新版 `mused` 仅向声明版本 2 及以上的模块请求窗口焦点。未请求时 SDK 省略该字段，保持与旧客户端兼容。
 
 `mused` 定期发送 `ping`，SDK 回复 `pong`。SDK 维持单个活跃会话，新连接替换旧会话。心跳超时或连接关闭时，守护进程清理注册信息和转发，作废对应快照。下次访问时重新发现应用。
 

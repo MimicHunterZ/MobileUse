@@ -132,7 +132,8 @@ public data class ScreenInfo(
     public val unit: ScreenUnit,
     public val scale: Double,
     public val rotation: Int,
-    public val windowOrigin: Point? = null
+    public val windowOrigin: Point? = null,
+    public val hasWindowFocus: Boolean? = null
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
@@ -142,6 +143,7 @@ public data class ScreenInfo(
         map["scale"] = JsonNumber.of(scale)
         map["rotation"] = JsonNumber.of(rotation)
         windowOrigin?.let { map["windowOrigin"] = it.toJson() }
+        hasWindowFocus?.let { map["hasWindowFocus"] = JsonBool(it) }
         return JsonObject(map)
     }
 
@@ -154,7 +156,8 @@ public data class ScreenInfo(
                 unit = ScreenUnit.fromJson(obj.require("unit", "ScreenInfo")),
                 scale = JsonCodec.asDouble(obj.require("scale", "ScreenInfo"), "ScreenInfo.scale"),
                 rotation = JsonCodec.asInt(obj.require("rotation", "ScreenInfo"), "ScreenInfo.rotation"),
-                windowOrigin = obj.entries["windowOrigin"]?.takeUnless { it is JsonNull }?.let { Point.fromJson(it) }
+                windowOrigin = obj.entries["windowOrigin"]?.takeUnless { it is JsonNull }?.let { Point.fromJson(it) },
+                hasWindowFocus = obj.entries["hasWindowFocus"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "ScreenInfo.hasWindowFocus") }
             )
         }
     }
@@ -806,11 +809,13 @@ public data class PageNode(
 }
 
 public data class UiGetTreeParams(
-    public val includeHidden: Boolean? = null
+    public val includeHidden: Boolean? = null,
+    public val includeWindowFocus: Boolean? = null
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         includeHidden?.let { map["includeHidden"] = JsonBool(it) }
+        includeWindowFocus?.let { map["includeWindowFocus"] = JsonBool(it) }
         return JsonObject(map)
     }
 
@@ -818,7 +823,8 @@ public data class UiGetTreeParams(
         public fun fromJson(value: JsonValue): UiGetTreeParams {
             val obj = JsonCodec.asObject(value, "UiGetTreeParams")
             return UiGetTreeParams(
-                includeHidden = obj.entries["includeHidden"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.includeHidden") }
+                includeHidden = obj.entries["includeHidden"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.includeHidden") },
+                includeWindowFocus = obj.entries["includeWindowFocus"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.includeWindowFocus") }
             )
         }
     }

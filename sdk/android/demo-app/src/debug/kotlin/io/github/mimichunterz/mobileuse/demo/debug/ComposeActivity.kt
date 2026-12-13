@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.Button
 import androidx.compose.material.Switch
 import androidx.compose.material.Text
@@ -59,6 +60,17 @@ class ComposeActivity : ComponentActivity() {
                             modifier = Modifier.size(140.dp, 55.dp).testTag("partial"),
                         )
                         Text("裁剪行", Modifier.testTag("clipped"))
+                    }
+                    Box {
+                        Text("下层标题", Modifier.size(140.dp, 36.dp).testTag("under-title"))
+                        Box(Modifier.testTag("overlay-container")) {
+                            Text("搜索设置", Modifier.testTag("search-hint"))
+                            BasicTextField(
+                                value = "",
+                                onValueChange = {},
+                                modifier = Modifier.size(140.dp, 36.dp).testTag("overlay-target"),
+                            )
+                        }
                     }
                     LazyColumn(Modifier.height(90.dp).testTag("list")) {
                         items(20) { Text("条目$it", Modifier.height(30.dp)) }

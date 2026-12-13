@@ -139,6 +139,7 @@ export const PageNodeSchema: TSchema = Type.Recursive(
 export const UiGetTreeParamsSchema = Type.Object(
   {
     includeHidden: Type.Optional(Type.Boolean()),
+    includeWindowFocus: Type.Optional(Type.Boolean()),
   },
   { $id: "UiGetTreeParams", additionalProperties: false },
 );
