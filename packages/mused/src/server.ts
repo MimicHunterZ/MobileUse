@@ -15,7 +15,6 @@ import {
   type FindParams,
   FindParamsSchema,
   type FindResult,
-  isUiGetTreeResult,
   type JsonValue,
   type LockAcquireParams,
   LockAcquireParamsSchema,
@@ -41,12 +40,7 @@ import { findNodes } from "./find.ts";
 import { LockManager } from "./lock-manager.ts";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
 import { type ConnectedApp, Registry } from "./registry.ts";
-import {
-  serializeTreeJson,
-  serializeTreeYaml,
-  subtree,
-  type TreeSnapshot,
-} from "./tree-service.ts";
+import { serializeTreeJson, serializeTreeYaml, type TreeSnapshot } from "./tree-service.ts";
 
 export const MUSED_VERSION = "0.1.0";
 
@@ -100,7 +94,7 @@ export class MusedServer {
 
   constructor(options: MusedServerOptions = {}) {
     this.paths = options.paths ?? resolveMusePaths();
-    this.registry = new Registry();
+    this.registry = new Registry(this.paths.artifactsDir);
     this.locks = new LockManager();
     const backend = options.backend ?? new AdbBackend();
     this.appLink = new AppLink(backend, this.registry, {
@@ -303,10 +297,12 @@ export class MusedServer {
   /** Validates & renews the lock, then runs `fn` on the device queue with the resolved app. */
   private withApp<T>(
     params: { lock?: string; device?: string; app?: string },
+    signal: AbortSignal,
     fn: (app: ConnectedApp) => Promise<T>,
   ): Promise<T> {
     const deviceId = this.locks.requireAndRenew(params.lock, params.device);
     return this.locks.enqueue(deviceId, async () => {
+      signal.throwIfAborted();
       let app: ConnectedApp;
       try {
         app = this.registry.resolveApp(deviceId, params.app);
@@ -330,36 +326,21 @@ export class MusedServer {
     });
   }
 
-  private async capture(
+  private capture(
     app: ConnectedApp,
     timeoutMs: number,
     signal: AbortSignal,
   ): Promise<TreeSnapshot> {
-    this.registry.invalidateSnapshot(app);
-    const raw = await app.connection.request(
-      SdkMethod.UI_GET_TREE,
-      { includeHidden: true },
-      {
-        timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS),
-        signal,
-      },
+    return this.registry.snapshotStore(app).refresh(app.connection, signal, () =>
+      app.connection.request(
+        SdkMethod.UI_GET_TREE,
+        { includeHidden: true },
+        {
+          timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS),
+          signal,
+        },
+      ),
     );
-    if (!isUiGetTreeResult(raw))
-      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK tree");
-    if (raw.truncated) throw new RpcProtocolError("TIMEOUT", "SDK returned an incomplete tree");
-    const space = this.registry.refSpace(app);
-    space.begin(app.connection);
-    try {
-      return await this.registry.saveSnapshot(
-        app,
-        space.globalize(raw),
-        this.paths.artifactsDir,
-        signal,
-      );
-    } catch (err) {
-      if (space.hasSnapshot(app.connection)) this.registry.invalidateSnapshot(app);
-      throw err;
-    }
   }
 
   private async handleTreeGet(
@@ -371,15 +352,14 @@ export class MusedServer {
     const full = params.full === true;
     const format = params.format ?? "yaml";
 
-    return this.withApp(params, async (app) => {
-      const snap =
-        rootId === undefined
-          ? await this.capture(app, timeoutMs, signal)
-          : this.registry.currentSnapshot(app);
-      if (!snap) throw new RpcProtocolError("STALE_REF", "No current snapshot; run tree");
-      if (rootId !== undefined) this.registry.refSpace(app).toLocal(app.connection, rootId);
-      const tree = rootId === undefined ? snap.raw : subtree(snap.raw, rootId);
-      const { snapshotId, snapshotPath } = snap;
+    return this.withApp(params, signal, async (app) => {
+      const {
+        raw: tree,
+        snapshotId,
+        snapshotPath,
+      } = rootId === undefined
+        ? await this.capture(app, timeoutMs, signal)
+        : this.registry.snapshotStore(app).resolve(app.connection, rootId);
       const options = { full, depth, explicitRoot: rootId !== undefined, snapshotPath };
       if (format === "json")
         return { ...serializeTreeJson(snapshotId, tree, options), snapshotPath };
@@ -407,9 +387,10 @@ export class MusedServer {
         "find needs at least one of text, --class or --id",
       );
     }
-    return this.withApp(params, async (app) => {
+    return this.withApp(params, signal, async (app) => {
       const { raw, snapshotId, snapshotPath } =
-        this.registry.currentSnapshot(app) ?? (await this.capture(app, timeoutMs, signal));
+        this.registry.snapshotStore(app).current(app.connection) ??
+        (await this.capture(app, timeoutMs, signal));
       return { snapshotId, snapshotPath, matches: findNodes(raw, params) };
     });
   }

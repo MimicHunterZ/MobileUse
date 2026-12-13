@@ -272,17 +272,13 @@ export class RpcConnection {
       let parsed: unknown;
       try {
         parsed = JSON.parse(payload.toString("utf8"));
+        if (!isRpcMessage(parsed))
+          throw new Error("Received frame does not match RpcMessage schema");
       } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
         const error = new Error(
-          `Invalid JSON frame: ${err instanceof Error ? err.message : String(err)}`,
+          err instanceof SyntaxError ? `Invalid JSON frame: ${message}` : message,
         );
-        this.onProtocolError?.(error);
-        this.close(error);
-        return;
-      }
-
-      if (!isRpcMessage(parsed)) {
-        const error = new Error("Received frame does not match RpcMessage schema");
         this.onProtocolError?.(error);
         this.close(error);
         return;

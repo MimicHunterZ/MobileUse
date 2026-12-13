@@ -255,8 +255,13 @@ async function startFakeSdk(
 }
 
 describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
-  it("invalidates the active RefSpace snapshot on unregisterApp while keeping nextRef", () => {
-    const registry = new Registry();
+  it("invalidates on disconnect and failed refresh while keeping nextRef", async ({
+    onTestFinished,
+  }) => {
+    const dir = mkdtempSync(join(tmpdir(), "muse-snapshots-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const registry = new Registry(dir);
+    const signal = new AbortController().signal;
     const conn1 = new RpcConnection(new PassThrough());
     const app1 = {
       socketKey: "emu:mobileuse_1001",
@@ -268,14 +273,13 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     };
     registry.registerApp(app1);
 
-    const space = registry.refSpace(app1);
-    space.begin(conn1);
-    space.globalize(sampleTree());
-    expect(space.hasSnapshot(conn1)).toBe(true);
+    const store = registry.snapshotStore(app1);
+    const first = await store.refresh(conn1, signal, async () => sampleTree());
+    expect(store.current(conn1)).toBe(first);
 
     registry.unregisterApp(app1.socketKey);
-    expect(space.hasSnapshot(conn1)).toBe(false);
-    expect(codeOf(() => space.toLocal(conn1, 1))).toBe("STALE_REF");
+    expect(store.current(conn1)).toBeUndefined();
+    expect(codeOf(() => store.resolve(conn1, 1))).toBe("STALE_REF");
 
     const conn2 = new RpcConnection(new PassThrough());
     const app2 = {
@@ -287,13 +291,24 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       connection: conn2,
     };
     registry.registerApp(app2);
-    const sameSpace = registry.refSpace(app2);
-    sameSpace.begin(conn2);
-    expect(sameSpace.globalize(sampleTree()).roots[0]?.id).toBe(4);
-    conn2.close();
+    const next = registry.snapshotStore(app2);
+    const second = await next.refresh(conn2, signal, async () => sampleTree());
+    expect(second.raw.roots[0]?.id).toBe(4);
+    expect(codeOf(() => next.resolve(conn2, 1))).toBe("STALE_REF");
+    next.invalidate(conn1);
+    expect(next.current(conn2)).toBe(second);
+    await expect(
+      next.refresh(conn2, signal, async () => ({ ...sampleTree(), truncated: true })),
+    ).rejects.toMatchObject({ code: "TIMEOUT" });
+    expect(codeOf(() => next.resolve(conn2, 4))).toBe("STALE_REF");
+
+    const late = next.refresh(conn2, signal, async () => sampleTree());
+    registry.unregisterApp(app2.socketKey);
+    await expect(late).rejects.toMatchObject({ code: "DISCONNECTED" });
+    expect(next.current(conn2)).toBeUndefined();
   });
 
-  it("triggers on-demand scanApps when requesting a newly launched second app", async () => {
+  it("preserves refs after queued cancellation and discovers a newly launched second app", async () => {
     const tmpHome = mkdtempSync(join(tmpdir(), "muse-multi-app-"));
     const sdkA = await startFakeSdk("com.example.a", 1001);
     const sdkB = await startFakeSdk("com.example.b", 1002);
@@ -353,6 +368,21 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
         app: "com.example.a",
       })) as { yaml: string };
       expect(treeA.yaml).toContain('"com.example.a"');
+
+      await daemon.locks.enqueue("emulator-5554", async () => {
+        const controller = new AbortController();
+        const queued = cli.request(
+          DaemonMethod.TREE_GET,
+          { lock: lock.lockId },
+          { signal: controller.signal },
+        );
+        // A status round trip on the same socket orders cancellation before the queue resumes.
+        controller.abort();
+        await expect(queued).rejects.toThrow(/cancelled/);
+        await cli.request(DaemonMethod.DAEMON_STATUS, {});
+      });
+      const same = await cli.request(DaemonMethod.TREE_GET, { lock: lock.lockId, rootId: 1 });
+      expect(same).toMatchObject({ snapshotId: "snap_01" });
 
       // Launch App B while App A is already connected on the same device.
       activeSockets = [

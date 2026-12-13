@@ -36,7 +36,7 @@ export function subtree(raw: UiGetTreeResult, ref: number): UiGetTreeResult {
       kind: "node",
       ref: `@${ref}`,
     });
-  return { screen: raw.screen, roots: [root] };
+  return { screen: raw.screen, roots: [root], pages: raw.pages };
 }
 
 interface TreeCounters {
@@ -398,30 +398,35 @@ function formatNodeKey(display: DisplayNode, full: boolean, hasChildren: boolean
   return meta.length > 0 ? `${base} [${meta.join(", ")}]` : base;
 }
 
-function buildYamlNode(display: DisplayNode, full: boolean): YAMLMap | Scalar {
-  const hasChildren = display.children.length > 0;
-  const key = formatNodeKey(display, full, hasChildren);
+const yamlOptions = { lineWidth: 0, doubleQuotedAsJSON: true };
 
-  if (hasChildren) {
-    const seq = new YAMLSeq();
-    for (const child of display.children) {
-      seq.add(buildYamlNode(child, full));
+function serializeYamlTree(roots: DisplayNode[], full: boolean): string {
+  if (!roots.length) return "tree: []\n";
+  const lines = ["tree:\n"];
+  const pending = roots.map((display) => ({ display, indent: "  " })).reverse();
+  // Serialize one row at a time so YAML recursion does not grow with Element depth.
+  for (let item = pending.pop(); item; item = pending.pop()) {
+    const { display, indent } = item;
+    const hasChildren = display.children.length > 0;
+    const key = formatNodeKey(display, full, hasChildren);
+    const text = hasChildren || display.collapsedBlocked ? undefined : getDisplayText(display.node);
+    const row = new YAMLSeq();
+    if (hasChildren || text !== undefined) {
+      const value = new Scalar(text === undefined ? null : truncateText(text));
+      if (text !== undefined) value.type = Scalar.QUOTE_DOUBLE;
+      const map = new YAMLMap();
+      map.add(new Pair(key, value));
+      row.add(map);
+    } else {
+      row.add(new Scalar(key));
     }
-    const map = new YAMLMap();
-    map.add(new Pair(key, seq));
-    return map;
+    const yaml = new Document(row).toString({ ...yamlOptions, nullStr: "", blockQuote: false });
+    lines.push(indent, yaml.replace(/\n(?=.)/g, `\n${indent}`));
+    for (const child of display.children.toReversed()) {
+      pending.push({ display: child, indent: `${indent}    ` });
+    }
   }
-
-  const text = getDisplayText(display.node);
-  if (text !== undefined && !display.collapsedBlocked) {
-    const val = new Scalar(truncateText(text));
-    val.type = Scalar.QUOTE_DOUBLE;
-    const map = new YAMLMap();
-    map.add(new Pair(key, val));
-    return map;
-  }
-
-  return new Scalar(key);
+  return lines.join("");
 }
 
 function buildYamlPageNode(page: PageNode): YAMLMap | Scalar {
@@ -455,7 +460,7 @@ export function serializeTreeYaml(
   const rootMap = new YAMLMap();
   rootMap.add(new Pair("snapshotId", snapshotId));
   if (options.snapshotPath) rootMap.add(new Pair("snapshotPath", options.snapshotPath));
-  if (raw.pages && raw.pages.length > 0) {
+  if (!options.explicitRoot && raw.pages && raw.pages.length > 0) {
     const pageSeq = new YAMLSeq();
     for (const page of raw.pages) {
       pageSeq.add(buildYamlPageNode(page));
@@ -465,14 +470,7 @@ export function serializeTreeYaml(
   if (raw.truncated) {
     rootMap.add(new Pair("truncated", true));
   }
-  const seq = new YAMLSeq();
-  for (const item of displayRoots) {
-    seq.add(buildYamlNode(item, full));
-  }
-  rootMap.add(new Pair("tree", seq));
-
-  const doc = new Document(rootMap);
-  return doc.toString({ lineWidth: 0, doubleQuotedAsJSON: true });
+  return new Document(rootMap).toString(yamlOptions) + serializeYamlTree(displayRoots, full);
 }
 
 function scaleRectToPixels(rect: Rect, screen: ScreenInfo): Rect {
@@ -564,7 +562,7 @@ export function serializeTreeJson(
   return {
     snapshotId,
     screen: scaleScreenToPixels(raw.screen),
-    ...(raw.pages && raw.pages.length > 0 ? { pages: raw.pages } : {}),
+    ...(!options.explicitRoot && raw.pages && raw.pages.length > 0 ? { pages: raw.pages } : {}),
     tree: displayRoots.map((r) => toJsonTreeNode(r, raw.screen)),
     ...(Object.keys(counters).length > 0 ? { counters } : {}),
     ...(raw.truncated ? { truncated: true } : {}),

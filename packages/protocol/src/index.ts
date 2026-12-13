@@ -1,4 +1,5 @@
 import type { TSchema } from "@sinclair/typebox";
+import { TypeCompiler } from "@sinclair/typebox/compiler";
 import { Value } from "@sinclair/typebox/value";
 import {
   type RpcCancel,
@@ -60,8 +61,11 @@ export function validateSchema<T>(
   return { ok: false, errors };
 }
 
+const rpcMessage = TypeCompiler.Compile(RpcMessageSchema);
+const uiGetTreeResult = TypeCompiler.Compile(UiGetTreeResultSchema);
+
 export function isRpcMessage(value: unknown): value is RpcMessage {
-  return Value.Check(RpcMessageSchema, value);
+  return rpcMessage.Check(value);
 }
 
 export function isSessionHelloParams(value: unknown): value is SessionHelloParams {
@@ -69,5 +73,5 @@ export function isSessionHelloParams(value: unknown): value is SessionHelloParam
 }
 
 export function isUiGetTreeResult(value: unknown): value is UiGetTreeResult {
-  return Value.Check(UiGetTreeResultSchema, value);
+  return uiGetTreeResult.Check(value);
 }

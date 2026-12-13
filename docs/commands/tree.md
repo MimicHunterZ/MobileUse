@@ -19,12 +19,12 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json]
 | `muse tree @12 --full --format json` | 当前快照 | 展开该节点的已采集后代，包含坐标、状态和扩展字段 |
 | `muse find --class InkWell` | 当前完整树，无快照时先采集一次 | 搜索包括折叠、隐藏和视口外节点在内的全部已采集节点 |
 
-`@ref` 可以指向页面。此时通过 `pages` 中的 `rootId` 展开对应 View 子树。局部结果沿用原 `snapshotId` 和 `snapshotPath`，省略整份 `pages`。想查看**同一份**完整树时直接读取 `snapshotPath`，再执行无引用的 `tree` 会刷新。
+`@ref` 可以指向页面。此时通过 `pages` 中的 `rootId` 展开对应 View 子树。局部结果沿用原 `snapshotId` 和 `snapshotPath`，压缩时仍保留子树内的页面根节点，输出时省略整份 `pages`。想查看**同一份**完整树时直接读取 `snapshotPath`，再执行无引用的 `tree` 会刷新。
 
 ## 2. 引用与文件
 
 - 每个设备上的每个 App 在 `mused` 内存中至多保留一份当前快照。应用内容变化不会改写已发布的记录。要观察滚动、切页或重组后的画面，执行 `muse tree`。
-- 请求 SDK 前即作废旧引用。刷新失败也不会恢复原快照。App 断连后旧引用失效，重连后编号继续递增。`mused` 重启后计数器重置，应重新采集并只使用新返回的引用。
+- 在排队或查找 App 期间取消刷新，当前引用仍有效。开始刷新时，在请求 SDK 前作废旧引用。此后取消或失败都不会恢复原快照。App 断连后旧引用失效，重连后编号继续递增。`mused` 重启后计数器重置，应重新采集并只使用新返回的引用。
 - 每次完整采集在压缩和限深前写入 `$MUSE_HOME/artifacts/tree-<毫秒时间戳>-<UUID>.json`。`MUSE_HOME` 默认为 `~/.mobileuse`。目录按时间保留最近 20 份快照文件，清理时额外保护各 App 的当前文件。历史文件可供查阅，不能恢复已失效的引用。
 
 ## 3. 压缩与深度

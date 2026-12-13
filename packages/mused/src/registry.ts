@@ -1,17 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
-import type {
-  AppView,
-  SessionHelloParams,
-  UiGetTreeResult,
-} from "@mimichunterz/mobileuse-protocol";
+import type { AppView, SessionHelloParams } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice, ForwardHandle } from "./adb-backend.ts";
-import { RefSpace } from "./ref-space.ts";
-import { serializeTreeJson, type TreeSnapshot } from "./tree-service.ts";
-
-const MAX_SNAPSHOT_FILES = 20;
+import { resolveMusePaths } from "./paths.ts";
+import { SnapshotStore } from "./snapshot-store.ts";
 
 export interface ConnectedApp {
   /** Stable key for socket connection (`<deviceId>:<socketName>`). */
@@ -29,10 +20,10 @@ export type AppSummaryView = AppView;
 export class Registry {
   private readonly devices = new Map<string, DiscoveredDevice>();
   private readonly appsBySocketKey = new Map<string, ConnectedApp>();
-  private readonly snapshots = new Map<string, TreeSnapshot>();
-  private readonly sequences = new Map<string, number>();
-  /** Keyed by `<deviceId>/<appId>` (no pid) so numbering keeps increasing across App restarts. */
-  private readonly refSpaces = new Map<string, RefSpace>();
+  private readonly stores = new Map<string, SnapshotStore>();
+  private readonly activeSnapshotPaths = new Set<string>();
+
+  constructor(private readonly artifactsDir = resolveMusePaths().artifactsDir) {}
 
   public updateDevices(list: DiscoveredDevice[]): void {
     const nextIds = new Set(list.map((d) => d.id));
@@ -99,10 +90,7 @@ export class Registry {
     const existing = this.appsBySocketKey.get(socketKey);
     if (!existing) return;
     this.appsBySocketKey.delete(socketKey);
-    const space = this.refSpaces.get(`${existing.deviceId}/${existing.appId}`);
-    if (space?.hasSnapshot(existing.connection)) {
-      this.invalidateSnapshot(existing);
-    }
+    this.stores.get(this.appSnapshotKey(existing))?.invalidate(existing.connection);
     existing.connection.close();
     void existing.forward?.close();
   }
@@ -190,60 +178,14 @@ export class Registry {
     return single;
   }
 
-  public invalidateSnapshot(app: ConnectedApp): void {
-    this.refSpace(app).invalidate();
-    this.snapshots.delete(this.appSnapshotKey(app));
-  }
-
-  public currentSnapshot(app: ConnectedApp): TreeSnapshot | undefined {
-    if (this.refSpace(app).hasSnapshot(app.connection))
-      return this.snapshots.get(this.appSnapshotKey(app));
-  }
-
-  public async saveSnapshot(
-    app: ConnectedApp,
-    raw: UiGetTreeResult,
-    dir: string,
-    signal: AbortSignal,
-  ): Promise<TreeSnapshot> {
+  public snapshotStore(app: ConnectedApp): SnapshotStore {
     const key = this.appSnapshotKey(app);
-    const seq = (this.sequences.get(key) ?? 0) + 1;
-    const snapshotId = `snap_${String(seq).padStart(2, "0")}`;
-    const capturedAt = Date.now();
-    const snapshotPath = resolve(dir, `tree-${capturedAt}-${randomUUID()}.json`);
-    const data = { capturedAt, ...serializeTreeJson(snapshotId, raw, { full: true }) };
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    await writeFile(snapshotPath, JSON.stringify(data), { flag: "wx", mode: 0o600, signal });
-    signal.throwIfAborted();
-    if (!this.refSpace(app).hasSnapshot(app.connection))
-      throw new RpcProtocolError("DISCONNECTED", "App disconnected during capture");
-    const snap = { snapshotId, snapshotPath, raw };
-    this.sequences.set(key, seq);
-    this.snapshots.set(key, snap);
-    void this.pruneSnapshots(dir).catch(() => {});
-    return snap;
-  }
-
-  private async pruneSnapshots(dir: string): Promise<void> {
-    const files = (await readdir(dir))
-      .filter((name) => /^tree-\d{13}-[a-f0-9-]{36}\.json$/.test(name))
-      .sort()
-      .reverse();
-    const active = new Set(Array.from(this.snapshots.values(), (s) => s.snapshotPath));
-    for (const name of files.slice(MAX_SNAPSHOT_FILES)) {
-      const path = resolve(dir, name);
-      if (!active.has(path)) await unlink(path).catch(() => {});
+    let store = this.stores.get(key);
+    if (!store) {
+      store = new SnapshotStore(this.artifactsDir, this.activeSnapshotPaths);
+      this.stores.set(key, store);
     }
-  }
-
-  public refSpace(app: ConnectedApp): RefSpace {
-    const key = `${app.deviceId}/${app.appId}`;
-    let space = this.refSpaces.get(key);
-    if (!space) {
-      space = new RefSpace();
-      this.refSpaces.set(key, space);
-    }
-    return space;
+    return store;
   }
 
   private appSnapshotKey(app: ConnectedApp): string {

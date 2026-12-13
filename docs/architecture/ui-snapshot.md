@@ -137,12 +137,14 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 
 ## 6. 引用与快照生命周期
 
-[server.ts](../../packages/mused/src/server.ts) 在请求 SDK 前作废旧快照。响应通过协议校验后，[RefSpace](../../packages/mused/src/ref-space.ts) 按 `<deviceId>/<appId>` 管理编号区间，当前区间绑定产出快照的 App 连接。
+[Registry](../../packages/mused/src/registry.ts) 按 `<deviceId>/<appId>` 管理 [SnapshotStore](../../packages/mused/src/snapshot-store.ts)。每个实例负责该 App 的刷新、发布、引用查询与失效，内部的 [RefSpace](../../packages/mused/src/ref-space.ts) 管理编号区间和连接归属。
+
+[server.ts](../../packages/mused/src/server.ts) 在请求出队时检查取消状态。`SnapshotStore` 在开始刷新前再次检查，覆盖等待 App 发现期间发生的取消。此前取消的请求保留当前快照。开始刷新后，先作废旧快照，再请求 SDK。
 
 - SDK 本地编号每次从 1 开始。`base = nextRef`，`ref = base + localId - 1`。节点、页面、`rootId`、`visibility.byId` 同步换算。`maxLocal` 取 SDK 上报值与响应中出现的最大编号两者的较大值。`nextRef = base + maxLocal`。
 - 只有实际返回的节点和页面进入可查询编号集合。低于当前区间、无当前快照或连接已更换时返回 `STALE_REF`。编号越界或区间内没有对应实体时返回 `NOT_FOUND`。
-- [Registry](../../packages/mused/src/registry.ts) 写入完整 JSON，确认连接仍有效后发布 `snapshotId`、`snapshotPath` 和完整树。每个 App 在内存中至多保留一份。失败时旧快照不会恢复。App 断连后保留编号进度，`mused` 重启后计数器重置。
-- `tree @ref` 和 `find` 共享当前树。展示层按需折叠、限深和序列化，保留节点使用相同编号。文件保留与查询细节见 [命令契约](../commands/tree.md)。
+- `SnapshotStore` 校验响应并换算引用，写入完整 JSON，再次确认请求未取消且连接仍有效后发布 `snapshotId`、`snapshotPath` 和完整树。每个 App 在内存中至多保留一份。失败时旧快照不会恢复。App 断连后保留编号进度，`mused` 重启后计数器重置。
+- `tree @ref` 和 `find` 共享当前树。局部展开时仍使用整份快照的页面根编号决定哪些节点需要保留，输出时省略 `pages`。文件保留与查询细节见 [命令契约](../commands/tree.md)。
 
 ## 7. 设备验收
 

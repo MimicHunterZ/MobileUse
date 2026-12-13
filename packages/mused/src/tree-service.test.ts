@@ -1,7 +1,7 @@
 import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { serializeTreeJson, serializeTreeYaml } from "./tree-service.ts";
+import { serializeTreeJson, serializeTreeYaml, subtree } from "./tree-service.ts";
 
 const baseScreen = {
   width: 1080,
@@ -96,6 +96,17 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     expect(() => parseYaml(yaml)).not.toThrow();
     expect(yaml).toContain("DecorView @1 [+6 folded]:");
     expect(yaml).toContain('Button @10 [click]: "确认"');
+  });
+
+  it("renders a full deep Flutter tree through its last leaf", () => {
+    let root = makeNode({ id: 1000, origin: "flutter", simpleName: "Text", text: "底部" });
+    for (let id = 999; id > 0; id--) {
+      root = makeNode({ id, origin: "flutter", simpleName: "Padding", children: [root] });
+    }
+    const raw = { screen: baseScreen, roots: [root] };
+    const yaml = serializeTreeYaml("snap_deep", raw, { full: true });
+    expect(yaml.match(/- Padding @/g)).toHaveLength(999);
+    expect(yaml.endsWith('    - Text @1000: "底部"\n')).toBe(true);
   });
 
   it("collapses blocked modal layer and counts hidden/offscreen/deeper nodes", () => {
@@ -314,6 +325,15 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     expect(yaml).toContain("FrameLayout @2:");
     const json = serializeTreeJson("snap_07", raw);
     expect(json.pages).toEqual(raw.pages);
+
+    const local = subtree(raw, 10);
+    const options = { explicitRoot: true };
+    const localYaml = serializeTreeYaml("snap_07", local, options);
+    expect(localYaml).toContain("FrameLayout @2:");
+    expect(parseYaml(localYaml)).not.toHaveProperty("pages");
+    const localJson = serializeTreeJson("snap_07", local, options);
+    expect(localJson.tree).toEqual(json.tree);
+    expect(localJson).not.toHaveProperty("pages");
   });
 
   it("keeps provider mount points on origin transition while folding same-origin pure layout nodes", () => {

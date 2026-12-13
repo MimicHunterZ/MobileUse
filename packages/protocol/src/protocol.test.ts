@@ -41,6 +41,25 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     expect(isUiGetTreeResult(fixture.uiGetTreeResult)).toBe(true);
   });
 
+  it("checks deeply nested UI responses down to the leaf", () => {
+    const leaf = {
+      id: 1,
+      origin: "flutter",
+      className: "flutter.Text",
+      simpleName: "Text",
+      bounds: { x: 0, y: 0, width: 1, height: 1 },
+      state: { enabled: true },
+      actions: [] as string[],
+    };
+    let root: unknown = leaf;
+    for (let id = 2; id <= 1000; id++) root = { ...leaf, id, actions: [], children: [root] };
+    const result = { ...(fixture.uiGetTreeResult as object), roots: [root] };
+    expect(isRpcMessage({ id: "1", result })).toBe(true);
+    expect(isUiGetTreeResult(result)).toBe(true);
+    leaf.actions.push("invalid");
+    expect(isUiGetTreeResult(result)).toBe(false);
+  });
+
   it("rejects invalid error code", () => {
     expect(
       isRpcMessage({
