@@ -22,6 +22,8 @@ def build(host, variant, *, check_startup):
     sdk = output("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path")
     swift = output("xcrun", "--find", "swift")
     scratch = BUILD / ("session" if linked and not check_startup else variant)
+    if host == "Lifecycle":
+        scratch = BUILD / host.lower()
     env = dict(os.environ, LINK_MOBILEUSE=str(int(linked)), CHECK_STARTUP=str(int(check_startup)))
     subprocess.run([
         swift, "build", "--product", "Host", "-c", config, "--triple", TARGET, "--sdk", sdk, "--scratch-path", scratch,
