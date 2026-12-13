@@ -1,0 +1,55 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import type { DiscoveredDevice } from "./adb-backend.ts";
+
+const execFileAsync = promisify(execFile);
+const XCRUN_TOOL_UNAVAILABLE = 72;
+
+interface SimctlList {
+  devicetypes: { identifier: string; name: string }[];
+  runtimes: { identifier: string; platform: string; version: string }[];
+  devices: Record<
+    string,
+    { udid: string; name: string; state: string; deviceTypeIdentifier: string }[]
+  >;
+}
+
+export function parseSimulators(json: string): DiscoveredDevice[] {
+  const { devicetypes, runtimes, devices }: SimctlList = JSON.parse(json);
+  const models = new Map(devicetypes.map((type) => [type.identifier, type.name]));
+  const result: DiscoveredDevice[] = [];
+  for (const runtime of runtimes) {
+    if (runtime.platform !== "iOS") continue;
+    for (const device of devices[runtime.identifier] ?? []) {
+      if (device.state !== "Booted") continue;
+      result.push({
+        id: device.udid,
+        platform: "ios",
+        model: models.get(device.deviceTypeIdentifier) ?? device.name,
+        osVersion: runtime.version,
+        state: "online",
+      });
+    }
+  }
+  return result;
+}
+
+export class SimctlBackend {
+  public async listDevices(): Promise<DiscoveredDevice[]> {
+    try {
+      const { stdout } = await execFileAsync("xcrun", ["simctl", "list", "--json"], {
+        maxBuffer: Number.POSITIVE_INFINITY,
+      });
+      return parseSimulators(stdout);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        (error.code === "ENOENT" || error.code === XCRUN_TOOL_UNAVAILABLE)
+      ) {
+        return [];
+      }
+      throw error;
+    }
+  }
+}

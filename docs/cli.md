@@ -1,6 +1,6 @@
 # `muse` CLI 规范
 
-> 当前支持守护进程管理、Android 设备和 App 发现、设备锁、`tree` 和 `find`。本文同时保留后续命令的接口设计，进度见[开发计划](plan.md)。
+> 当前支持守护进程管理、Android 设备与 iOS 模拟器发现、设备锁，以及 Android App 发现、`tree` 和 `find`。本文同时保留后续命令的接口设计，进度见[开发计划](plan.md)。
 
 ## 1. 命名原则
 
@@ -52,6 +52,8 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 |---|---|
 | `muse devices` | 设备列表：id、平台、型号、系统版本、锁状态 |
 | `muse apps` | 已接入 SDK 的 App 列表：appId、pid、前后台、支持的模块 |
+
+在 macOS 上，`muse devices` 同时列出 Android 设备和已启动的 iOS 模拟器。iOS 的 `id` 是模拟器 UDID。多台设备在线时，用 `muse lock -d <id>` 选择设备。仅使用 iOS 模拟器时无需安装 adb。
 
 ### 锁
 

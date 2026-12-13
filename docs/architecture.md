@@ -1,6 +1,6 @@
 # MobileUse 架构
 
-MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Debug App 的 View、Compose 与 Flutter 只读快照。iOS 已有 SPM 骨架与生成的协议类型，UIKit 采集和设备连接列在[开发计划](plan.md)。
+MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Debug App 的 View、Compose 与 Flutter 只读快照。macOS 上的 `mused` 也能发现已启动的 iOS 模拟器。iOS 应用连接与只读快照见[开发计划](plan.md)。
 
 本文是系统架构入口。各层细节分别维护在以下文档中。
 
@@ -68,7 +68,8 @@ TypeScript 工程使用 Node.js 24+ 和 pnpm workspace，分别用 tsdown、Vite
 
 - CLI 通过 `$MUSE_HOME/mused.sock` 访问守护进程。默认目录为 `~/.mobileuse`，权限 `0700`。[客户端](../packages/cli/src/daemon-client.ts) 用启动锁避免并发拉起多个守护进程，连接后校验协议版本。
 - [AdbBackend](../packages/mused/src/adb-backend.ts) 通过 `adb track-devices` 跟踪设备。[AppLink](../packages/mused/src/app-link.ts) 按需扫描 `/proc/net/unix`，发现 `mobileuse_<pid>` 后执行 `adb -s <serial> forward tcp:0 localabstract:mobileuse_<pid>`，按目标清理转发。
-- SDK 在设备上监听 abstract socket，校验对端 uid 为 shell 或 root。设备和应用组成目标 `<deviceId>/<appId>`，多进程时可追加 `:<pid>`。App 连接的生命周期与快照编号进度分开管理。
+- 在 macOS 上，[SimctlBackend](../packages/mused/src/simctl-backend.ts) 按需读取 `xcrun simctl list --json`，按 UDID 登记处于 `Booted` 状态的 iOS 模拟器。设备型号来自设备类型，系统版本来自运行时。AppLink 分别保留两类设备的最新列表，合并后统一更新 Registry。并发查询共享一次读取，adb 只扫描 Android 设备。
+- Android SDK 在设备上监听 abstract socket，校验对端 uid 为 shell 或 root。设备和应用组成目标 `<deviceId>/<appId>`，多进程时可追加 `:<pid>`。App 连接的生命周期与快照编号进度分开管理。
 
 ### 会话与能力
 

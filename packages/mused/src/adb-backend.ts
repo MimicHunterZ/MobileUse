@@ -138,7 +138,10 @@ export class AdbBackend implements DeviceDiscoveryBackend {
         restartTimer = setTimeout(launch, backoffMs);
         backoffMs = Math.min(backoffMs * 2, TRACK_RESTART_MAX_MS);
       };
-      proc.once("error", onEnd);
+      proc.once("error", (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") emit("");
+        onEnd();
+      });
       proc.once("close", onEnd);
     };
 

@@ -24,6 +24,7 @@ export { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
 export { RefSpace } from "./ref-space.ts";
 export { type AppSummaryView, type ConnectedApp, Registry } from "./registry.ts";
 export { MUSED_VERSION, MusedServer, type MusedServerOptions } from "./server.ts";
+export { SimctlBackend } from "./simctl-backend.ts";
 export {
   buildDisplayTree,
   type DisplayNode,

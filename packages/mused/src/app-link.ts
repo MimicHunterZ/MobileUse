@@ -9,23 +9,27 @@ import {
   type SessionWelcomeParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
-import type { DeviceDiscoveryBackend, DeviceWatch, DiscoveredSocket } from "./adb-backend.ts";
+import type {
+  DeviceDiscoveryBackend,
+  DeviceWatch,
+  DiscoveredDevice,
+  DiscoveredSocket,
+} from "./adb-backend.ts";
 import type { ConnectedApp, Registry } from "./registry.ts";
+import type { SimctlBackend } from "./simctl-backend.ts";
 
 export interface AppLinkOptions {
   daemonVersion: string;
+  simulators?: SimctlBackend;
   heartbeatIntervalMs?: number;
   heartbeatTimeoutMs?: number;
   /** How long `start()` waits for the first device list before serving anyway. */
   initialDevicesTimeoutMs?: number;
 }
 
-/**
- * Devices arrive live from the backend's watch; apps are discovered only on demand through
- * `scanApps()` (when a command needs them), never by background polling.
- */
 export class AppLink {
   private readonly backend: DeviceDiscoveryBackend;
+  private readonly simulators?: SimctlBackend;
   private readonly registry: Registry;
   private readonly daemonVersion: string;
   private readonly heartbeatIntervalMs: number;
@@ -34,11 +38,15 @@ export class AppLink {
 
   private readonly connectingKeys = new Set<string>();
   private deviceWatch?: DeviceWatch;
+  private watchedDevices: DiscoveredDevice[] = [];
+  private bootedSimulators: DiscoveredDevice[] = [];
+  private inflightDevices?: Promise<void>;
   private inflightScan?: Promise<void>;
   private stopped = false;
 
   constructor(backend: DeviceDiscoveryBackend, registry: Registry, options: AppLinkOptions) {
     this.backend = backend;
+    this.simulators = options.simulators;
     this.registry = registry;
     this.daemonVersion = options.daemonVersion;
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 5000;
@@ -52,11 +60,31 @@ export class AppLink {
       const timer = setTimeout(resolve, this.initialDevicesTimeoutMs);
       this.deviceWatch = this.backend.watchDevices((devices) => {
         if (this.stopped) return;
-        this.registry.updateDevices(devices);
+        this.watchedDevices = devices;
+        this.publishDevices();
         clearTimeout(timer);
         resolve();
       });
     });
+  }
+
+  private publishDevices(): void {
+    this.registry.updateDevices([...this.watchedDevices, ...this.bootedSimulators]);
+  }
+
+  public refreshDevices(): Promise<void> {
+    if (this.stopped || !this.simulators) return Promise.resolve();
+    this.inflightDevices ??= this.simulators
+      .listDevices()
+      .then((devices) => {
+        if (this.stopped) return;
+        this.bootedSimulators = devices;
+        this.publishDevices();
+      })
+      .finally(() => {
+        this.inflightDevices = undefined;
+      });
+    return this.inflightDevices;
   }
 
   public async stop(): Promise<void> {
@@ -80,10 +108,12 @@ export class AppLink {
   }
 
   private async scan(): Promise<void> {
-    const onlineDevices = this.registry.listDevices().filter((d) => d.state === "online");
+    await this.refreshDevices();
+    if (this.stopped) return;
     const connectPromises: Promise<void>[] = [];
 
-    for (const dev of onlineDevices) {
+    for (const dev of this.watchedDevices) {
+      if (dev.state !== "online") continue;
       const sockets = await this.backend.listAppSockets(dev.id);
       if (this.stopped) return;
       for (const sock of sockets) {

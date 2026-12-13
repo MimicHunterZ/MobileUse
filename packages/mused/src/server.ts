@@ -40,6 +40,7 @@ import { findNodes } from "./find.ts";
 import { LockManager } from "./lock-manager.ts";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
 import { type ConnectedApp, Registry } from "./registry.ts";
+import { SimctlBackend } from "./simctl-backend.ts";
 import { serializeTreeJson, serializeTreeYaml, type TreeSnapshot } from "./tree-service.ts";
 
 export const MUSED_VERSION = "0.1.0";
@@ -99,6 +100,8 @@ export class MusedServer {
     const backend = options.backend ?? new AdbBackend();
     this.appLink = new AppLink(backend, this.registry, {
       daemonVersion: MUSED_VERSION,
+      simulators:
+        !options.backend && process.platform === "darwin" ? new SimctlBackend() : undefined,
     });
     this.onStopRequested = options.onStopRequested;
   }
@@ -215,6 +218,7 @@ export class MusedServer {
 
       case DaemonMethod.DAEMON_STATUS:
         noParams();
+        await this.appLink.refreshDevices();
         return {
           running: true,
           version: MUSED_VERSION,
@@ -238,6 +242,7 @@ export class MusedServer {
 
       case DaemonMethod.DEVICES_LIST: {
         noParams();
+        await this.appLink.refreshDevices();
         const devices = this.registry.listDevices().map((d) => ({
           id: d.id,
           platform: d.platform,
@@ -268,6 +273,7 @@ export class MusedServer {
         const force = params.force === true;
         let deviceId = params.device;
         if (force && !deviceId) {
+          await this.appLink.refreshDevices();
           deviceId = this.registry.resolveSingleDevice().id;
         }
         return this.locks.release({ lockId: params.lock, deviceId, force });
