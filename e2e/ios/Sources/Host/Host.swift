@@ -12,7 +12,7 @@ struct Host: App {
         }
     }
 }
-#elseif !LIFECYCLE
+#elseif !PAGES && !LIFECYCLE
 @main
 final class Host: UIResponder, UIApplicationDelegate {
     var window: UIWindow?

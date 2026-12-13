@@ -10,8 +10,17 @@ extension _UIHostingView: SwiftUIHost {}
 @MainActor
 extension MobileUseUIKit {
     package static func screenInfo(scene: UIWindowScene?) -> ScreenInfo {
-        let screen = scene?.screen ?? UIScreen.main
-        let rotation: Int = switch scene?.interfaceOrientation {
+        screenInfo(scene: scene, screen: scene?.screen ?? UIScreen.main, origin: .zero)
+    }
+
+    private static func screenInfo(scene: UIWindowScene?, screen: UIScreen, origin: CGPoint) -> ScreenInfo {
+        let orientation: UIInterfaceOrientation?
+        if #available(iOS 16, *) {
+            orientation = scene?.effectiveGeometry.interfaceOrientation
+        } else {
+            orientation = scene?.interfaceOrientation
+        }
+        let rotation: Int = switch orientation {
         case .landscapeRight: 90
         case .portraitUpsideDown: 180
         case .landscapeLeft: 270
@@ -19,7 +28,8 @@ extension MobileUseUIKit {
         }
         return ScreenInfo(
             width: Int(screen.bounds.width), height: Int(screen.bounds.height),
-            unit: .pt, scale: screen.scale, rotation: rotation
+            unit: .pt, scale: screen.scale, rotation: rotation,
+            windowOrigin: origin == .zero ? nil : Point(x: origin.x, y: origin.y)
         )
     }
 
@@ -31,29 +41,36 @@ extension MobileUseUIKit {
         }
         let scenes = app.connectedScenes.compactMap { $0 as? UIWindowScene }
             .filter { $0.session.role == .windowApplication && $0.activationState == .foregroundActive }
-        guard scenes.count <= 1 else {
-            throw CaptureError(.ambiguous, "Multiple foreground application scenes")
+        let candidates = scenes.map { $0.windows.filter(isVisible) }.filter { !$0.isEmpty }
+        guard candidates.count <= 1 else {
+            let ids = candidates.compactMap { $0.first?.windowScene?.session.persistentIdentifier }.sorted()
+            throw CaptureError(.ambiguous, "Multiple foreground application scenes: \(ids.joined(separator: ", "))")
         }
 
-        let scene = scenes.first
         let windows: [UIWindow]
-        if let scene {
-            windows = scene.windows
-        } else if let window = app.delegate?.window ?? nil, window.windowScene == nil {
+        if let visible = candidates.first {
+            windows = visible.sorted { $0.windowLevel < $1.windowLevel }
+        } else if scenes.isEmpty, let window = app.delegate?.window ?? nil,
+                  window.windowScene == nil, isVisible(window) {
             windows = [window]
         } else {
-            throw CaptureError(.appNotForeground, "No active application scene")
-        }
-        let visible = windows.filter { !$0.isHidden && $0.alpha > 0 && !$0.bounds.isEmpty }
-            .sorted { $0.windowLevel < $1.windowLevel }
-        guard let first = visible.first else {
-            throw CaptureError(.appNotForeground, "No visible application windows")
+            throw CaptureError(.appNotForeground, "No visible foreground application windows")
         }
 
-        let reader = SnapshotReader(screen: first.screen, includeHidden: params.includeHidden ?? true)
-        let roots = try visible.compactMap { try reader.visit($0, clip: first.screen.bounds) }
-        let pages = try visible.compactMap(\.rootViewController).compactMap { try reader.page($0) }
-        return UiGetTreeResult(screen: screenInfo(scene: scene), maxLocalId: reader.lastID, roots: roots, pages: pages)
+        let first = windows[0]
+        let screen = first.screen
+        let origin = first.convert(first.bounds, to: screen.coordinateSpace).origin
+        let reader = SnapshotReader(screen: screen, includeHidden: params.includeHidden ?? true)
+        let roots = try windows.compactMap { try reader.visit($0, clip: screen.bounds) }
+        let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
+        return UiGetTreeResult(
+            screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
+            maxLocalId: reader.lastID, roots: roots, pages: pages
+        )
+    }
+
+    private static func isVisible(_ window: UIWindow) -> Bool {
+        !window.isHidden && window.alpha > 0 && !window.bounds.isEmpty
     }
 }
 
@@ -78,8 +95,19 @@ private final class SnapshotReader {
     func page(_ controller: UIViewController) throws -> PageNode? {
         try Task.checkCancellation()
         guard controllers.insert(ObjectIdentifier(controller)).inserted else { return nil }
-        var children = try controller.children.compactMap { try page($0) }
-        if let modal = controller.presentedViewController, let child = try page(modal) {
+        let contained: [UIViewController]
+        switch controller {
+        case let tabs as UITabBarController:
+            contained = [tabs.selectedViewController].compactMap { $0 }
+        case let navigation as UINavigationController:
+            contained = [navigation.topViewController].compactMap { $0 }
+        default:
+            contained = controller.children
+        }
+        var children = try contained.compactMap { try page($0) }
+        // UIKit also returns presentations inherited from a container.
+        if let modal = controller.presentedViewController, modal.presentingViewController === controller,
+           let child = try page(modal) {
             children.append(child)
         }
         let root = controller.viewIfLoaded.flatMap { views[ObjectIdentifier($0)] }
@@ -101,7 +129,7 @@ private final class SnapshotReader {
         let id = issueID()
         views[ObjectIdentifier(view)] = id
         let frame = view.convert(view.bounds, to: screen.coordinateSpace)
-        let childClip = view.clipsToBounds ? clip.intersection(frame) : clip
+        let childClip = view is UIWindow || view.clipsToBounds ? clip.intersection(frame) : clip
         let children = try view.subviews.compactMap { try visit($0, clip: childClip) }
 
         let control = view as? UIControl
