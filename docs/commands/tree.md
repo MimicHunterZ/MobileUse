@@ -70,16 +70,24 @@ Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示采
 
 默认 YAML 保留 `click` 等声明。仅在裁剪后的目标区域被完全覆盖时显示 `blocked? by @N`。按引用执行 `muse tree @N --full --format json` 可以查看对应节点。局部覆盖保留原有可见状态。
 
-排查时，在目标节点的 JSON 中读取 [`ext.occlusion`](../architecture/ui-snapshot.md#ios-遮挡判断)。仅有遮挡证据时才提供此对象。`snapshotPath`、完整和压缩 JSON、按引用展开的子树均使用屏幕物理像素（px）。SDK 的原始矩形与 `screen.unit` 一致，`mused` 在输出时统一换算。
+排查时，在目标节点的 JSON 中读取 [`ext.occlusion`](../architecture/ui-snapshot.md#ios-遮挡判断)。仅有遮挡证据时才提供此对象。`snapshotPath`、完整和压缩 JSON、按引用展开的子树均使用屏幕物理像素（px）。SDK 的原始几何与 `screen.unit` 一致，`mused` 在输出时统一换算。
 
 | 字段 | 含义 |
 |---|---|
-| `coverage` | `partial` 为局部覆盖，`full` 为完整覆盖 |
+| `coverage` | `partial` 为局部矩形覆盖，`full` 为完整覆盖，`path` 需进一步检查路径 |
 | `tested` | 本次判断使用的裁剪后矩形，可能小于节点的 `bounds` |
-| `remaining` | 扣除遮挡后剩余的几何候选矩形。完整覆盖时为空数组 |
+| `remaining` | 扣除矩形遮挡后剩余的几何候选矩形。完整覆盖时为空数组 |
 | `blockers` | 各遮挡者的 `byId`、`byName`、`inferred` 和 `source`。来源为 UIKit 窗口命中 `windowHitTest` 或 SwiftUI 同宿主推断 `swiftuiStack`。所有引用均可在同一份完整树中解析 |
 
-候选区域只描述几何范围。触摸能否响应、由谁接收、业务回调是否执行，需要实际交互验证。原型中两侧各露出 6 pt，距左右边缘各 3 pt 的两次点击在 iOS 16.0 均未新增回调，26.5 均由下层按钮接收。
+候选区域只描述几何范围。触摸能否响应、由谁接收、业务回调是否执行，需要实际交互验证。[独立对照](../../sdk/ios/README.md#路径和手势验收)中两侧各露出 6 pt，距左右边缘各 3 pt 的两次点击在 iOS 16.0 均未新增回调，26.5 均由下层按钮接收。
+
+### SwiftUI 路径和手势
+
+默认 YAML 按 `@ref` 定位控件，省略坐标。使用 `muse tree @N --full --format json` 查看包含手势修饰器的完整子树。下列几何和距离均以 px 表示。
+
+- `ext.hitPath` 保存屏幕路径。`clip` 是裁剪矩形，`evenOdd=true` 使用奇偶填充，否则使用非零环绕规则。`elements` 按顺序保存指令 `verb` 和绝对坐标数组 `coords`。每对数值为 x、y。`M` 移动至起点，`L` 连接直线，`Q` 和 `C` 依次给出一个或两个控制点以及终点，`Z` 闭合子路径且坐标为空。曲线坐标保留小数。
+- `coverage=path` 时，先检查点是否位于 `remaining` 内。目标有路径时还要落在目标的裁剪范围及填充区域内。按 `blockers[].byId` 展开遮挡者，排除落在上层路径裁剪范围及填充区域内的点。路径声明本身不产生 `click`。
+- `ext.gesture.priority` 记录 `high`、`default`、`simultaneous` 或 `unknown`，可读取手势掩码时记录 `mask`。`tree.kind` 为 `tap` 时读取点击次数 `count`，`longPress` 记录秒数 `seconds` 与最大移动距离 `maximumDistance`，`drag` 记录最小移动距离 `minimumDistance`。组合手势 `exclusive`、`sequence`、`simultaneous` 的 `children` 按声明顺序保留两个分支，未识别的手势标记为 `unknown`。回调顺序和实际接收者由运行时决定。
 
 ### 透明遮挡示例
 

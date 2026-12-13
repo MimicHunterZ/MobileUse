@@ -78,6 +78,7 @@ struct SwiftUIProvider {
         let tagged = node.testID == nil ? identifier : node
         let measured = frame == nil ? layout : node
         let button = field(value, "gesture") is any Gesture && field(value, "action") is () -> Void
+        if !button { node.ext["gesture"] = gestureBinding(value) }
         if button {
             let owner = tagged ?? measured ?? node
             owner.isButton = true
@@ -110,7 +111,8 @@ final class Node {
     var slots: [StackSlot] = []
     var targets: [Occlusion.Target] = []
     var allowsHit: Bool
-    private var rectangular: Bool
+    private let shape: (any HitShapeModifier)?
+    private var hitPath: JsonValue?
     var gestureBounds: CGRect?
     let storage: ObjectIdentifier?
     let name: String
@@ -136,7 +138,7 @@ final class Node {
         name = String(describing: type).prefix { $0 != "<" }.description
         storage = storageKey(value)
         allowsHit = field(value, "allowsHitTesting") as? Bool != false
-        rectangular = !(value is any HitShapeModifier) || value is _ContentShapeModifier<Rectangle>
+        shape = value is _ContentShapeModifier<Rectangle> ? nil : value as? any HitShapeModifier
         hiddenForReuse = field(value, "isHiddenForReuse") as? Bool == true
         if field(value, "root") is _ZStackLayout, let tuple = field(value, "content", "value") {
             let items = Mirror(reflecting: tuple)
@@ -247,6 +249,19 @@ final class Node {
         guard !rect.isNull, !rect.isInfinite else {
             throw CaptureError(.internal, "SwiftUI snapshot merge failed: invalid layout for \(name)")
         }
+        if let shape {
+            let layout = bounds
+            guard !layout.isNull else {
+                throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing content shape layout")
+            }
+            hitPath = shape.hitPath(in: layout, view: space.view, screen: space.screen,
+                                    clip: space.convert(layout).intersection(space.clip))
+        } else if children.count == 1, !children[0].isButton {
+            hitPath = children[0].hitPath
+        }
+        if isButton || ext["gesture"] != nil || (shape != nil && !inButton) {
+            ext["hitPath"] = hitPath
+        }
         let nodeVisibility = hidden ? NodeVisibility.hidden(.init()) : visibility(rect, space.clip)
         let raw = RawNode(
             id: id, className: name, simpleName: name, role: isButton ? "button" : nil,
@@ -262,8 +277,7 @@ final class Node {
             targets += child.targets
             child.targets = []
         }
-        if children.count == 1 { rectangular = rectangular && children[0].rectangular }
-        guard rectangular, isButton || (!inButton && text != nil && source != "shared") else { return raw }
+        guard isButton || (!inButton && text != nil && source != "shared") else { return raw }
         let region = isButton ? gestureBounds.map(space.convert) : rect
         if let region, let target = occlusion.register(raw, owner: space.view, rect: region.intersection(space.clip)) {
             targets.append(target)
@@ -271,9 +285,6 @@ final class Node {
         return raw
     }
 }
-
-private protocol HitShapeModifier {}
-extension _ContentShapeModifier: HitShapeModifier {}
 
 @MainActor
 private final class LayoutSpace {

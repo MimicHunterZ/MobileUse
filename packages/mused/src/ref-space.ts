@@ -1,5 +1,9 @@
 import {
   checkSchema,
+  type GestureBinding,
+  GestureBindingSchema,
+  type HitPath,
+  HitPathSchema,
   type Occlusion,
   OcclusionSchema,
   type PageNode,
@@ -84,6 +88,15 @@ export class RefSpace {
       snap.ids.add(out.id);
       if (node.visibility?.kind === "blocked") {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
+      }
+      if (raw.screen.unit === "pt" && node.ext) {
+        const { hitPath, gesture } = node.ext;
+        if (hitPath !== undefined && !checkSchema<HitPath>(HitPathSchema, hitPath)) {
+          throw new RpcProtocolError("INTERNAL", "Invalid hit path");
+        }
+        if (gesture !== undefined && !checkSchema<GestureBinding>(GestureBindingSchema, gesture)) {
+          throw new RpcProtocolError("INTERNAL", "Invalid gesture declaration");
+        }
       }
       const coverage = node.ext?.occlusion;
       if (raw.screen.unit === "pt" && coverage !== undefined) {

@@ -1,4 +1,5 @@
 import type {
+  GestureTree,
   NodeVisibility,
   PageNode,
   TreeCounters as ProtocolTreeCounters,
@@ -485,6 +486,24 @@ function scaleRectToPixels(rect: Rect, screen: ScreenInfo): Rect {
   };
 }
 
+function scaleGesture(tree: GestureTree, scale: number): GestureTree {
+  switch (tree.kind) {
+    case "drag":
+      return { ...tree, minimumDistance: tree.minimumDistance * scale };
+    case "longPress":
+      return { ...tree, maximumDistance: tree.maximumDistance * scale };
+    case "exclusive":
+    case "sequence":
+    case "simultaneous":
+      return {
+        ...tree,
+        children: [scaleGesture(tree.children[0], scale), scaleGesture(tree.children[1], scale)],
+      };
+    default:
+      return tree;
+  }
+}
+
 export interface JsonTreeNode extends Omit<RawNode, "children"> {
   children?: JsonTreeNode[];
 }
@@ -516,16 +535,27 @@ function toJsonTreeNode(display: DisplayNode, screen: ScreenInfo): JsonTreeNode 
     ...rest,
     bounds: scaleRectToPixels(display.node.bounds, screen),
   };
-  if (screen.unit === "pt" && out.ext?.occlusion) {
-    const coverage = out.ext.occlusion;
-    out.ext = {
-      ...out.ext,
-      occlusion: {
-        ...coverage,
-        tested: scaleRectToPixels(coverage.tested, screen),
-        remaining: coverage.remaining.map((rect) => scaleRectToPixels(rect, screen)),
-      },
-    };
+  if (screen.unit === "pt" && out.ext) {
+    const { occlusion, hitPath, gesture } = out.ext;
+    if (occlusion || hitPath || gesture) out.ext = { ...out.ext };
+    if (occlusion) {
+      out.ext.occlusion = {
+        ...occlusion,
+        tested: scaleRectToPixels(occlusion.tested, screen),
+        remaining: occlusion.remaining.map((rect) => scaleRectToPixels(rect, screen)),
+      };
+    }
+    if (hitPath) {
+      out.ext.hitPath = {
+        ...hitPath,
+        clip: scaleRectToPixels(hitPath.clip, screen),
+        elements: hitPath.elements.map(({ verb, coords }) => ({
+          verb,
+          coords: coords.map((n) => n * screen.scale),
+        })),
+      };
+    }
+    if (gesture) out.ext.gesture = { ...gesture, tree: scaleGesture(gesture.tree, screen.scale) };
   }
   if (display.children.length > 0) {
     out.children = display.children.map((c) => toJsonTreeNode(c, screen));

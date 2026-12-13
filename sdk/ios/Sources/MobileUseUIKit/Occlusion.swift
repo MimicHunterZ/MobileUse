@@ -2,12 +2,12 @@
 import MobileUseProtocol
 import UIKit
 
-private extension CGRect {
+extension CGRect {
     var json: JsonValue {
         .object(["x": .double(minX), "y": .double(minY), "width": .double(width), "height": .double(height)])
     }
 
-    func subtract(_ other: CGRect) -> [CGRect] {
+    fileprivate func subtract(_ other: CGRect) -> [CGRect] {
         let overlap = intersection(other)
         guard !overlap.isEmpty else { return [self] }
         return [
@@ -26,6 +26,7 @@ final class Occlusion {
         let name: String
         let owner: UIView
         let rect: CGRect
+        let hasPath: Bool
         let textOnly: Bool
         let emptyInput: Bool
     }
@@ -35,6 +36,7 @@ final class Occlusion {
         let name: String
         let source: String
         let rect: CGRect
+        let hasPath: Bool
     }
 
     private var targets: [Int: Target] = [:]
@@ -46,7 +48,8 @@ final class Occlusion {
         let textOnly = node.actions.isEmpty && node.state.focused == nil && node.state.checked == nil
         guard !textOnly || node.text?.isEmpty == false else { return nil }
         let target = Target(
-            id: node.id, name: node.simpleName, owner: owner, rect: rect, textOnly: textOnly,
+            id: node.id, name: node.simpleName, owner: owner, rect: rect,
+            hasPath: node.ext?["hitPath"] != nil, textOnly: textOnly,
             emptyInput: node.state.focused != nil && node.text?.isEmpty == true
         )
         targets[node.id] = target
@@ -82,23 +85,27 @@ final class Occlusion {
             try Task.checkCancellation()
             var blockers = try hits(target, windows: windows, views: views)
             blockers += (stacks[target.id] ?? []).map {
-                Blocker(id: $0.id, name: $0.name, source: "swiftuiStack", rect: $0.rect)
+                Blocker(id: $0.id, name: $0.name, source: "swiftuiStack", rect: $0.rect, hasPath: $0.hasPath)
             }
             var remaining = [target.rect]
             var contributors: [Blocker] = []
             for blocker in blockers {
                 guard remaining.contains(where: { !$0.intersection(blocker.rect).isEmpty }) else { continue }
-                remaining = remaining.flatMap { $0.subtract(blocker.rect) }
+                if !blocker.hasPath { remaining = remaining.flatMap { $0.subtract(blocker.rect) } }
                 if !contributors.contains(where: { $0.id == blocker.id }) { contributors.append(blocker) }
                 if remaining.isEmpty { break }
             }
+            contributors.removeAll { blocker in
+                blocker.hasPath && !remaining.contains { !$0.intersection(blocker.rect).isEmpty }
+            }
             guard let first = contributors.first else { continue }
+            let pathDependent = target.hasPath || contributors.contains(where: \.hasPath)
             if remaining.isEmpty {
                 blocked[target.id] = .blocked(.init(byId: first.id, byName: first.name, inferred: true))
             }
             evidence[target.id] = .object([
                 "tested": target.rect.json, "remaining": .array(remaining.map(\.json)),
-                "coverage": .string(remaining.isEmpty ? "full" : "partial"),
+                "coverage": .string(remaining.isEmpty ? "full" : pathDependent ? "path" : "partial"),
                 "blockers": .array(contributors.map { .object([
                     "byId": .int(Int64($0.id)), "byName": .string($0.name),
                     "source": .string($0.source), "inferred": .bool(true)
@@ -170,7 +177,7 @@ final class Occlusion {
                 guard hits.count == 1, candidates.contains(ObjectIdentifier(hit)),
                       let id = views[ObjectIdentifier(hit)], hit.bounds.contains(hit.convert(cell, from: screen))
                 else { break }
-                blockers.append(Blocker(id: id, name: String(describing: type(of: hit)), source: "windowHitTest", rect: cell))
+                blockers.append(Blocker(id: id, name: String(describing: type(of: hit)), source: "windowHitTest", rect: cell, hasPath: false))
                 break
             }
         }

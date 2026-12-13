@@ -64,8 +64,65 @@ export const NodeVisibilitySchema = Type.Union(
 );
 export type NodeVisibility = Static<typeof NodeVisibilitySchema>;
 
+const pathElement = <Verb extends string>(verb: Verb, size: number) =>
+  Type.Object({
+    verb: Type.Literal(verb),
+    coords: Type.Array(Type.Number(), { minItems: size, maxItems: size }),
+  });
+
+export const HitPathSchema = Type.Object({
+  clip: RectSchema,
+  evenOdd: Type.Boolean(),
+  elements: Type.Array(
+    Type.Union([
+      pathElement("M", 2),
+      pathElement("L", 2),
+      pathElement("Q", 4),
+      pathElement("C", 6),
+      pathElement("Z", 0),
+    ]),
+  ),
+});
+export type HitPath = Static<typeof HitPathSchema>;
+
+const GestureTreeSchema = Type.Recursive(
+  (Self) =>
+    Type.Union([
+      Type.Object({ kind: Type.Literal("tap"), count: Type.Integer() }),
+      Type.Object({
+        kind: Type.Literal("longPress"),
+        seconds: Type.Number(),
+        maximumDistance: Type.Number(),
+      }),
+      Type.Object({ kind: Type.Literal("drag"), minimumDistance: Type.Number() }),
+      Type.Object({
+        kind: Type.Union([
+          Type.Literal("exclusive"),
+          Type.Literal("sequence"),
+          Type.Literal("simultaneous"),
+        ]),
+        children: Type.Tuple([Self, Self]),
+      }),
+      Type.Object({ kind: Type.Literal("unknown") }),
+    ]),
+  { $id: "GestureTree" },
+);
+export type GestureTree = Static<typeof GestureTreeSchema>;
+
+export const GestureBindingSchema = Type.Object({
+  priority: Type.Union([
+    Type.Literal("default"),
+    Type.Literal("high"),
+    Type.Literal("simultaneous"),
+    Type.Literal("unknown"),
+  ]),
+  mask: Type.Optional(Type.Integer()),
+  tree: GestureTreeSchema,
+});
+export type GestureBinding = Static<typeof GestureBindingSchema>;
+
 export const OcclusionSchema = Type.Object({
-  coverage: Type.Union([Type.Literal("partial"), Type.Literal("full")]),
+  coverage: Type.Union([Type.Literal("partial"), Type.Literal("full"), Type.Literal("path")]),
   tested: RectSchema,
   remaining: Type.Array(RectSchema),
   blockers: Type.Array(
@@ -97,7 +154,11 @@ export interface RawNode {
   actions: NodeActionKind[];
   origin: string;
   source?: string;
-  ext?: Record<string, JsonValue> & { occlusion?: Occlusion };
+  ext?: Record<string, JsonValue> & {
+    occlusion?: Occlusion;
+    hitPath?: HitPath;
+    gesture?: GestureBinding;
+  };
   children?: RawNode[];
 }
 
