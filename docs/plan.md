@@ -118,7 +118,8 @@
 
 - [x] Android 宿主与 Flutter 七场景原型，验证 JSON、压缩 YAML 和采集耗时（见[两轮快照原型](research/flutter.md#61-两轮快照原型)）
 - [x] 完整 Element 遍历、分组和引用、双引擎 PlatformView 查找、切页重采、截图坐标对照
-- [ ] [跨框架动态一致性](https://github.com/MimicHunterZ/MobileUse/issues/1)、[未聚焦输入框的 setText](https://github.com/MimicHunterZ/MobileUse/issues/3) 和仅 Dart 热重启时的就绪状态
+- [x] [输入框编辑能力和焦点](https://github.com/MimicHunterZ/MobileUse/issues/3)、[跨框架控件状态、动作归属和触摸拦截](https://github.com/MimicHunterZ/MobileUse/issues/4)
+- [ ] [跨框架动态一致性](https://github.com/MimicHunterZ/MobileUse/issues/1) 和仅 Dart 热重启时的就绪状态
 - [ ] 真实业务验证：主线程占用、传输量、内存和超时预算
 - [x] SDK 通过 `SnapshotContext.defer` 异步采集与回填，沿用同步 `NodeProvider` 接口
 - [x] **`mobileuse-flutter`**（Kotlin 半边）：认领 `FlutterView`、坐标换算、`PlatformView` 回交
