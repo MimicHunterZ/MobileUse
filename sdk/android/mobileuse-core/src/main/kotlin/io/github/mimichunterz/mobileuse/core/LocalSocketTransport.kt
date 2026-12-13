@@ -36,7 +36,7 @@ import java.util.concurrent.atomic.AtomicReference
  *
  * Single-use: once [stop] is called the instance cannot be restarted; [MobileUseCore] builds a new one per start.
  */
-public class LocalSocketTransport(
+class LocalSocketTransport(
     private val router: RpcRouter,
     private val helloSupplier: () -> SessionHelloParams,
 ) {
@@ -48,9 +48,9 @@ public class LocalSocketTransport(
     }
     private var acceptThread: Thread? = null
 
-    public val socketName: String = "mobileuse_${Process.myPid()}"
+    val socketName: String = "mobileuse_${Process.myPid()}"
 
-    public fun start() {
+    fun start() {
         if (!running.compareAndSet(false, true)) return
 
         val server = try {
@@ -69,7 +69,7 @@ public class LocalSocketTransport(
         Log.i(TAG, "Listening on localabstract:$socketName")
     }
 
-    public fun stop() {
+    fun stop() {
         if (!running.compareAndSet(true, false)) return
         activeSession.getAndSet(null)?.close()
         try {

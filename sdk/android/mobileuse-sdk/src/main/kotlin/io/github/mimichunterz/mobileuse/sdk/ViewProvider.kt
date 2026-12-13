@@ -145,8 +145,7 @@ internal class ViewProvider(
                 }
             }
             if (matchedAdapter != null) {
-                @Suppress("UNCHECKED_CAST")
-                for (child in (matchedAdapter as NodeAdapter<Any>).children(view)) {
+                for (child in matchedAdapter.children(view)) {
                     if (!ctx.isActive()) break
                     if (child is View && child.parent === view) continue
                     next.snapshotChild(child, next)?.let(childrenNodes::add)
@@ -226,8 +225,7 @@ internal class ViewProvider(
         if (label != null && label == text) label = null
 
         val childrenNodes = if (matchedAdapter != null && ctx.isActive()) {
-            @Suppress("UNCHECKED_CAST")
-            val nested = (matchedAdapter as NodeAdapter<Any>).children(target)
+            val nested = matchedAdapter.children(target)
             if (nested.isEmpty()) {
                 null
             } else {

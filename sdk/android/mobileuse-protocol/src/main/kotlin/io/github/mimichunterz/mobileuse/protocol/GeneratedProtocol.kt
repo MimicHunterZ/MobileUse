@@ -416,7 +416,7 @@ public data class ModuleDescriptor(
         val map = LinkedHashMap<String, JsonValue>()
         map["name"] = JsonString(name)
         map["version"] = JsonNumber.of(version)
-        map["methods"] = JsonArray(methods.map { JsonString(it) })
+        map["methods"] = JsonArray(methods.map { item -> JsonString(item) })
         return JsonObject(map)
     }
 
@@ -426,7 +426,7 @@ public data class ModuleDescriptor(
             return ModuleDescriptor(
                 name = JsonCodec.asString(obj.require("name", "ModuleDescriptor"), "ModuleDescriptor.name"),
                 version = JsonCodec.asInt(obj.require("version", "ModuleDescriptor"), "ModuleDescriptor.version"),
-                methods = JsonCodec.asArray(obj.require("methods", "ModuleDescriptor"), "ModuleDescriptor.methods").items.map { JsonCodec.asString(it, "ModuleDescriptor.methods[]") }
+                methods = JsonCodec.asArray(obj.require("methods", "ModuleDescriptor"), "ModuleDescriptor.methods").items.map { item -> JsonCodec.asString(item, "ModuleDescriptor.methods[]") }
             )
         }
     }
@@ -447,7 +447,7 @@ public data class SessionHelloParams(
         map["app"] = app.toJson()
         map["device"] = device.toJson()
         map["screen"] = screen.toJson()
-        map["modules"] = JsonArray(modules.map { it.toJson() })
+        map["modules"] = JsonArray(modules.map { item -> item.toJson() })
         return JsonObject(map)
     }
 
@@ -460,7 +460,7 @@ public data class SessionHelloParams(
                 app = AppInfo.fromJson(obj.require("app", "SessionHelloParams")),
                 device = DeviceInfo.fromJson(obj.require("device", "SessionHelloParams")),
                 screen = ScreenInfo.fromJson(obj.require("screen", "SessionHelloParams")),
-                modules = JsonCodec.asArray(obj.require("modules", "SessionHelloParams"), "SessionHelloParams.modules").items.map { ModuleDescriptor.fromJson(it) }
+                modules = JsonCodec.asArray(obj.require("modules", "SessionHelloParams"), "SessionHelloParams.modules").items.map { item -> ModuleDescriptor.fromJson(item) }
             )
         }
     }
@@ -620,16 +620,16 @@ public data class NodeState(
 }
 
 public data object NodeVisibilityHidden : NodeVisibility {
-    public val kind: String = "hidden"
+    public val kind: String get() = "hidden"
     public override fun toJson(): JsonObject = JsonObject(mapOf(
         "kind" to JsonString("hidden"),
     ))
 
     public fun fromJson(value: JsonValue): NodeVisibilityHidden {
         val obj = JsonCodec.asObject(value, "NodeVisibilityHidden")
-        val actual_kind = JsonCodec.asString(obj.require("kind", "NodeVisibilityHidden"), "NodeVisibilityHidden.kind")
-        if (actual_kind != "hidden") {
-            throw ProtocolDecodeException("Expected NodeVisibilityHidden.kind == 'hidden', got '$actual_kind'")
+        val actualKind = JsonCodec.asString(obj.require("kind", "NodeVisibilityHidden"), "NodeVisibilityHidden.kind")
+        if (actualKind != "hidden") {
+            throw ProtocolDecodeException("Expected NodeVisibilityHidden.kind == 'hidden', got '$actualKind'")
         }
         return NodeVisibilityHidden
     }
@@ -649,9 +649,9 @@ public data class NodeVisibilityOffscreen(
     public companion object {
         public fun fromJson(value: JsonValue): NodeVisibilityOffscreen {
             val obj = JsonCodec.asObject(value, "NodeVisibilityOffscreen")
-            val actual_kind = JsonCodec.asString(obj.require("kind", "NodeVisibilityOffscreen"), "NodeVisibilityOffscreen.kind")
-            if (actual_kind != "offscreen") {
-                throw ProtocolDecodeException("Expected NodeVisibilityOffscreen.kind == 'offscreen', got '$actual_kind'")
+            val actualKind = JsonCodec.asString(obj.require("kind", "NodeVisibilityOffscreen"), "NodeVisibilityOffscreen.kind")
+            if (actualKind != "offscreen") {
+                throw ProtocolDecodeException("Expected NodeVisibilityOffscreen.kind == 'offscreen', got '$actualKind'")
             }
             return NodeVisibilityOffscreen(
                 direction = obj.entries["direction"]?.takeUnless { it is JsonNull }?.let { OffscreenDirection.fromJson(it) }
@@ -678,9 +678,9 @@ public data class NodeVisibilityBlocked(
     public companion object {
         public fun fromJson(value: JsonValue): NodeVisibilityBlocked {
             val obj = JsonCodec.asObject(value, "NodeVisibilityBlocked")
-            val actual_kind = JsonCodec.asString(obj.require("kind", "NodeVisibilityBlocked"), "NodeVisibilityBlocked.kind")
-            if (actual_kind != "blocked") {
-                throw ProtocolDecodeException("Expected NodeVisibilityBlocked.kind == 'blocked', got '$actual_kind'")
+            val actualKind = JsonCodec.asString(obj.require("kind", "NodeVisibilityBlocked"), "NodeVisibilityBlocked.kind")
+            if (actualKind != "blocked") {
+                throw ProtocolDecodeException("Expected NodeVisibilityBlocked.kind == 'blocked', got '$actualKind'")
             }
             return NodeVisibilityBlocked(
                 byId = JsonCodec.asInt(obj.require("byId", "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byId"),
@@ -697,8 +697,7 @@ public sealed interface NodeVisibility {
     public companion object {
         public fun fromJson(value: JsonValue): NodeVisibility {
             val obj = JsonCodec.asObject(value, "NodeVisibility")
-            val tag = JsonCodec.asString(obj.require("kind", "NodeVisibility"), "NodeVisibility.kind")
-            return when (tag) {
+            return when (val tag = JsonCodec.asString(obj.require("kind", "NodeVisibility"), "NodeVisibility.kind")) {
                 "hidden" -> NodeVisibilityHidden.fromJson(obj)
                 "offscreen" -> NodeVisibilityOffscreen.fromJson(obj)
                 "blocked" -> NodeVisibilityBlocked.fromJson(obj)
@@ -741,11 +740,11 @@ public data class RawNode(
         map["bounds"] = bounds.toJson()
         map["state"] = state.toJson()
         visibility?.let { map["visibility"] = it.toJson() }
-        map["actions"] = JsonArray(actions.map { it.toJson() })
+        map["actions"] = JsonArray(actions.map { item -> item.toJson() })
         map["origin"] = JsonString(origin)
         source?.let { map["source"] = JsonString(it) }
         ext?.let { map["ext"] = JsonObject(it) }
-        children?.let { map["children"] = JsonArray(it.map { it.toJson() }) }
+        children?.let { map["children"] = JsonArray(it.map { item -> item.toJson() }) }
         return JsonObject(map)
     }
 
@@ -765,11 +764,11 @@ public data class RawNode(
                 bounds = Rect.fromJson(obj.require("bounds", "RawNode")),
                 state = NodeState.fromJson(obj.require("state", "RawNode")),
                 visibility = obj.entries["visibility"]?.takeUnless { it is JsonNull }?.let { NodeVisibility.fromJson(it) },
-                actions = JsonCodec.asArray(obj.require("actions", "RawNode"), "RawNode.actions").items.map { NodeActionKind.fromJson(it) },
+                actions = JsonCodec.asArray(obj.require("actions", "RawNode"), "RawNode.actions").items.map { item -> NodeActionKind.fromJson(item) },
                 origin = JsonCodec.asString(obj.require("origin", "RawNode"), "RawNode.origin"),
                 source = obj.entries["source"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.source") },
                 ext = obj.entries["ext"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asObject(it, "RawNode.ext").entries },
-                children = obj.entries["children"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "RawNode.children").items.map { RawNode.fromJson(it) } }
+                children = obj.entries["children"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "RawNode.children").items.map { item -> RawNode.fromJson(item) } }
             )
         }
     }
@@ -788,7 +787,7 @@ public data class PageNode(
         map["className"] = JsonString(className)
         map["simpleName"] = JsonString(simpleName)
         rootId?.let { map["rootId"] = JsonNumber.of(it) }
-        children?.let { map["children"] = JsonArray(it.map { it.toJson() }) }
+        children?.let { map["children"] = JsonArray(it.map { item -> item.toJson() }) }
         return JsonObject(map)
     }
 
@@ -800,7 +799,7 @@ public data class PageNode(
                 className = JsonCodec.asString(obj.require("className", "PageNode"), "PageNode.className"),
                 simpleName = JsonCodec.asString(obj.require("simpleName", "PageNode"), "PageNode.simpleName"),
                 rootId = obj.entries["rootId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "PageNode.rootId") },
-                children = obj.entries["children"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "PageNode.children").items.map { PageNode.fromJson(it) } }
+                children = obj.entries["children"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "PageNode.children").items.map { item -> PageNode.fromJson(item) } }
             )
         }
     }
@@ -836,8 +835,8 @@ public data class UiGetTreeResult(
         val map = LinkedHashMap<String, JsonValue>()
         map["screen"] = screen.toJson()
         maxLocalId?.let { map["maxLocalId"] = JsonNumber.of(it) }
-        map["roots"] = JsonArray(roots.map { it.toJson() })
-        pages?.let { map["pages"] = JsonArray(it.map { it.toJson() }) }
+        map["roots"] = JsonArray(roots.map { item -> item.toJson() })
+        pages?.let { map["pages"] = JsonArray(it.map { item -> item.toJson() }) }
         truncated?.let { map["truncated"] = JsonBool(it) }
         return JsonObject(map)
     }
@@ -848,8 +847,8 @@ public data class UiGetTreeResult(
             return UiGetTreeResult(
                 screen = ScreenInfo.fromJson(obj.require("screen", "UiGetTreeResult")),
                 maxLocalId = obj.entries["maxLocalId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "UiGetTreeResult.maxLocalId") },
-                roots = JsonCodec.asArray(obj.require("roots", "UiGetTreeResult"), "UiGetTreeResult.roots").items.map { RawNode.fromJson(it) },
-                pages = obj.entries["pages"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "UiGetTreeResult.pages").items.map { PageNode.fromJson(it) } },
+                roots = JsonCodec.asArray(obj.require("roots", "UiGetTreeResult"), "UiGetTreeResult.roots").items.map { item -> RawNode.fromJson(item) },
+                pages = obj.entries["pages"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "UiGetTreeResult.pages").items.map { item -> PageNode.fromJson(item) } },
                 truncated = obj.entries["truncated"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeResult.truncated") }
             )
         }

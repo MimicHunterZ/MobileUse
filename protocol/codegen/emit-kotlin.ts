@@ -104,7 +104,7 @@ function encodeExpr(expr: string, type: FieldType): string {
     case "ref":
       return `${expr}.toJson()`;
     case "array":
-      return `JsonArray(${expr}.map { ${encodeExpr("it", type.item)} })`;
+      return `JsonArray(${expr}.map { item -> ${encodeExpr("item", type.item)} })`;
   }
 }
 
@@ -127,7 +127,7 @@ function decodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
     case "ref":
       return `${type.name}.fromJson(${expr})`;
     case "array":
-      return `JsonCodec.asArray(${expr}, "${fieldLabel}").items.map { ${decodeExpr("it", type.item, `${fieldLabel}[]`)} }`;
+      return `JsonCodec.asArray(${expr}, "${fieldLabel}").items.map { item -> ${decodeExpr("item", type.item, `${fieldLabel}[]`)} }`;
   }
 }
 
@@ -253,7 +253,7 @@ function emitObject(def: ObjectDef, parents: string[]): string[] {
     // Pure marker object (e.g. NodeVisibilityHidden with only literal kind="hidden")
     lines.push(`public data object ${def.name}${superClause} {`);
     for (const lf of literalFields) {
-      lines.push(`    public val ${lf.name}: String = "${lf.literalString}"`);
+      lines.push(`    public val ${lf.name}: String get() = "${lf.literalString}"`);
     }
     lines.push(`    public ${overrideToJson}fun toJson(): JsonObject = JsonObject(mapOf(`);
     for (const lf of literalFields) {
@@ -264,12 +264,13 @@ function emitObject(def: ObjectDef, parents: string[]): string[] {
     lines.push(`    public fun fromJson(value: JsonValue): ${def.name} {`);
     lines.push(`        val obj = JsonCodec.asObject(value, "${def.name}")`);
     for (const lf of literalFields) {
+      const actual = `actual${lf.name.charAt(0).toUpperCase()}${lf.name.slice(1)}`;
       lines.push(
-        `        val actual_${lf.name} = JsonCodec.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
+        `        val ${actual} = JsonCodec.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
       );
-      lines.push(`        if (actual_${lf.name} != "${lf.literalString}") {`);
+      lines.push(`        if (${actual} != "${lf.literalString}") {`);
       lines.push(
-        `            throw ProtocolDecodeException("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$actual_${lf.name}'")`,
+        `            throw ProtocolDecodeException("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$${actual}'")`,
       );
       lines.push("        }");
     }
@@ -314,12 +315,13 @@ function emitObject(def: ObjectDef, parents: string[]): string[] {
   lines.push(`        public fun fromJson(value: JsonValue): ${def.name} {`);
   lines.push(`            val obj = JsonCodec.asObject(value, "${def.name}")`);
   for (const lf of literalFields) {
+    const actual = `actual${lf.name.charAt(0).toUpperCase()}${lf.name.slice(1)}`;
     lines.push(
-      `            val actual_${lf.name} = JsonCodec.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
+      `            val ${actual} = JsonCodec.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
     );
-    lines.push(`            if (actual_${lf.name} != "${lf.literalString}") {`);
+    lines.push(`            if (${actual} != "${lf.literalString}") {`);
     lines.push(
-      `                throw ProtocolDecodeException("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$actual_${lf.name}'")`,
+      `                throw ProtocolDecodeException("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$${actual}'")`,
     );
     lines.push("            }");
   }
@@ -355,9 +357,8 @@ function emitDiscriminatedUnion(def: DiscriminatedUnionDef, parents: string[]): 
   lines.push(`        public fun fromJson(value: JsonValue): ${def.name} {`);
   lines.push(`            val obj = JsonCodec.asObject(value, "${def.name}")`);
   lines.push(
-    `            val tag = JsonCodec.asString(obj.require("${def.discriminator}", "${def.name}"), "${def.name}.${def.discriminator}")`,
+    `            return when (val tag = JsonCodec.asString(obj.require("${def.discriminator}", "${def.name}"), "${def.name}.${def.discriminator}")) {`,
   );
-  lines.push("            return when (tag) {");
   for (const v of def.variants) {
     lines.push(`                "${v.tagValue}" -> ${v.memberName}.fromJson(obj)`);
   }

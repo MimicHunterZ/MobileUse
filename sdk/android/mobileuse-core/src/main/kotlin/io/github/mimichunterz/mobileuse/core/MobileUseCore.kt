@@ -12,9 +12,9 @@ import io.github.mimichunterz.mobileuse.protocol.SdkInfo
 import io.github.mimichunterz.mobileuse.protocol.SessionHelloParams
 import java.util.concurrent.atomic.AtomicBoolean
 
-public object MobileUseCore {
-    public const val SDK_VERSION: String = "0.1.0"
-    public const val PROTOCOL_VERSION: Int = ProtocolConstants.PROTOCOL_VERSION
+object MobileUseCore {
+    const val SDK_VERSION: String = "0.1.0"
+    const val PROTOCOL_VERSION: Int = ProtocolConstants.PROTOCOL_VERSION
 
     private val started = AtomicBoolean(false)
     private var transport: LocalSocketTransport? = null
@@ -22,7 +22,7 @@ public object MobileUseCore {
     private var tracker: ForegroundTracker? = null
     private var appRef: Application? = null
 
-    public fun start(
+    fun start(
         application: Application,
         modules: List<MobileUseModule>,
         providers: List<NodeProvider> = emptyList(),
@@ -58,7 +58,7 @@ public object MobileUseCore {
         transport = socketTransport
     }
 
-    public fun stop() {
+    fun stop() {
         if (!started.compareAndSet(true, false)) return
         transport?.stop()
         transport = null

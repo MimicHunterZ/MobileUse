@@ -8,7 +8,7 @@ import io.github.mimichunterz.mobileuse.protocol.OffscreenDirection
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.Rect
 
-public data class RectPx(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+data class RectPx(val left: Int, val top: Int, val right: Int, val bottom: Int) {
     val empty: Boolean get() = left >= right || top >= bottom
 
     fun intersect(other: RectPx): RectPx = RectPx(
@@ -33,9 +33,9 @@ public data class RectPx(val left: Int, val top: Int, val right: Int, val bottom
     fun toRect(): Rect = Rect(left.toDouble(), top.toDouble(), (right - left).toDouble(), (bottom - top).toDouble())
 }
 
-public class OverlayBlocker(val bounds: RectPx, val byName: String, val resolveId: (NodeRegistry) -> Int)
+class OverlayBlocker(val bounds: RectPx, val byName: String, val resolveId: (NodeRegistry) -> Int)
 
-public data class TraversalContext(
+data class TraversalContext(
     val screenRect: RectPx,
     val clipRect: RectPx,
     val scrollBounds: RectPx?,

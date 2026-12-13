@@ -10,7 +10,7 @@ import java.lang.ref.WeakReference
  *
  * Not thread-safe: call from the main thread only.
  */
-public class NodeRegistry {
+class NodeRegistry {
     private class IdentityKey(target: Any) : WeakReference<Any>(target) {
         private val hash = System.identityHashCode(target)
 
@@ -31,14 +31,14 @@ public class NodeRegistry {
     private val virtualHandlesByKey = HashMap<VirtualKey, NodeHandle>()
     private var nextId = 1
 
-    public var hasSnapshot: Boolean = false
+    var hasSnapshot: Boolean = false
         private set
 
     @Volatile
-    public var generation: Long = 0
+    var generation: Long = 0
         private set
 
-    public fun beginSnapshot() {
+    fun beginSnapshot() {
         generation++
         idToObject.clear()
         objectToId.clear()
@@ -48,7 +48,7 @@ public class NodeRegistry {
     }
 
     /** Returns the object's number in the current snapshot, assigning the next one if unseen. */
-    public fun idFor(target: Any): Int {
+    fun idFor(target: Any): Int {
         if (!hasSnapshot) beginSnapshot()
         val key = IdentityKey(target)
         objectToId[key]?.let { return it }
@@ -58,12 +58,12 @@ public class NodeRegistry {
         return assigned
     }
 
-    public val maxIssuedId: Int get() = nextId - 1
+    val maxIssuedId: Int get() = nextId - 1
 
-    public fun idForVirtual(provider: String, host: Any, localKey: String, handleFactory: () -> NodeHandle): Int =
+    fun idForVirtual(provider: String, host: Any, localKey: String, handleFactory: () -> NodeHandle): Int =
         registerVirtual(VirtualKey(provider, IdentityKey(host), localKey), handleFactory)
 
-    public fun idForAdapterChild(host: Any, child: Any, handleFactory: () -> NodeHandle): Int =
+    fun idForAdapterChild(host: Any, child: Any, handleFactory: () -> NodeHandle): Int =
         registerVirtual(VirtualKey("adapter", IdentityKey(host), IdentityKey(child)), handleFactory)
 
     private fun registerVirtual(virtualKey: VirtualKey, handleFactory: () -> NodeHandle): Int {
@@ -73,11 +73,11 @@ public class NodeRegistry {
     }
 
     /** Returns the object's existing number in the current snapshot without assigning a new one. */
-    public fun existingIdFor(target: Any): Int? {
+    fun existingIdFor(target: Any): Int? {
         if (!hasSnapshot) return null
         return objectToId[IdentityKey(target)]
     }
 
     /** Returns the object numbered [id] in the current snapshot, or null if unknown or collected. */
-    public fun resolve(id: Int): Any? = idToObject[id]?.get()
+    fun resolve(id: Int): Any? = idToObject[id]?.get()
 }

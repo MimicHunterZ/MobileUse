@@ -8,9 +8,9 @@ import io.github.mimichunterz.mobileuse.protocol.Point
 import io.github.mimichunterz.mobileuse.protocol.ScreenInfo
 import io.github.mimichunterz.mobileuse.protocol.ScreenUnit
 
-public object ScreenHelper {
+object ScreenHelper {
     @Suppress("DEPRECATION")
-    public fun currentScreen(context: Context, windowOrigin: Point? = null): ScreenInfo {
+    fun currentScreen(context: Context, windowOrigin: Point? = null): ScreenInfo {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val dm = context.resources.displayMetrics
 
@@ -23,7 +23,7 @@ public object ScreenHelper {
             width = bounds.width()
             height = bounds.height()
             rotationEnum = try {
-                context.display?.rotation ?: Surface.ROTATION_0
+                context.display.rotation
             } catch (_: Throwable) {
                 wm.defaultDisplay?.rotation ?: Surface.ROTATION_0
             }

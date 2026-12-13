@@ -8,10 +8,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-public object MainThread {
+object MainThread {
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    public fun <T> runBlocking(timeoutMs: Long = 3_000L, block: (abandoned: () -> Boolean) -> T): T {
+    fun <T> runBlocking(timeoutMs: Long = 3_000L, block: (abandoned: () -> Boolean) -> T): T {
         if (Looper.myLooper() === Looper.getMainLooper()) {
             return block { false }
         }

@@ -5,9 +5,9 @@ import android.graphics.RectF
 import android.view.View
 import kotlin.math.roundToInt
 
-public class MountedView(val view: View, val geometry: ViewGeometry)
+class MountedView(val view: View, val geometry: ViewGeometry)
 
-public class ViewGeometry private constructor(val bounds: RectPx, private val matrix: Matrix?) {
+class ViewGeometry private constructor(val bounds: RectPx, private val matrix: Matrix?) {
     fun map(rect: RectF): RectPx {
         val box = RectF(rect)
         if (matrix == null) box.offset(bounds.left.toFloat(), bounds.top.toFloat()) else matrix.mapRect(box)

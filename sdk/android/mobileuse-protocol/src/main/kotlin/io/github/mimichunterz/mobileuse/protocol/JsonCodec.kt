@@ -6,21 +6,21 @@ import java.math.BigDecimal
  * Zero-dependency JSON AST and RFC 8259 codec used by generated protocol types.
  * Avoids third-party JSON library version conflicts when embedded in host Android apps.
  */
-public sealed interface JsonValue
+sealed interface JsonValue
 
-public data object JsonNull : JsonValue
+data object JsonNull : JsonValue
 
-public data class JsonBool(public val value: Boolean) : JsonValue
+data class JsonBool(val value: Boolean) : JsonValue
 
-public class JsonNumber private constructor(
-    public val raw: String,
+class JsonNumber private constructor(
+    val raw: String,
     private val numericValue: BigDecimal,
 ) : JsonValue {
-    public fun toInt(): Int = numericValue.intValueExact()
+    fun toInt(): Int = numericValue.intValueExact()
 
-    public fun toLong(): Long = numericValue.longValueExact()
+    fun toLong(): Long = numericValue.longValueExact()
 
-    public fun toDouble(): Double = numericValue.toDouble()
+    fun toDouble(): Double = numericValue.toDouble()
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -32,12 +32,12 @@ public class JsonNumber private constructor(
 
     override fun toString(): String = "JsonNumber($raw)"
 
-    public companion object {
-        public fun of(value: Int): JsonNumber = JsonNumber(value.toString(), BigDecimal.valueOf(value.toLong()))
+    companion object {
+        fun of(value: Int): JsonNumber = JsonNumber(value.toString(), BigDecimal.valueOf(value.toLong()))
 
-        public fun of(value: Long): JsonNumber = JsonNumber(value.toString(), BigDecimal.valueOf(value))
+        fun of(value: Long): JsonNumber = JsonNumber(value.toString(), BigDecimal.valueOf(value))
 
-        public fun of(value: Double): JsonNumber {
+        fun of(value: Double): JsonNumber {
             require(value.isFinite()) { "JSON numbers must be finite: $value" }
             val bd = BigDecimal.valueOf(value)
             val text = if (value % 1.0 == 0.0 && value >= Long.MIN_VALUE && value <= Long.MAX_VALUE) {
@@ -48,24 +48,24 @@ public class JsonNumber private constructor(
             return JsonNumber(text, bd)
         }
 
-        public fun parse(raw: String): JsonNumber = JsonNumber(raw, BigDecimal(raw))
+        fun parse(raw: String): JsonNumber = JsonNumber(raw, BigDecimal(raw))
     }
 }
 
-public data class JsonString(public val value: String) : JsonValue
+data class JsonString(val value: String) : JsonValue
 
-public data class JsonArray(public val items: List<JsonValue>) : JsonValue
+data class JsonArray(val items: List<JsonValue>) : JsonValue
 
-public data class JsonObject(public val entries: Map<String, JsonValue>) : JsonValue {
-    public fun require(key: String, owner: String): JsonValue {
+data class JsonObject(val entries: Map<String, JsonValue>) : JsonValue {
+    fun require(key: String, owner: String): JsonValue {
         return entries[key] ?: throw ProtocolDecodeException("Missing required field '$key' in $owner")
     }
 }
 
-public class ProtocolDecodeException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+class ProtocolDecodeException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
-public object JsonCodec {
-    public fun parse(input: String): JsonValue {
+object JsonCodec {
+    fun parse(input: String): JsonValue {
         val parser = Parser(input)
         val value = parser.parseValue()
         parser.skipWhitespace()
@@ -75,27 +75,27 @@ public object JsonCodec {
         return value
     }
 
-    public fun stringify(value: JsonValue): String {
+    fun stringify(value: JsonValue): String {
         val sb = StringBuilder()
         writeValue(value, sb)
         return sb.toString()
     }
 
-    public fun asObject(value: JsonValue, label: String): JsonObject =
+    fun asObject(value: JsonValue, label: String): JsonObject =
         value as? JsonObject ?: throw ProtocolDecodeException("Expected object for $label, got ${value::class.simpleName}")
 
-    public fun asArray(value: JsonValue, label: String): JsonArray =
+    fun asArray(value: JsonValue, label: String): JsonArray =
         value as? JsonArray ?: throw ProtocolDecodeException("Expected array for $label, got ${value::class.simpleName}")
 
-    public fun asString(value: JsonValue, label: String): String =
+    fun asString(value: JsonValue, label: String): String =
         (value as? JsonString)?.value
             ?: throw ProtocolDecodeException("Expected string for $label, got ${value::class.simpleName}")
 
-    public fun asBoolean(value: JsonValue, label: String): Boolean =
+    fun asBoolean(value: JsonValue, label: String): Boolean =
         (value as? JsonBool)?.value
             ?: throw ProtocolDecodeException("Expected boolean for $label, got ${value::class.simpleName}")
 
-    public fun asInt(value: JsonValue, label: String): Int {
+    fun asInt(value: JsonValue, label: String): Int {
         val num = value as? JsonNumber
             ?: throw ProtocolDecodeException("Expected integer for $label, got ${value::class.simpleName}")
         return try {
@@ -105,7 +105,7 @@ public object JsonCodec {
         }
     }
 
-    public fun asLong(value: JsonValue, label: String): Long {
+    fun asLong(value: JsonValue, label: String): Long {
         val num = value as? JsonNumber
             ?: throw ProtocolDecodeException("Expected int64 for $label, got ${value::class.simpleName}")
         return try {
@@ -115,7 +115,7 @@ public object JsonCodec {
         }
     }
 
-    public fun asDouble(value: JsonValue, label: String): Double {
+    fun asDouble(value: JsonValue, label: String): Double {
         val num = value as? JsonNumber
             ?: throw ProtocolDecodeException("Expected number for $label, got ${value::class.simpleName}")
         return num.toDouble()
@@ -268,8 +268,7 @@ public object JsonCodec {
             index++ // opening '"'
             val sb = StringBuilder()
             while (!isAtEnd()) {
-                val ch = src[index++]
-                when (ch) {
+                when (val ch = src[index++]) {
                     '"' -> return sb.toString()
                     '\\' -> {
                         if (isAtEnd()) throw ProtocolDecodeException("Unterminated escape sequence")

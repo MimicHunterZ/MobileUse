@@ -15,38 +15,38 @@ import java.util.concurrent.ConcurrentHashMap
  * @param providers NodeProviders for UI frameworks embedded in the View tree, highest priority first.
  * @param adapters NodeAdapters describing specific component types through their public API.
  */
-public class MobileUseContext(
-    public val application: Application,
-    public val registry: NodeRegistry,
-    public val foregroundTracker: ForegroundTracker,
-    public val providers: List<NodeProvider>,
-    public val adapters: List<NodeAdapter<*>>,
+class MobileUseContext(
+    val application: Application,
+    val registry: NodeRegistry,
+    val foregroundTracker: ForegroundTracker,
+    val providers: List<NodeProvider>,
+    val adapters: List<NodeAdapter<*>>,
 )
 
-public class RpcRouter {
+class RpcRouter {
     private val modules = LinkedHashMap<String, MobileUseModule>()
     private val activeRequests = ConcurrentHashMap<String, RequestCancellation>()
 
-    public fun register(module: MobileUseModule, context: MobileUseContext) {
+    fun register(module: MobileUseModule, context: MobileUseContext) {
         modules[module.name] = module
         module.onAttach(context)
     }
 
-    public fun descriptors(): List<ModuleDescriptor> =
+    fun descriptors(): List<ModuleDescriptor> =
         modules.values.map { ModuleDescriptor(it.name, it.version, it.methods) }
 
-    public fun cancel(requestId: String) {
+    fun cancel(requestId: String) {
         activeRequests.remove(requestId)?.cancel()
     }
 
-    public fun cancelAll() {
+    fun cancelAll() {
         for (entry in activeRequests.values) {
             entry.cancel()
         }
         activeRequests.clear()
     }
 
-    public fun dispatch(request: RpcRequest): RpcResponse {
+    fun dispatch(request: RpcRequest): RpcResponse {
         val dot = request.method.indexOf('.')
         if (dot <= 0 || dot == request.method.lastIndex) {
             return RpcErrorResponse(
@@ -102,7 +102,7 @@ public class RpcRouter {
         }
     }
 
-    public fun detachAll() {
+    fun detachAll() {
         cancelAll()
         for (module in modules.values) {
             module.onDetach()

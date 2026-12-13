@@ -4,32 +4,32 @@ import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import java.util.concurrent.atomic.AtomicBoolean
 
-public class MobileUseException(
-    public val code: ErrorCode,
+class MobileUseException(
+    val code: ErrorCode,
     override val message: String,
-    public val data: Map<String, JsonValue>? = null,
+    val data: Map<String, JsonValue>? = null,
 ) : RuntimeException(message)
 
-public class RequestCancellation {
+class RequestCancellation {
     private val cancelled = AtomicBoolean(false)
 
-    public val isCancelled: Boolean
+    val isCancelled: Boolean
         get() = cancelled.get()
 
-    public fun cancel() {
+    fun cancel() {
         cancelled.set(true)
     }
 }
 
-public interface MobileUseModule {
-    public val name: String
-    public val version: Int
-    public val methods: List<String>
+interface MobileUseModule {
+    val name: String
+    val version: Int
+    val methods: List<String>
 
-    public fun onAttach(context: MobileUseContext) {}
-    public fun onDetach() {}
+    fun onAttach(context: MobileUseContext) {}
+    fun onDetach() {}
 
-    public fun handle(
+    fun handle(
         method: String,
         params: Map<String, JsonValue>,
         cancellation: RequestCancellation,

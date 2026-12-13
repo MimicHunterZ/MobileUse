@@ -12,7 +12,7 @@ import io.github.mimichunterz.mobileuse.core.NodeAdapter
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import java.util.ServiceLoader
 
-public object MobileUseSdk {
+object MobileUseSdk {
     private fun <T> loadServices(type: Class<T>): List<T> =
         try {
             ServiceLoader.load(type, MobileUseSdk::class.java.classLoader).toList()
@@ -21,7 +21,7 @@ public object MobileUseSdk {
         }
 
     /** Modules, NodeProviders and NodeAdapters are all discovered through `META-INF/services`. */
-    public fun init(application: Application) {
+    fun init(application: Application) {
         MobileUseCore.start(
             application = application,
             modules = loadServices(MobileUseModule::class.java),
@@ -31,7 +31,7 @@ public object MobileUseSdk {
     }
 }
 
-public class MobileUseInitializer : Initializer<Unit> {
+class MobileUseInitializer : Initializer<Unit> {
     override fun create(context: Context) {
         val app = context.applicationContext as? Application ?: return
         if (!isMainProcess(app)) return

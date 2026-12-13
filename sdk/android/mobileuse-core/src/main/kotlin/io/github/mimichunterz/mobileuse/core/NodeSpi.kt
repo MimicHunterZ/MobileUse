@@ -4,51 +4,51 @@ import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import java.util.concurrent.CompletableFuture
 
-public class SnapshotContext(
-    public val registry: NodeRegistry,
-    public val includeHidden: Boolean,
+class SnapshotContext(
+    val registry: NodeRegistry,
+    val includeHidden: Boolean,
     private val cancellation: RequestCancellation,
     private val abandoned: () -> Boolean,
 ) {
     private val generation = registry.generation
     private val pending = mutableListOf<CompletableFuture<() -> Unit>>()
 
-    public fun isActive(): Boolean =
+    fun isActive(): Boolean =
         generation == registry.generation && !abandoned() && !cancellation.isCancelled
 
-    public fun <T> defer(reply: CompletableFuture<T>, merge: (T) -> Unit) {
+    fun <T> defer(reply: CompletableFuture<T>, merge: (T) -> Unit) {
         pending.add(reply.thenApply { value -> { merge(value) } })
     }
 
-    public fun takePending(): List<CompletableFuture<() -> Unit>> =
+    fun takePending(): List<CompletableFuture<() -> Unit>> =
         pending.toList().also { pending.clear() }
 }
 
-public interface NodeHandle {
-    public fun isAlive(): Boolean
-    public val target: Any?
+interface NodeHandle {
+    fun isAlive(): Boolean
+    val target: Any?
 }
 
-public interface NodeProvider {
-    public val id: String
-    public val priority: Int
-    public fun claims(host: Any): Boolean
-    public fun snapshot(mount: Any, ctx: SnapshotContext, traversal: TraversalContext): RawNode?
+interface NodeProvider {
+    val id: String
+    val priority: Int
+    fun claims(host: Any): Boolean
+    fun snapshot(mount: Any, ctx: SnapshotContext, traversal: TraversalContext): RawNode?
 }
 
-public interface NodeAdapter<T : Any> {
-    public val targetType: Class<T>
-    public fun describe(target: T, builder: NodeMetadataBuilder)
-    public fun children(target: T): List<Any> = emptyList()
+interface NodeAdapter<T : Any> {
+    val targetType: Class<T>
+    fun describe(target: T, builder: NodeMetadataBuilder)
+    fun children(target: T): List<Any> = emptyList()
 }
 
-public class NodeMetadataBuilder {
-    public var role: String? = null
-    public var text: String? = null
-    public var label: String? = null
-    public var hint: String? = null
-    public var value: String? = null
+class NodeMetadataBuilder {
+    var role: String? = null
+    var text: String? = null
+    var label: String? = null
+    var hint: String? = null
+    var value: String? = null
     /** Overrides the default stable id (the View's resource entry name) when set. */
-    public var testId: String? = null
-    public val ext: MutableMap<String, JsonValue> = LinkedHashMap()
+    var testId: String? = null
+    val ext: MutableMap<String, JsonValue> = LinkedHashMap()
 }

@@ -7,16 +7,16 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
-public class ForegroundTracker : Application.ActivityLifecycleCallbacks {
+class ForegroundTracker : Application.ActivityLifecycleCallbacks {
     private val startedCount = AtomicInteger(0)
     private val activities = CopyOnWriteArrayList<WeakReference<Activity>>()
     @Volatile
     private var topResumed: WeakReference<Activity>? = null
 
-    public val isForeground: Boolean
+    val isForeground: Boolean
         get() = startedCount.get() > 0
 
-    public fun topActivity(): Activity? {
+    fun topActivity(): Activity? {
         val resumed = topResumed?.get()
         if (resumed != null && !resumed.isFinishing && !resumed.isDestroyed) {
             return resumed
@@ -24,7 +24,7 @@ public class ForegroundTracker : Application.ActivityLifecycleCallbacks {
         return liveActivities().lastOrNull()
     }
 
-    public fun liveActivities(): List<Activity> {
+    fun liveActivities(): List<Activity> {
         val alive = ArrayList<Activity>()
         val stale = ArrayList<WeakReference<Activity>>()
         for (ref in activities) {
