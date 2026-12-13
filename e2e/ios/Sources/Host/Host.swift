@@ -30,6 +30,9 @@ final class Host: UIResponder, UIApplicationDelegate {
         button.sizeToFit()
         button.center = root.view.center
         root.view.addSubview(button)
+        #if CONTROLS
+        addControls(to: root.view)
+        #endif
         #if MIXED
         let child = UIHostingController(rootView: Text("Mixed page"))
         root.addChild(child)

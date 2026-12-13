@@ -61,7 +61,7 @@ extension MobileUseUIKit {
         let screen = first.screen
         let origin = first.convert(first.bounds, to: screen.coordinateSpace).origin
         let reader = SnapshotReader(screen: screen, includeHidden: params.includeHidden ?? true)
-        let roots = try windows.compactMap { try reader.visit($0, clip: screen.bounds) }
+        let roots = try windows.compactMap { try reader.visit($0, source: nil, clip: screen.bounds, parent: .init()) }
         let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
         return UiGetTreeResult(
             screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
@@ -80,6 +80,7 @@ private final class SnapshotReader {
     let includeHidden: Bool
     private(set) var lastID = 0
     private var views: [ObjectIdentifier: Int] = [:]
+    private let accessibility = AccessibilityElements()
     private var controllers: Set<ObjectIdentifier> = []
 
     init(screen: UIScreen, includeHidden: Bool) {
@@ -119,50 +120,46 @@ private final class SnapshotReader {
         )
     }
 
-    func visit(_ view: UIView, clip: CGRect) throws -> RawNode? {
+    func visit(
+        _ object: NSObject, source: String?, clip: CGRect, parent: UIKitControl.Context
+    ) throws -> RawNode? {
         try Task.checkCancellation()
-        guard !(view is any SwiftUIHost) else {
+        guard !(object is any SwiftUIHost) else {
             throw CaptureError(.unsupported, "SwiftUI snapshot capture is not supported")
         }
-        let hidden = view.isHidden || view.alpha == 0
+        let view = object as? UIView
+        let hidden = view?.isHidden == true || view?.alpha == 0
         guard includeHidden || !hidden else { return nil }
         let id = issueID()
-        views[ObjectIdentifier(view)] = id
-        let frame = view.convert(view.bounds, to: screen.coordinateSpace)
-        let childClip = view is UIWindow || view.clipsToBounds ? clip.intersection(frame) : clip
-        let children = try view.subviews.compactMap { try visit($0, clip: childClip) }
-
-        let control = view as? UIControl
-        let field = view as? UITextField
-        let toggle = view as? UISwitch
-        let scroll = view as? UIScrollView
-        var actions: [NodeActionKind] = []
-        if let control, !(control is UITextInput),
-           !control.allControlEvents.intersection([.primaryActionTriggered, .touchUpInside]).isEmpty {
-            actions.append(.click)
-        }
-        if let field, field.isEnabled && field.isUserInteractionEnabled { actions.append(.setText) }
-        if let scroll, scroll.isScrollEnabled {
-            let inset = scroll.adjustedContentInset
-            if scroll.contentSize.width + inset.left + inset.right > scroll.bounds.width ||
-                scroll.contentSize.height + inset.top + inset.bottom > scroll.bounds.height {
-                actions.append(.scroll)
+        let control = UIKitControl(object, parent: parent)
+        let frame: CGRect
+        let testID: String?
+        let childClip: CGRect
+        var children: [RawNode] = []
+        if let view {
+            views[ObjectIdentifier(view)] = id
+            testID = view.accessibilityIdentifier
+            frame = view.convert(view.bounds, to: screen.coordinateSpace)
+            childClip = view is UIWindow || view.clipsToBounds ? clip.intersection(frame) : clip
+            children = try view.subviews.compactMap {
+                try visit($0, source: nil, clip: childClip, parent: control.context)
             }
+        } else {
+            testID = (object as? UIAccessibilityIdentification)?.accessibilityIdentifier
+            frame = accessibility.frame(of: object, screen: screen)
+            childClip = clip
         }
-        let text = (view as? UILabel)?.text ?? (view as? UIButton)?.currentTitle ?? field?.text
-        let secure = field?.isSecureTextEntry == true
+        children += try accessibility.children(of: object) { child, source in
+            try visit(child, source: source, clip: childClip, parent: control.context)
+        }
         return RawNode(
-            id: id, className: NSStringFromClass(type(of: view)), simpleName: String(describing: type(of: view)),
-            role: toggle == nil ? nil : "switch", text: secure ? nil : text, label: view.accessibilityLabel,
-            hint: field?.placeholder ?? view.accessibilityHint, value: secure ? nil : view.accessibilityValue,
-            testId: view.accessibilityIdentifier,
+            id: id, className: NSStringFromClass(type(of: object)), simpleName: String(describing: type(of: object)),
+            role: control.state.checked == nil ? nil : "switch", text: control.text, label: control.label,
+            hint: control.hint, value: control.value, testId: testID,
             bounds: Rect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height),
-            state: NodeState(
-                enabled: control?.isEnabled ?? true, checked: toggle?.isOn, selected: control?.isSelected,
-                focused: field?.isFirstResponder, scrollable: scroll == nil ? nil : true
-            ),
-            visibility: hidden ? .hidden(.init()) : offscreen(frame, clip: clip),
-            actions: actions, origin: MobileUseUIKit.providerId, children: children.isEmpty ? nil : children
+            state: control.state, visibility: hidden ? .hidden(.init()) : offscreen(frame, clip: clip),
+            actions: control.actions, origin: view == nil ? "a11y" : MobileUseUIKit.providerId,
+            source: source, children: children.isEmpty ? nil : children
         )
     }
 
