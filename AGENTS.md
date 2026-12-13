@@ -5,6 +5,7 @@
 ## 约定
 - 默认简体中文；代码标识符与技术术语保持英文。
 - 协议是三端唯一契约：改 SDK / `mused` / CLI 间消息前，先改协议定义，再改各端实现。
+- 对 iOS SDK 运行 LSP 诊断时，在仓库根目录按 `Package.swift` 的最低部署版本构建 SwiftPM 依赖并使用同一模拟器目标。Apple Silicon 上使用 `--ios-target arm64-apple-ios15.0-simulator`。
 
 ## 包坐标
 - npm：`@mimichunterz/mobileuse`（CLI，bin `muse`），其他包为 `@mimichunterz/mobileuse-<name>`。
