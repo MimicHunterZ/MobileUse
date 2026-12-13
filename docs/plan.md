@@ -11,7 +11,7 @@
 | **M1.2 Android 多框架混排与 Compose 只读** | 已完成 | `NodeProvider` 混排 SPI 完备 + `mobileuse-compose` 落地；View ↔ Compose 双向混排 demo 与 `e2e/` 通过 |
 | **M1.5 Android 点击** | 未开始 | demo App 跑通「加锁 → 看树 → 搜索 → 点击」，含 `via` / `hit` 与交互后 `@ref` 失效 |
 | **M2 Android 完整** | 未开始 | 覆盖截图、属性、断言、diff、script、source 与设备命令 |
-| **M3 iOS** | 未开始 | 模拟器（iOS 15+）与真机（iOS 17+）跑通 M1/M2 同等命令 |
+| **M3 iOS** | [只读快照实施中](https://github.com/MimicHunterZ/MobileUse/issues/12) | 先在模拟器验收 UIKit 与 SwiftUI，再推进交互和真机管理 |
 | **Flutter 只读** | Android Debug 单插件接入 | 纯 Flutter 与内嵌 `PlatformView` 页面的 `tree` 输出带 `bounds` / `actions` / `blocked`，`e2e/` 通过 |
 
 ---
@@ -98,19 +98,30 @@
 
 ---
 
-## M3 iOS（未开始）
+## M3 iOS（实施中）
 
-- [ ] **iOS SDK**：
-  - `MobileUseCore`（Swift，Network.framework 本地 loopback 监听 `27100–27119`、后台恢复重建 `NWListener`、单向心跳、Router、Kernel、`NodeRegistry`）
-  - `MobileUseRuntime`（ObjC，`+load` 自启、runtime 桥、swizzle `UIApplication.sendEvent(_:)`、backtrace）
-  - `MobileUseUIKit`（Swift，目标 Scene 内的多窗口采集、局部坐标命中测试、页面层级和无障碍虚拟节点）
-  - 内置模块：`ui`（含 `getTapPoint` / 触摸观察 / `perform(setText)` 补发通知）、`script`（JSC + ObjC 桥）、`source`
-- [ ] **`mused` iOS 后端**：
-  - `SimctlBackend`（iOS 15+ 模拟器管理与实时日志）
-  - `DevicectlBackend`（iOS 17+ 真机管理）+ `UsbmuxBackend`（真机端口段探测与转发）
-  - 模拟器无 WDA 输入方案选型与落地（IndigoHID 桥 vs `idb_companion`）+ `WdaBackend`
-  - `Symbolicator`（`imageUUID` + `loadAddress` → `atos` 符号化）
-- [ ] **验收**：iOS 模拟器与真机跑通 M1/M2 同等命令并补充 `e2e/`
+### 模拟器只读快照
+
+[规格与依赖关系 #12](https://github.com/MimicHunterZ/MobileUse/issues/12) 以真实 `muse` CLI、`mused` 和普通启动的 Debug App 为验收入口。iOS 16.0 主验收，26.5 回归。SDK 最低部署目标保持 15.0，模拟器与真机目标编译、实际运行覆盖分别记录。
+
+| 阶段 | 子任务 |
+|---|---|
+| 正式连接与首份快照 | [模拟器发现 #13](https://github.com/MimicHunterZ/MobileUse/issues/13)、[Debug 自动接入 #14](https://github.com/MimicHunterZ/MobileUse/issues/14)、[RPC 与应用发现 #15](https://github.com/MimicHunterZ/MobileUse/issues/15)、[纯 UIKit 冻结快照 #16](https://github.com/MimicHunterZ/MobileUse/issues/16) |
+| UIKit 与快照生命周期 | [设备隔离 #17](https://github.com/MimicHunterZ/MobileUse/issues/17)、[刷新与恢复 #18](https://github.com/MimicHunterZ/MobileUse/issues/18)、[窗口与页面 #19](https://github.com/MimicHunterZ/MobileUse/issues/19)、[控件与虚拟节点 #20](https://github.com/MimicHunterZ/MobileUse/issues/20)、[几何与裁剪 #21](https://github.com/MimicHunterZ/MobileUse/issues/21) |
+| SwiftUI 与双向混排 | [调试树与语义 #22](https://github.com/MimicHunterZ/MobileUse/issues/22)、[混排与动作归属 #23](https://github.com/MimicHunterZ/MobileUse/issues/23)、[布局与滚动 #24](https://github.com/MimicHunterZ/MobileUse/issues/24) |
+| 遮挡与手势证据 | [遮挡判断 #25](https://github.com/MimicHunterZ/MobileUse/issues/25)、[路径与手势 #26](https://github.com/MimicHunterZ/MobileUse/issues/26) |
+| 交付验收 | [双版本回归与独立对照 #27](https://github.com/MimicHunterZ/MobileUse/issues/27)、[性能、兼容性与交付 #28](https://github.com/MimicHunterZ/MobileUse/issues/28) |
+
+首个完整验收点为 #16。普通启动纯 UIKit 应用，依次执行 `devices`、`apps`、`lock`、`tree`、`find`、`tree @ref --full` 和 `unlock`。使用搜索返回的引用，核对同一份冻结快照的 `snapshotId`、`snapshotPath`、完整 JSON 和压缩视图。
+
+原型保留在本地分支 `codex/swiftui-snapshot-prototype`。通过 `git show e388be0:docs/research/ios-ui-snapshot.md` 查阅跨版本调研记录。原型使用通知和临时文件，正式 SDK 通过 RPC 采集。普通启动时冻结预测，之后用同源独立应用执行交互对照，单列预测与实际回调的差异。
+
+### 后续阶段　iOS 完整能力
+
+- [ ] `DevicectlBackend`（iOS 17+ 真机管理）、`UsbmuxBackend`（端口段探测与转发）及 `SimctlBackend` 实时日志。
+- [ ] `ui.getTapPoint`、触摸观察和 `perform(setText)`。模拟器对照 IndigoHID 桥、`idb_companion` 与 `WdaBackend`。部分遮挡和实际命中见 [#11](https://github.com/MimicHunterZ/MobileUse/issues/11)。
+- [ ] `script`（JSC + ObjC 桥）、`source`、`UIApplication.sendEvent(_:)` 触摸观察、backtrace 和 `Symbolicator`（`imageUUID` + `loadAddress` → `atos`）。
+- [ ] 模拟器和真机跑通 M1/M2 同等命令并补充端到端验收。
 
 ---
 
@@ -135,7 +146,7 @@
 
 ## 后续阶段的设计依据
 
-以下为 M1.5 至 M3 的候选设计。v1 范围包括交互、断言、快照差异、源码定位和 JS 探针。实时控制、视频与录屏、页面订阅、SwiftUI 和 WebView 留作扩展。已实现的模块和方法见[系统架构](architecture.md)。
+以下为 M1.5 至 M3 的候选设计。v1 范围包括交互、断言、快照差异、源码定位和 JS 探针。实时控制、视频与录屏、页面订阅和 WebView 留作扩展。SwiftUI 只读快照纳入 M3。已实现的模块和方法见[系统架构](architecture.md)。
 
 <details>
 <summary>交互路由、触摸观察与命中判断</summary>
@@ -195,7 +206,7 @@ flowchart LR
 
 | 模块 | 方法 | Android | iOS |
 |---|---|---|---|
-| ui | `getTree`（每次完整采集冻结快照；`tree @ref` 与 `find` 默认直接查 `mused` 缓存，规则只写一份）、`getNodes`、`getTapPoint`、`perform`、`observeTouchStart`、`observeTouchEnd` | View、Compose、可选 Flutter 只读 | UIKit |
+| ui | `getTree`（每次完整采集冻结快照；`tree @ref` 与 `find` 默认直接查 `mused` 缓存，规则只写一份）、`getNodes`、`getTapPoint`、`perform`、`observeTouchStart`、`observeTouchEnd` | View、Compose、可选 Flutter 只读 | UIKit 与 SwiftUI 只读，交互另行验收 |
 | source | `resolve` | Gradle 插件对 debug 构建做 ASM 插桩记录调用点；Compose 取 SourceInformation | swizzle + backtrace，由 `mused` 符号化 |
 | script | `eval` | Rhino（解释模式 `optimizationLevel = -1` + 指令计数超时） | JavaScriptCore + ObjC runtime 桥（KVC 全面 `@try/@catch`、NSInvocation；只读和调用，不做热修复） |
 
@@ -212,17 +223,17 @@ flowchart LR
 
 | target | 语言 | 内容 |
 |---|---|---|
-| `MobileUseCore` | Swift | Transport（Network.framework）、Router、Kernel、NodeProvider SPI |
+| `MobileUseCore` | Swift | Transport（Network.framework）、Router、Kernel、NodeRegistry、NodeProvider SPI |
 | `MobileUseRuntime` | ObjC | `+load` 自启、ObjC runtime 桥、swizzle、backtrace；以后的私有 API |
-| `MobileUseUIKit` | Swift | UIKitProvider |
+| `MobileUseUIKit` | Swift | UIKitProvider、SwiftUI 宿主识别与子树回挂 |
 | `MobileUse` | Swift | 聚合 product：core + UIKit + ui / source / script 模块 |
 
 宿主接入：只在 Debug 配置链接 `MobileUse`。
 
-- 真机用 usbmux 探测约定的本地端口段。模拟器直连 localhost，以 `simulatorUdid` 区分设备。App 恢复时重建监听，验证单向心跳和重连。发现方式仍需比较端口探测与 Bonjour。
+- 真机用 usbmux 探测约定的本地端口段。模拟器候选方案为 Network.framework 回环监听 `27100–27119`，按本机端点去重，握手后核对 `simulatorUdid` 再登记设备与进程。App 恢复时重建监听，验证单向心跳和重连。发现方式仍需比较端口探测与 Bonjour。
 - 模拟器面向 iOS 15+，真机管理面向 iOS 17+。设备管理、输入注入、日志和符号化按 M3 列表分工。模拟器无 WDA 方案仍需验证。
-- UIKit 限定目标前台 `UIWindowScene`。按 `windowLevel` 升序采集可见窗口，排除隐藏、透明度低于 0.01 或尺寸为空的节点。键盘区域由 `UIKeyboardWillChangeFrameNotification` 跟踪。
-- 屏幕点按窗口从上到下转换为局部坐标，调用 `hitTest(_:with:)`，区分目标视图和虚拟节点的宿主。仅用中心点推断整节点受阻时标记 `inferred: true`。
-- `UIViewController` 与其子控制器写入 `pages`，`rootId` 指向对应 View。文字取 UILabel 或输入控件文本、按钮标题。占位、标签、值和标识分别取 `placeholder`、`accessibilityLabel`、`accessibilityValue` 和 `accessibilityIdentifier`。`accessibilityElements` 提供虚拟节点。
+- UIKit 限定目标前台 `UIWindowScene`。按 `windowLevel` 升序采集可见窗口，按完整树契约保留可检查的已构建节点，分别判断隐藏、裁剪和视口外状态。键盘区域由 `UIKeyboardWillChangeFrameNotification` 跟踪。
+- 屏幕点按窗口从上到下转换为局部坐标，调用 `hitTest(_:with:)`，区分目标视图和虚拟节点的宿主。单点命中用于查找拦截者。结合裁剪和已知拦截范围区分局部与完整覆盖，推断关系标记 `inferred: true`。
+- `UIViewController` 与其子控制器写入 `pages`，`rootId` 指向对应 View。文字取 UILabel 或输入控件文本、按钮标题。占位、标签、值和标识分别取 `placeholder`、`accessibilityLabel`、`accessibilityValue` 和 `accessibilityIdentifier`。无障碍数组与动态索引接口补充虚拟节点。SwiftUI 读取已挂载宿主的调试树，版本差异隔离在 SDK 内。
 
 </details>
