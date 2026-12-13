@@ -62,26 +62,26 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json]
 
 ### 透明遮挡示例
 
-取自 [Flutter 设备报告](../../e2e/mobileuse-flutter-demo-review.html#stack)，路径以示例用户目录表示。
+以下两段输出来自 [Flutter 设备报告的透明遮挡场景](../../e2e/mobileuse-flutter-demo-review.html#stack)中的同一份快照，路径以示例用户目录表示。实际查询时使用本次输出中 `blocked by` 后的引用。
 
 ```yaml
-snapshotId: snap_03
-snapshotPath: /Users/demo/.mobileuse/artifacts/tree-1797088661099-2cd09a7b-c7d9-4634-958b-0bab0d8e893d.json
+snapshotId: snap_10
+snapshotPath: /Users/demo/.mobileuse/artifacts/tree-1797132783492-f9718124-46f1-4a0e-9cf2-419f6bbbfbe3.json
 pages:
-  - MainActivity @823 [root=@818]
+  - MainActivity @4576 [root=@4571]
 tree:
-  - DecorView @818 [+3 folded, +1 hidden]:
-      - RootWidget @824 [+208 folded, +1 hidden]:
-          - ElevatedButton @993 [click, blocked by @1034 (FilledButton), +37 folded]:
-              - Text @1031 [+1 folded]: "底层按钮"
-          - Text @1106 [+1 folded]: "Snapshot / stack"
+  - DecorView @4571 [+3 folded, +1 hidden]:
+      - RootWidget @4577 [+208 folded, +1 hidden]:
+          - ElevatedButton @4746 [click, blocked by @4787 (FilledButton), +37 folded]:
+              - Text @4784 [+1 folded]: "底层按钮"
+          - Text @4859 [+1 folded]: "Snapshot / stack"
 ```
 
-`@1034` 透明但能拦截触摸，默认视图只在遮挡关系中引用它。执行 `muse tree @1034 --full --format json` 可查看该子树。下例摘录 `data.tree[0]`，省略 `children`。
+`@4787` 透明但能拦截触摸，默认视图只在遮挡关系中引用它。执行 `muse tree @4787 --full --format json` 可查看该子树。下例摘录 `data.tree[0]`，省略 `children`。
 
 ```json
 {
-  "id": 1034,
+  "id": 4787,
   "className": "flutter.FilledButton",
   "simpleName": "FilledButton",
   "bounds": { "x": 403, "y": 1242, "width": 274, "height": 126 },

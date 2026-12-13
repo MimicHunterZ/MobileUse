@@ -18,7 +18,9 @@ flowchart TB
     CLI["muse CLI"] -->|"Unix socket"| D
     subgraph Daemon["开发机 · mused"]
         D["命令调度"] --> L["设备锁与队列"]
-        D --> R["Registry 和 RefSpace"]
+        D --> R["Registry"]
+        R --> S["SnapshotStore（每个 App 一份）"]
+        S --> FRef["RefSpace"]
         D --> T["树展示与搜索"]
         D --> A["AppLink"]
     end
@@ -94,9 +96,11 @@ SDK 发出 [`session.hello`](../protocol/schema/session.ts)，声明协议版本
 ```text
 request   {id, method, params?, timeoutMs?}
 response  {id, result} | {id, error: {code, message, data?}}
-cancel    {id}                             // 取消进行中的请求（CLI Ctrl+C 或超时）
+cancel    {id}                             // 取消进行中的请求（如 RPC 超时）
 event     {method, params?}                 // 无 id，单向推送（含 ping / pong 心跳）
 ```
+
+CLI 请求超时时，RPC 层发送取消消息。按 Ctrl+C 退出 CLI 后，`mused` 在连接关闭时取消该连接上尚未完成的请求。取消时机对引用的影响见 [tree 命令契约](commands/tree.md#2-引用与文件)。
 
 SDK 方法使用 `<module>.<method>` 命名。[协议错误码](../protocol/schema/common.ts) 通过 `error.code` 传递，[CLI](../packages/cli/src/exit-codes.ts) 将其映射为退出码。错误响应和命令参数见 [CLI 规范](cli.md)。
 
@@ -123,6 +127,6 @@ SDK 方法使用 `<module>.<method>` 命名。[协议错误码](../protocol/sche
 
 ## 6. 快照与测试
 
-`tree` 无引用时触发完整采集。`mused` 在每个 App 的编号空间内换算引用、写入完整 JSON 并发布当前快照。`tree @ref` 和 `find` 从同一份完整树生成结果，折叠只改变展示。缓存与输出取舍见 [ADR 0001](adr/0001-current-snapshot.md)、[ADR 0002](adr/0002-tree-output-and-offscreen-nodes.md) 和 [ADR 0003](adr/0003-preserve-ui-node-structure.md)。
+[快照生命周期](architecture/ui-snapshot.md#6-引用与快照生命周期)由 `SnapshotStore` 管理。无引用的 `tree` 触发完整采集，`tree @ref` 从当前快照展开子树。`find` 搜索当前完整树，仅在没有有效快照时触发采集。缓存与输出取舍见 [ADR 0001](adr/0001-current-snapshot.md)、[ADR 0002](adr/0002-tree-output-and-offscreen-nodes.md) 和 [ADR 0003](adr/0003-preserve-ui-node-structure.md)。
 
 `pnpm run check` 检查代码风格、生成产物、构建、类型和测试。[设备端到端用例](../e2e/android.test.ts) 通过真实 CLI 和 Debug App 验证行为。[离线报告](../e2e/review.mjs) 把同一次采集的 YAML、完整 JSON 与对应设备截图放在一起，按引用查看节点。

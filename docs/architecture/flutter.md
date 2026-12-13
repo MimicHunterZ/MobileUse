@@ -56,9 +56,13 @@ sequenceDiagram
 
 **动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
 
-**输入与滚动。** 未聚焦时 Flutter 可能不发布 `setText`。采集器结合可编辑语义及 `RenderEditable` 的实际状态判断，不主动聚焦。滚动位置可标记 `state.scrollable`，有滚动动作才提供 `scroll`。部分视口把滚动信息放在无独立 Element 的子语义节点上，遍历结束时将其补给宿主，列表项的点击仍属于各自的节点。
+**输入能力与焦点。** 已启用且可编辑的输入框在聚焦前后都提供 `setText`，只读或禁用的输入框不提供该动作。`state.focused` 单独记录焦点状态。在[已验证的 Flutter 3.47.6 中](../research/flutter.md#9-控件能力动作归属与触摸命中)，`RenderEditable` 仅在已聚焦且非只读时注册 `onSetText`。采集器结合输入框语义、启用状态和 `RenderEditable.readOnly` 判断编辑能力，通过 `hasFocus` 读取焦点，采集时不改变焦点或唤起键盘。见[表单与焦点验收](../../e2e/mobileuse-flutter-demo-review.html#form)。
 
-**业务分组。** 本地创建的 StatelessWidget 或 StatefulWidget 有本地直接子节点，且子树含多项独立内容时，可标记 `role: "group"`。Text 和当前动作控件排除在外。这是展示启发式，完整树保留原层级。
+**滚动容器与动作。** 语义中有滚动位置或滚动动作时，采集器标记 `state.scrollable: true`。控件已启用且语义提供上、下、左、右任一方向的滚动动作或 `scrollToOffset` 时，动作列表才包含 `scroll`。[滚动边界验收](../../e2e/mobileuse-flutter-demo-review.html#axes)中，空列表和短列表只有容器标记，长列表到达末尾后仍可反向滚动。
+
+部分视口把滚动信息放在没有独立 Element 的子语义节点上。遍历完当前 Element 的子树后，采集器检查当前语义节点的直接子节点。如果子节点带有滚动位置、尚未采集且未合并到父节点，采集器就用它的语义补充滚动容器的状态和动作。[长列表](../../e2e/mobileuse-flutter-demo-review.html#list)的 `scroll` 归属 ListView，各列表项的 `click` 仍归属各自的按钮。
+
+**业务分组。** 本地创建的 `StatelessWidget` 或 `StatefulWidget` 至少有一个本地创建的直接子节点，且子树中至少有两个内容节点时，可标记为 `role: "group"`。内容节点包括 `Text`、带动作的节点、禁用节点和声明了 `checked` 的节点。这些节点自身不作为分组。分组只影响压缩展示，完整树保留原层级。
 
 **遮挡。** 采集器独立登记触摸监听器、手势处理器和吸收触摸的绘制对象。对可见控件的可见矩形中心调用 `hitTestInView`。路径缺少目标绘制对象时，在与目标的共同祖先之前查找遮挡者。直接命中时写入 `visibility.byId` 和 `inferred: false`。吸收触摸的 `RenderAbsorbPointer` 自身不加入路径，按首个命中对象与子对象的空间关系推断，标记 `inferred: true`。透明控件和禁用控件即使没有动作也可拦截触摸。中心点落空且找不到遮挡者时不标记遮挡。见[原型对照](../research/flutter.md#9-控件能力动作归属与触摸命中)。
 

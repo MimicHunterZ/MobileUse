@@ -27,7 +27,7 @@
 
 ---
 
-## M1 Android 只读（已完成，真机验收待补）
+## M1 Android 只读（已完成）
 
 ### 已完成
 - [x] **协议与三端契约**：`RawNode`（文本字段分离 + `testId`）、`PageNode`、`UiGetTreeParams`（早期的 `keepRefs` 已在 M1.2 移除）、`STALE_REF`、`DaemonMethod` / `SdkMethod` 统一入 schema
@@ -45,20 +45,22 @@
   - `tree-service`（单遍后序压缩、`--full` / `--depth`、裸 YAML 1.2 与 JSON + `counters` 输出、初版环形缓存，M1.2 已改为单份）
   - `find`（完整树多条件 AND 搜索）
 - [x] **CLI**：`daemon status|stop`、`devices`、`apps`、`lock` / `unlock` / `locks`、`tree`、`find`，统一 JSON 信封与退出码映射
-- [x] **验证与 demo**：`pnpm run check`（28 TS 单测）、Android/Swift 编译与单测、`e2e/android.test.ts` 真机/模拟器结构断言
+- [x] M1 阶段通过 `pnpm run check`（当时包含 28 项 TypeScript 测试）、Android 与 Swift 编译和单元测试，以及 [Android 设备端到端测试](../e2e/android.test.ts)。
 
 ### M1 收尾记录
 - [x] `tree` CR 修复项：`tree @ref` 支持外部 `NodeProvider` 挂载点、虚拟节点与页面节点（M1.2 起直接读取冻结快照）；`modalBlocker` 透传到下层子树；多 App 按需扫描触发条件；`origin` 切换挂载点判定；JSON `screen` 与 `bounds` 单位统一；裁剪与遮挡推断（`z` 序 + 跨父级覆盖层）；`PageCollector` 过滤不可见 Fragment；`A11ySupport` `stateDescription` 优先级；`SnapshotContext` 接入取消与单测补充
-- [ ] 补齐 `e2e/android.test.ts` 对 `pages` / `NodeAdapter` / `NodeProvider` / `A11ySupport` / 子树采集的真机验收用例
+- [x] 在 API 37 模拟器上验证 `pages`、`NodeAdapter`、`NodeProvider`、`A11ySupport` 和 `tree @ref` 子树展开。
+- [ ] 在 Android 真机上复核上述场景。
 
 ---
 
 ## M1.2 Android 多框架混排与 Compose 只读（已完成）
 
-> 已在 API 37 模拟器、Compose 1.7.8 上验证。当前实现见 [UI 快照架构](architecture/ui-snapshot.md)，具体修复与实施检查单见 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md)。
+> 已在 API 37 模拟器、Compose 1.7.8 上验证。当前实现见 [UI 快照架构](architecture/ui-snapshot.md)，示例见 [Android 设备报告](../e2e/mobileuse-android-demo-review.html)。
 
-- [x] **当前快照**：按 [ADR-0001](adr/0001-current-snapshot.md) 每个 App 仅缓存当前完整树，完整 JSON 落盘并返回 `snapshotPath`。
-- [x] **只读内核加固、冻结快照与多框架混排 SPI**（协议、`mobileuse-core`、`mobileuse-sdk`、`mused`、`cli`）：按 [fix/m1.2-tree-hybrid.md](fix/m1.2-tree-hybrid.md) 落地纯冻结快照（`tree @ref`/`find` 读缓存）、`origin`/`source` 拆分、`maxLocalId` 上报、无软预算截断、窗口排序与跨窗口遮挡、DFS 增量坐标与分屏原点、`TraversalContext` 统一分发与轻量 `NodeHandle`
+- [x] **当前快照**：按 [ADR 0001](adr/0001-current-snapshot.md) 每个 App 仅缓存一份完整快照。由 [SnapshotStore](architecture/ui-snapshot.md#6-引用与快照生命周期) 统一管理刷新、发布、引用查询和失效，验证排队取消、采集失败和断连重连。
+- [x] **快照采集与展示**：区分 `origin` 和 `source`，上报 `maxLocalId`，采集超时时拒绝发布不完整的树。已验证深层树的协议校验、完整 YAML 输出和局部展开时的页面根保留。
+- [x] **多框架混排**：通过 `TraversalContext` 统一分发，使用轻量 `NodeHandle`，支持窗口排序、跨窗口遮挡、逐层坐标变换和分屏原点。
 - [x] **`mobileuse-compose` 新模块**：ServiceLoader 自动发现、`ComposeProvider` 认领 `AndroidComposeView`、未合并语义树采集、轻量 `ComposeNodeHandle` 与 `AndroidView` 双向回交
 - [x] **demo 与验收**：`demo-app` 增加 View ↔ Compose 双向混排页面，补齐单测与 `e2e/android.test.ts`（含 `pages`、`NodeAdapter`、`NodeProvider`、`A11ySupport`、混排与子树验收）
 
@@ -72,7 +74,7 @@
   - 触摸观察：包装 Activity/Dialog `Window.Callback` 与 `PopupDecorView`，通过 hidden API bypass 读 `ViewGroup.mFirstTouchTarget` 链定位真实消费者（支持滚动拦截更新 + 超时自动撤销 + 失败降级 `inferred: true`）
 - [ ] **`mused`**：
   - `InputRouter` + `AdbInputBackend`（坐标换算、`via` / `hit` 上报、`TAP_MISSED` / `NOT_DELIVERED` / `OFFSCREEN`）
-  - 交互成功后自动作废当前快照（`RefSpace.invalidate()`），后续旧 `@ref` 返回 `STALE_REF`
+  - 交互成功后调用 `SnapshotStore.invalidate(connection)` 作废当前快照，后续使用旧 `@ref` 返回 `STALE_REF`
 - [ ] **CLI**：`tap`（及按需扩展 `longpress` / `swipe` / `type` / `key`）
 - [ ] **验收**：demo App 跑通「加锁 → 看树 → 搜索 → 点击」含命中观察、遮挡 `TAP_MISSED`、`OFFSCREEN` 与交互后 `STALE_REF` 的 `e2e/` 测试
 
@@ -117,7 +119,7 @@
 见 [Flutter 快照架构](architecture/flutter.md) 和[单插件接入验证](research/flutter.md#7-单插件接入验证)。
 
 - [x] Android 宿主与 Flutter 七场景原型，验证 JSON、压缩 YAML 和采集耗时（见[两轮快照原型](research/flutter.md#61-两轮快照原型)）
-- [x] 完整 Element 遍历、分组和引用、双引擎 PlatformView 查找、切页重采、截图坐标对照
+- [x] 完整 Element 遍历、分组和引用、双引擎 PlatformView 查找、切页重采、截图坐标对照和[滚动视口内原生子树裁剪](../e2e/mobileuse-flutter-demo-review.html#native-clip)
 - [x] [输入框编辑能力和焦点](https://github.com/MimicHunterZ/MobileUse/issues/3)、[跨框架控件状态、动作归属和触摸拦截](https://github.com/MimicHunterZ/MobileUse/issues/4)
 - [ ] [跨框架动态一致性](https://github.com/MimicHunterZ/MobileUse/issues/1) 和仅 Dart 热重启时的就绪状态
 - [ ] 真实业务验证：主线程占用、传输量、内存和超时预算

@@ -112,13 +112,41 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 
 ## 5. 输出与退出码
 
-常规命令成功与所有命令失败统一使用 JSON 信封（全链路统一单层 `error.code`）。`find` 的 `data`：
+常规命令成功时及所有命令失败时使用 JSON 信封，错误码位于 `error.code`。`muse tree` 成功时默认输出裸 YAML，省略坐标和 App 信息。使用 `--format json` 可获得 JSON 信封。
+
+以下 `tree` 和 `find` 示例取自 [Android 设备报告 B09](../e2e/mobileuse-android-demo-review.html#B09) 的同一份快照，路径以示例用户目录表示。执行 `muse tree` 得到压缩树。
+
+```yaml
+snapshotId: snap_53
+snapshotPath: /Users/demo/.mobileuse/artifacts/tree-1797133150522-3c2daf33-a3ca-4e40-9405-c09d1d0cac0a.json
+pages:
+  - CaseScenarioActivity @1044 [root=@1027]
+tree:
+  - DecorView @1027 [+4 folded, +1 hidden]:
+      - Button @1032 [click]: "返回目录"
+      - TextView @1033: "B09  自定义控件与只读输入"
+      - ScrollView @1034 [+1 folded]:
+          - EditText @1036 [hint="可编辑", click, longClick, setText]
+          - EditText @1037 [hint="只读", click, longClick]
+          - EditText @1038 [hint="禁用", disabled]
+          - AccessibleEditor @1039 [setText]: "自定义输入"
+          - PartialSelection @1040: "部分勾选"
+          - CheckedTextView @1041 [unchecked, click]: "备用通知"
+      - TextView @1042: "预期：识别自定义输入与勾选状态，只读和禁用字段无 setText。"
+```
+
+随后执行 `muse find --class EditText`，返回的 `data` 包含三个输入框。只有可编辑的输入框提供 `setText`。三个输入框的父节点 `@1035` 在压缩树中已折叠，仍可通过 `muse tree @1035 --full` 展开。
 
 ```json
-{"snapshotId": "snap_01", "snapshotPath": "/Users/demo/.mobileuse/artifacts/tree-1797088661099-2cd09a7b-c7d9-4634-958b-0bab0d8e893d.json", "matches": [
-  {"ref": "@2", "className": "ImageButton", "label": "返回", "testId": "back_btn", "actions": ["click"], "parent": "@1"},
-  {"ref": "@31", "className": "TextView", "text": "列表项 #10", "actions": [], "visibility": "offscreen(below)", "parent": "@21"}
-]}
+{
+  "snapshotId": "snap_53",
+  "snapshotPath": "/Users/demo/.mobileuse/artifacts/tree-1797133150522-3c2daf33-a3ca-4e40-9405-c09d1d0cac0a.json",
+  "matches": [
+    {"ref": "@1036", "className": "EditText", "hint": "可编辑", "actions": ["click", "longClick", "setText"], "parent": "@1035"},
+    {"ref": "@1037", "className": "EditText", "hint": "只读", "actions": ["click", "longClick"], "parent": "@1035"},
+    {"ref": "@1038", "className": "EditText", "hint": "禁用", "disabled": true, "actions": [], "parent": "@1035"}
+  ]
+}
 ```
 
 - 文本类字段与树一致，分开列出，未设置的字段省略；`disabled: true` 仅在禁用时出现。
@@ -130,26 +158,6 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 {"ok": true, "command": "tap", "data": {"via": "adb", "hit": "@12"}, "meta": {"schema": "muse.v1", "ms": 132}}
 {"ok": false, "command": "tap", "error": {"code": "DEVICE_BUSY", "message": "…", "data": {"note": "agent-A: login test", "since": "…", "expiresIn": "6m"}}}
 {"ok": false, "command": "props", "error": {"code": "NOT_FOUND", "message": "…", "data": {"kind": "node", "ref": "@12"}}}
-```
-
-`muse tree` 默认直接输出标准合法的裸 YAML（用简短类名与 `@ref` 表达节点，不含 `app` 与坐标，省 token；加 `--format json` 时改用上面的 JSON 信封）：
-
-```yaml
-snapshotId: snap_01
-snapshotPath: /Users/demo/.mobileuse/artifacts/tree-1797088661099-2cd09a7b-c7d9-4634-958b-0bab0d8e893d.json
-tree:
-  - DecorView @1:
-      - ImageButton @2 [id="back_btn", label="返回", click]
-      - EditText @4 [id="input_user", hint="用户名", focused, setText]: "alice"
-      - LinearLayout @5 [click]:
-          - TextView @6: "登录"
-      - MaterialButton @7 [disabled, click]: "获取验证码"
-      - RecyclerView @8 [scroll, +3 folded, +12 below]:
-          - CouponCardView @9 [click]:
-              - TextView @10: "价格: ¥99"
-              - SwitchCompat @11 [checked, click]
-      - TextView @12 [click, blocked? by @30 (DialogMaskView)]: "提交"
-      - FrameLayout @13 [blocked? by @30, +42 nodes]
 ```
 
 | 退出码 | 错误码 |
@@ -171,7 +179,7 @@ tree:
 muse devices
 export MUSE_LOCK=$(muse lock --note "agent-A: 登录流程" | jq -r .data.lockId)
 muse tree --depth 4
-muse find --id input_user
-muse tree @4 --full --format json   # 示例中搜索返回 @4
+ref=$(muse find --id input_user | jq -er '.data.matches[0].ref') &&
+  muse tree "$ref" --full --format json
 muse unlock
 ```
