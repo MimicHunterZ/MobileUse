@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.TextView
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterView
@@ -76,13 +77,22 @@ class MainActivity : FlutterActivity() {
     private fun register(engine: FlutterEngine, page: String) {
         engine.platformViewsController.registry.registerViewFactory("native", object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
             override fun create(context: Context, id: Int, args: Any?): PlatformView {
-                val label = TextView(context).apply {
+                val native = if (args is String) LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    for (row in listOf("上", "下")) {
+                        addView(TextView(context).apply {
+                            text = "$args · $row"
+                            gravity = android.view.Gravity.CENTER
+                            setBackgroundColor(if (row == "上") 0xfffce7bc.toInt() else 0xffd6eaf8.toInt())
+                        }, LinearLayout.LayoutParams(-1, 0, 1f))
+                    }
+                } else TextView(context).apply {
                     text = "Android TextView #$id" + if (scene == "dual") " $page" else ""
                     gravity = android.view.Gravity.CENTER
                     setBackgroundColor(0xfffce7bc.toInt())
                 }
                 return object : PlatformView {
-                    override fun getView(): View = label
+                    override fun getView(): View = native
                     override fun dispose() {}
                 }
             }

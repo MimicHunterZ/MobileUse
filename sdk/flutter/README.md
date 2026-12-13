@@ -32,6 +32,6 @@ MUSE_E2E_FLUTTER=1 pnpm e2e:android
 node e2e/flutter/check-release.mjs
 ```
 
-测试通过独立的 `MUSE_HOME` 启动真实守护进程，安装原生和 Flutter 两个 Debug 应用。Flutter 场景覆盖分组、默认与显式焦点、Material 与 Cupertino、自定义语义、横纵滚动边界、无动作遮罩、弹窗、底部面板、浮层、透明遮挡、混排、双引擎及延迟重建、自定义 Binding 和 Zone、切页及超时恢复。截图测试分别测量原生控件和缩放色块的像素范围，允许误差为 2 px。
+测试通过独立的 `MUSE_HOME` 启动真实守护进程，安装原生和 Flutter 两个 Debug 应用。Flutter 场景覆盖分组、默认与显式焦点、Material 与 Cupertino、自定义语义、横纵滚动边界、无动作遮罩、弹窗、底部面板、浮层、透明遮挡、混排、Flutter 滚动视口对原生子控件的裁剪、双引擎及延迟重建、自定义 Binding 和 Zone、切页及超时恢复。截图测试分别测量原生控件和缩放色块的像素范围，允许误差为 2 px。
 
 构建两个 Debug APK 后，运行 `node e2e/flutter/review.mjs` 可重新执行 Flutter 用例并生成[离线报告](../../e2e/mobileuse-flutter-demo-review.html)。点击 YAML 的编号定位截图中的节点，点击快照文件名查看同一次采集的完整 JSON。

@@ -920,6 +920,62 @@ describe("Android demo App end-to-end", () => {
         } else expect(yaml).toContain(scene === "sheet" ? "应用筛选" : "浮层操作");
       });
 
+      it("clips native children at the Flutter viewport", async () => {
+        const { nodes, yaml, full, snapshotId, snapshotPath, expand } =
+          await capture("native-clip");
+        const viewport = requireNode(
+          nodes.find((n) => n.testId === "native-viewport"),
+          "viewport",
+        );
+        const edge = viewport.bounds.y + viewport.bounds.height;
+        const rows = nodes.filter((n) => n.origin === "view" && n.text?.includes("组 · "));
+        expect(rows.map((row) => row.text)).toEqual([
+          "第一组 · 上",
+          "第一组 · 下",
+          "第二组 · 上",
+          "第二组 · 下",
+          "第三组 · 上",
+          "第三组 · 下",
+        ]);
+        expect(
+          rows.every(
+            (row) =>
+              row.bounds.height > 0 && row.bounds.y + row.bounds.height <= full.screen.height,
+          ),
+        ).toBe(true);
+        expect(rows.map((row) => row.bounds.y < edge)).toEqual([
+          true,
+          true,
+          true,
+          false,
+          false,
+          false,
+        ]);
+        expect(rows.map((row) => row.visibility?.kind)).toEqual([
+          undefined,
+          undefined,
+          undefined,
+          "offscreen",
+          "offscreen",
+          "offscreen",
+        ]);
+        for (const row of rows.slice(0, 3)) expect(yaml).toContain(row.text);
+        for (const row of rows.slice(3)) {
+          expect(yaml).not.toContain(row.text);
+          expect(row.visibility).toMatchObject({ direction: "below" });
+        }
+        const clipped = requireNode(rows[3], "partially clipped group");
+        expect(expand(clipped.id)).toMatchObject({
+          text: clipped.text,
+          visibility: clipped.visibility,
+        });
+        expect(museJson("find", "第二组 · 下", "--app", app).body.data).toMatchObject({
+          snapshotId,
+          snapshotPath,
+          matches: [{ ref: `@${clipped.id}`, visibility: "offscreen(below)" }],
+        });
+      });
+
       it.each(["hybrid", "dual"])("matches %s screenshot within 2 px", async (scene) => {
         const { full, yaml, png } = await capture(scene);
         if (scene === "hybrid") expect(yaml).toContain("Android / Native host");

@@ -52,7 +52,7 @@ sequenceDiagram
 | 可见性 | `Offstage` 和透明度为零的 `Opacity` 向后代传播隐藏状态。视口和 `ClipRect` 参与裁剪，完全移出裁剪区时记录方向 |
 | 文字与状态 | 文字来自 Text，输入提示和显式控制器内容来自 TextField。状态优先取自语义标志，输入框结合 RenderEditable 的只读和焦点状态。字段对应关系见 [统一节点模型](ui-snapshot.md#3-节点与页面) |
 | 语义与动作 | 读取 `RenderObject.debugSemantics` 中的点击、长按、输入和四向滚动及偏移滚动动作。勾选与开关状态共用 `checked`，混合状态省略该字段。禁用控件保留状态并清空动作 |
-| 原生挂载点 | `RenderAndroidView.controller.viewId` 写入 `ext.platformViewId`，供原生回填 |
+| 原生挂载点 | `RenderAndroidView.controller.viewId` 写入 `ext.platformViewId`。Dart 通过通道内的 `ext.clipRect` 传递各级视口和 `ClipRect` 相交后的裁剪区域，单位为 FlutterView 局部物理像素 |
 
 **动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
 
@@ -69,10 +69,11 @@ sequenceDiagram
 1. 记录 `FlutterView`、当前引擎、宿主变换与裁剪上下文，发出 `snapshot` 并调用 `ctx.defer`。回包在主线程外解码为 `List<RawNode>`。
 2. 回到主线程，检查采集仍有效、宿主仍挂载且引擎对象未更换。先为所有 Dart 节点分配 SDK 本地编号，再改写节点编号和 `visibility.byId`，允许遮挡者位于遍历顺序的后方。
 3. `ViewGeometry.map` 将局部物理像素映射到屏幕。保留 Dart 的隐藏状态，其他有效矩形优先应用宿主裁剪、透明度和遮挡关系。
-4. 用所属引擎的 `platformViewsControllerDelegator.getPlatformViewById` 找到原生视图。`ViewGeometry.mount` 按目标矩形和实际尺寸定位、缩放原生子树，交回 `snapshotChild`。每个挂载点内按 View 去重。两个引擎都使用 ID 0 时，查找范围仍各自独立。
+4. 将挂载点的裁剪区域映射到屏幕，与 Android 宿主裁剪区取交集。用这个交集判断原生后代移出视口的方向，再与挂载点布局矩形相交，得到原生子树的有效裁剪区。回填写入完整布局坐标，移除通道内部的 `ext.clipRect`。
+5. 用所属引擎的 `platformViewsControllerDelegator.getPlatformViewById` 找到原生视图。`ViewGeometry.mount` 按目标矩形和实际尺寸定位、缩放原生子树，交回 `snapshotChild`。每个挂载点内按 View 去重。两个引擎都使用 ID 0 时，查找范围仍各自独立。
 
 Flutter 的快照编号绑定解码后的节点，未建立到实时 Dart Element 的对象映射。`tree @ref` 和 `find` 在冻结快照内查询。当前不采集 Navigator Route 层级，也不按路由版本重试。
 
 ## 5. 验收
 
-[Flutter 设备报告](../../e2e/mobileuse-flutter-demo-review.html) 可对照截图、YAML 和完整 JSON。双引擎用例检查同编号原生视图的归属，重建用例让新引擎延迟 11 秒初始化自定义 Binding 和 Zone，切页用例核对旧记录与新引用。运行方式见 [SDK 验收](../../sdk/flutter/README.md#设备验收)。
+[Flutter 设备报告](../../e2e/mobileuse-flutter-demo-review.html) 可对照截图、YAML 和完整 JSON。[局部滚动列表](../../e2e/mobileuse-flutter-demo-review.html#native-clip) 同时验证原生控件完全可见、部分裁剪与整组移出视口三种情况。双引擎用例检查同编号原生视图的归属，重建用例让新引擎延迟 11 秒初始化自定义 Binding 和 Zone，切页用例核对旧记录与新引用。运行方式见 [SDK 验收](../../sdk/flutter/README.md#设备验收)。

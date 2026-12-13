@@ -85,6 +85,13 @@ List<_Node> _capture() {
   final binding = WidgetsBinding.instance;
   final view = binding.platformDispatcher.views.single;
   final scale = view.devicePixelRatio;
+  Map<String, int> pixels(Rect rect) => {
+    'x': (rect.left * scale).round(),
+    'y': (rect.top * scale).round(),
+    'width': (rect.width * scale).round(),
+    'height': (rect.height * scale).round(),
+  };
+
   final roots = <_Node>[];
   final boxes = <RenderObject, _Node>{};
   final absorbers = <RenderObject, List<(RenderAbsorbPointer, _Node)>>{};
@@ -137,15 +144,13 @@ List<_Node> _capture() {
         'hint': w.decoration!.hintText,
       'ext': {
         if (local) 'local': true,
-        if (r is RenderAndroidView) 'platformViewId': r.controller.viewId,
+        if (r is RenderAndroidView) ...{
+          'platformViewId': r.controller.viewId,
+          'clipRect': pixels(clip.isEmpty ? Rect.zero : clip),
+        },
         if (!laidOut) 'noBox': true,
       },
-      'bounds': {
-        'x': (rect.left * scale).round(),
-        'y': (rect.top * scale).round(),
-        'width': (rect.width * scale).round(),
-        'height': (rect.height * scale).round(),
-      },
+      'bounds': pixels(rect),
       'actions': <String>[],
       'state': <String, dynamic>{'enabled': true},
       if (hidden)

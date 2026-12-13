@@ -14,6 +14,9 @@ import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityBlocked
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.RawNode
+import io.github.mimichunterz.mobileuse.protocol.Rect
+
+private fun Rect.toRectF() = RectF(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat())
 
 public class FlutterProvider : NodeProvider {
     override val id = "flutter"
@@ -42,9 +45,7 @@ public class FlutterProvider : NodeProvider {
             val mounted = mutableSetOf<View>()
             fun convert(node: RawNode): RawNode {
                 if (!ctx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Flutter capture cancelled")
-                val rect = with(node.bounds) {
-                    RectF(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat())
-                }
+                val rect = node.bounds.toRectF()
                 val bounds = geometry.map(rect)
                 val local = when (val value = node.visibility) {
                     is NodeVisibilityBlocked -> value.copy(byId = ids.getValue(value.byId))
@@ -57,8 +58,12 @@ public class FlutterProvider : NodeProvider {
                 if (platformId != null) {
                     val native = checkNotNull(engine.platformViewsControllerDelegator.getPlatformViewById(platformId))
                     if (mounted.add(native)) {
+                        val clip = node.ext?.get("clipRect")?.let {
+                            geometry.map(Rect.fromJson(it).toRectF()).intersect(current.clipRect)
+                        } ?: current.clipRect
                         val next = current.copy(
-                            clipRect = current.clipRect.intersect(bounds),
+                            clipRect = clip.intersect(bounds),
+                            scrollBounds = clip.takeUnless { it.empty } ?: current.scrollBounds,
                             accumulatedAlpha = if (visibility is NodeVisibilityHidden) 0f else current.accumulatedAlpha,
                         )
                         nested.add(checkNotNull(next.snapshotChild(geometry.mount(native, rect), next)))
@@ -68,6 +73,7 @@ public class FlutterProvider : NodeProvider {
                     id = ids.getValue(node.id),
                     bounds = bounds.toRect(),
                     visibility = visibility,
+                    ext = if (platformId == null) node.ext else node.ext?.minus("clipRect"),
                     children = nested.takeIf { it.isNotEmpty() },
                 )
             }

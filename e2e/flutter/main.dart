@@ -390,6 +390,32 @@ Widget page(String scene) {
           ],
         ),
       );
+    case 'native-clip':
+      return Column(
+        children: [
+          const Text('原生控件 · 滚动视口'),
+          SizedBox(
+            key: const ValueKey('native-viewport'),
+            height: 178,
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                for (final name in ['第一组', '第二组', '第三组'])
+                  SizedBox(
+                    height: 120,
+                    child: AndroidView(
+                      viewType: 'native',
+                      creationParams: name,
+                      creationParamsCodec: const StandardMessageCodec(),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(),
+          const Text('视口结束'),
+        ],
+      );
     case 'hybrid':
       return Column(
         children: [
