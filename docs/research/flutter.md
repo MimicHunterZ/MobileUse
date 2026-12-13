@@ -221,3 +221,24 @@ await prober.tap(computedFinder);
   - iOS 侧可用 Swift 对接，排期待定；Dart 半边两端共用。
 
 - **Provider 贡献页面**：异构框架内的页面概念（如 Flutter `Navigator` 的 `Route`）由对应 Provider 随子树一并上报（§8.1 `AsyncSubtree.pages`），`UiModule` 将其作为宿主页面控制器（如承载 `FlutterView` 的 `Activity`）的子页面合并进 `pages`，`rootId` 指向该 Route 在节点树中的根节点；同样经 `NodeRegistry` 分配编号。
+
+## 9. 控件能力、动作归属与触摸命中
+
+针对 [#4](https://github.com/MimicHunterZ/MobileUse/issues/4)，在 Flutter 3.47.6、Android API 37 arm64 Debug 示例上扩展表单、卡片、列表与透明遮罩。首帧后遍历 Element，记录创建位置、绘制对象、`debugSemantics`、父子语义编号及合并标志。对各控件布局中心调用 `hitTestInView`。下表的 S 编号来自单次实验，各场景独立编号。第一列为 Agent 应引用的 Element，实际 `@ref` 由每份冻结快照分配。
+
+| 展示与引用目标 | 语义来源 | 中心点命中路径节选 |
+|---|---|---|
+| ProductCard 内的 ElevatedButton | 按钮下的 RenderSemanticsAnnotations S6 提供 tap，内部 InkWell 无需另记一次 | 文字的 RenderParagraph、内层 RenderPointerListener、RenderSemanticsAnnotations，路径包含按钮对应的绘制对象 |
+| 详情区 GestureDetector 与独立收藏 TextButton | RenderSemanticsGestureHandler S7 与子节点 S8 各有 tap | 详情行中心落在空白处，只命中背景。收藏按钮中心命中 RenderParagraph 和 RenderPointerListener |
+| MergeSemantics 包裹的文字与勾选框 | RenderMergeSemantics S11 提供合并的 tap，子勾选框无独立动作节点 | 行中心落在空白处，勾选框中心命中 RenderCustomPaint、RenderSemanticsGestureHandler |
+| ExcludeSemantics 内的手势区域 | 手势未发布独立语义 | RenderParagraph、RenderPointerListener、RenderSemanticsGestureHandler 仍在路径上 |
+| CupertinoSwitch 与 CupertinoTextField | 各自外层 RenderSemanticsAnnotations S5、S6 提供 tap 和 focus | 分别命中 RenderCustomPaint、RenderEditable |
+| 长列表 ListView | 外层 S4 没有滚动动作。其子 S35 提供 scrollUp、scrollDown、scrollToOffset 和滚动范围，列表项另有独立语义 | 列表中心命中子项 RenderPointerListener，路径也包含列表的 RenderClipRect |
+| 透明 Listener、透明禁用按钮 | 透明子树没有发布 tap | 分别命中 RenderPointerListener、按钮内 RenderParagraph 和 RenderPointerListener，未命中底层按钮 |
+| 透明 AbsorbPointer | 无语义动作 | 路径从 RenderOpacity 开始。RenderAbsorbPointer 吸收触摸时直接返回命中结果，自身未加入路径 |
+
+列表漏报的原因是 Flutter 在视口使用双层语义时把滚动配置交给额外的子语义节点。该节点没有独立的 Element。只读绘制对象直接对应的语义会漏掉它，递归收集所有后代动作又会误收列表项的点击。应按语义边界区分滚动宿主与子项，并覆盖水平和垂直方向。
+
+[输入框实验 #3](https://github.com/MimicHunterZ/MobileUse/issues/3) 中，默认 TextField 在未聚焦时的语义为 tap，聚焦后增加 setText。RenderEditable 两次均可读到非只读状态，焦点由 false 变为 true。只读及禁用样本的 RenderEditable 均为只读。采集无需主动改变焦点。
+
+这些对照支持分别记录语义来源、展示目标与命中路径。Widget 创建位置可辅助选择展示节点，语义父子关系用于区分独立操作。中心点落空不能单独判定遮挡，必须找到拦截路径上的其他节点。后续实现交互时仍需验证实际操作点和事件响应。
