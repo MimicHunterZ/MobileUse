@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:ui' show DartPluginRegistrant;
 
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -117,6 +118,34 @@ class ProductCard extends StatelessWidget {
   );
 }
 
+class PaintedAction extends StatelessWidget {
+  const PaintedAction({super.key});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    label: '自绘',
+    onTap: () {},
+    onLongPress: () {},
+    child: CustomPaint(size: const Size(54, 40), painter: ActionPainter()),
+  );
+}
+
+class ActionPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawCircle(
+      size.center(Offset.zero),
+      18,
+      Paint()..color = Colors.teal,
+    );
+  }
+
+  @override
+  bool shouldRepaint(ActionPainter oldDelegate) => false;
+}
+
 Widget page(String scene) {
   switch (scene) {
     case 'transition':
@@ -171,6 +200,144 @@ Widget page(String scene) {
           ProductCard('键盘'),
           ProductCard('鼠标'),
           Offstage(child: Text('保留隐藏内容')),
+        ],
+      );
+    case 'capabilities':
+      return Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              FilledButton(onPressed: () {}, child: const Text('标准')),
+              CupertinoButton(onPressed: () {}, child: const Text('系统')),
+              const PaintedAction(),
+            ],
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              Switch(value: false, onChanged: (_) {}),
+              CupertinoSwitch(value: false, onChanged: (_) {}),
+              Semantics(
+                container: true,
+                toggled: false,
+                onTap: () {},
+                child: const Text('自定义开关'),
+              ),
+            ],
+          ),
+          const CupertinoTextField(placeholder: '地址'),
+          Row(
+            children: [
+              Checkbox(value: false, onChanged: (_) {}),
+              Checkbox(value: null, tristate: true, onChanged: (_) {}),
+              const Checkbox(value: true, onChanged: null),
+            ],
+          ),
+          Slider(value: 0.5, onChanged: (_) {}),
+          MergeSemantics(
+            child: Row(
+              children: [
+                const Text('合并勾选框'),
+                Checkbox(value: true, onChanged: (_) {}),
+              ],
+            ),
+          ),
+          ExcludeSemantics(
+            child: GestureDetector(onTap: () {}, child: const Text('排除语义')),
+          ),
+          GestureDetector(
+            key: const ValueKey('card'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () {},
+            onLongPress: () {},
+            child: Row(
+              children: [
+                const Text('外层详情'),
+                TextButton(onPressed: () {}, child: const Text('独立收藏')),
+              ],
+            ),
+          ),
+        ],
+      );
+    case 'touch':
+      final hits = ValueNotifier<List<String>>([]);
+      return Column(
+        children: [
+          for (final blocker in <Widget>[
+            const AbsorbPointer(child: SizedBox.expand()),
+            const FilledButton(onPressed: null, child: Text('禁用')),
+            Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (_) {},
+              child: const SizedBox.expand(),
+            ),
+            const IgnorePointer(child: SizedBox.expand()),
+          ])
+            SizedBox(
+              height: 100,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  FilledButton(
+                    onPressed: () => hits.value = [
+                      ...hits.value,
+                      blocker.runtimeType.toString(),
+                    ],
+                    child: Text('底层 ${blocker.runtimeType}'),
+                  ),
+                  Opacity(opacity: 0, child: blocker),
+                ],
+              ),
+            ),
+          ValueListenableBuilder(
+            valueListenable: hits,
+            builder: (_, targets, _) => Text('已触发 ${targets.join(", ")}'),
+          ),
+        ],
+      );
+    case 'axes':
+      final horizontal = ScrollController();
+      final vertical = ScrollController();
+      return Column(
+        children: [
+          SizedBox(
+            height: 100,
+            child: ListView(
+              key: const ValueKey('horizontal'),
+              controller: horizontal,
+              scrollDirection: Axis.horizontal,
+              children: List.generate(
+                8,
+                (i) => SizedBox(width: 160, child: Text('横 $i')),
+              ),
+            ),
+          ),
+          SizedBox(
+            height: 136,
+            child: GridView.count(
+              key: const ValueKey('vertical'),
+              controller: vertical,
+              crossAxisCount: 3,
+              children: List.generate(18, (i) => Text('格 $i')),
+            ),
+          ),
+          const SizedBox(
+            height: 60,
+            child: CustomScrollView(
+              key: ValueKey('short'),
+              slivers: [SliverToBoxAdapter(child: Text('不足一屏'))],
+            ),
+          ),
+          SizedBox(height: 60, child: ListView(key: const ValueKey('empty'))),
+          FilledButton(
+            onPressed: () {
+              for (final c in [horizontal, vertical]) {
+                c.jumpTo(c.position.maxScrollExtent);
+              }
+            },
+            child: const Text('滚至末尾'),
+          ),
         ],
       );
     case 'form':

@@ -610,7 +610,10 @@ describe("Android demo App end-to-end", () => {
       it("reports actual editability and focus without focusing a field on capture", async () => {
         const initial = await capture("form");
         const { yaml, byClass } = initial;
-        const checkFields = (view: { yaml: string; full: { tree: RawNode[] } }, focused?: string) => {
+        const checkFields = (
+          view: { yaml: string; full: { tree: RawNode[] } },
+          focused?: string,
+        ) => {
           const fields = flatten(view.full.tree).filter((n) => n.simpleName === "TextField");
           expect(fields.map((n) => n.hint)).toEqual(["邮箱", "姓名", "只读", "停用"]);
           for (const field of fields) {
@@ -643,12 +646,130 @@ describe("Android demo App end-to-end", () => {
             .map((n) => n.id),
         ).toEqual([icon.id]);
         expect(icon.children?.length).toBeGreaterThan(0);
-        tapNode(device, fields[0]!);
+        tapNode(device, requireNode(fields[0], "default focus"));
         await sleep(750);
         const next = checkFields(snapshot("focused"), "邮箱");
-        tapNode(device, next[1]!);
+        tapNode(device, requireNode(next[1], "explicit focus"));
         await sleep(500);
         checkFields(snapshot("explicit"), "姓名");
+      });
+
+      it("maps independent, merged and excluded semantics across widget libraries", async () => {
+        const { byClass, yaml, nodes, expand } = await capture("capabilities");
+        for (const name of ["FilledButton", "CupertinoButton"]) {
+          const button = requireNode(byClass(name)[0], name);
+          expect(button.actions).toEqual(["click"]);
+          expect(yaml).toContain(`${name} @${button.id} [click`);
+        }
+        const custom = requireNode(
+          nodes.find((n) => n.label === "自绘"),
+          "painted control",
+        );
+        expect(custom.actions).toEqual(["click", "longClick"]);
+        expect(yaml).toContain(`@${custom.id} [label="自绘", click, longClick`);
+        for (const name of ["Switch", "CupertinoSwitch"]) {
+          const toggle = requireNode(byClass(name)[0], name);
+          expect(toggle.state.checked).toBe(false);
+          expect(toggle.actions).toEqual(["click"]);
+          expect(yaml).toContain(`@${toggle.id} [unchecked, click`);
+        }
+        expect(
+          nodes.filter((n) => n.state.checked === false && n.actions.includes("click")),
+        ).toHaveLength(4);
+        const editor = requireNode(byClass("CupertinoTextField")[0], "Cupertino editor");
+        expect(editor.actions).toContain("setText");
+        expect(editor.state.focused).toBe(false);
+        const checks = byClass("Checkbox");
+        expect(checks[0]?.state.checked).toBe(false);
+        expect(checks[1]?.state.checked).toBeUndefined();
+        expect(checks[2]?.state).toMatchObject({ enabled: false, checked: true });
+        expect(checks[2]?.actions).toEqual([]);
+        expect(byClass("Slider")[0]?.value).toMatch(/50/);
+        const merged = requireNode(
+          byClass("MergeSemantics").find((n) => n.state.checked === true),
+          "merged control",
+        );
+        expect(merged.actions).toEqual(["click"]);
+        expect(flatten([expand(merged.id)]).flatMap((n) => n.actions)).toEqual(["click"]);
+        const excluded = requireNode(
+          byClass("ExcludeSemantics").find((n) => flatten([n]).some((c) => c.text === "排除语义")),
+          "excluded control",
+        );
+        expect(flatten([excluded]).flatMap((n) => n.actions)).toEqual([]);
+        const card = requireNode(
+          nodes.find((n) => n.testId === "card"),
+          "parent action",
+        );
+        expect(card.actions).toEqual(["click", "longClick"]);
+        expect(
+          flatten([card])
+            .filter((n) => n.actions.includes("click"))
+            .map((n) => n.simpleName),
+        ).toEqual(["GestureDetector", "TextButton"]);
+      });
+
+      it("preserves scroll actions at both ends of both axes and distinguishes short content", async () => {
+        const initial = await capture("axes");
+        function verify(view: { yaml: string; full: { tree: RawNode[] } }) {
+          const nodes = flatten(view.full.tree);
+          for (const id of ["horizontal", "vertical", "empty", "short"]) {
+            const host = requireNode(
+              nodes.find((n) => n.testId === id),
+              id,
+            );
+            const canScroll = id === "horizontal" || id === "vertical";
+            expect(host.state.scrollable, id).toBe(true);
+            expect(host.actions, id).toEqual(canScroll ? ["scroll"] : []);
+            const line = view.yaml.split("\n").find((l) => l.includes(`@${host.id} `));
+            expect(line).toContain(`id="${id}"`);
+            expect(line?.includes("scroll")).toBe(canScroll);
+          }
+          expect(nodes.filter((n) => n.actions.includes("scroll"))).toHaveLength(2);
+        }
+        verify(initial);
+        expect(initial.yaml).toContain("横 0");
+        expect(initial.yaml).toContain("格 0");
+        tapNode(
+          device,
+          requireNode(
+            initial.nodes.find((n) => n.text === "滚至末尾"),
+            "jump",
+          ),
+        );
+        await sleep(450);
+        const end = snapshot("ends");
+        verify(end);
+        expect(end.yaml).toContain("横 7");
+        expect(end.yaml).toContain("格 17");
+      });
+
+      it("keeps pointer interception independent of enabled state and semantic actions", async () => {
+        const { nodes, expand } = await capture("touch");
+        for (const name of ["AbsorbPointer", "FilledButton", "Listener", "IgnorePointer"]) {
+          const target = requireNode(
+            nodes.find(
+              (n) =>
+                n.simpleName === "FilledButton" &&
+                flatten([n]).some((c) => c.text === `底层 ${name}`),
+            ),
+            name,
+          );
+          expect(target.actions).toEqual(["click"]);
+          tapNode(device, target);
+          if (name === "IgnorePointer") {
+            expect(target.visibility).toBeUndefined();
+            continue;
+          }
+          expect(target.visibility).toMatchObject({ kind: "blocked", byName: name });
+          if (target.visibility?.kind !== "blocked") throw new Error(name);
+          const blocker = expand(target.visibility.byId);
+          expect(blocker.simpleName).toBe(name);
+          expect(blocker.visibility.kind).toBe("hidden");
+          expect(blocker.actions).toEqual([]);
+          if (name === "FilledButton") expect(blocker.state.enabled).toBe(false);
+        }
+        await sleep(350);
+        expect(snapshot("tapped").yaml).toContain('"已触发 IgnorePointer"');
       });
 
       it("resolves a hidden blocker in the frozen tree", async () => {
@@ -674,9 +795,17 @@ describe("Android demo App end-to-end", () => {
 
       it.each(["dialog", "sheet", "overlay"])("resolves blockers in %s", async (scene) => {
         const { byClass, yaml } = await capture(scene);
+        expect(byClass("MaterialApp")[0]?.actions).toEqual([]);
         const blocked = byClass("ElevatedButton").filter((n) => n.visibility?.kind === "blocked");
         if (scene === "overlay") expect(blocked.length).toBeGreaterThan(0);
-        else expect(blocked).toHaveLength(5);
+        else {
+          expect(blocked).toHaveLength(5);
+          expect(
+            blocked.some(
+              (n) => n.visibility?.kind === "blocked" && n.visibility.byName === "ModalBarrier",
+            ),
+          ).toBe(true);
+        }
         expect(byClass("FilledButton")[0]?.visibility).toBeUndefined();
         if (scene === "dialog") {
           expect(byClass("FloatingActionButton")[0]?.visibility?.kind).toBe("blocked");
