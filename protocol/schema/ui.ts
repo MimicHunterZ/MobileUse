@@ -64,6 +64,22 @@ export const NodeVisibilitySchema = Type.Union(
 );
 export type NodeVisibility = Static<typeof NodeVisibilitySchema>;
 
+export const OcclusionSchema = Type.Object({
+  coverage: Type.Union([Type.Literal("partial"), Type.Literal("full")]),
+  tested: RectSchema,
+  remaining: Type.Array(RectSchema),
+  blockers: Type.Array(
+    Type.Object({
+      byId: Type.Integer(),
+      byName: Type.String(),
+      source: Type.Union([Type.Literal("windowHitTest"), Type.Literal("swiftuiStack")]),
+      inferred: Type.Boolean(),
+    }),
+    { minItems: 1 },
+  ),
+});
+export type Occlusion = Static<typeof OcclusionSchema>;
+
 export interface RawNode {
   id: number;
   className: string;
@@ -81,7 +97,7 @@ export interface RawNode {
   actions: NodeActionKind[];
   origin: string;
   source?: string;
-  ext?: Record<string, JsonValue>;
+  ext?: Record<string, JsonValue> & { occlusion?: Occlusion };
   children?: RawNode[];
 }
 

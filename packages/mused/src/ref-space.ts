@@ -1,4 +1,11 @@
-import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import {
+  checkSchema,
+  type Occlusion,
+  OcclusionSchema,
+  type PageNode,
+  type RawNode,
+  type UiGetTreeResult,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
 interface SnapshotRange {
@@ -77,6 +84,19 @@ export class RefSpace {
       snap.ids.add(out.id);
       if (node.visibility?.kind === "blocked") {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
+      }
+      const coverage = node.ext?.occlusion;
+      if (raw.screen.unit === "pt" && coverage !== undefined) {
+        if (!checkSchema<Occlusion>(OcclusionSchema, coverage)) {
+          throw new RpcProtocolError("INTERNAL", "Invalid occlusion evidence");
+        }
+        out.ext = {
+          ...node.ext,
+          occlusion: {
+            ...coverage,
+            blockers: coverage.blockers.map((b) => ({ ...b, byId: toGlobal(b.byId) })),
+          },
+        };
       }
       if (node.children) out.children = node.children.map(mapNode);
       return out;

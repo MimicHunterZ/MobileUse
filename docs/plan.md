@@ -118,6 +118,8 @@
 
 iOS 16.0 和 26.5 的 iPhone 模拟器均通过 [SwiftUI 调试树与语义验收](../sdk/ios/README.md#应用会话与快照验收)（#22），覆盖冷启动、同名文字搜索、禁用按钮的引用展开以及调试记录、环境与布局异常。两版均已通过 [UIKit 与 SwiftUI 双向混排验收](../sdk/ios/README.md#双向混排验收)（#23），覆盖多宿主、同位置关联与歧义、嵌套动作、状态恢复和深层子树展开。两版均通过 [SwiftUI 布局与滚动验收](../sdk/ios/README.md#swiftui-布局与滚动验收)（#24），覆盖布局来源、懒加载、视口裁剪及宿主旋转缩放后的文字和原生标签位置。
 
+两版 iPhone 模拟器均通过 [UIKit 与 SwiftUI 遮挡验收](../sdk/ios/README.md#遮挡验收)（#25），覆盖窗口局部命中、跨窗口模态、同宿主声明顺序与层级、穿透、提示文字、矩形联合覆盖及剩余区域。路径和手势竞争见 #26。
+
 原型保留在本地分支 `codex/swiftui-snapshot-prototype`。通过 `git show e388be0:docs/research/ios-ui-snapshot.md` 查阅跨版本调研记录。原型使用通知和临时文件，正式 SDK 通过 RPC 采集。普通启动时冻结预测，之后用同源独立应用执行交互对照，单列预测与实际回调的差异。
 
 ### 后续阶段　iOS 完整能力

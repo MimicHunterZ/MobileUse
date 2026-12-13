@@ -1,25 +1,36 @@
 #if DEBUG && os(iOS)
 import MobileUseCore
 import MobileUseProtocol
+import SwiftUI
 import UIKit
 
 struct StackSlot {
-    let storage: ObjectIdentifier
+    let storage: ObjectIdentifier?
+    let conditional: Bool
+    let label: String?
+    let allowsHit: Bool
     let zIndex: Double
 
     init?(_ value: Any) {
-        var current = value
+        let mirror = Mirror(reflecting: value)
+        conditional = mirror.displayStyle == .optional
+        var current = conditional ? mirror.children.first?.value ?? value : value
+        var allowsHit = true
         var storage: ObjectIdentifier?
         var zIndex: Double?
         while let modifier = field(current, "modifier"), let content = field(current, "content") {
             storage = storage ?? storageKey(modifier)
+            if field(modifier, "allowsHitTesting") as? Bool == false { allowsHit = false }
             if String(describing: type(of: modifier)) == "_TraitWritingModifier<ZIndexTraitKey>" {
                 guard zIndex == nil, let z = field(modifier, "value") as? Double, z.isFinite else { return nil }
                 zIndex = z
             }
             current = content
         }
-        guard let storage else { return nil }
+        self.allowsHit = allowsHit
+        var content = field(current, "label") ?? current
+        while field(content, "modifier") != nil, let child = field(content, "content") { content = child }
+        label = (content as? Text).flatMap(string)
         self.storage = storage
         self.zIndex = zIndex ?? 0
     }
@@ -175,11 +186,12 @@ extension Node {
         var ordered: [(Double, Node)] = []
         var seen: Set<ObjectIdentifier> = []
         for slot in slots {
+            guard let storage = slot.storage else { return nil }
             let branches = children.compactMap { child -> Node? in
                 var branch = child
                 var matched = false
                 while true {
-                    if branch.storage == slot.storage { matched = true }
+                    if branch.storage == storage { matched = true }
                     if branch.mount != nil { return matched ? branch : nil }
                     guard branch.children.count == 1 else { return nil }
                     branch = branch.children[0]

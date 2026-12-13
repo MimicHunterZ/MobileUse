@@ -191,13 +191,21 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 缺少调试记录、无法取得启用状态所需的环境、记录格式无法解析或布局的位置与尺寸仅有一项时，整次请求返回 `UNSUPPORTED`。位置和尺寸均缺失且无法关联任何范围时，整次请求返回 `INTERNAL`。失败时不发布部分快照。
 
+### iOS 遮挡判断
+
+[遮挡采集器](../../sdk/ios/Sources/MobileUseUIKit/Occlusion.swift)按裁剪后的矩形计算覆盖范围。触摸命中、动作声明和启用状态分别记录，透明背景的原生视图也可能拦截触摸。结果为快照时的推断，字段见 [tree 命令契约](../commands/tree.md#ios-遮挡证据)。
+
+- UIKit 对照同一窗口各级祖先上方的兄弟分支和更高层级的可见窗口。先沿相交视图的边界切分目标，再将每块中心转换为各窗口局部坐标，按窗口层级从高到低执行 `hitTest`。仅扣除命中已登记的上层视图且整块落在该视图局部边界内的区域。同级窗口的枚举次序仅用于展示，同一上层级有多个窗口命中时不选定遮挡者。自定义命中逻辑可能在同一矩形内部产生差异。
+- SwiftUI 在同一宿主内读取 ZStack 声明元组，通过修饰器存储对象、唯一文字或唯一剩余分支一一关联。先按 `zIndex` 排序，同值按声明顺序排列，分支记录 `ext.zIndex` 与 `ext.stackIndex`。关联不唯一时标记 `ext.paintOrder=ambiguous`，保留原树。参与推断的层级标记 `zIndex+tuple`。排除 `allowsHitTesting(false)` 分支。空输入框正下层仅有一条条件文字且完全位于框内时，标记 `ext.placeholder=true`，仅排除该输入框对提示文字的遮挡。
+- 按钮采用手势绑定处的布局，独立文字采用自身布局或绘制范围。按钮外层宽度和文字宽度都可能与手势区域不同。已识别的非矩形 `contentShape` 不按外接矩形扣除。依次减去各遮挡者实际贡献的矩形，保留孔洞和窄边。多个遮挡者联合覆盖时，标准引用指向首个贡献者。
+
 ## 6. 引用与快照生命周期
 
 [Registry](../../packages/mused/src/registry.ts) 按 `<deviceId>/<appId>` 管理 [SnapshotStore](../../packages/mused/src/snapshot-store.ts)。每个实例负责该 App 的刷新、发布、引用查询与失效，内部的 [RefSpace](../../packages/mused/src/ref-space.ts) 管理编号区间和连接归属。
 
 [server.ts](../../packages/mused/src/server.ts) 在请求出队时检查取消状态。`SnapshotStore` 在开始刷新前再次检查，覆盖等待 App 发现期间发生的取消。此前取消的请求保留当前快照。开始刷新后，先作废旧快照，再请求 SDK。
 
-- SDK 本地编号每次从 1 开始。`base = nextRef`，`ref = base + localId - 1`。节点、页面、`rootId`、`visibility.byId` 同步换算。`maxLocal` 取 SDK 上报值与响应中出现的最大编号两者的较大值。`nextRef = base + maxLocal`。
+- SDK 本地编号每次从 1 开始。`base = nextRef`，`ref = base + localId - 1`。节点、页面、`rootId`、`visibility.byId` 与 iOS 的 `ext.occlusion.blockers[].byId` 同步换算。`maxLocal` 取 SDK 上报值与响应中出现的最大编号两者的较大值。`nextRef = base + maxLocal`。
 - 只有实际返回的节点和页面进入可查询编号集合。低于当前区间、无当前快照或连接已更换时返回 `STALE_REF`。编号越界或区间内没有对应实体时返回 `NOT_FOUND`。
 - `SnapshotStore` 校验响应并换算引用，写入完整 JSON，再次确认请求未取消且连接仍有效后发布 `snapshotId`、`snapshotPath` 和完整树。每个 App 在内存中至多保留一份。失败时旧快照不会恢复。App 断连后保留编号进度，`mused` 重启后计数器重置。
 - `tree @ref` 和 `find` 共享当前树。局部展开时仍使用整份快照的页面根编号决定哪些节点需要保留，输出时省略 `pages`。文件保留与查询细节见 [命令契约](../commands/tree.md)。

@@ -30,11 +30,15 @@ struct SwiftUIProvider {
     }
 
     func freeze(
-        host: UIView, screen: UIScreen, clip: CGRect, issueID: () -> Int, visibility: (CGRect, CGRect) -> NodeVisibility?
+        host: UIView, screen: UIScreen, clip: CGRect, occlusion: Occlusion,
+        issueID: () -> Int, visibility: (CGRect, CGRect) -> NodeVisibility?
     ) throws -> [RawNode] {
         let space = LayoutSpace(view: host, screen: screen, clip: clip)
         return try trees.map {
-            try $0.freeze(in: space, hidden: false, issueID: issueID, visibility: visibility)
+            try $0.freeze(
+                in: space, hidden: false, allowsHit: true, inButton: false,
+                occlusion: occlusion, issueID: issueID, visibility: visibility
+            )
         }
     }
 
@@ -77,6 +81,7 @@ struct SwiftUIProvider {
         if button {
             let owner = tagged ?? measured ?? node
             owner.isButton = true
+            owner.gestureBounds = measured?.frame
             owner.enabled = enabled
             owner.ext["enabledSource"] = .string("actionEnvironment")
             owner.ext["actionSource"] = .string("gesture+action")
@@ -103,6 +108,10 @@ final class Node {
     var scroll: UIScrollView?
     weak var identifierOwner: Node?
     var slots: [StackSlot] = []
+    var targets: [Occlusion.Target] = []
+    var allowsHit: Bool
+    private var rectangular: Bool
+    var gestureBounds: CGRect?
     let storage: ObjectIdentifier?
     let name: String
     var testID: String?
@@ -126,6 +135,8 @@ final class Node {
         self.shared = shared
         name = String(describing: type).prefix { $0 != "<" }.description
         storage = storageKey(value)
+        allowsHit = field(value, "allowsHitTesting") as? Bool != false
+        rectangular = !(value is any HitShapeModifier) || value is _ContentShapeModifier<Rectangle>
         hiddenForReuse = field(value, "isHiddenForReuse") as? Bool == true
         if field(value, "root") is _ZStackLayout, let tuple = field(value, "content", "value") {
             let items = Mirror(reflecting: tuple)
@@ -177,15 +188,58 @@ final class Node {
         throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing layout for \(name)")
     }
 
+    private func orderedBranches() -> [(branch: Node, conditional: Bool)]? {
+        guard slots.count == children.count else { return nil }
+        var unmatched = children
+        var ordered = [Int: Node]()
+        for index in slots.indices {
+            let slot = slots[index]
+            guard slot.storage != nil || slot.label != nil else { continue }
+            let matches = unmatched.filter { $0.matches(slot) }
+            guard matches.count == 1 else { return nil }
+            ordered[index] = matches[0]
+            unmatched.removeAll { $0 === matches[0] }
+        }
+        if unmatched.count == 1, let index = slots.indices.first(where: { ordered[$0] == nil }) {
+            ordered[index] = unmatched[0]
+        }
+        guard ordered.count == slots.count else { return nil }
+        return slots.indices.sorted { slots[$0].zIndex < slots[$1].zIndex }.compactMap { index in
+            guard let branch = ordered[index] else { return nil }
+            let slot = slots[index]
+            branch.ext["stackIndex"] = .int(Int64(index))
+            branch.ext["zIndex"] = .double(slot.zIndex)
+            branch.allowsHit = branch.allowsHit && slot.allowsHit
+            return (branch, slot.conditional)
+        }
+    }
+
+    private func matches(_ slot: StackSlot) -> Bool {
+        if let key = slot.storage {
+            if storage == key { return true }
+        } else if let label = slot.label, label == text {
+            return true
+        }
+        return children.contains { $0.matches(slot) }
+    }
+
     fileprivate func freeze(
-        in space: LayoutSpace, hidden: Bool, issueID: () -> Int, visibility: (CGRect, CGRect) -> NodeVisibility?
+        in space: LayoutSpace, hidden: Bool, allowsHit: Bool, inButton: Bool,
+        occlusion: Occlusion, issueID: () -> Int, visibility: (CGRect, CGRect) -> NodeVisibility?
     ) throws -> RawNode {
         try Task.checkCancellation()
         let id = issueID()
         let hidden = hidden || hiddenForReuse || (text != nil && frame?.isEmpty == true)
+        let order = slots.isEmpty ? nil : orderedBranches()
+        if !slots.isEmpty { ext["paintOrder"] = .string(order == nil ? "ambiguous" : "zIndex+tuple") }
+        let allowsHit = allowsHit && self.allowsHit
+        if !allowsHit && (isButton || !self.allowsHit) { ext["allowsHitTesting"] = .bool(false) }
         let childSpace = scroll.map { space.content(of: $0) } ?? space
         var nested = try children.map {
-            try $0.freeze(in: childSpace, hidden: hidden, issueID: issueID, visibility: visibility)
+            try $0.freeze(
+                in: childSpace, hidden: hidden, allowsHit: allowsHit, inButton: inButton || isButton,
+                occlusion: occlusion, issueID: issueID, visibility: visibility
+            )
         }
         if let native { nested.append(native) }
         let (rect, source) = try resolve(in: space, nested: nested)
@@ -194,15 +248,32 @@ final class Node {
             throw CaptureError(.internal, "SwiftUI snapshot merge failed: invalid layout for \(name)")
         }
         let nodeVisibility = hidden ? NodeVisibility.hidden(.init()) : visibility(rect, space.clip)
-        return RawNode(
+        let raw = RawNode(
             id: id, className: name, simpleName: name, role: isButton ? "button" : nil,
             text: text, label: label, testId: testID,
             bounds: Rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
             state: NodeState(enabled: enabled), visibility: nodeVisibility, actions: isButton ? [.click] : [],
             origin: "swiftui", ext: ext, children: nested.isEmpty ? nil : nested
         )
+        guard allowsHit, !hidden else { return raw }
+        if let order { occlusion.stack(order) }
+        if let native { targets = occlusion.mounted(native) }
+        for child in children {
+            targets += child.targets
+            child.targets = []
+        }
+        if children.count == 1 { rectangular = rectangular && children[0].rectangular }
+        guard rectangular, isButton || (!inButton && text != nil && source != "shared") else { return raw }
+        let region = isButton ? gestureBounds.map(space.convert) : rect
+        if let region, let target = occlusion.register(raw, owner: space.view, rect: region.intersection(space.clip)) {
+            targets.append(target)
+        }
+        return raw
     }
 }
+
+private protocol HitShapeModifier {}
+extension _ContentShapeModifier: HitShapeModifier {}
 
 @MainActor
 private final class LayoutSpace {
@@ -272,7 +343,7 @@ func field(_ value: Any, _ path: String...) -> Any? {
     return current
 }
 
-private func string(_ text: Text) -> String? {
+func string(_ text: Text) -> String? {
     field(text, "storage", "verbatim") as? String
         ?? field(text, "storage", "anyTextStorage", "key", "key") as? String
 }

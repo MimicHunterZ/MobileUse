@@ -66,6 +66,16 @@ MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/swiftui_layout.py
 
 脚本对照初始、滚动后、宿主旋转 5° 并沿横轴缩放至 75% 三个状态，核对[布局来源](../../docs/architecture/ui-snapshot.md#swiftui)、截图中的文字与原生标签、部分裁剪、缓存行、压缩视图和视口外引用。每个状态只采集一次，完整 JSON 与截图保存在 `e2e/ios/.build/layout/<UDID>/`。
 
+## 遮挡验收
+
+构建 CLI 后，在 iOS 16.0 和 26.5 的 iPhone 模拟器上分别运行[遮挡脚本](../../e2e/ios/occlusion.py)。
+
+```sh
+MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/occlusion.py
+```
+
+脚本普通启动带偏移窗口的混排应用，分别采集初始、显示模态窗口、恢复页面三个状态，完整 JSON 保存在 `e2e/ios/.build/occlusion/<UDID>/`。每次采集后按引用查询目标和遮挡者，核对 [JSON 遮挡证据](../../docs/commands/tree.md#ios-遮挡证据)、引用归属与像素换算。覆盖透明视图、ZStack 声明顺序与层级反转、穿透、输入框提示、滚动裁剪、局部和联合覆盖、孔洞与窄边。此脚本只读取快照。
+
 ## 设备隔离、生命周期与 UIKit 验收
 
 在同一台 Mac 上依次运行各组验收。每组使用独立的守护进程，SDK 同一时刻只接受一个会话。

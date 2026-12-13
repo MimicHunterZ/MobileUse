@@ -66,6 +66,21 @@ Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示采
 
 展示文字优先取非空 `text`，其次取 `value`。叶节点的文字放在冒号后的双引号字符串中，无文字时输出单独列表项。有子节点时将自身文字写入 `text="…"`，子节点另起层级。`label`、`hint`、`testId` 只作元数据。单个文本字段超过 160 个字符时保留前 160 个并追加 `…(len=N)`，全文见完整 JSON。
 
+### iOS 遮挡证据
+
+默认 YAML 保留 `click` 等声明。仅在裁剪后的目标区域被完全覆盖时显示 `blocked? by @N`。按引用执行 `muse tree @N --full --format json` 可以查看对应节点。局部覆盖保留原有可见状态。
+
+排查时，在目标节点的 JSON 中读取 [`ext.occlusion`](../architecture/ui-snapshot.md#ios-遮挡判断)。仅有遮挡证据时才提供此对象。`snapshotPath`、完整和压缩 JSON、按引用展开的子树均使用屏幕物理像素（px）。SDK 的原始矩形与 `screen.unit` 一致，`mused` 在输出时统一换算。
+
+| 字段 | 含义 |
+|---|---|
+| `coverage` | `partial` 为局部覆盖，`full` 为完整覆盖 |
+| `tested` | 本次判断使用的裁剪后矩形，可能小于节点的 `bounds` |
+| `remaining` | 扣除遮挡后剩余的几何候选矩形。完整覆盖时为空数组 |
+| `blockers` | 各遮挡者的 `byId`、`byName`、`inferred` 和 `source`。来源为 UIKit 窗口命中 `windowHitTest` 或 SwiftUI 同宿主推断 `swiftuiStack`。所有引用均可在同一份完整树中解析 |
+
+候选区域只描述几何范围。触摸能否响应、由谁接收、业务回调是否执行，需要实际交互验证。原型中两侧各露出 6 pt，距左右边缘各 3 pt 的两次点击在 iOS 16.0 均未新增回调，26.5 均由下层按钮接收。
+
 ### 透明遮挡示例
 
 以下两段输出来自 [Flutter 设备报告的透明遮挡场景](../../e2e/mobileuse-flutter-demo-review.html#stack)中的同一份快照，路径以示例用户目录表示。实际查询时使用本次输出中 `blocked by` 后的引用。

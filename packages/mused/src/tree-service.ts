@@ -516,6 +516,17 @@ function toJsonTreeNode(display: DisplayNode, screen: ScreenInfo): JsonTreeNode 
     ...rest,
     bounds: scaleRectToPixels(display.node.bounds, screen),
   };
+  if (screen.unit === "pt" && out.ext?.occlusion) {
+    const coverage = out.ext.occlusion;
+    out.ext = {
+      ...out.ext,
+      occlusion: {
+        ...coverage,
+        tested: scaleRectToPixels(coverage.tested, screen),
+        remaining: coverage.remaining.map((rect) => scaleRectToPixels(rect, screen)),
+      },
+    };
+  }
   if (display.children.length > 0) {
     out.children = display.children.map((c) => toJsonTreeNode(c, screen));
   }

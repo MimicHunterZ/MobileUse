@@ -63,7 +63,8 @@ extension MobileUseUIKit {
         let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
         return UiGetTreeResult(
             screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
-            maxLocalId: reader.lastID, roots: roots, pages: pages
+            maxLocalId: reader.lastID, roots: try reader.occlusion.apply(roots, windows: windows, views: reader.views),
+            pages: pages
         )
     }
 
@@ -77,7 +78,8 @@ private final class SnapshotReader {
     let screen: UIScreen
     let includeHidden: Bool
     private(set) var lastID = 0
-    private var views: [ObjectIdentifier: Int] = [:]
+    let occlusion = Occlusion()
+    private(set) var views: [ObjectIdentifier: Int] = [:]
     private let accessibility = AccessibilityElements()
     private var controllers: Set<ObjectIdentifier> = []
 
@@ -146,7 +148,9 @@ private final class SnapshotReader {
                 if includeHidden, provider.mounts.hasUnresolvedAssignments {
                     throw CaptureError(.internal, "SwiftUI snapshot merge failed: native mount disappeared")
                 }
-                children += try provider.freeze(host: view, screen: screen, clip: childClip, issueID: issueID) { bounds, clip in
+                children += try provider.freeze(
+                    host: view, screen: screen, clip: childClip, occlusion: occlusion, issueID: issueID
+                ) { bounds, clip in
                     hidden ? .hidden(.init()) : offscreen(bounds, clip: clip)
                 }
             }
@@ -167,7 +171,10 @@ private final class SnapshotReader {
             actions: control.actions, origin: view == nil ? "a11y" : MobileUseUIKit.providerId,
             source: source, children: children.isEmpty ? nil : children
         )
-        if let view, mounts?.attach(node, for: view) == true { return nil }
+        if let view {
+            _ = occlusion.register(node, owner: view, rect: frame.intersection(clip))
+            if mounts?.attach(node, for: view) == true { return nil }
+        }
         return node
     }
 
