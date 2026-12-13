@@ -146,8 +146,8 @@ private final class SnapshotReader {
                 if includeHidden, provider.mounts.hasUnresolvedAssignments {
                     throw CaptureError(.internal, "SwiftUI snapshot merge failed: native mount disappeared")
                 }
-                children += try provider.freeze(host: view, screen: screen, issueID: issueID) { bounds in
-                    hidden ? .hidden(.init()) : offscreen(bounds, clip: childClip)
+                children += try provider.freeze(host: view, screen: screen, clip: childClip, issueID: issueID) { bounds, clip in
+                    hidden ? .hidden(.init()) : offscreen(bounds, clip: clip)
                 }
             }
         } else {

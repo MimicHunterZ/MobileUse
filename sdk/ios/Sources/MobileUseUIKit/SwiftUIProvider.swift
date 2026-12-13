@@ -30,10 +30,11 @@ struct SwiftUIProvider {
     }
 
     func freeze(
-        host: UIView, screen: UIScreen, issueID: () -> Int, visibility: (CGRect) -> NodeVisibility?
+        host: UIView, screen: UIScreen, clip: CGRect, issueID: () -> Int, visibility: (CGRect, CGRect) -> NodeVisibility?
     ) throws -> [RawNode] {
-        try trees.map {
-            try $0.freeze(host: host, screen: screen, issueID: issueID, visibility: visibility)
+        let space = LayoutSpace(view: host, screen: screen, clip: clip)
+        return try trees.map {
+            try $0.freeze(in: space, hidden: false, issueID: issueID, visibility: visibility)
         }
     }
 
@@ -66,7 +67,9 @@ struct SwiftUIProvider {
         } else {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(type)")
         }
-        let node = Node(type: type, value: value, enabled: enabled, inherited: environment == nil)
+        let node = Node(
+            type: type, value: value, enabled: enabled, inherited: environment == nil, frame: frame, shared: shared
+        )
         node.mount = MountKind(type, parent: parentMount)
         let tagged = node.testID == nil ? identifier : node
         let measured = frame == nil ? layout : node
@@ -88,7 +91,7 @@ struct SwiftUIProvider {
             )
             node.children.append(branch)
         }
-        try node.resolve(frame: frame, shared: shared)
+        if node.textSizes.isEmpty, node.children.count == 1 { node.textSizes = node.children[0].textSizes }
         return node
     }
 }
@@ -109,12 +112,21 @@ final class Node {
     var isButton = false
     var ext: [String: JsonValue] = [:]
     var children: [Node] = []
-    var bounds = CGRect.null
+    let frame: CGRect?
+    let shared: CGRect?
+    var bounds: CGRect {
+        if let anchor = frame ?? shared { return anchor }
+        return children.reduce(CGRect.null) { $0.union($1.bounds) }
+    }
+    let hiddenForReuse: Bool
     var textSizes: [CGSize] = []
 
-    init(type: Any.Type, value: Any, enabled: Bool, inherited: Bool) {
+    init(type: Any.Type, value: Any, enabled: Bool, inherited: Bool, frame: CGRect?, shared: CGRect?) {
+        self.frame = frame
+        self.shared = shared
         name = String(describing: type).prefix { $0 != "<" }.description
         storage = storageKey(value)
+        hiddenForReuse = field(value, "isHiddenForReuse") as? Bool == true
         if field(value, "root") is _ZStackLayout, let tuple = field(value, "content", "value") {
             let items = Mirror(reflecting: tuple)
             if items.displayStyle == .tuple {
@@ -143,47 +155,106 @@ final class Node {
         }
     }
 
-    func resolve(frame: CGRect?, shared: CGRect?) throws {
-        if textSizes.isEmpty, children.count == 1 { textSizes = children[0].textSizes }
-        if let frame {
-            bounds = frame
-            ext["geometry"] = .string("layout")
-        } else if let shared, mount != nil || isButton || (text != nil && textSizes.contains(shared.size)) {
-            bounds = shared
-            ext["geometry"] = .string("shared")
-        } else {
-            for child in children where child.ext["geometry"] != .string("shared") {
-                bounds = bounds.union(child.bounds)
-            }
-            if !bounds.isNull {
-                ext["geometry"] = .string("children")
-            } else if let shared {
-                bounds = shared
-                ext["geometry"] = .string("shared")
-            }
+    private func resolve(in space: LayoutSpace, nested: [RawNode]) throws -> (CGRect, String) {
+        if let frame { return (space.convert(frame), "layout") }
+        if let native {
+            let rect = native.bounds
+            return (CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height), "mount")
         }
-        guard !bounds.isNull, !bounds.isInfinite else {
-            throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing layout for \(name)")
+        if let shared {
+            if text != nil, let drawing = space.drawing(in: shared, sizes: textSizes) {
+                return (space.convert(drawing), "drawing")
+            }
+            if isButton || mount != nil { return (space.convert(shared), "shared") }
         }
+        var union = CGRect.null
+        for child in nested where child.ext?["geometry"] != .string("shared") {
+            let rect = child.bounds
+            union = union.union(CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height))
+        }
+        if !union.isNull { return (union, "children") }
+        if let shared { return (space.convert(shared), "shared") }
+        throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing layout for \(name)")
     }
 
-    func freeze(
-        host: UIView, screen: UIScreen, issueID: () -> Int, visibility: (CGRect) -> NodeVisibility?
+    fileprivate func freeze(
+        in space: LayoutSpace, hidden: Bool, issueID: () -> Int, visibility: (CGRect, CGRect) -> NodeVisibility?
     ) throws -> RawNode {
         try Task.checkCancellation()
         let id = issueID()
-        let rect = host.convert(bounds, to: screen.coordinateSpace)
+        let hidden = hidden || hiddenForReuse || (text != nil && frame?.isEmpty == true)
+        let childSpace = scroll.map { space.content(of: $0) } ?? space
         var nested = try children.map {
-            try $0.freeze(host: scroll ?? host, screen: screen, issueID: issueID, visibility: visibility)
+            try $0.freeze(in: childSpace, hidden: hidden, issueID: issueID, visibility: visibility)
         }
         if let native { nested.append(native) }
+        let (rect, source) = try resolve(in: space, nested: nested)
+        ext["geometry"] = .string(source)
+        guard !rect.isNull, !rect.isInfinite else {
+            throw CaptureError(.internal, "SwiftUI snapshot merge failed: invalid layout for \(name)")
+        }
+        let nodeVisibility = hidden ? NodeVisibility.hidden(.init()) : visibility(rect, space.clip)
         return RawNode(
             id: id, className: name, simpleName: name, role: isButton ? "button" : nil,
             text: text, label: label, testId: testID,
             bounds: Rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
-            state: NodeState(enabled: enabled), visibility: visibility(rect), actions: isButton ? [.click] : [],
+            state: NodeState(enabled: enabled), visibility: nodeVisibility, actions: isButton ? [.click] : [],
             origin: "swiftui", ext: ext, children: nested.isEmpty ? nil : nested
         )
+    }
+}
+
+@MainActor
+private final class LayoutSpace {
+    let view: UIView
+    let screen: UIScreen
+    let clip: CGRect
+    private lazy var drawings = collectDrawings()
+
+    init(view: UIView, screen: UIScreen, clip: CGRect) {
+        self.view = view
+        self.screen = screen
+        self.clip = clip
+    }
+
+    func convert(_ rect: CGRect) -> CGRect {
+        view.convert(rect, to: screen.coordinateSpace)
+    }
+
+    func content(of scroll: UIScrollView) -> LayoutSpace {
+        let viewport = scroll.convert(scroll.bounds, to: screen.coordinateSpace)
+        return LayoutSpace(view: scroll, screen: screen, clip: scroll.clipsToBounds ? clip.intersection(viewport) : clip)
+    }
+
+    private func collectDrawings() -> [CGRect] {
+        var frames: [CGRect] = []
+        var layers = [view.layer]
+        while let layer = layers.popLast() {
+            guard !layer.isHidden, layer.opacity > 0 else { continue }
+            if let child = layer.delegate as? UIView, child !== view,
+               child is any SwiftUIDebugHost || child is UIScrollView { continue }
+            let drawing = layer.delegate.map { String(describing: type(of: $0)) == "CGDrawingView" }
+            if drawing == true || field(layer, "content") != nil {
+                frames.append(layer.convert(layer.bounds, to: view.layer))
+            }
+            layers.append(contentsOf: layer.sublayers ?? [])
+        }
+        return frames
+    }
+
+    func drawing(in shared: CGRect, sizes: [CGSize]) -> CGRect? {
+        guard !sizes.isEmpty else { return nil }
+        let pixel = 1 / screen.scale
+        let area = shared.insetBy(dx: -pixel, dy: -pixel)
+        var match: CGRect?
+        for frame in drawings where area.contains(frame) {
+            guard sizes.contains(where: {
+                abs($0.width - frame.width) <= pixel && abs($0.height - frame.height) <= pixel
+            }) else { continue }
+            if let match, match != frame { return nil }
+            match = frame
+        }
+        return match
     }
 }
 

@@ -4,6 +4,9 @@ import UIKit
 
 @MainActor
 func addMixedHosts(to root: UIViewController) {
+    if ProcessInfo.processInfo.environment["LAYOUT_SAMPLE"] == "1" {
+        return addLayoutHost(to: root)
+    }
     let width = root.view.bounds.width
     embed(ControlsPanel(), in: root, frame: CGRect(x: 0, y: 70, width: width, height: 340))
     embed(LayersPanel(), in: root, frame: CGRect(x: 0, y: 470, width: width, height: 280))
