@@ -420,10 +420,16 @@ describe("Android demo App end-to-end", () => {
     }
     const check = named("备用通知");
     expect(check.state.checked).toBe(false);
+    expect(check.label).toBeUndefined();
     expect(yaml).toContain(`@${check.id} [unchecked`);
     tapNode(device, check);
     const changed = flatten(fullSnapshot().tree).find((n) => n.text === "备用通知");
     expect(changed?.state.checked).toBe(true);
+    expect(changed?.label).toBe("已开启备用通知");
+    tapNode(device, requireNode(changed, "enabled backup notifications"));
+    const restored = flatten(fullSnapshot().tree).find((n) => n.text === "备用通知");
+    expect(restored?.state.checked).toBe(false);
+    expect(restored?.label).toBeUndefined();
   });
 
   it("native capabilities retain deep virtual descendants and terminate back edges", async () => {

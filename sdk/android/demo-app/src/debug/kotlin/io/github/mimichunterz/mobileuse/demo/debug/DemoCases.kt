@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button as NativeButton
 import android.widget.CheckBox
 import android.widget.EditText
@@ -280,7 +281,16 @@ class CaseScenarioActivity : ComponentActivity() {
                 body.addView(android.widget.CheckedTextView(this).apply {
                     text = "备用通知"
                     isChecked = false
-                    setOnClickListener { toggle() }
+                    val delegate = object : View.AccessibilityDelegate() {
+                        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                            super.onInitializeAccessibilityNodeInfo(host, info)
+                            info.contentDescription = "已开启备用通知"
+                        }
+                    }
+                    setOnClickListener {
+                        toggle()
+                        setAccessibilityDelegate(if (isChecked) delegate else null)
+                    }
                 })
             }
             "B10" -> body.addView(DeepTreeView(this))

@@ -21,6 +21,7 @@ import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
+import java.util.WeakHashMap
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 /**
@@ -56,6 +57,14 @@ internal data class ViewFields(
 )
 
 internal object A11ySupport {
+    private val overridesNodeInfo = WeakHashMap<Class<out View>, Boolean>()
+
+    private val legacyDelegate by lazy {
+        runCatching {
+            View::class.java.getDeclaredField("mAccessibilityDelegate").apply { isAccessible = true }
+        }.getOrNull()
+    }
+
     // compileSdk 35 exposes only the boolean accessor, which loses partial checks.
     private val getChecked by lazy {
         AccessibilityNodeInfo::class.java.getMethod("getChecked")
@@ -68,14 +77,36 @@ internal object A11ySupport {
     private var getChildIdMethod: Method? = null
 
     fun readView(view: View, ctx: SnapshotContext): ViewFields {
+        val hasProvider = view.accessibilityNodeProvider != null
+        if (!hasProvider && !needsNodeInfo(view)) return readFields(view, null, emptyList())
+
         val info = view.createAccessibilityNodeInfo()
         try {
-            val childIds = if (info != null && view.accessibilityNodeProvider != null) {
+            val childIds = if (info != null && hasProvider) {
                 extractChildVirtualIds(info, ctx)
             } else emptyList()
             return readFields(view, info, childIds)
         } finally {
             if (info != null) safeRecycle(info)
+        }
+    }
+
+    private fun needsNodeInfo(view: View): Boolean {
+        // The platform generates a localized progress description only on the node.
+        if (view is ProgressBar && (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || view.stateDescription.isNullOrEmpty())) {
+            return true
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (view.accessibilityDelegate != null) return true
+        } else {
+            val field = legacyDelegate ?: return true
+            if (field.get(view) != null) return true
+        }
+        val type = view.javaClass
+        return overridesNodeInfo.getOrPut(type) {
+            val initialize = type.getMethod("onInitializeAccessibilityNodeInfo", AccessibilityNodeInfo::class.java)
+            initialize.declaringClass != View::class.java ||
+                type.getMethod("createAccessibilityNodeInfo").declaringClass != View::class.java
         }
     }
 
