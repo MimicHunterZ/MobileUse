@@ -243,8 +243,15 @@ private enum SwiftUIParser {
         }
     }
 
+    private struct LayoutCoverage {
+        var sawPosition = false
+        var sawSize = false
+        var firstPartialType: Any.Type?
+    }
+
     static func parse(_ records: [_ViewDebug.Data]) throws -> [ParsedSwiftUINode] {
-        try records.map { record in
+        var coverage = LayoutCoverage()
+        let nodes = try records.map { record in
             try read(
                 record,
                 inheritedEnabled: nil,
@@ -252,9 +259,14 @@ private enum SwiftUIParser {
                 identifierOwner: nil,
                 layoutOwner: nil,
                 parentMount: nil,
-                customViewName: nil
+                customViewName: nil,
+                coverage: &coverage
             ).seal()
         }
+        if let partialType = coverage.firstPartialType, !(coverage.sawPosition && coverage.sawSize) {
+            throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(partialType)")
+        }
+        return nodes
     }
 
     private static func read(
@@ -264,7 +276,8 @@ private enum SwiftUIParser {
         identifierOwner: DraftNode?,
         layoutOwner: DraftNode?,
         parentMount: MountKind?,
-        customViewName: String?
+        customViewName: String?,
+        coverage: inout LayoutCoverage
     ) throws -> DraftNode {
         try Task.checkCancellation()
         let mirror = Mirror(reflecting: record)
@@ -283,13 +296,23 @@ private enum SwiftUIParser {
         guard let enabled = environment?.isEnabled ?? inheritedEnabled else {
             throw CaptureError(.unsupported, "SwiftUI debug environment unavailable for \(type)")
         }
-        let frame: CGRect?
-        if let origin = data[.position] as? CGPoint, let size = data[.size] as? CGSize {
-            frame = CGRect(origin: origin, size: size)
-        } else if data[.position] == nil && data[.size] == nil {
-            frame = nil
-        } else {
+        let rawPosition = data[.position]
+        let rawSize = data[.size]
+        let origin = rawPosition as? CGPoint
+        let size = rawSize as? CGSize
+        guard (rawPosition == nil || origin != nil), (rawSize == nil || size != nil) else {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(type)")
+        }
+        if origin != nil { coverage.sawPosition = true }
+        if size != nil { coverage.sawSize = true }
+        let frame: CGRect?
+        if let origin, let size {
+            frame = CGRect(origin: origin, size: size)
+        } else {
+            if origin != nil || size != nil, coverage.firstPartialType == nil {
+                coverage.firstPartialType = type
+            }
+            frame = nil
         }
 
         let draft = DraftNode(
@@ -329,7 +352,8 @@ private enum SwiftUIParser {
                 identifierOwner: unary && !isButton ? tagged : nil,
                 layoutOwner: unary && !isButton ? measured : nil,
                 parentMount: draft.mount,
-                customViewName: unary && !isButton ? currentCustomView : nil
+                customViewName: unary && !isButton ? currentCustomView : nil,
+                coverage: &coverage
             )
             draft.children.append(branch)
         }
@@ -391,6 +415,7 @@ private final class SwiftUIFreezer {
     private let occlusion: Occlusion
     private let registry: NodeRegistry
     private let visibility: (CGRect, CGRect) -> NodeVisibility?
+    private var hasResolvedLayout = false
 
     init(
         host: UIView,
@@ -410,7 +435,8 @@ private final class SwiftUIFreezer {
     }
 
     func freeze(_ roots: [ParsedSwiftUINode]) throws -> [RawNode] {
-        try roots.enumerated().map { index, root in
+        hasResolvedLayout = false
+        let frozen = try roots.enumerated().map { index, root in
             let state = FreezeState(
                 space: rootSpace,
                 hidden: false,
@@ -420,6 +446,10 @@ private final class SwiftUIFreezer {
             )
             return try freeze(root, state: state, branchOverride: nil).raw
         }
+        guard hasResolvedLayout else {
+            throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing layout")
+        }
+        return frozen
     }
 
     private func freeze(
@@ -474,7 +504,10 @@ private final class SwiftUIFreezer {
         let native = mounts.nativeNode(for: node)
         if let native { nested.append(native) }
 
-        let (rect, source) = try resolve(node: node, native: native, in: state.space, nested: nested)
+        let (rect, source) = resolve(node: node, native: native, in: state.space, nested: nested)
+        if source == "layout" || source == "mount" {
+            hasResolvedLayout = true
+        }
         ext["geometry"] = .string(source)
         guard !rect.isNull, !rect.isInfinite else {
             throw CaptureError(.internal, "SwiftUI snapshot merge failed: invalid layout for \(node.name)")
@@ -503,7 +536,8 @@ private final class SwiftUIFreezer {
             ext["hitPath"] = hitPath
         }
 
-        let nodeVisibility = hidden ? NodeVisibility.hidden(.init()) : visibility(rect, state.space.clip)
+        let resolvedHidden = hidden || source == "none"
+        let nodeVisibility = resolvedHidden ? NodeVisibility.hidden(.init()) : visibility(rect, state.space.clip)
         let raw = RawNode(
             id: id,
             className: node.name,
@@ -521,7 +555,7 @@ private final class SwiftUIFreezer {
             children: nested.isEmpty ? nil : nested
         )
 
-        guard allowsHit, !hidden else {
+        guard allowsHit, !resolvedHidden else {
             return FrozenNode(raw: raw, hitPath: hitPath, targets: [])
         }
         if let order {
@@ -551,7 +585,7 @@ private final class SwiftUIFreezer {
         native: RawNode?,
         in space: LayoutSpace,
         nested: [RawNode]
-    ) throws -> (CGRect, String) {
+    ) -> (CGRect, String) {
         if let frame = node.frame { return (space.convert(frame), "layout") }
         if let native {
             let rect = native.bounds
@@ -564,13 +598,13 @@ private final class SwiftUIFreezer {
             if node.isButton || node.mount != nil { return (space.convert(shared), "shared") }
         }
         var union = CGRect.null
-        for child in nested where child.ext?["geometry"] != .string("shared") {
+        for child in nested where child.ext?["geometry"] != .string("shared") && child.ext?["geometry"] != .string("none") {
             let rect = child.bounds
             union = union.union(CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height))
         }
         if !union.isNull { return (union, "children") }
         if let shared = node.sharedFrame { return (space.convert(shared), "shared") }
-        throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing layout for \(node.name)")
+        return (.zero, "none")
     }
 
     private func orderedBranches(for node: ParsedSwiftUINode) -> [OrderedBranch]? {
