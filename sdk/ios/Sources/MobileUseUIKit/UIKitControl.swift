@@ -5,9 +5,11 @@ import UIKit
 @MainActor
 struct UIKitControl {
     struct Context {
-        var secure = false
-        var titleLabel: UILabel?
-        var mergedClick = false
+        let secure: Bool
+        let titleLabel: UILabel?
+        let mergedClick: Bool
+
+        static let root = Context(secure: false, titleLabel: nil, mergedClick: false)
     }
 
     let context: Context

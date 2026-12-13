@@ -123,4 +123,50 @@ func simulatorSession() async throws {
     }
     client.expectDisconnect()
 }
+
+@Test(.timeLimit(.minutes(1)))
+func simulatorSessionGetTreeParamsValidation() async throws {
+    let screen = ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0)
+    let hello = SessionHelloParams(
+        protocol: ProtocolConstants.protocolVersion,
+        sdk: SdkInfo(version: "1", platform: .ios),
+        app: AppInfo(id: "test", name: "Test", version: "1", pid: Int(getpid())),
+        device: DeviceInfo(osVersion: "16", model: "Simulator", simulatorUdid: UUID().uuidString),
+        screen: screen,
+        modules: []
+    )
+    let server = SimulatorServer(ports: 49152...65535) { _ in
+        UiGetTreeResult(screen: screen, maxLocalId: 0, roots: [], pages: [])
+    }
+    defer { server.stop() }
+    let port = try await start(server, hello: hello)
+
+    let client = try Client(port: port)
+    defer { close(client.fd) }
+    _ = try client.readMessage()
+
+    let welcome = frame(#"{"method":"session.welcome","params":{"protocol":1,"daemonVersion":"1","sessionId":"s"}}"#)
+    try client.send(welcome)
+
+    for (id, json) in [
+        ("unknown", #"{"id":"unknown","method":"ui.getTree","params":{"unknownKey":true}}"#),
+        ("wrongType", #"{"id":"wrongType","method":"ui.getTree","params":{"includeHidden":"yes"}}"#),
+        ("badTimeout", #"{"id":"badTimeout","method":"ui.getTree","timeoutMs":0}"#),
+    ] {
+        try client.send(frame(json))
+        guard case .errorResponse(let response) = try client.readMessage() else {
+            Issue.record("Expected invalidArgs error for \(id)")
+            return
+        }
+        #expect(response.id == id)
+        #expect(response.error.code == .invalidArgs)
+    }
+
+    try client.send(frame(#"{"id":"ok","method":"ui.getTree","params":{"includeHidden":false}}"#))
+    guard case .successResponse(let response) = try client.readMessage() else {
+        Issue.record("Expected success response")
+        return
+    }
+    #expect(response.id == "ok")
+}
 #endif

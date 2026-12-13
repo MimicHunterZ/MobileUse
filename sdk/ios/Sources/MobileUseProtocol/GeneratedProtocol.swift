@@ -4,6 +4,8 @@ import Foundation
 public enum ProtocolConstants {
     public static let protocolVersion: Int = 1
     public static let maxFrameBytes: Int = 16777216
+    public static let iosSimulatorPortStart: Int = 27100
+    public static let iosSimulatorPortEnd: Int = 27119
 }
 
 public enum ProtocolMethods {

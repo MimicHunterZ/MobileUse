@@ -89,27 +89,26 @@ export class RefSpace {
       if (node.visibility?.kind === "blocked") {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
-      if (raw.screen.unit === "pt" && node.ext) {
-        const { hitPath, gesture } = node.ext;
+      if (node.ext) {
+        const { hitPath, gesture, occlusion } = node.ext;
         if (hitPath !== undefined && !checkSchema<HitPath>(HitPathSchema, hitPath)) {
-          throw new RpcProtocolError("INTERNAL", "Invalid hit path");
+          throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid hit path");
         }
         if (gesture !== undefined && !checkSchema<GestureBinding>(GestureBindingSchema, gesture)) {
-          throw new RpcProtocolError("INTERNAL", "Invalid gesture declaration");
+          throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid gesture declaration");
         }
-      }
-      const coverage = node.ext?.occlusion;
-      if (raw.screen.unit === "pt" && coverage !== undefined) {
-        if (!checkSchema<Occlusion>(OcclusionSchema, coverage)) {
-          throw new RpcProtocolError("INTERNAL", "Invalid occlusion evidence");
+        if (occlusion !== undefined) {
+          if (!checkSchema<Occlusion>(OcclusionSchema, occlusion)) {
+            throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid occlusion evidence");
+          }
+          out.ext = {
+            ...node.ext,
+            occlusion: {
+              ...occlusion,
+              blockers: occlusion.blockers.map((b) => ({ ...b, byId: toGlobal(b.byId) })),
+            },
+          };
         }
-        out.ext = {
-          ...node.ext,
-          occlusion: {
-            ...coverage,
-            blockers: coverage.blockers.map((b) => ({ ...b, byId: toGlobal(b.byId) })),
-          },
-        };
       }
       if (node.children) out.children = node.children.map(mapNode);
       return out;

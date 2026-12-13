@@ -119,6 +119,59 @@ describe("RefSpace", () => {
     space.begin(restarted);
     expect(space.globalize(sampleTree()).roots[0]?.id).toBe(4);
   });
+
+  it("remaps ext.occlusion blocker ids regardless of screen unit", () => {
+    const space = new RefSpace();
+    space.begin(owner);
+    space.globalize(sampleTree());
+
+    space.begin(owner);
+    const tree: UiGetTreeResult = {
+      screen,
+      roots: [
+        node(1, {
+          children: [
+            node(2, { simpleName: "Overlay" }),
+            node(3, {
+              ext: {
+                occlusion: {
+                  coverage: "partial",
+                  tested: { x: 0, y: 0, width: 10, height: 10 },
+                  remaining: [{ x: 0, y: 0, width: 5, height: 10 }],
+                  blockers: [
+                    { byId: 2, byName: "Overlay", source: "windowHitTest", inferred: false },
+                  ],
+                },
+              },
+            }),
+          ],
+        }),
+      ],
+    };
+    const globalized = space.globalize(tree);
+    expect(globalized.roots[0]?.children?.[1]?.ext?.occlusion?.blockers[0]?.byId).toBe(5);
+  });
+
+  it("rejects invalid ext payloads with PROTOCOL_MISMATCH", () => {
+    const invalidExts = [
+      { hitPath: { invalid: true } },
+      { gesture: { priority: "default" } },
+      { occlusion: { coverage: "partial", blockers: [] } },
+    ] as unknown as RawNode["ext"][];
+
+    for (const ext of invalidExts) {
+      const space = new RefSpace();
+      space.begin(owner);
+      expect(
+        codeOf(() =>
+          space.globalize({
+            screen,
+            roots: [node(1, { ext })],
+          }),
+        ),
+      ).toBe("PROTOCOL_MISMATCH");
+    }
+  });
 });
 
 describe("findNodes", () => {

@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import {
+  IOS_SIMULATOR_PORT_END,
+  IOS_SIMULATOR_PORT_START,
   isSessionHelloParams,
   PROTOCOL_VERSION,
   SdkMethod,
@@ -20,8 +22,7 @@ import type { Registry } from "./registry.ts";
 import type { SimctlBackend } from "./simctl-backend.ts";
 
 const SIMULATOR_HOST = "127.0.0.1";
-const FIRST_SIMULATOR_PORT = 27100;
-const LAST_SIMULATOR_PORT = 27119;
+const HELLO_TIMEOUT_MS = 5000;
 
 export async function resolveSession(
   hello: SessionHelloParams,
@@ -181,7 +182,7 @@ export class AppLink {
 
   private async scanSimulators(simulators: SimctlBackend): Promise<void> {
     const connections: Promise<void>[] = [];
-    for (let port = FIRST_SIMULATOR_PORT; port <= LAST_SIMULATOR_PORT; port++) {
+    for (let port = IOS_SIMULATOR_PORT_START; port <= IOS_SIMULATOR_PORT_END; port++) {
       const key = `${SIMULATOR_HOST}:${port}`;
       if (this.registry.hasSocketKey(key)) continue;
       connections.push(this.connect(key, simulators, { host: SIMULATOR_HOST, port }));
@@ -210,7 +211,7 @@ export class AppLink {
         },
       });
       this.pending.add(rpc);
-      const hello = await this.waitForHello(rpc, tcp);
+      const hello = await this.waitForHello(rpc, tcp, HELLO_TIMEOUT_MS);
       const deviceId = await resolveSession(hello, source, this.registry);
       if (this.stopped || rpc.isClosed) return;
       if (typeof deviceId !== "string") {
@@ -242,7 +243,11 @@ export class AppLink {
     }
   }
 
-  private waitForHello(rpc: RpcConnection, tcp: Socket): Promise<SessionHelloParams> {
+  private waitForHello(
+    rpc: RpcConnection,
+    tcp: Socket,
+    timeoutMs: number,
+  ): Promise<SessionHelloParams> {
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         clearTimeout(timer);
@@ -256,7 +261,7 @@ export class AppLink {
       const timer = setTimeout(() => {
         cleanup();
         reject(new Error("Timed out waiting for session.hello"));
-      }, 5000);
+      }, timeoutMs);
       tcp.once("close", onClose);
       const off = rpc.onEvent((event) => {
         if (event.method !== SdkMethod.SESSION_HELLO) return;

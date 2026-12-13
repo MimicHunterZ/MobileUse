@@ -63,14 +63,31 @@ extension MobileUseUIKit {
         let first = windows[0]
         let screen = first.screen
         let origin = first.convert(first.bounds, to: screen.coordinateSpace).origin
-        let reader = SnapshotReader(screen: screen, includeHidden: params.includeHidden ?? true)
+        let registry = NodeRegistry()
+        registry.beginSnapshot()
+        let ctx = SnapshotContext(registry: registry, includeHidden: params.includeHidden ?? true)
+        let reader = SnapshotReader(
+            screen: screen,
+            ctx: ctx,
+            providers: registeredProviders,
+            adapters: registeredAdapters
+        )
+        ctx.setAttachment(reader)
+        let rootTraversal = reader.makeTraversal(
+            screenRect: screen.bounds,
+            clipRect: screen.bounds,
+            parentHidden: false,
+            parent: .root,
+            mounts: nil
+        )
         let roots = try windows.compactMap {
-            try reader.visit($0, source: nil, clip: screen.bounds, parentHidden: false, parent: .init(), mounts: nil)
+            try reader.visit($0, source: nil, traversal: rootTraversal, parent: .root, mounts: nil)
         }
         let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
         return UiGetTreeResult(
             screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
-            maxLocalId: reader.lastID, roots: try reader.occlusion.apply(roots, windows: windows, views: reader.views),
+            maxLocalId: registry.maxIssuedId,
+            roots: try reader.occlusion.apply(roots, windows: windows, registry: registry),
             pages: pages
         )
     }
@@ -81,23 +98,67 @@ extension MobileUseUIKit {
 }
 
 @MainActor
-private final class SnapshotReader {
-    let screen: UIScreen
-    let includeHidden: Bool
-    private(set) var lastID = 0
-    let occlusion = Occlusion()
-    private(set) var views: [ObjectIdentifier: Int] = [:]
-    private let accessibility = AccessibilityElements()
-    private var controllers: Set<ObjectIdentifier> = []
+private final class AdapterChildHandle: NodeHandle {
+    private weak var host: AnyObject?
+    private weak var child: AnyObject?
 
-    init(screen: UIScreen, includeHidden: Bool) {
-        self.screen = screen
-        self.includeHidden = includeHidden
+    init(host: AnyObject, child: AnyObject) {
+        self.host = host
+        self.child = child
     }
 
-    private func issueID() -> Int {
-        lastID += 1
-        return lastID
+    var isAlive: Bool {
+        if let view = host as? UIView {
+            return view.window != nil && child != nil
+        }
+        return host != nil && child != nil
+    }
+
+    var target: AnyObject? {
+        child
+    }
+}
+
+@MainActor
+final class SnapshotReader {
+    let screen: UIScreen
+    let ctx: SnapshotContext
+    let occlusion = Occlusion()
+
+    private let providers: [any NodeProvider]
+    private let adapters: [any NodeAdapter]
+    private let accessibility = AccessibilityElements()
+    private var controllers: Set<ObjectIdentifier> = []
+    private var activeParentContext: UIKitControl.Context = .root
+
+    init(
+        screen: UIScreen,
+        ctx: SnapshotContext,
+        providers: [any NodeProvider],
+        adapters: [any NodeAdapter]
+    ) {
+        self.screen = screen
+        self.ctx = ctx
+        self.providers = providers
+        self.adapters = adapters
+    }
+
+    func makeTraversal(
+        screenRect: CGRect,
+        clipRect: CGRect,
+        parentHidden: Bool,
+        parent: UIKitControl.Context,
+        mounts: SwiftUIMounts?
+    ) -> TraversalContext {
+        TraversalContext(
+            screenRect: screenRect,
+            clipRect: clipRect,
+            parentHidden: parentHidden
+        ) { [weak self] child, childTraversal in
+            guard let self else { return nil }
+            guard let object = child as? NSObject else { return nil }
+            return try self.visit(object, source: nil, traversal: childTraversal, parent: parent, mounts: mounts)
+        }
     }
 
     func page(_ controller: UIViewController) throws -> PageNode? {
@@ -118,74 +179,251 @@ private final class SnapshotReader {
            let child = try page(modal) {
             children.append(child)
         }
-        let root = controller.viewIfLoaded.flatMap { views[ObjectIdentifier($0)] }
+        let root = controller.viewIfLoaded.flatMap { ctx.registry.existingIdFor($0) }
         guard root != nil || !children.isEmpty else { return nil }
         return PageNode(
-            id: issueID(), className: NSStringFromClass(type(of: controller)),
-            simpleName: String(describing: type(of: controller)), rootId: root,
+            id: ctx.registry.idFor(controller),
+            className: NSStringFromClass(type(of: controller)),
+            simpleName: String(describing: type(of: controller)),
+            rootId: root,
             children: children.isEmpty ? nil : children
         )
     }
 
     func visit(
-        _ object: NSObject, source: String?, clip: CGRect, parentHidden: Bool, parent: UIKitControl.Context,
+        _ object: NSObject,
+        source: String?,
+        traversal: TraversalContext,
+        parent: UIKitControl.Context,
         mounts: SwiftUIMounts?
     ) throws -> RawNode? {
         try Task.checkCancellation()
+        guard ctx.isActive() else { return nil }
         let view = object as? UIView
-        let hidden = parentHidden || view?.isHidden == true || view?.alpha == 0
-        guard includeHidden || !hidden else { return nil }
-        let id = issueID()
+        let hidden = traversal.parentHidden || view?.isHidden == true || view?.alpha == 0
+        guard ctx.includeHidden || !hidden else { return nil }
+
+        if let view, let provider = providers.first(where: { $0.claims(view) }) {
+            let previousParent = activeParentContext
+            activeParentContext = parent
+            defer { activeParentContext = previousParent }
+            let node = try provider.snapshot(mount: view, ctx: ctx, traversal: traversal)
+            if let node, mounts?.attach(node, for: view) == true { return nil }
+            return node
+        }
+
+        return try snapshotObject(
+            object,
+            source: source,
+            traversal: traversal,
+            parent: parent,
+            outerMounts: mounts,
+            childMounts: mounts,
+            extraChildren: { _, _ in [] }
+        )
+    }
+
+    func snapshotHostView(
+        _ view: UIView,
+        traversal: TraversalContext,
+        childMounts: SwiftUIMounts?,
+        extraChildren: (CGRect, Bool) throws -> [RawNode]
+    ) throws -> RawNode? {
+        try snapshotObject(
+            view,
+            source: nil,
+            traversal: traversal,
+            parent: activeParentContext,
+            outerMounts: nil,
+            childMounts: childMounts,
+            extraChildren: extraChildren
+        )
+    }
+
+    private func snapshotObject(
+        _ object: NSObject,
+        source: String?,
+        traversal: TraversalContext,
+        parent: UIKitControl.Context,
+        outerMounts: SwiftUIMounts?,
+        childMounts: SwiftUIMounts?,
+        extraChildren: (CGRect, Bool) throws -> [RawNode]
+    ) throws -> RawNode? {
+        let view = object as? UIView
+        let hidden = traversal.parentHidden || view?.isHidden == true || view?.alpha == 0
+        guard ctx.includeHidden || !hidden else { return nil }
+
+        let id = ctx.registry.idFor(object)
         let control = UIKitControl(object, parent: parent)
         let frame: CGRect
-        let testID: String?
+        var testID: String?
         let childClip: CGRect
         var children: [RawNode] = []
+
         if let view {
-            views[ObjectIdentifier(view)] = id
-            testID = view.accessibilityIdentifier ?? mounts?.identifier(for: view, control: control)
+            testID = view.accessibilityIdentifier ?? outerMounts?.identifier(for: view, control: control)
             frame = view.convert(view.bounds, to: screen.coordinateSpace)
-            childClip = view is UIWindow || view.clipsToBounds ? clip.intersection(frame) : clip
-            let provider = try SwiftUIProvider(view, screen: screen)
-            let childMounts = provider?.mounts ?? mounts
+            childClip = view is UIWindow || view.clipsToBounds ? traversal.clipRect.intersection(frame) : traversal.clipRect
+            let childTraversal = makeTraversal(
+                screenRect: traversal.screenRect,
+                clipRect: childClip,
+                parentHidden: hidden,
+                parent: control.context,
+                mounts: childMounts
+            )
             children = try view.subviews.compactMap {
-                try visit($0, source: nil, clip: childClip, parentHidden: hidden, parent: control.context, mounts: childMounts)
+                try visit($0, source: nil, traversal: childTraversal, parent: control.context, mounts: childMounts)
             }
-            if let provider {
-                if includeHidden, provider.mounts.hasUnresolvedAssignments {
-                    throw CaptureError(.internal, "SwiftUI snapshot merge failed: native mount disappeared")
-                }
-                children += try provider.freeze(
-                    host: view, screen: screen, clip: childClip, occlusion: occlusion, issueID: issueID
-                ) { bounds, clip in
-                    hidden ? .hidden(.init()) : offscreen(bounds, clip: clip)
-                }
-            }
+            children += try extraChildren(childClip, hidden)
         } else {
             testID = (object as? UIAccessibilityIdentification)?.accessibilityIdentifier
             frame = accessibility.frame(of: object, screen: screen)
-            childClip = clip
+            childClip = traversal.clipRect
         }
-        children += try accessibility.children(of: object) { child, source in
-            try visit(child, source: source, clip: childClip, parentHidden: hidden, parent: control.context, mounts: nil)
+
+        let childTraversal = makeTraversal(
+            screenRect: traversal.screenRect,
+            clipRect: childClip,
+            parentHidden: hidden,
+            parent: control.context,
+            mounts: nil
+        )
+
+        var role = control.state.checked == nil ? nil : "switch"
+        var text = control.text
+        var label = control.label
+        var hint = control.hint
+        var value = control.value
+        var nodeSource = source
+        var ext: [String: JsonValue]?
+
+        if let adapter = findAdapter(for: object) {
+            let builder = NodeMetadataBuilder()
+            _ = adapter.describeAny(object, into: builder)
+            if let adaptedRole = builder.role { role = adaptedRole }
+            if let adaptedText = builder.text { text = adaptedText }
+            if let adaptedLabel = builder.label { label = adaptedLabel }
+            if let adaptedHint = builder.hint { hint = adaptedHint }
+            if let adaptedValue = builder.value { value = adaptedValue }
+            if let adaptedTestId = builder.testId { testID = adaptedTestId }
+            if !builder.ext.isEmpty { ext = builder.ext }
+            if nodeSource == nil { nodeSource = "adapter:\(String(describing: type(of: adapter)))" }
+
+            for child in adapter.childrenAny(of: object) ?? [] {
+                if let childObject = child as? NSObject,
+                   childObject is UIView || providers.contains(where: { $0.claims(childObject) }) {
+                    if let childNode = try visit(
+                        childObject,
+                        source: nil,
+                        traversal: childTraversal,
+                        parent: control.context,
+                        mounts: childMounts
+                    ) {
+                        children.append(childNode)
+                    }
+                } else if let virtualNode = try snapshotAdapterChild(
+                    child,
+                    host: object,
+                    hostFrame: frame,
+                    traversal: childTraversal
+                ) {
+                    children.append(virtualNode)
+                }
+            }
         }
+
+        children += try accessibility.children(of: object) { child, childSource in
+            try visit(child, source: childSource, traversal: childTraversal, parent: control.context, mounts: nil)
+        }
+
         let node = RawNode(
-            id: id, className: NSStringFromClass(type(of: object)), simpleName: String(describing: type(of: object)),
-            role: control.state.checked == nil ? nil : "switch", text: control.text, label: control.label,
-            hint: control.hint, value: control.value, testId: testID,
+            id: id,
+            className: NSStringFromClass(type(of: object)),
+            simpleName: String(describing: type(of: object)),
+            role: role,
+            text: text,
+            label: label,
+            hint: hint,
+            value: value,
+            testId: testID,
             bounds: Rect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height),
-            state: control.state, visibility: hidden ? .hidden(.init()) : offscreen(frame, clip: clip),
-            actions: control.actions, origin: view == nil ? "a11y" : MobileUseUIKit.providerId,
-            source: source, children: children.isEmpty ? nil : children
+            state: control.state,
+            visibility: hidden ? .hidden(.init()) : offscreen(frame, clip: traversal.clipRect),
+            actions: control.actions,
+            origin: view == nil ? "a11y" : MobileUseUIKit.providerId,
+            source: nodeSource,
+            ext: ext,
+            children: children.isEmpty ? nil : children
         )
         if let view {
-            _ = occlusion.register(node, owner: view, rect: frame.intersection(clip))
-            if mounts?.attach(node, for: view) == true { return nil }
+            _ = occlusion.register(node, owner: view, rect: frame.intersection(traversal.clipRect))
+            if outerMounts?.attach(node, for: view) == true { return nil }
         }
         return node
     }
 
-    private func offscreen(_ frame: CGRect, clip: CGRect) -> NodeVisibility? {
+    private func snapshotAdapterChild(
+        _ child: AnyObject,
+        host: NSObject,
+        hostFrame: CGRect,
+        traversal: TraversalContext
+    ) throws -> RawNode? {
+        try Task.checkCancellation()
+        guard ctx.isActive() else { return nil }
+        let id = ctx.registry.idForAdapterChild(host: host, child: child) {
+            AdapterChildHandle(host: host, child: child)
+        }
+        let builder = NodeMetadataBuilder()
+        let adapter = findAdapter(for: child)
+        _ = adapter?.describeAny(child, into: builder)
+        var nested: [RawNode] = []
+        if let adapter {
+            for grandChild in adapter.childrenAny(of: child) ?? [] {
+                if let node = try snapshotAdapterChild(
+                    grandChild,
+                    host: host,
+                    hostFrame: hostFrame,
+                    traversal: traversal
+                ) {
+                    nested.append(node)
+                }
+            }
+        }
+        let childType: AnyObject.Type = type(of: child)
+        return RawNode(
+            id: id,
+            className: String(reflecting: childType),
+            simpleName: String(describing: childType),
+            role: builder.role,
+            text: builder.text,
+            label: builder.label,
+            hint: builder.hint,
+            value: builder.value,
+            testId: builder.testId,
+            bounds: Rect(x: hostFrame.minX, y: hostFrame.minY, width: hostFrame.width, height: hostFrame.height),
+            state: NodeState(enabled: true),
+            visibility: traversal.parentHidden ? .hidden(.init()) : offscreen(hostFrame, clip: traversal.clipRect),
+            actions: [],
+            origin: "adapter",
+            source: adapter.map { "adapter:\(String(describing: type(of: $0)))" },
+            ext: builder.ext.isEmpty ? nil : builder.ext,
+            children: nested.isEmpty ? nil : nested
+        )
+    }
+
+    private func findAdapter(for candidate: AnyObject) -> (any NodeAdapter)? {
+        guard !adapters.isEmpty else { return nil }
+        var current: AnyClass? = type(of: candidate)
+        while let cls = current {
+            if let exact = adapters.first(where: { $0.targetType == cls }) {
+                return exact
+            }
+            current = class_getSuperclass(cls)
+        }
+        return adapters.first { $0.matches(candidate) }
+    }
+
+    func offscreen(_ frame: CGRect, clip: CGRect) -> NodeVisibility? {
         guard !frame.isEmpty, frame.intersection(clip).isEmpty else { return nil }
         let direction: OffscreenDirection?
         if clip.isEmpty { direction = nil }

@@ -12,40 +12,253 @@ private protocol SwiftUIDebugHost {
 extension _UIHostingView: SwiftUIDebugHost {}
 
 @MainActor
-struct SwiftUIProvider {
-    let mounts = SwiftUIMounts()
-    private let trees: [Node]
+public final class SwiftUIProvider: NodeProvider {
+    public static let providerId = "swiftui"
 
-    init?(_ view: UIView, screen: UIScreen) throws {
-        guard let host = view as? any SwiftUIDebugHost else { return nil }
-        try Task.checkCancellation()
-        let roots = host._viewDebugData()
-        guard !roots.isEmpty else {
-            throw CaptureError(.unsupported, "SwiftUI debug records unavailable for mounted host")
-        }
-        trees = try roots.map {
-            try Self.read($0, inherited: nil, shared: nil, identifier: nil, layout: nil, parentMount: nil)
-        }
-        try mounts.associate(trees, in: view, pixel: 1 / screen.scale)
+    public let id = SwiftUIProvider.providerId
+    public let priority = 100
+
+    public init() {}
+
+    public func claims(_ host: AnyObject) -> Bool {
+        host is any SwiftUIDebugHost
     }
 
-    func freeze(
-        host: UIView, screen: UIScreen, clip: CGRect, occlusion: Occlusion,
-        issueID: () -> Int, visibility: (CGRect, CGRect) -> NodeVisibility?
-    ) throws -> [RawNode] {
-        let space = LayoutSpace(view: host, screen: screen, clip: clip)
-        return try trees.map {
-            try $0.freeze(
-                in: space, hidden: false, allowsHit: true, inButton: false,
-                occlusion: occlusion, issueID: issueID, visibility: visibility
+    public func snapshot(mount: AnyObject, ctx: SnapshotContext, traversal: TraversalContext) throws -> RawNode? {
+        guard let view = mount as? UIView, let host = view as? any SwiftUIDebugHost else { return nil }
+        guard let reader = ctx.attachment(for: SnapshotReader.self) else { return nil }
+        try Task.checkCancellation()
+        let records = host._viewDebugData()
+        guard !records.isEmpty else {
+            throw CaptureError(.unsupported, "SwiftUI debug records unavailable for mounted host")
+        }
+        let trees = try SwiftUIParser.parse(records)
+        let mounts = SwiftUIMounts()
+        try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
+        return try reader.snapshotHostView(view, traversal: traversal, childMounts: mounts) { childClip, hostHidden in
+            if ctx.includeHidden, mounts.hasUnresolvedAssignments {
+                throw CaptureError(.internal, "SwiftUI snapshot merge failed: native mount disappeared")
+            }
+            let freezer = SwiftUIFreezer(
+                host: view,
+                screen: reader.screen,
+                clip: childClip,
+                mounts: mounts,
+                occlusion: reader.occlusion,
+                registry: ctx.registry
+            ) { bounds, clip in
+                hostHidden ? .hidden(.init()) : reader.offscreen(bounds, clip: clip)
+            }
+            return try freezer.freeze(trees)
+        }
+    }
+}
+
+@MainActor
+final class ParsedSwiftUINode {
+    let name: String
+    let storage: ObjectIdentifier?
+    let frame: CGRect?
+    let sharedFrame: CGRect?
+    let allowsHit: Bool
+    let shape: (any HitShapeModifier)?
+    let slots: [StackSlot]
+    let text: String?
+    let label: String?
+    let testID: String?
+    let enabled: Bool
+    let isButton: Bool
+    let gestureBounds: CGRect?
+    let mount: MountKind?
+    let hiddenForReuse: Bool
+    let textSizes: [CGSize]
+    let ext: [String: JsonValue]
+    let children: [ParsedSwiftUINode]
+
+    var bounds: CGRect {
+        if let anchor = frame ?? sharedFrame { return anchor }
+        return children.reduce(CGRect.null) { $0.union($1.bounds) }
+    }
+
+    init(
+        name: String,
+        storage: ObjectIdentifier?,
+        frame: CGRect?,
+        sharedFrame: CGRect?,
+        allowsHit: Bool,
+        shape: (any HitShapeModifier)?,
+        slots: [StackSlot],
+        text: String?,
+        label: String?,
+        testID: String?,
+        enabled: Bool,
+        isButton: Bool,
+        gestureBounds: CGRect?,
+        mount: MountKind?,
+        hiddenForReuse: Bool,
+        textSizes: [CGSize],
+        ext: [String: JsonValue],
+        children: [ParsedSwiftUINode]
+    ) {
+        self.name = name
+        self.storage = storage
+        self.frame = frame
+        self.sharedFrame = sharedFrame
+        self.allowsHit = allowsHit
+        self.shape = shape
+        self.slots = slots
+        self.text = text
+        self.label = label
+        self.testID = testID
+        self.enabled = enabled
+        self.isButton = isButton
+        self.gestureBounds = gestureBounds
+        self.mount = mount
+        self.hiddenForReuse = hiddenForReuse
+        self.textSizes = textSizes
+        self.ext = ext
+        self.children = children
+    }
+
+    func matches(_ slot: StackSlot) -> Bool {
+        if let key = slot.storage {
+            if storage == key { return true }
+        } else if let label = slot.label, label == text {
+            return true
+        }
+        return children.contains { $0.matches(slot) }
+    }
+}
+
+@MainActor
+private enum SwiftUIParser {
+    @MainActor
+    private final class DraftNode {
+        let name: String
+        let storage: ObjectIdentifier?
+        let frame: CGRect?
+        let sharedFrame: CGRect?
+        let allowsHit: Bool
+        let shape: (any HitShapeModifier)?
+        let slots: [StackSlot]
+        let text: String?
+        let label: String?
+        let testID: String?
+        var enabled: Bool
+        var isButton = false
+        var gestureBounds: CGRect?
+        let mount: MountKind?
+        let hiddenForReuse: Bool
+        var textSizes: [CGSize]
+        var ext: [String: JsonValue]
+        var children: [DraftNode] = []
+
+        init(
+            type: Any.Type,
+            value: Any,
+            enabled: Bool,
+            inheritedEnvironment: Bool,
+            frame: CGRect?,
+            sharedFrame: CGRect?,
+            parentMount: MountKind?
+        ) {
+            self.frame = frame
+            self.sharedFrame = sharedFrame
+            self.enabled = enabled
+            name = String(describing: type).prefix { $0 != "<" }.description
+            storage = SwiftUIReflection.storageKey(value)
+            allowsHit = SwiftUIReflection.field(value, "allowsHitTesting") as? Bool != false
+            shape = value is _ContentShapeModifier<Rectangle> ? nil : value as? any HitShapeModifier
+            mount = MountKind(type, parent: parentMount)
+            hiddenForReuse = SwiftUIReflection.field(value, "isHiddenForReuse") as? Bool == true
+            testID = SwiftUIReflection.identifier(value)
+
+            var parsedSlots: [StackSlot] = []
+            if SwiftUIReflection.field(value, "root") is _ZStackLayout,
+               let tuple = SwiftUIReflection.field(value, "content", "value") {
+                let items = Mirror(reflecting: tuple)
+                if items.displayStyle == .tuple {
+                    let declarations = items.children.compactMap { StackSlot($0.value) }
+                    if declarations.count == items.children.count { parsedSlots = declarations }
+                }
+            }
+            slots = parsedSlots
+
+            var parsedExt: [String: JsonValue] = [
+                "enabledSource": .string(inheritedEnvironment ? "inherited" : "environment"),
+            ]
+            var parsedText: String?
+            var parsedLabel: String?
+            if let textValue = value as? Text {
+                parsedText = SwiftUIReflection.string(textValue)
+                if SwiftUIReflection.field(textValue, "storage", "anyTextStorage", "key", "key") is String {
+                    parsedExt["textSource"] = .string("localizationKey")
+                }
+                if let modifiers = SwiftUIReflection.field(textValue, "modifiers") {
+                    for modifier in Mirror(reflecting: modifiers).children {
+                        if let description = SwiftUIReflection.field(
+                            modifier.value, "anyTextModifier", "value", "label"
+                        ) as? Text {
+                            parsedLabel = SwiftUIReflection.string(description)
+                        }
+                    }
+                }
+            }
+            text = parsedText
+            label = parsedLabel
+            ext = parsedExt
+            if let entries = SwiftUIReflection.field(value, "text", "cache", "entries") {
+                textSizes = SwiftUIReflection.metricSizes(entries)
+            } else {
+                textSizes = []
+            }
+        }
+
+        func seal() -> ParsedSwiftUINode {
+            ParsedSwiftUINode(
+                name: name,
+                storage: storage,
+                frame: frame,
+                sharedFrame: sharedFrame,
+                allowsHit: allowsHit,
+                shape: shape,
+                slots: slots,
+                text: text,
+                label: label,
+                testID: testID,
+                enabled: enabled,
+                isButton: isButton,
+                gestureBounds: gestureBounds,
+                mount: mount,
+                hiddenForReuse: hiddenForReuse,
+                textSizes: textSizes,
+                ext: ext,
+                children: children.map { $0.seal() }
             )
         }
     }
 
+    static func parse(_ records: [_ViewDebug.Data]) throws -> [ParsedSwiftUINode] {
+        try records.map { record in
+            try read(
+                record,
+                inheritedEnabled: nil,
+                sharedFrame: nil,
+                identifierOwner: nil,
+                layoutOwner: nil,
+                parentMount: nil
+            ).seal()
+        }
+    }
+
     private static func read(
-        _ record: _ViewDebug.Data, inherited: Bool?, shared: CGRect?, identifier: Node?, layout: Node?,
+        _ record: _ViewDebug.Data,
+        inheritedEnabled: Bool?,
+        sharedFrame: CGRect?,
+        identifierOwner: DraftNode?,
+        layoutOwner: DraftNode?,
         parentMount: MountKind?
-    ) throws -> Node {
+    ) throws -> DraftNode {
         try Task.checkCancellation()
         let mirror = Mirror(reflecting: record)
         guard let data = mirror.descendant("data") as? [_ViewDebug.Property: Any],
@@ -60,7 +273,7 @@ struct SwiftUIProvider {
         guard environment != nil || data[.environment] == nil else {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug environment for \(type)")
         }
-        guard let enabled = environment?.isEnabled ?? inherited else {
+        guard let enabled = environment?.isEnabled ?? inheritedEnabled else {
             throw CaptureError(.unsupported, "SwiftUI debug environment unavailable for \(type)")
         }
         let frame: CGRect?
@@ -71,114 +284,272 @@ struct SwiftUIProvider {
         } else {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(type)")
         }
-        let node = Node(
-            type: type, value: value, enabled: enabled, inherited: environment == nil, frame: frame, shared: shared
+
+        let draft = DraftNode(
+            type: type,
+            value: value,
+            enabled: enabled,
+            inheritedEnvironment: environment == nil,
+            frame: frame,
+            sharedFrame: sharedFrame,
+            parentMount: parentMount
         )
-        node.mount = MountKind(type, parent: parentMount)
-        let tagged = node.testID == nil ? identifier : node
-        let measured = frame == nil ? layout : node
-        let button = field(value, "gesture") is any Gesture && field(value, "action") is () -> Void
-        if !button { node.ext["gesture"] = gestureBinding(value) }
-        if button {
-            let owner = tagged ?? measured ?? node
+        let tagged = draft.testID == nil ? identifierOwner : draft
+        let measured = frame == nil ? layoutOwner : draft
+        let isButton = SwiftUIReflection.field(value, "gesture") is any Gesture &&
+            SwiftUIReflection.field(value, "action") is () -> Void
+        if isButton {
+            let owner = tagged ?? measured ?? draft
             owner.isButton = true
             owner.gestureBounds = measured?.frame
             owner.enabled = enabled
             owner.ext["enabledSource"] = .string("actionEnvironment")
             owner.ext["actionSource"] = .string("gesture+action")
+        } else {
+            draft.ext["gesture"] = gestureBinding(value)
         }
 
         let unary = children.count == 1
         for child in children {
             let branch = try read(
-                child, inherited: enabled, shared: unary ? frame ?? shared : nil,
-                identifier: unary && !button ? tagged : nil, layout: unary && !button ? measured : nil,
-                parentMount: node.mount
+                child,
+                inheritedEnabled: enabled,
+                sharedFrame: unary ? frame ?? sharedFrame : nil,
+                identifierOwner: unary && !isButton ? tagged : nil,
+                layoutOwner: unary && !isButton ? measured : nil,
+                parentMount: draft.mount
             )
-            node.children.append(branch)
+            draft.children.append(branch)
         }
-        if node.textSizes.isEmpty, node.children.count == 1 { node.textSizes = node.children[0].textSizes }
-        return node
+        if draft.textSizes.isEmpty, draft.children.count == 1 {
+            draft.textSizes = draft.children[0].textSizes
+        }
+        return draft
     }
 }
 
 @MainActor
-final class Node {
-    var mount: MountKind?
-    var native: RawNode?
-    var scroll: UIScrollView?
-    weak var identifierOwner: Node?
-    var slots: [StackSlot] = []
-    var targets: [Occlusion.Target] = []
-    var allowsHit: Bool
-    private let shape: (any HitShapeModifier)?
-    private var hitPath: JsonValue?
-    var gestureBounds: CGRect?
-    let storage: ObjectIdentifier?
-    let name: String
-    var testID: String?
-    var text: String?
-    var label: String?
-    var enabled: Bool
-    var isButton = false
-    var ext: [String: JsonValue] = [:]
-    var children: [Node] = []
-    let frame: CGRect?
-    let shared: CGRect?
-    var bounds: CGRect {
-        if let anchor = frame ?? shared { return anchor }
-        return children.reduce(CGRect.null) { $0.union($1.bounds) }
-    }
-    let hiddenForReuse: Bool
-    var textSizes: [CGSize] = []
+private final class SwiftUINodeHandle: NodeHandle {
+    private weak var host: UIView?
 
-    init(type: Any.Type, value: Any, enabled: Bool, inherited: Bool, frame: CGRect?, shared: CGRect?) {
-        self.frame = frame
-        self.shared = shared
-        name = String(describing: type).prefix { $0 != "<" }.description
-        storage = storageKey(value)
-        allowsHit = field(value, "allowsHitTesting") as? Bool != false
-        shape = value is _ContentShapeModifier<Rectangle> ? nil : value as? any HitShapeModifier
-        hiddenForReuse = field(value, "isHiddenForReuse") as? Bool == true
-        if field(value, "root") is _ZStackLayout, let tuple = field(value, "content", "value") {
-            let items = Mirror(reflecting: tuple)
-            if items.displayStyle == .tuple {
-                let declarations = items.children.compactMap { StackSlot($0.value) }
-                if declarations.count == items.children.count { slots = declarations }
-            }
-        }
-        testID = identifier(value)
-        self.enabled = enabled
-        ext["enabledSource"] = .string(inherited ? "inherited" : "environment")
-        if let text = value as? Text {
-            self.text = string(text)
-            if field(text, "storage", "anyTextStorage", "key", "key") is String {
-                ext["textSource"] = .string("localizationKey")
-            }
-            if let modifiers = field(text, "modifiers") {
-                for modifier in Mirror(reflecting: modifiers).children {
-                    if let description = field(modifier.value, "anyTextModifier", "value", "label") as? Text {
-                        label = string(description)
-                    }
-                }
-            }
-        }
-        if let entries = field(value, "text", "cache", "entries") {
-            textSizes = metricSizes(entries)
-        }
+    init(host: UIView) {
+        self.host = host
     }
 
-    private func resolve(in space: LayoutSpace, nested: [RawNode]) throws -> (CGRect, String) {
-        if let frame { return (space.convert(frame), "layout") }
+    var isAlive: Bool {
+        host?.window != nil
+    }
+
+    var target: AnyObject? {
+        host
+    }
+}
+
+@MainActor
+private final class SwiftUIFreezer {
+    private struct FreezeState {
+        let space: LayoutSpace
+        let hidden: Bool
+        let allowsHit: Bool
+        let inButton: Bool
+        let path: String
+    }
+
+    private struct BranchOverride {
+        let stackIndex: Int
+        let zIndex: Double
+        let allowsHit: Bool
+    }
+
+    private struct OrderedBranch {
+        let node: ParsedSwiftUINode
+        let override: BranchOverride
+        let conditional: Bool
+    }
+
+    private struct FrozenNode {
+        let raw: RawNode
+        let hitPath: JsonValue?
+        let targets: [Occlusion.Target]
+    }
+
+    private let host: UIView
+    private let rootSpace: LayoutSpace
+    private let mounts: SwiftUIMounts
+    private let occlusion: Occlusion
+    private let registry: NodeRegistry
+    private let visibility: (CGRect, CGRect) -> NodeVisibility?
+
+    init(
+        host: UIView,
+        screen: UIScreen,
+        clip: CGRect,
+        mounts: SwiftUIMounts,
+        occlusion: Occlusion,
+        registry: NodeRegistry,
+        visibility: @escaping (CGRect, CGRect) -> NodeVisibility?
+    ) {
+        self.host = host
+        self.rootSpace = LayoutSpace(view: host, screen: screen, clip: clip)
+        self.mounts = mounts
+        self.occlusion = occlusion
+        self.registry = registry
+        self.visibility = visibility
+    }
+
+    func freeze(_ roots: [ParsedSwiftUINode]) throws -> [RawNode] {
+        try roots.enumerated().map { index, root in
+            let state = FreezeState(
+                space: rootSpace,
+                hidden: false,
+                allowsHit: true,
+                inButton: false,
+                path: "\(index)"
+            )
+            return try freeze(root, state: state, branchOverride: nil).raw
+        }
+    }
+
+    private func freeze(
+        _ node: ParsedSwiftUINode,
+        state: FreezeState,
+        branchOverride: BranchOverride?
+    ) throws -> FrozenNode {
+        try Task.checkCancellation()
+        let id = registry.idForVirtual(provider: SwiftUIProvider.providerId, host: host, localKey: state.path) {
+            SwiftUINodeHandle(host: host)
+        }
+        let hidden = state.hidden || node.hiddenForReuse || (node.text != nil && node.frame?.isEmpty == true)
+        var ext = node.ext
+        if let mountMeta = mounts.metadata(for: node) {
+            ext["mountCandidates"] = .int(Int64(mountMeta.candidates))
+            ext["mountSource"] = .string(mountMeta.source)
+        }
+        if let branchOverride {
+            ext["stackIndex"] = .int(Int64(branchOverride.stackIndex))
+            ext["zIndex"] = .double(branchOverride.zIndex)
+        }
+        let order = node.slots.isEmpty ? nil : orderedBranches(for: node)
+        if !node.slots.isEmpty {
+            ext["paintOrder"] = .string(order == nil ? "ambiguous" : "zIndex+tuple")
+        }
+        let nodeAllowsHit = node.allowsHit && (branchOverride?.allowsHit ?? true)
+        let allowsHit = state.allowsHit && nodeAllowsHit
+        if !allowsHit && (node.isButton || !nodeAllowsHit) {
+            ext["allowsHitTesting"] = .bool(false)
+        }
+
+        let childOverrides = Dictionary(
+            uniqueKeysWithValues: (order ?? []).map { (ObjectIdentifier($0.node), $0.override) }
+        )
+        let childSpace = mounts.scrollView(for: node).map { state.space.content(of: $0) } ?? state.space
+        var nested: [RawNode] = []
+        var childTargets: [ObjectIdentifier: [Occlusion.Target]] = [:]
+        var frozenChildren: [FrozenNode] = []
+        for (index, child) in node.children.enumerated() {
+            let childState = FreezeState(
+                space: childSpace,
+                hidden: hidden,
+                allowsHit: allowsHit,
+                inButton: state.inButton || node.isButton,
+                path: "\(state.path)/\(index)"
+            )
+            let frozen = try freeze(child, state: childState, branchOverride: childOverrides[ObjectIdentifier(child)])
+            nested.append(frozen.raw)
+            childTargets[ObjectIdentifier(child)] = frozen.targets
+            frozenChildren.append(frozen)
+        }
+        let native = mounts.nativeNode(for: node)
+        if let native { nested.append(native) }
+
+        let (rect, source) = try resolve(node: node, native: native, in: state.space, nested: nested)
+        ext["geometry"] = .string(source)
+        guard !rect.isNull, !rect.isInfinite else {
+            throw CaptureError(.internal, "SwiftUI snapshot merge failed: invalid layout for \(node.name)")
+        }
+
+        let hitPath: JsonValue?
+        if let shape = node.shape {
+            let layout = node.bounds
+            guard !layout.isNull else {
+                throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing content shape layout")
+            }
+            hitPath = shape.hitPath(
+                in: layout,
+                view: state.space.view,
+                screen: state.space.screen,
+                clip: state.space.convert(layout).intersection(state.space.clip)
+            )
+        } else if node.children.count == 1, !node.children[0].isButton {
+            hitPath = frozenChildren[0].hitPath
+        } else {
+            hitPath = nil
+        }
+
+        let hasGesture = ext["gesture"] != nil
+        if node.isButton || hasGesture || (node.shape != nil && !state.inButton) {
+            ext["hitPath"] = hitPath
+        }
+
+        let nodeVisibility = hidden ? NodeVisibility.hidden(.init()) : visibility(rect, state.space.clip)
+        let raw = RawNode(
+            id: id,
+            className: node.name,
+            simpleName: node.name,
+            role: node.isButton ? "button" : nil,
+            text: node.text,
+            label: node.label,
+            testId: mounts.testID(for: node),
+            bounds: Rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
+            state: NodeState(enabled: node.enabled),
+            visibility: nodeVisibility,
+            actions: node.isButton ? [.click] : [],
+            origin: SwiftUIProvider.providerId,
+            ext: ext,
+            children: nested.isEmpty ? nil : nested
+        )
+
+        guard allowsHit, !hidden else {
+            return FrozenNode(raw: raw, hitPath: hitPath, targets: [])
+        }
+        if let order {
+            occlusion.stack(order.map { branch in
+                Occlusion.StackBranch(
+                    targets: childTargets[ObjectIdentifier(branch.node)] ?? [],
+                    conditional: branch.conditional
+                )
+            })
+        }
+        var targets = native.map { occlusion.mounted($0) } ?? []
+        for child in frozenChildren {
+            targets += child.targets
+        }
+        guard node.isButton || (!state.inButton && (hasGesture || (node.text != nil && source != "shared"))) else {
+            return FrozenNode(raw: raw, hitPath: hitPath, targets: targets)
+        }
+        let region = node.isButton ? (node.gestureBounds.map(state.space.convert) ?? rect) : rect
+        if let target = occlusion.register(raw, owner: state.space.view, rect: region.intersection(state.space.clip)) {
+            targets.append(target)
+        }
+        return FrozenNode(raw: raw, hitPath: hitPath, targets: targets)
+    }
+
+    private func resolve(
+        node: ParsedSwiftUINode,
+        native: RawNode?,
+        in space: LayoutSpace,
+        nested: [RawNode]
+    ) throws -> (CGRect, String) {
+        if let frame = node.frame { return (space.convert(frame), "layout") }
         if let native {
             let rect = native.bounds
             return (CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height), "mount")
         }
-        if let shared {
-            if text != nil, let drawing = space.drawing(in: shared, sizes: textSizes) {
+        if let shared = node.sharedFrame {
+            if node.text != nil, let drawing = space.drawing(in: shared, sizes: node.textSizes) {
                 return (space.convert(drawing), "drawing")
             }
-            if isButton || mount != nil { return (space.convert(shared), "shared") }
+            if node.isButton || node.mount != nil { return (space.convert(shared), "shared") }
         }
         var union = CGRect.null
         for child in nested where child.ext?["geometry"] != .string("shared") {
@@ -186,103 +557,35 @@ final class Node {
             union = union.union(CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height))
         }
         if !union.isNull { return (union, "children") }
-        if let shared { return (space.convert(shared), "shared") }
-        throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing layout for \(name)")
+        if let shared = node.sharedFrame { return (space.convert(shared), "shared") }
+        throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing layout for \(node.name)")
     }
 
-    private func orderedBranches() -> [(branch: Node, conditional: Bool)]? {
-        guard slots.count == children.count else { return nil }
-        var unmatched = children
-        var ordered = [Int: Node]()
-        for index in slots.indices {
-            let slot = slots[index]
+    private func orderedBranches(for node: ParsedSwiftUINode) -> [OrderedBranch]? {
+        guard node.slots.count == node.children.count else { return nil }
+        var unmatched = node.children
+        var ordered = [Int: ParsedSwiftUINode]()
+        for index in node.slots.indices {
+            let slot = node.slots[index]
             guard slot.storage != nil || slot.label != nil else { continue }
             let matches = unmatched.filter { $0.matches(slot) }
             guard matches.count == 1 else { return nil }
             ordered[index] = matches[0]
             unmatched.removeAll { $0 === matches[0] }
         }
-        if unmatched.count == 1, let index = slots.indices.first(where: { ordered[$0] == nil }) {
+        if unmatched.count == 1, let index = node.slots.indices.first(where: { ordered[$0] == nil }) {
             ordered[index] = unmatched[0]
         }
-        guard ordered.count == slots.count else { return nil }
-        return slots.indices.sorted { slots[$0].zIndex < slots[$1].zIndex }.compactMap { index in
+        guard ordered.count == node.slots.count else { return nil }
+        return node.slots.indices.sorted { node.slots[$0].zIndex < node.slots[$1].zIndex }.compactMap { index in
             guard let branch = ordered[index] else { return nil }
-            let slot = slots[index]
-            branch.ext["stackIndex"] = .int(Int64(index))
-            branch.ext["zIndex"] = .double(slot.zIndex)
-            branch.allowsHit = branch.allowsHit && slot.allowsHit
-            return (branch, slot.conditional)
-        }
-    }
-
-    private func matches(_ slot: StackSlot) -> Bool {
-        if let key = slot.storage {
-            if storage == key { return true }
-        } else if let label = slot.label, label == text {
-            return true
-        }
-        return children.contains { $0.matches(slot) }
-    }
-
-    fileprivate func freeze(
-        in space: LayoutSpace, hidden: Bool, allowsHit: Bool, inButton: Bool,
-        occlusion: Occlusion, issueID: () -> Int, visibility: (CGRect, CGRect) -> NodeVisibility?
-    ) throws -> RawNode {
-        try Task.checkCancellation()
-        let id = issueID()
-        let hidden = hidden || hiddenForReuse || (text != nil && frame?.isEmpty == true)
-        let order = slots.isEmpty ? nil : orderedBranches()
-        if !slots.isEmpty { ext["paintOrder"] = .string(order == nil ? "ambiguous" : "zIndex+tuple") }
-        let allowsHit = allowsHit && self.allowsHit
-        if !allowsHit && (isButton || !self.allowsHit) { ext["allowsHitTesting"] = .bool(false) }
-        let childSpace = scroll.map { space.content(of: $0) } ?? space
-        var nested = try children.map {
-            try $0.freeze(
-                in: childSpace, hidden: hidden, allowsHit: allowsHit, inButton: inButton || isButton,
-                occlusion: occlusion, issueID: issueID, visibility: visibility
+            let slot = node.slots[index]
+            return OrderedBranch(
+                node: branch,
+                override: BranchOverride(stackIndex: index, zIndex: slot.zIndex, allowsHit: slot.allowsHit),
+                conditional: slot.conditional
             )
         }
-        if let native { nested.append(native) }
-        let (rect, source) = try resolve(in: space, nested: nested)
-        ext["geometry"] = .string(source)
-        guard !rect.isNull, !rect.isInfinite else {
-            throw CaptureError(.internal, "SwiftUI snapshot merge failed: invalid layout for \(name)")
-        }
-        if let shape {
-            let layout = bounds
-            guard !layout.isNull else {
-                throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing content shape layout")
-            }
-            hitPath = shape.hitPath(in: layout, view: space.view, screen: space.screen,
-                                    clip: space.convert(layout).intersection(space.clip))
-        } else if children.count == 1, !children[0].isButton {
-            hitPath = children[0].hitPath
-        }
-        if isButton || ext["gesture"] != nil || (shape != nil && !inButton) {
-            ext["hitPath"] = hitPath
-        }
-        let nodeVisibility = hidden ? NodeVisibility.hidden(.init()) : visibility(rect, space.clip)
-        let raw = RawNode(
-            id: id, className: name, simpleName: name, role: isButton ? "button" : nil,
-            text: text, label: label, testId: testID,
-            bounds: Rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
-            state: NodeState(enabled: enabled), visibility: nodeVisibility, actions: isButton ? [.click] : [],
-            origin: "swiftui", ext: ext, children: nested.isEmpty ? nil : nested
-        )
-        guard allowsHit, !hidden else { return raw }
-        if let order { occlusion.stack(order) }
-        if let native { targets = occlusion.mounted(native) }
-        for child in children {
-            targets += child.targets
-            child.targets = []
-        }
-        guard isButton || (!inButton && text != nil && source != "shared") else { return raw }
-        let region = isButton ? gestureBounds.map(space.convert) : rect
-        if let region, let target = occlusion.register(raw, owner: space.view, rect: region.intersection(space.clip)) {
-            targets.append(target)
-        }
-        return raw
     }
 }
 
@@ -316,7 +619,7 @@ private final class LayoutSpace {
             if let child = layer.delegate as? UIView, child !== view,
                child is any SwiftUIDebugHost || child is UIScrollView { continue }
             let drawing = layer.delegate.map { String(describing: type(of: $0)) == "CGDrawingView" }
-            if drawing == true || field(layer, "content") != nil {
+            if drawing == true || SwiftUIReflection.field(layer, "content") != nil {
                 frames.append(layer.convert(layer.bounds, to: view.layer))
             }
             layers.append(contentsOf: layer.sublayers ?? [])
@@ -324,10 +627,10 @@ private final class LayoutSpace {
         return frames
     }
 
-    func drawing(in shared: CGRect, sizes: [CGSize]) -> CGRect? {
+    func drawing(in sharedFrame: CGRect, sizes: [CGSize]) -> CGRect? {
         guard !sizes.isEmpty else { return nil }
         let pixel = 1 / screen.scale
-        let area = shared.insetBy(dx: -pixel, dy: -pixel)
+        let area = sharedFrame.insetBy(dx: -pixel, dy: -pixel)
         var match: CGRect?
         for frame in drawings where area.contains(frame) {
             guard sizes.contains(where: {
@@ -340,47 +643,56 @@ private final class LayoutSpace {
     }
 }
 
-func field(_ value: Any, _ path: String...) -> Any? {
-    var current = value
-    for name in path {
-        var mirror = Mirror(reflecting: current)
-        if mirror.displayStyle == .optional {
-            guard let wrapped = mirror.children.first else { return nil }
-            mirror = Mirror(reflecting: wrapped.value)
+enum SwiftUIReflection {
+    static func field(_ value: Any, _ path: String...) -> Any? {
+        var current = value
+        for name in path {
+            var mirror = Mirror(reflecting: current)
+            if mirror.displayStyle == .optional {
+                guard let wrapped = mirror.children.first else { return nil }
+                mirror = Mirror(reflecting: wrapped.value)
+            }
+            guard let child = mirror.descendant(name) else { return nil }
+            current = child
         }
-        guard let child = mirror.descendant(name) else { return nil }
-        current = child
+        return current
     }
-    return current
-}
 
-func string(_ text: Text) -> String? {
-    field(text, "storage", "verbatim") as? String
-        ?? field(text, "storage", "anyTextStorage", "key", "key") as? String
-}
-
-private func identifier(_ value: Any) -> String? {
-    guard let properties = field(value, "storage", "value", "properties") else { return nil }
-    if let id = field(properties, "identifier", "rawValue") as? String { return id }
-    guard let storage = field(properties, "storage") else { return nil }
-    for entry in Mirror(reflecting: storage).children {
-        guard let typed = field(entry.value, "value", "typedValue"),
-              field(typed, "placement") != nil,
-              let id = field(typed, "rawValue") as? String else { continue }
-        return id
+    static func string(_ text: Text) -> String? {
+        field(text, "storage", "verbatim") as? String
+            ?? field(text, "storage", "anyTextStorage", "key", "key") as? String
     }
-    return nil
-}
 
-private func metricSizes(_ entries: Any) -> [CGSize] {
-    if let size = field(entries, ".1", "size") as? CGSize { return [size] }
-    let mirror = Mirror(reflecting: entries)
-    switch mirror.displayStyle {
-    case .collection, .tuple, .enum:
-        return mirror.children.flatMap { metricSizes($0.value) }
-    default:
-        guard let storage = mirror.descendant("storage") else { return [] }
-        return metricSizes(storage)
+    static func storageKey(_ value: Any) -> ObjectIdentifier? {
+        guard let storage = field(value, "storage"), Mirror(reflecting: storage).displayStyle == .class else {
+            return nil
+        }
+        return ObjectIdentifier(storage as AnyObject)
+    }
+
+    static func identifier(_ value: Any) -> String? {
+        guard let properties = field(value, "storage", "value", "properties") else { return nil }
+        if let id = field(properties, "identifier", "rawValue") as? String { return id }
+        guard let storage = field(properties, "storage") else { return nil }
+        for entry in Mirror(reflecting: storage).children {
+            guard let typed = field(entry.value, "value", "typedValue"),
+                  field(typed, "placement") != nil,
+                  let id = field(typed, "rawValue") as? String else { continue }
+            return id
+        }
+        return nil
+    }
+
+    static func metricSizes(_ entries: Any) -> [CGSize] {
+        if let size = field(entries, ".1", "size") as? CGSize { return [size] }
+        let mirror = Mirror(reflecting: entries)
+        switch mirror.displayStyle {
+        case .collection, .tuple, .enum:
+            return mirror.children.flatMap { metricSizes($0.value) }
+        default:
+            guard let storage = mirror.descendant("storage") else { return [] }
+            return metricSizes(storage)
+        }
     }
 }
 #endif

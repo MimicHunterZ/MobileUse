@@ -4,6 +4,8 @@ import MobileUseProtocol
 import Network
 
 final class SimulatorSession: @unchecked Sendable {
+    private static let defaultCaptureTimeoutMs = 10_000
+
     let connection: NWConnection
     private let queue: DispatchQueue
     private let getTree: GetTree?
@@ -93,16 +95,12 @@ final class SimulatorSession: @unchecked Sendable {
             return try sendError(id, RpcError(code: .unsupported, message: "Unsupported method: \(request.method)"))
         }
         let params = request.params ?? [:]
-        guard request.timeoutMs.map({ $0 > 0 }) ?? true,
-              params.allSatisfy({ key, value in
-                  guard case .bool = value else { return false }
-                  return key == "includeHidden" || key == "includeWindowFocus"
-              }) else {
+        let timeoutMs = request.timeoutMs ?? Self.defaultCaptureTimeoutMs
+        guard timeoutMs > 0, let options = try Self.decodeGetTreeParams(params) else {
             return try sendError(id, RpcError(code: .invalidArgs, message: "Invalid ui.getTree request"))
         }
-        let options = try JSONDecoder().decode(UiGetTreeParams.self, from: JSONEncoder().encode(params))
         let token = UUID()
-        let deadline = request.timeoutMs.map { DispatchTime.now() + .milliseconds($0) }
+        let deadline = DispatchTime.now() + .milliseconds(timeoutMs)
         let task = Task { [weak self, queue] in
             let response: Result<Data, CaptureError>
             do {
@@ -135,17 +133,28 @@ final class SimulatorSession: @unchecked Sendable {
             }
         }
         requests[id] = (token, task)
-        if let deadline {
-            queue.asyncAfter(deadline: deadline) { [weak self] in
-                self?.finish(id, token: token, response: nil, deadline: deadline)
-            }
+        queue.asyncAfter(deadline: deadline) { [weak self] in
+            self?.finish(id, token: token, response: nil, deadline: deadline)
         }
     }
 
-    private func finish(_ id: String, token: UUID, response: Result<Data, CaptureError>?, deadline: DispatchTime?) {
+    private static func decodeGetTreeParams(_ params: [String: JsonValue]) throws -> UiGetTreeParams? {
+        let encoded = try JSONEncoder().encode(params)
+        let options: UiGetTreeParams
+        do {
+            options = try JSONDecoder().decode(UiGetTreeParams.self, from: encoded)
+        } catch {
+            return nil
+        }
+        let roundTripped = try JSONDecoder().decode([String: JsonValue].self, from: JSONEncoder().encode(options))
+        guard roundTripped == params else { return nil }
+        return options
+    }
+
+    private func finish(_ id: String, token: UUID, response: Result<Data, CaptureError>?, deadline: DispatchTime) {
         guard requests[id]?.token == token, let request = requests.removeValue(forKey: id) else { return }
         do {
-            guard let response, deadline.map({ .now() < $0 }) ?? true else {
+            guard let response, .now() < deadline else {
                 request.task.cancel()
                 return try sendError(id, RpcError(code: .timeout, message: "Capture timed out"))
             }

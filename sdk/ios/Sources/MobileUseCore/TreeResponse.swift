@@ -44,12 +44,7 @@ package func encodeTreeResponse(id: String, result: UiGetTreeResult) throws -> D
 
     data.append(contentsOf: #","roots":"#.utf8)
     try appendForest(result.roots, children: \.children) { node in
-        RawNode(
-            id: node.id, className: node.className, simpleName: node.simpleName, role: node.role,
-            text: node.text, label: node.label, hint: node.hint, value: node.value, testId: node.testId,
-            bounds: node.bounds, state: node.state, visibility: node.visibility, actions: node.actions,
-            origin: node.origin, source: node.source, ext: node.ext
-        )
+        node.replacing(children: .some(nil))
     }
     if let pages = result.pages {
         data.append(contentsOf: #","pages":"#.utf8)

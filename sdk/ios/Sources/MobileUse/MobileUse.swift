@@ -9,7 +9,10 @@ public enum MobileUseSDK {
 #if DEBUG && os(iOS) && targetEnvironment(simulator)
 import UIKit
 
-private let server = SimulatorServer(ports: 27100...27119, getTree: MobileUseUIKit.getTree)
+private let server = SimulatorServer(
+    ports: UInt16(ProtocolConstants.iosSimulatorPortStart)...UInt16(ProtocolConstants.iosSimulatorPortEnd),
+    getTree: MobileUseUIKit.getTree
+)
 
 @MainActor
 @_cdecl("MobileUseSetForeground")
