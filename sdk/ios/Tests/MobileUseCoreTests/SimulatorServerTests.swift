@@ -77,10 +77,10 @@ func simulatorSession() async throws {
         screen: ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0),
         modules: []
     )
-    let occupied = SimulatorServer(ports: 49152...65535)
+    let occupied = SimulatorServer(ports: 49152...65535, getTree: nil)
     defer { occupied.stop() }
     let firstPort = try await start(occupied, hello: hello)
-    let server = SimulatorServer(ports: firstPort...65535)
+    let server = SimulatorServer(ports: firstPort...65535, getTree: nil)
     defer { server.stop() }
     let port = try await start(server, hello: hello)
     try #require(port > firstPort)

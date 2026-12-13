@@ -112,7 +112,7 @@
 | 遮挡与手势证据 | [遮挡判断 #25](https://github.com/MimicHunterZ/MobileUse/issues/25)、[路径与手势 #26](https://github.com/MimicHunterZ/MobileUse/issues/26) |
 | 交付验收 | [双版本回归与独立对照 #27](https://github.com/MimicHunterZ/MobileUse/issues/27)、[性能、兼容性与交付 #28](https://github.com/MimicHunterZ/MobileUse/issues/28) |
 
-首个完整验收点为 #16。普通启动纯 UIKit 应用，依次执行 `devices`、`apps`、`lock`、`tree`、`find`、`tree @ref --full` 和 `unlock`。使用搜索返回的引用，核对同一份冻结快照的 `snapshotId`、`snapshotPath`、完整 JSON 和压缩视图。
+已在 iOS 16.0 和 26.5 模拟器通过 #13–#16 的首轮验收。通过[会话脚本](../e2e/ios/session.py)普通启动纯 UIKit 应用，依次执行 `devices`、`apps`、`lock`、`tree`、`find`、`tree @ref --full` 和 `unlock`。通过搜索结果和页面引用展开同一份冻结快照，核对 `snapshotId`、`snapshotPath`、完整 JSON 和压缩视图。
 
 原型保留在本地分支 `codex/swiftui-snapshot-prototype`。通过 `git show e388be0:docs/research/ios-ui-snapshot.md` 查阅跨版本调研记录。原型使用通知和临时文件，正式 SDK 通过 RPC 采集。普通启动时冻结预测，之后用同源独立应用执行交互对照，单列预测与实际回调的差异。
 

@@ -26,6 +26,8 @@ def build(host, variant, *, check_startup):
     subprocess.run([
         swift, "build", "--product", "Host", "-c", config, "--triple", TARGET, "--sdk", sdk, "--scratch-path", scratch,
         "-Xcc", "-isysroot", "-Xcc", sdk, "-Xswiftc", f"-D{host.upper()}", "-Xlinker", "-dead_strip",
+        # /usr/bin/python3 sets a macOS SDKROOT that clang would inherit at link time.
+        "-Xswiftc", "-Xclang-linker", "-Xswiftc", f"-isysroot{sdk}",
     ], cwd=HERE, env=env, check=True)
     app = scratch / f"{host}.app"
     app.mkdir(exist_ok=True)

@@ -7,10 +7,12 @@ import Network
 package final class SimulatorServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.mimichunterz.mobileuse.simulator")
     private let ports: ClosedRange<UInt16>
+    private let getTree: GetTree?
     private var listener: NWListener?
     private var session: SimulatorSession?
 
-    package init(ports: ClosedRange<UInt16>) {
+    package init(ports: ClosedRange<UInt16>, getTree: GetTree?) {
+        self.getTree = getTree
         self.ports = ports
     }
 
@@ -60,7 +62,7 @@ package final class SimulatorServer: @unchecked Sendable {
                     return
                 }
                 self.session?.connection.cancel()
-                let session = SimulatorSession(connection: connection)
+                let session = SimulatorSession(connection: connection, queue: self.queue, getTree: self.getTree)
                 self.session = session
                 connection.stateUpdateHandler = { [weak self, weak connection] state in
                     guard let self, let connection, self.session?.connection === connection else { return }
@@ -72,7 +74,7 @@ package final class SimulatorServer: @unchecked Sendable {
                         break
                     }
                 }
-                session.start(queue: self.queue, hello: hello)
+                session.start(hello: hello)
             }
             listener.start(queue: queue)
         } catch {

@@ -3,15 +3,29 @@ import Foundation
 import MobileUseProtocol
 import Network
 
+private struct TreeResponse: Encodable {
+    let id: String
+    let result: UiGetTreeResult
+}
+
 final class SimulatorSession: @unchecked Sendable {
     let connection: NWConnection
+    private let queue: DispatchQueue
+    private let getTree: GetTree?
+    private var requests: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     private var welcomed = false
 
-    init(connection: NWConnection) {
+    init(connection: NWConnection, queue: DispatchQueue, getTree: GetTree?) {
+        self.queue = queue
+        self.getTree = getTree
         self.connection = connection
     }
 
-    func start(queue: DispatchQueue, hello: SessionHelloParams) {
+    deinit {
+        for request in requests.values { request.task.cancel() }
+    }
+
+    func start(hello: SessionHelloParams) {
         connection.start(queue: queue)
         do {
             let params = try JSONDecoder().decode([String: JsonValue].self, from: JSONEncoder().encode(hello))
@@ -69,17 +83,85 @@ final class SimulatorSession: @unchecked Sendable {
             guard case .int(let ts) = event.params?["ts"] else { throw InvalidMessage() }
             try send(.event(RpcEvent(method: ProtocolMethods.pong, params: ["ts": .int(ts)])))
         case .request(let request):
-            let error = RpcError(code: .unsupported, message: "Unsupported method: \(request.method)")
-            try send(.errorResponse(RpcErrorResponse(id: request.id, error: error)))
-        case .cancel:
-            break
+            try startCapture(request)
+        case .cancel(let cancel):
+            requests.removeValue(forKey: cancel.id)?.task.cancel()
         default:
             throw InvalidMessage()
         }
     }
 
+    private func startCapture(_ request: RpcRequest) throws {
+        let id = request.id
+        guard !id.isEmpty, requests[id] == nil else { throw InvalidMessage() }
+        guard request.method == ProtocolMethods.uiGetTree, let getTree else {
+            return try sendError(id, RpcError(code: .unsupported, message: "Unsupported method: \(request.method)"))
+        }
+        let params = request.params ?? [:]
+        guard request.timeoutMs.map({ $0 > 0 }) ?? true,
+              params.allSatisfy({ key, value in
+                  guard case .bool = value else { return false }
+                  return key == "includeHidden" || key == "includeWindowFocus"
+              }) else {
+            return try sendError(id, RpcError(code: .invalidArgs, message: "Invalid ui.getTree request"))
+        }
+        let options = try JSONDecoder().decode(UiGetTreeParams.self, from: JSONEncoder().encode(params))
+        let token = UUID()
+        let deadline = request.timeoutMs.map { DispatchTime.now() + .milliseconds($0) }
+        let task = Task { [weak self, queue] in
+            let response: Result<Data, CaptureError>
+            do {
+                try Task.checkCancellation()
+                let tree = try await getTree(options)
+                try Task.checkCancellation()
+                let payload = try JSONEncoder().encode(TreeResponse(id: id, result: tree))
+                guard payload.count <= ProtocolConstants.maxFrameBytes else {
+                    throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
+                }
+                response = .success(payload)
+            } catch let error as CaptureError {
+                response = .failure(error)
+            } catch {
+                response = .failure(CaptureError(.internal, "Failed to capture or encode the snapshot"))
+            }
+            guard !Task.isCancelled else { return }
+            queue.async { [weak self] in
+                self?.finish(id, token: token, response: response, deadline: deadline)
+            }
+        }
+        requests[id] = (token, task)
+        if let deadline {
+            queue.asyncAfter(deadline: deadline) { [weak self] in
+                self?.finish(id, token: token, response: nil, deadline: deadline)
+            }
+        }
+    }
+
+    private func finish(_ id: String, token: UUID, response: Result<Data, CaptureError>?, deadline: DispatchTime?) {
+        guard requests[id]?.token == token, let request = requests.removeValue(forKey: id) else { return }
+        do {
+            guard let response, deadline.map({ .now() < $0 }) ?? true else {
+                request.task.cancel()
+                return try sendError(id, RpcError(code: .timeout, message: "Capture timed out"))
+            }
+            switch response {
+            case .success(let data): try send(data)
+            case .failure(let error): try sendError(id, error.error)
+            }
+        } catch {
+            connection.cancel()
+        }
+    }
+
+    private func sendError(_ id: String, _ error: RpcError) throws {
+        try send(.errorResponse(RpcErrorResponse(id: id, error: error)))
+    }
+
     private func send(_ message: RpcMessage) throws {
-        let payload = try JSONEncoder().encode(message)
+        try send(JSONEncoder().encode(message))
+    }
+
+    private func send(_ payload: Data) throws {
         guard payload.count <= ProtocolConstants.maxFrameBytes else { throw InvalidMessage() }
         var size = UInt32(payload.count).bigEndian
         var frame = withUnsafeBytes(of: &size) { Data($0) }

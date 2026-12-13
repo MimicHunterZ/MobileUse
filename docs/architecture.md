@@ -1,6 +1,6 @@
 # MobileUse 架构
 
-MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Debug App 的 View、Compose 与 Flutter 只读快照。macOS 上的 `mused` 也能发现已启动的 iOS 模拟器及接入 SDK 的 Debug 应用。
+MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Debug App 的 View、Compose 与 Flutter 只读快照。在 macOS 上，`mused` 支持发现 iOS 模拟器上的 Debug 应用并读取纯 UIKit 页面。
 
 本文是系统架构入口。各层细节分别维护在以下文档中。
 

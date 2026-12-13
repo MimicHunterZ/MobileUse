@@ -1,6 +1,6 @@
 # `muse` CLI 规范
 
-> 当前支持守护进程管理、Android 设备与 iOS 模拟器上的应用发现、设备锁，以及 Android 的 `tree` 和 `find`。本文同时保留后续命令的接口设计，进度见[开发计划](plan.md)。
+> 当前支持守护进程管理、Android 设备与 iOS 模拟器上的应用发现、设备锁，以及 Android 和纯 UIKit 页面的 `tree` 和 `find`。本文同时保留后续命令的接口设计，进度见[开发计划](plan.md)。
 
 ## 1. 命名原则
 

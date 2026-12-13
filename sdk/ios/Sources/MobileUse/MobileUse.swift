@@ -9,7 +9,7 @@ public enum MobileUseSDK {
 #if DEBUG && os(iOS) && targetEnvironment(simulator)
 import UIKit
 
-private let server = SimulatorServer(ports: 27100...27119)
+private let server = SimulatorServer(ports: 27100...27119, getTree: MobileUseUIKit.getTree)
 
 @MainActor
 @_cdecl("MobileUseSetForeground")
@@ -29,13 +29,6 @@ func setForeground(_ active: Int32) {
     let device = UIDevice.current
     let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }
-    let screen = scene?.screen ?? UIScreen.main
-    let rotation: Int = switch scene?.interfaceOrientation {
-    case .landscapeRight: 90
-    case .portraitUpsideDown: 180
-    case .landscapeLeft: 270
-    default: 0
-    }
     let hello = SessionHelloParams(
         protocol: ProtocolConstants.protocolVersion,
         sdk: SdkInfo(version: MobileUseSDK.version, platform: .ios),
@@ -51,11 +44,8 @@ func setForeground(_ active: Int32) {
             model: environment["SIMULATOR_MODEL_IDENTIFIER"] ?? device.model,
             simulatorUdid: udid
         ),
-        screen: ScreenInfo(
-            width: Int(screen.bounds.width), height: Int(screen.bounds.height),
-            unit: .pt, scale: screen.scale, rotation: rotation
-        ),
-        modules: []
+        screen: MobileUseUIKit.screenInfo(scene: scene),
+        modules: [ModuleDescriptor(name: "ui", version: 1, methods: ["getTree"])]
     )
     server.start(hello: hello) { port in
         NSLog("MobileUse: listening on 127.0.0.1:%d", port)

@@ -1,6 +1,6 @@
 # UI 快照架构
 
-Android SDK 在 App 进程内把各窗口和框架的节点合成一份完整树。`mused` 负责发布冻结快照、换算引用、保存 JSON 并生成展示结果。Agent 通过 [`muse tree`](../commands/tree.md) 查看和展开，通过 `find` 搜索。
+Android 和 iOS SDK 在 App 进程内组装已构建的界面树。`mused` 负责发布冻结快照、换算引用、保存 JSON 并生成展示结果。Agent 通过 [`muse tree`](../commands/tree.md) 查看和展开，通过 `find` 搜索。
 
 ## 1. 采集与查询
 
@@ -143,6 +143,12 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 ### Flutter
 
 `FlutterProvider` 保留原生 `FlutterView`，向所属引擎请求已挂载的 Element 树。回填时为子树重新编号，换算遮挡引用和坐标，再按引擎查找内嵌的原生 View。详见 [Flutter 快照架构](flutter.md)。
+
+### UIKit
+
+iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift) 收到 `ui.getTree` 后，在主线程执行一次 [UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)，在后台编码并传输结果。请求取消或超时后，迟到的结果不会再次发送。
+
+窗口和视图使用屏幕坐标，原始单位为 pt，完整 JSON 由 `mused` 换算为 px。视图与控制器共享本次采集的编号。控制器只通过 `viewIfLoaded` 关联已登记的根视图。当前遇到 SwiftUI 宿主时整次请求返回 `UNSUPPORTED`，避免发布缺少 SwiftUI 子树的快照。
 
 ## 6. 引用与快照生命周期
 
