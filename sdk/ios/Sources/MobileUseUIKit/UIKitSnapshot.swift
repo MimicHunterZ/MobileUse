@@ -30,6 +30,13 @@ extension MobileUseUIKit {
     }
 
     package static func getTree(_ params: UiGetTreeParams) throws -> UiGetTreeResult {
+        #if MOBILEUSE_PERFORMANCE
+        let started = DispatchTime.now().uptimeNanoseconds
+        defer {
+            let duration = DispatchTime.now().uptimeNanoseconds - started
+            FileHandle.standardOutput.write(Data("capture \(duration)\n".utf8))
+        }
+        #endif
         try Task.checkCancellation()
         let app = UIApplication.shared
         guard app.applicationState == .active else {

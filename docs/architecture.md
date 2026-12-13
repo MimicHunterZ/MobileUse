@@ -138,4 +138,4 @@ SDK 方法使用 `<module>.<method>` 命名。[协议错误码](../protocol/sche
 
 [快照生命周期](architecture/ui-snapshot.md#6-引用与快照生命周期)由 `SnapshotStore` 管理。无引用的 `tree` 触发完整采集，`tree @ref` 从当前快照展开子树。`find` 搜索当前完整树，仅在没有有效快照时触发采集。缓存与输出取舍见 [ADR 0001](adr/0001-current-snapshot.md)、[ADR 0002](adr/0002-tree-output-and-offscreen-nodes.md) 和 [ADR 0003](adr/0003-preserve-ui-node-structure.md)。
 
-`pnpm run check` 检查代码风格、生成产物、构建、类型和测试。[设备端到端用例](../e2e/android.test.ts) 通过真实 CLI 和 Debug App 验证行为。[离线报告](../e2e/review.mjs) 把同一次采集的 YAML、完整 JSON 与对应设备截图放在一起，按引用查看节点。
+`pnpm run check` 检查代码风格、生成产物、构建、类型和测试。[Android 设备端到端用例](../e2e/android.test.ts)和 [iOS 双版本验收](../sdk/ios/README.md#双版本快照报告)通过真实 CLI 和 Debug App 验证行为。iOS 15.0 的模拟器和真机目标只做编译验证，运行覆盖与开销见[交付记录](research/ios-performance.md)。[离线报告](../e2e/review.mjs) 把同一次采集的 YAML、完整 JSON 与对应设备截图放在一起，按引用查看节点。

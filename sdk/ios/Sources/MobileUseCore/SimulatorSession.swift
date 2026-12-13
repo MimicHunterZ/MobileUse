@@ -109,7 +109,17 @@ final class SimulatorSession: @unchecked Sendable {
                 try Task.checkCancellation()
                 let tree = try await getTree(options)
                 try Task.checkCancellation()
+                #if MOBILEUSE_PERFORMANCE
+                let started = DispatchTime.now().uptimeNanoseconds
+                #endif
                 let payload = try encodeTreeResponse(id: id, result: tree)
+                #if MOBILEUSE_PERFORMANCE
+                let duration = DispatchTime.now().uptimeNanoseconds - started
+                var usage = rusage()
+                precondition(getrusage(RUSAGE_SELF, &usage) == 0)
+                let record = "encode \(duration) \(payload.count + 4) \(usage.ru_maxrss)\n"
+                FileHandle.standardOutput.write(Data(record.utf8))
+                #endif
                 guard payload.count <= ProtocolConstants.maxFrameBytes else {
                     throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
                 }

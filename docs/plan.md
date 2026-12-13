@@ -11,7 +11,7 @@
 | **M1.2 Android 多框架混排与 Compose 只读** | 已完成 | `NodeProvider` 混排 SPI 完备 + `mobileuse-compose` 落地；View ↔ Compose 双向混排 demo 与 `e2e/` 通过 |
 | **M1.5 Android 点击** | 未开始 | demo App 跑通「加锁 → 看树 → 搜索 → 点击」，含 `via` / `hit` 与交互后 `@ref` 失效 |
 | **M2 Android 完整** | 未开始 | 覆盖截图、属性、断言、diff、script、source 与设备命令 |
-| **M3 iOS** | [只读快照实施中](https://github.com/MimicHunterZ/MobileUse/issues/12) | 先在模拟器验收 UIKit 与 SwiftUI，再推进交互和真机管理 |
+| **M3 iOS** | [模拟器只读快照已验收](https://github.com/MimicHunterZ/MobileUse/issues/12) | UIKit、SwiftUI 和混排页面已通过双版本验收，交互和真机管理待实施 |
 | **Flutter 只读** | Android Debug 单插件接入 | 纯 Flutter 与内嵌 `PlatformView` 页面的 `tree` 输出带 `bounds` / `actions` / `blocked`，`e2e/` 通过 |
 
 ---
@@ -123,6 +123,8 @@ iOS 16.0 和 26.5 的 iPhone 模拟器均通过 [SwiftUI 调试树与语义验�
 [路径和手势验收](../sdk/ios/README.md#路径和手势验收)（#26）已在 Xcode 26.6 的 iPhone 14 Pro（iOS 16.0）和 iPhone 17 Pro（iOS 26.5）模拟器完成。两版各采集 5 份普通启动快照，9 条手势声明的优先级、掩码、组合和距离均符合样例。两版自定义路径均为 12/12，双椭圆中心在奇偶填充时命中底层，非零填充时命中上层。裁剪页另核对宽 240 pt 的菱形只露出左侧 120 pt 时的路径与视口。
 
 独立同源应用各执行 47 次输入，iOS 16.0 有 43 次与预测一致，26.5 有 46 次。16.0 的两次窄边点击和长按优先组合中的轻点均无新增回调。子视图纵拖时，16.0 仅列表滚动，首项 y 从 621.2 pt 移至 334.5 pt，26.5 仅触发子视图回调，首项保持 633.5 pt。两版从普通行纵拖均滚动。
+
+[双版本报告](../sdk/ios/README.md#双版本快照报告)（#27）保留 40 份快照和 94 条输入对照。[交付验收](research/ios-performance.md)（#28）记录模拟器采集与持续渲染开销、包体、Release 隔离、最低版本编译、多设备与异常恢复、Android 回归。iOS 15.0 仅完成模拟器及真机目标编译。
 
 原型保留在本地分支 `codex/swiftui-snapshot-prototype`。通过 `git show e388be0:docs/research/ios-ui-snapshot.md` 查阅跨版本调研记录。原型使用通知和临时文件，正式 SDK 通过 RPC 采集。普通启动时冻结预测，之后用同源独立应用执行交互对照，单列预测与实际回调的差异。
 

@@ -68,7 +68,7 @@ Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示采
 
 ### iOS 遮挡证据
 
-默认 YAML 保留 `click` 等声明。仅在裁剪后的目标区域被完全覆盖时显示 `blocked? by @N`。按引用执行 `muse tree @N --full --format json` 可以查看对应节点。局部覆盖保留原有可见状态。
+Agent 默认用 YAML 中的 `@ref` 定位节点。`click` 表示控件具有点击能力，实际回调取决于命中结果和手势竞争。仅在裁剪后的目标区域被完全覆盖时显示 `blocked? by @N`。按引用执行 `muse tree @N --full --format json` 可以查看对应节点。局部覆盖保留原有可见状态。
 
 排查时，在目标节点的 JSON 中读取 [`ext.occlusion`](../architecture/ui-snapshot.md#ios-遮挡判断)。仅有遮挡证据时才提供此对象。`snapshotPath`、完整和压缩 JSON、按引用展开的子树均使用屏幕物理像素（px）。SDK 的原始几何与 `screen.unit` 一致，`mused` 在输出时统一换算。
 
@@ -79,7 +79,7 @@ Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示采
 | `remaining` | 扣除矩形遮挡后剩余的几何候选矩形。完整覆盖时为空数组 |
 | `blockers` | 各遮挡者的 `byId`、`byName`、`inferred` 和 `source`。来源为 UIKit 窗口命中 `windowHitTest` 或 SwiftUI 同宿主推断 `swiftuiStack`。所有引用均可在同一份完整树中解析 |
 
-候选区域只描述几何范围。触摸能否响应、由谁接收、业务回调是否执行，需要实际交互验证。[独立对照](../../sdk/ios/README.md#路径和手势验收)中两侧各露出 6 pt，距左右边缘各 3 pt 的两次点击在 iOS 16.0 均未新增回调，26.5 均由下层按钮接收。
+候选区域只描述几何范围。触摸能否响应、由谁接收、业务回调是否执行，需要实际交互验证。[双版本独立对照](../../sdk/ios/README.md#双版本快照报告)中两侧各露出 6 pt，距左右边缘各 3 pt 的两次点击在 iOS 16.0 均未新增回调，26.5 均由下层按钮接收。
 
 ### SwiftUI 路径和手势
 

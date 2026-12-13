@@ -24,10 +24,14 @@ def build(host, variant, *, check_startup):
     scratch = BUILD / ("session" if linked and not check_startup else variant)
     if host in ("Pages", "Lifecycle", "Controls", "Geometry", "Occlusion", "Interactions", "Review"):
         scratch = BUILD / host.lower()
+    flags = []
+    if host == "Performance":
+        scratch = BUILD / "performance" / variant
+        flags = ["-Xswiftc", "-DMOBILEUSE_PERFORMANCE"]
     env = dict(os.environ, LINK_MOBILEUSE=str(int(linked)), CHECK_STARTUP=str(int(check_startup)))
     subprocess.run([
         swift, "build", "--product", "Host", "-c", config, "--triple", TARGET, "--sdk", sdk, "--scratch-path", scratch,
-        "-Xcc", "-isysroot", "-Xcc", sdk, "-Xswiftc", f"-D{host.upper()}", "-Xlinker", "-dead_strip",
+        "-Xcc", "-isysroot", "-Xcc", sdk, "-Xswiftc", f"-D{host.upper()}", *flags, "-Xlinker", "-dead_strip",
         # /usr/bin/python3 sets a macOS SDKROOT that clang would inherit at link time.
         "-Xswiftc", "-Xclang-linker", "-Xswiftc", f"-isysroot{sdk}",
     ], cwd=HERE, env=env, check=True)
@@ -39,7 +43,7 @@ def build(host, variant, *, check_startup):
     info = dict(CFBundleIdentifier=bundle, CFBundleExecutable="Host", CFBundleName=host,
                 CFBundlePackageType="APPL", CFBundleVersion="1", CFBundleShortVersionString="1.0",
                 MinimumOSVersion="15.0", UILaunchScreen={})
-    if host == "SwiftUI":
+    if host in ("SwiftUI", "Performance"):
         info["UIApplicationSceneManifest"] = {"UIApplicationSupportsMultipleScenes": False}
     if host in ("Pages", "Geometry", "Occlusion", "Interactions", "Review"):
         info["UIDeviceFamily"] = [1, 2]

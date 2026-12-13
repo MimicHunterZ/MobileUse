@@ -1,0 +1,350 @@
+{
+  "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-16-0",
+  "device": "iPhone 14 Pro",
+  "target": "arm64-apple-ios15.0-simulator",
+  "xcode": "Xcode 26.6\nBuild version 17F113",
+  "macOS": "26.5",
+  "cpu": "Apple M5",
+  "appBytes": {
+    "UIKit": {
+      "release": 109885,
+      "control": 115421,
+      "debug": 1601501
+    },
+    "SwiftUI": {
+      "release": 95701,
+      "control": 119461,
+      "debug": 1610965
+    },
+    "Mixed": {
+      "release": 283917,
+      "control": 401437,
+      "debug": 1879981
+    }
+  },
+  "runs": [
+    {
+      "launchMs": 288.10620307922363,
+      "frames": 180,
+      "elapsedMs": 2989.7470474243164,
+      "cpuNs": 431231000,
+      "maxRSS": 129302528,
+      "mode": "release",
+      "listener": false
+    },
+    {
+      "launchMs": 266.04294776916504,
+      "frames": 180,
+      "elapsedMs": 2999.514102935791,
+      "cpuNs": 383305000,
+      "maxRSS": 129826816,
+      "mode": "control",
+      "listener": false
+    },
+    {
+      "launchMs": 230.77988624572754,
+      "frames": 180,
+      "elapsedMs": 2996.4330196380615,
+      "cpuNs": 466975000,
+      "maxRSS": 129761280,
+      "mode": "control",
+      "listener": false
+    },
+    {
+      "launchMs": 265.8510208129883,
+      "frames": 180,
+      "elapsedMs": 2997.8320598602295,
+      "cpuNs": 385250000,
+      "maxRSS": 128729088,
+      "mode": "control",
+      "listener": false
+    },
+    {
+      "launchMs": 270.6117630004883,
+      "frames": 180,
+      "elapsedMs": 2999.387264251709,
+      "cpuNs": 406220000,
+      "maxRSS": 130007040,
+      "mode": "disabled",
+      "listener": true
+    },
+    {
+      "launchMs": 225.74782371520996,
+      "frames": 180,
+      "elapsedMs": 2996.8421459198,
+      "cpuNs": 396383000,
+      "maxRSS": 129220608,
+      "mode": "disabled",
+      "listener": true
+    },
+    {
+      "launchMs": 251.0080337524414,
+      "frames": 180,
+      "elapsedMs": 2994.436264038086,
+      "cpuNs": 407855000,
+      "maxRSS": 129875968,
+      "mode": "disabled",
+      "listener": true
+    },
+    {
+      "launchMs": 265.1090621948242,
+      "frames": 180,
+      "elapsedMs": 2993.1728839874268,
+      "cpuNs": 457373000,
+      "maxRSS": 130301952,
+      "mode": "debug",
+      "listener": true,
+      "captures": [
+        {
+          "snapshot": "snap_01",
+          "nodes": 130,
+          "rows": 8,
+          "cliNs": 115579917,
+          "mainNs": 34453709,
+          "encodeNs": 2382334,
+          "frameBytes": 36695,
+          "maxRSS": 133791744
+        },
+        {
+          "snapshot": "snap_02",
+          "nodes": 130,
+          "rows": 8,
+          "cliNs": 79037875,
+          "mainNs": 5565875,
+          "encodeNs": 3173791,
+          "frameBytes": 36695,
+          "maxRSS": 133906432
+        },
+        {
+          "snapshot": "snap_03",
+          "nodes": 130,
+          "rows": 8,
+          "cliNs": 106880458,
+          "mainNs": 9923792,
+          "encodeNs": 3758250,
+          "frameBytes": 36695,
+          "maxRSS": 134004736
+        },
+        {
+          "snapshot": "snap_04",
+          "nodes": 130,
+          "rows": 8,
+          "cliNs": 89028166,
+          "mainNs": 10771667,
+          "encodeNs": 3884084,
+          "frameBytes": 36695,
+          "maxRSS": 134086656
+        },
+        {
+          "snapshot": "snap_05",
+          "nodes": 130,
+          "rows": 8,
+          "cliNs": 90060042,
+          "mainNs": 10218292,
+          "encodeNs": 3818416,
+          "frameBytes": 36695,
+          "maxRSS": 134152192
+        },
+        {
+          "snapshot": "snap_06",
+          "nodes": 130,
+          "rows": 8,
+          "cliNs": 100050542,
+          "mainNs": 11069208,
+          "encodeNs": 3530708,
+          "frameBytes": 36695,
+          "maxRSS": 134250496
+        },
+        {
+          "snapshot": "snap_07",
+          "nodes": 130,
+          "rows": 8,
+          "cliNs": 86285292,
+          "mainNs": 11400209,
+          "encodeNs": 3707375,
+          "frameBytes": 36695,
+          "maxRSS": 134283264
+        },
+        {
+          "snapshot": "snap_08",
+          "nodes": 130,
+          "rows": 8,
+          "cliNs": 87330458,
+          "mainNs": 12672166,
+          "encodeNs": 4165042,
+          "frameBytes": 36695,
+          "maxRSS": 134365184
+        },
+        {
+          "snapshot": "snap_09",
+          "nodes": 130,
+          "rows": 8,
+          "cliNs": 90436667,
+          "mainNs": 9518542,
+          "encodeNs": 3474292,
+          "frameBytes": 36695,
+          "maxRSS": 134365184
+        },
+        {
+          "snapshot": "snap_10",
+          "nodes": 130,
+          "rows": 8,
+          "cliNs": 97402375,
+          "mainNs": 11096750,
+          "encodeNs": 3676541,
+          "frameBytes": 36696,
+          "maxRSS": 134365184
+        },
+        {
+          "snapshot": "snap_11",
+          "nodes": 130,
+          "rows": 8,
+          "cliNs": 94043417,
+          "mainNs": 11168583,
+          "encodeNs": 3475292,
+          "frameBytes": 36696,
+          "maxRSS": 134365184
+        }
+      ]
+    },
+    {
+      "launchMs": 234.70091819763184,
+      "frames": 180,
+      "elapsedMs": 3000.0689029693604,
+      "cpuNs": 459730000,
+      "maxRSS": 128991232,
+      "mode": "debug",
+      "listener": true
+    },
+    {
+      "launchMs": 262.76183128356934,
+      "frames": 180,
+      "elapsedMs": 2997.60103225708,
+      "cpuNs": 392606000,
+      "maxRSS": 128909312,
+      "mode": "debug",
+      "listener": true
+    },
+    {
+      "launchMs": 273.04911613464355,
+      "frames": 0,
+      "elapsedMs": 0.0040531158447265625,
+      "cpuNs": 3000,
+      "maxRSS": 129220608,
+      "captures": [
+        {
+          "snapshot": "snap_01",
+          "nodes": 219,
+          "rows": 17,
+          "cliNs": 145379042,
+          "mainNs": 61854167,
+          "encodeNs": 3912917,
+          "frameBytes": 64852,
+          "maxRSS": 134201344
+        },
+        {
+          "snapshot": "snap_02",
+          "nodes": 219,
+          "rows": 17,
+          "cliNs": 93119041,
+          "mainNs": 7023125,
+          "encodeNs": 2648500,
+          "frameBytes": 64852,
+          "maxRSS": 134414336
+        },
+        {
+          "snapshot": "snap_03",
+          "nodes": 219,
+          "rows": 17,
+          "cliNs": 87310708,
+          "mainNs": 13705291,
+          "encodeNs": 3414375,
+          "frameBytes": 64852,
+          "maxRSS": 134561792
+        },
+        {
+          "snapshot": "snap_04",
+          "nodes": 219,
+          "rows": 17,
+          "cliNs": 93984083,
+          "mainNs": 16560792,
+          "encodeNs": 3777125,
+          "frameBytes": 64852,
+          "maxRSS": 134840320
+        },
+        {
+          "snapshot": "snap_05",
+          "nodes": 219,
+          "rows": 17,
+          "cliNs": 91531292,
+          "mainNs": 18481167,
+          "encodeNs": 3333875,
+          "frameBytes": 64852,
+          "maxRSS": 135069696
+        },
+        {
+          "snapshot": "snap_06",
+          "nodes": 219,
+          "rows": 17,
+          "cliNs": 90675416,
+          "mainNs": 18240833,
+          "encodeNs": 4240292,
+          "frameBytes": 64852,
+          "maxRSS": 135200768
+        },
+        {
+          "snapshot": "snap_07",
+          "nodes": 219,
+          "rows": 17,
+          "cliNs": 92562208,
+          "mainNs": 18629375,
+          "encodeNs": 2875083,
+          "frameBytes": 64852,
+          "maxRSS": 135266304
+        },
+        {
+          "snapshot": "snap_08",
+          "nodes": 219,
+          "rows": 17,
+          "cliNs": 88174125,
+          "mainNs": 18531042,
+          "encodeNs": 3369209,
+          "frameBytes": 64852,
+          "maxRSS": 135397376
+        },
+        {
+          "snapshot": "snap_09",
+          "nodes": 219,
+          "rows": 17,
+          "cliNs": 85924208,
+          "mainNs": 18280041,
+          "encodeNs": 4110750,
+          "frameBytes": 64852,
+          "maxRSS": 135413760
+        },
+        {
+          "snapshot": "snap_10",
+          "nodes": 219,
+          "rows": 17,
+          "cliNs": 89324042,
+          "mainNs": 18781375,
+          "encodeNs": 3921292,
+          "frameBytes": 64853,
+          "maxRSS": 135512064
+        },
+        {
+          "snapshot": "snap_11",
+          "nodes": 219,
+          "rows": 17,
+          "cliNs": 90208708,
+          "mainNs": 18647458,
+          "encodeNs": 4063541,
+          "frameBytes": 64853,
+          "maxRSS": 135544832
+        }
+      ],
+      "mode": "list",
+      "listener": true
+    }
+  ]
+}

@@ -218,4 +218,4 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 - [Android View 与 Compose](../../e2e/mobileuse-android-demo-review.html) 覆盖混排、裁剪、重叠、窗口、适配器和虚拟节点。
 - [Flutter](../../e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../sdk/flutter/README.md#设备验收)。
-- [iOS 模拟器](../../sdk/ios/README.md#应用会话与快照验收) 覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树、双向混排及搜索。
+- [iOS 模拟器](../../sdk/ios/README.md#双版本快照报告)覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树、双向混排及搜索。[性能验收](../research/ios-performance.md)分别测量主线程采集、后台编码与完整响应帧大小。按引用展开和搜索当前快照均无需重复采集。

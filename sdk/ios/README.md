@@ -128,3 +128,13 @@ python3 -B e2e/ios/controls.py
 python3 -B e2e/ios/geometry.py
 MUSE_IOS_SIMULATOR="<支持分屏的 iPad UDID>" MUSE_IOS_MULTISCENE=1 python3 -B e2e/ios/pages.py
 ```
+
+## 性能与交付验收
+
+先运行 `pnpm run check` 构建 CLI、检查生成协议和 TypeScript。在同一台 Mac 上依次选择 iOS 16.0 和 26.5 的 iPhone 模拟器，运行[性能脚本](../../e2e/ios/performance.py)。脚本用 `lsof` 核对宿主进程的 TCP 监听状态，执行期间不要切换前台应用。
+
+```sh
+MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/performance.py
+```
+
+[性能宿主](../../e2e/ios/Sources/Host/Performance.swift)单独启用 `MOBILEUSE_PERFORMANCE`，通过标准输出记录采集、编码和内存数据。快照仍由 `muse tree --format json` 经正式 RPC 取得。脚本按设备将逐次记录写入 `e2e/ios/.build/performance/<UDID>/results.json`。包体对照使用未加计时的 UIKit、SwiftUI 和混排宿主。最低版本编译、各版本运行覆盖、测量口径和原始数据见[交付记录](../../docs/research/ios-performance.md)。
