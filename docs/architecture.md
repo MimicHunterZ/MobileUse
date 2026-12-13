@@ -54,7 +54,7 @@ MobileUse/
 ├── sdk/
 │   ├── android/              # Gradle 多模块
 │   ├── flutter/              # Flutter 插件与 Dart 采集器
-│   └── ios/                  # SPM 骨架与生成协议
+│   └── ios/                  # SwiftPM 模块、Debug 自动初始化与生成协议
 ├── Package.swift             # SPM 要求位于仓库根
 ├── e2e/                      # 设备端到端测试和离线报告
 └── docs/
@@ -126,7 +126,11 @@ SDK 方法使用 `<module>.<method>` 命名。[协议错误码](../protocol/sche
 
 `MobileUseModule` 向 RPC 路由注册能力。`NodeProvider` 接管框架子树，`NodeAdapter` 描述特定组件。同步遍历与异步回填共享节点模型和编号，SDK 在本次请求结束前完成跨框架拼接，见 [ADR 0005](adr/0005-sdk-subtree-assembly.md)。
 
-## 6. 快照与测试
+## 6. iOS SDK
+
+[Debug 宿主](../sdk/ios/README.md) 通过 SwiftPM 链接 `MobileUse`，由 [MobileUseRuntime](../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 的 ObjC `+load` 在应用入口执行前启用 SwiftUI 调试记录。已有记录配置由宿主决定。Release 构建不链接 SDK。iOS 的应用会话和界面采集见[开发计划](plan.md)。
+
+## 7. 快照与测试
 
 [快照生命周期](architecture/ui-snapshot.md#6-引用与快照生命周期)由 `SnapshotStore` 管理。无引用的 `tree` 触发完整采集，`tree @ref` 从当前快照展开子树。`find` 搜索当前完整树，仅在没有有效快照时触发采集。缓存与输出取舍见 [ADR 0001](adr/0001-current-snapshot.md)、[ADR 0002](adr/0002-tree-output-and-offscreen-nodes.md) 和 [ADR 0003](adr/0003-preserve-ui-node-structure.md)。
 

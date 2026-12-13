@@ -1,0 +1,95 @@
+import os
+import plistlib
+import re
+import select
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BUILD = HERE / ".build"
+TARGET = "arm64-apple-ios15.0-simulator"
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def build(host, variant):
+    linked = variant == "debug"
+    config = "release" if variant == "release" else "debug"
+    sdk = output("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path")
+    swift = output("xcrun", "--find", "swift")
+    scratch = BUILD / variant
+    env = dict(os.environ, LINK_MOBILEUSE=str(int(linked)), CHECK_STARTUP=str(int(linked)))
+    subprocess.run([
+        swift, "build", "--product", "Host", "-c", config, "--triple", TARGET, "--sdk", sdk, "--scratch-path", scratch,
+        "-Xcc", "-isysroot", "-Xcc", sdk, "-Xswiftc", f"-D{host.upper()}", "-Xlinker", "-dead_strip",
+    ], cwd=HERE, env=env, check=True)
+    app = scratch / f"{host}.app"
+    app.mkdir(exist_ok=True)
+    executable = app / "Host"
+    shutil.copy2(scratch / config / "Host", executable)
+    bundle = f"io.github.mimichunterz.mobileuse.{host.lower()}"
+    info = dict(CFBundleIdentifier=bundle, CFBundleExecutable="Host", CFBundleName=host,
+                CFBundlePackageType="APPL", CFBundleVersion="1", CFBundleShortVersionString="1.0",
+                MinimumOSVersion="15.0", UILaunchScreen={})
+    if host == "SwiftUI":
+        info["UIApplicationSceneManifest"] = {"UIApplicationSupportsMultipleScenes": False}
+    (app / "Info.plist").write_bytes(plistlib.dumps(info))
+    subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
+    build_info = output("xcrun", "vtool", "-show-build", executable)
+    assert "platform IOSSIMULATOR" in build_info and "minos 15.0" in build_info, build_info
+    symbols = output("xcrun", "nm", executable)
+    if linked:
+        assert "+[MobileUseBootstrap load]" in symbols
+    else:
+        assert "MobileUse" not in symbols and "checkStartup" not in symbols
+        assert b"SWIFTUI_VIEW_DEBUG" not in executable.read_bytes()
+        libraries = output("xcrun", "otool", "-L", executable).splitlines()[1:]
+        assert all("MobileUse" not in line for line in libraries)
+    return app, bundle
+
+
+def launch(device, bundle, host, override):
+    env = os.environ.copy()
+    key = "SIMCTL_CHILD_SWIFTUI_VIEW_DEBUG"
+    env.pop(key, None)
+    if override is not None:
+        env[key] = override
+    with subprocess.Popen(["xcrun", "simctl", "launch", "--terminate-running-process", "--console",
+                           device, bundle], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+        try:
+            deadline = time.monotonic() + 30
+            data = b""
+            while select.select([proc.stdout], [], [], max(0, deadline - time.monotonic()))[0]:
+                chunk = os.read(proc.stdout.fileno(), 4096)
+                if not chunk:
+                    break
+                data += chunk
+                if match := re.search(rb"startup mask=(\S+) roots=(\d+)\n", data):
+                    mask, roots = match.groups()
+                    print(host, device, match.group().decode().strip(), flush=True)
+                    assert mask.decode() == (override or "63")
+                    assert (int(roots) > 0) == (host != "UIKit" and override != "0")
+                    return
+            raise RuntimeError(data.decode(errors="replace"))
+        finally:
+            subprocess.run(["xcrun", "simctl", "terminate", device, bundle], check=False)
+
+
+def main():
+    device = os.environ["MUSE_IOS_SIMULATOR"]
+    for host in ("UIKit", "SwiftUI", "Mixed"):
+        build(host, "control")
+        build(host, "release")
+        app, bundle = build(host, "debug")
+        subprocess.run(["xcrun", "simctl", "install", device, app], check=True)
+        launch(device, bundle, host, None)
+        if host == "SwiftUI":
+            launch(device, bundle, host, "0")
+
+
+if __name__ == "__main__":
+    main()
