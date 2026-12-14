@@ -119,6 +119,18 @@ final class Occlusion {
         return target
     }
 
+    func unregister(_ root: RawNode) {
+        var stack = [root]
+        while let node = stack.popLast() {
+            targets.removeValue(forKey: node.id)
+            stacks.removeValue(forKey: node.id)
+            placeholders.remove(node.id)
+            if let children = node.children, !children.isEmpty {
+                stack.append(contentsOf: children)
+            }
+        }
+    }
+
     func mounted(_ node: RawNode) -> [Target] {
         if let target = targets[node.id] { return [target] }
         return node.children?.flatMap { mounted($0) } ?? []

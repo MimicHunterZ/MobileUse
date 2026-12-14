@@ -64,7 +64,7 @@ Pod::Spec.new do |s|
 
   s.source_files = [
     'mobileuse_flutter/Sources/mobileuse_flutter/**/*.swift',
-    'mobileuse_flutter/Sources/MobileUseFlutterObjC/**/*.{h,m,mm}',
+    'mobileuse_flutter/Sources/MobileUseFlutterObjC/**/*.{h,m}',
     'MobileUseSources/**/*.{swift,h,m}',
   ]
   s.public_header_files = [
@@ -76,6 +76,6 @@ Pod::Spec.new do |s|
     'DEFINES_MODULE' => 'YES',
     'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386',
     'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => '$(inherited) MOBILEUSE_SINGLE_MODULE',
-    'OTHER_SWIFT_FLAGS' => '-package-name MobileUse',
+    'OTHER_SWIFT_FLAGS' => '$(inherited) -package-name MobileUse',
   }
 end

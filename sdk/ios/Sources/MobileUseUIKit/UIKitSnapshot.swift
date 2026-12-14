@@ -83,7 +83,9 @@ extension MobileUseUIKit {
             clipRect: screen.bounds,
             parentHidden: false,
             parent: .root,
-            mounts: nil
+            mounts: nil,
+            scrollBounds: nil,
+            mountedFrame: nil
         )
         func traverse() throws -> [RawNode] {
             try windows.compactMap {
@@ -125,6 +127,11 @@ extension MobileUseUIKit {
     public static func registerOcclusion(_ node: RawNode, owner: UIView, rect: CGRect, in ctx: SnapshotContext) {
         guard let reader = ctx.attachment(for: SnapshotReader.self) else { return }
         _ = reader.occlusion.register(node, owner: owner, rect: rect)
+    }
+
+    public static func unregisterOcclusion(_ root: RawNode, in ctx: SnapshotContext) {
+        guard let reader = ctx.attachment(for: SnapshotReader.self) else { return }
+        reader.occlusion.unregister(root)
     }
 
     public static func offscreen(_ frame: CGRect, clip: CGRect, scrollBounds: CGRect? = nil) -> NodeVisibility? {
@@ -204,8 +211,8 @@ final class SnapshotReader {
         parentHidden: Bool,
         parent: UIKitControl.Context,
         mounts: SwiftUIMounts?,
-        scrollBounds: CGRect? = nil,
-        mountedFrame: CGRect? = nil
+        scrollBounds: CGRect?,
+        mountedFrame: CGRect?
     ) -> TraversalContext {
         TraversalContext(
             screenRect: screenRect,
@@ -394,7 +401,8 @@ final class SnapshotReader {
             parentHidden: hidden,
             parent: control.context,
             mounts: nil,
-            scrollBounds: traversal.scrollBounds
+            scrollBounds: traversal.scrollBounds,
+            mountedFrame: nil
         )
 
         var role = control.role
@@ -456,7 +464,9 @@ final class SnapshotReader {
             testId: testID,
             bounds: Rect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height),
             state: control.state,
-            visibility: hidden ? .hidden(.init()) : offscreen(frame, clip: traversal.clipRect, scrollBounds: traversal.scrollBounds),
+            visibility: hidden
+                ? .hidden(.init())
+                : MobileUseUIKit.offscreen(frame, clip: traversal.clipRect, scrollBounds: traversal.scrollBounds),
             actions: control.actions,
             origin: view == nil ? "a11y" : MobileUseUIKit.providerId,
             source: nodeSource,
@@ -510,7 +520,9 @@ final class SnapshotReader {
             testId: builder.testId,
             bounds: Rect(x: hostFrame.minX, y: hostFrame.minY, width: hostFrame.width, height: hostFrame.height),
             state: NodeState(enabled: true),
-            visibility: traversal.parentHidden ? .hidden(.init()) : offscreen(hostFrame, clip: traversal.clipRect),
+            visibility: traversal.parentHidden
+                ? .hidden(.init())
+                : MobileUseUIKit.offscreen(hostFrame, clip: traversal.clipRect, scrollBounds: traversal.scrollBounds),
             actions: [],
             origin: "adapter",
             source: adapter.map { "adapter:\(String(describing: type(of: $0)))" },
@@ -529,10 +541,6 @@ final class SnapshotReader {
             current = class_getSuperclass(cls)
         }
         return adapters.first { $0.matches(candidate) }
-    }
-
-    func offscreen(_ frame: CGRect, clip: CGRect, scrollBounds: CGRect? = nil) -> NodeVisibility? {
-        MobileUseUIKit.offscreen(frame, clip: clip, scrollBounds: scrollBounds)
     }
 }
 

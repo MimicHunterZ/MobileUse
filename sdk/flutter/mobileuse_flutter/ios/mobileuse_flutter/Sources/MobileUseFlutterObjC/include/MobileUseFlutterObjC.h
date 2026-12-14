@@ -5,6 +5,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+FOUNDATION_EXPORT void MobileUseFlutterInstallPlatformViewTracking(void);
+
 FOUNDATION_EXPORT UIView * _Nullable MobileUseFlutterPlatformViewForId(
     FlutterEngine *engine,
     int64_t viewId

@@ -22,6 +22,8 @@ sys.path.insert(0, str(HERE.parent / "ios"))
 from session import CLI, output, parse_snapshot, wait_app, walk  # noqa: E402
 
 PM = os.environ.get("MUSE_IOS_FLUTTER_PM", "spm")
+if PM not in ("spm", "cocoapods"):
+    raise ValueError(f"Invalid MUSE_IOS_FLUTTER_PM: {PM}")
 if PM == "cocoapods":
     LINKAGE = os.environ.get("MUSE_IOS_COCOAPODS_LINKAGE", "dynamic")
     if LINKAGE not in ("static", "dynamic"):
@@ -504,11 +506,14 @@ def verify_dual_and_restart(run):
     )
     assert labels == ["iOS UILabel #0 dual-A", "iOS UILabel #0 dual-B"], labels
     if run.recorder is not None:
-        run.recorder["rebuild"] = {
+        rebuild_entry = {
             "yaml": yaml_dual,
             "full": full_dual,
             "png": run.recorder["dual"]["png"],
         }
+        if "measurements" in run.recorder["dual"]:
+            rebuild_entry["measurements"] = run.recorder["dual"]["measurements"]
+        run.recorder["rebuild"] = rebuild_entry
 
     os.kill(run.pid, signal.SIGUSR1)
     pending_error = None

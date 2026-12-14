@@ -69,7 +69,7 @@ public final class SwiftUIProvider: NodeProvider {
                 occlusion: reader.occlusion,
                 registry: ctx.registry
             ) { bounds, clip in
-                hostHidden ? .hidden(.init()) : reader.offscreen(bounds, clip: clip)
+                hostHidden ? .hidden(.init()) : MobileUseUIKit.offscreen(bounds, clip: clip)
             }
             #if MOBILEUSE_PERFORMANCE
             return try trace?.measure(\.swiftuiFreezeNs) { try freezer.freeze(trees) } ?? freezer.freeze(trees)

@@ -214,6 +214,10 @@ private final class DemoHostViewController: UIViewController {
                 guard let self else { return result(false) }
                 result(MobileUseFlutterPlatformViewForId(self.primaryEngine, 42) != nil &&
                        MobileUseFlutterPlatformViewForId(self.primaryEngine, 43) == nil)
+            case "disposedViews":
+                guard let self else { return result(false) }
+                result(MobileUseFlutterPlatformViewForId(self.primaryEngine, 42) == nil &&
+                       MobileUseFlutterPlatformViewForId(self.primaryEngine, 43) == nil)
             case "restart":
                 self?.restartExtra()
                 result(nil)

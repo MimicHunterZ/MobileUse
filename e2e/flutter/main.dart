@@ -58,6 +58,9 @@ Future<void> start() async {
     final second = await create(43);
     await first.dispose();
     await second.dispose();
+    if (await channel.invokeMethod<bool>('disposedViews') != true) {
+      throw StateError('Disposed platform view lookup was not cleared');
+    }
   }
   runApp(
     MaterialApp(

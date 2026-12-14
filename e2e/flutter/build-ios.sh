@@ -6,14 +6,21 @@ sdk="$(cd ../../sdk && pwd)"
 pm="${MUSE_IOS_FLUTTER_PM:-spm}"
 linkage="${MUSE_IOS_COCOAPODS_LINKAGE:-dynamic}"
 
-if [ "$pm" = "cocoapods" ]; then
-    case "$linkage" in
-        dynamic|static) app="$src/build/$linkage/ios_snapshot_demo_cocoapods" ;;
-        *) echo "Invalid MUSE_IOS_COCOAPODS_LINKAGE: $linkage" >&2; exit 1 ;;
-    esac
-else
-    app="$src/build/ios_snapshot_demo"
-fi
+case "$pm" in
+    cocoapods)
+        case "$linkage" in
+            dynamic|static) app="$src/build/$linkage/ios_snapshot_demo_cocoapods" ;;
+            *) echo "Invalid MUSE_IOS_COCOAPODS_LINKAGE: $linkage" >&2; exit 1 ;;
+        esac
+        ;;
+    spm)
+        app="$src/build/ios_snapshot_demo"
+        ;;
+    *)
+        echo "Invalid MUSE_IOS_FLUTTER_PM: $pm" >&2
+        exit 1
+        ;;
+esac
 
 flutter create --overwrite --platforms ios --empty --no-pub --org dev.mobileuse "$app"
 cd "$app"

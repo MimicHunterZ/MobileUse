@@ -10,12 +10,26 @@ enum FlutterSnapshotDecoder {
             throw CaptureError(.internal, "Invalid Flutter snapshot array")
         }
         var children: [Int: [RawNode]] = [:]
+        var seenIds: Set<Int> = []
         for row in rows.reversed() {
             try Task.checkCancellation()
             guard let id = intValue(row["id"]), id > 0, row["children"] == nil else {
                 throw CaptureError(.internal, "Invalid Flutter snapshot row")
             }
-            let parent = intValue(row["parentId"]) ?? 0
+            guard seenIds.insert(id).inserted else {
+                throw CaptureError(.internal, "Duplicate Flutter node id: \(id)")
+            }
+            let parent: Int
+            if let rawParent = row["parentId"], !(rawParent is NSNull) {
+                guard let parsedParent = intValue(rawParent) else {
+                    throw CaptureError(.internal, "Invalid Flutter parent id")
+                }
+                parent = parsedParent
+            } else if row["parentId"] != nil {
+                throw CaptureError(.internal, "Invalid Flutter parent id")
+            } else {
+                parent = 0
+            }
             guard parent >= 0, parent < id else {
                 throw CaptureError(.internal, "Invalid Flutter parent id")
             }
@@ -63,7 +77,11 @@ enum FlutterSnapshotDecoder {
         )
 
         let visibility: NodeVisibility?
-        if let visDict = dict["visibility"] as? [String: Any], let kind = visDict["kind"] as? String {
+        if let rawVisibility = dict["visibility"], !(rawVisibility is NSNull) {
+            guard let visDict = rawVisibility as? [String: Any],
+                  let kind = visDict["kind"] as? String else {
+                throw CaptureError(.internal, "Malformed Flutter visibility")
+            }
             switch kind {
             case "hidden":
                 visibility = .hidden(.init())
@@ -72,9 +90,17 @@ enum FlutterSnapshotDecoder {
                 visibility = .offscreen(.init(direction: dir))
             case "blocked":
                 guard let byId = intValue(visDict["byId"]),
-                      let byName = visDict["byName"] as? String,
-                      let inferred = boolValue(visDict["inferred"]) else {
+                      let byName = visDict["byName"] as? String else {
                     throw CaptureError(.internal, "Malformed Flutter blocked visibility")
+                }
+                let inferred: Bool?
+                if let rawInferred = visDict["inferred"], !(rawInferred is NSNull) {
+                    guard let parsed = boolValue(rawInferred) else {
+                        throw CaptureError(.internal, "Malformed Flutter blocked visibility")
+                    }
+                    inferred = parsed
+                } else {
+                    inferred = nil
                 }
                 visibility = .blocked(.init(byId: byId, byName: byName, inferred: inferred))
             default:

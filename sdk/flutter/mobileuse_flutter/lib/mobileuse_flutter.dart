@@ -155,10 +155,14 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
         'hint': w.decoration!.hintText,
       'ext': {
         if (local) 'local': true,
-        if (platformViewId != null) ...{
-          'platformViewId': platformViewId,
+        if (platformViewId != null) 'platformViewId': platformViewId,
+        if (platformViewId != null ||
+            (usePoints &&
+                laidOut &&
+                !hidden &&
+                !visible.isEmpty &&
+                visible != rect))
           'clipRect': encodeRect(clip.isEmpty ? Rect.zero : clip),
-        },
         if (!laidOut) 'noBox': true,
       },
       'bounds': encodeRect(rect),

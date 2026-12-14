@@ -2,6 +2,7 @@
 import UIKit
 #if DEBUG && os(iOS) && targetEnvironment(simulator) && !MOBILEUSE_SINGLE_MODULE
 import MobileUse
+import MobileUseFlutterObjC
 #endif
 
 @objc(MobileUsePlugin)
@@ -14,6 +15,7 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
     private(set) var ready = false
 
     public static func register(with registrar: FlutterPluginRegistrar) {
+        MobileUseFlutterInstallPlatformViewTracking()
         let instance = MobileUsePlugin()
         let channel = FlutterMethodChannel(name: channelName, binaryMessenger: registrar.messenger())
         instance.channel = channel

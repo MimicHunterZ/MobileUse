@@ -26,7 +26,8 @@ export function verifyPixels(name, raw, screenshot, platform = "android") {
     const mounts = nodes.filter((n) => n.ext?.platformViewId === 0);
     assert.equal(mounts.length, 1, `${name}: expected one PlatformView #0 per engine`);
     const [mount] = mounts;
-    const native = mount.children.find((n) => n.origin === origin);
+    const native = (mount.children ?? []).find((n) => n.origin === origin);
+    assert(native, `${name}: expected native child under PlatformView #0`);
     const tag = engines[index];
     const suffix = tag ? ` ${tag}` : "";
     assert.equal(native.text, `${label}${suffix}`);
