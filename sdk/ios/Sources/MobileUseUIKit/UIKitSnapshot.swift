@@ -31,10 +31,10 @@ extension MobileUseUIKit {
 
     package static func getTree(_ params: UiGetTreeParams) throws -> UiGetTreeResult {
         #if MOBILEUSE_PERFORMANCE
-        let started = DispatchTime.now().uptimeNanoseconds
+        let trace = PerformanceTrace()
+        var emittedNodes = 0
         defer {
-            let duration = DispatchTime.now().uptimeNanoseconds - started
-            FileHandle.standardOutput.write(Data("capture \(duration)\n".utf8))
+            trace.emit(maxLocalId: emittedNodes)
         }
         #endif
         try Task.checkCancellation()
@@ -72,6 +72,9 @@ extension MobileUseUIKit {
             providers: registeredProviders,
             adapters: registeredAdapters
         )
+        #if MOBILEUSE_PERFORMANCE
+        reader.trace = trace
+        #endif
         ctx.setAttachment(reader)
         let rootTraversal = reader.makeTraversal(
             screenRect: screen.bounds,
@@ -80,6 +83,26 @@ extension MobileUseUIKit {
             parent: .root,
             mounts: nil
         )
+        #if MOBILEUSE_PERFORMANCE
+        let roots = try trace.measure(\.windowsNs) {
+            try windows.compactMap {
+                try reader.visit($0, source: nil, traversal: rootTraversal, parent: .root, mounts: nil)
+            }
+        }
+        let pages = try trace.measure(\.pagesNs) {
+            try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
+        }
+        let occludedRoots = try trace.measure(\.occlusionNs) {
+            try reader.occlusion.apply(roots, windows: windows, registry: registry)
+        }
+        emittedNodes = registry.maxIssuedId
+        return UiGetTreeResult(
+            screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
+            maxLocalId: registry.maxIssuedId,
+            roots: occludedRoots,
+            pages: pages
+        )
+        #else
         let roots = try windows.compactMap {
             try reader.visit($0, source: nil, traversal: rootTraversal, parent: .root, mounts: nil)
         }
@@ -90,6 +113,7 @@ extension MobileUseUIKit {
             roots: try reader.occlusion.apply(roots, windows: windows, registry: registry),
             pages: pages
         )
+        #endif
     }
 
     private static func isVisible(_ window: UIWindow) -> Bool {
@@ -124,6 +148,9 @@ final class SnapshotReader {
     let screen: UIScreen
     let ctx: SnapshotContext
     let occlusion = Occlusion()
+    #if MOBILEUSE_PERFORMANCE
+    var trace: PerformanceTrace?
+    #endif
 
     private let providers: [any NodeProvider]
     private let adapters: [any NodeAdapter]

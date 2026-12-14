@@ -28,13 +28,32 @@ public final class SwiftUIProvider: NodeProvider {
         guard let view = mount as? UIView, let host = view as? any SwiftUIDebugHost else { return nil }
         guard let reader = ctx.attachment(for: SnapshotReader.self) else { return nil }
         try Task.checkCancellation()
+        #if MOBILEUSE_PERFORMANCE
+        let trace = reader.trace
+        trace?.swiftuiHosts += 1
+        let records = trace?.measure(\.swiftuiDebugNs) { host._viewDebugData() } ?? host._viewDebugData()
+        #else
         let records = host._viewDebugData()
+        #endif
         guard !records.isEmpty else {
             throw CaptureError(.unsupported, "SwiftUI debug records unavailable for mounted host")
         }
+        #if MOBILEUSE_PERFORMANCE
+        let trees = try trace?.measure(\.swiftuiParseNs) { try SwiftUIParser.parse(records) }
+            ?? SwiftUIParser.parse(records)
+        let mounts = SwiftUIMounts()
+        if let trace {
+            try trace.measure(\.swiftuiMountsNs) {
+                try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
+            }
+        } else {
+            try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
+        }
+        #else
         let trees = try SwiftUIParser.parse(records)
         let mounts = SwiftUIMounts()
         try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
+        #endif
         return try reader.snapshotHostView(view, traversal: traversal, childMounts: mounts) { childClip, hostHidden in
             if ctx.includeHidden, mounts.hasUnresolvedAssignments {
                 throw CaptureError(.internal, "SwiftUI snapshot merge failed: native mount disappeared")
@@ -49,7 +68,11 @@ public final class SwiftUIProvider: NodeProvider {
             ) { bounds, clip in
                 hostHidden ? .hidden(.init()) : reader.offscreen(bounds, clip: clip)
             }
+            #if MOBILEUSE_PERFORMANCE
+            return try trace?.measure(\.swiftuiFreezeNs) { try freezer.freeze(trees) } ?? freezer.freeze(trees)
+            #else
             return try freezer.freeze(trees)
+            #endif
         }
     }
 }
