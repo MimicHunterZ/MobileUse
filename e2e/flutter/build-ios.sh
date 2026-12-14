@@ -7,7 +7,10 @@ pm="${MUSE_IOS_FLUTTER_PM:-spm}"
 linkage="${MUSE_IOS_COCOAPODS_LINKAGE:-dynamic}"
 
 if [ "$pm" = "cocoapods" ]; then
-    app="$src/build/ios_snapshot_demo_cocoapods"
+    case "$linkage" in
+        dynamic|static) app="$src/build/$linkage/ios_snapshot_demo_cocoapods" ;;
+        *) echo "Invalid MUSE_IOS_COCOAPODS_LINKAGE: $linkage" >&2; exit 1 ;;
+    esac
 else
     app="$src/build/ios_snapshot_demo"
 fi

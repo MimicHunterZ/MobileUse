@@ -136,7 +136,9 @@ SDK 方法使用 `<module>.<method>` 命名。[协议错误码](../protocol/sche
 | `MobileUseUIKit` | UIKit 窗口/页面/控件/无障碍采集、遮挡推断及内置 `SwiftUIProvider` |
 | `MobileUse` | 聚合接入产物，启动模拟器会话并桥接前后台生命周期 |
 
-[Debug 宿主](../sdk/ios/README.md) 通过 SwiftPM 链接 `MobileUse`，由 [MobileUseRuntime](../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 的 ObjC `+load` 在应用入口执行前启用 SwiftUI 调试记录。已有记录配置由宿主决定。Release 构建不链接 SDK。`MobileUseUIKit` 默认注册 `SwiftUIProvider`，并通过 `registerProvider` / `registerAdapter` 与 `SnapshotContext.defer` 异步回填机制开放 Flutter（由 `mobileuse_flutter` 的 iOS SwiftPM 插件桥接）及自定义 `UIView` 接入。
+[原生 Debug 宿主](../sdk/ios/README.md) 通过 SwiftPM 链接 `MobileUse`，由 [MobileUseRuntime](../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 的 ObjC `+load` 在应用入口执行前启用 SwiftUI 调试记录。已有记录配置由宿主决定。Release 构建不链接 SDK。`MobileUseUIKit` 默认注册 `SwiftUIProvider`，通过 `registerProvider` 和 `registerAdapter` 接入其他框架与自定义 `UIView`。
+
+[Flutter 宿主](../sdk/flutter/README.md) 通过 `mobileuse_flutter` 插件接入。SwiftPM 构建依赖仓库根 Swift 包，CocoaPods 构建将原生 SDK 和插件桥接源码编入同一 Pod，支持动态与静态链接。两种方式共用 [FlutterProvider](architecture/flutter.md#5-ios-回填)，通过 `SnapshotContext.deferReply` 回填各引擎的子树。
 
 应用激活后，[SimulatorServer](../sdk/ios/Sources/MobileUseCore/SimulatorServer.swift) 在模拟器回环地址 `127.0.0.1` 上监听，依次尝试[协议定义](../protocol/schema/common.ts)的端口区间 `27100` 至 `27119`。应用进入后台后关闭监听器和会话。新连接替换旧会话，SDK 在串行队列上处理 RPC 分帧与心跳。
 
