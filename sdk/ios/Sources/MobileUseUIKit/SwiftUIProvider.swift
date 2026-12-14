@@ -365,6 +365,124 @@ private enum SwiftUIParser {
         }
     }
 
+    private struct SpaceTransform {
+        static let identity = SpaceTransform(projection: ProjectionTransform(.identity))
+
+        let projection: ProjectionTransform
+
+        func apply(to rect: CGRect) -> CGRect {
+            if projection.isIdentity { return rect }
+            if projection.isAffine {
+                return rect.applying(CGAffineTransform(
+                    a: projection.m11, b: projection.m12,
+                    c: projection.m21, d: projection.m22,
+                    tx: projection.m31, ty: projection.m32
+                ))
+            }
+            let corners = [
+                CGPoint(x: rect.minX, y: rect.minY),
+                CGPoint(x: rect.maxX, y: rect.minY),
+                CGPoint(x: rect.minX, y: rect.maxY),
+                CGPoint(x: rect.maxX, y: rect.maxY),
+            ].compactMap { point -> CGPoint? in
+                let w = point.x * projection.m13 + point.y * projection.m23 + projection.m33
+                guard w.isFinite, abs(w) > 1e-6 else { return nil }
+                let x = (point.x * projection.m11 + point.y * projection.m21 + projection.m31) / w
+                let y = (point.x * projection.m12 + point.y * projection.m22 + projection.m32) / w
+                guard x.isFinite, y.isFinite else { return nil }
+                return CGPoint(x: x, y: y)
+            }
+            guard let first = corners.first else { return rect }
+            var minX = first.x
+            var maxX = first.x
+            var minY = first.y
+            var maxY = first.y
+            for point in corners.dropFirst() {
+                minX = min(minX, point.x)
+                maxX = max(maxX, point.x)
+                minY = min(minY, point.y)
+                maxY = max(maxY, point.y)
+            }
+            return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        }
+    }
+
+    private struct TransformState {
+        static let root = TransformState(
+            baseHead: nil,
+            basePending: .zero,
+            awaitingScrollBase: false,
+            current: .identity
+        )
+
+        let baseHead: ObjectIdentifier?
+        let basePending: CGSize
+        let awaitingScrollBase: Bool
+        let current: SpaceTransform
+    }
+
+    private static func resolveTransform(_ rawTransform: Any?, state: TransformState) -> TransformState {
+        guard let rawTransform else { return state }
+        let (head, pending) = SwiftUIReflection.viewTransformParts(rawTransform)
+        let headID = head.map(ObjectIdentifier.init)
+        if state.awaitingScrollBase {
+            return TransformState(
+                baseHead: headID,
+                basePending: pending,
+                awaitingScrollBase: false,
+                current: .identity
+            )
+        }
+        if headID == state.baseHead {
+            let dx = pending.width - state.basePending.width
+            let dy = pending.height - state.basePending.height
+            let current = (dx == 0 && dy == 0)
+                ? SpaceTransform.identity
+                : SpaceTransform(projection: ProjectionTransform(CGAffineTransform(translationX: -dx, y: -dy)))
+            return TransformState(
+                baseHead: state.baseHead,
+                basePending: state.basePending,
+                awaitingScrollBase: false,
+                current: current
+            )
+        }
+        var projection = ProjectionTransform(.identity)
+        if pending.width != 0 || pending.height != 0 {
+            projection = projection.concatenating(
+                ProjectionTransform(CGAffineTransform(translationX: -pending.width, y: -pending.height))
+            )
+        }
+        var cursor = head
+        while let node = cursor {
+            if let baseHead = state.baseHead, ObjectIdentifier(node) == baseHead {
+                if state.basePending.width != 0 || state.basePending.height != 0 {
+                    projection = projection.concatenating(
+                        ProjectionTransform(
+                            CGAffineTransform(translationX: state.basePending.width, y: state.basePending.height)
+                        )
+                    )
+                }
+                break
+            }
+            let (element, translation, next) = SwiftUIReflection.viewTransformNode(node)
+            if let element, let step = SwiftUIReflection.transformMatrix(for: element) {
+                projection = projection.concatenating(step)
+            }
+            if translation.width != 0 || translation.height != 0 {
+                projection = projection.concatenating(
+                    ProjectionTransform(CGAffineTransform(translationX: -translation.width, y: -translation.height))
+                )
+            }
+            cursor = next
+        }
+        return TransformState(
+            baseHead: state.baseHead,
+            basePending: state.basePending,
+            awaitingScrollBase: false,
+            current: SpaceTransform(projection: projection)
+        )
+    }
+
     private struct LayoutCoverage {
         var sawPosition = false
         var sawSize = false
@@ -382,6 +500,7 @@ private enum SwiftUIParser {
                 layoutOwner: nil,
                 parentMount: nil,
                 customViewName: nil,
+                transformState: .root,
                 coverage: &coverage
             ).seal()
         }
@@ -399,6 +518,7 @@ private enum SwiftUIParser {
         layoutOwner: DraftNode?,
         parentMount: MountKind?,
         customViewName: String?,
+        transformState: TransformState,
         coverage: inout LayoutCoverage
     ) throws -> DraftNode {
         try Task.checkCancellation()
@@ -426,6 +546,7 @@ private enum SwiftUIParser {
         guard let enabled = environment?.isEnabled ?? inheritedEnabled else {
             throw CaptureError(.unsupported, "SwiftUI debug environment unavailable for \(type)")
         }
+        let nextTransform = resolveTransform(data[.transform], state: transformState)
         let rawPosition = data[.position]
         let rawSize = data[.size]
         let origin = rawPosition as? CGPoint
@@ -437,7 +558,7 @@ private enum SwiftUIParser {
         if size != nil { coverage.sawSize = true }
         let frame: CGRect?
         if let origin, let size {
-            frame = CGRect(origin: origin, size: size)
+            frame = nextTransform.current.apply(to: CGRect(origin: origin, size: size))
         } else {
             if origin != nil || size != nil, coverage.firstPartialType == nil {
                 coverage.firstPartialType = type
@@ -476,15 +597,25 @@ private enum SwiftUIParser {
         }
 
         let unary = children.count == 1
+        let entersScroll = draft.mount == .scroll
+        let childTransform = entersScroll
+            ? TransformState(
+                baseHead: nextTransform.baseHead,
+                basePending: nextTransform.basePending,
+                awaitingScrollBase: true,
+                current: .identity
+            )
+            : nextTransform
         for child in children {
             let branch = try read(
                 child,
                 inheritedEnabled: enabled,
-                sharedFrame: unary ? frame ?? sharedFrame : nil,
+                sharedFrame: entersScroll ? nil : (unary ? frame ?? sharedFrame : nil),
                 identifierOwner: unary && !isButton ? tagged : nil,
                 layoutOwner: unary && !isButton ? measured : nil,
                 parentMount: draft.mount,
                 customViewName: unary && !isButton ? currentCustomView : nil,
+                transformState: childTransform,
                 coverage: &coverage
             )
             draft.children.append(branch)
@@ -874,6 +1005,79 @@ enum SwiftUIReflection {
             guard let storage = mirror.descendant("storage") else { return [] }
             return metricSizes(storage)
         }
+    }
+
+    static func viewTransformParts(_ transform: Any) -> (head: AnyObject?, pendingTranslation: CGSize) {
+        var head: AnyObject?
+        var pending = CGSize.zero
+        for child in Mirror(reflecting: transform).children {
+            switch child.label {
+            case "head":
+                head = unwrapOptional(child.value) as AnyObject?
+            case "pendingTranslation":
+                if let size = child.value as? CGSize { pending = size }
+            default:
+                break
+            }
+        }
+        return (head, pending)
+    }
+
+    static func viewTransformNode(_ node: AnyObject) -> (element: Any?, translation: CGSize, next: AnyObject?) {
+        var element: Any?
+        var translation = CGSize.zero
+        var next: AnyObject?
+        var mirror: Mirror? = Mirror(reflecting: node)
+        while let current = mirror {
+            for child in current.children {
+                switch child.label {
+                case "element":
+                    if element == nil { element = child.value }
+                case "translation":
+                    if let size = child.value as? CGSize { translation = size }
+                case "next":
+                    if next == nil { next = unwrapOptional(child.value) as AnyObject? }
+                default:
+                    break
+                }
+            }
+            mirror = current.superclassMirror
+        }
+        return (element, translation, next)
+    }
+
+    static func transformMatrix(for element: Any) -> ProjectionTransform? {
+        var matrix: Any?
+        var inverse: Bool?
+        for child in Mirror(reflecting: element).children {
+            switch child.label {
+            case "matrix": matrix = child.value
+            case "inverse": inverse = child.value as? Bool
+            default: break
+            }
+        }
+        guard let matrix, let inverse else { return nil }
+        if let affine = matrix as? CGAffineTransform {
+            if inverse { return ProjectionTransform(affine) }
+            guard abs(affine.a * affine.d - affine.b * affine.c) > 1e-12 else { return nil }
+            return ProjectionTransform(affine.inverted())
+        }
+        if let projection = matrix as? ProjectionTransform {
+            let step = inverse ? projection : projection.inverted()
+            guard step.m11.isFinite, step.m12.isFinite, step.m13.isFinite,
+                  step.m21.isFinite, step.m22.isFinite, step.m23.isFinite,
+                  step.m31.isFinite, step.m32.isFinite, step.m33.isFinite else {
+                return nil
+            }
+            return step
+        }
+        return nil
+    }
+
+    private static func unwrapOptional(_ value: Any) -> Any? {
+        let mirror = Mirror(reflecting: value)
+        guard mirror.displayStyle == .optional else { return value }
+        return mirror.children.first?.value
     }
 }
 #endif
