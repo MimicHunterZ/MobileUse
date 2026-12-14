@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { createParser, findViolations } from "./check-capabilities.ts";
+import { findViolations } from "./check-capabilities.ts";
+import { createParser } from "./native-parser.ts";
 
 for (const language of ["kotlin", "swift", "dart"] as const) {
   const parser = await createParser(language);

@@ -1,9 +1,9 @@
 import { globSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { Language, type Node, Parser } from "web-tree-sitter";
+import type { Node, Parser } from "web-tree-sitter";
 
 import { NodeActionKindValues } from "../protocol/schema/ui.ts";
+import { createParser } from "./native-parser.ts";
 
 const sources = {
   kotlin: "sdk/android/mobileuse-{sdk,compose,flutter,core}/src/main/**/*.kt",
@@ -20,14 +20,6 @@ const actionWrite =
   /\bactions\b(?:['"]\])?\s*(?:\.(?:add|append|insert|remove|clear)\s*\(|\+=|=\s*(?:\[|listOf\(|<String>\[))|\badd\s*\(\s*(?:NodeActionKind\.|['"])/;
 const stateWrite =
   /\b(?:checked|enabled|focused|selected|scrollable)\b(?:['"]\])?\s*[:=]\s*(?:true|false)\b/;
-
-await Parser.init();
-export async function createParser(platform: Platform) {
-  const path = createRequire(import.meta.url).resolve(
-    `@lumis-sh/wasm-${platform}/tree-sitter-${platform}.wasm`,
-  );
-  return new Parser().setLanguage(await Language.load(path));
-}
 
 function branchBody(node: Node) {
   return (

@@ -146,4 +146,10 @@ SDK 方法使用 `<module>.<method>` 命名。[协议错误码](../protocol/sche
 
 [快照生命周期](architecture/ui-snapshot.md#6-引用与快照生命周期)由 `SnapshotStore` 管理。无引用的 `tree` 触发完整采集，`tree @ref` 从当前快照展开子树。`find` 搜索当前完整树，仅在没有有效快照时触发采集。缓存与输出取舍见 [ADR 0001](adr/0001-current-snapshot.md)、[ADR 0002](adr/0002-tree-output-and-offscreen-nodes.md) 和 [ADR 0003](adr/0003-preserve-ui-node-structure.md)。
 
-`pnpm run check` 检查代码风格、生成产物、构建、类型和测试。[Android 设备端到端用例](../e2e/android.test.ts)和 [iOS 双版本验收](research/ios-validation.md#双版本快照报告)通过真实 CLI 和 Debug App 验证行为。iOS 15.0 的模拟器和真机目标只做编译验证，运行覆盖与开销见[交付记录](research/ios-performance.md)。[离线报告](../e2e/review.mjs) 把同一次采集的 YAML、完整 JSON 与对应设备截图放在一起，按引用查看节点。
+`pnpm run check` 运行静态检查、构建、类型检查和测试。以下规则也可单独验证。
+
+- `pnpm run codegen:check` 核对生成产物，检查 SDK 手拼协议 JSON 和 [RPC 方法名硬编码](../protocol/codegen/check-method-names.ts)。内置模块名、方法短名和完整方法名来自[协议定义](../protocol/schema/methods.ts)。新增 `DaemonMethod` 后，若 `mused` 缺少对应分发分支，类型检查会失败。
+- `pnpm run check:layers` 按[模块依赖表](../scripts/check-layers.ts)检查 TypeScript 工作区依赖与生产代码导入、Gradle 工程依赖和 SwiftPM 目标依赖。跨包引用使用公开入口，`packages/protocol` 可直接导入 `protocol/schema`。
+- `pnpm run check:capabilities` 按 [ADR 0006](adr/0006-control-capabilities.md) 检查 Kotlin、Swift 和 Dart 采集代码中直接根据类名或组件类型写入状态和动作的分支。[检查器](../scripts/check-capabilities.ts) 识别局部类名别名，不追踪跨函数的数据流。
+
+[Android 设备端到端用例](../e2e/android.test.ts)和 [iOS 双版本验收](research/ios-validation.md#双版本快照报告)通过真实 CLI 和 Debug App 验证行为。iOS 15.0 的模拟器和真机目标只做编译验证，运行覆盖与开销见[交付记录](research/ios-performance.md)。[离线报告](../e2e/review.mjs) 把同一次采集的 YAML、完整 JSON 与对应设备截图放在一起，按引用查看节点。

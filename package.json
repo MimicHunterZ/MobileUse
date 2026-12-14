@@ -16,7 +16,8 @@
     "e2e:android": "pnpm run build && vitest run --config e2e/vitest.config.ts",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "check": "pnpm run lint && pnpm run codegen:check && pnpm run check:capabilities && pnpm run build && pnpm run typecheck && pnpm run test",
+    "check": "pnpm run lint && pnpm run codegen:check && pnpm run check:layers && pnpm run check:capabilities && pnpm run build && pnpm run typecheck && pnpm run test",
+    "check:layers": "node scripts/check-layers.ts",
     "check:capabilities": "node scripts/check-capabilities.ts"
   },
   "devDependencies": {
