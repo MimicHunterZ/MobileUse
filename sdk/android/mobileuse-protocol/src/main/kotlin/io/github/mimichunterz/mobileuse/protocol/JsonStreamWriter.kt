@@ -1,0 +1,218 @@
+package io.github.mimichunterz.mobileuse.protocol
+
+import java.nio.charset.StandardCharsets
+
+public class JsonStreamWriter(
+    initialCapacity: Int = 65536,
+    private val checkCancelled: (() -> Unit)? = null,
+) {
+    private var buffer = ByteArray(maxOf(64, initialCapacity))
+    private var size = 0
+    private val numberScratch = ByteArray(20)
+
+    public fun toByteArray(): ByteArray = buffer.copyOf(size)
+
+    public fun raw(ascii: String) {
+        val len = ascii.length
+        ensureCapacity(len)
+        var pos = size
+        for (i in 0 until len) {
+            buffer[pos++] = ascii[i].code.toByte()
+        }
+        size = pos
+    }
+
+    public fun byte(b: Int) {
+        ensureCapacity(1)
+        buffer[size++] = b.toByte()
+    }
+
+    public fun bool(value: Boolean) {
+        if (value) raw("true") else raw("false")
+    }
+
+    public fun int(value: Int) {
+        long(value.toLong())
+    }
+
+    public fun long(value: Long) {
+        if (value == 0L) {
+            byte(0x30)
+            return
+        }
+        if (value == Long.MIN_VALUE) {
+            raw("-9223372036854775808")
+            return
+        }
+        var n = value
+        if (n < 0L) {
+            byte(0x2D)
+            n = -n
+        }
+        var idx = 20
+        while (n > 0L) {
+            numberScratch[--idx] = (0x30 + (n % 10L).toInt()).toByte()
+            n /= 10L
+        }
+        val count = 20 - idx
+        ensureCapacity(count)
+        System.arraycopy(numberScratch, idx, buffer, size, count)
+        size += count
+    }
+
+    public fun double(value: Double) {
+        require(value.isFinite()) { "JSON numbers must be finite: $value" }
+        if (value == 0.0) {
+            byte(0x30)
+            return
+        }
+        if (value % 1.0 == 0.0 && value >= -9_007_199_254_740_992.0 && value <= 9_007_199_254_740_992.0) {
+            long(value.toLong())
+            return
+        }
+        raw(value.toString())
+    }
+
+    public fun string(value: String) {
+        byte(0x22)
+        val len = value.length
+        var i = 0
+        while (i < len) {
+            val ch = value[i]
+            val code = ch.code
+            if (code < 0x80) {
+                if (code < 0x20 || ch == '"' || ch == '\\') {
+                    when (ch) {
+                        '"' -> raw("\\\"")
+                        '\\' -> raw("\\\\")
+                        '\b' -> raw("\\b")
+                        '\u000C' -> raw("\\f")
+                        '\n' -> raw("\\n")
+                        '\r' -> raw("\\r")
+                        '\t' -> raw("\\t")
+                        else -> {
+                            raw("\\u00")
+                            byte(hexDigit(code ushr 4))
+                            byte(hexDigit(code and 0x0F))
+                        }
+                    }
+                } else {
+                    byte(code)
+                }
+                i++
+            } else {
+                val start = i
+                while (i < len && value[i].code >= 0x80) {
+                    i++
+                }
+                val utf8 = value.substring(start, i).toByteArray(StandardCharsets.UTF_8)
+                ensureCapacity(utf8.size)
+                System.arraycopy(utf8, 0, buffer, size, utf8.size)
+                size += utf8.size
+            }
+        }
+        byte(0x22)
+    }
+
+    public fun jsonValue(value: JsonValue) {
+        when (value) {
+            JsonNull -> raw("null")
+            is JsonBool -> bool(value.value)
+            is JsonNumber -> raw(value.raw)
+            is JsonString -> string(value.value)
+            is JsonArray -> {
+                byte(0x5B)
+                val items = value.items
+                for (i in items.indices) {
+                    if (i > 0) byte(0x2C)
+                    jsonValue(items[i])
+                }
+                byte(0x5D)
+            }
+            is JsonObject -> jsonObject(value.entries)
+        }
+    }
+
+    public fun jsonObject(entries: Map<String, JsonValue>) {
+        byte(0x7B)
+        var first = true
+        for ((k, v) in entries) {
+            if (!first) byte(0x2C)
+            first = false
+            string(k)
+            byte(0x3A)
+            jsonValue(v)
+        }
+        byte(0x7D)
+    }
+
+    // Iterative traversal avoids exhausting the call stack on deeply nested UI trees.
+    public fun <Node> writeForest(
+        nodes: List<Node>,
+        children: (Node) -> List<Node>?,
+        childrenPrefix: String,
+        writeHeader: (JsonStreamWriter, Node) -> Unit,
+    ) {
+        val stack = ArrayList<Pair<List<Node>, Int>>(32)
+        stack.add(nodes to 0)
+        byte(0x5B)
+        while (stack.isNotEmpty()) {
+            checkCancelled?.invoke()
+            val topIdx = stack.lastIndex
+            val (siblings, index) = stack[topIdx]
+            if (index >= siblings.size) {
+                stack.removeAt(topIdx)
+                byte(0x5D)
+                if (stack.isNotEmpty()) byte(0x7D)
+                continue
+            }
+            if (index > 0) byte(0x2C)
+            stack[topIdx] = siblings to (index + 1)
+            val node = siblings[index]
+            writeHeader(this, node)
+            val nested = children(node)
+            if (nested != null) {
+                raw(childrenPrefix)
+                stack.add(nested to 0)
+            } else {
+                byte(0x7D)
+            }
+        }
+    }
+
+    private fun ensureCapacity(extra: Int) {
+        require(extra >= 0) { "Negative capacity increment: $extra" }
+        val required = size + extra
+        if (required < 0 || required > MAX_ARRAY_SIZE) {
+            throw OutOfMemoryError("JsonStreamWriter buffer overflow: required=$required")
+        }
+        if (required <= buffer.size) return
+        var nextSize = buffer.size
+        while (nextSize < required) {
+            nextSize = if (nextSize > MAX_ARRAY_SIZE ushr 1) MAX_ARRAY_SIZE else nextSize shl 1
+        }
+        buffer = buffer.copyOf(nextSize)
+    }
+
+    private companion object {
+        private const val MAX_ARRAY_SIZE = Int.MAX_VALUE - 8
+
+        private fun hexDigit(nibble: Int): Int =
+            if (nibble < 10) 0x30 + nibble else 0x57 + nibble
+    }
+}
+
+public fun encodeRpcSuccessResponse(
+    id: String,
+    capacity: Int = 65536,
+    checkCancelled: (() -> Unit)? = null,
+    writeResult: (JsonStreamWriter) -> Unit,
+): ByteArray {
+    val writer = JsonStreamWriter(capacity, checkCancelled)
+    writer.raw("{\"id\":")
+    writer.string(id)
+    writer.raw(",\"result\":")
+    writeResult(writer)
+    writer.byte(0x7D)
+    return writer.toByteArray()
+}

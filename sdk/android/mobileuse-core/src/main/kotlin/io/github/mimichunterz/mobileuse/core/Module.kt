@@ -34,4 +34,11 @@ interface MobileUseModule {
         params: Map<String, JsonValue>,
         cancellation: RequestCancellation,
     ): JsonValue
+
+    fun handleStream(
+        requestId: String,
+        method: String,
+        params: Map<String, JsonValue>,
+        cancellation: RequestCancellation,
+    ): ByteArray? = null
 }

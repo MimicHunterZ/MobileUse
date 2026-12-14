@@ -8,6 +8,7 @@ import {
   PROTOCOL_VERSION,
   SdkMethod,
 } from "../schema/index.ts";
+import { checkSdkWireFormat } from "./check-wire-format.ts";
 import { emitKotlin } from "./emit-kotlin.ts";
 import { emitSwift } from "./emit-swift.ts";
 import { buildIR } from "./ir.ts";
@@ -58,7 +59,21 @@ for (const target of targets) {
   }
 }
 
+if (checkOnly) {
+  const wireViolations = checkSdkWireFormat(repoRoot, ir);
+  if (wireViolations.length > 0) {
+    for (const v of wireViolations) {
+      console.error(
+        `[codegen:check] Hand-written protocol JSON key "${v.field}" (${v.snippet}) in ${v.file}:${v.line}. Put protocol wire serialization in MobileUseProtocol / codegen instead.`,
+      );
+    }
+    drifted = true;
+  } else {
+    console.log("[codegen:check] OK: SDK wire format");
+  }
+}
+
 if (checkOnly && drifted) {
-  console.error("Run `pnpm run codegen` to update generated protocol files.");
+  console.error("Run `pnpm run codegen` or fix protocol wire format violations above.");
   process.exit(1);
 }

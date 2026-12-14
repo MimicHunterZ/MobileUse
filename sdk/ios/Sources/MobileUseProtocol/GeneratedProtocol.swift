@@ -57,6 +57,14 @@ public struct Point: Codable, Equatable, Sendable {
         self.x = x
         self.y = y
     }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"x":"#)
+        try writer.double(self.x)
+        writer.raw(#","y":"#)
+        try writer.double(self.y)
+        writer.byte(0x7D)
+    }
 }
 
 public struct Rect: Codable, Equatable, Sendable {
@@ -75,6 +83,18 @@ public struct Rect: Codable, Equatable, Sendable {
         self.y = y
         self.width = width
         self.height = height
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"x":"#)
+        try writer.double(self.x)
+        writer.raw(#","y":"#)
+        try writer.double(self.y)
+        writer.raw(#","width":"#)
+        try writer.double(self.width)
+        writer.raw(#","height":"#)
+        try writer.double(self.height)
+        writer.byte(0x7D)
     }
 }
 
@@ -103,6 +123,28 @@ public struct ScreenInfo: Codable, Equatable, Sendable {
         self.rotation = rotation
         self.windowOrigin = windowOrigin
         self.hasWindowFocus = hasWindowFocus
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"width":"#)
+        writer.int(self.width)
+        writer.raw(#","height":"#)
+        writer.int(self.height)
+        writer.raw(#","unit":"#)
+        writer.string(self.unit.rawValue)
+        writer.raw(#","scale":"#)
+        try writer.double(self.scale)
+        writer.raw(#","rotation":"#)
+        writer.int(self.rotation)
+        if let value = self.windowOrigin {
+            writer.raw(#","windowOrigin":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.hasWindowFocus {
+            writer.raw(#","hasWindowFocus":"#)
+            writer.bool(value)
+        }
+        writer.byte(0x7D)
     }
 }
 
@@ -456,6 +498,28 @@ public struct NodeState: Codable, Equatable, Sendable {
         self.focused = focused
         self.scrollable = scrollable
     }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"enabled":"#)
+        writer.bool(self.enabled)
+        if let value = self.checked {
+            writer.raw(#","checked":"#)
+            writer.bool(value)
+        }
+        if let value = self.selected {
+            writer.raw(#","selected":"#)
+            writer.bool(value)
+        }
+        if let value = self.focused {
+            writer.raw(#","focused":"#)
+            writer.bool(value)
+        }
+        if let value = self.scrollable {
+            writer.raw(#","scrollable":"#)
+            writer.bool(value)
+        }
+        writer.byte(0x7D)
+    }
 }
 
 public struct NodeVisibilityHidden: Codable, Equatable, Sendable {
@@ -480,6 +544,11 @@ public struct NodeVisibilityHidden: Codable, Equatable, Sendable {
             )
         }
         self.kind = decoded_kind
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"hidden""#)
+        writer.byte(0x7D)
     }
 }
 
@@ -511,6 +580,15 @@ public struct NodeVisibilityOffscreen: Codable, Equatable, Sendable {
         }
         self.kind = decoded_kind
         self.direction = try container.decodeIfPresent(OffscreenDirection.self, forKey: .direction)
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"offscreen""#)
+        if let value = self.direction {
+            writer.raw(#","direction":"#)
+            writer.string(value.rawValue)
+        }
+        writer.byte(0x7D)
     }
 }
 
@@ -553,6 +631,19 @@ public struct NodeVisibilityBlocked: Codable, Equatable, Sendable {
         self.byName = try container.decode(String.self, forKey: .byName)
         self.inferred = try container.decodeIfPresent(Bool.self, forKey: .inferred)
     }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"blocked""#)
+        writer.raw(#","byId":"#)
+        writer.int(self.byId)
+        writer.raw(#","byName":"#)
+        writer.string(self.byName)
+        if let value = self.inferred {
+            writer.raw(#","inferred":"#)
+            writer.bool(value)
+        }
+        writer.byte(0x7D)
+    }
 }
 
 public enum NodeVisibility: Codable, Equatable, Sendable {
@@ -591,6 +682,17 @@ public enum NodeVisibility: Codable, Equatable, Sendable {
             try value.encode(to: encoder)
         case .blocked(let value):
             try value.encode(to: encoder)
+        }
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        switch self {
+        case .hidden(let value):
+            try value.writeJson(to: &writer)
+        case .offscreen(let value):
+            try value.writeJson(to: &writer)
+        case .blocked(let value):
+            try value.writeJson(to: &writer)
         }
     }
 }
@@ -651,6 +753,64 @@ public struct RawNode: Codable, Equatable, Sendable {
         self.ext = ext
         self.children = children
     }
+
+    internal func writeJsonHeader(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"id":"#)
+        writer.int(self.id)
+        writer.raw(#","className":"#)
+        writer.string(self.className)
+        writer.raw(#","simpleName":"#)
+        writer.string(self.simpleName)
+        if let value = self.role {
+            writer.raw(#","role":"#)
+            writer.string(value)
+        }
+        if let value = self.text {
+            writer.raw(#","text":"#)
+            writer.string(value)
+        }
+        if let value = self.label {
+            writer.raw(#","label":"#)
+            writer.string(value)
+        }
+        if let value = self.hint {
+            writer.raw(#","hint":"#)
+            writer.string(value)
+        }
+        if let value = self.value {
+            writer.raw(#","value":"#)
+            writer.string(value)
+        }
+        if let value = self.testId {
+            writer.raw(#","testId":"#)
+            writer.string(value)
+        }
+        writer.raw(#","bounds":"#)
+        try self.bounds.writeJson(to: &writer)
+        writer.raw(#","state":"#)
+        try self.state.writeJson(to: &writer)
+        if let value = self.visibility {
+            writer.raw(#","visibility":"#)
+            try value.writeJson(to: &writer)
+        }
+        writer.raw(#","actions":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.actions.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            writer.string(item.rawValue)
+        }
+        writer.byte(0x5D)
+        writer.raw(#","origin":"#)
+        writer.string(self.origin)
+        if let value = self.source {
+            writer.raw(#","source":"#)
+            writer.string(value)
+        }
+        if let value = self.ext {
+            writer.raw(#","ext":"#)
+            try writer.jsonObject(value)
+        }
+    }
 }
 
 public struct PageNode: Codable, Equatable, Sendable {
@@ -672,6 +832,19 @@ public struct PageNode: Codable, Equatable, Sendable {
         self.simpleName = simpleName
         self.rootId = rootId
         self.children = children
+    }
+
+    internal func writeJsonHeader(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"id":"#)
+        writer.int(self.id)
+        writer.raw(#","className":"#)
+        writer.string(self.className)
+        writer.raw(#","simpleName":"#)
+        writer.string(self.simpleName)
+        if let value = self.rootId {
+            writer.raw(#","rootId":"#)
+            writer.int(value)
+        }
     }
 }
 
@@ -707,5 +880,29 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
         self.roots = roots
         self.pages = pages
         self.truncated = truncated
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"screen":"#)
+        try self.screen.writeJson(to: &writer)
+        if let value = self.maxLocalId {
+            writer.raw(#","maxLocalId":"#)
+            writer.int(value)
+        }
+        writer.raw(#","roots":"#)
+        try writer.writeForest(self.roots, children: \.children, childrenPrefix: #","children":["#) { writer, item in
+            try item.writeJsonHeader(to: &writer)
+        }
+        if let value = self.pages {
+            writer.raw(#","pages":"#)
+            try writer.writeForest(value, children: \.children, childrenPrefix: #","children":["#) { writer, item in
+                try item.writeJsonHeader(to: &writer)
+            }
+        }
+        if let value = self.truncated {
+            writer.raw(#","truncated":"#)
+            writer.bool(value)
+        }
+        writer.byte(0x7D)
     }
 }

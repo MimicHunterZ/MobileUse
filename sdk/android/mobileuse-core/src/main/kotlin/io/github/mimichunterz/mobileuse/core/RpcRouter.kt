@@ -2,6 +2,7 @@ package io.github.mimichunterz.mobileuse.core
 
 import android.app.Application
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.JsonCodec
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import io.github.mimichunterz.mobileuse.protocol.ModuleDescriptor
 import io.github.mimichunterz.mobileuse.protocol.RpcError
@@ -9,6 +10,7 @@ import io.github.mimichunterz.mobileuse.protocol.RpcErrorResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcRequest
 import io.github.mimichunterz.mobileuse.protocol.RpcResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -46,14 +48,39 @@ class RpcRouter {
         activeRequests.clear()
     }
 
-    fun dispatch(request: RpcRequest): RpcResponse {
+    fun dispatch(request: RpcRequest): RpcResponse =
+        execute(
+            request = request,
+            onError = { it },
+        ) { module, methodName, params, cancellation ->
+            RpcSuccessResponse(id = request.id, result = module.handle(methodName, params, cancellation))
+        }
+
+    fun dispatchEncoded(request: RpcRequest): ByteArray =
+        execute(
+            request = request,
+            onError = ::encodeResponse,
+        ) { module, methodName, params, cancellation ->
+            module.handleStream(request.id, methodName, params, cancellation)
+                ?: encodeResponse(
+                    RpcSuccessResponse(id = request.id, result = module.handle(methodName, params, cancellation)),
+                )
+        }
+
+    private fun <T> execute(
+        request: RpcRequest,
+        onError: (RpcErrorResponse) -> T,
+        invoke: (MobileUseModule, String, Map<String, JsonValue>, RequestCancellation) -> T,
+    ): T {
         val dot = request.method.indexOf('.')
         if (dot <= 0 || dot == request.method.lastIndex) {
-            return RpcErrorResponse(
-                id = request.id,
-                error = RpcError(
-                    code = ErrorCode.UNSUPPORTED,
-                    message = "Invalid method name '${request.method}': expected <module>.<method>",
+            return onError(
+                RpcErrorResponse(
+                    id = request.id,
+                    error = RpcError(
+                        code = ErrorCode.UNSUPPORTED,
+                        message = "Invalid method name '${request.method}': expected <module>.<method>",
+                    ),
                 ),
             )
         }
@@ -61,20 +88,24 @@ class RpcRouter {
         val moduleName = request.method.substring(0, dot)
         val methodName = request.method.substring(dot + 1)
         val module = modules[moduleName]
-            ?: return RpcErrorResponse(
-                id = request.id,
-                error = RpcError(
-                    code = ErrorCode.UNSUPPORTED,
-                    message = "Module '$moduleName' is not registered",
+            ?: return onError(
+                RpcErrorResponse(
+                    id = request.id,
+                    error = RpcError(
+                        code = ErrorCode.UNSUPPORTED,
+                        message = "Module '$moduleName' is not registered",
+                    ),
                 ),
             )
 
         if (methodName !in module.methods) {
-            return RpcErrorResponse(
-                id = request.id,
-                error = RpcError(
-                    code = ErrorCode.UNSUPPORTED,
-                    message = "Method '${request.method}' is not declared by module '$moduleName'",
+            return onError(
+                RpcErrorResponse(
+                    id = request.id,
+                    error = RpcError(
+                        code = ErrorCode.UNSUPPORTED,
+                        message = "Method '${request.method}' is not declared by module '$moduleName'",
+                    ),
                 ),
             )
         }
@@ -82,25 +113,31 @@ class RpcRouter {
         val cancellation = RequestCancellation()
         activeRequests[request.id] = cancellation
         return try {
-            val result: JsonValue = module.handle(methodName, request.params ?: emptyMap(), cancellation)
-            RpcSuccessResponse(id = request.id, result = result)
+            invoke(module, methodName, request.params ?: emptyMap(), cancellation)
         } catch (e: MobileUseException) {
-            RpcErrorResponse(
-                id = request.id,
-                error = RpcError(code = e.code, message = e.message, data = e.data),
+            onError(
+                RpcErrorResponse(
+                    id = request.id,
+                    error = RpcError(code = e.code, message = e.message, data = e.data),
+                ),
             )
         } catch (t: Throwable) {
-            RpcErrorResponse(
-                id = request.id,
-                error = RpcError(
-                    code = ErrorCode.INTERNAL,
-                    message = t.message ?: t::class.java.simpleName,
+            onError(
+                RpcErrorResponse(
+                    id = request.id,
+                    error = RpcError(
+                        code = ErrorCode.INTERNAL,
+                        message = t.message ?: t::class.java.simpleName,
+                    ),
                 ),
             )
         } finally {
             activeRequests.remove(request.id, cancellation)
         }
     }
+
+    private fun encodeResponse(response: RpcResponse): ByteArray =
+        JsonCodec.stringify(response.toJson()).toByteArray(StandardCharsets.UTF_8)
 
     fun detachAll() {
         cancelAll()

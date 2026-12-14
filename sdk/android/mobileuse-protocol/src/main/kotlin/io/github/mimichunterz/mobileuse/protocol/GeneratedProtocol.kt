@@ -89,6 +89,14 @@ public data class Point(
         return JsonObject(map)
     }
 
+    public fun writeJson(writer: JsonStreamWriter) {
+        writer.raw("{\"x\":")
+        writer.double(this.x)
+        writer.raw(",\"y\":")
+        writer.double(this.y)
+        writer.byte(0x7D)
+    }
+
     public companion object {
         public fun fromJson(value: JsonValue): Point {
             val obj = JsonCodec.asObject(value, "Point")
@@ -113,6 +121,18 @@ public data class Rect(
         map["width"] = JsonNumber.of(width)
         map["height"] = JsonNumber.of(height)
         return JsonObject(map)
+    }
+
+    public fun writeJson(writer: JsonStreamWriter) {
+        writer.raw("{\"x\":")
+        writer.double(this.x)
+        writer.raw(",\"y\":")
+        writer.double(this.y)
+        writer.raw(",\"width\":")
+        writer.double(this.width)
+        writer.raw(",\"height\":")
+        writer.double(this.height)
+        writer.byte(0x7D)
     }
 
     public companion object {
@@ -147,6 +167,28 @@ public data class ScreenInfo(
         windowOrigin?.let { map["windowOrigin"] = it.toJson() }
         hasWindowFocus?.let { map["hasWindowFocus"] = JsonBool(it) }
         return JsonObject(map)
+    }
+
+    public fun writeJson(writer: JsonStreamWriter) {
+        writer.raw("{\"width\":")
+        writer.int(this.width)
+        writer.raw(",\"height\":")
+        writer.int(this.height)
+        writer.raw(",\"unit\":")
+        writer.string(this.unit.wireValue)
+        writer.raw(",\"scale\":")
+        writer.double(this.scale)
+        writer.raw(",\"rotation\":")
+        writer.int(this.rotation)
+        this.windowOrigin?.let { value ->
+            writer.raw(",\"windowOrigin\":")
+            value.writeJson(writer)
+        }
+        this.hasWindowFocus?.let { value ->
+            writer.raw(",\"hasWindowFocus\":")
+            writer.bool(value)
+        }
+        writer.byte(0x7D)
     }
 
     public companion object {
@@ -610,6 +652,28 @@ public data class NodeState(
         return JsonObject(map)
     }
 
+    public fun writeJson(writer: JsonStreamWriter) {
+        writer.raw("{\"enabled\":")
+        writer.bool(this.enabled)
+        this.checked?.let { value ->
+            writer.raw(",\"checked\":")
+            writer.bool(value)
+        }
+        this.selected?.let { value ->
+            writer.raw(",\"selected\":")
+            writer.bool(value)
+        }
+        this.focused?.let { value ->
+            writer.raw(",\"focused\":")
+            writer.bool(value)
+        }
+        this.scrollable?.let { value ->
+            writer.raw(",\"scrollable\":")
+            writer.bool(value)
+        }
+        writer.byte(0x7D)
+    }
+
     public companion object {
         public fun fromJson(value: JsonValue): NodeState {
             val obj = JsonCodec.asObject(value, "NodeState")
@@ -630,6 +694,11 @@ public data object NodeVisibilityHidden : NodeVisibility {
         "kind" to JsonString("hidden"),
     ))
 
+    public override fun writeJson(writer: JsonStreamWriter) {
+        writer.raw("{\"kind\":\"hidden\"")
+        writer.byte(0x7D)
+    }
+
     public fun fromJson(value: JsonValue): NodeVisibilityHidden {
         val obj = JsonCodec.asObject(value, "NodeVisibilityHidden")
         val actualKind = JsonCodec.asString(obj.require("kind", "NodeVisibilityHidden"), "NodeVisibilityHidden.kind")
@@ -649,6 +718,15 @@ public data class NodeVisibilityOffscreen(
         map["kind"] = JsonString("offscreen")
         direction?.let { map["direction"] = it.toJson() }
         return JsonObject(map)
+    }
+
+    public override fun writeJson(writer: JsonStreamWriter) {
+        writer.raw("{\"kind\":\"offscreen\"")
+        this.direction?.let { value ->
+            writer.raw(",\"direction\":")
+            writer.string(value.wireValue)
+        }
+        writer.byte(0x7D)
     }
 
     public companion object {
@@ -680,6 +758,19 @@ public data class NodeVisibilityBlocked(
         return JsonObject(map)
     }
 
+    public override fun writeJson(writer: JsonStreamWriter) {
+        writer.raw("{\"kind\":\"blocked\"")
+        writer.raw(",\"byId\":")
+        writer.int(this.byId)
+        writer.raw(",\"byName\":")
+        writer.string(this.byName)
+        this.inferred?.let { value ->
+            writer.raw(",\"inferred\":")
+            writer.bool(value)
+        }
+        writer.byte(0x7D)
+    }
+
     public companion object {
         public fun fromJson(value: JsonValue): NodeVisibilityBlocked {
             val obj = JsonCodec.asObject(value, "NodeVisibilityBlocked")
@@ -698,6 +789,7 @@ public data class NodeVisibilityBlocked(
 
 public sealed interface NodeVisibility {
     public fun toJson(): JsonObject
+    public fun writeJson(writer: JsonStreamWriter)
 
     public companion object {
         public fun fromJson(value: JsonValue): NodeVisibility {
@@ -753,6 +845,64 @@ public data class RawNode(
         return JsonObject(map)
     }
 
+    internal fun writeJsonHeader(writer: JsonStreamWriter) {
+        writer.raw("{\"id\":")
+        writer.int(this.id)
+        writer.raw(",\"className\":")
+        writer.string(this.className)
+        writer.raw(",\"simpleName\":")
+        writer.string(this.simpleName)
+        this.role?.let { value ->
+            writer.raw(",\"role\":")
+            writer.string(value)
+        }
+        this.text?.let { value ->
+            writer.raw(",\"text\":")
+            writer.string(value)
+        }
+        this.label?.let { value ->
+            writer.raw(",\"label\":")
+            writer.string(value)
+        }
+        this.hint?.let { value ->
+            writer.raw(",\"hint\":")
+            writer.string(value)
+        }
+        this.value?.let { value ->
+            writer.raw(",\"value\":")
+            writer.string(value)
+        }
+        this.testId?.let { value ->
+            writer.raw(",\"testId\":")
+            writer.string(value)
+        }
+        writer.raw(",\"bounds\":")
+        this.bounds.writeJson(writer)
+        writer.raw(",\"state\":")
+        this.state.writeJson(writer)
+        this.visibility?.let { value ->
+            writer.raw(",\"visibility\":")
+            value.writeJson(writer)
+        }
+        writer.raw(",\"actions\":")
+        writer.byte(0x5B)
+        for (i in this.actions.indices) {
+            if (i > 0) writer.byte(0x2C)
+            writer.string(this.actions[i].wireValue)
+        }
+        writer.byte(0x5D)
+        writer.raw(",\"origin\":")
+        writer.string(this.origin)
+        this.source?.let { value ->
+            writer.raw(",\"source\":")
+            writer.string(value)
+        }
+        this.ext?.let { value ->
+            writer.raw(",\"ext\":")
+            writer.jsonObject(value)
+        }
+    }
+
     public companion object {
         public fun fromJson(value: JsonValue): RawNode {
             val obj = JsonCodec.asObject(value, "RawNode")
@@ -794,6 +944,19 @@ public data class PageNode(
         rootId?.let { map["rootId"] = JsonNumber.of(it) }
         children?.let { map["children"] = JsonArray(it.map { item -> item.toJson() }) }
         return JsonObject(map)
+    }
+
+    internal fun writeJsonHeader(writer: JsonStreamWriter) {
+        writer.raw("{\"id\":")
+        writer.int(this.id)
+        writer.raw(",\"className\":")
+        writer.string(this.className)
+        writer.raw(",\"simpleName\":")
+        writer.string(this.simpleName)
+        this.rootId?.let { value ->
+            writer.raw(",\"rootId\":")
+            writer.int(value)
+        }
     }
 
     public companion object {
@@ -847,6 +1010,30 @@ public data class UiGetTreeResult(
         pages?.let { map["pages"] = JsonArray(it.map { item -> item.toJson() }) }
         truncated?.let { map["truncated"] = JsonBool(it) }
         return JsonObject(map)
+    }
+
+    public fun writeJson(writer: JsonStreamWriter) {
+        writer.raw("{\"screen\":")
+        this.screen.writeJson(writer)
+        this.maxLocalId?.let { value ->
+            writer.raw(",\"maxLocalId\":")
+            writer.int(value)
+        }
+        writer.raw(",\"roots\":")
+        writer.writeForest(this.roots, { it.children }, ",\"children\":[") { w, item ->
+            item.writeJsonHeader(w)
+        }
+        this.pages?.let { value ->
+            writer.raw(",\"pages\":")
+            writer.writeForest(value, { it.children }, ",\"children\":[") { w, item ->
+                item.writeJsonHeader(w)
+            }
+        }
+        this.truncated?.let { value ->
+            writer.raw(",\"truncated\":")
+            writer.bool(value)
+        }
+        writer.byte(0x7D)
     }
 
     public companion object {

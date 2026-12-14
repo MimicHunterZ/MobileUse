@@ -162,9 +162,9 @@ class LocalSocketTransport(
                 is RpcRequest -> {
                     workerPool.execute {
                         if (closed.get()) return@execute
-                        val response = router.dispatch(message)
+                        val responseBytes = router.dispatchEncoded(message)
                         if (!closed.get()) {
-                            sendResponse(message.id, response)
+                            sendResponseBytes(message.id, responseBytes)
                         }
                     }
                 }
@@ -201,8 +201,7 @@ class LocalSocketTransport(
         }
 
         /** Sends a response; an oversized one is replaced by an INTERNAL error so mused never waits for a dropped frame. */
-        private fun sendResponse(requestId: String, response: RpcMessage) {
-            val bytes = encode(response)
+        private fun sendResponseBytes(requestId: String, bytes: ByteArray) {
             if (bytes.size <= ProtocolConstants.MAX_FRAME_BYTES) {
                 writeFrame(bytes)
                 return

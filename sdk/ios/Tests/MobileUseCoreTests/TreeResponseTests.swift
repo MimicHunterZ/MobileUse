@@ -41,4 +41,148 @@ func deepTreeResponse() throws {
     }
     #expect(nodes.isEmpty && controllers.isEmpty)
 }
+
+@Test
+func fullFieldsRoundTripMatchesCodable() throws {
+    let screen = ScreenInfo(
+        width: 393,
+        height: 852,
+        unit: .pt,
+        scale: 3.5,
+        rotation: 90,
+        windowOrigin: Point(x: -12.5, y: 0),
+        hasWindowFocus: true
+    )
+    let hiddenNode = RawNode(
+        id: 1,
+        className: "Example.Hidden",
+        simpleName: "Hidden",
+        bounds: Rect(x: 0, y: 0, width: 10, height: 10),
+        state: NodeState(enabled: false, checked: true, selected: false, focused: true, scrollable: false),
+        visibility: .hidden(.init()),
+        actions: [],
+        origin: "uikit"
+    )
+    let offscreenNode = RawNode(
+        id: 2,
+        className: "Example.Offscreen",
+        simpleName: "Offscreen",
+        role: "text",
+        text: "line1\nline2\t\"quoted\"\\slash",
+        label: "Label",
+        hint: "Hint",
+        value: "Val",
+        testId: "tid-2",
+        bounds: Rect(x: 1.25, y: 2.5, width: 100, height: 44.5),
+        state: NodeState(enabled: true, checked: false, selected: true, focused: false, scrollable: true),
+        visibility: .offscreen(.init(direction: .below)),
+        actions: [.click, .longClick, .scroll],
+        origin: "swiftui",
+        source: "ExampleApp",
+        ext: [
+            "nullVal": .null,
+            "boolVal": .bool(true),
+            "intVal": .int(-42),
+            "doubleVal": .double(3.14),
+            "strVal": .string("hi"),
+            "arrVal": .array([.int(1), .string("a")]),
+            "objVal": .object(["nested": .bool(false)]),
+        ],
+        children: [hiddenNode]
+    )
+    let blockedNode = RawNode(
+        id: 3,
+        className: "Example.Blocked",
+        simpleName: "Blocked",
+        bounds: Rect(x: 10, y: 20, width: 30, height: 40),
+        state: NodeState(enabled: true),
+        visibility: .blocked(.init(byId: 99, byName: "Overlay", inferred: true)),
+        actions: [.setText],
+        origin: "uikit",
+        children: [offscreenNode]
+    )
+    let page = PageNode(
+        id: 100,
+        className: "Example.RootController",
+        simpleName: "RootController",
+        rootId: 3,
+        children: [
+            PageNode(id: 101, className: "Example.ChildController", simpleName: "ChildController", rootId: 2)
+        ]
+    )
+    let tree = UiGetTreeResult(
+        screen: screen,
+        maxLocalId: 101,
+        roots: [blockedNode],
+        pages: [page],
+        truncated: true
+    )
+
+    let data = try encodeTreeResponse(id: "req-1", result: tree)
+    let envelope = try JSONDecoder().decode(RpcSuccessResponse.self, from: data)
+    #expect(envelope.id == "req-1")
+    let resultData = try JSONEncoder().encode(envelope.result)
+    let decoded = try JSONDecoder().decode(UiGetTreeResult.self, from: resultData)
+    #expect(decoded == tree)
+}
+
+@Test
+func edgeCasesSiblingsEmptyAndPrimitives() throws {
+    let screen = ScreenInfo(
+        width: 393,
+        height: 852,
+        unit: .pt,
+        scale: 3.0,
+        rotation: 0,
+        windowOrigin: Point(x: -0.0, y: 0.0)
+    )
+    let controlChars = "\u{0000}\u{0007}\u{0008}\u{000C}\u{001F}"
+    let a1 = RawNode(
+        id: 11, className: "A1", simpleName: "A1", text: controlChars,
+        bounds: Rect(x: -0.0, y: 0, width: 1, height: 1),
+        state: NodeState(enabled: true), actions: [], origin: "uikit",
+        ext: ["minInt": .int(Int64.min), "maxInt": .int(Int64.max)]
+    )
+    let a2 = RawNode(
+        id: 12, className: "A2", simpleName: "A2",
+        bounds: Rect(x: 0, y: 0, width: 1, height: 1),
+        state: NodeState(enabled: true), actions: [], origin: "uikit"
+    )
+    let nodeA = RawNode(
+        id: 1, className: "A", simpleName: "A",
+        bounds: Rect(x: 0, y: 0, width: 1, height: 1),
+        state: NodeState(enabled: true), actions: [], origin: "uikit",
+        children: [a1, a2]
+    )
+    let nodeB = RawNode(
+        id: 2, className: "B", simpleName: "B",
+        bounds: Rect(x: 0, y: 0, width: 1, height: 1),
+        state: NodeState(enabled: true), actions: [], origin: "uikit",
+        children: []
+    )
+    let nodeC = RawNode(
+        id: 3, className: "C", simpleName: "C",
+        bounds: Rect(x: 0, y: 0, width: 1, height: 1),
+        state: NodeState(enabled: true), actions: [], origin: "uikit"
+    )
+    let tree = UiGetTreeResult(screen: screen, maxLocalId: 12, roots: [nodeA, nodeB, nodeC])
+    let data = try encodeTreeResponse(id: "edge-1", result: tree)
+    let envelope = try JSONDecoder().decode(RpcSuccessResponse.self, from: data)
+    let decoded = try JSONDecoder().decode(UiGetTreeResult.self, from: JSONEncoder().encode(envelope.result))
+    #expect(decoded == tree)
+
+    let emptyTree = UiGetTreeResult(screen: screen, roots: [])
+    let emptyData = try encodeTreeResponse(id: "empty-1", result: emptyTree)
+    let emptyEnv = try JSONDecoder().decode(RpcSuccessResponse.self, from: emptyData)
+    let emptyDecoded = try JSONDecoder().decode(UiGetTreeResult.self, from: JSONEncoder().encode(emptyEnv.result))
+    #expect(emptyDecoded == emptyTree)
+
+    let nanTree = UiGetTreeResult(
+        screen: ScreenInfo(width: 1, height: 1, unit: .pt, scale: .nan, rotation: 0),
+        roots: []
+    )
+    #expect(throws: EncodingError.self) {
+        _ = try encodeTreeResponse(id: "nan-1", result: nanTree)
+    }
+}
 #endif

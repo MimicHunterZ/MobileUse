@@ -16,9 +16,11 @@ import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import io.github.mimichunterz.mobileuse.protocol.Point
+import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
+import io.github.mimichunterz.mobileuse.protocol.encodeRpcSuccessResponse
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -42,15 +44,34 @@ internal class UiModule : MobileUseModule {
         cancellation: RequestCancellation,
     ): JsonValue {
         return when (method) {
-            GET_TREE -> handleGetTree(UiGetTreeParams.fromJson(JsonObject(params)), cancellation)
+            GET_TREE -> handleGetTree(UiGetTreeParams.fromJson(JsonObject(params)), cancellation).toJson()
             else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported ui method: $method")
+        }
+    }
+
+    override fun handleStream(
+        requestId: String,
+        method: String,
+        params: Map<String, JsonValue>,
+        cancellation: RequestCancellation,
+    ): ByteArray? {
+        if (method != GET_TREE) return null
+        val tree = handleGetTree(UiGetTreeParams.fromJson(JsonObject(params)), cancellation)
+        val estimated = maxOf(0L, (tree.maxLocalId ?: 0).toLong()) * 280L
+        val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()
+        return encodeRpcSuccessResponse(
+            id = requestId,
+            capacity = capacity,
+            checkCancelled = { checkNotCancelled(cancellation) },
+        ) { writer ->
+            tree.writeJson(writer)
         }
     }
 
     private fun handleGetTree(
         params: UiGetTreeParams,
         cancellation: RequestCancellation,
-    ): JsonValue {
+    ): UiGetTreeResult {
         checkNotCancelled(cancellation)
         val deadline = SystemClock.elapsedRealtime() + 2_000L
         fun remaining(): Long {
@@ -145,7 +166,7 @@ internal class UiModule : MobileUseModule {
                 snapCtx.registry.maxIssuedId
             }
         }
-        val result = tree.copy(maxLocalId = maxId).toJson()
+        val result = tree.copy(maxLocalId = maxId)
         if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture expired")
         return result
     }
