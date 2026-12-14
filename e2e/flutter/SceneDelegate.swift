@@ -14,7 +14,7 @@ private final class NativeDemoView: NSObject, FlutterPlatformView {
                 label.text = "\(group) · \(row)"
                 label.textAlignment = .center
                 label.backgroundColor = row == "上"
-                    ? UIColor(red: 0.99, green: 0.91, blue: 0.74, alpha: 1)
+                    ? UIColor(red: 252.0 / 255.0, green: 231.0 / 255.0, blue: 188.0 / 255.0, alpha: 1)
                     : UIColor(red: 0.84, green: 0.92, blue: 0.97, alpha: 1)
                 stack.addArrangedSubview(label)
             }
@@ -24,7 +24,7 @@ private final class NativeDemoView: NSObject, FlutterPlatformView {
             let suffix = scene == "dual" ? " \(page)" : ""
             label.text = "iOS UILabel #\(viewId)\(suffix)"
             label.textAlignment = .center
-            label.backgroundColor = UIColor(red: 0.99, green: 0.91, blue: 0.74, alpha: 1)
+            label.backgroundColor = UIColor(red: 252.0 / 255.0, green: 231.0 / 255.0, blue: 188.0 / 255.0, alpha: 1)
             self.rootView = label
         }
         super.init()
@@ -61,6 +61,7 @@ private final class DemoHostViewController: UIViewController {
     private let scene: String
     private var primaryEngine: FlutterEngine!
     private var primaryVC: FlutterViewController!
+    private var primaryProbe: FlutterMethodChannel?
     private var extraEngine: FlutterEngine?
     private var extraVC: FlutterViewController?
     private var bannerView: UILabel?
@@ -117,14 +118,20 @@ private final class DemoHostViewController: UIViewController {
 
         if scene == "dual" {
             attachExtra(page: "dual-B")
-            signal(SIGUSR1, SIG_IGN)
-            let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
-            source.setEventHandler { [weak self] in
-                self?.restartExtra()
-            }
-            source.resume()
-            signalSource = source
         }
+
+        signal(SIGUSR1, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            if self.scene == "dual" {
+                self.restartExtra()
+            } else {
+                self.primaryProbe?.invokeMethod("advance", arguments: nil)
+            }
+        }
+        source.resume()
+        signalSource = source
     }
 
     override func viewDidLayoutSubviews() {
@@ -196,6 +203,9 @@ private final class DemoHostViewController: UIViewController {
             withId: "native"
         )
         let probe = FlutterMethodChannel(name: "probe", binaryMessenger: engine.binaryMessenger)
+        if engine === primaryEngine {
+            primaryProbe = probe
+        }
         probe.setMethodCallHandler { [weak self] call, result in
             switch call.method {
             case "scene":

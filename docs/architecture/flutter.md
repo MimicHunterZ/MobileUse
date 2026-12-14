@@ -92,4 +92,4 @@ Flutter 的快照编号绑定解码后的节点，未建立到实时 Dart Elemen
 
 ## 6. 验收
 
-[Flutter 设备报告](../../e2e/mobileuse-flutter-demo-review.html) 可对照截图、YAML 和完整 JSON。[局部滚动列表](../../e2e/mobileuse-flutter-demo-review.html#native-clip) 同时验证原生控件完全可见、部分裁剪与整组移出视口三种情况。双引擎用例检查同编号原生视图的归属，重建用例让新引擎延迟 11 秒初始化自定义 Binding 和 Zone，切页用例核对旧记录与新引用。iOS 模拟器端到端脚本 [e2e/flutter/ios.py](../../e2e/flutter/ios.py) 在 iOS 16.0 与 26.5 模拟器上分别覆盖 SwiftPM 与 CocoaPods（含动态与静态链接），验证表单、弹窗遮挡、透明触摸拦截、原生混排、滚动视口裁剪（含离屏未入窗口 `UiKitView`）、原生浮层遮挡 Flutter 以及双引擎延迟重建。运行方式见 [SDK 验收](../../sdk/flutter/README.md#设备验收)。
+[Flutter 设备报告](../../e2e/mobileuse-flutter-demo-review.html) 可对照截图、YAML 和完整 JSON。[局部滚动列表](../../e2e/mobileuse-flutter-demo-review.html#native-clip) 同时验证原生控件完全可见、部分裁剪与整组移出视口三种情况。双引擎用例检查同编号原生视图的归属，重建用例让新引擎延迟 11 秒初始化自定义 Binding 和 Zone，切页用例核对旧记录与新引用。iOS 模拟器端到端脚本 [e2e/flutter/ios.py](../../e2e/flutter/ios.py) 与离线报告（[iOS 16.0 报告](../../e2e/mobileuse-flutter-ios-16.0-review.html)、[iOS 26.5 报告](../../e2e/mobileuse-flutter-ios-26.5-review.html)）覆盖全部 18 个场景（与 Android 同等的 17 项核心场景外加 UIKit 原生浮层遮挡 Flutter），并支持 SwiftPM 与 CocoaPods（动态与静态链接）。运行方式见 [SDK 验收](../../sdk/flutter/README.md#设备验收)。

@@ -60,8 +60,10 @@ MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" python3 e2e/flutter/ios.py
 MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" MUSE_IOS_FLUTTER_PM=cocoapods python3 e2e/flutter/ios.py
 # CocoaPods（静态链接）
 MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" MUSE_IOS_FLUTTER_PM=cocoapods MUSE_IOS_COCOAPODS_LINKAGE=static python3 e2e/flutter/ios.py
+# 生成 iOS 离线评审报告（自动按模拟器系统版本写入 e2e/mobileuse-flutter-ios-<版本>-review.html）
+MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" node e2e/flutter/review-ios.mjs
 ```
 
-脚本构建 [iOS Flutter 示例](../../e2e/flutter/build-ios.sh) 并通过真实 `mused` 与 `muse` CLI 依次验证表单、弹窗遮挡、透明触摸拦截、原生与 `UiKitView` 混排、滚动视口裁剪（含离屏未入窗口 `UiKitView`）、原生浮层遮挡 Flutter 以及双引擎延迟重建。
+脚本构建 [iOS Flutter 示例](../../e2e/flutter/build-ios.sh) 并通过真实 `mused` 与 `muse` CLI 依次验证全部 18 个场景（商品分组、表单与焦点、标准与自定义控件、横纵滚动边界、透明触摸拦截、长列表、透明遮挡、弹窗、底部面板、局部浮层、原生与 `UiKitView` 混排及像素校验、滚动视口裁剪与离屏 `UiKitView`、UIKit 原生浮层遮挡 Flutter、双引擎坐标与延迟重建、切页引用以及超时恢复），并输出 [iOS 16.0 离线报告](../../e2e/mobileuse-flutter-ios-16.0-review.html) 与 [iOS 26.5 离线报告](../../e2e/mobileuse-flutter-ios-26.5-review.html)。
 
 构建两个 Debug APK 后，运行 `node e2e/flutter/review.mjs` 可重新执行 Flutter 用例并生成[离线报告](../../e2e/mobileuse-flutter-demo-review.html)。点击 YAML 的编号定位截图中的节点，点击快照文件名查看同一次采集的完整 JSON。

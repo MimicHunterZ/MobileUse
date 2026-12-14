@@ -1,5 +1,7 @@
+import base64
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -43,16 +45,43 @@ def running_scene(device, scene):
         assert app_id == BUNDLE, launch
         yield int(pid)
     finally:
-        subprocess.run(["xcrun", "simctl", "terminate", device, BUNDLE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            ["xcrun", "simctl", "terminate", device, BUNDLE],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
 
-def capture_when_ready(muse, target, *, timeout=25.0):
+def capture_screenshot_base64(device):
+    with tempfile.NamedTemporaryFile(suffix=".png", dir="/tmp", delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        subprocess.check_call(
+            ["xcrun", "simctl", "io", device, "screenshot", str(path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return base64.b64encode(path.read_bytes()).decode("ascii")
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def capture_when_ready(muse, target, *, device=None, recorder=None, key=None, evidence=None, timeout=25.0):
     deadline = time.monotonic() + timeout
     while True:
         result = muse.raw("tree", *target)
         if result.returncode == 0:
             view = parse_snapshot(result.stdout)
             full = json.loads(Path(view["snapshotPath"]).read_text())
+            if recorder is not None and key is not None:
+                entry = {
+                    "yaml": result.stdout,
+                    "full": full,
+                    "png": capture_screenshot_base64(device),
+                }
+                if evidence is not None:
+                    entry["evidence"] = evidence
+                recorder[key] = entry
             return result.stdout, view, full
         body = json.loads(result.stdout)
         err = body.get("error", {})
@@ -110,71 +139,255 @@ def assert_ids_and_refs(full):
     return nodes
 
 
-def verify_form(muse, target):
-    yaml, view, full = capture_when_ready(muse, target)
+def expand_node(muse, target, node_id, view):
+    expanded = muse("tree", f"@{node_id}", "--full", "--format", "json", *target)
+    assert expanded["snapshotId"] == view["snapshotId"]
+    assert expanded["snapshotPath"] == view["snapshotPath"]
+    assert expanded["tree"][0]["id"] == node_id
+    return expanded["tree"][0]
+
+
+def verify_groups(muse, target, device, recorder):
+    yaml, view, full = capture_when_ready(muse, target, device=device, recorder=recorder, key="groups")
     nodes = assert_ids_and_refs(full)
+    assert len(re.findall(r"ProductCard @", yaml)) == 2, yaml
+    assert re.search(r"\+\d+ folded", yaml), yaml
+    cards = [n for n in nodes if n.get("simpleName") == "ProductCard"]
+    assert len(cards) == 2
+    for idx, card in enumerate(cards):
+        sub = list(walk([card]))
+        texts = [n["text"] for n in sub if n.get("text")]
+        assert texts == ["键盘" if idx == 0 else "鼠标", "¥299", "加入购物车", "详情", "收藏"], texts
+        clickables = [n["simpleName"] for n in sub if "click" in n["actions"]]
+        assert clickables == ["ElevatedButton", "GestureDetector", "TextButton"], clickables
+    hidden_node, = [n for n in nodes if n.get("text") == "保留隐藏内容"]
+    assert (hidden_node.get("visibility") or {}).get("kind") == "hidden"
+    assert "InkWell" not in yaml
+    ink = [n for n in nodes if n.get("simpleName") == "InkWell"][0]
+    found = muse("find", "--class", "InkWell", *target)
+    assert found["snapshotId"] == view["snapshotId"] and found["snapshotPath"] == view["snapshotPath"]
+    assert found["matches"][0]["ref"] == f"@{ink['id']}"
+    assert expand_node(muse, target, ink["id"], view)["simpleName"] == "InkWell"
+    print("groups OK:", len(nodes), "nodes", flush=True)
+
+
+def verify_form(muse, target, device, recorder, pid):
+    def check_fields(yaml, full, focused=None):
+        nodes = assert_ids_and_refs(full)
+        fields = [n for n in nodes if n.get("simpleName") == "TextField"]
+        assert [f.get("hint") for f in fields] == ["邮箱", "姓名", "只读", "停用"], fields
+        for field in fields:
+            hint = field["hint"]
+            editable = hint in ("邮箱", "姓名")
+            disabled = hint == "停用"
+            line = next(l for l in yaml.splitlines() if f"TextField @{field['id']} " in l)
+            assert field["state"]["enabled"] is (not disabled), field
+            assert field["state"].get("focused", False) is (hint == focused), (hint, focused, field)
+            assert ("setText" in field["actions"]) is editable, field
+            assert f'hint="{hint}"' in line
+            assert ("disabled" in line) is disabled
+            assert ("focused" in line) is (hint == focused)
+            assert ("setText" in line) is editable
+        return nodes
+
+    yaml, view, full = capture_when_ready(muse, target, device=device, recorder=recorder, key="form")
+    nodes = check_fields(yaml, full, None)
     assert full["screen"]["unit"] == "px" and "truncated" not in full
     flutter_nodes = [n for n in nodes if n["origin"] == "flutter"]
     assert len(flutter_nodes) > 30, len(flutter_nodes)
-
-    hints = {n.get("hint"): n for n in flutter_nodes if n.get("hint")}
-    assert "setText" in hints["邮箱"]["actions"]
-    assert "setText" in hints["姓名"]["actions"]
-    assert "setText" not in hints["只读"]["actions"]
-    assert not hints["停用"]["state"]["enabled"] and hints["停用"]["actions"] == []
-
+    assert re.search(r"OutlinedButton @\d+ \[disabled[^\n]*\n +.*Text @.*\"禁用\"", yaml), yaml
+    disabled_btn = [n for n in nodes if n.get("simpleName") == "OutlinedButton"][0]
+    assert disabled_btn["actions"] == [] and "text" not in disabled_btn
+    assert re.search(r"Switch @\d+ \[checked", yaml), yaml
+    icon = [n for n in nodes if n.get("simpleName") == "IconButton"][0]
+    assert f"IconButton @{icon['id']} [selected, click" in yaml
     submit_text, = [n for n in flutter_nodes if n.get("text") == "提交"]
     found = muse("find", "提交", "--exact", *target)
     match, = found["matches"]
     assert match["ref"] == f"@{submit_text['id']}"
-    expanded = muse("tree", match["ref"], "--full", "--format", "json", *target)
-    assert expanded["tree"] == [submit_text]
-    assert expanded["snapshotId"] == found["snapshotId"] == view["snapshotId"]
-    print("form OK:", len(nodes), "nodes", flush=True)
+    assert expand_node(muse, target, submit_text["id"], view) == submit_text
+
+    os.kill(pid, signal.SIGUSR1)
+    time.sleep(0.8)
+    yaml_f, _, full_f = capture_when_ready(muse, target, device=device, recorder=recorder, key="focused")
+    check_fields(yaml_f, full_f, "邮箱")
+
+    os.kill(pid, signal.SIGUSR1)
+    time.sleep(0.6)
+    yaml_e, _, full_e = capture_when_ready(muse, target, device=device, recorder=recorder, key="explicit")
+    check_fields(yaml_e, full_e, "姓名")
+    print("form OK:", len(nodes), "nodes (unfocused -> 邮箱 -> 姓名)", flush=True)
 
 
-def verify_dialog(muse, target):
-    _, _, full = capture_when_ready(muse, target)
+def verify_capabilities(muse, target, device, recorder):
+    yaml, view, full = capture_when_ready(muse, target, device=device, recorder=recorder, key="capabilities")
     nodes = assert_ids_and_refs(full)
-    by_id = {n["id"]: n for n in nodes}
-    edits = [n for n in nodes if n.get("simpleName") == "ElevatedButton" and any(c.get("text", "").startswith("编辑 ") for c in walk([n]))]
-    assert len(edits) == 5, len(edits)
-    dialog_root, = [n for n in nodes if n.get("simpleName") == "AlertDialog"]
-    dialog_ids = {n["id"] for n in walk([dialog_root])}
-    barrier_ids = {n["id"] for n in nodes if n.get("simpleName") == "ModalBarrier"}
-    for btn in edits:
-        vis = btn.get("visibility") or {}
-        assert vis.get("kind") == "blocked", btn
-        assert vis["byId"] in dialog_ids or vis["byId"] in barrier_ids, by_id[vis["byId"]]
-    fab, = [n for n in nodes if n.get("simpleName") == "FloatingActionButton"]
-    fab_vis = fab.get("visibility") or {}
-    assert fab_vis.get("kind") == "blocked" and fab_vis["byId"] in barrier_ids, fab_vis
-    save_btn, = [n for n in nodes if n.get("simpleName") == "FilledButton" and any(c.get("text") == "保存" for c in walk([n]))]
-    assert "visibility" not in save_btn and "click" in save_btn["actions"], save_btn
-    print("dialog OK: 5 blocked edits, unblocked save button", flush=True)
+    by_class = lambda name: [n for n in nodes if n.get("simpleName") == name]
+    for name in ("FilledButton", "CupertinoButton"):
+        btn = by_class(name)[0]
+        assert btn["actions"] == ["click"]
+        assert f"{name} @{btn['id']} [click" in yaml
+    custom, = [n for n in nodes if n.get("label") == "自绘"]
+    assert custom["actions"] == ["click", "longClick"]
+    assert f'@{custom["id"]} [label="自绘", click, longClick' in yaml
+    for name in ("Switch", "CupertinoSwitch"):
+        toggle = by_class(name)[0]
+        assert toggle["state"].get("checked") is False
+        assert toggle["actions"] == ["click"]
+        assert f"@{toggle['id']} [unchecked, click" in yaml
+    assert len([n for n in nodes if n["state"].get("checked") is False and "click" in n["actions"]]) == 4
+    editor = by_class("CupertinoTextField")[0]
+    assert "setText" in editor["actions"] and editor["state"].get("focused") is False
+    checks = by_class("Checkbox")
+    assert checks[0]["state"].get("checked") is False
+    assert "checked" not in checks[1]["state"]
+    assert checks[2]["state"].get("enabled") is False and checks[2]["state"].get("checked") is True
+    assert checks[2]["actions"] == []
+    assert re.search(r"50", by_class("Slider")[0].get("value", ""))
+    merged = [n for n in by_class("MergeSemantics") if n["state"].get("checked") is True][0]
+    assert merged["actions"] == ["click"]
+    assert [a for n in walk([expand_node(muse, target, merged["id"], view)]) for a in n["actions"]] == ["click"]
+    excluded = [n for n in by_class("ExcludeSemantics") if any(c.get("text") == "排除语义" for c in walk([n]))][0]
+    assert [a for n in walk([excluded]) for a in n["actions"]] == []
+    card, = [n for n in nodes if n.get("testId") == "card"]
+    assert card["actions"] == ["click", "longClick"]
+    assert [n["simpleName"] for n in walk([card]) if "click" in n["actions"]] == ["GestureDetector", "TextButton"]
+    print("capabilities OK:", len(nodes), "nodes", flush=True)
 
 
-def verify_touch(muse, target):
-    _, _, full = capture_when_ready(muse, target)
+def verify_axes(muse, target, device, recorder, pid):
+    def check_axes(yaml, full):
+        nodes = assert_ids_and_refs(full)
+        for tid in ("horizontal", "vertical", "empty", "short"):
+            host, = [n for n in nodes if n.get("testId") == tid]
+            can_scroll = tid in ("horizontal", "vertical")
+            assert host["state"].get("scrollable") is True, (tid, host)
+            assert host["actions"] == (["scroll"] if can_scroll else []), (tid, host)
+            line = next(l for l in yaml.splitlines() if f"@{host['id']} " in l)
+            assert f'id="{tid}"' in line
+            assert ("scroll" in line) is can_scroll
+        assert len([n for n in nodes if "scroll" in n["actions"]]) == 2
+
+    yaml, _, full = capture_when_ready(muse, target, device=device, recorder=recorder, key="axes")
+    check_axes(yaml, full)
+    assert "横 0" in yaml and "格 0" in yaml
+
+    os.kill(pid, signal.SIGUSR1)
+    time.sleep(0.5)
+    yaml_end, _, full_end = capture_when_ready(muse, target, device=device, recorder=recorder, key="ends")
+    check_axes(yaml_end, full_end)
+    assert "横 7" in yaml_end and "格 17" in yaml_end
+    print("axes OK: start and end scroll actions verified", flush=True)
+
+
+def verify_touch(muse, target, device, recorder, pid):
+    _, view, full = capture_when_ready(muse, target, device=device, recorder=recorder, key="touch")
     nodes = assert_ids_and_refs(full)
-    for label, expect_blocked, expect_inferred in (
-        ("底层 AbsorbPointer", True, True),
-        ("底层 FilledButton", True, False),
-        ("底层 Listener", True, False),
-        ("底层 IgnorePointer", False, None),
+    for name, expect_blocked, expect_inferred in (
+        ("AbsorbPointer", True, True),
+        ("FilledButton", True, False),
+        ("Listener", True, False),
+        ("IgnorePointer", False, None),
     ):
-        btn, = [n for n in nodes if n.get("simpleName") == "FilledButton" and any(c.get("text") == label for c in walk([n]))]
+        btn, = [
+            n
+            for n in nodes
+            if n.get("simpleName") == "FilledButton" and any(c.get("text") == f"底层 {name}" for c in walk([n]))
+        ]
+        assert btn["actions"] == ["click"]
         vis = btn.get("visibility")
         if expect_blocked:
-            assert vis and vis["kind"] == "blocked" and vis["inferred"] is expect_inferred, (label, vis)
+            assert vis and vis["kind"] == "blocked" and vis["byName"] == name and vis["inferred"] is expect_inferred, (
+                name,
+                vis,
+            )
+            blocker = expand_node(muse, target, vis["byId"], view)
+            assert blocker["simpleName"] == name and blocker["visibility"]["kind"] == "hidden"
+            assert blocker["actions"] == []
+            if name == "FilledButton":
+                assert blocker["state"]["enabled"] is False
         else:
-            assert vis is None, (label, vis)
-    print("touch OK: AbsorbPointer/FilledButton/Listener blocked, IgnorePointer clear", flush=True)
+            assert vis is None, (name, vis)
+
+    os.kill(pid, signal.SIGUSR1)
+    time.sleep(0.6)
+    yaml_tapped, _, full_tapped = capture_when_ready(muse, target, device=device, recorder=recorder, key="tapped")
+    assert_ids_and_refs(full_tapped)
+    assert '"已触发 IgnorePointer"' in yaml_tapped, yaml_tapped
+    print("touch OK: blockers verified + pointer dispatch only triggered IgnorePointer", flush=True)
 
 
-def verify_hybrid(muse, target):
-    _, _, full = capture_when_ready(muse, target)
+def verify_list(muse, target, device, recorder):
+    yaml, _, full = capture_when_ready(muse, target, device=device, recorder=recorder, key="list")
     nodes = assert_ids_and_refs(full)
+    list_node = [n for n in nodes if n.get("simpleName") == "ListView"][0]
+    assert list_node["state"].get("scrollable") is True and list_node["actions"] == ["scroll"]
+    assert f"ListView @{list_node['id']} [scroll" in yaml
+    assert [n for n in nodes if n.get("text") == "Item 0"][0]["visibility"]["kind"] == "offscreen"
+    assert not any(n.get("text") == "Item 499" for n in nodes)
+    assert re.search(r"\+\d+ above", yaml) and re.search(r"\+\d+ below", yaml)
+    print("list OK: cached offscreen rows vs unbuilt rows verified", flush=True)
+
+
+def verify_stack(muse, target, device, recorder):
+    yaml, view, full = capture_when_ready(muse, target, device=device, recorder=recorder, key="stack")
+    nodes = assert_ids_and_refs(full)
+    blocker = [n for n in nodes if n.get("simpleName") == "FilledButton"][0]
+    assert f"blocked by @{blocker['id']} (FilledButton)" in yaml
+    assert re.search(r"\+\d+ hidden", yaml)
+    assert "透明拦截" not in yaml
+    assert expand_node(muse, target, blocker["id"], view)["visibility"]["kind"] == "hidden"
+    print("stack OK: hidden transparent blocker resolved", flush=True)
+
+
+def verify_modal_scene(scene, muse, target, device, recorder):
+    yaml, _, full = capture_when_ready(muse, target, device=device, recorder=recorder, key=scene)
+    nodes = assert_ids_and_refs(full)
+    by_id = {n["id"]: n for n in nodes}
+    edits = [
+        n
+        for n in nodes
+        if n.get("simpleName") == "ElevatedButton" and any(c.get("text", "").startswith("编辑 ") for c in walk([n]))
+    ]
+    assert len(edits) == 5, len(edits)
+    blocked_edits = [n for n in edits if (n.get("visibility") or {}).get("kind") == "blocked"]
+    if scene == "overlay":
+        assert len(blocked_edits) > 0, edits
+        assert "浮层操作" in yaml
+    else:
+        assert len(blocked_edits) == 5, edits
+        barrier_ids = {n["id"] for n in nodes if n.get("simpleName") == "ModalBarrier"}
+        if scene == "dialog":
+            dialog_root, = [n for n in nodes if n.get("simpleName") == "AlertDialog"]
+            dialog_ids = {n["id"] for n in walk([dialog_root])}
+            for btn in edits:
+                vis = btn["visibility"]
+                assert vis["byId"] in dialog_ids or vis["byId"] in barrier_ids, by_id[vis["byId"]]
+            fab, = [n for n in nodes if n.get("simpleName") == "FloatingActionButton"]
+            assert fab["visibility"]["kind"] == "blocked" and fab["visibility"]["byId"] in barrier_ids
+            save_btn, = [
+                n
+                for n in nodes
+                if n.get("simpleName") == "FilledButton" and any(c.get("text") == "保存" for c in walk([n]))
+            ]
+            assert "visibility" not in save_btn and "click" in save_btn["actions"]
+            assert "保存修改？" in yaml
+        else:
+            assert any(btn["visibility"]["byId"] in barrier_ids for btn in blocked_edits)
+            apply_btn, = [
+                n
+                for n in nodes
+                if n.get("simpleName") == "FilledButton" and any(c.get("text") == "应用筛选" for c in walk([n]))
+            ]
+            assert "visibility" not in apply_btn and "click" in apply_btn["actions"]
+            assert "应用筛选" in yaml
+    print(f"{scene} OK: {len(blocked_edits)}/5 blocked edits verified", flush=True)
+
+
+def verify_hybrid(muse, target, device, recorder):
+    yaml, _, full = capture_when_ready(muse, target, device=device, recorder=recorder, key="hybrid")
+    nodes = assert_ids_and_refs(full)
+    assert "iOS / Native host" in yaml
     banner, = [n for n in nodes if n.get("testId") == "native-host-banner"]
     assert banner["origin"] == "uikit" and banner["text"] == "iOS / Native host"
     pv_host, = [n for n in nodes if (n.get("ext") or {}).get("platformViewId") == 0]
@@ -185,38 +398,47 @@ def verify_hybrid(muse, target):
     print("hybrid OK: native banner + UiKitView embedded UILabel", native_label["bounds"], flush=True)
 
 
-def verify_native_clip(muse, target):
-    _, _, full = capture_when_ready(muse, target)
+def verify_native_clip(muse, target, device, recorder):
+    yaml, view, full = capture_when_ready(muse, target, device=device, recorder=recorder, key="native-clip")
     nodes = assert_ids_and_refs(full)
     pvs = [n for n in nodes if (n.get("ext") or {}).get("platformViewId") is not None]
     assert len(pvs) == 3, len(pvs)
     labels = {n["text"]: n for n in nodes if n["origin"] == "uikit" and " · " in (n.get("text") or "")}
     assert set(labels.keys()) == {
-        "第一组 · 上", "第一组 · 下",
-        "第二组 · 上", "第二组 · 下",
-        "第三组 · 上", "第三组 · 下",
+        "第一组 · 上",
+        "第一组 · 下",
+        "第二组 · 上",
+        "第二组 · 下",
+        "第三组 · 上",
+        "第三组 · 下",
     }, sorted(labels.keys())
-    assert "visibility" not in labels["第一组 · 上"]
-    assert "visibility" not in labels["第一组 · 下"]
-    assert "visibility" not in labels["第二组 · 上"]
-    assert (labels["第二组 · 下"].get("visibility") or {}).get("kind") == "offscreen"
+    for key in ("第一组 · 上", "第一组 · 下", "第二组 · 上"):
+        assert "visibility" not in labels[key]
+        assert key in yaml
+    for key in ("第二组 · 下", "第三组 · 上", "第三组 · 下"):
+        vis = labels[key].get("visibility") or {}
+        assert vis.get("kind") == "offscreen" and vis.get("direction") == "below", (key, vis)
+        assert key not in yaml
     third_mount, = [n for n in nodes if (n.get("ext") or {}).get("platformViewId") == 2]
     third_stack, = [n for n in walk([third_mount]) if n["origin"] == "uikit" and n["simpleName"] == "UIStackView"]
-    assert third_stack["bounds"]["width"] > 0 and third_stack["bounds"]["height"] > 0 and third_stack["bounds"]["y"] > 0, third_stack["bounds"]
+    assert third_stack["bounds"]["width"] > 0 and third_stack["bounds"]["height"] > 0 and third_stack["bounds"]["y"] > 0
     assert (third_stack.get("visibility") or {}).get("kind") == "offscreen"
-    assert (third_stack.get("visibility") or {}).get("direction") == "below"
-    for key in ("第三组 · 上", "第三组 · 下"):
-        node = labels[key]
-        vis = node.get("visibility") or {}
-        assert vis.get("kind") == "offscreen" and vis.get("direction") == "below", (key, vis)
+    clipped = labels["第二组 · 下"]
+    assert expand_node(muse, target, clipped["id"], view)["text"] == "第二组 · 下"
+    found = muse("find", "第二组 · 下", *target)
+    assert found["matches"][0]["ref"] == f"@{clipped['id']}"
     print("native-clip OK: visible, partial, and detached offscreen UiKitViews verified", flush=True)
 
 
-def verify_native_overlay(muse, target):
-    _, _, full = capture_when_ready(muse, target)
+def verify_native_overlay(muse, target, device, recorder):
+    _, _, full = capture_when_ready(muse, target, device=device, recorder=recorder, key="native-overlay")
     nodes = assert_ids_and_refs(full)
     shield, = [n for n in nodes if n.get("testId") == "native-shield"]
-    submit_btn, = [n for n in nodes if n.get("simpleName") == "FilledButton" and any(c.get("text") == "提交" for c in walk([n]))]
+    submit_btn, = [
+        n
+        for n in nodes
+        if n.get("simpleName") == "FilledButton" and any(c.get("text") == "提交" for c in walk([n]))
+    ]
     vis = submit_btn.get("visibility") or {}
     assert vis.get("kind") == "blocked" and vis.get("byId") == shield["id"], (submit_btn, shield["id"])
     occ = (submit_btn.get("ext") or {}).get("occlusion") or {}
@@ -224,22 +446,32 @@ def verify_native_overlay(muse, target):
     print("native-overlay OK: UIKit shield blocks Flutter button via windowHitTest", flush=True)
 
 
-def verify_dual_and_restart(muse, target, pid):
-    _, _, full = capture_when_ready(muse, target)
-    nodes = assert_ids_and_refs(full)
-    labels = sorted(n["text"] for n in nodes if n["origin"] == "uikit" and (n.get("text") or "").startswith("iOS UILabel #0"))
+def verify_dual_and_restart(muse, target, device, recorder, pid):
+    yaml_dual, view_dual, full_dual = capture_when_ready(muse, target, device=device, recorder=recorder, key="dual")
+    nodes = assert_ids_and_refs(full_dual)
+    labels = sorted(
+        n["text"] for n in nodes if n["origin"] == "uikit" and (n.get("text") or "").startswith("iOS UILabel #0")
+    )
     assert labels == ["iOS UILabel #0 dual-A", "iOS UILabel #0 dual-B"], labels
+    if recorder is not None:
+        recorder["rebuild"] = {
+            "yaml": yaml_dual,
+            "full": full_dual,
+            "png": recorder["dual"]["png"],
+        }
 
     os.kill(pid, signal.SIGUSR1)
-    saw_not_ready = False
+    pending_error = None
     deadline = time.monotonic() + 25.0
     while True:
         proc = muse.raw("tree", *target)
         if proc.returncode != 0:
             body = json.loads(proc.stdout)
             err = body.get("error", {})
-            assert err.get("code") == "NOT_FOUND" and "Flutter snapshot channel not ready" in err.get("message", ""), body
-            saw_not_ready = True
+            assert err.get("code") == "NOT_FOUND" and "Flutter snapshot channel not ready" in err.get("message", ""), (
+                body
+            )
+            pending_error = err
             if time.monotonic() >= deadline:
                 raise AssertionError("Timed out waiting for dual-C recovery")
             time.sleep(0.5)
@@ -247,48 +479,152 @@ def verify_dual_and_restart(muse, target, pid):
         view = parse_snapshot(proc.stdout)
         recovered = json.loads(Path(view["snapshotPath"]).read_text())
         rec_nodes = assert_ids_and_refs(recovered)
-        rec_labels = sorted(n["text"] for n in rec_nodes if n["origin"] == "uikit" and (n.get("text") or "").startswith("iOS UILabel #0"))
+        rec_labels = sorted(
+            n["text"]
+            for n in rec_nodes
+            if n["origin"] == "uikit" and (n.get("text") or "").startswith("iOS UILabel #0")
+        )
         if rec_labels == ["iOS UILabel #0 dual-A", "iOS UILabel #0 dual-C"]:
+            assert view["snapshotId"] != view_dual["snapshotId"]
+            if recorder is not None:
+                recorder["rebuilt"] = {
+                    "yaml": proc.stdout,
+                    "full": recovered,
+                    "png": capture_screenshot_base64(device),
+                    "evidence": pending_error,
+                }
             break
         if time.monotonic() >= deadline:
             raise AssertionError(("dual-C never appeared", rec_labels))
         time.sleep(0.5)
-    assert saw_not_ready, "Expected NOT_FOUND while dual-C delays Binding init by 11s"
+    assert pending_error is not None, "Expected NOT_FOUND while dual-C delays Binding init by 11s"
     print("dual + delayed restart OK: dual-A/dual-B -> NOT_FOUND -> dual-A/dual-C", flush=True)
+
+
+def verify_transition(muse, target, device, recorder, pid):
+    _, view, full = capture_when_ready(muse, target, device=device, recorder=recorder, key="transition")
+    nodes = assert_ids_and_refs(full)
+    old_btn, = [n for n in nodes if n.get("text") == "旧页面"]
+
+    os.kill(pid, signal.SIGUSR1)
+    time.sleep(0.7)
+    assert expand_node(muse, target, old_btn["id"], view)["text"] == "旧页面"
+
+    yaml_nav, _, full_nav = capture_when_ready(muse, target, device=device, recorder=recorder, key="navigated")
+    assert_ids_and_refs(full_nav)
+    assert "新页面" in yaml_nav
+    assert json.loads(Path(view["snapshotPath"]).read_text()) == full
+    stale = muse("tree", f"@{old_btn['id']}", *target, exit_code=3)
+    assert stale["code"] == "STALE_REF", stale
+    print("transition OK: old snapshot readable before refresh, STALE_REF after refresh", flush=True)
+
+
+def verify_timeout(budget, muse, target, device, recorder, pid):
+    key = f"timeout-{budget}"
+    _, _, full = capture_when_ready(muse, target, device=device, recorder=recorder, key=key)
+    nodes = assert_ids_and_refs(full)
+    pause, = [n for n in nodes if n.get("text") == "暂停"]
+
+    os.kill(pid, signal.SIGUSR1)
+    time.sleep(0.15)
+    failed_proc = muse.raw("tree", *target, "--timeout", budget, "--format", "json")
+    assert failed_proc.returncode != 0, failed_proc.stdout
+    failed_body = json.loads(failed_proc.stdout)
+    assert failed_body["error"]["code"] == "TIMEOUT", failed_body
+
+    stale_now = muse("tree", f"@{pause['id']}", *target, exit_code=3)
+    assert stale_now["code"] == "STALE_REF", stale_now
+
+    time.sleep(3.2)
+    stale_after = muse("tree", f"@{pause['id']}", *target, exit_code=3)
+    assert stale_after["code"] == "STALE_REF", stale_after
+
+    _, view_rec, full_rec = capture_when_ready(
+        muse,
+        target,
+        device=device,
+        recorder=recorder,
+        key=f"recovered-{budget}",
+        evidence=failed_body["error"],
+    )
+    assert_ids_and_refs(full_rec)
+    found = muse("find", "暂停", *target)
+    assert found["snapshotId"] == view_rec["snapshotId"] and len(found["matches"]) == 1
+    print(f"timeout-{budget} OK: TIMEOUT -> STALE_REF -> recovered", flush=True)
 
 
 def main():
     device = os.environ["MUSE_IOS_SIMULATOR"]
+    report_path = os.environ.get("MUSE_FLUTTER_IOS_REPORT")
+    recorder = {} if report_path else None
     ensure_built()
     output("xcrun", "simctl", "install", device, str(APP))
 
     with muse_cli_with_env() as muse:
-        for scene, check in (
+        current, = [d for d in muse("devices")["devices"] if d["id"] == device]
+        environment = {
+            "device": current,
+            "xcode": output("xcodebuild", "-version").splitlines()[0],
+            "minOS": "15.0",
+            "system": output("sw_vers", "-productVersion"),
+            "pm": PM,
+        }
+
+        single_scenes = (
+            ("groups", lambda m, t, d, r, _p: verify_groups(m, t, d, r)),
             ("form", verify_form),
-            ("dialog", verify_dialog),
+            ("capabilities", lambda m, t, d, r, _p: verify_capabilities(m, t, d, r)),
+            ("axes", verify_axes),
             ("touch", verify_touch),
-            ("hybrid", verify_hybrid),
-            ("native-clip", verify_native_clip),
-            ("native-overlay", verify_native_overlay),
-        ):
+            ("list", lambda m, t, d, r, _p: verify_list(m, t, d, r)),
+            ("stack", lambda m, t, d, r, _p: verify_stack(m, t, d, r)),
+            ("dialog", lambda m, t, d, r, _p: verify_modal_scene("dialog", m, t, d, r)),
+            ("sheet", lambda m, t, d, r, _p: verify_modal_scene("sheet", m, t, d, r)),
+            ("overlay", lambda m, t, d, r, _p: verify_modal_scene("overlay", m, t, d, r)),
+            ("hybrid", lambda m, t, d, r, _p: verify_hybrid(m, t, d, r)),
+            ("native-clip", lambda m, t, d, r, _p: verify_native_clip(m, t, d, r)),
+            ("native-overlay", lambda m, t, d, r, _p: verify_native_overlay(m, t, d, r)),
+            ("dual", verify_dual_and_restart),
+            ("transition", verify_transition),
+        )
+        for scene, check in single_scenes:
             with running_scene(device, scene) as pid:
                 wait_app(muse, device, BUNDLE, pid)
                 lock = muse("lock", "-d", device)["lockId"]
                 try:
-                    check(muse, ("--app", BUNDLE, "--lock", lock))
+                    check(muse, ("--app", BUNDLE, "--lock", lock), device, recorder, pid)
                 finally:
                     muse("unlock", "--lock", lock)
             wait_app(muse, device, BUNDLE, None)
 
-        with running_scene(device, "dual") as pid:
-            wait_app(muse, device, BUNDLE, pid)
-            lock = muse("lock", "-d", device)["lockId"]
-            try:
-                verify_dual_and_restart(muse, ("--app", BUNDLE, "--lock", lock), pid)
-            finally:
-                muse("unlock", "--lock", lock)
-        wait_app(muse, device, BUNDLE, None)
-    print(f"All iOS Flutter E2E scenes passed on {device}", flush=True)
+        for budget in ("2s", "700ms"):
+            with running_scene(device, "timeout") as pid:
+                wait_app(muse, device, BUNDLE, pid)
+                lock = muse("lock", "-d", device)["lockId"]
+                try:
+                    verify_timeout(budget, muse, ("--app", BUNDLE, "--lock", lock), device, recorder, pid)
+                finally:
+                    muse("unlock", "--lock", lock)
+            wait_app(muse, device, BUNDLE, None)
+
+    if report_path:
+        out = Path(report_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(
+            json.dumps(
+                {
+                    "device": current["model"],
+                    "os": f"iOS {current['osVersion']}",
+                    "osVersion": current["osVersion"],
+                    "environment": environment,
+                    "samples": recorder,
+                },
+                ensure_ascii=False,
+            )
+        )
+        print(f"Wrote raw report to {out}", flush=True)
+
+    print(f"All 18 iOS Flutter E2E scenes passed on {device} (iOS {current['osVersion']})", flush=True)
 
 
 if __name__ == "__main__":

@@ -5,12 +5,16 @@ import 'dart:ui' show DartPluginRegistrant;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 const channel = MethodChannel('probe');
 final nav = GlobalKey<NavigatorState>();
+final defaultFocus = FocusNode();
 final explicitFocus = FocusNode();
+final advanceActions = <FutureOr<void> Function()>[];
+var nextPointerId = 100;
 
 class DemoBinding extends WidgetsFlutterBinding {}
 
@@ -33,6 +37,12 @@ Future<void> main(List<String> args) async {
 }
 
 Future<void> start() async {
+  channel.setMethodCallHandler((call) async {
+    if (call.method == 'advance' && advanceActions.isNotEmpty) {
+      await advanceActions.removeAt(0)();
+    }
+    return null;
+  });
   final scene = await channel.invokeMethod<String>('scene');
   runApp(
     MaterialApp(
@@ -165,20 +175,69 @@ Widget nativeView(String viewType, {Object? creationParams}) {
   );
 }
 
+Future<void> dispatchTouchCenters(List<String> labels) async {
+  final targets = <String, RenderBox>{};
+  void visit(Element element) {
+    if (element.widget is FilledButton) {
+      String? found;
+      void findText(Element child) {
+        if (child.widget is Text) {
+          final data = (child.widget as Text).data;
+          if (data != null && labels.contains(data)) found = data;
+        }
+        child.visitChildren(findText);
+      }
+
+      element.visitChildren(findText);
+      if (found != null) {
+        final render = element.findRenderObject();
+        if (render is RenderBox) targets[found!] = render;
+      }
+    }
+    element.visitChildren(visit);
+  }
+
+  WidgetsBinding.instance.rootElement?.visitChildren(visit);
+  final binding = GestureBinding.instance;
+  final viewId = WidgetsBinding.instance.platformDispatcher.views.first.viewId;
+  for (final label in labels) {
+    final box = targets[label];
+    if (box == null) continue;
+    final pos = box.localToGlobal(box.size.center(Offset.zero));
+    final pointer = nextPointerId++;
+    binding.handlePointerEvent(
+      PointerDownEvent(viewId: viewId, pointer: pointer, position: pos),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    binding.handlePointerEvent(
+      PointerUpEvent(viewId: viewId, pointer: pointer, position: pos),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
+
 Widget page(String scene) {
+  advanceActions.clear();
   switch (scene) {
     case 'transition':
+      void navigate() {
+        nav.currentState!.pushReplacement(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Center(child: Text('新页面'))),
+          ),
+        );
+      }
+      advanceActions.add(navigate);
       return Center(
         child: ElevatedButton(
-          onPressed: () => nav.currentState!.pushReplacement(
-            MaterialPageRoute<void>(
-              builder: (_) => const Scaffold(body: Center(child: Text('新页面'))),
-            ),
-          ),
+          onPressed: navigate,
           child: const Text('旧页面'),
         ),
       );
     case 'timeout':
+      advanceActions.add(
+        () => Timer(const Duration(milliseconds: 50), () => sleep(const Duration(seconds: 3))),
+      );
       return Center(
         child: ElevatedButton(
           onPressed: () => sleep(const Duration(seconds: 3)),
@@ -281,18 +340,24 @@ Widget page(String scene) {
       );
     case 'touch':
       final hits = ValueNotifier<List<String>>([]);
+      final blockers = <Widget>[
+        const AbsorbPointer(child: SizedBox.expand()),
+        const FilledButton(onPressed: null, child: Text('禁用')),
+        Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (_) {},
+          child: const SizedBox.expand(),
+        ),
+        const IgnorePointer(child: SizedBox.expand()),
+      ];
+      advanceActions.add(
+        () => dispatchTouchCenters([
+          for (final blocker in blockers) '底层 ${blocker.runtimeType}',
+        ]),
+      );
       return Column(
         children: [
-          for (final blocker in <Widget>[
-            const AbsorbPointer(child: SizedBox.expand()),
-            const FilledButton(onPressed: null, child: Text('禁用')),
-            Listener(
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: (_) {},
-              child: const SizedBox.expand(),
-            ),
-            const IgnorePointer(child: SizedBox.expand()),
-          ])
+          for (final blocker in blockers)
             SizedBox(
               height: 100,
               child: Stack(
@@ -318,6 +383,12 @@ Widget page(String scene) {
     case 'axes':
       final horizontal = ScrollController();
       final vertical = ScrollController();
+      void jumpToEnd() {
+        for (final c in [horizontal, vertical]) {
+          c.jumpTo(c.position.maxScrollExtent);
+        }
+      }
+      advanceActions.add(jumpToEnd);
       return Column(
         children: [
           SizedBox(
@@ -350,21 +421,23 @@ Widget page(String scene) {
           ),
           SizedBox(height: 60, child: ListView(key: const ValueKey('empty'))),
           FilledButton(
-            onPressed: () {
-              for (final c in [horizontal, vertical]) {
-                c.jumpTo(c.position.maxScrollExtent);
-              }
-            },
+            onPressed: jumpToEnd,
             child: const Text('滚至末尾'),
           ),
         ],
       );
     case 'form':
+      advanceActions
+        ..add(defaultFocus.requestFocus)
+        ..add(explicitFocus.requestFocus);
       return SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
           children: [
-            const TextField(decoration: InputDecoration(hintText: '邮箱')),
+            TextField(
+              focusNode: defaultFocus,
+              decoration: const InputDecoration(hintText: '邮箱'),
+            ),
             TextField(
               focusNode: explicitFocus,
               decoration: const InputDecoration(hintText: '姓名'),
