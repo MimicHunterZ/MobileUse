@@ -2,11 +2,16 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  checkSchema,
   classifyRpcMessage,
   isRpcMessage,
   isSessionHelloParams,
   isUiGetTreeResult,
   type RpcMessage,
+  SdkMethod,
+  type SdkMethodName,
+  UiGetTreeParamsSchema,
+  UiGetTreeResultSchema,
 } from "./index.ts";
 
 const fixturePath = resolve(import.meta.dirname, "../../../protocol/fixtures/contract.json");
@@ -37,7 +42,28 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     expect(isSessionHelloParams(fixture.sessionHello)).toBe(true);
   });
 
-  it("validates uiGetTreeResult fixture with recursive nodes and all visibility variants", () => {
+  it("covers every SDK request separately from session and heartbeat events", () => {
+    const events = [
+      SdkMethod.SESSION_HELLO,
+      SdkMethod.SESSION_WELCOME,
+      SdkMethod.SESSION_REJECT,
+      SdkMethod.PING,
+      SdkMethod.PONG,
+    ] as const;
+    type RequestMethod = Exclude<SdkMethodName, (typeof events)[number]>;
+    type Schema = Parameters<typeof checkSchema>[0];
+    const requests = {
+      [SdkMethod.UI_GET_TREE]: { params: UiGetTreeParamsSchema, result: UiGetTreeResultSchema },
+    } satisfies Record<RequestMethod, { params: Schema; result: Schema }>;
+
+    expect([...events, ...Object.keys(requests)].sort()).toEqual(Object.values(SdkMethod).sort());
+    const request = fixture.rpcMessages[0] as RpcMessage;
+    expect(request).toMatchObject({ method: SdkMethod.UI_GET_TREE });
+    const contract = requests[SdkMethod.UI_GET_TREE];
+    expect(checkSchema(contract.params, "params" in request ? request.params : undefined)).toBe(
+      true,
+    );
+    expect(checkSchema(contract.result, fixture.uiGetTreeResult)).toBe(true);
     expect(isUiGetTreeResult(fixture.uiGetTreeResult)).toBe(true);
   });
 

@@ -61,7 +61,9 @@ private func frame(_ json: String) -> Data {
 
 private func start(_ server: SimulatorServer, hello: SessionHelloParams) async throws -> UInt16 {
     let (ports, continuation) = AsyncStream<UInt16>.makeStream()
-    server.start(hello: hello) { continuation.yield($0) }
+    server.start(sdk: hello.sdk, app: hello.app, device: hello.device, screen: hello.screen) {
+        continuation.yield($0)
+    }
     var iterator = ports.makeAsyncIterator()
     let port = await iterator.next()
     return try #require(port)
@@ -143,7 +145,18 @@ func simulatorSessionGetTreeParamsValidation() async throws {
 
     let client = try Client(port: port)
     defer { close(client.fd) }
-    _ = try client.readMessage()
+    guard case .event(let event) = try client.readMessage() else {
+        Issue.record("Expected session hello")
+        return
+    }
+    #expect(event.method == ProtocolMethods.sessionHello)
+    let params = try JSONEncoder().encode(event.params)
+    let announced = try JSONDecoder().decode(SessionHelloParams.self, from: params)
+    let methods = announced.modules.flatMap { module in
+        module.methods.map { "\(module.name).\($0)" }
+    }
+    try #require(methods == [ProtocolMethods.uiGetTree])
+    let method = try #require(methods.first)
 
     let welcome = frame(#"{"method":"session.welcome","params":{"protocol":1,"daemonVersion":"1","sessionId":"s"}}"#)
     try client.send(welcome)
@@ -162,7 +175,14 @@ func simulatorSessionGetTreeParamsValidation() async throws {
         #expect(response.error.code == .invalidArgs)
     }
 
-    try client.send(frame(#"{"id":"ok","method":"ui.getTree","params":{"includeHidden":false}}"#))
+    try client.send(frame(#"{"id":"bad","method":"ui.unregistered"}"#))
+    guard case .errorResponse(let rejected) = try client.readMessage() else {
+        Issue.record("Expected unsupported method")
+        return
+    }
+    #expect(rejected.error.code == .unsupported)
+
+    try client.send(frame(#"{"id":"ok","method":"\#(method)","params":{"includeHidden":false}}"#))
     guard case .successResponse(let response) = try client.readMessage() else {
         Issue.record("Expected success response")
         return

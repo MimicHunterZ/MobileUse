@@ -32,8 +32,7 @@ func setForeground(_ active: Int32) {
     let device = UIDevice.current
     let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }
-    let hello = SessionHelloParams(
-        protocol: ProtocolConstants.protocolVersion,
+    server.start(
         sdk: SdkInfo(version: MobileUseSDK.version, platform: .ios),
         app: AppInfo(
             id: id,
@@ -47,12 +46,8 @@ func setForeground(_ active: Int32) {
             model: environment["SIMULATOR_MODEL_IDENTIFIER"] ?? device.model,
             simulatorUdid: udid
         ),
-        screen: MobileUseUIKit.screenInfo(scene: scene),
-        modules: [ModuleDescriptor(
-            name: ProtocolMethods.uiModule, version: 1, methods: [ProtocolMethods.uiGetTreeMethod]
-        )]
-    )
-    server.start(hello: hello) { port in
+        screen: MobileUseUIKit.screenInfo(scene: scene)
+    ) { port in
         NSLog("MobileUse: listening on 127.0.0.1:%d", port)
     }
 }

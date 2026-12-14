@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { type AddressInfo, createServer, type Server } from "node:net";
+import { type AddressInfo, createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,7 +7,10 @@ import {
   MusedServer,
   resolveMusePaths,
 } from "@mimichunterz/mobileuse-mused";
+import * as protocol from "@mimichunterz/mobileuse-protocol";
 import {
+  DaemonMethod,
+  type DaemonMethodName,
   type JsonValue,
   PROTOCOL_VERSION,
   SdkMethod,
@@ -90,6 +93,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   let fakeSdkServer: Server;
   let fakeSdkPort: number;
   let daemon: MusedServer;
+  let stopped: Promise<void>;
   const sdkConnections: RpcConnection[] = [];
 
   beforeEach(async () => {
@@ -158,7 +162,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     };
 
     const paths = resolveMusePaths(tmpHome);
-    daemon = new MusedServer({ paths, backend: fakeBackend });
+    stopped = new Promise<void>((resolve) => {
+      daemon = new MusedServer({ paths, backend: fakeBackend, onStopRequested: resolve });
+    });
     await daemon.start();
   });
 
@@ -169,6 +175,85 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     await daemon.stop();
     await new Promise<void>((resolve) => fakeSdkServer.close(() => resolve()));
     rmSync(tmpHome, { recursive: true, force: true });
+  });
+
+  it("dispatches every daemon method with its parameter and result schemas", async () => {
+    const cli = new RpcConnection(createConnection(daemon.paths.socketPath));
+    const checked = new Set<DaemonMethodName>();
+    type Schema = Parameters<typeof protocol.checkSchema>[0];
+    async function request(
+      method: DaemonMethodName,
+      paramsSchema: Schema,
+      params: Record<string, JsonValue>,
+      resultSchema: Schema,
+    ) {
+      const invalid = { ...params, unexpected: true };
+      expect(protocol.checkSchema(paramsSchema, invalid), method).toBe(false);
+      await expect(cli.request(method, invalid), method).rejects.toMatchObject({
+        code: "INVALID_ARGS",
+      });
+      expect(protocol.checkSchema(paramsSchema, params), method).toBe(true);
+      const result = await cli.request(method, params);
+      expect(protocol.validateSchema(resultSchema, result), method).toMatchObject({ ok: true });
+      checked.add(method);
+      return result;
+    }
+
+    try {
+      const device = "emulator-5554";
+      const empty = protocol.EmptyParamsSchema;
+      await request(
+        DaemonMethod.CLI_HELLO,
+        protocol.CliHelloParamsSchema,
+        { protocol: PROTOCOL_VERSION },
+        protocol.CliHelloResultSchema,
+      );
+      await request(DaemonMethod.DAEMON_STATUS, empty, {}, protocol.DaemonStatusResultSchema);
+      await request(DaemonMethod.DEVICES_LIST, empty, {}, protocol.DevicesListResultSchema);
+      await request(
+        DaemonMethod.APPS_LIST,
+        protocol.AppsListParamsSchema,
+        { device },
+        protocol.AppsListResultSchema,
+      );
+      const lease = await request(
+        DaemonMethod.LOCK_ACQUIRE,
+        protocol.LockAcquireParamsSchema,
+        { device, ttl: "1m", note: "contract" },
+        protocol.LockViewSchema,
+      );
+      const lock = (lease as protocol.LockView).lockId;
+      await request(DaemonMethod.LOCK_LIST, empty, {}, protocol.LockListResultSchema);
+      await request(
+        DaemonMethod.TREE_GET,
+        protocol.TreeGetParamsSchema,
+        { lock, format: "yaml" },
+        protocol.TreeGetYamlResultSchema,
+      );
+      await request(
+        DaemonMethod.TREE_GET,
+        protocol.TreeGetParamsSchema,
+        { lock, format: "json" },
+        protocol.TreeGetJsonResultSchema,
+      );
+      await request(
+        DaemonMethod.FIND,
+        protocol.FindParamsSchema,
+        { lock, text: "alice" },
+        protocol.FindResultSchema,
+      );
+      await request(
+        DaemonMethod.LOCK_RELEASE,
+        protocol.LockReleaseParamsSchema,
+        { lock },
+        protocol.LockReleaseResultSchema,
+      );
+      await request(DaemonMethod.DAEMON_STOP, empty, {}, protocol.DaemonStopResultSchema);
+      await stopped;
+      expect([...checked].sort()).toEqual(Object.values(DaemonMethod).sort());
+    } finally {
+      cli.close();
+    }
   });
 
   it("executes devices -> lock -> apps -> tree (yaml/json/subtree) -> unlock", async () => {

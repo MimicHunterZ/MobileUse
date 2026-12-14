@@ -16,7 +16,17 @@ package final class SimulatorServer: @unchecked Sendable {
         self.ports = ports
     }
 
-    package func start(hello: SessionHelloParams, onReady: @Sendable @escaping (UInt16) -> Void) {
+    package func start(
+        sdk: SdkInfo, app: AppInfo, device: DeviceInfo, screen: ScreenInfo,
+        onReady: @Sendable @escaping (UInt16) -> Void
+    ) {
+        let hello = SessionHelloParams(
+            protocol: ProtocolConstants.protocolVersion,
+            sdk: sdk, app: app, device: device, screen: screen,
+            modules: getTree == nil ? [] : [ModuleDescriptor(
+                name: ProtocolMethods.uiModule, version: 1, methods: [ProtocolMethods.uiGetTreeMethod]
+            )]
+        )
         queue.async {
             guard self.listener == nil else { return }
             self.listen(self.ports.lowerBound, hello: hello, onReady: onReady)
