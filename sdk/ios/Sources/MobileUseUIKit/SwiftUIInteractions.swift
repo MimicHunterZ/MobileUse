@@ -163,7 +163,7 @@ private func gestureTree(_ value: Any) -> GestureNodePayload {
 }
 
 func gestureBinding(_ value: Any, gesture: any Gesture) -> JsonValue {
-    let name = String(describing: type(of: value))
+    let name = _typeName(type(of: value), qualified: false)
     let priority: String
     if name.hasSuffix(", HighPriorityGestureCombiner>") || name.hasPrefix("HighPriorityGestureModifier<") {
         priority = "high"

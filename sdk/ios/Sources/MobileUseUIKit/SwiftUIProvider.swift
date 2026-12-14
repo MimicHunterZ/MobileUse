@@ -161,8 +161,10 @@ private enum SwiftUIParser {
     private struct TypeMeta {
         let shortName: String
         let isCustomNameCandidate: Bool
+        let isContentShapeModifier: Bool
         let mount: MountKind?
         let mountInPlatform: MountKind?
+        var isView: Bool?
 
         func mountKind(parent: MountKind?) -> MountKind? {
             parent == .platform ? mountInPlatform : mount
@@ -191,20 +193,34 @@ private enum SwiftUIParser {
     private static func typeMeta(for type: Any.Type) -> TypeMeta {
         let key = ObjectIdentifier(type)
         if let cached = typeCache[key] { return cached }
-        let described = String(describing: type)
+        let described = _typeName(type, qualified: false)
         let shortName = described.prefix { $0 != "<" }.description
-        let isCustomNameCandidate = !shortName.hasPrefix("_") && !String(reflecting: type).hasPrefix("SwiftUI.")
+        let isCustomNameCandidate = !shortName.hasPrefix("_") &&
+            !_typeName(type, qualified: true).hasPrefix("SwiftUI.")
         let meta = TypeMeta(
             shortName: shortName,
             isCustomNameCandidate: isCustomNameCandidate,
+            isContentShapeModifier: shortName == "_ContentShapeModifier",
             mount: MountKind(describedName: described, parent: nil),
-            mountInPlatform: MountKind(describedName: described, parent: .platform)
+            mountInPlatform: MountKind(describedName: described, parent: .platform),
+            isView: nil
         )
         typeCache[key] = meta
         return meta
     }
 
+    private static func isCustomView(type: Any.Type, meta: TypeMeta, value: Any) -> Bool {
+        guard meta.isCustomNameCandidate else { return false }
+        if let cached = meta.isView { return cached }
+        let result = value is any View
+        var updated = meta
+        updated.isView = result
+        typeCache[ObjectIdentifier(type)] = updated
+        return result
+    }
+
     private static func extractFields(_ value: Any) -> NodeFields {
+        if value is Text { return NodeFields() }
         let valueTypeKey = ObjectIdentifier(Swift.type(of: value))
         if skippableStructTypes.contains(valueTypeKey) {
             return NodeFields()
@@ -274,7 +290,9 @@ private enum SwiftUIParser {
             name = meta.shortName
             storage = fields.storage.flatMap(SwiftUIReflection.storageKeyFromStorage)
             allowsHit = fields.allowsHitTesting as? Bool != false
-            shape = value is _ContentShapeModifier<Rectangle> ? nil : value as? any HitShapeModifier
+            shape = meta.isContentShapeModifier && !(value is _ContentShapeModifier<Rectangle>)
+                ? value as? any HitShapeModifier
+                : nil
             mount = meta.mountKind(parent: parentMount)
             hiddenForReuse = fields.isHiddenForReuse as? Bool == true
             testID = fields.storage.flatMap(SwiftUIReflection.identifierFromStorage)
@@ -441,7 +459,7 @@ private enum SwiftUIParser {
         )
         let tagged = draft.testID == nil ? identifierOwner : draft
         let measured = frame == nil ? layoutOwner : draft
-        let isCustomView = meta.isCustomNameCandidate && value is any View
+        let isCustomView = isCustomView(type: type, meta: meta, value: value)
         let currentCustomView = customViewName ?? (isCustomView ? draft.name : nil)
         let gesture = fields.gesture as? any Gesture
         let isButton = gesture != nil && fields.action is () -> Void
@@ -829,7 +847,7 @@ enum SwiftUIReflection {
     }
 
     static func storageKeyFromStorage(_ storage: Any) -> ObjectIdentifier? {
-        guard Mirror(reflecting: storage).displayStyle == .class else { return nil }
+        guard Swift.type(of: storage) is AnyClass else { return nil }
         return ObjectIdentifier(storage as AnyObject)
     }
 
