@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { type AddressInfo, createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ import {
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
+import { checkSnapshot } from "../../../e2e/snapshot.ts";
 import { runCli } from "./index.ts";
 
 const SAMPLE_TREE: UiGetTreeResult = {
@@ -254,6 +255,66 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     } finally {
       cli.close();
     }
+  });
+
+  it("searches and expands folded nodes without refreshing or rewriting the full snapshot", async () => {
+    const paths = resolveMusePaths(tmpHome);
+    const lock = await runCli(["lock"], { paths, env: {} });
+    const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
+    const run = async (...args: string[]) => {
+      const result = await runCli(args, { paths, env });
+      expect(result.exitCode, result.stdout).toBe(0);
+      const view =
+        args[0] === "tree" && !args.includes("--format")
+          ? parseYaml(result.stdout)
+          : JSON.parse(result.stdout).data;
+      checkSnapshot(view, args);
+      return view;
+    };
+    const compact = await run("tree");
+    const { snapshotId, snapshotPath } = compact;
+    const saved = readFileSync(snapshotPath, "utf8");
+    const full = JSON.parse(saved);
+    expect(JSON.stringify(compact.tree)).not.toContain("FrameLayout @");
+    const found = await run("find", "--class", "FrameLayout");
+    expect(found.matches).toMatchObject([{ ref: "@2", parent: "@1" }]);
+    const ref = found.matches[0].ref;
+    const limited = await run("tree", ref, "--depth", "1", "--format", "json");
+    expect(limited.tree[0].children).toBeUndefined();
+    expect(limited.counters[ref].deeper).toBeGreaterThan(0);
+    const expanded = await run("tree", ref, "--full", "--format", "json");
+    expect(expanded.tree).toEqual(full.tree[0].children);
+    for (const view of [found, limited, expanded]) {
+      expect(view).toMatchObject({ snapshotId, snapshotPath });
+    }
+    expect(readFileSync(snapshotPath, "utf8")).toBe(saved);
+    expect(captures).toBe(1);
+
+    const rows = (tree: (string | Record<string, string>)[]) =>
+      checkSnapshot({ snapshotId, snapshotPath, tree }, []);
+    rows([{ 'DecorView @1 [label="blocked by @999"]': "Text @999" }]);
+    expect(() => rows(["DecorView @999"])).toThrow("Unknown row");
+    expect(() => rows(["DecorView @1", "DecorView @1"])).toThrow("Duplicate row");
+    expect(() =>
+      checkSnapshot({ ...found, matches: [{ ...found.matches[0], parent: "@5" }] }, []),
+    ).toThrow();
+    expect(() =>
+      checkSnapshot({ ...found, matches: [{ ...found.matches[0], disabled: true }] }, []),
+    ).toThrow();
+    expect(() => checkSnapshot(limited, ["tree", ref, "--full"])).toThrow();
+    const other = {
+      snapshotId,
+      snapshotPath,
+      tree: [{ "LinearLayout @5 [click]": ["EditText @4"] }],
+    };
+    expect(() => checkSnapshot(other, ["tree", "@5"])).toThrow("Unknown row");
+    expect(() =>
+      checkSnapshot({ ...limited, tree: expanded.tree[0].children }, ["tree", "@4"]),
+    ).toThrow();
+    const [sibling, group] = expanded.tree[0].children;
+    expect(() =>
+      checkSnapshot({ ...limited, tree: [{ ...group, children: [sibling] }] }, ["tree", "@5"]),
+    ).toThrow("Unknown node");
   });
 
   it("executes devices -> lock -> apps -> tree (yaml/json/subtree) -> unlock", async () => {

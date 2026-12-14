@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import shutil
 import signal
 import subprocess
@@ -39,9 +38,7 @@ def capture(device, folder, muse, target, scene, key):
     nodes = list(walk(full["tree"]))
     pages = list(walk(full["pages"]))
     by_id = {node["id"]: node for node in nodes}
-    ids = {n["id"] for n in nodes + pages}
-    assert pages and len(ids) == len(nodes) + len(pages)
-    assert all(int(ref) in ids for ref in re.findall(r"@(\d+)", yaml))
+    assert pages
 
     def query(*args):
         result = muse(*args, *target)

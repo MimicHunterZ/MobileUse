@@ -101,13 +101,13 @@ describe("Android demo App end-to-end", () => {
   const museJson = (...args: string[]) => {
     const res = muse(...args);
     const body = JSON.parse(res.stdout);
-    if (body.ok && (args[0] === "tree" || args[0] === "find")) checkSnapshot(body.data);
+    if (body.ok && (args[0] === "tree" || args[0] === "find")) checkSnapshot(body.data, args);
     return { code: res.code, body };
   };
   const tree = (...args: string[]) => {
     const res = muse("tree", ...args);
     expect(res.code, res.stdout).toBe(0);
-    checkSnapshot(parseYaml(res.stdout));
+    checkSnapshot(parseYaml(res.stdout), args);
     return res.stdout;
   };
   const fullSnapshot = () => {

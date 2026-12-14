@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parse } from "yaml";
+import type { FindResult, TreeGetJsonResult } from "../protocol/schema/daemon.ts";
 import type { PageNode, RawNode } from "../protocol/schema/ui.ts";
 
 function index<T extends { id: number; children?: T[] }>(roots: T[]) {
@@ -36,14 +37,97 @@ export function assertSnapshotIntegrity(full: { tree: RawNode[]; pages?: PageNod
   return { nodes, pages };
 }
 
-export function checkSnapshot(view: { snapshotPath: string; snapshotId: string }) {
+type JsonView = Omit<TreeGetJsonResult, "tree"> & { tree: RawNode[] };
+type YamlRow = string | { [key: string]: string | YamlRow[] };
+type YamlView = { snapshotPath: string; snapshotId: string; tree: YamlRow[]; pages?: YamlRow[] };
+
+function checkRows(rows: YamlRow[], source: Map<number, PageNode | RawNode>) {
+  const seen = new Set<number>();
+  const pending = [...rows];
+  for (const row of pending) {
+    const entries = typeof row === "string" ? [[row, null] as const] : Object.entries(row);
+    assert.equal(entries.length, 1);
+    const entry = entries[0];
+    assert(entry);
+    const [key, value] = entry;
+    if (Array.isArray(value)) for (const child of value) pending.push(child);
+    const match = /^(.*?) @(\d+)(?: \[(.*)\])?$/s.exec(key);
+    assert(match, key);
+    const id = Number(match[2]);
+    const item = source.get(id);
+    assert(item && item.simpleName === match[1], `Unknown row: ${key}`);
+    assert(!seen.has(id), `Duplicate row: ${key}`);
+    seen.add(id);
+    if ("origin" in item) {
+      const meta = (match[3] ?? "").replace(/"(?:\\.|[^"\\])*"/g, "");
+      const blocker = /(?:^|, )blocked\?? by @(\d+)/.exec(meta);
+      assert.equal(
+        blocker?.[1],
+        item.visibility?.kind === "blocked" ? String(item.visibility.byId) : undefined,
+        key,
+      );
+    } else {
+      assert.equal(match[3], item.rootId === undefined ? undefined : `root=@${item.rootId}`, key);
+    }
+  }
+  return seen;
+}
+
+export function checkSnapshot(view: YamlView | JsonView | FindResult, args: string[]) {
   const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
   assert.equal(full.snapshotId, view.snapshotId);
-  return assertSnapshotIntegrity(full);
+  const { nodes, pages } = assertSnapshotIntegrity(full);
+  if ("matches" in view) {
+    const parents = new Map<number, string>();
+    for (const node of nodes.values()) {
+      for (const child of node.children ?? []) parents.set(child.id, `@${node.id}`);
+    }
+    for (const match of view.matches) {
+      const node = nodes.get(Number(match.ref.slice(1)));
+      assert(node && match.ref === `@${node.id}`, match.ref);
+      assert.equal(match.parent, parents.get(node.id), match.ref);
+      assert.equal(match.className, node.simpleName, match.ref);
+      assert.equal(match.disabled, node.state.enabled ? undefined : true, match.ref);
+      assert.deepEqual(match.actions, node.actions, match.ref);
+      for (const key of ["text", "label", "hint", "value", "testId"] as const) {
+        assert.equal(match[key], node[key], match.ref);
+      }
+    }
+    return;
+  }
+
+  const ref = args.find((arg) => /^@\d+$/.test(arg));
+  const id = Number(ref?.slice(1));
+  const root = nodes.get(pages.get(id)?.rootId ?? id);
+  if (ref) {
+    assert(root, ref);
+    assert.equal(view.pages, undefined);
+    assert.equal(view.tree.length, 1, ref);
+  }
+  const scope = root ? index([root]) : nodes;
+  if ("screen" in view) {
+    assert.deepEqual(view.screen, full.screen);
+    assert.deepEqual(view.pages, ref ? undefined : full.pages);
+    if (args.includes("--full") && !args.includes("--depth")) {
+      assert.deepEqual(view.tree, root ? [root] : full.tree);
+      return;
+    }
+    if (root) assert.equal(view.tree[0]?.id, root.id);
+    for (const { children: _, ...node } of index(view.tree).values()) {
+      const original = scope.get(node.id);
+      assert(original, `Unknown node @${node.id}`);
+      const { children: _children, ...expected } = original;
+      assert.deepEqual(node, expected);
+    }
+    return;
+  }
+  if (!ref) assert.equal(checkRows(view.pages ?? [], pages).size, pages.size);
+  const shown = checkRows(view.tree, scope);
+  if (root) assert.equal(shown.values().next().value, root.id);
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const view = parse(readFileSync(0, "utf8"), { strict: true });
-  checkSnapshot(view);
+  checkSnapshot(view, []);
   process.stdout.write(JSON.stringify(view));
 }
