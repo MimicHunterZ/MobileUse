@@ -2,10 +2,9 @@ import json
 import os
 import signal
 import socket
-import subprocess
 from pathlib import Path
 
-from session import YAML, muse_cli, output, running_app, wait_app, walk
+from session import muse_cli, parse_snapshot, output, running_app, wait_app, walk
 
 
 def verify_ids(nodes, pages):
@@ -42,7 +41,7 @@ def verify_rpc(device, bundle, pid):
 def verify(muse, target, pid):
     def read():
         yaml = muse("tree", *target)
-        view = json.loads(subprocess.check_output([YAML, "--single", "--strict", "--json"], input=yaml, text=True))
+        view = parse_snapshot(yaml)
         snapshot = json.loads(Path(view["snapshotPath"]).read_text())
         assert view["snapshotId"] == snapshot["snapshotId"] and "truncated" not in snapshot
         nodes = list(walk(snapshot["tree"]))

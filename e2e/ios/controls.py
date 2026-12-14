@@ -1,14 +1,13 @@
 import json
 import os
-import subprocess
 from pathlib import Path
 
-from session import YAML, muse_cli, running_app, wait_app, walk
+from session import muse_cli, parse_snapshot, running_app, wait_app, walk
 
 
 def verify(muse, target):
     yaml = muse("tree", *target)
-    view = json.loads(subprocess.check_output([YAML, "--single", "--strict", "--json"], input=yaml, text=True))
+    view = parse_snapshot(yaml)
     path = Path(view["snapshotPath"])
     full = json.loads(path.read_text())
     assert "HiddenPhrase" not in path.read_text() + yaml

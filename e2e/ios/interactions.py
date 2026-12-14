@@ -5,7 +5,7 @@ import re
 import shutil
 import subprocess
 
-from session import YAML, muse_cli, wait_app, walk
+from session import muse_cli, parse_snapshot, wait_app, walk
 from startup import BUILD, HERE, build, output
 
 SCENES = ("overlay", "layers", "regions", "shapes", "gestures")
@@ -35,8 +35,7 @@ def collect(device, folder):
                     wait_app(muse, device, bundle, pid)
                     yaml = muse("tree", *target)
                     (folder / f"{scene}.yaml").write_text(yaml)
-                    view = json.loads(subprocess.check_output([YAML, "--single", "--strict", "--json"],
-                                                              input=yaml, text=True))
+                    view = parse_snapshot(yaml)
                     saved = folder / f"{scene}.json"
                     shutil.copyfile(view["snapshotPath"], saved)
                     full = json.loads(saved.read_text())

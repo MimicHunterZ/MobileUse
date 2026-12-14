@@ -14,6 +14,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { describe, expect, it } from "vitest";
+import { assertSnapshotIntegrity } from "../../../e2e/snapshot.ts";
 import {
   type DeviceDiscoveryBackend,
   type DiscoveredSocket,
@@ -120,36 +121,73 @@ describe("RefSpace", () => {
     expect(space.globalize(sampleTree()).roots[0]?.id).toBe(4);
   });
 
-  it("remaps ext.occlusion blocker ids regardless of screen unit", () => {
+  it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])("rejects invalid snapshot id %s", (id) => {
+    expect(() => assertSnapshotIntegrity({ tree: [node(id)] })).toThrow("Invalid id");
+    expect(() =>
+      assertSnapshotIntegrity({ tree: [], pages: [{ id, className: "Page", simpleName: "Page" }] }),
+    ).toThrow("Invalid id");
+  });
+
+  it("checks nested nodes and pages in one id space and only resolves node targets", () => {
+    const page = { id: 7, className: "Page", simpleName: "Page" };
+    const tree = [node(1, { children: [node(5)] })];
+    expect(() => assertSnapshotIntegrity({ tree: [...tree, node(5)] })).toThrow("Duplicate id @5");
+    expect(() => assertSnapshotIntegrity({ tree, pages: [{ ...page, children: [page] }] })).toThrow(
+      "Duplicate id @7",
+    );
+    expect(() => assertSnapshotIntegrity({ tree, pages: [{ ...page, id: 5 }] })).toThrow(
+      "Duplicate id @5",
+    );
+    for (const target of [3, 7]) {
+      expect(() => assertSnapshotIntegrity({ tree, pages: [{ ...page, rootId: target }] })).toThrow(
+        "invalid rootId",
+      );
+      const blocked = node(9, { visibility: { kind: "blocked", byId: target, byName: "Overlay" } });
+      expect(() => assertSnapshotIntegrity({ tree: [...tree, blocked], pages: [page] })).toThrow(
+        "invalid visibility.byId",
+      );
+    }
+  });
+
+  it("preserves page and blocker targets across reference remapping with gaps", () => {
     const space = new RefSpace();
     space.begin(owner);
     space.globalize(sampleTree());
 
     space.begin(owner);
-    const tree: UiGetTreeResult = {
-      screen,
-      roots: [
-        node(1, {
-          children: [
-            node(2, { simpleName: "Overlay" }),
-            node(3, {
-              ext: {
-                occlusion: {
-                  coverage: "partial",
-                  tested: { x: 0, y: 0, width: 10, height: 10 },
-                  remaining: [{ x: 0, y: 0, width: 5, height: 10 }],
-                  blockers: [
-                    { byId: 2, byName: "Overlay", source: "windowHitTest", inferred: false },
-                  ],
-                },
-              },
-            }),
-          ],
-        }),
-      ],
+    const blocker = {
+      byId: 8,
+      byName: "Overlay",
+      source: "windowHitTest",
+      inferred: false,
+    } as const;
+    const occlusion = {
+      coverage: "partial" as const,
+      tested: { x: 0, y: 0, width: 10, height: 10 },
+      remaining: [{ x: 0, y: 0, width: 5, height: 10 }],
+      blockers: [blocker, { ...blocker, byId: 6 }],
     };
-    const globalized = space.globalize(tree);
-    expect(globalized.roots[0]?.children?.[1]?.ext?.occlusion?.blockers[0]?.byId).toBe(5);
+    const roots = [
+      node(1, {
+        visibility: { kind: "blocked", byId: 8, byName: "Overlay" },
+        ext: { occlusion },
+        children: [node(6), node(8)],
+      }),
+    ];
+    const pages = [{ id: 2, className: "Page", simpleName: "Page", rootId: 6 }];
+    assertSnapshotIntegrity({ tree: roots, pages });
+    const global = space.globalize({ screen, roots, pages });
+    const refs = assertSnapshotIntegrity({ tree: global.roots, pages: global.pages });
+    expect(refs.pages.get(5)?.rootId).toBe(9);
+    expect(refs.nodes.get(4)?.visibility).toMatchObject({ byId: 11 });
+    expect(refs.nodes.get(4)?.ext?.occlusion?.blockers.map((b) => b.byId)).toEqual([11, 9]);
+    for (const ref of [...refs.nodes.keys(), ...refs.pages.keys()]) {
+      expect(space.toLocal(owner, ref)).toBe(ref - 3);
+    }
+    occlusion.blockers[1] = { ...blocker, byId: 2 };
+    expect(() => assertSnapshotIntegrity({ tree: roots, pages })).toThrow(
+      "invalid occlusion blocker @2",
+    );
   });
 
   it("rejects invalid ext payloads with PROTOCOL_MISMATCH", () => {

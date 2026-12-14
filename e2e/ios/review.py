@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from interactions import SCENES, predictions
-from session import YAML, muse_cli, wait_app, walk
+from session import muse_cli, parse_snapshot, wait_app, walk
 from startup import BUILD, HERE, build, output
 
 QUERIES = {
@@ -28,7 +28,7 @@ def write(path, data):
 def capture(device, folder, muse, target, scene, key):
     yaml = muse("tree", *target)
     (folder / f"{key}.yaml").write_text(yaml)
-    view = json.loads(subprocess.check_output([YAML, "--single", "--strict", "--json"], input=yaml, text=True))
+    view = parse_snapshot(yaml)
     path = Path(view["snapshotPath"])
     saved = folder / f"{key}.json"
     shutil.copyfile(path, saved)

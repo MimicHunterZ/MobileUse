@@ -11,7 +11,10 @@ from pathlib import Path
 from startup import HERE, build, output
 
 CLI = HERE.parents[1] / "packages/cli/dist/bin.mjs"
-YAML = HERE.parents[1] / "node_modules/.bin/yaml"
+
+
+def parse_snapshot(yaml):
+    return json.loads(subprocess.check_output(["node", HERE.parent / "snapshot.ts"], input=yaml, text=True))
 
 
 @contextmanager
@@ -82,7 +85,7 @@ def walk(nodes):
 def verify_snapshot(muse, bundle, lock):
     target = ("--app", bundle, "--lock", lock)
     yaml = muse("tree", *target)
-    view = json.loads(subprocess.check_output([YAML, "--single", "--strict", "--json"], input=yaml, text=True))
+    view = parse_snapshot(yaml)
     path = Path(view["snapshotPath"])
     full = json.loads(path.read_text())
     assert full["snapshotId"] == view["snapshotId"] and full["capturedAt"] > 0, full
@@ -120,7 +123,7 @@ def verify_snapshot(muse, bundle, lock):
 def verify_swiftui(muse, bundle, lock):
     target = ("--app", bundle, "--lock", lock)
     yaml = muse("tree", *target)
-    view = json.loads(subprocess.check_output([YAML, "--single", "--strict", "--json"], input=yaml, text=True))
+    view = parse_snapshot(yaml)
     full = json.loads(Path(view["snapshotPath"]).read_text())
     assert full["snapshotId"] == view["snapshotId"] and "truncated" not in full
     nodes = list(walk(full["tree"]))

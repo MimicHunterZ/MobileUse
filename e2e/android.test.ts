@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import type { RawNode } from "../protocol/schema/ui.ts";
 import { verifyPixels } from "./flutter/pixels.mjs";
+import { checkSnapshot } from "./snapshot.ts";
 
 /**
  * Structural e2e against the demo App on a real device or emulator.
@@ -99,11 +100,14 @@ describe("Android demo App end-to-end", () => {
   };
   const museJson = (...args: string[]) => {
     const res = muse(...args);
-    return { code: res.code, body: JSON.parse(res.stdout) };
+    const body = JSON.parse(res.stdout);
+    if (body.ok && (args[0] === "tree" || args[0] === "find")) checkSnapshot(body.data);
+    return { code: res.code, body };
   };
   const tree = (...args: string[]) => {
     const res = muse("tree", ...args);
     expect(res.code, res.stdout).toBe(0);
+    checkSnapshot(parseYaml(res.stdout));
     return res.stdout;
   };
   const fullSnapshot = () => {
@@ -685,11 +689,6 @@ describe("Android demo App end-to-end", () => {
         const result = snapshot(key);
         const { full, snapshotId, snapshotPath } = result;
         const nodes = flatten(full.tree);
-        const ids = new Set(nodes.map((n) => n.id));
-        expect(ids.size).toBe(nodes.length);
-        for (const n of nodes) {
-          if (n.visibility?.kind === "blocked") expect(ids.has(n.visibility.byId)).toBe(true);
-        }
         const byClass = (name: string) => nodes.filter((n) => n.simpleName === name);
         const expand = (id: number) => {
           const data = museJson("tree", `@${id}`, "--full", "--format", "json", "--app", app).body

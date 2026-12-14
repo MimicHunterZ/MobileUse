@@ -1,11 +1,10 @@
 import json
 import os
 import signal
-import subprocess
 import time
 from pathlib import Path
 
-from session import YAML, muse_cli, running_app, wait_app, walk
+from session import muse_cli, parse_snapshot, running_app, wait_app, walk
 from startup import BUILD
 
 
@@ -13,7 +12,7 @@ def verify(muse, target, device, step):
     yaml = None
     if step == "initial":
         yaml = muse("tree", *target)
-        snapshot = json.loads(subprocess.check_output([YAML, "--single", "--strict", "--json"], input=yaml, text=True))
+        snapshot = parse_snapshot(yaml)
         assert not any(key in yaml for key in ("bounds", "tested", "remaining", "occlusion"))
     else:
         snapshot = muse("tree", "--format", "json", *target)
