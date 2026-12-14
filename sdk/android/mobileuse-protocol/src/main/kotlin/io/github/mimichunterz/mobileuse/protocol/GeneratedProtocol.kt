@@ -17,6 +17,8 @@ public object ProtocolMethods {
     public const val PING: String = "ping"
     public const val PONG: String = "pong"
     public const val UI_GET_TREE: String = "ui.getTree"
+    public const val UI_MODULE: String = "ui"
+    public const val UI_GET_TREE_METHOD: String = "getTree"
 }
 
 public enum class ErrorCode(public val wireValue: String) {

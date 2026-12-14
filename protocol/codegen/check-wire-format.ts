@@ -24,6 +24,8 @@ export function collectProtocolFieldNames(defs: readonly TypeDef[]): Set<string>
 }
 
 interface StringToken {
+  start: number;
+  end: number;
   line: number;
   content: string;
   raw: boolean;
@@ -213,6 +215,7 @@ class SourceStringLexer {
     while (this.i + hashes < this.len && this.source[this.i + hashes] === "#") hashes += 1;
     if (this.source[this.i + hashes] !== '"') return false;
 
+    const start = this.i;
     const startLine = this.line;
     const isMultiline =
       this.source[this.i + hashes + 1] === '"' && this.source[this.i + hashes + 2] === '"';
@@ -240,7 +243,7 @@ class SourceStringLexer {
       if (this.source.startsWith(closing, this.i)) {
         buf += this.source.slice(chunkStart, this.i);
         this.i += closing.length;
-        this.tokens.push({ line: startLine, content: buf, raw: true });
+        this.tokens.push({ start, end: this.i, line: startLine, content: buf, raw: true });
         return true;
       }
       if (this.source[this.i] === "\n") this.line += 1;
@@ -250,6 +253,7 @@ class SourceStringLexer {
   }
 
   private scanTripleQuotedString(): void {
+    const start = this.i;
     const startLine = this.line;
     this.i += 3;
     let chunkStart = this.i;
@@ -274,7 +278,7 @@ class SourceStringLexer {
         if (this.opts.tripleQuoteSupportsEscapes) {
           buf += this.source.slice(chunkStart, this.i);
           this.i += 3;
-          this.tokens.push({ line: startLine, content: buf, raw: false });
+          this.tokens.push({ start, end: this.i, line: startLine, content: buf, raw: false });
           return;
         }
         // In Kotlin, 4+ consecutive quotes at the end of a raw string belong to content except the last 3.
@@ -284,7 +288,7 @@ class SourceStringLexer {
         }
         buf += this.source.slice(chunkStart, this.i + quoteRun - 3);
         this.i += quoteRun;
-        this.tokens.push({ line: startLine, content: buf, raw: true });
+        this.tokens.push({ start, end: this.i, line: startLine, content: buf, raw: true });
         return;
       }
       if (this.opts.kotlinInterpolation && ch === "$" && this.source[this.i + 1] === "{") {
@@ -300,6 +304,7 @@ class SourceStringLexer {
   }
 
   private scanDoubleQuotedString(): void {
+    const start = this.i;
     const startLine = this.line;
     this.i += 1;
     let chunkStart = this.i;
@@ -330,13 +335,17 @@ class SourceStringLexer {
       if (ch === '"') {
         buf += this.source.slice(chunkStart, this.i);
         this.i += 1;
-        this.tokens.push({ line: startLine, content: buf, raw: false });
+        this.tokens.push({ start, end: this.i, line: startLine, content: buf, raw: false });
         return;
       }
       if (ch === "\n") this.line += 1;
       this.i += 1;
     }
   }
+}
+
+export function sourceStrings(filePath: string, source: string): StringToken[] {
+  return new SourceStringLexer(source, optionsForFile(filePath)).scanAll();
 }
 
 const JSON_KEY_FRAGMENT_RE = /[{,]\s*"([A-Za-z_][A-Za-z0-9_]*)"\s*:/g;
@@ -347,8 +356,7 @@ export function findWireFormatViolationsInSource(
   protocolFields: ReadonlySet<string>,
 ): WireFormatViolation[] {
   const violations: WireFormatViolation[] = [];
-  const lexer = new SourceStringLexer(source, optionsForFile(filePath));
-  for (const token of lexer.scanAll()) {
+  for (const token of sourceStrings(filePath, source)) {
     const normalized = token.raw ? token.content : token.content.replace(/\\"/g, '"');
     JSON_KEY_FRAGMENT_RE.lastIndex = 0;
     for (
@@ -386,11 +394,7 @@ function collectSourceFiles(
   }
 }
 
-export function checkSdkWireFormat(
-  repoRoot: string,
-  defs: readonly TypeDef[],
-): WireFormatViolation[] {
-  const protocolFields = collectProtocolFieldNames(defs);
+export function sdkSourceFiles(repoRoot: string): string[] {
   const files: string[] = [];
 
   collectSourceFiles(resolve(repoRoot, "sdk/ios/Sources"), new Set(["MobileUseProtocol"]), files);
@@ -400,8 +404,16 @@ export function checkSdkWireFormat(
     files,
   );
 
+  return files;
+}
+
+export function checkSdkWireFormat(
+  repoRoot: string,
+  defs: readonly TypeDef[],
+): WireFormatViolation[] {
+  const protocolFields = collectProtocolFieldNames(defs);
   const violations: WireFormatViolation[] = [];
-  for (const file of files) {
+  for (const file of sdkSourceFiles(repoRoot)) {
     const source = readFileSync(file, "utf8");
     const relPath = relative(repoRoot, file);
     violations.push(...findWireFormatViolationsInSource(relPath, source, protocolFields));

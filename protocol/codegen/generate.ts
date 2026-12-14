@@ -7,7 +7,9 @@ import {
   PROTOCOL_SCHEMAS,
   PROTOCOL_VERSION,
   SdkMethod,
+  UiModule,
 } from "../schema/index.ts";
+import { checkMethodNames } from "./check-method-names.ts";
 import { checkSdkWireFormat } from "./check-wire-format.ts";
 import { emitKotlin } from "./emit-kotlin.ts";
 import { emitSwift } from "./emit-swift.ts";
@@ -22,7 +24,7 @@ const constants = {
   maxFrameBytes: MAX_FRAME_BYTES,
   iosSimulatorPortStart: IOS_SIMULATOR_PORT_START,
   iosSimulatorPortEnd: IOS_SIMULATOR_PORT_END,
-  methods: SdkMethod,
+  methods: { ...SdkMethod, UI_MODULE: UiModule.NAME, UI_GET_TREE_METHOD: UiModule.GET_TREE },
 };
 
 const targets = [
@@ -60,6 +62,13 @@ for (const target of targets) {
 }
 
 if (checkOnly) {
+  const methodViolations = checkMethodNames(repoRoot);
+  if (methodViolations.length > 0) {
+    for (const message of methodViolations) console.error(`[codegen:check] ${message}`);
+    drifted = true;
+  } else {
+    console.log("[codegen:check] OK: RPC method names");
+  }
   const wireViolations = checkSdkWireFormat(repoRoot, ir);
   if (wireViolations.length > 0) {
     for (const v of wireViolations) {
@@ -74,6 +83,6 @@ if (checkOnly) {
 }
 
 if (checkOnly && drifted) {
-  console.error("Run `pnpm run codegen` or fix protocol wire format violations above.");
+  console.error("Run `pnpm run codegen` or fix protocol violations above.");
   process.exit(1);
 }

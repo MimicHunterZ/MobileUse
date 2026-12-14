@@ -172,6 +172,9 @@ importers:
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.4
+      rolldown:
+        specifier: 1.4.0
+        version: 1.4.0
       tsdown:
         specifier: ^0.23.9
         version: 0.23.9(typescript@7.0.2)

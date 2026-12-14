@@ -26,7 +26,7 @@ import java.util.concurrent.TimeoutException
 
 /** Discovered through `META-INF/services`; ServiceLoader needs the no-arg constructor. */
 internal class UiModule : MobileUseModule {
-    override val name: String = "ui"
+    override val name: String = ProtocolMethods.UI_MODULE
     override val version: Int = 2
     override val methods: List<String> = listOf(GET_TREE)
 
@@ -178,6 +178,6 @@ internal class UiModule : MobileUseModule {
     }
 
     private companion object {
-        private val GET_TREE = ProtocolMethods.UI_GET_TREE.substringAfter('.')
+        private const val GET_TREE = ProtocolMethods.UI_GET_TREE_METHOD
     }
 }

@@ -48,7 +48,9 @@ func setForeground(_ active: Int32) {
             simulatorUdid: udid
         ),
         screen: MobileUseUIKit.screenInfo(scene: scene),
-        modules: [ModuleDescriptor(name: "ui", version: 1, methods: ["getTree"])]
+        modules: [ModuleDescriptor(
+            name: ProtocolMethods.uiModule, version: 1, methods: [ProtocolMethods.uiGetTreeMethod]
+        )]
     )
     server.start(hello: hello) { port in
         NSLog("MobileUse: listening on 127.0.0.1:%d", port)

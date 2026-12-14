@@ -30,6 +30,7 @@ import {
   type TreeGetParams,
   TreeGetParamsSchema,
   type TreeGetYamlResult,
+  UiModule,
   validateSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -45,6 +46,7 @@ import { serializeTreeJson, serializeTreeYaml, type TreeSnapshot } from "./tree-
 
 export const MUSED_VERSION = "0.1.0";
 
+const daemonMethods = Object.values(DaemonMethod);
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
 /** Leaves room for the SDK's TIMEOUT error to reach the CLI before the CLI's own deadline fires. */
 const SDK_TIMEOUT_MARGIN_MS = 200;
@@ -200,8 +202,8 @@ export class MusedServer {
     | TreeGetJsonResult
     | FindResult
   > {
-    const method = req.method;
-    const noParams = () => parseParams(EmptyParamsSchema, req.params, method);
+    const method = daemonMethods.find((name) => name === req.method);
+    const noParams = () => parseParams(EmptyParamsSchema, req.params, req.method);
 
     switch (method) {
       case DaemonMethod.CLI_HELLO: {
@@ -295,8 +297,8 @@ export class MusedServer {
         return this.handleFind(params, timeoutMs, signal);
       }
 
-      default:
-        throw new RpcProtocolError("UNSUPPORTED", `Unknown mused method: ${method}`);
+      case undefined:
+        throw new RpcProtocolError("UNSUPPORTED", `Unknown mused method: ${req.method}`);
     }
   }
 
@@ -320,12 +322,11 @@ export class MusedServer {
           throw err;
         }
       }
-      const [moduleName, methodName] = SdkMethod.UI_GET_TREE.split(".");
-      const uiModule = app.hello.modules.find((m) => m.name === moduleName);
-      if (!methodName || !uiModule?.methods.includes(methodName)) {
+      const uiModule = app.hello.modules.find((m) => m.name === UiModule.NAME);
+      if (!uiModule?.methods.includes(UiModule.GET_TREE)) {
         throw new RpcProtocolError(
           "UNSUPPORTED",
-          `App ${app.appId} does not declare ui.getTree capability`,
+          `App ${app.appId} does not declare ${SdkMethod.UI_GET_TREE} capability`,
         );
       }
       return fn(app);
@@ -337,7 +338,7 @@ export class MusedServer {
     timeoutMs: number,
     signal: AbortSignal,
   ): Promise<TreeSnapshot> {
-    const focus = app.hello.modules.some((m) => m.name === "ui" && m.version >= 2);
+    const focus = app.hello.modules.some((m) => m.name === UiModule.NAME && m.version >= 2);
     return this.registry.snapshotStore(app).refresh(app.connection, signal, () =>
       app.connection.request(
         SdkMethod.UI_GET_TREE,

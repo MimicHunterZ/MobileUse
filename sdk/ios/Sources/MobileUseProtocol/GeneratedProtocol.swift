@@ -15,6 +15,8 @@ public enum ProtocolMethods {
     public static let ping = "ping"
     public static let pong = "pong"
     public static let uiGetTree = "ui.getTree"
+    public static let uiModule = "ui"
+    public static let uiGetTreeMethod = "getTree"
 }
 
 public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
