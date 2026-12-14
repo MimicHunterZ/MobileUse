@@ -215,7 +215,7 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 ## 7. 设备验收
 
-[端到端测试](../../e2e/android.test.ts) 通过真实 CLI 验证结构、局部展开、搜索、刷新失效、混排坐标与超时恢复。离线报告可点击编号对照截图，查看同一快照的压缩 YAML 与完整 JSON。
+[端到端测试](../../e2e/android.test.ts) 通过真实 CLI 验证结构、局部展开、搜索、刷新失效、混排坐标与超时恢复。[共享断言](../../e2e/snapshot.ts) 读取 `snapshotPath` 的完整 JSON，校验节点和页面编号唯一、页面根和遮挡者引用可解析。压缩 YAML 只核对结构中的引用，正文可包含 `@数字`。搜索和按引用展开使用同一份快照，折叠与限深不改写完整文件。离线报告可点击编号对照截图，查看同一快照的压缩 YAML 与完整 JSON。
 
 - [Android View 与 Compose](../../e2e/mobileuse-android-demo-review.html) 覆盖混排、裁剪、重叠、窗口、适配器和虚拟节点。
 - [Flutter](../../e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../sdk/flutter/README.md#设备验收)。

@@ -31,7 +31,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Compile and test Kotlin & Android SDK modules
         working-directory: sdk/android
-        run: ./gradlew :mobileuse-protocol:test :mobileuse-core:assembleDebug :mobileuse-sdk:assembleDebug :demo-app:assembleDebug
+        run: >-
+          ./gradlew :mobileuse-protocol:test
+          :mobileuse-core:testDebugUnitTest
+          :mobileuse-compose:testDebugUnitTest
+          :mobileuse-sdk:testDebugUnitTest
+          :mobileuse-core:assembleDebug :mobileuse-sdk:assembleDebug :demo-app:assembleDebug
 
   ios:
     name: iOS / Swift SDK
