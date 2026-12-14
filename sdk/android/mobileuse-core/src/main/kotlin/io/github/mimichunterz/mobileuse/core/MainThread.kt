@@ -8,7 +8,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 object MainThread {
-    private const val POLL_INTERVAL_MS = 25L
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun <T> runBlocking(
@@ -37,8 +36,8 @@ object MainThread {
         }
 
         try {
-            while (!latch.await(minOf(cancellation.remainingMs(), POLL_INTERVAL_MS), TimeUnit.MILLISECONDS)) {
-                // Re-check cancellation and remaining budget every 25 ms.
+            while (!latch.await(cancellation.nextPollMs(), TimeUnit.MILLISECONDS)) {
+                // Re-check cancellation and remaining budget between waits.
             }
         } catch (e: MobileUseException) {
             abandoned.set(true)

@@ -31,10 +31,12 @@ class SnapshotContextTest {
         assertFalse(cancellation.isExpired)
         assertTrue(ctx.isActive())
         assertEquals(1_000L, cancellation.remainingMs())
+        assertEquals(25L, cancellation.nextPollMs())
 
         nowNanos += TimeUnit.MILLISECONDS.toNanos(999)
         assertFalse(cancellation.isExpired)
         assertEquals(1L, cancellation.remainingMs())
+        assertEquals(1L, cancellation.nextPollMs())
 
         nowNanos += TimeUnit.MILLISECONDS.toNanos(1)
         assertTrue(cancellation.isExpired)

@@ -138,7 +138,7 @@ internal class UiModule : MobileUseModule {
                     while (!future.isDone) {
                         if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture cancelled")
                         try {
-                            future.get(minOf(cancellation.remainingMs(), 25L), TimeUnit.MILLISECONDS)
+                            future.get(cancellation.nextPollMs(), TimeUnit.MILLISECONDS)
                         } catch (_: TimeoutException) {
                             continue
                         }

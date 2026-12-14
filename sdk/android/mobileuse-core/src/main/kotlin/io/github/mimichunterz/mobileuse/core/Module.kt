@@ -46,11 +46,14 @@ class RequestCancellation internal constructor(
         return maxOf(1L, TimeUnit.NANOSECONDS.toMillis(remainingNanos))
     }
 
+    fun nextPollMs(): Long = minOf(remainingMs(), POLL_INTERVAL_MS)
+
     fun checkActive() {
         remainingMs()
     }
 
     companion object {
+        private const val POLL_INTERVAL_MS = 25L
         const val DEFAULT_TIMEOUT_MS: Long = 10_000L
     }
 }
