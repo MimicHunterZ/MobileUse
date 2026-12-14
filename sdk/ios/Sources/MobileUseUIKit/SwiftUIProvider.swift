@@ -158,6 +158,84 @@ final class ParsedSwiftUINode {
 
 @MainActor
 private enum SwiftUIParser {
+    private struct TypeMeta {
+        let shortName: String
+        let isCustomNameCandidate: Bool
+        let mount: MountKind?
+        let mountInPlatform: MountKind?
+
+        func mountKind(parent: MountKind?) -> MountKind? {
+            parent == .platform ? mountInPlatform : mount
+        }
+    }
+
+    private struct NodeFields {
+        var storage: Any?
+        var allowsHitTesting: Any?
+        var isHiddenForReuse: Any?
+        var root: Any?
+        var content: Any?
+        var text: Any?
+        var gesture: Any?
+        var action: Any?
+
+        var hasAny: Bool {
+            storage != nil || allowsHitTesting != nil || isHiddenForReuse != nil ||
+                root != nil || content != nil || text != nil || gesture != nil || action != nil
+        }
+    }
+
+    private static var typeCache: [ObjectIdentifier: TypeMeta] = [:]
+    private static var skippableStructTypes: Set<ObjectIdentifier> = []
+
+    private static func typeMeta(for type: Any.Type) -> TypeMeta {
+        let key = ObjectIdentifier(type)
+        if let cached = typeCache[key] { return cached }
+        let described = String(describing: type)
+        let shortName = described.prefix { $0 != "<" }.description
+        let isCustomNameCandidate = !shortName.hasPrefix("_") && !String(reflecting: type).hasPrefix("SwiftUI.")
+        let meta = TypeMeta(
+            shortName: shortName,
+            isCustomNameCandidate: isCustomNameCandidate,
+            mount: MountKind(describedName: described, parent: nil),
+            mountInPlatform: MountKind(describedName: described, parent: .platform)
+        )
+        typeCache[key] = meta
+        return meta
+    }
+
+    private static func extractFields(_ value: Any) -> NodeFields {
+        let valueTypeKey = ObjectIdentifier(Swift.type(of: value))
+        if skippableStructTypes.contains(valueTypeKey) {
+            return NodeFields()
+        }
+        var mirror = Mirror(reflecting: value)
+        let originalStyle = mirror.displayStyle
+        if originalStyle == .optional {
+            guard let wrapped = mirror.children.first else { return NodeFields() }
+            mirror = Mirror(reflecting: wrapped.value)
+        }
+        var fields = NodeFields()
+        for child in mirror.children {
+            guard let label = child.label else { continue }
+            switch label {
+            case "storage": fields.storage = child.value
+            case "allowsHitTesting": fields.allowsHitTesting = child.value
+            case "isHiddenForReuse": fields.isHiddenForReuse = child.value
+            case "root": fields.root = child.value
+            case "content": fields.content = child.value
+            case "text": fields.text = child.value
+            case "gesture": fields.gesture = child.value
+            case "action": fields.action = child.value
+            default: break
+            }
+        }
+        if originalStyle == .struct, !fields.hasAny {
+            skippableStructTypes.insert(valueTypeKey)
+        }
+        return fields
+    }
+
     @MainActor
     private final class DraftNode {
         let name: String
@@ -181,8 +259,9 @@ private enum SwiftUIParser {
         var children: [DraftNode] = []
 
         init(
-            type: Any.Type,
+            meta: TypeMeta,
             value: Any,
+            fields: NodeFields,
             enabled: Bool,
             inheritedEnvironment: Bool,
             frame: CGRect?,
@@ -192,17 +271,18 @@ private enum SwiftUIParser {
             self.frame = frame
             self.sharedFrame = sharedFrame
             self.enabled = enabled
-            name = String(describing: type).prefix { $0 != "<" }.description
-            storage = SwiftUIReflection.storageKey(value)
-            allowsHit = SwiftUIReflection.field(value, "allowsHitTesting") as? Bool != false
+            name = meta.shortName
+            storage = fields.storage.flatMap(SwiftUIReflection.storageKeyFromStorage)
+            allowsHit = fields.allowsHitTesting as? Bool != false
             shape = value is _ContentShapeModifier<Rectangle> ? nil : value as? any HitShapeModifier
-            mount = MountKind(type, parent: parentMount)
-            hiddenForReuse = SwiftUIReflection.field(value, "isHiddenForReuse") as? Bool == true
-            testID = SwiftUIReflection.identifier(value)
+            mount = meta.mountKind(parent: parentMount)
+            hiddenForReuse = fields.isHiddenForReuse as? Bool == true
+            testID = fields.storage.flatMap(SwiftUIReflection.identifierFromStorage)
 
             var parsedSlots: [StackSlot] = []
-            if SwiftUIReflection.field(value, "root") is _ZStackLayout,
-               let tuple = SwiftUIReflection.field(value, "content", "value") {
+            if fields.root is _ZStackLayout,
+               let content = fields.content,
+               let tuple = SwiftUIReflection.field(content, "value") {
                 let items = Mirror(reflecting: tuple)
                 if items.displayStyle == .tuple {
                     let declarations = items.children.compactMap { StackSlot($0.value) }
@@ -234,7 +314,8 @@ private enum SwiftUIParser {
             text = parsedText
             label = parsedLabel
             ext = parsedExt
-            if let entries = SwiftUIReflection.field(value, "text", "cache", "entries") {
+            if let textField = fields.text,
+               let entries = SwiftUIReflection.field(textField, "cache", "entries") {
                 textSizes = SwiftUIReflection.metricSizes(entries)
             } else {
                 textSizes = []
@@ -303,9 +384,17 @@ private enum SwiftUIParser {
         coverage: inout LayoutCoverage
     ) throws -> DraftNode {
         try Task.checkCancellation()
-        let mirror = Mirror(reflecting: record)
-        guard let data = mirror.descendant("data") as? [_ViewDebug.Property: Any],
-              let children = mirror.descendant("childData") as? [_ViewDebug.Data],
+        var rawData: [_ViewDebug.Property: Any]?
+        var rawChildren: [_ViewDebug.Data]?
+        for child in Mirror(reflecting: record).children {
+            switch child.label {
+            case "data": rawData = child.value as? [_ViewDebug.Property: Any]
+            case "childData": rawChildren = child.value as? [_ViewDebug.Data]
+            default: break
+            }
+        }
+        guard let data = rawData,
+              let children = rawChildren,
               let type = data[.type] as? Any.Type else {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug record structure")
         }
@@ -338,9 +427,12 @@ private enum SwiftUIParser {
             frame = nil
         }
 
+        let meta = typeMeta(for: type)
+        let fields = extractFields(value)
         let draft = DraftNode(
-            type: type,
+            meta: meta,
             value: value,
+            fields: fields,
             enabled: enabled,
             inheritedEnvironment: environment == nil,
             frame: frame,
@@ -349,11 +441,10 @@ private enum SwiftUIParser {
         )
         let tagged = draft.testID == nil ? identifierOwner : draft
         let measured = frame == nil ? layoutOwner : draft
-        let isCustomView = value is any View && !draft.name.hasPrefix("_") &&
-            !String(reflecting: type).hasPrefix("SwiftUI.")
+        let isCustomView = meta.isCustomNameCandidate && value is any View
         let currentCustomView = customViewName ?? (isCustomView ? draft.name : nil)
-        let isButton = SwiftUIReflection.field(value, "gesture") is any Gesture &&
-            SwiftUIReflection.field(value, "action") is () -> Void
+        let gesture = fields.gesture as? any Gesture
+        let isButton = gesture != nil && fields.action is () -> Void
         if isButton {
             let owner = tagged ?? measured ?? draft
             owner.isButton = true
@@ -362,8 +453,8 @@ private enum SwiftUIParser {
             owner.enabled = enabled
             owner.ext["enabledSource"] = .string("actionEnvironment")
             owner.ext["actionSource"] = .string("gesture+action")
-        } else {
-            draft.ext["gesture"] = gestureBinding(value)
+        } else if let gesture {
+            draft.ext["gesture"] = gestureBinding(value, gesture: gesture)
         }
 
         let unary = children.count == 1
@@ -733,14 +824,17 @@ enum SwiftUIReflection {
     }
 
     static func storageKey(_ value: Any) -> ObjectIdentifier? {
-        guard let storage = field(value, "storage"), Mirror(reflecting: storage).displayStyle == .class else {
-            return nil
-        }
+        guard let storage = field(value, "storage") else { return nil }
+        return storageKeyFromStorage(storage)
+    }
+
+    static func storageKeyFromStorage(_ storage: Any) -> ObjectIdentifier? {
+        guard Mirror(reflecting: storage).displayStyle == .class else { return nil }
         return ObjectIdentifier(storage as AnyObject)
     }
 
-    static func identifier(_ value: Any) -> String? {
-        guard let properties = field(value, "storage", "value", "properties") else { return nil }
+    static func identifierFromStorage(_ storage: Any) -> String? {
+        guard let properties = field(storage, "value", "properties") else { return nil }
         if let id = field(properties, "identifier", "rawValue") as? String { return id }
         guard let storage = field(properties, "storage") else { return nil }
         for entry in Mirror(reflecting: storage).children {

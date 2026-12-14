@@ -45,8 +45,7 @@ struct StackSlot {
 enum MountKind {
     case platform, scroll
 
-    init?(_ type: Any.Type, parent: MountKind?) {
-        let name = String(describing: type)
+    init?(describedName name: String, parent: MountKind?) {
         if name.hasPrefix("SystemScrollView<") || name == "SystemScrollView" {
             self = .scroll
             return

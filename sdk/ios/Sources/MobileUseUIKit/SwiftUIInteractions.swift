@@ -162,8 +162,7 @@ private func gestureTree(_ value: Any) -> GestureNodePayload {
     }
 }
 
-func gestureBinding(_ value: Any) -> JsonValue? {
-    guard let gesture = SwiftUIReflection.field(value, "gesture") as? any Gesture else { return nil }
+func gestureBinding(_ value: Any, gesture: any Gesture) -> JsonValue {
     let name = String(describing: type(of: value))
     let priority: String
     if name.hasSuffix(", HighPriorityGestureCombiner>") || name.hasPrefix("HighPriorityGestureModifier<") {
