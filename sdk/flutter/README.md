@@ -16,13 +16,15 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 保留 `--dev`，让 Flutter 从 Release 依赖图中排除插件。切换构建模式时使用 `flutter build apk --debug` 或 `flutter build apk --release`。在 Flutter 3.47.6 中，`--no-pub` 会复用上次的原生注册文件，可能导致 Release 编译失败或 Debug 缺少插件注册。
 
-### iOS 模拟器（iOS 16+，SwiftPM）
+### iOS 模拟器（iOS 16+，SwiftPM / CocoaPods）
 
-在启用 SwiftPM（Flutter 3.47.6 默认开启）的 Flutter 工程中，添加上述开发依赖即可，宿主无需修改业务代码或配置 `-ObjC`：
+在标准 Flutter 工程（SwiftPM 或 CocoaPods）以及 Add-to-App Flutter Module 中，添加上述开发依赖即可，宿主无需修改业务代码、`Podfile` 或 `-ObjC`：
 
-- `mobileuse_flutter` 的 SwiftPM 清单直接依赖仓库根 [Package.swift](../../Package.swift)，并在插件注册时自动挂接 `FlutterProvider` 与启动模拟器监听。
+- 启用 SwiftPM（Flutter 3.47.6 默认开启）时，`mobileuse_flutter` 通过 [Package.swift](mobileuse_flutter/ios/mobileuse_flutter/Package.swift) 直接依赖仓库根 [Package.swift](../../Package.swift)。
+- 禁用 SwiftPM 或使用 Add-to-App Flutter Module 时，Flutter 自动加载 [mobileuse_flutter.podspec](mobileuse_flutter/ios/mobileuse_flutter.podspec)，在 `pod install` 阶段复用仓库 iOS SDK 源码，兼容 `use_frameworks!`、`use_frameworks! :linkage => :static` 与 `use_modular_headers!`。
+- 两种方式均在插件注册时自动挂接 `FlutterProvider` 并启动模拟器监听；真机和 Release 构建下编译为空壳入口、不启动服务。
 - 使用 `flutter run` 启动 iOS 模拟器时，`TRACK_WIDGET_CREATION` 默认为 `true`。若使用离线命令 `flutter build ios --simulator --debug`，Flutter 工具默认写入 `TRACK_WIDGET_CREATION=false`，需在 `ios/Flutter/Debug.xcconfig` 或 Xcode 构建参数中设置 `TRACK_WIDGET_CREATION=true`，否则本地创建位置与外层控件动作归属不会生效。
-- 当前版本仅支持 SwiftPM 与 Debug iOS 模拟器（真机和 Release 构建中插件编译为空壳入口，不启动服务）；CocoaPods `.podspec` 与 iOS Release 依赖过滤待后续补齐。
+- 当前版本面向 Debug iOS 模拟器；iOS Release 依赖过滤与插件对外发布改造待后续补齐。
 
 ## 查询
 
@@ -48,11 +50,16 @@ node e2e/flutter/check-release.mjs
 
 ### iOS 模拟器验收
 
-验证环境为 macOS（Apple Silicon）、Xcode 26.6、Flutter 3.47.6、Node.js 24、pnpm，以及已启动的 iOS 16.0 或 iOS 26.5 模拟器。
+验证环境为 macOS（Apple Silicon）、Xcode 26.6、CocoaPods 1.17、Flutter 3.47.6、Node.js 24、pnpm，以及已启动的 iOS 16.0 或 iOS 26.5 模拟器。
 
 ```sh
 pnpm run build
+# 默认 SwiftPM
 MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" python3 e2e/flutter/ios.py
+# CocoaPods（动态框架）
+MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" MUSE_IOS_FLUTTER_PM=cocoapods python3 e2e/flutter/ios.py
+# CocoaPods（静态链接）
+MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" MUSE_IOS_FLUTTER_PM=cocoapods MUSE_IOS_COCOAPODS_LINKAGE=static python3 e2e/flutter/ios.py
 ```
 
 脚本构建 [iOS Flutter 示例](../../e2e/flutter/build-ios.sh) 并通过真实 `mused` 与 `muse` CLI 依次验证表单、弹窗遮挡、透明触摸拦截、原生与 `UiKitView` 混排、滚动视口裁剪（含离屏未入窗口 `UiKitView`）、原生浮层遮挡 Flutter 以及双引擎延迟重建。

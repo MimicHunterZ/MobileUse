@@ -1,6 +1,8 @@
 #if DEBUG && os(iOS)
+#if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseProtocol
+#endif
 import UIKit
 
 @MainActor

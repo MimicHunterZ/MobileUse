@@ -1,6 +1,8 @@
 import CoreGraphics
 import Foundation
+#if !MOBILEUSE_SINGLE_MODULE
 import MobileUseProtocol
+#endif
 
 @MainActor
 public final class SnapshotContext {

@@ -1,6 +1,8 @@
 #if DEBUG && (os(macOS) || (os(iOS) && targetEnvironment(simulator)))
 import Foundation
+#if !MOBILEUSE_SINGLE_MODULE
 import MobileUseProtocol
+#endif
 import Network
 
 final class SimulatorSession: @unchecked Sendable {

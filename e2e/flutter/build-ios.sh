@@ -3,12 +3,52 @@ set -eu
 cd "$(dirname "$0")"
 src="$PWD"
 sdk="$(cd ../../sdk && pwd)"
-app="$src/build/ios_snapshot_demo"
+pm="${MUSE_IOS_FLUTTER_PM:-spm}"
+linkage="${MUSE_IOS_COCOAPODS_LINKAGE:-dynamic}"
+
+if [ "$pm" = "cocoapods" ]; then
+    app="$src/build/ios_snapshot_demo_cocoapods"
+else
+    app="$src/build/ios_snapshot_demo"
+fi
+
 flutter create --overwrite --platforms ios --empty --no-pub --org dev.mobileuse "$app"
 cd "$app"
 cp "$src/main.dart" lib/
 cp "$src/SceneDelegate.swift" ios/Runner/SceneDelegate.swift
+
+if [ "$pm" = "cocoapods" ]; then
+    python3 - <<'PY'
+from pathlib import Path
+import re
+p = Path("pubspec.yaml")
+text, n = re.subn(
+    r"(?m)^flutter:\n",
+    "flutter:\n  config:\n    enable-swift-package-manager: false\n",
+    p.read_text(),
+    count=1,
+)
+assert n == 1
+p.write_text(text)
+PY
+fi
+
 flutter pub add --offline --dev mobileuse_flutter --path="$sdk/flutter/mobileuse_flutter" ||
     flutter pub add --dev mobileuse_flutter --path="$sdk/flutter/mobileuse_flutter"
 printf '\nTRACK_WIDGET_CREATION=true\n' >> ios/Flutter/Debug.xcconfig
+
+if [ "$pm" = "cocoapods" ] && [ "$linkage" = "static" ]; then
+    if [ ! -f ios/Podfile ]; then
+        flutter build ios --config-only --simulator --debug
+    fi
+    python3 - <<'PY'
+from pathlib import Path
+p = Path("ios/Podfile")
+text = p.read_text()
+if "use_frameworks! :linkage => :static" not in text:
+    assert "use_frameworks!" in text, text
+    p.write_text(text.replace("use_frameworks!", "use_frameworks! :linkage => :static", 1))
+PY
+fi
+
 flutter build ios --simulator --debug

@@ -1,6 +1,8 @@
 #if DEBUG && os(iOS) && MOBILEUSE_PERFORMANCE
 import Foundation
+#if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
+#endif
 
 @MainActor
 final class PerformanceTrace {

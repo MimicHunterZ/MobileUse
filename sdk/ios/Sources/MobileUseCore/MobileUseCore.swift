@@ -1,5 +1,7 @@
+#if !MOBILEUSE_SINGLE_MODULE
 import MobileUseProtocol
 import MobileUseRuntime
+#endif
 
 public enum MobileUseCore {
     public static let protocolVersion: Int = ProtocolConstants.protocolVersion

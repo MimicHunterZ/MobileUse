@@ -1,6 +1,8 @@
 #if DEBUG && (os(macOS) || (os(iOS) && targetEnvironment(simulator)))
 import Foundation
+#if !MOBILEUSE_SINGLE_MODULE
 import MobileUseProtocol
+#endif
 
 package func encodeTreeResponse(id: String, result: UiGetTreeResult) throws -> Data {
     let estimated = Int64(max(0, result.maxLocalId ?? 0)).multipliedReportingOverflow(by: 280)

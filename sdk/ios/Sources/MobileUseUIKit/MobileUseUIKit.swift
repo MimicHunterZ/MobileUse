@@ -1,4 +1,6 @@
+#if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
+#endif
 
 #if canImport(UIKit)
 import UIKit

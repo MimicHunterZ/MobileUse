@@ -148,12 +148,12 @@ iOS 16.0 和 26.5 的 iPhone 模拟器均通过 [SwiftUI 调试树与语义验�
 - [ ] 真实业务验证：主线程占用、传输量、内存和超时预算
 - [x] SDK 通过 `SnapshotContext.defer` 异步采集与回填，沿用同步 `NodeProvider` 接口（Android 与 iOS）
 - [x] **`mobileuse-flutter`**（Kotlin 半边）：认领 `FlutterView`、坐标换算、`PlatformView` 回交
-- [x] **`sdk/flutter/` pub 包 `mobileuse_flutter`**（Dart 半边 + iOS SwiftPM 桥接）：完整 Element 树 + RenderObject 几何（支持 `px` / `pt`）+ `hitTestInView` 遮挡 + 语义字段 + `RenderAndroidView` / `RenderUiKitView` 识别
-- [x] 纯 Flutter 与内嵌 `PlatformView` 页面设备验收（Android 与 iOS 16.0 / 26.5 模拟器，见 [e2e/flutter/ios.py](../e2e/flutter/ios.py)）
-- [x] 单插件依赖接入，宿主业务代码零修改
+- [x] **`sdk/flutter/` pub 包 `mobileuse_flutter`**（Dart 半边 + iOS SwiftPM / CocoaPods 桥接）：完整 Element 树 + RenderObject 几何（支持 `px` / `pt`）+ `hitTestInView` 遮挡 + 语义字段 + `RenderAndroidView` / `RenderUiKitView` 识别
+- [x] 纯 Flutter 与内嵌 `PlatformView` 页面设备验收（Android 与 iOS 16.0 / 26.5 模拟器，覆盖 SwiftPM 与 CocoaPods，见 [e2e/flutter/ios.py](../e2e/flutter/ios.py)）
+- [x] 单插件依赖接入，宿主业务代码与 `Podfile` 零修改（含 Add-to-App Flutter Module CocoaPods 构建）
 - [x] 启动时机、多引擎及重建验收（Android 与 iOS 16.0 / 26.5 模拟器）
 - [x] Android Debug 与 Release 产物隔离验收
-- [ ] iOS Flutter CocoaPods `.podspec` 兼容（含 Add-to-App Flutter Module）、iOS Release 依赖过滤与[插件对外发布改造](https://github.com/MimicHunterZ/MobileUse/issues/30)
+- [ ] iOS Release 依赖过滤与[插件对外发布改造](https://github.com/MimicHunterZ/MobileUse/issues/30)
 
 ---
 

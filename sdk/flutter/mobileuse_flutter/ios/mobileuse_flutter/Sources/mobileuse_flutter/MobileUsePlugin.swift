@@ -1,6 +1,6 @@
 @preconcurrency import Flutter
 import UIKit
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && os(iOS) && targetEnvironment(simulator) && !MOBILEUSE_SINGLE_MODULE
 import MobileUse
 #endif
 

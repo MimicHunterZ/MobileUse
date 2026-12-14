@@ -13,8 +13,13 @@ sys.path.insert(0, str(HERE.parent / "ios"))
 
 from session import CLI, output, parse_snapshot, wait_app, walk  # noqa: E402
 
-BUNDLE = "dev.mobileuse.iosSnapshotDemo"
-APP = HERE / "build/ios_snapshot_demo/build/ios/iphonesimulator/Runner.app"
+PM = os.environ.get("MUSE_IOS_FLUTTER_PM", "spm")
+if PM == "cocoapods":
+    BUNDLE = "dev.mobileuse.iosSnapshotDemoCocoapods"
+    APP = HERE / "build/ios_snapshot_demo_cocoapods/build/ios/iphonesimulator/Runner.app"
+else:
+    BUNDLE = "dev.mobileuse.iosSnapshotDemo"
+    APP = HERE / "build/ios_snapshot_demo/build/ios/iphonesimulator/Runner.app"
 
 
 def ensure_built():

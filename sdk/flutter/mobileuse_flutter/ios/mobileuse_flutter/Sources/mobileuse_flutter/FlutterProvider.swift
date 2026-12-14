@@ -1,8 +1,10 @@
 #if DEBUG && os(iOS) && targetEnvironment(simulator)
 @preconcurrency import Flutter
 import Foundation
+#if !MOBILEUSE_SINGLE_MODULE
 import MobileUse
 import MobileUseFlutterObjC
+#endif
 import UIKit
 
 @MainActor

@@ -1,6 +1,8 @@
+#if !MOBILEUSE_SINGLE_MODULE
 @_exported import MobileUseCore
 @_exported import MobileUseProtocol
 @_exported import MobileUseUIKit
+#endif
 
 public enum MobileUseSDK {
     public static let version = "0.1.0"
