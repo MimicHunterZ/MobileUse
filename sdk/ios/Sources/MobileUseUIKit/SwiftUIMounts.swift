@@ -106,6 +106,12 @@ final class SwiftUIMounts {
         !destinations.isEmpty
     }
 
+    #if MOBILEUSE_PERFORMANCE
+    var associatedCount: Int {
+        destinations.count + attachedNodes.count
+    }
+    #endif
+
     func nativeNode(for node: ParsedSwiftUINode) -> RawNode? {
         attachedNodes[ObjectIdentifier(node)]
     }

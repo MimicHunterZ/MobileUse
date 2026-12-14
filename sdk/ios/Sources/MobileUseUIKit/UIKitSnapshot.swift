@@ -84,7 +84,7 @@ extension MobileUseUIKit {
             mounts: nil
         )
         #if MOBILEUSE_PERFORMANCE
-        let roots = try trace.measure(\.windowsNs) {
+        let roots = try trace.withOwner(.uikit) {
             try windows.compactMap {
                 try reader.visit($0, source: nil, traversal: rootTraversal, parent: .root, mounts: nil)
             }
@@ -184,9 +184,22 @@ final class SnapshotReader {
         ) { [weak self] child, childTraversal in
             guard let self else { return nil }
             guard let object = child as? NSObject else { return nil }
+            #if MOBILEUSE_PERFORMANCE
+            return try self.withOwner(.uikit) {
+                try self.visit(object, source: nil, traversal: childTraversal, parent: parent, mounts: mounts)
+            }
+            #else
             return try self.visit(object, source: nil, traversal: childTraversal, parent: parent, mounts: mounts)
+            #endif
         }
     }
+
+    #if MOBILEUSE_PERFORMANCE
+    private func withOwner<T>(_ owner: PerformanceTrace.Owner, _ work: () throws -> T) rethrows -> T {
+        guard let trace else { return try work() }
+        return try trace.withOwner(owner, work)
+    }
+    #endif
 
     func page(_ controller: UIViewController) throws -> PageNode? {
         try Task.checkCancellation()
@@ -234,7 +247,13 @@ final class SnapshotReader {
             let previousParent = activeParentContext
             activeParentContext = parent
             defer { activeParentContext = previousParent }
+            #if MOBILEUSE_PERFORMANCE
+            let node = try withOwner(.provider(provider.id)) {
+                try provider.snapshot(mount: view, ctx: ctx, traversal: traversal)
+            }
+            #else
             let node = try provider.snapshot(mount: view, ctx: ctx, traversal: traversal)
+            #endif
             if let node, mounts?.attach(node, for: view) == true { return nil }
             return node
         }
@@ -298,8 +317,18 @@ final class SnapshotReader {
                 parent: control.context,
                 mounts: childMounts
             )
-            children = try view.subviews.compactMap {
-                try visit($0, source: nil, traversal: childTraversal, parent: control.context, mounts: childMounts)
+            if !view.subviews.isEmpty {
+                #if MOBILEUSE_PERFORMANCE
+                children = try withOwner(.uikit) {
+                    try view.subviews.compactMap {
+                        try visit($0, source: nil, traversal: childTraversal, parent: control.context, mounts: childMounts)
+                    }
+                }
+                #else
+                children = try view.subviews.compactMap {
+                    try visit($0, source: nil, traversal: childTraversal, parent: control.context, mounts: childMounts)
+                }
+                #endif
             }
             children += try extraChildren(childClip, hidden)
         } else {

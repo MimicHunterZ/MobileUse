@@ -39,13 +39,14 @@ public final class SwiftUIProvider: NodeProvider {
             throw CaptureError(.unsupported, "SwiftUI debug records unavailable for mounted host")
         }
         #if MOBILEUSE_PERFORMANCE
-        let trees = try trace?.measure(\.swiftuiParseNs) { try SwiftUIParser.parse(records) }
-            ?? SwiftUIParser.parse(records)
+        let trees = try trace?.measure(\.swiftuiParseNs) { try SwiftUIParser.parse(records, trace: trace) }
+            ?? SwiftUIParser.parse(records, trace: nil)
         let mounts = SwiftUIMounts()
         if let trace {
             try trace.measure(\.swiftuiMountsNs) {
                 try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
             }
+            trace.swiftuiMountCount += mounts.associatedCount
         } else {
             try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
         }
@@ -538,10 +539,25 @@ private enum SwiftUIParser {
         var sawPosition = false
         var sawSize = false
         var firstPartialType: Any.Type?
+        #if MOBILEUSE_PERFORMANCE
+        var recordCount = 0
+        #endif
     }
 
+    #if MOBILEUSE_PERFORMANCE
+    static func parse(_ records: [_ViewDebug.Data], trace: PerformanceTrace?) throws -> [ParsedSwiftUINode] {
+        var coverage = LayoutCoverage()
+        defer { trace?.swiftuiRecords += coverage.recordCount }
+        return try parse(records, coverage: &coverage)
+    }
+    #else
     static func parse(_ records: [_ViewDebug.Data]) throws -> [ParsedSwiftUINode] {
         var coverage = LayoutCoverage()
+        return try parse(records, coverage: &coverage)
+    }
+    #endif
+
+    private static func parse(_ records: [_ViewDebug.Data], coverage: inout LayoutCoverage) throws -> [ParsedSwiftUINode] {
         let nodes = try records.map { record in
             try read(
                 record,
@@ -573,6 +589,9 @@ private enum SwiftUIParser {
         coverage: inout LayoutCoverage
     ) throws -> DraftNode {
         try Task.checkCancellation()
+        #if MOBILEUSE_PERFORMANCE
+        coverage.recordCount += 1
+        #endif
         var rawData: [_ViewDebug.Property: Any]?
         var rawChildren: [_ViewDebug.Data]?
         for child in Mirror(reflecting: record).children {

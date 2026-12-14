@@ -6,10 +6,19 @@ import Network
 final class SimulatorSession: @unchecked Sendable {
     private static let defaultCaptureTimeoutMs = 10_000
 
+    private struct PendingRequest {
+        let token: UUID
+        let task: Task<Void, Never>
+        #if MOBILEUSE_PERFORMANCE
+        let receivedAt: UInt64
+        let decodeNs: UInt64
+        #endif
+    }
+
     let connection: NWConnection
     private let queue: DispatchQueue
     private let getTree: GetTree?
-    private var requests: [String: (token: UUID, task: Task<Void, Never>)] = [:]
+    private var requests: [String: PendingRequest] = [:]
     private var welcomed = false
 
     init(connection: NWConnection, queue: DispatchQueue, getTree: GetTree?) {
@@ -82,30 +91,68 @@ final class SimulatorSession: @unchecked Sendable {
         case .request(let request):
             try startCapture(request)
         case .cancel(let cancel):
-            requests.removeValue(forKey: cancel.id)?.task.cancel()
+            if let request = requests.removeValue(forKey: cancel.id) {
+                request.task.cancel()
+                #if MOBILEUSE_PERFORMANCE
+                emitRpc(id: cancel.id, status: "cancelled", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
+                #endif
+            }
         default:
             throw InvalidMessage()
         }
     }
 
     private func startCapture(_ request: RpcRequest) throws {
+        #if MOBILEUSE_PERFORMANCE
+        let receivedAt = DispatchTime.now().uptimeNanoseconds
+        #endif
         let id = request.id
         guard !id.isEmpty, requests[id] == nil else { throw InvalidMessage() }
         guard request.method == ProtocolMethods.uiGetTree, let getTree else {
-            return try sendError(id, RpcError(code: .unsupported, message: "Unsupported method: \(request.method)"))
+            try sendError(id, RpcError(code: .unsupported, message: "Unsupported method: \(request.method)"))
+            #if MOBILEUSE_PERFORMANCE
+            emitRpc(id: id, status: "error", decodeNs: 0, receivedAt: receivedAt)
+            #endif
+            return
         }
         let params = request.params ?? [:]
         let timeoutMs = request.timeoutMs ?? Self.defaultCaptureTimeoutMs
+        #if MOBILEUSE_PERFORMANCE
+        var decodeNs: UInt64 = 0
+        let options: UiGetTreeParams?
+        if timeoutMs > 0 {
+            let decodeStarted = DispatchTime.now().uptimeNanoseconds
+            options = try Self.decodeGetTreeParams(params)
+            decodeNs = DispatchTime.now().uptimeNanoseconds - decodeStarted
+        } else {
+            options = nil
+        }
+        guard let options else {
+            try sendError(id, RpcError(code: .invalidArgs, message: "Invalid ui.getTree request"))
+            emitRpc(id: id, status: "error", decodeNs: decodeNs, receivedAt: receivedAt)
+            return
+        }
+        #else
         guard timeoutMs > 0, let options = try Self.decodeGetTreeParams(params) else {
             return try sendError(id, RpcError(code: .invalidArgs, message: "Invalid ui.getTree request"))
         }
+        #endif
         let token = UUID()
         let deadline = DispatchTime.now() + .milliseconds(timeoutMs)
         let task = Task { [weak self, queue] in
             let response: Result<Data, CaptureError>
             do {
                 try Task.checkCancellation()
+                #if MOBILEUSE_PERFORMANCE
+                let dispatchedAt = DispatchTime.now().uptimeNanoseconds
+                let tree = try await PerformanceContext.$requestId.withValue(id) {
+                    try await PerformanceContext.$mainDispatchedAt.withValue(dispatchedAt) {
+                        try await getTree(options)
+                    }
+                }
+                #else
                 let tree = try await getTree(options)
+                #endif
                 try Task.checkCancellation()
                 #if MOBILEUSE_PERFORMANCE
                 let started = DispatchTime.now().uptimeNanoseconds
@@ -115,7 +162,7 @@ final class SimulatorSession: @unchecked Sendable {
                 let duration = DispatchTime.now().uptimeNanoseconds - started
                 var usage = rusage()
                 precondition(getrusage(RUSAGE_SELF, &usage) == 0)
-                let record = "encode \(duration) \(payload.count + 4) \(usage.ru_maxrss)\n"
+                let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.count + 4) maxRSS=\(usage.ru_maxrss)\n"
                 FileHandle.standardOutput.write(Data(record.utf8))
                 #endif
                 guard payload.count <= ProtocolConstants.maxFrameBytes else {
@@ -132,7 +179,11 @@ final class SimulatorSession: @unchecked Sendable {
                 self?.finish(id, token: token, response: response, deadline: deadline)
             }
         }
-        requests[id] = (token, task)
+        #if MOBILEUSE_PERFORMANCE
+        requests[id] = PendingRequest(token: token, task: task, receivedAt: receivedAt, decodeNs: decodeNs)
+        #else
+        requests[id] = PendingRequest(token: token, task: task)
+        #endif
         queue.asyncAfter(deadline: deadline) { [weak self] in
             self?.finish(id, token: token, response: nil, deadline: deadline)
         }
@@ -156,16 +207,40 @@ final class SimulatorSession: @unchecked Sendable {
         do {
             guard let response, .now() < deadline else {
                 request.task.cancel()
-                return try sendError(id, RpcError(code: .timeout, message: "Capture timed out"))
+                try sendError(id, RpcError(code: .timeout, message: "Capture timed out"))
+                #if MOBILEUSE_PERFORMANCE
+                emitRpc(id: id, status: "timeout", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
+                #endif
+                return
             }
             switch response {
-            case .success(let data): try send(data)
-            case .failure(let error): try sendError(id, error.error)
+            case .success(let data):
+                try send(data)
+                #if MOBILEUSE_PERFORMANCE
+                emitRpc(id: id, status: "ok", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
+                #endif
+            case .failure(let error):
+                try sendError(id, error.error)
+                #if MOBILEUSE_PERFORMANCE
+                emitRpc(id: id, status: "error", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
+                #endif
             }
         } catch {
+            #if MOBILEUSE_PERFORMANCE
+            emitRpc(id: id, status: "error", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
+            #endif
             connection.cancel()
         }
     }
+
+    #if MOBILEUSE_PERFORMANCE
+    private func emitRpc(id: String, status: String, decodeNs: UInt64, receivedAt: UInt64) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        let totalNs = now > receivedAt ? now - receivedAt : 0
+        let record = "rpc id=\(id) status=\(status) decode=\(decodeNs) total=\(totalNs)\n"
+        FileHandle.standardOutput.write(Data(record.utf8))
+    }
+    #endif
 
     private func sendError(_ id: String, _ error: RpcError) throws {
         try send(.errorResponse(RpcErrorResponse(id: id, error: error)))
