@@ -414,6 +414,9 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     const cli = new RpcConnection(cliSocket);
 
     try {
+      await expect(cli.request("test.unhandled", {})).rejects.toMatchObject({
+        code: "UNSUPPORTED",
+      });
       const lock = (await cli.request(DaemonMethod.LOCK_ACQUIRE, {})) as { lockId: string };
 
       const treeA = (await cli.request(DaemonMethod.TREE_GET, {
