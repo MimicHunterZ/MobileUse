@@ -152,6 +152,6 @@ SDK 方法使用 `<module>.<method>` 命名。[协议错误码](../protocol/sche
 - `pnpm run check:layers` 按[模块依赖表](../scripts/check-layers.ts)检查 TypeScript 工作区依赖与生产代码导入、Gradle 工程依赖和 SwiftPM 目标依赖。跨包引用使用公开入口，`packages/protocol` 可直接导入 `protocol/schema`。
 - `pnpm run check:capabilities` 按 [ADR 0006](adr/0006-control-capabilities.md) 检查 Kotlin、Swift 和 Dart 采集代码中直接根据类名或组件类型写入状态和动作的分支。[检查器](../scripts/check-capabilities.ts) 识别局部类名别名，不追踪跨函数的数据流。
 
-[CI](../.github/workflows/ci.yml) 运行上述检查、Android 协议模块测试、Core、Compose 和 SDK 的 Debug 单元测试，以及 SwiftPM 测试。[守护进程契约测试](../packages/cli/src/e2e.test.ts) 通过 Unix socket 逐一验证方法的参数和返回值。Android 从服务注册项加载模块并验证普通和流式分发，iOS 通过 TCP 握手读取实际声明的方法并发起请求。
+[CI](../.github/workflows/ci.yml) 运行上述检查、Android 协议模块测试、Core、Compose 和 SDK 的 Debug 单元测试、Flutter Dart 静态分析与 Android 桥接编译，以及 SwiftPM 测试。[守护进程契约测试](../packages/cli/src/e2e.test.ts) 通过 Unix socket 逐一验证方法的参数和返回值。Android 从服务注册项加载模块并验证普通和流式分发，iOS 通过 TCP 握手读取实际声明的方法并发起请求。
 
 [Android 与 Flutter 设备端到端用例](../e2e/android.test.ts)和 [iOS 双版本验收](research/ios-validation.md#双版本快照报告)通过真实 CLI 和 Debug App 验证行为。iOS 15.0 的模拟器和真机目标只做编译验证，运行覆盖与开销见[交付记录](research/ios-performance.md)。[离线报告](../e2e/review.mjs) 把同一次采集的 YAML、完整 JSON 与对应设备截图放在一起，按引用查看节点。
