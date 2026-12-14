@@ -1,6 +1,5 @@
 package io.github.mimichunterz.mobileuse.sdk
 
-import android.os.SystemClock
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.MobileUseException
@@ -62,7 +61,7 @@ internal class UiModule : MobileUseModule {
         return encodeRpcSuccessResponse(
             id = requestId,
             capacity = capacity,
-            checkCancelled = { checkNotCancelled(cancellation) },
+            checkCancelled = cancellation::checkActive,
         ) { writer ->
             tree.writeJson(writer)
         }
@@ -72,17 +71,10 @@ internal class UiModule : MobileUseModule {
         params: UiGetTreeParams,
         cancellation: RequestCancellation,
     ): UiGetTreeResult {
-        checkNotCancelled(cancellation)
-        val deadline = SystemClock.elapsedRealtime() + 2_000L
-        fun remaining(): Long {
-            checkNotCancelled(cancellation)
-            val ms = deadline - SystemClock.elapsedRealtime()
-            if (ms <= 0) throw MobileUseException(ErrorCode.TIMEOUT, "Capture timed out")
-            return ms
-        }
+        cancellation.checkActive()
         lateinit var snapCtx: SnapshotContext
-        val tree = MainThread.runBlocking(remaining()) { abandoned ->
-            checkNotCancelled(cancellation)
+        val tree = MainThread.runBlocking(cancellation) { abandoned ->
+            cancellation.checkActive()
             if (!ctx.foregroundTracker.isForeground) {
                 throw MobileUseException(
                     ErrorCode.APP_NOT_FOREGROUND,
@@ -95,9 +87,7 @@ internal class UiModule : MobileUseModule {
             val screenRect = RectPx(0, 0, screen.width, screen.height)
             val registry = ctx.registry
             registry.beginSnapshot()
-            snapCtx = SnapshotContext(registry, includeHidden, cancellation) {
-                abandoned() || SystemClock.elapsedRealtime() >= deadline
-            }
+            snapCtx = SnapshotContext(registry, includeHidden, cancellation, abandoned)
             val windowRoots = WindowRoots.activeWindowRoots(ctx.foregroundTracker)
             if (windowRoots.isEmpty()) {
                 throw MobileUseException(
@@ -128,7 +118,7 @@ internal class UiModule : MobileUseModule {
             }
             if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture cancelled")
             val pages = PageCollector.collect(ctx.foregroundTracker, registry)
-            checkNotCancelled(cancellation)
+            cancellation.checkActive()
             UiGetTreeResult(
                 screen = screen.copy(
                     windowOrigin = origin,
@@ -148,7 +138,7 @@ internal class UiModule : MobileUseModule {
                     while (!future.isDone) {
                         if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture cancelled")
                         try {
-                            future.get(minOf(remaining(), 25L), TimeUnit.MILLISECONDS)
+                            future.get(minOf(cancellation.remainingMs(), 25L), TimeUnit.MILLISECONDS)
                         } catch (_: TimeoutException) {
                             continue
                         }
@@ -158,7 +148,7 @@ internal class UiModule : MobileUseModule {
             } finally {
                 pending.forEach { it.cancel(false) }
             }
-            maxId = MainThread.runBlocking(remaining()) {
+            maxId = MainThread.runBlocking(cancellation) {
                 for (merge in merges) {
                     if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
                     merge()
@@ -169,12 +159,6 @@ internal class UiModule : MobileUseModule {
         val result = tree.copy(maxLocalId = maxId)
         if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture expired")
         return result
-    }
-
-    private fun checkNotCancelled(cancellation: RequestCancellation) {
-        if (cancellation.isCancelled) {
-            throw MobileUseException(ErrorCode.TIMEOUT, "Request cancelled")
-        }
     }
 
     private companion object {

@@ -1045,7 +1045,7 @@ describe("Android demo App end-to-end", () => {
         expect(museJson("tree", `@${old.id}`, "--app", app).body.error.code).toBe("STALE_REF");
       });
 
-      it.each(["10s", "700ms"])("rejects delayed replies with a %s CLI budget", async (budget) => {
+      it.each(["2s", "700ms"])("rejects delayed replies with a %s CLI budget", async (budget) => {
         const { nodes } = await capture("timeout", `timeout-${budget}`);
         const pause = requireNode(
           nodes.find((n) => n.text === "暂停"),

@@ -110,7 +110,20 @@ class RpcRouter {
             )
         }
 
-        val cancellation = RequestCancellation()
+        val timeoutMs = request.timeoutMs?.toLong() ?: RequestCancellation.DEFAULT_TIMEOUT_MS
+        if (timeoutMs <= 0L) {
+            return onError(
+                RpcErrorResponse(
+                    id = request.id,
+                    error = RpcError(
+                        code = ErrorCode.INVALID_ARGS,
+                        message = "Invalid timeoutMs: $timeoutMs",
+                    ),
+                ),
+            )
+        }
+
+        val cancellation = RequestCancellation(timeoutMs)
         activeRequests[request.id] = cancellation
         return try {
             invoke(module, methodName, request.params ?: emptyMap(), cancellation)
