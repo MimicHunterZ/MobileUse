@@ -282,21 +282,35 @@ final class SwiftUIMounts {
     }
 
     private func candidates(in space: UIView) -> [Candidate] {
-        let children = space is UIScrollView ? space.subviews.flatMap(\.subviews) : space.subviews
-        return children.compactMap { view in
+        var result: [Candidate] = []
+        var stack: [UIView] = space.subviews.reversed()
+        while let view = stack.popLast() {
             let name = String(describing: type(of: view)).prefix { $0 != "<" }
             if name == "PlatformViewHost" || name == "UIKitPlatformViewHost" {
-                return Candidate(
+                result.append(Candidate(
                     root: view,
                     receiver: view.subviews.count == 1 ? view.subviews[0] : nil,
                     bounds: view.convert(view.bounds, to: space),
                     kind: .platform
-                )
+                ))
+                continue
             }
             let scrolls = name == "PlatformContainer" ? view.subviews.compactMap { $0 as? UIScrollView } : []
-            guard let scroll = view as? UIScrollView ?? (scrolls.count == 1 ? scrolls[0] : nil) else { return nil }
-            return Candidate(root: view, receiver: scroll, bounds: scroll.convert(scroll.bounds, to: space), kind: .scroll)
+            if let scroll = view as? UIScrollView ?? (scrolls.count == 1 ? scrolls[0] : nil) {
+                result.append(Candidate(
+                    root: view,
+                    receiver: scroll,
+                    bounds: scroll.convert(scroll.bounds, to: space),
+                    kind: .scroll
+                ))
+                continue
+            }
+            if view is any SwiftUIDebugHost {
+                continue
+            }
+            stack.append(contentsOf: view.subviews.reversed())
         }
+        return result
     }
 }
 #endif

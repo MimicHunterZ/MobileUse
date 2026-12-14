@@ -5,7 +5,7 @@ import SwiftUI
 import UIKit
 
 @MainActor
-private protocol SwiftUIDebugHost {
+protocol SwiftUIDebugHost {
     func _viewDebugData() -> [_ViewDebug.Data]
 }
 
@@ -315,16 +315,18 @@ private enum SwiftUIParser {
             var parsedText: String?
             var parsedLabel: String?
             if let textValue = value as? Text {
-                parsedText = SwiftUIReflection.string(textValue)
-                if SwiftUIReflection.field(textValue, "storage", "anyTextStorage", "key", "key") is String {
-                    parsedExt["textSource"] = .string("localizationKey")
+                if let resolved = SwiftUIReflection.resolveText(textValue) {
+                    parsedText = resolved.text
+                    if let source = resolved.source {
+                        parsedExt["textSource"] = .string(source)
+                    }
                 }
                 if let modifiers = SwiftUIReflection.field(textValue, "modifiers") {
                     for modifier in Mirror(reflecting: modifiers).children {
                         if let description = SwiftUIReflection.field(
                             modifier.value, "anyTextModifier", "value", "label"
                         ) as? Text {
-                            parsedLabel = SwiftUIReflection.string(description)
+                            parsedLabel = SwiftUIReflection.resolveText(description)?.text
                         }
                     }
                 }
@@ -411,17 +413,50 @@ private enum SwiftUIParser {
         static let root = TransformState(
             baseHead: nil,
             basePending: .zero,
+            lastHead: nil,
+            lastPending: .zero,
             awaitingScrollBase: false,
             current: .identity
         )
 
         let baseHead: ObjectIdentifier?
         let basePending: CGSize
+        let lastHead: ObjectIdentifier?
+        let lastPending: CGSize
         let awaitingScrollBase: Bool
         let current: SpaceTransform
     }
 
-    private static func resolveTransform(_ rawTransform: Any?, state: TransformState) -> TransformState {
+    private static func isSpaceTagOnlyDelta(
+        head: AnyObject?,
+        pending: CGSize,
+        state: TransformState
+    ) -> Bool {
+        guard pending == .zero || (pending == state.lastPending && head.map(ObjectIdentifier.init) != state.lastHead) else {
+            return false
+        }
+        var cursor = head
+        var sawDelta = false
+        while let node = cursor {
+            let nodeID = ObjectIdentifier(node)
+            if nodeID == state.lastHead || nodeID == state.baseHead {
+                return sawDelta
+            }
+            sawDelta = true
+            let (element, _, next) = SwiftUIReflection.viewTransformNode(node)
+            if element == nil || !SwiftUIReflection.isCoordinateSpaceTagElement(element!) {
+                return false
+            }
+            cursor = next
+        }
+        return sawDelta && state.lastHead == nil && state.baseHead == nil
+    }
+
+    private static func resolveTransform(
+        _ rawTransform: Any?,
+        rawOrigin: CGPoint?,
+        state: TransformState
+    ) -> TransformState {
         guard let rawTransform else { return state }
         let (head, pending) = SwiftUIReflection.viewTransformParts(rawTransform)
         let headID = head.map(ObjectIdentifier.init)
@@ -429,8 +464,20 @@ private enum SwiftUIParser {
             return TransformState(
                 baseHead: headID,
                 basePending: pending,
+                lastHead: headID,
+                lastPending: pending,
                 awaitingScrollBase: false,
                 current: .identity
+            )
+        }
+        if rawOrigin != .zero, isSpaceTagOnlyDelta(head: head, pending: pending, state: state) {
+            return TransformState(
+                baseHead: state.baseHead,
+                basePending: state.basePending,
+                lastHead: headID,
+                lastPending: pending,
+                awaitingScrollBase: false,
+                current: state.current
             )
         }
         if headID == state.baseHead {
@@ -442,6 +489,8 @@ private enum SwiftUIParser {
             return TransformState(
                 baseHead: state.baseHead,
                 basePending: state.basePending,
+                lastHead: headID,
+                lastPending: pending,
                 awaitingScrollBase: false,
                 current: current
             )
@@ -478,6 +527,8 @@ private enum SwiftUIParser {
         return TransformState(
             baseHead: state.baseHead,
             basePending: state.basePending,
+            lastHead: headID,
+            lastPending: pending,
             awaitingScrollBase: false,
             current: SpaceTransform(projection: projection)
         )
@@ -546,7 +597,6 @@ private enum SwiftUIParser {
         guard let enabled = environment?.isEnabled ?? inheritedEnabled else {
             throw CaptureError(.unsupported, "SwiftUI debug environment unavailable for \(type)")
         }
-        let nextTransform = resolveTransform(data[.transform], state: transformState)
         let rawPosition = data[.position]
         let rawSize = data[.size]
         let origin = rawPosition as? CGPoint
@@ -554,6 +604,7 @@ private enum SwiftUIParser {
         guard (rawPosition == nil || origin != nil), (rawSize == nil || size != nil) else {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(type)")
         }
+        let nextTransform = resolveTransform(data[.transform], rawOrigin: origin, state: transformState)
         if origin != nil { coverage.sawPosition = true }
         if size != nil { coverage.sawSize = true }
         let frame: CGRect?
@@ -602,6 +653,8 @@ private enum SwiftUIParser {
             ? TransformState(
                 baseHead: nextTransform.baseHead,
                 basePending: nextTransform.basePending,
+                lastHead: nextTransform.lastHead,
+                lastPending: nextTransform.lastPending,
                 awaitingScrollBase: true,
                 current: .identity
             )
@@ -747,7 +800,14 @@ private final class SwiftUIFreezer {
         let childOverrides = Dictionary(
             uniqueKeysWithValues: (order ?? []).map { (ObjectIdentifier($0.node), $0.override) }
         )
-        let childSpace = mounts.scrollView(for: node).map { state.space.content(of: $0) } ?? state.space
+        let childSpace: LayoutSpace
+        if let scroll = mounts.scrollView(for: node) {
+            childSpace = state.space.content(of: scroll)
+        } else if node.mount == .scroll, !node.bounds.isNull {
+            childSpace = state.space.unmountedScroll(bounds: node.bounds)
+        } else {
+            childSpace = state.space
+        }
         var nested: [RawNode] = []
         var childTargets: [ObjectIdentifier: [Occlusion.Target]] = [:]
         var frozenChildren: [FrozenNode] = []
@@ -903,21 +963,34 @@ private final class LayoutSpace {
     let view: UIView
     let screen: UIScreen
     let clip: CGRect
+    let originOffset: CGPoint
     private lazy var drawings = collectDrawings()
 
-    init(view: UIView, screen: UIScreen, clip: CGRect) {
+    init(view: UIView, screen: UIScreen, clip: CGRect, originOffset: CGPoint = .zero) {
         self.view = view
         self.screen = screen
         self.clip = clip
+        self.originOffset = originOffset
     }
 
     func convert(_ rect: CGRect) -> CGRect {
-        view.convert(rect, to: screen.coordinateSpace)
+        let shifted = originOffset == .zero ? rect : rect.offsetBy(dx: originOffset.x, dy: originOffset.y)
+        return view.convert(shifted, to: screen.coordinateSpace)
     }
 
     func content(of scroll: UIScrollView) -> LayoutSpace {
         let viewport = scroll.convert(scroll.bounds, to: screen.coordinateSpace)
         return LayoutSpace(view: scroll, screen: screen, clip: scroll.clipsToBounds ? clip.intersection(viewport) : clip)
+    }
+
+    func unmountedScroll(bounds: CGRect) -> LayoutSpace {
+        let viewport = convert(bounds)
+        return LayoutSpace(
+            view: view,
+            screen: screen,
+            clip: clip.intersection(viewport),
+            originOffset: CGPoint(x: originOffset.x + bounds.minX, y: originOffset.y + bounds.minY)
+        )
     }
 
     private func collectDrawings() -> [CGRect] {
@@ -968,8 +1041,309 @@ enum SwiftUIReflection {
     }
 
     static func string(_ text: Text) -> String? {
-        field(text, "storage", "verbatim") as? String
-            ?? field(text, "storage", "anyTextStorage", "key", "key") as? String
+        resolveText(text)?.text
+    }
+
+    static func resolveText(_ text: Text) -> (text: String, source: String?)? {
+        guard let storage = field(text, "storage") else { return nil }
+        for child in Mirror(reflecting: storage).children {
+            switch child.label {
+            case "verbatim":
+                if let verbatim = child.value as? String {
+                    return (verbatim, nil)
+                }
+            case "anyTextStorage":
+                return resolveAnyTextStorage(child.value)
+            default:
+                break
+            }
+        }
+        return nil
+    }
+
+    private enum ResolvedFormatArg {
+        case string(String)
+        case signedInt(Int64)
+        case unsignedInt(UInt64)
+        case floating(Double)
+
+        var textValue: String {
+            switch self {
+            case .string(let value): return value
+            case .signedInt(let value): return String(value)
+            case .unsignedInt(let value): return String(value)
+            case .floating(let value): return String(value)
+            }
+        }
+
+        var cVarArg: CVarArg {
+            switch self {
+            case .string(let value): return value as NSString
+            case .signedInt(let value): return value
+            case .unsignedInt(let value): return value
+            case .floating(let value): return value
+            }
+        }
+    }
+
+    private static func resolveAnyTextStorage(_ storage: Any) -> (text: String, source: String?)? {
+        var localizedKey: Any?
+        var table: String?
+        var bundle: Bundle?
+        var firstText: Text?
+        var secondText: Text?
+        var attributed: AttributedString?
+        var resource: Any?
+        for child in Mirror(reflecting: storage).children {
+            switch child.label {
+            case "key": localizedKey = child.value
+            case "table": table = unwrapOptional(child.value) as? String
+            case "bundle": bundle = unwrapOptional(child.value) as? Bundle
+            case "first": firstText = child.value as? Text
+            case "second": secondText = child.value as? Text
+            case "str": attributed = child.value as? AttributedString
+            case "resource": resource = child.value
+            default: break
+            }
+        }
+        if let localizedKey {
+            return resolveLocalizedStorage(localizedKey, table: table, bundle: bundle)
+        }
+        if let firstText, let secondText {
+            let lhs = resolveText(firstText)?.text ?? ""
+            let rhs = resolveText(secondText)?.text ?? ""
+            let combined = lhs + rhs
+            return combined.isEmpty ? nil : (combined, nil)
+        }
+        if let attributed {
+            return (String(attributed.characters), nil)
+        }
+        if #available(iOS 16.0, *), let localizedResource = resource as? LocalizedStringResource {
+            return (String(localized: localizedResource), "localized")
+        }
+        return nil
+    }
+
+    private static func resolveLocalizedStorage(
+        _ localizedKey: Any,
+        table: String?,
+        bundle: Bundle?
+    ) -> (text: String, source: String?)? {
+        var keyString: String?
+        var hasFormatting = false
+        var rawArguments: Any?
+        for child in Mirror(reflecting: localizedKey).children {
+            switch child.label {
+            case "key": keyString = child.value as? String
+            case "hasFormatting": hasFormatting = child.value as? Bool ?? false
+            case "arguments": rawArguments = child.value
+            default: break
+            }
+        }
+        guard let keyString else { return nil }
+        let template = (bundle ?? .main).localizedString(forKey: keyString, value: nil, table: table)
+        guard hasFormatting, let rawArguments else {
+            return (template, "localizationKey")
+        }
+        let arguments = Mirror(reflecting: rawArguments).children.compactMap { resolveFormatArgument($0.value) }
+        guard !arguments.isEmpty else {
+            return (template, "localizationKey")
+        }
+        let formatted = formatLocalized(template, arguments: arguments)
+        return (formatted, "localizationKey")
+    }
+
+    private static func resolveFormatArgument(_ argument: Any) -> ResolvedFormatArg? {
+        guard let storage = field(argument, "storage") else { return nil }
+        for child in Mirror(reflecting: storage).children {
+            switch child.label {
+            case "value":
+                let tuple = Mirror(reflecting: child.value)
+                var rawValue: Any?
+                var rawFormatter: Any?
+                for item in tuple.children {
+                    if item.label == ".0" { rawValue = item.value }
+                    if item.label == ".1" { rawFormatter = unwrapOptional(item.value) }
+                }
+                guard let value = rawValue else { return nil }
+                if let formatter = rawFormatter as? Formatter, let formatted = formatter.string(for: value) {
+                    return .string(formatted)
+                }
+                return classifyFormatValue(value)
+            case "text":
+                for item in Mirror(reflecting: child.value).children {
+                    if let nested = item.value as? Text {
+                        return .string(resolveText(nested)?.text ?? "")
+                    }
+                }
+            default:
+                break
+            }
+        }
+        return nil
+    }
+
+    private static func classifyFormatValue(_ value: Any) -> ResolvedFormatArg {
+        switch value {
+        case let str as String: return .string(str)
+        case let str as NSString: return .string(str as String)
+        case let int as Int: return .signedInt(Int64(int))
+        case let int as Int64: return .signedInt(int)
+        case let int as Int32: return .signedInt(Int64(int))
+        case let int as Int16: return .signedInt(Int64(int))
+        case let int as Int8: return .signedInt(Int64(int))
+        case let uint as UInt: return .unsignedInt(UInt64(uint))
+        case let uint as UInt64: return .unsignedInt(uint)
+        case let uint as UInt32: return .unsignedInt(UInt64(uint))
+        case let uint as UInt16: return .unsignedInt(UInt64(uint))
+        case let uint as UInt8: return .unsignedInt(UInt64(uint))
+        case let double as Double: return .floating(double)
+        case let float as Float: return .floating(Double(float))
+        case let cgFloat as CGFloat: return .floating(Double(cgFloat))
+        default: return .string(String(describing: value))
+        }
+    }
+
+    private struct FormatPlaceholder {
+        let range: Range<String.Index>
+        let argIndex: Int
+        let conversion: Character
+        let isEscapedPercent: Bool
+    }
+
+    private static func parseFormatPlaceholders(in template: String) -> [FormatPlaceholder]? {
+        var result: [FormatPlaceholder] = []
+        var nextSequential = 0
+        var i = template.startIndex
+        while i < template.endIndex {
+            guard template[i] == "%" else {
+                i = template.index(after: i)
+                continue
+            }
+            let start = i
+            var cursor = template.index(after: i)
+            guard cursor < template.endIndex else { return nil }
+            if template[cursor] == "%" {
+                let end = template.index(after: cursor)
+                result.append(FormatPlaceholder(range: start..<end, argIndex: -1, conversion: "%", isEscapedPercent: true))
+                i = end
+                continue
+            }
+            var explicitIndex: Int?
+            let digitsStart = cursor
+            while cursor < template.endIndex, template[cursor].isASCII, template[cursor].isNumber {
+                cursor = template.index(after: cursor)
+            }
+            if cursor > digitsStart, cursor < template.endIndex, template[cursor] == "$",
+               let parsed = Int(template[digitsStart..<cursor]), parsed > 0 {
+                explicitIndex = parsed - 1
+                cursor = template.index(after: cursor)
+            } else {
+                cursor = digitsStart
+            }
+            if cursor < template.endIndex, template[cursor] == "#" {
+                let afterHash = template.index(after: cursor)
+                if afterHash < template.endIndex, template[afterHash] == "@" {
+                    var nameEnd = template.index(after: afterHash)
+                    while nameEnd < template.endIndex, template[nameEnd] != "@" {
+                        nameEnd = template.index(after: nameEnd)
+                    }
+                    guard nameEnd < template.endIndex else { return nil }
+                    let end = template.index(after: nameEnd)
+                    let argIndex = explicitIndex ?? {
+                        let idx = nextSequential
+                        nextSequential += 1
+                        return idx
+                    }()
+                    result.append(FormatPlaceholder(range: start..<end, argIndex: argIndex, conversion: "#", isEscapedPercent: false))
+                    i = end
+                    continue
+                }
+            }
+            while cursor < template.endIndex, "-+ #0'".contains(template[cursor]) {
+                cursor = template.index(after: cursor)
+            }
+            while cursor < template.endIndex, template[cursor].isASCII, template[cursor].isNumber {
+                cursor = template.index(after: cursor)
+            }
+            if cursor < template.endIndex, template[cursor] == "." {
+                cursor = template.index(after: cursor)
+                while cursor < template.endIndex, template[cursor].isASCII, template[cursor].isNumber {
+                    cursor = template.index(after: cursor)
+                }
+            }
+            while cursor < template.endIndex, "hlqjzZtL".contains(template[cursor]) {
+                cursor = template.index(after: cursor)
+            }
+            guard cursor < template.endIndex else { return nil }
+            let conversion = template[cursor]
+            guard "@diouxXfFeEgGaAcC".contains(conversion) else { return nil }
+            let end = template.index(after: cursor)
+            let argIndex = explicitIndex ?? {
+                let idx = nextSequential
+                nextSequential += 1
+                return idx
+            }()
+            result.append(FormatPlaceholder(range: start..<end, argIndex: argIndex, conversion: conversion, isEscapedPercent: false))
+            i = end
+        }
+        return result
+    }
+
+    private static func isCompatible(conversion: Character, argument: ResolvedFormatArg) -> Bool {
+        switch conversion {
+        case "#":
+            return true
+        case "@":
+            if case .string = argument { return true }
+            return false
+        case "d", "i":
+            if case .signedInt = argument { return true }
+            return false
+        case "u", "o", "x", "X":
+            if case .unsignedInt = argument { return true }
+            if case .signedInt = argument { return true }
+            return false
+        case "f", "F", "e", "E", "g", "G", "a", "A":
+            if case .floating = argument { return true }
+            return false
+        default:
+            return false
+        }
+    }
+
+    private static func formatLocalized(_ template: String, arguments: [ResolvedFormatArg]) -> String {
+        guard let placeholders = parseFormatPlaceholders(in: template) else {
+            return template
+        }
+        let allCompatible = placeholders.allSatisfy { placeholder in
+            if placeholder.isEscapedPercent { return true }
+            guard placeholder.argIndex >= 0, placeholder.argIndex < arguments.count else { return false }
+            return isCompatible(conversion: placeholder.conversion, argument: arguments[placeholder.argIndex])
+        }
+        if allCompatible {
+            return String(format: template, locale: .current, arguments: arguments.map(\.cVarArg))
+        }
+        var output = ""
+        var cursor = template.startIndex
+        for placeholder in placeholders {
+            output.append(contentsOf: template[cursor..<placeholder.range.lowerBound])
+            if placeholder.isEscapedPercent {
+                output.append("%")
+            } else if placeholder.argIndex >= 0, placeholder.argIndex < arguments.count {
+                output.append(arguments[placeholder.argIndex].textValue)
+            } else {
+                output.append(contentsOf: template[placeholder.range])
+            }
+            cursor = placeholder.range.upperBound
+        }
+        output.append(contentsOf: template[cursor..<template.endIndex])
+        return output
+    }
+
+    static func isCoordinateSpaceTagElement(_ element: Any) -> Bool {
+        let name = _typeName(Swift.type(of: element), qualified: false)
+        return name == "SizedSpaceElement" || name == "CoordinateSpaceElement"
     }
 
     static func storageKey(_ value: Any) -> ObjectIdentifier? {
