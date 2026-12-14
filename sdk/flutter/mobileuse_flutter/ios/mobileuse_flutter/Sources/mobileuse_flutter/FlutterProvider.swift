@@ -74,7 +74,7 @@ final class FlutterProvider: NodeProvider {
                 }
             }
         }, decode: { (json: String) in
-            try Self.decodeRawNodes(from: Data(json.utf8), includeHidden: includeHidden)
+            try FlutterSnapshotDecoder.decode(from: Data(json.utf8), includeHidden: includeHidden)
         }, merge: { roots in
             guard ctx.isActive(),
                   host.window != nil,
@@ -114,14 +114,7 @@ final class FlutterProvider: NodeProvider {
                 return host.convert(local, to: screenSpace)
             }
 
-            struct ConvertFrame {
-                let node: RawNode
-                let children: [RawNode]
-                var index: Int
-                var built: [RawNode]
-            }
-
-            @MainActor func finishNode(_ node: RawNode, convertedChildren: [RawNode]) throws -> RawNode {
+            @MainActor func finishNode(_ node: RawNode, convertedChildren: [RawNode]?) throws -> RawNode {
                 guard ctx.isActive() else {
                     throw CaptureError(.timeout, "Flutter capture cancelled")
                 }
@@ -163,7 +156,7 @@ final class FlutterProvider: NodeProvider {
                     visibility = remappedLocalVisibility
                 }
 
-                var nested = convertedChildren
+                var nested = convertedChildren ?? []
                 let platformId = Self.int64Value(node.ext?["platformViewId"])
                 if let platformId {
                     guard let nativeView = MobileUseFlutterPlatformViewForId(engine, platformId) else {
@@ -227,33 +220,7 @@ final class FlutterProvider: NodeProvider {
                 return converted
             }
 
-            @MainActor func convertRoot(_ root: RawNode) throws -> RawNode {
-                guard let rootChildren = root.children, !rootChildren.isEmpty else {
-                    return try finishNode(root, convertedChildren: [])
-                }
-                var stack: [ConvertFrame] = [ConvertFrame(node: root, children: rootChildren, index: 0, built: [])]
-                while true {
-                    let topIndex = stack.count - 1
-                    if stack[topIndex].index < stack[topIndex].children.count {
-                        let child = stack[topIndex].children[stack[topIndex].index]
-                        stack[topIndex].index += 1
-                        if let grandChildren = child.children, !grandChildren.isEmpty {
-                            stack.append(ConvertFrame(node: child, children: grandChildren, index: 0, built: []))
-                        } else {
-                            stack[topIndex].built.append(try finishNode(child, convertedChildren: []))
-                        }
-                    } else {
-                        let finished = stack.removeLast()
-                        let rebuilt = try finishNode(finished.node, convertedChildren: finished.built)
-                        if stack.isEmpty {
-                            return rebuilt
-                        }
-                        stack[stack.count - 1].built.append(rebuilt)
-                    }
-                }
-            }
-
-            let convertedRoots = try roots.map(convertRoot)
+            let convertedRoots = try roots.map { try $0.mapSubtree(finishNode) }
             ctx.setDeferredChildren(convertedRoots, for: hostId)
         })
 
@@ -272,199 +239,9 @@ final class FlutterProvider: NodeProvider {
         )
     }
 
-    nonisolated private static func decodeRawNodes(from data: Data, includeHidden: Bool) throws -> [RawNode] {
-        guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            throw CaptureError(.internal, "Invalid Flutter snapshot array")
-        }
-        var children: [Int: [RawNode]] = [:]
-        for row in rows.reversed() {
-            try Task.checkCancellation()
-            guard let id = intValue(row["id"]), id > 0, row["children"] == nil else {
-                throw CaptureError(.internal, "Invalid Flutter snapshot row")
-            }
-            let parent = intValue(row["parentId"]) ?? 0
-            guard parent >= 0, parent < id else {
-                throw CaptureError(.internal, "Invalid Flutter parent id")
-            }
-            let nested = children.removeValue(forKey: id)
-            let node = try decodeSingleNode(row, children: nested.map { Array($0.reversed()) })
-            if !includeHidden, case .hidden = node.visibility { continue }
-            children[parent, default: []].append(node)
-        }
-        let roots = children.removeValue(forKey: 0) ?? []
-        guard children.isEmpty else {
-            throw CaptureError(.internal, "Missing Flutter snapshot parent")
-        }
-        return Array(roots.reversed())
-    }
-
-    nonisolated private static func decodeSingleNode(_ dict: [String: Any], children: [RawNode]?) throws -> RawNode {
-        guard let id = intValue(dict["id"]),
-              let className = dict["className"] as? String,
-              let simpleName = dict["simpleName"] as? String,
-              let origin = dict["origin"] as? String,
-              let boundsDict = dict["bounds"] as? [String: Any],
-              let bx = doubleFromAny(boundsDict["x"]),
-              let by = doubleFromAny(boundsDict["y"]),
-              let bw = doubleFromAny(boundsDict["width"]),
-              let bh = doubleFromAny(boundsDict["height"]),
-              let stateDict = dict["state"] as? [String: Any],
-              let enabled = boolValue(stateDict["enabled"]),
-              let actionStrings = dict["actions"] as? [String] else {
-            throw CaptureError(.internal, "Malformed Flutter snapshot node")
-        }
-
-        let actions = try actionStrings.map { name -> NodeActionKind in
-            guard let kind = NodeActionKind(rawValue: name) else {
-                throw CaptureError(.internal, "Unknown Flutter action kind: \(name)")
-            }
-            return kind
-        }
-
-        let state = NodeState(
-            enabled: enabled,
-            checked: boolValue(stateDict["checked"]),
-            selected: boolValue(stateDict["selected"]),
-            focused: boolValue(stateDict["focused"]),
-            scrollable: boolValue(stateDict["scrollable"])
-        )
-
-        let visibility: NodeVisibility?
-        if let visDict = dict["visibility"] as? [String: Any], let kind = visDict["kind"] as? String {
-            switch kind {
-            case "hidden":
-                visibility = .hidden(.init())
-            case "offscreen":
-                let dir = (visDict["direction"] as? String).flatMap(OffscreenDirection.init(rawValue:))
-                visibility = .offscreen(.init(direction: dir))
-            case "blocked":
-                guard let byId = intValue(visDict["byId"]),
-                      let byName = visDict["byName"] as? String,
-                      let inferred = boolValue(visDict["inferred"]) else {
-                    throw CaptureError(.internal, "Malformed Flutter blocked visibility")
-                }
-                visibility = .blocked(.init(byId: byId, byName: byName, inferred: inferred))
-            default:
-                throw CaptureError(.internal, "Unknown Flutter visibility kind: \(kind)")
-            }
-        } else {
-            visibility = nil
-        }
-
-        let ext: [String: JsonValue]?
-        if let extDict = dict["ext"] as? [String: Any], !extDict.isEmpty {
-            var converted: [String: JsonValue] = [:]
-            converted.reserveCapacity(extDict.count)
-            for (k, v) in extDict {
-                converted[k] = jsonValue(from: v)
-            }
-            ext = converted
-        } else {
-            ext = nil
-        }
-
-        return RawNode(
-            id: id,
-            className: className,
-            simpleName: simpleName,
-            role: dict["role"] as? String,
-            text: dict["text"] as? String,
-            label: dict["label"] as? String,
-            hint: dict["hint"] as? String,
-            value: dict["value"] as? String,
-            testId: dict["testId"] as? String,
-            bounds: Rect(x: bx, y: by, width: bw, height: bh),
-            state: state,
-            visibility: visibility,
-            actions: actions,
-            origin: origin,
-            source: dict["source"] as? String,
-            ext: ext,
-            children: children
-        )
-    }
-
-    nonisolated private static func jsonValue(from any: Any) -> JsonValue {
-        if any is NSNull { return .null }
-        if let str = any as? String { return .string(str) }
-        if let num = any as? NSNumber {
-            if CFGetTypeID(num) == CFBooleanGetTypeID() {
-                return .bool(num.boolValue)
-            }
-            let doubleVal = num.doubleValue
-            if doubleVal.rounded(.towardZero) == doubleVal,
-               doubleVal >= Double(Int64.min),
-               doubleVal <= Double(Int64.max),
-               String(cString: num.objCType) != "d",
-               String(cString: num.objCType) != "f" {
-                return .int(num.int64Value)
-            }
-            return .double(doubleVal)
-        }
-        if let array = any as? [Any] {
-            return .array(array.map(jsonValue(from:)))
-        }
-        if let dict = any as? [String: Any] {
-            var out: [String: JsonValue] = [:]
-            out.reserveCapacity(dict.count)
-            for (k, v) in dict {
-                out[k] = jsonValue(from: v)
-            }
-            return .object(out)
-        }
-        return .null
-    }
-
-    nonisolated private static func boolValue(_ any: Any?) -> Bool? {
-        guard let num = any as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() else { return nil }
-        return num.boolValue
-    }
-
-    nonisolated private static func intValue(_ any: Any?) -> Int? {
-        guard let num = any as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
-        return num.intValue
-    }
-
-    nonisolated private static func doubleFromAny(_ any: Any?) -> Double? {
-        guard let num = any as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else { return nil }
-        return num.doubleValue
-    }
-
     private static func propagateVisibility(_ inherited: NodeVisibility, to root: RawNode) -> RawNode {
-        struct Frame {
-            let node: RawNode
-            let children: [RawNode]
-            var index: Int
-            var built: [RawNode]
-        }
-
-        func apply(_ node: RawNode, children: [RawNode]?) -> RawNode {
-            let updated: NodeVisibility? = node.visibility == nil ? inherited : node.visibility
-            return node.replacing(visibility: .some(updated), children: .some(children))
-        }
-
-        guard let rootChildren = root.children, !rootChildren.isEmpty else {
-            return apply(root, children: root.children)
-        }
-        var stack: [Frame] = [Frame(node: root, children: rootChildren, index: 0, built: [])]
-        while true {
-            let topIndex = stack.count - 1
-            if stack[topIndex].index < stack[topIndex].children.count {
-                let child = stack[topIndex].children[stack[topIndex].index]
-                stack[topIndex].index += 1
-                if let grandChildren = child.children, !grandChildren.isEmpty {
-                    stack.append(Frame(node: child, children: grandChildren, index: 0, built: []))
-                } else {
-                    stack[topIndex].built.append(apply(child, children: child.children))
-                }
-            } else {
-                let finished = stack.removeLast()
-                let rebuilt = apply(finished.node, children: finished.built)
-                if stack.isEmpty {
-                    return rebuilt
-                }
-                stack[stack.count - 1].built.append(rebuilt)
-            }
+        root.mapSubtree { node, children in
+            node.replacing(visibility: .some(node.visibility ?? inherited), children: .some(children))
         }
     }
 

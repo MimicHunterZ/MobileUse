@@ -106,40 +106,12 @@ public final class SnapshotContext {
         let table = deferredChildren
         deferredChildren.removeAll()
 
-        struct Frame {
-            let node: RawNode
-            let children: [RawNode]
-            var index: Int
-            var built: [RawNode]
-        }
-
-        func spliceRoot(_ root: RawNode) -> RawNode {
-            guard let rootChildren = table[root.id] ?? root.children, !rootChildren.isEmpty else {
-                return root
-            }
-            var stack: [Frame] = [Frame(node: root, children: rootChildren, index: 0, built: [])]
-            while true {
-                let topIndex = stack.count - 1
-                if stack[topIndex].index < stack[topIndex].children.count {
-                    let child = stack[topIndex].children[stack[topIndex].index]
-                    stack[topIndex].index += 1
-                    if let grandChildren = table[child.id] ?? child.children, !grandChildren.isEmpty {
-                        stack.append(Frame(node: child, children: grandChildren, index: 0, built: []))
-                    } else {
-                        stack[topIndex].built.append(child)
-                    }
-                } else {
-                    let finished = stack.removeLast()
-                    let rebuilt = finished.node.replacing(children: .some(finished.built))
-                    if stack.isEmpty {
-                        return rebuilt
-                    }
-                    stack[stack.count - 1].built.append(rebuilt)
-                }
+        return roots.map { root in
+            root.mapSubtree(childrenOf: { table[$0.id] ?? $0.children }) { node, children in
+                guard let children, !children.isEmpty else { return node }
+                return node.replacing(children: .some(children))
             }
         }
-
-        return roots.map(spliceRoot)
     }
 
     package func setAttachment<T>(_ value: T, for type: T.Type = T.self) {
@@ -231,6 +203,41 @@ public extension NodeAdapter {
 }
 
 public extension RawNode {
+    func mapSubtree(
+        childrenOf: (RawNode) -> [RawNode]? = { $0.children },
+        _ transform: (RawNode, [RawNode]?) throws -> RawNode
+    ) rethrows -> RawNode {
+        struct Frame {
+            let node: RawNode
+            let children: [RawNode]
+            var built: [RawNode] = []
+        }
+
+        let initial = childrenOf(self)
+        guard let children = initial, !children.isEmpty else {
+            return try transform(self, initial)
+        }
+        var stack = [Frame(node: self, children: children)]
+        while true {
+            let top = stack.count - 1
+            let index = stack[top].built.count
+            if index == stack[top].children.count {
+                let finished = stack.removeLast()
+                let rebuilt = try transform(finished.node, finished.built)
+                if stack.isEmpty { return rebuilt }
+                stack[top - 1].built.append(rebuilt)
+                continue
+            }
+            let child = stack[top].children[index]
+            let descendants = childrenOf(child)
+            if let nested = descendants, !nested.isEmpty {
+                stack.append(Frame(node: child, children: nested))
+            } else {
+                stack[top].built.append(try transform(child, descendants))
+            }
+        }
+    }
+
     func replacing(
         id: Int? = nil,
         bounds: Rect? = nil,

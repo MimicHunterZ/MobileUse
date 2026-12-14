@@ -178,13 +178,6 @@ final class Occlusion {
         }
         guard !evidence.isEmpty || !placeholders.isEmpty else { return roots }
 
-        struct AnnotateFrame {
-            let node: RawNode
-            let children: [RawNode]
-            var index: Int
-            var built: [RawNode]
-        }
-
         func buildAnnotated(_ node: RawNode, children: [RawNode]?) -> RawNode {
             var ext = node.ext ?? [:]
             if let value = evidence[node.id] { ext["occlusion"] = value }
@@ -196,32 +189,7 @@ final class Occlusion {
             )
         }
 
-        func annotateRoot(_ root: RawNode) -> RawNode {
-            guard let rootChildren = root.children, !rootChildren.isEmpty else {
-                return buildAnnotated(root, children: root.children)
-            }
-            var stack: [AnnotateFrame] = [AnnotateFrame(node: root, children: rootChildren, index: 0, built: [])]
-            while true {
-                let topIndex = stack.count - 1
-                if stack[topIndex].index < stack[topIndex].children.count {
-                    let child = stack[topIndex].children[stack[topIndex].index]
-                    stack[topIndex].index += 1
-                    if let grandChildren = child.children, !grandChildren.isEmpty {
-                        stack.append(AnnotateFrame(node: child, children: grandChildren, index: 0, built: []))
-                    } else {
-                        stack[topIndex].built.append(buildAnnotated(child, children: child.children))
-                    }
-                } else {
-                    let finished = stack.removeLast()
-                    let rebuilt = buildAnnotated(finished.node, children: finished.built)
-                    if stack.isEmpty {
-                        return rebuilt
-                    }
-                    stack[stack.count - 1].built.append(rebuilt)
-                }
-            }
-        }
-        return roots.map(annotateRoot)
+        return roots.map { $0.mapSubtree(buildAnnotated) }
     }
 
     private func hits(
