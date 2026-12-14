@@ -302,6 +302,8 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       checkSnapshot({ ...found, matches: [{ ...found.matches[0], disabled: true }] }, []),
     ).toThrow();
     expect(() => checkSnapshot(limited, ["tree", ref, "--full"])).toThrow();
+    checkSnapshot(limited, ["tree", ref, "--full", "--depth=1"]);
+    checkSnapshot(compact, ["tree", "--app", "@999"]);
     const other = {
       snapshotId,
       snapshotPath,

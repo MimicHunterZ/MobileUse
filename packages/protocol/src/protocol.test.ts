@@ -10,6 +10,7 @@ import {
   type RpcMessage,
   SdkMethod,
   type SdkMethodName,
+  SdkModule,
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
 } from "./index.ts";
@@ -57,6 +58,10 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     } satisfies Record<RequestMethod, { params: Schema; result: Schema }>;
 
     expect([...events, ...Object.keys(requests)].sort()).toEqual(Object.values(SdkMethod).sort());
+    const moduleMethods = Object.values(SdkModule).flatMap(({ NAME, ...rest }) =>
+      Object.values(rest).map((method) => `${NAME}.${method}`),
+    );
+    expect(moduleMethods.sort()).toEqual(Object.keys(requests).sort());
     const request = fixture.rpcMessages[0] as RpcMessage;
     expect(request).toMatchObject({ method: SdkMethod.UI_GET_TREE });
     const contract = requests[SdkMethod.UI_GET_TREE];

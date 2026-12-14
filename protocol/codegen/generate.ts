@@ -7,7 +7,7 @@ import {
   PROTOCOL_SCHEMAS,
   PROTOCOL_VERSION,
   SdkMethod,
-  UiModule,
+  SdkModule,
 } from "../schema/index.ts";
 import { checkMethodNames } from "./check-method-names.ts";
 import { checkSdkWireFormat } from "./check-wire-format.ts";
@@ -18,13 +18,21 @@ import { buildIR } from "./ir.ts";
 const repoRoot = resolve(import.meta.dirname, "../..");
 const checkOnly = process.argv.includes("--check");
 
+const moduleConstants: Record<string, string> = {};
+for (const [moduleKey, mod] of Object.entries(SdkModule)) {
+  moduleConstants[`${moduleKey}_MODULE`] = mod.NAME;
+  for (const [methodKey, methodName] of Object.entries(mod)) {
+    if (methodKey !== "NAME") moduleConstants[`${moduleKey}_${methodKey}_METHOD`] = methodName;
+  }
+}
+
 const ir = buildIR(PROTOCOL_SCHEMAS);
 const constants = {
   protocolVersion: PROTOCOL_VERSION,
   maxFrameBytes: MAX_FRAME_BYTES,
   iosSimulatorPortStart: IOS_SIMULATOR_PORT_START,
   iosSimulatorPortEnd: IOS_SIMULATOR_PORT_END,
-  methods: { ...SdkMethod, UI_MODULE: UiModule.NAME, UI_GET_TREE_METHOD: UiModule.GET_TREE },
+  methods: { ...SdkMethod, ...moduleConstants },
 };
 
 const targets = [

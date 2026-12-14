@@ -66,6 +66,7 @@ describe("native dependencies", async () => {
       ),
     ).toEqual([]);
     expect(gradle('add("debugImplementation", project(":mobileuse-sdk"))')).toHaveLength(1);
+    expect(gradle('"implementation"(project(":mobileuse-sdk"))')).toHaveLength(1);
     expect(gradle('androidTestImplementation(project(":mobileuse-sdk"))')).toEqual([]);
   });
   it("checks Swift target names and explicit references", () => {

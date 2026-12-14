@@ -26,11 +26,11 @@ import {
   PROTOCOL_VERSION,
   type RpcRequest,
   SdkMethod,
+  SdkModule,
   type TreeGetJsonResult,
   type TreeGetParams,
   TreeGetParamsSchema,
   type TreeGetYamlResult,
-  UiModule,
   validateSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -322,8 +322,8 @@ export class MusedServer {
           throw err;
         }
       }
-      const uiModule = app.hello.modules.find((m) => m.name === UiModule.NAME);
-      if (!uiModule?.methods.includes(UiModule.GET_TREE)) {
+      const uiModule = app.hello.modules.find((m) => m.name === SdkModule.UI.NAME);
+      if (!uiModule?.methods.includes(SdkModule.UI.GET_TREE)) {
         throw new RpcProtocolError(
           "UNSUPPORTED",
           `App ${app.appId} does not declare ${SdkMethod.UI_GET_TREE} capability`,
@@ -338,7 +338,7 @@ export class MusedServer {
     timeoutMs: number,
     signal: AbortSignal,
   ): Promise<TreeSnapshot> {
-    const focus = app.hello.modules.some((m) => m.name === UiModule.NAME && m.version >= 2);
+    const focus = app.hello.modules.some((m) => m.name === SdkModule.UI.NAME && m.version >= 2);
     return this.registry.snapshotStore(app).refresh(app.connection, signal, () =>
       app.connection.request(
         SdkMethod.UI_GET_TREE,

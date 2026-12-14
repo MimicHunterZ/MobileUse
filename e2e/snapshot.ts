@@ -73,6 +73,47 @@ function checkRows(rows: YamlRow[], source: Map<number, PageNode | RawNode>) {
   return seen;
 }
 
+const VALUE_FLAGS = new Set([
+  "-d",
+  "--device",
+  "-a",
+  "--app",
+  "-l",
+  "--lock",
+  "--timeout",
+  "--ttl",
+  "--note",
+  "--format",
+  "--class",
+  "--id",
+]);
+
+function parseTreeArgs(args: string[]) {
+  let ref: string | undefined;
+  let full = false;
+  let depth = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg) continue;
+    if (arg === "--full") {
+      full = true;
+      continue;
+    }
+    if (arg === "--depth" || arg.startsWith("--depth=")) {
+      depth = true;
+      if (arg === "--depth") i++;
+      continue;
+    }
+    if (VALUE_FLAGS.has(arg)) {
+      i++;
+      continue;
+    }
+    if (arg.startsWith("-")) continue;
+    if (/^@\d+$/.test(arg)) ref ??= arg;
+  }
+  return { ref, full, depth };
+}
+
 export function checkSnapshot(view: YamlView | JsonView | FindResult, args: string[]) {
   const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
   assert.equal(full.snapshotId, view.snapshotId);
@@ -96,7 +137,8 @@ export function checkSnapshot(view: YamlView | JsonView | FindResult, args: stri
     return;
   }
 
-  const ref = args.find((arg) => /^@\d+$/.test(arg));
+  const parsed = parseTreeArgs(args);
+  const ref = parsed.ref;
   const id = Number(ref?.slice(1));
   const root = nodes.get(pages.get(id)?.rootId ?? id);
   if (ref) {
@@ -108,7 +150,7 @@ export function checkSnapshot(view: YamlView | JsonView | FindResult, args: stri
   if ("screen" in view) {
     assert.deepEqual(view.screen, full.screen);
     assert.deepEqual(view.pages, ref ? undefined : full.pages);
-    if (args.includes("--full") && !args.includes("--depth")) {
+    if (parsed.full && !parsed.depth) {
       assert.deepEqual(view.tree, root ? [root] : full.tree);
       return;
     }
@@ -128,6 +170,6 @@ export function checkSnapshot(view: YamlView | JsonView | FindResult, args: stri
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const view = parse(readFileSync(0, "utf8"), { strict: true });
-  checkSnapshot(view, []);
+  checkSnapshot(view, process.argv.slice(2));
   process.stdout.write(JSON.stringify(view));
 }

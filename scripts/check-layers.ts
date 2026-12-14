@@ -1,9 +1,11 @@
 import { globSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type ESTree, parseSync, Visitor } from "rolldown/utils";
 import type { Node, Parser } from "web-tree-sitter";
 import { createParser } from "./native-parser.ts";
+
+const repoRoot = resolve(import.meta.dirname, "..");
 
 const allowed: Record<string, string[]> = {
   protocol: [],
@@ -29,9 +31,9 @@ function checkEdge(from: string, to: string, location: string): string[] {
 
 const packages = [
   "protocol",
-  ...globSync("packages/*/package.json").map((path) => dirname(path)),
+  ...globSync("packages/*/package.json", { cwd: repoRoot }).map((path) => dirname(path)),
 ].map((dir) => {
-  const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  const manifest = JSON.parse(readFileSync(resolve(repoRoot, dir, "package.json"), "utf8"));
   return {
     dir,
     name: manifest.name as string,
@@ -115,7 +117,7 @@ function isProductionDependency(project: Node): boolean {
     if (/^(?:platform|enforcedPlatform)$/.test(name)) continue;
     const configuration = /^(?:dependencies\.)?add$/.test(name)
       ? node.lastNamedChild?.firstNamedChild?.firstNamedChild?.text.replaceAll('"', "")
-      : name;
+      : name.replaceAll('"', "");
     return (
       !!configuration &&
       !/^(?:test|androidTest)/.test(configuration) &&
@@ -184,16 +186,22 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       errors.push(...checkImport(`${dir}/package.json`, name, 1));
     }
     const root = dir === "protocol" ? "schema" : "src";
-    for (const file of globSync(`${dir}/${root}/**/*.ts`, { exclude: ["**/*.test.ts"] })) {
-      errors.push(...checkSource(file, readFileSync(file, "utf8")));
+    for (const file of globSync(`${dir}/${root}/**/*.ts`, {
+      cwd: repoRoot,
+      exclude: ["**/*.test.ts"],
+    })) {
+      errors.push(...checkSource(file, readFileSync(resolve(repoRoot, file), "utf8")));
     }
   }
   for (const lang of ["kotlin", "swift"] as const) {
     const parser = await createParser(lang);
     const files =
-      lang === "swift" ? ["Package.swift"] : globSync("sdk/android/mobileuse-*/build.gradle.kts");
+      lang === "swift"
+        ? ["Package.swift"]
+        : globSync("sdk/android/mobileuse-*/build.gradle.kts", { cwd: repoRoot });
     if (!files.length) throw new Error(`No ${lang} manifests`);
-    for (const file of files) errors.push(...checkNative(parser, file, readFileSync(file, "utf8")));
+    for (const file of files)
+      errors.push(...checkNative(parser, file, readFileSync(resolve(repoRoot, file), "utf8")));
     parser.delete();
   }
   for (const error of errors) console.error(error);

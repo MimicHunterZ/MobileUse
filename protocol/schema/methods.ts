@@ -1,4 +1,6 @@
-export const UiModule = { NAME: "ui", GET_TREE: "getTree" } as const;
+export const SdkModule = {
+  UI: { NAME: "ui", GET_TREE: "getTree" },
+} as const;
 
 /**
  * Wire method names between `mused` and the App-side SDK.
@@ -10,6 +12,6 @@ export const SdkMethod = {
   SESSION_REJECT: "session.reject",
   PING: "ping",
   PONG: "pong",
-  UI_GET_TREE: `${UiModule.NAME}.${UiModule.GET_TREE}`,
+  UI_GET_TREE: `${SdkModule.UI.NAME}.${SdkModule.UI.GET_TREE}`,
 } as const;
 export type SdkMethodName = (typeof SdkMethod)[keyof typeof SdkMethod];

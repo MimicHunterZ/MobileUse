@@ -1,12 +1,14 @@
 import { globSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { type ESTree, parseSync, Visitor } from "rolldown/utils";
-import { DaemonMethod, SdkMethod, UiModule } from "../schema/index.ts";
+import { DaemonMethod, SdkMethod, SdkModule } from "../schema/index.ts";
 import { sdkSourceFiles, sourceStrings } from "./check-wire-format.ts";
 
 const methods = new Set<string>([...Object.values(SdkMethod), ...Object.values(DaemonMethod)]);
-const moduleNames = new Set<string>([UiModule.NAME]);
-const shortNames = new Set<string>([UiModule.GET_TREE]);
+const moduleNames = new Set<string>(Object.values(SdkModule).map((m) => m.NAME));
+const shortNames = new Set<string>(
+  Object.values(SdkModule).flatMap(({ NAME: _, ...rest }) => Object.values(rest)),
+);
 const sdkMethods = new Set<string>([...Object.values(SdkMethod), ...shortNames]);
 
 function property(node: ESTree.Node): string | undefined {
