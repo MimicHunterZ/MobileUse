@@ -24,10 +24,6 @@ private final class FlutterNodeHandle: NodeHandle {
     }
 }
 
-private struct SendableChannel: @unchecked Sendable {
-    let raw: FlutterMethodChannel
-}
-
 @MainActor
 final class FlutterProvider: NodeProvider {
     static let shared = FlutterProvider()
@@ -64,10 +60,21 @@ final class FlutterProvider: NodeProvider {
         let hostHidden = traversal.parentHidden || host.isHidden || host.alpha == 0
         let hostClip = traversal.clipRect.intersection(hostFrame)
         let hostId = ctx.registry.idFor(host)
-        let sendableChannel = SendableChannel(raw: channel)
-
-        ctx.defer({
-            try await Self.requestTree(sendableChannel)
+        let includeHidden = ctx.includeHidden
+        ctx.deferReply({ complete in
+            channel.invokeMethod("snapshot", arguments: ["unit": "pt", "flat": true]) { reply in
+                if let payload = reply as? String {
+                    complete(.success(payload))
+                } else if let error = reply as? FlutterError {
+                    complete(.failure(CaptureError(.internal, "Flutter \(error.code): \(error.message ?? "")")))
+                } else if reply is NSObject && (reply as AnyObject) === (FlutterMethodNotImplemented as AnyObject) {
+                    complete(.failure(CaptureError(.notFound, "Flutter snapshot channel unavailable")))
+                } else {
+                    complete(.failure(CaptureError(.internal, "Invalid Flutter snapshot")))
+                }
+            }
+        }, decode: { (json: String) in
+            try Self.decodeRawNodes(from: Data(json.utf8), includeHidden: includeHidden)
         }, merge: { roots in
             guard ctx.isActive(),
                   host.window != nil,
@@ -78,6 +85,7 @@ final class FlutterProvider: NodeProvider {
             var ids: [Int: Int] = [:]
             var registerStack = Array(roots.reversed())
             while let node = registerStack.popLast() {
+                try Task.checkCancellation()
                 let assigned = ctx.registry.idForVirtual(
                     provider: self.id,
                     host: host,
@@ -129,11 +137,9 @@ final class FlutterProvider: NodeProvider {
                 let screenRect = mapRect(localRect)
                 let remappedLocalVisibility: NodeVisibility? = switch node.visibility {
                 case .blocked(let blocked):
-                    .blocked(.init(
-                        byId: ids[blocked.byId] ?? blocked.byId,
-                        byName: blocked.byName,
-                        inferred: blocked.inferred
-                    ))
+                    ids[blocked.byId].map {
+                        .blocked(.init(byId: $0, byName: blocked.byName, inferred: blocked.inferred))
+                    }
                 case .hidden(let hidden):
                     .hidden(hidden)
                 case .offscreen(let offscreen):
@@ -266,77 +272,30 @@ final class FlutterProvider: NodeProvider {
         )
     }
 
-    private static func requestTree(_ channel: SendableChannel) async throws -> [RawNode] {
-        let json: String = try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.main.async {
-                channel.raw.invokeMethod("snapshot", arguments: ["unit": "pt"]) { reply in
-                    if let payload = reply as? String {
-                        continuation.resume(returning: payload)
-                    } else if let error = reply as? FlutterError {
-                        continuation.resume(
-                            throwing: CaptureError(.internal, "Flutter \(error.code): \(error.message ?? "")")
-                        )
-                    } else if reply is NSObject && (reply as AnyObject) === (FlutterMethodNotImplemented as AnyObject) {
-                        continuation.resume(
-                            throwing: CaptureError(.notFound, "Flutter snapshot channel unavailable")
-                        )
-                    } else {
-                        continuation.resume(throwing: CaptureError(.internal, "Invalid Flutter snapshot"))
-                    }
-                }
+    nonisolated private static func decodeRawNodes(from data: Data, includeHidden: Bool) throws -> [RawNode] {
+        guard let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw CaptureError(.internal, "Invalid Flutter snapshot array")
+        }
+        var children: [Int: [RawNode]] = [:]
+        for row in rows.reversed() {
+            try Task.checkCancellation()
+            guard let id = intValue(row["id"]), id > 0, row["children"] == nil else {
+                throw CaptureError(.internal, "Invalid Flutter snapshot row")
             }
-        }
-        return try await Task.detached(priority: .userInitiated) {
-            try Self.decodeRawNodes(from: Data(json.utf8))
-        }.value
-    }
-
-    // Iterative decoder avoids overflowing the 512 KiB worker thread stack on deep Flutter Element trees.
-    nonisolated private static func decodeRawNodes(from data: Data) throws -> [RawNode] {
-        let object = try JSONSerialization.jsonObject(with: data)
-        guard let rootDicts = object as? [[String: Any]] else {
-            throw CaptureError(.internal, "Invalid Flutter snapshot root array")
-        }
-
-        struct DecodeFrame {
-            let dict: [String: Any]
-            let rawChildren: [[String: Any]]
-            var index: Int
-            var built: [RawNode]
-        }
-
-        func decodeRoot(_ rootDict: [String: Any]) throws -> RawNode {
-            let rawChildren = rootDict["children"] as? [[String: Any]] ?? []
-            if rawChildren.isEmpty {
-                return try decodeSingleNode(rootDict, children: nil)
+            let parent = intValue(row["parentId"]) ?? 0
+            guard parent >= 0, parent < id else {
+                throw CaptureError(.internal, "Invalid Flutter parent id")
             }
-            var stack: [DecodeFrame] = [DecodeFrame(dict: rootDict, rawChildren: rawChildren, index: 0, built: [])]
-            while true {
-                let topIndex = stack.count - 1
-                if stack[topIndex].index < stack[topIndex].rawChildren.count {
-                    let childDict = stack[topIndex].rawChildren[stack[topIndex].index]
-                    stack[topIndex].index += 1
-                    let grandChildren = childDict["children"] as? [[String: Any]] ?? []
-                    if grandChildren.isEmpty {
-                        stack[topIndex].built.append(try decodeSingleNode(childDict, children: nil))
-                    } else {
-                        stack.append(DecodeFrame(dict: childDict, rawChildren: grandChildren, index: 0, built: []))
-                    }
-                } else {
-                    let finished = stack.removeLast()
-                    let node = try decodeSingleNode(
-                        finished.dict,
-                        children: finished.built.isEmpty ? nil : finished.built
-                    )
-                    if stack.isEmpty {
-                        return node
-                    }
-                    stack[stack.count - 1].built.append(node)
-                }
-            }
+            let nested = children.removeValue(forKey: id)
+            let node = try decodeSingleNode(row, children: nested.map { Array($0.reversed()) })
+            if !includeHidden, case .hidden = node.visibility { continue }
+            children[parent, default: []].append(node)
         }
-
-        return try rootDicts.map(decodeRoot)
+        let roots = children.removeValue(forKey: 0) ?? []
+        guard children.isEmpty else {
+            throw CaptureError(.internal, "Missing Flutter snapshot parent")
+        }
+        return Array(roots.reversed())
     }
 
     nonisolated private static func decodeSingleNode(_ dict: [String: Any], children: [RawNode]?) throws -> RawNode {

@@ -16,6 +16,8 @@ flutter create --overwrite --platforms ios --empty --no-pub --org dev.mobileuse 
 cd "$app"
 cp "$src/main.dart" lib/
 cp "$src/SceneDelegate.swift" ios/Runner/SceneDelegate.swift
+echo '#import "MobileUseFlutterObjC.h"' >> ios/Runner/Runner-Bridging-Header.h
+cp "$sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/MobileUseFlutterObjC/include/MobileUseFlutterObjC.h" ios/Runner/
 
 if [ "$pm" = "cocoapods" ]; then
     python3 - <<'PY'

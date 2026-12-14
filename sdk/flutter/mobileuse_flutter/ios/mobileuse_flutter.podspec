@@ -64,7 +64,7 @@ Pod::Spec.new do |s|
 
   s.source_files = [
     'mobileuse_flutter/Sources/mobileuse_flutter/**/*.swift',
-    'mobileuse_flutter/Sources/MobileUseFlutterObjC/**/*.{h,m}',
+    'mobileuse_flutter/Sources/MobileUseFlutterObjC/**/*.{h,m,mm}',
     'MobileUseSources/**/*.{swift,h,m}',
   ]
   s.public_header_files = [

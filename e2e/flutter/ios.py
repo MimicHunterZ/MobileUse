@@ -3,6 +3,7 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -553,6 +554,43 @@ def verify_timeout(budget, muse, target, device, recorder, pid):
     print(f"timeout-{budget} OK: TIMEOUT -> STALE_REF -> recovered", flush=True)
 
 
+def verify_flutter_rpc(device, pid):
+    listeners = output("lsof", "-nP", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN", "-Fn")
+    ports = [int(line.split(":")[1]) for line in listeners.splitlines() if line.startswith("n127.0.0.1:")]
+    port, = [port for port in ports if 27100 <= port <= 27119]
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as client, client.makefile("rb") as replies:
+        def read():
+            size = int.from_bytes(replies.read(4), "big")
+            return json.loads(replies.read(size))
+
+        def send(**message):
+            data = json.dumps(message).encode()
+            client.sendall(len(data).to_bytes(4, "big") + data)
+
+        hello = read()["params"]
+        assert hello["device"]["simulatorUdid"] == device and hello["app"]["pid"] == pid
+        send(method="session.welcome", params=dict(protocol=hello["protocol"], daemonVersion="1", sessionId="flutter"))
+        for include_hidden in (True, False):
+            send(method="ui.getTree", id=str(include_hidden), params={"includeHidden": include_hidden})
+            result = read()["result"]
+            nodes = assert_ids_and_refs({"tree": result["roots"], "pages": result["pages"]})
+            flutter = [n for n in nodes if n["origin"] == "flutter"]
+            assert sum(n["simpleName"] == "Builder" for n in flutter) >= 300
+            button, = [n for n in flutter if n["simpleName"] == "ElevatedButton"
+                       and any(child.get("text") == "底层按钮" for child in walk([n]))]
+            visibility = button.get("visibility", {})
+            if include_hidden:
+                blocker, = [n for n in flutter if n["simpleName"] == "FilledButton"
+                            and any(child.get("text") == "透明拦截" for child in walk([n]))]
+                assert blocker["visibility"]["kind"] == "hidden"
+                assert visibility["kind"] == "blocked" and visibility["byId"] == blocker["id"], visibility
+            else:
+                assert visibility.get("kind") != "blocked", visibility
+            assert any(n.get("text") == "透明拦截" for n in flutter) == include_hidden
+            assert any(n.get("visibility", {}).get("kind") == "hidden" for n in flutter) == include_hidden
+    print("Platform view lookup, deep tree and includeHidden OK", flush=True)
+
+
 def main():
     device = os.environ["MUSE_IOS_SIMULATOR"]
     report_path = os.environ.get("MUSE_FLUTTER_IOS_REPORT")
@@ -606,6 +644,16 @@ def main():
                 finally:
                     muse("unlock", "--lock", lock)
             wait_app(muse, device, BUNDLE, None)
+
+    with running_scene(device, "regression") as pid:
+        with muse_cli_with_env() as muse:
+            wait_app(muse, device, BUNDLE, pid)
+            lock = muse("lock", "-d", device)["lockId"]
+            try:
+                capture_when_ready(muse, ("--app", BUNDLE, "--lock", lock))
+            finally:
+                muse("unlock", "--lock", lock)
+        verify_flutter_rpc(device, pid)
 
     if report_path:
         out = Path(report_path)

@@ -146,7 +146,11 @@ Android 与 iOS 端的 `FlutterProvider` 均保留原生 `FlutterView`，向所�
 
 ### UIKit
 
-iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift) 收到 `ui.getTree` 后，在主线程执行 [UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)，按批次消费异步 `NodeProvider` 通过 `SnapshotContext.defer` 登记的回填任务并缝合回 `RawNode` 树，再统一执行页面收集与遮挡计算，最后在后台编码并传输结果。请求省略 `timeoutMs` 时使用 SDK 默认 10 秒采集预算；取消或超时后，迟到的结果不会再次发送，尚未完成的异步任务也会被取消。
+iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift) 收到 `ui.getTree` 后，在主线程执行 [UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)。[SnapshotContext.captureRoots](../../sdk/ios/Sources/MobileUseCore/NodeSpi.swift) 管理初始遍历、分批回填与子树拼接。回填结束后统一收集页面、计算遮挡，再在后台编码并传输结果。
+
+异步 Provider 通过 `defer` 登记操作与合并闭包。使用回调的 Provider 可通过 `deferReply` 在遍历时立即发出请求。每批操作在同一 `withThrowingTaskGroup` 中并发等待和解码。整批成功后，主线程按登记顺序合并，合并时新登记的操作进入下一批。任一操作抛错时，任务组取消同批剩余子任务，当前批次不执行合并。
+
+省略 `timeoutMs` 时默认采集预算为 10 秒。请求取消或超时会向整批子任务传播取消，已开始的同步解码在下一个取消检查点退出。迟到结果不会再次发送。即使初始遍历中途失败，采集退出时也会清空待回填操作、子树和上下文附件。
 
 采集器按前台应用场景筛选可见窗口。多个场景都满足条件时返回 `AMBIGUOUS` 并列出场景标识，应用不活跃或没有可见窗口时返回 `APP_NOT_FOREGROUND`。旧式宿主通过应用委托的窗口进入视图树。窗口按层级升序排列，标签页和导航控制器按选中页和栈顶关联页面，模态页面归到实际展示它的控制器。
 

@@ -44,6 +44,21 @@ Future<void> start() async {
     return null;
   });
   final scene = await channel.invokeMethod<String>('scene');
+  if (scene == 'regression') {
+    Future<UiKitViewController> create(int id) =>
+        PlatformViewsService.initUiKitView(
+          id: id,
+          viewType: 'native',
+          layoutDirection: TextDirection.ltr,
+        );
+    final first = await create(42);
+    if (await channel.invokeMethod<bool>('missingView') != true) {
+      throw StateError('Platform view lookup failed');
+    }
+    final second = await create(43);
+    await first.dispose();
+    await second.dispose();
+  }
   runApp(
     MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -469,6 +484,13 @@ Widget page(String scene) {
         itemBuilder: (c, i) =>
             ElevatedButton(onPressed: () {}, child: Text('Item $i')),
       );
+    case 'regression':
+      Widget deep = page('stack');
+      for (var i = 0; i < 300; i++) {
+        final child = deep;
+        deep = Builder(builder: (_) => child);
+      }
+      return deep;
     case 'stack':
       return Center(
         child: Stack(

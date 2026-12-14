@@ -33,7 +33,8 @@ abstract final class MobileUseFlutter {
       if (call.method != 'snapshot') throw MissingPluginException();
       final args = call.arguments;
       final usePoints = args is Map && args['unit'] == 'pt';
-      return jsonEncode(_capture(usePoints: usePoints));
+      final flat = args is Map && args['flat'] == true;
+      return jsonEncode(_capture(usePoints: usePoints, flat: flat));
     });
     await _channel.invokeMethod<void>('ready');
   }
@@ -89,7 +90,7 @@ int? _platformViewId(RenderObject? renderObject) => switch (renderObject) {
   _ => null,
 };
 
-List<_Node> _capture({bool usePoints = false}) {
+List<_Node> _capture({required bool usePoints, required bool flat}) {
   final binding = WidgetsBinding.instance;
   final view = binding.platformDispatcher.views.single;
   final scale = view.devicePixelRatio;
@@ -115,13 +116,7 @@ List<_Node> _capture({bool usePoints = false}) {
   final checks = <(RenderBox, _Node, Rect)>[];
   var id = 0;
   var contents = 0;
-  void visit(
-    Element e,
-    List<_Node> out,
-    Rect clip,
-    bool hidden,
-    _Node? control,
-  ) {
+  void visit(Element e, _Node? parent, Rect clip, bool hidden, _Node? control) {
     final w = e.widget;
     final r = e is RenderObjectElement ? e.renderObject : null;
     if (w is Offstage && w.offstage) hidden = true;
@@ -182,10 +177,14 @@ List<_Node> _capture({bool usePoints = false}) {
               ? 'left'
               : 'right',
         },
-      'children': <_Node>[],
+      if (flat && parent != null) 'parentId': parent['id'],
+      if (!flat) 'children': <_Node>[],
     };
-    out.add(node);
-    out = node['children'];
+    if (flat || parent == null) {
+      roots.add(node);
+    } else {
+      parent['children'].add(node);
+    }
     final semantics = r?.debugSemantics;
     final separate =
         semantics != null &&
@@ -248,7 +247,7 @@ List<_Node> _capture({bool usePoints = false}) {
     var localChild = false;
     e.visitChildren((child) {
       localChild |= debugIsWidgetLocalCreation(child.widget);
-      visit(child, out, clip, hidden, target);
+      visit(child, node, clip, hidden, target);
     });
     if (separate) {
       // A viewport may expose scrolling on a synthetic node with no Element.
@@ -284,7 +283,7 @@ List<_Node> _capture({bool usePoints = false}) {
 
   visit(
     binding.rootElement!,
-    roots,
+    null,
     Offset.zero & (view.physicalSize / scale),
     false,
     null,

@@ -50,7 +50,7 @@ node e2e/flutter/check-release.mjs
 
 ### iOS 模拟器验收
 
-验证环境为 macOS（Apple Silicon）、Xcode 26.6、CocoaPods 1.17、Flutter 3.47.6、Node.js 24、pnpm，以及已启动的 iOS 16.0 或 iOS 26.5 模拟器。
+验证环境为 macOS（Apple Silicon）、Xcode 26.6、CocoaPods 1.17、Flutter 3.47.6、Node.js 24、pnpm、ImageMagick 7，以及已启动的 iOS 16.0 或 iOS 26.5 模拟器。
 
 ```sh
 pnpm run build
@@ -64,6 +64,6 @@ MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" MUSE_IOS_FLUTTER_PM=cocoapods 
 MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" node e2e/flutter/review-ios.mjs
 ```
 
-脚本构建 [iOS Flutter 示例](../../e2e/flutter/build-ios.sh) 并通过真实 `mused` 与 `muse` CLI 依次验证全部 18 个场景（商品分组、表单与焦点、标准与自定义控件、横纵滚动边界、透明触摸拦截、长列表、透明遮挡、弹窗、底部面板、局部浮层、原生与 `UiKitView` 混排及像素校验、滚动视口裁剪与离屏 `UiKitView`、UIKit 原生浮层遮挡 Flutter、双引擎坐标与延迟重建、切页引用以及超时恢复），并输出 [iOS 16.0 离线报告](../../e2e/mobileuse-flutter-ios-16.0-review.html) 与 [iOS 26.5 离线报告](../../e2e/mobileuse-flutter-ios-26.5-review.html)。
+脚本构建 [iOS Flutter 示例](../../e2e/flutter/build-ios.sh) 并通过真实 `mused` 与 `muse` CLI 依次验证全部 18 个场景（商品分组、表单与焦点、标准与自定义控件、横纵滚动边界、透明触摸拦截、长列表、透明遮挡、弹窗、底部面板、局部浮层、原生与 `UiKitView` 混排、滚动视口裁剪与离屏 `UiKitView`、UIKit 原生浮层遮挡 Flutter、双引擎坐标与延迟重建、切页引用以及超时恢复）。另有独立回归用例，验证查询缺失的原生视图 ID 后仍能以该 ID 创建视图、300 层 Flutter 组件的采集以及 `includeHidden` 开关下的节点和遮挡引用。运行 `review-ios.mjs` 时执行像素校验并输出 [iOS 16.0 离线报告](../../e2e/mobileuse-flutter-ios-16.0-review.html) 与 [iOS 26.5 离线报告](../../e2e/mobileuse-flutter-ios-26.5-review.html)。
 
 构建两个 Debug APK 后，运行 `node e2e/flutter/review.mjs` 可重新执行 Flutter 用例并生成[离线报告](../../e2e/mobileuse-flutter-demo-review.html)。点击 YAML 的编号定位截图中的节点，点击快照文件名查看同一次采集的完整 JSON。

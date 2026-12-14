@@ -161,15 +161,7 @@ func snapshotContextDeferAndNestedSplice() async throws {
         })
     })
 
-    while true {
-        let tasks = ctx.takePending()
-        if tasks.isEmpty { break }
-        for task in tasks {
-            try await task.execute()
-        }
-    }
-
-    let spliced = ctx.spliceDeferredChildren(into: [root])
+    let spliced = try await ctx.captureRoots { [root] }
     let flutterHost = try #require(spliced.first?.children?.first)
     #expect(flutterHost.id == 2)
     let dartRoot = try #require(flutterHost.children?.first)
@@ -195,15 +187,145 @@ func snapshotContextDeferFailsWhenGenerationChanges() async {
     })
 
     registry.beginSnapshot()
-    let tasks = ctx.takePending()
-    #expect(tasks.count == 1)
     do {
-        try await tasks[0].execute()
+        _ = try await ctx.captureRoots { [] }
         Issue.record("Expected stale snapshot error")
     } catch let error as CaptureError {
         #expect(error.error.code == .timeout)
     } catch {
         Issue.record("Unexpected error: \(error)")
     }
+}
+
+@Test
+@MainActor
+func failedTraversalReleasesPendingMergeAndAttachments() async throws {
+    weak var retained: SnapshotContext?
+    do {
+        let ctx = SnapshotContext(registry: NodeRegistry(), includeHidden: true)
+        retained = ctx
+        _ = try await ctx.captureRoots {
+            ctx.setAttachment(ctx)
+            ctx.deferReply({ reply in
+                reply(.success(1))
+            }, decode: { (id: Int) in
+                Issue.record("Decoded a reply after traversal failed")
+                return id
+            }, merge: { ctx.setDeferredChildren([], for: $0) })
+            throw CaptureError(.notFound, "Second engine not ready")
+        }
+        Issue.record("Expected traversal failure")
+    } catch let error as CaptureError {
+        #expect(error.error.code == .notFound)
+    }
+    #expect(retained == nil)
+}
+
+@MainActor
+private func failStalledBatch(_ unblock: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+    Task {
+        do {
+            try await Task.sleep(for: .seconds(5))
+        } catch {
+            return
+        }
+        Issue.record("Snapshot batch stalled")
+        unblock()
+    }
+}
+
+@Test
+@MainActor
+func batchMergesInRegistrationOrderAfterBothReplies() async throws {
+    let ctx = SnapshotContext(registry: NodeRegistry(), includeHidden: true)
+    var order: [Int] = []
+    var first: (@Sendable (Result<Int, Error>) -> Void)?
+    let watchdog = failStalledBatch { first?(.failure(CancellationError())) }
+    defer { watchdog.cancel() }
+    _ = try await ctx.captureRoots {
+        ctx.deferReply({ first = $0 }, decode: { (id: Int) in id }, merge: { order.append($0) })
+        let completeFirst = try #require(first)
+        ctx.deferReply({ $0(.success(2)) }, decode: { (id: Int) in
+            completeFirst(.success(1))
+            return id
+        }, merge: { order.append($0) })
+        #expect(order.isEmpty)
+        return []
+    }
+    #expect(order == [1, 2])
+}
+
+@Test
+@MainActor
+func laterFailureCancelsWaitingSiblingWithoutMerging() async throws {
+    let ctx = SnapshotContext(registry: NodeRegistry(), includeHidden: true)
+    let (started, signal) = AsyncStream<Void>.makeStream()
+    do {
+        _ = try await ctx.captureRoots {
+            ctx.defer({
+                signal.yield()
+                try await Task.sleep(for: .seconds(5))
+                Issue.record("Sibling was not cancelled")
+            }, merge: { Issue.record("Partial merge") })
+            ctx.deferReply({ $0(.success(2)) }, decode: { (id: Int) in id },
+                           merge: { _ in Issue.record("Merged a failed batch") })
+            ctx.defer({
+                for await _ in started { break }
+                throw CaptureError(.internal, "Failed reply")
+            }, merge: { _ in Issue.record("Merged failed operation") })
+            return []
+        }
+        Issue.record("Expected batch failure")
+    } catch let error as CaptureError {
+        #expect(error.error.code == .internal)
+    }
+}
+
+@Test
+@MainActor
+func cancellationDropsLateReplyWhileFirstOperationIsBlocked() async throws {
+    let ctx = SnapshotContext(registry: NodeRegistry(), includeHidden: true)
+    let (started, signal) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+    var reply: (@Sendable (Result<Int, Error>) -> Void)?
+    var silent: (@Sendable (Result<Int, Error>) -> Void)?
+    let watchdog = failStalledBatch {
+        signal.finish()
+        reply?(.failure(CancellationError()))
+        silent?(.failure(CancellationError()))
+    }
+    defer { watchdog.cancel() }
+    let task = Task {
+        try await ctx.captureRoots {
+            ctx.defer({
+                await withCheckedContinuation { continuation in
+                    if case .terminated = signal.yield(continuation) {
+                        continuation.resume()
+                    }
+                }
+            }, merge: { Issue.record("Merged cancelled operation") })
+            ctx.deferReply({ reply = $0 }, decode: { (id: Int) in
+                Issue.record("Decoded late reply")
+                return id
+            }, merge: { _ in Issue.record("Merged late reply") })
+            ctx.deferReply({ silent = $0 }, decode: { (id: Int) in
+                Issue.record("Decoded after capture returned")
+                return id
+            }, merge: { _ in Issue.record("Merged cancelled operation") })
+            return []
+        }
+    }
+    for await resume in started {
+        task.cancel()
+        reply?(.success(2))
+        resume.resume()
+        break
+    }
+    #expect(reply != nil)
+    do {
+        _ = try await task.value
+        Issue.record("Expected cancellation")
+    } catch is CancellationError {}
+    let complete = try #require(silent)
+    complete(.success(3))
 }
 #endif

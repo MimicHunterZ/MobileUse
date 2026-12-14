@@ -85,14 +85,19 @@ extension MobileUseUIKit {
             parent: .root,
             mounts: nil
         )
-        #if MOBILEUSE_PERFORMANCE
-        let initialRoots = try trace.withOwner(.uikit) {
+        func traverse() throws -> [RawNode] {
             try windows.compactMap {
                 try reader.visit($0, source: nil, traversal: rootTraversal, parent: .root, mounts: nil)
             }
         }
-        try await drainPending(ctx)
-        let roots = ctx.spliceDeferredChildren(into: initialRoots)
+        let roots = try await ctx.captureRoots {
+            #if MOBILEUSE_PERFORMANCE
+            try trace.withOwner(.uikit, traverse)
+            #else
+            try traverse()
+            #endif
+        }
+        #if MOBILEUSE_PERFORMANCE
         let pages = try trace.measure(\.pagesNs) {
             try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
         }
@@ -107,11 +112,6 @@ extension MobileUseUIKit {
             pages: pages
         )
         #else
-        let initialRoots = try windows.compactMap {
-            try reader.visit($0, source: nil, traversal: rootTraversal, parent: .root, mounts: nil)
-        }
-        try await drainPending(ctx)
-        let roots = ctx.spliceDeferredChildren(into: initialRoots)
         let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
         return UiGetTreeResult(
             screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
@@ -120,23 +120,6 @@ extension MobileUseUIKit {
             pages: pages
         )
         #endif
-    }
-
-    private static func drainPending(_ ctx: SnapshotContext) async throws {
-        while true {
-            let tasks = ctx.takePending()
-            if tasks.isEmpty { return }
-            do {
-                for task in tasks {
-                    try Task.checkCancellation()
-                    try await task.execute()
-                }
-            } catch {
-                for task in tasks { task.cancel() }
-                for task in ctx.takePending() { task.cancel() }
-                throw error
-            }
-        }
     }
 
     public static func registerOcclusion(_ node: RawNode, owner: UIView, rect: CGRect, in ctx: SnapshotContext) {

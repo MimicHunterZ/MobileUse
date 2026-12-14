@@ -210,6 +210,10 @@ private final class DemoHostViewController: UIViewController {
             switch call.method {
             case "scene":
                 result(page)
+            case "missingView":
+                guard let self else { return result(false) }
+                result(MobileUseFlutterPlatformViewForId(self.primaryEngine, 42) != nil &&
+                       MobileUseFlutterPlatformViewForId(self.primaryEngine, 43) == nil)
             case "restart":
                 self?.restartExtra()
                 result(nil)

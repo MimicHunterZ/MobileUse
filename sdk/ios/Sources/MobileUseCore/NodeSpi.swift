@@ -6,25 +6,14 @@ import MobileUseProtocol
 
 @MainActor
 public final class SnapshotContext {
-    public struct DeferredTask: Sendable {
-        fileprivate let run: @MainActor @Sendable () async throws -> Void
-        fileprivate let cancelTask: @Sendable () -> Void
-
-        @MainActor
-        public func execute() async throws {
-            try await run()
-        }
-
-        public func cancel() {
-            cancelTask()
-        }
-    }
+    private typealias Merge = @MainActor @Sendable () throws -> Void
+    private typealias Pending = @Sendable () async throws -> Merge
 
     public let registry: NodeRegistry
     public let includeHidden: Bool
 
     private let generation: UInt64
-    private var pending: [DeferredTask] = []
+    private var pending: [Pending] = []
     private var deferredChildren: [Int: [RawNode]] = [:]
     private var attachments: [ObjectIdentifier: Any] = [:]
 
@@ -42,33 +31,70 @@ public final class SnapshotContext {
         _ operation: @escaping @Sendable () async throws -> T,
         merge: @escaping @MainActor @Sendable (T) throws -> Void
     ) {
-        let task = Task(operation: operation)
-        pending.append(DeferredTask(
-            run: { [weak self] in
-                let value = try await withTaskCancellationHandler {
-                    try await task.value
-                } onCancel: {
-                    task.cancel()
+        pending.append {
+            let value = try await operation()
+            return { try merge(value) }
+        }
+    }
+
+    public func deferReply<Reply: Sendable, Value: Sendable>(
+        _ send: (@escaping @Sendable (Result<Reply, Error>) -> Void) -> Void,
+        decode: @escaping @Sendable (Reply) throws -> Value,
+        merge: @escaping @MainActor @Sendable (Value) throws -> Void
+    ) {
+        let replies = AsyncThrowingStream<Reply, Error> { continuation in
+            send { result in
+                continuation.yield(with: result)
+                continuation.finish()
+            }
+        }
+        self.defer({
+            for try await reply in replies {
+                try Task.checkCancellation()
+                return try decode(reply)
+            }
+            throw CancellationError()
+        }, merge: merge)
+    }
+
+    package func captureRoots(_ traverse: () throws -> [RawNode]) async throws -> [RawNode] {
+        defer {
+            pending.removeAll()
+            attachments.removeAll()
+            deferredChildren.removeAll()
+        }
+        let roots = try traverse()
+        while !pending.isEmpty {
+            try Task.checkCancellation()
+            let batch = pending
+            pending.removeAll()
+            let merges = try await withThrowingTaskGroup(of: (Int, Merge).self) { group in
+                for (index, operation) in batch.enumerated() {
+                    group.addTask {
+                        try Task.checkCancellation()
+                        return (index, try await operation())
+                    }
                 }
-                guard let self, self.isActive() else {
+                var ordered = [Merge?](repeating: nil, count: batch.count)
+                for try await (index, merge) in group {
+                    ordered[index] = merge
+                }
+                return ordered
+            }
+            for merge in merges {
+                try Task.checkCancellation()
+                guard isActive() else {
                     #if DEBUG
                     throw CaptureError(.timeout, "Capture cancelled")
                     #else
                     throw CancellationError()
                     #endif
                 }
-                try merge(value)
-            },
-            cancelTask: {
-                task.cancel()
+                try merge?()
             }
-        ))
-    }
-
-    public func takePending() -> [DeferredTask] {
-        let tasks = pending
-        pending.removeAll()
-        return tasks
+        }
+        try Task.checkCancellation()
+        return spliceDeferredChildren(into: roots)
     }
 
     public func setDeferredChildren(_ children: [RawNode], for nodeId: Int) {
