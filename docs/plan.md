@@ -12,7 +12,7 @@
 | **M1.5 Android 点击** | 未开始 | demo App 跑通「加锁 → 看树 → 搜索 → 点击」，含 `via` / `hit` 与交互后 `@ref` 失效 |
 | **M2 Android 完整** | 未开始 | 覆盖截图、属性、断言、diff、script、source 与设备命令 |
 | **M3 iOS** | [模拟器只读快照已验收](https://github.com/MimicHunterZ/MobileUse/issues/12) | UIKit、SwiftUI 和混排页面已通过双版本验收，交互和真机管理待实施 |
-| **Flutter 只读** | Android Debug 单插件接入 | 纯 Flutter 与内嵌 `PlatformView` 页面的 `tree` 输出带 `bounds` / `actions` / `blocked`，`e2e/` 通过 |
+| **Flutter 只读** | Android 与 iOS 模拟器单插件接入 | 纯 Flutter 与内嵌 `PlatformView` 页面的 `tree` 输出带 `bounds` / `actions` / `blocked`，Android 与 iOS（16.0 / 26.5）端到端验收通过 |
 
 ---
 
@@ -137,7 +137,7 @@ iOS 16.0 和 26.5 的 iPhone 模拟器均通过 [SwiftUI 调试树与语义验�
 
 ---
 
-## Flutter 只读（Android Debug 单插件接入）
+## Flutter 只读（Android 与 iOS 模拟器单插件接入）
 
 见 [Flutter 快照架构](architecture/flutter.md) 和[单插件接入验证](research/flutter.md#7-单插件接入验证)。
 
@@ -146,13 +146,14 @@ iOS 16.0 和 26.5 的 iPhone 模拟器均通过 [SwiftUI 调试树与语义验�
 - [x] [输入框编辑能力和焦点](https://github.com/MimicHunterZ/MobileUse/issues/3)、[跨框架控件状态、动作归属和触摸拦截](https://github.com/MimicHunterZ/MobileUse/issues/4)
 - [ ] [跨框架动态一致性](https://github.com/MimicHunterZ/MobileUse/issues/1) 和仅 Dart 热重启时的就绪状态
 - [ ] 真实业务验证：主线程占用、传输量、内存和超时预算
-- [x] SDK 通过 `SnapshotContext.defer` 异步采集与回填，沿用同步 `NodeProvider` 接口
+- [x] SDK 通过 `SnapshotContext.defer` 异步采集与回填，沿用同步 `NodeProvider` 接口（Android 与 iOS）
 - [x] **`mobileuse-flutter`**（Kotlin 半边）：认领 `FlutterView`、坐标换算、`PlatformView` 回交
-- [x] **`sdk/flutter/` pub 包 `mobileuse_flutter`**（Dart 半边）：完整 Element 树 + RenderObject 几何 + `hitTestInView` 遮挡 + 语义字段
-- [x] 纯 Flutter 与内嵌 `PlatformView` 页面设备验收（早期手动接入，已迁移至单插件）
+- [x] **`sdk/flutter/` pub 包 `mobileuse_flutter`**（Dart 半边 + iOS SwiftPM 桥接）：完整 Element 树 + RenderObject 几何（支持 `px` / `pt`）+ `hitTestInView` 遮挡 + 语义字段 + `RenderAndroidView` / `RenderUiKitView` 识别
+- [x] 纯 Flutter 与内嵌 `PlatformView` 页面设备验收（Android 与 iOS 16.0 / 26.5 模拟器，见 [e2e/flutter/ios.py](../e2e/flutter/ios.py)）
 - [x] 单插件依赖接入，宿主业务代码零修改
-- [x] 启动时机、多引擎及重建验收
-- [x] Debug 与 Release 产物隔离验收
+- [x] 启动时机、多引擎及重建验收（Android 与 iOS 16.0 / 26.5 模拟器）
+- [x] Android Debug 与 Release 产物隔离验收
+- [ ] iOS Flutter CocoaPods `.podspec` 兼容（含 Add-to-App Flutter Module）、iOS Release 依赖过滤与[插件对外发布改造](https://github.com/MimicHunterZ/MobileUse/issues/30)
 
 ---
 

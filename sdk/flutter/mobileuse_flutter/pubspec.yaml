@@ -13,3 +13,6 @@ flutter:
         package: io.github.mimichunterz.mobileuse.flutter
         pluginClass: MobileUsePlugin
         dartPluginClass: MobileUseFlutter
+      ios:
+        pluginClass: MobileUsePlugin
+        dartPluginClass: MobileUseFlutter

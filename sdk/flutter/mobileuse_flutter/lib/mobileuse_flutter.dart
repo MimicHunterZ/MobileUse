@@ -31,7 +31,9 @@ abstract final class MobileUseFlutter {
     await binding.waitUntilFirstFrameRasterized;
     _channel.setMethodCallHandler((call) async {
       if (call.method != 'snapshot') throw MissingPluginException();
-      return jsonEncode(_capture());
+      final args = call.arguments;
+      final usePoints = args is Map && args['unit'] == 'pt';
+      return jsonEncode(_capture(usePoints: usePoints));
     });
     await _channel.invokeMethod<void>('ready');
   }
@@ -81,16 +83,29 @@ void _readSemantics(_Node node, SemanticsData data) {
   if (scroll) add('scroll');
 }
 
-List<_Node> _capture() {
+int? _platformViewId(RenderObject? renderObject) => switch (renderObject) {
+  RenderAndroidView() => renderObject.controller.viewId,
+  RenderUiKitView() => renderObject.viewController.id,
+  _ => null,
+};
+
+List<_Node> _capture({bool usePoints = false}) {
   final binding = WidgetsBinding.instance;
   final view = binding.platformDispatcher.views.single;
   final scale = view.devicePixelRatio;
-  Map<String, int> pixels(Rect rect) => {
-    'x': (rect.left * scale).round(),
-    'y': (rect.top * scale).round(),
-    'width': (rect.width * scale).round(),
-    'height': (rect.height * scale).round(),
-  };
+  Map<String, num> encodeRect(Rect rect) => usePoints
+      ? {
+          'x': rect.left,
+          'y': rect.top,
+          'width': rect.width,
+          'height': rect.height,
+        }
+      : {
+          'x': (rect.left * scale).round(),
+          'y': (rect.top * scale).round(),
+          'width': (rect.width * scale).round(),
+          'height': (rect.height * scale).round(),
+        };
 
   final roots = <_Node>[];
   final boxes = <RenderObject, _Node>{};
@@ -130,6 +145,7 @@ List<_Node> _capture() {
     final local = debugIsWidgetLocalCreation(w);
     final visible = rect.intersect(clip);
     final name = w.runtimeType.toString();
+    final platformViewId = _platformViewId(r);
     final node = <String, dynamic>{
       'id': ++id,
       'simpleName': name,
@@ -144,13 +160,13 @@ List<_Node> _capture() {
         'hint': w.decoration!.hintText,
       'ext': {
         if (local) 'local': true,
-        if (r is RenderAndroidView) ...{
-          'platformViewId': r.controller.viewId,
-          'clipRect': pixels(clip.isEmpty ? Rect.zero : clip),
+        if (platformViewId != null) ...{
+          'platformViewId': platformViewId,
+          'clipRect': encodeRect(clip.isEmpty ? Rect.zero : clip),
         },
         if (!laidOut) 'noBox': true,
       },
-      'bounds': pixels(rect),
+      'bounds': encodeRect(rect),
       'actions': <String>[],
       'state': <String, dynamic>{'enabled': true},
       if (hidden)
@@ -249,7 +265,10 @@ List<_Node> _capture() {
         node['actions'].isNotEmpty ||
         node['state']['enabled'] == false ||
         node['state']['checked'] != null;
-    if (laidOut && interactive && !hidden && !visible.isEmpty) {
+    if (laidOut &&
+        (interactive || platformViewId != null) &&
+        !hidden &&
+        !visible.isEmpty) {
       checks.add((box, node, visible));
     }
     if (interactive || w is Text) contents++;

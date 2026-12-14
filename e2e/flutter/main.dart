@@ -146,6 +146,25 @@ class ActionPainter extends CustomPainter {
   bool shouldRepaint(ActionPainter oldDelegate) => false;
 }
 
+Widget nativeView(String viewType, {Object? creationParams}) {
+  if (Platform.isIOS) {
+    return UiKitView(
+      viewType: viewType,
+      creationParams: creationParams,
+      creationParamsCodec: creationParams == null
+          ? null
+          : const StandardMessageCodec(),
+    );
+  }
+  return AndroidView(
+    viewType: viewType,
+    creationParams: creationParams,
+    creationParamsCodec: creationParams == null
+        ? null
+        : const StandardMessageCodec(),
+  );
+}
+
 Widget page(String scene) {
   switch (scene) {
     case 'transition':
@@ -171,7 +190,7 @@ Widget page(String scene) {
     case 'dual-C':
       return Column(
         children: [
-          const SizedBox(height: 72, child: AndroidView(viewType: 'native')),
+          SizedBox(height: 72, child: nativeView('native')),
           const SizedBox(height: 36),
           Transform.scale(
             scale: 1.25,
@@ -403,11 +422,7 @@ Widget page(String scene) {
                 for (final name in ['第一组', '第二组', '第三组'])
                   SizedBox(
                     height: 120,
-                    child: AndroidView(
-                      viewType: 'native',
-                      creationParams: name,
-                      creationParamsCodec: const StandardMessageCodec(),
-                    ),
+                    child: nativeView('native', creationParams: name),
                   ),
               ],
             ),
@@ -420,7 +435,7 @@ Widget page(String scene) {
       return Column(
         children: [
           const Header(),
-          const SizedBox(height: 86, child: AndroidView(viewType: 'native')),
+          SizedBox(height: 86, child: nativeView('native')),
           Transform.scale(
             scale: 1.35,
             child: FilledButton(onPressed: () {}, child: const Text('缩放按钮')),

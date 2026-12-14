@@ -4,11 +4,26 @@ import MobileUseProtocol
 
 @MainActor
 public final class SnapshotContext {
+    public struct DeferredTask: Sendable {
+        fileprivate let run: @MainActor @Sendable () async throws -> Void
+        fileprivate let cancelTask: @Sendable () -> Void
+
+        @MainActor
+        public func execute() async throws {
+            try await run()
+        }
+
+        public func cancel() {
+            cancelTask()
+        }
+    }
+
     public let registry: NodeRegistry
     public let includeHidden: Bool
 
     private let generation: UInt64
-    private var pending: [@MainActor () async throws -> Void] = []
+    private var pending: [DeferredTask] = []
+    private var deferredChildren: [Int: [RawNode]] = [:]
     private var attachments: [ObjectIdentifier: Any] = [:]
 
     public init(registry: NodeRegistry, includeHidden: Bool) {
@@ -23,19 +38,80 @@ public final class SnapshotContext {
 
     public func `defer`<T: Sendable>(
         _ operation: @escaping @Sendable () async throws -> T,
-        merge: @escaping @MainActor (T) -> Void
+        merge: @escaping @MainActor @Sendable (T) throws -> Void
     ) {
-        pending.append { [weak self] in
-            let value = try await operation()
-            guard let self, self.isActive() else { return }
-            merge(value)
-        }
+        let task = Task(operation: operation)
+        pending.append(DeferredTask(
+            run: { [weak self] in
+                let value = try await withTaskCancellationHandler {
+                    try await task.value
+                } onCancel: {
+                    task.cancel()
+                }
+                guard let self, self.isActive() else {
+                    #if DEBUG
+                    throw CaptureError(.timeout, "Capture cancelled")
+                    #else
+                    throw CancellationError()
+                    #endif
+                }
+                try merge(value)
+            },
+            cancelTask: {
+                task.cancel()
+            }
+        ))
     }
 
-    public func takePending() -> [@MainActor () async throws -> Void] {
+    public func takePending() -> [DeferredTask] {
         let tasks = pending
         pending.removeAll()
         return tasks
+    }
+
+    public func setDeferredChildren(_ children: [RawNode], for nodeId: Int) {
+        deferredChildren[nodeId] = children
+    }
+
+    public func spliceDeferredChildren(into roots: [RawNode]) -> [RawNode] {
+        guard !deferredChildren.isEmpty else { return roots }
+        let table = deferredChildren
+        deferredChildren.removeAll()
+
+        struct Frame {
+            let node: RawNode
+            let children: [RawNode]
+            var index: Int
+            var built: [RawNode]
+        }
+
+        func spliceRoot(_ root: RawNode) -> RawNode {
+            guard let rootChildren = table[root.id] ?? root.children, !rootChildren.isEmpty else {
+                return root
+            }
+            var stack: [Frame] = [Frame(node: root, children: rootChildren, index: 0, built: [])]
+            while true {
+                let topIndex = stack.count - 1
+                if stack[topIndex].index < stack[topIndex].children.count {
+                    let child = stack[topIndex].children[stack[topIndex].index]
+                    stack[topIndex].index += 1
+                    if let grandChildren = table[child.id] ?? child.children, !grandChildren.isEmpty {
+                        stack.append(Frame(node: child, children: grandChildren, index: 0, built: []))
+                    } else {
+                        stack[topIndex].built.append(child)
+                    }
+                } else {
+                    let finished = stack.removeLast()
+                    let rebuilt = finished.node.replacing(children: .some(finished.built))
+                    if stack.isEmpty {
+                        return rebuilt
+                    }
+                    stack[stack.count - 1].built.append(rebuilt)
+                }
+            }
+        }
+
+        return roots.map(spliceRoot)
     }
 
     package func setAttachment<T>(_ value: T, for type: T.Type = T.self) {
@@ -50,6 +126,8 @@ public final class SnapshotContext {
 public struct TraversalContext {
     public let screenRect: CGRect
     public let clipRect: CGRect
+    public let scrollBounds: CGRect?
+    public let mountedFrame: CGRect?
     public let parentHidden: Bool
     public let snapshotChild: @MainActor (AnyObject, TraversalContext) throws -> RawNode?
 
@@ -57,10 +135,14 @@ public struct TraversalContext {
         screenRect: CGRect,
         clipRect: CGRect,
         parentHidden: Bool,
+        scrollBounds: CGRect? = nil,
+        mountedFrame: CGRect? = nil,
         snapshotChild: @escaping @MainActor (AnyObject, TraversalContext) throws -> RawNode?
     ) {
         self.screenRect = screenRect
         self.clipRect = clipRect
+        self.scrollBounds = scrollBounds
+        self.mountedFrame = mountedFrame
         self.parentHidden = parentHidden
         self.snapshotChild = snapshotChild
     }
@@ -122,12 +204,14 @@ public extension NodeAdapter {
 
 public extension RawNode {
     func replacing(
+        id: Int? = nil,
+        bounds: Rect? = nil,
         visibility: NodeVisibility?? = nil,
         ext: [String: JsonValue]?? = nil,
         children: [RawNode]?? = nil
     ) -> RawNode {
         RawNode(
-            id: id,
+            id: id ?? self.id,
             className: className,
             simpleName: simpleName,
             role: role,
@@ -136,7 +220,7 @@ public extension RawNode {
             hint: hint,
             value: value,
             testId: testId,
-            bounds: bounds,
+            bounds: bounds ?? self.bounds,
             state: state,
             visibility: visibility ?? self.visibility,
             actions: actions,

@@ -4,6 +4,17 @@
 
 public enum MobileUseSDK {
     public static let version = "0.1.0"
+
+    #if DEBUG && os(iOS) && targetEnvironment(simulator)
+    @MainActor
+    public static func ensureStarted() {
+        // Reference MobileUseRuntimeVersion so static linking retains MobileUseBootstrap +load.
+        _ = MobileUseCore.runtimeVersion
+        if UIApplication.shared.applicationState == .active {
+            setForeground(1)
+        }
+    }
+    #endif
 }
 
 #if DEBUG && os(iOS) && targetEnvironment(simulator)

@@ -29,7 +29,7 @@ extension MobileUseUIKit {
         )
     }
 
-    package static func getTree(_ params: UiGetTreeParams) throws -> UiGetTreeResult {
+    package static func getTree(_ params: UiGetTreeParams) async throws -> UiGetTreeResult {
         #if MOBILEUSE_PERFORMANCE
         let trace = PerformanceTrace()
         var emittedNodes = 0
@@ -84,11 +84,13 @@ extension MobileUseUIKit {
             mounts: nil
         )
         #if MOBILEUSE_PERFORMANCE
-        let roots = try trace.withOwner(.uikit) {
+        let initialRoots = try trace.withOwner(.uikit) {
             try windows.compactMap {
                 try reader.visit($0, source: nil, traversal: rootTraversal, parent: .root, mounts: nil)
             }
         }
+        try await drainPending(ctx)
+        let roots = ctx.spliceDeferredChildren(into: initialRoots)
         let pages = try trace.measure(\.pagesNs) {
             try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
         }
@@ -103,9 +105,11 @@ extension MobileUseUIKit {
             pages: pages
         )
         #else
-        let roots = try windows.compactMap {
+        let initialRoots = try windows.compactMap {
             try reader.visit($0, source: nil, traversal: rootTraversal, parent: .root, mounts: nil)
         }
+        try await drainPending(ctx)
+        let roots = ctx.spliceDeferredChildren(into: initialRoots)
         let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
         return UiGetTreeResult(
             screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
@@ -114,6 +118,45 @@ extension MobileUseUIKit {
             pages: pages
         )
         #endif
+    }
+
+    private static func drainPending(_ ctx: SnapshotContext) async throws {
+        while true {
+            let tasks = ctx.takePending()
+            if tasks.isEmpty { return }
+            do {
+                for task in tasks {
+                    try Task.checkCancellation()
+                    try await task.execute()
+                }
+            } catch {
+                for task in tasks { task.cancel() }
+                for task in ctx.takePending() { task.cancel() }
+                throw error
+            }
+        }
+    }
+
+    public static func registerOcclusion(_ node: RawNode, owner: UIView, rect: CGRect, in ctx: SnapshotContext) {
+        guard let reader = ctx.attachment(for: SnapshotReader.self) else { return }
+        _ = reader.occlusion.register(node, owner: owner, rect: rect)
+    }
+
+    public static func offscreen(_ frame: CGRect, clip: CGRect, scrollBounds: CGRect? = nil) -> NodeVisibility? {
+        guard !frame.isEmpty, frame.intersection(clip).isEmpty else { return nil }
+        let reference = (scrollBounds?.isEmpty == false ? scrollBounds : nil) ?? clip
+        let direction: OffscreenDirection?
+        if reference.isEmpty { direction = nil }
+        else if frame.maxY <= reference.minY { direction = .above }
+        else if frame.minY >= reference.maxY { direction = .below }
+        else if frame.maxX <= reference.minX { direction = .left }
+        else if frame.minX >= reference.maxX { direction = .right }
+        else { direction = nil }
+        return .offscreen(.init(direction: direction))
+    }
+
+    public static func screenCoordinateSpace(in ctx: SnapshotContext) -> UICoordinateSpace {
+        ctx.attachment(for: SnapshotReader.self)?.screen.coordinateSpace ?? UIScreen.main.coordinateSpace
     }
 
     private static func isVisible(_ window: UIWindow) -> Bool {
@@ -175,12 +218,16 @@ final class SnapshotReader {
         clipRect: CGRect,
         parentHidden: Bool,
         parent: UIKitControl.Context,
-        mounts: SwiftUIMounts?
+        mounts: SwiftUIMounts?,
+        scrollBounds: CGRect? = nil,
+        mountedFrame: CGRect? = nil
     ) -> TraversalContext {
         TraversalContext(
             screenRect: screenRect,
             clipRect: clipRect,
-            parentHidden: parentHidden
+            parentHidden: parentHidden,
+            scrollBounds: scrollBounds,
+            mountedFrame: mountedFrame
         ) { [weak self] child, childTraversal in
             guard let self else { return nil }
             guard let object = child as? NSObject else { return nil }
@@ -308,26 +355,45 @@ final class SnapshotReader {
 
         if let view {
             testID = view.accessibilityIdentifier ?? outerMounts?.identifier(for: view, control: control)
-            frame = view.convert(view.bounds, to: screen.coordinateSpace)
+            if let mountedFrame = traversal.mountedFrame {
+                frame = mountedFrame
+            } else {
+                frame = view.convert(view.bounds, to: screen.coordinateSpace)
+            }
             childClip = view is UIWindow || view.clipsToBounds ? traversal.clipRect.intersection(frame) : traversal.clipRect
-            let childTraversal = makeTraversal(
-                screenRect: traversal.screenRect,
-                clipRect: childClip,
-                parentHidden: hidden,
-                parent: control.context,
-                mounts: childMounts
-            )
+            let propagateMounted = traversal.mountedFrame != nil && view.window == nil
             if !view.subviews.isEmpty {
+                let visitSub: (UIView) throws -> RawNode? = { subview in
+                    let subMounted: CGRect?
+                    if propagateMounted {
+                        let sx = view.bounds.width > 0 ? frame.width / view.bounds.width : 1
+                        let sy = view.bounds.height > 0 ? frame.height / view.bounds.height : 1
+                        subMounted = CGRect(
+                            x: frame.minX + (subview.frame.minX - view.bounds.minX) * sx,
+                            y: frame.minY + (subview.frame.minY - view.bounds.minY) * sy,
+                            width: subview.frame.width * sx,
+                            height: subview.frame.height * sy
+                        )
+                    } else {
+                        subMounted = nil
+                    }
+                    let childTraversal = self.makeTraversal(
+                        screenRect: traversal.screenRect,
+                        clipRect: childClip,
+                        parentHidden: hidden,
+                        parent: control.context,
+                        mounts: childMounts,
+                        scrollBounds: traversal.scrollBounds,
+                        mountedFrame: subMounted
+                    )
+                    return try self.visit(subview, source: nil, traversal: childTraversal, parent: control.context, mounts: childMounts)
+                }
                 #if MOBILEUSE_PERFORMANCE
                 children = try withOwner(.uikit) {
-                    try view.subviews.compactMap {
-                        try visit($0, source: nil, traversal: childTraversal, parent: control.context, mounts: childMounts)
-                    }
+                    try view.subviews.compactMap(visitSub)
                 }
                 #else
-                children = try view.subviews.compactMap {
-                    try visit($0, source: nil, traversal: childTraversal, parent: control.context, mounts: childMounts)
-                }
+                children = try view.subviews.compactMap(visitSub)
                 #endif
             }
             children += try extraChildren(childClip, hidden)
@@ -342,7 +408,8 @@ final class SnapshotReader {
             clipRect: childClip,
             parentHidden: hidden,
             parent: control.context,
-            mounts: nil
+            mounts: nil,
+            scrollBounds: traversal.scrollBounds
         )
 
         var role = control.role
@@ -404,7 +471,7 @@ final class SnapshotReader {
             testId: testID,
             bounds: Rect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height),
             state: control.state,
-            visibility: hidden ? .hidden(.init()) : offscreen(frame, clip: traversal.clipRect),
+            visibility: hidden ? .hidden(.init()) : offscreen(frame, clip: traversal.clipRect, scrollBounds: traversal.scrollBounds),
             actions: control.actions,
             origin: view == nil ? "a11y" : MobileUseUIKit.providerId,
             source: nodeSource,
@@ -479,16 +546,8 @@ final class SnapshotReader {
         return adapters.first { $0.matches(candidate) }
     }
 
-    func offscreen(_ frame: CGRect, clip: CGRect) -> NodeVisibility? {
-        guard !frame.isEmpty, frame.intersection(clip).isEmpty else { return nil }
-        let direction: OffscreenDirection?
-        if clip.isEmpty { direction = nil }
-        else if frame.maxY <= clip.minY { direction = .above }
-        else if frame.minY >= clip.maxY { direction = .below }
-        else if frame.maxX <= clip.minX { direction = .left }
-        else if frame.minX >= clip.maxX { direction = .right }
-        else { direction = nil }
-        return .offscreen(.init(direction: direction))
+    func offscreen(_ frame: CGRect, clip: CGRect, scrollBounds: CGRect? = nil) -> NodeVisibility? {
+        MobileUseUIKit.offscreen(frame, clip: clip, scrollBounds: scrollBounds)
     }
 }
 

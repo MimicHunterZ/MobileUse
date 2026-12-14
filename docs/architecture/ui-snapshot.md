@@ -142,11 +142,11 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 
 ### Flutter
 
-`FlutterProvider` 保留原生 `FlutterView`，向所属引擎请求已挂载的 Element 树。回填时为子树重新编号，换算遮挡引用和坐标，再按引擎查找内嵌的原生 View。详见 [Flutter 快照架构](flutter.md)。
+Android 与 iOS 端的 `FlutterProvider` 均保留原生 `FlutterView`，向所属引擎请求已挂载的 Element 树。回填时为子树重新编号，换算遮挡引用和坐标，再按引擎查找内嵌的原生视图。详见 [Flutter 快照架构](flutter.md)。
 
 ### UIKit
 
-iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift) 收到 `ui.getTree` 后，在主线程执行一次 [UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)，在后台编码并传输结果。请求省略 `timeoutMs` 时使用 SDK 默认 10 秒采集预算；取消或超时后，迟到的结果不会再次发送。
+iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift) 收到 `ui.getTree` 后，在主线程执行 [UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)，按批次消费异步 `NodeProvider` 通过 `SnapshotContext.defer` 登记的回填任务并缝合回 `RawNode` 树，再统一执行页面收集与遮挡计算，最后在后台编码并传输结果。请求省略 `timeoutMs` 时使用 SDK 默认 10 秒采集预算；取消或超时后，迟到的结果不会再次发送，尚未完成的异步任务也会被取消。
 
 采集器按前台应用场景筛选可见窗口。多个场景都满足条件时返回 `AMBIGUOUS` 并列出场景标识，应用不活跃或没有可见窗口时返回 `APP_NOT_FOREGROUND`。旧式宿主通过应用委托的窗口进入视图树。窗口按层级升序排列，标签页和导航控制器按选中页和栈顶关联页面，模态页面归到实际展示它的控制器。
 

@@ -1,14 +1,15 @@
 # Flutter UI 快照架构
 
-Android Debug 使用 `mobileuse_flutter` 接入。即使页面全部由 Flutter 绘制，采集入口仍是 Android 窗口。`FlutterProvider` 负责宿主和引擎，Dart 负责已挂载的 Element，Android SDK 在 App 内合并后返回一次 `ui.getTree` 响应。
+Android Debug 与 iOS 模拟器 Debug 均使用 `mobileuse_flutter` 接入。即使页面全部由 Flutter 绘制，采集入口仍是原生窗口。`FlutterProvider` 负责宿主与引擎，Dart 负责已挂载的 Element，原生 SDK 在 App 内合并后返回一次 `ui.getTree` 响应。
 
 ## 1. 构建与注册
 
-宿主只需在 `dev_dependencies` 中声明本地插件，最低 Android API 26。应用自行创建 Binding、选择 Zone 并调用 `runApp`。具体命令见 [SDK 接入说明](../../sdk/flutter/README.md)。
+宿主只需在 `dev_dependencies` 中声明本地插件（Android 最低 API 26；iOS 面向 iOS 16+ 模拟器，SwiftPM）。应用自行创建 Binding、选择 Zone 并调用 `runApp`。具体命令见 [SDK 接入说明](../../sdk/flutter/README.md)。
 
-- [插件构建脚本](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts) 在 Debug 源集编译仓库里的 protocol、core、sdk、flutter 源码，复用初始化清单和 ServiceLoader 注册文件。Flutter 工具提供与宿主匹配的 embedding。独立 Android Gradle 模块 `mobileuse-flutter` 使用 `compileOnly` 编译对应版本的 embedding。
-- AndroidX Startup 启动进程级 SDK。Flutter 工具按 [pubspec.yaml](../../sdk/flutter/mobileuse_flutter/pubspec.yaml) 分别生成原生和 Dart 插件注册入口。原生插件每个引擎一个实例，Dart 在每个根 isolate 注册一次。
-- Release 构建通过开发依赖隔离原生 SDK，Dart 的 `kDebugMode` 分支使采集器可被裁剪。切换构建模式需要重新生成注册文件。已验证的依赖图和产物边界见 [实验记录](../research/flutter.md#7-单插件接入验证)。
+- **Android**：[插件构建脚本](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts) 在 Debug 源集编译仓库里的 protocol、core、sdk、flutter 源码，复用初始化清单和 ServiceLoader 注册文件。AndroidX Startup 启动进程级 SDK，独立 Gradle 模块 `mobileuse-flutter` 使用 `compileOnly` 编译对应版本的 embedding。Release 构建通过开发依赖隔离原生 SDK，Dart 的 `kDebugMode` 分支使采集器可被裁剪。已验证的依赖图和产物边界见 [实验记录](../research/flutter.md#7-单插件接入验证)。
+- **iOS**：[SwiftPM 插件清单](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Package.swift) 在构建时从 `#filePath` 解析软链接定位仓库根 [Package.swift](../../Package.swift)，直接链接 `MobileUse` 源码，不向纯原生 iOS SDK 引入 `Flutter.framework` 依赖。[MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift) 在 Debug 模拟器下注册 `FlutterProvider` 并调用 `MobileUseSDK.ensureStarted()`（同时强引用 `MobileUseCore.runtimeVersion` 以保留 `MobileUseRuntime` 的 ObjC `+load`）；在非 Debug 或非模拟器目标下编译为空壳入口，保证真机与 Release 编译通过。Flutter 3.47.6 尚未在 iOS 上过滤 `dev_dependencies`（`flutter/flutter#163874`），且当前暂不提供 CocoaPods `.podspec`。
+- Flutter 工具按 [pubspec.yaml](../../sdk/flutter/mobileuse_flutter/pubspec.yaml) 分别生成原生和 Dart 插件注册入口。原生插件每个引擎一个实例，Dart 在每个根 isolate 注册一次。切换构建模式需要重新生成注册文件。
+- iOS 使用 `flutter run` 时默认开启 `TRACK_WIDGET_CREATION=true`；使用离线命令 `flutter build ios --simulator --debug` 时，Flutter 工具默认写入 `TRACK_WIDGET_CREATION=false`，需在构建配置中设为 `true` 才能保留本地 Widget 创建位置（`ext.local`）、业务分组与外层控件动作归属。
 
 ## 2. 引擎生命周期与通道
 
@@ -48,11 +49,11 @@ sequenceDiagram
 | 数据 | 采集方式 |
 |---|---|
 | 结构与身份 | `widget.runtimeType` 生成 `simpleName` 和 `flutter.<类型>`。`debugIsWidgetLocalCreation` 标记 `ext.local`，本地 Widget 的 `ValueKey<String>` 对应 `testId` |
-| 几何 | `findRenderObject()` 取得已布局的 RenderBox，用 `getTransformTo(null)` 映射布局矩形。乘 `devicePixelRatio` 并取整，得到 FlutterView 局部物理像素。未布局时标记 `ext.noBox` |
+| 几何 | `findRenderObject()` 取得已布局的 RenderBox，用 `getTransformTo(null)` 映射布局矩形。Android 不传参数时乘 `devicePixelRatio` 取整输出局部物理像素；iOS 传入 `unit: "pt"` 直接输出局部逻辑点（`pt`）。未布局时标记 `ext.noBox` |
 | 可见性 | `Offstage` 和透明度为零的 `Opacity` 向后代传播隐藏状态。视口和 `ClipRect` 参与裁剪，完全移出裁剪区时记录方向 |
 | 文字与状态 | 文字来自 Text，输入提示和显式控制器内容来自 TextField。状态优先取自语义标志，输入框结合 RenderEditable 的只读和焦点状态。字段对应关系见 [统一节点模型](ui-snapshot.md#3-节点与页面) |
 | 语义与动作 | 读取 `RenderObject.debugSemantics` 中的点击、长按、输入和四向滚动及偏移滚动动作。勾选与开关状态共用 `checked`，混合状态省略该字段。禁用控件保留状态并清空动作 |
-| 原生挂载点 | `RenderAndroidView.controller.viewId` 写入 `ext.platformViewId`。Dart 通过通道内的 `ext.clipRect` 传递各级视口和 `ClipRect` 相交后的裁剪区域，单位为 FlutterView 局部物理像素 |
+| 原生挂载点 | `RenderAndroidView.controller.viewId` 与 `RenderUiKitView.viewController.id` 写入 `ext.platformViewId`。Dart 通过通道内的 `ext.clipRect` 传递各级视口和 `ClipRect` 相交后的裁剪区域（单位同 `bounds`），同时对可见的平台视图节点执行 `hitTestInView` 以识别 Flutter 弹层遮挡 |
 
 **动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
 
@@ -78,6 +79,17 @@ sequenceDiagram
 
 Flutter 的快照编号绑定解码后的节点，未建立到实时 Dart Element 的对象映射。`tree @ref` 和 `find` 在冻结快照内查询。当前不采集 Navigator Route 层级，也不按路由版本重试。
 
-## 5. 验收
+## 5. iOS 回填
 
-[Flutter 设备报告](../../e2e/mobileuse-flutter-demo-review.html) 可对照截图、YAML 和完整 JSON。[局部滚动列表](../../e2e/mobileuse-flutter-demo-review.html#native-clip) 同时验证原生控件完全可见、部分裁剪与整组移出视口三种情况。双引擎用例检查同编号原生视图的归属，重建用例让新引擎延迟 11 秒初始化自定义 Binding 和 Zone，切页用例核对旧记录与新引用。运行方式见 [SDK 验收](../../sdk/flutter/README.md#设备验收)。
+[FlutterProvider](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterProvider.swift) 接入 `MobileUseUIKit` 的异步 `SnapshotContext.defer` 与延迟树缝合机制。挂载节点保留 `origin: "uikit"`，跳过 `FlutterView` 的内部合成子视图（如 `ChildClippingView`、`FlutterOverlayView`），Dart 后代使用 `origin: "flutter"`。
+
+1. 通过响应者链（`view.next as? FlutterViewController` 且 `controller.view === view`）认领 `FlutterView`，取得所属 `FlutterEngine`，并经 `engine.valuePublished(byPlugin: "MobileUsePlugin")` 获取该引擎专属的插件实例。插件已注册但未收到 `ready` 时立即返回 `NOT_FOUND: Flutter snapshot channel not ready`。
+2. 发出 `snapshot(unit: "pt")` 请求并登记 `ctx.defer`。回包在工作线程通过显式栈迭代解析为 `[RawNode]`，避免深层 Flutter Element 树耗尽 512 KiB 工作线程栈。
+3. 回到主线程，检查采集仍有效、宿主仍在窗口内且引擎未更换。按显式栈预注册全部 Dart 节点虚拟句柄，再将局部 `pt` 矩形经 `host.convert(_:to:screenSpace)` 映射到屏幕 `pt`，换算 `visibility.byId` 并按宿主裁剪区更新可见性。
+4. 通过薄 ObjC 层 [MobileUseFlutterObjC.m](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/MobileUseFlutterObjC/MobileUseFlutterObjC.m) 调用所属引擎的 `platformViewsController` 与 `platformViewForId:`（回退 `flutterTouchInterceptingViewForId:` / `embeddedView`）查找内嵌 `UIView`。每个挂载点内按实例去重，双引擎同为 ID 0 时相互隔离。
+5. 当 `UiKitView` 滑出视口外时，Flutter iOS 引擎会将内嵌 `UIView` 移出窗口层级（`window == nil`），直接转换坐标会归零且未布局子视图宽高为 0。回填时将映射后的屏幕矩形作为 `TraversalContext.mountedFrame` 传入，并将挂载点的 `offscreen` / `blocked` 状态向原生后代传播。
+6. 对可见 Flutter 节点以宿主 `FlutterView` 为 owner 登记到 [Occlusion](../../sdk/ios/Sources/MobileUseUIKit/Occlusion.swift)，在全部延迟子树缝合后统一执行 `windowHitTest`，检出原生兄弟视图或更高层级 `UIWindow` 对 Flutter 节点的遮挡。
+
+## 6. 验收
+
+[Flutter 设备报告](../../e2e/mobileuse-flutter-demo-review.html) 可对照截图、YAML 和完整 JSON。[局部滚动列表](../../e2e/mobileuse-flutter-demo-review.html#native-clip) 同时验证原生控件完全可见、部分裁剪与整组移出视口三种情况。双引擎用例检查同编号原生视图的归属，重建用例让新引擎延迟 11 秒初始化自定义 Binding 和 Zone，切页用例核对旧记录与新引用。iOS 模拟器端到端脚本 [e2e/flutter/ios.py](../../e2e/flutter/ios.py) 在 iOS 16.0 与 26.5 模拟器上验证表单、弹窗遮挡、透明触摸拦截、原生混排、滚动视口裁剪（含离屏未入窗口 `UiKitView`）、原生浮层遮挡 Flutter 以及双引擎延迟重建。运行方式见 [SDK 验收](../../sdk/flutter/README.md#设备验收)。

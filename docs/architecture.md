@@ -1,6 +1,6 @@
 # MobileUse 架构
 
-MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Debug App 的 View、Compose 与 Flutter 只读快照。在 macOS 上，`mused` 支持发现 iOS 模拟器上的 Debug 应用并读取 UIKit、[SwiftUI 及混排页面](architecture/ui-snapshot.md#swiftui)。
+MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Debug App 的 View、Compose 与 Flutter 只读快照。在 macOS 上，`mused` 支持发现 iOS 模拟器上的 Debug 应用并读取 UIKit、[SwiftUI 及混排页面](architecture/ui-snapshot.md#swiftui)，以及通过 `mobileuse_flutter` 接入的 [Flutter 页面](architecture/flutter.md)。
 
 本文是系统架构入口。各层细节分别维护在以下文档中。
 
@@ -136,7 +136,7 @@ SDK 方法使用 `<module>.<method>` 命名。[协议错误码](../protocol/sche
 | `MobileUseUIKit` | UIKit 窗口/页面/控件/无障碍采集、遮挡推断及内置 `SwiftUIProvider` |
 | `MobileUse` | 聚合接入产物，启动模拟器会话并桥接前后台生命周期 |
 
-[Debug 宿主](../sdk/ios/README.md) 通过 SwiftPM 链接 `MobileUse`，由 [MobileUseRuntime](../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 的 ObjC `+load` 在应用入口执行前启用 SwiftUI 调试记录。已有记录配置由宿主决定。Release 构建不链接 SDK。`MobileUseUIKit` 默认注册 `SwiftUIProvider`，并通过 `registerProvider` / `registerAdapter` 开放后续 Flutter 与自定义 `UIView` 接入。
+[Debug 宿主](../sdk/ios/README.md) 通过 SwiftPM 链接 `MobileUse`，由 [MobileUseRuntime](../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 的 ObjC `+load` 在应用入口执行前启用 SwiftUI 调试记录。已有记录配置由宿主决定。Release 构建不链接 SDK。`MobileUseUIKit` 默认注册 `SwiftUIProvider`，并通过 `registerProvider` / `registerAdapter` 与 `SnapshotContext.defer` 异步回填机制开放 Flutter（由 `mobileuse_flutter` 的 iOS SwiftPM 插件桥接）及自定义 `UIView` 接入。
 
 应用激活后，[SimulatorServer](../sdk/ios/Sources/MobileUseCore/SimulatorServer.swift) 在模拟器回环地址 `127.0.0.1` 上监听，依次尝试[协议定义](../protocol/schema/common.ts)的端口区间 `27100` 至 `27119`。应用进入后台后关闭监听器和会话。新连接替换旧会话，SDK 在串行队列上处理 RPC 分帧与心跳。
 

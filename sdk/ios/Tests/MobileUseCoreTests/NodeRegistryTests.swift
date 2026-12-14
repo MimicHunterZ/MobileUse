@@ -1,6 +1,7 @@
 #if DEBUG && os(macOS)
 import Foundation
 import MobileUseCore
+import MobileUseProtocol
 import Testing
 
 private final class DummyNode {
@@ -121,5 +122,88 @@ func nodeRegistryWeakReleaseAndBeginSnapshotReset() {
     let afterResetId = registry.idFor(persistent)
     #expect(afterResetId == 1)
     #expect(registry.resolve(afterResetId) === persistent)
+}
+
+@Test
+@MainActor
+func snapshotContextDeferAndNestedSplice() async throws {
+    let registry = NodeRegistry()
+    registry.beginSnapshot()
+    let ctx = SnapshotContext(registry: registry, includeHidden: true)
+
+    func makeNode(id: Int, name: String, origin: String, children: [RawNode]? = nil) -> RawNode {
+        RawNode(
+            id: id,
+            className: name,
+            simpleName: name,
+            bounds: Rect(x: 0, y: 0, width: 100, height: 100),
+            state: NodeState(enabled: true),
+            actions: [],
+            origin: origin,
+            children: children
+        )
+    }
+
+    let root = makeNode(id: 1, name: "UIWindow", origin: "uikit", children: [
+        makeNode(id: 2, name: "FlutterView", origin: "uikit"),
+    ])
+
+    ctx.defer({
+        try await Task.sleep(nanoseconds: 5_000_000)
+        return 3
+    }, merge: { nestedHostId in
+        let nestedHost = makeNode(id: nestedHostId, name: "NestedFlutterView", origin: "uikit")
+        ctx.setDeferredChildren([makeNode(id: 10, name: "RootWidget", origin: "flutter", children: [nestedHost])], for: 2)
+        ctx.defer({
+            "LeafText"
+        }, merge: { leafName in
+            ctx.setDeferredChildren([makeNode(id: 11, name: leafName, origin: "flutter")], for: nestedHostId)
+        })
+    })
+
+    while true {
+        let tasks = ctx.takePending()
+        if tasks.isEmpty { break }
+        for task in tasks {
+            try await task.execute()
+        }
+    }
+
+    let spliced = ctx.spliceDeferredChildren(into: [root])
+    let flutterHost = try #require(spliced.first?.children?.first)
+    #expect(flutterHost.id == 2)
+    let dartRoot = try #require(flutterHost.children?.first)
+    #expect(dartRoot.id == 10)
+    let nestedHost = try #require(dartRoot.children?.first)
+    #expect(nestedHost.id == 3)
+    let leaf = try #require(nestedHost.children?.first)
+    #expect(leaf.id == 11)
+    #expect(leaf.simpleName == "LeafText")
+}
+
+@Test
+@MainActor
+func snapshotContextDeferFailsWhenGenerationChanges() async {
+    let registry = NodeRegistry()
+    registry.beginSnapshot()
+    let ctx = SnapshotContext(registry: registry, includeHidden: true)
+
+    ctx.defer({
+        "payload"
+    }, merge: { _ in
+        Issue.record("Merge should not run for stale snapshot generation")
+    })
+
+    registry.beginSnapshot()
+    let tasks = ctx.takePending()
+    #expect(tasks.count == 1)
+    do {
+        try await tasks[0].execute()
+        Issue.record("Expected stale snapshot error")
+    } catch let error as CaptureError {
+        #expect(error.error.code == .timeout)
+    } catch {
+        Issue.record("Unexpected error: \(error)")
+    }
 }
 #endif

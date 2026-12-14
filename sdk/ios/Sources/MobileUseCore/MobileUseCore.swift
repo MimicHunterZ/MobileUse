@@ -7,12 +7,12 @@ public enum MobileUseCore {
 }
 
 #if DEBUG
-package typealias GetTree = @MainActor @Sendable (UiGetTreeParams) throws -> UiGetTreeResult
+package typealias GetTree = @MainActor @Sendable (UiGetTreeParams) async throws -> UiGetTreeResult
 
-package struct CaptureError: Error {
-    let error: RpcError
+public struct CaptureError: Error {
+    public let error: RpcError
 
-    package init(_ code: ErrorCode, _ message: String) {
+    public init(_ code: ErrorCode, _ message: String) {
         error = RpcError(code: code, message: message)
     }
 }

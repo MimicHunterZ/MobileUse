@@ -12,7 +12,10 @@ const sources = {
     "sdk/android/mobileuse-*/src/main/**/*.kt",
     "sdk/flutter/mobileuse_flutter/android/src/main/kotlin/**/*.kt",
   ],
-  swift: "sdk/ios/Sources/{MobileUse,MobileUseUIKit,MobileUseCore}/**/*.swift",
+  swift: [
+    "sdk/ios/Sources/{MobileUse,MobileUseUIKit,MobileUseCore}/**/*.swift",
+    "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/**/*.swift",
+  ],
   dart: "sdk/flutter/mobileuse_flutter/lib/**/*.dart",
 };
 type Platform = keyof typeof sources;
