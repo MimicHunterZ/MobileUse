@@ -5,6 +5,7 @@ import type {
   UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { formatVisibilityMeta } from "./tree-service.ts";
+import { walkTree } from "./tree-walk.ts";
 
 type FindCriteria = Pick<FindParams, "text" | "className" | "testId" | "exact">;
 
@@ -54,10 +55,8 @@ function toMatch(node: RawNode, parent: RawNode | undefined): FindMatch {
  */
 export function findNodes(tree: UiGetTreeResult, criteria: FindCriteria): FindMatch[] {
   const out: FindMatch[] = [];
-  const visit = (node: RawNode, parent: RawNode | undefined) => {
+  for (const { node, parent } of walkTree(tree.roots)) {
     if (matches(node, criteria)) out.push(toMatch(node, parent));
-    for (const child of node.children ?? []) visit(child, node);
-  };
-  for (const root of tree.roots) visit(root, undefined);
+  }
   return out;
 }

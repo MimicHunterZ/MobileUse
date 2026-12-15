@@ -13,6 +13,7 @@ import {
   type DaemonMethodName,
   type JsonValue,
   PROTOCOL_VERSION,
+  type RawNode,
   SdkMethod,
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
@@ -90,6 +91,7 @@ const SAMPLE_TREE: UiGetTreeResult = {
 
 describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   let captures = 0;
+  let snapshot: UiGetTreeResult;
   let tmpHome: string;
   let fakeSdkServer: Server;
   let fakeSdkPort: number;
@@ -99,6 +101,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
   beforeEach(async () => {
     captures = 0;
+    snapshot = SAMPLE_TREE;
     tmpHome = mkdtempSync(join(tmpdir(), "muse-e2e-"));
 
     // Start a fake SDK TCP server speaking the exact MobileUse wire protocol
@@ -110,7 +113,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         if (req.method === SdkMethod.UI_GET_TREE) {
           expect(req.params).toEqual({ includeHidden: true });
           captures++;
-          return SAMPLE_TREE as unknown as JsonValue;
+          return snapshot as unknown as JsonValue;
         }
         throw new RpcProtocolError("UNSUPPORTED", `Unsupported method ${req.method}`);
       });
@@ -261,6 +264,63 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     } finally {
       cli.close();
     }
+  });
+
+  it.each([2500, 6000])("persists and queries a %i-level Flutter tree over RPC", async (depth) => {
+    const leaf: RawNode = {
+      id: depth,
+      origin: "flutter",
+      className: "flutter.Text",
+      simpleName: "Text",
+      text: "底部",
+      bounds: { x: 0, y: 0, width: 1, height: 1 },
+      state: { enabled: true },
+      actions: [],
+    };
+    let root = leaf;
+    for (let id = depth - 1; id > 0; id--) {
+      root = {
+        id,
+        origin: "flutter",
+        className: "flutter.Padding",
+        simpleName: "Padding",
+        bounds: leaf.bounds,
+        state: leaf.state,
+        actions: [],
+        children: [root],
+      };
+    }
+    snapshot = { screen: SAMPLE_TREE.screen, roots: [root] };
+    const paths = resolveMusePaths(tmpHome);
+    const lock = await runCli(["lock"], { paths, env: {} });
+    const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
+    const run = async (...args: string[]) => {
+      const result = await runCli(args, { paths, env });
+      expect(result.exitCode, result.exitCode ? result.stdout : "").toBe(0);
+      return result.stdout;
+    };
+    const text = await run("tree");
+    expect(text).toContain(`Text @${depth} "底部"`);
+    const found = JSON.parse(await run("find", "底部")).data;
+    expect(found.matches).toMatchObject([{ ref: `@${depth}`, parent: `@${depth - 1}` }]);
+    checkSnapshot(found, ["find", "底部"]);
+    const file = readFileSync(found.snapshotPath, "utf8");
+    const saved = JSON.parse(file);
+    const full = JSON.parse(await run("tree", "@1", "--full", "--format", "json")).data;
+    for (const view of [saved, full]) {
+      let node = view.tree[0];
+      for (let id = 1; id < depth; id++) {
+        if (node.id !== id || node.children.length !== 1) throw new Error(`Invalid node @${id}`);
+        node = node.children[0];
+      }
+      expect(node).toEqual(leaf);
+    }
+    const subtree = JSON.parse(await run("tree", `@${depth}`, "--format", "json")).data;
+    expect(subtree.tree).toEqual([leaf]);
+    expect(captures).toBe(1);
+    Object.assign(leaf, { actions: ["invalid"] });
+    const rejected = await runCli(["tree"], { paths, env });
+    expect(JSON.parse(rejected.stdout).error.code).toBe("PROTOCOL_MISMATCH");
   });
 
   it("searches and expands folded nodes without refreshing or rewriting the full snapshot", async () => {

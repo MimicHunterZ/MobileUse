@@ -1,0 +1,49 @@
+import { CloneType, Kind, type TSchema, Type, TypeRegistry } from "@sinclair/typebox";
+import { TypeCompiler } from "@sinclair/typebox/compiler";
+import { JsonValueSchema, PageNodeSchema, RawNodeSchema } from "../../../protocol/schema/index.ts";
+
+function compile(schema: TSchema) {
+  const copy = CloneType(schema);
+  function replace(item: TSchema) {
+    if (item[Kind] === "This" && item.$ref === copy.$id) {
+      Object.assign(item, Type.Unknown());
+      return;
+    }
+    if (item !== copy && item.$id && checks.has(item.$id)) {
+      item[Kind] = "MobileUse.Iterative";
+      item.check = checks.get(item.$id);
+      return;
+    }
+    for (const child of Object.values(item)) {
+      if (child && typeof child === "object") replace(child);
+    }
+  }
+  replace(copy);
+  return TypeCompiler.Compile(copy);
+}
+
+const checks = new Map<string, (value: unknown) => boolean>();
+TypeRegistry.Set<TSchema>("MobileUse.Iterative", (schema, value) => schema.check(value));
+
+// Compile one level of each recursive schema, then validate every descendant with the same check.
+function register(schema: TSchema, children: (node: object) => unknown[]) {
+  const member = compile(schema);
+  checks.set(String(schema.$id), (root) => {
+    const pending = [root];
+    while (pending.length) {
+      const value = pending.pop();
+      if (!member.Check(value)) return false;
+      if (value && typeof value === "object") {
+        for (const child of children(value)) pending.push(child);
+      }
+    }
+    return true;
+  });
+}
+
+register(JsonValueSchema, (node) => (Array.isArray(node) ? node : Object.values(node)));
+for (const schema of [RawNodeSchema, PageNodeSchema]) {
+  register(schema, (node: { children?: unknown[] }) => node.children ?? []);
+}
+
+export { compile as compileMessage };

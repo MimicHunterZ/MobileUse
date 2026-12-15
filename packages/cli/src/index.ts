@@ -7,6 +7,7 @@ import {
   type JsonValue,
   type LockAcquireParams,
   type LockReleaseParams,
+  stringifyJson,
   type TreeGetParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -120,7 +121,7 @@ function getStringFlag(flags: Map<string, string | boolean>, key: string): strin
 }
 
 function formatJson(value: unknown, pretty: boolean): string {
-  return `${JSON.stringify(value, null, pretty ? 2 : undefined)}\n`;
+  return `${stringifyJson(value, pretty)}\n`;
 }
 
 function parseNodeRef(raw: string): number {

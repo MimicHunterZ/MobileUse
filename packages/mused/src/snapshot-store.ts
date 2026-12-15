@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { isUiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import { isUiGetTreeResult, stringifyJson } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { RefSpace } from "./ref-space.ts";
 import { serializeTreeJson, subtree, type TreeSnapshot } from "./tree-service.ts";
@@ -62,7 +62,11 @@ export class SnapshotStore {
       const snapshotPath = resolve(this.dir, `tree-${capturedAt}-${requestId}.json`);
       const data = { capturedAt, ...serializeTreeJson(snapshotId, raw, { full: true }) };
       await mkdir(this.dir, { recursive: true, mode: 0o700 });
-      await writeFile(snapshotPath, JSON.stringify(data), { flag: "wx", mode: 0o600, signal });
+      await writeFile(snapshotPath, stringifyJson(data, false), {
+        flag: "wx",
+        mode: 0o600,
+        signal,
+      });
       this.checkActive(connection, signal);
       this.sequence++;
       this.snapshot = { snapshotId, snapshotPath, raw };

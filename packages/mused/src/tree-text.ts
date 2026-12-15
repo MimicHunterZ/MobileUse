@@ -1,10 +1,11 @@
-import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
 import {
   buildDisplayTree,
   type DisplayNode,
   gestureBinding,
   type TreeOptions,
 } from "./tree-compression.ts";
+import { walkTree } from "./tree-walk.ts";
 
 function identifier(value: string): string {
   return /^[\w.-]+$/.test(value) ? value : JSON.stringify(value);
@@ -25,23 +26,13 @@ function tokens(fields: Attributes): string {
   return Object.values(fields).filter(Boolean).join(" ");
 }
 
-function* walk(
-  roots: DisplayNode[],
-  depth: number,
-): Generator<{ display: DisplayNode; depth: number }> {
-  for (const display of roots) {
-    yield { display, depth };
-    yield* walk(display.children, depth + 1);
-  }
-}
-
 function analyze(roots: DisplayNode[]) {
   const groups = new Map<string, { sample: RawNode; count: number; fields: Attributes } | null>();
   let blocker: number | undefined;
   let blocked = 0;
   for (const {
-    display: { node },
-  } of walk(roots, 0)) {
+    node: { node },
+  } of walkTree(roots)) {
     if (node.visibility?.kind === "blocked") {
       const id = node.visibility.byId;
       if (!blocked) blocker = id;
@@ -142,14 +133,6 @@ function nodeLine(
   return parts.filter(Boolean).join(" ");
 }
 
-function appendPages(lines: string[], pages: PageNode[], indent: string): void {
-  for (const page of pages) {
-    const root = page.rootId === undefined ? "" : ` root=@${page.rootId}`;
-    lines.push(`${indent}${identifier(page.simpleName)} @${page.id}${root}`);
-    if (page.children) appendPages(lines, page.children, `${indent}  `);
-  }
-}
-
 export function serializeTreeText(
   snapshotId: string,
   raw: UiGetTreeResult,
@@ -165,11 +148,14 @@ export function serializeTreeText(
   if (raw.screen.hasWindowFocus === false) lines.push("hasWindowFocus: false");
   if (!options.explicitRoot && raw.pages?.length) {
     lines.push("pages:");
-    appendPages(lines, raw.pages, "  ");
+    for (const { node: page, depth } of walkTree(raw.pages)) {
+      const root = page.rootId === undefined ? "" : ` root=@${page.rootId}`;
+      lines.push(`${"  ".repeat(depth + 1)}${identifier(page.simpleName)} @${page.id}${root}`);
+    }
   }
   if (raw.truncated) lines.push("truncated: true");
   lines.push(...declarations, roots.length ? "tree:" : "tree: []");
-  for (const { display, depth } of walk(roots, 0)) {
+  for (const { node: display, depth } of walkTree(roots)) {
     lines.push(
       "  ".repeat(depth) + nodeLine(display, common.get(display.node.simpleName), sharedBlocker),
     );

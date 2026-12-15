@@ -83,11 +83,14 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       actions: [] as string[],
     };
     let root: unknown = leaf;
-    for (let id = 2; id <= 1000; id++) root = { ...leaf, id, actions: [], children: [root] };
+    for (let id = 2; id <= 6000; id++) root = { ...leaf, id, actions: [], children: [root] };
     const result = { ...(fixture.uiGetTreeResult as object), roots: [root] };
     expect(isRpcMessage({ id: "1", result })).toBe(true);
     expect(isUiGetTreeResult(result)).toBe(true);
     leaf.actions.push("invalid");
+    expect(isUiGetTreeResult(result)).toBe(false);
+    Object.assign(leaf, { actions: [], ext: { invalid: Number.POSITIVE_INFINITY } });
+    expect(isRpcMessage({ id: "1", result })).toBe(false);
     expect(isUiGetTreeResult(result)).toBe(false);
   });
 

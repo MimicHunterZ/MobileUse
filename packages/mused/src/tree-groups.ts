@@ -1,5 +1,6 @@
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import type { DisplayNode } from "./tree-compression.ts";
+import { walkTree } from "./tree-walk.ts";
 
 interface Branch {
   representative: RawNode;
@@ -87,35 +88,48 @@ function lift(branch: Branch, parent: RawNode): void {
 export function findRepeatedGroups(roots: DisplayNode[]): Set<number> {
   const groups = new Set<number>();
 
-  function visit(display: DisplayNode): void {
-    for (const child of display.children) visit(child);
+  for (const { node: display } of walkTree(roots)) {
     // Each of two candidates needs at least two independently kept descendants.
-    if (display.children.length < 4) return;
+    if (display.children.length < 4) continue;
     const frontier = new Set(display.children.map((child) => child.node));
-    function collect(node: RawNode): Branch[] {
-      if (frontier.has(node)) return [{ representative: node, frontier: [node], liftable: false }];
-      if (node.visibility?.kind === "hidden") return [];
-      const children = (node.children ?? []).flatMap(collect);
-      if (!children.length) return [];
-      if (node.visibility?.kind === "offscreen") {
-        for (const child of children) child.liftable = false;
-        return children;
+    const pending: (() => void)[] = [];
+    function collect(node: RawNode, into: Branch[]) {
+      if (frontier.has(node)) {
+        into.push({ representative: node, frontier: [node], liftable: false });
+        return;
       }
-      if (children.length === 1 && children[0]) {
-        lift(children[0], node);
-        return children;
-      }
-      matchSiblings(children, groups);
-      return [
-        {
+      if (node.visibility?.kind === "hidden") return;
+      const children: Branch[] = [];
+      pending.push(() => {
+        if (!children.length) return;
+        if (node.visibility?.kind === "offscreen") {
+          for (const child of children) {
+            child.liftable = false;
+            into.push(child);
+          }
+          return;
+        }
+        if (children.length === 1 && children[0]) {
+          lift(children[0], node);
+          into.push(children[0]);
+          return;
+        }
+        matchSiblings(children, groups);
+        into.push({
           representative: node,
           frontier: children.flatMap((child) => child.frontier),
           liftable: true,
-        },
-      ];
+        });
+      });
+      for (const child of node.children?.toReversed() ?? [])
+        pending.push(() => collect(child, children));
     }
-    matchSiblings((display.node.children ?? []).flatMap(collect), groups);
+    const branches: Branch[] = [];
+    for (const child of display.node.children ?? []) {
+      collect(child, branches);
+      for (let next = pending.pop(); next; next = pending.pop()) next();
+    }
+    matchSiblings(branches, groups);
   }
-  for (const root of roots) visit(root);
   return groups;
 }

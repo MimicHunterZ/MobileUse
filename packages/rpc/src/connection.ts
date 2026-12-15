@@ -11,6 +11,7 @@ import {
   type RpcRequest,
   type RpcSuccessResponse,
   SdkMethod,
+  stringifyJson,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcCancelledError, RpcProtocolError } from "./errors.ts";
 import { encodeFrame, FrameDecoder } from "./framing.ts";
@@ -236,7 +237,7 @@ export class RpcConnection {
   }
 
   private sendRaw(message: RpcMessage): void {
-    const json = JSON.stringify(message);
+    const json = stringifyJson(message, false);
     const frame = encodeFrame(json, this.maxFrameBytes);
     this.stream.write(frame);
   }

@@ -11,6 +11,7 @@ import {
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { mapTree } from "./tree-walk.ts";
 
 interface SnapshotRange {
   /** Connection that produced the snapshot; a reconnect (e.g. App restart) invalidates it. */
@@ -110,20 +111,20 @@ export class RefSpace {
           };
         }
       }
-      if (node.children) out.children = node.children.map(mapNode);
+      if (node.children?.length === 0) out.children = [];
       return out;
     };
     const mapPage = (page: PageNode): PageNode => {
       const out: PageNode = { ...page, id: toGlobal(page.id) };
       snap.ids.add(out.id);
       if (page.rootId !== undefined) out.rootId = toGlobal(page.rootId);
-      if (page.children) out.children = page.children.map(mapPage);
+      if (page.children?.length === 0) out.children = [];
       return out;
     };
     return {
       ...raw,
-      roots: raw.roots.map(mapNode),
-      ...(raw.pages ? { pages: raw.pages.map(mapPage) } : {}),
+      roots: mapTree(raw.roots, mapNode),
+      ...(raw.pages ? { pages: mapTree(raw.pages, mapPage) } : {}),
     };
   }
 }

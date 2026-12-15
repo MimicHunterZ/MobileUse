@@ -10,7 +10,6 @@ import type {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { Document, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
-
 import {
   buildDisplayTree,
   type DisplayNode,
@@ -18,6 +17,7 @@ import {
   type TreeCounters,
   type TreeOptions,
 } from "./tree-compression.ts";
+import { mapTree, walkTree } from "./tree-walk.ts";
 
 export { buildDisplayTree, type DisplayNode } from "./tree-compression.ts";
 
@@ -31,12 +31,8 @@ export interface TreeSnapshot {
 }
 
 function lookup<T extends { id: number; children?: T[] }>(nodes: T[], id: number): T | undefined {
-  for (const node of nodes) {
+  for (const { node } of walkTree(nodes)) {
     if (node.id === id) return node;
-    if (node.children) {
-      const found = lookup(node.children, id);
-      if (found) return found;
-    }
   }
 }
 
@@ -281,17 +277,6 @@ function toProtocolCounters(counters: TreeCounters): ProtocolTreeCounters | unde
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function collectCounters(
-  nodes: readonly DisplayNode[],
-  into: Record<string, ProtocolTreeCounters>,
-): void {
-  for (const item of nodes) {
-    const counters = toProtocolCounters(item.counters);
-    if (counters) into[`@${item.node.id}`] = counters;
-    collectCounters(item.children, into);
-  }
-}
-
 function toJsonTreeNode(display: DisplayNode, screen: ScreenInfo): JsonTreeNode {
   const { children: _ignored, ...rest } = display.node;
   const out: JsonTreeNode = {
@@ -320,9 +305,6 @@ function toJsonTreeNode(display: DisplayNode, screen: ScreenInfo): JsonTreeNode 
       };
     }
     if (gesture) out.ext.gesture = { ...gesture, tree: scaleGesture(gesture.tree, screen.scale) };
-  }
-  if (display.children.length > 0) {
-    out.children = display.children.map((c) => toJsonTreeNode(c, screen));
   }
   return out;
 }
@@ -362,12 +344,16 @@ export function serializeTreeJson(
 } {
   const displayRoots = buildDisplayTree(raw, options);
   const counters: Record<string, ProtocolTreeCounters> = {};
-  collectCounters(displayRoots, counters);
+  const tree = mapTree(displayRoots, (display) => {
+    const counts = toProtocolCounters(display.counters);
+    if (counts) counters[`@${display.node.id}`] = counts;
+    return toJsonTreeNode(display, raw.screen);
+  });
   return {
     snapshotId,
     screen: scaleScreenToPixels(raw.screen),
     ...(!options.explicitRoot && raw.pages && raw.pages.length > 0 ? { pages: raw.pages } : {}),
-    tree: displayRoots.map((r) => toJsonTreeNode(r, raw.screen)),
+    tree,
     ...(Object.keys(counters).length > 0 ? { counters } : {}),
     ...(raw.truncated ? { truncated: true } : {}),
   };

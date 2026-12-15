@@ -1,5 +1,4 @@
 import type { TSchema } from "@sinclair/typebox";
-import { TypeCompiler } from "@sinclair/typebox/compiler";
 import { Value } from "@sinclair/typebox/value";
 import {
   type RpcCancel,
@@ -15,7 +14,10 @@ import {
   UiGetTreeResultSchema,
 } from "../../../protocol/schema/index.ts";
 
+import { compileMessage } from "./recursive-check.ts";
+
 export * from "../../../protocol/schema/index.ts";
+export { stringifyJson } from "./stringify.ts";
 
 export type RpcMessageKind =
   | { kind: "request"; value: RpcRequest }
@@ -61,8 +63,8 @@ export function validateSchema<T>(
   return { ok: false, errors };
 }
 
-const rpcMessage = TypeCompiler.Compile(RpcMessageSchema);
-const uiGetTreeResult = TypeCompiler.Compile(UiGetTreeResultSchema);
+const rpcMessage = compileMessage(RpcMessageSchema);
+const uiGetTreeResult = compileMessage(UiGetTreeResultSchema);
 
 export function isRpcMessage(value: unknown): value is RpcMessage {
   return rpcMessage.Check(value);

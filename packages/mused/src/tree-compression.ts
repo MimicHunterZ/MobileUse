@@ -7,6 +7,7 @@ import {
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { findRepeatedGroups } from "./tree-groups.ts";
+import { walkTree } from "./tree-walk.ts";
 
 export interface TreeCounters {
   folded: number;
@@ -71,11 +72,10 @@ function isStructuralNode(
   return false;
 }
 
-function collectPageAnchorIds(pages?: readonly PageNode[], into = new Set<number>()): Set<number> {
-  if (!pages) return into;
-  for (const page of pages) {
+function collectPageAnchorIds(pages?: readonly PageNode[]): Set<number> {
+  const into = new Set<number>();
+  for (const { node: page } of walkTree(pages ?? [])) {
     if (page.rootId !== undefined) into.add(page.rootId);
-    if (page.children) collectPageAnchorIds(page.children, into);
   }
   return into;
 }
@@ -107,152 +107,99 @@ function shouldKeepNode(
 
 function countVisibleSubtreeNodes(node: RawNode): number {
   let count = 0;
-  for (const child of node.children ?? []) {
+  const pending = [...(node.children ?? [])];
+  for (const child of pending) {
     const vis = child.visibility?.kind;
     if (vis === "hidden" || vis === "offscreen") continue;
-    count += 1 + countVisibleSubtreeNodes(child);
+    count++;
+    for (const next of child.children ?? []) pending.push(next);
   }
   return count;
 }
 
-function countDisplaySubtree(nodes: readonly DisplayNode[]): number {
-  let total = 0;
-  for (const item of nodes) {
-    total += 1 + countDisplaySubtree(item.children);
-  }
-  return total;
-}
-
-interface ReduceOutcome {
-  kept: DisplayNode[];
+interface Parent {
+  origin?: string;
+  scrollable: boolean;
+  disabled: boolean;
+  children: DisplayNode[];
   counters: TreeCounters;
 }
 
-function reduceNode(
-  node: RawNode,
-  isRoot: boolean,
-  isExplicitRoot: boolean,
-  parentScrollable: boolean,
-  parentOrigin: string | undefined,
+function reduceTree(
+  roots: RawNode[],
   full: boolean,
+  explicitRoot: boolean,
   anchorIds: ReadonlySet<number>,
-  parentDisabled: boolean,
-): ReduceOutcome {
-  const counters = emptyCounters();
-  const inDisabled = parentDisabled || !node.state.enabled;
-
-  if (full) {
-    const children: DisplayNode[] = [];
-    for (const child of node.children ?? []) {
-      const sub = reduceNode(
-        child,
-        false,
-        false,
-        Boolean(node.state.scrollable),
-        node.origin,
-        true,
-        anchorIds,
-        inDisabled,
-      );
-      children.push(...sub.kept);
-    }
-    return {
-      kept: [{ node, counters, collapsedBlocked: false, children }],
-      counters: emptyCounters(),
-    };
-  }
-
-  // Explicit @ref root is always retained even if hidden or pure layout.
-  if (!isExplicitRoot && node.visibility?.kind === "hidden") {
-    counters.hidden += 1;
-    return { kept: [], counters };
-  }
-
-  // Whole-layer blocked modal collapse (window root or container marked blocked with children).
-  if (
-    !isExplicitRoot &&
-    node.visibility?.kind === "blocked" &&
-    (node.children?.length ?? 0) > 0 &&
-    (isRoot || node.actions.length === 0)
-  ) {
-    const collapsedCount = countVisibleSubtreeNodes(node);
-    const nodeCounters = emptyCounters();
-    nodeCounters.collapsedNodes = collapsedCount;
-    return {
-      kept: [{ node, counters: nodeCounters, collapsedBlocked: true, children: [] }],
-      counters: emptyCounters(),
-    };
-  }
-
-  // Post-order traverse children first.
-  const keptChildren: DisplayNode[] = [];
-  const childCounters = emptyCounters();
-  const inScrollable = parentScrollable || Boolean(node.state.scrollable);
-
-  for (const child of node.children ?? []) {
-    const sub = reduceNode(
-      child,
-      false,
-      false,
-      inScrollable,
-      node.origin,
-      false,
-      anchorIds,
-      inDisabled,
-    );
-    keptChildren.push(...sub.kept);
-    mergeCounters(childCounters, sub.counters);
-  }
-
-  // An offscreen view can draw descendants outside its bounds when it does not clip.
-  if (!isExplicitRoot && node.visibility?.kind === "offscreen") {
-    if (parentScrollable && node.visibility.direction) {
-      counters[node.visibility.direction] += 1;
-    } else {
-      counters.offscreen += 1;
-    }
-    if (keptChildren.length > 0) mergeCounters(counters, childCounters);
-    return { kept: keptChildren, counters };
-  }
-
-  // Keep if explicit root or meets keep criteria.
-  if (isExplicitRoot || shouldKeepNode(node, isRoot, parentOrigin, anchorIds, parentDisabled)) {
-    return {
-      kept: [{ node, counters: childCounters, collapsedBlocked: false, children: keptChildren }],
-      counters: emptyCounters(),
-    };
-  }
-
-  // Fold pure layout wrapper, lifting kept children & accumulating folded count.
-  childCounters.folded += 1;
-  return {
-    kept: keptChildren,
-    counters: childCounters,
+): DisplayNode[] {
+  const root: Parent = {
+    children: [],
+    counters: emptyCounters(),
+    scrollable: false,
+    disabled: false,
   };
+  const pending: (() => void)[] = [];
+
+  function visit(node: RawNode, parent: Parent) {
+    const isRoot = parent === root;
+    const explicit = isRoot && explicitRoot;
+    const visibility = full || explicit ? undefined : node.visibility;
+    if (visibility?.kind === "hidden") {
+      parent.counters.hidden++;
+      return;
+    }
+
+    const target: Parent = {
+      origin: node.origin,
+      disabled: parent.disabled || !node.state.enabled,
+      scrollable: parent.scrollable || Boolean(node.state.scrollable),
+      children: parent.children,
+      counters: parent.counters,
+    };
+    if (visibility?.kind === "offscreen") {
+      const key = parent.scrollable && visibility.direction ? visibility.direction : "offscreen";
+      parent.counters[key]++;
+      const before = parent.children.length;
+      target.counters = emptyCounters();
+      // Offscreen descendants only contribute counters when some content is lifted.
+      pending.push(() => {
+        if (parent.children.length > before) mergeCounters(parent.counters, target.counters);
+      });
+    } else if (full || shouldKeepNode(node, isRoot, parent.origin, anchorIds, parent.disabled)) {
+      const collapsedBlocked =
+        visibility?.kind === "blocked" &&
+        Boolean(node.children?.length) &&
+        (isRoot || node.actions.length === 0);
+      target.children = [];
+      target.counters = emptyCounters();
+      parent.children.push({
+        node,
+        counters: target.counters,
+        children: target.children,
+        collapsedBlocked,
+      });
+      if (collapsedBlocked) {
+        target.counters.collapsedNodes = countVisibleSubtreeNodes(node);
+        return;
+      }
+    } else {
+      parent.counters.folded++;
+    }
+    for (const child of node.children?.toReversed() ?? []) pending.push(() => visit(child, target));
+  }
+
+  for (const node of roots) {
+    visit(node, root);
+    for (let next = pending.pop(); next; next = pending.pop()) next();
+  }
+  return root.children;
 }
 
-function applyDepthLimit(
-  nodes: DisplayNode[],
-  currentDepth: number,
-  maxDepth: number,
-): DisplayNode[] {
-  return nodes.map((item) => {
-    if (currentDepth >= maxDepth) {
-      const dropped = countDisplaySubtree(item.children);
-      if (dropped > 0) {
-        return {
-          ...item,
-          counters: { ...item.counters, deeper: item.counters.deeper + dropped },
-          children: [],
-        };
-      }
-      return { ...item, children: [] };
-    }
-    return {
-      ...item,
-      children: applyDepthLimit(item.children, currentDepth + 1, maxDepth),
-    };
-  });
+function applyDepthLimit(nodes: DisplayNode[], maxDepth: number): void {
+  for (const { node, depth } of walkTree(nodes)) {
+    if (depth + 1 < maxDepth) continue;
+    for (const _ of walkTree(node.children)) node.counters.deeper++;
+    node.children = [];
+  }
 }
 
 export interface TreeOptions {
@@ -265,10 +212,7 @@ export function buildDisplayTree(raw: UiGetTreeResult, options: TreeOptions = {}
   const full = Boolean(options.full);
   const explicitRoot = Boolean(options.explicitRoot);
   const anchorIds = collectPageAnchorIds(raw.pages);
-  const reduce = () =>
-    raw.roots.flatMap(
-      (root) => reduceNode(root, true, explicitRoot, false, undefined, full, anchorIds, false).kept,
-    );
+  const reduce = () => reduceTree(raw.roots, full, explicitRoot, anchorIds);
   let result = reduce();
   if (!full) {
     const groups = findRepeatedGroups(result);
@@ -277,5 +221,6 @@ export function buildDisplayTree(raw: UiGetTreeResult, options: TreeOptions = {}
       result = reduce();
     }
   }
-  return options.depth === undefined ? result : applyDepthLimit(result, 1, options.depth);
+  if (options.depth !== undefined) applyDepthLimit(result, options.depth);
+  return result;
 }
