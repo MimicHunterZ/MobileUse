@@ -28,3 +28,9 @@ dependencies {
     compileOnly("io.flutter:flutter_embedding_debug:1.0.0-$engine") { isTransitive = false }
     testImplementation(kotlin("test"))
 }
+
+tasks.withType<Test>().configureEach {
+    val fixture = rootProject.file("../../protocol/fixtures/flutter-snapshot.json")
+    inputs.file(fixture)
+    systemProperty("mobileuse.flutterSnapshotFixture", fixture.absolutePath)
+}

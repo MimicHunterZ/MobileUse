@@ -11,6 +11,7 @@ import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityOffscreen
 import io.github.mimichunterz.mobileuse.protocol.OffscreenDirection
 import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
+import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.Rect
 import java.io.File
 import kotlin.test.Test
@@ -19,23 +20,35 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class FlutterChannelTest {
     private fun loadNestedFixtureJson(): String {
-        val candidates = listOf(
-            File("../../protocol/fixtures/flutter-snapshot.json"),
-            File("../../../protocol/fixtures/flutter-snapshot.json"),
-            File("protocol/fixtures/flutter-snapshot.json"),
-        )
-        val file = candidates.firstOrNull { it.isFile }
-            ?: error("Cannot locate protocol/fixtures/flutter-snapshot.json from ${File(".").absolutePath}")
+        val file = File(requireNotNull(System.getProperty("mobileuse.flutterSnapshotFixture")))
         val fixture = JsonCodec.asObject(JsonCodec.parse(file.readText()), "fixture")
         return JsonCodec.stringify(fixture.require("nested", "fixture"))
+    }
+
+    private fun assertSnapshotReferences(roots: List<RawNode>) {
+        val nodes = mutableMapOf<Int, RawNode>()
+        val pending = ArrayDeque(roots)
+        while (pending.isNotEmpty()) {
+            val node = pending.removeFirst()
+            assertTrue(node.id > 0, "Invalid node id ${node.id}")
+            assertNull(nodes.put(node.id, node), "Duplicate node @${node.id}")
+            pending.addAll(node.children.orEmpty())
+        }
+        for (node in nodes.values) {
+            val blocked = node.visibility as? NodeVisibilityBlocked ?: continue
+            val blocker = assertNotNull(nodes[blocked.byId], "@${node.id}: missing blocker @${blocked.byId}")
+            assertEquals(blocker.simpleName, blocked.byName, "@${node.id}: blocker @${blocked.byId}")
+        }
     }
 
     @Test
     fun `decodeTree decodes shared Flutter snapshot fixture into RawNode hierarchy`() {
         val roots = decodeTree(loadNestedFixtureJson())
+        assertSnapshotReferences(roots)
         assertEquals(1, roots.size)
 
         val root = roots.single()
