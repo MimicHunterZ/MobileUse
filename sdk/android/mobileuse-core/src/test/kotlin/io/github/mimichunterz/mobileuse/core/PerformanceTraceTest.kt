@@ -8,7 +8,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -142,7 +144,7 @@ class PerformanceTraceTest {
             assertEquals(80L, breakdown["composeRender"]!!.toLong())
             assertEquals(1, breakdown["composeHosts"]!!.toInt())
             assertEquals(12, breakdown["composeNodes"]!!.toInt())
-            assertEquals(42, breakdown["nodes"]!!.toInt())
+            assertEquals(42, breakdown["maxLocalId"]!!.toInt())
 
             assertTrue(capture["mainTotal"]!!.toLong() >= windowRoots + view + compose + flutter + pages)
             assertTrue(
@@ -237,7 +239,7 @@ class PerformanceTraceTest {
                         merge = {
                             trace.withOwner(PerfKeys.providerOwner("flutter")) {
                                 trace.measureOwnerMetric("flutterMerge") {
-                                    clock.advance(90L)
+                                    clock.advance(200L)
                                     trace.withOwner(PerfKeys.OWNER_VIEW) {
                                         clock.advance(40L)
                                     }
@@ -284,7 +286,8 @@ class PerformanceTraceTest {
             assertEquals(230L, mainInitial)
             assertEquals(650L, deferredFetch)
             assertEquals(50L, deferredMainWait)
-            assertEquals(150L, deferredMerge)
+            assertEquals(260L, deferredMerge)
+            assertEquals(240L, capture["mainLongest"]!!.toLong())
             assertEquals(mainInitial + deferredMerge, mainTotal)
             assertTrue(total >= mainInitial + deferredFetch + deferredMainWait + deferredMerge)
 
@@ -292,11 +295,49 @@ class PerformanceTraceTest {
             val flutter = breakdown["provider.flutter"]!!.toLong()
             val flutterMerge = breakdown["flutterMerge"]!!.toLong()
             assertEquals(240L, view)
-            assertEquals(140L, flutter)
-            assertEquals(110L, flutterMerge)
+            assertEquals(250L, flutter)
+            assertEquals(220L, flutterMerge)
             assertEquals(120L, breakdown["flutterDecode"]!!.toLong())
             assertTrue(flutter >= flutterMerge)
             assertTrue(mainTotal >= view + flutter)
+        }
+    }
+
+    @Test
+    fun recordsInterruptedFetchAndMainQueueWait() = runBlocking {
+        withCapturedPerf(true) { lines ->
+            val clock = StepClock(0L)
+            val registry = NodeRegistry()
+            registry.beginSnapshot()
+            for (stage in listOf("fetch", "queue")) {
+                val trace = PerformanceTrace(stage, clock.now(), clock::now)
+                val ctx = SnapshotContext(registry, true, trace) { true }
+                ctx.defer(
+                    fetch = {
+                        clock.advance(20L)
+                        if (stage == "fetch") throw MobileUseException(ErrorCode.TIMEOUT, "expired")
+                    },
+                    merge = { error("unexpected merge") },
+                )
+                trace.recordMainInitial()
+                if (stage == "fetch") {
+                    assertFailsWith<MobileUseException> { ctx.drainPending { it() } }
+                } else {
+                    assertFailsWith<CancellationException> {
+                        ctx.drainPending {
+                            clock.advance(45L)
+                            throw CancellationException("cancelled in queue")
+                        }
+                    }
+                }
+                trace.emit(0)
+            }
+            val records = parseRecords(lines)
+            assertEquals("20", records["fetch"]!!["capture"]!!["deferredFetch"])
+            val queue = records["queue"]!!["capture"]!!
+            assertEquals("20", queue["deferredFetch"])
+            assertEquals("45", queue["deferredMainWait"])
+            assertEquals("0", queue["deferredMerge"])
         }
     }
 
@@ -311,7 +352,7 @@ class PerformanceTraceTest {
                 object : MobileUseModule {
                     override val name: String = "probe"
                     override val version: Int = 1
-                    override val methods: List<String> = listOf("ok", "fail", "slow", "timeout", "lateCancel")
+                    override val methods: List<String> = listOf("ok", "fail", "slow", "timeout", "expired", "lateCancel")
 
                     override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue {
                         val perf = currentPerformanceContext()
@@ -319,13 +360,14 @@ class PerformanceTraceTest {
                         return when (method) {
                             "ok" -> JsonNumber.of(1)
                             "fail" -> throw MobileUseException(ErrorCode.NOT_FOUND, "missing")
+                            "expired" -> throw MobileUseException(ErrorCode.TIMEOUT, "Capture expired")
                             "slow" -> {
                                 val trace = perf?.let { PerformanceTrace(it.requestId, System.nanoTime()) }
                                 try {
                                     slowStarted.complete(Unit)
                                     awaitCancellation()
                                 } finally {
-                                    trace?.emit(0)
+                                    perf?.recordCapture(trace, perf.receivedAtNs, 0)
                                 }
                             }
                             "timeout" -> {
@@ -357,6 +399,11 @@ class PerformanceTraceTest {
                     timeoutPerf.emitRpc(10L)
                 }.join()
 
+                val expiredPerf = PerformanceContext("r-expired", System.nanoTime(), 0L)
+                session.launch(RpcRequest(id = "r-expired", method = "probe.expired"), expiredPerf) {
+                    expiredPerf.emitRpc(10L)
+                }.join()
+
                 val cancelPerf = PerformanceContext("r-cancel", System.nanoTime(), 40L)
                 val cancelJob = session.launch(RpcRequest(id = "r-cancel", method = "probe.slow"), cancelPerf) {
                     cancelPerf.emitRpc(10L)
@@ -386,12 +433,49 @@ class PerformanceTraceTest {
 
             assertEquals("error", records["r-fail"]?.get("rpc")?.get("status"))
             assertEquals("timeout", records["r-timeout"]?.get("rpc")?.get("status"))
+            assertEquals("timeout", records["r-expired"]?.get("rpc")?.get("status"))
             assertEquals("cancelled", records["r-cancel"]?.get("rpc")?.get("status"))
             assertEquals("ok", records["r-late"]?.get("rpc")?.get("status"))
             assertEquals(25L, records["r-late"]?.get("rpc")?.get("write")?.toLong())
 
             val cancelLines = lines.filter { it.contains("id=r-cancel ") }
             assertEquals(listOf("capture", "breakdown", "rpc"), cancelLines.map { it.substringBefore(' ') })
+        }
+    }
+
+    @Test
+    fun cancellationBeforeInitialDispatchOnlyRecordsQueueWait() {
+        withCapturedPerf(true) { lines ->
+            val clock = StepClock(200L)
+            val perf = PerformanceContext("queued", 0L, 10L, clock::now)
+            perf.recordCapture(null, 50L, 0)
+            clock.advance(25L)
+            perf.emitRpc(PerfRpcStatus.CANCELLED, 0L)
+            val capture = parseRecords(lines)["queued"]!!["capture"]!!
+            assertEquals("150", capture["mainWait"])
+            assertEquals("0", capture["total"])
+            assertEquals("0", capture["mainLongest"])
+        }
+    }
+
+    @Test
+    fun freezesCaptureBeforeEncodingAndEmitsAfterWrite() {
+        withCapturedPerf(true) { lines ->
+            val clock = StepClock(100L)
+            val perf = PerformanceContext("tree", 0L, 10L, clock::now)
+            val trace = PerformanceTrace("tree", 50L, clock::now)
+            clock.advance(80L)
+            trace.recordMainInitial()
+            perf.recordCapture(trace, 50L, 3)
+            clock.advance(40L)
+            perf.recordEncode(40L, 256)
+            assertTrue(lines.isEmpty())
+            clock.advance(25L)
+            perf.emitRpc(25L)
+            val record = parseRecords(lines)["tree"]!!
+            assertEquals("80", record["capture"]!!["total"])
+            assertEquals("40", record["encode"]!!["duration"])
+            assertEquals("245", record["rpc"]!!["total"])
         }
     }
 

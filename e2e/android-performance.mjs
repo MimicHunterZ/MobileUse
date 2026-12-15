@@ -14,6 +14,7 @@ const EXEC_MAX_BUFFER = 64 * 1024 * 1024;
 
 const SUMMARY_METRIC_SELECTORS = [
   ["mainTotal", (s) => s.mainTotalNs],
+  ["mainLongest", (s) => s.mainLongestNs],
   ["captureTotal", (s) => s.captureTotalNs],
   ["view", (s) => s.breakdown.viewNs],
   ["compose", (s) => s.breakdown.providers.compose ?? 0],
@@ -38,8 +39,8 @@ function adb(device, ...args) {
   });
 }
 
-function readPerfLog(device) {
-  return adb(device, "logcat", "-d", "-v", "raw", "-s", `${PERF_TAG}:I`);
+function readPerfLog(device, since) {
+  return adb(device, "logcat", "-d", "-T", since, "-v", "raw", "-s", `${PERF_TAG}:I`);
 }
 
 export function unwrapCliResponse(stdout) {
@@ -114,10 +115,15 @@ export function parseAndroidPerfLog(text) {
 }
 
 function toInt(obj, key) {
-  if (obj[key] === undefined) return 0;
-  const value = Number.parseInt(obj[key], 10);
-  assert.ok(Number.isFinite(value), `Expected integer for ${key}, got ${obj[key]}`);
+  const raw = obj[key];
+  assert.match(raw ?? "", /^\d+$/, `Expected nonnegative integer for ${key}, got ${raw}`);
+  const value = Number(raw);
+  assert.ok(Number.isSafeInteger(value), `Out of range for ${key}: ${raw}`);
   return value;
+}
+
+function optionalInt(obj, key) {
+  return obj[key] === undefined ? 0 : toInt(obj, key);
 }
 
 export function normalizeAndValidateRecord(reqId, entry, snapshotNodeCount) {
@@ -133,6 +139,7 @@ export function normalizeAndValidateRecord(reqId, entry, snapshotNodeCount) {
   const mainWaitNs = toInt(capture, "mainWait");
   const mainTotalNs = toInt(capture, "mainTotal");
   const mainInitialNs = toInt(capture, "mainInitial");
+  const mainLongestNs = toInt(capture, "mainLongest");
   const deferredRounds = toInt(capture, "deferredRounds");
   const deferredTasks = toInt(capture, "deferredTasks");
   const deferredFetchNs = toInt(capture, "deferredFetch");
@@ -147,9 +154,12 @@ export function normalizeAndValidateRecord(reqId, entry, snapshotNodeCount) {
   const maxRSS = toInt(encode, "maxRSS");
 
   const providers = {};
-  for (const [key, value] of Object.entries(rawBreakdown)) {
+  const flutterChannelNs = {};
+  for (const key of Object.keys(rawBreakdown)) {
     if (key.startsWith("provider.")) {
-      providers[key.slice("provider.".length)] = Number.parseInt(value, 10);
+      providers[key.slice("provider.".length)] = toInt(rawBreakdown, key);
+    } else if (key.startsWith("flutterChannel.")) {
+      flutterChannelNs[key.slice("flutterChannel.".length)] = toInt(rawBreakdown, key);
     }
   }
   const breakdownTotalNs = toInt(rawBreakdown, "total");
@@ -157,18 +167,28 @@ export function normalizeAndValidateRecord(reqId, entry, snapshotNodeCount) {
   const windowRootsNs = toInt(rawBreakdown, "windowRoots");
   const viewNs = toInt(rawBreakdown, "view");
   const pagesNs = toInt(rawBreakdown, "pages");
-  const maxLocalId = toInt(rawBreakdown, "nodes");
+  const maxLocalId = toInt(rawBreakdown, "maxLocalId");
+  const flutterHosts = optionalInt(rawBreakdown, "flutterHosts");
 
-  const a11yNodeInfoNs = toInt(rawBreakdown, "a11yNodeInfo");
-  const a11yVirtualNs = toInt(rawBreakdown, "a11yVirtual");
-  const composeCollectNs = toInt(rawBreakdown, "composeCollect");
-  const composeInteropNs = toInt(rawBreakdown, "composeInterop");
-  const composeRenderNs = toInt(rawBreakdown, "composeRender");
-  const flutterDecodeNs = toInt(rawBreakdown, "flutterDecode");
-  const flutterMergeNs = toInt(rawBreakdown, "flutterMerge");
+  const a11yNodeInfoNs = optionalInt(rawBreakdown, "a11yNodeInfo");
+  const a11yVirtualNs = optionalInt(rawBreakdown, "a11yVirtual");
+  const composeCollectNs = optionalInt(rawBreakdown, "composeCollect");
+  const composeInteropNs = optionalInt(rawBreakdown, "composeInterop");
+  const composeRenderNs = optionalInt(rawBreakdown, "composeRender");
+  const flutterDecodeNs = optionalInt(rawBreakdown, "flutterDecode");
+  const flutterMergeNs = optionalInt(rawBreakdown, "flutterMerge");
 
   const providerSum = Object.values(providers).reduce((sum, v) => sum + v, 0);
 
+  assert.equal(
+    Object.keys(flutterChannelNs).length,
+    flutterHosts,
+    `${reqId}: flutterChannel count mismatch`,
+  );
+  assert.ok(
+    mainLongestNs >= mainInitialNs && mainLongestNs <= Math.max(mainInitialNs, deferredMergeNs),
+    `${reqId}: invalid mainLongest`,
+  );
   assert.equal(breakdownTotalNs, totalNs, `${reqId}: breakdown.total != capture.total`);
   assert.equal(
     breakdownMainTotalNs,
@@ -212,6 +232,7 @@ export function normalizeAndValidateRecord(reqId, entry, snapshotNodeCount) {
     requestId: reqId,
     mainTotalNs,
     mainInitialNs,
+    mainLongestNs,
     mainWaitNs,
     captureTotalNs: totalNs,
     deferredRounds,
@@ -233,19 +254,20 @@ export function normalizeAndValidateRecord(reqId, entry, snapshotNodeCount) {
       providers,
       pagesNs,
       a11yNodeInfoNs,
-      a11yNodeInfoCalls: toInt(rawBreakdown, "a11yNodeInfoCalls"),
+      a11yNodeInfoCalls: optionalInt(rawBreakdown, "a11yNodeInfoCalls"),
       a11yVirtualNs,
-      a11yVirtualNodes: toInt(rawBreakdown, "a11yVirtualNodes"),
-      composeHosts: toInt(rawBreakdown, "composeHosts"),
-      composeNodes: toInt(rawBreakdown, "composeNodes"),
+      a11yVirtualNodes: optionalInt(rawBreakdown, "a11yVirtualNodes"),
+      composeHosts: optionalInt(rawBreakdown, "composeHosts"),
+      composeNodes: optionalInt(rawBreakdown, "composeNodes"),
       composeCollectNs,
       composeInteropNs,
       composeRenderNs,
-      flutterHosts: toInt(rawBreakdown, "flutterHosts"),
-      flutterNodes: toInt(rawBreakdown, "flutterNodes"),
+      flutterHosts,
+      flutterChannelNs,
+      flutterNodes: optionalInt(rawBreakdown, "flutterNodes"),
       flutterDecodeNs,
       flutterMergeNs,
-      nodes: maxLocalId,
+      maxLocalId,
     },
   };
 }
@@ -281,12 +303,12 @@ export function summarizeSeries(series) {
   };
 }
 
-function waitNewRecord(device, beforeIds) {
+function waitNewRecord(device, since) {
   const deadline = Date.now() + PERF_LOG_TIMEOUT_MS;
   while (true) {
-    const records = parseAndroidPerfLog(readPerfLog(device));
+    const records = parseAndroidPerfLog(readPerfLog(device, since));
     const fresh = Object.entries(records).filter(
-      ([id, entry]) => !beforeIds.has(id) && entry.rpc?.status === "ok",
+      ([, entry]) => entry.rpc?.status === "ok" && entry.capture,
     );
     if (fresh.length > 0) {
       assert.equal(fresh.length, 1, `Expected 1 new ok record, got ${fresh.length}`);
@@ -332,17 +354,16 @@ function main() {
   const series = [];
   try {
     adb(device, "shell", "setprop", PERF_PROP, "1");
-    adb(device, "logcat", "-c");
     lock = muse("lock", "-d", device).lockId;
     for (let i = 0; i < opts.runs; i += 1) {
-      const beforeIds = new Set(Object.keys(parseAndroidPerfLog(readPerfLog(device))));
+      const since = adb(device, "shell", "date", "+%s.%N").trim();
       const started = process.hrtime.bigint();
       const view = muse("tree", "--format", "json", "--lock", lock, "--app", opts.app);
       const cliNs = Number(process.hrtime.bigint() - started);
       const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
       assert.equal(view.snapshotId, full.snapshotId);
       const nodeCount = walkCount(full.tree);
-      const [reqId, entry] = waitNewRecord(device, beforeIds);
+      const [reqId, entry] = waitNewRecord(device, since);
       const validated = normalizeAndValidateRecord(reqId, entry, nodeCount);
       series.push({
         snapshotId: full.snapshotId,

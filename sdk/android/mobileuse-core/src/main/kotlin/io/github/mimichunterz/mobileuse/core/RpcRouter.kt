@@ -153,8 +153,9 @@ class RpcRouter {
             if (!currentCoroutineContext().isActive) {
                 throw (t as? CancellationException) ?: CancellationException(t.message, t)
             }
-            perfCtx?.markStatus(if (t is TimeoutCancellationException) PerfRpcStatus.TIMEOUT else PerfRpcStatus.ERROR)
-            onError(RpcErrorResponse(id = request.id, error = mapError(t)))
+            val error = mapError(t)
+            perfCtx?.markStatus(if (error.code == ErrorCode.TIMEOUT) PerfRpcStatus.TIMEOUT else PerfRpcStatus.ERROR)
+            onError(RpcErrorResponse(id = request.id, error = error))
         }
     }
 

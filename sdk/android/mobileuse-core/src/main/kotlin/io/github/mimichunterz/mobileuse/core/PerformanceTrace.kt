@@ -95,6 +95,10 @@ class PerformanceContext internal constructor(
     private val decodeNs = AtomicLong(initialDecodeNs.coerceAtLeast(0L))
     private val emitted = AtomicBoolean(false)
 
+    private var emitCapture: (() -> Unit)? = null
+    private var encodeNs = 0L
+    private var encodedFrameBytes = 0
+
     @Volatile
     private var status: PerfRpcStatus = PerfRpcStatus.OK
 
@@ -104,6 +108,18 @@ class PerformanceContext internal constructor(
 
     fun markStatus(value: PerfRpcStatus) {
         status = value
+    }
+
+    fun recordCapture(trace: PerformanceTrace?, mainDispatchedAtNs: Long, maxLocalId: Int) {
+        val end = clock()
+        // Cancellation can prevent the initial main-thread block from ever starting.
+        val capture = trace ?: PerformanceTrace(requestId, mainDispatchedAtNs) { end }
+        emitCapture = { capture.emit(maxLocalId, end) }
+    }
+
+    fun recordEncode(durationNs: Long, frameBytes: Int) {
+        encodeNs = durationNs
+        encodedFrameBytes = frameBytes
     }
 
     fun emitEncode(durationNs: Long, frameBytes: Int) {
@@ -122,6 +138,8 @@ class PerformanceContext internal constructor(
         if (!emitted.compareAndSet(false, true)) return
         val totalNs = (clock() - receivedAtNs).coerceAtLeast(0L)
         val safeWriteNs = writeNs.coerceAtLeast(0L)
+        emitCapture?.invoke()
+        if (encodedFrameBytes > 0) emitEncode(encodeNs, encodedFrameBytes)
         PerformanceConfig.emit(
             "rpc id=$requestId status=${finalStatus.wireValue} decode=${decodeNs.get()} write=$safeWriteNs total=$totalNs",
         )
@@ -168,6 +186,7 @@ class PerformanceTrace internal constructor(
     private var deferredFetchNs: Long = 0L
     private var deferredMainWaitNs: Long = 0L
     private var deferredMergeNs: Long = 0L
+    private var longestMergeNs: Long = 0L
     private var emitted: Boolean = false
 
     @PublishedApi
@@ -257,14 +276,17 @@ class PerformanceTrace internal constructor(
     }
 
     internal fun addDeferredMerge(durationNs: Long) {
-        if (durationNs > 0L) deferredMergeNs += durationNs
+        if (durationNs <= 0L) return
+        deferredMergeNs += durationNs
+        longestMergeNs = maxOf(longestMergeNs, durationNs)
     }
 
-    fun emit(maxLocalId: Int) {
+    fun emit(maxLocalId: Int) = emit(maxLocalId, clock())
+
+    internal fun emit(maxLocalId: Int, endedAtNs: Long) {
         if (emitted) return
         emitted = true
-        val now = clock()
-        val totalNs = elapsed(startedAtNs, now)
+        val totalNs = elapsed(startedAtNs, endedAtNs)
         if (!mainInitialRecorded) {
             mainInitialRecorded = true
             mainInitialNs = totalNs
@@ -277,6 +299,7 @@ class PerformanceTrace internal constructor(
             append(" mainWait=").append(mainWaitNs)
             append(" mainTotal=").append(mainTotalNs)
             append(" mainInitial=").append(mainInitialNs)
+            append(" mainLongest=").append(maxOf(mainInitialNs, longestMergeNs))
             append(" deferredRounds=").append(deferredRounds)
             append(" deferredTasks=").append(deferredTasks)
             append(" deferredFetch=").append(deferredFetchNs)
@@ -305,7 +328,7 @@ class PerformanceTrace internal constructor(
             for (key in counters.keys.sorted()) {
                 append(' ').append(key).append('=').append(counters[key]?.get() ?: 0)
             }
-            append(" nodes=").append(maxLocalId)
+            append(" maxLocalId=").append(maxLocalId)
         }
 
         PerformanceConfig.emit(captureLine)

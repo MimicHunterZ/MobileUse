@@ -10,7 +10,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -131,7 +130,7 @@ class SnapshotContextTest {
             merge = { mergeCalls.incrementAndGet() },
         )
 
-        val job = launch(Dispatchers.Default) {
+        val job = launch {
             ctx.drainPending(runOnMain = { it() })
         }
         batchRunning.await()

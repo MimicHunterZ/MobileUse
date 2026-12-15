@@ -86,33 +86,54 @@ class SnapshotContext(
                 val batch = pending.toList()
                 pending.clear()
                 trace?.recordDeferredRound(batch.size)
-                val fetchStart = trace?.now() ?: 0L
-                val merges = coroutineScope {
-                    batch.map { task ->
-                        async {
-                            ensureCaptureActive()
-                            task()
-                        }
-                    }.awaitAll()
-                }
-                trace?.addDeferredFetch(trace.elapsedSince(fetchStart))
-                val mergeDispatchedAt = trace?.now() ?: 0L
-                runOnMain {
-                    val mergeStart = trace?.now() ?: 0L
-                    trace?.addDeferredMainWait(trace.elapsedBetween(mergeDispatchedAt, mergeStart))
-                    try {
-                        for (merge in merges) {
-                            checkActive("Capture superseded")
-                            merge()
-                        }
-                        maxIssuedId = registry.maxIssuedId
-                    } finally {
-                        trace?.addDeferredMerge(trace.elapsedSince(mergeStart))
-                    }
-                }
+                val merges = fetchBatch(batch)
+                maxIssuedId = mergeBatch(merges, runOnMain)
             }
         } finally {
             pending.clear()
+        }
+        return maxIssuedId
+    }
+
+    private suspend fun fetchBatch(batch: List<suspend () -> () -> Unit>): List<() -> Unit> {
+        val start = trace?.now() ?: 0L
+        return try {
+            coroutineScope {
+                batch.map { task ->
+                    async {
+                        ensureCaptureActive()
+                        task()
+                    }
+                }.awaitAll()
+            }
+        } finally {
+            trace?.addDeferredFetch(trace.elapsedSince(start))
+        }
+    }
+
+    private suspend fun mergeBatch(
+        merges: List<() -> Unit>,
+        runOnMain: suspend (() -> Unit) -> Unit,
+    ): Int {
+        val dispatchedAt = trace?.now() ?: 0L
+        var startedAt: Long? = null
+        var maxIssuedId = 0
+        try {
+            runOnMain {
+                val start = trace?.now() ?: 0L
+                startedAt = start
+                try {
+                    for (merge in merges) {
+                        checkActive("Capture superseded")
+                        merge()
+                    }
+                    maxIssuedId = registry.maxIssuedId
+                } finally {
+                    trace?.addDeferredMerge(trace.elapsedSince(start))
+                }
+            }
+        } finally {
+            trace?.addDeferredMainWait(trace.elapsedBetween(dispatchedAt, startedAt ?: trace.now()))
         }
         return maxIssuedId
     }

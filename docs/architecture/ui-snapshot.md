@@ -224,3 +224,17 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 - [Android View 与 Compose](../../e2e/mobileuse-android-demo-review.html) 覆盖混排、裁剪、重叠、窗口、适配器和虚拟节点。
 - [Flutter](../../e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../sdk/flutter/README.md#设备验收)。
 - [iOS 模拟器](../research/ios-validation.md#双版本快照报告)覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树、双向混排及搜索。[性能验收](../research/ios-performance.md)分别测量主线程采集、后台编码与完整响应帧大小。按引用展开和搜索当前快照均无需重复采集。
+
+### Android 快照计时
+
+在目标 Debug 应用前台运行 `node e2e/android-performance.mjs --device <serial> --app <appId> --out results.json`。[采集脚本](../../e2e/android-performance.mjs) 临时开启 `debug.mobileuse.perf`，按设备时间读取每次请求产生的 `MobileUsePerf` 日志。默认采集 11 次，汇总首轮和后 10 轮的中位数，单位为毫秒。逐次报告以纳秒记录耗时，必填字段缺失或格式错误时终止采集。
+
+| 字段 | 统计范围 |
+|---|---|
+| `mainWaitNs`、`captureTotalNs` | 首次主线程排队单独计时。若任务在执行前被取消，等待计到协程退出，采集和主线程执行耗时均为零。采集从主线程开始执行到最后一批回填完成并检查快照状态，包含批次之间的等待。 |
+| `mainTotalNs`、`mainLongestNs` | 首次主线程采集和各批主线程合并分别计时，前者求和，后者取最长一段。 |
+| `deferredFetchNs`、`deferredMainWaitNs` | 每批从启动并发任务到全部解码完成的时间，以及随后等待主线程执行合并的时间。失败或取消时，日志保留已等待的时间。 |
+| `breakdown.flutterChannelNs` | 以本次快照的 Flutter 宿主本地编号为键，记录 Android 调用采集通道到收到回调的往返时间，包含 Dart 采集。请求在遍历期间发出，可与主线程遍历和其他引擎重叠。 |
+| `breakdown.flutterDecodeNs`、`breakdown.providers.flutter` | 各引擎后台解码耗时之和，以及 Flutter 在主线程挂载与合并的自身耗时。并行解码的合计值可能超过整批等待时间。 |
+| `rpcTotalNs` | 从 SDK 开始解码已接收的请求帧到写完响应。SDK 在计时结束后输出日志并读取进程峰值 RSS。SDK 返回 `TIMEOUT` 时记录 `timeout`，收到调用方取消并终止请求时记录 `cancelled`。 |
+| `nodes`、`breakdown.maxLocalId` | 前者按完整快照树计数，后者为注册表发出的最大本地编号，包含页面和遮挡引用。 |

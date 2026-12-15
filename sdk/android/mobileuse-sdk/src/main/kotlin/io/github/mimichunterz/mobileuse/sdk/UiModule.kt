@@ -78,7 +78,7 @@ internal class UiModule : MobileUseModule {
             tree.writeJson(writer)
         }
         if (perfCtx != null) {
-            perfCtx.emitEncode(
+            perfCtx.recordEncode(
                 durationNs = System.nanoTime() - encodeStart,
                 frameBytes = bytes.size + 4,
             )
@@ -173,7 +173,7 @@ internal class UiModule : MobileUseModule {
             snapCtx.checkActive("Capture expired")
             return result
         } finally {
-            trace?.emit(emittedMaxLocalId)
+            perfCtx?.recordCapture(trace, mainDispatchedAt, emittedMaxLocalId)
         }
     }
 

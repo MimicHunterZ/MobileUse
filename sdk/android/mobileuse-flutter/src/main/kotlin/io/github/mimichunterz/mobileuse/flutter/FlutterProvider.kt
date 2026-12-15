@@ -38,9 +38,21 @@ public class FlutterProvider : NodeProvider {
         )
         val children = mutableListOf<RawNode>()
         val trace = ctx.trace
+        val hostId = ctx.registry.idFor(host)
         trace?.incrementCounter("flutterHosts")
         ctx.deferReply(
-            send = { onResult -> sendTreeRequest(engine, onResult) },
+            send = { onResult ->
+                if (trace == null) {
+                    sendTreeRequest(engine, onResult)
+                } else {
+                    val start = System.nanoTime()
+                    sendTreeRequest(engine) { result ->
+                        val elapsed = System.nanoTime() - start
+                        trace.addMetric("flutterChannel.$hostId", elapsed)
+                        onResult(result)
+                    }
+                }
+            },
             decode = { raw -> trace.measureMetric("flutterDecode") { decodeTree(raw) } },
         ) { roots ->
             trace.withOwner(PerfKeys.providerOwner(id)) {
@@ -50,7 +62,7 @@ public class FlutterProvider : NodeProvider {
             }
         }
         return RawNode(
-            id = ctx.registry.idFor(host),
+            id = hostId,
             className = host.javaClass.name,
             simpleName = host.javaClass.simpleName,
             bounds = geometry.bounds.toRect(),
