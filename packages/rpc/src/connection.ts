@@ -31,6 +31,7 @@ export interface RpcConnectionOptions {
 }
 
 export interface RpcRequestOptions {
+  requestId?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -109,7 +110,12 @@ export class RpcConnection {
       return Promise.reject(new RpcProtocolError("DISCONNECTED", "RPC connection is closed"));
     }
 
-    const id = String(this.nextRequestSeq++);
+    const id = options.requestId ?? String(this.nextRequestSeq++);
+    if (!id || this.pendingOutbound.has(id)) {
+      return Promise.reject(
+        new RpcProtocolError("INVALID_ARGS", "Empty or pending RPC request ID"),
+      );
+    }
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
     const message: RpcRequest = {
       id,

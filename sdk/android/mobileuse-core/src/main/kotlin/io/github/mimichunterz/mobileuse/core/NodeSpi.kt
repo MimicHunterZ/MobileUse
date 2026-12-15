@@ -26,6 +26,13 @@ class SnapshotContext(
     private val generation = registry.generation
     private val pending = mutableListOf<suspend () -> () -> Unit>()
 
+    var maxLocalId: Int = 0
+        private set
+
+    fun recordMaxLocalId() {
+        if (generation == registry.generation) maxLocalId = registry.maxIssuedId
+    }
+
     fun isActive(): Boolean =
         generation == registry.generation && isCallerActive()
 
@@ -117,7 +124,6 @@ class SnapshotContext(
     ): Int {
         val dispatchedAt = trace?.now() ?: 0L
         var startedAt: Long? = null
-        var maxIssuedId = 0
         try {
             runOnMain {
                 val start = trace?.now() ?: 0L
@@ -127,15 +133,15 @@ class SnapshotContext(
                         checkActive("Capture superseded")
                         merge()
                     }
-                    maxIssuedId = registry.maxIssuedId
                 } finally {
+                    recordMaxLocalId()
                     trace?.addDeferredMerge(trace.elapsedSince(start))
                 }
             }
         } finally {
             trace?.addDeferredMainWait(trace.elapsedBetween(dispatchedAt, startedAt ?: trace.now()))
         }
-        return maxIssuedId
+        return maxLocalId
     }
 }
 

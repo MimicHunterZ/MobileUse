@@ -106,6 +106,27 @@ describe("@mimichunterz/mobileuse-rpc RpcConnection", () => {
     server.close();
   });
 
+  it("keeps the original request pending when a duplicate ID is rejected", async () => {
+    const [s1, s2] = createMemoryPair();
+    const client = new RpcConnection(s1);
+    const server = new RpcConnection(s2);
+    server.onRequest((request) => request.id);
+    try {
+      const options = { requestId: "snapshot-uuid" };
+      const first = client.request("capture", {}, options);
+      await expect(client.request("capture", {}, options)).rejects.toMatchObject({
+        code: "INVALID_ARGS",
+      });
+      await expect(first).resolves.toBe(options.requestId);
+      await expect(client.request("capture", {}, { requestId: "" })).rejects.toMatchObject({
+        code: "INVALID_ARGS",
+      });
+    } finally {
+      client.close();
+      server.close();
+    }
+  });
+
   it("propagates cancel on AbortSignal and timeoutMs", async () => {
     const [s1, s2] = createMemoryPair();
     const client = new RpcConnection(s1);

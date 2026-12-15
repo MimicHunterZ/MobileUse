@@ -480,6 +480,54 @@ class PerformanceTraceTest {
     }
 
     @Test
+    fun ignoresLateChannelReplyBetweenCaptureAndRpcCompletion() {
+        withCapturedPerf(true) { lines ->
+            val clock = StepClock(100L)
+            val perf = PerformanceContext("late", 0L, 10L, clock::now)
+            val trace = PerformanceTrace("late", 50L, clock::now)
+            trace.incrementCounter("flutterHosts", 2)
+            trace.addMetric("flutterChannel.1", 10L)
+            clock.advance(20L)
+            perf.recordCapture(trace, 50L, 2)
+            clock.advance(30L)
+            trace.addMetric("flutterChannel.2", 50L)
+            trace.incrementCounter("flutterHosts")
+            perf.emitRpc(PerfRpcStatus.TIMEOUT, 0L)
+            val breakdown = parseRecords(lines)["late"]!!["breakdown"]!!
+            assertEquals("2", breakdown["flutterHosts"])
+            assertEquals("10", breakdown["flutterChannel.1"])
+            assertTrue("flutterChannel.2" !in breakdown)
+        }
+    }
+
+    @Test
+    fun retainsIssuedIdsAcrossFailedMergesAndSnapshotReplacement() = runBlocking {
+        withCapturedPerf(true) { lines ->
+            val registry = NodeRegistry()
+            registry.beginSnapshot()
+            val perf = PerformanceContext("failed", System.nanoTime(), 0L)
+            val trace = PerformanceTrace("failed", System.nanoTime())
+            val ctx = SnapshotContext(registry, true, trace) { true }
+            registry.idFor(Any())
+            ctx.recordMaxLocalId()
+            assertEquals(1, ctx.maxLocalId)
+            ctx.defer(fetch = { Unit }, merge = {
+                registry.idFor(Any())
+                ctx.defer(fetch = { Unit }, merge = {
+                    registry.idFor(Any())
+                    throw MobileUseException(ErrorCode.TIMEOUT, "expired")
+                })
+            })
+            assertFailsWith<MobileUseException> { ctx.drainPending { it() } }
+            registry.beginSnapshot()
+            ctx.recordMaxLocalId()
+            perf.recordCapture(trace, perf.receivedAtNs, ctx.maxLocalId)
+            perf.emitRpc(PerfRpcStatus.TIMEOUT, 0L)
+            assertEquals("3", parseRecords(lines)["failed"]!!["breakdown"]!!["maxLocalId"])
+        }
+    }
+
+    @Test
     fun disabledOverrideProducesNoPerfOutput() = runBlocking {
         withCapturedPerf(false) { lines ->
             assertEquals(false, PerformanceConfig.isEnabled())

@@ -12,7 +12,7 @@
     "codegen:check": "pnpm --filter @mimichunterz/mobileuse-protocol-source run codegen:check",
     "build": "pnpm -r --filter './packages/*' run build",
     "typecheck": "pnpm -r run typecheck && tsc -p scripts",
-    "test": "vitest run",
+    "test": "vitest run && node --test e2e/android-performance.test.mjs",
     "e2e:android": "pnpm run build && vitest run --config e2e/vitest.config.ts",
     "lint": "biome check .",
     "format": "biome format --write .",

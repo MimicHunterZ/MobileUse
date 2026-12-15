@@ -105,10 +105,9 @@ internal class UiModule : MobileUseModule {
         perfCtx: PerformanceContext?,
     ): UiGetTreeResult {
         ensureRequestActive(callerActive)
-        lateinit var snapCtx: SnapshotContext
+        var snapshot: SnapshotContext? = null
         val mainDispatchedAt = if (perfCtx != null) System.nanoTime() else 0L
         var trace: PerformanceTrace? = null
-        var emittedMaxLocalId = 0
         try {
             val tree = MainThread.run {
                 val activeTrace = perfCtx?.let { PerformanceTrace(it.requestId, mainDispatchedAt) }
@@ -127,7 +126,8 @@ internal class UiModule : MobileUseModule {
                     val screenRect = RectPx(0, 0, screen.width, screen.height)
                     val registry = ctx.registry
                     registry.beginSnapshot()
-                    snapCtx = SnapshotContext(registry, includeHidden, activeTrace, callerActive)
+                    val snapCtx = SnapshotContext(registry, includeHidden, activeTrace, callerActive)
+                    snapshot = snapCtx
                     val (windowRoots, windows) = activeTrace.measurePhase(PerfKeys.PHASE_WINDOW_ROOTS) {
                         collectWindowRoots()
                     }
@@ -153,7 +153,6 @@ internal class UiModule : MobileUseModule {
                         PageCollector.collect(ctx.foregroundTracker, registry)
                     }
                     snapCtx.checkActive("Capture cancelled")
-                    emittedMaxLocalId = registry.maxIssuedId
                     UiGetTreeResult(
                         screen = screen.copy(
                             windowOrigin = origin,
@@ -164,16 +163,17 @@ internal class UiModule : MobileUseModule {
                         maxLocalId = registry.maxIssuedId,
                     )
                 } finally {
+                    snapshot?.recordMaxLocalId()
                     activeTrace?.recordMainInitial()
                 }
             }
+            val snapCtx = checkNotNull(snapshot)
             val maxId = snapCtx.drainPending() ?: tree.maxLocalId
-            if (maxId != null) emittedMaxLocalId = maxId
             val result = tree.copy(maxLocalId = maxId)
             snapCtx.checkActive("Capture expired")
             return result
         } finally {
-            perfCtx?.recordCapture(trace, mainDispatchedAt, emittedMaxLocalId)
+            perfCtx?.recordCapture(trace, mainDispatchedAt, snapshot?.maxLocalId ?: 0)
         }
     }
 

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -88,7 +88,15 @@ export function walkCount(tree) {
   return total;
 }
 
-export function parseAndroidPerfLog(text) {
+export function snapshotRequestId(snapshotPath) {
+  const match = /^tree-\d+-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.json$/.exec(
+    basename(snapshotPath),
+  );
+  assert.ok(match, `Missing request UUID in snapshot path: ${snapshotPath}`);
+  return match[1];
+}
+
+export function parseAndroidPerfLog(text, requestId) {
   const records = {};
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -105,7 +113,7 @@ export function parseAndroidPerfLog(text) {
       fields[token.slice(0, idx)] = token.slice(idx + 1);
     }
     const reqId = fields.id;
-    if (!reqId) continue;
+    if (!reqId || (requestId !== undefined && requestId !== reqId)) continue;
     delete fields.id;
     records[reqId] ??= {};
     assert.equal(records[reqId][kind], undefined, `Duplicate ${kind} for ${reqId}: ${line}`);
@@ -153,13 +161,19 @@ export function normalizeAndValidateRecord(reqId, entry, snapshotNodeCount) {
   const frameBytes = toInt(encode, "frameBytes");
   const maxRSS = toInt(encode, "maxRSS");
 
+  const maxLocalId = toInt(rawBreakdown, "maxLocalId");
   const providers = {};
   const flutterChannelNs = {};
   for (const key of Object.keys(rawBreakdown)) {
     if (key.startsWith("provider.")) {
       providers[key.slice("provider.".length)] = toInt(rawBreakdown, key);
     } else if (key.startsWith("flutterChannel.")) {
-      flutterChannelNs[key.slice("flutterChannel.".length)] = toInt(rawBreakdown, key);
+      const id = key.slice("flutterChannel.".length);
+      assert.ok(
+        /^[1-9]\d*$/.test(id) && Number(id) <= maxLocalId,
+        `Invalid flutterChannel host: ${id}`,
+      );
+      flutterChannelNs[id] = toInt(rawBreakdown, key);
     }
   }
   const breakdownTotalNs = toInt(rawBreakdown, "total");
@@ -167,16 +181,24 @@ export function normalizeAndValidateRecord(reqId, entry, snapshotNodeCount) {
   const windowRootsNs = toInt(rawBreakdown, "windowRoots");
   const viewNs = toInt(rawBreakdown, "view");
   const pagesNs = toInt(rawBreakdown, "pages");
-  const maxLocalId = toInt(rawBreakdown, "maxLocalId");
-  const flutterHosts = optionalInt(rawBreakdown, "flutterHosts");
+  const flutterHosts =
+    providers.flutter === undefined
+      ? optionalInt(rawBreakdown, "flutterHosts")
+      : toInt(rawBreakdown, "flutterHosts");
+  assert.equal(
+    flutterHosts > 0,
+    providers.flutter !== undefined,
+    `${reqId}: provider.flutter and flutterHosts disagree`,
+  );
+  const flutterInt = flutterHosts > 0 ? toInt : optionalInt;
 
   const a11yNodeInfoNs = optionalInt(rawBreakdown, "a11yNodeInfo");
   const a11yVirtualNs = optionalInt(rawBreakdown, "a11yVirtual");
   const composeCollectNs = optionalInt(rawBreakdown, "composeCollect");
   const composeInteropNs = optionalInt(rawBreakdown, "composeInterop");
   const composeRenderNs = optionalInt(rawBreakdown, "composeRender");
-  const flutterDecodeNs = optionalInt(rawBreakdown, "flutterDecode");
-  const flutterMergeNs = optionalInt(rawBreakdown, "flutterMerge");
+  const flutterDecodeNs = flutterInt(rawBreakdown, "flutterDecode");
+  const flutterMergeNs = flutterInt(rawBreakdown, "flutterMerge");
 
   const providerSum = Object.values(providers).reduce((sum, v) => sum + v, 0);
 
@@ -303,19 +325,13 @@ export function summarizeSeries(series) {
   };
 }
 
-function waitNewRecord(device, since) {
+function waitNewRecord(device, since, requestId) {
   const deadline = Date.now() + PERF_LOG_TIMEOUT_MS;
   while (true) {
-    const records = parseAndroidPerfLog(readPerfLog(device, since));
-    const fresh = Object.entries(records).filter(
-      ([, entry]) => entry.rpc?.status === "ok" && entry.capture,
-    );
-    if (fresh.length > 0) {
-      assert.equal(fresh.length, 1, `Expected 1 new ok record, got ${fresh.length}`);
-      return fresh[0];
-    }
+    const entry = parseAndroidPerfLog(readPerfLog(device, since), requestId)[requestId];
+    if (entry?.rpc) return entry;
     if (Date.now() >= deadline) {
-      throw new Error("Timed out waiting for MobileUsePerf logcat record");
+      throw new Error(`Timed out waiting for MobileUsePerf request ${requestId}`);
     }
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
   }
@@ -345,16 +361,16 @@ function parseArgs(argv) {
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   const device = pickDevice(opts.device);
-  const previousProp = adb(device, "shell", "getprop", PERF_PROP).trim();
   const model = adb(device, "shell", "getprop", "ro.product.model").trim();
   const release = adb(device, "shell", "getprop", "ro.build.version.release").trim();
   const sdk = adb(device, "shell", "getprop", "ro.build.version.sdk").trim();
 
-  let lock = null;
   const series = [];
+  const lock = muse("lock", "-d", device).lockId;
+  let previousProp;
   try {
+    previousProp = adb(device, "shell", "getprop", PERF_PROP).replace(/\r?\n$/, "");
     adb(device, "shell", "setprop", PERF_PROP, "1");
-    lock = muse("lock", "-d", device).lockId;
     for (let i = 0; i < opts.runs; i += 1) {
       const since = adb(device, "shell", "date", "+%s.%N").trim();
       const started = process.hrtime.bigint();
@@ -363,7 +379,8 @@ function main() {
       const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
       assert.equal(view.snapshotId, full.snapshotId);
       const nodeCount = walkCount(full.tree);
-      const [reqId, entry] = waitNewRecord(device, since);
+      const reqId = snapshotRequestId(view.snapshotPath);
+      const entry = waitNewRecord(device, since, reqId);
       const validated = normalizeAndValidateRecord(reqId, entry, nodeCount);
       series.push({
         snapshotId: full.snapshotId,
@@ -375,19 +392,13 @@ function main() {
     const uniqueSnapshots = new Set(series.map((item) => item.snapshotId));
     assert.equal(uniqueSnapshots.size, series.length, "Expected fresh snapshotId per capture");
   } finally {
-    if (lock) {
-      try {
-        muse("unlock", "--lock", lock);
-      } catch (err) {
-        console.error(err);
+    try {
+      if (!opts.keepProp && previousProp !== undefined) {
+        const quoted = `'${previousProp.replaceAll("'", "'\\''")}'`;
+        adb(device, "shell", "setprop", PERF_PROP, quoted);
       }
-    }
-    if (!opts.keepProp) {
-      try {
-        adb(device, "shell", "setprop", PERF_PROP, previousProp || "0");
-      } catch (err) {
-        console.error(err);
-      }
+    } finally {
+      muse("unlock", "--lock", lock);
     }
   }
 

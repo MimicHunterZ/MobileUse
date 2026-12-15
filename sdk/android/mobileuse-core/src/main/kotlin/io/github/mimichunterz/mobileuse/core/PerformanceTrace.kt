@@ -3,9 +3,7 @@ package io.github.mimichunterz.mobileuse.core
 import android.util.Log
 import java.io.File
 import java.lang.reflect.Method
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -111,7 +109,7 @@ class PerformanceContext internal constructor(
     }
 
     fun recordCapture(trace: PerformanceTrace?, mainDispatchedAtNs: Long, maxLocalId: Int) {
-        val end = clock()
+        val end = trace?.finish() ?: clock()
         // Cancellation can prevent the initial main-thread block from ever starting.
         val capture = trace ?: PerformanceTrace(requestId, mainDispatchedAtNs) { end }
         emitCapture = { capture.emit(maxLocalId, end) }
@@ -176,8 +174,9 @@ class PerformanceTrace internal constructor(
 
     private val ownerNs = LinkedHashMap<String, Long>()
     private val phaseNs = LinkedHashMap<String, Long>()
-    private val metricNs = ConcurrentHashMap<String, AtomicLong>()
-    private val counters = ConcurrentHashMap<String, AtomicInteger>()
+    private val metricNs = mutableMapOf<String, Long>()
+    private val counters = mutableMapOf<String, Int>()
+    private var finished = false
 
     private var mainInitialNs: Long = 0L
     private var mainInitialRecorded: Boolean = false
@@ -242,18 +241,26 @@ class PerformanceTrace internal constructor(
         phaseNs[name] = (phaseNs[name] ?: 0L) + durationNs
     }
 
+    @Synchronized
     fun addMetric(name: String, durationNs: Long) {
-        if (durationNs <= 0L) return
-        metricNs.computeIfAbsent(name) { AtomicLong(0L) }.addAndGet(durationNs)
+        if (finished || durationNs < 0L) return
+        metricNs[name] = (metricNs[name] ?: 0L) + durationNs
     }
 
     fun incrementCounter(name: String) {
         incrementCounter(name, 1)
     }
 
+    @Synchronized
     fun incrementCounter(name: String, delta: Int) {
-        if (delta == 0) return
-        counters.computeIfAbsent(name) { AtomicInteger(0) }.addAndGet(delta)
+        if (finished || delta == 0) return
+        counters[name] = (counters[name] ?: 0) + delta
+    }
+
+    @Synchronized
+    internal fun finish(): Long {
+        finished = true
+        return clock()
     }
 
     fun recordMainInitial() {
@@ -281,7 +288,7 @@ class PerformanceTrace internal constructor(
         longestMergeNs = maxOf(longestMergeNs, durationNs)
     }
 
-    fun emit(maxLocalId: Int) = emit(maxLocalId, clock())
+    fun emit(maxLocalId: Int) = emit(maxLocalId, finish())
 
     internal fun emit(maxLocalId: Int, endedAtNs: Long) {
         if (emitted) return
@@ -323,10 +330,10 @@ class PerformanceTrace internal constructor(
             }
             append(' ').append(PerfKeys.PHASE_PAGES).append('=').append(phaseNs[PerfKeys.PHASE_PAGES] ?: 0L)
             for (key in metricNs.keys.sorted()) {
-                append(' ').append(key).append('=').append(metricNs[key]?.get() ?: 0L)
+                append(' ').append(key).append('=').append(metricNs.getValue(key))
             }
             for (key in counters.keys.sorted()) {
-                append(' ').append(key).append('=').append(counters[key]?.get() ?: 0)
+                append(' ').append(key).append('=').append(counters.getValue(key))
             }
             append(" maxLocalId=").append(maxLocalId)
         }

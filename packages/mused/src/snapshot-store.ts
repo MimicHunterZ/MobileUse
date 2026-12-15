@@ -42,13 +42,14 @@ export class SnapshotStore {
   public async refresh(
     connection: RpcConnection,
     signal: AbortSignal,
-    capture: () => Promise<unknown>,
+    capture: (requestId: string) => Promise<unknown>,
   ): Promise<TreeSnapshot> {
     signal.throwIfAborted();
     this.clear();
     this.refs.begin(connection);
     try {
-      const result = await capture();
+      const requestId = randomUUID();
+      const result = await capture(requestId);
       this.checkActive(connection, signal);
       if (!isUiGetTreeResult(result))
         throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK tree");
@@ -58,7 +59,7 @@ export class SnapshotStore {
       const raw = this.refs.globalize(result);
       const snapshotId = `snap_${String(this.sequence + 1).padStart(2, "0")}`;
       const capturedAt = Date.now();
-      const snapshotPath = resolve(this.dir, `tree-${capturedAt}-${randomUUID()}.json`);
+      const snapshotPath = resolve(this.dir, `tree-${capturedAt}-${requestId}.json`);
       const data = { capturedAt, ...serializeTreeJson(snapshotId, raw, { full: true }) };
       await mkdir(this.dir, { recursive: true, mode: 0o700 });
       await writeFile(snapshotPath, JSON.stringify(data), { flag: "wx", mode: 0o600, signal });
