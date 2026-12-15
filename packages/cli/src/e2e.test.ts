@@ -304,17 +304,14 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     const found = JSON.parse(await run("find", "底部")).data;
     expect(found.matches).toMatchObject([{ ref: `@${depth}`, parent: `@${depth - 1}` }]);
     checkSnapshot(found, ["find", "底部"]);
-    const file = readFileSync(found.snapshotPath, "utf8");
-    const saved = JSON.parse(file);
     const full = JSON.parse(await run("tree", "@1", "--full", "--format", "json")).data;
-    for (const view of [saved, full]) {
-      let node = view.tree[0];
-      for (let id = 1; id < depth; id++) {
-        if (node.id !== id || node.children.length !== 1) throw new Error(`Invalid node @${id}`);
-        node = node.children[0];
-      }
-      expect(node).toEqual(leaf);
+    checkSnapshot(full, ["tree", "@1", "--full", "--format", "json"]);
+    let node = full.tree[0];
+    for (let id = 1; id < depth; id++) {
+      if (node.id !== id || node.children.length !== 1) throw new Error(`Invalid node @${id}`);
+      node = node.children[0];
     }
+    expect(node).toEqual(leaf);
     const subtree = JSON.parse(await run("tree", `@${depth}`, "--format", "json")).data;
     expect(subtree.tree).toEqual([leaf]);
     expect(captures).toBe(1);

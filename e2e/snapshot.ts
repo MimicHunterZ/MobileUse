@@ -17,6 +17,27 @@ function index<T extends { id: number; children?: T[] }>(roots: T[]) {
   return entries;
 }
 
+function checkFullTree<T extends { children?: T[] }>(
+  actual: T[] | undefined,
+  expected: T[] | undefined,
+) {
+  const pending = [{ actual, expected }];
+  for (const pair of pending) {
+    if (!pair.actual || !pair.expected) {
+      assert.equal(pair.actual, pair.expected);
+      continue;
+    }
+    assert.equal(pair.actual.length, pair.expected.length);
+    for (const [i, { children, ...node }] of pair.actual.entries()) {
+      const original: T | undefined = pair.expected[i];
+      assert(original);
+      const { children: expectedChildren, ...fields } = original;
+      assert.deepEqual(node, fields);
+      pending.push({ actual: children, expected: expectedChildren });
+    }
+  }
+}
+
 export function assertSnapshotIntegrity(full: { tree: RawNode[]; pages?: PageNode[] }) {
   const nodes = index(full.tree);
   const pages = index(full.pages ?? []);
@@ -156,9 +177,9 @@ export function checkSnapshotView(
   const scope = root ? index([root]) : nodes;
   if ("screen" in view) {
     assert.deepEqual(view.screen, full.screen);
-    assert.deepEqual(view.pages, ref ? undefined : full.pages);
+    checkFullTree(view.pages, ref ? undefined : full.pages);
     if (parsed.full && !parsed.depth) {
-      assert.deepEqual(view.tree, root ? [root] : full.tree);
+      checkFullTree(view.tree, root ? [root] : full.tree);
       return;
     }
     if (root) assert.equal(view.tree[0]?.id, root.id);
