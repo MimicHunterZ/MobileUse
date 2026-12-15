@@ -46,7 +46,8 @@ let package = Package(
                 "Sources/MobileUseFlutterObjC",
                 "Sources/mobileuse_flutter/FlutterProvider.swift",
                 "Sources/mobileuse_flutter/MobileUsePlugin.swift",
-            ]
+            ],
+            sources: ["Sources/mobileuse_flutter/FlutterSnapshotDecoder.swift", "Tests"]
         ),
         .testTarget(
             name: "MobileUseCoreTests",
