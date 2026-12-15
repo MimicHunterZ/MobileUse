@@ -44,7 +44,6 @@ flowchart TB
 MobileUse/
 ├── protocol/                 # 协议 schema（TypeBox，单一真源，含 SDK↔mused 与 CLI↔mused 方法名和参数）+ 代码生成
 │   ├── schema/
-│   ├── script-prelude/       #   JS 探针接口预留
 │   └── codegen/              #   JSON Schema → Kotlin / Swift（轻量自研，零第三方序列化依赖）
 ├── packages/                 # TypeScript（pnpm workspace）
 │   ├── protocol/             #   TS 类型 + 运行时校验

@@ -10,7 +10,7 @@
 | **M1 Android View 只读** | 已完成 | demo App 跑通「加锁 → 看树 → 子树 → 搜索」，`e2e/` 结构断言通过 |
 | **M1.2 Android 多框架混排与 Compose 只读** | 已完成 | `NodeProvider` 混排 SPI 完备 + `mobileuse-compose` 落地；View ↔ Compose 双向混排 demo 与 `e2e/` 通过 |
 | **M1.5 Android 点击** | 未开始 | demo App 跑通「加锁 → 看树 → 搜索 → 点击」，含 `via` / `hit` 与交互后 `@ref` 失效 |
-| **M2 Android 完整** | 未开始 | 覆盖截图、属性、断言、diff、script、source 与设备命令 |
+| **M2 Android 完整** | 未开始 | 覆盖截图、属性、断言、diff、原生对象探针、源码定位、动态日志断点与设备命令 |
 | **M3 iOS** | [模拟器只读快照已验收](https://github.com/MimicHunterZ/MobileUse/issues/12) | UIKit、SwiftUI 和混排页面已通过双版本验收，交互和真机管理待实施 |
 | **Flutter 只读** | Android 与 iOS 模拟器单插件接入 | 纯 Flutter 与内嵌 `PlatformView` 页面的 `tree` 输出带 `bounds` / `actions` / `blocked`，Android 与 iOS（16.0 / 26.5）端到端验收通过 |
 
@@ -90,9 +90,10 @@
   - `muse diff`（先确定比较范围、基线来源、节点匹配规则与命令参数）
 - [ ] **完整交互命令**：`longpress`、`swipe`、`type`（SDK 语义 `perform(setText)` 支持中文 + 焦点回退）、`key`
 - [ ] **深入能力**：
-  - `script` 模块（Rhino 解释模式 + 指令计数超时 + `protocol/script-prelude/`）与 `muse eval`
-  - `source` 模块 + `mobileuse-gradle-plugin`（debug variant ASM 插桩 + Compose `SourceInformation`）与 `muse locate`
-  - `muse call <module.method>` 通用扩展透传
+  - 原生对象探针与锚点（纯 Kotlin 反射 `inspect` / `set` / `call`、跨轮次对象句柄、`Proxy` 回调与 `resolveRef` 锚点，放弃内嵌 JS 引擎，见 [ADR 0008](adr/0008-drop-embedded-js-engine.md) 与 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34)）
+  - `source` 分级定位（免插件基础层：层级归属 + Compose `SourceInformation` + View 布局资源；可选 Debug ASM 插件按需跟进，见 [#6](https://github.com/MimicHunterZ/MobileUse/issues/6)、[#7](https://github.com/MimicHunterZ/MobileUse/issues/7)、[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)）与 `muse locate`
+  - `mused` 托管的自动放行断点（Android JDWP 单线程短挂起读变量并自动恢复、命中上限与超时 `detach`，见 [ADR 0009](adr/0009-mused-managed-native-debugging.md) 与 [#36](https://github.com/MimicHunterZ/MobileUse/issues/36)）
+  - `muse call <module.method>` 通用扩展透传与运行态事件流（见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)）
 - [ ] **设备与环境命令**：`install`、`open [--restart]`、`pull`、`logs [-f]`（绕过锁串行队列的 NDJSON 流）、`doctor`
 - [ ] **验收**：Android 完整命令与 Compose demo 金样 `e2e/` 通过
 
@@ -132,7 +133,8 @@ iOS 16.0 和 26.5 的 iPhone 模拟器均通过 [SwiftUI 调试树与语义验�
 
 - [ ] `DevicectlBackend`（iOS 17+ 真机管理）、`UsbmuxBackend`（端口段探测与转发）及 `SimctlBackend` 实时日志。
 - [ ] `ui.getTapPoint`、触摸观察和 `perform(setText)`。模拟器对照 IndigoHID 桥、`idb_companion` 与 `WdaBackend`。部分遮挡和实际命中见 [#11](https://github.com/MimicHunterZ/MobileUse/issues/11)。
-- [ ] `script`（JSC + ObjC 桥）、`source`、`UIApplication.sendEvent(_:)` 触摸观察、backtrace 和 `Symbolicator`（`imageUUID` + `loadAddress` → `atos`）。
+- [ ] 轻量结构定位、UIKit KVC 与对象指针锚点、`UIApplication.sendEvent(_:)` 触摸观察（放弃内嵌 JSC + ObjC 全量脚本桥，见 [ADR 0008](adr/0008-drop-embedded-js-engine.md) 与 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34)）；setter swizzle、backtrace 与 `Symbolicator`（`imageUUID` + `loadAddress` → `atos`）降为低优先级可选（见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)）。
+- [ ] `mused` 托管的 `lldb-dap` / LLDB 自动放行断点与纯 Swift 表达式求值（见 [ADR 0009](adr/0009-mused-managed-native-debugging.md) 与 [#36](https://github.com/MimicHunterZ/MobileUse/issues/36)）。
 - [ ] 模拟器和真机跑通 M1/M2 同等命令并补充端到端验收。
 
 ---
@@ -154,12 +156,13 @@ iOS 16.0 和 26.5 的 iPhone 模拟器均通过 [SwiftUI 调试树与语义验�
 - [x] 启动时机、多引擎及重建验收（Android 与 iOS 16.0 / 26.5 模拟器）
 - [x] Android Debug 与 Release 产物隔离验收
 - [ ] iOS Release 依赖过滤与[插件对外发布改造](https://github.com/MimicHunterZ/MobileUse/issues/30)
+- [ ] 源码定位（Widget `CreationLocation`）与 `mused` 侧 Dart VM Service 查改、动态日志断点及 HTTP timeline 联动（见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)、[ADR 0009](adr/0009-mused-managed-native-debugging.md) 与 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34)–[#36](https://github.com/MimicHunterZ/MobileUse/issues/36)）
 
 ---
 
 ## 后续阶段的设计依据
 
-以下为 M1.5 至 M3 的候选设计。v1 范围包括交互、断言、快照差异、源码定位和 JS 探针。实时控制、视频与录屏、页面订阅和 WebView 留作扩展。SwiftUI 只读快照纳入 M3。已实现的模块和方法见[系统架构](architecture.md)。
+以下为 M1.5 至 M3 的候选设计。v1 主线覆盖交互操控、断言、快照差异、源码定位、原生对象探针与由 `mused` 托管的自动放行断点（放弃内嵌 JS 引擎，见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)、[ADR 0009](adr/0009-mused-managed-native-debugging.md)）。原生代码热执行与免全量编译 UI 预览列为后续增强（见 [ADR 0010](adr/0010-native-hot-execution-over-script-preview.md) 与 [#37](https://github.com/MimicHunterZ/MobileUse/issues/37)）。实时控制、视频与录屏、页面订阅和 WebView（见 [#33](https://github.com/MimicHunterZ/MobileUse/issues/33)）留作扩展。SwiftUI 只读快照纳入 M3。已实现的模块和方法见[系统架构](architecture.md)。
 
 <details>
 <summary>交互路由、触摸观察与命中判断</summary>
@@ -215,17 +218,19 @@ flowchart LR
 </details>
 
 <details>
-<summary>扩展模块与源码定位</summary>
+<summary>运行态调试、扩展模块与源码定位</summary>
 
-| 模块 | 方法 | Android | iOS |
-|---|---|---|---|
-| ui | `getTree`（每次完整采集冻结快照；`tree @ref` 与 `find` 默认直接查 `mused` 缓存，规则只写一份）、`getNodes`、`getTapPoint`、`perform`、`observeTouchStart`、`observeTouchEnd` | View、Compose、可选 Flutter 只读 | UIKit 与 SwiftUI 只读，交互另行验收 |
-| source | `resolve` | Gradle 插件对 debug 构建做 ASM 插桩记录调用点；Compose 取 SourceInformation | swizzle + backtrace，由 `mused` 符号化 |
-| script | `eval` | Rhino（解释模式 `optimizationLevel = -1` + 指令计数超时） | JavaScriptCore + ObjC runtime 桥（KVC 全面 `@try/@catch`、NSInvocation；只读和调用，不做热修复） |
+按 [ADR 0008](adr/0008-drop-embedded-js-engine.md)、[ADR 0009](adr/0009-mused-managed-native-debugging.md) 与 [ADR 0010](adr/0010-native-hot-execution-over-script-preview.md)，运行态调试能力按三层演进，SDK 保持轻量零重依赖，重型调试协议与单文件热编译收口到 `mused`：
 
-**script prelude**（两端共享，位于 `protocol/script-prelude/`）：`$node(id)`、`$get(obj, 'a.b')`、`$set`、`$call(obj, name, ...args)`、`$classOf`、`$fields`、`console.*`。默认在主线程执行，带超时。
+| 层次与模块 | 归属 | Android | iOS | Flutter | 草案 |
+|---|---|---|---|---|---|
+| **ui**（`getTree` / `getNodes` / `getTapPoint` / `perform` / 触摸观察） | SDK + `mused` | View、Compose、可选 Flutter 只读 | UIKit 与 SwiftUI 只读，交互另行验收 | `mobileuse_flutter` 采集与桥接 | [#6](https://github.com/MimicHunterZ/MobileUse/issues/6)、[#7](https://github.com/MimicHunterZ/MobileUse/issues/7)、[#11](https://github.com/MimicHunterZ/MobileUse/issues/11) |
+| **对象探针与锚点**（第一层） | Android 在 SDK；iOS / Flutter 仅留锚点，深层走 `mused` | 纯 Kotlin 反射（`inspect` / `set` / `call`、`Proxy` 回调）+ `resolveRef` 锚点 | 轻量 UIKit KVC + 对象内存指针锚点；纯 Swift 查改走 `lldb` | Dart 采集器 `@ref` 映射 + Dart VM Service `evaluate` | [#34](https://github.com/MimicHunterZ/MobileUse/issues/34) |
+| **源码定位与事件流**（第一层） | SDK 轻量记录 + `mused` 聚合 | 基础层免插件（层级归属 + Compose `SourceInformation` + 布局资源）；可选 Debug ASM 插件；事件流与设备日志 | 轻量结构定位（Class / VC / Cell / SwiftUI 根类型）；setter swizzle + dSYM 降为低优先级可选 | Widget `CreationLocation` + VM Service HTTP timeline | [#35](https://github.com/MimicHunterZ/MobileUse/issues/35) |
+| **自动放行断点**（第二层） | `mused` 托管原生调试协议 | JDWP `SUSPEND_EVENT_THREAD` 读变量 + `finally resume` + 命中上限/超时 `detach`（长期可评估 JVMTI） | `lldb-dap` / LLDB `auto-continue` 断点日志 + Swift `expr` | Dart VM Service 并发断点与帧检查 | [#36](https://github.com/MimicHunterZ/MobileUse/issues/36) |
+| **原生热执行与预览**（第三层，提案） | `mused` 编译 + SDK 薄加载壳 | 单文件 `kotlinc`/`javac` + `d8` → `InMemoryDexClassLoader` | 模拟器 `swiftc` → `dlopen` 与 `lldb expr` | 官方 Dart Hot Reload（SDK 零代码） | [#37](https://github.com/MimicHunterZ/MobileUse/issues/37) |
 
-`mobileuse-gradle-plugin` 计划只对 Debug 变体插桩。`getNodes` 等实时读取需校验对象或虚拟节点仍有效，避免把列表复用后的新内容当作旧对象。跨快照身份匹配留给 `diff` 设计。扩展调用拟由 `app.call` 透传，`mused` 无需解释自定义业务语义。
+`getNodes` 与对象探针等实时读取需校验对象或虚拟节点仍有效，避免把列表复用后的新内容当作旧对象（参见 [#6](https://github.com/MimicHunterZ/MobileUse/issues/6)、[#8](https://github.com/MimicHunterZ/MobileUse/issues/8)）。跨快照身份匹配留给 `diff` 设计。宿主自定义扩展调用拟由 `app.call` 透传，`mused` 无需解释业务语义。
 
 </details>
 
@@ -239,7 +244,7 @@ flowchart LR
 | `MobileUseCore` | Swift | Transport（Network.framework）、Router、Kernel、NodeRegistry、NodeProvider SPI |
 | `MobileUseRuntime` | ObjC | `+load` 自启、ObjC runtime 桥、swizzle、backtrace；以后的私有 API |
 | `MobileUseUIKit` | Swift | UIKitProvider、SwiftUI 宿主识别与子树回挂 |
-| `MobileUse` | Swift | 聚合 product：core + UIKit + ui / source / script 模块 |
+| `MobileUse` | Swift | 聚合 product：core + UIKit + ui / source 模块 |
 
 宿主接入：只在 Debug 配置链接 `MobileUse`。
 

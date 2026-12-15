@@ -99,8 +99,8 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 
 | 命令 | 说明 |
 |---|---|
-| `muse locate <@ref>` | 源码定位：创建位置、设置文本的位置等 |
-| `muse eval [code] [-f file] [--node @ref]` | 在 App 内执行 JS（传内联 `code` 或 `-f file`）；给出 `--node @ref` 时 `this` 指向该节点对象 |
+| `muse locate <@ref>` | 源码定位：页面归属、组件创建点及可选的历史修改调用栈（见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
+| 原生对象探针与动态日志断点（命令面待定） | 替代原 `muse eval`（已按 [ADR 0008](adr/0008-drop-embedded-js-engine.md) 放弃内嵌 JS 引擎），分别承接在线对象查改（见 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34)）与 `mused` 托管的自动放行断点（见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)、[#36](https://github.com/MimicHunterZ/MobileUse/issues/36)） |
 | `muse call <module.method> [json]` | 直接调用 SDK 模块方法，用于新能力或调试 |
 
 ### 设备（规划）
