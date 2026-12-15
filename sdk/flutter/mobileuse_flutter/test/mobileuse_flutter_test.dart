@@ -1,0 +1,324 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mobileuse_flutter/mobileuse_flutter.dart';
+
+const _requiredKeys = <String>[
+  'id',
+  'simpleName',
+  'className',
+  'origin',
+  'bounds',
+  'actions',
+  'state',
+];
+
+const _allowedActions = <String>{'click', 'longClick', 'setText', 'scroll'};
+
+void _walkNested(
+  List<Map<String, dynamic>> nodes,
+  void Function(Map<String, dynamic> node) visitor,
+) {
+  for (final node in nodes) {
+    visitor(node);
+    final children = node['children'] as List<dynamic>;
+    _walkNested(children.cast<Map<String, dynamic>>(), visitor);
+  }
+}
+
+Map<String, dynamic> _findByTestId(
+  List<Map<String, dynamic>> nodes,
+  String testId, {
+  required bool flat,
+}) {
+  if (flat) {
+    return nodes.firstWhere((n) => n['testId'] == testId);
+  }
+  Map<String, dynamic>? match;
+  _walkNested(nodes, (node) {
+    if (node['testId'] == testId) match ??= node;
+  });
+  expect(match, isNotNull, reason: 'Expected node with testId=$testId');
+  return match!;
+}
+
+void main() {
+  testWidgets(
+    'captures nested (px) and flat (pt) snapshots with semantics, visibility, and invariants',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        tester.view.physicalSize = const Size(800, 1600);
+        tester.view.devicePixelRatio = 2.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final editableController = TextEditingController(text: 'alice');
+        final readOnlyController = TextEditingController(text: 'locked');
+        final secretController = TextEditingController(text: 's3cr3t');
+        addTearDown(editableController.dispose);
+        addTearDown(readOnlyController.dispose);
+        addTearDown(secretController.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('Welcome', key: ValueKey<String>('welcome_text')),
+                  TextField(
+                    key: const ValueKey<String>('editable_field'),
+                    controller: editableController,
+                    decoration: const InputDecoration(hintText: 'Enter name'),
+                  ),
+                  TextField(
+                    key: const ValueKey<String>('readonly_field'),
+                    controller: readOnlyController,
+                    readOnly: true,
+                    decoration: const InputDecoration(hintText: 'Read only'),
+                  ),
+                  TextField(
+                    key: const ValueKey<String>('secret_field'),
+                    controller: secretController,
+                    obscureText: true,
+                    decoration: const InputDecoration(hintText: 'Password'),
+                  ),
+                  ElevatedButton(
+                    key: const ValueKey<String>('enabled_btn'),
+                    onPressed: () {},
+                    child: const Text('Enabled'),
+                  ),
+                  const ElevatedButton(
+                    key: ValueKey<String>('disabled_btn'),
+                    onPressed: null,
+                    child: Text('Disabled'),
+                  ),
+                  const Offstage(
+                    offstage: true,
+                    child: Text(
+                      'Hidden offstage',
+                      key: ValueKey<String>('offstage_text'),
+                    ),
+                  ),
+                  const Opacity(
+                    opacity: 0,
+                    child: Text(
+                      'Hidden opacity',
+                      key: ValueKey<String>('opacity_text'),
+                    ),
+                  ),
+                  SizedBox(
+                    height: 60,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: ElevatedButton(
+                            key: const ValueKey<String>('covered_btn'),
+                            onPressed: () {},
+                            child: const Text('Covered'),
+                          ),
+                        ),
+                        const Positioned.fill(
+                          child: AbsorbPointer(
+                            child: SizedBox.expand(
+                              key: ValueKey<String>('absorb_overlay'),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(
+                    height: 150,
+                    child: ListView.builder(
+                      key: const ValueKey<String>('items_list'),
+                      itemExtent: 50,
+                      itemCount: 12,
+                      itemBuilder: (_, index) => Text(
+                        'Item $index',
+                        key: ValueKey<String>('item_$index'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final nested = captureSnapshotForTest(usePoints: false, flat: false);
+        final flat = captureSnapshotForTest(usePoints: true, flat: true);
+
+        expect(nested, hasLength(1));
+        expect(flat.length, greaterThan(1));
+
+        // Verify required RawNode fields on nested tree and collect preorder IDs.
+        final nestedIds = <int>[];
+        _walkNested(nested, (node) {
+          for (final key in _requiredKeys) {
+            expect(node.containsKey(key), isTrue, reason: 'Missing $key');
+          }
+          expect(node['origin'], equals('flutter'));
+          expect(node['className'], equals('flutter.${node['simpleName']}'));
+          expect(node['children'], isA<List<dynamic>>());
+          expect(node.containsKey('parentId'), isFalse);
+
+          final bounds = node['bounds'] as Map<String, dynamic>;
+          expect(
+            bounds.keys,
+            containsAll(<String>['x', 'y', 'width', 'height']),
+          );
+          expect(bounds['x'], isA<int>());
+          expect(bounds['y'], isA<int>());
+          expect(bounds['width'], isA<int>());
+          expect(bounds['height'], isA<int>());
+
+          final actions = node['actions'] as List<dynamic>;
+          expect(actions.every(_allowedActions.contains), isTrue);
+
+          final state = node['state'] as Map<String, dynamic>;
+          expect(state['enabled'], isA<bool>());
+
+          nestedIds.add(node['id'] as int);
+        });
+        expect(
+          nestedIds,
+          equals(List<int>.generate(nestedIds.length, (i) => i + 1)),
+        );
+
+        // Verify flat invariants: parentId < id, no children key, deterministic preorder IDs.
+        final flatIds = <int>[];
+        for (final row in flat) {
+          for (final key in _requiredKeys) {
+            expect(row.containsKey(key), isTrue, reason: 'Missing $key');
+          }
+          expect(row.containsKey('children'), isFalse);
+          final id = row['id'] as int;
+          flatIds.add(id);
+          if (row.containsKey('parentId')) {
+            final parentId = row['parentId'] as int;
+            expect(parentId, greaterThan(0));
+            expect(parentId, lessThan(id));
+          } else {
+            expect(id, equals(1));
+          }
+        }
+        expect(flatIds, equals(nestedIds));
+
+        // Verify widget semantics, text/value/hint, and visibility in both modes.
+        for (final mode in [
+          (nodes: nested, flat: false),
+          (nodes: flat, flat: true),
+        ]) {
+          final nodes = mode.nodes;
+          final isFlat = mode.flat;
+
+          final textNode = _findByTestId(nodes, 'welcome_text', flat: isFlat);
+          expect(textNode['text'], equals('Welcome'));
+          expect(textNode['actions'], isEmpty);
+
+          final editable = _findByTestId(nodes, 'editable_field', flat: isFlat);
+          expect(editable['value'], equals('alice'));
+          expect(editable['hint'], equals('Enter name'));
+          expect(
+            editable['actions'],
+            containsAll(<String>['click', 'setText']),
+          );
+          expect(editable['state']['enabled'], isTrue);
+          expect(editable['state']['focused'], isFalse);
+
+          final readOnly = _findByTestId(nodes, 'readonly_field', flat: isFlat);
+          expect(readOnly['value'], equals('locked'));
+          expect(readOnly['hint'], equals('Read only'));
+          expect(readOnly['actions'], isNot(contains('setText')));
+
+          final secret = _findByTestId(nodes, 'secret_field', flat: isFlat);
+          expect(secret.containsKey('value'), isFalse);
+          expect(secret['hint'], equals('Password'));
+          expect(secret['actions'], contains('setText'));
+
+          final enabledBtn = _findByTestId(nodes, 'enabled_btn', flat: isFlat);
+          expect(enabledBtn['state']['enabled'], isTrue);
+          expect(enabledBtn['actions'], contains('click'));
+
+          final disabledBtn = _findByTestId(
+            nodes,
+            'disabled_btn',
+            flat: isFlat,
+          );
+          expect(disabledBtn['state']['enabled'], isFalse);
+          expect(disabledBtn['actions'], isEmpty);
+
+          final offstageText = _findByTestId(
+            nodes,
+            'offstage_text',
+            flat: isFlat,
+          );
+          expect(offstageText['visibility'], equals({'kind': 'hidden'}));
+
+          final opacityText = _findByTestId(
+            nodes,
+            'opacity_text',
+            flat: isFlat,
+          );
+          expect(opacityText['visibility'], equals({'kind': 'hidden'}));
+
+          final coveredBtn = _findByTestId(nodes, 'covered_btn', flat: isFlat);
+          final blockedVis = coveredBtn['visibility'] as Map<String, dynamic>?;
+          expect(blockedVis, isNotNull);
+          expect(blockedVis!['kind'], equals('blocked'));
+          expect(blockedVis['inferred'], isTrue);
+          expect(blockedVis['byId'], isA<int>());
+          expect(blockedVis['byName'], isA<String>());
+
+          final listView = _findByTestId(nodes, 'items_list', flat: isFlat);
+          expect(listView['state']['scrollable'], isTrue);
+          expect(listView['actions'], contains('scroll'));
+
+          // ListView cacheExtent lays out items below the 150px viewport.
+          final offscreenItem = _findByTestId(nodes, 'item_4', flat: isFlat);
+          expect(
+            offscreenItem['visibility'],
+            equals({'kind': 'offscreen', 'direction': 'below'}),
+          );
+        }
+
+        // Verify usePoints coordinate scaling vs devicePixelRatio (2.0).
+        final pxBounds =
+            _findByTestId(nested, 'enabled_btn', flat: false)['bounds']
+                as Map<String, dynamic>;
+        final ptBounds =
+            _findByTestId(flat, 'enabled_btn', flat: true)['bounds']
+                as Map<String, dynamic>;
+        final dpr = tester.view.devicePixelRatio;
+        expect(pxBounds['x'], equals(((ptBounds['x'] as num) * dpr).round()));
+        expect(pxBounds['y'], equals(((ptBounds['y'] as num) * dpr).round()));
+        expect(
+          pxBounds['width'],
+          equals(((ptBounds['width'] as num) * dpr).round()),
+        );
+        expect(
+          pxBounds['height'],
+          equals(((ptBounds['height'] as num) * dpr).round()),
+        );
+
+        // Verify focused state updates when tapping the editable TextField.
+        await tester.tap(find.byKey(const ValueKey<String>('editable_field')));
+        await tester.pump();
+        final focusedSnapshot = captureSnapshotForTest(
+          usePoints: false,
+          flat: false,
+        );
+        final focusedField = _findByTestId(
+          focusedSnapshot,
+          'editable_field',
+          flat: false,
+        );
+        expect(focusedField['state']['focused'], isTrue);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+}

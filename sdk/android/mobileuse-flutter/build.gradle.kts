@@ -26,4 +26,5 @@ dependencies {
     api(project(":mobileuse-core"))
     val engine = providers.gradleProperty("flutterEngineVersion").get()
     compileOnly("io.flutter:flutter_embedding_debug:1.0.0-$engine") { isTransitive = false }
+    testImplementation(kotlin("test"))
 }

@@ -90,6 +90,12 @@ int? _platformViewId(RenderObject? renderObject) => switch (renderObject) {
   _ => null,
 };
 
+@visibleForTesting
+List<Map<String, dynamic>> captureSnapshotForTest({
+  required bool usePoints,
+  required bool flat,
+}) => _capture(usePoints: usePoints, flat: flat);
+
 List<_Node> _capture({required bool usePoints, required bool flat}) {
   final binding = WidgetsBinding.instance;
   final view = binding.platformDispatcher.views.single;
