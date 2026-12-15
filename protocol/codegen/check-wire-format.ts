@@ -403,6 +403,16 @@ export function sdkSourceFiles(repoRoot: string): string[] {
     new Set(["mobileuse-protocol", "build", ".gradle", "test", "androidTest"]),
     files,
   );
+  collectSourceFiles(
+    resolve(repoRoot, "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources"),
+    new Set(),
+    files,
+  );
+  collectSourceFiles(
+    resolve(repoRoot, "sdk/flutter/mobileuse_flutter/android/src/main/kotlin"),
+    new Set(),
+    files,
+  );
 
   return files;
 }

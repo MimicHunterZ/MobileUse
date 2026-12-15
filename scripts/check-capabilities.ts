@@ -19,6 +19,15 @@ const sources = {
   dart: "sdk/flutter/mobileuse_flutter/lib/**/*.dart",
 };
 type Platform = keyof typeof sources;
+export const platformGuidance: Record<Platform, string> = {
+  kotlin: "Use View properties, AccessibilityNodeInfo, or Compose SemanticsPropertyKey instead.",
+  swift: "Use UIControl, accessibilityTraits, or SwiftUI interaction traits instead.",
+  dart: "Use SemanticsData, RenderEditable, or RenderObject capabilities instead.",
+};
+
+export function formatViolation(file: string, line: number, platform: Platform): string {
+  return `${file}:${line}: ADR 0006: derive actions and state from capabilities instead of component names or types. ${platformGuidance[platform]}`;
+}
 const classReference =
   /\b(?:simpleName|className|runtimeType|javaClass|qualifiedName|NSStringFromClass|simpleTypeName|type\s*\(\s*of|\w+::class)\b/;
 const typeTest = /\b(?:is|as\?)\s+[A-Z]\w*/;
@@ -200,9 +209,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         throw new Error(file, { cause: error });
       }
       for (const line of violations) {
-        console.error(
-          `${file}:${line}: ADR 0006: derive actions and state from capabilities instead of component names or types.`,
-        );
+        console.error(formatViolation(file, line, platform));
         process.exitCode = 1;
       }
     }

@@ -23,10 +23,16 @@ const allowed: Record<string, string[]> = {
   MobileUseCore: ["MobileUseProtocol", "MobileUseRuntime"],
   MobileUseUIKit: ["MobileUseCore", "MobileUseProtocol"],
   MobileUse: ["MobileUseCore", "MobileUseUIKit"],
+  MobileUseFlutterObjC: ["FlutterFramework"],
+  mobileuse_flutter: ["FlutterFramework", "MobileUse", "MobileUseFlutterObjC"],
 };
 
 function checkEdge(from: string, to: string, location: string): string[] {
-  return allowed[from]?.includes(to) ? [] : [`${location}: forbidden dependency ${from} -> ${to}`];
+  if (allowed[from]?.includes(to)) return [];
+  const allowedTargets = allowed[from]?.length ? allowed[from].join(", ") : "(none)";
+  return [
+    `${location}: forbidden dependency ${from} -> ${to}. Allowed dependencies for ${from}: ${allowedTargets}.`,
+  ];
 }
 
 const packages = [
@@ -50,14 +56,23 @@ export function checkImport(file: string, specifier: string, line: number): stri
     const target = join(dirname(file), specifier);
     if (target.startsWith(`${from.dir}/`)) return [];
     if (from.dir === "packages/protocol" && target.startsWith("protocol/schema/")) return [];
-    return [`${where}: cross-package relative import ${specifier}`];
+    const targetPkg = packages.find((pkg) => target.startsWith(`${pkg.dir}/`));
+    const hint = targetPkg
+      ? `Import via the workspace package name (${targetPkg.name}) instead.`
+      : "Import via the workspace package name instead.";
+    return [`${where}: cross-package relative import ${specifier}. ${hint}`];
   }
   const target = packages.find(
     (pkg) => specifier === pkg.name || specifier.startsWith(`${pkg.name}/`),
   );
   if (!target) return [];
   const entry = `.${specifier.slice(target.name.length)}`;
-  if (!target.entries.includes(entry)) return [`${where}: private entry ${specifier}`];
+  if (!target.entries.includes(entry)) {
+    const exportsList = target.entries.length ? target.entries.join(", ") : "(none)";
+    return [
+      `${where}: private entry ${specifier}. Use one of ${target.name}'s public exports: ${exportsList}.`,
+    ];
+  }
   return checkEdge(from.dir, target.dir, where);
 }
 
@@ -175,6 +190,188 @@ export function checkNative(parser: Parser, file: string, source: string): strin
   }
 }
 
+function extractGradleExternalDeps(
+  parser: Parser,
+  file: string,
+  source: string,
+  configurations: ReadonlySet<string>,
+): Array<{ coord: string; line: number }> {
+  const tree = parser.parse(source);
+  if (!tree) throw new Error(`Cannot parse ${file}`);
+  try {
+    if (tree.rootNode.hasError) throw new Error(`Invalid syntax in ${file}`);
+    const deps: Array<{ coord: string; line: number }> = [];
+    for (const call of tree.rootNode.descendantsOfType("call_expression")) {
+      const name = call.firstNamedChild?.text;
+      if (!name || !configurations.has(name)) continue;
+      let inDeps = false;
+      for (let node = call.parent; node; node = node.parent) {
+        if (node.type === "call_expression" && node.firstNamedChild?.text === "dependencies") {
+          inDeps = true;
+          break;
+        }
+      }
+      if (!inDeps) continue;
+      const args = call.namedChildren.find((c) => c.type === "call_suffix")?.firstNamedChild;
+      const firstArg = args?.namedChildren.find((c) => c.type === "value_argument");
+      const expr = firstArg?.lastNamedChild;
+      if (
+        expr?.type === "string_literal" &&
+        expr.namedChildCount === 1 &&
+        expr.firstNamedChild?.type === "string_content"
+      ) {
+        deps.push({
+          coord: expr.firstNamedChild.text,
+          line: call.startPosition.row + 1,
+        });
+      }
+    }
+    return deps;
+  } finally {
+    tree.delete();
+  }
+}
+
+export function checkFlutterAndroidDeps(
+  parser: Parser,
+  sdkFiles: ReadonlyArray<{ file: string; source: string }>,
+  flutterFile: { file: string; source: string },
+): string[] {
+  const flutterDeps = new Set(
+    extractGradleExternalDeps(
+      parser,
+      flutterFile.file,
+      flutterFile.source,
+      new Set(["debugImplementation"]),
+    ).map((dep) => dep.coord),
+  );
+  const errors: string[] = [];
+  for (const { file, source } of sdkFiles) {
+    for (const { coord, line } of extractGradleExternalDeps(
+      parser,
+      file,
+      source,
+      new Set(["implementation", "api"]),
+    )) {
+      if (!flutterDeps.has(coord)) {
+        errors.push(
+          `${file}:${line}: dependency "${coord}" must be mirrored in ${flutterFile.file} as debugImplementation("${coord}").`,
+        );
+      }
+    }
+  }
+  return errors;
+}
+
+const internalSwiftModuleRe =
+  /(?:^|\s)import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(MobileUseProtocol|MobileUseRuntime|MobileUseCore|MobileUseUIKit|MobileUse|MobileUseFlutterObjC)(?=\s|\.|$|;|\/\/|\/\*)/;
+
+function stripSwiftDirectiveComments(text: string): string {
+  return text.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+function stripOuterParens(text: string): string {
+  let s = text.trim();
+  while (s.startsWith("(") && s.endsWith(")")) {
+    let depth = 0;
+    let wrapsAll = true;
+    for (let i = 0; i < s.length - 1; i++) {
+      if (s[i] === "(") depth++;
+      else if (s[i] === ")" && --depth === 0) {
+        wrapsAll = false;
+        break;
+      }
+    }
+    if (!wrapsAll || depth !== 1) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function splitTopLevelConjunctions(condition: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < condition.length; i++) {
+    const ch = condition[i];
+    if (ch === "(") depth++;
+    else if (ch === ")" && depth > 0) depth--;
+    else if (depth === 0 && ch === "&" && condition[i + 1] === "&") {
+      parts.push(condition.slice(start, i));
+      start = i + 2;
+      i++;
+    }
+  }
+  parts.push(condition.slice(start));
+  return parts;
+}
+
+function guardsSingleModule(condition: string): boolean {
+  const cleaned = stripOuterParens(stripSwiftDirectiveComments(condition));
+  return splitTopLevelConjunctions(cleaned).some((term) => {
+    const unwrapped = stripOuterParens(term);
+    return (
+      unwrapped.startsWith("!") &&
+      stripOuterParens(unwrapped.slice(1)) === "MOBILEUSE_SINGLE_MODULE"
+    );
+  });
+}
+
+function isOnlySingleModule(condition: string): boolean {
+  return stripOuterParens(stripSwiftDirectiveComments(condition)) === "MOBILEUSE_SINGLE_MODULE";
+}
+
+export function checkSwiftSingleModuleImports(
+  parser: Parser,
+  file: string,
+  source: string,
+): string[] {
+  const tree = parser.parse(source);
+  if (!tree) throw new Error(`Cannot parse ${file}`);
+  const errors: string[] = [];
+  try {
+    if (tree.rootNode.hasError) throw new Error(`Invalid syntax in ${file}`);
+    const stack: Array<{ guarded: boolean; elseGuarded: boolean }> = [];
+    for (const node of tree.rootNode.descendantsOfType(["import_declaration", "directive"])) {
+      if (node.type === "directive") {
+        const text = node.text.trimStart();
+        if (/^#if\b/.test(text)) {
+          const cond = text.slice(3);
+          stack.push({
+            guarded: guardsSingleModule(cond),
+            elseGuarded: isOnlySingleModule(cond),
+          });
+        } else if (/^#elseif\b/.test(text)) {
+          const top = stack.at(-1);
+          if (top) {
+            top.guarded = guardsSingleModule(text.slice(7));
+            top.elseGuarded = false;
+          }
+        } else if (/^#else\b/.test(text)) {
+          const top = stack.at(-1);
+          if (top) {
+            top.guarded = top.elseGuarded;
+            top.elseGuarded = false;
+          }
+        } else if (/^#endif\b/.test(text)) {
+          stack.pop();
+        }
+        continue;
+      }
+      const match = internalSwiftModuleRe.exec(node.text);
+      if (!match) continue;
+      if (!stack.some((frame) => frame.guarded)) {
+        errors.push(
+          `${file}:${node.startPosition.row + 1}: unguarded import ${match[1]}. Wrap internal MobileUse imports in #if !MOBILEUSE_SINGLE_MODULE for CocoaPods single-module builds.`,
+        );
+      }
+    }
+    return errors;
+  } finally {
+    tree.delete();
+  }
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const errors: string[] = [];
   for (const { dir, manifest } of packages) {
@@ -193,16 +390,66 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       errors.push(...checkSource(file, readFileSync(resolve(repoRoot, file), "utf8")));
     }
   }
-  for (const lang of ["kotlin", "swift"] as const) {
-    const parser = await createParser(lang);
-    const files =
-      lang === "swift"
-        ? ["Package.swift"]
-        : globSync("sdk/android/mobileuse-*/build.gradle.kts", { cwd: repoRoot });
-    if (!files.length) throw new Error(`No ${lang} manifests`);
-    for (const file of files)
-      errors.push(...checkNative(parser, file, readFileSync(resolve(repoRoot, file), "utf8")));
-    parser.delete();
+  const kotlin = await createParser("kotlin");
+  try {
+    const gradleFiles = globSync("sdk/android/mobileuse-*/build.gradle.kts", { cwd: repoRoot });
+    if (!gradleFiles.length) throw new Error("No kotlin manifests");
+    for (const file of gradleFiles) {
+      errors.push(...checkNative(kotlin, file, readFileSync(resolve(repoRoot, file), "utf8")));
+    }
+    const flutterGradlePath = "sdk/flutter/mobileuse_flutter/android/build.gradle.kts";
+    const flutterSdkGradleFiles = [
+      "sdk/android/mobileuse-protocol/build.gradle.kts",
+      "sdk/android/mobileuse-core/build.gradle.kts",
+      "sdk/android/mobileuse-sdk/build.gradle.kts",
+      "sdk/android/mobileuse-flutter/build.gradle.kts",
+    ];
+    errors.push(
+      ...checkFlutterAndroidDeps(
+        kotlin,
+        flutterSdkGradleFiles.map((file) => ({
+          file,
+          source: readFileSync(resolve(repoRoot, file), "utf8"),
+        })),
+        {
+          file: flutterGradlePath,
+          source: readFileSync(resolve(repoRoot, flutterGradlePath), "utf8"),
+        },
+      ),
+    );
+  } finally {
+    kotlin.delete();
+  }
+  const swift = await createParser("swift");
+  try {
+    const swiftManifests = [
+      "Package.swift",
+      "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Package.swift",
+    ];
+    for (const file of swiftManifests) {
+      errors.push(...checkNative(swift, file, readFileSync(resolve(repoRoot, file), "utf8")));
+    }
+    const swiftSources = [
+      ...globSync("sdk/ios/Sources/{MobileUseCore,MobileUseUIKit,MobileUse}/**/*.swift", {
+        cwd: repoRoot,
+      }),
+      ...globSync(
+        "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/**/*.swift",
+        { cwd: repoRoot },
+      ),
+    ];
+    if (!swiftSources.length) throw new Error("No swift sources");
+    for (const file of swiftSources) {
+      errors.push(
+        ...checkSwiftSingleModuleImports(
+          swift,
+          file,
+          readFileSync(resolve(repoRoot, file), "utf8"),
+        ),
+      );
+    }
+  } finally {
+    swift.delete();
   }
   for (const error of errors) console.error(error);
   if (errors.length) process.exitCode = 1;

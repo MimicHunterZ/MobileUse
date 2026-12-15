@@ -1,5 +1,11 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { checkImport, checkNative, checkSource } from "./check-layers.ts";
+import {
+  checkFlutterAndroidDeps,
+  checkImport,
+  checkNative,
+  checkSource,
+  checkSwiftSingleModuleImports,
+} from "./check-layers.ts";
 import { createParser } from "./native-parser.ts";
 
 describe("workspace layers", () => {
@@ -33,6 +39,17 @@ describe("workspace layers", () => {
       ),
     ).toEqual([]);
     expect(checkSource(rpc, `import "${cli}-protocol"; // import "${cli}"`)).toEqual([]);
+  });
+  it("includes actionable fix guidance in layer error messages", () => {
+    expect(checkImport("packages/protocol/package.json", `${cli}-rpc`, 1)[0]).toContain(
+      "Allowed dependencies for packages/protocol: protocol.",
+    );
+    expect(checkSource(rpc, `export * from "${cli}-protocol/src/index"`)?.[0]).toContain(
+      `Use one of ${cli}-protocol's public exports: .`,
+    );
+    expect(checkSource(rpc, 'import "../../protocol/src/index.ts"')?.[0]).toContain(
+      "workspace package name",
+    );
   });
 });
 
@@ -84,5 +101,105 @@ describe("native dependencies", async () => {
       1,
     );
     expect(spm('.target(name: "MobileUseCore", dependencies: deps)')).toHaveLength(1);
+  });
+  it("checks Flutter SwiftPM target edges including .product references", () => {
+    expect(
+      spm(
+        '.target(name: "MobileUseFlutterObjC", dependencies: [.product(name: "FlutterFramework", package: "FlutterFramework")]), .target(name: "mobileuse_flutter", dependencies: [.product(name: "FlutterFramework", package: "FlutterFramework"), .product(name: "MobileUse", package: "MobileUse"), "MobileUseFlutterObjC"])',
+      ),
+    ).toEqual([]);
+    const forbidden = spm(
+      '.target(name: "MobileUseFlutterObjC", dependencies: [.product(name: "MobileUse", package: "MobileUse")])',
+    );
+    expect(forbidden).toHaveLength(1);
+    expect(forbidden[0]).toContain(
+      "Allowed dependencies for MobileUseFlutterObjC: FlutterFramework.",
+    );
+  });
+  it("checks Flutter Android plugin dependency sync against SDK Gradle modules", () => {
+    const coreFile = "sdk/android/mobileuse-core/build.gradle.kts";
+    const flutterFile = "sdk/flutter/mobileuse_flutter/android/build.gradle.kts";
+    const sdkFiles = [
+      {
+        file: coreFile,
+        source: `dependencies {
+          api(project(":mobileuse-protocol"))
+          implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+          compileOnly("io.flutter:flutter_embedding_debug:1.0.0-abc")
+          testImplementation("junit:junit:4.13.2")
+        }`,
+      },
+    ];
+    expect(
+      checkFlutterAndroidDeps(kotlin, sdkFiles, {
+        file: flutterFile,
+        source: `dependencies {
+          debugImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+        }`,
+      }),
+    ).toEqual([]);
+
+    const missing = checkFlutterAndroidDeps(kotlin, sdkFiles, {
+      file: flutterFile,
+      source: `dependencies {
+        debugImplementation("androidx.startup:startup-runtime:1.2.0")
+      }`,
+    });
+    expect(missing).toHaveLength(1);
+    expect(missing[0]).toContain(coreFile);
+    expect(missing[0]).toContain(flutterFile);
+    expect(missing[0]).toContain(
+      'debugImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")',
+    );
+  });
+  it("guards internal MobileUse Swift imports for single-module CocoaPods builds", () => {
+    expect(
+      checkSwiftSingleModuleImports(
+        swift,
+        "MobileUseCore.swift",
+        `import Foundation
+#if DEBUG && !MOBILEUSE_SINGLE_MODULE
+import MobileUseProtocol
+#if os(iOS)
+import MobileUseRuntime
+#else
+import MobileUseCore
+#endif
+#endif`,
+      ),
+    ).toEqual([]);
+
+    const unguarded = checkSwiftSingleModuleImports(
+      swift,
+      "Foo.swift",
+      `import Foundation
+import MobileUseProtocol`,
+    );
+    expect(unguarded).toHaveLength(1);
+    expect(unguarded[0]).toContain(
+      "Wrap internal MobileUse imports in #if !MOBILEUSE_SINGLE_MODULE for CocoaPods single-module builds.",
+    );
+
+    expect(
+      checkSwiftSingleModuleImports(
+        swift,
+        "ElseBranch.swift",
+        `#if !MOBILEUSE_SINGLE_MODULE
+import MobileUseProtocol
+#else
+import MobileUseCore
+#endif`,
+      ),
+    ).toHaveLength(1);
+
+    expect(
+      checkSwiftSingleModuleImports(
+        swift,
+        "OrBranch.swift",
+        `#if !MOBILEUSE_SINGLE_MODULE || DEBUG
+import MobileUseProtocol
+#endif`,
+      ),
+    ).toHaveLength(1);
   });
 });

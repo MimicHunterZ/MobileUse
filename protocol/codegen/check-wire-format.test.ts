@@ -1,5 +1,6 @@
+import { relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { findWireFormatViolationsInSource } from "./check-wire-format.ts";
+import { findWireFormatViolationsInSource, sdkSourceFiles } from "./check-wire-format.ts";
 import type { TypeDef } from "./ir.ts";
 import { buildStreamContext } from "./stream.ts";
 
@@ -86,6 +87,33 @@ describe("findWireFormatViolationsInSource", () => {
     expect(violations.map((v) => ({ field: v.field, line: v.line }))).toEqual([
       { field: "id", line: 3 },
     ]);
+  });
+
+  it("includes Flutter native bridge sources and catches hand-written JSON in them", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const files = new Set(sdkSourceFiles(repoRoot).map((file) => relative(repoRoot, file)));
+    const flutterSwift =
+      "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift";
+    const flutterObjc =
+      "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/MobileUseFlutterObjC/MobileUseFlutterObjC.m";
+    const flutterKotlin =
+      "sdk/flutter/mobileuse_flutter/android/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt";
+    expect(files.has(flutterSwift)).toBe(true);
+    expect(files.has(flutterObjc)).toBe(true);
+    expect(files.has(flutterKotlin)).toBe(true);
+
+    expect(
+      findWireFormatViolationsInSource(flutterSwift, 'let raw = #"{"id":1}"#', fields).map(
+        (v) => v.field,
+      ),
+    ).toEqual(["id"]);
+    expect(
+      findWireFormatViolationsInSource(
+        flutterKotlin,
+        'val raw = """{"className":"A"}"""',
+        fields,
+      ).map((v) => v.field),
+    ).toEqual(["className"]);
   });
 });
 

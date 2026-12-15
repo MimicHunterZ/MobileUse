@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { findViolations } from "./check-capabilities.ts";
+import { findViolations, formatViolation } from "./check-capabilities.ts";
 import { createParser } from "./native-parser.ts";
 
 for (const language of ["kotlin", "swift", "dart"] as const) {
@@ -65,3 +65,17 @@ for (const language of ["kotlin", "swift", "dart"] as const) {
     it.each(allowed[language])("allows %s", (code) => expect(check(code)).toEqual([]));
   });
 }
+
+describe("formatViolation", () => {
+  it("includes platform-specific replacement guidance", () => {
+    expect(formatViolation("Foo.kt", 12, "kotlin")).toContain(
+      "Use View properties, AccessibilityNodeInfo, or Compose SemanticsPropertyKey instead.",
+    );
+    expect(formatViolation("Foo.swift", 8, "swift")).toContain(
+      "Use UIControl, accessibilityTraits, or SwiftUI interaction traits instead.",
+    );
+    expect(formatViolation("foo.dart", 5, "dart")).toContain(
+      "Use SemanticsData, RenderEditable, or RenderObject capabilities instead.",
+    );
+  });
+});
