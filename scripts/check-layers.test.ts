@@ -5,6 +5,7 @@ import {
   checkNative,
   checkSource,
   checkSwiftSingleModuleImports,
+  flutterAndroidModules,
 } from "./check-layers.ts";
 import { createParser } from "./native-parser.ts";
 
@@ -152,6 +153,75 @@ describe("native dependencies", async () => {
       'debugImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")',
     );
   });
+  it("reads the Android source modules packaged by Flutter", () => {
+    const source = `for (module in listOf("core", "new")) {
+      val src = sdk.resolve("mobileuse-$module/src/main")
+    }`;
+    expect(flutterAndroidModules(kotlin, "build.gradle.kts", source)).toEqual([
+      "mobileuse-core",
+      "mobileuse-new",
+    ]);
+    expect(() =>
+      flutterAndroidModules(kotlin, "build.gradle.kts", source.replace('"new"', "unknown")),
+    ).toThrow("unresolved Android module");
+  });
+
+  it.each([
+    'implementation("a:b:$version")',
+    "api(libs.library)",
+    'add("implementation", "a:b:1")',
+    'debugImplementation("a:b:1")',
+    '"api"("a:b:1")',
+    'dependencies.add("api", "a:b:1")',
+  ])("flags missing or unresolved Flutter Android dependency %s", (declaration) => {
+    const errors = checkFlutterAndroidDeps(
+      kotlin,
+      [
+        {
+          file: "core.gradle.kts",
+          source: `dependencies {
+${declaration}
+}`,
+        },
+      ],
+      { file: "flutter.gradle.kts", source: "dependencies {}" },
+    );
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("core.gradle.kts:2");
+  });
+
+  it("matches dependencies declared with add on either side", () => {
+    expect(
+      checkFlutterAndroidDeps(
+        kotlin,
+        [{ file: "core.gradle.kts", source: 'dependencies.add("api", "a:b:1")' }],
+        {
+          file: "flutter.gradle.kts",
+          source: 'dependencies { add("debugImplementation", "a:b:1") }',
+        },
+      ),
+    ).toEqual([]);
+  });
+
+  it.each([
+    ["!MOBILEUSE_SINGLE_MODULE && os(iOS) || DEBUG", 1],
+    ["DEBUG || os(iOS) && !MOBILEUSE_SINGLE_MODULE", 1],
+    ["!(MOBILEUSE_SINGLE_MODULE && os(iOS))", 1],
+    ["!MOBILEUSE_SINGLE_MODULE && (os(iOS) || DEBUG)", 0],
+    ["(!MOBILEUSE_SINGLE_MODULE && os(iOS)) || (!MOBILEUSE_SINGLE_MODULE && DEBUG)", 0],
+    ["!(MOBILEUSE_SINGLE_MODULE || DEBUG)", 0],
+  ] as const)("respects Swift conditional precedence in %s", (condition, errors) => {
+    expect(
+      checkSwiftSingleModuleImports(
+        swift,
+        "Foo.swift",
+        `#if ${condition}
+import MobileUse
+#endif`,
+      ),
+    ).toHaveLength(errors);
+  });
+
   it("guards internal MobileUse Swift imports for single-module CocoaPods builds", () => {
     expect(
       checkSwiftSingleModuleImports(

@@ -190,11 +190,55 @@ export function checkNative(parser: Parser, file: string, source: string): strin
   }
 }
 
+function kotlinString(expr: Node | undefined | null) {
+  return expr?.type === "string_literal" &&
+    expr.namedChildCount === 1 &&
+    expr.firstNamedChild?.type === "string_content"
+    ? expr.firstNamedChild.text
+    : undefined;
+}
+
+function kotlinArgs(call: Node) {
+  const args = call.namedChildren.find((child) => child.type === "call_suffix")?.firstNamedChild;
+  return (
+    args?.namedChildren
+      .filter((child) => child.type === "value_argument")
+      .map((arg) => arg.lastNamedChild) ?? []
+  );
+}
+
+export function flutterAndroidModules(parser: Parser, file: string, source: string): string[] {
+  const tree = parser.parse(source);
+  if (!tree) throw new Error(`Cannot parse ${file}`);
+  try {
+    if (tree.rootNode.hasError) throw new Error(`Invalid syntax in ${file}`);
+    const modules = new Set<string>();
+    for (const loop of tree.rootNode.descendantsOfType("for_statement")) {
+      const [variable, iterable, body] = loop.namedChildren;
+      if (!variable || !body) continue;
+      const path = `"mobileuse-$${variable.text}/src/main"`;
+      if (!body.descendantsOfType("string_literal").some((node) => node.text === path)) continue;
+      if (iterable?.firstNamedChild?.text !== "listOf")
+        throw new Error(`${file}: unresolved Android source modules`);
+      for (const arg of kotlinArgs(iterable)) {
+        const name = kotlinString(arg);
+        if (!name) throw new Error(`${file}: unresolved Android module ${arg?.text}`);
+        modules.add(`mobileuse-${name}`);
+      }
+    }
+    if (!modules.size) throw new Error(`${file}: cannot determine Android source modules`);
+    return [...modules];
+  } finally {
+    tree.delete();
+  }
+}
+
 function extractGradleExternalDeps(
   parser: Parser,
   file: string,
   source: string,
   configurations: ReadonlySet<string>,
+  errors: string[],
 ): Array<{ coord: string; line: number }> {
   const tree = parser.parse(source);
   if (!tree) throw new Error(`Cannot parse ${file}`);
@@ -203,28 +247,27 @@ function extractGradleExternalDeps(
     const deps: Array<{ coord: string; line: number }> = [];
     for (const call of tree.rootNode.descendantsOfType("call_expression")) {
       const name = call.firstNamedChild?.text;
-      if (!name || !configurations.has(name)) continue;
-      let inDeps = false;
-      for (let node = call.parent; node; node = node.parent) {
-        if (node.type === "call_expression" && node.firstNamedChild?.text === "dependencies") {
-          inDeps = true;
-          break;
-        }
+      if (!name) continue;
+      let inDeps = name.startsWith("dependencies.");
+      for (let node = call.parent; node && !inDeps; node = node.parent) {
+        inDeps = node.type === "call_expression" && node.firstNamedChild?.text === "dependencies";
       }
       if (!inDeps) continue;
-      const args = call.namedChildren.find((c) => c.type === "call_suffix")?.firstNamedChild;
-      const firstArg = args?.namedChildren.find((c) => c.type === "value_argument");
-      const expr = firstArg?.lastNamedChild;
-      if (
-        expr?.type === "string_literal" &&
-        expr.namedChildCount === 1 &&
-        expr.firstNamedChild?.type === "string_content"
-      ) {
-        deps.push({
-          coord: expr.firstNamedChild.text,
-          line: call.startPosition.row + 1,
-        });
+      const line = call.startPosition.row + 1;
+      const args = kotlinArgs(call);
+      const method = name.replace(/^dependencies\./, "").replaceAll('"', "");
+      const config = method === "add" ? kotlinString(args.shift()) : method;
+      if (config && !configurations.has(config)) continue;
+      const expr = args[0];
+      if (expr?.type === "call_expression" && expr.firstNamedChild?.text === "project") continue;
+      const coord = kotlinString(expr);
+      if (!config || !coord) {
+        errors.push(
+          `${file}:${line}: cannot verify dependency ${call.text}. Use a literal configuration and dependency coordinate.`,
+        );
+        continue;
       }
+      deps.push({ coord, line });
     }
     return deps;
   } finally {
@@ -237,21 +280,23 @@ export function checkFlutterAndroidDeps(
   sdkFiles: ReadonlyArray<{ file: string; source: string }>,
   flutterFile: { file: string; source: string },
 ): string[] {
+  const errors: string[] = [];
   const flutterDeps = new Set(
     extractGradleExternalDeps(
       parser,
       flutterFile.file,
       flutterFile.source,
       new Set(["debugImplementation"]),
+      errors,
     ).map((dep) => dep.coord),
   );
-  const errors: string[] = [];
   for (const { file, source } of sdkFiles) {
     for (const { coord, line } of extractGradleExternalDeps(
       parser,
       file,
       source,
-      new Set(["implementation", "api"]),
+      new Set(["implementation", "api", "debugImplementation", "debugApi"]),
+      errors,
     )) {
       if (!flutterDeps.has(coord)) {
         errors.push(
@@ -288,7 +333,7 @@ function stripOuterParens(text: string): string {
   return s;
 }
 
-function splitTopLevelConjunctions(condition: string): string[] {
+function splitCondition(condition: string, op: "&&" | "||"): string[] {
   const parts: string[] = [];
   let depth = 0;
   let start = 0;
@@ -296,7 +341,7 @@ function splitTopLevelConjunctions(condition: string): string[] {
     const ch = condition[i];
     if (ch === "(") depth++;
     else if (ch === ")" && depth > 0) depth--;
-    else if (depth === 0 && ch === "&" && condition[i + 1] === "&") {
+    else if (depth === 0 && condition.startsWith(op, i)) {
       parts.push(condition.slice(start, i));
       start = i + 2;
       i++;
@@ -306,19 +351,25 @@ function splitTopLevelConjunctions(condition: string): string[] {
   return parts;
 }
 
-function guardsSingleModule(condition: string): boolean {
-  const cleaned = stripOuterParens(stripSwiftDirectiveComments(condition));
-  return splitTopLevelConjunctions(cleaned).some((term) => {
-    const unwrapped = stripOuterParens(term);
-    return (
-      unwrapped.startsWith("!") &&
-      stripOuterParens(unwrapped.slice(1)) === "MOBILEUSE_SINGLE_MODULE"
-    );
-  });
-}
-
-function isOnlySingleModule(condition: string): boolean {
-  return stripOuterParens(stripSwiftDirectiveComments(condition)) === "MOBILEUSE_SINGLE_MODULE";
+function singleModuleValue(condition: string): boolean | undefined {
+  const text = stripOuterParens(condition);
+  const alternatives = splitCondition(text, "||");
+  if (alternatives.length > 1) {
+    const values = alternatives.map(singleModuleValue);
+    if (values.includes(true)) return true;
+    return values.includes(undefined) ? undefined : false;
+  }
+  const terms = splitCondition(text, "&&");
+  if (terms.length > 1) {
+    const values = terms.map(singleModuleValue);
+    if (values.includes(false)) return false;
+    return values.includes(undefined) ? undefined : true;
+  }
+  if (text.startsWith("!")) {
+    const inner = singleModuleValue(text.slice(1));
+    return inner === undefined ? undefined : !inner;
+  }
+  return text === "MOBILEUSE_SINGLE_MODULE" ? true : undefined;
 }
 
 export function checkSwiftSingleModuleImports(
@@ -336,16 +387,17 @@ export function checkSwiftSingleModuleImports(
       if (node.type === "directive") {
         const text = node.text.trimStart();
         if (/^#if\b/.test(text)) {
-          const cond = text.slice(3);
+          const cond = singleModuleValue(stripSwiftDirectiveComments(text.slice(3)));
           stack.push({
-            guarded: guardsSingleModule(cond),
-            elseGuarded: isOnlySingleModule(cond),
+            guarded: cond === false,
+            elseGuarded: cond === true,
           });
         } else if (/^#elseif\b/.test(text)) {
           const top = stack.at(-1);
           if (top) {
-            top.guarded = guardsSingleModule(text.slice(7));
-            top.elseGuarded = false;
+            const cond = singleModuleValue(stripSwiftDirectiveComments(text.slice(7)));
+            top.guarded = top.elseGuarded || cond === false;
+            top.elseGuarded ||= cond === true;
           }
         } else if (/^#else\b/.test(text)) {
           const top = stack.at(-1);
@@ -398,12 +450,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       errors.push(...checkNative(kotlin, file, readFileSync(resolve(repoRoot, file), "utf8")));
     }
     const flutterGradlePath = "sdk/flutter/mobileuse_flutter/android/build.gradle.kts";
-    const flutterSdkGradleFiles = [
-      "sdk/android/mobileuse-protocol/build.gradle.kts",
-      "sdk/android/mobileuse-core/build.gradle.kts",
-      "sdk/android/mobileuse-sdk/build.gradle.kts",
-      "sdk/android/mobileuse-flutter/build.gradle.kts",
-    ];
+    const source = readFileSync(resolve(repoRoot, flutterGradlePath), "utf8");
+    const flutterSdkGradleFiles = flutterAndroidModules(kotlin, flutterGradlePath, source).map(
+      (module) => `sdk/android/${module}/build.gradle.kts`,
+    );
     errors.push(
       ...checkFlutterAndroidDeps(
         kotlin,
@@ -413,7 +463,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         })),
         {
           file: flutterGradlePath,
-          source: readFileSync(resolve(repoRoot, flutterGradlePath), "utf8"),
+          source,
         },
       ),
     );
