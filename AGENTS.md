@@ -12,6 +12,8 @@
 | TypeScript 检查、构建、类型与单测全量通过 | `pnpm run check` |
 | Android / Kotlin SDK 编译与单测 | `(cd sdk/android && ./gradlew :mobileuse-protocol:test testDebugUnitTest)` |
 | iOS / Swift SDK 编译与单测 | `swift test` |
+| Flutter Android 桥接编译与单测 | `bash scripts/check-flutter-bridge.sh android`（从 Flutter SDK 读取 `flutterEngineVersion`） |
+| Flutter iOS 单模块编译检查 | `flutter precache --ios && bash scripts/check-flutter-bridge.sh ios` |
 | Flutter Dart 分析与测试 | `(cd sdk/flutter/mobileuse_flutter && dart analyze --fatal-infos && flutter test)` |
 
 ## 人工约定
