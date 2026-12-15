@@ -1,52 +1,9 @@
 package io.github.mimichunterz.mobileuse.core
 
-import android.os.Handler
-import android.os.Looper
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object MainThread {
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    fun <T> runBlocking(
-        cancellation: RequestCancellation,
-        block: (abandoned: () -> Boolean) -> T,
-    ): T {
-        cancellation.checkActive()
-        if (Looper.myLooper() === Looper.getMainLooper()) {
-            return block { cancellation.isCancelled }
-        }
-        val latch = CountDownLatch(1)
-        val resultRef = AtomicReference<T>()
-        val errorRef = AtomicReference<Throwable>()
-        // Set on timeout or cancellation so a block that has not started yet is skipped instead of running late.
-        val abandoned = AtomicBoolean(false)
-
-        mainHandler.post {
-            if (abandoned.get() || cancellation.isCancelled) return@post
-            try {
-                resultRef.set(block { abandoned.get() || cancellation.isCancelled })
-            } catch (t: Throwable) {
-                errorRef.set(t)
-            } finally {
-                latch.countDown()
-            }
-        }
-
-        try {
-            while (!latch.await(cancellation.nextPollMs(), TimeUnit.MILLISECONDS)) {
-                // Re-check cancellation and remaining budget between waits.
-            }
-        } catch (e: MobileUseException) {
-            abandoned.set(true)
-            throw e
-        }
-        errorRef.get()?.let { err ->
-            if (err is MobileUseException) throw err
-            throw RuntimeException("Main thread execution failed: ${err.message}", err)
-        }
-        return resultRef.get()
-    }
+    suspend fun <T> run(block: () -> T): T =
+        withContext(Dispatchers.Main.immediate) { block() }
 }

@@ -71,7 +71,7 @@ sequenceDiagram
 
 [FlutterProvider](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterProvider.kt) 使用[通用异步回填机制](ui-snapshot.md#异步子树与失败处理)。挂载节点保留 `origin: "view"`，Dart 后代使用 `origin: "flutter"`。
 
-1. 记录 `FlutterView`、当前引擎、宿主变换与裁剪上下文，发出 `snapshot` 并调用 `ctx.defer`。回包在主线程外解码为 `List<RawNode>`。
+1. 记录 `FlutterView`、当前引擎、宿主变换与裁剪上下文，通过 `ctx.deferReply` 立即发出 `snapshot`。回包在请求仍活跃时于 `Dispatchers.Default` 解码为 `List<RawNode>`，取消后的迟到回包在解码前丢弃。
 2. 回到主线程，检查采集仍有效、宿主仍挂载且引擎对象未更换。先为所有 Dart 节点分配 SDK 本地编号，再改写节点编号和 `visibility.byId`，允许遮挡者位于遍历顺序的后方。
 3. `ViewGeometry.map` 将局部物理像素映射到屏幕。保留 Dart 的隐藏状态，其他有效矩形优先应用宿主裁剪、透明度和遮挡关系。
 4. 将挂载点的裁剪区域映射到屏幕，与 Android 宿主裁剪区取交集。用这个交集判断原生后代移出视口的方向，再与挂载点布局矩形相交，得到原生子树的有效裁剪区。回填写入完整布局坐标，移除通道内部的 `ext.clipRect`。

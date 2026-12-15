@@ -23,5 +23,6 @@ android {
 
 dependencies {
     api(project(":mobileuse-protocol"))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     testImplementation(kotlin("test"))
 }

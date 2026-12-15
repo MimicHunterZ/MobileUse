@@ -32,7 +32,10 @@ public class FlutterProvider : NodeProvider {
             accumulatedAlpha = if (host.visibility == View.VISIBLE) traversal.accumulatedAlpha * host.alpha else 0f,
         )
         val children = mutableListOf<RawNode>()
-        ctx.defer(requestTree(engine)) { roots ->
+        ctx.deferReply(
+            send = { onResult -> sendTreeRequest(engine, onResult) },
+            decode = ::decodeTree,
+        ) { roots ->
             if (!ctx.isActive() || !host.isAttachedToWindow || host.attachedFlutterEngine !== engine) {
                 throw MobileUseException(ErrorCode.TIMEOUT, "Flutter host changed during capture")
             }

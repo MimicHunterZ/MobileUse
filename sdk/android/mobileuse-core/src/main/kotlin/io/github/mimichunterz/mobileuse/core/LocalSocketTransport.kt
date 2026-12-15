@@ -25,8 +25,6 @@ import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -43,9 +41,6 @@ class LocalSocketTransport(
     private val running = AtomicBoolean(false)
     private val serverRef = AtomicReference<LocalServerSocket?>()
     private val activeSession = AtomicReference<ActiveSession?>()
-    private val workerPool: ExecutorService = Executors.newCachedThreadPool { r ->
-        Thread(r, "mobileuse-rpc-worker").apply { isDaemon = true }
-    }
     private var acceptThread: Thread? = null
 
     val socketName: String = "mobileuse_${Process.myPid()}"
@@ -76,7 +71,6 @@ class LocalSocketTransport(
             serverRef.getAndSet(null)?.close()
         } catch (_: IOException) {
         }
-        workerPool.shutdownNow()
     }
 
     private fun acceptLoop(server: LocalServerSocket) {
@@ -119,6 +113,7 @@ class LocalSocketTransport(
     private inner class ActiveSession(private val socket: LocalSocket) {
         private val closed = AtomicBoolean(false)
         private val writeLock = Any()
+        private val session = RpcSession(router)
         private var out: DataOutputStream? = null
 
         fun runLoop() {
@@ -160,16 +155,15 @@ class LocalSocketTransport(
         private fun handleMessage(message: RpcMessage) {
             when (message) {
                 is RpcRequest -> {
-                    workerPool.execute {
-                        if (closed.get()) return@execute
-                        val responseBytes = router.dispatchEncoded(message)
+                    if (closed.get()) return
+                    session.launch(message) { responseBytes ->
                         if (!closed.get()) {
                             sendResponseBytes(message.id, responseBytes)
                         }
                     }
                 }
                 is RpcCancel -> {
-                    router.cancel(message.id)
+                    session.cancel(message.id)
                 }
                 is RpcEvent -> {
                     when (message.method) {
@@ -246,7 +240,7 @@ class LocalSocketTransport(
 
         fun close() {
             if (!closed.compareAndSet(false, true)) return
-            router.cancelAll()
+            session.close()
             try {
                 socket.close()
             } catch (_: IOException) {

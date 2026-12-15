@@ -124,7 +124,7 @@ SDK 方法使用 `<module>.<method>` 命名。[协议错误码](../protocol/sche
 
 原生宿主通过 `debugImplementation` 接入 SDK，Compose 按需加入，见 [Android 示例](../sdk/android/demo-app/build.gradle.kts)。Flutter 宿主通过[单个开发依赖](../sdk/flutter/README.md)接入。两种形式均要求 Android API 26 及以上。
 
-`MobileUseModule` 向 RPC 路由注册能力。`NodeProvider` 接管框架子树，`NodeAdapter` 描述特定组件。同步遍历与异步回填共享节点模型和编号，SDK 在本次请求结束前完成跨框架拼接，见 [ADR 0005](adr/0005-sdk-subtree-assembly.md)。
+`MobileUseModule` 向 RPC 路由注册能力。`NodeProvider` 接管框架子树，`NodeAdapter` 描述特定组件。同步遍历与异步回填共享节点模型和编号，SDK 在本次请求结束前完成跨框架拼接，见 [ADR 0005](adr/0005-sdk-subtree-assembly.md)。Android 端的 RPC 生命周期、超时与异步回填由 Kotlin 协程统一管理，见 [ADR 0007](adr/0007-android-coroutines-rpc-lifecycle.md)。
 
 ## 6. iOS SDK
 

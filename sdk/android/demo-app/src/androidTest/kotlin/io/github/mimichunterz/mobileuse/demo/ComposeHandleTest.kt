@@ -14,7 +14,6 @@ import io.github.mimichunterz.mobileuse.compose.ComposeProvider
 import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
 import io.github.mimichunterz.mobileuse.core.RectPx
-import io.github.mimichunterz.mobileuse.core.RequestCancellation
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.demo.debug.ComposeActivity
@@ -30,7 +29,7 @@ class ComposeHandleTest {
         val provider = ComposeProvider()
         assertTrue(provider.claims(host))
         registry.beginSnapshot()
-        val ctx = SnapshotContext(registry, true, RequestCancellation()) { false }
+        val ctx = SnapshotContext(registry, true) { true }
         val screen = RectPx(0, 0, host.width, host.height)
         val traversal = TraversalContext(screen, screen, null, 1f, null, emptyList()) { _, _ ->
             error("Unexpected embedded view")

@@ -1,50 +1,147 @@
 package io.github.mimichunterz.mobileuse.core
 
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 class SnapshotContextTest {
     @Test
-    fun stopsWhenCallerAbandonsOrRpcIsCancelled() {
-        val cancellation = RequestCancellation()
-        var abandoned = false
-        val ctx = SnapshotContext(NodeRegistry(), true, cancellation) { abandoned }
+    fun stopsWhenCallerBecomesInactiveOrSnapshotAdvances() {
+        val registry = NodeRegistry()
+        registry.beginSnapshot()
+        var callerActive = true
+        val ctx = SnapshotContext(registry, true) { callerActive }
         assertTrue(ctx.isActive())
-        abandoned = true
+
+        callerActive = false
         assertFalse(ctx.isActive())
-        val other = SnapshotContext(NodeRegistry(), true, cancellation) { false }
-        cancellation.cancel()
-        assertFalse(other.isActive())
+        assertEquals(ErrorCode.TIMEOUT, assertFailsWith<MobileUseException> { ctx.checkActive("Capture cancelled") }.code)
+
+        callerActive = true
+        assertTrue(ctx.isActive())
+        registry.beginSnapshot()
+        assertFalse(ctx.isActive())
     }
 
     @Test
-    fun expiresAfterCallerTimeoutAndRejectsRemainingBudget() {
-        var nowNanos = Long.MAX_VALUE - TimeUnit.MILLISECONDS.toNanos(500)
-        val cancellation = RequestCancellation(timeoutMs = 1_000L) { nowNanos }
-        val ctx = SnapshotContext(NodeRegistry(), true, cancellation) { false }
+    fun mergesInRegistrationOrderAndDrainsNestedBatches() = runBlocking {
+        val registry = NodeRegistry()
+        registry.beginSnapshot()
+        val ctx = SnapshotContext(registry, true) { true }
+        val secondFetched = CompletableDeferred<Unit>()
+        val merged = mutableListOf<String>()
 
-        assertFalse(cancellation.isExpired)
-        assertTrue(ctx.isActive())
-        assertEquals(1_000L, cancellation.remainingMs())
-        assertEquals(25L, cancellation.nextPollMs())
-
-        nowNanos += TimeUnit.MILLISECONDS.toNanos(999)
-        assertFalse(cancellation.isExpired)
-        assertEquals(1L, cancellation.remainingMs())
-        assertEquals(1L, cancellation.nextPollMs())
-
-        nowNanos += TimeUnit.MILLISECONDS.toNanos(1)
-        assertTrue(cancellation.isExpired)
-        assertTrue(cancellation.isCancelled)
-        assertFalse(ctx.isActive())
-        assertEquals(
-            ErrorCode.TIMEOUT,
-            assertFailsWith<MobileUseException> { cancellation.remainingMs() }.code,
+        ctx.defer(
+            fetch = {
+                // Force first task to finish strictly after second task has completed.
+                secondFetched.await()
+                "first"
+            },
+            merge = { value ->
+                merged.add(value)
+                ctx.defer(fetch = { "nested" }, merge = { merged.add(it) })
+            },
         )
+        ctx.defer(
+            fetch = {
+                secondFetched.complete(Unit)
+                "second"
+            },
+            merge = { value ->
+                merged.add(value)
+            },
+        )
+
+        ctx.drainPending(runOnMain = { it() })
+
+        assertEquals(listOf("first", "second", "nested"), merged)
+    }
+
+    @Test
+    fun failsFastAndCancelsSlowSiblingWithoutWrappingMobileUseException() = runBlocking {
+        val registry = NodeRegistry()
+        registry.beginSnapshot()
+        val ctx = SnapshotContext(registry, true) { true }
+        val slowStarted = CompletableDeferred<Unit>()
+        val slowCancelled = AtomicBoolean(false)
+
+        ctx.defer(
+            fetch = {
+                slowStarted.complete(Unit)
+                try {
+                    awaitCancellation()
+                } catch (e: CancellationException) {
+                    slowCancelled.set(true)
+                    throw e
+                }
+            },
+            merge = {},
+        )
+        ctx.defer(
+            fetch = {
+                slowStarted.await()
+                throw MobileUseException(ErrorCode.NOT_FOUND, "engine failed")
+            },
+            merge = {},
+        )
+
+        val err = assertFailsWith<MobileUseException> {
+            ctx.drainPending(runOnMain = { it() })
+        }
+        assertEquals(ErrorCode.NOT_FOUND, err.code)
+        assertEquals("engine failed", err.message)
+        assertTrue(slowCancelled.get())
+    }
+
+    @Test
+    fun lateReplyAfterCancellationDoesNotTriggerDecodeOrMerge() = runBlocking {
+        val registry = NodeRegistry()
+        registry.beginSnapshot()
+        val active = AtomicBoolean(true)
+        val ctx = SnapshotContext(registry, true) { active.get() }
+        var deliverReply: ((Result<String>) -> Unit)? = null
+        val batchRunning = CompletableDeferred<Unit>()
+        val decodeCalls = AtomicInteger(0)
+        val mergeCalls = AtomicInteger(0)
+
+        ctx.defer(
+            fetch = {
+                batchRunning.complete(Unit)
+                awaitCancellation()
+            },
+            merge = {},
+        )
+        ctx.deferReply(
+            send = { onResult -> deliverReply = onResult },
+            decode = { raw ->
+                decodeCalls.incrementAndGet()
+                raw.length
+            },
+            merge = { mergeCalls.incrementAndGet() },
+        )
+
+        val job = launch(Dispatchers.Default) {
+            ctx.drainPending(runOnMain = { it() })
+        }
+        batchRunning.await()
+        active.set(false)
+        job.cancel()
+        job.join()
+
+        deliverReply?.invoke(Result.success("late-payload"))
+
+        assertEquals(0, decodeCalls.get())
+        assertEquals(0, mergeCalls.get())
     }
 }

@@ -6,11 +6,12 @@ import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.MobileUseModule
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
 import io.github.mimichunterz.mobileuse.core.RectPx
-import io.github.mimichunterz.mobileuse.core.RequestCancellation
 import io.github.mimichunterz.mobileuse.core.ScreenHelper
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
+import io.github.mimichunterz.mobileuse.core.currentCallerActive
+import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
@@ -20,8 +21,6 @@ import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import io.github.mimichunterz.mobileuse.protocol.encodeRpcSuccessResponse
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 /** Discovered through `META-INF/services`; ServiceLoader needs the no-arg constructor. */
 internal class UiModule : MobileUseModule {
@@ -37,44 +36,43 @@ internal class UiModule : MobileUseModule {
         this.viewProvider = ViewProvider(delegates = context.providers, adapters = context.adapters)
     }
 
-    override fun handle(
+    override suspend fun handle(
         method: String,
         params: Map<String, JsonValue>,
-        cancellation: RequestCancellation,
     ): JsonValue {
         return when (method) {
-            GET_TREE -> handleGetTree(UiGetTreeParams.fromJson(JsonObject(params)), cancellation).toJson()
+            GET_TREE -> handleGetTree(UiGetTreeParams.fromJson(JsonObject(params)), currentCallerActive()).toJson()
             else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported ui method: $method")
         }
     }
 
-    override fun handleStream(
+    override suspend fun handleStream(
         requestId: String,
         method: String,
         params: Map<String, JsonValue>,
-        cancellation: RequestCancellation,
     ): ByteArray? {
         if (method != GET_TREE) return null
-        val tree = handleGetTree(UiGetTreeParams.fromJson(JsonObject(params)), cancellation)
+        val callerActive = currentCallerActive()
+        val tree = handleGetTree(UiGetTreeParams.fromJson(JsonObject(params)), callerActive)
         val estimated = maxOf(0L, (tree.maxLocalId ?: 0).toLong()) * 280L
         val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()
         return encodeRpcSuccessResponse(
             id = requestId,
             capacity = capacity,
-            checkCancelled = cancellation::checkActive,
+            checkCancelled = { ensureRequestActive(callerActive) },
         ) { writer ->
             tree.writeJson(writer)
         }
     }
 
-    private fun handleGetTree(
+    private suspend fun handleGetTree(
         params: UiGetTreeParams,
-        cancellation: RequestCancellation,
+        callerActive: () -> Boolean,
     ): UiGetTreeResult {
-        cancellation.checkActive()
+        ensureRequestActive(callerActive)
         lateinit var snapCtx: SnapshotContext
-        val tree = MainThread.runBlocking(cancellation) { abandoned ->
-            cancellation.checkActive()
+        val tree = MainThread.run {
+            ensureRequestActive(callerActive)
             if (!ctx.foregroundTracker.isForeground) {
                 throw MobileUseException(
                     ErrorCode.APP_NOT_FOREGROUND,
@@ -87,7 +85,7 @@ internal class UiModule : MobileUseModule {
             val screenRect = RectPx(0, 0, screen.width, screen.height)
             val registry = ctx.registry
             registry.beginSnapshot()
-            snapCtx = SnapshotContext(registry, includeHidden, cancellation, abandoned)
+            snapCtx = SnapshotContext(registry, includeHidden, callerActive)
             val windowRoots = WindowRoots.activeWindowRoots(ctx.foregroundTracker)
             if (windowRoots.isEmpty()) {
                 throw MobileUseException(
@@ -104,7 +102,7 @@ internal class UiModule : MobileUseModule {
             val frame = windows.first().bounds
             val origin = if (frame.left == 0 && frame.top == 0) null else Point(frame.left.toDouble(), frame.top.toDouble())
             val roots = windowRoots.mapIndexedNotNull { index, root ->
-                if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture cancelled")
+                snapCtx.checkActive("Capture cancelled")
                 val clip = screenRect.intersect(windows[index].bounds)
                 val above = (windowRoots.lastIndex downTo index + 1).filter {
                     WindowRoots.touchable(windowRoots[it]) && !windows[it].bounds.intersect(clip).empty
@@ -116,9 +114,9 @@ internal class UiModule : MobileUseModule {
                 }
                 traversal.snapshotChild(root, traversal)
             }
-            if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture cancelled")
+            snapCtx.checkActive("Capture cancelled")
             val pages = PageCollector.collect(ctx.foregroundTracker, registry)
-            cancellation.checkActive()
+            snapCtx.checkActive("Capture cancelled")
             UiGetTreeResult(
                 screen = screen.copy(
                     windowOrigin = origin,
@@ -129,35 +127,9 @@ internal class UiModule : MobileUseModule {
                 maxLocalId = registry.maxIssuedId,
             )
         }
-        var maxId = tree.maxLocalId
-        while (true) {
-            val pending = snapCtx.takePending()
-            if (pending.isEmpty()) break
-            val merges = try {
-                pending.map { future ->
-                    while (!future.isDone) {
-                        if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture cancelled")
-                        try {
-                            future.get(cancellation.nextPollMs(), TimeUnit.MILLISECONDS)
-                        } catch (_: TimeoutException) {
-                            continue
-                        }
-                    }
-                    future.get()
-                }
-            } finally {
-                pending.forEach { it.cancel(false) }
-            }
-            maxId = MainThread.runBlocking(cancellation) {
-                for (merge in merges) {
-                    if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
-                    merge()
-                }
-                snapCtx.registry.maxIssuedId
-            }
-        }
+        val maxId = snapCtx.drainPending() ?: tree.maxLocalId
         val result = tree.copy(maxLocalId = maxId)
-        if (!snapCtx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture expired")
+        snapCtx.checkActive("Capture expired")
         return result
     }
 

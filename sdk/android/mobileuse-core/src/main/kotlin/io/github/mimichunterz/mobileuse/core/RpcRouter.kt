@@ -12,6 +12,19 @@ import io.github.mimichunterz.mobileuse.protocol.RpcResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 /**
  * @param providers NodeProviders for UI frameworks embedded in the View tree, highest priority first.
@@ -25,9 +38,40 @@ class MobileUseContext(
     val adapters: List<NodeAdapter<*>>,
 )
 
+internal class RpcSession(
+    private val router: RpcRouter,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val inFlight = ConcurrentHashMap<String, Job>()
+
+    fun launch(
+        request: RpcRequest,
+        onResponse: (ByteArray) -> Unit,
+    ): Job {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val responseBytes = router.dispatchEncoded(request)
+            ensureActive()
+            onResponse(responseBytes)
+        }
+        // Register synchronously on the reader thread so a following RpcCancel cannot race ahead of launch.
+        inFlight[request.id] = job
+        job.invokeOnCompletion { inFlight.remove(request.id, job) }
+        job.start()
+        return job
+    }
+
+    fun cancel(requestId: String) {
+        inFlight.remove(requestId)?.cancel(CancellationException("Request cancelled"))
+    }
+
+    fun close() {
+        scope.cancel()
+        inFlight.clear()
+    }
+}
+
 class RpcRouter {
     private val modules = LinkedHashMap<String, MobileUseModule>()
-    private val activeRequests = ConcurrentHashMap<String, RequestCancellation>()
 
     fun register(module: MobileUseModule, context: MobileUseContext) {
         modules[module.name] = module
@@ -37,40 +81,29 @@ class RpcRouter {
     fun descriptors(): List<ModuleDescriptor> =
         modules.values.map { ModuleDescriptor(it.name, it.version, it.methods) }
 
-    fun cancel(requestId: String) {
-        activeRequests.remove(requestId)?.cancel()
-    }
-
-    fun cancelAll() {
-        for (entry in activeRequests.values) {
-            entry.cancel()
-        }
-        activeRequests.clear()
-    }
-
-    fun dispatch(request: RpcRequest): RpcResponse =
+    suspend fun dispatch(request: RpcRequest): RpcResponse =
         execute(
             request = request,
             onError = { it },
-        ) { module, methodName, params, cancellation ->
-            RpcSuccessResponse(id = request.id, result = module.handle(methodName, params, cancellation))
+        ) { module, methodName, params ->
+            RpcSuccessResponse(id = request.id, result = module.handle(methodName, params))
         }
 
-    fun dispatchEncoded(request: RpcRequest): ByteArray =
+    suspend fun dispatchEncoded(request: RpcRequest): ByteArray =
         execute(
             request = request,
             onError = ::encodeResponse,
-        ) { module, methodName, params, cancellation ->
-            module.handleStream(request.id, methodName, params, cancellation)
+        ) { module, methodName, params ->
+            module.handleStream(request.id, methodName, params)
                 ?: encodeResponse(
-                    RpcSuccessResponse(id = request.id, result = module.handle(methodName, params, cancellation)),
+                    RpcSuccessResponse(id = request.id, result = module.handle(methodName, params)),
                 )
         }
 
-    private fun <T> execute(
+    private suspend fun <T> execute(
         request: RpcRequest,
         onError: (RpcErrorResponse) -> T,
-        invoke: (MobileUseModule, String, Map<String, JsonValue>, RequestCancellation) -> T,
+        invoke: suspend (MobileUseModule, String, Map<String, JsonValue>) -> T,
     ): T {
         val dot = request.method.indexOf('.')
         if (dot <= 0 || dot == request.method.lastIndex) {
@@ -110,7 +143,7 @@ class RpcRouter {
             )
         }
 
-        val timeoutMs = request.timeoutMs?.toLong() ?: RequestCancellation.DEFAULT_TIMEOUT_MS
+        val timeoutMs = request.timeoutMs?.toLong() ?: DEFAULT_TIMEOUT_MS
         if (timeoutMs <= 0L) {
             return onError(
                 RpcErrorResponse(
@@ -123,40 +156,36 @@ class RpcRouter {
             )
         }
 
-        val cancellation = RequestCancellation(timeoutMs)
-        activeRequests[request.id] = cancellation
         return try {
-            invoke(module, methodName, request.params ?: emptyMap(), cancellation)
-        } catch (e: MobileUseException) {
-            onError(
-                RpcErrorResponse(
-                    id = request.id,
-                    error = RpcError(code = e.code, message = e.message, data = e.data),
-                ),
-            )
+            withTimeout(timeoutMs) {
+                invoke(module, methodName, request.params ?: emptyMap())
+            }
         } catch (t: Throwable) {
-            onError(
-                RpcErrorResponse(
-                    id = request.id,
-                    error = RpcError(
-                        code = ErrorCode.INTERNAL,
-                        message = t.message ?: t::class.java.simpleName,
-                    ),
-                ),
-            )
-        } finally {
-            activeRequests.remove(request.id, cancellation)
+            if (!currentCoroutineContext().isActive) {
+                throw (t as? CancellationException) ?: CancellationException(t.message, t)
+            }
+            onError(RpcErrorResponse(id = request.id, error = mapError(t)))
         }
+    }
+
+    private fun mapError(t: Throwable): RpcError = when (t) {
+        is MobileUseException -> RpcError(code = t.code, message = t.message, data = t.data)
+        is TimeoutCancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request timed out")
+        is CancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request cancelled")
+        else -> RpcError(code = ErrorCode.INTERNAL, message = t.message ?: t::class.java.simpleName)
     }
 
     private fun encodeResponse(response: RpcResponse): ByteArray =
         JsonCodec.stringify(response.toJson()).toByteArray(StandardCharsets.UTF_8)
 
     fun detachAll() {
-        cancelAll()
         for (module in modules.values) {
             module.onDetach()
         }
         modules.clear()
+    }
+
+    companion object {
+        const val DEFAULT_TIMEOUT_MS: Long = 10_000L
     }
 }

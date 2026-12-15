@@ -26,4 +26,5 @@ dependencies {
     implementation("androidx.startup:startup-runtime:1.2.0")
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     testImplementation(kotlin("test"))
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
 }
