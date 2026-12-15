@@ -134,9 +134,15 @@ class LocalSocketTransport(
                     }
                     val payload = ByteArray(length)
                     input.readFully(payload)
+                    val perfEnabled = PerformanceConfig.isEnabled()
+                    val receivedAtNs = if (perfEnabled) System.nanoTime() else 0L
                     val text = String(payload, StandardCharsets.UTF_8)
                     val message = RpcMessage.fromJson(JsonCodec.parse(text))
-                    handleMessage(message)
+                    val perfCtx = if (perfEnabled && message is RpcRequest) {
+                        val frameDecodeNs = (System.nanoTime() - receivedAtNs).coerceAtLeast(0L)
+                        PerformanceContext(message.id, receivedAtNs, frameDecodeNs)
+                    } else null
+                    handleMessage(message, perfCtx)
                 }
             } catch (_: EOFException) {
                 // Normal disconnect
@@ -152,14 +158,19 @@ class LocalSocketTransport(
             }
         }
 
-        private fun handleMessage(message: RpcMessage) {
+        private fun handleMessage(
+            message: RpcMessage,
+            perfCtx: PerformanceContext?,
+        ) {
             when (message) {
                 is RpcRequest -> {
                     if (closed.get()) return
-                    session.launch(message) { responseBytes ->
-                        if (!closed.get()) {
-                            sendResponseBytes(message.id, responseBytes)
+                    session.launch(message, perfCtx) { responseBytes ->
+                        if (closed.get()) {
+                            perfCtx?.emitRpc(PerfRpcStatus.CANCELLED, 0L)
+                            return@launch
                         }
+                        sendResponseBytes(message.id, responseBytes, perfCtx)
                     }
                 }
                 is RpcCancel -> {
@@ -195,21 +206,46 @@ class LocalSocketTransport(
         }
 
         /** Sends a response; an oversized one is replaced by an INTERNAL error so mused never waits for a dropped frame. */
-        private fun sendResponseBytes(requestId: String, bytes: ByteArray) {
-            if (bytes.size <= ProtocolConstants.MAX_FRAME_BYTES) {
-                writeFrame(bytes)
-                return
-            }
-            Log.e(TAG, "Response to $requestId exceeds MAX_FRAME_BYTES: ${bytes.size}")
-            sendMessage(
-                RpcErrorResponse(
-                    id = requestId,
-                    error = RpcError(
-                        code = ErrorCode.INTERNAL,
-                        message = "Response of ${bytes.size} bytes exceeds the ${ProtocolConstants.MAX_FRAME_BYTES}-byte frame limit",
+        private fun sendResponseBytes(
+            requestId: String,
+            bytes: ByteArray,
+            perfCtx: PerformanceContext?,
+        ) {
+            var writeNs = 0L
+            try {
+                if (bytes.size <= ProtocolConstants.MAX_FRAME_BYTES) {
+                    writeNs = writeFrameTimed(bytes, perfCtx)
+                    return
+                }
+                perfCtx?.markStatus(PerfRpcStatus.ERROR)
+                Log.e(TAG, "Response to $requestId exceeds MAX_FRAME_BYTES: ${bytes.size}")
+                val errorBytes = encode(
+                    RpcErrorResponse(
+                        id = requestId,
+                        error = RpcError(
+                            code = ErrorCode.INTERNAL,
+                            message = "Response of ${bytes.size} bytes exceeds the ${ProtocolConstants.MAX_FRAME_BYTES}-byte frame limit",
+                        ),
                     ),
-                ),
-            )
+                )
+                if (errorBytes.size <= ProtocolConstants.MAX_FRAME_BYTES) {
+                    writeNs = writeFrameTimed(errorBytes, perfCtx)
+                }
+            } finally {
+                perfCtx?.emitRpc(writeNs)
+            }
+        }
+
+        private fun writeFrameTimed(bytes: ByteArray, perfCtx: PerformanceContext?): Long {
+            if (perfCtx == null) {
+                writeFrame(bytes)
+                return 0L
+            }
+            val start = System.nanoTime()
+            val ok = writeFrame(bytes)
+            val duration = (System.nanoTime() - start).coerceAtLeast(0L)
+            if (!ok) perfCtx.markStatus(PerfRpcStatus.ERROR)
+            return duration
         }
 
         fun sendMessage(message: RpcMessage) {
@@ -224,16 +260,18 @@ class LocalSocketTransport(
         private fun encode(message: RpcMessage): ByteArray =
             JsonCodec.stringify(message.toJson()).toByteArray(StandardCharsets.UTF_8)
 
-        private fun writeFrame(bytes: ByteArray) {
-            val output = out ?: return
+        private fun writeFrame(bytes: ByteArray): Boolean {
+            val output = out ?: return false
             synchronized(writeLock) {
-                if (closed.get()) return
+                if (closed.get()) return false
                 try {
                     output.writeInt(bytes.size)
                     output.write(bytes)
                     output.flush()
+                    return true
                 } catch (_: IOException) {
                     close()
+                    return false
                 }
             }
         }

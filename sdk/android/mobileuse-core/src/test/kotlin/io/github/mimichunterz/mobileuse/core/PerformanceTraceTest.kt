@@ -1,0 +1,422 @@
+package io.github.mimichunterz.mobileuse.core
+
+import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.JsonNumber
+import io.github.mimichunterz.mobileuse.protocol.JsonValue
+import io.github.mimichunterz.mobileuse.protocol.RpcRequest
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+
+class PerformanceTraceTest {
+    private class StepClock(initial: Long) {
+        private val current = AtomicLong(initial)
+        fun now(): Long = current.get()
+        fun advance(delta: Long) {
+            current.addAndGet(delta)
+        }
+    }
+
+    private inline fun withCapturedPerf(enabled: Boolean, block: (CopyOnWriteArrayList<String>) -> Unit) {
+        val prevOverride = PerformanceConfig.overrideEnabled
+        val prevSink = PerformanceConfig.sink
+        val lines = CopyOnWriteArrayList<String>()
+        PerformanceConfig.overrideEnabled = enabled
+        PerformanceConfig.sink = { lines.add(it) }
+        try {
+            block(lines)
+        } finally {
+            PerformanceConfig.overrideEnabled = prevOverride
+            PerformanceConfig.sink = prevSink
+        }
+    }
+
+    private fun parseRecords(lines: List<String>): Map<String, Map<String, Map<String, String>>> {
+        val result = LinkedHashMap<String, MutableMap<String, Map<String, String>>>()
+        for (line in lines) {
+            val tokens = line.trim().split(Regex("\\s+"))
+            if (tokens.size < 2) continue
+            val kind = tokens[0]
+            val fields = LinkedHashMap<String, String>()
+            for (token in tokens.drop(1)) {
+                val eq = token.indexOf('=')
+                if (eq > 0) {
+                    fields[token.substring(0, eq)] = token.substring(eq + 1)
+                }
+            }
+            val id = fields.remove("id") ?: continue
+            val entry = result.getOrPut(id) { LinkedHashMap() }
+            assertTrue(kind !in entry, "Duplicate $kind record for $id: $line")
+            entry[kind] = fields
+        }
+        return result
+    }
+
+    private fun testContext(): MobileUseContext =
+        MobileUseContext(
+            application = android.app.Application(),
+            registry = NodeRegistry(),
+            foregroundTracker = ForegroundTracker(),
+            providers = emptyList(),
+            adapters = emptyList(),
+        )
+
+    @Test
+    fun ownerStackExcludesNestedFrameworksAndPreservesInvariants() {
+        withCapturedPerf(true) { lines ->
+            val clock = StepClock(1_000L)
+            val trace = PerformanceTrace("req-1", 800L, clock::now)
+
+            trace.measurePhase(PerfKeys.PHASE_WINDOW_ROOTS) {
+                clock.advance(50L)
+            }
+
+            trace.withOwner(PerfKeys.OWNER_VIEW) {
+                clock.advance(100L)
+                trace.incrementCounter("a11yNodeInfoCalls")
+                trace.measureOwnerMetric("a11yNodeInfo") {
+                    clock.advance(40L)
+                }
+                trace.withOwner(PerfKeys.providerOwner("compose")) {
+                    trace.incrementCounter("composeHosts")
+                    trace.measureOwnerMetric("composeCollect") {
+                        clock.advance(30L)
+                    }
+                    trace.measureOwnerMetric("composeInterop") {
+                        clock.advance(10L)
+                    }
+                    trace.measureOwnerMetric("composeRender") {
+                        clock.advance(60L)
+                        trace.withOwner(PerfKeys.OWNER_VIEW) {
+                            clock.advance(80L)
+                            trace.withOwner(PerfKeys.providerOwner("flutter")) {
+                                clock.advance(25L)
+                            }
+                        }
+                        clock.advance(20L)
+                    }
+                    trace.incrementCounter("composeNodes", 12)
+                }
+                clock.advance(15L)
+            }
+
+            trace.measurePhase(PerfKeys.PHASE_PAGES) {
+                clock.advance(35L)
+            }
+            trace.recordMainInitial()
+            trace.emit(maxLocalId = 42)
+
+            val records = parseRecords(lines)["req-1"]!!
+            val capture = records["capture"]!!
+            val breakdown = records["breakdown"]!!
+
+            assertEquals(200L, capture["mainWait"]!!.toLong())
+            assertEquals(465L, capture["total"]!!.toLong())
+            assertEquals(465L, capture["mainTotal"]!!.toLong())
+            assertEquals(465L, capture["mainInitial"]!!.toLong())
+            assertEquals(0L, capture["deferredRounds"]!!.toLong())
+            assertEquals(capture["total"], breakdown["total"])
+            assertEquals(capture["mainTotal"], breakdown["mainTotal"])
+
+            val windowRoots = breakdown["windowRoots"]!!.toLong()
+            val view = breakdown["view"]!!.toLong()
+            val compose = breakdown["provider.compose"]!!.toLong()
+            val flutter = breakdown["provider.flutter"]!!.toLong()
+            val pages = breakdown["pages"]!!.toLong()
+
+            assertEquals(50L, windowRoots)
+            assertEquals(235L, view)
+            assertEquals(120L, compose)
+            assertEquals(25L, flutter)
+            assertEquals(35L, pages)
+            assertEquals(40L, breakdown["a11yNodeInfo"]!!.toLong())
+            assertEquals(1, breakdown["a11yNodeInfoCalls"]!!.toInt())
+            assertEquals(30L, breakdown["composeCollect"]!!.toLong())
+            assertEquals(10L, breakdown["composeInterop"]!!.toLong())
+            assertEquals(80L, breakdown["composeRender"]!!.toLong())
+            assertEquals(1, breakdown["composeHosts"]!!.toInt())
+            assertEquals(12, breakdown["composeNodes"]!!.toInt())
+            assertEquals(42, breakdown["nodes"]!!.toInt())
+
+            assertTrue(capture["mainTotal"]!!.toLong() >= windowRoots + view + compose + flutter + pages)
+            assertTrue(
+                compose >= breakdown["composeCollect"]!!.toLong() +
+                    breakdown["composeInterop"]!!.toLong() +
+                    breakdown["composeRender"]!!.toLong(),
+            )
+            assertTrue(view >= breakdown["a11yNodeInfo"]!!.toLong())
+        }
+    }
+
+    @Test
+    fun nestedSameFrameworkDoesNotDoubleCountOwnerMetrics() {
+        withCapturedPerf(true) { lines ->
+            val clock = StepClock(5_000L)
+            val trace = PerformanceTrace("req-nested", 4_950L, clock::now)
+
+            trace.withOwner(PerfKeys.OWNER_VIEW) {
+                trace.withOwner(PerfKeys.providerOwner("compose")) {
+                    trace.measureOwnerMetric("composeCollect") { clock.advance(30L) }
+                    trace.measureOwnerMetric("composeInterop") { clock.advance(10L) }
+                    trace.measureOwnerMetric("composeRender") {
+                        clock.advance(60L)
+                        trace.withOwner(PerfKeys.OWNER_VIEW) {
+                            clock.advance(40L)
+                            trace.withOwner(PerfKeys.providerOwner("compose")) {
+                                trace.measureOwnerMetric("composeCollect") { clock.advance(20L) }
+                                trace.measureOwnerMetric("composeInterop") { clock.advance(5L) }
+                                trace.measureOwnerMetric("composeRender") { clock.advance(35L) }
+                            }
+                        }
+                        clock.advance(25L)
+                    }
+                }
+                trace.withOwner(PerfKeys.providerOwner("flutter")) {
+                    trace.measureOwnerMetric("flutterMerge") {
+                        clock.advance(50L)
+                        trace.withOwner(PerfKeys.OWNER_VIEW) {
+                            clock.advance(15L)
+                            trace.withOwner(PerfKeys.providerOwner("flutter")) {
+                                clock.advance(30L)
+                            }
+                        }
+                        clock.advance(10L)
+                    }
+                }
+            }
+            trace.recordMainInitial()
+            trace.emit(maxLocalId = 30)
+
+            val breakdown = parseRecords(lines)["req-nested"]!!["breakdown"]!!
+            val view = breakdown["view"]!!.toLong()
+            val compose = breakdown["provider.compose"]!!.toLong()
+            val composeCollect = breakdown["composeCollect"]!!.toLong()
+            val composeInterop = breakdown["composeInterop"]!!.toLong()
+            val composeRender = breakdown["composeRender"]!!.toLong()
+            val flutter = breakdown["provider.flutter"]!!.toLong()
+            val flutterMerge = breakdown["flutterMerge"]!!.toLong()
+
+            assertEquals(55L, view)
+            assertEquals(185L, compose)
+            assertEquals(50L, composeCollect)
+            assertEquals(15L, composeInterop)
+            assertEquals(120L, composeRender)
+            assertEquals(compose, composeCollect + composeInterop + composeRender)
+            assertEquals(90L, flutter)
+            assertEquals(60L, flutterMerge)
+            assertTrue(flutter >= flutterMerge)
+        }
+    }
+
+    @Test
+    fun deferredBackfillSeparatesMainThreadTimeFromAsyncWait() = runBlocking {
+        withCapturedPerf(true) { lines ->
+            val clock = StepClock(10_000L)
+            val trace = PerformanceTrace("req-defer", 9_900L, clock::now)
+            val registry = NodeRegistry()
+            registry.beginSnapshot()
+            val ctx = SnapshotContext(registry, true, trace) { true }
+
+            trace.withOwner(PerfKeys.OWNER_VIEW) {
+                clock.advance(200L)
+                trace.withOwner(PerfKeys.providerOwner("flutter")) {
+                    trace.incrementCounter("flutterHosts")
+                    clock.advance(30L)
+                    ctx.defer(
+                        fetch = {
+                            clock.advance(500L)
+                            trace.addMetric("flutterDecode", 120L)
+                            "batch-1"
+                        },
+                        merge = {
+                            trace.withOwner(PerfKeys.providerOwner("flutter")) {
+                                trace.measureOwnerMetric("flutterMerge") {
+                                    clock.advance(90L)
+                                    trace.withOwner(PerfKeys.OWNER_VIEW) {
+                                        clock.advance(40L)
+                                    }
+                                    ctx.defer(
+                                        fetch = {
+                                            clock.advance(150L)
+                                            "batch-2"
+                                        },
+                                        merge = {
+                                            trace.withOwner(PerfKeys.providerOwner("flutter")) {
+                                                trace.measureOwnerMetric("flutterMerge") {
+                                                    clock.advance(20L)
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            trace.recordMainInitial()
+
+            ctx.drainPending(runOnMain = { block ->
+                clock.advance(25L)
+                block()
+            })
+            trace.emit(maxLocalId = 77)
+
+            val records = parseRecords(lines)["req-defer"]!!
+            val capture = records["capture"]!!
+            val breakdown = records["breakdown"]!!
+
+            val total = capture["total"]!!.toLong()
+            val mainInitial = capture["mainInitial"]!!.toLong()
+            val deferredFetch = capture["deferredFetch"]!!.toLong()
+            val deferredMainWait = capture["deferredMainWait"]!!.toLong()
+            val deferredMerge = capture["deferredMerge"]!!.toLong()
+            val mainTotal = capture["mainTotal"]!!.toLong()
+
+            assertEquals(2, capture["deferredRounds"]!!.toInt())
+            assertEquals(2, capture["deferredTasks"]!!.toInt())
+            assertEquals(230L, mainInitial)
+            assertEquals(650L, deferredFetch)
+            assertEquals(50L, deferredMainWait)
+            assertEquals(150L, deferredMerge)
+            assertEquals(mainInitial + deferredMerge, mainTotal)
+            assertTrue(total >= mainInitial + deferredFetch + deferredMainWait + deferredMerge)
+
+            val view = breakdown["view"]!!.toLong()
+            val flutter = breakdown["provider.flutter"]!!.toLong()
+            val flutterMerge = breakdown["flutterMerge"]!!.toLong()
+            assertEquals(240L, view)
+            assertEquals(140L, flutter)
+            assertEquals(110L, flutterMerge)
+            assertEquals(120L, breakdown["flutterDecode"]!!.toLong())
+            assertTrue(flutter >= flutterMerge)
+            assertTrue(mainTotal >= view + flutter)
+        }
+    }
+
+    @Test
+    fun rpcSessionEmitsExactlyOneRpcRecordAfterCleanupPerTerminalOutcome() = runBlocking {
+        withCapturedPerf(true) { lines ->
+            val slowStarted = CompletableDeferred<Unit>()
+            val writeStarted = CompletableDeferred<Unit>()
+            val finishWrite = CompletableDeferred<Unit>()
+            val router = RpcRouter()
+            router.register(
+                object : MobileUseModule {
+                    override val name: String = "probe"
+                    override val version: Int = 1
+                    override val methods: List<String> = listOf("ok", "fail", "slow", "timeout", "lateCancel")
+
+                    override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue {
+                        val perf = currentPerformanceContext()
+                        perf?.addDecodeNs(50L)
+                        return when (method) {
+                            "ok" -> JsonNumber.of(1)
+                            "fail" -> throw MobileUseException(ErrorCode.NOT_FOUND, "missing")
+                            "slow" -> {
+                                val trace = perf?.let { PerformanceTrace(it.requestId, System.nanoTime()) }
+                                try {
+                                    slowStarted.complete(Unit)
+                                    awaitCancellation()
+                                } finally {
+                                    trace?.emit(0)
+                                }
+                            }
+                            "timeout" -> {
+                                delay(5_000)
+                                JsonNumber.of(0)
+                            }
+                            "lateCancel" -> JsonNumber.of(2)
+                            else -> error("unexpected")
+                        }
+                    }
+                },
+                testContext(),
+            )
+
+            val session = RpcSession(router)
+            try {
+                val okPerf = PerformanceContext("r-ok", System.nanoTime(), 100L)
+                session.launch(RpcRequest(id = "r-ok", method = "probe.ok"), okPerf) {
+                    okPerf.emitRpc(20L)
+                }.join()
+
+                val failPerf = PerformanceContext("r-fail", System.nanoTime(), 80L)
+                session.launch(RpcRequest(id = "r-fail", method = "probe.fail"), failPerf) {
+                    failPerf.emitRpc(15L)
+                }.join()
+
+                val timeoutPerf = PerformanceContext("r-timeout", System.nanoTime(), 60L)
+                session.launch(RpcRequest(id = "r-timeout", method = "probe.timeout", timeoutMs = 40), timeoutPerf) {
+                    timeoutPerf.emitRpc(10L)
+                }.join()
+
+                val cancelPerf = PerformanceContext("r-cancel", System.nanoTime(), 40L)
+                val cancelJob = session.launch(RpcRequest(id = "r-cancel", method = "probe.slow"), cancelPerf) {
+                    cancelPerf.emitRpc(10L)
+                }
+                slowStarted.await()
+                session.cancel("r-cancel")
+                cancelJob.join()
+
+                val lateCancelPerf = PerformanceContext("r-late", System.nanoTime(), 30L)
+                val lateJob = session.launch(RpcRequest(id = "r-late", method = "probe.lateCancel"), lateCancelPerf) {
+                    writeStarted.complete(Unit)
+                    runBlocking { finishWrite.await() }
+                    lateCancelPerf.emitRpc(25L)
+                }
+                writeStarted.await()
+                session.cancel("r-late")
+                finishWrite.complete(Unit)
+                lateJob.join()
+            } finally {
+                session.close()
+            }
+
+            val records = parseRecords(lines)
+            assertEquals("ok", records["r-ok"]?.get("rpc")?.get("status"))
+            assertEquals(150L, records["r-ok"]?.get("rpc")?.get("decode")?.toLong())
+            assertEquals(20L, records["r-ok"]?.get("rpc")?.get("write")?.toLong())
+
+            assertEquals("error", records["r-fail"]?.get("rpc")?.get("status"))
+            assertEquals("timeout", records["r-timeout"]?.get("rpc")?.get("status"))
+            assertEquals("cancelled", records["r-cancel"]?.get("rpc")?.get("status"))
+            assertEquals("ok", records["r-late"]?.get("rpc")?.get("status"))
+            assertEquals(25L, records["r-late"]?.get("rpc")?.get("write")?.toLong())
+
+            val cancelLines = lines.filter { it.contains("id=r-cancel ") }
+            assertEquals(listOf("capture", "breakdown", "rpc"), cancelLines.map { it.substringBefore(' ') })
+        }
+    }
+
+    @Test
+    fun disabledOverrideProducesNoPerfOutput() = runBlocking {
+        withCapturedPerf(false) { lines ->
+            assertEquals(false, PerformanceConfig.isEnabled())
+            val router = RpcRouter()
+            router.register(
+                object : MobileUseModule {
+                    override val name: String = "probe"
+                    override val version: Int = 1
+                    override val methods: List<String> = listOf("ok")
+                    override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue =
+                        JsonNumber.of(1)
+                },
+                testContext(),
+            )
+            val session = RpcSession(router)
+            try {
+                session.launch(RpcRequest(id = "r-off", method = "probe.ok"), null) {}.join()
+            } finally {
+                session.close()
+            }
+            assertTrue(lines.isEmpty())
+        }
+    }
+}

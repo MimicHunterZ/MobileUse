@@ -1,17 +1,24 @@
 package io.github.mimichunterz.mobileuse.sdk
 
+import android.view.View
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.MobileUseModule
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
+import io.github.mimichunterz.mobileuse.core.PerfKeys
+import io.github.mimichunterz.mobileuse.core.PerformanceContext
+import io.github.mimichunterz.mobileuse.core.PerformanceTrace
 import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.ScreenHelper
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.currentCallerActive
+import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
 import io.github.mimichunterz.mobileuse.core.ensureRequestActive
+import io.github.mimichunterz.mobileuse.core.measurePhase
+import io.github.mimichunterz.mobileuse.core.withOwner
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
@@ -41,7 +48,11 @@ internal class UiModule : MobileUseModule {
         params: Map<String, JsonValue>,
     ): JsonValue {
         return when (method) {
-            GET_TREE -> handleGetTree(UiGetTreeParams.fromJson(JsonObject(params)), currentCallerActive()).toJson()
+            GET_TREE -> {
+                val perfCtx = currentPerformanceContext()
+                val parsed = decodeTreeParams(params, perfCtx)
+                handleGetTree(parsed, currentCallerActive(), perfCtx).toJson()
+            }
             else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported ui method: $method")
         }
     }
@@ -53,84 +64,133 @@ internal class UiModule : MobileUseModule {
     ): ByteArray? {
         if (method != GET_TREE) return null
         val callerActive = currentCallerActive()
-        val tree = handleGetTree(UiGetTreeParams.fromJson(JsonObject(params)), callerActive)
+        val perfCtx = currentPerformanceContext()
+        val parsed = decodeTreeParams(params, perfCtx)
+        val tree = handleGetTree(parsed, callerActive, perfCtx)
         val estimated = maxOf(0L, (tree.maxLocalId ?: 0).toLong()) * 280L
         val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()
-        return encodeRpcSuccessResponse(
+        val encodeStart = if (perfCtx != null) System.nanoTime() else 0L
+        val bytes = encodeRpcSuccessResponse(
             id = requestId,
             capacity = capacity,
             checkCancelled = { ensureRequestActive(callerActive) },
         ) { writer ->
             tree.writeJson(writer)
         }
+        if (perfCtx != null) {
+            perfCtx.emitEncode(
+                durationNs = System.nanoTime() - encodeStart,
+                frameBytes = bytes.size + 4,
+            )
+        }
+        return bytes
+    }
+
+    private fun decodeTreeParams(
+        params: Map<String, JsonValue>,
+        perfCtx: PerformanceContext?,
+    ): UiGetTreeParams {
+        if (perfCtx == null) return UiGetTreeParams.fromJson(JsonObject(params))
+        val start = System.nanoTime()
+        return try {
+            UiGetTreeParams.fromJson(JsonObject(params))
+        } finally {
+            perfCtx.addDecodeNs(System.nanoTime() - start)
+        }
     }
 
     private suspend fun handleGetTree(
         params: UiGetTreeParams,
         callerActive: () -> Boolean,
+        perfCtx: PerformanceContext?,
     ): UiGetTreeResult {
         ensureRequestActive(callerActive)
         lateinit var snapCtx: SnapshotContext
-        val tree = MainThread.run {
-            ensureRequestActive(callerActive)
-            if (!ctx.foregroundTracker.isForeground) {
-                throw MobileUseException(
-                    ErrorCode.APP_NOT_FOREGROUND,
-                    "Target app is currently in the background",
-                )
-            }
+        val mainDispatchedAt = if (perfCtx != null) System.nanoTime() else 0L
+        var trace: PerformanceTrace? = null
+        var emittedMaxLocalId = 0
+        try {
+            val tree = MainThread.run {
+                val activeTrace = perfCtx?.let { PerformanceTrace(it.requestId, mainDispatchedAt) }
+                trace = activeTrace
+                try {
+                    ensureRequestActive(callerActive)
+                    if (!ctx.foregroundTracker.isForeground) {
+                        throw MobileUseException(
+                            ErrorCode.APP_NOT_FOREGROUND,
+                            "Target app is currently in the background",
+                        )
+                    }
 
-            val includeHidden = params.includeHidden ?: true
-            val screen = ScreenHelper.currentScreen(ctx.application)
-            val screenRect = RectPx(0, 0, screen.width, screen.height)
-            val registry = ctx.registry
-            registry.beginSnapshot()
-            snapCtx = SnapshotContext(registry, includeHidden, callerActive)
-            val windowRoots = WindowRoots.activeWindowRoots(ctx.foregroundTracker)
-            if (windowRoots.isEmpty()) {
-                throw MobileUseException(
-                    ErrorCode.APP_NOT_FOREGROUND,
-                    "No active attached windows found for app",
-                )
+                    val includeHidden = params.includeHidden ?: true
+                    val screen = ScreenHelper.currentScreen(ctx.application)
+                    val screenRect = RectPx(0, 0, screen.width, screen.height)
+                    val registry = ctx.registry
+                    registry.beginSnapshot()
+                    snapCtx = SnapshotContext(registry, includeHidden, activeTrace, callerActive)
+                    val (windowRoots, windows) = activeTrace.measurePhase(PerfKeys.PHASE_WINDOW_ROOTS) {
+                        collectWindowRoots()
+                    }
+                    val frame = windows.first().bounds
+                    val origin = if (frame.left == 0 && frame.top == 0) null else Point(frame.left.toDouble(), frame.top.toDouble())
+                    val roots = activeTrace.withOwner(PerfKeys.OWNER_VIEW) {
+                        windowRoots.mapIndexedNotNull { index, root ->
+                            snapCtx.checkActive("Capture cancelled")
+                            val clip = screenRect.intersect(windows[index].bounds)
+                            val above = (windowRoots.lastIndex downTo index + 1).filter {
+                                WindowRoots.touchable(windowRoots[it]) && !windows[it].bounds.intersect(clip).empty
+                            }
+                            val modal = above.firstOrNull { WindowRoots.isModalWindow(windowRoots[it]) }
+                            val overlays = above.map { windows[it] }
+                            val traversal = TraversalContext(screenRect, clip, null, 1f, modal?.let(windows::get), overlays) { child, next ->
+                                viewProvider.dispatch(child, snapCtx, next, null, null, null)
+                            }
+                            traversal.snapshotChild(root, traversal)
+                        }
+                    }
+                    snapCtx.checkActive("Capture cancelled")
+                    val pages = activeTrace.measurePhase(PerfKeys.PHASE_PAGES) {
+                        PageCollector.collect(ctx.foregroundTracker, registry)
+                    }
+                    snapCtx.checkActive("Capture cancelled")
+                    emittedMaxLocalId = registry.maxIssuedId
+                    UiGetTreeResult(
+                        screen = screen.copy(
+                            windowOrigin = origin,
+                            hasWindowFocus = if (params.includeWindowFocus == true) windowRoots.any { it.hasWindowFocus() } else null,
+                        ),
+                        roots = roots,
+                        pages = pages,
+                        maxLocalId = registry.maxIssuedId,
+                    )
+                } finally {
+                    activeTrace?.recordMainInitial()
+                }
             }
+            val maxId = snapCtx.drainPending() ?: tree.maxLocalId
+            if (maxId != null) emittedMaxLocalId = maxId
+            val result = tree.copy(maxLocalId = maxId)
+            snapCtx.checkActive("Capture expired")
+            return result
+        } finally {
+            trace?.emit(emittedMaxLocalId)
+        }
+    }
 
-            val windows = windowRoots.map { root ->
-                OverlayBlocker(ViewGeometry.at(root).bounds, ViewProvider.resolveSimpleName(root.javaClass)) {
-                    it.idFor(root)
-                }
-            }
-            val frame = windows.first().bounds
-            val origin = if (frame.left == 0 && frame.top == 0) null else Point(frame.left.toDouble(), frame.top.toDouble())
-            val roots = windowRoots.mapIndexedNotNull { index, root ->
-                snapCtx.checkActive("Capture cancelled")
-                val clip = screenRect.intersect(windows[index].bounds)
-                val above = (windowRoots.lastIndex downTo index + 1).filter {
-                    WindowRoots.touchable(windowRoots[it]) && !windows[it].bounds.intersect(clip).empty
-                }
-                val modal = above.firstOrNull { WindowRoots.isModalWindow(windowRoots[it]) }
-                val overlays = above.map { windows[it] }
-                val traversal = TraversalContext(screenRect, clip, null, 1f, modal?.let(windows::get), overlays) { child, next ->
-                    viewProvider.dispatch(child, snapCtx, next, null, null, null)
-                }
-                traversal.snapshotChild(root, traversal)
-            }
-            snapCtx.checkActive("Capture cancelled")
-            val pages = PageCollector.collect(ctx.foregroundTracker, registry)
-            snapCtx.checkActive("Capture cancelled")
-            UiGetTreeResult(
-                screen = screen.copy(
-                    windowOrigin = origin,
-                    hasWindowFocus = if (params.includeWindowFocus == true) windowRoots.any { it.hasWindowFocus() } else null,
-                ),
-                roots = roots,
-                pages = pages,
-                maxLocalId = registry.maxIssuedId,
+    private fun collectWindowRoots(): Pair<List<View>, List<OverlayBlocker>> {
+        val windowRoots = WindowRoots.activeWindowRoots(ctx.foregroundTracker)
+        if (windowRoots.isEmpty()) {
+            throw MobileUseException(
+                ErrorCode.APP_NOT_FOREGROUND,
+                "No active attached windows found for app",
             )
         }
-        val maxId = snapCtx.drainPending() ?: tree.maxLocalId
-        val result = tree.copy(maxLocalId = maxId)
-        snapCtx.checkActive("Capture expired")
-        return result
+        val windows = windowRoots.map { root ->
+            OverlayBlocker(ViewGeometry.at(root).bounds, ViewProvider.resolveSimpleName(root.javaClass)) {
+                it.idFor(root)
+            }
+        }
+        return windowRoots to windows
     }
 
     private companion object {

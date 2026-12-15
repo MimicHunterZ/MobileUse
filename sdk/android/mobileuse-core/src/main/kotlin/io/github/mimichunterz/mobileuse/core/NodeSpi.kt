@@ -15,8 +15,14 @@ import kotlinx.coroutines.withContext
 class SnapshotContext(
     val registry: NodeRegistry,
     val includeHidden: Boolean,
+    val trace: PerformanceTrace?,
     private val isCallerActive: () -> Boolean,
 ) {
+    constructor(
+        registry: NodeRegistry,
+        includeHidden: Boolean,
+        isCallerActive: () -> Boolean,
+    ) : this(registry, includeHidden, null, isCallerActive)
     private val generation = registry.generation
     private val pending = mutableListOf<suspend () -> () -> Unit>()
 
@@ -79,6 +85,8 @@ class SnapshotContext(
                 ensureCaptureActive()
                 val batch = pending.toList()
                 pending.clear()
+                trace?.recordDeferredRound(batch.size)
+                val fetchStart = trace?.now() ?: 0L
                 val merges = coroutineScope {
                     batch.map { task ->
                         async {
@@ -87,12 +95,20 @@ class SnapshotContext(
                         }
                     }.awaitAll()
                 }
+                trace?.addDeferredFetch(trace.elapsedSince(fetchStart))
+                val mergeDispatchedAt = trace?.now() ?: 0L
                 runOnMain {
-                    for (merge in merges) {
-                        checkActive("Capture superseded")
-                        merge()
+                    val mergeStart = trace?.now() ?: 0L
+                    trace?.addDeferredMainWait(trace.elapsedBetween(mergeDispatchedAt, mergeStart))
+                    try {
+                        for (merge in merges) {
+                            checkActive("Capture superseded")
+                            merge()
+                        }
+                        maxIssuedId = registry.maxIssuedId
+                    } finally {
+                        trace?.addDeferredMerge(trace.elapsedSince(mergeStart))
                     }
-                    maxIssuedId = registry.maxIssuedId
                 }
             }
         } finally {

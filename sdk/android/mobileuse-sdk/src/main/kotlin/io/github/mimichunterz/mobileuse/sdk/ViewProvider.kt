@@ -9,10 +9,12 @@ import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.NodeMetadataBuilder
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
+import io.github.mimichunterz.mobileuse.core.PerfKeys
 import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
+import io.github.mimichunterz.mobileuse.core.withOwner
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibility
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
@@ -45,9 +47,31 @@ internal class ViewProvider(
         parentVisibility: NodeVisibility?,
     ): RawNode? {
         if (!ctx.isActive()) return null
-        if (target is MountedView) return snapshotView(target.view, ctx, traversal, target.geometry)
+        val trace = ctx.trace
+        if (target is MountedView) {
+            return trace.withOwner(PerfKeys.OWNER_VIEW) {
+                snapshotView(target.view, ctx, traversal, target.geometry)
+            }
+        }
         val delegate = delegates.firstOrNull { it.claims(target) }
-        if (delegate != null) return delegate.snapshot(target, ctx, traversal)
+        if (delegate != null) {
+            return trace.withOwner(PerfKeys.providerOwner(delegate.id)) {
+                delegate.snapshot(target, ctx, traversal)
+            }
+        }
+        return trace.withOwner(PerfKeys.OWNER_VIEW) {
+            dispatchNative(target, ctx, traversal, parent, geometry, parentVisibility)
+        }
+    }
+
+    private fun dispatchNative(
+        target: Any,
+        ctx: SnapshotContext,
+        traversal: TraversalContext,
+        parent: View?,
+        geometry: ViewGeometry?,
+        parentVisibility: NodeVisibility?,
+    ): RawNode? {
         if (target !is View) {
             return snapshotVirtualNode(target, requireNotNull(parent), requireNotNull(geometry).bounds, parentVisibility, ctx, traversal)
         }

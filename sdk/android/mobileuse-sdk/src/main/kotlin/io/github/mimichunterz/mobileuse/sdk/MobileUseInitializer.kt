@@ -11,6 +11,7 @@ import io.github.mimichunterz.mobileuse.core.MobileUseModule
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import java.util.ServiceLoader
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 object MobileUseSdk {
     private fun <T> loadServices(type: Class<T>): List<T> =
@@ -22,6 +23,11 @@ object MobileUseSdk {
 
     /** Modules, NodeProviders and NodeAdapters are all discovered through `META-INF/services`. */
     fun init(application: Application) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                HiddenApiBypass.addHiddenApiExemptions("Landroid/os/SystemProperties;")
+            }
+        }
         MobileUseCore.start(
             application = application,
             modules = loadServices(MobileUseModule::class.java),

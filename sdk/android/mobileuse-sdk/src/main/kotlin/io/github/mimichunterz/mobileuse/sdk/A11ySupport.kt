@@ -11,9 +11,11 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.NodeHandle
+import io.github.mimichunterz.mobileuse.core.PerformanceTrace
 import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
+import io.github.mimichunterz.mobileuse.core.measureOwnerMetric
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
@@ -79,7 +81,14 @@ internal object A11ySupport {
     fun readView(view: View, ctx: SnapshotContext): ViewFields {
         val hasProvider = view.accessibilityNodeProvider != null
         if (!hasProvider && !needsNodeInfo(view)) return readFields(view, null, emptyList())
+        val trace = ctx.trace
+        trace?.incrementCounter("a11yNodeInfoCalls")
+        return trace.measureOwnerMetric("a11yNodeInfo") {
+            readViewWithNodeInfo(view, hasProvider, ctx)
+        }
+    }
 
+    private fun readViewWithNodeInfo(view: View, hasProvider: Boolean, ctx: SnapshotContext): ViewFields {
         val info = view.createAccessibilityNodeInfo()
         try {
             val childIds = if (info != null && hasProvider) {
@@ -198,6 +207,19 @@ internal object A11ySupport {
         ctx: SnapshotContext,
     ): List<RawNode> {
         if (childIds.isEmpty()) return emptyList()
+        val trace = ctx.trace
+        return trace.measureOwnerMetric("a11yVirtual") {
+            snapshotVirtualChildrenInternal(hostView, childIds, traversal, ctx, trace)
+        }
+    }
+
+    private fun snapshotVirtualChildrenInternal(
+        hostView: View,
+        childIds: List<Int>,
+        traversal: TraversalContext,
+        ctx: SnapshotContext,
+        trace: PerformanceTrace?,
+    ): List<RawNode> {
         val provider = checkNotNull(hostView.accessibilityNodeProvider)
         val visited = HashSet<Int>()
         val result = ArrayList<RawNode>(childIds.size)
@@ -245,6 +267,7 @@ internal object A11ySupport {
                 safeRecycle(info)
             }
         }
+        trace?.incrementCounter("a11yVirtualNodes", visited.size)
         return result
     }
 

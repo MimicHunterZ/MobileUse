@@ -1,0 +1,390 @@
+#!/usr/bin/env node
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const CLI = resolve(ROOT, "packages/cli/dist/bin.mjs");
+const PERF_TAG = "MobileUsePerf";
+const PERF_PROP = "debug.mobileuse.perf";
+const PERF_LOG_TIMEOUT_MS = 2_000;
+const EXEC_MAX_BUFFER = 64 * 1024 * 1024;
+
+const SUMMARY_METRIC_SELECTORS = [
+  ["mainTotal", (s) => s.mainTotalNs],
+  ["captureTotal", (s) => s.captureTotalNs],
+  ["view", (s) => s.breakdown.viewNs],
+  ["compose", (s) => s.breakdown.providers.compose ?? 0],
+  ["flutter", (s) => s.breakdown.providers.flutter ?? 0],
+  ["encode", (s) => s.encodeNs],
+  ["rpcTotal", (s) => s.rpcTotalNs],
+  ["cli", (s) => s.cliNs],
+];
+
+function cleanMuseEnv() {
+  const env = { ...process.env };
+  delete env.MUSE_DEVICE;
+  delete env.MUSE_APP;
+  delete env.MUSE_LOCK;
+  return env;
+}
+
+function adb(device, ...args) {
+  return execFileSync("adb", ["-s", device, ...args], {
+    encoding: "utf8",
+    maxBuffer: EXEC_MAX_BUFFER,
+  });
+}
+
+function readPerfLog(device) {
+  return adb(device, "logcat", "-d", "-v", "raw", "-s", `${PERF_TAG}:I`);
+}
+
+export function unwrapCliResponse(stdout) {
+  const body = JSON.parse(stdout);
+  assert.equal(body.ok, true, `CLI returned error: ${stdout}`);
+  return body.data;
+}
+
+function muse(...args) {
+  const out = execFileSync(process.execPath, [CLI, ...args], {
+    encoding: "utf8",
+    cwd: ROOT,
+    env: cleanMuseEnv(),
+    maxBuffer: EXEC_MAX_BUFFER,
+  });
+  return unwrapCliResponse(out);
+}
+
+function pickDevice(explicit) {
+  if (explicit) return explicit;
+  if (process.env.MUSE_E2E_DEVICE) return process.env.MUSE_E2E_DEVICE;
+  const online = execFileSync("adb", ["devices"], { encoding: "utf8" })
+    .split("\n")
+    .slice(1)
+    .map((line) => line.trim().split(/\s+/))
+    .filter((parts) => parts[1] === "device")
+    .map((parts) => parts[0]);
+  if (online.length !== 1) {
+    throw new Error(`Expected 1 online Android device, found ${online.length}. Pass --device.`);
+  }
+  return online[0];
+}
+
+export function walkCount(tree) {
+  if (!tree) return 0;
+  if (Array.isArray(tree)) {
+    let total = 0;
+    for (const root of tree) total += walkCount(root);
+    return total;
+  }
+  let total = 1;
+  if (Array.isArray(tree.children)) {
+    for (const child of tree.children) total += walkCount(child);
+  }
+  return total;
+}
+
+export function parseAndroidPerfLog(text) {
+  const records = {};
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(/\s+/);
+    const kind = parts[0];
+    if (kind !== "capture" && kind !== "breakdown" && kind !== "encode" && kind !== "rpc") {
+      continue;
+    }
+    const fields = {};
+    for (const token of parts.slice(1)) {
+      const idx = token.indexOf("=");
+      if (idx <= 0) continue;
+      fields[token.slice(0, idx)] = token.slice(idx + 1);
+    }
+    const reqId = fields.id;
+    if (!reqId) continue;
+    delete fields.id;
+    records[reqId] ??= {};
+    assert.equal(records[reqId][kind], undefined, `Duplicate ${kind} for ${reqId}: ${line}`);
+    records[reqId][kind] = fields;
+  }
+  return records;
+}
+
+function toInt(obj, key) {
+  if (obj[key] === undefined) return 0;
+  const value = Number.parseInt(obj[key], 10);
+  assert.ok(Number.isFinite(value), `Expected integer for ${key}, got ${obj[key]}`);
+  return value;
+}
+
+export function normalizeAndValidateRecord(reqId, entry, snapshotNodeCount) {
+  assert.deepEqual(
+    Object.keys(entry).sort(),
+    ["breakdown", "capture", "encode", "rpc"],
+    `Incomplete perf record for ${reqId}: ${JSON.stringify(entry)}`,
+  );
+  const { capture, breakdown: rawBreakdown, encode, rpc } = entry;
+  assert.equal(rpc.status, "ok", `Expected ok rpc status for ${reqId}`);
+
+  const totalNs = toInt(capture, "total");
+  const mainWaitNs = toInt(capture, "mainWait");
+  const mainTotalNs = toInt(capture, "mainTotal");
+  const mainInitialNs = toInt(capture, "mainInitial");
+  const deferredRounds = toInt(capture, "deferredRounds");
+  const deferredTasks = toInt(capture, "deferredTasks");
+  const deferredFetchNs = toInt(capture, "deferredFetch");
+  const deferredMainWaitNs = toInt(capture, "deferredMainWait");
+  const deferredMergeNs = toInt(capture, "deferredMerge");
+
+  const decodeNs = toInt(rpc, "decode");
+  const writeNs = toInt(rpc, "write");
+  const rpcTotalNs = toInt(rpc, "total");
+  const encodeNs = toInt(encode, "duration");
+  const frameBytes = toInt(encode, "frameBytes");
+  const maxRSS = toInt(encode, "maxRSS");
+
+  const providers = {};
+  for (const [key, value] of Object.entries(rawBreakdown)) {
+    if (key.startsWith("provider.")) {
+      providers[key.slice("provider.".length)] = Number.parseInt(value, 10);
+    }
+  }
+  const breakdownTotalNs = toInt(rawBreakdown, "total");
+  const breakdownMainTotalNs = toInt(rawBreakdown, "mainTotal");
+  const windowRootsNs = toInt(rawBreakdown, "windowRoots");
+  const viewNs = toInt(rawBreakdown, "view");
+  const pagesNs = toInt(rawBreakdown, "pages");
+  const maxLocalId = toInt(rawBreakdown, "nodes");
+
+  const a11yNodeInfoNs = toInt(rawBreakdown, "a11yNodeInfo");
+  const a11yVirtualNs = toInt(rawBreakdown, "a11yVirtual");
+  const composeCollectNs = toInt(rawBreakdown, "composeCollect");
+  const composeInteropNs = toInt(rawBreakdown, "composeInterop");
+  const composeRenderNs = toInt(rawBreakdown, "composeRender");
+  const flutterDecodeNs = toInt(rawBreakdown, "flutterDecode");
+  const flutterMergeNs = toInt(rawBreakdown, "flutterMerge");
+
+  const providerSum = Object.values(providers).reduce((sum, v) => sum + v, 0);
+
+  assert.equal(breakdownTotalNs, totalNs, `${reqId}: breakdown.total != capture.total`);
+  assert.equal(
+    breakdownMainTotalNs,
+    mainTotalNs,
+    `${reqId}: breakdown.mainTotal != capture.mainTotal`,
+  );
+  assert.equal(mainTotalNs, mainInitialNs + deferredMergeNs, `${reqId}: mainTotal mismatch`);
+  assert.ok(
+    totalNs >= mainInitialNs + deferredFetchNs + deferredMainWaitNs + deferredMergeNs,
+    `${reqId}: capture.total < sum of mainInitial + deferred stages`,
+  );
+  assert.ok(
+    mainTotalNs >= windowRootsNs + viewNs + providerSum + pagesNs,
+    `${reqId}: mainTotal < windowRoots + view + providers + pages`,
+  );
+  assert.ok(
+    viewNs >= a11yNodeInfoNs + a11yVirtualNs,
+    `${reqId}: view < a11yNodeInfo + a11yVirtual`,
+  );
+  assert.ok(
+    (providers.compose ?? 0) >= composeCollectNs + composeInteropNs + composeRenderNs,
+    `${reqId}: provider.compose < composeCollect + composeInterop + composeRender`,
+  );
+  assert.ok(
+    (providers.flutter ?? 0) >= flutterMergeNs,
+    `${reqId}: provider.flutter < flutterMerge`,
+  );
+  assert.ok(
+    rpcTotalNs >= decodeNs + mainWaitNs + totalNs + encodeNs + writeNs,
+    `${reqId}: rpc.total < decode + mainWait + capture.total + encode + write`,
+  );
+  assert.ok(frameBytes > 4, `${reqId}: invalid frameBytes ${frameBytes}`);
+  if (snapshotNodeCount !== undefined) {
+    assert.ok(
+      maxLocalId >= snapshotNodeCount,
+      `${reqId}: maxLocalId ${maxLocalId} < snapshot nodes ${snapshotNodeCount}`,
+    );
+  }
+
+  return {
+    requestId: reqId,
+    mainTotalNs,
+    mainInitialNs,
+    mainWaitNs,
+    captureTotalNs: totalNs,
+    deferredRounds,
+    deferredTasks,
+    deferredFetchNs,
+    deferredMainWaitNs,
+    deferredMergeNs,
+    decodeNs,
+    encodeNs,
+    writeNs,
+    rpcTotalNs,
+    frameBytes,
+    maxRSS,
+    breakdown: {
+      totalNs: breakdownTotalNs,
+      mainTotalNs: breakdownMainTotalNs,
+      windowRootsNs,
+      viewNs,
+      providers,
+      pagesNs,
+      a11yNodeInfoNs,
+      a11yNodeInfoCalls: toInt(rawBreakdown, "a11yNodeInfoCalls"),
+      a11yVirtualNs,
+      a11yVirtualNodes: toInt(rawBreakdown, "a11yVirtualNodes"),
+      composeHosts: toInt(rawBreakdown, "composeHosts"),
+      composeNodes: toInt(rawBreakdown, "composeNodes"),
+      composeCollectNs,
+      composeInteropNs,
+      composeRenderNs,
+      flutterHosts: toInt(rawBreakdown, "flutterHosts"),
+      flutterNodes: toInt(rawBreakdown, "flutterNodes"),
+      flutterDecodeNs,
+      flutterMergeNs,
+      nodes: maxLocalId,
+    },
+  };
+}
+
+function median(values) {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+function aggregateMetricsMs(items, reducer) {
+  const out = {};
+  for (const [name, selector] of SUMMARY_METRIC_SELECTORS) {
+    out[name] = Number((reducer(items.map(selector)) / 1e6).toFixed(2));
+  }
+  return out;
+}
+
+export function summarizeSeries(series) {
+  const first = series[0];
+  const rest = series.length > 1 ? series.slice(1) : series;
+  return {
+    runs: series.length,
+    nodes: first.nodes,
+    firstMs: aggregateMetricsMs([first], (values) => values[0]),
+    medianMs: aggregateMetricsMs(rest, median),
+    frameBytes: {
+      min: Math.min(...series.map((s) => s.frameBytes)),
+      max: Math.max(...series.map((s) => s.frameBytes)),
+    },
+    maxRssMiB: Number((Math.max(...series.map((s) => s.maxRSS)) / (1024 * 1024)).toFixed(2)),
+  };
+}
+
+function waitNewRecord(device, beforeIds) {
+  const deadline = Date.now() + PERF_LOG_TIMEOUT_MS;
+  while (true) {
+    const records = parseAndroidPerfLog(readPerfLog(device));
+    const fresh = Object.entries(records).filter(
+      ([id, entry]) => !beforeIds.has(id) && entry.rpc?.status === "ok",
+    );
+    if (fresh.length > 0) {
+      assert.equal(fresh.length, 1, `Expected 1 new ok record, got ${fresh.length}`);
+      return fresh[0];
+    }
+    if (Date.now() >= deadline) {
+      throw new Error("Timed out waiting for MobileUsePerf logcat record");
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+  }
+}
+
+function parseArgs(argv) {
+  const opts = {
+    device: undefined,
+    app: "io.github.mimichunterz.mobileuse.demo",
+    runs: 11,
+    out: undefined,
+    keepProp: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--device") opts.device = argv[++i];
+    else if (arg === "--app") opts.app = argv[++i];
+    else if (arg === "--runs") opts.runs = Number.parseInt(argv[++i], 10);
+    else if (arg === "--out") opts.out = argv[++i];
+    else if (arg === "--keep-prop") opts.keepProp = true;
+    else throw new Error(`Unknown option: ${arg}`);
+  }
+  assert.ok(Number.isInteger(opts.runs) && opts.runs >= 1, "--runs must be a positive integer");
+  return opts;
+}
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const device = pickDevice(opts.device);
+  const previousProp = adb(device, "shell", "getprop", PERF_PROP).trim();
+  const model = adb(device, "shell", "getprop", "ro.product.model").trim();
+  const release = adb(device, "shell", "getprop", "ro.build.version.release").trim();
+  const sdk = adb(device, "shell", "getprop", "ro.build.version.sdk").trim();
+
+  let lock = null;
+  const series = [];
+  try {
+    adb(device, "shell", "setprop", PERF_PROP, "1");
+    adb(device, "logcat", "-c");
+    lock = muse("lock", "-d", device).lockId;
+    for (let i = 0; i < opts.runs; i += 1) {
+      const beforeIds = new Set(Object.keys(parseAndroidPerfLog(readPerfLog(device))));
+      const started = process.hrtime.bigint();
+      const view = muse("tree", "--format", "json", "--lock", lock, "--app", opts.app);
+      const cliNs = Number(process.hrtime.bigint() - started);
+      const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
+      assert.equal(view.snapshotId, full.snapshotId);
+      const nodeCount = walkCount(full.tree);
+      const [reqId, entry] = waitNewRecord(device, beforeIds);
+      const validated = normalizeAndValidateRecord(reqId, entry, nodeCount);
+      series.push({
+        snapshotId: full.snapshotId,
+        nodes: nodeCount,
+        cliNs,
+        ...validated,
+      });
+    }
+    const uniqueSnapshots = new Set(series.map((item) => item.snapshotId));
+    assert.equal(uniqueSnapshots.size, series.length, "Expected fresh snapshotId per capture");
+  } finally {
+    if (lock) {
+      try {
+        muse("unlock", "--lock", lock);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    if (!opts.keepProp) {
+      try {
+        adb(device, "shell", "setprop", PERF_PROP, previousProp || "0");
+      } catch (err) {
+        console.error(err);
+      }
+    }
+  }
+
+  const report = {
+    device,
+    model,
+    androidRelease: release,
+    sdkInt: Number.parseInt(sdk, 10),
+    app: opts.app,
+    summary: summarizeSeries(series),
+    captures: series,
+  };
+  if (opts.out) {
+    writeFileSync(opts.out, `${JSON.stringify(report, null, 2)}\n`);
+  }
+  console.log(JSON.stringify(report.summary, null, 2));
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  main();
+}

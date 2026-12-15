@@ -18,6 +18,7 @@ import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
+import io.github.mimichunterz.mobileuse.core.measureOwnerMetric
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
@@ -85,6 +86,8 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
     private val remaining = mutableListOf<View>()
 
     fun snapshot(root: SemanticsNode, traversal: TraversalContext): RawNode? {
+        val trace = ctx.trace
+        trace?.incrementCounter("composeHosts")
         val entries = mutableListOf<Entry>()
         fun collect(node: SemanticsNode): Entry? {
             if (!ctx.isActive() || !node.layoutInfo.isPlaced) return null
@@ -95,16 +98,19 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
             if (node !== root) entries.add(entry)
             return entry
         }
-        val tree = collect(root) ?: return null
-        val views = embeddedViews(host)
-        if (views.isNotEmpty()) {
-            val matches = matchViews(entries.map { it.bounds }, views.map { ViewGeometry.at(it).bounds })
-            for ((i, view) in views.withIndex()) {
-                val match = matches[i]
-                if (match == null) remaining.add(view) else interop[entries[match].node.id] = view
+        val tree = trace.measureOwnerMetric("composeCollect") { collect(root) } ?: return null
+        trace?.incrementCounter("composeNodes", entries.size + 1)
+        trace.measureOwnerMetric("composeInterop") {
+            val views = embeddedViews(host)
+            if (views.isNotEmpty()) {
+                val matches = matchViews(entries.map { it.bounds }, views.map { ViewGeometry.at(it).bounds })
+                for ((i, view) in views.withIndex()) {
+                    val match = matches[i]
+                    if (match == null) remaining.add(view) else interop[entries[match].node.id] = view
+                }
             }
         }
-        return render(tree, traversal)
+        return trace.measureOwnerMetric("composeRender") { render(tree, traversal) }
     }
 
     private fun rect(left: Float, top: Float, right: Float, bottom: Float) = RectPx(

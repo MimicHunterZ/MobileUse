@@ -12,6 +12,7 @@ import io.github.mimichunterz.mobileuse.protocol.RpcResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -47,15 +48,29 @@ internal class RpcSession(
     fun launch(
         request: RpcRequest,
         onResponse: (ByteArray) -> Unit,
+    ): Job = launch(request, null, onResponse)
+
+    fun launch(
+        request: RpcRequest,
+        perfCtx: PerformanceContext?,
+        onResponse: (ByteArray) -> Unit,
     ): Job {
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        val context = perfCtx ?: EmptyCoroutineContext
+        val job = scope.launch(context = context, start = CoroutineStart.LAZY) {
             val responseBytes = router.dispatchEncoded(request)
             ensureActive()
             onResponse(responseBytes)
         }
         // Register synchronously on the reader thread so a following RpcCancel cannot race ahead of launch.
         inFlight[request.id] = job
-        job.invokeOnCompletion { inFlight.remove(request.id, job) }
+        job.invokeOnCompletion { cause ->
+            inFlight.remove(request.id, job)
+            if (cause is CancellationException) {
+                perfCtx?.emitRpc(PerfRpcStatus.CANCELLED, 0L)
+            } else if (cause != null) {
+                perfCtx?.emitRpc(PerfRpcStatus.ERROR, 0L)
+            }
+        }
         job.start()
         return job
     }
@@ -105,55 +120,29 @@ class RpcRouter {
         onError: (RpcErrorResponse) -> T,
         invoke: suspend (MobileUseModule, String, Map<String, JsonValue>) -> T,
     ): T {
+        val perfCtx = currentPerformanceContext()
+        fun reject(code: ErrorCode, message: String): T {
+            perfCtx?.markStatus(PerfRpcStatus.ERROR)
+            return onError(RpcErrorResponse(id = request.id, error = RpcError(code = code, message = message)))
+        }
+
         val dot = request.method.indexOf('.')
         if (dot <= 0 || dot == request.method.lastIndex) {
-            return onError(
-                RpcErrorResponse(
-                    id = request.id,
-                    error = RpcError(
-                        code = ErrorCode.UNSUPPORTED,
-                        message = "Invalid method name '${request.method}': expected <module>.<method>",
-                    ),
-                ),
-            )
+            return reject(ErrorCode.UNSUPPORTED, "Invalid method name '${request.method}': expected <module>.<method>")
         }
 
         val moduleName = request.method.substring(0, dot)
         val methodName = request.method.substring(dot + 1)
         val module = modules[moduleName]
-            ?: return onError(
-                RpcErrorResponse(
-                    id = request.id,
-                    error = RpcError(
-                        code = ErrorCode.UNSUPPORTED,
-                        message = "Module '$moduleName' is not registered",
-                    ),
-                ),
-            )
+            ?: return reject(ErrorCode.UNSUPPORTED, "Module '$moduleName' is not registered")
 
         if (methodName !in module.methods) {
-            return onError(
-                RpcErrorResponse(
-                    id = request.id,
-                    error = RpcError(
-                        code = ErrorCode.UNSUPPORTED,
-                        message = "Method '${request.method}' is not declared by module '$moduleName'",
-                    ),
-                ),
-            )
+            return reject(ErrorCode.UNSUPPORTED, "Method '${request.method}' is not declared by module '$moduleName'")
         }
 
         val timeoutMs = request.timeoutMs?.toLong() ?: DEFAULT_TIMEOUT_MS
         if (timeoutMs <= 0L) {
-            return onError(
-                RpcErrorResponse(
-                    id = request.id,
-                    error = RpcError(
-                        code = ErrorCode.INVALID_ARGS,
-                        message = "Invalid timeoutMs: $timeoutMs",
-                    ),
-                ),
-            )
+            return reject(ErrorCode.INVALID_ARGS, "Invalid timeoutMs: $timeoutMs")
         }
 
         return try {
@@ -164,6 +153,7 @@ class RpcRouter {
             if (!currentCoroutineContext().isActive) {
                 throw (t as? CancellationException) ?: CancellationException(t.message, t)
             }
+            perfCtx?.markStatus(if (t is TimeoutCancellationException) PerfRpcStatus.TIMEOUT else PerfRpcStatus.ERROR)
             onError(RpcErrorResponse(id = request.id, error = mapError(t)))
         }
     }
