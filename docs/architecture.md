@@ -45,7 +45,7 @@ flowchart TB
 
 ## 3. 通信与发现
 
-[协议 schema](../protocol/schema/) 是 CLI↔`mused` 与 SDK↔`mused` 两条链路的唯一契约（详见 `session.ts` 与 `rpc.ts`）。消息采用 4 字节大端长度前缀 + UTF-8 JSON 分帧，单帧上限为 [16 MiB](../protocol/schema/common.ts)。
+CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共用[协议限制](../protocol/schema/common.ts)。TypeScript 直接使用 [schema](../protocol/schema/) 校验消息，Kotlin 和 Swift 使用生成的协议类型。
 
 - **CLI ↔ `mused`**：通过 `$MUSE_HOME/mused.sock`（默认 `~/.mobileuse`，权限 `0700`）通信。[客户端](../packages/cli/src/daemon-client.ts) 用启动锁避免并发拉起多个守护进程，连接后校验协议版本。
 - **Android 发现**：[AdbBackend](../packages/mused/src/adb-backend.ts) 通过 `adb track-devices` 跟踪设备；[AppLink](../packages/mused/src/app-link.ts) 按需扫描 `/proc/net/unix`，发现 `mobileuse_<pid>` 后执行 `adb -s <serial> forward tcp:0 localabstract:mobileuse_<pid>` 并按目标清理转发。SDK 监听 abstract socket 时校验对端 uid 为 shell 或 root。

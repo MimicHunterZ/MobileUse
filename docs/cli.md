@@ -55,26 +55,33 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 |---|---|---|
 | 环境 | `muse doctor` | 检查 adb、Xcode 工具、WDA 等本机依赖 |
 | 观察 | `muse props <@ref>` | 返回节点完整未压缩属性、物理像素 `bounds` 与 `ext`（[#6](https://github.com/MimicHunterZ/MobileUse/issues/6)、[#8](https://github.com/MimicHunterZ/MobileUse/issues/8)） |
-| 观察 | `muse screenshot [-o file]` | 全屏截图并默认落盘至 `$MUSE_HOME/artifacts/`；Android `FLAG_SECURE` 页面返回明确错误 |
+| 观察 | `muse screenshot [-o file]` | 全屏截图并返回文件路径。默认写入 `$MUSE_HOME/artifacts/`，由 `mused` 滚动清理。Android `FLAG_SECURE` 页面返回明确错误 |
 | 校验 | `muse assert <@ref\|--find T> [--exists\|--gone] [--text T] [--enabled] [--checked] [--visible] [--wait 5s]` | 多条件 AND 断言；`--gone` 以目标不存在通过；`--wait` 轮询直到成立 |
 | 校验 | `muse diff` | 界面变化对比（M2 待设计基线来源与参数） |
-| 交互 | `muse tap` / `longpress` / `swipe` / `type` / `key` | 详见下方交互契约（[#11](https://github.com/MimicHunterZ/MobileUse/issues/11)） |
-| 深入 | `muse locate <@ref>` | 源码定位：页面归属、组件创建点及可选调用栈（[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
-| 深入 | 原生对象探针与动态日志断点 | 替代原 `muse eval`（[ADR 0008](adr/0008-drop-embedded-js-engine.md)），承接在线查改（[#34](https://github.com/MimicHunterZ/MobileUse/issues/34)）与 `mused` 托管自动放行断点（[ADR 0009](adr/0009-mused-managed-native-debugging.md)、[#36](https://github.com/MimicHunterZ/MobileUse/issues/36)） |
+| 交互 | `muse tap <@ref\|x,y\|--find T>` | 点击目标（交互命令见 [#11](https://github.com/MimicHunterZ/MobileUse/issues/11)） |
+| 交互 | `muse longpress <@ref\|x,y\|--find T> [--duration 1s]` | 长按目标，默认持续 `1s` |
+| 交互 | `muse swipe [@ref\|x,y\|--find T] <up\|down\|left\|right\|x,y> [--distance N]` | 省略起点时从屏幕中心滑动，指定节点时在节点内滑动。`--distance` 支持像素值（如 `400`）或屏幕 / 容器比例（如 `0.6`），默认比例为 `0.5` |
+| 交互 | `muse type <text> [@ref\|--find T] [--append] [--submit]` | 指定目标时先聚焦，再通过 SDK 语义写入。省略目标时优先写入当前焦点节点，焦点在 App 外时回退到设备输入。支持中文，默认替换，`--append` 追加，`--submit` 输入后提交或回车 |
+| 交互 | `muse key <name>` | 通用键含 `HOME`、`ENTER`、`DELETE`、`VOLUME_UP`、`VOLUME_DOWN`。`BACK` 和 `APP_SWITCH` 仅支持 Android。不支持的键返回 `UNSUPPORTED` |
+| 深入 | `muse locate <@ref>` | 源码定位：页面归属、组件创建点及可选的历史修改调用栈（[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
+| 深入 | 原生对象探针与动态日志断点（命令待定） | 替代原 `muse eval`（[ADR 0008](adr/0008-drop-embedded-js-engine.md)），承接在线查改（[#34](https://github.com/MimicHunterZ/MobileUse/issues/34)）与 `mused` 托管自动放行断点（[ADR 0009](adr/0009-mused-managed-native-debugging.md)、[#36](https://github.com/MimicHunterZ/MobileUse/issues/36)） |
 | 深入 | `muse call <module.method> [json]` | 直接调用 SDK 模块方法（[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
-| 设备 | `muse install` / `open [--restart]` / `pull <path>` / `logs [-f] [--since 1m] [--grep T]` | 应用安装、启停、沙盒相对路径拉取及不阻塞同锁命令的 NDJSON 日志流 |
+| 设备 | `muse install <apk\|ipa\|app>` | 安装应用 |
+| 设备 | `muse open <appId> [--restart]` | 启动应用，`--restart` 先结束再启动 |
+| 设备 | `muse pull <path> [-o dir]` | 从目标 App 沙盒拉取文件，`<path>` 相对于沙盒根目录 |
+| 设备 | `muse logs [-f] [--since 1m] [--grep T]` | 读取设备日志，`-a/--app` 按 App 过滤。`-f` 持续输出 NDJSON，不阻塞同锁下的其他命令。iOS 模拟器原生支持实时流，iOS 17+ 真机依赖可选日志后端 |
 
-规划中的交互命令共用以下对外契约：
+除 `type` 优先使用 SDK 语义输入外，规划中的交互命令通过设备注入真实输入。Android 使用 `adb`，iOS 真机使用 `WDA`，iOS 模拟器优先使用无需 WDA 的 HID 注入。按节点点击或滑动时使用 SDK 计算的 `tapPoint`，部分遮挡时选择露出的区域。目标节点位于屏幕外时不执行操作，返回 `OFFSCREEN`，其他情况不做预判拦截。
 
-- 支持 `@ref`、`x,y`（兜底）和 `--find <text>`；除 `type` 优先走 SDK 语义输入（无目标时写入当前焦点节点，否则退回设备输入）外，其余走设备级真实手势注入（Android `adb`、iOS 真机 `WDA`、iOS 模拟器优先无 WDA 的 HID 注入），不做预判拦截。
-- 按节点点击或滑动时命中 SDK 计算的可点区域 `tapPoint`（部分遮挡时点露出部分）；`swipe` 省略起点时从屏幕中心滑动，指定节点时在节点内滑动；`key` 通用键含 `HOME`、`ENTER`、`DELETE`、`VOLUME_UP`、`VOLUME_DOWN`，`BACK` / `APP_SWITCH` 仅支持 Android，不支持返回 `UNSUPPORTED`。
-- 结果附带 `via`（`adb` / `simhid` / `wda` / `sdk`）和实际接收者 `hit`；未命中返回 `TAP_MISSED`，未被 App 收到返回 `NOT_DELIVERED`，节点在屏幕外不执行并返回 `OFFSCREEN`。
+结果包含 `via`（`adb` / `simhid` / `wda` / `sdk`）和实际接收者 `hit`。`type` 的 `hit` 是实际接收输入的焦点节点。触摸未命中目标时返回 `TAP_MISSED`，App 未收到触摸时返回 `NOT_DELIVERED`。
 
 ## 5. 输出与退出码
 
 常规命令成功及所有命令失败均返回 `{ok, command, data|error, meta}` JSON 信封；`muse tree` 默认输出紧凑文本，`--format yaml` 返回裸 YAML，`--format json` 返回 JSON 信封（示例与差异见 [tree 命令契约](commands/tree.md#4-输出格式)）。
 
-以下 `muse find --class EditText` 响应来自 [Android 设备报告 B09](../e2e/mobileuse-android-demo-review.html#B09)（`data` 中 `@1035` 在压缩树中已折叠，可用 `muse tree @1035 --full` 展开；文本类字段分开列出并省略未设置字段，正常可见省略 `visibility`、`disabled: true` 仅禁用时出现）：
+以下 `muse find --class EditText` 响应来自 [Android 设备报告 B09](../e2e/mobileuse-android-demo-review.html#B09)。命中节点的父节点 `@1035` 在压缩树中已折叠，可用 `muse tree @1035 --full` 展开。
+
+`find` 分开列出文本类字段，省略未设置的字段。`visibility` 采用 `offscreen(below)`、`blocked? by @47 (DecorView)` 等写法，正常可见时省略。仅禁用节点返回 `disabled: true`。
 
 ```json
 {
