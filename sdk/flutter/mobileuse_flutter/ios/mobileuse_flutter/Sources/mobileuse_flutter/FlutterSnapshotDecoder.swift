@@ -1,4 +1,4 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && (os(macOS) || (os(iOS) && targetEnvironment(simulator)))
 import Foundation
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUse

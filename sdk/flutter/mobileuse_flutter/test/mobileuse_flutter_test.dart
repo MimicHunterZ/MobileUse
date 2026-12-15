@@ -154,7 +154,8 @@ void main() {
         expect(flat.length, greaterThan(1));
 
         // Verify required RawNode fields on nested tree and collect preorder IDs.
-        final nestedIds = <int>[];
+        final preorder = <Map<String, dynamic>>[];
+        final parents = <int, int>{};
         _walkNested(nested, (node) {
           for (final key in _requiredKeys) {
             expect(node.containsKey(key), isTrue, reason: 'Missing $key');
@@ -180,31 +181,42 @@ void main() {
           final state = node['state'] as Map<String, dynamic>;
           expect(state['enabled'], isA<bool>());
 
-          nestedIds.add(node['id'] as int);
+          preorder.add(node);
+          for (final child in node['children']) {
+            parents[child['id'] as int] = node['id'] as int;
+          }
         });
         expect(
-          nestedIds,
-          equals(List<int>.generate(nestedIds.length, (i) => i + 1)),
+          preorder.map((node) => node['id']),
+          equals(List<int>.generate(preorder.length, (i) => i + 1)),
         );
 
-        // Verify flat invariants: parentId < id, no children key, deterministic preorder IDs.
-        final flatIds = <int>[];
-        for (final row in flat) {
+        expect(flat, hasLength(preorder.length));
+        for (final (index, row) in flat.indexed) {
           for (final key in _requiredKeys) {
             expect(row.containsKey(key), isTrue, reason: 'Missing $key');
           }
           expect(row.containsKey('children'), isFalse);
-          final id = row['id'] as int;
-          flatIds.add(id);
-          if (row.containsKey('parentId')) {
-            final parentId = row['parentId'] as int;
-            expect(parentId, greaterThan(0));
-            expect(parentId, lessThan(id));
-          } else {
-            expect(id, equals(1));
+          final nestedNode = preorder[index];
+          final id = nestedNode['id'] as int;
+          expect(row.containsKey('parentId'), parents.containsKey(id));
+          expect(row['parentId'], parents[id], reason: 'Parent of @$id');
+          for (final key in [
+            'id',
+            'className',
+            'testId',
+            'text',
+            'visibility',
+          ]) {
+            expect(row[key], nestedNode[key], reason: '$key of @$id');
+          }
+          final visibility = row['visibility'];
+          if (visibility?['kind'] == 'blocked') {
+            final blocker = visibility['byId'] as int;
+            expect(blocker, inInclusiveRange(1, flat.length));
+            expect(flat[blocker - 1]['simpleName'], visibility['byName']);
           }
         }
-        expect(flatIds, equals(nestedIds));
 
         // Verify widget semantics, text/value/hint, and visibility in both modes.
         for (final mode in [

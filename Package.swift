@@ -38,6 +38,17 @@ let package = Package(
             path: "sdk/ios/Sources/MobileUse"
         ),
         .testTarget(
+            name: "FlutterSnapshotDecoderTests",
+            dependencies: ["MobileUse"],
+            path: "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter",
+            exclude: [
+                "Package.swift",
+                "Sources/MobileUseFlutterObjC",
+                "Sources/mobileuse_flutter/FlutterProvider.swift",
+                "Sources/mobileuse_flutter/MobileUsePlugin.swift",
+            ]
+        ),
+        .testTarget(
             name: "MobileUseCoreTests",
             dependencies: ["MobileUseCore", "MobileUseProtocol"],
             path: "sdk/ios/Tests/MobileUseCoreTests"
