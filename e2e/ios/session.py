@@ -17,6 +17,14 @@ def parse_snapshot(yaml):
     return json.loads(subprocess.check_output(["node", HERE.parent / "snapshot.ts"], input=yaml, text=True))
 
 
+def raw_tree_output(args):
+    if args[0] != "tree":
+        return False
+    if "--format" in args:
+        return args[args.index("--format") + 1] != "json"
+    return "--format=json" not in args
+
+
 @contextmanager
 def muse_cli():
     with tempfile.TemporaryDirectory(prefix="muse-ios-", dir="/tmp") as home:
@@ -27,7 +35,7 @@ def muse_cli():
         def muse(*args, exit_code=0):
             result = subprocess.run(["node", CLI, *args], env=env, stdout=subprocess.PIPE, text=True)
             assert result.returncode == exit_code, (args, result.returncode, result.stdout)
-            if exit_code == 0 and args[0] == "tree" and "--format" not in args:
+            if exit_code == 0 and raw_tree_output(args):
                 return result.stdout
             body = json.loads(result.stdout)
             assert body["ok"] == (exit_code == 0), body
@@ -84,7 +92,7 @@ def walk(nodes):
 
 def verify_snapshot(muse, bundle, lock):
     target = ("--app", bundle, "--lock", lock)
-    yaml = muse("tree", *target)
+    yaml = muse("tree", "--format", "yaml", *target)
     view = parse_snapshot(yaml)
     path = Path(view["snapshotPath"])
     full = json.loads(path.read_text())
@@ -122,7 +130,7 @@ def verify_snapshot(muse, bundle, lock):
 
 def verify_swiftui(muse, bundle, lock):
     target = ("--app", bundle, "--lock", lock)
-    yaml = muse("tree", *target)
+    yaml = muse("tree", "--format", "yaml", *target)
     view = parse_snapshot(yaml)
     full = json.loads(Path(view["snapshotPath"]).read_text())
     assert full["snapshotId"] == view["snapshotId"] and "truncated" not in full

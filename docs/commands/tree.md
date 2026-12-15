@@ -1,7 +1,7 @@
 # `muse tree` 命令契约
 
 ```sh
-muse tree [@ref] [--full] [--depth N] [--format yaml|json]
+muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 ```
 
 先用 `muse lock` 取得设备锁，通过 `MUSE_LOCK` 或 `--lock` 传入。连接多个 App 时用 `--app` 指定目标。通用选项见 [CLI 规范](../cli.md)，采集、跨框架回填和编号实现见 [UI 快照架构](../architecture/ui-snapshot.md)。
@@ -12,10 +12,12 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json]
 
 | 命令 | 数据来源 | 结果 |
 |---|---|---|
-| `muse tree` | 重新采集 | 新快照的压缩 YAML 和完整 JSON 路径 |
-| `muse tree --full` | 重新采集 | 新快照的完整节点层级，YAML 仍省略坐标 |
+| `muse tree` | 重新采集 | 紧凑文本、快照编号和完整 JSON 路径，与 `--format text` 相同 |
+| `muse tree --format yaml` | 重新采集 | YAML 1.2 格式的压缩树和完整 JSON 路径 |
+| `muse tree @12` | 当前快照 | 保留指定根，独立计算该子树的公共属性和遮挡简写 |
+| `muse tree --full` | 重新采集 | 新快照的完整节点层级，紧凑文本仍省略坐标 |
 | `muse tree --depth 3 --format json` | 重新采集 | 压缩后最多三层的 JSON，文件仍保存完整树 |
-| `muse tree @12` | 当前快照 | 保留指定根，展示压缩后的子树 |
+| `muse tree @12 --format yaml` | 当前快照 | 按 YAML 格式展开压缩后的子树 |
 | `muse tree @12 --full --format json` | 当前快照 | 展开该节点的已采集后代，包含坐标、状态和扩展字段 |
 | `muse find --class InkWell` | 当前完整树，无快照时先采集一次 | 搜索包括折叠、隐藏和视口外节点在内的全部已采集节点 |
 
@@ -25,7 +27,7 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json]
 
 SwiftUI 节点的 [`ext.geometry`](../architecture/ui-snapshot.md#swiftui) 标明坐标来源。`shared` 表示共享布局范围，`drawing` 表示文字绘制范围，均不能单独用来确定点击位置。
 
-Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示采集时至少一个应用窗口是否拥有焦点。所有应用窗口均失焦时，YAML 在顶层显示 `hasWindowFocus: false`。系统权限框、切换窗口等都可能触发失焦。此时先检查设备画面，再决定是否按应用树操作。系统按钮不会出现在应用树内。旧版 SDK 未提供该字段时，焦点状态未知。
+Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示采集时至少一个应用窗口是否拥有焦点。所有应用窗口均失焦时，紧凑文本与 YAML 在顶层显示 `hasWindowFocus: false`。系统权限框、切换窗口等都可能触发失焦。此时先检查设备画面，再决定是否按应用树操作。系统按钮不会出现在应用树内。旧版 SDK 未提供该字段时，焦点状态未知。
 
 ## 2. 引用与文件
 
@@ -35,40 +37,38 @@ Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示采
 
 ## 3. 压缩与深度
 
-[展示逻辑](../../packages/mused/src/tree-service.ts) 先归约节点，再执行深度限制。`--full` 跳过归约，仍遵守指定的 `--depth`。所有计数只统计已采集内容，未构建的列表项不计入。
+[单次快照压缩](../architecture/tree-compression.md)统一说明[可见性、计数与深度](../architecture/tree-compression.md#可见性计数与深度)、[节点分类与折叠](../architecture/tree-compression.md#节点分类与折叠策略)及[按引用展开](../architecture/tree-compression.md#按引用渐进式展开)。
 
-| 顺序 | 规则 | 输出 |
-|---|---|---|
-| 1 | 显式指定 `@ref` | 强制保留根，即使它隐藏、在视口外或只是布局容器 |
-| 2 | `hidden` | 省略该分支，最近保留的祖先累加 `+N hidden` |
-| 3 | `offscreen` | 省略节点，将归约后仍保留的后代提升到最近保留的祖先。滚动区域内有方向时汇总为 `+N above/below/left/right`，其他情况为 `+N offscreen` |
-| 4 | `blocked` 且有子节点，属于窗口根或自身没有动作 | 折叠为 `blocked[?] by @N, +M nodes`。M 为可见后代数，跳过隐藏及视口外分支 |
-| 5 | 有信息、动作、状态或结构意义的节点 | 保留节点自身和归约后的子节点 |
-| 6 | 其余纯布局包装层 | 子节点提升到最近保留的祖先，累计 `+N folded`，文字仍归原节点 |
-| 7 | `--depth N`，N 为正整数 | 窗口根或显式根为第 1 层，达到上限时用 `+M deeper` 统计省略的展示后代 |
+## 4. 输出格式
 
-前四步优先。第 5 步的保留条件满足任一即可：
+### 紧凑文本
 
-- 有动作、非空 `text`、`value`、`hint` 或 `label`。单独存在 `testId` 不足以保留节点，可以用 `find --id` 查找。
-- 业务分组 `role=group`、首个禁用节点（父节点已禁用时，仅继承禁用状态的纯布局包装层仍可折叠）或单个被遮挡的节点。
-- 窗口根、页面根、滚动容器、父子 `origin` 不同的框架边界、弹窗或标签页等结构节点。
+`muse tree` 默认使用 `--format text` 输出紧凑文本。按 `类名 @编号` 识别节点，两空格表示一级缩进。顶层的 `common` 和 `blocker` 只对本次结果生效。`--full` 保留原始层级，`--depth` 可限制展示深度。字段写法和示例见[紧凑文本](../architecture/tree-compression.md#紧凑文本)。需要结构化数据时使用 `--format json`。
 
-## 4. YAML 与 JSON
+以下为 `muse tree` 默认输出，使用 [A20 原始快照](../../e2e/mobileuse-android-demo-review.html#A20) 重放，路径以示例用户目录表示。图表的季度和数值保留在同一节点上。
+
+```text
+snapshotId: snap_20
+snapshotPath: /Users/demo/.mobileuse/artifacts/tree-1797133100988-c939dc90-52a7-4de3-b16a-ee5012237503.json
+pages:
+  CaseScenarioActivity @351 root=@337
+tree:
+DecorView @337 +1 hidden
+  Button @342 click "返回目录"
+  TextView @343 "A20  自绘 View 与虚拟子节点"
+  ScrollView @344 scrollable
+    ChartBar @347 click value="40/100" "一季度"
+    ChartBar @348 click value="85/100" "二季度"
+  TextView @349 "预期：AccessibilityNodeProvider 的图表虚拟子节点可见。"
+```
 
 ### YAML
 
-默认输出裸 YAML 1.2。顶层包括 `snapshotId`、`snapshotPath` 和 `tree`，按需附加 `hasWindowFocus` 和 `pages`。节点键用 `<simpleName> @<编号> [元数据]` 表示，省略坐标和 App 信息。元数据按以下顺序排列。
-
-1. `role`（与类名不同时）、`id`（即 `testId`）、`label`、`hint`、容器自身的 `text`。
-2. `disabled`、`checked` 或 `unchecked`、`selected`、`focused`。全量模式额外显示 `hidden`、`offscreen` 和方向。
-3. 节点的动作，如 `click`、`longClick`、`setText`、`scroll`，随后是遮挡者和省略计数。`blocked?` 表示推断，`blocked` 表示未标记为推断。
-4. 计数依次为 `folded`、`hidden`、`below`、`above`、`left`、`right`、`offscreen`、`deeper`、`nodes`，零值省略。
-
-展示文字优先取非空 `text`，其次取 `value`。叶节点的文字放在冒号后的双引号字符串中，无文字时输出单独列表项。有子节点时将自身文字写入 `text="…"`，子节点另起层级。`label`、`hint`、`testId` 只作元数据。单个文本字段超过 160 个字符时保留前 160 个并追加 `…(len=N)`，全文见完整 JSON。
+依赖 YAML 解析的脚本须显式传入 `--format yaml`，成功时返回裸 YAML 1.2。顶层包括 `snapshotId`、`snapshotPath` 和 `tree`，按需附加 `hasWindowFocus`、`pages` 和 `truncated`。节点键、字段顺序、文本和计数见[现有 YAML 和 JSON](../architecture/tree-compression.md#现有-yaml-和-json)。
 
 ### iOS 遮挡证据
 
-Agent 默认用 YAML 中的 `@ref` 定位节点。`click` 表示控件具有点击能力，实际回调取决于命中结果和手势竞争。仅在裁剪后的目标区域被完全覆盖时显示 `blocked? by @N`。按引用执行 `muse tree @N --full --format json` 可以查看对应节点。局部覆盖保留原有可见状态。
+Agent 用快照中的 `@ref` 定位节点。`click` 表示控件具有点击能力，实际回调取决于命中结果和手势竞争。仅在裁剪后的目标区域被完全覆盖时标记遮挡。按引用执行 `muse tree @N --full --format json` 可以查看对应节点。局部覆盖保留原有可见状态。
 
 排查时，在目标节点的 JSON 中读取 [`ext.occlusion`](../architecture/ui-snapshot.md#ios-遮挡判断)。仅有遮挡证据时才提供此对象。`snapshotPath`、完整和压缩 JSON、按引用展开的子树均使用屏幕物理像素（px）。SDK 的原始几何与 `screen.unit` 一致，`mused` 在输出时统一换算。
 
@@ -83,7 +83,7 @@ Agent 默认用 YAML 中的 `@ref` 定位节点。`click` 表示控件具有点�
 
 ### SwiftUI 路径和手势
 
-默认 YAML 按 `@ref` 定位控件，省略坐标。使用 `muse tree @N --full --format json` 查看包含手势修饰器的完整子树。下列几何和距离均以 px 表示。
+紧凑文本与 YAML 按 `@ref` 定位控件，省略坐标。使用 `muse tree @N --full --format json` 查看包含手势修饰器的完整子树。下列几何和距离均以 px 表示。
 
 - `ext.hitPath` 保存屏幕路径。`clip` 是裁剪矩形，`evenOdd=true` 使用奇偶填充，否则使用非零环绕规则。`elements` 按顺序保存指令 `verb` 和绝对坐标数组 `coords`。每对数值为 x、y。`M` 移动至起点，`L` 连接直线，`Q` 和 `C` 依次给出一个或两个控制点以及终点，`Z` 闭合子路径且坐标为空。曲线坐标保留小数。
 - `coverage=path` 时，先检查点是否位于 `remaining` 内。目标有路径时还要落在目标的裁剪范围及填充区域内。按 `blockers[].byId` 展开遮挡者，排除落在上层路径裁剪范围及填充区域内的点。路径声明本身不产生 `click`。
@@ -91,7 +91,7 @@ Agent 默认用 YAML 中的 `@ref` 定位节点。`click` 表示控件具有点�
 
 ### 透明遮挡示例
 
-以下两段输出来自 [Flutter 设备报告的透明遮挡场景](../../e2e/mobileuse-flutter-demo-review.html#stack)中的同一份快照，路径以示例用户目录表示。实际查询时使用本次输出中 `blocked by` 后的引用。
+以下为 `muse tree --format yaml` 和完整 JSON 的对照，来自 [Flutter 设备报告的透明遮挡场景](../../e2e/mobileuse-flutter-demo-review.html#stack)中的同一份快照，路径以示例用户目录表示。实际查询时使用本次输出中 `blocked by` 后的引用。
 
 ```yaml
 snapshotId: snap_10

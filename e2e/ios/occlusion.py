@@ -11,7 +11,7 @@ from startup import BUILD
 def verify(muse, target, device, step):
     yaml = None
     if step == "initial":
-        yaml = muse("tree", *target)
+        yaml = muse("tree", "--format", "yaml", *target)
         snapshot = parse_snapshot(yaml)
         assert not any(key in yaml for key in ("bounds", "tested", "remaining", "occlusion"))
     else:

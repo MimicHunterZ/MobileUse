@@ -19,7 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "ios"))
 
-from session import CLI, output, parse_snapshot, wait_app, walk  # noqa: E402
+from session import CLI, output, parse_snapshot, raw_tree_output, wait_app, walk  # noqa: E402
 
 PM = os.environ.get("MUSE_IOS_FLUTTER_PM", "spm")
 if PM not in ("spm", "cocoapods"):
@@ -119,7 +119,7 @@ class Scene:
     def capture(self, key, evidence=None):
         deadline = time.monotonic() + 25.0
         while True:
-            result = self.muse.raw("tree", *self.target)
+            result = self.muse.raw("tree", "--format", "yaml", *self.target)
             if result.returncode == 0:
                 view = parse_snapshot(result.stdout)
                 full = json.loads(Path(view["snapshotPath"]).read_text())
@@ -158,7 +158,7 @@ def muse_cli_with_env():
         def muse(*args, exit_code=0):
             result = raw(*args)
             assert result.returncode == exit_code, (args, result.returncode, result.stdout)
-            if exit_code == 0 and args[0] == "tree" and "--format" not in args:
+            if exit_code == 0 and raw_tree_output(args):
                 return result.stdout
             body = json.loads(result.stdout)
             assert body["ok"] == (exit_code == 0), body
@@ -519,7 +519,7 @@ def verify_dual_and_restart(run):
     pending_error = None
     deadline = time.monotonic() + 25.0
     while True:
-        proc = run.muse.raw("tree", *run.target)
+        proc = run.muse.raw("tree", "--format", "yaml", *run.target)
         if proc.returncode != 0:
             body = json.loads(proc.stdout)
             err = body.get("error", {})

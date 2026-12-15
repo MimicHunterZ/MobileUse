@@ -153,10 +153,14 @@ export const LockListResultSchema = Type.Object(
 );
 export type LockListResult = Static<typeof LockListResultSchema>;
 
-export const TreeFormatSchema = Type.Union([Type.Literal("yaml"), Type.Literal("json")], {
-  $id: "TreeFormat",
-});
+export const TreeFormatSchema = Type.Union(
+  [Type.Literal("yaml"), Type.Literal("json"), Type.Literal("text")],
+  {
+    $id: "TreeFormat",
+  },
+);
 export type TreeFormat = Static<typeof TreeFormatSchema>;
+export const DEFAULT_TREE_FORMAT = "text" satisfies TreeFormat;
 
 export const TreeGetParamsSchema = Type.Object(
   {
@@ -182,6 +186,17 @@ export const TreeGetYamlResultSchema = Type.Object(
   { $id: "TreeGetYamlResult", ...strict },
 );
 export type TreeGetYamlResult = Static<typeof TreeGetYamlResultSchema>;
+
+export const TreeGetTextResultSchema = Type.Object(
+  {
+    snapshotId: Type.String(),
+    snapshotPath: Type.String(),
+    text: Type.String(),
+    truncated: Type.Optional(Type.Boolean()),
+  },
+  { $id: "TreeGetTextResult", ...strict },
+);
+export type TreeGetTextResult = Static<typeof TreeGetTextResultSchema>;
 
 /** Non-zero fold/omit counts of one displayed node, mirroring the `+N ...` markers of the YAML view. */
 export const TreeCountersSchema = Type.Object(

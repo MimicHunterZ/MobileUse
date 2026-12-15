@@ -25,7 +25,7 @@ def write(path, data):
 
 
 def capture(device, folder, muse, target, scene, key):
-    yaml = muse("tree", *target)
+    yaml = muse("tree", "--format", "yaml", *target)
     (folder / f"{key}.yaml").write_text(yaml)
     view = parse_snapshot(yaml)
     path = Path(view["snapshotPath"])

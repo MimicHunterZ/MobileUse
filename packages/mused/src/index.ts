@@ -30,6 +30,7 @@ export {
   type DisplayNode,
   type JsonTreeNode,
   serializeTreeJson,
+  serializeTreeText,
   serializeTreeYaml,
   type TreeSnapshot,
   truncateText,

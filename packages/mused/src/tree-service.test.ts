@@ -1,7 +1,12 @@
 import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { serializeTreeJson, serializeTreeYaml, subtree } from "./tree-service.ts";
+import {
+  serializeTreeJson,
+  serializeTreeText,
+  serializeTreeYaml,
+  subtree,
+} from "./tree-service.ts";
 
 const baseScreen = {
   width: 1080,
@@ -507,5 +512,184 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     expect(yaml).toContain("DecorView @1 [blocked? by @30, +2 nodes]");
     const json = serializeTreeJson("snap_09", raw);
     expect(json.counters).toEqual({ "@1": { nodes: 2 } });
+  });
+});
+
+describe("snapshot grouping and compact text", () => {
+  function sample(...children: RawNode[]): UiGetTreeResult {
+    return { screen: baseScreen, roots: [makeNode({ id: 1, simpleName: "Root", children })] };
+  }
+
+  function card(id: number, x: number): RawNode {
+    const bounds = { x, y: 0, width: 100, height: 100 };
+    return makeNode({
+      id,
+      simpleName: "Card",
+      bounds,
+      children: [
+        makeNode({
+          id: id + 1,
+          simpleName: "Layout",
+          bounds,
+          children: [
+            makeNode({ id: id + 2, simpleName: "Image", label: "Media", testId: "photo" }),
+            makeNode({
+              id: id + 3,
+              simpleName: "Title",
+              text: `Title ${id}`,
+              testId: `title_${id}`,
+            }),
+            makeNode({ id: id + 4, simpleName: "Decoration", visibility: { kind: "hidden" } }),
+          ],
+        }),
+      ],
+    });
+  }
+
+  it("restores equal-bounds outer groups for touching rows before counting and applying depth", () => {
+    const raw = sample(card(10, 0), card(20, 100));
+    const original = structuredClone(raw);
+    const json = serializeTreeJson("snap", raw);
+    expect(json.tree[0]?.children?.map((c) => [c.id, c.children?.map((t) => t.id)])).toEqual([
+      [10, [12, 13]],
+      [20, [22, 23]],
+    ]);
+    expect(json.counters).toEqual({
+      "@10": { folded: 1, hidden: 1 },
+      "@20": { folded: 1, hidden: 1 },
+    });
+    expect(serializeTreeText("snap", raw, { depth: 2 })).toContain(
+      "Card @10 +1 hidden +2 deeper\n  Card @20 +1 hidden +2 deeper",
+    );
+    expect(serializeTreeText("snap", raw, { full: true })).toContain("Layout @11");
+    expect(serializeTreeYaml("snap", raw)).toContain("Card @20");
+    expect(raw).toEqual(original);
+  });
+
+  it("requires both spatial separation and ordered structure on the same pair", () => {
+    const other = card(30, 150);
+    other.children?.[0]?.children?.reverse();
+    const raw = sample(card(10, 0), card(20, 25), other);
+    expect(serializeTreeText("snap", raw)).not.toContain("Card @");
+    const different = { ...card(30, 100), className: "other.Card" };
+    expect(serializeTreeText("snap", sample(card(10, 0), different))).not.toContain("Card @");
+    expect(
+      serializeTreeText(
+        "snap",
+        sample(
+          card(10, 0),
+          makeNode({ id: 40, simpleName: "Group", role: "group", children: [card(20, 100)] }),
+        ),
+      ),
+    ).not.toContain("Card @");
+  });
+
+  it("shares exact per-class fields once and recalculates them for subtrees and depth", () => {
+    const label = `Image "@22"\n${"共享".repeat(90)}`;
+    const raw = sample(
+      ...[2, 3, 4].map((id) =>
+        makeNode({
+          id,
+          simpleName: "Photo",
+          label,
+          testId: `item_${id}`,
+          actions: ["click", "longClick"],
+          text: "@8",
+        }),
+      ),
+    );
+    const text = serializeTreeText("snap", raw);
+    expect(text).toContain(
+      `common:\n  Photo label=${JSON.stringify(label)} click longClick\ntree:\nRoot @1\n  Photo @2 id=item_2 "@8"`,
+    );
+    expect(text.split("共享").length - 1).toBe(90);
+    const part = serializeTreeText("snap", subtree(raw, 2), { explicitRoot: true });
+    expect(part).not.toContain("common:");
+    expect(part).toContain(
+      `Photo @2 id=item_2 label=${JSON.stringify(label)} click longClick "@8"`,
+    );
+    expect(serializeTreeText("snap", raw, { depth: 1 })).not.toContain("common:");
+    const extra = makeNode({ id: 6, simpleName: "Photo", className: "other.Photo", label });
+    raw.roots[0]?.children?.push(extra);
+    expect(serializeTreeText("snap", raw)).not.toContain("common:");
+  });
+
+  it("keeps fields inline if the header costs more, long prefixes match, or actions differ", () => {
+    const short = sample(
+      ...[2, 3, 4, 5, 6].map((id) =>
+        makeNode({ id, simpleName: "ElevatedButton", actions: ["click"] }),
+      ),
+    );
+    expect(serializeTreeText("snap", short)).not.toContain("common:");
+    const prefix = "a".repeat(161);
+    const raw = sample(
+      ...[2, 3, 4].map((id) =>
+        makeNode({
+          id,
+          simpleName: "X",
+          label: prefix + id,
+          actions: id === 2 ? ["click", "longClick"] : ["longClick", "click"],
+        }),
+      ),
+    );
+    expect(serializeTreeText("snap", raw)).not.toContain("common:");
+  });
+
+  it("keeps each blocker confidence and only shares a unique repeated byId", () => {
+    const blocked = (id: number, byId: number) =>
+      makeNode({
+        id,
+        simpleName: "Control",
+        visibility: { kind: "blocked", byName: "Overlay", byId, inferred: id === 2 },
+      });
+    const hidden = makeNode({ id: 8, simpleName: "Overlay", visibility: { kind: "hidden" } });
+    const raw = sample(blocked(2, 8), blocked(3, 8), hidden);
+    expect(serializeTreeText("snap", raw)).toContain(
+      "blocker: @8\ntree:\nRoot @1 +1 hidden\n  Control @2 blocked?\n  Control @3 blocked\n",
+    );
+    expect(serializeTreeText("snap", subtree(raw, 2), { explicitRoot: true })).toContain(
+      "Control @2 blocked? by @8",
+    );
+    expect(serializeTreeText("snap", raw, { full: true })).toContain("Overlay @8 hidden");
+    expect(
+      serializeTreeText("snap", sample(blocked(2, 8), blocked(3, 9), blocked(4, 8))),
+    ).toContain(
+      "Control @2 blocked? by @8\n  Control @3 blocked by @9\n  Control @4 blocked by @8",
+    );
+  });
+
+  it("preserves independent state and gesture references without inventing actions", () => {
+    const raw = sample(
+      makeNode({ id: 2, simpleName: "Bar", text: "一季度", value: "40/100" }),
+      makeNode({ id: 3, simpleName: "Switch", state: { enabled: true, checked: false } }),
+      makeNode({ id: 4, simpleName: "Row", state: { enabled: true, selected: true } }),
+      makeNode({ id: 5, simpleName: "Field", state: { enabled: true, focused: true } }),
+      makeNode({
+        id: 6,
+        simpleName: "Binding",
+        ext: { gesture: { priority: "default", tree: { kind: "tap", count: 2 } } },
+      }),
+      makeNode({ id: 7, simpleName: "List", state: { enabled: true, scrollable: true } }),
+      makeNode({
+        id: 8,
+        simpleName: "Compose.Button",
+        origin: "compose",
+        role: "Button",
+        value: "on",
+      }),
+      makeNode({ id: 9, simpleName: "Item", role: "group", text: "same", value: "same" }),
+    );
+    expect(serializeTreeText("snap", raw)).toBe(`snapshotId: snap
+tree:
+Root @1
+  Bar @2 value="40/100" "一季度"
+  Switch @3 unchecked
+  Row @4 selected
+  Field @5 focused
+  Binding @6 gesture=tap
+  List @7 scrollable
+  Compose.Button @8 value="on"
+  Item @9 role=group "same"
+`);
   });
 });

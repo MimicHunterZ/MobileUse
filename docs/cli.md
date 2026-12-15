@@ -34,7 +34,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 
 **节点引用**。无引用的 `tree` 刷新快照，请求 SDK 前作废旧引用。`tree @ref` 和 `find` 读取同一份完整树。没有快照时 `find` 会先采集。使用 `snapshotPath` 查看完整 JSON。文件保留、错误码和示例见 [tree 命令契约](commands/tree.md)。
 
-**节点文本**。展示时优先使用自身 `text`，其次使用 `value`。`label`、`hint` 和 `testId` 分别对应 YAML 的 `label`、`hint`、`id`。框架差异见[字段来源](architecture/ui-snapshot.md#字段来源)。
+**节点文本**。展示规则见[节点文本与元数据](architecture/tree-compression.md#现有-yaml-和-json)，框架差异见[字段来源](architecture/ui-snapshot.md#字段来源)。
 
 ## 4. 命令
 
@@ -67,7 +67,7 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 
 | 命令 | 说明 |
 |---|---|
-| `muse tree [@ref] [--full] [--depth N] [--format yaml\|json]` | 节点树快照；无 `@ref` 时采集全新冻结快照，给出 `@ref` 时直接从当前完整快照缓存展开该子树。默认压缩并输出**裸 YAML**（含 `snapshotId`、`snapshotPath`，用简短类名 + `@ref`，不输出坐标），`--format json` 输出统一 JSON 信封，`--full` 不压缩；规则与实现细节见 [commands/tree.md](commands/tree.md) |
+| `muse tree [@ref] [--full] [--depth N] [--format yaml\|json\|text]` | 节点树快照；无 `@ref` 时采集全新冻结快照，给出 `@ref` 时直接从当前完整快照缓存展开该子树。默认压缩并输出**紧凑文本**（含 `snapshotId`、`snapshotPath`，用简短类名 + `@ref`，不输出坐标），`--format yaml` 输出裸 YAML，`--format json` 输出统一 JSON 信封，`--full` 不压缩；详见[命令契约](commands/tree.md)和[单次快照压缩](architecture/tree-compression.md) |
 | `muse find [text] [--class C] [--id ID] [--exact]` | 在当前快照的**完整树**上搜索，压缩掉的节点也能搜到；至少提供一个条件，多个条件为 AND。`text` 匹配 `text` / `hint` / `label` / `value`，默认不区分大小写的子串匹配，`--exact` 改为全等；`--class` 全等匹配简短或完整类名；`--id` 全等匹配 `testId`。直接查 `mused` 当前快照缓存（仅尚无快照时首次自动拍一份），命中多个全部返回，输出格式见 §5 |
 | （规划）`muse props <@ref>` | 节点的完整属性（不压缩，含统一像素坐标 `bounds` 与各 Provider 的扩展属性） |
 | （规划）`muse screenshot [-o file]` | 全屏截图；默认落盘到 `~/.mobileuse/artifacts/`（由 `mused` 滚动清理）并返回文件路径；Android `FLAG_SECURE` 页面返回明确错误 |
@@ -114,9 +114,9 @@ Agent 推荐用法：`lock` 之后 `export MUSE_LOCK=<id>`，后续命令都不�
 
 ## 5. 输出与退出码
 
-常规命令成功时及所有命令失败时使用 JSON 信封，错误码位于 `error.code`。`muse tree` 成功时默认输出裸 YAML，省略坐标和 App 信息。使用 `--format json` 可获得 JSON 信封。
+常规命令成功时及所有命令失败时使用 JSON 信封，错误码位于 `error.code`。`muse tree` 成功时默认输出[紧凑文本](architecture/tree-compression.md#紧凑文本)，省略坐标和 App 信息。解析 YAML 的调用方请显式传入 `--format yaml`。`--format json` 输出 JSON 信封。
 
-以下 `tree` 和 `find` 示例取自 [Android 设备报告 B09](../e2e/mobileuse-android-demo-review.html#B09) 的同一份快照，路径以示例用户目录表示。执行 `muse tree` 得到压缩树。
+以下 `tree` 和 `find` 示例取自 [Android 设备报告 B09](../e2e/mobileuse-android-demo-review.html#B09) 的同一份快照，路径以示例用户目录表示。执行 `muse tree --format yaml` 得到以下压缩树。
 
 ```yaml
 snapshotId: snap_53

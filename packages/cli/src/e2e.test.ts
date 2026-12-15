@@ -234,6 +234,12 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       await request(
         DaemonMethod.TREE_GET,
         protocol.TreeGetParamsSchema,
+        { lock, format: "text" },
+        protocol.TreeGetTextResultSchema,
+      );
+      await request(
+        DaemonMethod.TREE_GET,
+        protocol.TreeGetParamsSchema,
         { lock, format: "json" },
         protocol.TreeGetJsonResultSchema,
       );
@@ -265,13 +271,13 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       const result = await runCli(args, { paths, env });
       expect(result.exitCode, result.stdout).toBe(0);
       const view =
-        args[0] === "tree" && !args.includes("--format")
+        args[0] === "tree" && args.includes("yaml")
           ? parseYaml(result.stdout)
           : JSON.parse(result.stdout).data;
       checkSnapshot(view, args);
       return view;
     };
-    const compact = await run("tree");
+    const compact = await run("tree", "--format", "yaml");
     const { snapshotId, snapshotPath } = compact;
     const saved = readFileSync(snapshotPath, "utf8");
     const full = JSON.parse(saved);
@@ -354,8 +360,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(appsRes.exitCode).toBe(0);
     expect(JSON.parse(appsRes.stdout).data.apps[0].target).toBe("emulator-5554/com.example.demo");
 
-    // 6. tree (raw YAML default) using MUSE_LOCK env
-    const treeRes = await run(["tree"], { MUSE_LOCK: lockId });
+    const treeRes = await run(["tree", "--format", "yaml"], { MUSE_LOCK: lockId });
     expect(treeRes.exitCode).toBe(0);
     const parsedYaml = parseYaml(treeRes.stdout) as { snapshotId: string; tree: unknown[] };
     expect(parsedYaml.snapshotId).toBe("snap_01");
@@ -365,11 +370,16 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(treeRes.stdout).not.toContain("bounds");
 
     // 7. subtree + --full
-    const subRes = await run(["tree", "@5", "--full", "--lock", lockId]);
+    const subRes = await run(["tree", "@5", "--full", "--format", "yaml", "--lock", lockId]);
     expect(subRes.exitCode).toBe(0);
     expect(subRes.stdout).toContain("snapshotId: snap_01");
     expect(subRes.stdout).toContain("LinearLayout @5 [click]:");
 
+    const text = await run(["tree", "@5", "--format", "text", "--lock", lockId]);
+    expect(await run(["tree", "@5", "--lock", lockId])).toEqual(text);
+    expect(text.exitCode).toBe(0);
+    expect(text.stdout).toContain("snapshotId: snap_01");
+    expect(text.stdout).toContain('tree:\nLinearLayout @5 click\n  TextView @6 "登录"\n');
     expect(captures).toBe(1);
 
     // 8. --format json

@@ -40,7 +40,7 @@ def verify_rpc(device, bundle, pid):
 
 def verify(muse, target, pid):
     def read():
-        yaml = muse("tree", *target)
+        yaml = muse("tree", "--format", "yaml", *target)
         view = parse_snapshot(yaml)
         snapshot = json.loads(Path(view["snapshotPath"]).read_text())
         assert view["snapshotId"] == snapshot["snapshotId"] and "truncated" not in snapshot

@@ -11,6 +11,18 @@ import type {
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { Document, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 
+import {
+  buildDisplayTree,
+  type DisplayNode,
+  gestureBinding,
+  type TreeCounters,
+  type TreeOptions,
+} from "./tree-compression.ts";
+
+export { buildDisplayTree, type DisplayNode } from "./tree-compression.ts";
+
+export { serializeTreeText } from "./tree-text.ts";
+
 const MAX_TEXT_CHARS = 160;
 export interface TreeSnapshot {
   snapshotId: string;
@@ -37,52 +49,7 @@ export function subtree(raw: UiGetTreeResult, ref: number): UiGetTreeResult {
       kind: "node",
       ref: `@${ref}`,
     });
-  return { screen: raw.screen, roots: [root], pages: raw.pages };
-}
-
-interface TreeCounters {
-  folded: number;
-  hidden: number;
-  below: number;
-  above: number;
-  left: number;
-  right: number;
-  offscreen: number;
-  deeper: number;
-  collapsedNodes: number;
-}
-
-function emptyCounters(): TreeCounters {
-  return {
-    folded: 0,
-    hidden: 0,
-    below: 0,
-    above: 0,
-    left: 0,
-    right: 0,
-    offscreen: 0,
-    deeper: 0,
-    collapsedNodes: 0,
-  };
-}
-
-function mergeCounters(target: TreeCounters, source: TreeCounters): void {
-  target.folded += source.folded;
-  target.hidden += source.hidden;
-  target.below += source.below;
-  target.above += source.above;
-  target.left += source.left;
-  target.right += source.right;
-  target.offscreen += source.offscreen;
-  target.deeper += source.deeper;
-  target.collapsedNodes += source.collapsedNodes;
-}
-
-export interface DisplayNode {
-  node: RawNode;
-  counters: TreeCounters;
-  collapsedBlocked: boolean;
-  children: DisplayNode[];
+  return { ...raw, roots: [root] };
 }
 
 export function truncateText(raw: string, limit = MAX_TEXT_CHARS): string {
@@ -101,232 +68,6 @@ function getDisplayText(node: RawNode): string | undefined {
     }
   }
   return undefined;
-}
-
-function isStructuralNode(
-  node: RawNode,
-  isRoot: boolean,
-  parentOrigin: string | undefined,
-): boolean {
-  if (isRoot) return true;
-  if (node.state.scrollable) return true;
-  if (parentOrigin !== undefined && node.origin !== parentOrigin) return true;
-  const roleLower = node.role?.toLowerCase();
-  if (roleLower === "dialog" || roleLower === "tab" || roleLower === "tablist") {
-    return true;
-  }
-  if (/(Dialog|Popup|TabLayout|TabBar|WebView)/.test(node.simpleName)) {
-    return true;
-  }
-  return false;
-}
-
-function collectPageAnchorIds(pages?: readonly PageNode[], into = new Set<number>()): Set<number> {
-  if (!pages) return into;
-  for (const page of pages) {
-    if (page.rootId !== undefined) into.add(page.rootId);
-    if (page.children) collectPageAnchorIds(page.children, into);
-  }
-  return into;
-}
-
-function shouldKeepNode(
-  node: RawNode,
-  isRoot: boolean,
-  parentOrigin: string | undefined,
-  pageAnchorIds: ReadonlySet<number>,
-  parentDisabled: boolean,
-): boolean {
-  if (isRoot) return true;
-  if (pageAnchorIds.has(node.id)) return true;
-  if (node.role === "group" || (!node.state.enabled && !parentDisabled)) return true;
-  if (node.actions.length > 0) return true;
-  if (getDisplayText(node) !== undefined) return true;
-  if (node.label !== undefined && node.label.length > 0) return true;
-  if (node.hint !== undefined && node.hint.length > 0) return true;
-  if (isStructuralNode(node, isRoot, parentOrigin)) return true;
-  if (node.visibility?.kind === "blocked") return true;
-  return false;
-}
-
-function countVisibleSubtreeNodes(node: RawNode): number {
-  let count = 0;
-  for (const child of node.children ?? []) {
-    const vis = child.visibility?.kind;
-    if (vis === "hidden" || vis === "offscreen") continue;
-    count += 1 + countVisibleSubtreeNodes(child);
-  }
-  return count;
-}
-
-function countDisplaySubtree(nodes: readonly DisplayNode[]): number {
-  let total = 0;
-  for (const item of nodes) {
-    total += 1 + countDisplaySubtree(item.children);
-  }
-  return total;
-}
-
-interface ReduceOutcome {
-  kept: DisplayNode[];
-  counters: TreeCounters;
-}
-
-function reduceNode(
-  node: RawNode,
-  isRoot: boolean,
-  isExplicitRoot: boolean,
-  parentScrollable: boolean,
-  parentOrigin: string | undefined,
-  full: boolean,
-  pageAnchorIds: ReadonlySet<number>,
-  parentDisabled: boolean,
-): ReduceOutcome {
-  const counters = emptyCounters();
-  const inDisabled = parentDisabled || !node.state.enabled;
-
-  if (full) {
-    const children: DisplayNode[] = [];
-    for (const child of node.children ?? []) {
-      const sub = reduceNode(
-        child,
-        false,
-        false,
-        Boolean(node.state.scrollable),
-        node.origin,
-        true,
-        pageAnchorIds,
-        inDisabled,
-      );
-      children.push(...sub.kept);
-    }
-    return {
-      kept: [{ node, counters, collapsedBlocked: false, children }],
-      counters: emptyCounters(),
-    };
-  }
-
-  // Explicit @ref root is always retained even if hidden or pure layout.
-  if (!isExplicitRoot && node.visibility?.kind === "hidden") {
-    counters.hidden += 1;
-    return { kept: [], counters };
-  }
-
-  // Whole-layer blocked modal collapse (window root or container marked blocked with children).
-  if (
-    !isExplicitRoot &&
-    node.visibility?.kind === "blocked" &&
-    (node.children?.length ?? 0) > 0 &&
-    (isRoot || node.actions.length === 0)
-  ) {
-    const collapsedCount = countVisibleSubtreeNodes(node);
-    const nodeCounters = emptyCounters();
-    nodeCounters.collapsedNodes = collapsedCount;
-    return {
-      kept: [{ node, counters: nodeCounters, collapsedBlocked: true, children: [] }],
-      counters: emptyCounters(),
-    };
-  }
-
-  // Post-order traverse children first.
-  const keptChildren: DisplayNode[] = [];
-  const childCounters = emptyCounters();
-  const inScrollable = parentScrollable || Boolean(node.state.scrollable);
-
-  for (const child of node.children ?? []) {
-    const sub = reduceNode(
-      child,
-      false,
-      false,
-      inScrollable,
-      node.origin,
-      false,
-      pageAnchorIds,
-      inDisabled,
-    );
-    keptChildren.push(...sub.kept);
-    mergeCounters(childCounters, sub.counters);
-  }
-
-  // An offscreen view can draw descendants outside its bounds when it does not clip.
-  if (!isExplicitRoot && node.visibility?.kind === "offscreen") {
-    if (parentScrollable && node.visibility.direction) {
-      counters[node.visibility.direction] += 1;
-    } else {
-      counters.offscreen += 1;
-    }
-    if (keptChildren.length > 0) mergeCounters(counters, childCounters);
-    return { kept: keptChildren, counters };
-  }
-
-  // Keep if explicit root or meets keep criteria.
-  if (isExplicitRoot || shouldKeepNode(node, isRoot, parentOrigin, pageAnchorIds, parentDisabled)) {
-    return {
-      kept: [{ node, counters: childCounters, collapsedBlocked: false, children: keptChildren }],
-      counters: emptyCounters(),
-    };
-  }
-
-  // Fold pure layout wrapper, lifting kept children & accumulating folded count.
-  childCounters.folded += 1;
-  return {
-    kept: keptChildren,
-    counters: childCounters,
-  };
-}
-
-function applyDepthLimit(
-  nodes: DisplayNode[],
-  currentDepth: number,
-  maxDepth: number,
-): DisplayNode[] {
-  return nodes.map((item) => {
-    if (currentDepth >= maxDepth) {
-      const dropped = countDisplaySubtree(item.children);
-      if (dropped > 0) {
-        return {
-          ...item,
-          counters: { ...item.counters, deeper: item.counters.deeper + dropped },
-          children: [],
-        };
-      }
-      return { ...item, children: [] };
-    }
-    return {
-      ...item,
-      children: applyDepthLimit(item.children, currentDepth + 1, maxDepth),
-    };
-  });
-}
-
-export function buildDisplayTree(
-  raw: UiGetTreeResult,
-  options: { full?: boolean; depth?: number; explicitRoot?: boolean } = {},
-): DisplayNode[] {
-  const full = Boolean(options.full);
-  const explicitRoot = Boolean(options.explicitRoot);
-  const pageAnchorIds = collectPageAnchorIds(raw.pages);
-  let result: DisplayNode[] = [];
-
-  for (const root of raw.roots) {
-    const reduced = reduceNode(
-      root,
-      true,
-      explicitRoot,
-      false,
-      undefined,
-      full,
-      pageAnchorIds,
-      false,
-    );
-    result.push(...reduced.kept);
-  }
-
-  if (options.depth !== undefined) {
-    result = applyDepthLimit(result, 1, options.depth);
-  }
-
-  return result;
 }
 
 function quoteMetaValue(value: string): string {
@@ -473,7 +214,7 @@ function buildYamlPageNode(page: PageNode): YAMLMap | Scalar {
 export function serializeTreeYaml(
   snapshotId: string,
   raw: UiGetTreeResult,
-  options: { full?: boolean; depth?: number; explicitRoot?: boolean; snapshotPath?: string } = {},
+  options: TreeOptions & { snapshotPath?: string } = {},
 ): string {
   const full = Boolean(options.full);
   const displayRoots = buildDisplayTree(raw, options);
@@ -558,7 +299,8 @@ function toJsonTreeNode(display: DisplayNode, screen: ScreenInfo): JsonTreeNode 
     bounds: scaleRectToPixels(display.node.bounds, screen),
   };
   if (screen.unit === "pt" && out.ext) {
-    const { occlusion, hitPath, gesture } = out.ext;
+    const { occlusion, hitPath } = out.ext;
+    const gesture = gestureBinding(out);
     if (occlusion || hitPath || gesture) out.ext = { ...out.ext };
     if (occlusion) {
       out.ext.occlusion = {
@@ -609,7 +351,7 @@ function scaleScreenToPixels(screen: ScreenInfo): ScreenInfo {
 export function serializeTreeJson(
   snapshotId: string,
   raw: UiGetTreeResult,
-  options: { full?: boolean; depth?: number; explicitRoot?: boolean } = {},
+  options: TreeOptions = {},
 ): {
   snapshotId: string;
   screen: ScreenInfo;

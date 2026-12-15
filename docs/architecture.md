@@ -8,8 +8,9 @@ MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android �
 |---|---|
 | 采集时序、节点模型、窗口、混排、坐标和引用 | [UI 快照架构](architecture/ui-snapshot.md) |
 | 引擎就绪、Dart 采集、PlatformView 回挂 | [Flutter 快照架构](architecture/flutter.md) |
-| 参数、压缩、文件与错误 | [tree 命令契约](commands/tree.md) |
-| 方案取舍和实验依据 | [架构决策](adr/)、[Flutter 调研](research/flutter.md) |
+| 展示树归约、分组与文本去重 | [单次快照压缩](architecture/tree-compression.md) |
+| 参数、文件与错误 | [tree 命令契约](commands/tree.md) |
+| 方案取舍和实验依据 | [架构决策](adr/)、[Flutter 调研](research/flutter.md)、[快照展示压缩调研](research/tree-output.md) |
 
 ## 1. 进程与职责
 
@@ -34,7 +35,7 @@ flowchart TB
     end
 ```
 
-- **`muse`** 每次调用启动一个短进程，解析命令和选项，打印结构化结果。常规命令使用 JSON 信封。`tree` 默认输出带 `snapshotId` 和 `snapshotPath` 的裸 YAML。
+- **`muse`** 每次调用启动一个短进程，解析命令和选项，打印结构化结果。常规命令使用 JSON 信封。`tree` 默认输出带 `snapshotId` 和 `snapshotPath` 的紧凑文本。
 - **`mused`** 跨命令维护连接、设备锁、编号和当前快照。它处理通用的树查询、压缩、文件保存与搜索，框架差异留在 SDK。
 - **App SDK** 随 Debug 构建接入，在应用进程内读取窗口、视图和框架子树，返回一次完整的 `ui.getTree` 结果。接入边界见 [ADR 0004](adr/0004-build-only-integration.md)，控件能力识别规则见 [ADR 0006](adr/0006-control-capabilities.md)。
 

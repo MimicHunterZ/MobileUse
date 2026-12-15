@@ -10,6 +10,7 @@ import {
   DaemonMethod,
   type DaemonStatusResult,
   type DaemonStopResult,
+  DEFAULT_TREE_FORMAT,
   type DevicesListResult,
   EmptyParamsSchema,
   type FindParams,
@@ -30,6 +31,7 @@ import {
   type TreeGetJsonResult,
   type TreeGetParams,
   TreeGetParamsSchema,
+  type TreeGetTextResult,
   type TreeGetYamlResult,
   validateSchema,
 } from "@mimichunterz/mobileuse-protocol";
@@ -42,7 +44,12 @@ import { LockManager } from "./lock-manager.ts";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
 import { type ConnectedApp, Registry } from "./registry.ts";
 import { SimctlBackend } from "./simctl-backend.ts";
-import { serializeTreeJson, serializeTreeYaml, type TreeSnapshot } from "./tree-service.ts";
+import {
+  serializeTreeJson,
+  serializeTreeText,
+  serializeTreeYaml,
+  type TreeSnapshot,
+} from "./tree-service.ts";
 
 export const MUSED_VERSION = "0.1.0";
 
@@ -198,6 +205,7 @@ export class MusedServer {
     | LockView
     | LockReleaseResult
     | LockListResult
+    | TreeGetTextResult
     | TreeGetYamlResult
     | TreeGetJsonResult
     | FindResult
@@ -356,10 +364,10 @@ export class MusedServer {
     params: TreeGetParams,
     timeoutMs: number,
     signal: AbortSignal,
-  ): Promise<TreeGetYamlResult | TreeGetJsonResult> {
+  ): Promise<TreeGetYamlResult | TreeGetTextResult | TreeGetJsonResult> {
     const { rootId, depth } = params;
     const full = params.full === true;
-    const format = params.format ?? "yaml";
+    const format = params.format ?? DEFAULT_TREE_FORMAT;
 
     return this.withApp(params, signal, async (app) => {
       const {
@@ -375,7 +383,9 @@ export class MusedServer {
       return {
         snapshotId,
         snapshotPath,
-        yaml: serializeTreeYaml(snapshotId, tree, options),
+        ...(format === "text"
+          ? { text: serializeTreeText(snapshotId, tree, options) }
+          : { yaml: serializeTreeYaml(snapshotId, tree, options) }),
         ...(tree.truncated ? { truncated: true } : {}),
       };
     });

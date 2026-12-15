@@ -28,7 +28,7 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 ## 查询
 
-取得设备锁后运行 `muse tree`，读取 YAML 中的 `snapshotId` 和 `snapshotPath`。压缩树保留业务分组、独立动作和禁用控件。`+N folded` 表示已折叠的节点数。使用 `muse find --class InkWell` 搜索内部节点，将结果里的引用传给 `muse tree @ref --full`。三个视图共用相同的快照和编号。
+取得设备锁后运行 `muse tree --format yaml`，读取 YAML 中的 `snapshotId` 和 `snapshotPath`。压缩树保留业务分组、独立动作和禁用控件。`+N folded` 表示已折叠的节点数。使用 `muse find --class InkWell` 搜索内部节点，将结果里的引用传给 `muse tree @ref --full`。三个视图共用相同的快照和编号。
 
 执行不带引用的 `muse tree` 会请求刷新。排队或查找 App 期间取消请求，旧引用仍有效。刷新开始后的失效规则见 [引用与文件](../../docs/commands/tree.md#2-引用与文件)。
 

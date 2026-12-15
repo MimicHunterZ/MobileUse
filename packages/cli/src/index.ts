@@ -2,6 +2,7 @@ import { getDaemonMetadata, type MusePaths, parseDurationMs } from "@mimichunter
 import {
   type AppsListParams,
   DaemonMethod,
+  DEFAULT_TREE_FORMAT,
   type FindParams,
   type JsonValue,
   type LockAcquireParams,
@@ -180,7 +181,7 @@ export async function runCli(
                 "lock [--ttl 10m] [--note <text>]",
                 "unlock [--force]",
                 "locks",
-                "tree [@ref] [--full] [--depth N] [--format yaml|json]",
+                "tree [@ref] [--full] [--depth N] [--format yaml|json|text]",
                 "find [text] [--class C] [--id ID] [--exact]",
               ],
             },
@@ -350,11 +351,11 @@ export async function runCli(
           }
           const rootId = refArg ? parseNodeRef(refArg) : undefined;
           const full = flags.get("full") === true;
-          const formatRaw = getStringFlag(flags, "format") ?? "yaml";
-          if (formatRaw !== "yaml" && formatRaw !== "json") {
+          const formatRaw = getStringFlag(flags, "format") ?? DEFAULT_TREE_FORMAT;
+          if (formatRaw !== "yaml" && formatRaw !== "json" && formatRaw !== "text") {
             throw new RpcProtocolError(
               "INVALID_ARGS",
-              `Invalid --format "${formatRaw}": expected yaml or json`,
+              `Invalid --format "${formatRaw}": expected yaml, json or text`,
             );
           }
           const depthRaw = getStringFlag(flags, "depth");
@@ -386,19 +387,19 @@ export async function runCli(
             { timeoutMs },
           );
 
-          if (formatRaw === "yaml") {
+          if (formatRaw !== "json") {
             if (
               !data ||
               typeof data !== "object" ||
               Array.isArray(data) ||
-              typeof data.yaml !== "string"
+              typeof data[formatRaw] !== "string"
             ) {
               throw new RpcProtocolError(
                 "PROTOCOL_MISMATCH",
-                "mused tree.get did not return YAML payload",
+                `mused tree.get did not return ${formatRaw} payload`,
               );
             }
-            return { exitCode: 0, stdout: data.yaml };
+            return { exitCode: 0, stdout: data[formatRaw] };
           }
           break;
         }

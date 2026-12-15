@@ -160,13 +160,13 @@ iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk
 
 [无障碍容器](../../sdk/ios/Sources/MobileUseUIKit/AccessibilityElements.swift) 优先读取非空的 `accessibilityElements`，否则按索引读取。虚拟节点标记 `origin=a11y`，`source` 记录读取方式。采集器按对象身份去重，跳过已由视图树负责的 `UIView`。
 
-采集器按当前屏幕方向将视图边界转换为屏幕坐标，包含窗口偏移、滚动和变换。首个窗口的非零原点写入 `screen.windowOrigin`。原始单位为 pt，`mused` 将完整 JSON 换算为 px。隐藏或完全透明的视图及其后代标记 `hidden`。屏幕、窗口和启用 `clipsToBounds` 的祖先共同限定裁剪区。非空矩形完全在裁剪区外时标记 `offscreen`，部分可见时保留原始边界。未裁剪的父视图即使在视口外，后代也可能可见，展示规则见 [tree 压缩与深度](../commands/tree.md#3-压缩与深度)。
+采集器按当前屏幕方向将视图边界转换为屏幕坐标，包含窗口偏移、滚动和变换。首个窗口的非零原点写入 `screen.windowOrigin`。原始单位为 pt，`mused` 将完整 JSON 换算为 px。隐藏或完全透明的视图及其后代标记 `hidden`。屏幕、窗口和启用 `clipsToBounds` 的祖先共同限定裁剪区。非空矩形完全在裁剪区外时标记 `offscreen`，部分可见时保留原始边界。未裁剪的父视图即使在视口外，后代也可能可见，展示规则见 [可见性、计数与深度](tree-compression.md#可见性计数与深度)。
 
 ### SwiftUI
 
 [SwiftUIProvider](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 作为内置 `NodeProvider` 接入 `UIKitSnapshot`，从已挂载的 `_UIHostingView` 读取调试记录，内部拆分为解析器（`SwiftUIParser` 产出只读 `ParsedSwiftUINode`）、外部挂载表（`SwiftUIMounts`）与冻结器（`SwiftUIFreezer`），按原有层级生成 `origin=swiftui` 的子树，与 UIKit 共用 `NodeRegistry` 编号和屏幕坐标。文字和无障碍标签保留在 `Text` 节点上，标识写入 `testId`。同名文字各自拥有独立引用。
 
-采集器根据同一记录中的手势和动作识别按钮，优先将 `click` 归给单子节点链上带标识的节点，其次选择带布局的节点，最后使用动作节点本身。`state.enabled` 取自动作所在的环境。禁用按钮仍有 `click`，继承禁用状态的内部节点也会保留在默认 YAML 中。
+采集器根据同一记录中的手势和动作识别按钮，优先将 `click` 归给单子节点链上带标识的节点，其次选择带布局的节点，最后使用动作节点本身。`state.enabled` 取自动作所在的环境。禁用按钮仍有 `click`，继承禁用状态的内部节点也会保留在压缩 YAML 中。
 
 [SwiftUIMounts](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIMounts.swift) 在每个宿主内分别识别平台视图、控制器和滚动容器。iOS 16.0 的平台叶节点与 26.5 的独立适配器各登记一次挂载点。滚动容器内的内容以对应的原生滚动视图为坐标空间。遍历 UIKit 时，已关联的子树只在 SwiftUI 挂载点下输出一次，嵌套宿主独立解析。
 

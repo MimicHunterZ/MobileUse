@@ -89,7 +89,7 @@ MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/interactions.py
 
 冻结预测后，再用[同一份页面源码](../../e2e/ios/Sources/Host/Interactions.swift)构建未链接 SDK 的独立应用。[XCUITest](../../e2e/ios/TouchTests/TouchTests.swift) 执行 22 次遮挡点击、12 次自定义形状点击和 13 次手势输入。连续两次命中相同按钮时按累计记录的新增内容识别。列表纵拖同时记录首项位置和可命中状态，普通行纵拖前重启应用恢复初始位置。
 
-结果保存在 `e2e/ios/.build/interactions/<UDID>/`。每个场景保留默认 YAML、完整 JSON 与截图。`environment.json` 记录设备、系统、工具链和复现命令。`points.json` 保存冻结预测，`touch.json` 保存逐次对照，测试输入与首行位置沿用 XCUITest 的 pt，快照 JSON 统一使用 px。采集和测试运行失败时分别检查 CLI 输出与 `run.log`，回调差异按原始预测单独统计。
+结果保存在 `e2e/ios/.build/interactions/<UDID>/`。每个场景保留 `muse tree --format yaml` 输出、完整 JSON 与截图。`environment.json` 记录设备、系统、工具链和复现命令。`points.json` 保存冻结预测，`touch.json` 保存逐次对照，测试输入与首行位置沿用 XCUITest 的 pt，快照 JSON 统一使用 px。采集和测试运行失败时分别检查 CLI 输出与 `run.log`，回调差异按原始预测单独统计。
 
 ## 双版本快照报告
 
@@ -99,7 +99,7 @@ MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/interactions.py
 MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/review.py
 ```
 
-脚本普通启动 [10 个布局与状态场景](../../e2e/ios/Sources/Host/Review.swift)和上节的 5 个交互场景。状态、懒加载、滚动、弹窗和焦点各在同一进程内采集变化前后两份快照。每份仅执行一次无引用的 `tree`。用默认 YAML 的 `snapshotPath` 读取完整 JSON，将 `find` 的匹配引用和每个页面引用交给 `tree @ref --full --format json`，逐一核对快照编号、路径、屏幕和子树。原始 YAML、JSON、PNG、搜索与展开结果及运行环境位于 `e2e/ios/.build/review/<UDID>/`。
+脚本普通启动 [10 个布局与状态场景](../../e2e/ios/Sources/Host/Review.swift)和上节的 5 个交互场景。状态、懒加载、滚动、弹窗和焦点各在同一进程内采集变化前后两份快照。每份仅执行一次无引用的 `muse tree --format yaml`。用 YAML 的 `snapshotPath` 读取完整 JSON，将 `find` 的匹配引用和每个页面引用交给 `tree @ref --full --format json`，逐一核对快照编号、路径、屏幕和子树。原始 YAML、JSON、PNG、搜索与展开结果及运行环境位于 `e2e/ios/.build/review/<UDID>/`。
 
 [报告生成器](../../e2e/ios/review.mjs)核对设备与工具链，并将本轮快照计算的 47 个输入逐项与独立测试前冻结的计划比对。采集或展开失败时查看 CLI 输出，测试进程失败时检查上节的 `run.log`。计划不一致时停止合并。回调或滚动与预测不同的样例保留在报告内。离线打开 HTML，点击查询结果或页面引用查看节点和截图，点击交互记录查看预测控件、输入点和首行位移。报告将 YAML 中的临时路径替换为内嵌 JSON 的文件名。
 

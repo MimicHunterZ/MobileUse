@@ -460,8 +460,8 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       const treeA = (await cli.request(DaemonMethod.TREE_GET, {
         lock: lock.lockId,
         app: "com.example.a",
-      })) as { yaml: string };
-      expect(treeA.yaml).toContain('"com.example.a"');
+      })) as { text: string };
+      expect(treeA.text).toContain('"com.example.a"');
 
       await daemon.locks.enqueue("emulator-5554", async () => {
         const controller = new AbortController();
@@ -487,9 +487,9 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       const treeB = (await cli.request(DaemonMethod.TREE_GET, {
         lock: lock.lockId,
         app: "com.example.b",
-      })) as { yaml: string };
+      })) as { text: string };
       expect(listSocketCalls).toBe(scansBeforeB + 1);
-      expect(treeB.yaml).toContain('"com.example.b"');
+      expect(treeB.text).toContain('"com.example.b"');
 
       // AMBIGUOUS must propagate directly without triggering another scanApps().
       const scansBeforeAmbiguous = listSocketCalls;

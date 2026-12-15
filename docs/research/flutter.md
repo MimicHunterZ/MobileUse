@@ -73,7 +73,7 @@ Demo：`Scaffold` 中有一个 5 项 `ListView`（每项 `Card > ListTile > Text
 | `visibility.blocked` | **无** | `AlertDialog` 与 `Home` 同级，`Home` 内 5 个“编辑”按钮看起来可点，实际被弹窗遮罩挡住 |
 | `visibility.offscreen` | **无** | 只能看到已构建的 5 项，得不出 `+N below` |
 
-对 `mused` 的影响：[压缩规则](../commands/tree.md#3-压缩与深度)中，节点保留依赖 `actions`，缺失时 `ElevatedButton`（无动作、自身无文字）会被当作纯布局折叠，只剩子节点 `Text "编辑"`，按钮语义丢失。实测中“合并同构兄弟节点（`×N`）”的有损压缩违背“每个节点都有 `@ref`”，不采用。
+对 `mused` 的影响：[压缩规则](../architecture/tree-compression.md#业务与语义节点)中，节点保留依赖 `actions`，缺失时 `ElevatedButton`（无动作、自身无文字）会被当作纯布局折叠，只剩子节点 `Text "编辑"`，按钮语义丢失。实测中“合并同构兄弟节点（`×N`）”的有损压缩违背“每个节点都有 `@ref`”，不采用。
 
 ### 4.4 flutter_driver 的点击实现：证明几何与遮挡可得
 

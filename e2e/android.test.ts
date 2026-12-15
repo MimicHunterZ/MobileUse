@@ -105,7 +105,7 @@ describe("Android demo App end-to-end", () => {
     return { code: res.code, body };
   };
   const tree = (...args: string[]) => {
-    const res = muse("tree", ...args);
+    const res = muse("tree", "--format", "yaml", ...args);
     expect(res.code, res.stdout).toBe(0);
     checkSnapshot(parseYaml(res.stdout), args);
     return res.stdout;
@@ -172,6 +172,24 @@ describe("Android demo App end-to-end", () => {
     } finally {
       await launch();
     }
+  });
+
+  it("defaults to compact text and resolves the same page as text, YAML and JSON", () => {
+    const current = muse("tree");
+    expect(current.code, current.stdout).toBe(0);
+    expect(current.stdout).toMatch(/\ntree:\nDecorView @\d+/);
+    expect(current.stdout).not.toContain(" folded");
+    const page = current.stdout.match(/MainActivity (@\d+) root=@\d+/)?.[1];
+    if (!page) throw new Error(current.stdout);
+    const yaml = parseYaml(tree(page));
+    const text = muse("tree", page);
+    expect(text.code, text.stdout).toBe(0);
+    expect(text).toEqual(muse("tree", page, "--format", "text"));
+    expect(text.stdout).toContain(`snapshotId: ${yaml.snapshotId}\n`);
+    expect(text.stdout).toContain(`snapshotPath: ${yaml.snapshotPath}\n`);
+    const json = museJson("tree", page, "--format", "json");
+    expect(json.body.data.snapshotId).toBe(yaml.snapshotId);
+    expect(current.stdout).toContain(`snapshotId: ${yaml.snapshotId}\n`);
   });
 
   it("tree: valid YAML, separated text fields, label omitted when equal to text", () => {
@@ -894,6 +912,10 @@ describe("Android demo App end-to-end", () => {
       it("resolves a hidden blocker in the frozen tree", async () => {
         const { yaml, byClass, expand } = await capture("stack");
         const blocker = requireNode(byClass("FilledButton")[0], "transparent button");
+        const text = muse("tree", `@${byClass("RootWidget")[0]?.id}`, "--app", app);
+        expect(text.code, text.stdout).toBe(0);
+        expect(text.stdout).toContain(`blocked by @${blocker.id}`);
+        expect(text.stdout).not.toContain("(FilledButton)");
         expect(yaml).toContain(`blocked by @${blocker.id} (FilledButton)`);
         expect(yaml).toMatch(/\+\d+ hidden/);
         expect(yaml).not.toContain("透明拦截");

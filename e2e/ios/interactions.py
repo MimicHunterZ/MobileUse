@@ -33,7 +33,7 @@ def collect(device, folder):
                 pid = int(launch.rsplit(": ", 1)[1])
                 try:
                     wait_app(muse, device, bundle, pid)
-                    yaml = muse("tree", *target)
+                    yaml = muse("tree", "--format", "yaml", *target)
                     (folder / f"{scene}.yaml").write_text(yaml)
                     view = parse_snapshot(yaml)
                     saved = folder / f"{scene}.json"

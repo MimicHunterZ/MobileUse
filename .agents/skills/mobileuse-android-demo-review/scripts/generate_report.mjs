@@ -183,7 +183,7 @@ async function captureAll(options) {
   const lockId = lock.data.lockId;
   const env = { ...process.env, MUSE_LOCK: lockId };
   const readTree = () => {
-    const yaml = run("node", [cli, "tree", "--app", appId], repo, env);
+    const yaml = run("node", [cli, "tree", "--format", "yaml", "--app", appId], repo, env);
     const { snapshotPath } = parse(yaml);
     const full = JSON.parse(readFileSync(snapshotPath, "utf8"));
     return { yaml, full };

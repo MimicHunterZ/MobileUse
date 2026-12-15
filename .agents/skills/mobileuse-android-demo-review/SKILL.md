@@ -24,6 +24,6 @@ node .agents/skills/mobileuse-android-demo-review/scripts/generate_report.mjs
 
 ## 核对与交付
 
-两端共用 `e2e/review.mjs` 和 `e2e/review.template.html`。每个状态只采一次 `muse tree`，从该次 `snapshotPath` 读取完整 JSON，关联同一画面的截图。报告将临时路径替换为可下载的文件名。
+两端共用 `e2e/review.mjs` 和 `e2e/review.template.html`。每个状态只采一次 `muse tree --format yaml`，从该次 `snapshotPath` 读取完整 JSON，关联同一画面的截图。报告将临时路径替换为可下载的文件名。
 
 打开报告，核对状态切换、点击 `@编号` 高亮、隐藏或折叠节点检索和文件下载。交付 HTML 链接，说明覆盖范围和异常。区分采集完成与断言通过。

@@ -6,7 +6,7 @@ from session import muse_cli, parse_snapshot, running_app, wait_app, walk
 
 
 def verify(muse, target):
-    yaml = muse("tree", *target)
+    yaml = muse("tree", "--format", "yaml", *target)
     view = parse_snapshot(yaml)
     path = Path(view["snapshotPath"])
     full = json.loads(path.read_text())
