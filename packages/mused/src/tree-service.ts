@@ -158,16 +158,18 @@ function formatNodeKey(display: DisplayNode, full: boolean, hasChildren: boolean
 
 const yamlOptions = { lineWidth: 0, doubleQuotedAsJSON: true };
 
-function serializeYamlTree(roots: DisplayNode[], full: boolean): string {
-  if (!roots.length) return "tree: []\n";
-  const lines = ["tree:\n"];
-  const pending = roots.map((display) => ({ display, indent: "  " })).reverse();
-  // Serialize one row at a time so YAML recursion does not grow with Element depth.
-  for (let item = pending.pop(); item; item = pending.pop()) {
-    const { display, indent } = item;
-    const hasChildren = display.children.length > 0;
-    const key = formatNodeKey(display, full, hasChildren);
-    const text = hasChildren || display.collapsedBlocked ? undefined : getDisplayText(display.node);
+function serializeYamlRows<T extends { children?: T[] }>(
+  field: "tree" | "pages",
+  roots: T[],
+  format: (node: T, hasChildren: boolean) => { key: string; text?: string },
+): string {
+  if (!roots.length) return `${field}: []\n`;
+  const lines = [`${field}:\n`];
+  // Serialize one row at a time so YAML recursion does not grow with hierarchy depth.
+  for (const { node, depth } of walkTree(roots)) {
+    const indent = " ".repeat(2 + depth * 4);
+    const hasChildren = Boolean(node.children?.length);
+    const { key, text } = format(node, hasChildren);
     const row = new YAMLSeq();
     if (hasChildren || text !== undefined) {
       const value = new Scalar(text === undefined ? null : truncateText(text));
@@ -178,30 +180,14 @@ function serializeYamlTree(roots: DisplayNode[], full: boolean): string {
     } else {
       row.add(new Scalar(key));
     }
-    const yaml = new Document(row).toString({ ...yamlOptions, nullStr: "", blockQuote: false });
+    const yaml = new Document(row).toString({
+      ...yamlOptions,
+      nullStr: "",
+      blockQuote: field === "pages",
+    });
     lines.push(indent, yaml.replace(/\n(?=.)/g, `\n${indent}`));
-    for (const child of display.children.toReversed()) {
-      pending.push({ display: child, indent: `${indent}    ` });
-    }
   }
   return lines.join("");
-}
-
-function buildYamlPageNode(page: PageNode): YAMLMap | Scalar {
-  const key =
-    page.rootId !== undefined
-      ? `${page.simpleName} @${page.id} [root=@${page.rootId}]`
-      : `${page.simpleName} @${page.id}`;
-  if (page.children && page.children.length > 0) {
-    const seq = new YAMLSeq();
-    for (const child of page.children) {
-      seq.add(buildYamlPageNode(child));
-    }
-    const map = new YAMLMap();
-    map.add(new Pair(key, seq));
-    return map;
-  }
-  return new Scalar(key);
 }
 
 /**
@@ -219,17 +205,23 @@ export function serializeTreeYaml(
   rootMap.add(new Pair("snapshotId", snapshotId));
   if (options.snapshotPath) rootMap.add(new Pair("snapshotPath", options.snapshotPath));
   if (raw.screen.hasWindowFocus === false) rootMap.add(new Pair("hasWindowFocus", false));
-  if (!options.explicitRoot && raw.pages && raw.pages.length > 0) {
-    const pageSeq = new YAMLSeq();
-    for (const page of raw.pages) {
-      pageSeq.add(buildYamlPageNode(page));
-    }
-    rootMap.add(new Pair("pages", pageSeq));
+  let yaml = new Document(rootMap).toString(yamlOptions);
+  if (!options.explicitRoot && raw.pages?.length) {
+    yaml += serializeYamlRows("pages", raw.pages, (page) => ({
+      key:
+        page.rootId === undefined
+          ? `${page.simpleName} @${page.id}`
+          : `${page.simpleName} @${page.id} [root=@${page.rootId}]`,
+    }));
   }
-  if (raw.truncated) {
-    rootMap.add(new Pair("truncated", true));
-  }
-  return new Document(rootMap).toString(yamlOptions) + serializeYamlTree(displayRoots, full);
+  if (raw.truncated) yaml += "truncated: true\n";
+  return (
+    yaml +
+    serializeYamlRows("tree", displayRoots, (display, hasChildren) => ({
+      key: formatNodeKey(display, full, hasChildren),
+      text: hasChildren || display.collapsedBlocked ? undefined : getDisplayText(display.node),
+    }))
+  );
 }
 
 function scaleRectToPixels(rect: Rect, screen: ScreenInfo): Rect {

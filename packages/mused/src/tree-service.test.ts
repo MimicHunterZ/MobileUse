@@ -1,4 +1,4 @@
-import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
@@ -363,6 +363,29 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     const json = serializeTreeJson("snap_06", raw);
     expect(json.counters).toEqual({ "@1": { folded: 1, hidden: 1 } });
     expect(json.tree[0]).not.toHaveProperty("metaCounters");
+  });
+
+  it("renders a 1000-level page chain before its siblings and the tree", () => {
+    let page: PageNode = { id: 1100, className: "Leaf", simpleName: "Leaf", rootId: 1 };
+    for (let id = 1099; id >= 101; id--) {
+      page = { id, className: "Page", simpleName: "Page", children: [page] };
+    }
+    const raw: UiGetTreeResult = {
+      screen: baseScreen,
+      pages: [page, { id: 1101, className: "Other", simpleName: "Other: Page" }],
+      roots: [makeNode({ id: 1, simpleName: "View" })],
+      truncated: true,
+    };
+    const yaml = serializeTreeYaml("snap", raw);
+    expect(yaml.startsWith("snapshotId: snap\npages:\n  - Page @101:\n      - Page @102:\n")).toBe(
+      true,
+    );
+    expect(yaml.match(/- Page @/g)).toHaveLength(999);
+    expect(
+      yaml.endsWith(
+        `\n${" ".repeat(2 + 999 * 4)}- Leaf @1100 [root=@1]\n  - "Other: Page @1101"\ntruncated: true\ntree:\n  - View @1\n`,
+      ),
+    ).toBe(true);
   });
 
   it("serializes pages hierarchy and preserves pure-layout fragment root anchors", () => {
