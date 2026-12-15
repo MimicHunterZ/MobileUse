@@ -19,7 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "ios"))
 
-from session import CLI, output, parse_snapshot, raw_tree_output, wait_app, walk  # noqa: E402
+from session import CLI, check_json_snapshot, output, parse_snapshot, raw_tree_output, wait_app, walk  # noqa: E402
 
 PM = os.environ.get("MUSE_IOS_FLUTTER_PM", "spm")
 if PM not in ("spm", "cocoapods"):
@@ -162,6 +162,8 @@ def muse_cli_with_env():
                 return result.stdout
             body = json.loads(result.stdout)
             assert body["ok"] == (exit_code == 0), body
+            if body["ok"]:
+                check_json_snapshot(args, result.stdout)
             return body["data"] if body["ok"] else body["error"]
 
         muse.raw = raw

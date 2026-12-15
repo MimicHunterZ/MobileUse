@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { assertSnapshotIntegrity } from "../../../e2e/snapshot.ts";
 import { type RawNode, RawNodeSchema, validateSchema } from "./index.ts";
 
 interface FlatFlutterRow extends Omit<RawNode, "children"> {
@@ -47,6 +48,7 @@ function reconstructFlatTree(rows: FlatFlutterRow[]): RawNode[] {
 describe("flutter-snapshot protocol contract", () => {
   it("validates every nested fixture root against RawNodeSchema", () => {
     expect(fixture.nested.length).toBeGreaterThan(0);
+    assertSnapshotIntegrity({ tree: fixture.nested });
     for (const root of fixture.nested) {
       const validation = validateSchema<RawNode>(RawNodeSchema, root);
       expect(validation).toEqual({ ok: true, value: root });

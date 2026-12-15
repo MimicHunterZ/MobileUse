@@ -16,7 +16,7 @@ node .agents/skills/mobileuse-android-demo-review/scripts/generate_report.mjs
 
 默认构建 CLI 和 Debug APK，按 `DemoCases.kt` 的场景、分组和预期采集，验证 A30 原生 Dialog 与 A31 Compose Popup、Dialog 的交互。结束后释放设备锁并返回目录。产物为 `e2e/mobileuse-android-demo-review.html`。
 
-局部复查用 `--cases A30,A31 --output e2e/build/dialogs.html`，保留全量报告。可传 `--device emulator-5554`。仅在 CLI 和 APK 已是当前版本时使用 `--skip-build`。
+局部复查用 `--cases A30,A31`，默认写入 `e2e/build/mobileuse-android-demo-review.html`，保留全量报告。可用 `--output` 指定路径。可传 `--device emulator-5554`。仅在 CLI 和 APK 已是当前版本时使用 `--skip-build`。
 
 ## Flutter
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
+import { checkSnapshotView } from "./snapshot.ts";
 
 export function writeReview(output, report) {
   const keys = new Set();
@@ -12,8 +13,9 @@ export function writeReview(output, report) {
       const { key, yaml, full, png } = state;
       assert(!keys.has(key), `Duplicate state: ${key}`);
       keys.add(key);
-      const { snapshotId, snapshotPath } = parse(yaml);
-      assert.equal(snapshotId, full.snapshotId, key);
+      const view = parse(yaml);
+      checkSnapshotView(view, [], full);
+      const { snapshotPath } = view;
       const image = Buffer.from(png, "base64");
       assert.equal(image.readUInt32BE(16), full.screen.width, key);
       assert.equal(image.readUInt32BE(20), full.screen.height, key);

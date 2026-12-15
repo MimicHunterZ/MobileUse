@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
 import { writeReview } from "../../../../e2e/review.mjs";
+import { checkSnapshotView } from "../../../../e2e/snapshot.ts";
 
 const usage = `Usage: node .agents/skills/mobileuse-android-demo-review/scripts/generate_report.mjs [options]
 
@@ -12,7 +13,7 @@ Options:
   --device <id>       Android device or emulator (auto-detect one online device)
   --repo <path>       MobileUse repository root (default: current directory)
   --output <file>     Output HTML path (default: e2e/mobileuse-android-demo-review.html)
-  --cases <ids>       Comma-separated case IDs (default: all cases)
+  --cases <ids>       Select cases (default output: e2e/build/mobileuse-android-demo-review.html)
   --skip-build        Reuse the existing CLI bundle and debug APK
   --help              Show this help
 `;
@@ -37,7 +38,9 @@ function parseArgs(argv) {
     options[arg.slice(2)] = value;
     index += 1;
   }
-  options.output ??= "e2e/mobileuse-android-demo-review.html";
+  options.output ??= options.cases
+    ? "e2e/build/mobileuse-android-demo-review.html"
+    : "e2e/mobileuse-android-demo-review.html";
   options.repo = resolve(options.repo);
   options.output = resolve(options.repo, options.output);
   options.cases =
@@ -254,7 +257,9 @@ async function captureAll(options) {
     requireCount(state, 0);
     requireBlockedPage(state, true);
     await tap(state.full, "关闭弹窗", 450);
-    await tap(readTree().full, "点击底层按钮", 250);
+    const closed = readTree();
+    checkSnapshotView(parse(closed.yaml), [], closed.full);
+    await tap(closed.full, "点击底层按钮", 250);
     state = capture(
       "关闭后再点击",
       "关闭 Dialog 后点击底层按钮，计数更新为 1，Activity 恢复响应。",

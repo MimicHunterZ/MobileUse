@@ -17,6 +17,11 @@ def parse_snapshot(yaml):
     return json.loads(subprocess.check_output(["node", HERE.parent / "snapshot.ts"], input=yaml, text=True))
 
 
+def check_json_snapshot(args, stdout):
+    if args[0] in ("tree", "find"):
+        subprocess.run(["node", HERE.parent / "snapshot.ts", "--json", *args], input=stdout, text=True, check=True)
+
+
 def raw_tree_output(args):
     if args[0] != "tree":
         return False
@@ -26,7 +31,7 @@ def raw_tree_output(args):
 
 
 @contextmanager
-def muse_cli():
+def muse_cli(*, verify_snapshots=True):
     with tempfile.TemporaryDirectory(prefix="muse-ios-", dir="/tmp") as home:
         env = dict(os.environ, MUSE_HOME=home)
         for key in ("MUSE_DEVICE", "MUSE_APP", "MUSE_LOCK"):
@@ -39,6 +44,8 @@ def muse_cli():
                 return result.stdout
             body = json.loads(result.stdout)
             assert body["ok"] == (exit_code == 0), body
+            if body["ok"] and verify_snapshots:
+                check_json_snapshot(args, result.stdout)
             return body["data"] if body["ok"] else body["error"]
 
         try:

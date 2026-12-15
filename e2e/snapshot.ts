@@ -37,7 +37,7 @@ export function assertSnapshotIntegrity(full: { tree: RawNode[]; pages?: PageNod
   return { nodes, pages };
 }
 
-type JsonView = Omit<TreeGetJsonResult, "tree"> & { tree: RawNode[] };
+type JsonView = Omit<TreeGetJsonResult, "tree" | "pages"> & { tree: RawNode[]; pages?: PageNode[] };
 type YamlRow = string | { [key: string]: string | YamlRow[] };
 type YamlView = { snapshotPath: string; snapshotId: string; tree: YamlRow[]; pages?: YamlRow[] };
 
@@ -115,7 +115,14 @@ function parseTreeArgs(args: string[]) {
 }
 
 export function checkSnapshot(view: YamlView | JsonView | FindResult, args: string[]) {
-  const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
+  checkSnapshotView(view, args, JSON.parse(readFileSync(view.snapshotPath, "utf8")));
+}
+
+export function checkSnapshotView(
+  view: YamlView | JsonView | FindResult,
+  args: string[],
+  full: Pick<JsonView, "snapshotId" | "tree" | "pages" | "screen">,
+) {
   assert.equal(full.snapshotId, view.snapshotId);
   const { nodes, pages } = assertSnapshotIntegrity(full);
   if ("matches" in view) {
@@ -169,7 +176,13 @@ export function checkSnapshot(view: YamlView | JsonView | FindResult, args: stri
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const view = parse(readFileSync(0, "utf8"), { strict: true });
-  checkSnapshot(view, process.argv.slice(2));
-  process.stdout.write(JSON.stringify(view));
+  const input = readFileSync(0, "utf8");
+  const args = process.argv.slice(2);
+  if (args[0] === "--json") {
+    checkSnapshot(JSON.parse(input).data, args.slice(1));
+  } else {
+    const view = parse(input, { strict: true });
+    checkSnapshot(view, args);
+    process.stdout.write(JSON.stringify(view));
+  }
 }

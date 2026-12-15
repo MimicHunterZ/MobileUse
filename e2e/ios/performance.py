@@ -148,7 +148,7 @@ def run(device, folder, bundle, mode, iteration):
         result = render(trace, started)
         assert result["frames"] == (0 if mode == "list" else 180)
         if mode in ("debug", "list") and iteration == 0:
-            with muse_cli() as muse:
+            with muse_cli(verify_snapshots=False) as muse:
                 wait_app(muse, device, bundle, pid)
                 lock = muse("lock", "-d", device)["lockId"]
                 target = ("--lock", lock, "--app", bundle)
