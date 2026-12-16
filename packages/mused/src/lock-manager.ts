@@ -112,6 +112,15 @@ export class LockManager {
    * and returns the locked deviceId.
    */
   public requireAndRenew(lockId: string | undefined, explicitDeviceId?: string): string {
+    const record = this.requireLock(lockId, explicitDeviceId);
+    record.expiresAt = this.nowFn() + record.ttlMs;
+    return record.deviceId;
+  }
+
+  private requireLock(
+    lockId: string | undefined,
+    explicitDeviceId: string | undefined,
+  ): DeviceLockRecord {
     this.pruneExpired();
     if (!lockId) {
       throw new RpcProtocolError(
@@ -132,8 +141,7 @@ export class LockManager {
         `--device ${explicitDeviceId} conflicts with lock ${lockId} (bound to ${record.deviceId})`,
       );
     }
-    record.expiresAt = this.nowFn() + record.ttlMs;
-    return record.deviceId;
+    return record;
   }
 
   public getLockForDevice(deviceId: string): DeviceLockView | null {
@@ -146,6 +154,22 @@ export class LockManager {
     this.pruneExpired();
     const now = this.nowFn();
     return [...this.locksByDevice.values()].map((r) => this.toView(r, now));
+  }
+
+  public enqueueLocked<T>(
+    { lock, device }: { lock?: string; device?: string },
+    signal: AbortSignal,
+    task: (deviceId: string, checkActive: () => void) => Promise<T>,
+  ): Promise<T> {
+    const deviceId = this.requireAndRenew(lock, device);
+    const checkActive = () => {
+      signal.throwIfAborted();
+      this.requireLock(lock, deviceId);
+    };
+    return this.enqueue(deviceId, () => {
+      checkActive();
+      return task(deviceId, checkActive);
+    });
   }
 
   /**

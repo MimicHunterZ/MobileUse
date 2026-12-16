@@ -63,7 +63,7 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 
 `muse devices` 和 `muse apps` 用于发现目标。`muse lock` 返回 `lockId`，调用方通过 `--lock` 或 `MUSE_LOCK` 传入；锁绑定设备，`--app` 选择该设备上的应用。`muse locks` 查询持有情况，`muse unlock` 释放锁。
 
-[LockManager](../packages/mused/src/lock-manager.ts) 在访问目标时校验并续期，按设备串行执行命令，锁到期自动释放。设备已被占用时返回 `DEVICE_BUSY` 并附带持有者信息。
+[LockManager](../packages/mused/src/lock-manager.ts) 在命令入队前校验设备锁并续期，按设备串行执行命令。出队时和异步查找 App 后再次检查取消状态与原锁归属，不重复续期。若原锁已释放或到期，命令返回 `LOCK_REQUIRED`，不会发起采集或作废当前快照。解锁不撤销已发给 SDK 的请求。申请已被占用的设备锁时返回 `DEVICE_BUSY` 并附带持有者信息。
 
 ## 5. Android SDK
 

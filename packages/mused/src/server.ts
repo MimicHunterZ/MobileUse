@@ -316,15 +316,14 @@ export class MusedServer {
     signal: AbortSignal,
     fn: (app: ConnectedApp) => Promise<T>,
   ): Promise<T> {
-    const deviceId = this.locks.requireAndRenew(params.lock, params.device);
-    return this.locks.enqueue(deviceId, async () => {
-      signal.throwIfAborted();
+    return this.locks.enqueueLocked(params, signal, async (deviceId, checkActive) => {
       let app: ConnectedApp;
       try {
         app = this.registry.resolveApp(deviceId, params.app);
       } catch (err) {
         if (err instanceof RpcProtocolError && err.code === "NOT_FOUND") {
           await this.appLink.scanApps(deviceId);
+          checkActive();
           app = this.registry.resolveApp(deviceId, params.app);
         } else {
           throw err;

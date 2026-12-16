@@ -13,7 +13,7 @@ import {
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { assertSnapshotIntegrity } from "../../../e2e/snapshot.ts";
 import {
   type DeviceDiscoveryBackend,
@@ -307,14 +307,18 @@ async function startFakeSdk(
   pid: number,
 ): Promise<{
   port: number;
+  server: Server;
+  readonly captures: number;
   close(): Promise<void>;
 }> {
   const connections: RpcConnection[] = [];
+  let captures = 0;
   const server: Server = createServer((socket) => {
     const rpc = new RpcConnection(socket);
     connections.push(rpc);
     rpc.onRequest(async (req) => {
       if (req.method === SdkMethod.UI_GET_TREE) {
+        captures++;
         return {
           screen,
           roots: [
@@ -338,6 +342,10 @@ async function startFakeSdk(
 
   return {
     port,
+    server,
+    get captures() {
+      return captures;
+    },
     async close() {
       for (const c of connections.splice(0)) c.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -399,7 +407,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     expect(next.current(conn2)).toBeUndefined();
   });
 
-  it("preserves refs after queued cancellation and discovers a newly launched second app", async () => {
+  async function startDiscovery() {
     const tmpHome = mkdtempSync(join(tmpdir(), "muse-multi-app-"));
     const sdkA = await startFakeSdk("com.example.a", 1001);
     const sdkB = await startFakeSdk("com.example.b", 1002);
@@ -408,7 +416,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       ["mobileuse_1002", sdkB.port],
     ]);
 
-    let activeSockets: DiscoveredSocket[] = [
+    const activeSockets: DiscoveredSocket[] = [
       { deviceId: "emulator-5554", socketName: "mobileuse_1001", pid: 1001 },
     ];
     let listSocketCalls = 0;
@@ -451,58 +459,120 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     });
     const cli = new RpcConnection(cliSocket);
 
-    try {
-      await expect(cli.request("test.unhandled", {})).rejects.toMatchObject({
-        code: "UNSUPPORTED",
-      });
-      const lock = (await cli.request(DaemonMethod.LOCK_ACQUIRE, {})) as { lockId: string };
-
-      const treeA = (await cli.request(DaemonMethod.TREE_GET, {
-        lock: lock.lockId,
-        app: "com.example.a",
-      })) as { text: string };
-      expect(treeA.text).toContain('"com.example.a"');
-
-      await daemon.locks.enqueue("emulator-5554", async () => {
-        const controller = new AbortController();
-        const queued = cli.request(
-          DaemonMethod.TREE_GET,
-          { lock: lock.lockId },
-          { signal: controller.signal },
-        );
-        // A status round trip on the same socket orders cancellation before the queue resumes.
-        controller.abort();
-        await expect(queued).rejects.toThrow(/cancelled/);
-        await cli.request(DaemonMethod.DAEMON_STATUS, {});
-      });
-      const same = await cli.request(DaemonMethod.TREE_GET, { lock: lock.lockId, rootId: 1 });
-      expect(same).toMatchObject({ snapshotId: "snap_01" });
-
-      // Launch App B while App A is already connected on the same device.
-      activeSockets = [
-        ...activeSockets,
-        { deviceId: "emulator-5554", socketName: "mobileuse_1002", pid: 1002 },
-      ];
-      const scansBeforeB = listSocketCalls;
-      const treeB = (await cli.request(DaemonMethod.TREE_GET, {
-        lock: lock.lockId,
-        app: "com.example.b",
-      })) as { text: string };
-      expect(listSocketCalls).toBe(scansBeforeB + 1);
-      expect(treeB.text).toContain('"com.example.b"');
-
-      // AMBIGUOUS must propagate directly without triggering another scanApps().
-      const scansBeforeAmbiguous = listSocketCalls;
-      await expect(cli.request(DaemonMethod.TREE_GET, { lock: lock.lockId })).rejects.toMatchObject(
-        { code: "AMBIGUOUS" },
-      );
-      expect(listSocketCalls).toBe(scansBeforeAmbiguous);
-    } finally {
+    onTestFinished(async () => {
       cli.close();
       await daemon.stop();
       await sdkA.close();
       await sdkB.close();
       rmSync(tmpHome, { recursive: true, force: true });
-    }
+    });
+    return { daemon, cli, sdkA, sdkB, activeSockets, scans: () => listSocketCalls };
+  }
+
+  it.each(["unlock", "force", "expiry"])(
+    "rejects queued capture after %s without disturbing the next owner's snapshot",
+    async (mode) => {
+      const { daemon, cli, sdkA } = await startDiscovery();
+      const device = "emulator-5554";
+      const { lockId } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE, {
+        ttl: mode === "expiry" ? "250ms" : "1m",
+      });
+      const first = await cli.request<{ snapshotId: string }>(DaemonMethod.TREE_GET, {
+        lock: lockId,
+      });
+      const { queued, next } = await daemon.locks.enqueue(device, async () => {
+        const queued = cli.request(DaemonMethod.TREE_GET, { lock: lockId });
+        if (mode === "expiry") {
+          await cli.request(DaemonMethod.LOCK_LIST);
+          await expect.poll(() => daemon.locks.getLockForDevice(device)).toBeNull();
+        } else {
+          await cli.request(
+            DaemonMethod.LOCK_RELEASE,
+            mode === "force" ? { device, force: true } : { lock: lockId },
+          );
+        }
+        const next = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+        return { queued, next };
+      });
+
+      await expect(queued).rejects.toMatchObject({ code: "LOCK_REQUIRED" });
+      expect(sdkA.captures).toBe(1);
+      await expect(
+        cli.request(DaemonMethod.TREE_GET, { lock: next.lockId, rootId: 1 }),
+      ).resolves.toMatchObject({ snapshotId: first.snapshotId });
+      await expect(
+        cli.request(DaemonMethod.TREE_GET, { lock: next.lockId }),
+      ).resolves.toMatchObject({
+        snapshotId: "snap_02",
+      });
+      expect(sdkA.captures).toBe(2);
+    },
+  );
+
+  it("rechecks the lock after discovering a new app", async () => {
+    const { daemon, cli, sdkB, activeSockets } = await startDiscovery();
+    const deviceId = "emulator-5554";
+    const { lockId } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    activeSockets.push({ deviceId, socketName: "mobileuse_1002", pid: 1002 });
+    sdkB.server.once("connection", () => {
+      daemon.locks.release({ lockId });
+      daemon.locks.acquire(deviceId);
+    });
+    const app = "com.example.b";
+    await expect(cli.request(DaemonMethod.TREE_GET, { lock: lockId, app })).rejects.toMatchObject({
+      code: "LOCK_REQUIRED",
+    });
+    expect(sdkB.captures).toBe(0);
+    const next = daemon.locks.getLockForDevice(deviceId);
+    if (!next) throw new Error("Expected the replacement lock");
+    await expect(
+      cli.request(DaemonMethod.TREE_GET, { lock: next.lockId, app }),
+    ).resolves.toMatchObject({ snapshotId: "snap_01" });
+  });
+
+  it("preserves refs after queued cancellation and discovers a newly launched second app", async () => {
+    const { daemon, cli, activeSockets, scans } = await startDiscovery();
+    await expect(cli.request("test.unhandled", {})).rejects.toMatchObject({
+      code: "UNSUPPORTED",
+    });
+    const lock = (await cli.request(DaemonMethod.LOCK_ACQUIRE, {})) as { lockId: string };
+
+    const treeA = (await cli.request(DaemonMethod.TREE_GET, {
+      lock: lock.lockId,
+      app: "com.example.a",
+    })) as { text: string };
+    expect(treeA.text).toContain('"com.example.a"');
+
+    await daemon.locks.enqueue("emulator-5554", async () => {
+      const controller = new AbortController();
+      const queued = cli.request(
+        DaemonMethod.TREE_GET,
+        { lock: lock.lockId },
+        { signal: controller.signal },
+      );
+      // A status round trip on the same socket orders cancellation before the queue resumes.
+      controller.abort();
+      await expect(queued).rejects.toThrow(/cancelled/);
+      await cli.request(DaemonMethod.DAEMON_STATUS, {});
+    });
+    const same = await cli.request(DaemonMethod.TREE_GET, { lock: lock.lockId, rootId: 1 });
+    expect(same).toMatchObject({ snapshotId: "snap_01" });
+
+    // Launch App B while App A is already connected on the same device.
+    activeSockets.push({ deviceId: "emulator-5554", socketName: "mobileuse_1002", pid: 1002 });
+    const scansBeforeB = scans();
+    const treeB = (await cli.request(DaemonMethod.TREE_GET, {
+      lock: lock.lockId,
+      app: "com.example.b",
+    })) as { text: string };
+    expect(scans()).toBe(scansBeforeB + 1);
+    expect(treeB.text).toContain('"com.example.b"');
+
+    // AMBIGUOUS must propagate directly without triggering another scanApps().
+    const scansBeforeAmbiguous = scans();
+    await expect(cli.request(DaemonMethod.TREE_GET, { lock: lock.lockId })).rejects.toMatchObject({
+      code: "AMBIGUOUS",
+    });
+    expect(scans()).toBe(scansBeforeAmbiguous);
   });
 });
