@@ -89,7 +89,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 ## Android View 引用点击接入验证
 
-在同一基线接入 [#41](https://github.com/MimicHunterZ/MobileUse/issues/41)。Android API 26、37 使用[引用示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)和真实 CLI。用一次限深采集建立快照，搜索未展示的两个按钮。第一次点击 Move 后，原按钮向右移动自身宽度的 70%，由父级裁剪，原中心露出另一个按钮。点击 Remove 后，示例在原位置创建同名替代按钮。
+以下为 `f5dbaf2` 的历史验证。实时定位入口与区域算法的源码检索命令见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。Android API 26、37 使用[引用示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)和真实 CLI。用一次限深采集建立快照，搜索未展示的两个按钮。第一次点击 Move 后，原按钮向右移动自身宽度的 70%，由父级裁剪，原中心露出另一个按钮。点击 Remove 后，示例在原位置创建同名替代按钮。
 
 - 原 Remove 引用返回 `NOT_FOUND`，仍能展开原记录。再次使用原 Move 引用时点击位置右移，重采得到的回调序列为 `move remove move`，底层按钮和替代按钮均未触发。重采与重启 App 后分别核对旧引用返回 `STALE_REF`。
 - 通过 adb 转发直接连接两个版本的真实 SDK。连续两次采集得到相同局部编号，使用前一次采集 ID 定位返回 `STALE_REF`。取消定位后仍能使用当前采集，再建立另一连接抢占会话，沿用原采集 ID 定位被拒绝，重采后恢复。

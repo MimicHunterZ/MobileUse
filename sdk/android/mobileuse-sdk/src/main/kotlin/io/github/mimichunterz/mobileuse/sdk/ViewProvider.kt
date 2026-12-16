@@ -5,7 +5,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
-import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.MountedView
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
 import io.github.mimichunterz.mobileuse.core.NodeHandle
@@ -167,11 +166,7 @@ internal class ViewProvider(
             )
             if (view is ViewGroup) {
                 val children = Array(view.childCount) { view.getChildAt(it) }
-                val drawOrder = try {
-                    view.touchOrder()
-                } catch (_: MobileUseException) {
-                    orderIndicesByDrawZ(FloatArray(children.size) { children[it].z })
-                }
+                val drawOrder = view.touchOrder()
                 val nodes = arrayOfNulls<RawNode>(children.size)
                 for (pos in drawOrder.indices.reversed()) {
                     if (!ctx.isActive()) break
@@ -392,4 +387,29 @@ internal object TouchListenerLookup {
         val (info, listener) = fields ?: return false
         return runCatching { info.get(view)?.let { listener.get(it) } != null }.getOrDefault(false)
     }
+}
+
+private object ChildOrder {
+    val enabled by lazy {
+        ViewGroup::class.java.getDeclaredMethod("isChildrenDrawingOrderEnabled").apply { isAccessible = true }
+    }
+    val index by lazy {
+        ViewGroup::class.java.getDeclaredMethod(
+            "getChildDrawingOrder", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+    }
+}
+
+private fun ViewGroup.touchOrder(): IntArray {
+    if (childCount > 1) {
+        try {
+            if (ChildOrder.enabled.invoke(this) == true) {
+                return (0 until childCount).map { ChildOrder.index.invoke(this, childCount, it) as Int }
+                    .sortedBy { getChildAt(it).z }.toIntArray()
+            }
+        } catch (_: ReflectiveOperationException) {
+            // 自定义绘制顺序不可读时仍按 Z 值和原顺序采集。
+        }
+    }
+    return ViewProvider.orderIndicesByDrawZ(FloatArray(childCount) { getChildAt(it).z })
 }

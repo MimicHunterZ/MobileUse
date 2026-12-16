@@ -103,7 +103,7 @@ DecorView                                  ViewProvider
 
 [WindowRoots](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/WindowRoots.kt) 通过 `WindowManagerGlobal.mViews` 获取 Activity、Dialog、BottomSheetDialog、PopupWindow 等根视图，筛选已挂载、可见、宽高为正的窗口。按 `LayoutParams.type` 稳定升序排列，同类型沿用列表顺序。反射失败或无可用根时回退到生命周期跟踪的 Activity 窗口，可能缺失弹窗。
 
-`UiModule` 在 App 前台且有活动窗口时开始遍历，先记录各窗口矩形，逐个查找与其相交的上层可触摸窗口。上层窗口通过 `OverlayBlocker.resolveId` 按需取号。请求焦点信息时，`screen.hasWindowFocus` 记录本次枚举到的窗口中是否至少有一个持有焦点。系统权限框不属于应用进程，未获得焦点的应用仍保留自己的树。初始裁剪区为屏幕与窗口的交集。最低层窗口相对屏幕有偏移时，`screen.windowOrigin` 记录该原点。
+`UiModule` 在 App 前台且有活动窗口时开始遍历，先记录各窗口矩形，逐个查找与其相交的上层可触摸窗口。上层窗口通过 `OverlayBlocker.resolveId` 按需取号。每次采集都通过 `screen.hasWindowFocus` 记录本次枚举到的窗口中是否至少有一个持有焦点。系统权限框不属于应用进程，未获得焦点的应用仍保留自己的树。初始裁剪区为屏幕与窗口的交集。最低层窗口相对屏幕有偏移时，`screen.windowOrigin` 记录该原点。
 
 [ViewGeometry](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/ViewGeometry.kt) 从根视图的屏幕位置逐层计算。无变换时累加子视图 `left/top` 并减去父级滚动量。有缩放或旋转时组合矩阵，映射矩形得到轴对齐包围盒。父容器开启 `clipChildren` 时，后代裁剪区继续与容器边界取交集。
 

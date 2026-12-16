@@ -22,7 +22,7 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 
 - `@ref` 指向页面时通过 `pages[].rootId` 展开对应子树。局部结果沿用原 `snapshotId` 与 `snapshotPath`，压缩时保留子树内页面根节点但省略顶层 `pages`。需查**同一份**完整树时直接读取 `snapshotPath`，再次执行无引用的 `tree` 会触发刷新。
 - [UIKit 与 SwiftUI 混排页面](../architecture/ui-snapshot.md#swiftui)中，按宿主引用展开可查看已关联的原生控件；标识唯一归属时可直接按标识搜索，存在歧义时原生节点留在 UIKit 层级，可在完整 JSON 查看挂载点的 `ext.mountSource` 和 `ext.mountCandidates`。SwiftUI 节点的 `ext.geometry` 标明 `shared`（共享布局）或 `drawing`（文字绘制）范围，均不可单独作为点击坐标。
-- Android 支持窗口焦点采集时，JSON 的 `screen.hasWindowFocus` 表示至少一个应用窗口拥有焦点；全部失焦时，紧凑文本与 YAML 在顶层输出 `hasWindowFocus: false`（如系统权限框遮挡），此时应先核对设备画面，系统窗口不在应用树内。旧版 SDK 省略该字段。
+- Android 的 JSON 快照始终包含 `screen.hasWindowFocus`，表示是否有应用窗口持有焦点。全部失焦时，紧凑文本与 YAML 在顶层输出 `hasWindowFocus: false`。系统权限框等系统窗口不在应用树内，此时应先核对设备画面。
 
 ## 2. 引用与文件
 

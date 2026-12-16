@@ -13,8 +13,6 @@ import {
   SdkModule,
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
-  UiPrepareTapParamsSchema,
-  UiPrepareTapResultSchema,
 } from "./index.ts";
 
 const fixturePath = resolve(import.meta.dirname, "../../../protocol/fixtures/contract.json");
@@ -56,10 +54,6 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     type RequestMethod = Exclude<SdkMethodName, (typeof events)[number]>;
     type Schema = Parameters<typeof checkSchema>[0];
     const requests = {
-      [SdkMethod.UI_PREPARE_TAP]: {
-        params: UiPrepareTapParamsSchema,
-        result: UiPrepareTapResultSchema,
-      },
       [SdkMethod.UI_GET_TREE]: { params: UiGetTreeParamsSchema, result: UiGetTreeResultSchema },
     } satisfies Record<RequestMethod, { params: Schema; result: Schema }>;
 

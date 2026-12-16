@@ -12,8 +12,6 @@ import io.github.mimichunterz.mobileuse.protocol.RpcResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.AbstractCoroutineContextElement
-import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,16 +39,10 @@ class MobileUseContext(
     val adapters: List<NodeAdapter<*>>,
 )
 
-private class SessionToken : AbstractCoroutineContextElement(Key) {
-    companion object Key : CoroutineContext.Key<SessionToken>
-}
-
-suspend fun currentSessionToken(): Any? = currentCoroutineContext()[SessionToken]
-
 internal class RpcSession(
     private val router: RpcRouter,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + SessionToken())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val inFlight = ConcurrentHashMap<String, Job>()
 
     fun launch(

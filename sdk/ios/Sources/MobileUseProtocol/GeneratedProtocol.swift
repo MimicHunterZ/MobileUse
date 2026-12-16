@@ -14,11 +14,9 @@ public enum ProtocolMethods {
     public static let sessionReject = "session.reject"
     public static let ping = "ping"
     public static let pong = "pong"
-    public static let uiPrepareTap = "ui.prepareTap"
     public static let uiGetTree = "ui.getTree"
     public static let uiModule = "ui"
     public static let uiGetTreeMethod = "getTree"
-    public static let uiPrepareTapMethod = "prepareTap"
 }
 
 public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
@@ -1202,14 +1200,11 @@ public struct PageNode: Codable, Equatable, Sendable {
 
 public struct UiGetTreeParams: Codable, Equatable, Sendable {
     public let includeHidden: Bool?
-    public let includeWindowFocus: Bool?
 
     public init(
-        includeHidden: Bool? = nil,
-        includeWindowFocus: Bool? = nil
+        includeHidden: Bool? = nil
     ) {
         self.includeHidden = includeHidden
-        self.includeWindowFocus = includeWindowFocus
     }
 }
 
@@ -1256,43 +1251,5 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
             writer.bool(value)
         }
         writer.byte(0x7D)
-    }
-}
-
-public struct UiPrepareTapParams: Codable, Equatable, Sendable {
-    public let captureId: String
-    public let localId: Int
-    public let rootId: Int
-    public let imeRegions: [Rect]?
-
-    public init(
-        captureId: String,
-        localId: Int,
-        rootId: Int,
-        imeRegions: [Rect]? = nil
-    ) {
-        self.captureId = captureId
-        self.localId = localId
-        self.rootId = rootId
-        self.imeRegions = imeRegions
-    }
-}
-
-public struct UiPrepareTapResult: Codable, Equatable, Sendable {
-    public let captureId: String
-    public let localId: Int
-    public let screen: ScreenInfo
-    public let point: Point
-
-    public init(
-        captureId: String,
-        localId: Int,
-        screen: ScreenInfo,
-        point: Point
-    ) {
-        self.captureId = captureId
-        self.localId = localId
-        self.screen = screen
-        self.point = point
     }
 }
