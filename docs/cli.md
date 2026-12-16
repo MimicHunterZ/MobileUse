@@ -1,13 +1,13 @@
 # `muse` CLI 规范
 
-> 本文维护 `muse` 的全局参数、通用格式、已实现命令、规划命令总览与输出/退出码契约；进度跟踪见[开发计划](plan.md)。
+> 当前可用命令见[已实现命令](#已实现命令)。[基础 UI 操作](#基础-ui-操作设计)已完成原型验证，尚未接入正式 CLI，进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
 
 ## 1. 命名原则
 
 1. **常用英文动词**：`tap`、`type`、`screenshot`、`install`，不自造缩写。
 2. **扁平命令面**：一级动词直接作为命令；仅 `daemon` 保留子命令分组。
 3. **复数名词表示列表**：`devices`、`apps`、`locks`。
-4. **全局统一格式**：节点引用、坐标与时长在所有命令中保持一致写法。
+4. **全局统一格式**：节点引用和坐标使用统一写法，手势持续时间与命令超时分别指定。
 
 ## 2. 全局参数与环境变量
 
@@ -26,9 +26,10 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 | 概念 | 格式 | 示例 |
 |---|---|---|
 | 节点引用 | `@<ref>`：当前冻结快照中的节点或页面编号（主路径） | `@12` |
-| 坐标 | `x,y`（与全屏截图对齐的物理像素，仅作节点树缺失时的兜底） | `540,1200` |
-| 查询定位 | `--find <text>`（可配合 `--class` / `--id`；规划命令命中多个返回 `AMBIGUOUS` 并在 `data` 列出候选） | `--find 登录 --class Button` |
-| 时长 | 数字加单位 | `500ms`、`5s`、`10m` |
+| 坐标 | `x,y`（全屏截图物理像素，以当前屏幕左上角为原点） | `540,1200` |
+| 查询定位 | 在 `find` 中组合文本、类名和标识，选择结果里的引用 | `muse find 登录 --exact` |
+| 超时与锁期限 | `--timeout`、`--ttl` 使用带单位的时长 | `500ms`、`5s`、`10m` |
+| 手势持续时间（规划） | `--duration` 使用正整数毫秒，不带后缀 | `--duration 800` |
 
 节点生命周期、快照文件保留和 `tree` 输出格式详见 [tree 命令契约](commands/tree.md)；文本展示与字段来源见[节点文本与元数据](architecture/tree-compression.md#现有-yaml-和-json)和[字段来源](architecture/ui-snapshot.md#字段来源)。
 
@@ -49,7 +50,40 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 | `muse tree [@ref] [--full] [--depth N] [--format yaml\|json\|text]` | 采集全新冻结快照或从当前快照展开 `@ref` 子树；默认输出紧凑文本，参数、格式与错误见 [tree 命令契约](commands/tree.md) 与[单次快照压缩](architecture/tree-compression.md) |
 | `muse find [text] [--class C] [--id ID] [--exact]` | 在当前快照**完整树**上搜索（含被压缩节点，仅尚无快照时自动采集一次）；至少传一个条件，多条件为 AND：`text` 默认不区分大小写子串匹配 `text` / `hint` / `label` / `value`（`--exact` 改为全等），`--class` 全等匹配简短或完整类名，`--id` 全等匹配 `testId`，命中全部返回 |
 
-### 规划中命令
+### 基础 UI 操作设计
+
+以下四个命令尚未发布。对应[架构](architecture/ui-input.md)与[决策](adr/0011-device-input-and-snapshot-lifetime.md)分别说明执行过程和取舍。
+
+| 规划语法 | 行为 |
+|---|---|
+| `muse tap <目标> [--trace]` | 点击一次。 |
+| `muse longpress <目标> [--duration N] [--trace]` | 长按，默认 1000 毫秒。 |
+| `muse swipe [目标] <方向> [--distance N] [--duration N] [--trace]` | 按手指移动方向滑动，方向为 `up`、`down`、`left`、`right`，默认 300 毫秒。 |
+| `muse swipe <x1,y1> <x2,y2> [--duration N] [--trace]` | 按给定起止坐标滑动，默认 300 毫秒。不能再指定方向或距离。 |
+| `muse key <name>` | 发送 `HOME`、`ENTER`、`DELETE`（退格）或 `BACK`（仅 Android）。后端不支持的键返回 `UNSUPPORTED`。 |
+
+**目标。** 使用 UI 节点引用（如 `@12`）或全屏坐标（如 `540,1200`）。页面引用和搜索参数 `--find`、`--id`、`--class`、`--exact` 不能直接传给操作命令。所有操作要求设备锁。按引用操作还需唯一确定 App 和 SDK 会话。坐标、无目标滑动和按键可仅指定设备锁，显式指定应用时仍核对前台归属。
+
+**距离。** 省略起点时从屏幕中心滑动，指定坐标时保持原起点，指定节点时在当前可用区域内安排轨迹。`--distance` 默认 0.5。大于 0 且小于 1 的小数表示屏幕或节点可用区域沿该轴的比例，正整数表示 px。显式轨迹无法满足时返回 `INVALID_ARGS`，不静默缩短。
+
+**连续操作。** 操作不触发重采或整份快照失效。只要连接和目标仍有效，就能连续使用同一份快照的多个引用。`tree @ref` 和 `find` 仍读取操作前的冻结内容。需要查看最新状态时执行无引用的 `tree`，旧引用随完整刷新失效。断连和重启规则见[引用与文件](commands/tree.md#2-引用与文件)。
+
+**返回结果。** `via` 表示实际输入后端。按引用操作带有原 `snapshotId` 和目标。结果区分未发送、可能已送达与已确认发送。超时、取消或误触后若输入可能生效，禁止自动重放。
+
+| 接收证据 | 结果含义 |
+|---|---|
+| 能将接收者唯一关联到快照节点 | `hit` 为该引用，`inferred=false`。 |
+| 仅能从位置或语义推断候选 | `hit` 为推断引用，`inferred=true`。 |
+| 确认 App 收到但无法唯一确定控件 | `hit=null`，不强选一个接收者。 |
+| 缺少观测能力或观测中断 | 明确报告证据缺失，保留发送状态。 |
+
+`--trace` 展开同一次手势的选点依据、实际发送位置及观测到的按下、取消、接管、同时接收和结束事件。它不会重新发送手势或启动业务断点。业务效果需另行核对。
+
+**引用错误。** 页面引用返回 `INVALID_ARGS`，当前编号空间内找不到节点返回 `NOT_FOUND`，快照过期或连接已更换返回 `STALE_REF`，协议编号冲突返回 `PROTOCOL_MISMATCH`。控件复用后的[单个目标过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)仍在讨论。
+
+**触摸错误。** 完全位于视口外返回 `OFFSCREEN`，实时确认没有可达区域返回 `NOT_HITTABLE`，缺少可信定位依据返回 `UNSUPPORTED`。仅在确认其他独立控件接收且目标未收到时返回 `TAP_MISSED`。注入完成且完整观测确认目标 App 未收到时返回 `NOT_DELIVERED`。证据缺失本身不触发这两种错误。
+
+### 其他规划命令
 
 | 类别 | 命令 | 契约要点与追踪 |
 |---|---|---|
@@ -57,12 +91,8 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 | 观察 | `muse props <@ref>` | 返回节点完整未压缩属性、物理像素 `bounds` 与 `ext`（[#6](https://github.com/MimicHunterZ/MobileUse/issues/6)、[#8](https://github.com/MimicHunterZ/MobileUse/issues/8)） |
 | 观察 | `muse screenshot [-o file]` | 全屏截图并返回文件路径。默认写入 `$MUSE_HOME/artifacts/`，由 `mused` 滚动清理。Android `FLAG_SECURE` 页面返回明确错误 |
 | 校验 | `muse assert <@ref\|--find T> [--exists\|--gone] [--text T] [--enabled] [--checked] [--visible] [--wait 5s]` | 多条件 AND 断言；`--gone` 以目标不存在通过；`--wait` 轮询直到成立 |
-| 校验 | `muse diff` | 界面变化对比（M2 待设计基线来源与参数） |
-| 交互 | `muse tap <@ref\|x,y\|--find T>` | 点击目标（交互命令见 [#11](https://github.com/MimicHunterZ/MobileUse/issues/11)） |
-| 交互 | `muse longpress <@ref\|x,y\|--find T> [--duration 1s]` | 长按目标，默认持续 `1s` |
-| 交互 | `muse swipe [@ref\|x,y\|--find T] <up\|down\|left\|right\|x,y> [--distance N]` | 省略起点时从屏幕中心滑动，指定节点时在节点内滑动。`--distance` 支持像素值（如 `400`）或屏幕 / 容器比例（如 `0.6`），默认比例为 `0.5` |
-| 交互 | `muse type <text> [@ref\|--find T] [--append] [--submit]` | 指定目标时先聚焦，再通过 SDK 语义写入。省略目标时优先写入当前焦点节点，焦点在 App 外时回退到设备输入。支持中文，默认替换，`--append` 追加，`--submit` 输入后提交或回车 |
-| 交互 | `muse key <name>` | 通用键含 `HOME`、`ENTER`、`DELETE`、`VOLUME_UP`、`VOLUME_DOWN`。`BACK` 和 `APP_SWITCH` 仅支持 Android。不支持的键返回 `UNSUPPORTED` |
+| 校验 | `muse diff` | 界面变化对比，基线来源、身份匹配和参数待设计 |
+| 交互 | `muse type <text> [@ref] [--append] [--submit]` | 后续单独设计 SDK 语义输入，默认替换，支持追加和提交。指定节点时先聚焦，省略目标时使用当前焦点。 |
 | 深入 | `muse locate <@ref>` | 源码定位：页面归属、组件创建点及可选的历史修改调用栈（[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
 | 深入 | 原生对象探针与动态日志断点（命令待定） | 替代原 `muse eval`（[ADR 0008](adr/0008-drop-embedded-js-engine.md)），承接在线查改（[#34](https://github.com/MimicHunterZ/MobileUse/issues/34)）与 `mused` 托管自动放行断点（[ADR 0009](adr/0009-mused-managed-native-debugging.md)、[#36](https://github.com/MimicHunterZ/MobileUse/issues/36)） |
 | 深入 | `muse call <module.method> [json]` | 直接调用 SDK 模块方法（[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
@@ -70,10 +100,6 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 | 设备 | `muse open <appId> [--restart]` | 启动应用，`--restart` 先结束再启动 |
 | 设备 | `muse pull <path> [-o dir]` | 从目标 App 沙盒拉取文件，`<path>` 相对于沙盒根目录 |
 | 设备 | `muse logs [-f] [--since 1m] [--grep T]` | 读取设备日志，`-a/--app` 按 App 过滤。`-f` 持续输出 NDJSON，不阻塞同锁下的其他命令。iOS 模拟器原生支持实时流，iOS 17+ 真机依赖可选日志后端 |
-
-除 `type` 优先使用 SDK 语义输入外，规划中的交互命令通过设备注入真实输入。Android 使用 `adb`，iOS 真机使用 `WDA`，iOS 模拟器优先使用无需 WDA 的 HID 注入。按节点点击或滑动时使用 SDK 计算的 `tapPoint`，部分遮挡时选择露出的区域。目标节点位于屏幕外时不执行操作，返回 `OFFSCREEN`，其他情况不做预判拦截。
-
-结果包含 `via`（`adb` / `simhid` / `wda` / `sdk`）和实际接收者 `hit`。`type` 的 `hit` 是实际接收输入的焦点节点。触摸未命中目标时返回 `TAP_MISSED`，App 未收到触摸时返回 `NOT_DELIVERED`。
 
 ## 5. 输出与退出码
 
@@ -100,19 +126,13 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 }
 ```
 
-规划交互与错误响应信封示例：
-
-```jsonl
-{"ok": true, "command": "tap", "data": {"via": "adb", "hit": "@12"}, "meta": {"schema": "muse.v1", "ms": 132}}
-{"ok": false, "command": "tap", "error": {"code": "DEVICE_BUSY", "message": "…", "data": {"note": "agent-A: login test", "since": "…", "expiresIn": "6m"}}}
-{"ok": false, "command": "props", "error": {"code": "NOT_FOUND", "message": "…", "data": {"kind": "node", "ref": "@12"}}}
-```
+以下退出码同时列出已分配给规划命令的错误。`NOT_HITTABLE` 是基础 UI 操作设计新增的错误，尚未进入协议。
 
 | 退出码 | 错误码 |
 |---|---|
 | 0 | 成功 |
 | 2 | `INVALID_ARGS`、`AMBIGUOUS` |
-| 3 | `NOT_FOUND`（设备、App、节点或 Flutter 采集通道未就绪）、`STALE_REF`、`OFFSCREEN` |
+| 3 | `NOT_FOUND`（设备、App、节点或 Flutter 采集通道未就绪）、`STALE_REF`、`OFFSCREEN`、`NOT_HITTABLE`（规划） |
 | 4 | `LOCK_REQUIRED`、`DEVICE_BUSY` |
 | 5 | `ASSERTION_FAILED` |
 | 6 | `UNSUPPORTED`、`PROTOCOL_MISMATCH` |

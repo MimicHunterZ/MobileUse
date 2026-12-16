@@ -30,7 +30,7 @@ description: 维护 MobileUse 的领域术语、架构决策和项目文档。�
 | 命令行为   | `docs/cli.md`、`docs/commands/<命令>.md` | `cli.md` 维护全局契约与命令总览；命令页维护参数、输出、错误与示例 |
 | 宿主接入   | `sdk/<平台>/README.md`                   | 依赖、构建注意事项、迁移和可复现的验收命令                        |
 | 调研与原型 | `docs/research/<主题>.md`                | 环境、源码依据、对照方案、实验结果、限制与提交                    |
-| 进度与计划 | `docs/plan.md`                           | 已验收范围、未实现能力、待决问题与相关 issue                      |
+| 进度与待决问题 | [GitHub Issues](https://github.com/MimicHunterZ/MobileUse/issues) | 主规格、子任务依赖、验收条件与讨论草案 |
 
 优先更新现有章节；新增专题时从对应总览链接过去。`docs/design/discussion.md` 仅供本地参考，禁止提交，也禁止从入库文档链接它。
 

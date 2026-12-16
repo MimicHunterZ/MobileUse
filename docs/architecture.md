@@ -2,14 +2,15 @@
 
 MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Debug App 的 View、Compose 与 Flutter 只读快照。在 macOS 上，`mused` 支持发现 iOS 模拟器上的 Debug 应用并读取 UIKit、[SwiftUI 及混排页面](architecture/ui-snapshot.md#swiftui)，以及通过 `mobileuse_flutter` 接入的 [Flutter 页面](architecture/flutter.md)。
 
-本文是系统架构入口。各层细节分别维护在以下文档中。
+本文记录已实现的系统边界。[UI 操作规格 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 及其子任务跟踪交付进度。下文的进程图以当前 Android 只读链路为例。
 
 | 需要了解 | 入口 |
 |---|---|
 | 采集时序、节点模型、窗口、混排、坐标和引用 | [UI 快照架构](architecture/ui-snapshot.md) |
 | 引擎就绪、Dart 采集、PlatformView 回挂 | [Flutter 快照架构](architecture/flutter.md) |
 | 展示树归约、分组与文本去重 | [单次快照压缩](architecture/tree-compression.md) |
-| 参数、文件与错误 | [tree 命令契约](commands/tree.md) |
+| 参数、文件与错误 | [CLI 规范](cli.md)、[tree 命令契约](commands/tree.md) |
+| 设备输入、实时选点与命中观测（已确定设计，待接入） | [UI 操作架构](architecture/ui-input.md)、[ADR 0011](adr/0011-device-input-and-snapshot-lifetime.md)、[三端实验](research/ui-input.md) |
 | 方案取舍和实验依据 | [架构决策](adr/)、[Flutter 调研](research/flutter.md)、[快照展示压缩调研](research/tree-output.md) |
 
 ## 1. 进程与职责
@@ -38,6 +39,12 @@ flowchart TB
 - **`muse`**：每次调用启动短进程，解析命令并输出结果。常规命令使用 JSON 信封，`tree` 默认输出紧凑文本。
 - **`mused`**：跨命令维护连接、设备锁、编号与当前快照，处理通用树查询、压缩、落盘与搜索，框架差异留在 SDK。
 - **App SDK**：随 Debug 构建接入，在应用进程内读取窗口、视图与框架子树并返回单次 `ui.getTree` 结果。接入边界见 [ADR 0004](adr/0004-build-only-integration.md)，控件能力推导见 [ADR 0006](adr/0006-control-capabilities.md)。
+
+### 规划中的 UI 操作
+
+[UI 操作架构](architecture/ui-input.md)沿用设备锁、应用连接和[当前快照](../GLOSSARY.md#ui-快照)。`mused` 选择设备输入后端，SDK 按引用实时定位和选点，接收观测独立协商。操作保留冻结快照，单个控件的[过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)另行讨论。
+
+操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，源码定位和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。原生热执行与预览仍为[提案](adr/0010-native-hot-execution-over-script-preview.md)。
 
 ## 2. 模块边界与工作区
 
