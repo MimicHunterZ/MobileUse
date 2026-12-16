@@ -63,7 +63,7 @@ def verify(muse, target, device, step):
     for name in ("save", "base", "lower", "through", "pass", "center", "thin", "union", "hole", "clipped"):
         assert tagged[name]["actions"] == ["click"], name
     if step == "modal":
-        for name in ("save", "center", "base", "input"):
+        for name in ("save", "center", "base", "input", "delayed", "inner"):
             check(tagged[name], "windowHitTest", ["modal"], [])
     else:
         assert tagged["save"]["bounds"] == dict(x=72 * scale, y=88 * scale, width=240 * scale, height=40 * scale)
@@ -72,6 +72,19 @@ def verify(muse, target, device, step):
         assert not tagged["clear"]["actions"]
         for lower, upper in (("base", "top"), ("lower", "raised"), ("narrow", "front"), ("clipped", "mask")):
             check(tagged[lower], "swiftuiStack", [upper], [])
+        for name in ("delayed", "inner"):
+            button = tagged[name]
+            assert button["actions"] == ["click"]
+            ext = evidence(button)
+            assert ext and ext["coverage"] == "full" and not ext["remaining"], button
+            # iOS 16 exposes the covering SwiftUI drawing surface to UIKit hit testing.
+            if ext["blockers"][0]["source"] == "windowHitTest":
+                blockers = [nodes[b["byId"]] for b in ext["blockers"]]
+                assert all(b["source"] == "windowHitTest" for b in ext["blockers"])
+                assert all(b["origin"] == "uikit" for b in blockers)
+                assert any(b["bounds"] == tagged["cover"]["bounds"] for b in blockers), ext
+            else:
+                check(button, "swiftuiStack", ["cover"], [])
         check(tagged["center"], "swiftuiStack", ["middle"], middle)
         edge, = [n for n in nodes.values() if "click" in n["actions"] and text["Edge"] in walk([n])]
         check(edge, "swiftuiStack", [None], [(0, 0, 168, 40)])

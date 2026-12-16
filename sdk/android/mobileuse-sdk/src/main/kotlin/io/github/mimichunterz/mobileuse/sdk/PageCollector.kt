@@ -1,6 +1,5 @@
 package io.github.mimichunterz.mobileuse.sdk
 
-import android.app.Activity
 import android.view.View
 import io.github.mimichunterz.mobileuse.core.ForegroundTracker
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
@@ -11,33 +10,35 @@ import io.github.mimichunterz.mobileuse.protocol.PageNode
  * platform-neutral [PageNode] entries sharing [NodeRegistry] ids with the View tree.
  */
 internal object PageCollector {
-    fun collect(tracker: ForegroundTracker, registry: NodeRegistry): List<PageNode>? {
-        val pages = ArrayList<PageNode>()
-        for (activity in tracker.liveActivities()) {
-            val decorView = activity.window?.decorView ?: continue
-            val rootViewId = registry.existingIdFor(decorView) ?: continue
-            val fragments = collectSupportFragments(activity, registry)
-            pages.add(
-                PageNode(
-                    id = registry.idFor(activity),
-                    className = activity.javaClass.name,
-                    simpleName = ViewProvider.resolveSimpleName(activity.javaClass),
-                    rootId = rootViewId,
-                    children = fragments.takeIf { it.isNotEmpty() },
-                ),
+    class Page(val owner: Any, val root: Any?, val children: List<Page>) {
+        fun resolve(registry: NodeRegistry): PageNode? {
+            val rootId = root?.let(registry::existingIdFor)
+            val nested = children.mapNotNull { it.resolve(registry) }
+            if (rootId == null && nested.isEmpty()) return null
+            return PageNode(
+                id = registry.idFor(owner),
+                className = owner.javaClass.name,
+                simpleName = ViewProvider.resolveSimpleName(owner.javaClass),
+                rootId = rootId,
+                children = nested.takeIf { it.isNotEmpty() },
             )
         }
-        return pages.takeIf { it.isNotEmpty() }
     }
 
-    private fun collectSupportFragments(activity: Activity, registry: NodeRegistry): List<PageNode> {
-        val fm = invokeNoArg(activity, "getSupportFragmentManager") ?: return emptyList()
-        return collectFromFragmentManager(fm, registry)
+    fun collect(tracker: ForegroundTracker, registry: NodeRegistry): List<Page> {
+        val pages = ArrayList<Page>()
+        for (activity in tracker.liveActivities()) {
+            val decorView = activity.window?.decorView ?: continue
+            if (registry.existingIdFor(decorView) == null) continue
+            val fm = invokeNoArg(activity, "getSupportFragmentManager")
+            pages.add(Page(activity, decorView, fm?.let(::collectFromFragmentManager).orEmpty()))
+        }
+        return pages
     }
 
-    private fun collectFromFragmentManager(fm: Any, registry: NodeRegistry): List<PageNode> {
+    private fun collectFromFragmentManager(fm: Any): List<Page> {
         val rawFragments = invokeNoArg(fm, "getFragments") as? List<*> ?: return emptyList()
-        val result = ArrayList<PageNode>()
+        val result = ArrayList<Page>()
         for (fragment in rawFragments) {
             if (fragment == null) continue
             val isAdded = invokeNoArg(fragment, "isAdded") as? Boolean ?: false
@@ -45,24 +46,10 @@ internal object PageCollector {
             if (!isAdded || isHidden) continue
 
             val view = invokeNoArg(fragment, "getView") as? View
-            val hasVisibleRoot = view != null && view.isAttachedToWindow && view.visibility == View.VISIBLE
-            val rootViewId = if (hasVisibleRoot) registry.existingIdFor(view) else null
+            val root = view?.takeIf { it.isAttachedToWindow && it.visibility == View.VISIBLE }
             val childFm = invokeNoArg(fragment, "getChildFragmentManager")
-            val childPages = if (childFm != null) collectFromFragmentManager(childFm, registry) else emptyList()
-
-            if (rootViewId == null && childPages.isEmpty()) {
-                continue
-            }
-
-            result.add(
-                PageNode(
-                    id = registry.idFor(fragment),
-                    className = fragment.javaClass.name,
-                    simpleName = ViewProvider.resolveSimpleName(fragment.javaClass),
-                    rootId = rootViewId,
-                    children = childPages.takeIf { it.isNotEmpty() },
-                ),
-            )
+            val children = childFm?.let(::collectFromFragmentManager).orEmpty()
+            if (root != null || children.isNotEmpty()) result.add(Page(fragment, root, children))
         }
         return result
     }

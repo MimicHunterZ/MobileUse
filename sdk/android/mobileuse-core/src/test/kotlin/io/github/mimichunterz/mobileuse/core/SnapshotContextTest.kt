@@ -62,9 +62,13 @@ class SnapshotContextTest {
             },
         )
 
-        ctx.drainPending(runOnMain = { it() })
+        val maxId = ctx.drainPendingOn(runOnMain = { it() }) {
+            merged.add("ready")
+            registry.idFor(merged)
+        }
 
-        assertEquals(listOf("first", "second", "nested"), merged)
+        assertEquals(listOf("first", "second", "nested", "ready"), merged)
+        assertEquals(1, maxId)
     }
 
     @Test
@@ -96,7 +100,7 @@ class SnapshotContextTest {
         )
 
         val err = assertFailsWith<MobileUseException> {
-            ctx.drainPending(runOnMain = { it() })
+            ctx.drainPendingOn(runOnMain = { it() }) { error("Failed capture was published") }
         }
         assertEquals(ErrorCode.NOT_FOUND, err.code)
         assertEquals("engine failed", err.message)
@@ -131,7 +135,7 @@ class SnapshotContextTest {
         )
 
         val job = launch {
-            ctx.drainPending(runOnMain = { it() })
+            ctx.drainPendingOn(runOnMain = { it() })
         }
         batchRunning.await()
         active.set(false)

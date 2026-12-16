@@ -743,7 +743,7 @@ private final class SwiftUIFreezer {
     private struct FrozenNode {
         let raw: RawNode
         let hitPath: JsonValue?
-        let targets: [Occlusion.Target]
+        let targets: [Occlusion.StackMember]
     }
 
     private let host: UIView
@@ -830,7 +830,7 @@ private final class SwiftUIFreezer {
             childSpace = state.space
         }
         var nested: [RawNode] = []
-        var childTargets: [ObjectIdentifier: [Occlusion.Target]] = [:]
+        var childTargets: [ObjectIdentifier: [Occlusion.StackMember]] = [:]
         var frozenChildren: [FrozenNode] = []
         for (index, child) in node.children.enumerated() {
             let childState = FreezeState(
@@ -903,14 +903,14 @@ private final class SwiftUIFreezer {
             return FrozenNode(raw: raw, hitPath: hitPath, targets: [])
         }
         if let order {
-            occlusion.stack(order.map { branch in
+            occlusion.stack(id, branches: order.map { branch in
                 Occlusion.StackBranch(
                     targets: childTargets[ObjectIdentifier(branch.node)] ?? [],
                     conditional: branch.conditional
                 )
             })
         }
-        var targets = native.map { occlusion.mounted($0) } ?? []
+        var targets: [Occlusion.StackMember] = native.map { [.mount($0.id)] } ?? []
         for child in frozenChildren {
             targets += child.targets
         }
@@ -919,7 +919,7 @@ private final class SwiftUIFreezer {
         }
         let region = node.isButton ? (node.gestureBounds.map(state.space.convert) ?? rect) : rect
         if let target = occlusion.register(raw, owner: state.space.view, rect: region.intersection(state.space.clip)) {
-            targets.append(target)
+            targets.append(.target(target.id))
         }
         return FrozenNode(raw: raw, hitPath: hitPath, targets: targets)
     }

@@ -264,7 +264,7 @@ class PerformanceTraceTest {
             }
             trace.recordMainInitial()
 
-            ctx.drainPending(runOnMain = { block ->
+            ctx.drainPendingOn(runOnMain = { block ->
                 clock.advance(25L)
                 block()
             })
@@ -321,10 +321,10 @@ class PerformanceTraceTest {
                 )
                 trace.recordMainInitial()
                 if (stage == "fetch") {
-                    assertFailsWith<MobileUseException> { ctx.drainPending { it() } }
+                    assertFailsWith<MobileUseException> { ctx.drainPendingOn { it() } }
                 } else {
                     assertFailsWith<CancellationException> {
-                        ctx.drainPending {
+                        ctx.drainPendingOn {
                             clock.advance(45L)
                             throw CancellationException("cancelled in queue")
                         }
@@ -518,7 +518,7 @@ class PerformanceTraceTest {
                     throw MobileUseException(ErrorCode.TIMEOUT, "expired")
                 })
             })
-            assertFailsWith<MobileUseException> { ctx.drainPending { it() } }
+            assertFailsWith<MobileUseException> { ctx.drainPendingOn { it() } }
             registry.beginSnapshot()
             ctx.recordMaxLocalId()
             perf.recordCapture(trace, perf.receivedAtNs, ctx.maxLocalId)

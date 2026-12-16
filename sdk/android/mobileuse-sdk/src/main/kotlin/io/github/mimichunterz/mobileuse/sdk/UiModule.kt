@@ -22,6 +22,7 @@ import io.github.mimichunterz.mobileuse.core.withOwner
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
+import io.github.mimichunterz.mobileuse.protocol.PageNode
 import io.github.mimichunterz.mobileuse.protocol.Point
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
@@ -109,6 +110,14 @@ internal class UiModule : MobileUseModule {
         val mainDispatchedAt = if (perfCtx != null) System.nanoTime() else 0L
         var trace: PerformanceTrace? = null
         try {
+            lateinit var controllers: List<PageCollector.Page>
+            var pages: List<PageNode>? = null
+            fun resolvePages() {
+                pages = trace.measurePhase(PerfKeys.PHASE_PAGES) {
+                    controllers.mapNotNull { it.resolve(ctx.registry) }.takeIf { it.isNotEmpty() }
+                }
+            }
+
             val tree = MainThread.run {
                 val activeTrace = perfCtx?.let { PerformanceTrace(it.requestId, mainDispatchedAt) }
                 trace = activeTrace
@@ -149,18 +158,17 @@ internal class UiModule : MobileUseModule {
                         }
                     }
                     snapCtx.checkActive("Capture cancelled")
-                    val pages = activeTrace.measurePhase(PerfKeys.PHASE_PAGES) {
+                    controllers = activeTrace.measurePhase(PerfKeys.PHASE_PAGES) {
                         PageCollector.collect(ctx.foregroundTracker, registry)
                     }
                     snapCtx.checkActive("Capture cancelled")
+                    if (!snapCtx.hasPending) resolvePages()
                     UiGetTreeResult(
                         screen = screen.copy(
                             windowOrigin = origin,
                             hasWindowFocus = if (params.includeWindowFocus == true) windowRoots.any { it.hasWindowFocus() } else null,
                         ),
                         roots = roots,
-                        pages = pages,
-                        maxLocalId = registry.maxIssuedId,
                     )
                 } finally {
                     snapshot?.recordMaxLocalId()
@@ -168,10 +176,9 @@ internal class UiModule : MobileUseModule {
                 }
             }
             val snapCtx = checkNotNull(snapshot)
-            val maxId = snapCtx.drainPending() ?: tree.maxLocalId
-            val result = tree.copy(maxLocalId = maxId)
+            if (snapCtx.hasPending) snapCtx.drainPending(::resolvePages)
             snapCtx.checkActive("Capture expired")
-            return result
+            return tree.copy(pages = pages, maxLocalId = snapCtx.maxLocalId)
         } finally {
             perfCtx?.recordCapture(trace, mainDispatchedAt, snapshot?.maxLocalId ?: 0)
         }

@@ -1,4 +1,5 @@
 #if OCCLUSION
+import MobileUse
 import SwiftUI
 import UIKit
 
@@ -36,6 +37,7 @@ final class OcclusionScene: UIResponder, UIWindowSceneDelegate {
         cover.backgroundColor = .clear
         cover.accessibilityIdentifier = "clear"
         root.view.addSubview(cover)
+        MobileUseUIKit.registerProvider(DeferredProvider())
         let child = UIHostingController(rootView: Layers())
         root.addChild(child)
         child.view.frame = CGRect(x: 0, y: 64, width: 320, height: 576)
@@ -53,6 +55,50 @@ final class OcclusionScene: UIResponder, UIWindowSceneDelegate {
     }
 }
 
+private final class DeferredHost: UIView {}
+
+private struct DeferredStack: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        let container = UIViewController()
+        container.view = DeferredHost()
+        let child = UIHostingController(rootView: ZStack {
+            Button("Delayed") {}.frame(width: 240, height: 40).accessibilityIdentifier("delayed")
+            Button("Inner") {}.frame(width: 240, height: 40).accessibilityIdentifier("inner")
+        })
+        container.addChild(child)
+        child.view.frame = container.view.bounds
+        child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.view.addSubview(child.view)
+        child.didMove(toParent: container)
+        return container
+    }
+
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+}
+
+private final class DeferredProvider: NodeProvider {
+    let id = "deferred"
+    let priority = 100
+
+    func claims(_ host: AnyObject) -> Bool { host is DeferredHost }
+
+    func snapshot(mount: AnyObject, ctx: SnapshotContext, traversal: TraversalContext) throws -> RawNode? {
+        guard let host = mount as? DeferredHost, let mounted = host.subviews.first else { return nil }
+        let id = ctx.registry.idFor(host)
+        let rect = host.convert(host.bounds, to: MobileUseUIKit.screenCoordinateSpace(in: ctx))
+        ctx.defer({ () }, merge: {
+            if let child = try traversal.snapshotChild(mounted, traversal) {
+                ctx.setDeferredChildren([child], for: id)
+            }
+        })
+        return RawNode(
+            id: id, className: "DeferredHost", simpleName: "DeferredHost",
+            bounds: Rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
+            state: NodeState(enabled: true), actions: [], origin: self.id
+        )
+    }
+}
+
 private struct Layers: View {
     @State private var search = ""
 
@@ -64,7 +110,11 @@ private struct Layers: View {
     }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 6) {
+            ZStack {
+                DeferredStack().frame(width: 240, height: 40)
+                button("Cover", 240).accessibilityIdentifier("cover")
+            }
             ZStack {
                 button("Base", 240).accessibilityIdentifier("base")
                 button("Top", 240).accessibilityIdentifier("top")
@@ -122,7 +172,7 @@ private struct Layers: View {
                 ZStack(alignment: .leading) {
                     if search.isEmpty { Text("Search here").accessibilityIdentifier("hint") }
                     TextField("", text: $search).accessibilityIdentifier("input")
-                }.accessibilityIdentifier("editor")
+                }
             }.frame(width: 240)
         }
     }

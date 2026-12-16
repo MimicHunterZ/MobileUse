@@ -84,8 +84,13 @@ final class Occlusion {
         let emptyInput: Bool
     }
 
+    enum StackMember {
+        case target(Int)
+        case mount(Int)
+    }
+
     struct StackBranch {
-        let targets: [Target]
+        let targets: [StackMember]
         let conditional: Bool
     }
 
@@ -98,6 +103,7 @@ final class Occlusion {
     }
 
     private var targets: [Int: Target] = [:]
+    private var orders: [(id: Int, branches: [StackBranch])] = []
     private var stacks: [Int: [Target]] = [:]
     private var placeholders: Set<Int> = []
 
@@ -123,37 +129,76 @@ final class Occlusion {
         var stack = [root]
         while let node = stack.popLast() {
             targets.removeValue(forKey: node.id)
-            stacks.removeValue(forKey: node.id)
-            placeholders.remove(node.id)
             if let children = node.children, !children.isEmpty {
                 stack.append(contentsOf: children)
             }
         }
     }
 
-    func mounted(_ node: RawNode) -> [Target] {
-        if let target = targets[node.id] { return [target] }
-        return node.children?.flatMap { mounted($0) } ?? []
+    func stack(_ id: Int, branches: [StackBranch]) {
+        orders.append((id, branches))
     }
 
-    func stack(_ order: [StackBranch]) {
-        var higher: [Target] = []
-        for branch in order.reversed() {
-            for target in branch.targets {
-                var above = higher
-                if branch.conditional, branch.targets.count == 1, target.textOnly, let editor = higher.last,
-                   editor.emptyInput, editor.rect.contains(target.rect) {
-                    placeholders.insert(target.id)
-                    above.removeLast()
-                }
-                let overlaps = above.filter { !$0.rect.intersection(target.rect).isEmpty }
-                if !overlaps.isEmpty { stacks[target.id] = overlaps + (stacks[target.id] ?? []) }
+    private func resolveStacks(_ roots: [RawNode]) throws {
+        guard !orders.isEmpty else { return }
+        var mounts = Set<Int>()
+        for order in orders {
+            for branch in order.branches {
+                for case .mount(let id) in branch.targets { mounts.insert(id) }
             }
-            higher += branch.targets.filter { !$0.textOnly }
+        }
+
+        var mountedTargets: [Int: [Target]] = [:]
+        if !mounts.isEmpty {
+            let byID = Dictionary(uniqueKeysWithValues: orders.map { ($0.id, $0.branches) })
+            orders.removeAll(keepingCapacity: true)
+            var stack = roots
+            while let node = stack.popLast() {
+                try Task.checkCancellation()
+                if let branches = byID[node.id] { orders.append((node.id, branches)) }
+                if mounts.contains(node.id) {
+                    var pending = [node]
+                    while let child = pending.popLast() {
+                        try Task.checkCancellation()
+                        if let target = targets[child.id] { mountedTargets[node.id, default: []].append(target) }
+                        if let children = child.children { pending.append(contentsOf: children.reversed()) }
+                    }
+                }
+                if let children = node.children { stack.append(contentsOf: children) }
+            }
+            // A nested stack can arrive after its parent. Apply outer blockers last.
+            orders.reverse()
+        }
+        for order in orders {
+            try Task.checkCancellation()
+            var higher: [Target] = []
+            for branch in order.branches.reversed() {
+                var members: [Target] = []
+                for member in branch.targets {
+                    switch member {
+                    case .target(let id):
+                        if let target = targets[id] { members.append(target) }
+                    case .mount(let id):
+                        if let nested = mountedTargets[id] { members.append(contentsOf: nested) }
+                    }
+                }
+                for target in members {
+                    var above = higher
+                    if branch.conditional, members.count == 1, target.textOnly, let editor = higher.last,
+                       editor.emptyInput, editor.rect.contains(target.rect) {
+                        placeholders.insert(target.id)
+                        above.removeLast()
+                    }
+                    let overlaps = above.filter { !$0.rect.intersection(target.rect).isEmpty }
+                    if !overlaps.isEmpty { stacks[target.id] = overlaps + (stacks[target.id] ?? []) }
+                }
+                higher += members.filter { !$0.textOnly }
+            }
         }
     }
 
     func apply(_ roots: [RawNode], windows: [UIWindow], registry: NodeRegistry) throws -> [RawNode] {
+        try resolveStacks(roots)
         var evidence: [Int: JsonValue] = [:]
         var blocked: [Int: NodeVisibility] = [:]
         for target in targets.values {

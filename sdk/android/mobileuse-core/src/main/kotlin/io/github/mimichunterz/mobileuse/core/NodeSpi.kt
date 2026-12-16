@@ -26,6 +26,8 @@ class SnapshotContext(
     private val generation = registry.generation
     private val pending = mutableListOf<suspend () -> () -> Unit>()
 
+    val hasPending: Boolean get() = pending.isNotEmpty()
+
     var maxLocalId: Int = 0
         private set
 
@@ -80,11 +82,17 @@ class SnapshotContext(
         )
     }
 
-    suspend fun drainPending(): Int? =
-        drainPending { block -> MainThread.run(block) }
+    suspend fun drainPending(): Int? = drainPending(onLastMerge = {})
 
-    internal suspend fun drainPending(
+    suspend fun drainPending(onLastMerge: () -> Unit): Int? =
+        drainPendingOn({ block -> MainThread.run(block) }, onLastMerge)
+
+    internal suspend fun drainPendingOn(runOnMain: suspend (() -> Unit) -> Unit): Int? =
+        drainPendingOn(runOnMain, {})
+
+    internal suspend fun drainPendingOn(
         runOnMain: suspend (() -> Unit) -> Unit,
+        onLastMerge: () -> Unit,
     ): Int? {
         var maxIssuedId: Int? = null
         try {
@@ -94,7 +102,7 @@ class SnapshotContext(
                 pending.clear()
                 trace?.recordDeferredRound(batch.size)
                 val merges = fetchBatch(batch)
-                maxIssuedId = mergeBatch(merges, runOnMain)
+                maxIssuedId = mergeBatch(merges, runOnMain, onLastMerge)
             }
         } finally {
             pending.clear()
@@ -121,6 +129,7 @@ class SnapshotContext(
     private suspend fun mergeBatch(
         merges: List<() -> Unit>,
         runOnMain: suspend (() -> Unit) -> Unit,
+        onLastMerge: () -> Unit,
     ): Int {
         val dispatchedAt = trace?.now() ?: 0L
         var startedAt: Long? = null
@@ -132,6 +141,10 @@ class SnapshotContext(
                     for (merge in merges) {
                         checkActive("Capture superseded")
                         merge()
+                    }
+                    if (pending.isEmpty()) {
+                        checkActive("Capture superseded")
+                        onLastMerge()
                     }
                 } finally {
                     recordMaxLocalId()

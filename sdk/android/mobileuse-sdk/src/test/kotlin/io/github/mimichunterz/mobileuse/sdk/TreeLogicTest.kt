@@ -1,5 +1,6 @@
 package io.github.mimichunterz.mobileuse.sdk
 
+import io.github.mimichunterz.mobileuse.core.NodeRegistry
 import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.protocol.OffscreenDirection
 import kotlin.test.Test
@@ -8,6 +9,23 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class TreeLogicTest {
+    @Test
+    fun pageResolvesMountedRootAndKeepsOnlyItsAncestors() {
+        val registry = NodeRegistry().apply { beginSnapshot() }
+        val root = Any()
+        val child = PageCollector.Page(Any(), root, emptyList())
+        val other = PageCollector.Page(Any(), Any(), emptyList())
+        val parent = PageCollector.Page(Any(), null, listOf(other, child))
+        assertNull(parent.resolve(registry))
+
+        val id = registry.idFor(root)
+        val page = requireNotNull(parent.resolve(registry))
+        assertNull(page.rootId)
+        assertEquals(id, page.children?.single()?.rootId)
+        assertEquals(page.id, registry.maxIssuedId)
+        assertNull(registry.existingIdFor(other.owner))
+    }
+
     @Test
     fun drawOrderSortsByAscendingZThenOriginalIndex() {
         // Child 0 has higher z (e.g. elevated FAB), child 1 and 2 share z=0, child 3 has negative z
