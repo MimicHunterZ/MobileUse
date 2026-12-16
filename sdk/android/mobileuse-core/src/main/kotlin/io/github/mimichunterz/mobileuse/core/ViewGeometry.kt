@@ -27,10 +27,7 @@ class ViewGeometry private constructor(val bounds: RectPx, private val matrix: M
             local.right, local.bottom, local.left, local.bottom,
         )
         matrix.mapPoints(corners)
-        fun point(index: Int) = listOf(corners[index].toDouble(), corners[index + 1].toDouble())
-        return HitPath(clip.toRect(), false, listOf(
-            HitPathM(point(0)), HitPathL(point(2)), HitPathL(point(4)), HitPathL(point(6)), HitPathZ(emptyList()),
-        ))
+        return screenPath(corners, clip)
     }
 
     fun mount(view: View, rect: RectF): MountedView {
@@ -60,6 +57,24 @@ class ViewGeometry private constructor(val bounds: RectPx, private val matrix: M
     }
 
     companion object {
+        fun screenPath(corners: FloatArray, clip: RectPx): HitPath {
+            fun point(index: Int) = listOf(corners[index].toDouble(), corners[index + 1].toDouble())
+            return HitPath(clip.toRect(), false, listOf(
+                HitPathM(point(0)), HitPathL(point(2)), HitPathL(point(4)), HitPathL(point(6)), HitPathZ(emptyList()),
+            ))
+        }
+
+        fun mountTransformed(view: View, corners: FloatArray): MountedView? {
+            val holder = view.parent as? View ?: return null
+            val w = holder.width.toFloat()
+            val h = holder.height.toFloat()
+            val source = floatArrayOf(0f, 0f, w, 0f, w, h, 0f, h)
+            val matrix = Matrix()
+            if (!matrix.setPolyToPoly(source, 0, corners, 0, 4)) return null
+            val parent = ViewGeometry(RectPx(0, 0, holder.width, holder.height), matrix)
+            return MountedView(view, parent.child(holder, view))
+        }
+
         private fun translated(view: View, x: Int, y: Int) =
             ViewGeometry(RectPx(x, y, x + view.width, y + view.height), null)
 

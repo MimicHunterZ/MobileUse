@@ -200,18 +200,7 @@ internal class ViewProvider(
         }
         val clipped = visible.takeIf { path == null && !it.empty && it != boundsRect }
         val clipsChildren = path != null && view is ViewGroup && view.clipChildren
-        val blockers = if (visible.empty) null else buildList {
-            fun collect(candidates: List<OverlayBlocker>) {
-                for (candidate in candidates) {
-                    val area = candidate.bounds
-                    if (area.left < visible.right && visible.left < area.right &&
-                        area.top < visible.bottom && visible.top < area.bottom
-                    ) add(candidate.resolveId(ctx.registry))
-                }
-            }
-            collect(current.overlayBlockers)
-            if (intercepts) collect(above)
-        }.takeIf { it.isNotEmpty() }
+        val blockers = current.blockerIds(visible, if (intercepts) above else emptyList(), ctx.registry)
         if (isWindow || clipped != null || blockers != null || clipsChildren) {
             if (ext == null) ext = mutableMapOf()
             ext["touch"] = TouchGeometry(

@@ -140,10 +140,10 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 [ComposeProvider](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeProvider.kt) 以 `compileOnly` 引入 Compose UI。外层 ComposeView 走原生遍历。实现 `RootForTest` 的 ViewGroup 由 Provider 接管，读取 `semanticsOwner.unmergedRootSemanticsNode`，保留按钮和文字各自的节点。角色明确时命名为 `Compose.<Role>`，否则为 `ComposeNode`。
 
 - 状态来自 `SemanticsProperties`。点击、长按、输入、滚动、调值、展开、收起和关闭取自可用的语义回调。
-- [修饰符采集](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ModifierActions.kt)按布局身份关联未合并语义，保留声明双击或拖动的无语义布局。仅对具有手势声明字段的候选读取检查属性。同一布局以内层 combinedClickable 的双击回调为准。变换回调未说明实际消费的分量，不据此声明缩放和旋转。布局访问依赖 Compose 内部的 getZSortedChildren、getModifier 及修饰符字段，升级时需复验。
-- 几何以宿主窗口根的屏幕原点为基准。`boundsInWindow` 提供裁剪后区域，未裁剪矩形用 `localToWindow` 映射四角。
+- [修饰符采集](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ModifierActions.kt)按布局身份关联未合并语义，保留声明双击、拖动、`pointerInput` 或持有 AndroidView 的无语义布局。仅有指针处理器时只记录潜在触摸区域，不执行处理函数或推断具体手势。仅对具有手势声明字段的候选读取检查属性。同一布局以内层 combinedClickable 的双击回调为准。变换回调未说明实际消费的分量，不据此声明缩放和旋转。布局访问依赖 Compose 内部的 getZSortedChildren、getModifier 及修饰符字段，升级时需复验。
+- 几何以宿主窗口根的屏幕原点为基准。`boundsInWindow` 提供裁剪后区域，未裁剪矩形用 `localToWindow` 映射四角。旋转后的四角按边界顺序写入 `ext.hitPath`，避免把外接框角落视为控件内部。矩形裁剪与覆盖证据见 [Android 触摸区域](../commands/tree.md#android-触摸区域)。
 - 可见区域继续与外层裁剪区相交。零尺寸节点标记隐藏。无障碍隐藏标志与视觉隐藏分开处理，单独的 `Modifier.alpha(0f)` 可能无法从语义树识别。滚动轴语义或滚动动作提供滚动范围。按布局绘制顺序组织子节点，逆序判断遮挡。与空编辑框共用布局父节点、紧邻其下且完全位于框内的无动作文本叶节点，视为占位提示，保留其他遮挡判断。跳过 `layoutInfo.isPlaced == false` 的子树，已放置但处于视口外的节点仍按裁剪范围标记。
-- 枚举内嵌原生 View，按未裁剪屏幕矩形四边分别匹配，容差 2 px。双方唯一匹配时回挂到语义节点，存在歧义或未匹配的 View 统一挂到 Compose 根，每个 View 只出现一次。
+- 内嵌原生 View 优先通过宿主的 `getLayoutNode` 关联本次采集的布局对象。同框的多个 AndroidView 可分别回挂。宿主布局的四个屏幕角点用于还原局部到屏幕的变换，原生子树沿用同一裁剪区和上层覆盖关系。原生触摸区域在处理下层 Compose 兄弟节点前发布。无法读取宿主布局时沿用矩形匹配，四边容差各 2 px，仅双方唯一时回挂，歧义或未匹配的 View 挂到 Compose 根。
 
 ### Flutter
 
@@ -215,7 +215,7 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 ## 6. 引用与快照生命周期
 
-[引用点击](../commands/tap.md)从完整树读取[几何证据](ui-input.md#快照几何证据)。Android View 的裁剪、路径和覆盖关系随节点同代发布。关联编号与节点一起换算，区域和路径在发布前统一为屏幕 px。
+[引用点击](../commands/tap.md)从完整树读取[几何证据](ui-input.md#快照几何证据)。Android View 与 Compose 的裁剪、路径和覆盖关系随节点同代发布。关联编号与节点一起换算，区域和路径在发布前统一为屏幕 px。
 
 [Registry](../../packages/mused/src/registry.ts) 按 `<deviceId>/<appId>` 管理 [SnapshotStore](../../packages/mused/src/snapshot-store.ts)。每个实例负责该 App 的刷新、发布、引用查询与失效，内部的 [RefSpace](../../packages/mused/src/ref-space.ts) 管理编号区间和连接归属。
 

@@ -50,6 +50,22 @@ data class TraversalContext(
         siblingBlockers = above,
     )
 
+    fun blockerIds(visible: RectPx, descendants: List<OverlayBlocker>, registry: NodeRegistry): List<Int>? {
+        if (visible.empty || overlayBlockers.isEmpty() && descendants.isEmpty()) return null
+        return buildList {
+            fun collect(candidates: List<OverlayBlocker>) {
+                for (candidate in candidates) {
+                    val area = candidate.bounds
+                    if (area.left < visible.right && visible.left < area.right &&
+                        area.top < visible.bottom && visible.top < area.bottom
+                    ) add(candidate.resolveId(registry))
+                }
+            }
+            collect(overlayBlockers)
+            collect(descendants)
+        }.takeIf { it.isNotEmpty() }
+    }
+
     fun publishBlockers(bounds: RectPx, name: String, id: Int, intercepts: Boolean, descendants: List<OverlayBlocker>) {
         if (intercepts && !bounds.empty) {
             siblingBlockers.add(OverlayBlocker(bounds, name) { id })

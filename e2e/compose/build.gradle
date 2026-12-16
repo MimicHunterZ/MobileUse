@@ -1,0 +1,50 @@
+plugins {
+    id 'com.android.application' version '9.1.1'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.21'
+}
+
+def sdkDir = file('../../sdk/android')
+def fixture = tasks.register('copyTapActivity', Sync) {
+    from "${sdkDir}/demo-app/src/debug/kotlin"
+    include '**/ComposeTapActivity.kt'
+    into layout.buildDirectory.dir('generated/tap')
+}
+
+android {
+    namespace = 'io.github.mimichunterz.mobileuse.demo'
+    compileSdk 37
+
+    defaultConfig {
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+    }
+
+    buildFeatures { compose = true }
+    sourceSets.main.kotlin.srcDir('build/generated/tap')
+    packaging.resources.merges += 'META-INF/services/io.github.mimichunterz.mobileuse.core.NodeProvider'
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.named('preBuild') { dependsOn(fixture) }
+
+dependencies {
+    implementation files(fileTree("${sdkDir}/mobileuse-protocol/build/libs") {
+        include 'mobileuse-protocol-*.jar'
+    }.singleFile)
+    implementation files("${sdkDir}/mobileuse-core/build/outputs/aar/mobileuse-core-debug.aar")
+    implementation files("${sdkDir}/mobileuse-compose/build/outputs/aar/mobileuse-compose-debug.aar")
+    implementation files("${sdkDir}/mobileuse-sdk/build/outputs/aar/mobileuse-sdk-debug.aar")
+
+    implementation 'androidx.startup:startup-runtime:1.2.0'
+    implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.1'
+    implementation 'androidx.lifecycle:lifecycle-process:2.10.0'
+    implementation 'androidx.activity:activity:1.13.0'
+    implementation 'androidx.compose.material:material:1.7.8'
+    implementation 'androidx.compose.foundation:foundation:1.12.1'
+    implementation 'androidx.compose.ui:ui:1.12.1'
+}

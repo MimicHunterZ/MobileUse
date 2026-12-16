@@ -16,7 +16,9 @@ import { checkSnapshot } from "./snapshot.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const CLI = join(ROOT, "packages/cli/dist/bin.mjs");
-const APK = join(ROOT, "sdk/android/demo-app/build/outputs/apk/debug/demo-app-debug.apk");
+const APK =
+  process.env.MUSE_E2E_APK ??
+  join(ROOT, "sdk/android/demo-app/build/outputs/apk/debug/demo-app-debug.apk");
 const APP_ID = "io.github.mimichunterz.mobileuse.demo";
 const CASE_IDS = [
   ...Array.from({ length: 34 }, (_, index) => `A${String(index + 1).padStart(2, "0")}`),
@@ -364,10 +366,6 @@ describe("Android demo App end-to-end", () => {
         expect(native?.bounds).toEqual(mount?.bounds);
         expect(native?.visibility).toBeUndefined();
       }
-      const root = requireNode(
-        nodes.find((n) => n.origin === "compose"),
-        "Compose root",
-      );
       const mount = requireNode(byTag("interop")?.children?.[0], "embedded View");
       const embedded = museJson("tap", `@${mount.id}`);
       expect(embedded.body, JSON.stringify(embedded.body.error)).toMatchObject({
@@ -389,9 +387,10 @@ describe("Android demo App end-to-end", () => {
       } else {
         expect(point).toEqual({ x: Math.floor(x + width / 2), y: Math.floor(y + height / 2) });
       }
-      for (const text of ["重叠原生1", "重叠原生2"]) {
+      for (const index of [1, 2]) {
+        const text = `重叠原生${index}`;
         expect(nodes.filter((n) => n.text === text)).toHaveLength(1);
-        expect(root?.children?.some((n) => n.text === text)).toBe(true);
+        expect(byTag(`overlap${index}`)?.children?.[0]).toMatchObject({ origin: "view", text });
       }
       const find = museJson("find", "--id", "submit").body.data;
       expect(find.snapshotId).toBe(snapshotId);
@@ -587,11 +586,23 @@ describe("Android demo App end-to-end", () => {
   });
 
   describe("Android tap regions", () => {
-    const open = async (scene: string) => {
-      await launch(["--es", "scene", scene], ".debug.TapAreaActivity");
+    const open = async (scene: string, compose: boolean) => {
+      await launch(
+        ["--es", "scene", scene],
+        compose ? ".debug.ComposeTapActivity" : ".debug.TapAreaActivity",
+      );
       const pid = adb(device, "shell", "pidof", APP_ID).trim();
       const events = () =>
-        adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "TapCase:I")
+        adb(
+          device,
+          "logcat",
+          "-d",
+          "-v",
+          "raw",
+          `--pid=${pid}`,
+          "-s",
+          compose ? "ComposeTap:I" : "TapCase:I",
+        )
           .split(/\r?\n/)
           .filter((line) => line && !line.startsWith("---------"));
       const calls = () =>
@@ -601,7 +612,9 @@ describe("Android demo App end-to-end", () => {
       let snapshot = fullSnapshot();
       const view = (name: string) =>
         requireNode(
-          flatten(snapshot.tree).find((n) => n.text === name || n.label === name),
+          flatten(snapshot.tree).find(
+            (n) => n.text === name || n.label === name || n.testId === name,
+          ),
           name,
         );
       const ref = (name: string) => `@${view(name).id}`;
@@ -636,6 +649,8 @@ describe("Android demo App end-to-end", () => {
         events,
         calls,
         view,
+        nodes: () => flatten(snapshot.tree),
+        ref,
         tap,
         reject,
         refresh: () => {
@@ -644,8 +659,110 @@ describe("Android demo App end-to-end", () => {
       };
     };
 
+    it("Compose tap reuses refs across recomposition and lets the transparent sibling receive Home", async () => {
+      const prop = "debug.mobileuse.perf";
+      const previous = adb(device, "shell", "getprop", prop).trim();
+      try {
+        adb(device, "shell", "setprop", prop, "1");
+        const { tap, calls, events, view, ref, refresh } = await open("controls", true);
+        const pid = adb(device, "shell", "pidof", APP_ID).trim();
+        const rpcCount = () =>
+          adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "MobileUsePerf:I")
+            .split(/\r?\n/)
+            .filter((line) => line.startsWith("rpc id=")).length;
+        const original = museJson("find", "Press 0", "--exact").body.data;
+        expect(original.matches[0].ref).toBe(ref("Press 0"));
+        expect(view("button").actions).toContain("click");
+        expect(view("Press 0").actions).not.toContain("click");
+        expect(view("Gesture").actions).not.toContain("click");
+        expect(view("Home").visibility?.kind).toBe("blocked");
+        expect(rpcCount()).toBe(1);
+        tap("button");
+        tap("custom");
+        tap("Press 0");
+        tap("Gesture");
+        expect(tap("card").x).toBe(750);
+        tap("Favorite");
+        tap("Home");
+        await expect
+          .poll(calls)
+          .toEqual(["button", "custom", "button", "gesture", "card", "favorite", "nav"]);
+        expect(events().filter((line) => line.startsWith("down "))).toHaveLength(7);
+        expect(museJson("find", "Press 0", "--exact").body.data).toEqual(original);
+        expect(rpcCount()).toBe(1);
+        refresh();
+        expect(view("Press 2").text).toBe("Press 2");
+        expect(rpcCount()).toBe(2);
+      } finally {
+        adb(device, "shell", "setprop", prop, previous || "''");
+      }
+    });
+
+    it("Compose tap resolves pointer-only blockers, both AndroidView overlap directions and transforms", async () => {
+      const { tap, calls, view, nodes } = await open("controls", true);
+      const back = view("back");
+      const cover = back.visibility;
+      if (cover?.kind !== "blocked") throw new Error("Missing pointerInput blocker");
+      expect(nodes().find((n) => n.id === cover.byId)).toMatchObject({
+        origin: "compose",
+        actions: [],
+      });
+      expect(back.ext?.touch?.blockerIds).toContain(cover.byId);
+      tap("433,942");
+      expect(tap("back")).toEqual({ x: 735, y: 942 });
+      expect(nodes().filter((n) => n.text === "nestedNative")).toHaveLength(1);
+      expect(tap("nestedNative")).toEqual({ x: 680, y: 430 });
+      expect(view("mount-nativeBack").children?.[0]?.id).toBe(view("nativeBack").id);
+      tap("450,1125");
+      expect(tap("nativeBack")).toEqual({ x: 740, y: 1125 });
+      expect(view("composeBack").ext?.touch?.blockerIds).toContain(view("nativeFront").id);
+      tap("450,1305");
+      expect(tap("composeBack")).toEqual({ x: 730, y: 1305 });
+      expect(view("Rotated").ext?.hitPath).toBeDefined();
+      tap("Rotated");
+      expect(view("mount-movedNative").ext?.hitPath).toBeDefined();
+      expect(view("movedNative").bounds).toEqual(view("mount-movedNative").bounds);
+      expect(tap("movedNative")).toEqual({ x: 820, y: 1540 });
+      await expect
+        .poll(calls)
+        .toEqual([
+          "front",
+          "back",
+          "nestedNative",
+          "composeFront",
+          "nativeBack",
+          "nativeFront",
+          "composeBack",
+          "rotated",
+          "movedNative",
+        ]);
+    });
+
+    it("Compose tap keeps clipped bounds frozen after scrolling until refresh", async () => {
+      const { tap, ref, calls, view, refresh, reject, nodes } = await open("scroll", true);
+      expect(nodes().some((n) => n.text === "Unplaced")).toBe(false);
+      expect(view("Item1").bounds).toMatchObject({ y: 700, height: 300 });
+      expect(view("Item1").ext?.touch?.clip).toEqual({ x: 0, y: 700, width: 800, height: 50 });
+      const old = ref("Item1");
+      reject("Item2", "OFFSCREEN");
+      const first = tap("Item1");
+      expect(first).toEqual({ x: 400, y: 725 });
+      tap("Scroll");
+      await expect.poll(calls).toEqual(["item1", "scroll"]);
+      expect(tap("Item1")).toEqual(first);
+      await expect.poll(calls).toEqual(["item1", "scroll", "item2"]);
+      reject("Item2", "OFFSCREEN");
+      refresh();
+      expect(museJson("tap", old).body.error).toMatchObject({
+        code: "STALE_REF",
+        data: { delivery: "not_sent" },
+      });
+      expect(tap("Item1")).toEqual({ x: 400, y: 550 });
+      await expect.poll(calls).toEqual(["item1", "scroll", "item2", "item1"]);
+    });
+
     it("keeps holes, separated strips, independent children and a one-pixel edge", async () => {
-      const { calls, events, tap, reject, refresh, view } = await open("areas");
+      const { calls, events, tap, reject, refresh, view } = await open("areas", false);
       const statusBar = adb(device, "shell", "dumpsys", "input").match(
         /StatusBar.*?touchableRegion=\[0,0\]\[\d+,(\d+)\]/,
       )?.[1];
@@ -696,7 +813,7 @@ describe("Android demo App end-to-end", () => {
     });
 
     it("dispatches through a transparent navigation layer without changing the requested ref", async () => {
-      const { tap, events, calls, view } = await open("navigation");
+      const { tap, events, calls, view } = await open("navigation", false);
       const original = museJson("find", "首页", "--exact").body.data;
       expect(original.matches[0].ref).toBe(`@${view("首页").id}`);
       expect(tap("首页")).toEqual({ x: 160, y: 420 });
@@ -714,7 +831,7 @@ describe("Android demo App end-to-end", () => {
     });
 
     it("captures modal and non-focusable windows and preserves popup interception", async () => {
-      const { tap, reject, events, calls, refresh } = await open("windows");
+      const { tap, reject, events, calls, refresh } = await open("windows", false);
       tap("openDialog");
       await sleep(500);
       expect(reject("base", "NOT_HITTABLE")).toContain("modal");
@@ -751,7 +868,7 @@ describe("Android demo App end-to-end", () => {
     });
 
     it("keeps coordinate controls for drawer and search overlap", async () => {
-      const { tap, calls, view } = await open("controls");
+      const { tap, calls, view } = await open("controls", false);
       tap("727,263");
       tap("menu");
       const { y, height } = view("title").bounds;
@@ -760,34 +877,39 @@ describe("Android demo App end-to-end", () => {
       await expect.poll(calls).toEqual(["drawer", "menu", "search", "title"]);
     });
 
-    it("uses the five exposed px above the IME and rejects the fully covered control", async () => {
-      const setting = "show_ime_with_hard_keyboard";
-      const previous = adb(device, "shell", "settings", "get", "secure", setting).trim();
-      try {
-        if (previous !== "1") adb(device, "shell", "settings", "put", "secure", setting, "1");
-        const { tap, reject, calls, refresh } = await open("keyboard");
-        tap("openIme");
-        const top = () =>
-          Number(
-            adb(device, "shell", "dumpsys", "input").match(
-              /InputMethod.*?touchableRegion=\[0,(\d+)\]/,
-            )?.[1],
-          );
-        await expect.poll(top, { timeout: 10000 }).toBeGreaterThan(0);
-        await sleep(500);
-        const edge = top();
-        adb(device, "shell", "input", "text", String(edge));
-        refresh();
-        const point = tap("strip");
-        expect(point.y).toBe(edge - 3);
-        reject("lower", "NOT_HITTABLE");
-        await expect.poll(calls).toEqual(["openIme", "strip"]);
-      } finally {
-        if (previous === "null") adb(device, "shell", "settings", "delete", "secure", setting);
-        else if (previous !== "1")
-          adb(device, "shell", "settings", "put", "secure", setting, previous);
-      }
-    });
+    it.each(["View tap", "Compose tap"])(
+      "%s uses the five exposed px above the IME and rejects the fully covered control",
+      async (kind) => {
+        const compose = kind === "Compose tap";
+        const setting = "show_ime_with_hard_keyboard";
+        const previous = adb(device, "shell", "settings", "get", "secure", setting).trim();
+        try {
+          if (previous !== "1") adb(device, "shell", "settings", "put", "secure", setting, "1");
+          const { tap, reject, calls, refresh, view } = await open("keyboard", compose);
+          tap(compose ? "editor" : "openIme");
+          const top = () =>
+            Number(
+              adb(device, "shell", "dumpsys", "input").match(
+                /InputMethod.*?touchableRegion=\[0,(\d+)\]/,
+              )?.[1],
+            );
+          await expect.poll(top, { timeout: 10000 }).toBeGreaterThan(0);
+          await sleep(500);
+          const edge = top();
+          adb(device, "shell", "input", "text", String(edge));
+          refresh();
+          if (compose) expect(view("row115").bounds).toMatchObject({ y: edge - 5, height: 131 });
+          reject(compose ? "row116" : "lower", "NOT_HITTABLE");
+          const point = tap(compose ? "row115" : "strip");
+          expect(point.y).toBe(edge - 3);
+          await expect.poll(calls).toEqual(compose ? ["row115"] : ["openIme", "strip"]);
+        } finally {
+          if (previous === "null") adb(device, "shell", "settings", "delete", "secure", setting);
+          else if (previous !== "1")
+            adb(device, "shell", "settings", "put", "secure", setting, previous);
+        }
+      },
+    );
   });
 
   it("opens every dedicated Android case and captures its page tree", async () => {

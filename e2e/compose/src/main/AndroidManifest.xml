@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity
+            android:name=".debug.ComposeTapActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustNothing|stateAlwaysHidden" />
+        <activity-alias
+            android:name=".MainActivity"
+            android:targetActivity=".debug.ComposeTapActivity"
+            android:exported="true" />
+    </application>
+</manifest>

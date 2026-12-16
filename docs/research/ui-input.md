@@ -156,3 +156,29 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 | API 37 | 0.010 / 0.495 | 0.007 / 0.290 | 101 / 109 | 175.65 / 190.97 |
 
 该页面两端每帧增加 499 字节。解析与选点的首次耗时分别为 0.427、0.495 ms。进程内复测只计几何计算，CLI 还包含设备发现、窗口检查、通信与发送。该结果适用于此布局，复杂路径或大量重叠控件的开销取决于几何数据量。
+
+## Compose 与 AndroidView 引用点击验证
+
+2026-12-16，[#43](https://github.com/MimicHunterZ/MobileUse/issues/43)。在 `a42e7f5` 的快照定位与选点基础上，用[同一份示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ComposeTapActivity.kt)对照两版 Compose。版本从 APK 的 `META-INF` 核对。两版的 Material 均为 1.7.8，表中版本指 UI 和 Foundation。
+
+| 宿主 | 版本与设备 | 采集差异 |
+|---|---|---|
+| Android Debug 示例 | 1.7.8，API 26、37 | 修饰符声明字段为 `pointerInputHandler`。 |
+| [隔离示例](../../e2e/compose/build.gradle) | 1.12.1，API 37 | 字段为 `pointerInputEventHandler`。两版共用同一份 Compose 采集器、核心和协议。 |
+
+两版都能从 AndroidView 宿主取得 `getLayoutNode`。只识别手势处理器的声明，不分析处理函数。以下结果由真实 CLI 与示例记录的按下坐标和回调顺序核对。示例固定布局以 px 为单位，模拟器宽 1080 px。
+
+- 一份快照连续点击按钮、自定义控件、原按钮文字、纯手势文字、卡片、收藏和导航文字。7 次按下产生 7 个预期回调，最后一次由透明兄弟层接收。开启 `debug.mobileuse.perf=1` 时 SDK 请求数在操作期间保持 1。搜索仍读到 Press 0，完整重采才读到 Press 2。
+- (433,942) 触发无语义的前景指针处理器，后方引用命中 (735,942)。Compose 覆盖原生控件时，(450,1125) 触发 Compose，引用落点 (740,1125) 触发原生控件。原生控件在前时，(450,1305) 触发原生控件，后方引用命中 (730,1305)。清除父级语义后仍能点击内嵌 View。平移并旋转的 AndroidView 命中 (820,1540)。
+- 未放置的文字未进入树。Item1 高 300 px，初始露出 50 px，落点 y=725。滚动 300 px 后，同一引用仍点 y=725，触发 Item2。原先视口外的 Item2 引用仍返回 `OFFSCREEN`。重采后原引用为 `STALE_REF`，Item1 的新引用命中 y=550。
+- API 37 的导航栏上沿为 2337 px，键盘上沿为 1517 px。示例用系统报告的键盘上沿布置列表后重采，row115 的 y 范围为 1512–1643 px。露出的 5 px 内，y=1514 触发 row115。API 26 的键盘上沿为 1019 px，命中 y=1016。两端完全位于键盘下的 row116 都返回 `NOT_HITTABLE`，无新增按下事件。
+
+默认版本按[点击验收](../commands/tap.md#验证)运行。1.12.1 需要 API 37 编译平台和 AGP 9.1 以上。以下命令使用独立的 Gradle 9.3.1、已配置的 `ANDROID_HOME` 及同签名 Debug APK。隔离宿主与默认示例共用包名，测试会替换模拟器上的示例应用。
+
+```bash
+pnpm run build
+(cd sdk/android && ./gradlew :mobileuse-protocol:jar :mobileuse-core:assembleDebug :mobileuse-sdk:assembleDebug :mobileuse-compose:assembleDebug)
+gradle -p e2e/compose assembleDebug
+MUSE_E2E_DEVICE=emulator-5554 MUSE_E2E_APK=e2e/compose/build/outputs/apk/debug/compose-tap-debug.apk \
+  pnpm exec vitest run --config e2e/vitest.config.ts -t 'Compose tap'
+```

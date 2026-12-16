@@ -10,15 +10,15 @@
 
 [AdbInput](../../packages/mused/src/adb-input.ts) 使用设备发现时的 adb transport ID，旧版 adb 未报告时按设备序列号寻址。准备前后读取默认显示屏当前方向的视口。指定应用时只扫描此设备，按已连接应用解析唯一目标，核对焦点窗口的显示屏、包名和进程。提交前检查连接与屏幕是否变化，并对 adb 实际使用的单精度坐标检查边界。整个过程无需 `ui.getTree`，也不访问快照存储。
 
-### Android View 引用点击
+### Android 引用点击
 
 [MusedServer](../../packages/mused/src/server.ts) 将 [SnapshotResolver](../../packages/mused/src/snapshot-resolver.ts) 作为 [TargetResolver](../../packages/mused/src/target-resolver.ts) 注入 `InputRouter`。路由在设备队列中确定唯一应用，传入应用会话、原引用与取消信号。定位器返回屏幕参数、统一的 `TargetGeometry`、回执所需的 `snapshotId` 和提交前的有效性检查。路由保留用户传入的引用，显式坐标跳过定位器。
 
 `SnapshotResolver` 通过 [SnapshotStore](../../packages/mused/src/snapshot-store.ts) 核对连接和编号所属代次。首次定位为当前完整快照建立节点、父节点和窗口根索引，同代后续操作复用索引。索引按快照对象弱关联。完整刷新或断连后，原定位结果的 `isCurrent()` 返回 `false`，路由在提交前以 `STALE_REF` 停止。展示用的 `snapshotId` 不参与代次比较。
 
-[选点逻辑](../../packages/mused/src/tap-point.ts) 复用基线 `760fb6c` 的触摸区域规则。矩形采用左闭右开的整数像素范围，变换后的直线路径按扫描线计算内部区间，保留奇偶或非零填充规则。扣除系统和窗口限制后，优先避开普通遮挡，按矩形短边、面积选择内部点。普通覆盖排空候选区域时，使用原有效区域的中心或内部点。后端先量化坐标，选点逻辑复核量化后的点仍在区域内。当前 Android View 只产生直线段，二次和三次曲线路径的处理留给后续框架。
+[选点逻辑](../../packages/mused/src/tap-point.ts) 复用基线 `760fb6c` 的触摸区域规则。矩形采用左闭右开的整数像素范围，变换后的直线路径按扫描线计算内部区间，保留奇偶或非零填充规则。扣除系统和窗口限制后，优先避开普通遮挡，按矩形短边、面积选择内部点。普通覆盖排空候选区域时，使用原有效区域的中心或内部点。后端先量化坐标，选点逻辑复核量化后的点仍在区域内。当前 View 与 Compose 的变换路径只产生直线段，二次和三次曲线路径的处理留给后续框架。
 
-设备后端从 `dumpsys window -a` 读取焦点、窗口原始标志和键盘触摸区域，从 `dumpsys input` 读取默认屏的系统栏、目标进程窗口顺序及触摸区域。按原窗口的屏幕矩形关联唯一输入窗口。出现同框歧义、无法匹配或准备期间窗口变化时停止发送。窗口出现和消失可改变落点，窗口内的布局仍使用采集时的记录。旧版 `ui.prepareTap` 保留兼容，当前输入不按 SDK 版本切换路径。
+设备后端从 `dumpsys window -a` 读取焦点、窗口原始标志和键盘触摸区域，从 `dumpsys input` 读取默认屏的系统栏、目标进程窗口顺序及触摸区域。按原窗口的屏幕矩形关联唯一输入窗口。出现同框歧义、无法匹配或准备期间窗口变化时停止发送。窗口出现和消失可改变落点，窗口内的布局仍使用采集时的记录。Android SDK 仍注册 `ui.prepareTap`。当前 `mused` 不调用它，也不按 SDK 版本切换定位来源。
 
 ## 1. 进程与职责
 
@@ -115,7 +115,7 @@ sequenceDiagram
 | `bounds`、`screen`、完整树层级 | 给出采集时的范围和坐标系。矩形可能是未裁剪边界或变换后的外接框。父子关系不自动表示裁剪，树顺序也不必然等于触摸顺序。 |
 | `visibility`、`actions`、`state` | 识别隐藏、视口外、中心遮挡提示和独立子动作。单个 `blocked.byId` 无法恢复全部遮挡区域，未声明点击不排除纯手势。 |
 | `ext.occlusion`、`ext.hitPath` | 复用已验证的裁剪、剩余矩形、路径与填充规则。区分普通覆盖与系统限制。剩余矩形为空时须结合原因判断。 |
-| [`ext.touch`](../commands/tree.md#android-触摸区域) | Android View 在采集时保留矩形裁剪、路径裁剪标志、相关遮挡编号和窗口约束。额外的关联编号与 `blocked.byId` 一同解析，保留透明监听器和禁用控件。 |
+| [`ext.touch`](../commands/tree.md#android-触摸区域) | Android View 与 Compose 在采集时保留矩形裁剪和相关遮挡编号，View 还提供路径裁剪标志与窗口约束。额外的关联编号与 `blocked.byId` 一同解析，保留透明监听器和禁用控件。 |
 
 缺少可选扩展时按已有可信信息判断。普通独立矩形可以直接参与计算。空框、共享宿主、纯绘制占位或无法复核的裁剪不能仅靠外接框强行选点。缺少实时方法本身不构成错误。
 
@@ -126,7 +126,7 @@ Android 复用 adb。iOS 模拟器规划独立 macOS 辅助程序按 UDID 连接
 | 框架 | 采集与归一化责任 |
 |---|---|
 | Android View、无障碍虚拟节点 | 记录窗口、滚动、变换和有效裁剪，区分 Activity、Dialog、PopupWindow。保留透明拦截和穿透的差异。 |
-| Compose、AndroidView | 把已放置布局、语义来源、原生回挂、裁剪和上层覆盖反映在完整树中，不按动作重新遍历语义树。 |
+| Compose、AndroidView | [按布局身份回挂原生子树](ui-snapshot.md#compose)，共享覆盖关系和屏幕几何，操作时不重新遍历语义树。 |
 | UIKit、SwiftUI | 保留场景与窗口偏移，复用[遮挡与形状信息](ui-snapshot.md#ios-遮挡判断)。共享几何需有足够关联证据。 |
 | Flutter 双宿主 | 采集时按引擎、视图、代次和挂载点合并，处理 DPR、窗口偏移与双向覆盖。不要求操作时保留 Dart 对象或调用 `hitTestInView`。 |
 

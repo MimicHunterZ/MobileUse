@@ -34,12 +34,13 @@ internal data class ModifierActions(
     val doubleClick: Boolean,
     val drag: Boolean,
     val axis: DragAxis?,
+    val pointerInput: Boolean,
 ) {
     companion object {
-        val Empty = ModifierActions(false, false, null)
+        val Empty = ModifierActions(false, false, null, false)
     }
 
-    val hasGesture get() = doubleClick || drag
+    val hasGesture get() = doubleClick || drag || pointerInput
 
     fun extensions(): Map<String, JsonObject>? {
         val direction = axis ?: return null
@@ -48,14 +49,27 @@ internal data class ModifierActions(
 }
 
 // InspectorInfo is lazy and may run host code. Check the gesture declaration before reading it.
-private val gestureDeclarations = ConcurrentHashMap<Class<*>, Boolean>()
+private enum class Declaration { NONE, POINTER, GESTURE }
 
-private fun ModifierNodeElement<*>.mayDeclareGesture(): Boolean = gestureDeclarations.getOrPut(javaClass) {
-    javaClass.declaredFields.any { it.name == "onDoubleClick" || it.name == "startDragImmediately" }
+private val gestureDeclarations = ConcurrentHashMap<Class<*>, Declaration>()
+
+private fun ModifierNodeElement<*>.declaration(): Declaration = gestureDeclarations.getOrPut(javaClass) {
+    for (field in javaClass.declaredFields) {
+        when (field.name) {
+            "pointerInputHandler", "pointerInputEventHandler" -> return@getOrPut Declaration.POINTER
+            "onDoubleClick", "startDragImmediately" -> return@getOrPut Declaration.GESTURE
+        }
+    }
+    Declaration.NONE
 }
 
 private fun readGesture(actions: ModifierActions, element: Modifier.Element): ModifierActions {
-    if (element !is ModifierNodeElement<*> || !element.mayDeclareGesture()) return actions
+    if (element !is ModifierNodeElement<*>) return actions
+    when (element.declaration()) {
+        Declaration.NONE -> return actions
+        Declaration.POINTER -> return actions.copy(pointerInput = true)
+        Declaration.GESTURE -> Unit
+    }
     val name = element.nameFallback
     if (name != "combinedClickable" && name != "draggable" && name != "draggable2D" && name != "anchoredDraggable") return actions
     val properties = element.inspectableElements

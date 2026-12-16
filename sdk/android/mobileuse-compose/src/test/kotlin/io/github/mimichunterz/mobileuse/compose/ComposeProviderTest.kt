@@ -50,13 +50,13 @@ class ComposeProviderTest {
 
     @Test
     fun encodesTypedDragAxisActionParams() {
-        assertNull(ModifierActions(doubleClick = false, drag = true, axis = null).extensions())
-        val horizontal = ModifierActions(doubleClick = false, drag = true, axis = DragAxis.HORIZONTAL).extensions()
+        assertNull(ModifierActions.Empty.copy(drag = true).extensions())
+        val horizontal = ModifierActions.Empty.copy(drag = true, axis = DragAxis.HORIZONTAL).extensions()
         assertEquals(
             mapOf(ACTION_PARAMS_EXT_KEY to ActionParams(drag = DragActionParams(axis = DragAxis.HORIZONTAL)).toJson()),
             horizontal,
         )
-        val vertical = ModifierActions(doubleClick = false, drag = true, axis = DragAxis.VERTICAL).extensions()
+        val vertical = ModifierActions.Empty.copy(drag = true, axis = DragAxis.VERTICAL).extensions()
         assertEquals(
             ActionParams(drag = DragActionParams(axis = DragAxis.VERTICAL)),
             ActionParams.fromJson(vertical!!.getValue(ACTION_PARAMS_EXT_KEY)),

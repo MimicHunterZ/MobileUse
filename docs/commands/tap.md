@@ -1,6 +1,6 @@
 # `muse tap`
 
-持有 Android 设备锁后，按原生 View 引用或全屏截图坐标点击一次。坐标点击未指定应用时无需 SDK 或快照。
+持有 Android 设备锁后，按 View、Compose 节点引用或全屏截图坐标点击一次。坐标点击未指定应用时无需 SDK 或快照。
 
 ```bash
 export MUSE_LOCK=$(muse lock -d emulator-5554 | jq -er .data.lockId)
@@ -26,6 +26,8 @@ muse unlock
 页面稳定时可以连续复用多个引用。控件移动、移除或同名替换后，旧引用仍可能点到原位置上的其他控件。滚动、重排或切换页面后，需要新位置时先完整执行 `muse tree`，再使用新引用。重复搜索或展开旧引用不会刷新位置。
 
 优先避开同窗口普通覆盖层、触摸监听器和独立子控件，部分露出时可使用窄边。普通控件完全覆盖时点击原有效区域中心，中心落在孔洞或区域外时取区域内的点。始终只发送一次。显式坐标不参与选点。
+
+Compose 按钮、按钮内文字和内嵌 AndroidView 均可直接传入各自的引用。文字变化引发重组后，保留原快照中的文字、位置和编号。只有 `pointerInput` 的控件可能没有 `click` 标记，仍可按已采集的引用操作。
 
 例如，点击导航项文字的引用，透明兄弟层可能收到点击并触发导航。加载遮罩也可能接走输入，禁用控件可能不触发回调。快照的 `blocked` 提示仍然保留。需要确认业务效果时检查页面变化。取舍见 [ADR 0012](../adr/0012-reference-tap-occlusion.md)，列表复用后的身份判定见 [#55](https://github.com/MimicHunterZ/MobileUse/issues/55)。
 
@@ -53,6 +55,8 @@ muse unlock
 ## 验证
 
 [遮挡示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[快照定位验证](../research/ui-input.md#android-快照定位与选点验证)。
+
+[Compose 示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ComposeTapActivity.kt)用独立回调验证重组、滚动、透明导航层、手势、AndroidView 变换和双向遮挡。两个版本的测试条件见[混排验证](../research/ui-input.md#compose-与-androidview-引用点击验证)。
 
 构建 Android Debug 示例后运行[端到端测试](../../e2e/android.test.ts)。A15 用窗口记录的按下坐标核对落点，用重新采集后的计数核对回调次数。[引用示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)先验证两个稳定引用的重复使用和 SDK 请求次数，再用移动、移除和同名替换对照冻结坐标。重采前核对原引用、快照编号和文件内容，重采后检查回调顺序和新落点。
 
