@@ -146,6 +146,7 @@ extension SimultaneousGesture: Composition {
     fileprivate var components: [Any] { [first, second] }
 }
 
+@MainActor
 private func gestureTree(_ value: Any) -> GestureNodePayload {
     switch value {
     case let tap as TapGesture:
@@ -164,6 +165,7 @@ private func gestureTree(_ value: Any) -> GestureNodePayload {
     }
 }
 
+@MainActor
 func gestureBinding(_ value: Any, gesture: any Gesture) -> JsonValue {
     let name = _typeName(type(of: value), qualified: false)
     let priority: String
