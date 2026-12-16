@@ -5,6 +5,7 @@ import { isUiGetTreeResult, stringifyJson } from "@mimichunterz/mobileuse-protoc
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { RefSpace } from "./ref-space.ts";
 import { serializeTreeJson, subtree, type TreeSnapshot } from "./tree-service.ts";
+import { normalizeTreeToPixels } from "./tree-units.ts";
 
 const MAX_SNAPSHOT_FILES = 20;
 
@@ -56,7 +57,7 @@ export class SnapshotStore {
       if (result.truncated)
         throw new RpcProtocolError("TIMEOUT", "SDK returned an incomplete tree");
 
-      const raw = this.refs.globalize(result);
+      const raw = normalizeTreeToPixels(this.refs.globalize(result));
       const snapshotId = `snap_${String(this.sequence + 1).padStart(2, "0")}`;
       const capturedAt = Date.now();
       const snapshotPath = resolve(this.dir, `tree-${capturedAt}-${requestId}.json`);

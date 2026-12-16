@@ -4,6 +4,117 @@ import MobileUseProtocol
 #endif
 import UIKit
 
+struct GestureActions {
+    private(set) var kinds: [NodeActionKind] = []
+    private var longClick: LongClickActionParams?
+    private var drag: DragActionParams?
+    private var longPressDrag: LongPressDragActionParams?
+    private var swipe: SwipeActionParams?
+
+    var actionParams: ActionParams? {
+        let params = ActionParams(
+            longClick: longClick,
+            drag: drag,
+            longPressDrag: longPressDrag,
+            swipe: swipe
+        )
+        return params.isEmpty ? nil : params
+    }
+
+    mutating func add(_ kind: NodeActionKind) {
+        switch kind {
+        case .longClick: addLongClick(nil)
+        case .drag: addDrag(nil)
+        case .longPressDrag: addLongPressDrag(nil)
+        case .swipe: addSwipe(nil)
+        default:
+            if !kinds.contains(kind) { kinds.append(kind) }
+        }
+    }
+
+    mutating func addLongClick(_ params: LongClickActionParams?) {
+        Self.merge(.longClick, params, kinds: &kinds, slot: &longClick)
+    }
+
+    mutating func addDrag(_ params: DragActionParams?) {
+        Self.merge(.drag, params, kinds: &kinds, slot: &drag)
+    }
+
+    mutating func addLongPressDrag(_ params: LongPressDragActionParams?) {
+        Self.merge(.longPressDrag, params, kinds: &kinds, slot: &longPressDrag)
+    }
+
+    mutating func addSwipe(_ params: SwipeActionParams?) {
+        Self.merge(.swipe, params, kinds: &kinds, slot: &swipe)
+    }
+
+    private static func merge<T: Equatable>(
+        _ kind: NodeActionKind,
+        _ value: T?,
+        kinds: inout [NodeActionKind],
+        slot: inout T?
+    ) {
+        if kinds.contains(kind) {
+            if slot != value { slot = nil }
+            return
+        }
+        kinds.append(kind)
+        slot = value
+    }
+
+    @MainActor
+    mutating func collect(_ gesture: UIGestureRecognizer, in view: UIView) {
+        guard gesture.isEnabled,
+              gesture.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.direct.rawValue)) else { return }
+        if let scroll = view as? UIScrollView,
+           gesture === scroll.panGestureRecognizer || gesture === scroll.pinchGestureRecognizer { return }
+        if gesture is UIPanGestureRecognizer, let navigation = view.next as? UINavigationController {
+            if gesture === navigation.interactivePopGestureRecognizer { return }
+            if #available(iOS 26, *), gesture === navigation.interactiveContentPopGestureRecognizer { return }
+        }
+        let framework = Bundle(for: UIGestureRecognizer.self)
+        if gesture is UILongPressGestureRecognizer, let cell = gesture.delegate as? UITableViewCell,
+           cell.contentView === view { return }
+        if let control = view.superview as? UIControl, gesture.delegate === view,
+           control.gestureRecognizers?.contains(where: { $0.delegate === view }) == true { return }
+        // Framework subclasses implement internal interactions such as drag sessions.
+        func standalone(_ base: UIGestureRecognizer.Type) -> Bool {
+            type(of: gesture) == base || Bundle(for: type(of: gesture)) != framework
+        }
+        switch gesture {
+        case let tap as UITapGestureRecognizer where standalone(UITapGestureRecognizer.self):
+            guard tap.numberOfTouchesRequired == 1 else { return }
+            if tap.numberOfTapsRequired == 1 { add(.click) }
+            if tap.numberOfTapsRequired == 2 { add(.doubleClick) }
+        case let press as UILongPressGestureRecognizer where standalone(UILongPressGestureRecognizer.self):
+            guard press.numberOfTapsRequired == 0, press.numberOfTouchesRequired == 1 else { return }
+            addLongClick(LongClickActionParams(minimumDurationMs: press.minimumPressDuration * 1000))
+        case is UIScreenEdgePanGestureRecognizer: break
+        case let pan as UIPanGestureRecognizer where standalone(UIPanGestureRecognizer.self):
+            if let delegate = pan.delegate,
+               delegate is UIInteraction || delegate is UIPresentationController,
+               Bundle(for: type(of: delegate)) == framework { return }
+            if pan.minimumNumberOfTouches == 1 { add(.drag) }
+        case let swipe as UISwipeGestureRecognizer where standalone(UISwipeGestureRecognizer.self):
+            guard swipe.numberOfTouchesRequired == 1 else { return }
+            let direction: SwipeDirection
+            switch swipe.direction {
+            case .left: direction = .left
+            case .right: direction = .right
+            case .up: direction = .up
+            case .down: direction = .down
+            default:
+                if !swipe.direction.isEmpty { add(.swipe) }
+                return
+            }
+            addSwipe(SwipeActionParams(direction: direction))
+        case is UIPinchGestureRecognizer where standalone(UIPinchGestureRecognizer.self): add(.pinch)
+        case is UIRotationGestureRecognizer where standalone(UIRotationGestureRecognizer.self): add(.rotate)
+        default: break
+        }
+    }
+}
+
 @MainActor
 struct UIKitControl {
     struct Context {
@@ -22,6 +133,7 @@ struct UIKitControl {
     let value: String?
     let state: NodeState
     let actions: [NodeActionKind]
+    let actionParams: ActionParams?
 
     init(_ object: NSObject, parent: Context) {
         let view = object as? UIView
@@ -53,32 +165,14 @@ struct UIKitControl {
         let events = control?.allControlEvents ?? []
         let primary = !input && !events.intersection([.primaryActionTriggered, .touchUpInside]).isEmpty
         let declared = !traits.intersection([.button, .link]).isEmpty
-        let gestures = input ? [] : view?.gestureRecognizers?.filter {
-            $0.isEnabled && $0.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.direct.rawValue))
-        } ?? []
-        let tap = gestures.contains { gesture in
-            guard let tap = gesture as? UITapGestureRecognizer else { return false }
-            return tap.numberOfTapsRequired == 1 && tap.numberOfTouchesRequired == 1
+        var gestures = GestureActions()
+        if primary || (declared && (!parent.mergedClick || object.isAccessibilityElement)) { gestures.add(.click) }
+        if let view, !input {
+            for gesture in view.gestureRecognizers ?? [] { gestures.collect(gesture, in: view) }
         }
-        let longPress = gestures.contains { gesture in
-            guard let press = gesture as? UILongPressGestureRecognizer, let owner = press.view,
-                  press.numberOfTapsRequired == 0, press.numberOfTouchesRequired == 1 else { return false }
-            // Indicator dragging and cell selection are managed by their containers.
-            if let scroll, press.delegate === scroll,
-               !press.allowedTouchTypes.contains(NSNumber(value: UITouch.TouchType.indirect.rawValue)) {
-                return false
-            }
-            if let cell = press.delegate as? UITableViewCell, cell.contentView === owner { return false }
-            if let control = owner.superview as? UIControl, press.delegate === owner,
-               control.gestureRecognizers?.contains(where: { $0.delegate === owner }) == true {
-                return false
-            }
-            return true
-        }
-        let click = primary || tap || (declared && (!parent.mergedClick || object.isAccessibilityElement))
-        var actions: [NodeActionKind] = []
-        if click { actions.append(.click) }
-        if longPress { actions.append(.longClick) }
+        actionParams = gestures.actionParams
+        var actions = gestures.kinds
+        let click = actions.contains(.click)
         if input, enabled, view?.isUserInteractionEnabled == true, editor?.isEditable != false {
             actions.append(.setText)
         }

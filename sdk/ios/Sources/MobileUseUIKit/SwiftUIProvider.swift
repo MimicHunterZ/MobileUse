@@ -95,6 +95,7 @@ final class ParsedSwiftUINode {
     let testID: String?
     let enabled: Bool
     let isButton: Bool
+    let gesture: GestureBindingPayload?
     let gestureBounds: CGRect?
     let mount: MountKind?
     let hiddenForReuse: Bool
@@ -121,6 +122,7 @@ final class ParsedSwiftUINode {
         testID: String?,
         enabled: Bool,
         isButton: Bool,
+        gesture: GestureBindingPayload?,
         gestureBounds: CGRect?,
         mount: MountKind?,
         hiddenForReuse: Bool,
@@ -141,6 +143,7 @@ final class ParsedSwiftUINode {
         self.testID = testID
         self.enabled = enabled
         self.isButton = isButton
+        self.gesture = gesture
         self.gestureBounds = gestureBounds
         self.mount = mount
         self.hiddenForReuse = hiddenForReuse
@@ -270,6 +273,7 @@ private enum SwiftUIParser {
         let testID: String?
         var enabled: Bool
         var isButton = false
+        var gesture: GestureBindingPayload?
         var gestureBounds: CGRect?
         let mount: MountKind?
         let hiddenForReuse: Bool
@@ -360,6 +364,7 @@ private enum SwiftUIParser {
                 testID: testID,
                 enabled: enabled,
                 isButton: isButton,
+                gesture: gesture,
                 gestureBounds: gestureBounds,
                 mount: mount,
                 hiddenForReuse: hiddenForReuse,
@@ -665,7 +670,7 @@ private enum SwiftUIParser {
             owner.ext["enabledSource"] = .string("actionEnvironment")
             owner.ext["actionSource"] = .string("gesture+action")
         } else if let gesture {
-            draft.ext["gesture"] = gestureBinding(value, gesture: gesture)
+            draft.gesture = gestureBinding(value, gesture: gesture)
         }
 
         let unary = children.count == 1
@@ -875,7 +880,16 @@ private final class SwiftUIFreezer {
             hitPath = nil
         }
 
-        let hasGesture = ext["gesture"] != nil
+        var actions = GestureActions()
+        if node.isButton { actions.add(.click) }
+        if let binding = node.gesture {
+            ext["gesture"] = binding.jsonValue
+            if binding.acceptsTouch {
+                binding.tree.collect(into: &actions)
+                ext[ActionParams.extKey] = actions.actionParams?.jsonValue
+            }
+        }
+        let hasGesture = node.gesture?.acceptsTouch == true
         if node.isButton || hasGesture || (node.shape != nil && !state.inButton) {
             ext["hitPath"] = hitPath
         }
@@ -893,7 +907,7 @@ private final class SwiftUIFreezer {
             bounds: Rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
             state: NodeState(enabled: node.enabled),
             visibility: nodeVisibility,
-            actions: node.isButton ? [.click] : [],
+            actions: actions.kinds,
             origin: SwiftUIProvider.providerId,
             ext: ext,
             children: nested.isEmpty ? nil : nested

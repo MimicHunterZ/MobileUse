@@ -120,11 +120,27 @@ func addControls(to root: UIView) {
     hold.delegate = gesture
     gesture.addGestureRecognizer(UITapGestureRecognizer(target: gesture, action: #selector(TouchPad.touched)))
     gesture.addGestureRecognizer(hold)
+    let double = UITapGestureRecognizer(target: gesture, action: #selector(TouchPad.touched))
+    double.numberOfTapsRequired = 2
+    let swipe = UISwipeGestureRecognizer(target: gesture, action: #selector(TouchPad.touched))
+    swipe.direction = .left
+    gesture.addGestureRecognizer(double)
+    gesture.addGestureRecognizer(swipe)
+    let pan = UIPanGestureRecognizer(target: gesture, action: #selector(TouchPad.touched))
+    pan.delegate = gesture
+    gesture.addGestureRecognizer(pan)
+    gesture.addGestureRecognizer(UIPinchGestureRecognizer(target: gesture, action: #selector(TouchPad.touched)))
+    gesture.addGestureRecognizer(UIRotationGestureRecognizer(target: gesture, action: #selector(TouchPad.touched)))
     add(gesture, "gesture", 162, 180, 140, 32)
     let passive = UIControl()
+    let inactive = UIPanGestureRecognizer(target: gesture, action: #selector(TouchPad.touched))
+    inactive.isEnabled = false
+    passive.addGestureRecognizer(inactive)
     passive.addAction(UIAction { _ in }, for: .valueChanged)
     add(passive, "passive", 16, 270, 100, 38)
     let short = UIScrollView()
+    double.delegate = short.panGestureRecognizer.delegate
+    precondition(double.delegate != nil)
     short.contentInsetAdjustmentBehavior = .never
     short.contentSize = CGSize(width: 100, height: 24)
     add(short, "short", 162, 270, 120, 38)
@@ -166,7 +182,16 @@ func addControls(to root: UIView) {
     peer.accessibilityIdentifier = "peer"
     peer.accessibilityLabel = nested.accessibilityLabel
     peer.accessibilityFrameInContainerSpace = CGRect(x: 9, y: 14, width: 90, height: 24)
-    dynamic.elements = [group, group, peer, virtual]
+    let unplaced = Group(accessibilityContainer: dynamic)
+    unplaced.accessibilityIdentifier = "unplaced"
+    unplaced.accessibilityLabel = "Unplaced action"
+    unplaced.accessibilityTraits = .button
+    unplaced.accessibilityFrame = .null
+    let positioned = UIAccessibilityElement(accessibilityContainer: unplaced)
+    positioned.accessibilityIdentifier = "positioned"
+    positioned.accessibilityFrame = CGRect(x: 40, y: 540, width: 60, height: 15)
+    unplaced.item = positioned
+    dynamic.elements = [group, group, peer, virtual, unplaced]
 
     let rows = Rows()
     rows.dataSource = rows

@@ -27,7 +27,7 @@ def collect(device, folder):
         lock = muse("lock", "-d", device)["lockId"]
         target = ("--app", bundle, "--lock", lock)
         try:
-            for scene in SCENES:
+            for scene in (*SCENES, "transforms"):
                 launch = subprocess.check_output([*sim, "launch", "--terminate-running-process",
                                                   device, bundle, "-scenario", scene], env=env, text=True)
                 pid = int(launch.rsplit(": ", 1)[1])
@@ -44,6 +44,14 @@ def collect(device, folder):
                     assert not any(key in yaml for key in ("bounds", "hitPath", "gesture=", "occlusion"))
                     assert any(n.get("text") == "等待操作" for n in walk(full["tree"]))
                     output(*sim, "io", device, "screenshot", folder / f"{scene}.png")
+                    if scene == "overlay":
+                        bindings = [n for n in walk(full["tree"]) if "gesture" in n.get("ext", {})]
+                        assert len(bindings) == 2
+                        for node in bindings:
+                            assert node["ext"]["gesture"]["tree"] == {"kind": "physicalButtonPress"}
+                            assert not node["actions"] and not re.search(rf" @{node['id']}\b", yaml)
+                    if scene == "transforms":
+                        verify_transforms(full, yaml, int(current["osVersion"].split(".")[0]))
                     if scene in ("shapes", "gestures"):
                         key = "菱形-base" if scene == "shapes" else "sequence"
                         found = muse("find", "--id", key, *target)
@@ -133,6 +141,40 @@ def project(folder):
     <MacroExpansion>{app}</MacroExpansion></TestAction></Scheme>''')
 
 
+def verify_transforms(snapshot, yaml, version):
+    expected = {
+        "缩放": (dict(kind="pinch", minimumScaleDelta=.25), ["pinch"]),
+        "旋转": (dict(kind="rotate", minimumAngleDelta=.5), ["rotate"]),
+        "擦除": (dict(kind="unknown"), []),
+    }
+    if version >= 16:
+        expected["空间"] = (dict(kind="tap", count=2), ["doubleClick"])
+    if version >= 17:
+        expected.update({"缩放2": expected["缩放"], "旋转2": expected["旋转"]})
+    found = {}
+    physical = set()
+    blockers = set()
+    for node in walk(snapshot["tree"]):
+        ext = node.get("ext", {})
+        blockers.update(item["byId"] for item in ext.get("occlusion", {}).get("blockers", []))
+        if gesture := node.get("ext", {}).get("gesture"):
+            tree = gesture["tree"]
+            if tree["kind"] == "physicalButtonPress":
+                assert not node["actions"] and "occlusion" not in ext
+                assert not re.search(rf" @{node['id']}\b", yaml)
+                physical.add(node["id"])
+                continue
+            title, = [n["text"] for n in walk([node]) if n.get("text")]
+            assert re.search(rf" @{node['id']}\b", yaml)
+            if title == "组合":
+                assert [child["kind"] for child in tree["children"]] == ["pinch", "rotate"]
+                tree = {"kind": tree["kind"]}
+            found[title] = (tree, node["actions"])
+    expected["组合"] = (dict(kind="simultaneous"), [])
+    assert len(physical) == 2 and not physical.intersection(blockers), (physical, blockers)
+    assert found == expected, found
+
+
 def gesture_points(snapshot):
     scale = snapshot["screen"]["scale"]
     nodes = list(walk(snapshot["tree"]))
@@ -147,6 +189,15 @@ def gesture_points(snapshot):
     def bindings(key):
         return [n["ext"]["gesture"] for n in walk([targets[key]]) if "gesture" in n.get("ext", {})]
 
+    def check(key, actions, params):
+        binding, = [n for n in walk([targets[key]]) if "gesture" in n.get("ext", {})]
+        assert binding["actions"] == actions and binding["ext"].get("actionParams") == params, binding
+
+    check("exclusive", ["doubleClick", "click"], None)
+    check("press", ["longClick", "click"], {"longClick": {"minimumDurationMs": 400}})
+    check("drag", ["drag", "click"], {"drag": {"minimumDistance": 15 * scale}})
+    check("sequence", ["longPressDrag"], {"longPressDrag": {"minimumDurationMs": 350, "minimumDistance": 12 * scale}})
+    check("scroll-drag", ["drag"], {"drag": {"minimumDistance": 12 * scale}})
     tap = dict(kind="tap", count=1)
     for key, priority, expected in [("priority", "high", "父优先"), ("simultaneous", "simultaneous", "子点击+父同时")]:
         parent, child = bindings(key)

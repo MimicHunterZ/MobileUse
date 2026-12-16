@@ -28,7 +28,7 @@ def verify(muse, target):
             return
         row, = [line for line in yaml.splitlines() if f" @{item['id']} [" in line]
         flags = row.split("[", 1)[1].split("]", 1)[0].split(", ")
-        for action in ("click", "longClick", "setText", "scroll"):
+        for action in ("click", "longClick", "doubleClick", "swipe", "drag", "pinch", "rotate", "setText", "scroll"):
             assert (action in flags) == (action in actions), row
         for state, flag, value in (("enabled", "disabled", False), ("checked", "unchecked", False),
                                    ("checked", "checked", True), ("focused", "focused", True),
@@ -58,7 +58,10 @@ def verify(muse, target):
     check("product", ["click"], selected=True)
     check("favorite", ["click"], selected=False)
     check("wrapper", [])
-    check("gesture", ["click", "longClick"])
+    check("gesture", ["click", "longClick", "doubleClick", "swipe", "drag", "pinch", "rotate"])
+    assert node("gesture")["ext"]["actionParams"] == {
+        "longClick": {"minimumDurationMs": 500}, "swipe": {"direction": "left"}
+    }
     check("passive", [])
     assert [n["testId"] for n in walk([node("product")]) if "click" in n["actions"]] == ["product", "favorite"]
     assert node("field")["hint"] == "Reference" and node("field")["text"] == "Draft"
@@ -81,6 +84,12 @@ def verify(muse, target):
 
     assert node("painted")["bounds"] == bounds(33, 342, 72, 20), node("painted")
     assert node("nested")["bounds"] == node("peer")["bounds"] == bounds(25, 496, 90, 24)
+    check("unplaced", ["click"])
+    unplaced = node("unplaced")
+    assert unplaced["bounds"] == bounds(0, 0, 0, 0) and unplaced["ext"] == {"geometry": "unavailable"}, unplaced
+    assert unplaced["children"] == [node("positioned")]
+    assert node("positioned")["bounds"] == bounds(40, 540, 60, 15)
+    search(["unplaced"], "Unplaced action", "--exact")
     check("painted", ["click"], selected=True)
     check("nested", ["click"], enabled=False)
     check("peer", [])

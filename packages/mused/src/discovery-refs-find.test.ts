@@ -13,8 +13,8 @@ import {
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { assertSnapshotIntegrity } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { assertSnapshotIntegrity } from "../../../e2e/snapshot.ts";
 import {
   type DeviceDiscoveryBackend,
   type DiscoveredSocket,
@@ -195,6 +195,17 @@ describe("RefSpace", () => {
       { hitPath: { invalid: true } },
       { gesture: { priority: "default" } },
       { occlusion: { coverage: "partial", blockers: [] } },
+      { actionParams: "invalid" },
+      { actionParams: { drag: { axis: "diagonal" } } },
+      { actionParams: { drag: { minimumDistance: -1 } } },
+      { actionParams: { drag: { minimumDistance: Number.NaN } } },
+      { actionParams: { drag: { minimumDistance: Number.POSITIVE_INFINITY } } },
+      { actionParams: { swipe: { direction: "sideways" } } },
+      { actionParams: { longClick: { minimumDurationMs: "slow" } } },
+      { actionParams: { longClick: { minimumDurationMs: -10 } } },
+      { actionParams: { longPressDrag: { minimumDurationMs: 100, minimumDistance: -1 } } },
+      { actionParams: { pinch: { minimumDistance: 10 } } },
+      { actionParams: { drag: { axis: "horizontal", direction: "left" } } },
     ] as unknown as RawNode["ext"][];
 
     for (const ext of invalidExts) {
@@ -209,6 +220,30 @@ describe("RefSpace", () => {
         ),
       ).toBe("PROTOCOL_MISMATCH");
     }
+
+    const space = new RefSpace();
+    space.begin(owner);
+    const valid = space.globalize({
+      screen,
+      roots: [
+        node(1, {
+          ext: {
+            actionParams: {
+              longClick: { minimumDurationMs: 500 },
+              drag: { axis: "horizontal", minimumDistance: 0 },
+              longPressDrag: { minimumDurationMs: 350, minimumDistance: 24 },
+              swipe: { direction: "left" },
+            },
+          },
+        }),
+      ],
+    });
+    expect(valid.roots[0]?.ext?.actionParams).toEqual({
+      longClick: { minimumDurationMs: 500 },
+      drag: { axis: "horizontal", minimumDistance: 0 },
+      longPressDrag: { minimumDurationMs: 350, minimumDistance: 24 },
+      swipe: { direction: "left" },
+    });
   });
 });
 

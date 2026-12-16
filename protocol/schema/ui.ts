@@ -7,7 +7,22 @@ import {
   ScreenInfoSchema,
 } from "./common.ts";
 
-export const NodeActionKindValues = ["click", "longClick", "setText", "scroll"] as const;
+export const NodeActionKindValues = [
+  "click",
+  "doubleClick",
+  "longClick",
+  "drag",
+  "longPressDrag",
+  "swipe",
+  "pinch",
+  "rotate",
+  "scroll",
+  "setText",
+  "setProgress",
+  "expand",
+  "collapse",
+  "dismiss",
+] as const;
 export const NodeActionKindSchema = Type.Union(
   NodeActionKindValues.map((value) => Type.Literal(value)),
   { $id: "NodeActionKind" },
@@ -20,6 +35,65 @@ export const OffscreenDirectionSchema = Type.Union(
   { $id: "OffscreenDirection" },
 );
 export type OffscreenDirection = (typeof OffscreenDirectionValues)[number];
+
+export const SwipeDirectionValues = ["up", "down", "left", "right"] as const;
+export const SwipeDirectionSchema = Type.Union(
+  SwipeDirectionValues.map((value) => Type.Literal(value)),
+  { $id: "SwipeDirection" },
+);
+export type SwipeDirection = (typeof SwipeDirectionValues)[number];
+
+export const DragAxisValues = ["horizontal", "vertical"] as const;
+export const DragAxisSchema = Type.Union(
+  DragAxisValues.map((value) => Type.Literal(value)),
+  { $id: "DragAxis" },
+);
+export type DragAxis = (typeof DragAxisValues)[number];
+
+export const LongClickActionParamsSchema = Type.Object(
+  {
+    minimumDurationMs: Type.Optional(Type.Number({ minimum: 0 })),
+  },
+  { $id: "LongClickActionParams", additionalProperties: false },
+);
+export type LongClickActionParams = Static<typeof LongClickActionParamsSchema>;
+
+export const DragActionParamsSchema = Type.Object(
+  {
+    axis: Type.Optional(DragAxisSchema),
+    minimumDistance: Type.Optional(Type.Number({ minimum: 0 })),
+  },
+  { $id: "DragActionParams", additionalProperties: false },
+);
+export type DragActionParams = Static<typeof DragActionParamsSchema>;
+
+export const LongPressDragActionParamsSchema = Type.Object(
+  {
+    minimumDurationMs: Type.Optional(Type.Number({ minimum: 0 })),
+    minimumDistance: Type.Optional(Type.Number({ minimum: 0 })),
+  },
+  { $id: "LongPressDragActionParams", additionalProperties: false },
+);
+export type LongPressDragActionParams = Static<typeof LongPressDragActionParamsSchema>;
+
+export const SwipeActionParamsSchema = Type.Object(
+  {
+    direction: Type.Optional(SwipeDirectionSchema),
+  },
+  { $id: "SwipeActionParams", additionalProperties: false },
+);
+export type SwipeActionParams = Static<typeof SwipeActionParamsSchema>;
+
+export const ActionParamsSchema = Type.Object(
+  {
+    longClick: Type.Optional(LongClickActionParamsSchema),
+    drag: Type.Optional(DragActionParamsSchema),
+    longPressDrag: Type.Optional(LongPressDragActionParamsSchema),
+    swipe: Type.Optional(SwipeActionParamsSchema),
+  },
+  { $id: "ActionParams", additionalProperties: false },
+);
+export type ActionParams = Static<typeof ActionParamsSchema>;
 
 export const NodeStateSchema = Type.Object(
   {
@@ -103,6 +177,9 @@ const GestureTreeSchema = Type.Recursive(
         ]),
         children: Type.Tuple([Self, Self]),
       }),
+      Type.Object({ kind: Type.Literal("pinch"), minimumScaleDelta: Type.Number() }),
+      Type.Object({ kind: Type.Literal("rotate"), minimumAngleDelta: Type.Number() }),
+      Type.Object({ kind: Type.Literal("physicalButtonPress") }),
       Type.Object({ kind: Type.Literal("unknown") }),
     ]),
   { $id: "GestureTree" },
@@ -158,6 +235,7 @@ export interface RawNode {
     occlusion?: Occlusion;
     hitPath?: HitPath;
     gesture?: GestureBinding;
+    actionParams?: ActionParams;
   };
   children?: RawNode[];
 }
@@ -195,6 +273,8 @@ export interface PageNode {
   simpleName: string;
   /** Snapshot-local id of the root View owned by this page (e.g. DecorView / Fragment.view / VC.view). */
   rootId?: number;
+  isContainer?: boolean;
+  isPresented?: boolean;
   children?: PageNode[];
 }
 
@@ -206,6 +286,8 @@ export const PageNodeSchema: TSchema = Type.Recursive(
         className: Type.String(),
         simpleName: Type.String(),
         rootId: Type.Optional(Type.Integer()),
+        isContainer: Type.Optional(Type.Boolean()),
+        isPresented: Type.Optional(Type.Boolean()),
         children: Type.Optional(Type.Array(Self)),
       },
       { additionalProperties: false },

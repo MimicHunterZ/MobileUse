@@ -37,22 +37,36 @@ final class AccessibilityElements {
         return nodes
     }
 
-    func frame(of object: NSObject, screen: UIScreen) -> CGRect {
-        guard let element = object as? UIAccessibilityElement else { return object.accessibilityFrame }
+    func frame(of object: NSObject, screen: UIScreen) -> CGRect? {
+        if let element = object as? UIAccessibilityElement,
+           let converted = containerFrame(of: element, screen: screen), converted.isUsable {
+            return converted
+        }
+        let frame = object.accessibilityFrame
+        return frame.isUsable ? frame : nil
+    }
+
+    private func containerFrame(of element: UIAccessibilityElement, screen: UIScreen) -> CGRect? {
         var frame = element.accessibilityFrameInContainerSpace
         var container = element.accessibilityContainer
         var ancestors: Set<ObjectIdentifier> = [ObjectIdentifier(element)]
         while let parent = container as? UIAccessibilityElement {
-            guard ancestors.insert(ObjectIdentifier(parent)).inserted else { return element.accessibilityFrame }
+            guard ancestors.insert(ObjectIdentifier(parent)).inserted else { return nil }
             let bounds = parent.accessibilityFrameInContainerSpace
-            guard !bounds.isEmpty else { return element.accessibilityFrame }
+            guard bounds.isUsable else { return nil }
             frame = frame.offsetBy(dx: bounds.minX, dy: bounds.minY)
             container = parent.accessibilityContainer
         }
-        guard !frame.isEmpty, !frame.isInfinite, let host = container as? UIView else {
-            return element.accessibilityFrame
+        guard frame.isUsable, let host = container as? UIView else {
+            return nil
         }
         return host.convert(frame, to: screen.coordinateSpace)
+    }
+}
+
+private extension CGRect {
+    var isUsable: Bool {
+        !isEmpty && !isInfinite && minX.isFinite && minY.isFinite && maxX.isFinite && maxY.isFinite
     }
 }
 #endif

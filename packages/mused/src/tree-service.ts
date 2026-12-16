@@ -1,22 +1,21 @@
 import type {
-  GestureTree,
   NodeVisibility,
   PageNode,
   TreeCounters as ProtocolTreeCounters,
   RawNode,
-  Rect,
   ScreenInfo,
   UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { Document, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
+import { actionTokens } from "./tree-actions.ts";
 import {
-  buildDisplayTree,
+  buildDisplay,
   type DisplayNode,
-  gestureBinding,
   type TreeCounters,
   type TreeOptions,
 } from "./tree-compression.ts";
+import { normalizeTreeToPixels } from "./tree-units.ts";
 import { mapTree, walkTree } from "./tree-walk.ts";
 
 export { buildDisplayTree, type DisplayNode } from "./tree-compression.ts";
@@ -131,7 +130,7 @@ function formatNodeKey(display: DisplayNode, full: boolean, hasChildren: boolean
   }
 
   // 7. actions
-  for (const action of node.actions) {
+  for (const action of actionTokens(node)) {
     meta.push(action);
   }
 
@@ -198,23 +197,24 @@ export function serializeTreeYaml(
   raw: UiGetTreeResult,
   options: TreeOptions & { snapshotPath?: string } = {},
 ): string {
+  const normalized = normalizeTreeToPixels(raw);
   const full = Boolean(options.full);
-  const displayRoots = buildDisplayTree(raw, options);
+  const { roots: displayRoots, pages } = buildDisplay(normalized, options);
 
   const rootMap = new YAMLMap();
   rootMap.add(new Pair("snapshotId", snapshotId));
   if (options.snapshotPath) rootMap.add(new Pair("snapshotPath", options.snapshotPath));
-  if (raw.screen.hasWindowFocus === false) rootMap.add(new Pair("hasWindowFocus", false));
+  if (normalized.screen.hasWindowFocus === false) rootMap.add(new Pair("hasWindowFocus", false));
   let yaml = new Document(rootMap).toString(yamlOptions);
-  if (!options.explicitRoot && raw.pages?.length) {
-    yaml += serializeYamlRows("pages", raw.pages, (page) => ({
+  if (pages) {
+    yaml += serializeYamlRows("pages", pages, (page) => ({
       key:
         page.rootId === undefined
           ? `${page.simpleName} @${page.id}`
           : `${page.simpleName} @${page.id} [root=@${page.rootId}]`,
     }));
   }
-  if (raw.truncated) yaml += "truncated: true\n";
+  if (normalized.truncated) yaml += "truncated: true\n";
   return (
     yaml +
     serializeYamlRows("tree", displayRoots, (display, hasChildren) => ({
@@ -222,37 +222,6 @@ export function serializeTreeYaml(
       text: hasChildren || display.collapsedBlocked ? undefined : getDisplayText(display.node),
     }))
   );
-}
-
-function scaleRectToPixels(rect: Rect, screen: ScreenInfo): Rect {
-  if (screen.unit === "px") {
-    return { ...rect };
-  }
-  const s = screen.scale;
-  return {
-    x: Math.round(rect.x * s),
-    y: Math.round(rect.y * s),
-    width: Math.round(rect.width * s),
-    height: Math.round(rect.height * s),
-  };
-}
-
-function scaleGesture(tree: GestureTree, scale: number): GestureTree {
-  switch (tree.kind) {
-    case "drag":
-      return { ...tree, minimumDistance: tree.minimumDistance * scale };
-    case "longPress":
-      return { ...tree, maximumDistance: tree.maximumDistance * scale };
-    case "exclusive":
-    case "sequence":
-    case "simultaneous":
-      return {
-        ...tree,
-        children: [scaleGesture(tree.children[0], scale), scaleGesture(tree.children[1], scale)],
-      };
-    default:
-      return tree;
-  }
 }
 
 export interface JsonTreeNode extends Omit<RawNode, "children"> {
@@ -269,59 +238,6 @@ function toProtocolCounters(counters: TreeCounters): ProtocolTreeCounters | unde
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function toJsonTreeNode(display: DisplayNode, screen: ScreenInfo): JsonTreeNode {
-  const { children: _ignored, ...rest } = display.node;
-  const out: JsonTreeNode = {
-    ...rest,
-    bounds: scaleRectToPixels(display.node.bounds, screen),
-  };
-  if (screen.unit === "pt" && out.ext) {
-    const { occlusion, hitPath } = out.ext;
-    const gesture = gestureBinding(out);
-    if (occlusion || hitPath || gesture) out.ext = { ...out.ext };
-    if (occlusion) {
-      out.ext.occlusion = {
-        ...occlusion,
-        tested: scaleRectToPixels(occlusion.tested, screen),
-        remaining: occlusion.remaining.map((rect) => scaleRectToPixels(rect, screen)),
-      };
-    }
-    if (hitPath) {
-      out.ext.hitPath = {
-        ...hitPath,
-        clip: scaleRectToPixels(hitPath.clip, screen),
-        elements: hitPath.elements.map(({ verb, coords }) => ({
-          verb,
-          coords: coords.map((n) => n * screen.scale),
-        })),
-      };
-    }
-    if (gesture) out.ext.gesture = { ...gesture, tree: scaleGesture(gesture.tree, screen.scale) };
-  }
-  return out;
-}
-
-function scaleScreenToPixels(screen: ScreenInfo): ScreenInfo {
-  if (screen.unit === "px") {
-    return { ...screen };
-  }
-  const scale = screen.scale;
-  return {
-    ...screen,
-    width: Math.round(screen.width * scale),
-    height: Math.round(screen.height * scale),
-    unit: "px",
-    ...(screen.windowOrigin
-      ? {
-          windowOrigin: {
-            x: Math.round(screen.windowOrigin.x * scale),
-            y: Math.round(screen.windowOrigin.y * scale),
-          },
-        }
-      : {}),
-  };
-}
-
 export function serializeTreeJson(
   snapshotId: string,
   raw: UiGetTreeResult,
@@ -334,19 +250,21 @@ export function serializeTreeJson(
   counters?: Record<string, ProtocolTreeCounters>;
   truncated?: boolean;
 } {
-  const displayRoots = buildDisplayTree(raw, options);
+  const normalized = normalizeTreeToPixels(raw);
+  const { roots: displayRoots, pages } = buildDisplay(normalized, options);
   const counters: Record<string, ProtocolTreeCounters> = {};
-  const tree = mapTree(displayRoots, (display) => {
+  const tree = mapTree(displayRoots, (display): JsonTreeNode => {
     const counts = toProtocolCounters(display.counters);
     if (counts) counters[`@${display.node.id}`] = counts;
-    return toJsonTreeNode(display, raw.screen);
+    const { children: _ignored, ...rest } = display.node;
+    return { ...rest, bounds: { ...display.node.bounds } };
   });
   return {
     snapshotId,
-    screen: scaleScreenToPixels(raw.screen),
-    ...(!options.explicitRoot && raw.pages && raw.pages.length > 0 ? { pages: raw.pages } : {}),
+    screen: { ...normalized.screen },
+    ...(pages ? { pages } : {}),
     tree,
     ...(Object.keys(counters).length > 0 ? { counters } : {}),
-    ...(raw.truncated ? { truncated: true } : {}),
+    ...(normalized.truncated ? { truncated: true } : {}),
   };
 }

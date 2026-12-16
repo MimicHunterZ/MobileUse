@@ -39,6 +39,9 @@ def capture(device, folder, muse, target, scene, key):
     pages = list(walk(full["pages"]))
     by_id = {node["id"]: node for node in nodes}
     assert pages
+    if key == "sheet-after":
+        assert any(page.get("isPresented") for page in pages)
+        assert not any("drag" in node["actions"] for node in nodes)
 
     def query(*args):
         result = muse(*args, *target)

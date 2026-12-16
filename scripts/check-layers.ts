@@ -10,6 +10,7 @@ const repoRoot = resolve(import.meta.dirname, "..");
 const allowed: Record<string, string[]> = {
   protocol: [],
   "packages/protocol": ["protocol"],
+  "packages/snapshot-test": ["packages/protocol"],
   "packages/rpc": ["packages/protocol"],
   "packages/mused": ["packages/protocol", "packages/rpc"],
   "packages/cli": ["packages/protocol", "packages/rpc", "packages/mused"],

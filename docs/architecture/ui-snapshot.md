@@ -62,7 +62,7 @@ sequenceDiagram
 
 ```text
 DecorView                                  ViewProvider
-├── AndroidComposeView                     ComposeProvider 读取未合并语义树
+├── AndroidComposeView                     ComposeProvider 关联布局与未合并语义树
 │   └── AndroidView 内嵌的 TextView          回交 ViewProvider
 └── FlutterView                            FlutterProvider 保留宿主节点
     └── RootWidget … AndroidView           Dart 遍历 Element
@@ -139,9 +139,10 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 
 [ComposeProvider](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeProvider.kt) 以 `compileOnly` 引入 Compose UI。外层 ComposeView 走原生遍历。实现 `RootForTest` 的 ViewGroup 由 Provider 接管，读取 `semanticsOwner.unmergedRootSemanticsNode`，保留按钮和文字各自的节点。角色明确时命名为 `Compose.<Role>`，否则为 `ComposeNode`。
 
-- 状态来自 `SemanticsProperties`。点击、长按、输入和滚动动作来自 `SemanticsActions`，无需枚举具体的 Composable。
-- 几何以宿主窗口根的屏幕原点为基准。`boundsInWindow` 提供裁剪后区域，未裁剪矩形用 `localToWindow` 映射四角。坐标对象未挂载时退回 `positionInWindow + size`，变换下可能有近似误差。
-- 可见区域继续与外层裁剪区相交。零尺寸节点标记隐藏。无障碍隐藏标志与视觉隐藏分开处理，单独的 `Modifier.alpha(0f)` 可能无法从语义树识别。滚动轴语义或滚动动作提供滚动范围。按语义子节点的逆绘制顺序采集。与空编辑框共用布局父节点、紧邻其下且完全位于框内的无动作文本叶节点，视为占位提示，保留其他遮挡判断。跳过 `layoutInfo.isPlaced == false` 的子树，已放置但处于视口外的节点仍按裁剪范围标记。
+- 状态来自 `SemanticsProperties`。点击、长按、输入、滚动、调值、展开、收起和关闭取自可用的语义回调。
+- [修饰符采集](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ModifierActions.kt)按布局身份关联未合并语义，保留声明双击或拖动的无语义布局。仅对具有手势声明字段的候选读取检查属性。同一布局以内层 combinedClickable 的双击回调为准。变换回调未说明实际消费的分量，不据此声明缩放和旋转。布局访问依赖 Compose 内部的 getZSortedChildren、getModifier 及修饰符字段，升级时需复验。
+- 几何以宿主窗口根的屏幕原点为基准。`boundsInWindow` 提供裁剪后区域，未裁剪矩形用 `localToWindow` 映射四角。
+- 可见区域继续与外层裁剪区相交。零尺寸节点标记隐藏。无障碍隐藏标志与视觉隐藏分开处理，单独的 `Modifier.alpha(0f)` 可能无法从语义树识别。滚动轴语义或滚动动作提供滚动范围。按布局绘制顺序组织子节点，逆序判断遮挡。与空编辑框共用布局父节点、紧邻其下且完全位于框内的无动作文本叶节点，视为占位提示，保留其他遮挡判断。跳过 `layoutInfo.isPlaced == false` 的子树，已放置但处于视口外的节点仍按裁剪范围标记。
 - 枚举内嵌原生 View，按未裁剪屏幕矩形四边分别匹配，容差 2 px。双方唯一匹配时回挂到语义节点，存在歧义或未匹配的 View 统一挂到 Compose 根，每个 View 只出现一次。
 
 ### Flutter
@@ -160,9 +161,9 @@ iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk
 
 视图、虚拟节点、SwiftUI 节点和控制器由 [NodeRegistry](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift) 统一分配本地编号并按对象身份去重。遍历过程中通过 `TraversalContext` 按优先级分发已注册的 `NodeProvider`，并支持按类继承链匹配 `NodeAdapter` 补充自定义 `UIView` 的元数据与虚拟子项。控制器只通过 `viewIfLoaded` 关联已登记的根视图。列表仅采集已构建的视图，刷新后按复用单元格的当前内容重新编号。
 
-[UIKitControl](../../sdk/ios/Sources/MobileUseUIKit/UIKitControl.swift) 分开记录可见文字、无障碍标签、提示、值和标识。标签与文字相同时省略标签，安全输入框及其后代省略 `text`、`label` 和 `value`。控件事件、无障碍特征和手势决定 `click` 与 `longClick`。可编辑且启用交互的输入控件提供 `setText`。滚动容器标记 `scrollable`，只有允许滚动且内容连同边距超过视口时才提供 `scroll`。
+[UIKitControl](../../sdk/ios/Sources/MobileUseUIKit/UIKitControl.swift) 分开记录可见文字、无障碍标签、提示、值和标识。标签与文字相同时省略标签，安全输入框及其后代省略 `text`、`label` 和 `value`。控件事件、无障碍特征和标准手势提供操作。平移需排除滚动、返回和系统弹窗的内部识别器。可编辑且启用交互的输入控件提供 `setText`。滚动容器标记 `scrollable`，只有允许滚动且内容连同边距超过视口时才提供 `scroll`。
 
-[无障碍容器](../../sdk/ios/Sources/MobileUseUIKit/AccessibilityElements.swift) 优先读取非空的 `accessibilityElements`，否则按索引读取。虚拟节点标记 `origin=a11y`，`source` 记录读取方式。采集器按对象身份去重，跳过已由视图树负责的 `UIView`。
+[无障碍容器](../../sdk/ios/Sources/MobileUseUIKit/AccessibilityElements.swift) 优先读取非空的 `accessibilityElements`，否则按索引读取。虚拟节点标记 `origin=a11y`，`source` 记录读取方式。容器转换和屏幕坐标均不可用时，保留节点及子树，以空矩形和 `ext.geometry=unavailable` 标记位置缺失。采集器按对象身份去重，跳过已由视图树负责的 `UIView`。
 
 采集器按当前屏幕方向将视图边界转换为屏幕坐标，包含窗口偏移、滚动和变换。首个窗口的非零原点写入 `screen.windowOrigin`。原始单位为 pt，`mused` 将完整 JSON 换算为 px。隐藏或完全透明的视图及其后代标记 `hidden`。屏幕、窗口和启用 `clipsToBounds` 的祖先共同限定裁剪区。非空矩形完全在裁剪区外时标记 `offscreen`，部分可见时保留原始边界。未裁剪的父视图即使在视口外，后代也可能可见，展示规则见 [可见性、计数与深度](tree-compression.md#可见性计数与深度)。
 
@@ -171,6 +172,8 @@ iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk
 [SwiftUIProvider](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 作为内置 `NodeProvider` 接入 `UIKitSnapshot`，从已挂载的 `_UIHostingView` 读取调试记录，内部拆分为解析器（`SwiftUIParser` 产出只读 `ParsedSwiftUINode`）、外部挂载表（`SwiftUIMounts`）与冻结器（`SwiftUIFreezer`），按原有层级生成 `origin=swiftui` 的子树，与 UIKit 共用 `NodeRegistry` 编号和屏幕坐标。文字和无障碍标签保留在 `Text` 节点上，标识写入 `testId`。同名文字各自拥有独立引用。
 
 采集器根据同一记录中的手势和动作识别按钮，优先将 `click` 归给单子节点链上带标识的节点，其次选择带布局的节点，最后使用动作节点本身。`state.enabled` 取自动作所在的环境。禁用按钮仍有 `click`，继承禁用状态的内部节点也会保留在压缩 YAML 中。
+
+[手势绑定](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIInteractions.swift)保留原始组合结构。互斥组合汇总分支动作，长按后拖动生成一个 `longPressDrag`。同时组合不拆为独立操作。未解析绑定保留引用，内部按键绑定不参与触摸判定。
 
 [SwiftUIMounts](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIMounts.swift) 在每个宿主内分别识别平台视图、控制器和滚动容器。iOS 16.0 的平台叶节点与 26.5 的独立适配器各登记一次挂载点。滚动容器内的内容以对应的原生滚动视图为坐标空间。遍历 UIKit 时，已关联的子树只在 SwiftUI 挂载点下输出一次，嵌套宿主独立解析。
 

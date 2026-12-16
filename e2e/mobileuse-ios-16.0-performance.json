@@ -9,338 +9,778 @@
     "UIKit": {
       "release": 109885,
       "control": 115421,
-      "debug": 1601501
+      "debug": 2280637
     },
     "SwiftUI": {
       "release": 95701,
       "control": 119461,
-      "debug": 1610965
+      "debug": 2273733
     },
     "Mixed": {
       "release": 283917,
       "control": 401437,
-      "debug": 1879981
+      "debug": 2542141
     }
   },
   "runs": [
     {
-      "launchMs": 288.10620307922363,
+      "launchMs": 839.5419120788574,
       "frames": 180,
-      "elapsedMs": 2989.7470474243164,
-      "cpuNs": 431231000,
-      "maxRSS": 129302528,
+      "elapsedMs": 2988.2938861846924,
+      "cpuNs": 322805000,
+      "maxRSS": 130007040,
       "mode": "release",
       "listener": false
     },
     {
-      "launchMs": 266.04294776916504,
+      "launchMs": 319.08226013183594,
       "frames": 180,
-      "elapsedMs": 2999.514102935791,
-      "cpuNs": 383305000,
-      "maxRSS": 129826816,
+      "elapsedMs": 2999.616861343384,
+      "cpuNs": 294661000,
+      "maxRSS": 129712128,
       "mode": "control",
       "listener": false
     },
     {
-      "launchMs": 230.77988624572754,
+      "launchMs": 227.77986526489258,
       "frames": 180,
-      "elapsedMs": 2996.4330196380615,
-      "cpuNs": 466975000,
-      "maxRSS": 129761280,
+      "elapsedMs": 2998.7540245056152,
+      "cpuNs": 308377000,
+      "maxRSS": 129400832,
       "mode": "control",
       "listener": false
     },
     {
-      "launchMs": 265.8510208129883,
+      "launchMs": 291.8739318847656,
       "frames": 180,
-      "elapsedMs": 2997.8320598602295,
-      "cpuNs": 385250000,
-      "maxRSS": 128729088,
+      "elapsedMs": 2999.624252319336,
+      "cpuNs": 327896000,
+      "maxRSS": 129859584,
       "mode": "control",
       "listener": false
     },
     {
-      "launchMs": 270.6117630004883,
+      "launchMs": 323.2259750366211,
       "frames": 180,
-      "elapsedMs": 2999.387264251709,
-      "cpuNs": 406220000,
-      "maxRSS": 130007040,
+      "elapsedMs": 3000.0720024108887,
+      "cpuNs": 310816000,
+      "maxRSS": 129941504,
       "mode": "disabled",
       "listener": true
     },
     {
-      "launchMs": 225.74782371520996,
+      "launchMs": 215.0132656097412,
       "frames": 180,
-      "elapsedMs": 2996.8421459198,
-      "cpuNs": 396383000,
-      "maxRSS": 129220608,
+      "elapsedMs": 3000.070095062256,
+      "cpuNs": 318561000,
+      "maxRSS": 129433600,
       "mode": "disabled",
       "listener": true
     },
     {
-      "launchMs": 251.0080337524414,
+      "launchMs": 217.96536445617676,
       "frames": 180,
-      "elapsedMs": 2994.436264038086,
-      "cpuNs": 407855000,
-      "maxRSS": 129875968,
+      "elapsedMs": 2995.5317974090576,
+      "cpuNs": 322230000,
+      "maxRSS": 129613824,
       "mode": "disabled",
       "listener": true
     },
     {
-      "launchMs": 265.1090621948242,
+      "launchMs": 245.28908729553223,
       "frames": 180,
-      "elapsedMs": 2993.1728839874268,
-      "cpuNs": 457373000,
-      "maxRSS": 130301952,
-      "mode": "debug",
-      "listener": true,
+      "elapsedMs": 2996.3510036468506,
+      "cpuNs": 310835000,
+      "maxRSS": 130138112,
       "captures": [
         {
           "snapshot": "snap_01",
           "nodes": 130,
           "rows": 8,
-          "cliNs": 115579917,
-          "mainNs": 34453709,
-          "encodeNs": 2382334,
-          "frameBytes": 36695,
-          "maxRSS": 133791744
+          "cliNs": 107640834,
+          "mainNs": 23192583,
+          "mainWaitNs": 182292,
+          "decodeNs": 1187041,
+          "encodeNs": 903333,
+          "rpcTotalNs": 25897209,
+          "frameBytes": 36892,
+          "maxRSS": 130138112,
+          "breakdown": {
+            "totalNs": 23192583,
+            "uikitNs": 7878501,
+            "providers": {
+              "swiftui": 13135499
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 113,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 211292,
+            "swiftuiParseNs": 9787083,
+            "swiftuiMountsNs": 437000,
+            "swiftuiFreezeNs": 641667,
+            "pagesNs": 497625,
+            "occlusionNs": 275667,
+            "nodes": 131
+          }
         },
         {
           "snapshot": "snap_02",
           "nodes": 130,
           "rows": 8,
-          "cliNs": 79037875,
-          "mainNs": 5565875,
-          "encodeNs": 3173791,
-          "frameBytes": 36695,
-          "maxRSS": 133906432
+          "cliNs": 83313042,
+          "mainNs": 6726125,
+          "mainWaitNs": 19375,
+          "decodeNs": 62083,
+          "encodeNs": 1426416,
+          "rpcTotalNs": 8530916,
+          "frameBytes": 36892,
+          "maxRSS": 130138112,
+          "breakdown": {
+            "totalNs": 6726125,
+            "uikitNs": 672583,
+            "providers": {
+              "swiftui": 5850667
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 113,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 174209,
+            "swiftuiParseNs": 4141667,
+            "swiftuiMountsNs": 69500,
+            "swiftuiFreezeNs": 1229583,
+            "pagesNs": 23584,
+            "occlusionNs": 45417,
+            "nodes": 131
+          }
         },
         {
           "snapshot": "snap_03",
           "nodes": 130,
           "rows": 8,
-          "cliNs": 106880458,
-          "mainNs": 9923792,
-          "encodeNs": 3758250,
-          "frameBytes": 36695,
-          "maxRSS": 134004736
+          "cliNs": 82313250,
+          "mainNs": 6227500,
+          "mainWaitNs": 23833,
+          "decodeNs": 51166,
+          "encodeNs": 1377625,
+          "rpcTotalNs": 7953792,
+          "frameBytes": 36892,
+          "maxRSS": 130138112,
+          "breakdown": {
+            "totalNs": 6227500,
+            "uikitNs": 775125,
+            "providers": {
+              "swiftui": 5239542
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 113,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 151041,
+            "swiftuiParseNs": 3502625,
+            "swiftuiMountsNs": 77375,
+            "swiftuiFreezeNs": 1298917,
+            "pagesNs": 25250,
+            "occlusionNs": 54833,
+            "nodes": 131
+          }
         },
         {
           "snapshot": "snap_04",
           "nodes": 130,
           "rows": 8,
-          "cliNs": 89028166,
-          "mainNs": 10771667,
-          "encodeNs": 3884084,
-          "frameBytes": 36695,
-          "maxRSS": 134086656
+          "cliNs": 81934834,
+          "mainNs": 6134833,
+          "mainWaitNs": 21000,
+          "decodeNs": 50709,
+          "encodeNs": 1310000,
+          "rpcTotalNs": 7760084,
+          "frameBytes": 36892,
+          "maxRSS": 130138112,
+          "breakdown": {
+            "totalNs": 6134833,
+            "uikitNs": 670083,
+            "providers": {
+              "swiftui": 5263917
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 113,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 153250,
+            "swiftuiParseNs": 3648459,
+            "swiftuiMountsNs": 65333,
+            "swiftuiFreezeNs": 1214000,
+            "pagesNs": 23083,
+            "occlusionNs": 47833,
+            "nodes": 131
+          }
         },
         {
           "snapshot": "snap_05",
           "nodes": 130,
           "rows": 8,
-          "cliNs": 90060042,
-          "mainNs": 10218292,
-          "encodeNs": 3818416,
-          "frameBytes": 36695,
-          "maxRSS": 134152192
+          "cliNs": 83107334,
+          "mainNs": 7470333,
+          "mainWaitNs": 18625,
+          "decodeNs": 55417,
+          "encodeNs": 1485291,
+          "rpcTotalNs": 9313625,
+          "frameBytes": 36892,
+          "maxRSS": 130138112,
+          "breakdown": {
+            "totalNs": 7470333,
+            "uikitNs": 645917,
+            "providers": {
+              "swiftui": 6629166
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 113,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 152667,
+            "swiftuiParseNs": 4543542,
+            "swiftuiMountsNs": 93000,
+            "swiftuiFreezeNs": 1605167,
+            "pagesNs": 26000,
+            "occlusionNs": 50042,
+            "nodes": 131
+          }
         },
         {
           "snapshot": "snap_06",
           "nodes": 130,
           "rows": 8,
-          "cliNs": 100050542,
-          "mainNs": 11069208,
-          "encodeNs": 3530708,
-          "frameBytes": 36695,
-          "maxRSS": 134250496
+          "cliNs": 82305625,
+          "mainNs": 7210584,
+          "mainWaitNs": 17500,
+          "decodeNs": 49458,
+          "encodeNs": 1423584,
+          "rpcTotalNs": 8949292,
+          "frameBytes": 36892,
+          "maxRSS": 130138112,
+          "breakdown": {
+            "totalNs": 7210584,
+            "uikitNs": 740708,
+            "providers": {
+              "swiftui": 6247375
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 113,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 152458,
+            "swiftuiParseNs": 4145125,
+            "swiftuiMountsNs": 94625,
+            "swiftuiFreezeNs": 1613458,
+            "pagesNs": 28375,
+            "occlusionNs": 56041,
+            "nodes": 131
+          }
         },
         {
           "snapshot": "snap_07",
           "nodes": 130,
           "rows": 8,
-          "cliNs": 86285292,
-          "mainNs": 11400209,
-          "encodeNs": 3707375,
-          "frameBytes": 36695,
-          "maxRSS": 134283264
+          "cliNs": 83926375,
+          "mainNs": 7731250,
+          "mainWaitNs": 18541,
+          "decodeNs": 49833,
+          "encodeNs": 1559042,
+          "rpcTotalNs": 9638167,
+          "frameBytes": 36892,
+          "maxRSS": 130138112,
+          "breakdown": {
+            "totalNs": 7731250,
+            "uikitNs": 645041,
+            "providers": {
+              "swiftui": 6872834
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 113,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 149000,
+            "swiftuiParseNs": 4937750,
+            "swiftuiMountsNs": 96792,
+            "swiftuiFreezeNs": 1435583,
+            "pagesNs": 28834,
+            "occlusionNs": 56916,
+            "nodes": 131
+          }
         },
         {
           "snapshot": "snap_08",
           "nodes": 130,
           "rows": 8,
-          "cliNs": 87330458,
-          "mainNs": 12672166,
-          "encodeNs": 4165042,
-          "frameBytes": 36695,
-          "maxRSS": 134365184
+          "cliNs": 83660334,
+          "mainNs": 7940583,
+          "mainWaitNs": 20334,
+          "decodeNs": 53042,
+          "encodeNs": 1410167,
+          "rpcTotalNs": 9709166,
+          "frameBytes": 36892,
+          "maxRSS": 130138112,
+          "breakdown": {
+            "totalNs": 7940583,
+            "uikitNs": 777417,
+            "providers": {
+              "swiftui": 6917791
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 113,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 188959,
+            "swiftuiParseNs": 4797000,
+            "swiftuiMountsNs": 90084,
+            "swiftuiFreezeNs": 1508500,
+            "pagesNs": 44292,
+            "occlusionNs": 56291,
+            "nodes": 131
+          }
         },
         {
           "snapshot": "snap_09",
           "nodes": 130,
           "rows": 8,
-          "cliNs": 90436667,
-          "mainNs": 9518542,
-          "encodeNs": 3474292,
-          "frameBytes": 36695,
-          "maxRSS": 134365184
+          "cliNs": 88958750,
+          "mainNs": 7000583,
+          "mainWaitNs": 20458,
+          "decodeNs": 45791,
+          "encodeNs": 1427458,
+          "rpcTotalNs": 8715583,
+          "frameBytes": 36892,
+          "maxRSS": 130138112,
+          "breakdown": {
+            "totalNs": 7000583,
+            "uikitNs": 722249,
+            "providers": {
+              "swiftui": 6067834
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 113,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 152708,
+            "swiftuiParseNs": 4136541,
+            "swiftuiMountsNs": 86417,
+            "swiftuiFreezeNs": 1445250,
+            "pagesNs": 27084,
+            "occlusionNs": 55667,
+            "nodes": 131
+          }
         },
         {
           "snapshot": "snap_10",
           "nodes": 130,
           "rows": 8,
-          "cliNs": 97402375,
-          "mainNs": 11096750,
-          "encodeNs": 3676541,
-          "frameBytes": 36696,
-          "maxRSS": 134365184
+          "cliNs": 85729416,
+          "mainNs": 6974917,
+          "mainWaitNs": 18875,
+          "decodeNs": 50625,
+          "encodeNs": 1368292,
+          "rpcTotalNs": 8652750,
+          "frameBytes": 36893,
+          "maxRSS": 130138112,
+          "breakdown": {
+            "totalNs": 6974917,
+            "uikitNs": 681084,
+            "providers": {
+              "swiftui": 6046666
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 113,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 168375,
+            "swiftuiParseNs": 4345208,
+            "swiftuiMountsNs": 69458,
+            "swiftuiFreezeNs": 1257084,
+            "pagesNs": 31833,
+            "occlusionNs": 55500,
+            "nodes": 131
+          }
         },
         {
           "snapshot": "snap_11",
           "nodes": 130,
           "rows": 8,
-          "cliNs": 94043417,
-          "mainNs": 11168583,
-          "encodeNs": 3475292,
-          "frameBytes": 36696,
-          "maxRSS": 134365184
+          "cliNs": 99774167,
+          "mainNs": 6713875,
+          "mainWaitNs": 24250,
+          "decodeNs": 58833,
+          "encodeNs": 1348708,
+          "rpcTotalNs": 8427375,
+          "frameBytes": 36893,
+          "maxRSS": 130138112,
+          "breakdown": {
+            "totalNs": 6713875,
+            "uikitNs": 767626,
+            "providers": {
+              "swiftui": 5667541
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 113,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 158792,
+            "swiftuiParseNs": 4038375,
+            "swiftuiMountsNs": 54834,
+            "swiftuiFreezeNs": 1160667,
+            "pagesNs": 36083,
+            "occlusionNs": 66042,
+            "nodes": 131
+          }
         }
-      ]
-    },
-    {
-      "launchMs": 234.70091819763184,
-      "frames": 180,
-      "elapsedMs": 3000.0689029693604,
-      "cpuNs": 459730000,
-      "maxRSS": 128991232,
+      ],
       "mode": "debug",
       "listener": true
     },
     {
-      "launchMs": 262.76183128356934,
+      "launchMs": 219.2070484161377,
       "frames": 180,
-      "elapsedMs": 2997.60103225708,
-      "cpuNs": 392606000,
-      "maxRSS": 128909312,
+      "elapsedMs": 2999.582052230835,
+      "cpuNs": 326378000,
+      "maxRSS": 129925120,
       "mode": "debug",
       "listener": true
     },
     {
-      "launchMs": 273.04911613464355,
+      "launchMs": 204.8642635345459,
+      "frames": 180,
+      "elapsedMs": 3000.0829696655273,
+      "cpuNs": 318611000,
+      "maxRSS": 129449984,
+      "mode": "debug",
+      "listener": true
+    },
+    {
+      "launchMs": 208.13989639282227,
       "frames": 0,
-      "elapsedMs": 0.0040531158447265625,
-      "cpuNs": 3000,
-      "maxRSS": 129220608,
+      "elapsedMs": 0.0069141387939453125,
+      "cpuNs": 6000,
+      "maxRSS": 130203648,
       "captures": [
         {
           "snapshot": "snap_01",
           "nodes": 219,
           "rows": 17,
-          "cliNs": 145379042,
-          "mainNs": 61854167,
-          "encodeNs": 3912917,
-          "frameBytes": 64852,
-          "maxRSS": 134201344
+          "cliNs": 142450625,
+          "mainNs": 62704250,
+          "mainWaitNs": 78583,
+          "decodeNs": 599709,
+          "encodeNs": 1003584,
+          "rpcTotalNs": 64713166,
+          "frameBytes": 65395,
+          "maxRSS": 134987776,
+          "breakdown": {
+            "totalNs": 62704250,
+            "uikitNs": 3216833,
+            "providers": {
+              "swiftui": 58283292
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 194,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 50703709,
+            "swiftuiParseNs": 5769542,
+            "swiftuiMountsNs": 262750,
+            "swiftuiFreezeNs": 1038792,
+            "pagesNs": 351083,
+            "occlusionNs": 50625,
+            "nodes": 220
+          }
         },
         {
           "snapshot": "snap_02",
           "nodes": 219,
           "rows": 17,
-          "cliNs": 93119041,
-          "mainNs": 7023125,
-          "encodeNs": 2648500,
-          "frameBytes": 64852,
-          "maxRSS": 134414336
+          "cliNs": 81531584,
+          "mainNs": 4563167,
+          "mainWaitNs": 16167,
+          "decodeNs": 32500,
+          "encodeNs": 893375,
+          "rpcTotalNs": 5655417,
+          "frameBytes": 65395,
+          "maxRSS": 135135232,
+          "breakdown": {
+            "totalNs": 4563167,
+            "uikitNs": 340000,
+            "providers": {
+              "swiftui": 4079792
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 194,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 138250,
+            "swiftuiParseNs": 2740125,
+            "swiftuiMountsNs": 33500,
+            "swiftuiFreezeNs": 1056000,
+            "pagesNs": 14584,
+            "occlusionNs": 34250,
+            "nodes": 220
+          }
         },
         {
           "snapshot": "snap_03",
           "nodes": 219,
           "rows": 17,
-          "cliNs": 87310708,
-          "mainNs": 13705291,
-          "encodeNs": 3414375,
-          "frameBytes": 64852,
-          "maxRSS": 134561792
+          "cliNs": 85461041,
+          "mainNs": 9164000,
+          "mainWaitNs": 18000,
+          "decodeNs": 47916,
+          "encodeNs": 917209,
+          "rpcTotalNs": 10311250,
+          "frameBytes": 65395,
+          "maxRSS": 135462912,
+          "breakdown": {
+            "totalNs": 9164000,
+            "uikitNs": 691333,
+            "providers": {
+              "swiftui": 8288417
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 194,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 286208,
+            "swiftuiParseNs": 6453792,
+            "swiftuiMountsNs": 51250,
+            "swiftuiFreezeNs": 1325709,
+            "pagesNs": 19458,
+            "occlusionNs": 38084,
+            "nodes": 220
+          }
         },
         {
           "snapshot": "snap_04",
           "nodes": 219,
           "rows": 17,
-          "cliNs": 93984083,
-          "mainNs": 16560792,
-          "encodeNs": 3777125,
-          "frameBytes": 64852,
-          "maxRSS": 134840320
+          "cliNs": 88806541,
+          "mainNs": 13140333,
+          "mainWaitNs": 20084,
+          "decodeNs": 49166,
+          "encodeNs": 2107542,
+          "rpcTotalNs": 15627625,
+          "frameBytes": 65395,
+          "maxRSS": 135528448,
+          "breakdown": {
+            "totalNs": 13140333,
+            "uikitNs": 787917,
+            "providers": {
+              "swiftui": 12071333
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 194,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 246959,
+            "swiftuiParseNs": 9278917,
+            "swiftuiMountsNs": 63416,
+            "swiftuiFreezeNs": 2233666,
+            "pagesNs": 27500,
+            "occlusionNs": 86834,
+            "nodes": 220
+          }
         },
         {
           "snapshot": "snap_05",
           "nodes": 219,
           "rows": 17,
-          "cliNs": 91531292,
-          "mainNs": 18481167,
-          "encodeNs": 3333875,
-          "frameBytes": 64852,
-          "maxRSS": 135069696
+          "cliNs": 87852833,
+          "mainNs": 12477625,
+          "mainWaitNs": 19125,
+          "decodeNs": 45250,
+          "encodeNs": 2153958,
+          "rpcTotalNs": 14984875,
+          "frameBytes": 65395,
+          "maxRSS": 135725056,
+          "breakdown": {
+            "totalNs": 12477625,
+            "uikitNs": 836834,
+            "providers": {
+              "swiftui": 11346374
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 194,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 254334,
+            "swiftuiParseNs": 8480209,
+            "swiftuiMountsNs": 63042,
+            "swiftuiFreezeNs": 2227291,
+            "pagesNs": 35750,
+            "occlusionNs": 93792,
+            "nodes": 220
+          }
         },
         {
           "snapshot": "snap_06",
           "nodes": 219,
           "rows": 17,
-          "cliNs": 90675416,
-          "mainNs": 18240833,
-          "encodeNs": 4240292,
-          "frameBytes": 64852,
-          "maxRSS": 135200768
+          "cliNs": 88671625,
+          "mainNs": 12524042,
+          "mainWaitNs": 28583,
+          "decodeNs": 52625,
+          "encodeNs": 2179292,
+          "rpcTotalNs": 15143375,
+          "frameBytes": 65395,
+          "maxRSS": 135790592,
+          "breakdown": {
+            "totalNs": 12524042,
+            "uikitNs": 805083,
+            "providers": {
+              "swiftui": 11390167
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 194,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 270250,
+            "swiftuiParseNs": 8740917,
+            "swiftuiMountsNs": 56458,
+            "swiftuiFreezeNs": 2085750,
+            "pagesNs": 35583,
+            "occlusionNs": 85500,
+            "nodes": 220
+          }
         },
         {
           "snapshot": "snap_07",
           "nodes": 219,
           "rows": 17,
-          "cliNs": 92562208,
-          "mainNs": 18629375,
-          "encodeNs": 2875083,
-          "frameBytes": 64852,
-          "maxRSS": 135266304
+          "cliNs": 88769875,
+          "mainNs": 13261208,
+          "mainWaitNs": 19042,
+          "decodeNs": 51542,
+          "encodeNs": 2131958,
+          "rpcTotalNs": 15783250,
+          "frameBytes": 65395,
+          "maxRSS": 136019968,
+          "breakdown": {
+            "totalNs": 13261208,
+            "uikitNs": 823458,
+            "providers": {
+              "swiftui": 12140833
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 194,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 293833,
+            "swiftuiParseNs": 9190250,
+            "swiftuiMountsNs": 65708,
+            "swiftuiFreezeNs": 2306917,
+            "pagesNs": 32875,
+            "occlusionNs": 85625,
+            "nodes": 220
+          }
         },
         {
           "snapshot": "snap_08",
           "nodes": 219,
           "rows": 17,
-          "cliNs": 88174125,
-          "mainNs": 18531042,
-          "encodeNs": 3369209,
-          "frameBytes": 64852,
-          "maxRSS": 135397376
+          "cliNs": 87733042,
+          "mainNs": 12337083,
+          "mainWaitNs": 18875,
+          "decodeNs": 44083,
+          "encodeNs": 2163666,
+          "rpcTotalNs": 14796667,
+          "frameBytes": 65395,
+          "maxRSS": 136298496,
+          "breakdown": {
+            "totalNs": 12337083,
+            "uikitNs": 895042,
+            "providers": {
+              "swiftui": 11158458
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 194,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 418666,
+            "swiftuiParseNs": 8162666,
+            "swiftuiMountsNs": 65666,
+            "swiftuiFreezeNs": 2255167,
+            "pagesNs": 29500,
+            "occlusionNs": 81125,
+            "nodes": 220
+          }
         },
         {
           "snapshot": "snap_09",
           "nodes": 219,
           "rows": 17,
-          "cliNs": 85924208,
-          "mainNs": 18280041,
-          "encodeNs": 4110750,
-          "frameBytes": 64852,
-          "maxRSS": 135413760
+          "cliNs": 88733875,
+          "mainNs": 12940708,
+          "mainWaitNs": 32000,
+          "decodeNs": 51041,
+          "encodeNs": 2263084,
+          "rpcTotalNs": 15685375,
+          "frameBytes": 65395,
+          "maxRSS": 136511488,
+          "breakdown": {
+            "totalNs": 12940708,
+            "uikitNs": 833292,
+            "providers": {
+              "swiftui": 11798375
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 194,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 273334,
+            "swiftuiParseNs": 8746917,
+            "swiftuiMountsNs": 66583,
+            "swiftuiFreezeNs": 2414834,
+            "pagesNs": 35209,
+            "occlusionNs": 86792,
+            "nodes": 220
+          }
         },
         {
           "snapshot": "snap_10",
           "nodes": 219,
           "rows": 17,
-          "cliNs": 89324042,
-          "mainNs": 18781375,
-          "encodeNs": 3921292,
-          "frameBytes": 64853,
-          "maxRSS": 135512064
+          "cliNs": 88712584,
+          "mainNs": 12301333,
+          "mainWaitNs": 21209,
+          "decodeNs": 67166,
+          "encodeNs": 2235667,
+          "rpcTotalNs": 14924833,
+          "frameBytes": 65396,
+          "maxRSS": 136577024,
+          "breakdown": {
+            "totalNs": 12301333,
+            "uikitNs": 756750,
+            "providers": {
+              "swiftui": 11269042
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 194,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 243667,
+            "swiftuiParseNs": 8575834,
+            "swiftuiMountsNs": 63375,
+            "swiftuiFreezeNs": 2155250,
+            "pagesNs": 23916,
+            "occlusionNs": 76625,
+            "nodes": 220
+          }
         },
         {
           "snapshot": "snap_11",
           "nodes": 219,
           "rows": 17,
-          "cliNs": 90208708,
-          "mainNs": 18647458,
-          "encodeNs": 4063541,
-          "frameBytes": 64853,
-          "maxRSS": 135544832
+          "cliNs": 87477875,
+          "mainNs": 11909541,
+          "mainWaitNs": 25750,
+          "decodeNs": 64292,
+          "encodeNs": 2226041,
+          "rpcTotalNs": 14500458,
+          "frameBytes": 65396,
+          "maxRSS": 136593408,
+          "breakdown": {
+            "totalNs": 11909541,
+            "uikitNs": 889418,
+            "providers": {
+              "swiftui": 10717999
+            },
+            "swiftuiHosts": 1,
+            "swiftuiRecords": 194,
+            "swiftuiMountCount": 0,
+            "swiftuiDebugNs": 283833,
+            "swiftuiParseNs": 7955209,
+            "swiftuiMountsNs": 72584,
+            "swiftuiFreezeNs": 2176833,
+            "pagesNs": 32125,
+            "occlusionNs": 79500,
+            "nodes": 220
+          }
         }
       ],
       "mode": "list",

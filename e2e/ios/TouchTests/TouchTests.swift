@@ -11,7 +11,7 @@ final class TouchTests: XCTestCase {
     enum Failure: Error { case missingPoints, missingOutcome, invalidReceipt, unknownOperation }
 
     @MainActor
-    func testSnapshotPoints() async throws {
+    func testSnapshotPoints() throws {
         guard let file = Bundle(for: Self.self).url(forResource: "points", withExtension: "json") else {
             throw Failure.missingPoints
         }
@@ -48,7 +48,7 @@ final class TouchTests: XCTestCase {
                     start.press(forDuration: operation == "holdDrag" ? 0.7 : 0.05, thenDragTo: start.withOffset(offset))
                 default: throw Failure.unknownOperation
                 }
-                if name == "gestures" { try await Task.sleep(nanoseconds: 550_000_000) }
+                if name == "gestures" { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.55)) }
                 guard let after = outcome.value as? String, after.hasPrefix(before) else {
                     throw Failure.invalidReceipt
                 }

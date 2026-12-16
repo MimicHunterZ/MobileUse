@@ -1,4 +1,5 @@
 import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import { checkSnapshotView } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
@@ -681,6 +682,318 @@ describe("snapshot grouping and compact text", () => {
     );
   });
 
+  it("shows action parameters once and keeps unknown bindings accessible", () => {
+    const raw = sample(
+      makeNode({
+        id: 2,
+        simpleName: "Target",
+        actions: ["swipe", "longPressDrag", "pinch", "rotate"],
+        ext: {
+          actionParams: {
+            swipe: { direction: "left" },
+            longPressDrag: { minimumDurationMs: 500, minimumDistance: 24 },
+          },
+          gesture: { priority: "default", tree: { kind: "pinch", minimumScaleDelta: 0.1 } },
+        },
+      }),
+      makeNode({
+        id: 3,
+        simpleName: "Independent",
+        ext: { gesture: { priority: "default", tree: { kind: "unknown" } } },
+      }),
+      makeNode({
+        id: 4,
+        simpleName: "Internal",
+        ext: { gesture: { priority: "default", tree: { kind: "physicalButtonPress" } } },
+      }),
+    );
+    const text = serializeTreeText("snap", raw);
+    expect(text).toContain(
+      "Target @2 swipe direction=left longPressDrag minimumDurationMs=500 minimumDistance=24 pinch rotate",
+    );
+    const yaml = serializeTreeYaml("snap", raw);
+    expect(yaml).toContain(
+      "swipe, direction=left, longPressDrag, minimumDurationMs=500, minimumDistance=24",
+    );
+    for (const output of [text, yaml]) {
+      expect(output).toContain("Independent @3");
+      expect(output).not.toContain("gesture=");
+      expect(output).not.toContain("Internal @4");
+    }
+    expect(serializeTreeJson("snap", raw, { full: true }).tree).toEqual(raw.roots);
+  });
+
+  it("validates action-specific parameters and keeps differing values local", () => {
+    const raw = sample(
+      makeNode({
+        id: 2,
+        simpleName: "Item",
+        actions: ["drag", "swipe", "longClick", "pinch"],
+        ext: {
+          actionParams: {
+            drag: { axis: "horizontal" },
+          },
+        },
+      }),
+      makeNode({
+        id: 3,
+        simpleName: "Item",
+        actions: ["drag", "swipe", "longClick", "pinch"],
+        ext: {
+          actionParams: {
+            drag: { axis: "vertical" },
+          },
+        },
+      }),
+      makeNode({
+        id: 4,
+        simpleName: "Item",
+        actions: ["drag", "swipe", "longClick", "pinch"],
+        ext: {
+          actionParams: {
+            drag: { axis: "NaN", direction: "left", minimumDistance: -3 },
+            swipe: { direction: "sideways" },
+            longClick: { minimumDurationMs: "slow" },
+            pinch: { minimumDistance: 10 },
+          },
+        } as unknown as RawNode["ext"],
+      }),
+    );
+    const text = serializeTreeText("snap", raw);
+    expect(text).not.toContain("common:");
+    expect(text).toContain("Item @2 drag axis=horizontal swipe longClick pinch");
+    expect(text).toContain("Item @3 drag axis=vertical swipe longClick pinch");
+    expect(text).toContain("Item @4 drag swipe longClick pinch");
+    expect(serializeTreeYaml("snap", raw)).not.toMatch(
+      /NaN|sideways|slow|minimumDistance|direction/,
+    );
+  });
+
+  it("scales pt actionParams minimumDistance to pixels consistently across json, yaml, and text", () => {
+    const raw: UiGetTreeResult = {
+      screen: { width: 393, height: 852, unit: "pt", scale: 3, rotation: 0 },
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "Root",
+          children: [
+            makeNode({
+              id: 2,
+              simpleName: "Card",
+              actions: ["drag", "longPressDrag"],
+              ext: {
+                gesture: {
+                  priority: "default",
+                  tree: { kind: "drag", minimumDistance: 10 },
+                },
+                actionParams: {
+                  drag: { axis: "horizontal", minimumDistance: 10 },
+                  longPressDrag: { minimumDurationMs: 500, minimumDistance: 12 },
+                },
+              },
+            }),
+          ],
+        }),
+      ],
+    };
+    const json = serializeTreeJson("snap", raw);
+    expect(json.tree[0]?.children?.[0]?.ext?.actionParams).toEqual({
+      drag: { axis: "horizontal", minimumDistance: 30 },
+      longPressDrag: { minimumDurationMs: 500, minimumDistance: 36 },
+    });
+    expect(json.tree[0]?.children?.[0]?.ext?.gesture).toEqual({
+      priority: "default",
+      tree: { kind: "drag", minimumDistance: 30 },
+    });
+    expect(serializeTreeText("snap", raw)).toContain(
+      "Card @2 drag axis=horizontal minimumDistance=30 longPressDrag minimumDurationMs=500 minimumDistance=36",
+    );
+    expect(serializeTreeYaml("snap", raw)).toContain(
+      "Card @2 [drag, axis=horizontal, minimumDistance=30, longPressDrag, minimumDurationMs=500, minimumDistance=36]",
+    );
+  });
+
+  it("summarizes only redundant containers and promotes presented pages of hidden roots", () => {
+    const page = (id: number, rootId: number): PageNode => ({
+      id,
+      rootId,
+      className: "Page",
+      simpleName: "Page",
+    });
+    const content = page(12, 3);
+    const modal = { ...page(14, 5), isPresented: true };
+    const container = { ...page(11, 2), isContainer: true, children: [content] };
+    const business = { ...page(10, 1), children: [container] };
+    const raw = sample(
+      makeNode({
+        id: 2,
+        simpleName: "Wrapper",
+        children: [makeNode({ id: 3, simpleName: "Content", actions: ["click"] })],
+      }),
+      makeNode({ id: 4, simpleName: "Hidden", visibility: { kind: "hidden" } }),
+      makeNode({ id: 5, simpleName: "Modal", text: "Title" }),
+    );
+    raw.pages = [business, { ...page(13, 4), children: [modal] }];
+    const expected = [{ ...business, children: [content] }, modal];
+    const full = serializeTreeJson("snap", raw, { full: true });
+    const compact = { ...serializeTreeJson("snap", raw), snapshotPath: "snapshot" };
+    checkSnapshotView(compact, [], full);
+    checkSnapshotView(parseYaml(serializeTreeYaml("snap", raw)), [], full);
+    expect(() =>
+      checkSnapshotView({ ...compact, pages: compact.pages?.slice(0, 1) }, [], full),
+    ).toThrow("Missing page @14");
+    expect(serializeTreeJson("snap", raw, { depth: 1 }).pages).toEqual(expected);
+    expect(serializeTreeJson("snap", raw, { full: true }).pages).toEqual(raw.pages);
+    for (const output of [serializeTreeText("snap", raw), serializeTreeYaml("snap", raw)]) {
+      for (const id of [10, 12, 14]) expect(output).toContain(`Page @${id}`);
+      for (const id of [11, 13]) expect(output).not.toContain(`Page @${id}`);
+      expect(output).toContain("Wrapper @2");
+    }
+    expect(subtree(raw, 11).roots[0]).toBe(raw.roots[0]?.children?.[0]);
+    expect(subtree(raw, 13).roots[0]).toBe(raw.roots[0]?.children?.[1]);
+  });
+
+  it.each(["hidden", "blocked", "offscreen"] as const)(
+    "finds hidden page roots under %s ancestors without losing an independent modal",
+    (kind) => {
+      const modal: PageNode = {
+        id: 13,
+        rootId: 5,
+        className: "Modal",
+        simpleName: "Modal",
+        isPresented: true,
+      };
+      const card: PageNode = {
+        id: 12,
+        rootId: 4,
+        className: "Card",
+        simpleName: "Card",
+        children: [modal],
+      };
+      const parent: PageNode = {
+        id: 11,
+        rootId: 1,
+        className: "Home",
+        simpleName: "Home",
+        children: [card],
+      };
+      const root = makeNode({ id: 4, simpleName: "CardRoot", visibility: { kind: "hidden" } });
+      const raw = sample(
+        makeNode({
+          id: 2,
+          simpleName: "Wrapper",
+          visibility: kind === "blocked" ? { kind, byId: 5, byName: "Sheet" } : { kind },
+          children: [
+            makeNode({
+              id: 3,
+              simpleName: "Slot",
+              visibility: { kind: "offscreen" },
+              children: [root],
+            }),
+          ],
+        }),
+        makeNode({ id: 5, simpleName: "Sheet", actions: ["dismiss"] }),
+      );
+      raw.pages = [parent];
+      const full = serializeTreeJson("snap", raw, { full: true });
+      const compact = { ...serializeTreeJson("snap", raw), snapshotPath: "snapshot" };
+      expect(compact.pages).toEqual([{ ...parent, children: [modal] }]);
+      expect(full.pages).toEqual(raw.pages);
+      expect(subtree(raw, 12).roots[0]).toBe(root);
+      checkSnapshotView(compact, [], full);
+      expect(() => checkSnapshotView({ ...compact, pages: full.pages }, [], full)).toThrow(
+        "Unexpected hidden page @12",
+      );
+      for (const output of [serializeTreeText("snap", raw), serializeTreeYaml("snap", raw)]) {
+        expect(output).not.toContain("Card @12");
+        expect(output).toContain("Modal @13");
+      }
+    },
+  );
+
+  it("keeps navigation actions, split branches, modal boundaries and disjoint page roots", () => {
+    const leaf: PageNode = { id: 12, rootId: 3, className: "Leaf", simpleName: "Leaf" };
+    const other = { ...leaf, id: 13, rootId: 4 };
+    const parent: PageNode = {
+      id: 11,
+      rootId: 2,
+      className: "Host",
+      simpleName: "Host",
+      isContainer: true,
+      children: [leaf],
+    };
+    const host = makeNode({
+      id: 2,
+      simpleName: "Host",
+      children: [makeNode({ id: 3, simpleName: "Leaf" })],
+    });
+    const raw = sample(host, makeNode({ id: 4, simpleName: "Other" }));
+    for (const children of [[leaf, other], [other], [{ ...leaf, isPresented: true }]]) {
+      raw.pages = [{ ...parent, children }];
+      expect(serializeTreeJson("snap", raw).pages).toEqual(raw.pages);
+    }
+    raw.pages = [parent];
+    host.children?.push(makeNode({ id: 5, simpleName: "Back", actions: ["click"] }));
+    const full = serializeTreeJson("snap", raw, { full: true });
+    const incorrect = {
+      ...serializeTreeJson("snap", raw),
+      snapshotPath: "snapshot",
+      pages: [leaf],
+    };
+    expect(() => checkSnapshotView(incorrect, [], full)).toThrow("Missing page @11");
+    expect(serializeTreeJson("snap", raw).pages).toEqual(raw.pages);
+  });
+
+  it("ignores physicalButtonPress when summarizing containers and drops empty rootless pages", () => {
+    const content: PageNode = { id: 12, rootId: 3, className: "Content", simpleName: "Content" };
+    const container: PageNode = {
+      id: 11,
+      rootId: 2,
+      className: "Host",
+      simpleName: "Host",
+      isContainer: true,
+      children: [content],
+    };
+    const hiddenLeaf: PageNode = { id: 14, rootId: 4, className: "Hidden", simpleName: "Hidden" };
+    const emptyRootless: PageNode = {
+      id: 13,
+      className: "RootlessEmpty",
+      simpleName: "RootlessEmpty",
+      children: [hiddenLeaf],
+    };
+    const visibleLeaf: PageNode = {
+      id: 16,
+      rootId: 5,
+      className: "Visible",
+      simpleName: "Visible",
+    };
+    const keptRootless: PageNode = {
+      id: 15,
+      className: "RootlessKept",
+      simpleName: "RootlessKept",
+      children: [visibleLeaf],
+    };
+    const raw = sample(
+      makeNode({
+        id: 2,
+        simpleName: "Host",
+        ext: { gesture: { priority: "default", tree: { kind: "physicalButtonPress" } } },
+        children: [makeNode({ id: 3, simpleName: "Content", actions: ["click"] })],
+      }),
+      makeNode({ id: 4, simpleName: "Hidden", visibility: { kind: "hidden" } }),
+      makeNode({ id: 5, simpleName: "Visible", text: "Shown" }),
+    );
+    raw.pages = [container, emptyRootless, keptRootless];
+    const full = serializeTreeJson("snap", raw, { full: true });
+    const compact = { ...serializeTreeJson("snap", raw), snapshotPath: "snapshot" };
+    expect(compact.pages).toEqual([content, keptRootless]);
+    checkSnapshotView(compact, [], full);
+    checkSnapshotView(parseYaml(serializeTreeYaml("snap", raw)), [], full);
+    expect(() =>
+      checkSnapshotView({ ...compact, pages: [content, emptyRootless, keptRootless] }, [], full),
+    ).toThrow("Unexpected empty page @13");
+  });
+
   it("preserves independent state and gesture references without inventing actions", () => {
     const raw = sample(
       makeNode({ id: 2, simpleName: "Bar", text: "一季度", value: "40/100" }),
@@ -709,7 +1022,7 @@ Root @1
   Switch @3 unchecked
   Row @4 selected
   Field @5 focused
-  Binding @6 gesture=tap
+  Binding @6
   List @7 scrollable
   Compose.Button @8 value="on"
   Item @9 role=group "same"

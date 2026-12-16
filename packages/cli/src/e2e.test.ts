@@ -18,9 +18,9 @@ import {
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { checkSnapshot } from "@mimichunterz/mobileuse-snapshot-test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { checkSnapshot } from "../../../e2e/snapshot.ts";
 import { runCli } from "./index.ts";
 
 const SAMPLE_TREE: UiGetTreeResult = {

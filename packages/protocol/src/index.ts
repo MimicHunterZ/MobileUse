@@ -1,6 +1,9 @@
 import type { TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import {
+  type GestureBinding,
+  GestureBindingSchema,
+  type RawNode,
   type RpcCancel,
   type RpcErrorResponse,
   type RpcEvent,
@@ -76,4 +79,32 @@ export function isSessionHelloParams(value: unknown): value is SessionHelloParam
 
 export function isUiGetTreeResult(value: unknown): value is UiGetTreeResult {
   return uiGetTreeResult.Check(value);
+}
+
+export function gestureBinding(node: RawNode): GestureBinding | undefined {
+  const binding = node.ext?.gesture;
+  return binding && checkSchema<GestureBinding>(GestureBindingSchema, binding)
+    ? binding
+    : undefined;
+}
+
+export function isPageContentNode(node: RawNode): boolean {
+  const { state } = node;
+  const gesture = gestureBinding(node);
+  return Boolean(
+    node.actions.length ||
+      node.text ||
+      node.value ||
+      node.label ||
+      node.hint ||
+      node.testId ||
+      state.scrollable ||
+      state.selected ||
+      state.focused ||
+      state.checked !== undefined ||
+      !state.enabled ||
+      node.role ||
+      (gesture && gesture.tree.kind !== "physicalButtonPress") ||
+      node.visibility?.kind === "blocked",
+  );
 }

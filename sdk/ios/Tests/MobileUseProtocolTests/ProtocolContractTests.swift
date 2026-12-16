@@ -102,3 +102,17 @@ private func loadFixtureData() throws -> Data {
     let reparsed = try decoder.decode(UiGetTreeResult.self, from: encoded)
     #expect(reparsed == fixture.uiGetTreeResult)
 }
+
+@Test func encodesTypedActionParamsToJsonValueAndCodable() throws {
+    #expect(ActionParams().isEmpty)
+    let params = ActionParams(
+        longClick: LongClickActionParams(minimumDurationMs: 500),
+        drag: DragActionParams(axis: .horizontal, minimumDistance: 24),
+        longPressDrag: LongPressDragActionParams(minimumDurationMs: 350, minimumDistance: 36),
+        swipe: SwipeActionParams(direction: .left)
+    )
+    #expect(!params.isEmpty)
+    let encodedJsonValue = try JSONEncoder().encode(params.jsonValue)
+    let decoded = try JSONDecoder().decode(ActionParams.self, from: encodedJsonValue)
+    #expect(decoded == params)
+}

@@ -468,9 +468,19 @@ public struct PongParams: Codable, Equatable, Sendable {
 
 public enum NodeActionKind: String, Codable, Equatable, Sendable, CaseIterable {
     case click
+    case doubleClick
     case longClick
-    case setText
+    case drag
+    case longPressDrag
+    case swipe
+    case pinch
+    case rotate
     case scroll
+    case setText
+    case setProgress
+    case expand
+    case collapse
+    case dismiss
 }
 
 public enum OffscreenDirection: String, Codable, Equatable, Sendable, CaseIterable {
@@ -478,6 +488,83 @@ public enum OffscreenDirection: String, Codable, Equatable, Sendable, CaseIterab
     case below
     case left
     case right
+}
+
+public enum SwipeDirection: String, Codable, Equatable, Sendable, CaseIterable {
+    case up
+    case down
+    case left
+    case right
+}
+
+public enum DragAxis: String, Codable, Equatable, Sendable, CaseIterable {
+    case horizontal
+    case vertical
+}
+
+public struct LongClickActionParams: Codable, Equatable, Sendable {
+    public let minimumDurationMs: Double?
+
+    public init(
+        minimumDurationMs: Double? = nil
+    ) {
+        self.minimumDurationMs = minimumDurationMs
+    }
+}
+
+public struct DragActionParams: Codable, Equatable, Sendable {
+    public let axis: DragAxis?
+    public let minimumDistance: Double?
+
+    public init(
+        axis: DragAxis? = nil,
+        minimumDistance: Double? = nil
+    ) {
+        self.axis = axis
+        self.minimumDistance = minimumDistance
+    }
+}
+
+public struct LongPressDragActionParams: Codable, Equatable, Sendable {
+    public let minimumDurationMs: Double?
+    public let minimumDistance: Double?
+
+    public init(
+        minimumDurationMs: Double? = nil,
+        minimumDistance: Double? = nil
+    ) {
+        self.minimumDurationMs = minimumDurationMs
+        self.minimumDistance = minimumDistance
+    }
+}
+
+public struct SwipeActionParams: Codable, Equatable, Sendable {
+    public let direction: SwipeDirection?
+
+    public init(
+        direction: SwipeDirection? = nil
+    ) {
+        self.direction = direction
+    }
+}
+
+public struct ActionParams: Codable, Equatable, Sendable {
+    public let longClick: LongClickActionParams?
+    public let drag: DragActionParams?
+    public let longPressDrag: LongPressDragActionParams?
+    public let swipe: SwipeActionParams?
+
+    public init(
+        longClick: LongClickActionParams? = nil,
+        drag: DragActionParams? = nil,
+        longPressDrag: LongPressDragActionParams? = nil,
+        swipe: SwipeActionParams? = nil
+    ) {
+        self.longClick = longClick
+        self.drag = drag
+        self.longPressDrag = longPressDrag
+        self.swipe = swipe
+    }
 }
 
 public struct NodeState: Codable, Equatable, Sendable {
@@ -820,6 +907,8 @@ public struct PageNode: Codable, Equatable, Sendable {
     public let className: String
     public let simpleName: String
     public let rootId: Int?
+    public let isContainer: Bool?
+    public let isPresented: Bool?
     public let children: [PageNode]?
 
     public init(
@@ -827,12 +916,16 @@ public struct PageNode: Codable, Equatable, Sendable {
         className: String,
         simpleName: String,
         rootId: Int? = nil,
+        isContainer: Bool? = nil,
+        isPresented: Bool? = nil,
         children: [PageNode]? = nil
     ) {
         self.id = id
         self.className = className
         self.simpleName = simpleName
         self.rootId = rootId
+        self.isContainer = isContainer
+        self.isPresented = isPresented
         self.children = children
     }
 
@@ -846,6 +939,14 @@ public struct PageNode: Codable, Equatable, Sendable {
         if let value = self.rootId {
             writer.raw(#","rootId":"#)
             writer.int(value)
+        }
+        if let value = self.isContainer {
+            writer.raw(#","isContainer":"#)
+            writer.bool(value)
+        }
+        if let value = self.isPresented {
+            writer.raw(#","isPresented":"#)
+            writer.bool(value)
         }
     }
 }

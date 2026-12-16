@@ -20,5 +20,8 @@
     "@mimichunterz/mobileuse-protocol": "workspace:*",
     "@mimichunterz/mobileuse-rpc": "workspace:*",
     "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@mimichunterz/mobileuse-snapshot-test": "workspace:*"
   }
 }

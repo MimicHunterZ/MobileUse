@@ -29,6 +29,11 @@ import {
   SessionWelcomeParamsSchema,
 } from "./session.ts";
 import {
+  ActionParamsSchema,
+  DragActionParamsSchema,
+  DragAxisSchema,
+  LongClickActionParamsSchema,
+  LongPressDragActionParamsSchema,
   NodeActionKindSchema,
   NodeStateSchema,
   NodeVisibilityBlockedSchema,
@@ -38,6 +43,8 @@ import {
   OffscreenDirectionSchema,
   PageNodeSchema,
   RawNodeSchema,
+  SwipeActionParamsSchema,
+  SwipeDirectionSchema,
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
 } from "./ui.ts";
@@ -84,6 +91,13 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   // UI
   NodeActionKindSchema,
   OffscreenDirectionSchema,
+  SwipeDirectionSchema,
+  DragAxisSchema,
+  LongClickActionParamsSchema,
+  DragActionParamsSchema,
+  LongPressDragActionParamsSchema,
+  SwipeActionParamsSchema,
+  ActionParamsSchema,
   NodeStateSchema,
   NodeVisibilityHiddenSchema,
   NodeVisibilityOffscreenSchema,

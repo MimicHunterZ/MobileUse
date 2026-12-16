@@ -1,4 +1,6 @@
 import {
+  type ActionParams,
+  ActionParamsSchema,
   checkSchema,
   type GestureBinding,
   GestureBindingSchema,
@@ -91,12 +93,18 @@ export class RefSpace {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
       if (node.ext) {
-        const { hitPath, gesture, occlusion } = node.ext;
+        const { hitPath, gesture, occlusion, actionParams } = node.ext;
         if (hitPath !== undefined && !checkSchema<HitPath>(HitPathSchema, hitPath)) {
           throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid hit path");
         }
         if (gesture !== undefined && !checkSchema<GestureBinding>(GestureBindingSchema, gesture)) {
           throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid gesture declaration");
+        }
+        if (
+          actionParams !== undefined &&
+          !checkSchema<ActionParams>(ActionParamsSchema, actionParams)
+        ) {
+          throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid action parameters");
         }
         if (occlusion !== undefined) {
           if (!checkSchema<Occlusion>(OcclusionSchema, occlusion)) {

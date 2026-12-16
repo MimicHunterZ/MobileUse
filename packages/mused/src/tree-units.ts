@@ -1,0 +1,118 @@
+import {
+  type ActionParams,
+  ActionParamsSchema,
+  checkSchema,
+  type GestureTree,
+  gestureBinding,
+  type RawNode,
+  type Rect,
+  type ScreenInfo,
+  type UiGetTreeResult,
+} from "@mimichunterz/mobileuse-protocol";
+import { mapTree } from "./tree-walk.ts";
+
+function scaleRect(rect: Rect, scale: number): Rect {
+  return {
+    x: Math.round(rect.x * scale),
+    y: Math.round(rect.y * scale),
+    width: Math.round(rect.width * scale),
+    height: Math.round(rect.height * scale),
+  };
+}
+
+function scaleGesture(tree: GestureTree, scale: number): GestureTree {
+  switch (tree.kind) {
+    case "drag":
+      return { ...tree, minimumDistance: tree.minimumDistance * scale };
+    case "longPress":
+      return { ...tree, maximumDistance: tree.maximumDistance * scale };
+    case "exclusive":
+    case "sequence":
+    case "simultaneous":
+      return {
+        ...tree,
+        children: [scaleGesture(tree.children[0], scale), scaleGesture(tree.children[1], scale)],
+      };
+    default:
+      return tree;
+  }
+}
+
+function scaleActionParams(params: ActionParams, scale: number): ActionParams {
+  const drag =
+    params.drag?.minimumDistance !== undefined
+      ? { ...params.drag, minimumDistance: params.drag.minimumDistance * scale }
+      : params.drag;
+  const longPressDrag =
+    params.longPressDrag?.minimumDistance !== undefined
+      ? { ...params.longPressDrag, minimumDistance: params.longPressDrag.minimumDistance * scale }
+      : params.longPressDrag;
+  if (drag === params.drag && longPressDrag === params.longPressDrag) return params;
+  return {
+    ...params,
+    ...(drag ? { drag } : {}),
+    ...(longPressDrag ? { longPressDrag } : {}),
+  };
+}
+
+function scaleNode(node: RawNode, scale: number): RawNode {
+  const { children: _ignored, ...rest } = node;
+  const out: RawNode = { ...rest, bounds: scaleRect(node.bounds, scale) };
+  if (!out.ext) return out;
+  const { occlusion, hitPath, actionParams } = out.ext;
+  const gesture = gestureBinding(out);
+  const validActionParams =
+    actionParams && checkSchema<ActionParams>(ActionParamsSchema, actionParams)
+      ? actionParams
+      : undefined;
+  if (!occlusion && !hitPath && !gesture && !validActionParams) return out;
+  out.ext = { ...out.ext };
+  if (occlusion) {
+    out.ext.occlusion = {
+      ...occlusion,
+      tested: scaleRect(occlusion.tested, scale),
+      remaining: occlusion.remaining.map((rect) => scaleRect(rect, scale)),
+    };
+  }
+  if (hitPath) {
+    out.ext.hitPath = {
+      ...hitPath,
+      clip: scaleRect(hitPath.clip, scale),
+      elements: hitPath.elements.map(({ verb, coords }) => ({
+        verb,
+        coords: coords.map((n) => n * scale),
+      })),
+    };
+  }
+  if (gesture) out.ext.gesture = { ...gesture, tree: scaleGesture(gesture.tree, scale) };
+  if (validActionParams) out.ext.actionParams = scaleActionParams(validActionParams, scale);
+  return out;
+}
+
+function scaleScreen(screen: ScreenInfo): ScreenInfo {
+  const scale = screen.scale;
+  return {
+    ...screen,
+    width: Math.round(screen.width * scale),
+    height: Math.round(screen.height * scale),
+    unit: "px",
+    ...(screen.windowOrigin
+      ? {
+          windowOrigin: {
+            x: Math.round(screen.windowOrigin.x * scale),
+            y: Math.round(screen.windowOrigin.y * scale),
+          },
+        }
+      : {}),
+  };
+}
+
+export function normalizeTreeToPixels(raw: UiGetTreeResult): UiGetTreeResult {
+  if (raw.screen.unit === "px") return raw;
+  const scale = raw.screen.scale;
+  return {
+    ...raw,
+    screen: scaleScreen(raw.screen),
+    roots: mapTree(raw.roots, (node) => scaleNode(node, scale)),
+  };
+}

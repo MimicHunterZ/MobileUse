@@ -1,10 +1,7 @@
 import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
-import {
-  buildDisplayTree,
-  type DisplayNode,
-  gestureBinding,
-  type TreeOptions,
-} from "./tree-compression.ts";
+import { actionTokens } from "./tree-actions.ts";
+import { buildDisplay, type DisplayNode, type TreeOptions } from "./tree-compression.ts";
+import { normalizeTreeToPixels } from "./tree-units.ts";
 import { walkTree } from "./tree-walk.ts";
 
 function identifier(value: string): string {
@@ -18,7 +15,7 @@ function attributes(node: RawNode): Attributes {
     id: node.testId ? `id=${identifier(node.testId)}` : "",
     label: node.label ? `label=${JSON.stringify(node.label)}` : "",
     hint: node.hint ? `hint=${JSON.stringify(node.hint)}` : "",
-    actions: node.actions.join(" "),
+    actions: actionTokens(node).join(" "),
   };
 }
 
@@ -55,7 +52,7 @@ function analyze(roots: DisplayNode[]) {
     if (sample.testId !== node.testId) fields.id = "";
     if (sample.label !== node.label) fields.label = "";
     if (sample.hint !== node.hint) fields.hint = "";
-    if (fields.actions !== node.actions.join(" ")) fields.actions = "";
+    if (fields.actions !== actionTokens(node).join(" ")) fields.actions = "";
   }
   const common = new Map<string, Attributes>();
   const declarations = ["common:"];
@@ -107,8 +104,6 @@ function nodeLine(
   if (state.selected) parts.push("selected");
   if (state.focused) parts.push("focused");
   if (state.scrollable) parts.push("scrollable");
-  const gesture = gestureBinding(node);
-  if (gesture) parts.push(`gesture=${gesture.tree.kind}`);
   if (visibility?.kind === "blocked") {
     parts.push(visibility.inferred ? "blocked?" : "blocked");
     if (!sharedBlocker) parts.push(`by @${visibility.byId}`);
@@ -138,22 +133,23 @@ export function serializeTreeText(
   raw: UiGetTreeResult,
   options: TreeOptions & { snapshotPath?: string } = {},
 ): string {
-  const roots = buildDisplayTree(raw, options);
+  const normalized = normalizeTreeToPixels(raw);
+  const { roots, pages } = buildDisplay(normalized, options);
   const { common, declarations, sharedBlocker } = analyze(roots);
   const lines = [`snapshotId: ${identifier(snapshotId)}`];
   if (options.snapshotPath)
     lines.push(
       `snapshotPath: ${/[\r\n]/.test(options.snapshotPath) ? JSON.stringify(options.snapshotPath) : options.snapshotPath}`,
     );
-  if (raw.screen.hasWindowFocus === false) lines.push("hasWindowFocus: false");
-  if (!options.explicitRoot && raw.pages?.length) {
+  if (normalized.screen.hasWindowFocus === false) lines.push("hasWindowFocus: false");
+  if (pages) {
     lines.push("pages:");
-    for (const { node: page, depth } of walkTree(raw.pages)) {
+    for (const { node: page, depth } of walkTree(pages)) {
       const root = page.rootId === undefined ? "" : ` root=@${page.rootId}`;
       lines.push(`${"  ".repeat(depth + 1)}${identifier(page.simpleName)} @${page.id}${root}`);
     }
   }
-  if (raw.truncated) lines.push("truncated: true");
+  if (normalized.truncated) lines.push("truncated: true");
   lines.push(...declarations, roots.length ? "tree:" : "tree: []");
   for (const { node: display, depth } of walkTree(roots)) {
     lines.push(

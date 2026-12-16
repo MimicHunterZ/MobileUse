@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { type RawNode, RawNodeSchema, validateSchema } from "@mimichunterz/mobileuse-protocol";
 import { describe, expect, it } from "vitest";
-import { assertSnapshotIntegrity } from "../../../e2e/snapshot.ts";
-import { type RawNode, RawNodeSchema, validateSchema } from "./index.ts";
+import { assertSnapshotIntegrity } from "./index.ts";
 
 interface FlatFlutterRow extends Omit<RawNode, "children"> {
   parentId?: number;
@@ -27,7 +27,6 @@ function reconstructFlatTree(rows: FlatFlutterRow[]): RawNode[] {
     expect("children" in row).toBe(false);
     expect(Number.isInteger(row.id) && row.id > 0).toBe(true);
     expect(byId.has(row.id)).toBe(false);
-
     const { parentId, ...rest } = row;
     const node: RawNode = { ...rest, children: [] };
     byId.set(row.id, node);

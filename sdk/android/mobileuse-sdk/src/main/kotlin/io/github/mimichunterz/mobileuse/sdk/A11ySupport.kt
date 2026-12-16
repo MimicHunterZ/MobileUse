@@ -101,10 +101,8 @@ internal object A11ySupport {
     }
 
     private fun needsNodeInfo(view: View): Boolean {
-        // The platform generates a localized progress description only on the node.
-        if (view is ProgressBar && (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || view.stateDescription.isNullOrEmpty())) {
-            return true
-        }
+        // A custom progress description does not expose the platform's set-progress action.
+        if (view is ProgressBar) return true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             if (view.accessibilityDelegate != null) return true
         } else {
@@ -163,6 +161,10 @@ internal object A11ySupport {
             }
             if (editable) add(NodeActionKind.SET_TEXT)
             if (canScroll) add(NodeActionKind.SCROLL)
+            if (info.hasAction(android.R.id.accessibilityActionSetProgress)) add(NodeActionKind.SET_PROGRESS)
+            if (info.hasAction(AccessibilityNodeInfo.ACTION_EXPAND)) add(NodeActionKind.EXPAND)
+            if (info.hasAction(AccessibilityNodeInfo.ACTION_COLLAPSE)) add(NodeActionKind.COLLAPSE)
+            if (info.hasAction(AccessibilityNodeInfo.ACTION_DISMISS)) add(NodeActionKind.DISMISS)
         }
         val text = info?.text?.toString()?.takeIf { it.isNotEmpty() && !info.isShowingHintText }
         val label = info?.contentDescription?.toString()?.takeIf { it.isNotEmpty() }

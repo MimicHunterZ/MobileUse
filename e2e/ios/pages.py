@@ -53,7 +53,9 @@ def verify(muse, target, pid, multiple):
     saved, nodes = snapshot(muse, target)
     tabs, = [p for p in saved["pages"] if p["simpleName"] == "UITabBarController"]
     children = {p["simpleName"]: p for p in tabs["children"]}
-    assert "UIAlertController" in children, tabs
+    assert tabs["isContainer"] and children["UINavigationController"]["isContainer"], tabs
+    assert children["UIAlertController"]["isPresented"], tabs
+    assert not any("drag" in n["actions"] for n in nodes.values())
     assert any(p["simpleName"] == "DetailPage" for p in children["UINavigationController"]["children"])
     alert = expand(muse, target, saved, nodes, "UIAlertController")
     assert any(n.get("text") == "Review changes" for n in walk([alert]))

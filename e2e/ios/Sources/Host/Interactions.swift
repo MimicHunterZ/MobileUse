@@ -13,6 +13,7 @@ struct Interactions: App {
             case "regions": Regions()
             case "shapes": CustomShapes()
             case "gestures": GestureArena()
+            case "transforms": TransformGestures()
             default: Text("Unknown scenario")
             }
         }
@@ -196,6 +197,35 @@ struct CustomShapes: View {
             ScrollView(.horizontal) {
                 row("裁剪", shape: Diamond(), evenOdd: false)
             }.frame(width: 120, height: 110)
+        }
+    }
+}
+
+private struct TransformGestures: View {
+    @State private var events: [String] = []
+
+    var body: some View {
+        VStack(spacing: 25) {
+            EventReceipt(events: events)
+            Text("缩放").gesture(MagnificationGesture(minimumScaleDelta: 0.25).onChanged { _ in events.append("缩放") })
+            Text("旋转").gesture(RotationGesture(minimumAngleDelta: .radians(0.5)).onChanged { _ in events.append("旋转") })
+            Text("组合").gesture(
+                MagnificationGesture().simultaneously(with: RotationGesture()).onEnded { value in
+                    if value.first != nil && value.second != nil { events.append("组合") }
+                }
+            )
+            ZStack {
+                Button("下层") { events.append("下层") }
+                Toggle("开关", isOn: .constant(true))
+            }.frame(width: 220)
+            Text("擦除").gesture(AnyGesture(TapGesture(count: 2)).onEnded { events.append("擦除") })
+            if #available(iOS 16, *) {
+                Text("空间").gesture(SpatialTapGesture(count: 2).onEnded { _ in events.append("空间") })
+            }
+            if #available(iOS 17, *) {
+                Text("缩放2").gesture(MagnifyGesture(minimumScaleDelta: 0.25).onChanged { _ in events.append("缩放2") })
+                Text("旋转2").gesture(RotateGesture(minimumAngleDelta: .radians(0.5)).onChanged { _ in events.append("旋转2") })
+            }
         }
     }
 }

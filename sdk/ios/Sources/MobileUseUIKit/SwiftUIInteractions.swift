@@ -28,35 +28,36 @@ private struct HitPathPayload: Encodable {
     }
 }
 
-private enum GestureNodePayload: Encodable {
+enum GestureNodePayload {
     case tap(count: Int)
     case longPress(seconds: Double, maximumDistance: Double)
     case drag(minimumDistance: Double)
+    case pinch(Double)
+    case rotate(Double)
+    case physicalButtonPress
     case composite(kind: String, children: [GestureNodePayload])
     case unknown
 
-    private enum CodingKeys: String, CodingKey {
-        case kind, count, seconds, maximumDistance, minimumDistance, children
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
+    func collect(into result: inout GestureActions) {
         switch self {
-        case .tap(let count):
-            try container.encode("tap", forKey: .kind)
-            try container.encode(count, forKey: .count)
-        case .longPress(let seconds, let maximumDistance):
-            try container.encode("longPress", forKey: .kind)
-            try container.encode(seconds, forKey: .seconds)
-            try container.encode(maximumDistance, forKey: .maximumDistance)
-        case .drag(let minimumDistance):
-            try container.encode("drag", forKey: .kind)
-            try container.encode(minimumDistance, forKey: .minimumDistance)
-        case .composite(let kind, let children):
-            try container.encode(kind, forKey: .kind)
-            try container.encode(children, forKey: .children)
-        case .unknown:
-            try container.encode("unknown", forKey: .kind)
+        case .tap(1): result.add(.click)
+        case .tap(2): result.add(.doubleClick)
+        case .longPress(let seconds, _):
+            result.addLongClick(LongClickActionParams(minimumDurationMs: seconds * 1000))
+        case .drag(let distance):
+            result.addDrag(DragActionParams(minimumDistance: distance))
+        case .pinch: result.add(.pinch)
+        case .rotate: result.add(.rotate)
+        case .composite("sequence", let children):
+            guard children.count == 2, case .longPress(let seconds, _) = children[0],
+                  case .drag(let distance) = children[1] else { return }
+            result.addLongPressDrag(LongPressDragActionParams(
+                minimumDurationMs: seconds * 1000,
+                minimumDistance: distance
+            ))
+        case .composite("exclusive", let children):
+            for child in children { child.collect(into: &result) }
+        case .tap, .composite, .physicalButtonPress, .unknown: break
         }
     }
 
@@ -72,6 +73,12 @@ private enum GestureNodePayload: Encodable {
             ])
         case .drag(let minimumDistance):
             return .object(["kind": .string("drag"), "minimumDistance": .double(minimumDistance)])
+        case .pinch(let delta):
+            return .object(["kind": .string("pinch"), "minimumScaleDelta": .double(delta)])
+        case .rotate(let delta):
+            return .object(["kind": .string("rotate"), "minimumAngleDelta": .double(delta)])
+        case .physicalButtonPress:
+            return .object(["kind": .string("physicalButtonPress")])
         case .composite(let kind, let children):
             return .object(["kind": .string(kind), "children": .array(children.map(\.jsonValue))])
         case .unknown:
@@ -80,10 +87,15 @@ private enum GestureNodePayload: Encodable {
     }
 }
 
-private struct GestureBindingPayload: Encodable {
+struct GestureBindingPayload {
     let priority: String
     let tree: GestureNodePayload
     let mask: UInt32?
+
+    var acceptsTouch: Bool {
+        if case .physicalButtonPress = tree { return false }
+        return mask.map { GestureMask(rawValue: $0).contains(.gesture) } ?? true
+    }
 
     var jsonValue: JsonValue {
         var fields: [String: JsonValue] = ["priority": .string(priority), "tree": tree.jsonValue]
@@ -148,7 +160,16 @@ extension SimultaneousGesture: Composition {
 
 @MainActor
 private func gestureTree(_ value: Any) -> GestureNodePayload {
+    if #available(iOS 16, *), let tap = value as? SpatialTapGesture { return .tap(count: tap.count) }
+    if #available(iOS 17, *) {
+        if let pinch = value as? MagnifyGesture { return .pinch(pinch.minimumScaleDelta) }
+        if let rotation = value as? RotateGesture { return .rotate(rotation.minimumAngleDelta.radians) }
+    }
     switch value {
+    case let pinch as MagnificationGesture:
+        return .pinch(pinch.minimumScaleDelta)
+    case let rotation as RotationGesture:
+        return .rotate(rotation.minimumAngleDelta.radians)
     case let tap as TapGesture:
         return .tap(count: tap.count)
     case let press as LongPressGesture:
@@ -159,6 +180,9 @@ private func gestureTree(_ value: Any) -> GestureNodePayload {
         return .composite(kind: group.operation, children: group.components.map(gestureTree))
     default:
         guard let wrapped = SwiftUIReflection.field(value, "_body", "content"), wrapped is any Gesture else {
+            if String(reflecting: type(of: value)) == "SwiftUI.PhysicalButtonPressGesture" {
+                return .physicalButtonPress
+            }
             return .unknown
         }
         return gestureTree(wrapped)
@@ -166,7 +190,7 @@ private func gestureTree(_ value: Any) -> GestureNodePayload {
 }
 
 @MainActor
-func gestureBinding(_ value: Any, gesture: any Gesture) -> JsonValue {
+func gestureBinding(_ value: Any, gesture: any Gesture) -> GestureBindingPayload {
     let name = _typeName(type(of: value), qualified: false)
     let priority: String
     if name.hasSuffix(", HighPriorityGestureCombiner>") || name.hasPrefix("HighPriorityGestureModifier<") {
@@ -180,6 +204,6 @@ func gestureBinding(_ value: Any, gesture: any Gesture) -> JsonValue {
         priority = "unknown"
     }
     let mask = (SwiftUIReflection.field(value, "gestureMask") as? GestureMask)?.rawValue
-    return GestureBindingPayload(priority: priority, tree: gestureTree(gesture), mask: mask).jsonValue
+    return GestureBindingPayload(priority: priority, tree: gestureTree(gesture), mask: mask)
 }
 #endif

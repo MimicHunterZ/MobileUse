@@ -3,6 +3,7 @@
 import MobileUseCore
 import MobileUseProtocol
 #endif
+import SwiftUI
 import UIKit
 
 @MainActor
@@ -101,7 +102,7 @@ extension MobileUseUIKit {
         }
         #if MOBILEUSE_PERFORMANCE
         let pages = try trace.measure(\.pagesNs) {
-            try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
+            try windows.compactMap(\.rootViewController).compactMap { try reader.page($0, presented: false) }
         }
         let occludedRoots = try trace.measure(\.occlusionNs) {
             try reader.occlusion.apply(roots, windows: windows, registry: registry)
@@ -114,7 +115,7 @@ extension MobileUseUIKit {
             pages: pages
         )
         #else
-        let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0) }
+        let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0, presented: false) }
         return UiGetTreeResult(
             screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
             maxLocalId: registry.maxIssuedId,
@@ -240,7 +241,7 @@ final class SnapshotReader {
     }
     #endif
 
-    func page(_ controller: UIViewController) throws -> PageNode? {
+    func page(_ controller: UIViewController, presented: Bool) throws -> PageNode? {
         try Task.checkCancellation()
         guard controllers.insert(ObjectIdentifier(controller)).inserted else { return nil }
         let contained: [UIViewController]
@@ -252,19 +253,27 @@ final class SnapshotReader {
         default:
             contained = controller.children
         }
-        var children = try contained.compactMap { try page($0) }
+        var children = try contained.compactMap { try page($0, presented: false) }
         // UIKit also returns presentations inherited from a container.
         if let modal = controller.presentedViewController, modal.presentingViewController === controller,
-           let child = try page(modal) {
+           let child = try page(modal, presented: true) {
             children.append(child)
         }
         let root = controller.viewIfLoaded.flatMap { ctx.registry.existingIdFor($0) }
         guard root != nil || !children.isEmpty else { return nil }
+        let bundle = Bundle(for: type(of: controller))
+        let container = (bundle == Bundle(for: UIViewController.self) ||
+            bundle == Bundle(for: UIHostingController<EmptyView>.self)) &&
+            (controller is UITabBarController || controller is UINavigationController ||
+             controller is UISplitViewController || controller is UIPageViewController ||
+             controller.viewIfLoaded is any SwiftUIDebugHost)
         return PageNode(
             id: ctx.registry.idFor(controller),
             className: NSStringFromClass(type(of: controller)),
             simpleName: simpleTypeName(type(of: controller)),
             rootId: root,
+            isContainer: container ? true : nil,
+            isPresented: presented ? true : nil,
             children: children.isEmpty ? nil : children
         )
     }
@@ -341,6 +350,7 @@ final class SnapshotReader {
         let id = ctx.registry.idFor(object)
         let control = UIKitControl(object, parent: parent)
         let frame: CGRect
+        var missingFrame = false
         var testID: String?
         let childClip: CGRect
         var children: [RawNode] = []
@@ -391,7 +401,9 @@ final class SnapshotReader {
             children += try extraChildren(childClip, hidden)
         } else {
             testID = (object as? UIAccessibilityIdentification)?.accessibilityIdentifier
-            frame = accessibility.frame(of: object, screen: screen)
+            let accessibleFrame = accessibility.frame(of: object, screen: screen)
+            missingFrame = accessibleFrame == nil
+            frame = accessibleFrame ?? .zero
             childClip = traversal.clipRect
         }
 
@@ -452,6 +464,12 @@ final class SnapshotReader {
             try visit(child, source: childSource, traversal: childTraversal, parent: control.context, mounts: nil)
         }
 
+        if missingFrame {
+            ext = (ext ?? [:]).merging(["geometry": .string("unavailable")]) { _, new in new }
+        }
+        if let params = control.actionParams {
+            ext = (ext ?? [:]).merging([ActionParams.extKey: params.jsonValue]) { _, new in new }
+        }
         let node = RawNode(
             id: id,
             className: NSStringFromClass(type(of: object)),

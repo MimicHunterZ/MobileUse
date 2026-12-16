@@ -605,9 +605,19 @@ public data class PongParams(
 
 public enum class NodeActionKind(public val wireValue: String) {
     CLICK("click"),
+    DOUBLE_CLICK("doubleClick"),
     LONG_CLICK("longClick"),
+    DRAG("drag"),
+    LONG_PRESS_DRAG("longPressDrag"),
+    SWIPE("swipe"),
+    PINCH("pinch"),
+    ROTATE("rotate"),
+    SCROLL("scroll"),
     SET_TEXT("setText"),
-    SCROLL("scroll");
+    SET_PROGRESS("setProgress"),
+    EXPAND("expand"),
+    COLLAPSE("collapse"),
+    DISMISS("dismiss");
 
     public fun toJson(): JsonValue = JsonString(wireValue)
 
@@ -633,6 +643,148 @@ public enum class OffscreenDirection(public val wireValue: String) {
             val raw = JsonCodec.asString(value, "OffscreenDirection")
             return entries.firstOrNull { it.wireValue == raw }
                 ?: throw ProtocolDecodeException("Unknown OffscreenDirection: $raw")
+        }
+    }
+}
+
+public enum class SwipeDirection(public val wireValue: String) {
+    UP("up"),
+    DOWN("down"),
+    LEFT("left"),
+    RIGHT("right");
+
+    public fun toJson(): JsonValue = JsonString(wireValue)
+
+    public companion object {
+        public fun fromJson(value: JsonValue): SwipeDirection {
+            val raw = JsonCodec.asString(value, "SwipeDirection")
+            return entries.firstOrNull { it.wireValue == raw }
+                ?: throw ProtocolDecodeException("Unknown SwipeDirection: $raw")
+        }
+    }
+}
+
+public enum class DragAxis(public val wireValue: String) {
+    HORIZONTAL("horizontal"),
+    VERTICAL("vertical");
+
+    public fun toJson(): JsonValue = JsonString(wireValue)
+
+    public companion object {
+        public fun fromJson(value: JsonValue): DragAxis {
+            val raw = JsonCodec.asString(value, "DragAxis")
+            return entries.firstOrNull { it.wireValue == raw }
+                ?: throw ProtocolDecodeException("Unknown DragAxis: $raw")
+        }
+    }
+}
+
+public data class LongClickActionParams(
+    public val minimumDurationMs: Double? = null
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): LongClickActionParams {
+            val obj = JsonCodec.asObject(value, "LongClickActionParams")
+            return LongClickActionParams(
+                minimumDurationMs = obj.entries["minimumDurationMs"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asDouble(it, "LongClickActionParams.minimumDurationMs") }
+            )
+        }
+    }
+}
+
+public data class DragActionParams(
+    public val axis: DragAxis? = null,
+    public val minimumDistance: Double? = null
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        axis?.let { map["axis"] = it.toJson() }
+        minimumDistance?.let { map["minimumDistance"] = JsonNumber.of(it) }
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): DragActionParams {
+            val obj = JsonCodec.asObject(value, "DragActionParams")
+            return DragActionParams(
+                axis = obj.entries["axis"]?.takeUnless { it is JsonNull }?.let { DragAxis.fromJson(it) },
+                minimumDistance = obj.entries["minimumDistance"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asDouble(it, "DragActionParams.minimumDistance") }
+            )
+        }
+    }
+}
+
+public data class LongPressDragActionParams(
+    public val minimumDurationMs: Double? = null,
+    public val minimumDistance: Double? = null
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
+        minimumDistance?.let { map["minimumDistance"] = JsonNumber.of(it) }
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): LongPressDragActionParams {
+            val obj = JsonCodec.asObject(value, "LongPressDragActionParams")
+            return LongPressDragActionParams(
+                minimumDurationMs = obj.entries["minimumDurationMs"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asDouble(it, "LongPressDragActionParams.minimumDurationMs") },
+                minimumDistance = obj.entries["minimumDistance"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asDouble(it, "LongPressDragActionParams.minimumDistance") }
+            )
+        }
+    }
+}
+
+public data class SwipeActionParams(
+    public val direction: SwipeDirection? = null
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        direction?.let { map["direction"] = it.toJson() }
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): SwipeActionParams {
+            val obj = JsonCodec.asObject(value, "SwipeActionParams")
+            return SwipeActionParams(
+                direction = obj.entries["direction"]?.takeUnless { it is JsonNull }?.let { SwipeDirection.fromJson(it) }
+            )
+        }
+    }
+}
+
+public data class ActionParams(
+    public val longClick: LongClickActionParams? = null,
+    public val drag: DragActionParams? = null,
+    public val longPressDrag: LongPressDragActionParams? = null,
+    public val swipe: SwipeActionParams? = null
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        longClick?.let { map["longClick"] = it.toJson() }
+        drag?.let { map["drag"] = it.toJson() }
+        longPressDrag?.let { map["longPressDrag"] = it.toJson() }
+        swipe?.let { map["swipe"] = it.toJson() }
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): ActionParams {
+            val obj = JsonCodec.asObject(value, "ActionParams")
+            return ActionParams(
+                longClick = obj.entries["longClick"]?.takeUnless { it is JsonNull }?.let { LongClickActionParams.fromJson(it) },
+                drag = obj.entries["drag"]?.takeUnless { it is JsonNull }?.let { DragActionParams.fromJson(it) },
+                longPressDrag = obj.entries["longPressDrag"]?.takeUnless { it is JsonNull }?.let { LongPressDragActionParams.fromJson(it) },
+                swipe = obj.entries["swipe"]?.takeUnless { it is JsonNull }?.let { SwipeActionParams.fromJson(it) }
+            )
         }
     }
 }
@@ -936,6 +1088,8 @@ public data class PageNode(
     public val className: String,
     public val simpleName: String,
     public val rootId: Int? = null,
+    public val isContainer: Boolean? = null,
+    public val isPresented: Boolean? = null,
     public val children: List<PageNode>? = null
 ) {
     public fun toJson(): JsonObject {
@@ -944,6 +1098,8 @@ public data class PageNode(
         map["className"] = JsonString(className)
         map["simpleName"] = JsonString(simpleName)
         rootId?.let { map["rootId"] = JsonNumber.of(it) }
+        isContainer?.let { map["isContainer"] = JsonBool(it) }
+        isPresented?.let { map["isPresented"] = JsonBool(it) }
         children?.let { map["children"] = JsonArray(it.map { item -> item.toJson() }) }
         return JsonObject(map)
     }
@@ -959,6 +1115,14 @@ public data class PageNode(
             writer.raw(",\"rootId\":")
             writer.int(value)
         }
+        this.isContainer?.let { value ->
+            writer.raw(",\"isContainer\":")
+            writer.bool(value)
+        }
+        this.isPresented?.let { value ->
+            writer.raw(",\"isPresented\":")
+            writer.bool(value)
+        }
     }
 
     public companion object {
@@ -969,6 +1133,8 @@ public data class PageNode(
                 className = JsonCodec.asString(obj.require("className", "PageNode"), "PageNode.className"),
                 simpleName = JsonCodec.asString(obj.require("simpleName", "PageNode"), "PageNode.simpleName"),
                 rootId = obj.entries["rootId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "PageNode.rootId") },
+                isContainer = obj.entries["isContainer"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "PageNode.isContainer") },
+                isPresented = obj.entries["isPresented"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "PageNode.isPresented") },
                 children = obj.entries["children"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "PageNode.children").items.map { item -> PageNode.fromJson(item) } }
             )
         }

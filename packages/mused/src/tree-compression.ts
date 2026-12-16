@@ -1,12 +1,11 @@
 import {
-  checkSchema,
-  type GestureBinding,
-  GestureBindingSchema,
+  gestureBinding,
   type PageNode,
   type RawNode,
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { findRepeatedGroups } from "./tree-groups.ts";
+import { summarizePages } from "./tree-pages.ts";
 import { walkTree } from "./tree-walk.ts";
 
 export interface TreeCounters {
@@ -80,11 +79,6 @@ function collectPageAnchorIds(pages?: readonly PageNode[]): Set<number> {
   return into;
 }
 
-export function gestureBinding(node: RawNode): GestureBinding | undefined {
-  const binding = node.ext?.gesture;
-  return binding && checkSchema(GestureBindingSchema, binding) ? binding : undefined;
-}
-
 function shouldKeepNode(
   node: RawNode,
   isRoot: boolean,
@@ -97,7 +91,9 @@ function shouldKeepNode(
   if (node.role === "group" || (!node.state.enabled && !parentDisabled)) return true;
   if (node.actions.length > 0) return true;
   if (node.state.checked !== undefined || node.state.selected || node.state.focused) return true;
-  if (node.text || node.value || gestureBinding(node)) return true;
+  if (node.text || node.value) return true;
+  const gesture = gestureBinding(node);
+  if (gesture && gesture.tree.kind !== "physicalButtonPress") return true;
   if (node.label !== undefined && node.label.length > 0) return true;
   if (node.hint !== undefined && node.hint.length > 0) return true;
   if (isStructuralNode(node, isRoot, parentOrigin)) return true;
@@ -105,12 +101,17 @@ function shouldKeepNode(
   return false;
 }
 
-function countVisibleSubtreeNodes(node: RawNode): number {
+function countVisibleSubtreeNodes(
+  node: RawNode,
+  recordPage: (node: RawNode, skipped: boolean) => void,
+): number {
   let count = 0;
   const pending = [...(node.children ?? [])];
   for (const child of pending) {
     const vis = child.visibility?.kind;
-    if (vis === "hidden" || vis === "offscreen") continue;
+    const skipped = vis === "hidden" || vis === "offscreen";
+    recordPage(child, skipped);
+    if (skipped) continue;
     count++;
     for (const next of child.children ?? []) pending.push(next);
   }
@@ -130,6 +131,7 @@ function reduceTree(
   full: boolean,
   explicitRoot: boolean,
   anchorIds: ReadonlySet<number>,
+  hiddenPages: Set<number> | undefined,
 ): DisplayNode[] {
   const root: Parent = {
     children: [],
@@ -139,10 +141,23 @@ function reduceTree(
   };
   const pending: (() => void)[] = [];
 
+  let remaining = hiddenPages ? anchorIds.size : 0;
+  const skippedChildren: RawNode[][] = [];
+
+  function recordPage(node: RawNode, skipped: boolean) {
+    if (!remaining) return;
+    if (anchorIds.has(node.id)) {
+      remaining--;
+      if (node.visibility?.kind === "hidden") hiddenPages?.add(node.id);
+    }
+    if (skipped && remaining && node.children?.length) skippedChildren.push(node.children);
+  }
+
   function visit(node: RawNode, parent: Parent) {
     const isRoot = parent === root;
     const explicit = isRoot && explicitRoot;
     const visibility = full || explicit ? undefined : node.visibility;
+    recordPage(node, visibility?.kind === "hidden");
     if (visibility?.kind === "hidden") {
       parent.counters.hidden++;
       return;
@@ -178,7 +193,7 @@ function reduceTree(
         collapsedBlocked,
       });
       if (collapsedBlocked) {
-        target.counters.collapsedNodes = countVisibleSubtreeNodes(node);
+        target.counters.collapsedNodes = countVisibleSubtreeNodes(node, recordPage);
         return;
       }
     } else {
@@ -190,6 +205,14 @@ function reduceTree(
   for (const node of roots) {
     visit(node, root);
     for (let next = pending.pop(); next; next = pending.pop()) next();
+  }
+  // Page ownership can cross a pruned UI branch. Only search it for unresolved roots.
+  for (const children of skippedChildren) {
+    if (!remaining) break;
+    for (const { node } of walkTree(children)) {
+      recordPage(node, false);
+      if (!remaining) break;
+    }
   }
   return root.children;
 }
@@ -208,19 +231,35 @@ export interface TreeOptions {
   explicitRoot?: boolean;
 }
 
-export function buildDisplayTree(raw: UiGetTreeResult, options: TreeOptions = {}): DisplayNode[] {
+export function buildDisplay(raw: UiGetTreeResult, options: TreeOptions) {
   const full = Boolean(options.full);
   const explicitRoot = Boolean(options.explicitRoot);
   const anchorIds = collectPageAnchorIds(raw.pages);
-  const reduce = () => reduceTree(raw.roots, full, explicitRoot, anchorIds);
-  let result = reduce();
+  const hiddenPages = new Set<number>();
+  let result = reduceTree(
+    raw.roots,
+    full,
+    explicitRoot,
+    anchorIds,
+    full || explicitRoot ? undefined : hiddenPages,
+  );
   if (!full) {
     const groups = findRepeatedGroups(result);
     if (groups.size) {
       for (const id of groups) anchorIds.add(id);
-      result = reduce();
+      result = reduceTree(raw.roots, full, explicitRoot, anchorIds, undefined);
     }
   }
+  const pages =
+    explicitRoot || !raw.pages?.length
+      ? undefined
+      : full
+        ? raw.pages
+        : summarizePages(raw.pages, hiddenPages, result, anchorIds);
   if (options.depth !== undefined) applyDepthLimit(result, options.depth);
-  return result;
+  return { roots: result, pages: pages?.length ? pages : undefined };
+}
+
+export function buildDisplayTree(raw: UiGetTreeResult, options: TreeOptions = {}): DisplayNode[] {
+  return buildDisplay(raw, options).roots;
 }
