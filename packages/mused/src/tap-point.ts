@@ -146,41 +146,6 @@ function interior(region: Box[], preferCenter: boolean): Point {
   return center(best);
 }
 
-function applyWindows(target: TargetGeometry, screen: InputScreen, valid: Box[]) {
-  const windows = screen.appWindows;
-  if (!windows) {
-    if (target.modal)
-      throw new RpcProtocolError("NOT_HITTABLE", "Blocked by a captured modal window");
-    return exclude(valid, target.windows.map(pixels));
-  }
-  const matches = windows.filter(
-    ({ frame }) =>
-      frame.x === target.window.x &&
-      frame.y === target.window.y &&
-      frame.width === target.window.width &&
-      frame.height === target.window.height,
-  );
-  const owner = matches[0];
-  if (!owner || matches.length !== 1) {
-    throw new RpcProtocolError(
-      "UNSUPPORTED",
-      "Cannot match the captured window to a unique input frame",
-    );
-  }
-  const above = windows.slice(0, windows.indexOf(owner));
-  if (above.some((w) => w.modal))
-    throw new RpcProtocolError("NOT_HITTABLE", "Blocked by a focused modal window");
-  const inside = owner.regions.flatMap((rect) =>
-    valid.map((box) => intersect(box, pixels(rect))).filter(nonempty),
-  );
-  if (!inside.length)
-    throw new RpcProtocolError("NOT_HITTABLE", "Window touch region excludes target");
-  return exclude(
-    inside,
-    above.flatMap((w) => w.regions.map(pixels)),
-  );
-}
-
 export function selectTapPoint(
   target: TargetGeometry,
   screen: InputScreen,
@@ -203,14 +168,11 @@ export function selectTapPoint(
   if (!system.length) throw new RpcProtocolError("NOT_HITTABLE", "System bars cover the target");
   const available = exclude(system, (screen.imeRegions ?? []).map(pixels));
   if (!available.length) throw new RpcProtocolError("NOT_HITTABLE", "Keyboard covers the target");
-  const valid = applyWindows(target, screen, available);
-  if (!valid.length)
-    throw new RpcProtocolError("UNSUPPORTED", "No clear point outside other windows");
   const preferred = exclude(
-    valid,
+    available,
     target.avoid.flatMap((shape) => shapeRegion(shape, intersect(bounds, limit))),
   );
-  const region = preferred.length ? preferred : valid;
+  const region = preferred.length ? preferred : available;
   const point = quantize(interior(region, !preferred.length));
   if (
     !region.some(

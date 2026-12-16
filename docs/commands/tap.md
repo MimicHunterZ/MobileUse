@@ -21,7 +21,7 @@ muse unlock
 
 ## 快照定位
 
-按 [ADR 0013](../adr/0013-snapshot-target-resolution.md)，`mused` 使用采集时的边界、裁剪、变换和遮挡证据，结合当前屏幕、系统栏、键盘和窗口触摸区域确定有效位置。点击时无需向应用请求实时定位、命中测试或新快照。
+按 [ADR 0013](../adr/0013-snapshot-target-resolution.md)，`mused` 使用采集时的边界、裁剪、变换和遮挡证据，结合当前屏幕、系统栏和键盘区域确定有效位置。点击时无需向应用请求实时定位、命中测试或新快照。其他窗口的覆盖和模态窗口不影响选点，点击由当时的上层窗口接收，见[讨论草案 #58](https://github.com/MimicHunterZ/MobileUse/issues/58)。
 
 页面稳定时可以连续复用多个引用。控件移动、移除或同名替换后，旧引用仍可能点到原位置上的其他控件。滚动、重排或切换页面后，需要新位置时先完整执行 `muse tree`，再使用新引用。重复搜索或展开旧引用不会刷新位置。
 
@@ -37,10 +37,10 @@ Compose 按钮、按钮内文字和内嵌 AndroidView 均可直接传入各自�
 | 当前快照中不存在该编号 | `NOT_FOUND` |
 | 使用页面编号 | `INVALID_ARGS` |
 | 目标、窗口根或依赖编号冲突，或关联证据不一致 | `PROTOCOL_MISMATCH` |
-| 边界为空、隐藏、几何不足、仅有共享位置或窗口无法唯一匹配 | `UNSUPPORTED` |
+| 边界为空、隐藏、几何不足、仅有共享位置或不在默认屏 | `UNSUPPORTED` |
 | 目标在屏幕或祖先视口外 | `OFFSCREEN` |
-| 确认没有可用触摸位置，例如焦点模态窗口阻断、窗口不可触摸或键盘完整覆盖 | `NOT_HITTABLE`，退出码 3，`error.message` 给出依据 |
-| 准备期间触摸窗口、键盘或系统栏区域变化，或其他窗口覆盖后无法可靠复核落点 | `UNSUPPORTED`，退出码 6 |
+| 确认没有可用触摸位置，例如窗口不可触摸、系统栏或键盘完整覆盖 | `NOT_HITTABLE`，退出码 3，`error.message` 给出依据 |
+| 准备期间键盘或系统栏区域变化 | `UNSUPPORTED`，退出码 6 |
 
 ## 结果
 
@@ -54,7 +54,7 @@ Compose 按钮、按钮内文字和内嵌 AndroidView 均可直接传入各自�
 
 ## 验证
 
-[遮挡示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[快照定位验证](../research/ui-input.md#android-快照定位与选点验证)。
+[遮挡示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。窗口切换场景用 Activity 按下记录和 Dialog、PopupWindow 的触摸记录确认点击由当时的上层窗口接收。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[快照定位验证](../research/ui-input.md#android-快照定位与选点验证)。
 
 [Compose 示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ComposeTapActivity.kt)用独立回调验证重组、滚动、透明导航层、手势、AndroidView 变换和双向遮挡。两个版本的测试条件见[混排验证](../research/ui-input.md#compose-与-androidview-引用点击验证)。
 

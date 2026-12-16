@@ -1027,16 +1027,13 @@ public struct TouchGeometry: Codable, Equatable, Sendable {
 public struct TouchWindow: Codable, Equatable, Sendable {
     public let displayId: Int
     public let touchable: Bool
-    public let modal: Bool
 
     public init(
         displayId: Int,
-        touchable: Bool,
-        modal: Bool
+        touchable: Bool
     ) {
         self.displayId = displayId
         self.touchable = touchable
-        self.modal = modal
     }
 }
 

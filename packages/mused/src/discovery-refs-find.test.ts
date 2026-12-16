@@ -21,7 +21,7 @@ import {
   parseDeviceLines,
   TrackDevicesParser,
 } from "./adb-backend.ts";
-import { AdbInput, inputWindows, keyboardRegions } from "./adb-input.ts";
+import { AdbInput, keyboardRegions } from "./adb-input.ts";
 import { findNodes } from "./find.ts";
 import { resolveMusePaths } from "./paths.ts";
 import { RefSpace } from "./ref-space.ts";
@@ -182,26 +182,54 @@ describe("RefSpace", () => {
     });
   });
 
-  it("defaults a root without window constraints to a touchable default-display window", () => {
-    const blocker = node(3, { ext: { window: { displayId: 0, touchable: true, modal: true } } });
+  it("defaults a root without window constraints and leaves other windows out of avoidance", () => {
     const resolver = new SnapshotIndex({
       screen,
       roots: [
         node(1, { children: [node(2, { ext: { touch: { blockerIds: [3] } } })] }),
-        blocker,
+        node(3),
         node(4, {
-          ext: { window: { displayId: 0, touchable: false, modal: false } },
+          ext: { window: { displayId: 0, touchable: false } },
           children: [node(5)],
         }),
         node(6, {
-          ext: { window: { displayId: 1, touchable: true, modal: false } },
+          ext: { window: { displayId: 1, touchable: true } },
           children: [node(7)],
         }),
       ],
     });
-    expect(resolver.resolve(2)).toMatchObject({ touchable: true, modal: true });
+    expect(resolver.resolve(2)).toMatchObject({ touchable: true, avoid: [] });
     expect(resolver.resolve(5).touchable).toBe(false);
     expect(codeOf(() => resolver.resolve(7))).toBe("UNSUPPORTED");
+  });
+
+  it("selects a point in either of two stacked windows with the same frame", () => {
+    const frame = { x: 0, y: 0, width: 1080, height: 2400 };
+    const resolver = new SnapshotIndex({
+      screen,
+      roots: [
+        node(1, {
+          bounds: frame,
+          children: [
+            node(2, {
+              bounds: { x: 100, y: 200, width: 300, height: 100 },
+              actions: ["click"],
+              visibility: { kind: "blocked", byId: 4, byName: "View" },
+            }),
+          ],
+        }),
+        node(3, {
+          bounds: frame,
+          children: [
+            node(4, { bounds: frame }),
+            node(5, { bounds: { x: 0, y: 2000, width: 1080, height: 200 }, actions: ["click"] }),
+          ],
+        }),
+      ],
+    });
+    const quantize = new AdbInput("adb").quantize;
+    expect(selectTapPoint(resolver.resolve(2), screen, quantize)).toEqual({ x: 250, y: 250 });
+    expect(selectTapPoint(resolver.resolve(5), screen, quantize)).toEqual({ x: 540, y: 2100 });
   });
 
   it("stops before sending if float rounding removes the only visible pixel", () => {
@@ -346,7 +374,7 @@ describe("RefSpace", () => {
     const invalidExts = [
       { hitPath: { invalid: true } },
       { touch: { blockerIds: ["bad"] } },
-      { window: { displayId: 0, touchable: true } },
+      { window: { displayId: 0 } },
       { gesture: { priority: "default" } },
       { occlusion: { coverage: "partial", blockers: [] } },
       { actionParams: "invalid" },
@@ -458,21 +486,6 @@ describe("findNodes", () => {
 });
 
 describe("Android touch windows", () => {
-  it("uses original focus flags when Android has expanded the modal touch region", () => {
-    const dump = `  Window #5 Window{95e11f3 u0 app}:
-    mAttrs=WM.LayoutParams{ty=2 fl=#1800002 fmt=-3}
-  mCurrentFocus=Window{95e11f3 u0 app}
-    5: name='Window{95e11f3 u0 app}', displayId=0, visible=true, flags=0x01800022, frame=[248,766][832,1090], scale=1.000000, touchableRegion=[0,0][1080,1920], inputFeatures=0x00000000, ownerPid=6923, ownerUid=10063`;
-    expect(inputWindows(dump, 6923).appWindows[0]).toMatchObject({
-      modal: true,
-      frame: { x: 248, y: 766, width: 584, height: 324 },
-    });
-    expect(
-      inputWindows(dump.replace("fl=#1800002", "fl=#1800022"), 6923).appWindows[0]?.modal,
-    ).toBe(false);
-    expect(inputWindows(dump, 1).appWindows).toEqual([]);
-  });
-
   it("preserves disjoint touch regions and ignores hidden and secondary windows", () => {
     const ime = `  Window #4 Window{54c19c4 u0 InputMethod}:
     mDisplayId=0 stackId=0

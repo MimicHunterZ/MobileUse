@@ -3,13 +3,11 @@ import { promisify } from "node:util";
 import type { InputResult, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "./adb-backend.ts";
-import type { InputBackend, InputScreen, InputWindow } from "./input-router.ts";
+import type { InputBackend, InputScreen } from "./input-router.ts";
 import type { ConnectedApp } from "./registry.ts";
 
 const exec = promisify(execFile);
-const FLAG_NOT_FOCUSABLE = 0x8;
 const FLAG_NOT_TOUCHABLE = 0x10;
-const FLAG_NOT_TOUCH_MODAL = 0x20;
 
 function selector(device: DiscoveredDevice) {
   return device.transportId ? ["-t", device.transportId] : ["-s", device.id];
@@ -75,64 +73,36 @@ function inputRects(raw: string): Rect[] {
   });
 }
 
-function focusedModal(window: string): boolean {
-  // Older InputDispatcher dumps add FLAG_NOT_TOUCH_MODAL after expanding the touch region.
-  const flags = /\bfl=#([\da-f]+)/i.exec(window)?.[1];
-  if (flags) {
-    const blocking = FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE | FLAG_NOT_TOUCH_MODAL;
-    return (Number.parseInt(flags, 16) & blocking) === 0;
-  }
-  const declared = /^\s*fl=(.*)$/m.exec(window)?.[1];
-  return (
-    declared !== undefined && !/\b(?:NOT_TOUCH_MODAL|NOT_FOCUSABLE|NOT_TOUCHABLE)\b/.test(declared)
-  );
-}
-
 function focusedWindow(dump: string) {
   const id = /^\s*mCurrentFocus=Window\{(\w+)\b/m.exec(dump)?.[1];
-  const window =
-    id === undefined
-      ? undefined
-      : dump
-          .split(/^\s*Window #\d+ Window\{/m)
-          .slice(1)
-          .find((entry) => entry.startsWith(`${id} `));
-  return { id, window };
+  if (id === undefined) return undefined;
+  return dump
+    .split(/^\s*Window #\d+ Window\{/m)
+    .slice(1)
+    .find((entry) => entry.startsWith(`${id} `));
 }
 
-export function inputWindows(dump: string, pid: number) {
-  const systemRegions: Rect[] = [];
-  const appWindows: InputWindow[] = [];
-  const { id: focus, window: focused } = focusedWindow(dump);
+function systemBarRegions(dump: string) {
+  const regions: Rect[] = [];
   for (const line of dump.split("\n")) {
     if (
       !/\bdisplayId=0,/.test(line) ||
       /visible=false|NOT_VISIBLE|NO_INPUT_CHANNEL|\bSPY\b/.test(line)
     )
       continue;
-    const name = /^\s*\d+: name=(?:'Window\{)?([\da-f]+) (?:u\d+ )?([^,}]+)/.exec(line);
-    if (!name) continue;
+    const name = /^\s*\d+: name=(?:'Window\{)?[\da-f]+ (?:u\d+ )?([^,}]+)/.exec(line)?.[1];
+    if (!name || !/^(?:StatusBar|NavigationBar\d*)$/.test(name)) continue;
     const flags = Number(/\bflags=(0x[\da-f]+)/.exec(line)?.[1] ?? 0);
-    const bar = /^(?:StatusBar|NavigationBar\d*)$/.test(name[2] ?? "");
-    if (!bar && Number(/\bownerPid=(\d+)/.exec(line)?.[1]) !== pid) continue;
-    const disabled = (flags & FLAG_NOT_TOUCHABLE) !== 0 || /\bNOT_TOUCHABLE\b/.test(line);
-    const regions = disabled
-      ? []
-      : inputRects(/touchableRegion=(.*?), (?:ownerPid|inputFeatures)=/.exec(line)?.[1] ?? "");
-    if (bar) {
-      systemRegions.push(...regions);
-      continue;
-    }
-    const frame = inputRects(/ frame=(.*?), (?:scale|globalScale)=/.exec(line)?.[1] ?? "")[0];
-    if (!frame || !name[1]) throw new RpcProtocolError("UNSUPPORTED", "Missing input window frame");
-    const modal = focus === name[1] && !disabled && focusedModal(focused ?? "");
-    appWindows.push({ id: name[1], frame, regions, modal });
+    if ((flags & FLAG_NOT_TOUCHABLE) !== 0 || /\bNOT_TOUCHABLE\b/.test(line)) continue;
+    regions.push(
+      ...inputRects(/touchableRegion=(.*?), (?:ownerPid|inputFeatures)=/.exec(line)?.[1] ?? ""),
+    );
   }
-  return { systemRegions, appWindows };
+  return regions;
 }
 
 function checkFocus(dump: string, app: ConnectedApp): void {
-  const { window } = focusedWindow(dump);
+  const window = focusedWindow(dump);
   if (
     !window ||
     !/\bmDisplayId=0\b/.test(window) ||
@@ -183,7 +153,7 @@ export class AdbInput implements InputBackend {
       ...(readRegions &&
         app && {
           imeRegions: keyboardRegions(stdout),
-          ...inputWindows(stdout, app.pid),
+          systemRegions: systemBarRegions(stdout),
         }),
     };
   }

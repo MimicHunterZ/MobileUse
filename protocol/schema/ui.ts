@@ -237,7 +237,6 @@ export const TouchWindowSchema = Type.Object(
   {
     displayId: Type.Integer(),
     touchable: Type.Boolean(),
-    modal: Type.Boolean(),
   },
   { $id: "TouchWindow", additionalProperties: false },
 );

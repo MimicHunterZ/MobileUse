@@ -1,7 +1,6 @@
 import type {
   HitPath,
   RawNode,
-  Rect,
   TouchWindow,
   UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
@@ -46,7 +45,7 @@ export class SnapshotResolver implements TargetResolver {
 
 type Entry = { node: RawNode; root: RawNode; parent?: RawNode };
 
-const DEFAULT_WINDOW: TouchWindow = { displayId: 0, touchable: true, modal: false };
+const DEFAULT_WINDOW: TouchWindow = { displayId: 0, touchable: true };
 
 function touchWindow(root: RawNode): TouchWindow {
   return root.ext?.window ?? DEFAULT_WINDOW;
@@ -119,17 +118,11 @@ export class SnapshotIndex {
       }
     }
     const avoid: TouchShape[] = [];
-    const windows: Rect[] = [];
-    let modal = false;
     for (const id of ids) {
       if (id === ref) throw new RpcProtocolError("PROTOCOL_MISMATCH", `@${ref} blocks itself`);
       const blocker = this.lookup(id);
-      if (blocker.root !== root) {
-        if (touchWindow(blocker.root).modal) modal = true;
-        windows.push(blocker.root.bounds);
-      } else {
-        avoid.push(this.shape(blocker));
-      }
+      // TODO(#58): 跨窗口遮挡暂不参与选点。
+      if (blocker.root === root) avoid.push(this.shape(blocker));
     }
     if (node.visibility?.kind === "offscreen") {
       throw new RpcProtocolError("OFFSCREEN", "Target outside captured viewport");
@@ -151,8 +144,6 @@ export class SnapshotIndex {
       shape: this.shape(entry),
       window: root.bounds,
       touchable: rootWindow.touchable,
-      modal,
-      windows,
       avoid,
     };
   }

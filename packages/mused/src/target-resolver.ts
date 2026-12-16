@@ -23,7 +23,5 @@ export interface TargetGeometry {
   shape: TouchShape;
   window: Rect;
   touchable: boolean;
-  modal: boolean;
-  windows: Rect[];
   avoid: TouchShape[];
 }

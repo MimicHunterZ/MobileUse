@@ -830,22 +830,31 @@ describe("Android demo App end-to-end", () => {
       expect(museJson("find", "首页", "--exact").body.data).toEqual(original);
     });
 
-    it("captures modal and non-focusable windows and preserves popup interception", async () => {
-      const { tap, reject, events, calls, refresh } = await open("windows", false);
+    it("sends one tap without matching other app windows and lets the top window receive it", async () => {
+      const { tap, events, calls, refresh, view } = await open("windows", false);
+      const downs = () => events().filter((line) => line.startsWith("down "));
+      const center = { x: 500, y: 630 };
       tap("openDialog");
       await sleep(500);
-      expect(reject("base", "NOT_HITTABLE")).toContain("modal");
+      expect(tap("base")).toEqual(center);
+      await sleep(500);
+      expect(downs()).toHaveLength(1);
+      tap("openDialog");
+      await sleep(500);
       refresh();
-      expect(reject("base", "NOT_HITTABLE")).toContain("modal");
+      expect(view("base").visibility?.kind).toBe("blocked");
+      expect(tap("base")).toEqual(center);
+      await sleep(500);
+      expect(downs()).toHaveLength(2);
+      tap("openDialog");
+      await sleep(500);
+      refresh();
       const dialog = tap("dialog");
       await sleep(500);
       tap("openPopup");
       await sleep(500);
-      expect(tap("base").x).toBeGreaterThanOrEqual(640);
-      refresh();
-      const popup = tap("popup");
-      await sleep(500);
-      expect(tap("base").x).toBe(500);
+      const popup = tap("base");
+      expect(popup).toEqual(center);
       for (const [name, point] of [
         ["dialog", dialog],
         ["popup", popup],
@@ -856,7 +865,7 @@ describe("Android demo App end-to-end", () => {
         expect(recorded.map((row) => row[0])).toEqual([0, 1]);
         for (const [, x, y, rawX, rawY] of recorded) {
           expect([rawX, rawY]).toEqual([point.x, point.y]);
-          expect(x).toBe(name === "dialog" ? 250 : 320);
+          expect(x).toBe(name === "dialog" ? 250 : 500);
           expect(y).toBeGreaterThan(0);
           expect(y).toBeLessThan(260);
           expect(rawY).toBeGreaterThan(Number(y));
@@ -864,7 +873,8 @@ describe("Android demo App end-to-end", () => {
       }
       await expect
         .poll(calls)
-        .toEqual(["openDialog", "dialog", "openPopup", "base", "popup", "base"]);
+        .toEqual(["openDialog", "openDialog", "openDialog", "dialog", "openPopup", "popup"]);
+      expect(downs()).toHaveLength(4);
     });
 
     it("keeps coordinate controls for drawer and search overlap", async () => {

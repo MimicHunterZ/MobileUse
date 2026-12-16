@@ -212,7 +212,6 @@ internal class ViewProvider(
             ext["window"] = TouchWindow(
                 displayId = view.display?.displayId ?: Display.DEFAULT_DISPLAY,
                 touchable = WindowRoots.touchable(view),
-                modal = view.hasWindowFocus() && WindowRoots.isModalWindow(view),
             ).toJson()
         }
         traversal.publishBlockers(visible, simpleName, id, intercepts, above)

@@ -1154,14 +1154,12 @@ public data class TouchGeometry(
 
 public data class TouchWindow(
     public val displayId: Int,
-    public val touchable: Boolean,
-    public val modal: Boolean
+    public val touchable: Boolean
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["displayId"] = JsonNumber.of(displayId)
         map["touchable"] = JsonBool(touchable)
-        map["modal"] = JsonBool(modal)
         return JsonObject(map)
     }
 
@@ -1170,8 +1168,7 @@ public data class TouchWindow(
             val obj = JsonCodec.asObject(value, "TouchWindow")
             return TouchWindow(
                 displayId = JsonCodec.asInt(obj.require("displayId", "TouchWindow"), "TouchWindow.displayId"),
-                touchable = JsonCodec.asBoolean(obj.require("touchable", "TouchWindow"), "TouchWindow.touchable"),
-                modal = JsonCodec.asBoolean(obj.require("modal", "TouchWindow"), "TouchWindow.modal")
+                touchable = JsonCodec.asBoolean(obj.require("touchable", "TouchWindow"), "TouchWindow.touchable")
             )
         }
     }

@@ -15,20 +15,12 @@ import type { ConnectedApp, Registry } from "./registry.ts";
 import { selectTapPoint } from "./tap-point.ts";
 import type { TargetResolver } from "./target-resolver.ts";
 
-export interface InputWindow {
-  id: string;
-  frame: Rect;
-  regions: Rect[];
-  modal: boolean;
-}
-
 export interface InputScreen {
   width: number;
   height: number;
   rotation: number;
   imeRegions?: Rect[];
   systemRegions?: Rect[];
-  appWindows?: InputWindow[];
 }
 
 export interface InputBackend {
@@ -195,7 +187,6 @@ function checkScreen(initial: InputScreen, current: InputScreen): void {
 }
 
 const STABLE_REGIONS = [
-  ["appWindows", "Touch windows changed during tap preparation"],
   ["imeRegions", "Keyboard moved during tap preparation"],
   ["systemRegions", "System bars moved during tap preparation"],
 ] as const;

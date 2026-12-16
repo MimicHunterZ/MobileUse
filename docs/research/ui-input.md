@@ -100,6 +100,9 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 2026-12-16，在 `f5dbaf2` 的按引用点击基础上验证 [#42](https://github.com/MimicHunterZ/MobileUse/issues/42)。使用 [Debug 示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt) 和[真实 CLI](../../e2e/android.test.ts)，读示例事件与回调顺序核对结果。坐标单位为当前方向的全屏 px。抽屉和搜索框用原生 View 复现 [#11](https://github.com/MimicHunterZ/MobileUse/issues/11) 的重叠关系，本轮未重新运行原应用。
 
+> [!NOTE]
+> 本节的 Dialog 阻断、PopupWindow 避让和焦点模态拒绝属于当时的实现。现行实现已移除窗口匹配，跨窗口场景照常发送一次，见 [#58](https://github.com/MimicHunterZ/MobileUse/issues/58)。
+
 | 场景 | API 26，1080 × 1920 | API 37，1080 × 2400 |
 |---|---|---|
 | 状态栏与侧边覆盖 | 状态栏高 63，坐标 (450,75) 和 (450,139) 均命中遮挡层。按引用命中 (765,106) | 状态栏高 128，(450,75) 未到应用，(450,139) 命中遮挡层。按引用命中 (765,139) |
@@ -136,7 +139,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 - 从限深快照依次点击 First、Second、First。开启 `debug.mobileuse.perf=1`，SDK 的请求日志在三次点击及展开旧引用期间保持一条。快照文件逐字节不变。完整重采后日志增加一条，页面记录 `Calls First Second First`。仅声明读树的 `68634e8` 示例在 API 26 使用 A15，点击 (126,472) 后旧计数为 0，重采为 1。
 - 点击 Move、Remove 后再次使用原 Remove 和 Move 的引用，落点分别与首次相同。回调为 `move remove replacement behind`。完整重采后旧引用均为 `STALE_REF`，用 Moved 的新引用点击右侧露出的区域，新增一次 `move`。旋转屏幕后在两端分别从 1080 × 1920、1080 × 2400 变为横屏，点击旧引用返回 `INVALID_ARGS`、`not_sent`，原竖屏记录仍可展开。
 - 原生 View 复现状态栏下的中心遮挡、抽屉和搜索框。API 37 的 (450,75) 未触发应用事件，(450,139) 命中覆盖层，按引用落在 (765,139)。API 26 的引用落点为 (765,106)。分离区域、孔洞、禁用控件旁的 1 px 窄边、监听器和独立子动作均由回调核对。透明导航文字和图标都由兄弟层接收。加载遮罩完整覆盖时接收一次，底层未触发。
-- 不重采时，焦点 Dialog 出现即阻断原窗口引用。API 26 的输入分发器扩展了模态触摸区域并修改标志，须向窗口管理器核对原始标志。非焦点 PopupWindow 出现后避开覆盖区，关闭后原引用恢复中心位置。两个窗口的控件均以实际按下、抬起和窗口局部坐标核对。键盘示例在应用内移动按钮后先重采，只有 5 px 露出时命中键盘上方第 3 px，键盘完整覆盖时返回 `NOT_HITTABLE`。
+- 不重采时，焦点 Dialog 出现即阻断原窗口引用。API 26 的输入分发器扩展了模态触摸区域并修改标志，须向窗口管理器核对原始标志。非焦点 PopupWindow 出现后避开覆盖区，关闭后原引用恢复中心位置。两个窗口的控件均以实际按下、抬起和窗口局部坐标核对。键盘示例在应用内移动按钮后先重采，只有 5 px 露出时命中键盘上方第 3 px，键盘完整覆盖时返回 `NOT_HITTABLE`。现行实现已移除 Dialog 阻断和 PopupWindow 避让，见 [#58](https://github.com/MimicHunterZ/MobileUse/issues/58)。
 - 旋转 25° 的按钮在滚动前为 `OFFSCREEN`。滚动后原引用仍为 `OFFSCREEN`。重采后按变换路径选点，避开覆盖至 x=610 的前景，由目标按钮接收。AndroidView 回挂验证无变换和变换后部分位于屏幕外两种布局，Compose 完整验收另见 [#43](https://github.com/MimicHunterZ/MobileUse/issues/43)。
 
 ### 快照采集与点击开销
