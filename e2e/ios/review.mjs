@@ -528,7 +528,7 @@ assert.equal(cases.flatMap((c) => c.states).length, 20);
 assert.deepEqual(cases.flatMap((c) => c.states.flatMap((state) => state.touches)).length, 47);
 const differences = touches.filter((t) => t.actual !== t.expected);
 const summary = `15 个场景 · 20 份快照 · 输入记录 47/47 · 预测一致 ${touches.length - differences.length}/47`;
-writeReview(join(import.meta.dirname, `../mobileuse-ios-${device.osVersion}-review.html`), {
+await writeReview(join(import.meta.dirname, `../mobileuse-ios-${device.osVersion}-review.html`), {
   title: "iOS 快照验收",
   device: device.model,
   os: `iOS ${device.osVersion}`,

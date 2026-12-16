@@ -17,4 +17,4 @@ execFileSync("pnpm", ["e2e:android", "-t", "Flutter"], {
 
 const { device, api, samples } = JSON.parse(readFileSync(report, "utf8"));
 const cases = flutterCases(samples, "android");
-writeReview(output, { title: "Flutter UI 快照验收", device, api, cases, verified: true });
+await writeReview(output, { title: "Flutter UI 快照验收", device, api, cases, verified: true });

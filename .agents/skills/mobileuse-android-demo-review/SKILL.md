@@ -1,7 +1,7 @@
 ---
 
 name: mobileuse-android-demo-review
-description: 在 MobileUse 仓库生成或刷新 Android View、Compose 和 Flutter 示例的离线 HTML 验收报告。用于对照设备截图、压缩 YAML 和完整 JSON，按节点编号定位控件，检查混排、弹窗、遮挡及引擎重建。
+description: 在 MobileUse 仓库生成或刷新 Android View、Compose 和 Flutter 示例的离线 HTML 验收报告。用于对照设备截图、紧凑文本、压缩 YAML 和完整 JSON，按节点编号定位控件，检查混排、弹窗、遮挡及引擎重建。
 ---
 
 # MobileUse UI 快照验收
@@ -24,6 +24,6 @@ node .agents/skills/mobileuse-android-demo-review/scripts/generate_report.mjs
 
 ## 核对与交付
 
-两端共用 `e2e/review.mjs` 和 `e2e/review.template.html`。每个状态只采一次 `muse tree --format yaml`，从该次 `snapshotPath` 读取完整 JSON，关联同一画面的截图。报告将临时路径替换为可下载的文件名。
+两端共用 `e2e/review.mjs` 和 `e2e/review.template.html`。每个状态只采一次 `muse tree --format yaml`，从该次 `snapshotPath` 读取完整 JSON，关联同一画面的截图。报告从同一份完整 JSON 调用 `mused` 的格式化逻辑生成紧凑文本和压缩 YAML，将临时路径替换为可下载的文件名。
 
-打开报告，核对状态切换、点击 `@编号` 高亮、隐藏或折叠节点检索和文件下载。交付 HTML 链接，说明覆盖范围和异常。区分采集完成与断言通过。
+打开报告，核对默认紧凑文本、YAML 与完整 JSON 切换、状态切换、点击 `@编号` 高亮、隐藏或折叠节点检索和 TXT、YAML、JSON 文件下载。交付 HTML 链接，说明覆盖范围和异常。区分采集完成与断言通过。

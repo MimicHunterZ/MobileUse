@@ -102,4 +102,4 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 
 - [守护进程契约测试](../packages/cli/src/e2e.test.ts)通过 Unix socket 逐一验证方法和返回值；Android 测试从服务注册项加载模块并验证普通与流式分发，iOS 测试通过 TCP 握手读取声明的方法并发起请求。
 - [Android 与 Flutter 设备端到端用例](../e2e/android.test.ts)和 [iOS 双版本验收](research/ios-validation.md#双版本快照报告)通过真实 CLI 和 Debug App 验证行为；iOS 15.0 模拟器与真机目标仅作编译验证，运行覆盖与开销见[交付记录](research/ios-performance.md)。
-- [离线报告生成器](../e2e/review.mjs)将同一次采集的 YAML、完整 JSON 与设备截图合成为按引用对照的报告。
+- [离线报告生成器](../e2e/review.mjs)校验采集时的 YAML 与完整 JSON，再用 `mused` 从该份完整 JSON 生成紧凑文本和压缩 YAML。报告默认显示紧凑文本，两种视图共用原有节点引用和设备截图。

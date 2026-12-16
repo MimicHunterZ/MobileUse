@@ -178,6 +178,9 @@ importers:
       '@lumis-sh/wasm-swift':
         specifier: ~0.26.7
         version: 0.26.7
+      '@mimichunterz/mobileuse-mused':
+        specifier: workspace:*
+        version: link:packages/mused
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.4

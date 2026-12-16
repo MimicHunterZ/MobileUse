@@ -44,8 +44,8 @@ main{display:flex;flex-direction:column;gap:16px;min-height:0;min-width:0;paddin
 #extra code{color:#81480b;background:#fff3da;padding:2px 6px;border-radius:4px}
 .workspace{display:grid;grid-template-columns:minmax(0,1fr) clamp(288px,26vw,405px);gap:16px;flex:1;min-height:0}
 section,aside{display:flex;flex-direction:column;min-height:0;min-width:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 2px 5px #14285404}
-.tools{overflow-x:auto;gap:14px}.tools,.bar{height:50px;padding:0 17px;border-bottom:1px solid var(--line);flex:none}
-.tools .row{gap:19px;height:100%}
+.tools{gap:14px}.tools .row{overflow-x:auto;scrollbar-width:thin}#save{flex:none}.tools,.bar{height:50px;padding:0 17px;border-bottom:1px solid var(--line);flex:none}
+.tools .row{gap:16px;height:100%}
 .tools button{color:var(--muted);font-size:13px;white-space:nowrap;height:100%;border-bottom:2px solid transparent;padding-top:2px}
 .tools button.current{border-color:var(--blue);font-weight:600;color:var(--blue)}
 .tools button:hover{color:var(--blue)}
@@ -55,7 +55,7 @@ section,aside{display:flex;flex-direction:column;min-height:0;min-width:0;border
 .tools button svg{vertical-align:middle;margin-right:5px}
 #code,#nodes{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 #code,.detail{font:13px/1.77 var(--mono);tab-size:2;padding:14px 16px}
-#code.yaml{padding:12px 0;counter-reset:line}
+#code.text,#code.yaml{padding:12px 0;counter-reset:line}
 .line{display:block;white-space:pre-wrap;overflow-wrap:anywhere;padding:0 13px 0 48px;position:relative;counter-increment:line}
 .line:before{content:counter(line);position:absolute;left:0;top:0;width:32px;text-align:right;color:#9aa6b6;user-select:none;font-size:11px}
 .hit{display:flex;align-items:center;padding:7px 4px;font:13px/1.5 var(--mono);text-align:left;gap:10px;width:100%;border-bottom:1px solid #eff2f7;overflow-wrap:anywhere}
@@ -119,7 +119,7 @@ dialog::backdrop{background:#0e1932cc}
   <div class="workspace">
     <section>
       <div class="tools">
-        <div class="row"><button type="button" data-tab="yaml">压缩 YAML</button><button type="button" data-tab="json">完整 JSON</button><button type="button" data-tab="nodes">查找节点</button><button hidden type="button" data-tab="points" id="points">点击对照</button></div>
+        <div class="row"><button type="button" data-tab="text">紧凑文本</button><button type="button" data-tab="yaml">压缩 YAML</button><button type="button" data-tab="json">完整 JSON</button><button type="button" data-tab="nodes">查找节点</button><button hidden type="button" data-tab="points" id="points">点击对照</button></div>
         <button type="button" id="save"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 1v9m-4-4 4 4 4-4M2 10v4h12v-4"/></svg>下载</button>
       </div>
       <pre id="code"></pre>
@@ -149,7 +149,7 @@ const links = [];
 const escapeHtml = str => String(str).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const check = '<svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7" stroke="#14946b" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="none"/></svg>';
 const ids = new Map(), parents = new Map();
-let current, key, selected, tab = 'yaml';
+let current, key, selected, tab = 'text';
 $('device').textContent = `${device}  ·  ${os ?? `Android API ${api}`}`;
 $('date').textContent = new Date(cases[0].states[0].full.capturedAt).toLocaleString('zh-CN',{hour12:false,timeZone:'Asia/Shanghai'});
 if (environment) $('device').title = `macOS ${environment.system} · ${environment.xcode} · 最低部署目标 ${environment.minOS}`;
@@ -198,13 +198,13 @@ function index(nodes,parent) {
 function ref(id) {
   return ids.has(id) ? `<button type="button" class="ref" data-ref="${id}">@${id}</button>` : `@${id}`;
 }
-function yamlMarkup(text) {
+function treeMarkup(text) {
   return text.trimEnd().split('\n').map(line => {
     if (line.startsWith('snapshotPath: ')) {
       const file = current.filename;
       return `<span class="line"><span class="key">snapshotPath:</span> <button type="button" class="ref" data-path title="点击查看内嵌的完整 JSON">${escapeHtml(file)}</button></span>`;
     }
-    const html = escapeHtml(line).replace(/@\d+|"[^"]*"|\+\d+ \w+|\b(?:disabled|checked|selected|blocked|hidden|offscreen)\b|^\w+(?=:)/g,token => {
+    const html = escapeHtml(line).replace(/"(?:\\.|[^"\\])*"|@\d+|\+\d+ \w+|\b(?:disabled|checked|unchecked|selected|focused|scrollable|blocked|hidden|offscreen)\b|^\w+(?=:)/g,token => {
       if (token.startsWith('@')) return ref(Number(token.slice(1)));
       const cls = token.startsWith('"') ? 'string' : token.startsWith('+') ? 'meta' : line.startsWith(`${token}:`) ? 'key' : 'state';
       return `<span class="${cls}">${token}</span>`;
@@ -279,9 +279,9 @@ function showTab(next) {
   const code = $('code');
   code.hidden = tab==='nodes';
   $('nodes').hidden = tab!=='nodes';
-  $('save').textContent = tab==='yaml'?'下载 YAML':'下载 JSON';
+  $('save').textContent = tab==='text' ? '下载 TXT' : tab==='yaml' ? '下载 YAML' : '下载 JSON';
   code.className = tab;
-  if (tab==='yaml') code.innerHTML = yamlMarkup(current.yaml);
+  if (tab==='text' || tab==='yaml') code.innerHTML = treeMarkup(current[tab]);
   if (tab==='json') code.textContent = JSON.stringify(current.full,null,2).replace(/^ {36,}/gm,' '.repeat(36));
   if (tab==='points') {
     const gestures = current.key === 'gestures';
@@ -398,7 +398,7 @@ function render() {
   const names = {view:'View', compose:'Compose', flutter:'Flutter'};
   $('stats').textContent = [full.snapshotId, `${nodes.length} 个节点`, ...Array.from(origins,([origin,count])=>`${names[origin] || origin} ${count}`)].join(' · ');
   $('query').value = '';
-  showTab(current.touches?.length ? 'points' : 'yaml');
+  showTab(tab==='points' && !current.touches?.length ? 'text' : tab);
   fitScreen();
 }
 function download(url,filename) {
@@ -408,10 +408,13 @@ function download(url,filename) {
   a.click();
 }
 $('save').onclick = () => {
-  const yaml = tab==='yaml';
-  const content = tab==='points' ? current.touches : current.full;
-  const url = URL.createObjectURL(new Blob([yaml ? current.yaml : JSON.stringify(content)],{type:yaml?'application/yaml':'application/json'}));
-  download(url, yaml ? `${key}.yml` : tab==='points' ? `${key}-hits.json` : current.filename);
+  const [content, filename, type] =
+    tab==='text' ? [current.text, `${key}.txt`, 'text/plain;charset=utf-8'] :
+    tab==='yaml' ? [current.yaml, `${key}.yml`, 'application/yaml'] :
+    tab==='points' ? [JSON.stringify(current.touches), `${key}-hits.json`, 'application/json'] :
+    [JSON.stringify(current.full), current.filename, 'application/json'];
+  const url = URL.createObjectURL(new Blob([content],{type}));
+  download(url, filename);
   setTimeout(()=>URL.revokeObjectURL(url),2000);
 };
 $('png').onclick = () => download($('image').src,`${key}.png`);

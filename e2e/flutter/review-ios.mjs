@@ -34,7 +34,7 @@ if (reportArg) {
 const cases = flutterCases(samples, "ios");
 
 const output = join(dir, `../mobileuse-flutter-ios-${osVersion}-review.html`);
-writeReview(output, {
+await writeReview(output, {
   title: `Flutter UI 快照验收（${os}）`,
   device,
   os,

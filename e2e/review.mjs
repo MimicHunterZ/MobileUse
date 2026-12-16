@@ -4,7 +4,9 @@ import { basename, dirname, join } from "node:path";
 import { parse } from "yaml";
 import { checkSnapshotView } from "./snapshot.ts";
 
-export function writeReview(output, report) {
+export async function writeReview(output, report) {
+  // Device runners build mused after loading this module.
+  const { serializeTreeText, serializeTreeYaml } = await import("@mimichunterz/mobileuse-mused");
   const keys = new Set();
   assert(report.cases.length > 0, "Empty report");
   for (const item of report.cases) {
@@ -20,7 +22,11 @@ export function writeReview(output, report) {
       assert.equal(image.readUInt32BE(16), full.screen.width, key);
       assert.equal(image.readUInt32BE(20), full.screen.height, key);
       state.filename = basename(snapshotPath);
-      state.yaml = yaml.replace(/^snapshotPath: .*$/m, `snapshotPath: ${state.filename}`);
+      const { snapshotId, screen, tree: roots, pages, truncated } = full;
+      const raw = { screen, roots, pages, truncated };
+      const options = { snapshotPath: state.filename };
+      state.text = serializeTreeText(snapshotId, raw, options);
+      state.yaml = serializeTreeYaml(snapshotId, raw, options);
     }
   }
   const template = readFileSync(join(import.meta.dirname, "review.template.html"), "utf8");

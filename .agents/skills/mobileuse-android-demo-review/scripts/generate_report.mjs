@@ -272,7 +272,7 @@ async function captureAll(options) {
       await captureCase(item);
       console.log(`Captured ${item.id} ${item.title} (${item.states.length})`);
     }
-    writeReview(output, {
+    await writeReview(output, {
       title: "Android UI 快照验收",
       device,
       api: adb(device, "shell", "getprop", "ro.build.version.sdk").trim(),
