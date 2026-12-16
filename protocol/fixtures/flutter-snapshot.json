@@ -463,5 +463,13 @@
       },
       "parentId": 1
     }
+  ],
+  "invalidNodeOverrides": [
+    { "id": 1.9 },
+    { "visibility": { "kind": "blocked", "byId": 2.5, "byName": "AbsorbPointer" } },
+    { "visibility": { "kind": "offscreen", "direction": "diagonal" } },
+    { "state": { "enabled": true, "focused": 1 } },
+    { "text": false },
+    { "ext": [] }
   ]
 }

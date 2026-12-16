@@ -1,5 +1,6 @@
 package io.github.mimichunterz.mobileuse.flutter
 
+import io.github.mimichunterz.mobileuse.protocol.JsonArray
 import io.github.mimichunterz.mobileuse.protocol.JsonBool
 import io.github.mimichunterz.mobileuse.protocol.JsonCodec
 import io.github.mimichunterz.mobileuse.protocol.JsonNumber
@@ -23,10 +24,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FlutterChannelTest {
-    private fun loadNestedFixtureJson(): String {
+    private fun loadFixture(): JsonObject {
         val file = File(requireNotNull(System.getProperty("mobileuse.flutterSnapshotFixture")))
-        val fixture = JsonCodec.asObject(JsonCodec.parse(file.readText()), "fixture")
-        return JsonCodec.stringify(fixture.require("nested", "fixture"))
+        return JsonCodec.asObject(JsonCodec.parse(file.readText()), "fixture")
     }
 
     private fun assertSnapshotReferences(roots: List<RawNode>) {
@@ -47,7 +47,7 @@ class FlutterChannelTest {
 
     @Test
     fun `decodeTree decodes shared Flutter snapshot fixture into RawNode hierarchy`() {
-        val roots = decodeTree(loadNestedFixtureJson())
+        val roots = decodeTree(JsonCodec.stringify(loadFixture().require("nested", "fixture")))
         assertSnapshotReferences(roots)
         assertEquals(1, roots.size)
 
@@ -140,6 +140,19 @@ class FlutterChannelTest {
         assertEquals(42, (ext["platformViewId"] as? JsonNumber)?.toInt())
         val clipRect = Rect.fromJson(assertIs<JsonObject>(ext["clipRect"]))
         assertEquals(Rect(0.0, 0.0, 1080.0, 1920.0), clipRect)
+    }
+
+    @Test
+    fun `decodeTree rejects invalid fields in shared Flutter nodes`() {
+        val fixture = loadFixture()
+        val rows = JsonCodec.asArray(fixture.require("flat", "fixture"), "flat")
+        val root = JsonCodec.asObject(rows.items.first(), "root")
+        val overrides = JsonCodec.asArray(fixture.require("invalidNodeOverrides", "fixture"), "invalidNodeOverrides")
+        for (fields in overrides.items) {
+            val node = JsonObject(root.entries + JsonCodec.asObject(fields, "fields").entries)
+            val json = JsonCodec.stringify(JsonArray(listOf(node)))
+            assertFailsWith<ProtocolDecodeException>("$fields") { decodeTree(json) }
+        }
     }
 
     @Test

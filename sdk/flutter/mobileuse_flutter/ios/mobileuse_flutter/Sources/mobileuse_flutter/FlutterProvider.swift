@@ -160,8 +160,7 @@ final class FlutterProvider: NodeProvider {
                 }
 
                 var nested = convertedChildren ?? []
-                let platformId = Self.int64Value(node.ext?["platformViewId"])
-                if let platformId {
+                if case .int(let platformId) = node.ext?["platformViewId"] {
                     guard let nativeView = MobileUseFlutterPlatformViewForId(engine, platformId) else {
                         throw CaptureError(.internal, "Flutter platform view \(platformId) unavailable")
                     }
@@ -239,17 +238,6 @@ final class FlutterProvider: NodeProvider {
     private static func propagateVisibility(_ inherited: NodeVisibility, to root: RawNode) -> RawNode {
         root.mapSubtree { node, children in
             node.replacing(visibility: .some(node.visibility ?? inherited), children: .some(children))
-        }
-    }
-
-    private static func int64Value(_ value: JsonValue?) -> Int64? {
-        switch value {
-        case .int(let n):
-            return n
-        case .double(let d) where d.isFinite:
-            return Int64(d)
-        default:
-            return nil
         }
     }
 
