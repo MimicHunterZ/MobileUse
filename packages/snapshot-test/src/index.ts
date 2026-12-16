@@ -54,6 +54,9 @@ export function assertSnapshotIntegrity(full: { tree: RawNode[]; pages?: PageNod
     if (visibility?.kind === "blocked") {
       assert(nodes.has(visibility.byId), `@${id}: invalid visibility.byId @${visibility.byId}`);
     }
+    for (const byId of ext?.touch?.blockerIds ?? []) {
+      assert(nodes.has(byId), `@${id}: invalid touch blocker @${byId}`);
+    }
     for (const { byId } of ext?.occlusion?.blockers ?? []) {
       assert(nodes.has(byId), `@${id}: invalid occlusion blocker @${byId}`);
     }

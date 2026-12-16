@@ -30,6 +30,8 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 - 排队或查找 App 期间取消刷新，当前引用仍有效；一旦开始向 SDK 请求采集，旧引用立即作废，之后取消或失败均不恢复原快照。App 断连后旧引用失效，重连后编号继续递增；`mused` 重启后计数器重置，需重新采集。
 - 每次完整采集在压缩与限深前写入 `$MUSE_HOME/artifacts/tree-<毫秒时间戳>-<UUID>.json`（`MUSE_HOME` 默认 `~/.mobileuse`）。目录按时间保留最近 20 份文件并额外保护各 App 当前快照文件；历史文件仅作查阅，不可恢复已失效引用。
 
+[引用点击](tap.md)与 `find` 使用同一份完整树。若滚动、展开菜单或切换页面可能改变目标位置，需要最新坐标时执行无引用的 `muse tree`，再从新快照选择引用。仅展开旧引用或重复搜索不会更新位置。
+
 ## 3. 压缩与深度
 
 节点分类、布局折叠、可见性、计数、限深与按引用展开规则见[单次快照压缩](../architecture/tree-compression.md)。
@@ -76,6 +78,12 @@ DecorView @337 +1 hidden
 | `expand`、`collapse`、`dismiss` | 展开、收起、关闭。按框架实际声明输出 |
 
 iOS 无障碍节点的 `ext.geometry=unavailable` 表示没有有效屏幕矩形，零矩形只用于表示空区域，不能据此选取触摸点。
+
+### Android 触摸区域
+
+完整 JSON 中的 `ext.touch` 按需记录裁剪后的矩形 `clip`、覆盖或独立子动作的编号 `blockerIds`。窗口根还记录显示屏、触摸能力和焦点模态状态。旋转变换使用屏幕坐标的 `ext.hitPath`，`clipsChildren` 表示该路径同时裁剪子节点。编号与节点使用同一份快照的全局编号。单独展开目标时，相关控件可能在子树外。
+
+`visibility.blocked` 保留原有提示语义。普通控件的覆盖只影响[落点选择](tap.md#快照定位)。仅有中心遮挡提示时，其他覆盖区域可能缺失。
 
 ### iOS 遮挡证据
 

@@ -789,6 +789,252 @@ public enum NodeVisibility: Codable, Equatable, Sendable {
     }
 }
 
+public struct HitPathM: Codable, Equatable, Sendable {
+    public let verb: String
+    public let coords: [Double]
+
+    public init(
+        coords: [Double]
+    ) {
+        self.verb = "M"
+        self.coords = coords
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case verb
+        case coords
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_verb = try container.decode(String.self, forKey: .verb)
+        guard decoded_verb == "M" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .verb,
+                in: container,
+                debugDescription: "Expected HitPathM.verb == 'M', got '\(decoded_verb)'"
+            )
+        }
+        self.verb = decoded_verb
+        self.coords = try container.decode([Double].self, forKey: .coords)
+    }
+}
+
+public struct HitPathL: Codable, Equatable, Sendable {
+    public let verb: String
+    public let coords: [Double]
+
+    public init(
+        coords: [Double]
+    ) {
+        self.verb = "L"
+        self.coords = coords
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case verb
+        case coords
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_verb = try container.decode(String.self, forKey: .verb)
+        guard decoded_verb == "L" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .verb,
+                in: container,
+                debugDescription: "Expected HitPathL.verb == 'L', got '\(decoded_verb)'"
+            )
+        }
+        self.verb = decoded_verb
+        self.coords = try container.decode([Double].self, forKey: .coords)
+    }
+}
+
+public struct HitPathQ: Codable, Equatable, Sendable {
+    public let verb: String
+    public let coords: [Double]
+
+    public init(
+        coords: [Double]
+    ) {
+        self.verb = "Q"
+        self.coords = coords
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case verb
+        case coords
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_verb = try container.decode(String.self, forKey: .verb)
+        guard decoded_verb == "Q" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .verb,
+                in: container,
+                debugDescription: "Expected HitPathQ.verb == 'Q', got '\(decoded_verb)'"
+            )
+        }
+        self.verb = decoded_verb
+        self.coords = try container.decode([Double].self, forKey: .coords)
+    }
+}
+
+public struct HitPathC: Codable, Equatable, Sendable {
+    public let verb: String
+    public let coords: [Double]
+
+    public init(
+        coords: [Double]
+    ) {
+        self.verb = "C"
+        self.coords = coords
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case verb
+        case coords
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_verb = try container.decode(String.self, forKey: .verb)
+        guard decoded_verb == "C" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .verb,
+                in: container,
+                debugDescription: "Expected HitPathC.verb == 'C', got '\(decoded_verb)'"
+            )
+        }
+        self.verb = decoded_verb
+        self.coords = try container.decode([Double].self, forKey: .coords)
+    }
+}
+
+public struct HitPathZ: Codable, Equatable, Sendable {
+    public let verb: String
+    public let coords: [Double]
+
+    public init(
+        coords: [Double]
+    ) {
+        self.verb = "Z"
+        self.coords = coords
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case verb
+        case coords
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_verb = try container.decode(String.self, forKey: .verb)
+        guard decoded_verb == "Z" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .verb,
+                in: container,
+                debugDescription: "Expected HitPathZ.verb == 'Z', got '\(decoded_verb)'"
+            )
+        }
+        self.verb = decoded_verb
+        self.coords = try container.decode([Double].self, forKey: .coords)
+    }
+}
+
+public enum HitPathElement: Codable, Equatable, Sendable {
+    case m(HitPathM)
+    case l(HitPathL)
+    case q(HitPathQ)
+    case c(HitPathC)
+    case z(HitPathZ)
+
+    private enum DiscriminatorKeys: String, CodingKey {
+        case verb
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: DiscriminatorKeys.self)
+        let tag = try container.decode(String.self, forKey: .verb)
+        switch tag {
+        case "M":
+            self = .m(try HitPathM(from: decoder))
+        case "L":
+            self = .l(try HitPathL(from: decoder))
+        case "Q":
+            self = .q(try HitPathQ(from: decoder))
+        case "C":
+            self = .c(try HitPathC(from: decoder))
+        case "Z":
+            self = .z(try HitPathZ(from: decoder))
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .verb,
+                in: container,
+                debugDescription: "Unknown HitPathElement.verb: \(tag)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .m(let value):
+            try value.encode(to: encoder)
+        case .l(let value):
+            try value.encode(to: encoder)
+        case .q(let value):
+            try value.encode(to: encoder)
+        case .c(let value):
+            try value.encode(to: encoder)
+        case .z(let value):
+            try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct HitPath: Codable, Equatable, Sendable {
+    public let clip: Rect
+    public let evenOdd: Bool
+    public let elements: [HitPathElement]
+
+    public init(
+        clip: Rect,
+        evenOdd: Bool,
+        elements: [HitPathElement]
+    ) {
+        self.clip = clip
+        self.evenOdd = evenOdd
+        self.elements = elements
+    }
+}
+
+public struct TouchGeometry: Codable, Equatable, Sendable {
+    public let clip: Rect?
+    public let blockerIds: [Int]?
+    public let clipsChildren: Bool?
+    public let windowDisplayId: Int?
+    public let windowTouchable: Bool?
+    public let windowModal: Bool?
+
+    public init(
+        clip: Rect? = nil,
+        blockerIds: [Int]? = nil,
+        clipsChildren: Bool? = nil,
+        windowDisplayId: Int? = nil,
+        windowTouchable: Bool? = nil,
+        windowModal: Bool? = nil
+    ) {
+        self.clip = clip
+        self.blockerIds = blockerIds
+        self.clipsChildren = clipsChildren
+        self.windowDisplayId = windowDisplayId
+        self.windowTouchable = windowTouchable
+        self.windowModal = windowModal
+    }
+}
+
 public struct RawNode: Codable, Equatable, Sendable {
     public let id: Int
     public let className: String

@@ -59,14 +59,15 @@ function scaleNode(node: RawNode, scale: number): RawNode {
   const { children: _ignored, ...rest } = node;
   const out: RawNode = { ...rest, bounds: scaleRect(node.bounds, scale) };
   if (!out.ext) return out;
-  const { occlusion, hitPath, actionParams } = out.ext;
+  const { occlusion, hitPath, actionParams, touch } = out.ext;
   const gesture = gestureBinding(out);
   const validActionParams =
     actionParams && checkSchema<ActionParams>(ActionParamsSchema, actionParams)
       ? actionParams
       : undefined;
-  if (!occlusion && !hitPath && !gesture && !validActionParams) return out;
+  if (!touch?.clip && !occlusion && !hitPath && !gesture && !validActionParams) return out;
   out.ext = { ...out.ext };
+  if (touch?.clip) out.ext.touch = { ...touch, clip: scaleRect(touch.clip, scale) };
   if (occlusion) {
     out.ext.occlusion = {
       ...occlusion,

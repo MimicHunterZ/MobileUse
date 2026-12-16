@@ -41,6 +41,13 @@ class ReferenceTapActivity : Activity() {
             }
         }
         content.addView(remove)
+        for (name in listOf("First", "Second")) {
+            content.addView(Button(this).apply {
+                text = name
+                setOnClickListener { log.append(" $name") }
+            })
+        }
+        content.addView(Button(this).apply { text = "Empty" }, LinearLayout.LayoutParams(0, 0))
         content.addView(log)
         setContentView(content)
     }

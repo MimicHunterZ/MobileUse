@@ -215,6 +215,8 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 ## 6. 引用与快照生命周期
 
+[引用点击](../commands/tap.md)从完整树读取[几何证据](ui-input.md#快照几何证据)。Android View 的裁剪、路径和覆盖关系随节点同代发布。关联编号与节点一起换算，区域和路径在发布前统一为屏幕 px。
+
 [Registry](../../packages/mused/src/registry.ts) 按 `<deviceId>/<appId>` 管理 [SnapshotStore](../../packages/mused/src/snapshot-store.ts)。每个实例负责该 App 的刷新、发布、引用查询与失效，内部的 [RefSpace](../../packages/mused/src/ref-space.ts) 管理编号区间和连接归属。
 
 [server.ts](../../packages/mused/src/server.ts) 在请求出队时检查取消状态。`SnapshotStore` 在开始刷新前再次检查，覆盖等待 App 发现期间发生的取消。此前取消的请求保留当前快照。开始刷新后，先作废旧快照，再请求 SDK。

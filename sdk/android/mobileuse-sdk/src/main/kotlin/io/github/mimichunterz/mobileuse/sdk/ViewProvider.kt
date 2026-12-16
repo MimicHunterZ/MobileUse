@@ -1,8 +1,11 @@
 package io.github.mimichunterz.mobileuse.sdk
 
+import android.graphics.RectF
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.MountedView
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
 import io.github.mimichunterz.mobileuse.core.NodeHandle
@@ -19,6 +22,7 @@ import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibility
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.RawNode
+import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
 import java.lang.ref.WeakReference
 
 /**
@@ -28,6 +32,8 @@ internal class ViewProvider(
     private val delegates: List<NodeProvider>,
     private val adapters: List<NodeAdapter<*>>,
 ) : NodeProvider {
+    private val customTouch = mutableMapOf<Class<*>, Boolean>()
+
     override val id: String = "view"
     override val priority: Int = 0
 
@@ -134,14 +140,24 @@ internal class ViewProvider(
         }
 
         if (label == text) label = null
-        val current = traversal.copy(accumulatedAlpha = effectiveAlpha)
+        val clipRect = view.clipBounds?.let { traversal.clipRect.intersect(geometry.map(RectF(it))) } ?: traversal.clipRect
+        val current = traversal.copy(clipRect = clipRect, accumulatedAlpha = effectiveAlpha)
         val intercepts = isTouchBlockingCandidate(view)
         val checkOverlay = fields.actions.isNotEmpty() || intercepts || (view is TextView && !text.isNullOrEmpty())
         val visibility = current.visibility(boundsRect, checkOverlay, ctx.registry)
         val childrenNodes = ArrayList<RawNode>()
         val above = mutableListOf<OverlayBlocker>()
         if (visibility !is NodeVisibilityHidden && ctx.isActive()) {
-            val clip = if (view is ViewGroup && !view.clipChildren) current.clipRect else current.clipRect.intersect(boundsRect)
+            var clip = if (view is ViewGroup && !view.clipChildren) current.clipRect else current.clipRect.intersect(boundsRect)
+            if (view is ViewGroup && view.clipToPadding &&
+                (view.paddingLeft or view.paddingTop or view.paddingRight or view.paddingBottom) != 0
+            ) {
+                val padding = RectF(
+                    view.paddingLeft.toFloat(), view.paddingTop.toFloat(),
+                    (view.width - view.paddingRight).toFloat(), (view.height - view.paddingBottom).toFloat(),
+                )
+                clip = clip.intersect(geometry.map(padding))
+            }
             val next = current.copy(
                 clipRect = clip,
                 scrollBounds = if (scrollable) boundsRect else current.scrollBounds,
@@ -151,7 +167,11 @@ internal class ViewProvider(
             )
             if (view is ViewGroup) {
                 val children = Array(view.childCount) { view.getChildAt(it) }
-                val drawOrder = orderIndicesByDrawZ(FloatArray(children.size) { children[it].z })
+                val drawOrder = try {
+                    view.touchOrder()
+                } catch (_: MobileUseException) {
+                    orderIndicesByDrawZ(FloatArray(children.size) { children[it].z })
+                }
                 val nodes = arrayOfNulls<RawNode>(children.size)
                 for (pos in drawOrder.indices.reversed()) {
                     if (!ctx.isActive()) break
@@ -171,7 +191,39 @@ internal class ViewProvider(
             }
         }
 
-        traversal.publishBlockers(boundsRect.intersect(current.clipRect), simpleName, id, intercepts, above)
+        val visible = boundsRect.intersect(current.clipRect)
+        val isWindow = view.parent !is View && view.rootView === view
+        val path = geometry.hitPath(view, visible)
+        if (path != null) {
+            if (ext == null) ext = mutableMapOf()
+            ext["hitPath"] = path.toJson()
+        }
+        val clipped = visible.takeIf { path == null && !it.empty && it != boundsRect }
+        val clipsChildren = path != null && view is ViewGroup && view.clipChildren
+        val blockers = if (visible.empty) null else buildList {
+            fun collect(candidates: List<OverlayBlocker>) {
+                for (candidate in candidates) {
+                    val area = candidate.bounds
+                    if (area.left < visible.right && visible.left < area.right &&
+                        area.top < visible.bottom && visible.top < area.bottom
+                    ) add(candidate.resolveId(ctx.registry))
+                }
+            }
+            collect(current.overlayBlockers)
+            if (intercepts) collect(above)
+        }.takeIf { it.isNotEmpty() }
+        if (isWindow || clipped != null || blockers != null || clipsChildren) {
+            if (ext == null) ext = mutableMapOf()
+            ext["touch"] = TouchGeometry(
+                clip = clipped?.toRect(),
+                blockerIds = blockers,
+                clipsChildren = true.takeIf { clipsChildren },
+                windowDisplayId = if (isWindow) view.display?.displayId else null,
+                windowTouchable = if (isWindow) WindowRoots.touchable(view) else null,
+                windowModal = if (isWindow) view.hasWindowFocus() && WindowRoots.isModalWindow(view) else null,
+            ).toJson()
+        }
+        traversal.publishBlockers(visible, simpleName, id, intercepts, above)
         return RawNode(
             id = id,
             className = className,
@@ -197,7 +249,12 @@ internal class ViewProvider(
         return view.visibility == View.VISIBLE &&
             view.width > 0 &&
             view.height > 0 &&
-            (view.isClickable || view.isLongClickable || TouchListenerLookup.hasListener(view))
+            (view.isClickable || view.isLongClickable || view.isContextClickable ||
+                TouchListenerLookup.hasListener(view) || customTouch.getOrPut(view.javaClass) {
+                    listOf("dispatchTouchEvent", "onTouchEvent").any {
+                        view.javaClass.getMethod(it, MotionEvent::class.java).declaringClass.classLoader !== View::class.java.classLoader
+                    }
+                })
     }
 
     private fun snapshotVirtualNode(

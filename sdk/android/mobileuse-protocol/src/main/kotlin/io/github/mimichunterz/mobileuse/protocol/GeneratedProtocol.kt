@@ -961,6 +961,208 @@ public sealed interface NodeVisibility {
     }
 }
 
+public data class HitPathM(
+    public val coords: List<Double>
+) : HitPathElement {
+    public val verb: String = "M"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["verb"] = JsonString("M")
+        map["coords"] = JsonArray(coords.map { item -> JsonNumber.of(item) })
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): HitPathM {
+            val obj = JsonCodec.asObject(value, "HitPathM")
+            val actualVerb = JsonCodec.asString(obj.require("verb", "HitPathM"), "HitPathM.verb")
+            if (actualVerb != "M") {
+                throw ProtocolDecodeException("Expected HitPathM.verb == 'M', got '$actualVerb'")
+            }
+            return HitPathM(
+                coords = JsonCodec.asArray(obj.require("coords", "HitPathM"), "HitPathM.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathM.coords[]") }
+            )
+        }
+    }
+}
+
+public data class HitPathL(
+    public val coords: List<Double>
+) : HitPathElement {
+    public val verb: String = "L"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["verb"] = JsonString("L")
+        map["coords"] = JsonArray(coords.map { item -> JsonNumber.of(item) })
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): HitPathL {
+            val obj = JsonCodec.asObject(value, "HitPathL")
+            val actualVerb = JsonCodec.asString(obj.require("verb", "HitPathL"), "HitPathL.verb")
+            if (actualVerb != "L") {
+                throw ProtocolDecodeException("Expected HitPathL.verb == 'L', got '$actualVerb'")
+            }
+            return HitPathL(
+                coords = JsonCodec.asArray(obj.require("coords", "HitPathL"), "HitPathL.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathL.coords[]") }
+            )
+        }
+    }
+}
+
+public data class HitPathQ(
+    public val coords: List<Double>
+) : HitPathElement {
+    public val verb: String = "Q"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["verb"] = JsonString("Q")
+        map["coords"] = JsonArray(coords.map { item -> JsonNumber.of(item) })
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): HitPathQ {
+            val obj = JsonCodec.asObject(value, "HitPathQ")
+            val actualVerb = JsonCodec.asString(obj.require("verb", "HitPathQ"), "HitPathQ.verb")
+            if (actualVerb != "Q") {
+                throw ProtocolDecodeException("Expected HitPathQ.verb == 'Q', got '$actualVerb'")
+            }
+            return HitPathQ(
+                coords = JsonCodec.asArray(obj.require("coords", "HitPathQ"), "HitPathQ.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathQ.coords[]") }
+            )
+        }
+    }
+}
+
+public data class HitPathC(
+    public val coords: List<Double>
+) : HitPathElement {
+    public val verb: String = "C"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["verb"] = JsonString("C")
+        map["coords"] = JsonArray(coords.map { item -> JsonNumber.of(item) })
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): HitPathC {
+            val obj = JsonCodec.asObject(value, "HitPathC")
+            val actualVerb = JsonCodec.asString(obj.require("verb", "HitPathC"), "HitPathC.verb")
+            if (actualVerb != "C") {
+                throw ProtocolDecodeException("Expected HitPathC.verb == 'C', got '$actualVerb'")
+            }
+            return HitPathC(
+                coords = JsonCodec.asArray(obj.require("coords", "HitPathC"), "HitPathC.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathC.coords[]") }
+            )
+        }
+    }
+}
+
+public data class HitPathZ(
+    public val coords: List<Double>
+) : HitPathElement {
+    public val verb: String = "Z"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["verb"] = JsonString("Z")
+        map["coords"] = JsonArray(coords.map { item -> JsonNumber.of(item) })
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): HitPathZ {
+            val obj = JsonCodec.asObject(value, "HitPathZ")
+            val actualVerb = JsonCodec.asString(obj.require("verb", "HitPathZ"), "HitPathZ.verb")
+            if (actualVerb != "Z") {
+                throw ProtocolDecodeException("Expected HitPathZ.verb == 'Z', got '$actualVerb'")
+            }
+            return HitPathZ(
+                coords = JsonCodec.asArray(obj.require("coords", "HitPathZ"), "HitPathZ.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathZ.coords[]") }
+            )
+        }
+    }
+}
+
+public sealed interface HitPathElement {
+    public fun toJson(): JsonObject
+
+    public companion object {
+        public fun fromJson(value: JsonValue): HitPathElement {
+            val obj = JsonCodec.asObject(value, "HitPathElement")
+            return when (val tag = JsonCodec.asString(obj.require("verb", "HitPathElement"), "HitPathElement.verb")) {
+                "M" -> HitPathM.fromJson(obj)
+                "L" -> HitPathL.fromJson(obj)
+                "Q" -> HitPathQ.fromJson(obj)
+                "C" -> HitPathC.fromJson(obj)
+                "Z" -> HitPathZ.fromJson(obj)
+                else -> throw ProtocolDecodeException("Unknown HitPathElement.verb: $tag")
+            }
+        }
+    }
+}
+
+public data class HitPath(
+    public val clip: Rect,
+    public val evenOdd: Boolean,
+    public val elements: List<HitPathElement>
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["clip"] = clip.toJson()
+        map["evenOdd"] = JsonBool(evenOdd)
+        map["elements"] = JsonArray(elements.map { item -> item.toJson() })
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): HitPath {
+            val obj = JsonCodec.asObject(value, "HitPath")
+            return HitPath(
+                clip = Rect.fromJson(obj.require("clip", "HitPath")),
+                evenOdd = JsonCodec.asBoolean(obj.require("evenOdd", "HitPath"), "HitPath.evenOdd"),
+                elements = JsonCodec.asArray(obj.require("elements", "HitPath"), "HitPath.elements").items.map { item -> HitPathElement.fromJson(item) }
+            )
+        }
+    }
+}
+
+public data class TouchGeometry(
+    public val clip: Rect? = null,
+    public val blockerIds: List<Int>? = null,
+    public val clipsChildren: Boolean? = null,
+    public val windowDisplayId: Int? = null,
+    public val windowTouchable: Boolean? = null,
+    public val windowModal: Boolean? = null
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        clip?.let { map["clip"] = it.toJson() }
+        blockerIds?.let { map["blockerIds"] = JsonArray(it.map { item -> JsonNumber.of(item) }) }
+        clipsChildren?.let { map["clipsChildren"] = JsonBool(it) }
+        windowDisplayId?.let { map["windowDisplayId"] = JsonNumber.of(it) }
+        windowTouchable?.let { map["windowTouchable"] = JsonBool(it) }
+        windowModal?.let { map["windowModal"] = JsonBool(it) }
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): TouchGeometry {
+            val obj = JsonCodec.asObject(value, "TouchGeometry")
+            return TouchGeometry(
+                clip = obj.entries["clip"]?.takeUnless { it is JsonNull }?.let { Rect.fromJson(it) },
+                blockerIds = obj.entries["blockerIds"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "TouchGeometry.blockerIds").items.map { item -> JsonCodec.asInt(item, "TouchGeometry.blockerIds[]") } },
+                clipsChildren = obj.entries["clipsChildren"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "TouchGeometry.clipsChildren") },
+                windowDisplayId = obj.entries["windowDisplayId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "TouchGeometry.windowDisplayId") },
+                windowTouchable = obj.entries["windowTouchable"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "TouchGeometry.windowTouchable") },
+                windowModal = obj.entries["windowModal"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "TouchGeometry.windowModal") }
+            )
+        }
+    }
+}
+
 public data class RawNode(
     public val id: Int,
     public val className: String,

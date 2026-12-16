@@ -14,25 +14,31 @@ muse unlock
 
 只接受一个目标。搜索条件留给 `find`。
 
-- `muse tap @12` 使用当前快照的完整树。已折叠或被深度参数省略的节点仍可操作。需要唯一的 App、当前 SDK 连接及定位能力。每次重新读取原 View 所在窗口与当前可见位置，不按旧坐标或相同文本查找替代控件。
+- `muse tap @12` 使用当前快照的完整树。已折叠或被深度参数省略的节点仍可操作。需要唯一的 App 和原快照所属的 SDK 连接。只支持读树的 SDK 也可以使用几何明确的节点。
 - `muse tap 540,1200` 使用全屏坐标，以当前方向的屏幕左上角为原点，单位为 px。横纵坐标可用非负整数或小数，必须分别小于屏幕宽度和高度。无需扣除系统栏或换算密度。
 - 支持[全局选项和环境变量](../cli.md#2-全局参数与环境变量)。`--app` 或 `MUSE_APP` 将操作限定到设备上已连接的 Debug App，可用 `muse apps` 返回的目标，多进程时指定 `<appId>:<pid>`。发送前检查焦点窗口归属。显式坐标保持原落点。
-- 当前不支持 `--trace`。额外参数、目标格式错误、越界或准备期间屏幕方向与尺寸变化返回 `INVALID_ARGS`。设备锁无效返回 `LOCK_REQUIRED`，找不到应用返回 `NOT_FOUND`，多进程冲突返回 `AMBIGUOUS`，应用未处于前台返回 `APP_NOT_FOREGROUND`。参见[退出码](../cli.md#5-输出与退出码)。
+- 当前不支持 `--trace`。额外参数、目标格式错误、越界、引用快照与设备的屏幕参数不符或准备期间方向与尺寸变化返回 `INVALID_ARGS`。设备锁无效返回 `LOCK_REQUIRED`，找不到应用返回 `NOT_FOUND`，多进程冲突返回 `AMBIGUOUS`，应用未处于前台返回 `APP_NOT_FOREGROUND`。参见[退出码](../cli.md#5-输出与退出码)。
 
-按引用时，SDK 根据目标当前几何、祖先裁剪、窗口、系统栏和键盘确定有效区域。优先避开同窗口普通覆盖层、触摸监听器和独立子控件，部分露出时可使用窄边。普通控件完全覆盖时点击原有效区域中心，中心落在孔洞或区域外时取区域内的点。始终只发送一次。显式坐标不参与选点。
+## 快照定位
+
+按 [ADR 0013](../adr/0013-snapshot-target-resolution.md)，`mused` 使用采集时的边界、裁剪、变换和遮挡证据，结合当前屏幕、系统栏、键盘和窗口触摸区域确定有效位置。操作不会向应用请求 `ui.prepareTap`、命中测试或新快照。
+
+页面稳定时可以连续复用多个引用。控件移动、移除或同名替换后，旧引用仍可能点到原位置上的其他控件。滚动、重排或切换页面后，需要新位置时先完整执行 `muse tree`，再使用新引用。重复搜索或展开旧引用不会刷新位置。
+
+优先避开同窗口普通覆盖层、触摸监听器和独立子控件，部分露出时可使用窄边。普通控件完全覆盖时点击原有效区域中心，中心落在孔洞或区域外时取区域内的点。始终只发送一次。显式坐标不参与选点。
 
 例如，点击导航项文字的引用，透明兄弟层可能收到点击并触发导航。加载遮罩也可能接走输入，禁用控件可能不触发回调。快照的 `blocked` 提示仍然保留。需要确认业务效果时检查页面变化。取舍见 [ADR 0012](../adr/0012-reference-tap-occlusion.md)，列表复用后的身份判定见 [#55](https://github.com/MimicHunterZ/MobileUse/issues/55)。
 
 | 引用检查 | 错误 |
 |---|---|
 | 无当前快照、采集代次失效或连接已更换 | `STALE_REF` |
-| 当前不存在该编号，或原 View 已移除、离开原窗口 | `NOT_FOUND` |
+| 当前快照中不存在该编号 | `NOT_FOUND` |
 | 使用页面编号 | `INVALID_ARGS` |
-| 目标或依赖的根编号冲突，或 SDK 返回不匹配的位置 | `PROTOCOL_MISMATCH` |
-| 旧 SDK 缺少定位能力、框架目标尚未支持，或 View 当前无法可靠定位 | `UNSUPPORTED` |
+| 目标、窗口根或依赖编号冲突，或关联证据不一致 | `PROTOCOL_MISMATCH` |
+| 边界为空、隐藏、几何不足、仅有共享位置或窗口无法唯一匹配 | `UNSUPPORTED` |
 | 目标在屏幕或祖先视口外 | `OFFSCREEN` |
 | 确认没有可用触摸位置，例如焦点模态窗口阻断、窗口不可触摸或键盘完整覆盖 | `NOT_HITTABLE`，退出码 3，`error.message` 给出依据 |
-| 准备期间键盘区域变化，或其他窗口覆盖后无法可靠复核落点 | `UNSUPPORTED`，退出码 6 |
+| 准备期间触摸窗口、键盘或系统栏区域变化，或其他窗口覆盖后无法可靠复核落点 | `UNSUPPORTED`，退出码 6 |
 
 ## 结果
 
@@ -46,9 +52,9 @@ muse unlock
 
 ## 验证
 
-[遮挡示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[按需选点验证](../research/ui-input.md#android-遮挡与多窗口验证)。
+[遮挡示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[快照定位验证](../research/ui-input.md#android-快照定位与选点验证)。
 
-构建 Android Debug 示例后运行[端到端测试](../../e2e/android.test.ts)。A15 用窗口记录的按下坐标核对落点，用重新采集后的计数核对回调次数。[引用示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)连续点击移动按钮、移除按钮，再点击移动后的原控件。重采前对照原引用、快照编号和文件内容，重采后检查回调顺序。
+构建 Android Debug 示例后运行[端到端测试](../../e2e/android.test.ts)。A15 用窗口记录的按下坐标核对落点，用重新采集后的计数核对回调次数。[引用示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)先验证两个稳定引用的重复使用和 SDK 请求次数，再用移动、移除和同名替换对照冻结坐标。重采前核对原引用、快照编号和文件内容，重采后检查回调顺序和新落点。
 
 ```bash
 (cd sdk/android && ./gradlew :demo-app:assembleDebug)

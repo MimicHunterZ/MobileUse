@@ -53,7 +53,7 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 
 ### 基础 UI 操作设计
 
-下表为完整设计。当前支持 Android 的 `tap x,y` 和原生 View 的 `tap @ref`。对应[架构](architecture/ui-input.md)与[决策](adr/0011-device-input-and-snapshot-lifetime.md)分别说明执行过程和取舍。
+已实现 Android 的 `tap x,y` 和 `tap @ref`。引用点击按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表还列出后续命令和可选观测。详见[操作架构](architecture/ui-input.md)。
 
 | 规划语法 | 行为 |
 |---|---|
@@ -65,9 +65,11 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 
 **目标。** 使用 UI 节点引用（如 `@12`）或全屏坐标（如 `540,1200`）。页面引用和搜索参数 `--find`、`--id`、`--class`、`--exact` 不能直接传给操作命令。所有操作要求设备锁。按引用操作还需唯一确定 App 和 SDK 会话。坐标、无目标滑动和按键可仅指定设备锁，显式指定应用时仍核对前台归属。
 
+**定位。** `mused` 从当前完整快照解析引用并统一选点。点击、长按和按节点滑动共用几何来源。保留设备锁、连接和前台检查，比较采集与输入时的屏幕参数，结合可取得的系统占用区。按引用操作不会隐式调用 `tree` 或要求 `ui.prepareTap`。显式坐标保持原位置。
+
 **距离。** 省略起点时从屏幕中心滑动，指定坐标时保持原起点，指定节点时在当前可用区域内安排轨迹。`--distance` 默认 0.5。大于 0 且小于 1 的小数表示屏幕或节点可用区域沿该轴的比例，正整数表示 px。显式轨迹无法满足时返回 `INVALID_ARGS`，不静默缩短。
 
-**连续操作。** 操作不触发重采或整份快照失效。只要连接和目标仍有效，就能连续使用同一份快照的多个引用。`tree @ref` 和 `find` 仍读取操作前的冻结内容。需要查看最新状态时执行无引用的 `tree`，旧引用随完整刷新失效。断连和重启规则见[引用与文件](commands/tree.md#2-引用与文件)。
+**连续操作。** 操作不触发重采或整份快照失效。只要连接和快照仍有效，就能连续解析同一份记录中的多个引用。页面移动或控件销毁后，输入仍可能落在旧位置。`tree @ref` 和 `find` 仍读取操作前的冻结内容。需要最新布局时执行无引用的 `tree` 并改用新引用。旧引用随完整刷新失效。断连和重启规则见[引用与文件](commands/tree.md#2-引用与文件)。
 
 **返回结果。** `via` 表示实际输入后端。按引用操作带有原 `snapshotId` 和目标。结果区分未发送、可能已送达与已确认发送。超时、取消或误触后若输入可能生效，禁止自动重放。
 
@@ -92,7 +94,7 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 | 观察 | `muse props <@ref>` | 返回节点完整未压缩属性、物理像素 `bounds` 与 `ext`（[#6](https://github.com/MimicHunterZ/MobileUse/issues/6)、[#8](https://github.com/MimicHunterZ/MobileUse/issues/8)） |
 | 观察 | `muse screenshot [-o file]` | 全屏截图并返回文件路径。默认写入 `$MUSE_HOME/artifacts/`，由 `mused` 滚动清理。Android `FLAG_SECURE` 页面返回明确错误 |
 | 校验 | `muse assert <@ref\|--find T> [--exists\|--gone] [--text T] [--enabled] [--checked] [--visible] [--wait 5s]` | 多条件 AND 断言；`--gone` 以目标不存在通过；`--wait` 轮询直到成立 |
-| 校验 | `muse diff` | 界面变化对比，基线来源、身份匹配和参数待设计 |
+| 校验 | `muse diff` | 界面变化对比。基线、身份匹配、是否发布新快照及引用如何处理均待设计，基础输入不依赖此命令 |
 | 交互 | `muse type <text> [@ref] [--append] [--submit]` | 后续单独设计 SDK 语义输入，默认替换，支持追加和提交。指定节点时先聚焦，省略目标时使用当前焦点。 |
 | 深入 | `muse locate <@ref>` | 源码定位：页面归属、组件创建点及可选的历史修改调用栈（[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
 | 深入 | 原生对象探针与动态日志断点（命令待定） | 替代原 `muse eval`（[ADR 0008](adr/0008-drop-embedded-js-engine.md)），承接在线查改（[#34](https://github.com/MimicHunterZ/MobileUse/issues/34)）与 `mused` 托管自动放行断点（[ADR 0009](adr/0009-mused-managed-native-debugging.md)、[#36](https://github.com/MimicHunterZ/MobileUse/issues/36)） |

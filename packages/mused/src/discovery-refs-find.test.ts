@@ -21,12 +21,16 @@ import {
   parseDeviceLines,
   TrackDevicesParser,
 } from "./adb-backend.ts";
-import { keyboardRegions } from "./adb-input.ts";
+import { AdbInput, inputWindows, keyboardRegions } from "./adb-input.ts";
 import { findNodes } from "./find.ts";
 import { resolveMusePaths } from "./paths.ts";
 import { RefSpace } from "./ref-space.ts";
 import { Registry } from "./registry.ts";
 import { MusedServer } from "./server.ts";
+import { SnapshotIndex, SnapshotResolver } from "./snapshot-resolver.ts";
+import { selectTapPoint } from "./tap-point.ts";
+import type { TargetResolver } from "./target-resolver.ts";
+import { normalizeTreeToPixels } from "./tree-units.ts";
 
 const screen = {
   width: 1080,
@@ -112,21 +116,119 @@ describe("RefSpace", () => {
       roots: [
         node(1, { children: [node(2, { text: "alice" }), node(2, { text: "隐藏文案" }), node(3)] }),
         node(4, { children: [node(5)] }),
-        node(6, { children: [node(7)] }),
+        node(6, {
+          children: [
+            node(7),
+            node(9, { visibility: { kind: "blocked", byId: 2, byName: "duplicate" } }),
+            node(10, { ext: { touch: { blockerIds: [4] } } }),
+            node(11, { ext: { touch: { blockerIds: [99] } } }),
+            node(12, { children: [node(13, { actions: ["click"] }), node(13)] }),
+            node(14, {
+              ext: {
+                occlusion: {
+                  coverage: "full",
+                  tested: node(1).bounds,
+                  remaining: [],
+                  blockers: [
+                    { byId: 2, byName: "duplicate", source: "windowHitTest", inferred: false },
+                  ],
+                },
+              },
+            }),
+          ],
+        }),
       ],
       pages: [4, 8].map((id) => ({ id, className: "Page", simpleName: "Page" })),
     });
     expect(findNodes(tree, { text: "隐藏文案" })[0]?.ref).toBe("@5");
     expect(space.toLocal(owner, 5)).toBe(2);
-    for (const ref of [5, 7, 8]) {
-      expect(codeOf(() => space.tapIds(owner, ref))).toBe("PROTOCOL_MISMATCH");
+    const resolver = new SnapshotIndex(tree);
+    for (const ref of [5, 7, 8, 12, 13, 14, 15, 17]) {
+      expect(codeOf(() => resolver.resolve(ref))).toBe("PROTOCOL_MISMATCH");
     }
-    expect(space.tapIds(owner, 6)).toEqual({ localId: 3, rootId: 1 });
-    expect(space.tapIds(owner, 10)).toEqual({ localId: 7, rootId: 6 });
-    expect(codeOf(() => space.tapIds(owner, 11))).toBe("INVALID_ARGS");
-    expect(codeOf(() => space.tapIds(owner, 12))).toBe("NOT_FOUND");
-    expect(codeOf(() => space.tapIds(owner, 1))).toBe("STALE_REF");
-    expect(codeOf(() => space.tapIds({}, 6))).toBe("STALE_REF");
+    expect(resolver.resolve(6).shape.bounds).toEqual(node(3).bounds);
+    expect(resolver.resolve(10).window).toEqual(node(6).bounds);
+    expect(codeOf(() => resolver.resolve(11))).toBe("INVALID_ARGS");
+  });
+
+  it("resolves clipped pixel geometry and a blocker outside the subtree after renumbering", () => {
+    const space = new RefSpace();
+    space.begin(owner);
+    space.globalize(sampleTree());
+    space.begin(owner);
+    const tree = normalizeTreeToPixels(
+      space.globalize({
+        screen: { ...screen, unit: "pt", scale: 2 },
+        roots: [
+          node(1, {
+            children: [
+              node(2, {
+                ext: { touch: { clip: { x: 1, y: 1, width: 8, height: 6 }, blockerIds: [3] } },
+              }),
+              node(3, { bounds: { x: 0, y: 0, width: 8, height: 10 } }),
+            ],
+          }),
+        ],
+      }),
+    );
+    const target = new SnapshotIndex(tree).resolve(5);
+    expect(target.shape.clip).toEqual({ x: 2, y: 2, width: 16, height: 12 });
+    expect(target.avoid.map((item) => item.bounds)).toEqual([
+      { x: 0, y: 0, width: 16, height: 20 },
+    ]);
+    expect(selectTapPoint(target, tree.screen, new AdbInput("adb").quantize)).toEqual({
+      x: 17,
+      y: 8,
+    });
+  });
+
+  it("stops before sending if float rounding removes the only visible pixel", () => {
+    const bounds = { x: 16777217, y: 0, width: 1, height: 10 };
+    const display = { ...screen, width: 16777218 };
+    const resolver = new SnapshotIndex({ screen: display, roots: [node(1, { bounds })] });
+    expect(
+      codeOf(() => selectTapPoint(resolver.resolve(1), display, new AdbInput("adb").quantize)),
+    ).toBe("UNSUPPORTED");
+  });
+
+  it("preserves a hole in a transformed blocker and intersects an ancestor clipping path", () => {
+    const clip = node(1).bounds;
+    const ring = (l: number, t: number, r: number, b: number) => [
+      { verb: "M" as const, coords: [l, t] },
+      { verb: "L" as const, coords: [r, t] },
+      { verb: "L" as const, coords: [r, b] },
+      { verb: "L" as const, coords: [l, b] },
+      { verb: "Z" as const, coords: [] },
+    ];
+    const resolver = new SnapshotIndex({
+      screen,
+      roots: [
+        node(1, {
+          children: [
+            node(2, {
+              ext: {
+                touch: { clipsChildren: true },
+                hitPath: { clip, evenOdd: false, elements: ring(1, 1, 4, 8) },
+              },
+              children: [node(3, { ext: { touch: { blockerIds: [4] } } })],
+            }),
+            node(4, {
+              ext: {
+                hitPath: {
+                  clip,
+                  evenOdd: true,
+                  elements: [...ring(0, 0, 10, 10), ...ring(3, 5, 8, 6)],
+                },
+              },
+            }),
+          ],
+        }),
+      ],
+    });
+    expect(selectTapPoint(resolver.resolve(3), screen, new AdbInput("adb").quantize)).toEqual({
+      x: 3,
+      y: 5,
+    });
   });
 
   it("reserves issued ids but rejects gaps in the tree", () => {
@@ -221,6 +323,7 @@ describe("RefSpace", () => {
   it("rejects invalid ext payloads with PROTOCOL_MISMATCH", () => {
     const invalidExts = [
       { hitPath: { invalid: true } },
+      { touch: { blockerIds: ["bad"] } },
       { gesture: { priority: "default" } },
       { occlusion: { coverage: "partial", blockers: [] } },
       { actionParams: "invalid" },
@@ -331,7 +434,22 @@ describe("findNodes", () => {
   });
 });
 
-describe("Android input method windows", () => {
+describe("Android touch windows", () => {
+  it("uses original focus flags when Android has expanded the modal touch region", () => {
+    const dump = `  Window #5 Window{95e11f3 u0 app}:
+    mAttrs=WM.LayoutParams{ty=2 fl=#1800002 fmt=-3}
+  mCurrentFocus=Window{95e11f3 u0 app}
+    5: name='Window{95e11f3 u0 app}', displayId=0, visible=true, flags=0x01800022, frame=[248,766][832,1090], scale=1.000000, touchableRegion=[0,0][1080,1920], inputFeatures=0x00000000, ownerPid=6923, ownerUid=10063`;
+    expect(inputWindows(dump, 6923).appWindows[0]).toMatchObject({
+      modal: true,
+      frame: { x: 248, y: 766, width: 584, height: 324 },
+    });
+    expect(
+      inputWindows(dump.replace("fl=#1800002", "fl=#1800022"), 6923).appWindows[0]?.modal,
+    ).toBe(false);
+    expect(inputWindows(dump, 1).appWindows).toEqual([]);
+  });
+
   it("preserves disjoint touch regions and ignores hidden and secondary windows", () => {
     const ime = `  Window #4 Window{54c19c4 u0 InputMethod}:
     mDisplayId=0 stackId=0
@@ -458,17 +576,32 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
 
     const store = registry.snapshotStore(app1);
     const lateCapture = store.refresh(conn1, signal, async () => sampleTree());
-    let captureId = "";
-    const latest = store.refresh(conn1, signal, async (requestId) => {
-      captureId = requestId;
-      return sampleTree();
-    });
+    const latest = store.refresh(conn1, signal, async () => sampleTree());
     await expect(lateCapture).rejects.toMatchObject({ code: "STALE_REF" });
     const first = await latest;
-    expect(store.tapTarget(conn1, 2).params).toEqual({ captureId, localId: 2, rootId: 1 });
-    expect(store.current(conn1)).toBe(first);
-
+    const resolver: TargetResolver = new SnapshotResolver(registry);
+    const binding = await resolver.resolve(app1, 2, signal);
+    expect(binding.snapshotId).toBe(first.snapshotId);
+    expect(binding.screen).toEqual(screen);
+    expect(binding.isCurrent()).toBe(true);
+    expect(binding.geometry.shape.bounds).toEqual(node(2).bounds);
+    await expect(resolver.resolve(app1, 4, signal)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(resolver.resolve(app1, 2, AbortSignal.abort())).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(binding.isCurrent()).toBe(true);
+    const cancelled = new AbortController();
+    const aborted = store.refresh(conn1, cancelled.signal, async () => sampleTree());
+    cancelled.abort();
+    const replacement = store.refresh(conn1, signal, async () => ({ screen, roots: [node(1)] }));
+    await expect(aborted).rejects.toMatchObject({ name: "AbortError" });
+    expect((await replacement).raw.roots[0]?.id).toBe(4);
+    expect(binding.isCurrent()).toBe(false);
+    await expect(resolver.resolve(app1, 2, signal)).rejects.toMatchObject({ code: "STALE_REF" });
+    const replaced = await resolver.resolve(app1, 4, signal);
+    expect(replaced.isCurrent()).toBe(true);
     registry.unregisterApp(app1.socketKey);
+    expect(replaced.isCurrent()).toBe(false);
     expect(store.current(conn1)).toBeUndefined();
     expect(codeOf(() => store.resolve(conn1, 1))).toBe("STALE_REF");
 
@@ -484,13 +617,19 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     registry.registerApp(app2);
     const next = registry.snapshotStore(app2);
     const second = await next.refresh(conn2, signal, async () => sampleTree());
-    expect(second.raw.roots[0]?.id).toBe(4);
+    expect(second.raw.roots[0]?.id).toBe(5);
+    await expect(resolver.resolve(app1, 5, signal)).rejects.toMatchObject({ code: "STALE_REF" });
+    await expect(resolver.resolve(app2, 4, signal)).rejects.toMatchObject({ code: "STALE_REF" });
+    const reconnected = await resolver.resolve(app2, 5, signal);
+    expect(reconnected.snapshotId).toBe(second.snapshotId);
     expect(codeOf(() => next.resolve(conn2, 1))).toBe("STALE_REF");
     next.invalidate(conn1);
     expect(next.current(conn2)).toBe(second);
+    expect(reconnected.isCurrent()).toBe(true);
     await expect(
       next.refresh(conn2, signal, async () => ({ ...sampleTree(), truncated: true })),
     ).rejects.toMatchObject({ code: "TIMEOUT" });
+    expect(reconnected.isCurrent()).toBe(false);
     expect(codeOf(() => next.resolve(conn2, 4))).toBe("STALE_REF");
 
     const late = next.refresh(conn2, signal, async () => sampleTree());

@@ -115,6 +115,7 @@ class TapAreaActivity : Activity() {
         scroll.addView(rows, ViewGroup.LayoutParams(900, 950))
         rows.place(button("rotated").apply { rotation = 25f }, 240, 460, 420, 110)
         content.place(scroll, 0, 1220, 900, 240)
+        cover(0, 1220, 610, 240)
         content.place(button("scroll") { scroll.scrollTo(0, 410) }, 0, 1480, 350, 100)
         content.place(button("disabled").apply { isEnabled = false }, 400, 1480, 400, 100)
     }

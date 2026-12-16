@@ -140,24 +140,33 @@ export const NodeVisibilitySchema = Type.Union(
 export type NodeVisibility = Static<typeof NodeVisibilitySchema>;
 
 const pathElement = <Verb extends string>(verb: Verb, size: number) =>
-  Type.Object({
-    verb: Type.Literal(verb),
-    coords: Type.Array(Type.Number(), { minItems: size, maxItems: size }),
-  });
+  Type.Object(
+    {
+      verb: Type.Literal(verb),
+      coords: Type.Array(Type.Number(), { minItems: size, maxItems: size }),
+    },
+    { $id: `HitPath${verb}` },
+  );
 
-export const HitPathSchema = Type.Object({
-  clip: RectSchema,
-  evenOdd: Type.Boolean(),
-  elements: Type.Array(
-    Type.Union([
-      pathElement("M", 2),
-      pathElement("L", 2),
-      pathElement("Q", 4),
-      pathElement("C", 6),
-      pathElement("Z", 0),
-    ]),
-  ),
-});
+export const HitPathElementSchema = Type.Union(
+  [
+    pathElement("M", 2),
+    pathElement("L", 2),
+    pathElement("Q", 4),
+    pathElement("C", 6),
+    pathElement("Z", 0),
+  ],
+  { $id: "HitPathElement" },
+);
+
+export const HitPathSchema = Type.Object(
+  {
+    clip: RectSchema,
+    evenOdd: Type.Boolean(),
+    elements: Type.Array(HitPathElementSchema),
+  },
+  { $id: "HitPath" },
+);
 export type HitPath = Static<typeof HitPathSchema>;
 
 const GestureTreeSchema = Type.Recursive(
@@ -215,6 +224,19 @@ export const OcclusionSchema = Type.Object({
 });
 export type Occlusion = Static<typeof OcclusionSchema>;
 
+export const TouchGeometrySchema = Type.Object(
+  {
+    clip: Type.Optional(RectSchema),
+    blockerIds: Type.Optional(Type.Array(Type.Integer())),
+    clipsChildren: Type.Optional(Type.Boolean()),
+    windowDisplayId: Type.Optional(Type.Integer()),
+    windowTouchable: Type.Optional(Type.Boolean()),
+    windowModal: Type.Optional(Type.Boolean()),
+  },
+  { $id: "TouchGeometry", additionalProperties: false },
+);
+export type TouchGeometry = Static<typeof TouchGeometrySchema>;
+
 export interface RawNode {
   id: number;
   className: string;
@@ -233,6 +255,7 @@ export interface RawNode {
   origin: string;
   source?: string;
   ext?: Record<string, JsonValue> & {
+    touch?: TouchGeometry;
     occlusion?: Occlusion;
     hitPath?: HitPath;
     gesture?: GestureBinding;

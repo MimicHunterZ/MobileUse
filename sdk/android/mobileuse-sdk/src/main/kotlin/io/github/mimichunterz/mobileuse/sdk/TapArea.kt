@@ -194,11 +194,13 @@ private object ChildOrder {
     val index = ViewGroup::class.java.getDeclaredMethod("getChildDrawingOrder", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).apply { isAccessible = true }
 }
 
-private fun ViewGroup.touchOrder(): List<Int> = try {
-    val custom = ChildOrder.enabled.invoke(this) == true
-    (0 until childCount).map {
-        if (custom) ChildOrder.index.invoke(this, childCount, it) as Int else it
-    }.sortedBy { getChildAt(it).z }
+internal fun ViewGroup.touchOrder(): IntArray = try {
+    if (childCount > 1 && ChildOrder.enabled.invoke(this) == true) {
+        (0 until childCount).map { ChildOrder.index.invoke(this, childCount, it) as Int }
+            .sortedBy { getChildAt(it).z }.toIntArray()
+    } else {
+        ViewProvider.orderIndicesByDrawZ(FloatArray(childCount) { getChildAt(it).z })
+    }
 } catch (_: ReflectiveOperationException) {
     throw MobileUseException(ErrorCode.UNSUPPORTED, "Cannot establish child touch order")
 }

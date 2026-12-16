@@ -24,22 +24,18 @@ export class SnapshotStore {
     if (this.refs.hasSnapshot(connection)) return this.snapshot;
   }
 
-  public resolve(connection: RpcConnection, ref: number): TreeSnapshot {
-    const snap = this.current(connection);
-    if (!snap) throw new RpcProtocolError("STALE_REF", "No current snapshot; run tree");
-    this.refs.toLocal(connection, ref);
-    return { ...snap, raw: subtree(snap.raw, ref) };
-  }
-
-  public tapTarget(connection: RpcConnection, ref: number) {
+  public requireSnapshot(connection: RpcConnection, ref: number): TreeSnapshot {
     const snapshot = this.current(connection);
-    if (!snapshot || !this.captureId) {
+    if (!snapshot || connection.isClosed) {
       throw new RpcProtocolError("STALE_REF", "No current snapshot; run tree");
     }
-    return {
-      snapshot,
-      params: { captureId: this.captureId, ...this.refs.tapIds(connection, ref) },
-    };
+    this.refs.toLocal(connection, ref);
+    return snapshot;
+  }
+
+  public resolve(connection: RpcConnection, ref: number): TreeSnapshot {
+    const snapshot = this.requireSnapshot(connection, ref);
+    return { ...snapshot, raw: subtree(snapshot.raw, ref) };
   }
 
   public invalidate(connection: RpcConnection): void {

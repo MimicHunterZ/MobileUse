@@ -364,13 +364,30 @@ describe("Android demo App end-to-end", () => {
         expect(native?.bounds).toEqual(mount?.bounds);
         expect(native?.visibility).toBeUndefined();
       }
-      const root = nodes.find((n) => n.origin === "compose");
+      const root = requireNode(
+        nodes.find((n) => n.origin === "compose"),
+        "Compose root",
+      );
       const mount = requireNode(byTag("interop")?.children?.[0], "embedded View");
-      for (const target of [requireNode(root, "Compose root"), mount]) {
-        expect(museJson("tap", `@${target.id}`).body.error).toMatchObject({
-          code: "UNSUPPORTED",
-          data: { delivery: "not_sent" },
-        });
+      const embedded = museJson("tap", `@${mount.id}`);
+      expect(embedded.body, JSON.stringify(embedded.body.error)).toMatchObject({
+        ok: true,
+        data: {
+          snapshotId,
+          target: `@${mount.id}`,
+          delivery: "sent",
+        },
+      });
+      const { x, y, width, height } = mount.bounds;
+      const point = embedded.body.data.point;
+      if (transform) {
+        expect(mount.ext?.hitPath).toBeDefined();
+        expect(point.x).toBeGreaterThanOrEqual(Math.max(0, x));
+        expect(point.x).toBeLessThan(x + width);
+        expect(point.y).toBeGreaterThanOrEqual(y);
+        expect(point.y).toBeLessThan(y + height);
+      } else {
+        expect(point).toEqual({ x: Math.floor(x + width / 2), y: Math.floor(y + height / 2) });
       }
       for (const text of ["重叠原生1", "重叠原生2"]) {
         expect(nodes.filter((n) => n.text === text)).toHaveLength(1);
@@ -455,7 +472,59 @@ describe("Android demo App end-to-end", () => {
     expect(museJson("tree", current.matches[0].ref).body.error.code).toBe("STALE_REF");
   });
 
-  it("uses the original View after movement and rejects a replacement with the same text", async () => {
+  it("reuses stable refs without an SDK request, recapture or snapshot mutation", async () => {
+    const prop = "debug.mobileuse.perf";
+    const previous = adb(device, "shell", "getprop", prop).trim();
+    try {
+      adb(device, "shell", "setprop", prop, "1");
+      await launch([], ".debug.ReferenceTapActivity");
+      const pid = adb(device, "shell", "pidof", APP_ID).trim();
+      const requests = () =>
+        adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "MobileUsePerf:I")
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("rpc id="));
+      expect(museJson("tap", "@1").body.error).toMatchObject({
+        code: "STALE_REF",
+        data: { delivery: "not_sent" },
+      });
+      const snapshot = museJson("tree", "--format", "json", "--depth", "1").body.data;
+      const file = readFileSync(snapshot.snapshotPath, "utf8");
+      const nodes = flatten(JSON.parse(file).tree);
+      const ref = (name: string) =>
+        `@${
+          requireNode(
+            nodes.find((n) => n.text === name),
+            name,
+          ).id
+        }`;
+      const first = ref("First");
+      const second = ref("Second");
+      const view = () => museJson("tree", first, "--format", "json").body.data;
+      const original = view();
+      const before = requests();
+      expect(before).toHaveLength(1);
+      expect(museJson("tap", ref("Empty")).body.error).toMatchObject({
+        code: "UNSUPPORTED",
+        data: { delivery: "not_sent" },
+      });
+      for (const target of [first, second, first]) {
+        const result = museJson("tap", target);
+        expect(result.body, JSON.stringify(result.body.error)).toMatchObject({
+          ok: true,
+          data: { target, snapshotId: snapshot.snapshotId, via: "adb", delivery: "sent" },
+        });
+        expect(view()).toEqual(original);
+        expect(readFileSync(snapshot.snapshotPath, "utf8")).toBe(file);
+      }
+      expect(requests()).toEqual(before);
+      expect(flatten(fullSnapshot().tree).map((n) => n.text)).toContain("Calls First Second First");
+      expect(requests()).toHaveLength(2);
+    } finally {
+      adb(device, "shell", "setprop", prop, previous || "''");
+    }
+  });
+
+  it("keeps frozen positions after movement and replacement until a full capture", async () => {
     await launch([], ".debug.ReferenceTapActivity");
     const compact = museJson("tree", "--format", "json", "--depth", "1").body.data;
     const { snapshotId, snapshotPath } = compact;
@@ -485,20 +554,32 @@ describe("Android demo App end-to-end", () => {
     reject(`@${JSON.parse(file).pages[0].id}`, "INVALID_ARGS");
     reject("@9007199254740991", "NOT_FOUND");
     const first = tap(a);
-    tap(b, "--app", APP_ID);
-    reject(b, "NOT_FOUND");
-    const moved = tap(a);
-    expect(moved.x).toBeGreaterThan(first.x);
-    expect(moved.x).toBeLessThan(compact.screen.width);
+    const removed = tap(b, "--app", APP_ID);
+    expect(tap(b)).toEqual(removed);
+    expect(tap(a)).toEqual(first);
     expect(frozen(b)).toEqual(original);
     expect(find("Move")).toEqual(move);
     expect(find("Remove")).toEqual(remove);
     expect(readFileSync(snapshotPath, "utf8")).toBe(file);
     const latest = fullSnapshot();
-    expect(flatten(latest.tree).map((node) => node.text)).toContain("Calls move remove move");
+    expect(flatten(latest.tree).map((node) => node.text)).toContain(
+      "Calls move remove replacement behind",
+    );
     expect(latest.snapshotId).not.toBe(snapshotId);
     reject(a, "STALE_REF");
     reject(b, "STALE_REF");
+    const moved = find("Moved").matches[0].ref;
+    const result = museJson("tap", moved).body;
+    expect(result.data).toMatchObject({
+      snapshotId: latest.snapshotId,
+      target: moved,
+      delivery: "sent",
+    });
+    expect(result.data.point.x).toBeGreaterThan(first.x);
+    expect(result.data.point.x).toBeLessThan(compact.screen.width);
+    expect(flatten(fullSnapshot().tree).map((n) => n.text)).toContain(
+      "Calls move remove replacement behind move",
+    );
     const next = find("Remove").matches[0].ref;
     await launch([], ".debug.ReferenceTapActivity");
     reject(next, "STALE_REF");
@@ -564,7 +645,7 @@ describe("Android demo App end-to-end", () => {
     };
 
     it("keeps holes, separated strips, independent children and a one-pixel edge", async () => {
-      const { calls, events, tap, reject } = await open("areas");
+      const { calls, events, tap, reject, refresh, view } = await open("areas");
       const statusBar = adb(device, "shell", "dumpsys", "input").match(
         /StatusBar.*?touchableRegion=\[0,0\]\[\d+,(\d+)\]/,
       )?.[1];
@@ -589,7 +670,12 @@ describe("Android demo App end-to-end", () => {
       await expect.poll(events).toContain("down 600.0 1530.0");
       reject("rotated", "OFFSCREEN");
       tap("scroll");
-      tap("rotated");
+      reject("rotated", "OFFSCREEN");
+      refresh();
+      expect(view("rotated").ext?.hitPath).toBeDefined();
+      const rotated = tap("rotated");
+      expect(rotated.x).toBeGreaterThanOrEqual(610);
+      expect(rotated.y).toBeGreaterThan(1340);
       await expect
         .poll(calls)
         .toEqual([
@@ -627,12 +713,13 @@ describe("Android demo App end-to-end", () => {
       expect(museJson("find", "首页", "--exact").body.data).toEqual(original);
     });
 
-    it("rechecks modal and non-focusable windows and preserves popup interception", async () => {
+    it("captures modal and non-focusable windows and preserves popup interception", async () => {
       const { tap, reject, events, calls, refresh } = await open("windows");
       tap("openDialog");
       await sleep(500);
       expect(reject("base", "NOT_HITTABLE")).toContain("modal");
       refresh();
+      expect(reject("base", "NOT_HITTABLE")).toContain("modal");
       const dialog = tap("dialog");
       await sleep(500);
       tap("openPopup");
@@ -678,7 +765,7 @@ describe("Android demo App end-to-end", () => {
       const previous = adb(device, "shell", "settings", "get", "secure", setting).trim();
       try {
         if (previous !== "1") adb(device, "shell", "settings", "put", "secure", setting, "1");
-        const { tap, reject, calls } = await open("keyboard");
+        const { tap, reject, calls, refresh } = await open("keyboard");
         tap("openIme");
         const top = () =>
           Number(
@@ -690,6 +777,7 @@ describe("Android demo App end-to-end", () => {
         await sleep(500);
         const edge = top();
         adb(device, "shell", "input", "text", String(edge));
+        refresh();
         const point = tap("strip");
         expect(point.y).toBe(edge - 3);
         reject("lower", "NOT_HITTABLE");

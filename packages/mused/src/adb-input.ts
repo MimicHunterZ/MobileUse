@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import type { InputResult, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "./adb-backend.ts";
-import type { InputBackend, InputScreen } from "./input-router.ts";
+import type { InputBackend, InputScreen, InputWindow } from "./input-router.ts";
 import type { ConnectedApp } from "./registry.ts";
 
 const exec = promisify(execFile);
@@ -59,6 +59,61 @@ export function keyboardRegions(dump: string): Rect[] {
   return regions;
 }
 
+function inputRects(raw: string): Rect[] {
+  if (raw === "<empty>") return [];
+  const rect = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/g;
+  if (!raw || raw.replace(rect, "").replace(/[ ,|]/g, "")) {
+    throw new RpcProtocolError("UNSUPPORTED", "Cannot resolve Android input region");
+  }
+  return Array.from(raw.matchAll(rect), (m) => {
+    const x = Number(m[1]);
+    const y = Number(m[2]);
+    return { x, y, width: Number(m[3]) - x, height: Number(m[4]) - y };
+  });
+}
+
+function focusedModal(window: string): boolean {
+  // Older InputDispatcher dumps add FLAG_NOT_TOUCH_MODAL after expanding the touch region.
+  const flags = /\bfl=#([\da-f]+)/i.exec(window)?.[1];
+  if (flags) return (Number.parseInt(flags, 16) & 0x38) === 0;
+  const declared = /^\s*fl=(.*)$/m.exec(window)?.[1];
+  return (
+    declared !== undefined && !/\b(?:NOT_TOUCH_MODAL|NOT_FOCUSABLE|NOT_TOUCHABLE)\b/.test(declared)
+  );
+}
+
+export function inputWindows(dump: string, pid: number) {
+  const systemRegions: Rect[] = [];
+  const appWindows: InputWindow[] = [];
+  const focus = /^\s*mCurrentFocus=Window\{(\w+)\b/m.exec(dump)?.[1];
+  const focused = dump.split(/^\s*Window #\d+ Window\{/m).find((w) => w.startsWith(`${focus} `));
+  for (const line of dump.split("\n")) {
+    if (
+      !/\bdisplayId=0,/.test(line) ||
+      /visible=false|NOT_VISIBLE|NO_INPUT_CHANNEL|\bSPY\b/.test(line)
+    )
+      continue;
+    const name = /^\s*\d+: name=(?:'Window\{)?([\da-f]+) (?:u\d+ )?([^,}]+)/.exec(line);
+    if (!name) continue;
+    const flags = Number(/\bflags=(0x[\da-f]+)/.exec(line)?.[1] ?? 0);
+    const bar = /^(?:StatusBar|NavigationBar\d*)$/.test(name[2] ?? "");
+    if (!bar && Number(/\bownerPid=(\d+)/.exec(line)?.[1]) !== pid) continue;
+    const disabled = (flags & 0x10) !== 0 || /\bNOT_TOUCHABLE\b/.test(line);
+    const regions = disabled
+      ? []
+      : inputRects(/touchableRegion=(.*?), (?:ownerPid|inputFeatures)=/.exec(line)?.[1] ?? "");
+    if (bar) {
+      systemRegions.push(...regions);
+      continue;
+    }
+    const frame = inputRects(/ frame=(.*?), (?:scale|globalScale)=/.exec(line)?.[1] ?? "")[0];
+    if (!frame || !name[1]) throw new RpcProtocolError("UNSUPPORTED", "Missing input window frame");
+    const modal = focus === name[1] && !disabled && focusedModal(focused ?? "");
+    appWindows.push({ id: name[1], frame, regions, modal });
+  }
+  return { systemRegions, appWindows };
+}
+
 function checkFocus(dump: string, app: ConnectedApp): void {
   const focus = /^\s*mCurrentFocus=Window\{(\w+)\b/m.exec(dump)?.[1];
   const window =
@@ -97,10 +152,10 @@ export class AdbInput implements InputBackend {
     device: DiscoveredDevice,
     app: ConnectedApp | undefined,
     signal: AbortSignal,
-    readKeyboard: boolean,
+    readRegions: boolean,
   ): Promise<InputScreen> {
-    const command = readKeyboard
-      ? "dumpsys window -a && dumpsys display"
+    const command = readRegions
+      ? "dumpsys window -a && dumpsys display && dumpsys input"
       : app
         ? "dumpsys window && dumpsys display"
         : "dumpsys display";
@@ -112,19 +167,28 @@ export class AdbInput implements InputBackend {
       throw adbError(err);
     });
     if (app) checkFocus(stdout, app);
-    return { ...viewport(stdout), ...(readKeyboard && { imeRegions: keyboardRegions(stdout) }) };
+    return {
+      ...viewport(stdout),
+      ...(readRegions &&
+        app && {
+          imeRegions: keyboardRegions(stdout),
+          ...inputWindows(stdout, app.pid),
+        }),
+    };
+  }
+
+  public quantize(point: Point): Point {
+    // Android's input command parses coordinates as floats.
+    return { x: Math.fround(point.x), y: Math.fround(point.y) };
   }
 
   public tap(
     device: DiscoveredDevice,
-    target: Point,
+    { x, y }: Point,
     { width, height }: InputScreen,
     timeout: number,
     onSubmit: () => void,
   ): Promise<InputResult> {
-    // Android's input command parses the coordinates as floats.
-    const x = Math.fround(target.x);
-    const y = Math.fround(target.y);
     if (x >= width || y >= height) {
       throw new RpcProtocolError("INVALID_ARGS", `Tap outside ${width}x${height} display`);
     }

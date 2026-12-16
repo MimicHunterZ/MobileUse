@@ -48,6 +48,7 @@ import { LockManager } from "./lock-manager.ts";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
 import { type ConnectedApp, Registry } from "./registry.ts";
 import { SimctlBackend } from "./simctl-backend.ts";
+import { SnapshotResolver } from "./snapshot-resolver.ts";
 import {
   serializeTreeJson,
   serializeTreeText,
@@ -118,7 +119,13 @@ export class MusedServer {
       simulators:
         !options.backend && process.platform === "darwin" ? new SimctlBackend() : undefined,
     });
-    this.input = new InputRouter(this.locks, this.registry, this.appLink, backend.input);
+    this.input = new InputRouter(
+      this.locks,
+      this.registry,
+      this.appLink,
+      new SnapshotResolver(this.registry),
+      backend.input,
+    );
     this.onStopRequested = options.onStopRequested;
   }
 

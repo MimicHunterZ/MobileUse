@@ -3,6 +3,10 @@ package io.github.mimichunterz.mobileuse.core
 import android.graphics.Matrix
 import android.graphics.RectF
 import android.view.View
+import io.github.mimichunterz.mobileuse.protocol.HitPath
+import io.github.mimichunterz.mobileuse.protocol.HitPathL
+import io.github.mimichunterz.mobileuse.protocol.HitPathM
+import io.github.mimichunterz.mobileuse.protocol.HitPathZ
 import kotlin.math.roundToInt
 
 class MountedView(val view: View, val geometry: ViewGeometry)
@@ -12,6 +16,21 @@ class ViewGeometry private constructor(val bounds: RectPx, private val matrix: M
         val box = RectF(rect)
         if (matrix == null) box.offset(bounds.left.toFloat(), bounds.top.toFloat()) else matrix.mapRect(box)
         return RectPx(box.left.roundToInt(), box.top.roundToInt(), box.right.roundToInt(), box.bottom.roundToInt())
+    }
+
+    fun hitPath(view: View, clip: RectPx): HitPath? {
+        if (matrix == null || matrix.rectStaysRect() || clip.empty) return null
+        val local = RectF(0f, 0f, view.width.toFloat(), view.height.toFloat())
+        view.clipBounds?.let { if (!local.intersect(RectF(it))) return null }
+        val corners = floatArrayOf(
+            local.left, local.top, local.right, local.top,
+            local.right, local.bottom, local.left, local.bottom,
+        )
+        matrix.mapPoints(corners)
+        fun point(index: Int) = listOf(corners[index].toDouble(), corners[index + 1].toDouble())
+        return HitPath(clip.toRect(), false, listOf(
+            HitPathM(point(0)), HitPathL(point(2)), HitPathL(point(4)), HitPathL(point(6)), HitPathZ(emptyList()),
+        ))
     }
 
     fun mount(view: View, rect: RectF): MountedView {

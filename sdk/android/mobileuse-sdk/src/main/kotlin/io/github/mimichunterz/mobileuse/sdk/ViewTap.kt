@@ -14,6 +14,7 @@ import io.github.mimichunterz.mobileuse.protocol.UiPrepareTapParams
 import io.github.mimichunterz.mobileuse.protocol.UiPrepareTapResult
 
 internal object ViewTap {
+    // TODO(#57): 复用对象和窗口校验，向 LiveResolver 返回实时几何，由 mused 统一选点。
     fun prepare(ctx: MobileUseContext, request: UiPrepareTapParams): UiPrepareTapResult {
         if (!ctx.foregroundTracker.isForeground) {
             throw MobileUseException(ErrorCode.APP_NOT_FOREGROUND, "App is in the background")

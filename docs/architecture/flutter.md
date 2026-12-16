@@ -79,6 +79,8 @@ sequenceDiagram
 
 Flutter 的快照编号绑定解码后的节点，未建立到实时 Dart Element 的对象映射。`tree @ref` 和 `find` 在冻结快照内查询。当前不采集 Navigator Route 层级，也不按路由版本重试。
 
+[快照定位决策](../adr/0013-snapshot-target-resolution.md)将 Flutter 双宿主的操作接入限定在采集证据和设备验收。原生与 Dart 在采集时按引擎、视图和挂载点合并坐标及遮挡信息，后续由 `mused` 按每个后代计算落点。基础操作无需保留 Dart 对象映射，也不发起操作时的 `hitTestInView`。引擎替换后若应用连接仍在，原记录可能仍有效，需要新位置时主动重采。
+
 ## 5. iOS 回填
 
 [FlutterProvider](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterProvider.swift) 接入 `MobileUseUIKit` 的异步 `SnapshotContext.deferReply` 与延迟树缝合机制。挂载节点保留 `origin: "uikit"`，跳过 `FlutterView` 的内部合成子视图（如 `ChildClippingView`、`FlutterOverlayView`），Dart 后代使用 `origin: "flutter"`。

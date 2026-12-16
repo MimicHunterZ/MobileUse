@@ -1,38 +1,44 @@
 import { isDeepStrictEqual } from "node:util";
-import {
-  checkSchema,
-  type InputErrorData,
-  type InputParams,
-  type InputResult,
-  type Platform,
-  type Point,
-  type Rect,
-  SdkMethod,
-  SdkModule,
-  type UiPrepareTapParams,
-  type UiPrepareTapResult,
-  UiPrepareTapResultSchema,
+import type {
+  InputErrorData,
+  InputParams,
+  InputResult,
+  Platform,
+  Point,
+  Rect,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "./adb-backend.ts";
 import type { AppLink } from "./app-link.ts";
 import type { LockManager } from "./lock-manager.ts";
 import type { ConnectedApp, Registry } from "./registry.ts";
+import { selectTapPoint } from "./tap-point.ts";
+import type { TargetResolver } from "./target-resolver.ts";
+
+export interface InputWindow {
+  id: string;
+  frame: Rect;
+  regions: Rect[];
+  modal: boolean;
+}
 
 export interface InputScreen {
   width: number;
   height: number;
   rotation: number;
   imeRegions?: Rect[];
+  systemRegions?: Rect[];
+  appWindows?: InputWindow[];
 }
 
 export interface InputBackend {
   readonly platform: Platform;
+  quantize(point: Point): Point;
   screen(
     device: DiscoveredDevice,
     app: ConnectedApp | undefined,
     signal: AbortSignal,
-    readKeyboard: boolean,
+    readRegions: boolean,
   ): Promise<InputScreen>;
   tap(
     device: DiscoveredDevice,
@@ -46,8 +52,9 @@ export interface InputBackend {
 export class InputRouter {
   constructor(
     private readonly locks: LockManager,
-    private readonly registry: Registry,
+    private readonly registry: Pick<Registry, "getDevice" | "resolveApp">,
     private readonly appLink: AppLink,
+    private readonly resolver: TargetResolver,
     private readonly backend: InputBackend | undefined,
   ) {}
 
@@ -96,36 +103,43 @@ export class InputRouter {
           }
           return remaining();
         };
-        const byRef = "ref" in params.target;
-        const initial = await backend.screen(device, undefined, active, byRef);
+        const { app, binding, ref, coordinates } = await this.bind(params, deviceId, active, check);
         check();
-        const { app, point, binding } = await this.prepare(
-          params,
-          deviceId,
-          initial,
-          active,
-          check,
-        );
+        const initial = await backend.screen(device, app, active, !!binding);
         check();
-        const current = await backend.screen(device, app, active, byRef);
+        if (binding) checkScreen(binding.screen, initial);
+        const point = binding
+          ? selectTapPoint(binding.geometry, initial, (p) => backend.quantize(p))
+          : backend.quantize(coordinates);
+        check();
+        const current = await backend.screen(device, app, active, !!binding);
+        checkScreen(initial, current);
+        if (!isDeepStrictEqual(initial.appWindows, current.appWindows)) {
+          throw new RpcProtocolError("UNSUPPORTED", "Touch windows changed during tap preparation");
+        }
         if (!isDeepStrictEqual(initial.imeRegions, current.imeRegions)) {
           throw new RpcProtocolError("UNSUPPORTED", "Keyboard moved during tap preparation");
         }
-        checkScreen(initial, current);
+        if (!isDeepStrictEqual(initial.systemRegions, current.systemRegions)) {
+          throw new RpcProtocolError("UNSUPPORTED", "System bars moved during tap preparation");
+        }
         if (
           app &&
           (app.connection.isClosed || this.registry.resolveApp(deviceId, params.app) !== app)
         ) {
-          throw new RpcProtocolError("DISCONNECTED", "App changed during input preparation");
+          throw new RpcProtocolError(
+            binding ? "STALE_REF" : "DISCONNECTED",
+            "App changed during input preparation",
+          );
         }
-        if (binding && binding.store.current(binding.connection) !== binding.snapshot) {
-          throw new RpcProtocolError("STALE_REF", "Capture changed during input preparation");
+        if (binding && !binding.isCurrent()) {
+          throw new RpcProtocolError("STALE_REF", "Target expired during input preparation");
         }
         const result = await backend.tap(device, point, current, check(), () => {
           delivery = "unknown";
         });
         if (!binding) return result;
-        return { ...result, snapshotId: binding.snapshot.snapshotId, target: `@${binding.ref}` };
+        return { ...result, snapshotId: binding.snapshotId, target: `@${ref}` };
       });
       return await Promise.race([task, limit]);
     } catch (error) {
@@ -142,67 +156,19 @@ export class InputRouter {
     }
   }
 
-  private async prepare(
+  private async bind(
     { target, app: selector }: InputParams,
     deviceId: string,
-    initial: InputScreen,
     signal: AbortSignal,
     check: () => number,
   ) {
-    if (selector === undefined && !("ref" in target)) return { point: target };
+    if (selector === undefined && !("ref" in target)) return { coordinates: target };
     await this.appLink.scanApps(deviceId);
     check();
     const app = this.registry.resolveApp(deviceId, selector);
-    if (!("ref" in target)) return { app, point: target };
-
-    const store = this.registry.snapshotStore(app);
-    const { snapshot, params } = store.tapTarget(app.connection, target.ref);
-    const point = await this.locate(app, params, initial, signal, check());
-    return {
-      app,
-      point,
-      binding: { store, connection: app.connection, snapshot, ref: target.ref },
-    };
-  }
-
-  private async locate(
-    app: ConnectedApp,
-    params: UiPrepareTapParams,
-    initial: InputScreen,
-    signal: AbortSignal,
-    timeoutMs: number,
-  ): Promise<Point> {
-    const ui = app.hello.modules.find((m) => m.name === SdkModule.UI.NAME);
-    if (!ui?.methods.includes(SdkModule.UI.PREPARE_TAP)) {
-      throw new RpcProtocolError(
-        "UNSUPPORTED",
-        `App ${app.appId} does not declare ${SdkMethod.UI_PREPARE_TAP}`,
-      );
-    }
-    if (initial.imeRegions?.length) {
-      if (ui.version < 4) {
-        throw new RpcProtocolError("UNSUPPORTED", "SDK cannot check input method touch regions");
-      }
-      params = { ...params, imeRegions: initial.imeRegions };
-    }
-    const result = await app.connection.request(SdkMethod.UI_PREPARE_TAP, params, {
-      signal,
-      timeoutMs,
-    });
-    if (
-      !checkSchema<UiPrepareTapResult>(UiPrepareTapResultSchema, result) ||
-      result.captureId !== params.captureId ||
-      result.localId !== params.localId ||
-      result.screen.unit !== "px" ||
-      result.point.x < 0 ||
-      result.point.y < 0 ||
-      result.point.x >= result.screen.width ||
-      result.point.y >= result.screen.height
-    ) {
-      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid tap location from SDK");
-    }
-    checkScreen(initial, result.screen);
-    return result.point;
+    if (!("ref" in target)) return { app, coordinates: target };
+    const binding = await this.resolver.resolve(app, target.ref, signal);
+    return { app, binding, ref: target.ref };
   }
 }
 
@@ -214,7 +180,7 @@ function checkScreen(initial: InputScreen, current: InputScreen): void {
   ) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
-      "Display changed during tap preparation. Check coordinates again.",
+      "Display changed. Refresh the snapshot or check coordinates again.",
     );
   }
 }
