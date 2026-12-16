@@ -1,9 +1,14 @@
 import { getDaemonMetadata, type MusePaths, parseDurationMs } from "@mimichunterz/mobileuse-mused";
 import {
   type AppsListParams,
+  checkSchema,
   DaemonMethod,
   DEFAULT_TREE_FORMAT,
   type FindParams,
+  type InputErrorData,
+  type InputParams,
+  type InputResult,
+  InputResultSchema,
   type JsonValue,
   type LockAcquireParams,
   type LockReleaseParams,
@@ -59,9 +64,9 @@ const BOOL_FLAGS = new Set([
   "-h",
 ]);
 
-function parseArgv(argv: readonly string[]): ParsedArgs {
-  const positionals: string[] = [];
+function parseArgv(argv: readonly string[], positionals: string[]): Map<string, string | boolean> {
   const flags = new Map<string, string | boolean>();
+  let repeated: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
@@ -72,6 +77,7 @@ function parseArgv(argv: readonly string[]): ParsedArgs {
       const name = eqIdx >= 0 ? token.slice(0, eqIdx) : token;
       const inlineVal = eqIdx >= 0 ? token.slice(eqIdx + 1) : undefined;
 
+      if (flags.has(normalizeFlag(name))) repeated = name;
       if (VALUE_FLAGS.has(name)) {
         const val = inlineVal ?? argv[++i];
         if (val === undefined) {
@@ -95,7 +101,10 @@ function parseArgv(argv: readonly string[]): ParsedArgs {
     positionals.push(token);
   }
 
-  return { positionals, flags };
+  if (positionals[0] === "tap" && repeated) {
+    throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
+  }
+  return flags;
 }
 
 function normalizeFlag(flag: string): string {
@@ -130,10 +139,33 @@ function parseNodeRef(raw: string): number {
     throw new RpcProtocolError("INVALID_ARGS", `Invalid node reference "${raw}": expected @<id>`);
   }
   const id = Number.parseInt(match[1], 10);
-  if (!Number.isInteger(id) || id <= 0) {
+  if (!Number.isSafeInteger(id) || id <= 0) {
     throw new RpcProtocolError("INVALID_ARGS", `Invalid node reference "${raw}": id must be > 0`);
   }
   return id;
+}
+
+function parseTarget(raw: string) {
+  if (raw.startsWith("@")) return { ref: parseNodeRef(raw) };
+  const match = /^(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/.exec(raw);
+  const x = Number(match?.[1]);
+  const y = Number(match?.[2]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new RpcProtocolError("INVALID_ARGS", "Expected screen coordinates x,y in px");
+  }
+  return { x, y };
+}
+
+function tapTarget({ positionals, flags }: ParsedArgs): InputParams["target"] {
+  for (const [flag, value] of flags) {
+    if (!["device", "app", "lock", "timeout", "pretty"].includes(flag) || value === "") {
+      throw new RpcProtocolError("INVALID_ARGS", `Invalid tap option --${flag}`);
+    }
+  }
+  if (positionals.length !== 2 || !positionals[1]) {
+    throw new RpcProtocolError("INVALID_ARGS", "Expected exactly one tap target: @ref or x,y");
+  }
+  return parseTarget(positionals[1]);
 }
 
 export async function runCli(
@@ -144,9 +176,11 @@ export async function runCli(
   const env = options.env ?? process.env;
   let commandName = "muse";
   let pretty = argv.includes("--pretty");
+  const positionals: string[] = [];
+  let delivery: InputErrorData["delivery"] = "not_sent";
 
   try {
-    const { positionals, flags } = parseArgv(argv);
+    const flags = parseArgv(argv, positionals);
     pretty = flags.get("pretty") === true;
 
     if (flags.get("version") === true) {
@@ -183,6 +217,7 @@ export async function runCli(
                 "unlock [--force]",
                 "locks",
                 "tree [@ref] [--full] [--depth N] [--format yaml|json|text]",
+                "tap <@ref|x,y> (Android, px)",
                 "find [text] [--class C] [--id ID] [--exact]",
               ],
             },
@@ -287,6 +322,17 @@ export async function runCli(
       );
     }
 
+    const input =
+      cmd === "tap"
+        ? ({
+            action: "tap",
+            target: tapTarget({ positionals, flags }),
+            deadlineMs: startedAt + timeoutMs,
+            ...(lock !== undefined && { lock }),
+            ...(device !== undefined && { device }),
+            ...(app !== undefined && { app }),
+          } satisfies InputParams)
+        : undefined;
     const rpc = await connectToDaemon({
       paths: options.paths,
       autoStart: true,
@@ -405,6 +451,24 @@ export async function runCli(
           break;
         }
 
+        case "tap": {
+          if (!input) throw new RpcProtocolError("INVALID_ARGS", "Missing tap target");
+          const remaining = input.deadlineMs - Date.now();
+          if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
+          delivery = "unknown";
+          // Allow the daemon's timeout receipt to arrive after the input deadline.
+          data = await rpc.request(DaemonMethod.INPUT, input, { timeoutMs: remaining + 200 });
+          if (
+            !checkSchema<InputResult>(InputResultSchema, data) ||
+            ("ref" in input.target
+              ? !("target" in data) || data.target !== `@${input.target.ref}`
+              : "target" in data)
+          ) {
+            throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid input receipt");
+          }
+          break;
+        }
+
         case "find": {
           if (positionals.length > 2) {
             throw new RpcProtocolError("INVALID_ARGS", `Unexpected argument: ${positionals[2]}`);
@@ -454,35 +518,20 @@ export async function runCli(
       rpc.close();
     }
   } catch (err) {
-    if (err instanceof RpcProtocolError) {
-      return {
-        exitCode: exitCodeForError(err.code),
-        stdout: formatJson(
-          {
-            ok: false,
-            command: commandName,
-            error: {
-              code: err.code,
-              message: err.message,
-              ...(err.data !== undefined ? { data: err.data } : {}),
-            },
-            meta: { schema: "muse.v1", ms: Date.now() - startedAt },
-          },
-          pretty,
-        ),
-      };
-    }
-
+    const input = positionals[0] === "tap";
+    if (input) commandName = "tap";
+    const error =
+      err instanceof RpcProtocolError
+        ? err
+        : new RpcProtocolError("INTERNAL", err instanceof Error ? err.message : String(err));
+    const data = input ? { delivery, ...error.data } : error.data;
     return {
-      exitCode: 1,
+      exitCode: exitCodeForError(error.code),
       stdout: formatJson(
         {
           ok: false,
           command: commandName,
-          error: {
-            code: "INTERNAL",
-            message: err instanceof Error ? err.message : String(err),
-          },
+          error: { code: error.code, message: error.message, ...(data && { data }) },
           meta: { schema: "muse.v1", ms: Date.now() - startedAt },
         },
         pretty,

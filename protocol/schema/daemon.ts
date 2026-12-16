@@ -16,6 +16,7 @@ export const DaemonMethod = {
   LOCK_LIST: "lock.list",
   TREE_GET: "tree.get",
   FIND: "find",
+  INPUT: "input",
 } as const;
 export type DaemonMethodName = (typeof DaemonMethod)[keyof typeof DaemonMethod];
 
@@ -274,3 +275,51 @@ export const FindResultSchema = Type.Object(
   { $id: "FindResult", ...strict },
 );
 export type FindResult = Static<typeof FindResultSchema>;
+
+const pixel = Type.Number({ minimum: 0 });
+const coordinate = Type.Object({ x: pixel, y: pixel }, strict);
+const selector = Type.Optional(Type.String({ minLength: 1 }));
+
+export const InputParamsSchema = Type.Object(
+  {
+    lock: selector,
+    device: selector,
+    app: selector,
+    deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+    action: Type.Literal("tap"),
+    target: Type.Union([
+      coordinate,
+      Type.Object({ ref: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }) }, strict),
+    ]),
+  },
+  { $id: "InputParams", ...strict },
+);
+export type InputParams = Static<typeof InputParamsSchema>;
+
+const receipt = {
+  deviceId: Type.String(),
+  via: Type.Literal("adb"),
+  delivery: Type.Literal("sent"),
+  point: coordinate,
+};
+export const InputResultSchema = Type.Union(
+  [
+    Type.Object(receipt, strict),
+    Type.Object(
+      {
+        ...receipt,
+        snapshotId: Type.String({ minLength: 1 }),
+        target: Type.String({ pattern: "^@[1-9][0-9]*$" }),
+      },
+      strict,
+    ),
+  ],
+  { $id: "InputResult" },
+);
+export type InputResult = Static<typeof InputResultSchema>;
+
+export const InputErrorDataSchema = Type.Object(
+  { delivery: Type.Union([Type.Literal("not_sent"), Type.Literal("unknown")]) },
+  { $id: "InputErrorData" },
+);
+export type InputErrorData = Static<typeof InputErrorDataSchema>;

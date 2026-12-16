@@ -5,7 +5,9 @@ import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Typeface
 import android.os.Bundle
+import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button as NativeButton
@@ -166,6 +168,13 @@ class CaseScenarioActivity : ComponentActivity() {
     companion object {
         fun intent(context: Context, id: String) = android.content.Intent(context, CaseScenarioActivity::class.java)
             .putExtra("case_id", id)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && demoCase?.id == "A15") {
+            Log.i("DemoTap", "down ${event.rawX},${event.rawY}")
+        }
+        return super.dispatchTouchEvent(event)
     }
 
     private val demoCase by lazy { DemoCases.find(intent.getStringExtra("case_id").orEmpty()) }

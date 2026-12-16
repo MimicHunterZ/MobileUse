@@ -83,7 +83,7 @@ export class AppLink {
   private watchedDevices: DiscoveredDevice[] = [];
   private bootedSimulators: DiscoveredDevice[] = [];
   private inflightDevices?: Promise<void>;
-  private inflightAndroid?: Promise<void>;
+  private readonly inflightAndroid = new Map<string, Promise<void>>();
   private inflightSimulators?: Promise<void>;
   private stopped = false;
 
@@ -140,15 +140,19 @@ export class AppLink {
   }
 
   public async scanApps(deviceId?: string): Promise<void> {
-    await this.refreshDevices();
+    if (this.stopped) return;
+    if (!deviceId || this.registry.getDevice(deviceId)?.platform !== "android") {
+      await this.refreshDevices();
+    }
     if (this.stopped) return;
     const platform = deviceId ? this.registry.getDevice(deviceId)?.platform : undefined;
     const scans: Promise<void>[] = [];
     if (!deviceId || platform === "android") {
-      this.inflightAndroid ??= this.scanAndroid().finally(() => {
-        this.inflightAndroid = undefined;
-      });
-      scans.push(this.inflightAndroid);
+      for (const dev of this.watchedDevices) {
+        if (dev.state === "online" && (!deviceId || dev.id === deviceId)) {
+          scans.push(this.scanAndroid(dev.id));
+        }
+      }
     }
     if (this.simulators && this.bootedSimulators.length && (!deviceId || platform === "ios")) {
       this.inflightSimulators ??= this.scanSimulators(this.simulators).finally(() => {
@@ -159,23 +163,30 @@ export class AppLink {
     await Promise.all(scans);
   }
 
-  private async scanAndroid(): Promise<void> {
+  private scanAndroid(deviceId: string): Promise<void> {
+    const current = this.inflightAndroid.get(deviceId);
+    if (current) return current;
+    const scan = this.connectAndroidApps(deviceId).finally(() => {
+      this.inflightAndroid.delete(deviceId);
+    });
+    this.inflightAndroid.set(deviceId, scan);
+    return scan;
+  }
+
+  private async connectAndroidApps(deviceId: string): Promise<void> {
+    const sockets = await this.backend.listAppSockets(deviceId);
+    if (this.stopped) return;
     const connections = new Map<string, Promise<void>>();
-    for (const dev of this.watchedDevices) {
-      if (dev.state !== "online") continue;
-      const sockets = await this.backend.listAppSockets(dev.id);
-      if (this.stopped) return;
-      for (const sock of sockets) {
-        const key = `${sock.deviceId}:${sock.socketName}`;
-        if (this.registry.hasSocketKey(key) || connections.has(key)) continue;
-        const pending = this.backend
-          .openForward(sock.deviceId, sock.socketName)
-          .then((forward) => this.connect(key, sock, forward))
-          .catch(() => {
-            // A device can disappear while other devices are still being enumerated.
-          });
-        connections.set(key, pending);
-      }
+    for (const sock of sockets) {
+      const key = `${sock.deviceId}:${sock.socketName}`;
+      if (this.registry.hasSocketKey(key) || connections.has(key)) continue;
+      const pending = this.backend
+        .openForward(sock.deviceId, sock.socketName)
+        .then((forward) => this.connect(key, sock, forward))
+        .catch(() => {
+          // A device can disappear during discovery.
+        });
+      connections.set(key, pending);
     }
     await Promise.all(connections.values());
   }

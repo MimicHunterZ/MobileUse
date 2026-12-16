@@ -13,6 +13,7 @@ export class SnapshotStore {
   private readonly refs = new RefSpace();
   private sequence = 0;
   private snapshot?: TreeSnapshot;
+  private captureId?: string;
 
   constructor(
     private readonly dir: string,
@@ -30,6 +31,17 @@ export class SnapshotStore {
     return { ...snap, raw: subtree(snap.raw, ref) };
   }
 
+  public tapTarget(connection: RpcConnection, ref: number) {
+    const snapshot = this.current(connection);
+    if (!snapshot || !this.captureId) {
+      throw new RpcProtocolError("STALE_REF", "No current snapshot; run tree");
+    }
+    return {
+      snapshot,
+      params: { captureId: this.captureId, ...this.refs.tapIds(connection, ref) },
+    };
+  }
+
   public invalidate(connection: RpcConnection): void {
     if (this.refs.hasSnapshot(connection)) this.clear();
   }
@@ -37,6 +49,7 @@ export class SnapshotStore {
   private clear(): void {
     if (this.snapshot) this.activePaths.delete(this.snapshot.snapshotPath);
     this.snapshot = undefined;
+    this.captureId = undefined;
     this.refs.invalidate();
   }
 
@@ -48,10 +61,11 @@ export class SnapshotStore {
     signal.throwIfAborted();
     this.clear();
     this.refs.begin(connection);
+    const requestId = randomUUID();
+    this.captureId = requestId;
     try {
-      const requestId = randomUUID();
       const result = await capture(requestId);
-      this.checkActive(connection, signal);
+      this.checkActive(connection, signal, requestId);
       if (!isUiGetTreeResult(result))
         throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK tree");
       if (result.truncated)
@@ -68,22 +82,24 @@ export class SnapshotStore {
         mode: 0o600,
         signal,
       });
-      this.checkActive(connection, signal);
+      this.checkActive(connection, signal, requestId);
       this.sequence++;
       this.snapshot = { snapshotId, snapshotPath, raw };
       this.activePaths.add(snapshotPath);
       void this.pruneSnapshots().catch(() => {});
       return this.snapshot;
     } catch (err) {
-      this.invalidate(connection);
+      if (this.captureId === requestId) this.invalidate(connection);
       throw err;
     }
   }
 
-  private checkActive(connection: RpcConnection, signal: AbortSignal): void {
+  private checkActive(connection: RpcConnection, signal: AbortSignal, requestId: string): void {
     signal.throwIfAborted();
     if (connection.isClosed || !this.refs.hasSnapshot(connection))
       throw new RpcProtocolError("DISCONNECTED", "App disconnected during capture");
+    if (this.captureId !== requestId)
+      throw new RpcProtocolError("STALE_REF", "Capture superseded by a newer request");
   }
 
   private async pruneSnapshots(): Promise<void> {

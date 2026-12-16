@@ -365,6 +365,13 @@ describe("Android demo App end-to-end", () => {
         expect(native?.visibility).toBeUndefined();
       }
       const root = nodes.find((n) => n.origin === "compose");
+      const mount = requireNode(byTag("interop")?.children?.[0], "embedded View");
+      for (const target of [requireNode(root, "Compose root"), mount]) {
+        expect(museJson("tap", `@${target.id}`).body.error).toMatchObject({
+          code: "UNSUPPORTED",
+          data: { delivery: "not_sent" },
+        });
+      }
       for (const text of ["重叠原生1", "重叠原生2"]) {
         expect(nodes.filter((n) => n.text === text)).toHaveLength(1);
         expect(root?.children?.some((n) => n.text === text)).toBe(true);
@@ -377,6 +384,126 @@ describe("Android demo App end-to-end", () => {
       expect(sub).toContain("提交");
     },
   );
+
+  it("taps once at the requested px and retains the frozen counter until refresh", async () => {
+    await launch(["--es", "case_id", "A15"], ".debug.CaseScenarioActivity");
+    const { pid, target } = museJson("apps", "-d", device).body.data.apps.find(
+      (a: { appId: string }) => a.appId === APP_ID,
+    );
+    const downs = () =>
+      adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "DemoTap:I")
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("down "));
+    const original = fullSnapshot();
+    const file = readFileSync(original.snapshotPath, "utf8");
+    const counter = () => museJson("find", "--id", "a15-current-value").body.data;
+    const first = counter();
+    expect(first.matches[0].text).toBe("当前值：0");
+    const ref = first.matches[0].ref;
+    const frozen = () => museJson("tree", ref, "--format", "json").body.data;
+    const view = frozen();
+    const { bounds } = requireNode(
+      flatten(original.tree).find((n) => n.testId === "a15-increment"),
+      "A15 increment",
+    );
+    const x = Math.round(bounds.x + bounds.width / 3);
+    const y = Math.round(bounds.y + bounds.height / 2);
+    const point = `${x},${y}`;
+    const before = downs();
+    for (const [code, ...args] of [
+      ["INVALID_ARGS", `${original.screen.width},0`],
+      ["INVALID_ARGS", `0,${original.screen.height}`],
+      ["INVALID_ARGS", point, "--device", "other-device"],
+      ["LOCK_REQUIRED", point, "--lock", "expired"],
+      ["NOT_FOUND", point, "--app", `${APP_ID}:0`],
+      ["TIMEOUT", point, "--timeout", "1ms"],
+    ]) {
+      const result = museJson("tap", ...args);
+      expect(result.body.error).toMatchObject({ code, data: { delivery: "not_sent" } });
+    }
+    expect(downs()).toEqual(before);
+    expect(counter()).toEqual(first);
+    for (const args of [["--app", `${target}:${pid}`], []]) {
+      const tap = museJson("tap", point, ...args);
+      expect(tap.body, tap.body.error?.message).toMatchObject({
+        ok: true,
+        command: "tap",
+        data: { deviceId: device, point: { x, y }, via: "adb", delivery: "sent" },
+      });
+      expect(tap.body.data).not.toHaveProperty("hit");
+      before.push(`down ${x}.0,${y}.0`);
+      await expect.poll(downs).toEqual(before);
+      expect(counter()).toEqual(first);
+      expect(frozen()).toEqual(view);
+      expect(readFileSync(original.snapshotPath, "utf8")).toBe(file);
+    }
+    const refreshed = fullSnapshot();
+    expect(refreshed.snapshotId).not.toBe(original.snapshotId);
+    expect(counter().matches[0].text).toBe("当前值：2");
+    expect(museJson("tree", ref).body.error.code).toBe("STALE_REF");
+    const current = counter();
+    adb(device, "shell", "input", "keyevent", "KEYCODE_HOME");
+    await expect
+      .poll(() => adb(device, "shell", "dumpsys", "window").match(/mCurrentFocus=.*/)?.[0])
+      .not.toContain(APP_ID);
+    expect(museJson("tap", point, "-a", APP_ID).body.error).toMatchObject({
+      code: "APP_NOT_FOREGROUND",
+      data: { delivery: "not_sent" },
+    });
+    expect(counter()).toEqual(current);
+    await launch();
+    expect(museJson("tree", current.matches[0].ref).body.error.code).toBe("STALE_REF");
+  });
+
+  it("uses the original View after movement and rejects a replacement with the same text", async () => {
+    await launch([], ".debug.ReferenceTapActivity");
+    const compact = museJson("tree", "--format", "json", "--depth", "1").body.data;
+    const { snapshotId, snapshotPath } = compact;
+    const file = readFileSync(snapshotPath, "utf8");
+    const find = (text: string) => museJson("find", text, "--exact").body.data;
+    const move = find("Move");
+    const remove = find("Remove");
+    const a = move.matches[0].ref;
+    const b = remove.matches[0].ref;
+    expect(flatten(compact.tree).some((node) => node.text === "Move")).toBe(false);
+    const frozen = (ref: string) => museJson("tree", ref, "--format", "json").body.data;
+    const original = frozen(b);
+    const tap = (target: string, ...args: string[]) => {
+      const result = museJson("tap", target, ...args);
+      expect(result.body, JSON.stringify(result.body.error)).toMatchObject({
+        ok: true,
+        data: { via: "adb", deviceId: device, delivery: "sent", target, snapshotId },
+      });
+      return result.body.data.point;
+    };
+    const reject = (target: string, code: string) => {
+      expect(museJson("tap", target).body.error).toMatchObject({
+        code,
+        data: { delivery: "not_sent" },
+      });
+    };
+    reject(`@${JSON.parse(file).pages[0].id}`, "INVALID_ARGS");
+    reject("@9007199254740991", "NOT_FOUND");
+    const first = tap(a);
+    tap(b, "--app", APP_ID);
+    reject(b, "NOT_FOUND");
+    const moved = tap(a);
+    expect(moved.x).toBeGreaterThan(first.x);
+    expect(moved.x).toBeLessThan(compact.screen.width);
+    expect(frozen(b)).toEqual(original);
+    expect(find("Move")).toEqual(move);
+    expect(find("Remove")).toEqual(remove);
+    expect(readFileSync(snapshotPath, "utf8")).toBe(file);
+    const latest = fullSnapshot();
+    expect(flatten(latest.tree).map((node) => node.text)).toContain("Calls move remove move");
+    expect(latest.snapshotId).not.toBe(snapshotId);
+    reject(a, "STALE_REF");
+    reject(b, "STALE_REF");
+    const next = find("Remove").matches[0].ref;
+    await launch([], ".debug.ReferenceTapActivity");
+    reject(next, "STALE_REF");
+    expect(flatten(fullSnapshot().tree).map((node) => node.text)).toContain("Calls");
+  });
 
   it("opens every dedicated Android case and captures its page tree", async () => {
     for (const caseId of CASE_IDS) {

@@ -16,9 +16,11 @@ public object ProtocolMethods {
     public const val SESSION_REJECT: String = "session.reject"
     public const val PING: String = "ping"
     public const val PONG: String = "pong"
+    public const val UI_PREPARE_TAP: String = "ui.prepareTap"
     public const val UI_GET_TREE: String = "ui.getTree"
     public const val UI_MODULE: String = "ui"
     public const val UI_GET_TREE_METHOD: String = "getTree"
+    public const val UI_PREPARE_TAP_METHOD: String = "prepareTap"
 }
 
 public enum class ErrorCode(public val wireValue: String) {
@@ -1213,6 +1215,59 @@ public data class UiGetTreeResult(
                 roots = JsonCodec.asArray(obj.require("roots", "UiGetTreeResult"), "UiGetTreeResult.roots").items.map { item -> RawNode.fromJson(item) },
                 pages = obj.entries["pages"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "UiGetTreeResult.pages").items.map { item -> PageNode.fromJson(item) } },
                 truncated = obj.entries["truncated"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeResult.truncated") }
+            )
+        }
+    }
+}
+
+public data class UiPrepareTapParams(
+    public val captureId: String,
+    public val localId: Int,
+    public val rootId: Int
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["captureId"] = JsonString(captureId)
+        map["localId"] = JsonNumber.of(localId)
+        map["rootId"] = JsonNumber.of(rootId)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): UiPrepareTapParams {
+            val obj = JsonCodec.asObject(value, "UiPrepareTapParams")
+            return UiPrepareTapParams(
+                captureId = JsonCodec.asString(obj.require("captureId", "UiPrepareTapParams"), "UiPrepareTapParams.captureId"),
+                localId = JsonCodec.asInt(obj.require("localId", "UiPrepareTapParams"), "UiPrepareTapParams.localId"),
+                rootId = JsonCodec.asInt(obj.require("rootId", "UiPrepareTapParams"), "UiPrepareTapParams.rootId")
+            )
+        }
+    }
+}
+
+public data class UiPrepareTapResult(
+    public val captureId: String,
+    public val localId: Int,
+    public val screen: ScreenInfo,
+    public val point: Point
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["captureId"] = JsonString(captureId)
+        map["localId"] = JsonNumber.of(localId)
+        map["screen"] = screen.toJson()
+        map["point"] = point.toJson()
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): UiPrepareTapResult {
+            val obj = JsonCodec.asObject(value, "UiPrepareTapResult")
+            return UiPrepareTapResult(
+                captureId = JsonCodec.asString(obj.require("captureId", "UiPrepareTapResult"), "UiPrepareTapResult.captureId"),
+                localId = JsonCodec.asInt(obj.require("localId", "UiPrepareTapResult"), "UiPrepareTapResult.localId"),
+                screen = ScreenInfo.fromJson(obj.require("screen", "UiPrepareTapResult")),
+                point = Point.fromJson(obj.require("point", "UiPrepareTapResult"))
             )
         }
     }

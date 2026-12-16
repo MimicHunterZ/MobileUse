@@ -14,9 +14,11 @@ public enum ProtocolMethods {
     public static let sessionReject = "session.reject"
     public static let ping = "ping"
     public static let pong = "pong"
+    public static let uiPrepareTap = "ui.prepareTap"
     public static let uiGetTree = "ui.getTree"
     public static let uiModule = "ui"
     public static let uiGetTreeMethod = "getTree"
+    public static let uiPrepareTapMethod = "prepareTap"
 }
 
 public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
@@ -1007,5 +1009,40 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
             writer.bool(value)
         }
         writer.byte(0x7D)
+    }
+}
+
+public struct UiPrepareTapParams: Codable, Equatable, Sendable {
+    public let captureId: String
+    public let localId: Int
+    public let rootId: Int
+
+    public init(
+        captureId: String,
+        localId: Int,
+        rootId: Int
+    ) {
+        self.captureId = captureId
+        self.localId = localId
+        self.rootId = rootId
+    }
+}
+
+public struct UiPrepareTapResult: Codable, Equatable, Sendable {
+    public let captureId: String
+    public let localId: Int
+    public let screen: ScreenInfo
+    public let point: Point
+
+    public init(
+        captureId: String,
+        localId: Int,
+        screen: ScreenInfo,
+        point: Point
+    ) {
+        self.captureId = captureId
+        self.localId = localId
+        self.screen = screen
+        self.point = point
     }
 }

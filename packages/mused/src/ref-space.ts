@@ -22,7 +22,7 @@ interface SnapshotRange {
   base: number;
   /** Highest local id seen in this snapshot so far. */
   maxLocal: number;
-  ids: Set<number>;
+  ids: Map<number, number | "page" | "duplicate">;
 }
 
 /**
@@ -36,7 +36,7 @@ export class RefSpace {
 
   /** Starts a new snapshot whose local id 1 maps to the next unused global ref. */
   public begin(owner: object): void {
-    this.current = { owner, base: this.nextRef, maxLocal: 0, ids: new Set() };
+    this.current = { owner, base: this.nextRef, maxLocal: 0, ids: new Map() };
   }
 
   /** Drops the current snapshot; every ref becomes `STALE_REF` until the next `begin`. */
@@ -72,6 +72,22 @@ export class RefSpace {
     return ref - snap.base + 1;
   }
 
+  public tapIds(owner: object, ref: number): { localId: number; rootId: number } {
+    const localId = this.toLocal(owner, ref);
+    const snap = this.current;
+    const root = snap?.ids.get(ref);
+    if (!snap || root === undefined) throw new RpcProtocolError("STALE_REF", "Capture expired");
+    if (root === "page") throw new RpcProtocolError("INVALID_ARGS", `@${ref} is a page`);
+    if (root === "duplicate" || snap.ids.get(root) !== root) {
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", `Ambiguous node or root for @${ref}`);
+    }
+    const rootId = root - snap.base + 1;
+    if (![localId, rootId].every((id) => Number.isSafeInteger(id) && id > 0 && id <= 2147483647)) {
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid local numbering for @${ref}`);
+    }
+    return { localId, rootId };
+  }
+
   /** Returns a copy of `raw` with every node id and blocker id rewritten to global refs. */
   public globalize(raw: UiGetTreeResult): UiGetTreeResult {
     const snap = this.current;
@@ -86,9 +102,12 @@ export class RefSpace {
       }
       return snap.base + localId - 1;
     };
-    const mapNode = (node: RawNode): RawNode => {
+    const register = (id: number, root: number | "page") => {
+      snap.ids.set(id, snap.ids.has(id) ? "duplicate" : root);
+    };
+    const mapNode = (node: RawNode, rootId: number): RawNode => {
       const out: RawNode = { ...node, id: toGlobal(node.id) };
-      snap.ids.add(out.id);
+      register(out.id, rootId);
       if (node.visibility?.kind === "blocked") {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
@@ -124,14 +143,17 @@ export class RefSpace {
     };
     const mapPage = (page: PageNode): PageNode => {
       const out: PageNode = { ...page, id: toGlobal(page.id) };
-      snap.ids.add(out.id);
+      register(out.id, "page");
       if (page.rootId !== undefined) out.rootId = toGlobal(page.rootId);
       if (page.children?.length === 0) out.children = [];
       return out;
     };
     return {
       ...raw,
-      roots: mapTree(raw.roots, mapNode),
+      roots: raw.roots.flatMap((root) => {
+        const rootId = toGlobal(root.id);
+        return mapTree([root], (node) => mapNode(node, rootId));
+      }),
       ...(raw.pages ? { pages: mapTree(raw.pages, mapPage) } : {}),
     };
   }

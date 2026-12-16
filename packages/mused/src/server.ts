@@ -16,6 +16,9 @@ import {
   type FindParams,
   FindParamsSchema,
   type FindResult,
+  type InputParams,
+  InputParamsSchema,
+  type InputResult,
   type JsonValue,
   type LockAcquireParams,
   LockAcquireParamsSchema,
@@ -40,6 +43,7 @@ import { AdbBackend, type DeviceDiscoveryBackend } from "./adb-backend.ts";
 import { AppLink } from "./app-link.ts";
 import { parseDurationMs } from "./duration.ts";
 import { findNodes } from "./find.ts";
+import { InputRouter } from "./input-router.ts";
 import { LockManager } from "./lock-manager.ts";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
 import { type ConnectedApp, Registry } from "./registry.ts";
@@ -68,6 +72,7 @@ function parseParams<T>(
     throw new RpcProtocolError(
       "INVALID_ARGS",
       `Invalid params for ${method}: ${checked.errors.join("; ")}`,
+      method === DaemonMethod.INPUT ? { delivery: "not_sent" } : undefined,
     );
   }
   return checked.value;
@@ -97,6 +102,7 @@ export class MusedServer {
   public readonly locks: LockManager;
   public readonly appLink: AppLink;
 
+  private readonly input: InputRouter;
   private readonly onStopRequested?: () => void;
   private server?: Server;
   private readonly cliConnections = new Set<RpcConnection>();
@@ -112,6 +118,7 @@ export class MusedServer {
       simulators:
         !options.backend && process.platform === "darwin" ? new SimctlBackend() : undefined,
     });
+    this.input = new InputRouter(this.locks, this.registry, this.appLink, backend.input);
     this.onStopRequested = options.onStopRequested;
   }
 
@@ -208,6 +215,7 @@ export class MusedServer {
     | TreeGetTextResult
     | TreeGetYamlResult
     | TreeGetJsonResult
+    | InputResult
     | FindResult
   > {
     const method = daemonMethods.find((name) => name === req.method);
@@ -297,6 +305,11 @@ export class MusedServer {
         const params = parseParams<TreeGetParams>(TreeGetParamsSchema, req.params, method);
         const timeoutMs = req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
         return this.handleTreeGet(params, timeoutMs, signal);
+      }
+
+      case DaemonMethod.INPUT: {
+        const params = parseParams<InputParams>(InputParamsSchema, req.params, method);
+        return this.input.run(params, req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS, signal);
       }
 
       case DaemonMethod.FIND: {

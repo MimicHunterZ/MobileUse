@@ -13,3 +13,35 @@ it("writes the entire JSON response to a pipe and preserves the exit code", () =
   expect(result.stdout.endsWith("\n")).toBe(true);
   expect(JSON.parse(result.stdout).error.message).toBe(`Unknown option: ${option}`);
 });
+
+it("rejects invalid tap targets and options before submitting input", async () => {
+  const { runCli } = await import("./index.ts");
+  for (const args of [
+    [],
+    ["@9007199254740992"],
+    ["@1", "1,2"],
+    ["@0"],
+    ["-1,0"],
+    ["0,-1"],
+    ["NaN,1"],
+    ["1,Infinity"],
+    ["1,"],
+    ["1,2,3"],
+    ["1,2", "3,4"],
+    ["1,2", "--id", "button"],
+    ["1,2", "--find", "OK"],
+    ["1,2", "--class", "Button"],
+    ["1,2", "--exact"],
+    ["1,2", "--full"],
+    ["1,2", "--app="],
+    ["1,2", "--device", "a", "-d", "b"],
+  ]) {
+    const result = await runCli(["tap", ...args], { env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      command: "tap",
+      ok: false,
+      error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
+    });
+  }
+});

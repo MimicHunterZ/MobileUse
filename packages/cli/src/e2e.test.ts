@@ -252,6 +252,21 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         { lock, text: "alice" },
         protocol.FindResultSchema,
       );
+      const tap = { lock, action: "tap", target: { x: 10, y: 20 }, deadlineMs: Date.now() + 10000 };
+      expect(protocol.checkSchema(protocol.InputParamsSchema, tap)).toBe(true);
+      for (const [params, code] of [
+        [{ ...tap, unexpected: true }, "INVALID_ARGS"],
+        [{ ...tap, target: { x: -1, y: 0 } }, "INVALID_ARGS"],
+        [{ ...tap, target: { x: 1, y: 0, ref: 2 } }, "INVALID_ARGS"],
+        [{ ...tap, deadlineMs: 1 }, "TIMEOUT"],
+        [tap, "UNSUPPORTED"],
+      ] as const) {
+        await expect(cli.request(DaemonMethod.INPUT, params)).rejects.toMatchObject({
+          code,
+          data: { delivery: "not_sent" },
+        });
+      }
+      checked.add(DaemonMethod.INPUT);
       await request(
         DaemonMethod.LOCK_RELEASE,
         protocol.LockReleaseParamsSchema,

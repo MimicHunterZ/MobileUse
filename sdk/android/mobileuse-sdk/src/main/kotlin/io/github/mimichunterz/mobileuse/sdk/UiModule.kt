@@ -16,6 +16,7 @@ import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.currentCallerActive
 import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
+import io.github.mimichunterz.mobileuse.core.currentSessionToken
 import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.core.measurePhase
 import io.github.mimichunterz.mobileuse.core.withOwner
@@ -25,16 +26,25 @@ import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import io.github.mimichunterz.mobileuse.protocol.PageNode
 import io.github.mimichunterz.mobileuse.protocol.Point
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
+import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
+import io.github.mimichunterz.mobileuse.protocol.UiPrepareTapParams
 import io.github.mimichunterz.mobileuse.protocol.encodeRpcSuccessResponse
 
 /** Discovered through `META-INF/services`; ServiceLoader needs the no-arg constructor. */
 internal class UiModule : MobileUseModule {
     override val name: String = ProtocolMethods.UI_MODULE
-    override val version: Int = 2
-    override val methods: List<String> = listOf(GET_TREE)
+    override val version: Int = 3
+    override val methods: List<String> = listOf(GET_TREE, PREPARE_TAP)
+
+    private class Capture(val id: String, val session: Any) {
+        var generation = 0L
+        @Volatile var ready = false
+    }
+
+    private var capture: Capture? = null
 
     private lateinit var ctx: MobileUseContext
     private lateinit var viewProvider: ViewProvider
@@ -52,9 +62,35 @@ internal class UiModule : MobileUseModule {
             GET_TREE -> {
                 val perfCtx = currentPerformanceContext()
                 val parsed = decodeTreeParams(params, perfCtx)
-                handleGetTree(parsed, currentCallerActive(), perfCtx).toJson()
+                handleGetTree(parsed, currentCallerActive(), perfCtx, null).toJson()
             }
+            PREPARE_TAP -> prepareTap(params)
             else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported ui method: $method")
+        }
+    }
+
+    private suspend fun prepareTap(params: Map<String, JsonValue>): JsonValue {
+        val request = try {
+            UiPrepareTapParams.fromJson(JsonObject(params))
+        } catch (_: ProtocolDecodeException) {
+            throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tap target")
+        }
+        if (params.size != 3 || request.captureId.isEmpty() || request.localId <= 0 || request.rootId <= 0) {
+            throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tap target")
+        }
+        val session = currentSessionToken()
+        val active = currentCallerActive()
+        return MainThread.run {
+            ensureRequestActive(active)
+            val current = capture
+            if (current == null || !current.ready || session !== current.session ||
+                request.captureId != current.id || current.generation != ctx.registry.generation
+            ) {
+                throw MobileUseException(ErrorCode.STALE_REF, "Capture no longer active")
+            }
+            val result = ViewTap.prepare(ctx, request)
+            ensureRequestActive(active)
+            result.toJson()
         }
     }
 
@@ -67,7 +103,8 @@ internal class UiModule : MobileUseModule {
         val callerActive = currentCallerActive()
         val perfCtx = currentPerformanceContext()
         val parsed = decodeTreeParams(params, perfCtx)
-        val tree = handleGetTree(parsed, callerActive, perfCtx)
+        val binding = currentSessionToken()?.let { Capture(requestId, it) }
+        val tree = handleGetTree(parsed, callerActive, perfCtx, binding)
         val estimated = maxOf(0L, (tree.maxLocalId ?: 0).toLong()) * 280L
         val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()
         val encodeStart = if (perfCtx != null) System.nanoTime() else 0L
@@ -84,6 +121,8 @@ internal class UiModule : MobileUseModule {
                 frameBytes = bytes.size + 4,
             )
         }
+        ensureRequestActive(callerActive)
+        binding?.ready = true
         return bytes
     }
 
@@ -104,6 +143,7 @@ internal class UiModule : MobileUseModule {
         params: UiGetTreeParams,
         callerActive: () -> Boolean,
         perfCtx: PerformanceContext?,
+        binding: Capture?,
     ): UiGetTreeResult {
         ensureRequestActive(callerActive)
         var snapshot: SnapshotContext? = null
@@ -135,6 +175,8 @@ internal class UiModule : MobileUseModule {
                     val screenRect = RectPx(0, 0, screen.width, screen.height)
                     val registry = ctx.registry
                     registry.beginSnapshot()
+                    binding?.generation = registry.generation
+                    capture = binding
                     val snapCtx = SnapshotContext(registry, includeHidden, activeTrace, callerActive)
                     snapshot = snapCtx
                     val (windowRoots, windows) = activeTrace.measurePhase(PerfKeys.PHASE_WINDOW_ROOTS) {
@@ -201,6 +243,7 @@ internal class UiModule : MobileUseModule {
     }
 
     private companion object {
+        private const val PREPARE_TAP = ProtocolMethods.UI_PREPARE_TAP_METHOD
         private const val GET_TREE = ProtocolMethods.UI_GET_TREE_METHOD
     }
 }

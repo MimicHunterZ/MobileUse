@@ -101,6 +101,33 @@ describe("RefSpace", () => {
     expect(codeOf(() => space.toLocal(owner, 7))).toBe("NOT_FOUND");
   });
 
+  it("rejects only ambiguous tap bindings, preserving read-only publication", () => {
+    const space = new RefSpace();
+    space.begin(owner);
+    space.globalize(sampleTree());
+    space.begin(owner);
+    const tree = space.globalize({
+      screen,
+      roots: [
+        node(1, { children: [node(2, { text: "alice" }), node(2, { text: "隐藏文案" }), node(3)] }),
+        node(4, { children: [node(5)] }),
+        node(6, { children: [node(7)] }),
+      ],
+      pages: [4, 8].map((id) => ({ id, className: "Page", simpleName: "Page" })),
+    });
+    expect(findNodes(tree, { text: "隐藏文案" })[0]?.ref).toBe("@5");
+    expect(space.toLocal(owner, 5)).toBe(2);
+    for (const ref of [5, 7, 8]) {
+      expect(codeOf(() => space.tapIds(owner, ref))).toBe("PROTOCOL_MISMATCH");
+    }
+    expect(space.tapIds(owner, 6)).toEqual({ localId: 3, rootId: 1 });
+    expect(space.tapIds(owner, 10)).toEqual({ localId: 7, rootId: 6 });
+    expect(codeOf(() => space.tapIds(owner, 11))).toBe("INVALID_ARGS");
+    expect(codeOf(() => space.tapIds(owner, 12))).toBe("NOT_FOUND");
+    expect(codeOf(() => space.tapIds(owner, 1))).toBe("STALE_REF");
+    expect(codeOf(() => space.tapIds({}, 6))).toBe("STALE_REF");
+  });
+
   it("reserves issued ids but rejects gaps in the tree", () => {
     const space = new RefSpace();
     space.begin(owner);
@@ -408,7 +435,15 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     registry.registerApp(app1);
 
     const store = registry.snapshotStore(app1);
-    const first = await store.refresh(conn1, signal, async () => sampleTree());
+    const lateCapture = store.refresh(conn1, signal, async () => sampleTree());
+    let captureId = "";
+    const latest = store.refresh(conn1, signal, async (requestId) => {
+      captureId = requestId;
+      return sampleTree();
+    });
+    await expect(lateCapture).rejects.toMatchObject({ code: "STALE_REF" });
+    const first = await latest;
+    expect(store.tapTarget(conn1, 2).params).toEqual({ captureId, localId: 2, rootId: 1 });
     expect(store.current(conn1)).toBe(first);
 
     registry.unregisterApp(app1.socketKey);

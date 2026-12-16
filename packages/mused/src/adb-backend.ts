@@ -1,12 +1,15 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import type { Platform } from "@mimichunterz/mobileuse-protocol";
+import { AdbInput } from "./adb-input.ts";
+import type { InputBackend } from "./input-router.ts";
 
 const execFileAsync = promisify(execFile);
 
 export interface DiscoveredDevice {
   id: string;
   platform: Platform;
+  transportId?: string;
   model: string;
   osVersion: string;
   state: "online" | "offline" | "unauthorized";
@@ -31,6 +34,7 @@ export interface DeviceWatch {
 }
 
 export interface DeviceDiscoveryBackend {
+  readonly input?: InputBackend;
   /**
    * Streams the complete device list on every change (connect, disconnect, state change).
    * The first callback carries the initial list.
@@ -58,10 +62,12 @@ export function parseDeviceLines(text: string): Omit<DiscoveredDevice, "osVersio
     const state: DiscoveredDevice["state"] =
       rawState === "device" ? "online" : rawState === "unauthorized" ? "unauthorized" : "offline";
     let model = id;
+    let transportId: string | undefined;
     for (const token of parts.slice(2)) {
+      if (/^transport_id:\d+$/.test(token)) transportId = token.slice("transport_id:".length);
       if (token.startsWith("model:")) model = token.slice("model:".length).replaceAll("_", " ");
     }
-    devices.push({ id, platform: "android", model, state });
+    devices.push({ id, platform: "android", model, state, transportId });
   }
   return devices;
 }
@@ -92,12 +98,14 @@ export class TrackDevicesParser {
 }
 
 export class AdbBackend implements DeviceDiscoveryBackend {
+  public readonly input: AdbInput;
   private readonly adbPath: string;
   /** `ro.build.version.release` never changes while a device stays connected. */
   private readonly osVersionCache = new Map<string, string>();
 
   constructor(adbPath = "adb") {
     this.adbPath = adbPath;
+    this.input = new AdbInput(adbPath);
   }
 
   /** Runs `adb track-devices -l` for the daemon's lifetime, restarting it with backoff if it exits. */

@@ -49,3 +49,27 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 两个系统横屏 rotation=90 时，显示坐标 (300,570) px 在 3 倍屏上都命中 UIKit (100,190) pt。屏幕方向转换需要独立于比例换算。HOME 后目标 App 均退出活动会话。按住期间约 160 ms 发送 SIGTERM，辅助程序补发抬起，两端均触发按钮点击，后续触摸正常。**第一次按下可能送达后，取消只停止后续工作，无法撤销已触发的操作。** [基础操作 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 禁止此时自动重放。操作本身保留当前快照，若 SDK 断连则按[现有规则](../commands/tree.md#2-引用与文件)清理。
 
 本轮仅验证单指及 HOME，未覆盖 Xcode 27 DTUHID、iOS 真机、多指、强制终止恢复和端到端时延。Android 首次冷启动出现系统服务和弹窗干扰，恢复后使用完整序列重新验收。现有观测尚未形成 SDK 的通用实时绑定和监控接口。
+
+## Android 坐标点击接入验证
+
+2026-12-16，在基线 `68634e8` 上接入 [#40](https://github.com/MimicHunterZ/MobileUse/issues/40)。从[正式 CLI](../commands/tap.md) 进入，Android API 26 和 37 分别运行 [A15 回归](../../e2e/android.test.ts)。每台设备连续执行一次限定 App 的点击和一次仅限定设备的点击，窗口收到两次指定位置的按下。原引用仍显示计数 0，主动重采后为 2。
+
+以下用例为独立手工验证，使用隔离的 `MUSE_HOME` 和两台模拟器。
+
+| 场景 | 结果 |
+|---|---|
+| `muse apps` 为空时点击系统设置中的网络入口 | 两端均打开网络设置，焦点窗口随之改变。 |
+| API 26 横屏 1920 × 1080 | `1234,509` 与窗口收到的坐标一致。`431,1200` 越界，返回 `INVALID_ARGS`。 |
+| 暂停设备 A 上读取窗口的 adb 子进程，发起其他请求 | A 的排队超时返回 `not_sent`，关闭排队或准备中的 CLI 均无新增按下。设备 B 同时点击成功。 |
+| 暂停应用发现或窗口检查期间的 adb 子进程，释放并重新申请设备锁 | 恢复后旧请求返回 `LOCK_REQUIRED`，示例没有收到按下。 |
+| 在 adb 点击子进程启动后、回执前暂停该进程，等到 700 ms 命令超时 | 不同暂停时机分别观察到 0 次和 1 次按下。两者都返回 `unknown`，无自动补发，原快照仍有效。 |
+| 同时连接原生示例、Flutter 示例和另一台设备的原生示例 | 指定后台应用返回 `APP_NOT_FOREGROUND`。点击前台应用和直接点击设备后，三份快照的编号、文件路径、文件内容和搜索结果均保持不变。 |
+
+## Android View 引用点击接入验证
+
+在同一基线接入 [#41](https://github.com/MimicHunterZ/MobileUse/issues/41)。Android API 26、37 使用[引用示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)和真实 CLI。用一次限深采集建立快照，搜索未展示的两个按钮。第一次点击 Move 后，原按钮向右移动自身宽度的 70%，由父级裁剪，原中心露出另一个按钮。点击 Remove 后，示例在原位置创建同名替代按钮。
+
+- 原 Remove 引用返回 `NOT_FOUND`，仍能展开原记录。再次使用原 Move 引用时点击位置右移，重采得到的回调序列为 `move remove move`，底层按钮和替代按钮均未触发。重采与重启 App 后分别核对旧引用返回 `STALE_REF`。
+- 通过 adb 转发直接连接两个版本的真实 SDK。连续两次采集得到相同局部编号，使用前一次采集 ID 定位返回 `STALE_REF`。取消定位后仍能使用当前采集，再建立另一连接抢占会话，沿用原采集 ID 定位被拒绝，重采后恢复。
+- API 26 安装接入前的旧版示例，`find` 能找到 A15 递增按钮。按引用操作返回 `UNSUPPORTED` 和 `not_sent`，重采计数仍为 0。
+- [编号回归](../../packages/mused/src/discovery-refs-find.test.ts)用构造的完整树复现 [#38](https://github.com/MimicHunterZ/MobileUse/issues/38) 的同号节点，另覆盖页面与根重号。搜索保留原行为，目标或依赖的窗口根有编号冲突时仅阻止相关点击。

@@ -2,6 +2,7 @@ import { type Static, type TSchema, Type } from "@sinclair/typebox";
 import {
   JsonObjectSchema,
   type JsonValue,
+  PointSchema,
   type Rect,
   RectSchema,
   ScreenInfoSchema,
@@ -321,3 +322,18 @@ export type UiGetTreeResult = {
   pages?: PageNode[];
   truncated?: boolean;
 };
+
+const captureId = Type.String({ minLength: 1 });
+const localId = Type.Integer({ minimum: 1, maximum: 2147483647 });
+
+export const UiPrepareTapParamsSchema = Type.Object(
+  { captureId, localId, rootId: localId },
+  { $id: "UiPrepareTapParams", additionalProperties: false },
+);
+export type UiPrepareTapParams = Static<typeof UiPrepareTapParamsSchema>;
+
+export const UiPrepareTapResultSchema = Type.Object(
+  { captureId, localId, screen: ScreenInfoSchema, point: PointSchema },
+  { $id: "UiPrepareTapResult", additionalProperties: false },
+);
+export type UiPrepareTapResult = Static<typeof UiPrepareTapResultSchema>;

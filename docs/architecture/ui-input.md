@@ -1,8 +1,21 @@
 # UI 操作架构
 
-[基础操作规格 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 的设计已确定，正式 CLI 尚未接入。当前可用命令见[已实现命令](../cli.md#已实现命令)。取舍见 [ADR 0011](../adr/0011-device-input-and-snapshot-lifetime.md)，设备原型和已知差异见[操作调研](../research/ui-input.md)。
+[基础操作规格 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 已接入 [Android 原生 View 引用与坐标点击](../commands/tap.md)。复杂遮挡、跨框架定位、其他手势、按键、iOS 后端和接收观测仍在规划中。取舍见 [ADR 0011](../adr/0011-device-input-and-snapshot-lifetime.md)，设备原型和已知差异见[操作调研](../research/ui-input.md)。
 
 Agent 用冻结快照选择目标，SDK 根据实时布局选点，设备后端发送一次输入。**操作保留快照，接收观测可选。** 要确认页面变化，Agent 可以主动采集新快照。
+
+## Android 坐标点击
+
+[InputRouter](../../packages/mused/src/input-router.ts) 在设备队列中执行点击。CLI 从命令开始计算绝对截止时间，排队、发现和发送共用这份预算。超时后只给 RPC 留出回传错误的时间。排队项出队时和提交前复核取消状态及原锁。已交给 adb 的点击等待子进程结束或超时清理，调用方断开后也不重放。
+
+[AdbInput](../../packages/mused/src/adb-input.ts) 使用设备发现时的 adb transport ID，旧版 adb 未报告时按设备序列号寻址。准备前后读取默认显示屏当前方向的视口。指定应用时只扫描此设备，按已连接应用解析唯一目标，核对焦点窗口的显示屏、包名和进程。提交前检查连接与屏幕是否变化，并对 adb 实际使用的单精度坐标检查边界。整个过程无需 `ui.getTree`，也不访问快照存储。
+
+## Android View 引用点击
+
+1. `mused` 用 Android 完整采集的 RPC 请求 ID 作为 `captureId`。同一连接有新采集时，先前请求的迟到响应和异常都无法替换或清空新记录。[RefSpace](../../packages/mused/src/ref-space.ts) 在编号换算时记录每个节点的窗口根、页面编号及冲突。动作只检查目标和所依赖的根编号，重号不改变只读快照的发布策略。
+2. 在设备队列内确认唯一 App 进程和连接，把 `@ref` 换回局部编号。应用声明 `prepareTap` 后才发送采集 ID、局部编号和窗口根编号。SDK 以 RPC 会话、采集 ID 和注册表代次共同识别一次采集。完整响应编码结束后才允许查找。新会话即使使用相同编号也无法复用旧绑定。
+3. [ViewTap](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewTap.kt) 在主线程解析弱引用，检查对象、原窗口根、挂载和布局状态。把当前可见矩形从根视图坐标换算到屏幕，取与屏幕、窗口可见区域交集的中心。其他框架管理的宿主及子树需由相应 Provider 定位，不能直接点击宿主中心。
+4. `mused` 核对回包中的采集 ID、局部编号和屏幕参数，再复核焦点窗口、连接、快照与锁，最后沿用坐标点击的发送路径。定位与点击不触发新采集。当前选点不处理兄弟视图、非模态窗口等复杂遮挡，后续方案见[选点和坐标](#选点和坐标)。
 
 ## 1. 进程与职责
 

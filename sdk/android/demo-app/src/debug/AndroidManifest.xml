@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <activity android:name=".debug.ReferenceTapActivity" android:exported="true" />
         <activity android:name=".debug.ComposeActivity" android:exported="true" />
         <activity android:name=".debug.CaseCatalogActivity" android:exported="true">
             <intent-filter>

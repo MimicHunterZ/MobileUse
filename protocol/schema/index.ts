@@ -47,6 +47,8 @@ import {
   SwipeDirectionSchema,
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
+  UiPrepareTapParamsSchema,
+  UiPrepareTapResultSchema,
 } from "./ui.ts";
 
 export * from "./common.ts";
@@ -107,4 +109,6 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   PageNodeSchema,
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
+  UiPrepareTapParamsSchema,
+  UiPrepareTapResultSchema,
 ];

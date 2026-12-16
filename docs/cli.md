@@ -1,6 +1,6 @@
 # `muse` CLI 规范
 
-> 当前可用命令见[已实现命令](#已实现命令)。[基础 UI 操作](#基础-ui-操作设计)已完成原型验证，尚未接入正式 CLI，进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
+> 当前可用命令见[已实现命令](#已实现命令)。已支持 [Android View 引用与坐标点击](commands/tap.md)，其余[基础 UI 操作](#基础-ui-操作设计)进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
 
 ## 1. 命名原则
 
@@ -14,7 +14,7 @@
 | 参数 | 环境变量 | 说明 |
 |---|---|---|
 | `-d, --device <id>` | `MUSE_DEVICE` | 目标设备；仅一台在线或已携带 `--lock` / `MUSE_LOCK` 时可省略（同时指定且冲突时返回 `INVALID_ARGS`） |
-| `-a, --app <appId>` | `MUSE_APP` | 目标 App；设备上只有一个接入 SDK 的 App 时可省略 |
+| `-a, --app <appId>` | `MUSE_APP` | 目标 App。查询时仅有一个已连接 App 可省略。坐标点击省略时直接操作设备 |
 | `-l, --lock <lockId>` | `MUSE_LOCK` | 持有的设备锁；触达设备的命令必填 |
 | `--timeout <dur>` | | 单条命令超时；默认 `10s`（规划扩展：`install` 默认 `120s`，`assert --wait` 不低于 wait 时长，`logs -f` 无超时） |
 | `--pretty` | | JSON 缩进输出 |
@@ -49,10 +49,11 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 | `muse locks` | 列出所有设备的锁状态、持有者备注、获取时间与剩余时间 |
 | `muse tree [@ref] [--full] [--depth N] [--format yaml\|json\|text]` | 采集全新冻结快照或从当前快照展开 `@ref` 子树；默认输出紧凑文本，参数、格式与错误见 [tree 命令契约](commands/tree.md) 与[单次快照压缩](architecture/tree-compression.md) |
 | `muse find [text] [--class C] [--id ID] [--exact]` | 在当前快照**完整树**上搜索（含被压缩节点，仅尚无快照时自动采集一次）；至少传一个条件，多条件为 AND：`text` 默认不区分大小写子串匹配 `text` / `hint` / `label` / `value`（`--exact` 改为全等），`--class` 全等匹配简短或完整类名，`--id` 全等匹配 `testId`，命中全部返回 |
+| `muse tap <@ref\|x,y>` | [按原生 View 引用或全屏截图坐标点击一次](commands/tap.md)，仅 Android，必须持有设备锁 |
 
 ### 基础 UI 操作设计
 
-以下四个命令尚未发布。对应[架构](architecture/ui-input.md)与[决策](adr/0011-device-input-and-snapshot-lifetime.md)分别说明执行过程和取舍。
+下表为完整设计。当前支持 Android 的 `tap x,y` 和原生 View 的 `tap @ref`。对应[架构](architecture/ui-input.md)与[决策](adr/0011-device-input-and-snapshot-lifetime.md)分别说明执行过程和取舍。
 
 | 规划语法 | 行为 |
 |---|---|
