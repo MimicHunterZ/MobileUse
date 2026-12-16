@@ -228,13 +228,20 @@ export const TouchGeometrySchema = Type.Object(
     clip: Type.Optional(RectSchema),
     blockerIds: Type.Optional(Type.Array(Type.Integer())),
     clipsChildren: Type.Optional(Type.Boolean()),
-    windowDisplayId: Type.Optional(Type.Integer()),
-    windowTouchable: Type.Optional(Type.Boolean()),
-    windowModal: Type.Optional(Type.Boolean()),
   },
   { $id: "TouchGeometry", additionalProperties: false },
 );
 export type TouchGeometry = Static<typeof TouchGeometrySchema>;
+
+export const TouchWindowSchema = Type.Object(
+  {
+    displayId: Type.Integer(),
+    touchable: Type.Boolean(),
+    modal: Type.Boolean(),
+  },
+  { $id: "TouchWindow", additionalProperties: false },
+);
+export type TouchWindow = Static<typeof TouchWindowSchema>;
 
 export interface RawNode {
   id: number;
@@ -255,6 +262,7 @@ export interface RawNode {
   source?: string;
   ext?: Record<string, JsonValue> & {
     touch?: TouchGeometry;
+    window?: TouchWindow;
     occlusion?: Occlusion;
     hitPath?: HitPath;
     gesture?: GestureBinding;

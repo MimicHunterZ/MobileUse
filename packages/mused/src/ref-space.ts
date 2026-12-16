@@ -12,6 +12,8 @@ import {
   type RawNode,
   type TouchGeometry,
   TouchGeometrySchema,
+  type TouchWindow,
+  TouchWindowSchema,
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -95,7 +97,7 @@ export class RefSpace {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
       if (node.ext) {
-        const { hitPath, gesture, occlusion, actionParams, touch } = node.ext;
+        const { hitPath, gesture, occlusion, actionParams, touch, window } = node.ext;
         if (touch !== undefined) {
           if (!checkSchema<TouchGeometry>(TouchGeometrySchema, touch)) {
             throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid touch geometry");
@@ -106,6 +108,9 @@ export class RefSpace {
               touch: { ...touch, blockerIds: touch.blockerIds.map(toGlobal) },
             };
           }
+        }
+        if (window !== undefined && !checkSchema<TouchWindow>(TouchWindowSchema, window)) {
+          throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid touch window");
         }
         if (hitPath !== undefined && !checkSchema<HitPath>(HitPathSchema, hitPath)) {
           throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid hit path");

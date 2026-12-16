@@ -55,10 +55,7 @@ data class TraversalContext(
         return buildList {
             fun collect(candidates: List<OverlayBlocker>) {
                 for (candidate in candidates) {
-                    val area = candidate.bounds
-                    if (area.left < visible.right && visible.left < area.right &&
-                        area.top < visible.bottom && visible.top < area.bottom
-                    ) add(candidate.resolveId(registry))
+                    if (!candidate.bounds.intersect(visible).empty) add(candidate.resolveId(registry))
                 }
             }
             collect(overlayBlockers)

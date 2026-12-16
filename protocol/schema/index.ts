@@ -48,6 +48,7 @@ import {
   SwipeActionParamsSchema,
   SwipeDirectionSchema,
   TouchGeometrySchema,
+  TouchWindowSchema,
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
 } from "./ui.ts";
@@ -110,6 +111,7 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   HitPathElementSchema,
   HitPathSchema,
   TouchGeometrySchema,
+  TouchWindowSchema,
   RawNodeSchema,
   PageNodeSchema,
   UiGetTreeParamsSchema,

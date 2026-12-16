@@ -81,7 +81,7 @@ iOS 无障碍节点的 `ext.geometry=unavailable` 表示没有有效屏幕矩形
 
 ### Android 触摸区域
 
-View 和 Compose 在完整 JSON 中通过 `ext.touch` 按需记录裁剪后的矩形 `clip`、覆盖或独立子动作的编号 `blockerIds`。窗口根还记录显示屏、触摸能力和焦点模态状态。旋转变换使用屏幕坐标的 `ext.hitPath`，`clipsChildren` 表示该路径同时裁剪子节点。编号与节点使用同一份快照的全局编号。单独展开目标时，相关控件可能在子树外。
+View 和 Compose 在完整 JSON 中通过 `ext.touch` 按需记录裁剪后的矩形 `clip`、覆盖或独立子动作的编号 `blockerIds`。View 窗口根通过 `ext.window` 记录显示屏 `displayId`、触摸能力 `touchable` 和焦点模态状态 `modal`。旋转变换使用屏幕坐标的 `ext.hitPath`，`clipsChildren` 表示该路径同时裁剪子节点。编号与节点使用同一份快照的全局编号。单独展开目标时，相关控件可能在子树外。
 
 Compose 中已放置的布局保留原始 `bounds`，部分露出时另记录裁剪区域。仅声明 `pointerInput` 的布局可作为遮挡者出现在完整树中，其编号可以在 `blocked` 或 `blockerIds` 中找到。触摸处理器本身不产生 `click` 声明。
 

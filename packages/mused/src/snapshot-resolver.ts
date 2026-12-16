@@ -1,4 +1,10 @@
-import type { HitPath, RawNode, Rect, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import type {
+  HitPath,
+  RawNode,
+  Rect,
+  TouchWindow,
+  UiGetTreeResult,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { ConnectedApp, Registry } from "./registry.ts";
 import type {
@@ -39,6 +45,12 @@ export class SnapshotResolver implements TargetResolver {
 }
 
 type Entry = { node: RawNode; root: RawNode; parent?: RawNode };
+
+const DEFAULT_WINDOW: TouchWindow = { displayId: 0, touchable: true, modal: false };
+
+function touchWindow(root: RawNode): TouchWindow {
+  return root.ext?.window ?? DEFAULT_WINDOW;
+}
 
 export class SnapshotIndex {
   private readonly index = new Map<number, Entry | "page" | "duplicate">();
@@ -93,6 +105,7 @@ export class SnapshotIndex {
     }
     const entry = this.lookup(ref);
     const { node, root } = entry;
+    const rootWindow = touchWindow(root);
     const ids = new Set(node.ext?.touch?.blockerIds);
     if (node.visibility?.kind === "blocked") ids.add(node.visibility.byId);
     for (const blocker of node.ext?.occlusion?.blockers ?? []) ids.add(blocker.byId);
@@ -112,7 +125,7 @@ export class SnapshotIndex {
       if (id === ref) throw new RpcProtocolError("PROTOCOL_MISMATCH", `@${ref} blocks itself`);
       const blocker = this.lookup(id);
       if (blocker.root !== root) {
-        if (blocker.root.ext?.touch?.windowModal) modal = true;
+        if (touchWindow(blocker.root).modal) modal = true;
         windows.push(blocker.root.bounds);
       } else {
         avoid.push(this.shape(blocker));
@@ -123,7 +136,7 @@ export class SnapshotIndex {
     }
     if (
       node.visibility?.kind === "hidden" ||
-      (root.ext?.touch?.windowDisplayId ?? 0) !== 0 ||
+      rootWindow.displayId !== 0 ||
       node.ext?.geometry === "shared" ||
       node.ext?.geometry === "drawing" ||
       node.ext?.geometry === "unavailable" ||
@@ -137,7 +150,7 @@ export class SnapshotIndex {
     return {
       shape: this.shape(entry),
       window: root.bounds,
-      touchable: root.ext?.touch?.windowTouchable !== false,
+      touchable: rootWindow.touchable,
       modal,
       windows,
       avoid,

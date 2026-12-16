@@ -7,6 +7,9 @@ import type { InputBackend, InputScreen, InputWindow } from "./input-router.ts";
 import type { ConnectedApp } from "./registry.ts";
 
 const exec = promisify(execFile);
+const FLAG_NOT_FOCUSABLE = 0x8;
+const FLAG_NOT_TOUCHABLE = 0x10;
+const FLAG_NOT_TOUCH_MODAL = 0x20;
 
 function selector(device: DiscoveredDevice) {
   return device.transportId ? ["-t", device.transportId] : ["-s", device.id];
@@ -75,18 +78,32 @@ function inputRects(raw: string): Rect[] {
 function focusedModal(window: string): boolean {
   // Older InputDispatcher dumps add FLAG_NOT_TOUCH_MODAL after expanding the touch region.
   const flags = /\bfl=#([\da-f]+)/i.exec(window)?.[1];
-  if (flags) return (Number.parseInt(flags, 16) & 0x38) === 0;
+  if (flags) {
+    const blocking = FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE | FLAG_NOT_TOUCH_MODAL;
+    return (Number.parseInt(flags, 16) & blocking) === 0;
+  }
   const declared = /^\s*fl=(.*)$/m.exec(window)?.[1];
   return (
     declared !== undefined && !/\b(?:NOT_TOUCH_MODAL|NOT_FOCUSABLE|NOT_TOUCHABLE)\b/.test(declared)
   );
 }
 
+function focusedWindow(dump: string) {
+  const id = /^\s*mCurrentFocus=Window\{(\w+)\b/m.exec(dump)?.[1];
+  const window =
+    id === undefined
+      ? undefined
+      : dump
+          .split(/^\s*Window #\d+ Window\{/m)
+          .slice(1)
+          .find((entry) => entry.startsWith(`${id} `));
+  return { id, window };
+}
+
 export function inputWindows(dump: string, pid: number) {
   const systemRegions: Rect[] = [];
   const appWindows: InputWindow[] = [];
-  const focus = /^\s*mCurrentFocus=Window\{(\w+)\b/m.exec(dump)?.[1];
-  const focused = dump.split(/^\s*Window #\d+ Window\{/m).find((w) => w.startsWith(`${focus} `));
+  const { id: focus, window: focused } = focusedWindow(dump);
   for (const line of dump.split("\n")) {
     if (
       !/\bdisplayId=0,/.test(line) ||
@@ -98,7 +115,7 @@ export function inputWindows(dump: string, pid: number) {
     const flags = Number(/\bflags=(0x[\da-f]+)/.exec(line)?.[1] ?? 0);
     const bar = /^(?:StatusBar|NavigationBar\d*)$/.test(name[2] ?? "");
     if (!bar && Number(/\bownerPid=(\d+)/.exec(line)?.[1]) !== pid) continue;
-    const disabled = (flags & 0x10) !== 0 || /\bNOT_TOUCHABLE\b/.test(line);
+    const disabled = (flags & FLAG_NOT_TOUCHABLE) !== 0 || /\bNOT_TOUCHABLE\b/.test(line);
     const regions = disabled
       ? []
       : inputRects(/touchableRegion=(.*?), (?:ownerPid|inputFeatures)=/.exec(line)?.[1] ?? "");
@@ -115,13 +132,7 @@ export function inputWindows(dump: string, pid: number) {
 }
 
 function checkFocus(dump: string, app: ConnectedApp): void {
-  const focus = /^\s*mCurrentFocus=Window\{(\w+)\b/m.exec(dump)?.[1];
-  const window =
-    focus &&
-    dump
-      .split(/^\s*Window #\d+ Window\{/m)
-      .slice(1)
-      .find((entry) => entry.startsWith(`${focus} `));
+  const { window } = focusedWindow(dump);
   if (
     !window ||
     !/\bmDisplayId=0\b/.test(window) ||

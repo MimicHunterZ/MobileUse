@@ -1130,19 +1130,13 @@ public data class HitPath(
 public data class TouchGeometry(
     public val clip: Rect? = null,
     public val blockerIds: List<Int>? = null,
-    public val clipsChildren: Boolean? = null,
-    public val windowDisplayId: Int? = null,
-    public val windowTouchable: Boolean? = null,
-    public val windowModal: Boolean? = null
+    public val clipsChildren: Boolean? = null
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         clip?.let { map["clip"] = it.toJson() }
         blockerIds?.let { map["blockerIds"] = JsonArray(it.map { item -> JsonNumber.of(item) }) }
         clipsChildren?.let { map["clipsChildren"] = JsonBool(it) }
-        windowDisplayId?.let { map["windowDisplayId"] = JsonNumber.of(it) }
-        windowTouchable?.let { map["windowTouchable"] = JsonBool(it) }
-        windowModal?.let { map["windowModal"] = JsonBool(it) }
         return JsonObject(map)
     }
 
@@ -1152,10 +1146,32 @@ public data class TouchGeometry(
             return TouchGeometry(
                 clip = obj.entries["clip"]?.takeUnless { it is JsonNull }?.let { Rect.fromJson(it) },
                 blockerIds = obj.entries["blockerIds"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "TouchGeometry.blockerIds").items.map { item -> JsonCodec.asInt(item, "TouchGeometry.blockerIds[]") } },
-                clipsChildren = obj.entries["clipsChildren"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "TouchGeometry.clipsChildren") },
-                windowDisplayId = obj.entries["windowDisplayId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "TouchGeometry.windowDisplayId") },
-                windowTouchable = obj.entries["windowTouchable"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "TouchGeometry.windowTouchable") },
-                windowModal = obj.entries["windowModal"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "TouchGeometry.windowModal") }
+                clipsChildren = obj.entries["clipsChildren"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "TouchGeometry.clipsChildren") }
+            )
+        }
+    }
+}
+
+public data class TouchWindow(
+    public val displayId: Int,
+    public val touchable: Boolean,
+    public val modal: Boolean
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["displayId"] = JsonNumber.of(displayId)
+        map["touchable"] = JsonBool(touchable)
+        map["modal"] = JsonBool(modal)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): TouchWindow {
+            val obj = JsonCodec.asObject(value, "TouchWindow")
+            return TouchWindow(
+                displayId = JsonCodec.asInt(obj.require("displayId", "TouchWindow"), "TouchWindow.displayId"),
+                touchable = JsonCodec.asBoolean(obj.require("touchable", "TouchWindow"), "TouchWindow.touchable"),
+                modal = JsonCodec.asBoolean(obj.require("modal", "TouchWindow"), "TouchWindow.modal")
             )
         }
     }

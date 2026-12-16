@@ -1,6 +1,7 @@
 package io.github.mimichunterz.mobileuse.sdk
 
 import android.graphics.RectF
+import android.view.Display
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -22,7 +23,9 @@ import io.github.mimichunterz.mobileuse.protocol.NodeVisibility
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
+import io.github.mimichunterz.mobileuse.protocol.TouchWindow
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * @param delegates providers for other UI frameworks embedded in the View tree, highest priority first.
@@ -31,7 +34,7 @@ internal class ViewProvider(
     private val delegates: List<NodeProvider>,
     private val adapters: List<NodeAdapter<*>>,
 ) : NodeProvider {
-    private val customTouch = mutableMapOf<Class<*>, Boolean>()
+    private val customTouch = ConcurrentHashMap<Class<*>, Boolean>()
 
     override val id: String = "view"
     override val priority: Int = 0
@@ -196,15 +199,20 @@ internal class ViewProvider(
         val clipped = visible.takeIf { path == null && !it.empty && it != boundsRect }
         val clipsChildren = path != null && view is ViewGroup && view.clipChildren
         val blockers = current.blockerIds(visible, if (intercepts) above else emptyList(), ctx.registry)
-        if (isWindow || clipped != null || blockers != null || clipsChildren) {
+        if (clipped != null || blockers != null || clipsChildren) {
             if (ext == null) ext = mutableMapOf()
             ext["touch"] = TouchGeometry(
                 clip = clipped?.toRect(),
                 blockerIds = blockers,
                 clipsChildren = true.takeIf { clipsChildren },
-                windowDisplayId = if (isWindow) view.display?.displayId else null,
-                windowTouchable = if (isWindow) WindowRoots.touchable(view) else null,
-                windowModal = if (isWindow) view.hasWindowFocus() && WindowRoots.isModalWindow(view) else null,
+            ).toJson()
+        }
+        if (isWindow) {
+            if (ext == null) ext = mutableMapOf()
+            ext["window"] = TouchWindow(
+                displayId = view.display?.displayId ?: Display.DEFAULT_DISPLAY,
+                touchable = WindowRoots.touchable(view),
+                modal = view.hasWindowFocus() && WindowRoots.isModalWindow(view),
             ).toJson()
         }
         traversal.publishBlockers(visible, simpleName, id, intercepts, above)
@@ -374,7 +382,7 @@ private class AdapterVirtualNodeHandle(host: View, child: Any) : NodeHandle {
     override fun isAlive() = hostRef.get()?.isAttachedToWindow == true && target != null
 }
 
-internal object TouchListenerLookup {
+private object TouchListenerLookup {
     private val fields by lazy {
         runCatching {
             val info = View::class.java.getDeclaredField("mListenerInfo").apply { isAccessible = true }
@@ -408,7 +416,7 @@ private fun ViewGroup.touchOrder(): IntArray {
                     .sortedBy { getChildAt(it).z }.toIntArray()
             }
         } catch (_: ReflectiveOperationException) {
-            // 自定义绘制顺序不可读时仍按 Z 值和原顺序采集。
+            // 绘制顺序只影响遮挡偏好，不阻断点击。
         }
     }
     return ViewProvider.orderIndicesByDrawZ(FloatArray(childCount) { getChildAt(it).z })

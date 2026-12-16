@@ -182,6 +182,28 @@ describe("RefSpace", () => {
     });
   });
 
+  it("defaults a root without window constraints to a touchable default-display window", () => {
+    const blocker = node(3, { ext: { window: { displayId: 0, touchable: true, modal: true } } });
+    const resolver = new SnapshotIndex({
+      screen,
+      roots: [
+        node(1, { children: [node(2, { ext: { touch: { blockerIds: [3] } } })] }),
+        blocker,
+        node(4, {
+          ext: { window: { displayId: 0, touchable: false, modal: false } },
+          children: [node(5)],
+        }),
+        node(6, {
+          ext: { window: { displayId: 1, touchable: true, modal: false } },
+          children: [node(7)],
+        }),
+      ],
+    });
+    expect(resolver.resolve(2)).toMatchObject({ touchable: true, modal: true });
+    expect(resolver.resolve(5).touchable).toBe(false);
+    expect(codeOf(() => resolver.resolve(7))).toBe("UNSUPPORTED");
+  });
+
   it("stops before sending if float rounding removes the only visible pixel", () => {
     const bounds = { x: 16777217, y: 0, width: 1, height: 10 };
     const display = { ...screen, width: 16777218 };
@@ -324,6 +346,7 @@ describe("RefSpace", () => {
     const invalidExts = [
       { hitPath: { invalid: true } },
       { touch: { blockerIds: ["bad"] } },
+      { window: { displayId: 0, touchable: true } },
       { gesture: { priority: "default" } },
       { occlusion: { coverage: "partial", blockers: [] } },
       { actionParams: "invalid" },

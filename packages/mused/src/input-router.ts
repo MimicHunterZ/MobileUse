@@ -83,59 +83,14 @@ export class InputRouter {
         }, budget);
       });
       const task = this.locks.enqueueLocked(params, active, async (deviceId, checkActive) => {
-        const device = this.registry.getDevice(deviceId);
-        if (device?.state !== "online") {
-          throw new RpcProtocolError("DISCONNECTED", `Device ${deviceId} is not online`);
-        }
-        const backend = this.backend;
-        if (backend?.platform !== device.platform) {
-          throw new RpcProtocolError("UNSUPPORTED", `No input backend for ${deviceId}`);
-        }
-        const check = () => {
-          checkActive();
-          const current = this.registry.getDevice(deviceId);
-          if (
-            current?.state !== "online" ||
-            current.platform !== device.platform ||
-            current.transportId !== device.transportId
-          ) {
-            throw new RpcProtocolError("DISCONNECTED", "Device changed during input preparation");
-          }
-          return remaining();
-        };
-        const { app, binding, ref, coordinates } = await this.bind(params, deviceId, active, check);
-        check();
-        const initial = await backend.screen(device, app, active, !!binding);
-        check();
-        if (binding) checkScreen(binding.screen, initial);
-        const point = binding
-          ? selectTapPoint(binding.geometry, initial, (p) => backend.quantize(p))
-          : backend.quantize(coordinates);
-        check();
-        const current = await backend.screen(device, app, active, !!binding);
-        checkScreen(initial, current);
-        if (!isDeepStrictEqual(initial.appWindows, current.appWindows)) {
-          throw new RpcProtocolError("UNSUPPORTED", "Touch windows changed during tap preparation");
-        }
-        if (!isDeepStrictEqual(initial.imeRegions, current.imeRegions)) {
-          throw new RpcProtocolError("UNSUPPORTED", "Keyboard moved during tap preparation");
-        }
-        if (!isDeepStrictEqual(initial.systemRegions, current.systemRegions)) {
-          throw new RpcProtocolError("UNSUPPORTED", "System bars moved during tap preparation");
-        }
-        if (
-          app &&
-          (app.connection.isClosed || this.registry.resolveApp(deviceId, params.app) !== app)
-        ) {
-          throw new RpcProtocolError(
-            binding ? "STALE_REF" : "DISCONNECTED",
-            "App changed during input preparation",
-          );
-        }
-        if (binding && !binding.isCurrent()) {
-          throw new RpcProtocolError("STALE_REF", "Target expired during input preparation");
-        }
-        const result = await backend.tap(device, point, current, check(), () => {
+        const { backend, device, binding, ref, point, screen, check } = await this.prepare(
+          params,
+          deviceId,
+          active,
+          checkActive,
+          remaining,
+        );
+        const result = await backend.tap(device, point, screen, check(), () => {
           delivery = "unknown";
         });
         if (!binding) return result;
@@ -154,6 +109,60 @@ export class InputRouter {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  private async prepare(
+    params: InputParams,
+    deviceId: string,
+    active: AbortSignal,
+    checkActive: () => void,
+    remaining: () => number,
+  ) {
+    const device = this.registry.getDevice(deviceId);
+    if (device?.state !== "online") {
+      throw new RpcProtocolError("DISCONNECTED", `Device ${deviceId} is not online`);
+    }
+    const backend = this.backend;
+    if (backend?.platform !== device.platform) {
+      throw new RpcProtocolError("UNSUPPORTED", `No input backend for ${deviceId}`);
+    }
+    const check = () => {
+      checkActive();
+      const current = this.registry.getDevice(deviceId);
+      if (
+        current?.state !== "online" ||
+        current.platform !== device.platform ||
+        current.transportId !== device.transportId
+      ) {
+        throw new RpcProtocolError("DISCONNECTED", "Device changed during input preparation");
+      }
+      return remaining();
+    };
+    const { app, binding, ref, coordinates } = await this.bind(params, deviceId, active, check);
+    check();
+    const initial = await backend.screen(device, app, active, !!binding);
+    check();
+    if (binding) checkScreen(binding.screen, initial);
+    const point = binding
+      ? selectTapPoint(binding.geometry, initial, (p) => backend.quantize(p))
+      : backend.quantize(coordinates);
+    check();
+    const current = await backend.screen(device, app, active, !!binding);
+    checkScreen(initial, current);
+    checkRegions(initial, current);
+    if (
+      app &&
+      (app.connection.isClosed || this.registry.resolveApp(deviceId, params.app) !== app)
+    ) {
+      throw new RpcProtocolError(
+        binding ? "STALE_REF" : "DISCONNECTED",
+        "App changed during input preparation",
+      );
+    }
+    if (binding && !binding.isCurrent()) {
+      throw new RpcProtocolError("STALE_REF", "Target expired during input preparation");
+    }
+    return { backend, device, binding, ref, point, screen: current, check };
   }
 
   private async bind(
@@ -182,5 +191,19 @@ function checkScreen(initial: InputScreen, current: InputScreen): void {
       "INVALID_ARGS",
       "Display changed. Refresh the snapshot or check coordinates again.",
     );
+  }
+}
+
+const STABLE_REGIONS = [
+  ["appWindows", "Touch windows changed during tap preparation"],
+  ["imeRegions", "Keyboard moved during tap preparation"],
+  ["systemRegions", "System bars moved during tap preparation"],
+] as const;
+
+function checkRegions(initial: InputScreen, current: InputScreen): void {
+  for (const [key, message] of STABLE_REGIONS) {
+    if (!isDeepStrictEqual(initial[key], current[key])) {
+      throw new RpcProtocolError("UNSUPPORTED", message);
+    }
   }
 }

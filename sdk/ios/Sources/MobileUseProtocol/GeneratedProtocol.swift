@@ -1012,24 +1012,31 @@ public struct TouchGeometry: Codable, Equatable, Sendable {
     public let clip: Rect?
     public let blockerIds: [Int]?
     public let clipsChildren: Bool?
-    public let windowDisplayId: Int?
-    public let windowTouchable: Bool?
-    public let windowModal: Bool?
 
     public init(
         clip: Rect? = nil,
         blockerIds: [Int]? = nil,
-        clipsChildren: Bool? = nil,
-        windowDisplayId: Int? = nil,
-        windowTouchable: Bool? = nil,
-        windowModal: Bool? = nil
+        clipsChildren: Bool? = nil
     ) {
         self.clip = clip
         self.blockerIds = blockerIds
         self.clipsChildren = clipsChildren
-        self.windowDisplayId = windowDisplayId
-        self.windowTouchable = windowTouchable
-        self.windowModal = windowModal
+    }
+}
+
+public struct TouchWindow: Codable, Equatable, Sendable {
+    public let displayId: Int
+    public let touchable: Bool
+    public let modal: Bool
+
+    public init(
+        displayId: Int,
+        touchable: Bool,
+        modal: Bool
+    ) {
+        self.displayId = displayId
+        self.touchable = touchable
+        self.modal = modal
     }
 }
 
