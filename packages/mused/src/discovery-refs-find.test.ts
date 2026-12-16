@@ -21,6 +21,7 @@ import {
   parseDeviceLines,
   TrackDevicesParser,
 } from "./adb-backend.ts";
+import { keyboardRegions } from "./adb-input.ts";
 import { findNodes } from "./find.ts";
 import { resolveMusePaths } from "./paths.ts";
 import { RefSpace } from "./ref-space.ts";
@@ -327,6 +328,27 @@ describe("findNodes", () => {
     ]);
     expect(findNodes(tree, { testId: "back_btn" }).map((m) => m.ref)).toEqual(["@2"]);
     expect(findNodes(tree, { testId: "back" })).toEqual([]);
+  });
+});
+
+describe("Android input method windows", () => {
+  it("preserves disjoint touch regions and ignores hidden and secondary windows", () => {
+    const ime = `  Window #4 Window{54c19c4 u0 InputMethod}:
+    mDisplayId=0 stackId=0
+    mIsImWindow=true mIsWallpaper=false
+    touchable region=SkRegion((0,1019,412,1894)(800,1019,1080,1894))
+    mHasSurface=true
+      Surface: shown=true`;
+    const dump = [
+      ime,
+      ime.replace("shown=true", "shown=false"),
+      ime.replace("mDisplayId=0", "mDisplayId=1"),
+    ].join("\n");
+    expect(keyboardRegions(dump)).toEqual([
+      { x: 0, y: 1019, width: 412, height: 875 },
+      { x: 800, y: 1019, width: 280, height: 875 },
+    ]);
+    expect(() => keyboardRegions(ime.replace("SkRegion", "Unknown"))).toThrow(/touch region/);
   });
 });
 

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   checkSchema,
   type InputErrorData,
@@ -5,6 +6,7 @@ import {
   type InputResult,
   type Platform,
   type Point,
+  type Rect,
   SdkMethod,
   SdkModule,
   type UiPrepareTapParams,
@@ -21,6 +23,7 @@ export interface InputScreen {
   width: number;
   height: number;
   rotation: number;
+  imeRegions?: Rect[];
 }
 
 export interface InputBackend {
@@ -29,6 +32,7 @@ export interface InputBackend {
     device: DiscoveredDevice,
     app: ConnectedApp | undefined,
     signal: AbortSignal,
+    readKeyboard: boolean,
   ): Promise<InputScreen>;
   tap(
     device: DiscoveredDevice,
@@ -92,7 +96,8 @@ export class InputRouter {
           }
           return remaining();
         };
-        const initial = await backend.screen(device, undefined, active);
+        const byRef = "ref" in params.target;
+        const initial = await backend.screen(device, undefined, active, byRef);
         check();
         const { app, point, binding } = await this.prepare(
           params,
@@ -102,7 +107,10 @@ export class InputRouter {
           check,
         );
         check();
-        const current = await backend.screen(device, app, active);
+        const current = await backend.screen(device, app, active, byRef);
+        if (!isDeepStrictEqual(initial.imeRegions, current.imeRegions)) {
+          throw new RpcProtocolError("UNSUPPORTED", "Keyboard moved during tap preparation");
+        }
         checkScreen(initial, current);
         if (
           app &&
@@ -170,6 +178,12 @@ export class InputRouter {
         "UNSUPPORTED",
         `App ${app.appId} does not declare ${SdkMethod.UI_PREPARE_TAP}`,
       );
+    }
+    if (initial.imeRegions?.length) {
+      if (ui.version < 4) {
+        throw new RpcProtocolError("UNSUPPORTED", "SDK cannot check input method touch regions");
+      }
+      params = { ...params, imeRegions: initial.imeRegions };
     }
     const result = await app.connection.request(SdkMethod.UI_PREPARE_TAP, params, {
       signal,

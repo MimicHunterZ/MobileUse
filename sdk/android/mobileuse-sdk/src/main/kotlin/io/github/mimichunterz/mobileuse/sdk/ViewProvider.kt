@@ -333,7 +333,7 @@ private class AdapterVirtualNodeHandle(host: View, child: Any) : NodeHandle {
     override fun isAlive() = hostRef.get()?.isAttachedToWindow == true && target != null
 }
 
-private object TouchListenerLookup {
+internal object TouchListenerLookup {
     private val fields by lazy {
         runCatching {
             val info = View::class.java.getDeclaredField("mListenerInfo").apply { isAccessible = true }

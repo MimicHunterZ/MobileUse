@@ -29,6 +29,7 @@ public enum class ErrorCode(public val wireValue: String) {
     NOT_FOUND("NOT_FOUND"),
     STALE_REF("STALE_REF"),
     OFFSCREEN("OFFSCREEN"),
+    NOT_HITTABLE("NOT_HITTABLE"),
     LOCK_REQUIRED("LOCK_REQUIRED"),
     DEVICE_BUSY("DEVICE_BUSY"),
     ASSERTION_FAILED("ASSERTION_FAILED"),
@@ -1223,13 +1224,15 @@ public data class UiGetTreeResult(
 public data class UiPrepareTapParams(
     public val captureId: String,
     public val localId: Int,
-    public val rootId: Int
+    public val rootId: Int,
+    public val imeRegions: List<Rect>? = null
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["captureId"] = JsonString(captureId)
         map["localId"] = JsonNumber.of(localId)
         map["rootId"] = JsonNumber.of(rootId)
+        imeRegions?.let { map["imeRegions"] = JsonArray(it.map { item -> item.toJson() }) }
         return JsonObject(map)
     }
 
@@ -1239,7 +1242,8 @@ public data class UiPrepareTapParams(
             return UiPrepareTapParams(
                 captureId = JsonCodec.asString(obj.require("captureId", "UiPrepareTapParams"), "UiPrepareTapParams.captureId"),
                 localId = JsonCodec.asInt(obj.require("localId", "UiPrepareTapParams"), "UiPrepareTapParams.localId"),
-                rootId = JsonCodec.asInt(obj.require("rootId", "UiPrepareTapParams"), "UiPrepareTapParams.rootId")
+                rootId = JsonCodec.asInt(obj.require("rootId", "UiPrepareTapParams"), "UiPrepareTapParams.rootId"),
+                imeRegions = obj.entries["imeRegions"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "UiPrepareTapParams.imeRegions").items.map { item -> Rect.fromJson(item) } }
             )
         }
     }

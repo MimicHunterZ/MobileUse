@@ -7,6 +7,7 @@ import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.MobileUseModule
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
 import io.github.mimichunterz.mobileuse.core.PerfKeys
+import io.github.mimichunterz.mobileuse.core.PerformanceConfig
 import io.github.mimichunterz.mobileuse.core.PerformanceContext
 import io.github.mimichunterz.mobileuse.core.PerformanceTrace
 import io.github.mimichunterz.mobileuse.core.RectPx
@@ -36,7 +37,7 @@ import io.github.mimichunterz.mobileuse.protocol.encodeRpcSuccessResponse
 /** Discovered through `META-INF/services`; ServiceLoader needs the no-arg constructor. */
 internal class UiModule : MobileUseModule {
     override val name: String = ProtocolMethods.UI_MODULE
-    override val version: Int = 3
+    override val version: Int = 4
     override val methods: List<String> = listOf(GET_TREE, PREPARE_TAP)
 
     private class Capture(val id: String, val session: Any) {
@@ -75,9 +76,13 @@ internal class UiModule : MobileUseModule {
         } catch (_: ProtocolDecodeException) {
             throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tap target")
         }
-        if (params.size != 3 || request.captureId.isEmpty() || request.localId <= 0 || request.rootId <= 0) {
+        if (params.size != (if (request.imeRegions == null) 3 else 4) ||
+            request.captureId.isEmpty() || request.localId <= 0 || request.rootId <= 0 ||
+            request.imeRegions.orEmpty().any { it.width <= 0 || it.height <= 0 }
+        ) {
             throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tap target")
         }
+        val perf = currentPerformanceContext()
         val session = currentSessionToken()
         val active = currentCallerActive()
         return MainThread.run {
@@ -88,7 +93,11 @@ internal class UiModule : MobileUseModule {
             ) {
                 throw MobileUseException(ErrorCode.STALE_REF, "Capture no longer active")
             }
+            val start = if (perf != null) System.nanoTime() else 0L
             val result = ViewTap.prepare(ctx, request)
+            if (perf != null) {
+                PerformanceConfig.emit("tap id=${perf.requestId} mainNs=${System.nanoTime() - start}")
+            }
             ensureRequestActive(active)
             result.toJson()
         }

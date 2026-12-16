@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { InputResult, Point } from "@mimichunterz/mobileuse-protocol";
+import type { InputResult, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "./adb-backend.ts";
 import type { InputBackend, InputScreen } from "./input-router.ts";
@@ -24,6 +24,39 @@ function viewport(dump: string): InputScreen {
     );
   }
   return { rotation: Number(match[1]) * 90, width: Number(match[2]), height: Number(match[3]) };
+}
+
+export function keyboardRegions(dump: string): Rect[] {
+  const regions: Rect[] = [];
+  for (const window of dump.split(/^\s*Window #\d+ Window\{/m).slice(1)) {
+    if (
+      !/\bmDisplayId=0\b/.test(window) ||
+      !/\bmIsImWindow=true\b/.test(window) ||
+      !/\bmHasSurface=true\b/.test(window) ||
+      !/\bshown=true\b/.test(window)
+    )
+      continue;
+    const raw = /touchable region=SkRegion\((.*)\)/.exec(window)?.[1];
+    if (raw === undefined) {
+      throw new RpcProtocolError("UNSUPPORTED", "Missing input method touch region");
+    }
+    if (raw === "") continue;
+    const rect = /\((-?\d+),(-?\d+),(-?\d+),(-?\d+)\)/g;
+    if (raw.replace(rect, "").trim()) {
+      throw new RpcProtocolError("UNSUPPORTED", "Cannot resolve the input method touch region");
+    }
+    for (const match of raw.matchAll(rect)) {
+      const x = Number(match[1]);
+      const y = Number(match[2]);
+      const width = Number(match[3]) - x;
+      const height = Number(match[4]) - y;
+      if (width <= 0 || height <= 0) {
+        throw new RpcProtocolError("UNSUPPORTED", "Invalid input method bounds");
+      }
+      regions.push({ x, y, width, height });
+    }
+  }
+  return regions;
 }
 
 function checkFocus(dump: string, app: ConnectedApp): void {
@@ -64,8 +97,13 @@ export class AdbInput implements InputBackend {
     device: DiscoveredDevice,
     app: ConnectedApp | undefined,
     signal: AbortSignal,
+    readKeyboard: boolean,
   ): Promise<InputScreen> {
-    const command = app ? "dumpsys window && dumpsys display" : "dumpsys display";
+    const command = readKeyboard
+      ? "dumpsys window -a && dumpsys display"
+      : app
+        ? "dumpsys window && dumpsys display"
+        : "dumpsys display";
     const { stdout } = await exec(this.adbPath, [...selector(device), "shell", command], {
       signal,
       maxBuffer: Infinity,
@@ -74,7 +112,7 @@ export class AdbInput implements InputBackend {
       throw adbError(err);
     });
     if (app) checkFocus(stdout, app);
-    return viewport(stdout);
+    return { ...viewport(stdout), ...(readKeyboard && { imeRegions: keyboardRegions(stdout) }) };
   }
 
   public tap(

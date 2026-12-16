@@ -8,6 +8,7 @@ export function exitCodeForError(code: ErrorCode | string): number {
     case "NOT_FOUND":
     case "STALE_REF":
     case "OFFSCREEN":
+    case "NOT_HITTABLE":
       return 3;
     case "LOCK_REQUIRED":
     case "DEVICE_BUSY":

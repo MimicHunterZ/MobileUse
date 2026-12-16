@@ -27,6 +27,7 @@ public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
     case notFound = "NOT_FOUND"
     case staleRef = "STALE_REF"
     case offscreen = "OFFSCREEN"
+    case notHittable = "NOT_HITTABLE"
     case lockRequired = "LOCK_REQUIRED"
     case deviceBusy = "DEVICE_BUSY"
     case assertionFailed = "ASSERTION_FAILED"
@@ -1016,15 +1017,18 @@ public struct UiPrepareTapParams: Codable, Equatable, Sendable {
     public let captureId: String
     public let localId: Int
     public let rootId: Int
+    public let imeRegions: [Rect]?
 
     public init(
         captureId: String,
         localId: Int,
-        rootId: Int
+        rootId: Int,
+        imeRegions: [Rect]? = nil
     ) {
         self.captureId = captureId
         self.localId = localId
         self.rootId = rootId
+        self.imeRegions = imeRegions
     }
 }
 

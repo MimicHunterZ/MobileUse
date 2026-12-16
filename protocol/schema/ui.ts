@@ -327,7 +327,7 @@ const captureId = Type.String({ minLength: 1 });
 const localId = Type.Integer({ minimum: 1, maximum: 2147483647 });
 
 export const UiPrepareTapParamsSchema = Type.Object(
-  { captureId, localId, rootId: localId },
+  { captureId, localId, rootId: localId, imeRegions: Type.Optional(Type.Array(RectSchema)) },
   { $id: "UiPrepareTapParams", additionalProperties: false },
 );
 export type UiPrepareTapParams = Static<typeof UiPrepareTapParamsSchema>;

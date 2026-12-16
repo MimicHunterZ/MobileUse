@@ -36,6 +36,7 @@ export const ErrorCodeValues = [
   "NOT_FOUND",
   "STALE_REF",
   "OFFSCREEN",
+  "NOT_HITTABLE",
   "LOCK_REQUIRED",
   "DEVICE_BUSY",
   "ASSERTION_FAILED",

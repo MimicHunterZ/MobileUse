@@ -82,7 +82,7 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 
 **引用错误。** 页面引用返回 `INVALID_ARGS`，当前编号空间内找不到节点返回 `NOT_FOUND`，快照过期或连接已更换返回 `STALE_REF`，协议编号冲突返回 `PROTOCOL_MISMATCH`。控件复用后的[单个目标过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)仍在讨论。
 
-**触摸错误。** 完全位于视口外返回 `OFFSCREEN`，实时确认没有可达区域返回 `NOT_HITTABLE`，缺少可信定位依据返回 `UNSUPPORTED`。仅在确认其他独立控件接收且目标未收到时返回 `TAP_MISSED`。注入完成且完整观测确认目标 App 未收到时返回 `NOT_DELIVERED`。证据缺失本身不触发这两种错误。
+**触摸错误。** 完全位于视口外返回 `OFFSCREEN`，确认系统或窗口限制排空有效区域返回 `NOT_HITTABLE`，缺少可信定位依据返回 `UNSUPPORTED`。同一窗口的普通控件完全覆盖时，按[点击规则](commands/tap.md)在原有效区域发送一次。后续观测仅在确认无关的独立控件接收且目标动作未收到时返回 `TAP_MISSED`，不能只比较接收者与引用。注入完成且完整观测确认目标 App 未收到时返回 `NOT_DELIVERED`。证据缺失本身不触发这两种错误。
 
 ### 其他规划命令
 
@@ -127,13 +127,13 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 }
 ```
 
-以下退出码同时列出已分配给规划命令的错误。`NOT_HITTABLE` 是基础 UI 操作设计新增的错误，尚未进入协议。
+以下退出码同时列出已分配给规划命令的错误。
 
 | 退出码 | 错误码 |
 |---|---|
 | 0 | 成功 |
 | 2 | `INVALID_ARGS`、`AMBIGUOUS` |
-| 3 | `NOT_FOUND`（设备、App、节点或 Flutter 采集通道未就绪）、`STALE_REF`、`OFFSCREEN`、`NOT_HITTABLE`（规划） |
+| 3 | `NOT_FOUND`（设备、App、节点或 Flutter 采集通道未就绪）、`STALE_REF`、`OFFSCREEN`、`NOT_HITTABLE` |
 | 4 | `LOCK_REQUIRED`、`DEVICE_BUSY` |
 | 5 | `ASSERTION_FAILED` |
 | 6 | `UNSUPPORTED`、`PROTOCOL_MISMATCH` |

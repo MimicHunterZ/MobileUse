@@ -42,7 +42,7 @@ flowchart TB
 
 ### UI 操作
 
-[UI 操作架构](architecture/ui-input.md)沿用设备锁、应用连接和[当前快照](../GLOSSARY.md#ui-快照)。[Android 点击](commands/tap.md)由 `mused` 通过 adb 发送。按引用时 SDK 在主线程重新定位和选点，接收观测后续独立协商。操作保留冻结快照，单个控件的[过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)另行讨论。
+[UI 操作架构](architecture/ui-input.md)沿用设备锁、应用连接和[当前快照](../GLOSSARY.md#ui-快照)。[Android 点击](commands/tap.md)由 `mused` 通过 adb 发送。按引用时 SDK 在主线程重新定位和选点。[ADR 0012](adr/0012-reference-tap-occlusion.md) 规定普通控件遮挡只影响落点偏好，接收观测后续独立协商。操作保留冻结快照，单个控件的[过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)另行讨论。
 
 操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，源码定位和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。原生热执行与预览仍为[提案](adr/0010-native-hot-execution-over-script-preview.md)。
 
@@ -62,7 +62,7 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 ### 会话、能力与取消
 
 - **握手与能力检查**：SDK 发起 [`session.hello`](../protocol/schema/session.ts)，兼容时 `mused` 回复 `session.welcome`，否则回复 `session.reject` 并关闭会话。调用前检查 `modules`，缺少目标能力时返回 `UNSUPPORTED`。握手 `screen` 仅为初始值，每次 `ui.getTree` 都会重读实时屏幕参数。
-- **版本兼容**：Android 的 `ui` 模块自版本 2 起支持 `includeWindowFocus`；`mused` 仅向声明版本 ≥ 2 的模块请求窗口焦点，未请求时 SDK 省略该字段以兼容旧客户端。版本 3 增加 `prepareTap`，调用前按方法声明检查能力。
+- **版本兼容**：Android 的 `ui` 模块自版本 2 起支持 `includeWindowFocus`；`mused` 仅向声明版本 ≥ 2 的模块请求窗口焦点，未请求时 SDK 省略该字段以兼容旧客户端。版本 3 增加 `prepareTap`，调用前按方法声明检查能力。版本 4 支持接收设备端的软键盘触摸区域。
 - **心跳与会话抢占**：`mused` 定期发送 `ping`，SDK 回复 `pong`。SDK 仅维持单个活跃会话，新连接会替换旧会话；心跳超时或断连时，`mused` 清理注册信息与端口转发并作废对应快照，下次访问时重新发现应用。
 - **请求取消与错误映射**：CLI 超时时由 RPC 层发送取消消息；Ctrl+C 退出 CLI 后，`mused` 在连接关闭时取消该连接上未完成的请求（取消时机对 `@ref` 的影响见 [tree 命令契约](commands/tree.md#2-引用与文件)）。SDK 方法名采用 `<module>.<method>`，[协议错误码](../protocol/schema/common.ts) 经 [exit-codes.ts](../packages/cli/src/exit-codes.ts) 映射为 CLI 退出码，详见 [CLI 规范](cli.md)。
 

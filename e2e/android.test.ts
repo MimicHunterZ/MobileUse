@@ -505,6 +505,203 @@ describe("Android demo App end-to-end", () => {
     expect(flatten(fullSnapshot().tree).map((node) => node.text)).toContain("Calls");
   });
 
+  describe("Android tap regions", () => {
+    const open = async (scene: string) => {
+      await launch(["--es", "scene", scene], ".debug.TapAreaActivity");
+      const pid = adb(device, "shell", "pidof", APP_ID).trim();
+      const events = () =>
+        adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "TapCase:I")
+          .split(/\r?\n/)
+          .filter((line) => line && !line.startsWith("---------"));
+      const calls = () =>
+        events()
+          .filter((line) => line.startsWith("call "))
+          .map((line) => line.slice(5));
+      let snapshot = fullSnapshot();
+      const view = (name: string) =>
+        requireNode(
+          flatten(snapshot.tree).find((n) => n.text === name || n.label === name),
+          name,
+        );
+      const ref = (name: string) => `@${view(name).id}`;
+      const tap = (name: string) => {
+        const target = name.includes(",") ? name : ref(name);
+        const result = museJson("tap", target);
+        expect(result.code, JSON.stringify(result.body)).toBe(0);
+        if (name.includes(",")) {
+          const [x, y] = name.split(",").map(Number);
+          expect(result.body.data.point).toEqual({ x, y });
+        } else {
+          expect(result.body.data).toMatchObject({ target, snapshotId: snapshot.snapshotId });
+        }
+        return result.body.data.point;
+      };
+      const reject = (name: string, code: string) => {
+        const target = ref(name);
+        const before = events();
+        const result = museJson("tap", target);
+        expect(result.body.error, JSON.stringify(result.body)).toMatchObject({
+          code,
+          data: { delivery: "not_sent" },
+        });
+        expect(result.code).toBe(code === "UNSUPPORTED" ? 6 : 3);
+        const frozen = museJson("tree", target, "--format", "json").body.data;
+        expect(frozen.snapshotId).toBe(snapshot.snapshotId);
+        expect(frozen.snapshotPath).toBe(snapshot.snapshotPath);
+        expect(events()).toEqual(before);
+        return result.body.error.message;
+      };
+      return {
+        events,
+        calls,
+        view,
+        tap,
+        reject,
+        refresh: () => {
+          snapshot = fullSnapshot();
+        },
+      };
+    };
+
+    it("keeps holes, separated strips, independent children and a one-pixel edge", async () => {
+      const { calls, events, tap, reject } = await open("areas");
+      const statusBar = adb(device, "shell", "dumpsys", "input").match(
+        /StatusBar.*?touchableRegion=\[0,0\]\[\d+,(\d+)\]/,
+      )?.[1];
+      if (Number(statusBar) === 128) {
+        tap("450,75");
+        expect(events()).toEqual([]);
+      }
+      tap("450,139");
+      const under = tap("under");
+      expect(under.x).toBe(765);
+      if (Number(statusBar) === 128) expect(under.y).toBe(139);
+      tap("split");
+      tap("hole");
+      expect(tap("onePixel").x).toBe(899);
+      expect(tap("union")).toEqual({ x: 450, y: 665 });
+      tap("listener");
+      tap("pass");
+      tap("card");
+      tap("favorite");
+      expect(tap("uncertain")).toEqual({ x: 450, y: 1145 });
+      tap("disabled");
+      await expect.poll(events).toContain("down 600.0 1530.0");
+      reject("rotated", "OFFSCREEN");
+      tap("scroll");
+      tap("rotated");
+      await expect
+        .poll(calls)
+        .toEqual([
+          "cover",
+          "under",
+          "split",
+          "hole",
+          "onePixel",
+          "cover",
+          "listener",
+          "pass",
+          "card",
+          "favorite",
+          "loading",
+          "scroll",
+          "rotated",
+        ]);
+    });
+
+    it("dispatches through a transparent navigation layer without changing the requested ref", async () => {
+      const { tap, events, calls, view } = await open("navigation");
+      const original = museJson("find", "首页", "--exact").body.data;
+      expect(original.matches[0].ref).toBe(`@${view("首页").id}`);
+      expect(tap("首页")).toEqual({ x: 160, y: 420 });
+      expect(tap("homeIcon")).toEqual({ x: 160, y: 340 });
+      expect(tap("消息")).toEqual({ x: 500, y: 420 });
+      const bar = Number(
+        adb(device, "shell", "dumpsys", "input").match(
+          /StatusBar.*?touchableRegion=\[0,0\]\[\d+,(\d+)\]/,
+        )?.[1],
+      );
+      expect(tap("clipped")).toEqual({ x: 450, y: Math.floor((bar + 150) / 2) });
+      await expect.poll(calls).toEqual(["home", "home", "parent", "cover"]);
+      expect(events().filter((line) => line.startsWith("down "))).toHaveLength(4);
+      expect(museJson("find", "首页", "--exact").body.data).toEqual(original);
+    });
+
+    it("rechecks modal and non-focusable windows and preserves popup interception", async () => {
+      const { tap, reject, events, calls, refresh } = await open("windows");
+      tap("openDialog");
+      await sleep(500);
+      expect(reject("base", "NOT_HITTABLE")).toContain("modal");
+      refresh();
+      const dialog = tap("dialog");
+      await sleep(500);
+      tap("openPopup");
+      await sleep(500);
+      expect(tap("base").x).toBeGreaterThanOrEqual(640);
+      refresh();
+      const popup = tap("popup");
+      await sleep(500);
+      expect(tap("base").x).toBe(500);
+      for (const [name, point] of [
+        ["dialog", dialog],
+        ["popup", popup],
+      ] as const) {
+        const recorded = events()
+          .filter((line) => line.startsWith(name))
+          .map((line) => line.split(" ").slice(1).map(Number));
+        expect(recorded.map((row) => row[0])).toEqual([0, 1]);
+        for (const [, x, y, rawX, rawY] of recorded) {
+          expect([rawX, rawY]).toEqual([point.x, point.y]);
+          expect(x).toBe(name === "dialog" ? 250 : 320);
+          expect(y).toBeGreaterThan(0);
+          expect(y).toBeLessThan(260);
+          expect(rawY).toBeGreaterThan(Number(y));
+        }
+      }
+      await expect
+        .poll(calls)
+        .toEqual(["openDialog", "dialog", "openPopup", "base", "popup", "base"]);
+    });
+
+    it("keeps coordinate controls for drawer and search overlap", async () => {
+      const { tap, calls, view } = await open("controls");
+      tap("727,263");
+      tap("menu");
+      const { y, height } = view("title").bounds;
+      tap(`303,${y + height / 2}`);
+      tap("title");
+      await expect.poll(calls).toEqual(["drawer", "menu", "search", "title"]);
+    });
+
+    it("uses the five exposed px above the IME and rejects the fully covered control", async () => {
+      const setting = "show_ime_with_hard_keyboard";
+      const previous = adb(device, "shell", "settings", "get", "secure", setting).trim();
+      try {
+        if (previous !== "1") adb(device, "shell", "settings", "put", "secure", setting, "1");
+        const { tap, reject, calls } = await open("keyboard");
+        tap("openIme");
+        const top = () =>
+          Number(
+            adb(device, "shell", "dumpsys", "input").match(
+              /InputMethod.*?touchableRegion=\[0,(\d+)\]/,
+            )?.[1],
+          );
+        await expect.poll(top, { timeout: 10000 }).toBeGreaterThan(0);
+        await sleep(500);
+        const edge = top();
+        adb(device, "shell", "input", "text", String(edge));
+        const point = tap("strip");
+        expect(point.y).toBe(edge - 3);
+        reject("lower", "NOT_HITTABLE");
+        await expect.poll(calls).toEqual(["openIme", "strip"]);
+      } finally {
+        if (previous === "null") adb(device, "shell", "settings", "delete", "secure", setting);
+        else if (previous !== "1")
+          adb(device, "shell", "settings", "put", "secure", setting, previous);
+      }
+    });
+  });
+
   it("opens every dedicated Android case and captures its page tree", async () => {
     for (const caseId of CASE_IDS) {
       await launch(["--es", "case_id", caseId], ".debug.CaseScenarioActivity");
