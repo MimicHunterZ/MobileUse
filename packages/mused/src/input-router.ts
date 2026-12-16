@@ -45,7 +45,7 @@ export class InputRouter {
   constructor(
     private readonly locks: LockManager,
     private readonly registry: Pick<Registry, "getDevice" | "resolveApp">,
-    private readonly appLink: AppLink,
+    private readonly appLink: Pick<AppLink, "scanApps">,
     private readonly resolver: TargetResolver,
     private readonly backend: InputBackend | undefined,
   ) {}
@@ -164,7 +164,18 @@ export class InputRouter {
     check: () => number,
   ) {
     if (selector === undefined && !("ref" in target)) return { coordinates: target };
-    await this.appLink.scanApps(deviceId);
+    // Discovery is shared. Stop only this wait, so a cancelled tap releases the device queue.
+    signal.throwIfAborted();
+    let onAbort!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      await Promise.race([this.appLink.scanApps(deviceId), cancelled]);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
     check();
     const app = this.registry.resolveApp(deviceId, selector);
     if (!("ref" in target)) return { app, coordinates: target };
