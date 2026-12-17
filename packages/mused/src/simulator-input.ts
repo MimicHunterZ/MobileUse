@@ -2,10 +2,12 @@ import { type ChildProcessWithoutNullStreams, execFile, spawn } from "node:child
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { InputResult, Point } from "@mimichunterz/mobileuse-protocol";
+import type { Point } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "./adb-backend.ts";
-import type { InputBackend, InputScreen, PressOptions } from "./input-router.ts";
+import type { InputBackend, InputScreen } from "./input-backend.ts";
+import type { InputSubmission } from "./input-execution.ts";
+import type { PreparedGesture } from "./input-gesture.ts";
 import type { ConnectedApp } from "./registry.ts";
 
 const exec = promisify(execFile);
@@ -26,7 +28,13 @@ function notSent(signal: AbortSignal, code: RpcProtocolError["code"], message: s
   return new RpcProtocolError(code, message, { delivery: "not_sent" });
 }
 
-// InputRouter serializes requests for a UDID, including both screen checks and submission.
+async function indigoLauncher(signal: AbortSignal) {
+  const { stdout } = await exec("/usr/bin/xcode-select", ["-p"], { signal });
+  signal.throwIfAborted();
+  return (udid: string) => spawn(helper, [stdout.trim(), udid]);
+}
+
+// Input execution serializes requests for a UDID, including preparation and submission.
 class Indigo {
   private readonly child: ChildProcessWithoutNullStreams;
   private pending?: { resolve: (line: string) => void; reject: (error: unknown) => void };
@@ -34,8 +42,7 @@ class Indigo {
   contact?: string;
   readonly close: () => void;
 
-  constructor(developer: string, udid: string, remove: () => void) {
-    const child = spawn(helper, [developer, udid]);
+  constructor(child: ChildProcessWithoutNullStreams, remove: () => void) {
     this.child = child;
     child.stderr.resume();
     const lines = createInterface({ input: child.stdout });
@@ -97,6 +104,8 @@ export class SimulatorInput implements InputBackend {
   readonly platform = "ios";
   private readonly clients = new Map<string, Indigo>();
 
+  constructor(private readonly getLauncher: typeof indigoLauncher = indigoLauncher) {}
+
   retainDevices(devices: DiscoveredDevice[]) {
     const live = new Set(devices.map((device) => device.id));
     for (const [id, client] of this.clients) {
@@ -117,9 +126,9 @@ export class SimulatorInput implements InputBackend {
     let client = this.clients.get(device.id);
     try {
       if (!client) {
-        const { stdout } = await exec("/usr/bin/xcode-select", ["-p"], { signal });
+        const launch = await this.getLauncher(signal);
         signal.throwIfAborted();
-        client = new Indigo(stdout.trim(), device.id, () => this.clients.delete(device.id));
+        client = new Indigo(launch(device.id), () => this.clients.delete(device.id));
         this.clients.set(device.id, client);
       }
       const line = await client.request("screen", signal);
@@ -164,18 +173,35 @@ export class SimulatorInput implements InputBackend {
     return (await replacement?.request(`release ${contact}`, signal)) === "released";
   }
 
-  async press(
+  async sendGesture(
     device: DiscoveredDevice,
-    point: Point,
+    gesture: PreparedGesture,
     { width, height, rotation }: InputScreen,
-    { end = point, durationMs, deadlineMs, signal, onSubmit }: PressOptions,
-  ): Promise<InputResult> {
+    { deadlineMs, signal, onSubmit }: InputSubmission,
+  ): Promise<"indigo"> {
+    const { point } = gesture;
+    let end: Point;
+    let durationMs: number;
+    switch (gesture.action) {
+      case "tap":
+        end = point;
+        durationMs = 50;
+        break;
+      case "longpress":
+        end = point;
+        durationMs = gesture.durationMs;
+        break;
+      case "swipe":
+        end = gesture.end;
+        durationMs = gesture.durationMs;
+        break;
+    }
     const client = this.clients.get(device.id);
     if (!client) throw unavailable();
     let line: string;
     try {
       line = await client.request(
-        `press ${width} ${height} ${rotation} ${point.x} ${point.y} ${deadlineMs} ${durationMs ?? 50} ${end.x} ${end.y}`,
+        `press ${width} ${height} ${rotation} ${point.x} ${point.y} ${deadlineMs} ${durationMs} ${end.x} ${end.y}`,
         signal,
         onSubmit,
       );
@@ -220,6 +246,6 @@ export class SimulatorInput implements InputBackend {
       signal.throwIfAborted();
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid simulator press receipt");
     }
-    return { deviceId: device.id, via: "indigo", delivery: "sent", point };
+    return "indigo";
   }
 }

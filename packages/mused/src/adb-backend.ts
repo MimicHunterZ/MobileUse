@@ -2,7 +2,7 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import type { Platform } from "@mimichunterz/mobileuse-protocol";
 import { AdbInput } from "./adb-input.ts";
-import type { InputBackend } from "./input-router.ts";
+import type { InputBackend } from "./input-backend.ts";
 
 const execFileAsync = promisify(execFile);
 

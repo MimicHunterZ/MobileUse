@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { InputParams, InputResult, Point, Rect } from "@mimichunterz/mobileuse-protocol";
+import type { Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "./adb-backend.ts";
-import type { InputBackend, InputScreen, PressOptions } from "./input-router.ts";
+import type { InputBackend, InputScreen } from "./input-backend.ts";
+import type { InputSubmission } from "./input-execution.ts";
+import type { PreparedGesture } from "./input-gesture.ts";
 import type { ConnectedApp } from "./registry.ts";
 
 const exec = promisify(execFile);
@@ -129,8 +131,11 @@ export function supportsMotionEvents(help: string): boolean {
   return /^\s*(?:motion)?event\s+<DOWN\|UP\|MOVE[>|]/m.test(help);
 }
 
-function pressCommand(point: string, durationMs: number | undefined, screen: InputScreen): string {
-  if (durationMs === undefined) return `input tap ${point}`;
+interface AdbScreen extends InputScreen {
+  supportsMotionEvents?: boolean;
+}
+
+function longpressCommand(point: string, durationMs: number, screen: AdbScreen): string {
   if (!screen.supportsMotionEvents) return `input swipe ${point} ${point} ${durationMs}`;
   return `input motionevent DOWN ${point} || exit 1
           read -t ${(durationMs / 1000).toFixed(3)} interrupt
@@ -149,8 +154,8 @@ export class AdbInput implements InputBackend {
     app: ConnectedApp | undefined,
     signal: AbortSignal,
     readRegions: boolean,
-    prepareAction?: InputParams["action"],
-  ): Promise<InputScreen> {
+    prepareAction?: PreparedGesture["action"],
+  ): Promise<AdbScreen> {
     const dump = readRegions
       ? "dumpsys window -a && dumpsys display && dumpsys input"
       : app
@@ -182,16 +187,29 @@ export class AdbInput implements InputBackend {
     return { x: Math.fround(point.x), y: Math.fround(point.y) };
   }
 
-  public async press(
+  public async sendGesture(
     device: DiscoveredDevice,
-    { x, y }: Point,
-    screen: InputScreen,
-    { end, durationMs, deadlineMs, signal, onSubmit }: PressOptions,
-  ): Promise<InputResult> {
+    gesture: PreparedGesture,
+    screen: AdbScreen,
+    { deadlineMs, signal, onSubmit }: InputSubmission,
+  ): Promise<"adb"> {
+    const {
+      point: { x, y },
+      durationMs,
+    } = gesture;
     const point = `${x} ${y}`;
-    const command = end
-      ? `input swipe ${point} ${end.x} ${end.y} ${durationMs}`
-      : pressCommand(point, durationMs, screen);
+    let command: string;
+    switch (gesture.action) {
+      case "tap":
+        command = `input tap ${point}`;
+        break;
+      case "longpress":
+        command = longpressCommand(point, gesture.durationMs, screen);
+        break;
+      case "swipe":
+        command = `input swipe ${point} ${gesture.end.x} ${gesture.end.y} ${gesture.durationMs}`;
+        break;
+    }
     // Android input swipe owns its UP. Keep the queue until it finishes.
     const timeout = Math.min(0x7fffffff, Math.max(1, deadlineMs - Date.now()) + (durationMs ?? 0));
     const submission = exec(this.adbPath, [...selector(device), "shell", "-T", command], {
@@ -211,7 +229,7 @@ export class AdbInput implements InputBackend {
           release: "confirmed",
         });
       }
-      return { deviceId: device.id, via: "adb", delivery: "sent", point: { x, y } };
+      return "adb";
     } finally {
       signal.removeEventListener("abort", interrupt);
     }

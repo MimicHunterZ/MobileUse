@@ -1,6 +1,6 @@
 import type { HitPath, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { InputScreen } from "./input-router.ts";
+import type { InputScreen } from "./input-backend.ts";
 import type { TargetGeometry, TouchShape } from "./target-resolver.ts";
 
 export interface Box {
