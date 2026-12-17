@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { type AddressInfo, createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -333,6 +334,27 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     Object.assign(leaf, { actions: ["invalid"] });
     const rejected = await runCli(["tree"], { paths, env });
     expect(JSON.parse(rejected.stdout).error.code).toBe("PROTOCOL_MISMATCH");
+  });
+
+  it("renders one frozen CLI snapshot as compact text with matching TXT/YAML/JSON downloads", async () => {
+    const paths = resolveMusePaths(tmpHome);
+    const lock = await runCli(["lock"], { paths, env: {} });
+    const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
+    const text = await runCli(["tree"], { paths, env });
+    expect(text.exitCode, text.stdout).toBe(0);
+    expect(text.stdout).toContain('LinearLayout @5 click\n    TextView @6 "登录"');
+    expect(text.stdout).not.toContain("FrameLayout @");
+    // Reuse the only root instead of requesting a second capture with different refs.
+    const yaml = await runCli(["tree", "@1", "--format", "yaml"], { paths, env });
+    expect(yaml.exitCode, yaml.stdout).toBe(0);
+    expect(captures).toBe(1);
+    execFileSync(process.execPath, [join(import.meta.dirname, "../../../e2e/check-review.mjs")], {
+      input: JSON.stringify({
+        output: join(tmpHome, "review.html"),
+        text: text.stdout,
+        yaml: yaml.stdout,
+      }),
+    });
   });
 
   it("searches and expands folded nodes without refreshing or rewriting the full snapshot", async () => {

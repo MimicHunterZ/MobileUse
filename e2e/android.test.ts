@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import type { RawNode } from "../protocol/schema/ui.ts";
 import { verifyPixels } from "./flutter/pixels.mjs";
+import { captureFlutterTree } from "./flutter/wait.ts";
 import { checkSnapshot } from "./snapshot.ts";
 
 /**
@@ -1215,8 +1216,7 @@ describe("Android demo App end-to-end", () => {
           maxBuffer: 16 * 1024 * 1024,
         });
 
-      function snapshot(key: string, evidence?: unknown) {
-        const yaml = tree("--app", app);
+      function snapshot(key: string, evidence?: unknown, yaml = tree("--app", app)) {
         const { snapshotId, snapshotPath } = parseYaml(yaml);
         const full = JSON.parse(readFileSync(snapshotPath, "utf8"));
         expect(full.snapshotId).toBe(snapshotId);
@@ -1265,8 +1265,12 @@ describe("Android demo App end-to-end", () => {
             { timeout: 20000 },
           )
           .toBe(true);
-        await sleep(1100);
-        const result = snapshot(key);
+        const args = ["--app", app];
+        const yaml = await captureFlutterTree((timeout) =>
+          muse("tree", "--format", "yaml", ...args, "--timeout", `${timeout}ms`),
+        );
+        checkSnapshot(parseYaml(yaml), args);
+        const result = snapshot(key, undefined, yaml);
         const { full, snapshotId, snapshotPath } = result;
         const nodes = flatten(full.tree);
         const byClass = (name: string) => nodes.filter((n) => n.simpleName === name);
