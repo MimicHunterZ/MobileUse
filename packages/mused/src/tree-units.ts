@@ -11,7 +11,18 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { mapTree } from "./tree-walk.ts";
 
-function scaleRect(rect: Rect, scale: number): Rect {
+function touchPixels(rect: Rect, scale: number): Rect {
+  const x = Math.ceil(rect.x * scale);
+  const y = Math.ceil(rect.y * scale);
+  return {
+    x,
+    y,
+    width: Math.ceil((rect.x + rect.width) * scale) - x,
+    height: Math.ceil((rect.y + rect.height) * scale) - y,
+  };
+}
+
+function roundedPixels(rect: Rect, scale: number): Rect {
   return {
     x: Math.round(rect.x * scale),
     y: Math.round(rect.y * scale),
@@ -57,6 +68,7 @@ function scaleActionParams(params: ActionParams, scale: number): ActionParams {
 
 function scaleNode(node: RawNode, scale: number): RawNode {
   const { children: _ignored, ...rest } = node;
+  const scaleRect = node.origin === "uikit" || node.origin === "a11y" ? touchPixels : roundedPixels;
   const out: RawNode = { ...rest, bounds: scaleRect(node.bounds, scale) };
   if (!out.ext) return out;
   const { occlusion, hitPath, actionParams, touch } = out.ext;
@@ -72,6 +84,11 @@ function scaleNode(node: RawNode, scale: number): RawNode {
     out.ext.occlusion = {
       ...occlusion,
       tested: scaleRect(occlusion.tested, scale),
+      blockers: occlusion.blockers.map((blocker) =>
+        blocker.cells
+          ? { ...blocker, cells: blocker.cells.map((rect) => scaleRect(rect, scale)) }
+          : blocker,
+      ),
       remaining: occlusion.remaining.map((rect) => scaleRect(rect, scale)),
     };
   }

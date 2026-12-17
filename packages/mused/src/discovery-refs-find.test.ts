@@ -144,11 +144,11 @@ describe("RefSpace", () => {
     expect(space.toLocal(owner, 5)).toBe(2);
     const resolver = new SnapshotIndex(tree);
     for (const ref of [5, 7, 8, 12, 13, 14, 15, 17]) {
-      expect(codeOf(() => resolver.resolve(ref))).toBe("PROTOCOL_MISMATCH");
+      expect(codeOf(() => resolver.resolve(ref, "android"))).toBe("PROTOCOL_MISMATCH");
     }
-    expect(resolver.resolve(6).shape.bounds).toEqual(node(3).bounds);
-    expect(resolver.resolve(10).window).toEqual(node(6).bounds);
-    expect(codeOf(() => resolver.resolve(11))).toBe("INVALID_ARGS");
+    expect(resolver.resolve(6, "android").shape.bounds).toEqual(node(3).bounds);
+    expect(resolver.resolve(10, "android").window).toEqual(node(6).bounds);
+    expect(codeOf(() => resolver.resolve(11, "android"))).toBe("INVALID_ARGS");
   });
 
   it("resolves clipped pixel geometry and a blocker outside the subtree after renumbering", () => {
@@ -171,7 +171,7 @@ describe("RefSpace", () => {
         ],
       }),
     );
-    const target = new SnapshotIndex(tree).resolve(5);
+    const target = new SnapshotIndex(tree).resolve(5, "android");
     expect(target.shape.clip).toEqual({ x: 2, y: 2, width: 16, height: 12 });
     expect(target.avoid.map((item) => item.bounds)).toEqual([
       { x: 0, y: 0, width: 16, height: 20 },
@@ -198,9 +198,9 @@ describe("RefSpace", () => {
         }),
       ],
     });
-    expect(resolver.resolve(2)).toMatchObject({ touchable: true, avoid: [] });
-    expect(resolver.resolve(5).touchable).toBe(false);
-    expect(codeOf(() => resolver.resolve(7))).toBe("UNSUPPORTED");
+    expect(resolver.resolve(2, "android")).toMatchObject({ touchable: true, avoid: [] });
+    expect(resolver.resolve(5, "android").touchable).toBe(false);
+    expect(codeOf(() => resolver.resolve(7, "android"))).toBe("UNSUPPORTED");
   });
 
   it("selects a point in either of two stacked windows with the same frame", () => {
@@ -228,8 +228,14 @@ describe("RefSpace", () => {
       ],
     });
     const quantize = new AdbInput("adb").quantize;
-    expect(selectTapPoint(resolver.resolve(2), screen, quantize)).toEqual({ x: 250, y: 250 });
-    expect(selectTapPoint(resolver.resolve(5), screen, quantize)).toEqual({ x: 540, y: 2100 });
+    expect(selectTapPoint(resolver.resolve(2, "android"), screen, quantize)).toEqual({
+      x: 250,
+      y: 250,
+    });
+    expect(selectTapPoint(resolver.resolve(5, "android"), screen, quantize)).toEqual({
+      x: 540,
+      y: 2100,
+    });
   });
 
   it("stops before sending if float rounding removes the only visible pixel", () => {
@@ -237,7 +243,9 @@ describe("RefSpace", () => {
     const display = { ...screen, width: 16777218 };
     const resolver = new SnapshotIndex({ screen: display, roots: [node(1, { bounds })] });
     expect(
-      codeOf(() => selectTapPoint(resolver.resolve(1), display, new AdbInput("adb").quantize)),
+      codeOf(() =>
+        selectTapPoint(resolver.resolve(1, "android"), display, new AdbInput("adb").quantize),
+      ),
     ).toBe("UNSUPPORTED");
   });
 
@@ -275,7 +283,9 @@ describe("RefSpace", () => {
         }),
       ],
     });
-    expect(selectTapPoint(resolver.resolve(3), screen, new AdbInput("adb").quantize)).toEqual({
+    expect(
+      selectTapPoint(resolver.resolve(3, "android"), screen, new AdbInput("adb").quantize),
+    ).toEqual({
       x: 3,
       y: 5,
     });

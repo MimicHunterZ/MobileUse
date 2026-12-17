@@ -85,8 +85,9 @@ export class SimulatorInput implements InputBackend {
 
   async screen(
     device: DiscoveredDevice,
-    _app: ConnectedApp | undefined,
+    app: ConnectedApp | undefined,
     signal: AbortSignal,
+    readRegions: boolean,
   ): Promise<InputScreen> {
     let client = this.clients.get(device.id);
     try {
@@ -102,7 +103,31 @@ export class SimulatorInput implements InputBackend {
       }
       const match = /^(\d+) (\d+) (0|90|180|270)$/.exec(line);
       if (!match) throw unavailable();
-      return { width: Number(match[1]), height: Number(match[2]), rotation: Number(match[3]) };
+      const display = {
+        width: Number(match[1]),
+        height: Number(match[2]),
+        rotation: Number(match[3]),
+      };
+      if (!readRegions || !app?.keyboard?.frame) return display;
+      const { screen, frame } = app.keyboard;
+      const scale = screen.unit === "pt" ? screen.scale : 1;
+      if (
+        screen.rotation !== display.rotation ||
+        Math.round(screen.width * scale) !== display.width ||
+        Math.round(screen.height * scale) !== display.height
+      )
+        return display;
+      return {
+        ...display,
+        imeRegions: [
+          {
+            x: frame.x * scale,
+            y: frame.y * scale,
+            width: frame.width * scale,
+            height: frame.height * scale,
+          },
+        ],
+      };
     } catch (error) {
       client?.close();
       signal.throwIfAborted();

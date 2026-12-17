@@ -47,6 +47,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     const events = [
       SdkMethod.SESSION_HELLO,
       SdkMethod.SESSION_WELCOME,
+      SdkMethod.SESSION_KEYBOARD,
       SdkMethod.SESSION_REJECT,
       SdkMethod.PING,
       SdkMethod.PONG,

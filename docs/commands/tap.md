@@ -1,6 +1,6 @@
 # `muse tap`
 
-持有设备锁后，Android 和 iOS 模拟器都可以按全屏截图坐标点击一次。Android 还支持 View、Compose 节点引用。坐标点击未指定应用时无需 SDK 或快照。
+持有设备锁后，Android 和 iOS 模拟器都可以按全屏截图坐标点击一次。引用点击支持 Android View、Compose 和 iOS 模拟器 UIKit，包括有独立位置的 UIKit 无障碍元素。坐标点击未指定应用时无需 SDK 或快照。
 
 ```bash
 export MUSE_LOCK=$(muse lock -d emulator-5554 | jq -er .data.lockId)
@@ -10,7 +10,7 @@ ref=$(muse find 登录 --exact | jq -er '.data.matches | select(length == 1) | .
 muse unlock
 ```
 
-iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。用 `muse devices` 获取已启动模拟器的 UDID。iOS 模拟器仅支持坐标，传入引用或[当前 CoreSimulator 和 Indigo 服务](../architecture/ui-input.md#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
+iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。用 `muse devices` 获取已启动模拟器的 UDID。传入 SwiftUI、Flutter 引用或[当前 CoreSimulator 和 Indigo 服务](../architecture/ui-input.md#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
 
 ```bash
 export MUSE_LOCK=$(muse lock -d "$UDID" | jq -er .data.lockId)
@@ -62,7 +62,7 @@ Compose 按钮、按钮内文字和内嵌 AndroidView 均可直接传入各自�
 
 ## 验证
 
-[iOS 坐标点击验收](../../e2e/ios/tap.py)需要两台已启动的 3 倍屏测试模拟器。脚本安装 Geometry 示例，验证窗口偏移、旋转、进程隔离和连续输入，随后分别重启这两台模拟器验证恢复。
+[iOS 坐标与引用点击验收](../../e2e/ios/tap.py)需要两台已启动的 3 倍屏测试模拟器。脚本安装 Geometry 示例，通过控件回调验证部分遮挡、透明拦截、穿透、裁剪、变换、虚拟控件、键盘和模态窗口。另验证快照复用、超时恢复、旧引用失效、窗口偏移、旋转和进程隔离，随后分别重启这两台模拟器验证恢复。
 
 ```bash
 pnpm run build

@@ -137,8 +137,23 @@ func simulatorSessionGetTreeParamsValidation() async throws {
         screen: screen,
         modules: []
     )
-    let server = SimulatorServer(ports: 49152...65535) { _ in
-        UiGetTreeResult(screen: screen, maxLocalId: 0, roots: [], pages: [])
+    let (events, progress) = AsyncStream<String>.makeStream()
+    let (late, release) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+    var iterator = events.makeAsyncIterator()
+    let server = SimulatorServer(ports: 49152...65535) { options in
+        if options.includeHidden == true {
+            progress.yield("started")
+            do {
+                try await Task.sleep(nanoseconds: 10_000_000_000)
+            } catch is CancellationError {
+                progress.yield("cancelled")
+                await withCheckedContinuation { release.yield($0) }
+            }
+            return UiGetTreeResult(screen: screen, maxLocalId: 1, roots: [], pages: [])
+        }
+        var waiting = late.makeAsyncIterator()
+        await waiting.next()?.resume()
+        return UiGetTreeResult(screen: screen, maxLocalId: 2, roots: [], pages: [])
     }
     defer { server.stop() }
     let port = try await start(server, hello: hello)
@@ -182,11 +197,27 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     }
     #expect(rejected.error.code == .unsupported)
 
+    func send(_ message: RpcMessage) throws {
+        let data = try JSONEncoder().encode(message)
+        try client.send(frame(String(decoding: data, as: UTF8.self)))
+    }
+    try send(.request(.init(id: "ok", method: method, params: ["includeHidden": .bool(true)])))
+    let started = await iterator.next()
+    try #require(started == "started")
+    try send(.cancel(.init(id: "ok")))
+    let cancelled = await iterator.next()
+    try #require(cancelled == "cancelled")
+
     try client.send(frame(#"{"id":"ok","method":"\#(method)","params":{"includeHidden":false}}"#))
     guard case .successResponse(let response) = try client.readMessage() else {
         Issue.record("Expected success response")
         return
     }
     #expect(response.id == "ok")
+    guard case .object(let result) = response.result else {
+        Issue.record("Missing tree result")
+        return
+    }
+    #expect(result["maxLocalId"] == .int(2))
 }
 #endif

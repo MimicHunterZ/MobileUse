@@ -1,12 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
 import {
+  checkSchema,
   IOS_SIMULATOR_PORT_END,
   IOS_SIMULATOR_PORT_START,
   isSessionHelloParams,
   PROTOCOL_VERSION,
   SdkMethod,
   type SessionHelloParams,
+  type SessionKeyboardParams,
+  SessionKeyboardParamsSchema,
   type SessionRejectParams,
   type SessionWelcomeParams,
 } from "@mimichunterz/mobileuse-protocol";
@@ -18,7 +21,7 @@ import type {
   DiscoveredSocket,
   ForwardHandle,
 } from "./adb-backend.ts";
-import type { Registry } from "./registry.ts";
+import type { ConnectedApp, Registry } from "./registry.ts";
 import type { SimctlBackend } from "./simctl-backend.ts";
 
 const SIMULATOR_HOST = "127.0.0.1";
@@ -254,7 +257,7 @@ export class AppLink {
         sessionId: `sess_${randomBytes(6).toString("hex")}`,
       };
       rpc.sendEvent(SdkMethod.SESSION_WELCOME, welcome);
-      this.registry.registerApp({
+      const app: ConnectedApp = {
         socketKey,
         deviceId,
         appId: hello.app.id,
@@ -262,7 +265,18 @@ export class AppLink {
         hello,
         connection: rpc,
         forward,
-      });
+      };
+      if (hello.sdk.platform === "ios") {
+        rpc.onEvent(({ method, params }) => {
+          if (method !== SdkMethod.SESSION_KEYBOARD) return;
+          if (!checkSchema<SessionKeyboardParams>(SessionKeyboardParamsSchema, params)) {
+            app.connection.close();
+            return;
+          }
+          app.keyboard = params;
+        });
+      }
+      this.registry.registerApp(app);
       registered = true;
     } finally {
       if (rpc) this.pending.delete(rpc);

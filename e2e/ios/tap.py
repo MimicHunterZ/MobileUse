@@ -68,9 +68,129 @@ def launch(device, bundle):
     return int(result.rsplit(": ", 1)[1])
 
 
+def references(muse, device, bundle, target, *, legacy):
+    result = output("xcrun", "simctl", "launch", device, bundle, "-referenceTaps", "YES")
+    pid = int(result.rsplit(": ", 1)[1])
+    wait_app(muse, device, bundle, pid)
+
+    container = output("xcrun", "simctl", "get_app_container", device, bundle, "data")
+    keyboard = Path(container) / "tmp" / f"keyboard-{pid}"
+    keyboard.unlink(missing_ok=True)
+
+    def wait_keyboard(state):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if keyboard.exists():
+                values = keyboard.read_text().split()
+                if values[0] == state:
+                    if state == "shown":
+                        assert float(values[1]) <= 740 and float(values[2]) >= 790, values
+                    keyboard.unlink()
+                    return
+            time.sleep(0.05)
+        raise AssertionError((state, keyboard.read_text() if keyboard.exists() else None))
+
+    def snapshot(expected):
+        tree = muse("tree", "--format", "json", "--full", *target)
+        nodes = {n["testId"]: n for n in walk(tree["tree"]) if "testId" in n}
+        window = nodes["offset"]
+        assert window.get("value", "").split() == expected, (window.get("value"), expected)
+        if legacy:
+            print(device, "AppDelegate window", window["ext"], flush=True)
+        else:
+            assert window["ext"]["sceneId"]
+        assert window["ext"]["window"]["touchable"]
+        assert tree["screen"]["windowOrigin"] == dict(x=60, y=240)
+        return tree, nodes
+
+    def ref(name):
+        return "@" + str(nodes[name]["id"])
+
+    def click(name, x, y):
+        result = muse("tap", ref(name), *target)
+        assert result == dict(deviceId=device, via="indigo", delivery="sent",
+                              point=dict(x=x * 3, y=y * 3), target=ref(name),
+                              snapshotId=tree["snapshotId"]), (name, result)
+
+    def reject(reference, code, status):
+        error = muse("tap", reference, *target, exit_code=status)
+        assert error["code"] == code and error["data"]["delivery"] == "not_sent", error
+
+    def check_keyboard():
+        click("editor", 250, 125)
+        wait_keyboard("shown")
+        reject(ref("behindKeyboard"), "NOT_HITTABLE", 3)
+        click("dismiss", 35, 285)
+        wait_keyboard("hidden")
+        click("behindKeyboard", 100, 765)
+
+    tree, nodes = snapshot([])
+    if legacy:
+        check_keyboard()
+        snapshot(["dismiss", "behindKeyboard"])
+        return
+
+    original = ref("item-A")
+    assert nodes["under"]["visibility"]["byId"] == nodes["transparent"]["id"]
+    assert "hitPath" in nodes["rotated"]["ext"]
+    assert nodes["virtual"]["origin"] == "a11y"
+    reject(ref("missing"), "UNSUPPORTED", 6)
+    muse("tap", "570,570", *target)
+    click("item-A", 100, 190)
+    helper = helper_pid(muse, device)
+    os.kill(helper, signal.SIGSTOP)
+    try:
+        error = muse("tap", original, "--timeout", "300ms", *target, exit_code=7)
+        assert error["code"] == "TIMEOUT", error
+    finally:
+        try:
+            os.kill(helper, signal.SIGCONT)
+        except ProcessLookupError:
+            pass
+    click("item-A", 100, 190)
+    click("under", 100, 355)
+    click("pass", 250, 355)
+    click("virtual", 80, 425)
+    click("absolute", 80, 425)
+    assert nodes["behindDiamond"]["ext"]["occlusion"]["coverage"] == "path"
+    diamond = muse("tap", ref("behindDiamond"), *target)
+    assert diamond["target"] == ref("behindDiamond") and diamond["delivery"] == "sent"
+    assert abs(diamond["point"]["x"] - 570) > 106, diamond
+    assert nodes["behindPartial"]["ext"]["occlusion"]["remaining"] == [
+        dict(x=150, y=2025, width=240, height=150)]
+    click("behindPartial", 90, 700)
+    assert nodes["thin"]["ext"]["occlusion"]["remaining"] == [
+        dict(x=915, y=1635, width=1, height=150)]
+    click("thin", 305, 570)
+    assert nodes["translated"]["ext"]["occlusion"]["remaining"] == [
+        dict(x=885, y=1200, width=1, height=150)]
+    click("translated", 295, 425)
+    click("clipped", 70, 495)
+    click("rotated", 250, 495)
+    click("move", 100, 125)
+    click("item-A", 100, 190)
+    frozen = muse("tree", original, "--format", "json", "--full", *target)
+    assert frozen["snapshotId"] == tree["snapshotId"] and frozen["tree"] == [nodes["item-A"]]
+    expected = ["cover", "item-A", "item-A", "transparent", "pass", "host", "host", "behindDiamond", "behindPartial", "thin", "translated", "clipped", "rotated", "move"]
+    tree, nodes = snapshot(expected)
+    reject(original, "STALE_REF", 3)
+    click("item-A", 190, 285)
+    check_keyboard()
+    click("show", 100, 570)
+    expected += ["item-A", "dismiss", "behindKeyboard", "show"]
+    tree, nodes = snapshot(expected)
+    assert nodes["under"]["visibility"]["kind"] == "blocked"
+    click("under", 100, 355)
+    expected.append("modal")
+    tree, nodes = snapshot(expected)
+    print(device, "UIKit callbacks", expected, flush=True)
+    return ref("item-A")
+
+
 def main(devices, command, helper_path):
     assert len(devices) == 2 and devices[0] != devices[1]
     app, bundle = build("Geometry", "debug", check_startup=False)
+    legacy_app, legacy_bundle = build("LegacyGeometry", "debug", check_startup=False)
     with ExitStack() as stack:
         tools = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         for name in ("node", "xcrun"):
@@ -84,12 +204,23 @@ def main(devices, command, helper_path):
         hosts = {}
         for device in devices:
             output("xcrun", "simctl", "install", device, app)
-            pid = launch(device, bundle)
             stack.callback(subprocess.run, ["xcrun", "simctl", "terminate", device, bundle])
-            entry = wait_app(muse, device, bundle, pid)
             lock = muse("lock", "-d", device)["lockId"]
             stack.callback(muse, "unlock", "--lock", lock)
-            hosts[device] = (entry, ("--lock", lock, "--app", bundle))
+            target = ("--lock", lock, "--app", bundle)
+            output("xcrun", "simctl", "install", device, legacy_app)
+            try:
+                references(muse, device, legacy_bundle, ("--lock", lock, "--app", legacy_bundle), legacy=True)
+            finally:
+                subprocess.run(["xcrun", "simctl", "terminate", device, legacy_bundle])
+            wait_app(muse, device, legacy_bundle, None)
+            stale = references(muse, device, bundle, target, legacy=False)
+            output("xcrun", "simctl", "terminate", device, bundle)
+            wait_app(muse, device, bundle, None)
+            entry = wait_app(muse, device, bundle, launch(device, bundle))
+            error = muse("tap", stale, *target, exit_code=3)
+            assert error["code"] == "STALE_REF", error
+            hosts[device] = (entry, target)
 
         for i, device in enumerate(devices):
             entry, target = hosts[device]
@@ -108,8 +239,8 @@ def main(devices, command, helper_path):
             assert error["code"] == "INVALID_ARGS" and error["data"]["delivery"] == "not_sent", error
             error = muse("tap", "300,570", *target[:2], "--app", f"{bundle}:{entry['pid'] + 1}", exit_code=3)
             assert error["code"] == "NOT_FOUND" and error["data"]["delivery"] == "not_sent", error
-            error = muse("tap", "@1", *target, exit_code=6)
-            assert error["code"] == "UNSUPPORTED" and error["data"]["delivery"] == "not_sent", error
+            error = muse("tap", "@1", *target, exit_code=3)
+            assert error["code"] == "STALE_REF" and error["data"]["delivery"] == "not_sent", error
             check(muse, target, 0, 2)
             for _ in range(2):
                 os.kill(entry["pid"], signal.SIGUSR1)

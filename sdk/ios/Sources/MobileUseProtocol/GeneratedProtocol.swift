@@ -11,6 +11,7 @@ public enum ProtocolConstants {
 public enum ProtocolMethods {
     public static let sessionHello = "session.hello"
     public static let sessionWelcome = "session.welcome"
+    public static let sessionKeyboard = "session.keyboard"
     public static let sessionReject = "session.reject"
     public static let ping = "ping"
     public static let pong = "pong"
@@ -412,6 +413,19 @@ public struct SessionHelloParams: Codable, Equatable, Sendable {
         self.device = device
         self.screen = screen
         self.modules = modules
+    }
+}
+
+public struct SessionKeyboardParams: Codable, Equatable, Sendable {
+    public let screen: ScreenInfo
+    public let frame: Rect?
+
+    public init(
+        screen: ScreenInfo,
+        frame: Rect? = nil
+    ) {
+        self.screen = screen
+        self.frame = frame
     }
 }
 

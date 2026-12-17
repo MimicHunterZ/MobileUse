@@ -81,7 +81,7 @@ iOS 无障碍节点的 `ext.geometry=unavailable` 表示没有有效屏幕矩形
 
 ### Android 触摸区域
 
-View 和 Compose 在完整 JSON 中通过 `ext.touch` 按需记录裁剪后的矩形 `clip`、覆盖或独立子动作的编号 `blockerIds`。View 窗口根通过 `ext.window` 记录显示屏 `displayId` 和触摸能力 `touchable`。旋转变换使用屏幕坐标的 `ext.hitPath`，`clipsChildren` 表示该路径同时裁剪子节点。编号与节点使用同一份快照的全局编号。单独展开目标时，相关控件可能在子树外。
+View、Compose 和 UIKit 在完整 JSON 中通过 `ext.touch` 按需记录裁剪后的矩形 `clip`、覆盖或独立子动作的编号 `blockerIds`。View 和 UIKit 窗口根通过 `ext.window` 记录显示屏 `displayId` 和触摸能力 `touchable`。UIKit 窗口另有场景标识 `ext.sceneId` 和层级 `ext.windowLevel`。旋转变换使用屏幕坐标的 `ext.hitPath`，`clipsChildren` 表示该路径同时裁剪子节点。编号与节点使用同一份快照的全局编号。单独展开目标时，相关控件可能在子树外。
 
 Compose 中已放置的布局保留原始 `bounds`，部分露出时另记录裁剪区域。仅声明 `pointerInput` 的布局可作为遮挡者出现在完整树中，其编号可以在 `blocked` 或 `blockerIds` 中找到。触摸处理器本身不产生 `click` 声明。
 
@@ -97,6 +97,7 @@ Compose 中已放置的布局保留原始 `bounds`，部分露出时另记录裁
 | `tested` | 本次判断使用的裁剪后矩形，可能小于节点 `bounds` |
 | `remaining` | 扣除矩形遮挡后剩余的几何候选矩形（完整覆盖时为空数组） |
 | `blockers` | 遮挡者的 `byId`、`byName`、`inferred` 和 `source`（`windowHitTest` 或 `swiftuiStack`），引用可在同份完整树中解析 |
+| `blockers[].cells` | UIKit 命中该遮挡者的候选分区，单位为全屏 px。旋转控件还需与其路径求交 |
 
 候选区域只描述几何范围，真实触发需交互验证（见[双版本独立对照](../research/ios-validation.md#双版本快照报告)）。
 

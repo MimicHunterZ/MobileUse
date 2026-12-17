@@ -9,6 +9,7 @@ export const SdkModule = {
 export const SdkMethod = {
   SESSION_HELLO: "session.hello",
   SESSION_WELCOME: "session.welcome",
+  SESSION_KEYBOARD: "session.keyboard",
   SESSION_REJECT: "session.reject",
   PING: "ping",
   PONG: "pong",

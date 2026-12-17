@@ -12,6 +12,7 @@ package final class SimulatorServer: @unchecked Sendable {
     private let getTree: GetTree?
     private var listener: NWListener?
     private var session: SimulatorSession?
+    private var keyboard: SessionKeyboardParams?
 
     package init(ports: ClosedRange<UInt16>, getTree: GetTree?) {
         self.getTree = getTree
@@ -35,8 +36,16 @@ package final class SimulatorServer: @unchecked Sendable {
         }
     }
 
+    package func updateKeyboard(_ params: SessionKeyboardParams) {
+        queue.async {
+            self.keyboard = params
+            self.session?.updateKeyboard(params)
+        }
+    }
+
     package func stop() {
         queue.async {
+            self.keyboard = nil
             self.listener?.cancel()
             self.listener = nil
             self.session?.connection.cancel()
@@ -86,6 +95,7 @@ package final class SimulatorServer: @unchecked Sendable {
                         break
                     }
                 }
+                if let keyboard = self.keyboard { session.updateKeyboard(keyboard) }
                 session.start(hello: hello)
             }
             listener.start(queue: queue)

@@ -1,4 +1,8 @@
-import type { AppView, SessionHelloParams } from "@mimichunterz/mobileuse-protocol";
+import type {
+  AppView,
+  SessionHelloParams,
+  SessionKeyboardParams,
+} from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice, ForwardHandle } from "./adb-backend.ts";
 import { resolveMusePaths } from "./paths.ts";
@@ -10,6 +14,7 @@ export interface ConnectedApp {
   appId: string;
   pid: number;
   hello: SessionHelloParams;
+  keyboard?: SessionKeyboardParams;
   connection: RpcConnection;
   forward?: ForwardHandle;
 }

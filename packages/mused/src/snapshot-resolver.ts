@@ -1,5 +1,6 @@
 import type {
   HitPath,
+  Platform,
   RawNode,
   TouchWindow,
   UiGetTreeResult,
@@ -37,7 +38,7 @@ export class SnapshotResolver implements TargetResolver {
     return {
       snapshotId: snapshot.snapshotId,
       screen: snapshot.raw.screen,
-      geometry: index.resolve(ref),
+      geometry: index.resolve(ref, app.hello.sdk.platform),
       isCurrent: () => !connection.isClosed && store.current(connection) === snapshot,
     };
   }
@@ -98,16 +99,40 @@ export class SnapshotIndex {
     return { bounds: node.bounds, clip: node.ext?.touch?.clip, paths };
   }
 
-  public resolve(ref: number): TargetGeometry {
+  public resolve(ref: number, platform: Platform): TargetGeometry {
     if (this.index.get(ref) === "page") {
       throw new RpcProtocolError("INVALID_ARGS", `@${ref} is a page`);
     }
     const entry = this.lookup(ref);
     const { node, root } = entry;
+    if (platform === "ios" && node.origin !== "uikit" && node.origin !== "a11y") {
+      throw new RpcProtocolError("UNSUPPORTED", "Simulator reference tap requires UIKit geometry");
+    }
     const rootWindow = touchWindow(root);
     const ids = new Set(node.ext?.touch?.blockerIds);
-    if (node.visibility?.kind === "blocked") ids.add(node.visibility.byId);
-    for (const blocker of node.ext?.occlusion?.blockers ?? []) ids.add(blocker.byId);
+    const avoid: TouchShape[] = [];
+    const evidence = node.ext?.occlusion;
+    const useRemaining =
+      platform === "ios" &&
+      evidence?.coverage === "partial" &&
+      evidence.blockers.every(
+        (b) => b.source === "windowHitTest" && this.lookup(b.byId).root === root,
+      );
+    const visibility = node.visibility;
+    if (
+      visibility?.kind === "blocked" &&
+      !evidence?.blockers.some((b) => b.byId === visibility.byId)
+    )
+      ids.add(visibility.byId);
+    for (const { byId, cells } of evidence?.blockers ?? []) {
+      if (byId === ref) throw new RpcProtocolError("PROTOCOL_MISMATCH", `@${ref} blocks itself`);
+      const blocker = this.lookup(byId);
+      if (useRemaining || blocker.root !== root) continue;
+      if (platform === "ios" && cells) {
+        const shape = this.shape(blocker);
+        for (const bounds of cells) avoid.push({ ...shape, bounds });
+      } else ids.add(byId);
+    }
     for (const { node: child } of walkTree(node.children ?? [])) {
       if (
         child.actions.length &&
@@ -117,7 +142,6 @@ export class SnapshotIndex {
         ids.add(child.id);
       }
     }
-    const avoid: TouchShape[] = [];
     for (const id of ids) {
       if (id === ref) throw new RpcProtocolError("PROTOCOL_MISMATCH", `@${ref} blocks itself`);
       const blocker = this.lookup(id);
@@ -133,7 +157,7 @@ export class SnapshotIndex {
       node.ext?.geometry === "shared" ||
       node.ext?.geometry === "drawing" ||
       node.ext?.geometry === "unavailable" ||
-      node.ext?.occlusion?.coverage === "path"
+      (node.ext?.occlusion?.coverage === "path" && platform !== "ios")
     ) {
       throw new RpcProtocolError(
         "UNSUPPORTED",
@@ -145,6 +169,7 @@ export class SnapshotIndex {
       window: root.bounds,
       touchable: rootWindow.touchable,
       avoid,
+      ...(useRemaining ? { remaining: evidence.remaining } : {}),
     };
   }
 }

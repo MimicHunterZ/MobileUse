@@ -37,30 +37,33 @@ final class AccessibilityElements {
         return nodes
     }
 
-    func frame(of object: NSObject, screen: UIScreen) -> CGRect? {
-        if let element = object as? UIAccessibilityElement,
-           let converted = containerFrame(of: element, screen: screen), converted.isUsable {
-            return converted
-        }
-        let frame = object.accessibilityFrame
-        return frame.isUsable ? frame : nil
+    struct Geometry {
+        let frame: CGRect
+        let owner: UIView?
+        let local: CGRect?
     }
 
-    private func containerFrame(of element: UIAccessibilityElement, screen: UIScreen) -> CGRect? {
-        var frame = element.accessibilityFrameInContainerSpace
-        var container = element.accessibilityContainer
-        var ancestors: Set<ObjectIdentifier> = [ObjectIdentifier(element)]
+    func geometry(of object: NSObject, screen: UIScreen) -> Geometry? {
+        let element = object as? UIAccessibilityElement
+        var local = element?.accessibilityFrameInContainerSpace
+        var container = element?.accessibilityContainer
+        var ancestors: Set<ObjectIdentifier> = [ObjectIdentifier(object)]
         while let parent = container as? UIAccessibilityElement {
-            guard ancestors.insert(ObjectIdentifier(parent)).inserted else { return nil }
+            guard ancestors.insert(ObjectIdentifier(parent)).inserted else {
+                container = nil
+                break
+            }
             let bounds = parent.accessibilityFrameInContainerSpace
-            guard bounds.isUsable else { return nil }
-            frame = frame.offsetBy(dx: bounds.minX, dy: bounds.minY)
+            local = bounds.isUsable ? local?.offsetBy(dx: bounds.minX, dy: bounds.minY) : nil
             container = parent.accessibilityContainer
         }
-        guard frame.isUsable, let host = container as? UIView else {
-            return nil
+        let host = container as? UIView
+        if let local, local.isUsable, let host {
+            let converted = host.convert(local, to: screen.coordinateSpace)
+            if converted.isUsable { return Geometry(frame: converted, owner: host, local: local) }
         }
-        return host.convert(frame, to: screen.coordinateSpace)
+        let frame = object.accessibilityFrame
+        return frame.isUsable ? Geometry(frame: frame, owner: host, local: nil) : nil
     }
 }
 

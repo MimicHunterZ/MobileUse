@@ -122,9 +122,6 @@ export class InputRouter {
     if (!backend) {
       throw new RpcProtocolError("UNSUPPORTED", `No input backend for ${deviceId}`);
     }
-    if ("ref" in params.target && device.platform === "ios") {
-      throw new RpcProtocolError("UNSUPPORTED", "Simulator tap requires screen coordinates");
-    }
     const check = () => {
       checkActive();
       const current = this.registry.getDevice(deviceId);

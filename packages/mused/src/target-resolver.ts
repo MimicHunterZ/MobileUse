@@ -24,4 +24,5 @@ export interface TargetGeometry {
   window: Rect;
   touchable: boolean;
   avoid: TouchShape[];
+  remaining?: Rect[];
 }

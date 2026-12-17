@@ -28,6 +28,39 @@ private let server = SimulatorServer(
 )
 
 @MainActor
+private final class KeyboardObserver: NSObject {
+    static let shared = KeyboardObserver()
+
+    override init() {
+        super.init()
+        for name in [
+            UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidChangeFrameNotification,
+            UIResponder.keyboardDidHideNotification,
+        ] {
+            NotificationCenter.default.addObserver(self, selector: #selector(update), name: name, object: nil)
+        }
+    }
+
+    @objc private func update(_ note: Notification) {
+        let app = UIApplication.shared
+        guard app.applicationState == .active else { return }
+        let screen = UIScreen.main
+        guard (note.object as? UIScreen ?? screen) === screen else { return }
+        let scene = app.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.screen === screen }
+        if scene == nil {
+            guard let window = app.delegate?.window ?? nil, window.windowScene == nil,
+                  window.screen === screen else { return }
+        }
+        let rect = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+        let visible = (rect ?? .zero).intersection(screen.bounds)
+        let frame: Rect? = note.name == UIResponder.keyboardDidHideNotification || visible.isEmpty ? nil :
+            Rect(x: visible.minX, y: visible.minY, width: visible.width, height: visible.height)
+        server.updateKeyboard(.init(screen: MobileUseUIKit.screenInfo(scene: scene), frame: frame))
+    }
+}
+
+@MainActor
 @_cdecl("MobileUseSetForeground")
 func setForeground(_ active: Int32) {
     guard active != 0 else {
@@ -42,6 +75,7 @@ func setForeground(_ active: Int32) {
         return
     }
 
+    _ = KeyboardObserver.shared
     let device = UIDevice.current
     let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }

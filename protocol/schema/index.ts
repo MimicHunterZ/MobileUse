@@ -25,6 +25,7 @@ import {
   PongParamsSchema,
   SdkInfoSchema,
   SessionHelloParamsSchema,
+  SessionKeyboardParamsSchema,
   SessionRejectParamsSchema,
   SessionWelcomeParamsSchema,
 } from "./session.ts";
@@ -88,6 +89,7 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   DeviceInfoSchema,
   ModuleDescriptorSchema,
   SessionHelloParamsSchema,
+  SessionKeyboardParamsSchema,
   SessionWelcomeParamsSchema,
   SessionRejectParamsSchema,
   PingParamsSchema,

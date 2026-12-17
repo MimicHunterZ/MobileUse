@@ -215,6 +215,7 @@ export const OcclusionSchema = Type.Object({
     Type.Object({
       byId: Type.Integer(),
       byName: Type.String(),
+      cells: Type.Optional(Type.Array(RectSchema, { minItems: 1 })),
       source: Type.Union([Type.Literal("windowHitTest"), Type.Literal("swiftuiStack")]),
       inferred: Type.Boolean(),
     }),

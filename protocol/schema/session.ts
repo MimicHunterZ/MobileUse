@@ -1,5 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
-import { ErrorCodeSchema, PlatformSchema, ScreenInfoSchema } from "./common.ts";
+import { ErrorCodeSchema, PlatformSchema, RectSchema, ScreenInfoSchema } from "./common.ts";
 
 export const SdkInfoSchema = Type.Object(
   {
@@ -89,3 +89,12 @@ export const PongParamsSchema = Type.Object(
   { $id: "PongParams", additionalProperties: false },
 );
 export type PongParams = Static<typeof PongParamsSchema>;
+
+export const SessionKeyboardParamsSchema = Type.Object(
+  {
+    screen: ScreenInfoSchema,
+    frame: Type.Optional(RectSchema),
+  },
+  { $id: "SessionKeyboardParams", additionalProperties: false },
+);
+export type SessionKeyboardParams = Static<typeof SessionKeyboardParamsSchema>;

@@ -1,6 +1,6 @@
 # MobileUse 架构
 
-MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Android 按 View、Compose 节点引用或屏幕坐标点击，以及 Debug App 的 View、Compose 与 Flutter 快照。在 macOS 上，`mused` 支持按坐标点击 iOS 模拟器屏幕，并能发现 iOS 模拟器上的 Debug 应用并读取 UIKit、[SwiftUI 及混排页面](architecture/ui-snapshot.md#swiftui)，以及通过 `mobileuse_flutter` 接入的 [Flutter 页面](architecture/flutter.md)。
+MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Android 按 View、Compose 节点引用或屏幕坐标点击，以及 Debug App 的 View、Compose 与 Flutter 快照。在 macOS 上，`mused` 支持在 iOS 模拟器上按 UIKit 引用或屏幕坐标点击，并能发现 iOS 模拟器上的 Debug 应用并读取 UIKit、[SwiftUI 及混排页面](architecture/ui-snapshot.md#swiftui)，以及通过 `mobileuse_flutter` 接入的 [Flutter 页面](architecture/flutter.md)。
 
 本文区分已实现的系统边界和已接受、尚待实现的变更。[UI 操作规格 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 及其子任务跟踪交付进度。下文的进程图以当前 Android 只读链路为例。
 
@@ -64,7 +64,7 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 ### 会话、能力与取消
 
 - **握手与能力检查**：SDK 发起 [`session.hello`](../protocol/schema/session.ts)，兼容时 `mused` 回复 `session.welcome`，否则回复 `session.reject` 并关闭会话。调用前检查 `modules`，缺少目标能力时返回 `UNSUPPORTED`。握手 `screen` 仅为初始值，每次 `ui.getTree` 都会重读实时屏幕参数。
-- **窗口焦点**　Android 每次采集都返回 `screen.hasWindowFocus`，iOS 省略该字段。引用点击从冻结快照定位，发送前由设备后端核对当前焦点窗口。
+- **窗口焦点**　Android 每次采集都返回 `screen.hasWindowFocus`，iOS 省略该字段。引用点击从冻结快照定位，发送前 Android 核对焦点窗口，iOS 模拟器核对前台 SDK 连接和屏幕参数。
 - **心跳与会话抢占**：`mused` 定期发送 `ping`，SDK 回复 `pong`。SDK 仅维持单个活跃会话，新连接会替换旧会话；心跳超时或断连时，`mused` 清理注册信息与端口转发并作废对应快照，下次访问时重新发现应用。
 - **请求取消与错误映射**：CLI 超时时由 RPC 层发送取消消息；Ctrl+C 退出 CLI 后，`mused` 在连接关闭时取消该连接上未完成的请求（取消时机对 `@ref` 的影响见 [tree 命令契约](commands/tree.md#2-引用与文件)）。SDK 方法名采用 `<module>.<method>`，[协议错误码](../protocol/schema/common.ts) 经 [exit-codes.ts](../packages/cli/src/exit-codes.ts) 映射为 CLI 退出码，详见 [CLI 规范](cli.md)。
 

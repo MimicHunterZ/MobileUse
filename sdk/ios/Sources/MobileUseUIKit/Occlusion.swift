@@ -28,14 +28,17 @@ private struct OcclusionBlockerPayload: Encodable {
     let byName: String
     let source: String
     let inferred: Bool
+    let cells: [CGRect]?
 
     var jsonValue: JsonValue {
-        .object([
+        var fields: [String: JsonValue] = [
             "byId": .int(Int64(byId)),
             "byName": .string(byName),
             "source": .string(source),
             "inferred": .bool(inferred),
-        ])
+        ]
+        if let cells { fields["cells"] = .array(cells.map(\.json)) }
+        return .object(fields)
     }
 }
 
@@ -102,6 +105,7 @@ final class Occlusion {
         let hasPath: Bool
     }
 
+    private var transformed: Set<Int> = []
     private var targets: [Int: Target] = [:]
     private var orders: [(id: Int, branches: [StackBranch])] = []
     private var stacks: [Int: [Target]] = [:]
@@ -109,6 +113,7 @@ final class Occlusion {
 
     func register(_ node: RawNode, owner: UIView, rect: CGRect) -> Target? {
         guard node.visibility == nil, !rect.isEmpty else { return nil }
+        if node.ext?["hitPath"] != nil { transformed.insert(node.id) }
         let hasGesture = node.ext?["gesture"] != nil
         let textOnly = node.actions.isEmpty && node.state.focused == nil && node.state.checked == nil && !hasGesture
         guard !textOnly || node.text?.isEmpty == false else { return nil }
@@ -128,6 +133,7 @@ final class Occlusion {
     func unregister(_ root: RawNode) {
         var stack = [root]
         while let node = stack.popLast() {
+            transformed.remove(node.id)
             targets.removeValue(forKey: node.id)
             if let children = node.children, !children.isEmpty {
                 stack.append(contentsOf: children)
@@ -223,12 +229,16 @@ final class Occlusion {
             if remaining.isEmpty {
                 blocked[target.id] = .blocked(.init(byId: first.id, byName: first.name, inferred: true))
             }
+            let cells = Dictionary(grouping: blockers.filter { $0.source == "windowHitTest" }, by: \.id)
             let payload = OcclusionEvidencePayload(
                 tested: RectPayload(target.rect),
                 remaining: remaining.map(RectPayload.init),
                 coverage: remaining.isEmpty ? "full" : pathDependent ? "path" : "partial",
                 blockers: contributors.map {
-                    OcclusionBlockerPayload(byId: $0.id, byName: $0.name, source: $0.source, inferred: true)
+                    OcclusionBlockerPayload(
+                        byId: $0.id, byName: $0.name, source: $0.source, inferred: true,
+                        cells: cells[$0.id]?.map(\.rect)
+                    )
                 }
             )
             evidence[target.id] = payload.jsonValue
@@ -249,6 +259,63 @@ final class Occlusion {
         return roots.map { $0.mapSubtree(buildAnnotated) }
     }
 
+    private func hasCustomHitTesting(_ view: UIView) -> Bool {
+        let type: AnyClass = type(of: view)
+        let framework = Bundle(for: UIView.self)
+        var base: AnyClass = type
+        while Bundle(for: base) != framework, let parent = class_getSuperclass(base) {
+            base = parent
+        }
+        guard type !== base else { return false }
+        return [#selector(UIView.point(inside:with:)), #selector(UIView.hitTest(_:with:))].contains {
+            class_getMethodImplementation(type, $0) != class_getMethodImplementation(base, $0)
+        }
+    }
+
+    private func pixelCenter(_ cell: CGRect, scale: CGFloat) -> CGPoint {
+        func middle(_ low: CGFloat, _ high: CGFloat) -> CGFloat {
+            let start = ceil(low * scale)
+            let end = ceil(high * scale)
+            guard start < end else { return (low + high) / 2 }
+            return floor((start + end) / 2) / scale
+        }
+        return CGPoint(x: middle(cell.minX, cell.maxX), y: middle(cell.minY, cell.maxY))
+    }
+
+    // Custom hit testing can change inside a single view with no subview boundaries.
+    private func refine(_ cell: CGRect, view: UIView, screen: UIScreen) -> [CGRect] {
+        let scale = screen.scale
+        func receives(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            let point = view.convert(CGPoint(x: x, y: y), from: screen.coordinateSpace)
+            return view.hitTest(point, with: nil) != nil
+        }
+        let point = pixelCenter(cell, scale: scale)
+        let center = receives(point.x, point.y)
+        func intervals(_ low: CGFloat, _ high: CGFloat, hit: (CGFloat) -> Bool) -> [Range<CGFloat>] {
+            let first = ceil(low * scale)
+            let last = ceil(high * scale) - 1
+            guard first < last else { return [low..<high] }
+            var cuts = [low]
+            for edge in [first, last] where hit(edge / scale) != center {
+                var outer = edge
+                var inner = floor((first + last + 1) / 2)
+                while abs(inner - outer) > 1 {
+                    let mid = floor((outer + inner) / 2)
+                    if hit(mid / scale) == center { inner = mid } else { outer = mid }
+                }
+                let cut = max(outer, inner) / scale
+                if cut > low && cut < high { cuts.append(cut) }
+            }
+            cuts.append(high)
+            return zip(cuts, cuts.dropFirst()).map { $0..<$1 }
+        }
+        let xs = intervals(cell.minX, cell.maxX) { receives($0, point.y) }
+        let ys = intervals(cell.minY, cell.maxY) { receives(point.x, $0) }
+        return xs.flatMap { x in ys.map { y in
+            CGRect(x: x.lowerBound, y: y.lowerBound, width: x.upperBound - x.lowerBound, height: y.upperBound - y.lowerBound)
+        } }
+    }
+
     private func hits(
         _ target: Target, windows: [UIWindow], registry: NodeRegistry
     ) throws -> [Blocker] {
@@ -265,10 +332,12 @@ final class Occlusion {
             let rect = view.convert(view.bounds, to: screen)
             guard !rect.intersection(target.rect).isEmpty else { return }
             candidates.insert(ObjectIdentifier(view))
+            let custom = hasCustomHitTesting(view)
             cells = cells.flatMap { cell -> [CGRect] in
                 let overlap = cell.intersection(rect)
-                guard !overlap.isEmpty, overlap != cell else { return [cell] }
-                return cell.subtract(rect) + [overlap]
+                guard !overlap.isEmpty else { return [cell] }
+                let parts = custom ? refine(overlap, view: view, screen: base.screen) : [overlap]
+                return overlap == cell ? parts : cell.subtract(rect) + parts
             }
             for child in view.subviews { partition(child) }
         }
@@ -288,14 +357,15 @@ final class Occlusion {
         let ordered = levels.keys.sorted(by: >).compactMap { levels[$0] } + [[base]]
         for cell in cells {
             try Task.checkCancellation()
-            let center = CGPoint(x: cell.midX, y: cell.midY)
+            let center = pixelCenter(cell, scale: base.screen.scale)
             for level in ordered {
                 let hits = level.compactMap { window in
                     window.hitTest(window.convert(center, from: screen), with: nil)
                 }
                 guard let hit = hits.first else { continue }
                 guard hits.count == 1, candidates.contains(ObjectIdentifier(hit)),
-                      let id = registry.existingIdFor(hit), hit.bounds.contains(hit.convert(cell, from: screen))
+                      let id = registry.existingIdFor(hit),
+                      transformed.contains(id) || hit.bounds.contains(hit.convert(cell, from: screen))
                 else { break }
                 blockers.append(
                     Blocker(
@@ -303,7 +373,7 @@ final class Occlusion {
                         name: simpleTypeName(type(of: hit)),
                         source: "windowHitTest",
                         rect: cell,
-                        hasPath: false
+                        hasPath: transformed.contains(id)
                     )
                 )
                 break

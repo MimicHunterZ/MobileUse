@@ -168,8 +168,14 @@ export function selectTapPoint(
   if (!system.length) throw new RpcProtocolError("NOT_HITTABLE", "System bars cover the target");
   const available = exclude(system, (screen.imeRegions ?? []).map(pixels));
   if (!available.length) throw new RpcProtocolError("NOT_HITTABLE", "Keyboard covers the target");
+  const exposed = target.remaining
+    ? target.remaining.flatMap((rect) => {
+        const cell = pixels(rect);
+        return available.map((box) => intersect(box, cell)).filter(nonempty);
+      })
+    : available;
   const preferred = exclude(
-    available,
+    exposed,
     target.avoid.flatMap((shape) => shapeRegion(shape, intersect(bounds, limit))),
   );
   const region = preferred.length ? preferred : available;

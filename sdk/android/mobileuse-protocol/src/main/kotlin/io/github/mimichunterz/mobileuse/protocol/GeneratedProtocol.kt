@@ -13,6 +13,7 @@ public object ProtocolConstants {
 public object ProtocolMethods {
     public const val SESSION_HELLO: String = "session.hello"
     public const val SESSION_WELCOME: String = "session.welcome"
+    public const val SESSION_KEYBOARD: String = "session.keyboard"
     public const val SESSION_REJECT: String = "session.reject"
     public const val PING: String = "ping"
     public const val PONG: String = "pong"
@@ -511,6 +512,28 @@ public data class SessionHelloParams(
                 device = DeviceInfo.fromJson(obj.require("device", "SessionHelloParams")),
                 screen = ScreenInfo.fromJson(obj.require("screen", "SessionHelloParams")),
                 modules = JsonCodec.asArray(obj.require("modules", "SessionHelloParams"), "SessionHelloParams.modules").items.map { item -> ModuleDescriptor.fromJson(item) }
+            )
+        }
+    }
+}
+
+public data class SessionKeyboardParams(
+    public val screen: ScreenInfo,
+    public val frame: Rect? = null
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["screen"] = screen.toJson()
+        frame?.let { map["frame"] = it.toJson() }
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): SessionKeyboardParams {
+            val obj = JsonCodec.asObject(value, "SessionKeyboardParams")
+            return SessionKeyboardParams(
+                screen = ScreenInfo.fromJson(obj.require("screen", "SessionKeyboardParams")),
+                frame = obj.entries["frame"]?.takeUnless { it is JsonNull }?.let { Rect.fromJson(it) }
             )
         }
     }

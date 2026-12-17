@@ -22,6 +22,7 @@ final class SimulatorSession: @unchecked Sendable {
     private let getTree: GetTree?
     private var requests: [String: PendingRequest] = [:]
     private var welcomed = false
+    private var pendingKeyboard: SessionKeyboardParams?
 
     init(connection: NWConnection, queue: DispatchQueue, getTree: GetTree?) {
         self.queue = queue
@@ -39,6 +40,20 @@ final class SimulatorSession: @unchecked Sendable {
             let params = try JSONDecoder().decode([String: JsonValue].self, from: JSONEncoder().encode(hello))
             try send(.event(RpcEvent(method: ProtocolMethods.sessionHello, params: params)))
             receiveHeader()
+        } catch {
+            connection.cancel()
+        }
+    }
+
+    func updateKeyboard(_ params: SessionKeyboardParams) {
+        guard welcomed else {
+            pendingKeyboard = params
+            return
+        }
+        do {
+            let data = try JSONEncoder().encode(params)
+            let fields = try JSONDecoder().decode([String: JsonValue].self, from: data)
+            try send(.event(RpcEvent(method: ProtocolMethods.sessionKeyboard, params: fields)))
         } catch {
             connection.cancel()
         }
@@ -83,6 +98,10 @@ final class SimulatorSession: @unchecked Sendable {
             let welcome = try JSONDecoder().decode(SessionWelcomeParams.self, from: JSONEncoder().encode(params))
             guard welcome.protocol == ProtocolConstants.protocolVersion else { throw InvalidMessage() }
             welcomed = true
+            if let pendingKeyboard {
+                self.pendingKeyboard = nil
+                updateKeyboard(pendingKeyboard)
+            }
             return
         }
 

@@ -5,7 +5,7 @@ import MobileUseProtocol
 import SwiftUI
 import UIKit
 
-private struct HitPathElementPayload: Encodable {
+struct HitPathElementPayload: Encodable {
     let verb: String
     let coords: [Double]
 
@@ -14,7 +14,7 @@ private struct HitPathElementPayload: Encodable {
     }
 }
 
-private struct HitPathPayload: Encodable {
+struct HitPathPayload: Encodable {
     let elements: [HitPathElementPayload]
     let evenOdd: Bool
     let clip: RectPayload
