@@ -218,6 +218,11 @@ private final class DemoHostViewController: UIViewController {
                 guard let self else { return result(false) }
                 result(MobileUseFlutterPlatformViewForId(self.primaryEngine, 42) == nil &&
                        MobileUseFlutterPlatformViewForId(self.primaryEngine, 43) == nil)
+            case "remount":
+                guard let self, let host = self.primaryVC.view else { return result(false) }
+                host.removeFromSuperview()
+                self.view.addSubview(host)
+                result(nil)
             case "restart":
                 self?.restartExtra()
                 result(nil)

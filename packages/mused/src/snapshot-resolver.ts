@@ -1,6 +1,5 @@
 import type {
   HitPath,
-  Platform,
   RawNode,
   TouchWindow,
   UiGetTreeResult,
@@ -14,7 +13,6 @@ import type {
   TouchShape,
 } from "./target-resolver.ts";
 import type { TreeSnapshot } from "./tree-service.ts";
-import { isNativeIosNode } from "./tree-units.ts";
 import { walkTree } from "./tree-walk.ts";
 
 export class SnapshotResolver implements TargetResolver {
@@ -39,7 +37,7 @@ export class SnapshotResolver implements TargetResolver {
     return {
       snapshotId: snapshot.snapshotId,
       screen: snapshot.raw.screen,
-      geometry: index.resolve(ref, app.hello.sdk.platform),
+      geometry: index.resolve(ref),
       isCurrent: () => !connection.isClosed && store.current(connection) === snapshot,
     };
   }
@@ -100,21 +98,17 @@ export class SnapshotIndex {
     return { bounds: node.bounds, clip: node.ext?.touch?.clip, paths };
   }
 
-  public resolve(ref: number, platform: Platform): TargetGeometry {
+  public resolve(ref: number): TargetGeometry {
     if (this.index.get(ref) === "page") {
       throw new RpcProtocolError("INVALID_ARGS", `@${ref} is a page`);
     }
     const entry = this.lookup(ref);
     const { node, root } = entry;
-    if (platform === "ios" && !isNativeIosNode(node)) {
-      throw new RpcProtocolError("UNSUPPORTED", "Unsupported simulator node origin");
-    }
     const rootWindow = touchWindow(root);
     const ids = new Set(node.ext?.touch?.blockerIds);
     const avoid: TouchShape[] = [];
     const evidence = node.ext?.occlusion;
     const useRemaining =
-      platform === "ios" &&
       evidence?.coverage === "partial" &&
       evidence.blockers.every(
         (b) => b.source === "windowHitTest" && this.lookup(b.byId).root === root,
@@ -129,7 +123,7 @@ export class SnapshotIndex {
       if (byId === ref) throw new RpcProtocolError("PROTOCOL_MISMATCH", `@${ref} blocks itself`);
       const blocker = this.lookup(byId);
       if (useRemaining || blocker.root !== root) continue;
-      if (platform === "ios" && cells) {
+      if (cells) {
         const shape = this.shape(blocker);
         for (const bounds of cells) avoid.push({ ...shape, bounds });
       } else ids.add(byId);
@@ -156,10 +150,9 @@ export class SnapshotIndex {
     if (
       node.visibility?.kind === "hidden" ||
       rootWindow.displayId !== 0 ||
-      (node.ext?.geometry === "shared" && !(node.origin === "swiftui" && node.ext.touch?.clip)) ||
-      (node.origin === "swiftui" && (!node.ext?.geometry || node.ext.geometry === "none")) ||
-      node.ext?.geometry === "unavailable" ||
-      (node.ext?.occlusion?.coverage === "path" && platform !== "ios")
+      (node.ext?.geometry === "shared" && !node.ext.touch?.clip) ||
+      node.ext?.geometry === "none" ||
+      node.ext?.geometry === "unavailable"
     ) {
       throw new RpcProtocolError(
         "UNSUPPORTED",

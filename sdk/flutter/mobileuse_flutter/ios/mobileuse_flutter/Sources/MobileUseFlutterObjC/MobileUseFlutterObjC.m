@@ -5,6 +5,22 @@
 
 #if DEBUG && TARGET_OS_IOS && TARGET_OS_SIMULATOR
 
+static char mountKey;
+
+// UIKit does not publish window changes through KVO. Replace only the Flutter class's implementation.
+static void trackAttachment(Class cls, SEL selector) {
+    if (objc_getAssociatedObject(cls, &mountKey) != nil) return;
+    Method method = class_getInstanceMethod(cls, selector);
+    typedef void (*Setter)(id, SEL, id);
+    Setter original = (Setter)method_getImplementation(method);
+    IMP replacement = imp_implementationWithBlock(^(id object, id next) {
+        objc_setAssociatedObject(object, &mountKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        original(object, selector, next);
+    });
+    class_replaceMethod(cls, selector, replacement, method_getTypeEncoding(method));
+    objc_setAssociatedObject(cls, &mountKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static const void *kMobileUsePlatformViewsKey = &kMobileUsePlatformViewsKey;
 
 static NSMapTable<NSNumber *, NSObject<FlutterPlatformView> *> * _Nullable MobileUsePlatformViewsTable(
@@ -181,6 +197,22 @@ void MobileUseFlutterInstallPlatformViewTracking(void) {
 
         installed = YES;
     }
+#endif
+}
+
+NSObject *MobileUseFlutterMountToken(UIView *host, FlutterEngine *engine) {
+#if DEBUG && TARGET_OS_IOS && TARGET_OS_SIMULATOR
+    NSCAssert([NSThread isMainThread], @"Flutter capture must run on the main thread");
+    if (host.class != UIView.class) trackAttachment(host.class, @selector(willMoveToWindow:));
+    trackAttachment(FlutterEngine.class, @selector(setViewController:));
+    NSObject *token = objc_getAssociatedObject(host, &mountKey);
+    if (token != nil && token == objc_getAssociatedObject(engine, &mountKey)) return token;
+    token = [NSObject new];
+    objc_setAssociatedObject(host, &mountKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(engine, &mountKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return token;
+#else
+    return [NSObject new];
 #endif
 }
 

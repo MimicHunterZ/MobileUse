@@ -1,6 +1,6 @@
 # `muse tap`
 
-持有设备锁后，Android 和 iOS 模拟器都可以按全屏截图坐标点击一次。引用点击支持 Android View、Compose 和 iOS 模拟器 UIKit、SwiftUI，包括有独立位置的 UIKit 无障碍元素。坐标点击未指定应用时无需 SDK 或快照。
+持有设备锁后，Android 和 iOS 模拟器都可以按全屏截图坐标点击一次。引用点击支持 Android View、Compose、iOS 模拟器 UIKit、SwiftUI 和两端的 Flutter，包括有独立位置的 UIKit 无障碍元素。坐标点击未指定应用时无需 SDK 或快照。
 
 ```bash
 export MUSE_LOCK=$(muse lock -d emulator-5554 | jq -er .data.lockId)
@@ -10,7 +10,7 @@ ref=$(muse find 登录 --exact | jq -er '.data.matches | select(length == 1) | .
 muse unlock
 ```
 
-iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。用 `muse devices` 获取已启动模拟器的 UDID。传入 Flutter 引用或[当前 CoreSimulator 和 Indigo 服务](../architecture/ui-input.md#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
+iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。用 `muse devices` 获取已启动模拟器的 UDID。[当前 CoreSimulator 和 Indigo 服务](../architecture/ui-input.md#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
 
 ```bash
 export MUSE_LOCK=$(muse lock -d "$UDID" | jq -er .data.lockId)
@@ -38,6 +38,8 @@ muse unlock
 Compose 按钮、按钮内文字和内嵌 AndroidView 均可直接传入各自的引用。文字变化引发重组后，保留原快照中的文字、位置和编号。只有 `pointerInput` 的控件可能没有 `click` 标记，仍可按已采集的引用操作。
 
 SwiftUI 按钮、独立文字与内嵌 UIKit 控件可分别按引用点击。只有共享布局且缺少独立手势区域时返回 `UNSUPPORTED`，同一快照的其他引用仍可使用。重叠控件可能对应相同位置，父子手势也可能同时触发。[双版本验收](../research/ui-input.md#swiftui-引用点击)记录了实际回调。
+
+Flutter 引用直接使用完整快照中的屏幕位置、裁剪和遮挡信息。Android 使用 adb，iOS 模拟器使用 Indigo。一个引擎被替换时，只要宿主连接仍在且未开始完整重采，就能继续展开原记录或点击另一引擎中位置不变的控件。需要操作新引擎时先执行完整 `muse tree`。
 
 例如，点击导航项文字的引用，透明兄弟层可能收到点击并触发导航。加载遮罩也可能接走输入，禁用控件可能不触发回调。快照的 `blocked` 提示仍然保留。需要确认业务效果时检查页面变化。取舍见 [ADR 0012](../adr/0012-reference-tap-occlusion.md)，列表复用后的身份判定见 [#55](https://github.com/MimicHunterZ/MobileUse/issues/55)。
 

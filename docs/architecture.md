@@ -1,6 +1,6 @@
 # MobileUse 架构
 
-MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Android 按 View、Compose 节点引用或屏幕坐标点击，以及 Debug App 的 View、Compose 与 Flutter 快照。在 macOS 上，`mused` 支持在 iOS 模拟器上按 UIKit、SwiftUI 引用或屏幕坐标点击，并能发现 iOS 模拟器上的 Debug 应用并读取 UIKit、[SwiftUI 及混排页面](architecture/ui-snapshot.md#swiftui)，以及通过 `mobileuse_flutter` 接入的 [Flutter 页面](architecture/flutter.md)。
+MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Android 按 View、Compose、Flutter 节点引用或屏幕坐标点击，以及 Debug App 的 View、Compose 与 Flutter 快照。在 macOS 上，`mused` 支持在 iOS 模拟器上按 UIKit、SwiftUI、Flutter 引用或屏幕坐标点击，并能发现 iOS 模拟器上的 Debug 应用并读取 UIKit、[SwiftUI 及混排页面](architecture/ui-snapshot.md#swiftui)，以及通过 `mobileuse_flutter` 接入的 [Flutter 页面](architecture/flutter.md)。
 
 本文区分已实现的系统边界和已接受、尚待实现的变更。[UI 操作规格 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 及其子任务跟踪交付进度。下文的进程图以当前 Android 只读链路为例。
 

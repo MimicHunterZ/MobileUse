@@ -43,8 +43,11 @@ pnpm install --frozen-lockfile
 (cd sdk/android && ./gradlew testDebugUnitTest :demo-app:assembleDebug)
 bash e2e/flutter/build.sh
 MUSE_E2E_FLUTTER=1 pnpm e2e:android
+MUSE_E2E_DEVICE="<Android 设备序列号>" python3 -Bu e2e/flutter/tap.py
 node e2e/flutter/check-release.mjs
 ```
+
+[引用点击验收](../../e2e/flutter/tap.py)在两个宿主复用同一组 CLI 用例。分别核对部分裁剪、透明覆盖、独立动作、同位置子树替换和双引擎重建的实际回调，iOS 另测旋转。两端分别设置设备变量。
 
 测试通过独立的 `MUSE_HOME` 启动真实守护进程，安装原生和 Flutter 两个 Debug 应用。Flutter 场景覆盖分组、默认与显式焦点、Material 与 Cupertino、自定义语义、横纵滚动边界、无动作遮罩、弹窗、底部面板、浮层、透明遮挡、混排、Flutter 滚动视口对原生子控件的裁剪、双引擎及延迟重建、自定义 Binding 和 Zone、切页及超时恢复。截图测试分别测量原生控件和缩放色块的像素范围，允许误差为 2 px。
 
@@ -56,6 +59,7 @@ node e2e/flutter/check-release.mjs
 pnpm run build
 # 默认 SwiftPM
 MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" python3 e2e/flutter/ios.py
+MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" MUSE_SKIP_FLUTTER_IOS_BUILD=1 python3 -Bu e2e/flutter/tap.py
 # CocoaPods（动态框架）
 MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" MUSE_IOS_FLUTTER_PM=cocoapods python3 e2e/flutter/ios.py
 # CocoaPods（静态链接）

@@ -12,9 +12,14 @@ import kotlin.math.roundToInt
 class MountedView(val view: View, val geometry: ViewGeometry)
 
 class ViewGeometry private constructor(val bounds: RectPx, private val matrix: Matrix?) {
-    fun map(rect: RectF): RectPx {
+    fun mapRect(rect: RectF): RectF {
         val box = RectF(rect)
         if (matrix == null) box.offset(bounds.left.toFloat(), bounds.top.toFloat()) else matrix.mapRect(box)
+        return box
+    }
+
+    fun map(rect: RectF): RectPx {
+        val box = mapRect(rect)
         return RectPx(box.left.roundToInt(), box.top.roundToInt(), box.right.roundToInt(), box.bottom.roundToInt())
     }
 

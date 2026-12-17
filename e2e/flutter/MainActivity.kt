@@ -20,12 +20,21 @@ class MainActivity : FlutterActivity() {
     private var extraView: FlutterView? = null
     private val content get() = findViewById<FrameLayout>(android.R.id.content)
 
+    override fun getDartEntrypointArgs(): List<String>? =
+        if (scene == "remount") listOf(scene) else super.getDartEntrypointArgs()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (scene == "dual") {
             val half = resources.displayMetrics.heightPixels / 2
             content.getChildAt(0).layoutParams = FrameLayout.LayoutParams(-1, half)
             attachExtra("dual-B")
+        }
+        if (scene == "scaled") {
+            content.getChildAt(0).apply {
+                pivotX = 0f
+                scaleX = 2f
+            }
         }
         if (scene == "hybrid") {
             val offset = (72 * resources.displayMetrics.density).toInt()
@@ -101,6 +110,12 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "scene" -> result.success(page)
+                "remount" -> {
+                    val host = content.getChildAt(0)
+                    content.removeView(host)
+                    content.addView(host, 0)
+                    result.success(null)
+                }
                 "restart" -> {
                     detachExtra()
                     attachExtra("dual-C")

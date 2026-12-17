@@ -898,7 +898,7 @@ private final class SwiftUIFreezer {
         let region = gestureRect ?? rect
         let clipped = region.intersection(state.space.clip)
         if !clipped.isEmpty, gestureRect != nil || (source != "shared" && clipped != rect) {
-            ext["touch"] = .object(["clip": clipped.json])
+            ext["touch"] = MobileUseUIKit.touchGeometry(clip: clipped)
         }
         let resolvedHidden = hidden || source == "none"
         let nodeVisibility = resolvedHidden ? NodeVisibility.hidden(.init()) : visibility(region, state.space.clip)

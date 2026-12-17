@@ -47,6 +47,8 @@ final class FlutterProvider: NodeProvider {
             return nil
         }
         let engine = controller.engine
+        let isolateID = engine.isolateId
+        let attachment = MobileUseFlutterMountToken(host, engine)
         let plugin = engine.valuePublished(byPlugin: MobileUsePlugin.pluginKey) as? MobileUsePlugin
         if let plugin, !plugin.ready {
             throw CaptureError(.notFound, "Flutter snapshot channel not ready")
@@ -77,8 +79,10 @@ final class FlutterProvider: NodeProvider {
             try FlutterSnapshotDecoder.decode(from: Data(json.utf8), includeHidden: includeHidden)
         }, merge: { roots in
             guard ctx.isActive(),
-                  host.window != nil,
-                  (host.next as? FlutterViewController)?.engine === engine else {
+                  engine.isolateId == isolateID, host.window != nil,
+                  attachment === MobileUseFlutterMountToken(host, engine),
+                  host.next === controller, controller.viewIfLoaded === host,
+                  engine.viewController === controller, controller.engine === engine else {
                 throw CaptureError(.timeout, "Flutter host changed during capture")
             }
 
@@ -137,21 +141,6 @@ final class FlutterProvider: NodeProvider {
                     remappedLocalVisibility = nil
                 }
 
-                let visibility: NodeVisibility?
-                if hostHidden {
-                    visibility = .hidden(.init())
-                } else if case .hidden = remappedLocalVisibility {
-                    visibility = remappedLocalVisibility
-                } else if let hostOffscreen = MobileUseUIKit.offscreen(
-                    screenRect,
-                    clip: hostClip,
-                    scrollBounds: traversal.scrollBounds
-                ) {
-                    visibility = hostOffscreen
-                } else {
-                    visibility = remappedLocalVisibility
-                }
-
                 let localClip: CGRect
                 if let rawClip = Self.rectValue(node.ext?["clipRect"]) {
                     localClip = host.convert(rawClip, to: screenSpace).intersection(hostClip)
@@ -159,6 +148,22 @@ final class FlutterProvider: NodeProvider {
                     localClip = hostClip
                 }
 
+                let visibility: NodeVisibility?
+                if hostHidden {
+                    visibility = .hidden(.init())
+                } else if case .hidden = remappedLocalVisibility {
+                    visibility = remappedLocalVisibility
+                } else if let hostOffscreen = MobileUseUIKit.offscreen(
+                    screenRect,
+                    clip: localClip,
+                    scrollBounds: traversal.scrollBounds
+                ) {
+                    visibility = hostOffscreen
+                } else {
+                    visibility = remappedLocalVisibility
+                }
+
+                let visibleRect = screenRect.intersection(localClip)
                 var nested = convertedChildren ?? []
                 if case .int(let platformId) = node.ext?["platformViewId"] {
                     guard let nativeView = MobileUseFlutterPlatformViewForId(engine, platformId) else {
@@ -168,7 +173,7 @@ final class FlutterProvider: NodeProvider {
                         let isHiddenNode: Bool = if case .hidden = visibility { true } else { false }
                         let childTraversal = TraversalContext(
                             screenRect: traversal.screenRect,
-                            clipRect: localClip.intersection(screenRect),
+                            clipRect: visibleRect,
                             parentHidden: hostHidden || isHiddenNode,
                             scrollBounds: localClip.isEmpty ? traversal.scrollBounds : localClip,
                             mountedFrame: nativeView.window == nil ? screenRect : nil,
@@ -188,12 +193,12 @@ final class FlutterProvider: NodeProvider {
                 }
 
                 var cleanedExt = node.ext
-                if cleanedExt?["clipRect"] != nil {
-                    cleanedExt?.removeValue(forKey: "clipRect")
-                    if cleanedExt?.isEmpty == true {
-                        cleanedExt = nil
-                    }
+                cleanedExt?.removeValue(forKey: "clipRect")
+                if !visibleRect.isEmpty, visibleRect != screenRect {
+                    if cleanedExt == nil { cleanedExt = [:] }
+                    cleanedExt?["touch"] = MobileUseUIKit.touchGeometry(clip: visibleRect)
                 }
+                if cleanedExt?.isEmpty == true { cleanedExt = nil }
 
                 let converted = node.replacing(
                     id: localId,
@@ -207,11 +212,8 @@ final class FlutterProvider: NodeProvider {
                     ext: .some(cleanedExt),
                     children: .some(nested.isEmpty ? nil : nested)
                 )
-                if visibility == nil {
-                    let visibleRect = screenRect.intersection(localClip)
-                    if !visibleRect.isEmpty {
-                        MobileUseUIKit.registerOcclusion(converted, owner: host, rect: visibleRect, in: ctx)
-                    }
+                if visibility == nil, !visibleRect.isEmpty {
+                    MobileUseUIKit.registerOcclusion(converted, owner: host, rect: visibleRect, in: ctx)
                 }
                 return converted
             }

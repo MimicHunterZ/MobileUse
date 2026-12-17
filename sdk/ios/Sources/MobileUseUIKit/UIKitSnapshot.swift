@@ -135,6 +135,10 @@ extension MobileUseUIKit {
         reader.occlusion.unregister(root)
     }
 
+    public static func touchGeometry(clip: CGRect) -> JsonValue {
+        .object(["clip": clip.json])
+    }
+
     public static func offscreen(_ frame: CGRect, clip: CGRect, scrollBounds: CGRect? = nil) -> NodeVisibility? {
         guard !frame.isEmpty, frame.intersection(clip).isEmpty else { return nil }
         let reference = (scrollBounds?.isEmpty == false ? scrollBounds : nil) ?? clip

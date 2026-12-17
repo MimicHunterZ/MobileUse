@@ -12,7 +12,7 @@
 
 ### Android 引用点击
 
-[MusedServer](../../packages/mused/src/server.ts) 将 [SnapshotResolver](../../packages/mused/src/snapshot-resolver.ts) 作为 [TargetResolver](../../packages/mused/src/target-resolver.ts) 注入 `InputRouter`。路由在设备队列中确定唯一应用，传入应用会话、原引用与取消信号。定位器返回屏幕参数、统一的 `TargetGeometry`、回执所需的 `snapshotId` 和提交前的有效性检查。路由保留用户传入的引用，显式坐标跳过定位器。
+[MusedServer](../../packages/mused/src/server.ts) 将 [SnapshotResolver](../../packages/mused/src/snapshot-resolver.ts) 作为 [TargetResolver](../../packages/mused/src/target-resolver.ts) 注入 `InputRouter`。路由在设备队列中确定唯一应用，传入应用会话、原引用与取消信号。定位和选点使用节点边界、有效裁剪、路径及遮挡证据，不按 `origin` 或设备平台筛选节点。定位器返回屏幕参数、统一的 `TargetGeometry`、回执所需的 `snapshotId` 和提交前的有效性检查。路由保留用户传入的引用，显式坐标跳过定位器。
 
 `SnapshotResolver` 通过 [SnapshotStore](../../packages/mused/src/snapshot-store.ts) 核对连接和编号所属代次。首次定位为当前完整快照建立节点、父节点和窗口根索引，同代后续操作复用索引。索引按快照对象弱关联。完整刷新或断连后，原定位结果的 `isCurrent()` 返回 `false`，路由在提交前以 `STALE_REF` 停止。展示用的 `snapshotId` 不参与代次比较。
 
@@ -22,7 +22,7 @@
 
 ## iOS 引用点击
 
-[UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)在唯一可见前台场景中按窗口层级遍历。多个活动场景同时有可见窗口时，完整采集返回 `AMBIGUOUS`。节点和无障碍元素的容器坐标只转换一次，窗口原点用于描述位置。部分裁剪保留有效矩形，非轴对齐的控件和裁剪祖先保留屏幕路径。UIKit、SwiftUI 和无障碍节点按左闭右开的范围将矩形两端分别向上取整，保留落在亚像素窄边内的整数坐标。仅有同窗口矩形局部遮挡时，优先从 `hitTest` 记录的剩余区域选点。涉及路径或其他窗口时，按遮挡者所属窗口筛选命中分区，与对应路径求交。遮挡排空所有候选点后仍按原有效区域点击一次。操作时复用 Android 的快照定位与选点，宿主无需保存控件句柄或响应新的定位请求。
+[UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)在唯一可见前台场景中按窗口层级遍历。多个活动场景同时有可见窗口时，完整采集返回 `AMBIGUOUS`。节点和无障碍元素的容器坐标只转换一次，窗口原点用于描述位置。部分裁剪保留有效矩形，非轴对齐的控件和裁剪祖先保留屏幕路径。所有以 pt 上报的节点按左闭右开的范围将矩形两端分别向上取整，保留落在亚像素窄边内的整数坐标。仅有同窗口矩形局部遮挡时，优先从 `hitTest` 记录的剩余区域选点。涉及路径或其他窗口时，按遮挡者所属窗口筛选命中分区，与对应路径求交。遮挡排空所有候选点后仍按原有效区域点击一次。操作时复用 Android 的快照定位与选点，宿主无需保存控件句柄或响应新的定位请求。
 
 SwiftUI 在当前宿主采集期间解析[挂载与布局](ui-snapshot.md#swiftui)。无法唯一关联时保留原生层级，已有独立几何的引用仍可使用。按钮按手势绑定位置与视口的交集选点，文字可用独立绘制范围。同窗口的 SwiftUI 遮挡通过 `byId` 定位上层节点，复用目标的路径与裁剪计算。手势优先级不指定业务接收者。
 

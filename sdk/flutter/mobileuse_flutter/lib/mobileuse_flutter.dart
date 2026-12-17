@@ -100,19 +100,13 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
   final binding = WidgetsBinding.instance;
   final view = binding.platformDispatcher.views.single;
   final scale = view.devicePixelRatio;
-  Map<String, num> encodeRect(Rect rect) => usePoints
-      ? {
-          'x': rect.left,
-          'y': rect.top,
-          'width': rect.width,
-          'height': rect.height,
-        }
-      : {
-          'x': (rect.left * scale).round(),
-          'y': (rect.top * scale).round(),
-          'width': (rect.width * scale).round(),
-          'height': (rect.height * scale).round(),
-        };
+  final unitScale = usePoints ? 1.0 : scale;
+  Map<String, double> encodeRect(Rect rect) => {
+    'x': rect.left * unitScale,
+    'y': rect.top * unitScale,
+    'width': rect.width * unitScale,
+    'height': rect.height * unitScale,
+  };
 
   final roots = <_Node>[];
   final boxes = <RenderObject, _Node>{};
@@ -129,14 +123,20 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
     if (w is Opacity && w.opacity == 0) hidden = true;
     if (r is RenderBox &&
         r.hasSize &&
-        (r is RenderAbstractViewport || w is ClipRect)) {
-      clip = clip.intersect(
-        MatrixUtils.transformRect(r.getTransformTo(null), Offset.zero & r.size),
-      );
+        (r is RenderAbstractViewport || r is RenderClipRect)) {
+      var localClip = Offset.zero & r.size;
+      if (r is RenderClipRect && r.clipper != null) {
+        localClip = localClip.intersect(r.clipper!.getClip(r.size));
+      }
+      clip = localClip.isEmpty
+          ? Rect.zero
+          : clip.intersect(
+              MatrixUtils.transformRect(r.getTransformTo(null), localClip),
+            );
     }
     final box = e.findRenderObject();
     final laidOut = box is RenderBox && box.hasSize;
-    final transformed = laidOut
+    final transformed = laidOut && !box.size.isEmpty
         ? MatrixUtils.transformRect(
             box.getTransformTo(null),
             Offset.zero & box.size,
@@ -163,11 +163,7 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
         if (local) 'local': true,
         if (platformViewId != null) 'platformViewId': platformViewId,
         if (platformViewId != null ||
-            (usePoints &&
-                laidOut &&
-                !hidden &&
-                !visible.isEmpty &&
-                visible != rect))
+            (laidOut && !visible.isEmpty && visible != rect))
           'clipRect': encodeRect(clip.isEmpty ? Rect.zero : clip),
         if (!laidOut) 'noBox': true,
       },

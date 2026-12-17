@@ -41,7 +41,33 @@ Map<String, dynamic> _findByTestId(
   return match!;
 }
 
+class _EmptyClip extends CustomClipper<Rect> {
+  @override
+  Rect getClip(Size size) => Rect.fromLTWH(size.width / 2, 0, 0, size.height);
+
+  @override
+  bool shouldReclip(_EmptyClip oldClipper) => false;
+}
+
 void main() {
+  testWidgets('a rotated empty clip remains empty', (tester) async {
+    await tester.pumpWidget(
+      Center(
+        child: Transform.rotate(
+          angle: 0.785398,
+          child: ClipRect(
+            clipper: _EmptyClip(),
+            child: const SizedBox.square(key: ValueKey('empty'), dimension: 100),
+          ),
+        ),
+      ),
+    );
+    final nodes = captureSnapshotForTest(usePoints: true, flat: true);
+    final node = _findByTestId(nodes, 'empty', flat: true);
+    expect(node['visibility']['kind'], 'offscreen');
+  });
+
+
   testWidgets(
     'captures nested (px) and flat (pt) snapshots with semantics, visibility, and invariants',
     (tester) async {
@@ -129,7 +155,7 @@ void main() {
                     ),
                   ),
                   SizedBox(
-                    height: 150,
+                    height: 100.125,
                     child: ListView.builder(
                       key: const ValueKey<String>('items_list'),
                       itemExtent: 50,
@@ -170,10 +196,10 @@ void main() {
             bounds.keys,
             containsAll(<String>['x', 'y', 'width', 'height']),
           );
-          expect(bounds['x'], isA<int>());
-          expect(bounds['y'], isA<int>());
-          expect(bounds['width'], isA<int>());
-          expect(bounds['height'], isA<int>());
+          expect(bounds['x'], isA<double>());
+          expect(bounds['y'], isA<double>());
+          expect(bounds['width'], isA<double>());
+          expect(bounds['height'], isA<double>());
 
           final actions = node['actions'] as List<dynamic>;
           expect(actions.every(_allowedActions.contains), isTrue);
@@ -288,7 +314,11 @@ void main() {
           expect(listView['state']['scrollable'], isTrue);
           expect(listView['actions'], contains('scroll'));
 
-          // ListView cacheExtent lays out items below the 150px viewport.
+          final partial = _findByTestId(nodes, 'item_2', flat: isFlat);
+          final clip = partial['ext']['clipRect'];
+          expect(clip['height'], isFlat ? 100.125 : 200.25);
+          expect(partial['bounds']['y'] - clip['y'], isFlat ? 100 : 200);
+
           final offscreenItem = _findByTestId(nodes, 'item_4', flat: isFlat);
           expect(
             offscreenItem['visibility'],
@@ -304,16 +334,9 @@ void main() {
             _findByTestId(flat, 'enabled_btn', flat: true)['bounds']
                 as Map<String, dynamic>;
         final dpr = tester.view.devicePixelRatio;
-        expect(pxBounds['x'], equals(((ptBounds['x'] as num) * dpr).round()));
-        expect(pxBounds['y'], equals(((ptBounds['y'] as num) * dpr).round()));
-        expect(
-          pxBounds['width'],
-          equals(((ptBounds['width'] as num) * dpr).round()),
-        );
-        expect(
-          pxBounds['height'],
-          equals(((ptBounds['height'] as num) * dpr).round()),
-        );
+        for (final key in ['x', 'y', 'width', 'height']) {
+          expect(pxBounds[key], ptBounds[key] * dpr);
+        }
 
         // Verify focused state updates when tapping the editable TextField.
         await tester.tap(find.byKey(const ValueKey<String>('editable_field')));

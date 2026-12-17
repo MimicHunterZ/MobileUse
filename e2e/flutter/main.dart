@@ -16,7 +16,33 @@ final explicitFocus = FocusNode();
 final advanceActions = <FutureOr<void> Function()>[];
 var nextPointerId = 100;
 
-class DemoBinding extends WidgetsFlutterBinding {}
+void record(String event) {
+  File('${Directory.systemTemp.path}/taps-$pid').writeAsStringSync(
+    '$event\n',
+    mode: FileMode.append,
+  );
+}
+
+class DemoBinding extends WidgetsFlutterBinding {
+  bool remount = false;
+
+  @override
+  void hitTestInView(HitTestResult result, Offset position, int viewId) {
+    super.hitTestInView(result, position, viewId);
+    if (remount) {
+      remount = false;
+      unawaited(channel.invokeMethod<void>('remount'));
+    }
+  }
+}
+
+class LeftQuarter extends CustomClipper<Rect> {
+  @override
+  Rect getClip(Size size) => Offset.zero & Size(size.width / 4, size.height);
+
+  @override
+  bool shouldReclip(LeftQuarter oldClipper) => false;
+}
 
 Future<void> main(List<String> args) async {
   if (args.contains('dual-C')) {
@@ -32,6 +58,7 @@ Future<void> main(List<String> args) async {
     });
     return;
   }
+  if (args.contains('remount')) DemoBinding();
   WidgetsFlutterBinding.ensureInitialized();
   await start();
 }
@@ -62,6 +89,13 @@ Future<void> start() async {
       throw StateError('Disposed platform view lookup was not cleared');
     }
   }
+  if (scene!.startsWith('dual-')) {
+    GestureBinding.instance.pointerRouter.addGlobalRoute((event) {
+      if (event is PointerDownEvent) {
+        record('$scene ${event.viewId} ${event.pointer} ${event.position.dx} ${event.position.dy}');
+      }
+    });
+  }
   runApp(
     MaterialApp(
       debugShowCheckedModeBanner: false,
@@ -71,7 +105,7 @@ Future<void> start() async {
           title: Text('Snapshot / $scene'),
           backgroundColor: Colors.teal.shade100,
         ),
-        body: page(scene!),
+        body: page(scene),
         floatingActionButton: scene == 'dialog'
             ? FloatingActionButton(
                 onPressed: () {},
@@ -269,16 +303,19 @@ Widget page(String scene) {
         children: [
           SizedBox(height: 72, child: nativeView('native')),
           const SizedBox(height: 36),
-          Transform.scale(
-            scale: 1.25,
-            child: SizedBox(
-              width: 96,
-              height: 40,
-              child: ColoredBox(
-                key: const ValueKey('marker'),
-                color: scene == 'dual-A'
-                    ? const Color(0xffe81358)
-                    : const Color(0xff0073cb),
+          GestureDetector(
+            onTap: () => record(scene),
+            child: Transform.scale(
+              scale: 1.25,
+              child: SizedBox(
+                width: 96,
+                height: 40,
+                child: ColoredBox(
+                  key: const ValueKey('marker'),
+                  color: scene == 'dual-A'
+                      ? const Color(0xffe81358)
+                      : const Color(0xff0073cb),
+                ),
               ),
             ),
           ),
@@ -335,7 +372,7 @@ Widget page(String scene) {
             child: Row(
               children: [
                 const Text('合并勾选框'),
-                Checkbox(value: true, onChanged: (_) {}),
+                Checkbox(key: const ValueKey('merged'), value: true, onChanged: (_) => record('merged')),
               ],
             ),
           ),
@@ -345,13 +382,103 @@ Widget page(String scene) {
           GestureDetector(
             key: const ValueKey('card'),
             behavior: HitTestBehavior.opaque,
-            onTap: () {},
+            onTap: () => record('detail'),
             onLongPress: () {},
             child: Row(
               children: [
                 const Text('外层详情'),
-                TextButton(onPressed: () {}, child: const Text('独立收藏')),
+                TextButton(onPressed: () => record('favorite'), child: const Text('独立收藏')),
               ],
+            ),
+          ),
+        ],
+      );
+    case 'remount':
+      return Center(
+        child: TextButton(
+          onPressed: () => (WidgetsBinding.instance as DemoBinding).remount = true,
+          child: const Text('Remount'),
+        ),
+      );
+    case 'scaled':
+      final dpr = WidgetsBinding.instance.platformDispatcher.views.single.devicePixelRatio;
+      return Stack(
+        children: [
+          Positioned(
+            left: 40.1 / dpr,
+            width: 0.8 / dpr,
+            height: 60,
+            child: GestureDetector(
+              key: const ValueKey('thin'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => record('thin'),
+            ),
+          ),
+        ],
+      );
+    case 'rotate':
+      return Center(
+        child: FilledButton(
+          key: const ValueKey('rotate'),
+          onPressed: () {
+            final landscape = MediaQuery.orientationOf(nav.currentContext!) == Orientation.landscape;
+            record(landscape ? 'landscape' : 'portrait');
+            SystemChrome.setPreferredOrientations([
+              landscape ? DeviceOrientation.portraitUp : DeviceOrientation.landscapeLeft,
+            ]);
+          },
+          child: const Text('Rotate'),
+        ),
+      );
+    case 'tap':
+      Widget button(String name, double width) => GestureDetector(
+        key: ValueKey(name),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => record(name),
+        child: SizedBox(width: width, height: 60, child: Center(child: Text(name))),
+      );
+      final row = ValueNotifier(0);
+      final rows = [GlobalKey(), GlobalKey()];
+      void observe(PointerEvent event) {
+        final hit = HitTestResult();
+        GestureBinding.instance.hitTestInView(hit, event.position, event.viewId);
+        final box = rows[row.value].currentContext!.findRenderObject()!;
+        if (!hit.path.any((entry) => entry.target == box)) throw StateError('Wrong row');
+        record('row-${row.value} ${box.debugSemantics!.id}');
+      }
+      return Column(
+        children: [
+          ClipRect(clipper: LeftQuarter(), child: button('quarter', 240)),
+          for (final cover in ['partial', 'navigation', 'loading'])
+            Stack(
+              alignment: Alignment.center,
+              children: [
+                button('under-$cover', 240),
+                Opacity(opacity: 0, child: button(cover, cover == 'partial' ? 120 : 240)),
+              ],
+            ),
+          SizedBox(
+            height: 68,
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [const SizedBox(height: 54), button('clipped', 240)],
+            ),
+          ),
+          Listener(
+            onPointerDown: (event) {
+              observe(event);
+              row.value = 1;
+              // Android input tap can deliver down and up before the next vsync.
+              WidgetsBinding.instance.scheduleWarmUpFrame();
+            },
+            onPointerUp: observe,
+            child: ValueListenableBuilder(
+              valueListenable: row,
+              builder: (_, index, _) => Semantics(
+                key: rows[index],
+                container: true,
+                child: button('row-$index', 240),
+              ),
             ),
           ),
         ],
