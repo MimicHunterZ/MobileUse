@@ -114,7 +114,7 @@ function parseArgv(argv: readonly string[], positionals: string[]): Map<string, 
   }
   if (flags.has("distance") && positionals[0] !== "swipe")
     throw new RpcProtocolError("INVALID_ARGS", "--distance requires swipe");
-  if (["tap", "longpress", "swipe"].includes(positionals[0] ?? "") && repeated) {
+  if (isInputAction(positionals[0]) && repeated) {
     throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
   }
   return flags;
@@ -169,8 +169,25 @@ function parseTarget(raw: string) {
   return { x, y };
 }
 
-function pressArgs({ positionals, flags }: ParsedArgs) {
-  const action = positionals[0];
+const inputParsers = {
+  tap: ({ positionals }: ParsedArgs) => ({
+    action: "tap",
+    target: pressTarget("tap", positionals),
+  }),
+  longpress: ({ positionals, flags }: ParsedArgs) => ({
+    action: "longpress",
+    target: pressTarget("longpress", positionals),
+    durationMs: duration(flags, "1000"),
+  }),
+  swipe: ({ positionals, flags }: ParsedArgs) => swipeArgs(positionals, flags),
+} satisfies { [Action in InputParams["action"]]: (args: ParsedArgs) => { action: Action } };
+
+function isInputAction(action: string | undefined): action is keyof typeof inputParsers {
+  return action !== undefined && Object.hasOwn(inputParsers, action);
+}
+
+function inputArgs(action: keyof typeof inputParsers, args: ParsedArgs) {
+  const { flags } = args;
   for (const [flag, value] of flags) {
     if (
       !["device", "app", "lock", "timeout", "pretty", "duration", "distance"].includes(flag) ||
@@ -179,17 +196,17 @@ function pressArgs({ positionals, flags }: ParsedArgs) {
       throw new RpcProtocolError("INVALID_ARGS", `Invalid ${action} option --${flag}`);
     }
   }
-  if (action === "swipe") return swipeArgs(positionals, flags);
+  return inputParsers[action](args);
+}
+
+function pressTarget(action: string, positionals: string[]) {
   if (positionals.length !== 2 || !positionals[1]) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
       `Expected exactly one ${action} target: @ref or x,y`,
     );
   }
-  const target = parseTarget(positionals[1]);
-  if (action === "tap") return { action, target } as const;
-  const durationMs = duration(flags, "1000");
-  return { action: "longpress", target, durationMs } as const;
+  return parseTarget(positionals[1]);
 }
 
 function duration(flags: ParsedArgs["flags"], fallback: string) {
@@ -401,16 +418,15 @@ export async function runCli(
       );
     }
 
-    const input: InputParams | undefined =
-      cmd === "tap" || cmd === "longpress" || cmd === "swipe"
-        ? {
-            ...pressArgs({ positionals, flags }),
-            deadlineMs: startedAt + timeoutMs,
-            ...(lock !== undefined && { lock }),
-            ...(device !== undefined && { device }),
-            ...(app !== undefined && { app }),
-          }
-        : undefined;
+    const input: InputParams | undefined = isInputAction(cmd)
+      ? {
+          ...inputArgs(cmd, { positionals, flags }),
+          deadlineMs: startedAt + timeoutMs,
+          ...(lock !== undefined && { lock }),
+          ...(device !== undefined && { device }),
+          ...(app !== undefined && { app }),
+        }
+      : undefined;
     const rpc = await connectToDaemon({
       paths: options.paths,
       autoStart: true,
@@ -420,7 +436,37 @@ export async function runCli(
       throw new RpcProtocolError("DISCONNECTED", "Could not connect to mused");
     }
 
+    const success = (data: JsonValue): CliRunResult => ({
+      exitCode: 0,
+      stdout: formatJson(
+        {
+          ok: true,
+          command: commandName,
+          data,
+          meta: { schema: "muse.v1", ms: Date.now() - startedAt },
+        },
+        pretty,
+      ),
+    });
     try {
+      if (input) {
+        const remaining = input.deadlineMs - Date.now();
+        if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
+        inputFailure = { delivery: "unknown", release: "unknown" };
+        // Allow the daemon's timeout receipt to arrive after the input deadline.
+        const data = await rpc.request(DaemonMethod.INPUT, input, { timeoutMs: remaining + 200 });
+        if (
+          !checkSchema<InputResult>(InputResultSchema, data) ||
+          (input.action === "swipe") !== (data.end !== undefined) ||
+          (input.target !== "center" && "ref" in input.target
+            ? !("target" in data) || data.target !== `@${input.target.ref}`
+            : "target" in data)
+        ) {
+          throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid input receipt");
+        }
+        return success(data);
+      }
+
       let data: JsonValue;
 
       switch (cmd) {
@@ -529,27 +575,6 @@ export async function runCli(
           break;
         }
 
-        case "tap":
-        case "longpress":
-        case "swipe": {
-          if (!input) throw new RpcProtocolError("INVALID_ARGS", "Missing input target");
-          const remaining = input.deadlineMs - Date.now();
-          if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
-          inputFailure = { delivery: "unknown", release: "unknown" };
-          // Allow the daemon's timeout receipt to arrive after the input deadline.
-          data = await rpc.request(DaemonMethod.INPUT, input, { timeoutMs: remaining + 200 });
-          if (
-            !checkSchema<InputResult>(InputResultSchema, data) ||
-            (input.action === "swipe") !== (data.end !== undefined) ||
-            (input.target !== "center" && "ref" in input.target
-              ? !("target" in data) || data.target !== `@${input.target.ref}`
-              : "target" in data)
-          ) {
-            throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid input receipt");
-          }
-          break;
-        }
-
         case "find": {
           if (positionals.length > 2) {
             throw new RpcProtocolError("INVALID_ARGS", `Unexpected argument: ${positionals[2]}`);
@@ -583,24 +608,13 @@ export async function runCli(
           throw new RpcProtocolError("INVALID_ARGS", `Unknown command: ${cmd}`);
       }
 
-      return {
-        exitCode: 0,
-        stdout: formatJson(
-          {
-            ok: true,
-            command: commandName,
-            data,
-            meta: { schema: "muse.v1", ms: Date.now() - startedAt },
-          },
-          pretty,
-        ),
-      };
+      return success(data);
     } finally {
       rpc.close();
     }
   } catch (err) {
     const action = positionals[0];
-    const input = action === "tap" || action === "longpress" || action === "swipe";
+    const input = isInputAction(action);
     if (input) commandName = action;
     const error =
       err instanceof RpcProtocolError
