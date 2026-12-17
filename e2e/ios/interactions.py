@@ -11,7 +11,7 @@ from startup import BUILD, HERE, build, output
 SCENES = ("overlay", "layers", "regions", "shapes", "gestures")
 
 
-def collect(device, folder):
+def collect(device, folder, verify_taps=None):
     app, bundle = build("Interactions", "debug", check_startup=False)
     sim = ("xcrun", "simctl")
     output(*sim, "install", device, app)
@@ -65,6 +65,8 @@ def collect(device, folder):
                             assert expanded["tree"] == [node]
                             for attr in ("snapshotId", "snapshotPath"):
                                 assert expanded[attr] == found[attr] == view[attr]
+                    if verify_taps and scene in SCENES:
+                        verify_taps(muse, device, bundle, pid, target, full, scene)
                     print(device, scene, full["snapshotId"], flush=True)
                 finally:
                     output(*sim, "terminate", device, bundle)

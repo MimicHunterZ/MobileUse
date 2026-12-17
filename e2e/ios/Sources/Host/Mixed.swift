@@ -33,15 +33,19 @@ private struct NativeTitle: UIViewRepresentable {
     func updateUIView(_ label: UILabel, context: Context) {}
 }
 
+@MainActor private var callbacks: [String] = [] {
+    didSet { saveCallbacks(callbacks) }
+}
+
 private struct Panel: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
         let panel = UIViewController()
         panel.view.accessibilityIdentifier = "panel"
-        let inner = Button {} label: {
+        let inner = Button { callbacks.append("inner") } label: {
             NativeTitle(title: "Inner title").frame(width: 160, height: 30)
         }.accessibilityIdentifier("inner")
         embed(inner, in: panel, frame: CGRect(x: 0, y: 0, width: 200, height: 60))
-        let favorite = UIButton(type: .system, primaryAction: UIAction(title: "Star") { _ in })
+        let favorite = UIButton(type: .system, primaryAction: UIAction(title: "Star") { _ in callbacks.append("star") })
         favorite.accessibilityIdentifier = "star"
         favorite.frame = CGRect(x: 155, y: 0, width: 45, height: 30)
         panel.view.addSubview(favorite)
@@ -81,7 +85,7 @@ private struct ControlsPanel: View {
                     Text("End").frame(height: 180)
                 }
             }.frame(width: 230, height: 72).accessibilityIdentifier("list")
-            Button {} label: {
+            Button { callbacks.append("outer") } label: {
                 Panel().frame(width: 200, height: 60)
             }.accessibilityIdentifier("outer")
         }.padding()

@@ -894,8 +894,14 @@ private final class SwiftUIFreezer {
             ext["hitPath"] = hitPath
         }
 
+        let gestureRect = node.gestureBounds.map(state.space.convert)
+        let region = gestureRect ?? rect
+        let clipped = region.intersection(state.space.clip)
+        if !clipped.isEmpty, gestureRect != nil || (source != "shared" && clipped != rect) {
+            ext["touch"] = .object(["clip": clipped.json])
+        }
         let resolvedHidden = hidden || source == "none"
-        let nodeVisibility = resolvedHidden ? NodeVisibility.hidden(.init()) : visibility(rect, state.space.clip)
+        let nodeVisibility = resolvedHidden ? NodeVisibility.hidden(.init()) : visibility(region, state.space.clip)
         let raw = RawNode(
             id: id,
             className: node.name,
@@ -931,8 +937,7 @@ private final class SwiftUIFreezer {
         guard node.isButton || (!state.inButton && (hasGesture || (node.text != nil && source != "shared"))) else {
             return FrozenNode(raw: raw, hitPath: hitPath, targets: targets)
         }
-        let region = node.isButton ? (node.gestureBounds.map(state.space.convert) ?? rect) : rect
-        if let target = occlusion.register(raw, owner: state.space.view, rect: region.intersection(state.space.clip)) {
+        if let target = occlusion.register(raw, owner: state.space.view, rect: clipped) {
             targets.append(.target(target.id))
         }
         return FrozenNode(raw: raw, hitPath: hitPath, targets: targets)

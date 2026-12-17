@@ -14,6 +14,7 @@ import type {
   TouchShape,
 } from "./target-resolver.ts";
 import type { TreeSnapshot } from "./tree-service.ts";
+import { isNativeIosNode } from "./tree-units.ts";
 import { walkTree } from "./tree-walk.ts";
 
 export class SnapshotResolver implements TargetResolver {
@@ -105,8 +106,8 @@ export class SnapshotIndex {
     }
     const entry = this.lookup(ref);
     const { node, root } = entry;
-    if (platform === "ios" && node.origin !== "uikit" && node.origin !== "a11y") {
-      throw new RpcProtocolError("UNSUPPORTED", "Simulator reference tap requires UIKit geometry");
+    if (platform === "ios" && !isNativeIosNode(node)) {
+      throw new RpcProtocolError("UNSUPPORTED", "Unsupported simulator node origin");
     }
     const rootWindow = touchWindow(root);
     const ids = new Set(node.ext?.touch?.blockerIds);
@@ -136,6 +137,7 @@ export class SnapshotIndex {
     for (const { node: child } of walkTree(node.children ?? [])) {
       if (
         child.actions.length &&
+        child.ext?.allowsHitTesting !== false &&
         child.visibility?.kind !== "offscreen" &&
         child.visibility?.kind !== "hidden"
       ) {
@@ -154,8 +156,8 @@ export class SnapshotIndex {
     if (
       node.visibility?.kind === "hidden" ||
       rootWindow.displayId !== 0 ||
-      node.ext?.geometry === "shared" ||
-      node.ext?.geometry === "drawing" ||
+      (node.ext?.geometry === "shared" && !(node.origin === "swiftui" && node.ext.touch?.clip)) ||
+      (node.origin === "swiftui" && (!node.ext?.geometry || node.ext.geometry === "none")) ||
       node.ext?.geometry === "unavailable" ||
       (node.ext?.occlusion?.coverage === "path" && platform !== "ios")
     ) {

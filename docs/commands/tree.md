@@ -21,7 +21,7 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 | `muse tree @12 --full --format json` | 当前快照 | 展开 `@12` 的已采集后代，含坐标、状态与扩展字段 |
 
 - `@ref` 指向页面时通过 `pages[].rootId` 展开对应子树。局部结果沿用原 `snapshotId` 与 `snapshotPath`，压缩时保留子树内页面根节点但省略顶层 `pages`。需查**同一份**完整树时直接读取 `snapshotPath`，再次执行无引用的 `tree` 会触发刷新。
-- [UIKit 与 SwiftUI 混排页面](../architecture/ui-snapshot.md#swiftui)中，按宿主引用展开可查看已关联的原生控件；标识唯一归属时可直接按标识搜索，存在歧义时原生节点留在 UIKit 层级，可在完整 JSON 查看挂载点的 `ext.mountSource` 和 `ext.mountCandidates`。SwiftUI 节点的 `ext.geometry` 标明 `shared`（共享布局）或 `drawing`（文字绘制）范围，均不可单独作为点击坐标。
+- [UIKit 与 SwiftUI 混排页面](../architecture/ui-snapshot.md#swiftui)中，按宿主引用展开可查看已关联的原生控件；标识唯一归属时可直接按标识搜索，存在歧义时原生节点留在 UIKit 层级，可在完整 JSON 查看挂载点的 `ext.mountSource` 和 `ext.mountCandidates`。SwiftUI 节点的 `ext.geometry` 标明边界来源。`shared`（共享布局）需要额外的手势范围，`drawing`（独立文字绘制范围）可用于选点。
 - Android 的 JSON 快照始终包含 `screen.hasWindowFocus`，表示是否有应用窗口持有焦点。全部失焦时，紧凑文本与 YAML 在顶层输出 `hasWindowFocus: false`。系统权限框等系统窗口不在应用树内，此时应先核对设备画面。
 
 ## 2. 引用与文件
@@ -102,6 +102,8 @@ Compose 中已放置的布局保留原始 `bounds`，部分露出时另记录裁
 候选区域只描述几何范围，真实触发需交互验证（见[双版本独立对照](../research/ios-validation.md#双版本快照报告)）。
 
 ### SwiftUI 路径和手势
+
+SwiftUI 的 `bounds` 保留布局来源。按钮有手势绑定处的布局时，`ext.touch.clip` 保存其与视口的交集。`geometry=shared` 时仅在取得该独立范围后才提供此字段。
 
 手势修饰器与路径几何需通过 `muse tree @N --full --format json` 查看，所有几何与距离单位均为 px：
 

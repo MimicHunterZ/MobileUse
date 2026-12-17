@@ -1,5 +1,13 @@
-#if INTERACTIONS
+#if INTERACTIONS || MIXED
 import SwiftUI
+
+func saveCallbacks(_ events: [String]) {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("callbacks-\(getpid())")
+    try! events.joined(separator: "、").write(to: file, atomically: true, encoding: .utf8)
+}
+#endif
+
+#if INTERACTIONS
 
 @main
 struct Interactions: App {
@@ -27,6 +35,7 @@ private struct EventReceipt: View {
         Text(verbatim: events.last ?? "等待操作")
             .accessibilityValue(Text(verbatim: (["开始"] + events).joined(separator: "、")))
             .accessibilityIdentifier("outcome")
+            .onChange(of: events, perform: saveCallbacks)
     }
 }
 

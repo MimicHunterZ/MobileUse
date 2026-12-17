@@ -291,6 +291,111 @@ describe("RefSpace", () => {
     });
   });
 
+  it("clips a quadratic at both crossings and keeps a single exposed pixel", () => {
+    const clip = { x: 0, y: 6, width: 10, height: 1 };
+    const resolver = new SnapshotIndex({
+      screen,
+      roots: [
+        node(1, {
+          origin: "uikit",
+          children: [
+            node(2, {
+              origin: "swiftui",
+              ext: {
+                geometry: "layout",
+                touch: { blockerIds: [3] },
+                hitPath: {
+                  clip,
+                  evenOdd: false,
+                  elements: [
+                    { verb: "M", coords: [0, 10] },
+                    { verb: "Q", coords: [5, 0, 10, 10] },
+                    { verb: "Z", coords: [] },
+                  ],
+                },
+              },
+            }),
+            node(3, { origin: "uikit", bounds: { ...clip, width: 7 } }),
+          ],
+        }),
+      ],
+    });
+    expect(selectTapPoint(resolver.resolve(2, "ios"), screen, (point) => point)).toEqual({
+      x: 7,
+      y: 6,
+    });
+  });
+
+  it("keeps the finite turning point of a nearly quadratic cubic", () => {
+    const bounds = { x: 0, y: 0, width: 101, height: 102 };
+    const resolver = new SnapshotIndex({
+      screen,
+      roots: [
+        node(1, {
+          origin: "swiftui",
+          bounds,
+          ext: {
+            geometry: "layout",
+            hitPath: {
+              clip: bounds,
+              evenOdd: false,
+              elements: [
+                { verb: "M", coords: [0, 100.2] },
+                { verb: "C", coords: [33, 2.7, 67, 2.7, 100, 100.2] },
+                { verb: "Z", coords: [] },
+              ],
+            },
+          },
+        }),
+      ],
+    });
+    expect(selectTapPoint(resolver.resolve(1, "ios"), screen, (point) => point)).toEqual({
+      x: 50,
+      y: 64,
+    });
+  });
+
+  it.each([
+    { start: 0, control: 0, end: 9, height: 3, y: 1, top: 0 },
+    { start: 0, control: 0, end: 9, height: 3, y: 501, top: 500 },
+    { start: 26, control: 1, end: 0, height: 6, y: 5, top: 0 },
+    { start: 26, control: 1, end: 0, height: 6, y: 2005, top: 2000 },
+  ])(
+    "keeps the quadratic crossing at (1,$y) on the left edge only",
+    ({ start, control, end, height, y, top }) => {
+      function tap(side: number) {
+        const bounds = { x: 0, y: top, width: 30, height };
+        return selectTapPoint(
+          {
+            window: bounds,
+            touchable: true,
+            avoid: [],
+            shape: {
+              bounds,
+              paths: [
+                {
+                  clip: { x: 1, y, width: 1, height: 1 },
+                  evenOdd: false,
+                  elements: [
+                    { verb: "M", coords: [start, top] },
+                    { verb: "Q", coords: [control, top + height / 2, end, top + height] },
+                    { verb: "L", coords: [side, top + height] },
+                    { verb: "L", coords: [side, top] },
+                    { verb: "Z", coords: [] },
+                  ],
+                },
+              ],
+            },
+          },
+          screen,
+          (point) => point,
+        );
+      }
+      expect(tap(30)).toEqual({ x: 1, y });
+      expect(codeOf(() => tap(0))).toBe("UNSUPPORTED");
+    },
+  );
+
   it("reserves issued ids but rejects gaps in the tree", () => {
     const space = new RefSpace();
     space.begin(owner);

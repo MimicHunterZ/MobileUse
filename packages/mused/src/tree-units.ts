@@ -11,6 +11,10 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { mapTree } from "./tree-walk.ts";
 
+export function isNativeIosNode({ origin }: RawNode) {
+  return origin === "uikit" || origin === "a11y" || origin === "swiftui";
+}
+
 function touchPixels(rect: Rect, scale: number): Rect {
   const x = Math.ceil(rect.x * scale);
   const y = Math.ceil(rect.y * scale);
@@ -68,7 +72,7 @@ function scaleActionParams(params: ActionParams, scale: number): ActionParams {
 
 function scaleNode(node: RawNode, scale: number): RawNode {
   const { children: _ignored, ...rest } = node;
-  const scaleRect = node.origin === "uikit" || node.origin === "a11y" ? touchPixels : roundedPixels;
+  const scaleRect = isNativeIosNode(node) ? touchPixels : roundedPixels;
   const out: RawNode = { ...rest, bounds: scaleRect(node.bounds, scale) };
   if (!out.ext) return out;
   const { occlusion, hitPath, actionParams, touch } = out.ext;
