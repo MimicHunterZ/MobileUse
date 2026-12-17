@@ -35,25 +35,32 @@
 typedef void *(*TouchBuilder)(CGPoint *, CGPoint *, unsigned, NSUInteger, CGSize, unsigned);
 typedef struct { double width, height; unsigned rotation; } Viewport;
 
+static BOOL unavailable(NSString *reason) {
+    NSString *line = [[reason componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]
+                      componentsJoinedByString:@" "];
+    printf("unavailable %s\n", line.UTF8String);
+    return NO;
+}
+
 static BOOL readViewport(id device, Viewport *screen) {
-    if (![[device stateString] isEqual:@"Booted"]) return NO;
+    if (![[device stateString] isEqual:@"Booted"]) return unavailable(@"Simulator is not booted");
     for (id<Port> port in [[device io] ioPorts]) {
         if (![port.portIdentifier isEqual:@"com.apple.framebuffer.display"]) continue;
         id<Display> display = port.descriptor;
         if (display.state.displayClass != 0) continue;
         id<Screen> properties = display.screenProperties;
         CGSize size = properties.pixelSize;
-        if (!(size.width > 0 && size.height > 0)) return NO;
+        if (!(size.width > 0 && size.height > 0)) return unavailable(@"Empty display size");
         switch (properties.uiOrientation) {
             case 1: *screen = (Viewport){size.width, size.height, 0}; break;
             case 2: *screen = (Viewport){size.width, size.height, 180}; break;
             case 3: *screen = (Viewport){size.height, size.width, 270}; break;
             case 4: *screen = (Viewport){size.height, size.width, 90}; break;
-            default: return NO;
+            default: return unavailable(@"Unknown display orientation");
         }
         return YES;
     }
-    return NO;
+    return unavailable(@"Missing main display port");
 }
 
 static CGPoint normalizedPoint(Viewport screen, double x, double y) {
@@ -83,21 +90,28 @@ static void stopAfterRelease(int signum) {
     stopping = signum;
 }
 
-static int serve(NSString *developer, NSUUID *udid) {
-    if (!udid || !dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW)) return 1;
+static BOOL serve(NSString *developer, NSUUID *udid) {
+    if (!udid) return unavailable(@"Invalid simulator UDID");
+    if (!dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW))
+        return unavailable(@(dlerror()));
     // CoreSimulator is shared across Xcode installations. From 1155.4 Indigo may ACK dropped touches.
     Class deviceClass = NSClassFromString(@"SimDevice");
-    if (!deviceClass) return 1;
+    if (!deviceClass) return unavailable(@"SimDevice not found");
     NSString *version = [NSBundle bundleForClass:deviceClass].infoDictionary[@"CFBundleVersion"];
-    if (!version.length || [version compare:@"1155.4" options:NSNumericSearch] != NSOrderedAscending) return 1;
+    if (!version.length || [version compare:@"1155.4" options:NSNumericSearch] != NSOrderedAscending)
+        return unavailable([NSString stringWithFormat:@"Indigo unsupported on CoreSimulator %@", version]);
     NSString *path = [developer stringByAppendingPathComponent:@"Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit"];
     void *kit = dlopen(path.fileSystemRepresentation, RTLD_NOW);
-    if (!kit) return 1;
+    if (!kit) return unavailable(@(dlerror()));
     TouchBuilder touch = dlsym(kit, "IndigoHIDMessageForMouseNSEvent");
-    id context = [NSClassFromString(@"SimServiceContext") sharedServiceContextForDeveloperDir:developer error:NULL];
-    id set = [context defaultDeviceSetWithError:NULL];
+    if (!touch) return unavailable(@"IndigoHIDMessageForMouseNSEvent not found");
+    NSError *error = nil;
+    id context = [NSClassFromString(@"SimServiceContext") sharedServiceContextForDeveloperDir:developer error:&error];
+    if (!context) return unavailable(error.localizedDescription ?: @"Missing simulator service");
+    id set = [context defaultDeviceSetWithError:&error];
+    if (!set) return unavailable(error.localizedDescription ?: @"Missing simulator device set");
     id device = [set devicesByUDID][udid];
-    if (!touch || !device) return 1;
+    if (!device) return unavailable(@"Simulator not found in default device set");
     id client = nil;
     NSDate *boot = nil;
 
@@ -105,13 +119,17 @@ static int serve(NSString *developer, NSUUID *udid) {
     size_t capacity = 0;
     while (getline(&line, &capacity, stdin) > 0) @autoreleasepool {
         Viewport screen;
-        if (!readViewport(device, &screen)) return 1;
+        if (!readViewport(device, &screen)) return NO;
         if (strcmp(line, "screen\n") == 0) {
             if (![boot isEqual:[device lastBootedAt]]) {
                 boot = [device lastBootedAt];
-                client = [[NSClassFromString(@"SimulatorKit.SimDeviceLegacyHIDClient") alloc]
-                          initWithDevice:device error:NULL];
-                if (!boot || ![client respondsToSelector:@selector(sendWithMessage:freeWhenDone:completionQueue:completion:)]) return 1;
+                if (!boot) return unavailable(@"Missing simulator boot time");
+                Class hid = NSClassFromString(@"SimulatorKit.SimDeviceLegacyHIDClient");
+                if (!hid) return unavailable(@"SimDeviceLegacyHIDClient not found");
+                client = [[hid alloc] initWithDevice:device error:&error];
+                if (!client) return unavailable(error.localizedDescription ?: @"HID client initialization failed");
+                if (![client respondsToSelector:@selector(sendWithMessage:freeWhenDone:completionQueue:completion:)])
+                    return unavailable(@"Missing HID send method");
             }
             printf("%.0f %.0f %u\n", screen.width, screen.height, screen.rotation);
             continue;
@@ -119,7 +137,7 @@ static int serve(NSString *developer, NSUUID *udid) {
         Viewport expected;
         double x, y, deadlineMs;
         if (sscanf(line, "tap %lf %lf %u %lf %lf %lf", &expected.width, &expected.height,
-                   &expected.rotation, &x, &y, &deadlineMs) != 6) return 1;
+                   &expected.rotation, &x, &y, &deadlineMs) != 6) return NO;
         if (![boot isEqual:[device lastBootedAt]] || expected.width != screen.width || expected.height != screen.height ||
             expected.rotation != screen.rotation ||
             !(x >= 0 && y >= 0 && x < screen.width && y < screen.height)) {
@@ -134,19 +152,19 @@ static int serve(NSString *developer, NSUUID *udid) {
         dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC));
         CGPoint point = normalizedPoint(screen, x, y);
         void *down = touch(&point, NULL, 0x32, 1, CGSizeMake(1, 1), 0);
-        if (!down) return 1;
+        if (!down) return NO;
         // A timed-out caller may terminate the helper between down and up.
         signal(SIGTERM, stopAfterRelease);
         BOOL pressed = sendEvent(client, down, deadline);
         if (pressed) usleep(50000);
         void *up = touch(&point, NULL, 0x32, 2, CGSizeMake(1, 1), 0);
-        if (!up || !sendEvent(client, up, deadline) || !pressed) return 1;
+        if (!up || !sendEvent(client, up, deadline) || !pressed) return NO;
         signal(SIGTERM, SIG_DFL);
-        if (stopping) return 1;
+        if (stopping) return NO;
         puts("sent");
     }
     free(line);
-    return 0;
+    return YES;
 }
 
 int main(int argc, char **argv) {
@@ -154,8 +172,9 @@ int main(int argc, char **argv) {
     setbuf(stdout, NULL);
     @autoreleasepool {
         @try {
-            return serve(@(argv[1]), [[NSUUID alloc] initWithUUIDString:@(argv[2])]);
+            return serve(@(argv[1]), [[NSUUID alloc] initWithUUIDString:@(argv[2])]) ? 0 : 1;
         } @catch (NSException *exception) {
+            unavailable(exception.reason ?: exception.name);
             return 1;
         }
     }

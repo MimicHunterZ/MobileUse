@@ -97,12 +97,16 @@ export class SimulatorInput implements InputBackend {
         this.clients.set(device.id, client);
       }
       const line = await client.request("screen", signal);
+      if (line.startsWith("unavailable ")) {
+        throw new RpcProtocolError("UNSUPPORTED", line.slice("unavailable ".length));
+      }
       const match = /^(\d+) (\d+) (0|90|180|270)$/.exec(line);
       if (!match) throw unavailable();
       return { width: Number(match[1]), height: Number(match[2]), rotation: Number(match[3]) };
-    } catch {
+    } catch (error) {
       client?.close();
       signal.throwIfAborted();
+      if (error instanceof RpcProtocolError && error.code === "UNSUPPORTED") throw error;
       throw unavailable();
     }
   }
