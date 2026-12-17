@@ -659,6 +659,24 @@ describe("Android demo App end-to-end", () => {
       };
     };
 
+    it("clips touch to the parent even when View drawing allows overflow", async () => {
+      const { tap, calls, view, reject } = await open("overflow", false);
+      expect(tap("partial")).toEqual({ x: 200, y: 375 });
+      expect(view("outside").visibility?.kind).not.toBe("offscreen");
+      reject("outside", "OFFSCREEN");
+      reject("bar", "OFFSCREEN");
+      tap("200,400");
+      await expect.poll(calls).toEqual(["partial", "under"]);
+    });
+
+    it("Compose tap respects padding order and offsets inside clickable", async () => {
+      const { tap, calls } = await open("padding", true);
+      expect(tap("base")).toEqual({ x: 610, y: 500 });
+      tap("lower");
+      expect(tap("bottom")).toEqual({ x: 610, y: 1500 });
+      await expect.poll(calls).toEqual(["base", "lower", "bottom"]);
+    });
+
     it("Compose tap reuses refs across recomposition and lets the transparent sibling receive Home", async () => {
       const prop = "debug.mobileuse.perf";
       const previous = adb(device, "shell", "getprop", prop).trim();

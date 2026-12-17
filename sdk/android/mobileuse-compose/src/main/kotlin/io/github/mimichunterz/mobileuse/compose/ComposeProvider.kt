@@ -3,6 +3,7 @@ package io.github.mimichunterz.mobileuse.compose
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.node.RootForTest
@@ -168,10 +169,22 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
         return trace.measureOwnerMetric("composeRender") { render(tree, traversal) }
     }
 
+    private fun semanticsCoordinates(layout: LayoutInfo, node: SemanticsNode?): LayoutCoordinates {
+        val content = layout.coordinates
+        if (node == null || layout in interop) return content
+        val size = node.size
+        val position = node.positionInWindow
+        fun matches(coordinates: LayoutCoordinates) =
+            coordinates.size == size && coordinates.localToWindow(Offset.Zero) == position
+
+        if (matches(content)) return content
+        return layout.getModifierInfo().firstOrNull { matches(it.coordinates) }?.coordinates ?: content
+    }
+
     private fun entry(layout: LayoutInfo, node: SemanticsNode?, modifiers: ModifierActions): Entry {
         val clip = node?.boundsInWindow ?: layout.coordinates.boundsInWindow()
         val visible = rect(clip.left, clip.top, clip.right, clip.bottom)
-        val coordinates = layout.coordinates
+        val coordinates = semanticsCoordinates(layout, node)
         val w = coordinates.size.width.toFloat()
         val h = coordinates.size.height.toFloat()
         val points = arrayOf(Offset.Zero, Offset(w, 0f), Offset(w, h), Offset(0f, h)).map(coordinates::localToWindow)
@@ -236,15 +249,16 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
             val native = next.copy(clipRect = clip, siblingBlockers = above)
             for (child in remaining) native.snapshotChild(child, native)?.let(children::add)
         }
-        traversal.publishBlockers(clip, entry.name, id, entry.intercepts, above)
-        val blockers = current.blockerIds(clip, if (entry.intercepts) above else emptyList(), ctx.registry)
-        val path = if (entry.rotated && !clip.empty) entry.corners?.let { ViewGeometry.screenPath(it, clip) } else null
-        val clipped = clip.takeIf { path == null && !it.empty && it != entry.bounds }
+        val touch = current.touchBounds(clip)
+        traversal.publishBlockers(touch, entry.name, id, entry.intercepts, above)
+        val blockers = current.blockerIds(touch, if (entry.intercepts) above else emptyList(), ctx.registry)
+        val path = if (entry.rotated && !touch.empty) entry.corners?.let { ViewGeometry.screenPath(it, touch) } else null
+        val clipped = if (path == null) current.rectangularClip(entry.bounds, touch) else null
         val ext = buildMap<String, JsonObject> {
             if (NodeActionKind.DRAG in entry.actions) entry.modifiers.extensions()?.let(::putAll)
             if (path != null) put("hitPath", path.toJson())
             if (clipped != null || blockers != null) {
-                put("touch", TouchGeometry(clip = clipped?.toRect(), blockerIds = blockers).toJson())
+                put("touch", TouchGeometry(clip = clipped, blockerIds = blockers).toJson())
             }
         }
         val text = config.getOrNull(SemanticsProperties.EditableText)?.text

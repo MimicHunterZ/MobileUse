@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -37,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.launch
 
@@ -53,6 +55,14 @@ class ComposeTapActivity : ComponentActivity() {
             setContent {
                 Box(Modifier.fillMaxSize()) {
                     when (intent.getStringExtra("scene")) {
+                        "padding" -> {
+                            Box(area(300, 400, 320, 200).testTag("base").clickable { record("base") })
+                            Box(area(100, 300, 500, 400).testTag("overlay").clickable { record("overlay") }.padding(24.dp))
+                            Box(area(300, 900, 300, 200).testTag("lower").clickable { record("lower") })
+                            Box(area(100, 800, 500, 400).padding(24.dp).clickable { record("inner") })
+                            Box(area(300, 1400, 320, 200).testTag("bottom").clickable { record("bottom") })
+                            Box(area(100, 1300, 500, 400).clickable { record("shifted") }.offset { IntOffset(-100, 0) })
+                        }
                         "keyboard" -> Keyboard()
                         "scroll" -> Scroll()
                         else -> Controls()

@@ -150,7 +150,8 @@ internal class ViewProvider(
         val childrenNodes = ArrayList<RawNode>()
         val above = mutableListOf<OverlayBlocker>()
         if (visibility !is NodeVisibilityHidden && ctx.isActive()) {
-            var clip = if (view is ViewGroup && !view.clipChildren) current.clipRect else current.clipRect.intersect(boundsRect)
+            val overflow = view is ViewGroup && !view.clipChildren
+            var clip = if (overflow) current.clipRect else current.clipRect.intersect(boundsRect)
             if (view is ViewGroup && view.clipToPadding &&
                 (view.paddingLeft or view.paddingTop or view.paddingRight or view.paddingBottom) != 0
             ) {
@@ -162,6 +163,7 @@ internal class ViewProvider(
             }
             val next = current.copy(
                 clipRect = clip,
+                touchClip = if (overflow) current.touchBounds(boundsRect) else current.touchClip,
                 scrollBounds = if (scrollable) boundsRect else current.scrollBounds,
                 snapshotChild = { target, childTraversal ->
                     dispatch(target, ctx, childTraversal, view, geometry, visibility)
@@ -189,20 +191,20 @@ internal class ViewProvider(
             }
         }
 
-        val visible = boundsRect.intersect(current.clipRect)
+        val touch = current.touchBounds(boundsRect.intersect(current.clipRect))
         val isWindow = view.parent !is View && view.rootView === view
-        val path = geometry.hitPath(view, visible)
+        val path = geometry.hitPath(view, touch)
         if (path != null) {
             if (ext == null) ext = mutableMapOf()
             ext["hitPath"] = path.toJson()
         }
-        val clipped = visible.takeIf { path == null && !it.empty && it != boundsRect }
-        val clipsChildren = path != null && view is ViewGroup && view.clipChildren
-        val blockers = current.blockerIds(visible, if (intercepts) above else emptyList(), ctx.registry)
+        val clipped = if (path == null) current.rectangularClip(boundsRect, touch) else null
+        val clipsChildren = path != null && view is ViewGroup
+        val blockers = current.blockerIds(touch, if (intercepts) above else emptyList(), ctx.registry)
         if (clipped != null || blockers != null || clipsChildren) {
             if (ext == null) ext = mutableMapOf()
             ext["touch"] = TouchGeometry(
-                clip = clipped?.toRect(),
+                clip = clipped,
                 blockerIds = blockers,
                 clipsChildren = true.takeIf { clipsChildren },
             ).toJson()
@@ -214,7 +216,7 @@ internal class ViewProvider(
                 touchable = WindowRoots.touchable(view),
             ).toJson()
         }
-        traversal.publishBlockers(visible, simpleName, id, intercepts, above)
+        traversal.publishBlockers(touch, simpleName, id, intercepts, above)
         return RawNode(
             id = id,
             className = className,

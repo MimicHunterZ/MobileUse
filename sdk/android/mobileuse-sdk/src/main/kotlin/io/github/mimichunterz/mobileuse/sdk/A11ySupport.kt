@@ -21,6 +21,7 @@ import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.RawNode
+import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.util.WeakHashMap
@@ -248,6 +249,8 @@ internal object A11ySupport {
                     for (id in fields.childIds.asReversed()) pending.addLast(Pending(id, nodes))
                     nodes
                 } else null
+                val touch = traversal.touchBounds(bounds.intersect(traversal.clipRect))
+                val clip = traversal.rectangularClip(bounds, touch)
                 destination.add(RawNode(
                     id = ctx.registry.idForVirtual("a11y", hostView, virtualId.toString()) {
                         A11yVirtualNodeHandle(hostView, virtualId)
@@ -263,6 +266,7 @@ internal object A11ySupport {
                     visibility = visibility,
                     actions = fields.actions,
                     origin = "a11y",
+                    ext = clip?.let { mapOf("touch" to TouchGeometry(clip = it).toJson()) },
                     children = children,
                 ))
             } finally {

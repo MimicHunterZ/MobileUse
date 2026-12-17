@@ -17,6 +17,7 @@ import android.widget.ImageView
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.mimichunterz.mobileuse.demo.AccessibleChartView
 
 class TapAreaActivity : Activity() {
     private lateinit var content: FrameLayout
@@ -34,6 +35,14 @@ class TapAreaActivity : Activity() {
         setContentView(content)
         content.place(calls, 0, 160, 1000, 75)
         when (intent.getStringExtra("scene")) {
+            "overflow" -> {
+                content.place(button("under"), 100, 300, 200, 300)
+                val parent = FrameLayout(this).apply { clipChildren = false }
+                content.place(parent, 100, 300, 500, 100)
+                parent.place(AccessibleChartView(this, listOf("bar" to 50)), 250, 160, 200, 100)
+                parent.place(button("partial"), 0, 50, 200, 100)
+                parent.place(button("outside"), 0, 160, 200, 100)
+            }
             "navigation" -> navigation()
             "windows" -> windows()
             "keyboard" -> keyboard()

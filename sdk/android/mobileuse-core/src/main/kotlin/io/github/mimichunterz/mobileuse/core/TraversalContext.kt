@@ -43,8 +43,20 @@ data class TraversalContext(
     val modalBlocker: OverlayBlocker?,
     val overlayBlockers: List<OverlayBlocker>,
     val siblingBlockers: MutableList<OverlayBlocker> = mutableListOf(),
+    val touchClip: RectPx? = null,
     val snapshotChild: (Any, TraversalContext) -> RawNode?,
 ) {
+    fun touchBounds(visible: RectPx): RectPx {
+        val clip = touchClip ?: return visible
+        val overlap = visible.intersect(clip)
+        return if (overlap.empty) RectPx(0, 0, 0, 0) else overlap
+    }
+
+    fun rectangularClip(bounds: RectPx, touch: RectPx): Rect? {
+        if (touch == bounds || touch.empty && touchClip == null) return null
+        return touch.toRect()
+    }
+
     fun forChild(above: MutableList<OverlayBlocker>): TraversalContext = copy(
         overlayBlockers = if (above.isEmpty()) overlayBlockers else overlayBlockers + above,
         siblingBlockers = above,
