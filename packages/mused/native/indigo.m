@@ -42,7 +42,23 @@ static BOOL unavailable(NSString *reason) {
     return NO;
 }
 
-static BOOL readViewport(id device, Viewport *screen) {
+static unsigned activeOrientation(NSUUID *udid) {
+    NSString *directory = NSProcessInfo.processInfo.arguments.firstObject.stringByDeletingLastPathComponent;
+    NSString *probe = [directory stringByAppendingPathComponent:@"muse-orientation"];
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/xcrun"];
+    task.arguments = @[@"simctl", @"spawn", udid.UUIDString, probe];
+    task.standardInput = NSFileHandle.fileHandleWithNullDevice;
+    NSPipe *output = [NSPipe pipe];
+    task.standardOutput = output;
+    if (![task launchAndReturnError:NULL]) return 0;
+    NSData *response = output.fileHandleForReading.readDataToEndOfFile;
+    [task waitUntilExit];
+    if (task.terminationStatus != 0) return 0;
+    return [[NSString alloc] initWithData:response encoding:NSUTF8StringEncoding].intValue;
+}
+
+static BOOL readViewport(id device, NSUUID *udid, Viewport *screen) {
     if (![[device stateString] isEqual:@"Booted"]) return unavailable(@"Simulator is not booted");
     for (id<Port> port in [[device io] ioPorts]) {
         if (![port.portIdentifier isEqual:@"com.apple.framebuffer.display"]) continue;
@@ -52,6 +68,8 @@ static BOOL readViewport(id device, Viewport *screen) {
         CGSize size = properties.pixelSize;
         if (!(size.width > 0 && size.height > 0)) return unavailable(@"Empty display size");
         unsigned orientation = properties.uiOrientation;
+        // CoreSimulator 1051.17.8 may still report unknown after the application becomes active.
+        if (orientation == 0) orientation = activeOrientation(udid);
         switch (orientation) {
             case 1: *screen = (Viewport){size.width, size.height, 0}; break;
             case 2: *screen = (Viewport){size.width, size.height, 180}; break;
@@ -122,7 +140,7 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
     size_t capacity = 0;
     while (getline(&line, &capacity, stdin) > 0) @autoreleasepool {
         Viewport screen;
-        if (!readViewport(device, &screen)) return NO;
+        if (!readViewport(device, udid, &screen)) return NO;
         if (strcmp(line, "screen\n") == 0) {
             if (![boot isEqual:[device lastBootedAt]]) {
                 boot = [device lastBootedAt];

@@ -7,6 +7,9 @@ export default defineConfig({
   clean: true,
   onSuccess:
     process.platform === "darwin"
-      ? "xcrun --sdk macosx clang -mmacosx-version-min=15.6 -fobjc-arc -Wall -Wextra -Werror -framework Foundation native/indigo.m -o dist/muse-indigo"
+      ? [
+          "xcrun --sdk macosx clang -mmacosx-version-min=15.6 -fobjc-arc -Wall -Wextra -Werror -framework Foundation native/indigo.m -o dist/muse-indigo",
+          "xcrun --sdk iphonesimulator clang -target arm64-apple-ios15.0-simulator -Wall -Wextra -Werror native/orientation.c -o dist/muse-orientation",
+        ].join(" && ")
       : undefined,
 });

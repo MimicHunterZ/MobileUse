@@ -10,7 +10,7 @@ ref=$(muse find 登录 --exact | jq -er '.data.matches | select(length == 1) | .
 muse unlock
 ```
 
-iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。用 `muse devices` 获取已启动模拟器的 UDID。iOS 模拟器仅支持坐标，传入引用或[当前 CoreSimulator 和 Indigo 服务](../architecture/ui-input.md#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
+iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。用 `muse devices` 获取已启动模拟器的 UDID。iOS 模拟器仅支持坐标，传入引用或[当前 CoreSimulator 和 Indigo 服务](../architecture/ui-input.md#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
 
 ```bash
 export MUSE_LOCK=$(muse lock -d "$UDID" | jq -er .data.lockId)

@@ -40,6 +40,7 @@ def helper_pid(muse, device):
 
 
 def check_transport(helper, device, portrait):
+    assert output("xcrun", "simctl", "spawn", device, helper.with_name("muse-orientation")) == "4"
     with subprocess.Popen([helper, output("xcode-select", "-p"), device],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
         def request(line):
@@ -87,14 +88,8 @@ def main(devices, command, helper_path):
 
         for i, device in enumerate(devices):
             entry, target = hosts[device]
-            try:
-                tap(muse, device, *target[:2])
-            except AssertionError:
-                for udid, (_, args) in hosts.items():
-                    print(udid, "SDK", muse("tree", "--format", "json", "--full", *args)["screen"])
-                    subprocess.run([helper_path, output("xcode-select", "-p"), udid],
-                                   input="screen\n", text=True)
-                raise
+            assert output("xcrun", "simctl", "spawn", device, helper_path.with_name("muse-orientation")) == "1"
+            tap(muse, device, *target[:2])
             helper = helper_pid(muse, device)
             check(muse, hosts[devices[1-i]][1], 90 if i else 0, 5 if i else 0)
             snapshot = check(muse, target, 0, 1)

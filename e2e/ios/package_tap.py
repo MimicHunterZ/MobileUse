@@ -20,7 +20,7 @@ def verify(devices):
         modules = root / "node_modules"
         cli = modules / ".bin/muse"
         helper = modules / "@mimichunterz/mobileuse-mused/dist/muse-indigo"
-        for executable in (cli, helper):
+        for executable in (cli, helper, helper.with_name("muse-orientation")):
             assert executable.is_file() and os.access(executable, os.X_OK), executable
         metadata = output("xcrun", "vtool", "-show-build", helper)
         print(metadata)
