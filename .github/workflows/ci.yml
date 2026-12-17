@@ -69,6 +69,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build
+      - name: Test Indigo gesture release without a simulator
+        run: bash scripts/test-indigo.sh
       - name: Test installed CLI with preinstalled iOS runtimes
         run: |
           xcodebuild -version

@@ -78,7 +78,6 @@ export class InputRouter {
       if (ms <= 0) throw timeout;
       return ms;
     };
-    let unwatch: (() => void) | undefined;
     let timer: NodeJS.Timeout | undefined;
     let appSignal: AbortSignal | undefined;
     const disconnect = () => interrupted.abort(appSignal?.reason);
@@ -96,37 +95,41 @@ export class InputRouter {
       timer = setTimeout(() => interrupted.abort(timeout), remaining());
       active.addEventListener("abort", cancel, { once: true });
       const task = this.locks.enqueueLocked(params, active, async (deviceId, checkActive) => {
-        const { backend, device, app, binding, ref, point, end, screen, check } =
-          await this.prepare(params, deviceId, active, checkActive, remaining);
-        check();
-        appSignal = app?.connection.closedSignal;
-        appSignal?.throwIfAborted();
-        appSignal?.addEventListener("abort", disconnect, { once: true });
-        if (point.x >= screen.width || point.y >= screen.height) {
-          throw new RpcProtocolError(
-            "INVALID_ARGS",
-            `Point outside ${screen.width}x${screen.height} display`,
-          );
+        const unwatch = this.locks.watchInput(params.lock, (err) => interrupted.abort(err));
+        try {
+          const { backend, device, app, binding, ref, point, end, screen, check } =
+            await this.prepare(params, deviceId, active, checkActive, remaining);
+          check();
+          appSignal = app?.connection.closedSignal;
+          appSignal?.throwIfAborted();
+          appSignal?.addEventListener("abort", disconnect, { once: true });
+          if (point.x >= screen.width || point.y >= screen.height) {
+            throw new RpcProtocolError(
+              "INVALID_ARGS",
+              `Point outside ${screen.width}x${screen.height} display`,
+            );
+          }
+          active.throwIfAborted();
+          const result = await backend.press(device, point, screen, {
+            deadlineMs: deadline,
+            durationMs: params.action === "tap" ? undefined : params.durationMs,
+            end,
+            signal: active,
+            onSubmit: () => {
+              submitted = true;
+            },
+          });
+          if (active.aborted || Date.now() >= deadline) {
+            const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
+            throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
+          }
+          checkActive();
+          if (end) result.end = end;
+          if (!binding) return result;
+          return { ...result, snapshotId: binding.snapshotId, target: `@${ref}` };
+        } finally {
+          unwatch();
         }
-        unwatch = this.locks.watchInput(params.lock, (err) => interrupted.abort(err));
-        active.throwIfAborted();
-        const result = await backend.press(device, point, screen, {
-          deadlineMs: deadline,
-          durationMs: params.action === "tap" ? undefined : params.durationMs,
-          end,
-          signal: active,
-          onSubmit: () => {
-            submitted = true;
-          },
-        });
-        if (active.aborted || Date.now() >= deadline) {
-          const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
-          throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
-        }
-        checkActive();
-        if (end) result.end = end;
-        if (!binding) return result;
-        return { ...result, snapshotId: binding.snapshotId, target: `@${ref}` };
       });
       return await Promise.race([task, cancelled]);
     } catch (error) {
@@ -149,7 +152,6 @@ export class InputRouter {
         ...cause.data,
       });
     } finally {
-      unwatch?.();
       clearTimeout(timer);
       active.removeEventListener("abort", cancel);
       appSignal?.removeEventListener("abort", disconnect);

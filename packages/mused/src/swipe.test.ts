@@ -8,6 +8,27 @@ const screen = { width: 200, height: 101, rotation: 90 };
 const base = { action: "swipe", durationMs: 300, deadlineMs: 1000 } as const;
 const centered = { ...base, target: "center", direction: "up" } as const;
 const identity = (p: Point) => p;
+it("rounds a decimal half pixel up without rounding smaller fractions up", () => {
+  const display = { width: 1290, height: 2796, rotation: 0 };
+  const swipe = { ...base, target: { x: 451, y: 500 }, direction: "left" } as const;
+  expect(() => swipePath({ ...swipe, distance: 0.35 }, display, undefined, identity)).toThrow(
+    expect.objectContaining({ code: "INVALID_ARGS" }),
+  );
+  expect(
+    swipePath({ ...swipe, distance: 0.3499999999999999 }, display, undefined, identity),
+  ).toEqual({
+    point: { x: 451, y: 500 },
+    end: { x: 0, y: 500 },
+  });
+});
+it("rounds a decimal half pixel up on a node path", () => {
+  const display = { width: 900, height: 100, rotation: 0 };
+  const window = { x: 0, y: 0, width: 900, height: 100 };
+  const geometry = { window, touchable: true, shape: { bounds: window, paths: [] }, avoid: [] };
+  const swipe = { ...base, target: { ref: 1 }, direction: "right", distance: 0.565 } as const;
+  const { point, end } = swipePath(swipe, display, geometry, identity);
+  expect(end.x - point.x).toBe(509);
+});
 it.each([
   ["up", 100, 0],
   ["down", 100, 100],

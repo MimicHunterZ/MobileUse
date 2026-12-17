@@ -127,6 +127,54 @@ static void stopAfterRelease(int signum) {
     stopping = signum;
 }
 
+static BOOL pressGesture(id client, TouchBuilder touch, NSDate *boot, Viewport screen,
+                         CGPoint from, CGPoint to, int durationMs, double deadlineMs,
+                         dispatch_time_t deadline, struct pollfd *input) {
+    CGPoint point = normalizedPoint(screen, from.x, from.y);
+    void *down = touch(&point, NULL, 0x32, NSEventTypeLeftMouseDown, CGSizeMake(1, 1), 0);
+    if (!down) return NO;
+    // A timed-out caller may terminate the helper between down and up.
+    signal(SIGTERM, stopAfterRelease);
+    BOOL pressed = sendEvent(client, down, deadline);
+    BOOL complete = NO;
+    BOOL moving = from.x != to.x || from.y != to.y;
+    double start = NSProcessInfo.processInfo.systemUptime;
+    while (pressed && !stopping) {
+        if (moving) printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, point.x, point.y);
+        double budgetMs = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
+        double elapsed = (NSProcessInfo.processInfo.systemUptime - start) * 1000;
+        if (budgetMs <= 0) break;
+        double waitMs = MIN(durationMs - elapsed, budgetMs);
+        if (moving) waitMs = MIN(waitMs, 1000.0 / 60);
+        if (poll(input, 1, (int)MAX(0, ceil(waitMs))) != 0 || stopping ||
+            NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs) break;
+        double fraction = MIN(1, (NSProcessInfo.processInfo.systemUptime - start) * 1000 / durationMs);
+        // SimulatorKit can coalesce a short final drag interval. UP carries the exact endpoint.
+        if (fraction >= 1) {
+            point = normalizedPoint(screen, to.x, to.y);
+            complete = YES;
+            break;
+        }
+        if (moving) {
+            CGPoint next = normalizedPoint(screen, from.x + (to.x - from.x) * fraction,
+                                           from.y + (to.y - from.y) * fraction);
+            void *move = touch(&next, NULL, 0x32, NSEventTypeLeftMouseDragged, CGSizeMake(1, 1), 0);
+            pressed = move && sendEvent(client, move, deadline);
+            if (pressed) point = next;
+        }
+    }
+    void *up = touch(&point, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
+    dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
+    if (!up || !sendEvent(client, up, MAX(deadline, cleanup))) return NO;
+    signal(SIGTERM, SIG_DFL);
+    if (!pressed) {
+        puts("failed_released");
+        return NO;
+    }
+    puts(complete ? "sent" : "released");
+    return !stopping;
+}
+
 static BOOL serve(NSString *developer, NSUUID *udid) {
     if (!udid) return unavailable(@"Invalid simulator UDID");
     if (!dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW))
@@ -202,47 +250,8 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
             continue;
         }
         dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC));
-        CGPoint point = normalizedPoint(screen, x, y);
-        void *down = touch(&point, NULL, 0x32, NSEventTypeLeftMouseDown, CGSizeMake(1, 1), 0);
-        if (!down) return NO;
-        // A timed-out caller may terminate the helper between down and up.
-        signal(SIGTERM, stopAfterRelease);
-        BOOL pressed = sendEvent(client, down, deadline);
-        BOOL complete = NO;
-        BOOL moving = x != endX || y != endY;
-        double start = NSProcessInfo.processInfo.systemUptime;
-        while (pressed && !stopping) {
-            if (moving) printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, point.x, point.y);
-            double budgetMs = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
-            double elapsed = (NSProcessInfo.processInfo.systemUptime - start) * 1000;
-            if (budgetMs <= 0) break;
-            double waitMs = MIN(durationMs - elapsed, budgetMs);
-            if (moving) waitMs = MIN(waitMs, 1000.0 / 60);
-            if (poll(&input, 1, (int)MAX(0, ceil(waitMs))) != 0 || stopping ||
-                NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs) break;
-            double fraction = MIN(1, (NSProcessInfo.processInfo.systemUptime - start) * 1000 / durationMs);
-            // SimulatorKit can coalesce a short final drag interval. UP carries the exact endpoint.
-            if (fraction >= 1) {
-                point = normalizedPoint(screen, endX, endY);
-                complete = YES;
-                break;
-            }
-            if (moving) {
-                point = normalizedPoint(screen, x + (endX - x) * fraction, y + (endY - y) * fraction);
-                void *move = touch(&point, NULL, 0x32, NSEventTypeLeftMouseDragged, CGSizeMake(1, 1), 0);
-                pressed = move && sendEvent(client, move, deadline);
-            }
-        }
-        void *up = touch(&point, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
-        dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
-        if (!up || !sendEvent(client, up, MAX(deadline, cleanup))) return NO;
-        signal(SIGTERM, SIG_DFL);
-        if (!pressed) {
-            puts("failed_released");
-            return NO;
-        }
-        puts(complete ? "sent" : "released");
-        if (stopping) return NO;
+        if (!pressGesture(client, touch, boot, screen, CGPointMake(x, y), CGPointMake(endX, endY),
+                          durationMs, deadlineMs, deadline, &input)) return NO;
     }
     free(line);
     return YES;

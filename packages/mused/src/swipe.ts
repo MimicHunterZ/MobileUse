@@ -34,7 +34,13 @@ function runs(boxes: Box[], vertical: boolean) {
 
 function length(distance: number | undefined, size: number) {
   const value = distance ?? 0.5;
-  const px = value < 1 ? Math.round(value * size) : value;
+  if (value >= 1) return value;
+  // Round the decimal ratio without letting a binary product move it across the half-pixel boundary.
+  const [coefficient = "", exponent = "0"] = value.toString().split("e");
+  const [whole = "", fraction = ""] = coefficient.split(".");
+  const denominator = 10n ** BigInt(fraction.length - Number(exponent));
+  const numerator = BigInt(whole + fraction) * BigInt(size);
+  const px = Number((2n * numerator + denominator) / (2n * denominator));
   if (!px) invalid("Swipe distance rounds to zero pixels");
   return px;
 }
