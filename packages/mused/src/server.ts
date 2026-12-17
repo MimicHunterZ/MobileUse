@@ -41,6 +41,7 @@ import {
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { AdbBackend, type DeviceDiscoveryBackend } from "./adb-backend.ts";
 import { AppLink } from "./app-link.ts";
+import { MUSED_VERSION } from "./client.ts";
 import { parseDurationMs } from "./duration.ts";
 import { findNodes } from "./find.ts";
 import { InputRouter } from "./input-router.ts";
@@ -55,8 +56,6 @@ import {
   serializeTreeYaml,
   type TreeSnapshot,
 } from "./tree-service.ts";
-
-export const MUSED_VERSION = "0.1.0";
 
 const daemonMethods = Object.values(DaemonMethod);
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;

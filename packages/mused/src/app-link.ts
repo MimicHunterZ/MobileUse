@@ -156,12 +156,26 @@ export class AppLink {
       }
     }
     if (this.simulators && this.bootedSimulators.length && (!deviceId || platform === "ios")) {
-      this.inflightSimulators ??= this.scanSimulators(this.simulators).finally(() => {
-        this.inflightSimulators = undefined;
-      });
-      scans.push(this.inflightSimulators);
+      scans.push(this.scanSimulatorPorts(this.simulators));
     }
     await Promise.all(scans);
+  }
+
+  public async scanInputApps(deviceId: string): Promise<void> {
+    if (this.stopped) return;
+    if (!this.simulators || this.registry.getDevice(deviceId)?.platform !== "ios") {
+      return this.scanApps(deviceId);
+    }
+    // The HID backend checks the locked simulator's boot state before sending.
+    await this.scanSimulatorPorts(this.simulators);
+    if (!this.registry.listApps(deviceId).length) await this.refreshDevices();
+  }
+
+  private scanSimulatorPorts(simulators: SimctlBackend): Promise<void> {
+    this.inflightSimulators ??= this.scanSimulators(simulators).finally(() => {
+      this.inflightSimulators = undefined;
+    });
+    return this.inflightSimulators;
   }
 
   private scanAndroid(deviceId: string): Promise<void> {
@@ -224,6 +238,10 @@ export class AppLink {
       });
       this.pending.add(rpc);
       const hello = await this.waitForHello(rpc, tcp, HELLO_TIMEOUT_MS);
+      const udid = hello.device.simulatorUdid;
+      if (source === this.simulators && udid && !this.registry.getDevice(udid)) {
+        await this.refreshDevices();
+      }
       const deviceId = await resolveSession(hello, source, this.registry);
       if (this.stopped || rpc.isClosed) return;
       if (typeof deviceId !== "string") {

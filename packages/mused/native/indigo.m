@@ -42,23 +42,28 @@ static BOOL unavailable(NSString *reason) {
     return NO;
 }
 
-static unsigned activeOrientation(NSUUID *udid) {
+static NSTask *startOrientationProbe(NSUUID *udid) {
     NSString *directory = NSProcessInfo.processInfo.arguments.firstObject.stringByDeletingLastPathComponent;
     NSString *probe = [directory stringByAppendingPathComponent:@"muse-orientation"];
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/xcrun"];
     task.arguments = @[@"simctl", @"spawn", udid.UUIDString, probe];
-    task.standardInput = NSFileHandle.fileHandleWithNullDevice;
-    NSPipe *output = [NSPipe pipe];
-    task.standardOutput = output;
-    if (![task launchAndReturnError:NULL]) return 0;
-    NSData *response = output.fileHandleForReading.readDataToEndOfFile;
-    [task waitUntilExit];
-    if (task.terminationStatus != 0) return 0;
-    return [[NSString alloc] initWithData:response encoding:NSUTF8StringEncoding].intValue;
+    task.standardInput = [NSPipe pipe];
+    task.standardOutput = [NSPipe pipe];
+    return [task launchAndReturnError:NULL] ? task : nil;
 }
 
-static BOOL readViewport(id device, NSUUID *udid, Viewport *screen) {
+static unsigned activeOrientation(NSTask *probe) {
+    if (!probe) return 0;
+    NSPipe *requests = probe.standardInput;
+    NSPipe *replies = probe.standardOutput;
+    if (write(requests.fileHandleForWriting.fileDescriptor, "?", 1) != 1) return 0;
+    char value;
+    if (read(replies.fileHandleForReading.fileDescriptor, &value, 1) != 1) return 0;
+    return value - '0';
+}
+
+static BOOL readViewport(id device, NSUUID *udid, NSTask *__strong *probe, Viewport *screen) {
     if (![[device stateString] isEqual:@"Booted"]) return unavailable(@"Simulator is not booted");
     for (id<Port> port in [[device io] ioPorts]) {
         if (![port.portIdentifier isEqual:@"com.apple.framebuffer.display"]) continue;
@@ -69,7 +74,10 @@ static BOOL readViewport(id device, NSUUID *udid, Viewport *screen) {
         if (!(size.width > 0 && size.height > 0)) return unavailable(@"Empty display size");
         unsigned orientation = properties.uiOrientation;
         // CoreSimulator 1051.17.8 may still report unknown after the application becomes active.
-        if (orientation == 0) orientation = activeOrientation(udid);
+        if (orientation == 0) {
+            if (![*probe isRunning]) *probe = startOrientationProbe(udid);
+            orientation = activeOrientation(*probe);
+        }
         switch (orientation) {
             case 1: *screen = (Viewport){size.width, size.height, 0}; break;
             case 2: *screen = (Viewport){size.width, size.height, 180}; break;
@@ -135,12 +143,13 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
     if (!device) return unavailable(@"Simulator not found in default device set");
     id client = nil;
     NSDate *boot = nil;
+    NSTask *probe = nil;
 
     char *line = NULL;
     size_t capacity = 0;
     while (getline(&line, &capacity, stdin) > 0) @autoreleasepool {
         Viewport screen;
-        if (!readViewport(device, udid, &screen)) return NO;
+        if (!readViewport(device, udid, &probe, &screen)) return NO;
         if (strcmp(line, "screen\n") == 0) {
             if (![boot isEqual:[device lastBootedAt]]) {
                 boot = [device lastBootedAt];
@@ -190,6 +199,7 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
 
 int main(int argc, char **argv) {
     if (argc != 3) return 1;
+    signal(SIGPIPE, SIG_IGN);
     setbuf(stdout, NULL);
     @autoreleasepool {
         @try {

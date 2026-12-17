@@ -1,6 +1,6 @@
 #include <dlfcn.h>
 #include <mach/mach.h>
-#include <stdio.h>
+#include <unistd.h>
 
 int main(void) {
     void *services = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_NOW);
@@ -9,16 +9,16 @@ int main(void) {
     kern_return_t (*readOrientation)(mach_port_t, int *) = dlsym(services, "SBGetInterfaceOrientation");
     if (!server || !readOrientation) return 1;
 
-    int orientation = 0;
-    mach_port_t port = server();
-    if (!port || readOrientation(port, &orientation) != KERN_SUCCESS) return 1;
-    // SpringBoard and SimScreen use opposite names for the landscape orientations.
-    switch (orientation) {
-        case 1: puts("1"); break;
-        case 2: puts("2"); break;
-        case 3: puts("4"); break;
-        case 4: puts("3"); break;
-        default: return 1;
+    char request;
+    while (read(STDIN_FILENO, &request, 1) == 1) {
+        if (request != '?') return 1;
+        int orientation = 0;
+        mach_port_t port = server();
+        if (!port || readOrientation(port, &orientation) != KERN_SUCCESS) return 1;
+        // SpringBoard and SimScreen use opposite names for the landscape orientations.
+        if (orientation < 1 || orientation > 4) return 1;
+        char value = "01243"[orientation];
+        if (write(STDOUT_FILENO, &value, 1) != 1) return 1;
     }
     return 0;
 }

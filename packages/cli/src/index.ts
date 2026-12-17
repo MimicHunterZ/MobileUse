@@ -1,4 +1,8 @@
-import { getDaemonMetadata, type MusePaths, parseDurationMs } from "@mimichunterz/mobileuse-mused";
+import {
+  getDaemonMetadata,
+  type MusePaths,
+  parseDurationMs,
+} from "@mimichunterz/mobileuse-mused/client";
 import {
   type AppsListParams,
   checkSchema,

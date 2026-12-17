@@ -9,8 +9,8 @@ import {
 import { expect, it } from "vitest";
 import { AdbBackend } from "./adb-backend.ts";
 import { AppLink, resolveSession } from "./app-link.ts";
+import { MUSED_VERSION } from "./client.ts";
 import { Registry } from "./registry.ts";
-import { MUSED_VERSION } from "./server.ts";
 import { parseRunningApps, parseSimulators, SimctlBackend } from "./simctl-backend.ts";
 
 it("lists booted iOS devices by UDID, runtime version and model, independent of custom names", () => {

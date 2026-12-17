@@ -1,6 +1,3 @@
-import { PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
-import { MUSED_VERSION } from "./server.ts";
-
 export {
   AdbBackend,
   type DeviceDiscoveryBackend,
@@ -12,6 +9,7 @@ export {
   TrackDevicesParser,
 } from "./adb-backend.ts";
 export { AppLink, type AppLinkOptions } from "./app-link.ts";
+export { getDaemonMetadata, MUSED_VERSION } from "./client.ts";
 export { formatRemainingDuration, parseDurationMs } from "./duration.ts";
 export { findNodes } from "./find.ts";
 export {
@@ -23,7 +21,7 @@ export {
 export { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
 export { RefSpace } from "./ref-space.ts";
 export { type AppSummaryView, type ConnectedApp, Registry } from "./registry.ts";
-export { MUSED_VERSION, MusedServer, type MusedServerOptions } from "./server.ts";
+export { MusedServer, type MusedServerOptions } from "./server.ts";
 export { SimctlBackend } from "./simctl-backend.ts";
 export {
   buildDisplayTree,
@@ -35,10 +33,3 @@ export {
   type TreeSnapshot,
   truncateText,
 } from "./tree-service.ts";
-
-export function getDaemonMetadata(): { version: string; protocol: number } {
-  return {
-    version: MUSED_VERSION,
-    protocol: PROTOCOL_VERSION,
-  };
-}

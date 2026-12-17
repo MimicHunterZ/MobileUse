@@ -18,7 +18,7 @@ it.each(["timeout", "abort"])(
     const scan = new Promise<void>((resolve) => {
       finishScan = resolve;
     });
-    const scanApps = vi.fn(() => scan);
+    const scanInputApps = vi.fn(() => scan);
     const resolveApp = vi.fn();
     const tap = vi.fn<InputBackend["tap"]>(async (device, point, _screen, _ms, submit) => {
       submit();
@@ -36,7 +36,7 @@ it.each(["timeout", "abort"])(
         }),
         resolveApp,
       },
-      { scanApps },
+      { scanInputApps },
       { resolve: vi.fn() },
       {
         platform: "android",
@@ -50,7 +50,7 @@ it.each(["timeout", "abort"])(
       .run({ ...params, target: { ref: 1 } }, 50, controller.signal)
       .catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(0);
-    expect(scanApps).toHaveBeenCalledWith("dev");
+    expect(scanInputApps).toHaveBeenCalledWith("dev");
     if (mode === "abort") controller.abort(new RpcProtocolError("DISCONNECTED", "Client left"));
     await vi.advanceTimersByTimeAsync(mode === "timeout" ? 50 : 0);
 

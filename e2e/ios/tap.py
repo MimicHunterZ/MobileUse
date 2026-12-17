@@ -39,8 +39,13 @@ def helper_pid(muse, device):
     return int(pid)
 
 
+def check_orientation(probe, expected):
+    probe.stdin.write(b"?")
+    probe.stdin.flush()
+    assert probe.stdout.read(1) == expected
+
+
 def check_transport(helper, device, portrait):
-    assert output("xcrun", "simctl", "spawn", device, helper.with_name("muse-orientation")) == "4"
     with subprocess.Popen([helper, output("xcode-select", "-p"), device],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
         def request(line):
@@ -88,7 +93,10 @@ def main(devices, command, helper_path):
 
         for i, device in enumerate(devices):
             entry, target = hosts[device]
-            assert output("xcrun", "simctl", "spawn", device, helper_path.with_name("muse-orientation")) == "1"
+            probe = stack.enter_context(subprocess.Popen(
+                ["xcrun", "simctl", "spawn", device, helper_path.with_name("muse-orientation")],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+            check_orientation(probe, b"1")
             tap(muse, device, *target[:2])
             helper = helper_pid(muse, device)
             check(muse, hosts[devices[1-i]][1], 90 if i else 0, 5 if i else 0)
@@ -98,6 +106,8 @@ def main(devices, command, helper_path):
             assert frozen["snapshotId"] == snapshot["snapshotId"]
             error = muse("tap", f'{snapshot["screen"]["width"]},0', *target, exit_code=2)
             assert error["code"] == "INVALID_ARGS" and error["data"]["delivery"] == "not_sent", error
+            error = muse("tap", "300,570", *target[:2], "--app", f"{bundle}:{entry['pid'] + 1}", exit_code=3)
+            assert error["code"] == "NOT_FOUND" and error["data"]["delivery"] == "not_sent", error
             error = muse("tap", "@1", *target, exit_code=6)
             assert error["code"] == "UNSUPPORTED" and error["data"]["delivery"] == "not_sent", error
             check(muse, target, 0, 2)
@@ -105,6 +115,9 @@ def main(devices, command, helper_path):
                 os.kill(entry["pid"], signal.SIGUSR1)
                 time.sleep(1)
             check(muse, target, 90, 2)
+            check_orientation(probe, b"4")
+            probe.stdin.close()
+            assert probe.wait() == 0
             tap(muse, device, *target)
             check(muse, target, 90, 3)
             assert helper_pid(muse, device) == helper

@@ -125,7 +125,9 @@ Android 复用 adb。iOS 模拟器输入由 [SimulatorInput](../../packages/muse
 
 CoreSimulator 是多套 Xcode 共享的系统组件。辅助程序从进程中提供 `SimDevice` 的框架读取 `CFBundleVersion`，按数字比较版本。根据 [idb 的传输选择依据](https://github.com/facebook/idb/blob/main/FBSimulatorControl/HID/SimulatorHIDTransportSelection.swift)，从 1155.4 起 Indigo 可能确认发送却丢弃触摸。仅当版本低于 1155.4 且当前 Xcode 的 SimulatorKit 提供所需的 Indigo 服务时才启用输入。版本缺失、达到该阈值或服务不可用时，在发送前返回 `UNSUPPORTED`。[DTUHID 接入与跨版本验证](https://github.com/MimicHunterZ/MobileUse/issues/59)单独跟踪。
 
-坐标点击从主屏读取物理尺寸和当前界面方向，无需 SDK。CoreSimulator 的 `uiOrientation` 为 0 表示方向未知。此时通过 `simctl spawn` 在指定模拟器中运行随包提供的[方向查询程序](../../packages/mused/native/orientation.c)，读取 SpringBoard 的活动界面方向，并转换为主屏的方向枚举。查询程序不加入目标 App。若仍无法确认方向，停止发送。指定 App 时沿用模拟器前台 SDK 会话，按 UDID、包名和 PID 确认归属，提交前复核连接。辅助程序在按下前检查启动时间、屏幕参数和截止时间，再将当前方向的全屏 px 转换为固定方向的归一化 HID 坐标。窗口偏移已包含在屏幕坐标内。辅助程序收到按下和抬起两次传输确认后才返回成功。可能已按下时不重试。
+坐标点击从主屏读取物理尺寸和当前界面方向，无需 SDK。CoreSimulator 的 `uiOrientation` 为 0 表示方向未知。此时辅助程序按需通过 `simctl spawn` 在指定模拟器中启动[方向查询程序](../../packages/mused/native/orientation.c)，通过管道复用同一进程。每次请求都重新读取 SpringBoard 的活动界面方向并转换为主屏的方向枚举。管道关闭后查询进程退出。若无法确认方向，停止发送。
+
+指定 App 时仍扫描模拟器的 SDK 端口，按 UDID、包名和 PID 确认新会话归属，提交前复核连接。锁定设备上的连续输入无需逐次调用 `simctl list`。发现未登记的模拟器或目标设备没有应用连接时刷新设备列表。辅助程序在按下前检查启动时间、屏幕参数和截止时间，再将当前方向的全屏 px 转换为固定方向的归一化 HID 坐标。窗口偏移已包含在屏幕坐标内。辅助程序收到按下和抬起两次传输确认后才返回成功。可能已按下时不重试。
 
 | 框架 | 采集与归一化责任 |
 |---|---|

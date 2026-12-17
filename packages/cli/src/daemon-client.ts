@@ -2,7 +2,11 @@ import { spawn } from "node:child_process";
 import { closeSync, openSync, statSync, unlinkSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
-import { ensureMuseHome, type MusePaths, resolveMusePaths } from "@mimichunterz/mobileuse-mused";
+import {
+  ensureMuseHome,
+  type MusePaths,
+  resolveMusePaths,
+} from "@mimichunterz/mobileuse-mused/client";
 import {
   type CliHelloParams,
   DaemonMethod,

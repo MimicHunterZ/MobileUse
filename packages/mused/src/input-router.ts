@@ -47,7 +47,7 @@ export class InputRouter {
   constructor(
     private readonly locks: LockManager,
     private readonly registry: Pick<Registry, "getDevice" | "resolveApp">,
-    private readonly appLink: Pick<AppLink, "scanApps">,
+    private readonly appLink: Pick<AppLink, "scanInputApps">,
     private readonly resolver: TargetResolver,
     ...backends: (InputBackend | undefined)[]
   ) {
@@ -179,7 +179,7 @@ export class InputRouter {
       signal.addEventListener("abort", onAbort, { once: true });
     });
     try {
-      await Promise.race([this.appLink.scanApps(deviceId), cancelled]);
+      await Promise.race([this.appLink.scanInputApps(deviceId), cancelled]);
     } finally {
       signal.removeEventListener("abort", onAbort);
     }
