@@ -31,14 +31,14 @@ def raw_tree_output(args):
 
 
 @contextmanager
-def muse_cli(*, verify_snapshots=True):
+def muse_cli(*, verify_snapshots=True, command=("node", CLI)):
     with tempfile.TemporaryDirectory(prefix="muse-ios-", dir="/tmp") as home:
         env = dict(os.environ, MUSE_HOME=home)
         for key in ("MUSE_DEVICE", "MUSE_APP", "MUSE_LOCK"):
             env.pop(key, None)
 
         def muse(*args, exit_code=0):
-            result = subprocess.run(["node", CLI, *args], env=env, stdout=subprocess.PIPE, text=True)
+            result = subprocess.run([*command, *args], env=env, stdout=subprocess.PIPE, text=True)
             assert result.returncode == exit_code, (args, result.returncode, result.stdout)
             if exit_code == 0 and raw_tree_output(args):
                 return result.stdout

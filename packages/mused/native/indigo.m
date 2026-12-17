@@ -1,0 +1,162 @@
+#import <Foundation/Foundation.h>
+#import <dlfcn.h>
+#import <unistd.h>
+#import <signal.h>
+
+@protocol Screen
+- (unsigned)uiOrientation;
+- (CGSize)pixelSize;
+@end
+
+@protocol Display
+- (id<Display>)state;
+- (unsigned short)displayClass;
+- (id<Screen>)screenProperties;
+@end
+
+@protocol Port
+- (NSString *)portIdentifier;
+- (id<Display>)descriptor;
+@end
+
+@interface NSObject (Simulator)
++ (id)sharedServiceContextForDeveloperDir:(NSString *)path error:(NSError **)error;
+- (id)defaultDeviceSetWithError:(NSError **)error;
+- (NSDictionary *)devicesByUDID;
+- (NSString *)stateString;
+- (NSDate *)lastBootedAt;
+- (id)io;
+- (NSArray *)ioPorts;
+- (instancetype)initWithDevice:(id)device error:(NSError **)error;
+- (void)sendWithMessage:(void *)message freeWhenDone:(BOOL)release
+        completionQueue:(dispatch_queue_t)queue completion:(void (^)(NSError *))reply;
+@end
+
+typedef void *(*TouchBuilder)(CGPoint *, CGPoint *, unsigned, NSUInteger, CGSize, unsigned);
+typedef struct { double width, height; unsigned rotation; } Viewport;
+
+static BOOL readViewport(id device, Viewport *screen) {
+    if (![[device stateString] isEqual:@"Booted"]) return NO;
+    for (id<Port> port in [[device io] ioPorts]) {
+        if (![port.portIdentifier isEqual:@"com.apple.framebuffer.display"]) continue;
+        id<Display> display = port.descriptor;
+        if (display.state.displayClass != 0) continue;
+        id<Screen> properties = display.screenProperties;
+        CGSize size = properties.pixelSize;
+        if (!(size.width > 0 && size.height > 0)) return NO;
+        switch (properties.uiOrientation) {
+            case 1: *screen = (Viewport){size.width, size.height, 0}; break;
+            case 2: *screen = (Viewport){size.width, size.height, 180}; break;
+            case 3: *screen = (Viewport){size.height, size.width, 270}; break;
+            case 4: *screen = (Viewport){size.height, size.width, 90}; break;
+            default: return NO;
+        }
+        return YES;
+    }
+    return NO;
+}
+
+static CGPoint normalizedPoint(Viewport screen, double x, double y) {
+    x /= screen.width;
+    y /= screen.height;
+    switch (screen.rotation) {
+        case 90: return CGPointMake(1 - y, x);
+        case 180: return CGPointMake(1 - x, 1 - y);
+        case 270: return CGPointMake(y, 1 - x);
+        default: return CGPointMake(x, y);
+    }
+}
+
+static BOOL sendEvent(id client, void *message, dispatch_time_t deadline) {
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block BOOL success = NO;
+    [client sendWithMessage:message freeWhenDone:YES completionQueue:dispatch_get_global_queue(0, 0)
+                completion:^(NSError *error) {
+        success = error == nil;
+        dispatch_semaphore_signal(done);
+    }];
+    return dispatch_semaphore_wait(done, deadline) == 0 && success;
+}
+
+static volatile sig_atomic_t stopping;
+static void stopAfterRelease(int signum) {
+    stopping = signum;
+}
+
+static int serve(NSString *developer, NSUUID *udid) {
+    if (!udid || !dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW)) return 1;
+    // CoreSimulator is shared across Xcode installations. From 1155.4 Indigo may ACK dropped touches.
+    Class deviceClass = NSClassFromString(@"SimDevice");
+    if (!deviceClass) return 1;
+    NSString *version = [NSBundle bundleForClass:deviceClass].infoDictionary[@"CFBundleVersion"];
+    if (!version.length || [version compare:@"1155.4" options:NSNumericSearch] != NSOrderedAscending) return 1;
+    NSString *path = [developer stringByAppendingPathComponent:@"Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit"];
+    void *kit = dlopen(path.fileSystemRepresentation, RTLD_NOW);
+    if (!kit) return 1;
+    TouchBuilder touch = dlsym(kit, "IndigoHIDMessageForMouseNSEvent");
+    id context = [NSClassFromString(@"SimServiceContext") sharedServiceContextForDeveloperDir:developer error:NULL];
+    id set = [context defaultDeviceSetWithError:NULL];
+    id device = [set devicesByUDID][udid];
+    if (!touch || !device) return 1;
+    id client = nil;
+    NSDate *boot = nil;
+
+    char *line = NULL;
+    size_t capacity = 0;
+    while (getline(&line, &capacity, stdin) > 0) @autoreleasepool {
+        Viewport screen;
+        if (!readViewport(device, &screen)) return 1;
+        if (strcmp(line, "screen\n") == 0) {
+            if (![boot isEqual:[device lastBootedAt]]) {
+                boot = [device lastBootedAt];
+                client = [[NSClassFromString(@"SimulatorKit.SimDeviceLegacyHIDClient") alloc]
+                          initWithDevice:device error:NULL];
+                if (!boot || ![client respondsToSelector:@selector(sendWithMessage:freeWhenDone:completionQueue:completion:)]) return 1;
+            }
+            printf("%.0f %.0f %u\n", screen.width, screen.height, screen.rotation);
+            continue;
+        }
+        Viewport expected;
+        double x, y, deadlineMs;
+        if (sscanf(line, "tap %lf %lf %u %lf %lf %lf", &expected.width, &expected.height,
+                   &expected.rotation, &x, &y, &deadlineMs) != 6) return 1;
+        if (![boot isEqual:[device lastBootedAt]] || expected.width != screen.width || expected.height != screen.height ||
+            expected.rotation != screen.rotation ||
+            !(x >= 0 && y >= 0 && x < screen.width && y < screen.height)) {
+            puts("changed");
+            continue;
+        }
+        double remaining = deadlineMs / 1000 - NSDate.date.timeIntervalSince1970;
+        if (remaining <= 0) {
+            puts("expired");
+            continue;
+        }
+        dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC));
+        CGPoint point = normalizedPoint(screen, x, y);
+        void *down = touch(&point, NULL, 0x32, 1, CGSizeMake(1, 1), 0);
+        if (!down) return 1;
+        // A timed-out caller may terminate the helper between down and up.
+        signal(SIGTERM, stopAfterRelease);
+        BOOL pressed = sendEvent(client, down, deadline);
+        if (pressed) usleep(50000);
+        void *up = touch(&point, NULL, 0x32, 2, CGSizeMake(1, 1), 0);
+        if (!up || !sendEvent(client, up, deadline) || !pressed) return 1;
+        signal(SIGTERM, SIG_DFL);
+        if (stopping) return 1;
+        puts("sent");
+    }
+    free(line);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3) return 1;
+    setbuf(stdout, NULL);
+    @autoreleasepool {
+        @try {
+            return serve(@(argv[1]), [[NSUUID alloc] initWithUUIDString:@(argv[2])]);
+        } @catch (NSException *exception) {
+            return 1;
+        }
+    }
+}

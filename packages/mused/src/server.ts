@@ -114,10 +114,11 @@ export class MusedServer {
     this.registry = new Registry(this.paths.artifactsDir);
     this.locks = new LockManager();
     const backend = options.backend ?? new AdbBackend();
+    const simulators =
+      !options.backend && process.platform === "darwin" ? new SimctlBackend() : undefined;
     this.appLink = new AppLink(backend, this.registry, {
       daemonVersion: MUSED_VERSION,
-      simulators:
-        !options.backend && process.platform === "darwin" ? new SimctlBackend() : undefined,
+      simulators,
     });
     this.input = new InputRouter(
       this.locks,
@@ -125,6 +126,7 @@ export class MusedServer {
       this.appLink,
       new SnapshotResolver(this.registry),
       backend.input,
+      simulators?.input,
     );
     this.onStopRequested = options.onStopRequested;
   }

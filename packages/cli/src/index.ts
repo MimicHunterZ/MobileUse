@@ -217,7 +217,7 @@ export async function runCli(
                 "unlock [--force]",
                 "locks",
                 "tree [@ref] [--full] [--depth N] [--format yaml|json|text]",
-                "tap <@ref|x,y> (Android, px)",
+                "tap <@ref|x,y> (Android), tap x,y (iOS Simulator), px",
                 "find [text] [--class C] [--id ID] [--exact]",
               ],
             },

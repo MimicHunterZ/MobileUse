@@ -13,6 +13,20 @@ final class Geometry: UIResponder, UIApplicationDelegate {
     }
 }
 
+private final class TapWindow: UIWindow {
+    private var taps: [String] = []
+
+    override func sendEvent(_ event: UIEvent) {
+        super.sendEvent(event)
+        guard let screen = windowScene?.screen, event.type == .touches else { return }
+        for touch in event.allTouches ?? [] where touch.phase == .ended {
+            let point = convert(touch.location(in: self), to: screen.coordinateSpace)
+            taps.append("\(Int(point.x.rounded())),\(Int(point.y.rounded()))")
+            accessibilityValue = taps.joined(separator: " ")
+        }
+    }
+}
+
 final class GeometryScene: UIResponder, UIWindowSceneDelegate, UITableViewDataSource {
     var window: UIWindow?
     private let scroll = UIScrollView(frame: CGRect(x: 32, y: 8, width: 200, height: 80))
@@ -23,7 +37,8 @@ final class GeometryScene: UIResponder, UIWindowSceneDelegate, UITableViewDataSo
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
-        let window = UIWindow(windowScene: scene)
+        let window = UserDefaults.standard.bool(forKey: "recordTaps")
+            ? TapWindow(windowScene: scene) : UIWindow(windowScene: scene)
         let controller = UIViewController()
         window.rootViewController = controller
         window.accessibilityIdentifier = "offset"

@@ -185,3 +185,24 @@ gradle -p e2e/compose assembleDebug
 MUSE_E2E_DEVICE=emulator-5554 MUSE_E2E_APK=e2e/compose/build/outputs/apk/debug/compose-tap-debug.apk \
   pnpm exec vitest run --config e2e/vitest.config.ts -t 'Compose tap'
 ```
+
+## iOS 模拟器坐标点击接入验证
+
+2026-12-17，基线 `105ddee`，Xcode 26.6。按 [#44](https://github.com/MimicHunterZ/MobileUse/issues/44) 运行[双模拟器验收](../../e2e/ios/tap.py)。测试脚本用 Python 调用 CLI，CLI 与守护进程的 `PATH` 仅提供 Node 和 xcrun。示例常规启动，加锁后先按设备点击，再限定应用。两端在旋转和连续输入期间保持 PID，复用同一份快照时仍能展开原引用。另一台模拟器没有新增回调。
+
+| 单次实测，单位 ms | iOS 16.0 · iPhone 14 Pro | iOS 26.5 · iPhone 17 Pro |
+|---|---:|---:|
+| 指定手势时长 | 50 | 50 |
+| 辅助程序已连接，从写入到收到抬起确认 | 51 | 55 |
+| 首次 CLI 点击，仅指定设备锁 | 311 | 212 |
+| 复用进程，限定应用，竖屏 / 横屏 | 221 / 241 | 217 / 206 |
+| 强制结束空闲辅助进程后，下一次 CLI 点击 | 301 | 279 |
+| 模拟器重启并重新启动示例后，首次 CLI 点击 | 590 | 1699 |
+
+3 倍屏和偏移窗口下，竖屏与横屏 `rotation=90` 的 `300,570` px 均由示例窗口记录为屏幕位置 `100,190` pt。首次测试用手势识别器读到窗口原点，改用 UIKit 原始抬起事件独立核对。历史原型在 iOS 16 将横屏方向反转时，实际落在 `752,203` pt。正式辅助程序遇到旧方向或已过截止时间时未产生触摸。模拟器关闭并刷新设备列表后，CLI 返回 `DISCONNECTED` 和 `not_sent`。初次重启验收预设竖屏，iOS 26.5 恢复了横屏。改为读取重启后实际方向，复测两端均在同一屏幕坐标收到一次抬起。
+
+另外用缺少辅助程序的隔离构建验证，CLI 返回 `UNSUPPORTED` 和 `not_sent`。在 iOS 16.0 的已连接辅助进程上设置 `--timeout 40ms`，CLI 返回 `TIMEOUT` 和 `unknown`，示例新增一次抬起，下一条点击仍只新增一次。
+
+### 安装后的坐标点击
+
+2026-12-17，在 Apple Silicon、macOS 26.5、Xcode 26.6、CoreSimulator 1051.55 上运行[安装验收](../../e2e/ios/package_tap.py)。四个工作区包经 `pnpm pack` 打包后，在临时目录离线执行 npm 安装，禁用安装脚本。安装后的 `muse` 和 `muse-indigo` 均可执行，后者的 Mach-O 最低部署版本为 15.6。用这份安装产物在 iOS 16.0、26.5 上通过上述双模拟器验收，包括辅助进程中断与模拟器重启后的真实触摸。macOS 15 上的运行验证由[独立 CI 作业](../../.github/workflows/ci.yml)执行，部署版本检查与实际运行结果分开记录。

@@ -1,6 +1,6 @@
 # UI 操作架构
 
-[ADR 0013](../adr/0013-snapshot-target-resolution.md) 确定按引用操作从当前完整快照定位，`mused` 统一选点，设备后端负责发送。Android 已支持[坐标与引用点击](../commands/tap.md)。操作不刷新快照。其他手势、iOS 发送和可选接收观测尚未接入。命令见 [CLI](../cli.md#基础-ui-操作设计)，实施顺序见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
+[ADR 0013](../adr/0013-snapshot-target-resolution.md) 确定按引用操作从当前完整快照定位，`mused` 统一选点，设备后端负责发送。Android 已支持[坐标与引用点击](../commands/tap.md)。iOS 模拟器已支持坐标点击。操作不刷新快照。其他手势、iOS 引用点击和可选接收观测尚未接入。命令见 [CLI](../cli.md#基础-ui-操作设计)，实施顺序见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
 
 ## Android 实现
 
@@ -121,7 +121,11 @@ sequenceDiagram
 
 ## 4. 设备后端与框架扩展
 
-Android 复用 adb。iOS 模拟器规划独立 macOS 辅助程序按 UDID 连接 HID 服务，手势期间保持连接。运行时不依赖 idb、其伴随服务或 Python。Xcode 26.6 已用 Indigo 做原型，Xcode 27 的 DTUHID 和真机 WDA、iOS 27 及以上的 CoreDevice HID 路径另行验证。
+Android 复用 adb。iOS 模拟器输入由 [SimulatorInput](../../packages/mused/src/simulator-input.ts) 按 UDID 启动并复用[原生辅助程序](../../packages/mused/native/indigo.m)。模拟器从设备列表消失或守护进程停止时关闭对应进程。连接中断后，下一条命令重新建立连接。运行时无需 idb、其伴随服务或 Python。
+
+CoreSimulator 是多套 Xcode 共享的系统组件。辅助程序从进程中提供 `SimDevice` 的框架读取 `CFBundleVersion`，按数字比较版本。根据 [idb 的传输选择依据](https://github.com/facebook/idb/blob/main/FBSimulatorControl/HID/SimulatorHIDTransportSelection.swift)，从 1155.4 起 Indigo 可能确认发送却丢弃触摸。仅当版本低于 1155.4 且当前 Xcode 的 SimulatorKit 提供所需的 Indigo 服务时才启用输入。版本缺失、达到该阈值或服务不可用时，在发送前返回 `UNSUPPORTED`。[DTUHID 接入与跨版本验证](https://github.com/MimicHunterZ/MobileUse/issues/59)单独跟踪。
+
+坐标点击从主屏读取物理尺寸和当前界面方向，无需 SDK。指定 App 时沿用模拟器前台 SDK 会话，按 UDID、包名和 PID 确认归属，提交前复核连接。辅助程序在按下前检查启动时间、屏幕参数和截止时间，再将当前方向的全屏 px 转换为固定方向的归一化 HID 坐标。窗口偏移已包含在屏幕坐标内。辅助程序收到按下和抬起两次传输确认后才返回成功。可能已按下时不重试。
 
 | 框架 | 采集与归一化责任 |
 |---|---|

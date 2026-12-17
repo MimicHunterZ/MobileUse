@@ -132,6 +132,7 @@ export class AppLink {
 
   public async stop(): Promise<void> {
     this.stopped = true;
+    this.simulators?.input.retainDevices([]);
     this.deviceWatch?.close();
     this.deviceWatch = undefined;
     for (const rpc of this.pending) rpc.close();

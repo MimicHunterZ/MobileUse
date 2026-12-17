@@ -1,6 +1,6 @@
 # `muse tap`
 
-持有 Android 设备锁后，按 View、Compose 节点引用或全屏截图坐标点击一次。坐标点击未指定应用时无需 SDK 或快照。
+持有设备锁后，Android 和 iOS 模拟器都可以按全屏截图坐标点击一次。Android 还支持 View、Compose 节点引用。坐标点击未指定应用时无需 SDK 或快照。
 
 ```bash
 export MUSE_LOCK=$(muse lock -d emulator-5554 | jq -er .data.lockId)
@@ -10,13 +10,21 @@ ref=$(muse find 登录 --exact | jq -er '.data.matches | select(length == 1) | .
 muse unlock
 ```
 
+iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。用 `muse devices` 获取已启动模拟器的 UDID。iOS 模拟器仅支持坐标，传入引用或[当前 CoreSimulator 和 Indigo 服务](../architecture/ui-input.md#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
+
+```bash
+export MUSE_LOCK=$(muse lock -d "$UDID" | jq -er .data.lockId)
+muse tap 300,570
+muse unlock
+```
+
 ## 目标与参数
 
 只接受一个目标。搜索条件留给 `find`。
 
 - `muse tap @12` 使用当前快照的完整树。已折叠或被深度参数省略的节点仍可操作。需要唯一的 App 和原快照所属的 SDK 连接。
 - `muse tap 540,1200` 使用全屏坐标，以当前方向的屏幕左上角为原点，单位为 px。横纵坐标可用非负整数或小数，必须分别小于屏幕宽度和高度。无需扣除系统栏或换算密度。
-- 支持[全局选项和环境变量](../cli.md#2-全局参数与环境变量)。`--app` 或 `MUSE_APP` 将操作限定到设备上已连接的 Debug App，可用 `muse apps` 返回的目标，多进程时指定 `<appId>:<pid>`。发送前检查焦点窗口归属。显式坐标保持原落点。
+- 支持[全局选项和环境变量](../cli.md#2-全局参数与环境变量)。`--app` 或 `MUSE_APP` 将操作限定到设备上已连接的 Debug App，可用 `muse apps` 返回的目标，多进程时指定 `<appId>:<pid>`。Android 在发送前检查焦点窗口归属。iOS 模拟器核对前台 SDK 会话和进程，系统弹窗仍可能接收输入。显式坐标保持原落点。
 - 当前不支持 `--trace`。额外参数、目标格式错误、越界、引用快照与设备的屏幕参数不符或准备期间方向与尺寸变化返回 `INVALID_ARGS`。设备锁无效返回 `LOCK_REQUIRED`，找不到应用返回 `NOT_FOUND`，多进程冲突返回 `AMBIGUOUS`，应用未处于前台返回 `APP_NOT_FOREGROUND`。参见[退出码](../cli.md#5-输出与退出码)。
 
 ## 快照定位
@@ -46,13 +54,22 @@ Compose 按钮、按钮内文字和内嵌 AndroidView 均可直接传入各自�
 
 | 字段 | 含义 |
 |---|---|
-| `data.delivery=sent` | adb 正常完成发送。`deviceId`、`via=adb` 和 `point` 给出设备、后端和实际提交的坐标。 |
+| `data.delivery=sent` | 设备后端完成发送。`deviceId` 和 `point` 给出设备和当前方向的全屏 px 坐标。Android 返回 `via=adb`，iOS 模拟器返回 `via=indigo`。 |
 | `error.data.delivery=not_sent` | 在提交前停止，未发送输入。 |
 | `error.data.delivery=unknown` | 无法确定是否送达。例如提交后超时或 RPC 回执丢失。先检查界面，避免重复点击。 |
 
 引用点击还返回原 `snapshotId` 和 `target`（例如 `@12`）。设备回执只确认输入命令的执行情况。当前不返回命中控件。点击无论成功或失败都保留[当前快照](tree.md#2-引用与文件)。`tree @ref` 和 `find` 仍能读取原内容。需要确认页面变化时执行无引用的 `muse tree`。应用断连仍按已有规则清理。
 
 ## 验证
+
+[iOS 坐标点击验收](../../e2e/ios/tap.py)需要两台已启动的 3 倍屏测试模拟器。脚本安装 Geometry 示例，验证窗口偏移、旋转、进程隔离和连续输入，随后分别重启这两台模拟器验证恢复。
+
+```bash
+pnpm run build
+python3 -B e2e/ios/package_tap.py "$IOS16_UDID" "$IOS26_UDID"
+```
+
+发布前应在 Apple Silicon Mac 上构建并打包。Linux 构建不生成 `muse-indigo`。[安装验收](../../e2e/ios/package_tap.py)将四个 npm 包安装到独立临时目录，检查可执行权限和最低部署版本，用安装后的 `muse` 和辅助程序运行上述测试。直接验证工作区构建时使用相同参数运行 `e2e/ios/tap.py`。
 
 [遮挡示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。窗口切换场景用 Activity 按下记录和 Dialog、PopupWindow 的触摸记录确认点击由当时的上层窗口接收。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[快照定位验证](../research/ui-input.md#android-快照定位与选点验证)。
 

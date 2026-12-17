@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { DiscoveredDevice } from "./adb-backend.ts";
+import { SimulatorInput } from "./simulator-input.ts";
 
 const execFileAsync = promisify(execFile);
 const XCRUN_TOOL_UNAVAILABLE = 72;
@@ -44,6 +45,7 @@ export function parseRunningApps(listing: string): Map<number, string> {
 }
 
 export class SimctlBackend {
+  readonly input = new SimulatorInput();
   private readonly runningApps = new Map<string, Promise<Map<number, string>>>();
 
   public listRunningApps(udid: string): Promise<Map<number, string>> {
@@ -63,7 +65,9 @@ export class SimctlBackend {
       const { stdout } = await execFileAsync("xcrun", ["simctl", "list", "--json"], {
         maxBuffer: Number.POSITIVE_INFINITY,
       });
-      return parseSimulators(stdout);
+      const devices = parseSimulators(stdout);
+      this.input.retainDevices(devices);
+      return devices;
     } catch (error) {
       if (
         error instanceof Error &&

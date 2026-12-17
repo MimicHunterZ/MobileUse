@@ -42,13 +42,17 @@ export interface InputBackend {
 }
 
 export class InputRouter {
+  private readonly backends: InputBackend[];
+
   constructor(
     private readonly locks: LockManager,
     private readonly registry: Pick<Registry, "getDevice" | "resolveApp">,
     private readonly appLink: Pick<AppLink, "scanApps">,
     private readonly resolver: TargetResolver,
-    private readonly backend: InputBackend | undefined,
-  ) {}
+    ...backends: (InputBackend | undefined)[]
+  ) {
+    this.backends = backends.filter((backend) => backend !== undefined);
+  }
 
   public async run(
     params: InputParams,
@@ -97,7 +101,7 @@ export class InputRouter {
               "INTERNAL",
               error instanceof Error ? error.message : String(error),
             );
-      throw new RpcProtocolError(cause.code, cause.message, { ...cause.data, delivery });
+      throw new RpcProtocolError(cause.code, cause.message, { delivery, ...cause.data });
     } finally {
       clearTimeout(timer);
     }
@@ -114,9 +118,12 @@ export class InputRouter {
     if (device?.state !== "online") {
       throw new RpcProtocolError("DISCONNECTED", `Device ${deviceId} is not online`);
     }
-    const backend = this.backend;
-    if (backend?.platform !== device.platform) {
+    const backend = this.backends.find((candidate) => candidate.platform === device.platform);
+    if (!backend) {
       throw new RpcProtocolError("UNSUPPORTED", `No input backend for ${deviceId}`);
+    }
+    if ("ref" in params.target && device.platform === "ios") {
+      throw new RpcProtocolError("UNSUPPORTED", "Simulator tap requires screen coordinates");
     }
     const check = () => {
       checkActive();

@@ -53,6 +53,35 @@ jobs:
       - name: Verify single-module Swift compilation including the Flutter bridge
         run: flutter precache --ios && bash scripts/check-flutter-bridge.sh ios
 
+  ios-input:
+    name: iOS Simulator / installed npm packages
+    runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+      - name: Test installed CLI with preinstalled iOS runtimes
+        run: |
+          xcodebuild -version
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/Info.plist
+          devices=$(xcrun simctl list devices available --json)
+          device_id() {
+            jq -er --arg runtime "com.apple.CoreSimulator.SimRuntime.iOS-$1" --arg name "$2" \
+              '.devices[$runtime][] | select(.name == $name) | .udid' <<<"$devices"
+          }
+          older=$(device_id 18-5 "iPhone 16 Pro")
+          newer=$(device_id 26-0 "iPhone 17 Pro")
+          xcrun simctl bootstatus "$older" -b
+          xcrun simctl bootstatus "$newer" -b
+          python3 -Bu e2e/ios/package_tap.py "$older" "$newer"
+
   flutter:
     name: Flutter SDK & Android Bridge
     runs-on: ubuntu-latest

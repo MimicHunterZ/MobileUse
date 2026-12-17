@@ -298,7 +298,7 @@ export type InputParams = Static<typeof InputParamsSchema>;
 
 const receipt = {
   deviceId: Type.String(),
-  via: Type.Literal("adb"),
+  via: Type.Union([Type.Literal("adb"), Type.Literal("indigo")]),
   delivery: Type.Literal("sent"),
   point: coordinate,
 };
