@@ -81,9 +81,7 @@ jobs:
           older=$(device_id 18-5 "iPhone 16 Pro")
           newer=$(device_id 26-0 "iPhone 17 Pro")
           xcrun simctl bootstatus "$older" -b
-          echo screen | packages/mused/dist/muse-indigo "$(xcode-select -p)" "$older"
           xcrun simctl bootstatus "$newer" -b
-          echo screen | packages/mused/dist/muse-indigo "$(xcode-select -p)" "$newer"
           python3 -Bu e2e/ios/package_tap.py "$older" "$newer"
 
   flutter:

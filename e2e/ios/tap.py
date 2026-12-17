@@ -87,7 +87,14 @@ def main(devices, command, helper_path):
 
         for i, device in enumerate(devices):
             entry, target = hosts[device]
-            tap(muse, device, *target[:2])
+            try:
+                tap(muse, device, *target[:2])
+            except AssertionError:
+                for udid, (_, args) in hosts.items():
+                    print(udid, "SDK", muse("tree", "--format", "json", "--full", *args)["screen"])
+                    subprocess.run([helper_path, output("xcode-select", "-p"), udid],
+                                   input="screen\n", text=True)
+                raise
             helper = helper_pid(muse, device)
             check(muse, hosts[devices[1-i]][1], 90 if i else 0, 5 if i else 0)
             snapshot = check(muse, target, 0, 1)

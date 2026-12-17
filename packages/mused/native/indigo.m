@@ -51,12 +51,15 @@ static BOOL readViewport(id device, Viewport *screen) {
         id<Screen> properties = display.screenProperties;
         CGSize size = properties.pixelSize;
         if (!(size.width > 0 && size.height > 0)) return unavailable(@"Empty display size");
-        switch (properties.uiOrientation) {
+        unsigned orientation = properties.uiOrientation;
+        switch (orientation) {
             case 1: *screen = (Viewport){size.width, size.height, 0}; break;
             case 2: *screen = (Viewport){size.width, size.height, 180}; break;
             case 3: *screen = (Viewport){size.height, size.width, 270}; break;
             case 4: *screen = (Viewport){size.height, size.width, 90}; break;
-            default: return unavailable(@"Unknown display orientation");
+            default:
+                return unavailable([NSString stringWithFormat:@"Unknown display orientation %u (%.0fx%.0f)",
+                                    orientation, size.width, size.height]);
         }
         return YES;
     }
