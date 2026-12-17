@@ -69,6 +69,8 @@ sequenceDiagram
 
 **遮挡。** 采集器独立登记触摸监听器、手势处理器和吸收触摸的绘制对象。对可见控件的可见矩形中心调用 `hitTestInView`。路径缺少目标绘制对象时，在与目标的共同祖先之前查找遮挡者。直接命中时写入 `visibility.byId` 和 `inferred: false`。吸收触摸的 `RenderAbsorbPointer` 自身不加入路径，按首个命中对象与子对象的空间关系推断，标记 `inferred: true`。透明控件和禁用控件即使没有动作也可拦截触摸。中心点落空且找不到遮挡者时不标记遮挡。见[原型对照](../research/flutter.md#9-控件能力动作归属与触摸命中)。
 
+**原生子控件的遮挡。** 挂载点中心的 `blocked` 仅描述该点。采集时，Dart 在挂载点与 Flutter 候选遮挡区域的交集中心检查命中路径，同一快照内复用同坐标的结果。若上层只覆盖候选区域的一部分，继续检查剩余矩形，避免遗漏中心重合的下层遮挡者。命中路径仍包含挂载点时，该点可穿透。对加入路径的 `translucent` 监听器，采集时按局部命中测试的返回值排除只观察事件的监听器。宿主在所属引擎内解析遮挡者编号，用裁剪后的屏幕范围与具体原生后代求交，写入 `ext.touch.blockerIds`。该过程复用原有快照回包，无需向 Dart 查询每个原生后代。点击时沿用[统一选点规则](ui-input.md)。
+
 Android 和 iOS 统一保留完整的 `bounds`。普通节点部分露出时，Dart 也通过 `ext.clipRect` 传递裁剪。宿主将其映射到屏幕，与原生视口及节点边界求交，把有效范围写入 `ext.touch.clip`。合并后移除局部裁剪，`mused` 只对 pt 记录换算一次。引用点击直接复用[统一选点](ui-input.md#选点和坐标)及宿主输入后端。
 
 ## 4. Android 回填
@@ -91,7 +93,7 @@ Flutter 的快照编号绑定解码后的节点，未建立到实时 Dart Elemen
 2. 遍历时通过 `ctx.deferReply` 立即发出 `snapshot(unit: "pt", flat: true)` 请求。Dart 按前序发送带 `parentId` 的扁平节点表，[FlutterSnapshotDecoder](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterSnapshotDecoder.swift) 在工作线程逆序重建子树并恢复兄弟顺序，JSON 嵌套深度与 Element 树深度无关。取消时结束通道等待，迟到的回包不再触发解码。
 3. 回到主线程，检查采集仍有效、宿主仍在窗口内且引擎未更换。按显式栈预注册全部 Dart 节点虚拟句柄，再将局部 `pt` 矩形经 `host.convert(_:to:screenSpace)` 映射到屏幕 `pt`，换算 `visibility.byId` 并按宿主裁剪区更新可见性。`includeHidden=false` 时，解码阶段移除隐藏子树，回填阶段清除指向已过滤遮挡者的 `blocked` 标记。
 4. 通过薄 ObjC 层 [MobileUseFlutterObjC.m](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/MobileUseFlutterObjC/MobileUseFlutterObjC.m) 在 `+load`（并在插件注册时幂等兜底）拦截 `FlutterPlatformViewsController` 的 `registerViewFactory:withId:gestureRecognizersBlockingPolicy:`，用代理包装公开协议 `FlutterPlatformViewFactory`（透传可选 `createArgsCodec`），在 `createWithFrame:viewIdentifier:arguments:` 中按 controller 关联的弱引用表记录 `viewId -> FlutterPlatformView`，并在 `onDispose:result:` 与 `reset` 时清理记录。查询时只读读取该表，不调用带写入副作用的 `platformViewForId:`，也不触碰引擎私有 C++ 容器。每个挂载点内按实例去重，双引擎同为 ID 0 时相互隔离。
-5. 当 `UiKitView` 滑出视口外时，Flutter iOS 引擎会将内嵌 `UIView` 移出窗口层级（`window == nil`），直接转换坐标会归零且未布局子视图宽高为 0。回填时将映射后的屏幕矩形作为 `TraversalContext.mountedFrame` 传入，并将挂载点的 `offscreen` / `blocked` 状态向原生后代传播。
+5. 当 `UiKitView` 滑出视口外时，Flutter iOS 引擎会将内嵌 `UIView` 移出窗口层级（`window == nil`），直接转换坐标会归零且未布局子视图宽高为 0。回填时将映射后的屏幕矩形作为 `TraversalContext.mountedFrame` 传入，并将挂载点的 `offscreen` 状态向原生后代传播。原生子树保留 UIKit 遮挡检测。
 6. 对可见 Flutter 节点以宿主 `FlutterView` 为 owner 登记到 [Occlusion](../../sdk/ios/Sources/MobileUseUIKit/Occlusion.swift)，在全部延迟子树缝合后统一执行 `windowHitTest`，检出原生兄弟视图或更高层级 `UIWindow` 对 Flutter 节点的遮挡。
 
 ## 6. 验收

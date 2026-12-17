@@ -30,6 +30,18 @@ class MainActivity : FlutterActivity() {
             content.getChildAt(0).layoutParams = FrameLayout.LayoutParams(-1, half)
             attachExtra("dual-B")
         }
+        if (scene == "mixed-reverse") {
+            val scale = resources.displayMetrics.density
+            for (offset in listOf(-110, 0, 110)) {
+                val width = if (offset == 0) 100 else 80
+                val key = if (offset == 0) "cover" else "side"
+                content.addView(android.widget.Button(this).apply {
+                    text = key
+                    translationX = offset * scale
+                    setOnClickListener { record(key) }
+                }, FrameLayout.LayoutParams((width * scale).toInt(), (80 * scale).toInt(), android.view.Gravity.CENTER))
+            }
+        }
         if (scene == "scaled") {
             content.getChildAt(0).apply {
                 pivotX = 0f
@@ -83,10 +95,20 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
+    private fun record(key: String) {
+        java.io.File(codeCacheDir, "taps-${android.os.Process.myPid()}").appendText("$key\n")
+    }
+
     private fun register(engine: FlutterEngine, page: String) {
         engine.platformViewsController.registry.registerViewFactory("native", object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
             override fun create(context: Context, id: Int, args: Any?): PlatformView {
-                val native = if (args is String) LinearLayout(context).apply {
+                val native = if (scene.startsWith("mixed-")) LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    for (key in listOf("A", "B", "C")) addView(android.widget.Button(context).apply {
+                        text = key
+                        setOnClickListener { record(key) }
+                    }, LinearLayout.LayoutParams(-1, 0, 1f))
+                } else if (args is String) LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     for (row in listOf("上", "下")) {
                         addView(TextView(context).apply {

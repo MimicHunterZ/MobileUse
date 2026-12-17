@@ -101,11 +101,11 @@ Future<void> start() async {
       debugShowCheckedModeBanner: false,
       navigatorKey: nav,
       home: Scaffold(
-        appBar: AppBar(
+        appBar: scene.startsWith('mixed-') ? null : AppBar(
           title: Text('Snapshot / $scene'),
           backgroundColor: Colors.teal.shade100,
         ),
-        body: page(scene),
+        body: scene.startsWith('mixed-') ? mixedPage(scene) : page(scene),
         floatingActionButton: scene == 'dialog'
             ? FloatingActionButton(
                 onPressed: () {},
@@ -268,6 +268,78 @@ Future<void> dispatchTouchCenters(List<String> labels) async {
   }
 }
 
+Widget mixedPage(String scene) {
+  if (scene == 'mixed-reverse') {
+    return Center(
+      child: GestureDetector(
+        key: const ValueKey('target'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => record('D'),
+        child: const SizedBox(width: 300, height: 80, child: Center(child: Text('D'))),
+      ),
+    );
+  }
+  final full = scene == 'mixed-full';
+  final layered = scene == 'mixed-layers';
+  final controller = ScrollController();
+  final content = Column(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      SizedBox(
+        width: 360,
+        height: 360,
+        child: SingleChildScrollView(
+          controller: controller,
+          child: SizedBox(
+            height: 420,
+            child: Stack(children: [
+              Positioned(left: 0, right: 0, top: 0, height: 360, child: nativeView('native')),
+              Positioned(
+                top: scene == 'mixed-A' ? 0 : 120,
+                left: layered ? 40 : (full ? 0 : 130),
+                right: layered ? 40 : (full ? 0 : 30),
+                height: 120,
+                child: IgnorePointer(
+                  ignoring: scene == 'mixed-pass',
+                  child: GestureDetector(
+                    key: const ValueKey('cover'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => record('cover'),
+                    child: const ColoredBox(color: Colors.red),
+                  ),
+                ),
+              ),
+              if (layered)
+                Positioned(
+                  top: 120, left: 160, right: 160, height: 120,
+                  child: GestureDetector(
+                    key: const ValueKey('top'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => record('top'),
+                    child: const ColoredBox(color: Colors.blue),
+                  ),
+                ),
+              if (layered)
+                Positioned.fill(
+                  child: Listener(
+                    behavior: HitTestBehavior.translucent,
+                    onPointerDown: (_) {},
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      ),
+      TextButton(onPressed: () => controller.jumpTo(60), child: const Text('Shift')),
+    ],
+  );
+  return scene == 'mixed-A' ? Transform.scale(scale: 0.8, child: content) : content;
+}
+
 Widget page(String scene) {
   advanceActions.clear();
   switch (scene) {
@@ -301,7 +373,21 @@ Widget page(String scene) {
     case 'dual-C':
       return Column(
         children: [
-          SizedBox(height: 72, child: nativeView('native')),
+          SizedBox(
+            height: 72,
+            child: Stack(children: [
+              Positioned.fill(child: nativeView('native')),
+              Positioned(
+                top: 10, left: 16, width: 24, height: 24,
+                child: GestureDetector(
+                  key: const ValueKey('dual-cover'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => record('cover'),
+                  child: const ColoredBox(color: Colors.red),
+                ),
+              ),
+            ]),
+          ),
           const SizedBox(height: 36),
           GestureDetector(
             onTap: () => record(scene),

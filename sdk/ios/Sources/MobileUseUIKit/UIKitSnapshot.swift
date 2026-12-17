@@ -130,11 +130,6 @@ extension MobileUseUIKit {
         _ = reader.occlusion.register(node, owner: owner, rect: rect)
     }
 
-    public static func unregisterOcclusion(_ root: RawNode, in ctx: SnapshotContext) {
-        guard let reader = ctx.attachment(for: SnapshotReader.self) else { return }
-        reader.occlusion.unregister(root)
-    }
-
     public static func touchGeometry(clip: CGRect) -> JsonValue {
         .object(["clip": clip.json])
     }

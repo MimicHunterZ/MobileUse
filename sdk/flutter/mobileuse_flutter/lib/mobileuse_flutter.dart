@@ -114,7 +114,9 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
   final sources = <SemanticsNode>{};
   final owners = <_Node>{};
   final checks = <(RenderBox, _Node, Rect)>[];
-  var id = 0;
+  final surfaces = <Rect>{};
+  var hasMounts = false;
+  final visibleById = <Rect>[Rect.zero];
   var contents = 0;
   void visit(Element e, _Node? parent, Rect clip, bool hidden, _Node? control) {
     final w = e.widget;
@@ -148,7 +150,7 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
     final name = w.runtimeType.toString();
     final platformViewId = _platformViewId(r);
     final node = <String, dynamic>{
-      'id': ++id,
+      'id': visibleById.length,
       'simpleName': name,
       'className': 'flutter.$name',
       'origin': 'flutter',
@@ -186,6 +188,7 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
       if (flat && parent != null) 'parentId': parent['id'],
       if (!flat) 'children': <_Node>[],
     };
+    visibleById.add(visible);
     if (flat || parent == null) {
       roots.add(node);
     } else {
@@ -249,6 +252,12 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
     if (laidOut && (local || barrier)) {
       boxes[box] = node;
     }
+    if (!visible.isEmpty &&
+        (r is RenderPointerListener ||
+            r is RenderAbsorbPointer && r.absorbing ||
+            local && r is RenderBox)) {
+      surfaces.add(visible);
+    }
     final beforeChildren = contents;
     var localChild = false;
     e.visitChildren((child) {
@@ -275,6 +284,7 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
         !hidden &&
         !visible.isEmpty) {
       checks.add((box, node, visible));
+      hasMounts |= platformViewId != null;
     }
     if (interactive || w is Text) contents++;
     if (local &&
@@ -294,10 +304,8 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
     false,
     null,
   );
-  for (final (box, node, rect) in checks) {
-    final hit = HitTestResult();
-    binding.hitTestInView(hit, rect.center, view.viewId);
-    if (hit.path.any((entry) => entry.target == box)) continue;
+  (_Node, bool)? blockerAt(RenderBox box, Offset point, HitTestResult hit) {
+    if (hit.path.any((entry) => entry.target == box)) return null;
     final ancestors = <RenderObject>{};
     for (var p = box.parent; p != null; p = p.parent) {
       ancestors.add(p);
@@ -311,7 +319,7 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
       if (entry == hit.path.first && candidates != null) {
         for (final (absorber, owner) in candidates.reversed) {
           if (!absorber.hasSize ||
-              !absorber.size.contains(absorber.globalToLocal(rect.center))) {
+              !absorber.size.contains(absorber.globalToLocal(point))) {
             continue;
           }
           blocker = owner;
@@ -320,6 +328,13 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
         }
       }
       if (inferred || ancestors.contains(object)) break;
+      // A translucent listener can join the path without stopping the hit.
+      if (object is RenderProxyBoxWithHitTestBehavior &&
+          object.behavior == HitTestBehavior.translucent &&
+          entry is BoxHitTestEntry &&
+          !object.hitTest(BoxHitTestResult(), position: entry.localPosition)) {
+        continue;
+      }
       final other = boxes[object];
       if (other == null) continue;
       if (object is RenderPointerListener ||
@@ -329,7 +344,60 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
       }
       blocker ??= other;
     }
-    if (blocker == null || identical(blocker, node)) continue;
+    return blocker == null ? null : (blocker, inferred);
+  }
+
+  final hits = <Offset, HitTestResult>{};
+  HitTestResult hitAt(Offset point) {
+    final cached = hits[point];
+    if (cached != null) return cached;
+    final hit = HitTestResult();
+    binding.hitTestInView(hit, point, view.viewId);
+    if (hasMounts) hits[point] = hit;
+    return hit;
+  }
+
+  Set<int> mountBlockers(RenderBox box, Rect mount) {
+    final ids = <int>{};
+    final seen = <Rect>{};
+    final pending = <Rect>[];
+    void add(Rect area) {
+      if (!area.isEmpty && seen.add(area)) pending.add(area);
+    }
+
+    add(mount);
+    for (final surface in surfaces) {
+      if (mount.overlaps(surface)) add(mount.intersect(surface));
+    }
+    for (var i = 0; i < pending.length; i++) {
+      final area = pending[i];
+      final point = area.center;
+      final hit = blockerAt(box, point, hitAt(point));
+      if (hit == null) continue;
+      final id = hit.$1['id'] as int;
+      ids.add(id);
+
+      // A narrower blocker can hide the center of another touch surface.
+      final cut = area.intersect(visibleById[id]);
+      if (cut.isEmpty || cut == area) continue;
+      add(Rect.fromLTRB(area.left, area.top, area.right, cut.top));
+      add(Rect.fromLTRB(area.left, cut.bottom, area.right, area.bottom));
+      add(Rect.fromLTRB(area.left, cut.top, cut.left, cut.bottom));
+      add(Rect.fromLTRB(cut.right, cut.top, area.right, cut.bottom));
+    }
+    return ids;
+  }
+
+  for (final (box, node, rect) in checks) {
+    final center = rect.center;
+    final result = blockerAt(box, center, hitAt(center));
+    if (node['ext']['platformViewId'] != null) {
+      final ids = mountBlockers(box, rect)..remove(node['id']);
+      if (ids.isNotEmpty) node['ext']['touch'] = {'blockerIds': ids.toList()};
+    }
+    if (result == null) continue;
+    final (blocker, inferred) = result;
+    if (identical(blocker, node)) continue;
     node['visibility'] = {
       'kind': 'blocked',
       'byId': blocker['id'],

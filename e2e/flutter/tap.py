@@ -20,7 +20,8 @@ def android_scene(device, scene):
 
 
 def verify(run, name, read, via):
-    _, view, full = run.capture(None)
+    mixed = name.startswith("mixed-") and name != "mixed-reverse"
+    _, view, full = run.capture(None, mounts=2 if name == "dual" else int(mixed))
     nodes = list(walk(full["tree"]))
 
     def tagged(key):
@@ -43,7 +44,79 @@ def verify(run, name, read, via):
         assert expand_node(run.muse, run.target, node["id"], view) == node
         assert json.loads(Path(view["snapshotPath"]).read_text()) == full
 
-    if name == "tap":
+    if name.startswith("mixed-"):
+        events = []
+
+        def check(target, expected, point=None):
+            if point is None:
+                actual = tap(target)
+            else:
+                x, y = point
+                actual = run.muse("tap", f"{x},{y}", *run.target)["point"]
+                assert actual == dict(x=x, y=y)
+            deadline = time.monotonic() + 3
+            while True:
+                try:
+                    received = read().splitlines()
+                except FileNotFoundError:
+                    received = []
+                if len(received) > len(events) or time.monotonic() >= deadline:
+                    break
+                time.sleep(.05)
+            ids = set(target.get("ext", {}).get("touch", {}).get("blockerIds", []))
+            ids.update(b["byId"] for b in target.get("ext", {}).get("occlusion", {}).get("blockers", []))
+            print(name, view["snapshotId"], target["id"], target["bounds"],
+                  {n["id"]: (n["simpleName"], n["bounds"]) for n in nodes if n["id"] in ids}, actual, received[len(events):])
+            events.append(expected)
+            assert received == events, (name, received, events)
+
+        if name == "mixed-reverse":
+            target = tagged("target")
+            box = target["bounds"]
+            y = box["y"] + box["height"] // 2
+            check(target, "cover", (box["x"] + box["width"] // 2, y))
+            check(target, "D", (box["x"] + round(box["width"] * .3), y))
+            check(target, "D")
+            if via == "adb":
+                shields = [n for n in nodes if n.get("text") in ("side", "cover")]
+                assert len(shields) == 3
+                assert set(target["ext"]["touch"]["blockerIds"]) == {n["id"] for n in shields}
+            frozen(target)
+            return
+
+        key = "A" if name == "mixed-A" else "B"
+        target = text(key)
+        mount, = [n for n in nodes if n.get("ext", {}).get("platformViewId") == 0]
+        box = mount["bounds"]
+        scale = full["screen"]["scale"] * (0.8 if key == "A" else 1)
+        assert abs(box["width"] - 360 * scale) <= 1, box
+        y = box["y"] + round((80 if key == "A" else 200) * scale)
+        controls = [(90, "cover" if name == "mixed-full" else key), (300, key if name == "mixed-pass" else "cover")]
+        expected = {tagged("cover")["id"]} if name != "mixed-pass" else set()
+        if name == "mixed-layers":
+            controls = [(20, "B"), (90, "cover"), (180, "top")]
+            expected.add(tagged("top")["id"])
+        for local_x, callback in controls:
+            check(target, callback, (box["x"] + round(local_x * scale), y))
+        for label in "ABC":
+            button = text(label)
+            check(button, "cover" if name == "mixed-full" and label == "B" else label)
+            blockers = button.get("ext", {}).get("touch", {}).get("blockerIds", [])
+            assert set(blockers) == (expected if label == key else set()), button
+            if label != key or name == "mixed-pass":
+                assert button.get("visibility", {}).get("kind") != "blocked", button
+        frozen(target)
+        if name == "mixed-B":
+            tap(text("Shift"))
+            _, view, full = run.capture(None)
+            nodes = list(walk(full["tree"]))
+            moved = text("B")
+            assert moved["bounds"]["y"] < target["bounds"]["y"]
+            check(moved, "B")
+            assert moved["ext"]["touch"]["blockerIds"] == [tagged("cover")["id"]]
+            frozen(moved)
+        assert read().splitlines() == events
+    elif name == "tap":
         for key in ("quarter", "under-partial", "under-navigation", "under-loading", "clipped", "row-0"):
             tap(tagged(key))
         frozen(tagged("row-0"))
@@ -96,7 +169,10 @@ def verify(run, name, read, via):
             for host, engine in zip(result, expected):
                 children = list(walk([host]))
                 assert any(n.get("text") == "dual-" + engine for n in children)
-                assert sum(n.get("ext", {}).get("platformViewId") == 0 for n in children) == 1
+                mount, = [n for n in children if n.get("ext", {}).get("platformViewId") == 0]
+                shield, = [n for n in children if n.get("testId") == "dual-cover"]
+                native, = mount["children"]
+                assert native["ext"]["touch"]["blockerIds"] == [shield["id"]], (engine, native, shield)
             return result
 
         def marker(host):
@@ -118,7 +194,7 @@ def verify(run, name, read, via):
         frozen(text("dual-B"))
         tap(marker(a))
         old = view
-        _, view, full = run.capture(None)
+        _, view, full = run.capture(None, mounts=2)
         nodes = list(walk(full["tree"]))
         assert view["snapshotId"] != old["snapshotId"]
         _, c = hosts("AC")
@@ -151,7 +227,8 @@ def main():
     with muse_cli_with_env() as muse:
         lock = muse("lock", "-d", device)["lockId"]
         try:
-            scenes = ["remount", "tap", "capabilities", "dual", "rotate" if via == "indigo" else "scaled"]
+            scenes = ["mixed-layers", "mixed-B", "mixed-A", "mixed-full", "mixed-pass", "mixed-reverse"]
+            scenes += ["remount", "tap", "capabilities", "dual", "rotate" if via == "indigo" else "scaled"]
             for name in scenes:
                 with launch(device, name) as pid:
                     deadline = time.monotonic() + 30
@@ -159,6 +236,9 @@ def main():
                         assert time.monotonic() < deadline
                         time.sleep(.2)
                     run = Scene(muse, ("--app", bundle, "--lock", lock), device, pid, None)
+
+                    if via == "adb" and name.startswith("mixed-"):
+                        output("adb", "-s", device, "shell", "run-as", bundle, "touch", f"code_cache/taps-{pid}")
 
                     def read():
                         if via == "adb":

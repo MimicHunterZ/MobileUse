@@ -1,22 +1,39 @@
 import Flutter
 import UIKit
 
+private func probeButton(_ key: String) -> UIButton {
+    let button = UIButton(type: .system)
+    button.setTitle(key, for: .normal)
+    button.backgroundColor = .orange
+    button.addAction(UIAction { _ in
+        let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("taps-\(getpid())")
+        var data = (try? Data(contentsOf: file)) ?? Data()
+        data.append(Data((key + "\n").utf8))
+        try! data.write(to: file)
+    }, for: .touchUpInside)
+    return button
+}
+
 private final class NativeDemoView: NSObject, FlutterPlatformView {
     private let rootView: UIView
 
     init(frame: CGRect, viewId: Int64, scene: String, page: String, args: Any?) {
-        if let group = args as? String {
+        if scene.hasPrefix("mixed-") || args is String {
             let stack = UIStackView(frame: frame)
             stack.axis = .vertical
             stack.distribution = .fillEqually
-            for row in ["上", "下"] {
-                let label = UILabel()
-                label.text = "\(group) · \(row)"
-                label.textAlignment = .center
-                label.backgroundColor = row == "上"
-                    ? UIColor(red: 252.0 / 255.0, green: 231.0 / 255.0, blue: 188.0 / 255.0, alpha: 1)
-                    : UIColor(red: 0.84, green: 0.92, blue: 0.97, alpha: 1)
-                stack.addArrangedSubview(label)
+            if let group = args as? String {
+                for row in ["上", "下"] {
+                    let label = UILabel()
+                    label.text = "\(group) · \(row)"
+                    label.textAlignment = .center
+                    label.backgroundColor = row == "上"
+                        ? UIColor(red: 252.0 / 255.0, green: 231.0 / 255.0, blue: 188.0 / 255.0, alpha: 1)
+                        : UIColor(red: 0.84, green: 0.92, blue: 0.97, alpha: 1)
+                    stack.addArrangedSubview(label)
+                }
+            } else {
+                for key in ["A", "B", "C"] { stack.addArrangedSubview(probeButton(key)) }
             }
             self.rootView = stack
         } else {
@@ -96,6 +113,12 @@ private final class DemoHostViewController: UIViewController {
         addChild(primaryVC)
         view.addSubview(primaryVC.view)
         primaryVC.didMove(toParent: self)
+        if scene == "mixed-reverse" {
+            let shield = probeButton("cover")
+            shield.frame = CGRect(x: view.bounds.midX - 50, y: view.bounds.midY - 40, width: 100, height: 80)
+            shield.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+            view.addSubview(shield)
+        }
 
         if scene == "hybrid" {
             let banner = UILabel()

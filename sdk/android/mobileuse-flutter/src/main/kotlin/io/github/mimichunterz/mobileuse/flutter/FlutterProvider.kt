@@ -6,6 +6,7 @@ import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.NodeProvider
+import io.github.mimichunterz.mobileuse.core.OverlayBlocker
 import io.github.mimichunterz.mobileuse.core.PerfKeys
 import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
@@ -116,28 +117,29 @@ public class FlutterProvider : NodeProvider {
         roots: List<RawNode>,
         destination: MutableList<RawNode>,
     ) {
-        val ids = mutableMapOf<Int, Int>()
+        val nodes = mutableMapOf<Int, Pair<Int, RawNode>>()
         fun register(node: RawNode) {
-            check(ids.put(node.id, ctx.registry.idFor(node)) == null)
+            check(nodes.put(node.id, ctx.registry.idFor(node) to node) == null)
             node.children?.forEach(::register)
         }
         roots.forEach(::register)
-        ctx.trace?.incrementCounter("flutterNodes", ids.size)
+        ctx.trace?.incrementCounter("flutterNodes", nodes.size)
         val mounted = mutableSetOf<View>()
+        fun clipOf(node: RawNode): RectPx {
+            val raw = node.ext?.get("clipRect") ?: return current.clipRect
+            return geometry.screenPixels(Rect.fromJson(raw).toRectF()).intersect(current.clipRect)
+        }
         fun convert(node: RawNode): RawNode {
             if (!ctx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Flutter capture cancelled")
             val rect = node.bounds.toRectF()
             val bounds = geometry.screenPixels(rect)
-            val rawClip = node.ext?.get("clipRect")
-            val clip = rawClip?.let {
-                geometry.screenPixels(Rect.fromJson(it).toRectF()).intersect(current.clipRect)
-            } ?: current.clipRect
+            val clip = clipOf(node)
             val visible = clip.intersect(bounds)
             val local = when (val value = node.visibility) {
-                is NodeVisibilityBlocked -> value.copy(byId = ids.getValue(value.byId))
+                is NodeVisibilityBlocked -> value.copy(byId = nodes.getValue(value.byId).first)
                 else -> value
             }
-            val area = if (rawClip == null) current else current.copy(clipRect = clip)
+            val area = if (clip == current.clipRect) current else current.copy(clipRect = clip)
             val visibility = if (local is NodeVisibilityHidden || bounds.empty) local
                 else area.visibility(bounds, node.actions.isNotEmpty(), ctx.registry) ?: local
             val nested = node.children.orEmpty().mapTo(mutableListOf(), ::convert)
@@ -145,7 +147,14 @@ public class FlutterProvider : NodeProvider {
             if (platformId != null) {
                 val native = checkNotNull(engine.platformViewsControllerDelegator.getPlatformViewById(platformId))
                 if (mounted.add(native)) {
+                    val overlays = node.ext?.get("touch")?.let { TouchGeometry.fromJson(it).blockerIds }
+                        .orEmpty().map { id ->
+                            val (blockerId, blocker) = nodes.getValue(id)
+                            val frame = geometry.screenPixels(blocker.bounds.toRectF()).intersect(clipOf(blocker))
+                            OverlayBlocker(frame, blocker.simpleName) { blockerId }
+                        }
                     val next = current.copy(
+                        overlayBlockers = current.overlayBlockers + overlays,
                         clipRect = visible,
                         scrollBounds = clip.takeUnless { it.empty } ?: current.scrollBounds,
                         accumulatedAlpha = if (visibility is NodeVisibilityHidden) 0f else current.accumulatedAlpha,
@@ -153,13 +162,17 @@ public class FlutterProvider : NodeProvider {
                     nested.add(checkNotNull(next.snapshotChild(geometry.mount(native, rect), next)))
                 }
             }
-            var ext = if (rawClip == null) node.ext else node.ext?.minus("clipRect")
-            val clipped = current.rectangularClip(bounds, current.touchBounds(visible))
-            if (clipped != null) {
-                ext = ext.orEmpty() + ("touch" to TouchGeometry(clip = clipped).toJson())
+            var ext = node.ext
+            if (platformId != null) ext = ext?.minus("touch")
+            if (ext?.containsKey("clipRect") == true) ext = ext - "clipRect"
+            val touch = current.touchBounds(visible)
+            val clipped = current.rectangularClip(bounds, touch)
+            val blockers = current.blockerIds(touch, emptyList(), ctx.registry)
+            if (clipped != null || blockers != null) {
+                ext = ext.orEmpty() + ("touch" to TouchGeometry(clip = clipped, blockerIds = blockers).toJson())
             }
             return node.copy(
-                id = ids.getValue(node.id),
+                id = nodes.getValue(node.id).first,
                 bounds = bounds.toRect(),
                 visibility = visibility,
                 ext = ext,

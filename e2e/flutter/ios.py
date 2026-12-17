@@ -116,13 +116,18 @@ class Scene:
         if self.recorder is not None:
             self.recorder[key] = entry
 
-    def capture(self, key, evidence=None):
+    def capture(self, key, evidence=None, *, mounts=0):
         deadline = time.monotonic() + 25.0
         while True:
             result = self.muse.raw("tree", "--format", "yaml", *self.target)
             if result.returncode == 0:
                 view = parse_snapshot(result.stdout)
                 full = json.loads(Path(view["snapshotPath"]).read_text())
+                if mounts and sum(n.get("ext", {}).get("platformViewId") == 0 for n in walk(full["tree"])) < mounts:
+                    if time.monotonic() >= deadline:
+                        raise AssertionError(f"Expected {mounts} mounted platform views")
+                    time.sleep(.1)
+                    continue
                 if key is not None:
                     self.record(key, result.stdout, full, evidence)
                 return result.stdout, view, full
@@ -501,7 +506,7 @@ def verify_native_overlay(run):
 
 
 def verify_dual_and_restart(run):
-    yaml_dual, view_dual, full_dual = run.capture("dual")
+    yaml_dual, view_dual, full_dual = run.capture("dual", mounts=2)
     nodes = assert_ids_and_refs(full_dual)
     labels = sorted(
         n["text"] for n in nodes if n["origin"] == "uikit" and (n.get("text") or "").startswith("iOS UILabel #0")

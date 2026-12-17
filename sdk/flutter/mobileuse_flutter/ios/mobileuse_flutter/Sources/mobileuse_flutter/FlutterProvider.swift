@@ -86,7 +86,7 @@ final class FlutterProvider: NodeProvider {
                 throw CaptureError(.timeout, "Flutter host changed during capture")
             }
 
-            var ids: [Int: Int] = [:]
+            var nodes: [Int: (id: Int, node: RawNode)] = [:]
             var registerStack = Array(roots.reversed())
             while let node = registerStack.popLast() {
                 try Task.checkCancellation()
@@ -97,7 +97,7 @@ final class FlutterProvider: NodeProvider {
                 ) {
                     FlutterNodeHandle(host: host)
                 }
-                ids[node.id] = assigned
+                nodes[node.id] = (assigned, node)
                 if let children = node.children, !children.isEmpty {
                     registerStack.append(contentsOf: children.reversed())
                 }
@@ -105,24 +105,46 @@ final class FlutterProvider: NodeProvider {
 
             var mountedViews: Set<ObjectIdentifier> = []
 
+            @MainActor func screenFrame(_ node: RawNode) -> CGRect {
+                host.convert(Self.frame(node), to: screenSpace)
+            }
+
+            @MainActor func clip(_ node: RawNode) -> CGRect {
+                guard let rect = Self.rectValue(node.ext?["clipRect"]) else { return hostClip }
+                return host.convert(rect, to: screenSpace).intersection(hostClip)
+            }
+
+            @MainActor func mountedSubtree(
+                _ root: RawNode, _ mount: RawNode, _ visibility: NodeVisibility?, _ visibleRect: CGRect
+            ) throws -> RawNode {
+                if let visibility, case .offscreen = visibility {
+                    return Self.propagateVisibility(visibility, to: root)
+                }
+                guard case .object(let touch) = mount.ext?["touch"],
+                      case .array(let blockers) = touch["blockerIds"] else { return root }
+                let overlays = try blockers.compactMap { value -> (Int, CGRect)? in
+                    guard case .int(let id) = value, let blocker = nodes[Int(id)] else {
+                        if !includeHidden { return nil }
+                        throw CaptureError(.internal, "Missing Flutter blocker")
+                    }
+                    let rect = screenFrame(blocker.node).intersection(clip(blocker.node))
+                    return (blocker.id, rect.intersection(visibleRect))
+                }
+                return Self.applyBlockers(overlays, to: root)
+            }
+
             @MainActor func finishNode(_ node: RawNode, convertedChildren: [RawNode]?) throws -> RawNode {
                 guard ctx.isActive() else {
                     throw CaptureError(.timeout, "Flutter capture cancelled")
                 }
-                guard let localId = ids[node.id] else {
+                guard let localId = nodes[node.id]?.id else {
                     throw CaptureError(.internal, "Missing Flutter node id mapping for \(node.id)")
                 }
-                let localRect = CGRect(
-                    x: node.bounds.x,
-                    y: node.bounds.y,
-                    width: node.bounds.width,
-                    height: node.bounds.height
-                )
-                let screenRect = host.convert(localRect, to: screenSpace)
+                let screenRect = screenFrame(node)
                 let remappedLocalVisibility: NodeVisibility?
                 switch node.visibility {
                 case .blocked(let blocked):
-                    if let blockerId = ids[blocked.byId] {
+                    if let blockerId = nodes[blocked.byId]?.id {
                         remappedLocalVisibility = .blocked(.init(
                             byId: blockerId,
                             byName: blocked.byName,
@@ -141,13 +163,7 @@ final class FlutterProvider: NodeProvider {
                     remappedLocalVisibility = nil
                 }
 
-                let localClip: CGRect
-                if let rawClip = Self.rectValue(node.ext?["clipRect"]) {
-                    localClip = host.convert(rawClip, to: screenSpace).intersection(hostClip)
-                } else {
-                    localClip = hostClip
-                }
-
+                let localClip = clip(node)
                 let visibility: NodeVisibility?
                 if hostHidden {
                     visibility = .hidden(.init())
@@ -180,20 +196,14 @@ final class FlutterProvider: NodeProvider {
                             snapshotChild: traversal.snapshotChild
                         )
                         if let nativeNode = try traversal.snapshotChild(nativeView, childTraversal) {
-                            if let visibility, case .blocked = visibility {
-                                MobileUseUIKit.unregisterOcclusion(nativeNode, in: ctx)
-                                nested.append(Self.propagateVisibility(visibility, to: nativeNode))
-                            } else if let visibility, case .offscreen = visibility {
-                                nested.append(Self.propagateVisibility(visibility, to: nativeNode))
-                            } else {
-                                nested.append(nativeNode)
-                            }
+                            nested.append(try mountedSubtree(nativeNode, node, visibility, visibleRect))
                         }
                     }
                 }
 
                 var cleanedExt = node.ext
                 cleanedExt?.removeValue(forKey: "clipRect")
+                if node.ext?["platformViewId"] != nil { cleanedExt?.removeValue(forKey: "touch") }
                 if !visibleRect.isEmpty, visibleRect != screenRect {
                     if cleanedExt == nil { cleanedExt = [:] }
                     cleanedExt?["touch"] = MobileUseUIKit.touchGeometry(clip: visibleRect)
@@ -235,6 +245,27 @@ final class FlutterProvider: NodeProvider {
             origin: MobileUseUIKit.providerId,
             children: nil
         )
+    }
+
+    private static func frame(_ node: RawNode) -> CGRect {
+        let bounds = node.bounds
+        return CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
+    }
+
+    private static func applyBlockers(_ overlays: [(Int, CGRect)], to root: RawNode) -> RawNode {
+        root.mapSubtree { node, children in
+            var ext = node.ext ?? [:]
+            var touch: [String: JsonValue] = [:]
+            if case .object(let fields) = ext["touch"] { touch = fields }
+            let rect = rectValue(touch["clip"]) ?? frame(node)
+            let ids = overlays.compactMap { id, overlay -> JsonValue? in
+                rect.intersects(overlay) ? .int(Int64(id)) : nil
+            }
+            guard !ids.isEmpty else { return node.replacing(children: .some(children)) }
+            touch["blockerIds"] = .array(ids)
+            ext["touch"] = .object(touch)
+            return node.replacing(ext: .some(ext), children: .some(children))
+        }
     }
 
     private static func propagateVisibility(_ inherited: NodeVisibility, to root: RawNode) -> RawNode {

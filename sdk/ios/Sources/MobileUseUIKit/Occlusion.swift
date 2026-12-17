@@ -130,17 +130,6 @@ final class Occlusion {
         return target
     }
 
-    func unregister(_ root: RawNode) {
-        var stack = [root]
-        while let node = stack.popLast() {
-            transformed.remove(node.id)
-            targets.removeValue(forKey: node.id)
-            if let children = node.children, !children.isEmpty {
-                stack.append(contentsOf: children)
-            }
-        }
-    }
-
     func stack(_ id: Int, branches: [StackBranch]) {
         orders.append((id, branches))
     }
