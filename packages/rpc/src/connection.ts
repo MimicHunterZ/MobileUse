@@ -65,7 +65,8 @@ export class RpcConnection {
   private requestHandler?: RpcRequestHandler;
 
   private nextRequestSeq = 1;
-  private closed = false;
+  private readonly disconnect = new AbortController();
+  public readonly closedSignal: AbortSignal = this.disconnect.signal;
   private heartbeatInterval?: ReturnType<typeof setInterval>;
   private heartbeatTimeout?: ReturnType<typeof setTimeout>;
 
@@ -88,7 +89,7 @@ export class RpcConnection {
   }
 
   public get isClosed(): boolean {
-    return this.closed;
+    return this.closedSignal.aborted;
   }
 
   public onRequest(handler: RpcRequestHandler): void {
@@ -107,7 +108,7 @@ export class RpcConnection {
     params?: Record<string, JsonValue>,
     options: RpcRequestOptions = {},
   ): Promise<TResult> {
-    if (this.closed) {
+    if (this.isClosed) {
       return Promise.reject(new RpcProtocolError("DISCONNECTED", "RPC connection is closed"));
     }
 
@@ -174,7 +175,7 @@ export class RpcConnection {
   }
 
   public sendEvent(method: string, params?: Record<string, JsonValue>): void {
-    if (this.closed) {
+    if (this.isClosed) {
       return;
     }
     const event: RpcEvent = {
@@ -185,7 +186,7 @@ export class RpcConnection {
   }
 
   public sendCancel(id: string): void {
-    if (this.closed) {
+    if (this.isClosed) {
       return;
     }
     const cancel: RpcCancel = { id };
@@ -193,10 +194,14 @@ export class RpcConnection {
   }
 
   public close(reason?: Error): void {
-    if (this.closed) {
+    if (this.isClosed) {
       return;
     }
-    this.closed = true;
+    const disconnectErr =
+      reason instanceof RpcProtocolError
+        ? reason
+        : new RpcProtocolError("DISCONNECTED", reason?.message ?? "RPC connection closed");
+    this.disconnect.abort(disconnectErr);
 
     if (this.heartbeatInterval) {
       clearInterval(this.heartbeatInterval);
@@ -211,11 +216,6 @@ export class RpcConnection {
     this.stream.off("end", this.handleStreamEnd);
     this.stream.off("close", this.handleStreamClose);
     this.stream.off("error", this.handleStreamError);
-
-    const disconnectErr =
-      reason instanceof RpcProtocolError
-        ? reason
-        : new RpcProtocolError("DISCONNECTED", reason?.message ?? "RPC connection closed");
 
     for (const [id, pending] of this.pendingOutbound) {
       this.pendingOutbound.delete(id);
@@ -244,7 +244,7 @@ export class RpcConnection {
 
   private startHeartbeat(opts: HeartbeatOptions): void {
     this.heartbeatInterval = setInterval(() => {
-      if (this.closed) {
+      if (this.isClosed) {
         return;
       }
       if (this.heartbeatTimeout) {
@@ -328,13 +328,13 @@ export class RpcConnection {
 
     try {
       const result = await this.requestHandler(req, controller.signal);
-      if (this.closed || controller.signal.aborted) {
+      if (this.isClosed || controller.signal.aborted) {
         return;
       }
       const response: RpcSuccessResponse = { id: req.id, result };
       this.sendRaw(response);
     } catch (err) {
-      if (this.closed || controller.signal.aborted) {
+      if (this.isClosed || controller.signal.aborted) {
         return;
       }
       if (err instanceof RpcProtocolError) {
@@ -357,7 +357,7 @@ export class RpcConnection {
     message: string,
     data?: Record<string, JsonValue>,
   ): void {
-    if (this.closed) {
+    if (this.isClosed) {
       return;
     }
     const response: RpcErrorResponse = {

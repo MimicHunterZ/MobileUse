@@ -280,19 +280,27 @@ const pixel = Type.Number({ minimum: 0 });
 const coordinate = Type.Object({ x: pixel, y: pixel }, strict);
 const selector = Type.Optional(Type.String({ minLength: 1 }));
 
-export const InputParamsSchema = Type.Object(
-  {
-    lock: selector,
-    device: selector,
-    app: selector,
-    deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
-    action: Type.Literal("tap"),
-    target: Type.Union([
-      coordinate,
-      Type.Object({ ref: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }) }, strict),
-    ]),
-  },
-  { $id: "InputParams", ...strict },
+// Android input swipe and the simulator's poll timeout both take signed 32-bit milliseconds.
+export const GestureDurationSchema = Type.Integer({ minimum: 1, maximum: 0x7fffffff });
+const press = {
+  lock: selector,
+  device: selector,
+  app: selector,
+  deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+  target: Type.Union([
+    coordinate,
+    Type.Object({ ref: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }) }, strict),
+  ]),
+};
+export const InputParamsSchema = Type.Union(
+  [
+    Type.Object({ ...press, action: Type.Literal("tap") }, strict),
+    Type.Object(
+      { ...press, action: Type.Literal("longpress"), durationMs: GestureDurationSchema },
+      strict,
+    ),
+  ],
+  { $id: "InputParams" },
 );
 export type InputParams = Static<typeof InputParamsSchema>;
 
@@ -318,8 +326,14 @@ export const InputResultSchema = Type.Union(
 );
 export type InputResult = Static<typeof InputResultSchema>;
 
-export const InputErrorDataSchema = Type.Object(
-  { delivery: Type.Union([Type.Literal("not_sent"), Type.Literal("unknown")]) },
+export const InputErrorDataSchema = Type.Union(
+  [
+    Type.Object({ delivery: Type.Literal("not_sent"), release: Type.Optional(Type.Never()) }),
+    Type.Object({
+      delivery: Type.Literal("unknown"),
+      release: Type.Union([Type.Literal("confirmed"), Type.Literal("unknown")]),
+    }),
+  ],
   { $id: "InputErrorData" },
 );
 export type InputErrorData = Static<typeof InputErrorDataSchema>;

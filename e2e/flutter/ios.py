@@ -172,6 +172,7 @@ def muse_cli_with_env():
             return body["data"] if body["ok"] else body["error"]
 
         muse.raw = raw
+        muse.start = lambda *args: subprocess.Popen(["node", str(CLI), *args], env=env, stdout=subprocess.PIPE, text=True)
         try:
             yield muse
         finally:

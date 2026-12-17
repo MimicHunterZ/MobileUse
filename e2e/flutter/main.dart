@@ -343,6 +343,33 @@ Widget mixedPage(String scene) {
 Widget page(String scene) {
   advanceActions.clear();
   switch (scene) {
+    case 'longpress':
+      var count = 0;
+      return Column(
+        children: [
+          Listener(
+            onPointerDown: (e) => record('down ${e.timeStamp.inMilliseconds}'),
+            onPointerUp: (e) => record('up ${e.timeStamp.inMilliseconds}'),
+            onPointerCancel: (_) => record('cancel'),
+            child: StatefulBuilder(
+              builder: (context, update) => GestureDetector(
+                key: const ValueKey('press'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => record('tap'),
+                onLongPress: () {
+                  record('long');
+                  update(() => count++);
+                },
+                child: SizedBox(
+                  height: 120,
+                  child: Center(child: Text('Holds $count')),
+                ),
+              ),
+            ),
+          ),
+          TextButton(onPressed: () => record('next'), child: const Text('Next')),
+        ],
+      );
     case 'transition':
       void navigate() {
         nav.currentState!.pushReplacement(

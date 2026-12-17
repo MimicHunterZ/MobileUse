@@ -15,10 +15,11 @@ def verify(muse, device, bundle, pid, target, snapshot, scene):
     tagged = {n["testId"]: n for n in nodes if n.get("testId")}
     events = []
 
-    def tap(node, expected, dx=None):
+    def tap(node, expected, dx=None, *, duration=None):
         ref = f"@{node['id']}"
         if dx is None:
-            result = muse("tap", ref, *target)
+            args = ("tap", ref) if duration is None else ("longpress", ref, "--duration", str(duration))
+            result = muse(*args, *target)
             assert result["target"] == ref and result["snapshotId"] == snapshot["snapshotId"]
         else:
             box = node["bounds"]
@@ -26,7 +27,11 @@ def verify(muse, device, bundle, pid, target, snapshot, scene):
             result = muse("tap", f"{x},{y}", *target)
             assert result["point"] == dict(x=x, y=y)
         assert result["via"] == "indigo" and result["delivery"] == "sent"
-        expected = expected.split("、")
+        if expected is None:
+            time.sleep(.55)
+            expected = []
+        else:
+            expected = expected.split("、")
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             actual = file.read_text().split("、") if file.exists() else []
@@ -68,13 +73,19 @@ def verify(muse, device, bundle, pid, target, snapshot, scene):
             tap(tagged[name + "-base"], name + "底层")
         tap(tagged["奇偶环-shape"], "奇偶环底层", .5)
         tap(tagged["非零环-shape"], "非零环上层", .5)
+    if scene in ("gestures", "mixed"):
+        legacy = output(
+            "xcrun", "simctl", "getenv", device, "SIMULATOR_RUNTIME_VERSION").startswith("16.")
     if scene == "gestures":
         for key, expected in [("priority", "父优先"), ("simultaneous", "子点击、父同时"), ("exclusive", "单击")]:
             buttons = [n for n in walk([tagged[key]]) if "click" in n["actions"]]
             tap(buttons[-1], expected)
+        press, = [n for n in walk([tagged["press"]]) if "longClick" in n["actions"]]
+        short = None if legacy else "轻点"
+        point = tap(press, short)
+        assert tap(press, "长按", duration=800) == point
+        assert tap(press, short, duration=160) == point
     if scene == "mixed":
-        legacy = output(
-            "xcrun", "simctl", "getenv", device, "SIMULATOR_RUNTIME_VERSION").startswith("16.")
         def inside(key, point):
             box = tagged[key]["bounds"]
             return all(box[a] <= point[a] < box[a] + box[b] for a, b in (("x", "width"), ("y", "height")))

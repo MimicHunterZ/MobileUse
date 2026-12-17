@@ -20,8 +20,8 @@ it.each(["timeout", "abort"])(
     });
     const scanInputApps = vi.fn(() => scan);
     const resolveApp = vi.fn();
-    const tap = vi.fn<InputBackend["tap"]>(async (device, point, _screen, _ms, submit) => {
-      submit();
+    const press = vi.fn<InputBackend["press"]>(async (device, point, _screen, options) => {
+      options.onSubmit();
       return { deviceId: device.id, via: "adb", delivery: "sent", point };
     });
     const router = new InputRouter(
@@ -42,7 +42,7 @@ it.each(["timeout", "abort"])(
         platform: "android",
         quantize: (point) => point,
         screen: async () => ({ width: 100, height: 100, rotation: 0 }),
-        tap,
+        press,
       },
     );
     const params = { lock, action: "tap", deadlineMs: Date.now() + 1000 } as const;
@@ -68,6 +68,6 @@ it.each(["timeout", "abort"])(
     finishScan();
     await vi.advanceTimersByTimeAsync(0);
     expect(resolveApp).not.toHaveBeenCalled();
-    expect(tap).toHaveBeenCalledTimes(1);
+    expect(press).toHaveBeenCalledTimes(1);
   },
 );

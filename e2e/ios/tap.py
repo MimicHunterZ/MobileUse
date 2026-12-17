@@ -56,10 +56,10 @@ def check_transport(helper, device, portrait):
         assert current == f'{portrait["height"]} {portrait["width"]} 90', current
         stale = f'{portrait["width"]} {portrait["height"]} 0'
         deadline = int(time.time() * 1000) + 10000
-        assert request(f"tap {stale} 300 570 {deadline}") == "changed"
-        assert request(f"tap {current} 300 570 0") == "expired"
+        assert request(f"press {stale} 300 570 {deadline} 50") == "changed"
+        assert request(f"press {current} 300 570 0 50") == "expired"
         start = time.monotonic()
-        assert request(f"tap {current} 300 570 {deadline}") == "sent"
+        assert request(f"press {current} 300 570 {deadline} 50") == "sent"
         print(device, "50 ms tap, helper ACK", round((time.monotonic() - start) * 1000), "ms")
 
 
@@ -274,6 +274,11 @@ def main(devices, command, helper_path):
             print(device, "after reboot", restored)
             tap(muse, device, *target)
             check(muse, target, restored["rotation"], 1)
+            start = time.monotonic()
+            result = muse("longpress", "300,570", "--duration", "800", *target)
+            assert time.monotonic() - start >= .8
+            assert result == dict(deviceId=device, via="indigo", delivery="sent", point=dict(x=300, y=570))
+            check(muse, target, restored["rotation"], 2)
 
 
 if __name__ == "__main__":

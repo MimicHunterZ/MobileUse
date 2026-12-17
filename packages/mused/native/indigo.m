@@ -2,6 +2,7 @@
 #import <dlfcn.h>
 #import <unistd.h>
 #import <signal.h>
+#import <poll.h>
 
 @protocol Screen
 - (unsigned)uiOrientation;
@@ -58,8 +59,14 @@ static unsigned activeOrientation(NSTask *probe) {
     NSPipe *requests = probe.standardInput;
     NSPipe *replies = probe.standardOutput;
     if (write(requests.fileHandleForWriting.fileDescriptor, "?", 1) != 1) return 0;
+    // Closing stdin on cancellation must also interrupt the last pre-DOWN screen check.
+    struct pollfd inputs[] = {
+        { .fd = replies.fileHandleForReading.fileDescriptor, .events = POLLIN },
+        { .fd = STDIN_FILENO, .events = POLLIN }
+    };
+    if (poll(inputs, 2, -1) < 1 || inputs[1].revents) return 0;
     char value;
-    if (read(replies.fileHandleForReading.fileDescriptor, &value, 1) != 1) return 0;
+    if (read(inputs[0].fd, &value, 1) != 1) return 0;
     return value - '0';
 }
 
@@ -166,8 +173,9 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
         }
         Viewport expected;
         double x, y, deadlineMs;
-        if (sscanf(line, "tap %lf %lf %u %lf %lf %lf", &expected.width, &expected.height,
-                   &expected.rotation, &x, &y, &deadlineMs) != 6) return NO;
+        int durationMs;
+        if (sscanf(line, "press %lf %lf %u %lf %lf %lf %d", &expected.width, &expected.height,
+                   &expected.rotation, &x, &y, &deadlineMs, &durationMs) != 7 || durationMs <= 0) return NO;
         if (![boot isEqual:[device lastBootedAt]] || expected.width != screen.width || expected.height != screen.height ||
             expected.rotation != screen.rotation ||
             !(x >= 0 && y >= 0 && x < screen.width && y < screen.height)) {
@@ -175,7 +183,8 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
             continue;
         }
         double remaining = deadlineMs / 1000 - NSDate.date.timeIntervalSince1970;
-        if (remaining <= 0) {
+        struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
+        if (remaining <= 0 || poll(&input, 1, 0) != 0) {
             puts("expired");
             continue;
         }
@@ -186,12 +195,18 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
         // A timed-out caller may terminate the helper between down and up.
         signal(SIGTERM, stopAfterRelease);
         BOOL pressed = sendEvent(client, down, deadline);
-        if (pressed) usleep(50000);
+        double budgetMs = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
+        BOOL complete = NO;
+        if (pressed && !stopping && budgetMs > 0) {
+            int waitMs = (int)MIN(durationMs, ceil(budgetMs));
+            complete = poll(&input, 1, waitMs) == 0 && budgetMs >= durationMs;
+        }
         void *up = touch(&point, NULL, 0x32, 2, CGSizeMake(1, 1), 0);
-        if (!up || !sendEvent(client, up, deadline) || !pressed) return NO;
+        dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
+        if (!up || !sendEvent(client, up, MAX(deadline, cleanup)) || !pressed) return NO;
         signal(SIGTERM, SIG_DFL);
+        puts(complete ? "sent" : "released");
         if (stopping) return NO;
-        puts("sent");
     }
     free(line);
     return YES;
@@ -205,7 +220,8 @@ int main(int argc, char **argv) {
         @try {
             return serve(@(argv[1]), [[NSUUID alloc] initWithUUIDString:@(argv[2])]) ? 0 : 1;
         } @catch (NSException *exception) {
-            unavailable(exception.reason ?: exception.name);
+            // Exceptions can occur after DOWN. Reserve "unavailable" for preflight failures.
+            fprintf(stderr, "%s\n", (exception.reason ?: exception.name).UTF8String);
             return 1;
         }
     }

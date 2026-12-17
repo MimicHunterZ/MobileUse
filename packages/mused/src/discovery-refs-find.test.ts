@@ -21,7 +21,7 @@ import {
   parseDeviceLines,
   TrackDevicesParser,
 } from "./adb-backend.ts";
-import { AdbInput, keyboardRegions } from "./adb-input.ts";
+import { AdbInput, keyboardRegions, supportsMotionEvents } from "./adb-input.ts";
 import { findNodes } from "./find.ts";
 import { resolveMusePaths } from "./paths.ts";
 import { RefSpace } from "./ref-space.ts";
@@ -620,6 +620,19 @@ describe("findNodes", () => {
     expect(findNodes(tree, { testId: "back_btn" }).map((m) => m.ref)).toEqual(["@2"]);
     expect(findNodes(tree, { testId: "back" })).toEqual([]);
   });
+});
+
+it.each([
+  [28, "swipe <x1> <y1> <x2> <y2> [duration(ms)]", false],
+  [29, "event <DOWN|UP|MOVE> <x> <y>", true],
+  [30, "motionevent <DOWN|UP|MOVE> <x> <y>", true],
+  [31, "motionevent <DOWN|UP|MOVE|CANCEL> <x> <y>", true],
+] as const)("detects separate touch events in the API %i input help", (_, usage, expected) => {
+  expect(
+    supportsMotionEvents(
+      `The commands and default sources are:\n      ${usage} (Default: touchscreen)`,
+    ),
+  ).toBe(expected);
 });
 
 describe("Android touch windows", () => {

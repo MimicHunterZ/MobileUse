@@ -1,6 +1,6 @@
 # `muse` CLI 规范
 
-> 当前可用命令见[已实现命令](#已实现命令)。已支持 [Android 与 iOS 模拟器的原生及 Flutter 引用点击和全屏坐标点击](commands/tap.md)，其余[基础 UI 操作](#基础-ui-操作设计)进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
+> 当前可用命令见[已实现命令](#已实现命令)。已支持 Android 与 iOS 模拟器上的[点击](commands/tap.md)和[长按](commands/longpress.md)，其余[基础 UI 操作](#基础-ui-操作设计)进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
 
 ## 1. 命名原则
 
@@ -14,7 +14,7 @@
 | 参数 | 环境变量 | 说明 |
 |---|---|---|
 | `-d, --device <id>` | `MUSE_DEVICE` | 目标设备；仅一台在线或已携带 `--lock` / `MUSE_LOCK` 时可省略（同时指定且冲突时返回 `INVALID_ARGS`） |
-| `-a, --app <appId>` | `MUSE_APP` | 目标 App。查询时仅有一个已连接 App 可省略。坐标点击省略时直接操作设备 |
+| `-a, --app <appId>` | `MUSE_APP` | 目标 App。查询时仅有一个已连接 App 可省略。坐标操作省略时直接操作设备 |
 | `-l, --lock <lockId>` | `MUSE_LOCK` | 持有的设备锁；触达设备的命令必填 |
 | `--timeout <dur>` | | 单条命令超时；默认 `10s`（规划扩展：`install` 默认 `120s`，`assert --wait` 不低于 wait 时长，`logs -f` 无超时） |
 | `--pretty` | | JSON 缩进输出 |
@@ -29,7 +29,7 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 | 坐标 | `x,y`（全屏截图物理像素，以当前屏幕左上角为原点） | `540,1200` |
 | 查询定位 | 在 `find` 中组合文本、类名和标识，选择结果里的引用 | `muse find 登录 --exact` |
 | 超时与锁期限 | `--timeout`、`--ttl` 使用带单位的时长 | `500ms`、`5s`、`10m` |
-| 手势持续时间（规划） | `--duration` 使用正整数毫秒，不带后缀 | `--duration 800` |
+| 手势持续时间 | `--duration` 使用正整数毫秒，不带后缀 | `--duration 800` |
 
 节点生命周期、快照文件保留和 `tree` 输出格式详见 [tree 命令契约](commands/tree.md)；文本展示与字段来源见[节点文本与元数据](architecture/tree-compression.md#现有-yaml-和-json)和[字段来源](architecture/ui-snapshot.md#字段来源)。
 
@@ -50,10 +50,11 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 | `muse tree [@ref] [--full] [--depth N] [--format yaml\|json\|text]` | 采集全新冻结快照或从当前快照展开 `@ref` 子树；默认输出紧凑文本，参数、格式与错误见 [tree 命令契约](commands/tree.md) 与[单次快照压缩](architecture/tree-compression.md) |
 | `muse find [text] [--class C] [--id ID] [--exact]` | 在当前快照**完整树**上搜索（含被压缩节点，仅尚无快照时自动采集一次）；至少传一个条件，多条件为 AND：`text` 默认不区分大小写子串匹配 `text` / `hint` / `label` / `value`（`--exact` 改为全等），`--class` 全等匹配简短或完整类名，`--id` 全等匹配 `testId`，命中全部返回 |
 | `muse tap <@ref\|x,y>` | [点击一次](commands/tap.md)，Android 和 iOS 模拟器支持全屏坐标，引用支持 Android View、Compose、iOS UIKit、SwiftUI 和两端的 Flutter。必须持有设备锁 |
+| `muse longpress <@ref\|x,y> [--duration N]` | [长按一次](commands/longpress.md)，默认 1000 毫秒。目标、设备锁与选点规则同 `tap` |
 
 ### 基础 UI 操作设计
 
-Android 与 iOS 模拟器已实现 `tap x,y` 和 `tap @ref`。引用点击按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表还列出后续命令和可选观测。详见[操作架构](architecture/ui-input.md)。
+Android 与 iOS 模拟器已实现 `tap` 和 `longpress`。引用操作按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表列出后续命令和可选观测，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。
 
 | 规划语法 | 行为 |
 |---|---|

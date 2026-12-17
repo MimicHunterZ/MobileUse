@@ -254,9 +254,22 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         protocol.FindResultSchema,
       );
       const tap = { lock, action: "tap", target: { x: 10, y: 20 }, deadlineMs: Date.now() + 10000 };
+      const longpress = { ...tap, action: "longpress" };
       expect(protocol.checkSchema(protocol.InputParamsSchema, tap)).toBe(true);
+      for (const data of [
+        { delivery: "unknown" },
+        { delivery: "not_sent", release: "confirmed" },
+      ]) {
+        expect(protocol.checkSchema(protocol.InputErrorDataSchema, data)).toBe(false);
+      }
       for (const [params, code] of [
         [{ ...tap, unexpected: true }, "INVALID_ARGS"],
+        [{ ...tap, durationMs: 800 }, "INVALID_ARGS"],
+        [longpress, "INVALID_ARGS"],
+        [{ ...longpress, durationMs: 0 }, "INVALID_ARGS"],
+        [{ ...longpress, durationMs: 1.5 }, "INVALID_ARGS"],
+        [{ ...longpress, durationMs: 2147483648 }, "INVALID_ARGS"],
+        [{ ...longpress, durationMs: 2147483647 }, "UNSUPPORTED"],
         [{ ...tap, target: { x: -1, y: 0 } }, "INVALID_ARGS"],
         [{ ...tap, target: { x: 1, y: 0, ref: 2 } }, "INVALID_ARGS"],
         [{ ...tap, deadlineMs: 1 }, "TIMEOUT"],

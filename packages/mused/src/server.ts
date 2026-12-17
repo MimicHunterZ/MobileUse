@@ -1,5 +1,6 @@
-import { chmodSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
+import { join } from "node:path";
 import {
   type AppsListParams,
   AppsListParamsSchema,
@@ -317,7 +318,23 @@ export class MusedServer {
 
       case DaemonMethod.INPUT: {
         const params = parseParams<InputParams>(InputParamsSchema, req.params, method);
-        return this.input.run(params, req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS, signal);
+        try {
+          return await this.input.run(params, req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS, signal);
+        } catch (error) {
+          // The RPC layer discards replies once the caller has cancelled or disconnected.
+          if (
+            signal.aborted &&
+            error instanceof RpcProtocolError &&
+            error.data?.release === "unknown"
+          ) {
+            appendFileSync(
+              join(this.paths.homeDir, "input-errors.log"),
+              `${new Date().toISOString()} ${params.action} ${error.code} delivery=unknown release=unknown\n`,
+              { mode: 0o600 },
+            );
+          }
+          throw error;
+        }
       }
 
       case DaemonMethod.FIND: {

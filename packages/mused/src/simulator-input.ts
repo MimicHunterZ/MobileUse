@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import type { InputResult, Point } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "./adb-backend.ts";
-import type { InputBackend, InputScreen } from "./input-router.ts";
+import type { InputBackend, InputScreen, PressOptions } from "./input-router.ts";
 import type { ConnectedApp } from "./registry.ts";
 
 const exec = promisify(execFile);
@@ -16,6 +16,14 @@ function unavailable() {
     "UNSUPPORTED",
     "Simulator input requires CoreSimulator below 1155.4 and an available Indigo HID service",
   );
+}
+
+function notSent(signal: AbortSignal, code: RpcProtocolError["code"], message: string) {
+  const reason = signal.reason;
+  if (reason instanceof RpcProtocolError) {
+    return new RpcProtocolError(reason.code, reason.message, { delivery: "not_sent" });
+  }
+  return new RpcProtocolError(code, message, { delivery: "not_sent" });
 }
 
 // InputRouter serializes requests for a UDID, including both screen checks and submission.
@@ -48,21 +56,30 @@ class Indigo {
     signal.throwIfAborted();
     if (this.closed) throw unavailable();
     const abort = () => {
-      this.pending?.reject(
-        submit ? new RpcProtocolError("TIMEOUT", "Simulator tap timed out") : signal.reason,
-      );
+      if (submit) {
+        // EOF interrupts the hold. Leave stdout open for the release receipt.
+        this.child.stdin.end();
+        return;
+      }
+      this.pending?.reject(signal.reason);
       this.close();
-      this.child.kill();
+      this.child.kill("SIGKILL");
     };
     signal.addEventListener("abort", abort, { once: true });
     try {
-      return await new Promise<string>((resolve, reject) => {
+      const line = await new Promise<string>((resolve, reject) => {
         this.pending = { resolve, reject };
         this.child.stdin.write(`${command}\n`);
         submit?.();
       });
+      if (line.startsWith("unavailable ")) {
+        this.close();
+        throw notSent(signal, "UNSUPPORTED", line.slice("unavailable ".length));
+      }
+      return line;
     } finally {
       this.pending = undefined;
+      if (signal.aborted) this.close();
       signal.removeEventListener("abort", abort);
     }
   }
@@ -98,9 +115,6 @@ export class SimulatorInput implements InputBackend {
         this.clients.set(device.id, client);
       }
       const line = await client.request("screen", signal);
-      if (line.startsWith("unavailable ")) {
-        throw new RpcProtocolError("UNSUPPORTED", line.slice("unavailable ".length));
-      }
       const match = /^(\d+) (\d+) (0|90|180|270)$/.exec(line);
       if (!match) throw unavailable();
       const display = {
@@ -136,35 +150,35 @@ export class SimulatorInput implements InputBackend {
     }
   }
 
-  async tap(
+  async press(
     device: DiscoveredDevice,
     point: Point,
     { width, height, rotation }: InputScreen,
-    timeoutMs: number,
-    onSubmit: () => void,
+    { durationMs, deadlineMs, signal, onSubmit }: PressOptions,
   ): Promise<InputResult> {
-    if (point.x >= width || point.y >= height) {
-      throw new RpcProtocolError("INVALID_ARGS", `Tap outside ${width}x${height} display`);
-    }
     const client = this.clients.get(device.id);
     if (!client) throw unavailable();
     const line = await client.request(
-      `tap ${width} ${height} ${rotation} ${point.x} ${point.y} ${Date.now() + timeoutMs}`,
-      AbortSignal.timeout(timeoutMs),
+      `press ${width} ${height} ${rotation} ${point.x} ${point.y} ${deadlineMs} ${durationMs ?? 50}`,
+      signal,
       onSubmit,
     );
+    if (line === "released") {
+      const reason =
+        signal.reason instanceof RpcProtocolError
+          ? signal.reason
+          : new RpcProtocolError("TIMEOUT", "Simulator press interrupted");
+      throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
+    }
     if (line === "expired") {
-      throw new RpcProtocolError("TIMEOUT", "Simulator tap expired before submission", {
-        delivery: "not_sent",
-      });
+      throw notSent(signal, "TIMEOUT", "Simulator press expired before submission");
     }
     if (line === "changed") {
-      throw new RpcProtocolError("INVALID_ARGS", "Simulator screen changed before tap", {
-        delivery: "not_sent",
-      });
+      throw notSent(signal, "INVALID_ARGS", "Simulator screen changed before press");
     }
     if (line !== "sent") {
-      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid simulator tap receipt");
+      signal.throwIfAborted();
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid simulator press receipt");
     }
     return { deviceId: device.id, via: "indigo", delivery: "sent", point };
   }

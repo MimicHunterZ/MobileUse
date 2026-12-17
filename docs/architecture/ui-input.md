@@ -1,6 +1,6 @@
 # UI 操作架构
 
-[ADR 0013](../adr/0013-snapshot-target-resolution.md) 确定按引用操作从当前完整快照定位，`mused` 统一选点，设备后端负责发送。Android 和 iOS 模拟器已支持[坐标与引用点击](../commands/tap.md)。操作不刷新快照。其他手势和可选接收观测尚未接入。命令见 [CLI](../cli.md#基础-ui-操作设计)，实施顺序见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
+[ADR 0013](../adr/0013-snapshot-target-resolution.md) 确定按引用操作从当前完整快照定位，`mused` 统一选点，设备后端负责发送。Android 和 iOS 模拟器已支持按坐标或引用[点击](../commands/tap.md)和[长按](../commands/longpress.md)。操作不刷新快照。其他手势和可选接收观测尚未接入。命令见 [CLI](../cli.md#基础-ui-操作设计)，实施顺序见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
 
 ## Android 实现
 
@@ -151,6 +151,12 @@ CoreSimulator 是多套 Xcode 共享的系统组件。辅助程序从进程中�
 3. 保留 [ADR 0012](../adr/0012-reference-tap-occlusion.md) 的点击规则。扣除系统和窗口限制后，优先避开普通遮挡和[独立子动作](../adr/0006-control-capabilities.md)，按矩形短边、面积选择内部点。只有 1 px 露出也保留。同窗口普通控件全部覆盖时，在扣除普通覆盖前的有效区域取中心或合法内部点，不越过键盘或系统栏。保留孔洞、分离区域与路径，复核设备量化后的落点。滑动另查起止点与轨迹。
 4. 混排按具体后代计算。例如 Flutter 只遮住原生挂载点中间的按钮时，分别用三个按钮的区域与遮挡证据求交。挂载点中心的 `blocked` 不能推及整棵子树。反向覆盖同理。
 5. 视口外返回 `OFFSCREEN`。仅能确认系统或窗口限制排空有效区域时返回 `NOT_HITTABLE` 并解释依据。普通覆盖、单点落空、有限样本、静态提示和窄边都不足以证明这一点。几何不足返回 `UNSUPPORTED`。透明导航层或加载遮罩可能接收点击，见 [#56](https://github.com/MimicHunterZ/MobileUse/issues/56)。禁止真实输入试探或补发。
+
+### 长按与中断
+
+点击和长按共用设备队列、引用校验、选点和提交前检查。长按时长从设备按下开始计算。客户端取消、命令到期或绑定的 SDK 连接关闭时，尚未提交的请求停止发送。已提交的请求进入清理，设备队列等到后端结束才处理下一项。调用方可能先收到[释放状态未知的回执](../commands/longpress.md)。
+
+Android 在最后一次屏幕检查中通过 `input help` 查询独立按下和抬起能力，完成后再复核锁、连接和截止时间。Android 10 的帮助将 `motionevent` 显示为 `event`，因此按支持的动作识别。支持时用 `input motionevent` 按下，等待读取超时或标准输入关闭后抬起。缺少该能力时由 `input swipe` 在同一位置完成整段按压，提前终止本机 adb 进程无法可靠释放设备上的触点。iOS 模拟器辅助程序在按下后同时等待持续时间、剩余预算和管道关闭，按下后中断仍发送一次抬起并等待传输确认。等待方向查询时关闭管道也会结束等待。抬起不改变原有超时或断连结论。
 
 ## 5. 观测与异常结束
 

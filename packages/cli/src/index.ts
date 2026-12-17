@@ -9,7 +9,9 @@ import {
   DaemonMethod,
   DEFAULT_TREE_FORMAT,
   type FindParams,
+  GestureDurationSchema,
   type InputErrorData,
+  InputErrorDataSchema,
   type InputParams,
   type InputResult,
   InputResultSchema,
@@ -49,6 +51,7 @@ const VALUE_FLAGS = new Set([
   "-l",
   "--lock",
   "--timeout",
+  "--duration",
   "--ttl",
   "--note",
   "--depth",
@@ -105,7 +108,10 @@ function parseArgv(argv: readonly string[], positionals: string[]): Map<string, 
     positionals.push(token);
   }
 
-  if (positionals[0] === "tap" && repeated) {
+  if (flags.has("duration") && positionals[0] !== "longpress") {
+    throw new RpcProtocolError("INVALID_ARGS", "--duration requires longpress");
+  }
+  if ((positionals[0] === "tap" || positionals[0] === "longpress") && repeated) {
     throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
   }
   return flags;
@@ -160,16 +166,33 @@ function parseTarget(raw: string) {
   return { x, y };
 }
 
-function tapTarget({ positionals, flags }: ParsedArgs): InputParams["target"] {
+function pressArgs({ positionals, flags }: ParsedArgs) {
+  const action = positionals[0];
   for (const [flag, value] of flags) {
-    if (!["device", "app", "lock", "timeout", "pretty"].includes(flag) || value === "") {
-      throw new RpcProtocolError("INVALID_ARGS", `Invalid tap option --${flag}`);
+    if (
+      !["device", "app", "lock", "timeout", "pretty", "duration"].includes(flag) ||
+      value === ""
+    ) {
+      throw new RpcProtocolError("INVALID_ARGS", `Invalid ${action} option --${flag}`);
     }
   }
   if (positionals.length !== 2 || !positionals[1]) {
-    throw new RpcProtocolError("INVALID_ARGS", "Expected exactly one tap target: @ref or x,y");
+    throw new RpcProtocolError(
+      "INVALID_ARGS",
+      `Expected exactly one ${action} target: @ref or x,y`,
+    );
   }
-  return parseTarget(positionals[1]);
+  const target = parseTarget(positionals[1]);
+  if (action === "tap") return { action, target } as const;
+  const raw = getStringFlag(flags, "duration") ?? "1000";
+  const durationMs = Number(raw);
+  if (!/^\d+$/.test(raw) || !checkSchema<number>(GestureDurationSchema, durationMs)) {
+    throw new RpcProtocolError(
+      "INVALID_ARGS",
+      "Expected --duration in positive integer milliseconds (1–2147483647)",
+    );
+  }
+  return { action: "longpress", target, durationMs } as const;
 }
 
 export async function runCli(
@@ -181,7 +204,7 @@ export async function runCli(
   let commandName = "muse";
   let pretty = argv.includes("--pretty");
   const positionals: string[] = [];
-  let delivery: InputErrorData["delivery"] = "not_sent";
+  let inputFailure: InputErrorData = { delivery: "not_sent" };
 
   try {
     const flags = parseArgv(argv, positionals);
@@ -221,7 +244,8 @@ export async function runCli(
                 "unlock [--force]",
                 "locks",
                 "tree [@ref] [--full] [--depth N] [--format yaml|json|text]",
-                "tap <@ref|x,y> (Android View/Compose, iOS Simulator UIKit), px",
+                "tap <@ref|x,y> (screen px)",
+                "longpress <@ref|x,y> [--duration N] (screen px, positive integer ms, default 1000)",
                 "find [text] [--class C] [--id ID] [--exact]",
               ],
             },
@@ -326,16 +350,15 @@ export async function runCli(
       );
     }
 
-    const input =
-      cmd === "tap"
-        ? ({
-            action: "tap",
-            target: tapTarget({ positionals, flags }),
+    const input: InputParams | undefined =
+      cmd === "tap" || cmd === "longpress"
+        ? {
+            ...pressArgs({ positionals, flags }),
             deadlineMs: startedAt + timeoutMs,
             ...(lock !== undefined && { lock }),
             ...(device !== undefined && { device }),
             ...(app !== undefined && { app }),
-          } satisfies InputParams)
+          }
         : undefined;
     const rpc = await connectToDaemon({
       paths: options.paths,
@@ -455,11 +478,12 @@ export async function runCli(
           break;
         }
 
-        case "tap": {
-          if (!input) throw new RpcProtocolError("INVALID_ARGS", "Missing tap target");
+        case "tap":
+        case "longpress": {
+          if (!input) throw new RpcProtocolError("INVALID_ARGS", "Missing input target");
           const remaining = input.deadlineMs - Date.now();
           if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
-          delivery = "unknown";
+          inputFailure = { delivery: "unknown", release: "unknown" };
           // Allow the daemon's timeout receipt to arrive after the input deadline.
           data = await rpc.request(DaemonMethod.INPUT, input, { timeoutMs: remaining + 200 });
           if (
@@ -522,13 +546,17 @@ export async function runCli(
       rpc.close();
     }
   } catch (err) {
-    const input = positionals[0] === "tap";
-    if (input) commandName = "tap";
+    const action = positionals[0];
+    const input = action === "tap" || action === "longpress";
+    if (input) commandName = action;
     const error =
       err instanceof RpcProtocolError
         ? err
         : new RpcProtocolError("INTERNAL", err instanceof Error ? err.message : String(err));
-    const data = input ? { delivery, ...error.data } : error.data;
+    const data =
+      input && !checkSchema<InputErrorData>(InputErrorDataSchema, error.data)
+        ? inputFailure
+        : error.data;
     return {
       exitCode: exitCodeForError(error.code),
       stdout: formatJson(

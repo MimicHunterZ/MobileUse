@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
 import type {
-  InputErrorData,
   InputParams,
   InputResult,
   Platform,
@@ -21,6 +20,14 @@ export interface InputScreen {
   rotation: number;
   imeRegions?: Rect[];
   systemRegions?: Rect[];
+  supportsMotionEvents?: boolean;
+}
+
+export interface PressOptions {
+  durationMs: number | undefined;
+  deadlineMs: number;
+  signal: AbortSignal;
+  onSubmit: () => void;
 }
 
 export interface InputBackend {
@@ -31,13 +38,13 @@ export interface InputBackend {
     app: ConnectedApp | undefined,
     signal: AbortSignal,
     readRegions: boolean,
+    prepareAction?: InputParams["action"],
   ): Promise<InputScreen>;
-  tap(
+  press(
     device: DiscoveredDevice,
     target: Point,
     screen: InputScreen,
-    timeoutMs: number,
-    onSubmit: () => void,
+    options: PressOptions,
   ): Promise<InputResult>;
 }
 
@@ -60,9 +67,9 @@ export class InputRouter {
     signal: AbortSignal,
   ): Promise<InputResult> {
     const deadline = Math.min(params.deadlineMs, Date.now() + timeoutMs);
-    let delivery: InputErrorData["delivery"] = "not_sent";
-    const expired = new AbortController();
-    const active = AbortSignal.any([signal, expired.signal]);
+    let submitted = false;
+    const interrupted = new AbortController();
+    const active = AbortSignal.any([signal, interrupted.signal]);
     const timeout = new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
     const remaining = () => {
       const ms = deadline - Date.now();
@@ -70,29 +77,55 @@ export class InputRouter {
       return ms;
     };
     let timer: NodeJS.Timeout | undefined;
+    let appSignal: AbortSignal | undefined;
+    const disconnect = () => interrupted.abort(appSignal?.reason);
+    let cancel!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      cancel = () => {
+        // Use half the CLI receipt margin for UP confirmation. The queue still awaits the backend.
+        clearTimeout(timer);
+        if (!submitted) reject(active.reason);
+        else if (!signal.aborted) timer = setTimeout(() => reject(active.reason), 100);
+      };
+    });
     try {
-      const budget = remaining();
-      const limit = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(timeout);
-          expired.abort(timeout);
-        }, budget);
-      });
+      active.throwIfAborted();
+      timer = setTimeout(() => interrupted.abort(timeout), remaining());
+      active.addEventListener("abort", cancel, { once: true });
       const task = this.locks.enqueueLocked(params, active, async (deviceId, checkActive) => {
-        const { backend, device, binding, ref, point, screen, check } = await this.prepare(
+        const { backend, device, app, binding, ref, point, screen, check } = await this.prepare(
           params,
           deviceId,
           active,
           checkActive,
           remaining,
         );
-        const result = await backend.tap(device, point, screen, check(), () => {
-          delivery = "unknown";
+        check();
+        appSignal = app?.connection.closedSignal;
+        appSignal?.throwIfAborted();
+        appSignal?.addEventListener("abort", disconnect, { once: true });
+        if (point.x >= screen.width || point.y >= screen.height) {
+          throw new RpcProtocolError(
+            "INVALID_ARGS",
+            `Point outside ${screen.width}x${screen.height} display`,
+          );
+        }
+        const result = await backend.press(device, point, screen, {
+          deadlineMs: deadline,
+          durationMs: params.action === "longpress" ? params.durationMs : undefined,
+          signal: active,
+          onSubmit: () => {
+            submitted = true;
+          },
         });
+        if (active.aborted || Date.now() >= deadline) {
+          const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
+          throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
+        }
         if (!binding) return result;
         return { ...result, snapshotId: binding.snapshotId, target: `@${ref}` };
       });
-      return await Promise.race([task, limit]);
+      return await Promise.race([task, cancelled]);
     } catch (error) {
       const cause =
         error instanceof RpcProtocolError
@@ -101,9 +134,21 @@ export class InputRouter {
               "INTERNAL",
               error instanceof Error ? error.message : String(error),
             );
-      throw new RpcProtocolError(cause.code, cause.message, { delivery, ...cause.data });
+      if (!submitted || cause.data?.delivery === "not_sent") {
+        throw new RpcProtocolError(cause.code, cause.message, {
+          ...cause.data,
+          delivery: "not_sent",
+        });
+      }
+      throw new RpcProtocolError(cause.code, cause.message, {
+        delivery: "unknown",
+        release: "unknown",
+        ...cause.data,
+      });
     } finally {
       clearTimeout(timer);
+      active.removeEventListener("abort", cancel);
+      appSignal?.removeEventListener("abort", disconnect);
     }
   }
 
@@ -143,7 +188,7 @@ export class InputRouter {
       ? selectTapPoint(binding.geometry, initial, (p) => backend.quantize(p))
       : backend.quantize(coordinates);
     check();
-    const current = await backend.screen(device, app, active, !!binding);
+    const current = await backend.screen(device, app, active, !!binding, params.action);
     checkScreen(initial, current);
     checkRegions(initial, current);
     if (
@@ -158,7 +203,7 @@ export class InputRouter {
     if (binding && !binding.isCurrent()) {
       throw new RpcProtocolError("STALE_REF", "Target expired during input preparation");
     }
-    return { backend, device, binding, ref, point, screen: current, check };
+    return { backend, device, app, binding, ref, point, screen: current, check };
   }
 
   private async bind(
@@ -168,7 +213,7 @@ export class InputRouter {
     check: () => number,
   ) {
     if (selector === undefined && !("ref" in target)) return { coordinates: target };
-    // Discovery is shared. Stop only this wait, so a cancelled tap releases the device queue.
+    // Discovery is shared. Stop only this wait, so cancelled input releases the device queue.
     signal.throwIfAborted();
     let onAbort!: () => void;
     const cancelled = new Promise<never>((_, reject) => {
@@ -202,8 +247,8 @@ function checkScreen(initial: InputScreen, current: InputScreen): void {
 }
 
 const STABLE_REGIONS = [
-  ["imeRegions", "Keyboard moved during tap preparation"],
-  ["systemRegions", "System bars moved during tap preparation"],
+  ["imeRegions", "Keyboard moved during input preparation"],
+  ["systemRegions", "System bars moved during input preparation"],
 ] as const;
 
 function checkRegions(initial: InputScreen, current: InputScreen): void {

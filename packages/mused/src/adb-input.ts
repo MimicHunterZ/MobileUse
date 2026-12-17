@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { InputResult, Point, Rect } from "@mimichunterz/mobileuse-protocol";
+import type { InputParams, InputResult, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "./adb-backend.ts";
-import type { InputBackend, InputScreen } from "./input-router.ts";
+import type { InputBackend, InputScreen, PressOptions } from "./input-router.ts";
 import type { ConnectedApp } from "./registry.ts";
 
 const exec = promisify(execFile);
@@ -124,6 +124,21 @@ function adbError(err: NodeJS.ErrnoException): RpcProtocolError {
   return new RpcProtocolError(code, err.message);
 }
 
+export function supportsMotionEvents(help: string): boolean {
+  // Android 10 labels motionevent as "event" in its usage text.
+  return /^\s*(?:motion)?event\s+<DOWN\|UP\|MOVE[>|]/m.test(help);
+}
+
+function pressCommand(point: string, durationMs: number | undefined, screen: InputScreen): string {
+  if (durationMs === undefined) return `input tap ${point}`;
+  if (!screen.supportsMotionEvents) return `input swipe ${point} ${point} ${durationMs}`;
+  return `input motionevent DOWN ${point} || exit 1
+          read -t ${(durationMs / 1000).toFixed(3)} interrupt
+          status=$?
+          input motionevent UP ${point} || exit 1
+          if [ "$status" -le 128 ]; then echo interrupted; fi`;
+}
+
 export class AdbInput implements InputBackend {
   public readonly platform = "android";
 
@@ -134,12 +149,15 @@ export class AdbInput implements InputBackend {
     app: ConnectedApp | undefined,
     signal: AbortSignal,
     readRegions: boolean,
+    prepareAction?: InputParams["action"],
   ): Promise<InputScreen> {
-    const command = readRegions
+    const dump = readRegions
       ? "dumpsys window -a && dumpsys display && dumpsys input"
       : app
         ? "dumpsys window && dumpsys display"
         : "dumpsys display";
+    const probe = prepareAction === "longpress";
+    const command = probe ? `input help 2>&1; ${dump}` : dump;
     const { stdout } = await exec(this.adbPath, [...selector(device), "shell", command], {
       signal,
       maxBuffer: Infinity,
@@ -150,6 +168,7 @@ export class AdbInput implements InputBackend {
     if (app) checkFocus(stdout, app);
     return {
       ...viewport(stdout),
+      ...(probe && { supportsMotionEvents: supportsMotionEvents(stdout) }),
       ...(readRegions &&
         app && {
           imeRegions: keyboardRegions(stdout),
@@ -163,28 +182,36 @@ export class AdbInput implements InputBackend {
     return { x: Math.fround(point.x), y: Math.fround(point.y) };
   }
 
-  public tap(
+  public async press(
     device: DiscoveredDevice,
     { x, y }: Point,
-    { width, height }: InputScreen,
-    timeout: number,
-    onSubmit: () => void,
+    screen: InputScreen,
+    { durationMs, deadlineMs, signal, onSubmit }: PressOptions,
   ): Promise<InputResult> {
-    if (x >= width || y >= height) {
-      throw new RpcProtocolError("INVALID_ARGS", `Tap outside ${width}x${height} display`);
-    }
-    const args = [...selector(device), "shell", "input", "tap", String(x), String(y)];
-    const submission = exec(this.adbPath, args, { timeout });
+    const point = `${x} ${y}`;
+    const command = pressCommand(point, durationMs, screen);
+    // A same-point swipe owns its UP on older Android. Keep the queue until it finishes.
+    const timeout = Math.min(0x7fffffff, Math.max(1, deadlineMs - Date.now()) + (durationMs ?? 0));
+    const submission = exec(this.adbPath, [...selector(device), "shell", "-T", command], {
+      timeout,
+    });
     if (submission.child.pid !== undefined) onSubmit();
-    return submission.then(
-      ({ stderr }) => {
-        if (stderr.trim()) throw new RpcProtocolError("INTERNAL", stderr.trim());
-        return { deviceId: device.id, via: "adb", delivery: "sent", point: { x, y } };
-      },
-      (error) => {
-        if (error.killed) throw new RpcProtocolError("TIMEOUT", "adb tap timed out");
+    const interrupt = () => submission.child.stdin?.end();
+    signal.addEventListener("abort", interrupt, { once: true });
+    try {
+      const { stdout, stderr } = await submission.catch((error) => {
+        if (error.killed) throw new RpcProtocolError("TIMEOUT", "adb input timed out");
         throw adbError(error);
-      },
-    );
+      });
+      if (stderr.trim()) throw new RpcProtocolError("INTERNAL", stderr.trim());
+      if (stdout.trim() === "interrupted" && !signal.aborted) {
+        throw new RpcProtocolError("DISCONNECTED", "adb press interrupted", {
+          release: "confirmed",
+        });
+      }
+      return { deviceId: device.id, via: "adb", delivery: "sent", point: { x, y } };
+    } finally {
+      signal.removeEventListener("abort", interrupt);
+    }
   }
 }

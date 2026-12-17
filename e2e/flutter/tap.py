@@ -213,7 +213,7 @@ def verify(run, name, read, via):
     print(name, events, flush=True)
 
 
-def main():
+def run_scenes(scenes, check):
     device = os.getenv("MUSE_E2E_DEVICE")
     if device:
         bundle, launch, via = ANDROID_APP, android_scene, "adb"
@@ -227,8 +227,6 @@ def main():
     with muse_cli_with_env() as muse:
         lock = muse("lock", "-d", device)["lockId"]
         try:
-            scenes = ["mixed-layers", "mixed-B", "mixed-A", "mixed-full", "mixed-pass", "mixed-reverse"]
-            scenes += ["remount", "tap", "capabilities", "dual", "rotate" if via == "indigo" else "scaled"]
             for name in scenes:
                 with launch(device, name) as pid:
                     deadline = time.monotonic() + 30
@@ -237,7 +235,7 @@ def main():
                         time.sleep(.2)
                     run = Scene(muse, ("--app", bundle, "--lock", lock), device, pid, None)
 
-                    if via == "adb" and name.startswith("mixed-"):
+                    if via == "adb" and (name.startswith("mixed-") or name == "longpress"):
                         output("adb", "-s", device, "shell", "run-as", bundle, "touch", f"code_cache/taps-{pid}")
 
                     def read():
@@ -245,10 +243,12 @@ def main():
                             return output("adb", "-s", device, "shell", "run-as", bundle, "cat", f"code_cache/taps-{pid}")
                         return (folder / f"taps-{pid}").read_text()
 
-                    verify(run, name, read, via)
+                    check(run, name, read, via)
         finally:
             muse("unlock", "--lock", lock)
 
 
 if __name__ == "__main__":
-    main()
+    scenes = ["mixed-layers", "mixed-B", "mixed-A", "mixed-full", "mixed-pass", "mixed-reverse"]
+    scenes += ["remount", "tap", "capabilities", "dual", "scaled" if os.getenv("MUSE_E2E_DEVICE") else "rotate"]
+    run_scenes(scenes, verify)
