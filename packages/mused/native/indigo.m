@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <AppKit/NSEvent.h>
 #import <dlfcn.h>
 #import <unistd.h>
 #import <signal.h>
@@ -171,14 +172,26 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
             printf("%.0f %.0f %u\n", screen.width, screen.height, screen.rotation);
             continue;
         }
+        double lastBoot, lastX, lastY;
+        if (sscanf(line, "release %lf %lf %lf", &lastBoot, &lastX, &lastY) == 3) {
+            if (!client || ![boot isEqual:[device lastBootedAt]] ||
+                lastBoot != boot.timeIntervalSince1970 ||
+                !(lastX >= 0 && lastX <= 1 && lastY >= 0 && lastY <= 1)) return NO;
+            CGPoint last = CGPointMake(lastX, lastY);
+            void *up = touch(&last, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
+            if (!up || !sendEvent(client, up, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC))) return NO;
+            puts("released");
+            continue;
+        }
         Viewport expected;
-        double x, y, deadlineMs;
+        double x, y, deadlineMs, endX, endY;
         int durationMs;
-        if (sscanf(line, "press %lf %lf %u %lf %lf %lf %d", &expected.width, &expected.height,
-                   &expected.rotation, &x, &y, &deadlineMs, &durationMs) != 7 || durationMs <= 0) return NO;
+        if (sscanf(line, "press %lf %lf %u %lf %lf %lf %d %lf %lf", &expected.width, &expected.height,
+                   &expected.rotation, &x, &y, &deadlineMs, &durationMs, &endX, &endY) != 9 || durationMs <= 0) return NO;
         if (![boot isEqual:[device lastBootedAt]] || expected.width != screen.width || expected.height != screen.height ||
             expected.rotation != screen.rotation ||
-            !(x >= 0 && y >= 0 && x < screen.width && y < screen.height)) {
+            !(x >= 0 && y >= 0 && x < screen.width && y < screen.height &&
+              endX >= 0 && endY >= 0 && endX < screen.width && endY < screen.height)) {
             puts("changed");
             continue;
         }
@@ -190,21 +203,44 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
         }
         dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC));
         CGPoint point = normalizedPoint(screen, x, y);
-        void *down = touch(&point, NULL, 0x32, 1, CGSizeMake(1, 1), 0);
+        void *down = touch(&point, NULL, 0x32, NSEventTypeLeftMouseDown, CGSizeMake(1, 1), 0);
         if (!down) return NO;
         // A timed-out caller may terminate the helper between down and up.
         signal(SIGTERM, stopAfterRelease);
         BOOL pressed = sendEvent(client, down, deadline);
-        double budgetMs = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
         BOOL complete = NO;
-        if (pressed && !stopping && budgetMs > 0) {
-            int waitMs = (int)MIN(durationMs, ceil(budgetMs));
-            complete = poll(&input, 1, waitMs) == 0 && budgetMs >= durationMs;
+        BOOL moving = x != endX || y != endY;
+        double start = NSProcessInfo.processInfo.systemUptime;
+        while (pressed && !stopping) {
+            if (moving) printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, point.x, point.y);
+            double budgetMs = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
+            double elapsed = (NSProcessInfo.processInfo.systemUptime - start) * 1000;
+            if (budgetMs <= 0) break;
+            double waitMs = MIN(durationMs - elapsed, budgetMs);
+            if (moving) waitMs = MIN(waitMs, 1000.0 / 60);
+            if (poll(&input, 1, (int)MAX(0, ceil(waitMs))) != 0 || stopping ||
+                NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs) break;
+            double fraction = MIN(1, (NSProcessInfo.processInfo.systemUptime - start) * 1000 / durationMs);
+            // SimulatorKit can coalesce a short final drag interval. UP carries the exact endpoint.
+            if (fraction >= 1) {
+                point = normalizedPoint(screen, endX, endY);
+                complete = YES;
+                break;
+            }
+            if (moving) {
+                point = normalizedPoint(screen, x + (endX - x) * fraction, y + (endY - y) * fraction);
+                void *move = touch(&point, NULL, 0x32, NSEventTypeLeftMouseDragged, CGSizeMake(1, 1), 0);
+                pressed = move && sendEvent(client, move, deadline);
+            }
         }
-        void *up = touch(&point, NULL, 0x32, 2, CGSizeMake(1, 1), 0);
+        void *up = touch(&point, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
         dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
-        if (!up || !sendEvent(client, up, MAX(deadline, cleanup)) || !pressed) return NO;
+        if (!up || !sendEvent(client, up, MAX(deadline, cleanup))) return NO;
         signal(SIGTERM, SIG_DFL);
+        if (!pressed) {
+            puts("failed_released");
+            return NO;
+        }
         puts(complete ? "sent" : "released");
         if (stopping) return NO;
     }

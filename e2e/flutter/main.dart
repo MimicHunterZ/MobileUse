@@ -343,6 +343,25 @@ Widget mixedPage(String scene) {
 Widget page(String scene) {
   advanceActions.clear();
   switch (scene) {
+    case 'swipe':
+      return NotificationListener<ScrollEndNotification>(
+        onNotification: (event) {
+          record('offset ${event.metrics.pixels}');
+          return false;
+        },
+        child: ListView.builder(
+          itemCount: 20,
+          itemExtent: 160,
+          itemBuilder: (_, index) => GestureDetector(
+            key: ValueKey('item-$index'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => record('tap $index'),
+            onLongPress: () => record('long $index'),
+            onHorizontalDragEnd: (_) => record('horizontal $index'),
+            child: Center(child: Text('Item $index')),
+          ),
+        ),
+      );
     case 'longpress':
       var count = 0;
       return Column(

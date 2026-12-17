@@ -9,6 +9,12 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
     private let field = UITextField(frame: CGRect(x: 20, y: 130, width: 240, height: 40))
     private let scroll = UIScrollView(frame: CGRect(x: 20, y: 200, width: 240, height: 160))
 
+    @objc private func recordPan(_ pan: UIPanGestureRecognizer) {
+        guard pan.state == .began else { return }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("pan-\(getpid())")
+        try! Data().write(to: file, options: .atomic)
+    }
+
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?
@@ -21,6 +27,7 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
         field.text = "Draft"
         field.borderStyle = .roundedRect
         scroll.contentInsetAdjustmentBehavior = .never
+        scroll.panGestureRecognizer.addTarget(self, action: #selector(recordPan))
         scroll.contentSize = CGSize(width: 240, height: 400)
         let marker = UILabel(frame: CGRect(x: 0, y: 100, width: 200, height: 30))
         marker.accessibilityIdentifier = "marker"

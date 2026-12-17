@@ -186,11 +186,13 @@ export class AdbInput implements InputBackend {
     device: DiscoveredDevice,
     { x, y }: Point,
     screen: InputScreen,
-    { durationMs, deadlineMs, signal, onSubmit }: PressOptions,
+    { end, durationMs, deadlineMs, signal, onSubmit }: PressOptions,
   ): Promise<InputResult> {
     const point = `${x} ${y}`;
-    const command = pressCommand(point, durationMs, screen);
-    // A same-point swipe owns its UP on older Android. Keep the queue until it finishes.
+    const command = end
+      ? `input swipe ${point} ${end.x} ${end.y} ${durationMs}`
+      : pressCommand(point, durationMs, screen);
+    // Android input swipe owns its UP. Keep the queue until it finishes.
     const timeout = Math.min(0x7fffffff, Math.max(1, deadlineMs - Date.now()) + (durationMs ?? 0));
     const submission = exec(this.adbPath, [...selector(device), "shell", "-T", command], {
       timeout,

@@ -254,6 +254,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         protocol.FindResultSchema,
       );
       const tap = { lock, action: "tap", target: { x: 10, y: 20 }, deadlineMs: Date.now() + 10000 };
+      const swipe = { ...tap, action: "swipe", durationMs: 300 };
       const longpress = { ...tap, action: "longpress" };
       expect(protocol.checkSchema(protocol.InputParamsSchema, tap)).toBe(true);
       for (const data of [
@@ -265,6 +266,12 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       for (const [params, code] of [
         [{ ...tap, unexpected: true }, "INVALID_ARGS"],
         [{ ...tap, durationMs: 800 }, "INVALID_ARGS"],
+        [swipe, "INVALID_ARGS"],
+        [{ ...swipe, direction: "up", distance: 1.2 }, "INVALID_ARGS"],
+        [{ ...swipe, direction: "up", end: { x: 2, y: 8 } }, "INVALID_ARGS"],
+        [{ ...swipe, target: { ref: 1 }, end: { x: 2, y: 8 } }, "INVALID_ARGS"],
+        [{ ...swipe, target: "center", direction: "up" }, "UNSUPPORTED"],
+        [{ ...swipe, end: { x: 2, y: 8 } }, "UNSUPPORTED"],
         [longpress, "INVALID_ARGS"],
         [{ ...longpress, durationMs: 0 }, "INVALID_ARGS"],
         [{ ...longpress, durationMs: 1.5 }, "INVALID_ARGS"],

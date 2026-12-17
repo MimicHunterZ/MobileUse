@@ -3,7 +3,7 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { InputScreen } from "./input-router.ts";
 import type { TargetGeometry, TouchShape } from "./target-resolver.ts";
 
-interface Box {
+export interface Box {
   left: number;
   top: number;
   right: number;
@@ -285,11 +285,7 @@ function interior(region: Box[], preferCenter: boolean): Point {
     : center(best);
 }
 
-export function selectTapPoint(
-  target: TargetGeometry,
-  screen: InputScreen,
-  quantize: (point: Point) => Point,
-): Point {
+export function targetRegions(target: TargetGeometry, screen: InputScreen) {
   const bounds = pixels(target.shape.bounds);
   const window = pixels(target.window);
   if (!nonempty(bounds) || !nonempty(window)) {
@@ -314,6 +310,15 @@ export function selectTapPoint(
       })
     : available;
   const preferred = avoidShapes(exposed, target.avoid, intersect(bounds, limit));
+  return { available, preferred };
+}
+
+export function selectTapPoint(
+  target: TargetGeometry,
+  screen: InputScreen,
+  quantize: (point: Point) => Point,
+): Point {
+  const { available, preferred } = targetRegions(target, screen);
   const region = preferred.length ? preferred : available;
   const point = quantize(interior(region, !preferred.length));
   if (

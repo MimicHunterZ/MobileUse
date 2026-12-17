@@ -56,10 +56,10 @@ def check_transport(helper, device, portrait):
         assert current == f'{portrait["height"]} {portrait["width"]} 90', current
         stale = f'{portrait["width"]} {portrait["height"]} 0'
         deadline = int(time.time() * 1000) + 10000
-        assert request(f"press {stale} 300 570 {deadline} 50") == "changed"
-        assert request(f"press {current} 300 570 0 50") == "expired"
+        assert request(f"press {stale} 300 570 {deadline} 50 300 570") == "changed"
+        assert request(f"press {current} 300 570 0 50 300 570") == "expired"
         start = time.monotonic()
-        assert request(f"press {current} 300 570 {deadline} 50") == "sent"
+        assert request(f"press {current} 300 570 {deadline} 50 300 570") == "sent"
         print(device, "50 ms tap, helper ACK", round((time.monotonic() - start) * 1000), "ms")
 
 
@@ -230,7 +230,7 @@ def main(devices, command, helper_path):
             check_orientation(probe, b"1")
             tap(muse, device, *target[:2])
             helper = helper_pid(muse, device)
-            check(muse, hosts[devices[1-i]][1], 90 if i else 0, 5 if i else 0)
+            check(muse, hosts[devices[1-i]][1], 90 if i else 0, 6 if i else 0)
             snapshot = check(muse, target, 0, 1)
             tap(muse, device, *target)
             frozen = muse("tree", "@" + str(snapshot["tree"][0]["id"]), "--format", "json", *target)
@@ -241,10 +241,13 @@ def main(devices, command, helper_path):
             assert error["code"] == "NOT_FOUND" and error["data"]["delivery"] == "not_sent", error
             error = muse("tap", "@1", *target, exit_code=3)
             assert error["code"] == "STALE_REF" and error["data"]["delivery"] == "not_sent", error
-            check(muse, target, 0, 2)
+            portrait = check(muse, target, 0, 2)
             for _ in range(2):
                 os.kill(entry["pid"], signal.SIGUSR1)
                 time.sleep(1)
+            reference = "@" + str(portrait["tree"][0]["id"])
+            error = muse("swipe", reference, "up", *target, exit_code=2)
+            assert error["code"] == "INVALID_ARGS" and error["data"]["delivery"] == "not_sent", error
             check(muse, target, 90, 2)
             check_orientation(probe, b"4")
             probe.stdin.close()
@@ -258,6 +261,9 @@ def main(devices, command, helper_path):
             check(muse, target, 90, 4)
             check_transport(helper_path, device, snapshot["screen"])
             check(muse, target, 90, 5)
+            diagonal = muse("swipe", "450,420", "300,570", *target)
+            assert diagonal["point"] == dict(x=450, y=420) and diagonal["end"] == dict(x=300, y=570)
+            check(muse, target, 90, 6)
             assert wait_app(muse, device, bundle, entry["pid"]) == entry
 
         for device in devices:

@@ -8,6 +8,7 @@ import android.view.View
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +66,8 @@ class ComposeTapActivity : ComponentActivity() {
                         }
                         "keyboard" -> Keyboard()
                         "scroll" -> Scroll()
+                        "swipe" -> SwipeList(false)
+                        "interop" -> SwipeList(true)
                         else -> Controls()
                     }
                 }
@@ -148,6 +151,30 @@ class ComposeTapActivity : ComponentActivity() {
         Layout(content = { BasicText("Unplaced") }) { children, constraints ->
             children.single().measure(constraints)
             layout(0, 0) {}
+        }
+    }
+
+    @Composable
+    private fun SwipeList(embedded: Boolean) {
+        Column(area(100, 400, 800, 900).testTag("SwipeList").verticalScroll(rememberScrollState())) {
+            repeat(4) { row ->
+                val size = area(0, 0, 800, 300)
+                if (embedded) {
+                    AndroidView(factory = { swipeRow(it, row, ::record) }, modifier = size)
+                } else {
+                    BasicText("Row$row", size.pointerInput(row) {
+                        detectTapGestures(
+                            onPress = { if (!tryAwaitRelease()) record("cancel$row") },
+                            onTap = { record("tap$row") },
+                            onLongPress = { record("long$row") },
+                        )
+                    }.pointerInput(row) {
+                        detectHorizontalDragGestures(onDragEnd = { record("drag$row") }) { change, _ ->
+                            change.consume()
+                        }
+                    })
+                }
+            }
         }
     }
 

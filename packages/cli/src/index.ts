@@ -52,6 +52,7 @@ const VALUE_FLAGS = new Set([
   "--lock",
   "--timeout",
   "--duration",
+  "--distance",
   "--ttl",
   "--note",
   "--depth",
@@ -108,10 +109,12 @@ function parseArgv(argv: readonly string[], positionals: string[]): Map<string, 
     positionals.push(token);
   }
 
-  if (flags.has("duration") && positionals[0] !== "longpress") {
-    throw new RpcProtocolError("INVALID_ARGS", "--duration requires longpress");
+  if (flags.has("duration") && positionals[0] !== "longpress" && positionals[0] !== "swipe") {
+    throw new RpcProtocolError("INVALID_ARGS", "--duration requires longpress or swipe");
   }
-  if ((positionals[0] === "tap" || positionals[0] === "longpress") && repeated) {
+  if (flags.has("distance") && positionals[0] !== "swipe")
+    throw new RpcProtocolError("INVALID_ARGS", "--distance requires swipe");
+  if (["tap", "longpress", "swipe"].includes(positionals[0] ?? "") && repeated) {
     throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
   }
   return flags;
@@ -170,12 +173,13 @@ function pressArgs({ positionals, flags }: ParsedArgs) {
   const action = positionals[0];
   for (const [flag, value] of flags) {
     if (
-      !["device", "app", "lock", "timeout", "pretty", "duration"].includes(flag) ||
+      !["device", "app", "lock", "timeout", "pretty", "duration", "distance"].includes(flag) ||
       value === ""
     ) {
       throw new RpcProtocolError("INVALID_ARGS", `Invalid ${action} option --${flag}`);
     }
   }
+  if (action === "swipe") return swipeArgs(positionals, flags);
   if (positionals.length !== 2 || !positionals[1]) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
@@ -184,7 +188,12 @@ function pressArgs({ positionals, flags }: ParsedArgs) {
   }
   const target = parseTarget(positionals[1]);
   if (action === "tap") return { action, target } as const;
-  const raw = getStringFlag(flags, "duration") ?? "1000";
+  const durationMs = duration(flags, "1000");
+  return { action: "longpress", target, durationMs } as const;
+}
+
+function duration(flags: ParsedArgs["flags"], fallback: string) {
+  const raw = getStringFlag(flags, "duration") ?? fallback;
   const durationMs = Number(raw);
   if (!/^\d+$/.test(raw) || !checkSchema<number>(GestureDurationSchema, durationMs)) {
     throw new RpcProtocolError(
@@ -192,7 +201,47 @@ function pressArgs({ positionals, flags }: ParsedArgs) {
       "Expected --duration in positive integer milliseconds (1–2147483647)",
     );
   }
-  return { action: "longpress", target, durationMs } as const;
+  return durationMs;
+}
+
+function swipeArgs(args: string[], flags: ParsedArgs["flags"]) {
+  const last = args.at(-1);
+  if (!last || args.length < 2 || args.length > 3)
+    throw new RpcProtocolError(
+      "INVALID_ARGS",
+      "Expected swipe [@ref|x,y] direction or swipe x,y x,y",
+    );
+  const target = args.length === 3 ? parseTarget(args[1] ?? "") : "center";
+  const raw = getStringFlag(flags, "distance");
+  const common = { action: "swipe", durationMs: duration(flags, "300") } as const;
+  if (last === "up" || last === "down" || last === "left" || last === "right") {
+    const distance = Number(raw);
+    if (
+      raw !== undefined &&
+      !(
+        (/^\d+$/.test(raw) && Number.isSafeInteger(distance) && distance > 0) ||
+        (/^0?\.\d+$/.test(raw) && distance > 0 && distance < 1)
+      )
+    )
+      throw new RpcProtocolError(
+        "INVALID_ARGS",
+        "Expected --distance as a fraction (0,1) or positive integer px",
+      );
+    return { ...common, target, direction: last, ...(raw !== undefined && { distance }) } as const;
+  }
+  const end = parseTarget(last);
+  if (
+    raw !== undefined ||
+    target === "center" ||
+    "ref" in target ||
+    "ref" in end ||
+    (target.x === end.x && target.y === end.y)
+  )
+    throw new RpcProtocolError(
+      "INVALID_ARGS",
+      "Explicit swipe needs two distinct coordinates and no --distance",
+    );
+  return { ...common, target, end };
 }
 
 export async function runCli(
@@ -245,6 +294,8 @@ export async function runCli(
                 "locks",
                 "tree [@ref] [--full] [--depth N] [--format yaml|json|text]",
                 "tap <@ref|x,y> (screen px)",
+                "swipe [@ref|x,y] up|down|left|right [--distance fraction|px] [--duration MS] (defaults 0.5, 300 ms)",
+                "swipe x,y x,y [--duration MS]",
                 "longpress <@ref|x,y> [--duration N] (screen px, positive integer ms, default 1000)",
                 "find [text] [--class C] [--id ID] [--exact]",
               ],
@@ -351,7 +402,7 @@ export async function runCli(
     }
 
     const input: InputParams | undefined =
-      cmd === "tap" || cmd === "longpress"
+      cmd === "tap" || cmd === "longpress" || cmd === "swipe"
         ? {
             ...pressArgs({ positionals, flags }),
             deadlineMs: startedAt + timeoutMs,
@@ -479,7 +530,8 @@ export async function runCli(
         }
 
         case "tap":
-        case "longpress": {
+        case "longpress":
+        case "swipe": {
           if (!input) throw new RpcProtocolError("INVALID_ARGS", "Missing input target");
           const remaining = input.deadlineMs - Date.now();
           if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
@@ -488,7 +540,8 @@ export async function runCli(
           data = await rpc.request(DaemonMethod.INPUT, input, { timeoutMs: remaining + 200 });
           if (
             !checkSchema<InputResult>(InputResultSchema, data) ||
-            ("ref" in input.target
+            (input.action === "swipe") !== (data.end !== undefined) ||
+            (input.target !== "center" && "ref" in input.target
               ? !("target" in data) || data.target !== `@${input.target.ref}`
               : "target" in data)
           ) {
@@ -547,7 +600,7 @@ export async function runCli(
     }
   } catch (err) {
     const action = positionals[0];
-    const input = action === "tap" || action === "longpress";
+    const input = action === "tap" || action === "longpress" || action === "swipe";
     if (input) commandName = action;
     const error =
       err instanceof RpcProtocolError

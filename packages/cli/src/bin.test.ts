@@ -80,3 +80,31 @@ it("rejects invalid or inapplicable press durations before connecting", async ()
     });
   }
 });
+
+it("rejects ambiguous swipe paths and invalid units before connecting", async () => {
+  const { runCli } = await import("./index.ts");
+  for (const args of [
+    [],
+    ["up", "down"],
+    ["@1"],
+    ["1,2"],
+    ["@1", "3,4"],
+    ["1,2", "@1"],
+    ["1,2", "1,2"],
+    ["1,2", "3,4", "up"],
+    ["1,2", "3,4", "--distance", "1"],
+    ["up", "--duration", "300ms"],
+    ["right", "--distance=3", "--distance=4"],
+    ...["0", "-1", "1.2", "2px", "1e2", "NaN", "Infinity", "0.0", ""].map((v) => [
+      "down",
+      "--distance",
+      v,
+    ]),
+  ]) {
+    const result = await runCli(["swipe", ...args], { env: {} });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      command: "swipe",
+      error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
+    });
+  }
+});

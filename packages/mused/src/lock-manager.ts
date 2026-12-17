@@ -25,6 +25,7 @@ export class LockManager {
   private readonly locksByDevice = new Map<string, DeviceLockRecord>();
   private readonly locksById = new Map<string, DeviceLockRecord>();
   private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly onLoss = new Map<string, () => void>();
   private readonly nowFn: () => number;
 
   constructor(nowFn: () => number = () => Date.now()) {
@@ -190,6 +191,24 @@ export class LockManager {
     return run;
   }
 
+  watchInput(lock: string | undefined, abort: (error: RpcProtocolError) => void) {
+    const record = this.requireLock(lock, undefined);
+    const lost = () =>
+      abort(new RpcProtocolError("LOCK_REQUIRED", "Device lock lost during input"));
+    let timer: NodeJS.Timeout;
+    const schedule = () => {
+      const left = record.expiresAt - this.nowFn();
+      if (left <= 0) return this.pruneExpired();
+      timer = setTimeout(schedule, Math.min(left, 0x7fffffff));
+    };
+    this.onLoss.set(record.lockId, lost);
+    schedule();
+    return () => {
+      clearTimeout(timer);
+      this.onLoss.delete(record.lockId);
+    };
+  }
+
   private pruneExpired(): void {
     const now = this.nowFn();
     for (const record of this.locksByDevice.values()) {
@@ -202,6 +221,7 @@ export class LockManager {
   private deleteRecord(record: DeviceLockRecord): void {
     this.locksByDevice.delete(record.deviceId);
     this.locksById.delete(record.lockId);
+    this.onLoss.get(record.lockId)?.();
   }
 
   private toView(record: DeviceLockRecord, now: number): DeviceLockView {

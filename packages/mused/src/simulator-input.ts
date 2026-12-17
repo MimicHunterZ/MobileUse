@@ -31,6 +31,7 @@ class Indigo {
   private readonly child: ChildProcessWithoutNullStreams;
   private pending?: { resolve: (line: string) => void; reject: (error: unknown) => void };
   private closed = false;
+  contact?: string;
   readonly close: () => void;
 
   constructor(developer: string, udid: string, remove: () => void) {
@@ -38,7 +39,14 @@ class Indigo {
     this.child = child;
     child.stderr.resume();
     const lines = createInterface({ input: child.stdout });
-    lines.on("line", (line) => this.pending?.resolve(line));
+    lines.on("line", (line) => {
+      if (line.startsWith("contact ")) {
+        this.contact = line.slice("contact ".length);
+        return;
+      }
+      this.contact = undefined;
+      this.pending?.resolve(line);
+    });
     this.close = () => {
       if (this.closed) return;
       this.closed = true;
@@ -150,19 +158,51 @@ export class SimulatorInput implements InputBackend {
     }
   }
 
+  private async releaseContact(device: DiscoveredDevice, contact: string, signal: AbortSignal) {
+    await this.screen(device, undefined, signal, false);
+    const replacement = this.clients.get(device.id);
+    return (await replacement?.request(`release ${contact}`, signal)) === "released";
+  }
+
   async press(
     device: DiscoveredDevice,
     point: Point,
     { width, height, rotation }: InputScreen,
-    { durationMs, deadlineMs, signal, onSubmit }: PressOptions,
+    { end = point, durationMs, deadlineMs, signal, onSubmit }: PressOptions,
   ): Promise<InputResult> {
     const client = this.clients.get(device.id);
     if (!client) throw unavailable();
-    const line = await client.request(
-      `press ${width} ${height} ${rotation} ${point.x} ${point.y} ${deadlineMs} ${durationMs ?? 50}`,
-      signal,
-      onSubmit,
-    );
+    let line: string;
+    try {
+      line = await client.request(
+        `press ${width} ${height} ${rotation} ${point.x} ${point.y} ${deadlineMs} ${durationMs ?? 50} ${end.x} ${end.y}`,
+        signal,
+        onSubmit,
+      );
+    } catch (error) {
+      // A killed helper cannot send UP. Never replay DOWN or resume the swipe.
+      if (
+        client.contact &&
+        !signal.aborted &&
+        error instanceof RpcProtocolError &&
+        error.code === "DISCONNECTED"
+      ) {
+        const contact = client.contact;
+        client.close();
+        const released = await this.releaseContact(device, contact, signal).catch(() => false);
+        if (released)
+          throw new RpcProtocolError(error.code, error.message, { release: "confirmed" });
+      }
+      throw error;
+    }
+    if (line === "failed_released") {
+      client.close();
+      const error =
+        signal.reason instanceof RpcProtocolError
+          ? signal.reason
+          : new RpcProtocolError("DISCONNECTED", "Simulator HID input failed");
+      throw new RpcProtocolError(error.code, error.message, { release: "confirmed" });
+    }
     if (line === "released") {
       const reason =
         signal.reason instanceof RpcProtocolError

@@ -48,6 +48,10 @@ def muse_cli(*, verify_snapshots=True, command=("node", CLI)):
                 check_json_snapshot(args, result.stdout)
             return body["data"] if body["ok"] else body["error"]
 
+        def start(*args):
+            return subprocess.Popen([*command, *args], env=env, stdout=subprocess.PIPE, text=True)
+
+        muse.start = start
         try:
             yield muse
         finally:
@@ -55,7 +59,7 @@ def muse_cli(*, verify_snapshots=True, command=("node", CLI)):
 
 
 @contextmanager
-def running_app(device, host, *, debug_mask=None):
+def running_app(device, host, *arguments, debug_mask=None):
     app, bundle = build(host, "debug", check_startup=False)
     output("xcrun", "simctl", "install", device, app)
     env = os.environ.copy()
@@ -63,7 +67,7 @@ def running_app(device, host, *, debug_mask=None):
     if debug_mask is not None:
         env["SIMCTL_CHILD_SWIFTUI_VIEW_DEBUG"] = str(debug_mask)
     launch = subprocess.check_output([
-        "xcrun", "simctl", "launch", "--terminate-running-process", device, bundle
+        "xcrun", "simctl", "launch", "--terminate-running-process", device, bundle, *arguments
     ], env=env, text=True).strip()
     try:
         app_id, pid = launch.rsplit(": ", 1)

@@ -1,6 +1,6 @@
 # `muse` CLI 规范
 
-> 当前可用命令见[已实现命令](#已实现命令)。已支持 Android 与 iOS 模拟器上的[点击](commands/tap.md)和[长按](commands/longpress.md)，其余[基础 UI 操作](#基础-ui-操作设计)进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
+> 当前可用命令见[已实现命令](#已实现命令)。已支持 Android 与 iOS 模拟器上的[点击](commands/tap.md)、[长按](commands/longpress.md)和[滑动](commands/swipe.md)，其余[基础 UI 操作](#基础-ui-操作设计)进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
 
 ## 1. 命名原则
 
@@ -51,10 +51,12 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 | `muse find [text] [--class C] [--id ID] [--exact]` | 在当前快照**完整树**上搜索（含被压缩节点，仅尚无快照时自动采集一次）；至少传一个条件，多条件为 AND：`text` 默认不区分大小写子串匹配 `text` / `hint` / `label` / `value`（`--exact` 改为全等），`--class` 全等匹配简短或完整类名，`--id` 全等匹配 `testId`，命中全部返回 |
 | `muse tap <@ref\|x,y>` | [点击一次](commands/tap.md)，Android 和 iOS 模拟器支持全屏坐标，引用支持 Android View、Compose、iOS UIKit、SwiftUI 和两端的 Flutter。必须持有设备锁 |
 | `muse longpress <@ref\|x,y> [--duration N]` | [长按一次](commands/longpress.md)，默认 1000 毫秒。目标、设备锁与选点规则同 `tap` |
+| `muse swipe [@ref\|x,y] <方向> [--distance N] [--duration N]` | [沿手指方向滑动](commands/swipe.md)，默认从屏幕中心滑动半屏，持续 300 毫秒 |
+| `muse swipe x1,y1 x2,y2 [--duration N]` | 连接两个全屏坐标，支持斜线，需持有设备锁 |
 
 ### 基础 UI 操作设计
 
-Android 与 iOS 模拟器已实现 `tap` 和 `longpress`。引用操作按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表列出后续命令和可选观测，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。
+Android 与 iOS 模拟器已实现 `tap`、`longpress` 和 `swipe`。引用操作按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表列出后续命令和可选观测，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。
 
 | 规划语法 | 行为 |
 |---|---|

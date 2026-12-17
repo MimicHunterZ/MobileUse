@@ -2,6 +2,7 @@ package io.github.mimichunterz.mobileuse.demo.debug
 
 import android.app.Activity
 import android.app.Dialog
+import android.content.Context
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -42,6 +43,17 @@ class TapAreaActivity : Activity() {
                 parent.place(AccessibleChartView(this, listOf("bar" to 50)), 250, 160, 200, 100)
                 parent.place(button("partial"), 0, 50, 200, 100)
                 parent.place(button("outside"), 0, 160, 200, 100)
+            }
+            "swipe" -> {
+                val rows = FrameLayout(this)
+                repeat(4) { row ->
+                    rows.place(swipeRow(this, row, ::record), 0, row * 300, 800, 300)
+                }
+                val list = ScrollView(this).apply {
+                    contentDescription = "SwipeList"
+                    addView(rows, ViewGroup.LayoutParams(800, 1200))
+                }
+                content.place(list, 100, 400, 800, 900)
             }
             "navigation" -> navigation()
             "windows" -> windows()
@@ -217,3 +229,16 @@ class TapAreaActivity : Activity() {
         const val TAG = "TapCase"
     }
 }
+
+internal fun swipeRow(context: Context, row: Int, record: (String) -> Unit) =
+    object : TextView(context) {
+        init {
+            text = "Row$row"
+            setOnClickListener { record("tap$row") }
+        }
+
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL) record("cancel$row")
+            return super.dispatchTouchEvent(event)
+        }
+    }

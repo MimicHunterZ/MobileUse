@@ -651,6 +651,7 @@ describe("Android demo App end-to-end", () => {
         calls,
         view,
         nodes: () => flatten(snapshot.tree),
+        screen: snapshot.screen,
         ref,
         tap,
         reject,
@@ -778,6 +779,59 @@ describe("Android demo App end-to-end", () => {
       });
       expect(tap("Item1")).toEqual({ x: 400, y: 550 });
       await expect.poll(calls).toEqual(["item1", "scroll", "item2", "item1"]);
+    });
+
+    it("swipes up from the screen center without an app selector", async () => {
+      const { events, screen } = await open("swipe", false);
+      const x = Math.floor(screen.width / 2);
+      const y = Math.floor(screen.height / 2);
+      const result = museJson("swipe", "up", "--distance", "120");
+      expect(result.body, JSON.stringify(result.body)).toMatchObject({
+        ok: true,
+        data: { deviceId: device, point: { x, y }, end: { x, y: y - 120 }, delivery: "sent" },
+      });
+      expect(events().filter((line) => line.startsWith("down "))).toEqual([`down ${x}.0 ${y}.0`]);
+    });
+
+    it.each([
+      ["View", "swipe", false],
+      ["Compose", "swipe", true],
+      ["AndroidView", "interop", true],
+    ] as const)(
+      "%s swipe cancels the child and scrolls while refs stay frozen",
+      async (_, scene, compose) => {
+        const { calls, events, tap, ref, view, refresh } = await open(scene, compose);
+        const old = ref("Row1");
+        expect(view("Row1").bounds.y).toBe(700);
+        const target = ref("SwipeList");
+        const result = museJson("swipe", target, "up");
+        expect(result.code, JSON.stringify(result.body)).toBe(0);
+        const { point, end, snapshotId } = result.body.data;
+        expect(end).toEqual({ x: point.x, y: point.y - 450 });
+        await expect.poll(calls).toEqual([`cancel${Math.floor((point.y - 400) / 300)}`]);
+        expect(events().filter((line) => line.startsWith("down "))).toHaveLength(1);
+        expect(museJson("tree", old, "--format", "json").body.data.snapshotId).toBe(snapshotId);
+        expect(tap("Row1")).toEqual({ x: 500, y: 850 });
+        await expect.poll(() => calls().at(-1)).toBe("tap2");
+        refresh();
+        expect(view("Row1").bounds.y).toBe(400);
+        expect(museJson("swipe", old, "up").body.error.code).toBe("STALE_REF");
+        expect(tap("Row1")).toEqual({ x: 500, y: 550 });
+        await expect.poll(() => calls().at(-1)).toBe("tap1");
+      },
+    );
+
+    it("Compose distinguishes tap, longpress and horizontal swipe at the same point", async () => {
+      const { calls, tap, refresh, view } = await open("swipe", true);
+      const start = "500,850";
+      tap(start);
+      await expect.poll(calls).toEqual(["tap1"]);
+      expect(museJson("longpress", start).code).toBe(0);
+      await expect.poll(calls).toEqual(["tap1", "long1"]);
+      expect(museJson("swipe", start, "800,850").code).toBe(0);
+      await expect.poll(calls).toEqual(["tap1", "long1", "cancel1", "drag1"]);
+      refresh();
+      expect(view("Row1").bounds.y).toBe(700);
     });
 
     it("keeps holes, separated strips, independent children and a one-pixel edge", async () => {

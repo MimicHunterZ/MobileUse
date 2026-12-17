@@ -11,6 +11,7 @@ import type { DiscoveredDevice } from "./adb-backend.ts";
 import type { AppLink } from "./app-link.ts";
 import type { LockManager } from "./lock-manager.ts";
 import type { ConnectedApp, Registry } from "./registry.ts";
+import { swipePath } from "./swipe.ts";
 import { selectTapPoint } from "./tap-point.ts";
 import type { TargetResolver } from "./target-resolver.ts";
 
@@ -24,6 +25,7 @@ export interface InputScreen {
 }
 
 export interface PressOptions {
+  end?: Point;
   durationMs: number | undefined;
   deadlineMs: number;
   signal: AbortSignal;
@@ -76,6 +78,7 @@ export class InputRouter {
       if (ms <= 0) throw timeout;
       return ms;
     };
+    let unwatch: (() => void) | undefined;
     let timer: NodeJS.Timeout | undefined;
     let appSignal: AbortSignal | undefined;
     const disconnect = () => interrupted.abort(appSignal?.reason);
@@ -93,13 +96,8 @@ export class InputRouter {
       timer = setTimeout(() => interrupted.abort(timeout), remaining());
       active.addEventListener("abort", cancel, { once: true });
       const task = this.locks.enqueueLocked(params, active, async (deviceId, checkActive) => {
-        const { backend, device, app, binding, ref, point, screen, check } = await this.prepare(
-          params,
-          deviceId,
-          active,
-          checkActive,
-          remaining,
-        );
+        const { backend, device, app, binding, ref, point, end, screen, check } =
+          await this.prepare(params, deviceId, active, checkActive, remaining);
         check();
         appSignal = app?.connection.closedSignal;
         appSignal?.throwIfAborted();
@@ -110,9 +108,12 @@ export class InputRouter {
             `Point outside ${screen.width}x${screen.height} display`,
           );
         }
+        unwatch = this.locks.watchInput(params.lock, (err) => interrupted.abort(err));
+        active.throwIfAborted();
         const result = await backend.press(device, point, screen, {
           deadlineMs: deadline,
-          durationMs: params.action === "longpress" ? params.durationMs : undefined,
+          durationMs: params.action === "tap" ? undefined : params.durationMs,
+          end,
           signal: active,
           onSubmit: () => {
             submitted = true;
@@ -122,6 +123,8 @@ export class InputRouter {
           const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
           throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
         }
+        checkActive();
+        if (end) result.end = end;
         if (!binding) return result;
         return { ...result, snapshotId: binding.snapshotId, target: `@${ref}` };
       });
@@ -146,6 +149,7 @@ export class InputRouter {
         ...cause.data,
       });
     } finally {
+      unwatch?.();
       clearTimeout(timer);
       active.removeEventListener("abort", cancel);
       appSignal?.removeEventListener("abort", disconnect);
@@ -179,14 +183,22 @@ export class InputRouter {
       }
       return remaining();
     };
-    const { app, binding, ref, coordinates } = await this.bind(params, deviceId, active, check);
+    const { app, binding, ref } = await this.bind(params, deviceId, active, check);
     check();
     const initial = await backend.screen(device, app, active, !!binding);
     check();
     if (binding) checkScreen(binding.screen, initial);
-    const point = binding
-      ? selectTapPoint(binding.geometry, initial, (p) => backend.quantize(p))
-      : backend.quantize(coordinates);
+    const quantize = (p: Point) => backend.quantize(p);
+    let point: Point;
+    let end: Point | undefined;
+    if (params.action === "swipe") {
+      ({ point, end } = swipePath(params, initial, binding?.geometry, quantize));
+    } else if (binding) {
+      point = selectTapPoint(binding.geometry, initial, quantize);
+    } else {
+      if ("ref" in params.target) throw new RpcProtocolError("STALE_REF", "Missing target binding");
+      point = quantize(params.target);
+    }
     check();
     const current = await backend.screen(device, app, active, !!binding, params.action);
     checkScreen(initial, current);
@@ -203,7 +215,7 @@ export class InputRouter {
     if (binding && !binding.isCurrent()) {
       throw new RpcProtocolError("STALE_REF", "Target expired during input preparation");
     }
-    return { backend, device, app, binding, ref, point, screen: current, check };
+    return { backend, device, app, binding, ref, point, end, screen: current, check };
   }
 
   private async bind(
@@ -212,7 +224,7 @@ export class InputRouter {
     signal: AbortSignal,
     check: () => number,
   ) {
-    if (selector === undefined && !("ref" in target)) return { coordinates: target };
+    if (selector === undefined && (target === "center" || !("ref" in target))) return {};
     // Discovery is shared. Stop only this wait, so cancelled input releases the device queue.
     signal.throwIfAborted();
     let onAbort!: () => void;
@@ -227,7 +239,7 @@ export class InputRouter {
     }
     check();
     const app = this.registry.resolveApp(deviceId, selector);
-    if (!("ref" in target)) return { app, coordinates: target };
+    if (target === "center" || !("ref" in target)) return { app };
     const binding = await this.resolver.resolve(app, target.ref, signal);
     return { app, binding, ref: target.ref };
   }

@@ -282,11 +282,14 @@ const selector = Type.Optional(Type.String({ minLength: 1 }));
 
 // Android input swipe and the simulator's poll timeout both take signed 32-bit milliseconds.
 export const GestureDurationSchema = Type.Integer({ minimum: 1, maximum: 0x7fffffff });
-const press = {
+const input = {
   lock: selector,
   device: selector,
   app: selector,
   deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+};
+const press = {
+  ...input,
   target: Type.Union([
     coordinate,
     Type.Object({ ref: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }) }, strict),
@@ -299,6 +302,37 @@ export const InputParamsSchema = Type.Union(
       { ...press, action: Type.Literal("longpress"), durationMs: GestureDurationSchema },
       strict,
     ),
+    Type.Object(
+      {
+        ...input,
+        action: Type.Literal("swipe"),
+        durationMs: GestureDurationSchema,
+        target: Type.Union([press.target, Type.Literal("center")]),
+        direction: Type.Union([
+          Type.Literal("up"),
+          Type.Literal("down"),
+          Type.Literal("left"),
+          Type.Literal("right"),
+        ]),
+        distance: Type.Optional(
+          Type.Union([
+            Type.Number({ exclusiveMinimum: 0, exclusiveMaximum: 1 }),
+            Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+          ]),
+        ),
+      },
+      strict,
+    ),
+    Type.Object(
+      {
+        ...input,
+        action: Type.Literal("swipe"),
+        durationMs: GestureDurationSchema,
+        target: coordinate,
+        end: coordinate,
+      },
+      strict,
+    ),
   ],
   { $id: "InputParams" },
 );
@@ -309,6 +343,7 @@ const receipt = {
   via: Type.Union([Type.Literal("adb"), Type.Literal("indigo")]),
   delivery: Type.Literal("sent"),
   point: coordinate,
+  end: Type.Optional(coordinate),
 };
 export const InputResultSchema = Type.Union(
   [
