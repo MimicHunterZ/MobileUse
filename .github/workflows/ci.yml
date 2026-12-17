@@ -41,6 +41,8 @@ jobs:
   ios:
     name: iOS / Swift SDK
     runs-on: macos-15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: Build and test SwiftPM targets
