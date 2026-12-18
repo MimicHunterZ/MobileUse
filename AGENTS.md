@@ -17,6 +17,7 @@
 | CLI 命令只通过方法契约调用守护进程 | `CallDaemon`、`bindDaemon`（`pnpm run typecheck`） |
 | 快照引用使用正安全整数，换算失败不推进编号 | `RefSpace`、`discovery-refs-find.test.ts`（`pnpm run test`） |
 | 搜索与输入索引使用完整的像素快照，按编号定位前核对引用归属 | `RefSpace.freeze`、`requireRef`、`FrozenTree`、`GlobalRef`（`pnpm run typecheck`） |
+| 采集写入后作废旧快照，文件名沿用该请求的 UUID | `SnapshotStore.refresh`、`RpcConnection.startRequest`、`discovery-refs-find.test.ts`（`pnpm run check`） |
 | Android / Kotlin SDK 编译与单测 | `(cd sdk/android && ./gradlew :mobileuse-protocol:test testDebugUnitTest)` |
 | iOS / Swift SDK 编译与单测 | `swift test` |
 | Flutter Android 桥接编译与单测 | `bash scripts/check-flutter-bridge.sh android`（从 Flutter SDK 读取 `flutterEngineVersion`） |

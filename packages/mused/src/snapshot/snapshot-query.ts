@@ -114,15 +114,8 @@ export class SnapshotQuery {
     signal: AbortSignal,
   ): Promise<TreeSnapshot> {
     requireForeground(app);
-    return this.registry.snapshotStore(app).refresh(app.connection, signal, () =>
-      app.connection.startRequest(
-        SdkMethod.UI_GET_TREE,
-        { includeHidden: true },
-        {
-          timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS),
-          signal,
-        },
-      ),
-    );
+    return this.registry
+      .snapshotStore(app)
+      .refresh(app.connection, signal, Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS));
   }
 }

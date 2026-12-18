@@ -584,7 +584,6 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
     rmSync(dir, { recursive: true, force: true });
   });
   const store = new SnapshotStore(dir, new Set());
-  const capture = () => connection.startRequest(SdkMethod.UI_GET_TREE, {});
   const signal = new AbortController().signal;
   const leaf = { kind: "drag", minimumDistance: 4 };
   let tree: unknown = leaf;
@@ -603,7 +602,7 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
         roots: [node(1, { children: [{ ...node(42), ext } as RawNode] })],
       }) as unknown as JsonValue,
   );
-  const snapshot = await store.refresh(connection, signal, capture);
+  const snapshot = await store.refresh(connection, signal, 10000);
   const saved = JSON.parse(readFileSync(snapshot.snapshotPath, "utf8"));
   expect(saved.screen.unit).toBe("px");
   const savedExt = saved.tree[0].children[0].ext;
@@ -621,7 +620,7 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
   expect(() => checkSnapshotView(view, ["tree", "--full", "--format", "json"], saved)).toThrow();
   const files = readdirSync(dir);
   Object.assign(leaf, { minimumDistance: "bad" });
-  await expect(store.refresh(connection, signal, capture)).rejects.toMatchObject({
+  await expect(store.refresh(connection, signal, 10000)).rejects.toMatchObject({
     code: "PROTOCOL_MISMATCH",
     message: `Invalid SDK node 42 ext.gesture.tree${".children[1]".repeat(6000)}.minimumDistance: Expected number`,
   });
@@ -815,9 +814,9 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const registry = new Registry(dir);
     const signal = new AbortController().signal;
-    function connect() {
+    function connect(maxFrameBytes: number) {
       const [client, server] = duplexPair();
-      const connection = new RpcConnection(client, { maxFrameBytes: 4096 });
+      const connection = new RpcConnection(client, { maxFrameBytes });
       const sdk = new RpcConnection(server);
       const ids: string[] = [];
       sdk.onRequest(({ id }) => {
@@ -828,10 +827,9 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
         connection.close();
         sdk.close();
       });
-      const capture = () => connection.startRequest(SdkMethod.UI_GET_TREE, {});
-      return { connection, sdk, capture, ids };
+      return { connection, sdk, ids };
     }
-    const { connection: conn1, sdk: sdk1, capture: capture1, ids } = connect();
+    const { connection: conn1, sdk: sdk1, ids } = connect(4096);
     const app1 = {
       socketKey: "emu:mobileuse_1001",
       deviceId: "emu",
@@ -844,8 +842,8 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     registry.registerApp(app1);
 
     const store = registry.snapshotStore(app1);
-    const lateCapture = store.refresh(conn1, signal, capture1);
-    const latest = store.refresh(conn1, signal, capture1);
+    const lateCapture = store.refresh(conn1, signal, 10000);
+    const latest = store.refresh(conn1, signal, 10000);
     await expect(lateCapture).rejects.toMatchObject({ code: "STALE_REF" });
     const first = await latest;
     expect(ids).toHaveLength(2);
@@ -861,31 +859,28 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       name: "AbortError",
     });
     expect(binding.isCurrent()).toBe(true);
-    await expect(store.refresh(conn1, AbortSignal.abort(), capture1)).rejects.toMatchObject({
+    await expect(store.refresh(conn1, AbortSignal.abort(), 10000)).rejects.toMatchObject({
       name: "AbortError",
     });
-    await expect(
-      store.refresh(conn1, signal, () =>
-        conn1.startRequest(SdkMethod.UI_GET_TREE, { extra: "x".repeat(4096) }),
-      ),
-    ).rejects.toBeInstanceOf(FrameTooLargeError);
+    const { connection: tiny } = connect(1);
+    await expect(store.refresh(tiny, signal, 10000)).rejects.toBeInstanceOf(FrameTooLargeError);
     expect(store.current(conn1)).toBe(first);
     expect(binding.isCurrent()).toBe(true);
 
     sdk1.onRequest(() => {
       throw new RpcProtocolError("APP_NOT_FOREGROUND", "App left foreground during capture");
     });
-    const failed = store.refresh(conn1, signal, capture1);
+    const failed = store.refresh(conn1, signal, 10000);
     expect(binding.isCurrent()).toBe(false);
     await expect(failed).rejects.toMatchObject({ code: "APP_NOT_FOREGROUND" });
     expect(store.current(conn1)).toBeUndefined();
 
     sdk1.onRequest(() => ({ screen, roots: [node(1)] }) as unknown as JsonValue);
     const cancelled = new AbortController();
-    const aborted = store.refresh(conn1, cancelled.signal, capture1);
+    const aborted = store.refresh(conn1, cancelled.signal, 10000);
     cancelled.abort();
-    const replacement = store.refresh(conn1, signal, capture1);
-    await expect(aborted).rejects.toMatchObject({ name: "AbortError" });
+    const replacement = store.refresh(conn1, signal, 10000);
+    await expect(aborted).rejects.toMatchObject({ name: "RpcCancelledError" });
     expect((await replacement).raw.roots[0]?.id).toBe(4);
     expect(binding.isCurrent()).toBe(false);
     await expect(resolver.resolve(app1, 2, signal)).rejects.toMatchObject({ code: "STALE_REF" });
@@ -896,7 +891,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     expect(store.current(conn1)).toBeUndefined();
     expect(codeOf(() => store.resolve(conn1, 1))).toBe("STALE_REF");
 
-    const { connection: conn2, sdk: sdk2, capture: capture2 } = connect();
+    const { connection: conn2, sdk: sdk2 } = connect(4096);
     const app2 = {
       socketKey: "emu:mobileuse_1002",
       deviceId: "emu",
@@ -915,7 +910,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
           pages: [{ id: 4, className: "Page", simpleName: "Page", rootId: 3 }],
         }) as unknown as JsonValue,
     );
-    const second = await next.refresh(conn2, signal, capture2);
+    const second = await next.refresh(conn2, signal, 10000);
     expect(second.raw.roots[0]?.id).toBe(5);
     await expect(resolver.resolve(app1, 5, signal)).rejects.toMatchObject({ code: "STALE_REF" });
     await expect(resolver.resolve(app2, 4, signal)).rejects.toMatchObject({ code: "STALE_REF" });
@@ -932,11 +927,11 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     expect(next.current(conn2)).toBe(second);
     expect(reconnected.isCurrent()).toBe(true);
     sdk2.onRequest(() => ({ ...sampleTree(), truncated: true }) as unknown as JsonValue);
-    await expect(next.refresh(conn2, signal, capture2)).rejects.toMatchObject({ code: "TIMEOUT" });
+    await expect(next.refresh(conn2, signal, 10000)).rejects.toMatchObject({ code: "TIMEOUT" });
     expect(reconnected.isCurrent()).toBe(false);
     expect(codeOf(() => next.resolve(conn2, 4))).toBe("STALE_REF");
 
-    const late = next.refresh(conn2, signal, capture2);
+    const late = next.refresh(conn2, signal, 10000);
     registry.unregisterApp(app2.socketKey);
     await expect(late).rejects.toMatchObject({ code: "DISCONNECTED" });
     expect(next.current(conn2)).toBeUndefined();

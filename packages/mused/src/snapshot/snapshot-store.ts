@@ -1,6 +1,11 @@
 import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { stringifyJson, validateCompleteTree } from "@mimichunterz/mobileuse-protocol";
+import {
+  SdkMethod,
+  stringifyJson,
+  type UiGetTreeParams,
+  validateCompleteTree,
+} from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { serializeTreeJson } from "../tree/tree-service.ts";
 import { RefSpace } from "./ref-space.ts";
@@ -63,10 +68,14 @@ export class SnapshotStore {
   public async refresh(
     connection: RpcConnection,
     signal: AbortSignal,
-    capture: () => { requestId: string; response: Promise<unknown> },
+    timeoutMs: number,
   ): Promise<TreeSnapshot> {
     signal.throwIfAborted();
-    const { requestId, response } = capture();
+    const { requestId, response } = connection.startRequest(
+      SdkMethod.UI_GET_TREE,
+      { includeHidden: true } satisfies UiGetTreeParams,
+      { timeoutMs, signal },
+    );
     this.clear();
     this.refs.begin(connection);
     this.captureId = requestId;
