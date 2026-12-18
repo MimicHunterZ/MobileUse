@@ -171,7 +171,12 @@ describe("Android demo App end-to-end", () => {
     const first = museJson("find", "--id", "input_user").body.data;
     const ref = first.matches[0].ref;
     expect(parseYaml(tree(ref)).snapshotPath).toBe(first.snapshotPath);
-    adb(device, "shell", "input", "keyevent", "KEYCODE_HOME");
+    expect(museJson("key", "HOME", "--app", APP_ID).body.data).toEqual({
+      deviceId: device,
+      via: "adb",
+      delivery: "sent",
+      key: "HOME",
+    });
     try {
       const app = () =>
         museJson("apps", "-d", device).body.data.apps.find(
@@ -183,6 +188,10 @@ describe("Android demo App end-to-end", () => {
         .not.toContain(APP_ID);
       expect(museJson("find", "--id", "input_user").body.data).toEqual(first);
       expect(museJson("tap", ref).body.error).toMatchObject({
+        code: "APP_NOT_FOREGROUND",
+        data: { delivery: "not_sent" },
+      });
+      expect(museJson("key", "ENTER", "--app", APP_ID).body.error).toMatchObject({
         code: "APP_NOT_FOREGROUND",
         data: { delivery: "not_sent" },
       });
@@ -436,6 +445,54 @@ describe("Android demo App end-to-end", () => {
       expect(sub).toContain("提交");
     },
   );
+
+  it("deletes once at the cursor and submits the focused field without replacing its snapshot", async () => {
+    await launch(["--es", "scene", "keys"], ".debug.TapAreaActivity");
+    const original = fullSnapshot();
+    const field = requireNode(
+      flatten(original.tree).find((n) => n.text === "Draft"),
+      "Draft",
+    );
+    expect(field.state?.focused).toBe(true);
+    for (const [code, ...args] of [
+      ["NOT_FOUND", "--app", `${APP_ID}:0`],
+      ["INVALID_ARGS", "--device", "other-device"],
+      ["INVALID_ARGS", "@1"],
+      ["LOCK_REQUIRED", "--lock", "invalid"],
+    ]) {
+      expect(museJson("key", "DELETE", ...args).body.error).toMatchObject({
+        code,
+        data: { delivery: "not_sent" },
+      });
+    }
+    for (const [key, ...args] of [["DELETE"], ["ENTER", "--app", APP_ID]] as const) {
+      expect(museJson("key", key, ...args).body.data).toEqual({
+        deviceId: device,
+        key,
+        via: "adb",
+        delivery: "sent",
+      });
+    }
+    const frozen = museJson("tree", `@${field.id}`, "--full", "--format", "json").body.data;
+    expect(frozen.snapshotId).toBe(original.snapshotId);
+    expect(frozen.tree).toEqual([field]);
+    const nodes = flatten(fullSnapshot().tree);
+    expect(nodes.map((n) => n.text)).toEqual(expect.arrayContaining(["Draf", "Calls submit:Draf"]));
+  });
+
+  it("dismisses the foreground dialog with BACK", async () => {
+    await launch(["--ez", "show_dialog", "true"]);
+    const texts = () => flatten(fullSnapshot().tree).map((n) => n.text);
+    await expect.poll(texts).toContain("确认操作");
+    expect(museJson("key", "BACK", "--app", APP_ID).body.data).toEqual({
+      deviceId: device,
+      key: "BACK",
+      via: "adb",
+      delivery: "sent",
+    });
+    await expect.poll(texts).not.toContain("确认操作");
+    expect(texts()).toContain("alice");
+  });
 
   it("taps once at the requested px and retains the frozen counter until refresh", async () => {
     await launch(["--es", "case_id", "A15"], ".debug.CaseScenarioActivity");

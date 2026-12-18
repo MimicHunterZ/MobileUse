@@ -2,10 +2,10 @@ import { type ChildProcessWithoutNullStreams, execFile, spawn } from "node:child
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { Point } from "@mimichunterz/mobileuse-protocol";
+import type { DeviceKey, Point } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "./adb-backend.ts";
-import type { InputBackend, InputScreen } from "./input-backend.ts";
+import type { InputBackend, InputScreen, SendKey } from "./input-backend.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
 import type { ConnectedApp } from "./registry.ts";
@@ -117,12 +117,7 @@ export class SimulatorInput implements InputBackend {
     return point;
   }
 
-  async screen(
-    device: DiscoveredDevice,
-    app: ConnectedApp | undefined,
-    signal: AbortSignal,
-    readRegions: boolean,
-  ): Promise<InputScreen> {
+  private async prepare(device: DiscoveredDevice, command: string, signal: AbortSignal) {
     let client = this.clients.get(device.id);
     try {
       if (!client) {
@@ -131,40 +126,70 @@ export class SimulatorInput implements InputBackend {
         client = new Indigo(launch(device.id), () => this.clients.delete(device.id));
         this.clients.set(device.id, client);
       }
-      const line = await client.request("screen", signal);
-      const match = /^(\d+) (\d+) (0|90|180|270)$/.exec(line);
-      if (!match) throw unavailable();
-      const display = {
-        width: Number(match[1]),
-        height: Number(match[2]),
-        rotation: Number(match[3]),
-      };
-      if (!readRegions || !app?.keyboard?.frame) return display;
-      const { screen, frame } = app.keyboard;
-      const scale = screen.unit === "pt" ? screen.scale : 1;
-      if (
-        screen.rotation !== display.rotation ||
-        Math.round(screen.width * scale) !== display.width ||
-        Math.round(screen.height * scale) !== display.height
-      )
-        return display;
-      return {
-        ...display,
-        imeRegions: [
-          {
-            x: frame.x * scale,
-            y: frame.y * scale,
-            width: frame.width * scale,
-            height: frame.height * scale,
-          },
-        ],
-      };
+      const line = await client.request(command, signal);
+      return { client, line };
     } catch (error) {
       client?.close();
       signal.throwIfAborted();
       if (error instanceof RpcProtocolError && error.code === "UNSUPPORTED") throw error;
       throw unavailable();
     }
+  }
+
+  async prepareKey(
+    device: DiscoveredDevice,
+    key: DeviceKey,
+    _app: ConnectedApp | undefined,
+    signal: AbortSignal,
+  ): Promise<SendKey> {
+    if (key === "BACK") throw new RpcProtocolError("UNSUPPORTED", "BACK requires Android");
+    const { client, line } = await this.prepare(device, "keys", signal);
+    if (!line.split(" ").includes(key)) {
+      throw new RpcProtocolError("UNSUPPORTED", `Simulator does not support ${key}`);
+    }
+    return async ({ deadlineMs, signal, onSubmit }) => {
+      const result = await client.request(`key ${key} ${deadlineMs}`, signal, onSubmit);
+      return this.receipt(client, result, signal, "key");
+    };
+  }
+
+  async screen(
+    device: DiscoveredDevice,
+    app: ConnectedApp | undefined,
+    signal: AbortSignal,
+    readRegions: boolean,
+  ): Promise<InputScreen> {
+    const { client, line } = await this.prepare(device, "screen", signal);
+    const match = /^(\d+) (\d+) (0|90|180|270)$/.exec(line);
+    if (!match) {
+      client.close();
+      throw unavailable();
+    }
+    const display = {
+      width: Number(match[1]),
+      height: Number(match[2]),
+      rotation: Number(match[3]),
+    };
+    if (!readRegions || !app?.keyboard?.frame) return display;
+    const { screen, frame } = app.keyboard;
+    const scale = screen.unit === "pt" ? screen.scale : 1;
+    if (
+      screen.rotation !== display.rotation ||
+      Math.round(screen.width * scale) !== display.width ||
+      Math.round(screen.height * scale) !== display.height
+    )
+      return display;
+    return {
+      ...display,
+      imeRegions: [
+        {
+          x: frame.x * scale,
+          y: frame.y * scale,
+          width: frame.width * scale,
+          height: frame.height * scale,
+        },
+      ],
+    };
   }
 
   private async releaseContact(device: DiscoveredDevice, contact: string, signal: AbortSignal) {
@@ -221,6 +246,15 @@ export class SimulatorInput implements InputBackend {
       }
       throw error;
     }
+    return this.receipt(client, line, signal, "press");
+  }
+
+  private receipt(
+    client: Indigo,
+    line: string,
+    signal: AbortSignal,
+    action: "press" | "key",
+  ): "indigo" {
     if (line === "failed_released") {
       client.close();
       const error =
@@ -233,18 +267,21 @@ export class SimulatorInput implements InputBackend {
       const reason =
         signal.reason instanceof RpcProtocolError
           ? signal.reason
-          : new RpcProtocolError("TIMEOUT", "Simulator press interrupted");
+          : new RpcProtocolError("TIMEOUT", `Simulator ${action} interrupted`);
       throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
     }
     if (line === "expired") {
-      throw notSent(signal, "TIMEOUT", "Simulator press expired before submission");
+      throw notSent(signal, "TIMEOUT", `Simulator ${action} expired before submission`);
+    }
+    if (line === "changed" && action === "key") {
+      throw notSent(signal, "DISCONNECTED", "Simulator changed before key submission");
     }
     if (line === "changed") {
       throw notSent(signal, "INVALID_ARGS", "Simulator screen changed before press");
     }
     if (line !== "sent") {
       signal.throwIfAborted();
-      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid simulator press receipt");
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid simulator ${action} receipt`);
     }
     return "indigo";
   }

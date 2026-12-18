@@ -160,7 +160,7 @@ def verify_isolation(muse, devices, uikit, swiftui, pids):
             wait_app(muse, first, bundle, pid, foreground=False)
             assert before == (connection(pid), connection(other_pid))
             expect_error(muse, 2, "AMBIGUOUS", "tree", "--lock", keys[0])
-            expect_error(muse, 8, "APP_NOT_FOREGROUND", "tap", "100,100", *a)
+            expect_error(muse, 8, "APP_NOT_FOREGROUND", "key", "HOME", *a)
             verify_ref(muse, a, updated)
             expect_error(muse, 8, "APP_NOT_FOREGROUND", "tree", *a)
             ref = verify_ref(muse, a, updated)

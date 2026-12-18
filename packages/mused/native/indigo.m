@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/NSEvent.h>
+#import <IOKit/hid/IOHIDUsageTables.h>
 #import <dlfcn.h>
 #import <unistd.h>
 #import <signal.h>
@@ -34,6 +35,8 @@
         completionQueue:(dispatch_queue_t)queue completion:(void (^)(NSError *))reply;
 @end
 
+typedef void *(*ButtonBuilder)(int, int, int);
+typedef void *(*KeyboardBuilder)(int, int);
 typedef void *(*TouchBuilder)(CGPoint *, CGPoint *, unsigned, NSUInteger, CGSize, unsigned);
 typedef struct { double width, height; unsigned rotation; } Viewport;
 
@@ -127,6 +130,33 @@ static void stopAfterRelease(int signum) {
     stopping = signum;
 }
 
+static BOOL finishPress(id client, void *up, dispatch_time_t deadline, BOOL pressed, BOOL complete) {
+    dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
+    if (!up || !sendEvent(client, up, MAX(deadline, cleanup))) return NO;
+    signal(SIGTERM, SIG_DFL);
+    if (!pressed) {
+        puts("failed_released");
+        return NO;
+    }
+    puts(complete ? "sent" : "released");
+    return !stopping;
+}
+
+static BOOL pressKey(id client, ButtonBuilder button, KeyboardBuilder keyboard,
+                     const char *key, dispatch_time_t deadline) {
+    int usage = 0;
+    if (strcmp(key, "ENTER") == 0) usage = kHIDUsage_KeyboardReturnOrEnter;
+    else if (strcmp(key, "DELETE") == 0) usage = kHIDUsage_KeyboardDeleteOrBackspace;
+    else if (strcmp(key, "HOME") != 0) return unavailable(@"Unknown key");
+    if (usage ? !keyboard : !button) return unavailable(@"Missing key builder");
+    void *down = usage ? keyboard(usage, 1) : button(0, 1, 0x33);
+    if (!down) return unavailable(@"Cannot construct key down");
+    signal(SIGTERM, stopAfterRelease);
+    BOOL pressed = sendEvent(client, down, deadline);
+    void *up = usage ? keyboard(usage, 2) : button(0, 2, 0x33);
+    return finishPress(client, up, deadline, pressed, YES);
+}
+
 static BOOL pressGesture(id client, TouchBuilder touch, NSDate *boot, Viewport screen,
                          CGPoint from, CGPoint to, int durationMs, double deadlineMs,
                          dispatch_time_t deadline, struct pollfd *input) {
@@ -164,15 +194,7 @@ static BOOL pressGesture(id client, TouchBuilder touch, NSDate *boot, Viewport s
         }
     }
     void *up = touch(&point, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
-    dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
-    if (!up || !sendEvent(client, up, MAX(deadline, cleanup))) return NO;
-    signal(SIGTERM, SIG_DFL);
-    if (!pressed) {
-        puts("failed_released");
-        return NO;
-    }
-    puts(complete ? "sent" : "released");
-    return !stopping;
+    return finishPress(client, up, deadline, pressed, complete);
 }
 
 static BOOL serve(NSString *developer, NSUUID *udid) {
@@ -189,7 +211,8 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
     void *kit = dlopen(path.fileSystemRepresentation, RTLD_NOW);
     if (!kit) return unavailable(@(dlerror()));
     TouchBuilder touch = dlsym(kit, "IndigoHIDMessageForMouseNSEvent");
-    if (!touch) return unavailable(@"IndigoHIDMessageForMouseNSEvent not found");
+    ButtonBuilder button = dlsym(kit, "IndigoHIDMessageForButton");
+    KeyboardBuilder keyboard = dlsym(kit, "IndigoHIDMessageForKeyboardArbitrary");
     NSError *error = nil;
     id context = [NSClassFromString(@"SimServiceContext") sharedServiceContextForDeveloperDir:developer error:&error];
     if (!context) return unavailable(error.localizedDescription ?: @"Missing simulator service");
@@ -204,9 +227,16 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
     char *line = NULL;
     size_t capacity = 0;
     while (getline(&line, &capacity, stdin) > 0) @autoreleasepool {
-        Viewport screen;
-        if (!readViewport(device, udid, &probe, &screen)) return NO;
-        if (strcmp(line, "screen\n") == 0) {
+        BOOL keys = strcmp(line, "keys\n") == 0;
+        BOOL key = strncmp(line, "key ", 4) == 0;
+        Viewport screen = {0};
+        if (keys || key) {
+            if (![[device stateString] isEqual:@"Booted"]) return unavailable(@"Simulator is not booted");
+        } else {
+            if (!touch) return unavailable(@"IndigoHIDMessageForMouseNSEvent not found");
+            if (!readViewport(device, udid, &probe, &screen)) return NO;
+        }
+        if (keys || strcmp(line, "screen\n") == 0) {
             if (![boot isEqual:[device lastBootedAt]]) {
                 boot = [device lastBootedAt];
                 if (!boot) return unavailable(@"Missing simulator boot time");
@@ -217,7 +247,8 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
                 if (![client respondsToSelector:@selector(sendWithMessage:freeWhenDone:completionQueue:completion:)])
                     return unavailable(@"Missing HID send method");
             }
-            printf("%.0f %.0f %u\n", screen.width, screen.height, screen.rotation);
+            if (keys) printf("keys%s%s\n", button ? " HOME" : "", keyboard ? " ENTER DELETE" : "");
+            else printf("%.0f %.0f %u\n", screen.width, screen.height, screen.rotation);
             continue;
         }
         double lastBoot, lastX, lastY;
@@ -232,16 +263,24 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
             continue;
         }
         Viewport expected;
-        double x, y, deadlineMs, endX, endY;
-        int durationMs;
-        if (sscanf(line, "press %lf %lf %u %lf %lf %lf %d %lf %lf", &expected.width, &expected.height,
-                   &expected.rotation, &x, &y, &deadlineMs, &durationMs, &endX, &endY) != 9 || durationMs <= 0) return NO;
-        if (![boot isEqual:[device lastBootedAt]] || expected.width != screen.width || expected.height != screen.height ||
-            expected.rotation != screen.rotation ||
-            !(x >= 0 && y >= 0 && x < screen.width && y < screen.height &&
-              endX >= 0 && endY >= 0 && endX < screen.width && endY < screen.height)) {
+        double x = 0, y = 0, deadlineMs, endX = 0, endY = 0;
+        int durationMs = 0;
+        char name[sizeof("DELETE")];
+        if (!client || ![boot isEqual:[device lastBootedAt]]) {
             puts("changed");
             continue;
+        }
+        if (key) {
+            if (sscanf(line, "key %6s %lf", name, &deadlineMs) != 2) return NO;
+        } else {
+            if (sscanf(line, "press %lf %lf %u %lf %lf %lf %d %lf %lf", &expected.width, &expected.height,
+                       &expected.rotation, &x, &y, &deadlineMs, &durationMs, &endX, &endY) != 9 || durationMs <= 0) return NO;
+            if (expected.width != screen.width || expected.height != screen.height || expected.rotation != screen.rotation ||
+                !(x >= 0 && y >= 0 && x < screen.width && y < screen.height &&
+                  endX >= 0 && endY >= 0 && endX < screen.width && endY < screen.height)) {
+                puts("changed");
+                continue;
+            }
         }
         double remaining = deadlineMs / 1000 - NSDate.date.timeIntervalSince1970;
         struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
@@ -250,6 +289,10 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
             continue;
         }
         dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC));
+        if (key) {
+            if (!pressKey(client, button, keyboard, name, deadline)) return NO;
+            continue;
+        }
         if (!pressGesture(client, touch, boot, screen, CGPointMake(x, y), CGPointMake(endX, endY),
                           durationMs, deadlineMs, deadline, &input)) return NO;
     }

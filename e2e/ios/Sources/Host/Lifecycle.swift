@@ -32,6 +32,9 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
         let marker = UILabel(frame: CGRect(x: 0, y: 100, width: 200, height: 30))
         marker.accessibilityIdentifier = "marker"
         marker.text = "Item"
+        field.addAction(UIAction { [weak self] _ in
+            marker.text = "Submitted " + (self?.field.text ?? "")
+        }, for: .editingDidEndOnExit)
         scroll.addSubview(marker)
         root.view.addSubview(toggle)
         root.view.addSubview(field)

@@ -8,6 +8,8 @@ import {
   checkSchema,
   DaemonMethod,
   DEFAULT_TREE_FORMAT,
+  type DeviceKey,
+  DeviceKeySchema,
   type FindParams,
   GestureDurationSchema,
   type InputErrorData,
@@ -169,7 +171,17 @@ function parseTarget(raw: string) {
   return { x, y };
 }
 
+const keyUsage =
+  "key <HOME|BACK|ENTER|DELETE> (BACK Android only, DELETE is backspace; iOS simulator requires Indigo)";
+
 const inputParsers = {
+  key: ({ positionals }: ParsedArgs) => {
+    const key = positionals[1];
+    if (positionals.length !== 2 || !checkSchema<DeviceKey>(DeviceKeySchema, key)) {
+      throw new RpcProtocolError("INVALID_ARGS", `Expected ${keyUsage}`);
+    }
+    return { action: "key", key };
+  },
   tap: ({ positionals }: ParsedArgs) => ({
     action: "tap",
     target: pressTarget("tap", positionals),
@@ -197,6 +209,14 @@ function inputArgs(action: keyof typeof inputParsers, args: ParsedArgs) {
     }
   }
   return inputParsers[action](args);
+}
+
+function matchesReceipt(input: InputParams, data: InputResult): boolean {
+  if (input.action === "key") return "key" in data && data.key === input.key;
+  if ("key" in data || (input.action === "swipe") !== (data.end !== undefined)) return false;
+  return input.target !== "center" && "ref" in input.target
+    ? "target" in data && data.target === `@${input.target.ref}`
+    : !("target" in data);
 }
 
 function pressTarget(action: string, positionals: string[]) {
@@ -310,6 +330,7 @@ export async function runCli(
                 "unlock [--force]",
                 "locks",
                 "tree [@ref] [--full] [--depth N] [--format yaml|json|text]",
+                keyUsage,
                 "tap <@ref|x,y> (screen px)",
                 "swipe [@ref|x,y] up|down|left|right [--distance fraction|px] [--duration MS] (defaults 0.5, 300 ms)",
                 "swipe x,y x,y [--duration MS]",
@@ -455,13 +476,7 @@ export async function runCli(
         inputFailure = { delivery: "unknown", release: "unknown" };
         // Allow the daemon's timeout receipt to arrive after the input deadline.
         const data = await rpc.request(DaemonMethod.INPUT, input, { timeoutMs: remaining + 200 });
-        if (
-          !checkSchema<InputResult>(InputResultSchema, data) ||
-          (input.action === "swipe") !== (data.end !== undefined) ||
-          (input.target !== "center" && "ref" in input.target
-            ? !("target" in data) || data.target !== `@${input.target.ref}`
-            : "target" in data)
-        ) {
+        if (!checkSchema<InputResult>(InputResultSchema, data) || !matchesReceipt(input, data)) {
           throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid input receipt");
         }
         return success(data);

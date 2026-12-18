@@ -255,6 +255,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         protocol.FindResultSchema,
       );
       const tap = { lock, action: "tap", target: { x: 10, y: 20 }, deadlineMs: Date.now() + 10000 };
+      const key = { lock, action: "key", key: "HOME", deadlineMs: tap.deadlineMs };
       const swipe = { ...tap, action: "swipe", durationMs: 300 };
       const longpress = { ...tap, action: "longpress" };
       expect(protocol.checkSchema(protocol.InputParamsSchema, tap)).toBe(true);
@@ -265,6 +266,11 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         expect(protocol.checkSchema(protocol.InputErrorDataSchema, data)).toBe(false);
       }
       for (const [params, code] of [
+        [key, "UNSUPPORTED"],
+        [{ ...key, key: "DEL" }, "INVALID_ARGS"],
+        [{ ...key, target: tap.target }, "INVALID_ARGS"],
+        [{ ...key, target: { ref: 1 } }, "INVALID_ARGS"],
+        [{ ...key, durationMs: 50 }, "INVALID_ARGS"],
         [{ ...tap, unexpected: true }, "INVALID_ARGS"],
         [{ ...tap, durationMs: 800 }, "INVALID_ARGS"],
         [swipe, "INVALID_ARGS"],
@@ -552,4 +558,29 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     const res = await runCli(["locks"], { paths: resolveMusePaths(tmpHome), env: {} });
     expect(res.exitCode).toBe(0);
   });
+});
+
+it("documents the four device keys and rejects invalid arguments before dispatch", async () => {
+  const help = await runCli(["key", "--help"], { env: {} });
+  const commands: string[] = JSON.parse(help.stdout).data.commands;
+  expect(commands.filter((line) => line.startsWith("key "))).toEqual([
+    "key <HOME|BACK|ENTER|DELETE> (BACK Android only, DELETE is backspace; iOS simulator requires Indigo)",
+  ]);
+  for (const args of [
+    [],
+    ["DEL"],
+    ["home"],
+    ["ENTER", "@1"],
+    ["HOME", "1,2"],
+    ["BACK", "HOME"],
+    ["DELETE", "--duration", "1"],
+    ["HOME", "--id", "a"],
+  ]) {
+    const result = await runCli(["key", ...args], { env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      command: "key",
+      error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
+    });
+  }
 });

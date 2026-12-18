@@ -1,4 +1,10 @@
-import type { InputResult, Platform, Point, Rect } from "@mimichunterz/mobileuse-protocol";
+import type {
+  DeviceKey,
+  InputResult,
+  Platform,
+  Point,
+  Rect,
+} from "@mimichunterz/mobileuse-protocol";
 import type { DiscoveredDevice } from "./adb-backend.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
@@ -12,8 +18,16 @@ export interface InputScreen {
   systemRegions?: Rect[];
 }
 
+export type SendKey = (options: InputSubmission) => Promise<InputResult["via"]>;
+
 export interface InputBackend {
   readonly platform: Platform;
+  prepareKey?(
+    device: DiscoveredDevice,
+    key: DeviceKey,
+    app: ConnectedApp | undefined,
+    signal: AbortSignal,
+  ): Promise<SendKey>;
   quantize(point: Point): Point;
   screen(
     device: DiscoveredDevice,

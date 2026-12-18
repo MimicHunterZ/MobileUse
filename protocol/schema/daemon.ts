@@ -289,6 +289,14 @@ const input = {
   app: selector,
   deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
 };
+export const DeviceKeySchema = Type.Union([
+  Type.Literal("HOME"),
+  Type.Literal("BACK"),
+  Type.Literal("ENTER"),
+  Type.Literal("DELETE"),
+]);
+export type DeviceKey = Static<typeof DeviceKeySchema>;
+
 const press = {
   ...input,
   target: Type.Union([
@@ -298,6 +306,7 @@ const press = {
 };
 export const InputParamsSchema = Type.Union(
   [
+    Type.Object({ ...input, action: Type.Literal("key"), key: DeviceKeySchema }, strict),
     Type.Object({ ...press, action: Type.Literal("tap") }, strict),
     Type.Object(
       { ...press, action: Type.Literal("longpress"), durationMs: GestureDurationSchema },
@@ -343,15 +352,19 @@ const receipt = {
   deviceId: Type.String(),
   via: Type.Union([Type.Literal("adb"), Type.Literal("indigo")]),
   delivery: Type.Literal("sent"),
+};
+const gestureReceipt = {
+  ...receipt,
   point: coordinate,
   end: Type.Optional(coordinate),
 };
 export const InputResultSchema = Type.Union(
   [
-    Type.Object(receipt, strict),
+    Type.Object({ ...receipt, key: DeviceKeySchema }, strict),
+    Type.Object(gestureReceipt, strict),
     Type.Object(
       {
-        ...receipt,
+        ...gestureReceipt,
         snapshotId: Type.String({ minLength: 1 }),
         target: Type.String({ pattern: "^@[1-9][0-9]*$" }),
       },

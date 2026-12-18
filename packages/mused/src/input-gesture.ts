@@ -12,7 +12,7 @@ export type PreparedGesture =
   | { action: "swipe"; point: Point; end: Point; durationMs: number };
 
 export function prepareGesture(
-  params: InputParams,
+  params: Exclude<InputParams, { action: "key" }>,
   screen: InputScreen,
   geometry: TargetGeometry | undefined,
   quantize: (point: Point) => Point,

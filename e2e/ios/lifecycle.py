@@ -138,7 +138,7 @@ def verify(muse, device, bundle, pid, lock):
         time.sleep(16)
         same(current)
         field = f"@{node(current, 'field')['id']}"
-        for args in [("tap", field), ("tap", "100,100"), ("swipe", "up")]:
+        for args in [("tap", field), ("tap", "100,100"), ("swipe", "up"), ("key", "HOME")]:
             error = muse(*args, *target, exit_code=8)
             assert error["code"] == "APP_NOT_FOREGROUND" and error["data"]["delivery"] == "not_sent", error
         same(current)

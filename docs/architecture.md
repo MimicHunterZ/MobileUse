@@ -42,7 +42,7 @@ flowchart TB
 
 ### UI 操作
 
-[UI 操作架构](architecture/ui-input.md)沿用设备锁、应用连接和[当前快照](../GLOSSARY.md#ui-快照)。[点击](commands/tap.md)、[长按](commands/longpress.md)和[滑动](commands/swipe.md)由 `mused` 按设备平台交给 adb 或 iOS 模拟器 Indigo HID 辅助程序发送。按引用时从完整快照读取目标，发送前核对设备约束。[ADR 0012](adr/0012-reference-tap-occlusion.md) 规定普通控件遮挡只影响落点偏好，接收观测后续独立协商。操作保留冻结快照，单个控件的[过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)另行讨论。
+[UI 操作架构](architecture/ui-input.md)沿用设备锁、应用连接和[当前快照](../GLOSSARY.md#ui-快照)。[点击](commands/tap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)和[设备按键](commands/key.md)由 `mused` 按设备平台交给 adb 或 iOS 模拟器 Indigo HID 辅助程序发送。按引用时从完整快照读取目标，发送前核对设备约束。[ADR 0012](adr/0012-reference-tap-occlusion.md) 规定普通控件遮挡只影响落点偏好，接收观测后续独立协商。操作保留冻结快照，单个控件的[过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)另行讨论。
 
 [ADR 0013](adr/0013-snapshot-target-resolution.md) 将框架责任限定在采集几何事实。操作时，`InputRouter` 通过 [TargetResolver](../packages/mused/src/target-resolver.ts) 获取目标几何，结合设备约束统一选点，再交给设备后端。当前注入的 `SnapshotResolver` 从完整快照解析引用。长按和滑动复用点击的定位入口，显式坐标绕过引用解析。按引用输入无需额外 SDK 定位请求。滚动或重排后，Agent 需要最新位置时主动完整采集并取得新引用。实时定位另见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。
 

@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { Point, Rect } from "@mimichunterz/mobileuse-protocol";
+import type { DeviceKey, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "./adb-backend.ts";
-import type { InputBackend, InputScreen } from "./input-backend.ts";
+import type { InputBackend, InputScreen, SendKey } from "./input-backend.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
 import type { ConnectedApp } from "./registry.ts";
@@ -149,6 +149,28 @@ export class AdbInput implements InputBackend {
 
   constructor(private readonly adbPath: string) {}
 
+  private async query(device: DiscoveredDevice, command: string, signal: AbortSignal) {
+    const { stdout } = await exec(this.adbPath, [...selector(device), "shell", command], {
+      signal,
+      maxBuffer: Infinity,
+    }).catch((err) => {
+      signal.throwIfAborted();
+      throw adbError(err);
+    });
+    return stdout;
+  }
+
+  public async prepareKey(
+    device: DiscoveredDevice,
+    key: DeviceKey,
+    app: ConnectedApp | undefined,
+    signal: AbortSignal,
+  ): Promise<SendKey> {
+    if (app) checkFocus(await this.query(device, "dumpsys window", signal), app);
+    const code = key === "DELETE" ? "DEL" : key;
+    return (options) => this.send(device, `input keyevent KEYCODE_${code}`, 0, options);
+  }
+
   public async screen(
     device: DiscoveredDevice,
     app: ConnectedApp | undefined,
@@ -163,13 +185,7 @@ export class AdbInput implements InputBackend {
         : "dumpsys display";
     const probe = prepareAction === "longpress";
     const command = probe ? `input help 2>&1; ${dump}` : dump;
-    const { stdout } = await exec(this.adbPath, [...selector(device), "shell", command], {
-      signal,
-      maxBuffer: Infinity,
-    }).catch((err) => {
-      signal.throwIfAborted();
-      throw adbError(err);
-    });
+    const stdout = await this.query(device, command, signal);
     if (app) checkFocus(stdout, app);
     return {
       ...viewport(stdout),
@@ -191,7 +207,7 @@ export class AdbInput implements InputBackend {
     device: DiscoveredDevice,
     gesture: PreparedGesture,
     screen: AdbScreen,
-    { deadlineMs, signal, onSubmit }: InputSubmission,
+    options: InputSubmission,
   ): Promise<"adb"> {
     const {
       point: { x, y },
@@ -210,8 +226,17 @@ export class AdbInput implements InputBackend {
         command = `input swipe ${point} ${gesture.end.x} ${gesture.end.y} ${gesture.durationMs}`;
         break;
     }
+    return this.send(device, command, durationMs ?? 0, options);
+  }
+
+  private async send(
+    device: DiscoveredDevice,
+    command: string,
+    durationMs: number,
+    { deadlineMs, signal, onSubmit }: InputSubmission,
+  ): Promise<"adb"> {
     // Android input swipe owns its UP. Keep the queue until it finishes.
-    const timeout = Math.min(0x7fffffff, Math.max(1, deadlineMs - Date.now()) + (durationMs ?? 0));
+    const timeout = Math.min(0x7fffffff, Math.max(1, deadlineMs - Date.now()) + durationMs);
     const submission = exec(this.adbPath, [...selector(device), "shell", "-T", command], {
       timeout,
     });

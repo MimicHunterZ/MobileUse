@@ -55,8 +55,41 @@ export class InputRouter {
       checkDevice();
       remaining();
     };
-    const { app, binding, ref } = await this.bind(params, deviceId, signal, check);
+    const ref =
+      "target" in params && params.target !== "center" && "ref" in params.target
+        ? params.target.ref
+        : undefined;
+    const { app, binding } = await this.bind(params.app, ref, deviceId, signal, check);
     check();
+    const checkBeforeSend = () => {
+      checkDevice();
+      if (
+        app &&
+        (app.connection.isClosed || this.registry.resolveApp(deviceId, params.app) !== app)
+      ) {
+        throw new RpcProtocolError(
+          binding ? "STALE_REF" : "DISCONNECTED",
+          "App changed during input preparation",
+        );
+      }
+      if (app) requireForeground(app);
+      if (binding && !binding.isCurrent()) {
+        throw new RpcProtocolError("STALE_REF", "Target expired during input preparation");
+      }
+    };
+    if (params.action === "key") {
+      const { key } = params;
+      if (!backend.prepareKey) throw new RpcProtocolError("UNSUPPORTED", "Device keys unavailable");
+      const sendKey = await backend.prepareKey(device, key, app, signal);
+      // HOME can close the SDK session before the device acknowledges the key.
+      return {
+        checkBeforeSend,
+        async send(submission) {
+          const via = await sendKey(submission);
+          return { deviceId, via, delivery: "sent", key };
+        },
+      };
+    }
     const initial = await backend.screen(device, app, signal, !!binding);
     check();
     if (binding) checkScreen(binding.screen, initial);
@@ -65,22 +98,9 @@ export class InputRouter {
     const current = await backend.screen(device, app, signal, !!binding, gesture.action);
     checkScreen(initial, current);
     checkRegions(initial, current);
-    if (
-      app &&
-      (app.connection.isClosed || this.registry.resolveApp(deviceId, params.app) !== app)
-    ) {
-      throw new RpcProtocolError(
-        binding ? "STALE_REF" : "DISCONNECTED",
-        "App changed during input preparation",
-      );
-    }
-    if (app) requireForeground(app);
-    if (binding && !binding.isCurrent()) {
-      throw new RpcProtocolError("STALE_REF", "Target expired during input preparation");
-    }
     return {
       sessionSignal: app?.connection.closedSignal,
-      checkBeforeSend: checkDevice,
+      checkBeforeSend,
       async send(submission) {
         const { point } = gesture;
         if (point.x >= current.width || point.y >= current.height) {
@@ -103,12 +123,13 @@ export class InputRouter {
   }
 
   private async bind(
-    { target, app: selector }: InputParams,
+    selector: string | undefined,
+    ref: number | undefined,
     deviceId: string,
     signal: AbortSignal,
     check: () => void,
   ) {
-    if (selector === undefined && (target === "center" || !("ref" in target))) return {};
+    if (selector === undefined && ref === undefined) return {};
     // Discovery is shared. Stop only this wait, so cancelled input releases the device queue.
     signal.throwIfAborted();
     let onAbort!: () => void;
@@ -124,9 +145,9 @@ export class InputRouter {
     check();
     const app = this.registry.resolveApp(deviceId, selector);
     requireForeground(app);
-    if (target === "center" || !("ref" in target)) return { app };
-    const binding = await this.resolver.resolve(app, target.ref, signal);
-    return { app, binding, ref: target.ref };
+    if (ref === undefined) return { app };
+    const binding = await this.resolver.resolve(app, ref, signal);
+    return { app, binding };
   }
 }
 

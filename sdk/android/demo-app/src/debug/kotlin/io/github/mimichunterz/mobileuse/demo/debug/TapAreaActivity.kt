@@ -58,6 +58,20 @@ class TapAreaActivity : Activity() {
             "navigation" -> navigation()
             "windows" -> windows()
             "keyboard" -> keyboard()
+            "keys" -> {
+                val field = EditText(this).apply {
+                    isSingleLine = true
+                    showSoftInputOnFocus = false
+                    setText("Draft")
+                    setSelection(length())
+                    setOnEditorActionListener { _, _, event ->
+                        if (event?.action == android.view.KeyEvent.ACTION_DOWN) record("submit:$text")
+                        true
+                    }
+                }
+                content.place(field, 0, 260, 600, 150)
+                field.requestFocus()
+            }
             "controls" -> controls()
             else -> areas()
         }

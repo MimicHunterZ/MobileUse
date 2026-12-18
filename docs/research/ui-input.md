@@ -68,7 +68,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 独立辅助程序通过 Xcode 本机的 SimulatorKit 构造输入，未链接 idb、Python 客户端或 gRPC 服务。参阅 [Indigo 传输](https://github.com/meta/idb/blob/main/FBSimulatorControl/HID/SimulatorIndigoHIDClient.swift) 和 [事件构造](https://github.com/meta/idb/blob/main/FBSimulatorControl/HID/SimulatorIndigoHID.swift)。本机调用 SimulatorKit 原生构造函数即可发送单指事件。14 组区域点击指定持续 50 ms，常驻进程写入到收齐回执的中位数约为 53 ms 和 52 ms，含手势时长，未包含 CLI 启动、SDK 查找和业务完成时间。
 
-两个系统横屏 rotation=90 时，显示坐标 (300,570) px 在 3 倍屏上都命中 UIKit (100,190) pt。屏幕方向转换需要独立于比例换算。HOME 后目标 App 均退出活动会话。按住期间约 160 ms 发送 SIGTERM，辅助程序补发抬起，两端均触发按钮点击，后续触摸正常。**第一次按下可能送达后，取消只停止后续工作，无法撤销已触发的操作。** [基础操作 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 禁止此时自动重放。操作本身保留当前快照，若 SDK 断连则按[现有规则](../commands/tree.md#2-引用与文件)清理。
+两个系统横屏 rotation=90 时，显示坐标 (300,570) px 在 3 倍屏上都命中 UIKit (100,190) pt。屏幕方向转换需要独立于比例换算。当时的 SDK 在 HOME 后主动结束会话。现行生命周期见[设备按键与快照隔离](#设备按键与快照隔离)。按住期间约 160 ms 发送 SIGTERM，辅助程序补发抬起，两端均触发按钮点击，后续触摸正常。**第一次按下可能送达后，取消只停止后续工作，无法撤销已触发的操作。** [基础操作 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 禁止此时自动重放。操作本身保留当前快照，若 SDK 断连则按[现有规则](../commands/tree.md#2-引用与文件)清理。
 
 本轮仅验证单指及 HOME，未覆盖 Xcode 27 DTUHID、iOS 真机、多指、强制终止恢复和端到端时延。Android 首次冷启动出现系统服务和弹窗干扰，恢复后使用完整序列重新验收。现有观测尚未形成 SDK 的通用实时绑定和监控接口。
 
@@ -329,3 +329,22 @@ Android 宿主横向放大两倍时，局部物理区间 [40.1,40.9) 过早取�
 两版另在滚动手势开始后分别终止 CLI、等待命令超时、强制解锁、用 `SIGKILL` 终止辅助程序。后三组依次返回 `TIMEOUT`、`LOCK_REQUIRED`、`DISCONNECTED`，均为 `delivery=unknown` 和 `release=confirmed`。26.5 在修复前强杀辅助程序后，新进程的首次点击未能切换开关。由新进程先补发抬起后，两版四组均可复用原快照的开关引用完成下一次点击，完整重采确认开关状态反转。
 
 [旋转与重启验收](../../e2e/ios/tap.py)在两版上先获取竖屏引用。转为横屏后按该引用滑动，均返回 `INVALID_ARGS` 和 `not_sent`。横屏按坐标从 (450, 420) 斜滑到 (300, 570) px，应用记录终点 (100, 190) pt。两台模拟器分别关机后请求返回 `DISCONNECTED`，重新启动并连接应用后，点击和长按均通过。
+
+## 设备按键与快照隔离
+
+2026-12-18，[设备按键验收](../commands/key.md#验证)从 CLI 发送输入，用前台窗口、重新采集的文本和提交回调核对结果。
+
+| 环境 | 操作与结果 |
+|---|---|
+| Android API 26、37 | DELETE 将 `Draft` 改为 `Draf`，ENTER 记录一次 `submit:Draf`。重采前原引用仍显示 `Draft`。BACK 关闭对话框，底层页面保留。HOME 后仍可读取连接未断开的旧记录。 |
+| iOS 16.0、26.5 | 两台模拟器同时聚焦 `Edited`。向 16.0 发送 DELETE 后变为 `Edite`，同时向 26.5 发送 ENTER 后记录 `Submitted Edited`。两端均在退格后提交了 `Edite`。HOME 后两端的 `foreground` 变为 `false`，限定应用的 DELETE 返回 `APP_NOT_FOREGROUND`。后台和重新进入前台后都能展开原引用。 |
+
+在 API 37 上按 HOME 后等待 16 秒，后台与回到前台时的 `find --id input_user` 都与切换前完全相同。进程 PID 保持不变，恢复后用旧引用点击成功。iOS 16.0 和 26.5 分别在[后台挂起宿主](../../e2e/ios/lifecycle.py) 16 秒，原引用和搜索结果均保留。后台完整刷新返回 `APP_NOT_FOREGROUND`。原先 `mused` 在前台检查前作废旧快照，随后展开旧引用会返回 `STALE_REF`。
+
+改为[发送采集请求时作废旧快照](../commands/tree.md#2-引用与文件)后，Android API 26、37 和 iOS 16.0、26.5 在后台拒绝刷新后，原引用、搜索结果和快照文件均保持不变。回到前台仍可使用同一引用，重新采集后旧引用失效。
+
+两版 iOS 还用[窗口示例](../../e2e/ios/pages.py)验证了另一个顺序。应用保持前台并隐藏全部窗口，原引用仍能展开。完整刷新时 SDK 收到请求并返回 `APP_NOT_FOREGROUND`（`No visible foreground application windows`），随后旧引用返回 `STALE_REF`。
+
+另在两台 Android 模拟器的 `muse apps` 均为空时，启动系统设置并分别持锁并发发送 HOME。`dumpsys window` 的 `mCurrentFocus` 从设置应用分别切换到 Launcher3 和 Nexus Launcher。
+
+同一台 API 26 模拟器先后采集 Flutter 示例的 `form` 和原生示例的 `keys` 页面。原生应用在前台时，限定 Flutter 应用的 DELETE 返回 `APP_NOT_FOREGROUND`。仅持锁发送 DELETE、再限定原生应用发送 HOME，两个应用的原引用都能展开，子树和快照路径保持不变。终止并重新启动原生应用后，仅其旧引用失效，预置文本保持 `Draft`，Flutter 原引用仍可展开。

@@ -1,6 +1,6 @@
 # UI 操作架构
 
-[ADR 0013](../adr/0013-snapshot-target-resolution.md) 确定按引用操作从当前完整快照定位，`mused` 统一选点，设备后端负责发送。Android 和 iOS 模拟器已支持按坐标或引用[点击](../commands/tap.md)、[长按](../commands/longpress.md)和[滑动](../commands/swipe.md)。操作不刷新快照。其他手势和可选接收观测尚未接入。命令见 [CLI](../cli.md#基础-ui-操作设计)，实施顺序见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
+[ADR 0013](../adr/0013-snapshot-target-resolution.md) 确定按引用操作从当前完整快照定位，`mused` 统一选点，设备后端负责发送。Android 和 iOS 模拟器已支持按坐标或引用[点击](../commands/tap.md)、[长按](../commands/longpress.md)和[滑动](../commands/swipe.md)，也支持[设备按键](../commands/key.md)。操作不刷新快照。其他手势和可选接收观测尚未接入。命令见 [CLI](../cli.md#基础-ui-操作设计)，实施顺序见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
 
 ## Android 实现
 
@@ -145,6 +145,12 @@ CoreSimulator 是多套 Xcode 共享的系统组件。辅助程序从进程中�
 | Compose、AndroidView | [按布局身份回挂原生子树](ui-snapshot.md#compose)，共享覆盖关系和屏幕几何，操作时不重新遍历语义树。 |
 | UIKit、SwiftUI | 保留场景与窗口偏移，复用[遮挡与形状信息](ui-snapshot.md#ios-遮挡判断)。共享几何需有足够关联证据。 |
 | Flutter 双宿主 | 采集时按引擎、视图、代次和挂载点合并，处理 DPR、窗口偏移与双向覆盖。不要求操作时保留 Dart 对象或调用 `hitTestInView`。 |
+
+### 设备按键
+
+[`key`](../commands/key.md) 复用设备队列和截止时间，跳过引用解析、屏幕方向查询和选点。指定应用时，两端共用前台检查，Android 另核对默认屏焦点窗口的包名和 PID。提交后只等待设备后端的按下和释放结果，HOME 使应用退到后台不影响回执。
+
+Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 模拟器辅助程序在当前启动周期内按 SimulatorKit 可用的构造函数声明 HOME 和键盘能力，发送前复核启动时间。ENTER 和 DELETE 使用 Return 和 Backspace 的 HID usage。按下确认丢失时仍尝试抬起，禁止补发按下。
 
 ### 选点和坐标
 

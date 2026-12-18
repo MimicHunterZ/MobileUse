@@ -1,6 +1,6 @@
 # `muse` CLI 规范
 
-> 当前可用命令见[已实现命令](#已实现命令)。已支持 Android 与 iOS 模拟器上的[点击](commands/tap.md)、[长按](commands/longpress.md)和[滑动](commands/swipe.md)，其余[基础 UI 操作](#基础-ui-操作设计)进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
+> 当前可用命令见[已实现命令](#已实现命令)。已支持 Android 与 iOS 模拟器上的[点击](commands/tap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)和[设备按键](commands/key.md)，其余[基础 UI 操作](#基础-ui-操作设计)进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
 
 ## 1. 命名原则
 
@@ -14,7 +14,7 @@
 | 参数 | 环境变量 | 说明 |
 |---|---|---|
 | `-d, --device <id>` | `MUSE_DEVICE` | 目标设备；仅一台在线或已携带 `--lock` / `MUSE_LOCK` 时可省略（同时指定且冲突时返回 `INVALID_ARGS`） |
-| `-a, --app <appId>` | `MUSE_APP` | 目标 App。查询时仅有一个已连接 App 可省略。坐标操作省略时直接操作设备 |
+| `-a, --app <appId>` | `MUSE_APP` | 目标 App。查询时仅有一个已连接 App 可省略。坐标操作、无目标滑动和按键省略应用时直接操作设备 |
 | `-l, --lock <lockId>` | `MUSE_LOCK` | 持有的设备锁；触达设备的命令必填 |
 | `--timeout <dur>` | | 单条命令超时；默认 `10s`（规划扩展：`install` 默认 `120s`，`assert --wait` 不低于 wait 时长，`logs -f` 无超时） |
 | `--pretty` | | JSON 缩进输出 |
@@ -53,10 +53,11 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 | `muse longpress <@ref\|x,y> [--duration N]` | [长按一次](commands/longpress.md)，默认 1000 毫秒。目标、设备锁与选点规则同 `tap` |
 | `muse swipe [@ref\|x,y] <方向> [--distance N] [--duration N]` | [沿手指方向滑动](commands/swipe.md)，默认从屏幕中心滑动半屏，持续 300 毫秒 |
 | `muse swipe x1,y1 x2,y2 [--duration N]` | 连接两个全屏坐标，支持斜线，需持有设备锁 |
+| `muse key <name>` | [发送一次设备按键](commands/key.md)，支持 `HOME`、`ENTER`、`DELETE`（退格）和 `BACK`（仅 Android） |
 
 ### 基础 UI 操作设计
 
-Android 与 iOS 模拟器已实现 `tap`、`longpress` 和 `swipe`。引用操作按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表列出后续命令和可选观测，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。
+Android 与 iOS 模拟器已实现 `tap`、`longpress`、`swipe` 和 `key`。引用操作按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表列出手势的可选观测设计，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。
 
 | 规划语法 | 行为 |
 |---|---|
@@ -64,7 +65,6 @@ Android 与 iOS 模拟器已实现 `tap`、`longpress` 和 `swipe`。引用操�
 | `muse longpress <目标> [--duration N] [--trace]` | 长按，默认 1000 毫秒。 |
 | `muse swipe [目标] <方向> [--distance N] [--duration N] [--trace]` | 按手指移动方向滑动，方向为 `up`、`down`、`left`、`right`，默认 300 毫秒。 |
 | `muse swipe <x1,y1> <x2,y2> [--duration N] [--trace]` | 按给定起止坐标滑动，默认 300 毫秒。不能再指定方向或距离。 |
-| `muse key <name>` | 发送 `HOME`、`ENTER`、`DELETE`（退格）或 `BACK`（仅 Android）。后端不支持的键返回 `UNSUPPORTED`。 |
 
 **目标。** 使用 UI 节点引用（如 `@12`）或全屏坐标（如 `540,1200`）。页面引用和搜索参数 `--find`、`--id`、`--class`、`--exact` 不能直接传给操作命令。所有操作要求设备锁。按引用操作还需唯一确定 App 和 SDK 会话。坐标、无目标滑动和按键可仅指定设备锁，显式指定应用时仍核对前台归属。
 
