@@ -4,7 +4,7 @@
 muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 ```
 
-需先通过 `muse lock` 获取设备锁（`MUSE_LOCK` 或 `--lock`），多 App 在线时用 `--app` 指定目标。通用选项与 `find` 见 [CLI 规范](../cli.md)，采集与回填见 [UI 快照架构](../architecture/ui-snapshot.md)。
+需先通过 `muse lock` 获取设备锁（`MUSE_LOCK` 或 `--lock`）。`tree` 与 `find` 共用 [CLI 应用选择规则](../cli.md#2-全局参数与环境变量)，采集与回填见 [UI 快照架构](../architecture/ui-snapshot.md)。
 
 ## 1. 刷新与查询
 

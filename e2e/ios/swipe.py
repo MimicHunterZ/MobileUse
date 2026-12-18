@@ -66,7 +66,10 @@ def uikit(muse, device, target, folder, pid):
     moved = node(tree, "marker")["bounds"]["y"]
     print(device, receipt, marker["bounds"]["y"], moved, flush=True)
     assert moved < marker["bounds"]["y"]
-    for action in ("cancel", "timeout", "unlock", "disconnect"):
+    for action in ("cancel", "timeout", "unlock", "expiry", "disconnect"):
+        if action == "expiry":
+            muse("unlock", "--lock", target[-1])
+            target[-1] = muse("lock", "-d", device, "--ttl", "1500ms")["lockId"]
         if action == "disconnect":
             old = helper_pid(muse, device)
         pan.unlink(missing_ok=True)
@@ -83,10 +86,19 @@ def uikit(muse, device, target, folder, pid):
             elif action == "unlock":
                 muse("unlock", "-d", device, "--force")
                 target[-1] = muse("lock", "-d", device)["lockId"]
+            elif action == "expiry":
+                while any(lock["lockId"] == target[-1] for lock in muse("locks")["locks"]):
+                    assert proc.poll() is None
+                    time.sleep(.05)
+                target[-1] = muse("lock", "-d", device)["lockId"]
+                assert proc.poll() is None
             elif action == "disconnect":
                 os.kill(old, signal.SIGKILL)
             body = proc.communicate()[0]
-            if action != "cancel":
+            if action == "expiry":
+                receipt = json.loads(body)["data"]
+                assert receipt["delivery"] == "sent" and receipt["snapshotId"] == tree["snapshotId"], receipt
+            elif action != "cancel":
                 error = json.loads(body)["error"]
                 expected = dict(timeout="TIMEOUT", unlock="LOCK_REQUIRED", disconnect="DISCONNECTED")
                 assert error["code"] == expected[action] and error["data"]["delivery"] == "unknown", error

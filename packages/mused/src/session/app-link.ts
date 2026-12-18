@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { addAbortListener } from "node:events";
 import { createConnection, type Socket } from "node:net";
 import {
   checkSchema,
@@ -28,6 +29,16 @@ import type { ConnectedApp, Registry } from "./registry.ts";
 
 const SIMULATOR_HOST = "127.0.0.1";
 const HELLO_TIMEOUT_MS = 5000;
+
+// A cancelled command must leave the scan running for other callers.
+export async function waitForDiscovery(scan: Promise<void>, signal: AbortSignal): Promise<void> {
+  let cancel!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    cancel = () => reject(signal.reason);
+  });
+  using _listener = addAbortListener(signal, cancel);
+  await Promise.race([scan, cancelled]);
+}
 
 export async function resolveSession(
   hello: SessionHelloParams,
@@ -120,8 +131,10 @@ export class AppLink {
     this.registry.updateDevices([...this.watchedDevices, ...this.bootedSimulators]);
   }
 
-  public refreshDevices(): Promise<void> {
+  public refreshDevices(deviceId?: string): Promise<void> {
     if (this.stopped || !this.simulators) return Promise.resolve();
+    if (deviceId && this.registry.getDevice(deviceId)?.platform === "android")
+      return Promise.resolve();
     this.inflightDevices ??= this.simulators
       .listDevices()
       .then((devices) => {
@@ -146,10 +159,7 @@ export class AppLink {
   }
 
   public async scanApps(deviceId?: string): Promise<void> {
-    if (this.stopped) return;
-    if (!deviceId || this.registry.getDevice(deviceId)?.platform !== "android") {
-      await this.refreshDevices();
-    }
+    await this.refreshDevices(deviceId);
     if (this.stopped) return;
     const platform = deviceId ? this.registry.getDevice(deviceId)?.platform : undefined;
     const scans: Promise<void>[] = [];

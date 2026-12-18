@@ -1,5 +1,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { type AddressInfo, createConnection, createServer, type Server } from "node:net";
+import {
+  type AddressInfo,
+  createConnection,
+  createServer,
+  type Server,
+  type Socket,
+} from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { duplexPair } from "node:stream";
@@ -918,8 +924,28 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       await sdkB.close();
       rmSync(tmpHome, { recursive: true, force: true });
     });
-    return { daemon, cli, sdkA, sdkB, activeSockets, scans: () => listSocketCalls };
+    return { daemon, cli, cliSocket, sdkA, sdkB, activeSockets, scans: () => listSocketCalls };
   }
+
+  it("does not grant a cancelled lock or connect applications while locking", async () => {
+    const { cli, cliSocket, scans } = await startDiscovery();
+    const controller = new AbortController();
+    // Deliver both frames together so cancellation precedes the end of discovery.
+    cliSocket.cork();
+    const pending = cli.request(DaemonMethod.LOCK_ACQUIRE, {}, { signal: controller.signal });
+    controller.abort();
+    cliSocket.uncork();
+    await expect(pending).rejects.toThrow(/cancelled/);
+
+    await expect(cli.request(DaemonMethod.LOCK_ACQUIRE)).resolves.toMatchObject({
+      deviceId: "emulator-5554",
+    });
+    expect(scans()).toBe(0);
+    await expect(cli.request(DaemonMethod.DAEMON_STATUS)).resolves.toMatchObject({
+      locks: 1,
+      apps: 0,
+    });
+  });
 
   it.each(["unlock", "force", "expiry"])(
     "rejects queued capture after %s without disturbing the next owner's snapshot",
@@ -961,7 +987,68 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     },
   );
 
-  it("rechecks the lock after discovering a new app", async () => {
+  function holdHandshake(server: Server) {
+    return new Promise<Socket>((resolve) => {
+      server.prependOnceListener("connection", (socket) => {
+        socket.cork();
+        resolve(socket);
+      });
+    });
+  }
+
+  it.each([DaemonMethod.TREE_GET, DaemonMethod.FIND])(
+    "cancels %s without waiting for or stopping shared discovery",
+    async (method) => {
+      const { cli, sdkA, sdkB, activeSockets } = await startDiscovery();
+      const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+      const app = "com.example.a";
+      await cli.request(DaemonMethod.TREE_GET, { lock, app });
+      activeSockets.push({ deviceId: "emulator-5554", socketName: "mobileuse_1002", pid: 1002 });
+      const handshake = holdHandshake(sdkB.server);
+      const controller = new AbortController();
+      const pending = cli.request(
+        method,
+        { lock, app: "com.example.b", ...(method === DaemonMethod.FIND && { text: "b" }) },
+        { signal: controller.signal },
+      );
+      const socket = await handshake;
+      const apps = cli.request(DaemonMethod.APPS_LIST);
+      controller.abort();
+      await expect(pending).rejects.toThrow(/cancelled/);
+      const cached = cli.request(
+        DaemonMethod.TREE_GET,
+        { lock, app, rootId: 1 },
+        { timeoutMs: 1000 },
+      );
+      try {
+        await expect(cached).resolves.toMatchObject({ snapshotId: "snap_01" });
+      } finally {
+        socket.uncork();
+        await expect(apps).resolves.toMatchObject({
+          apps: expect.arrayContaining([expect.objectContaining({ appId: "com.example.b" })]),
+        });
+      }
+      expect(sdkA.captures).toBe(1);
+      expect(sdkB.captures).toBe(0);
+    },
+  );
+
+  it("finishes discovery after TTL expiry even if the next owner unlocks", async () => {
+    const { cli, sdkA, daemon } = await startDiscovery();
+    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE, {
+      ttl: "250ms",
+    });
+    const held = holdHandshake(sdkA.server);
+    const pending = cli.request(DaemonMethod.TREE_GET, { lock });
+    const socket = await held;
+    await expect.poll(() => daemon.locks.list()).toEqual([]);
+    const next = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    await cli.request(DaemonMethod.LOCK_RELEASE, { lock: next.lockId });
+    socket.uncork();
+    await expect(pending).resolves.toMatchObject({ snapshotId: "snap_01" });
+  });
+
+  it("stops discovery for the current query on explicit unlock", async () => {
     const { daemon, cli, sdkB, activeSockets } = await startDiscovery();
     const deviceId = "emulator-5554";
     const { lockId } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);

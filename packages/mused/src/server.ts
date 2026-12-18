@@ -247,8 +247,9 @@ export class MusedServer {
       return { apps: this.registry.listApps(params.device) };
     },
 
-    [DaemonMethod.LOCK_ACQUIRE]: async (params) => {
-      await this.appLink.scanApps(params.device);
+    [DaemonMethod.LOCK_ACQUIRE]: async (params, _timeoutMs, signal) => {
+      await this.appLink.refreshDevices(params.device);
+      signal.throwIfAborted();
       const dev = this.registry.resolveSingleDevice(params.device);
       const ttlMs = params.ttl !== undefined ? parseDurationMs(params.ttl, "ttl") : undefined;
       return this.locks.acquire(dev.id, { ttlMs, note: params.note });

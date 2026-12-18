@@ -11,6 +11,8 @@ export interface DeviceLockRecord {
   expiresAt: number;
 }
 
+type ActiveLock = DeviceLockRecord & { unlock: AbortController };
+
 export interface DeviceLockView {
   lockId: string;
   deviceId: string;
@@ -22,10 +24,9 @@ export interface DeviceLockView {
 export const DEFAULT_LOCK_TTL_MS = 10 * 60_000; // 10m
 
 export class LockManager {
-  private readonly locksByDevice = new Map<string, DeviceLockRecord>();
-  private readonly locksById = new Map<string, DeviceLockRecord>();
+  private readonly locksByDevice = new Map<string, ActiveLock>();
+  private readonly locksById = new Map<string, ActiveLock>();
   private readonly queues = new Map<string, Promise<unknown>>();
-  private readonly onLoss = new Map<string, () => void>();
   private readonly nowFn: () => number;
 
   constructor(nowFn: () => number = () => Date.now()) {
@@ -54,7 +55,8 @@ export class LockManager {
     }
 
     const lockId = `lock_${randomBytes(6).toString("hex")}`;
-    const record: DeviceLockRecord = {
+    const record: ActiveLock = {
+      unlock: new AbortController(),
       lockId,
       deviceId,
       note: options.note ?? "",
@@ -84,8 +86,7 @@ export class LockManager {
           deviceId: options.deviceId,
         });
       }
-      this.deleteRecord(record);
-      return { released: true, deviceId: record.deviceId, lockId: record.lockId };
+      return this.unlock(record);
     }
 
     if (!options.lockId) {
@@ -104,7 +105,12 @@ export class LockManager {
         `--device ${options.deviceId} conflicts with lock device ${record.deviceId}`,
       );
     }
+    return this.unlock(record);
+  }
+
+  private unlock(record: ActiveLock) {
     this.deleteRecord(record);
+    record.unlock.abort(new RpcProtocolError("LOCK_REQUIRED", "Device explicitly unlocked"));
     return { released: true, deviceId: record.deviceId, lockId: record.lockId };
   }
 
@@ -121,7 +127,7 @@ export class LockManager {
   private requireLock(
     lockId: string | undefined,
     explicitDeviceId: string | undefined,
-  ): DeviceLockRecord {
+  ): ActiveLock {
     this.pruneExpired();
     if (!lockId) {
       throw new RpcProtocolError(
@@ -160,16 +166,13 @@ export class LockManager {
   public enqueueLocked<T>(
     { lock, device }: { lock?: string; device?: string },
     signal: AbortSignal,
-    task: (deviceId: string, checkActive: () => void) => Promise<T>,
+    task: (deviceId: string, unlocked: AbortSignal) => Promise<T>,
   ): Promise<T> {
     const deviceId = this.requireAndRenew(lock, device);
-    const checkActive = () => {
-      signal.throwIfAborted();
-      this.requireLock(lock, deviceId);
-    };
     return this.enqueue(deviceId, () => {
-      checkActive();
-      return task(deviceId, checkActive);
+      signal.throwIfAborted();
+      const record = this.requireLock(lock, deviceId);
+      return task(deviceId, record.unlock.signal);
     });
   }
 
@@ -191,24 +194,6 @@ export class LockManager {
     return run;
   }
 
-  watchInput(lock: string | undefined, abort: (error: RpcProtocolError) => void) {
-    const record = this.requireLock(lock, undefined);
-    const lost = () =>
-      abort(new RpcProtocolError("LOCK_REQUIRED", "Device lock lost during input"));
-    let timer: NodeJS.Timeout;
-    const schedule = () => {
-      const left = record.expiresAt - this.nowFn();
-      if (left <= 0) return this.pruneExpired();
-      timer = setTimeout(schedule, Math.min(left, 0x7fffffff));
-    };
-    this.onLoss.set(record.lockId, lost);
-    schedule();
-    return () => {
-      clearTimeout(timer);
-      this.onLoss.delete(record.lockId);
-    };
-  }
-
   private pruneExpired(): void {
     const now = this.nowFn();
     for (const record of this.locksByDevice.values()) {
@@ -221,7 +206,6 @@ export class LockManager {
   private deleteRecord(record: DeviceLockRecord): void {
     this.locksByDevice.delete(record.deviceId);
     this.locksById.delete(record.lockId);
-    this.onLoss.get(record.lockId)?.();
   }
 
   private toView(record: DeviceLockRecord, now: number): DeviceLockView {

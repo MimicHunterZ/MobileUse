@@ -11,7 +11,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
-import type { AppLink } from "../session/app-link.ts";
+import { type AppLink, waitForDiscovery } from "../session/app-link.ts";
 import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
 import {
   serializeTreeJson,
@@ -90,14 +90,15 @@ export class SnapshotQuery {
     signal: AbortSignal,
     fn: (app: ConnectedApp) => Promise<T>,
   ): Promise<T> {
-    return this.locks.enqueueLocked(params, signal, async (deviceId, checkActive) => {
+    return this.locks.enqueueLocked(params, signal, async (deviceId, unlocked) => {
       let app: ConnectedApp;
       try {
         app = this.registry.resolveApp(deviceId, params.app);
       } catch (err) {
         if (!(err instanceof RpcProtocolError) || err.code !== "NOT_FOUND") throw err;
-        await this.appLink.scanApps(deviceId);
-        checkActive();
+        const waiting = AbortSignal.any([signal, unlocked]);
+        await waitForDiscovery(this.appLink.scanApps(deviceId), waiting);
+        waiting.throwIfAborted();
         app = this.registry.resolveApp(deviceId, params.app);
       }
       const uiModule = app.hello.modules.find((m) => m.name === SdkModule.UI.NAME);

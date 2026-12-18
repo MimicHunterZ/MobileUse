@@ -71,9 +71,11 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 
 ## 4. 设备锁与命令调度
 
-`muse devices` 和 `muse apps` 用于发现目标。`muse lock` 返回 `lockId`，调用方通过 `--lock` 或 `MUSE_LOCK` 传入；锁绑定设备，`--app` 选择该设备上的应用。`muse locks` 查询持有情况，`muse unlock` 释放锁。
+[设备锁](../GLOSSARY.md#设备与命令)绑定整台设备，应用由[命令参数或环境变量](cli.md#2-全局参数与环境变量)选择。[LockManager](../packages/mused/src/lock-manager.ts) 按设备串行执行快照查询与输入，不同设备可并行。设备发现、应用发现与锁管理命令可以独立执行。申请已被占用的设备锁时返回 `DEVICE_BUSY` 并附带持有者信息。解锁不撤销已发给 SDK 的采集请求。
 
-[LockManager](../packages/mused/src/lock-manager.ts) 在命令入队前校验设备锁并续期，按设备串行执行命令。出队时和异步查找 App 后再次检查取消状态与原锁归属，不重复续期。若原锁已释放或到期，命令返回 `LOCK_REQUIRED`，不会发起采集或作废当前快照。解锁不撤销已发给 SDK 的请求。申请已被占用的设备锁时返回 `DEVICE_BUSY` 并附带持有者信息。
+按 [ADR 0014](adr/0014-device-lock-and-command-execution.md)，`lock` 只发现设备，授予锁前检查取消状态。受锁保护的命令入队时校验并续期，出队时复核原锁，不重复续期。锁自然到期不打断已开始的命令。主动解锁会取消原锁下的应用发现等待和输入。已提交的输入须等后端清理结束，下一条命令才能执行。
+
+[AppLink](../packages/mused/src/session/app-link.ts) 共享正在进行的扫描。[快照查询](../packages/mused/src/snapshot/snapshot-query.ts) 找不到目标时才扫描，[输入](../packages/mused/src/input/input-router.ts) 在指定应用或使用引用时主动扫描。命令取消时独立退出等待，让出设备队列，扫描继续供其他请求使用。
 
 ## 5. Android SDK
 

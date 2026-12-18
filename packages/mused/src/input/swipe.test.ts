@@ -1,6 +1,5 @@
 import type { Point } from "@mimichunterz/mobileuse-protocol";
 import { expect, it } from "vitest";
-import { LockManager } from "../lock-manager.ts";
 import { AdbInput } from "./adb-input.ts";
 import { swipePath } from "./swipe.ts";
 
@@ -86,15 +85,4 @@ it("keeps the entire node path clear of system regions while avoiding child star
   expect(() => swipePath({ ...swipe, distance: 60 }, display, geometry, identity)).toThrow(
     /continuous/,
   );
-});
-it("interrupts an active input on lock expiry and permits a new owner", async () => {
-  const locks = new LockManager();
-  const { lockId } = locks.acquire("d", { ttlMs: 40 });
-  let stop: () => void = () => {};
-  const lost = new Promise<Error>((resolve) => {
-    stop = locks.watchInput(lockId, resolve);
-  });
-  expect(await lost).toMatchObject({ code: "LOCK_REQUIRED" });
-  stop();
-  expect(locks.acquire("d").lockId).not.toBe(lockId);
 });

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
 
@@ -10,7 +11,6 @@ interface InputRequest {
 export interface InputExecutionContext {
   deviceId: string;
   signal: AbortSignal;
-  checkActive(): void;
   remaining(): number;
 }
 
@@ -63,33 +63,28 @@ export async function executeInput<T>(
     active.throwIfAborted();
     timer = setTimeout(() => interrupted.abort(timeout), remaining());
     active.addEventListener("abort", cancel, { once: true });
-    const task = locks.enqueueLocked(params, active, async (deviceId, checkActive) => {
-      const unwatch = locks.watchInput(params.lock, (err) => interrupted.abort(err));
-      try {
-        const input = await prepare({ deviceId, signal: active, checkActive, remaining });
-        checkActive();
-        input.checkBeforeSend();
-        remaining();
-        appSignal = input.sessionSignal;
-        appSignal?.throwIfAborted();
-        appSignal?.addEventListener("abort", disconnect, { once: true });
-        active.throwIfAborted();
-        const result = await input.send({
-          deadlineMs: deadline,
-          signal: active,
-          onSubmit: () => {
-            submitted = true;
-          },
-        });
-        if (active.aborted || Date.now() >= deadline) {
-          const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
-          throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
-        }
-        checkActive();
-        return result;
-      } finally {
-        unwatch();
+    const task = locks.enqueueLocked(params, active, async (deviceId, unlocked) => {
+      using _unlock = addAbortListener(unlocked, () => interrupted.abort(unlocked.reason));
+      const input = await prepare({ deviceId, signal: active, remaining });
+      active.throwIfAborted();
+      input.checkBeforeSend();
+      remaining();
+      appSignal = input.sessionSignal;
+      appSignal?.throwIfAborted();
+      appSignal?.addEventListener("abort", disconnect, { once: true });
+      active.throwIfAborted();
+      const result = await input.send({
+        deadlineMs: deadline,
+        signal: active,
+        onSubmit: () => {
+          submitted = true;
+        },
+      });
+      if (active.aborted || Date.now() >= deadline) {
+        const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
+        throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
       }
+      return result;
     });
     return await Promise.race([task, cancelled]);
   } catch (error) {
