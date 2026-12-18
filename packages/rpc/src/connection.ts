@@ -33,6 +33,7 @@ export interface RpcConnectionOptions {
 
 export interface RpcRequestOptions {
   requestId?: string;
+  onSent?: () => void;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -165,6 +166,7 @@ export class RpcConnection {
 
       try {
         this.sendRaw(message);
+        options.onSent?.();
       } catch (err) {
         this.pendingOutbound.delete(id);
         if (entry.timer) clearTimeout(entry.timer);

@@ -383,7 +383,7 @@ export class MusedServer {
     timeoutMs: number,
     signal: AbortSignal,
   ): Promise<TreeSnapshot> {
-    return this.registry.snapshotStore(app).refresh(app.connection, signal, (requestId) =>
+    return this.registry.snapshotStore(app).refresh(app.connection, signal, (requestId, onSent) =>
       app.connection.request(
         SdkMethod.UI_GET_TREE,
         { includeHidden: true },
@@ -391,6 +391,7 @@ export class MusedServer {
           requestId: app.hello.sdk.platform === "android" ? requestId : undefined,
           timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS),
           signal,
+          onSent,
         },
       ),
     );

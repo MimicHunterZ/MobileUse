@@ -52,15 +52,16 @@ export class SnapshotStore {
   public async refresh(
     connection: RpcConnection,
     signal: AbortSignal,
-    capture: (requestId: string) => Promise<unknown>,
+    capture: (requestId: string, onSent: () => void) => Promise<unknown>,
   ): Promise<TreeSnapshot> {
     signal.throwIfAborted();
-    this.clear();
-    this.refs.begin(connection);
     const requestId = randomUUID();
-    this.captureId = requestId;
     try {
-      const result = await capture(requestId);
+      const result = await capture(requestId, () => {
+        this.clear();
+        this.refs.begin(connection);
+        this.captureId = requestId;
+      });
       this.checkActive(connection, signal, requestId);
       if (!isUiGetTreeResult(result))
         throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK tree");

@@ -66,9 +66,13 @@ def verify(muse, target, pid, multiple):
     assert all(p["simpleName"] not in ("DetailPage", "UIAlertController") for p in walk(saved["pages"]))
 
     advance()
+    # The app remains active, so the SDK discovers the hidden windows after dispatch.
+    old = expand(muse, target, saved, nodes, "OtherPage")
     error = muse("tree", "--format", "json", *target, exit_code=8)
     assert error["code"] == "APP_NOT_FOREGROUND", error
-    print(error, flush=True)
+    stale = muse("tree", f"@{old['id']}", "--format", "json", *target, exit_code=3)
+    assert stale["code"] == "STALE_REF", stale
+    print(error, stale, flush=True)
     advance()
     saved, nodes = snapshot(muse, target)
     assert expand(muse, target, saved, nodes, "OtherPage")["testId"] == "other"

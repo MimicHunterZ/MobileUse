@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { type AddressInfo, createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
+import { duplexPair } from "node:stream";
 import {
   DaemonMethod,
   type JsonValue,
@@ -749,7 +749,20 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const registry = new Registry(dir);
     const signal = new AbortController().signal;
-    const conn1 = new RpcConnection(new PassThrough());
+    function connect() {
+      const [client, server] = duplexPair();
+      const connection = new RpcConnection(client);
+      const sdk = new RpcConnection(server);
+      sdk.onRequest(() => sampleTree() as unknown as JsonValue);
+      onTestFinished(() => {
+        connection.close();
+        sdk.close();
+      });
+      const capture = (requestId: string, onSent: () => void) =>
+        connection.request(SdkMethod.UI_GET_TREE, {}, { requestId, onSent });
+      return { connection, sdk, capture };
+    }
+    const { connection: conn1, sdk: sdk1, capture: capture1 } = connect();
     const app1 = {
       socketKey: "emu:mobileuse_1001",
       deviceId: "emu",
@@ -761,8 +774,8 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     registry.registerApp(app1);
 
     const store = registry.snapshotStore(app1);
-    const lateCapture = store.refresh(conn1, signal, async () => sampleTree());
-    const latest = store.refresh(conn1, signal, async () => sampleTree());
+    const lateCapture = store.refresh(conn1, signal, capture1);
+    const latest = store.refresh(conn1, signal, capture1);
     await expect(lateCapture).rejects.toMatchObject({ code: "STALE_REF" });
     const first = await latest;
     const resolver: TargetResolver = new SnapshotResolver(registry);
@@ -776,10 +789,30 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       name: "AbortError",
     });
     expect(binding.isCurrent()).toBe(true);
+    await expect(store.refresh(conn1, AbortSignal.abort(), capture1)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await expect(
+      store.refresh(conn1, signal, (_, onSent) => capture1("", onSent)),
+    ).rejects.toMatchObject({
+      code: "INVALID_ARGS",
+    });
+    expect(store.current(conn1)).toBe(first);
+    expect(binding.isCurrent()).toBe(true);
+
+    sdk1.onRequest(() => {
+      throw new RpcProtocolError("APP_NOT_FOREGROUND", "App left foreground during capture");
+    });
+    const failed = store.refresh(conn1, signal, capture1);
+    expect(binding.isCurrent()).toBe(false);
+    await expect(failed).rejects.toMatchObject({ code: "APP_NOT_FOREGROUND" });
+    expect(store.current(conn1)).toBeUndefined();
+
+    sdk1.onRequest(() => ({ screen, roots: [node(1)] }) as unknown as JsonValue);
     const cancelled = new AbortController();
-    const aborted = store.refresh(conn1, cancelled.signal, async () => sampleTree());
+    const aborted = store.refresh(conn1, cancelled.signal, capture1);
     cancelled.abort();
-    const replacement = store.refresh(conn1, signal, async () => ({ screen, roots: [node(1)] }));
+    const replacement = store.refresh(conn1, signal, capture1);
     await expect(aborted).rejects.toMatchObject({ name: "AbortError" });
     expect((await replacement).raw.roots[0]?.id).toBe(4);
     expect(binding.isCurrent()).toBe(false);
@@ -791,7 +824,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     expect(store.current(conn1)).toBeUndefined();
     expect(codeOf(() => store.resolve(conn1, 1))).toBe("STALE_REF");
 
-    const conn2 = new RpcConnection(new PassThrough());
+    const { connection: conn2, sdk: sdk2, capture: capture2 } = connect();
     const app2 = {
       socketKey: "emu:mobileuse_1002",
       deviceId: "emu",
@@ -802,7 +835,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     };
     registry.registerApp(app2);
     const next = registry.snapshotStore(app2);
-    const second = await next.refresh(conn2, signal, async () => sampleTree());
+    const second = await next.refresh(conn2, signal, capture2);
     expect(second.raw.roots[0]?.id).toBe(5);
     await expect(resolver.resolve(app1, 5, signal)).rejects.toMatchObject({ code: "STALE_REF" });
     await expect(resolver.resolve(app2, 4, signal)).rejects.toMatchObject({ code: "STALE_REF" });
@@ -812,13 +845,12 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     next.invalidate(conn1);
     expect(next.current(conn2)).toBe(second);
     expect(reconnected.isCurrent()).toBe(true);
-    await expect(
-      next.refresh(conn2, signal, async () => ({ ...sampleTree(), truncated: true })),
-    ).rejects.toMatchObject({ code: "TIMEOUT" });
+    sdk2.onRequest(() => ({ ...sampleTree(), truncated: true }) as unknown as JsonValue);
+    await expect(next.refresh(conn2, signal, capture2)).rejects.toMatchObject({ code: "TIMEOUT" });
     expect(reconnected.isCurrent()).toBe(false);
     expect(codeOf(() => next.resolve(conn2, 4))).toBe("STALE_REF");
 
-    const late = next.refresh(conn2, signal, async () => sampleTree());
+    const late = next.refresh(conn2, signal, capture2);
     registry.unregisterApp(app2.socketKey);
     await expect(late).rejects.toMatchObject({ code: "DISCONNECTED" });
     expect(next.current(conn2)).toBeUndefined();
