@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -8,41 +9,43 @@ from session import muse_cli, wait_app, walk
 from startup import BUILD, TARGET, build, output
 
 
-def parse_trace(trace):
-    records = {}
+def snapshot_request_id(snapshot_path):
+    match = re.fullmatch(r"tree-\d+-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.json", Path(snapshot_path).name)
+    assert match, f"Missing request UUID in snapshot path: {snapshot_path}"
+    return match.group(1)
+
+
+def parse_trace(trace, request_id):
+    entry = {}
     if not trace.exists():
-        return records
+        return entry
     for line in trace.read_text().splitlines():
         parts = line.split()
         if not parts or parts[0] not in ("capture", "breakdown", "encode", "rpc"):
             continue
+        if f"id={request_id}" not in parts[1:]:
+            continue
         kind = parts[0]
+        assert kind not in entry, (request_id, kind, line)
         fields = dict(token.split("=", 1) for token in parts[1:])
-        req_id = fields.pop("id")
-        entry = records.setdefault(req_id, {})
-        assert kind not in entry, (req_id, kind, line)
+        del fields["id"]
         entry[kind] = fields
-    return records
+    return entry
 
 
-def wait_trace_record(trace, before_ids, timeout=2.0):
+def wait_trace_record(trace, request_id, timeout=2.0):
     deadline = time.monotonic() + timeout
     while True:
-        records = parse_trace(trace)
-        new_ok_ids = [
-            rid for rid, entry in records.items()
-            if rid not in before_ids and entry.get("rpc", {}).get("status") == "ok"
-        ]
-        if new_ok_ids:
-            assert len(new_ok_ids) == 1, (new_ok_ids, records)
-            return new_ok_ids[0], records[new_ok_ids[0]]
+        entry = parse_trace(trace, request_id)
+        if "rpc" in entry:
+            assert entry["rpc"]["status"] == "ok", (request_id, entry)
+            return entry
         if time.monotonic() >= deadline:
-            raise AssertionError((before_ids, records))
+            raise AssertionError((request_id, entry))
         time.sleep(0.01)
 
 
 def measure_snapshot(muse, target, trace, frame):
-    before_ids = set(parse_trace(trace))
     start = time.monotonic_ns()
     view = muse("tree", "--format", "json", *target)
     cli = time.monotonic_ns() - start
@@ -56,7 +59,8 @@ def measure_snapshot(muse, target, trace, frame):
         assert len(rows) == 8, rows
     else:
         assert 8 < len(rows) < 10_000, rows
-    req_id, entry = wait_trace_record(trace, before_ids)
+    req_id = snapshot_request_id(view["snapshotPath"])
+    entry = wait_trace_record(trace, req_id)
     assert set(entry) == {"capture", "breakdown", "encode", "rpc"}, (req_id, entry)
     capture = entry["capture"]
     raw_breakdown = entry["breakdown"]
@@ -105,6 +109,7 @@ def measure_snapshot(muse, target, trace, frame):
     assert breakdown["nodes"] >= len(nodes) and frame_bytes > 4 and max_rss > 0, (req_id, entry)
     return dict(
         snapshot=full["snapshotId"],
+        requestId=req_id,
         nodes=len(nodes),
         rows=len(rows),
         cliNs=cli,

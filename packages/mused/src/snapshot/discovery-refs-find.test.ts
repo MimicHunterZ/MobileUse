@@ -18,7 +18,7 @@ import {
   type SessionHelloParams,
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { FrameTooLargeError, RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { assertSnapshotIntegrity, checkSnapshotView } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
@@ -560,8 +560,7 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
     rmSync(dir, { recursive: true, force: true });
   });
   const store = new SnapshotStore(dir, new Set());
-  const capture = (requestId: string, onSent: () => void) =>
-    connection.request(SdkMethod.UI_GET_TREE, {}, { requestId, onSent });
+  const capture = () => connection.startRequest(SdkMethod.UI_GET_TREE, {});
   const signal = new AbortController().signal;
   const leaf = { kind: "drag", minimumDistance: 4 };
   let tree: unknown = leaf;
@@ -792,18 +791,21 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     const signal = new AbortController().signal;
     function connect() {
       const [client, server] = duplexPair();
-      const connection = new RpcConnection(client);
+      const connection = new RpcConnection(client, { maxFrameBytes: 4096 });
       const sdk = new RpcConnection(server);
-      sdk.onRequest(() => sampleTree() as unknown as JsonValue);
+      const ids: string[] = [];
+      sdk.onRequest(({ id }) => {
+        ids.push(id);
+        return sampleTree() as unknown as JsonValue;
+      });
       onTestFinished(() => {
         connection.close();
         sdk.close();
       });
-      const capture = (requestId: string, onSent: () => void) =>
-        connection.request(SdkMethod.UI_GET_TREE, {}, { requestId, onSent });
-      return { connection, sdk, capture };
+      const capture = () => connection.startRequest(SdkMethod.UI_GET_TREE, {});
+      return { connection, sdk, capture, ids };
     }
-    const { connection: conn1, sdk: sdk1, capture: capture1 } = connect();
+    const { connection: conn1, sdk: sdk1, capture: capture1, ids } = connect();
     const app1 = {
       socketKey: "emu:mobileuse_1001",
       deviceId: "emu",
@@ -820,6 +822,8 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     const latest = store.refresh(conn1, signal, capture1);
     await expect(lateCapture).rejects.toMatchObject({ code: "STALE_REF" });
     const first = await latest;
+    expect(ids).toHaveLength(2);
+    expect(first.snapshotPath.endsWith(`-${ids[1]}.json`)).toBe(true);
     const resolver: TargetResolver = new SnapshotResolver(registry);
     const binding = await resolver.resolve(app1, 2, signal);
     expect(binding.snapshotId).toBe(first.snapshotId);
@@ -835,10 +839,10 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       name: "AbortError",
     });
     await expect(
-      store.refresh(conn1, signal, (_, onSent) => capture1("", onSent)),
-    ).rejects.toMatchObject({
-      code: "INVALID_ARGS",
-    });
+      store.refresh(conn1, signal, () =>
+        conn1.startRequest(SdkMethod.UI_GET_TREE, { extra: "x".repeat(4096) }),
+      ),
+    ).rejects.toBeInstanceOf(FrameTooLargeError);
     expect(store.current(conn1)).toBe(first);
     expect(binding.isCurrent()).toBe(true);
 

@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { stringifyJson, validateCompleteTree } from "@mimichunterz/mobileuse-protocol";
@@ -66,18 +65,17 @@ export class SnapshotStore {
   public async refresh(
     connection: RpcConnection,
     signal: AbortSignal,
-    capture: (requestId: string, onSent: () => void) => Promise<unknown>,
+    capture: () => { requestId: string; response: Promise<unknown> },
   ): Promise<TreeSnapshot> {
     signal.throwIfAborted();
-    const requestId = randomUUID();
+    const { requestId, response } = capture();
+    this.clear();
+    this.refs.begin(connection);
+    this.captureId = requestId;
     try {
-      const response = await capture(requestId, () => {
-        this.clear();
-        this.refs.begin(connection);
-        this.captureId = requestId;
-      });
+      const result = await response;
       this.checkActive(connection, signal, requestId);
-      const checked = validateCompleteTree(response);
+      const checked = validateCompleteTree(result);
       if (!checked.ok) throw new RpcProtocolError(checked.code, checked.message);
 
       const raw = normalizeTreeToPixels(this.refs.globalize(checked.value));

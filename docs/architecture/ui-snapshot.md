@@ -221,7 +221,7 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 Android 与 iOS 通过 [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 共用同一条采集路径。出队时复核[设备锁](../architecture.md#4-设备锁与命令调度)。等待应用发现时响应主动解锁和请求取消。采集前确认采集能力和前台状态。已知应用在后台时直接返回 `APP_NOT_FOREGROUND`，不发起采集。
 
-[RPC 连接](../../packages/rpc/src/connection.ts) 将 `ui.getTree` 请求帧写入传输流后，同步通知 `SnapshotStore` 作废旧快照并开始新一代引用。此前的检查、编码或同步写入失败保留原记录。请求发出后即使 SDK 返回同一个 `APP_NOT_FOREGROUND`，旧引用也已失效。
+[RPC 连接](../../packages/rpc/src/connection.ts) 将 `ui.getTree` 请求帧写入传输流后，同步将本次请求的 UUID 交给 `SnapshotStore`，后者作废旧快照并开始新一代引用。此前的检查、编码或同步写入失败保留原记录。请求发出后即使 SDK 返回同一个 `APP_NOT_FOREGROUND`，旧引用也已失效。
 
 - SDK 本地编号每次从 1 开始。`base = nextRef`，`ref = base + localId - 1`。节点、页面、`rootId`、`visibility.byId` 与 iOS 的 `ext.occlusion.blockers[].byId` 同步换算。`maxLocal` 取 SDK 上报值与响应中出现的最大编号两者的较大值。`nextRef = base + maxLocal`。
 - 只有实际返回的节点和页面进入可查询编号集合。低于当前区间、无当前快照或连接已更换时返回 `STALE_REF`。编号越界或区间内没有对应实体时返回 `NOT_FOUND`。
@@ -237,9 +237,11 @@ Android 与 iOS 通过 [SnapshotQuery](../../packages/mused/src/snapshot/snapsho
 - [Flutter](../../e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../sdk/flutter/README.md#设备验收)。
 - [iOS 模拟器](../research/ios-validation.md#双版本快照报告)覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树、双向混排及搜索。[性能验收](../research/ios-performance.md)分别测量主线程采集、后台编码与完整响应帧大小。按引用展开和搜索当前快照均无需重复采集。
 
+[Android](../../e2e/android-performance.mjs) 和 [iOS](../../e2e/ios/performance.py) 性能脚本从 `snapshotPath` 的文件名 `tree-<时间戳>-<UUID>.json` 提取 `ui.getTree` 请求编号，只关联该编号的采集、分项计时、编码和 RPC 日志。并发请求与重连后的采集各有独立编号。
+
 ### Android 快照计时
 
-在目标 Debug 应用前台运行 `node e2e/android-performance.mjs --device <serial> --app <appId> --out results.json`。[采集脚本](../../e2e/android-performance.mjs) 取得设备锁后保存并开启 `debug.mobileuse.perf`，释放锁前恢复原值。`--keep-prop` 会保留开启状态。每次 Android `ui.getTree` 使用快照文件名中的 UUID 作为 RPC 请求编号。脚本从 `snapshotPath` 提取该编号，只关联本次请求的 `MobileUsePerf` 日志。更新脚本后需同步构建并重启本机 `mused`。默认采集 11 次，汇总首轮和后 10 轮的中位数，单位为毫秒。逐次报告以纳秒记录耗时，必填字段缺失或格式错误时终止采集。
+在目标 Debug 应用前台运行 `node e2e/android-performance.mjs --device <serial> --app <appId> --out results.json`。[采集脚本](../../e2e/android-performance.mjs) 取得设备锁后保存并开启 `debug.mobileuse.perf`，释放锁前恢复原值。`--keep-prop` 会保留开启状态。更新脚本后需同步构建并重启本机 `mused`。默认采集 11 次，汇总首轮和后 10 轮的中位数，单位为毫秒。逐次报告以纳秒记录耗时，必填字段缺失或格式错误时终止采集。
 
 | 字段 | 统计范围 |
 |---|---|

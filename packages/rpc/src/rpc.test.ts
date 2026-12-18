@@ -1,4 +1,5 @@
-import { Duplex } from "node:stream";
+import { Duplex, duplexPair } from "node:stream";
+import { setImmediate } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import {
   encodeFrame,
@@ -106,21 +107,27 @@ describe("@mimichunterz/mobileuse-rpc RpcConnection", () => {
     server.close();
   });
 
-  it("keeps the original request pending when a duplicate ID is rejected", async () => {
-    const [s1, s2] = createMemoryPair();
-    const client = new RpcConnection(s1);
-    const server = new RpcConnection(s2);
-    server.onRequest((request) => request.id);
+  it("assigns a fresh UUID and ignores a cancelled request's queued response", async () => {
+    const [stream, peer] = duplexPair();
+    const client = new RpcConnection(stream);
+    const server = new RpcConnection(peer);
+    server.onRequest((request) => ({ id: request.id, method: request.method }));
     try {
-      const options = { requestId: "snapshot-uuid" };
-      const first = client.request("capture", {}, options);
-      await expect(client.request("capture", {}, options)).rejects.toMatchObject({
-        code: "INVALID_ARGS",
-      });
-      await expect(first).resolves.toBe(options.requestId);
-      await expect(client.request("capture", {}, { requestId: "" })).rejects.toMatchObject({
-        code: "INVALID_ARGS",
-      });
+      const controller = new AbortController();
+      stream.pause();
+      const first = client.startRequest("first", {}, { signal: controller.signal });
+      await setImmediate();
+      expect(stream.readableLength).toBeGreaterThan(0);
+      controller.abort();
+      await expect(first.response).rejects.toMatchObject({ requestId: first.requestId });
+
+      const second = client.startRequest("second");
+      stream.resume();
+      await expect(second.response).resolves.toEqual({ id: second.requestId, method: "second" });
+      expect(second.requestId).not.toBe(first.requestId);
+      for (const id of [first.requestId, second.requestId]) {
+        expect(id).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+      }
     } finally {
       client.close();
       server.close();

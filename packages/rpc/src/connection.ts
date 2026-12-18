@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
 import {
   classifyRpcMessage,
@@ -32,7 +33,6 @@ export interface RpcConnectionOptions {
 }
 
 export interface RpcRequestOptions {
-  requestId?: string;
   onSent?: () => void;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -65,7 +65,6 @@ export class RpcConnection {
   private readonly eventListeners = new Set<RpcEventListener>();
   private requestHandler?: RpcRequestHandler;
 
-  private nextRequestSeq = 1;
   private readonly disconnect = new AbortController();
   public readonly closedSignal: AbortSignal = this.disconnect.signal;
   private heartbeatInterval?: ReturnType<typeof setInterval>;
@@ -104,21 +103,23 @@ export class RpcConnection {
     };
   }
 
-  public request<TResult extends JsonValue = JsonValue>(
+  public async request<TResult extends JsonValue = JsonValue>(
     method: string,
     params?: Record<string, JsonValue>,
     options: RpcRequestOptions = {},
   ): Promise<TResult> {
-    if (this.isClosed) {
-      return Promise.reject(new RpcProtocolError("DISCONNECTED", "RPC connection is closed"));
-    }
+    return this.startRequest<TResult>(method, params, options).response;
+  }
 
-    const id = options.requestId ?? String(this.nextRequestSeq++);
-    if (!id || this.pendingOutbound.has(id)) {
-      return Promise.reject(
-        new RpcProtocolError("INVALID_ARGS", "Empty or pending RPC request ID"),
-      );
-    }
+  public startRequest<TResult extends JsonValue = JsonValue>(
+    method: string,
+    params?: Record<string, JsonValue>,
+    options: RpcRequestOptions = {},
+  ): { requestId: string; response: Promise<TResult> } {
+    if (this.isClosed) throw new RpcProtocolError("DISCONNECTED", "RPC connection is closed");
+
+    const id = randomUUID();
+    if (options.signal?.aborted) throw new RpcCancelledError(id);
     const timeoutMs = options.timeoutMs ?? this.defaultTimeoutMs;
     const message: RpcRequest = {
       id,
@@ -127,12 +128,7 @@ export class RpcConnection {
       ...(timeoutMs > 0 ? { timeoutMs } : {}),
     };
 
-    return new Promise<TResult>((resolve, reject) => {
-      if (options.signal?.aborted) {
-        reject(new RpcCancelledError(id));
-        return;
-      }
-
+    const response = new Promise<TResult>((resolve, reject) => {
       const entry: PendingOutbound = {
         resolve: (value) => resolve(value as TResult),
         reject,
@@ -140,8 +136,7 @@ export class RpcConnection {
 
       if (timeoutMs > 0) {
         entry.timer = setTimeout(() => {
-          this.pendingOutbound.delete(id);
-          entry.cleanupSignal?.();
+          this.takePending(id);
           this.sendCancel(id);
           reject(
             new RpcProtocolError("TIMEOUT", `RPC request ${method} timed out after ${timeoutMs}ms`),
@@ -151,10 +146,7 @@ export class RpcConnection {
 
       if (options.signal) {
         const onAbort = () => {
-          if (!this.pendingOutbound.delete(id)) {
-            return;
-          }
-          if (entry.timer) clearTimeout(entry.timer);
+          if (!this.takePending(id)) return;
           this.sendCancel(id);
           reject(new RpcCancelledError(id));
         };
@@ -163,17 +155,16 @@ export class RpcConnection {
       }
 
       this.pendingOutbound.set(id, entry);
-
-      try {
-        this.sendRaw(message);
-        options.onSent?.();
-      } catch (err) {
-        this.pendingOutbound.delete(id);
-        if (entry.timer) clearTimeout(entry.timer);
-        entry.cleanupSignal?.();
-        reject(err instanceof Error ? err : new Error(String(err)));
-      }
     });
+
+    try {
+      this.sendRaw(message);
+      options.onSent?.();
+      return { requestId: id, response };
+    } catch (err) {
+      this.takePending(id);
+      throw err;
+    }
   }
 
   public sendEvent(method: string, params?: Record<string, JsonValue>): void {
@@ -212,11 +203,8 @@ export class RpcConnection {
     this.stream.off("close", this.handleStreamClose);
     this.stream.off("error", this.handleStreamError);
 
-    for (const [id, pending] of this.pendingOutbound) {
-      this.pendingOutbound.delete(id);
-      if (pending.timer) clearTimeout(pending.timer);
-      pending.cleanupSignal?.();
-      pending.reject(disconnectErr);
+    for (const id of this.pendingOutbound.keys()) {
+      this.takePending(id)?.reject(disconnectErr);
     }
 
     for (const [id, controller] of this.activeInbound) {
@@ -376,26 +364,23 @@ export class RpcConnection {
     this.sendRaw(response);
   }
 
-  private handleSuccessResponse(res: RpcSuccessResponse): void {
-    const pending = this.pendingOutbound.get(res.id);
-    if (!pending) {
-      return;
-    }
-    this.pendingOutbound.delete(res.id);
+  private takePending(id: string): PendingOutbound | undefined {
+    const pending = this.pendingOutbound.get(id);
+    if (!pending) return;
+    this.pendingOutbound.delete(id);
     if (pending.timer) clearTimeout(pending.timer);
     pending.cleanupSignal?.();
-    pending.resolve(res.result);
+    return pending;
+  }
+
+  private handleSuccessResponse(res: RpcSuccessResponse): void {
+    this.takePending(res.id)?.resolve(res.result);
   }
 
   private handleErrorResponse(res: RpcErrorResponse): void {
-    const pending = this.pendingOutbound.get(res.id);
-    if (!pending) {
-      return;
-    }
-    this.pendingOutbound.delete(res.id);
-    if (pending.timer) clearTimeout(pending.timer);
-    pending.cleanupSignal?.();
-    pending.reject(new RpcRemoteError(res.error.code, res.error.message, res.error.data));
+    this.takePending(res.id)?.reject(
+      new RpcRemoteError(res.error.code, res.error.message, res.error.data),
+    );
   }
 
   private handleCancel(cancel: RpcCancel): void {
