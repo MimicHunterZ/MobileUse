@@ -13,6 +13,7 @@ public object ProtocolConstants {
 public object ProtocolMethods {
     public const val SESSION_HELLO: String = "session.hello"
     public const val SESSION_WELCOME: String = "session.welcome"
+    public const val SESSION_FOREGROUND: String = "session.foreground"
     public const val SESSION_KEYBOARD: String = "session.keyboard"
     public const val SESSION_REJECT: String = "session.reject"
     public const val PING: String = "ping"
@@ -483,13 +484,33 @@ public data class ModuleDescriptor(
     }
 }
 
+public data class SessionForegroundParams(
+    public val foreground: Boolean
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["foreground"] = JsonBool(foreground)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): SessionForegroundParams {
+            val obj = JsonCodec.asObject(value, "SessionForegroundParams")
+            return SessionForegroundParams(
+                foreground = JsonCodec.asBoolean(obj.require("foreground", "SessionForegroundParams"), "SessionForegroundParams.foreground")
+            )
+        }
+    }
+}
+
 public data class SessionHelloParams(
     public val protocol: Int,
     public val sdk: SdkInfo,
     public val app: AppInfo,
     public val device: DeviceInfo,
     public val screen: ScreenInfo,
-    public val modules: List<ModuleDescriptor>
+    public val modules: List<ModuleDescriptor>,
+    public val foreground: Boolean
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
@@ -499,6 +520,7 @@ public data class SessionHelloParams(
         map["device"] = device.toJson()
         map["screen"] = screen.toJson()
         map["modules"] = JsonArray(modules.map { item -> item.toJson() })
+        map["foreground"] = JsonBool(foreground)
         return JsonObject(map)
     }
 
@@ -511,7 +533,8 @@ public data class SessionHelloParams(
                 app = AppInfo.fromJson(obj.require("app", "SessionHelloParams")),
                 device = DeviceInfo.fromJson(obj.require("device", "SessionHelloParams")),
                 screen = ScreenInfo.fromJson(obj.require("screen", "SessionHelloParams")),
-                modules = JsonCodec.asArray(obj.require("modules", "SessionHelloParams"), "SessionHelloParams.modules").items.map { item -> ModuleDescriptor.fromJson(item) }
+                modules = JsonCodec.asArray(obj.require("modules", "SessionHelloParams"), "SessionHelloParams.modules").items.map { item -> ModuleDescriptor.fromJson(item) },
+                foreground = JsonCodec.asBoolean(obj.require("foreground", "SessionHelloParams"), "SessionHelloParams.foreground")
             )
         }
     }

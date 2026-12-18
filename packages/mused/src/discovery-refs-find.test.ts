@@ -686,6 +686,7 @@ function makeHello(appId: string, pid: number): SessionHelloParams {
     app: { id: appId, name: appId, version: "1.0.0", pid },
     device: { osVersion: "15", model: "Pixel 8", simulatorUdid: null },
     screen,
+    foreground: true,
     modules: [{ name: "ui", version: 1, methods: ["getTree"] }],
   };
 }
@@ -768,6 +769,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       deviceId: "emu",
       appId: "com.example.a",
       pid: 1001,
+      foreground: true,
       hello: makeHello("com.example.a", 1001),
       connection: conn1,
     };
@@ -830,6 +832,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       deviceId: "emu",
       appId: "com.example.a",
       pid: 1002,
+      foreground: true,
       hello: makeHello("com.example.a", 1002),
       connection: conn2,
     };

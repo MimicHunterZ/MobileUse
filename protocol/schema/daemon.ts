@@ -111,6 +111,7 @@ export const AppViewSchema = Type.Object(
     pid: Type.Integer(),
     platform: PlatformSchema,
     modules: Type.Array(Type.String()),
+    foreground: Type.Boolean(),
   },
   { $id: "AppView", ...strict },
 );

@@ -13,6 +13,7 @@ package final class SimulatorServer: @unchecked Sendable {
     private var listener: NWListener?
     private var session: SimulatorSession?
     private var keyboard: SessionKeyboardParams?
+    private var foreground = false
 
     package init(ports: ClosedRange<UInt16>, getTree: GetTree?) {
         self.getTree = getTree
@@ -23,16 +24,30 @@ package final class SimulatorServer: @unchecked Sendable {
         sdk: SdkInfo, app: AppInfo, device: DeviceInfo, screen: ScreenInfo,
         onReady: @Sendable @escaping (UInt16) -> Void
     ) {
-        let hello = SessionHelloParams(
-            protocol: ProtocolConstants.protocolVersion,
-            sdk: sdk, app: app, device: device, screen: screen,
-            modules: getTree == nil ? [] : [ModuleDescriptor(
-                name: ProtocolMethods.uiModule, version: 1, methods: [ProtocolMethods.uiGetTreeMethod]
-            )]
-        )
+        let modules = getTree == nil ? [] : [ModuleDescriptor(
+            name: ProtocolMethods.uiModule, version: 1, methods: [ProtocolMethods.uiGetTreeMethod]
+        )]
         queue.async {
+            if !self.foreground {
+                self.foreground = true
+                self.session?.updateForeground(true)
+            }
             guard self.listener == nil else { return }
-            self.listen(self.ports.lowerBound, hello: hello, onReady: onReady)
+            self.listen(self.ports.lowerBound, hello: { foreground in
+                SessionHelloParams(
+                    protocol: ProtocolConstants.protocolVersion,
+                    sdk: sdk, app: app, device: device, screen: screen,
+                    modules: modules, foreground: foreground
+                )
+            }, onReady: onReady)
+        }
+    }
+
+    package func enterBackground() {
+        queue.async {
+            self.foreground = false
+            self.keyboard = nil
+            self.session?.updateForeground(false)
         }
     }
 
@@ -53,7 +68,7 @@ package final class SimulatorServer: @unchecked Sendable {
         }
     }
 
-    private func listen(_ number: UInt16, hello: SessionHelloParams, onReady: @Sendable @escaping (UInt16) -> Void) {
+    private func listen(_ number: UInt16, hello: @Sendable @escaping (Bool) -> SessionHelloParams, onReady: @Sendable @escaping (UInt16) -> Void) {
         let parameters = NWParameters.tcp
         guard let port = NWEndpoint.Port(rawValue: number) else { return }
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
@@ -96,7 +111,7 @@ package final class SimulatorServer: @unchecked Sendable {
                     }
                 }
                 if let keyboard = self.keyboard { session.updateKeyboard(keyboard) }
-                session.start(hello: hello)
+                session.start(hello: hello(self.foreground))
             }
             listener.start(queue: queue)
         } catch {

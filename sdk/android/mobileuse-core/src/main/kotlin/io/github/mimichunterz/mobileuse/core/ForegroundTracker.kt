@@ -5,16 +5,19 @@ import android.app.Application
 import android.os.Bundle
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 class ForegroundTracker : Application.ActivityLifecycleCallbacks {
-    private val startedCount = AtomicInteger(0)
+    private var startedCount = 0
+    private val foregroundState = MutableStateFlow(false)
+    internal val foreground: StateFlow<Boolean> = foregroundState
     private val activities = CopyOnWriteArrayList<WeakReference<Activity>>()
     @Volatile
     private var topResumed: WeakReference<Activity>? = null
 
     val isForeground: Boolean
-        get() = startedCount.get() > 0
+        get() = foregroundState.value
 
     fun topActivity(): Activity? {
         val resumed = topResumed?.get()
@@ -46,7 +49,8 @@ class ForegroundTracker : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityStarted(activity: Activity) {
-        startedCount.incrementAndGet()
+        startedCount++
+        foregroundState.value = true
     }
 
     override fun onActivityResumed(activity: Activity) {
@@ -60,7 +64,8 @@ class ForegroundTracker : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityStopped(activity: Activity) {
-        startedCount.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+        startedCount = (startedCount - 1).coerceAtLeast(0)
+        foregroundState.value = startedCount > 0
     }
 
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}

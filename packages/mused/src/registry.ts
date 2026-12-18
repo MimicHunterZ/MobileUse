@@ -14,9 +14,19 @@ export interface ConnectedApp {
   appId: string;
   pid: number;
   hello: SessionHelloParams;
+  foreground: boolean;
   keyboard?: SessionKeyboardParams;
   connection: RpcConnection;
   forward?: ForwardHandle;
+}
+
+export function requireForeground(app: ConnectedApp): void {
+  if (!app.foreground) {
+    throw new RpcProtocolError(
+      "APP_NOT_FOREGROUND",
+      `App ${app.appId}:${app.pid} is in the background`,
+    );
+  }
 }
 
 export type AppSummaryView = AppView;
@@ -129,6 +139,7 @@ export class Registry {
         version: app.hello.app.version,
         pid: app.pid,
         platform: app.hello.sdk.platform,
+        foreground: app.foreground,
         modules: app.hello.modules.map((m) => m.name),
       };
     });

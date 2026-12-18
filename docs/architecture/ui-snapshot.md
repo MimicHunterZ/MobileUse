@@ -219,11 +219,13 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 [Registry](../../packages/mused/src/registry.ts) 按 `<deviceId>/<appId>` 管理 [SnapshotStore](../../packages/mused/src/snapshot-store.ts)。每个实例负责该 App 的刷新、发布、引用查询与失效，内部的 [RefSpace](../../packages/mused/src/ref-space.ts) 管理编号区间和连接归属。
 
-[server.ts](../../packages/mused/src/server.ts) 在请求出队时检查取消状态。`SnapshotStore` 在开始刷新前再次检查，覆盖等待 App 发现期间发生的取消。此前取消的请求保留当前快照。开始刷新后，先作废旧快照，再请求 SDK。
+[server.ts](../../packages/mused/src/server.ts) 对 Android 与 iOS 共用同一条采集路径。出队和应用发现后复核锁与取消状态，确认采集能力和前台状态。已知应用在后台时直接返回 `APP_NOT_FOREGROUND`，不发起采集。
+
+[RPC 连接](../../packages/rpc/src/connection.ts) 将 `ui.getTree` 请求帧写入传输流后，同步通知 `SnapshotStore` 作废旧快照并开始新一代引用。此前的检查、编码或同步写入失败保留原记录。请求发出后即使 SDK 返回同一个 `APP_NOT_FOREGROUND`，旧引用也已失效。
 
 - SDK 本地编号每次从 1 开始。`base = nextRef`，`ref = base + localId - 1`。节点、页面、`rootId`、`visibility.byId` 与 iOS 的 `ext.occlusion.blockers[].byId` 同步换算。`maxLocal` 取 SDK 上报值与响应中出现的最大编号两者的较大值。`nextRef = base + maxLocal`。
 - 只有实际返回的节点和页面进入可查询编号集合。低于当前区间、无当前快照或连接已更换时返回 `STALE_REF`。编号越界或区间内没有对应实体时返回 `NOT_FOUND`。
-- `SnapshotStore` 校验响应并换算引用，写入完整 JSON，再次确认请求未取消且连接仍有效后发布 `snapshotId`、`snapshotPath` 和完整树。每个 App 在内存中至多保留一份。失败时旧快照不会恢复。App 断连后保留编号进度，`mused` 重启后计数器重置。
+- `SnapshotStore` 校验响应并换算引用，写入完整 JSON，再次确认请求未取消且连接仍有效后发布 `snapshotId`、`snapshotPath` 和完整树。每个 App 在内存中至多保留一份。请求发出后采集失败不恢复旧快照。App 断连后保留编号进度，`mused` 重启后计数器重置。
 - `tree @ref` 和 `find` 共享当前树。局部展开时仍使用整份快照的页面根编号决定哪些节点需要保留，输出时省略 `pages`。文件保留与查询细节见 [命令契约](../commands/tree.md)。
 
 ## 7. 设备验收

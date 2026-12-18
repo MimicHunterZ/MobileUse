@@ -43,7 +43,7 @@ Agent 推荐在 `lock` 后 `export MUSE_LOCK=<id>`，后续命令自动沿用。
 | `muse daemon status` | 查询 `mused` 运行状态、版本与已连接设备数（未运行返回 `running: false`） |
 | `muse daemon stop` | 停止 `mused`（后续命令按需自动拉起） |
 | `muse devices` | 列出设备：`id`、平台、型号、系统版本、锁状态（macOS 同时列出 Android 与已启动的 iOS 模拟器 UDID；仅用 iOS 模拟器时无需 adb） |
-| `muse apps` | 列出已连接应用及其目标、设备、平台、应用标识、PID 与声明模块 |
+| `muse apps` | 列出已连接应用及其目标、设备、平台、应用标识、PID、前台状态 `foreground` 与声明模块。多个应用在线时用 `--app` 指定目标 |
 | `muse lock [--ttl 10m] [--note <text>]` | 锁定目标设备并返回 `lockId` |
 | `muse unlock [--force]` | 释放当前锁；`--force` 强制清理目标设备的残留锁 |
 | `muse locks` | 列出所有设备的锁状态、持有者备注、获取时间与剩余时间 |

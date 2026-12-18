@@ -160,6 +160,26 @@ describe("@mimichunterz/mobileuse-rpc RpcConnection", () => {
     server.close();
   });
 
+  it("pauses an outstanding ping and restarts heartbeat checks on resume", async () => {
+    const [stream, peer] = createMemoryPair();
+    const heartbeat = { intervalMs: 25, timeoutMs: 60 };
+    const client = new RpcConnection(stream, { heartbeat });
+    try {
+      await new Promise<void>((resolve) => peer.once("data", () => resolve()));
+      client.setHeartbeat(undefined);
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      expect(client.isClosed).toBe(false);
+      client.setHeartbeat(heartbeat);
+      await new Promise<void>((resolve) =>
+        client.closedSignal.addEventListener("abort", () => resolve(), { once: true }),
+      );
+      expect(client.closedSignal.reason).toMatchObject({ code: "DISCONNECTED" });
+    } finally {
+      client.close();
+      peer.destroy();
+    }
+  });
+
   it("keeps connection alive with ping/pong and closes when peer stops responding", async () => {
     const [s1, s2] = createMemoryPair();
     const client = new RpcConnection(s1, {

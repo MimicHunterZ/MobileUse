@@ -6,7 +6,7 @@ import type { InputBackend, InputScreen } from "./input-backend.ts";
 import { executeInput, type InputExecutionContext, type PreparedInput } from "./input-execution.ts";
 import { prepareGesture } from "./input-gesture.ts";
 import type { LockManager } from "./lock-manager.ts";
-import type { Registry } from "./registry.ts";
+import { type Registry, requireForeground } from "./registry.ts";
 import type { TargetResolver } from "./target-resolver.ts";
 
 export class InputRouter {
@@ -74,6 +74,7 @@ export class InputRouter {
         "App changed during input preparation",
       );
     }
+    if (app) requireForeground(app);
     if (binding && !binding.isCurrent()) {
       throw new RpcProtocolError("STALE_REF", "Target expired during input preparation");
     }
@@ -122,6 +123,7 @@ export class InputRouter {
     }
     check();
     const app = this.registry.resolveApp(deviceId, selector);
+    requireForeground(app);
     if (target === "center" || !("ref" in target)) return { app };
     const binding = await this.resolver.resolve(app, target.ref, signal);
     return { app, binding, ref: target.ref };

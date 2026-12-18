@@ -85,6 +85,7 @@ it("checks protocol and device ownership before accepting an SDK session", async
       osVersion: "16.0",
     },
     screen: { width: 393, height: 852, unit: "pt", scale: 3, rotation: 0 },
+    foreground: true,
     modules: [],
   };
   expect(isSessionHelloParams(hello)).toBe(true);

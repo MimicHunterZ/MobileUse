@@ -125,6 +125,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         app: { id: "com.example.demo", name: "Demo", version: "1.0.0", pid: 4242 },
         device: { osVersion: "15", model: "Pixel 8", simulatorUdid: null },
         screen: SAMPLE_TREE.screen,
+        foreground: true,
         modules: [{ name: "ui", version: 1, methods: ["getTree"] }],
       });
     });

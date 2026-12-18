@@ -17,6 +17,7 @@ import io.github.mimichunterz.mobileuse.protocol.RpcErrorResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcEvent
 import io.github.mimichunterz.mobileuse.protocol.RpcMessage
 import io.github.mimichunterz.mobileuse.protocol.RpcRequest
+import io.github.mimichunterz.mobileuse.protocol.SessionForegroundParams
 import io.github.mimichunterz.mobileuse.protocol.SessionHelloParams
 import io.github.mimichunterz.mobileuse.protocol.SessionRejectParams
 import java.io.BufferedInputStream
@@ -27,6 +28,7 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Listens on Android abstract socket `mobileuse_<pid>`, enforces peer uid == shell(2000) or root(0),
@@ -36,7 +38,8 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class LocalSocketTransport(
     private val router: RpcRouter,
-    private val helloSupplier: () -> SessionHelloParams,
+    private val foreground: StateFlow<Boolean>,
+    private val helloSupplier: (Boolean) -> SessionHelloParams,
 ) {
     private val running = AtomicBoolean(false)
     private val serverRef = AtomicReference<LocalServerSocket?>()
@@ -115,6 +118,8 @@ class LocalSocketTransport(
         private val writeLock = Any()
         private val session = RpcSession(router)
         private var out: DataOutputStream? = null
+        private var announcedForeground: Boolean? = null
+        private var welcomed = false
 
         fun runLoop() {
             try {
@@ -123,7 +128,8 @@ class LocalSocketTransport(
                 out = output
 
                 // Immediately send session.hello upon connect
-                val hello = helloSupplier()
+                val hello = helloSupplier(foreground.value)
+                announcedForeground = hello.foreground
                 sendMessage(RpcEvent(method = ProtocolMethods.SESSION_HELLO, params = hello.toJson().entries))
 
                 while (!closed.get() && running.get()) {
@@ -190,6 +196,14 @@ class LocalSocketTransport(
                             )
                         }
                         ProtocolMethods.SESSION_WELCOME -> {
+                            if (welcomed) return
+                            welcomed = true
+                            session.observeForeground(foreground) { active ->
+                                if (active == announcedForeground) return@observeForeground
+                                val params = SessionForegroundParams(active)
+                                sendMessage(RpcEvent(method = ProtocolMethods.SESSION_FOREGROUND, params = params.toJson().entries))
+                                announcedForeground = active
+                            }
                             Log.i(TAG, "Session established with mused")
                         }
                         ProtocolMethods.SESSION_REJECT -> {

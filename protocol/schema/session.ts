@@ -49,6 +49,7 @@ export const SessionHelloParamsSchema = Type.Object(
     device: DeviceInfoSchema,
     screen: ScreenInfoSchema,
     modules: Type.Array(ModuleDescriptorSchema),
+    foreground: Type.Boolean(),
   },
   { $id: "SessionHelloParams", additionalProperties: false },
 );
@@ -89,6 +90,12 @@ export const PongParamsSchema = Type.Object(
   { $id: "PongParams", additionalProperties: false },
 );
 export type PongParams = Static<typeof PongParamsSchema>;
+
+export const SessionForegroundParamsSchema = Type.Object(
+  { foreground: Type.Boolean() },
+  { $id: "SessionForegroundParams", additionalProperties: false },
+);
+export type SessionForegroundParams = Static<typeof SessionForegroundParamsSchema>;
 
 export const SessionKeyboardParamsSchema = Type.Object(
   {

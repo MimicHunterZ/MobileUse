@@ -134,7 +134,13 @@ describe("Android demo App end-to-end", () => {
     );
     for (let i = 0; i < 30; i++) {
       const apps = museJson("apps", "-d", device).body;
-      if (apps.ok && apps.data.apps.some((a: { appId: string }) => a.appId === APP_ID)) return;
+      if (
+        apps.ok &&
+        apps.data.apps.some(
+          (a: { appId: string; foreground: boolean }) => a.appId === APP_ID && a.foreground,
+        )
+      )
+        return;
       await sleep(500);
     }
     throw new Error("demo App did not connect");
@@ -161,16 +167,45 @@ describe("Android demo App end-to-end", () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  it("captures on first find, then invalidates references when a refresh fails", async () => {
+  it("keeps the first find snapshot when a background refresh is rejected before dispatch", async () => {
     const first = museJson("find", "--id", "input_user").body.data;
     const ref = first.matches[0].ref;
     expect(parseYaml(tree(ref)).snapshotPath).toBe(first.snapshotPath);
     adb(device, "shell", "input", "keyevent", "KEYCODE_HOME");
     try {
-      await sleep(1_000);
+      const app = () =>
+        museJson("apps", "-d", device).body.data.apps.find(
+          (a: { appId: string }) => a.appId === APP_ID,
+        );
+      await expect.poll(() => app()?.foreground, { timeout: 10_000 }).toBe(false);
       await expect
-        .poll(() => museJson("tree", "--format", "json").body.error?.code, { timeout: 10_000 })
-        .toBe("APP_NOT_FOREGROUND");
+        .poll(() => adb(device, "shell", "dumpsys", "window").match(/mCurrentFocus=.*/)?.[0])
+        .not.toContain(APP_ID);
+      expect(museJson("find", "--id", "input_user").body.data).toEqual(first);
+      expect(museJson("tap", ref).body.error).toMatchObject({
+        code: "APP_NOT_FOREGROUND",
+        data: { delivery: "not_sent" },
+      });
+      expect(parseYaml(tree(ref)).snapshotPath).toBe(first.snapshotPath);
+      const file = readFileSync(first.snapshotPath, "utf8");
+      expect(museJson("tree", "--format", "json").body.error.code).toBe("APP_NOT_FOREGROUND");
+      expect(parseYaml(tree(ref)).snapshotPath).toBe(first.snapshotPath);
+      expect(museJson("find", "--id", "input_user").body.data).toEqual(first);
+      expect(readFileSync(first.snapshotPath, "utf8")).toBe(file);
+      const pid = app().pid;
+      adb(
+        device,
+        "shell",
+        "am",
+        "start",
+        "-W",
+        "--activity-single-top",
+        "-n",
+        `${APP_ID}/.MainActivity`,
+      );
+      await expect.poll(app, { timeout: 10_000 }).toMatchObject({ pid, foreground: true });
+      expect(museJson("find", "--id", "input_user").body.data).toEqual(first);
+      expect(fullSnapshot().snapshotId).not.toBe(first.snapshotId);
       expect(museJson("tree", ref).body.error.code).toBe("STALE_REF");
     } finally {
       await launch();

@@ -2,6 +2,7 @@ import json
 import os
 import signal
 import socket
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -131,10 +132,26 @@ def verify(muse, device, bundle, pid, lock):
     print("cancelled discovery, queued and active refresh, timed out", flush=True)
 
     output("xcrun", "simctl", "launch", device, "com.apple.Preferences")
-    wait_app(muse, device, bundle, None)
+    wait_app(muse, device, bundle, pid, foreground=False)
+    with paused(pid):
+        # Exceed the ping interval plus the pong timeout with the app suspended.
+        time.sleep(16)
+        same(current)
+        field = f"@{node(current, 'field')['id']}"
+        for args in [("tap", field), ("tap", "100,100"), ("swipe", "up")]:
+            error = muse(*args, *target, exit_code=8)
+            assert error["code"] == "APP_NOT_FOREGROUND" and error["data"]["delivery"] == "not_sent", error
+        same(current)
+        assert tree(exit_code=8)["code"] == "APP_NOT_FOREGROUND"
+        same(current)
+        path = Path(current["snapshotPath"])
+        assert json.loads(path.read_text()) == files[path]
     output("xcrun", "simctl", "launch", device, bundle)
     wait_app(muse, device, bundle, pid)
-    current = recover(current)
+    same(current)
+    previous = current
+    current = published(tree())
+    stale(previous)
     assert node(current, "field")["text"] == "Edited"
 
     launch = output("xcrun", "simctl", "launch", "--terminate-running-process", device, bundle)

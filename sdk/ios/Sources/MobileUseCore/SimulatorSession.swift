@@ -22,6 +22,7 @@ final class SimulatorSession: @unchecked Sendable {
     private let getTree: GetTree?
     private var requests: [String: PendingRequest] = [:]
     private var welcomed = false
+    private var pendingForeground: Bool?
     private var pendingKeyboard: SessionKeyboardParams?
 
     init(connection: NWConnection, queue: DispatchQueue, getTree: GetTree?) {
@@ -45,15 +46,28 @@ final class SimulatorSession: @unchecked Sendable {
         }
     }
 
+    func updateForeground(_ foreground: Bool) {
+        if !foreground { pendingKeyboard = nil }
+        guard welcomed else {
+            pendingForeground = foreground
+            return
+        }
+        sendEvent(ProtocolMethods.sessionForeground, SessionForegroundParams(foreground: foreground))
+    }
+
     func updateKeyboard(_ params: SessionKeyboardParams) {
         guard welcomed else {
             pendingKeyboard = params
             return
         }
+        sendEvent(ProtocolMethods.sessionKeyboard, params)
+    }
+
+    private func sendEvent(_ method: String, _ params: some Encodable) {
         do {
             let data = try JSONEncoder().encode(params)
             let fields = try JSONDecoder().decode([String: JsonValue].self, from: data)
-            try send(.event(RpcEvent(method: ProtocolMethods.sessionKeyboard, params: fields)))
+            try send(.event(RpcEvent(method: method, params: fields)))
         } catch {
             connection.cancel()
         }
@@ -98,6 +112,10 @@ final class SimulatorSession: @unchecked Sendable {
             let welcome = try JSONDecoder().decode(SessionWelcomeParams.self, from: JSONEncoder().encode(params))
             guard welcome.protocol == ProtocolConstants.protocolVersion else { throw InvalidMessage() }
             welcomed = true
+            if let pendingForeground {
+                self.pendingForeground = nil
+                updateForeground(pendingForeground)
+            }
             if let pendingKeyboard {
                 self.pendingKeyboard = nil
                 updateKeyboard(pendingKeyboard)

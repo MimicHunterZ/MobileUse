@@ -77,7 +77,7 @@ func simulatorSession() async throws {
         app: AppInfo(id: "test", name: "Test", version: "1", pid: Int(getpid())),
         device: DeviceInfo(osVersion: "16", model: "Simulator", simulatorUdid: UUID().uuidString),
         screen: ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0),
-        modules: []
+        modules: [], foreground: true
     )
     let occupied = SimulatorServer(ports: 49152...65535, getTree: nil)
     defer { occupied.stop() }
@@ -99,11 +99,22 @@ func simulatorSession() async throws {
     #expect(try JSONDecoder().decode(SessionHelloParams.self, from: params) == hello)
 
     let welcome = frame(#"{"method":"session.welcome","params":{"protocol":1,"daemonVersion":"1","sessionId":"s"}}"#)
+    server.enterBackground()
     let ping = frame(#"{"method":"ping","params":{"ts":1733760000000}}"#)
     let request = frame(#"{"id":"1","method":"ui.getTree"}"#)
     try client.send(welcome.prefix(2))
     try client.send(welcome.dropFirst(2).prefix(5))
     try client.send(welcome.dropFirst(7) + ping + request)
+    func expectForeground(_ expected: Bool) throws {
+        guard case .event(let event) = try client.readMessage() else {
+            Issue.record("Expected a foreground event")
+            return
+        }
+        #expect(event.method == ProtocolMethods.sessionForeground)
+        let data = try JSONEncoder().encode(event.params)
+        #expect(try JSONDecoder().decode(SessionForegroundParams.self, from: data).foreground == expected)
+    }
+    try expectForeground(false)
     #expect(try client.readMessage() == .event(RpcEvent(method: "pong", params: ["ts": .int(1733760000000)])))
     guard case .errorResponse(let response) = try client.readMessage() else {
         Issue.record("Expected error response")
@@ -111,6 +122,11 @@ func simulatorSession() async throws {
     }
     #expect(response.id == "1")
     #expect(response.error.code == .unsupported)
+
+    server.start(sdk: hello.sdk, app: hello.app, device: hello.device, screen: hello.screen) { _ in
+        Issue.record("Resuming must reuse the listener")
+    }
+    try expectForeground(true)
 
     for invalid in [
         frame(#"{"method":"session.reject","params":{"code":"PROTOCOL_MISMATCH","message":"unsupported"}}"#),
@@ -135,7 +151,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
         app: AppInfo(id: "test", name: "Test", version: "1", pid: Int(getpid())),
         device: DeviceInfo(osVersion: "16", model: "Simulator", simulatorUdid: UUID().uuidString),
         screen: screen,
-        modules: []
+        modules: [], foreground: true
     )
     let (events, progress) = AsyncStream<String>.makeStream()
     let (late, release) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()

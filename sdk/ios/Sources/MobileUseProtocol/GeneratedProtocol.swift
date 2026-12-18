@@ -11,6 +11,7 @@ public enum ProtocolConstants {
 public enum ProtocolMethods {
     public static let sessionHello = "session.hello"
     public static let sessionWelcome = "session.welcome"
+    public static let sessionForeground = "session.foreground"
     public static let sessionKeyboard = "session.keyboard"
     public static let sessionReject = "session.reject"
     public static let ping = "ping"
@@ -391,6 +392,16 @@ public struct ModuleDescriptor: Codable, Equatable, Sendable {
     }
 }
 
+public struct SessionForegroundParams: Codable, Equatable, Sendable {
+    public let foreground: Bool
+
+    public init(
+        foreground: Bool
+    ) {
+        self.foreground = foreground
+    }
+}
+
 public struct SessionHelloParams: Codable, Equatable, Sendable {
     public let `protocol`: Int
     public let sdk: SdkInfo
@@ -398,6 +409,7 @@ public struct SessionHelloParams: Codable, Equatable, Sendable {
     public let device: DeviceInfo
     public let screen: ScreenInfo
     public let modules: [ModuleDescriptor]
+    public let foreground: Bool
 
     public init(
         `protocol`: Int,
@@ -405,7 +417,8 @@ public struct SessionHelloParams: Codable, Equatable, Sendable {
         app: AppInfo,
         device: DeviceInfo,
         screen: ScreenInfo,
-        modules: [ModuleDescriptor]
+        modules: [ModuleDescriptor],
+        foreground: Bool
     ) {
         self.`protocol` = `protocol`
         self.sdk = sdk
@@ -413,6 +426,7 @@ public struct SessionHelloParams: Codable, Equatable, Sendable {
         self.device = device
         self.screen = screen
         self.modules = modules
+        self.foreground = foreground
     }
 }
 

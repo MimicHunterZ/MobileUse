@@ -157,16 +157,20 @@ def verify_isolation(muse, devices, uikit, swiftui, pids):
         verify_ref(muse, c, demo)
         with launch(first, swiftui) as replacement:
             wait_app(muse, first, swiftui[1], replacement)
-            wait_app(muse, first, bundle, None)
-            expect_error(muse, 3, "NOT_FOUND", "tree", *a)
-            ref = updated["matches"][0]["ref"]
+            wait_app(muse, first, bundle, pid, foreground=False)
+            assert before == (connection(pid), connection(other_pid))
+            expect_error(muse, 2, "AMBIGUOUS", "tree", "--lock", keys[0])
+            expect_error(muse, 8, "APP_NOT_FOREGROUND", "tap", "100,100", *a)
+            verify_ref(muse, a, updated)
+            expect_error(muse, 8, "APP_NOT_FOREGROUND", "tree", *a)
+            ref = verify_ref(muse, a, updated)
             expect_error(muse, 3, "STALE_REF", "tree", ref, "--lock", keys[0], "-a", swiftui[1])
         wait_app(muse, first, swiftui[1], None)
         verify_ref(muse, b, other)
         verify_ref(muse, c, demo)
         refresh(muse, b, other)
         refresh(muse, c, demo)
-        print("disconnected", first, "preserved and refreshed", second, android, flush=True)
+        print("background", first, "preserved and refreshed", second, android, flush=True)
 
 
 def main():

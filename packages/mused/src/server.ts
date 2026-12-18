@@ -48,7 +48,7 @@ import { findNodes } from "./find.ts";
 import { InputRouter } from "./input-router.ts";
 import { LockManager } from "./lock-manager.ts";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
-import { type ConnectedApp, Registry } from "./registry.ts";
+import { type ConnectedApp, Registry, requireForeground } from "./registry.ts";
 import { SimctlBackend } from "./simctl-backend.ts";
 import { SnapshotResolver } from "./snapshot-resolver.ts";
 import {
@@ -383,6 +383,7 @@ export class MusedServer {
     timeoutMs: number,
     signal: AbortSignal,
   ): Promise<TreeSnapshot> {
+    requireForeground(app);
     return this.registry.snapshotStore(app).refresh(app.connection, signal, (requestId, onSent) =>
       app.connection.request(
         SdkMethod.UI_GET_TREE,

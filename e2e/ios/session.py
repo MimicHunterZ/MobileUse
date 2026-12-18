@@ -77,7 +77,7 @@ def running_app(device, host, *arguments, debug_mask=None):
         output("xcrun", "simctl", "terminate", device, bundle)
 
 
-def wait_app(muse, device, bundle, pid):
+def wait_app(muse, device, bundle, pid, *, foreground=True):
     deadline = time.monotonic() + 30
     while True:
         apps = muse("apps", "-d", device)["apps"]
@@ -89,7 +89,8 @@ def wait_app(muse, device, bundle, pid):
             app = entries[0]
             assert app["pid"] == pid and app["deviceId"] == device, app
             assert app["target"] == f"{device}/{bundle}" and app["platform"] == "ios", app
-            return app
+            if app["foreground"] == foreground:
+                return app
         if time.monotonic() >= deadline:
             raise AssertionError((device, bundle, pid, apps))
         time.sleep(0.25)

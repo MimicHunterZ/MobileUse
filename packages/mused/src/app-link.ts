@@ -7,6 +7,8 @@ import {
   isSessionHelloParams,
   PROTOCOL_VERSION,
   SdkMethod,
+  type SessionForegroundParams,
+  SessionForegroundParamsSchema,
   type SessionHelloParams,
   type SessionKeyboardParams,
   SessionKeyboardParamsSchema,
@@ -230,11 +232,12 @@ export class AppLink {
     try {
       if (this.stopped) return;
       const tcp = createConnection({ host: endpoint.host, port: endpoint.port });
+      const heartbeat = {
+        intervalMs: this.heartbeatIntervalMs,
+        timeoutMs: this.heartbeatTimeoutMs,
+      };
       rpc = new RpcConnection(tcp, {
-        heartbeat: {
-          intervalMs: this.heartbeatIntervalMs,
-          timeoutMs: this.heartbeatTimeoutMs,
-        },
+        heartbeat,
         onClose: () => {
           if (registered) this.registry.unregisterApp(socketKey);
         },
@@ -263,19 +266,31 @@ export class AppLink {
         appId: hello.app.id,
         pid: hello.app.pid,
         hello,
+        foreground: hello.foreground,
         connection: rpc,
         forward,
       };
-      if (hello.sdk.platform === "ios") {
-        rpc.onEvent(({ method, params }) => {
-          if (method !== SdkMethod.SESSION_KEYBOARD) return;
-          if (!checkSchema<SessionKeyboardParams>(SessionKeyboardParamsSchema, params)) {
+      if (!app.foreground) rpc.setHeartbeat(undefined);
+      rpc.onEvent(({ method, params }) => {
+        if (method === SdkMethod.SESSION_FOREGROUND) {
+          if (!checkSchema<SessionForegroundParams>(SessionForegroundParamsSchema, params)) {
             app.connection.close();
             return;
           }
-          app.keyboard = params;
-        });
-      }
+          if (app.foreground === params.foreground) return;
+          app.foreground = params.foreground;
+          if (!app.foreground) app.keyboard = undefined;
+          // Suspended apps cannot answer pings. Transport closure still ends the session.
+          app.connection.setHeartbeat(app.foreground ? heartbeat : undefined);
+          return;
+        }
+        if (method !== SdkMethod.SESSION_KEYBOARD) return;
+        if (!checkSchema<SessionKeyboardParams>(SessionKeyboardParamsSchema, params)) {
+          app.connection.close();
+          return;
+        }
+        if (app.foreground) app.keyboard = params;
+      });
       this.registry.registerApp(app);
       registered = true;
     } finally {

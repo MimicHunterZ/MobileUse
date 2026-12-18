@@ -47,8 +47,8 @@ object MobileUseCore {
             rpcRouter.register(module, ctx)
         }
 
-        val socketTransport = LocalSocketTransport(rpcRouter) {
-            buildHello(application, rpcRouter)
+        val socketTransport = LocalSocketTransport(rpcRouter, foregroundTracker.foreground) { foreground ->
+            buildHello(application, rpcRouter, foreground)
         }
         socketTransport.start()
 
@@ -73,7 +73,7 @@ object MobileUseCore {
         appRef = null
     }
 
-    private fun buildHello(application: Application, router: RpcRouter): SessionHelloParams {
+    private fun buildHello(application: Application, router: RpcRouter, foreground: Boolean): SessionHelloParams {
         val pm = application.packageManager
         val pkgName = application.packageName
         val appLabel = try {
@@ -109,6 +109,7 @@ object MobileUseCore {
             ),
             screen = ScreenHelper.currentScreen(application),
             modules = router.descriptors(),
+            foreground = foreground,
         )
     }
 }

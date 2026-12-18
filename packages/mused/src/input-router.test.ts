@@ -189,12 +189,14 @@ function frozenSnapshotRouter() {
     appId: "demo",
     pid: 123,
     connection,
+    foreground: true,
     hello: {
       protocol: PROTOCOL_VERSION,
       sdk: { version: "0.1.0", platform: "android" },
       app: { id: "demo", name: "Demo", version: "0.1.0", pid: 123 },
       device: { osVersion: "", model: "", simulatorUdid: null },
       screen: { ...display, unit: "px", scale: 1 },
+      foreground: true,
       modules: [],
     },
   };

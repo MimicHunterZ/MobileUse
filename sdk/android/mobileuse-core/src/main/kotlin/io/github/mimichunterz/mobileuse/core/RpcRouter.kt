@@ -23,6 +23,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
@@ -73,6 +74,10 @@ internal class RpcSession(
         }
         job.start()
         return job
+    }
+
+    fun observeForeground(state: StateFlow<Boolean>, notify: (Boolean) -> Unit) {
+        scope.launch(Dispatchers.IO) { state.collect { notify(it) } }
     }
 
     fun cancel(requestId: String) {

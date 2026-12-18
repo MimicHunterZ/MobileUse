@@ -85,7 +85,7 @@ export class RpcConnection {
     this.stream.on("error", this.handleStreamError);
 
     if (options.heartbeat) {
-      this.startHeartbeat(options.heartbeat);
+      this.setHeartbeat(options.heartbeat);
     }
   }
 
@@ -205,14 +205,7 @@ export class RpcConnection {
         : new RpcProtocolError("DISCONNECTED", reason?.message ?? "RPC connection closed");
     this.disconnect.abort(disconnectErr);
 
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval);
-      this.heartbeatInterval = undefined;
-    }
-    if (this.heartbeatTimeout) {
-      clearTimeout(this.heartbeatTimeout);
-      this.heartbeatTimeout = undefined;
-    }
+    this.setHeartbeat(undefined);
 
     this.stream.off("data", this.handleData);
     this.stream.off("end", this.handleStreamEnd);
@@ -244,7 +237,17 @@ export class RpcConnection {
     this.stream.write(frame);
   }
 
-  private startHeartbeat(opts: HeartbeatOptions): void {
+  public setHeartbeat(opts: HeartbeatOptions | undefined): void {
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+      this.heartbeatInterval = undefined;
+    }
+    if (this.heartbeatTimeout) {
+      clearTimeout(this.heartbeatTimeout);
+      this.heartbeatTimeout = undefined;
+    }
+
+    if (!opts || this.isClosed) return;
     this.heartbeatInterval = setInterval(() => {
       if (this.isClosed) {
         return;

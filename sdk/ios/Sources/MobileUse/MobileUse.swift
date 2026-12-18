@@ -64,7 +64,7 @@ private final class KeyboardObserver: NSObject {
 @_cdecl("MobileUseSetForeground")
 func setForeground(_ active: Int32) {
     guard active != 0 else {
-        server.stop()
+        server.enterBackground()
         return
     }
     let bundle = Bundle.main
