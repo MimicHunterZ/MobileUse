@@ -14,6 +14,8 @@ import { checkSdkWireFormat } from "./check-wire-format.ts";
 import { emitKotlin } from "./emit-kotlin.ts";
 import { emitSwift } from "./emit-swift.ts";
 import { buildIR } from "./ir.ts";
+import { buildGenerationPlan } from "./plan.ts";
+import { STREAM_ENCODE_ROOTS } from "./stream.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../..");
 const checkOnly = process.argv.includes("--check");
@@ -27,6 +29,7 @@ for (const [moduleKey, mod] of Object.entries(SdkModule)) {
 }
 
 const ir = buildIR(PROTOCOL_SCHEMAS);
+const plan = buildGenerationPlan(ir, STREAM_ENCODE_ROOTS);
 const constants = {
   protocolVersion: PROTOCOL_VERSION,
   maxFrameBytes: MAX_FRAME_BYTES,
@@ -42,12 +45,12 @@ const targets = [
       repoRoot,
       "sdk/android/mobileuse-protocol/src/main/kotlin/io/github/mimichunterz/mobileuse/protocol/GeneratedProtocol.kt",
     ),
-    content: emitKotlin(ir, constants),
+    content: emitKotlin(plan, constants),
   },
   {
     label: "Swift",
     path: resolve(repoRoot, "sdk/ios/Sources/MobileUseProtocol/GeneratedProtocol.swift"),
-    content: emitSwift(ir, constants),
+    content: emitSwift(plan, constants),
   },
 ];
 

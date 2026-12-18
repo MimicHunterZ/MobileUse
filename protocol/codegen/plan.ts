@@ -1,0 +1,155 @@
+import type {
+  DiscriminatedUnionDef,
+  FieldDef,
+  FieldType,
+  ObjectDef,
+  ShapeUnionDef,
+  StringEnumDef,
+  TypeDef,
+} from "./ir.ts";
+import { buildStreamContext, isFieldAlwaysPresent, type StreamContext } from "./stream.ts";
+
+export interface ProtocolConstants {
+  protocolVersion: number;
+  maxFrameBytes: number;
+  iosSimulatorPortStart: number;
+  iosSimulatorPortEnd: number;
+  methods: Record<string, string>;
+}
+
+export interface FieldPlan {
+  name: string;
+  type: FieldType;
+  optional: boolean;
+  literalString?: string;
+}
+
+export type StreamValue =
+  | Exclude<FieldType, { kind: "ref" | "array" }>
+  | { kind: "stringEnum" }
+  | { kind: "object" }
+  | { kind: "array"; item: StreamValue }
+  | { kind: "forest"; children: string; prefix: string };
+
+export interface StreamPlan {
+  headerOnly: boolean;
+  opening: "inline" | "separate" | "trackFirst";
+  fields: {
+    name: string;
+    optional: boolean;
+    key: string;
+    checkFirst: boolean;
+    markWritten: boolean;
+    value: StreamValue | { kind: "literal"; text: string; json: string };
+  }[];
+}
+
+export interface ObjectPlan {
+  kind: "object";
+  name: string;
+  fields: FieldPlan[];
+  literalFields: FieldPlan[];
+  nonLiteralFields: FieldPlan[];
+  stream?: StreamPlan;
+}
+
+export interface ShapeUnionPlan {
+  kind: "shapeUnion";
+  name: string;
+  variants: { memberName: string; checks: { key: string; present: boolean }[] }[];
+}
+
+export interface GenerationPlan {
+  types: (StringEnumDef | ObjectPlan | DiscriminatedUnionDef | ShapeUnionPlan)[];
+  streamable: ReadonlySet<string>;
+}
+
+function planValue(type: FieldType, context: StreamContext): StreamValue {
+  if (type.kind === "ref") {
+    return context.byName.get(type.name)?.kind === "stringEnum"
+      ? { kind: "stringEnum" }
+      : { kind: "object" };
+  }
+  if (type.kind !== "array") return type;
+  if (type.item.kind === "ref") {
+    const child = context.recursiveFieldByObject.get(type.item.name);
+    if (child) return { kind: "forest", children: child.name, prefix: `,"${child.name}":[` };
+  }
+  return { kind: "array", item: planValue(type.item, context) };
+}
+
+function planStream(name: string, fields: FieldPlan[], context: StreamContext): StreamPlan {
+  const recursive = context.recursiveFieldByObject.get(name);
+  const writable = fields.filter((f) => f.name !== recursive?.name);
+  const firstRequired = writable.findIndex((field) => !field.optional);
+  const lastConditional = firstRequired < 0 ? writable.length - 1 : firstRequired;
+  return {
+    headerOnly: recursive !== undefined,
+    opening: firstRequired === 0 ? "inline" : lastConditional > 0 ? "trackFirst" : "separate",
+    fields: writable.map(({ name, type, optional, literalString }, index) => {
+      const prefix = index > lastConditional ? "," : firstRequired === 0 ? "{" : "";
+      const key = `${prefix}"${name}":`;
+      return {
+        name,
+        optional,
+        key,
+        checkFirst: index > 0 && index <= lastConditional,
+        markWritten: index < lastConditional,
+        value:
+          literalString === undefined
+            ? planValue(type, context)
+            : { kind: "literal", text: literalString, json: key + JSON.stringify(literalString) },
+      };
+    }),
+  };
+}
+
+function planField(field: FieldDef): FieldPlan {
+  return {
+    name: field.name,
+    type: field.type,
+    optional: !isFieldAlwaysPresent(field),
+    literalString: field.literalString,
+  };
+}
+
+function planObject(def: ObjectDef, context: StreamContext): ObjectPlan {
+  const fields = def.fields.map(planField);
+  return {
+    kind: def.kind,
+    name: def.name,
+    fields,
+    literalFields: fields.filter((f) => f.literalString !== undefined),
+    nonLiteralFields: fields.filter((f) => f.literalString === undefined),
+    stream: context.streamable.has(def.name) ? planStream(def.name, fields, context) : undefined,
+  };
+}
+
+function planShapeUnion(def: ShapeUnionDef): ShapeUnionPlan {
+  return {
+    kind: def.kind,
+    name: def.name,
+    variants: def.variants.map(({ memberName, requiredKeys, forbiddenKeys }) => ({
+      memberName,
+      checks: [
+        ...requiredKeys.map((key) => ({ key, present: true })),
+        ...forbiddenKeys.map((key) => ({ key, present: false })),
+      ],
+    })),
+  };
+}
+
+export function buildGenerationPlan(
+  defs: readonly TypeDef[],
+  roots: readonly string[],
+): GenerationPlan {
+  const context = buildStreamContext(defs, roots);
+  return {
+    streamable: context.streamable,
+    types: defs.map((def) => {
+      if (def.kind === "object") return planObject(def, context);
+      if (def.kind === "shapeUnion") return planShapeUnion(def);
+      return def;
+    }),
+  };
+}

@@ -30,7 +30,7 @@ export function isFieldAlwaysPresent(field: FieldDef): boolean {
 
 export function buildStreamContext(
   defs: readonly TypeDef[],
-  roots: readonly string[] = STREAM_ENCODE_ROOTS,
+  roots: readonly string[],
 ): StreamContext {
   const byName = new Map(defs.map((d) => [d.name, d]));
   for (const root of roots) {

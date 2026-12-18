@@ -1,0 +1,63 @@
+import { Type } from "@sinclair/typebox";
+import { expect, it } from "vitest";
+import { emitKotlin } from "./emit-kotlin.ts";
+import { emitSwift } from "./emit-swift.ts";
+import { buildIR } from "./ir.ts";
+import { buildGenerationPlan } from "./plan.ts";
+
+const sample = Type.Object(
+  {
+    label: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+    kind: Type.Literal("示例"),
+    count: Type.Integer(),
+  },
+  { $id: "Sample" },
+);
+const constants = {
+  protocolVersion: 1,
+  maxFrameBytes: 1024,
+  iosSimulatorPortStart: 1,
+  iosSimulatorPortEnd: 2,
+  methods: {},
+};
+
+it("writes the first comma only if the nullable leading field was emitted", () => {
+  const plan = buildGenerationPlan(buildIR([sample]), ["Sample"]);
+  const kotlin = emitKotlin(plan, constants);
+  const swift = emitSwift(plan, constants);
+
+  expect(kotlin).toContain("label: String? = null");
+  expect(kotlin).toContain('obj.entries["label"]?.takeUnless { it is JsonNull }');
+  expect(kotlin).toContain(String.raw`this.label?.let { value ->
+            first = false
+            writer.raw("\"label\":")
+            writer.string(value)
+        }
+        if (!first) writer.byte(0x2C)
+        writer.raw("\"kind\":")
+        writer.string("示例")
+        writer.raw(",\"count\":")`);
+
+  expect(swift).toContain("label: String? = nil");
+  expect(swift).toContain("container.decodeIfPresent(String.self, forKey: .label)");
+  expect(swift).toContain(`if let value = self.label {
+            first = false
+            writer.raw(#""label":"#)
+            writer.string(value)
+        }
+        if !first { writer.byte(0x2C) }
+        writer.raw(#""kind":"示例""#)
+        writer.raw(#","count":"#)`);
+});
+
+it("handles an object whose only field can be omitted without a separator flag", () => {
+  const object = Type.Object({ flag: Type.Optional(Type.Boolean()) }, { $id: "Flags" });
+  const plan = buildGenerationPlan(buildIR([object]), ["Flags"]);
+  for (const source of [emitKotlin(plan, constants), emitSwift(plan, constants)]) {
+    expect(source).not.toContain("var first");
+    expect(source).not.toContain("writer.byte(0x2C)");
+    expect(source).toMatch(
+      /writer\.byte\(0x7B\)[\s\S]*writer\.bool\(value\)[\s\S]*writer\.byte\(0x7D\)/,
+    );
+  }
+});
