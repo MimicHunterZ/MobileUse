@@ -101,7 +101,8 @@ export function checkSource(file: string, source: string): string[] {
   const errors: string[] = [];
   const result = parseSync(file, source);
   if (result.errors.length) throw new Error(`${file}: ${result.errors[0]?.message}`);
-  function check(node: ESTree.Node | null | undefined) {
+  const emitter = /^protocol\/codegen\/emit-[^/]+\.ts$/.test(file);
+  function check(node: ESTree.Node | null | undefined, typeOnly: boolean) {
     if (!node) return;
     const value =
       node.type === "Literal"
@@ -109,22 +110,34 @@ export function checkSource(file: string, source: string): string[] {
         : node.type === "TemplateLiteral" && !node.expressions.length
           ? node.quasis[0]?.value.cooked
           : null;
-    if (typeof value === "string")
-      errors.push(...checkImport(file, value, source.slice(0, node.start).split("\n").length));
+    const line = source.slice(0, node.start).split("\n").length;
+    if (emitter && (!typeOnly || value !== "./plan.ts")) {
+      errors.push(
+        `${file}:${line}: emitters may only import types from ./plan.ts. Put shared decisions in buildGenerationPlan and pass GenerationPlan to the emitter.`,
+      );
+      return;
+    }
+    if (typeof value === "string") errors.push(...checkImport(file, value, line));
   }
   new Visitor({
-    ImportDeclaration: (n) => check(n.source),
-    ExportNamedDeclaration: (n) => check(n.source),
-    ExportAllDeclaration: (n) => check(n.source),
-    ImportExpression: (n) => check(n.source),
-    TSImportType: (n) => check(n.source),
+    ImportDeclaration: (n) =>
+      check(
+        n.source,
+        n.importKind === "type" ||
+          (n.specifiers.length > 0 &&
+            n.specifiers.every((s) => s.type === "ImportSpecifier" && s.importKind === "type")),
+      ),
+    ExportNamedDeclaration: (n) => check(n.source, false),
+    ExportAllDeclaration: (n) => check(n.source, false),
+    ImportExpression: (n) => check(n.source, false),
+    TSImportType: (n) => check(n.source, true),
     CallExpression({ callee, arguments: args }) {
       if (
         ["require", "require.resolve", "import.meta.resolve"].includes(
           source.slice(callee.start, callee.end),
         )
       )
-        check(args[0]);
+        check(args[0], false);
     },
   }).visit(result.program);
   return errors;
@@ -455,7 +468,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     })) {
       errors.push(...checkImport(`${dir}/package.json`, name, 1));
     }
-    const root = dir === "protocol" ? "schema" : "src";
+    const root = dir === "protocol" ? "{schema,codegen}" : "src";
     for (const file of globSync(`${dir}/${root}/**/*.ts`, {
       cwd: repoRoot,
       exclude: ["**/*.test.ts"],

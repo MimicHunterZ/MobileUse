@@ -9,6 +9,8 @@ import type {
 } from "./ir.ts";
 import { buildStreamContext, isFieldAlwaysPresent, type StreamContext } from "./stream.ts";
 
+export type { DiscriminatedUnionDef, FieldType, StringEnumDef };
+
 export interface ProtocolConstants {
   protocolVersion: number;
   maxFrameBytes: number;

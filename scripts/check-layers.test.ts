@@ -12,6 +12,22 @@ import { createParser } from "./native-parser.ts";
 describe("workspace layers", () => {
   const cli = "@mimichunterz/mobileuse";
   const rpc = "packages/rpc/src/connection.ts";
+  it.each(["kotlin", "swift"])(
+    "keeps %s emission downstream of the shared generation plan",
+    (lang) => {
+      const file = `protocol/codegen/emit-${lang}.ts`;
+      for (const source of [
+        'import { buildStreamContext, isFieldAlwaysPresent, type StreamContext } from "./stream.ts"',
+        'import type { ObjectDef } from "./ir.ts"',
+        'import { buildGenerationPlan } from "./plan.ts"',
+        'const plan = import("./plan.ts")',
+      ]) {
+        expect(checkSource(file, source)[0]).toContain("buildGenerationPlan");
+      }
+      expect(checkSource(file, 'import type { GenerationPlan } from "./plan.ts"')).toEqual([]);
+      expect(checkSource(file, 'import { type FieldType } from "./plan.ts"')).toEqual([]);
+    },
+  );
   it("keeps command and daemon implementations independent of their entry points", () => {
     const command = "packages/cli/src/commands/tree.ts";
     const query = "packages/mused/src/snapshot/snapshot-query.ts";

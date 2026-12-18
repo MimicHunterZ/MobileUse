@@ -1,12 +1,14 @@
-import type { DiscriminatedUnionDef, FieldType, StringEnumDef } from "./ir.ts";
 import type {
+  DiscriminatedUnionDef,
   FieldPlan,
+  FieldType,
   GenerationPlan,
   ObjectPlan,
   ProtocolConstants,
   ShapeUnionPlan,
   StreamPlan,
   StreamValue,
+  StringEnumDef,
 } from "./plan.ts";
 
 const KOTLIN_KEYWORDS = new Set([

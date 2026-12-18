@@ -1,11 +1,13 @@
-import type { DiscriminatedUnionDef, FieldType, StringEnumDef } from "./ir.ts";
 import type {
+  DiscriminatedUnionDef,
+  FieldType,
   GenerationPlan,
   ObjectPlan,
   ProtocolConstants,
   ShapeUnionPlan,
   StreamPlan,
   StreamValue,
+  StringEnumDef,
 } from "./plan.ts";
 
 const SWIFT_KEYWORDS = new Set([
