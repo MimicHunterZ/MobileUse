@@ -57,6 +57,17 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 | `muse swipe x1,y1 x2,y2 [--duration N]` | 连接两个全屏坐标，支持斜线，需持有设备锁 |
 | `muse key <name>` | [发送一次设备按键](commands/key.md)，支持 `HOME`、`ENTER`、`DELETE`（退格）和 `BACK`（仅 Android） |
 
+### 输入失败回执
+
+`tap`、`longpress`、`swipe` 和 `key` 失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../GLOSSARY.md#ui-操作)。输入请求写入连接后，设备仍可能尚未收到输入。
+
+| 失败时机 | 错误码 | 回执 |
+|---|---|---|
+| 写入输入请求前，包括参数、握手或编码失败 | 保留原错误码 | `delivery=not_sent` |
+| 写入后在本地超时或断连 | `TIMEOUT` 或 `DISCONNECTED` | `delivery=unknown`、`release=unknown` |
+| 收到 `mused` 的有效输入错误回执 | 保留远端错误码 | 原样保留回执及附加信息 |
+| 输入错误响应缺少回执、回执字段冲突或成功响应与请求不匹配 | `PROTOCOL_MISMATCH` | `delivery=unknown`、`release=unknown` |
+
 ### 基础 UI 操作设计
 
 Android 与 iOS 模拟器已实现 `tap`、`longpress`、`swipe` 和 `key`。引用操作按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表列出手势的可选观测设计，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。

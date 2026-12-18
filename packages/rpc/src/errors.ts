@@ -24,6 +24,10 @@ export class RpcProtocolError extends Error {
   }
 }
 
+export class RpcRemoteError extends RpcProtocolError {
+  override name = "RpcRemoteError";
+}
+
 export class RpcCancelledError extends Error {
   public readonly requestId: string;
 

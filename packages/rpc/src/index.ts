@@ -6,5 +6,10 @@ export {
   type RpcRequestHandler,
   type RpcRequestOptions,
 } from "./connection.ts";
-export { FrameTooLargeError, RpcCancelledError, RpcProtocolError } from "./errors.ts";
+export {
+  FrameTooLargeError,
+  RpcCancelledError,
+  RpcProtocolError,
+  RpcRemoteError,
+} from "./errors.ts";
 export { encodeFrame, FrameDecoder } from "./framing.ts";

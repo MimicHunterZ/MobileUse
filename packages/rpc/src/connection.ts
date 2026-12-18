@@ -13,7 +13,7 @@ import {
   SdkMethod,
   stringifyJson,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcCancelledError, RpcProtocolError } from "./errors.ts";
+import { RpcCancelledError, RpcProtocolError, RpcRemoteError } from "./errors.ts";
 import { encodeFrame, FrameDecoder } from "./framing.ts";
 
 export interface HeartbeatOptions {
@@ -395,7 +395,7 @@ export class RpcConnection {
     this.pendingOutbound.delete(res.id);
     if (pending.timer) clearTimeout(pending.timer);
     pending.cleanupSignal?.();
-    pending.reject(new RpcProtocolError(res.error.code, res.error.message, res.error.data));
+    pending.reject(new RpcRemoteError(res.error.code, res.error.message, res.error.data));
   }
 
   private handleCancel(cancel: RpcCancel): void {

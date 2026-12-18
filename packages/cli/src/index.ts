@@ -1,5 +1,4 @@
 import { getDaemonMetadata, type MusePaths } from "@mimichunterz/mobileuse-mused/client";
-import type { InputErrorData } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { commandArgs, parseArgv } from "./argv.ts";
 import { callDaemon } from "./call-daemon.ts";
@@ -7,10 +6,10 @@ import { daemonRequest } from "./commands/daemon.ts";
 import { listApps, listDevices } from "./commands/devices.ts";
 import { find } from "./commands/find.ts";
 import {
+  InputRequest,
   inputUsage,
   isInputAction,
   parseInput,
-  requestInput,
   validateInputFlags,
 } from "./commands/input.ts";
 import { acquireLock, listLocks, releaseLock } from "./commands/locks.ts";
@@ -50,7 +49,7 @@ export async function runCli(
   let commandName = "muse";
   let pretty = argv.includes("--pretty");
   const positionals: string[] = [];
-  let inputFailure: InputErrorData = { delivery: "not_sent" };
+  const inputRequest = new InputRequest();
 
   try {
     const parsed = parseArgv(argv, positionals);
@@ -88,12 +87,7 @@ export async function runCli(
     }
     try {
       if (daemon) return success(await callDaemon(rpc, daemon.method, {}, args.timeoutMs));
-      if (input) {
-        const data = await requestInput(rpc, input, () => {
-          inputFailure = { delivery: "unknown", release: "unknown" };
-        });
-        return success(data);
-      }
+      if (input) return success(await inputRequest.send(rpc, input));
       switch (cmd) {
         case "devices":
           return success(await listDevices(rpc, args));
@@ -116,8 +110,13 @@ export async function runCli(
       rpc.close();
     }
   } catch (err) {
+    const error =
+      err instanceof RpcProtocolError
+        ? err
+        : new RpcProtocolError("INTERNAL", err instanceof Error ? err.message : String(err));
     const action = positionals[0];
-    if (isInputAction(action)) return jsonFailure(action, err, startedAt, pretty, inputFailure);
-    return jsonFailure(commandName, err, startedAt, pretty);
+    if (isInputAction(action))
+      return jsonFailure(action, inputRequest.failure(error), startedAt, pretty);
+    return jsonFailure(commandName, error, startedAt, pretty);
   }
 }

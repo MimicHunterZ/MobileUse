@@ -4,9 +4,11 @@ import {
   type DeviceKey,
   DeviceKeySchema,
   GestureDurationSchema,
+  type InputErrorData,
+  InputErrorDataSchema,
   type InputParams,
 } from "@mimichunterz/mobileuse-protocol";
-import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { type RpcConnection, RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, getStringFlag, type ParsedArgs, parseNodeRef } from "../argv.ts";
 import { callDaemon } from "../call-daemon.ts";
 
@@ -90,12 +92,29 @@ export function parseInput(
   };
 }
 
-export async function requestInput(rpc: RpcConnection, input: InputParams, onRequest: () => void) {
-  const remaining = input.deadlineMs - Date.now();
-  if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
-  onRequest();
-  // Allow the daemon's timeout receipt to arrive after the input deadline.
-  return callDaemon(rpc, DaemonMethod.INPUT, input, remaining + 200);
+export class InputRequest {
+  private written = false;
+
+  async send(rpc: RpcConnection, input: InputParams) {
+    const remaining = input.deadlineMs - Date.now();
+    if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
+    // Allow the daemon's timeout receipt to arrive after the input deadline.
+    return callDaemon(rpc, DaemonMethod.INPUT, input, remaining + 200, () => {
+      this.written = true;
+    });
+  }
+
+  failure(error: RpcProtocolError): RpcProtocolError {
+    if (!this.written) {
+      return new RpcProtocolError(error.code, error.message, { delivery: "not_sent" });
+    }
+    const unknown = { delivery: "unknown", release: "unknown" } satisfies InputErrorData;
+    if (!(error instanceof RpcRemoteError)) {
+      return new RpcProtocolError(error.code, error.message, unknown);
+    }
+    if (checkSchema<InputErrorData>(InputErrorDataSchema, error.data)) return error;
+    return new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid mused input error receipt", unknown);
+  }
 }
 
 function pressTarget(action: string, positionals: string[]) {

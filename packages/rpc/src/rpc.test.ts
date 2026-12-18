@@ -97,7 +97,7 @@ describe("@mimichunterz/mobileuse-rpc RpcConnection", () => {
     expect(nullResult).toBeNull();
 
     await expect(client.request("missing")).rejects.toMatchObject({
-      name: "RpcProtocolError",
+      name: "RpcRemoteError",
       code: "NOT_FOUND",
       data: { kind: "node" },
     });

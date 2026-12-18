@@ -12,8 +12,12 @@ export async function callDaemon<M extends DaemonMethodName>(
   method: M,
   params: DaemonParams<NoInfer<M>>,
   timeoutMs: number,
+  onSent?: () => void,
 ): Promise<DaemonResult<M>> {
-  const result = await rpc.request<DaemonResult<M> & JsonValue>(method, params, { timeoutMs });
+  const result = await rpc.request<DaemonResult<M> & JsonValue>(method, params, {
+    timeoutMs,
+    onSent,
+  });
   if (!matchesDaemonResult(method, params, result)) {
     throw new RpcProtocolError("PROTOCOL_MISMATCH", `Unexpected mused response for ${method}`);
   }

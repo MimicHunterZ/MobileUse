@@ -1,12 +1,9 @@
 import {
-  checkSchema,
-  type InputErrorData,
-  InputErrorDataSchema,
   type JsonValue,
   stringifyJson,
   type TreeGetJsonResult,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import type { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { exitCodeForError } from "./exit-codes.ts";
 
 export interface CliRunResult {
@@ -37,26 +34,18 @@ export function jsonSuccess(
 
 export function jsonFailure(
   command: string,
-  err: unknown,
+  error: RpcProtocolError,
   startedAt: number,
   pretty: boolean,
-  inputFailure?: InputErrorData,
 ): CliRunResult {
-  const error =
-    err instanceof RpcProtocolError
-      ? err
-      : new RpcProtocolError("INTERNAL", err instanceof Error ? err.message : String(err));
-  const data =
-    inputFailure && !checkSchema<InputErrorData>(InputErrorDataSchema, error.data)
-      ? inputFailure
-      : error.data;
+  const { code, message, data } = error;
   return {
-    exitCode: exitCodeForError(error.code),
+    exitCode: exitCodeForError(code),
     stdout: formatJson(
       {
         ok: false,
         command,
-        error: { code: error.code, message: error.message, ...(data && { data }) },
+        error: { code, message, ...(data && { data }) },
         meta: { schema: "muse.v1", ms: Date.now() - startedAt },
       },
       pretty,
