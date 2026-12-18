@@ -1,36 +1,36 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { LockManager } from "./lock-manager.ts";
 
-describe("LockManager.enqueue", () => {
-  const onUnhandled = vi.fn();
-
-  afterEach(() => {
-    process.off("unhandledRejection", onUnhandled);
-    onUnhandled.mockReset();
-  });
-
-  it("propagates task failure to the caller without leaking an unhandled rejection", async () => {
-    process.on("unhandledRejection", onUnhandled);
+describe("LockManager.enqueueLocked", () => {
+  it("propagates failure only to the caller and runs the next task", async () => {
     const locks = new LockManager();
-
-    await expect(
-      locks.enqueue("dev", async () => {
-        throw new Error("boom");
-      }),
-    ).rejects.toThrow("boom");
-    await new Promise((resolve) => setImmediate(resolve));
-
-    expect(onUnhandled).not.toHaveBeenCalled();
-  });
-
-  it("keeps running queued tasks after a failure", async () => {
-    const locks = new LockManager();
-    const failed = locks.enqueue("dev", async () => {
+    const lock = locks.acquire("dev").lockId;
+    const signal = new AbortController().signal;
+    const failed = locks.enqueueLocked({ lock }, signal, async () => {
       throw new Error("boom");
     });
-    const next = locks.enqueue("dev", async () => "ok");
+    const next = locks.enqueueLocked({ lock }, signal, async () => "ok");
 
     await expect(failed).rejects.toThrow("boom");
     await expect(next).resolves.toBe("ok");
+  });
+
+  it("renews only at enqueue and rejects the old owner's queued work after replacement", async () => {
+    let now = 0;
+    const locks = new LockManager(() => now);
+    const lock = locks.acquire("dev", { ttlMs: 10 }).lockId;
+    const signal = new AbortController().signal;
+    const order: string[] = [];
+    now = 9;
+    const running = locks.enqueueLocked({ lock }, signal, async () => {
+      now = 19;
+      return locks.acquire("dev").lockId;
+    });
+    const stale = locks.enqueueLocked({ lock }, signal, async () => order.push("stale"));
+    now = 15;
+    const replacement = await running;
+    await expect(stale).rejects.toMatchObject({ code: "LOCK_REQUIRED" });
+    await locks.enqueueLocked({ lock: replacement }, signal, async () => order.push("new"));
+    expect(order).toEqual(["new"]);
   });
 });

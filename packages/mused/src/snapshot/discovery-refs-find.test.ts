@@ -1009,20 +1009,24 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       const first = await cli.request<{ snapshotId: string }>(DaemonMethod.TREE_GET, {
         lock: lockId,
       });
-      const { queued, next } = await daemon.locks.enqueue(device, async () => {
-        const queued = cli.request(DaemonMethod.TREE_GET, { lock: lockId });
-        if (mode === "expiry") {
-          await cli.request(DaemonMethod.LOCK_LIST);
-          await expect.poll(() => daemon.locks.getLockForDevice(device)).toBeNull();
-        } else {
-          await cli.request(
-            DaemonMethod.LOCK_RELEASE,
-            mode === "force" ? { device, force: true } : { lock: lockId },
-          );
-        }
-        const next = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
-        return { queued, next };
-      });
+      const { queued, next } = await daemon.locks.enqueueLocked(
+        { lock: lockId },
+        new AbortController().signal,
+        async () => {
+          const queued = cli.request(DaemonMethod.TREE_GET, { lock: lockId });
+          if (mode === "expiry") {
+            await cli.request(DaemonMethod.LOCK_LIST);
+            await expect.poll(() => daemon.locks.getLockForDevice(device)).toBeNull();
+          } else {
+            await cli.request(
+              DaemonMethod.LOCK_RELEASE,
+              mode === "force" ? { device, force: true } : { lock: lockId },
+            );
+          }
+          const next = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+          return { queued, next };
+        },
+      );
 
       await expect(queued).rejects.toMatchObject({ code: "LOCK_REQUIRED" });
       expect(sdkA.captures).toBe(1);
@@ -1133,18 +1137,22 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     })) as { text: string };
     expect(treeA.text).toContain('"com.example.a"');
 
-    await daemon.locks.enqueue("emulator-5554", async () => {
-      const controller = new AbortController();
-      const queued = cli.request(
-        DaemonMethod.TREE_GET,
-        { lock: lock.lockId },
-        { signal: controller.signal },
-      );
-      // A status round trip on the same socket orders cancellation before the queue resumes.
-      controller.abort();
-      await expect(queued).rejects.toThrow(/cancelled/);
-      await cli.request(DaemonMethod.DAEMON_STATUS, {});
-    });
+    await daemon.locks.enqueueLocked(
+      { lock: lock.lockId },
+      new AbortController().signal,
+      async () => {
+        const controller = new AbortController();
+        const queued = cli.request(
+          DaemonMethod.TREE_GET,
+          { lock: lock.lockId },
+          { signal: controller.signal },
+        );
+        // A status round trip on the same socket orders cancellation before the queue resumes.
+        controller.abort();
+        await expect(queued).rejects.toThrow(/cancelled/);
+        await cli.request(DaemonMethod.DAEMON_STATUS, {});
+      },
+    );
     const same = await cli.request(DaemonMethod.TREE_GET, { lock: lock.lockId, rootId: 1 });
     expect(same).toMatchObject({ snapshotId: "snap_01" });
 

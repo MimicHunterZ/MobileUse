@@ -26,7 +26,7 @@ export const DEFAULT_LOCK_TTL_MS = 10 * 60_000; // 10m
 export class LockManager {
   private readonly locksByDevice = new Map<string, ActiveLock>();
   private readonly locksById = new Map<string, ActiveLock>();
-  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly queues = new Map<string, Promise<void>>();
   private readonly nowFn: () => number;
 
   constructor(nowFn: () => number = () => Date.now()) {
@@ -114,16 +114,6 @@ export class LockManager {
     return { released: true, deviceId: record.deviceId, lockId: record.lockId };
   }
 
-  /**
-   * Validates the lock, ensures no conflict with explicit --device, renews TTL,
-   * and returns the locked deviceId.
-   */
-  public requireAndRenew(lockId: string | undefined, explicitDeviceId?: string): string {
-    const record = this.requireLock(lockId, explicitDeviceId);
-    record.expiresAt = this.nowFn() + record.ttlMs;
-    return record.deviceId;
-  }
-
   private requireLock(
     lockId: string | undefined,
     explicitDeviceId: string | undefined,
@@ -168,28 +158,20 @@ export class LockManager {
     signal: AbortSignal,
     task: (deviceId: string, unlocked: AbortSignal) => Promise<T>,
   ): Promise<T> {
-    const deviceId = this.requireAndRenew(lock, device);
-    return this.enqueue(deviceId, () => {
+    const record = this.requireLock(lock, device);
+    record.expiresAt = this.nowFn() + record.ttlMs;
+    const { deviceId } = record;
+    const previous = this.queues.get(deviceId) ?? Promise.resolve();
+    const run = previous.then(() => {
       signal.throwIfAborted();
-      const record = this.requireLock(lock, deviceId);
+      this.requireLock(lock, deviceId);
       return task(deviceId, record.unlock.signal);
     });
-  }
-
-  /**
-   * Serializes commands targeting the same device so multi-step operations do not interleave.
-   */
-  public enqueue<T>(deviceId: string, task: () => Promise<T>): Promise<T> {
-    const previous = this.queues.get(deviceId) ?? Promise.resolve();
-    const run = previous.catch(() => undefined).then(task);
     // `tail` only tracks queue position; the caller observes failures through `run`.
-    const tail = run
-      .catch(() => undefined)
-      .finally(() => {
-        if (this.queues.get(deviceId) === tail) {
-          this.queues.delete(deviceId);
-        }
-      });
+    const finish = () => {
+      if (this.queues.get(deviceId) === tail) this.queues.delete(deviceId);
+    };
+    const tail = run.then(finish, finish);
     this.queues.set(deviceId, tail);
     return run;
   }
