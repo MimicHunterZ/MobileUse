@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
-import { type AppLink, waitForDiscovery } from "../session/app-link.ts";
+import type { AppLink } from "../session/app-link.ts";
 import { type Registry, requireForeground } from "../session/registry.ts";
 import type { InputBackend, InputScreen } from "./input-backend.ts";
 import { executeInput, type InputExecutionContext, type PreparedInput } from "./input-execution.ts";
@@ -130,7 +130,7 @@ export class InputRouter {
     check: () => void,
   ) {
     if (selector === undefined && ref === undefined) return {};
-    await waitForDiscovery(this.appLink.scanInputApps(deviceId), signal);
+    await this.appLink.scanInputApps(deviceId, signal);
     check();
     const app = this.registry.resolveApp(deviceId, selector);
     requireForeground(app);

@@ -31,13 +31,14 @@ const SIMULATOR_HOST = "127.0.0.1";
 const HELLO_TIMEOUT_MS = 5000;
 
 // A cancelled command must leave the scan running for other callers.
-export async function waitForDiscovery(scan: Promise<void>, signal: AbortSignal): Promise<void> {
+async function waitForDiscovery(signal: AbortSignal, scan: () => Promise<void>): Promise<void> {
+  signal.throwIfAborted();
   let cancel!: () => void;
   const cancelled = new Promise<never>((_, reject) => {
     cancel = () => reject(signal.reason);
   });
   using _listener = addAbortListener(signal, cancel);
-  await Promise.race([scan, cancelled]);
+  await Promise.race([scan(), cancelled]);
 }
 
 export async function resolveSession(
@@ -158,7 +159,15 @@ export class AppLink {
     await this.backend.cleanupStaleForwards();
   }
 
-  public async scanApps(deviceId?: string): Promise<void> {
+  public scanApps(deviceId: string | undefined, signal: AbortSignal): Promise<void> {
+    return waitForDiscovery(signal, () => this.discoverApps(deviceId));
+  }
+
+  public scanInputApps(deviceId: string, signal: AbortSignal): Promise<void> {
+    return waitForDiscovery(signal, () => this.discoverInputApps(deviceId));
+  }
+
+  private async discoverApps(deviceId: string | undefined): Promise<void> {
     await this.refreshDevices(deviceId);
     if (this.stopped) return;
     const platform = deviceId ? this.registry.getDevice(deviceId)?.platform : undefined;
@@ -176,10 +185,10 @@ export class AppLink {
     await Promise.all(scans);
   }
 
-  public async scanInputApps(deviceId: string): Promise<void> {
+  private async discoverInputApps(deviceId: string): Promise<void> {
     if (this.stopped) return;
     if (!this.simulators || this.registry.getDevice(deviceId)?.platform !== "ios") {
-      return this.scanApps(deviceId);
+      return this.discoverApps(deviceId);
     }
     // The HID backend checks the locked simulator's boot state before sending.
     await this.scanSimulatorPorts(this.simulators);

@@ -931,6 +931,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     let listSocketCalls = 0;
 
     const backend: DeviceDiscoveryBackend = {
+      input: new AdbInput(join(tmpHome, "adb")),
       watchDevices(onDevices) {
         queueMicrotask(() =>
           onDevices([
@@ -1051,9 +1052,15 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     });
   }
 
-  it.each([DaemonMethod.TREE_GET, DaemonMethod.FIND])(
-    "cancels %s without waiting for or stopping shared discovery",
-    async (method) => {
+  it.each([
+    [DaemonMethod.TREE_GET, "abort"],
+    [DaemonMethod.FIND, "abort"],
+    [DaemonMethod.INPUT, "abort"],
+    [DaemonMethod.INPUT, "timeout"],
+    [DaemonMethod.INPUT, "unlock"],
+  ] as const)(
+    "releases the queue during %s on %s without stopping shared discovery",
+    async (method, mode) => {
       const { cli, sdkA, sdkB, activeSockets } = await startDiscovery();
       const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
       const app = "com.example.a";
@@ -1063,19 +1070,43 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       const controller = new AbortController();
       const pending = cli.request(
         method,
-        { lock, app: "com.example.b", ...(method === DaemonMethod.FIND && { text: "b" }) },
+        {
+          lock,
+          app: "com.example.b",
+          ...(method === DaemonMethod.FIND && { text: "b" }),
+          ...(method === DaemonMethod.INPUT && {
+            action: "swipe",
+            target: { ref: 1 },
+            direction: "up",
+            durationMs: 300,
+            deadlineMs: Date.now() + (mode === "timeout" ? 500 : 10000),
+          }),
+        },
         { signal: controller.signal },
       );
       const socket = await handshake;
       const apps = cli.request(DaemonMethod.APPS_LIST);
-      controller.abort();
-      await expect(pending).rejects.toThrow(/cancelled/);
-      const cached = cli.request(
-        DaemonMethod.TREE_GET,
-        { lock, app, rootId: 1 },
-        { timeoutMs: 1000 },
-      );
       try {
+        let nextLock = lock;
+        if (mode === "abort") {
+          controller.abort();
+          await expect(pending).rejects.toThrow(/cancelled/);
+        } else {
+          const rejected = expect(pending).rejects.toMatchObject({
+            code: mode === "timeout" ? "TIMEOUT" : "LOCK_REQUIRED",
+            data: { delivery: "not_sent" },
+          });
+          if (mode === "unlock") {
+            await cli.request(DaemonMethod.LOCK_RELEASE, { lock });
+            nextLock = (await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE)).lockId;
+          }
+          await rejected;
+        }
+        const cached = cli.request(
+          DaemonMethod.TREE_GET,
+          { lock: nextLock, app, rootId: 1 },
+          { timeoutMs: 1000 },
+        );
         await expect(cached).resolves.toMatchObject({ snapshotId: "snap_01" });
       } finally {
         socket.uncork();

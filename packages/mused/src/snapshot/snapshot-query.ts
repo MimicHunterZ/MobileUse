@@ -11,7 +11,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
-import { type AppLink, waitForDiscovery } from "../session/app-link.ts";
+import type { AppLink } from "../session/app-link.ts";
 import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
 import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "../tree/tree-service.ts";
 import { findNodes } from "./find.ts";
@@ -93,7 +93,7 @@ export class SnapshotQuery {
       } catch (err) {
         if (!(err instanceof RpcProtocolError) || err.code !== "NOT_FOUND") throw err;
         const waiting = AbortSignal.any([signal, unlocked]);
-        await waitForDiscovery(this.appLink.scanApps(deviceId), waiting);
+        await this.appLink.scanApps(deviceId, waiting);
         waiting.throwIfAborted();
         app = this.registry.resolveApp(deviceId, params.app);
       }

@@ -242,8 +242,8 @@ export class MusedServer {
       return { devices };
     },
 
-    [DaemonMethod.APPS_LIST]: async (params) => {
-      await this.appLink.scanApps(params.device);
+    [DaemonMethod.APPS_LIST]: async (params, _timeoutMs, signal) => {
+      await this.appLink.scanApps(params.device, signal);
       return { apps: this.registry.listApps(params.device) };
     },
 

@@ -1,6 +1,6 @@
 import { PassThrough } from "node:stream";
 import { PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
-import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { LockManager } from "../lock-manager.ts";
 import type { ConnectedApp } from "../session/registry.ts";
@@ -11,79 +11,6 @@ import type { TargetResolver } from "./target-resolver.ts";
 afterEach(() => {
   vi.useRealTimers();
 });
-
-it.each(["timeout", "abort", "unlock"])(
-  "releases the device queue on %s during app discovery",
-  async (mode) => {
-    vi.useFakeTimers();
-    const locks = new LockManager();
-    const { lockId: lock } = locks.acquire("dev");
-    const controller = new AbortController();
-    let finishScan!: () => void;
-    const scan = new Promise<void>((resolve) => {
-      finishScan = resolve;
-    });
-    const scanInputApps = vi.fn(() => scan);
-    const resolveApp = vi.fn();
-    const sendGesture = vi.fn<InputBackend["sendGesture"]>(
-      async (_device, _gesture, _screen, options) => {
-        options.onSubmit();
-        return "adb";
-      },
-    );
-    const router = new InputRouter(
-      locks,
-      {
-        getDevice: () => ({
-          id: "dev",
-          platform: "android",
-          state: "online",
-          model: "",
-          osVersion: "",
-        }),
-        resolveApp,
-      },
-      { scanInputApps },
-      { resolve: vi.fn() },
-      {
-        platform: "android",
-        quantize: (point) => point,
-        screen: async () => ({ width: 100, height: 100, rotation: 0 }),
-        sendGesture,
-      },
-    );
-    const params = { lock, action: "tap", deadlineMs: Date.now() + 1000 } as const;
-    const first = router
-      .run(
-        { ...params, action: "swipe", target: { ref: 1 }, direction: "up", durationMs: 300 },
-        mode === "timeout" ? 50 : 1000,
-        controller.signal,
-      )
-      .catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(scanInputApps).toHaveBeenCalledWith("dev");
-    if (mode === "abort") controller.abort(new RpcProtocolError("DISCONNECTED", "Client left"));
-    if (mode === "unlock") locks.release({ deviceId: "dev", force: true });
-    await vi.advanceTimersByTimeAsync(mode === "timeout" ? 50 : 0);
-    const nextLock = mode === "unlock" ? locks.acquire("dev").lockId : lock;
-
-    // A plain coordinate tap must not wait for the previous request's shared scan.
-    const target = { x: 10, y: 20 };
-    const next = router
-      .run({ ...params, lock: nextLock, target }, 100, new AbortController().signal)
-      .catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(await next).toMatchObject({ delivery: "sent", point: target });
-    expect(await first).toMatchObject({
-      code: mode === "unlock" ? "LOCK_REQUIRED" : mode === "timeout" ? "TIMEOUT" : "DISCONNECTED",
-      data: { delivery: "not_sent" },
-    });
-    finishScan();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(resolveApp).not.toHaveBeenCalled();
-    expect(sendGesture).toHaveBeenCalledTimes(1);
-  },
-);
 
 it("keeps the device queue occupied until a submitted swipe finishes after unlock", async () => {
   vi.useFakeTimers();

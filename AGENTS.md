@@ -11,6 +11,7 @@
 | 能力按通用语义推导，禁按类名分支（[ADR 0006](docs/adr/0006-control-capabilities.md)） | `pnpm run check:capabilities` |
 | TypeScript 检查、构建、类型与单测全量通过 | `pnpm run check` |
 | 设备命令入队时续期，出队时复核原锁（[ADR 0014](docs/adr/0014-device-lock-and-command-execution.md)） | `LockManager.enqueueLocked`、`lock-manager.test.ts`（`pnpm run check`） |
+| 取消命令只结束该命令对共享应用扫描的等待 | `AppLink.scanApps` 与 `scanInputApps` 必传 `AbortSignal`，`discovery-refs-find.test.ts`（`pnpm run check`） |
 | Android / Kotlin SDK 编译与单测 | `(cd sdk/android && ./gradlew :mobileuse-protocol:test testDebugUnitTest)` |
 | iOS / Swift SDK 编译与单测 | `swift test` |
 | Flutter Android 桥接编译与单测 | `bash scripts/check-flutter-bridge.sh android`（从 Flutter SDK 读取 `flutterEngineVersion`） |
