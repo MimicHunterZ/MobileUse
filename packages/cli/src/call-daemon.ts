@@ -2,7 +2,6 @@ import {
   type DaemonMethodName,
   type DaemonParams,
   type DaemonResult,
-  type JsonValue,
   matchesDaemonResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -14,7 +13,7 @@ export async function callDaemon<M extends DaemonMethodName>(
   timeoutMs: number,
   onSent?: () => void,
 ): Promise<DaemonResult<M>> {
-  const result = await rpc.request<DaemonResult<M> & JsonValue>(method, params, {
+  const result = await rpc.request(method, params, {
     timeoutMs,
     onSent,
   });

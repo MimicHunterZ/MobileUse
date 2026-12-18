@@ -1,9 +1,10 @@
-import type { TSchema } from "@sinclair/typebox";
+import { type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import {
   DaemonMethod,
   type DaemonMethodName,
   type DaemonParams,
+  type DaemonResult,
   DEFAULT_TREE_FORMAT,
   daemonContracts,
   type InputParams,
@@ -19,6 +20,9 @@ import {
   type RpcSuccessResponse,
   type SessionHelloParams,
   SessionHelloParamsSchema,
+  TreeGetJsonResultSchema,
+  TreeGetTextResultSchema,
+  TreeGetYamlResultSchema,
 } from "../../../protocol/schema/index.ts";
 
 import { compileMessage } from "./recursive-check.ts";
@@ -71,28 +75,49 @@ export function validateSchema<T>(
   return { ok: false, errors };
 }
 
+// The daemon already validated the recursive nodes before publishing the snapshot.
+const treeMetadata = Type.Omit(TreeGetJsonResultSchema, ["tree", "pages"]);
+
 export function matchesDaemonResult<M extends DaemonMethodName>(
   method: M,
   params: DaemonParams<M>,
   value: JsonValue,
-): boolean {
-  if (method === DaemonMethod.INPUT) {
+): value is DaemonResult<M> & JsonValue {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  if (method === DaemonMethod.TREE_GET) {
+    const format = ("format" in params && params.format) || DEFAULT_TREE_FORMAT;
+    if (format === "text") return Value.Check(TreeGetTextResultSchema, value);
+    if (format === "yaml") return Value.Check(TreeGetYamlResultSchema, value);
+    const { tree, pages, ...metadata } = value;
     return (
-      Value.Check(daemonContracts[DaemonMethod.INPUT].result, value) &&
-      matchesReceipt(params as InputParams, value)
+      Array.isArray(tree) &&
+      (pages === undefined || Array.isArray(pages)) &&
+      Value.Check(treeMetadata, metadata)
     );
   }
-  if (method !== DaemonMethod.TREE_GET && method !== DaemonMethod.CLI_HELLO) return true;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  if (method === DaemonMethod.CLI_HELLO) {
-    return "protocol" in params && value.protocol === params.protocol;
+  if (!Value.Check(daemonContracts[method].result, value)) return false;
+  const device = "device" in params ? params.device : undefined;
+  if (device !== undefined && "deviceId" in value && value.deviceId !== device) return false;
+  switch (method) {
+    case DaemonMethod.CLI_HELLO:
+      return "protocol" in params && "protocol" in value && value.protocol === params.protocol;
+    case DaemonMethod.INPUT:
+      return "delivery" in value && matchesReceipt(params as InputParams, value);
+    case DaemonMethod.LOCK_RELEASE:
+      return (
+        ("force" in params && params.force === true) ||
+        ("lock" in params && "lockId" in value && value.lockId === params.lock)
+      );
+    case DaemonMethod.APPS_LIST:
+      return (
+        device === undefined ||
+        ("apps" in value &&
+          Array.isArray(value.apps) &&
+          value.apps.every((app) => app.deviceId === device))
+      );
+    default:
+      return true;
   }
-  const format = ("format" in params && params.format) || DEFAULT_TREE_FORMAT;
-  if (format === "json") return Array.isArray(value.tree) && !("text" in value || "yaml" in value);
-  return (
-    typeof value[format] === "string" &&
-    !("tree" in value || (format === "text" ? "yaml" : "text") in value)
-  );
 }
 
 function matchesReceipt(input: InputParams, data: InputResult): boolean {

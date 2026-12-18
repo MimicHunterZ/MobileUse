@@ -198,6 +198,26 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
   expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, command: args[0], data });
 });
 
+it.each<[string[], JsonValue]>([
+  [["devices"], {}],
+  [["lock"], {}],
+  [["find", "a"], { snapshotPath: "tree.json", matches: [{}] }],
+  [["tree", "--format", "json"], { tree: [] }],
+  [["tree"], { text: "no snapshot" }],
+  [["unlock", "--lock", "a"], { released: true, lockId: "b", deviceId: "dev" }],
+  [["key", "HOME", "--device", "a"], { key: "HOME", deviceId: "b", delivery: "sent", via: "adb" }],
+])("rejects a malformed or unrelated reply for %j", async (args, reply) => {
+  const { paths } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO ? hello : reply,
+  );
+  const result = await runCli(args, { paths, env: {} });
+  expect(result.exitCode).toBe(6);
+  expect(JSON.parse(result.stdout).error).toMatchObject({
+    code: "PROTOCOL_MISMATCH",
+    ...(args[0] === "key" && { data: { delivery: "unknown", release: "unknown" } }),
+  });
+});
+
 const unknown = { delivery: "unknown", release: "unknown" };
 const notSent = { delivery: "not_sent" };
 
