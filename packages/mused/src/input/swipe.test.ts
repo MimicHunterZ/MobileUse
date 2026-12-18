@@ -1,7 +1,7 @@
 import type { Point } from "@mimichunterz/mobileuse-protocol";
 import { expect, it } from "vitest";
+import { LockManager } from "../lock-manager.ts";
 import { AdbInput } from "./adb-input.ts";
-import { LockManager } from "./lock-manager.ts";
 import { swipePath } from "./swipe.ts";
 
 const screen = { width: 200, height: 101, rotation: 90 };

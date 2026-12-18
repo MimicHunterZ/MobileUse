@@ -49,13 +49,33 @@ const packages = [
   };
 });
 
+function checkInternalImport(file: string, target: string, where: string): string[] {
+  const tree = "packages/mused/src/tree/";
+  if (file.startsWith(tree) && !target.startsWith(tree)) {
+    return [
+      `${where}: offline tree rendering cannot import ${target}. Pass snapshot data to tree functions instead.`,
+    ];
+  }
+  if (
+    (file.startsWith("packages/cli/src/commands/") &&
+      /^packages\/cli\/src\/(bin|index)(?:\.[jt]s)?$/.test(target)) ||
+    (/^packages\/mused\/src\/[^/]+\//.test(file) &&
+      /^packages\/mused\/src\/(daemon-bin|index|server)(?:\.[jt]s)?$/.test(target))
+  ) {
+    return [
+      `${where}: do not import the entry point ${target}. Import the owning module directly.`,
+    ];
+  }
+  return [];
+}
+
 export function checkImport(file: string, specifier: string, line: number): string[] {
   const from = packages.find((pkg) => file.startsWith(`${pkg.dir}/`));
   if (!from) throw new Error(`Unknown package: ${file}`);
   const where = `${file}:${line}`;
   if (specifier.startsWith(".")) {
     const target = join(dirname(file), specifier);
-    if (target.startsWith(`${from.dir}/`)) return [];
+    if (target.startsWith(`${from.dir}/`)) return checkInternalImport(file, target, where);
     if (from.dir === "packages/protocol" && target.startsWith("protocol/schema/")) return [];
     const targetPkg = packages.find((pkg) => target.startsWith(`${pkg.dir}/`));
     const hint = targetPkg

@@ -1,0 +1,133 @@
+import {
+  DEFAULT_TREE_FORMAT,
+  type FindParams,
+  type FindResult,
+  SdkMethod,
+  SdkModule,
+  type TreeGetJsonResult,
+  type TreeGetParams,
+  type TreeGetTextResult,
+  type TreeGetYamlResult,
+} from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import type { LockManager } from "../lock-manager.ts";
+import type { AppLink } from "../session/app-link.ts";
+import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
+import {
+  serializeTreeJson,
+  serializeTreeText,
+  serializeTreeYaml,
+  type TreeSnapshot,
+} from "../tree/tree-service.ts";
+import { findNodes } from "./find.ts";
+
+// Leave time for the SDK timeout response to reach the CLI.
+const SDK_TIMEOUT_MARGIN_MS = 200;
+
+export class SnapshotQuery {
+  constructor(
+    private readonly locks: LockManager,
+    private readonly registry: Registry,
+    private readonly appLink: AppLink,
+  ) {}
+
+  public async tree(
+    params: TreeGetParams,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<TreeGetYamlResult | TreeGetTextResult | TreeGetJsonResult> {
+    const { rootId, depth } = params;
+    const full = params.full === true;
+    const format = params.format ?? DEFAULT_TREE_FORMAT;
+
+    return this.withApp(params, signal, async (app) => {
+      const {
+        raw: tree,
+        snapshotId,
+        snapshotPath,
+      } = rootId === undefined
+        ? await this.capture(app, timeoutMs, signal)
+        : this.registry.snapshotStore(app).resolve(app.connection, rootId);
+      const options = { full, depth, explicitRoot: rootId !== undefined, snapshotPath };
+      if (format === "json")
+        return { ...serializeTreeJson(snapshotId, tree, options), snapshotPath };
+      return {
+        snapshotId,
+        snapshotPath,
+        ...(format === "text"
+          ? { text: serializeTreeText(snapshotId, tree, options) }
+          : { yaml: serializeTreeYaml(snapshotId, tree, options) }),
+        ...(tree.truncated ? { truncated: true } : {}),
+      };
+    });
+  }
+
+  public async find(
+    params: FindParams,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<FindResult> {
+    if (
+      params.text === undefined &&
+      params.className === undefined &&
+      params.testId === undefined
+    ) {
+      throw new RpcProtocolError(
+        "INVALID_ARGS",
+        "find needs at least one of text, --class or --id",
+      );
+    }
+    return this.withApp(params, signal, async (app) => {
+      const { raw, snapshotId, snapshotPath } =
+        this.registry.snapshotStore(app).current(app.connection) ??
+        (await this.capture(app, timeoutMs, signal));
+      return { snapshotId, snapshotPath, matches: findNodes(raw, params) };
+    });
+  }
+
+  private withApp<T>(
+    params: { lock?: string; device?: string; app?: string },
+    signal: AbortSignal,
+    fn: (app: ConnectedApp) => Promise<T>,
+  ): Promise<T> {
+    return this.locks.enqueueLocked(params, signal, async (deviceId, checkActive) => {
+      let app: ConnectedApp;
+      try {
+        app = this.registry.resolveApp(deviceId, params.app);
+      } catch (err) {
+        if (!(err instanceof RpcProtocolError) || err.code !== "NOT_FOUND") throw err;
+        await this.appLink.scanApps(deviceId);
+        checkActive();
+        app = this.registry.resolveApp(deviceId, params.app);
+      }
+      const uiModule = app.hello.modules.find((m) => m.name === SdkModule.UI.NAME);
+      if (!uiModule?.methods.includes(SdkModule.UI.GET_TREE)) {
+        throw new RpcProtocolError(
+          "UNSUPPORTED",
+          `App ${app.appId} does not declare ${SdkMethod.UI_GET_TREE} capability`,
+        );
+      }
+      return fn(app);
+    });
+  }
+
+  private capture(
+    app: ConnectedApp,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<TreeSnapshot> {
+    requireForeground(app);
+    return this.registry.snapshotStore(app).refresh(app.connection, signal, (requestId, onSent) =>
+      app.connection.request(
+        SdkMethod.UI_GET_TREE,
+        { includeHidden: true },
+        {
+          requestId: app.hello.sdk.platform === "android" ? requestId : undefined,
+          timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS),
+          signal,
+          onSent,
+        },
+      ),
+    );
+  }
+}

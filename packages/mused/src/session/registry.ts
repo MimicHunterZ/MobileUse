@@ -4,9 +4,9 @@ import type {
   SessionKeyboardParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { DiscoveredDevice, ForwardHandle } from "./adb-backend.ts";
-import { resolveMusePaths } from "./paths.ts";
-import { SnapshotStore } from "./snapshot-store.ts";
+import type { DiscoveredDevice, ForwardHandle } from "../discovery/device.ts";
+import { resolveMusePaths } from "../paths.ts";
+import { SnapshotStore } from "../snapshot/snapshot-store.ts";
 
 export interface ConnectedApp {
   socketKey: string;

@@ -1,5 +1,5 @@
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { LockManager } from "./lock-manager.ts";
+import type { LockManager } from "../lock-manager.ts";
 
 interface InputRequest {
   lock?: string;

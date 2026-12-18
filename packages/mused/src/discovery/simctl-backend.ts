@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { DiscoveredDevice } from "./adb-backend.ts";
-import { SimulatorInput } from "./simulator-input.ts";
+import { SimulatorInput } from "../input/simulator-input.ts";
+import type { DiscoveredDevice } from "./device.ts";
 
 const execFileAsync = promisify(execFile);
 const XCRUN_TOOL_UNAVAILABLE = 72;

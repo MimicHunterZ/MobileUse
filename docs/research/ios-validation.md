@@ -32,7 +32,7 @@ MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/startup.py
 先构建 CLI，再执行[会话脚本](../../e2e/ios/session.py)。脚本使用独立的 `MUSE_HOME`，在指定模拟器安装并依次启动 UIKit 和 SwiftUI 宿主，核对应用与进程归属、重复发现、心跳、端口冲突及退出后的会话清理。宿主不链接自动初始化验收的观察代码。
 
 - UIKit 页面加锁后执行一次 `tree`，读取 `snapshotPath`，通过 `find --id save` 取得按钮引用，再按按钮和页面引用展开同一份快照，最后解锁。
-- SwiftUI 页面冷启动后，`find Save --exact` 返回两个同名文字节点的引用，`find --id save` 定位禁用按钮。脚本按按钮引用执行 `tree @ref --full --format json`，与同一快照中的子树比对。
+- SwiftUI 页面冷启动后，`find Save --exact` 返回完整快照中所有精确匹配的节点，包括两个同名文字节点和快照中标签为 `Save` 的无障碍节点。脚本用 `find --id save` 定位禁用按钮，按按钮引用执行 `tree @ref --full --format json`，与同一快照中的子树比对。
 
 脚本还会分别预设 `SWIFTUI_VIEW_DEBUG` 并冷启动 SwiftUI 宿主。下表中的值仅用于在本次验收的运行时上复现错误，含义随 SwiftUI 内部实现而变。
 

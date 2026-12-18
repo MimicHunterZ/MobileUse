@@ -44,7 +44,7 @@ flowchart TB
 
 [UI 操作架构](architecture/ui-input.md)沿用设备锁、应用连接和[当前快照](../GLOSSARY.md#ui-快照)。[点击](commands/tap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)和[设备按键](commands/key.md)由 `mused` 按设备平台交给 adb 或 iOS 模拟器 Indigo HID 辅助程序发送。按引用时从完整快照读取目标，发送前核对设备约束。[ADR 0012](adr/0012-reference-tap-occlusion.md) 规定普通控件遮挡只影响落点偏好，接收观测后续独立协商。操作保留冻结快照，单个控件的[过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)另行讨论。
 
-[ADR 0013](adr/0013-snapshot-target-resolution.md) 将框架责任限定在采集几何事实。操作时，`InputRouter` 通过 [TargetResolver](../packages/mused/src/target-resolver.ts) 获取目标几何，结合设备约束统一选点，再交给设备后端。当前注入的 `SnapshotResolver` 从完整快照解析引用。长按和滑动复用点击的定位入口，显式坐标绕过引用解析。按引用输入无需额外 SDK 定位请求。滚动或重排后，Agent 需要最新位置时主动完整采集并取得新引用。实时定位另见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。
+[ADR 0013](adr/0013-snapshot-target-resolution.md) 将框架责任限定在采集几何事实。操作时，`InputRouter` 通过 [TargetResolver](../packages/mused/src/input/target-resolver.ts) 获取目标几何，结合设备约束统一选点，再交给设备后端。当前注入的 `SnapshotResolver` 从完整快照解析引用。长按和滑动复用点击的定位入口，显式坐标绕过引用解析。按引用输入无需额外 SDK 定位请求。滚动或重排后，Agent 需要最新位置时主动完整采集并取得新引用。实时定位另见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。
 
 操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，源码定位和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。原生热执行与预览仍为[提案](adr/0010-native-hot-execution-over-script-preview.md)。
 
@@ -57,14 +57,14 @@ flowchart TB
 CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共用[协议限制](../protocol/schema/common.ts)。TypeScript 直接使用 [schema](../protocol/schema/) 校验消息，Kotlin 和 Swift 使用生成的协议类型。
 
 - **CLI ↔ `mused`**：通过 `$MUSE_HOME/mused.sock`（默认 `~/.mobileuse`，权限 `0700`）通信。[客户端](../packages/cli/src/daemon-client.ts) 用启动锁避免并发拉起多个守护进程，连接后校验协议版本。
-- **Android 发现**：[AdbBackend](../packages/mused/src/adb-backend.ts) 通过 `adb track-devices` 跟踪设备；[AppLink](../packages/mused/src/app-link.ts) 按需扫描 `/proc/net/unix`，发现 `mobileuse_<pid>` 后执行 `adb -s <serial> forward tcp:0 localabstract:mobileuse_<pid>` 并按目标清理转发。SDK 监听 abstract socket 时校验对端 uid 为 shell 或 root。
-- **iOS 模拟器发现（macOS）**：[SimctlBackend](../packages/mused/src/simctl-backend.ts) 按需读取 `xcrun simctl list --json`，按 UDID 登记 `Booted` 模拟器（设备型号取自设备类型、系统版本取自运行时）。并发查询共享同一次读取；`AppLink` 分别维护 Android 与 iOS 列表后合并更新 Registry。
+- **Android 发现**：[AdbBackend](../packages/mused/src/discovery/adb-backend.ts) 通过 `adb track-devices` 跟踪设备；[AppLink](../packages/mused/src/session/app-link.ts) 按需扫描 `/proc/net/unix`，发现 `mobileuse_<pid>` 后执行 `adb -s <serial> forward tcp:0 localabstract:mobileuse_<pid>` 并按目标清理转发。SDK 监听 abstract socket 时校验对端 uid 为 shell 或 root。
+- **iOS 模拟器发现（macOS）**：[SimctlBackend](../packages/mused/src/discovery/simctl-backend.ts) 按需读取 `xcrun simctl list --json`，按 UDID 登记 `Booted` 模拟器（设备型号取自设备类型、系统版本取自运行时）。并发查询共享同一次读取；`AppLink` 分别维护 Android 与 iOS 列表后合并更新 Registry。
 - **目标标识**：设备与应用组成 `<deviceId>/<appId>`，多进程时追加 `:<pid>`。App 连接生命周期与快照编号进度分开管理。
 
 ### 会话、能力与取消
 
 - **握手与能力检查**：SDK 发起 [`session.hello`](../protocol/schema/session.ts)，兼容时 `mused` 回复 `session.welcome`，否则回复 `session.reject` 并关闭会话。调用前检查 `modules`，缺少目标能力时返回 `UNSUPPORTED`。握手 `screen` 仅为初始值，每次 `ui.getTree` 都会重读实时屏幕参数。
-- **前台状态**　握手携带 `foreground`，之后由 SDK 通过 `session.foreground` 更新。Android 根据已启动且未停止的 Activity 数量判断，iOS 模拟器根据应用激活与失活通知判断。两端共用 [`mused` 的前台检查](../packages/mused/src/registry.ts)。完整采集和限定应用的输入要求前台，读取已有快照只要求原连接仍有效。
+- **前台状态**　握手携带 `foreground`，之后由 SDK 通过 `session.foreground` 更新。Android 根据已启动且未停止的 Activity 数量判断，iOS 模拟器根据应用激活与失活通知判断。两端共用 [`mused` 的前台检查](../packages/mused/src/session/registry.ts)。完整采集和限定应用的输入要求前台，读取已有快照只要求原连接仍有效。
 - **窗口焦点**　Android 每次采集都返回 `screen.hasWindowFocus`，iOS 省略该字段。Android 发送限定应用的输入前还核对焦点窗口。
 - **心跳与会话抢占**　前台时 `mused` 定期发送 `ping`，SDK 回复 `pong`。后台进程可能被挂起，`mused` 暂停心跳并取消已发心跳的超时计时，回到前台后重新计时。连接关闭事件始终生效。SDK 仅维持单个活跃会话，新连接会替换旧会话；心跳超时或断连时，`mused` 清理注册信息与端口转发并作废对应快照，下次访问时重新发现应用。
 - **请求取消与错误映射**：CLI 超时时由 RPC 层发送取消消息；Ctrl+C 退出 CLI 后，`mused` 在连接关闭时取消该连接上未完成的请求（取消时机对 `@ref` 的影响见 [tree 命令契约](commands/tree.md#2-引用与文件)）。SDK 方法名采用 `<module>.<method>`，[协议错误码](../protocol/schema/common.ts) 经 [exit-codes.ts](../packages/cli/src/exit-codes.ts) 映射为 CLI 退出码，详见 [CLI 规范](cli.md)。

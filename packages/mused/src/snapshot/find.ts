@@ -4,8 +4,8 @@ import type {
   RawNode,
   UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
-import { formatVisibilityMeta } from "./tree-service.ts";
-import { walkTree } from "./tree-walk.ts";
+import { formatVisibilityMeta } from "../tree/tree-service.ts";
+import { walkTree } from "../tree/tree-walk.ts";
 
 type FindCriteria = Pick<FindParams, "text" | "className" | "testId" | "exact">;
 

@@ -169,7 +169,12 @@ def verify_swiftui(muse, bundle, lock):
         assert "click" in row and ("disabled" in row) != button["state"]["enabled"], row
     assert len(labels) == 2
     found = muse("find", "Save", "--exact", *target)
-    assert {match["ref"] for match in found["matches"]} == labels
+    expected = {
+        f"@{n['id']}" for n in nodes
+        if any(n.get(field) == "Save" for field in ("text", "hint", "label", "value"))
+    }
+    refs = [match["ref"] for match in found["matches"]]
+    assert labels <= set(refs) == expected and len(refs) == len(expected), found
     match, = muse("find", "--id", "save", *target)["matches"]
     disabled, = [button for button in buttons if not button["state"]["enabled"]]
     expanded = muse("tree", match["ref"], "--full", "--format", "json", *target)

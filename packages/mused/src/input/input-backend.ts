@@ -5,10 +5,10 @@ import type {
   Point,
   Rect,
 } from "@mimichunterz/mobileuse-protocol";
-import type { DiscoveredDevice } from "./adb-backend.ts";
+import type { DiscoveredDevice } from "../discovery/device.ts";
+import type { ConnectedApp } from "../session/registry.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
-import type { ConnectedApp } from "./registry.ts";
 
 export interface InputScreen {
   width: number;

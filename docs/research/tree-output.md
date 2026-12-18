@@ -18,7 +18,7 @@ ChartBar@347 click value="40/100": "一季度"
 ChartBar@348 click value="85/100": "二季度"
 ```
 
-[展示实现](../../packages/mused/src/tree-service.ts#L55-L71)按 text、value 顺序只取首个非空字段，并对长文本取前 160 个码点、标出原长度。滚动属性参与节点保留，[元数据输出](../../packages/mused/src/tree-service.ts#L96-L161)未单列 scrollable。本轮实验基线中，单独的 selected、checked、focused、testId 或 ext.gesture 也不构成独立保留条件。应逐项核对这些信息在归约前后是否仍能定位。下文的可逆性以当前 YAML 为基准，完整数据以 [snapshotPath](../commands/tree.md) 为准。
+[展示实现](../../packages/mused/src/tree/tree-service.ts#L50-L66)按 text、value 顺序只取首个非空字段，并对长文本取前 160 个码点、标出原长度。滚动属性参与节点保留，[元数据输出](../../packages/mused/src/tree/tree-service.ts#L91-L158)未单列 scrollable。本轮实验基线中，单独的 selected、checked、focused、testId 或 ext.gesture 也不构成独立保留条件。应逐项核对这些信息在归约前后是否仍能定位。下文的可逆性以当前 YAML 为基准，完整数据以 [snapshotPath](../commands/tree.md) 为准。
 
 ## 与 Codex Computer Use 对照
 
@@ -36,7 +36,7 @@ MobileUse 本地缓存同一页面的 snap_41 重放后有 86 行，包含页面
 
 ## 离线对照
 
-读取六份设备报告内嵌的 `cases[].states`，每个状态使用同一份 full 和 yaml。将 full.tree 作为 roots、沿用原 snapshotId 与报告路径，通过 [serializeTreeYaml](../../packages/mused/src/tree-service.ts#L214) 重放，去除首尾空白后 171 份均一致。按 Unicode 码点计字符，使用 js-tiktoken 1.0.21 的 o200k_base 对每份输出单独编码后求和。报告使用文件名代替绝对路径。样本中有跨版本重复场景，数字用于比较格式。
+读取六份设备报告内嵌的 `cases[].states`，每个状态使用同一份 full 和 yaml。将 full.tree 作为 roots、沿用原 snapshotId 与报告路径，通过 [serializeTreeYaml](../../packages/mused/src/tree/tree-service.ts#L195) 重放，去除首尾空白后 171 份均一致。按 Unicode 码点计字符，使用 js-tiktoken 1.0.21 的 o200k_base 对每份输出单独编码后求和。报告使用文件名代替绝对路径。样本中有跨版本重复场景，数字用于比较格式。
 
 | 报告 | 状态数 | YAML token | 紧凑文本 token |
 |---|---:|---:|---:|
@@ -79,9 +79,9 @@ FilledButton@861+37 click:
 
 ### 复现实验
 
-本机同级 `test_learn` 下使用 Signal-Android 的 `benchmark/signal-perf-29/{validation/live,live}`、wikipedia-ios 与 IceCubesApp 的 `mobileuse-ios-review.html`。另取本仓库 Android、iOS 16.0 与 26.5、Flutter iOS 26.5 验收报告，共 146 份。将每份完整 JSON 的 tree 作为 roots，用报告内的路径和编号重放 [serializeTreeYaml](../../packages/mused/src/tree-service.ts#L214)，忽略首尾空白后均与存档一致。
+本机同级 `test_learn` 下使用 Signal-Android 的 `benchmark/signal-perf-29/{validation/live,live}`、wikipedia-ios 与 IceCubesApp 的 `mobileuse-ios-review.html`。另取本仓库 Android、iOS 16.0 与 26.5、Flutter iOS 26.5 验收报告，共 146 份。将每份完整 JSON 的 tree 作为 roots，用报告内的路径和编号重放 [serializeTreeYaml](../../packages/mused/src/tree/tree-service.ts#L195)，忽略首尾空白后均与存档一致。
 
-按 [buildDisplayTree](../../packages/mused/src/tree-compression.ts#L264) 得到展示节点集合，再加入其显式引用的遮挡者 byId。从完整树后序遍历，若子树包含集合成员则记为一条有效分支。以下只统计当前未展示节点，数量按快照内节点累计。手势、状态等本已被遗漏的节点须先单独校验，本实验用于比较候选范围，不是分类准确率。
+按 [buildDisplayTree](../../packages/mused/src/tree/tree-compression.ts#L263) 得到展示节点集合，再加入其显式引用的遮挡者 byId。从完整树后序遍历，若子树包含集合成员则记为一条有效分支。以下只统计当前未展示节点，数量按快照内节点累计。手势、状态等本已被遗漏的节点须先单独校验，本实验用于比较候选范围，不是分类准确率。
 
 | 样本 | 全树中未展示的候选 | 位于有效路径 | 进一步筛选 |
 |---|---:|---:|---|
@@ -93,10 +93,10 @@ FilledButton@861+37 click:
 
 ### Android View
 
-布局声明位置、控件实现类和默认展示价值需要分别判断。当前 [ViewProvider](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewProvider.kt#L296-L304) 用 View ID 的资源条目名填充 `testId`，没有记录布局来源。[mused](../../packages/mused/src/tree-compression.ts#L56-L111) 对可见节点保留页面根、跨框架边界、有效内容和交互等信息，单独的 `testId` 不触发保留。
+布局声明位置、控件实现类和默认展示价值需要分别判断。当前 [ViewProvider](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewProvider.kt#L296-L304) 用 View ID 的资源条目名填充 `testId`，没有记录布局来源。[mused](../../packages/mused/src/tree/tree-compression.ts#L56-L111) 对可见节点保留页面根、跨框架边界、有效内容和交互等信息，单独的 `testId` 不触发保留。
 
 - [API 29](https://developer.android.com/sdk/api_diff/29/changes/android.view.View) 起可读取 [View.getSourceLayoutResId()](https://developer.android.com/reference/android/view/View#getSourceLayoutResId())。AOSP [View 构造函数](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-10.0.0_r1/core/java/android/view/View.java#L5200-L5215) 在调试属性开关外记录来源。[ResourcesImpl](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-10.0.0_r1/core/java/android/content/res/ResourcesImpl.java#L1305-L1310) 对空属性集和非系统 XML 解析器返回 `ID_NULL`（0）。API 26–28 或返回 0 时，来源记为未知。系统本身也使用 [XML 布局](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/res/res/layout/screen_simple.xml#L24-L42)，[应用与依赖库会合并资源](https://developer.android.com/studio/projects/android-library#Considerations)，区分宿主与依赖 XML 还需该构建变体的资源来源记录。
-- [B05](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/DemoCases.kt#L249-L255) 直接用 Kotlin 创建六层 `FrameLayout`。Signal v8.39.2 的 [chatHost](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/app/src/main/java/org/thoughtcrime/securesms/conversation/v2/ConversationFragment.kt#L1042-L1051) 同样由代码创建，承担 Fragment 根和层叠布局。两例都没有 XML 来源，[现有测试](../../packages/mused/src/tree-service.test.ts#L79-L98)要求折叠六层包装，页面根则要保留。
+- [B05](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/DemoCases.kt#L249-L255) 直接用 Kotlin 创建六层 `FrameLayout`。Signal v8.39.2 的 [chatHost](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/app/src/main/java/org/thoughtcrime/securesms/conversation/v2/ConversationFragment.kt#L1042-L1051) 同样由代码创建，承担 Fragment 根和层叠布局。两例都没有 XML 来源，[现有测试](../../packages/mused/src/tree/tree-service.test.ts#L85-L108)要求折叠六层包装，页面根则要保留。
 - Signal 本机历史样本 `benchmark/signal-perf-29/validation/live/A-bottom.{json,yaml}`（`snap_777`）中，Decor 下 AppCompat 外层的 `@271081` 与页面根 `@271093` 都是全屏、无 testId、无动作的 `android.widget.FrameLayout`，后者由 `pages[].children[].rootId` 标识。同一快照中，9 个[发出消息的 FrameLayout](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/app/src/main/res/layout/v2_conversation_item_text_only_outgoing.xml#L34-L69) 和 8 个[收到消息的自定义 ShrinkWrapLinearLayout](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/app/src/main/res/layout/v2_conversation_item_text_only_incoming.xml#L90-L106) 均由应用 XML 声明，带 `conversation_item_body_wrapper`，默认 YAML 未显示这些容器。例如 `@271418` 折叠后保留正文 `@271419`。历史样本未采集布局来源 ID，来源判断依据源码和层级对照。
 
 建议遵循 [ADR 0003](../adr/0003-preserve-ui-node-structure.md) 保留完整结构。若需验证开发者声明的位置，可在 Debug 构建中核对 XML 合并来源，对代码创建的 View 另行记录创建位置。布局来源只辅助定位，默认折叠仍按页面边界与节点语义判断。
@@ -142,7 +142,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 
 ## 正式实现回归
 
-同一批 197 份快照通过 [buildDisplayTree](../../packages/mused/src/tree-compression.ts#L264) 回放后，原有 3,640 个展示节点全部保留。新增 38 个重复分组、162 个有独立手势的节点和 2 个仅凭勾选状态保留的节点。其中 126 个手势为 `unknown`，采集器确认存在手势但未解析出具体类型，不能据此推断可点击。
+同一批 197 份快照通过 [buildDisplayTree](../../packages/mused/src/tree/tree-compression.ts#L263) 回放后，原有 3,640 个展示节点全部保留。新增 38 个重复分组、162 个有独立手势的节点和 2 个仅凭勾选状态保留的节点。其中 126 个手势为 `unknown`，采集器确认存在手势但未解析出具体类型，不能据此推断可点击。
 
 使用 `o200k_base` 逐份计算同一版输出，`--format yaml` 为 80,726 token，默认紧凑文本为 61,279 token，减少 24.1%。本轮包含手势和状态修复。上一节的 23.8% 源自原型与旧基线的对照。
 
@@ -152,7 +152,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 
 ### 为什么单独存放 pages
 
-[最初的页面归属设计](https://github.com/MimicHunterZ/MobileUse/blob/5531d14b3cf8c24def3313fccfe70af125a33f81/docs/commands/tree.md#L197-L201)将控制器和视图分开编号。控制器没有独立的屏幕矩形、裁剪范围和遮挡关系。控制器引用标识对象，`rootId` 指向同一份快照中的视图，便于按页面展开。最初也考虑过用控制器引用检查对象和定位源码。当前 [tree 查询](../../packages/mused/src/tree-service.ts#L40)按页面根展开 UI 子树。
+[最初的页面归属设计](https://github.com/MimicHunterZ/MobileUse/blob/5531d14b3cf8c24def3313fccfe70af125a33f81/docs/commands/tree.md#L197-L201)将控制器和视图分开编号。控制器没有独立的屏幕矩形、裁剪范围和遮挡关系。控制器引用标识对象，`rootId` 指向同一份快照中的视图，便于按页面展开。最初也考虑过用控制器引用检查对象和定位源码。当前 [tree 查询](../../packages/mused/src/tree/tree-service.ts#L40)按页面根展开 UI 子树。
 
 [Android](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/PageCollector.kt)递归收集 Activity 和已添加、未隐藏的 AndroidX Fragment，Fragment 根需挂载且可见。两端均保留有有效子页但自身没有根锚点的容器。[iOS](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift#L243)分别取当前 Tab、导航栈顶、普通子控制器，并追加直接呈现的模态页。页面父子关系和 View 包含关系可不同。
 
@@ -164,7 +164,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 | Wikipedia 探索首页 | 12 个控制器中 7 个为卡片，5 个根标为 hidden，另外 2 个根未标隐藏。业务源码 ExploreViewController.swift 第 709–717 行对每张卡片调用 addChild | 默认页面摘要应区分隐藏项。卡片内容在 UI 树中保留，重复的页面入口可分组 |
 | IceCubes 视频流初始及滚动后 | 5 个根的矩形均为 1206 × 2622，依次覆盖 175、175、171、171、170 个有动作的节点，含隐藏与视口外项。首屏 Tab 和导航容器分别额外覆盖 2 个 Tab 按钮和 1 个按钮，三者均未标记 visibility | 相同矩形不能用于判定子树等价。只保留最内层入口会缩小按页展开的范围 |
 
-当前[压缩逻辑](../../packages/mused/src/tree-compression.ts#L75)将页面根作为锚点，[文本](../../packages/mused/src/tree-text.ts#L149)直接遍历原始页面。建议保留完整归属关系与原引用，默认摘要突出当前内容、模态和独立分支。框架容器可合并显示，需保留访问外层操作的入口。隐藏根若仍有独立展示的子页，应单独检查子页。禁止仅依赖类名、面积或固定深度判定是否为业务页面。
+当前[压缩逻辑](../../packages/mused/src/tree/tree-compression.ts#L75)将页面根作为锚点，[文本](../../packages/mused/src/tree/tree-text.ts#L149)直接遍历原始页面。建议保留完整归属关系与原引用，默认摘要突出当前内容、模态和独立分支。框架容器可合并显示，需保留访问外层操作的入口。隐藏根若仍有独立展示的子页，应单独检查子页。禁止仅依赖类名、面积或固定深度判定是否为业务页面。
 
 ### 触屏输入与动作的对应关系
 
@@ -209,7 +209,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 
 ### 页面引用回放
 
-从本仓库 6 份验收 HTML 读取 171 份完整快照，另取 Wikipedia 4 份、IceCubes 2 份和 Signal 20 份。将 `tree` 作为 `roots` 传入 [buildDisplayTree](../../packages/mused/src/tree-compression.ts#L211)，用 [subtree](../../packages/mused/src/tree-service.ts#L39) 逐个检查 335 个页面引用均指向原根。比较两种页面摘要时，只改变展示入口，保留原始归属树。
+从本仓库 6 份验收 HTML 读取 171 份完整快照，另取 Wikipedia 4 份、IceCubes 2 份和 Signal 20 份。将 `tree` 作为 `roots` 传入 [buildDisplayTree](../../packages/mused/src/tree/tree-compression.ts#L263)，用 [subtree](../../packages/mused/src/tree/tree-service.ts#L39) 逐个检查 335 个页面引用均指向原根。比较两种页面摘要时，只改变展示入口，保留原始归属树。
 
 - 只显示末级页面时，原本能从至少一个页面进入的已展示动作节点有 44 个不再被任何摘要入口覆盖。其中 Wikipedia 首页 19 个、文章页 11 个，IceCubes 两份各 5 个，两版原生 iOS 报告各 2 个。全局 UI 树仍可查到这些节点。
 - 对照方案标记已展示节点中具有动作、文字、值、标签、提示、测试标识、滚动、选中、焦点、勾选字段、手势或 blocked 的节点。隐藏根没有标记内容时提升其子页。仅当原始与归约后均只有一个子页、两根都展示、子根位于父根子树内且标记集合相同时，折叠父入口。重新以摘要锚点压缩，校验原标记节点、动作引用顺序、按页可达的标记集合及保留引用的根对象。

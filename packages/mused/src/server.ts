@@ -11,7 +11,6 @@ import {
   DaemonMethod,
   type DaemonStatusResult,
   type DaemonStopResult,
-  DEFAULT_TREE_FORMAT,
   type DevicesListResult,
   EmptyParamsSchema,
   type FindParams,
@@ -30,8 +29,6 @@ import {
   type LockView,
   PROTOCOL_VERSION,
   type RpcRequest,
-  SdkMethod,
-  SdkModule,
   type TreeGetJsonResult,
   type TreeGetParams,
   TreeGetParamsSchema,
@@ -40,28 +37,20 @@ import {
   validateSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { AdbBackend, type DeviceDiscoveryBackend } from "./adb-backend.ts";
-import { AppLink } from "./app-link.ts";
 import { MUSED_VERSION } from "./client.ts";
+import { AdbBackend, type DeviceDiscoveryBackend } from "./discovery/adb-backend.ts";
+import { SimctlBackend } from "./discovery/simctl-backend.ts";
 import { parseDurationMs } from "./duration.ts";
-import { findNodes } from "./find.ts";
-import { InputRouter } from "./input-router.ts";
+import { InputRouter } from "./input/input-router.ts";
+import { SnapshotResolver } from "./input/snapshot-resolver.ts";
 import { LockManager } from "./lock-manager.ts";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
-import { type ConnectedApp, Registry, requireForeground } from "./registry.ts";
-import { SimctlBackend } from "./simctl-backend.ts";
-import { SnapshotResolver } from "./snapshot-resolver.ts";
-import {
-  serializeTreeJson,
-  serializeTreeText,
-  serializeTreeYaml,
-  type TreeSnapshot,
-} from "./tree-service.ts";
+import { AppLink } from "./session/app-link.ts";
+import { Registry } from "./session/registry.ts";
+import { SnapshotQuery } from "./snapshot/snapshot-query.ts";
 
 const daemonMethods = Object.values(DaemonMethod);
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
-/** Leaves room for the SDK's TIMEOUT error to reach the CLI before the CLI's own deadline fires. */
-const SDK_TIMEOUT_MARGIN_MS = 200;
 
 function parseParams<T>(
   schema: Parameters<typeof validateSchema>[0],
@@ -103,6 +92,7 @@ export class MusedServer {
   public readonly locks: LockManager;
   public readonly appLink: AppLink;
 
+  private readonly snapshotQuery: SnapshotQuery;
   private readonly input: InputRouter;
   private readonly onStopRequested?: () => void;
   private server?: Server;
@@ -120,6 +110,7 @@ export class MusedServer {
       daemonVersion: MUSED_VERSION,
       simulators,
     });
+    this.snapshotQuery = new SnapshotQuery(this.locks, this.registry, this.appLink);
     this.input = new InputRouter(
       this.locks,
       this.registry,
@@ -313,7 +304,7 @@ export class MusedServer {
       case DaemonMethod.TREE_GET: {
         const params = parseParams<TreeGetParams>(TreeGetParamsSchema, req.params, method);
         const timeoutMs = req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
-        return this.handleTreeGet(params, timeoutMs, signal);
+        return this.snapshotQuery.tree(params, timeoutMs, signal);
       }
 
       case DaemonMethod.INPUT: {
@@ -340,115 +331,11 @@ export class MusedServer {
       case DaemonMethod.FIND: {
         const params = parseParams<FindParams>(FindParamsSchema, req.params, method);
         const timeoutMs = req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
-        return this.handleFind(params, timeoutMs, signal);
+        return this.snapshotQuery.find(params, timeoutMs, signal);
       }
 
       case undefined:
         throw new RpcProtocolError("UNSUPPORTED", `Unknown mused method: ${req.method}`);
     }
-  }
-
-  /** Validates & renews the lock, then runs `fn` on the device queue with the resolved app. */
-  private withApp<T>(
-    params: { lock?: string; device?: string; app?: string },
-    signal: AbortSignal,
-    fn: (app: ConnectedApp) => Promise<T>,
-  ): Promise<T> {
-    return this.locks.enqueueLocked(params, signal, async (deviceId, checkActive) => {
-      let app: ConnectedApp;
-      try {
-        app = this.registry.resolveApp(deviceId, params.app);
-      } catch (err) {
-        if (err instanceof RpcProtocolError && err.code === "NOT_FOUND") {
-          await this.appLink.scanApps(deviceId);
-          checkActive();
-          app = this.registry.resolveApp(deviceId, params.app);
-        } else {
-          throw err;
-        }
-      }
-      const uiModule = app.hello.modules.find((m) => m.name === SdkModule.UI.NAME);
-      if (!uiModule?.methods.includes(SdkModule.UI.GET_TREE)) {
-        throw new RpcProtocolError(
-          "UNSUPPORTED",
-          `App ${app.appId} does not declare ${SdkMethod.UI_GET_TREE} capability`,
-        );
-      }
-      return fn(app);
-    });
-  }
-
-  private capture(
-    app: ConnectedApp,
-    timeoutMs: number,
-    signal: AbortSignal,
-  ): Promise<TreeSnapshot> {
-    requireForeground(app);
-    return this.registry.snapshotStore(app).refresh(app.connection, signal, (requestId, onSent) =>
-      app.connection.request(
-        SdkMethod.UI_GET_TREE,
-        { includeHidden: true },
-        {
-          requestId: app.hello.sdk.platform === "android" ? requestId : undefined,
-          timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS),
-          signal,
-          onSent,
-        },
-      ),
-    );
-  }
-
-  private async handleTreeGet(
-    params: TreeGetParams,
-    timeoutMs: number,
-    signal: AbortSignal,
-  ): Promise<TreeGetYamlResult | TreeGetTextResult | TreeGetJsonResult> {
-    const { rootId, depth } = params;
-    const full = params.full === true;
-    const format = params.format ?? DEFAULT_TREE_FORMAT;
-
-    return this.withApp(params, signal, async (app) => {
-      const {
-        raw: tree,
-        snapshotId,
-        snapshotPath,
-      } = rootId === undefined
-        ? await this.capture(app, timeoutMs, signal)
-        : this.registry.snapshotStore(app).resolve(app.connection, rootId);
-      const options = { full, depth, explicitRoot: rootId !== undefined, snapshotPath };
-      if (format === "json")
-        return { ...serializeTreeJson(snapshotId, tree, options), snapshotPath };
-      return {
-        snapshotId,
-        snapshotPath,
-        ...(format === "text"
-          ? { text: serializeTreeText(snapshotId, tree, options) }
-          : { yaml: serializeTreeYaml(snapshotId, tree, options) }),
-        ...(tree.truncated ? { truncated: true } : {}),
-      };
-    });
-  }
-
-  private async handleFind(
-    params: FindParams,
-    timeoutMs: number,
-    signal: AbortSignal,
-  ): Promise<FindResult> {
-    if (
-      params.text === undefined &&
-      params.className === undefined &&
-      params.testId === undefined
-    ) {
-      throw new RpcProtocolError(
-        "INVALID_ARGS",
-        "find needs at least one of text, --class or --id",
-      );
-    }
-    return this.withApp(params, signal, async (app) => {
-      const { raw, snapshotId, snapshotPath } =
-        this.registry.snapshotStore(app).current(app.connection) ??
-        (await this.capture(app, timeoutMs, signal));
-      return { snapshotId, snapshotPath, matches: findNodes(raw, params) };
-    });
   }
 }

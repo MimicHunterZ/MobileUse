@@ -1,37 +1,10 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import type { Platform } from "@mimichunterz/mobileuse-protocol";
-import { AdbInput } from "./adb-input.ts";
-import type { InputBackend } from "./input-backend.ts";
+import { AdbInput } from "../input/adb-input.ts";
+import type { InputBackend } from "../input/input-backend.ts";
+import type { DeviceWatch, DiscoveredDevice, DiscoveredSocket, ForwardHandle } from "./device.ts";
 
 const execFileAsync = promisify(execFile);
-
-export interface DiscoveredDevice {
-  id: string;
-  platform: Platform;
-  transportId?: string;
-  model: string;
-  osVersion: string;
-  state: "online" | "offline" | "unauthorized";
-}
-
-export interface DiscoveredSocket {
-  deviceId: string;
-  socketName: string;
-  pid: number;
-}
-
-export interface ForwardHandle {
-  deviceId: string;
-  socketName: string;
-  host: string;
-  port: number;
-  close(): Promise<void>;
-}
-
-export interface DeviceWatch {
-  close(): void;
-}
 
 export interface DeviceDiscoveryBackend {
   readonly input?: InputBackend;

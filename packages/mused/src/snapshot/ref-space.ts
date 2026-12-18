@@ -17,7 +17,7 @@ import {
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { mapTree } from "./tree-walk.ts";
+import { mapTree } from "../tree/tree-walk.ts";
 
 interface SnapshotRange {
   /** Connection that produced the snapshot; a reconnect (e.g. App restart) invalidates it. */

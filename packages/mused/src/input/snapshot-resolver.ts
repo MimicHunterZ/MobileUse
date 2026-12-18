@@ -5,15 +5,15 @@ import type {
   UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { ConnectedApp, Registry } from "./registry.ts";
+import type { ConnectedApp, Registry } from "../session/registry.ts";
+import type { TreeSnapshot } from "../tree/tree-service.ts";
+import { walkTree } from "../tree/tree-walk.ts";
 import type {
   ResolvedTarget,
   TargetGeometry,
   TargetResolver,
   TouchShape,
 } from "./target-resolver.ts";
-import type { TreeSnapshot } from "./tree-service.ts";
-import { walkTree } from "./tree-walk.ts";
 
 export class SnapshotResolver implements TargetResolver {
   private readonly indexes = new WeakMap<TreeSnapshot, SnapshotIndex>();

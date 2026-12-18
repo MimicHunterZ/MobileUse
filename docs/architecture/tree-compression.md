@@ -9,9 +9,9 @@
 | 环节 | 责任与入口 |
 |---|---|
 | SDK 采集 | [快照内核](ui-snapshot.md)和 [Flutter 采集器](flutter.md)组装已构建节点，提供动作、状态、角色、几何、挂载及遮挡证据。节点字段见 [RawNode](../../protocol/schema/ui.ts)。 |
-| 冻结与查询 | [server.ts](../../packages/mused/src/server.ts#L343-L392) 刷新时请求包含隐藏节点的树。[SnapshotStore](../../packages/mused/src/snapshot-store.ts) 发布快照时先按全量、不限深保存 JSON。按引用查询从当前完整树选根，沿用编号、快照 ID 和文件路径。 |
-| 结构归约 | `mused` 的 [buildDisplayTree](../../packages/mused/src/tree-compression.ts#L264) 读取 `UiGetTreeResult` 及 `explicitRoot`、`full`、`depth`，输出 `DisplayNode[]`。每项包含原节点、展示子节点、计数及整层遮挡折叠标记。 |
-| 输出 | [YAML](../../packages/mused/src/tree-service.ts#L214) 和 [JSON](../../packages/mused/src/tree-service.ts#L351) 共用展示树。[紧凑文本](../../packages/mused/src/tree-text.ts)也使用同一展示树。CLI 负责参数和输出。 |
+| 冻结与查询 | [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 刷新时请求包含隐藏节点的树。[SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts) 发布快照时先按全量、不限深保存 JSON。按引用查询从当前完整树选根，沿用编号、快照 ID 和文件路径。 |
+| 结构归约 | `mused` 的 [buildDisplayTree](../../packages/mused/src/tree/tree-compression.ts#L263) 读取 `UiGetTreeResult` 及 `explicitRoot`、`full`、`depth`，输出 `DisplayNode[]`。每项包含原节点、展示子节点、计数及整层遮挡折叠标记。 |
+| 输出 | [YAML](../../packages/mused/src/tree/tree-service.ts#L195) 和 [JSON](../../packages/mused/src/tree/tree-service.ts#L241) 共用展示树。[紧凑文本](../../packages/mused/src/tree/tree-text.ts)也使用同一展示树。CLI 负责参数和输出。 |
 
 将归约独立成可离线调用的 TypeScript 纯函数。它只依赖冻结数据和查询参数，不调用平台 SDK、读取实时对象、修改原树或分配新编号。SDK 传输量不随展示压缩而改变。按 [ADR 0003](../adr/0003-preserve-ui-node-structure.md) 保留所有已采集节点供 `find`、显式展开和完整文件使用。
 
@@ -27,13 +27,13 @@
 
 ### 页面摘要
 
-[页面摘要](../../packages/mused/src/tree-pages.ts)在分组后、限深前生成。完整页面树仍提供全部 UI 锚点。隐藏根退出摘要时，独立子页提升到最近保留的上级。被遮挡或隐藏的祖先可能使归约提前结束，未找齐锚点时再检查跳过的分支。
+[页面摘要](../../packages/mused/src/tree/tree-pages.ts)在分组后、限深前生成。完整页面树仍提供全部 UI 锚点。隐藏根退出摘要时，独立子页提升到最近保留的上级。被遮挡或隐藏的祖先可能使归约提前结束，未找齐锚点时再检查跳过的分支。
 
 仅在框架容器只有一个直接子页、双方都未标记模态且两个根都可定位时，才比较展示树的遍历区间。子区间必须嵌套在父区间内，且两者的内容节点计数相同。动作、文本、标识、角色、状态、手势和遮挡等信息会阻止错误折叠。没有容器标记的旧快照保留原有名称。`--full` 使用原始页面树。
 
 ## 可见性、计数与深度
 
-以下为[现行归约逻辑](../../packages/mused/src/tree-compression.ts#L131-L256)及后续实现须保持的边界。所有数量只统计已采集内容，未构建的懒加载项不计入。
+以下为[现行归约逻辑](../../packages/mused/src/tree/tree-compression.ts#L131-L256)及后续实现须保持的边界。所有数量只统计已采集内容，未构建的懒加载项不计入。
 
 | 情况 | 行为与计数 |
 |---|---|
@@ -58,7 +58,7 @@
 
 ### 业务与语义节点
 
-[现行保留条件](../../packages/mused/src/tree-compression.ts#L56-L111)满足任一即可。判断发生在可见性处理之后。
+[现行保留条件](../../packages/mused/src/tree/tree-compression.ts#L56-L111)满足任一即可。判断发生在可见性处理之后。
 
 - 节点有动作，或有非空 `text`、`value`、`label`、`hint`。无文字的图标可以由动作或无障碍描述保留。
 - 节点具有独立状态（显式 `checked`、已选中或已聚焦），或 `ext.gesture` 为独立手势绑定。内部 `physicalButtonPress` 不单独保留节点。
@@ -97,7 +97,7 @@
 
 ## 重复分组
 
-[重复分组检测](../../packages/mused/src/tree-groups.ts)只补回因折叠而丢失的分组。先确定不可折叠的节点，再在完整树上计算候选。比较期间保持初始保留集合不变，避免遍历顺序影响匹配。
+[重复分组检测](../../packages/mused/src/tree/tree-groups.ts)只补回因折叠而丢失的分组。先确定不可折叠的节点，再在完整树上计算候选。比较期间保持初始保留集合不变，避免遍历顺序影响匹配。
 
 1. **计算有效分支**。一条原始子分支只要含一个已保留节点就有效。自底向上跳过空分支和未保留的单分支包装，视口外节点只传递仍展示的后代。原有保留节点始终构成边界。其余有至少两条有效分支的节点作为分叉候选。
 2. **确定同级范围**。在上一步的树中，同一个直接父节点下的候选才互相比较。父节点可以是保留节点或另一处分叉。不得跨页面、窗口或既有业务组匹配。
@@ -159,7 +159,7 @@ Stack @4745
 2. `disabled`、`checked` 或 `unchecked`、`selected`、`focused`。全量视图还显示 `hidden`、`offscreen` 及方向。
 3. SDK 动作序列、遮挡关系和计数。计数顺序为 `folded`、`hidden`、`below`、`above`、`left`、`right`、`offscreen`、`deeper`、`nodes`。
 
-[当前文本序列化](../../packages/mused/src/tree-service.ts#L96-L193)取首个非空 `text` 或 `value`。有子节点时用 `text="…"`，普通叶节点用冒号后的双引号字符串，无文字时只列节点。整层遮挡折叠时不输出叶节点标量。标识、描述和提示不充当正文。现有 YAML 单个文本字段超过 160 个 Unicode 码点时在前 160 个后追加 `…(len=N)`，全文见完整 JSON。
+[当前文本序列化](../../packages/mused/src/tree/tree-service.ts#L59-L193)取首个非空 `text` 或 `value`。有子节点时用 `text="…"`，普通叶节点用冒号后的双引号字符串，无文字时只列节点。整层遮挡折叠时不输出叶节点标量。标识、描述和提示不充当正文。现有 YAML 单个文本字段超过 160 个 Unicode 码点时在前 160 个后追加 `…(len=N)`，全文见完整 JSON。
 
 JSON 保持结构化字段和计数。紧凑文本的公共属性、遮挡简写及标点规则不改变 YAML 语法、JSON 字段或完整文件。格式入口和示例见[命令输出](../commands/tree.md#4-输出格式)。
 
@@ -227,10 +227,10 @@ DecorView @6440 +1 hidden
 
 ## 实现与验收
 
-1. **固定基线**。在同一份完整 JSON 上对照[树服务测试](../../packages/mused/src/tree-service.test.ts)和[设备验收](ui-snapshot.md#7-设备验收)。覆盖显式隐藏根、视口外后代提升、禁用链、跨框架挂载、页面根、遮挡整层、局部查询和限深。核对查询前后的快照 ID、文件内容和引用不变。
+1. **固定基线**。在同一份完整 JSON 上对照[树服务测试](../../packages/mused/src/tree/tree-service.test.ts)和[设备验收](ui-snapshot.md#7-设备验收)。覆盖显式隐藏根、视口外后代提升、禁用链、跨框架挂载、页面根、遮挡整层、局部查询和限深。核对查询前后的快照 ID、文件内容和引用不变。
 2. **验证结构**。先在不限深视图移除新增分组并按序提升子节点，逐项核对原节点编号、父子关系、兄弟顺序、独立动作、文本来源与遮挡关系。检查非 `folded` 计数总量及其新归属。再按新层级验证 `deeper`。不能用限深后行数相等代替结构验证。
 3. **验证序列化**。从紧凑文本反向展开公共属性和遮挡编号，与同次逐行结果逐字段比较。覆盖同名异来源、同类缺字段、动作顺序不同、单实例、局部查询、同一遮挡者的不同推断标记、正文中的特殊字符和长文本。用同一批样本分别统计结构变化和排版变化。
 4. **核对回归案例**。Signal 的图片引用和投票选项保持独立，表情与数量归属正确。Wikipedia 保留两张外层卡片，重合的底栏视图不重复展开。IceCubes 列表项保持分组。SwiftUI 的 `layers` 在两个系统版本都恢复三组叠放按钮。Flutter 商品卡片不重复补入行列，Android B05 不恢复六层纯包装。样本编号和实验口径见[分组实验](../research/tree-output.md#重复分组离线实验)。
-5. **核对接口**。[CLI](../../packages/cli/src/index.ts#L353-L401) 参数与[守护进程协议](../../protocol/schema/daemon.ts#L156-L230)一致。CLI 和 `tree.get` 共用协议中的 `DEFAULT_TREE_FORMAT`，缺省为 `text`。紧凑文本通过 `TreeGetTextResult.text` 返回。通过 `@ref` 切换格式时复用快照，不额外采集。
+5. **核对接口**。[CLI](../../packages/cli/src/commands/tree.ts) 参数与[守护进程协议](../../protocol/schema/daemon.ts#L156-L230)一致。CLI 和 `tree.get` 共用协议中的 `DEFAULT_TREE_FORMAT`，缺省为 `text`。紧凑文本通过 `TreeGetTextResult.text` 返回。通过 `@ref` 切换格式时复用快照，不额外采集。
 
 本轮不改变 SDK 消息、引用生命周期、点击行为或跨快照差量。独立的布局路径入口及仅有标识时是否进一步保留节点仍待确认。

@@ -2,10 +2,10 @@ import { PassThrough } from "node:stream";
 import { PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { LockManager } from "../lock-manager.ts";
+import type { ConnectedApp } from "../session/registry.ts";
 import type { InputBackend } from "./input-backend.ts";
 import { InputRouter } from "./input-router.ts";
-import { LockManager } from "./lock-manager.ts";
-import type { ConnectedApp } from "./registry.ts";
 import type { TargetResolver } from "./target-resolver.ts";
 
 afterEach(() => {

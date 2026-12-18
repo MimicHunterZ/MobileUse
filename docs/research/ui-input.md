@@ -94,7 +94,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 - 原 Remove 引用返回 `NOT_FOUND`，仍能展开原记录。再次使用原 Move 引用时点击位置右移，重采得到的回调序列为 `move remove move`，底层按钮和替代按钮均未触发。重采与重启 App 后分别核对旧引用返回 `STALE_REF`。
 - 通过 adb 转发直接连接两个版本的真实 SDK。连续两次采集得到相同局部编号，使用前一次采集 ID 定位返回 `STALE_REF`。取消定位后仍能使用当前采集，再建立另一连接抢占会话，沿用原采集 ID 定位被拒绝，重采后恢复。
 - API 26 安装接入前的旧版示例，`find` 能找到 A15 递增按钮。按引用操作返回 `UNSUPPORTED` 和 `not_sent`，重采计数仍为 0。
-- [编号回归](../../packages/mused/src/discovery-refs-find.test.ts)用构造的完整树复现 [#38](https://github.com/MimicHunterZ/MobileUse/issues/38) 的同号节点，另覆盖页面与根重号。搜索保留原行为，目标或依赖的窗口根有编号冲突时仅阻止相关点击。
+- [编号回归](../../packages/mused/src/snapshot/discovery-refs-find.test.ts)用构造的完整树复现 [#38](https://github.com/MimicHunterZ/MobileUse/issues/38) 的同号节点，另覆盖页面与根重号。搜索保留原行为，目标或依赖的窗口根有编号冲突时仅阻止相关点击。
 
 ## Android 遮挡与多窗口验证
 

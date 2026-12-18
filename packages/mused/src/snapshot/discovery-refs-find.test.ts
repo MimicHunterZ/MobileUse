@@ -17,20 +17,20 @@ import { assertSnapshotIntegrity } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   type DeviceDiscoveryBackend,
-  type DiscoveredSocket,
   parseDeviceLines,
   TrackDevicesParser,
-} from "./adb-backend.ts";
-import { AdbInput, keyboardRegions, supportsMotionEvents } from "./adb-input.ts";
+} from "../discovery/adb-backend.ts";
+import type { DiscoveredSocket } from "../discovery/device.ts";
+import { AdbInput, keyboardRegions, supportsMotionEvents } from "../input/adb-input.ts";
+import { SnapshotIndex, SnapshotResolver } from "../input/snapshot-resolver.ts";
+import { selectTapPoint } from "../input/tap-point.ts";
+import type { TargetResolver } from "../input/target-resolver.ts";
+import { resolveMusePaths } from "../paths.ts";
+import { MusedServer } from "../server.ts";
+import { Registry } from "../session/registry.ts";
+import { normalizeTreeToPixels } from "../tree/tree-units.ts";
 import { findNodes } from "./find.ts";
-import { resolveMusePaths } from "./paths.ts";
 import { RefSpace } from "./ref-space.ts";
-import { Registry } from "./registry.ts";
-import { MusedServer } from "./server.ts";
-import { SnapshotIndex, SnapshotResolver } from "./snapshot-resolver.ts";
-import { selectTapPoint } from "./tap-point.ts";
-import type { TargetResolver } from "./target-resolver.ts";
-import { normalizeTreeToPixels } from "./tree-units.ts";
 
 const screen = {
   width: 1080,

@@ -16,15 +16,15 @@ import {
   type SessionWelcomeParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
+import type { DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
 import type {
-  DeviceDiscoveryBackend,
   DeviceWatch,
   DiscoveredDevice,
   DiscoveredSocket,
   ForwardHandle,
-} from "./adb-backend.ts";
+} from "../discovery/device.ts";
+import type { SimctlBackend } from "../discovery/simctl-backend.ts";
 import type { ConnectedApp, Registry } from "./registry.ts";
-import type { SimctlBackend } from "./simctl-backend.ts";
 
 const SIMULATOR_HOST = "127.0.0.1";
 const HELLO_TIMEOUT_MS = 5000;

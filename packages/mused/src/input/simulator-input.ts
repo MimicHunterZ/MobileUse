@@ -4,11 +4,11 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { DeviceKey, Point } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { DiscoveredDevice } from "./adb-backend.ts";
+import type { DiscoveredDevice } from "../discovery/device.ts";
+import type { ConnectedApp } from "../session/registry.ts";
 import type { InputBackend, InputScreen, SendKey } from "./input-backend.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
-import type { ConnectedApp } from "./registry.ts";
 
 const exec = promisify(execFile);
 const helper = fileURLToPath(new URL("./muse-indigo", import.meta.url));

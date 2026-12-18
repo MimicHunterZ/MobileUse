@@ -7,10 +7,10 @@ import {
   type SessionHelloParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { expect, it } from "vitest";
+import { MUSED_VERSION } from "../client.ts";
+import { AppLink, resolveSession } from "../session/app-link.ts";
+import { Registry } from "../session/registry.ts";
 import { AdbBackend } from "./adb-backend.ts";
-import { AppLink, resolveSession } from "./app-link.ts";
-import { MUSED_VERSION } from "./client.ts";
-import { Registry } from "./registry.ts";
 import { parseRunningApps, parseSimulators, SimctlBackend } from "./simctl-backend.ts";
 
 it("lists booted iOS devices by UDID, runtime version and model, independent of custom names", () => {

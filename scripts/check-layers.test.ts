@@ -12,6 +12,22 @@ import { createParser } from "./native-parser.ts";
 describe("workspace layers", () => {
   const cli = "@mimichunterz/mobileuse";
   const rpc = "packages/rpc/src/connection.ts";
+  it("keeps command and daemon implementations independent of their entry points", () => {
+    const command = "packages/cli/src/commands/tree.ts";
+    const query = "packages/mused/src/snapshot/snapshot-query.ts";
+    expect(checkSource(command, 'import type { CliRunResult } from "../index.ts"')).toHaveLength(1);
+    expect(checkSource(command, 'import "../index.js"')).toHaveLength(1);
+    expect(checkSource(command, 'import "../bin"')).toHaveLength(1);
+    expect(checkSource(command, 'import type { CliRunResult } from "../output.ts"')).toEqual([]);
+    expect(checkSource(query, 'import "../session/../server.ts"')).toHaveLength(1);
+    expect(checkSource(query, 'import "../server.js"')).toHaveLength(1);
+    expect(checkSource(query, 'import "../tree/tree-service.ts"')).toEqual([]);
+  });
+  it("keeps offline tree rendering independent of daemon state", () => {
+    const tree = "packages/mused/src/tree/tree-service.ts";
+    expect(checkSource(tree, 'import "../session/registry.ts"')).toHaveLength(1);
+    expect(checkSource(tree, 'export * from "./tree-text.ts"')).toEqual([]);
+  });
   it("checks manifest dependencies as well as source imports", () => {
     expect(checkImport("packages/protocol/package.json", `${cli}-rpc`, 1)).toHaveLength(1);
     expect(checkImport("packages/mused/package.json", `${cli}-rpc`, 1)).toEqual([]);

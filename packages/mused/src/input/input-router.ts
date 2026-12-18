@@ -1,12 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import type { InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { AppLink } from "./app-link.ts";
+import type { LockManager } from "../lock-manager.ts";
+import type { AppLink } from "../session/app-link.ts";
+import { type Registry, requireForeground } from "../session/registry.ts";
 import type { InputBackend, InputScreen } from "./input-backend.ts";
 import { executeInput, type InputExecutionContext, type PreparedInput } from "./input-execution.ts";
 import { prepareGesture } from "./input-gesture.ts";
-import type { LockManager } from "./lock-manager.ts";
-import { type Registry, requireForeground } from "./registry.ts";
 import type { TargetResolver } from "./target-resolver.ts";
 
 export class InputRouter {

@@ -217,9 +217,9 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 [引用点击](../commands/tap.md)从完整树读取[几何证据](ui-input.md#快照几何证据)。Android View 与 Compose 的裁剪、路径和覆盖关系随节点同代发布。关联编号与节点一起换算，区域和路径在发布前统一为屏幕 px。
 
-[Registry](../../packages/mused/src/registry.ts) 按 `<deviceId>/<appId>` 管理 [SnapshotStore](../../packages/mused/src/snapshot-store.ts)。每个实例负责该 App 的刷新、发布、引用查询与失效，内部的 [RefSpace](../../packages/mused/src/ref-space.ts) 管理编号区间和连接归属。
+[Registry](../../packages/mused/src/session/registry.ts) 按 `<deviceId>/<appId>` 管理 [SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts)。每个实例负责该 App 的刷新、发布、引用查询与失效，内部的 [RefSpace](../../packages/mused/src/snapshot/ref-space.ts) 管理编号区间和连接归属。
 
-[server.ts](../../packages/mused/src/server.ts) 对 Android 与 iOS 共用同一条采集路径。出队和应用发现后复核锁与取消状态，确认采集能力和前台状态。已知应用在后台时直接返回 `APP_NOT_FOREGROUND`，不发起采集。
+Android 与 iOS 通过 [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 共用同一条采集路径。出队和应用发现后复核锁与取消状态，确认采集能力和前台状态。已知应用在后台时直接返回 `APP_NOT_FOREGROUND`，不发起采集。
 
 [RPC 连接](../../packages/rpc/src/connection.ts) 将 `ui.getTree` 请求帧写入传输流后，同步通知 `SnapshotStore` 作废旧快照并开始新一代引用。此前的检查、编码或同步写入失败保留原记录。请求发出后即使 SDK 返回同一个 `APP_NOT_FOREGROUND`，旧引用也已失效。
 
