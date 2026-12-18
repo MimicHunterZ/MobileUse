@@ -105,11 +105,13 @@ sequenceDiagram
 
 [SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts) 和 [RefSpace](../../packages/mused/src/snapshot/ref-space.ts) 按[当前快照](ui-snapshot.md#6-引用与快照生命周期)解释编号。限定设备、进程、连接、快照代次和唯一节点，不能只凭展示用的 `snapshotId`。从压缩前的整棵树读取目标、窗口根、关联遮挡者和相关子动作，避免子树视图丢掉上层兄弟。文件只供查阅。
 
+[设备验收](ui-snapshot.md#7-设备验收)检查完整快照中节点和页面编号的唯一性，以及页面根和遮挡者引用的有效性。为保留可查阅的界面信息，`mused` 发布快照前不做全树引用完整性检查。按引用输入时，[定位器](../../packages/mused/src/input/snapshot-resolver.ts)核对目标和本次操作依赖的编号。取舍见 [#38](https://github.com/MimicHunterZ/MobileUse/issues/38#issuecomment-7830434226)。
+
 | 场景 | 行为 |
 |---|---|
 | 无当前快照、旧代次或换连接 | `STALE_REF`。输入不触发首次采集或补采。 |
 | 当前编号不存在、引用指向页面 | 分别返回 `NOT_FOUND`、`INVALID_ARGS`。 |
-| 操作依赖的编号冲突或证据自相矛盾 | `PROTOCOL_MISMATCH`。只拦截相关操作，保留 [#38](https://github.com/MimicHunterZ/MobileUse/issues/38) 的整树发布讨论。 |
+| 操作依赖的编号冲突或证据自相矛盾 | `PROTOCOL_MISMATCH`。只拦截受影响的操作，其他引用仍可使用。 |
 | 连续使用同一份快照 | 布局依据保持冻结，设备约束逐次复核。页面变化可能使原位置对应其他内容。禁止按文字、路径或相似位置改绑。 |
 | 需要新位置 | 主动完整执行 `muse tree`，用新引用继续。已有快照时，`find`、`tree @ref` 都只读旧记录。 |
 | 刷新、断连、重启 | 沿用[引用与文件](../commands/tree.md#2-引用与文件)。输入本身无论成功、失败或超时都不清空快照。 |
