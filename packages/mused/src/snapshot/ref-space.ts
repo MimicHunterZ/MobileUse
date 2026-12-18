@@ -1,21 +1,4 @@
-import {
-  type ActionParams,
-  ActionParamsSchema,
-  checkSchema,
-  type GestureBinding,
-  GestureBindingSchema,
-  type HitPath,
-  HitPathSchema,
-  type Occlusion,
-  OcclusionSchema,
-  type PageNode,
-  type RawNode,
-  type TouchGeometry,
-  TouchGeometrySchema,
-  type TouchWindow,
-  TouchWindowSchema,
-  type UiGetTreeResult,
-} from "@mimichunterz/mobileuse-protocol";
+import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { mapTree } from "../tree/tree-walk.ts";
 
@@ -96,46 +79,21 @@ export class RefSpace {
       if (node.visibility?.kind === "blocked") {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
-      if (node.ext) {
-        const { hitPath, gesture, occlusion, actionParams, touch, window } = node.ext;
-        if (touch !== undefined) {
-          if (!checkSchema<TouchGeometry>(TouchGeometrySchema, touch)) {
-            throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid touch geometry");
-          }
-          if (touch.blockerIds) {
-            out.ext = {
-              ...node.ext,
-              touch: { ...touch, blockerIds: touch.blockerIds.map(toGlobal) },
-            };
-          }
-        }
-        if (window !== undefined && !checkSchema<TouchWindow>(TouchWindowSchema, window)) {
-          throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid touch window");
-        }
-        if (hitPath !== undefined && !checkSchema<HitPath>(HitPathSchema, hitPath)) {
-          throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid hit path");
-        }
-        if (gesture !== undefined && !checkSchema<GestureBinding>(GestureBindingSchema, gesture)) {
-          throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid gesture declaration");
-        }
-        if (
-          actionParams !== undefined &&
-          !checkSchema<ActionParams>(ActionParamsSchema, actionParams)
-        ) {
-          throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid action parameters");
-        }
-        if (occlusion !== undefined) {
-          if (!checkSchema<Occlusion>(OcclusionSchema, occlusion)) {
-            throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid occlusion evidence");
-          }
-          out.ext = {
-            ...out.ext,
-            occlusion: {
-              ...occlusion,
-              blockers: occlusion.blockers.map((b) => ({ ...b, byId: toGlobal(b.byId) })),
-            },
-          };
-        }
+      const { touch, occlusion } = node.ext ?? {};
+      if (touch?.blockerIds) {
+        out.ext = {
+          ...node.ext,
+          touch: { ...touch, blockerIds: touch.blockerIds.map(toGlobal) },
+        };
+      }
+      if (occlusion) {
+        out.ext = {
+          ...out.ext,
+          occlusion: {
+            ...occlusion,
+            blockers: occlusion.blockers.map((b) => ({ ...b, byId: toGlobal(b.byId) })),
+          },
+        };
       }
       if (node.children?.length === 0) out.children = [];
       return out;

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import {
   type AddressInfo,
   createConnection,
@@ -19,7 +19,7 @@ import {
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { assertSnapshotIntegrity } from "@mimichunterz/mobileuse-snapshot-test";
+import { assertSnapshotIntegrity, checkSnapshotView } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   type DeviceDiscoveryBackend,
@@ -34,10 +34,12 @@ import type { TargetResolver } from "../input/target-resolver.ts";
 import { resolveMusePaths } from "../paths.ts";
 import { MusedServer } from "../server.ts";
 import { Registry } from "../session/registry.ts";
+import { serializeTreeJson } from "../tree/tree-service.ts";
 import { normalizeTreeToPixels } from "../tree/tree-units.ts";
 import { findNodes } from "./find.ts";
 import { RefSpace } from "./ref-space.ts";
 import { SnapshotIndex } from "./snapshot-nodes.ts";
+import { SnapshotStore } from "./snapshot-store.ts";
 
 const screen = {
   width: 1080,
@@ -520,39 +522,7 @@ describe("RefSpace", () => {
     );
   });
 
-  it("rejects invalid ext payloads with PROTOCOL_MISMATCH", () => {
-    const invalidExts = [
-      { hitPath: { invalid: true } },
-      { touch: { blockerIds: ["bad"] } },
-      { window: { displayId: 0 } },
-      { gesture: { priority: "default" } },
-      { occlusion: { coverage: "partial", blockers: [] } },
-      { actionParams: "invalid" },
-      { actionParams: { drag: { axis: "diagonal" } } },
-      { actionParams: { drag: { minimumDistance: -1 } } },
-      { actionParams: { drag: { minimumDistance: Number.NaN } } },
-      { actionParams: { drag: { minimumDistance: Number.POSITIVE_INFINITY } } },
-      { actionParams: { swipe: { direction: "sideways" } } },
-      { actionParams: { longClick: { minimumDurationMs: "slow" } } },
-      { actionParams: { longClick: { minimumDurationMs: -10 } } },
-      { actionParams: { longPressDrag: { minimumDurationMs: 100, minimumDistance: -1 } } },
-      { actionParams: { pinch: { minimumDistance: 10 } } },
-      { actionParams: { drag: { axis: "horizontal", direction: "left" } } },
-    ] as unknown as RawNode["ext"][];
-
-    for (const ext of invalidExts) {
-      const space = new RefSpace();
-      space.begin(owner);
-      expect(
-        codeOf(() =>
-          space.globalize({
-            screen,
-            roots: [node(1, { ext })],
-          }),
-        ),
-      ).toBe("PROTOCOL_MISMATCH");
-    }
-
+  it("preserves valid action parameters during renumbering", () => {
     const space = new RefSpace();
     space.begin(owner);
     const valid = space.globalize({
@@ -577,6 +547,63 @@ describe("RefSpace", () => {
       swipe: { direction: "left" },
     });
   });
+});
+
+it("freezes deeply nested gestures in px and reports the SDK path on a failed refresh", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "muse-gestures-"));
+  const [client, server] = duplexPair();
+  const connection = new RpcConnection(client);
+  const sdk = new RpcConnection(server);
+  onTestFinished(() => {
+    connection.close();
+    sdk.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const store = new SnapshotStore(dir, new Set());
+  const capture = (requestId: string, onSent: () => void) =>
+    connection.request(SdkMethod.UI_GET_TREE, {}, { requestId, onSent });
+  const signal = new AbortController().signal;
+  const leaf = { kind: "drag", minimumDistance: 4 };
+  let tree: unknown = leaf;
+  for (let i = 0; i < 6000; i++) {
+    tree = {
+      kind: "sequence",
+      children: [{ kind: "longPress", seconds: 1, maximumDistance: 5 }, tree],
+    };
+  }
+  const extra = { nested: [true, null, { value: "kept" }] };
+  const ext = { gesture: { priority: "default", tree }, extra };
+  sdk.onRequest(
+    () =>
+      ({
+        screen: { ...screen, unit: "pt", scale: 3 },
+        roots: [node(1, { children: [{ ...node(42), ext } as RawNode] })],
+      }) as unknown as JsonValue,
+  );
+  const snapshot = await store.refresh(connection, signal, capture);
+  const saved = JSON.parse(readFileSync(snapshot.snapshotPath, "utf8"));
+  expect(saved.screen.unit).toBe("px");
+  const savedExt = saved.tree[0].children[0].ext;
+  expect(savedExt.extra).toEqual(extra);
+  let current = savedExt.gesture.tree;
+  expect(current.children[0]).toEqual({ kind: "longPress", seconds: 1, maximumDistance: 15 });
+  for (let i = 0; i < 6000; i++) current = current.children[1];
+  expect(current).toEqual({ kind: "drag", minimumDistance: 12 });
+  const view = {
+    ...serializeTreeJson(snapshot.snapshotId, snapshot.raw, { full: true }),
+    snapshotPath: snapshot.snapshotPath,
+  };
+  checkSnapshotView(view, ["tree", "--full", "--format", "json"], saved);
+  current.minimumDistance = 13;
+  expect(() => checkSnapshotView(view, ["tree", "--full", "--format", "json"], saved)).toThrow();
+  const files = readdirSync(dir);
+  Object.assign(leaf, { minimumDistance: "bad" });
+  await expect(store.refresh(connection, signal, capture)).rejects.toMatchObject({
+    code: "PROTOCOL_MISMATCH",
+    message: `Invalid SDK node 42 ext.gesture.tree${".children[1]".repeat(6000)}.minimumDistance: Expected number`,
+  });
+  expect(store.current(connection)).toBeUndefined();
+  expect(readdirSync(dir)).toEqual(files);
 });
 
 describe("findNodes", () => {

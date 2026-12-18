@@ -243,6 +243,15 @@ export const TouchWindowSchema = Type.Object(
 );
 export type TouchWindow = Static<typeof TouchWindowSchema>;
 
+export const NodeExtensionsSchema = Type.Object({
+  touch: Type.Optional(TouchGeometrySchema),
+  window: Type.Optional(TouchWindowSchema),
+  occlusion: Type.Optional(OcclusionSchema),
+  hitPath: Type.Optional(HitPathSchema),
+  gesture: Type.Optional(GestureBindingSchema),
+  actionParams: Type.Optional(ActionParamsSchema),
+});
+
 export interface RawNode {
   id: number;
   className: string;
@@ -260,14 +269,7 @@ export interface RawNode {
   actions: NodeActionKind[];
   origin: string;
   source?: string;
-  ext?: Record<string, JsonValue> & {
-    touch?: TouchGeometry;
-    window?: TouchWindow;
-    occlusion?: Occlusion;
-    hitPath?: HitPath;
-    gesture?: GestureBinding;
-    actionParams?: ActionParams;
-  };
+  ext?: Record<string, JsonValue> & Static<typeof NodeExtensionsSchema>;
   children?: RawNode[];
 }
 

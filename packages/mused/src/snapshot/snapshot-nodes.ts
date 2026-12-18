@@ -1,11 +1,12 @@
 import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import type { PixelTree } from "../tree/tree-units.ts";
 import { walkTree } from "../tree/tree-walk.ts";
 
 export interface TreeSnapshot {
   snapshotId: string;
   snapshotPath: string;
-  raw: UiGetTreeResult;
+  raw: PixelTree;
 }
 
 function lookup<T extends { id: number; children?: T[] }>(nodes: T[], id: number): T | undefined {
@@ -14,7 +15,7 @@ function lookup<T extends { id: number; children?: T[] }>(nodes: T[], id: number
   }
 }
 
-export function subtree(raw: UiGetTreeResult, ref: number): UiGetTreeResult {
+export function subtree(raw: PixelTree, ref: number): PixelTree {
   const page = raw.pages && lookup(raw.pages, ref);
   const id = page ? page.rootId : ref;
   const root = id !== undefined && lookup(raw.roots, id);

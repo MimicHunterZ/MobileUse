@@ -1,11 +1,7 @@
-import {
-  gestureBinding,
-  type PageNode,
-  type RawNode,
-  type UiGetTreeResult,
-} from "@mimichunterz/mobileuse-protocol";
+import type { PageNode, RawNode } from "@mimichunterz/mobileuse-protocol";
 import { findRepeatedGroups } from "./tree-groups.ts";
 import { summarizePages } from "./tree-pages.ts";
+import type { PixelTree } from "./tree-units.ts";
 import { walkTree } from "./tree-walk.ts";
 
 export interface TreeCounters {
@@ -92,7 +88,7 @@ function shouldKeepNode(
   if (node.actions.length > 0) return true;
   if (node.state.checked !== undefined || node.state.selected || node.state.focused) return true;
   if (node.text || node.value) return true;
-  const gesture = gestureBinding(node);
+  const gesture = node.ext?.gesture;
   if (gesture && gesture.tree.kind !== "physicalButtonPress") return true;
   if (node.label !== undefined && node.label.length > 0) return true;
   if (node.hint !== undefined && node.hint.length > 0) return true;
@@ -231,7 +227,7 @@ export interface TreeOptions {
   explicitRoot?: boolean;
 }
 
-export function buildDisplay(raw: UiGetTreeResult, options: TreeOptions) {
+export function buildDisplay(raw: PixelTree, options: TreeOptions) {
   const full = Boolean(options.full);
   const explicitRoot = Boolean(options.explicitRoot);
   const anchorIds = collectPageAnchorIds(raw.pages);
@@ -260,6 +256,6 @@ export function buildDisplay(raw: UiGetTreeResult, options: TreeOptions) {
   return { roots: result, pages: pages?.length ? pages : undefined };
 }
 
-export function buildDisplayTree(raw: UiGetTreeResult, options: TreeOptions = {}): DisplayNode[] {
+export function buildDisplayTree(raw: PixelTree, options: TreeOptions = {}): DisplayNode[] {
   return buildDisplay(raw, options).roots;
 }

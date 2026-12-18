@@ -10,6 +10,7 @@ import {
   SdkModule,
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
+  validateCompleteTree,
 } from "./index.ts";
 
 describe("@mimichunterz/mobileuse-protocol", () => {
@@ -73,6 +74,73 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     Object.assign(leaf, { actions: [], ext: { invalid: Number.POSITIVE_INFINITY } });
     expect(isRpcMessage({ id: "1", result })).toBe(false);
     expect(isUiGetTreeResult(result)).toBe(false);
+  });
+
+  it("validates known node extensions and preserves arbitrary JSON fields", () => {
+    const result = (ext: unknown) => ({
+      screen: { width: 1, height: 1, unit: "px", scale: 1, rotation: 0 },
+      roots: [
+        {
+          id: 42,
+          origin: "view",
+          className: "View",
+          simpleName: "View",
+          bounds: { x: 0, y: 0, width: 1, height: 1 },
+          state: { enabled: true },
+          actions: [],
+          ext,
+        },
+      ],
+    });
+    const invalidExts = [
+      { hitPath: { invalid: true } },
+      { touch: { blockerIds: ["bad"] } },
+      { window: { displayId: 0 } },
+      { gesture: { priority: "default" } },
+      { occlusion: { coverage: "partial", blockers: [] } },
+      { actionParams: "invalid" },
+      { actionParams: { drag: { axis: "diagonal" } } },
+      { actionParams: { drag: { minimumDistance: -1 } } },
+      { actionParams: { drag: { minimumDistance: Number.NaN } } },
+      { actionParams: { drag: { minimumDistance: Number.POSITIVE_INFINITY } } },
+      { actionParams: { swipe: { direction: "sideways" } } },
+      { actionParams: { longClick: { minimumDurationMs: "slow" } } },
+      { actionParams: { longClick: { minimumDurationMs: -10 } } },
+      { actionParams: { longPressDrag: { minimumDurationMs: 100, minimumDistance: -1 } } },
+      { actionParams: { pinch: { minimumDistance: 10 } } },
+      { actionParams: { drag: { axis: "horizontal", direction: "left" } } },
+    ];
+    for (const ext of invalidExts) expect(isUiGetTreeResult(result(ext))).toBe(false);
+    const incomplete = { ...result({ gesture: {} }), truncated: true };
+    expect(validateCompleteTree(incomplete)).toMatchObject({ ok: false, code: "TIMEOUT" });
+    const valid = result({
+      vendor: { children: [null, false, { value: 1 }] },
+      gesture: { priority: "default", tree: { kind: "unknown", children: ["opaque"] } },
+    });
+    expect(validateCompleteTree(valid)).toEqual({ ok: true, value: valid });
+    expect(
+      validateCompleteTree(result({ actionParams: { drag: { minimumDistance: -1 } } })),
+    ).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("node 42 ext.actionParams.drag.minimumDistance: Expected"),
+    });
+    expect(
+      validateCompleteTree(
+        result({
+          hitPath: {
+            clip: { x: 0, y: 0, width: 1, height: 1 },
+            evenOdd: false,
+            elements: [
+              { verb: "M", coords: [0, 0] },
+              { verb: "L", coords: [1] },
+            ],
+          },
+        }),
+      ),
+    ).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("node 42 ext.hitPath.elements[1].coords: Expected"),
+    });
   });
 
   it("rejects invalid error code", () => {

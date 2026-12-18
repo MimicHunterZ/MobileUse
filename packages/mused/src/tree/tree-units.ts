@@ -1,15 +1,14 @@
-import {
-  type ActionParams,
-  ActionParamsSchema,
-  checkSchema,
-  type GestureTree,
-  gestureBinding,
-  type RawNode,
-  type Rect,
-  type ScreenInfo,
-  type UiGetTreeResult,
+import type {
+  ActionParams,
+  GestureTree,
+  RawNode,
+  Rect,
+  ScreenInfo,
+  UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { mapTree } from "./tree-walk.ts";
+
+export type PixelTree = UiGetTreeResult & { screen: { unit: "px" } };
 
 function scaleRect(rect: Rect, scale: number): Rect {
   const x = Math.ceil(rect.x * scale);
@@ -23,21 +22,25 @@ function scaleRect(rect: Rect, scale: number): Rect {
 }
 
 function scaleGesture(tree: GestureTree, scale: number): GestureTree {
-  switch (tree.kind) {
-    case "drag":
-      return { ...tree, minimumDistance: tree.minimumDistance * scale };
-    case "longPress":
-      return { ...tree, maximumDistance: tree.maximumDistance * scale };
-    case "exclusive":
-    case "sequence":
-    case "simultaneous":
-      return {
-        ...tree,
-        children: [scaleGesture(tree.children[0], scale), scaleGesture(tree.children[1], scale)],
-      };
-    default:
-      return tree;
+  const root = { ...tree };
+  const pending: GestureTree[] = [root];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    switch (node.kind) {
+      case "drag":
+        node.minimumDistance *= scale;
+        break;
+      case "longPress":
+        node.maximumDistance *= scale;
+        break;
+      case "exclusive":
+      case "sequence":
+      case "simultaneous":
+        node.children = [{ ...node.children[0] }, { ...node.children[1] }];
+        pending.push(...node.children);
+        break;
+    }
   }
+  return root;
 }
 
 function scaleActionParams(params: ActionParams, scale: number): ActionParams {
@@ -61,13 +64,8 @@ function scaleNode(node: RawNode, scale: number): RawNode {
   const { children: _ignored, ...rest } = node;
   const out: RawNode = { ...rest, bounds: scaleRect(node.bounds, scale) };
   if (!out.ext) return out;
-  const { occlusion, hitPath, actionParams, touch } = out.ext;
-  const gesture = gestureBinding(out);
-  const validActionParams =
-    actionParams && checkSchema<ActionParams>(ActionParamsSchema, actionParams)
-      ? actionParams
-      : undefined;
-  if (!touch?.clip && !occlusion && !hitPath && !gesture && !validActionParams) return out;
+  const { occlusion, hitPath, actionParams, touch, gesture } = out.ext;
+  if (!touch?.clip && !occlusion && !hitPath && !gesture && !actionParams) return out;
   out.ext = { ...out.ext };
   if (touch?.clip) out.ext.touch = { ...touch, clip: scaleRect(touch.clip, scale) };
   if (occlusion) {
@@ -86,18 +84,18 @@ function scaleNode(node: RawNode, scale: number): RawNode {
     out.ext.hitPath = {
       ...hitPath,
       clip: scaleRect(hitPath.clip, scale),
-      elements: hitPath.elements.map(({ verb, coords }) => ({
-        verb,
-        coords: coords.map((n) => n * scale),
+      elements: hitPath.elements.map((element) => ({
+        ...element,
+        coords: element.coords.map((n) => n * scale),
       })),
     };
   }
   if (gesture) out.ext.gesture = { ...gesture, tree: scaleGesture(gesture.tree, scale) };
-  if (validActionParams) out.ext.actionParams = scaleActionParams(validActionParams, scale);
+  if (actionParams) out.ext.actionParams = scaleActionParams(actionParams, scale);
   return out;
 }
 
-function scaleScreen(screen: ScreenInfo): ScreenInfo {
+function scaleScreen(screen: ScreenInfo): PixelTree["screen"] {
   const scale = screen.scale;
   return {
     ...screen,
@@ -115,8 +113,8 @@ function scaleScreen(screen: ScreenInfo): ScreenInfo {
   };
 }
 
-export function normalizeTreeToPixels(raw: UiGetTreeResult): UiGetTreeResult {
-  if (raw.screen.unit === "px") return raw;
+export function normalizeTreeToPixels(raw: UiGetTreeResult): PixelTree {
+  if (raw.screen.unit === "px") return raw as PixelTree;
   const scale = raw.screen.scale;
   return {
     ...raw,

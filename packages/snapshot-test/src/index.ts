@@ -6,6 +6,7 @@ import {
   type PageNode,
   type RawNode,
   type TreeGetJsonResult,
+  validateCompleteTree,
 } from "@mimichunterz/mobileuse-protocol";
 
 function index<T extends { id: number; children?: T[] }>(roots: T[]) {
@@ -20,23 +21,21 @@ function index<T extends { id: number; children?: T[] }>(roots: T[]) {
   return entries;
 }
 
-function checkFullTree<T extends { children?: T[] }>(
-  actual: T[] | undefined,
-  expected: T[] | undefined,
-) {
+function checkJson(actual: unknown, expected: unknown) {
   const pending = [{ actual, expected }];
-  for (const pair of pending) {
-    if (!pair.actual || !pair.expected) {
-      assert.equal(pair.actual, pair.expected);
+  for (let pair = pending.pop(); pair; pair = pending.pop()) {
+    const { actual: left, expected: right } = pair;
+    if (Object.is(left, right)) continue;
+    if (!left || !right || typeof left !== "object" || typeof right !== "object") {
+      assert.equal(left, right);
       continue;
     }
-    assert.equal(pair.actual.length, pair.expected.length);
-    for (const [i, { children, ...node }] of pair.actual.entries()) {
-      const original: T | undefined = pair.expected[i];
-      assert(original);
-      const { children: expectedChildren, ...fields } = original;
-      assert.deepEqual(node, fields);
-      pending.push({ actual: children, expected: expectedChildren });
+    assert.equal(Array.isArray(left), Array.isArray(right));
+    const keys = Object.keys(right);
+    assert.equal(Object.keys(left).length, keys.length);
+    for (const key of keys) {
+      assert(Object.hasOwn(left, key), `Missing field ${key}`);
+      pending.push({ actual: Reflect.get(left, key), expected: Reflect.get(right, key) });
     }
   }
 }
@@ -190,9 +189,17 @@ export function checkSnapshot(view: YamlView | JsonView | FindResult, args: stri
 export function checkSnapshotView(
   view: YamlView | JsonView | FindResult,
   args: string[],
-  full: Pick<JsonView, "snapshotId" | "tree" | "pages" | "screen">,
+  full: Pick<JsonView, "snapshotId" | "tree" | "pages" | "screen" | "truncated">,
 ) {
   assert.equal(full.snapshotId, view.snapshotId);
+  assert.equal(full.screen.unit, "px");
+  const checked = validateCompleteTree({
+    screen: full.screen,
+    roots: full.tree,
+    pages: full.pages,
+    truncated: full.truncated,
+  });
+  if (!checked.ok) assert.fail(checked.message);
   const { nodes, pages } = assertSnapshotIntegrity(full);
   if ("matches" in view) {
     const parents = new Map<number, string>();
@@ -270,7 +277,7 @@ export function checkSnapshotView(
   const scope = root ? index([root]) : nodes;
   if ("screen" in view) {
     assert.deepEqual(view.screen, full.screen);
-    if (parsed.full || ref) checkFullTree(view.pages, ref ? undefined : full.pages);
+    if (parsed.full || ref) checkJson(view.pages, ref ? undefined : full.pages);
     else {
       const shown = index(view.pages ?? []);
       checkPageIds(new Set(shown.keys()), new Set(index(view.tree).keys()));
@@ -282,7 +289,7 @@ export function checkSnapshotView(
       }
     }
     if (parsed.full && !parsed.depth) {
-      checkFullTree(view.tree, root ? [root] : full.tree);
+      checkJson(view.tree, root ? [root] : full.tree);
       return;
     }
     if (root) assert.equal(view.tree[0]?.id, root.id);
@@ -290,7 +297,7 @@ export function checkSnapshotView(
       const original = scope.get(node.id);
       assert(original, `Unknown node @${node.id}`);
       const { children: _children, ...expected } = original;
-      assert.deepEqual(node, expected);
+      checkJson(node, expected);
     }
     return;
   }

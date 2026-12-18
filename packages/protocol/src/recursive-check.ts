@@ -1,6 +1,11 @@
 import { CloneType, Kind, type TSchema, Type, TypeRegistry } from "@sinclair/typebox";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
-import { JsonValueSchema, PageNodeSchema, RawNodeSchema } from "../../../protocol/schema/index.ts";
+import {
+  GestureBindingSchema,
+  JsonValueSchema,
+  PageNodeSchema,
+  RawNodeSchema,
+} from "../../../protocol/schema/index.ts";
 
 function compile(schema: TSchema) {
   const copy = CloneType(schema);
@@ -39,11 +44,25 @@ function register(schema: TSchema, children: (node: object) => unknown[]) {
     }
     return true;
   });
+  return member;
 }
 
 register(JsonValueSchema, (node) => (Array.isArray(node) ? node : Object.values(node)));
 for (const schema of [RawNodeSchema, PageNodeSchema]) {
   register(schema, (node: { children?: unknown[] }) => node.children ?? []);
 }
+
+export function gestureChildren(node: { kind?: string; children?: unknown[] }): unknown[] {
+  switch (node.kind) {
+    case "exclusive":
+    case "sequence":
+    case "simultaneous":
+      return node.children ?? [];
+    default:
+      return [];
+  }
+}
+
+export const gestureNode = register(GestureBindingSchema.properties.tree, gestureChildren);
 
 export { compile as compileMessage };

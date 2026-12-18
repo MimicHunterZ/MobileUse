@@ -1,7 +1,7 @@
-import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import { actionTokens } from "./tree-actions.ts";
 import { buildDisplay, type DisplayNode, type TreeOptions } from "./tree-compression.ts";
-import { normalizeTreeToPixels } from "./tree-units.ts";
+import type { PixelTree } from "./tree-units.ts";
 import { walkTree } from "./tree-walk.ts";
 
 function identifier(value: string): string {
@@ -130,18 +130,17 @@ function nodeLine(
 
 export function serializeTreeText(
   snapshotId: string,
-  raw: UiGetTreeResult,
+  raw: PixelTree,
   options: TreeOptions & { snapshotPath?: string } = {},
 ): string {
-  const normalized = normalizeTreeToPixels(raw);
-  const { roots, pages } = buildDisplay(normalized, options);
+  const { roots, pages } = buildDisplay(raw, options);
   const { common, declarations, sharedBlocker } = analyze(roots);
   const lines = [`snapshotId: ${identifier(snapshotId)}`];
   if (options.snapshotPath)
     lines.push(
       `snapshotPath: ${/[\r\n]/.test(options.snapshotPath) ? JSON.stringify(options.snapshotPath) : options.snapshotPath}`,
     );
-  if (normalized.screen.hasWindowFocus === false) lines.push("hasWindowFocus: false");
+  if (raw.screen.hasWindowFocus === false) lines.push("hasWindowFocus: false");
   if (pages) {
     lines.push("pages:");
     for (const { node: page, depth } of walkTree(pages)) {
@@ -149,7 +148,7 @@ export function serializeTreeText(
       lines.push(`${"  ".repeat(depth + 1)}${identifier(page.simpleName)} @${page.id}${root}`);
     }
   }
-  if (normalized.truncated) lines.push("truncated: true");
+  if (raw.truncated) lines.push("truncated: true");
   lines.push(...declarations, roots.length ? "tree:" : "tree: []");
   for (const { node: display, depth } of walkTree(roots)) {
     lines.push(

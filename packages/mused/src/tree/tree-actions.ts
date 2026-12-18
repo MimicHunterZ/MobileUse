@@ -1,13 +1,8 @@
-import {
-  type ActionParams,
-  ActionParamsSchema,
-  checkSchema,
-  type RawNode,
-} from "@mimichunterz/mobileuse-protocol";
+import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 
 export function actionTokens(node: RawNode): string[] {
   const params = node.ext?.actionParams;
-  if (!params || !checkSchema<ActionParams>(ActionParamsSchema, params)) return node.actions;
+  if (!params) return node.actions;
   const tokens: string[] = [];
   for (const action of node.actions) {
     tokens.push(action);

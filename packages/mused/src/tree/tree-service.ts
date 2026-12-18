@@ -4,7 +4,6 @@ import type {
   TreeCounters as ProtocolTreeCounters,
   RawNode,
   ScreenInfo,
-  UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { Document, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import { actionTokens } from "./tree-actions.ts";
@@ -14,7 +13,7 @@ import {
   type TreeCounters,
   type TreeOptions,
 } from "./tree-compression.ts";
-import { normalizeTreeToPixels } from "./tree-units.ts";
+import type { PixelTree } from "./tree-units.ts";
 import { mapTree, walkTree } from "./tree-walk.ts";
 
 export { buildDisplayTree, type DisplayNode } from "./tree-compression.ts";
@@ -170,17 +169,16 @@ function serializeYamlRows<T extends { children?: T[] }>(
  */
 export function serializeTreeYaml(
   snapshotId: string,
-  raw: UiGetTreeResult,
+  raw: PixelTree,
   options: TreeOptions & { snapshotPath?: string } = {},
 ): string {
-  const normalized = normalizeTreeToPixels(raw);
   const full = Boolean(options.full);
-  const { roots: displayRoots, pages } = buildDisplay(normalized, options);
+  const { roots: displayRoots, pages } = buildDisplay(raw, options);
 
   const rootMap = new YAMLMap();
   rootMap.add(new Pair("snapshotId", snapshotId));
   if (options.snapshotPath) rootMap.add(new Pair("snapshotPath", options.snapshotPath));
-  if (normalized.screen.hasWindowFocus === false) rootMap.add(new Pair("hasWindowFocus", false));
+  if (raw.screen.hasWindowFocus === false) rootMap.add(new Pair("hasWindowFocus", false));
   let yaml = new Document(rootMap).toString(yamlOptions);
   if (pages) {
     yaml += serializeYamlRows("pages", pages, (page) => ({
@@ -190,7 +188,7 @@ export function serializeTreeYaml(
           : `${page.simpleName} @${page.id} [root=@${page.rootId}]`,
     }));
   }
-  if (normalized.truncated) yaml += "truncated: true\n";
+  if (raw.truncated) yaml += "truncated: true\n";
   return (
     yaml +
     serializeYamlRows("tree", displayRoots, (display, hasChildren) => ({
@@ -216,7 +214,7 @@ function toProtocolCounters(counters: TreeCounters): ProtocolTreeCounters | unde
 
 export function serializeTreeJson(
   snapshotId: string,
-  raw: UiGetTreeResult,
+  raw: PixelTree,
   options: TreeOptions = {},
 ): {
   snapshotId: string;
@@ -226,8 +224,7 @@ export function serializeTreeJson(
   counters?: Record<string, ProtocolTreeCounters>;
   truncated?: boolean;
 } {
-  const normalized = normalizeTreeToPixels(raw);
-  const { roots: displayRoots, pages } = buildDisplay(normalized, options);
+  const { roots: displayRoots, pages } = buildDisplay(raw, options);
   const counters: Record<string, ProtocolTreeCounters> = {};
   const tree = mapTree(displayRoots, (display): JsonTreeNode => {
     const counts = toProtocolCounters(display.counters);
@@ -237,10 +234,10 @@ export function serializeTreeJson(
   });
   return {
     snapshotId,
-    screen: { ...normalized.screen },
+    screen: { ...raw.screen },
     ...(pages ? { pages } : {}),
     tree,
     ...(Object.keys(counters).length > 0 ? { counters } : {}),
-    ...(normalized.truncated ? { truncated: true } : {}),
+    ...(raw.truncated ? { truncated: true } : {}),
   };
 }

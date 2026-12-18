@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { subtree } from "../snapshot/snapshot-nodes.ts";
 import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "./tree-service.ts";
+import { normalizeTreeToPixels, type PixelTree } from "./tree-units.ts";
 
 const baseScreen = {
   width: 1080,
@@ -26,7 +27,7 @@ function makeNode(overrides: Partial<RawNode> & { id: number; simpleName: string
 
 describe("TreeService compression and YAML 1.2 serialization", () => {
   it("produces valid YAML 1.2 without coordinates or app header and preserves hierarchy (no single-text hoisting)", () => {
-    const raw: UiGetTreeResult = {
+    const raw: PixelTree = {
       screen: baseScreen,
       roots: [
         makeNode({
@@ -89,7 +90,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
         children: [wrapped],
       });
     }
-    const raw: UiGetTreeResult = {
+    const raw: PixelTree = {
       screen: baseScreen,
       roots: [makeNode({ id: 1, simpleName: "DecorView", children: [wrapped] })],
     };
@@ -128,7 +129,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
       actions: ["click"],
       children: [wrapped],
     });
-    const raw: UiGetTreeResult = {
+    const raw: PixelTree = {
       screen: baseScreen,
       roots: [makeNode({ id: 1, origin: "uikit", simpleName: "UIWindow", children: [button] })],
     };
@@ -152,7 +153,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
   });
 
   it("collapses blocked modal layer and counts hidden/offscreen/deeper nodes", () => {
-    const raw: UiGetTreeResult = {
+    const raw: PixelTree = {
       screen: baseScreen,
       roots: [
         makeNode({
@@ -238,7 +239,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
 
   it("safely escapes special YAML characters and truncates strings > 160 chars", () => {
     const longText = "A".repeat(200);
-    const raw: UiGetTreeResult = {
+    const raw: PixelTree = {
       screen: baseScreen,
       roots: [
         makeNode({
@@ -286,7 +287,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
       ],
     };
 
-    const json = serializeTreeJson("snap_01", raw);
+    const json = serializeTreeJson("snap_01", normalizeTreeToPixels(raw));
     expect(json.screen).toEqual({
       width: 1170,
       height: 2532,
@@ -300,7 +301,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
   });
 
   it("keeps text fields apart: id/label/hint only in meta, scalar is text or value", () => {
-    const raw: UiGetTreeResult = {
+    const raw: PixelTree = {
       screen: baseScreen,
       roots: [
         makeNode({
@@ -340,7 +341,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
   });
 
   it("reports non-zero counters keyed by ref in json format", () => {
-    const raw: UiGetTreeResult = {
+    const raw: PixelTree = {
       screen: baseScreen,
       roots: [
         makeNode({
@@ -367,7 +368,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     for (let id = 1099; id >= 101; id--) {
       page = { id, className: "Page", simpleName: "Page", children: [page] };
     }
-    const raw: UiGetTreeResult = {
+    const raw: PixelTree = {
       screen: baseScreen,
       pages: [page, { id: 1101, className: "Other", simpleName: "Other: Page" }],
       roots: [makeNode({ id: 1, simpleName: "View" })],
@@ -386,7 +387,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
   });
 
   it("serializes pages hierarchy and preserves pure-layout fragment root anchors", () => {
-    const raw: UiGetTreeResult = {
+    const raw: PixelTree = {
       screen: baseScreen,
       pages: [
         {
@@ -439,7 +440,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
   });
 
   it("keeps provider mount points on origin transition while folding same-origin pure layout nodes", () => {
-    const raw: UiGetTreeResult = {
+    const raw: PixelTree = {
       screen: baseScreen,
       roots: [
         makeNode({
@@ -498,7 +499,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
   });
 
   it("excludes both hidden and offscreen subtrees from blocked modal +N nodes count", () => {
-    const raw: UiGetTreeResult = {
+    const raw: PixelTree = {
       screen: baseScreen,
       roots: [
         makeNode({
@@ -536,7 +537,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
 });
 
 describe("snapshot grouping and compact text", () => {
-  function sample(...children: RawNode[]): UiGetTreeResult {
+  function sample(...children: RawNode[]): PixelTree {
     return { screen: baseScreen, roots: [makeNode({ id: 1, simpleName: "Root", children })] };
   }
 
@@ -719,7 +720,7 @@ describe("snapshot grouping and compact text", () => {
     expect(serializeTreeJson("snap", raw, { full: true }).tree).toEqual(raw.roots);
   });
 
-  it("validates action-specific parameters and keeps differing values local", () => {
+  it("keeps differing action parameters local", () => {
     const raw = sample(
       makeNode({
         id: 2,
@@ -741,32 +742,15 @@ describe("snapshot grouping and compact text", () => {
           },
         },
       }),
-      makeNode({
-        id: 4,
-        simpleName: "Item",
-        actions: ["drag", "swipe", "longClick", "pinch"],
-        ext: {
-          actionParams: {
-            drag: { axis: "NaN", direction: "left", minimumDistance: -3 },
-            swipe: { direction: "sideways" },
-            longClick: { minimumDurationMs: "slow" },
-            pinch: { minimumDistance: 10 },
-          },
-        } as unknown as RawNode["ext"],
-      }),
     );
     const text = serializeTreeText("snap", raw);
     expect(text).not.toContain("common:");
     expect(text).toContain("Item @2 drag axis=horizontal swipe longClick pinch");
     expect(text).toContain("Item @3 drag axis=vertical swipe longClick pinch");
-    expect(text).toContain("Item @4 drag swipe longClick pinch");
-    expect(serializeTreeYaml("snap", raw)).not.toMatch(
-      /NaN|sideways|slow|minimumDistance|direction/,
-    );
   });
 
   it("scales pt actionParams minimumDistance to pixels consistently across json, yaml, and text", () => {
-    const raw: UiGetTreeResult = {
+    const raw = normalizeTreeToPixels({
       screen: { width: 393, height: 852, unit: "pt", scale: 3, rotation: 0 },
       roots: [
         makeNode({
@@ -791,7 +775,7 @@ describe("snapshot grouping and compact text", () => {
           ],
         }),
       ],
-    };
+    });
     const json = serializeTreeJson("snap", raw);
     expect(json.tree[0]?.children?.[0]?.ext?.actionParams).toEqual({
       drag: { axis: "horizontal", minimumDistance: 30 },

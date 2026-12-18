@@ -6,8 +6,6 @@ import {
   type DaemonParams,
   DEFAULT_TREE_FORMAT,
   daemonContracts,
-  type GestureBinding,
-  GestureBindingSchema,
   type InputParams,
   type InputResult,
   type JsonValue,
@@ -21,14 +19,13 @@ import {
   type RpcSuccessResponse,
   type SessionHelloParams,
   SessionHelloParamsSchema,
-  type UiGetTreeResult,
-  UiGetTreeResultSchema,
 } from "../../../protocol/schema/index.ts";
 
 import { compileMessage } from "./recursive-check.ts";
 
 export * from "../../../protocol/schema/index.ts";
 export { stringifyJson } from "./stringify.ts";
+export { isUiGetTreeResult, validateCompleteTree } from "./ui-tree.ts";
 
 export type RpcMessageKind =
   | { kind: "request"; value: RpcRequest }
@@ -107,7 +104,6 @@ function matchesReceipt(input: InputParams, data: InputResult): boolean {
 }
 
 const rpcMessage = compileMessage(RpcMessageSchema);
-const uiGetTreeResult = compileMessage(UiGetTreeResultSchema);
 
 export function isRpcMessage(value: unknown): value is RpcMessage {
   return rpcMessage.Check(value);
@@ -117,20 +113,9 @@ export function isSessionHelloParams(value: unknown): value is SessionHelloParam
   return Value.Check(SessionHelloParamsSchema, value);
 }
 
-export function isUiGetTreeResult(value: unknown): value is UiGetTreeResult {
-  return uiGetTreeResult.Check(value);
-}
-
-export function gestureBinding(node: RawNode): GestureBinding | undefined {
-  const binding = node.ext?.gesture;
-  return binding && checkSchema<GestureBinding>(GestureBindingSchema, binding)
-    ? binding
-    : undefined;
-}
-
 export function isPageContentNode(node: RawNode): boolean {
   const { state } = node;
-  const gesture = gestureBinding(node);
+  const gesture = node.ext?.gesture;
   return Boolean(
     node.actions.length ||
       node.text ||

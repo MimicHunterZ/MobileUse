@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { isUiGetTreeResult, stringifyJson } from "@mimichunterz/mobileuse-protocol";
+import { stringifyJson, validateCompleteTree } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { serializeTreeJson } from "../tree/tree-service.ts";
 import { normalizeTreeToPixels } from "../tree/tree-units.ts";
@@ -71,18 +71,16 @@ export class SnapshotStore {
     signal.throwIfAborted();
     const requestId = randomUUID();
     try {
-      const result = await capture(requestId, () => {
+      const response = await capture(requestId, () => {
         this.clear();
         this.refs.begin(connection);
         this.captureId = requestId;
       });
       this.checkActive(connection, signal, requestId);
-      if (!isUiGetTreeResult(result))
-        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK tree");
-      if (result.truncated)
-        throw new RpcProtocolError("TIMEOUT", "SDK returned an incomplete tree");
+      const checked = validateCompleteTree(response);
+      if (!checked.ok) throw new RpcProtocolError(checked.code, checked.message);
 
-      const raw = normalizeTreeToPixels(this.refs.globalize(result));
+      const raw = normalizeTreeToPixels(this.refs.globalize(checked.value));
       const snapshotId = `snap_${String(this.sequence + 1).padStart(2, "0")}`;
       const capturedAt = Date.now();
       const snapshotPath = resolve(this.dir, `tree-${capturedAt}-${requestId}.json`);
