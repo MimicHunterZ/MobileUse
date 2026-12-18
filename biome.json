@@ -8,6 +8,7 @@
   "files": {
     "includes": [
       "**",
+      "!!.agents/skills",
       "!sdk/android",
       "!sdk/ios",
       "!docs",
