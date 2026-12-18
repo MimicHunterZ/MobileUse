@@ -28,7 +28,7 @@ import {
 } from "../discovery/adb-backend.ts";
 import type { DiscoveredSocket } from "../discovery/device.ts";
 import { AdbInput, keyboardRegions, supportsMotionEvents } from "../input/adb-input.ts";
-import { SnapshotIndex, SnapshotResolver } from "../input/snapshot-resolver.ts";
+import { SnapshotResolver, targetGeometry } from "../input/snapshot-resolver.ts";
 import { selectTapPoint } from "../input/tap-point.ts";
 import type { TargetResolver } from "../input/target-resolver.ts";
 import { resolveMusePaths } from "../paths.ts";
@@ -37,6 +37,7 @@ import { Registry } from "../session/registry.ts";
 import { normalizeTreeToPixels } from "../tree/tree-units.ts";
 import { findNodes } from "./find.ts";
 import { RefSpace } from "./ref-space.ts";
+import { SnapshotIndex } from "./snapshot-nodes.ts";
 
 const screen = {
   width: 1080,
@@ -87,6 +88,11 @@ function codeOf(fn: () => unknown): string | undefined {
     throw err;
   }
   return undefined;
+}
+
+function geometryFor(tree: UiGetTreeResult) {
+  const index = new SnapshotIndex(tree);
+  return (ref: number) => targetGeometry(index.resolve(ref));
 }
 
 describe("RefSpace", () => {
@@ -148,13 +154,13 @@ describe("RefSpace", () => {
     });
     expect(findNodes(tree, { text: "隐藏文案" })[0]?.ref).toBe("@5");
     expect(space.toLocal(owner, 5)).toBe(2);
-    const resolver = new SnapshotIndex(tree);
+    const geometry = geometryFor(tree);
     for (const ref of [5, 7, 8, 12, 13, 14, 15, 17]) {
-      expect(codeOf(() => resolver.resolve(ref))).toBe("PROTOCOL_MISMATCH");
+      expect(codeOf(() => geometry(ref))).toBe("PROTOCOL_MISMATCH");
     }
-    expect(resolver.resolve(6).shape.bounds).toEqual(node(3).bounds);
-    expect(resolver.resolve(10).window).toEqual(node(6).bounds);
-    expect(codeOf(() => resolver.resolve(11))).toBe("INVALID_ARGS");
+    expect(geometry(6).shape.bounds).toEqual(node(3).bounds);
+    expect(geometry(10).window).toEqual(node(6).bounds);
+    expect(codeOf(() => geometry(11))).toBe("INVALID_ARGS");
   });
 
   it("resolves clipped pixel geometry and a blocker outside the subtree after renumbering", () => {
@@ -177,7 +183,8 @@ describe("RefSpace", () => {
         ],
       }),
     );
-    const target = new SnapshotIndex(tree).resolve(5);
+    const geometry = geometryFor(tree);
+    const target = geometry(5);
     expect(target.shape.clip).toEqual({ x: 2, y: 2, width: 16, height: 12 });
     expect(target.avoid.map((item) => item.bounds)).toEqual([
       { x: 0, y: 0, width: 16, height: 20 },
@@ -205,9 +212,9 @@ describe("RefSpace", () => {
           }),
         ],
       });
-      const index = new SnapshotIndex(tree);
-      expect(codeOf(() => index.resolve(3))).toBe("UNSUPPORTED");
-      expect(selectTapPoint(index.resolve(2), tree.screen, (point) => point)).toEqual({
+      const geometry = geometryFor(tree);
+      expect(codeOf(() => geometry(3))).toBe("UNSUPPORTED");
+      expect(selectTapPoint(geometry(2), tree.screen, (point) => point)).toEqual({
         x: 1,
         y: 10,
       });
@@ -215,7 +222,7 @@ describe("RefSpace", () => {
   });
 
   it("defaults a root without window constraints and leaves other windows out of avoidance", () => {
-    const resolver = new SnapshotIndex({
+    const geometry = geometryFor({
       screen,
       roots: [
         node(1, { children: [node(2, { ext: { touch: { blockerIds: [3] } } })] }),
@@ -230,14 +237,14 @@ describe("RefSpace", () => {
         }),
       ],
     });
-    expect(resolver.resolve(2)).toMatchObject({ touchable: true, avoid: [] });
-    expect(resolver.resolve(5).touchable).toBe(false);
-    expect(codeOf(() => resolver.resolve(7))).toBe("UNSUPPORTED");
+    expect(geometry(2)).toMatchObject({ touchable: true, avoid: [] });
+    expect(geometry(5).touchable).toBe(false);
+    expect(codeOf(() => geometry(7))).toBe("UNSUPPORTED");
   });
 
   it("selects a point in either of two stacked windows with the same frame", () => {
     const frame = { x: 0, y: 0, width: 1080, height: 2400 };
-    const resolver = new SnapshotIndex({
+    const geometry = geometryFor({
       screen,
       roots: [
         node(1, {
@@ -260,11 +267,11 @@ describe("RefSpace", () => {
       ],
     });
     const quantize = new AdbInput("adb").quantize;
-    expect(selectTapPoint(resolver.resolve(2), screen, quantize)).toEqual({
+    expect(selectTapPoint(geometry(2), screen, quantize)).toEqual({
       x: 250,
       y: 250,
     });
-    expect(selectTapPoint(resolver.resolve(5), screen, quantize)).toEqual({
+    expect(selectTapPoint(geometry(5), screen, quantize)).toEqual({
       x: 540,
       y: 2100,
     });
@@ -273,10 +280,10 @@ describe("RefSpace", () => {
   it("stops before sending if float rounding removes the only visible pixel", () => {
     const bounds = { x: 16777217, y: 0, width: 1, height: 10 };
     const display = { ...screen, width: 16777218 };
-    const resolver = new SnapshotIndex({ screen: display, roots: [node(1, { bounds })] });
-    expect(
-      codeOf(() => selectTapPoint(resolver.resolve(1), display, new AdbInput("adb").quantize)),
-    ).toBe("UNSUPPORTED");
+    const geometry = geometryFor({ screen: display, roots: [node(1, { bounds })] });
+    expect(codeOf(() => selectTapPoint(geometry(1), display, new AdbInput("adb").quantize))).toBe(
+      "UNSUPPORTED",
+    );
   });
 
   it("preserves a hole in a transformed blocker and intersects an ancestor clipping path", () => {
@@ -288,7 +295,7 @@ describe("RefSpace", () => {
       { verb: "L" as const, coords: [l, b] },
       { verb: "Z" as const, coords: [] },
     ];
-    const resolver = new SnapshotIndex({
+    const geometry = geometryFor({
       screen,
       roots: [
         node(1, {
@@ -313,7 +320,7 @@ describe("RefSpace", () => {
         }),
       ],
     });
-    expect(selectTapPoint(resolver.resolve(3), screen, new AdbInput("adb").quantize)).toEqual({
+    expect(selectTapPoint(geometry(3), screen, new AdbInput("adb").quantize)).toEqual({
       x: 3,
       y: 5,
     });
@@ -321,7 +328,7 @@ describe("RefSpace", () => {
 
   it("clips a quadratic at both crossings and keeps a single exposed pixel", () => {
     const clip = { x: 0, y: 6, width: 10, height: 1 };
-    const resolver = new SnapshotIndex({
+    const geometry = geometryFor({
       screen,
       roots: [
         node(1, {
@@ -348,7 +355,7 @@ describe("RefSpace", () => {
         }),
       ],
     });
-    expect(selectTapPoint(resolver.resolve(2), screen, (point) => point)).toEqual({
+    expect(selectTapPoint(geometry(2), screen, (point) => point)).toEqual({
       x: 7,
       y: 6,
     });
@@ -356,7 +363,7 @@ describe("RefSpace", () => {
 
   it("keeps the finite turning point of a nearly quadratic cubic", () => {
     const bounds = { x: 0, y: 0, width: 101, height: 102 };
-    const resolver = new SnapshotIndex({
+    const geometry = geometryFor({
       screen,
       roots: [
         node(1, {
@@ -377,7 +384,7 @@ describe("RefSpace", () => {
         }),
       ],
     });
-    expect(selectTapPoint(resolver.resolve(1), screen, (point) => point)).toEqual({
+    expect(selectTapPoint(geometry(1), screen, (point) => point)).toEqual({
       x: 50,
       y: 64,
     });
@@ -844,10 +851,23 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     };
     registry.registerApp(app2);
     const next = registry.snapshotStore(app2);
+    sdk2.onRequest(
+      () =>
+        ({
+          ...sampleTree(),
+          pages: [{ id: 4, className: "Page", simpleName: "Page", rootId: 3 }],
+        }) as unknown as JsonValue,
+    );
     const second = await next.refresh(conn2, signal, capture2);
     expect(second.raw.roots[0]?.id).toBe(5);
     await expect(resolver.resolve(app1, 5, signal)).rejects.toMatchObject({ code: "STALE_REF" });
     await expect(resolver.resolve(app2, 4, signal)).rejects.toMatchObject({ code: "STALE_REF" });
+    const page = next.resolve(conn2, 8);
+    expect(page.raw.roots.map((root) => root.id)).toEqual([7]);
+    await expect(resolver.resolve(app2, 8, signal)).rejects.toMatchObject({ code: "INVALID_ARGS" });
+    const child = await resolver.resolve(app2, 7, signal);
+    expect(child.geometry.avoid.map((shape) => shape.bounds)).toEqual([node(2).bounds]);
+    expect(next.resolve(conn2, 8).snapshotId).toBe(child.snapshotId);
     const reconnected = await resolver.resolve(app2, 5, signal);
     expect(reconnected.snapshotId).toBe(second.snapshotId);
     expect(codeOf(() => next.resolve(conn2, 1))).toBe("STALE_REF");

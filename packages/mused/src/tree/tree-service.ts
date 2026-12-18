@@ -6,7 +6,6 @@ import type {
   ScreenInfo,
   UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { Document, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import { actionTokens } from "./tree-actions.ts";
 import {
@@ -23,29 +22,6 @@ export { buildDisplayTree, type DisplayNode } from "./tree-compression.ts";
 export { serializeTreeText } from "./tree-text.ts";
 
 const MAX_TEXT_CHARS = 160;
-export interface TreeSnapshot {
-  snapshotId: string;
-  snapshotPath: string;
-  raw: UiGetTreeResult;
-}
-
-function lookup<T extends { id: number; children?: T[] }>(nodes: T[], id: number): T | undefined {
-  for (const { node } of walkTree(nodes)) {
-    if (node.id === id) return node;
-  }
-}
-
-export function subtree(raw: UiGetTreeResult, ref: number): UiGetTreeResult {
-  const page = raw.pages && lookup(raw.pages, ref);
-  const id = page ? page.rootId : ref;
-  const root = id !== undefined && lookup(raw.roots, id);
-  if (!root)
-    throw new RpcProtocolError("NOT_FOUND", `No node for @${ref}`, {
-      kind: "node",
-      ref: `@${ref}`,
-    });
-  return { ...raw, roots: [root] };
-}
 
 export function truncateText(raw: string, limit = MAX_TEXT_CHARS): string {
   const chars = Array.from(raw);

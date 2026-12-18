@@ -11,7 +11,7 @@
 | SDK 采集 | [快照内核](ui-snapshot.md)和 [Flutter 采集器](flutter.md)组装已构建节点，提供动作、状态、角色、几何、挂载及遮挡证据。节点字段见 [RawNode](../../protocol/schema/ui.ts)。 |
 | 冻结与查询 | [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 刷新时请求包含隐藏节点的树。[SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts) 发布快照时先按全量、不限深保存 JSON。按引用查询从当前完整树选根，沿用编号、快照 ID 和文件路径。 |
 | 结构归约 | `mused` 的 [buildDisplayTree](../../packages/mused/src/tree/tree-compression.ts#L263) 读取 `UiGetTreeResult` 及 `explicitRoot`、`full`、`depth`，输出 `DisplayNode[]`。每项包含原节点、展示子节点、计数及整层遮挡折叠标记。 |
-| 输出 | [YAML](../../packages/mused/src/tree/tree-service.ts#L195) 和 [JSON](../../packages/mused/src/tree/tree-service.ts#L241) 共用展示树。[紧凑文本](../../packages/mused/src/tree/tree-text.ts)也使用同一展示树。CLI 负责参数和输出。 |
+| 输出 | [YAML](../../packages/mused/src/tree/tree-service.ts#L171) 和 [JSON](../../packages/mused/src/tree/tree-service.ts#L217) 共用展示树。[紧凑文本](../../packages/mused/src/tree/tree-text.ts)也使用同一展示树。CLI 负责参数和输出。 |
 
 将归约独立成可离线调用的 TypeScript 纯函数。它只依赖冻结数据和查询参数，不调用平台 SDK、读取实时对象、修改原树或分配新编号。SDK 传输量不随展示压缩而改变。按 [ADR 0003](../adr/0003-preserve-ui-node-structure.md) 保留所有已采集节点供 `find`、显式展开和完整文件使用。
 
@@ -159,7 +159,7 @@ Stack @4745
 2. `disabled`、`checked` 或 `unchecked`、`selected`、`focused`。全量视图还显示 `hidden`、`offscreen` 及方向。
 3. SDK 动作序列、遮挡关系和计数。计数顺序为 `folded`、`hidden`、`below`、`above`、`left`、`right`、`offscreen`、`deeper`、`nodes`。
 
-[当前文本序列化](../../packages/mused/src/tree/tree-service.ts#L59-L193)取首个非空 `text` 或 `value`。有子节点时用 `text="…"`，普通叶节点用冒号后的双引号字符串，无文字时只列节点。整层遮挡折叠时不输出叶节点标量。标识、描述和提示不充当正文。现有 YAML 单个文本字段超过 160 个 Unicode 码点时在前 160 个后追加 `…(len=N)`，全文见完整 JSON。
+[当前文本序列化](../../packages/mused/src/tree/tree-service.ts#L35-L169)取首个非空 `text` 或 `value`。有子节点时用 `text="…"`，普通叶节点用冒号后的双引号字符串，无文字时只列节点。整层遮挡折叠时不输出叶节点标量。标识、描述和提示不充当正文。现有 YAML 单个文本字段超过 160 个 Unicode 码点时在前 160 个后追加 `…(len=N)`，全文见完整 JSON。
 
 JSON 保持结构化字段和计数。紧凑文本的公共属性、遮挡简写及标点规则不改变 YAML 语法、JSON 字段或完整文件。格式入口和示例见[命令输出](../commands/tree.md#4-输出格式)。
 

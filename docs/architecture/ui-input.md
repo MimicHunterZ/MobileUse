@@ -14,7 +14,7 @@
 
 [MusedServer](../../packages/mused/src/server.ts) 将 [SnapshotResolver](../../packages/mused/src/input/snapshot-resolver.ts) 作为 [TargetResolver](../../packages/mused/src/input/target-resolver.ts) 注入 `InputRouter`。路由在设备队列中确定唯一应用，传入应用会话、原引用与取消信号。定位和选点使用节点边界、有效裁剪、路径及遮挡证据，不按 `origin` 或设备平台筛选节点。定位器返回屏幕参数、统一的 `TargetGeometry`、回执所需的 `snapshotId` 和提交前的有效性检查。路由保留用户传入的引用，显式坐标跳过定位器。
 
-`SnapshotResolver` 通过 [SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts) 核对连接和编号所属代次。首次定位为当前完整快照建立节点、父节点和窗口根索引，同代后续操作复用索引。索引按快照对象弱关联。完整刷新或断连后，原定位结果的 `isCurrent()` 返回 `false`，路由在提交前以 `STALE_REF` 停止。展示用的 `snapshotId` 不参与代次比较。
+[快照模块](ui-snapshot.md#6-引用与快照生命周期)核对连接和编号所属代次，解析目标节点、父节点与窗口根。`SnapshotResolver` 根据裁剪、遮挡与独立子动作确定需要查找的关联节点，再计算目标几何。完整刷新或断连后，原定位结果的 `isCurrent()` 返回 `false`，路由在提交前以 `STALE_REF` 停止。展示用的 `snapshotId` 不参与代次比较。
 
 [选点逻辑](../../packages/mused/src/input/tap-point.ts) 复用基线 `760fb6c` 的触摸区域规则，落点按[选点和坐标](#选点和坐标)确定。矩形采用左闭右开的整数像素范围，直线和二次、三次贝塞尔曲线按扫描线计算内部区间，保留奇偶或非零填充规则。后端先量化坐标，选点逻辑复核量化后的点仍在区域内。曲线按纵坐标极值拆分为单调段，各段按下端点包含、上端点排除的数值区间计算交点。只剩单行区间时，优先选择能容纳较大正方形的内部点，避免最长单行贴近曲线边界。
 
@@ -105,7 +105,7 @@ sequenceDiagram
 
 [SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts) 和 [RefSpace](../../packages/mused/src/snapshot/ref-space.ts) 按[当前快照](ui-snapshot.md#6-引用与快照生命周期)解释编号。限定设备、进程、连接、快照代次和唯一节点，不能只凭展示用的 `snapshotId`。从压缩前的整棵树读取目标、窗口根、关联遮挡者和相关子动作，避免子树视图丢掉上层兄弟。文件只供查阅。
 
-[设备验收](ui-snapshot.md#7-设备验收)检查完整快照中节点和页面编号的唯一性，以及页面根和遮挡者引用的有效性。为保留可查阅的界面信息，`mused` 发布快照前不做全树引用完整性检查。按引用输入时，[定位器](../../packages/mused/src/input/snapshot-resolver.ts)核对目标和本次操作依赖的编号。取舍见 [#38](https://github.com/MimicHunterZ/MobileUse/issues/38#issuecomment-7830434226)。
+[设备验收](ui-snapshot.md#7-设备验收)检查完整快照中节点和页面编号的唯一性，以及页面根和遮挡者引用的有效性。为保留可查阅的界面信息，`mused` 发布快照前不做全树引用完整性检查。按引用输入时，[快照模块](../../packages/mused/src/snapshot/snapshot-nodes.ts)只核对目标和本次操作依赖的编号。取舍见 [#38](https://github.com/MimicHunterZ/MobileUse/issues/38#issuecomment-7830434226)。
 
 | 场景 | 行为 |
 |---|---|

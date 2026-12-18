@@ -13,13 +13,9 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
 import { type AppLink, waitForDiscovery } from "../session/app-link.ts";
 import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
-import {
-  serializeTreeJson,
-  serializeTreeText,
-  serializeTreeYaml,
-  type TreeSnapshot,
-} from "../tree/tree-service.ts";
+import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "../tree/tree-service.ts";
 import { findNodes } from "./find.ts";
+import type { TreeSnapshot } from "./snapshot-nodes.ts";
 
 // Leave time for the SDK timeout response to reach the CLI.
 const SDK_TIMEOUT_MARGIN_MS = 200;

@@ -25,6 +25,7 @@ export { AppLink, type AppLinkOptions } from "./session/app-link.ts";
 export { type AppSummaryView, type ConnectedApp, Registry } from "./session/registry.ts";
 export { findNodes } from "./snapshot/find.ts";
 export { RefSpace } from "./snapshot/ref-space.ts";
+export type { TreeSnapshot } from "./snapshot/snapshot-nodes.ts";
 export {
   buildDisplayTree,
   type DisplayNode,
@@ -32,6 +33,5 @@ export {
   serializeTreeJson,
   serializeTreeText,
   serializeTreeYaml,
-  type TreeSnapshot,
   truncateText,
 } from "./tree/tree-service.ts";

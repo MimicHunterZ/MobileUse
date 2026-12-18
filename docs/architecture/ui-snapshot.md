@@ -226,7 +226,8 @@ Android 与 iOS 通过 [SnapshotQuery](../../packages/mused/src/snapshot/snapsho
 - SDK 本地编号每次从 1 开始。`base = nextRef`，`ref = base + localId - 1`。节点、页面、`rootId`、`visibility.byId` 与 iOS 的 `ext.occlusion.blockers[].byId` 同步换算。`maxLocal` 取 SDK 上报值与响应中出现的最大编号两者的较大值。`nextRef = base + maxLocal`。
 - 只有实际返回的节点和页面进入可查询编号集合。低于当前区间、无当前快照或连接已更换时返回 `STALE_REF`。编号越界或区间内没有对应实体时返回 `NOT_FOUND`。
 - `SnapshotStore` 校验响应并换算引用，写入完整 JSON，再次确认请求未取消且连接仍有效后发布 `snapshotId`、`snapshotPath` 和完整树。每个 App 在内存中至多保留一份。请求发出后采集失败不恢复旧快照。App 断连后保留编号进度，`mused` 重启后计数器重置。
-- `tree @ref` 和 `find` 共享当前树。局部展开时仍使用整份快照的页面根编号决定哪些节点需要保留，输出时省略 `pages`。文件保留与查询细节见 [命令契约](../commands/tree.md)。
+- `tree @ref` 按需遍历当前完整树，页面引用通过 `rootId` 展开对应节点。`find` 搜索完整树，两者都无需建立输入定位索引。局部展开时仍使用整份快照的页面根编号决定哪些节点需要保留，输出时省略 `pages`。文件保留与查询细节见 [命令契约](../commands/tree.md)。
+- 首次按引用输入时，`SnapshotStore` 为当前快照建立[节点索引](../../packages/mused/src/snapshot/snapshot-nodes.ts)，记录节点、父节点、窗口根、页面编号和编号冲突。同一快照的后续输入复用索引，快照失效时一并释放。[输入定位](ui-input.md#快照几何证据)只使用当前完整树中的关联节点。
 
 ## 7. 设备验收
 

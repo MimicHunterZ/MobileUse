@@ -3,9 +3,10 @@ import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { isUiGetTreeResult, stringifyJson } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { serializeTreeJson, subtree, type TreeSnapshot } from "../tree/tree-service.ts";
+import { serializeTreeJson } from "../tree/tree-service.ts";
 import { normalizeTreeToPixels } from "../tree/tree-units.ts";
 import { RefSpace } from "./ref-space.ts";
+import { SnapshotIndex, subtree, type TreeSnapshot } from "./snapshot-nodes.ts";
 
 const MAX_SNAPSHOT_FILES = 20;
 
@@ -13,6 +14,7 @@ export class SnapshotStore {
   private readonly refs = new RefSpace();
   private sequence = 0;
   private snapshot?: TreeSnapshot;
+  private index?: SnapshotIndex;
   private captureId?: string;
 
   constructor(
@@ -24,7 +26,7 @@ export class SnapshotStore {
     if (this.refs.hasSnapshot(connection)) return this.snapshot;
   }
 
-  public requireSnapshot(connection: RpcConnection, ref: number): TreeSnapshot {
+  private requireSnapshot(connection: RpcConnection, ref: number): TreeSnapshot {
     const snapshot = this.current(connection);
     if (!snapshot || connection.isClosed) {
       throw new RpcProtocolError("STALE_REF", "No current snapshot; run tree");
@@ -38,6 +40,17 @@ export class SnapshotStore {
     return { ...snapshot, raw: subtree(snapshot.raw, ref) };
   }
 
+  public resolveNode(connection: RpcConnection, ref: number) {
+    const snapshot = this.requireSnapshot(connection, ref);
+    this.index ??= new SnapshotIndex(snapshot.raw);
+    return {
+      node: this.index.resolve(ref),
+      snapshotId: snapshot.snapshotId,
+      screen: snapshot.raw.screen,
+      isCurrent: () => !connection.isClosed && this.current(connection) === snapshot,
+    };
+  }
+
   public invalidate(connection: RpcConnection): void {
     if (this.refs.hasSnapshot(connection)) this.clear();
   }
@@ -45,6 +58,7 @@ export class SnapshotStore {
   private clear(): void {
     if (this.snapshot) this.activePaths.delete(this.snapshot.snapshotPath);
     this.snapshot = undefined;
+    this.index = undefined;
     this.captureId = undefined;
     this.refs.invalidate();
   }

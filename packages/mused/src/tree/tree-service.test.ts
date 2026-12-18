@@ -2,12 +2,8 @@ import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse
 import { checkSnapshotView } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import {
-  serializeTreeJson,
-  serializeTreeText,
-  serializeTreeYaml,
-  subtree,
-} from "./tree-service.ts";
+import { subtree } from "../snapshot/snapshot-nodes.ts";
+import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "./tree-service.ts";
 
 const baseScreen = {
   width: 1080,
