@@ -2,7 +2,7 @@ import os
 import time
 from pathlib import Path
 
-from interactions import collect
+from interactions import collect, swiftui_click_targets
 from session import muse_cli, running_app, wait_app, walk
 from startup import BUILD, output
 
@@ -57,7 +57,7 @@ def verify(muse, device, bundle, pid, target, snapshot, scene):
         tap(next(n for n in nodes if n.get("text") == "左侧按钮"), "左侧按钮")
     if scene == "regions":
         buttons = {next(child["text"] for child in walk([n]) if child.get("text")): n
-                   for n in nodes if "click" in n["actions"]}
+                   for n in swiftui_click_targets(snapshot["tree"])}
         for name in ("中央下方", "边缘下方", "孔洞下方", "窄条下方", "圆形下方"):
             tap(buttons[name], name)
         tap(buttons["联合下方"], "右半")
@@ -78,7 +78,7 @@ def verify(muse, device, bundle, pid, target, snapshot, scene):
             "xcrun", "simctl", "getenv", device, "SIMULATOR_RUNTIME_VERSION").startswith("16.")
     if scene == "gestures":
         for key, expected in [("priority", "父优先"), ("simultaneous", "子点击、父同时"), ("exclusive", "单击")]:
-            buttons = [n for n in walk([tagged[key]]) if "click" in n["actions"]]
+            buttons = swiftui_click_targets([tagged[key]])
             tap(buttons[-1], expected)
         press, = [n for n in walk([tagged["press"]]) if "longClick" in n["actions"]]
         short = None if legacy else "轻点"

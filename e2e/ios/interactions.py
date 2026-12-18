@@ -229,6 +229,10 @@ def gesture_points(snapshot):
     return points
 
 
+def swiftui_click_targets(roots):
+    return [node for node in walk(roots) if node["origin"] == "swiftui" and "click" in node["actions"]]
+
+
 def predictions(folder):
     def read(scene):
         return json.loads((folder / f"{scene}.json").read_text())
@@ -258,7 +262,7 @@ def predictions(folder):
     for scene, entries in plan.items():
         snapshot = read(scene)
         scale = snapshot["screen"]["scale"]
-        controls = {n["id"]: n for n in walk(snapshot["tree"]) if "click" in n["actions"]}
+        controls = {n["id"]: n for n in swiftui_click_targets(snapshot["tree"])}
         labels = {}
         for key, node in controls.items():
             if scene == "shapes":
