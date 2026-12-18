@@ -2,6 +2,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { stringifyJson } from "@mimichunterz/mobileuse-protocol";
+import { checkJson } from "@mimichunterz/mobileuse-snapshot-test";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import type { RawNode } from "../protocol/schema/ui.ts";
@@ -115,7 +117,7 @@ describe("Android demo App end-to-end", () => {
   };
   const fullSnapshot = () => {
     const response = museJson("tree", "--full", "--format", "json");
-    expect(response.code, JSON.stringify(response.body)).toBe(0);
+    expect(response.code, response.code ? stringifyJson(response.body, false) : "").toBe(0);
     return response.body.data;
   };
 
@@ -268,7 +270,7 @@ describe("Android demo App end-to-end", () => {
       expect(data.snapshotId).toBe(view.snapshotId);
     }
     expect(parseYaml(tree()).snapshotPath).not.toBe(view.snapshotPath);
-    expect(JSON.parse(readFileSync(view.snapshotPath, "utf8"))).toEqual(full);
+    checkJson(JSON.parse(readFileSync(view.snapshotPath, "utf8")), full);
   });
 
   it("routes adapter, provider and accessibility nodes into the same snapshot", () => {
@@ -1384,7 +1386,7 @@ describe("Android demo App end-to-end", () => {
         adb(device, "shell", "am", "force-stop", app);
         if (reportFile) {
           const api = adb(device, "shell", "getprop", "ro.build.version.sdk").trim();
-          writeFileSync(reportFile, JSON.stringify({ device, api, samples }));
+          writeFileSync(reportFile, stringifyJson({ device, api, samples }, false));
         }
       });
 
@@ -1775,7 +1777,7 @@ describe("Android demo App end-to-end", () => {
         await sleep(700);
         expect(expand(old.id).text).toBe("旧页面");
         expect(snapshot("navigated").yaml).toContain("新页面");
-        expect(JSON.parse(readFileSync(snapshotPath, "utf8"))).toEqual(full);
+        checkJson(JSON.parse(readFileSync(snapshotPath, "utf8")), full);
         expect(museJson("tree", `@${old.id}`, "--app", app).body.error.code).toBe("STALE_REF");
       });
 

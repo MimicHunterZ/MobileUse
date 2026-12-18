@@ -309,6 +309,12 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     }
   });
 
+  function checkReport(text: string, yaml: string, ref: number) {
+    execFileSync(process.execPath, [join(import.meta.dirname, "../../../e2e/check-review.mjs")], {
+      input: JSON.stringify({ output: join(tmpHome, "review.html"), text, yaml, ref }),
+    });
+  }
+
   it.each([2500, 6000])("persists and queries a %i-level Flutter tree over RPC", async (depth) => {
     const leaf: RawNode = {
       id: depth,
@@ -344,6 +350,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     };
     const text = await run("tree");
     expect(text).toContain(`Text @${depth} "底部"`);
+    checkReport(text, await run("tree", "@1", "--format", "yaml"), depth);
     const found = JSON.parse(await run("find", "底部")).data;
     expect(found.matches).toMatchObject([{ ref: `@${depth}`, parent: `@${depth - 1}` }]);
     checkSnapshot(found, ["find", "底部"]);
@@ -375,13 +382,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     const yaml = await runCli(["tree", "@1", "--format", "yaml"], { paths, env });
     expect(yaml.exitCode, yaml.stdout).toBe(0);
     expect(captures).toBe(1);
-    execFileSync(process.execPath, [join(import.meta.dirname, "../../../e2e/check-review.mjs")], {
-      input: JSON.stringify({
-        output: join(tmpHome, "review.html"),
-        text: text.stdout,
-        yaml: yaml.stdout,
-      }),
-    });
+    checkReport(text.stdout, yaml.stdout, 6);
   });
 
   it("searches and expands folded nodes without refreshing or rewriting the full snapshot", async () => {

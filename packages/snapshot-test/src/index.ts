@@ -21,7 +21,7 @@ function index<T extends { id: number; children?: T[] }>(roots: T[]) {
   return entries;
 }
 
-function checkJson(actual: unknown, expected: unknown) {
+export function checkJson(actual: unknown, expected: unknown) {
   const pending = [{ actual, expected }];
   for (let pair = pending.pop(); pair; pair = pending.pop()) {
     const { actual: left, expected: right } = pair;

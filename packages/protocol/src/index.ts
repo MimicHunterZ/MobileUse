@@ -24,7 +24,7 @@ import {
 import { compileMessage } from "./recursive-check.ts";
 
 export * from "../../../protocol/schema/index.ts";
-export { stringifyJson } from "./stringify.ts";
+export { stringifyJson, stringifyJsonIterative } from "./stringify.ts";
 export { isUiGetTreeResult, validateCompleteTree } from "./ui-tree.ts";
 
 export type RpcMessageKind =

@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { runInNewContext } from "node:vm";
+import { checkJson } from "@mimichunterz/mobileuse-snapshot-test";
 import { parse } from "yaml";
 import { writeReview } from "./review.mjs";
 
-const { output, text, yaml } = JSON.parse(readFileSync(0, "utf8"));
+const { output, text, yaml, ref } = JSON.parse(readFileSync(0, "utf8"));
 const view = parse(yaml);
 const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
 const filename = basename(view.snapshotPath);
@@ -24,6 +25,7 @@ let saved;
 function element() {
   return {
     style: {},
+    onclick: undefined,
     parentElement: { clientWidth: 500, clientHeight: 500 },
     classList: { toggle() {} },
     add() {},
@@ -67,9 +69,10 @@ async function download(name) {
   return saved.href.text();
 }
 assert.equal(ids.get("code").className, "text");
-assert.match(ids.get("code").innerHTML, /data-ref="6">@6<\/button>/);
+assert(ids.get("code").innerHTML.includes(`data-ref="${ref}">@${ref}</button>`));
 assert.equal(await download("login.txt"), text.replace(view.snapshotPath, filename));
 tabs.find((button) => button.dataset.tab === "yaml").onclick();
 assert.deepEqual(parse(await download("login.yml")), { ...view, snapshotPath: filename });
 tabs.find((button) => button.dataset.tab === "json").onclick();
-assert.deepEqual(JSON.parse(await download(filename)), full);
+checkJson(JSON.parse(ids.get("code").textContent), full);
+checkJson(JSON.parse(await download(filename)), full);

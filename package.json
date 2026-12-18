@@ -26,6 +26,7 @@
     "@lumis-sh/wasm-kotlin": "~0.26.7",
     "@lumis-sh/wasm-swift": "~0.26.7",
     "@mimichunterz/mobileuse-mused": "workspace:*",
+    "@mimichunterz/mobileuse-protocol": "workspace:*",
     "@mimichunterz/mobileuse-snapshot-test": "workspace:*",
     "@types/node": "^24.0.0",
     "rolldown": "1.4.0",

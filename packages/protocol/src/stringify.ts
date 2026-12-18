@@ -7,10 +7,17 @@ export function stringifyJson(value: unknown, pretty: boolean): string {
       throw error;
   }
 
+  return stringifyJsonIterative(value, pretty ? (depth) => `\n${"  ".repeat(depth)}` : undefined);
+}
+
+// Embedded in the offline report. Keep the writer independent of module scope.
+export function stringifyJsonIterative(
+  value: unknown,
+  indent: ((depth: number) => string) | undefined,
+): string {
   const chunks: string[] = [];
   const active = new Set<object>();
   const pending: (() => void)[] = [];
-  const indent = (depth: number) => (pretty ? `\n${"  ".repeat(depth)}` : "");
 
   function write(item: unknown, depth: number) {
     if (!item || typeof item !== "object") {
@@ -25,7 +32,7 @@ export function stringifyJson(value: unknown, pretty: boolean): string {
       : Object.entries(item).filter(([, field]) => field !== undefined);
     chunks.push(array ? "[" : "{");
     pending.push(() => {
-      if (entries.length) chunks.push(indent(depth));
+      if (indent && entries.length) chunks.push(indent(depth));
       chunks.push(array ? "]" : "}");
       active.delete(item);
     });
@@ -34,8 +41,8 @@ export function stringifyJson(value: unknown, pretty: boolean): string {
       const i = --index;
       pending.push(() => {
         if (i) chunks.push(",");
-        chunks.push(indent(depth + 1));
-        if (!array) chunks.push(JSON.stringify(key), pretty ? ": " : ":");
+        if (indent) chunks.push(indent(depth + 1));
+        if (!array) chunks.push(JSON.stringify(key), indent ? ": " : ":");
         write(field, depth + 1);
       });
     }

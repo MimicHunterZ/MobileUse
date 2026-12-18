@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { stringifyJson, stringifyJsonIterative } from "@mimichunterz/mobileuse-protocol";
 import { parse } from "yaml";
 import { checkSnapshotView } from "./snapshot.ts";
 
@@ -30,11 +31,13 @@ export async function writeReview(output, report) {
     }
   }
   const template = readFileSync(join(import.meta.dirname, "review.template.html"), "utf8");
-  const payload = JSON.stringify(report).replaceAll("<", "\\u003c");
+  const payload = stringifyJson(report, false).replaceAll("<", "\\u003c");
   mkdirSync(dirname(output), { recursive: true });
   writeFileSync(
     output,
-    template.replace('"__SAMPLES__"', () => payload),
+    template
+      .replace('"__JSON_WRITER__"', () => stringifyJsonIterative.toString())
+      .replace('"__SAMPLES__"', () => payload),
   );
   console.log(`Wrote ${output} (${report.cases.length} cases, ${keys.size} snapshots)`);
 }

@@ -141,6 +141,8 @@ dialog::backdrop{background:#0e1932cc}
 <dialog id="zoom"><img alt="放大的模拟器截图"></dialog>
 <script type="application/json" id="data">"__SAMPLES__"</script>
 <script>
+const encodeJson = "__JSON_WRITER__";
+const indent = depth => '\n' + ' '.repeat(Math.min(36, depth * 2));
 const $ = id => document.getElementById(id);
 const { title, device, api, os, cases, verified, summary, environment } = JSON.parse($('data').textContent);
 document.title = `${title} · MobileUse`;
@@ -188,11 +190,16 @@ function filterCases() {
 $('filter').oninput = filterCases;
 $('group').onchange = filterCases;
 $('picker').onchange = e => location.hash = e.target.value;
-function index(nodes,parent) {
-  for (const node of nodes) {
+function index(nodes) {
+  const pending = nodes.slice().reverse();
+  while (pending.length) {
+    const node = pending.pop();
     ids.set(node.id,node);
-    if (parent) parents.set(node.id,parent);
-    index(node.children || [],node);
+    const children = node.children || [];
+    for (let i = children.length - 1; i >= 0; i--) {
+      parents.set(children[i].id,node);
+      pending.push(children[i]);
+    }
   }
 }
 function ref(id) {
@@ -241,7 +248,7 @@ function inspect(id) {
   document.querySelectorAll(`[data-ref="${id}"].ref`).forEach(el=>{el.classList.add('selected');});
   const {children = [], ...fields} = node;
   $('node-name').textContent = `${node.simpleName} @${id}  ·  ${node.origin || 'page'}`;
-  $('props').textContent = JSON.stringify(fields,null,2);
+  $('props').textContent = encodeJson(fields,indent);
   const parent = parents.get(id);
   $('relations').innerHTML = (node.rootId ? `页面根 ${ref(node.rootId)} ` : '') +
     (parent ? `父节点 ${ref(parent.id)}` : '') +
@@ -282,7 +289,7 @@ function showTab(next) {
   $('save').textContent = tab==='text' ? '下载 TXT' : tab==='yaml' ? '下载 YAML' : '下载 JSON';
   code.className = tab;
   if (tab==='text' || tab==='yaml') code.innerHTML = treeMarkup(current[tab]);
-  if (tab==='json') code.textContent = JSON.stringify(current.full,null,2).replace(/^ {36,}/gm,' '.repeat(36));
+  if (tab==='json') code.textContent = encodeJson(current.full,indent);
   if (tab==='points') {
     const gestures = current.key === 'gestures';
     code.classList.toggle('gestures',gestures);
@@ -412,7 +419,7 @@ $('save').onclick = () => {
     tab==='text' ? [current.text, `${key}.txt`, 'text/plain;charset=utf-8'] :
     tab==='yaml' ? [current.yaml, `${key}.yml`, 'application/yaml'] :
     tab==='points' ? [JSON.stringify(current.touches), `${key}-hits.json`, 'application/json'] :
-    [JSON.stringify(current.full), current.filename, 'application/json'];
+    [encodeJson(current.full), current.filename, 'application/json'];
   const url = URL.createObjectURL(new Blob([content],{type}));
   download(url, filename);
   setTimeout(()=>URL.revokeObjectURL(url),2000);
