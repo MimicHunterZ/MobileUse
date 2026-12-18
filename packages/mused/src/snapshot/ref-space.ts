@@ -7,9 +7,7 @@ interface SnapshotRange {
   owner: object;
   /** Global ref of the snapshot's local id 1. */
   base: number;
-  /** Highest local id seen in this snapshot so far. */
-  maxLocal: number;
-  ids: Set<number>;
+  ids?: Set<number>;
 }
 
 /**
@@ -23,7 +21,7 @@ export class RefSpace {
 
   /** Starts a new snapshot whose local id 1 maps to the next unused global ref. */
   public begin(owner: object): void {
-    this.current = { owner, base: this.nextRef, maxLocal: 0, ids: new Set() };
+    this.current = { owner, base: this.nextRef };
   }
 
   /** Drops the current snapshot; every ref becomes `STALE_REF` until the next `begin`. */
@@ -50,7 +48,7 @@ export class RefSpace {
         { ref: `@${ref}` },
       );
     }
-    if (!snap.ids.has(ref)) {
+    if (!snap.ids?.has(ref)) {
       throw new RpcProtocolError("NOT_FOUND", `@${ref} does not exist in the current snapshot`, {
         kind: "node",
         ref: `@${ref}`,
@@ -63,19 +61,22 @@ export class RefSpace {
   public globalize(raw: UiGetTreeResult): UiGetTreeResult {
     const snap = this.current;
     if (!snap) throw new Error("RefSpace.globalize called without a snapshot");
-    if (snap.ids.size) throw new Error("Snapshot already frozen");
-    snap.maxLocal = raw.maxLocalId ?? 0;
-    this.nextRef = snap.base + snap.maxLocal;
+    if (snap.ids) throw new Error("Snapshot already frozen");
+    const ids = new Set<number>();
+    let maxLocal = raw.maxLocalId ?? 0;
+    if (!Number.isSafeInteger(maxLocal) || maxLocal < 0) {
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid maxLocalId: ${maxLocal}`);
+    }
     const toGlobal = (localId: number): number => {
-      if (localId > snap.maxLocal) {
-        snap.maxLocal = localId;
-        this.nextRef = snap.base + snap.maxLocal;
+      if (!Number.isSafeInteger(localId) || localId <= 0) {
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid local reference: ${localId}`);
       }
-      return snap.base + localId - 1;
+      maxLocal = Math.max(maxLocal, localId);
+      return snap.base + (localId - 1);
     };
     const mapNode = (node: RawNode): RawNode => {
       const out: RawNode = { ...node, id: toGlobal(node.id) };
-      snap.ids.add(out.id);
+      ids.add(out.id);
       if (node.visibility?.kind === "blocked") {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
@@ -100,15 +101,25 @@ export class RefSpace {
     };
     const mapPage = (page: PageNode): PageNode => {
       const out: PageNode = { ...page, id: toGlobal(page.id) };
-      snap.ids.add(out.id);
+      ids.add(out.id);
       if (page.rootId !== undefined) out.rootId = toGlobal(page.rootId);
       if (page.children?.length === 0) out.children = [];
       return out;
     };
-    return {
+    const tree = {
       ...raw,
       roots: mapTree(raw.roots, mapNode),
       ...(raw.pages ? { pages: mapTree(raw.pages, mapPage) } : {}),
     };
+    const nextRef = snap.base + maxLocal;
+    if (!Number.isSafeInteger(nextRef)) {
+      throw new RpcProtocolError(
+        "PROTOCOL_MISMATCH",
+        "Snapshot reference range exceeds safe integers",
+      );
+    }
+    snap.ids = ids;
+    this.nextRef = nextRef;
+    return tree;
   }
 }

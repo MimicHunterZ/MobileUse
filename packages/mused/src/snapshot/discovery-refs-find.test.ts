@@ -433,6 +433,25 @@ describe("RefSpace", () => {
     },
   );
 
+  it.each([
+    { roots: [node(1)], maxLocalId: Number.MAX_SAFE_INTEGER },
+    { roots: [node(1), node(Number.MAX_SAFE_INTEGER + 1)] },
+    { roots: [node(1, { ext: { touch: { blockerIds: [Number.MAX_SAFE_INTEGER] } } })] },
+    { roots: [node(1)], pages: [{ id: 2, className: "Page", simpleName: "Page", rootId: 0 }] },
+  ])(
+    "rejects invalid reference arithmetic without advancing or publishing a partial range %#",
+    (raw) => {
+      const refs = new RefSpace();
+      refs.begin(owner);
+      refs.globalize(sampleTree());
+      refs.begin(owner);
+      expect(codeOf(() => refs.globalize({ screen, ...raw }))).toBe("PROTOCOL_MISMATCH");
+      expect(codeOf(() => refs.toLocal(owner, 4))).toBe("NOT_FOUND");
+      refs.begin(owner);
+      expect(refs.globalize(sampleTree()).roots[0]?.id).toBe(4);
+    },
+  );
+
   it("reserves issued ids but rejects gaps in the tree", () => {
     const space = new RefSpace();
     space.begin(owner);

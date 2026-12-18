@@ -15,6 +15,7 @@
 | 离线报告显示和下载的完整 JSON 与落盘快照一致，支持深层树 | `stringifyJsonIterative`、`checkJson` 与 `e2e/check-review.mjs`（`pnpm run check`） |
 | CLI 核对响应结构和请求关联，JSON 树仅检查外层 | `matchesDaemonResult`、`bin.test.ts`（`pnpm run test`） |
 | CLI 命令只通过方法契约调用守护进程 | `CallDaemon`、`bindDaemon`（`pnpm run typecheck`） |
+| 快照引用使用正安全整数，换算失败不推进编号 | `RefSpace`、`discovery-refs-find.test.ts`（`pnpm run test`） |
 | Android / Kotlin SDK 编译与单测 | `(cd sdk/android && ./gradlew :mobileuse-protocol:test testDebugUnitTest)` |
 | iOS / Swift SDK 编译与单测 | `swift test` |
 | Flutter Android 桥接编译与单测 | `bash scripts/check-flutter-bridge.sh android`（从 Flutter SDK 读取 `flutterEngineVersion`） |

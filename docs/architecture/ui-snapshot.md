@@ -223,7 +223,7 @@ Android 与 iOS 通过 [SnapshotQuery](../../packages/mused/src/snapshot/snapsho
 
 [RPC 连接](../../packages/rpc/src/connection.ts) 将 `ui.getTree` 请求帧写入传输流后，同步将本次请求的 UUID 交给 `SnapshotStore`，后者作废旧快照并开始新一代引用。此前的检查、编码或同步写入失败保留原记录。请求发出后即使 SDK 返回同一个 `APP_NOT_FOREGROUND`，旧引用也已失效。
 
-- SDK 本地编号每次从 1 开始。`base = nextRef`，`ref = base + localId - 1`。节点、页面、`rootId`、`visibility.byId` 与 iOS 的 `ext.occlusion.blockers[].byId` 同步换算。`maxLocal` 取 SDK 上报值与响应中出现的最大编号两者的较大值。`nextRef = base + maxLocal`。
+- SDK 本地编号每次从 1 开始。`base = nextRef`，`ref = base + localId - 1`。节点、页面、`rootId`、`visibility.byId`、`ext.touch.blockerIds` 与 `ext.occlusion.blockers[].byId` 同步换算。`maxLocal` 取 SDK 上报值与响应中出现的最大编号两者的较大值。`nextRef = base + maxLocal`。本地引用和下一次起始编号必须是正安全整数。换算失败返回 `PROTOCOL_MISMATCH`，不推进编号。
 - 只有实际返回的节点和页面进入可查询编号集合。低于当前区间、无当前快照或连接已更换时返回 `STALE_REF`。编号越界或区间内没有对应实体时返回 `NOT_FOUND`。
 - `SnapshotStore` 校验响应并换算引用，写入完整 JSON，再次确认请求未取消且连接仍有效后发布 `snapshotId`、`snapshotPath` 和完整树。每个 App 在内存中至多保留一份。请求发出后采集失败不恢复旧快照。App 断连后保留编号进度，`mused` 重启后计数器重置。
 - `tree @ref` 按需遍历当前完整树，页面引用通过 `rootId` 展开对应节点。`find` 搜索完整树，两者都无需建立输入定位索引。局部展开时仍使用整份快照的页面根编号决定哪些节点需要保留，输出时省略 `pages`。文件保留与查询细节见 [命令契约](../commands/tree.md)。
