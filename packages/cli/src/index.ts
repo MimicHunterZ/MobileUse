@@ -1,7 +1,6 @@
 import { getDaemonMetadata, type MusePaths } from "@mimichunterz/mobileuse-mused/client";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { commandArgs, parseArgv } from "./argv.ts";
-import { callDaemon } from "./call-daemon.ts";
 import { daemonRequest } from "./commands/daemon.ts";
 import { listApps, listDevices } from "./commands/devices.ts";
 import { find } from "./commands/find.ts";
@@ -76,38 +75,38 @@ export async function runCli(
     const daemon = cmd === "daemon" ? daemonRequest(positionals[1]) : undefined;
     const input = isInputAction(cmd) ? parseInput(cmd, args, startedAt) : undefined;
     const success = (data: CliData) => jsonSuccess(commandName, data, startedAt, pretty);
-    const rpc = await connectToDaemon({
+    const client = await connectToDaemon({
       paths: options.paths,
       autoStart: !daemon,
       daemonBinPath: options.daemonBinPath,
     });
-    if (!rpc) {
+    if (!client) {
       if (daemon) return success(daemon.offline);
       throw new RpcProtocolError("DISCONNECTED", "Could not connect to mused");
     }
     try {
-      if (daemon) return success(await callDaemon(rpc, daemon.method, {}, args.timeoutMs));
-      if (input) return success(await inputRequest.send(rpc, input));
+      if (daemon) return success(await client.call(daemon.method, {}, args.timeoutMs));
+      if (input) return success(await inputRequest.send(client.call, input));
       switch (cmd) {
         case "devices":
-          return success(await listDevices(rpc, args));
+          return success(await listDevices(client.call, args));
         case "apps":
-          return success(await listApps(rpc, args));
+          return success(await listApps(client.call, args));
         case "lock":
-          return success(await acquireLock(rpc, args));
+          return success(await acquireLock(client.call, args));
         case "unlock":
-          return success(await releaseLock(rpc, args));
+          return success(await releaseLock(client.call, args));
         case "locks":
-          return success(await listLocks(rpc, args));
+          return success(await listLocks(client.call, args));
         case "tree":
-          return await tree(rpc, args, success);
+          return await tree(client.call, args, success);
         case "find":
-          return success(await find(rpc, args));
+          return success(await find(client.call, args));
         default:
           throw new RpcProtocolError("INVALID_ARGS", `Unknown command: ${cmd}`);
       }
     } finally {
-      rpc.close();
+      client.close();
     }
   } catch (err) {
     const error =

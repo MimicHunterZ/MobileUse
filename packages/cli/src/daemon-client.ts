@@ -9,7 +9,7 @@ import {
 } from "@mimichunterz/mobileuse-mused/client";
 import { DaemonMethod, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { callDaemon } from "./call-daemon.ts";
+import { bindDaemon, type CallDaemon } from "./call-daemon.ts";
 
 const START_LOCK_STALE_MS = 15_000;
 const START_WAIT_TIMEOUT_MS = 5_000;
@@ -78,7 +78,7 @@ export async function connectToDaemon(options: {
   paths?: MusePaths;
   autoStart: boolean;
   daemonBinPath?: string;
-}): Promise<RpcConnection | null> {
+}): Promise<{ call: CallDaemon; close(): void } | null> {
   const paths = options.paths ?? resolveMusePaths();
   let socket: Socket | null = null;
 
@@ -127,11 +127,12 @@ export async function connectToDaemon(options: {
   }
 
   const rpc = new RpcConnection(socket);
+  const call = bindDaemon(rpc);
   try {
-    await callDaemon(rpc, DaemonMethod.CLI_HELLO, { protocol: PROTOCOL_VERSION }, 3000);
+    await call(DaemonMethod.CLI_HELLO, { protocol: PROTOCOL_VERSION }, 3000);
   } catch (err) {
     rpc.close();
     throw err;
   }
-  return rpc;
+  return { call, close: () => rpc.close() };
 }

@@ -3,13 +3,13 @@ import {
   DEFAULT_TREE_FORMAT,
   type TreeGetJsonResult,
 } from "@mimichunterz/mobileuse-protocol";
-import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, getStringFlag, parseNodeRef, snapshotTarget } from "../argv.ts";
-import { callDaemon } from "../call-daemon.ts";
+import type { CallDaemon } from "../call-daemon.ts";
 import type { CliRunResult } from "../output.ts";
 
 export async function tree(
-  rpc: RpcConnection,
+  callDaemon: CallDaemon,
   args: CommandArgs,
   success: (data: TreeGetJsonResult) => CliRunResult,
 ): Promise<CliRunResult> {
@@ -43,7 +43,6 @@ export async function tree(
   }
 
   const data = await callDaemon(
-    rpc,
     DaemonMethod.TREE_GET,
     {
       ...snapshotTarget(args),

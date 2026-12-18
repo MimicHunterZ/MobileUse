@@ -8,9 +8,9 @@ import {
   InputErrorDataSchema,
   type InputParams,
 } from "@mimichunterz/mobileuse-protocol";
-import { type RpcConnection, RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
+import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, getStringFlag, type ParsedArgs, parseNodeRef } from "../argv.ts";
-import { callDaemon } from "../call-daemon.ts";
+import type { CallDaemon } from "../call-daemon.ts";
 
 function parseTarget(raw: string) {
   if (raw.startsWith("@")) return { ref: parseNodeRef(raw) };
@@ -95,11 +95,11 @@ export function parseInput(
 export class InputRequest {
   private written = false;
 
-  async send(rpc: RpcConnection, input: InputParams) {
+  async send(callDaemon: CallDaemon, input: InputParams) {
     const remaining = input.deadlineMs - Date.now();
     if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
     // Allow the daemon's timeout receipt to arrive after the input deadline.
-    return callDaemon(rpc, DaemonMethod.INPUT, input, remaining + 200, () => {
+    return callDaemon(DaemonMethod.INPUT, input, remaining + 200, () => {
       this.written = true;
     });
   }
