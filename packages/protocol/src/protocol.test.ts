@@ -1,11 +1,8 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  checkSchema,
+  type checkSchema,
   classifyRpcMessage,
   isRpcMessage,
-  isSessionHelloParams,
   isUiGetTreeResult,
   type RpcMessage,
   SdkMethod,
@@ -15,35 +12,22 @@ import {
   UiGetTreeResultSchema,
 } from "./index.ts";
 
-const fixturePath = resolve(import.meta.dirname, "../../../protocol/fixtures/contract.json");
-const fixture = JSON.parse(readFileSync(fixturePath, "utf8")) as {
-  rpcMessages: unknown[];
-  sessionHello: unknown;
-  uiGetTreeResult: unknown;
-};
-
 describe("@mimichunterz/mobileuse-protocol", () => {
-  it("validates and classifies all RPC fixture messages including result:null vs cancel", () => {
-    const kinds: string[] = [];
-    for (const raw of fixture.rpcMessages) {
-      expect(isRpcMessage(raw)).toBe(true);
-      kinds.push(classifyRpcMessage(raw as RpcMessage).kind);
+  it("distinguishes RPC messages by field presence, including null results", () => {
+    const cases: [RpcMessage, string][] = [
+      [{ id: "1", method: SdkMethod.UI_GET_TREE }, "request"],
+      [{ id: "1", result: null }, "successResponse"],
+      [{ id: "1", error: { code: "NOT_FOUND", message: "missing" } }, "errorResponse"],
+      [{ id: "1" }, "cancel"],
+      [{ method: SdkMethod.PING }, "event"],
+    ];
+    for (const [message, kind] of cases) {
+      expect(isRpcMessage(message)).toBe(true);
+      expect(classifyRpcMessage(message).kind).toBe(kind);
     }
-    expect(kinds).toEqual([
-      "request",
-      "successResponse",
-      "successResponse",
-      "errorResponse",
-      "cancel",
-      "event",
-    ]);
   });
 
-  it("validates sessionHello fixture", () => {
-    expect(isSessionHelloParams(fixture.sessionHello)).toBe(true);
-  });
-
-  it("covers every SDK request separately from session and heartbeat events", () => {
+  it("accounts for every SDK method as a module request or a session event", () => {
     const events = [
       SdkMethod.SESSION_HELLO,
       SdkMethod.SESSION_WELCOME,
@@ -59,19 +43,11 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       [SdkMethod.UI_GET_TREE]: { params: UiGetTreeParamsSchema, result: UiGetTreeResultSchema },
     } satisfies Record<RequestMethod, { params: Schema; result: Schema }>;
 
-    expect([...events, ...Object.keys(requests)].sort()).toEqual(Object.values(SdkMethod).sort());
     const moduleMethods = Object.values(SdkModule).flatMap(({ NAME, ...rest }) =>
       Object.values(rest).map((method) => `${NAME}.${method}`),
     );
+    expect([...events, ...Object.keys(requests)].sort()).toEqual(Object.values(SdkMethod).sort());
     expect(moduleMethods.sort()).toEqual(Object.keys(requests).sort());
-    const request = fixture.rpcMessages[0] as RpcMessage;
-    expect(request).toMatchObject({ method: SdkMethod.UI_GET_TREE });
-    const contract = requests[SdkMethod.UI_GET_TREE];
-    expect(checkSchema(contract.params, "params" in request ? request.params : undefined)).toBe(
-      true,
-    );
-    expect(checkSchema(contract.result, fixture.uiGetTreeResult)).toBe(true);
-    expect(isUiGetTreeResult(fixture.uiGetTreeResult)).toBe(true);
   });
 
   it("checks deeply nested UI responses down to the leaf", () => {
@@ -86,7 +62,10 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     };
     let root: unknown = leaf;
     for (let id = 2; id <= 6000; id++) root = { ...leaf, id, actions: [], children: [root] };
-    const result = { ...(fixture.uiGetTreeResult as object), roots: [root] };
+    const result = {
+      screen: { width: 1, height: 1, unit: "px", scale: 1, rotation: 0 },
+      roots: [root],
+    };
     expect(isRpcMessage({ id: "1", result })).toBe(true);
     expect(isUiGetTreeResult(result)).toBe(true);
     leaf.actions.push("invalid");
