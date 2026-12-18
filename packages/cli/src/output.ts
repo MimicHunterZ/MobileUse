@@ -4,6 +4,7 @@ import {
   InputErrorDataSchema,
   type JsonValue,
   stringifyJson,
+  type TreeGetJsonResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { exitCodeForError } from "./exit-codes.ts";
@@ -17,9 +18,11 @@ function formatJson(value: unknown, pretty: boolean): string {
   return `${stringifyJson(value, pretty)}\n`;
 }
 
+export type CliData = JsonValue | TreeGetJsonResult;
+
 export function jsonSuccess(
   command: string,
-  data: JsonValue,
+  data: CliData,
   startedAt: number,
   pretty: boolean,
 ): CliRunResult {

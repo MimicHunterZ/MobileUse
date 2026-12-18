@@ -1,0 +1,9 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@mimichunterz/mobileuse-protocol": ["./mismatched-protocol.ts"]
+    }
+  },
+  "include": ["../src/server.ts"]
+}

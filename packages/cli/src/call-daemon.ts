@@ -1,0 +1,21 @@
+import {
+  type DaemonMethodName,
+  type DaemonParams,
+  type DaemonResult,
+  type JsonValue,
+  matchesDaemonResult,
+} from "@mimichunterz/mobileuse-protocol";
+import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+
+export async function callDaemon<M extends DaemonMethodName>(
+  rpc: RpcConnection,
+  method: M,
+  params: DaemonParams<NoInfer<M>>,
+  timeoutMs: number,
+): Promise<DaemonResult<M>> {
+  const result = await rpc.request<DaemonResult<M> & JsonValue>(method, params, { timeoutMs });
+  if (!matchesDaemonResult(method, params, result)) {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", `Unexpected mused response for ${method}`);
+  }
+  return result;
+}

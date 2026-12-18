@@ -1,6 +1,7 @@
-import { DaemonMethod, type FindParams } from "@mimichunterz/mobileuse-protocol";
+import { DaemonMethod } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, getStringFlag, snapshotTarget } from "../argv.ts";
+import { callDaemon } from "../call-daemon.ts";
 
 export function find(rpc: RpcConnection, args: CommandArgs) {
   const { positionals, flags, timeoutMs } = args;
@@ -16,7 +17,8 @@ export function find(rpc: RpcConnection, args: CommandArgs) {
       "find needs at least one of <text>, --class or --id",
     );
   }
-  return rpc.request(
+  return callDaemon(
+    rpc,
     DaemonMethod.FIND,
     {
       ...snapshotTarget(args),
@@ -24,7 +26,7 @@ export function find(rpc: RpcConnection, args: CommandArgs) {
       ...(className !== undefined ? { className } : {}),
       ...(testId !== undefined ? { testId } : {}),
       ...(flags.get("exact") === true ? { exact: true } : {}),
-    } satisfies FindParams,
-    { timeoutMs },
+    },
+    timeoutMs,
   );
 }

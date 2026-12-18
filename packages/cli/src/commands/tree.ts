@@ -1,17 +1,17 @@
 import {
   DaemonMethod,
   DEFAULT_TREE_FORMAT,
-  type JsonValue,
-  type TreeGetParams,
+  type TreeGetJsonResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, getStringFlag, parseNodeRef, snapshotTarget } from "../argv.ts";
+import { callDaemon } from "../call-daemon.ts";
 import type { CliRunResult } from "../output.ts";
 
 export async function tree(
   rpc: RpcConnection,
   args: CommandArgs,
-  success: (data: JsonValue) => CliRunResult,
+  success: (data: TreeGetJsonResult) => CliRunResult,
 ): Promise<CliRunResult> {
   const { positionals, flags, timeoutMs } = args;
   const refArg = positionals[1];
@@ -42,7 +42,8 @@ export async function tree(
     }
   }
 
-  const data = await rpc.request(
+  const data = await callDaemon(
+    rpc,
     DaemonMethod.TREE_GET,
     {
       ...snapshotTarget(args),
@@ -50,21 +51,11 @@ export async function tree(
       ...(full ? { full: true } : {}),
       ...(depth !== undefined ? { depth } : {}),
       format: formatRaw,
-    } satisfies TreeGetParams,
-    { timeoutMs },
+    },
+    timeoutMs,
   );
 
-  if (formatRaw === "json") return success(data);
-  if (
-    !data ||
-    typeof data !== "object" ||
-    Array.isArray(data) ||
-    typeof data[formatRaw] !== "string"
-  ) {
-    throw new RpcProtocolError(
-      "PROTOCOL_MISMATCH",
-      `mused ${DaemonMethod.TREE_GET} did not return ${formatRaw} payload`,
-    );
-  }
-  return { exitCode: 0, stdout: data[formatRaw] };
+  if ("text" in data) return { exitCode: 0, stdout: data.text };
+  if ("yaml" in data) return { exitCode: 0, stdout: data.yaml };
+  return success(data);
 }

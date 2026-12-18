@@ -7,12 +7,9 @@ import {
   type MusePaths,
   resolveMusePaths,
 } from "@mimichunterz/mobileuse-mused/client";
-import {
-  type CliHelloParams,
-  DaemonMethod,
-  PROTOCOL_VERSION,
-} from "@mimichunterz/mobileuse-protocol";
+import { DaemonMethod, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { callDaemon } from "./call-daemon.ts";
 
 const START_LOCK_STALE_MS = 15_000;
 const START_WAIT_TIMEOUT_MS = 5_000;
@@ -131,8 +128,7 @@ export async function connectToDaemon(options: {
 
   const rpc = new RpcConnection(socket);
   try {
-    const hello: CliHelloParams = { protocol: PROTOCOL_VERSION };
-    await rpc.request(DaemonMethod.CLI_HELLO, hello, { timeoutMs: 3000 });
+    await callDaemon(rpc, DaemonMethod.CLI_HELLO, { protocol: PROTOCOL_VERSION }, 3000);
   } catch (err) {
     rpc.close();
     throw err;

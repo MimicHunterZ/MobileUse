@@ -1,12 +1,8 @@
-import {
-  DaemonMethod,
-  type DaemonMethodName,
-  type JsonValue,
-} from "@mimichunterz/mobileuse-protocol";
+import { DaemonMethod, type JsonValue } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
 export function daemonRequest(sub: string | undefined): {
-  method: DaemonMethodName;
+  method: typeof DaemonMethod.DAEMON_STATUS | typeof DaemonMethod.DAEMON_STOP;
   offline: JsonValue;
 } {
   if (sub === "status") {

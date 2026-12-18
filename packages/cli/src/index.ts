@@ -1,7 +1,8 @@
 import { getDaemonMetadata, type MusePaths } from "@mimichunterz/mobileuse-mused/client";
-import type { InputErrorData, JsonValue } from "@mimichunterz/mobileuse-protocol";
+import type { InputErrorData } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { commandArgs, parseArgv } from "./argv.ts";
+import { callDaemon } from "./call-daemon.ts";
 import { daemonRequest } from "./commands/daemon.ts";
 import { listApps, listDevices } from "./commands/devices.ts";
 import { find } from "./commands/find.ts";
@@ -15,7 +16,7 @@ import {
 import { acquireLock, listLocks, releaseLock } from "./commands/locks.ts";
 import { tree } from "./commands/tree.ts";
 import { connectToDaemon } from "./daemon-client.ts";
-import { type CliRunResult, jsonFailure, jsonSuccess } from "./output.ts";
+import { type CliData, type CliRunResult, jsonFailure, jsonSuccess } from "./output.ts";
 
 export type { CliRunResult } from "./output.ts";
 
@@ -75,7 +76,7 @@ export async function runCli(
     if (cmd === "daemon" && positionals[1]) commandName = `daemon ${positionals[1]}`;
     const daemon = cmd === "daemon" ? daemonRequest(positionals[1]) : undefined;
     const input = isInputAction(cmd) ? parseInput(cmd, args, startedAt) : undefined;
-    const success = (data: JsonValue) => jsonSuccess(commandName, data, startedAt, pretty);
+    const success = (data: CliData) => jsonSuccess(commandName, data, startedAt, pretty);
     const rpc = await connectToDaemon({
       paths: options.paths,
       autoStart: !daemon,
@@ -86,8 +87,7 @@ export async function runCli(
       throw new RpcProtocolError("DISCONNECTED", "Could not connect to mused");
     }
     try {
-      if (daemon)
-        return success(await rpc.request(daemon.method, {}, { timeoutMs: args.timeoutMs }));
+      if (daemon) return success(await callDaemon(rpc, daemon.method, {}, args.timeoutMs));
       if (input) {
         const data = await requestInput(rpc, input, () => {
           inputFailure = { delivery: "unknown", release: "unknown" };

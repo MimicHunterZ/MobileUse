@@ -584,3 +584,50 @@ it("documents the four device keys and rejects invalid arguments before dispatch
     });
   }
 });
+
+it("rejects replies that belong to a different request on the daemon socket", async () => {
+  const paths = {
+    ...resolveMusePaths(tmpdir()),
+    socketPath: join(tmpdir(), `muse-${process.pid}.sock`),
+  };
+  const snapshot = { snapshotId: "snap_01", snapshotPath: "tree.json" };
+  const sent = { deviceId: "dev", via: "adb", delivery: "sent" };
+  const point = { x: 1, y: 2 };
+  const hello = { protocol: PROTOCOL_VERSION, daemonVersion: "0.1.0" };
+  let reply: JsonValue = null;
+  let handshake: protocol.CliHelloResult = hello;
+  const server = createServer((socket) => {
+    const rpc = new RpcConnection(socket);
+    rpc.onRequest(({ method }) => (method === DaemonMethod.CLI_HELLO ? handshake : reply));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(paths.socketPath, resolve);
+  });
+  try {
+    const cases: [string[], JsonValue][] = [
+      [["tree"], { ...snapshot, yaml: "tree: []" }],
+      [["tree", "--format", "json"], { ...snapshot, yaml: "tree: []" }],
+      [["tree", "--format", "yaml"], { ...snapshot, text: "tree" }],
+      [["key", "ENTER"], { ...sent, key: "HOME" }],
+      [["tap", "@2"], { ...sent, point, target: "@3", snapshotId: "snap_01" }],
+      [["swipe", "down"], { ...sent, point }],
+      [["longpress", "1,2"], { ...sent, point, end: { x: 1, y: 4 } }],
+    ];
+    for (const [args, result] of cases) {
+      reply = result;
+      const response = await runCli(args, { paths, env: {} });
+      expect(response.exitCode, args.join(" ")).toBe(6);
+      expect(JSON.parse(response.stdout)).toMatchObject({
+        ok: false,
+        error: { code: "PROTOCOL_MISMATCH" },
+      });
+    }
+    handshake = { ...hello, protocol: PROTOCOL_VERSION + 1 };
+    reply = { apps: [] };
+    const response = await runCli(["apps"], { paths, env: {} });
+    expect(response.exitCode).toBe(6);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

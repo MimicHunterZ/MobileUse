@@ -1,8 +1,16 @@
 import type { TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import {
+  DaemonMethod,
+  type DaemonMethodName,
+  type DaemonParams,
+  DEFAULT_TREE_FORMAT,
+  daemonContracts,
   type GestureBinding,
   GestureBindingSchema,
+  type InputParams,
+  type InputResult,
+  type JsonValue,
   type RawNode,
   type RpcCancel,
   type RpcErrorResponse,
@@ -64,6 +72,38 @@ export function validateSchema<T>(
     (err) => `${err.path || "/"}: ${err.message}`,
   );
   return { ok: false, errors };
+}
+
+export function matchesDaemonResult<M extends DaemonMethodName>(
+  method: M,
+  params: DaemonParams<M>,
+  value: JsonValue,
+): boolean {
+  if (method === DaemonMethod.INPUT) {
+    return (
+      Value.Check(daemonContracts[DaemonMethod.INPUT].result, value) &&
+      matchesReceipt(params as InputParams, value)
+    );
+  }
+  if (method !== DaemonMethod.TREE_GET && method !== DaemonMethod.CLI_HELLO) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  if (method === DaemonMethod.CLI_HELLO) {
+    return "protocol" in params && value.protocol === params.protocol;
+  }
+  const format = ("format" in params && params.format) || DEFAULT_TREE_FORMAT;
+  if (format === "json") return Array.isArray(value.tree) && !("text" in value || "yaml" in value);
+  return (
+    typeof value[format] === "string" &&
+    !("tree" in value || (format === "text" ? "yaml" : "text") in value)
+  );
+}
+
+function matchesReceipt(input: InputParams, data: InputResult): boolean {
+  if (input.action === "key") return "key" in data && data.key === input.key;
+  if ("key" in data || (input.action === "swipe") !== (data.end !== undefined)) return false;
+  return input.target !== "center" && "ref" in input.target
+    ? "target" in data && data.target === `@${input.target.ref}`
+    : !("target" in data);
 }
 
 const rpcMessage = compileMessage(RpcMessageSchema);

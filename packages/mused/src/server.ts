@@ -2,38 +2,14 @@ import { appendFileSync, chmodSync, existsSync, unlinkSync, writeFileSync } from
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import {
-  type AppsListParams,
-  AppsListParamsSchema,
-  type AppsListResult,
-  type CliHelloParams,
-  CliHelloParamsSchema,
-  type CliHelloResult,
   DaemonMethod,
-  type DaemonStatusResult,
-  type DaemonStopResult,
-  type DevicesListResult,
-  EmptyParamsSchema,
-  type FindParams,
-  FindParamsSchema,
-  type FindResult,
-  type InputParams,
-  InputParamsSchema,
-  type InputResult,
+  type DaemonMethodName,
+  type DaemonParams,
+  type DaemonResult,
+  daemonContracts,
   type JsonValue,
-  type LockAcquireParams,
-  LockAcquireParamsSchema,
-  type LockListResult,
-  type LockReleaseParams,
-  LockReleaseParamsSchema,
-  type LockReleaseResult,
-  type LockView,
   PROTOCOL_VERSION,
   type RpcRequest,
-  type TreeGetJsonResult,
-  type TreeGetParams,
-  TreeGetParamsSchema,
-  type TreeGetTextResult,
-  type TreeGetYamlResult,
   validateSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -52,21 +28,13 @@ import { SnapshotQuery } from "./snapshot/snapshot-query.ts";
 const daemonMethods = Object.values(DaemonMethod);
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
 
-function parseParams<T>(
-  schema: Parameters<typeof validateSchema>[0],
-  params: unknown,
-  method: string,
-): T {
-  const checked = validateSchema<T>(schema, params ?? {});
-  if (!checked.ok) {
-    throw new RpcProtocolError(
-      "INVALID_ARGS",
-      `Invalid params for ${method}: ${checked.errors.join("; ")}`,
-      method === DaemonMethod.INPUT ? { delivery: "not_sent" } : undefined,
-    );
-  }
-  return checked.value;
-}
+type DaemonHandlers = {
+  [M in DaemonMethodName]: (
+    params: DaemonParams<M>,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ) => Promise<DaemonResult<M>>;
+};
 
 /** Resolves true when another process is already accepting connections on the socket. */
 function isSocketAlive(socketPath: string): Promise<boolean> {
@@ -193,149 +161,137 @@ export class MusedServer {
     });
     this.cliConnections.add(conn);
 
-    conn.onRequest((req, signal) => this.handleCliRequest(req, signal));
+    conn.onRequest((req, signal) => {
+      const method = daemonMethods.find((name) => name === req.method);
+      if (method === undefined) {
+        throw new RpcProtocolError("UNSUPPORTED", `Unknown mused method: ${req.method}`);
+      }
+      return this.dispatchCliRequest(method, req, signal) as Promise<JsonValue>;
+    });
   }
 
-  private async handleCliRequest(req: RpcRequest, signal: AbortSignal): Promise<JsonValue> {
-    return (await this.dispatchCliRequest(req, signal)) as unknown as JsonValue;
-  }
-
-  private async dispatchCliRequest(
+  private dispatchCliRequest<M extends DaemonMethodName>(
+    method: M,
     req: RpcRequest,
     signal: AbortSignal,
-  ): Promise<
-    | CliHelloResult
-    | DaemonStatusResult
-    | DaemonStopResult
-    | DevicesListResult
-    | AppsListResult
-    | LockView
-    | LockReleaseResult
-    | LockListResult
-    | TreeGetTextResult
-    | TreeGetYamlResult
-    | TreeGetJsonResult
-    | InputResult
-    | FindResult
-  > {
-    const method = daemonMethods.find((name) => name === req.method);
-    const noParams = () => parseParams(EmptyParamsSchema, req.params, req.method);
+  ): Promise<DaemonResult<M>> {
+    const checked = validateSchema<DaemonParams<M>>(
+      daemonContracts[method].params,
+      req.params ?? {},
+    );
+    if (!checked.ok) {
+      throw new RpcProtocolError(
+        "INVALID_ARGS",
+        `Invalid params for ${method}: ${checked.errors.join("; ")}`,
+        method === DaemonMethod.INPUT ? { delivery: "not_sent" } : undefined,
+      );
+    }
+    return this.handlers[method](
+      checked.value,
+      req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
+      signal,
+    );
+  }
 
-    switch (method) {
-      case DaemonMethod.CLI_HELLO: {
-        const params = parseParams<CliHelloParams>(CliHelloParamsSchema, req.params, method);
-        if (params.protocol !== PROTOCOL_VERSION) {
-          throw new RpcProtocolError(
-            "PROTOCOL_MISMATCH",
-            `CLI protocol ${params.protocol} is incompatible with mused protocol ${PROTOCOL_VERSION}`,
-            { expectedProtocol: PROTOCOL_VERSION },
+  private readonly handlers: DaemonHandlers = {
+    [DaemonMethod.CLI_HELLO]: async (params) => {
+      if (params.protocol !== PROTOCOL_VERSION) {
+        throw new RpcProtocolError(
+          "PROTOCOL_MISMATCH",
+          `CLI protocol ${params.protocol} is incompatible with mused protocol ${PROTOCOL_VERSION}`,
+          { expectedProtocol: PROTOCOL_VERSION },
+        );
+      }
+      return { protocol: PROTOCOL_VERSION, daemonVersion: MUSED_VERSION };
+    },
+
+    [DaemonMethod.DAEMON_STATUS]: async () => {
+      await this.appLink.refreshDevices();
+      return {
+        running: true,
+        version: MUSED_VERSION,
+        protocol: PROTOCOL_VERSION,
+        pid: process.pid,
+        uptimeMs: Date.now() - this.startedAt,
+        devices: this.registry.listDevices().length,
+        apps: this.registry.listApps().length,
+        locks: this.locks.list().length,
+      };
+    },
+
+    [DaemonMethod.DAEMON_STOP]: async () => {
+      // Reply first, then schedule graceful shutdown on next tick
+      setImmediate(() => {
+        void this.stop().finally(() => {
+          this.onStopRequested?.();
+        });
+      });
+      return { stopping: true };
+    },
+
+    [DaemonMethod.DEVICES_LIST]: async () => {
+      await this.appLink.refreshDevices();
+      const devices = this.registry.listDevices().map((d) => ({
+        id: d.id,
+        platform: d.platform,
+        model: d.model,
+        osVersion: d.osVersion,
+        state: d.state,
+        lock: this.locks.getLockForDevice(d.id),
+      }));
+      return { devices };
+    },
+
+    [DaemonMethod.APPS_LIST]: async (params) => {
+      await this.appLink.scanApps(params.device);
+      return { apps: this.registry.listApps(params.device) };
+    },
+
+    [DaemonMethod.LOCK_ACQUIRE]: async (params) => {
+      await this.appLink.scanApps(params.device);
+      const dev = this.registry.resolveSingleDevice(params.device);
+      const ttlMs = params.ttl !== undefined ? parseDurationMs(params.ttl, "ttl") : undefined;
+      return this.locks.acquire(dev.id, { ttlMs, note: params.note });
+    },
+
+    [DaemonMethod.LOCK_RELEASE]: async (params) => {
+      const force = params.force === true;
+      let deviceId = params.device;
+      if (force && !deviceId) {
+        await this.appLink.refreshDevices();
+        deviceId = this.registry.resolveSingleDevice().id;
+      }
+      return this.locks.release({ lockId: params.lock, deviceId, force });
+    },
+
+    [DaemonMethod.LOCK_LIST]: async () => {
+      return { locks: this.locks.list() };
+    },
+
+    [DaemonMethod.TREE_GET]: (params, timeoutMs, signal) =>
+      this.snapshotQuery.tree(params, timeoutMs, signal),
+
+    [DaemonMethod.INPUT]: async (params, timeoutMs, signal) => {
+      try {
+        return await this.input.run(params, timeoutMs, signal);
+      } catch (error) {
+        // The RPC layer discards replies once the caller has cancelled or disconnected.
+        if (
+          signal.aborted &&
+          error instanceof RpcProtocolError &&
+          error.data?.release === "unknown"
+        ) {
+          appendFileSync(
+            join(this.paths.homeDir, "input-errors.log"),
+            `${new Date().toISOString()} ${params.action} ${error.code} delivery=unknown release=unknown\n`,
+            { mode: 0o600 },
           );
         }
-        return { protocol: PROTOCOL_VERSION, daemonVersion: MUSED_VERSION };
+        throw error;
       }
+    },
 
-      case DaemonMethod.DAEMON_STATUS:
-        noParams();
-        await this.appLink.refreshDevices();
-        return {
-          running: true,
-          version: MUSED_VERSION,
-          protocol: PROTOCOL_VERSION,
-          pid: process.pid,
-          uptimeMs: Date.now() - this.startedAt,
-          devices: this.registry.listDevices().length,
-          apps: this.registry.listApps().length,
-          locks: this.locks.list().length,
-        };
-
-      case DaemonMethod.DAEMON_STOP:
-        noParams();
-        // Reply first, then schedule graceful shutdown on next tick
-        setImmediate(() => {
-          void this.stop().finally(() => {
-            this.onStopRequested?.();
-          });
-        });
-        return { stopping: true };
-
-      case DaemonMethod.DEVICES_LIST: {
-        noParams();
-        await this.appLink.refreshDevices();
-        const devices = this.registry.listDevices().map((d) => ({
-          id: d.id,
-          platform: d.platform,
-          model: d.model,
-          osVersion: d.osVersion,
-          state: d.state,
-          lock: this.locks.getLockForDevice(d.id),
-        }));
-        return { devices };
-      }
-
-      case DaemonMethod.APPS_LIST: {
-        const params = parseParams<AppsListParams>(AppsListParamsSchema, req.params, method);
-        await this.appLink.scanApps(params.device);
-        return { apps: this.registry.listApps(params.device) };
-      }
-
-      case DaemonMethod.LOCK_ACQUIRE: {
-        const params = parseParams<LockAcquireParams>(LockAcquireParamsSchema, req.params, method);
-        await this.appLink.scanApps(params.device);
-        const dev = this.registry.resolveSingleDevice(params.device);
-        const ttlMs = params.ttl !== undefined ? parseDurationMs(params.ttl, "ttl") : undefined;
-        return this.locks.acquire(dev.id, { ttlMs, note: params.note });
-      }
-
-      case DaemonMethod.LOCK_RELEASE: {
-        const params = parseParams<LockReleaseParams>(LockReleaseParamsSchema, req.params, method);
-        const force = params.force === true;
-        let deviceId = params.device;
-        if (force && !deviceId) {
-          await this.appLink.refreshDevices();
-          deviceId = this.registry.resolveSingleDevice().id;
-        }
-        return this.locks.release({ lockId: params.lock, deviceId, force });
-      }
-
-      case DaemonMethod.LOCK_LIST:
-        noParams();
-        return { locks: this.locks.list() };
-
-      case DaemonMethod.TREE_GET: {
-        const params = parseParams<TreeGetParams>(TreeGetParamsSchema, req.params, method);
-        const timeoutMs = req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
-        return this.snapshotQuery.tree(params, timeoutMs, signal);
-      }
-
-      case DaemonMethod.INPUT: {
-        const params = parseParams<InputParams>(InputParamsSchema, req.params, method);
-        try {
-          return await this.input.run(params, req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS, signal);
-        } catch (error) {
-          // The RPC layer discards replies once the caller has cancelled or disconnected.
-          if (
-            signal.aborted &&
-            error instanceof RpcProtocolError &&
-            error.data?.release === "unknown"
-          ) {
-            appendFileSync(
-              join(this.paths.homeDir, "input-errors.log"),
-              `${new Date().toISOString()} ${params.action} ${error.code} delivery=unknown release=unknown\n`,
-              { mode: 0o600 },
-            );
-          }
-          throw error;
-        }
-      }
-
-      case DaemonMethod.FIND: {
-        const params = parseParams<FindParams>(FindParamsSchema, req.params, method);
-        const timeoutMs = req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
-        return this.snapshotQuery.find(params, timeoutMs, signal);
-      }
-
-      case undefined:
-        throw new RpcProtocolError("UNSUPPORTED", `Unknown mused method: ${req.method}`);
-    }
-  }
+    [DaemonMethod.FIND]: (params, timeoutMs, signal) =>
+      this.snapshotQuery.find(params, timeoutMs, signal),
+  };
 }

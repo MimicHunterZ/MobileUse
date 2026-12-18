@@ -4,10 +4,13 @@ import { expect, it } from "vitest";
 
 const tsc = resolve(import.meta.dirname, "../../../node_modules/typescript/bin/tsc");
 
-it("rejects a new DaemonMethod without a dispatch branch at compile time", () => {
+it.each([
+  ["unhandled", /TS2741: .*test\.unhandled/],
+  ["mismatched", /TS2418: .*stopping.*locks/],
+] as const)("rejects the %s daemon contract at compile time", (fixture, diagnostic) => {
   const result = spawnSync(
     process.execPath,
-    [tsc, "-p", "tsconfig.unhandled.json", "--pretty", "false"],
+    [tsc, "-p", `tsconfig.${fixture}.json`, "--pretty", "false"],
     {
       cwd: import.meta.dirname,
       encoding: "utf8",
@@ -15,5 +18,8 @@ it("rejects a new DaemonMethod without a dispatch branch at compile time", () =>
   );
   expect(result.error).toBeUndefined();
   expect(result.status).toBe(1);
-  expect(result.stdout.trim()).toMatch(/^.*src\/server\.ts\(\d+,\d+\): error TS2366: [^\n]+$/);
+  expect(result.stdout.trim().split(/\n(?=\S)/)).toEqual([
+    expect.stringMatching(/^.*src\/server\.ts\(\d+,\d+\): error /),
+  ]);
+  expect(result.stdout).toMatch(diagnostic);
 });

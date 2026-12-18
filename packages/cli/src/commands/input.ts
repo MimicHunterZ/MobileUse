@@ -5,11 +5,10 @@ import {
   DeviceKeySchema,
   GestureDurationSchema,
   type InputParams,
-  type InputResult,
-  InputResultSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, getStringFlag, type ParsedArgs, parseNodeRef } from "../argv.ts";
+import { callDaemon } from "../call-daemon.ts";
 
 function parseTarget(raw: string) {
   if (raw.startsWith("@")) return { ref: parseNodeRef(raw) };
@@ -96,19 +95,7 @@ export async function requestInput(rpc: RpcConnection, input: InputParams, onReq
   if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
   onRequest();
   // Allow the daemon's timeout receipt to arrive after the input deadline.
-  const data = await rpc.request(DaemonMethod.INPUT, input, { timeoutMs: remaining + 200 });
-  if (!checkSchema<InputResult>(InputResultSchema, data) || !matchesReceipt(input, data)) {
-    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid input receipt");
-  }
-  return data;
-}
-
-function matchesReceipt(input: InputParams, data: InputResult): boolean {
-  if (input.action === "key") return "key" in data && data.key === input.key;
-  if ("key" in data || (input.action === "swipe") !== (data.end !== undefined)) return false;
-  return input.target !== "center" && "ref" in input.target
-    ? "target" in data && data.target === `@${input.target.ref}`
-    : !("target" in data);
+  return callDaemon(rpc, DaemonMethod.INPUT, input, remaining + 200);
 }
 
 function pressTarget(action: string, positionals: string[]) {

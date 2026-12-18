@@ -56,7 +56,7 @@ flowchart TB
 
 CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共用[协议限制](../protocol/schema/common.ts)。TypeScript 直接使用 [schema](../protocol/schema/) 校验消息，Kotlin 和 Swift 使用生成的协议类型。
 
-- **CLI ↔ `mused`**：通过 `$MUSE_HOME/mused.sock`（默认 `~/.mobileuse`，权限 `0700`）通信。[客户端](../packages/cli/src/daemon-client.ts) 用启动锁避免并发拉起多个守护进程，连接后校验协议版本。
+- **CLI ↔ `mused`**：通过 `$MUSE_HOME/mused.sock`（默认 `~/.mobileuse`，权限 `0700`）通信。[客户端](../packages/cli/src/daemon-client.ts) 用启动锁避免并发拉起多个守护进程。双方在握手时核对协议版本，不一致时返回 `PROTOCOL_MISMATCH` 并停止本次调用。`mused` 按[方法契约](../protocol/schema/daemon.ts)校验请求参数。CLI 核对树的输出格式和输入回执是否与请求匹配，不重复遍历 JSON 树校验节点。
 - **Android 发现**：[AdbBackend](../packages/mused/src/discovery/adb-backend.ts) 通过 `adb track-devices` 跟踪设备；[AppLink](../packages/mused/src/session/app-link.ts) 按需扫描 `/proc/net/unix`，发现 `mobileuse_<pid>` 后执行 `adb -s <serial> forward tcp:0 localabstract:mobileuse_<pid>` 并按目标清理转发。SDK 监听 abstract socket 时校验对端 uid 为 shell 或 root。
 - **iOS 模拟器发现（macOS）**：[SimctlBackend](../packages/mused/src/discovery/simctl-backend.ts) 按需读取 `xcrun simctl list --json`，按 UDID 登记 `Booted` 模拟器（设备型号取自设备类型、系统版本取自运行时）。并发查询共享同一次读取；`AppLink` 分别维护 Android 与 iOS 列表后合并更新 Registry。
 - **目标标识**：设备与应用组成 `<deviceId>/<appId>`，多进程时追加 `:<pid>`。App 连接生命周期与快照编号进度分开管理。

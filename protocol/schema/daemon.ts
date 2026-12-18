@@ -1,6 +1,6 @@
-import { type Static, Type } from "@sinclair/typebox";
+import { type Static, type TNever, type TSchema, type TUnsafe, Type } from "@sinclair/typebox";
 import { PlatformSchema, ScreenInfoSchema } from "./common.ts";
-import { PageNodeSchema, RawNodeSchema } from "./ui.ts";
+import { type PageNode, PageNodeSchema, type RawNode, RawNodeSchema } from "./ui.ts";
 
 /**
  * CLI ↔ `mused` contract. Only TypeScript speaks it, so these schemas are not fed to codegen.
@@ -22,7 +22,10 @@ export type DaemonMethodName = (typeof DaemonMethod)[keyof typeof DaemonMethod];
 
 const strict = { additionalProperties: false } as const;
 
-export const EmptyParamsSchema = Type.Object({}, { $id: "EmptyParams", ...strict });
+export const EmptyParamsSchema = Type.Object<Record<string, TNever>>(
+  {},
+  { $id: "EmptyParams", ...strict },
+);
 export type EmptyParams = Static<typeof EmptyParamsSchema>;
 
 export const CliHelloParamsSchema = Type.Object(
@@ -222,8 +225,8 @@ export const TreeGetJsonResultSchema = Type.Object(
     snapshotId: Type.String(),
     snapshotPath: Type.String(),
     screen: ScreenInfoSchema,
-    pages: Type.Optional(Type.Array(PageNodeSchema)),
-    tree: Type.Array(RawNodeSchema),
+    pages: Type.Optional(Type.Array(PageNodeSchema as TUnsafe<PageNode>)),
+    tree: Type.Array(RawNodeSchema as TUnsafe<RawNode>),
     /** Keyed by ref (`"@12"`); only nodes with at least one non-zero counter appear. */
     counters: Type.Optional(Type.Record(Type.String(), TreeCountersSchema)),
     truncated: Type.Optional(Type.Boolean()),
@@ -386,3 +389,27 @@ export const InputErrorDataSchema = Type.Union(
   { $id: "InputErrorData" },
 );
 export type InputErrorData = Static<typeof InputErrorDataSchema>;
+
+export const daemonContracts = {
+  [DaemonMethod.CLI_HELLO]: { params: CliHelloParamsSchema, result: CliHelloResultSchema },
+  [DaemonMethod.DAEMON_STATUS]: { params: EmptyParamsSchema, result: DaemonStatusResultSchema },
+  [DaemonMethod.DAEMON_STOP]: { params: EmptyParamsSchema, result: DaemonStopResultSchema },
+  [DaemonMethod.DEVICES_LIST]: { params: EmptyParamsSchema, result: DevicesListResultSchema },
+  [DaemonMethod.APPS_LIST]: { params: AppsListParamsSchema, result: AppsListResultSchema },
+  [DaemonMethod.LOCK_ACQUIRE]: { params: LockAcquireParamsSchema, result: LockViewSchema },
+  [DaemonMethod.LOCK_RELEASE]: { params: LockReleaseParamsSchema, result: LockReleaseResultSchema },
+  [DaemonMethod.LOCK_LIST]: { params: EmptyParamsSchema, result: LockListResultSchema },
+  [DaemonMethod.TREE_GET]: {
+    params: TreeGetParamsSchema,
+    result: Type.Union([TreeGetTextResultSchema, TreeGetYamlResultSchema, TreeGetJsonResultSchema]),
+  },
+  [DaemonMethod.FIND]: { params: FindParamsSchema, result: FindResultSchema },
+  [DaemonMethod.INPUT]: { params: InputParamsSchema, result: InputResultSchema },
+} as const satisfies Record<DaemonMethodName, { params: TSchema; result: TSchema }>;
+
+export type DaemonParams<M extends DaemonMethodName> = Static<
+  (typeof daemonContracts)[M]["params"]
+>;
+export type DaemonResult<M extends DaemonMethodName> = Static<
+  (typeof daemonContracts)[M]["result"]
+>;
