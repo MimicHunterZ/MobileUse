@@ -35,9 +35,8 @@ import { resolveMusePaths } from "../paths.ts";
 import { MusedServer } from "../server.ts";
 import { Registry } from "../session/registry.ts";
 import { serializeTreeJson } from "../tree/tree-service.ts";
-import { normalizeTreeToPixels } from "../tree/tree-units.ts";
 import { findNodes } from "./find.ts";
-import { RefSpace } from "./ref-space.ts";
+import { type FrozenTree, RefSpace } from "./ref-space.ts";
 import { SnapshotIndex } from "./snapshot-nodes.ts";
 import { SnapshotStore } from "./snapshot-store.ts";
 
@@ -92,40 +91,46 @@ function codeOf(fn: () => unknown): string | undefined {
   return undefined;
 }
 
-function geometryFor(tree: UiGetTreeResult) {
+const owner = {};
+
+function geometryFor(tree: FrozenTree, space: RefSpace) {
   const index = new SnapshotIndex(tree);
-  return (ref: number) => targetGeometry(index.resolve(ref));
+  return (ref: number) => targetGeometry(index.resolve(space.requireRef(owner, ref)));
+}
+
+function geometryForRaw(tree: UiGetTreeResult) {
+  const space = new RefSpace();
+  space.begin(owner);
+  return geometryFor(space.freeze(tree), space);
 }
 
 describe("RefSpace", () => {
-  const owner = {};
-
   it("numbers snapshots globally without reuse and rejects refs from older snapshots", () => {
     const space = new RefSpace();
-    expect(codeOf(() => space.toLocal(owner, 1))).toBe("STALE_REF");
+    expect(codeOf(() => space.requireRef(owner, 1))).toBe("STALE_REF");
 
     space.begin(owner);
-    const first = space.globalize(sampleTree());
+    const first = space.freeze(sampleTree());
     expect(first.roots[0]?.id).toBe(1);
-    expect(space.toLocal(owner, 3)).toBe(3);
+    expect(space.requireRef(owner, 3)).toBe(3);
 
     space.begin(owner);
-    const second = space.globalize(sampleTree());
+    const second = space.freeze(sampleTree());
     expect(second.roots[0]?.id).toBe(4);
     const blocked = second.roots[0]?.children?.[1]?.visibility;
     expect(blocked).toEqual({ kind: "blocked", byId: 5, byName: "Button", inferred: true });
 
-    expect(codeOf(() => space.toLocal(owner, 3))).toBe("STALE_REF");
-    expect(space.toLocal(owner, 5)).toBe(2);
-    expect(codeOf(() => space.toLocal(owner, 7))).toBe("NOT_FOUND");
+    expect(codeOf(() => space.requireRef(owner, 3))).toBe("STALE_REF");
+    expect(space.requireRef(owner, 5)).toBe(5);
+    expect(codeOf(() => space.requireRef(owner, 7))).toBe("NOT_FOUND");
   });
 
   it("rejects only ambiguous tap bindings, preserving read-only publication", () => {
     const space = new RefSpace();
     space.begin(owner);
-    space.globalize(sampleTree());
+    space.freeze(sampleTree());
     space.begin(owner);
-    const tree = space.globalize({
+    const tree = space.freeze({
       screen,
       roots: [
         node(1, { children: [node(2, { text: "alice" }), node(2, { text: "隐藏文案" }), node(3)] }),
@@ -155,8 +160,8 @@ describe("RefSpace", () => {
       pages: [4, 8].map((id) => ({ id, className: "Page", simpleName: "Page" })),
     });
     expect(findNodes(tree, { text: "隐藏文案" })[0]?.ref).toBe("@5");
-    expect(space.toLocal(owner, 5)).toBe(2);
-    const geometry = geometryFor(tree);
+    expect(space.requireRef(owner, 5)).toBe(5);
+    const geometry = geometryFor(tree, space);
     for (const ref of [5, 7, 8, 12, 13, 14, 15, 17]) {
       expect(codeOf(() => geometry(ref))).toBe("PROTOCOL_MISMATCH");
     }
@@ -168,24 +173,22 @@ describe("RefSpace", () => {
   it("resolves clipped pixel geometry and a blocker outside the subtree after renumbering", () => {
     const space = new RefSpace();
     space.begin(owner);
-    space.globalize(sampleTree());
+    space.freeze(sampleTree());
     space.begin(owner);
-    const tree = normalizeTreeToPixels(
-      space.globalize({
-        screen: { ...screen, unit: "pt", scale: 2 },
-        roots: [
-          node(1, {
-            children: [
-              node(2, {
-                ext: { touch: { clip: { x: 1, y: 1, width: 8, height: 6 }, blockerIds: [3] } },
-              }),
-              node(3, { bounds: { x: 0, y: 0, width: 8, height: 10 } }),
-            ],
-          }),
-        ],
-      }),
-    );
-    const geometry = geometryFor(tree);
+    const tree = space.freeze({
+      screen: { ...screen, unit: "pt", scale: 2 },
+      roots: [
+        node(1, {
+          children: [
+            node(2, {
+              ext: { touch: { clip: { x: 1, y: 1, width: 8, height: 6 }, blockerIds: [3] } },
+            }),
+            node(3, { bounds: { x: 0, y: 0, width: 8, height: 10 } }),
+          ],
+        }),
+      ],
+    });
+    const geometry = geometryFor(tree, space);
     const target = geometry(5);
     expect(target.shape.clip).toEqual({ x: 2, y: 2, width: 16, height: 12 });
     expect(target.avoid.map((item) => item.bounds)).toEqual([
@@ -201,7 +204,9 @@ describe("RefSpace", () => {
     const bounds = { x: 0.1, y: 1.1, width: 3, height: 4 };
     const clip = { ...bounds, width: 0.3 };
     for (const origin of ["flutter", "swiftui", "custom"]) {
-      const tree = normalizeTreeToPixels({
+      const space = new RefSpace();
+      space.begin(owner);
+      const tree = space.freeze({
         screen: { ...screen, unit: "pt", scale: 3 },
         roots: [
           node(1, {
@@ -214,7 +219,7 @@ describe("RefSpace", () => {
           }),
         ],
       });
-      const geometry = geometryFor(tree);
+      const geometry = geometryFor(tree, space);
       expect(codeOf(() => geometry(3))).toBe("UNSUPPORTED");
       expect(selectTapPoint(geometry(2), tree.screen, (point) => point)).toEqual({
         x: 1,
@@ -224,7 +229,7 @@ describe("RefSpace", () => {
   });
 
   it("defaults a root without window constraints and leaves other windows out of avoidance", () => {
-    const geometry = geometryFor({
+    const geometry = geometryForRaw({
       screen,
       roots: [
         node(1, { children: [node(2, { ext: { touch: { blockerIds: [3] } } })] }),
@@ -246,7 +251,7 @@ describe("RefSpace", () => {
 
   it("selects a point in either of two stacked windows with the same frame", () => {
     const frame = { x: 0, y: 0, width: 1080, height: 2400 };
-    const geometry = geometryFor({
+    const geometry = geometryForRaw({
       screen,
       roots: [
         node(1, {
@@ -282,7 +287,7 @@ describe("RefSpace", () => {
   it("stops before sending if float rounding removes the only visible pixel", () => {
     const bounds = { x: 16777217, y: 0, width: 1, height: 10 };
     const display = { ...screen, width: 16777218 };
-    const geometry = geometryFor({ screen: display, roots: [node(1, { bounds })] });
+    const geometry = geometryForRaw({ screen: display, roots: [node(1, { bounds })] });
     expect(codeOf(() => selectTapPoint(geometry(1), display, new AdbInput("adb").quantize))).toBe(
       "UNSUPPORTED",
     );
@@ -297,7 +302,7 @@ describe("RefSpace", () => {
       { verb: "L" as const, coords: [l, b] },
       { verb: "Z" as const, coords: [] },
     ];
-    const geometry = geometryFor({
+    const geometry = geometryForRaw({
       screen,
       roots: [
         node(1, {
@@ -330,7 +335,7 @@ describe("RefSpace", () => {
 
   it("clips a quadratic at both crossings and keeps a single exposed pixel", () => {
     const clip = { x: 0, y: 6, width: 10, height: 1 };
-    const geometry = geometryFor({
+    const geometry = geometryForRaw({
       screen,
       roots: [
         node(1, {
@@ -365,7 +370,7 @@ describe("RefSpace", () => {
 
   it("keeps the finite turning point of a nearly quadratic cubic", () => {
     const bounds = { x: 0, y: 0, width: 101, height: 102 };
-    const geometry = geometryFor({
+    const geometry = geometryForRaw({
       screen,
       roots: [
         node(1, {
@@ -443,33 +448,33 @@ describe("RefSpace", () => {
     (raw) => {
       const refs = new RefSpace();
       refs.begin(owner);
-      refs.globalize(sampleTree());
+      refs.freeze(sampleTree());
       refs.begin(owner);
-      expect(codeOf(() => refs.globalize({ screen, ...raw }))).toBe("PROTOCOL_MISMATCH");
-      expect(codeOf(() => refs.toLocal(owner, 4))).toBe("NOT_FOUND");
+      expect(codeOf(() => refs.freeze({ screen, ...raw }))).toBe("PROTOCOL_MISMATCH");
+      expect(codeOf(() => refs.requireRef(owner, 4))).toBe("NOT_FOUND");
       refs.begin(owner);
-      expect(refs.globalize(sampleTree()).roots[0]?.id).toBe(4);
+      expect(refs.freeze(sampleTree()).roots[0]?.id).toBe(4);
     },
   );
 
   it("reserves issued ids but rejects gaps in the tree", () => {
     const space = new RefSpace();
     space.begin(owner);
-    space.globalize({ ...sampleTree(), maxLocalId: 9 });
-    expect(codeOf(() => space.toLocal(owner, 9))).toBe("NOT_FOUND");
+    space.freeze({ ...sampleTree(), maxLocalId: 9 });
+    expect(codeOf(() => space.requireRef(owner, 9))).toBe("NOT_FOUND");
     space.begin(owner);
-    expect(space.globalize({ screen, roots: [node(1)] }).roots[0]?.id).toBe(10);
+    expect(space.freeze({ screen, roots: [node(1)] }).roots[0]?.id).toBe(10);
   });
 
   it("treats a different connection (App restart) as stale but keeps counting", () => {
     const space = new RefSpace();
     space.begin(owner);
-    space.globalize(sampleTree());
+    space.freeze(sampleTree());
     const restarted = {};
     expect(space.hasSnapshot(restarted)).toBe(false);
-    expect(codeOf(() => space.toLocal(restarted, 1))).toBe("STALE_REF");
+    expect(codeOf(() => space.requireRef(restarted, 1))).toBe("STALE_REF");
     space.begin(restarted);
-    expect(space.globalize(sampleTree()).roots[0]?.id).toBe(4);
+    expect(space.freeze(sampleTree()).roots[0]?.id).toBe(4);
   });
 
   it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])("rejects invalid snapshot id %s", (id) => {
@@ -503,7 +508,7 @@ describe("RefSpace", () => {
   it("preserves page and blocker targets across reference remapping with gaps", () => {
     const space = new RefSpace();
     space.begin(owner);
-    space.globalize(sampleTree());
+    space.freeze(sampleTree());
 
     space.begin(owner);
     const blocker = {
@@ -527,13 +532,13 @@ describe("RefSpace", () => {
     ];
     const pages = [{ id: 2, className: "Page", simpleName: "Page", rootId: 6 }];
     assertSnapshotIntegrity({ tree: roots, pages });
-    const global = space.globalize({ screen, roots, pages });
+    const global = space.freeze({ screen, roots, pages });
     const refs = assertSnapshotIntegrity({ tree: global.roots, pages: global.pages });
     expect(refs.pages.get(5)?.rootId).toBe(9);
     expect(refs.nodes.get(4)?.visibility).toMatchObject({ byId: 11 });
     expect(refs.nodes.get(4)?.ext?.occlusion?.blockers.map((b) => b.byId)).toEqual([11, 9]);
     for (const ref of [...refs.nodes.keys(), ...refs.pages.keys()]) {
-      expect(space.toLocal(owner, ref)).toBe(ref - 3);
+      expect(space.requireRef(owner, ref)).toBe(ref);
     }
     occlusion.blockers[1] = { ...blocker, byId: 2 };
     expect(() => assertSnapshotIntegrity({ tree: roots, pages })).toThrow(
@@ -544,7 +549,7 @@ describe("RefSpace", () => {
   it("preserves valid action parameters during renumbering", () => {
     const space = new RefSpace();
     space.begin(owner);
-    const valid = space.globalize({
+    const valid = space.freeze({
       screen,
       roots: [
         node(1, {
@@ -625,7 +630,9 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
 });
 
 describe("findNodes", () => {
-  const tree: UiGetTreeResult = {
+  const space = new RefSpace();
+  space.begin(owner);
+  const tree = space.freeze({
     screen,
     roots: [
       node(1, {
@@ -647,7 +654,7 @@ describe("findNodes", () => {
         ],
       }),
     ],
-  };
+  });
 
   it("matches text across text/hint/label/value case-insensitively and reports fields", () => {
     expect(findNodes(tree, { text: "search" }).map((m) => m.ref)).toEqual(["@3", "@4"]);

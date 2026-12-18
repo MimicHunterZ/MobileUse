@@ -1,12 +1,13 @@
-import type { RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { PixelTree } from "../tree/tree-units.ts";
 import { walkTree } from "../tree/tree-walk.ts";
+import type { FrozenTree, GlobalRef } from "./ref-space.ts";
 
 export interface TreeSnapshot {
   snapshotId: string;
   snapshotPath: string;
-  raw: PixelTree;
+  raw: FrozenTree;
 }
 
 function lookup<T extends { id: number; children?: T[] }>(nodes: T[], id: number): T | undefined {
@@ -15,7 +16,7 @@ function lookup<T extends { id: number; children?: T[] }>(nodes: T[], id: number
   }
 }
 
-export function subtree(raw: PixelTree, ref: number): PixelTree {
+export function subtree(raw: FrozenTree, ref: GlobalRef): PixelTree {
   const page = raw.pages && lookup(raw.pages, ref);
   const id = page ? page.rootId : ref;
   const root = id !== undefined && lookup(raw.roots, id);
@@ -41,7 +42,7 @@ export interface ResolvedNode {
 export class SnapshotIndex {
   private readonly index = new Map<number, SnapshotEntry | "page" | "duplicate">();
 
-  constructor(tree: UiGetTreeResult) {
+  constructor(tree: FrozenTree) {
     for (const root of tree.roots) {
       for (const { node, parent } of walkTree([root])) {
         this.index.set(node.id, this.index.has(node.id) ? "duplicate" : { node, root, parent });
@@ -52,7 +53,7 @@ export class SnapshotIndex {
     }
   }
 
-  public resolve(ref: number): ResolvedNode {
+  public resolve(ref: GlobalRef): ResolvedNode {
     if (this.index.get(ref) === "page") {
       throw new RpcProtocolError("INVALID_ARGS", `@${ref} is a page`);
     }

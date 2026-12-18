@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { stringifyJson, validateCompleteTree } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { serializeTreeJson } from "../tree/tree-service.ts";
-import { normalizeTreeToPixels } from "../tree/tree-units.ts";
 import { RefSpace } from "./ref-space.ts";
 import { SnapshotIndex, subtree, type TreeSnapshot } from "./snapshot-nodes.ts";
 
@@ -25,25 +24,24 @@ export class SnapshotStore {
     if (this.refs.hasSnapshot(connection)) return this.snapshot;
   }
 
-  private requireSnapshot(connection: RpcConnection, ref: number): TreeSnapshot {
+  private requireSnapshot(connection: RpcConnection, ref: number) {
     const snapshot = this.current(connection);
     if (!snapshot || connection.isClosed) {
       throw new RpcProtocolError("STALE_REF", "No current snapshot; run tree");
     }
-    this.refs.toLocal(connection, ref);
-    return snapshot;
+    return { snapshot, id: this.refs.requireRef(connection, ref) };
   }
 
-  public resolve(connection: RpcConnection, ref: number): TreeSnapshot {
-    const snapshot = this.requireSnapshot(connection, ref);
-    return { ...snapshot, raw: subtree(snapshot.raw, ref) };
+  public resolve(connection: RpcConnection, ref: number) {
+    const { snapshot, id } = this.requireSnapshot(connection, ref);
+    return { ...snapshot, raw: subtree(snapshot.raw, id) };
   }
 
   public resolveNode(connection: RpcConnection, ref: number) {
-    const snapshot = this.requireSnapshot(connection, ref);
+    const { snapshot, id } = this.requireSnapshot(connection, ref);
     this.index ??= new SnapshotIndex(snapshot.raw);
     return {
-      node: this.index.resolve(ref),
+      node: this.index.resolve(id),
       snapshotId: snapshot.snapshotId,
       screen: snapshot.raw.screen,
       isCurrent: () => !connection.isClosed && this.current(connection) === snapshot,
@@ -78,7 +76,7 @@ export class SnapshotStore {
       const checked = validateCompleteTree(result);
       if (!checked.ok) throw new RpcProtocolError(checked.code, checked.message);
 
-      const raw = normalizeTreeToPixels(this.refs.globalize(checked.value));
+      const raw = this.refs.freeze(checked.value);
       const snapshotId = `snap_${String(this.sequence + 1).padStart(2, "0")}`;
       const capturedAt = Date.now();
       const snapshotPath = resolve(this.dir, `tree-${capturedAt}-${requestId}.json`);

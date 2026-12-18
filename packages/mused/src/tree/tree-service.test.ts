@@ -2,6 +2,7 @@ import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse
 import { checkSnapshotView } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
+import { RefSpace } from "../snapshot/ref-space.ts";
 import { subtree } from "../snapshot/snapshot-nodes.ts";
 import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "./tree-service.ts";
 import { normalizeTreeToPixels, type PixelTree } from "./tree-units.ts";
@@ -13,6 +14,13 @@ const baseScreen = {
   scale: 2.625,
   rotation: 0 as const,
 };
+
+function selectSubtree(raw: PixelTree, ref: number) {
+  const space = new RefSpace();
+  const owner = {};
+  space.begin(owner);
+  return subtree(space.freeze(raw), space.requireRef(owner, ref));
+}
 
 function makeNode(overrides: Partial<RawNode> & { id: number; simpleName: string }): RawNode {
   return {
@@ -233,7 +241,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     expect(compact.counters).toEqual({ "@1": { right: 1, below: 1, folded: 1 } });
     expect(serializeTreeYaml("snap_overflow", raw)).toContain('TextView @4: "可见后代"');
     expect(serializeTreeJson("snap_overflow", raw, { full: true }).tree).toEqual([root]);
-    const local = serializeTreeJson("snap_overflow", subtree(raw, 2), { explicitRoot: true });
+    const local = serializeTreeJson("snap_overflow", selectSubtree(raw, 2), { explicitRoot: true });
     expect(local.tree).toEqual([{ ...outside, children: [visible] }]);
   });
 
@@ -429,7 +437,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
     const json = serializeTreeJson("snap_07", raw);
     expect(json.pages).toEqual(raw.pages);
 
-    const local = subtree(raw, 10);
+    const local = selectSubtree(raw, 10);
     const options = { explicitRoot: true };
     const localYaml = serializeTreeYaml("snap_07", local, options);
     expect(localYaml).toContain("FrameLayout @2:");
@@ -624,7 +632,7 @@ describe("snapshot grouping and compact text", () => {
       `common:\n  Photo label=${JSON.stringify(label)} click longClick\ntree:\nRoot @1\n  Photo @2 id=item_2 "@8"`,
     );
     expect(text.split("共享").length - 1).toBe(90);
-    const part = serializeTreeText("snap", subtree(raw, 2), { explicitRoot: true });
+    const part = serializeTreeText("snap", selectSubtree(raw, 2), { explicitRoot: true });
     expect(part).not.toContain("common:");
     expect(part).toContain(
       `Photo @2 id=item_2 label=${JSON.stringify(label)} click longClick "@8"`,
@@ -668,7 +676,7 @@ describe("snapshot grouping and compact text", () => {
     expect(serializeTreeText("snap", raw)).toContain(
       "blocker: @8\ntree:\nRoot @1 +1 hidden\n  Control @2 blocked?\n  Control @3 blocked\n",
     );
-    expect(serializeTreeText("snap", subtree(raw, 2), { explicitRoot: true })).toContain(
+    expect(serializeTreeText("snap", selectSubtree(raw, 2), { explicitRoot: true })).toContain(
       "Control @2 blocked? by @8",
     );
     expect(serializeTreeText("snap", raw, { full: true })).toContain("Overlay @8 hidden");
@@ -829,8 +837,8 @@ describe("snapshot grouping and compact text", () => {
       for (const id of [11, 13]) expect(output).not.toContain(`Page @${id}`);
       expect(output).toContain("Wrapper @2");
     }
-    expect(subtree(raw, 11).roots[0]).toBe(raw.roots[0]?.children?.[0]);
-    expect(subtree(raw, 13).roots[0]).toBe(raw.roots[0]?.children?.[1]);
+    expect(selectSubtree(raw, 11).roots[0]).toEqual(raw.roots[0]?.children?.[0]);
+    expect(selectSubtree(raw, 13).roots[0]).toEqual(raw.roots[0]?.children?.[1]);
   });
 
   it.each(["hidden", "blocked", "offscreen"] as const)(
@@ -879,7 +887,7 @@ describe("snapshot grouping and compact text", () => {
       const compact = { ...serializeTreeJson("snap", raw), snapshotPath: "snapshot" };
       expect(compact.pages).toEqual([{ ...parent, children: [modal] }]);
       expect(full.pages).toEqual(raw.pages);
-      expect(subtree(raw, 12).roots[0]).toBe(root);
+      expect(selectSubtree(raw, 12).roots[0]).toEqual(root);
       checkSnapshotView(compact, [], full);
       expect(() => checkSnapshotView({ ...compact, pages: full.pages }, [], full)).toThrow(
         "Unexpected hidden page @12",

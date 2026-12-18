@@ -1,6 +1,12 @@
 import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { normalizeTreeToPixels, type PixelTree } from "../tree/tree-units.ts";
 import { mapTree } from "../tree/tree-walk.ts";
+
+declare const globalRefs: unique symbol;
+type LocalTree = UiGetTreeResult & { readonly [globalRefs]?: never };
+export type FrozenTree = PixelTree & { readonly [globalRefs]: true };
+export type GlobalRef = number & { readonly [globalRefs]: true };
 
 interface SnapshotRange {
   /** Connection that produced the snapshot; a reconnect (e.g. App restart) invalidates it. */
@@ -33,8 +39,7 @@ export class RefSpace {
     return this.current?.owner === owner;
   }
 
-  /** Converts a CLI `@ref` into the SDK's local id, rejecting refs outside the current snapshot. */
-  public toLocal(owner: object, ref: number): number {
+  public requireRef(owner: object, ref: number): GlobalRef {
     const snap = this.current;
     if (!snap || snap.owner !== owner) {
       throw new RpcProtocolError("STALE_REF", `@${ref} is stale: no current snapshot; run tree`, {
@@ -54,13 +59,12 @@ export class RefSpace {
         ref: `@${ref}`,
       });
     }
-    return ref - snap.base + 1;
+    return ref as GlobalRef;
   }
 
-  /** Returns a copy of `raw` with every node id and blocker id rewritten to global refs. */
-  public globalize(raw: UiGetTreeResult): UiGetTreeResult {
+  public freeze(raw: LocalTree): FrozenTree {
     const snap = this.current;
-    if (!snap) throw new Error("RefSpace.globalize called without a snapshot");
+    if (!snap) throw new Error("RefSpace.freeze called without a snapshot");
     if (snap.ids) throw new Error("Snapshot already frozen");
     const ids = new Set<number>();
     let maxLocal = raw.maxLocalId ?? 0;
@@ -118,8 +122,9 @@ export class RefSpace {
         "Snapshot reference range exceeds safe integers",
       );
     }
+    const pixels = normalizeTreeToPixels(tree);
     snap.ids = ids;
     this.nextRef = nextRef;
-    return tree;
+    return pixels as FrozenTree;
   }
 }
