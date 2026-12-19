@@ -380,39 +380,74 @@ export const ComposeCallSiteSchema = Type.Object(
 export const XmlSourceOriginSchema = Type.Union([Type.Literal("project"), Type.Literal("aar")], {
   $id: "XmlSourceOrigin",
 });
+const iosPath = (suffix: string) =>
+  Type.String({
+    pattern: `^(?:(?!\\.{1,2}/)[^/\\\\\\x00-\\x1f]+/)*[^/\\\\\\x00-\\x1f]+\\.${suffix}$`,
+  });
+
+export const sharedLocationSchemas = [
+  Type.Object(
+    { kind: Type.Literal("compose"), calls: Type.Array(ComposeCallSiteSchema, { minItems: 1 }) },
+    { $id: "ComposeLocation", ...strict },
+  ),
+  Type.Object(
+    {
+      kind: Type.Literal("xml"),
+      resource: name,
+      apkPath: Type.Optional(name),
+      candidateLine: Type.Optional(line),
+    },
+    { $id: "XmlLocation", ...strict },
+  ),
+  Type.Object(
+    {
+      kind: Type.Literal("xmlSource"),
+      resource: name,
+      origin: XmlSourceOriginSchema,
+      owner: name,
+      sourcePath: Type.String({
+        maxLength: 2048,
+        pattern:
+          "^(?:(?!\\.{1,2}/)[^/\\\\:\\x00-\\x1f\\x7f-\\x9f]+/)*layout(?:-[a-zA-Z0-9+_-]+)?/[a-z][a-z0-9_]*\\.xml$",
+      }),
+      line,
+    },
+    { $id: "XmlSourceLocation", ...strict },
+  ),
+  Type.Object(
+    {
+      kind: Type.Literal("swiftUI"),
+      sourcePath: iosPath("swift"),
+      line,
+      column: line,
+      call: name,
+    },
+    { $id: "SwiftUILocation", ...strict },
+  ),
+  Type.Object(
+    {
+      kind: Type.Literal("interfaceBuilder"),
+      sourcePath: iosPath("(?:storyboard|xib)"),
+      line,
+      objectId: name,
+    },
+    { $id: "InterfaceBuilderLocation", ...strict },
+  ),
+  Type.Object(
+    { kind: Type.Literal("unavailable"), reason: name },
+    { $id: "LocationUnavailable", ...strict },
+  ),
+] as const;
+
 export const UiLocateResultSchema = Type.Union(
   [
-    Type.Object(
-      { kind: Type.Literal("compose"), calls: Type.Array(ComposeCallSiteSchema, { minItems: 1 }) },
-      { $id: "ComposeLocation", ...strict },
-    ),
+    ...sharedLocationSchemas,
     Type.Object(
       {
-        kind: Type.Literal("xml"),
-        resource: name,
-        apkPath: Type.Optional(name),
-        candidateLine: Type.Optional(line),
+        kind: Type.Literal("uiKitStack"),
+        addresses: Type.Array(Type.String({ pattern: "^0x[0-9a-f]{1,16}$" }), { minItems: 1 }),
       },
-      { $id: "XmlLocation", ...strict },
-    ),
-    Type.Object(
-      {
-        kind: Type.Literal("xmlSource"),
-        resource: name,
-        origin: XmlSourceOriginSchema,
-        owner: name,
-        sourcePath: Type.String({
-          maxLength: 2048,
-          pattern:
-            "^(?:(?!\\.{1,2}/)[^/\\\\:\\x00-\\x1f\\x7f-\\x9f]+/)*layout(?:-[a-zA-Z0-9+_-]+)?/[a-z][a-z0-9_]*\\.xml$",
-        }),
-        line,
-      },
-      { $id: "XmlSourceLocation", ...strict },
-    ),
-    Type.Object(
-      { kind: Type.Literal("unavailable"), reason: name },
-      { $id: "LocationUnavailable", ...strict },
+      { $id: "UIKitCreationStack", ...strict },
     ),
   ],
   { $id: "UiLocateResult" },

@@ -663,6 +663,93 @@ public struct XmlSourceLocation: Codable, Equatable, Sendable {
     }
 }
 
+public struct SwiftUILocation: Codable, Equatable, Sendable {
+    public let kind: String
+    public let sourcePath: String
+    public let line: Int
+    public let column: Int
+    public let call: String
+
+    public init(
+        sourcePath: String,
+        line: Int,
+        column: Int,
+        call: String
+    ) {
+        self.kind = "swiftUI"
+        self.sourcePath = sourcePath
+        self.line = line
+        self.column = column
+        self.call = call
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case sourcePath
+        case line
+        case column
+        case call
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "swiftUI" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected SwiftUILocation.kind == 'swiftUI', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.sourcePath = try container.decode(String.self, forKey: .sourcePath)
+        self.line = try container.decode(Int.self, forKey: .line)
+        self.column = try container.decode(Int.self, forKey: .column)
+        self.call = try container.decode(String.self, forKey: .call)
+    }
+}
+
+public struct InterfaceBuilderLocation: Codable, Equatable, Sendable {
+    public let kind: String
+    public let sourcePath: String
+    public let line: Int
+    public let objectId: String
+
+    public init(
+        sourcePath: String,
+        line: Int,
+        objectId: String
+    ) {
+        self.kind = "interfaceBuilder"
+        self.sourcePath = sourcePath
+        self.line = line
+        self.objectId = objectId
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case sourcePath
+        case line
+        case objectId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "interfaceBuilder" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected InterfaceBuilderLocation.kind == 'interfaceBuilder', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.sourcePath = try container.decode(String.self, forKey: .sourcePath)
+        self.line = try container.decode(Int.self, forKey: .line)
+        self.objectId = try container.decode(String.self, forKey: .objectId)
+    }
+}
+
 public struct LocationUnavailable: Codable, Equatable, Sendable {
     public let kind: String
     public let reason: String
@@ -694,11 +781,45 @@ public struct LocationUnavailable: Codable, Equatable, Sendable {
     }
 }
 
+public struct UIKitCreationStack: Codable, Equatable, Sendable {
+    public let kind: String
+    public let addresses: [String]
+
+    public init(
+        addresses: [String]
+    ) {
+        self.kind = "uiKitStack"
+        self.addresses = addresses
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case addresses
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "uiKitStack" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected UIKitCreationStack.kind == 'uiKitStack', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.addresses = try container.decode([String].self, forKey: .addresses)
+    }
+}
+
 public enum UiLocateResult: Codable, Equatable, Sendable {
     case compose(ComposeLocation)
     case xml(XmlLocation)
     case xmlSource(XmlSourceLocation)
+    case swiftUI(SwiftUILocation)
+    case interfaceBuilder(InterfaceBuilderLocation)
     case unavailable(LocationUnavailable)
+    case uiKitStack(UIKitCreationStack)
 
     private enum DiscriminatorKeys: String, CodingKey {
         case kind
@@ -714,8 +835,14 @@ public enum UiLocateResult: Codable, Equatable, Sendable {
             self = .xml(try XmlLocation(from: decoder))
         case "xmlSource":
             self = .xmlSource(try XmlSourceLocation(from: decoder))
+        case "swiftUI":
+            self = .swiftUI(try SwiftUILocation(from: decoder))
+        case "interfaceBuilder":
+            self = .interfaceBuilder(try InterfaceBuilderLocation(from: decoder))
         case "unavailable":
             self = .unavailable(try LocationUnavailable(from: decoder))
+        case "uiKitStack":
+            self = .uiKitStack(try UIKitCreationStack(from: decoder))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .kind,
@@ -733,7 +860,13 @@ public enum UiLocateResult: Codable, Equatable, Sendable {
             try value.encode(to: encoder)
         case .xmlSource(let value):
             try value.encode(to: encoder)
+        case .swiftUI(let value):
+            try value.encode(to: encoder)
+        case .interfaceBuilder(let value):
+            try value.encode(to: encoder)
         case .unavailable(let value):
+            try value.encode(to: encoder)
+        case .uiKitStack(let value):
             try value.encode(to: encoder)
         }
     }

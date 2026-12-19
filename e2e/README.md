@@ -50,6 +50,10 @@ SIMCTL_CHILD_MOBILEUSE_SCENE=groups xcrun simctl launch --terminate-running-proc
 MUSE_E2E_GRADLE_9=/path/to/gradle-9.6.0/bin/gradle pnpm e2e android --suite locate --device "$SERIAL" --test 'Android XML locate'
 ```
 
+## iOS 源码定位
+
+`pnpm e2e ios --suite locate --device "$UDID"` 构建 Locate 和 LocateScene 两个独立宿主。需要 Python 3 和 Xcode 自带的 SwiftSyntax、ibtool、atos。[定位套件](ios/locate.e2e.ts)通过真实 CLI 验证 WindowGroup 内直接声明的控件、同名按钮、点击后快照归属与刷新失效、条件分支、列表重排与滚动、嵌套调用、Storyboard、重复实例化的 XIB、损坏和缺失的标记以及 UIKit 创建行。构建参数与用户接入见 [iOS SDK](../sdk/ios/README.md#源码定位)。
+
 ## 专项验收
 
 iOS 日常回归只安装一个原生 Demo，覆盖会话、控件、混排、布局、手势和目录场景。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。

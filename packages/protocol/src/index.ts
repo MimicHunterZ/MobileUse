@@ -120,7 +120,7 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
         "ref" in params &&
         "ref" in value &&
         value.ref === `@${params.ref}` &&
-        isUiLocateResult(value.location)
+        (value.location.kind === "uiKit" || isUiLocateResult(value.location))
       );
     case DaemonMethod.INPUT:
       return "delivery" in value && matchesReceipt(params as InputParams, value);

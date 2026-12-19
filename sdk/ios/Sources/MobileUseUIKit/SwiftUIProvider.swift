@@ -83,6 +83,7 @@ public final class SwiftUIProvider: NodeProvider {
 @MainActor
 final class ParsedSwiftUINode {
     let name: String
+    let source: SwiftUILocation?
     let displayName: String?
     let storage: ObjectIdentifier?
     let frame: CGRect?
@@ -110,6 +111,7 @@ final class ParsedSwiftUINode {
 
     init(
         name: String,
+        source: SwiftUILocation?,
         displayName: String?,
         storage: ObjectIdentifier?,
         frame: CGRect?,
@@ -131,6 +133,7 @@ final class ParsedSwiftUINode {
         children: [ParsedSwiftUINode]
     ) {
         self.name = name
+        self.source = source
         self.displayName = displayName
         self.storage = storage
         self.frame = frame
@@ -261,6 +264,7 @@ private enum SwiftUIParser {
     @MainActor
     private final class DraftNode {
         let name: String
+        var source: SwiftUILocation?
         var displayName: String?
         let storage: ObjectIdentifier?
         let frame: CGRect?
@@ -352,6 +356,7 @@ private enum SwiftUIParser {
         func seal() -> ParsedSwiftUINode {
             ParsedSwiftUINode(
                 name: name,
+                source: source,
                 displayName: displayName,
                 storage: storage,
                 frame: frame,
@@ -569,6 +574,7 @@ private enum SwiftUIParser {
             try read(
                 record,
                 inheritedEnabled: nil,
+                inheritedSource: nil,
                 sharedFrame: nil,
                 identifierOwner: nil,
                 layoutOwner: nil,
@@ -587,6 +593,7 @@ private enum SwiftUIParser {
     private static func read(
         _ record: _ViewDebug.Data,
         inheritedEnabled: Bool?,
+        inheritedSource: SwiftUILocation?,
         sharedFrame: CGRect?,
         identifierOwner: DraftNode?,
         layoutOwner: DraftNode?,
@@ -655,6 +662,8 @@ private enum SwiftUIParser {
             sharedFrame: sharedFrame,
             parentMount: parentMount
         )
+        let source = environment == nil ? inheritedSource : environment?.mobileUseSource
+        draft.source = source
         let tagged = draft.testID == nil ? identifierOwner : draft
         let measured = frame == nil ? layoutOwner : draft
         let isCustomView = isCustomView(type: type, meta: meta, value: value)
@@ -663,6 +672,7 @@ private enum SwiftUIParser {
         let isButton = gesture != nil && fields.action is () -> Void
         if isButton {
             let owner = tagged ?? measured ?? draft
+            owner.source = source
             owner.isButton = true
             owner.displayName = currentCustomView ?? "Button"
             owner.gestureBounds = measured?.frame
@@ -689,6 +699,7 @@ private enum SwiftUIParser {
             let branch = try read(
                 child,
                 inheritedEnabled: enabled,
+                inheritedSource: source,
                 sharedFrame: entersScroll ? nil : (unary ? frame ?? sharedFrame : nil),
                 identifierOwner: unary && !isButton ? tagged : nil,
                 layoutOwner: unary && !isButton ? measured : nil,
@@ -707,10 +718,12 @@ private enum SwiftUIParser {
 }
 
 @MainActor
-private final class SwiftUINodeHandle: NodeHandle {
+final class SwiftUINodeHandle: NodeHandle {
+    let source: SwiftUILocation?
     private weak var host: UIView?
 
-    init(host: UIView) {
+    init(host: UIView, source: SwiftUILocation?) {
+        self.source = source
         self.host = host
     }
 
@@ -801,7 +814,7 @@ private final class SwiftUIFreezer {
     ) throws -> FrozenNode {
         try Task.checkCancellation()
         let id = registry.idForVirtual(provider: SwiftUIProvider.providerId, host: host, localKey: state.path) {
-            SwiftUINodeHandle(host: host)
+            SwiftUINodeHandle(host: host, source: node.source)
         }
         let hidden = state.hidden || node.hiddenForReuse || (node.text != nil && node.frame?.isEmpty == true)
         var ext = node.ext

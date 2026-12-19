@@ -55,6 +55,47 @@ node "$cli" unlock --lock "$lock"
 
 `apps` 应列出目标的 Bundle ID、PID 和 `ui` 模块。`tree` 输出页面树、`snapshotId` 和完整 JSON 的 `snapshotPath`。`find` 搜索同一份快照。页面变化后重新执行无引用的 `tree` 刷新。更多示例见 [tree 命令](../../docs/commands/tree.md)。
 
+## 源码定位
+
+在 Debug 模拟器构建中按需启用下面的来源。重新安装并启动 App，执行 `muse tree`，再持有效设备锁对同一应用执行 `muse locate @12`。编号取自当前树，字段含义见[命令契约](../../docs/commands/locate.md#ios-模拟器)。
+
+### UIKit 代码创建
+
+在 Xcode 的 Run Scheme 环境变量中设置 `MOBILEUSE_RECORD_CREATION=1` 后冷启动。也可以使用 `SIMCTL_CHILD_MOBILEUSE_RECORD_CREATION=1 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID"`。默认关闭。启用后 SDK 在 `UIView.init(frame:)` 路径上记录返回地址，视图存活期间保留创建栈，会增加创建时间和内存占用。保留当前 Debug 构建的调试信息。查询时 `mused` 使用 `xcrun atos -p` 解析当前模拟器进程中的应用帧，无需附加 LLDB。
+
+### SwiftUI 与 Interface Builder
+
+在构建前运行 [prepare.py](locate/prepare.py)，显式传入目标文件。使用 Python 3、Xcode 自带的 SwiftSyntax 和 SwiftParser。下面的命令从 MobileUse 仓库根执行，示例文件换成实际 App 文件。源码根决定返回的相对路径。
+
+```sh
+root="$PWD/demos/ios"
+marks=$(python3 sdk/ios/locate/prepare.py --root "$root" --output "$PWD/.build/ios-marks" \
+  "$root/Sources/Host/SwiftUISample.swift" \
+  "$root/Locate/Main.storyboard" "$root/Locate/Card.xib")
+```
+
+脚本输出生成目录，原始文件不变。每次构建前重新生成并使用当次目录。路径包含生成内容摘要，副本变化时编译参数随之变化。只在 Debug 模拟器配置传入这些输入，Release 和真机使用原始文件。
+
+**SwiftUI** 在 Xcode 的 App target 保留第 2 步静态库链接设置。向 Debug 模拟器的 Swift 编译参数添加以下配置。`MUSE_BUILD` 是第 1 步的 `out`，`MUSE_MARKS` 是本次生成目录，可在调用 `xcodebuild` 时传入 `MUSE_BUILD="$out" MUSE_MARKS="$marks"`。
+
+```xcconfig
+SWIFT_INCLUDE_PATHS[config=Debug][sdk=iphonesimulator*] = $(inherited) "$(MUSE_BUILD)/Build/Products/Debug-iphonesimulator"
+OTHER_SWIFT_FLAGS[config=Debug][sdk=iphonesimulator*] = $(inherited) -Xcc "-fmodule-map-file=$(MUSE_BUILD)/Build/Intermediates.noindex/MobileUse.build/Debug-iphonesimulator/MobileUseRuntime.build/MobileUseRuntime.modulemap" -vfsoverlay "$(MUSE_MARKS)/overlay.json"
+```
+
+SwiftPM 宿主已链接 MobileUse 时，向 `swift build` 追加 `-Xswiftc -vfsoverlay -Xswiftc "$marks/overlay.json"`。编译器通过 VFS overlay 读取副本。工具在 `body` 和显式 `@ViewBuilder` 声明中识别独立的、大写名称开头的构造表达式及其修饰链。源码坐标取自原文件，标记通过独立环境值传递。变量引用、任意工厂函数及要求具体返回类型的表达式可能没有独立标记。若使用自定义构建步骤，确保编译器输入路径与 overlay 中的真实路径一致。
+
+**Storyboard 和 XIB** 使用生成目录下的同名文件作为 Debug 资源编译输入，保留宿主已有的目标平台、设备、本地化及模块参数。示例在签名前将编译结果放入模拟器 App 包。每个资源只编译一份，避免原件与副本互相覆盖。
+
+```sh
+xcrun ibtool --target-device iphone --minimum-deployment-target 15.0 \
+  --compile "$appBundle/Main.storyboardc" "$marks/Locate/Main.storyboard"
+xcrun ibtool --target-device iphone --minimum-deployment-target 15.0 \
+  --compile "$appBundle/Card.nib" "$marks/Locate/Card.xib"
+```
+
+工具给带文档 ID 和 frame 的控件追加 `mobileUseInterfaceBuilderSource` 运行时属性。SDK 通过 UIView 的关联对象读取它，优先于代码创建栈。已有同名属性时构建报错。含标记的资源必须与提供该属性的 Debug SDK 一起打包。
+
 ## 常见问题
 
 | 现象 | 检查方法 |

@@ -46,7 +46,7 @@ flowchart TB
 
 [ADR 0013](adr/0013-snapshot-target-resolution.md) 将框架责任限定在采集几何事实。操作时，`InputRouter` 通过 [TargetResolver](../packages/mused/src/input/target-resolver.ts) 获取目标几何，结合设备约束统一选点，再交给设备后端。当前注入的 `SnapshotResolver` 从完整快照解析引用。双击、长按、滑动和拖动复用点击的定位入口，显式坐标绕过引用解析。按引用输入无需额外 SDK 定位请求。滚动或重排后，Agent 需要最新位置时主动完整采集并取得新引用。实时定位另见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。
 
-操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，源码定位和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。原生热执行与预览仍为[提案](adr/0010-native-hot-execution-over-script-preview.md)。
+操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，[源码定位](commands/locate.md)的分级策略和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。原生热执行与预览仍为[提案](adr/0010-native-hot-execution-over-script-preview.md)。
 
 ## 2. 模块边界与工作区
 
@@ -64,7 +64,7 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 ### 会话、能力与取消
 
 - **握手与能力检查**：SDK 发起 [`session.hello`](../protocol/schema/session.ts)，兼容时 `mused` 回复 `session.welcome`，否则回复 `session.reject` 并关闭会话。调用前检查 `modules`，缺少目标能力时返回 `UNSUPPORTED`。握手 `screen` 仅为初始值，每次 `ui.getTree` 都会重读实时屏幕参数。
-- **前台状态**　握手携带 `foreground`，之后由 SDK 通过 `session.foreground` 更新。Android 根据已启动且未停止的 Activity 数量判断，iOS 模拟器根据应用激活与失活通知判断。两端共用 [`mused` 的前台检查](../packages/mused/src/session/registry.ts)。完整采集和限定应用的输入要求前台，读取已有快照只要求原连接仍有效。
+- **前台状态**　握手携带 `foreground`，之后由 SDK 通过 `session.foreground` 更新。Android 根据已启动且未停止的 Activity 数量判断，iOS 模拟器根据应用激活与失活通知判断。两端共用 [`mused` 的前台检查](../packages/mused/src/session/registry.ts)。完整采集、源码定位和限定应用的输入要求前台。仅从快照读取的 `tree @ref` 和 `find` 要求原连接仍有效。
 - **窗口焦点**　Android 每次采集都返回 `screen.hasWindowFocus`，iOS 省略该字段。Android 发送限定应用的输入前还核对焦点窗口。
 - **心跳与会话抢占**　前台时 `mused` 定期发送 `ping`，SDK 回复 `pong`。后台进程可能被挂起，`mused` 暂停心跳并取消已发心跳的超时计时，回到前台后重新计时。连接关闭事件始终生效。SDK 仅维持单个活跃会话，新连接会替换旧会话；心跳超时或断连时，`mused` 清理注册信息与端口转发并作废对应快照，下次访问时重新发现应用。
 - **请求取消与错误映射**：CLI 超时时由 RPC 层发送取消消息；Ctrl+C 退出 CLI 后，`mused` 在连接关闭时取消该连接上未完成的请求（取消时机对 `@ref` 的影响见 [tree 命令契约](commands/tree.md#2-引用与文件)）。SDK 方法名采用 `<module>.<method>`，[协议错误码](../protocol/schema/common.ts) 经 [exit-codes.ts](../packages/cli/src/exit-codes.ts) 映射为 CLI 退出码，详见 [CLI 规范](cli.md)。
@@ -73,7 +73,7 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 
 [设备锁](../GLOSSARY.md#设备与命令)绑定整台设备，应用由[命令参数或环境变量](cli.md#2-全局参数与环境变量)选择。[LockManager](../packages/mused/src/lock-manager.ts) 按设备串行执行快照查询与输入，不同设备可并行。设备发现、应用发现与锁管理命令可以独立执行。申请已被占用的设备锁时返回 `DEVICE_BUSY` 并附带持有者信息。解锁不撤销已发给 SDK 的采集请求。
 
-按 [ADR 0014](adr/0014-device-lock-and-command-execution.md)，`lock` 只发现设备，授予锁前检查取消状态。受锁保护的命令入队时校验并续期，出队时复核原锁，不重复续期。锁自然到期不打断已开始的命令。主动解锁会取消原锁下的应用发现等待和输入。已提交的输入须等后端清理结束，下一条命令才能执行。
+按 [ADR 0014](adr/0014-device-lock-and-command-execution.md)，`lock` 只发现设备，授予锁前检查取消状态。受锁保护的命令入队时校验并续期，出队时复核原锁，不重复续期。锁自然到期不打断已开始的命令。主动解锁会取消原锁下的应用发现等待、源码定位和输入。已提交的输入须等后端清理结束，下一条命令才能执行。
 
 [AppLink](../packages/mused/src/session/app-link.ts) 共享正在进行的扫描。[快照查询](../packages/mused/src/snapshot/snapshot-query.ts) 找不到目标时才扫描，[输入](../packages/mused/src/input/input-router.ts) 在指定应用或使用引用时主动扫描。命令取消时独立退出等待，让出设备队列，扫描继续供其他请求使用。
 
@@ -103,6 +103,8 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 [原生 Debug 宿主](../sdk/ios/README.md)通过 SwiftPM 链接 `MobileUse`，由 [MobileUseRuntime.m](../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 的 ObjC `+load` 在应用入口前启用 SwiftUI 调试记录（已有记录配置由宿主决定，Release 不链接 SDK）。`MobileUseUIKit` 默认注册 `SwiftUIProvider`，通过 `registerProvider` / `registerAdapter` 扩展其他框架与自定义 `UIView`。
 
 [Flutter 宿主](../sdk/flutter/README.md)通过 `mobileuse_flutter` 接入，SwiftPM 构建依赖仓库根包，CocoaPods 构建将原生 SDK 与桥接源码编入同一 Pod（兼容动态与静态链接），共用 [FlutterProvider](architecture/flutter.md#5-ios-回填) 并通过 `SnapshotContext.deferReply` 回填各引擎子树。
+
+[源码定位](commands/locate.md)复用当前快照的引用。`SimulatorSession` 以 `ui.getTree` 的请求 UUID 标识代次，开始采集时作废旧定位表。只有最近一次采集成功编码并提交响应后，会话才保留该次 `NodeRegistry` 的查询入口。取消、超时和迟到响应无法替换新表。SwiftUI 在采集时把作用域内的源码位置存入虚拟节点句柄，按钮使用手势与动作对应的位置。UIKit 通过弱引用查询原对象，按需将创建栈中的应用地址交给 `mused` 在本机符号化。
 
 应用激活后，[SimulatorServer](../sdk/ios/Sources/MobileUseCore/SimulatorServer.swift) 在 `127.0.0.1` 上依次监听[协议定义](../protocol/schema/common.ts)的端口区间 `27100`–`27119`，退到后台时保留监听器和已有会话，在串行队列上处理分帧与心跳并由新连接替换旧会话。因同机模拟器共享回环地址，`AppLink` 按本机端点去重并在收到 `session.hello` 后核对平台、`simulatorUdid` 与目标模拟器的 `launchctl list`（应用标识及 PID），匹配后才回复 `session.welcome` 并登记会话。
 

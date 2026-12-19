@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   checkSchema,
   classifyRpcMessage,
@@ -7,6 +7,7 @@ import {
   isUiGetTreeResult,
   isUiLocateResult,
   type JsonValue,
+  type LocateResult,
   matchesDaemonResult,
   type RpcMessage,
   SdkMethod,
@@ -28,6 +29,46 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     };
     expect(matchesDaemonResult(DaemonMethod.LOCATE, { ref: 12 }, result)).toBe(false);
     expect(matchesDaemonResult(DaemonMethod.LOCATE, { ref: 13 }, result)).toBe(true);
+  });
+
+  it("keeps simulator addresses private to the SDK transport", () => {
+    expectTypeOf<Extract<LocateResult["location"], { kind: "uiKitStack" }>>().toBeNever();
+    const stack = { kind: "uiKitStack", addresses: ["0x105feabc3"] };
+    const result = { snapshotId: "s", ref: "@1", location: stack };
+    expect(isUiLocateResult(stack)).toBe(true);
+    expect(isUiLocateResult({ ...stack, addresses: ["-p"] })).toBe(false);
+    expect(matchesDaemonResult(DaemonMethod.LOCATE, { ref: 1 }, result)).toBe(false);
+    expect(
+      matchesDaemonResult(
+        DaemonMethod.LOCATE,
+        { ref: 1 },
+        {
+          ...result,
+          location: {
+            kind: "uiKit",
+            calls: [{ sourcePath: "/App/View.m", line: 9, symbol: "-[Page loadView]" }],
+          },
+        },
+      ),
+    ).toBe(true);
+    const site = {
+      kind: "swiftUI",
+      sourcePath: "Sources/Panel.swift",
+      line: 2,
+      column: 14,
+      call: "Text",
+    };
+    expect(isUiLocateResult(site)).toBe(true);
+    expect(isUiLocateResult({ ...site, sourcePath: "../Panel.swift" })).toBe(false);
+    expect(isUiLocateResult({ ...site, column: 0 })).toBe(false);
+    expect(
+      isUiLocateResult({
+        kind: "interfaceBuilder",
+        sourcePath: "Panel.swift",
+        line: 5,
+        objectId: "id",
+      }),
+    ).toBe(false);
   });
 
   it("rejects unnamed calls and contradictory XML owners at both RPC boundaries", () => {

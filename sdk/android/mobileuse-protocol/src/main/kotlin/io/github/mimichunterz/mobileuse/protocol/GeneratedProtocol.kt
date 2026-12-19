@@ -816,6 +816,71 @@ public data class XmlSourceLocation(
     }
 }
 
+public data class SwiftUILocation(
+    public val sourcePath: String,
+    public val line: Int,
+    public val column: Int,
+    public val call: String
+) : UiLocateResult {
+    public val kind: String = "swiftUI"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["kind"] = JsonString("swiftUI")
+        map["sourcePath"] = JsonString(sourcePath)
+        map["line"] = JsonNumber.of(line)
+        map["column"] = JsonNumber.of(column)
+        map["call"] = JsonString(call)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): SwiftUILocation {
+            val obj = JsonCodec.asObject(value, "SwiftUILocation")
+            val actualKind = JsonCodec.asString(obj.require("kind", "SwiftUILocation"), "SwiftUILocation.kind")
+            if (actualKind != "swiftUI") {
+                throw ProtocolDecodeException("Expected SwiftUILocation.kind == 'swiftUI', got '$actualKind'")
+            }
+            return SwiftUILocation(
+                sourcePath = JsonCodec.asString(obj.require("sourcePath", "SwiftUILocation"), "SwiftUILocation.sourcePath"),
+                line = JsonCodec.asInt(obj.require("line", "SwiftUILocation"), "SwiftUILocation.line"),
+                column = JsonCodec.asInt(obj.require("column", "SwiftUILocation"), "SwiftUILocation.column"),
+                call = JsonCodec.asString(obj.require("call", "SwiftUILocation"), "SwiftUILocation.call")
+            )
+        }
+    }
+}
+
+public data class InterfaceBuilderLocation(
+    public val sourcePath: String,
+    public val line: Int,
+    public val objectId: String
+) : UiLocateResult {
+    public val kind: String = "interfaceBuilder"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["kind"] = JsonString("interfaceBuilder")
+        map["sourcePath"] = JsonString(sourcePath)
+        map["line"] = JsonNumber.of(line)
+        map["objectId"] = JsonString(objectId)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): InterfaceBuilderLocation {
+            val obj = JsonCodec.asObject(value, "InterfaceBuilderLocation")
+            val actualKind = JsonCodec.asString(obj.require("kind", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.kind")
+            if (actualKind != "interfaceBuilder") {
+                throw ProtocolDecodeException("Expected InterfaceBuilderLocation.kind == 'interfaceBuilder', got '$actualKind'")
+            }
+            return InterfaceBuilderLocation(
+                sourcePath = JsonCodec.asString(obj.require("sourcePath", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.sourcePath"),
+                line = JsonCodec.asInt(obj.require("line", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.line"),
+                objectId = JsonCodec.asString(obj.require("objectId", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.objectId")
+            )
+        }
+    }
+}
+
 public data class LocationUnavailable(
     public val reason: String
 ) : UiLocateResult {
@@ -841,6 +906,31 @@ public data class LocationUnavailable(
     }
 }
 
+public data class UIKitCreationStack(
+    public val addresses: List<String>
+) : UiLocateResult {
+    public val kind: String = "uiKitStack"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["kind"] = JsonString("uiKitStack")
+        map["addresses"] = JsonArray(addresses.map { item -> JsonString(item) })
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): UIKitCreationStack {
+            val obj = JsonCodec.asObject(value, "UIKitCreationStack")
+            val actualKind = JsonCodec.asString(obj.require("kind", "UIKitCreationStack"), "UIKitCreationStack.kind")
+            if (actualKind != "uiKitStack") {
+                throw ProtocolDecodeException("Expected UIKitCreationStack.kind == 'uiKitStack', got '$actualKind'")
+            }
+            return UIKitCreationStack(
+                addresses = JsonCodec.asArray(obj.require("addresses", "UIKitCreationStack"), "UIKitCreationStack.addresses").items.map { item -> JsonCodec.asString(item, "UIKitCreationStack.addresses[]") }
+            )
+        }
+    }
+}
+
 public sealed interface UiLocateResult {
     public fun toJson(): JsonObject
 
@@ -851,7 +941,10 @@ public sealed interface UiLocateResult {
                 "compose" -> ComposeLocation.fromJson(obj)
                 "xml" -> XmlLocation.fromJson(obj)
                 "xmlSource" -> XmlSourceLocation.fromJson(obj)
+                "swiftUI" -> SwiftUILocation.fromJson(obj)
+                "interfaceBuilder" -> InterfaceBuilderLocation.fromJson(obj)
                 "unavailable" -> LocationUnavailable.fromJson(obj)
+                "uiKitStack" -> UIKitCreationStack.fromJson(obj)
                 else -> throw ProtocolDecodeException("Unknown UiLocateResult.kind: $tag")
             }
         }

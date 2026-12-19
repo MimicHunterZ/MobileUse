@@ -125,6 +125,7 @@ async function main() {
     "swipe",
     "release",
   ]);
+  if (app === "ios") standalone.add("locate");
   const selected =
     suite !== undefined
       ? [suite]

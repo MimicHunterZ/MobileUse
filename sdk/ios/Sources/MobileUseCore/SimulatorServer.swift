@@ -25,7 +25,7 @@ package final class SimulatorServer: @unchecked Sendable {
         onReady: @Sendable @escaping (UInt16) -> Void
     ) {
         let modules = getTree == nil ? [] : [ModuleDescriptor(
-            name: ProtocolMethods.uiModule, version: 1, methods: [ProtocolMethods.uiGetTreeMethod]
+            name: ProtocolMethods.uiModule, version: 1, methods: [ProtocolMethods.uiGetTreeMethod, ProtocolMethods.uiLocateMethod]
         )]
         queue.async {
             if !self.foreground {

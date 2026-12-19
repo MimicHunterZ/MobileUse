@@ -1,4 +1,4 @@
-#if SWIFTUI || DEMO
+#if SWIFTUI || DEMO || LOCATE
 import SwiftUI
 
 struct SwiftUISample: View {
