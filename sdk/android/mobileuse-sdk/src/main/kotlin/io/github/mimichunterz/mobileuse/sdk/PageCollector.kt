@@ -25,6 +25,11 @@ internal object PageCollector {
         }
     }
 
+    fun isLivePage(owner: Any, tracker: ForegroundTracker, registry: NodeRegistry): Boolean {
+        fun Page.containsOwner(): Boolean = this.owner === owner || children.any { it.containsOwner() }
+        return collect(tracker, registry).any { it.containsOwner() }
+    }
+
     fun collect(tracker: ForegroundTracker, registry: NodeRegistry): List<Page> {
         val pages = ArrayList<Page>()
         for (activity in tracker.liveActivities()) {

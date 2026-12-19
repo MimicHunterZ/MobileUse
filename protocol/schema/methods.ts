@@ -1,4 +1,5 @@
 export const SdkModule = {
+  RUNTIME: { NAME: "runtime", EVAL: "eval" },
   UI: { NAME: "ui", GET_TREE: "getTree", LOCATE: "locate" },
 } as const;
 
@@ -14,6 +15,7 @@ export const SdkMethod = {
   SESSION_REJECT: "session.reject",
   PING: "ping",
   PONG: "pong",
+  RUNTIME_EVAL: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.EVAL}`,
   UI_LOCATE: `${SdkModule.UI.NAME}.${SdkModule.UI.LOCATE}`,
   UI_GET_TREE: `${SdkModule.UI.NAME}.${SdkModule.UI.GET_TREE}`,
 } as const;

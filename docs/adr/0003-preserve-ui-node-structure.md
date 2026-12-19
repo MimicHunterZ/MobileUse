@@ -8,4 +8,4 @@
 
 Flutter 直接遍历已挂载的 Element，结合 RenderObject 几何、语义和命中测试补全节点。Inspector 摘要树会漏掉遮罩等内部节点，无法仅靠摘要还原遮挡关系。详见[弹窗对照实验](../research/flutter.md#43-弹窗场景实测摘要树)。
 
-后续 `props` 按需读取实时属性，节点失效时返回失效结果，实时值不改写冻结快照。
+后续由[对象探针](0008-drop-embedded-js-engine.md)的 `inspect @ref` 按需读取实时属性。节点失效时明确报错，实时值不改写冻结快照。

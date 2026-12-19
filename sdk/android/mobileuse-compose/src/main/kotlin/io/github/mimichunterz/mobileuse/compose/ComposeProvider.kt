@@ -58,6 +58,7 @@ internal class ComposeNodeHandle(host: View, layout: LayoutInfo) : SourceLocated
     private val layoutRef = WeakReference(layout)
     private val id = layout.semanticsId
     override val target: View? get() = ref.get()
+    override val evalTarget: Any? get() = layoutRef.get()
 
     override fun locate(checkActive: () -> Unit): UiLocateResult {
         val layout = layoutRef.get()
@@ -214,7 +215,9 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
     )
 
     private fun id(entry: Entry): Int {
-        if (entry.node?.isRoot == true) return ctx.registry.idFor(host)
+        if (entry.node?.isRoot == true) {
+            return ctx.registry.idForVirtualRoot(host, ComposeNodeHandle(host, entry.layout))
+        }
         val key = entry.layout.semanticsId
         return ctx.registry.idForVirtual(ORIGIN, host, key.toString()) { ComposeNodeHandle(host, entry.layout) }
     }

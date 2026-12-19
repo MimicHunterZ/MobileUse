@@ -312,6 +312,15 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         });
       }
       checked.add(DaemonMethod.INPUT);
+      await expect(
+        cli.request(DaemonMethod.EVAL, {
+          lock,
+          code: "app.packageName",
+          thread: "worker",
+          deadlineMs: Date.now() + 10_000,
+        }),
+      ).rejects.toMatchObject({ code: "UNSUPPORTED", data: { execution: "not_started" } });
+      checked.add(DaemonMethod.EVAL);
       await request(
         DaemonMethod.LOCK_RELEASE,
         protocol.LockReleaseParamsSchema,
@@ -627,6 +636,9 @@ it("rejects replies that belong to a different request on the daemon socket", as
       [["tree"], { ...snapshot, yaml: "tree: []" }],
       [["tree", "--format", "json"], { ...snapshot, yaml: "tree: []" }],
       [["tree", "--format", "yaml"], { ...snapshot, text: "tree" }],
+      [["eval", "@2", "self"], { target: "@3", thread: "main", value: null }],
+      [["eval", "1"], { thread: "main", value: 1 }],
+      [["eval", "1"], { thread: "worker" }],
       [["key", "ENTER"], { ...sent, key: "HOME" }],
       [["tap", "@2"], { ...sent, point, target: "@3", snapshotId: "snap_01" }],
       [

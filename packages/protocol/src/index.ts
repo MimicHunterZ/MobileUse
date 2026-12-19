@@ -134,6 +134,13 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
         value.ref === `@${params.ref}` &&
         (value.location.kind === "uiKit" || isUiLocateResult(value.location))
       );
+    case DaemonMethod.EVAL:
+      return (
+        "thread" in params &&
+        "thread" in value &&
+        value.thread === params.thread &&
+        ("target" in value ? value.target : undefined) === params.target
+      );
     case DaemonMethod.INPUT:
       return "delivery" in value && matchesReceipt(params as InputParams, value);
     case DaemonMethod.LOCK_RELEASE:

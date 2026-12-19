@@ -17,9 +17,9 @@ import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.currentCallerActive
-import io.github.mimichunterz.mobileuse.core.currentLocateCheck
 import io.github.mimichunterz.mobileuse.core.currentNodeRegistry
 import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
+import io.github.mimichunterz.mobileuse.core.currentRequestCheck
 import io.github.mimichunterz.mobileuse.core.currentTreeParams
 import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.core.measurePhase
@@ -59,7 +59,7 @@ internal class UiModule : MobileUseModule {
             ProtocolMethods.UI_LOCATE_METHOD -> {
                 val query = decodeLocateParams(params)
                 val registry = currentNodeRegistry()
-                val checkActive = currentLocateCheck()
+                val checkActive = currentRequestCheck(requireSnapshot = true)
                 MainThread.run {
                     checkActive()
                     if (!ctx.foregroundTracker.isForeground) {

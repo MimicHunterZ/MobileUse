@@ -3,6 +3,7 @@ package io.github.mimichunterz.mobileuse.sdk
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Process
 import androidx.startup.Initializer
@@ -21,7 +22,6 @@ object MobileUseSdk {
             emptyList()
         }
 
-    /** Modules, NodeProviders and NodeAdapters are all discovered through `META-INF/services`. */
     fun init(application: Application) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching {
@@ -30,7 +30,10 @@ object MobileUseSdk {
         }
         MobileUseCore.start(
             application = application,
-            modules = loadServices(MobileUseModule::class.java),
+            modules = buildList {
+                addAll(loadServices(MobileUseModule::class.java))
+                if (application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) add(EvalModule())
+            },
             providers = loadServices(NodeProvider::class.java),
             adapters = loadServices(NodeAdapter::class.java),
         )

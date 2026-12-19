@@ -1,0 +1,13 @@
+plugins { id 'groovy-gradle-plugin' }
+group = 'io.github.mimichunterz.mobileuse'
+dependencies {
+    compileOnly 'com.android.tools.build:gradle-api:8.11.1'
+}
+gradlePlugin {
+    plugins {
+        eval {
+            id = 'io.github.mimichunterz.mobileuse.eval'
+            implementationClass = 'io.github.mimichunterz.mobileuse.eval.EvalPlugin'
+        }
+    }
+}

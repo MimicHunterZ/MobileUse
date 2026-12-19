@@ -71,12 +71,12 @@ suspend fun currentNodeRegistry(): NodeRegistry =
     currentCoroutineContext()[SessionNodes]?.registry
         ?: throw MobileUseException(ErrorCode.STALE_REF, "Snapshot expired; run tree again")
 
-suspend fun currentLocateCheck(): () -> Unit {
+suspend fun currentRequestCheck(requireSnapshot: Boolean): () -> Unit {
     val context = currentCoroutineContext()
     val snapshot = context[SessionNodes]
     return {
         context.ensureActive()
-        if (snapshot?.registry == null) throw MobileUseException(ErrorCode.STALE_REF, "Snapshot expired; run tree again")
+        if (requireSnapshot && snapshot?.registry == null) throw MobileUseException(ErrorCode.STALE_REF, "Snapshot expired; run tree again")
     }
 }
 
@@ -88,7 +88,7 @@ internal class RpcSession(
     private val router: RpcRouter,
 ) {
     private val nodes = AtomicReference<SessionNodes?>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + SessionObjects())
     private val inFlight = ConcurrentHashMap<String, Job>()
 
     private fun beginCapture(request: RpcRequest, perfCtx: PerformanceContext?): SessionNodes? {
@@ -120,7 +120,10 @@ internal class RpcSession(
     ): Job {
         // Reserve the generation on the reader thread, even if cancellation wins before dispatch.
         val capture = if (request.method == ProtocolMethods.UI_GET_TREE) beginCapture(request, perfCtx) else null
-        val snapshot = if (request.method == ProtocolMethods.UI_LOCATE) nodes.get()?.takeIf { it.published } else capture
+        val snapshot = when (request.method) {
+            ProtocolMethods.UI_LOCATE, ProtocolMethods.RUNTIME_EVAL -> nodes.get()?.takeIf { it.published }
+            else -> capture
+        }
         val context = (perfCtx ?: EmptyCoroutineContext) + (snapshot ?: EmptyCoroutineContext)
         val job = scope.launch(context = context, start = CoroutineStart.LAZY) {
             val responseBytes = router.dispatchEncoded(request) { capture?.invalidate() }

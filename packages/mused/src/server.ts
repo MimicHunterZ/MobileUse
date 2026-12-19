@@ -24,6 +24,7 @@ import { MUSED_VERSION } from "./client.ts";
 import { AdbBackend, type DeviceDiscoveryBackend } from "./discovery/adb-backend.ts";
 import { SimctlBackend } from "./discovery/simctl-backend.ts";
 import { parseDurationMs } from "./duration.ts";
+import { executeEval } from "./eval/execute.ts";
 import { bindDeviceInput } from "./input/input-dispatch.ts";
 import { InputRouter } from "./input/input-router.ts";
 import { SnapshotResolver } from "./input/snapshot-resolver.ts";
@@ -193,7 +194,11 @@ export class MusedServer {
       throw new RpcProtocolError(
         "INVALID_ARGS",
         `Invalid params for ${method}: ${checked.errors.join("; ")}`,
-        method === DaemonMethod.INPUT ? { delivery: "not_sent" } : undefined,
+        method === DaemonMethod.INPUT
+          ? { delivery: "not_sent" }
+          : method === DaemonMethod.EVAL
+            ? { execution: "not_started" }
+            : undefined,
       );
     }
     return this.handlers[method](
@@ -302,6 +307,8 @@ export class MusedServer {
       }
     },
 
+    [DaemonMethod.EVAL]: (params, timeoutMs, signal) =>
+      executeEval(this.locks, this.registry, this.appLink, params, timeoutMs, signal),
     [DaemonMethod.LOCATE]: (params, timeoutMs, signal) =>
       this.snapshotQuery.locate(params, timeoutMs, signal),
     [DaemonMethod.FIND]: (params, timeoutMs, signal) =>

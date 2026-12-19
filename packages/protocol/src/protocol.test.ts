@@ -1,8 +1,10 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  AndroidEvalParamsSchema,
   checkSchema,
   classifyRpcMessage,
   DaemonMethod,
+  EvalValueSchema,
   isRpcMessage,
   isUiGetTreeResult,
   isUiLocateResult,
@@ -211,6 +213,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     type RequestMethod = Exclude<SdkMethodName, (typeof events)[number]>;
     type Schema = Parameters<typeof checkSchema>[0];
     const requests = {
+      [SdkMethod.RUNTIME_EVAL]: { params: AndroidEvalParamsSchema, result: EvalValueSchema },
       [SdkMethod.UI_LOCATE]: { params: UiLocateParamsSchema, result: UiLocateResultSchema },
       [SdkMethod.UI_GET_TREE]: { params: UiGetTreeParamsSchema, result: UiGetTreeResultSchema },
     } satisfies Record<RequestMethod, { params: Schema; result: Schema }>;

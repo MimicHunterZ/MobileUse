@@ -50,6 +50,29 @@ it("writes the entire JSON response to a pipe and preserves the exit code", () =
   expect(JSON.parse(result.stdout).error.message).toBe(`Unknown option: ${option}`);
 });
 
+it("rejects ambiguous eval source and target arguments before sending", async () => {
+  const { paths, requests } = await listen(() => null);
+  for (const args of [
+    [],
+    ["@12"],
+    ["not-a-handle", "app"],
+    ["@9007199254740992", "app"],
+    ["@2", "app", "--file", "other.kt"],
+    ["--file", ""],
+    ["--thread", "ui", "app"],
+    ["app", "--build", "a", "--build", "b"],
+    ["app", "--force"],
+  ]) {
+    const result = await runCli(["eval", ...args], { paths, env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: "INVALID_ARGS",
+      data: { execution: "not_started" },
+    });
+  }
+  expect(requests).toHaveLength(0);
+});
+
 it.each(["tap", "longpress"])(
   "rejects invalid %s targets and options before submitting input",
   async (command) => {

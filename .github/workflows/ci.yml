@@ -49,6 +49,7 @@ jobs:
           :mobileuse-compose:testDebugUnitTest
           :mobileuse-sdk:testDebugUnitTest
           :mobileuse-core:assembleDebug :mobileuse-sdk:assembleDebug :demo-app:assembleDebug
+          :demo-app:prepareMobileUseEval :demo-app:prepareDebugMobileUseEval
       - name: Test XML source markers
         run: sdk/android/gradlew -p sdk/android/xml-locate-plugin test
 

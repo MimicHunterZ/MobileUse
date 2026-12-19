@@ -16,8 +16,11 @@ public enum ProtocolMethods {
     public static let sessionReject = "session.reject"
     public static let ping = "ping"
     public static let pong = "pong"
+    public static let runtimeEval = "runtime.eval"
     public static let uiLocate = "ui.locate"
     public static let uiGetTree = "ui.getTree"
+    public static let runtimeModule = "runtime"
+    public static let runtimeEvalMethod = "eval"
     public static let uiModule = "ui"
     public static let uiGetTreeMethod = "getTree"
     public static let uiLocateMethod = "locate"
@@ -40,6 +43,9 @@ public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
     case disconnected = "DISCONNECTED"
     case tapMissed = "TAP_MISSED"
     case notDelivered = "NOT_DELIVERED"
+    case compileError = "COMPILE_ERROR"
+    case buildMismatch = "BUILD_MISMATCH"
+    case evalFailed = "EVAL_FAILED"
     case `internal` = "INTERNAL"
 }
 
@@ -494,6 +500,201 @@ public struct PongParams: Codable, Equatable, Sendable {
         ts: Int64
     ) {
         self.ts = ts
+    }
+}
+
+public enum EvalThread: String, Codable, Equatable, Sendable, CaseIterable {
+    case main
+    case worker
+}
+
+public struct EvalUnbound: Codable, Equatable, Sendable {
+    public let kind: String
+
+    public init() {
+        self.kind = "unbound"
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "unbound" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected EvalUnbound.kind == 'unbound', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+    }
+}
+
+public struct EvalNode: Codable, Equatable, Sendable {
+    public let kind: String
+    public let generation: String
+    public let localId: Int
+
+    public init(
+        generation: String,
+        localId: Int
+    ) {
+        self.kind = "node"
+        self.generation = generation
+        self.localId = localId
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case generation
+        case localId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "node" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected EvalNode.kind == 'node', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.generation = try container.decode(String.self, forKey: .generation)
+        self.localId = try container.decode(Int.self, forKey: .localId)
+    }
+}
+
+public struct EvalObject: Codable, Equatable, Sendable {
+    public let kind: String
+    public let handle: String
+
+    public init(
+        handle: String
+    ) {
+        self.kind = "object"
+        self.handle = handle
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case handle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "object" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected EvalObject.kind == 'object', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.handle = try container.decode(String.self, forKey: .handle)
+    }
+}
+
+public enum EvalTarget: Codable, Equatable, Sendable {
+    case unbound(EvalUnbound)
+    case node(EvalNode)
+    case object(EvalObject)
+
+    private enum DiscriminatorKeys: String, CodingKey {
+        case kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: DiscriminatorKeys.self)
+        let tag = try container.decode(String.self, forKey: .kind)
+        switch tag {
+        case "unbound":
+            self = .unbound(try EvalUnbound(from: decoder))
+        case "node":
+            self = .node(try EvalNode(from: decoder))
+        case "object":
+            self = .object(try EvalObject(from: decoder))
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Unknown EvalTarget.kind: \(tag)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .unbound(let value):
+            try value.encode(to: encoder)
+        case .node(let value):
+            try value.encode(to: encoder)
+        case .object(let value):
+            try value.encode(to: encoder)
+        }
+    }
+}
+
+public struct AndroidEvalParams: Codable, Equatable, Sendable {
+    public let dex: [String]
+    public let apkDigests: [String]?
+    public let target: EvalTarget
+    public let thread: EvalThread
+
+    public init(
+        dex: [String],
+        apkDigests: [String]? = nil,
+        target: EvalTarget,
+        thread: EvalThread
+    ) {
+        self.dex = dex
+        self.apkDigests = apkDigests
+        self.target = target
+        self.thread = thread
+    }
+}
+
+public struct EvalHandle: Codable, Equatable, Sendable {
+    public let handle: String
+    public let type: String
+
+    public init(
+        handle: String,
+        type: String
+    ) {
+        self.handle = handle
+        self.type = type
+    }
+}
+
+public struct EvalValue: Codable, Equatable, Sendable {
+    public let value: JsonValue
+
+    public init(
+        value: JsonValue
+    ) {
+        self.value = value
+    }
+}
+
+public enum EvalExecution: String, Codable, Equatable, Sendable, CaseIterable {
+    case not_started
+    case failed
+    case unknown
+}
+
+public struct EvalErrorData: Codable, Equatable, Sendable {
+    public let execution: EvalExecution
+
+    public init(
+        execution: EvalExecution
+    ) {
+        self.execution = execution
     }
 }
 
