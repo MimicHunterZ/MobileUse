@@ -1,7 +1,8 @@
 import { SdkMethod, validateCompleteTree } from "@mimichunterz/mobileuse-protocol";
 import type { RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import { afterAll, expect, it } from "vitest";
-import { catalog, flatten, muse, oneNode, open } from "./fixture.ts";
+import { shell } from "./build.ts";
+import { app, catalog, flatten, ios, muse, oneNode, open } from "./fixture.ts";
 import { withSdk } from "./rpc.ts";
 
 afterAll(() => muse?.close());
@@ -57,5 +58,39 @@ it("isolates locate across SDK connections and distinguishes malformed parameter
     await expect(rpc.request(SdkMethod.UI_LOCATE, current)).resolves.toMatchObject({
       kind: "flutter",
     });
+    if (ios) return;
+
+    await expect(
+      rpc.request(SdkMethod.UI_GET_TREE, { includeHidden: "invalid" }),
+    ).rejects.toMatchObject({ code: "INVALID_ARGS" });
+    await expect(rpc.request(SdkMethod.UI_LOCATE, current)).resolves.toMatchObject({
+      kind: "flutter",
+    });
+    const cancel = new AbortController();
+    const refresh = rpc.startRequest(SdkMethod.UI_GET_TREE, {}, { signal: cancel.signal });
+    cancel.abort();
+    await expect(refresh.response).rejects.toMatchObject({ name: "RpcCancelledError" });
+    await expect(rpc.request(SdkMethod.UI_LOCATE, current)).rejects.toMatchObject({
+      code: "STALE_REF",
+    });
+    const resumed = await capture(rpc);
+    let active = true;
+    const stop = rpc.onEvent(({ method, params }) => {
+      if (method === SdkMethod.SESSION_FOREGROUND) active = params?.foreground === true;
+    });
+    try {
+      shell("input", "keyevent", "KEYCODE_HOME");
+      await expect.poll(() => active, { timeout: 10000 }).toBe(false);
+      await expect(rpc.request(SdkMethod.UI_GET_TREE, {})).rejects.toMatchObject({
+        code: "APP_NOT_FOREGROUND",
+      });
+      shell("am", "start", "-W", "--activity-single-top", "-n", `${app}/.MainActivity`);
+      await expect.poll(() => active, { timeout: 10000 }).toBe(true);
+      await expect(rpc.request(SdkMethod.UI_LOCATE, resumed)).rejects.toMatchObject({
+        code: "STALE_REF",
+      });
+    } finally {
+      stop();
+    }
   });
 });

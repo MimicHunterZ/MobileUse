@@ -49,7 +49,7 @@ class FlutterChannelTest {
         val blocker = root.copy(id = 3, className = "flutter.AbsorbPointer", simpleName = "AbsorbPointer")
         val tree = root.copy(children = listOf(target, blocker))
         val json = payload(tree.toJson(), disabled)
-        val snapshot = decodeTree(json)
+        val snapshot = decodeTree(json) {}
         assertEquals(tree, snapshot.roots.single())
         assertEquals(LocationUnavailable("Flutter widget creation tracking is disabled"), snapshot.sources.locate(1) {})
     }
@@ -62,7 +62,7 @@ class FlutterChannelTest {
             listOf(FlutterSourceSite(0, 15, 8, "Card", true), FlutterSourceSite(1, 20, 9, "InkWell", false)),
             listOf(1, 1, 2, 2),
         )
-        val snapshot = decodeTree(payload(tree.toJson(), table))
+        val snapshot = decodeTree(payload(tree.toJson(), table)) {}
         assertEquals(
             FlutterLocation(listOf(
                 FlutterCallSite("framework.dart", 20, 9, "InkWell", false, 0),
@@ -72,7 +72,7 @@ class FlutterChannelTest {
             snapshot.sources.locate(4) {},
         )
         for (ids in listOf(listOf(1), listOf(1, 2, 3, 4), listOf(1, -1, 0, 0))) {
-            assertFailsWith<ProtocolDecodeException> { decodeTree(payload(tree.toJson(), table.copy(byNode = ids))) }
+            assertFailsWith<ProtocolDecodeException> { decodeTree(payload(tree.toJson(), table.copy(byNode = ids))) {} }
         }
     }
 
@@ -94,14 +94,14 @@ class FlutterChannelTest {
         for ((key, value) in invalidFields) {
             val node = JsonObject(fields + (key to value))
             val json = payload(node, disabled)
-            assertFailsWith<ProtocolDecodeException>("$key=$value") { decodeTree(json) }
+            assertFailsWith<ProtocolDecodeException>("$key=$value") { decodeTree(json) {} }
         }
     }
 
     @Test
     fun `decodeTree rejects malformed, non-array, and incomplete JSON`() {
-        assertFailsWith<ProtocolDecodeException> { decodeTree("{not valid json") }
-        assertFailsWith<ProtocolDecodeException> { decodeTree("{}") }
-        assertFailsWith<ProtocolDecodeException> { decodeTree("[{}]") }
+        assertFailsWith<ProtocolDecodeException> { decodeTree("{not valid json") {} }
+        assertFailsWith<ProtocolDecodeException> { decodeTree("{}") {} }
+        assertFailsWith<ProtocolDecodeException> { decodeTree("[{}]") {} }
     }
 }

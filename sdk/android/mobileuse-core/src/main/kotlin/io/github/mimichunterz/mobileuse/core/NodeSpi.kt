@@ -60,7 +60,7 @@ class SnapshotContext(
 
     fun <R, T> deferReply(
         send: ((Result<R>) -> Unit) -> Unit,
-        decode: (R) -> T,
+        decode: (R, checkActive: () -> Unit) -> T,
         merge: (T) -> Unit,
     ) {
         val reply = CompletableDeferred<R>()
@@ -74,8 +74,12 @@ class SnapshotContext(
             fetch = {
                 val raw = reply.await()
                 withContext(Dispatchers.Default) {
+                    val context = currentCoroutineContext()
                     ensureCaptureActive()
-                    decode(raw)
+                    decode(raw) {
+                        context.ensureActive()
+                        checkActive("Capture cancelled")
+                    }
                 }
             },
             merge = merge,

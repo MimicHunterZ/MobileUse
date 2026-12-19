@@ -12,8 +12,10 @@ class MobileUseException(
 ) : RuntimeException(message)
 
 suspend fun currentCallerActive(): () -> Boolean {
-    val job = currentCoroutineContext()[Job]
-    return { job?.isActive ?: true }
+    val context = currentCoroutineContext()
+    val job = context[Job]
+    val nodes = context[SessionNodes]
+    return { job?.isActive != false && (nodes == null || nodes.registry != null) }
 }
 
 fun ensureRequestActive(isActive: () -> Boolean) {

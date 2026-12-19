@@ -17,8 +17,10 @@ import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.currentCallerActive
+import io.github.mimichunterz.mobileuse.core.currentLocateCheck
 import io.github.mimichunterz.mobileuse.core.currentNodeRegistry
 import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
+import io.github.mimichunterz.mobileuse.core.currentTreeParams
 import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.core.measurePhase
 import io.github.mimichunterz.mobileuse.core.withOwner
@@ -31,7 +33,6 @@ import io.github.mimichunterz.mobileuse.protocol.Point
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
-import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
 import io.github.mimichunterz.mobileuse.protocol.encodeRpcSuccessResponse
@@ -58,8 +59,7 @@ internal class UiModule : MobileUseModule {
             ProtocolMethods.UI_LOCATE_METHOD -> {
                 val query = decodeLocateParams(params)
                 val registry = currentNodeRegistry()
-                val active = currentCallerActive()
-                val checkActive = { ensureRequestActive(active) }
+                val checkActive = currentLocateCheck()
                 MainThread.run {
                     checkActive()
                     if (!ctx.foregroundTracker.isForeground) {
@@ -78,11 +78,7 @@ internal class UiModule : MobileUseModule {
                     }.also { checkActive() }
                 }.toJson()
             }
-            GET_TREE -> {
-                val perfCtx = currentPerformanceContext()
-                val parsed = decodeTreeParams(params, perfCtx)
-                handleGetTree(parsed, currentCallerActive(), perfCtx).toJson()
-            }
+            GET_TREE -> handleGetTree(currentCallerActive(), currentPerformanceContext()).toJson()
             else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported ui method: $method")
         }
     }
@@ -95,8 +91,7 @@ internal class UiModule : MobileUseModule {
         if (method != GET_TREE) return null
         val callerActive = currentCallerActive()
         val perfCtx = currentPerformanceContext()
-        val parsed = decodeTreeParams(params, perfCtx)
-        val tree = handleGetTree(parsed, callerActive, perfCtx)
+        val tree = handleGetTree(callerActive, perfCtx)
         val estimated = maxOf(0L, (tree.maxLocalId ?: 0).toLong()) * 280L
         val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()
         val encodeStart = if (perfCtx != null) System.nanoTime() else 0L
@@ -129,25 +124,12 @@ internal class UiModule : MobileUseModule {
         return query
     }
 
-    private fun decodeTreeParams(
-        params: Map<String, JsonValue>,
-        perfCtx: PerformanceContext?,
-    ): UiGetTreeParams {
-        if (perfCtx == null) return UiGetTreeParams.fromJson(JsonObject(params))
-        val start = System.nanoTime()
-        return try {
-            UiGetTreeParams.fromJson(JsonObject(params))
-        } finally {
-            perfCtx.addDecodeNs(System.nanoTime() - start)
-        }
-    }
-
     private suspend fun handleGetTree(
-        params: UiGetTreeParams,
         callerActive: () -> Boolean,
         perfCtx: PerformanceContext?,
     ): UiGetTreeResult {
         ensureRequestActive(callerActive)
+        val params = currentTreeParams()
         val registry = currentNodeRegistry()
         var snapshot: SnapshotContext? = null
         val mainDispatchedAt = if (perfCtx != null) System.nanoTime() else 0L

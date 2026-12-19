@@ -108,6 +108,42 @@ class SnapshotContextTest {
     }
 
     @Test
+    fun siblingFailureStopsDecodingBeforeMerge() = runBlocking {
+        val registry = NodeRegistry()
+        registry.beginSnapshot()
+        val ctx = SnapshotContext(registry, true) { true }
+        val started = CompletableDeferred<Unit>()
+        val stopped = AtomicBoolean(false)
+        ctx.deferReply<String, Unit>(
+            send = { it(Result.success("ready")) },
+            decode = { _, checkActive ->
+                started.complete(Unit)
+                try {
+                    val start = System.nanoTime()
+                    while (System.nanoTime() - start < 5_000_000_000L) {
+                        checkActive()
+                        Thread.yield()
+                    }
+                    error("Decoder did not observe sibling cancellation")
+                } finally {
+                    stopped.set(true)
+                }
+            },
+            merge = { error("Cancelled decode was merged") },
+        )
+        ctx.defer(
+            fetch = {
+                started.await()
+                throw MobileUseException(ErrorCode.NOT_FOUND, "engine failed")
+            },
+            merge = { error("Failed sibling was merged") },
+        )
+        val error = assertFailsWith<MobileUseException> { ctx.drainPendingOn(runOnMain = { it() }) }
+        assertEquals(ErrorCode.NOT_FOUND, error.code)
+        assertTrue(stopped.get())
+    }
+
+    @Test
     fun lateReplyAfterCancellationDoesNotTriggerDecodeOrMerge() = runBlocking {
         val registry = NodeRegistry()
         registry.beginSnapshot()
@@ -127,7 +163,7 @@ class SnapshotContextTest {
         )
         ctx.deferReply(
             send = { onResult -> deliverReply = onResult },
-            decode = { raw ->
+            decode = { raw, _ ->
                 decodeCalls.incrementAndGet()
                 raw.length
             },

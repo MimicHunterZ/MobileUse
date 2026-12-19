@@ -98,7 +98,9 @@ public class FlutterProvider : NodeProvider {
                     }
                 }
             },
-            decode = { raw -> trace.measureMetric("flutterDecode") { decodeTree(raw) } },
+            decode = { raw, checkActive ->
+                trace.measureMetric("flutterDecode") { decodeTree(raw, checkActive) }
+            },
         ) { snapshot ->
             if (!ctx.isActive() || !host.isAttachedToWindow || host.attachedFlutterEngine !== engine ||
                 attachment.generation != generation || engine.dartExecutor.isolateServiceId != isolateId

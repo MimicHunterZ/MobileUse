@@ -36,20 +36,37 @@ internal fun sendTreeRequest(
     })
 }
 
-internal class FlutterSources(private val table: FlutterSourceTable, roots: List<RawNode>) {
+internal class FlutterSources(
+    private val table: FlutterSourceTable,
+    roots: List<RawNode>,
+    checkActive: () -> Unit,
+) {
     private val parents = IntArray(table.byNode.size)
 
     init {
-        if (table.files.any { it.isEmpty() } || table.sites.any {
-                it.fileIndex !in table.files.indices || it.line <= 0 || it.column <= 0 || it.call.isEmpty()
-            } || table.byNode.any { it !in 0..table.sites.size } ||
-            (table.byNode.isEmpty() && (table.sites.isNotEmpty() || table.files.isNotEmpty()))
-        ) throw ProtocolDecodeException("Invalid Flutter source table")
+        if (table.byNode.isEmpty() && (table.sites.isNotEmpty() || table.files.isNotEmpty())) {
+            throw ProtocolDecodeException("Invalid Flutter source table")
+        }
+        for (file in table.files) {
+            checkActive()
+            if (file.isEmpty()) throw ProtocolDecodeException("Invalid Flutter source file")
+        }
+        for (site in table.sites) {
+            checkActive()
+            if (site.fileIndex !in table.files.indices || site.line <= 0 || site.column <= 0 || site.call.isEmpty()) {
+                throw ProtocolDecodeException("Invalid Flutter source site")
+            }
+        }
         var count = 0
         fun visit(node: RawNode, parent: Int) {
-            if (node.id != ++count) throw ProtocolDecodeException("Unexpected Flutter node id: ${node.id}")
+            checkActive()
+            count++
+            if (node.id != count) throw ProtocolDecodeException("Unexpected Flutter node id: ${node.id}")
             if (parents.isNotEmpty()) {
                 if (count > parents.size) throw ProtocolDecodeException("Missing Flutter source entry")
+                if (table.byNode[count - 1] !in 0..table.sites.size) {
+                    throw ProtocolDecodeException("Invalid Flutter source index")
+                }
                 parents[count - 1] = parent
             }
             node.children?.forEach { visit(it, node.id) }
@@ -81,9 +98,12 @@ internal class FlutterSources(private val table: FlutterSourceTable, roots: List
 
 internal data class FlutterSnapshot(val roots: List<RawNode>, val sources: FlutterSources)
 
-internal fun decodeTree(json: String): FlutterSnapshot {
+internal fun decodeTree(json: String, checkActive: () -> Unit): FlutterSnapshot {
     val payload = JsonCodec.asObject(JsonCodec.parse(json), "Flutter snapshot")
+    checkActive()
     val roots = JsonCodec.asArray(payload.require("nodes", "Flutter snapshot"), "nodes").items.map(RawNode::fromJson)
+    checkActive()
     val table = FlutterSourceTable.fromJson(payload.require("sources", "Flutter snapshot"))
-    return FlutterSnapshot(roots, FlutterSources(table, roots))
+    checkActive()
+    return FlutterSnapshot(roots, FlutterSources(table, roots, checkActive))
 }
