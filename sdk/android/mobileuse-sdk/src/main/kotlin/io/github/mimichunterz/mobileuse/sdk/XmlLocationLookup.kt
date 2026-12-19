@@ -12,7 +12,8 @@ import org.xmlpull.v1.XmlPullParserException
 import java.io.IOException
 
 internal fun locateXml(view: View, checkActive: () -> Unit): UiLocateResult {
-    if (Build.VERSION.SDK_INT < 29) return LocationUnavailable("Android XML provenance requires API 29+")
+    findXmlSourceTag(view)?.let { return it }
+    if (Build.VERSION.SDK_INT < 29) return LocationUnavailable("No XML source tag; system lookup requires Android API 29+")
     val source = view.sourceLayoutResId
     if (source == 0) return LocationUnavailable("View has no inflation layout")
     val resources = view.resources

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  type checkSchema,
+  checkSchema,
   classifyRpcMessage,
   DaemonMethod,
   isRpcMessage,
@@ -26,6 +26,42 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     };
     expect(matchesDaemonResult(DaemonMethod.LOCATE, { ref: 12 }, result)).toBe(false);
     expect(matchesDaemonResult(DaemonMethod.LOCATE, { ref: 13 }, result)).toBe(true);
+  });
+
+  it("keeps verified XML source and the system's APK candidate distinct", () => {
+    const source = {
+      kind: "xmlSource",
+      resource: "demo:layout/main",
+      origin: "project",
+      owner: ":app",
+      sourcePath: "src/main/res/layout/main.xml",
+      line: 12,
+    };
+    expect(checkSchema(UiLocateResultSchema, source)).toBe(true);
+    expect(checkSchema(UiLocateResultSchema, { ...source, origin: "unknown" })).toBe(false);
+    expect(checkSchema(UiLocateResultSchema, { ...source, candidateLine: 12 })).toBe(false);
+    for (const sourcePath of [
+      "/src/res/layout/main.xml",
+      "C:/res/layout/main.xml",
+      "src/../res/layout/main.xml",
+      "src/res/notlayout/main.xml",
+    ]) {
+      expect(checkSchema(UiLocateResultSchema, { ...source, sourcePath })).toBe(false);
+    }
+    expect(
+      checkSchema(UiLocateResultSchema, {
+        kind: "xml",
+        resource: source.resource,
+        candidateLine: 12,
+      }),
+    ).toBe(true);
+    expect(
+      checkSchema(UiLocateResultSchema, {
+        kind: "xml",
+        resource: source.resource,
+        sourcePath: source.sourcePath,
+      }),
+    ).toBe(false);
   });
 
   it("distinguishes RPC messages by field presence, including null results", () => {

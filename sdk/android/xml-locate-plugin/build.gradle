@@ -1,0 +1,14 @@
+plugins { id 'groovy-gradle-plugin' }
+group = 'io.github.mimichunterz.mobileuse'
+dependencies {
+    compileOnly 'com.android.tools.build:gradle-api:8.11.1'
+    testImplementation 'junit:junit:4.13.2'
+}
+gradlePlugin {
+    plugins {
+        xmlLocate {
+            id = 'io.github.mimichunterz.mobileuse.xml-locate'
+            implementationClass = 'io.github.mimichunterz.mobileuse.xmllocate.XmlLocatePlugin'
+        }
+    }
+}

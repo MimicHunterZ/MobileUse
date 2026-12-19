@@ -535,6 +535,11 @@ public struct UiLocateParams: Codable, Equatable, Sendable {
     }
 }
 
+public enum XmlSourceOrigin: String, Codable, Equatable, Sendable, CaseIterable {
+    case project
+    case aar
+}
+
 public struct ComposeLocation: Codable, Equatable, Sendable {
     public let kind: String
     public let calls: [ComposeCallSite]
@@ -607,6 +612,57 @@ public struct XmlLocation: Codable, Equatable, Sendable {
     }
 }
 
+public struct XmlSourceLocation: Codable, Equatable, Sendable {
+    public let kind: String
+    public let resource: String
+    public let origin: XmlSourceOrigin
+    public let owner: String
+    public let sourcePath: String
+    public let line: Int
+
+    public init(
+        resource: String,
+        origin: XmlSourceOrigin,
+        owner: String,
+        sourcePath: String,
+        line: Int
+    ) {
+        self.kind = "xmlSource"
+        self.resource = resource
+        self.origin = origin
+        self.owner = owner
+        self.sourcePath = sourcePath
+        self.line = line
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case resource
+        case origin
+        case owner
+        case sourcePath
+        case line
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "xmlSource" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected XmlSourceLocation.kind == 'xmlSource', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.resource = try container.decode(String.self, forKey: .resource)
+        self.origin = try container.decode(XmlSourceOrigin.self, forKey: .origin)
+        self.owner = try container.decode(String.self, forKey: .owner)
+        self.sourcePath = try container.decode(String.self, forKey: .sourcePath)
+        self.line = try container.decode(Int.self, forKey: .line)
+    }
+}
+
 public struct LocationUnavailable: Codable, Equatable, Sendable {
     public let kind: String
     public let reason: String
@@ -641,6 +697,7 @@ public struct LocationUnavailable: Codable, Equatable, Sendable {
 public enum UiLocateResult: Codable, Equatable, Sendable {
     case compose(ComposeLocation)
     case xml(XmlLocation)
+    case xmlSource(XmlSourceLocation)
     case unavailable(LocationUnavailable)
 
     private enum DiscriminatorKeys: String, CodingKey {
@@ -655,6 +712,8 @@ public enum UiLocateResult: Codable, Equatable, Sendable {
             self = .compose(try ComposeLocation(from: decoder))
         case "xml":
             self = .xml(try XmlLocation(from: decoder))
+        case "xmlSource":
+            self = .xmlSource(try XmlSourceLocation(from: decoder))
         case "unavailable":
             self = .unavailable(try LocationUnavailable(from: decoder))
         default:
@@ -671,6 +730,8 @@ public enum UiLocateResult: Codable, Equatable, Sendable {
         case .compose(let value):
             try value.encode(to: encoder)
         case .xml(let value):
+            try value.encode(to: encoder)
+        case .xmlSource(let value):
             try value.encode(to: encoder)
         case .unavailable(let value):
             try value.encode(to: encoder)

@@ -708,6 +708,21 @@ public data class UiLocateParams(
     }
 }
 
+public enum class XmlSourceOrigin(public val wireValue: String) {
+    PROJECT("project"),
+    AAR("aar");
+
+    public fun toJson(): JsonValue = JsonString(wireValue)
+
+    public companion object {
+        public fun fromJson(value: JsonValue): XmlSourceOrigin {
+            val raw = JsonCodec.asString(value, "XmlSourceOrigin")
+            return entries.firstOrNull { it.wireValue == raw }
+                ?: throw ProtocolDecodeException("Unknown XmlSourceOrigin: $raw")
+        }
+    }
+}
+
 public data class ComposeLocation(
     public val calls: List<ComposeCallSite>
 ) : UiLocateResult {
@@ -764,6 +779,43 @@ public data class XmlLocation(
     }
 }
 
+public data class XmlSourceLocation(
+    public val resource: String,
+    public val origin: XmlSourceOrigin,
+    public val owner: String,
+    public val sourcePath: String,
+    public val line: Int
+) : UiLocateResult {
+    public val kind: String = "xmlSource"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["kind"] = JsonString("xmlSource")
+        map["resource"] = JsonString(resource)
+        map["origin"] = origin.toJson()
+        map["owner"] = JsonString(owner)
+        map["sourcePath"] = JsonString(sourcePath)
+        map["line"] = JsonNumber.of(line)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): XmlSourceLocation {
+            val obj = JsonCodec.asObject(value, "XmlSourceLocation")
+            val actualKind = JsonCodec.asString(obj.require("kind", "XmlSourceLocation"), "XmlSourceLocation.kind")
+            if (actualKind != "xmlSource") {
+                throw ProtocolDecodeException("Expected XmlSourceLocation.kind == 'xmlSource', got '$actualKind'")
+            }
+            return XmlSourceLocation(
+                resource = JsonCodec.asString(obj.require("resource", "XmlSourceLocation"), "XmlSourceLocation.resource"),
+                origin = XmlSourceOrigin.fromJson(obj.require("origin", "XmlSourceLocation")),
+                owner = JsonCodec.asString(obj.require("owner", "XmlSourceLocation"), "XmlSourceLocation.owner"),
+                sourcePath = JsonCodec.asString(obj.require("sourcePath", "XmlSourceLocation"), "XmlSourceLocation.sourcePath"),
+                line = JsonCodec.asInt(obj.require("line", "XmlSourceLocation"), "XmlSourceLocation.line")
+            )
+        }
+    }
+}
+
 public data class LocationUnavailable(
     public val reason: String
 ) : UiLocateResult {
@@ -798,6 +850,7 @@ public sealed interface UiLocateResult {
             return when (val tag = JsonCodec.asString(obj.require("kind", "UiLocateResult"), "UiLocateResult.kind")) {
                 "compose" -> ComposeLocation.fromJson(obj)
                 "xml" -> XmlLocation.fromJson(obj)
+                "xmlSource" -> XmlSourceLocation.fromJson(obj)
                 "unavailable" -> LocationUnavailable.fromJson(obj)
                 else -> throw ProtocolDecodeException("Unknown UiLocateResult.kind: $tag")
             }

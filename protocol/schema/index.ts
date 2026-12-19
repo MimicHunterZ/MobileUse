@@ -56,6 +56,7 @@ import {
   UiGetTreeResultSchema,
   UiLocateParamsSchema,
   UiLocateResultSchema,
+  XmlSourceOriginSchema,
 } from "./ui.ts";
 
 export * from "./common.ts";
@@ -102,6 +103,7 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   // UI
   ComposeCallSiteSchema,
   UiLocateParamsSchema,
+  XmlSourceOriginSchema,
   ...UiLocateResultSchema.anyOf,
   UiLocateResultSchema,
   NodeActionKindSchema,

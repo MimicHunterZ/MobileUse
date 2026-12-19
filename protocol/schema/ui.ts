@@ -377,6 +377,9 @@ export const ComposeCallSiteSchema = Type.Object(
   },
   { $id: "ComposeCallSite", ...strict },
 );
+export const XmlSourceOriginSchema = Type.Union([Type.Literal("project"), Type.Literal("aar")], {
+  $id: "XmlSourceOrigin",
+});
 export const UiLocateResultSchema = Type.Union(
   [
     Type.Object(
@@ -391,6 +394,21 @@ export const UiLocateResultSchema = Type.Union(
         candidateLine: Type.Optional(line),
       },
       { $id: "XmlLocation", ...strict },
+    ),
+    Type.Object(
+      {
+        kind: Type.Literal("xmlSource"),
+        resource: name,
+        origin: XmlSourceOriginSchema,
+        owner: name,
+        sourcePath: Type.String({
+          maxLength: 2048,
+          pattern:
+            "^(?:(?!\\.{1,2}/)[^/\\\\:\\x00-\\x1f\\x7f-\\x9f]+/)*layout(?:-[a-zA-Z0-9+_-]+)?/[a-z][a-z0-9_]*\\.xml$",
+        }),
+        line,
+      },
+      { $id: "XmlSourceLocation", ...strict },
     ),
     Type.Object(
       { kind: Type.Literal("unavailable"), reason: name },
