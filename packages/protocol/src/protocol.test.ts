@@ -1,14 +1,18 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
+  AndroidEvalParamsSchema,
   checkSchema,
   classifyRpcMessage,
   DaemonMethod,
+  EvalValueSchema,
+  isEvalValue,
   isRpcMessage,
   isUiGetTreeResult,
   isUiLocateResult,
   type JsonValue,
   type LocateResult,
   matchesDaemonResult,
+  matchesEvalError,
   type RpcMessage,
   SdkMethod,
   type SdkMethodName,
@@ -21,6 +25,29 @@ import {
 } from "./index.ts";
 
 describe("@mimichunterz/mobileuse-protocol", () => {
+  it("validates deep eval results without losing target or thread checks", () => {
+    const params = { thread: "worker", target: "@1", code: "app", deadlineMs: 1 } as const;
+    let value: JsonValue = 42;
+    for (let i = 0; i < 5000; i++) value = [{ child: value }];
+    const result = { thread: "worker", target: "@1", value };
+    expect(isEvalValue({ value })).toBe(true);
+    expect(isEvalValue({ value: [Number.NaN] })).toBe(false);
+    expect(matchesDaemonResult(DaemonMethod.EVAL, params, result)).toBe(true);
+    expect(matchesDaemonResult(DaemonMethod.EVAL, params, { ...result, target: "@2" })).toBe(false);
+    expect(matchesDaemonResult(DaemonMethod.EVAL, params, { ...result, thread: "main" })).toBe(
+      false,
+    );
+  });
+
+  it("requires consistent eval error codes and execution states", () => {
+    expect(matchesEvalError("EVAL_FAILED", { execution: "failed" })).toBe(true);
+    expect(matchesEvalError("EVAL_FAILED", { execution: "not_started" })).toBe(false);
+    expect(matchesEvalError("COMPILE_ERROR", { execution: "unknown" })).toBe(false);
+    expect(matchesEvalError("STALE_REF", { execution: "failed" })).toBe(false);
+    expect(matchesEvalError("TIMEOUT", { execution: "unknown" })).toBe(true);
+    expect(matchesEvalError("TIMEOUT", { execution: "not_started" })).toBe(true);
+  });
+
   it("rejects a valid locate result for a different requested reference", () => {
     const result = {
       snapshotId: "snap_01",
@@ -211,6 +238,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     type RequestMethod = Exclude<SdkMethodName, (typeof events)[number]>;
     type Schema = Parameters<typeof checkSchema>[0];
     const requests = {
+      [SdkMethod.RUNTIME_EVAL]: { params: AndroidEvalParamsSchema, result: EvalValueSchema },
       [SdkMethod.UI_LOCATE]: { params: UiLocateParamsSchema, result: UiLocateResultSchema },
       [SdkMethod.UI_GET_TREE]: { params: UiGetTreeParamsSchema, result: UiGetTreeResultSchema },
     } satisfies Record<RequestMethod, { params: Schema; result: Schema }>;

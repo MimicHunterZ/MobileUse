@@ -1,0 +1,107 @@
+import { constants, openSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import { Socket } from "node:net";
+import { buffer } from "node:stream/consumers";
+import {
+  checkSchema,
+  DaemonMethod,
+  type EvalParams,
+  matchesEvalError,
+  ObjectHandleSchema,
+} from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
+import { type CommandArgs, getStringFlag, parseNodeRef, snapshotTarget } from "../argv.ts";
+import type { CallDaemon } from "../call-daemon.ts";
+
+export const evalUsage = "eval [@ref|obj_…] <code|--file path> [--thread main|worker]";
+
+function remainingTime(deadlineMs: number) {
+  const remaining = deadlineMs - Date.now();
+  if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Eval deadline exceeded");
+  return remaining;
+}
+
+async function readSource(file: string, signal: AbortSignal) {
+  const stats = await stat(file);
+  signal.throwIfAborted();
+  if (!stats.isFIFO() && !stats.isSocket()) return readFile(file, { signal });
+  // A blocking filesystem read on a pipe can outlive cancellation and keep the CLI alive.
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  const pipe = new Socket({ fd, readable: true, writable: false, signal });
+  try {
+    return await buffer(pipe);
+  } finally {
+    pipe.destroy();
+  }
+}
+
+export async function parseEval(args: CommandArgs, startedAt: number): Promise<EvalParams> {
+  const { flags, positionals, repeated } = args;
+  if (repeated) throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
+  for (const [key, value] of flags) {
+    if (
+      !["device", "app", "lock", "timeout", "pretty", "file", "thread"].includes(key) ||
+      value === ""
+    )
+      throw new RpcProtocolError("INVALID_ARGS", `Invalid eval option --${key}`);
+  }
+  const file = getStringFlag(flags, "file");
+  const operands = positionals.slice(1);
+  let code = file ? undefined : operands.pop();
+  let target = operands[0];
+  if (
+    operands.length > 1 ||
+    target === "" ||
+    (!file && (!code || /^@\d+$/.test(code) || checkSchema(ObjectHandleSchema, code)))
+  ) {
+    throw new RpcProtocolError("INVALID_ARGS", `Expected ${evalUsage}`);
+  }
+  if (target?.startsWith("@")) target = `@${parseNodeRef(target)}`;
+  else if (target && !checkSchema(ObjectHandleSchema, target))
+    throw new RpcProtocolError("INVALID_ARGS", "Expected @ref or object handle");
+  const thread = getStringFlag(flags, "thread") ?? (target ? "main" : "worker");
+  if (thread !== "main" && thread !== "worker")
+    throw new RpcProtocolError("INVALID_ARGS", "Expected --thread main|worker");
+  const deadlineMs = startedAt + args.timeoutMs;
+  if (file) {
+    const signal = AbortSignal.timeout(remainingTime(deadlineMs));
+    try {
+      code = new TextDecoder("utf-8", { fatal: true }).decode(await readSource(file, signal));
+    } catch (error) {
+      if (signal.aborted) throw new RpcProtocolError("TIMEOUT", "Eval deadline exceeded");
+      throw new RpcProtocolError("INVALID_ARGS", `Cannot read Kotlin file ${file}: ${error}`);
+    }
+  }
+  remainingTime(deadlineMs);
+  if (!code?.trim()) throw new RpcProtocolError("INVALID_ARGS", "Empty Kotlin snippet");
+  return {
+    ...snapshotTarget(args),
+    ...(target && { target }),
+    code,
+    thread,
+    deadlineMs,
+  };
+}
+
+export class EvalRequest {
+  private written = false;
+
+  send(call: CallDaemon, params: EvalParams) {
+    const remaining = remainingTime(params.deadlineMs);
+    return call(DaemonMethod.EVAL, params, remaining + 200, () => {
+      this.written = true;
+    });
+  }
+
+  failure(error: RpcProtocolError) {
+    if (this.written && error instanceof RpcRemoteError) {
+      if (matchesEvalError(error.code, error.data)) return error;
+      return new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid mused eval error receipt", {
+        execution: "unknown",
+      });
+    }
+    return new RpcProtocolError(error.code, error.message, {
+      execution: this.written ? "unknown" : "not_started",
+    });
+  }
+}

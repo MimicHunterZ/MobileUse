@@ -163,6 +163,7 @@ class SnapshotContext(
 }
 
 interface NodeHandle {
+    val evalTarget: Any? get() = null
     fun isAlive(): Boolean
     val target: Any?
 }

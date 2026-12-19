@@ -46,7 +46,15 @@ flowchart TB
 
 [ADR 0013](adr/0013-snapshot-target-resolution.md) 将框架责任限定在采集几何事实。操作时，`InputRouter` 通过 [TargetResolver](../packages/mused/src/input/target-resolver.ts) 获取目标几何，结合设备约束统一选点，再交给设备后端。当前注入的 `SnapshotResolver` 从完整快照解析引用。双击、长按、滑动和拖动复用点击的定位入口，显式坐标绕过引用解析。按引用输入无需额外 SDK 定位请求。滚动或重排后，Agent 需要最新位置时主动完整采集并取得新引用。实时定位另见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。
 
-操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，[源码定位](commands/locate.md)的证据来源与引用有效期见 [ADR 0015](adr/0015-source-location-evidence.md)，分级策略和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。原生热执行与预览仍为[提案](adr/0010-native-hot-execution-over-script-preview.md)。
+操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，[源码定位](commands/locate.md)的证据来源与引用有效期见 [ADR 0015](adr/0015-source-location-evidence.md)，分级策略和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。[UI 预览](adr/0010-native-hot-execution-over-script-preview.md)仍为提案。
+
+### Android 原生代码执行
+
+[`muse eval`](commands/eval.md) 在 CLI 读取片段，按设备锁排队。[`mused`](../packages/mused/src/eval/execute.ts) 确认应用和执行能力，按需从当前快照换算 SDK 代次与局部编号。开发机自动查找[本机工具链](../sdk/android/README.md#kotlin-片段编译)，每次单独调用 Kotlin 编译器和 D8。片段的编译类路径仅包含 Android 平台 API 和 Kotlin 标准库，见 [ADR 0016](adr/0016-android-eval-platform-classpath.md)。编译结束后复核原连接、目标及剩余期限。无绑定执行不依赖 UI 模块。
+
+[EvalModule](../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 仅在可调试的应用中注册。每次执行创建独立的内存类加载器，以应用类加载器为父加载器。片段可在进程内通过反射访问 Java 和 Kotlin 业务对象。SDK 在主线程解析节点，按请求线程执行片段并转换返回值。每个 [RPC 会话](../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/RpcRouter.kt) 独立保存对象弱引用，按实例身份分配句柄。SDK 不缓存片段加载器，宿主若保留片段创建的回调等实例，对应加载器也会继续存活。
+
+取消会中止编译或等待，已在运行的同步片段可能继续执行。SDK 请求写入后无法确认结果时，调用方收到执行状态未知的回执。各层均不自动重发。
 
 ## 2. 模块边界与工作区
 
@@ -72,9 +80,9 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 
 ## 4. 设备锁与命令调度
 
-[设备锁](../GLOSSARY.md#设备与命令)绑定整台设备，应用由[命令参数或环境变量](cli.md#2-全局参数与环境变量)选择。[LockManager](../packages/mused/src/lock-manager.ts) 按设备串行执行快照查询与输入，不同设备可并行。设备发现、应用发现与锁管理命令可以独立执行。申请已被占用的设备锁时返回 `DEVICE_BUSY` 并附带持有者信息。解锁不撤销已发给 SDK 的采集请求。
+[设备锁](../GLOSSARY.md#设备与命令)绑定整台设备，应用由[命令参数或环境变量](cli.md#2-全局参数与环境变量)选择。[LockManager](../packages/mused/src/lock-manager.ts) 按设备串行调度快照查询、原生代码执行与输入，不同设备可并行。设备发现、应用发现与锁管理命令可以独立执行。申请已被占用的设备锁时返回 `DEVICE_BUSY` 并附带持有者信息。解锁不撤销已发给 SDK 的采集请求。
 
-按 [ADR 0014](adr/0014-device-lock-and-command-execution.md)，`lock` 只发现设备，授予锁前检查取消状态。受锁保护的命令入队时校验并续期，出队时复核原锁，不重复续期。锁自然到期不打断已开始的命令。主动解锁会取消原锁下的应用发现等待、源码定位和输入。已提交的输入须等后端清理结束，下一条命令才能执行。
+按 [ADR 0014](adr/0014-device-lock-and-command-execution.md)，`lock` 只发现设备，授予锁前检查取消状态。受锁保护的命令入队时校验并续期，出队时复核原锁，不重复续期。锁自然到期不打断已开始的命令。主动解锁会取消原锁下的应用发现等待、源码定位、原生代码执行等待和输入。已提交的输入须等后端清理结束，下一条命令才能执行。
 
 [AppLink](../packages/mused/src/session/app-link.ts) 共享正在进行的扫描。[快照查询](../packages/mused/src/snapshot/snapshot-query.ts) 找不到目标时才扫描，[输入](../packages/mused/src/input/input-router.ts) 在指定应用或使用引用时主动扫描。命令取消时独立退出等待，让出设备队列，扫描继续供其他请求使用。
 
@@ -84,7 +92,7 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 |---|---|
 | `mobileuse-protocol` | 生成的 Kotlin 协议类型及 JSON 编解码 |
 | `mobileuse-core` | 传输、RPC 分发、主线程调度、节点注册表与扩展 SPI |
-| `mobileuse-sdk` | AndroidX Startup、窗口枚举、`UiModule`、View 与无障碍节点 |
+| `mobileuse-sdk` | AndroidX Startup、窗口枚举、`UiModule`、View 与无障碍节点、`EvalModule` |
 | `mobileuse-compose` | 可选的未合并语义树采集和 `AndroidView` 回挂 |
 | `mobileuse-flutter` | `FlutterView` 识别、引擎通道、子树回填与 `PlatformView` 回挂 |
 | `mobileuse_flutter` | Flutter 开发依赖，集成 Android Debug 源码并注册 Dart 采集器 |

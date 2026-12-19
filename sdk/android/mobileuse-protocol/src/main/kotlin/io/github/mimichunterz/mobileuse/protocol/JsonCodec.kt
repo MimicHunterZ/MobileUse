@@ -77,7 +77,7 @@ object JsonCodec {
 
     fun stringify(value: JsonValue): String {
         val sb = StringBuilder()
-        writeValue(value, sb)
+        DeepRecursiveFunction<JsonValue, Unit> { writeValue(it, sb) }(value)
         return sb.toString()
     }
 
@@ -121,7 +121,7 @@ object JsonCodec {
         return num.toDouble()
     }
 
-    private fun writeValue(value: JsonValue, sb: StringBuilder) {
+    private suspend fun DeepRecursiveScope<JsonValue, Unit>.writeValue(value: JsonValue, sb: StringBuilder) {
         when (value) {
             JsonNull -> sb.append("null")
             is JsonBool -> sb.append(if (value.value) "true" else "false")
@@ -131,7 +131,7 @@ object JsonCodec {
                 sb.append('[')
                 value.items.forEachIndexed { i, item ->
                     if (i > 0) sb.append(',')
-                    writeValue(item, sb)
+                    callRecursive(item)
                 }
                 sb.append(']')
             }
@@ -143,7 +143,7 @@ object JsonCodec {
                     first = false
                     writeString(k, sb)
                     sb.append(':')
-                    writeValue(v, sb)
+                    callRecursive(v)
                 }
                 sb.append('}')
             }
@@ -152,8 +152,8 @@ object JsonCodec {
 
     private fun writeString(text: String, sb: StringBuilder) {
         sb.append('"')
-        for (ch in text) {
-            when (ch) {
+        for (i in text.indices) {
+            when (val ch = text[i]) {
                 '"' -> sb.append("\\\"")
                 '\\' -> sb.append("\\\\")
                 '\b' -> sb.append("\\b")
@@ -162,7 +162,9 @@ object JsonCodec {
                 '\r' -> sb.append("\\r")
                 '\t' -> sb.append("\\t")
                 else -> {
-                    if (ch.code < 0x20) {
+                    val unpaired = (ch.isHighSurrogate() && text.getOrNull(i + 1)?.isLowSurrogate() != true) ||
+                        (ch.isLowSurrogate() && text.getOrNull(i - 1)?.isHighSurrogate() != true)
+                    if (ch.code < 0x20 || unpaired) {
                         sb.append("\\u").append(ch.code.toString(16).padStart(4, '0'))
                     } else {
                         sb.append(ch)

@@ -31,6 +31,8 @@ const VALUE_FLAGS = new Set([
   "--note",
   "--depth",
   "--format",
+  "--file",
+  "--thread",
   "--class",
   "--id",
 ]);
@@ -54,6 +56,10 @@ export function parseArgv(argv: readonly string[], positionals: string[]): Parse
     const token = argv[i];
     if (token === undefined) continue;
 
+    if (token === "--" && positionals[0] === "eval") {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
     if (token.startsWith("-") && token !== "-") {
       const eqIdx = token.indexOf("=");
       const name = eqIdx >= 0 ? token.slice(0, eqIdx) : token;
@@ -81,6 +87,9 @@ export function parseArgv(argv: readonly string[], positionals: string[]): Parse
     }
 
     positionals.push(token);
+  }
+  if (positionals[0] !== "eval" && (flags.has("file") || flags.has("thread"))) {
+    throw new RpcProtocolError("INVALID_ARGS", "--file and --thread require eval");
   }
   return { flags, positionals, repeated };
 }

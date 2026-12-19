@@ -69,7 +69,9 @@ internal class SessionNodes(val params: UiGetTreeParams) : AbstractCoroutineCont
     }
 }
 
-suspend fun currentLocateTarget(): Pair<NodeRegistry, () -> Unit> {
+suspend fun currentRequestCheck(): () -> Unit = currentCoroutineContext()::ensureActive
+
+suspend fun currentSnapshotTarget(): Pair<NodeRegistry, () -> Unit> {
     val context = currentCoroutineContext()
     val snapshot = context[SessionNodes]
     val registry = snapshot?.registry
@@ -87,17 +89,23 @@ suspend fun currentTreeCapture(): Pair<UiGetTreeParams, NodeRegistry> {
     return snapshot.params to registry
 }
 
-private class SessionSnapshots {
+private class SessionState {
     private val nodes = AtomicReference<SessionNodes?>()
+    @Volatile
+    private var objects = SessionObjects()
 
-    fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): SessionNodes? = when (request.method) {
-        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)
-        ProtocolMethods.UI_LOCATE -> nodes.get()?.takeIf { it.published }
-        else -> null
+    fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): CoroutineContext = when (request.method) {
+        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx) ?: EmptyCoroutineContext
+        ProtocolMethods.UI_LOCATE -> publishedNodes()
+        ProtocolMethods.RUNTIME_EVAL -> objects + publishedNodes()
+        else -> EmptyCoroutineContext
     }
+
+    private fun publishedNodes(): CoroutineContext = nodes.get()?.takeIf { it.published } ?: EmptyCoroutineContext
 
     fun clear() {
         nodes.getAndSet(null)?.invalidate()
+        objects = SessionObjects()
     }
 
     private fun beginCapture(request: RpcRequest, perfCtx: PerformanceContext?): SessionNodes? {
@@ -121,7 +129,7 @@ private class SessionSnapshots {
 internal class RpcSession(
     private val router: RpcRouter,
 ) {
-    private val snapshots = SessionSnapshots()
+    private val state = SessionState()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val inFlight = ConcurrentHashMap<String, Job>()
 
@@ -136,16 +144,16 @@ internal class RpcSession(
         onResponse: (ByteArray) -> Unit,
     ): Job {
         // Reserve the generation on the reader thread, even if cancellation wins before dispatch.
-        val snapshot = snapshots.prepare(request, perfCtx)
+        val prepared = state.prepare(request, perfCtx)
         val job = scope.launch(context = perfCtx ?: EmptyCoroutineContext, start = CoroutineStart.LAZY) {
-            val responseBytes = router.dispatchEncoded(request, snapshot)
+            val responseBytes = router.dispatchEncoded(request, prepared)
             ensureActive()
             onResponse(responseBytes)
         }
         // Register synchronously on the reader thread so a following RpcCancel cannot race ahead of launch.
         inFlight[request.id] = job
         job.invokeOnCompletion { cause ->
-            if (cause != null && request.method == ProtocolMethods.UI_GET_TREE) snapshot?.invalidate()
+            if (cause != null && request.method == ProtocolMethods.UI_GET_TREE) prepared[SessionNodes]?.invalidate()
             inFlight.remove(request.id, job)
             if (cause is CancellationException) {
                 perfCtx?.emitRpc(PerfRpcStatus.CANCELLED, 0L)
@@ -167,13 +175,13 @@ internal class RpcSession(
 
     fun close() {
         scope.cancel()
-        snapshots.clear()
+        state.clear()
         inFlight.clear()
     }
 }
 
 class RpcRouter {
-    private val direct = SessionSnapshots()
+    private val direct = SessionState()
     private val modules = LinkedHashMap<String, MobileUseModule>()
 
     fun register(module: MobileUseModule, context: MobileUseContext) {
@@ -187,7 +195,7 @@ class RpcRouter {
     suspend fun dispatch(request: RpcRequest): RpcResponse =
         execute(
             request = request,
-            snapshot = direct.prepare(request, currentPerformanceContext()),
+            prepared = direct.prepare(request, currentPerformanceContext()),
             onError = { it },
         ) { module, methodName, params ->
             RpcSuccessResponse(id = request.id, result = module.handle(methodName, params))
@@ -196,10 +204,10 @@ class RpcRouter {
     suspend fun dispatchEncoded(request: RpcRequest): ByteArray =
         dispatchEncoded(request, direct.prepare(request, currentPerformanceContext()))
 
-    internal suspend fun dispatchEncoded(request: RpcRequest, snapshot: SessionNodes?): ByteArray =
+    internal suspend fun dispatchEncoded(request: RpcRequest, prepared: CoroutineContext): ByteArray =
         execute(
             request = request,
-            snapshot = snapshot,
+            prepared = prepared,
             onError = ::encodeResponse,
         ) { module, methodName, params ->
             module.handleStream(request.id, methodName, params)
@@ -210,12 +218,12 @@ class RpcRouter {
 
     private suspend fun <T> execute(
         request: RpcRequest,
-        snapshot: SessionNodes?,
+        prepared: CoroutineContext,
         onError: (RpcErrorResponse) -> T,
         invoke: suspend (MobileUseModule, String, Map<String, JsonValue>) -> T,
     ): T {
         val perfCtx = currentPerformanceContext()
-        val capture = snapshot?.takeIf { request.method == ProtocolMethods.UI_GET_TREE }
+        val capture = prepared[SessionNodes]?.takeIf { request.method == ProtocolMethods.UI_GET_TREE }
         fun reject(code: ErrorCode, message: String): T {
             capture?.invalidate()
             perfCtx?.markStatus(PerfRpcStatus.ERROR)
@@ -244,8 +252,8 @@ class RpcRouter {
         return try {
             val result = withTimeout(timeoutMs) {
                 val params = request.params.orEmpty()
-                if (snapshot == null) invoke(module, methodName, params)
-                else withContext(snapshot) { invoke(module, methodName, params) }
+                if (prepared === EmptyCoroutineContext) invoke(module, methodName, params)
+                else withContext(prepared) { invoke(module, methodName, params) }
             }
             currentCoroutineContext().ensureActive()
             if (result is ByteArray && result.size > ProtocolConstants.MAX_FRAME_BYTES) capture?.invalidate()

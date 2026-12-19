@@ -47,6 +47,8 @@ export const ErrorCodeValues = [
   "DISCONNECTED",
   "TAP_MISSED",
   "NOT_DELIVERED",
+  "COMPILE_ERROR",
+  "EVAL_FAILED",
   "INTERNAL",
 ] as const;
 

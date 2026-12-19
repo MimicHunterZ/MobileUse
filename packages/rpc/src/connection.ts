@@ -14,7 +14,12 @@ import {
   SdkMethod,
   stringifyJson,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcCancelledError, RpcProtocolError, RpcRemoteError } from "./errors.ts";
+import {
+  FrameTooLargeError,
+  RpcCancelledError,
+  RpcProtocolError,
+  RpcRemoteError,
+} from "./errors.ts";
 import { encodeFrame, FrameDecoder } from "./framing.ts";
 
 export interface HeartbeatOptions {
@@ -361,7 +366,20 @@ export class RpcConnection {
         ...(data !== undefined ? { data } : {}),
       },
     };
-    this.sendRaw(response);
+    try {
+      this.sendRaw(response);
+    } catch (error) {
+      if (error instanceof FrameTooLargeError) {
+        try {
+          this.sendRaw({ id, error: { ...response.error, message: error.message } });
+          return;
+        } catch (failure) {
+          this.close(failure instanceof Error ? failure : error);
+          return;
+        }
+      }
+      this.close(error instanceof Error ? error : new Error(String(error)));
+    }
   }
 
   private takePending(id: string): PendingOutbound | undefined {

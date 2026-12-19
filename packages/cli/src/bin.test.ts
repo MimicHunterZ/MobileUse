@@ -1,6 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { closeSync, constants, openSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -48,6 +49,63 @@ it("writes the entire JSON response to a pipe and preserves the exit code", () =
   expect(result.stderr).toBe("");
   expect(result.stdout.endsWith("\n")).toBe(true);
   expect(JSON.parse(result.stdout).error.message).toBe(`Unknown option: ${option}`);
+});
+
+it.skipIf(process.platform === "win32")("times out while waiting for eval file EOF", () => {
+  const fifo = join(tmpdir(), randomUUID());
+  execFileSync("mkfifo", [fifo]);
+  const writer = openSync(fifo, constants.O_RDWR);
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "bin.ts"), "eval", "--file", fifo, "--timeout", "100ms"],
+      { encoding: "utf8", timeout: 5000 },
+    );
+    expect(result.status).toBe(7);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: "TIMEOUT",
+      data: { execution: "not_started" },
+    });
+  } finally {
+    closeSync(writer);
+    unlinkSync(fifo);
+  }
+});
+
+it("treats contradictory eval receipts as unknown after sending", async () => {
+  const { paths } = await listen((_rpc, request) => {
+    if (request.method === DaemonMethod.CLI_HELLO) return hello;
+    throw new RpcProtocolError("EVAL_FAILED", "failed", { execution: "not_started" });
+  });
+  const result = await runCli(["eval", "app"], { paths, env: {} });
+  expect(JSON.parse(result.stdout).error).toMatchObject({
+    code: "PROTOCOL_MISMATCH",
+    data: { execution: "unknown" },
+  });
+});
+
+it("rejects ambiguous eval source and target arguments before sending", async () => {
+  const { paths, requests } = await listen(() => null);
+  for (const args of [
+    [],
+    ["@12"],
+    ["not-a-handle", "app"],
+    ["@9007199254740992", "app"],
+    ["@2", "app", "--file", "other.kt"],
+    ["--file", ""],
+    ["--thread", "ui", "app"],
+    ["app", "--thread", "worker", "--thread", "main"],
+    ["app", "--build", "a"],
+    ["app", "--force"],
+  ]) {
+    const result = await runCli(["eval", ...args], { paths, env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: "INVALID_ARGS",
+      data: { execution: "not_started" },
+    });
+  }
+  expect(requests).toHaveLength(0);
 });
 
 it.each(["tap", "longpress"])(

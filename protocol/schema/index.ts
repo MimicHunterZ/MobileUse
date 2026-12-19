@@ -8,6 +8,15 @@ import {
   ScreenUnitSchema,
 } from "./common.ts";
 import {
+  AndroidEvalParamsSchema,
+  EvalErrorDataSchema,
+  EvalExecutionSchema,
+  EvalHandleSchema,
+  EvalTargetSchema,
+  EvalThreadSchema,
+  EvalValueSchema,
+} from "./eval.ts";
+import {
   RpcCancelSchema,
   RpcErrorResponseSchema,
   RpcErrorSchema,
@@ -65,6 +74,7 @@ import {
 
 export * from "./common.ts";
 export * from "./daemon.ts";
+export * from "./eval.ts";
 export * from "./methods.ts";
 export * from "./rpc.ts";
 export * from "./session.ts";
@@ -104,6 +114,15 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   SessionRejectParamsSchema,
   PingParamsSchema,
   PongParamsSchema,
+  // Runtime
+  EvalThreadSchema,
+  ...EvalTargetSchema.anyOf,
+  EvalTargetSchema,
+  AndroidEvalParamsSchema,
+  EvalHandleSchema,
+  EvalValueSchema,
+  EvalExecutionSchema,
+  EvalErrorDataSchema,
   // UI
   ComposeCallSiteSchema,
   FlutterCallSiteSchema,

@@ -3,6 +3,7 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { commandArgs, parseArgv } from "./argv.ts";
 import { daemonRequest } from "./commands/daemon.ts";
 import { listApps, listDevices } from "./commands/devices.ts";
+import { EvalRequest, evalUsage, parseEval } from "./commands/eval.ts";
 import { find } from "./commands/find.ts";
 import {
   InputRequest,
@@ -37,6 +38,7 @@ const commands = [
   "locks",
   "tree [@ref] [--full] [--depth N] [--format yaml|json|text]",
   "locate @ref",
+  evalUsage,
   ...inputUsage,
   "find [text] [--class C] [--id ID] [--exact]",
 ];
@@ -50,6 +52,7 @@ export async function runCli(
   let commandName = "muse";
   let pretty = argv.includes("--pretty");
   const positionals: string[] = [];
+  const evalRequest = new EvalRequest();
   const inputRequest = new InputRequest();
 
   try {
@@ -76,6 +79,7 @@ export async function runCli(
     if (cmd === "daemon" && positionals[1]) commandName = `daemon ${positionals[1]}`;
     const daemon = cmd === "daemon" ? daemonRequest(positionals[1]) : undefined;
     const input = isInputAction(cmd) ? parseInput(cmd, args, startedAt) : undefined;
+    const evaluation = cmd === "eval" ? await parseEval(args, startedAt) : undefined;
     const success = (data: CliData) => jsonSuccess(commandName, data, startedAt, pretty);
     const client = await connectToDaemon({
       paths: options.paths,
@@ -88,6 +92,7 @@ export async function runCli(
     }
     try {
       if (daemon) return success(await client.call(daemon.method, {}, args.timeoutMs));
+      if (evaluation) return success(await evalRequest.send(client.call, evaluation));
       if (input) return success(await inputRequest.send(client.call, input));
       switch (cmd) {
         case "devices":
@@ -118,6 +123,8 @@ export async function runCli(
         ? err
         : new RpcProtocolError("INTERNAL", err instanceof Error ? err.message : String(err));
     const action = positionals[0];
+    if (action === "eval")
+      return jsonFailure(action, evalRequest.failure(error), startedAt, pretty);
     if (isInputAction(action))
       return jsonFailure(action, inputRequest.failure(error, action), startedAt, pretty);
     return jsonFailure(commandName, error, startedAt, pretty);

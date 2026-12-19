@@ -107,6 +107,27 @@ describe("@mimichunterz/mobileuse-rpc RpcConnection", () => {
     server.close();
   });
 
+  it("reports oversized diagnostics without losing the execution receipt or the connection", async () => {
+    const [stream, peer] = duplexPair();
+    const client = new RpcConnection(stream);
+    const server = new RpcConnection(peer, { maxFrameBytes: 256 });
+    server.onRequest(({ method }) => {
+      if (method === "ready") return true;
+      throw new RpcProtocolError("COMPILE_ERROR", "编译".repeat(256), { execution: "not_started" });
+    });
+    try {
+      await expect(client.request("diagnostics")).rejects.toMatchObject({
+        code: "COMPILE_ERROR",
+        message: expect.stringContaining("exceeds limit"),
+        data: { execution: "not_started" },
+      });
+      await expect(client.request("ready")).resolves.toBe(true);
+    } finally {
+      client.close();
+      server.close();
+    }
+  });
+
   it("assigns a fresh UUID and ignores a cancelled request's queued response", async () => {
     const [stream, peer] = duplexPair();
     const client = new RpcConnection(stream);

@@ -1,5 +1,6 @@
 import { type Static, type TNever, type TSchema, type TUnsafe, Type } from "@sinclair/typebox";
 import { PlatformSchema, ScreenInfoSchema } from "./common.ts";
+import { EvalThreadSchema, EvalValueSchema, ObjectHandleSchema } from "./eval.ts";
 import {
   type PageNode,
   PageNodeSchema,
@@ -24,6 +25,7 @@ export const DaemonMethod = {
   FIND: "find",
   LOCATE: "locate",
   INPUT: "input",
+  EVAL: "eval",
 } as const;
 export type DaemonMethodName = (typeof DaemonMethod)[keyof typeof DaemonMethod];
 
@@ -241,6 +243,30 @@ export const TreeGetJsonResultSchema = Type.Object(
   { $id: "TreeGetJsonResult", ...strict },
 );
 export type TreeGetJsonResult = Static<typeof TreeGetJsonResultSchema>;
+
+const evalTarget = Type.Union([Type.String({ pattern: "^@[1-9][0-9]*$" }), ObjectHandleSchema]);
+export const EvalParamsSchema = Type.Object(
+  {
+    lock: Type.Optional(Type.String()),
+    device: Type.Optional(Type.String()),
+    app: Type.Optional(Type.String()),
+    target: Type.Optional(evalTarget),
+    thread: EvalThreadSchema,
+    code: Type.String({ minLength: 1 }),
+    deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+  },
+  { $id: "EvalParams", ...strict },
+);
+export type EvalParams = Static<typeof EvalParamsSchema>;
+export const EvalResultSchema = Type.Object(
+  {
+    target: Type.Optional(evalTarget),
+    thread: EvalThreadSchema,
+    value: EvalValueSchema.properties.value,
+  },
+  { $id: "EvalResult", ...strict },
+);
+export type EvalResult = Static<typeof EvalResultSchema>;
 
 export const LocateParamsSchema = Type.Object(
   {
@@ -491,6 +517,7 @@ export const daemonContracts = {
   },
   [DaemonMethod.LOCATE]: { params: LocateParamsSchema, result: LocateResultSchema },
   [DaemonMethod.FIND]: { params: FindParamsSchema, result: FindResultSchema },
+  [DaemonMethod.EVAL]: { params: EvalParamsSchema, result: EvalResultSchema },
   [DaemonMethod.INPUT]: { params: InputParamsSchema, result: InputResultSchema },
 } as const satisfies Record<DaemonMethodName, { params: TSchema; result: TSchema }>;
 

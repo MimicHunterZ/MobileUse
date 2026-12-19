@@ -380,6 +380,7 @@ private class AdapterVirtualNodeHandle(host: View, child: Any) : NodeHandle {
     private val hostRef = WeakReference(host)
     private val childRef = WeakReference(child)
     override val target: Any? get() = childRef.get()
+    override val evalTarget: Any? get() = childRef.get()
     override fun isAlive() = hostRef.get()?.isAttachedToWindow == true && target != null
 }
 

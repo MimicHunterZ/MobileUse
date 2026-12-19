@@ -2,6 +2,7 @@ import type { ErrorCode } from "@mimichunterz/mobileuse-protocol";
 
 export function exitCodeForError(code: ErrorCode | string): number {
   switch (code) {
+    case "COMPILE_ERROR":
     case "INVALID_ARGS":
     case "AMBIGUOUS":
       return 2;

@@ -1,0 +1,98 @@
+import {
+  type AndroidEvalParams,
+  type EvalErrorData,
+  type EvalParams,
+  type EvalResult,
+  isEvalValue,
+  matchesEvalError,
+  SdkMethod,
+  SdkModule,
+} from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
+import type { LockManager } from "../lock-manager.ts";
+import type { AppLink } from "../session/app-link.ts";
+import type { Registry } from "../session/registry.ts";
+import { compileKotlin } from "./kotlin.ts";
+
+export async function executeEval(
+  locks: LockManager,
+  registry: Registry,
+  link: AppLink,
+  params: EvalParams,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<EvalResult> {
+  const deadline = Math.min(params.deadlineMs, Date.now() + timeoutMs);
+  const timeout = new RpcProtocolError("TIMEOUT", "Eval deadline exceeded");
+  const expires = new AbortController();
+  const timer = setTimeout(() => expires.abort(timeout), deadline - Date.now());
+  let active = AbortSignal.any([signal, expires.signal]);
+  let sent = false;
+  try {
+    if (deadline <= Date.now()) throw timeout;
+    const cancelled = new Promise<never>((_, reject) => {
+      expires.signal.addEventListener("abort", () => reject(timeout), { once: true });
+    });
+    const job = locks.enqueueLocked(params, active, async (deviceId, unlocked) => {
+      active = AbortSignal.any([active, unlocked]);
+      await link.scanApps(deviceId, active);
+      active.throwIfAborted();
+      const app = registry.resolveApp(deviceId, params.app);
+      if (
+        app.hello.sdk.platform !== "android" ||
+        !app.hello.modules.some(
+          (m) => m.name === SdkModule.RUNTIME.NAME && m.methods.includes(SdkModule.RUNTIME.EVAL),
+        )
+      )
+        throw new RpcProtocolError("UNSUPPORTED", "Android Debug SDK with eval support required");
+      active = AbortSignal.any([active, app.connection.closedSignal]);
+      const { target, thread } = params;
+      const node = target?.startsWith("@")
+        ? registry.snapshotStore(app).locateTarget(app.connection, Number(target.slice(1)))
+        : undefined;
+      const dex = await compileKotlin(params.code, active);
+      active.throwIfAborted();
+      if (registry.resolveApp(deviceId, params.app) !== app)
+        throw new RpcProtocolError("DISCONNECTED", "App changed during compilation");
+      if (node && !node.isCurrent())
+        throw new RpcProtocolError("STALE_REF", "Snapshot changed during compilation");
+      const request: AndroidEvalParams = {
+        dex,
+        thread,
+        target: node
+          ? { kind: "node", generation: node.generation, localId: node.localId }
+          : target
+            ? { kind: "object", handle: target }
+            : { kind: "unbound" },
+      };
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw timeout;
+      const response = await app.connection.request(SdkMethod.RUNTIME_EVAL, request, {
+        timeoutMs: remaining,
+        signal: active,
+        onSent: () => {
+          sent = true;
+        },
+      });
+      if (!isEvalValue(response))
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK eval result");
+      return { ...(target && { target }), thread, value: response.value };
+    });
+    return await Promise.race([job, cancelled]);
+  } catch (error) {
+    if (sent && error instanceof RpcRemoteError) {
+      if (matchesEvalError(error.code, error.data)) throw error;
+      if (error.data !== undefined || !matchesEvalError(error.code, { execution: "unknown" }))
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK eval error receipt", {
+          execution: "unknown",
+        });
+    }
+    const cause = active.aborted ? active.reason : error;
+    const data = { execution: sent ? "unknown" : "not_started" } satisfies EvalErrorData;
+    if (cause instanceof RpcProtocolError)
+      throw new RpcProtocolError(cause.code, cause.message, data);
+    throw new RpcProtocolError("INTERNAL", String(cause), data);
+  } finally {
+    clearTimeout(timer);
+  }
+}

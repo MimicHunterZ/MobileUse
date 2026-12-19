@@ -18,8 +18,11 @@ public object ProtocolMethods {
     public const val SESSION_REJECT: String = "session.reject"
     public const val PING: String = "ping"
     public const val PONG: String = "pong"
+    public const val RUNTIME_EVAL: String = "runtime.eval"
     public const val UI_LOCATE: String = "ui.locate"
     public const val UI_GET_TREE: String = "ui.getTree"
+    public const val RUNTIME_MODULE: String = "runtime"
+    public const val RUNTIME_EVAL_METHOD: String = "eval"
     public const val UI_MODULE: String = "ui"
     public const val UI_GET_TREE_METHOD: String = "getTree"
     public const val UI_LOCATE_METHOD: String = "locate"
@@ -42,6 +45,8 @@ public enum class ErrorCode(public val wireValue: String) {
     DISCONNECTED("DISCONNECTED"),
     TAP_MISSED("TAP_MISSED"),
     NOT_DELIVERED("NOT_DELIVERED"),
+    COMPILE_ERROR("COMPILE_ERROR"),
+    EVAL_FAILED("EVAL_FAILED"),
     INTERNAL("INTERNAL");
 
     public fun toJson(): JsonValue = JsonString(wireValue)
@@ -647,6 +652,207 @@ public data class PongParams(
             val obj = JsonCodec.asObject(value, "PongParams")
             return PongParams(
                 ts = JsonCodec.asLong(obj.require("ts", "PongParams"), "PongParams.ts")
+            )
+        }
+    }
+}
+
+public enum class EvalThread(public val wireValue: String) {
+    MAIN("main"),
+    WORKER("worker");
+
+    public fun toJson(): JsonValue = JsonString(wireValue)
+
+    public companion object {
+        public fun fromJson(value: JsonValue): EvalThread {
+            val raw = JsonCodec.asString(value, "EvalThread")
+            return entries.firstOrNull { it.wireValue == raw }
+                ?: throw ProtocolDecodeException("Unknown EvalThread: $raw")
+        }
+    }
+}
+
+public data object EvalUnbound : EvalTarget {
+    public val kind: String get() = "unbound"
+    public override fun toJson(): JsonObject = JsonObject(mapOf(
+        "kind" to JsonString("unbound"),
+    ))
+
+    public fun fromJson(value: JsonValue): EvalUnbound {
+        val obj = JsonCodec.asObject(value, "EvalUnbound")
+        val actualKind = JsonCodec.asString(obj.require("kind", "EvalUnbound"), "EvalUnbound.kind")
+        if (actualKind != "unbound") {
+            throw ProtocolDecodeException("Expected EvalUnbound.kind == 'unbound', got '$actualKind'")
+        }
+        return EvalUnbound
+    }
+}
+
+public data class EvalNode(
+    public val generation: String,
+    public val localId: Int
+) : EvalTarget {
+    public val kind: String = "node"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["kind"] = JsonString("node")
+        map["generation"] = JsonString(generation)
+        map["localId"] = JsonNumber.of(localId)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): EvalNode {
+            val obj = JsonCodec.asObject(value, "EvalNode")
+            val actualKind = JsonCodec.asString(obj.require("kind", "EvalNode"), "EvalNode.kind")
+            if (actualKind != "node") {
+                throw ProtocolDecodeException("Expected EvalNode.kind == 'node', got '$actualKind'")
+            }
+            return EvalNode(
+                generation = JsonCodec.asString(obj.require("generation", "EvalNode"), "EvalNode.generation"),
+                localId = JsonCodec.asInt(obj.require("localId", "EvalNode"), "EvalNode.localId")
+            )
+        }
+    }
+}
+
+public data class EvalObject(
+    public val handle: String
+) : EvalTarget {
+    public val kind: String = "object"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["kind"] = JsonString("object")
+        map["handle"] = JsonString(handle)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): EvalObject {
+            val obj = JsonCodec.asObject(value, "EvalObject")
+            val actualKind = JsonCodec.asString(obj.require("kind", "EvalObject"), "EvalObject.kind")
+            if (actualKind != "object") {
+                throw ProtocolDecodeException("Expected EvalObject.kind == 'object', got '$actualKind'")
+            }
+            return EvalObject(
+                handle = JsonCodec.asString(obj.require("handle", "EvalObject"), "EvalObject.handle")
+            )
+        }
+    }
+}
+
+public sealed interface EvalTarget {
+    public fun toJson(): JsonObject
+
+    public companion object {
+        public fun fromJson(value: JsonValue): EvalTarget {
+            val obj = JsonCodec.asObject(value, "EvalTarget")
+            return when (val tag = JsonCodec.asString(obj.require("kind", "EvalTarget"), "EvalTarget.kind")) {
+                "unbound" -> EvalUnbound.fromJson(obj)
+                "node" -> EvalNode.fromJson(obj)
+                "object" -> EvalObject.fromJson(obj)
+                else -> throw ProtocolDecodeException("Unknown EvalTarget.kind: $tag")
+            }
+        }
+    }
+}
+
+public data class AndroidEvalParams(
+    public val dex: List<String>,
+    public val target: EvalTarget,
+    public val thread: EvalThread
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["dex"] = JsonArray(dex.map { item -> JsonString(item) })
+        map["target"] = target.toJson()
+        map["thread"] = thread.toJson()
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): AndroidEvalParams {
+            val obj = JsonCodec.asObject(value, "AndroidEvalParams")
+            return AndroidEvalParams(
+                dex = JsonCodec.asArray(obj.require("dex", "AndroidEvalParams"), "AndroidEvalParams.dex").items.map { item -> JsonCodec.asString(item, "AndroidEvalParams.dex[]") },
+                target = EvalTarget.fromJson(obj.require("target", "AndroidEvalParams")),
+                thread = EvalThread.fromJson(obj.require("thread", "AndroidEvalParams"))
+            )
+        }
+    }
+}
+
+public data class EvalHandle(
+    public val handle: String,
+    public val type: String
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["handle"] = JsonString(handle)
+        map["type"] = JsonString(type)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): EvalHandle {
+            val obj = JsonCodec.asObject(value, "EvalHandle")
+            return EvalHandle(
+                handle = JsonCodec.asString(obj.require("handle", "EvalHandle"), "EvalHandle.handle"),
+                type = JsonCodec.asString(obj.require("type", "EvalHandle"), "EvalHandle.type")
+            )
+        }
+    }
+}
+
+public data class EvalValue(
+    public val value: JsonValue
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["value"] = value
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): EvalValue {
+            val obj = JsonCodec.asObject(value, "EvalValue")
+            return EvalValue(
+                value = obj.require("value", "EvalValue")
+            )
+        }
+    }
+}
+
+public enum class EvalExecution(public val wireValue: String) {
+    NOT_STARTED("not_started"),
+    FAILED("failed"),
+    UNKNOWN("unknown");
+
+    public fun toJson(): JsonValue = JsonString(wireValue)
+
+    public companion object {
+        public fun fromJson(value: JsonValue): EvalExecution {
+            val raw = JsonCodec.asString(value, "EvalExecution")
+            return entries.firstOrNull { it.wireValue == raw }
+                ?: throw ProtocolDecodeException("Unknown EvalExecution: $raw")
+        }
+    }
+}
+
+public data class EvalErrorData(
+    public val execution: EvalExecution
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["execution"] = execution.toJson()
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): EvalErrorData {
+            val obj = JsonCodec.asObject(value, "EvalErrorData")
+            return EvalErrorData(
+                execution = EvalExecution.fromJson(obj.require("execution", "EvalErrorData"))
             )
         }
     }

@@ -17,8 +17,8 @@ import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.currentCallerActive
-import io.github.mimichunterz.mobileuse.core.currentLocateTarget
 import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
+import io.github.mimichunterz.mobileuse.core.currentSnapshotTarget
 import io.github.mimichunterz.mobileuse.core.currentTreeCapture
 import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.core.measurePhase
@@ -57,7 +57,7 @@ internal class UiModule : MobileUseModule {
         return when (method) {
             ProtocolMethods.UI_LOCATE_METHOD -> {
                 val query = decodeLocateParams(params)
-                val (registry, checkActive) = currentLocateTarget()
+                val (registry, checkActive) = currentSnapshotTarget()
                 MainThread.run {
                     checkActive()
                     if (!ctx.foregroundTracker.isForeground) {
