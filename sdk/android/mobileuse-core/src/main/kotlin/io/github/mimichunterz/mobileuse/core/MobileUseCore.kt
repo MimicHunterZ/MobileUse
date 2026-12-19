@@ -33,10 +33,8 @@ object MobileUseCore {
         val foregroundTracker = ForegroundTracker()
         application.registerActivityLifecycleCallbacks(foregroundTracker)
 
-        val registry = NodeRegistry()
         val ctx = MobileUseContext(
             application = application,
-            registry = registry,
             foregroundTracker = foregroundTracker,
             providers = providers.sortedByDescending { it.priority },
             adapters = adapters,

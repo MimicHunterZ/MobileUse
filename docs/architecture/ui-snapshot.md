@@ -133,7 +133,8 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 - 未匹配适配器时，无障碍节点可补充文字、提示和标签。API 36 起读取无障碍节点的三态勾选值，部分勾选时省略 `checked`。`value` 依次取 View 的 `stateDescription`、无障碍节点的 `stateDescription`、`rangeInfo` 或 `progress/max`。
 - 带 `AccessibilityNodeProvider` 的自绘控件通过显式栈按深度优先顺序展开 `a11y` 虚拟子树。同一宿主内按虚拟编号去重，循环引用停止展开。遍历不设固定层数，枚举子节点和出栈时检查取消与超时。已声明的子节点无法读取时整次采集失败。
 - [自绘图表](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#A20)通过 Android 无障碍接口公开各柱的范围、边界和点击能力。若业务信息只存在于对象属性中，可像[徽章适配器](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#B06)一样将标题和标签映射到快照。适配器返回的普通虚拟对象沿用父节点边界，动作列表为空。
-- `NodeRegistry.beginSnapshot()` 清空映射并递增代次。对象用身份而非 `equals` 匹配，双向映射使用弱引用。Compose 和无障碍虚拟节点以提供方、宿主身份和局部键区分，当前快照强持有轻量 `NodeHandle`，句柄弱引用宿主。适配器子对象按宿主和对象身份登记。`NodeHandle` 只提供 `target` 和 `isAlive()`，查询冻结快照无需访问实时对象。
+- Android 的每个 `RpcSession` 在协程上下文中持有独立的 `NodeRegistry`。断连或会话被抢占时释放该会话对注册表的引用。新会话首次采集前没有有效代次。每次 `beginSnapshot()` 清空映射并生成新的 UUID，局部编号复用时仍能区分不同会话与采集。
+- 对象用身份而非 `equals` 匹配，双向映射使用弱引用。Compose 和无障碍虚拟节点以提供方、宿主身份和局部键区分，当前快照强持有轻量 `NodeHandle`，句柄弱引用宿主。适配器子对象按宿主和对象身份登记。`NodeHandle` 只提供 `target` 和 `isAlive()`，查询冻结快照无需访问实时对象。
 
 ### Compose
 

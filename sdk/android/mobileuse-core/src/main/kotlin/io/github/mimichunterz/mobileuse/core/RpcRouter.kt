@@ -12,6 +12,8 @@ import io.github.mimichunterz.mobileuse.protocol.RpcResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -34,16 +36,26 @@ import kotlinx.coroutines.withTimeout
  */
 class MobileUseContext(
     val application: Application,
-    val registry: NodeRegistry,
     val foregroundTracker: ForegroundTracker,
     val providers: List<NodeProvider>,
     val adapters: List<NodeAdapter<*>>,
 )
 
+private class SessionNodes : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<SessionNodes>
+
+    @Volatile
+    var registry: NodeRegistry? = NodeRegistry()
+}
+
+suspend fun currentNodeRegistry(): NodeRegistry =
+    checkNotNull(currentCoroutineContext()[SessionNodes]?.registry) { "No active SDK session" }
+
 internal class RpcSession(
     private val router: RpcRouter,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val nodes = SessionNodes()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + nodes)
     private val inFlight = ConcurrentHashMap<String, Job>()
 
     fun launch(
@@ -86,6 +98,7 @@ internal class RpcSession(
 
     fun close() {
         scope.cancel()
+        nodes.registry = null
         inFlight.clear()
     }
 }

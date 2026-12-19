@@ -1,50 +1,33 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
-class WidgetSources with WidgetInspectorService {
-  Map<String, Object> collect(List<Widget> widgets) {
-    final files = <String, int>{};
-    final sites = <(int, int, int, String, bool), int>{};
-    final byNode = <int>[];
-    if (isWidgetCreationTracked()) {
-      final batch = _Batch((delegate) {
-        for (final widget in widgets) {
-          final node = DiagnosticsProperty<Widget>(null, widget);
-          final location = delegate.additionalNodeProperties(
-            node,
-          )['creationLocation'];
-          if (location case {
-            'file': final String file,
-            'line': final int line,
-            'column': final int column,
-          }) {
-            final fileIndex = files.putIfAbsent(file, () => files.length);
-            final call =
-                location['name'] as String? ?? widget.runtimeType.toString();
-            final key = (
-              fileIndex,
-              line,
-              column,
-              call,
-              debugIsWidgetLocalCreation(widget),
-            );
-            byNode.add(sites.putIfAbsent(key, () => sites.length + 1));
-          } else {
-            byNode.add(0);
-          }
-        }
-      });
+final class WidgetSources with WidgetInspectorService, Diagnosticable {
+  final _widgets = <(Widget, String, bool)>[];
+  final _files = <String, int>{};
+  final _sites = <(int, int, int, String, bool), int>{};
+  final _byNode = <int>[];
+
+  void add(Widget widget, String name, bool local) {
+    if (isWidgetCreationTracked()) _widgets.add((widget, name, local));
+  }
+
+  Map<String, Object> collect() {
+    if (_widgets.isNotEmpty) {
       const group = 'mobileuse';
       try {
-        getDetailsSubtree(toId(batch, group)!, group, subtreeDepth: 0);
+        // Inspector IDs are weak. Register the collector itself, which owns the result.
+        getDetailsSubtree(toId(this, group)!, group, subtreeDepth: 0);
       } finally {
         disposeGroup(group);
       }
+      if (_byNode.length != _widgets.length) {
+        throw StateError('Incomplete Flutter Inspector source table');
+      }
     }
     return {
-      'files': files.keys.toList(),
+      'files': _files.keys.toList(),
       'sites': [
-        for (final (fileIndex, line, column, call, local) in sites.keys)
+        for (final (fileIndex, line, column, call, local) in _sites.keys)
           {
             'fileIndex': fileIndex,
             'line': line,
@@ -53,15 +36,29 @@ class WidgetSources with WidgetInspectorService {
             'local': local,
           },
       ],
-      'byNode': byNode,
+      'byNode': _byNode,
     };
   }
-}
 
-// Request the Inspector's delegate once, without serializing each widget's properties.
-class _Batch with Diagnosticable {
-  _Batch(this.read);
-  final void Function(DiagnosticsSerializationDelegate) read;
+  void _read(DiagnosticsSerializationDelegate delegate) {
+    for (final (widget, name, local) in _widgets) {
+      final node = DiagnosticsProperty<Widget>(null, widget);
+      final properties = delegate.additionalNodeProperties(node);
+      final location = properties['creationLocation'];
+      if (location case {
+        'file': final String file,
+        'line': final int line,
+        'column': final int column,
+      }) {
+        final fileIndex = _files.putIfAbsent(file, () => _files.length);
+        final call = location['name'] as String? ?? name;
+        final key = (fileIndex, line, column, call, local);
+        _byNode.add(_sites.putIfAbsent(key, () => _sites.length + 1));
+      } else {
+        _byNode.add(0);
+      }
+    }
+  }
 
   @override
   DiagnosticsNode toDiagnosticsNode({
@@ -70,13 +67,14 @@ class _Batch with Diagnosticable {
   }) => _BatchNode(value: this, name: name, style: style);
 }
 
-class _BatchNode extends DiagnosticableNode<_Batch> {
+// Request the Inspector's delegate once, without serializing each widget's properties.
+class _BatchNode extends DiagnosticableNode<WidgetSources> {
   _BatchNode({required super.value, super.name, required super.style});
 
   @override
   Map<String, Object?> toJsonMap(DiagnosticsSerializationDelegate delegate) {
     final result = super.toJsonMap(delegate);
-    value.read(delegate);
+    value._read(delegate);
     return result;
   }
 }

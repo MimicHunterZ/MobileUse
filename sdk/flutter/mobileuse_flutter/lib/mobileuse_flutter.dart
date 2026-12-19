@@ -111,7 +111,7 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
   };
 
   final roots = <_Node>[];
-  final widgets = <Widget>[];
+  final widgetSources = WidgetSources();
   final boxes = <RenderObject, _Node>{};
   final absorbers = <RenderObject, List<(RenderAbsorbPointer, _Node)>>{};
   final sources = <SemanticsNode>{};
@@ -121,9 +121,8 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
   var hasMounts = false;
   final visibleById = <Rect>[Rect.zero];
   var contents = 0;
-  void visit(Element e, _Node? parent, Rect clip, bool hidden, _Node? control) {
+  bool visit(Element e, _Node? parent, Rect clip, bool hidden, _Node? control) {
     final w = e.widget;
-    widgets.add(w);
     final r = e is RenderObjectElement ? e.renderObject : null;
     if (w is Offstage && w.offstage) hidden = true;
     if (w is Opacity && w.opacity == 0) hidden = true;
@@ -152,6 +151,7 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
     final local = debugIsWidgetLocalCreation(w);
     final visible = rect.intersect(clip);
     final name = w.runtimeType.toString();
+    widgetSources.add(w, name, local);
     final platformViewId = _platformViewId(r);
     final node = <String, dynamic>{
       'id': visibleById.length,
@@ -265,8 +265,7 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
     final beforeChildren = contents;
     var localChild = false;
     e.visitChildren((child) {
-      localChild |= debugIsWidgetLocalCreation(child.widget);
-      visit(child, node, clip, hidden, target);
+      localChild |= visit(child, node, clip, hidden, target);
     });
     if (separate) {
       // A viewport may expose scrolling on a synthetic node with no Element.
@@ -299,6 +298,7 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
         !interactive) {
       node['role'] = 'group';
     }
+    return local;
   }
 
   visit(
@@ -409,5 +409,5 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
       'inferred': inferred,
     };
   }
-  return {'nodes': roots, 'sources': WidgetSources().collect(widgets)};
+  return {'nodes': roots, 'sources': widgetSources.collect()};
 }

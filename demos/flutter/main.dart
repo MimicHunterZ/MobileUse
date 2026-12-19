@@ -463,7 +463,11 @@ Widget page(String scene) {
               await channel.invokeMethod<void>('restart');
               record('restarted');
             },
-            child: Text(scene),
+            child: switch (scene) {
+              'dual-A' => const Text('dual-A'),
+              'dual-B' => const Text('dual-B'),
+              _ => const Text('dual-C'),
+            },
           ),
         ],
       );

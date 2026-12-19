@@ -17,6 +17,7 @@ import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.currentCallerActive
+import io.github.mimichunterz.mobileuse.core.currentNodeRegistry
 import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
 import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.core.measurePhase
@@ -28,6 +29,7 @@ import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
 import io.github.mimichunterz.mobileuse.protocol.PageNode
 import io.github.mimichunterz.mobileuse.protocol.Point
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
+import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
@@ -54,7 +56,8 @@ internal class UiModule : MobileUseModule {
     ): JsonValue {
         return when (method) {
             ProtocolMethods.UI_LOCATE_METHOD -> {
-                val query = UiLocateParams.fromJson(JsonObject(params))
+                val query = decodeLocateParams(params)
+                val registry = currentNodeRegistry()
                 val active = currentCallerActive()
                 val checkActive = { ensureRequestActive(active) }
                 MainThread.run {
@@ -62,8 +65,7 @@ internal class UiModule : MobileUseModule {
                     if (!ctx.foregroundTracker.isForeground) {
                         throw MobileUseException(ErrorCode.APP_NOT_FOREGROUND, "Target app is currently in the background")
                     }
-                    val registry = ctx.registry
-                    if (!registry.hasSnapshot || query.generation != registry.generation.toString()) stale()
+                    if (!registry.hasSnapshot || query.generation != registry.generation) stale()
                     when (val target = registry.resolve(query.localId)) {
                         null -> LocationUnavailable("Object released")
                         is SourceLocatedHandle -> target.locate(checkActive)
@@ -115,6 +117,18 @@ internal class UiModule : MobileUseModule {
         return bytes
     }
 
+    private fun decodeLocateParams(params: Map<String, JsonValue>): UiLocateParams {
+        val query = try {
+            UiLocateParams.fromJson(JsonObject(params))
+        } catch (_: ProtocolDecodeException) {
+            throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid locate request")
+        }
+        if (query.generation.isEmpty() || query.localId <= 0 || params.keys != query.toJson().entries.keys) {
+            throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid locate request")
+        }
+        return query
+    }
+
     private fun decodeTreeParams(
         params: Map<String, JsonValue>,
         perfCtx: PerformanceContext?,
@@ -134,6 +148,7 @@ internal class UiModule : MobileUseModule {
         perfCtx: PerformanceContext?,
     ): UiGetTreeResult {
         ensureRequestActive(callerActive)
+        val registry = currentNodeRegistry()
         var snapshot: SnapshotContext? = null
         val mainDispatchedAt = if (perfCtx != null) System.nanoTime() else 0L
         var trace: PerformanceTrace? = null
@@ -142,7 +157,7 @@ internal class UiModule : MobileUseModule {
             var pages: List<PageNode>? = null
             fun resolvePages() {
                 pages = trace.measurePhase(PerfKeys.PHASE_PAGES) {
-                    controllers.mapNotNull { it.resolve(ctx.registry) }.takeIf { it.isNotEmpty() }
+                    controllers.mapNotNull { it.resolve(registry) }.takeIf { it.isNotEmpty() }
                 }
             }
 
@@ -161,7 +176,6 @@ internal class UiModule : MobileUseModule {
                     val includeHidden = params.includeHidden ?: true
                     val screen = ScreenHelper.currentScreen(ctx.application)
                     val screenRect = RectPx(0, 0, screen.width, screen.height)
-                    val registry = ctx.registry
                     registry.beginSnapshot()
                     val snapCtx = SnapshotContext(registry, includeHidden, activeTrace, callerActive)
                     snapshot = snapCtx
@@ -197,7 +211,7 @@ internal class UiModule : MobileUseModule {
                             hasWindowFocus = windowRoots.any { it.hasWindowFocus() },
                         ),
                         roots = roots,
-                        generation = registry.generation.toString(),
+                        generation = registry.generation,
                     )
                 } finally {
                     snapshot?.recordMaxLocalId()

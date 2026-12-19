@@ -560,18 +560,23 @@ testScene("rebuild", async (entry) => {
     nodes.filter((n) => n.text === "dual-B"),
     "second engine",
   );
-  const locate = (node: RawNode) => muse("locate", `@${node.id}`, ...target);
-  const before = locate(secondary);
-  expect(before).toMatchObject({
-    snapshotId,
-    location: { kind: "flutter", resolution: "snapshot" },
-  });
-  expect(before.location.calls[0]).toEqual(callSite("Text", "child: Text(scene),"));
-  const other = locate(primary);
+  function locate(node: RawNode, expectedSnapshot: string, label: string) {
+    const result = muse("locate", `@${node.id}`, ...target);
+    expect(result).toMatchObject({
+      ref: `@${node.id}`,
+      snapshotId: expectedSnapshot,
+      location: { kind: "flutter", resolution: "snapshot" },
+    });
+    expect(result.location.calls[0]).toEqual(callSite("Text", `Text('${label}')`));
+    expect(result.location.calls[0].depth).toBe(0);
+    return result;
+  }
+  const first = locate(primary, snapshotId, "dual-A");
+  const second = locate(secondary, snapshotId, "dual-B");
   tapNode(primary);
   await expect.poll(read).toContain("restarted");
-  expect(locate(secondary)).toEqual(before);
-  expect(locate(primary)).toEqual(other);
+  expect(locate(secondary, snapshotId, "dual-B")).toEqual(second);
+  expect(locate(primary, snapshotId, "dual-A")).toEqual(first);
   const refresh = () => JSON.parse(muse.raw("tree", "--format", "json", ...target).stdout);
   let pending: unknown;
   await expect
@@ -593,6 +598,14 @@ testScene("rebuild", async (entry) => {
   for (const [i, tag] of ["dual-A", "dual-C"].entries()) {
     const subtree = flatten([requireNode(hosts[i], tag)]);
     expect(subtree.some((n) => n.text === `Snapshot / ${tag}`)).toBe(true);
+    locate(
+      oneNode(
+        subtree.filter((n) => n.text === tag),
+        tag,
+      ),
+      next.snapshotId,
+      tag,
+    );
     const mount = oneNode(
       subtree.filter((n) => n.ext?.platformViewId === 0),
       tag,
@@ -654,7 +667,7 @@ testScene("native-overlay", async (entry) => {
 testScene("regression", async (entry) => {
   const { pid } = await capture(entry);
   muse("daemon", "stop");
-  await verifyRpc(device, pid);
+  await verifyRpc(pid);
 });
 
 const scenes = runScenes("catalog");

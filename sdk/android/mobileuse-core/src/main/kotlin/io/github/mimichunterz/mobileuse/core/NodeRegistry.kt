@@ -1,6 +1,7 @@
 package io.github.mimichunterz.mobileuse.core
 
 import java.lang.ref.WeakReference
+import java.util.UUID
 
 /**
  * Snapshot-local node numbering. A new snapshot clears every mapping and restarts at 1; within a
@@ -31,20 +32,19 @@ class NodeRegistry {
     private val virtualHandlesByKey = HashMap<VirtualKey, NodeHandle>()
     private var nextId = 1
 
-    var hasSnapshot: Boolean = false
-        private set
+    val hasSnapshot: Boolean get() = generation.isNotEmpty()
 
     @Volatile
-    var generation: Long = 0
+    var generation: String = ""
         private set
 
     fun beginSnapshot() {
-        generation++
+        // A new connection can issue the same local ids as the previous one.
+        generation = UUID.randomUUID().toString()
         idToObject.clear()
         objectToId.clear()
         virtualHandlesByKey.clear()
         nextId = 1
-        hasSnapshot = true
     }
 
     /** Returns the object's number in the current snapshot, assigning the next one if unseen. */

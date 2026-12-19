@@ -63,7 +63,6 @@ class PerformanceTraceTest {
     private fun testContext(): MobileUseContext =
         MobileUseContext(
             application = android.app.Application(),
-            registry = NodeRegistry(),
             foregroundTracker = ForegroundTracker(),
             providers = emptyList(),
             adapters = emptyList(),
