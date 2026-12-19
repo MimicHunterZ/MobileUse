@@ -15,7 +15,7 @@ suspend fun currentCallerActive(): () -> Boolean {
     val context = currentCoroutineContext()
     val job = context[Job]
     val nodes = context[SessionNodes]
-    return { job?.isActive != false && (nodes == null || nodes.registry != null) }
+    return { job?.isActive != false && nodes?.active != false }
 }
 
 fun ensureRequestActive(isActive: () -> Boolean) {

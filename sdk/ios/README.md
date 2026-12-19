@@ -53,7 +53,7 @@ node "$cli" find "<页面上的文字>" --lock "$lock" -a "$app"
 node "$cli" unlock --lock "$lock"
 ```
 
-`apps` 应列出目标的 Bundle ID、PID 和 `ui` 模块。`tree` 输出页面树、`snapshotId` 和完整 JSON 的 `snapshotPath`。`find` 搜索同一份快照。页面变化后重新执行无引用的 `tree` 刷新。更多示例见 [tree 命令](../../docs/commands/tree.md)。
+`apps` 应列出目标的 Bundle ID、PID 和 `ui` 模块。`tree` 输出页面树、`snapshotId` 和完整 JSON 的 `snapshotPath`。`find` 和 `tree @ref` 都查询当前界面。同一控件跨查询复用编号。更多示例见 [tree 命令](../../docs/commands/tree.md)。
 
 ## 源码定位
 
@@ -103,7 +103,7 @@ xcrun ibtool --target-device iphone --minimum-deployment-target 15.0 \
 | 链接时找不到 `libMobileUse.a` | 确认第 1 步生成了 `.build/ios-sim/libMobileUse.a`，并按 Xcode 构建日志核对展开后的路径。 |
 | `devices` 没有目标设备 | 用 `xcrun simctl list devices booted` 确认模拟器已启动。当前仅支持模拟器发现。 |
 | `apps` 没有目标 App | 核对 Run 使用 Debug、App 在前台，检查链接命令是否包含静态库和 `-ObjC`。应用激活后开始监听，退到后台时保留已有连接，退出后断连。 |
-| `apps` 显示 `foreground: false` | 已有快照可用 `tree @ref` 或 `find` 查阅。先将应用切回前台再完整刷新或执行限定应用的输入。 |
+| `apps` 显示 `foreground: false` | 切回前台再执行 `tree`、`find`、`locate` 或限定应用的输入。历史快照可直接读取文件。 |
 | SwiftUI 页面提示缺少调试记录 | SDK 在首次构建界面前启用记录，并保留已有的 `SWIFTUI_VIEW_DEBUG` 值。检查 Scheme 的环境变量，移除预设的 `0` 等覆盖值后冷启动。 |
 
 SDK 维护者请参阅 [iOS SDK 开发验收](../../docs/research/ios-validation.md)和[交付记录](../../docs/research/ios-performance.md)。

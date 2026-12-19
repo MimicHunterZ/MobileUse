@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { RawNode } from "@mimichunterz/mobileuse-protocol";
+import type { InputResult, RawNode } from "@mimichunterz/mobileuse-protocol";
 import { checkJson, checkSnapshotView, type JsonView } from "@mimichunterz/mobileuse-snapshot-test";
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -102,6 +102,14 @@ export function oneNode(nodes: RawNode[], name: string) {
   expect(nodes, name).toHaveLength(1);
   return requireNode(nodes[0], name);
 }
+export function checkDiff({ ui, ...receipt }: InputResult) {
+  expect(receipt).not.toHaveProperty("snapshotId");
+  if (ui?.kind !== "diff") throw new Error(`Expected a post-input diff, got ${JSON.stringify(ui)}`);
+  expect(ui.snapshotId).not.toBe(ui.baseSnapshotId);
+  expect(JSON.parse(readFileSync(ui.snapshotPath, "utf8")).snapshotId).toBe(ui.snapshotId);
+  return receipt;
+}
+
 export async function refresh(mounts = 0) {
   const deadline = performance.now() + 25000;
   for (;;) {
@@ -131,18 +139,21 @@ export async function refresh(mounts = 0) {
       );
     const expand = (id: number) => {
       const data = muse("tree", `@${id}`, "--full", "--format", "json", ...target);
-      expect(data).toMatchObject({ snapshotId, snapshotPath });
+      expect(data.snapshotId).not.toBe(snapshotId);
+      expect(data.snapshotPath).not.toBe(snapshotPath);
       expect(data.tree[0].id).toBe(id);
       return data.tree[0];
     };
-    function frozen(node: RawNode) {
-      checkJson(expand(node.id), node);
+    function current(node: RawNode) {
+      const live = expand(node.id);
+      expect(live).toMatchObject({ id: node.id, className: node.className, origin: node.origin });
       checkJson(JSON.parse(readFileSync(snapshotPath, "utf8")), full);
+      return live;
     }
     function tap(node: RawNode) {
       const ref = `@${node.id}`;
       const result = muse("tap", ref, ...target);
-      expect(result).toMatchObject({ snapshotId, target: ref, via, delivery: "sent" });
+      expect(checkDiff(result)).toMatchObject({ target: ref, via, delivery: "sent" });
       return result.point;
     }
     return {
@@ -155,7 +166,7 @@ export async function refresh(mounts = 0) {
       tagged,
       text,
       expand,
-      frozen,
+      current,
       tap,
       pid,
     };

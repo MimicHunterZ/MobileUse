@@ -1,4 +1,4 @@
-import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   SdkMethod,
@@ -9,15 +9,19 @@ import {
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { serializeTreeJson } from "../tree/tree-service.ts";
 import { RefSpace } from "./ref-space.ts";
-import { SnapshotIndex, subtree, type TreeSnapshot } from "./snapshot-nodes.ts";
+import { SnapshotIndex, type TreeSnapshot } from "./snapshot-nodes.ts";
 
 const MAX_SNAPSHOT_FILES = 20;
+
+interface CaptureQuery {
+  refs: number[];
+  afterInput?: boolean;
+}
 
 export class SnapshotStore {
   private readonly refs = new RefSpace();
   private sequence = 0;
-  private snapshot?: TreeSnapshot;
-  private index?: SnapshotIndex;
+  private readonly baselines = new Map<RpcConnection, TreeSnapshot>();
   private captureId?: string;
 
   constructor(
@@ -25,105 +29,110 @@ export class SnapshotStore {
     private readonly activePaths: Set<string>,
   ) {}
 
-  public current(connection: RpcConnection): TreeSnapshot | undefined {
-    if (this.refs.hasSnapshot(connection)) return this.snapshot;
+  public baseline(connection: RpcConnection) {
+    return this.baselines.get(connection);
   }
 
-  private requireSnapshot(connection: RpcConnection, ref: number) {
-    const snapshot = this.current(connection);
-    if (!snapshot || connection.isClosed) {
-      throw new RpcProtocolError("STALE_REF", "No current snapshot; run tree");
-    }
-    return { snapshot, id: this.refs.requireRef(connection, ref) };
+  public presented(connection: RpcConnection, snapshot: TreeSnapshot): void {
+    if (connection.isClosed) return;
+    const previous = this.baselines.get(connection);
+    if (previous) this.activePaths.delete(previous.snapshotPath);
+    this.baselines.set(connection, snapshot);
+    this.activePaths.add(snapshot.snapshotPath);
   }
 
-  public resolve(connection: RpcConnection, ref: number) {
-    const { snapshot, id } = this.requireSnapshot(connection, ref);
-    return { ...snapshot, raw: subtree(snapshot.raw, id) };
-  }
-
-  public resolveNode(connection: RpcConnection, ref: number) {
-    const { snapshot, id } = this.requireSnapshot(connection, ref);
-    this.index ??= new SnapshotIndex(snapshot.raw);
-    return {
-      node: this.index.resolve(id),
-      snapshotId: snapshot.snapshotId,
-      screen: snapshot.raw.screen,
-      isCurrent: () => !connection.isClosed && this.current(connection) === snapshot,
-    };
+  public requireRef(connection: RpcConnection, ref: number) {
+    return this.refs.requireRef(connection, ref);
   }
 
   public locateTarget(connection: RpcConnection, ref: number) {
-    const { snapshot } = this.requireSnapshot(connection, ref);
-    const generation = snapshot.raw.generation;
-    if (!generation)
-      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Missing SDK snapshot generation");
-    return {
-      localId: this.refs.localId(connection, ref),
-      generation,
-      snapshotId: snapshot.snapshotId,
-      isCurrent: () => !connection.isClosed && this.current(connection) === snapshot,
-    };
+    const localId = this.refs.localId(connection, ref);
+    return { localId, isCurrent: () => !connection.isClosed };
   }
 
   public invalidate(connection: RpcConnection): void {
-    if (this.refs.hasSnapshot(connection)) this.clear();
+    const baseline = this.baselines.get(connection);
+    if (baseline) this.activePaths.delete(baseline.snapshotPath);
+    this.baselines.delete(connection);
+    this.refs.invalidate(connection);
   }
 
-  private clear(): void {
-    if (this.snapshot) this.activePaths.delete(this.snapshot.snapshotPath);
-    this.snapshot = undefined;
-    this.index = undefined;
-    this.captureId = undefined;
-    this.refs.invalidate();
+  public async readTargets(
+    connection: RpcConnection,
+    refs: number[],
+    signal: AbortSignal,
+    timeoutMs: number,
+  ) {
+    const { raw } = await this.capture(connection, signal, timeoutMs, { refs });
+    const index = new SnapshotIndex(raw);
+    return {
+      screen: raw.screen,
+      resolve: (ref: number) => index.resolve(this.refs.requireRef(connection, ref)),
+      isCurrent: () => !connection.isClosed,
+    };
+  }
+
+  private async capture(
+    connection: RpcConnection,
+    signal: AbortSignal,
+    timeoutMs: number,
+    { refs, afterInput }: CaptureQuery,
+  ) {
+    signal.throwIfAborted();
+    const targetIds = [...new Set(refs.map((ref) => this.refs.localId(connection, ref)))];
+    const { requestId, response } = connection.startRequest(
+      SdkMethod.UI_GET_TREE,
+      {
+        includeHidden: true,
+        ...(targetIds.length && { targetIds }),
+        ...(afterInput && { afterInput }),
+      } satisfies UiGetTreeParams,
+      { timeoutMs, signal },
+    );
+    this.captureId = requestId;
+    const result = await response;
+    this.checkActive(connection, signal, requestId);
+    const checked = validateCompleteTree(result);
+    if (!checked.ok) throw new RpcProtocolError(checked.code, checked.message);
+    const frozen = this.refs.freeze(connection, checked.value, targetIds);
+    return { requestId, ...frozen };
   }
 
   public async refresh(
     connection: RpcConnection,
     signal: AbortSignal,
     timeoutMs: number,
+    query: CaptureQuery,
   ): Promise<TreeSnapshot> {
-    signal.throwIfAborted();
-    const { requestId, response } = connection.startRequest(
-      SdkMethod.UI_GET_TREE,
-      { includeHidden: true } satisfies UiGetTreeParams,
-      { timeoutMs, signal },
-    );
-    this.clear();
-    this.refs.begin(connection);
-    this.captureId = requestId;
+    const { requestId, raw, commit } = await this.capture(connection, signal, timeoutMs, query);
+    const snapshotId = `snap_${String(this.sequence + 1).padStart(2, "0")}`;
+    const capturedAt = Date.now();
+    const snapshotPath = resolve(this.dir, `tree-${capturedAt}-${requestId}.json`);
+    const data = { capturedAt, ...serializeTreeJson(snapshotId, raw, { full: true }) };
+    const bytes = stringifyJson(data, false);
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    this.checkActive(connection, signal, requestId);
+    const file = await open(snapshotPath, "wx", 0o600);
     try {
-      const result = await response;
+      try {
+        await file.writeFile(bytes, { signal });
+      } finally {
+        await file.close();
+      }
       this.checkActive(connection, signal, requestId);
-      const checked = validateCompleteTree(result);
-      if (!checked.ok) throw new RpcProtocolError(checked.code, checked.message);
-
-      const raw = this.refs.freeze(checked.value);
-      const snapshotId = `snap_${String(this.sequence + 1).padStart(2, "0")}`;
-      const capturedAt = Date.now();
-      const snapshotPath = resolve(this.dir, `tree-${capturedAt}-${requestId}.json`);
-      const data = { capturedAt, ...serializeTreeJson(snapshotId, raw, { full: true }) };
-      await mkdir(this.dir, { recursive: true, mode: 0o700 });
-      await writeFile(snapshotPath, stringifyJson(data, false), {
-        flag: "wx",
-        mode: 0o600,
-        signal,
-      });
-      this.checkActive(connection, signal, requestId);
-      this.sequence++;
-      this.snapshot = { snapshotId, snapshotPath, raw };
-      this.activePaths.add(snapshotPath);
-      void this.pruneSnapshots().catch(() => {});
-      return this.snapshot;
-    } catch (err) {
-      if (this.captureId === requestId) this.invalidate(connection);
-      throw err;
+      commit();
+    } catch (error) {
+      await unlink(snapshotPath).catch(() => {});
+      throw error;
     }
+    this.sequence++;
+    void this.pruneSnapshots().catch(() => {});
+    return { snapshotId, snapshotPath, raw };
   }
 
   private checkActive(connection: RpcConnection, signal: AbortSignal, requestId: string): void {
     signal.throwIfAborted();
-    if (connection.isClosed || !this.refs.hasSnapshot(connection))
+    if (connection.isClosed)
       throw new RpcProtocolError("DISCONNECTED", "App disconnected during capture");
     if (this.captureId !== requestId)
       throw new RpcProtocolError("STALE_REF", "Capture superseded by a newer request");

@@ -43,9 +43,15 @@ export interface RpcRequestOptions {
   signal?: AbortSignal;
 }
 
+export interface RpcReplyOptions {
+  onSent?: () => void;
+  onFrameTooLarge?: () => JsonValue;
+}
+
 export type RpcRequestHandler = (
   request: RpcRequest,
   signal: AbortSignal,
+  reply: RpcReplyOptions,
 ) => Promise<JsonValue> | JsonValue;
 
 export type RpcEventListener = (event: RpcEvent) => void;
@@ -325,12 +331,20 @@ export class RpcConnection {
     this.activeInbound.set(req.id, controller);
 
     try {
-      const result = await this.requestHandler(req, controller.signal);
+      const reply: RpcReplyOptions = {};
+      const result = await this.requestHandler(req, controller.signal, reply);
       if (this.isClosed || controller.signal.aborted) {
         return;
       }
       const response: RpcSuccessResponse = { id: req.id, result };
-      this.sendRaw(response);
+      try {
+        this.sendRaw(response);
+      } catch (error) {
+        if (!(error instanceof FrameTooLargeError) || !reply.onFrameTooLarge) throw error;
+        this.sendRaw({ id: req.id, result: reply.onFrameTooLarge() });
+        return;
+      }
+      reply.onSent?.();
     } catch (err) {
       if (this.isClosed || controller.signal.aborted) {
         return;

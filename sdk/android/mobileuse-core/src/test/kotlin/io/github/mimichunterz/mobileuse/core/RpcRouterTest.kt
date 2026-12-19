@@ -63,11 +63,9 @@ class RpcRouterTest {
                 }
                 val (options, registry) = currentTreeCapture()
                 check(options.toJson().entries == params)
-                registry.beginSnapshot()
                 return UiGetTreeResult(
                     screen = ScreenInfo(100, 200, ScreenUnit.PX, 1.0, 0),
                     roots = emptyList(),
-                    generation = registry.generation,
                 ).toJson()
             }
         }, testContext())
@@ -83,6 +81,57 @@ class RpcRouterTest {
             resume.complete(Unit)
         }
         assertEquals(ErrorCode.TIMEOUT, assertIs<RpcErrorResponse>(first.await()).error.code)
+        router.detachAll()
+    }
+
+    @Test
+    fun failedAndCancelledCapturesDoNotChangePublishedSessionBindings() = runBlocking {
+        val router = RpcRouter()
+        val original = Any()
+        val added = Any()
+        val began = CompletableDeferred<Unit>()
+        router.register(object : MobileUseModule {
+            override val name = ProtocolMethods.UI_MODULE
+            override val version = 1
+            override val methods = listOf(ProtocolMethods.UI_GET_TREE_METHOD, ProtocolMethods.UI_LOCATE_METHOD)
+
+            override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue {
+                if (method == ProtocolMethods.UI_LOCATE_METHOD) {
+                    val registry = currentNodeRegistry()
+                    registry.requireKnown(1)
+                    check(registry.resolve(1) === original)
+                    return JsonNumber.of(registry.maxIssuedId)
+                }
+                val (options, registry) = currentTreeCapture()
+                val id = registry.idFor(original)
+                if (options.includeHidden == null) return JsonNumber.of(id)
+                registry.idFor(added)
+                if (options.includeHidden == true) {
+                    began.complete(Unit)
+                    awaitCancellation()
+                }
+                throw MobileUseException(ErrorCode.NOT_HITTABLE, "Detached")
+            }
+        }, testContext())
+
+        val method = ProtocolMethods.UI_GET_TREE
+        fun request(id: String, hidden: Boolean) = RpcRequest(id, method, UiGetTreeParams(includeHidden = hidden).toJson().entries)
+        suspend fun lookup() = router.dispatch(RpcRequest("read", ProtocolMethods.UI_LOCATE))
+        assertEquals(ErrorCode.STALE_REF, assertIs<RpcErrorResponse>(lookup()).error.code)
+        assertEquals(JsonNumber.of(1), assertIs<RpcSuccessResponse>(router.dispatch(RpcRequest("first", method))).result)
+        val failed = router.dispatch(request("failed", false))
+        assertEquals(ErrorCode.NOT_HITTABLE, assertIs<RpcErrorResponse>(failed).error.code)
+        assertEquals(JsonNumber.of(1), assertIs<RpcSuccessResponse>(lookup()).result)
+        val cancelled = launch { router.dispatch(request("cancelled", true)) }
+        began.await()
+        assertEquals(JsonNumber.of(1), assertIs<RpcSuccessResponse>(lookup()).result)
+        cancelled.cancel()
+        cancelled.join()
+        assertEquals(JsonNumber.of(1), assertIs<RpcSuccessResponse>(lookup()).result)
+        for (invalid in listOf(emptyList(), listOf(0), listOf(-1))) {
+            val result = router.dispatch(RpcRequest("invalid", method, UiGetTreeParams(targetIds = invalid).toJson().entries))
+            assertEquals(ErrorCode.INVALID_ARGS, assertIs<RpcErrorResponse>(result).error.code)
+        }
         router.detachAll()
     }
 

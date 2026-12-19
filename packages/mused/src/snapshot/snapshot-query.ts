@@ -13,14 +13,14 @@ import {
   type TreeGetYamlResult,
   type UiLocateParams,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
 import type { AppLink } from "../session/app-link.ts";
 import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
 import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "../tree/tree-service.ts";
 import { findNodes } from "./find.ts";
 import { symbolizeCreation } from "./ios-symbols.ts";
-import type { TreeSnapshot } from "./snapshot-nodes.ts";
+import { subtree, type TreeSnapshot } from "./snapshot-nodes.ts";
 
 // Leave time for the SDK timeout response to reach the CLI.
 const SDK_TIMEOUT_MARGIN_MS = 200;
@@ -36,19 +36,19 @@ export class SnapshotQuery {
     params: TreeGetParams,
     timeoutMs: number,
     signal: AbortSignal,
+    reply: RpcReplyOptions,
   ): Promise<TreeGetYamlResult | TreeGetTextResult | TreeGetJsonResult> {
     const { rootId, depth } = params;
     const full = params.full === true;
     const format = params.format ?? DEFAULT_TREE_FORMAT;
 
     return this.withApp(params, signal, async (app) => {
-      const {
-        raw: tree,
-        snapshotId,
-        snapshotPath,
-      } = rootId === undefined
-        ? await this.capture(app, timeoutMs, signal)
-        : this.registry.snapshotStore(app).resolve(app.connection, rootId);
+      const store = this.registry.snapshotStore(app);
+      const root = rootId === undefined ? undefined : store.requireRef(app.connection, rootId);
+      const snapshot = await this.capture(app, timeoutMs, signal, root === undefined ? [] : [root]);
+      const { raw, snapshotId, snapshotPath } = snapshot;
+      const tree = root === undefined ? raw : subtree(raw, root);
+      if (root === undefined) reply.onSent = () => store.presented(app.connection, snapshot);
       const options = { full, depth, explicitRoot: rootId !== undefined, snapshotPath };
       if (format === "json")
         return { ...serializeTreeJson(snapshotId, tree, options), snapshotPath };
@@ -79,9 +79,7 @@ export class SnapshotQuery {
       );
     }
     return this.withApp(params, signal, async (app) => {
-      const { raw, snapshotId, snapshotPath } =
-        this.registry.snapshotStore(app).current(app.connection) ??
-        (await this.capture(app, timeoutMs, signal));
+      const { raw, snapshotId, snapshotPath } = await this.capture(app, timeoutMs, signal, []);
       return { snapshotId, snapshotPath, matches: findNodes(raw, params) };
     });
   }
@@ -104,7 +102,6 @@ export class SnapshotQuery {
       const result = await app.connection.request(
         SdkMethod.UI_LOCATE,
         {
-          generation: target.generation,
           localId: target.localId,
         } satisfies UiLocateParams,
         { timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS), signal: active },
@@ -128,9 +125,9 @@ export class SnapshotQuery {
           : result;
       active.throwIfAborted();
       if (!target.isCurrent())
-        throw new RpcProtocolError("STALE_REF", "Snapshot changed during locate");
+        throw new RpcProtocolError("STALE_REF", "Session changed during locate");
       requireForeground(app);
-      return { snapshotId: target.snapshotId, ref: `@${params.ref}`, location };
+      return { ref: `@${params.ref}`, location };
     });
   }
 
@@ -165,10 +162,11 @@ export class SnapshotQuery {
     app: ConnectedApp,
     timeoutMs: number,
     signal: AbortSignal,
+    refs: number[],
   ): Promise<TreeSnapshot> {
     requireForeground(app);
     return this.registry
       .snapshotStore(app)
-      .refresh(app.connection, signal, Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS));
+      .refresh(app.connection, signal, Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS), { refs });
   }
 }

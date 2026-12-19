@@ -3,7 +3,17 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "vitest";
-import { dataFile, helperPid, type Json, node, one, ref, run, walk } from "./fixture.ts";
+import {
+  checkedDiff,
+  dataFile,
+  helperPid,
+  type Json,
+  node,
+  one,
+  ref,
+  run,
+  walk,
+} from "./fixture.ts";
 import { device } from "./host.ts";
 
 test("SwiftUI horizontal drag and vertical scroll", () =>
@@ -50,8 +60,10 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
       );
     const marker = node(view, "marker");
     const receipt = query("swipe", scroll(), "up", "--duration", "700");
-    assert(receipt.snapshotId === view.snapshotId && existsSync(pan));
-    expand(view, marker);
+    const afterSwipe = checkedDiff(receipt, view);
+    assert(receipt.target === scroll() && existsSync(pan));
+    assert(afterSwipe.changed[ref(marker)].bounds.y < marker.bounds.y);
+    assert(expand(view, marker).tree[0].bounds.y < marker.bounds.y);
     view = tree();
     assert(node(view, "marker").bounds.y < marker.bounds.y);
     for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
@@ -66,6 +78,7 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
       rmSync(pan, { force: true });
       const args = ["swipe", scroll(), "up", "--distance", "0.8", "--duration", "3000", ...target];
       if (action === "timeout") args.push("--timeout", "1500ms");
+      let baseline = view;
       const proc = muse.start(...args);
       const stdout = text(proc.stdout);
       try {
@@ -90,7 +103,8 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
         const body = await stdout;
         if (action === "expiry") {
           const { data } = JSON.parse(body);
-          assert(data.delivery === "sent" && data.snapshotId === view.snapshotId);
+          assert(data.delivery === "sent" && data.target === scroll());
+          baseline = checkedDiff(data, view);
         } else if (action !== "cancel") {
           const { error } = JSON.parse(body);
           assert.equal(
@@ -103,7 +117,8 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
         if (proc.exitCode === null && !proc.killed) proc.kill();
       }
       const toggle = node(view, "toggle");
-      assert.equal(query("tap", ref(toggle)).snapshotId, view.snapshotId);
+      const delta = checkedDiff(query("tap", ref(toggle)), baseline);
+      assert.notEqual(delta.changed[ref(toggle)].state.checked, toggle.state.checked);
       if (action === "disconnect") assert.notEqual(helperPid(muse, device), helper);
       view = tree();
       assert.notEqual(node(view, "toggle").state.checked, toggle.state.checked);

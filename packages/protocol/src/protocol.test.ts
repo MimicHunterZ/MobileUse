@@ -50,7 +50,6 @@ describe("@mimichunterz/mobileuse-protocol", () => {
 
   it("rejects a valid locate result for a different requested reference", () => {
     const result = {
-      snapshotId: "snap_01",
       ref: "@13",
       location: { kind: "xml", resolution: "live", resource: "demo:layout/main" },
     };
@@ -61,7 +60,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
   it("keeps simulator addresses private to the SDK transport", () => {
     expectTypeOf<Extract<LocateResult["location"], { kind: "uiKitStack" }>>().toBeNever();
     const stack = { kind: "uiKitStack", resolution: "live", addresses: ["0x105feabc3"] };
-    const result = { snapshotId: "s", ref: "@1", location: stack };
+    const result = { ref: "@1", location: stack };
     expect(isUiLocateResult(stack)).toBe(true);
     expect(isUiLocateResult({ ...stack, addresses: ["-p"] })).toBe(false);
     expect(matchesDaemonResult(DaemonMethod.LOCATE, { ref: 1 }, result)).toBe(false);
@@ -113,7 +112,6 @@ describe("@mimichunterz/mobileuse-protocol", () => {
           DaemonMethod.LOCATE,
           { ref: 1 },
           {
-            snapshotId: "s",
             ref: "@1",
             location: value,
           },
@@ -163,7 +161,6 @@ describe("@mimichunterz/mobileuse-protocol", () => {
           DaemonMethod.LOCATE,
           { ref: 1 },
           {
-            snapshotId: "snap_01",
             ref: "@1",
             location,
           },

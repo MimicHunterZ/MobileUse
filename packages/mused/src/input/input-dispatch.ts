@@ -1,36 +1,50 @@
 import type { InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { LockManager } from "../lock-manager.ts";
+import type { Registry } from "../session/registry.ts";
 import type { InputBackend } from "./input-backend.ts";
-import { executeInput, type PreparedInput } from "./input-execution.ts";
+import { executeInput, type InputExecutionContext, type PreparedInput } from "./input-execution.ts";
 import type { InputPlan, InputRoute, InputRouter } from "./input-router.ts";
+import { observeInput } from "./observe.ts";
 
 export function bindDeviceInput(
   locks: LockManager,
   router: Pick<InputRouter, "route">,
+  registry: Registry,
   ...backends: (InputBackend | undefined)[]
 ) {
-  return (params: InputParams, timeoutMs: number, signal: AbortSignal): Promise<InputResult> => {
+  return (
+    params: InputParams,
+    timeoutMs: number,
+    signal: AbortSignal,
+    reply: RpcReplyOptions,
+  ): Promise<InputResult> => {
     const { lock, device, deadlineMs } = params;
     return executeInput(locks, { lock, device, deadlineMs }, timeoutMs, signal, (context) =>
-      prepareDevice(router.route(params, context), context.signal, backends),
+      prepareDevice(router.route(params, context), context, backends, registry, reply),
     );
   };
 }
 
 async function prepareDevice(
   { device, plan }: InputRoute,
-  signal: AbortSignal,
+  context: InputExecutionContext,
   backends: (InputBackend | undefined)[],
+  registry: Registry,
+  reply: RpcReplyOptions,
 ): Promise<PreparedInput<InputResult>> {
+  const { signal } = context;
   const backend = backends.find((candidate) => candidate?.platform === device.platform);
   if (!backend) throw new RpcProtocolError("UNSUPPORTED", `No input backend for ${device.id}`);
   const input = await plan({
     quantize: (point) => backend.quantize(point),
     screen: (app, readRegions, action) => backend.screen(device, app, signal, readRegions, action),
   });
-  return prepareSubmission(backend, device, signal, input);
+  const submission = await prepareSubmission(backend, device, signal, input);
+  const { app } = input;
+  if (app) submission.afterSend = (receipt) => observeInput(registry, app, context, reply, receipt);
+  return submission;
 }
 
 async function prepareSubmission(

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { LockManager } from "../lock-manager.ts";
+import { Registry } from "../session/registry.ts";
 import { AdbInput } from "./adb-input.ts";
 import { bindDeviceInput } from "./input-dispatch.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
@@ -246,6 +247,7 @@ function simulatorRpc() {
       { scanInputApps: vi.fn() },
       { resolve: vi.fn() },
     ),
+    new Registry(),
     undefined,
     backend,
   );
@@ -255,6 +257,7 @@ function simulatorRpc() {
       { lock, deadlineMs: Date.now() + timeoutMs, ...params } as Parameters<typeof run>[0],
       timeoutMs,
       new AbortController().signal,
+      {},
     );
   };
   return { input, read };

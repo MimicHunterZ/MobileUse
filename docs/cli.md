@@ -27,7 +27,7 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 
 | 概念 | 格式 | 示例 |
 |---|---|---|
-| 节点引用 | `@<ref>`：当前冻结快照中的节点或页面编号（主路径） | `@12` |
+| 节点引用 | `@<ref>`：SDK 连接内指向原控件或页面的编号 | `@12` |
 | 坐标 | `x,y`（全屏截图物理像素，以当前屏幕左上角为原点） | `540,1200` |
 | 查询定位 | 在 `find` 中组合文本、类名和标识，选择结果里的引用 | `muse find 登录 --exact` |
 | 超时与锁期限 | `--timeout`、`--ttl` 使用带单位的时长 | `500ms`、`5s`、`10m` |
@@ -49,10 +49,10 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 | `muse lock [--ttl 10m] [--note <text>]` | 锁定目标设备并返回 `lockId`，无需扫描应用 |
 | `muse unlock [--force]` | 释放指定锁，`--force` 按设备强制解锁。两者都会取消该锁下的应用发现等待、源码定位、原生代码执行等待和输入，已发出的采集请求继续执行 |
 | `muse locks` | 列出所有设备的锁状态、持有者备注、获取时间与剩余时间 |
-| `muse tree [@ref] [--full] [--depth N] [--format yaml\|json\|text]` | 采集全新冻结快照或从当前快照展开 `@ref` 子树；默认输出紧凑文本，参数、格式与错误见 [tree 命令契约](commands/tree.md) 与[单次快照压缩](architecture/tree-compression.md) |
+| `muse tree [@ref] [--full] [--depth N] [--format yaml\|json\|text]` | 查询当前界面或 `@ref` 的当前子树；默认输出紧凑文本，参数、格式与错误见 [tree 命令契约](commands/tree.md) 与[单次快照压缩](architecture/tree-compression.md) |
 | `muse eval [@ref\|handle] <code\|--file path>` | 在 Android Debug 应用内[执行 Kotlin 片段](commands/eval.md)。可选目标和执行线程，省略目标无需采集树。通过反射访问业务类型 |
 | `muse locate @ref` | 查询 Android 或 iOS 模拟器前台应用的调用位置、布局声明或创建栈候选，支持 Flutter。结果标明采集时保存或按原对象查询，详见[源码定位](commands/locate.md) |
-| `muse find [text] [--class C] [--id ID] [--exact]` | 在当前快照**完整树**上搜索（含被压缩节点，仅尚无快照时自动采集一次）；至少传一个条件，多条件为 AND：`text` 默认不区分大小写子串匹配 `text` / `hint` / `label` / `value`（`--exact` 改为全等），`--class` 全等匹配简短或完整类名，`--id` 全等匹配 `testId`，命中全部返回 |
+| `muse find [text] [--class C] [--id ID] [--exact]` | 每次采集当前界面，在**完整树**上搜索（含被压缩节点）；至少传一个条件，多条件为 AND：`text` 默认不区分大小写子串匹配 `text` / `hint` / `label` / `value`（`--exact` 改为全等），`--class` 全等匹配简短或完整类名，`--id` 全等匹配 `testId`，命中全部返回 |
 | `muse tap <@ref\|x,y>` | [点击一次](commands/tap.md)，Android 和 iOS 模拟器支持全屏坐标，引用支持 Android View、Compose、iOS UIKit、SwiftUI 和两端的 Flutter。必须持有设备锁 |
 | `muse doubletap <@ref\|x,y> [--interval N]` | [双击](commands/doubletap.md)，默认间隔 100 毫秒。目标、设备锁与选点规则同 `tap` |
 | `muse longpress <@ref\|x,y> [--duration N]` | [长按一次](commands/longpress.md)，默认 1000 毫秒。目标、设备锁与选点规则同 `tap` |
@@ -75,7 +75,7 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 
 ### 基础 UI 操作设计
 
-Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`、`drag` 和 `key`。引用操作按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表列出手势的可选观测设计，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。
+Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`、`drag` 和 `key`。引用操作按 [ADR 0017](adr/0017-session-node-references.md) 重新查询目标。下表列出手势的可选观测设计，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。
 
 | 规划语法 | 行为 |
 |---|---|
@@ -88,13 +88,13 @@ Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`�
 
 **目标。** 使用 UI 节点引用（如 `@12`）或全屏坐标（如 `540,1200`）。页面引用和搜索参数 `--find`、`--id`、`--class`、`--exact` 不能直接传给操作命令。所有操作要求设备锁。按引用操作还需唯一确定 App 和 SDK 会话。坐标、无目标滑动和按键可仅指定设备锁，显式指定应用时仍核对前台归属。
 
-**定位。** `mused` 从当前完整快照解析引用并统一选点。点击、双击、长按、拖动和按节点滑动共用几何来源。保留设备锁、连接和前台检查，比较采集与输入时的屏幕参数，结合可取得的系统占用区。按引用操作不触发重采或 SDK 实时定位。显式坐标保持原位置。
+**定位**由 SDK 在手势开始前确认原控件并返回当前几何。`mused` 复核设备锁、连接、前台和屏幕参数，结合可取得的系统占用区统一选点。拖动两端共用一次查询。显式坐标保持原位置。
 
 **距离。** `drag` 从指定起点出发，比例按屏幕轴长计算。`swipe` 省略起点时从屏幕中心滑动，指定坐标时保持原起点，指定节点时在当前可用区域内安排轨迹。`--distance` 默认 0.5。大于 0 且小于 1 的小数表示屏幕或节点可用区域沿该轴的比例，正整数表示 px。显式轨迹无法满足时返回 `INVALID_ARGS`，不静默缩短。
 
-**连续操作。** 操作不触发重采或整份快照失效。只要连接和快照仍有效，就能连续解析同一份记录中的多个引用。页面移动或控件销毁后，输入仍可能落在旧位置。`tree @ref` 和 `find` 仍读取操作前的冻结内容。需要最新布局时执行无引用的 `tree` 并改用新引用。完整采集请求发往 SDK 时旧引用失效，发送前拒绝刷新会保留原引用。断连和重启规则见[引用与文件](commands/tree.md#2-引用与文件)。
+**连续操作**复用仍存活的目标引用。`tree @ref` 和 `find` 每次重读界面。查询和设备输入之间仍有时间差，同一控件也可能已显示其他业务内容。断连和重启规则见[引用与文件](commands/tree.md#2-引用与文件)。
 
-**返回结果。** `via` 表示实际输入后端。按引用操作带有原 `snapshotId` 和目标。结果区分未发送、可能已送达与已确认发送。超时、取消或误触后若输入可能生效，禁止自动重放。
+**返回结果**包含实际输入后端 `via`、发送状态和目标。已确定目标应用且有采集能力时，成功后附带[界面差异或全局树](commands/tap.md#操作后的界面)。采集失败不改变发送结果。超时或取消后若输入可能生效，禁止自动重放。
 
 | 接收证据 | 结果含义 |
 |---|---|
@@ -105,7 +105,7 @@ Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`�
 
 `--trace` 展开同一次手势的选点依据、实际发送位置及观测到的按下、取消、接管、同时接收和结束事件。它不会重新发送手势或启动业务断点。业务效果需另行核对。
 
-**引用错误。** 页面引用返回 `INVALID_ARGS`，当前编号空间内找不到节点返回 `NOT_FOUND`，快照过期或连接已更换返回 `STALE_REF`，协议编号冲突返回 `PROTOCOL_MISMATCH`。控件复用后的[单个目标过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)仍在讨论。
+**引用错误**包括页面引用 `INVALID_ARGS`、未分配编号 `NOT_FOUND`、失效引用 `STALE_REF`、暂时无法确认 `NOT_HITTABLE`、候选歧义 `AMBIGUOUS` 和关联证据冲突 `PROTOCOL_MISMATCH`。
 
 **触摸错误。** 完全位于视口外返回 `OFFSCREEN`，确认系统或窗口限制排空有效区域返回 `NOT_HITTABLE`，缺少可信定位依据返回 `UNSUPPORTED`。同一窗口的普通控件完全覆盖时，按[点击规则](commands/tap.md)在原有效区域发送所请求的手势。后续观测仅在确认无关的独立控件接收且目标动作未收到时返回 `TAP_MISSED`，不能只比较接收者与引用。注入完成且完整观测确认目标 App 未收到时返回 `NOT_DELIVERED`。证据缺失本身不触发这两种错误。
 
@@ -114,10 +114,10 @@ Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`�
 | 类别 | 命令 | 契约要点与追踪 |
 |---|---|---|
 | 环境 | `muse doctor` | 检查 adb、Xcode 工具、WDA 等本机依赖 |
-| 观察 | `muse inspect <@ref\|handle>` | 按节点引用或对象句柄检查实时属性、类型和成员。按节点补充 [View](https://github.com/MimicHunterZ/MobileUse/issues/6) 和 [Compose](https://github.com/MimicHunterZ/MobileUse/issues/7) 等框架信息。采集时的属性仍用 `tree @ref --full --depth 1 --format json` 查看 |
+| 观察 | `muse inspect <@ref\|handle>` | 按节点引用或对象句柄检查实时属性、类型和成员。按节点补充 [View](https://github.com/MimicHunterZ/MobileUse/issues/6) 和 [Compose](https://github.com/MimicHunterZ/MobileUse/issues/7) 等框架信息。当前节点的几何与状态也可用 `tree @ref --full --depth 1 --format json` 查看 |
 | 观察 | `muse screenshot [-o file]` | 全屏截图并返回文件路径。默认写入 `$MUSE_HOME/artifacts/`，由 `mused` 滚动清理。Android `FLAG_SECURE` 页面返回明确错误 |
 | 校验 | `muse assert <@ref\|--find T> [--exists\|--gone] [--text T] [--enabled] [--checked] [--visible] [--wait 5s]` | 多条件 AND 断言；`--gone` 以目标不存在通过；`--wait` 轮询直到成立 |
-| 校验 | `muse diff` | 界面变化对比。基线、身份匹配、是否发布新快照及引用如何处理均待设计，基础输入不依赖此命令 |
+| 校验 | `muse diff` | 独立的界面比较命令待设计。现有输入回执已支持[操作后比较](commands/tap.md#操作后的界面) |
 | 交互 | `muse type <text> [@ref] [--append] [--submit]` | 后续单独设计 SDK 语义输入，默认替换，支持追加和提交。指定节点时先聚焦，省略目标时使用当前焦点。 |
 | 深入 | `locate` 后续范围 | 页面归属、Android 代码创建点及可选的历史修改调用栈（[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
 | 深入 | 动态日志断点（命令待定） | `mused` 托管自动放行断点（[ADR 0009](adr/0009-mused-managed-native-debugging.md)、[#36](https://github.com/MimicHunterZ/MobileUse/issues/36)） |

@@ -258,7 +258,7 @@ internal class ViewProvider(
         ctx: SnapshotContext,
         traversal: TraversalContext,
     ): RawNode {
-        val id = ctx.registry.idForAdapterChild(host, target) {
+        val id = ctx.registry.idForVirtualObject("adapter", host, target, localKey = null, isRoot = false) {
             AdapterVirtualNodeHandle(host, target)
         }
         val className = target.javaClass.name

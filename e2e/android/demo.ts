@@ -33,6 +33,11 @@ export function museJson(...args: string[]) {
   if (body.ok && (args[0] === "tree" || args[0] === "find")) checkSnapshot(body.data, args);
   return { code: res.code, body };
 }
+export function demoApp() {
+  return museJson("apps", "-d", device).body.data.apps.find(
+    (app: { appId: string }) => app.appId === APP_ID,
+  );
+}
 export function tree(...args: string[]): string {
   return cli("tree", "--format", "yaml", ...args);
 }

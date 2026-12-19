@@ -304,7 +304,7 @@ export interface PageNode {
   id: number;
   className: string;
   simpleName: string;
-  /** Snapshot-local id of the root View owned by this page (e.g. DecorView / Fragment.view / VC.view). */
+  /** Session id of the root View owned by this page (e.g. DecorView / Fragment.view / VC.view). */
   rootId?: number;
   isContainer?: boolean;
   isPresented?: boolean;
@@ -331,6 +331,10 @@ export const PageNodeSchema: TSchema = Type.Recursive(
 export const UiGetTreeParamsSchema = Type.Object(
   {
     includeHidden: Type.Optional(Type.Boolean()),
+    afterInput: Type.Optional(Type.Boolean()),
+    targetIds: Type.Optional(
+      Type.Array(Type.Integer({ minimum: 1, maximum: 0x7fffffff }), { minItems: 1 }),
+    ),
   },
   { $id: "UiGetTreeParams", additionalProperties: false },
 );
@@ -339,8 +343,7 @@ export type UiGetTreeParams = Static<typeof UiGetTreeParamsSchema>;
 export const UiGetTreeResultSchema = Type.Object(
   {
     screen: ScreenInfoSchema,
-    generation: Type.Optional(Type.String({ minLength: 1 })),
-    maxLocalId: Type.Optional(Type.Integer({ minimum: 0 })),
+    maxLocalId: Type.Optional(Type.Integer({ minimum: 0, maximum: 0x7fffffff })),
     roots: Type.Array(RawNodeSchema),
     pages: Type.Optional(Type.Array(PageNodeSchema)),
     truncated: Type.Optional(Type.Boolean()),
@@ -350,7 +353,6 @@ export const UiGetTreeResultSchema = Type.Object(
 export type UiGetTreeResult = {
   screen: Static<typeof ScreenInfoSchema>;
   roots: RawNode[];
-  generation?: string;
   maxLocalId?: number;
   pages?: PageNode[];
   truncated?: boolean;
@@ -361,7 +363,7 @@ const name = Type.String({ minLength: 1 });
 const line = Type.Integer({ minimum: 1 });
 
 export const UiLocateParamsSchema = Type.Object(
-  { generation: name, localId: Type.Integer({ minimum: 1, maximum: 0x7fffffff }) },
+  { localId: Type.Integer({ minimum: 1, maximum: 0x7fffffff }) },
   { $id: "UiLocateParams", ...strict },
 );
 export type UiLocateParams = Static<typeof UiLocateParamsSchema>;
@@ -397,6 +399,15 @@ export const FlutterCallSiteSchema = Type.Object(
 );
 
 // Engine-local channel data, consumed before the SDK publishes the tree.
+export const FlutterElementTableSchema = Type.Object(
+  {
+    isolateId: name,
+    viewId: Type.Integer({ minimum: 0 }),
+    byNode: Type.Array(Type.Integer({ minimum: 1 })),
+    retained: Type.Array(Type.Integer({ minimum: 1 })),
+  },
+  { $id: "FlutterElementTable", ...strict },
+);
 export const FlutterSourceSiteSchema = Type.Object(
   { fileIndex: Type.Integer({ minimum: 0 }), ...flutterSite },
   { $id: "FlutterSourceSite", ...strict },

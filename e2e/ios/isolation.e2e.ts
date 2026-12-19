@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "vitest";
 import { createMuse } from "../shared/cli.ts";
 import { closeApps, concurrent, pair } from "./dual.ts";
-import { type Json, one, ref, same, saved, walk } from "./fixture.ts";
+import { type Item, type Json, one, ref, refreshed, saved, walk } from "./fixture.ts";
 import { build, launch, output, sim, waitApp } from "./host.ts";
 
 function product(host: string) {
@@ -67,7 +67,7 @@ test("device discovery, queue and snapshot isolation across iOS and Android", as
   function check(target: string[], found: Json) {
     const match = one<Json>(found.matches),
       view = muse("tree", match.ref, "--full", "--format", "json", ...target);
-    same(found, view);
+    refreshed(found, view);
     const item = one(walk(saved(found).tree).filter((n) => ref(n) === match.ref));
     assert.deepEqual(view.tree, [item]);
     assert.equal(item.testId, match.testId);
@@ -77,10 +77,12 @@ test("device discovery, queue and snapshot isolation across iOS and Android", as
     const view = muse("tree", "--format", "json", ...target);
     assert(view.snapshotPath !== previous.snapshotPath && view.snapshotId !== previous.snapshotId);
     const match = one<Json>(previous.matches);
-    reject(3, "STALE_REF", "tree", match.ref, ...target);
+    const subtree = muse("tree", match.ref, "--format", "json", "--full", ...target);
+    refreshed(view, subtree);
+    assert.equal(ref(one<Item>(subtree.tree)), match.ref);
     const found = muse("find", "--id", match.testId, ...target);
-    same(view, found);
-    check(target, found);
+    refreshed(subtree, found);
+    assert.equal(check(target, found), match.ref);
     return found;
   }
   try {
@@ -156,7 +158,8 @@ test("device discovery, queue and snapshot isolation across iOS and Android", as
       process.kill(pid, "SIGCONT");
     }
     const [initial, queued] = await Promise.all(pending);
-    assert.deepEqual(initial, queued);
+    refreshed(initial, queued);
+    assert.deepEqual(initial.matches, queued.matches);
     assert.equal(new Set([initial, other, third].map((r) => r.snapshotPath)).size, 3);
     check(a, initial);
     const updated = refresh(a, initial);
@@ -170,9 +173,11 @@ test("device discovery, queue and snapshot isolation across iOS and Android", as
       assert.deepEqual(connections(), before);
       reject(2, "AMBIGUOUS", "tree", "--lock", key);
       reject(8, "APP_NOT_FOREGROUND", "key", "HOME", ...a);
-      check(a, updated);
+      const original = one<Json>(updated.matches).ref;
+      reject(8, "APP_NOT_FOREGROUND", "find", "--id", "save", ...a);
+      reject(8, "APP_NOT_FOREGROUND", "tree", original, ...a);
       reject(8, "APP_NOT_FOREGROUND", "tree", ...a);
-      reject(3, "STALE_REF", "tree", check(a, updated), "--lock", key, "-a", replacement.bundle);
+      reject(3, "STALE_REF", "tree", original, "--lock", key, "-a", replacement.bundle);
     } finally {
       sim("terminate", first, replacement.bundle);
     }

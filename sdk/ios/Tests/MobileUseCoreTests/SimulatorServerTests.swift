@@ -59,6 +59,15 @@ private func frame(_ json: String) -> Data {
     return withUnsafeBytes(of: &length) { Data($0) } + Data(json.utf8)
 }
 
+private func welcomeFrame() throws -> Data {
+    let welcome = SessionWelcomeParams(
+        protocol: ProtocolConstants.protocolVersion, daemonVersion: "1", sessionId: "s"
+    )
+    let params = try JSONDecoder().decode([String: JsonValue].self, from: JSONEncoder().encode(welcome))
+    let message = RpcMessage.event(.init(method: ProtocolMethods.sessionWelcome, params: params))
+    return try frame(String(decoding: JSONEncoder().encode(message), as: UTF8.self))
+}
+
 private func start(_ server: SimulatorServer, hello: SessionHelloParams) async throws -> UInt16 {
     let (ports, continuation) = AsyncStream<UInt16>.makeStream()
     server.start(sdk: hello.sdk, app: hello.app, device: hello.device, screen: hello.screen) {
@@ -98,7 +107,7 @@ func simulatorSession() async throws {
     let params = try JSONEncoder().encode(event.params)
     #expect(try JSONDecoder().decode(SessionHelloParams.self, from: params) == hello)
 
-    let welcome = frame(#"{"method":"session.welcome","params":{"protocol":1,"daemonVersion":"1","sessionId":"s"}}"#)
+    let welcome = try welcomeFrame()
     server.enterBackground()
     let ping = frame(#"{"method":"ping","params":{"ts":1733760000000}}"#)
     let request = frame(#"{"id":"1","method":"ui.getTree"}"#)
@@ -142,6 +151,15 @@ func simulatorSession() async throws {
     client.expectDisconnect()
 }
 
+@MainActor
+private final class Scene {
+    var view = NSObject()
+    var line = 2
+
+    func replaceView() { view = NSObject() }
+    func update() { line = 12 }
+}
+
 @Test(.timeLimit(.minutes(1)))
 func simulatorSessionGetTreeParamsValidation() async throws {
     let screen = ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0)
@@ -156,8 +174,10 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     let (events, progress) = AsyncStream<String>.makeStream()
     let (late, release) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
     var iterator = events.makeAsyncIterator()
-    let server = SimulatorServer(ports: 49152...65535) { options, generation in
-        if options.includeHidden == true {
+    let scene = await Scene()
+    let server = SimulatorServer(ports: 49152...65535) { options, registry in
+        if options.includeHidden == true && options.targetIds == nil {
+            _ = registry.idFor(NSObject())
             progress.yield("started")
             do {
                 try await Task.sleep(nanoseconds: 10_000_000_000)
@@ -166,16 +186,20 @@ func simulatorSessionGetTreeParamsValidation() async throws {
                 await withCheckedContinuation { release.yield($0) }
             }
             progress.yield("late")
-            return CapturedTree(
-                tree: UiGetTreeResult(screen: screen, generation: generation, maxLocalId: 1, roots: [], pages: [])
-            ) { _ in
-                .swiftUI(.init(calls: [.init(file: "Old.swift", line: 1, column: 1, call: "Button")]))
-            }
         }
+        let page = registry.idFor(scene)
+        let id = registry.idFor(scene.view)
+        let row = RawNode(
+            id: id, className: "Text", simpleName: "Text",
+            bounds: Rect(x: 1, y: 1, width: 30, height: 24), state: NodeState(enabled: true),
+            actions: [], origin: "test"
+        )
+        let line = scene.line
         return CapturedTree(
-            tree: UiGetTreeResult(screen: screen, generation: generation, maxLocalId: 2, roots: [], pages: [])
-        ) { id in
-            .swiftUI(.init(calls: [.init(file: "Screen.swift", line: id, column: 7, call: "Text")]))
+            tree: UiGetTreeResult(screen: screen, maxLocalId: registry.maxIssuedId, roots: [row],
+                                  pages: [PageNode(id: page, className: "Page", simpleName: "Page", rootId: id)])
+        ) { _ in
+            .swiftUI(.init(calls: [.init(file: "Screen.swift", line: line, column: 7, call: "Text")]))
         }
     }
     defer { server.stop() }
@@ -196,7 +220,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     try #require(methods == [ProtocolMethods.uiGetTree, ProtocolMethods.uiLocate])
     let method = try #require(methods.first)
 
-    let welcome = frame(#"{"method":"session.welcome","params":{"protocol":1,"daemonVersion":"1","sessionId":"s"}}"#)
+    let welcome = try welcomeFrame()
     try client.send(welcome)
 
     for (id, json) in [
@@ -242,28 +266,52 @@ func simulatorSessionGetTreeParamsValidation() async throws {
         return
     }
     #expect(result["maxLocalId"] == .int(2))
-    #expect(result["generation"] == .string("ok"))
+    #expect(result["generation"] == nil)
 
     var waiting = late.makeAsyncIterator()
     await waiting.next()?.resume()
     let completed = await iterator.next()
     try #require(completed == "late")
 
-    func locate(_ generation: String, _ localId: Int64) throws -> RpcMessage {
-        try send(.request(.init(id: "lookup", method: ProtocolMethods.uiLocate, params: [
-            "generation": .string(generation), "localId": .int(localId)
-        ])))
+    func locate(_ localId: Int64) throws -> RpcMessage {
+        try send(.request(.init(id: "lookup", method: ProtocolMethods.uiLocate,
+                                params: ["localId": .int(localId)])))
         return try client.readMessage()
     }
-    guard case .errorResponse(let bad) = try locate("ok", 0),
-          case .errorResponse(let old) = try locate("old", 2),
-          case .successResponse(let found) = try locate("ok", 2) else {
-        Issue.record("Unexpected locate result")
+    func query(_ ids: [Int64]) throws -> RpcMessage {
+        try send(.request(.init(id: "tree", method: method,
+                                params: ["targetIds": .array(ids.map(JsonValue.int))])))
+        return try client.readMessage()
+    }
+    for ids: [Int64] in [[], [0], [1, -1], [Int64(Int32.max) + 1]] {
+        guard case .errorResponse(let invalid) = try query(ids) else {
+            Issue.record("Expected an invalid target error")
+            return
+        }
+        #expect(invalid.error.code == .invalidArgs)
+    }
+    await scene.update()
+    guard case .errorResponse(let bad) = try locate(0),
+          case .errorResponse(let old) = try locate(3),
+          case .successResponse(let found) = try locate(2),
+          case .successResponse = try query([1, 2]) else {
+        Issue.record("Unexpected session query result")
         return
     }
     #expect(bad.error.code == .invalidArgs)
     #expect(old.error.code == .staleRef)
     let location = try JSONDecoder().decode(UiLocateResult.self, from: JSONEncoder().encode(found.result))
-    #expect(location == .swiftUI(.init(calls: [.init(file: "Screen.swift", line: 2, column: 7, call: "Text")])))
+    #expect(location == .swiftUI(.init(calls: [.init(file: "Screen.swift", line: 12, column: 7, call: "Text")])))
+    await scene.replaceView()
+    guard case .errorResponse(let released) = try locate(2),
+          case .errorResponse(let removed) = try query([2]),
+          case .successResponse(let next) = try query([1]),
+          case .object(let updated) = next.result else {
+        Issue.record("Expected released node rejection and preserved page binding")
+        return
+    }
+    #expect(released.error.code == .staleRef)
+    #expect(removed.error.code == .staleRef)
+    #expect(updated["maxLocalId"] == .int(3))
 }
 #endif

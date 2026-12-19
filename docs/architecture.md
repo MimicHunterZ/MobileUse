@@ -10,7 +10,8 @@ MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android �
 | 引擎就绪、Dart 采集、PlatformView 回挂 | [Flutter 快照架构](architecture/flutter.md) |
 | 展示树归约、分组与文本去重 | [单次快照压缩](architecture/tree-compression.md) |
 | 参数、文件与错误 | [CLI 规范](cli.md)、[tree 命令契约](commands/tree.md) |
-| 快照定位、统一选点、设备输入与命中观测 | [UI 操作架构](architecture/ui-input.md)、[ADR 0013](adr/0013-snapshot-target-resolution.md)、[三端实验](research/ui-input.md) |
+| 实时定位、统一选点、设备输入与命中观测 | [UI 操作架构](architecture/ui-input.md)、[三端实验](research/ui-input.md) |
+| 会话内复用引用和操作后差异 | [ADR 0017](adr/0017-session-node-references.md)、[实时节点查询](architecture/live-node-queries.md)、[跨更新识别实验](research/live-target-resolution.md) |
 | 方案取舍和实验依据 | [架构决策](adr/)、[Flutter 调研](research/flutter.md)、[快照展示压缩调研](research/tree-output.md) |
 
 ## 1. 进程与职责
@@ -37,20 +38,22 @@ flowchart TB
 ```
 
 - **`muse`**：每次调用启动短进程，解析命令并输出结果。常规命令使用 JSON 信封，`tree` 默认输出紧凑文本。
-- **`mused`**：跨命令维护连接、设备锁、编号与当前快照，处理通用树查询、压缩、落盘与搜索，框架差异留在 SDK。
+- **`mused`** 跨命令维护连接、设备锁、引用映射与差异基线，处理通用树查询、压缩、落盘与搜索。框架差异留在 SDK。
 - **App SDK**：随 Debug 构建接入，在应用进程内读取窗口、视图与框架子树并返回单次 `ui.getTree` 结果。Android 在采集时返回裁剪、覆盖和变换证据。接入边界见 [ADR 0004](adr/0004-build-only-integration.md)，控件能力推导见 [ADR 0006](adr/0006-control-capabilities.md)。
 
 ### UI 操作
 
-[UI 操作架构](architecture/ui-input.md)沿用设备锁、应用连接和[当前快照](../GLOSSARY.md#ui-快照)。[点击](commands/tap.md)、[双击](commands/doubletap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)、[拖动](commands/drag.md)和[设备按键](commands/key.md)由 `mused` 按设备平台交给 adb 或 iOS 模拟器 Indigo HID 辅助程序发送。按引用时从完整快照读取目标，发送前核对设备约束。[ADR 0012](adr/0012-reference-tap-occlusion.md) 规定普通控件遮挡只影响落点偏好，接收观测后续独立协商。操作保留冻结快照，单个控件的[过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)另行讨论。
+[ADR 0017](adr/0017-session-node-references.md) 将节点引用绑定到原目标和 SDK 会话。全文使用同一套引用，界面记录独立保存。
 
-[ADR 0013](adr/0013-snapshot-target-resolution.md) 将框架责任限定在采集几何事实。操作时，`InputRouter` 通过 [TargetResolver](../packages/mused/src/input/target-resolver.ts) 获取目标几何，结合设备约束统一选点，再交给设备后端。当前注入的 `SnapshotResolver` 从完整快照解析引用。双击、长按、滑动和拖动复用点击的定位入口，显式坐标绕过引用解析。按引用输入无需额外 SDK 定位请求。滚动或重排后，Agent 需要最新位置时主动完整采集并取得新引用。实时定位另见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。
+[UI 操作架构](architecture/ui-input.md)沿用设备锁和应用连接。[点击](commands/tap.md)、[双击](commands/doubletap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)、[拖动](commands/drag.md)和[设备按键](commands/key.md)由 `mused` 按设备平台交给 adb 或 iOS 模拟器 Indigo HID 辅助程序发送。[ADR 0012](adr/0012-reference-tap-occlusion.md) 规定普通控件遮挡只影响落点偏好。
 
-操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，[源码定位](commands/locate.md)的证据来源与引用有效期见 [ADR 0015](adr/0015-source-location-evidence.md)，分级策略和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。[UI 预览](adr/0010-native-hot-execution-over-script-preview.md)仍为提案。
+`InputRouter` 通过 [LiveResolver](../packages/mused/src/input/live-resolver.ts) 一次查询手势目标的实时几何，结合设备约束统一选点。显式坐标绕过引用解析。输入完成后，有目标应用且可采集时再读一次完整界面，返回[变化或全局树](commands/tap.md#操作后的界面)。
+
+操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，[源码定位](commands/locate.md)的证据来源与引用有效期见 [ADR 0017](adr/0017-session-node-references.md)，分级策略和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。[UI 预览](adr/0010-native-hot-execution-over-script-preview.md)仍为提案。
 
 ### Android 原生代码执行
 
-[`muse eval`](commands/eval.md) 在 CLI 读取片段，按设备锁排队。[`mused`](../packages/mused/src/eval/execute.ts) 确认应用和执行能力，按需从当前快照换算 SDK 代次与局部编号。开发机自动查找[本机工具链](../sdk/android/README.md#kotlin-片段编译)，每次单独调用 Kotlin 编译器和 D8。片段的编译类路径仅包含 Android 平台 API 和 Kotlin 标准库，见 [ADR 0016](adr/0016-android-eval-platform-classpath.md)。编译结束后复核原连接、目标及剩余期限。无绑定执行不依赖 UI 模块。
+[`muse eval`](commands/eval.md) 在 CLI 读取片段，按设备锁排队。[`mused`](../packages/mused/src/eval/execute.ts) 确认应用和执行能力，按需将引用换算成原 SDK 连接内的节点编号。开发机自动查找[本机工具链](../sdk/android/README.md#kotlin-片段编译)，每次单独调用 Kotlin 编译器和 D8。片段的编译类路径仅包含 Android 平台 API 和 Kotlin 标准库，见 [ADR 0016](adr/0016-android-eval-platform-classpath.md)。编译结束后复核原连接、目标及剩余期限。无绑定执行不依赖 UI 模块。
 
 [EvalModule](../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 仅在可调试的应用中注册。每次执行创建独立的内存类加载器，以应用类加载器为父加载器。片段可在进程内通过反射访问 Java 和 Kotlin 业务对象。SDK 在主线程解析节点，按请求线程执行片段并转换返回值。每个 [RPC 会话](../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/RpcRouter.kt) 独立保存对象弱引用，按实例身份分配句柄。SDK 不缓存片段加载器，宿主若保留片段创建的回调等实例，对应加载器也会继续存活。
 
@@ -73,9 +76,9 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 ### 会话、能力与取消
 
 - **握手与能力检查**：SDK 发起 [`session.hello`](../protocol/schema/session.ts)，兼容时 `mused` 回复 `session.welcome`，否则回复 `session.reject` 并关闭会话。调用前检查 `modules`，缺少目标能力时返回 `UNSUPPORTED`。握手 `screen` 仅为初始值，每次 `ui.getTree` 都会重读实时屏幕参数。
-- **前台状态**　握手携带 `foreground`，之后由 SDK 通过 `session.foreground` 更新。Android 根据已启动且未停止的 Activity 数量判断，iOS 模拟器根据应用激活与失活通知判断。两端共用 [`mused` 的前台检查](../packages/mused/src/session/registry.ts)。完整采集、源码定位和限定应用的输入要求前台。仅从快照读取的 `tree @ref` 和 `find` 要求原连接仍有效。
+- **前台状态**　握手携带 `foreground`，之后由 SDK 通过 `session.foreground` 更新。Android 根据已启动且未停止的 Activity 数量判断，iOS 模拟器根据应用激活与失活通知判断。两端共用 [`mused` 的前台检查](../packages/mused/src/session/registry.ts)。所有树查询、源码定位和限定应用的输入要求前台。
 - **窗口焦点**　Android 每次采集都返回 `screen.hasWindowFocus`，iOS 省略该字段。Android 发送限定应用的输入前还核对焦点窗口。
-- **心跳与会话抢占**　前台时 `mused` 定期发送 `ping`，SDK 回复 `pong`。后台进程可能被挂起，`mused` 暂停心跳并取消已发心跳的超时计时，回到前台后重新计时。连接关闭事件始终生效。SDK 仅维持单个活跃会话，新连接会替换旧会话；心跳超时或断连时，`mused` 清理注册信息与对应的 adb 转发并作废对应快照，下次访问时重新发现应用。
+- **心跳与会话抢占**　前台时 `mused` 定期发送 `ping`，SDK 回复 `pong`。后台进程可能被挂起，`mused` 暂停心跳并取消已发心跳的超时计时，回到前台后重新计时。连接关闭事件始终生效。SDK 仅维持单个活跃会话，新连接会替换旧会话；心跳超时或断连时，`mused` 清理注册信息与对应的 adb 转发并释放对应会话的引用和基线，下次访问时重新发现应用。
 - **请求取消与错误映射**：CLI 超时时由 RPC 层发送取消消息；Ctrl+C 退出 CLI 后，`mused` 在连接关闭时取消该连接上未完成的请求（取消时机对 `@ref` 的影响见 [tree 命令契约](commands/tree.md#2-引用与文件)）。SDK 方法名采用 `<module>.<method>`，[协议错误码](../protocol/schema/common.ts) 经 [exit-codes.ts](../packages/cli/src/exit-codes.ts) 映射为 CLI 退出码，详见 [CLI 规范](cli.md)。
 
 ## 4. 设备锁与命令调度
@@ -113,13 +116,13 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 
 [Flutter 宿主](../sdk/flutter/README.md)通过 `mobileuse_flutter` 接入，SwiftPM 构建依赖仓库根包，CocoaPods 构建将原生 SDK 与桥接源码编入同一 Pod（兼容动态与静态链接），共用 [FlutterProvider](architecture/flutter.md#5-ios-回填) 并通过 `SnapshotContext.deferReply` 回填各引擎子树。
 
-[源码定位](commands/locate.md)复用当前快照的引用。`SimulatorSession` 以 `ui.getTree` 的请求 UUID 标识代次，开始采集时作废旧定位表。只有最近一次采集成功编码并提交响应后，会话才保留该次 `NodeRegistry` 的查询入口。取消、超时和迟到响应无法替换新表。SwiftUI 在采集时把作用域内的源码位置存入虚拟节点句柄，按钮使用手势与动作对应的位置。UIKit 通过弱引用查询原对象，按需将创建栈中的应用地址交给 `mused` 在本机符号化。
+[源码定位](commands/locate.md)使用会话引用。`SimulatorSession` 在请求成功后发布当前绑定，取消、超时和迟到响应无法替换有效记录。SwiftUI 按宿主与运行时证据核对原节点，从本次采集读取作用域内的源码标记。UIKit 通过弱引用查询原对象，按需将创建栈中的应用地址交给 `mused` 在本机符号化。
 
 应用激活后，[SimulatorServer](../sdk/ios/Sources/MobileUseCore/SimulatorServer.swift) 在 `127.0.0.1` 上依次监听[协议定义](../protocol/schema/common.ts)的端口区间 `27100`–`27119`，退到后台时保留监听器和已有会话，在串行队列上处理分帧与心跳并由新连接替换旧会话。因同机模拟器共享回环地址，`AppLink` 按本机端点去重并在收到 `session.hello` 后核对平台、`simulatorUdid` 与目标模拟器的 `launchctl list`（应用标识及 PID），匹配后才回复 `session.welcome` 并登记会话。
 
 ## 7. 快照与验证
 
-[快照生命周期](architecture/ui-snapshot.md#6-引用与快照生命周期)由 `SnapshotStore` 管理：无引用 `tree` 触发完整采集，`tree @ref` 从当前快照展开子树，`find` 仅在无有效快照时触发采集。相关取舍见 [ADR 0001](adr/0001-current-snapshot.md)、[ADR 0002](adr/0002-tree-output-and-offscreen-nodes.md) 和 [ADR 0003](adr/0003-preserve-ui-node-structure.md)。
+[快照生命周期](architecture/ui-snapshot.md#6-引用与快照生命周期)由 `SnapshotStore` 管理。`tree`、`tree @ref` 和 `find` 每次查询当前完整界面，只有全局 `tree` 和操作后界面参与[基线更新](architecture/live-node-queries.md)。节点保留规则见 [ADR 0002](adr/0002-tree-output-and-offscreen-nodes.md) 和 [ADR 0003](adr/0003-preserve-ui-node-structure.md)。
 
 静态检查、代码生成校验、分层/能力规则与各端自动化测试入口见 [AGENTS.md](../AGENTS.md) 与 [CI 配置](../.github/workflows/ci.yml)。补充说明：
 

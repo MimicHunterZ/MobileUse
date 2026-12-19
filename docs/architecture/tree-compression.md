@@ -9,7 +9,7 @@
 | 环节 | 责任与入口 |
 |---|---|
 | SDK 采集 | [快照内核](ui-snapshot.md)和 [Flutter 采集器](flutter.md)组装已构建节点，提供动作、状态、角色、几何、挂载及遮挡证据。节点字段见 [RawNode](../../protocol/schema/ui.ts)。 |
-| 冻结与查询 | [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 刷新时请求包含隐藏节点的树。[SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts) 发布快照时先按全量、不限深保存 JSON。按引用查询从当前完整树选根，沿用编号、快照 ID 和文件路径。 |
+| 冻结与查询 | [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 刷新时请求包含隐藏节点的树。[SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts) 发布快照时先按全量、不限深保存 JSON。按引用查询从本次完整树选根，沿用控件编号，返回新记录的编号和路径。 |
 | 结构归约 | `mused` 的 [buildDisplayTree](../../packages/mused/src/tree/tree-compression.ts#L263) 读取 `UiGetTreeResult` 及 `explicitRoot`、`full`、`depth`，输出 `DisplayNode[]`。每项包含原节点、展示子节点、计数及整层遮挡折叠标记。 |
 | 输出 | [YAML](../../packages/mused/src/tree/tree-service.ts#L171) 和 [JSON](../../packages/mused/src/tree/tree-service.ts#L217) 共用展示树。[紧凑文本](../../packages/mused/src/tree/tree-text.ts)也使用同一展示树。CLI 负责参数和输出。 |
 
@@ -147,7 +147,7 @@ Stack @4745
     FilledButton @4787 hidden
 ```
 
-在这份快照仍有效时，可用 `muse tree @4745 --full --format json` 检查该分支。普通 `tree @4746` 不会自动包含祖先和兄弟。建议的 `--layout` 入口尚未实现，独立于本轮默认归约。缺少来源证据时仍可查看原始路径，不能猜测源码层级。
+在原应用会话中，可用 `muse tree @4745 --full --format json` 检查该分支的当前内容。普通 `tree @4746` 不会自动包含祖先和兄弟。建议的 `--layout` 入口尚未实现，独立于本轮默认归约。缺少来源证据时仍可查看原始路径，不能猜测源码层级。
 
 ## 展示格式与去重
 

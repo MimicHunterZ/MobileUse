@@ -55,12 +55,12 @@ export async function executeEval(
       if (registry.resolveApp(deviceId, params.app) !== app)
         throw new RpcProtocolError("DISCONNECTED", "App changed during compilation");
       if (node && !node.isCurrent())
-        throw new RpcProtocolError("STALE_REF", "Snapshot changed during compilation");
+        throw new RpcProtocolError("STALE_REF", "Session changed during compilation");
       const request: AndroidEvalParams = {
         dex,
         thread,
         target: node
-          ? { kind: "node", generation: node.generation, localId: node.localId }
+          ? { kind: "node", localId: node.localId }
           : target
             ? { kind: "object", handle: target }
             : { kind: "unbound" },

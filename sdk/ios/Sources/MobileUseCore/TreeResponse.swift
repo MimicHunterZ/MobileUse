@@ -4,8 +4,8 @@ import Foundation
 import MobileUseProtocol
 #endif
 
-package func encodeTreeResponse(id: String, result: UiGetTreeResult) throws -> Data {
-    let estimated = Int64(max(0, result.maxLocalId ?? 0)).multipliedReportingOverflow(by: 280)
+package func encodeTreeResponse(id: String, result: UiGetTreeResult, nodeCount: Int) throws -> Data {
+    let estimated = Int64(nodeCount).multipliedReportingOverflow(by: 280)
     let clamped = estimated.overflow
         ? ProtocolConstants.maxFrameBytes
         : Int(min(estimated.partialValue, Int64(ProtocolConstants.maxFrameBytes)))

@@ -1,88 +1,118 @@
 package io.github.mimichunterz.mobileuse.core
 
+import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import java.lang.ref.WeakReference
-import java.util.UUID
 
-/**
- * Snapshot-local node numbering. A new snapshot clears every mapping and restarts at 1; within a
- * snapshot the same object (matched by identity, never `equals()`) keeps its number and newly seen
- * objects get the next one. Both directions hold weak references only, so the registry never keeps
- * a view alive. mused maps these local ids to the global `@ref` numbers shown to agents.
- *
- * Not thread-safe: call from the main thread only.
- */
-class NodeRegistry {
-    private class IdentityKey(target: Any) : WeakReference<Any>(target) {
-        private val hash = System.identityHashCode(target)
+internal class IdentityKey(target: Any) : WeakReference<Any>(target) {
+    private val hash = System.identityHashCode(target)
 
-        override fun hashCode(): Int = hash
+    override fun hashCode(): Int = hash
 
-        override fun equals(other: Any?): Boolean {
-            if (this === other) return true
-            if (other !is IdentityKey) return false
-            val mine = get() ?: return false
-            return mine === other.get()
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is IdentityKey) return false
+        val mine = get() ?: return false
+        return mine === other.get()
+    }
+}
+
+internal data class NodeKey(
+    val host: IdentityKey,
+    val provider: String?,
+    val instance: IdentityKey?,
+    val local: String?,
+) {
+    val released: Boolean get() = host.get() == null || (instance != null && instance.get() == null)
+}
+
+internal class NodeBindings(val keys: Map<Int, NodeKey>, val maxId: Int)
+
+class NodeRegistry internal constructor(previous: NodeBindings) {
+    constructor() : this(NodeBindings(emptyMap(), 0))
+
+    private val previousMax = previous.maxId
+    private val keys = HashMap<Int, NodeKey>()
+    private val ids = HashMap<NodeKey, Int>()
+    private val currentRoots = HashMap<IdentityKey, Int>()
+    private val handles = HashMap<Int, NodeHandle>()
+
+    var maxIssuedId: Int = previousMax
+        private set
+
+    init {
+        for ((id, key) in previous.keys) {
+            if (key.released) continue
+            keys[id] = key
+            ids[key] = id
         }
     }
 
-    private val idToObject = HashMap<Int, WeakReference<Any>>()
-    private val objectToId = HashMap<IdentityKey, Int>()
-    /** Keeps lightweight virtual handles alive and deduplicated by stable key within a snapshot. */
-    private data class VirtualKey(val provider: String, val host: IdentityKey, val local: Any)
-    private val virtualHandlesByKey = HashMap<VirtualKey, NodeHandle>()
-    private val virtualRoots = HashMap<Int, NodeHandle>()
-    private var nextId = 1
+    // Only identities survive a capture. Handles may own an entire framework source table.
+    internal fun bindings() = NodeBindings(keys.toMap(), maxIssuedId)
 
-    val hasSnapshot: Boolean get() = generation.isNotEmpty()
+    val currentSize: Int get() = currentRoots.size + handles.size
 
-    @Volatile
-    var generation: String = ""
-        private set
-
-    fun beginSnapshot() {
-        // A new connection can issue the same local ids as the previous one.
-        generation = UUID.randomUUID().toString()
-        idToObject.clear()
-        objectToId.clear()
-        virtualHandlesByKey.clear()
-        virtualRoots.clear()
-        nextId = 1
+    private fun assign(key: NodeKey): Int = ids.getOrPut(key) {
+        if (maxIssuedId == Int.MAX_VALUE) {
+            throw MobileUseException(ErrorCode.INTERNAL, "Node id space exhausted")
+        }
+        val id = ++maxIssuedId
+        keys[id] = key
+        id
     }
 
-    /** Returns the object's number in the current snapshot, assigning the next one if unseen. */
     fun idFor(target: Any): Int {
-        if (!hasSnapshot) beginSnapshot()
-        val key = IdentityKey(target)
-        objectToId[key]?.let { return it }
-        val assigned = nextId++
-        objectToId[key] = assigned
-        idToObject[assigned] = WeakReference(target)
-        return assigned
+        val host = IdentityKey(target)
+        return currentRoots.getOrPut(host) { assign(NodeKey(host, null, null, null)) }
     }
-
-    val maxIssuedId: Int get() = nextId - 1
-
-    fun idForVirtualRoot(host: Any, handle: NodeHandle): Int =
-        idFor(host).also { virtualRoots[it] = handle }
 
     fun idForVirtual(provider: String, host: Any, localKey: String, handleFactory: () -> NodeHandle): Int =
-        registerVirtual(VirtualKey(provider, IdentityKey(host), localKey), handleFactory)
+        register(NodeKey(IdentityKey(host), provider, null, localKey), handleFactory)
 
-    fun idForAdapterChild(host: Any, child: Any, handleFactory: () -> NodeHandle): Int =
-        registerVirtual(VirtualKey("adapter", IdentityKey(host), IdentityKey(child)), handleFactory)
-
-    private fun registerVirtual(virtualKey: VirtualKey, handleFactory: () -> NodeHandle): Int {
-        if (!hasSnapshot) beginSnapshot()
-        val handle = virtualHandlesByKey.getOrPut(virtualKey, handleFactory)
-        return idFor(handle)
+    fun idForVirtualObject(
+        provider: String,
+        host: Any,
+        instance: Any,
+        localKey: String?,
+        isRoot: Boolean,
+        handleFactory: () -> NodeHandle,
+    ): Int {
+        val key = NodeKey(IdentityKey(host), provider, IdentityKey(instance), localKey)
+        val id = register(key, handleFactory)
+        if (isRoot) currentRoots[key.host] = id
+        return id
     }
 
-    /** Returns the object's existing number in the current snapshot without assigning a new one. */
-    fun existingIdFor(target: Any): Int? {
-        if (!hasSnapshot) return null
-        return objectToId[IdentityKey(target)]
+    private fun register(key: NodeKey, handleFactory: () -> NodeHandle): Int {
+        val id = assign(key)
+        handles.getOrPut(id, handleFactory)
+        return id
     }
 
-    /** Returns the object numbered [id] in the current snapshot, or null if unknown or collected. */
-    fun resolve(id: Int): Any? = virtualRoots[id] ?: idToObject[id]?.get()
+    fun retainVirtualKeys(provider: String, host: Any, localKeys: Set<String>) {
+        val entries = keys.iterator()
+        while (entries.hasNext()) {
+            val (id, key) = entries.next()
+            if (key.provider != provider || key.host.get() !== host || key.instance != null || key.local in localKeys) continue
+            entries.remove()
+            ids.remove(key)
+            handles.remove(id)
+        }
+    }
+
+    fun existingIdFor(target: Any): Int? = currentRoots[IdentityKey(target)]
+
+    fun requireKnown(id: Int) {
+        if (id > previousMax || keys[id]?.released != false) {
+            throw MobileUseException(ErrorCode.STALE_REF, "Node was released or is unknown to this session")
+        }
+    }
+
+    fun isVirtual(id: Int): Boolean = keys[id]?.provider != null
+
+    fun resolve(id: Int): Any? {
+        val key = keys[id] ?: return null
+        if (key.released) return null
+        return if (key.provider == null) key.host.get() else handles[id]
+    }
 }

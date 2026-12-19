@@ -239,7 +239,7 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
   {
     args: ["longpress", "@42"],
     params: { action: "longpress", target: { ref: 42 }, durationMs: 1000 },
-    receipt: { snapshotId: "snap_01", target: "@42" },
+    receipt: { target: "@42" },
   },
   {
     args: ["drag", "@12", "@25"],
@@ -251,7 +251,7 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
       durationMs: 300,
       pauseMs: 0,
     },
-    receipt: { target: "@12", endTarget: "@25", snapshotId: "snap_01", end: { x: 80, y: 40 } },
+    receipt: { target: "@12", endTarget: "@25", end: { x: 80, y: 40 } },
   },
   {
     args: ["drag", "12,34", "@25", "--hold", "800", "--duration", "400", "--pause", "300"],
@@ -263,7 +263,7 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
       durationMs: 400,
       pauseMs: 300,
     },
-    receipt: { endTarget: "@25", snapshotId: "snap_01", end: { x: 80, y: 40 } },
+    receipt: { endTarget: "@25", end: { x: 80, y: 40 } },
   },
   {
     args: ["drag", "@12", "down", "--distance", "0.2"],
@@ -276,7 +276,7 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
       durationMs: 300,
       pauseMs: 0,
     },
-    receipt: { target: "@12", snapshotId: "snap_01", end: { x: 12, y: 54 } },
+    receipt: { target: "@12", end: { x: 12, y: 54 } },
   },
   {
     args: ["swipe", "up", "--distance", "0.35"],

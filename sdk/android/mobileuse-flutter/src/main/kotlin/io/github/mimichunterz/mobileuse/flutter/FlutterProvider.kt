@@ -45,17 +45,33 @@ private class Mount : View.OnAttachStateChangeListener, FlutterView.FlutterEngin
     override fun onFlutterEngineDetachedFromFlutterView() { generation++ }
 }
 
-private class FlutterNodeHandle(
+private class FlutterAttachment(
     host: FlutterView,
+    engine: FlutterEngine,
     private val mount: Mount,
+) {
+    private val hostRef = WeakReference(host)
+    private val engineRef = WeakReference(engine)
+    private val generation = mount.generation
+    val isolateId = engine.dartExecutor.isolateServiceId
+    val host: FlutterView? get() = hostRef.get()
+
+    fun isCurrent(): Boolean {
+        val view = host ?: return false
+        val engine = engineRef.get() ?: return false
+        return view.isAttachedToWindow && view.attachedFlutterEngine === engine &&
+            mount.generation == generation && engine.dartExecutor.isolateServiceId == isolateId
+    }
+}
+
+private class FlutterNodeHandle(
+    private val attachment: FlutterAttachment,
     private val sources: FlutterSources,
     private val id: Int,
 ) : SourceLocatedHandle {
-    private val hostRef = WeakReference(host)
-    private val generation = mount.generation
     override fun locate(checkActive: () -> Unit) = sources.locate(id, checkActive)
-    override val target: FlutterView? get() = hostRef.get()
-    override fun isAlive() = mount.generation == generation && target?.isAttachedToWindow == true
+    override val target: FlutterView? get() = attachment.host
+    override fun isAlive() = attachment.isCurrent()
 }
 
 public class FlutterProvider : NodeProvider {
@@ -68,14 +84,13 @@ public class FlutterProvider : NodeProvider {
     override fun snapshot(mount: Any, ctx: SnapshotContext, traversal: TraversalContext): RawNode {
         val host = mount as FlutterView
         val engine = checkNotNull(host.attachedFlutterEngine)
-        val attachment = mounts.getOrPut(host) {
+        val tracker = mounts.getOrPut(host) {
             Mount().also {
                 host.addOnAttachStateChangeListener(it)
                 host.addFlutterEngineAttachmentListener(it)
             }
         }
-        val generation = attachment.generation
-        val isolateId = engine.dartExecutor.isolateServiceId
+        val attachment = FlutterAttachment(host, engine, tracker)
         val geometry = ViewGeometry.at(host)
         val current = traversal.copy(
             clipRect = traversal.clipRect.intersect(geometry.bounds),
@@ -102,16 +117,15 @@ public class FlutterProvider : NodeProvider {
                 trace.measureMetric("flutterDecode") { decodeTree(raw, checkActive) }
             },
         ) { snapshot ->
-            if (!ctx.isActive() || !host.isAttachedToWindow || host.attachedFlutterEngine !== engine ||
-                attachment.generation != generation || engine.dartExecutor.isolateServiceId != isolateId
-            ) {
+            if (!ctx.isActive() || !attachment.isCurrent() || attachment.isolateId != snapshot.isolateId) {
                 throw MobileUseException(ErrorCode.TIMEOUT, "Flutter host changed during capture")
             }
             trace.withOwner(PerfKeys.providerOwner(id)) {
                 trace.measureOwnerMetric("flutterMerge") {
+                    ctx.registry.retainVirtualKeys(id, host, snapshot.liveKeys)
                     mergeRoots(engine, geometry, current, ctx, snapshot.roots, children) { localId ->
-                        ctx.registry.idForVirtual(id, host, localId.toString()) {
-                            FlutterNodeHandle(host, attachment, snapshot.sources, localId)
+                        ctx.registry.idForVirtual(id, host, snapshot.elementKeys[localId - 1]) {
+                            FlutterNodeHandle(attachment, snapshot.sources, localId)
                         }
                     }
                 }

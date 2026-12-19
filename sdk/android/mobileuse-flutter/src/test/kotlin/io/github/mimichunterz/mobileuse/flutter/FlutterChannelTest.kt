@@ -1,6 +1,7 @@
 package io.github.mimichunterz.mobileuse.flutter
 
 import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
+import io.github.mimichunterz.mobileuse.protocol.FlutterElementTable
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
@@ -19,12 +20,15 @@ import io.github.mimichunterz.mobileuse.protocol.Rect
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 
 class FlutterChannelTest {
     private val disabled = FlutterSourceTable(emptyList(), emptyList(), emptyList())
 
-    private fun payload(node: JsonObject, sources: FlutterSourceTable) = JsonCodec.stringify(
-        JsonObject(mapOf("nodes" to JsonArray(listOf(node)), "sources" to sources.toJson())),
+    private fun elements(vararg ids: Int) = FlutterElementTable("isolates/1", 0, ids.toList(), emptyList())
+
+    private fun payload(node: JsonObject, sources: FlutterSourceTable, elements: FlutterElementTable) = JsonCodec.stringify(
+        JsonObject(mapOf("nodes" to JsonArray(listOf(node)), "sources" to sources.toJson(), "elements" to elements.toJson())),
     )
 
     private val root = RawNode(
@@ -48,7 +52,7 @@ class FlutterChannelTest {
         )
         val blocker = root.copy(id = 3, className = "flutter.AbsorbPointer", simpleName = "AbsorbPointer")
         val tree = root.copy(children = listOf(target, blocker))
-        val json = payload(tree.toJson(), disabled)
+        val json = payload(tree.toJson(), disabled, elements(9, 5, 1))
         val snapshot = decodeTree(json) {}
         assertEquals(tree, snapshot.roots.single())
         assertEquals(LocationUnavailable("Flutter widget creation tracking is disabled"), snapshot.sources.locate(1) {})
@@ -62,7 +66,8 @@ class FlutterChannelTest {
             listOf(FlutterSourceSite(0, 15, 8, "Card", true), FlutterSourceSite(1, 20, 9, "InkWell", false)),
             listOf(1, 1, 2, 2),
         )
-        val snapshot = decodeTree(payload(tree.toJson(), table)) {}
+        val elements = elements(100, 80, 70, 60)
+        val snapshot = decodeTree(payload(tree.toJson(), table, elements)) {}
         assertEquals(
             FlutterLocation(listOf(
                 FlutterCallSite("framework.dart", 20, 9, "InkWell", false, 0),
@@ -72,7 +77,36 @@ class FlutterChannelTest {
             snapshot.sources.locate(4) {},
         )
         for (ids in listOf(listOf(1), listOf(1, 2, 3, 4), listOf(1, -1, 0, 0))) {
-            assertFailsWith<ProtocolDecodeException> { decodeTree(payload(tree.toJson(), table.copy(byNode = ids))) {} }
+            assertFailsWith<ProtocolDecodeException> { decodeTree(payload(tree.toJson(), table.copy(byNode = ids), elements)) {} }
+        }
+    }
+
+    @Test
+    fun `element keys follow identities across reorder and separate isolates and views`() {
+        val tree = root.copy(children = listOf(root.copy(id = 2), root.copy(id = 3))).toJson()
+        fun read(table: FlutterElementTable) = decodeTree(payload(tree, disabled, table)) {}
+        val original = read(elements(10, 20, 30))
+        val moved = read(elements(10, 30, 20).copy(retained = listOf(40)))
+        assertEquals(original.elementKeys[1], moved.elementKeys[2])
+        assertEquals(original.elementKeys[2], moved.elementKeys[1])
+        assertEquals(4, moved.liveKeys.size)
+        val replaced = read(elements(10, 40, 30))
+        assertNotEquals(original.elementKeys[1], replaced.elementKeys[1])
+        assertEquals(original.liveKeys + replaced.elementKeys[1], moved.liveKeys)
+        for (table in listOf(elements(10, 20, 30).copy(isolateId = "isolates/2"), elements(10, 20, 30).copy(viewId = 1))) {
+            assertEquals(emptySet(), read(table).liveKeys.intersect(original.liveKeys))
+        }
+    }
+
+    @Test
+    fun `decodeTree rejects ambiguous and incomplete element tables`() {
+        val tree = root.copy(children = listOf(root.copy(id = 2))).toJson()
+        for (table in listOf(
+            elements(1), elements(1, 2, 3), elements(1, 1), elements(0, 2),
+            elements(1, 2).copy(isolateId = ""), elements(1, 2).copy(viewId = -1),
+            elements(1, 2).copy(retained = listOf(2)), elements(1, 2).copy(retained = listOf(-1)),
+        )) {
+            assertFailsWith<ProtocolDecodeException> { decodeTree(payload(tree, disabled, table)) {} }
         }
     }
 
@@ -93,7 +127,7 @@ class FlutterChannelTest {
         )
         for ((key, value) in invalidFields) {
             val node = JsonObject(fields + (key to value))
-            val json = payload(node, disabled)
+            val json = payload(node, disabled, elements(1))
             assertFailsWith<ProtocolDecodeException>("$key=$value") { decodeTree(json) {} }
         }
     }

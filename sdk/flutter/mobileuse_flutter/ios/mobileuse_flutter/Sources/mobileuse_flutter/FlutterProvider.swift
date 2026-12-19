@@ -8,13 +8,37 @@ import MobileUseFlutterObjC
 import UIKit
 
 @MainActor
+private final class FlutterAttachment {
+    private(set) weak var host: UIView?
+    private weak var controller: FlutterViewController?
+    private weak var engine: FlutterEngine?
+    private let token: NSObject
+    let isolateId: String?
+
+    init(host: UIView, controller: FlutterViewController, engine: FlutterEngine) {
+        self.host = host
+        self.controller = controller
+        self.engine = engine
+        token = MobileUseFlutterMountToken(host, engine)
+        isolateId = engine.isolateId
+    }
+
+    var isCurrent: Bool {
+        guard let host, let controller, let engine else { return false }
+        return host.window != nil && host.next === controller && controller.viewIfLoaded === host &&
+            engine.viewController === controller && controller.engine === engine &&
+            engine.isolateId == isolateId && token === MobileUseFlutterMountToken(host, engine)
+    }
+}
+
+@MainActor
 private final class FlutterNodeHandle: SourceLocatedHandle {
-    private weak var host: UIView?
+    private let attachment: FlutterAttachment
     private let sources: FlutterSources
     private let id: Int
 
-    init(host: UIView, sources: FlutterSources, id: Int) {
-        self.host = host
+    init(attachment: FlutterAttachment, sources: FlutterSources, id: Int) {
+        self.attachment = attachment
         self.sources = sources
         self.id = id
     }
@@ -24,11 +48,11 @@ private final class FlutterNodeHandle: SourceLocatedHandle {
     }
 
     var isAlive: Bool {
-        host?.window != nil
+        attachment.isCurrent
     }
 
     var target: AnyObject? {
-        host
+        attachment.host
     }
 }
 
@@ -55,8 +79,7 @@ final class FlutterProvider: NodeProvider {
             return nil
         }
         let engine = controller.engine
-        let isolateID = engine.isolateId
-        let attachment = MobileUseFlutterMountToken(host, engine)
+        let attachment = FlutterAttachment(host: host, controller: controller, engine: engine)
         let plugin = engine.valuePublished(byPlugin: MobileUsePlugin.pluginKey) as? MobileUsePlugin
         if let plugin, !plugin.ready {
             throw CaptureError(.notFound, "Flutter snapshot channel not ready")
@@ -87,14 +110,11 @@ final class FlutterProvider: NodeProvider {
             try FlutterSnapshotDecoder.decode(from: Data(json.utf8), includeHidden: includeHidden)
         }, merge: { snapshot in
             let roots = snapshot.roots
-            guard ctx.isActive(),
-                  engine.isolateId == isolateID, host.window != nil,
-                  attachment === MobileUseFlutterMountToken(host, engine),
-                  host.next === controller, controller.viewIfLoaded === host,
-                  engine.viewController === controller, controller.engine === engine else {
+            guard ctx.isActive(), attachment.isCurrent, attachment.isolateId == snapshot.isolateId else {
                 throw CaptureError(.timeout, "Flutter host changed during capture")
             }
 
+            ctx.registry.retainVirtualKeys(provider: self.id, host: host, localKeys: snapshot.liveKeys)
             var nodes: [Int: (id: Int, node: RawNode)] = [:]
             var registerStack = Array(roots.reversed())
             while let node = registerStack.popLast() {
@@ -102,9 +122,9 @@ final class FlutterProvider: NodeProvider {
                 let assigned = ctx.registry.idForVirtual(
                     provider: self.id,
                     host: host,
-                    localKey: String(node.id)
+                    localKey: snapshot.elementKeys[node.id - 1]
                 ) {
-                    FlutterNodeHandle(host: host, sources: snapshot.sources, id: node.id)
+                    FlutterNodeHandle(attachment: attachment, sources: snapshot.sources, id: node.id)
                 }
                 nodes[node.id] = (assigned, node)
                 if let children = node.children, !children.isEmpty {

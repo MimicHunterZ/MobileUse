@@ -19,7 +19,7 @@ import {
   type RpcRequest,
   validateSchema,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { RpcConnection, RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
 import { MUSED_VERSION } from "./client.ts";
 import { AdbBackend, type DeviceDiscoveryBackend } from "./discovery/adb-backend.ts";
 import { SimctlBackend } from "./discovery/simctl-backend.ts";
@@ -27,7 +27,7 @@ import { parseDurationMs } from "./duration.ts";
 import { executeEval } from "./eval/execute.ts";
 import { bindDeviceInput } from "./input/input-dispatch.ts";
 import { InputRouter } from "./input/input-router.ts";
-import { SnapshotResolver } from "./input/snapshot-resolver.ts";
+import { LiveResolver } from "./input/live-resolver.ts";
 import { LockManager } from "./lock-manager.ts";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
 import { AppLink } from "./session/app-link.ts";
@@ -42,6 +42,7 @@ type DaemonHandlers = {
     params: DaemonParams<M>,
     timeoutMs: number,
     signal: AbortSignal,
+    reply: RpcReplyOptions,
   ) => Promise<DaemonResult<M>>;
 };
 
@@ -91,7 +92,8 @@ export class MusedServer {
     this.snapshotQuery = new SnapshotQuery(this.locks, this.registry, this.appLink);
     this.input = bindDeviceInput(
       this.locks,
-      new InputRouter(this.registry, this.appLink, new SnapshotResolver(this.registry)),
+      new InputRouter(this.registry, this.appLink, new LiveResolver(this.registry)),
+      this.registry,
       backend.input,
       simulators?.input,
     );
@@ -172,12 +174,12 @@ export class MusedServer {
     });
     this.cliConnections.add(conn);
 
-    conn.onRequest((req, signal) => {
+    conn.onRequest((req, signal, reply) => {
       const method = daemonMethods.find((name) => name === req.method);
       if (method === undefined) {
         throw new RpcProtocolError("UNSUPPORTED", `Unknown mused method: ${req.method}`);
       }
-      return this.dispatchCliRequest(method, req, signal) as Promise<JsonValue>;
+      return this.dispatchCliRequest(method, req, signal, reply) as Promise<JsonValue>;
     });
   }
 
@@ -185,6 +187,7 @@ export class MusedServer {
     method: M,
     req: RpcRequest,
     signal: AbortSignal,
+    reply: RpcReplyOptions,
   ): Promise<DaemonResult<M>> {
     const checked = validateSchema<DaemonParams<M>>(
       daemonContracts[method].params,
@@ -205,6 +208,7 @@ export class MusedServer {
       checked.value,
       req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
       signal,
+      reply,
     );
   }
 
@@ -284,12 +288,12 @@ export class MusedServer {
       return { locks: this.locks.list() };
     },
 
-    [DaemonMethod.TREE_GET]: (params, timeoutMs, signal) =>
-      this.snapshotQuery.tree(params, timeoutMs, signal),
+    [DaemonMethod.TREE_GET]: (params, timeoutMs, signal, reply) =>
+      this.snapshotQuery.tree(params, timeoutMs, signal, reply),
 
-    [DaemonMethod.INPUT]: async (params, timeoutMs, signal) => {
+    [DaemonMethod.INPUT]: async (params, timeoutMs, signal, reply) => {
       try {
-        return await this.input(params, timeoutMs, signal);
+        return await this.input(params, timeoutMs, signal, reply);
       } catch (error) {
         // The RPC layer discards replies once the caller has cancelled or disconnected.
         if (

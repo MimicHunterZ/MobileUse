@@ -4,7 +4,7 @@
 package io.github.mimichunterz.mobileuse.protocol
 
 public object ProtocolConstants {
-    public const val PROTOCOL_VERSION: Int = 1
+    public const val PROTOCOL_VERSION: Int = 2
     public const val MAX_FRAME_BYTES: Int = 16777216
     public const val IOS_SIMULATOR_PORT_START: Int = 27100
     public const val IOS_SIMULATOR_PORT_END: Int = 27119
@@ -689,14 +689,12 @@ public data object EvalUnbound : EvalTarget {
 }
 
 public data class EvalNode(
-    public val generation: String,
     public val localId: Int
 ) : EvalTarget {
     public val kind: String = "node"
     public override fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("node")
-        map["generation"] = JsonString(generation)
         map["localId"] = JsonNumber.of(localId)
         return JsonObject(map)
     }
@@ -709,7 +707,6 @@ public data class EvalNode(
                 throw ProtocolDecodeException("Expected EvalNode.kind == 'node', got '$actualKind'")
             }
             return EvalNode(
-                generation = JsonCodec.asString(obj.require("generation", "EvalNode"), "EvalNode.generation"),
                 localId = JsonCodec.asInt(obj.require("localId", "EvalNode"), "EvalNode.localId")
             )
         }
@@ -926,6 +923,34 @@ public data class FlutterCallSite(
     }
 }
 
+public data class FlutterElementTable(
+    public val isolateId: String,
+    public val viewId: Int,
+    public val byNode: List<Int>,
+    public val retained: List<Int>
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["isolateId"] = JsonString(isolateId)
+        map["viewId"] = JsonNumber.of(viewId)
+        map["byNode"] = JsonArray(byNode.map { item -> JsonNumber.of(item) })
+        map["retained"] = JsonArray(retained.map { item -> JsonNumber.of(item) })
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): FlutterElementTable {
+            val obj = JsonCodec.asObject(value, "FlutterElementTable")
+            return FlutterElementTable(
+                isolateId = JsonCodec.asString(obj.require("isolateId", "FlutterElementTable"), "FlutterElementTable.isolateId"),
+                viewId = JsonCodec.asInt(obj.require("viewId", "FlutterElementTable"), "FlutterElementTable.viewId"),
+                byNode = JsonCodec.asArray(obj.require("byNode", "FlutterElementTable"), "FlutterElementTable.byNode").items.map { item -> JsonCodec.asInt(item, "FlutterElementTable.byNode[]") },
+                retained = JsonCodec.asArray(obj.require("retained", "FlutterElementTable"), "FlutterElementTable.retained").items.map { item -> JsonCodec.asInt(item, "FlutterElementTable.retained[]") }
+            )
+        }
+    }
+}
+
 public data class FlutterSourceSite(
     public val fileIndex: Int,
     public val line: Int,
@@ -1011,12 +1036,10 @@ public data class SwiftUICallSite(
 }
 
 public data class UiLocateParams(
-    public val generation: String,
     public val localId: Int
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
-        map["generation"] = JsonString(generation)
         map["localId"] = JsonNumber.of(localId)
         return JsonObject(map)
     }
@@ -1025,7 +1048,6 @@ public data class UiLocateParams(
         public fun fromJson(value: JsonValue): UiLocateParams {
             val obj = JsonCodec.asObject(value, "UiLocateParams")
             return UiLocateParams(
-                generation = JsonCodec.asString(obj.require("generation", "UiLocateParams"), "UiLocateParams.generation"),
                 localId = JsonCodec.asInt(obj.require("localId", "UiLocateParams"), "UiLocateParams.localId")
             )
         }
@@ -2088,11 +2110,15 @@ public data class PageNode(
 }
 
 public data class UiGetTreeParams(
-    public val includeHidden: Boolean? = null
+    public val includeHidden: Boolean? = null,
+    public val afterInput: Boolean? = null,
+    public val targetIds: List<Int>? = null
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         includeHidden?.let { map["includeHidden"] = JsonBool(it) }
+        afterInput?.let { map["afterInput"] = JsonBool(it) }
+        targetIds?.let { map["targetIds"] = JsonArray(it.map { item -> JsonNumber.of(item) }) }
         return JsonObject(map)
     }
 
@@ -2100,7 +2126,9 @@ public data class UiGetTreeParams(
         public fun fromJson(value: JsonValue): UiGetTreeParams {
             val obj = JsonCodec.asObject(value, "UiGetTreeParams")
             return UiGetTreeParams(
-                includeHidden = obj.entries["includeHidden"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.includeHidden") }
+                includeHidden = obj.entries["includeHidden"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.includeHidden") },
+                afterInput = obj.entries["afterInput"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.afterInput") },
+                targetIds = obj.entries["targetIds"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "UiGetTreeParams.targetIds").items.map { item -> JsonCodec.asInt(item, "UiGetTreeParams.targetIds[]") } }
             )
         }
     }
@@ -2108,7 +2136,6 @@ public data class UiGetTreeParams(
 
 public data class UiGetTreeResult(
     public val screen: ScreenInfo,
-    public val generation: String? = null,
     public val maxLocalId: Int? = null,
     public val roots: List<RawNode>,
     public val pages: List<PageNode>? = null,
@@ -2117,7 +2144,6 @@ public data class UiGetTreeResult(
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["screen"] = screen.toJson()
-        generation?.let { map["generation"] = JsonString(it) }
         maxLocalId?.let { map["maxLocalId"] = JsonNumber.of(it) }
         map["roots"] = JsonArray(roots.map { item -> item.toJson() })
         pages?.let { map["pages"] = JsonArray(it.map { item -> item.toJson() }) }
@@ -2128,10 +2154,6 @@ public data class UiGetTreeResult(
     public fun writeJson(writer: JsonStreamWriter) {
         writer.raw("{\"screen\":")
         this.screen.writeJson(writer)
-        this.generation?.let { value ->
-            writer.raw(",\"generation\":")
-            writer.string(value)
-        }
         this.maxLocalId?.let { value ->
             writer.raw(",\"maxLocalId\":")
             writer.int(value)
@@ -2158,7 +2180,6 @@ public data class UiGetTreeResult(
             val obj = JsonCodec.asObject(value, "UiGetTreeResult")
             return UiGetTreeResult(
                 screen = ScreenInfo.fromJson(obj.require("screen", "UiGetTreeResult")),
-                generation = obj.entries["generation"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "UiGetTreeResult.generation") },
                 maxLocalId = obj.entries["maxLocalId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "UiGetTreeResult.maxLocalId") },
                 roots = JsonCodec.asArray(obj.require("roots", "UiGetTreeResult"), "UiGetTreeResult.roots").items.map { item -> RawNode.fromJson(item) },
                 pages = obj.entries["pages"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "UiGetTreeResult.pages").items.map { item -> PageNode.fromJson(item) } },

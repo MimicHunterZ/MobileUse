@@ -46,14 +46,14 @@ tag.javaClass.getDeclaredField("label").apply { isAccessible = true }.get(tag)
 | 目标 | `self` | 默认线程 |
 |---|---|---|
 | 省略 | `null`，无需快照 | `worker` |
-| `@ref` | 当前快照指向的实例。View 需要仍挂载，Compose 提供对应的 `LayoutInfo`，适配器子节点提供子对象，页面引用提供仍存活的 Activity 或 Fragment | `main` |
+| `@ref` | 原 SDK 会话绑定的实例。View 需要仍挂载，Compose 提供对应的 `LayoutInfo`，适配器子节点提供子对象，页面引用提供仍存活的 Activity 或 Fragment | `main` |
 | `obj_…` | 同一 SDK 连接中先前返回的对象 | `main` |
 
-`--thread main|worker` 显式选择线程。访问 UI 用主线程，耗时计算用工作线程。解析节点时在主线程检查代次和实例，切到工作线程后界面仍可能变化。无对应 Android 实例的虚拟节点返回 `UNSUPPORTED`。实例被回收、节点过期或句柄所属会话已结束时返回 `STALE_REF`。显式绑定失败不会运行片段。
+`--thread main|worker` 显式选择线程。访问 UI 用主线程，耗时计算用工作线程。解析节点时在主线程检查会话和实例，切到工作线程后界面仍可能变化。无对应 Android 实例的虚拟节点返回 `UNSUPPORTED`。原控件仍存活但暂时离开界面时返回 `NOT_HITTABLE`。实例已回收或所属会话已结束时返回 `STALE_REF`。显式绑定失败不会运行片段。
 
 `data.thread` 记录所选线程，有目标时 `data.target` 保留原标识。布尔、字符串、字符和常规数值直接返回，`Unit` 和空值返回 `null`。超出 JavaScript 安全整数范围的 `Long` 和非有限浮点数以字符串保留。数组和集合返回数组。映射的键都是字符串且文本互不重复时返回对象，其余映射返回键值对数组。普通对象和循环引用返回 `handle` 与 `type`，嵌套结果也适用。
 
-句柄只保留弱引用。刷新快照不影响仍存活的普通对象，断连即失效。修改控件后，`tree @ref` 和 `find` 仍读取旧记录。执行无引用的 `tree` 才能看到新快照，请使用新编号。控件复用后的业务身份见 [#55](https://github.com/MimicHunterZ/MobileUse/issues/55)。
+句柄只保留弱引用。刷新快照不影响仍存活的普通对象，断连即失效。修改控件后，可用 `tree @ref` 或 `find` 查看当前界面。控件复用后的业务身份见 [#55](https://github.com/MimicHunterZ/MobileUse/issues/55)。
 
 ## 失败与取消
 

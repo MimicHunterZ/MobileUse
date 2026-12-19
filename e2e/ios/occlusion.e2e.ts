@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { type Item, type Json, one, ref, run, same, walk } from "./fixture.ts";
+import { type Item, type Json, one, ref, refreshed, run, walk } from "./fixture.ts";
 
 test("UIKit hit testing and SwiftUI partial occlusion", () =>
   run("Occlusion", [], async ({ advance, capture, query, expand }) => {
@@ -154,7 +154,7 @@ test("UIKit hit testing and SwiftUI partial occlusion", () =>
         }
       }
       const result = query("find", "--id", "center");
-      same(view, result);
+      refreshed(view, result);
       assert.equal(one<Json>(result.matches).ref, ref(tag("center")));
       expand(view, tag("center"));
       expand(view, byId(evidence(tag("center")).blockers[0].byId));

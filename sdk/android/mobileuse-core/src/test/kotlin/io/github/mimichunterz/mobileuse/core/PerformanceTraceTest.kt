@@ -221,7 +221,6 @@ class PerformanceTraceTest {
             val clock = StepClock(10_000L)
             val trace = PerformanceTrace("req-defer", 9_900L, clock::now)
             val registry = NodeRegistry()
-            registry.beginSnapshot()
             val ctx = SnapshotContext(registry, true, trace) { true }
 
             trace.withOwner(PerfKeys.OWNER_VIEW) {
@@ -307,7 +306,6 @@ class PerformanceTraceTest {
         withCapturedPerf(true) { lines ->
             val clock = StepClock(0L)
             val registry = NodeRegistry()
-            registry.beginSnapshot()
             for (stage in listOf("fetch", "queue")) {
                 val trace = PerformanceTrace(stage, clock.now(), clock::now)
                 val ctx = SnapshotContext(registry, true, trace) { true }
@@ -500,10 +498,9 @@ class PerformanceTraceTest {
     }
 
     @Test
-    fun retainsIssuedIdsAcrossFailedMergesAndSnapshotReplacement() = runBlocking {
+    fun retainsIssuedIdsAcrossFailedMerges() = runBlocking {
         withCapturedPerf(true) { lines ->
             val registry = NodeRegistry()
-            registry.beginSnapshot()
             val perf = PerformanceContext("failed", System.nanoTime(), 0L)
             val trace = PerformanceTrace("failed", System.nanoTime())
             val ctx = SnapshotContext(registry, true, trace) { true }
@@ -518,7 +515,6 @@ class PerformanceTraceTest {
                 })
             })
             assertFailsWith<MobileUseException> { ctx.drainPendingOn { it() } }
-            registry.beginSnapshot()
             ctx.recordMaxLocalId()
             perf.recordCapture(trace, perf.receivedAtNs, ctx.maxLocalId)
             perf.emitRpc(PerfRpcStatus.TIMEOUT, 0L)

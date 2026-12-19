@@ -10,11 +10,11 @@ final class SimulatorSession: @unchecked Sendable {
 
     private struct Reply: Sendable {
         let data: Data
-        let locate: Locate?
+        let base: NodeRegistry?
+        let updated: NodeRegistry?
     }
 
-    private var captureToken: UUID?
-    private var snapshot: (generation: String, locate: Locate)?
+    private var registry: NodeRegistry?
 
     private struct PendingRequest {
         let token: UUID
@@ -171,35 +171,30 @@ final class SimulatorSession: @unchecked Sendable {
             return try reject(.invalidArgs, "Invalid timeout")
         }
         let token = UUID()
-        let operation: @Sendable () async throws -> Reply
         guard let getTree else {
             return try reject(.unsupported, "UI unavailable")
         }
+        let options: UiGetTreeParams
+        let locateId: Int?
+        let validIds = 1...Int(Int32.max)
         switch request.method {
         case ProtocolMethods.uiGetTree:
-            guard let options = try Self.decode(UiGetTreeParams.self, params) else {
+            guard let query = try Self.decode(UiGetTreeParams.self, params),
+                  query.targetIds.map({ !$0.isEmpty && $0.allSatisfy(validIds.contains) }) ?? true else {
                 return try reject(.invalidArgs, "Invalid tree request")
             }
-            snapshot = nil
-            captureToken = token
-            operation = { try await Self.capture(id, options, getTree) }
+            options = query
+            locateId = nil
         case ProtocolMethods.uiLocate:
-            guard let query = try Self.decode(UiLocateParams.self, params),
-                  !query.generation.isEmpty, (1...Int(Int32.max)).contains(query.localId) else {
+            guard let query = try Self.decode(UiLocateParams.self, params), validIds.contains(query.localId) else {
                 return try reject(.invalidArgs, "Invalid locate request")
             }
-            guard let snapshot, snapshot.generation == query.generation else {
-                return try reject(.staleRef, "Snapshot expired")
-            }
-            operation = {
-                let location = try await snapshot.locate(query.localId)
-                let result = try JSONDecoder().decode(JsonValue.self, from: JSONEncoder().encode(location))
-                let response = RpcSuccessResponse(id: id, result: result)
-                return Reply(data: try JSONEncoder().encode(response), locate: nil)
-            }
+            options = UiGetTreeParams(includeHidden: true, targetIds: [query.localId])
+            locateId = query.localId
         default:
             return try reject(.unsupported, "Unsupported method: \(request.method)")
         }
+        let base = registry
         #if MOBILEUSE_PERFORMANCE
         let decodeNs = DispatchTime.now().uptimeNanoseconds - decodeStarted
         #endif
@@ -208,7 +203,7 @@ final class SimulatorSession: @unchecked Sendable {
             let response: Result<Reply, CaptureError>
             do {
                 try Task.checkCancellation()
-                response = .success(try await operation())
+                response = .success(try await Self.capture(id, options, locateId, base, getTree))
             } catch let error as CaptureError {
                 response = .failure(error)
             } catch {
@@ -229,22 +224,44 @@ final class SimulatorSession: @unchecked Sendable {
         }
     }
 
-    private static func capture(_ id: String, _ options: UiGetTreeParams, _ getTree: GetTree) async throws -> Reply {
+    private static func capture(
+        _ id: String, _ options: UiGetTreeParams, _ locateId: Int?, _ base: NodeRegistry?, _ getTree: GetTree
+    ) async throws -> Reply {
+        @MainActor @Sendable func collect() async throws -> (UiGetTreeResult, NodeRegistry, UiLocateResult?, Int) {
+            try Task.checkCancellation()
+            let registry = NodeRegistry(continuing: base)
+            let ids = options.targetIds ?? []
+            guard ids.allSatisfy({ $0 <= registry.maxIssuedId }) else {
+                throw CaptureError(.staleRef, "Unknown node in this session")
+            }
+            let capture = try await getTree(options, registry)
+            try Task.checkCancellation()
+            try registry.validate(ids, in: capture.tree)
+            let location = try locateId.map { try capture.locate($0) }
+            let count = registry.observedCount
+            registry.releaseObservations()
+            return (capture.tree, registry, location, count)
+        }
         #if MOBILEUSE_PERFORMANCE
         let dispatchedAt = DispatchTime.now().uptimeNanoseconds
-        let capture = try await PerformanceContext.$requestId.withValue(id) {
+        let (tree, registry, location, count) = try await PerformanceContext.$requestId.withValue(id) {
             try await PerformanceContext.$mainDispatchedAt.withValue(dispatchedAt) {
-                try await getTree(options, id)
+                try await collect()
             }
         }
         #else
-        let capture = try await getTree(options, id)
+        let (tree, registry, location, count) = try await collect()
         #endif
         try Task.checkCancellation()
+        if let location {
+            let result = try JSONDecoder().decode(JsonValue.self, from: JSONEncoder().encode(location))
+            let response = RpcSuccessResponse(id: id, result: result)
+            return Reply(data: try JSONEncoder().encode(response), base: base, updated: nil)
+        }
         #if MOBILEUSE_PERFORMANCE
         let started = DispatchTime.now().uptimeNanoseconds
         #endif
-        let payload = try encodeTreeResponse(id: id, result: capture.tree)
+        let payload = try encodeTreeResponse(id: id, result: tree, nodeCount: count)
         #if MOBILEUSE_PERFORMANCE
         let duration = DispatchTime.now().uptimeNanoseconds - started
         var usage = rusage()
@@ -255,7 +272,7 @@ final class SimulatorSession: @unchecked Sendable {
         guard payload.count <= ProtocolConstants.maxFrameBytes else {
             throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
         }
-        return Reply(data: payload, locate: capture.locate)
+        return Reply(data: payload, base: base, updated: registry)
     }
 
     private static func decode<T: Codable>(_ type: T.Type, _ params: [String: JsonValue]) throws -> T? {
@@ -284,10 +301,12 @@ final class SimulatorSession: @unchecked Sendable {
             }
             switch response {
             case .success(let reply):
-                try send(reply.data)
-                if let locate = reply.locate, token == captureToken {
-                    snapshot = (id, locate)
+                guard registry === reply.base else {
+                    try sendError(id, RpcError(code: .timeout, message: "UI capture superseded"))
+                    return
                 }
+                try send(reply.data)
+                if let updated = reply.updated { registry = updated }
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "ok", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif

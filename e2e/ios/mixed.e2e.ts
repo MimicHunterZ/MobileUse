@@ -7,9 +7,9 @@ import {
   type Json,
   one,
   ref,
+  refreshed,
   run,
   type Session,
-  same,
   session,
   walk,
 } from "./fixture.ts";
@@ -18,15 +18,16 @@ import { wire } from "./wire.ts";
 
 function verifyIds(nodes: Item[], pages: Item[]) {
   const ids = [...nodes, ...pages].map((n) => n.id).sort((a, b) => a - b);
-  assert(ids.every((id, i) => id === Number(ids[0]) + i));
+  assert(ids.every((id) => Number.isSafeInteger(id) && id > 0));
+  assert.equal(new Set(ids).size, ids.length);
   assert(pages.every((p) => nodes.some((n) => n.id === p.rootId)));
   return ids;
 }
 function verify({ capture, expand, query, pid }: Session) {
   function read() {
     const { view, nodes, pages, tag, yaml, full } = capture(true);
-    const ids = verifyIds(nodes, pages),
-      field = tag("name"),
+    verifyIds(nodes, pages);
+    const field = tag("name"),
       toggle = tag("enabled"),
       scroll = tag("list");
     assert([field, toggle, scroll].every((n) => n.origin === "uikit"));
@@ -85,15 +86,14 @@ function verify({ capture, expand, query, pid }: Session) {
     const page = one<Item>(full.pages);
     expand(view, one(nodes.filter((n) => n.id === page.rootId)), ref(page));
     const found = query("find", "--id", "outer");
-    same(view, found);
+    refreshed(view, found);
     assert.equal(one<Json>(found.matches).ref, ref(outer));
     expand(view, outer);
     return {
-      ids,
+      ids: [field.id, toggle.id, scroll.id, outer.id],
       state: [field.text, toggle.state.checked],
-      frozen() {
-        expand(view, field);
-        expand(view, toggle);
+      current() {
+        return [expand(view, field).tree[0].text, expand(view, toggle).tree[0].state.checked];
       },
     };
   }
@@ -104,9 +104,9 @@ function verify({ capture, expand, query, pid }: Session) {
     ["Draft", false],
   ]) {
     process.kill(pid, "SIGUSR1");
-    current.frozen();
+    assert.deepEqual(current.current(), expected);
     const next = read();
-    assert.equal(next.ids[0], Number(current.ids.at(-1)) + 1);
+    assert.deepEqual(next.ids, current.ids);
     assert.deepEqual(next.state, expected);
     current = next;
   }

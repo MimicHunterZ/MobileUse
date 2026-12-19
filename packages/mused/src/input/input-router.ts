@@ -20,7 +20,8 @@ export type InputPlan = { checkBeforeSend(): void } & (
       screen: InputScreen;
       sessionSignal?: AbortSignal;
       revalidate(): Promise<void>;
-      refs: { snapshotId?: string; target?: string; endTarget?: string };
+      app?: ConnectedApp;
+      refs: { target?: string; endTarget?: string };
     }
 );
 
@@ -66,8 +67,12 @@ export class InputRouter {
       remaining();
     };
     const { ref, endRef } = inputReferences(params);
-    const { app, start, end } = await this.bind(params.app, ref, endRef, deviceId, signal, check);
-    const hasReference = !!(start || end);
+    const hasReference = ref !== undefined || endRef !== undefined;
+    const app = await this.bind(params.app, hasReference, deviceId, signal, check);
+    const targets =
+      app && hasReference
+        ? await this.resolver.resolve(app, { ref, endRef }, signal, remaining())
+        : undefined;
     check();
     const checkBeforeSend = () => {
       checkDevice();
@@ -81,7 +86,7 @@ export class InputRouter {
         );
       }
       if (app) requireForeground(app);
-      if ((start && !start.isCurrent()) || (end && !end.isCurrent())) {
+      if (targets && !targets.isCurrent()) {
         throw new RpcProtocolError("STALE_REF", "Target expired during input preparation");
       }
     };
@@ -90,14 +95,8 @@ export class InputRouter {
     }
     const initial = await display.screen(app, hasReference);
     check();
-    if (start) checkScreen(start.screen, initial);
-    if (end) checkScreen(end.screen, initial);
-    const gesture = prepareGesture(
-      params,
-      initial,
-      { start: start?.geometry, end: end?.geometry },
-      display.quantize,
-    );
+    if (targets) checkScreen(targets.screen, initial);
+    const gesture = prepareGesture(params, initial, targets ?? {}, display.quantize);
     check();
     const verifyScreen = async () => {
       const current = await display.screen(app, hasReference, gesture.action);
@@ -108,6 +107,7 @@ export class InputRouter {
     const current = await verifyScreen();
     return {
       gesture,
+      app,
       screen: current,
       sessionSignal: app?.connection.closedSignal,
       checkBeforeSend,
@@ -117,27 +117,24 @@ export class InputRouter {
         remaining();
       },
       refs: {
-        ...(start && { snapshotId: start.snapshotId, target: `@${ref}` }),
-        ...(end && { snapshotId: end.snapshotId, endTarget: `@${endRef}` }),
+        ...(ref !== undefined && { target: `@${ref}` }),
+        ...(endRef !== undefined && { endTarget: `@${endRef}` }),
       },
     };
   }
 
   private async bind(
     selector: string | undefined,
-    ref: number | undefined,
-    endRef: number | undefined,
+    hasReference: boolean,
     deviceId: string,
     signal: AbortSignal,
     check: () => void,
   ) {
-    if (selector === undefined && ref === undefined && endRef === undefined) return {};
+    if (selector === undefined && !hasReference) return;
     await this.appLink.scanInputApps(deviceId, signal);
     check();
     const app = this.registry.resolveApp(deviceId, selector);
     requireForeground(app);
-    const start = ref === undefined ? undefined : await this.resolver.resolve(app, ref, signal);
-    const end = endRef === undefined ? undefined : await this.resolver.resolve(app, endRef, signal);
-    return { app, start, end };
+    return app;
   }
 }

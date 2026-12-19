@@ -1,5 +1,5 @@
 import { type Static, type TNever, type TSchema, type TUnsafe, Type } from "@sinclair/typebox";
-import { PlatformSchema, ScreenInfoSchema } from "./common.ts";
+import { ErrorCodeSchema, type JsonValue, PlatformSchema, ScreenInfoSchema } from "./common.ts";
 import { EvalThreadSchema, EvalValueSchema, ObjectHandleSchema } from "./eval.ts";
 import {
   type PageNode,
@@ -281,7 +281,6 @@ export type LocateParams = Static<typeof LocateParamsSchema>;
 export const LocateResultSchema = Type.Object(
   {
     ref: Type.String({ pattern: "^@[1-9][0-9]*$" }),
-    snapshotId: Type.String({ minLength: 1 }),
     location: Type.Union([
       ...sharedLocationSchemas,
       Type.Object(
@@ -441,18 +440,45 @@ export const InputParamsSchema = Type.Union(
 );
 export type InputParams = Static<typeof InputParamsSchema>;
 
+const reference = Type.String({ pattern: "^@[1-9][0-9]*$" });
+const snapshotId = Type.String({ minLength: 1 });
+const observation = { snapshotId, snapshotPath: Type.String({ minLength: 1 }) };
+const nodeChanges = Type.Record(
+  reference,
+  Type.Record(Type.String(), Type.Unknown() as TUnsafe<JsonValue>),
+);
+export const InputUiSchema = Type.Union([
+  Type.Object({ kind: Type.Literal("full"), ...observation, text: Type.String() }, strict),
+  Type.Object(
+    {
+      kind: Type.Literal("diff"),
+      ...observation,
+      baseSnapshotId: snapshotId,
+      added: nodeChanges,
+      changed: nodeChanges,
+      removed: Type.Array(reference),
+      screen: Type.Optional(ScreenInfoSchema),
+    },
+    strict,
+  ),
+  Type.Object(
+    { kind: Type.Literal("unavailable"), code: ErrorCodeSchema, message: Type.String() },
+    strict,
+  ),
+]);
+export type InputUi = Static<typeof InputUiSchema>;
+
 const receipt = {
   deviceId: Type.String(),
   via: Type.Union([Type.Literal("adb"), Type.Literal("indigo")]),
   delivery: Type.Literal("sent"),
+  ui: Type.Optional(InputUiSchema),
 };
 const gestureReceipt = {
   ...receipt,
   point: coordinate,
   end: Type.Optional(coordinate),
 };
-const reference = Type.String({ pattern: "^@[1-9][0-9]*$" });
-const snapshotId = Type.String({ minLength: 1 });
 export const InputResultSchema = Type.Union(
   [
     Type.Object({ ...receipt, key: DeviceKeySchema }, strict),
@@ -460,7 +486,6 @@ export const InputResultSchema = Type.Union(
     Type.Object(
       {
         ...gestureReceipt,
-        snapshotId,
         target: reference,
       },
       strict,
@@ -469,7 +494,6 @@ export const InputResultSchema = Type.Union(
       {
         ...gestureReceipt,
         end: coordinate,
-        snapshotId,
         target: Type.Optional(reference),
         endTarget: reference,
       },

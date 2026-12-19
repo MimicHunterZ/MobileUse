@@ -17,7 +17,6 @@ import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -48,63 +47,70 @@ class MobileUseContext(
     val adapters: List<NodeAdapter<*>>,
 )
 
-internal class SessionNodes(val params: UiGetTreeParams) : AbstractCoroutineContextElement(Key) {
+internal class SessionNodes(
+    val params: UiGetTreeParams?,
+    previous: NodeBindings,
+    private val session: SessionState,
+) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<SessionNodes>
 
-    @Volatile
-    var registry: NodeRegistry? = NodeRegistry()
-        private set
+    val registry by lazy { NodeRegistry(previous) }
+    val active: Boolean get() = params == null || session.pending === this
 
-    @Volatile
-    var published = false
-        private set
+    fun invalidate() = session.discard(this)
 
-    fun invalidate() {
-        registry = null
-    }
-
-    fun publish() {
-        if (registry == null) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
-        published = true
+    suspend fun publish() {
+        val bindings = registry.bindings()
+        currentCoroutineContext().ensureActive()
+        session.publish(this, bindings)
     }
 }
 
 suspend fun currentRequestCheck(): () -> Unit = currentCoroutineContext()::ensureActive
 
-suspend fun currentSnapshotTarget(): Pair<NodeRegistry, () -> Unit> {
-    val context = currentCoroutineContext()
-    val snapshot = context[SessionNodes]
-    val registry = snapshot?.registry
-        ?: throw MobileUseException(ErrorCode.STALE_REF, "Snapshot expired; run tree again")
-    return registry to {
-        context.ensureActive()
-        if (snapshot.registry == null) throw MobileUseException(ErrorCode.STALE_REF, "Snapshot expired; run tree again")
-    }
-}
+suspend fun currentNodeRegistry(): NodeRegistry =
+    currentCoroutineContext()[SessionNodes]?.registry
+        ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
 
 suspend fun currentTreeCapture(): Pair<UiGetTreeParams, NodeRegistry> {
-    val snapshot = currentCoroutineContext()[SessionNodes]
-        ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
-    val registry = snapshot.registry ?: throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
-    return snapshot.params to registry
+    val capture = currentCoroutineContext()[SessionNodes]
+    val params = capture?.params ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
+    if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
+    return params to capture.registry
 }
 
-private class SessionState {
-    private val nodes = AtomicReference<SessionNodes?>()
-    @Volatile
+internal class SessionState {
+    private var bindings = NodeBindings(emptyMap(), 0)
     private var objects = SessionObjects()
 
+    @Volatile
+    var pending: SessionNodes? = null
+        private set
+
+    @Synchronized
     fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): CoroutineContext = when (request.method) {
         ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx) ?: EmptyCoroutineContext
-        ProtocolMethods.UI_LOCATE -> publishedNodes()
-        ProtocolMethods.RUNTIME_EVAL -> objects + publishedNodes()
+        ProtocolMethods.UI_LOCATE -> SessionNodes(null, bindings, this)
+        ProtocolMethods.RUNTIME_EVAL -> objects + SessionNodes(null, bindings, this)
         else -> EmptyCoroutineContext
     }
 
-    private fun publishedNodes(): CoroutineContext = nodes.get()?.takeIf { it.published } ?: EmptyCoroutineContext
+    @Synchronized
+    fun publish(capture: SessionNodes, next: NodeBindings) {
+        if (pending !== capture) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
+        bindings = next
+        pending = null
+    }
 
+    @Synchronized
+    fun discard(capture: SessionNodes) {
+        if (pending === capture) pending = null
+    }
+
+    @Synchronized
     fun clear() {
-        nodes.getAndSet(null)?.invalidate()
+        pending = null
+        bindings = NodeBindings(emptyMap(), 0)
         objects = SessionObjects()
     }
 
@@ -120,9 +126,9 @@ private class SessionState {
             if (perfCtx != null && start != null) perfCtx.addDecodeNs(System.nanoTime() - start)
         }
         if (params.keys != options.toJson().entries.keys) return null
-        val capture = SessionNodes(options)
-        nodes.getAndSet(capture)?.invalidate()
-        return capture
+        val targets = options.targetIds
+        if (targets != null && (targets.isEmpty() || targets.any { it <= 0 })) return null
+        return SessionNodes(options, bindings, this).also { pending = it }
     }
 }
 
@@ -143,7 +149,7 @@ internal class RpcSession(
         perfCtx: PerformanceContext?,
         onResponse: (ByteArray) -> Unit,
     ): Job {
-        // Reserve the generation on the reader thread, even if cancellation wins before dispatch.
+        // Order competing captures on the reader thread before coroutine dispatch.
         val prepared = state.prepare(request, perfCtx)
         val job = scope.launch(context = perfCtx ?: EmptyCoroutineContext, start = CoroutineStart.LAZY) {
             val responseBytes = router.dispatchEncoded(request, prepared)

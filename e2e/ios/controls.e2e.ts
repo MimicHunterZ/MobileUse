@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { node, one, ref, run, same, walk } from "./fixture.ts";
+import { node, one, ref, refreshed, run, walk } from "./fixture.ts";
 
 test("UIKit actions, states, accessibility and lazy rows", () =>
   run("Demo", ["-scenario", "controls"], ({ capture, query, expand, tree }) => {
@@ -36,7 +36,7 @@ test("UIKit actions, states, accessibility and lazy rows", () =>
     }
     function search(names: string[], ...args: string[]) {
       const result = query("find", ...args);
-      same(view, result);
+      refreshed(view, result);
       assert.deepEqual(
         result.matches.map((m: { ref: string }) => m.ref),
         names.map((name) => ref(tag(name))),

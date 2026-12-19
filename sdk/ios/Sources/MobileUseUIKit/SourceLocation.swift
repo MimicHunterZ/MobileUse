@@ -49,12 +49,12 @@ extension MobileUseUIKit {
         guard UIApplication.shared.applicationState == .active else {
             throw CaptureError(.appNotForeground, "App is not active")
         }
-        guard let object else { return .unavailable(.init(reason: "Object released")) }
+        guard let object else { throw CaptureError(.staleRef, "Object released") }
+        if let handle = object as? any NodeHandle, !handle.isAlive {
+            throw CaptureError(.notHittable, "Node detached")
+        }
         if let handle = object as? any SourceLocatedHandle {
             return try handle.locate()
-        }
-        if let handle = object as? any NodeHandle, !handle.isAlive {
-            return .unavailable(.init(reason: "Node detached"))
         }
         guard let view = object as? UIView else {
             return .unavailable(.init(reason: "No recorded source for this node"))

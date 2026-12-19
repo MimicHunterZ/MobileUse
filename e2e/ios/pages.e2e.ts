@@ -20,7 +20,7 @@ test("page roots, window order and presentation", () =>
       function page(name: string) {
         const item = one(pages.filter((p) => p.simpleName === name)),
           root = one(nodes.filter((n) => n.id === item.rootId));
-        assert.deepEqual(saved(expand(view, root, ref(item))), full);
+        assert.equal(expand(view, root, ref(item)).tree[0].id, root.id);
         return root;
       }
       return { nodes, pages, page, full };
@@ -60,9 +60,11 @@ test("page roots, window order and presentation", () =>
     const error = (code: number, ...args: string[]) =>
       muse.error(code, "tree", ...args, "--format", "json", ...target).code;
     assert.equal(error(8), "APP_NOT_FOREGROUND");
-    assert.equal(error(3, ref(old)), "STALE_REF");
+    assert.equal(error(8, ref(old)), "APP_NOT_FOREGROUND");
     await advance(500);
-    assert.equal(snapshot().page("OtherPage").testId, "other");
+    const restored = snapshot().page("OtherPage");
+    assert.equal(restored.testId, "other");
+    assert.equal(ref(restored), ref(old));
     if (process.env.MUSE_IOS_MULTISCENE === "1") {
       await advance(2500);
       assert.equal(error(2), "AMBIGUOUS");

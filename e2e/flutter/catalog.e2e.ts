@@ -9,6 +9,7 @@ import {
   api,
   app,
   catalog,
+  checkDiff,
   device,
   flatten,
   ios,
@@ -124,9 +125,12 @@ afterAll(async () => {
   });
 });
 
-function tapNode(node: RawNode) {
+function center(node: RawNode) {
   const { x, y, width, height } = node.bounds;
-  muse("tap", `${Math.round(x + width / 2)},${Math.round(y + height / 2)}`, ...target);
+  return `${Math.round(x + width / 2)},${Math.round(y + height / 2)}`;
+}
+function tapNode(node: RawNode) {
+  return muse("tap", center(node), ...target);
 }
 const demoLines = readFileSync(
   new URL("../../demos/flutter/main.dart", import.meta.url),
@@ -157,10 +161,9 @@ testScene("groups", async (entry) => {
       "button InkWell",
     );
     const result = muse("locate", `@${ink.id}`, ...target);
-    expect(result).toMatchObject({
-      snapshotId,
+    expect(result).toEqual({
       ref: `@${ink.id}`,
-      location: { kind: "flutter", resolution: "snapshot" },
+      location: expect.objectContaining({ kind: "flutter", resolution: "snapshot" }),
     });
     expect(result.location.calls.slice(0, 4)).toEqual([
       expect.objectContaining({ call: "InkWell", depth: 0, local: false }),
@@ -201,11 +204,12 @@ testScene("groups", async (entry) => {
   expect(yaml).not.toContain("InkWell");
   const ink = requireNode(byClass("InkWell")[0], "InkWell");
   const found = muse("find", "--class", "InkWell", "--app", app);
-  expect(found).toMatchObject({ snapshotId, snapshotPath });
+  expect(found.snapshotId).not.toBe(snapshotId);
+  expect(found.snapshotPath).not.toBe(snapshotPath);
   expect(found.matches[0].ref).toBe(`@${ink.id}`);
   expect(expand(ink.id).simpleName).toBe("InkWell");
   expect(muse("locate", found.matches[0].ref, ...target)).toMatchObject({
-    snapshotId,
+    ref: found.matches[0].ref,
     location: { kind: "flutter", resolution: "snapshot" },
   });
   expect(readFileSync(snapshotPath, "utf8")).not.toMatch(
@@ -244,7 +248,7 @@ testScene("form", async (entry) => {
   expect(muse("find", "提交", "--exact", ...target).matches).toMatchObject([
     { ref: `@${submit.id}` },
   ]);
-  initial.frozen(submit);
+  initial.current(submit);
   expect(yaml).toMatch(/OutlinedButton @\d+ \[disabled[^\n]*\n +.*Text @.*"禁用"/);
   const disabled = byClass("OutlinedButton")[0];
   expect(disabled?.actions).toEqual([]);
@@ -259,7 +263,9 @@ testScene("form", async (entry) => {
       .map((n) => n.id),
   ).toEqual([icon.id]);
   expect(icon.children?.length).toBeGreaterThan(0);
-  tapNode(requireNode(fields[0], "default focus"));
+  const focused = tapNode(requireNode(fields[0], "default focus"));
+  checkDiff(focused);
+  expect(focused.ui.baseSnapshotId).toBe(initial.snapshotId);
   await sleep(750);
   const next = checkFields(await snapshot(entry, "focused", "聚焦邮箱"), "邮箱");
   tapNode(requireNode(next[1], "explicit focus"));
@@ -471,7 +477,7 @@ testScene("native-clip", async (entry) => {
     );
     expect(stack.visibility?.kind).toBe("offscreen");
     expect(muse("locate", `@${stack.id}`, ...target)).toMatchObject({
-      snapshotId,
+      ref: `@${stack.id}`,
       location: { kind: "unavailable" },
     });
     for (const value of [stack.bounds.width, stack.bounds.height, stack.bounds.y])
@@ -517,11 +523,10 @@ testScene("native-clip", async (entry) => {
     text: clipped.text,
     visibility: clipped.visibility,
   });
-  expect(muse("find", "第二组 · 下", "--app", app)).toMatchObject({
-    snapshotId,
-    snapshotPath,
-    matches: [{ ref: `@${clipped.id}`, visibility: "offscreen(below)" }],
-  });
+  const found = muse("find", "第二组 · 下", "--app", app);
+  expect(found.snapshotId).not.toBe(snapshotId);
+  expect(found.snapshotPath).not.toBe(snapshotPath);
+  expect(found.matches).toMatchObject([{ ref: `@${clipped.id}`, visibility: "offscreen(below)" }]);
 });
 
 for (const scene of ["hybrid", "dual"])
@@ -560,23 +565,21 @@ testScene("rebuild", async (entry) => {
     nodes.filter((n) => n.text === "dual-B"),
     "second engine",
   );
-  function locate(node: RawNode, expectedSnapshot: string, label: string) {
+  function locate(node: RawNode, label: string) {
     const result = muse("locate", `@${node.id}`, ...target);
     expect(result).toMatchObject({
       ref: `@${node.id}`,
-      snapshotId: expectedSnapshot,
       location: { kind: "flutter", resolution: "snapshot" },
     });
     expect(result.location.calls[0]).toEqual(callSite("Text", `Text('${label}')`));
     expect(result.location.calls[0].depth).toBe(0);
     return result;
   }
-  const first = locate(primary, snapshotId, "dual-A");
-  const second = locate(secondary, snapshotId, "dual-B");
-  tapNode(primary);
+  const first = locate(primary, "dual-A");
+  locate(secondary, "dual-B");
+  const receipt = tapNode(primary);
+  expect(receipt.delivery).toBe("sent");
   await expect.poll(read).toContain("restarted");
-  expect(locate(secondary, snapshotId, "dual-B")).toEqual(second);
-  expect(locate(primary, snapshotId, "dual-A")).toEqual(first);
   const refresh = () => JSON.parse(muse.raw("tree", "--format", "json", ...target).stdout);
   let pending: unknown;
   await expect
@@ -588,7 +591,11 @@ testScene("rebuild", async (entry) => {
   await expect.poll(() => refresh().ok, { timeout: 20000, interval: 500 }).toBe(true);
   const next = await snapshot(entry, "rebuilt", "重建后", pending);
   expect(next.snapshotId).not.toBe(snapshotId);
-  expect(muse.error(3, "locate", `@${secondary.id}`, ...target).code).toBe("STALE_REF");
+  expect(locate(primary, "dual-A")).toEqual(first);
+  expect(muse.error(3, "locate", `@${secondary.id}`, ...target).code).toBeOneOf([
+    "STALE_REF",
+    "NOT_HITTABLE",
+  ]);
   expect(muse("apps", "-d", device).apps).toContainEqual(
     expect.objectContaining({ appId: app, pid: next.pid }),
   );
@@ -598,14 +605,13 @@ testScene("rebuild", async (entry) => {
   for (const [i, tag] of ["dual-A", "dual-C"].entries()) {
     const subtree = flatten([requireNode(hosts[i], tag)]);
     expect(subtree.some((n) => n.text === `Snapshot / ${tag}`)).toBe(true);
-    locate(
-      oneNode(
-        subtree.filter((n) => n.text === tag),
-        tag,
-      ),
-      next.snapshotId,
+    const button = oneNode(
+      subtree.filter((n) => n.text === tag),
       tag,
     );
+    if (i === 0) expect(button.id).toBe(primary.id);
+    else expect(button.id).not.toBe(secondary.id);
+    locate(button, tag);
     const mount = oneNode(
       subtree.filter((n) => n.ext?.platformViewId === 0),
       tag,
@@ -618,14 +624,15 @@ testScene("rebuild", async (entry) => {
 });
 
 testScene("transition", async (entry) => {
-  const { nodes, expand, full, snapshotPath } = await capture(entry, "切页前");
+  const { nodes, full, snapshotPath } = await capture(entry, "切页前");
   const old = oneNode(
     nodes.filter((n) => n.text === "旧页面"),
     "old page",
   );
   tapNode(old);
   await sleep(700);
-  expect(expand(old.id).text).toBe("旧页面");
+  expect(muse.error(3, "tree", `@${old.id}`, "--app", app).code).toBe("STALE_REF");
+  expect(muse.error(3, "locate", `@${old.id}`, ...target).code).toBe("STALE_REF");
   expect((await snapshot(entry, "navigated", "切页后")).yaml).toContain("新页面");
   checkJson(JSON.parse(readFileSync(snapshotPath, "utf8")), full);
   expect(muse.error(3, "tree", `@${old.id}`, "--app", app).code).toBe("STALE_REF");
@@ -634,22 +641,22 @@ testScene("transition", async (entry) => {
 for (const { id } of catalog.filter((scene) => scene.page === "timeout"))
   testScene(id, async (entry) => {
     const budget = entry.id.slice("timeout-".length);
-    const { nodes } = await capture(entry, "暂停前");
+    const { nodes, expand } = await capture(entry, "暂停前");
     const pause = oneNode(
       nodes.filter((n) => n.text === "暂停"),
       "pause button",
     );
-    tapNode(pause);
+    // An app-scoped click would wait for its own post-input capture before the timeout probe.
+    expect(muse("tap", center(pause))).not.toHaveProperty("ui");
     const failed = muse.error(7, "tree", "--app", app, "--timeout", budget, "--format", "json");
     expect(failed?.code).toBe("TIMEOUT");
-    expect(muse.error(3, "tree", `@${pause.id}`, "--app", app).code).toBe("STALE_REF");
     await sleep(3200);
-    expect(muse.error(3, "tree", `@${pause.id}`, "--app", app).code).toBe("STALE_REF");
+    expect(expand(pause.id).text).toBe("暂停");
     const next = await snapshot(entry, `recovered-${budget}`, "恢复后", failed);
     await sleep(350);
     const found = muse("find", "暂停", "--app", app);
-    expect(found.snapshotId).toBe(next.snapshotId);
-    expect(found.matches).toHaveLength(1);
+    expect(found.snapshotId).not.toBe(next.snapshotId);
+    expect(found.matches).toMatchObject([{ ref: `@${pause.id}` }]);
   });
 testScene("native-overlay", async (entry) => {
   const view = await capture(entry);

@@ -1,24 +1,69 @@
 import { SdkMethod, validateCompleteTree } from "@mimichunterz/mobileuse-protocol";
 import type { RpcConnection } from "@mimichunterz/mobileuse-rpc";
+import { checkSnapshot } from "@mimichunterz/mobileuse-snapshot-test";
 import { afterAll, expect, it } from "vitest";
 import { shell } from "./build.ts";
-import { app, catalog, flatten, ios, muse, oneNode, open } from "./fixture.ts";
+import {
+  app,
+  catalog,
+  checkDiff,
+  flatten,
+  ios,
+  launch,
+  muse,
+  oneNode,
+  open,
+  read,
+  target,
+} from "./fixture.ts";
 import { withSdk } from "./rpc.ts";
+import { captureFlutterTree } from "./wait.ts";
 
 afterAll(() => muse?.close());
+
+it("uses references from find before a global tree and preserves the last displayed baseline", async () => {
+  const scene = catalog.find((entry) => entry.id === "doubletap");
+  if (!scene) throw new Error("Missing doubletap scene");
+  await launch(scene);
+  const args = ["find", "--id", "double", "--exact", ...target];
+  const result = await captureFlutterTree((timeout) =>
+    muse.raw(...args, "--timeout", `${timeout}ms`),
+  );
+  const found = JSON.parse(result).data;
+  checkSnapshot(found, args);
+  expect(found.matches).toHaveLength(1);
+  const ref = found.matches[0].ref;
+  const subtree = muse("tree", ref, "--format", "json", ...target);
+  expect(subtree.snapshotId).not.toBe(found.snapshotId);
+  expect(subtree.tree[0].id).toBe(Number(ref.slice(1)));
+  expect(muse("locate", ref, ...target).location.kind).toBe("flutter");
+  const initial = muse("doubletap", ref, ...target);
+  expect(initial).toMatchObject({
+    target: ref,
+    delivery: "sent",
+    ui: { kind: "full", text: expect.stringContaining(ref) },
+  });
+  expect(initial.ui.snapshotId).not.toBe(subtree.snapshotId);
+  const later = muse(...args);
+  expect(later.matches).toMatchObject([{ ref }]);
+  expect(later.snapshotId).not.toBe(initial.ui.snapshotId);
+  const next = muse("doubletap", ref, ...target);
+  checkDiff(next);
+  expect(next.ui.baseSnapshotId).toBe(initial.ui.snapshotId);
+  await expect.poll(read).toEqual(["double", "double"]);
+});
 
 async function capture(rpc: RpcConnection) {
   const tree = validateCompleteTree(
     await rpc.request(SdkMethod.UI_GET_TREE, { includeHidden: true }),
   );
   if (!tree.ok) throw new Error(tree.message);
-  const { roots, generation } = tree.value;
-  if (!generation) throw new Error("Missing SDK generation");
+  const { roots } = tree.value;
   const target = oneNode(
     flatten(roots).filter((n) => n.text === "键盘"),
     "first card",
   );
-  const query = { generation, localId: target.id };
+  const query = { localId: target.id };
   await expect(rpc.request(SdkMethod.UI_LOCATE, query)).resolves.toMatchObject({
     kind: "flutter",
     resolution: "snapshot",
@@ -37,10 +82,17 @@ it("isolates locate across SDK connections and distinguishes malformed parameter
       .soft(rpc.request(SdkMethod.UI_LOCATE, previous))
       .rejects.toMatchObject({ code: "STALE_REF" });
     const current = await capture(rpc);
-    expect(current.generation).not.toBe(previous.generation);
-    await expect(rpc.request(SdkMethod.UI_LOCATE, previous)).rejects.toMatchObject({
-      code: "STALE_REF",
-    });
+    expect(await capture(rpc)).toEqual(current);
+    const refreshed = validateCompleteTree(
+      await rpc.request(SdkMethod.UI_GET_TREE, { targetIds: [current.localId] }),
+    );
+    if (!refreshed.ok) throw new Error(refreshed.message);
+    expect(
+      oneNode(
+        flatten(refreshed.value.roots).filter((n) => n.text === "键盘"),
+        "first card",
+      ).id,
+    ).toBe(current.localId);
     for (const params of [
       { ...current, generation: "" },
       { ...current, localId: 0 },
@@ -49,7 +101,7 @@ it("isolates locate across SDK connections and distinguishes malformed parameter
       { ...current, localId: 2 ** 31 },
       { ...current, localId: "1" },
       { ...current, extra: true },
-      { generation: current.generation },
+      {},
     ]) {
       await expect
         .soft(rpc.request(SdkMethod.UI_LOCATE, params))
@@ -70,8 +122,8 @@ it("isolates locate across SDK connections and distinguishes malformed parameter
     const refresh = rpc.startRequest(SdkMethod.UI_GET_TREE, {}, { signal: cancel.signal });
     cancel.abort();
     await expect(refresh.response).rejects.toMatchObject({ name: "RpcCancelledError" });
-    await expect(rpc.request(SdkMethod.UI_LOCATE, current)).rejects.toMatchObject({
-      code: "STALE_REF",
+    await expect(rpc.request(SdkMethod.UI_LOCATE, current)).resolves.toMatchObject({
+      kind: "flutter",
     });
     const resumed = await capture(rpc);
     let active = true;
@@ -86,8 +138,8 @@ it("isolates locate across SDK connections and distinguishes malformed parameter
       });
       shell("am", "start", "-W", "--activity-single-top", "-n", `${app}/.MainActivity`);
       await expect.poll(() => active, { timeout: 10000 }).toBe(true);
-      await expect(rpc.request(SdkMethod.UI_LOCATE, resumed)).rejects.toMatchObject({
-        code: "STALE_REF",
+      await expect(rpc.request(SdkMethod.UI_LOCATE, resumed)).resolves.toMatchObject({
+        kind: "flutter",
       });
     } finally {
       stop();

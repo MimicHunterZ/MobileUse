@@ -16,9 +16,8 @@ import kotlinx.coroutines.runBlocking
 
 class SnapshotContextTest {
     @Test
-    fun stopsWhenCallerBecomesInactiveOrSnapshotAdvances() {
+    fun stopsWhenCallerBecomesInactive() {
         val registry = NodeRegistry()
-        registry.beginSnapshot()
         var callerActive = true
         val ctx = SnapshotContext(registry, true) { callerActive }
         assertTrue(ctx.isActive())
@@ -29,14 +28,11 @@ class SnapshotContextTest {
 
         callerActive = true
         assertTrue(ctx.isActive())
-        registry.beginSnapshot()
-        assertFalse(ctx.isActive())
     }
 
     @Test
     fun mergesInRegistrationOrderAndDrainsNestedBatches() = runBlocking {
         val registry = NodeRegistry()
-        registry.beginSnapshot()
         val ctx = SnapshotContext(registry, true) { true }
         val secondFetched = CompletableDeferred<Unit>()
         val merged = mutableListOf<String>()
@@ -74,7 +70,6 @@ class SnapshotContextTest {
     @Test
     fun failsFastAndCancelsSlowSiblingWithoutWrappingMobileUseException() = runBlocking {
         val registry = NodeRegistry()
-        registry.beginSnapshot()
         val ctx = SnapshotContext(registry, true) { true }
         val slowStarted = CompletableDeferred<Unit>()
         val slowCancelled = AtomicBoolean(false)
@@ -110,7 +105,6 @@ class SnapshotContextTest {
     @Test
     fun siblingFailureStopsDecodingBeforeMerge() = runBlocking {
         val registry = NodeRegistry()
-        registry.beginSnapshot()
         val ctx = SnapshotContext(registry, true) { true }
         val started = CompletableDeferred<Unit>()
         val stopped = AtomicBoolean(false)
@@ -146,7 +140,6 @@ class SnapshotContextTest {
     @Test
     fun lateReplyAfterCancellationDoesNotTriggerDecodeOrMerge() = runBlocking {
         val registry = NodeRegistry()
-        registry.beginSnapshot()
         val active = AtomicBoolean(true)
         val ctx = SnapshotContext(registry, true) { active.get() }
         var deliverReply: ((Result<String>) -> Unit)? = null

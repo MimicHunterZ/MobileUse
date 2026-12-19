@@ -3,17 +3,14 @@ package io.github.mimichunterz.mobileuse.sdk
 import android.app.Application
 import android.os.Build
 import android.util.Base64
-import android.view.View
 import dalvik.system.InMemoryDexClassLoader
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.MobileUseModule
 import io.github.mimichunterz.mobileuse.core.NodeHandle
-import io.github.mimichunterz.mobileuse.core.NodeRegistry
 import io.github.mimichunterz.mobileuse.core.SessionObjects
 import io.github.mimichunterz.mobileuse.core.currentRequestCheck
-import io.github.mimichunterz.mobileuse.core.currentSnapshotTarget
 import io.github.mimichunterz.mobileuse.protocol.AndroidEvalParams
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalErrorData
@@ -25,6 +22,7 @@ import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
 import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
+import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import java.lang.reflect.InvocationTargetException
 import java.nio.ByteBuffer
@@ -35,28 +33,37 @@ internal class EvalModule : MobileUseModule {
     override val version = 1
     override val methods = listOf(ProtocolMethods.RUNTIME_EVAL_METHOD)
     private lateinit var ctx: MobileUseContext
+    private lateinit var capture: UiCapture
 
     override fun onAttach(context: MobileUseContext) {
         ctx = context
+        capture = UiCapture(context)
     }
 
     override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue {
         var started = false
         try {
-            val query = AndroidEvalParams.fromJson(JsonObject(params))
+            val query = try {
+                AndroidEvalParams.fromJson(JsonObject(params))
+            } catch (_: ProtocolDecodeException) {
+                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval request")
+            }
             val objects = checkNotNull(coroutineContext[SessionObjects])
             val target = query.target
-            val (registry, checkActive) = if (target is EvalNode) currentSnapshotTarget() else null to currentRequestCheck()
+            if (target is EvalNode &&
+                (target.localId <= 0 || (params["target"] as? JsonObject)?.entries?.keys != target.toJson().entries.keys)
+            ) {
+                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval node")
+            }
+            val checkActive = currentRequestCheck()
             checkActive()
             val loader = loadDex(query.dex, ctx.application.classLoader)
             val entry = loader.loadClass("io.github.mimichunterz.mobileuse.eval.SnippetKt")
             check(entry.classLoader === loader) { "Host defines the eval entry point" }
             val execute = entry.getMethod("execute", Application::class.java, Any::class.java)
-            fun bind(): Any? = when (target) {
-                EvalUnbound -> null
-                is EvalObject -> objects.resolve(target.handle)
-                    ?: throw MobileUseException(ErrorCode.STALE_REF, "Object collected or session changed")
-                is EvalNode -> resolveNode(target, checkNotNull(registry))
+            fun instance(node: Any): Any {
+                if (node !is NodeHandle) return node
+                return node.evalTarget ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "No Android instance for this virtual node")
             }
             fun run(self: Any?): JsonValue {
                 checkActive()
@@ -65,12 +72,18 @@ internal class EvalModule : MobileUseModule {
                 checkActive()
                 return EvalValue(EvalEncoder(objects, checkActive).encode(result)).toJson()
             }
-            return when (query.thread) {
-                EvalThread.MAIN -> MainThread.run { run(bind()) }
-                EvalThread.WORKER -> {
-                    val self = if (target is EvalNode) MainThread.run { bind() } else bind()
-                    run(self)
+            val self = when (target) {
+                EvalUnbound -> null
+                is EvalObject -> objects.resolve(target.handle)
+                    ?: throw MobileUseException(ErrorCode.STALE_REF, "Object collected or session changed")
+                is EvalNode -> return when (query.thread) {
+                    EvalThread.MAIN -> capture.withTarget(target.localId) { run(instance(it)) }
+                    EvalThread.WORKER -> run(capture.withTarget(target.localId, ::instance))
                 }
+            }
+            return when (query.thread) {
+                EvalThread.MAIN -> MainThread.run { run(self) }
+                EvalThread.WORKER -> run(self)
             }
         } catch (failure: Throwable) {
             val cause = (failure as? InvocationTargetException)?.targetException ?: failure
@@ -80,21 +93,6 @@ internal class EvalModule : MobileUseModule {
             throw MobileUseException(code, message, EvalErrorData(execution).toJson().entries)
         }
     }
-
-    private fun resolveNode(target: EvalNode, registry: NodeRegistry): Any {
-        if (!registry.hasSnapshot || registry.generation != target.generation) stale()
-        return when (val node = registry.resolve(target.localId)) {
-            null -> stale()
-            is View -> node.takeIf { it.isAttachedToWindow } ?: stale()
-            is NodeHandle -> {
-                if (!node.isAlive()) stale()
-                node.evalTarget ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "No Android instance for this virtual node")
-            }
-            else -> node.takeIf { PageCollector.isLivePage(it, ctx.foregroundTracker) } ?: stale()
-        }
-    }
-
-    private fun stale(): Nothing = throw MobileUseException(ErrorCode.STALE_REF, "Snapshot or node expired")
 
     private fun loadDex(dex: List<String>, parent: ClassLoader): ClassLoader {
         val buffers = dex.map { ByteBuffer.wrap(Base64.decode(it, Base64.NO_WRAP)) }

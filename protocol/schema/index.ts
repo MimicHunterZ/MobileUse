@@ -45,6 +45,7 @@ import {
   DragActionParamsSchema,
   DragAxisSchema,
   FlutterCallSiteSchema,
+  FlutterElementTableSchema,
   FlutterSourceSiteSchema,
   FlutterSourceTableSchema,
   HitPathElementSchema,
@@ -126,6 +127,7 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   // UI
   ComposeCallSiteSchema,
   FlutterCallSiteSchema,
+  FlutterElementTableSchema,
   FlutterSourceSiteSchema,
   FlutterSourceTableSchema,
   SwiftUICallSiteSchema,

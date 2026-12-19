@@ -5,6 +5,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
+import io.github.mimichunterz.mobileuse.protocol.FlutterElementTable
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
@@ -39,6 +40,7 @@ internal fun sendTreeRequest(
 internal class FlutterSources(
     private val table: FlutterSourceTable,
     roots: List<RawNode>,
+    elementCount: Int,
     checkActive: () -> Unit,
 ) {
     private val parents = IntArray(table.byNode.size)
@@ -72,6 +74,7 @@ internal class FlutterSources(
             node.children?.forEach { visit(it, node.id) }
         }
         roots.forEach { visit(it, 0) }
+        if (count != elementCount) throw ProtocolDecodeException("Mismatched Flutter element count")
         if (parents.isNotEmpty() && count != parents.size) throw ProtocolDecodeException("Extra Flutter source entry")
     }
 
@@ -96,7 +99,13 @@ internal class FlutterSources(
     }
 }
 
-internal data class FlutterSnapshot(val roots: List<RawNode>, val sources: FlutterSources)
+internal data class FlutterSnapshot(
+    val roots: List<RawNode>,
+    val sources: FlutterSources,
+    val isolateId: String,
+    val elementKeys: List<String>,
+    val liveKeys: Set<String>,
+)
 
 internal fun decodeTree(json: String, checkActive: () -> Unit): FlutterSnapshot {
     val payload = JsonCodec.asObject(JsonCodec.parse(json), "Flutter snapshot")
@@ -105,5 +114,19 @@ internal fun decodeTree(json: String, checkActive: () -> Unit): FlutterSnapshot 
     checkActive()
     val table = FlutterSourceTable.fromJson(payload.require("sources", "Flutter snapshot"))
     checkActive()
-    return FlutterSnapshot(roots, FlutterSources(table, roots, checkActive))
+    val elements = FlutterElementTable.fromJson(payload.require("elements", "Flutter snapshot"))
+    if (elements.isolateId.isEmpty() || elements.viewId < 0) {
+        throw ProtocolDecodeException("Invalid Flutter element owner")
+    }
+    val liveKeys = HashSet<String>()
+    fun register(id: Int): String {
+        checkActive()
+        val key = "${elements.isolateId}:${elements.viewId}:$id"
+        if (id <= 0 || !liveKeys.add(key)) throw ProtocolDecodeException("Invalid Flutter element id: $id")
+        return key
+    }
+    val keys = elements.byNode.map(::register)
+    elements.retained.forEach(::register)
+    val sources = FlutterSources(table, roots, keys.size, checkActive)
+    return FlutterSnapshot(roots, sources, elements.isolateId, keys, liveKeys)
 }

@@ -20,7 +20,7 @@ public protocol SourceLocatedHandle: NodeHandle {
     func locate() throws -> UiLocateResult
 }
 
-package typealias GetTree = @MainActor @Sendable (UiGetTreeParams, String) async throws -> CapturedTree
+package typealias GetTree = @MainActor @Sendable (UiGetTreeParams, NodeRegistry) async throws -> CapturedTree
 package typealias Locate = @MainActor @Sendable (Int) throws -> UiLocateResult
 
 package struct CapturedTree: Sendable {

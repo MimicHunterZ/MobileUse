@@ -7,7 +7,16 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createMuse, type Muse } from "../shared/cli.ts";
 import { pair } from "./dual.ts";
-import { dataFile, helperPid, type Json, node, ref, type Session, session } from "./fixture.ts";
+import {
+  checkedDiff,
+  dataFile,
+  helperPid,
+  type Json,
+  node,
+  ref,
+  type Session,
+  session,
+} from "./fixture.ts";
 import { install, launch, output, sim, waitApp } from "./host.ts";
 
 async function transport(helper: string, device: string, portrait: Json) {
@@ -68,15 +77,19 @@ async function references(
     return view;
   }
   let view = snapshot([]);
+  let baseline = view;
+  function gesture(...args: string[]) {
+    const result = query(...args);
+    baseline = checkedDiff(result, baseline);
+    return result;
+  }
   const item = (name: string) => node(view, name),
     reference = (name: string) => ref(item(name));
   function click(name: string, x: number, y: number) {
     const target = reference(name);
-    assert.deepEqual(
-      query("tap", target),
-      { ...receipt(device, x * 3, y * 3), target, snapshotId: view.snapshotId },
-      name,
-    );
+    const { ui, ...result } = gesture("tap", target);
+    assert.deepEqual(result, { ...receipt(device, x * 3, y * 3), target }, name);
+    return ui;
   }
   async function editor() {
     click("editor", 250, 125);
@@ -96,7 +109,7 @@ async function references(
   assert("hitPath" in item("rotated").ext);
   assert.equal(item("virtual").origin, "a11y");
   reject(muse, 6, "UNSUPPORTED", "tap", reference("missing"), ...target);
-  query("tap", "570,570");
+  gesture("tap", "570,570");
   click("item-A", 100, 190);
   const helper = helperPid(muse, device);
   process.kill(helper, "SIGSTOP");
@@ -115,7 +128,7 @@ async function references(
   click("virtual", 80, 425);
   click("absolute", 80, 425);
   assert.equal(item("behindDiamond").ext.occlusion.coverage, "path");
-  const diamond = query("tap", reference("behindDiamond"));
+  const diamond = gesture("tap", reference("behindDiamond"));
   assert(
     diamond.target === reference("behindDiamond") &&
       diamond.delivery === "sent" &&
@@ -131,9 +144,12 @@ async function references(
   }
   click("clipped", 70, 495);
   click("rotated", 250, 495);
-  click("move", 100, 125);
-  click("item-A", 100, 190);
-  expand(view, item("item-A"), original);
+  const moved = click("move", 100, 125);
+  const expanded = expand(view, item("item-A"), original);
+  const current = node(expanded, "item-A");
+  assert.equal(current.bounds.y - item("item-A").bounds.y, 95 * view.screen.scale);
+  assert.deepEqual(moved.changed[original].bounds, current.bounds);
+  click("item-A", 190, 285);
   const expected = [
     "cover",
     "item-A",
@@ -149,14 +165,17 @@ async function references(
     "clipped",
     "rotated",
     "move",
+    "item-A",
   ];
   view = snapshot(expected);
-  reject(muse, 3, "STALE_REF", "tap", original, ...target);
+  baseline = view;
+  assert.equal(reference("item-A"), original);
   click("item-A", 190, 285);
   await editor();
   click("show", 100, 570);
   expected.push("item-A", "dismiss", "behindKeyboard", "show");
   view = snapshot(expected);
+  baseline = view;
   assert.equal(item("under").visibility.kind, "blocked");
   click("under", 100, 355);
   expected.push("modal");
@@ -193,7 +212,10 @@ async function prepare(muse: Muse, device: string, lock: string) {
       return view;
     }
     function tap(...args: string[]) {
-      assert.deepEqual(muse("tap", "300,570", ...args), receipt(device, 300, 570));
+      const { ui, ...result } = muse("tap", "300,570", ...args);
+      assert.deepEqual(result, receipt(device, 300, 570));
+      if (args.includes("--app")) assert.equal(ui.kind, "diff");
+      else assert.equal(ui, undefined);
     }
     return { device, bundle, start, entry, target, check, tap };
   }
@@ -220,10 +242,9 @@ async function rotate(muse: Muse, helperPath: string, host: Host, other: Host, f
     other.check(first ? 0 : 90, first ? 0 : 6);
     const view = check(0, 1);
     tap(...target);
-    assert.equal(
-      muse("tree", ref(view.tree[0]), "--format", "json", ...target).snapshotId,
-      view.snapshotId,
-    );
+    const expanded = muse("tree", ref(view.tree[0]), "--format", "json", "--full", ...target);
+    assert.notEqual(expanded.snapshotId, view.snapshotId);
+    assert.equal(expanded.tree[0].id, view.tree[0].id);
     reject(muse, 2, "INVALID_ARGS", "tap", `${view.screen.width},0`, ...target);
     reject(
       muse,
@@ -241,7 +262,9 @@ async function rotate(muse: Muse, helperPath: string, host: Host, other: Host, f
       process.kill(entry.pid, "SIGUSR1");
       await sleep(1000);
     }
-    reject(muse, 2, "INVALID_ARGS", "swipe", ref(portrait.tree[0]), "up", ...target);
+    const rotated = muse("tree", ref(portrait.tree[0]), "--format", "json", "--full", ...target);
+    assert.equal(rotated.screen.rotation, 90);
+    assert.equal(rotated.tree[0].id, portrait.tree[0].id);
     check(90, 2);
     await orientation("4");
     child.stdin.end();
@@ -293,10 +316,9 @@ export async function tap(command: string[], helper: string) {
       tap(...target);
       check(rotation, 1);
       const before = performance.now();
-      assert.deepEqual(
-        muse("longpress", "300,570", "--duration", "800", ...target),
-        receipt(device, 300, 570),
-      );
+      const { ui, ...result } = muse("longpress", "300,570", "--duration", "800", ...target);
+      assert.deepEqual(result, receipt(device, 300, 570));
+      assert.equal(ui.kind, "diff");
       assert(performance.now() - before >= 800);
       check(rotation, 2);
     }

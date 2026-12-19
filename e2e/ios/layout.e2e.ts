@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { type Json, one, type Rect, ref, run, same, walk } from "./fixture.ts";
+import { type Json, one, type Rect, ref, refreshed, run, walk } from "./fixture.ts";
 import { device, output, sim } from "./host.ts";
 
 function edges({ x, y, width, height }: Rect) {
@@ -139,7 +139,7 @@ test("SwiftUI layout, clipping and transformations", () =>
         compare([left, top, right, end], colorEdges(image, scrolled ? "magenta" : "lime"));
       }
       const result = query("find", "Clipped", "--exact");
-      same(view, result);
+      refreshed(view, result);
       assert.equal(one<Json>(result.matches).ref, ref(text("Clipped")));
       expand(view, text("Clipped"));
     }

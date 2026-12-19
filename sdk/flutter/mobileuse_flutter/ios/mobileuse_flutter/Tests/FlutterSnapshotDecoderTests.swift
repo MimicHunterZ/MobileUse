@@ -15,9 +15,16 @@ private func row(_ id: Int, parent: Int?) throws -> [String: Any] {
     return fields
 }
 
-private func payload(_ nodes: [[String: Any]], _ sources: FlutterSourceTable) throws -> Data {
+private func elements(_ ids: Int...) -> FlutterElementTable {
+    FlutterElementTable(isolateId: "isolates/1", viewId: 0, byNode: ids, retained: [])
+}
+
+private func payload(
+    _ nodes: [[String: Any]], _ sources: FlutterSourceTable, _ elements: FlutterElementTable
+) throws -> Data {
     let table = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sources))
-    return try JSONSerialization.data(withJSONObject: ["nodes": nodes, "sources": table])
+    let identities = try JSONSerialization.jsonObject(with: JSONEncoder().encode(elements))
+    return try JSONSerialization.data(withJSONObject: ["nodes": nodes, "sources": table, "elements": identities])
 }
 
 private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
@@ -28,18 +35,19 @@ private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
         .init(fileIndex: 0, line: 15, column: 8, call: "Card", local: true),
         .init(fileIndex: 1, line: 20, column: 9, call: "InkWell", local: false)
     ], byNode: [1, 1, 2, 2])
-    let snapshot = try FlutterSnapshotDecoder.decode(from: payload(nodes, table), includeHidden: true)
+    let ids = elements(100, 80, 70, 60)
+    let snapshot = try FlutterSnapshotDecoder.decode(from: payload(nodes, table, ids), includeHidden: true)
     #expect(try snapshot.sources.locate(4) == .flutter(.init(calls: [
         .init(file: "framework.dart", line: 20, column: 9, call: "InkWell", local: false, depth: 0),
         .init(file: "app.dart", line: 15, column: 8, call: "Card", local: true, depth: 2),
         .init(file: "app.dart", line: 15, column: 8, call: "Card", local: true, depth: 3)
     ])))
-    let off = try FlutterSnapshotDecoder.decode(from: payload(nodes, disabled), includeHidden: true)
+    let off = try FlutterSnapshotDecoder.decode(from: payload(nodes, disabled, ids), includeHidden: true)
     #expect(try off.sources.locate(4) == .unavailable(.init(reason: "Flutter widget creation tracking is disabled")))
-    for ids in [[1], [1, 2, 3, 4], [1, -1, 0, 0]] {
-        let bad = FlutterSourceTable(files: table.files, sites: table.sites, byNode: ids)
+    for byNode in [[1], [1, 2, 3, 4], [1, -1, 0, 0]] {
+        let bad = FlutterSourceTable(files: table.files, sites: table.sites, byNode: byNode)
         #expect(throws: CaptureError.self) {
-            try FlutterSnapshotDecoder.decode(from: payload(nodes, bad), includeHidden: true)
+            try FlutterSnapshotDecoder.decode(from: payload(nodes, bad, ids), includeHidden: true)
         }
     }
 }
@@ -48,19 +56,54 @@ private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
     var hidden = try row(2, parent: 1)
     hidden["visibility"] = ["kind": "hidden"]
     let rows = try [row(1, parent: nil), hidden, row(3, parent: 2), row(4, parent: 1)]
-    let data = try payload(rows, disabled)
+    let data = try payload(rows, disabled, elements(10, 20, 30, 40))
     let full = try FlutterSnapshotDecoder.decode(from: data, includeHidden: true).roots
     #expect(full.map(\.id) == [1])
     #expect(full.first?.children?.map(\.id) == [2, 4])
     #expect(full.first?.children?.first?.children?.map(\.id) == [3])
-    let visible = try FlutterSnapshotDecoder.decode(from: data, includeHidden: false).roots
-    #expect(visible.first?.children?.map(\.id) == [4])
+    let visible = try FlutterSnapshotDecoder.decode(from: data, includeHidden: false)
+    #expect(visible.roots.first?.children?.map(\.id) == [4])
+    #expect(visible.liveKeys.count == 4)
+}
+
+@Test func elementKeysFollowReorderAndDistinguishIsolatesAndViews() throws {
+    let nodes = try [row(1, parent: nil), row(2, parent: 1), row(3, parent: 1)]
+    func read(_ table: FlutterElementTable) throws -> FlutterSnapshot {
+        try FlutterSnapshotDecoder.decode(from: payload(nodes, disabled, table), includeHidden: true)
+    }
+    let original = try read(elements(10, 20, 30))
+    let moved = try read(.init(isolateId: "isolates/1", viewId: 0, byNode: [10, 30, 20], retained: [40]))
+    let replaced = try read(elements(10, 40, 30))
+    #expect(original.elementKeys[1] == moved.elementKeys[2])
+    #expect(original.elementKeys[2] == moved.elementKeys[1])
+    #expect(original.elementKeys[1] != replaced.elementKeys[1])
+    #expect(moved.liveKeys == original.liveKeys.union([replaced.elementKeys[1]]))
+    for (isolateId, viewId) in [("isolates/2", 0), ("isolates/1", 1)] {
+        let other = try read(.init(isolateId: isolateId, viewId: viewId, byNode: [10, 20, 30], retained: []))
+        #expect(original.liveKeys.isDisjoint(with: other.liveKeys))
+    }
+}
+
+@Test func rejectsAmbiguousAndIncompleteElementTables() throws {
+    let nodes = try [row(1, parent: nil), row(2, parent: 1)]
+    for table in [
+        elements(1), elements(1, 2, 3), elements(1, 1), elements(0, 2),
+        .init(isolateId: "", viewId: 0, byNode: [1, 2], retained: []),
+        .init(isolateId: "isolates/1", viewId: -1, byNode: [1, 2], retained: []),
+        .init(isolateId: "isolates/1", viewId: 0, byNode: [1, 2], retained: [2]),
+        .init(isolateId: "isolates/1", viewId: 0, byNode: [1, 2], retained: [-1])
+    ] {
+        let data = try payload(nodes, disabled, table)
+        #expect(throws: CaptureError.self) {
+            try FlutterSnapshotDecoder.decode(from: data, includeHidden: true)
+        }
+    }
 }
 
 @Test func rejectsDuplicateIdsAndMissingParents() throws {
     let root = try row(1, parent: nil)
     for rows in try [[root, root], [root, row(3, parent: 2)]] {
-        let data = try payload(rows, disabled)
+        let data = try payload(rows, disabled, elements(1, 2))
         #expect(throws: CaptureError.self) {
             try FlutterSnapshotDecoder.decode(from: data, includeHidden: true)
         }
@@ -78,7 +121,7 @@ private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
     ]
     for fields in invalidFields {
         let row = root.merging(fields) { _, new in new }
-        let encoded = try payload([row], disabled)
+        let encoded = try payload([row], disabled, elements(1))
         #expect(throws: CaptureError.self, "\(fields)") {
             try FlutterSnapshotDecoder.decode(from: encoded, includeHidden: true)
         }

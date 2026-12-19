@@ -1,4 +1,7 @@
 import Foundation
+#if !MOBILEUSE_SINGLE_MODULE
+import MobileUseProtocol
+#endif
 
 @MainActor
 public protocol NodeHandle: AnyObject {
@@ -19,6 +22,7 @@ public final class NodeRegistry {
     private enum VirtualLocalKey: Hashable {
         case string(String)
         case object(ObjectIdentifier)
+        case candidate(AnyHashable)
     }
 
     private struct VirtualKey: Hashable {
@@ -28,46 +32,82 @@ public final class NodeRegistry {
     }
 
     private struct VirtualEntry {
-        let handle: any NodeHandle
-        let host: WeakBox
+        let id: Int
+        weak var host: AnyObject?
         let child: WeakBox?
+        let witnesses: [WeakBox]
     }
 
-    private var idToObject: [Int: WeakBox] = [:]
+    private struct Unresolved {
+        weak var host: AnyObject?
+        var unavailable = IndexSet()
+        var ambiguous = IndexSet()
+    }
+
     private var objectToId: [ObjectIdentifier: (id: Int, ref: WeakBox)] = [:]
-    private var virtualHandlesByKey: [VirtualKey: VirtualEntry] = [:]
-    private var nextId = 1
+    private var virtualIds: [VirtualKey: VirtualEntry] = [:]
+    private var unresolved: [ObjectIdentifier: Unresolved] = [:]
 
-    public private(set) var hasSnapshot = false
+    private var observed: [Int: WeakBox] = [:]
+    private var handles: [Int: any NodeHandle] = [:]
+    private var conflicts = Set<Int>()
+    private var transientCount = 0
+    public private(set) var maxIssuedId = 0
     public private(set) var generation: UInt64 = 0
-
-    public var maxIssuedId: Int {
-        nextId - 1
-    }
+    public var hasSnapshot: Bool { generation != 0 }
 
     public init() {}
 
+    // Only identity bindings cross the request boundary. A cancelled capture owns its writes.
+    package convenience init(continuing previous: NodeRegistry?) {
+        self.init()
+        if let previous {
+            maxIssuedId = previous.maxIssuedId
+            objectToId = previous.objectToId
+            virtualIds = previous.virtualIds
+            unresolved = previous.unresolved
+            generation = previous.generation
+        }
+        beginSnapshot()
+    }
+
+    package var observedCount: Int {
+        observed.count + handles.count + transientCount
+    }
+
+    package func releaseObservations() {
+        observed.removeAll()
+        handles.removeAll()
+        conflicts.removeAll()
+        transientCount = 0
+    }
+
     public func beginSnapshot() {
         generation &+= 1
-        idToObject.removeAll(keepingCapacity: true)
-        objectToId.removeAll(keepingCapacity: true)
-        virtualHandlesByKey.removeAll(keepingCapacity: true)
-        nextId = 1
-        hasSnapshot = true
+        releaseObservations()
+        objectToId = objectToId.filter { $0.value.ref.value != nil }
+        unresolved = unresolved.filter { $0.value.host != nil }
+        virtualIds = virtualIds.filter { _, entry in
+            guard let host = entry.host, entry.child?.value != nil || entry.child == nil else { return false }
+            if entry.witnesses.allSatisfy({ $0.value != nil }) { return true }
+            // A released layout object alone does not establish destruction of its owner.
+            markUnresolved(entry.id, host: host, ambiguous: false)
+            return false
+        }
     }
 
     public func idFor(_ target: AnyObject) -> Int {
         if !hasSnapshot { beginSnapshot() }
         let key = ObjectIdentifier(target)
         if let entry = objectToId[key], entry.ref.value === target {
+            observed[entry.id] = entry.ref
             return entry.id
         }
-        let assigned = nextId
-        nextId += 1
+        let id = allocate()
         let ref = WeakBox(target)
-        objectToId[key] = (assigned, ref)
-        idToObject[assigned] = ref
-        return assigned
+        objectToId[key] = (id, ref)
+        observed[id] = ref
+        return id
     }
 
     public func idForVirtual(
@@ -78,10 +118,17 @@ public final class NodeRegistry {
     ) -> Int {
         registerVirtual(
             key: VirtualKey(provider: provider, host: ObjectIdentifier(host), local: .string(localKey)),
-            host: host,
-            child: nil,
-            handleFactory: handleFactory
+            host: host, child: nil, witnesses: [], handleFactory: handleFactory
         )
+    }
+
+    public func retainVirtualKeys(provider: String, host: AnyObject, localKeys: Set<String>) {
+        virtualIds = virtualIds.filter { key, entry in
+            guard key.provider == provider, entry.host === host, case .string(let local) = key.local else {
+                return true
+            }
+            return localKeys.contains(local)
+        }
     }
 
     public func idForAdapterChild(
@@ -91,42 +138,126 @@ public final class NodeRegistry {
     ) -> Int {
         registerVirtual(
             key: VirtualKey(provider: "adapter", host: ObjectIdentifier(host), local: .object(ObjectIdentifier(child))),
-            host: host,
-            child: child,
-            handleFactory: handleFactory
+            host: host, child: child, witnesses: [], handleFactory: handleFactory
+        )
+    }
+
+    package func idForCandidate(
+        provider: String, host: AnyObject, identity: AnyHashable?, witnesses: [AnyObject],
+        ambiguous: Bool, handleFactory: () -> any NodeHandle
+    ) -> Int {
+        if !hasSnapshot { beginSnapshot() }
+        let key = identity.map {
+            VirtualKey(provider: provider, host: ObjectIdentifier(host), local: .candidate($0))
+        }
+        guard let key, !ambiguous else {
+            if let key, let entry = virtualIds[key], entry.host === host {
+                conflicts.insert(entry.id)
+            }
+            let id = allocate()
+            transientCount += 1
+            markUnresolved(id, host: host, ambiguous: ambiguous)
+            return id
+        }
+        return registerVirtual(
+            key: key, host: host, child: nil, witnesses: witnesses, handleFactory: handleFactory
         )
     }
 
     public func existingIdFor(_ target: AnyObject) -> Int? {
-        guard hasSnapshot else { return nil }
-        guard let entry = objectToId[ObjectIdentifier(target)], entry.ref.value === target else {
+        guard let entry = objectToId[ObjectIdentifier(target)], observed[entry.id]?.value === target else {
             return nil
         }
         return entry.id
     }
 
     public func resolve(_ id: Int) -> AnyObject? {
-        idToObject[id]?.value
+        if let handle = handles[id] { return handle }
+        return observed[id]?.value
+    }
+
+    private func allocate() -> Int {
+        maxIssuedId += 1
+        return maxIssuedId
+    }
+
+    private func markUnresolved(_ id: Int, host: AnyObject, ambiguous: Bool) {
+        let key = ObjectIdentifier(host)
+        if unresolved[key]?.host !== host { unresolved[key] = Unresolved(host: host) }
+        if ambiguous {
+            unresolved[key]?.ambiguous.insert(id)
+        } else {
+            unresolved[key]?.unavailable.insert(id)
+        }
     }
 
     private func registerVirtual(
-        key: VirtualKey,
-        host: AnyObject,
-        child: AnyObject?,
+        key: VirtualKey, host: AnyObject, child: AnyObject?, witnesses: [AnyObject],
         handleFactory: () -> any NodeHandle
     ) -> Int {
         if !hasSnapshot { beginSnapshot() }
-        if let existing = virtualHandlesByKey[key],
-           existing.host.value === host,
-           child == nil || existing.child?.value === child {
-            return idFor(existing.handle)
+        let id: Int
+        if let entry = virtualIds[key], entry.host === host,
+           child == nil || entry.child?.value === child,
+           entry.witnesses.allSatisfy({ $0.value != nil }) {
+            id = entry.id
+        } else {
+            id = allocate()
+            virtualIds[key] = VirtualEntry(
+                id: id, host: host, child: child.map(WeakBox.init), witnesses: witnesses.map(WeakBox.init)
+            )
         }
-        let handle = handleFactory()
-        virtualHandlesByKey[key] = VirtualEntry(
-            handle: handle,
-            host: WeakBox(host),
-            child: child.map(WeakBox.init)
-        )
-        return idFor(handle)
+        if handles[id] == nil { handles[id] = handleFactory() }
+        return id
     }
+
+    #if DEBUG
+    package func validate(_ ids: [Int], in tree: UiGetTreeResult) throws {
+        guard maxIssuedId <= Int(Int32.max) else {
+            throw CaptureError(.internal, "Session node IDs exhausted")
+        }
+        guard !ids.isEmpty else { return }
+        let targets = Set(ids)
+        var seen = Set<Int>()
+        func observe(_ id: Int) throws {
+            if targets.contains(id), !seen.insert(id).inserted {
+                throw CaptureError(.ambiguous, "Multiple records for the requested node")
+            }
+        }
+        var nodes = tree.roots
+        while let node = nodes.popLast() {
+            try observe(node.id)
+            if let children = node.children { nodes += children }
+        }
+        var pages = tree.pages ?? []
+        while let page = pages.popLast() {
+            try observe(page.id)
+            if let children = page.children { pages += children }
+        }
+        for id in ids {
+            guard seen.contains(id), let object = resolve(id) else {
+                throw missing(id)
+            }
+            if let handle = object as? any NodeHandle, !handle.isAlive {
+                throw CaptureError(.notHittable, "Requested node is detached")
+            }
+        }
+    }
+
+    private func missing(_ id: Int) -> CaptureError {
+        if conflicts.contains(id) || unresolved.values.contains(where: { $0.host != nil && $0.ambiguous.contains(id) }) {
+            return CaptureError(.ambiguous, "Multiple candidates for the requested node")
+        }
+        if unresolved.values.contains(where: { $0.host != nil && $0.unavailable.contains(id) }) {
+            return CaptureError(.notHittable, "Cannot verify the identity of the requested node")
+        }
+        if objectToId.values.contains(where: { $0.id == id && $0.ref.value != nil }) ||
+            virtualIds.values.contains(where: {
+                $0.id == id && $0.host != nil && ($0.child == nil || $0.child?.value != nil)
+            }) {
+            return CaptureError(.notHittable, "Requested node is not currently mounted")
+        }
+        return CaptureError(.staleRef, "Unknown or released node")
+    }
+    #endif
 }

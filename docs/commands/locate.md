@@ -1,17 +1,17 @@
 # 源码定位
 
-先执行 `muse tree`，再执行 `muse locate @12`。命令需要有效设备锁、前台应用和采集时的连接，返回 `ref`、`snapshotId` 和 `location`。查询不会重新采集、改写快照或按文字、坐标查找替代控件。仅解锁再加锁会保留当前快照。行列从 1 开始。
+从 `muse tree` 或 `muse find` 取得引用后执行 `muse locate @12`。查询需要设备锁、前台应用和原 SDK 会话，返回 `ref` 和 `location`。SDK 复核原目标，按框架需要重读界面，不发布新的快照文件或差异基线。行列从 1 开始。
 
 ## 证据来源与引用
 
-成功定位后，`location.resolution` 标明[取证方式](../adr/0015-source-location-evidence.md)。
+成功定位后，`location.resolution` 标明取证方式。两种方式都先复核[原目标](../adr/0017-session-node-references.md)。
 
 | 值 | 查询行为 |
 |---|---|
-| `snapshot` | SwiftUI 和 Flutter 使用 SDK 采集时保存的位置。即使原宿主已卸载，在同一有效快照内仍可读取 |
+| `snapshot` | SwiftUI 和 Flutter 从本次复核原控件时采集的源码标记取证 |
 | `live` | Compose、Android View、UIKit 按原对象取证。列表复用时，同一实例可能已经显示其他内容。创建栈反映对象首次创建时的调用 |
 
-引用仍有效但无法定位时，返回 `kind: unavailable` 和 `reason`，包括按需查询时原对象已销毁、身份无法确认或缺少来源。该结果不影响其他引用。所属快照失效时返回 `STALE_REF`，见[快照生命周期](tree.md#2-引用与文件)。SDK 未声明定位能力时返回 `UNSUPPORTED`。
+已确认目标但缺少出处时返回 `kind: unavailable` 和 `reason`。原实例已销毁或会话已结束时返回 `STALE_REF`。暂时无法确认目标时返回 `NOT_HITTABLE`，多个候选返回 `AMBIGUOUS`。SDK 未声明定位能力时返回 `UNSUPPORTED`。
 
 Compose、SwiftUI、Flutter 的 `location.calls` 是非空的调用位置列表。每项包含文件 `file`、行号 `line` 和调用名称 `call`。节点可以共享同一行，调用位置与函数定义、事件处理函数及属性修改位置分别表述。
 
@@ -31,7 +31,7 @@ Android 和 iOS 模拟器共用 [Flutter Debug 插件](../../sdk/flutter/README.
 | `interfaceBuilder` | `sourcePath` 为原始 Storyboard 或 XIB 的相对路径，`line` 为开标签起始行，`objectId` 为文档内对象 ID。同一个 XIB 的多次实例化指向同一声明 |
 | `uiKit` | `calls` 按从内到外的顺序列出创建时可解析的应用调用帧，每帧包含构建时路径、行号和符号。可能包含工厂、框架和初始化调用。组件复用后仍指向首次构造，属性写入另行追踪 |
 
-SwiftUI 点击切换分支后，旧引用仍返回原分支的位置。重新采集树后使用新引用。UIKit 按原对象查询自身证据，仍存活的离屏视图也可查询，包括 Flutter 移出窗口的原生视图。查询外层 SwiftUI 调用时请使用对应的 SwiftUI 引用。
+SwiftUI 分支重建后，执行 `find` 或 `tree` 取得新控件的引用。源码行只说明创建位置。多个实例可以来自同一行。UIKit 按原对象查询自身证据，外层 SwiftUI 声明需要对应的 SwiftUI 引用。
 
 ## Android
 

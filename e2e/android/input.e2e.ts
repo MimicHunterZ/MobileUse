@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import {
   APP_ID,
   adb,
+  demoApp,
   device,
   flatten,
   fullSnapshot,
@@ -14,7 +15,7 @@ import {
 
 setupDemo();
 
-it("deletes once at the cursor and submits the focused field without replacing its snapshot", async () => {
+it("reports changes since the last complete tree even after a field-only query", async () => {
   await launch(["--es", "scene", "keys"], ".debug.TapAreaActivity");
   const original = fullSnapshot();
   const field = requireNode(
@@ -33,17 +34,23 @@ it("deletes once at the cursor and submits the focused field without replacing i
       data: { delivery: "not_sent" },
     });
   }
-  for (const [key, ...args] of [["DELETE"], ["ENTER", "--app", APP_ID]] as const) {
-    expect(museJson("key", key, ...args).body.data).toEqual({
-      deviceId: device,
-      key,
-      via: "adb",
-      delivery: "sent",
-    });
-  }
-  const frozen = museJson("tree", `@${field.id}`, "--full", "--format", "json").body.data;
-  expect(frozen.snapshotId).toBe(original.snapshotId);
-  expect(frozen.tree).toEqual([field]);
+  expect(museJson("key", "DELETE").body.data).toEqual({
+    deviceId: device,
+    key: "DELETE",
+    via: "adb",
+    delivery: "sent",
+  });
+  const ref = `@${field.id}`;
+  const current = museJson("tree", ref, "--full", "--format", "json").body.data;
+  expect(current.snapshotId).not.toBe(original.snapshotId);
+  expect(current.tree).toMatchObject([{ id: field.id, text: "Draf" }]);
+  expect(museJson("key", "ENTER", "--app", APP_ID).body.data).toMatchObject({
+    deviceId: device,
+    key: "ENTER",
+    via: "adb",
+    delivery: "sent",
+    ui: { kind: "diff", baseSnapshotId: original.snapshotId, changed: { [ref]: { text: "Draf" } } },
+  });
   const nodes = flatten(fullSnapshot().tree);
   expect(nodes.map((n) => n.text)).toEqual(expect.arrayContaining(["Draf", "Calls submit:Draf"]));
 });
@@ -52,7 +59,8 @@ it("dismisses the foreground dialog with BACK", async () => {
   await launch(["--ez", "show_dialog", "true"]);
   const texts = () => flatten(fullSnapshot().tree).map((n) => n.text);
   await expect.poll(texts).toContain("确认操作");
-  expect(museJson("key", "BACK", "--app", APP_ID).body.data).toEqual({
+  expect(museJson("key", "BACK", "--app", APP_ID).body.data).toMatchObject({
+    ui: { kind: "diff" },
     deviceId: device,
     key: "BACK",
     via: "adb",
@@ -62,11 +70,9 @@ it("dismisses the foreground dialog with BACK", async () => {
   expect(texts()).toContain("alice");
 });
 
-it("delivers tap and doubletap while retaining the frozen counter until refresh", async () => {
+it("delivers tap and doubletap and reads live counter updates through the same reference", async () => {
   await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
-  const { pid, target } = museJson("apps", "-d", device).body.data.apps.find(
-    (a: { appId: string }) => a.appId === APP_ID,
-  );
+  const { pid, target } = demoApp();
   const downs = () =>
     adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "DemoTap:I")
       .split(/\r?\n/)
@@ -77,8 +83,10 @@ it("delivers tap and doubletap while retaining the frozen counter until refresh"
   const first = counter();
   expect(first.matches[0].text).toBe("当前值：0");
   const ref = first.matches[0].ref;
-  const frozen = () => museJson("tree", ref, "--format", "json").body.data;
-  const view = frozen();
+  const readCounter = () => museJson("tree", ref, "--format", "json").body.data;
+  const view = readCounter();
+  expect(view.snapshotId).not.toBe(first.snapshotId);
+  expect(view.tree[0].text).toBe("当前值：0");
   const { bounds } = requireNode(
     flatten(original.tree).find((n) => n.testId === "state-counter-increment"),
     "state/counter increment",
@@ -99,8 +107,8 @@ it("delivers tap and doubletap while retaining the frozen counter until refresh"
     expect(result.body.error).toMatchObject({ code, data: { delivery: "not_sent" } });
   }
   expect(downs()).toEqual(before);
-  expect(counter()).toEqual(first);
-  for (const args of [["--app", `${target}:${pid}`], []]) {
+  expect(counter().matches).toEqual(first.matches);
+  for (const [index, args] of [["--app", `${target}:${pid}`], []].entries()) {
     const tap = museJson("tap", point, ...args);
     expect(tap.body, tap.body.error?.message).toMatchObject({
       ok: true,
@@ -110,25 +118,42 @@ it("delivers tap and doubletap while retaining the frozen counter until refresh"
     expect(tap.body.data).not.toHaveProperty("hit");
     before.push(`down ${x}.0,${y}.0`);
     await expect.poll(downs).toEqual(before);
-    expect(counter()).toEqual(first);
-    expect(frozen()).toEqual(view);
+    const text = `当前值：${index + 1}`;
+    if (args.length) {
+      expect(tap.body.data.ui).toMatchObject({
+        kind: "diff",
+        baseSnapshotId: original.snapshotId,
+        changed: { [ref]: { text } },
+      });
+    } else {
+      expect(tap.body.data).not.toHaveProperty("ui");
+    }
+    await expect.poll(() => counter().matches[0]).toMatchObject({ ref, text });
+    const latest = readCounter();
+    expect(latest.snapshotId).not.toBe(view.snapshotId);
+    expect(latest.tree[0].text).toBe(text);
     expect(readFileSync(original.snapshotPath, "utf8")).toBe(file);
   }
   const refreshed = fullSnapshot();
   expect(refreshed.snapshotId).not.toBe(original.snapshotId);
-  expect(counter().matches[0].text).toBe("当前值：2");
-  expect(museJson("tree", ref).body.error.code).toBe("STALE_REF");
+  expect(counter().matches[0]).toMatchObject({ ref, text: "当前值：2" });
+  expect(readCounter().tree[0].text).toBe("当前值：2");
   const increment = museJson("find", "--id", "state-counter-increment").body.data.matches[0].ref;
-  expect(museJson("doubletap", increment).body.data).toMatchObject({
+  const twice = museJson("doubletap", increment).body.data;
+  expect(twice).toMatchObject({
     delivery: "sent",
     target: increment,
-    snapshotId: refreshed.snapshotId,
+    ui: {
+      kind: "diff",
+      baseSnapshotId: refreshed.snapshotId,
+      changed: { [ref]: { text: "当前值：4" } },
+    },
   });
-  expect(counter().matches[0].text).toBe("当前值：2");
-  fullSnapshot();
-  expect(counter().matches[0].text).toBe("当前值：4");
-  const current = counter();
+  expect(twice).not.toHaveProperty("snapshotId");
+  expect(counter().matches[0]).toMatchObject({ ref, text: "当前值：4" });
+  expect(downs()).toHaveLength(before.length + 2);
   expect(museJson("key", "HOME").body.data.delivery).toBe("sent");
+  await expect.poll(demoApp, { timeout: 10_000 }).toMatchObject({ pid, foreground: false });
   await expect
     .poll(() => adb(device, "shell", "dumpsys", "window").match(/mCurrentFocus=.*/)?.[0])
     .not.toContain(APP_ID);
@@ -136,12 +161,41 @@ it("delivers tap and doubletap while retaining the frozen counter until refresh"
     code: "APP_NOT_FOREGROUND",
     data: { delivery: "not_sent" },
   });
-  expect(counter()).toEqual(current);
+  expect(museJson("find", "--id", "state-counter-current-value").body).toMatchObject({
+    ok: false,
+    error: { code: "APP_NOT_FOREGROUND" },
+  });
   await launch();
-  expect(museJson("tree", current.matches[0].ref).body.error.code).toBe("STALE_REF");
+  expect(museJson("tree", ref).body.error?.code).toBe("STALE_REF");
 });
 
-it("reuses stable refs without an SDK request, recapture or snapshot mutation", async () => {
+it("returns the full UI on the first action after find and a diff on the next action", async () => {
+  await launch([], ".debug.ReferenceTapActivity");
+  const first = museJson("find", "First", "--exact").body.data;
+  const target = first.matches[0].ref;
+  const initial = museJson("tap", target).body.data;
+  expect(initial).toMatchObject({
+    delivery: "sent",
+    target,
+    ui: { kind: "full", text: expect.stringContaining("Calls First") },
+  });
+  expect(initial.ui.snapshotId).not.toBe(first.snapshotId);
+  const saved = JSON.parse(readFileSync(initial.ui.snapshotPath, "utf8"));
+  expect(saved.snapshotId).toBe(initial.ui.snapshotId);
+  const log = requireNode(
+    flatten(saved.tree).find((node) => node.text === "Calls First"),
+    "first call",
+  );
+  const second = museJson("find", "Second", "--exact").body.data.matches[0].ref;
+  expect(museJson("tap", second).body.data.ui).toMatchObject({
+    kind: "diff",
+    baseSnapshotId: initial.ui.snapshotId,
+    changed: { [`@${log.id}`]: { text: "Calls First Second" } },
+  });
+  expect(flatten(fullSnapshot().tree).map((n) => n.text)).toContain("Calls First Second");
+});
+
+it("queries targets and captures the UI once each for every successful reference tap", async () => {
   const prop = "debug.mobileuse.perf";
   const previous = adb(device, "shell", "getprop", prop).trim();
   try {
@@ -170,30 +224,42 @@ it("reuses stable refs without an SDK request, recapture or snapshot mutation", 
     const second = ref("Second");
     const view = () => museJson("tree", first, "--format", "json").body.data;
     const original = view();
-    const before = requests();
-    expect(before).toHaveLength(1);
+    expect(original.snapshotId).not.toBe(snapshot.snapshotId);
+    await expect.poll(requests).toHaveLength(2);
     expect(museJson("tap", ref("Empty")).body.error).toMatchObject({
       code: "UNSUPPORTED",
       data: { delivery: "not_sent" },
     });
+    await expect.poll(requests).toHaveLength(3);
+    let baseline = snapshot.snapshotId;
     for (const target of [first, second, first]) {
+      const before = requests().length;
       const result = museJson("tap", target);
       expect(result.body, JSON.stringify(result.body.error)).toMatchObject({
         ok: true,
-        data: { target, snapshotId: snapshot.snapshotId, via: "adb", delivery: "sent" },
+        data: {
+          target,
+          ui: { kind: "diff", baseSnapshotId: baseline },
+          via: "adb",
+          delivery: "sent",
+        },
       });
-      expect(view()).toEqual(original);
+      await expect.poll(requests).toHaveLength(before + 2);
+      baseline = result.body.data.ui.snapshotId;
+      const current = view();
+      expect(current.snapshotId).not.toBe(baseline);
+      expect(current.tree).toEqual(original.tree);
+      await expect.poll(requests).toHaveLength(before + 3);
       expect(readFileSync(snapshot.snapshotPath, "utf8")).toBe(file);
     }
-    expect(requests()).toEqual(before);
     expect(flatten(fullSnapshot().tree).map((n) => n.text)).toContain("Calls First Second First");
-    expect(requests()).toHaveLength(2);
+    await expect.poll(requests).toHaveLength(13);
   } finally {
     adb(device, "shell", "setprop", prop, previous || "''");
   }
 });
 
-it("keeps frozen positions after movement and replacement until a full capture", async () => {
+it("follows the moved button and refuses to retarget a same-label replacement", async () => {
   await launch([], ".debug.ReferenceTapActivity");
   const compact = museJson("tree", "--format", "json", "--depth", "1").body.data;
   const { snapshotId, snapshotPath } = compact;
@@ -204,15 +270,23 @@ it("keeps frozen positions after movement and replacement until a full capture",
   const a = move.matches[0].ref;
   const b = remove.matches[0].ref;
   expect(flatten(compact.tree).some((node) => node.text === "Move")).toBe(false);
-  const frozen = (ref: string) => museJson("tree", ref, "--format", "json").body.data;
-  const original = frozen(b);
+  const subtree = (ref: string) => museJson("tree", ref, "--format", "json").body.data;
+  const original = subtree(a).tree[0];
+  let baseline = snapshotId;
   const tap = (target: string, ...args: string[]) => {
     const result = museJson("tap", target, ...args);
     expect(result.body, JSON.stringify(result.body.error)).toMatchObject({
       ok: true,
-      data: { via: "adb", deviceId: device, delivery: "sent", target, snapshotId },
+      data: {
+        via: "adb",
+        deviceId: device,
+        delivery: "sent",
+        target,
+        ui: { kind: "diff", baseSnapshotId: baseline },
+      },
     });
-    return result.body.data.point;
+    baseline = result.body.data.ui.snapshotId;
+    return result.body.data;
   };
   const reject = (target: string, code: string) => {
     expect(museJson("tap", target).body.error).toMatchObject({
@@ -223,33 +297,36 @@ it("keeps frozen positions after movement and replacement until a full capture",
   reject(`@${JSON.parse(file).pages[0].id}`, "INVALID_ARGS");
   reject("@9007199254740991", "NOT_FOUND");
   const first = tap(a);
+  expect(first.ui.changed[a].text).toBe("Moved");
+  const moved = subtree(a).tree[0];
+  expect(moved.id).toBe(original.id);
+  expect(moved.bounds.x).toBeGreaterThan(original.bounds.x);
+  expect(find("Move").matches).toEqual([]);
+  expect(find("Moved").matches).toMatchObject([{ ref: a }]);
   const removed = tap(b, "--app", APP_ID);
-  expect(tap(b)).toEqual(removed);
-  expect(tap(a)).toEqual(first);
-  expect(frozen(b)).toEqual(original);
-  expect(find("Move")).toEqual(move);
-  expect(find("Remove")).toEqual(remove);
+  const next = find("Remove").matches[0].ref;
+  expect(next).not.toBe(b);
+  expect(removed.ui.removed).toContain(b);
+  expect(removed.ui.added[next]).toMatchObject({ text: "Remove" });
+  const rejected = museJson("tap", b);
+  expect(rejected.body.error).toMatchObject({
+    code: expect.stringMatching(/^(NOT_HITTABLE|STALE_REF)$/),
+    data: { delivery: "not_sent" },
+  });
+  expect(museJson("tree", b, "--format", "json").body.error?.code).toMatch(
+    /^(NOT_HITTABLE|STALE_REF)$/,
+  );
+  const second = tap(a);
+  expect(second.point.x).toBeGreaterThan(first.point.x);
+  expect(second.point.x).toBeLessThan(compact.screen.width);
   expect(readFileSync(snapshotPath, "utf8")).toBe(file);
   const latest = fullSnapshot();
-  expect(flatten(latest.tree).map((node) => node.text)).toContain(
-    "Calls move remove replacement behind",
+  expect(flatten(latest.tree).map((node) => node.text)).toContain("Calls move remove move");
+  baseline = latest.snapshotId;
+  expect(tap(next).point).toEqual(removed.point);
+  expect(flatten(fullSnapshot().tree).map((node) => node.text)).toContain(
+    "Calls move remove move replacement",
   );
-  expect(latest.snapshotId).not.toBe(snapshotId);
-  reject(a, "STALE_REF");
-  reject(b, "STALE_REF");
-  const moved = find("Moved").matches[0].ref;
-  const result = museJson("tap", moved).body;
-  expect(result.data).toMatchObject({
-    snapshotId: latest.snapshotId,
-    target: moved,
-    delivery: "sent",
-  });
-  expect(result.data.point.x).toBeGreaterThan(first.x);
-  expect(result.data.point.x).toBeLessThan(compact.screen.width);
-  expect(flatten(fullSnapshot().tree).map((n) => n.text)).toContain(
-    "Calls move remove replacement behind move",
-  );
-  const next = find("Remove").matches[0].ref;
   await launch([], ".debug.ReferenceTapActivity");
   reject(next, "STALE_REF");
   expect(flatten(fullSnapshot().tree).map((node) => node.text)).toContain("Calls");

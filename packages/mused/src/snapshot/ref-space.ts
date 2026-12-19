@@ -1,5 +1,4 @@
 import {
-  checkSchema,
   type PageNode,
   type RawNode,
   type UiGetTreeResult,
@@ -14,91 +13,73 @@ type LocalTree = UiGetTreeResult & { readonly [globalRefs]?: never };
 export type FrozenTree = PixelTree & { readonly [globalRefs]: true };
 export type GlobalRef = number & { readonly [globalRefs]: true };
 
-interface SnapshotRange {
-  /** Connection that produced the snapshot; a reconnect (e.g. App restart) invalidates it. */
-  owner: object;
-  /** Global ref of the snapshot's local id 1. */
-  base: number;
-  ids?: Set<number>;
+interface SessionRefs {
+  readonly local: Map<number, GlobalRef>;
+  readonly global: Map<GlobalRef, number>;
 }
 
-/**
- * Maps the SDK's snapshot-local node ids to global `@ref` numbers that keep increasing per App
- * and are never reused, so a ref from an older snapshot is detected (`STALE_REF`) instead of
- * silently resolving to a different node in the newer one.
- */
+const maxId = UiLocateParamsSchema.properties.localId.maximum as number;
+
 export class RefSpace {
   private nextRef = 1;
-  private current?: SnapshotRange;
+  private readonly sessions = new Map<object, SessionRefs>();
 
-  /** Starts a new snapshot whose local id 1 maps to the next unused global ref. */
-  public begin(owner: object): void {
-    this.current = { owner, base: this.nextRef };
-  }
-
-  /** Drops the current snapshot; every ref becomes `STALE_REF` until the next `begin`. */
-  public invalidate(): void {
-    this.current = undefined;
-  }
-
-  public hasSnapshot(owner: object): boolean {
-    return this.current?.owner === owner;
-  }
-
-  private requireRange(owner: object, ref: number): SnapshotRange {
-    const snap = this.current;
-    if (!snap || snap.owner !== owner) {
-      throw new RpcProtocolError("STALE_REF", `@${ref} is stale: no current snapshot; run tree`, {
-        ref: `@${ref}`,
-      });
-    }
-    if (ref < snap.base) {
-      throw new RpcProtocolError(
-        "STALE_REF",
-        `@${ref} belongs to an older snapshot (current starts at @${snap.base}); run tree`,
-        { ref: `@${ref}` },
-      );
-    }
-    if (!snap.ids?.has(ref)) {
-      throw new RpcProtocolError("NOT_FOUND", `@${ref} does not exist in the current snapshot`, {
-        kind: "node",
-        ref: `@${ref}`,
-      });
-    }
-    return snap;
+  public invalidate(owner: object): void {
+    this.sessions.delete(owner);
   }
 
   public requireRef(owner: object, ref: number): GlobalRef {
-    this.requireRange(owner, ref);
+    this.localId(owner, ref);
     return ref as GlobalRef;
   }
 
   public localId(owner: object, ref: number): number {
-    const id = ref - this.requireRange(owner, ref).base + 1;
-    if (!checkSchema(UiLocateParamsSchema.properties.localId, id))
-      throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid SDK locate ID: ${id}`);
-    return id;
+    const session = this.sessions.get(owner);
+    const local = session?.global.get(ref as GlobalRef);
+    if (local !== undefined) return local;
+    if (!session || ref < this.nextRef) {
+      throw new RpcProtocolError("STALE_REF", `@${ref} does not belong to this SDK session`, {
+        ref: `@${ref}`,
+      });
+    }
+    throw new RpcProtocolError("NOT_FOUND", `Unknown reference @${ref}`, {
+      kind: "node",
+      ref: `@${ref}`,
+    });
   }
 
-  public freeze(raw: LocalTree): FrozenTree {
-    const snap = this.current;
-    if (!snap) throw new Error("RefSpace.freeze called without a snapshot");
-    if (snap.ids) throw new Error("Snapshot already frozen");
-    const ids = new Set<number>();
-    let maxLocal = raw.maxLocalId ?? 0;
-    if (!Number.isSafeInteger(maxLocal) || maxLocal < 0) {
-      throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid maxLocalId: ${maxLocal}`);
+  public freeze(owner: object, raw: LocalTree, targetIds: number[]) {
+    const session = this.sessions.get(owner);
+    const additions = new Map<number, GlobalRef>();
+    const numbered = new Set<number>();
+    const register = (id: number) => {
+      if (numbered.has(id) && targetIds.includes(id))
+        throw new RpcProtocolError("AMBIGUOUS", "Multiple current nodes match the same reference");
+      numbered.add(id);
+      return toGlobal(id);
+    };
+    const first = this.nextRef;
+    let next = first;
+    if (
+      raw.maxLocalId !== undefined &&
+      (!Number.isSafeInteger(raw.maxLocalId) || raw.maxLocalId < 0 || raw.maxLocalId > maxId)
+    ) {
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid maxLocalId: ${raw.maxLocalId}`);
     }
-    const toGlobal = (localId: number): number => {
-      if (!Number.isSafeInteger(localId) || localId <= 0) {
+    const toGlobal = (localId: number): GlobalRef => {
+      if (!Number.isSafeInteger(localId) || localId <= 0 || localId > maxId) {
         throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid local reference: ${localId}`);
       }
-      maxLocal = Math.max(maxLocal, localId);
-      return snap.base + (localId - 1);
+      const existing = session?.local.get(localId) ?? additions.get(localId);
+      if (existing !== undefined) return existing;
+      const ref = next++ as GlobalRef;
+      if (!Number.isSafeInteger(next))
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Reference exceeds safe integers");
+      additions.set(localId, ref);
+      return ref;
     };
     const mapNode = (node: RawNode): RawNode => {
-      const out: RawNode = { ...node, id: toGlobal(node.id) };
-      ids.add(out.id);
+      const out: RawNode = { ...node, id: register(node.id) };
       if (node.visibility?.kind === "blocked") {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
@@ -122,8 +103,7 @@ export class RefSpace {
       return out;
     };
     const mapPage = (page: PageNode): PageNode => {
-      const out: PageNode = { ...page, id: toGlobal(page.id) };
-      ids.add(out.id);
+      const out: PageNode = { ...page, id: register(page.id) };
       if (page.rootId !== undefined) out.rootId = toGlobal(page.rootId);
       if (page.children?.length === 0) out.children = [];
       return out;
@@ -133,16 +113,26 @@ export class RefSpace {
       roots: mapTree(raw.roots, mapNode),
       ...(raw.pages ? { pages: mapTree(raw.pages, mapPage) } : {}),
     };
-    const nextRef = snap.base + maxLocal;
-    if (!Number.isSafeInteger(nextRef)) {
+    if (targetIds.some((id) => !numbered.has(id)))
       throw new RpcProtocolError(
-        "PROTOCOL_MISMATCH",
-        "Snapshot reference range exceeds safe integers",
+        "NOT_HITTABLE",
+        "Target could not be confirmed in the current tree",
       );
-    }
-    const pixels = normalizeTreeToPixels(tree);
-    snap.ids = ids;
-    this.nextRef = nextRef;
-    return pixels as FrozenTree;
+    const pixels = normalizeTreeToPixels(tree) as FrozenTree;
+    return {
+      raw: pixels,
+      commit: () => {
+        if (first !== this.nextRef || session !== this.sessions.get(owner))
+          throw new RpcProtocolError("STALE_REF", "Session changed during capture");
+        const bindings = session ?? {
+          local: new Map<number, GlobalRef>(),
+          global: new Map<GlobalRef, number>(),
+        };
+        for (const [local, ref] of additions) bindings.local.set(local, ref);
+        for (const local of numbered) bindings.global.set(toGlobal(local), local);
+        this.sessions.set(owner, bindings);
+        this.nextRef = next;
+      },
+    };
   }
 }

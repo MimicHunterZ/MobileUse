@@ -36,6 +36,7 @@ export interface PreparedInput<T> {
   checkBeforeSend(): void;
   /** Resolve only after successful sending and release; never replay. */
   send(options: InputSubmission): Promise<T>;
+  afterSend?(receipt: T): Promise<T>;
 }
 
 /** The caller can stop waiting before the device queue is allowed to advance. */
@@ -103,7 +104,9 @@ export async function executeInput<T>(
         const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
         throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
       }
-      return result;
+      active.removeEventListener("abort", cancel);
+      appSignal?.removeEventListener("abort", disconnect);
+      return input.afterSend ? input.afterSend(result) : result;
     });
     return await Promise.race([task, cancelled]);
   } catch (error) {

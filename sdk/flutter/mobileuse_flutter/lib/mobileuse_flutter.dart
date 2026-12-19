@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' show Service;
+import 'dart:isolate' show Isolate;
 import 'dart:ui' show CheckedState;
 
 import 'package:flutter/foundation.dart';
@@ -36,6 +38,7 @@ abstract final class MobileUseFlutter {
       final args = call.arguments;
       final usePoints = args is Map && args['unit'] == 'pt';
       final flat = args is Map && args['flat'] == true;
+      if (binding.hasScheduledFrame) await binding.endOfFrame;
       return jsonEncode(_capture(usePoints: usePoints, flat: flat));
     });
     await _channel.invokeMethod<void>('ready');
@@ -43,6 +46,16 @@ abstract final class MobileUseFlutter {
 }
 
 typedef _Node = Map<String, dynamic>;
+
+final _elementIds = Expando<int>();
+final _elements = <int, WeakReference<Element>>{};
+int _nextElementId = 1;
+
+int _register(Element element) {
+  final id = _nextElementId++;
+  _elements[id] = WeakReference(element);
+  return id;
+}
 
 void _readSemantics(_Node node, SemanticsData data) {
   final state = node['state'] as Map<String, dynamic>;
@@ -111,6 +124,7 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
   };
 
   final roots = <_Node>[];
+  final elementIds = <int>{};
   final widgetSources = WidgetSources();
   final boxes = <RenderObject, _Node>{};
   final absorbers = <RenderObject, List<(RenderAbsorbPointer, _Node)>>{};
@@ -122,11 +136,15 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
   final visibleById = <Rect>[Rect.zero];
   var contents = 0;
   bool visit(Element e, _Node? parent, Rect clip, bool hidden, _Node? control) {
+    if (!elementIds.add(_elementIds[e] ??= _register(e))) {
+      throw StateError('Duplicate Flutter element');
+    }
     final w = e.widget;
     final r = e is RenderObjectElement ? e.renderObject : null;
     if (w is Offstage && w.offstage) hidden = true;
     if (w is Opacity && w.opacity == 0) hidden = true;
     if (r is RenderBox &&
+        r.attached &&
         r.hasSize &&
         (r is RenderAbstractViewport || r is RenderClipRect)) {
       var localClip = Offset.zero & r.size;
@@ -140,7 +158,7 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
             );
     }
     final box = e.findRenderObject();
-    final laidOut = box is RenderBox && box.hasSize;
+    final laidOut = box is RenderBox && box.attached && box.hasSize;
     final transformed = laidOut && !box.size.isEmpty
         ? MatrixUtils.transformRect(
             box.getTransformTo(null),
@@ -409,5 +427,18 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
       'inferred': inferred,
     };
   }
-  return {'nodes': roots, 'sources': widgetSources.collect()};
+  // An Element missing from this traversal may still be mounted.
+  _elements.removeWhere((_, ref) => ref.target?.mounted != true);
+  return {
+    'nodes': roots,
+    'elements': {
+      'isolateId': Service.getIsolateId(Isolate.current),
+      'viewId': view.viewId,
+      'byNode': elementIds.toList(),
+      'retained': _elements.keys
+          .where((id) => !elementIds.contains(id))
+          .toList(),
+    },
+    'sources': widgetSources.collect(),
+  };
 }

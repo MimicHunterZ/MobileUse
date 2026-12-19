@@ -6,7 +6,7 @@ import { writeReview } from "../review.ts";
 import { createMuse, type Muse } from "../shared/cli.ts";
 import { runDirectory } from "../shared/run.ts";
 import { catalog, type State, screenshotPath } from "./catalog.ts";
-import { type Item, one, ref, type Session, same, session } from "./fixture.ts";
+import { type Item, one, ref, refreshed, type Session, session } from "./fixture.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
 import { observe } from "./interactions.ts";
 
@@ -87,7 +87,7 @@ function verifyQueries(
   const query = queries[id]?.split(" ");
   assert(query && pages.length);
   const found = s.query("find", ...query);
-  same(view, found);
+  refreshed(view, found);
   const match = one<{ ref: string }>(found.matches);
   const byId = (key: number) => one(nodes.filter((n) => n.id === key));
   const selected = byId(Number(match.ref.slice(1)));

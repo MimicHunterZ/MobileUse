@@ -10,6 +10,7 @@ import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.demo.BadgeTag
 import io.github.mimichunterz.mobileuse.demo.CustomBadgeView
 import io.github.mimichunterz.mobileuse.demo.MockCanvasHostView
+import io.github.mimichunterz.mobileuse.demo.MockCanvasWidget
 import io.github.mimichunterz.mobileuse.protocol.JsonString
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
@@ -64,8 +65,8 @@ class MockCanvasNodeProvider : NodeProvider {
                 box.left + ((index + 1) * childWidth).toInt(), box.bottom,
             )
             RawNode(
-                id = ctx.registry.idForVirtual(id, host, index.toString()) {
-                    WidgetHandle(host, index)
+                id = ctx.registry.idForVirtualObject(id, host, widget, localKey = null, isRoot = false) {
+                    WidgetHandle(host, widget)
                 },
                 visibility = current.visibility(childBox, widget.clickable, ctx.registry),
                 className = widget.javaClass.name,
@@ -98,9 +99,15 @@ class MockCanvasNodeProvider : NodeProvider {
         )
     }
 
-    private class WidgetHandle(host: MockCanvasHostView, val index: Int) : NodeHandle {
-        private val ref = WeakReference(host)
-        override val target: Any? get() = ref.get()?.widgets?.getOrNull(index)
-        override fun isAlive() = ref.get()?.isAttachedToWindow == true && target != null
+    private class WidgetHandle(host: MockCanvasHostView, widget: MockCanvasWidget) : NodeHandle {
+        private val hostRef = WeakReference(host)
+        private val widgetRef = WeakReference(widget)
+        override val target: Any? get() = widgetRef.get()
+
+        override fun isAlive(): Boolean {
+            val host = hostRef.get()?.takeIf { it.isAttachedToWindow } ?: return false
+            val widget = widgetRef.get() ?: return false
+            return host.widgets.any { it === widget }
+        }
     }
 }

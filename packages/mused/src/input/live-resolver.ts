@@ -4,23 +4,32 @@ import type { ConnectedApp, Registry } from "../session/registry.ts";
 import type { ResolvedNode, SnapshotEntry } from "../snapshot/snapshot-nodes.ts";
 import { walkTree } from "../tree/tree-walk.ts";
 import type {
-  ResolvedTarget,
+  ResolvedTargets,
   TargetGeometry,
+  TargetRefs,
   TargetResolver,
   TouchShape,
 } from "./target-resolver.ts";
 
-export class SnapshotResolver implements TargetResolver {
+export class LiveResolver implements TargetResolver {
   constructor(private readonly registry: Registry) {}
 
   public async resolve(
     app: ConnectedApp,
-    ref: number,
+    { ref, endRef }: TargetRefs,
     signal: AbortSignal,
-  ): Promise<ResolvedTarget> {
-    signal.throwIfAborted();
-    const { node, ...binding } = this.registry.snapshotStore(app).resolveNode(app.connection, ref);
-    return { ...binding, geometry: targetGeometry(node) };
+    timeoutMs: number,
+  ): Promise<ResolvedTargets> {
+    const ids = [ref, endRef].filter((id) => id !== undefined);
+    const live = await this.registry
+      .snapshotStore(app)
+      .readTargets(app.connection, ids, signal, timeoutMs);
+    return {
+      screen: live.screen,
+      isCurrent: live.isCurrent,
+      start: ref === undefined ? undefined : targetGeometry(live.resolve(ref)),
+      end: endRef === undefined ? undefined : targetGeometry(live.resolve(endRef)),
+    };
   }
 }
 

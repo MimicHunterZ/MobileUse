@@ -65,12 +65,12 @@ final class PerformanceTrace {
         return try work()
     }
 
-    func emit(maxLocalId: Int) {
+    func emit(nodeCount: Int) {
         let totalNs = elapsed(since: started, until: DispatchTime.now().uptimeNanoseconds)
         let providerFields = providerNs.keys.sorted().map { " provider.\($0)=\(providerNs[$0] ?? 0)" }.joined()
         let lines = """
         capture id=\(requestId) total=\(totalNs) mainWait=\(mainWaitNs)
-        breakdown id=\(requestId) total=\(totalNs) uikit=\(uikitNs)\(providerFields) swiftuiHosts=\(swiftuiHosts) swiftuiRecords=\(swiftuiRecords) swiftuiMountCount=\(swiftuiMountCount) swiftuiDebug=\(swiftuiDebugNs) swiftuiParse=\(swiftuiParseNs) swiftuiMounts=\(swiftuiMountsNs) swiftuiFreeze=\(swiftuiFreezeNs) pages=\(pagesNs) occlusion=\(occlusionNs) nodes=\(maxLocalId)
+        breakdown id=\(requestId) total=\(totalNs) uikit=\(uikitNs)\(providerFields) swiftuiHosts=\(swiftuiHosts) swiftuiRecords=\(swiftuiRecords) swiftuiMountCount=\(swiftuiMountCount) swiftuiDebug=\(swiftuiDebugNs) swiftuiParse=\(swiftuiParseNs) swiftuiMounts=\(swiftuiMountsNs) swiftuiFreeze=\(swiftuiFreezeNs) pages=\(pagesNs) occlusion=\(occlusionNs) nodes=\(nodeCount)
 
         """
         FileHandle.standardOutput.write(Data(lines.utf8))

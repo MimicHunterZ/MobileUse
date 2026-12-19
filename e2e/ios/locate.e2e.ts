@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "vitest";
-import { type Item, type Json, one, ref, run, type Session } from "./fixture.ts";
+import { checkedDiff, type Item, one, ref, run, type Session } from "./fixture.ts";
 
-function locate(s: Session, view: Json, item: Item) {
+function locate(s: Session, item: Item) {
   const result = s.query("locate", ref(item));
-  assert.equal(result.snapshotId, view.snapshotId);
+  assert.deepEqual(Object.keys(result).sort(), ["location", "ref"]);
   assert.equal(result.ref, ref(item));
   return result.location;
 }
@@ -14,7 +14,7 @@ function sites(s: Session, capture: ReturnType<Session["capture"]>, text: string
   return capture.nodes
     .filter((n) => n.text === text)
     .sort((a, b) => a.bounds[axis] - b.bounds[axis])
-    .map((n) => locate(s, capture.view, n));
+    .map((n) => locate(s, n));
 }
 
 function swiftUI(name: string, line: number, column: number, call: string) {
@@ -27,48 +27,60 @@ function swiftUI(name: string, line: number, column: number, call: string) {
 
 test("locates a view declared directly in a WindowGroup", async () => {
   await run("LocateScene", [], (s) => {
-    const { view, nodes } = s.capture(false);
+    const { nodes } = s.capture(false);
     const text = one(nodes.filter((n) => n.text === "Window content"));
-    assert.deepEqual(locate(s, view, text), swiftUI("Locate", 67, 13, "Text"));
+    assert.deepEqual(locate(s, text), swiftUI("Locate", 67, 13, "Text"));
   });
 });
 
-test("separates same-title buttons and invalidates old references on refresh", async () => {
+test("keeps same-title buttons distinct across fresh queries", async () => {
   await run("Locate", ["-page", "buttons"], (s) => {
-    const { view, nodes, tag } = s.capture(false);
+    const { nodes, tag } = s.capture(false);
     const disabled = tag("save");
     const enabled = one(nodes.filter((n) => n.role === "button" && n.state.enabled));
     assert(!disabled.state.enabled);
-    assert.deepEqual(locate(s, view, disabled), swiftUI("SwiftUISample", 10, 13, "Button"));
-    assert.deepEqual(locate(s, view, enabled), swiftUI("SwiftUISample", 13, 13, "Button"));
-    s.tree();
-    assert.equal(s.muse.error(3, "locate", ref(disabled), ...s.target).code, "STALE_REF");
+    assert.deepEqual(locate(s, disabled), swiftUI("SwiftUISample", 10, 13, "Button"));
+    assert.deepEqual(locate(s, enabled), swiftUI("SwiftUISample", 13, 13, "Button"));
+    assert.equal(s.capture(false).tag("save").id, disabled.id);
+    assert.deepEqual(locate(s, disabled), swiftUI("SwiftUISample", 10, 13, "Button"));
   });
 });
 
-test("keeps a frozen source across a tap then follows the new branch and row order", async () => {
+test("rejects a replaced SwiftUI branch and preserves the identities of reordered rows", async () => {
   await run("Locate", ["-page", "switch"], async (s) => {
     const before = s.capture(false);
     const caption = one(before.nodes.filter((n) => n.text === "Qualified builder"));
-    assert.deepEqual(locate(s, before.view, caption), swiftUI("Locate", 27, 9, "Text"));
+    assert.deepEqual(locate(s, caption), swiftUI("Locate", 27, 9, "Text"));
     const title = one(before.nodes.filter((n) => n.text === "Same"));
     const button = one(before.nodes.filter((n) => n.role === "button"));
-    const rows = ({ nodes, view }: typeof before) =>
+    const rows = ({ nodes }: typeof before) =>
       nodes
         .filter((n) => n.text?.startsWith("Row "))
         .sort((a, b) => a.bounds.y - b.bounds.y)
         .map((n) => {
-          assert.deepEqual(locate(s, view, n), swiftUI("Locate", 17, 17, "Text"));
+          assert.deepEqual(locate(s, n), swiftUI("Locate", 17, 17, "Text"));
           return n.text;
         });
     assert.deepEqual(rows(before), ["Row 1", "Row 2"]);
-    s.query("tap", ref(button));
+    assert.deepEqual(locate(s, title), swiftUI("Locate", 14, 17, "Text"));
+    const first = one(before.nodes.filter((n) => n.text === "Row 1"));
+    checkedDiff(s.query("tap", ref(button)), before.view);
     await sleep(500);
-    assert.deepEqual(locate(s, before.view, title), swiftUI("Locate", 14, 17, "Text"));
+    assert.equal(s.muse.error(3, "locate", ref(title), ...s.target).code, "NOT_HITTABLE");
+    assert.equal(
+      s.muse.error(3, "tree", ref(title), "--format", "json", ...s.target).code,
+      "NOT_HITTABLE",
+    );
+    const failure = s.muse.error(3, "tap", ref(title), ...s.target);
+    assert.equal(failure.code, "NOT_HITTABLE");
+    assert.equal(failure.data.delivery, "not_sent");
     const after = s.capture(false);
+    const moved = one(after.nodes.filter((n) => n.text === "Row 1"));
+    assert(moved.id === first.id && moved.bounds.y > first.bounds.y);
+    assert.notEqual(one(after.nodes.filter((n) => n.text === "Same")).id, title.id);
     assert.deepEqual(rows(after), ["Row 2", "Row 1"]);
     assert.deepEqual(
-      locate(s, after.view, one(after.nodes.filter((n) => n.text === "Same"))),
+      locate(s, one(after.nodes.filter((n) => n.text === "Same"))),
       swiftUI("Locate", 12, 17, "Text"),
     );
   });
@@ -77,20 +89,20 @@ test("keeps a frozen source across a tap then follows the new branch and row ord
 test("distinguishes nested expressions, duplicate text and lazy rows", async () => {
   await run("Locate", ["-page", "layout"], async (s) => {
     const before = s.capture(false);
-    const { view, nodes, tag } = before;
+    const { nodes, tag } = before;
     assert.deepEqual(sites(s, before, "Duplicate", "x"), [
       swiftUI("SwiftUILayout", 60, 17, "Text"),
       swiftUI("SwiftUILayout", 61, 17, "Text"),
     ]);
-    assert.deepEqual(locate(s, view, tag("submit")), swiftUI("SwiftUILayout", 56, 13, "Button"));
+    assert.deepEqual(locate(s, tag("submit")), swiftUI("SwiftUILayout", 56, 13, "Button"));
     assert.deepEqual(
-      locate(s, view, one(nodes.filter((n) => n.text === "Submit"))),
+      locate(s, one(nodes.filter((n) => n.text === "Submit"))),
       swiftUI("SwiftUILayout", 57, 17, "Text"),
     );
     await s.advance(900);
     const after = s.capture(false);
     assert.deepEqual(
-      locate(s, after.view, one(after.nodes.filter((n) => n.text === "Row 10"))),
+      locate(s, one(after.nodes.filter((n) => n.text === "Row 10"))),
       swiftUI("SwiftUILayout", 83, 29, "Text"),
     );
   });
@@ -100,7 +112,7 @@ test("returns original Storyboard and XIB opening lines only for marked objects"
   await run("Locate", ["-page", "xml"], (s) => {
     const capture = s.capture(false);
     const invalid = one(capture.nodes.filter((n) => n.text === "Invalid"));
-    assert.equal(locate(s, capture.view, invalid).kind, "unavailable");
+    assert.equal(locate(s, invalid).kind, "unavailable");
     const ib = (sourcePath: string, line: number, objectId: string) => ({
       kind: "interfaceBuilder",
       resolution: "live",
@@ -125,8 +137,8 @@ test("symbolicates the UIKit constructor, not the later title setter", async () 
   process.env[key] = "1";
   try {
     await run("Locate", ["-page", "creation"], (s) => {
-      const { view, tag } = s.capture(false);
-      const site = locate(s, view, tag("save"));
+      const { tag } = s.capture(false);
+      const site = locate(s, tag("save"));
       assert.equal(site.kind, "uiKit", JSON.stringify(site));
       assert.equal(site.resolution, "live");
       assert(

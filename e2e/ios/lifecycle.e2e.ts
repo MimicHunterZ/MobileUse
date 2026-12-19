@@ -4,23 +4,15 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DaemonMethod, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
 import { test } from "vitest";
-import { type Json, node, one, ref, run, same, saved, walk } from "./fixture.ts";
+import { type Json, node, one, ref, refreshed, run, saved, walk } from "./fixture.ts";
 import { device, launch, sim, waitApp } from "./host.ts";
 import { wire } from "./wire.ts";
 
-test("snapshot publication, cancellation, background and restart", () =>
-  run("Lifecycle", [], async ({ muse, pid, lock, bundle, tree, query, target, expand }) => {
+test("live queries keep references through cancellation and background until restart", () =>
+  run("Lifecycle", [], async ({ muse, pid, lock, bundle, tree, query, target }) => {
     const files = new Map<string, Json>();
     const field = (view: Json) => node(view, "field");
     const find = () => query("find", "--id", "field");
-    function frozen(view: Json) {
-      const found = find(),
-        match = one<Json>(found.matches),
-        item = field(view);
-      same(view, found);
-      assert(match.ref === ref(item) && match.text === item.text);
-      expand(view, item, match.ref);
-    }
     function paths(path: string) {
       const dir = dirname(path);
       assert.deepEqual(
@@ -36,29 +28,23 @@ test("snapshot publication, cancellation, background and restart", () =>
       const full = saved(view),
         path = view.snapshotPath;
       assert(!files.has(path));
-      if (view.tree) assert.deepEqual(view.tree, full.tree);
-      else assert.equal(one<Json>(view.matches).ref, ref(field(full)));
+      if (view.matches) assert.equal(one<Json>(view.matches).ref, ref(field(full)));
+      else if (view.pages) assert.deepEqual(view.tree, full.tree);
+      else assert.deepEqual(view.tree, [field(full)]);
       files.set(path, full);
       paths(path);
-      const current = { ...full, snapshotPath: path };
-      frozen(current);
-      return current;
+      return { ...full, snapshotPath: path };
     }
     function error(status: number, ...args: string[]) {
       return muse.error(status, "tree", ...args, "--format", "json", "--full", ...target).code;
     }
-    function stale(view: Json) {
-      assert.equal(error(3, ref(field(view))), "STALE_REF");
-      paths(view.snapshotPath);
-      assert.deepEqual(saved(view), files.get(view.snapshotPath));
-    }
-    function ids(view: Json) {
-      return walk([...view.tree, ...view.pages]).map((n) => n.id);
-    }
-    function recover(previous: Json) {
-      stale(previous);
-      const current = published(find());
-      assert(Math.min(...ids(current)) > Math.max(...ids(previous)));
+    function resume(previous: Json) {
+      paths(previous.snapshotPath);
+      const current = published(tree(ref(field(previous))));
+      refreshed(previous, current);
+      assert.equal(ref(field(current)), ref(field(previous)));
+      assert.equal(field(current).text, "Edited");
+      assert.deepEqual(saved(previous), files.get(previous.snapshotPath));
       return current;
     }
     async function cancel(...apps: string[]) {
@@ -84,18 +70,21 @@ test("snapshot publication, cancellation, background and restart", () =>
         process.kill(pid, "SIGCONT");
       }
     }
+    const discovered = published(find());
     const initial = published(tree());
+    refreshed(discovered, initial);
+    assert.equal(ref(field(initial)), ref(field(discovered)));
     assert(
       field(initial).text === "Draft" &&
         !field(initial).state.focused &&
         !node(initial, "toggle").state.checked,
     );
     process.kill(pid, "SIGUSR1");
-    frozen(initial);
-    expand(initial, initial.tree[0]);
-    const edited = published(tree());
-    stale(initial);
-    assert(Math.min(...ids(edited)) > Math.max(...ids(initial)));
+    const found = find();
+    assert.equal(one<Json>(found.matches).text, "Edited");
+    const edited = published(found);
+    assert.equal(ref(field(edited)), ref(field(initial)));
+    resume(initial);
     assert(
       field(edited).text === "Edited" &&
         field(edited).state.focused &&
@@ -106,16 +95,17 @@ test("snapshot publication, cancellation, background and restart", () =>
       80 * edited.screen.scale,
     );
     await cancel(`${bundle}:0`, bundle);
-    frozen(edited);
+    resume(edited);
     await paused(() => cancel(bundle));
-    const recovered = recover(edited);
+    const recovered = resume(edited);
     await paused(async () => assert.equal(error(7, "--timeout", "500ms"), "TIMEOUT"));
-    const current = recover(recovered);
+    const current = resume(recovered);
     sim("launch", device, "com.apple.Preferences");
     await waitApp(muse, device, bundle, pid, false);
     await paused(async () => {
       await sleep(16000);
-      frozen(current);
+      assert.equal(error(8, ref(field(current))), "APP_NOT_FOREGROUND");
+      assert.equal(muse.error(8, "find", "--id", "field", ...target).code, "APP_NOT_FOREGROUND");
       for (const args of [
         ["tap", ref(field(current))],
         ["tap", "100,100"],
@@ -125,19 +115,19 @@ test("snapshot publication, cancellation, background and restart", () =>
         const result = muse.error(8, ...args, ...target);
         assert(result.code === "APP_NOT_FOREGROUND" && result.data.delivery === "not_sent");
       }
-      frozen(current);
       assert.equal(error(8), "APP_NOT_FOREGROUND");
-      frozen(current);
+      paths(current.snapshotPath);
       assert.deepEqual(saved(current), files.get(current.snapshotPath));
     });
     sim("launch", device, bundle);
     await waitApp(muse, device, bundle, pid);
-    frozen(current);
-    const resumed = published(tree());
-    stale(current);
-    assert.equal(field(resumed).text, "Edited");
+    const resumed = resume(current);
     const restarted = launch(device, bundle, []);
     assert.notEqual(restarted, pid);
     await waitApp(muse, device, bundle, restarted);
-    assert.equal(field(recover(resumed)).text, "Draft");
+    assert.equal(error(3, ref(field(resumed))), "STALE_REF");
+    const fresh = published(find());
+    assert.equal(field(fresh).text, "Draft");
+    const issued = (view: Json) => walk([...view.tree, ...view.pages]).map((n) => n.id);
+    assert(Math.min(...issued(fresh)) > Math.max(...issued(resumed)));
   }));

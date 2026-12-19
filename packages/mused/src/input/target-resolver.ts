@@ -1,15 +1,24 @@
 import type { HitPath, Rect, ScreenInfo } from "@mimichunterz/mobileuse-protocol";
 import type { ConnectedApp } from "../session/registry.ts";
 
-// TODO(#57): LiveResolver 复用 Android 实时几何校验，选点和发送仍由 mused 统一处理。
-export interface TargetResolver {
-  resolve(app: ConnectedApp, ref: number, signal: AbortSignal): Promise<ResolvedTarget>;
+export interface TargetRefs {
+  ref?: number;
+  endRef?: number;
 }
 
-export interface ResolvedTarget {
-  snapshotId: string;
+export interface TargetResolver {
+  resolve(
+    app: ConnectedApp,
+    refs: TargetRefs,
+    signal: AbortSignal,
+    timeoutMs: number,
+  ): Promise<ResolvedTargets>;
+}
+
+export interface ResolvedTargets {
   screen: Pick<ScreenInfo, "width" | "height" | "rotation">;
-  geometry: TargetGeometry;
+  start?: TargetGeometry;
+  end?: TargetGeometry;
   isCurrent(): boolean;
 }
 

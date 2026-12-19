@@ -20,7 +20,7 @@ class A11yActionsTest {
     fun readsRangeAndCustomActionsWithoutInferringScrollOrSwipe() {
         ActivityScenario.launch(ActionsActivity::class.java).use { scenario ->
             scenario.onActivity { context ->
-                val registry = NodeRegistry().apply { beginSnapshot() }
+                val registry = NodeRegistry()
                 val snapshot = SnapshotContext(registry, true) { true }
                 val bar = SeekBar(context)
                 context.setContentView(bar)

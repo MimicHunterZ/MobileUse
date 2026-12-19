@@ -111,14 +111,14 @@
     "id": "transition",
     "title": "切页与引用",
     "group": "快照生命周期",
-    "description": "切页后仍可展开旧快照。重新采集新页面后，原引用返回 STALE_REF，原 JSON 内容保持不变。",
+    "description": "切页销毁原控件后，展开和源码定位均返回 STALE_REF，原 JSON 内容保持不变。",
     "report": true
   },
   {
     "id": "timeout-2s",
     "title": "超时恢复 · 2 s",
     "group": "快照生命周期",
-    "description": "CLI 预算为 2 秒。示例暂停 3 秒，触发采集超时。旧引用失效且迟到响应不会恢复旧引用，重新采集后可搜索暂停按钮。",
+    "description": "CLI 预算为 2 秒。示例暂停 3 秒，触发采集超时。恢复后可展开原引用，搜索暂停按钮仍得到同一编号。",
     "report": true,
     "page": "timeout"
   },
@@ -126,7 +126,7 @@
     "id": "timeout-700ms",
     "title": "超时恢复 · 700 ms",
     "group": "快照生命周期",
-    "description": "CLI 预算为 700 毫秒。请求提前超时，迟到的响应不会恢复旧引用。重新采集后可搜索暂停按钮。",
+    "description": "CLI 预算为 700 毫秒。超时和迟到响应保留原引用，恢复后可按同一编号展开和搜索暂停按钮。",
     "report": true,
     "page": "timeout",
     "menu": false
@@ -143,7 +143,7 @@
     "id": "tap",
     "title": "点击与裁剪",
     "group": "输入与回调",
-    "description": "验证可点击区域、局部遮挡、导航浮层和列表行复用后的回调。",
+    "description": "验证可点击区域、局部遮挡和导航浮层。列表行被替换后，差异包含新增和移除的节点，旧引用拒绝发送输入。",
     "report": false
   },
   {
@@ -164,7 +164,7 @@
     "id": "swipe",
     "title": "滑动",
     "group": "输入与回调",
-    "description": "验证横向手势、纵向列表滚动和刷新前后的点击位置。",
+    "description": "验证横向手势和纵向滚动。滚动后原引用跟随列表项移动，显式坐标仍点击原位置。",
     "report": false
   },
   {
@@ -215,7 +215,7 @@
     "id": "mixed-B",
     "title": "移动后的原生按钮",
     "group": "混合视图输入",
-    "description": "改变原生按钮 B 的位置，重新采集后验证点击和遮挡关系。",
+    "description": "改变原生按钮 B 的位置，用旧引用点击，再完整采集验证编号和遮挡关系。",
     "report": false
   },
   {

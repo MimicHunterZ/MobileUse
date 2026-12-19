@@ -3,7 +3,18 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "vitest";
 import { loadScenarios } from "../shared/scenarios.ts";
-import { dataFile, type Item, type Json, one, ref, run, walk } from "./fixture.ts";
+import {
+  checkedDiff,
+  dataFile,
+  type Item,
+  type Json,
+  one,
+  ref,
+  run,
+  saved,
+  tagged,
+  walk,
+} from "./fixture.ts";
 import { device, sim, waitApp } from "./host.ts";
 import { swiftuiClickTargets } from "./interactions.ts";
 
@@ -59,6 +70,7 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
     const file = dataFile(device, bundle, `callbacks-${pid}`);
     rmSync(file, { force: true });
     const events: string[] = [];
+    let baseline = view;
     const read = () => (existsSync(file) ? readFileSync(file, "utf8").split("、") : []);
     async function tap(
       n: Item,
@@ -71,7 +83,7 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
         result = duration
           ? query("longpress", ref(n), "--duration", String(duration))
           : query("tap", ref(n));
-        assert(result.target === ref(n) && result.snapshotId === view.snapshotId);
+        assert.equal(result.target, ref(n));
       } else {
         const { x, y, width, height } = n.bounds;
         const point = { x: x + Math.round(dx * width), y: y + Math.floor(height / 2) };
@@ -79,6 +91,7 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
         assert.deepEqual(result.point, point);
       }
       assert(result.via === "indigo" && result.delivery === "sent");
+      baseline = checkedDiff(result, baseline);
       if (!expected) await sleep(550);
       const added = typeof expected === "string" ? expected.split("、") : [];
       const count = Array.isArray(expected) ? 1 : added.length;
@@ -101,8 +114,16 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
     if (scene === "layers") {
       const shared = nodes.find((n) => n.ext?.geometry === "shared" && !n.ext.touch);
       assert(shared);
-      const error = muse.error(6, "tap", ref(shared), ...target);
-      assert(error.code === "UNSUPPORTED" && error.data.delivery === "not_sent");
+      const rejected = muse.raw("tap", ref(shared), ...target);
+      const error = JSON.parse(rejected.stdout).error;
+      assert(
+        (rejected.code === 6 && error.code === "UNSUPPORTED") ||
+          (rejected.code === 2 && error.code === "AMBIGUOUS") ||
+          (rejected.code === 3 && error.code === "NOT_HITTABLE"),
+        rejected.stdout,
+      );
+      assert.equal(error.data.delivery, "not_sent");
+      assert.deepEqual(read(), []);
       for (const [key, name] of Object.entries({
         lowered: "先声明",
         "pass-base": "穿透底层",
@@ -156,8 +177,22 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
         simultaneous: "子点击、父同时",
         exclusive: "单击",
       })) {
-        const item = swiftuiClickTargets([tag(key)]).at(-1);
+        const candidates = swiftuiClickTargets([tag(key)]);
+        const item = candidates.at(-1);
         assert(item);
+        if (candidates.length > 1) {
+          const lookup = muse.raw("tree", ref(item), "--format", "json", ...target);
+          if (lookup.code !== 0) {
+            assert.equal(JSON.parse(lookup.stdout).error.code, "AMBIGUOUS");
+            for (const candidate of candidates) {
+              const error = muse.error(2, "tap", ref(candidate), ...target);
+              assert.equal(error.code, "AMBIGUOUS");
+              assert.equal(error.data.delivery, "not_sent");
+            }
+            assert.deepEqual(read(), events);
+            continue;
+          }
+        }
         await tap(item, expected);
       }
       const press = one(walk([tag("press")]).filter((n) => n.actions.includes("longClick")));
@@ -171,9 +206,16 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
         const { x, y, width, height } = tag(key).bounds;
         return x <= point.x && point.x < x + width && y <= point.y && point.y < y + height;
       }
+      function verifyButtons() {
+        const current = tagged(walk(saved(baseline).tree));
+        for (const key of ["inner", "outer", "star"])
+          assert.equal(current(key).id, tag(key).id, key);
+      }
       const inner = await tap(tag("inner"), legacy ? "outer、inner" : "inner");
       assert(inside("inner", inner) && !inside("star", inner));
+      verifyButtons();
       assert(inside("star", await tap(tag("star"), legacy ? "outer" : "star")));
+      verifyButtons();
       const outer = await tap(tag("outer"), legacy ? "outer、inner" : "inner");
       assert(inside("outer", outer) && !inside("inner", outer) && !inside("star", outer));
     }

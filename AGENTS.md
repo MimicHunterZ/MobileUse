@@ -17,9 +17,9 @@
 | 离线报告显示和下载的完整 JSON 与落盘快照一致，支持深层树 | `stringifyJsonIterative`、`checkJson` 与 `e2e/check-review.mjs`（`pnpm run check`） |
 | CLI 核对响应结构和请求关联，JSON 树仅检查外层 | `matchesDaemonResult`、`bin.test.ts`（`pnpm run test`） |
 | CLI 命令只通过方法契约调用守护进程 | `CallDaemon`、`bindDaemon`（`pnpm run typecheck`） |
-| 快照引用使用正安全整数，换算失败不推进编号 | `RefSpace`、`discovery-refs-find.test.ts`（`pnpm run test`） |
-| 搜索与输入索引使用完整的像素快照，按编号定位前核对引用归属 | `RefSpace.freeze`、`requireRef`、`FrozenTree`、`GlobalRef`（`pnpm run typecheck`） |
-| 采集写入后作废旧快照，文件名沿用该请求的 UUID | `SnapshotStore.refresh`、`RpcConnection.startRequest`、`discovery-refs-find.test.ts`（`pnpm run check`） |
+| 会话引用使用正安全整数，换算失败不推进编号 | `RefSpace`、`discovery-refs-find.test.ts`（`pnpm run test`） |
+| 搜索和引用输入使用本次查询的完整像素树，按编号定位前核对会话归属 | `RefSpace.freeze`、`requireRef`、`FrozenTree`、`GlobalRef`（`pnpm run typecheck`） |
+| 采集文件名沿用请求 UUID，全局响应写出后推进差异基线 | `SnapshotStore.refresh`、`RpcConnection.startRequest`、`discovery-refs-find.test.ts`（`pnpm run check`） |
 | Android / Kotlin SDK 编译与单测 | `(cd sdk/android && ./gradlew :mobileuse-protocol:test testDebugUnitTest)` |
 | iOS / Swift SDK 编译与单测 | `swift test` |
 | Flutter Android 桥接编译与单测 | `bash scripts/check-flutter-bridge.sh android`（从 Flutter SDK 读取 `flutterEngineVersion`） |

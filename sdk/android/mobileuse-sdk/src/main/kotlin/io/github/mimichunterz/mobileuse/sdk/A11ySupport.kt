@@ -27,22 +27,22 @@ import java.lang.reflect.Method
 import java.util.WeakHashMap
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
-/**
- * Lightweight handle for an accessibility virtual node. Holds only a [WeakReference] to its
- * [hostView] so pinning it in [io.github.mimichunterz.mobileuse.core.NodeRegistry] never leaks a View.
- */
 internal class A11yVirtualNodeHandle(
     hostView: View,
-    val virtualViewId: Int,
+    provider: AccessibilityNodeProvider,
+    private val virtualViewId: Int,
 ) : NodeHandle {
     private val hostRef = WeakReference(hostView)
+    private val providerRef = WeakReference(provider)
     override val target: Any? get() = hostRef.get()
 
     @Suppress("DEPRECATION")
     override fun isAlive(): Boolean {
         val host = hostRef.get()?.takeIf { it.isAttachedToWindow } ?: return false
         return runCatching {
-            val info = host.accessibilityNodeProvider?.createAccessibilityNodeInfo(virtualViewId) ?: return false
+            val provider = providerRef.get() ?: return false
+            if (host.accessibilityNodeProvider !== provider) return false
+            val info = provider.createAccessibilityNodeInfo(virtualViewId) ?: return false
             info.recycle()
             true
         }.getOrDefault(false)
@@ -252,8 +252,10 @@ internal object A11ySupport {
                 val touch = traversal.touchBounds(bounds.intersect(traversal.clipRect))
                 val clip = traversal.rectangularClip(bounds, touch)
                 destination.add(RawNode(
-                    id = ctx.registry.idForVirtual("a11y", hostView, virtualId.toString()) {
-                        A11yVirtualNodeHandle(hostView, virtualId)
+                    id = ctx.registry.idForVirtualObject(
+                        "a11y", hostView, provider, virtualId.toString(), isRoot = false,
+                    ) {
+                        A11yVirtualNodeHandle(hostView, provider, virtualId)
                     },
                     className = className,
                     simpleName = className.substringAfterLast('.'),

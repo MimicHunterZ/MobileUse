@@ -51,9 +51,18 @@ export function saved(view: Json) {
   assert(!("truncated" in full));
   return full;
 }
-export function same(view: Json, result: Json) {
-  assert.equal(result.snapshotId, view.snapshotId);
-  assert.equal(result.snapshotPath, view.snapshotPath);
+export function refreshed(view: Json, result: Json) {
+  assert.notEqual(result.snapshotId, view.snapshotId);
+  assert.notEqual(result.snapshotPath, view.snapshotPath);
+}
+export function checkedDiff(receipt: Json, previous: Json) {
+  assert(!("snapshotId" in receipt));
+  const { ui } = receipt;
+  assert.equal(ui.kind, "diff", JSON.stringify(ui));
+  assert.equal(ui.baseSnapshotId, previous.snapshotId);
+  refreshed(previous, ui);
+  saved(ui);
+  return ui;
 }
 export function helperPid(muse: Muse, device: string) {
   return Number(
@@ -81,8 +90,9 @@ export function session(muse: Muse, pid: number, bundle: string, lock: string) {
   }
   function expand(view: Json, item: Item, reference = ref(item)) {
     const result = tree(reference);
-    same(view, result);
-    assert.deepEqual(result.tree, [item]);
+    refreshed(view, result);
+    const current = one(walk(saved(result).tree).filter((n) => n.id === item.id));
+    assert.deepEqual(result.tree, [current]);
     assert(!("pages" in result));
     return result;
   }

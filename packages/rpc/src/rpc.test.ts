@@ -107,6 +107,29 @@ describe("@mimichunterz/mobileuse-rpc RpcConnection", () => {
     server.close();
   });
 
+  it("acknowledges only a full response and preserves the receipt when it exceeds the frame", async () => {
+    const [stream, peer] = duplexPair();
+    const client = new RpcConnection(stream);
+    const server = new RpcConnection(peer, { maxFrameBytes: 256 });
+    const sent: string[] = [];
+    server.onRequest(({ method }, _signal, reply) => {
+      reply.onSent = () => sent.push(method);
+      reply.onFrameTooLarge = () => ({ delivery: "sent", ui: { kind: "unavailable" } });
+      return { delivery: "sent", ui: method === "large" ? "界面".repeat(256) : "ok" };
+    });
+    try {
+      await expect(client.request("large")).resolves.toEqual({
+        delivery: "sent",
+        ui: { kind: "unavailable" },
+      });
+      await expect(client.request("next")).resolves.toMatchObject({ ui: "ok" });
+      expect(sent).toEqual(["next"]);
+    } finally {
+      client.close();
+      server.close();
+    }
+  });
+
   it("reports oversized diagnostics without losing the execution receipt or the connection", async () => {
     const [stream, peer] = duplexPair();
     const client = new RpcConnection(stream);

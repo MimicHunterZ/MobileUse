@@ -3,6 +3,7 @@ export {
   RpcConnection,
   type RpcConnectionOptions,
   type RpcEventListener,
+  type RpcReplyOptions,
   type RpcRequestHandler,
   type RpcRequestOptions,
 } from "./connection.ts";

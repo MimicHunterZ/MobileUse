@@ -33,10 +33,19 @@ struct FlutterSources: Sendable {
     }
 }
 
+struct FlutterSnapshot: Sendable {
+    let roots: [RawNode]
+    let sources: FlutterSources
+    let isolateId: String
+    let elementKeys: [String]
+    let liveKeys: Set<String>
+}
+
 enum FlutterSnapshotDecoder {
     private struct Payload: Decodable {
         let nodes: [FlatRow]
         let sources: FlutterSourceTable
+        let elements: FlutterElementTable
     }
 
     private struct FlatRow: Decodable {
@@ -67,7 +76,7 @@ enum FlutterSnapshotDecoder {
         }
     }
 
-    static func decode(from data: Data, includeHidden: Bool) throws -> (roots: [RawNode], sources: FlutterSources) {
+    static func decode(from data: Data, includeHidden: Bool) throws -> FlutterSnapshot {
         let payload: Payload
         do {
             payload = try JSONDecoder().decode(Payload.self, from: data)
@@ -75,6 +84,21 @@ enum FlutterSnapshotDecoder {
             throw CaptureError(.internal, "Malformed Flutter snapshot")
         }
         let rows = payload.nodes
+        let elements = payload.elements
+        guard !elements.isolateId.isEmpty, elements.viewId >= 0, elements.byNode.count == rows.count else {
+            throw CaptureError(.internal, "Invalid Flutter element table")
+        }
+        var liveKeys = Set<String>()
+        func register(_ id: Int) throws -> String {
+            try Task.checkCancellation()
+            let key = "\(elements.isolateId):\(elements.viewId):\(id)"
+            guard id > 0, liveKeys.insert(key).inserted else {
+                throw CaptureError(.internal, "Invalid Flutter element id: \(id)")
+            }
+            return key
+        }
+        let keys = try elements.byNode.map(register)
+        for id in elements.retained { _ = try register(id) }
         let table = payload.sources
         guard table.files.allSatisfy({ !$0.isEmpty }),
               table.sites.allSatisfy({ table.files.indices.contains($0.fileIndex) && $0.line > 0 &&
@@ -99,7 +123,13 @@ enum FlutterSnapshotDecoder {
         guard children.isEmpty else {
             throw CaptureError(.internal, "Missing Flutter snapshot parent")
         }
-        return (Array(roots.reversed()), FlutterSources(table: table, parents: rows.map(\.parentId)))
+        return FlutterSnapshot(
+            roots: Array(roots.reversed()),
+            sources: FlutterSources(table: table, parents: rows.map(\.parentId)),
+            isolateId: elements.isolateId,
+            elementKeys: keys,
+            liveKeys: liveKeys
+        )
     }
 }
 #endif

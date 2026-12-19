@@ -70,7 +70,13 @@ async function download(name) {
 }
 assert.equal(ids.get("code").className, "text");
 assert(ids.get("code").innerHTML.includes(`data-ref="${ref}">@${ref}</button>`));
-assert.equal(await download("login.txt"), text.replace(view.snapshotPath, filename));
+assert.equal(
+  await download("login.txt"),
+  text.replace(
+    /^snapshotId: .+\nsnapshotPath: .+/,
+    `snapshotId: ${view.snapshotId}\nsnapshotPath: ${filename}`,
+  ),
+);
 tabs.find((button) => button.dataset.tab === "yaml").onclick();
 assert.deepEqual(parse(await download("login.yml")), { ...view, snapshotPath: filename });
 tabs.find((button) => button.dataset.tab === "json").onclick();

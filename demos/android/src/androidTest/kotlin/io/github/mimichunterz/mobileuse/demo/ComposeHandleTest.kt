@@ -51,7 +51,6 @@ class ComposeHandleTest {
     private fun snapshot(host: View, registry: NodeRegistry): RawNode {
         val provider = ComposeProvider()
         assertTrue(provider.claims(host))
-        registry.beginSnapshot()
         val ctx = SnapshotContext(registry, true) { true }
         val screen = RectPx(0, 0, host.width, host.height)
         val traversal = TraversalContext(screen, screen, null, 1f, null, emptyList()) { _, _ ->

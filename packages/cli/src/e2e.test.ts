@@ -112,9 +112,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
       rpc.onRequest(async (req) => {
         if (req.method === SdkMethod.UI_GET_TREE) {
-          expect(req.params).toEqual({ includeHidden: true });
+          expect(req.params).toMatchObject({ includeHidden: true });
           captures++;
-          return { ...snapshot, generation: String(captures) } as unknown as JsonValue;
+          return snapshot as unknown as JsonValue;
         }
         if (req.method === SdkMethod.UI_LOCATE)
           return { kind: "unavailable", reason: "No source metadata" };
@@ -390,7 +390,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(node).toEqual(leaf);
     const subtree = JSON.parse(await run("tree", `@${depth}`, "--format", "json")).data;
     expect(subtree.tree).toEqual([leaf]);
-    expect(captures).toBe(1);
+    expect(captures).toBe(5);
     Object.assign(leaf, { actions: ["invalid"] });
     const rejected = await runCli(["tree"], { paths, env });
     expect(JSON.parse(rejected.stdout).error.code).toBe("PROTOCOL_MISMATCH");
@@ -402,16 +402,15 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
     const text = await runCli(["tree"], { paths, env });
     expect(text.exitCode, text.stdout).toBe(0);
-    expect(text.stdout).toContain('LinearLayout @5 click\n    TextView @6 "登录"');
+    expect(text.stdout).toContain('LinearLayout @4 click\n    TextView @5 "登录"');
     expect(text.stdout).not.toContain("FrameLayout @");
-    // Reuse the only root instead of requesting a second capture with different refs.
     const yaml = await runCli(["tree", "@1", "--format", "yaml"], { paths, env });
     expect(yaml.exitCode, yaml.stdout).toBe(0);
-    expect(captures).toBe(1);
-    checkReport(text.stdout, yaml.stdout, 6);
+    expect(captures).toBe(2);
+    checkReport(text.stdout, yaml.stdout, 5);
   });
 
-  it("searches and expands folded nodes without refreshing or rewriting the full snapshot", async () => {
+  it("refreshes searches and folded subtrees without rewriting earlier full snapshots", async () => {
     const paths = resolveMusePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });
     const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
@@ -439,10 +438,11 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     const expanded = await run("tree", ref, "--full", "--format", "json");
     expect(expanded.tree).toEqual(full.tree[0].children);
     for (const view of [found, limited, expanded]) {
-      expect(view).toMatchObject({ snapshotId, snapshotPath });
+      expect(view.snapshotId).not.toBe(snapshotId);
+      expect(view.snapshotPath).not.toBe(snapshotPath);
     }
     expect(readFileSync(snapshotPath, "utf8")).toBe(saved);
-    expect(captures).toBe(1);
+    expect(captures).toBe(4);
 
     const rows = (tree: (string | Record<string, string>)[]) =>
       checkSnapshot({ snapshotId, snapshotPath, tree }, []);
@@ -450,7 +450,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(() => rows(["DecorView @999"])).toThrow("Unknown row");
     expect(() => rows(["DecorView @1", "DecorView @1"])).toThrow("Duplicate row");
     expect(() =>
-      checkSnapshot({ ...found, matches: [{ ...found.matches[0], parent: "@5" }] }, []),
+      checkSnapshot({ ...found, matches: [{ ...found.matches[0], parent: "@4" }] }, []),
     ).toThrow();
     expect(() =>
       checkSnapshot({ ...found, matches: [{ ...found.matches[0], disabled: true }] }, []),
@@ -461,15 +461,15 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     const other = {
       snapshotId,
       snapshotPath,
-      tree: [{ "LinearLayout @5 [click]": ["EditText @4"] }],
+      tree: [{ "LinearLayout @4 [click]": ["EditText @3"] }],
     };
-    expect(() => checkSnapshot(other, ["tree", "@5"])).toThrow("Unknown row");
+    expect(() => checkSnapshot(other, ["tree", "@4"])).toThrow("Unknown row");
     expect(() =>
-      checkSnapshot({ ...limited, tree: expanded.tree[0].children }, ["tree", "@4"]),
+      checkSnapshot({ ...limited, tree: expanded.tree[0].children }, ["tree", "@3"]),
     ).toThrow();
     const [sibling, group] = expanded.tree[0].children;
     expect(() =>
-      checkSnapshot({ ...limited, tree: [{ ...group, children: [sibling] }] }, ["tree", "@5"]),
+      checkSnapshot({ ...limited, tree: [{ ...group, children: [sibling] }] }, ["tree", "@4"]),
     ).toThrow("Unknown node");
   });
 
@@ -513,22 +513,24 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     const parsedYaml = parseYaml(treeRes.stdout) as { snapshotId: string; tree: unknown[] };
     expect(parsedYaml.snapshotId).toBe("snap_01");
     expect(treeRes.stdout).toContain("DecorView @1 [+1 folded]:");
-    expect(treeRes.stdout).toContain("LinearLayout @5 [click]:");
-    expect(treeRes.stdout).toContain('TextView @6: "登录"');
+    expect(treeRes.stdout).toContain("LinearLayout @4 [click]:");
+    expect(treeRes.stdout).toContain('TextView @5: "登录"');
     expect(treeRes.stdout).not.toContain("bounds");
 
     // 7. subtree + --full
-    const subRes = await run(["tree", "@5", "--full", "--format", "yaml", "--lock", lockId]);
+    const subRes = await run(["tree", "@4", "--full", "--format", "yaml", "--lock", lockId]);
     expect(subRes.exitCode).toBe(0);
-    expect(subRes.stdout).toContain("snapshotId: snap_01");
-    expect(subRes.stdout).toContain("LinearLayout @5 [click]:");
+    expect(subRes.stdout).toContain("snapshotId: snap_02");
+    expect(subRes.stdout).toContain("LinearLayout @4 [click]:");
 
-    const text = await run(["tree", "@5", "--format", "text", "--lock", lockId]);
-    expect(await run(["tree", "@5", "--lock", lockId])).toEqual(text);
+    const text = await run(["tree", "@4", "--format", "text", "--lock", lockId]);
+    expect((await run(["tree", "@4", "--lock", lockId])).stdout.split("tree:")[1]).toEqual(
+      text.stdout.split("tree:")[1],
+    );
     expect(text.exitCode).toBe(0);
-    expect(text.stdout).toContain("snapshotId: snap_01");
-    expect(text.stdout).toContain('tree:\nLinearLayout @5 click\n  TextView @6 "登录"\n');
-    expect(captures).toBe(1);
+    expect(text.stdout).toContain("snapshotId: snap_03");
+    expect(text.stdout).toContain('tree:\nLinearLayout @4 click\n  TextView @5 "登录"\n');
+    expect(captures).toBe(4);
 
     // 8. --format json
     const jsonRes = await run(["tree", "--format", "json"], { MUSE_LOCK: lockId });
@@ -536,29 +538,25 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     const treeJson = JSON.parse(jsonRes.stdout);
     expect(treeJson.ok).toBe(true);
     expect(treeJson.command).toBe("tree");
-    expect(treeJson.data.snapshotId).toBe("snap_02");
+    expect(treeJson.data.snapshotId).toBe("snap_05");
     expect(treeJson.data.tree[0].bounds.width).toBe(1080);
-    // A new full snapshot continues numbering after the first one (6 nodes -> starts at @7)
-    expect(treeJson.data.tree[0].id).toBe(7);
+    expect(treeJson.data.tree[0].id).toBe(1);
+    const refreshed = await run(["tree", "@4"], { MUSE_LOCK: lockId });
+    expect(refreshed.exitCode).toBe(0);
+    expect(refreshed.stdout).toContain("LinearLayout @4 click");
 
-    // 8b. ref from the older snapshot -> STALE_REF (exit 3)
-    const staleRes = await run(["tree", "@5"], { MUSE_LOCK: lockId });
-    expect(staleRes.exitCode).toBe(3);
-    expect(JSON.parse(staleRes.stdout).error.code).toBe("STALE_REF");
-
-    // 8c. find continues the current snapshot and reports separated fields
     const findRes = await run(["find", "登录"], { MUSE_LOCK: lockId });
     expect(findRes.exitCode).toBe(0);
     expect(JSON.parse(findRes.stdout).data.matches).toEqual([
-      { ref: "@12", className: "TextView", text: "登录", actions: [], parent: "@11" },
+      { ref: "@5", className: "TextView", text: "登录", actions: [], parent: "@4" },
     ]);
     const byClass = JSON.parse(
       (await run(["find", "--class", "EditText"], { MUSE_LOCK: lockId })).stdout,
     );
-    expect(byClass.data.matches.map((m: { ref: string }) => m.ref)).toEqual(["@10"]);
+    expect(byClass.data.matches.map((m: { ref: string }) => m.ref)).toEqual(["@3"]);
     expect((await run(["find"], { MUSE_LOCK: lockId })).exitCode).toBe(2);
 
-    expect(captures).toBe(2);
+    expect(captures).toBe(8);
 
     // 9. Missing node -> NOT_FOUND (exit 3), and mused keeps serving afterwards
     const missingRes = await run(["tree", "@999"], { MUSE_LOCK: lockId });
@@ -640,15 +638,9 @@ it("rejects replies that belong to a different request on the daemon socket", as
       [["eval", "1"], { thread: "main", value: 1 }],
       [["eval", "1"], { thread: "worker" }],
       [["key", "ENTER"], { ...sent, key: "HOME" }],
-      [["tap", "@2"], { ...sent, point, target: "@3", snapshotId: "snap_01" }],
-      [
-        ["drag", "1,2", "@3"],
-        { ...sent, point, end: { x: 3, y: 4 }, snapshotId: "snap_01", endTarget: "@4" },
-      ],
-      [
-        ["drag", "@2", "@3"],
-        { ...sent, point, end: { x: 3, y: 4 }, snapshotId: "snap_01", target: "@2" },
-      ],
+      [["tap", "@2"], { ...sent, point, target: "@3" }],
+      [["drag", "1,2", "@3"], { ...sent, point, end: { x: 3, y: 4 }, endTarget: "@4" }],
+      [["drag", "@2", "@3"], { ...sent, point, end: { x: 3, y: 4 }, target: "@2" }],
       [["drag", "1,2", "down"], { ...sent, point }],
       [["swipe", "down"], { ...sent, point }],
       [["longpress", "1,2"], { ...sent, point, end: { x: 1, y: 4 } }],

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { type Json, one, type Rect, ref, run, same, walk } from "./fixture.ts";
+import { type Json, one, type Rect, ref, refreshed, run, walk } from "./fixture.ts";
 import { device, output, sim } from "./host.ts";
 
 function screenshot(path: string, screen: Json) {
@@ -117,12 +117,12 @@ test("screen coordinates, clipping and cell reuse", () =>
         ] as const) {
           const item = tag(name),
             result = query("find", "--id", name);
-          same(view, result);
+          refreshed(view, result);
           const match = one<Json>(result.matches);
           assert.equal(match.ref, ref(item));
           assert.equal(match.visibility, visibility);
           const compact = query("tree", match.ref, "--format", "json");
-          same(view, compact);
+          refreshed(view, compact);
           assert.equal(compact.tree[0].id, item.id);
           expand(view, item);
         }

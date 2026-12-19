@@ -5,7 +5,7 @@ import { basename, dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "vitest";
 import { createMuse } from "../shared/cli.ts";
-import { type Json, one, ref, type Session, same, saved, session, walk } from "./fixture.ts";
+import { type Json, one, ref, refreshed, type Session, saved, session, walk } from "./fixture.ts";
 import { device, install, launch, sim, waitApp } from "./host.ts";
 
 function uikit({ capture, query, expand }: Session) {
@@ -18,7 +18,7 @@ function uikit({ capture, query, expand }: Session) {
   assert.deepEqual(view.pages, [`UIViewController ${ref(page)} [root=${ref(root)}]`]);
   assert(yaml.includes(`${root.simpleName} ${ref(root)}`));
   const found = query("find", "--id", "save");
-  same(view, found);
+  refreshed(view, found);
   const match = one<Json>(found.matches),
     button = tag("save");
   assert(walk([root]).includes(button));
@@ -35,12 +35,16 @@ function uikit({ capture, query, expand }: Session) {
       yaml.includes(`UIButton ${match.ref} [`) &&
       yaml.includes('id="save"'),
   );
-  assert.deepEqual(expand(view, button).screen, full.screen);
-  assert.deepEqual(expand(view, root, ref(page)).screen, full.screen);
+  const expanded = expand(view, button);
+  const pageView = expand(view, root, ref(page));
+  assert.deepEqual(expanded.screen, full.screen);
+  assert.deepEqual(pageView.screen, full.screen);
   assert.deepEqual(saved(view), full);
+  const snapshots = [view, found, expanded, pageView];
+  assert.equal(new Set(snapshots.map((s) => s.snapshotId)).size, snapshots.length);
   assert.deepEqual(
-    readdirSync(dirname(view.snapshotPath)).filter((f) => /^tree-.*\.json$/.test(f)),
-    [basename(view.snapshotPath)],
+    new Set(readdirSync(dirname(view.snapshotPath)).filter((f) => /^tree-.*\.json$/.test(f))),
+    new Set(snapshots.map((s) => basename(s.snapshotPath))),
   );
 }
 function swiftui({ capture, query, expand }: Session) {
@@ -64,7 +68,7 @@ function swiftui({ capture, query, expand }: Session) {
   }
   assert.equal(labels.size, 2);
   const found = query("find", "Save", "--exact");
-  same(view, found);
+  refreshed(view, found);
   const expected = nodes
     .filter((n) => [n.text, n.hint, n.label, n.value].includes("Save"))
     .map(ref);
@@ -111,6 +115,18 @@ test("session discovery, heartbeat, occupied port and SwiftUI diagnostics", asyn
       server.listen(27100, "127.0.0.1", resolve);
     });
     await verify("swiftui", swiftui);
+    await verify(
+      "swiftui",
+      ({ capture, target }) => {
+        const { tag } = capture(false);
+        const button = ref(tag("save"));
+        assert.equal(muse.error(3, "locate", button, ...target).code, "NOT_HITTABLE");
+        const failure = muse.error(3, "tap", button, ...target);
+        assert.equal(failure.code, "NOT_HITTABLE");
+        assert.equal(failure.data.delivery, "not_sent");
+      },
+      63,
+    );
     server.close();
     for (const [mask, status, code, reason] of [
       [0, 6, "UNSUPPORTED", "SwiftUI debug records unavailable"],

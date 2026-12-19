@@ -13,7 +13,6 @@ export const EvalTargetSchema = Type.Union(
     Type.Object(
       {
         kind: Type.Literal("node"),
-        generation: name,
         localId: Type.Integer({ minimum: 1, maximum: 0x7fffffff }),
       },
       { $id: "EvalNode", ...strict },

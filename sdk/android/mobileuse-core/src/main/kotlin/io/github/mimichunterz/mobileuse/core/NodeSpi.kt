@@ -23,7 +23,6 @@ class SnapshotContext(
         includeHidden: Boolean,
         isCallerActive: () -> Boolean,
     ) : this(registry, includeHidden, null, isCallerActive)
-    private val generation = registry.generation
     private val pending = mutableListOf<suspend () -> () -> Unit>()
 
     val hasPending: Boolean get() = pending.isNotEmpty()
@@ -32,11 +31,10 @@ class SnapshotContext(
         private set
 
     fun recordMaxLocalId() {
-        if (generation == registry.generation) maxLocalId = registry.maxIssuedId
+        maxLocalId = registry.maxIssuedId
     }
 
-    fun isActive(): Boolean =
-        generation == registry.generation && isCallerActive()
+    fun isActive(): Boolean = isCallerActive()
 
     fun checkActive(message: String) {
         if (!isActive()) throw MobileUseException(ErrorCode.TIMEOUT, message)

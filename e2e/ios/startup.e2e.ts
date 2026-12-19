@@ -23,7 +23,7 @@ async function check(host: string, bundle: string, override?: string) {
     });
     const result = /startup mask=(\S+) roots=(\d+)/.exec(data);
     assert(result);
-    assert.equal(result[1], override ?? "63");
+    assert.equal(result[1], override ?? "511");
     assert.equal(Number(result[2]) > 0, host !== "UIKit" && override !== "0");
   } finally {
     sim("terminate", device, bundle);
@@ -37,7 +37,10 @@ test.each(["UIKit", "SwiftUI", "Mixed"])(
     const { app, bundle } = build(host, "debug", true);
     sim("install", device, app);
     await check(host, bundle);
-    if (host === "SwiftUI") await check(host, bundle, "0");
+    if (host === "SwiftUI") {
+      await check(host, bundle, "0");
+      await check(host, bundle, "63");
+    }
   },
   600000,
 );

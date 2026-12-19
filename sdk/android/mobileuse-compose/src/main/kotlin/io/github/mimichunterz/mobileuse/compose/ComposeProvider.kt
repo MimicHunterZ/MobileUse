@@ -71,7 +71,8 @@ internal class ComposeNodeHandle(host: View, layout: LayoutInfo) : SourceLocated
         val layout = layoutRef.get() ?: return false
         val host = target?.takeIf { it.isAttachedToWindow } as? RootForTest ?: return false
         if (!layout.isAttached || !layout.isPlaced || layout.isDeactivated || layout.semanticsId != id) return false
-        return host.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false).any { it.layoutInfo === layout } ||
+        return host.semanticsOwner.unmergedRootSemanticsNode.layoutInfo === layout ||
+            host.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false).any { it.layoutInfo === layout } ||
             LayoutAccess.of(layout).actions(layout).hasGesture
     }
 }
@@ -214,13 +215,9 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
         right.roundToInt() + origin[0], bottom.roundToInt() + origin[1],
     )
 
-    private fun id(entry: Entry): Int {
-        if (entry.node?.isRoot == true) {
-            return ctx.registry.idForVirtualRoot(host, ComposeNodeHandle(host, entry.layout))
-        }
-        val key = entry.layout.semanticsId
-        return ctx.registry.idForVirtual(ORIGIN, host, key.toString()) { ComposeNodeHandle(host, entry.layout) }
-    }
+    private fun id(entry: Entry): Int = ctx.registry.idForVirtualObject(
+        ORIGIN, host, entry.layout, localKey = null, isRoot = entry.node?.isRoot == true,
+    ) { ComposeNodeHandle(host, entry.layout) }
 
     private fun render(entry: Entry, traversal: TraversalContext): RawNode? {
         if (!ctx.isActive()) return null

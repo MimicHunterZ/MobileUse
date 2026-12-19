@@ -46,7 +46,7 @@ extern void MobileUseSetForeground(int active) __attribute__((weak_import));
 @implementation MobileUseBootstrap
 + (void)load {
     // SwiftUI reads the recording mask before the first view is built.
-    setenv("SWIFTUI_VIEW_DEBUG", "63", 0);
+    setenv("SWIFTUI_VIEW_DEBUG", "511", 0);
 #if TARGET_OS_SIMULATOR
     if (!MobileUseSetForeground) return;
     const char *record = getenv("MOBILEUSE_RECORD_CREATION");

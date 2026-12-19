@@ -55,7 +55,8 @@ describe("Android tap regions", () => {
         const [x, y] = name.split(",").map(Number);
         expect(result.body.data.point).toEqual({ x, y });
       } else {
-        expect(result.body.data).toMatchObject({ target, snapshotId: snapshot.snapshotId });
+        expect(result.body.data).toMatchObject({ target, ui: { kind: "diff" } });
+        expect(result.body.data).not.toHaveProperty("snapshotId");
       }
       return result.body.data.point;
     };
@@ -68,9 +69,10 @@ describe("Android tap regions", () => {
         data: { delivery: "not_sent" },
       });
       expect(result.code).toBe(code === "UNSUPPORTED" ? 6 : 3);
-      const frozen = museJson("tree", target, "--format", "json").body.data;
-      expect(frozen.snapshotId).toBe(snapshot.snapshotId);
-      expect(frozen.snapshotPath).toBe(snapshot.snapshotPath);
+      const current = museJson("tree", target, "--format", "json").body.data;
+      expect(current.snapshotId).not.toBe(snapshot.snapshotId);
+      expect(current.snapshotPath).not.toBe(snapshot.snapshotPath);
+      expect(current.tree[0].id).toBe(view(name).id);
       expect(events()).toEqual(before);
       return result.body.error.message;
     };
@@ -124,7 +126,7 @@ describe("Android tap regions", () => {
       expect(view("Press 0").actions).not.toContain("click");
       expect(view("Gesture").actions).not.toContain("click");
       expect(view("Home").visibility?.kind).toBe("blocked");
-      expect(rpcCount()).toBe(1);
+      await expect.poll(rpcCount).toBe(2);
       tap("button");
       tap("custom");
       tap("Press 0");
@@ -136,11 +138,14 @@ describe("Android tap regions", () => {
         .poll(calls)
         .toEqual(["button", "custom", "button", "gesture", "card", "favorite", "nav"]);
       expect(events().filter((line) => line.startsWith("down "))).toHaveLength(7);
-      expect(museJson("find", "Press 0", "--exact").body.data).toEqual(original);
-      expect(rpcCount()).toBe(1);
+      await expect.poll(rpcCount).toBe(16);
+      expect(museJson("find", "Press 0", "--exact").body.data.matches).toEqual([]);
+      const current = museJson("find", "Press 2", "--exact").body.data;
+      expect(current.matches[0].ref).toBe(original.matches[0].ref);
+      expect(current.snapshotId).not.toBe(original.snapshotId);
       refresh();
-      expect(view("Press 2").text).toBe("Press 2");
-      expect(rpcCount()).toBe(2);
+      expect(ref("Press 2")).toBe(original.matches[0].ref);
+      await expect.poll(rpcCount).toBe(19);
     } finally {
       adb(device, "shell", "setprop", prop, previous || "''");
     }
@@ -186,7 +191,7 @@ describe("Android tap regions", () => {
       ]);
   });
 
-  it("Compose tap keeps clipped bounds frozen after scrolling until refresh", async () => {
+  it("Compose tap uses current clipping and reuses references after scrolling", async () => {
     const { tap, ref, calls, view, refresh, reject, nodes } = await open("scroll", true);
     expect(nodes().some((n) => n.text === "Unplaced")).toBe(false);
     expect(view("Item1").bounds).toMatchObject({ y: 700, height: 300 });
@@ -197,16 +202,13 @@ describe("Android tap regions", () => {
     expect(first).toEqual({ x: 400, y: 725 });
     tap("Scroll");
     await expect.poll(calls).toEqual(["item1", "scroll"]);
-    expect(tap("Item1")).toEqual(first);
-    await expect.poll(calls).toEqual(["item1", "scroll", "item2"]);
-    reject("Item2", "OFFSCREEN");
-    refresh();
-    expect(museJson("tap", old).body.error).toMatchObject({
-      code: "STALE_REF",
-      data: { delivery: "not_sent" },
-    });
     expect(tap("Item1")).toEqual({ x: 400, y: 550 });
-    await expect.poll(calls).toEqual(["item1", "scroll", "item2", "item1"]);
+    expect(tap("Item2")).toEqual(first);
+    await expect.poll(calls).toEqual(["item1", "scroll", "item1", "item2"]);
+    refresh();
+    expect(ref("Item1")).toBe(old);
+    expect(tap("Item1")).toEqual({ x: 400, y: 550 });
+    await expect.poll(calls).toEqual(["item1", "scroll", "item1", "item2", "item1"]);
   });
 
   it("swipes up from the screen center without an app selector", async () => {
@@ -226,7 +228,7 @@ describe("Android tap regions", () => {
     ["Compose", "swipe", true],
     ["AndroidView", "interop", true],
   ] as const)(
-    "%s swipe cancels the child and scrolls while refs stay frozen",
+    "%s swipe cancels the child and the same reference follows its row",
     async (_, scene, compose) => {
       const { calls, events, tap, ref, view, refresh } = await open(scene, compose);
       const old = ref("Row1");
@@ -234,22 +236,27 @@ describe("Android tap regions", () => {
       const target = ref("SwipeList");
       const result = museJson("swipe", target, "up");
       expect(result.code, JSON.stringify(result.body)).toBe(0);
-      const { point, end, snapshotId } = result.body.data;
+      const { point, end, ui } = result.body.data;
+      expect(ui.kind).toBe("diff");
       expect(end).toEqual({ x: point.x, y: point.y - 450 });
       await expect.poll(calls).toEqual([`cancel${Math.floor((point.y - 400) / 300)}`]);
       expect(events().filter((line) => line.startsWith("down "))).toHaveLength(1);
-      expect(museJson("tree", old, "--format", "json").body.data.snapshotId).toBe(snapshotId);
-      expect(tap("Row1")).toEqual({ x: 500, y: 850 });
-      await expect.poll(() => calls().at(-1)).toBe("tap2");
-      refresh();
-      expect(view("Row1").bounds.y).toBe(400);
-      expect(museJson("swipe", old, "up").body.error.code).toBe("STALE_REF");
+      const moved = () => museJson("tree", old, "--format", "json").body.data;
+      await expect.poll(() => moved().tree[0].bounds.y).toBe(400);
+      expect(moved().snapshotId).not.toBe(ui.snapshotId);
       expect(tap("Row1")).toEqual({ x: 500, y: 550 });
       await expect.poll(() => calls().at(-1)).toBe("tap1");
+      refresh();
+      expect(view("Row1").bounds.y).toBe(400);
+      expect(ref("Row1")).toBe(old);
+      expect(tap("Row1")).toEqual({ x: 500, y: 550 });
+      await expect
+        .poll(calls)
+        .toEqual([`cancel${Math.floor((point.y - 400) / 300)}`, "tap1", "tap1"]);
     },
   );
 
-  it("Compose drag leaves the starting row and preserves its frozen reference", async () => {
+  it("Compose drag leaves the starting row and preserves its live reference", async () => {
     const { calls, ref } = await open("swipe", true);
     const row = ref("Row1");
     const result = museJson("drag", row, "950,850", "--pause", "100");
@@ -258,9 +265,10 @@ describe("Android tap regions", () => {
       data: { delivery: "sent", point: { x: 500, y: 850 }, end: { x: 950, y: 850 } },
     });
     await expect.poll(calls).toEqual(["cancel1", "drag1"]);
-    expect(museJson("tree", row, "--format", "json").body.data.snapshotId).toBe(
-      result.body.data.snapshotId,
-    );
+    expect(result.body.data.ui.kind).toBe("diff");
+    const current = museJson("tree", row, "--format", "json").body.data;
+    expect(current.snapshotId).not.toBe(result.body.data.ui.snapshotId);
+    expect(current.tree[0]).toMatchObject({ id: Number(row.slice(1)), text: "Row1" });
   });
   it("Compose distinguishes tap, longpress and horizontal swipe at the same point", async () => {
     const { calls, tap, refresh, view } = await open("swipe", true);
@@ -301,10 +309,9 @@ describe("Android tap regions", () => {
     await expect.poll(events).toContain("down 600.0 1530.0");
     reject("rotated", "OFFSCREEN");
     tap("scroll");
-    reject("rotated", "OFFSCREEN");
+    const rotated = tap("rotated");
     refresh();
     expect(view("rotated").ext?.hitPath).toBeDefined();
-    const rotated = tap("rotated");
     expect(rotated.x).toBeGreaterThanOrEqual(610);
     expect(rotated.y).toBeGreaterThan(1340);
     await expect
@@ -341,7 +348,9 @@ describe("Android tap regions", () => {
     expect(tap("clipped")).toEqual({ x: 450, y: Math.floor((bar + 150) / 2) });
     await expect.poll(calls).toEqual(["home", "home", "parent", "cover"]);
     expect(events().filter((line) => line.startsWith("down "))).toHaveLength(4);
-    expect(museJson("find", "首页", "--exact").body.data).toEqual(original);
+    const current = museJson("find", "首页", "--exact").body.data;
+    expect(current.matches).toEqual(original.matches);
+    expect(current.snapshotId).not.toBe(original.snapshotId);
   });
 
   it("sends one tap without matching other app windows and lets the top window receive it", async () => {

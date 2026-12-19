@@ -74,7 +74,7 @@ mapOf("app" to app.packageName, "self" to self, "worker" to (Loop.myLooper() != 
   });
 });
 
-it("mutates the second snapshot's live View once and leaves frozen data intact", async () => {
+it("mutates a live View once across captures and leaves the saved file intact", async () => {
   const cli = await launch(".MainActivity");
   const first = cli("tree", "--full", "--format", "json");
   const oldRef = cli("find", "帮助", "--exact").matches[0].ref;
@@ -82,7 +82,7 @@ it("mutates the second snapshot's live View once and leaves frozen data intact",
   const { matches, snapshotPath } = cli("find", "帮助", "--exact");
   const ref = matches[0].ref;
   expect(snapshotPath).not.toBe(first.snapshotPath);
-  expect(ref).not.toBe(oldRef);
+  expect(ref).toBe(oldRef);
   const before = readFileSync(snapshotPath);
   const receipt = trace();
   const code = `(self as android.widget.TextView).text = "Updated"
@@ -93,15 +93,48 @@ error("after writing")`;
     data: { execution: "failed" },
     message: expect.stringContaining("after writing"),
   });
-  expect(cli("tree", ref, "--full", "--format", "json").tree[0].text).toBe("帮助");
+  const updated = cli("tree", ref, "--full", "--format", "json");
+  expect(updated.tree[0]).toMatchObject({ id: Number(ref.slice(1)), text: "Updated" });
+  expect(updated.snapshotPath).not.toBe(snapshotPath);
   expect(readFileSync(snapshotPath)).toEqual(before);
   cli("tree");
-  expect(cli("find", "Updated", "--exact").matches).toHaveLength(1);
+  expect(cli("find", "Updated", "--exact").matches).toMatchObject([{ ref }]);
+  expect(cli(...evalArgs, oldRef, "(self as android.widget.TextView).text.toString()").value).toBe(
+    "Updated",
+  );
+  expect(receipt.count()).toBe(1);
+});
+
+it("keeps a detached View bound and resolves the same instance after reattachment", async () => {
+  const cli = await launch(".MainActivity");
+  const ref = cli("find", "帮助", "--exact").matches[0].ref;
+  const receipt = trace();
+  const { handle } = cli(
+    ...evalArgs,
+    ref,
+    `val child = self as android.view.View
+val parent = child.parent as android.view.ViewGroup
+parent.tag = child
+parent.removeView(child)
+parent`,
+  ).value;
+  expect(cli("find", "帮助", "--exact").matches).toEqual([]);
+  expect(cli.error(3, "tree", ref, "--format", "json").code).toBe("NOT_HITTABLE");
+  expect(cli.error(3, "locate", ref).code).toBe("NOT_HITTABLE");
   expect(cli.error(3, ...evalArgs, ref, receipt.write)).toMatchObject({
-    code: "STALE_REF",
+    code: "NOT_HITTABLE",
     data: { execution: "not_started" },
   });
-  expect(receipt.count()).toBe(1);
+  expect(receipt.count()).toBe(0);
+  cli(
+    ...evalArgs,
+    handle,
+    `val parent = self as android.view.ViewGroup
+parent.addView(parent.tag as android.view.View)
+parent.tag = null`,
+  );
+  expect(cli("find", "帮助", "--exact").matches).toMatchObject([{ ref }]);
+  expect(cli(...evalArgs, ref, "(self as android.view.View).isAttachedToWindow").value).toBe(true);
 });
 
 it("binds the corresponding Compose layout for both the root and button", async () => {
@@ -162,7 +195,7 @@ fragment.getMethod("isAdded").invoke(self)`,
   expect(change("hide")).toBe(true);
   expect(change("remove")).toBe(false);
   expect(cli.error(3, ...evalArgs, ref, "app")).toMatchObject({
-    code: "STALE_REF",
+    code: expect.stringMatching(/^(NOT_HITTABLE|STALE_REF)$/),
     data: { execution: "not_started" },
   });
 });
@@ -270,7 +303,7 @@ it("rejects a virtual node without an Android instance and a detached View", asy
     data: { execution: "not_started" },
   });
   expect(cli.error(3, ...evalArgs, `@${view.id}`, receipt.write)).toMatchObject({
-    code: "STALE_REF",
+    code: expect.stringMatching(/^(NOT_HITTABLE|STALE_REF)$/),
     data: { execution: "not_started" },
   });
   expect(receipt.count()).toBe(0);

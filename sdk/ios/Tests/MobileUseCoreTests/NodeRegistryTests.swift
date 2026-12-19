@@ -92,7 +92,7 @@ func nodeRegistryIdentityAndVirtualHandles() {
 
 @Test
 @MainActor
-func nodeRegistryWeakReleaseAndBeginSnapshotReset() {
+func nodeRegistryPreservesLiveIdsAcrossCaptures() {
     let registry = NodeRegistry()
     registry.beginSnapshot()
     let gen1 = registry.generation
@@ -115,13 +115,127 @@ func nodeRegistryWeakReleaseAndBeginSnapshotReset() {
     registry.beginSnapshot()
     #expect(registry.generation == gen1 + 1)
     #expect(!ctx.isActive())
-    #expect(registry.maxIssuedId == 0)
+    #expect(registry.maxIssuedId == 2)
     #expect(registry.existingIdFor(persistent) == nil)
     #expect(registry.resolve(beforeResetId) == nil)
 
     let afterResetId = registry.idFor(persistent)
-    #expect(afterResetId == 1)
+    #expect(afterResetId == beforeResetId)
     #expect(registry.resolve(afterResetId) === persistent)
+    #expect(registry.idFor(DummyNode(42)) == 3)
+}
+
+private func tree(_ ids: [Int], page: Int? = nil) -> UiGetTreeResult {
+    UiGetTreeResult(
+        screen: ScreenInfo(width: 320, height: 480, unit: .pt, scale: 2, rotation: 0),
+        roots: ids.map {
+            RawNode(id: $0, className: "Test", simpleName: "Test",
+                    bounds: Rect(x: 0, y: 0, width: 50, height: 20),
+                    state: NodeState(enabled: true), actions: [], origin: "test")
+        },
+        pages: page.map { [PageNode(id: $0, className: "Page", simpleName: "Page")] }
+    )
+}
+
+@MainActor
+private func errorCode(_ registry: NodeRegistry, _ target: Int, _ result: UiGetTreeResult) throws -> ErrorCode? {
+    do {
+        try registry.validate([target], in: result)
+        return nil
+    } catch let error as CaptureError {
+        return error.error.code
+    }
+}
+
+@Test
+@MainActor
+func captureTransactionsPreserveDetachedObjectsAndRejectReplacements() throws {
+    let first = NodeRegistry(continuing: nil)
+    let page = DummyNode(0)
+    let owner = DummyNode(1)
+    var transient: DummyNode? = DummyNode(2)
+    let original = first.idFor(try #require(transient))
+    let parent = first.idFor(page)
+    let stable = first.idFor(owner)
+    transient = nil
+    let missing = NodeRegistry(continuing: first)
+    let pageId = missing.idFor(page)
+    #expect(pageId == parent)
+    let result = tree([], page: pageId)
+    try missing.validate([pageId], in: result)
+    #expect(try errorCode(missing, stable, result) == .notHittable)
+    #expect(try errorCode(missing, original, result) == .staleRef)
+    let returned = NodeRegistry(continuing: missing)
+    let other = DummyNode(2)
+    let newId = returned.idFor(other)
+    #expect(newId > first.maxIssuedId)
+    #expect(first.maxIssuedId == missing.maxIssuedId)
+    #expect(returned.idFor(owner) == stable)
+    try returned.validate([newId, stable], in: tree([stable, newId]))
+    #expect(try errorCode(returned, stable, tree([stable, stable])) == .ambiguous)
+    #expect(try errorCode(returned, stable, tree([stable], page: stable)) == .ambiguous)
+}
+
+@Test
+@MainActor
+func virtualKeysOutliveHandlesUntilConfirmedRetired() throws {
+    let registry = NodeRegistry()
+    let host = DummyNode(1)
+    let other = DummyNode(1)
+    let local = registry.idForVirtual(provider: "engine", host: host, localKey: "42") {
+        DummyHandle(owner: host, key: "old")
+    }
+    weak var prior: AnyObject?
+    prior = registry.resolve(local)
+    let separate = registry.idForVirtual(provider: "engine", host: other, localKey: "42") {
+        DummyHandle(owner: other, key: "another")
+    }
+    #expect(local != separate)
+    registry.beginSnapshot()
+    #expect(prior == nil)
+    #expect(try errorCode(registry, local, tree([])) == .notHittable)
+    registry.retainVirtualKeys(provider: "engine", host: host, localKeys: ["42"])
+    let renewed = registry.idForVirtual(provider: "engine", host: host, localKey: "42") {
+        DummyHandle(owner: host, key: "new")
+    }
+    #expect(local == renewed)
+    #expect((registry.resolve(local) as? DummyHandle)?.key == "new")
+    registry.beginSnapshot()
+    registry.retainVirtualKeys(provider: "engine", host: host, localKeys: [])
+    #expect(try errorCode(registry, local, tree([])) == .staleRef)
+    #expect(try errorCode(registry, separate, tree([])) == .notHittable)
+}
+
+@Test
+@MainActor
+func runtimeCandidatesRequireUniqueEvidenceAndLiveWitnesses() throws {
+    let registry = NodeRegistry()
+    let host = DummyNode(1)
+    func register(_ key: String?, _ witnesses: [AnyObject], ambiguous: Bool) -> Int {
+        registry.idForCandidate(provider: "test", host: host, identity: key,
+                                witnesses: witnesses, ambiguous: ambiguous) {
+            DummyHandle(owner: host, key: "candidate")
+        }
+    }
+    var layout: DummyNode? = DummyNode(1)
+    let initial = register("one", [try #require(layout)], ambiguous: false)
+    let unsupported = register(nil, [], ambiguous: false)
+    registry.beginSnapshot()
+    let a = register("one", [try #require(layout)], ambiguous: true)
+    let b = register("one", [try #require(layout)], ambiguous: true)
+    #expect(Set([initial, a, b]).count == 3)
+    #expect(try errorCode(registry, unsupported, tree([a, b])) == .notHittable)
+    #expect(try errorCode(registry, initial, tree([a, b])) == .ambiguous)
+    #expect(try errorCode(registry, a, tree([a, b])) == .ambiguous)
+    registry.beginSnapshot()
+    #expect(register("one", [try #require(layout)], ambiguous: false) == initial)
+    try registry.validate([initial], in: tree([initial]))
+    layout = nil
+    registry.beginSnapshot()
+    let replacement = register("one", [DummyNode(1)], ambiguous: false)
+    #expect(initial != replacement)
+    #expect(try errorCode(registry, initial, tree([replacement])) == .notHittable)
+    #expect(try errorCode(registry, a, tree([replacement])) == .ambiguous)
 }
 
 @Test

@@ -77,14 +77,14 @@ describe("Android XML locate", () => {
         const before = clicks();
         expect(cli("tap", `@${node.id}`)).toMatchObject({
           delivery: "sent",
-          snapshotId: snap.snapshotId,
+          ui: { kind: "diff", baseSnapshotId: snap.snapshotId },
         });
         await expect.poll(clicks).toEqual([...before, "click business retained"]);
       },
       see(text: string) {
         const ref = `@${byText(text).id}`;
         const data = cli("locate", ref);
-        expect(data).toMatchObject({ ref, snapshotId: snap.snapshotId });
+        expect(data).toEqual({ ref, location: expect.any(Object) });
         return data.location;
       },
     };
@@ -107,7 +107,7 @@ describe("Android XML locate", () => {
     });
   }
 
-  it("uses only platform evidence without a marker and rejects an old reference", async () => {
+  it("uses platform evidence and retains the original XML reference across relocking and recapture", async () => {
     const { snap, see, checkClick } = await load("baseline");
     expect(see("Created in code")).toMatchObject({ kind: "unavailable" });
     expectSystem(see("XML declaration"), "locate_fixture", 4);
@@ -124,11 +124,9 @@ describe("Android XML locate", () => {
     cli.env.MUSE_LOCK = cli("lock", "-d", device).lockId;
     expect(cli.env.MUSE_LOCK).not.toBe(previousLock);
     expectSystem(see("XML declaration"), "locate_fixture", 4);
-    const obsolete = `@${flatten(snap.tree)[0]?.id}`;
     const next = cli("tree", "--full", "--format", "json");
     expect(next.snapshotId).not.toBe(snap.snapshotId);
-    const { stdout } = cli.raw("locate", obsolete);
-    expect(JSON.parse(stdout)).toMatchObject({ ok: false, error: { code: "STALE_REF" } });
+    expectSystem(see("XML declaration"), "locate_fixture", 4);
   });
 
   it("returns exact original XML lines from actual Debug View tags", async () => {
@@ -185,18 +183,11 @@ describe("Android virtual node locate", () => {
     expect(museJson("locate", ref).body.data.location.kind).toBe("unavailable");
     await openScene("structure/native");
     await expect
-      .poll(() => museJson("locate", ref).body)
-      .toMatchObject({
-        ok: true,
-        data: {
-          snapshotId: snapshot.snapshotId,
-          location: { kind: "unavailable", reason: "Node detached" },
-        },
-      });
-    expect(museJson("find", "一季度", "--exact").body.data).toMatchObject({
-      snapshotId: snapshot.snapshotId,
-      matches: [{ ref }],
-    });
+      .poll(() => museJson("locate", ref).body.error?.code)
+      .toMatch(/^(NOT_HITTABLE|STALE_REF)$/);
+    const current = museJson("find", "一季度", "--exact").body.data;
+    expect(current.snapshotId).not.toBe(snapshot.snapshotId);
+    expect(current.matches).toEqual([]);
   });
 });
 
@@ -221,7 +212,6 @@ describe("Android Compose locate", () => {
     expect(result).toMatchObject({
       ok: true,
       data: {
-        snapshotId: snapshot.snapshotId,
         ref,
         location: { kind: "compose", resolution: "live" },
       },
@@ -244,7 +234,7 @@ describe("Android Compose locate", () => {
       );
       const data = museJson("locate", `@${node.id}`).body.data;
       expect(data).toMatchObject({
-        snapshotId: snapshot.snapshotId,
+        ref: `@${node.id}`,
         location: { kind: "compose", resolution: "live" },
       });
       expectCall(data.location.calls[0], "DemoCases.kt", "Text", 'testTag("scroll-lazy-item-');

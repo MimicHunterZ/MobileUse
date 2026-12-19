@@ -3,7 +3,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "vitest";
 import { CLI, createMuse, ROOT } from "../shared/cli.ts";
 import { closeApps, concurrent, pair } from "./dual.ts";
-import { node, session } from "./fixture.ts";
+import { checkedDiff, node, ref, session } from "./fixture.ts";
 import { install, launch, sim, waitApp } from "./host.ts";
 import { tap } from "./tap.ts";
 
@@ -41,42 +41,50 @@ test("key isolation and focus", async () => {
         name,
         ...(name === "DELETE" ? ["--lock", lock] : s.target),
       );
-      assert.deepEqual(result, { deviceId: device, key: name, via: "indigo", delivery: "sent" });
+      const { ui, ...receipt } = result;
+      assert.deepEqual(receipt, { deviceId: device, key: name, via: "indigo", delivery: "sent" });
+      if (name === "DELETE") assert.equal(ui, undefined);
+      else if (name === "ENTER") checkedDiff(result, view);
+      else assert(["diff", "unavailable"].includes(ui.kind));
     }
-    function frozen() {
-      s.expand(view, node(view, "field"));
+    function currentField() {
+      return s.expand(view, field).tree[0];
     }
     function submit() {
       view = s.tree();
       assert.equal(node(view, "marker").text, "Submitted Edite");
     }
     function check(text: string, marker: string) {
-      frozen();
-      const current = s.tree();
-      assert.equal(node(current, "field").text, text);
-      assert.equal(node(current, "marker").text, marker);
+      assert.equal(currentField().text, text);
+      view = s.tree();
+      assert.equal(node(view, "field").text, text);
+      assert.equal(node(view, "marker").text, marker);
     }
     async function home(other?: () => void) {
       await key("HOME");
       await waitApp(muse, device, bundle, pid, false);
-      frozen();
+      assert.equal(
+        muse.error(8, "tree", ref(field), "--format", "json", ...s.target).code,
+        "APP_NOT_FOREGROUND",
+      );
       reject(8, "APP_NOT_FOREGROUND", "DELETE", ...s.target);
       other?.();
       sim("launch", device, bundle);
       await waitApp(muse, device, bundle, pid);
-      frozen();
+      assert.equal(currentField().text, "Edite");
       assert.equal(node(s.tree(), "field").text, "Edite");
       muse("unlock", "--lock", lock);
     }
     return {
       key,
-      frozen,
+      currentField,
       submit,
       check,
       home,
       focus() {
         process.kill(pid, "SIGUSR1");
-        assert(node(s.tree(), "field").state.focused);
+        view = s.tree();
+        assert(node(view, "field").state.focused);
       },
     };
   }
@@ -92,7 +100,7 @@ test("key isolation and focus", async () => {
       await app.key("ENTER");
       app.submit();
     }
-    await first.home(second.frozen);
+    await first.home(() => assert.equal(second.currentField().text, "Edite"));
     await second.home();
   } finally {
     closeApps(muse, active);

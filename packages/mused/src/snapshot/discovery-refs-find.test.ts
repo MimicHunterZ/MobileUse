@@ -29,7 +29,7 @@ import {
 } from "../discovery/adb-backend.ts";
 import type { DiscoveredSocket } from "../discovery/device.ts";
 import { AdbInput, keyboardRegions, supportsMotionEvents } from "../input/adb-input.ts";
-import { SnapshotResolver, targetGeometry } from "../input/snapshot-resolver.ts";
+import { LiveResolver, targetGeometry } from "../input/live-resolver.ts";
 import { selectTapPoint } from "../input/tap-point.ts";
 import type { TargetResolver } from "../input/target-resolver.ts";
 import { resolveMusePaths } from "../paths.ts";
@@ -38,7 +38,7 @@ import { Registry } from "../session/registry.ts";
 import { serializeTreeJson } from "../tree/tree-service.ts";
 import { findNodes } from "./find.ts";
 import { type FrozenTree, RefSpace } from "./ref-space.ts";
-import { SnapshotIndex } from "./snapshot-nodes.ts";
+import { SnapshotIndex, subtree } from "./snapshot-nodes.ts";
 import { SnapshotStore } from "./snapshot-store.ts";
 
 const screen = {
@@ -94,6 +94,12 @@ function codeOf(fn: () => unknown): string | undefined {
 
 const owner = {};
 
+function publish(space: RefSpace, tree: UiGetTreeResult) {
+  const capture = space.freeze(owner, tree, []);
+  capture.commit();
+  return capture.raw;
+}
+
 function geometryFor(tree: FrozenTree, space: RefSpace) {
   const index = new SnapshotIndex(tree);
   return (ref: number) => targetGeometry(index.resolve(space.requireRef(owner, ref)));
@@ -101,37 +107,35 @@ function geometryFor(tree: FrozenTree, space: RefSpace) {
 
 function geometryForRaw(tree: UiGetTreeResult) {
   const space = new RefSpace();
-  space.begin(owner);
-  return geometryFor(space.freeze(tree), space);
+  return geometryFor(publish(space, tree), space);
 }
 
 describe("RefSpace", () => {
-  it("numbers snapshots globally without reuse and rejects refs from older snapshots", () => {
+  it("reuses live ids after reordering, temporary absence and repeated queries", () => {
     const space = new RefSpace();
     expect(codeOf(() => space.requireRef(owner, 1))).toBe("STALE_REF");
-
-    space.begin(owner);
-    const first = space.freeze(sampleTree());
+    const first = publish(space, sampleTree());
     expect(first.roots[0]?.id).toBe(1);
     expect(space.requireRef(owner, 3)).toBe(3);
-
-    space.begin(owner);
-    const second = space.freeze(sampleTree());
-    expect(second.roots[0]?.id).toBe(4);
-    const blocked = second.roots[0]?.children?.[1]?.visibility;
-    expect(blocked).toEqual({ kind: "blocked", byId: 5, byName: "Button", inferred: true });
-
-    expect(codeOf(() => space.requireRef(owner, 3))).toBe("STALE_REF");
-    expect(space.requireRef(owner, 5)).toBe(5);
+    publish(space, { screen, roots: [node(1), node(30)] });
+    expect(space.localId(owner, 4)).toBe(30);
+    const second = publish(space, sampleTree());
+    expect(second.roots[0]?.id).toBe(1);
+    expect(second.roots[0]?.children?.[1]?.visibility).toEqual({
+      kind: "blocked",
+      byId: 2,
+      byName: "Button",
+      inferred: true,
+    });
+    expect(space.localId(owner, 3)).toBe(3);
     expect(codeOf(() => space.requireRef(owner, 7))).toBe("NOT_FOUND");
   });
 
   it("rejects only ambiguous tap bindings, preserving read-only publication", () => {
     const space = new RefSpace();
-    space.begin(owner);
-    space.freeze(sampleTree());
-    space.begin(owner);
-    const tree = space.freeze({
+    publish(space, sampleTree());
+    space.invalidate(owner);
+    const tree = publish(space, {
       screen,
       roots: [
         node(1, { children: [node(2, { text: "alice" }), node(2, { text: "隐藏文案" }), node(3)] }),
@@ -163,20 +167,19 @@ describe("RefSpace", () => {
     expect(findNodes(tree, { text: "隐藏文案" })[0]?.ref).toBe("@5");
     expect(space.requireRef(owner, 5)).toBe(5);
     const geometry = geometryFor(tree, space);
-    for (const ref of [5, 7, 8, 12, 13, 14, 15, 17]) {
+    for (const ref of [5, 7, 8, 11, 12, 13, 15, 17]) {
       expect(codeOf(() => geometry(ref))).toBe("PROTOCOL_MISMATCH");
     }
     expect(geometry(6).shape.bounds).toEqual(node(3).bounds);
     expect(geometry(10).window).toEqual(node(6).bounds);
-    expect(codeOf(() => geometry(11))).toBe("INVALID_ARGS");
+    expect(codeOf(() => geometry(18))).toBe("INVALID_ARGS");
   });
 
   it("resolves clipped pixel geometry and a blocker outside the subtree after renumbering", () => {
     const space = new RefSpace();
-    space.begin(owner);
-    space.freeze(sampleTree());
-    space.begin(owner);
-    const tree = space.freeze({
+    publish(space, sampleTree());
+    space.invalidate(owner);
+    const tree = publish(space, {
       screen: { ...screen, unit: "pt", scale: 2 },
       roots: [
         node(1, {
@@ -206,8 +209,7 @@ describe("RefSpace", () => {
     const clip = { ...bounds, width: 0.3 };
     for (const origin of ["flutter", "swiftui", "custom"]) {
       const space = new RefSpace();
-      space.begin(owner);
-      const tree = space.freeze({
+      const tree = publish(space, {
         screen: { ...screen, unit: "pt", scale: 3 },
         roots: [
           node(1, {
@@ -448,44 +450,38 @@ describe("RefSpace", () => {
     "rejects invalid reference arithmetic without advancing or publishing a partial range %#",
     (raw) => {
       const refs = new RefSpace();
-      refs.begin(owner);
-      refs.freeze(sampleTree());
-      refs.begin(owner);
-      expect(codeOf(() => refs.freeze({ screen, ...raw }))).toBe("PROTOCOL_MISMATCH");
+      publish(refs, sampleTree());
+      expect(codeOf(() => publish(refs, { screen, ...raw }))).toBe("PROTOCOL_MISMATCH");
       expect(codeOf(() => refs.requireRef(owner, 4))).toBe("NOT_FOUND");
-      refs.begin(owner);
-      expect(refs.freeze(sampleTree()).roots[0]?.id).toBe(4);
+      expect(publish(refs, { screen, roots: [node(90)] }).roots[0]?.id).toBe(4);
     },
   );
 
-  it("only sends local IDs representable by Android, even for large global refs", () => {
-    const refs = new RefSpace();
-    refs.begin(owner);
-    refs.freeze({ screen, roots: [node(0x80000000)] });
-    expect(codeOf(() => refs.localId(owner, 0x80000000))).toBe("PROTOCOL_MISMATCH");
-    refs.begin(owner);
-    refs.freeze(sampleTree());
-    expect(refs.localId(owner, 0x80000001)).toBe(1);
-  });
-
-  it("reserves issued ids but rejects gaps in the tree", () => {
+  it("numbers sparse session ids without publishing unobserved ids", () => {
     const space = new RefSpace();
-    space.begin(owner);
-    space.freeze({ ...sampleTree(), maxLocalId: 9 });
+    expect(codeOf(() => publish(space, { screen, roots: [node(0x80000000)] }))).toBe(
+      "PROTOCOL_MISMATCH",
+    );
+    publish(space, { screen, roots: [node(0x7fffffff)], maxLocalId: 0x7fffffff });
+    expect(space.localId(owner, 1)).toBe(0x7fffffff);
     expect(codeOf(() => space.requireRef(owner, 9))).toBe("NOT_FOUND");
-    space.begin(owner);
-    expect(space.freeze({ screen, roots: [node(1)] }).roots[0]?.id).toBe(10);
+    expect(publish(space, { screen, roots: [node(1)] }).roots[0]?.id).toBe(2);
   });
 
-  it("treats a different connection (App restart) as stale but keeps counting", () => {
+  it("isolates concurrent connections and never reuses issued references", () => {
     const space = new RefSpace();
-    space.begin(owner);
-    space.freeze(sampleTree());
-    const restarted = {};
-    expect(space.hasSnapshot(restarted)).toBe(false);
-    expect(codeOf(() => space.requireRef(restarted, 1))).toBe("STALE_REF");
-    space.begin(restarted);
-    expect(space.freeze(sampleTree()).roots[0]?.id).toBe(4);
+    publish(space, sampleTree());
+    const other = {};
+    expect(codeOf(() => space.requireRef(other, 1))).toBe("STALE_REF");
+    const next = space.freeze(other, sampleTree(), []);
+    expect(next.raw.roots[0]?.id).toBe(4);
+    next.commit();
+    expect(space.localId(owner, 1)).toBe(1);
+    expect(space.localId(other, 4)).toBe(1);
+    expect(codeOf(() => space.requireRef(other, 1))).toBe("STALE_REF");
+    space.invalidate(owner);
+    expect(codeOf(() => space.requireRef(owner, 1))).toBe("STALE_REF");
+    expect(space.localId(other, 4)).toBe(1);
   });
 
   it.each([0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])("rejects invalid snapshot id %s", (id) => {
@@ -518,10 +514,8 @@ describe("RefSpace", () => {
 
   it("preserves page and blocker targets across reference remapping with gaps", () => {
     const space = new RefSpace();
-    space.begin(owner);
-    space.freeze(sampleTree());
-
-    space.begin(owner);
+    publish(space, sampleTree());
+    space.invalidate(owner);
     const blocker = {
       byId: 8,
       byName: "Overlay",
@@ -543,11 +537,11 @@ describe("RefSpace", () => {
     ];
     const pages = [{ id: 2, className: "Page", simpleName: "Page", rootId: 6 }];
     assertSnapshotIntegrity({ tree: roots, pages });
-    const global = space.freeze({ screen, roots, pages });
+    const global = publish(space, { screen, roots, pages });
     const refs = assertSnapshotIntegrity({ tree: global.roots, pages: global.pages });
-    expect(refs.pages.get(5)?.rootId).toBe(9);
-    expect(refs.nodes.get(4)?.visibility).toMatchObject({ byId: 11 });
-    expect(refs.nodes.get(4)?.ext?.occlusion?.blockers.map((b) => b.byId)).toEqual([11, 9]);
+    expect(refs.pages.get(7)?.rootId).toBe(6);
+    expect(refs.nodes.get(4)?.visibility).toMatchObject({ byId: 5 });
+    expect(refs.nodes.get(4)?.ext?.occlusion?.blockers.map((b) => b.byId)).toEqual([5, 6]);
     for (const ref of [...refs.nodes.keys(), ...refs.pages.keys()]) {
       expect(space.requireRef(owner, ref)).toBe(ref);
     }
@@ -559,8 +553,7 @@ describe("RefSpace", () => {
 
   it("preserves valid action parameters during renumbering", () => {
     const space = new RefSpace();
-    space.begin(owner);
-    const valid = space.freeze({
+    const valid = publish(space, {
       screen,
       roots: [
         node(1, {
@@ -613,7 +606,7 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
         roots: [node(1, { children: [{ ...node(42), ext } as RawNode] })],
       }) as unknown as JsonValue,
   );
-  const snapshot = await store.refresh(connection, signal, 10000);
+  const snapshot = await store.refresh(connection, signal, 10000, { refs: [] });
   const saved = JSON.parse(readFileSync(snapshot.snapshotPath, "utf8"));
   expect(saved.screen.unit).toBe("px");
   const savedExt = saved.tree[0].children[0].ext;
@@ -631,18 +624,17 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
   expect(() => checkSnapshotView(view, ["tree", "--full", "--format", "json"], saved)).toThrow();
   const files = readdirSync(dir);
   Object.assign(leaf, { minimumDistance: "bad" });
-  await expect(store.refresh(connection, signal, 10000)).rejects.toMatchObject({
+  await expect(store.refresh(connection, signal, 10000, { refs: [] })).rejects.toMatchObject({
     code: "PROTOCOL_MISMATCH",
     message: `Invalid SDK node 42 ext.gesture.tree${".children[1]".repeat(6000)}.minimumDistance: Expected number`,
   });
-  expect(store.current(connection)).toBeUndefined();
+  expect(store.baseline(connection)).toBeUndefined();
   expect(readdirSync(dir)).toEqual(files);
 });
 
 describe("findNodes", () => {
   const space = new RefSpace();
-  space.begin(owner);
-  const tree = space.freeze({
+  const tree = publish(space, {
     screen,
     roots: [
       node(1, {
@@ -773,10 +765,14 @@ async function startFakeSdk(
   port: number;
   server: Server;
   readonly captures: number;
+  readonly queries: JsonValue[];
+  show(tree: UiGetTreeResult): void;
   backgroundOnLocate(): void;
   close(): Promise<void>;
 }> {
   const connections: RpcConnection[] = [];
+  const queries: JsonValue[] = [];
+  let visible: UiGetTreeResult | undefined;
   let captures = 0;
   let backgroundOnLocate = false;
   const server: Server = createServer((socket) => {
@@ -784,15 +780,16 @@ async function startFakeSdk(
     connections.push(rpc);
     rpc.onRequest(async (req) => {
       if (req.method === SdkMethod.UI_LOCATE) {
-        if (req.params?.generation !== String(captures) || req.params.localId !== 2)
-          throw new RpcProtocolError("STALE_REF", "Unexpected generation/local id");
+        if (req.params?.localId !== 2 || "generation" in req.params)
+          throw new RpcProtocolError("STALE_REF", "Unexpected session id");
         if (backgroundOnLocate) rpc.sendEvent(SdkMethod.SESSION_FOREGROUND, { foreground: false });
         return { kind: "xml", resolution: "live", resource: "test:layout/demo" };
       }
       if (req.method === SdkMethod.UI_GET_TREE) {
         captures++;
+        queries.push(req.params?.targetIds ?? req.params?.afterInput ?? null);
+        if (visible) return visible as unknown as JsonValue;
         return {
-          generation: String(captures),
           screen,
           roots: [
             node(1, {
@@ -819,6 +816,10 @@ async function startFakeSdk(
     backgroundOnLocate() {
       backgroundOnLocate = true;
     },
+    queries,
+    show(tree) {
+      visible = tree;
+    },
     get captures() {
       return captures;
     },
@@ -830,7 +831,7 @@ async function startFakeSdk(
 }
 
 describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
-  it("invalidates on disconnect and failed refresh while keeping nextRef", async ({
+  it("keeps live bindings after failed refresh and releases only disconnected sessions", async ({
     onTestFinished,
   }) => {
     const dir = mkdtempSync(join(tmpdir(), "muse-snapshots-"));
@@ -865,54 +866,64 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     registry.registerApp(app1);
 
     const store = registry.snapshotStore(app1);
-    const lateCapture = store.refresh(conn1, signal, 10000);
-    const latest = store.refresh(conn1, signal, 10000);
+    const lateCapture = store.refresh(conn1, signal, 10000, { refs: [] });
+    const latest = store.refresh(conn1, signal, 10000, { refs: [] });
     await expect(lateCapture).rejects.toMatchObject({ code: "STALE_REF" });
     const first = await latest;
     expect(ids).toHaveLength(2);
     expect(first.snapshotPath.endsWith(`-${ids[1]}.json`)).toBe(true);
-    const resolver: TargetResolver = new SnapshotResolver(registry);
-    const binding = await resolver.resolve(app1, 2, signal);
-    expect(binding.snapshotId).toBe(first.snapshotId);
+    const resolver: TargetResolver = new LiveResolver(registry);
+    store.presented(conn1, first);
+    const binding = await resolver.resolve(app1, { ref: 2 }, signal, 10000);
     expect(binding.screen).toEqual(screen);
     expect(binding.isCurrent()).toBe(true);
-    expect(binding.geometry.shape.bounds).toEqual(node(2).bounds);
-    await expect(resolver.resolve(app1, 4, signal)).rejects.toMatchObject({ code: "NOT_FOUND" });
-    await expect(resolver.resolve(app1, 2, AbortSignal.abort())).rejects.toMatchObject({
+    expect(binding.start?.shape.bounds).toEqual(node(2).bounds);
+    await expect(resolver.resolve(app1, { ref: 4 }, signal, 10000)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(
+      resolver.resolve(app1, { ref: 2 }, AbortSignal.abort(), 10000),
+    ).rejects.toMatchObject({
       name: "AbortError",
     });
     expect(binding.isCurrent()).toBe(true);
-    await expect(store.refresh(conn1, AbortSignal.abort(), 10000)).rejects.toMatchObject({
+    await expect(
+      store.refresh(conn1, AbortSignal.abort(), 10000, { refs: [] }),
+    ).rejects.toMatchObject({
       name: "AbortError",
     });
     const { connection: tiny } = connect(1);
-    await expect(store.refresh(tiny, signal, 10000)).rejects.toBeInstanceOf(FrameTooLargeError);
-    expect(store.current(conn1)).toBe(first);
+    await expect(store.refresh(tiny, signal, 10000, { refs: [] })).rejects.toBeInstanceOf(
+      FrameTooLargeError,
+    );
+    expect(store.baseline(conn1)).toBe(first);
     expect(binding.isCurrent()).toBe(true);
 
     sdk1.onRequest(() => {
       throw new RpcProtocolError("APP_NOT_FOREGROUND", "App left foreground during capture");
     });
-    const failed = store.refresh(conn1, signal, 10000);
-    expect(binding.isCurrent()).toBe(false);
+    const failed = store.refresh(conn1, signal, 10000, { refs: [] });
+    expect(binding.isCurrent()).toBe(true);
     await expect(failed).rejects.toMatchObject({ code: "APP_NOT_FOREGROUND" });
-    expect(store.current(conn1)).toBeUndefined();
+    expect(store.baseline(conn1)).toBe(first);
 
     sdk1.onRequest(() => ({ screen, roots: [node(1)] }) as unknown as JsonValue);
     const cancelled = new AbortController();
-    const aborted = store.refresh(conn1, cancelled.signal, 10000);
+    const aborted = store.refresh(conn1, cancelled.signal, 10000, { refs: [] });
     cancelled.abort();
-    const replacement = store.refresh(conn1, signal, 10000);
+    const replacement = store.refresh(conn1, signal, 10000, { refs: [] });
     await expect(aborted).rejects.toMatchObject({ name: "RpcCancelledError" });
-    expect((await replacement).raw.roots[0]?.id).toBe(4);
-    expect(binding.isCurrent()).toBe(false);
-    await expect(resolver.resolve(app1, 2, signal)).rejects.toMatchObject({ code: "STALE_REF" });
-    const replaced = await resolver.resolve(app1, 4, signal);
+    expect((await replacement).raw.roots[0]?.id).toBe(1);
+    expect(binding.isCurrent()).toBe(true);
+    await expect(resolver.resolve(app1, { ref: 2 }, signal, 10000)).rejects.toMatchObject({
+      code: "NOT_HITTABLE",
+    });
+    const replaced = await resolver.resolve(app1, { ref: 1 }, signal, 10000);
     expect(replaced.isCurrent()).toBe(true);
     registry.unregisterApp(app1.socketKey);
     expect(replaced.isCurrent()).toBe(false);
-    expect(store.current(conn1)).toBeUndefined();
-    expect(codeOf(() => store.resolve(conn1, 1))).toBe("STALE_REF");
+    expect(store.baseline(conn1)).toBeUndefined();
+    expect(codeOf(() => store.requireRef(conn1, 1))).toBe("STALE_REF");
 
     const { connection: conn2, sdk: sdk2 } = connect(4096);
     const app2 = {
@@ -933,31 +944,38 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
           pages: [{ id: 4, className: "Page", simpleName: "Page", rootId: 3 }],
         }) as unknown as JsonValue,
     );
-    const second = await next.refresh(conn2, signal, 10000);
-    expect(second.raw.roots[0]?.id).toBe(5);
-    await expect(resolver.resolve(app1, 5, signal)).rejects.toMatchObject({ code: "STALE_REF" });
-    await expect(resolver.resolve(app2, 4, signal)).rejects.toMatchObject({ code: "STALE_REF" });
-    const page = next.resolve(conn2, 8);
-    expect(page.raw.roots.map((root) => root.id)).toEqual([7]);
-    await expect(resolver.resolve(app2, 8, signal)).rejects.toMatchObject({ code: "INVALID_ARGS" });
-    const child = await resolver.resolve(app2, 7, signal);
-    expect(child.geometry.avoid.map((shape) => shape.bounds)).toEqual([node(2).bounds]);
-    expect(next.resolve(conn2, 8).snapshotId).toBe(child.snapshotId);
-    const reconnected = await resolver.resolve(app2, 5, signal);
-    expect(reconnected.snapshotId).toBe(second.snapshotId);
-    expect(codeOf(() => next.resolve(conn2, 1))).toBe("STALE_REF");
+    const second = await next.refresh(conn2, signal, 10000, { refs: [] });
+    next.presented(conn2, second);
+    expect(second.raw.roots[0]?.id).toBe(4);
+    await expect(resolver.resolve(app1, { ref: 5 }, signal, 10000)).rejects.toMatchObject({
+      code: "STALE_REF",
+    });
+    await expect(resolver.resolve(app2, { ref: 3 }, signal, 10000)).rejects.toMatchObject({
+      code: "STALE_REF",
+    });
+    const page = subtree(second.raw, next.requireRef(conn2, 7));
+    expect(page.roots.map((root) => root.id)).toEqual([6]);
+    await expect(resolver.resolve(app2, { ref: 7 }, signal, 10000)).rejects.toMatchObject({
+      code: "INVALID_ARGS",
+    });
+    const child = await resolver.resolve(app2, { ref: 6 }, signal, 10000);
+    expect(child.start?.avoid.map((shape) => shape.bounds)).toEqual([node(2).bounds]);
+    const reconnected = await resolver.resolve(app2, { ref: 4 }, signal, 10000);
+    expect(codeOf(() => next.requireRef(conn2, 1))).toBe("STALE_REF");
     next.invalidate(conn1);
-    expect(next.current(conn2)).toBe(second);
+    expect(next.baseline(conn2)).toBe(second);
     expect(reconnected.isCurrent()).toBe(true);
     sdk2.onRequest(() => ({ ...sampleTree(), truncated: true }) as unknown as JsonValue);
-    await expect(next.refresh(conn2, signal, 10000)).rejects.toMatchObject({ code: "TIMEOUT" });
-    expect(reconnected.isCurrent()).toBe(false);
-    expect(codeOf(() => next.resolve(conn2, 4))).toBe("STALE_REF");
+    await expect(next.refresh(conn2, signal, 10000, { refs: [] })).rejects.toMatchObject({
+      code: "TIMEOUT",
+    });
+    expect(reconnected.isCurrent()).toBe(true);
+    expect(next.requireRef(conn2, 4)).toBe(4);
 
-    const late = next.refresh(conn2, signal, 10000);
+    const late = next.refresh(conn2, signal, 10000, { refs: [] });
     registry.unregisterApp(app2.socketKey);
     await expect(late).rejects.toMatchObject({ code: "DISCONNECTED" });
-    expect(next.current(conn2)).toBeUndefined();
+    expect(next.baseline(conn2)).toBeUndefined();
   });
 
   async function startDiscovery() {
@@ -1023,18 +1041,16 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     return { daemon, cli, cliSocket, sdkA, sdkB, activeSockets, scans: () => listSocketCalls };
   }
 
-  it("locates a global ref in its SDK generation without recapturing or rebinding", async () => {
+  it("locates the same session target after refresh", async () => {
     const { cli, sdkA } = await startDiscovery();
     const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
     const locate = (ref: number) => cli.request(DaemonMethod.LOCATE, { lock, ref });
     await expect(locate(2)).rejects.toMatchObject({ code: "STALE_REF" });
     expect(sdkA.captures).toBe(0);
     await cli.request(DaemonMethod.TREE_GET, { lock });
-    const latest = await cli.request<{ snapshotId: string }>(DaemonMethod.TREE_GET, { lock });
-    await expect(locate(2)).rejects.toMatchObject({ code: "STALE_REF" });
-    await expect(locate(4)).resolves.toEqual({
-      ref: "@4",
-      snapshotId: latest.snapshotId,
+    await cli.request(DaemonMethod.TREE_GET, { lock });
+    await expect(locate(2)).resolves.toEqual({
+      ref: "@2",
       location: { kind: "xml", resolution: "live", resource: "test:layout/demo" },
     });
     expect(sdkA.captures).toBe(2);
@@ -1051,7 +1067,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
   });
 
   async function startAdbInput({ secondTapPid = 1001, motionEvents = false } = {}) {
-    const { cli, daemon } = await startDiscovery();
+    const { cli, daemon, sdkA } = await startDiscovery();
     const home = daemon.paths.homeDir;
     const submissionsFile = join(home, "submissions");
     writeFileSync(
@@ -1063,7 +1079,7 @@ focus_window() {
 for command do :; done
 case "$command" in
   *"dumpsys display"*)
-    echo "DisplayViewport{valid=true, displayId=0, orientation=0, logicalFrame=Rect(0, 0 - 100, 200)}"
+    echo "DisplayViewport{valid=true, displayId=0, orientation=0, logicalFrame=Rect(0, 0 - 1080, 2400)}"
     case "$command" in *"dumpsys window"*) focus_window 1001;; esac
     case "$command" in *"input help"*) if ${motionEvents}; then echo '  event <DOWN|UP|MOVE> <x> <y>'; fi;; esac;;
   *)
@@ -1086,8 +1102,115 @@ esac
     const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
     const submittedCommands = () =>
       readFileSync(submissionsFile, "utf8").split("\0").filter(Boolean);
-    return { cli, lock, submittedCommands };
+    return { cli, lock, submittedCommands, sdk: sdkA };
   }
+
+  it.skipIf(process.platform === "win32")(
+    "queries live geometry once, keeps local reads out of diffs and never resends after observation failure",
+    async () => {
+      const { cli, lock, submittedCommands, sdk } = await startAdbInput();
+      const show = (x: number, id: number, text: string) =>
+        sdk.show({
+          screen,
+          roots: [
+            node(90, {
+              bounds: { x: 0, y: 0, width: 1080, height: 2400 },
+              children: [
+                node(id, { text, bounds: { x, y: 80, width: 40, height: 20 }, actions: ["click"] }),
+              ],
+            }),
+          ],
+        });
+      const find = () => cli.request(DaemonMethod.FIND, { lock, className: "View", text: "save" });
+      const tap = () =>
+        cli.request(DaemonMethod.INPUT, {
+          lock,
+          action: "tap",
+          target: { ref: 2 },
+          deadlineMs: Date.now() + 10000,
+        });
+      show(10, 81, "save");
+      await expect(find()).resolves.toMatchObject({ matches: [{ ref: "@2" }] });
+      show(60, 81, "save");
+      await expect(tap()).resolves.toMatchObject({
+        point: { x: 80, y: 90 },
+        target: "@2",
+        delivery: "sent",
+        ui: { kind: "full", snapshotId: "snap_02", text: expect.stringContaining("save") },
+      });
+      expect(sdk.queries).toEqual([null, [81], true]);
+      const view = await cli.request(DaemonMethod.TREE_GET, { lock });
+      expect(view).toMatchObject({ snapshotId: "snap_03" });
+      show(90, 81, "save again");
+      await expect(cli.request(DaemonMethod.TREE_GET, { lock, rootId: 2 })).resolves.toMatchObject({
+        text: expect.stringContaining("save again"),
+      });
+      await expect(find()).resolves.toMatchObject({ matches: [{ ref: "@2", text: "save again" }] });
+      await expect(tap()).resolves.toMatchObject({
+        point: { x: 110, y: 90 },
+        ui: {
+          kind: "diff",
+          baseSnapshotId: "snap_03",
+          snapshotId: "snap_06",
+          added: {},
+          removed: [],
+          changed: { "@2": { text: "save again", bounds: { x: 90 } } },
+        },
+      });
+      sdk.show({ ...sampleTree(), truncated: true });
+      const coordinate = () =>
+        cli.request(DaemonMethod.INPUT, {
+          lock,
+          app: "com.example.a",
+          action: "tap",
+          target: { x: 21, y: 32 },
+          deadlineMs: Date.now() + 10000,
+        });
+      await expect(coordinate()).resolves.toMatchObject({
+        delivery: "sent",
+        ui: { kind: "unavailable", code: "TIMEOUT" },
+      });
+      show(90, 82, "save again");
+      await expect(tap()).rejects.toMatchObject({
+        code: "NOT_HITTABLE",
+        data: { delivery: "not_sent" },
+      });
+      await expect(coordinate()).resolves.toMatchObject({
+        delivery: "sent",
+        ui: {
+          kind: "diff",
+          baseSnapshotId: "snap_06",
+          removed: ["@2"],
+          added: { "@3": { parent: "@1", text: "save again" } },
+        },
+      });
+      expect(submittedCommands()).toEqual([
+        "input tap 80 90",
+        "input tap 110 90",
+        "input tap 21 32",
+        "input tap 21 32",
+      ]);
+    },
+  );
+
+  it("resolves both drag endpoints from a single SDK response", async () => {
+    const { cli, daemon, sdkA } = await startDiscovery();
+    sdkA.show({ screen, roots: [node(80), node(21)] });
+    const { lockId } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    await cli.request(DaemonMethod.TREE_GET, { lock: lockId });
+    const app = daemon.registry.resolveApp("emulator-5554");
+    const bounds = { x: 22, y: 90, width: 40, height: 44 };
+    sdkA.show({ screen, roots: [node(21, { bounds }), node(80)] });
+    const targets = await new LiveResolver(daemon.registry).resolve(
+      app,
+      { ref: 1, endRef: 2 },
+      new AbortController().signal,
+      5000,
+    );
+    expect(targets.start?.shape.bounds).toEqual(node(80).bounds);
+    expect(targets.end?.shape.bounds).toEqual(bounds);
+    expect(sdkA.queries).toEqual([null, [80, 21]]);
+  });
 
   it.skipIf(process.platform === "win32")(
     "submits a doubletap through one adb session with the requested interval",
@@ -1225,13 +1348,13 @@ esac
       expect(sdkA.captures).toBe(1);
       await expect(
         cli.request(DaemonMethod.TREE_GET, { lock: next.lockId, rootId: 1 }),
-      ).resolves.toMatchObject({ snapshotId: first.snapshotId });
+      ).resolves.not.toMatchObject({ snapshotId: first.snapshotId });
       await expect(
         cli.request(DaemonMethod.TREE_GET, { lock: next.lockId }),
       ).resolves.toMatchObject({
-        snapshotId: "snap_02",
+        snapshotId: "snap_03",
       });
-      expect(sdkA.captures).toBe(2);
+      expect(sdkA.captures).toBe(3);
     },
   );
 
@@ -1299,14 +1422,14 @@ esac
           { lock: nextLock, app, rootId: 1 },
           { timeoutMs: 1000 },
         );
-        await expect(cached).resolves.toMatchObject({ snapshotId: "snap_01" });
+        await expect(cached).resolves.toMatchObject({ snapshotId: "snap_02" });
       } finally {
         socket.uncork();
         await expect(apps).resolves.toMatchObject({
           apps: expect.arrayContaining([expect.objectContaining({ appId: "com.example.b" })]),
         });
       }
-      expect(sdkA.captures).toBe(1);
+      expect(sdkA.captures).toBe(2);
       expect(sdkB.captures).toBe(0);
     },
   );
@@ -1377,7 +1500,7 @@ esac
       },
     );
     const same = await cli.request(DaemonMethod.TREE_GET, { lock: lock.lockId, rootId: 1 });
-    expect(same).toMatchObject({ snapshotId: "snap_01" });
+    expect(same).toMatchObject({ snapshotId: "snap_02" });
 
     // Launch App B while App A is already connected on the same device.
     activeSockets.push({ deviceId: "emulator-5554", socketName: "mobileuse_1002", pid: 1002 });

@@ -2,7 +2,7 @@
 import Foundation
 
 public enum ProtocolConstants {
-    public static let protocolVersion: Int = 1
+    public static let protocolVersion: Int = 2
     public static let maxFrameBytes: Int = 16777216
     public static let iosSimulatorPortStart: Int = 27100
     public static let iosSimulatorPortEnd: Int = 27119
@@ -534,21 +534,17 @@ public struct EvalUnbound: Codable, Equatable, Sendable {
 
 public struct EvalNode: Codable, Equatable, Sendable {
     public let kind: String
-    public let generation: String
     public let localId: Int
 
     public init(
-        generation: String,
         localId: Int
     ) {
         self.kind = "node"
-        self.generation = generation
         self.localId = localId
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind
-        case generation
         case localId
     }
 
@@ -563,7 +559,6 @@ public struct EvalNode: Codable, Equatable, Sendable {
             )
         }
         self.kind = decoded_kind
-        self.generation = try container.decode(String.self, forKey: .generation)
         self.localId = try container.decode(Int.self, forKey: .localId)
     }
 }
@@ -744,6 +739,25 @@ public struct FlutterCallSite: Codable, Equatable, Sendable {
     }
 }
 
+public struct FlutterElementTable: Codable, Equatable, Sendable {
+    public let isolateId: String
+    public let viewId: Int
+    public let byNode: [Int]
+    public let retained: [Int]
+
+    public init(
+        isolateId: String,
+        viewId: Int,
+        byNode: [Int],
+        retained: [Int]
+    ) {
+        self.isolateId = isolateId
+        self.viewId = viewId
+        self.byNode = byNode
+        self.retained = retained
+    }
+}
+
 public struct FlutterSourceSite: Codable, Equatable, Sendable {
     public let fileIndex: Int
     public let line: Int
@@ -802,14 +816,11 @@ public struct SwiftUICallSite: Codable, Equatable, Sendable {
 }
 
 public struct UiLocateParams: Codable, Equatable, Sendable {
-    public let generation: String
     public let localId: Int
 
     public init(
-        generation: String,
         localId: Int
     ) {
-        self.generation = generation
         self.localId = localId
     }
 }
@@ -1993,17 +2004,22 @@ public struct PageNode: Codable, Equatable, Sendable {
 
 public struct UiGetTreeParams: Codable, Equatable, Sendable {
     public let includeHidden: Bool?
+    public let afterInput: Bool?
+    public let targetIds: [Int]?
 
     public init(
-        includeHidden: Bool? = nil
+        includeHidden: Bool? = nil,
+        afterInput: Bool? = nil,
+        targetIds: [Int]? = nil
     ) {
         self.includeHidden = includeHidden
+        self.afterInput = afterInput
+        self.targetIds = targetIds
     }
 }
 
 public struct UiGetTreeResult: Codable, Equatable, Sendable {
     public let screen: ScreenInfo
-    public let generation: String?
     public let maxLocalId: Int?
     public let roots: [RawNode]
     public let pages: [PageNode]?
@@ -2011,14 +2027,12 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
 
     public init(
         screen: ScreenInfo,
-        generation: String? = nil,
         maxLocalId: Int? = nil,
         roots: [RawNode],
         pages: [PageNode]? = nil,
         truncated: Bool? = nil
     ) {
         self.screen = screen
-        self.generation = generation
         self.maxLocalId = maxLocalId
         self.roots = roots
         self.pages = pages
@@ -2028,10 +2042,6 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
     public func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"screen":"#)
         try self.screen.writeJson(to: &writer)
-        if let value = self.generation {
-            writer.raw(#","generation":"#)
-            writer.string(value)
-        }
         if let value = self.maxLocalId {
             writer.raw(#","maxLocalId":"#)
             writer.int(value)

@@ -8,30 +8,30 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 
 ## 1. 刷新与查询
 
-**是否提供 `@ref` 决定是否刷新。** `--full`、`--depth` 和 `--format` 只改变本次展示；`muse find` 共享同一份当前完整树（仅尚无快照时触发一次采集）。
+`tree`、`tree @ref` 和 `find` 每次都查询前台应用。当前实现取得完整树并落盘，再选择展示范围。`--full`、`--depth` 和 `--format` 只改变本次展示。
 
 | 命令 | 数据来源 | 结果 |
 |---|---|---|
 | `muse tree` | 重新采集 | 紧凑文本、快照编号与完整 JSON 路径（同 `--format text`） |
 | `muse tree --format yaml` | 重新采集 | YAML 1.2 压缩树与完整 JSON 路径 |
-| `muse tree @12` | 当前快照 | 以 `@12` 为根独立计算公共属性与遮挡简写 |
+| `muse tree @12` | 重新采集 | 以 `@12` 为根独立计算公共属性与遮挡简写 |
 | `muse tree --full` | 重新采集 | 新快照完整层级，紧凑文本仍省略坐标 |
 | `muse tree --depth 3 --format json` | 重新采集 | 压缩后最多三层的 JSON，文件仍存完整树 |
-| `muse tree @12 --format yaml` | 当前快照 | 按 YAML 展开压缩后的子树 |
-| `muse tree @12 --full --format json` | 当前快照 | 展开 `@12` 的已采集后代，含坐标、状态与扩展字段 |
+| `muse tree @12 --format yaml` | 重新采集 | 按 YAML 展开压缩后的子树 |
+| `muse tree @12 --full --format json` | 重新采集 | 展开 `@12` 的当前后代，含坐标、状态与扩展字段 |
 
-- `@ref` 指向页面时通过 `pages[].rootId` 展开对应子树。局部结果沿用原 `snapshotId` 与 `snapshotPath`，压缩时保留子树内页面根节点但省略顶层 `pages`。需查**同一份**完整树时直接读取 `snapshotPath`，再次执行无引用的 `tree` 会触发刷新。
+- `@ref` 指向页面时通过 `pages[].rootId` 展开对应子树。局部结果带本次采集的 `snapshotId` 与 `snapshotPath`，压缩时保留子树内页面根节点，省略顶层 `pages`。需要查阅同一时刻的完整树时直接读取该文件。
 - [UIKit 与 SwiftUI 混排页面](../architecture/ui-snapshot.md#swiftui)中，按宿主引用展开可查看已关联的原生控件；标识唯一归属时可直接按标识搜索，存在歧义时原生节点留在 UIKit 层级，可在完整 JSON 查看挂载点的 `ext.mountSource` 和 `ext.mountCandidates`。SwiftUI 节点的 `ext.geometry` 标明边界来源。`shared`（共享布局）需要额外的手势范围，`drawing`（独立文字绘制范围）可用于选点。
 - Android 的 JSON 快照始终包含 `screen.hasWindowFocus`，表示是否有应用窗口持有焦点。全部失焦时，紧凑文本与 YAML 在顶层输出 `hasWindowFocus: false`。系统权限框等系统窗口不在应用树内，此时应先核对设备画面。
 
 ## 2. 引用与文件
 
-- 每个设备上的每个 App 在 `mused` 内存中至多保留一份当前快照；应用内容变化不会改写已发布记录。
-- App 退到后台时保留当前快照。保持连接期间，`tree @ref` 和已有快照上的 `find` 仍可用。`mused` 已知应用在后台时，完整刷新返回 `APP_NOT_FOREGROUND`，保留原快照和引用。此时若没有当前快照，`find` 也会返回该错误。
-- 刷新时以 `ui.getTree` 请求写入 SDK 连接为界。请求发出前取消、参数校验失败或同步写入失败时，旧引用仍然有效。请求发出后旧引用立即失效，即使随后取消、超时或 SDK 因应用切到后台而返回 `APP_NOT_FOREGROUND`，也不恢复原快照。App 断连后旧引用失效，重连后编号继续递增。`mused` 重启后计数器重置，需重新采集。
-- 每次完整采集在压缩与限深前写入 `$MUSE_HOME/artifacts/tree-<毫秒时间戳>-<UUID>.json`（`MUSE_HOME` 默认 `~/.mobileuse`）。目录按时间保留最近 20 份文件并额外保护各 App 当前快照文件；历史文件仅作查阅，不可恢复已失效引用。
+- 同一设备、App 进程和 SDK 连接中，同一控件保留原编号。界面重排、完整采集、解锁再加锁都不改变绑定。列表复用控件时，引用指向这个控件当前显示的内容。
+- 应用退到后台时保留绑定。此时 `tree`、`tree @ref` 和 `find` 返回 `APP_NOT_FOREGROUND`。采集失败、取消或超时不撤销已发布的编号。
+- 原对象销毁后同名替代控件另取新号。断连后所属引用全部失效，重连后编号继续递增。`mused` 重启会重置计数器，请通过 `tree` 或 `find` 重新取得引用。
+- 查询及操作后采集的完整记录位于 `$MUSE_HOME/artifacts/tree-<毫秒时间戳>-<UUID>.json`（默认目录为 `~/.mobileuse/artifacts`）。保留最近 20 份文件，另保护各会话的差异基线。文件仅供查阅。
 
-[引用点击](tap.md)与 `find` 使用同一份完整树。若滚动、展开菜单或切换页面可能改变目标位置，需要最新坐标时执行无引用的 `muse tree`，再从新快照选择引用。仅展开旧引用或重复搜索不会更新位置。
+无引用的 `tree` 返回后更新[操作后界面差异](tap.md#操作后的界面)的基线。`tree @ref` 和 `find` 只展示局部结果，保留原基线。
 
 ## 3. 压缩与深度
 
@@ -66,7 +66,7 @@ DecorView @337 +1 hidden
 
 ### 页面和操作
 
-默认 `pages` 省略隐藏根，折叠没有独立内容且只包含一个可定位子页的框架容器。业务控制器、独立导航操作、分栏和模态入口保留。完整 JSON 中 `isContainer` 标记框架容器，`isPresented` 标记直接呈现的模态页。省略页面入口不注销原引用，仍可从同一份快照按页展开。
+默认 `pages` 省略隐藏根，折叠没有独立内容且只包含一个可定位子页的框架容器。业务控制器、独立导航操作、分栏和模态入口保留。完整 JSON 中 `isContainer` 标记框架容器，`isPresented` 标记直接呈现的模态页。省略页面入口不注销原引用，仍可按页查询当前子树。
 
 `actions` 描述已识别的操作。紧凑文本与 YAML 直接列出动作和可用参数，JSON 在 `ext.actionParams` 中按动作名组织参数。选择目标时还要检查启用、可见性与遮挡。
 
@@ -86,7 +86,7 @@ View、Compose 和 UIKit 在完整 JSON 中通过 `ext.touch` 按需记录裁剪
 
 Compose 中已放置的布局保留原始 `bounds`，部分露出时另记录裁剪区域。仅声明 `pointerInput` 的布局可作为遮挡者出现在完整树中，其编号可以在 `blocked` 或 `blockerIds` 中找到。触摸处理器本身不产生 `click` 声明。
 
-`visibility.blocked` 保留原有提示语义。普通控件的覆盖只影响[落点选择](tap.md#快照定位)。仅有中心遮挡提示时，其他覆盖区域可能缺失。
+`visibility.blocked` 保留原有提示语义。普通控件的覆盖只影响[落点选择](tap.md#实时定位)。仅有中心遮挡提示时，其他覆盖区域可能缺失。
 
 ### iOS 遮挡证据
 
@@ -158,9 +158,10 @@ tree:
 |---|---|
 | `INVALID_ARGS` | 编号、深度、格式或参数组合非法 |
 | `LOCK_REQUIRED` / `DEVICE_BUSY` | 缺少有效锁或设备被占用 |
-| `AMBIGUOUS` | 存在多个候选设备或 App；iOS 存在多个带可见窗口的前台场景时，消息列出场景标识，保留一个后重试 |
-| `STALE_REF` | 无有效快照、连接已更换或引用属于旧快照 |
-| `NOT_FOUND` | 设备/App 不存在、当前快照无此编号或页面无可用根节点；消息为 `Flutter snapshot channel not ready` 时需待首帧显示后重试 |
+| `AMBIGUOUS` | 目标身份有歧义、存在多个候选设备或 App；iOS 存在多个带可见窗口的前台场景时，消息列出场景标识，保留一个后重试 |
+| `STALE_REF` | 连接已更换、引用不属于当前会话或原对象已销毁 |
+| `NOT_HITTABLE` | 暂时无法确认原目标，或目标已脱离当前界面 |
+| `NOT_FOUND` | 设备/App 不存在、当前应用未分配此编号或页面无可用根节点；消息为 `Flutter snapshot channel not ready` 时需待首帧显示后重试 |
 | `UNSUPPORTED` | App 未声明 `ui.getTree`，或 SwiftUI 调试记录缺失、环境不可用、布局字段不全或格式无法解析 |
 | `INTERNAL` | SwiftUI 节点缺少可合并布局信息，或 SDK 采集/编码失败 |
 | `APP_NOT_FOREGROUND` | App 不在前台或无活动窗口 |

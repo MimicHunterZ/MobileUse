@@ -1,17 +1,49 @@
 package io.github.mimichunterz.mobileuse.sdk
 
+import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
 import io.github.mimichunterz.mobileuse.core.RectPx
+import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.OffscreenDirection
+import io.github.mimichunterz.mobileuse.protocol.PageNode
+import io.github.mimichunterz.mobileuse.protocol.RawNode
+import io.github.mimichunterz.mobileuse.protocol.Rect
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class TreeLogicTest {
     @Test
+    fun checksNodeAndPageOccurrencesWithoutCountingReferencesToRoots() {
+        val child = RawNode(
+            2, "Child", "Child", bounds = Rect(0.0, 0.0, 5.0, 5.0),
+            state = NodeState(true), actions = emptyList(), origin = "view",
+        )
+        val tree = listOf(child.copy(id = 1, children = listOf(child)))
+        val pages = listOf(PageNode(3, "Page", "Page", rootId = 1, children = listOf(PageNode(4, "Child", "Child", 2))))
+        val verified = mutableListOf<Int>()
+        checkUniqueTargets(listOf(2, 4, 1, 2), tree, pages, { true }) { verified.add(it) }
+        assertEquals(listOf(2, 4, 1), verified)
+        val duplicate = assertFailsWith<MobileUseException> {
+            checkUniqueTargets(listOf(2), tree + child, pages, { true }) { error("Ambiguous target") }
+        }
+        assertEquals(ErrorCode.AMBIGUOUS, duplicate.code)
+        val detached = assertFailsWith<MobileUseException> {
+            checkUniqueTargets(listOf(1, 5), tree, pages, { true }) { verified.add(it) }
+        }
+        assertEquals(ErrorCode.NOT_HITTABLE, detached.code)
+        val expired = assertFailsWith<MobileUseException> {
+            checkUniqueTargets(listOf(5), tree, pages, { true }) { throw MobileUseException(ErrorCode.STALE_REF, "Released") }
+        }
+        assertEquals(ErrorCode.STALE_REF, expired.code)
+    }
+
+    @Test
     fun pageResolvesMountedRootAndKeepsOnlyItsAncestors() {
-        val registry = NodeRegistry().apply { beginSnapshot() }
+        val registry = NodeRegistry()
         val root = Any()
         val child = PageCollector.Page(Any(), root, emptyList())
         val other = PageCollector.Page(Any(), Any(), emptyList())

@@ -77,7 +77,7 @@ Android 和 iOS 统一保留完整的 `bounds`。普通节点部分露出时，D
 
 [位置采集器](../../sdk/flutter/mobileuse_flutter/lib/src/widget_sources.dart)在同一次同步采集内通过 Inspector 的诊断序列化委托批量读取创建位置。未启用创建追踪时位置表为空。每个引擎单独对文件和调用位置去重，节点按前序编号关联位置，位置编号 0 表示该节点自身缺少位置。Android 的嵌套节点和 iOS 的扁平节点共用这一规则。
 
-两端解码时校验表内索引及节点对应关系，在节点重新编号前记录父子关系。虚拟句柄共享本次采集的位置表，按需沿父链组装[调用位置](../commands/locate.md#flutter)。查询不访问 Dart，宿主解绑不会丢失已保存的位置。重新采集或断开连接后旧引用失效。位置表保留在 SDK，普通树和落盘文件不包含此表。
+两端解码时校验表内索引及节点对应关系，重编号前记录父子关系。虚拟句柄共享本次采集的位置表，沿父链组装[调用位置](../commands/locate.md#flutter)。查询时重新核对原 Element 身份，读取当前 Widget 及祖先的标记。位置表只用于 SDK 取证，普通树和落盘文件不包含此表。
 
 ## 4. Android 回填
 
@@ -89,7 +89,7 @@ Android 和 iOS 统一保留完整的 `bounds`。普通节点部分露出时，D
 4. 将 Dart 节点的裁剪区域映射到屏幕，与 Android 宿主裁剪区取交集。用这个交集判断原生后代移出视口的方向，再与挂载点布局矩形相交，得到原生子树的有效裁剪区。回填写入完整布局坐标，移除通道内部的 `ext.clipRect`。
 5. 用所属引擎的 `platformViewsControllerDelegator.getPlatformViewById` 找到原生视图。`ViewGeometry.mount` 按目标矩形和实际尺寸定位、缩放原生子树，交回 `snapshotChild`。每个挂载点内按 View 去重。两个引擎都使用 ID 0 时，查找范围仍各自独立。
 
-Flutter 的快照编号绑定解码后的节点，未建立到实时 Dart Element 的对象映射。`tree @ref` 和 `find` 在冻结快照内查询。当前不采集 Navigator Route 层级，也不按路由版本重试。
+Dart 端按 Element 身份分配编号，仅弱引用原对象。通道响应包含 isolate、视图、采集序号与 Element 编号的对应关系，并列出仍挂载的对象。原生端按宿主和稳定标识复用引用，核对引擎与挂载关系，按仍存活的标识清理失效映射。每次重读当前绘制对象、裁剪和遮挡。当前不采集 Navigator Route 层级，也不按路由版本重试。
 
 ## 5. iOS 回填
 

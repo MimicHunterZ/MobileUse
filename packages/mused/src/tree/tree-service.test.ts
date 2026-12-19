@@ -2,7 +2,7 @@ import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse
 import { checkSnapshotView } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { RefSpace } from "../snapshot/ref-space.ts";
+import type { FrozenTree, GlobalRef } from "../snapshot/ref-space.ts";
 import { subtree } from "../snapshot/snapshot-nodes.ts";
 import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "./tree-service.ts";
 import { normalizeTreeToPixels, type PixelTree } from "./tree-units.ts";
@@ -16,10 +16,7 @@ const baseScreen = {
 };
 
 function selectSubtree(raw: PixelTree, ref: number) {
-  const space = new RefSpace();
-  const owner = {};
-  space.begin(owner);
-  return subtree(space.freeze(raw), space.requireRef(owner, ref));
+  return subtree(raw as FrozenTree, ref as GlobalRef);
 }
 
 function makeNode(overrides: Partial<RawNode> & { id: number; simpleName: string }): RawNode {

@@ -49,7 +49,165 @@ class _EmptyClip extends CustomClipper<Rect> {
   bool shouldReclip(_EmptyClip oldClipper) => false;
 }
 
+({Map<int, Map<String, dynamic>> byId, List<int> retained}) _captureElements() {
+  final data = captureSnapshotForTest(usePoints: true, flat: true);
+  final nodes = data['nodes'] as List<Map<String, dynamic>>;
+  final elements = data['elements'] as Map;
+  final ids = elements['byNode'] as List<int>;
+  expect(ids.toSet(), hasLength(nodes.length));
+  expect(elements['isolateId'], isNotEmpty);
+  expect(
+    elements['viewId'],
+    WidgetsBinding.instance.platformDispatcher.views.single.viewId,
+  );
+  return (
+    byId: {for (final (index, node) in nodes.indexed) ids[index]: node},
+    retained: elements['retained'] as List<int>,
+  );
+}
+
 void main() {
+  testWidgets(
+    'follows the same Element across parents but not an identical replacement',
+    (tester) async {
+      final key = GlobalKey();
+      final taps = <String>[];
+      Widget page(double x, String id) {
+        final target = GestureDetector(
+          key: key,
+          behavior: HitTestBehavior.opaque,
+          onTap: () => taps.add(id),
+          child: const SizedBox(width: 80, height: 40, child: Text('same')),
+        );
+        return Directionality(
+          textDirection: TextDirection.ltr,
+          child: Stack(
+            children: [
+              for (final left in [20.0, 220.0])
+                Positioned(
+                  left: left,
+                  top: 24,
+                  child: left == x ? target : const SizedBox.shrink(),
+                ),
+            ],
+          ),
+        );
+      }
+
+      await tester.pumpWidget(page(20, 'A'));
+      final original = key.currentContext;
+      final id = _captureElements().byId.entries
+          .singleWhere((e) => e.value['simpleName'] == 'GestureDetector')
+          .key;
+      await tester.pumpWidget(page(220, 'A'));
+      final moved = _captureElements().byId[id]!;
+      expect(key.currentContext, same(original));
+      expect(moved['bounds']['x'], 220);
+      await tester.tapAt(const Offset(260, 44));
+      expect(taps, ['A']);
+
+      await tester.pumpWidget(page(0, ''));
+      await tester.pumpWidget(page(220, 'B'));
+      final replaced = _captureElements();
+      expect(key.currentContext, isNot(same(original)));
+      expect(replaced.byId, isNot(contains(id)));
+      expect(replaced.retained, isNot(contains(id)));
+      expect(
+        replaced.byId.values.singleWhere(
+          (e) => e['simpleName'] == 'GestureDetector',
+        )['id'],
+        moved['id'],
+      );
+      await tester.tapAt(const Offset(260, 44));
+      expect(taps, ['A', 'B']);
+    },
+  );
+
+  for (final keyed in [false, true]) {
+    testWidgets(
+      'follows the clickable list Element across reorder, keyed=$keyed',
+      (tester) async {
+        final taps = <String>[];
+        Widget list(List<String> ids) => Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: const MediaQueryData(),
+            child: ListView.builder(
+              itemExtent: 64,
+              itemCount: ids.length,
+              findChildIndexCallback: keyed
+                  ? (key) => ids.indexOf((key as ValueKey<String>).value)
+                  : null,
+              itemBuilder: (context, index) => GestureDetector(
+                key: keyed ? ValueKey(ids[index]) : null,
+                behavior: HitTestBehavior.opaque,
+                onTap: () => taps.add(ids[index]),
+                child: const Text('same'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpWidget(list(['A', 'B']));
+        final row = _captureElements().byId.entries.firstWhere(
+          (e) => e.value['actions'].contains('click'),
+        );
+        await tester.tapAt(const Offset(20, 32));
+        await tester.pumpWidget(list(['B', 'A']));
+        final current = _captureElements().byId[row.key]!;
+        final y = current['bounds']['y'] as double;
+        expect(y, keyed ? 64 : 0);
+        expect(current['actions'], contains('click'));
+        await tester.tapAt(Offset(20, y + 32));
+        expect(taps, ['A', keyed ? 'A' : 'B']);
+      },
+    );
+  }
+
+  testWidgets(
+    'updates clipping and preserves a kept-alive Element across scrolling',
+    (tester) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: MediaQuery(
+            data: const MediaQueryData(),
+            child: ListView.builder(
+              controller: controller,
+              itemCount: 80,
+              itemExtent: 64,
+              addAutomaticKeepAlives: false,
+              addRepaintBoundaries: false,
+              addSemanticIndexes: false,
+              itemBuilder: (_, index) =>
+                  KeepAlive(keepAlive: index == 0, child: Text('item-$index')),
+            ),
+          ),
+        ),
+      );
+      final rows = _captureElements().byId.entries;
+      final first = rows.singleWhere((e) => e.value['text'] == 'item-0').key;
+      final second = rows.singleWhere((e) => e.value['text'] == 'item-1').key;
+      controller.jumpTo(48);
+      await tester.pump();
+      final partial = _captureElements().byId[first]!;
+      expect(partial['bounds']['y'], -48);
+      expect(partial['ext']['clipRect']['y'], 0);
+      controller.jumpTo(2048);
+      await tester.pump();
+      final cached = _captureElements();
+      expect(cached.byId[first]!['bounds']['width'], 0);
+      expect(cached.byId, isNot(contains(second)));
+      expect(cached.retained, isNot(contains(second)));
+      controller.jumpTo(0);
+      await tester.pump();
+      final again = _captureElements().byId;
+      expect(again[first]!['text'], 'item-0');
+      expect(again, isNot(contains(second)));
+    },
+  );
+
   testWidgets('tracks widget sites by local id only when tracking is enabled', (
     tester,
   ) async {
@@ -223,6 +381,7 @@ void main() {
         final nested = android['nodes'] as List<Map<String, dynamic>>;
         final flat = ios['nodes'] as List<Map<String, dynamic>>;
         expect(ios['sources'], android['sources']);
+        expect(ios['elements'], android['elements']);
 
         expect(nested, hasLength(1));
         expect(flat.length, greaterThan(1));

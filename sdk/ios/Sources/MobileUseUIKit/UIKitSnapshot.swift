@@ -32,42 +32,23 @@ extension MobileUseUIKit {
         )
     }
 
-    package static func getTree(_ params: UiGetTreeParams, generation: String) async throws -> CapturedTree {
+    package static func getTree(_ params: UiGetTreeParams, registry: NodeRegistry) async throws -> CapturedTree {
         #if MOBILEUSE_PERFORMANCE
         let trace = PerformanceTrace()
         var emittedNodes = 0
         defer {
-            trace.emit(maxLocalId: emittedNodes)
+            trace.emit(nodeCount: emittedNodes)
         }
         #endif
         try Task.checkCancellation()
-        let app = UIApplication.shared
-        guard app.applicationState == .active else {
-            throw CaptureError(.appNotForeground, "App is not active")
+        if params.afterInput == true {
+            _ = try activeWindows()
+            try await InputFrame().wait()
         }
-        let scenes = app.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .filter { $0.session.role == .windowApplication && $0.activationState == .foregroundActive }
-        let candidates = scenes.map { $0.windows.filter(isVisible) }.filter { !$0.isEmpty }
-        guard candidates.count <= 1 else {
-            let ids = candidates.compactMap { $0.first?.windowScene?.session.persistentIdentifier }.sorted()
-            throw CaptureError(.ambiguous, "Multiple foreground application scenes: \(ids.joined(separator: ", "))")
-        }
-
-        let windows: [UIWindow]
-        if let visible = candidates.first {
-            windows = visible.sorted { $0.windowLevel < $1.windowLevel }
-        } else if scenes.isEmpty, let window = app.delegate?.window ?? nil,
-                  window.windowScene == nil, isVisible(window) {
-            windows = [window]
-        } else {
-            throw CaptureError(.appNotForeground, "No visible foreground application windows")
-        }
-
+        let windows = try activeWindows()
         let first = windows[0]
         let screen = first.screen
         let origin = first.convert(first.bounds, to: screen.coordinateSpace).origin
-        let registry = NodeRegistry()
-        registry.beginSnapshot()
         let ctx = SnapshotContext(registry: registry, includeHidden: params.includeHidden ?? true)
         let reader = SnapshotReader(
             screen: screen,
@@ -100,6 +81,16 @@ extension MobileUseUIKit {
             try traverse()
             #endif
         }
+        guard UIApplication.shared.applicationState == .active else {
+            throw CaptureError(.appNotForeground, "App is not active")
+        }
+        for id in params.targetIds ?? [] {
+            guard let view = registry.resolve(id) as? UIView, !reader.mounted.contains(id) else { continue }
+            let window = (view as? UIWindow) ?? view.window
+            guard windows.contains(where: { $0 === window && isVisible($0) }) else {
+                throw CaptureError(.notHittable, "View detached during capture")
+            }
+        }
         #if MOBILEUSE_PERFORMANCE
         let pages = try trace.measure(\.pagesNs) {
             try windows.compactMap(\.rootViewController).compactMap { try reader.page($0, presented: false) }
@@ -107,14 +98,13 @@ extension MobileUseUIKit {
         let occludedRoots = try trace.measure(\.occlusionNs) {
             try reader.occlusion.apply(roots, windows: windows, registry: registry)
         }
-        emittedNodes = registry.maxIssuedId
+        emittedNodes = registry.observedCount
         #else
         let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0, presented: false) }
         let occludedRoots = try reader.occlusion.apply(roots, windows: windows, registry: registry)
         #endif
         let tree = UiGetTreeResult(
             screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
-            generation: generation,
             maxLocalId: registry.maxIssuedId,
             roots: occludedRoots,
             pages: pages
@@ -150,8 +140,71 @@ extension MobileUseUIKit {
         ctx.attachment(for: SnapshotReader.self)?.screen.coordinateSpace ?? UIScreen.main.coordinateSpace
     }
 
+    fileprivate static func activeWindows() throws -> [UIWindow] {
+        let app = UIApplication.shared
+        guard app.applicationState == .active else {
+            throw CaptureError(.appNotForeground, "App is not active")
+        }
+        let scenes = app.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.session.role == .windowApplication && $0.activationState == .foregroundActive }
+        let candidates = scenes.map { $0.windows.filter(isVisible) }.filter { !$0.isEmpty }
+        guard candidates.count <= 1 else {
+            let ids = candidates.compactMap { $0.first?.windowScene?.session.persistentIdentifier }.sorted()
+            throw CaptureError(.ambiguous, "Multiple foreground application scenes: \(ids.joined(separator: ", "))")
+        }
+
+        let windows: [UIWindow]
+        if let visible = candidates.first {
+            windows = visible.sorted { $0.windowLevel < $1.windowLevel }
+        } else if scenes.isEmpty, let window = app.delegate?.window ?? nil,
+                  window.windowScene == nil, isVisible(window) {
+            windows = [window]
+        } else {
+            throw CaptureError(.appNotForeground, "No visible foreground application windows")
+        }
+
+        return windows
+    }
+
     private static func isVisible(_ window: UIWindow) -> Bool {
         !window.isHidden && window.alpha > 0 && !window.bounds.isEmpty
+    }
+}
+
+@MainActor
+private final class InputFrame: NSObject {
+    private let signal = AsyncStream<Void>.makeStream()
+
+    func wait() async throws {
+        try Task.checkCancellation()
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(inactive), name: UIApplication.willResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(hidden), name: UIWindow.didBecomeHiddenNotification, object: nil)
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        defer {
+            link.invalidate()
+            center.removeObserver(self)
+        }
+        for await _ in signal.stream {
+            try Task.checkCancellation()
+            return
+        }
+        try Task.checkCancellation()
+        throw CaptureError(.appNotForeground, "App became inactive before the next frame")
+    }
+
+    @objc private func tick() {
+        signal.continuation.yield()
+        signal.continuation.finish()
+    }
+
+    @objc private func hidden() {
+        if (try? MobileUseUIKit.activeWindows()) == nil { inactive() }
+    }
+
+    @objc private func inactive() {
+        signal.continuation.finish()
     }
 }
 
@@ -189,6 +242,7 @@ final class SnapshotReader {
     private let providers: [any NodeProvider]
     private let adapters: [any NodeAdapter]
     private let accessibility = AccessibilityElements()
+    private(set) var mounted = Set<Int>()
     private var controllers: Set<ObjectIdentifier> = []
     private var activeParentContext: UIKitControl.Context = .root
 
@@ -358,6 +412,7 @@ final class SnapshotReader {
         if let view {
             testID = view.accessibilityIdentifier ?? outerMounts?.identifier(for: view, control: control)
             if let mountedFrame = traversal.mountedFrame {
+                mounted.insert(id)
                 frame = mountedFrame
             } else {
                 frame = view.convert(view.bounds, to: screen.coordinateSpace)

@@ -58,7 +58,8 @@ export async function withSdk<T>(pid: number, run: (rpc: RpcConnection) => Promi
 
 export async function verifyRpc(pid: number) {
   await withSdk(pid, async (rpc) => {
-    for (const includeHidden of [true, false]) {
+    let blockerId: number | undefined;
+    for (const includeHidden of [true, false, true]) {
       const checked = validateCompleteTree(
         await rpc.request(SdkMethod.UI_GET_TREE, {
           includeHidden,
@@ -80,6 +81,8 @@ export async function verifyRpc(pid: number) {
       const base = button("ElevatedButton", "底层按钮");
       if (includeHidden) {
         const blocker = button("FilledButton", "透明拦截");
+        if (blockerId !== undefined) expect(blocker.id).toBe(blockerId);
+        blockerId = blocker.id;
         expect(blocker.visibility?.kind).toBe("hidden");
         expect(base.visibility).toMatchObject({ kind: "blocked", byId: blocker.id });
       } else expect(base.visibility?.kind).not.toBe("blocked");

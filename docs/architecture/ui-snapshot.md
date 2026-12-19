@@ -13,31 +13,30 @@ sequenceDiagram
     participant F as Flutter 根 isolate
     CLI->>D: tree.get（可带 rootId）
     D->>D: 锁、队列、目标与能力校验
-    alt 无 rootId
-        D->>D: 作废当前快照
-        D->>W: ui.getTree（includeHidden = true）
-        W->>M: 开始采集，枚举窗口
-        M->>M: 遍历原生与 Compose 节点
-        opt 遇到 FlutterView
-            M->>F: 所属引擎请求 snapshot
-            M->>M: defer 登记回填
-        end
-        M->>M: 记录页面层级，无待回填子树时解析页面根
-        M-->>W: 初始树
-        loop 仍有待回填子树
-            F-->>M: MethodChannel 回包
-            M-->>W: 异步解码，完成本批等待
-            W->>M: 校验宿主并回填
-            opt 最后一批回填完成
-                M->>M: 解析页面根并分配页面编号
-            end
-            M-->>W: 更新最大本地编号
-        end
-        W-->>D: screen、roots、pages、maxLocalId
-        D->>D: 换算引用、写文件并发布
-    else 指定 rootId
-        D->>D: 从当前快照定位子树
+    opt 指定 rootId
+        D->>D: 核对会话，换算为目标 SDK 编号
     end
+    D->>W: ui.getTree（包含隐藏节点，按需指定目标）
+    W->>M: 枚举窗口，复用会话的原节点编号
+    M->>M: 遍历原生与 Compose 节点
+    opt 遇到 FlutterView
+        M->>F: 向所属引擎请求 snapshot
+        M->>M: defer 登记回填
+    end
+    M->>M: 记录页面层级，无待回填子树时解析页面根
+    M-->>W: 初始树
+    loop 仍有待回填子树
+        F-->>M: MethodChannel 回包
+        M-->>W: 异步解码，完成本批等待
+        W->>M: 校验宿主并回填
+        opt 最后一批回填完成
+            M->>M: 解析页面根并分配页面编号
+        end
+        M-->>W: 更新最大本地编号
+    end
+    W->>W: 核对所需目标，编码响应
+    W-->>D: screen、roots、pages、maxLocalId
+    D->>D: 换算引用、写文件、发布新增绑定
     D-->>CLI: 按参数生成展示结果
 ```
 
@@ -50,7 +49,7 @@ sequenceDiagram
 | 对象 | 职责与作用范围 |
 |---|---|
 | [UiModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/UiModule.kt) | 一次请求的截止时间、窗口遍历、等待与回填、最终序列化 |
-| [SnapshotContext](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeSpi.kt) | 整次采集共用注册表、取消状态、快照代次和待回填任务 |
+| [SnapshotContext](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeSpi.kt) | 整次采集共用注册表、取消状态和待回填任务 |
 | [TraversalContext](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/TraversalContext.kt) | 每条遍历路径携带屏幕、裁剪区、最近滚动区域、累计透明度、模态与局部遮挡者、`snapshotChild` |
 | [NodeRegistry](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeRegistry.kt) | 主线程分配本地编号，维护对象身份与虚拟节点句柄 |
 | `NodeProvider` | `claims(host)` 认领框架挂载点，`snapshot(mount, ctx, traversal)` 返回节点或跳过该子树 |
@@ -59,6 +58,8 @@ sequenceDiagram
 ### 分发与回交
 
 窗口根与普通子节点经 [ViewProvider.dispatch](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewProvider.kt) 分发。首个认领目标的 Provider 接管整棵子树。普通 View 由内置逻辑读取，适配器提供的非 View 对象走虚拟节点分支。框架内嵌原生视图时调用 `traversal.snapshotChild` 交回遍历。带自定义几何的 `MountedView` 直接按给定变换进入原生遍历。
+
+自定义 Provider 通过 `idForVirtual` 登记节点时，`localKey` 需在同一宿主内唯一标识原目标。遍历序号或列表下标会随重排变化。能取得对象实例时，优先使用实例身份，例如 [Android 画布示例](../../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/DemoMobileUseExtensions.kt)。
 
 ```text
 DecorView                                  ViewProvider
@@ -74,7 +75,7 @@ DecorView                                  ViewProvider
 1. 主线程读 UI。同步 Provider 直接返回子树。异步 Provider 先返回挂载节点，用 `ctx.defer` / `ctx.deferReply` 登记回填函数。各挂载点在遍历途中发出请求，可同时等待。
 2. 请求协程通过 `drainPending()` 取出一批任务，在 `coroutineScope` 内并发等待，等待期间主线程可处理通道消息。回包在后台解码并生成待执行的合并操作，注册表和 UI 访问仍留在主线程。
 3. 本批结果全部就绪后回主线程按登记顺序合并。回挂原生视图时可能发现新的异步挂载点，继续分批处理。每轮读取 `maxIssuedId`，最终上报涵盖窗口、页面、遮挡引用与全部回填节点的 `maxLocalId`。
-4. SDK 按请求的 `timeoutMs` 计时（省略时默认 **10 秒**），主线程任务和所有批次共享剩余预算，与 iOS 保持一致。`isActive()` 检查快照代次和请求协程状态。取消是协作式的，已开始的同步工作或 Dart 遍历可能继续执行，迟到回包在解码前丢弃且不会发布。见 [ADR 0007](../adr/0007-android-coroutines-rpc-lifecycle.md)。
+4. SDK 按请求的 `timeoutMs` 计时（省略时默认 **10 秒**），主线程任务和所有批次共享剩余预算，与 iOS 保持一致。`isActive()` 检查本次请求是否仍有效。取消是协作式的，已开始的同步工作或 Dart 遍历可能继续执行，迟到回包在解码前丢弃且不会发布。见 [ADR 0007](../adr/0007-android-coroutines-rpc-lifecycle.md)。
 
 任一挂载点失败，整次请求失败。`mused` 也拒绝 `truncated: true` 的 SDK 结果。取舍见 [ADR 0005](../adr/0005-sdk-subtree-assembly.md)。
 
@@ -133,8 +134,8 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 - 未匹配适配器时，无障碍节点可补充文字、提示和标签。API 36 起读取无障碍节点的三态勾选值，部分勾选时省略 `checked`。`value` 依次取 View 的 `stateDescription`、无障碍节点的 `stateDescription`、`rangeInfo` 或 `progress/max`。
 - 带 `AccessibilityNodeProvider` 的自绘控件通过显式栈按深度优先顺序展开 `a11y` 虚拟子树。同一宿主内按虚拟编号去重，循环引用停止展开。遍历不设固定层数，枚举子节点和出栈时检查取消与超时。已声明的子节点无法读取时整次采集失败。
 - [自绘图表](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#A20)通过 Android 无障碍接口公开各柱的范围、边界和点击能力。若业务信息只存在于对象属性中，可像[徽章适配器](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#B06)一样将标题和标签映射到快照。适配器返回的普通虚拟对象沿用父节点边界，动作列表为空。
-- Android 的每个 `RpcSession` 独立管理定位表。读取线程接受合法的 `ui.getTree` 请求时立即作废旧表，随后通过请求协程上下文传递新注册表，主线程开始采集时生成代次 UUID。仅成功编码且未超出帧大小的结果可供定位。取消、失败或迟到响应不能恢复旧表。断连或被抢占时会话释放注册表。
-- 对象用身份而非 `equals` 匹配，双向映射使用弱引用。Compose 和无障碍虚拟节点以提供方、宿主身份和局部键区分，当前快照强持有轻量 `NodeHandle`，句柄弱引用宿主。适配器子对象按宿主和对象身份登记。`NodeHandle` 只提供 `target` 和 `isAlive()`，查询冻结快照无需访问实时对象。
+- 每个 `RpcSession` 保存弱身份映射。请求在独立注册表中补齐当前树，完成编码和有效性检查后发布。取消、失败或迟到响应不替换已发布的绑定。
+- 原生控件和适配器子对象按实例身份登记。Compose 另核对宿主和布局对象，无障碍虚拟节点还受提供方虚拟编号的生命周期约束。虚拟句柄只保留本次查询所需的元数据。
 
 ### Compose
 
@@ -160,7 +161,7 @@ iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk
 
 采集器按前台应用场景筛选可见窗口。多个场景都满足条件时返回 `AMBIGUOUS` 并列出场景标识，应用不活跃或没有可见窗口时返回 `APP_NOT_FOREGROUND`。旧式宿主通过应用委托的窗口进入视图树。窗口按层级升序排列，标签页和导航控制器按选中页和栈顶关联页面，模态页面归到实际展示它的控制器。
 
-视图、虚拟节点、SwiftUI 节点和控制器由 [NodeRegistry](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift) 统一分配本地编号并按对象身份去重。遍历过程中通过 `TraversalContext` 按优先级分发已注册的 `NodeProvider`，并支持按类继承链匹配 `NodeAdapter` 补充自定义 `UIView` 的元数据与虚拟子项。控制器只通过 `viewIfLoaded` 关联已登记的根视图。列表仅采集已构建的视图，刷新后按复用单元格的当前内容重新编号。
+视图、虚拟节点、SwiftUI 节点和控制器由 [NodeRegistry](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift) 统一分配本地编号并按对象身份去重。遍历过程中通过 `TraversalContext` 按优先级分发已注册的 `NodeProvider`，并支持按类继承链匹配 `NodeAdapter` 补充自定义 `UIView` 的元数据与虚拟子项。控制器只通过 `viewIfLoaded` 关联已登记的根视图。列表仅采集已构建的视图，刷新后同一单元格保留编号并更新当前内容。
 
 [UIKitControl](../../sdk/ios/Sources/MobileUseUIKit/UIKitControl.swift) 分开记录可见文字、无障碍标签、提示、值和标识。标签与文字相同时省略标签，安全输入框及其后代省略 `text`、`label` 和 `value`。控件事件、无障碍特征和标准手势提供操作。平移需排除滚动、返回和系统弹窗的内部识别器。可编辑且启用交互的输入控件提供 `setText`。滚动容器标记 `scrollable`，只有允许滚动且内容连同边距超过视口时才提供 `scroll`。
 
@@ -171,6 +172,8 @@ iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk
 ### SwiftUI
 
 [SwiftUIProvider](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 作为内置 `NodeProvider` 接入 `UIKitSnapshot`，从已挂载的 `_UIHostingView` 读取调试记录，内部拆分为解析器（`SwiftUIParser` 产出只读 `ParsedSwiftUINode`）、外部挂载表（`SwiftUIMounts`）与冻结器（`SwiftUIFreezer`），按原有层级生成 `origin=swiftui` 的子树，与 UIKit 共用 `NodeRegistry` 编号和屏幕坐标。文字和无障碍标签保留在 `Text` 节点上，标识写入 `testId`。同名文字各自拥有独立引用。
+
+SwiftUI 默认启用调试掩码 `511`，宿主已有设置优先。[身份核对](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIIdentity.swift)在同一宿主中比较每条分支最内层的非空绘制项编号或布局对象，并用弱引用复核布局对象。iOS 16 按钮高亮时会临时增加透明度效果，外层新增的绘制项不改变原内容的编号。缺少证据或候选不唯一时，保留展示节点，按引用查询或操作时报告原因。
 
 采集器根据同一记录中的手势和动作识别按钮，优先将 `click` 归给单子节点链上带标识的节点，其次选择带布局的节点，最后使用动作节点本身。`state.enabled` 取自动作所在的环境。禁用按钮仍有 `click`，继承禁用状态的内部节点也会保留在压缩 YAML 中。
 
@@ -216,27 +219,21 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 ## 6. 引用与快照生命周期
 
-[引用点击](../commands/tap.md)从完整树读取[几何证据](ui-input.md#快照几何证据)。Android View 与 Compose 的裁剪、路径和覆盖关系随节点同代发布。关联编号与节点一起换算，区域和路径在发布前统一为屏幕 px。
+[Registry](../../packages/mused/src/session/registry.ts) 按设备和应用管理 [SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts)。[RefSpace](../../packages/mused/src/snapshot/ref-space.ts) 在应用内递增发号，按 SDK 连接分别维护双向映射。页面、`rootId`、遮挡编号和节点共用这一映射。只有实际返回的节点与页面可用于查询。会话断开后释放映射，保留发号进度。
 
-[Registry](../../packages/mused/src/session/registry.ts) 按 `<deviceId>/<appId>` 管理 [SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts)。每个实例负责该 App 的刷新、发布、引用查询与失效，内部的 [RefSpace](../../packages/mused/src/snapshot/ref-space.ts) 管理编号区间和连接归属。
+[SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 出队时复核[设备锁](../architecture.md#4-设备锁与命令调度)，等待应用发现时响应主动解锁和请求取消。采集要求前台和 `ui.getTree` 能力。`tree @ref` 按原节点或页面的 `rootId` 展开，局部结果省略 `pages`，压缩时仍保留页面根。`find` 搜索压缩前的完整树。
 
-Android 与 iOS 通过 [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 共用同一条采集路径。出队时复核[设备锁](../architecture.md#4-设备锁与命令调度)。等待应用发现时响应主动解锁和请求取消。采集前确认采集能力和前台状态。已知应用在后台时直接返回 `APP_NOT_FOREGROUND`，不发起采集。
+完整记录先校验响应，将坐标、路径和区域统一为屏幕 px，再按请求 UUID 写入 JSON。复核取消状态、连接和请求归属后才发布新增编号。失败不占用对外编号。文件保留规则见[命令契约](../commands/tree.md#2-引用与文件)。
 
-[RPC 连接](../../packages/rpc/src/connection.ts) 将 `ui.getTree` 请求帧写入传输流后，同步将本次请求的 UUID 交给 `SnapshotStore`，后者作废旧快照并开始新一代引用。此前的检查、编码或同步写入失败保留原记录。请求发出后即使 SDK 返回同一个 `APP_NOT_FOREGROUND`，旧引用也已失效。
-
-- SDK 本地编号每次从 1 开始。`base = nextRef`，`ref = base + localId - 1`。节点、页面、`rootId`、`visibility.byId`、`ext.touch.blockerIds` 与 `ext.occlusion.blockers[].byId` 同步换算。`maxLocal` 取 SDK 上报值与响应中出现的最大编号两者的较大值。`nextRef = base + maxLocal`。本地引用和下一次起始编号必须是正安全整数。换算失败返回 `PROTOCOL_MISMATCH`，不推进编号。
-- 只有实际返回的节点和页面进入可查询编号集合。低于当前区间、无当前快照或连接已更换时返回 `STALE_REF`。编号越界或区间内没有对应实体时返回 `NOT_FOUND`。
-- `SnapshotStore` 校验响应并换算引用，写入完整 JSON，再次确认请求未取消且连接仍有效后发布 `snapshotId`、`snapshotPath` 和完整树。每个 App 在内存中至多保留一份。请求发出后采集失败不恢复旧快照。App 断连后保留编号进度，`mused` 重启后计数器重置。
-- `tree @ref` 按需遍历当前完整树，页面引用通过 `rootId` 展开对应节点。`find` 搜索完整树，两者都无需建立输入定位索引。局部展开时仍使用整份快照的页面根编号决定哪些节点需要保留，输出时省略 `pages`。文件保留与查询细节见 [命令契约](../commands/tree.md)。
-- 首次按引用输入时，`SnapshotStore` 为当前快照建立[节点索引](../../packages/mused/src/snapshot/snapshot-nodes.ts)，记录节点、父节点、窗口根、页面编号和编号冲突。同一快照的后续输入复用索引，快照失效时一并释放。[输入定位](ui-input.md#快照几何证据)只使用当前完整树中的关联节点。
+[输入定位](ui-input.md#快照几何证据)按手势重新读取当前树，临时建立[节点索引](../../packages/mused/src/snapshot/snapshot-nodes.ts)，记录父节点、窗口根、页面和编号冲突。此次查询只供选点，操作后另采集一次，用于[差异比较](live-node-queries.md)。
 
 ## 7. 设备验收
 
-[端到端测试](../../e2e/README.md) 通过真实 CLI 验证结构、局部展开、搜索、刷新失效、混排坐标与超时恢复。[共享断言](../../packages/snapshot-test/src/index.ts) 读取 `snapshotPath` 的完整 JSON，校验节点和页面编号唯一、页面根和遮挡者引用可解析。压缩 YAML 只核对结构中的引用，正文可包含 `@数字`。搜索和按引用展开使用同一份快照，折叠与限深不改写完整文件。离线报告可点击编号对照截图，查看同一快照的压缩 YAML 与完整 JSON。
+[端到端测试](../../e2e/README.md) 通过真实 CLI 验证结构、局部展开、搜索、跨刷新复用与断连失效、混排坐标与超时恢复。[共享断言](../../packages/snapshot-test/src/index.ts) 读取 `snapshotPath` 的完整 JSON，校验节点和页面编号唯一、页面根和遮挡者引用可解析。压缩 YAML 只核对结构中的引用，正文可包含 `@数字`。搜索和按引用展开各自使用本次采集的完整快照，折叠与限深不改写完整文件。离线报告可点击编号对照截图，查看同一快照的压缩 YAML 与完整 JSON。
 
 - [Android View 与 Compose](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html) 覆盖混排、裁剪、重叠、窗口、适配器和虚拟节点。
 - [Flutter](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../sdk/flutter/README.md#设备验收)。
-- [iOS 模拟器](../research/ios-validation.md#双版本快照报告)覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树、双向混排及搜索。[性能验收](../research/ios-performance.md)分别测量主线程采集、后台编码与完整响应帧大小。按引用展开和搜索当前快照均无需重复采集。
+- [iOS 模拟器](../research/ios-validation.md#双版本快照报告)覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树、双向混排及搜索。[性能验收](../research/ios-performance.md)分别测量主线程采集、后台编码与完整响应帧大小。按引用展开和搜索均重新采集。
 
 [Android](../../e2e/android-performance.mjs) 和 [iOS](../../e2e/ios/performance.py) 性能脚本从 `snapshotPath` 的文件名 `tree-<时间戳>-<UUID>.json` 提取 `ui.getTree` 请求编号，只关联该编号的采集、分项计时、编码和 RPC 日志。并发请求与重连后的采集各有独立编号。
 
@@ -252,4 +249,4 @@ Android 与 iOS 通过 [SnapshotQuery](../../packages/mused/src/snapshot/snapsho
 | `breakdown.flutterChannelNs` | 以本次快照的 Flutter 宿主本地编号为键，记录 Android 调用采集通道到收到回调的往返时间，包含 Dart 采集。请求在遍历期间发出，可与主线程遍历和其他引擎重叠。采集结束后到达的回调不再更新明细。宿主编号须为正整数且不超过 `maxLocalId`，有 Flutter 宿主时必须记录解码与合并耗时。 |
 | `breakdown.flutterDecodeNs`、`breakdown.providers.flutter` | 各引擎后台解码耗时之和，以及 Flutter 在主线程挂载与合并的自身耗时。并行解码的合计值可能超过整批等待时间。 |
 | `rpcTotalNs` | 从 SDK 开始解码已接收的请求帧到写完响应。SDK 在计时结束后输出日志并读取进程峰值 RSS。SDK 返回 `TIMEOUT` 时记录 `timeout`，收到调用方取消并终止请求时记录 `cancelled`。 |
-| `nodes`、`breakdown.maxLocalId` | 前者按完整快照树计数，后者为注册表发出的最大本地编号，包含页面和遮挡引用。遍历或回填中断时保留当前快照已发出的最大编号。 |
+| `nodes`、`breakdown.maxLocalId` | 前者按完整快照树计数，后者为注册表发出的最大本地编号，包含页面和遮挡引用。遍历或回填中断时保留会话已发出的最大编号。 |

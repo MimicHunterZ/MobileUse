@@ -5,6 +5,7 @@ import { afterAll, expect } from "vitest";
 import {
   api,
   catalog,
+  checkDiff,
   device,
   flatten,
   ios,
@@ -29,7 +30,7 @@ const ref = ({ id }: RawNode) => `@${id}`;
 const received = (expected: string[]) =>
   expect.poll(read, { timeout: 5000, interval: 50 }).toEqual(expected);
 const pointTap = (point: Point) =>
-  expect(muse("tap", xy(point), ...target)).toMatchObject({ point, delivery: "sent" });
+  expect(checkDiff(muse("tap", xy(point), ...target))).toMatchObject({ point, delivery: "sent" });
 
 for (const { id: scene } of catalog.filter((item) => item.id.startsWith("mixed-"))) {
   testScene(scene, async (entry) => {
@@ -53,7 +54,7 @@ for (const { id: scene } of catalog.filter((item) => item.id.startsWith("mixed-"
         expect(shields).toHaveLength(3);
         expect(new Set(button.ext?.touch?.blockerIds)).toEqual(new Set(shields.map((n) => n.id)));
       }
-      view.frozen(button);
+      view.current(button);
       return;
     }
     const key = scene === "mixed-A" ? "A" : "B";
@@ -87,31 +88,28 @@ for (const { id: scene } of catalog.filter((item) => item.id.startsWith("mixed-"
       if (label !== key || scene === "mixed-pass")
         expect(node.visibility?.kind).not.toBe("blocked");
     }
-    view.frozen(button);
+    view.current(button);
     if (scene === "mixed-B") {
       view.tap(view.text("Shift"));
+      await check(button, "B");
       view = await refresh();
       const moved = view.text("B");
+      expect(moved.id).toBe(button.id);
       expect(moved.bounds.y).toBeLessThan(button.bounds.y);
       await check(moved, "B");
       expect(moved.ext?.touch?.blockerIds).toEqual([view.tagged("cover").id]);
-      view.frozen(moved);
+      view.current(moved);
     }
     expect(read()).toEqual(events);
   });
 }
 testScene("tap", async (entry) => {
-  const { tap, tagged, frozen } = await open(entry);
-  for (const key of [
-    "quarter",
-    "under-partial",
-    "under-navigation",
-    "under-loading",
-    "clipped",
-    "row-0",
-  ])
+  const { tap, tagged } = await open(entry);
+  for (const key of ["quarter", "under-partial", "under-navigation", "under-loading", "clipped"])
     tap(tagged(key));
-  frozen(tagged("row-0"));
+  const old = tagged("row-0");
+  const changed = muse("tap", ref(old), ...target);
+  expect(checkDiff(changed)).toMatchObject({ target: ref(old), delivery: "sent" });
   const events = read();
   expect(events).toEqual([
     "quarter",
@@ -123,38 +121,54 @@ testScene("tap", async (entry) => {
     expect.stringMatching(/^row-1 /),
   ]);
   expect(events[5]?.split(" ")[1]).not.toBe(events[6]?.split(" ")[1]);
-  expect((await refresh()).tagged("row-1")).toBeDefined();
+  const replacement = (await refresh()).tagged("row-1");
+  expect(replacement.id).not.toBe(old.id);
+  expect(changed.ui.removed).toContain(ref(old));
+  expect(changed.ui.added[ref(replacement)]).toMatchObject({ testId: "row-1" });
+  expect(muse.error(3, "tap", ref(old), ...target)).toMatchObject({
+    code: "STALE_REF",
+    data: { delivery: "not_sent" },
+  });
+  expect(read()).toEqual(events);
 });
 testScene("doubletap", async (entry) => {
   const view = await open(entry);
   const node = view.tagged("double");
   const result = muse("doubletap", ref(node), ...target);
-  expect(result).toMatchObject({
+  expect(checkDiff(result)).toMatchObject({
     target: ref(node),
-    snapshotId: view.snapshotId,
     delivery: "sent",
     via,
   });
+  expect(result.ui.baseSnapshotId).toBe(view.snapshotId);
   await received(["double"]);
-  muse("doubletap", xy(result.point), "--interval", "600", ...target);
+  const singles = muse("doubletap", xy(result.point), "--interval", "600", ...target);
+  checkDiff(singles);
+  expect(singles.ui.baseSnapshotId).toBe(result.ui.snapshotId);
   await received(["double", "single", "single"]);
-  view.frozen(node);
+  view.current(node);
 });
 testScene("capabilities", async (entry) => {
-  const { tap, tagged, text, frozen } = await open(entry);
+  const { tap, tagged, text, current } = await open(entry);
   for (const node of [tagged("card"), text("外层详情"), text("独立收藏"), tagged("merged")])
     tap(node);
-  frozen(tagged("card"));
+  current(tagged("card"));
   await received(["detail", "detail", "favorite", "merged"]);
 });
 testScene("remount", async (entry) => {
   const view = await open(entry);
-  view.tap(view.text("Remount"));
-  expect(muse.error(7, "tree", "--format", "json", ...target)).toMatchObject({
+  const node = view.text("Remount");
+  const receipt = muse("tap", ref(node), ...target);
+  expect(receipt).toMatchObject({ delivery: "sent", target: ref(node) });
+  const failed =
+    receipt.ui.kind === "unavailable"
+      ? receipt.ui
+      : muse.error(7, "tree", "--format", "json", ...target);
+  expect(failed).toMatchObject({
     code: "TIMEOUT",
     message: expect.stringContaining("host changed"),
   });
-  expect((await refresh()).text("Remount")).toBeDefined();
+  expect((await refresh()).text("Remount").id).toBe(node.id);
 });
 testScene("rotate", async (entry) => {
   let view = await open(entry);
@@ -188,7 +202,7 @@ testScene("scaled", async (entry) => {
   const view = await open(entry);
   const thin = view.tagged("thin");
   expect(view.tap(thin).x).toBe(81);
-  view.frozen(thin);
+  view.current(thin);
   await received(["thin"]);
 });
 testScene("dual", async (entry) => {
@@ -224,21 +238,26 @@ testScene("dual", async (entry) => {
   const x = ios ? Math.round(100 * scale) : 260;
   const y = ios ? Math.round(105 * scale) : 280;
   for (const { host } of hosts) pointTap({ x: x + host.bounds.x, y: y + host.bounds.y });
-  view.tap(view.text("dual-A"));
-  view.frozen(view.text("dual-B"));
+  const restart = muse("tap", ref(view.text("dual-A")), ...target);
+  expect(restart.delivery).toBe("sent");
+  if (restart.ui.kind === "unavailable") expect(restart.ui.code).toBe("NOT_FOUND");
+  await expect.poll(read).toContain("restarted");
   const a = requireNode(hosts[0]?.marker, "A");
   const b = requireNode(hosts[1]?.marker, "B");
-  view.tap(a);
   const old = view.snapshotId;
   view = await refresh(2);
   expect(view.snapshotId).not.toBe(old);
-  const c = requireNode(markers("AC")[1]?.marker, "C");
+  const current = markers("AC");
+  expect(current[0]?.marker.id).toBe(a.id);
+  view.tap(a);
+  const c = requireNode(current[1]?.marker, "C");
+  expect(c.id).not.toBe(b.id);
   expect(muse.error(3, "tap", ref(b), ...target)).toMatchObject({
-    code: "STALE_REF",
+    code: expect.toBeOneOf(["STALE_REF", "NOT_HITTABLE"]),
     data: { delivery: "not_sent" },
   });
   view.tap(c);
-  view.frozen(c);
+  view.current(c);
   const events = read();
   const downs = events.filter((e) => e.includes(" ")).map((e) => e.split(" "));
   expect(downs.map((e) => e[0])).toEqual(Array.from("ABABAAC", (name) => `dual-${name}`));
@@ -261,15 +280,16 @@ testScene("swipe", async (entry) => {
   const id = ref(row);
   const receipt = muse("tap", id, ...target);
   const point = receipt.point;
-  expect(muse("longpress", id, "--duration", "800", ...target)).toEqual(receipt);
+  expect(checkDiff(muse("longpress", id, "--duration", "800", ...target))).toEqual(
+    checkDiff(receipt),
+  );
   const horizontal = muse("swipe", xy(point), "right", "--distance", "0.25", ...target);
-  expect(horizontal).toMatchObject({ point, end: { y: point.y } });
+  expect(checkDiff(horizontal)).toMatchObject({ point, end: { y: point.y } });
   expect(horizontal.end.x).toBeGreaterThan(point.x);
   const expected = ["tap 1", "long 1", "horizontal 1"];
   await received(expected);
   const vertical = muse("swipe", id, "up", ...target);
-  expect(vertical).toMatchObject({
-    snapshotId: view.snapshotId,
+  expect(checkDiff(vertical)).toMatchObject({
     target: id,
     delivery: "sent",
     via,
@@ -284,15 +304,18 @@ testScene("swipe", async (entry) => {
   const events = read();
   const offset = Number(events[3]?.split(" ")[1]);
   expect(offset).toBeGreaterThan(0);
-  view.frozen(row);
-  expect(muse("tap", id, ...target)).toEqual(receipt);
+  const livePoint = view.tap(row);
+  expect(livePoint.y).toBeLessThan(point.y);
+  await received([...events, "tap 1"]);
+  pointTap(point);
   const fresh = await refresh();
   expect(fresh.snapshotId).not.toBe(view.snapshotId);
   const moved = fresh.tagged("item-1");
+  expect(moved.id).toBe(row.id);
   expect(Math.abs(box.y - moved.bounds.y - offset * view.full.screen.scale)).toBeLessThanOrEqual(1);
-  expect(fresh.tap(moved).y).toBeLessThan(point.y);
+  expect(fresh.tap(moved)).toEqual(livePoint);
   const oldIndex = 1 + Math.floor((point.y - moved.bounds.y) / box.height);
-  await received([...events, `tap ${oldIndex}`, "tap 1"]);
+  await received([...events, "tap 1", `tap ${oldIndex}`, "tap 1"]);
 });
 
 function background(...args: string[]) {
@@ -352,15 +375,17 @@ testScene("longpress", async (entry) => {
     return elapsed;
   }
   const waitDown = async () => expect((await wait((rows) => rows.length > 0))[0]).toMatch(/^down /);
-  const tapNext = () => expect(muse("tap", next, ...target).snapshotId).toBe(view.snapshotId);
+  const tapNext = () =>
+    expect(checkDiff(muse("tap", next, ...target))).toMatchObject({ target: next });
   const receipt = muse("tap", id, ...target);
   await gesture("tap");
   const point = receipt.point;
-  expect(muse("longpress", id, "--duration", "800", ...target)).toEqual(receipt);
+  const sent = checkDiff(receipt);
+  expect(checkDiff(muse("longpress", id, "--duration", "800", ...target))).toEqual(sent);
   await gesture("long", 800);
   expect(muse("longpress", xy(point))).toEqual({ deviceId: device, via, point, delivery: "sent" });
   await gesture("long", 1000);
-  view.frozen(button);
+  view.current(button);
   const first = background("longpress", id, "--duration", "1300");
   await waitDown();
   const queued = background("longpress", id);
@@ -370,7 +395,7 @@ testScene("longpress", async (entry) => {
   expect(timeout.code).toBe("TIMEOUT");
   expect(timeout.data).toEqual({ delivery: "not_sent" });
   tapNext();
-  expect((await first.result()).data).toEqual(receipt);
+  expect(checkDiff((await first.result()).data)).toEqual(sent);
   await gesture("long", 1300, true);
   const interrupted = background("longpress", id, "--duration", "1200");
   await waitDown();
@@ -380,7 +405,7 @@ testScene("longpress", async (entry) => {
   const elapsed = await gesture(interruptible ? "tap" : "long", undefined, true);
   if (interruptible) expect(elapsed).toBeLessThan(500);
   else expect(elapsed).toBeGreaterThanOrEqual(1180);
-  view.frozen(button);
+  view.current(button);
   const error = muse.error(
     7,
     "longpress",
@@ -397,11 +422,12 @@ testScene("longpress", async (entry) => {
   const delayed = await gesture("long", undefined, true);
   if (interruptible) expect(delayed).toBeLessThan(2000);
   else expect(delayed).toBeGreaterThanOrEqual(2980);
-  view.frozen(button);
+  view.current(button);
   const fresh = await refresh();
   expect(fresh.snapshotId).not.toBe(view.snapshotId);
   expect(fresh.text(`Holds ${interruptible ? 4 : 5}`)).toBeDefined();
   const old = ref(fresh.tagged("press"));
+  expect(old).toBe(id);
   const holding = background("longpress", old, "--duration", "1800");
   await waitDown();
   await launch(entry);
@@ -472,7 +498,9 @@ testScene("drag", async (entry) => {
     "300",
     ...target,
   );
-  expect(result).toMatchObject({ snapshotId: view.snapshotId, target: start, endTarget: end });
+  const sent = checkDiff(result);
+  expect(sent).toMatchObject({ target: start, endTarget: end });
+  expect(result.ui.baseSnapshotId).toBe(view.snapshotId);
   const frames = await check(result, "held");
   within(frames.at(1).t - frames.at(0).t, 780, 950);
   within(frames.at(-1).t - frames.at(-2).t, 270, 430);
@@ -499,11 +527,15 @@ testScene("drag", async (entry) => {
   ] as const) {
     const coordinatesOnly = a === from && b === to;
     const receipt = muse("drag", a, b, ...(coordinatesOnly ? [] : target));
-    const expected = { ...result };
-    if (a === from) delete expected.target;
-    if (b === to) delete expected.endTarget;
-    if (coordinatesOnly) delete expected.snapshotId;
-    expect(receipt).toEqual(expected);
+    expect(coordinatesOnly ? receipt : checkDiff(receipt)).toEqual({
+      deviceId: device,
+      via,
+      delivery: "sent",
+      point: result.point,
+      end: result.end,
+      ...(a === start && { target: start }),
+      ...(b === end && { endTarget: end }),
+    });
     await check(receipt, "dragged");
   }
   const short = muse("drag", from, to, "--duration", "1", ...target);
@@ -551,12 +583,18 @@ testScene("drag", async (entry) => {
   near(timeout.at(-1), result.end);
   expect(timeout.at(-1).t - timeout.at(0).t).toBeLessThan(2500);
   await check(muse("drag", start, end, ...target), "dragged");
-  view.frozen(source);
-  expect((await refresh()).snapshotId).not.toBe(view.snapshotId);
+  view.current(source);
+  const fresh = await refresh();
+  expect(fresh.snapshotId).not.toBe(view.snapshotId);
+  expect(fresh.tagged("source").id).toBe(source.id);
+  expect(fresh.text("Destination").id).toBe(destination.id);
+  await check(muse("drag", start, end, ...target), "dragged");
+  expect(read()).toEqual(events);
+  await launch(entry);
   const stale = muse.error(3, "drag", from, end, ...target);
   expect(stale.code).toBe("STALE_REF");
   expect(stale.data).toEqual({ delivery: "not_sent", ref: end });
-  expect(read()).toEqual(events);
+  expect(read()).toEqual([]);
 });
 function within(value: number, min: number, max: number) {
   expect(value).toBeGreaterThanOrEqual(min);
