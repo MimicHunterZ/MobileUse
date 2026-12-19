@@ -23,6 +23,24 @@ export function build(host: string, variant = "debug", startup = false) {
     bundle = `io.github.mimichunterz.mobileuse.${host.toLowerCase()}`;
   oncePerRun([host, variant, startup].join("-"), () => {
     const sdk = output("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path");
+    const sources =
+      (host === "Locate" || host === "LocateScene") && linked
+        ? output(
+            "python3",
+            join(demoRoot, "../../sdk/ios/locate/prepare.py"),
+            "--root",
+            demoRoot,
+            "--output",
+            join(scratch, "sources"),
+            ...[
+              "Sources/Host/SwiftUISample.swift",
+              "Sources/Host/SwiftUILayout.swift",
+              "Sources/Host/Locate.swift",
+              "Locate/Card.xib",
+              "Locate/Main.storyboard",
+            ].map((f) => join(demoRoot, f)),
+          )
+        : undefined;
     execFileSync(
       output("xcrun", "--find", "swift"),
       [
@@ -47,6 +65,7 @@ export function build(host: string, variant = "debug", startup = false) {
         "-Xclang-linker",
         "-Xswiftc",
         `-isysroot${sdk}`,
+        ...(sources ? ["-Xswiftc", "-vfsoverlay", "-Xswiftc", join(sources, "overlay.json")] : []),
       ],
       {
         cwd: demoRoot,
@@ -62,6 +81,23 @@ export function build(host: string, variant = "debug", startup = false) {
     mkdirSync(app, { recursive: true });
     const executable = join(app, "Host");
     copyFileSync(join(scratch, config, "Host"), executable);
+    if (sources && host === "Locate") {
+      for (const [input, compiled] of [
+        ["Main.storyboard", "Main.storyboardc"],
+        ["Card.xib", "Card.nib"],
+      ] as const)
+        output(
+          "xcrun",
+          "ibtool",
+          "--target-device",
+          "iphone",
+          "--minimum-deployment-target",
+          "15.0",
+          "--compile",
+          join(app, compiled),
+          join(sources, "Locate", input),
+        );
+    }
     if (host === "Demo")
       copyFileSync(join(demoRoot, "scenarios.json"), join(app, "scenarios.json"));
     const scene = ["Pages", "Geometry", "Occlusion", "Demo"].includes(host);
@@ -75,7 +111,7 @@ export function build(host: string, variant = "debug", startup = false) {
       MinimumOSVersion: "15.0",
       UILaunchScreen: {},
       UIApplicationSceneManifest:
-        scene || host === "SwiftUI"
+        scene || host === "SwiftUI" || host === "LocateScene"
           ? { UIApplicationSupportsMultipleScenes: host === "Pages" }
           : undefined,
       UIDeviceFamily: scene ? [1, 2] : undefined,

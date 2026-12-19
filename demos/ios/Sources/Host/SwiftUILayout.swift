@@ -1,4 +1,4 @@
-#if MIXED || DEMO
+#if MIXED || DEMO || LOCATE
 import SwiftUI
 import UIKit
 

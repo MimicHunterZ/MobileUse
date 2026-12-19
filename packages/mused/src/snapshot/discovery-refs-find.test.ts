@@ -773,10 +773,12 @@ async function startFakeSdk(
   port: number;
   server: Server;
   readonly captures: number;
+  backgroundOnLocate(): void;
   close(): Promise<void>;
 }> {
   const connections: RpcConnection[] = [];
   let captures = 0;
+  let backgroundOnLocate = false;
   const server: Server = createServer((socket) => {
     const rpc = new RpcConnection(socket);
     connections.push(rpc);
@@ -784,6 +786,7 @@ async function startFakeSdk(
       if (req.method === SdkMethod.UI_LOCATE) {
         if (req.params?.generation !== String(captures) || req.params.localId !== 2)
           throw new RpcProtocolError("STALE_REF", "Unexpected generation/local id");
+        if (backgroundOnLocate) rpc.sendEvent(SdkMethod.SESSION_FOREGROUND, { foreground: false });
         return { kind: "xml", resource: "test:layout/demo" };
       }
       if (req.method === SdkMethod.UI_GET_TREE) {
@@ -813,6 +816,9 @@ async function startFakeSdk(
   return {
     port,
     server,
+    backgroundOnLocate() {
+      backgroundOnLocate = true;
+    },
     get captures() {
       return captures;
     },
@@ -1032,6 +1038,16 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       location: { kind: "xml", resource: "test:layout/demo" },
     });
     expect(sdkA.captures).toBe(2);
+  });
+
+  it("rejects a locate reply when the app leaves the foreground during lookup", async () => {
+    const { cli, sdkA } = await startDiscovery();
+    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    await cli.request(DaemonMethod.TREE_GET, { lock });
+    sdkA.backgroundOnLocate();
+    await expect(cli.request(DaemonMethod.LOCATE, { lock, ref: 2 })).rejects.toMatchObject({
+      code: "APP_NOT_FOREGROUND",
+    });
   });
 
   async function startAdbInput({ secondTapPid = 1001, motionEvents = false } = {}) {

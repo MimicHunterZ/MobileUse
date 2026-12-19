@@ -6,10 +6,27 @@ import MobileUseRuntime
 public enum MobileUseCore {
     public static let protocolVersion: Int = ProtocolConstants.protocolVersion
     public static let runtimeVersion: String = MobileUseRuntimeVersion
+
+    #if DEBUG && os(iOS) && targetEnvironment(simulator)
+    package static func creationStack(_ view: AnyObject) -> [String] {
+        MobileUseCreationStack(view)
+    }
+    #endif
 }
 
 #if DEBUG
-package typealias GetTree = @MainActor @Sendable (UiGetTreeParams) async throws -> UiGetTreeResult
+package typealias GetTree = @MainActor @Sendable (UiGetTreeParams, String) async throws -> CapturedTree
+package typealias Locate = @MainActor @Sendable (Int) throws -> UiLocateResult
+
+package struct CapturedTree: Sendable {
+    let tree: UiGetTreeResult
+    let locate: Locate
+
+    package init(tree: UiGetTreeResult, locate: @escaping Locate) {
+        self.tree = tree
+        self.locate = locate
+    }
+}
 
 public struct CaptureError: Error {
     public let error: RpcError

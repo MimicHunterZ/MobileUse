@@ -6,7 +6,15 @@ import MobileUseProtocol
 import Network
 
 final class SimulatorSession: @unchecked Sendable {
-    private static let defaultCaptureTimeoutMs = 10_000
+    private static let defaultTimeoutMs = 10_000
+
+    private struct Reply: Sendable {
+        let data: Data
+        let locate: Locate?
+    }
+
+    private var captureToken: UUID?
+    private var snapshot: (generation: String, locate: Locate)?
 
     private struct PendingRequest {
         let token: UUID
@@ -128,7 +136,7 @@ final class SimulatorSession: @unchecked Sendable {
             guard case .int(let ts) = event.params?["ts"] else { throw InvalidMessage() }
             try send(.event(RpcEvent(method: ProtocolMethods.pong, params: ["ts": .int(ts)])))
         case .request(let request):
-            try startCapture(request)
+            try startRequest(request)
         case .cancel(let cancel):
             if let request = requests.removeValue(forKey: cancel.id) {
                 request.task.cancel()
@@ -141,77 +149,70 @@ final class SimulatorSession: @unchecked Sendable {
         }
     }
 
-    private func startCapture(_ request: RpcRequest) throws {
+    private func startRequest(_ request: RpcRequest) throws {
         #if MOBILEUSE_PERFORMANCE
         let receivedAt = DispatchTime.now().uptimeNanoseconds
         #endif
         let id = request.id
         guard !id.isEmpty, requests[id] == nil else { throw InvalidMessage() }
-        guard request.method == ProtocolMethods.uiGetTree, let getTree else {
-            try sendError(id, RpcError(code: .unsupported, message: "Unsupported method: \(request.method)"))
+        #if MOBILEUSE_PERFORMANCE
+        let decodeStarted = DispatchTime.now().uptimeNanoseconds
+        #endif
+        func reject(_ code: ErrorCode, _ message: String) throws {
             #if MOBILEUSE_PERFORMANCE
-            emitRpc(id: id, status: "error", decodeNs: 0, receivedAt: receivedAt)
+            let duration = DispatchTime.now().uptimeNanoseconds - decodeStarted
+            emitRpc(id: id, status: "error", decodeNs: duration, receivedAt: receivedAt)
             #endif
-            return
+            try sendError(id, RpcError(code: code, message: message))
         }
         let params = request.params ?? [:]
-        let timeoutMs = request.timeoutMs ?? Self.defaultCaptureTimeoutMs
-        #if MOBILEUSE_PERFORMANCE
-        var decodeNs: UInt64 = 0
-        let options: UiGetTreeParams?
-        if timeoutMs > 0 {
-            let decodeStarted = DispatchTime.now().uptimeNanoseconds
-            options = try Self.decodeGetTreeParams(params)
-            decodeNs = DispatchTime.now().uptimeNanoseconds - decodeStarted
-        } else {
-            options = nil
+        let timeoutMs = request.timeoutMs ?? Self.defaultTimeoutMs
+        guard timeoutMs > 0 else {
+            return try reject(.invalidArgs, "Invalid timeout")
         }
-        guard let options else {
-            try sendError(id, RpcError(code: .invalidArgs, message: "Invalid ui.getTree request"))
-            emitRpc(id: id, status: "error", decodeNs: decodeNs, receivedAt: receivedAt)
-            return
-        }
-        #else
-        guard timeoutMs > 0, let options = try Self.decodeGetTreeParams(params) else {
-            return try sendError(id, RpcError(code: .invalidArgs, message: "Invalid ui.getTree request"))
-        }
-        #endif
         let token = UUID()
+        let operation: @Sendable () async throws -> Reply
+        guard let getTree else {
+            return try reject(.unsupported, "UI unavailable")
+        }
+        switch request.method {
+        case ProtocolMethods.uiGetTree:
+            guard let options = try Self.decode(UiGetTreeParams.self, params) else {
+                return try reject(.invalidArgs, "Invalid tree request")
+            }
+            snapshot = nil
+            captureToken = token
+            operation = { try await Self.capture(id, options, getTree) }
+        case ProtocolMethods.uiLocate:
+            guard let query = try Self.decode(UiLocateParams.self, params),
+                  !query.generation.isEmpty, (1...Int(Int32.max)).contains(query.localId) else {
+                return try reject(.invalidArgs, "Invalid locate request")
+            }
+            guard let snapshot, snapshot.generation == query.generation else {
+                return try reject(.staleRef, "Snapshot expired")
+            }
+            operation = {
+                let location = try await snapshot.locate(query.localId)
+                let result = try JSONDecoder().decode(JsonValue.self, from: JSONEncoder().encode(location))
+                let response = RpcSuccessResponse(id: id, result: result)
+                return Reply(data: try JSONEncoder().encode(response), locate: nil)
+            }
+        default:
+            return try reject(.unsupported, "Unsupported method: \(request.method)")
+        }
+        #if MOBILEUSE_PERFORMANCE
+        let decodeNs = DispatchTime.now().uptimeNanoseconds - decodeStarted
+        #endif
         let deadline = DispatchTime.now() + .milliseconds(timeoutMs)
         let task = Task { [weak self, queue] in
-            let response: Result<Data, CaptureError>
+            let response: Result<Reply, CaptureError>
             do {
                 try Task.checkCancellation()
-                #if MOBILEUSE_PERFORMANCE
-                let dispatchedAt = DispatchTime.now().uptimeNanoseconds
-                let tree = try await PerformanceContext.$requestId.withValue(id) {
-                    try await PerformanceContext.$mainDispatchedAt.withValue(dispatchedAt) {
-                        try await getTree(options)
-                    }
-                }
-                #else
-                let tree = try await getTree(options)
-                #endif
-                try Task.checkCancellation()
-                #if MOBILEUSE_PERFORMANCE
-                let started = DispatchTime.now().uptimeNanoseconds
-                #endif
-                let payload = try encodeTreeResponse(id: id, result: tree)
-                #if MOBILEUSE_PERFORMANCE
-                let duration = DispatchTime.now().uptimeNanoseconds - started
-                var usage = rusage()
-                precondition(getrusage(RUSAGE_SELF, &usage) == 0)
-                let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.count + 4) maxRSS=\(usage.ru_maxrss)\n"
-                FileHandle.standardOutput.write(Data(record.utf8))
-                #endif
-                guard payload.count <= ProtocolConstants.maxFrameBytes else {
-                    throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
-                }
-                response = .success(payload)
+                response = .success(try await operation())
             } catch let error as CaptureError {
                 response = .failure(error)
             } catch {
-                response = .failure(CaptureError(.internal, "Failed to capture or encode the snapshot"))
+                response = .failure(CaptureError(.internal, "Failed to process UI request"))
             }
             guard !Task.isCancelled else { return }
             queue.async { [weak self] in
@@ -228,11 +229,40 @@ final class SimulatorSession: @unchecked Sendable {
         }
     }
 
-    private static func decodeGetTreeParams(_ params: [String: JsonValue]) throws -> UiGetTreeParams? {
+    private static func capture(_ id: String, _ options: UiGetTreeParams, _ getTree: GetTree) async throws -> Reply {
+        #if MOBILEUSE_PERFORMANCE
+        let dispatchedAt = DispatchTime.now().uptimeNanoseconds
+        let capture = try await PerformanceContext.$requestId.withValue(id) {
+            try await PerformanceContext.$mainDispatchedAt.withValue(dispatchedAt) {
+                try await getTree(options, id)
+            }
+        }
+        #else
+        let capture = try await getTree(options, id)
+        #endif
+        try Task.checkCancellation()
+        #if MOBILEUSE_PERFORMANCE
+        let started = DispatchTime.now().uptimeNanoseconds
+        #endif
+        let payload = try encodeTreeResponse(id: id, result: capture.tree)
+        #if MOBILEUSE_PERFORMANCE
+        let duration = DispatchTime.now().uptimeNanoseconds - started
+        var usage = rusage()
+        precondition(getrusage(RUSAGE_SELF, &usage) == 0)
+        let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.count + 4) maxRSS=\(usage.ru_maxrss)\n"
+        FileHandle.standardOutput.write(Data(record.utf8))
+        #endif
+        guard payload.count <= ProtocolConstants.maxFrameBytes else {
+            throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
+        }
+        return Reply(data: payload, locate: capture.locate)
+    }
+
+    private static func decode<T: Codable>(_ type: T.Type, _ params: [String: JsonValue]) throws -> T? {
         let encoded = try JSONEncoder().encode(params)
-        let options: UiGetTreeParams
+        let options: T
         do {
-            options = try JSONDecoder().decode(UiGetTreeParams.self, from: encoded)
+            options = try JSONDecoder().decode(type, from: encoded)
         } catch {
             return nil
         }
@@ -241,20 +271,23 @@ final class SimulatorSession: @unchecked Sendable {
         return options
     }
 
-    private func finish(_ id: String, token: UUID, response: Result<Data, CaptureError>?, deadline: DispatchTime) {
+    private func finish(_ id: String, token: UUID, response: Result<Reply, CaptureError>?, deadline: DispatchTime) {
         guard requests[id]?.token == token, let request = requests.removeValue(forKey: id) else { return }
         do {
             guard let response, .now() < deadline else {
                 request.task.cancel()
-                try sendError(id, RpcError(code: .timeout, message: "Capture timed out"))
+                try sendError(id, RpcError(code: .timeout, message: "UI request timed out"))
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "timeout", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif
                 return
             }
             switch response {
-            case .success(let data):
-                try send(data)
+            case .success(let reply):
+                try send(reply.data)
+                if let locate = reply.locate, token == captureToken {
+                    snapshot = (id, locate)
+                }
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "ok", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif

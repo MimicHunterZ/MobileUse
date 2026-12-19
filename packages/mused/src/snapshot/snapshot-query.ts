@@ -19,6 +19,7 @@ import type { AppLink } from "../session/app-link.ts";
 import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
 import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "../tree/tree-service.ts";
 import { findNodes } from "./find.ts";
+import { symbolizeCreation } from "./ios-symbols.ts";
 import type { TreeSnapshot } from "./snapshot-nodes.ts";
 
 // Leave time for the SDK timeout response to reach the CLI.
@@ -92,16 +93,15 @@ export class SnapshotQuery {
   ): Promise<LocateResult> {
     return this.withApp(params, signal, async (app, active) => {
       if (
-        app.hello.sdk.platform !== "android" ||
         !app.hello.modules.some(
           (m) => m.name === SdkModule.UI.NAME && m.methods.includes(SdkModule.UI.LOCATE),
         )
       ) {
-        throw new RpcProtocolError("UNSUPPORTED", "Android SDK with locate support required");
+        throw new RpcProtocolError("UNSUPPORTED", "SDK with locate support required");
       }
       requireForeground(app);
       const target = this.registry.snapshotStore(app).locateTarget(app.connection, params.ref);
-      const location = await app.connection.request(
+      const result = await app.connection.request(
         SdkMethod.UI_LOCATE,
         {
           generation: target.generation,
@@ -110,10 +110,25 @@ export class SnapshotQuery {
         { timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS), signal: active },
       );
       active.throwIfAborted();
+      if (!isUiLocateResult(result))
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid locate response");
+      const ios = app.hello.sdk.platform === "ios";
+      if (
+        result.kind !== "unavailable" &&
+        ios !==
+          (result.kind === "swiftUI" ||
+            result.kind === "interfaceBuilder" ||
+            result.kind === "uiKitStack")
+      )
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Location does not match SDK platform");
+      const location =
+        result.kind === "uiKitStack"
+          ? await symbolizeCreation(app.pid, result.addresses, active)
+          : result;
+      active.throwIfAborted();
       if (!target.isCurrent())
         throw new RpcProtocolError("STALE_REF", "Snapshot changed during locate");
-      if (!isUiLocateResult(location))
-        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid locate response");
+      requireForeground(app);
       return { snapshotId: target.snapshotId, ref: `@${params.ref}`, location };
     });
   }

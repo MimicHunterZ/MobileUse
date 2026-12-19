@@ -32,7 +32,7 @@ extension MobileUseUIKit {
         )
     }
 
-    package static func getTree(_ params: UiGetTreeParams) async throws -> UiGetTreeResult {
+    package static func getTree(_ params: UiGetTreeParams, generation: String) async throws -> CapturedTree {
         #if MOBILEUSE_PERFORMANCE
         let trace = PerformanceTrace()
         var emittedNodes = 0
@@ -108,21 +108,20 @@ extension MobileUseUIKit {
             try reader.occlusion.apply(roots, windows: windows, registry: registry)
         }
         emittedNodes = registry.maxIssuedId
-        return UiGetTreeResult(
+        #else
+        let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0, presented: false) }
+        let occludedRoots = try reader.occlusion.apply(roots, windows: windows, registry: registry)
+        #endif
+        let tree = UiGetTreeResult(
             screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
+            generation: generation,
             maxLocalId: registry.maxIssuedId,
             roots: occludedRoots,
             pages: pages
         )
-        #else
-        let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0, presented: false) }
-        return UiGetTreeResult(
-            screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
-            maxLocalId: registry.maxIssuedId,
-            roots: try reader.occlusion.apply(roots, windows: windows, registry: registry),
-            pages: pages
-        )
-        #endif
+        return CapturedTree(tree: tree) { id in
+            try locate(registry.resolve(id))
+        }
     }
 
     public static func registerOcclusion(_ node: RawNode, owner: UIView, rect: CGRect, in ctx: SnapshotContext) {

@@ -156,7 +156,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     let (events, progress) = AsyncStream<String>.makeStream()
     let (late, release) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
     var iterator = events.makeAsyncIterator()
-    let server = SimulatorServer(ports: 49152...65535) { options in
+    let server = SimulatorServer(ports: 49152...65535) { options, generation in
         if options.includeHidden == true {
             progress.yield("started")
             do {
@@ -165,11 +165,18 @@ func simulatorSessionGetTreeParamsValidation() async throws {
                 progress.yield("cancelled")
                 await withCheckedContinuation { release.yield($0) }
             }
-            return UiGetTreeResult(screen: screen, maxLocalId: 1, roots: [], pages: [])
+            progress.yield("late")
+            return CapturedTree(
+                tree: UiGetTreeResult(screen: screen, generation: generation, maxLocalId: 1, roots: [], pages: [])
+            ) { _ in
+                .swiftUI(.init(sourcePath: "Old.swift", line: 1, column: 1, call: "Button"))
+            }
         }
-        var waiting = late.makeAsyncIterator()
-        await waiting.next()?.resume()
-        return UiGetTreeResult(screen: screen, maxLocalId: 2, roots: [], pages: [])
+        return CapturedTree(
+            tree: UiGetTreeResult(screen: screen, generation: generation, maxLocalId: 2, roots: [], pages: [])
+        ) { id in
+            .swiftUI(.init(sourcePath: "Screen.swift", line: id, column: 7, call: "Text"))
+        }
     }
     defer { server.stop() }
     let port = try await start(server, hello: hello)
@@ -186,7 +193,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     let methods = announced.modules.flatMap { module in
         module.methods.map { "\(module.name).\($0)" }
     }
-    try #require(methods == [ProtocolMethods.uiGetTree])
+    try #require(methods == [ProtocolMethods.uiGetTree, ProtocolMethods.uiLocate])
     let method = try #require(methods.first)
 
     let welcome = frame(#"{"method":"session.welcome","params":{"protocol":1,"daemonVersion":"1","sessionId":"s"}}"#)
@@ -235,5 +242,28 @@ func simulatorSessionGetTreeParamsValidation() async throws {
         return
     }
     #expect(result["maxLocalId"] == .int(2))
+    #expect(result["generation"] == .string("ok"))
+
+    var waiting = late.makeAsyncIterator()
+    await waiting.next()?.resume()
+    let completed = await iterator.next()
+    try #require(completed == "late")
+
+    func locate(_ generation: String, _ localId: Int64) throws -> RpcMessage {
+        try send(.request(.init(id: "lookup", method: ProtocolMethods.uiLocate, params: [
+            "generation": .string(generation), "localId": .int(localId)
+        ])))
+        return try client.readMessage()
+    }
+    guard case .errorResponse(let bad) = try locate("ok", 0),
+          case .errorResponse(let old) = try locate("old", 2),
+          case .successResponse(let found) = try locate("ok", 2) else {
+        Issue.record("Unexpected locate result")
+        return
+    }
+    #expect(bad.error.code == .invalidArgs)
+    #expect(old.error.code == .staleRef)
+    let location = try JSONDecoder().decode(UiLocateResult.self, from: JSONEncoder().encode(found.result))
+    #expect(location == .swiftUI(.init(sourcePath: "Screen.swift", line: 2, column: 7, call: "Text")))
 }
 #endif

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="23094" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="NO" useTraitCollections="YES" colorMatched="YES" initialViewController="q9j-HK-a78">
+    <device id="retina6_12" orientation="portrait" appearance="light"/>
+    <dependencies><deployment identifier="iOS"/><plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="23084"/></dependencies>
+    <scenes>
+        <scene sceneID="6ib-qO-PBL">
+            <objects>
+                <viewController id="q9j-HK-a78" sceneMemberID="viewController">
+                    <view key="view" contentMode="scaleToFill" id="Fjv-Ev-8aN">
+                        <rect key="frame" x="0.0" y="0.0" width="390" height="844"/>
+                        <subviews>
+                            <button buttonType="system" tag="91" id="Zz1-ZZ-z01">
+                                <rect key="frame" x="30" y="110" width="110" height="44"/>
+                                <state key="normal" title="Save"/>
+                                <userDefinedRuntimeAttributes>
+                                    <userDefinedRuntimeAttribute type="number" keyPath="layer.cornerRadius"><real key="value" value="4"/></userDefinedRuntimeAttribute>
+                                </userDefinedRuntimeAttributes>
+                            </button>
+                            <button buttonType="system" id="Zz2-ZZ-z02">
+                                <rect key="frame" x="30" y="174" width="110" height="44"/>
+                                <state key="normal" title="Save"/>
+                            </button>
+                        </subviews>
+                    </view>
+                </viewController>
+                <placeholder placeholderIdentifier="IBFirstResponder" id="IdD-kp-JzF" sceneMemberID="firstResponder"/>
+            </objects>
+        </scene>
+    </scenes>
+</document>

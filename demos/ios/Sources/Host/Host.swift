@@ -12,7 +12,7 @@ struct Host: App {
         }
     }
 }
-#elseif !DEMO && !PAGES && !LIFECYCLE && !GEOMETRY && !LEGACYGEOMETRY && !OCCLUSION && !PERFORMANCE
+#elseif !LOCATESCENE && !DEMO && !PAGES && !LIFECYCLE && !GEOMETRY && !LEGACYGEOMETRY && !OCCLUSION && !PERFORMANCE
 @main
 final class Host: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
@@ -33,7 +33,11 @@ final class Host: UIResponder, UIApplicationDelegate {
         #if MIXED
         addMixedHosts(to: root)
         #endif
+        #if LOCATE
+        window.rootViewController = locatePage() ?? root
+        #else
         window.rootViewController = root
+        #endif
         self.window = window
         window.makeKeyAndVisible()
         return true

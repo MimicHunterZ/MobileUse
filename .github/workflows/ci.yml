@@ -105,6 +105,8 @@ jobs:
           xcrun simctl bootstatus "$older" -b
           xcrun simctl bootstatus "$newer" -b
           pnpm e2e ios --suite package --device "$older" --second-device "$newer"
+          pnpm e2e ios --suite locate --device "$older"
+          pnpm e2e ios --suite locate --device "$newer"
 
   flutter:
     name: Flutter SDK & Android Bridge

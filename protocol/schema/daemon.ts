@@ -5,7 +5,7 @@ import {
   PageNodeSchema,
   type RawNode,
   RawNodeSchema,
-  UiLocateResultSchema,
+  sharedLocationSchemas,
 } from "./ui.ts";
 
 /**
@@ -256,7 +256,26 @@ export const LocateResultSchema = Type.Object(
   {
     ref: Type.String({ pattern: "^@[1-9][0-9]*$" }),
     snapshotId: Type.String({ minLength: 1 }),
-    location: UiLocateResultSchema,
+    location: Type.Union([
+      ...sharedLocationSchemas,
+      Type.Object(
+        {
+          kind: Type.Literal("uiKit"),
+          calls: Type.Array(
+            Type.Object(
+              {
+                sourcePath: Type.String({ minLength: 1 }),
+                line: Type.Integer({ minimum: 1 }),
+                symbol: Type.String({ minLength: 1 }),
+              },
+              strict,
+            ),
+            { minItems: 1 },
+          ),
+        },
+        strict,
+      ),
+    ]),
   },
   { $id: "LocateResult", ...strict },
 );
