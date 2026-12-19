@@ -115,7 +115,7 @@ export async function runCli(
         : new RpcProtocolError("INTERNAL", err instanceof Error ? err.message : String(err));
     const action = positionals[0];
     if (isInputAction(action))
-      return jsonFailure(action, inputRequest.failure(error), startedAt, pretty);
+      return jsonFailure(action, inputRequest.failure(error, action), startedAt, pretty);
     return jsonFailure(commandName, error, startedAt, pretty);
   }
 }

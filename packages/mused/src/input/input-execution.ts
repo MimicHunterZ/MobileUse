@@ -17,7 +17,6 @@ export interface InputExecutionContext {
 export interface InputSubmission {
   deadlineMs: number;
   signal: AbortSignal;
-  /** Called once, when input may reach the device. */
   onSubmit(): void;
 }
 
@@ -26,7 +25,7 @@ export interface PreparedInput<T> {
   sessionSignal?: AbortSignal;
   checkBeforeSend(): void;
   /** Resolve only after successful sending and release; never replay. */
-  send(options: InputSubmission): Promise<T>;
+  send(options: InputSubmission & { onTapCompleted(): void }): Promise<T>;
 }
 
 /** The caller can stop waiting before the device queue is allowed to advance. */
@@ -38,7 +37,8 @@ export async function executeInput<T>(
   prepare: (context: InputExecutionContext) => Promise<PreparedInput<T>>,
 ): Promise<T> {
   const deadline = Math.min(params.deadlineMs, Date.now() + timeoutMs);
-  let submitted = false;
+  let inFlight = false;
+  let completedTaps = 0;
   const interrupted = new AbortController();
   const active = AbortSignal.any([signal, interrupted.signal]);
   const timeout = new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
@@ -55,7 +55,7 @@ export async function executeInput<T>(
     cancel = () => {
       // Use half the CLI receipt margin for release confirmation. The queue still awaits the backend.
       clearTimeout(timer);
-      if (!submitted) reject(active.reason);
+      if (!inFlight) reject(active.reason);
       else if (!signal.aborted) timer = setTimeout(() => reject(active.reason), 100);
     };
   });
@@ -77,7 +77,11 @@ export async function executeInput<T>(
         deadlineMs: deadline,
         signal: active,
         onSubmit: () => {
-          submitted = true;
+          inFlight = true;
+        },
+        onTapCompleted() {
+          completedTaps++;
+          inFlight = false;
         },
       });
       if (active.aborted || Date.now() >= deadline) {
@@ -92,7 +96,16 @@ export async function executeInput<T>(
       error instanceof RpcProtocolError
         ? error
         : new RpcProtocolError("INTERNAL", error instanceof Error ? error.message : String(error));
-    if (!submitted || cause.data?.delivery === "not_sent") {
+    const notSent = !inFlight || cause.data?.delivery === "not_sent";
+    if (completedTaps > 0) {
+      throw new RpcProtocolError(cause.code, cause.message, {
+        ...cause.data,
+        delivery: "unknown",
+        release: notSent ? "confirmed" : (cause.data?.release ?? "unknown"),
+        completedTaps,
+      });
+    }
+    if (notSent) {
       throw new RpcProtocolError(cause.code, cause.message, {
         ...cause.data,
         delivery: "not_sent",

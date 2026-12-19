@@ -25,6 +25,7 @@ export function prepareGesture(
         durationMs: params.durationMs,
       };
     case "tap":
+    case "doubletap":
     case "longpress": {
       let point: Point;
       if (geometry) {
@@ -34,9 +35,9 @@ export function prepareGesture(
           throw new RpcProtocolError("STALE_REF", "Missing target binding");
         point = quantize(params.target);
       }
-      return params.action === "tap"
-        ? { action: params.action, point }
-        : { action: params.action, point, durationMs: params.durationMs };
+      return params.action === "longpress"
+        ? { action: params.action, point, durationMs: params.durationMs }
+        : { action: "tap", point };
     }
   }
 }

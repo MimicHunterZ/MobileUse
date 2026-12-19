@@ -312,6 +312,10 @@ export const InputParamsSchema = Type.Union(
     Type.Object({ ...input, action: Type.Literal("key"), key: DeviceKeySchema }, strict),
     Type.Object({ ...press, action: Type.Literal("tap") }, strict),
     Type.Object(
+      { ...press, action: Type.Literal("doubletap"), intervalMs: GestureDurationSchema },
+      strict,
+    ),
+    Type.Object(
       { ...press, action: Type.Literal("longpress"), durationMs: GestureDurationSchema },
       strict,
     ),
@@ -380,10 +384,15 @@ export type InputResult = Static<typeof InputResultSchema>;
 
 export const InputErrorDataSchema = Type.Union(
   [
-    Type.Object({ delivery: Type.Literal("not_sent"), release: Type.Optional(Type.Never()) }),
+    Type.Object({
+      delivery: Type.Literal("not_sent"),
+      release: Type.Optional(Type.Never()),
+      completedTaps: Type.Optional(Type.Never()),
+    }),
     Type.Object({
       delivery: Type.Literal("unknown"),
       release: Type.Union([Type.Literal("confirmed"), Type.Literal("unknown")]),
+      completedTaps: Type.Optional(Type.Union([Type.Literal(1), Type.Literal(2)])),
     }),
   ],
   { $id: "InputErrorData" },

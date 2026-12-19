@@ -1,6 +1,6 @@
 # MobileUse 架构
 
-MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Android 按 View、Compose、Flutter 节点引用或屏幕坐标点击、长按和滑动，以及 Debug App 的 View、Compose 与 Flutter 快照。在 macOS 上，`mused` 支持在 iOS 模拟器上按 UIKit、SwiftUI、Flutter 引用或屏幕坐标点击、长按和滑动，并能发现 iOS 模拟器上的 Debug 应用并读取 UIKit、[SwiftUI 及混排页面](architecture/ui-snapshot.md#swiftui)，以及通过 `mobileuse_flutter` 接入的 [Flutter 页面](architecture/flutter.md)。
+MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android 设备或模拟器。当前支持 Android 按 View、Compose、Flutter 节点引用或屏幕坐标点击、双击、长按和滑动，以及 Debug App 的 View、Compose 与 Flutter 快照。在 macOS 上，`mused` 支持在 iOS 模拟器上按 UIKit、SwiftUI、Flutter 引用或屏幕坐标点击、双击、长按和滑动，并能发现 iOS 模拟器上的 Debug 应用并读取 UIKit、[SwiftUI 及混排页面](architecture/ui-snapshot.md#swiftui)，以及通过 `mobileuse_flutter` 接入的 [Flutter 页面](architecture/flutter.md)。
 
 本文区分已实现的系统边界和已接受、尚待实现的变更。[UI 操作规格 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 及其子任务跟踪交付进度。下文的进程图以当前 Android 只读链路为例。
 
@@ -42,9 +42,9 @@ flowchart TB
 
 ### UI 操作
 
-[UI 操作架构](architecture/ui-input.md)沿用设备锁、应用连接和[当前快照](../GLOSSARY.md#ui-快照)。[点击](commands/tap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)和[设备按键](commands/key.md)由 `mused` 按设备平台交给 adb 或 iOS 模拟器 Indigo HID 辅助程序发送。按引用时从完整快照读取目标，发送前核对设备约束。[ADR 0012](adr/0012-reference-tap-occlusion.md) 规定普通控件遮挡只影响落点偏好，接收观测后续独立协商。操作保留冻结快照，单个控件的[过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)另行讨论。
+[UI 操作架构](architecture/ui-input.md)沿用设备锁、应用连接和[当前快照](../GLOSSARY.md#ui-快照)。[点击](commands/tap.md)、[双击](commands/doubletap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)和[设备按键](commands/key.md)由 `mused` 按设备平台交给 adb 或 iOS 模拟器 Indigo HID 辅助程序发送。按引用时从完整快照读取目标，发送前核对设备约束。[ADR 0012](adr/0012-reference-tap-occlusion.md) 规定普通控件遮挡只影响落点偏好，接收观测后续独立协商。操作保留冻结快照，单个控件的[过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)另行讨论。
 
-[ADR 0013](adr/0013-snapshot-target-resolution.md) 将框架责任限定在采集几何事实。操作时，`InputRouter` 通过 [TargetResolver](../packages/mused/src/input/target-resolver.ts) 获取目标几何，结合设备约束统一选点，再交给设备后端。当前注入的 `SnapshotResolver` 从完整快照解析引用。长按和滑动复用点击的定位入口，显式坐标绕过引用解析。按引用输入无需额外 SDK 定位请求。滚动或重排后，Agent 需要最新位置时主动完整采集并取得新引用。实时定位另见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。
+[ADR 0013](adr/0013-snapshot-target-resolution.md) 将框架责任限定在采集几何事实。操作时，`InputRouter` 通过 [TargetResolver](../packages/mused/src/input/target-resolver.ts) 获取目标几何，结合设备约束统一选点，再交给设备后端。当前注入的 `SnapshotResolver` 从完整快照解析引用。双击、长按和滑动复用点击的定位入口，显式坐标绕过引用解析。按引用输入无需额外 SDK 定位请求。滚动或重排后，Agent 需要最新位置时主动完整采集并取得新引用。实时定位另见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。
 
 操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，源码定位和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。原生热执行与预览仍为[提案](adr/0010-native-hot-execution-over-script-preview.md)。
 

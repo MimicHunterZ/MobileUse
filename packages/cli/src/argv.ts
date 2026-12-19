@@ -23,6 +23,7 @@ const VALUE_FLAGS = new Set([
   "--lock",
   "--timeout",
   "--duration",
+  "--interval",
   "--distance",
   "--ttl",
   "--note",

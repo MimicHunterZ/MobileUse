@@ -29,6 +29,7 @@ const keyUsage =
 export const inputUsage = [
   keyUsage,
   "tap <@ref|x,y> (screen px)",
+  "doubletap <@ref|x,y> [--interval N] (screen px, positive integer ms, default 100)",
   "swipe [@ref|x,y] up|down|left|right [--distance fraction|px] [--duration MS] (defaults 0.5, 300 ms)",
   "swipe x,y x,y [--duration MS]",
   "longpress <@ref|x,y> [--duration N] (screen px, positive integer ms, default 1000)",
@@ -46,10 +47,15 @@ const inputParsers = {
     action: "tap",
     target: pressTarget("tap", positionals),
   }),
+  doubletap: ({ positionals, flags }: ParsedArgs) => ({
+    action: "doubletap",
+    target: pressTarget("doubletap", positionals),
+    intervalMs: milliseconds(flags, "interval", "100"),
+  }),
   longpress: ({ positionals, flags }: ParsedArgs) => ({
     action: "longpress",
     target: pressTarget("longpress", positionals),
-    durationMs: duration(flags, "1000"),
+    durationMs: milliseconds(flags, "duration", "1000"),
   }),
   swipe: ({ positionals, flags }: ParsedArgs) => swipeArgs(positionals, flags),
 } satisfies { [Action in InputParams["action"]]: (args: ParsedArgs) => { action: Action } };
@@ -59,6 +65,9 @@ export function isInputAction(action: string | undefined): action is keyof typeo
 }
 
 export function validateInputFlags({ flags, positionals, repeated }: ParsedArgs): void {
+  if (flags.has("interval") && positionals[0] !== "doubletap") {
+    throw new RpcProtocolError("INVALID_ARGS", "--interval requires doubletap");
+  }
   if (flags.has("duration") && positionals[0] !== "longpress" && positionals[0] !== "swipe") {
     throw new RpcProtocolError("INVALID_ARGS", "--duration requires longpress or swipe");
   }
@@ -77,7 +86,9 @@ export function parseInput(
   const { flags, lock, device, app, timeoutMs } = args;
   for (const [flag, value] of flags) {
     if (
-      !["device", "app", "lock", "timeout", "pretty", "duration", "distance"].includes(flag) ||
+      !["device", "app", "lock", "timeout", "pretty", "duration", "interval", "distance"].includes(
+        flag,
+      ) ||
       value === ""
     ) {
       throw new RpcProtocolError("INVALID_ARGS", `Invalid ${action} option --${flag}`);
@@ -104,7 +115,7 @@ export class InputRequest {
     });
   }
 
-  failure(error: RpcProtocolError): RpcProtocolError {
+  failure(error: RpcProtocolError, action: InputParams["action"]): RpcProtocolError {
     if (!this.written) {
       return new RpcProtocolError(error.code, error.message, { delivery: "not_sent" });
     }
@@ -112,7 +123,11 @@ export class InputRequest {
     if (!(error instanceof RpcRemoteError)) {
       return new RpcProtocolError(error.code, error.message, unknown);
     }
-    if (checkSchema<InputErrorData>(InputErrorDataSchema, error.data)) return error;
+    if (
+      checkSchema<InputErrorData>(InputErrorDataSchema, error.data) &&
+      (error.data.completedTaps === undefined || action === "doubletap")
+    )
+      return error;
     return new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid mused input error receipt", unknown);
   }
 }
@@ -127,13 +142,13 @@ function pressTarget(action: string, positionals: string[]) {
   return parseTarget(positionals[1]);
 }
 
-function duration(flags: ParsedArgs["flags"], fallback: string) {
-  const raw = getStringFlag(flags, "duration") ?? fallback;
+function milliseconds(flags: ParsedArgs["flags"], flag: "duration" | "interval", fallback: string) {
+  const raw = getStringFlag(flags, flag) ?? fallback;
   const durationMs = Number(raw);
   if (!/^\d+$/.test(raw) || !checkSchema<number>(GestureDurationSchema, durationMs)) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
-      "Expected --duration in positive integer milliseconds (1–2147483647)",
+      `Expected --${flag} in positive integer milliseconds (1–2147483647)`,
     );
   }
   return durationMs;
@@ -148,7 +163,7 @@ function swipeArgs(args: string[], flags: ParsedArgs["flags"]) {
     );
   const target = args.length === 3 ? parseTarget(args[1] ?? "") : "center";
   const raw = getStringFlag(flags, "distance");
-  const common = { action: "swipe", durationMs: duration(flags, "300") } as const;
+  const common = { action: "swipe", durationMs: milliseconds(flags, "duration", "300") } as const;
   if (last === "up" || last === "down" || last === "left" || last === "right") {
     const distance = Number(raw);
     if (

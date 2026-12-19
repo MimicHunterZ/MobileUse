@@ -1,6 +1,6 @@
 # `muse` CLI 规范
 
-> 当前可用命令见[已实现命令](#已实现命令)。已支持 Android 与 iOS 模拟器上的[点击](commands/tap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)和[设备按键](commands/key.md)，其余[基础 UI 操作](#基础-ui-操作设计)进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
+> 当前可用命令见[已实现命令](#已实现命令)。已支持 Android 与 iOS 模拟器上的[点击](commands/tap.md)、[双击](commands/doubletap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)和[设备按键](commands/key.md)，其余[基础 UI 操作](#基础-ui-操作设计)进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
 
 ## 1. 命名原则
 
@@ -31,7 +31,7 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 | 坐标 | `x,y`（全屏截图物理像素，以当前屏幕左上角为原点） | `540,1200` |
 | 查询定位 | 在 `find` 中组合文本、类名和标识，选择结果里的引用 | `muse find 登录 --exact` |
 | 超时与锁期限 | `--timeout`、`--ttl` 使用带单位的时长 | `500ms`、`5s`、`10m` |
-| 手势持续时间 | `--duration` 使用正整数毫秒，不带后缀 | `--duration 800` |
+| 手势时长与双击间隔 | `--duration`、`--interval` 使用正整数毫秒，不带后缀 | `--duration 800`、`--interval 100` |
 
 节点生命周期、快照文件保留和 `tree` 输出格式详见 [tree 命令契约](commands/tree.md)；文本展示与字段来源见[节点文本与元数据](architecture/tree-compression.md#现有-yaml-和-json)和[字段来源](architecture/ui-snapshot.md#字段来源)。
 
@@ -52,6 +52,7 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 | `muse tree [@ref] [--full] [--depth N] [--format yaml\|json\|text]` | 采集全新冻结快照或从当前快照展开 `@ref` 子树；默认输出紧凑文本，参数、格式与错误见 [tree 命令契约](commands/tree.md) 与[单次快照压缩](architecture/tree-compression.md) |
 | `muse find [text] [--class C] [--id ID] [--exact]` | 在当前快照**完整树**上搜索（含被压缩节点，仅尚无快照时自动采集一次）；至少传一个条件，多条件为 AND：`text` 默认不区分大小写子串匹配 `text` / `hint` / `label` / `value`（`--exact` 改为全等），`--class` 全等匹配简短或完整类名，`--id` 全等匹配 `testId`，命中全部返回 |
 | `muse tap <@ref\|x,y>` | [点击一次](commands/tap.md)，Android 和 iOS 模拟器支持全屏坐标，引用支持 Android View、Compose、iOS UIKit、SwiftUI 和两端的 Flutter。必须持有设备锁 |
+| `muse doubletap <@ref\|x,y> [--interval N]` | [双击](commands/doubletap.md)，默认间隔 100 毫秒。目标、设备锁与选点规则同 `tap` |
 | `muse longpress <@ref\|x,y> [--duration N]` | [长按一次](commands/longpress.md)，默认 1000 毫秒。目标、设备锁与选点规则同 `tap` |
 | `muse swipe [@ref\|x,y] <方向> [--distance N] [--duration N]` | [沿手指方向滑动](commands/swipe.md)，默认从屏幕中心滑动半屏，持续 300 毫秒 |
 | `muse swipe x1,y1 x2,y2 [--duration N]` | 连接两个全屏坐标，支持斜线，需持有设备锁 |
@@ -59,7 +60,7 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 
 ### 输入失败回执
 
-`tap`、`longpress`、`swipe` 和 `key` 失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../GLOSSARY.md#ui-操作)。输入请求写入连接后，设备仍可能尚未收到输入。
+`tap`、`doubletap`、`longpress`、`swipe` 和 `key` 失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../GLOSSARY.md#ui-操作)。输入请求写入连接后，设备仍可能尚未收到输入。
 
 | 失败时机 | 错误码 | 回执 |
 |---|---|---|
@@ -70,18 +71,19 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 
 ### 基础 UI 操作设计
 
-Android 与 iOS 模拟器已实现 `tap`、`longpress`、`swipe` 和 `key`。引用操作按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表列出手势的可选观测设计，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。
+Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe` 和 `key`。引用操作按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表列出手势的可选观测设计，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。
 
 | 规划语法 | 行为 |
 |---|---|
 | `muse tap <目标> [--trace]` | 点击一次。 |
+| `muse doubletap <目标> [--interval N] [--trace]` | 在同一位置点击两次，默认间隔 100 毫秒。 |
 | `muse longpress <目标> [--duration N] [--trace]` | 长按，默认 1000 毫秒。 |
 | `muse swipe [目标] <方向> [--distance N] [--duration N] [--trace]` | 按手指移动方向滑动，方向为 `up`、`down`、`left`、`right`，默认 300 毫秒。 |
 | `muse swipe <x1,y1> <x2,y2> [--duration N] [--trace]` | 按给定起止坐标滑动，默认 300 毫秒。不能再指定方向或距离。 |
 
 **目标。** 使用 UI 节点引用（如 `@12`）或全屏坐标（如 `540,1200`）。页面引用和搜索参数 `--find`、`--id`、`--class`、`--exact` 不能直接传给操作命令。所有操作要求设备锁。按引用操作还需唯一确定 App 和 SDK 会话。坐标、无目标滑动和按键可仅指定设备锁，显式指定应用时仍核对前台归属。
 
-**定位。** `mused` 从当前完整快照解析引用并统一选点。点击、长按和按节点滑动共用几何来源。保留设备锁、连接和前台检查，比较采集与输入时的屏幕参数，结合可取得的系统占用区。按引用操作不触发重采或 SDK 实时定位。显式坐标保持原位置。
+**定位。** `mused` 从当前完整快照解析引用并统一选点。点击、双击、长按和按节点滑动共用几何来源。保留设备锁、连接和前台检查，比较采集与输入时的屏幕参数，结合可取得的系统占用区。按引用操作不触发重采或 SDK 实时定位。显式坐标保持原位置。
 
 **距离。** 省略起点时从屏幕中心滑动，指定坐标时保持原起点，指定节点时在当前可用区域内安排轨迹。`--distance` 默认 0.5。大于 0 且小于 1 的小数表示屏幕或节点可用区域沿该轴的比例，正整数表示 px。显式轨迹无法满足时返回 `INVALID_ARGS`，不静默缩短。
 
@@ -100,7 +102,7 @@ Android 与 iOS 模拟器已实现 `tap`、`longpress`、`swipe` 和 `key`。引
 
 **引用错误。** 页面引用返回 `INVALID_ARGS`，当前编号空间内找不到节点返回 `NOT_FOUND`，快照过期或连接已更换返回 `STALE_REF`，协议编号冲突返回 `PROTOCOL_MISMATCH`。控件复用后的[单个目标过期判定](https://github.com/MimicHunterZ/MobileUse/issues/55)仍在讨论。
 
-**触摸错误。** 完全位于视口外返回 `OFFSCREEN`，确认系统或窗口限制排空有效区域返回 `NOT_HITTABLE`，缺少可信定位依据返回 `UNSUPPORTED`。同一窗口的普通控件完全覆盖时，按[点击规则](commands/tap.md)在原有效区域发送一次。后续观测仅在确认无关的独立控件接收且目标动作未收到时返回 `TAP_MISSED`，不能只比较接收者与引用。注入完成且完整观测确认目标 App 未收到时返回 `NOT_DELIVERED`。证据缺失本身不触发这两种错误。
+**触摸错误。** 完全位于视口外返回 `OFFSCREEN`，确认系统或窗口限制排空有效区域返回 `NOT_HITTABLE`，缺少可信定位依据返回 `UNSUPPORTED`。同一窗口的普通控件完全覆盖时，按[点击规则](commands/tap.md)在原有效区域发送所请求的手势。后续观测仅在确认无关的独立控件接收且目标动作未收到时返回 `TAP_MISSED`，不能只比较接收者与引用。注入完成且完整观测确认目标 App 未收到时返回 `NOT_DELIVERED`。证据缺失本身不触发这两种错误。
 
 ### 其他规划命令
 
