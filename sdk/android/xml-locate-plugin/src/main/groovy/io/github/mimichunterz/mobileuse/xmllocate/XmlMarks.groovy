@@ -2,6 +2,7 @@ package io.github.mimichunterz.mobileuse.xmllocate
 
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
+import java.util.regex.Matcher
 import java.util.regex.Pattern
 import java.util.zip.CRC32
 import javax.xml.XMLConstants
@@ -52,25 +53,46 @@ final class XmlMarks {
     static void checkDeclarations(InputStream original, byte[] effective) {
         byte[] source = original.bytes
         if (Arrays.equals(source, effective)) return
-        if (openingLines(source) != openingLines(effective)) throw new IOException('Layout declarations moved during transformation')
+        def before = new OpeningTags(decode(source))
+        def after = new OpeningTags(decode(effective))
+        while (before.next()) {
+            if (!after.next() || before.line != after.line) throw new IOException('Layout declarations moved during transformation')
+        }
+        if (after.next()) throw new IOException('Layout declarations added during transformation')
     }
 
-    private static List<Integer> openingLines(byte[] source) {
-        def xml = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(source)).toString()
-        def tokens = TOKEN.matcher(xml)
-        def breaks = NEWLINE.matcher(xml)
-        boolean more = breaks.find()
+    private static final class OpeningTags {
+        private final String xml
+        private final Matcher tokens
+        private final Matcher breaks
+        private boolean more
         int line = 1
-        def lines = []
-        while (tokens.find()) {
-            if (xml.charAt(tokens.start() + 1) in ['/' as char, '!' as char, '?' as char]) continue
-            while (more && breaks.start() < tokens.start()) {
-                line++
-                more = breaks.find()
-            }
-            lines.add(line)
+
+        OpeningTags(String xml) {
+            this.xml = xml
+            tokens = TOKEN.matcher(xml)
+            breaks = NEWLINE.matcher(xml)
+            more = breaks.find()
         }
-        return lines
+
+        boolean next() {
+            while (tokens.find()) {
+                if (xml.charAt(tokens.start() + 1) in ['/' as char, '!' as char, '?' as char]) continue
+                while (more && breaks.start() < tokens.start()) {
+                    line++
+                    more = breaks.find()
+                }
+                return true
+            }
+            return false
+        }
+
+        String token() { tokens.group() }
+        int end() { tokens.end() }
+    }
+
+    private static String decode(byte[] source) {
+        return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(source)).toString()
     }
 
     private static Element parse(String raw) {
@@ -88,7 +110,7 @@ final class XmlMarks {
     }
 
     static byte[] mark(byte[] source, String origin, String owner, String path, String apkPath) {
-        String raw = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(source)).toString()
+        String raw = decode(source)
         if (raw.contains('@{') || raw.contains('@={') || raw.contains(ID)) return null
         Element root = parse(raw)
         if (root.lookupNamespaceURI('android') != NS) return null
@@ -100,33 +122,25 @@ final class XmlMarks {
             it.lookupNamespaceURI('android') != NS || (0..<it.attributes.length).any { index -> it.attributes.item(index).nodeValue.contains('@{') || it.attributes.item(index).nodeValue.contains('@={') } ||
             it.getAttributeNS(NS, 'tag') ==~ /layout(?:-[^\/]+)?\/.+_[0-9]+/ }) return null
 
-        def matcher = TOKEN.matcher(raw)
+        def tags = new OpeningTags(raw)
         def edited = new StringBuilder(raw.length())
         int copied = 0
-        def breaks = NEWLINE.matcher(raw)
-        boolean more = breaks.find()
         int elementIndex = 0
-        int line = 1
         def encoder = Base64.urlEncoder.withoutPadding()
         String packed = [encoder.encodeToString(owner.getBytes(StandardCharsets.UTF_8)),
                          encoder.encodeToString(path.getBytes(StandardCharsets.UTF_8))].join('|')
-        while (matcher.find()) {
-            String token = matcher.group()
-            if (token.startsWith('</') || token.startsWith('<!') || token.startsWith('<?')) continue
+        while (tags.next()) {
+            String token = tags.token()
             if (elementIndex == ordered.size()) return null
             def el = ordered[elementIndex++]
             def actualName = token.substring(1).takeWhile { !(it in [' ', '\r', '\n', '\t', '/', '>']) }
             if (actualName != el.tagName) return null
-            while (more && breaks.start() < matcher.start()) {
-                line++
-                more = breaks.find()
-            }
             if (DIRECTIVES.contains(el.tagName)) continue
-            String payload = "MUSE_XML_2|${origin}|${apkPath}|${packed}|${line}"
+            String payload = "MUSE_XML_2|${origin}|${apkPath}|${packed}|${tags.line}"
             def crc = new CRC32()
             crc.update(payload.getBytes(StandardCharsets.UTF_8))
             String tag = "<tag android:id=\"@id/${ID}\" android:value=\"${payload}|${crc.value}\"/>"
-            int end = matcher.end()
+            int end = tags.end()
             boolean empty = token.endsWith('/>')
             edited.append(raw, copied, empty ? end - 2 : end)
             if (empty) edited.append('>')

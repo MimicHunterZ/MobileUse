@@ -7,6 +7,7 @@ import { checkJson, checkSnapshotView, type JsonView } from "@mimichunterz/mobil
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { parse } from "yaml";
 import { createMuse } from "../shared/cli.ts";
+import { flatten, requireNode } from "../shared/nodes.ts";
 import { loadScenarios } from "../shared/scenarios.ts";
 import { app, device, install, ios, shell, simctl, via } from "./build.ts";
 import { captureFlutterTree } from "./wait.ts";
@@ -19,7 +20,7 @@ let file: string;
 
 beforeAll(() => {
   install();
-  muse = createMuse();
+  muse = createMuse(ios ? {} : { android: { device, app } });
   muse.env.MUSE_LOCK = muse("lock", "-d", device).lockId;
 }, 600000);
 afterEach(async () => {
@@ -96,13 +97,7 @@ export function read() {
     : shell("run-as", app, "cat", file);
   return data ? data.split("\n") : [];
 }
-export function flatten(roots: RawNode[]): RawNode[] {
-  return roots.flatMap((n) => [n, ...flatten(n.children ?? [])]);
-}
-export function requireNode(node: RawNode | undefined, name: string) {
-  if (!node) throw new Error(`Missing ${name}`);
-  return node;
-}
+export { flatten, requireNode };
 export function oneNode(nodes: RawNode[], name: string) {
   expect(nodes, name).toHaveLength(1);
   return requireNode(nodes[0], name);

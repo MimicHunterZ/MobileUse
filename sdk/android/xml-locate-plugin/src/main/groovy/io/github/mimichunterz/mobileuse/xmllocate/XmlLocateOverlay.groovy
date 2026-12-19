@@ -3,14 +3,12 @@ package io.github.mimichunterz.mobileuse.xmllocate
 import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 import javax.inject.Inject
 import org.gradle.api.BuildCancelledException
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.artifacts.ArtifactCollection
-import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.FileSystemOperations
@@ -40,36 +38,6 @@ abstract class XmlLocateOverlay extends DefaultTask {
     @OutputDirectory abstract DirectoryProperty getOutputDirectory()
     @Inject abstract ExecOperations getExecution()
     @Inject abstract FileSystemOperations getFiles()
-
-    @groovy.transform.Immutable
-    static class Candidate {
-        String origin
-        String owner
-        String path
-        File effective
-        File archive
-
-        byte[] marked(String apk) {
-            byte[] xml = effective.bytes
-            if (archive != null) {
-                new ZipFile(archive).withCloseable { aar ->
-                    def entry = aar.getEntry(path)
-                    if (entry == null) throw new IOException("Missing original layout $path")
-                    aar.getInputStream(entry).withCloseable { input ->
-                        XmlMarks.checkDeclarations(input, xml)
-                    }
-                }
-            }
-            return XmlMarks.mark(xml, origin, owner, path, apk)
-        }
-    }
-
-    static boolean resourceXml(String path) {
-        return path ==~ /res\/(?!raw(?:-|\/))[^\/]+\/[^\/]+\.xml/
-    }
-
-    static boolean supported(String path) { path ==~ /res\/layout(?:-land|-port)?\/[a-z][a-z0-9_]*\.xml/ }
-    static boolean normalizedCollision(String path) { path ==~ /res\/layout(?:-land|-port)?-v1\/[a-z][a-z0-9_]*\.xml/ }
 
     @TaskAction void buildOverlay() {
         File output = outputDirectory.get().asFile
@@ -102,9 +70,11 @@ abstract class XmlLocateOverlay extends DefaultTask {
         File dir = new File(temporaryDir, 'compile')
         files.delete { delete dir }
         if (!dir.mkdirs()) throw new IOException("Unable to create ${dir}")
-        Map inputs
-        try { inputs = scanInputs() }
-        catch (SAXException | IOException unknownResource) {
+        Map<String, XmlLayoutSources.Candidate> inputs
+        try {
+            inputs = new XmlLayoutSources().select(moduleDirectory.get().asFile, projectOwner.get(),
+                sourceLayers.get(), artifactCollection, expandedArtifacts, localArtifactInputs.files)
+        } catch (SAXException | IOException unknownResource) {
             logger.info('MobileUse XML locate: unknown XML declarations; leaving resources unchanged')
             return
         }
@@ -112,12 +82,9 @@ abstract class XmlLocateOverlay extends DefaultTask {
         TreeMap<String, File> compiled = new TreeMap<>()
         for (def entry : inputs.entrySet()) {
             String apk = entry.key
-            List candidates = entry.value
-            if (candidates.size() != 1 || candidates[0] == null) continue
-            Candidate one = candidates[0]
             byte[] tagged
             try {
-                tagged = one.marked(apk)
+                tagged = entry.value.marked(apk)
             } catch (SAXException | IOException ex) {
                 logger.info("MobileUse XML locate: skipped ${apk}: ${ex.class.simpleName}")
                 continue
@@ -178,76 +145,5 @@ abstract class XmlLocateOverlay extends DefaultTask {
         }
         compiled[flat[0].name] = flat[0]
         return true
-    }
-
-    private Map<String, List> scanInputs() {
-        def project = [:]
-        def dependency = [:]
-        def blocked = [] as Set
-        def aliases = [] as Set
-        def root = moduleDirectory.get().asFile.canonicalFile.toPath()
-        sourceLayers.get().each { String roots ->
-            def layer = [:].withDefault { [] }
-            roots.readLines().each { String path ->
-                File res = new File(path)
-                res.listFiles()?.findAll { it.isDirectory() }?.each { folder ->
-                    folder.listFiles()?.findAll { it.isFile() && it.name.endsWith('.xml') }?.each { f ->
-                        def apk = "res/${folder.name}/${f.name}".toString()
-                        if (!XmlLocateOverlay.resourceXml(apk)) return
-                        f.withInputStream {
-                            XmlMarks.recordDeclarations(it, folder.name == 'values' || folder.name.startsWith('values-'), aliases, blocked)
-                        }
-                        if (XmlLocateOverlay.normalizedCollision(apk)) blocked.add(apk.replace('-v1/', '/'))
-                        if (!XmlLocateOverlay.supported(apk)) return
-                        def canonical = f.canonicalFile.toPath()
-                        def own = canonical.startsWith(root)
-                        layer[apk].add(own ? new Candidate('project', projectOwner.get(),
-                            root.relativize(canonical).toString().replace(File.separator, '/'), f, null) : null)
-                    }
-                }
-            }
-            layer.each { k, choices -> if (!project.containsKey(k)) project[k] = choices }
-        }
-        def expanded = expandedArtifacts.artifacts.groupBy { it.id.componentIdentifier }
-        def archives = [:]
-        artifactCollection.artifacts.each { artifact ->
-            def id = artifact.id.componentIdentifier
-            def matches = expanded[id]
-            if (id instanceof ModuleComponentIdentifier && matches?.size() == 1) {
-                archives[artifact.file.canonicalFile] = [owner: "${id.group}:${id.module}:${id.version}".toString(), root: matches.first().file]
-            } else {
-                archives[artifact.file.canonicalFile] = null
-            }
-        }
-        localArtifactInputs.files.each { file -> archives.putIfAbsent(file.canonicalFile, null) }
-        archives.each { File file, library ->
-            if (!file.name.endsWith('.aar')) {
-                if (!file.name.endsWith('.jar')) throw new IOException('Unknown Android dependency archive type')
-                return
-            }
-            new ZipFile(file).withCloseable { aar ->
-                def symbols = aar.getEntry('R.txt')
-                if (symbols != null) {
-                    aar.getInputStream(symbols).withReader('UTF-8') { reader ->
-                        if (reader.iterator().any { it.contains(XmlMarks.ID) }) blocked.add(XmlMarks.ID)
-                    }
-                }
-                aar.entries().each { entry ->
-                    String path = entry.name
-                    if (!XmlLocateOverlay.resourceXml(path)) return
-                    aar.getInputStream(entry).withCloseable {
-                        XmlMarks.recordDeclarations(it, path ==~ /res\/values(?:-[^\/]+)?\/[^\/]+\.xml/, aliases, blocked)
-                    }
-                    if (XmlLocateOverlay.normalizedCollision(path)) blocked.add(path.replace('-v1/', '/'))
-                    if (!XmlLocateOverlay.supported(path) || project.containsKey(path)) return
-                    File effective = library == null ? null : new File(library.root, path)
-                    def candidate = effective?.isFile() ? new Candidate('aar', library.owner, path, effective, file) : null
-                    dependency.computeIfAbsent(path) { [] }.add(candidate)
-                }
-            }
-        }
-        if (blocked.contains(XmlMarks.ID)) return [:]
-        def selected = dependency + project
-        return selected.findAll { key, ignored -> !blocked.contains(key) && !aliases.contains(key.substring(key.lastIndexOf('/') + 1, key.length() - 4)) }
     }
 }

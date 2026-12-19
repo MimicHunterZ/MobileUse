@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeAll, expect, it } from "vitest";
+import { apk, buildLocate, locateDirectory } from "./build-locate.ts";
+
 const KEY = "mobileuse_locate_xml_source";
 const MARKER = "MUSE_XML_2|";
 const LAYOUT = /^res\/layout(?:-[^/]+)?\/[^/]+\.xml$/;
@@ -71,13 +76,12 @@ function withoutMarks(lines: string[], file: string) {
   return { output, count };
 }
 
-export function checkPackagedXml(aapt: string, baseline: string, tagged: string, release: string) {
+function compareDebug(aapt: string, baseline: string, tagged: string, mode: "marked" | "reserved") {
   const before = resources(aapt, baseline);
   const after = resources(aapt, tagged);
-  const releaseIds = resources(aapt, release);
+
   assert.deepEqual(new Set(after.values()), new Set([...before.values(), `id/${KEY}`]));
-  assert(!new Set(before.values()).has(`id/${KEY}`));
-  assert(!new Set(releaseIds.values()).has(`id/${KEY}`));
+  assert.equal(new Set(before.values()).has(`id/${KEY}`), mode === "reserved");
   assert.deepEqual(
     tree(aapt, baseline, "AndroidManifest.xml", before),
     tree(aapt, tagged, "AndroidManifest.xml", after),
@@ -92,11 +96,73 @@ export function checkPackagedXml(aapt: string, baseline: string, tagged: string,
       return [name, translated.count];
     }),
   );
-  assert(
-    Object.values(marks).some((count) => count > 0),
-    "Tagged XML missing from Debug APK",
-  );
-  for (const name of layouts(release))
-    assert(!tree(aapt, release, name, releaseIds).some((line) => line.includes(MARKER)));
-  return { manifestEquivalent: true, layouts: marks, releaseUnmarked: true };
+  return marks;
+}
+
+export function packagedXmlTests() {
+  let aapt: string;
+  beforeAll(() => {
+    aapt = buildLocate();
+  });
+  const layout = (kind: string, path: string) => dump(aapt, "xmltree", apk(kind), path);
+
+  it("preserves Debug layouts, Jetifier classes and the Manifest and leaves Release unmarked", () => {
+    const marks = compareDebug(aapt, apk("baseline"), apk("tagged"), "marked");
+    const legacy = "res/layout/legacy.xml";
+    expect(layout("baseline", legacy)).toContain("E: androidx.core.widget.NestedScrollView");
+    expect(layout("tagged", legacy)).toContain(`${MARKER}aar|${legacy}|`);
+    const release = apk("release");
+    const releaseIds = resources(aapt, release);
+    expect([...releaseIds.values()]).not.toContain(`id/${KEY}`);
+    for (const name of layouts(release)) expect(layout("release", name)).not.toContain(MARKER);
+    writeFileSync(
+      join(locateDirectory(), "apk-equivalence.json"),
+      JSON.stringify({
+        manifestEquivalent: true,
+        layouts: marks,
+        releaseUnmarked: true,
+      }),
+    );
+  });
+
+  it("marks the selected app, landscape and generated layouts and avoids uncertain sources", () => {
+    for (const [file, text, source] of [
+      ["layout/owned", "App winner", "src/main/res/layout/owned.xml"],
+      ["layout-land/owned", "Landscape winner", "src/main/res/layout-land/owned.xml"],
+      [
+        "layout/generated",
+        "Generated winner",
+        "build/generated/res/generateFixtureLayout/layout/generated.xml",
+      ],
+    ] as const) {
+      const path = `res/${file}.xml`;
+      const xml = layout("tagged", path);
+      expect(xml).toContain(text);
+      const encoded = xml.split(`${MARKER}project|${path}|`)[1]?.split("|")[1];
+      assert(encoded, `Missing project marker: ${path}`);
+      expect(Buffer.from(encoded, "base64url").toString()).toBe(source);
+    }
+    for (const file of ["layout/ambiguous", "layout-night-v8/owned"]) {
+      expect(layout("tagged", `res/${file}.xml`)).not.toContain(MARKER);
+    }
+  });
+
+  it("removes obsolete resources after renaming and deleting a large layout without clean", () => {
+    for (const [kind, name] of [
+      ["before", "before_rename"],
+      ["renamed", "after_rename"],
+    ] as const) {
+      const path = `res/layout/${name}.xml`;
+      expect(layout(kind, path)).toContain(`${MARKER}project|${path}|`);
+    }
+    expect([...resources(aapt, apk("renamed")).values()]).not.toContain("layout/before_rename");
+    const deleted = [...resources(aapt, apk("tagged")).values()];
+    for (const name of ["before_rename", "after_rename"])
+      expect(deleted).not.toContain(`layout/${name}`);
+  });
+
+  it("leaves the entire Debug variant unchanged when the app declares the reserved ID", () => {
+    const marks = compareDebug(aapt, apk("reserved-baseline"), apk("reserved"), "reserved");
+    expect(new Set(Object.values(marks))).toEqual(new Set([0]));
+  });
 }

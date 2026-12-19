@@ -2,6 +2,7 @@ package io.github.mimichunterz.mobileuse.e2e.locate;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -15,6 +16,8 @@ public final class LocateFixtureActivity extends Activity {
         if (!"retained".equals(business.getTag(R.id.business_key))) {
             throw new AssertionError("Business tag was lost");
         }
+        business.setOnClickListener(view -> Log.i("LocateFixture",
+            "click " + view.getTag() + " " + view.getTag(R.id.business_key)));
         if (getIntent().getBooleanExtra("corruptMarker", false)) {
             View declared = root.findViewById(R.id.locate_xml_label);
             int key = getResources().getIdentifier("mobileuse_locate_xml_source", "id", getPackageName());

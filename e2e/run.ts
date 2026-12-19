@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { locateToolchain } from "./android/build-locate.ts";
 import { buildCli } from "./shared/build.ts";
 import { loadScenarios } from "./shared/scenarios.ts";
 
@@ -128,7 +129,7 @@ async function main() {
   const selected =
     suite !== undefined
       ? [suite]
-      : allSuites.filter((name) => values.full || !standalone.has(name));
+      : allSuites.filter((name) => name !== "locate-apk" && (values.full || !standalone.has(name)));
   assert(
     selected.length && selected.every((name) => allSuites.includes(name)),
     `Available suites: ${allSuites.join(", ")}`,
@@ -148,7 +149,7 @@ async function main() {
     : undefined;
   if (needsPair) assert(second, "Specify --second-device UDID");
   if (isolation) assert(android, "Specify --android-device SERIAL for isolation");
-  const offline = selected.every((name) => name === "release");
+  const offline = selected.every((name) => name === "release" || name === "locate-apk");
   const online = offline ? [] : devices(platform);
   const device = offline
     ? undefined
@@ -189,6 +190,10 @@ async function main() {
         android,
         selected,
         args,
+        xmlLocate:
+          app === "android" && selected.some((name) => name === "locate" || name === "locate-apk")
+            ? locateToolchain()
+            : undefined,
         revision: output("git", "rev-parse", "HEAD"),
       },
       null,

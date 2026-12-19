@@ -265,7 +265,7 @@ async function rotate(muse: Muse, helperPath: string, host: Host, other: Host, f
   }
 }
 export async function tap(command: string[], helper: string) {
-  const muse = createMuse(command),
+  const muse = createMuse({ command }),
     active = new Map<string, string>();
   try {
     for (const name of ["node", "xcrun"]) symlinkSync(output("which", name), join(muse.home, name));

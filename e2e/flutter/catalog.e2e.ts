@@ -506,7 +506,23 @@ testScene("rebuild", async (entry) => {
     "restart button",
   );
 
+  const secondary = oneNode(
+    nodes.filter((n) => n.text === "dual-B"),
+    "second engine",
+  );
+  const locate = (node: RawNode) => JSON.parse(muse.raw("locate", `@${node.id}`, ...target).stdout);
+  const mounted = { ok: true, data: { snapshotId, location: { kind: "unavailable" } } };
+  if (!ios) expect(locate(secondary)).toMatchObject(mounted);
   tapNode(primary);
+  if (!ios) {
+    await expect
+      .poll(() => locate(secondary))
+      .toMatchObject({
+        ok: false,
+        error: { code: "STALE_REF" },
+      });
+    expect(locate(primary)).toMatchObject(mounted);
+  }
   const refresh = () => JSON.parse(muse.raw("tree", "--format", "json", ...target).stdout);
   let pending: unknown;
   await expect

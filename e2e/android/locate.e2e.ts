@@ -1,42 +1,35 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMuse, type Muse, ROOT } from "../shared/cli.ts";
-import { runDirectory } from "../shared/run.ts";
+import { apk } from "./build-locate.ts";
 import { fullSnapshot, launch, museJson, openScene, setupDemo } from "./demo.ts";
-import {
-  adb,
-  device,
-  flatten,
-  forwardList,
-  requireNode,
-  scopeAdbToApp,
-  startActivity,
-} from "./device.ts";
-import { checkPackagedXml } from "./packaged-xml.ts";
+import { adb, device, flatten, forwardList, requireNode, startActivity } from "./device.ts";
+import { packagedXmlTests } from "./packaged-xml.ts";
+
+beforeAll(() => {
+  const socket = `localabstract:mobileuse_e2e_${process.pid}`;
+  const port = adb(device, "forward", "tcp:0", socket).trim();
+  const row = `${device} tcp:${port} ${socket}`;
+  return () => {
+    const remaining = forwardList();
+    if (remaining.includes(row)) adb(device, "forward", "--remove", `tcp:${port}`);
+    expect(remaining, "A test daemon removed another session's forward").toContain(row);
+  };
+});
 
 describe("Android XML locate", () => {
   const app = "io.github.mimichunterz.mobileuse.e2e.locate";
-  const directory = () => join(runDirectory(), "xml-locate");
-  const apk = (kind: string) => join(directory(), `${kind}.apk`);
+  packagedXmlTests();
   let cli: Muse;
-  let installed = false;
-  let otherForwards: string[];
+  let installed: "baseline" | "tagged" | undefined;
   let api: number;
-  let aapt: string;
 
   beforeAll(() => {
     const packages = adb(device, "shell", "pm", "list", "packages", app).split(/\r?\n/);
     expect(packages).not.toContain(`package:${app}`);
-    execFileSync("bash", [join(ROOT, "e2e/android/build-locate.sh"), directory()], {
-      stdio: "inherit",
-    });
-    aapt = readFileSync(join(directory(), "aapt.txt"), "utf8").trim();
     api = Number(adb(device, "shell", "getprop", "ro.build.version.sdk").trim());
-    otherForwards = forwardList();
-    cli = createMuse();
-    scopeAdbToApp(cli, app);
+    cli = createMuse({ android: { device, app } });
     cli.env.MUSE_DEVICE = device;
     cli.env.MUSE_APP = app;
     cli.env.MUSE_LOCK = cli("lock", "-d", device, "--note", "android XML locate e2e").lockId;
@@ -53,29 +46,43 @@ describe("Android XML locate", () => {
       }
     } finally {
       if (installed) adb(device, "uninstall", app);
-      if (otherForwards) {
-        const remaining = forwardList();
-        for (const row of otherForwards) expect(remaining).toContain(row);
-      }
     }
   });
 
   async function load(kind: "baseline" | "tagged", ...extras: string[]) {
-    const answer = adb(device, "install", "-r", apk(kind));
-    installed = true;
-    expect(answer).toContain("Success");
+    if (installed !== kind) {
+      const answer = adb(device, "install", "-r", apk(kind));
+      installed = kind;
+      expect(answer).toContain("Success");
+    }
     adb(device, "shell", "am", "force-stop", app);
     await startActivity(cli, app, ".LocateFixtureActivity", ...extras);
     const snap = cli("tree", "--full", "--format", "json");
     const nodes = flatten(snap.tree);
+    const byText = (text: string) =>
+      requireNode(
+        nodes.find((n) => n.text === text || n.label === text),
+        text,
+      );
     return {
       snap,
+      async checkClick() {
+        const node = byText("Business tag");
+        expect(node.actions).toContain("click");
+        const pid = adb(device, "shell", "pidof", app).trim();
+        const clicks = () =>
+          adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "LocateFixture:I")
+            .split(/\r?\n/)
+            .filter((line) => line.startsWith("click "));
+        const before = clicks();
+        expect(cli("tap", `@${node.id}`)).toMatchObject({
+          delivery: "sent",
+          snapshotId: snap.snapshotId,
+        });
+        await expect.poll(clicks).toEqual([...before, "click business retained"]);
+      },
       see(text: string) {
-        const node = requireNode(
-          nodes.find((n) => n.text === text || n.label === text),
-          text,
-        );
-        const ref = `@${node.id}`;
+        const ref = `@${byText(text).id}`;
         const data = cli("locate", ref);
         expect(data).toMatchObject({ ref, snapshotId: snap.snapshotId });
         return data.location;
@@ -99,13 +106,8 @@ describe("Android XML locate", () => {
     });
   }
 
-  it("preserves effective Debug resources and keeps Release unmarked", () => {
-    const evidence = checkPackagedXml(aapt, apk("baseline"), apk("tagged"), apk("release"));
-    writeFileSync(join(directory(), "apk-equivalence.json"), JSON.stringify(evidence));
-  });
-
   it("uses only platform evidence without a marker and rejects an old reference", async () => {
-    const { snap, see } = await load("baseline");
+    const { snap, see, checkClick } = await load("baseline");
     expect(see("Created in code")).toMatchObject({ kind: "unavailable" });
     expectSystem(see("XML declaration"), "locate_fixture", 4);
     expectSystem(see("Business tag"), "locate_fixture");
@@ -114,6 +116,13 @@ describe("Android XML locate", () => {
     expectSystem(see("Included root"), "locate_included");
     expectSystem(see("Included child"), "locate_included", 5);
     expectSystem(see("Merged child"), "locate_merged", 3);
+    await checkClick();
+    const previousLock = cli.env.MUSE_LOCK;
+    cli("unlock");
+    delete cli.env.MUSE_LOCK;
+    cli.env.MUSE_LOCK = cli("lock", "-d", device).lockId;
+    expect(cli.env.MUSE_LOCK).not.toBe(previousLock);
+    expectSystem(see("XML declaration"), "locate_fixture", 4);
     const obsolete = `@${flatten(snap.tree)[0]?.id}`;
     const next = cli("tree", "--full", "--format", "json");
     expect(next.snapshotId).not.toBe(snap.snapshotId);
@@ -122,7 +131,7 @@ describe("Android XML locate", () => {
   });
 
   it("returns exact original XML lines from actual Debug View tags", async () => {
-    const { see } = await load("tagged");
+    const { see, checkClick } = await load("tagged");
     expect(see("Legacy scroll")).toEqual({
       kind: "xmlSource",
       resource: declaration("legacy"),
@@ -150,6 +159,7 @@ describe("Android XML locate", () => {
       });
     }
     expect(see("Created in code")).toMatchObject({ kind: "unavailable" });
+    await checkClick();
   });
 
   it("falls back for a real tag corrupted after View inflation", async () => {

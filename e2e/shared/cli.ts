@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
+import { resolveMusePaths } from "@mimichunterz/mobileuse-mused/client";
 import { checkSnapshot } from "@mimichunterz/mobileuse-snapshot-test";
 import { parse } from "yaml";
 
@@ -15,13 +24,49 @@ function treeFormat(args: string[]) {
   return args.find((arg) => arg.startsWith("--format="))?.slice("--format=".length);
 }
 
-export function createMuse(command = [process.execPath, CLI]) {
+type AndroidTarget = { device: string; app: string };
+
+function scopeAdb(env: NodeJS.ProcessEnv, home: string, target?: AndroidTarget) {
+  const which = spawnSync("which", ["adb"], { encoding: "utf8" });
+  if (which.status === 1 && !target) return;
+  assert(which.status === 0, "adb is required for Android tests");
+  const executable = realpathSync(which.stdout.trim());
+  const shim = join(home, "bin");
+  const ports = join(home, "adb-ports");
+  mkdirSync(shim);
+  mkdirSync(ports);
+  const script = join(shim, "adb");
+  copyFileSync(join(import.meta.dirname, "scoped-adb.mjs"), script);
+  chmodSync(script, 0o755);
+  Object.assign(env, {
+    PATH: `${shim}:${env.PATH}`,
+    MUSE_E2E_REAL_ADB: executable,
+    MUSE_E2E_SCOPED_DEVICE: target?.device,
+    MUSE_E2E_SCOPED_APP: target?.app,
+    MUSE_E2E_SCOPED_PORTS: ports,
+  });
+}
+
+export function createMuse({
+  command = [process.execPath, CLI],
+  android,
+}: {
+  command?: string[];
+  android?: AndroidTarget;
+} = {}) {
   const [executable, ...prefix] = command;
   assert(executable, "Missing muse executable");
   // Keep the daemon's Unix socket path short even when the checkout is deeply nested.
   const home = mkdtempSync("/tmp/muse-e2e-");
   const env: NodeJS.ProcessEnv = { ...process.env, MUSE_HOME: home };
   for (const key of ["MUSE_DEVICE", "MUSE_APP", "MUSE_LOCK"]) delete env[key];
+
+  try {
+    scopeAdb(env, home, android);
+  } catch (error) {
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
 
   function raw(...args: string[]) {
     const result = spawnSync(executable as string, [...prefix, ...args], {
@@ -61,7 +106,19 @@ export function createMuse(command = [process.execPath, CLI]) {
       }),
     close() {
       try {
-        invoke(0, ["daemon", "stop"]);
+        const { stopping } = invoke(0, ["daemon", "stop"]);
+        // The daemon acknowledges stop before cleaning up its forwards and removing its PID file.
+        const { pidPath } = resolveMusePaths(home);
+        const deadline = performance.now() + 30000;
+        const pause = new Int32Array(new SharedArrayBuffer(4));
+        while (stopping && existsSync(pidPath)) {
+          assert(performance.now() < deadline, `Daemon did not stop: ${pidPath}`);
+          Atomics.wait(pause, 0, 0, 20);
+        }
+        if (android) {
+          const owned = execFileSync("adb", ["forward", "--list"], { env, encoding: "utf8" });
+          assert.equal(owned.trim(), "", "E2E daemon leaked adb forwards");
+        }
       } finally {
         rmSync(home, { recursive: true, force: true });
       }

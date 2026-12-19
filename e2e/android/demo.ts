@@ -65,7 +65,7 @@ export function setupDemo() {
       adb(device, "shell", "am", "force-stop", APP_ID);
       adb(device, "install", "-r", APK);
     });
-    cli = createMuse();
+    cli = createMuse({ android: { device, app: APP_ID } });
     cli.env.MUSE_LOCK = cli("lock", "-d", device, "--note", "android e2e").lockId;
   }, 600_000);
   afterAll(() => {

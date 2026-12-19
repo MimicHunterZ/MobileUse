@@ -40,3 +40,21 @@ tasks.register("writeLocateToolchain") {
         }
     }
 }
+
+abstract class GenerateLayout : DefaultTask() {
+    @get:OutputDirectory abstract val res: DirectoryProperty
+
+    @TaskAction fun generate() {
+        res.file("layout/generated.xml").get().asFile.apply {
+            parentFile.mkdirs()
+            writeText("""<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="Generated winner" />""")
+        }
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    val generator = tasks.register<GenerateLayout>("generateFixtureLayout")
+    variant.sources.res!!.addGeneratedSourceDirectory(generator, GenerateLayout::res)
+}

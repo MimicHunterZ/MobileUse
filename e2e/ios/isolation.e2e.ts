@@ -53,7 +53,7 @@ test("device discovery, queue and snapshot isolation across iOS and Android", as
     replacement = product("SwiftUI");
   const demo = "io.github.mimichunterz.mobileuse.demo";
   const active: string[] = [];
-  const muse = createMuse();
+  const muse = createMuse({ android: { device: android, app: demo } });
   const locks = new Map<string, string>();
   function start(device: string) {
     sim("install", device, app);
