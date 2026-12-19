@@ -391,7 +391,12 @@ export const InputErrorDataSchema = Type.Union(
     }),
     Type.Object({
       delivery: Type.Literal("unknown"),
-      release: Type.Union([Type.Literal("confirmed"), Type.Literal("unknown")]),
+      release: Type.Literal("unknown"),
+      completedTaps: Type.Optional(Type.Literal(1)),
+    }),
+    Type.Object({
+      delivery: Type.Literal("unknown"),
+      release: Type.Literal("confirmed"),
       completedTaps: Type.Optional(Type.Union([Type.Literal(1), Type.Literal(2)])),
     }),
   ],

@@ -130,39 +130,49 @@ static void stopAfterRelease(int signum) {
     stopping = signum;
 }
 
-static BOOL finishPress(id client, void *up, dispatch_time_t deadline, BOOL pressed, BOOL complete) {
+typedef enum { PressFailed, PressComplete, PressInterrupted } PressResult;
+
+static PressResult finishPress(id client, void *up, dispatch_time_t deadline, BOOL pressed, BOOL complete) {
     dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
-    if (!up || !sendEvent(client, up, MAX(deadline, cleanup))) return NO;
+    if (!up || !sendEvent(client, up, MAX(deadline, cleanup))) return PressFailed;
     signal(SIGTERM, SIG_DFL);
     if (!pressed) {
         puts("failed_released");
-        return NO;
+        return PressFailed;
     }
-    puts(complete ? "sent" : "released");
-    return !stopping;
+    return complete && !stopping ? PressComplete : PressInterrupted;
 }
 
-static BOOL pressKey(id client, ButtonBuilder button, KeyboardBuilder keyboard,
-                     const char *key, dispatch_time_t deadline) {
+static PressResult pressKey(id client, ButtonBuilder button, KeyboardBuilder keyboard,
+                            const char *key, dispatch_time_t deadline) {
     int usage = 0;
     if (strcmp(key, "ENTER") == 0) usage = kHIDUsage_KeyboardReturnOrEnter;
     else if (strcmp(key, "DELETE") == 0) usage = kHIDUsage_KeyboardDeleteOrBackspace;
-    else if (strcmp(key, "HOME") != 0) return unavailable(@"Unknown key");
-    if (usage ? !keyboard : !button) return unavailable(@"Missing key builder");
+    else if (strcmp(key, "HOME") != 0) {
+        unavailable(@"Unknown key");
+        return PressFailed;
+    }
+    if (usage ? !keyboard : !button) {
+        unavailable(@"Missing key builder");
+        return PressFailed;
+    }
     void *down = usage ? keyboard(usage, 1) : button(0, 1, 0x33);
-    if (!down) return unavailable(@"Cannot construct key down");
+    if (!down) {
+        unavailable(@"Cannot construct key down");
+        return PressFailed;
+    }
     signal(SIGTERM, stopAfterRelease);
     BOOL pressed = sendEvent(client, down, deadline);
     void *up = usage ? keyboard(usage, 2) : button(0, 2, 0x33);
     return finishPress(client, up, deadline, pressed, YES);
 }
 
-static BOOL pressGesture(id client, TouchBuilder touch, NSDate *boot, Viewport screen,
-                         CGPoint from, CGPoint to, int durationMs, double deadlineMs,
-                         dispatch_time_t deadline, struct pollfd *input) {
+static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Viewport screen,
+                                CGPoint from, CGPoint to, int durationMs, double deadlineMs,
+                                dispatch_time_t deadline, struct pollfd *input) {
     CGPoint point = normalizedPoint(screen, from.x, from.y);
     void *down = touch(&point, NULL, 0x32, NSEventTypeLeftMouseDown, CGSizeMake(1, 1), 0);
-    if (!down) return NO;
+    if (!down) return PressFailed;
     // A timed-out caller may terminate the helper between down and up.
     signal(SIGTERM, stopAfterRelease);
     BOOL pressed = sendEvent(client, down, deadline);
@@ -195,6 +205,20 @@ static BOOL pressGesture(id client, TouchBuilder touch, NSDate *boot, Viewport s
     }
     void *up = touch(&point, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
     return finishPress(client, up, deadline, pressed, complete);
+}
+
+static void reportPress(PressResult result, int index, int count) {
+    if (result == PressFailed) return;
+    if (count > 1) printf("tap %d\n", index);
+    if (result == PressInterrupted) puts("released");
+    else if (index == count) puts("sent");
+}
+
+static BOOL waitForInterval(struct pollfd *input, int intervalMs, double deadlineMs) {
+    double remaining = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
+    if (remaining <= 0 || poll(input, 1, (int)ceil(MIN(intervalMs, remaining))) != 0 ||
+        NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs) return NO;
+    return YES;
 }
 
 static BOOL serve(NSString *developer, NSUUID *udid) {
@@ -264,7 +288,7 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
         }
         Viewport expected;
         double x = 0, y = 0, deadlineMs, endX = 0, endY = 0;
-        int durationMs = 0;
+        int durationMs = 0, intervalMs = 0;
         char name[sizeof("DELETE")];
         if (!client || ![boot isEqual:[device lastBootedAt]]) {
             puts("changed");
@@ -273,8 +297,15 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
         if (key) {
             if (sscanf(line, "key %6s %lf", name, &deadlineMs) != 2) return NO;
         } else {
-            if (sscanf(line, "press %lf %lf %u %lf %lf %lf %d %lf %lf", &expected.width, &expected.height,
-                       &expected.rotation, &x, &y, &deadlineMs, &durationMs, &endX, &endY) != 9 || durationMs <= 0) return NO;
+            if (strncmp(line, "doubletap ", 10) == 0) {
+                if (sscanf(line, "doubletap %lf %lf %u %lf %lf %lf %d %d", &expected.width, &expected.height,
+                           &expected.rotation, &x, &y, &deadlineMs, &durationMs, &intervalMs) != 8 ||
+                    durationMs <= 0 || intervalMs <= 0) return NO;
+                endX = x;
+                endY = y;
+            } else if (sscanf(line, "press %lf %lf %u %lf %lf %lf %d %lf %lf", &expected.width, &expected.height,
+                              &expected.rotation, &x, &y, &deadlineMs, &durationMs, &endX, &endY) != 9 ||
+                       durationMs <= 0) return NO;
             if (expected.width != screen.width || expected.height != screen.height || expected.rotation != screen.rotation ||
                 !(x >= 0 && y >= 0 && x < screen.width && y < screen.height &&
                   endX >= 0 && endY >= 0 && endX < screen.width && endY < screen.height)) {
@@ -290,11 +321,38 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
         }
         dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC));
         if (key) {
-            if (!pressKey(client, button, keyboard, name, deadline)) return NO;
+            PressResult result = pressKey(client, button, keyboard, name, deadline);
+            reportPress(result, 1, 1);
+            if (result == PressFailed || stopping) return NO;
             continue;
         }
-        if (!pressGesture(client, touch, boot, screen, CGPointMake(x, y), CGPointMake(endX, endY),
-                          durationMs, deadlineMs, deadline, &input)) return NO;
+        CGPoint start = CGPointMake(x, y);
+        CGPoint end = CGPointMake(endX, endY);
+        int count = intervalMs > 0 ? 2 : 1;
+        for (int index = 1; index <= count; ++index) {
+            PressResult result = pressGesture(client, touch, boot, screen, start, end,
+                                              durationMs, deadlineMs, deadline, &input);
+            reportPress(result, index, count);
+            if (result == PressFailed || stopping) return NO;
+            if (result == PressInterrupted || index == count) break;
+            if (!waitForInterval(&input, intervalMs, deadlineMs)) {
+                puts("released");
+                break;
+            }
+            if (!readViewport(device, udid, &probe, &screen)) return NO;
+            if (![boot isEqual:[device lastBootedAt]] || expected.width != screen.width ||
+                expected.height != screen.height || expected.rotation != screen.rotation) {
+                puts("changed");
+                break;
+            }
+            puts("ready");
+            char reply[sizeof("continue\n")];
+            if (!fgets(reply, sizeof(reply), stdin) || strcmp(reply, "continue\n") != 0 ||
+                NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs || poll(&input, 1, 0) != 0) {
+                puts("released");
+                break;
+            }
+        }
     }
     free(line);
     return YES;

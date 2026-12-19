@@ -7,6 +7,8 @@ import {
   type DaemonResult,
   DEFAULT_TREE_FORMAT,
   daemonContracts,
+  type InputErrorData,
+  InputErrorDataSchema,
   type InputParams,
   type InputResult,
   type JsonValue,
@@ -118,6 +120,16 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
     default:
       return true;
   }
+}
+
+export function matchesInputError(
+  action: InputParams["action"],
+  data: unknown,
+): data is InputErrorData {
+  return (
+    checkSchema<InputErrorData>(InputErrorDataSchema, data) &&
+    (data.completedTaps === undefined || action === "doubletap")
+  );
 }
 
 function matchesReceipt(input: InputParams, data: InputResult): boolean {

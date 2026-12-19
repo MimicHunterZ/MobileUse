@@ -5,8 +5,8 @@ import {
   DeviceKeySchema,
   GestureDurationSchema,
   type InputErrorData,
-  InputErrorDataSchema,
   type InputParams,
+  matchesInputError,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, getStringFlag, type ParsedArgs, parseNodeRef } from "../argv.ts";
@@ -123,11 +123,7 @@ export class InputRequest {
     if (!(error instanceof RpcRemoteError)) {
       return new RpcProtocolError(error.code, error.message, unknown);
     }
-    if (
-      checkSchema<InputErrorData>(InputErrorDataSchema, error.data) &&
-      (error.data.completedTaps === undefined || action === "doubletap")
-    )
-      return error;
+    if (matchesInputError(action, error.data)) return error;
     return new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid mused input error receipt", unknown);
   }
 }

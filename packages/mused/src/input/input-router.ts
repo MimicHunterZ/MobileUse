@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -110,22 +109,7 @@ export class InputRouter {
             `Point outside ${current.width}x${current.height} display`,
           );
         }
-        const send = () => backend.sendGesture(device, gesture, current, submission);
-        const via = await send();
-        if (params.action === "doubletap") {
-          submission.onTapCompleted();
-          try {
-            await delay(params.intervalMs, undefined, { signal });
-          } catch (error) {
-            signal.throwIfAborted();
-            throw error;
-          }
-          signal.throwIfAborted();
-          checkBeforeSend();
-          remaining();
-          await send();
-          submission.onTapCompleted();
-        }
+        const via = await backend.sendGesture(device, gesture, current, submission);
         return {
           deviceId,
           via,

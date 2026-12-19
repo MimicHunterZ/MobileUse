@@ -6,7 +6,15 @@ import type { DeviceKey, Point } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
-import type { InputBackend, InputScreen, SendKey } from "./input-backend.ts";
+import { DoubleTap } from "./doubletap.ts";
+import {
+  type InputBackend,
+  type InputExchange,
+  type InputScreen,
+  receiveInputLine,
+  type SendKey,
+  type StartExchange,
+} from "./input-backend.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
 
@@ -37,7 +45,11 @@ async function indigoLauncher(signal: AbortSignal) {
 // Input execution serializes requests for a UDID, including preparation and submission.
 class Indigo {
   private readonly child: ChildProcessWithoutNullStreams;
-  private pending?: { resolve: (line: string) => void; reject: (error: unknown) => void };
+  private pending?: {
+    exchange?: InputExchange;
+    resolve: (line: string) => void;
+    reject: (error: unknown) => void;
+  };
   private closed = false;
   contact?: string;
   readonly close: () => void;
@@ -49,6 +61,14 @@ class Indigo {
     lines.on("line", (line) => {
       if (line.startsWith("contact ")) {
         this.contact = line.slice("contact ".length);
+        return;
+      }
+      try {
+        const exchange = this.pending?.exchange;
+        if (exchange && !receiveInputLine(exchange, line, child.stdin)) return;
+      } catch (error) {
+        this.pending?.reject(error);
+        this.close();
         return;
       }
       this.contact = undefined;
@@ -67,11 +87,15 @@ class Indigo {
     lines.once("close", this.close);
   }
 
-  async request(command: string, signal: AbortSignal, submit?: () => void): Promise<string> {
+  async request(
+    command: string,
+    signal: AbortSignal,
+    submission?: Pick<InputSubmission, "onSubmit"> & { start?: StartExchange },
+  ): Promise<string> {
     signal.throwIfAborted();
     if (this.closed) throw unavailable();
     const abort = () => {
-      if (submit) {
+      if (submission) {
         // EOF interrupts the hold. Leave stdout open for the release receipt.
         this.child.stdin.end();
         return;
@@ -85,7 +109,10 @@ class Indigo {
       const line = await new Promise<string>((resolve, reject) => {
         this.pending = { resolve, reject };
         this.child.stdin.write(`${command}\n`);
-        submit?.();
+        if (submission) {
+          const active = submission.onSubmit();
+          this.pending.exchange = submission.start?.(active);
+        }
       });
       if (line.startsWith("unavailable ")) {
         this.close();
@@ -147,9 +174,13 @@ export class SimulatorInput implements InputBackend {
     if (!line.split(" ").includes(key)) {
       throw new RpcProtocolError("UNSUPPORTED", `Simulator does not support ${key}`);
     }
-    return async ({ deadlineMs, signal, onSubmit }) => {
-      const result = await client.request(`key ${key} ${deadlineMs}`, signal, onSubmit);
-      return this.receipt(client, result, signal, "key");
+    return async (options) => {
+      const result = await client.request(
+        `key ${key} ${options.deadlineMs}`,
+        options.signal,
+        options,
+      );
+      return this.receipt(client, result, options.signal, "key");
     };
   }
 
@@ -202,34 +233,32 @@ export class SimulatorInput implements InputBackend {
     device: DiscoveredDevice,
     gesture: PreparedGesture,
     { width, height, rotation }: InputScreen,
-    { deadlineMs, signal, onSubmit }: InputSubmission,
+    options: InputSubmission,
   ): Promise<"indigo"> {
+    const { deadlineMs, signal, onSubmit } = options;
     const { point } = gesture;
-    let end: Point;
-    let durationMs: number;
+    const start = `${width} ${height} ${rotation} ${point.x} ${point.y} ${deadlineMs}`;
+    const tapDurationMs = 50;
+    let command: string;
+    let exchange: StartExchange | undefined;
     switch (gesture.action) {
+      case "doubletap":
+        command = `doubletap ${start} ${tapDurationMs} ${gesture.intervalMs}`;
+        exchange = (input) => new DoubleTap(input);
+        break;
       case "tap":
-        end = point;
-        durationMs = 50;
-        break;
       case "longpress":
-        end = point;
-        durationMs = gesture.durationMs;
+      case "swipe": {
+        const end = gesture.end ?? point;
+        command = `press ${start} ${gesture.durationMs ?? tapDurationMs} ${end.x} ${end.y}`;
         break;
-      case "swipe":
-        end = gesture.end;
-        durationMs = gesture.durationMs;
-        break;
+      }
     }
     const client = this.clients.get(device.id);
     if (!client) throw unavailable();
     let line: string;
     try {
-      line = await client.request(
-        `press ${width} ${height} ${rotation} ${point.x} ${point.y} ${deadlineMs} ${durationMs} ${end.x} ${end.y}`,
-        signal,
-        onSubmit,
-      );
+      line = await client.request(command, signal, { onSubmit, start: exchange });
     } catch (error) {
       // A killed helper cannot send UP. Never replay DOWN or resume the swipe.
       if (

@@ -1,11 +1,21 @@
 import { execFile } from "node:child_process";
+import { createInterface } from "node:readline";
+import type { Readable, Writable } from "node:stream";
 import { promisify } from "node:util";
 import type { DeviceKey, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
-import type { InputBackend, InputScreen, SendKey } from "./input-backend.ts";
-import type { InputSubmission } from "./input-execution.ts";
+import { DoubleTap } from "./doubletap.ts";
+import {
+  type InputBackend,
+  type InputExchange,
+  type InputScreen,
+  receiveInputLine,
+  type SendKey,
+  type StartExchange,
+} from "./input-backend.ts";
+import type { ActiveInput, InputSubmission } from "./input-execution.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
 
 const exec = promisify(execFile);
@@ -103,7 +113,9 @@ function systemBarRegions(dump: string) {
   return regions;
 }
 
-function checkFocus(dump: string, app: ConnectedApp): void {
+type FocusOwner = Pick<ConnectedApp, "appId" | "pid">;
+
+function checkFocus(dump: string, app: FocusOwner): void {
   const window = focusedWindow(dump);
   if (
     !window ||
@@ -133,6 +145,67 @@ export function supportsMotionEvents(help: string): boolean {
 
 interface AdbScreen extends InputScreen {
   supportsMotionEvents?: boolean;
+  focusOwner?: FocusOwner;
+}
+
+function doubletapCommand(point: string, intervalMs: number, checkWindow: boolean): string {
+  const focus = checkWindow
+    ? "dumpsys window | grep -E 'mCurrentFocus=|Window #|mDisplayId=|mOwnerUid=|mSession=Session' | sed 's/^/focus /'"
+    : "";
+  return `input tap ${point} || exit 1
+          echo tap 1
+          read -t ${(intervalMs / 1000).toFixed(3)} interrupt
+          if [ "$?" -le 128 ]; then echo interrupted; exit; fi
+          ${focus}
+          echo ready
+          if ! read reply || [ "$reply" != continue ]; then echo interrupted; exit; fi
+          input tap ${point} || exit 1
+          echo tap 2
+          echo sent`;
+}
+
+function doubletapExchange(input: ActiveInput, owner: FocusOwner | undefined): InputExchange {
+  const taps = new DoubleTap(input);
+  if (!owner) return taps;
+  const windows: string[] = [];
+  return {
+    receive(line) {
+      if (line.startsWith("focus ")) {
+        windows.push(line.slice("focus ".length));
+        return "progress";
+      }
+      if (line === "ready") checkFocus(windows.join("\n"), owner);
+      return taps.receive(line);
+    },
+  };
+}
+
+export function readAdbReceipt(exchange: InputExchange, stdin: Writable, stdout: Readable) {
+  let failure: unknown;
+  let terminal: string | undefined;
+  const fail = (error: unknown) => {
+    failure ??= error;
+    stdin.end();
+  };
+  stdin.on("error", fail);
+  const lines = createInterface({ input: stdout });
+  lines.on("error", fail);
+  lines.on("line", (line) => {
+    if (failure) return;
+    try {
+      if (terminal !== undefined)
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Unexpected adb output after receipt");
+      if (receiveInputLine(exchange, line, stdin)) terminal = line;
+    } catch (error) {
+      fail(error);
+    }
+  });
+  return (signal: AbortSignal) => {
+    if (failure) throw failure;
+    if (terminal === "sent") return;
+    signal.throwIfAborted();
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Incomplete adb gesture receipt");
+  };
 }
 
 function longpressCommand(point: string, durationMs: number, screen: AdbScreen): string {
@@ -189,6 +262,7 @@ export class AdbInput implements InputBackend {
     if (app) checkFocus(stdout, app);
     return {
       ...viewport(stdout),
+      ...(app && { focusOwner: { appId: app.appId, pid: app.pid } }),
       ...(probe && { supportsMotionEvents: supportsMotionEvents(stdout) }),
       ...(readRegions &&
         app && {
@@ -219,6 +293,14 @@ export class AdbInput implements InputBackend {
       case "tap":
         command = `input tap ${point}`;
         break;
+      case "doubletap":
+        return this.send(
+          device,
+          doubletapCommand(point, gesture.intervalMs, !!screen.focusOwner),
+          gesture.intervalMs,
+          options,
+          (input) => doubletapExchange(input, screen.focusOwner),
+        );
       case "longpress":
         command = longpressCommand(point, gesture.durationMs, screen);
         break;
@@ -234,20 +316,26 @@ export class AdbInput implements InputBackend {
     command: string,
     durationMs: number,
     { deadlineMs, signal, onSubmit }: InputSubmission,
+    start?: StartExchange,
   ): Promise<"adb"> {
     // Android input swipe owns its UP. Keep the queue until it finishes.
     const timeout = Math.min(0x7fffffff, Math.max(1, deadlineMs - Date.now()) + durationMs);
     const submission = exec(this.adbPath, [...selector(device), "shell", "-T", command], {
       timeout,
+      ...(start && { maxBuffer: Infinity }),
     });
-    if (submission.child.pid !== undefined) onSubmit();
-    const interrupt = () => submission.child.stdin?.end();
+    const { stdin, stdout, pid } = submission.child;
+    const interrupt = () => stdin?.end();
+    const active = pid === undefined ? undefined : onSubmit();
+    const receipt =
+      active && start && stdin && stdout ? readAdbReceipt(start(active), stdin, stdout) : undefined;
     signal.addEventListener("abort", interrupt, { once: true });
     try {
       const { stdout, stderr } = await submission.catch((error) => {
         if (error.killed) throw new RpcProtocolError("TIMEOUT", "adb input timed out");
         throw adbError(error);
       });
+      receipt?.(signal);
       if (stderr.trim()) throw new RpcProtocolError("INTERNAL", stderr.trim());
       if (stdout.trim() === "interrupted" && !signal.aborted) {
         throw new RpcProtocolError("DISCONNECTED", "adb press interrupted", {

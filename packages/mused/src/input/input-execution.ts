@@ -1,4 +1,5 @@
 import { addAbortListener } from "node:events";
+import type { InputErrorData } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
 
@@ -14,10 +15,19 @@ export interface InputExecutionContext {
   remaining(): number;
 }
 
+type InputProgress = {
+  [R in "unknown" | "confirmed"]: Omit<Extract<InputErrorData, { release: R }>, "delivery">;
+}["unknown" | "confirmed"];
+
+export interface ActiveInput {
+  report(progress: InputProgress): void;
+  checkBeforeSend(): void;
+}
+
 export interface InputSubmission {
   deadlineMs: number;
   signal: AbortSignal;
-  onSubmit(): void;
+  onSubmit(): ActiveInput;
 }
 
 export interface PreparedInput<T> {
@@ -25,7 +35,7 @@ export interface PreparedInput<T> {
   sessionSignal?: AbortSignal;
   checkBeforeSend(): void;
   /** Resolve only after successful sending and release; never replay. */
-  send(options: InputSubmission & { onTapCompleted(): void }): Promise<T>;
+  send(options: InputSubmission): Promise<T>;
 }
 
 /** The caller can stop waiting before the device queue is allowed to advance. */
@@ -37,8 +47,8 @@ export async function executeInput<T>(
   prepare: (context: InputExecutionContext) => Promise<PreparedInput<T>>,
 ): Promise<T> {
   const deadline = Math.min(params.deadlineMs, Date.now() + timeoutMs);
-  let inFlight = false;
-  let completedTaps = 0;
+  let submitted = false;
+  let progress: InputProgress | undefined;
   const interrupted = new AbortController();
   const active = AbortSignal.any([signal, interrupted.signal]);
   const timeout = new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
@@ -55,7 +65,7 @@ export async function executeInput<T>(
     cancel = () => {
       // Use half the CLI receipt margin for release confirmation. The queue still awaits the backend.
       clearTimeout(timer);
-      if (!inFlight) reject(active.reason);
+      if (!submitted) reject(active.reason);
       else if (!signal.aborted) timer = setTimeout(() => reject(active.reason), 100);
     };
   });
@@ -66,9 +76,12 @@ export async function executeInput<T>(
     const task = locks.enqueueLocked(params, active, async (deviceId, unlocked) => {
       using _unlock = addAbortListener(unlocked, () => interrupted.abort(unlocked.reason));
       const input = await prepare({ deviceId, signal: active, remaining });
-      active.throwIfAborted();
-      input.checkBeforeSend();
-      remaining();
+      const checkBeforeSend = () => {
+        active.throwIfAborted();
+        input.checkBeforeSend();
+        remaining();
+      };
+      checkBeforeSend();
       appSignal = input.sessionSignal;
       appSignal?.throwIfAborted();
       appSignal?.addEventListener("abort", disconnect, { once: true });
@@ -76,12 +89,14 @@ export async function executeInput<T>(
       const result = await input.send({
         deadlineMs: deadline,
         signal: active,
-        onSubmit: () => {
-          inFlight = true;
-        },
-        onTapCompleted() {
-          completedTaps++;
-          inFlight = false;
+        onSubmit() {
+          submitted = true;
+          return {
+            checkBeforeSend,
+            report(value) {
+              progress = value;
+            },
+          };
         },
       });
       if (active.aborted || Date.now() >= deadline) {
@@ -96,25 +111,17 @@ export async function executeInput<T>(
       error instanceof RpcProtocolError
         ? error
         : new RpcProtocolError("INTERNAL", error instanceof Error ? error.message : String(error));
-    const notSent = !inFlight || cause.data?.delivery === "not_sent";
-    if (completedTaps > 0) {
-      throw new RpcProtocolError(cause.code, cause.message, {
-        ...cause.data,
-        delivery: "unknown",
-        release: notSent ? "confirmed" : (cause.data?.release ?? "unknown"),
-        completedTaps,
-      });
-    }
-    if (notSent) {
+    if (!submitted || (!progress && cause.data?.delivery === "not_sent")) {
       throw new RpcProtocolError(cause.code, cause.message, {
         ...cause.data,
         delivery: "not_sent",
       });
     }
     throw new RpcProtocolError(cause.code, cause.message, {
-      delivery: "unknown",
       release: "unknown",
+      ...progress,
       ...cause.data,
+      delivery: "unknown",
     });
   } finally {
     clearTimeout(timer);
