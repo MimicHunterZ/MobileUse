@@ -2,18 +2,32 @@ import { describe, expect, it } from "vitest";
 import {
   type checkSchema,
   classifyRpcMessage,
+  DaemonMethod,
   isRpcMessage,
   isUiGetTreeResult,
+  matchesDaemonResult,
   type RpcMessage,
   SdkMethod,
   type SdkMethodName,
   SdkModule,
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
+  UiLocateParamsSchema,
+  UiLocateResultSchema,
   validateCompleteTree,
 } from "./index.ts";
 
 describe("@mimichunterz/mobileuse-protocol", () => {
+  it("rejects a valid locate result for a different requested reference", () => {
+    const result = {
+      snapshotId: "snap_01",
+      ref: "@13",
+      location: { kind: "xml", resource: "demo:layout/main" },
+    };
+    expect(matchesDaemonResult(DaemonMethod.LOCATE, { ref: 12 }, result)).toBe(false);
+    expect(matchesDaemonResult(DaemonMethod.LOCATE, { ref: 13 }, result)).toBe(true);
+  });
+
   it("distinguishes RPC messages by field presence, including null results", () => {
     const cases: [RpcMessage, string][] = [
       [{ id: "1", method: SdkMethod.UI_GET_TREE }, "request"],
@@ -41,6 +55,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     type RequestMethod = Exclude<SdkMethodName, (typeof events)[number]>;
     type Schema = Parameters<typeof checkSchema>[0];
     const requests = {
+      [SdkMethod.UI_LOCATE]: { params: UiLocateParamsSchema, result: UiLocateResultSchema },
       [SdkMethod.UI_GET_TREE]: { params: UiGetTreeParamsSchema, result: UiGetTreeResultSchema },
     } satisfies Record<RequestMethod, { params: Schema; result: Schema }>;
 

@@ -17,8 +17,8 @@ class ModuleRegistrationTest {
     @Test
     fun advertisedServiceDispatchesBothTreeEncoders() = runBlocking {
         val module = ServiceLoader.load(MobileUseModule::class.java, MobileUseSdk::class.java.classLoader).single()
-        val method = module.methods.single()
-        assertEquals(ProtocolMethods.UI_GET_TREE, "${module.name}.$method")
+        val method = ProtocolMethods.UI_GET_TREE_METHOD
+        assertEquals(setOf(ProtocolMethods.UI_GET_TREE, ProtocolMethods.UI_LOCATE), module.methods.map { "${module.name}.$it" }.toSet())
 
         assertEquals(ErrorCode.UNSUPPORTED, assertFailsWith<MobileUseException> {
             module.handle("unregistered", emptyMap())

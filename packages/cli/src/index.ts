@@ -11,6 +11,7 @@ import {
   parseInput,
   validateInputFlags,
 } from "./commands/input.ts";
+import { locate } from "./commands/locate.ts";
 import { acquireLock, listLocks, releaseLock } from "./commands/locks.ts";
 import { tree } from "./commands/tree.ts";
 import { connectToDaemon } from "./daemon-client.ts";
@@ -35,6 +36,7 @@ const commands = [
   "unlock [--force]",
   "locks",
   "tree [@ref] [--full] [--depth N] [--format yaml|json|text]",
+  "locate @ref",
   ...inputUsage,
   "find [text] [--class C] [--id ID] [--exact]",
 ];
@@ -100,6 +102,8 @@ export async function runCli(
           return success(await listLocks(client.call, args));
         case "tree":
           return await tree(client.call, args, success);
+        case "locate":
+          return success(await locate(client.call, args));
         case "find":
           return success(await find(client.call, args));
         default:

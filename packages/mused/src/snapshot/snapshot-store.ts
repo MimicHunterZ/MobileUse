@@ -53,6 +53,19 @@ export class SnapshotStore {
     };
   }
 
+  public locateTarget(connection: RpcConnection, ref: number) {
+    const { snapshot } = this.requireSnapshot(connection, ref);
+    const generation = snapshot.raw.generation;
+    if (!generation)
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Missing SDK snapshot generation");
+    return {
+      localId: this.refs.localId(connection, ref),
+      generation,
+      snapshotId: snapshot.snapshotId,
+      isCurrent: () => !connection.isClosed && this.current(connection) === snapshot,
+    };
+  }
+
   public invalidate(connection: RpcConnection): void {
     if (this.refs.hasSnapshot(connection)) this.clear();
   }

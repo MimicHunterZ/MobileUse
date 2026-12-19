@@ -1,5 +1,5 @@
 export const SdkModule = {
-  UI: { NAME: "ui", GET_TREE: "getTree" },
+  UI: { NAME: "ui", GET_TREE: "getTree", LOCATE: "locate" },
 } as const;
 
 /**
@@ -14,6 +14,7 @@ export const SdkMethod = {
   SESSION_REJECT: "session.reject",
   PING: "ping",
   PONG: "pong",
+  UI_LOCATE: `${SdkModule.UI.NAME}.${SdkModule.UI.LOCATE}`,
   UI_GET_TREE: `${SdkModule.UI.NAME}.${SdkModule.UI.GET_TREE}`,
 } as const;
 export type SdkMethodName = (typeof SdkMethod)[keyof typeof SdkMethod];

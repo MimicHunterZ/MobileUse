@@ -14,7 +14,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
-import io.github.mimichunterz.mobileuse.core.NodeHandle
+import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
+import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
 import io.github.mimichunterz.mobileuse.core.RectPx
@@ -36,6 +37,8 @@ import kotlin.math.roundToInt
 private const val ORIGIN = "compose"
 
 class ComposeProvider : NodeProvider {
+    init { ComposeSourceLookup.prepare() }
+
     override val id = ORIGIN
     override val priority = 100
 
@@ -49,11 +52,14 @@ class ComposeProvider : NodeProvider {
     }
 }
 
-internal class ComposeNodeHandle(host: View, layout: LayoutInfo) : NodeHandle {
+internal class ComposeNodeHandle(host: View, layout: LayoutInfo) : SourceLocatedHandle {
     private val ref = WeakReference(host)
     private val layoutRef = WeakReference(layout)
     private val id = layout.semanticsId
     override val target: View? get() = ref.get()
+
+    override fun locate(checkActive: () -> Unit) = layoutRef.get()?.let { layout -> target?.let { host -> ComposeSourceLookup.locate(host, layout, checkActive) } }
+        ?: LocationUnavailable("Compose layout detached")
 
     override fun isAlive(): Boolean {
         val layout = layoutRef.get() ?: return false

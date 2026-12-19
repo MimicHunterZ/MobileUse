@@ -291,6 +291,8 @@ export class MusedServer {
       }
     },
 
+    [DaemonMethod.LOCATE]: (params, timeoutMs, signal) =>
+      this.snapshotQuery.locate(params, timeoutMs, signal),
     [DaemonMethod.FIND]: (params, timeoutMs, signal) =>
       this.snapshotQuery.find(params, timeoutMs, signal),
   };

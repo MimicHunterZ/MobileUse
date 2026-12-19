@@ -24,6 +24,7 @@ android {
 dependencies {
     api(project(":mobileuse-core"))
     compileOnly("androidx.compose.ui:ui:1.7.8")
+    compileOnly("androidx.compose.ui:ui-tooling-data:1.7.8")
     testImplementation(kotlin("test"))
     testImplementation("androidx.compose.ui:ui:1.7.8")
 }

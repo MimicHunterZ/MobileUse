@@ -50,6 +50,7 @@ dependencies {
     releaseCompileOnly("androidx.compose.runtime:runtime:1.7.8")
     debugImplementation(project(":mobileuse-sdk"))
     debugImplementation(project(":mobileuse-compose"))
+    debugImplementation("androidx.compose.ui:ui-tooling-data:1.7.8")
     debugImplementation("androidx.activity:activity:1.9.3")
     debugImplementation("androidx.compose.material:material:1.7.8")
 }

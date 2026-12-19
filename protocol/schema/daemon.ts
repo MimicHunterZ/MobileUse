@@ -1,6 +1,12 @@
 import { type Static, type TNever, type TSchema, type TUnsafe, Type } from "@sinclair/typebox";
 import { PlatformSchema, ScreenInfoSchema } from "./common.ts";
-import { type PageNode, PageNodeSchema, type RawNode, RawNodeSchema } from "./ui.ts";
+import {
+  type PageNode,
+  PageNodeSchema,
+  type RawNode,
+  RawNodeSchema,
+  UiLocateResultSchema,
+} from "./ui.ts";
 
 /**
  * CLI ↔ `mused` contract. Only TypeScript speaks it, so these schemas are not fed to codegen.
@@ -16,6 +22,7 @@ export const DaemonMethod = {
   LOCK_LIST: "lock.list",
   TREE_GET: "tree.get",
   FIND: "find",
+  LOCATE: "locate",
   INPUT: "input",
 } as const;
 export type DaemonMethodName = (typeof DaemonMethod)[keyof typeof DaemonMethod];
@@ -235,6 +242,26 @@ export const TreeGetJsonResultSchema = Type.Object(
 );
 export type TreeGetJsonResult = Static<typeof TreeGetJsonResultSchema>;
 
+export const LocateParamsSchema = Type.Object(
+  {
+    lock: Type.Optional(Type.String()),
+    device: Type.Optional(Type.String()),
+    app: Type.Optional(Type.String()),
+    ref: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+  },
+  { $id: "LocateParams", ...strict },
+);
+export type LocateParams = Static<typeof LocateParamsSchema>;
+export const LocateResultSchema = Type.Object(
+  {
+    ref: Type.String({ pattern: "^@[1-9][0-9]*$" }),
+    snapshotId: Type.String({ minLength: 1 }),
+    location: UiLocateResultSchema,
+  },
+  { $id: "LocateResult", ...strict },
+);
+export type LocateResult = Static<typeof LocateResultSchema>;
+
 export const FindParamsSchema = Type.Object(
   {
     lock: Type.Optional(Type.String()),
@@ -442,6 +469,7 @@ export const daemonContracts = {
     params: TreeGetParamsSchema,
     result: Type.Union([TreeGetTextResultSchema, TreeGetYamlResultSchema, TreeGetJsonResultSchema]),
   },
+  [DaemonMethod.LOCATE]: { params: LocateParamsSchema, result: LocateResultSchema },
   [DaemonMethod.FIND]: { params: FindParamsSchema, result: FindResultSchema },
   [DaemonMethod.INPUT]: { params: InputParamsSchema, result: InputResultSchema },
 } as const satisfies Record<DaemonMethodName, { params: TSchema; result: TSchema }>;

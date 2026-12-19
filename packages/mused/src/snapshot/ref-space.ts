@@ -39,7 +39,7 @@ export class RefSpace {
     return this.current?.owner === owner;
   }
 
-  public requireRef(owner: object, ref: number): GlobalRef {
+  private requireRange(owner: object, ref: number): SnapshotRange {
     const snap = this.current;
     if (!snap || snap.owner !== owner) {
       throw new RpcProtocolError("STALE_REF", `@${ref} is stale: no current snapshot; run tree`, {
@@ -59,7 +59,16 @@ export class RefSpace {
         ref: `@${ref}`,
       });
     }
+    return snap;
+  }
+
+  public requireRef(owner: object, ref: number): GlobalRef {
+    this.requireRange(owner, ref);
     return ref as GlobalRef;
+  }
+
+  public localId(owner: object, ref: number): number {
+    return ref - this.requireRange(owner, ref).base + 1;
   }
 
   public freeze(raw: LocalTree): FrozenTree {

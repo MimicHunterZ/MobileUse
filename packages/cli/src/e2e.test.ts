@@ -114,8 +114,10 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         if (req.method === SdkMethod.UI_GET_TREE) {
           expect(req.params).toEqual({ includeHidden: true });
           captures++;
-          return snapshot as unknown as JsonValue;
+          return { ...snapshot, generation: String(captures) } as unknown as JsonValue;
         }
+        if (req.method === SdkMethod.UI_LOCATE)
+          return { kind: "unavailable", reason: "No source metadata" };
         throw new RpcProtocolError("UNSUPPORTED", `Unsupported method ${req.method}`);
       });
 
@@ -126,7 +128,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         device: { osVersion: "15", model: "Pixel 8", simulatorUdid: null },
         screen: SAMPLE_TREE.screen,
         foreground: true,
-        modules: [{ name: "ui", version: 1, methods: ["getTree"] }],
+        modules: [{ name: "ui", version: 1, methods: ["getTree", protocol.SdkModule.UI.LOCATE] }],
       });
     });
 
@@ -247,6 +249,16 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         protocol.TreeGetParamsSchema,
         { lock, format: "json" },
         protocol.TreeGetJsonResultSchema,
+      );
+      const result = await cli.request<{ matches: { ref: string }[] }>(DaemonMethod.FIND, {
+        lock,
+        text: "alice",
+      });
+      await request(
+        DaemonMethod.LOCATE,
+        protocol.LocateParamsSchema,
+        { lock, ref: Number(result.matches[0]?.ref.slice(1)) },
+        protocol.LocateResultSchema,
       );
       await request(
         DaemonMethod.FIND,

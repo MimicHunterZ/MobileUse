@@ -15,13 +15,13 @@
 |---|---|---|
 | `-d, --device <id>` | `MUSE_DEVICE` | 目标设备；仅一台在线或已携带 `--lock` / `MUSE_LOCK` 时可省略（同时指定且冲突时返回 `INVALID_ARGS`） |
 | `-a, --app <appId>[:<pid>]` | `MUSE_APP` | 指定目标应用进程，命令行参数优先。也可使用 `muse apps` 列出的完整目标 |
-| `-l, --lock <lockId>` | `MUSE_LOCK` | `tree`、`find`、所有输入命令及普通 `unlock` 必填。锁绑定整台设备 |
+| `-l, --lock <lockId>` | `MUSE_LOCK` | `tree`、`find`、`locate`、所有输入命令及普通 `unlock` 必填。锁绑定整台设备 |
 | `--timeout <dur>` | | 单条命令超时；默认 `10s`（规划扩展：`install` 默认 `120s`，`assert --wait` 不低于 wait 时长，`logs -f` 无超时） |
 | `--pretty` | | JSON 缩进输出 |
 
 Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用。[设备锁与命令调度](architecture.md#4-设备锁与命令调度)说明续期和取消规则。锁自然到期不打断已开始的命令，后续命令需重新获取锁。
 
-`tree`、`find` 和按引用输入要求目标设备上有唯一匹配的[已连接应用](../GLOSSARY.md#应用会话)。只有一个已连接进程时可省略应用。多个已连接进程时须通过 `--app` 或 `MUSE_APP` 选择应用，同一应用有多个已连接进程时使用 `<appId>:<pid>`。多个匹配返回 `AMBIGUOUS`，找不到目标返回 `NOT_FOUND`。前台状态单独检查，不用于消除歧义。未指定应用的坐标输入、从屏幕中心开始的滑动和按键直接操作设备。
+`tree`、`find`、`locate` 和按引用输入要求目标设备上有唯一匹配的[已连接应用](../GLOSSARY.md#应用会话)。只有一个已连接进程时可省略应用。多个已连接进程时须通过 `--app` 或 `MUSE_APP` 选择应用，同一应用有多个已连接进程时使用 `<appId>:<pid>`。多个匹配返回 `AMBIGUOUS`，找不到目标返回 `NOT_FOUND`。前台状态单独检查，不用于消除歧义。未指定应用的坐标输入、从屏幕中心开始的滑动和按键直接操作设备。
 
 ## 3. 统一格式
 
@@ -50,6 +50,7 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 | `muse unlock [--force]` | 释放指定锁，`--force` 按设备强制解锁。两者都会取消该锁下的应用发现等待和输入，已发出的采集请求继续执行 |
 | `muse locks` | 列出所有设备的锁状态、持有者备注、获取时间与剩余时间 |
 | `muse tree [@ref] [--full] [--depth N] [--format yaml\|json\|text]` | 采集全新冻结快照或从当前快照展开 `@ref` 子树；默认输出紧凑文本，参数、格式与错误见 [tree 命令契约](commands/tree.md) 与[单次快照压缩](architecture/tree-compression.md) |
+| `muse locate @ref` | Android 前台进程：查询当前快照引用的 Compose 调用位置候选或 View 的 XML 布局声明。不会刷新快照，详见[源码定位](commands/locate.md) |
 | `muse find [text] [--class C] [--id ID] [--exact]` | 在当前快照**完整树**上搜索（含被压缩节点，仅尚无快照时自动采集一次）；至少传一个条件，多条件为 AND：`text` 默认不区分大小写子串匹配 `text` / `hint` / `label` / `value`（`--exact` 改为全等），`--class` 全等匹配简短或完整类名，`--id` 全等匹配 `testId`，命中全部返回 |
 | `muse tap <@ref\|x,y>` | [点击一次](commands/tap.md)，Android 和 iOS 模拟器支持全屏坐标，引用支持 Android View、Compose、iOS UIKit、SwiftUI 和两端的 Flutter。必须持有设备锁 |
 | `muse doubletap <@ref\|x,y> [--interval N]` | [双击](commands/doubletap.md)，默认间隔 100 毫秒。目标、设备锁与选点规则同 `tap` |
@@ -117,7 +118,7 @@ Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`�
 | 校验 | `muse assert <@ref\|--find T> [--exists\|--gone] [--text T] [--enabled] [--checked] [--visible] [--wait 5s]` | 多条件 AND 断言；`--gone` 以目标不存在通过；`--wait` 轮询直到成立 |
 | 校验 | `muse diff` | 界面变化对比。基线、身份匹配、是否发布新快照及引用如何处理均待设计，基础输入不依赖此命令 |
 | 交互 | `muse type <text> [@ref] [--append] [--submit]` | 后续单独设计 SDK 语义输入，默认替换，支持追加和提交。指定节点时先聚焦，省略目标时使用当前焦点。 |
-| 深入 | `muse locate <@ref>` | 源码定位：页面归属、组件创建点及可选的历史修改调用栈（[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
+| 深入 | `locate` 后续范围 | 页面归属、代码创建点及可选的历史修改调用栈（[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
 | 深入 | 原生对象探针与动态日志断点（命令待定） | 替代原 `muse eval`（[ADR 0008](adr/0008-drop-embedded-js-engine.md)），承接在线查改（[#34](https://github.com/MimicHunterZ/MobileUse/issues/34)）与 `mused` 托管自动放行断点（[ADR 0009](adr/0009-mused-managed-native-debugging.md)、[#36](https://github.com/MimicHunterZ/MobileUse/issues/36)） |
 | 深入 | `muse call <module.method> [json]` | 直接调用 SDK 模块方法（[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
 | 设备 | `muse install <apk\|ipa\|app>` | 安装应用 |

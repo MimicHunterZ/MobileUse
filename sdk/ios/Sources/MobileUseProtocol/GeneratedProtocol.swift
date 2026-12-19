@@ -16,9 +16,11 @@ public enum ProtocolMethods {
     public static let sessionReject = "session.reject"
     public static let ping = "ping"
     public static let pong = "pong"
+    public static let uiLocate = "ui.locate"
     public static let uiGetTree = "ui.getTree"
     public static let uiModule = "ui"
     public static let uiGetTreeMethod = "getTree"
+    public static let uiLocateMethod = "locate"
 }
 
 public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
@@ -492,6 +494,187 @@ public struct PongParams: Codable, Equatable, Sendable {
         ts: Int64
     ) {
         self.ts = ts
+    }
+}
+
+public struct ComposeCallSite: Codable, Equatable, Sendable {
+    public let file: String
+    public let packageHash: Int
+    public let line: Int
+    public let offset: Int
+    public let length: Int
+    public let call: String?
+
+    public init(
+        file: String,
+        packageHash: Int,
+        line: Int,
+        offset: Int,
+        length: Int,
+        call: String? = nil
+    ) {
+        self.file = file
+        self.packageHash = packageHash
+        self.line = line
+        self.offset = offset
+        self.length = length
+        self.call = call
+    }
+}
+
+public struct UiLocateParams: Codable, Equatable, Sendable {
+    public let generation: String
+    public let localId: Int
+
+    public init(
+        generation: String,
+        localId: Int
+    ) {
+        self.generation = generation
+        self.localId = localId
+    }
+}
+
+public struct ComposeLocation: Codable, Equatable, Sendable {
+    public let kind: String
+    public let calls: [ComposeCallSite]
+
+    public init(
+        calls: [ComposeCallSite]
+    ) {
+        self.kind = "compose"
+        self.calls = calls
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case calls
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "compose" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected ComposeLocation.kind == 'compose', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.calls = try container.decode([ComposeCallSite].self, forKey: .calls)
+    }
+}
+
+public struct XmlLocation: Codable, Equatable, Sendable {
+    public let kind: String
+    public let resource: String
+    public let apkPath: String?
+    public let candidateLine: Int?
+
+    public init(
+        resource: String,
+        apkPath: String? = nil,
+        candidateLine: Int? = nil
+    ) {
+        self.kind = "xml"
+        self.resource = resource
+        self.apkPath = apkPath
+        self.candidateLine = candidateLine
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case resource
+        case apkPath
+        case candidateLine
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "xml" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected XmlLocation.kind == 'xml', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.resource = try container.decode(String.self, forKey: .resource)
+        self.apkPath = try container.decodeIfPresent(String.self, forKey: .apkPath)
+        self.candidateLine = try container.decodeIfPresent(Int.self, forKey: .candidateLine)
+    }
+}
+
+public struct LocationUnavailable: Codable, Equatable, Sendable {
+    public let kind: String
+    public let reason: String
+
+    public init(
+        reason: String
+    ) {
+        self.kind = "unavailable"
+        self.reason = reason
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case reason
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "unavailable" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected LocationUnavailable.kind == 'unavailable', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.reason = try container.decode(String.self, forKey: .reason)
+    }
+}
+
+public enum UiLocateResult: Codable, Equatable, Sendable {
+    case compose(ComposeLocation)
+    case xml(XmlLocation)
+    case unavailable(LocationUnavailable)
+
+    private enum DiscriminatorKeys: String, CodingKey {
+        case kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: DiscriminatorKeys.self)
+        let tag = try container.decode(String.self, forKey: .kind)
+        switch tag {
+        case "compose":
+            self = .compose(try ComposeLocation(from: decoder))
+        case "xml":
+            self = .xml(try XmlLocation(from: decoder))
+        case "unavailable":
+            self = .unavailable(try LocationUnavailable(from: decoder))
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Unknown UiLocateResult.kind: \(tag)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .compose(let value):
+            try value.encode(to: encoder)
+        case .xml(let value):
+            try value.encode(to: encoder)
+        case .unavailable(let value):
+            try value.encode(to: encoder)
+        }
     }
 }
 
@@ -1242,6 +1425,7 @@ public struct UiGetTreeParams: Codable, Equatable, Sendable {
 
 public struct UiGetTreeResult: Codable, Equatable, Sendable {
     public let screen: ScreenInfo
+    public let generation: String?
     public let maxLocalId: Int?
     public let roots: [RawNode]
     public let pages: [PageNode]?
@@ -1249,12 +1433,14 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
 
     public init(
         screen: ScreenInfo,
+        generation: String? = nil,
         maxLocalId: Int? = nil,
         roots: [RawNode],
         pages: [PageNode]? = nil,
         truncated: Bool? = nil
     ) {
         self.screen = screen
+        self.generation = generation
         self.maxLocalId = maxLocalId
         self.roots = roots
         self.pages = pages
@@ -1264,6 +1450,10 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
     public func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"screen":"#)
         try self.screen.writeJson(to: &writer)
+        if let value = self.generation {
+            writer.raw(#","generation":"#)
+            writer.string(value)
+        }
         if let value = self.maxLocalId {
             writer.raw(#","maxLocalId":"#)
             writer.int(value)

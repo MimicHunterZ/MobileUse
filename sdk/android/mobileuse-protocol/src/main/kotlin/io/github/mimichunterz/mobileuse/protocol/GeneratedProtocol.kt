@@ -18,9 +18,11 @@ public object ProtocolMethods {
     public const val SESSION_REJECT: String = "session.reject"
     public const val PING: String = "ping"
     public const val PONG: String = "pong"
+    public const val UI_LOCATE: String = "ui.locate"
     public const val UI_GET_TREE: String = "ui.getTree"
     public const val UI_MODULE: String = "ui"
     public const val UI_GET_TREE_METHOD: String = "getTree"
+    public const val UI_LOCATE_METHOD: String = "locate"
 }
 
 public enum class ErrorCode(public val wireValue: String) {
@@ -646,6 +648,159 @@ public data class PongParams(
             return PongParams(
                 ts = JsonCodec.asLong(obj.require("ts", "PongParams"), "PongParams.ts")
             )
+        }
+    }
+}
+
+public data class ComposeCallSite(
+    public val file: String,
+    public val packageHash: Int,
+    public val line: Int,
+    public val offset: Int,
+    public val length: Int,
+    public val call: String? = null
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["file"] = JsonString(file)
+        map["packageHash"] = JsonNumber.of(packageHash)
+        map["line"] = JsonNumber.of(line)
+        map["offset"] = JsonNumber.of(offset)
+        map["length"] = JsonNumber.of(length)
+        call?.let { map["call"] = JsonString(it) }
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): ComposeCallSite {
+            val obj = JsonCodec.asObject(value, "ComposeCallSite")
+            return ComposeCallSite(
+                file = JsonCodec.asString(obj.require("file", "ComposeCallSite"), "ComposeCallSite.file"),
+                packageHash = JsonCodec.asInt(obj.require("packageHash", "ComposeCallSite"), "ComposeCallSite.packageHash"),
+                line = JsonCodec.asInt(obj.require("line", "ComposeCallSite"), "ComposeCallSite.line"),
+                offset = JsonCodec.asInt(obj.require("offset", "ComposeCallSite"), "ComposeCallSite.offset"),
+                length = JsonCodec.asInt(obj.require("length", "ComposeCallSite"), "ComposeCallSite.length"),
+                call = obj.entries["call"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "ComposeCallSite.call") }
+            )
+        }
+    }
+}
+
+public data class UiLocateParams(
+    public val generation: String,
+    public val localId: Int
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["generation"] = JsonString(generation)
+        map["localId"] = JsonNumber.of(localId)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): UiLocateParams {
+            val obj = JsonCodec.asObject(value, "UiLocateParams")
+            return UiLocateParams(
+                generation = JsonCodec.asString(obj.require("generation", "UiLocateParams"), "UiLocateParams.generation"),
+                localId = JsonCodec.asInt(obj.require("localId", "UiLocateParams"), "UiLocateParams.localId")
+            )
+        }
+    }
+}
+
+public data class ComposeLocation(
+    public val calls: List<ComposeCallSite>
+) : UiLocateResult {
+    public val kind: String = "compose"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["kind"] = JsonString("compose")
+        map["calls"] = JsonArray(calls.map { item -> item.toJson() })
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): ComposeLocation {
+            val obj = JsonCodec.asObject(value, "ComposeLocation")
+            val actualKind = JsonCodec.asString(obj.require("kind", "ComposeLocation"), "ComposeLocation.kind")
+            if (actualKind != "compose") {
+                throw ProtocolDecodeException("Expected ComposeLocation.kind == 'compose', got '$actualKind'")
+            }
+            return ComposeLocation(
+                calls = JsonCodec.asArray(obj.require("calls", "ComposeLocation"), "ComposeLocation.calls").items.map { item -> ComposeCallSite.fromJson(item) }
+            )
+        }
+    }
+}
+
+public data class XmlLocation(
+    public val resource: String,
+    public val apkPath: String? = null,
+    public val candidateLine: Int? = null
+) : UiLocateResult {
+    public val kind: String = "xml"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["kind"] = JsonString("xml")
+        map["resource"] = JsonString(resource)
+        apkPath?.let { map["apkPath"] = JsonString(it) }
+        candidateLine?.let { map["candidateLine"] = JsonNumber.of(it) }
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): XmlLocation {
+            val obj = JsonCodec.asObject(value, "XmlLocation")
+            val actualKind = JsonCodec.asString(obj.require("kind", "XmlLocation"), "XmlLocation.kind")
+            if (actualKind != "xml") {
+                throw ProtocolDecodeException("Expected XmlLocation.kind == 'xml', got '$actualKind'")
+            }
+            return XmlLocation(
+                resource = JsonCodec.asString(obj.require("resource", "XmlLocation"), "XmlLocation.resource"),
+                apkPath = obj.entries["apkPath"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "XmlLocation.apkPath") },
+                candidateLine = obj.entries["candidateLine"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "XmlLocation.candidateLine") }
+            )
+        }
+    }
+}
+
+public data class LocationUnavailable(
+    public val reason: String
+) : UiLocateResult {
+    public val kind: String = "unavailable"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["kind"] = JsonString("unavailable")
+        map["reason"] = JsonString(reason)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): LocationUnavailable {
+            val obj = JsonCodec.asObject(value, "LocationUnavailable")
+            val actualKind = JsonCodec.asString(obj.require("kind", "LocationUnavailable"), "LocationUnavailable.kind")
+            if (actualKind != "unavailable") {
+                throw ProtocolDecodeException("Expected LocationUnavailable.kind == 'unavailable', got '$actualKind'")
+            }
+            return LocationUnavailable(
+                reason = JsonCodec.asString(obj.require("reason", "LocationUnavailable"), "LocationUnavailable.reason")
+            )
+        }
+    }
+}
+
+public sealed interface UiLocateResult {
+    public fun toJson(): JsonObject
+
+    public companion object {
+        public fun fromJson(value: JsonValue): UiLocateResult {
+            val obj = JsonCodec.asObject(value, "UiLocateResult")
+            return when (val tag = JsonCodec.asString(obj.require("kind", "UiLocateResult"), "UiLocateResult.kind")) {
+                "compose" -> ComposeLocation.fromJson(obj)
+                "xml" -> XmlLocation.fromJson(obj)
+                "unavailable" -> LocationUnavailable.fromJson(obj)
+                else -> throw ProtocolDecodeException("Unknown UiLocateResult.kind: $tag")
+            }
         }
     }
 }
@@ -1424,6 +1579,7 @@ public data class UiGetTreeParams(
 
 public data class UiGetTreeResult(
     public val screen: ScreenInfo,
+    public val generation: String? = null,
     public val maxLocalId: Int? = null,
     public val roots: List<RawNode>,
     public val pages: List<PageNode>? = null,
@@ -1432,6 +1588,7 @@ public data class UiGetTreeResult(
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["screen"] = screen.toJson()
+        generation?.let { map["generation"] = JsonString(it) }
         maxLocalId?.let { map["maxLocalId"] = JsonNumber.of(it) }
         map["roots"] = JsonArray(roots.map { item -> item.toJson() })
         pages?.let { map["pages"] = JsonArray(it.map { item -> item.toJson() }) }
@@ -1442,6 +1599,10 @@ public data class UiGetTreeResult(
     public fun writeJson(writer: JsonStreamWriter) {
         writer.raw("{\"screen\":")
         this.screen.writeJson(writer)
+        this.generation?.let { value ->
+            writer.raw(",\"generation\":")
+            writer.string(value)
+        }
         this.maxLocalId?.let { value ->
             writer.raw(",\"maxLocalId\":")
             writer.int(value)
@@ -1468,6 +1629,7 @@ public data class UiGetTreeResult(
             val obj = JsonCodec.asObject(value, "UiGetTreeResult")
             return UiGetTreeResult(
                 screen = ScreenInfo.fromJson(obj.require("screen", "UiGetTreeResult")),
+                generation = obj.entries["generation"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "UiGetTreeResult.generation") },
                 maxLocalId = obj.entries["maxLocalId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "UiGetTreeResult.maxLocalId") },
                 roots = JsonCodec.asArray(obj.require("roots", "UiGetTreeResult"), "UiGetTreeResult.roots").items.map { item -> RawNode.fromJson(item) },
                 pages = obj.entries["pages"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "UiGetTreeResult.pages").items.map { item -> PageNode.fromJson(item) } },

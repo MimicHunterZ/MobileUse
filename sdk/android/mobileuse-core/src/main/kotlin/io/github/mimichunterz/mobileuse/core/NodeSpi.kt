@@ -163,6 +163,10 @@ interface NodeHandle {
     val target: Any?
 }
 
+interface SourceLocatedHandle : NodeHandle {
+    fun locate(checkActive: () -> Unit): io.github.mimichunterz.mobileuse.protocol.UiLocateResult
+}
+
 interface NodeProvider {
     val id: String
     val priority: Int

@@ -32,6 +32,7 @@ import {
 } from "./session.ts";
 import {
   ActionParamsSchema,
+  ComposeCallSiteSchema,
   DragActionParamsSchema,
   DragAxisSchema,
   HitPathElementSchema,
@@ -53,6 +54,8 @@ import {
   TouchWindowSchema,
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
+  UiLocateParamsSchema,
+  UiLocateResultSchema,
 } from "./ui.ts";
 
 export * from "./common.ts";
@@ -97,6 +100,10 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   PingParamsSchema,
   PongParamsSchema,
   // UI
+  ComposeCallSiteSchema,
+  UiLocateParamsSchema,
+  ...UiLocateResultSchema.anyOf,
+  UiLocateResultSchema,
   NodeActionKindSchema,
   OffscreenDirectionSchema,
   SwipeDirectionSchema,

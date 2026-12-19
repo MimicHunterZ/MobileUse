@@ -103,6 +103,8 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
   switch (method) {
     case DaemonMethod.CLI_HELLO:
       return "protocol" in params && "protocol" in value && value.protocol === params.protocol;
+    case DaemonMethod.LOCATE:
+      return "ref" in params && "ref" in value && value.ref === `@${params.ref}`;
     case DaemonMethod.INPUT:
       return "delivery" in value && matchesReceipt(params as InputParams, value);
     case DaemonMethod.LOCK_RELEASE:

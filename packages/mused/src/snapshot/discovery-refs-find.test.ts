@@ -15,6 +15,7 @@ import {
   PROTOCOL_VERSION,
   type RawNode,
   SdkMethod,
+  SdkModule,
   type SessionHelloParams,
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
@@ -751,7 +752,7 @@ function makeHello(appId: string, pid: number): SessionHelloParams {
     device: { osVersion: "15", model: "Pixel 8", simulatorUdid: null },
     screen,
     foreground: true,
-    modules: [{ name: "ui", version: 1, methods: ["getTree"] }],
+    modules: [{ name: "ui", version: 1, methods: ["getTree", SdkModule.UI.LOCATE] }],
   };
 }
 
@@ -770,9 +771,15 @@ async function startFakeSdk(
     const rpc = new RpcConnection(socket);
     connections.push(rpc);
     rpc.onRequest(async (req) => {
+      if (req.method === SdkMethod.UI_LOCATE) {
+        if (req.params?.generation !== String(captures) || req.params.localId !== 2)
+          throw new RpcProtocolError("STALE_REF", "Unexpected generation/local id");
+        return { kind: "xml", resource: "test:layout/demo" };
+      }
       if (req.method === SdkMethod.UI_GET_TREE) {
         captures++;
         return {
+          generation: String(captures),
           screen,
           roots: [
             node(1, {
@@ -999,6 +1006,23 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     });
     return { daemon, cli, cliSocket, sdkA, sdkB, activeSockets, scans: () => listSocketCalls };
   }
+
+  it("locates a global ref in its SDK generation without recapturing or rebinding", async () => {
+    const { cli, sdkA } = await startDiscovery();
+    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const locate = (ref: number) => cli.request(DaemonMethod.LOCATE, { lock, ref });
+    await expect(locate(2)).rejects.toMatchObject({ code: "STALE_REF" });
+    expect(sdkA.captures).toBe(0);
+    await cli.request(DaemonMethod.TREE_GET, { lock });
+    const latest = await cli.request<{ snapshotId: string }>(DaemonMethod.TREE_GET, { lock });
+    await expect(locate(2)).rejects.toMatchObject({ code: "STALE_REF" });
+    await expect(locate(4)).resolves.toEqual({
+      ref: "@4",
+      snapshotId: latest.snapshotId,
+      location: { kind: "xml", resource: "test:layout/demo" },
+    });
+    expect(sdkA.captures).toBe(2);
+  });
 
   async function startAdbInput({ secondTapPid = 1001, motionEvents = false } = {}) {
     const { cli, daemon } = await startDiscovery();

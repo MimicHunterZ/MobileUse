@@ -1,5 +1,8 @@
 package io.github.mimichunterz.mobileuse.sdk
 
+import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
+import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
+import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
 import android.view.View
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
@@ -34,7 +37,7 @@ import io.github.mimichunterz.mobileuse.protocol.encodeRpcSuccessResponse
 internal class UiModule : MobileUseModule {
     override val name: String = ProtocolMethods.UI_MODULE
     override val version: Int = 1
-    override val methods: List<String> = listOf(GET_TREE)
+    override val methods: List<String> = listOf(GET_TREE, ProtocolMethods.UI_LOCATE_METHOD)
 
     private lateinit var ctx: MobileUseContext
     private lateinit var viewProvider: ViewProvider
@@ -49,6 +52,21 @@ internal class UiModule : MobileUseModule {
         params: Map<String, JsonValue>,
     ): JsonValue {
         return when (method) {
+            ProtocolMethods.UI_LOCATE_METHOD -> {
+                val query = UiLocateParams.fromJson(JsonObject(params))
+                val active = currentCallerActive()
+                val checkActive = { ensureRequestActive(active) }
+                MainThread.run {
+                    checkActive()
+                    val registry = ctx.registry
+                    if (!registry.hasSnapshot || query.generation != registry.generation.toString()) stale()
+                    when (val target = registry.resolve(query.localId) ?: stale()) {
+                        is SourceLocatedHandle -> if (target.isAlive()) target.locate(checkActive) else stale()
+                        is View -> if (target.isAttachedToWindow) locateXml(target, checkActive) else stale()
+                        else -> LocationUnavailable("This node has no supported Android source location")
+                    }.also { checkActive() }
+                }.toJson()
+            }
             GET_TREE -> {
                 val perfCtx = currentPerformanceContext()
                 val parsed = decodeTreeParams(params, perfCtx)
@@ -170,6 +188,7 @@ internal class UiModule : MobileUseModule {
                             hasWindowFocus = windowRoots.any { it.hasWindowFocus() },
                         ),
                         roots = roots,
+                        generation = registry.generation.toString(),
                     )
                 } finally {
                     snapshot?.recordMaxLocalId()
@@ -202,6 +221,7 @@ internal class UiModule : MobileUseModule {
     }
 
     private companion object {
+        private fun stale(): Nothing = throw MobileUseException(ErrorCode.STALE_REF, "Snapshot generation or live node changed; run tree again")
         private const val GET_TREE = ProtocolMethods.UI_GET_TREE_METHOD
     }
 }

@@ -339,6 +339,7 @@ export type UiGetTreeParams = Static<typeof UiGetTreeParamsSchema>;
 export const UiGetTreeResultSchema = Type.Object(
   {
     screen: ScreenInfoSchema,
+    generation: Type.Optional(Type.String({ minLength: 1 })),
     maxLocalId: Type.Optional(Type.Integer({ minimum: 0 })),
     roots: Type.Array(RawNodeSchema),
     pages: Type.Optional(Type.Array(PageNodeSchema)),
@@ -349,7 +350,53 @@ export const UiGetTreeResultSchema = Type.Object(
 export type UiGetTreeResult = {
   screen: Static<typeof ScreenInfoSchema>;
   roots: RawNode[];
+  generation?: string;
   maxLocalId?: number;
   pages?: PageNode[];
   truncated?: boolean;
 };
+
+const strict = { additionalProperties: false } as const;
+const name = Type.String({ minLength: 1 });
+const line = Type.Integer({ minimum: 1 });
+
+export const UiLocateParamsSchema = Type.Object(
+  { generation: name, localId: Type.Integer({ minimum: 1, maximum: 0x7fffffff }) },
+  { $id: "UiLocateParams", ...strict },
+);
+export type UiLocateParams = Static<typeof UiLocateParamsSchema>;
+
+export const ComposeCallSiteSchema = Type.Object(
+  {
+    file: name,
+    packageHash: Type.Integer(),
+    line,
+    offset: Type.Integer({ minimum: 0 }),
+    length: Type.Integer({ minimum: 0 }),
+    call: Type.Optional(name),
+  },
+  { $id: "ComposeCallSite", ...strict },
+);
+export const UiLocateResultSchema = Type.Union(
+  [
+    Type.Object(
+      { kind: Type.Literal("compose"), calls: Type.Array(ComposeCallSiteSchema, { minItems: 1 }) },
+      { $id: "ComposeLocation", ...strict },
+    ),
+    Type.Object(
+      {
+        kind: Type.Literal("xml"),
+        resource: name,
+        apkPath: Type.Optional(name),
+        candidateLine: Type.Optional(line),
+      },
+      { $id: "XmlLocation", ...strict },
+    ),
+    Type.Object(
+      { kind: Type.Literal("unavailable"), reason: name },
+      { $id: "LocationUnavailable", ...strict },
+    ),
+  ],
+  { $id: "UiLocateResult" },
+);
+export type UiLocateResult = Static<typeof UiLocateResultSchema>;

@@ -1,13 +1,19 @@
 import {
+  checkSchema,
   DEFAULT_TREE_FORMAT,
   type FindParams,
   type FindResult,
+  type LocateParams,
+  type LocateResult,
   SdkMethod,
   SdkModule,
   type TreeGetJsonResult,
   type TreeGetParams,
   type TreeGetTextResult,
   type TreeGetYamlResult,
+  type UiLocateParams,
+  type UiLocateResult,
+  UiLocateResultSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
@@ -81,10 +87,43 @@ export class SnapshotQuery {
     });
   }
 
+  public locate(
+    params: LocateParams,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ): Promise<LocateResult> {
+    return this.withApp(params, signal, async (app, active) => {
+      if (
+        app.hello.sdk.platform !== "android" ||
+        !app.hello.modules.some(
+          (m) => m.name === SdkModule.UI.NAME && m.methods.includes(SdkModule.UI.LOCATE),
+        )
+      ) {
+        throw new RpcProtocolError("UNSUPPORTED", "Android SDK with locate support required");
+      }
+      requireForeground(app);
+      const target = this.registry.snapshotStore(app).locateTarget(app.connection, params.ref);
+      const location = await app.connection.request(
+        SdkMethod.UI_LOCATE,
+        {
+          generation: target.generation,
+          localId: target.localId,
+        } satisfies UiLocateParams,
+        { timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS), signal: active },
+      );
+      active.throwIfAborted();
+      if (!target.isCurrent())
+        throw new RpcProtocolError("STALE_REF", "Snapshot changed during locate");
+      if (!checkSchema<UiLocateResult>(UiLocateResultSchema, location))
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid locate response");
+      return { snapshotId: target.snapshotId, ref: `@${params.ref}`, location };
+    });
+  }
+
   private withApp<T>(
     params: { lock?: string; device?: string; app?: string },
     signal: AbortSignal,
-    fn: (app: ConnectedApp) => Promise<T>,
+    fn: (app: ConnectedApp, active: AbortSignal) => Promise<T>,
   ): Promise<T> {
     return this.locks.enqueueLocked(params, signal, async (deviceId, unlocked) => {
       let app: ConnectedApp;
@@ -104,7 +143,7 @@ export class SnapshotQuery {
           `App ${app.appId} does not declare ${SdkMethod.UI_GET_TREE} capability`,
         );
       }
-      return fn(app);
+      return fn(app, AbortSignal.any([signal, unlocked]));
     });
   }
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <TextView android:id="@+id/locate_xml_label" android:text="XML declaration" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+    <TextView android:id="@+id/locate_duplicate" android:text="First duplicate"
+        android:layout_width="wrap_content" android:layout_height="wrap_content" />
+    <TextView android:id="@id/locate_duplicate" android:text="Second duplicate"
+        android:layout_width="wrap_content" android:layout_height="wrap_content" />
+    <include android:id="@id/locate_included_child" layout="@layout/locate_included" />
+    <include layout="@layout/locate_merged" />
+</LinearLayout>
