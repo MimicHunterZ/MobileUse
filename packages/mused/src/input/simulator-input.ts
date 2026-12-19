@@ -246,6 +246,9 @@ export class SimulatorInput implements InputBackend {
         command = `doubletap ${start} ${tapDurationMs} ${gesture.intervalMs}`;
         exchange = (input) => new DoubleTap(input);
         break;
+      case "drag":
+        command = `drag ${start} ${gesture.durationMs} ${gesture.end.x} ${gesture.end.y} ${gesture.holdMs} ${gesture.pauseMs}`;
+        break;
       case "tap":
       case "longpress":
       case "swipe": {
@@ -301,6 +304,9 @@ export class SimulatorInput implements InputBackend {
     }
     if (line === "expired") {
       throw notSent(signal, "TIMEOUT", `Simulator ${action} expired before submission`);
+    }
+    if (line === "coincident") {
+      throw notSent(signal, "INVALID_ARGS", "Drag endpoints coincide in simulator coordinates");
     }
     if (line === "changed" && action === "key") {
       throw notSent(signal, "DISCONNECTED", "Simulator changed before key submission");

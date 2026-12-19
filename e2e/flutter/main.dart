@@ -343,6 +343,34 @@ Widget mixedPage(String scene) {
 Widget page(String scene) {
   advanceActions.clear();
   switch (scene) {
+    case 'drag':
+      void trace(String kind, PointerEvent event) {
+        final position = event.position;
+        record('$kind ${event.timeStamp.inMilliseconds} ${position.dx} ${position.dy}');
+      }
+      return Listener(
+        onPointerDown: (event) => trace('down', event),
+        onPointerMove: (event) => trace('move', event),
+        onPointerUp: (event) => trace('up', event),
+        onPointerCancel: (event) => trace('cancel', event),
+        child: Column(
+          children: [
+            GestureDetector(
+              key: const ValueKey('source'),
+              behavior: HitTestBehavior.opaque,
+              onPanEnd: (_) => record('dragged'),
+              onLongPressEnd: (_) => record('held'),
+              child: const SizedBox(height: 120, child: Center(child: Text('Source'))),
+            ),
+            const SizedBox(height: 120),
+            const SizedBox(
+              key: ValueKey('destination'),
+              height: 100,
+              child: Center(child: Text('Destination')),
+            ),
+          ],
+        ),
+      );
     case 'swipe':
       return NotificationListener<ScrollEndNotification>(
         onNotification: (event) {

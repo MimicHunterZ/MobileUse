@@ -1,13 +1,14 @@
-import { execFile } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
-import { promisify } from "node:util";
 import type { DeviceKey, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
+import { sendDrag } from "./adb-drag.ts";
+import { adbError, adbShell } from "./adb-shell.ts";
 import { DoubleTap } from "./doubletap.ts";
 import {
+  type GestureSubmission,
   type InputBackend,
   type InputExchange,
   type InputScreen,
@@ -18,12 +19,7 @@ import {
 import type { ActiveInput, InputSubmission } from "./input-execution.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
 
-const exec = promisify(execFile);
 const FLAG_NOT_TOUCHABLE = 0x10;
-
-function selector(device: DiscoveredDevice) {
-  return device.transportId ? ["-t", device.transportId] : ["-s", device.id];
-}
 
 function viewport(dump: string): InputScreen {
   const match =
@@ -130,14 +126,6 @@ function checkFocus(dump: string, app: FocusOwner): void {
   }
 }
 
-function adbError(err: NodeJS.ErrnoException): RpcProtocolError {
-  if (err.code === "ENOENT") return new RpcProtocolError("UNSUPPORTED", "adb is unavailable");
-  const code = /device .*not found|device offline|unauthorized|closed/.test(err.message)
-    ? "DISCONNECTED"
-    : "INTERNAL";
-  return new RpcProtocolError(code, err.message);
-}
-
 export function supportsMotionEvents(help: string): boolean {
   // Android 10 labels motionevent as "event" in its usage text.
   return /^\s*(?:motion)?event\s+<DOWN\|UP\|MOVE[>|]/m.test(help);
@@ -223,7 +211,7 @@ export class AdbInput implements InputBackend {
   constructor(private readonly adbPath: string) {}
 
   private async query(device: DiscoveredDevice, command: string, signal: AbortSignal) {
-    const { stdout } = await exec(this.adbPath, [...selector(device), "shell", command], {
+    const { stdout } = await adbShell(this.adbPath, device, command, {
       signal,
       maxBuffer: Infinity,
     }).catch((err) => {
@@ -281,7 +269,7 @@ export class AdbInput implements InputBackend {
     device: DiscoveredDevice,
     gesture: PreparedGesture,
     screen: AdbScreen,
-    options: InputSubmission,
+    options: GestureSubmission,
   ): Promise<"adb"> {
     const {
       point: { x, y },
@@ -301,6 +289,8 @@ export class AdbInput implements InputBackend {
           options,
           (input) => doubletapExchange(input, screen.focusOwner),
         );
+      case "drag":
+        return sendDrag(this.adbPath, device, gesture, options);
       case "longpress":
         command = longpressCommand(point, gesture.durationMs, screen);
         break;
@@ -320,7 +310,7 @@ export class AdbInput implements InputBackend {
   ): Promise<"adb"> {
     // Android input swipe owns its UP. Keep the queue until it finishes.
     const timeout = Math.min(0x7fffffff, Math.max(1, deadlineMs - Date.now()) + durationMs);
-    const submission = exec(this.adbPath, [...selector(device), "shell", "-T", command], {
+    const submission = adbShell(this.adbPath, device, command, {
       timeout,
       ...(start && { maxBuffer: Infinity }),
     });

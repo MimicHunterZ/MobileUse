@@ -8,8 +8,9 @@ export default defineConfig({
   onSuccess:
     process.platform === "darwin"
       ? [
+          "bash native/build-drag.sh",
           "xcrun --sdk macosx clang -mmacosx-version-min=15.6 -fobjc-arc -Wall -Wextra -Werror -framework Foundation native/indigo.m -o dist/muse-indigo",
           "xcrun --sdk iphonesimulator clang -target arm64-apple-ios15.0-simulator -Wall -Wextra -Werror native/orientation.c -o dist/muse-orientation",
         ].join(" && ")
-      : undefined,
+      : "bash native/build-drag.sh",
 });

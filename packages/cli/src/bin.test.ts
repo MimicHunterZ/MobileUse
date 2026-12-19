@@ -119,6 +119,30 @@ it("rejects invalid or inapplicable press durations before connecting", async ()
   expect(requests).toHaveLength(0);
 });
 
+it("rejects conflicting drag endpoints, invalid timing and misplaced options before connecting", async () => {
+  const { paths, requests } = await listen(() => null);
+  for (const args of [
+    ["drag", "right"],
+    ["drag", "@1", "@1"],
+    ["drag", "1,2", "1.0,2"],
+    ["drag", "@1", "@2", "--distance", "1"],
+    ["drag", "@1", "up", "--distance", "0"],
+    ["drag", "@1", "@2", "--duration", "0"],
+    ["drag", "@1", "@2", "--hold", "-1"],
+    ["drag", "@1", "@2", "--pause", "2147483648"],
+    ["drag", "@1", "@2", "--pause", "30ms"],
+    ["drag", "@1", "@2", "--hold=1", "--hold=2"],
+    ["swipe", "up", "--hold", "10"],
+    ["tap", "@1", "--pause", "10"],
+  ]) {
+    const result = await runCli(args, { paths, env: {} });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
+    });
+  }
+  expect(requests).toHaveLength(0);
+});
+
 it("rejects ambiguous swipe paths and invalid units before connecting", async () => {
   const { paths, requests } = await listen(() => null);
   for (const args of [
@@ -158,6 +182,43 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
     args: ["longpress", "@42"],
     params: { action: "longpress", target: { ref: 42 }, durationMs: 1000 },
     receipt: { snapshotId: "snap_01", target: "@42" },
+  },
+  {
+    args: ["drag", "@12", "@25"],
+    params: {
+      action: "drag",
+      target: { ref: 12 },
+      end: { ref: 25 },
+      holdMs: 0,
+      durationMs: 300,
+      pauseMs: 0,
+    },
+    receipt: { target: "@12", endTarget: "@25", snapshotId: "snap_01", end: { x: 80, y: 40 } },
+  },
+  {
+    args: ["drag", "12,34", "@25", "--hold", "800", "--duration", "400", "--pause", "300"],
+    params: {
+      action: "drag",
+      target: { x: 12, y: 34 },
+      end: { ref: 25 },
+      holdMs: 800,
+      durationMs: 400,
+      pauseMs: 300,
+    },
+    receipt: { endTarget: "@25", snapshotId: "snap_01", end: { x: 80, y: 40 } },
+  },
+  {
+    args: ["drag", "@12", "down", "--distance", "0.2"],
+    params: {
+      action: "drag",
+      target: { ref: 12 },
+      direction: "down",
+      distance: 0.2,
+      holdMs: 0,
+      durationMs: 300,
+      pauseMs: 0,
+    },
+    receipt: { target: "@12", snapshotId: "snap_01", end: { x: 12, y: 54 } },
   },
   {
     args: ["swipe", "up", "--distance", "0.35"],

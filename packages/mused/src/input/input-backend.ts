@@ -18,6 +18,10 @@ export interface InputScreen {
   systemRegions?: Rect[];
 }
 
+export interface GestureSubmission extends InputSubmission {
+  revalidate(): Promise<void>;
+}
+
 export type SendKey = (options: InputSubmission) => Promise<InputResult["via"]>;
 
 export interface InputExchange {
@@ -57,6 +61,6 @@ export interface InputBackend {
     device: DiscoveredDevice,
     gesture: PreparedGesture,
     screen: InputScreen,
-    options: InputSubmission,
+    options: GestureSubmission,
   ): Promise<InputResult["via"]>;
 }

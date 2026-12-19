@@ -1,6 +1,6 @@
 # MobileUse
 
-MobileUse 让 AI Agent 通过 `muse` 查询运行中 App 的 UI 快照，在 Android 和 iOS 模拟器上按节点引用或全屏坐标[点击](docs/commands/tap.md)、[双击](docs/commands/doubletap.md)、[长按](docs/commands/longpress.md)和[滑动](docs/commands/swipe.md)，也可直接[发送设备按键](docs/commands/key.md)。Debug 快照支持 Android View、Compose、iOS UIKit、SwiftUI 和两端的 Flutter 混排。
+MobileUse 让 AI Agent 通过 `muse` 查询运行中 App 的 UI 快照，在 Android 和 iOS 模拟器上按节点引用或全屏坐标[点击](docs/commands/tap.md)、[双击](docs/commands/doubletap.md)、[长按](docs/commands/longpress.md)、[滑动](docs/commands/swipe.md)和[拖动](docs/commands/drag.md)，也可直接[发送设备按键](docs/commands/key.md)。Debug 快照支持 Android View、Compose、iOS UIKit、SwiftUI 和两端的 Flutter 混排。
 
 - [系统架构](docs/architecture.md) · [UI 快照](docs/architecture/ui-snapshot.md) · [Flutter 采集](docs/architecture/flutter.md)
 - [CLI](docs/cli.md) · [tree 命令](docs/commands/tree.md) · [iOS 接入与验收](sdk/ios/README.md) · [Flutter 接入与验收](sdk/flutter/README.md)

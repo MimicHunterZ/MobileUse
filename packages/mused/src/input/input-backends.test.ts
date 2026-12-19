@@ -8,6 +8,10 @@ import { AdbInput } from "./adb-input.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
 import { SimulatorInput } from "./simulator-input.ts";
 
+async function unexpectedRevalidation(): Promise<never> {
+  throw new Error("Unexpected revalidation");
+}
+
 const android = {
   id: "serial",
   transportId: "7",
@@ -79,7 +83,12 @@ it.skipIf(process.platform === "win32")(
     for (const gesture of [tap, hold, swipe]) {
       const screen = await backend.screen(android, undefined, signal, false, gesture.action);
       expect(
-        await backend.sendGesture(android, gesture, screen, { deadlineMs, signal, onSubmit }),
+        await backend.sendGesture(android, gesture, screen, {
+          deadlineMs,
+          signal,
+          onSubmit,
+          revalidate: unexpectedRevalidation,
+        }),
       ).toBe("adb");
     }
     expect(onSubmit).toHaveBeenCalledTimes(3);
@@ -99,7 +108,12 @@ it.skipIf(process.platform === "win32")(
     const { signal } = controller;
     const onSubmit = vi.fn();
     const screen = await backend.screen(android, undefined, signal, false, "longpress");
-    const result = backend.sendGesture(android, hold, screen, { deadlineMs, signal, onSubmit });
+    const result = backend.sendGesture(android, hold, screen, {
+      deadlineMs,
+      signal,
+      onSubmit,
+      revalidate: unexpectedRevalidation,
+    });
     expect(onSubmit).toHaveBeenCalledOnce();
     controller.abort(new RpcProtocolError("LOCK_REQUIRED", "Lock lost"));
     expect(await result).toBe("adb");

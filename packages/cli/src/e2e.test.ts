@@ -257,6 +257,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       const tap = { lock, action: "tap", target: { x: 10, y: 20 }, deadlineMs: Date.now() + 10000 };
       const key = { lock, action: "key", key: "HOME", deadlineMs: tap.deadlineMs };
       const swipe = { ...tap, action: "swipe", durationMs: 300 };
+      const drag = { ...swipe, action: "drag", holdMs: 0, pauseMs: 0 };
       const longpress = { ...tap, action: "longpress" };
       expect(protocol.checkSchema(protocol.InputParamsSchema, tap)).toBe(true);
       for (const data of [
@@ -273,6 +274,12 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         [{ ...key, durationMs: 50 }, "INVALID_ARGS"],
         [{ ...tap, unexpected: true }, "INVALID_ARGS"],
         [{ ...tap, durationMs: 800 }, "INVALID_ARGS"],
+        [drag, "INVALID_ARGS"],
+        [{ ...drag, end: { ref: 5 }, direction: "up" }, "INVALID_ARGS"],
+        [{ ...drag, end: { ref: 5 }, pauseMs: -1 }, "INVALID_ARGS"],
+        [{ ...drag, target: "center", direction: "up" }, "INVALID_ARGS"],
+        [{ ...drag, direction: "up" }, "UNSUPPORTED"],
+        [{ ...drag, target: { ref: 1 }, end: { ref: 5 } }, "UNSUPPORTED"],
         [swipe, "INVALID_ARGS"],
         [{ ...swipe, direction: "up", distance: 1.2 }, "INVALID_ARGS"],
         [{ ...swipe, direction: "up", end: { x: 2, y: 8 } }, "INVALID_ARGS"],
@@ -612,6 +619,15 @@ it("rejects replies that belong to a different request on the daemon socket", as
       [["tree", "--format", "yaml"], { ...snapshot, text: "tree" }],
       [["key", "ENTER"], { ...sent, key: "HOME" }],
       [["tap", "@2"], { ...sent, point, target: "@3", snapshotId: "snap_01" }],
+      [
+        ["drag", "1,2", "@3"],
+        { ...sent, point, end: { x: 3, y: 4 }, snapshotId: "snap_01", endTarget: "@4" },
+      ],
+      [
+        ["drag", "@2", "@3"],
+        { ...sent, point, end: { x: 3, y: 4 }, snapshotId: "snap_01", target: "@2" },
+      ],
+      [["drag", "1,2", "down"], { ...sent, point }],
       [["swipe", "down"], { ...sent, point }],
       [["longpress", "1,2"], { ...sent, point, end: { x: 1, y: 4 } }],
     ];

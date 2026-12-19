@@ -1,6 +1,6 @@
 # `muse` CLI 规范
 
-> 当前可用命令见[已实现命令](#已实现命令)。已支持 Android 与 iOS 模拟器上的[点击](commands/tap.md)、[双击](commands/doubletap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)和[设备按键](commands/key.md)，其余[基础 UI 操作](#基础-ui-操作设计)进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
+> 当前可用命令见[已实现命令](#已实现命令)。已支持 Android 与 iOS 模拟器上的[点击](commands/tap.md)、[双击](commands/doubletap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)、[拖动](commands/drag.md)和[设备按键](commands/key.md)，其余[基础 UI 操作](#基础-ui-操作设计)进度见 [#39](https://github.com/MimicHunterZ/MobileUse/issues/39)。
 
 ## 1. 命名原则
 
@@ -56,11 +56,13 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 | `muse longpress <@ref\|x,y> [--duration N]` | [长按一次](commands/longpress.md)，默认 1000 毫秒。目标、设备锁与选点规则同 `tap` |
 | `muse swipe [@ref\|x,y] <方向> [--distance N] [--duration N]` | [沿手指方向滑动](commands/swipe.md)，默认从屏幕中心滑动半屏，持续 300 毫秒 |
 | `muse swipe x1,y1 x2,y2 [--duration N]` | 连接两个全屏坐标，支持斜线，需持有设备锁 |
+| `muse drag <起点> <终点> [--hold N] [--duration N] [--pause N]` | [拖动一次](commands/drag.md)，起止均可传引用或坐标，默认立即移动 300 毫秒，到达后抬起 |
+| `muse drag <起点> <方向> [--distance N] [--hold N] [--duration N] [--pause N]` | 拖动指定像素或屏幕比例，允许移出起点节点 |
 | `muse key <name>` | [发送一次设备按键](commands/key.md)，支持 `HOME`、`ENTER`、`DELETE`（退格）和 `BACK`（仅 Android） |
 
 ### 输入失败回执
 
-`tap`、`doubletap`、`longpress`、`swipe` 和 `key` 失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../GLOSSARY.md#ui-操作)。输入请求写入连接后，设备仍可能尚未收到输入。
+`tap`、`doubletap`、`longpress`、`swipe`、`drag` 和 `key` 失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../GLOSSARY.md#ui-操作)。输入请求写入连接后，设备仍可能尚未收到输入。
 
 | 失败时机 | 错误码 | 回执 |
 |---|---|---|
@@ -71,7 +73,7 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 
 ### 基础 UI 操作设计
 
-Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe` 和 `key`。引用操作按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表列出手势的可选观测设计，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。
+Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`、`drag` 和 `key`。引用操作按 [ADR 0013](adr/0013-snapshot-target-resolution.md) 从冻结快照定位。下表列出手势的可选观测设计，当前尚未接入 `--trace`。详见[操作架构](architecture/ui-input.md)。
 
 | 规划语法 | 行为 |
 |---|---|
@@ -80,12 +82,13 @@ Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe` �
 | `muse longpress <目标> [--duration N] [--trace]` | 长按，默认 1000 毫秒。 |
 | `muse swipe [目标] <方向> [--distance N] [--duration N] [--trace]` | 按手指移动方向滑动，方向为 `up`、`down`、`left`、`right`，默认 300 毫秒。 |
 | `muse swipe <x1,y1> <x2,y2> [--duration N] [--trace]` | 按给定起止坐标滑动，默认 300 毫秒。不能再指定方向或距离。 |
+| `muse drag <起点> <终点或方向> [--distance N] [--hold N] [--duration N] [--pause N] [--trace]` | 方向拖动可指定距离。 |
 
 **目标。** 使用 UI 节点引用（如 `@12`）或全屏坐标（如 `540,1200`）。页面引用和搜索参数 `--find`、`--id`、`--class`、`--exact` 不能直接传给操作命令。所有操作要求设备锁。按引用操作还需唯一确定 App 和 SDK 会话。坐标、无目标滑动和按键可仅指定设备锁，显式指定应用时仍核对前台归属。
 
-**定位。** `mused` 从当前完整快照解析引用并统一选点。点击、双击、长按和按节点滑动共用几何来源。保留设备锁、连接和前台检查，比较采集与输入时的屏幕参数，结合可取得的系统占用区。按引用操作不触发重采或 SDK 实时定位。显式坐标保持原位置。
+**定位。** `mused` 从当前完整快照解析引用并统一选点。点击、双击、长按、拖动和按节点滑动共用几何来源。保留设备锁、连接和前台检查，比较采集与输入时的屏幕参数，结合可取得的系统占用区。按引用操作不触发重采或 SDK 实时定位。显式坐标保持原位置。
 
-**距离。** 省略起点时从屏幕中心滑动，指定坐标时保持原起点，指定节点时在当前可用区域内安排轨迹。`--distance` 默认 0.5。大于 0 且小于 1 的小数表示屏幕或节点可用区域沿该轴的比例，正整数表示 px。显式轨迹无法满足时返回 `INVALID_ARGS`，不静默缩短。
+**距离。** `drag` 从指定起点出发，比例按屏幕轴长计算。`swipe` 省略起点时从屏幕中心滑动，指定坐标时保持原起点，指定节点时在当前可用区域内安排轨迹。`--distance` 默认 0.5。大于 0 且小于 1 的小数表示屏幕或节点可用区域沿该轴的比例，正整数表示 px。显式轨迹无法满足时返回 `INVALID_ARGS`，不静默缩短。
 
 **连续操作。** 操作不触发重采或整份快照失效。只要连接和快照仍有效，就能连续解析同一份记录中的多个引用。页面移动或控件销毁后，输入仍可能落在旧位置。`tree @ref` 和 `find` 仍读取操作前的冻结内容。需要最新布局时执行无引用的 `tree` 并改用新引用。完整采集请求发往 SDK 时旧引用失效，发送前拒绝刷新会保留原引用。断连和重启规则见[引用与文件](commands/tree.md#2-引用与文件)。
 

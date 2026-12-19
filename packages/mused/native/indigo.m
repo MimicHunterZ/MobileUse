@@ -167,8 +167,20 @@ static PressResult pressKey(id client, ButtonBuilder button, KeyboardBuilder key
     return finishPress(client, up, deadline, pressed, YES);
 }
 
+static BOOL waitForInterval(struct pollfd *input, int intervalMs, double deadlineMs) {
+    double remaining = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
+    if (remaining <= 0 || poll(input, 1, (int)ceil(MIN(intervalMs, remaining))) != 0 ||
+        NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs) return NO;
+    return YES;
+}
+
+typedef struct {
+    int holdMs, durationMs, pauseMs;
+    BOOL drag;
+} GestureTiming;
+
 static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Viewport screen,
-                                CGPoint from, CGPoint to, int durationMs, double deadlineMs,
+                                CGPoint from, CGPoint to, GestureTiming timing, double deadlineMs,
                                 dispatch_time_t deadline, struct pollfd *input) {
     CGPoint point = normalizedPoint(screen, from.x, from.y);
     void *down = touch(&point, NULL, 0x32, NSEventTypeLeftMouseDown, CGSizeMake(1, 1), 0);
@@ -178,29 +190,35 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
     BOOL pressed = sendEvent(client, down, deadline);
     BOOL complete = NO;
     BOOL moving = from.x != to.x || from.y != to.y;
+    if (moving && pressed) printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, point.x, point.y);
+    BOOL ready = pressed && !stopping && (!timing.holdMs || waitForInterval(input, timing.holdMs, deadlineMs));
     double start = NSProcessInfo.processInfo.systemUptime;
-    while (pressed && !stopping) {
-        if (moving) printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, point.x, point.y);
+    while (ready && pressed && !stopping) {
         double budgetMs = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
         double elapsed = (NSProcessInfo.processInfo.systemUptime - start) * 1000;
         if (budgetMs <= 0) break;
-        double waitMs = MIN(durationMs - elapsed, budgetMs);
-        if (moving) waitMs = MIN(waitMs, 1000.0 / 60);
-        if (poll(input, 1, (int)MAX(0, ceil(waitMs))) != 0 || stopping ||
-            NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs) break;
-        double fraction = MIN(1, (NSProcessInfo.processInfo.systemUptime - start) * 1000 / durationMs);
-        // SimulatorKit can coalesce a short final drag interval. UP carries the exact endpoint.
-        if (fraction >= 1) {
-            point = normalizedPoint(screen, to.x, to.y);
-            complete = YES;
-            break;
-        }
+        double waitMs = timing.durationMs - elapsed;
+        // SimulatorKit coalesces closely spaced MOVE events. Keep the final MOVE on a full frame.
         if (moving) {
-            CGPoint next = normalizedPoint(screen, from.x + (to.x - from.x) * fraction,
-                                           from.y + (to.y - from.y) * fraction);
+            double frameMs = 1000.0 / 60;
+            waitMs = timing.drag ? frameMs : MIN(waitMs, frameMs);
+        }
+        if (poll(input, 1, (int)MAX(0, ceil(MIN(waitMs, budgetMs)))) != 0 || stopping ||
+            NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs) break;
+        double fraction = MIN(1, (NSProcessInfo.processInfo.systemUptime - start) * 1000 / timing.durationMs);
+        CGPoint next = fraction >= 1 ? normalizedPoint(screen, to.x, to.y)
+            : normalizedPoint(screen, from.x + (to.x - from.x) * fraction,
+                              from.y + (to.y - from.y) * fraction);
+        if (moving && (fraction < 1 || timing.drag)) {
             void *move = touch(&next, NULL, 0x32, NSEventTypeLeftMouseDragged, CGSizeMake(1, 1), 0);
             pressed = move && sendEvent(client, move, deadline);
-            if (pressed) point = next;
+            if (!pressed) break;
+            printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, next.x, next.y);
+        }
+        point = next;
+        if (fraction >= 1) {
+            complete = !stopping && (!timing.pauseMs || waitForInterval(input, timing.pauseMs, deadlineMs));
+            break;
         }
     }
     void *up = touch(&point, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
@@ -212,13 +230,6 @@ static void reportPress(PressResult result, int index, int count) {
     if (count > 1) printf("tap %d\n", index);
     if (result == PressInterrupted) puts("released");
     else if (index == count) puts("sent");
-}
-
-static BOOL waitForInterval(struct pollfd *input, int intervalMs, double deadlineMs) {
-    double remaining = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
-    if (remaining <= 0 || poll(input, 1, (int)ceil(MIN(intervalMs, remaining))) != 0 ||
-        NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs) return NO;
-    return YES;
 }
 
 static BOOL serve(NSString *developer, NSUUID *udid) {
@@ -288,7 +299,8 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
         }
         Viewport expected;
         double x = 0, y = 0, deadlineMs, endX = 0, endY = 0;
-        int durationMs = 0, intervalMs = 0;
+        GestureTiming timing = {0};
+        int intervalMs = 0;
         char name[sizeof("DELETE")];
         if (!client || ![boot isEqual:[device lastBootedAt]]) {
             puts("changed");
@@ -299,17 +311,31 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
         } else {
             if (strncmp(line, "doubletap ", 10) == 0) {
                 if (sscanf(line, "doubletap %lf %lf %u %lf %lf %lf %d %d", &expected.width, &expected.height,
-                           &expected.rotation, &x, &y, &deadlineMs, &durationMs, &intervalMs) != 8 ||
-                    durationMs <= 0 || intervalMs <= 0) return NO;
+                           &expected.rotation, &x, &y, &deadlineMs, &timing.durationMs, &intervalMs) != 8 ||
+                    timing.durationMs <= 0 || intervalMs <= 0) return NO;
                 endX = x;
                 endY = y;
+            } else if (strncmp(line, "drag ", 5) == 0) {
+                timing.drag = YES;
+                if (sscanf(line, "drag %lf %lf %u %lf %lf %lf %d %lf %lf %d %d",
+                           &expected.width, &expected.height, &expected.rotation, &x, &y, &deadlineMs,
+                           &timing.durationMs, &endX, &endY, &timing.holdMs, &timing.pauseMs) != 11 ||
+                    timing.durationMs <= 0 || timing.holdMs < 0 || timing.pauseMs < 0) return NO;
             } else if (sscanf(line, "press %lf %lf %u %lf %lf %lf %d %lf %lf", &expected.width, &expected.height,
-                              &expected.rotation, &x, &y, &deadlineMs, &durationMs, &endX, &endY) != 9 ||
-                       durationMs <= 0) return NO;
+                              &expected.rotation, &x, &y, &deadlineMs, &timing.durationMs, &endX, &endY) != 9 ||
+                       timing.durationMs <= 0) return NO;
             if (expected.width != screen.width || expected.height != screen.height || expected.rotation != screen.rotation ||
                 !(x >= 0 && y >= 0 && x < screen.width && y < screen.height &&
                   endX >= 0 && endY >= 0 && endX < screen.width && endY < screen.height)) {
                 puts("changed");
+                continue;
+            }
+        }
+        if (timing.drag) {
+            CGPoint from = normalizedPoint(screen, x, y);
+            CGPoint to = normalizedPoint(screen, endX, endY);
+            if (from.x == to.x && from.y == to.y) {
+                puts("coincident");
                 continue;
             }
         }
@@ -331,7 +357,7 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
         int count = intervalMs > 0 ? 2 : 1;
         for (int index = 1; index <= count; ++index) {
             PressResult result = pressGesture(client, touch, boot, screen, start, end,
-                                              durationMs, deadlineMs, deadline, &input);
+                                              timing, deadlineMs, deadline, &input);
             reportPress(result, index, count);
             if (result == PressFailed || stopping) return NO;
             if (result == PressInterrupted || index == count) break;

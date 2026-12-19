@@ -307,10 +307,34 @@ const press = {
     Type.Object({ ref: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }) }, strict),
   ]),
 };
+const displacement = {
+  direction: Type.Union([
+    Type.Literal("up"),
+    Type.Literal("down"),
+    Type.Literal("left"),
+    Type.Literal("right"),
+  ]),
+  distance: Type.Optional(
+    Type.Union([
+      Type.Number({ exclusiveMinimum: 0, exclusiveMaximum: 1 }),
+      Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+    ]),
+  ),
+};
+export const GestureDelaySchema = Type.Integer({ minimum: 0, maximum: 0x7fffffff });
+const drag = {
+  ...press,
+  action: Type.Literal("drag"),
+  holdMs: GestureDelaySchema,
+  durationMs: GestureDurationSchema,
+  pauseMs: GestureDelaySchema,
+};
 export const InputParamsSchema = Type.Union(
   [
     Type.Object({ ...input, action: Type.Literal("key"), key: DeviceKeySchema }, strict),
     Type.Object({ ...press, action: Type.Literal("tap") }, strict),
+    Type.Object({ ...drag, end: press.target }, strict),
+    Type.Object({ ...drag, ...displacement }, strict),
     Type.Object(
       { ...press, action: Type.Literal("doubletap"), intervalMs: GestureDurationSchema },
       strict,
@@ -325,18 +349,7 @@ export const InputParamsSchema = Type.Union(
         action: Type.Literal("swipe"),
         durationMs: GestureDurationSchema,
         target: Type.Union([press.target, Type.Literal("center")]),
-        direction: Type.Union([
-          Type.Literal("up"),
-          Type.Literal("down"),
-          Type.Literal("left"),
-          Type.Literal("right"),
-        ]),
-        distance: Type.Optional(
-          Type.Union([
-            Type.Number({ exclusiveMinimum: 0, exclusiveMaximum: 1 }),
-            Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
-          ]),
-        ),
+        ...displacement,
       },
       strict,
     ),
@@ -365,6 +378,8 @@ const gestureReceipt = {
   point: coordinate,
   end: Type.Optional(coordinate),
 };
+const reference = Type.String({ pattern: "^@[1-9][0-9]*$" });
+const snapshotId = Type.String({ minLength: 1 });
 export const InputResultSchema = Type.Union(
   [
     Type.Object({ ...receipt, key: DeviceKeySchema }, strict),
@@ -372,8 +387,18 @@ export const InputResultSchema = Type.Union(
     Type.Object(
       {
         ...gestureReceipt,
-        snapshotId: Type.String({ minLength: 1 }),
-        target: Type.String({ pattern: "^@[1-9][0-9]*$" }),
+        snapshotId,
+        target: reference,
+      },
+      strict,
+    ),
+    Type.Object(
+      {
+        ...gestureReceipt,
+        end: coordinate,
+        snapshotId,
+        target: Type.Optional(reference),
+        endTarget: reference,
       },
       strict,
     ),

@@ -5,6 +5,9 @@ import { type Box, targetRegions } from "./tap-point.ts";
 import type { TargetGeometry } from "./target-resolver.ts";
 
 type Swipe = Extract<InputParams, { action: "swipe" }>;
+type Path =
+  | Pick<Extract<Swipe, { end: Point }>, "target" | "end">
+  | Pick<Extract<Swipe, { direction: string }>, "target" | "direction" | "distance">;
 type Span = { from: number; to: number };
 
 function invalid(message: string): never {
@@ -41,7 +44,7 @@ function length(distance: number | undefined, size: number) {
   const denominator = 10n ** BigInt(fraction.length - Number(exponent));
   const numerator = BigInt(whole + fraction) * BigInt(size);
   const px = Number((2n * numerator + denominator) / (2n * denominator));
-  if (!px) invalid("Swipe distance rounds to zero pixels");
+  if (!px) invalid("Distance rounds to zero pixels");
   return px;
 }
 
@@ -94,7 +97,7 @@ function nodePath(
 }
 
 export function swipePath(
-  params: Swipe,
+  params: Path,
   screen: InputScreen,
   geometry: TargetGeometry | undefined,
   quantize: (p: Point) => Point,
@@ -103,12 +106,12 @@ export function swipePath(
   function checked(p: Point) {
     const q = quantize(p);
     if ([p, q].some(({ x, y }) => !(x >= 0 && y >= 0 && x < width && y < height)))
-      invalid(`Swipe outside ${width}x${height} display`);
+      invalid(`Path outside ${width}x${height} display`);
     return q;
   }
   const finish = (point: Point, end: Point) => {
     if (point.x === end.x && point.y === end.y)
-      invalid("Swipe endpoints coincide after device rounding");
+      invalid("Path endpoints coincide after device rounding");
     return { point, end };
   };
   if ("end" in params) return finish(checked(params.target), checked(params.end));

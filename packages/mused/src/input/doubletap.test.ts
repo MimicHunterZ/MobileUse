@@ -105,10 +105,12 @@ it("preserves interval and quantized snapshot point through one complete exchang
     { action: "doubletap", target: { ref: 12 }, intervalMs: 125, deadlineMs: Date.now() + 5000 },
     { width: 100, height: 100, rotation: 0 },
     {
-      shape: { bounds: { x: 20, y: 40, width: 40, height: 40 }, paths: [] },
-      window: { x: 0, y: 0, width: 100, height: 100 },
-      touchable: true,
-      avoid: [],
+      start: {
+        shape: { bounds: { x: 20, y: 40, width: 40, height: 40 }, paths: [] },
+        window: { x: 0, y: 0, width: 100, height: 100 },
+        touchable: true,
+        avoid: [],
+      },
     },
     ({ x, y }) => ({ x: Math.round(x), y: Math.round(y) }),
   );

@@ -10,28 +10,50 @@ export type PreparedGesture =
   | { action: "tap"; point: Point; durationMs?: never; end?: never }
   | { action: "doubletap"; point: Point; intervalMs: number; durationMs?: never; end?: never }
   | { action: "longpress"; point: Point; durationMs: number; end?: never }
+  | {
+      action: "drag";
+      point: Point;
+      end: Point;
+      holdMs: number;
+      durationMs: number;
+      pauseMs: number;
+    }
   | { action: "swipe"; point: Point; end: Point; durationMs: number };
 
 export function prepareGesture(
   params: Exclude<InputParams, { action: "key" }>,
   screen: InputScreen,
-  geometry: TargetGeometry | undefined,
+  geometry: { start?: TargetGeometry; end?: TargetGeometry },
   quantize: (point: Point) => Point,
 ): PreparedGesture {
   if (params.action === "swipe") {
     return {
       action: params.action,
-      ...swipePath(params, screen, geometry, quantize),
+      ...swipePath(params, screen, geometry.start, quantize),
       durationMs: params.durationMs,
     };
   }
-  let point: Point;
-  if (geometry) {
-    point = selectTapPoint(geometry, screen, quantize);
-  } else {
-    if ("ref" in params.target) throw new RpcProtocolError("STALE_REF", "Missing target binding");
-    point = quantize(params.target);
+  const locate = (target: Point | { ref: number }, binding: TargetGeometry | undefined) => {
+    if ("x" in target) return target;
+    if (!binding) throw new RpcProtocolError("STALE_REF", "Missing target binding");
+    return selectTapPoint(binding, screen, quantize);
+  };
+  const start = locate(params.target, geometry.start);
+  if (params.action === "drag") {
+    const { holdMs, durationMs, pauseMs } = params;
+    const path =
+      "end" in params
+        ? { target: start, end: locate(params.end, geometry.end) }
+        : { target: start, direction: params.direction, distance: params.distance };
+    return {
+      action: params.action,
+      holdMs,
+      durationMs,
+      pauseMs,
+      ...swipePath(path, screen, undefined, quantize),
+    };
   }
+  const point = geometry.start ? start : quantize(start);
   switch (params.action) {
     case "tap":
       return { action: params.action, point };

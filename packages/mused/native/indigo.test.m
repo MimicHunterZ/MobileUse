@@ -72,7 +72,7 @@ static BOOL checkGesture(TestCase test, const char *name) {
     struct pollfd input = {.fd = -1, .events = POLLIN};
     BOOL completed = pressGesture([FakeHIDClient new], fakeTouch, boot,
         (Viewport){1000, 1000, 90}, CGPointMake(100, 200), CGPointMake(600, 800),
-        300, boot.timeIntervalSince1970 * 1000 + 1000,
+        (GestureTiming){.durationMs = 300}, boot.timeIntervalSince1970 * 1000 + 1000,
         dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), &input);
     CGPoint expected = test == Completes ? CGPointMake(0.2, 0.6) : lastAcknowledged;
     BOOL passed = ups == 1 && completed == (test == Completes) && moves >= 2 &&

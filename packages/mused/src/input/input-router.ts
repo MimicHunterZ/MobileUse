@@ -1,5 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
-import type { InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
+import {
+  type InputParams,
+  type InputResult,
+  inputReferences,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
 import type { AppLink } from "../session/app-link.ts";
@@ -55,11 +59,9 @@ export class InputRouter {
       checkDevice();
       remaining();
     };
-    const ref =
-      "target" in params && params.target !== "center" && "ref" in params.target
-        ? params.target.ref
-        : undefined;
-    const { app, binding } = await this.bind(params.app, ref, deviceId, signal, check);
+    const { ref, endRef } = inputReferences(params);
+    const { app, start, end } = await this.bind(params.app, ref, endRef, deviceId, signal, check);
+    const hasReference = !!(start || end);
     check();
     const checkBeforeSend = () => {
       checkDevice();
@@ -68,12 +70,12 @@ export class InputRouter {
         (app.connection.isClosed || this.registry.resolveApp(deviceId, params.app) !== app)
       ) {
         throw new RpcProtocolError(
-          binding ? "STALE_REF" : "DISCONNECTED",
+          hasReference ? "STALE_REF" : "DISCONNECTED",
           "App changed during input preparation",
         );
       }
       if (app) requireForeground(app);
-      if (binding && !binding.isCurrent()) {
+      if ((start && !start.isCurrent()) || (end && !end.isCurrent())) {
         throw new RpcProtocolError("STALE_REF", "Target expired during input preparation");
       }
     };
@@ -90,14 +92,24 @@ export class InputRouter {
         },
       };
     }
-    const initial = await backend.screen(device, app, signal, !!binding);
+    const initial = await backend.screen(device, app, signal, hasReference);
     check();
-    if (binding) checkScreen(binding.screen, initial);
-    const gesture = prepareGesture(params, initial, binding?.geometry, (p) => backend.quantize(p));
+    if (start) checkScreen(start.screen, initial);
+    if (end) checkScreen(end.screen, initial);
+    const gesture = prepareGesture(
+      params,
+      initial,
+      { start: start?.geometry, end: end?.geometry },
+      (p) => backend.quantize(p),
+    );
     check();
-    const current = await backend.screen(device, app, signal, !!binding, gesture.action);
-    checkScreen(initial, current);
-    checkRegions(initial, current);
+    const verifyScreen = async () => {
+      const current = await backend.screen(device, app, signal, hasReference, gesture.action);
+      checkScreen(initial, current);
+      checkRegions(initial, current);
+      return current;
+    };
+    const current = await verifyScreen();
     return {
       sessionSignal: app?.connection.closedSignal,
       checkBeforeSend,
@@ -109,15 +121,26 @@ export class InputRouter {
             `Point outside ${current.width}x${current.height} display`,
           );
         }
-        const via = await backend.sendGesture(device, gesture, current, submission);
-        return {
-          deviceId,
-          via,
-          delivery: "sent",
-          point,
-          ...(gesture.action === "swipe" && { end: gesture.end }),
-          ...(binding && { snapshotId: binding.snapshotId, target: `@${ref}` }),
-        };
+        const via = await backend.sendGesture(device, gesture, current, {
+          ...submission,
+          async revalidate() {
+            await verifyScreen();
+            checkBeforeSend();
+            remaining();
+          },
+        });
+        const receipt = { deviceId, via, delivery: "sent", point } as const;
+        const source = start ? { snapshotId: start.snapshotId, target: `@${ref}` } : {};
+        if (end && gesture.action === "drag") {
+          return {
+            ...receipt,
+            ...source,
+            end: gesture.end,
+            snapshotId: end.snapshotId,
+            endTarget: `@${endRef}`,
+          };
+        }
+        return { ...receipt, ...source, ...(gesture.end && { end: gesture.end }) };
       },
     };
   }
@@ -125,18 +148,19 @@ export class InputRouter {
   private async bind(
     selector: string | undefined,
     ref: number | undefined,
+    endRef: number | undefined,
     deviceId: string,
     signal: AbortSignal,
     check: () => void,
   ) {
-    if (selector === undefined && ref === undefined) return {};
+    if (selector === undefined && ref === undefined && endRef === undefined) return {};
     await this.appLink.scanInputApps(deviceId, signal);
     check();
     const app = this.registry.resolveApp(deviceId, selector);
     requireForeground(app);
-    if (ref === undefined) return { app };
-    const binding = await this.resolver.resolve(app, ref, signal);
-    return { app, binding };
+    const start = ref === undefined ? undefined : await this.resolver.resolve(app, ref, signal);
+    const end = endRef === undefined ? undefined : await this.resolver.resolve(app, endRef, signal);
+    return { app, start, end };
   }
 }
 

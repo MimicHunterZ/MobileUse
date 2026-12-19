@@ -132,12 +132,26 @@ export function matchesInputError(
   );
 }
 
+export function inputReferences(input: InputParams) {
+  const ref =
+    "target" in input && input.target !== "center" && "ref" in input.target
+      ? input.target.ref
+      : undefined;
+  const endRef = "end" in input && "ref" in input.end ? input.end.ref : undefined;
+  return { ref, endRef };
+}
+
 function matchesReceipt(input: InputParams, data: InputResult): boolean {
   if (input.action === "key") return "key" in data && data.key === input.key;
-  if ("key" in data || (input.action === "swipe") !== (data.end !== undefined)) return false;
-  return input.target !== "center" && "ref" in input.target
-    ? "target" in data && data.target === `@${input.target.ref}`
-    : !("target" in data);
+  if ("key" in data) return false;
+  const moving = input.action === "swipe" || input.action === "drag";
+  if (moving !== (data.end !== undefined)) return false;
+  const { ref, endRef } = inputReferences(input);
+  return (
+    ("target" in data ? data.target : undefined) === (ref === undefined ? undefined : `@${ref}`) &&
+    ("endTarget" in data ? data.endTarget : undefined) ===
+      (endRef === undefined ? undefined : `@${endRef}`)
+  );
 }
 
 const rpcMessage = compileMessage(RpcMessageSchema);

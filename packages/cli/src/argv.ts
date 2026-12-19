@@ -24,6 +24,8 @@ const VALUE_FLAGS = new Set([
   "--timeout",
   "--duration",
   "--interval",
+  "--hold",
+  "--pause",
   "--distance",
   "--ttl",
   "--note",
