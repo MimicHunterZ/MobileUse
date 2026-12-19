@@ -1,12 +1,10 @@
 import {
   type AndroidEvalParams,
-  checkSchema,
   type EvalErrorData,
-  EvalErrorDataSchema,
   type EvalParams,
   type EvalResult,
-  type EvalValue,
-  EvalValueSchema,
+  isEvalValue,
+  matchesEvalError,
   SdkMethod,
   SdkModule,
 } from "@mimichunterz/mobileuse-protocol";
@@ -76,18 +74,19 @@ export async function executeEval(
           sent = true;
         },
       });
-      if (!checkSchema<EvalValue>(EvalValueSchema, response))
+      if (!isEvalValue(response))
         throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK eval result");
       return { ...(target && { target }), thread, value: response.value };
     });
     return await Promise.race([job, cancelled]);
   } catch (error) {
-    if (
-      sent &&
-      error instanceof RpcRemoteError &&
-      checkSchema<EvalErrorData>(EvalErrorDataSchema, error.data)
-    )
-      throw error;
+    if (sent && error instanceof RpcRemoteError) {
+      if (matchesEvalError(error.code, error.data)) throw error;
+      if (error.data !== undefined || !matchesEvalError(error.code, { execution: "unknown" }))
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK eval error receipt", {
+          execution: "unknown",
+        });
+    }
     const cause = active.aborted ? active.reason : error;
     const data = { execution: sent ? "unknown" : "not_started" } satisfies EvalErrorData;
     if (cause instanceof RpcProtocolError)

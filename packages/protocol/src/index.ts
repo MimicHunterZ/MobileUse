@@ -7,6 +7,11 @@ import {
   type DaemonResult,
   DEFAULT_TREE_FORMAT,
   daemonContracts,
+  type ErrorCode,
+  type EvalErrorData,
+  EvalErrorDataSchema,
+  type EvalValue,
+  EvalValueSchema,
   type InputErrorData,
   InputErrorDataSchema,
   type InputParams,
@@ -103,6 +108,23 @@ export function validateSchema<T>(
 
 // The daemon already validated the recursive nodes before publishing the snapshot.
 const treeMetadata = Type.Omit(TreeGetJsonResultSchema, ["tree", "pages"]);
+const evalResult = compileMessage(daemonContracts[DaemonMethod.EVAL].result);
+const evalValue = compileMessage(EvalValueSchema);
+
+export function isEvalValue(value: unknown): value is EvalValue {
+  return evalValue.Check(value);
+}
+
+export function matchesEvalError(code: ErrorCode, data: unknown): data is EvalErrorData {
+  if (!checkSchema<EvalErrorData>(EvalErrorDataSchema, data)) return false;
+  if (code === "EVAL_FAILED") return data.execution === "failed";
+  if (data.execution === "failed") return false;
+  if (data.execution === "unknown")
+    return ["TIMEOUT", "DISCONNECTED", "LOCK_REQUIRED", "PROTOCOL_MISMATCH", "INTERNAL"].includes(
+      code,
+    );
+  return true;
+}
 
 export function matchesDaemonResult<M extends DaemonMethodName>(
   method: M,
@@ -121,6 +143,14 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
       Value.Check(treeMetadata, metadata)
     );
   }
+  if (method === DaemonMethod.EVAL) {
+    return (
+      evalResult.Check(value) &&
+      "thread" in params &&
+      value.thread === params.thread &&
+      value.target === params.target
+    );
+  }
   if (!Value.Check(daemonContracts[method].result, value)) return false;
   const device = "device" in params ? params.device : undefined;
   if (device !== undefined && "deviceId" in value && value.deviceId !== device) return false;
@@ -133,13 +163,6 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
         "ref" in value &&
         value.ref === `@${params.ref}` &&
         (value.location.kind === "uiKit" || isUiLocateResult(value.location))
-      );
-    case DaemonMethod.EVAL:
-      return (
-        "thread" in params &&
-        "thread" in value &&
-        value.thread === params.thread &&
-        ("target" in value ? value.target : undefined) === params.target
       );
     case DaemonMethod.INPUT:
       return "delivery" in value && matchesReceipt(params as InputParams, value);

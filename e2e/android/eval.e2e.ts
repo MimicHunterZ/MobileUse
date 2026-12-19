@@ -43,10 +43,11 @@ it("queries the running host without a snapshot and binds a returned singleton a
   const file = join(cli.home, "query.kt");
   writeFileSync(
     file,
-    `import android.os.Looper
+    `/* File header /* nested */ */
+import /* platform */ android.os.Looper /* alias */ as Loop
 val numbers = mutableListOf<Int>()
 for (i in 1..6) if (i % 2 == 0) numbers.add(i)
-mapOf("app" to app.packageName, "self" to self, "worker" to (Looper.myLooper() != Looper.getMainLooper()), "values" to numbers)
+mapOf("app" to app.packageName, "self" to self, "worker" to (Loop.myLooper() != Loop.getMainLooper()), "values" to numbers)
 `,
   );
   expect(cli(...evalArgs, "--file", file)).toEqual({
@@ -75,9 +76,13 @@ mapOf("app" to app.packageName, "self" to self, "worker" to (Looper.myLooper() !
 
 it("mutates the second snapshot's live View once and leaves frozen data intact", async () => {
   const cli = await launch(".MainActivity");
+  const first = cli("tree", "--full", "--format", "json");
+  const oldRef = cli("find", "帮助", "--exact").matches[0].ref;
   cli("tree");
   const { matches, snapshotPath } = cli("find", "帮助", "--exact");
   const ref = matches[0].ref;
+  expect(snapshotPath).not.toBe(first.snapshotPath);
+  expect(ref).not.toBe(oldRef);
   const before = readFileSync(snapshotPath);
   const receipt = trace();
   const code = `(self as android.widget.TextView).text = "Updated"
@@ -111,16 +116,116 @@ it("binds the corresponding Compose layout for both the root and button", async 
     "button",
   );
   expect(root.id).not.toBe(button.id);
+  expect(root.bounds.width).not.toBe(button.bounds.width);
   for (const node of [root, button]) {
     expect(
       cli(
         ...evalArgs,
         `@${node.id}`,
         `val layout = app.classLoader.loadClass("androidx.compose.ui.layout.LayoutInfo")
-layout.isInstance(self) && layout.getMethod("isAttached").invoke(self) == true`,
+check(layout.getMethod("isAttached").invoke(self) == true)
+layout.getMethod("getWidth").invoke(self)`,
       ).value,
-    ).toBe(true);
+    ).toBe(node.bounds.width);
   }
+});
+
+it("keeps hidden fragments bound until they are removed", async () => {
+  const cli = await launch("androidx.fragment.app.FragmentActivity");
+  const page = `@${cli("tree", "--full", "--format", "json").pages[0].id}`;
+  const types = `val fragment = app.classLoader.loadClass("androidx.fragment.app.Fragment")
+val transaction = app.classLoader.loadClass("androidx.fragment.app.FragmentTransaction")
+val manager = app.classLoader.loadClass("androidx.fragment.app.FragmentManager")`;
+  cli(
+    ...evalArgs,
+    page,
+    `${types}
+val fm = self!!.javaClass.getMethod("getSupportFragmentManager").invoke(self)
+val tx = manager.getMethod("beginTransaction").invoke(fm)
+val child = fragment.getConstructor(Int::class.java).newInstance(android.R.layout.simple_list_item_1)
+transaction.getMethod("add", Int::class.java, fragment).invoke(tx, android.R.id.content, child)
+transaction.getMethod("commitNow").invoke(tx)`,
+  );
+  const ref = `@${cli("tree", "--full", "--format", "json").pages[0].children[0].id}`;
+  function change(action: "hide" | "remove") {
+    return cli(
+      ...evalArgs,
+      ref,
+      `${types}
+val fm = fragment.getMethod("getParentFragmentManager").invoke(self)
+val tx = manager.getMethod("beginTransaction").invoke(fm)
+transaction.getMethod("${action}", fragment).invoke(tx, self)
+transaction.getMethod("commitNow").invoke(tx)
+fragment.getMethod("isAdded").invoke(self)`,
+    ).value;
+  }
+  expect(change("hide")).toBe(true);
+  expect(change("remove")).toBe(false);
+  expect(cli.error(3, ...evalArgs, ref, "app")).toMatchObject({
+    code: "STALE_REF",
+    data: { execution: "not_started" },
+  });
+});
+
+it("preserves deep results, shared instances, cycles and distinct keys with identical text", async () => {
+  const cli = await launch(".MainActivity");
+  const { value } = cli(
+    ...evalArgs,
+    `val cycle = mutableListOf<Any>()
+cycle.add(cycle)
+val keys = java.util.IdentityHashMap<String, Int>()
+for (i in 1..2) keys[String(charArrayOf('a'))] = i
+var nested: Any = listOf(app, app, cycle, keys, "😀".toCharArray())
+repeat(5000) { nested = listOf(nested) }
+nested`,
+  );
+  let leaf = value;
+  for (let i = 0; i < 5000; i++) leaf = leaf[0];
+  expect(leaf[0].handle).toMatch(/^obj_[a-f0-9]{32}$/);
+  expect(leaf[0]).toEqual(leaf[1]);
+  expect(leaf[2][0].handle).toMatch(/^obj_[a-f0-9]{32}$/);
+  expect(leaf[3].toSorted()).toEqual([
+    ["a", 1],
+    ["a", 2],
+  ]);
+  expect(leaf[4].join("")).toBe("😀");
+});
+
+it("stops converting a main-thread collection after unlock", async () => {
+  const cli = await launch(".MainActivity");
+  const started = trace();
+  const continued = trace();
+  const child = cli.start(
+    ...evalArgs,
+    "--thread",
+    "main",
+    `object : AbstractList<Int>() {
+    override val size = 10
+    override fun get(index: Int): Int {
+        if (index == 0) {
+            ${started.write}
+            Thread.sleep(2000)
+        }
+        if (index > 1) ${continued.write}
+        return index
+    }
+}`,
+  );
+  const closed = once(child, "close");
+  let output = "";
+  child.stdout.on("data", (data) => {
+    output += data;
+  });
+  await expect.poll(started.count, { timeout: 30000 }).toBe(1);
+  cli("unlock");
+  await closed;
+  expect(JSON.parse(output).error).toMatchObject({
+    code: "LOCK_REQUIRED",
+    data: { execution: "unknown" },
+  });
+  cli.env.MUSE_LOCK = cli("lock", "-d", device).lockId;
+  expect(cli(...evalArgs, "--thread", "main", "app.packageName").value).toBe(APP_ID);
+  expect(continued.count()).toBe(0);
 });
 
 it("rejects a collected object in the same session", async () => {

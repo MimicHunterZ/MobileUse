@@ -5,16 +5,46 @@ import { delimiter, join } from "node:path";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { androidToolchain } from "./toolchain.ts";
 
+function bodyStart(code: string): number {
+  const header = /\s+|\/\/[^\r\n]*|\/\*|import(?=\s|\/\*)/y;
+  let importing = false;
+  let offset = 0;
+  while (offset < code.length) {
+    header.lastIndex = offset;
+    const token = header.exec(code)?.[0];
+    if (!token) {
+      if (!importing) break;
+      if (code[offset] === ";") importing = false;
+      offset++;
+      continue;
+    }
+    offset = header.lastIndex;
+    if (token === "import") importing = true;
+    if (/[\n\r]/.test(token)) importing = false;
+    if (token !== "/*") continue;
+    const delimiters = /\/\*|\*\//g;
+    delimiters.lastIndex = offset;
+    let depth = 1;
+    while (depth) {
+      const next = delimiters.exec(code);
+      if (!next) throw new RpcProtocolError("COMPILE_ERROR", "Unterminated Kotlin comment");
+      depth += next[0] === "/*" ? 1 : -1;
+    }
+    offset = delimiters.lastIndex;
+  }
+  return offset;
+}
+
 function wrapSnippet(code: string): string {
-  const lines = code.split(/\r?\n/);
-  const first = lines.findIndex((line) => !/^\s*(?:$|\/\/|import\s)/.test(line));
-  if (first < 0) throw new RpcProtocolError("INVALID_ARGS", "Expected a Kotlin snippet");
+  const first = bodyStart(code);
+  if (first === code.length)
+    throw new RpcProtocolError("INVALID_ARGS", "Expected a Kotlin snippet");
   return [
     "package io.github.mimichunterz.mobileuse.eval",
-    ...lines.slice(0, first),
+    code.slice(0, first),
     "fun execute(app: android.app.Application, self: Any?): Any? {",
     "val result = kotlin.run {",
-    ...lines.slice(first),
+    code.slice(first),
     "}",
     "return result",
     "}",

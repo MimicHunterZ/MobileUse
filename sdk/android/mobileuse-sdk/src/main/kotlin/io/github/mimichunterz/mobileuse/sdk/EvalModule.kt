@@ -20,7 +20,6 @@ import io.github.mimichunterz.mobileuse.protocol.EvalErrorData
 import io.github.mimichunterz.mobileuse.protocol.EvalExecution
 import io.github.mimichunterz.mobileuse.protocol.EvalNode
 import io.github.mimichunterz.mobileuse.protocol.EvalObject
-import io.github.mimichunterz.mobileuse.protocol.EvalTarget
 import io.github.mimichunterz.mobileuse.protocol.EvalThread
 import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
@@ -65,7 +64,7 @@ internal class EvalModule : MobileUseModule {
                 started = true
                 val result = execute.invoke(null, ctx.application, self)
                 checkActive()
-                return EvalValue(EvalEncoder(objects).encode(result)).toJson()
+                return EvalValue(EvalEncoder(objects, checkActive).encode(result)).toJson()
             }
             return when (query.thread) {
                 EvalThread.MAIN -> MainThread.run { run(bind()) }
@@ -92,7 +91,7 @@ internal class EvalModule : MobileUseModule {
                 if (!node.isAlive()) stale()
                 node.evalTarget ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "No Android instance for this virtual node")
             }
-            else -> node.takeIf { PageCollector.isLivePage(it, ctx.foregroundTracker, registry) } ?: stale()
+            else -> node.takeIf { PageCollector.isLivePage(it, ctx.foregroundTracker) } ?: stale()
         }
     }
 

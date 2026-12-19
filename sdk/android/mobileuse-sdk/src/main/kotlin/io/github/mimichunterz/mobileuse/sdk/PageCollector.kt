@@ -1,5 +1,6 @@
 package io.github.mimichunterz.mobileuse.sdk
 
+import android.app.Activity
 import android.view.View
 import io.github.mimichunterz.mobileuse.core.ForegroundTracker
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
@@ -25,9 +26,13 @@ internal object PageCollector {
         }
     }
 
-    fun isLivePage(owner: Any, tracker: ForegroundTracker, registry: NodeRegistry): Boolean {
-        fun Page.containsOwner(): Boolean = this.owner === owner || children.any { it.containsOwner() }
-        return collect(tracker, registry).any { it.containsOwner() }
+    fun isLivePage(owner: Any, tracker: ForegroundTracker): Boolean {
+        val activity = when {
+            owner is Activity -> owner
+            invokeNoArg(owner, "isAdded") == true -> invokeNoArg(owner, "getActivity") as? Activity
+            else -> null
+        } ?: return false
+        return tracker.liveActivities().any { it === activity }
     }
 
     fun collect(tracker: ForegroundTracker, registry: NodeRegistry): List<Page> {

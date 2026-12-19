@@ -12,10 +12,18 @@ import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import java.lang.reflect.Array
 import java.util.IdentityHashMap
 
-internal class EvalEncoder(private val objects: SessionObjects) {
+internal class EvalEncoder(
+    private val objects: SessionObjects,
+    private val checkActive: () -> Unit,
+) {
     private val path = IdentityHashMap<Any, Boolean>()
 
-    fun encode(value: Any?): JsonValue = when (value) {
+    val encode = DeepRecursiveFunction<Any?, JsonValue> { value ->
+        checkActive()
+        scalar(value) ?: composite(requireNotNull(value))
+    }
+
+    private fun scalar(value: Any?): JsonValue? = when (value) {
         null -> JsonNull
         is Unit -> JsonNull
         is Boolean -> JsonBool(value)
@@ -26,26 +34,34 @@ internal class EvalEncoder(private val objects: SessionObjects) {
             val number = (value as Number).toDouble()
             if (number.isFinite()) JsonNumber.of(number) else JsonString(value.toString())
         }
-        else -> composite(value)
+        else -> null
     }
 
-    private fun composite(value: Any): JsonValue {
+    private suspend fun DeepRecursiveScope<Any?, JsonValue>.composite(value: Any): JsonValue {
         if (path.put(value, true) != null) return handle(value)
         return try {
             when {
                 value is Map<*, *> -> {
-                    if (value.keys.all { it is String }) {
-                        JsonObject(value.entries.associate { (key, item) -> (key as String) to encode(item) })
+                    if (hasUniqueStringKeys(value)) {
+                        JsonObject(value.entries.associate { (key, item) -> (key as String) to callRecursive(item) })
                     } else {
-                        JsonArray(value.entries.map { (key, item) -> JsonArray(listOf(encode(key), encode(item))) })
+                        JsonArray(value.entries.map { (key, item) -> JsonArray(listOf(callRecursive(key), callRecursive(item))) })
                     }
                 }
-                value is Collection<*> -> JsonArray(value.map(::encode))
-                value.javaClass.isArray -> JsonArray(List(Array.getLength(value)) { encode(Array.get(value, it)) })
+                value is Collection<*> -> JsonArray(value.map { callRecursive(it) })
+                value.javaClass.isArray -> JsonArray(List(Array.getLength(value)) { callRecursive(Array.get(value, it)) })
                 else -> handle(value)
             }
         } finally {
             path.remove(value)
+        }
+    }
+
+    private fun hasUniqueStringKeys(value: Map<*, *>): Boolean {
+        val seen = HashSet<String>()
+        return value.keys.all {
+            checkActive()
+            it is String && seen.add(it)
         }
     }
 
