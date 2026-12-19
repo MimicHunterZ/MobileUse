@@ -4,8 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { LockManager } from "../lock-manager.ts";
 import { AdbInput } from "./adb-input.ts";
+import { bindDeviceInput } from "./input-dispatch.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
+import { InputRouter } from "./input-router.ts";
 import { SimulatorInput } from "./simulator-input.ts";
 
 async function unexpectedRevalidation(): Promise<never> {
@@ -147,7 +150,13 @@ lines.on("line", (line) => {
   log(line);
   if (line === "screen") console.log("100 200 90");
   else if (line.startsWith("release ")) console.log("released");
-  else if (line.startsWith("press ")) {
+  else if (line.startsWith("doubletap ")) {
+    console.log("tap 1");
+    console.log("ready");
+  } else if (line === "continue") {
+    console.log("tap 2");
+    console.log("sent");
+  } else if (line.startsWith("press ")) {
     if (mode === "hold") holding = true;
     else if (mode === "crash") process.stdout.write("contact 12345 0.125 0.25\n", () => process.exit(1));
     else console.log("sent");
@@ -224,4 +233,58 @@ it("asks the replacement Indigo helper only to release the last acknowledged con
     "screen",
     "release 12345 0.125 0.25",
   ]);
+});
+
+function simulatorRpc() {
+  const { backend, read } = fakeIndigo();
+  const locks = new LockManager();
+  const { lockId: lock } = locks.acquire(ios.id);
+  const run = bindDeviceInput(
+    locks,
+    new InputRouter(
+      { getDevice: () => ios, resolveApp: vi.fn() },
+      { scanInputApps: vi.fn() },
+      { resolve: vi.fn() },
+    ),
+    undefined,
+    backend,
+  );
+  const input = (params: object) => {
+    const timeoutMs = 10_000;
+    return run(
+      { lock, deadlineMs: Date.now() + timeoutMs, ...params } as Parameters<typeof run>[0],
+      timeoutMs,
+      new AbortController().signal,
+    );
+  };
+  return { input, read };
+}
+
+it("routes a tap to the simulator backend with one press and an indigo receipt", async () => {
+  const { input, read } = simulatorRpc();
+  await expect(input({ action: "tap", target: point })).resolves.toEqual({
+    deviceId: ios.id,
+    via: "indigo",
+    delivery: "sent",
+    point,
+  });
+  expect(read().filter((line) => line.startsWith("press "))).toEqual([
+    expect.stringMatching(/^press 100 200 90 12 34 \d+ 50 12 34$/),
+  ]);
+});
+
+it("submits a simulator doubletap as one helper command", async () => {
+  const { input, read } = simulatorRpc();
+  const run = input({ action: "doubletap", target: point, intervalMs: 125 });
+  await expect(run).resolves.toMatchObject({ via: "indigo", delivery: "sent", point });
+  const commands = read().filter((line) => /^(doubletap|press) /.test(line));
+  expect(commands).toEqual([expect.stringMatching(/^doubletap 100 200 90 12 34 \d+ 50 125$/)]);
+});
+
+it("rejects a simulator point outside the display before any press", async () => {
+  const { input, read } = simulatorRpc();
+  await expect(input({ action: "tap", target: { x: 100, y: 10 } })).rejects.toMatchObject({
+    code: "INVALID_ARGS",
+  });
+  expect(read().filter((line) => /^(press|doubletap|drag) /.test(line))).toEqual([]);
 });

@@ -17,6 +17,7 @@ import { MUSED_VERSION } from "./client.ts";
 import { AdbBackend, type DeviceDiscoveryBackend } from "./discovery/adb-backend.ts";
 import { SimctlBackend } from "./discovery/simctl-backend.ts";
 import { parseDurationMs } from "./duration.ts";
+import { bindDeviceInput } from "./input/input-dispatch.ts";
 import { InputRouter } from "./input/input-router.ts";
 import { SnapshotResolver } from "./input/snapshot-resolver.ts";
 import { LockManager } from "./lock-manager.ts";
@@ -61,7 +62,7 @@ export class MusedServer {
   public readonly appLink: AppLink;
 
   private readonly snapshotQuery: SnapshotQuery;
-  private readonly input: InputRouter;
+  private readonly input: ReturnType<typeof bindDeviceInput>;
   private readonly onStopRequested?: () => void;
   private server?: Server;
   private readonly cliConnections = new Set<RpcConnection>();
@@ -79,11 +80,9 @@ export class MusedServer {
       simulators,
     });
     this.snapshotQuery = new SnapshotQuery(this.locks, this.registry, this.appLink);
-    this.input = new InputRouter(
+    this.input = bindDeviceInput(
       this.locks,
-      this.registry,
-      this.appLink,
-      new SnapshotResolver(this.registry),
+      new InputRouter(this.registry, this.appLink, new SnapshotResolver(this.registry)),
       backend.input,
       simulators?.input,
     );
@@ -274,7 +273,7 @@ export class MusedServer {
 
     [DaemonMethod.INPUT]: async (params, timeoutMs, signal) => {
       try {
-        return await this.input.run(params, timeoutMs, signal);
+        return await this.input(params, timeoutMs, signal);
       } catch (error) {
         // The RPC layer discards replies once the caller has cancelled or disconnected.
         if (

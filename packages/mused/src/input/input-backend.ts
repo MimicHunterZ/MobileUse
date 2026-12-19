@@ -1,22 +1,9 @@
-import type {
-  DeviceKey,
-  InputResult,
-  Platform,
-  Point,
-  Rect,
-} from "@mimichunterz/mobileuse-protocol";
+import type { DeviceKey, InputResult, Platform, Point } from "@mimichunterz/mobileuse-protocol";
 import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
+import type { InputScreen } from "./input-display.ts";
 import type { ActiveInput, InputSubmission } from "./input-execution.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
-
-export interface InputScreen {
-  width: number;
-  height: number;
-  rotation: number;
-  imeRegions?: Rect[];
-  systemRegions?: Rect[];
-}
 
 export interface GestureSubmission extends InputSubmission {
   revalidate(): Promise<void>;

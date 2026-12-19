@@ -1,49 +1,55 @@
-import { isDeepStrictEqual } from "node:util";
 import {
+  type DeviceKey,
   type InputParams,
-  type InputResult,
   inputReferences,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { LockManager } from "../lock-manager.ts";
+import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { AppLink } from "../session/app-link.ts";
-import { type Registry, requireForeground } from "../session/registry.ts";
-import type { InputBackend, InputScreen } from "./input-backend.ts";
-import { executeInput, type InputExecutionContext, type PreparedInput } from "./input-execution.ts";
-import { prepareGesture } from "./input-gesture.ts";
+import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
+import { checkRegions, checkScreen, type InputDisplay, type InputScreen } from "./input-display.ts";
+import type { InputExecutionContext } from "./input-execution.ts";
+import { type PreparedGesture, prepareGesture } from "./input-gesture.ts";
 import type { TargetResolver } from "./target-resolver.ts";
 
-export class InputRouter {
-  private readonly backends: InputBackend[];
+export type InputPlan = { checkBeforeSend(): void } & (
+  | { key: DeviceKey; gesture?: never; app?: ConnectedApp }
+  | {
+      key?: never;
+      gesture: PreparedGesture;
+      screen: InputScreen;
+      sessionSignal?: AbortSignal;
+      revalidate(): Promise<void>;
+      refs: { snapshotId?: string; target?: string; endTarget?: string };
+    }
+);
 
+export interface InputRoute {
+  device: DiscoveredDevice;
+  plan(display: InputDisplay): Promise<InputPlan>;
+}
+
+export class InputRouter {
   constructor(
-    private readonly locks: LockManager,
     private readonly registry: Pick<Registry, "getDevice" | "resolveApp">,
     private readonly appLink: Pick<AppLink, "scanInputApps">,
     private readonly resolver: TargetResolver,
-    ...backends: (InputBackend | undefined)[]
-  ) {
-    this.backends = backends.filter((backend) => backend !== undefined);
+  ) {}
+
+  public route(params: InputParams, context: InputExecutionContext): InputRoute {
+    const device = this.registry.getDevice(context.deviceId);
+    if (device?.state !== "online") {
+      throw new RpcProtocolError("DISCONNECTED", `Device ${context.deviceId} is not online`);
+    }
+    return { device, plan: (display) => this.plan(params, context, device, display) };
   }
 
-  public run(params: InputParams, timeoutMs: number, signal: AbortSignal): Promise<InputResult> {
-    return executeInput(this.locks, params, timeoutMs, signal, (context) =>
-      this.prepare(params, context),
-    );
-  }
-
-  private async prepare(
+  private async plan(
     params: InputParams,
     { deviceId, signal, remaining }: InputExecutionContext,
-  ): Promise<PreparedInput<InputResult>> {
-    const device = this.registry.getDevice(deviceId);
-    if (device?.state !== "online") {
-      throw new RpcProtocolError("DISCONNECTED", `Device ${deviceId} is not online`);
-    }
-    const backend = this.backends.find((candidate) => candidate.platform === device.platform);
-    if (!backend) {
-      throw new RpcProtocolError("UNSUPPORTED", `No input backend for ${deviceId}`);
-    }
+    device: DiscoveredDevice,
+    display: InputDisplay,
+  ): Promise<InputPlan> {
     const checkDevice = () => {
       const current = this.registry.getDevice(deviceId);
       if (
@@ -80,19 +86,9 @@ export class InputRouter {
       }
     };
     if (params.action === "key") {
-      const { key } = params;
-      if (!backend.prepareKey) throw new RpcProtocolError("UNSUPPORTED", "Device keys unavailable");
-      const sendKey = await backend.prepareKey(device, key, app, signal);
-      // HOME can close the SDK session before the device acknowledges the key.
-      return {
-        checkBeforeSend,
-        async send(submission) {
-          const via = await sendKey(submission);
-          return { deviceId, via, delivery: "sent", key };
-        },
-      };
+      return { checkBeforeSend, key: params.key, app };
     }
-    const initial = await backend.screen(device, app, signal, hasReference);
+    const initial = await display.screen(app, hasReference);
     check();
     if (start) checkScreen(start.screen, initial);
     if (end) checkScreen(end.screen, initial);
@@ -100,47 +96,29 @@ export class InputRouter {
       params,
       initial,
       { start: start?.geometry, end: end?.geometry },
-      (p) => backend.quantize(p),
+      display.quantize,
     );
     check();
     const verifyScreen = async () => {
-      const current = await backend.screen(device, app, signal, hasReference, gesture.action);
+      const current = await display.screen(app, hasReference, gesture.action);
       checkScreen(initial, current);
       checkRegions(initial, current);
       return current;
     };
     const current = await verifyScreen();
     return {
+      gesture,
+      screen: current,
       sessionSignal: app?.connection.closedSignal,
       checkBeforeSend,
-      async send(submission) {
-        const { point } = gesture;
-        if (point.x >= current.width || point.y >= current.height) {
-          throw new RpcProtocolError(
-            "INVALID_ARGS",
-            `Point outside ${current.width}x${current.height} display`,
-          );
-        }
-        const via = await backend.sendGesture(device, gesture, current, {
-          ...submission,
-          async revalidate() {
-            await verifyScreen();
-            checkBeforeSend();
-            remaining();
-          },
-        });
-        const receipt = { deviceId, via, delivery: "sent", point } as const;
-        const source = start ? { snapshotId: start.snapshotId, target: `@${ref}` } : {};
-        if (end && gesture.action === "drag") {
-          return {
-            ...receipt,
-            ...source,
-            end: gesture.end,
-            snapshotId: end.snapshotId,
-            endTarget: `@${endRef}`,
-          };
-        }
-        return { ...receipt, ...source, ...(gesture.end && { end: gesture.end }) };
+      async revalidate() {
+        await verifyScreen();
+        checkBeforeSend();
+        remaining();
+      },
+      refs: {
+        ...(start && { snapshotId: start.snapshotId, target: `@${ref}` }),
+        ...(end && { snapshotId: end.snapshotId, endTarget: `@${endRef}` }),
       },
     };
   }
@@ -161,31 +139,5 @@ export class InputRouter {
     const start = ref === undefined ? undefined : await this.resolver.resolve(app, ref, signal);
     const end = endRef === undefined ? undefined : await this.resolver.resolve(app, endRef, signal);
     return { app, start, end };
-  }
-}
-
-function checkScreen(initial: InputScreen, current: InputScreen): void {
-  if (
-    initial.rotation !== current.rotation ||
-    initial.width !== current.width ||
-    initial.height !== current.height
-  ) {
-    throw new RpcProtocolError(
-      "INVALID_ARGS",
-      "Display changed. Refresh the snapshot or check coordinates again.",
-    );
-  }
-}
-
-const STABLE_REGIONS = [
-  ["imeRegions", "Keyboard moved during input preparation"],
-  ["systemRegions", "System bars moved during input preparation"],
-] as const;
-
-function checkRegions(initial: InputScreen, current: InputScreen): void {
-  for (const [key, message] of STABLE_REGIONS) {
-    if (!isDeepStrictEqual(initial[key], current[key])) {
-      throw new RpcProtocolError("UNSUPPORTED", message);
-    }
   }
 }

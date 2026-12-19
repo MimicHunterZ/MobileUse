@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
   type AddressInfo,
   createConnection,
@@ -999,6 +999,127 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     });
     return { daemon, cli, cliSocket, sdkA, sdkB, activeSockets, scans: () => listSocketCalls };
   }
+
+  async function startAdbInput({ secondTapPid = 1001, motionEvents = false } = {}) {
+    const { cli, daemon } = await startDiscovery();
+    const home = daemon.paths.homeDir;
+    const submissionsFile = join(home, "submissions");
+    writeFileSync(
+      join(home, "adb"),
+      `#!/bin/sh
+focus_window() {
+  printf 'mCurrentFocus=Window{abc u0 com.example.a/.MainActivity}\\nWindow #0 Window{abc u0 com.example.a/.MainActivity}:\\n  mDisplayId=0\\n  mSession=Session{abc %s:u0a123}\\n  mOwnerUid=10123 package=com.example.a\\n' "$1"
+}
+for command do :; done
+case "$command" in
+  *"dumpsys display"*)
+    echo "DisplayViewport{valid=true, displayId=0, orientation=0, logicalFrame=Rect(0, 0 - 100, 200)}"
+    case "$command" in *"dumpsys window"*) focus_window 1001;; esac
+    case "$command" in *"input help"*) if ${motionEvents}; then echo '  event <DOWN|UP|MOVE> <x> <y>'; fi;; esac;;
+  *)
+    printf '%s\\0' "$command" >> "$(dirname "$0")/submissions"
+    case "$command" in
+      *"echo ready"*)
+        echo 'tap 1'
+        case "$command" in *"dumpsys window |"*) focus_window ${secondTapPid} | sed 's/^/focus /';; esac
+        echo ready
+        if read -r reply && [ "$reply" = continue ]; then
+          printf 'tap 2\\nsent\\n'
+        else
+          echo interrupted
+        fi;;
+    esac;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const submittedCommands = () =>
+      readFileSync(submissionsFile, "utf8").split("\0").filter(Boolean);
+    return { cli, lock, submittedCommands };
+  }
+
+  it.skipIf(process.platform === "win32")(
+    "submits a doubletap through one adb session with the requested interval",
+    async () => {
+      const { cli, lock, submittedCommands } = await startAdbInput();
+      const target = { x: 12, y: 34 };
+      const result = await cli.request(DaemonMethod.INPUT, {
+        lock,
+        action: "doubletap",
+        target,
+        intervalMs: 125,
+        deadlineMs: Date.now() + 10_000,
+      });
+      expect(result).toEqual({
+        deviceId: "emulator-5554",
+        via: "adb",
+        delivery: "sent",
+        point: target,
+      });
+      const submissions = submittedCommands();
+      expect(submissions).toHaveLength(1);
+      expect(submissions[0]?.match(/input tap 12 34/g)).toHaveLength(2);
+      expect(submissions[0]).toContain("read -t 0.125");
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each([1001, 2002])(
+    "rechecks the bound Android app before the second tap (focused PID %i)",
+    async (secondTapPid) => {
+      const { cli, lock, submittedCommands } = await startAdbInput({ secondTapPid });
+      const target = { x: 12, y: 34 };
+      const result = cli.request(DaemonMethod.INPUT, {
+        lock,
+        app: "com.example.a",
+        action: "doubletap",
+        target,
+        intervalMs: 125,
+        deadlineMs: Date.now() + 10_000,
+      });
+      if (secondTapPid === 1001) {
+        await expect(result).resolves.toMatchObject({
+          via: "adb",
+          delivery: "sent",
+          point: target,
+        });
+      } else {
+        await expect(result).rejects.toMatchObject({
+          code: "APP_NOT_FOREGROUND",
+          data: { delivery: "unknown", release: "confirmed", completedTaps: 1 },
+        });
+      }
+      const commands = submittedCommands();
+      expect(commands).toHaveLength(1);
+      expect(commands[0]).toContain("dumpsys window |");
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each([true, false])(
+    "selects the Android longpress command based on probed motion event support (%s)",
+    async (motionEvents) => {
+      const { cli, lock, submittedCommands } = await startAdbInput({ motionEvents });
+      const target = { x: 12, y: 34 };
+      await expect(
+        cli.request(DaemonMethod.INPUT, {
+          lock,
+          action: "longpress",
+          target,
+          durationMs: 650,
+          deadlineMs: Date.now() + 10_000,
+        }),
+      ).resolves.toMatchObject({ via: "adb", delivery: "sent", point: target });
+      const commands = submittedCommands();
+      expect(commands).toHaveLength(1);
+      if (motionEvents) {
+        expect(commands[0]).toContain("input motionevent DOWN 12 34");
+        expect(commands[0]).toContain("input motionevent UP 12 34");
+        expect(commands[0]).not.toContain("input swipe");
+      } else {
+        expect(commands[0]).toBe("input swipe 12 34 12 34 650");
+      }
+    },
+  );
 
   it("does not grant a cancelled lock or connect applications while locking", async () => {
     const { cli, cliSocket, scans } = await startDiscovery();

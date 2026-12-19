@@ -11,6 +11,7 @@
 | TS / Gradle / SwiftPM 仅沿声明依赖的公开入口引用 | `pnpm run check:layers` |
 | 能力按通用语义推导，禁按类名分支（[ADR 0006](docs/adr/0006-control-capabilities.md)） | `pnpm run check:capabilities` |
 | TypeScript 检查、构建、类型与单测全量通过 | `pnpm run check` |
+| 输入路由只读取设备信息并生成一个操作计划；手势只由设备后端提交 | `InputPlan`、`check:layers`、`discovery-refs-find.test.ts`（RPC → adb 提交次数） |
 | 设备命令入队时续期，出队时复核原锁（[ADR 0014](docs/adr/0014-device-lock-and-command-execution.md)） | `LockManager.enqueueLocked`、`lock-manager.test.ts`（`pnpm run check`） |
 | 取消命令只结束该命令对共享应用扫描的等待 | `AppLink.scanApps` 与 `scanInputApps` 必传 `AbortSignal`，`discovery-refs-find.test.ts`（`pnpm run check`） |
 | 离线报告显示和下载的完整 JSON 与落盘快照一致，支持深层树 | `stringifyJsonIterative`、`checkJson` 与 `e2e/check-review.mjs`（`pnpm run check`） |

@@ -28,6 +28,50 @@ describe("workspace layers", () => {
       expect(checkSource(file, 'import { type FieldType } from "./plan.ts"')).toEqual([]);
     },
   );
+  it("keeps device submission out of input planning", () => {
+    const dir = "packages/mused/src/input/";
+    for (const source of [
+      'import type { InputBackend } from "./input-backend.ts"',
+      'export { AdbInput } from "../input/adb-input.js"',
+      'const indigo = import("./simulator-input.ts")',
+      'const adb = require("../discovery/adb-backend")',
+      'import { bindDeviceInput } from "./input-dispatch.ts"',
+      'import { spawn } from "node:child_process"',
+    ]) {
+      expect(checkSource(`${dir}input-router.ts`, source)[0]).toContain("Return one InputPlan");
+    }
+    expect(
+      checkSource(`${dir}new-gesture-helper.ts`, 'export { AdbInput } from "./adb-input.ts"')[0],
+    ).toContain("Return one InputPlan");
+    expect(
+      checkSource(`${dir}input-router.ts`, 'import { prepareGesture } from "./input-gesture.ts"'),
+    ).toEqual([]);
+    expect(
+      checkSource(
+        `${dir}input-dispatch.ts`,
+        'import type { InputBackend } from "./input-backend.ts"',
+      ),
+    ).toEqual([]);
+  });
+  it("keeps the doubletap state machine independent of device submission", () => {
+    const file = "packages/mused/src/input/doubletap.ts";
+    for (const [source, target] of [
+      ['import { adbShell } from "./adb-shell.ts"', "adb-shell.ts"],
+      ['import { spawn } from "node:child_process"', "node:child_process"],
+      ['import { bindDeviceInput } from "./input-dispatch.ts"', "input-dispatch.ts"],
+    ] as const) {
+      const errors = checkSource(file, source);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain(target);
+      expect(errors[0]).toContain("let bindDeviceInput submit it to the platform backend");
+    }
+    expect(
+      checkSource(
+        file,
+        'import type { ActiveInput } from "./input-execution.ts"; import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc"',
+      ),
+    ).toEqual([]);
+  });
   it("keeps command and daemon implementations independent of their entry points", () => {
     const command = "packages/cli/src/commands/tree.ts";
     const query = "packages/mused/src/snapshot/snapshot-query.ts";

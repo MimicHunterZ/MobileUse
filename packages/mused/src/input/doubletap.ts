@@ -1,8 +1,7 @@
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { InputExchange } from "./input-backend.ts";
 import type { ActiveInput } from "./input-execution.ts";
 
-export class DoubleTap implements InputExchange {
+export class DoubleTap {
   private phase: "first" | "interval" | "second" | "complete" = "first";
 
   constructor(private readonly input: ActiveInput) {}

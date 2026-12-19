@@ -1,6 +1,6 @@
 import type { InputParams, Point } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { InputScreen } from "./input-backend.ts";
+import type { InputScreen } from "./input-display.ts";
 import { swipePath } from "./swipe.ts";
 import { selectTapPoint } from "./tap-point.ts";
 import type { TargetGeometry } from "./target-resolver.ts";

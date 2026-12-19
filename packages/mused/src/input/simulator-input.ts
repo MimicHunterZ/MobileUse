@@ -10,11 +10,11 @@ import { DoubleTap } from "./doubletap.ts";
 import {
   type InputBackend,
   type InputExchange,
-  type InputScreen,
   receiveInputLine,
   type SendKey,
   type StartExchange,
 } from "./input-backend.ts";
+import type { InputScreen } from "./input-display.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
 

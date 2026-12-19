@@ -49,6 +49,30 @@ const packages = [
   };
 });
 
+const inputDir = "packages/mused/src/input/";
+const transportOwners = new Set([
+  "adb-drag.ts",
+  "adb-input.ts",
+  "adb-shell.ts",
+  "input-dispatch.ts",
+  "simulator-input.ts",
+]);
+const inputTransport =
+  /^packages\/mused\/src\/(?:input\/(?:input-backend|input-dispatch|adb-[^/]+|simulator-input)|discovery\/(?:adb|simctl)-backend)(?:\.[jt]s)?$/;
+
+function checkInputTransport(file: string, target: string, where: string): string[] {
+  if (
+    file.startsWith(inputDir) &&
+    !transportOwners.has(file.slice(inputDir.length)) &&
+    (inputTransport.test(target) || /^(?:node:)?child_process$/.test(target))
+  ) {
+    return [
+      `${where}: only device input dispatch and platform adapters may import ${target}. Return one InputPlan from the router; let bindDeviceInput submit it to the platform backend.`,
+    ];
+  }
+  return [];
+}
+
 function checkInternalImport(file: string, target: string, where: string): string[] {
   const tree = "packages/mused/src/tree/";
   if (file.startsWith(tree) && !target.startsWith(tree)) {
@@ -66,7 +90,7 @@ function checkInternalImport(file: string, target: string, where: string): strin
       `${where}: do not import the entry point ${target}. Import the owning module directly.`,
     ];
   }
-  return [];
+  return checkInputTransport(file, target, where);
 }
 
 export function checkImport(file: string, specifier: string, line: number): string[] {
@@ -86,7 +110,7 @@ export function checkImport(file: string, specifier: string, line: number): stri
   const target = packages.find(
     (pkg) => specifier === pkg.name || specifier.startsWith(`${pkg.name}/`),
   );
-  if (!target) return [];
+  if (!target) return checkInputTransport(file, specifier, where);
   const entry = `.${specifier.slice(target.name.length)}`;
   if (!target.entries.includes(entry)) {
     const exportsList = target.entries.length ? target.entries.join(", ") : "(none)";

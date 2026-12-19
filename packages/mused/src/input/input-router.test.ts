@@ -5,6 +5,7 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { LockManager } from "../lock-manager.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 import type { InputBackend } from "./input-backend.ts";
+import { bindDeviceInput } from "./input-dispatch.ts";
 import { InputRouter } from "./input-router.ts";
 import type { TargetResolver } from "./target-resolver.ts";
 
@@ -34,11 +35,13 @@ it("keeps the device queue occupied until a submitted swipe finishes after unloc
       return "adb";
     },
   );
-  const router = new InputRouter(
+  const run = bindDeviceInput(
     locks,
-    { getDevice: () => device, resolveApp: vi.fn() },
-    { scanInputApps: vi.fn() },
-    { resolve: vi.fn() },
+    new InputRouter(
+      { getDevice: () => device, resolveApp: vi.fn() },
+      { scanInputApps: vi.fn() },
+      { resolve: vi.fn() },
+    ),
     {
       platform: "android",
       quantize: (point) => point,
@@ -52,13 +55,11 @@ it("keeps the device queue occupied until a submitted swipe finishes after unloc
   const point = { x: 20, y: 80 };
   const end = { x: 20, y: 10 };
   const firstReceipt = vi.fn();
-  void router
-    .run(
-      { lock: lockId, action: "swipe", target: point, end, durationMs: 1000, deadlineMs },
-      timeoutMs,
-      new AbortController().signal,
-    )
-    .then(firstReceipt, firstReceipt);
+  void run(
+    { lock: lockId, action: "swipe", target: point, end, durationMs: 1000, deadlineMs },
+    timeoutMs,
+    new AbortController().signal,
+  ).then(firstReceipt, firstReceipt);
   await vi.advanceTimersByTimeAsync(0);
   expect(sent()).toEqual([{ action: "swipe", point, end, durationMs: 1000 }]);
 
@@ -66,13 +67,11 @@ it("keeps the device queue occupied until a submitted swipe finishes after unloc
   const nextLock = locks.acquire(device.id).lockId;
   const target = { x: 50, y: 50 };
   const nextReceipt = vi.fn();
-  void router
-    .run(
-      { lock: nextLock, action: "tap", target, deadlineMs },
-      timeoutMs,
-      new AbortController().signal,
-    )
-    .then(nextReceipt, nextReceipt);
+  void run(
+    { lock: nextLock, action: "tap", target, deadlineMs },
+    timeoutMs,
+    new AbortController().signal,
+  ).then(nextReceipt, nextReceipt);
   await vi.advanceTimersToNextTimerAsync();
   expect(firstReceipt).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -146,15 +145,17 @@ function frozenSnapshotRouter() {
     },
   );
   const screen = vi.fn<InputBackend["screen"]>(async () => display);
-  const router = new InputRouter(
+  const run = bindDeviceInput(
     locks,
-    { getDevice: () => device, resolveApp: () => app },
-    { scanInputApps },
-    { resolve },
+    new InputRouter(
+      { getDevice: () => device, resolveApp: () => app },
+      { scanInputApps },
+      { resolve },
+    ),
     { platform: "android", quantize: (p) => p, screen, sendGesture },
   );
   return {
-    router,
+    run,
     lock,
     resolve,
     scanInputApps,
@@ -168,25 +169,21 @@ function frozenSnapshotRouter() {
 }
 
 it("prepares different gestures and builds receipts from one frozen snapshot", async () => {
-  const { router, lock, resolve, scanInputApps, sendGesture } = frozenSnapshotRouter();
+  const { run, lock, resolve, scanInputApps, sendGesture } = frozenSnapshotRouter();
   const params = { lock, deadlineMs: Date.now() + 10000 };
   const target = { ref: 7 };
   const signal = new AbortController().signal;
   const receipt = { deviceId: "dev", via: "adb", delivery: "sent" };
   const refReceipt = { ...receipt, point: { x: 40, y: 60 }, target: "@7", snapshotId: "snap_01" };
-  expect(await router.run({ ...params, action: "tap", target }, 10000, signal)).toEqual(refReceipt);
+  expect(await run({ ...params, action: "tap", target }, 10000, signal)).toEqual(refReceipt);
   expect(
-    await router.run({ ...params, action: "longpress", target, durationMs: 650 }, 10000, signal),
+    await run({ ...params, action: "longpress", target, durationMs: 650 }, 10000, signal),
   ).toEqual(refReceipt);
 
   const point = { x: 18, y: 73 };
   const end = { x: 19, y: 21 };
   expect(
-    await router.run(
-      { ...params, action: "swipe", target: point, end, durationMs: 300 },
-      10000,
-      signal,
-    ),
+    await run({ ...params, action: "swipe", target: point, end, durationMs: 300 }, 10000, signal),
   ).toEqual({
     ...receipt,
     point,
@@ -202,7 +199,7 @@ it("prepares different gestures and builds receipts from one frozen snapshot", a
 });
 
 it("does not send a reference swipe if its snapshot expires during the final screen read", async () => {
-  const { router, lock, resolve, screen, display, sendGesture, expireSnapshot } =
+  const { run, lock, resolve, screen, display, sendGesture, expireSnapshot } =
     frozenSnapshotRouter();
   screen.mockResolvedValueOnce(display).mockImplementationOnce(async () => {
     expireSnapshot();
@@ -210,7 +207,7 @@ it("does not send a reference swipe if its snapshot expires during the final scr
   });
 
   await expect(
-    router.run(
+    run(
       {
         lock,
         action: "swipe",
