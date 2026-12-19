@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { text } from "node:stream/consumers";
+import { setTimeout as sleep } from "node:timers/promises";
+import { test } from "vitest";
+import { dataFile, helperPid, type Json, node, one, ref, run, walk } from "./fixture.ts";
+import { device } from "./host.ts";
+
+test("SwiftUI horizontal drag and vertical scroll", () =>
+  run("Demo", ["-scenario", "gestures"], async ({ tree, pid, bundle, query }) => {
+    const file = dataFile(device, bundle, `callbacks-${pid}`);
+    rmSync(file, { force: true });
+    const firstRow = (view: Json) =>
+      one(walk(view.tree).filter((n) => n.text === "内容 0")).bounds.y;
+    const view = tree(),
+      initial = firstRow(view),
+      scale = view.screen.scale,
+      box = node(view, "scroll-drag").bounds;
+    const x = box.x + Math.floor(box.width / 2),
+      y = box.y + Math.floor(box.height / 2),
+      start = `${x},${y}`;
+    const horizontal = query("swipe", start, `${x + 85 * scale},${y}`);
+    assert.deepEqual(horizontal.point, { x, y });
+    assert.deepEqual(horizontal.end, { x: x + 85 * scale, y });
+    await sleep(550);
+    assert.equal(firstRow(tree()), initial);
+    assert.equal(readFileSync(file, "utf8"), "横拖");
+    const vertical = query("swipe", start, "up", "--distance", String(95 * scale));
+    assert.deepEqual(vertical.point, { x, y });
+    assert.deepEqual(vertical.end, { x, y: y - 95 * scale });
+    await sleep(550);
+    const after = firstRow(tree()),
+      events = readFileSync(file, "utf8");
+    assert(["横拖", "横拖、纵拖"].includes(events) && after <= initial);
+    assert(events.includes("纵拖") || after < initial);
+    rmSync(file);
+  }));
+test("UIKit swipe interruption, lock expiry and recovery", () =>
+  run("Lifecycle", [], async ({ tree, muse, bundle, pid, query, target, expand }) => {
+    const pan = dataFile(device, bundle, `pan-${pid}`);
+    rmSync(pan, { force: true });
+    let view = tree();
+    const scroll = () =>
+      ref(
+        one(
+          walk(view.tree).filter(
+            (n) => n.actions.includes("scroll") && n.simpleName === "UIScrollView",
+          ),
+        ),
+      );
+    const marker = node(view, "marker");
+    const receipt = query("swipe", scroll(), "up", "--duration", "700");
+    assert(receipt.snapshotId === view.snapshotId && existsSync(pan));
+    expand(view, marker);
+    view = tree();
+    assert(node(view, "marker").bounds.y < marker.bounds.y);
+    for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
+      const lock = (...args: string[]) => {
+        target[target.length - 1] = muse("lock", "-d", device, ...args).lockId;
+      };
+      if (action === "expiry") {
+        muse("unlock", "--lock", String(target.at(-1)));
+        lock("--ttl", "1500ms");
+      }
+      const helper = action === "disconnect" ? helperPid(muse, device) : 0;
+      rmSync(pan, { force: true });
+      const args = ["swipe", scroll(), "up", "--distance", "0.8", "--duration", "3000", ...target];
+      if (action === "timeout") args.push("--timeout", "1500ms");
+      const proc = muse.start(...args);
+      const stdout = text(proc.stdout);
+      try {
+        for (const end = Date.now() + 3000; !existsSync(pan); ) {
+          assert(proc.exitCode === null && Date.now() < end, action);
+          await sleep(10);
+        }
+        if (action === "cancel") proc.kill();
+        if (action === "unlock") {
+          muse("unlock", "-d", device, "--force");
+          lock();
+        }
+        if (action === "expiry") {
+          while (muse("locks").locks.some((item: Json) => item.lockId === target.at(-1))) {
+            assert.equal(proc.exitCode, null);
+            await sleep(50);
+          }
+          lock();
+          assert.equal(proc.exitCode, null);
+        }
+        if (action === "disconnect") process.kill(helper, "SIGKILL");
+        const body = await stdout;
+        if (action === "expiry") {
+          const { data } = JSON.parse(body);
+          assert(data.delivery === "sent" && data.snapshotId === view.snapshotId);
+        } else if (action !== "cancel") {
+          const { error } = JSON.parse(body);
+          assert.equal(
+            error.code,
+            { timeout: "TIMEOUT", unlock: "LOCK_REQUIRED", disconnect: "DISCONNECTED" }[action],
+          );
+          assert(error.data.delivery === "unknown" && error.data.release === "confirmed");
+        }
+      } finally {
+        if (proc.exitCode === null && !proc.killed) proc.kill();
+      }
+      const toggle = node(view, "toggle");
+      assert.equal(query("tap", ref(toggle)).snapshotId, view.snapshotId);
+      if (action === "disconnect") assert.notEqual(helperPid(muse, device), helper);
+      view = tree();
+      assert.notEqual(node(view, "toggle").state.checked, toggle.state.checked);
+    }
+    rmSync(pan);
+  }));

@@ -1,0 +1,152 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Muse } from "../shared/cli.ts";
+
+import { oncePerRun, selectedDevice } from "../shared/run.ts";
+export const device = selectedDevice();
+const demoRoot = join(import.meta.dirname, "../../demos/ios");
+const BUILD = join(import.meta.dirname, ".build");
+export function output(command: string, ...args: string[]) {
+  return execFileSync(command, args, { encoding: "utf8", maxBuffer: Infinity }).trim();
+}
+export function sim(...args: string[]) {
+  return output("xcrun", "simctl", ...args);
+}
+export function build(host: string, variant = "debug", startup = false) {
+  const linked = variant === "debug",
+    config = variant === "release" ? "release" : "debug";
+  const scratch = join(BUILD, startup ? "startup" : linked ? "suite" : variant);
+  const app = join(scratch, `${host}.app`),
+    bundle = `io.github.mimichunterz.mobileuse.${host.toLowerCase()}`;
+  oncePerRun([host, variant, startup].join("-"), () => {
+    const sdk = output("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path");
+    execFileSync(
+      output("xcrun", "--find", "swift"),
+      [
+        "build",
+        "--product",
+        "Host",
+        "-c",
+        config,
+        "--triple",
+        "arm64-apple-ios15.0-simulator",
+        "--sdk",
+        sdk,
+        "--scratch-path",
+        scratch,
+        "-Xcc",
+        "-isysroot",
+        "-Xcc",
+        sdk,
+        "-Xlinker",
+        "-dead_strip",
+        "-Xswiftc",
+        "-Xclang-linker",
+        "-Xswiftc",
+        `-isysroot${sdk}`,
+      ],
+      {
+        cwd: demoRoot,
+        env: {
+          ...process.env,
+          MUSE_IOS_HOST: host.toUpperCase(),
+          LINK_MOBILEUSE: String(+linked),
+          CHECK_STARTUP: String(+startup),
+        },
+        stdio: "inherit",
+      },
+    );
+    mkdirSync(app, { recursive: true });
+    const executable = join(app, "Host");
+    copyFileSync(join(scratch, config, "Host"), executable);
+    if (host === "Demo")
+      copyFileSync(join(demoRoot, "scenarios.json"), join(app, "scenarios.json"));
+    const scene = ["Pages", "Geometry", "Occlusion", "Demo"].includes(host);
+    const info = {
+      CFBundleIdentifier: bundle,
+      CFBundleExecutable: "Host",
+      CFBundleName: host,
+      CFBundlePackageType: "APPL",
+      CFBundleVersion: "1",
+      CFBundleShortVersionString: "1.0",
+      MinimumOSVersion: "15.0",
+      UILaunchScreen: {},
+      UIApplicationSceneManifest:
+        scene || host === "SwiftUI"
+          ? { UIApplicationSupportsMultipleScenes: host === "Pages" }
+          : undefined,
+      UIDeviceFamily: scene ? [1, 2] : undefined,
+      UISupportedInterfaceOrientations: scene
+        ? ["Portrait", "PortraitUpsideDown", "LandscapeLeft", "LandscapeRight"].map(
+            (x) => `UIInterfaceOrientation${x}`,
+          )
+        : undefined,
+    };
+    execFileSync("plutil", ["-convert", "binary1", "-o", join(app, "Info.plist"), "-"], {
+      input: JSON.stringify(info),
+    });
+    output("codesign", "--force", "--sign", "-", app);
+    const meta = output("xcrun", "vtool", "-show-build", executable);
+    assert(meta.includes("platform IOSSIMULATOR") && meta.includes("minos 15.0"));
+    const symbols = output("xcrun", "nm", executable);
+    if (!startup) assert.doesNotMatch(symbols, /checkStartup|recordedRoots/);
+    if (linked) assert(symbols.includes("+[MobileUseBootstrap load]"));
+    else {
+      assert(!symbols.includes("MobileUse"));
+      assert(!readFileSync(executable).includes("SWIFTUI_VIEW_DEBUG"));
+      assert(
+        !output("xcrun", "otool", "-L", executable)
+          .split("\n")
+          .slice(1)
+          .join("")
+          .includes("MobileUse"),
+      );
+    }
+  });
+  return { app, bundle };
+}
+export function install(device: string, host: string) {
+  const product = build(host);
+  oncePerRun(`install-${device}-${host}`, () => sim("install", device, product.app));
+  return product;
+}
+export function launch(device: string, bundle: string, args: string[], mask?: number) {
+  const env = { ...process.env, SIMCTL_CHILD_SWIFTUI_VIEW_DEBUG: mask?.toString() };
+  const result = execFileSync(
+    "xcrun",
+    ["simctl", "launch", "--terminate-running-process", device, bundle, ...args],
+    { env, encoding: "utf8" },
+  ).trim();
+  const [id, pid] = result.split(": ");
+  assert.equal(id, bundle);
+  assert(Number(pid) > 0);
+  return Number(pid);
+}
+export async function waitApp(
+  muse: Muse,
+  device: string,
+  bundle: string,
+  pid: number | null,
+  foreground = true,
+) {
+  for (const deadline = Date.now() + 30000; ; ) {
+    const apps = muse("apps", "-d", device).apps.filter(
+      (a: { appId: string }) => a.appId === bundle,
+    );
+    if (pid === null && !apps.length) return;
+    if (pid !== null && apps.length) {
+      assert.equal(apps.length, 1);
+      const app = apps[0];
+      assert.equal(app.pid, pid);
+      assert.equal(app.deviceId, device);
+      assert.equal(app.platform, "ios");
+      assert.equal(app.target, `${device}/${bundle}`);
+      if (app.foreground === foreground) return app;
+    }
+    assert(Date.now() < deadline, JSON.stringify({ device, bundle, pid, foreground, apps }));
+    await sleep(250);
+  }
+}

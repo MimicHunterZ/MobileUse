@@ -5,7 +5,7 @@ import { basename } from "node:path";
 import { runInNewContext } from "node:vm";
 import { checkJson } from "@mimichunterz/mobileuse-snapshot-test";
 import { parse } from "yaml";
-import { writeReview } from "./review.mjs";
+import { writeReview } from "./review.ts";
 
 const { output, text, yaml, ref } = JSON.parse(readFileSync(0, "utf8"));
 const view = parse(yaml);

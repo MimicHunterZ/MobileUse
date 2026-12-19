@@ -1,0 +1,170 @@
+[
+  {
+    "id": "uikit",
+    "title": "UIKit 按钮",
+    "group": "基础控件",
+    "description": "通过标识定位 Save 按钮，检查页面和控件的引用。",
+    "report": false,
+    "host": "basic"
+  },
+  {
+    "id": "swiftui",
+    "title": "SwiftUI 按钮",
+    "group": "基础控件",
+    "description": "同名 Save 按钮分别处于启用和禁用状态。",
+    "report": false,
+    "host": "basic"
+  },
+  {
+    "id": "controls",
+    "title": "控件与辅助功能",
+    "group": "基础控件",
+    "description": "检查原生控件的操作、状态和辅助功能信息。",
+    "report": false,
+    "host": "basic"
+  },
+  {
+    "id": "mixed-hosts",
+    "title": "嵌套宿主",
+    "group": "基础控件",
+    "description": "检查嵌套 SwiftUI 宿主中的节点归属和点击回调。",
+    "report": false,
+    "host": "basic"
+  },
+  {
+    "id": "layout",
+    "title": "滚动与布局",
+    "group": "基础控件",
+    "description": "检查 SwiftUI 滚动前后的可见范围和布局。",
+    "report": false,
+    "host": "basic"
+  },
+  {
+    "id": "mixed",
+    "title": "UIKit 与 SwiftUI 双向嵌套",
+    "group": "双向混排",
+    "description": "提交按钮被透明 UIView 拦截。同位置原生文本按层级回挂。下层标题被输入框拦截，搜索提示保留。",
+    "report": true,
+    "host": "review"
+  },
+  {
+    "id": "transform",
+    "title": "缩放与旋转",
+    "group": "双向混排",
+    "description": "横向缩放 0.75，旋转 5°。对照首个绿色 UILabel 的截图矩形与 SwiftUI 挂载点。",
+    "report": true,
+    "host": "review"
+  },
+  {
+    "id": "profile",
+    "title": "文本、输入与合并语义",
+    "group": "控件语义",
+    "description": "区分正文、标签、输入值和提示。合并语义的子文本仍在原始树中。",
+    "report": true,
+    "host": "review"
+  },
+  {
+    "id": "nested",
+    "title": "多个宿主与原生按钮",
+    "group": "双向混排",
+    "description": "外层 SwiftUI 嵌入原生控制器，内层 SwiftUI 再嵌入 UILabel。",
+    "report": true,
+    "host": "review"
+  },
+  {
+    "id": "overlay",
+    "title": "同宿主的按钮遮挡",
+    "group": "遮挡",
+    "description": "下层按钮的手势区域被上层完整覆盖。",
+    "report": true,
+    "host": "interactions"
+  },
+  {
+    "id": "layers",
+    "title": "层级反转与点击穿透",
+    "group": "遮挡",
+    "description": "先声明的按钮通过 zIndex 置顶。关闭命中测试的上层允许触摸穿透。",
+    "report": true,
+    "host": "interactions"
+  },
+  {
+    "id": "regions",
+    "title": "部分遮挡与孔洞",
+    "group": "遮挡",
+    "description": "局部未遮挡区域只用于选择候选点。点击对照行查看预测控件和输入坐标，实际回调由示例控件记录。",
+    "report": true,
+    "host": "interactions"
+  },
+  {
+    "id": "geometry",
+    "title": "复合标签与重复文本",
+    "group": "布局",
+    "description": "对照按钮外框和两个子标签。底部两个同名标签分别定位。",
+    "report": true,
+    "host": "review"
+  },
+  {
+    "id": "shapes",
+    "title": "自定义形状与填充",
+    "group": "命中路径",
+    "description": "从普通启动快照重建路径。相同双椭圆路径在奇偶和非零填充规则下，中心命中不同控件。",
+    "report": true,
+    "host": "interactions"
+  },
+  {
+    "id": "gestures",
+    "title": "优先级、组合手势与滚动",
+    "group": "手势竞争",
+    "description": "按声明和样例操作推测回调。纵拖行从子视图开始，列表对照行从普通内容开始。选择对应行查看列表首项的位移。",
+    "report": true,
+    "host": "interactions"
+  },
+  {
+    "id": "state",
+    "title": "动态内容与开关",
+    "group": "动态状态",
+    "description": "切换节点后检查开关、按钮和文本变化。",
+    "report": true,
+    "host": "review"
+  },
+  {
+    "id": "lazy",
+    "title": "懒加载与缓存行",
+    "group": "滚动",
+    "description": "滚动到第 11 行，检查可见行和列表边界。",
+    "report": true,
+    "host": "review"
+  },
+  {
+    "id": "scroll",
+    "title": "混合滚动与部分裁剪",
+    "group": "滚动",
+    "description": "滚动到下方锚点，检查原生节点和锚点的裁剪方向。",
+    "report": true,
+    "host": "review"
+  },
+  {
+    "id": "sheet",
+    "title": "模态页面",
+    "group": "弹窗",
+    "description": "打开弹窗，检查页面数量和下层按钮的遮挡状态。",
+    "report": true,
+    "host": "review"
+  },
+  {
+    "id": "focus",
+    "title": "输入框焦点",
+    "group": "输入焦点",
+    "description": "点击输入框，检查输入值和焦点状态。",
+    "report": true,
+    "host": "review"
+  },
+  {
+    "id": "transforms",
+    "title": "手势与变换",
+    "group": "手势竞争",
+    "description": "检查缩放、旋转和组合手势。",
+    "report": false,
+    "host": "interactions"
+  }
+]

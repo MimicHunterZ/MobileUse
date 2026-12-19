@@ -25,6 +25,7 @@ include(":mobileuse-protocol")
 include(":mobileuse-core")
 include(":mobileuse-sdk")
 include(":demo-app")
+project(":demo-app").projectDir = file("../../demos/android")
 include(":mobileuse-compose")
 
 if (providers.gradleProperty("flutterEngineVersion").isPresent) include(":mobileuse-flutter")

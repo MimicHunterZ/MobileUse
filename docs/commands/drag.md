@@ -36,11 +36,9 @@ muse drag 540,1200 up --distance 0.3
 
 ## 验证
 
-[双端用例](../../e2e/flutter/drag.py)用应用收到的单指事件、时间戳和手势回调核对起止位置、各阶段时序、中断与快照有效期。[四个环境的时序与中断实测](../research/ui-input.md#拖动时序与中断)记录了回调和设备队列顺序。在已启动的测试设备上执行对应命令。
+[双端用例](../../e2e/flutter/input.e2e.ts)用应用收到的单指事件、时间戳和手势回调核对起止位置、各阶段时序、中断与快照有效期。[四个环境的时序与中断实测](../research/ui-input.md#拖动时序与中断)记录了回调和设备队列顺序。在已启动的测试设备上执行对应命令。
 
 ```bash
-pnpm run build
-bash e2e/flutter/build.sh
-MUSE_E2E_DEVICE=emulator-5554 python3 -Bu e2e/flutter/drag.py
-MUSE_IOS_SIMULATOR="$UDID" python3 -Bu e2e/flutter/drag.py
+pnpm e2e flutter --platform android --device emulator-5554 --suite input --test drag
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test drag
 ```

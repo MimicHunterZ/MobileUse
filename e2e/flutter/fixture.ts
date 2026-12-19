@@ -1,0 +1,179 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import type { RawNode } from "@mimichunterz/mobileuse-protocol";
+import { checkJson, checkSnapshotView, type JsonView } from "@mimichunterz/mobileuse-snapshot-test";
+import { afterEach, beforeAll, expect, it } from "vitest";
+import { parse } from "yaml";
+import { createMuse } from "../shared/cli.ts";
+import { loadScenarios } from "../shared/scenarios.ts";
+import { app, device, install, ios, shell, simctl, via } from "./build.ts";
+import { captureFlutterTree } from "./wait.ts";
+
+export { api, app, device, ios, linkage, output, pm, via } from "./build.ts";
+export let muse: ReturnType<typeof createMuse>;
+export const target = ["--app", app];
+let pid: number;
+let file: string;
+
+beforeAll(() => {
+  install();
+  muse = createMuse();
+  muse.env.MUSE_LOCK = muse("lock", "-d", device).lockId;
+}, 600000);
+afterEach(async () => {
+  if (!pid) return;
+  if (ios) {
+    simctl("terminate", device, app);
+    await expect
+      .poll(() => muse("apps", "-d", device).apps, { timeout: 30000, interval: 200 })
+      .not.toContainEqual(expect.objectContaining({ appId: app, pid }));
+  } else shell("am", "force-stop", app);
+  pid = 0;
+});
+
+export const catalog = loadScenarios("flutter", ios ? "ios" : "android");
+export type Scenario = (typeof catalog)[number];
+const checks = new Map<string, (scene: Scenario) => Promise<void>>();
+export function testScene(id: string, check: (scene: Scenario) => Promise<void>) {
+  if (checks.has(id)) throw new Error(`Duplicate Flutter check: ${id}`);
+  checks.set(id, check);
+}
+
+export function runScenes(suite: "catalog" | "input") {
+  const requested = process.env.MUSE_E2E_CASE;
+  const selected = catalog.filter((scene) => {
+    if (suite === "input") return !scene.report || checks.has(scene.id);
+    return scene.report && (!requested || requested === scene.id);
+  });
+  if (!selected.length) throw new Error(`Unknown Flutter scene: ${requested}`);
+  const result = { selected, passed: 0 };
+  for (const scene of selected) {
+    const check = checks.get(scene.id);
+    if (!check) throw new Error(`No Flutter ${suite} check for ${scene.id}`);
+    it(`${scene.id} ${scene.title}`, async () => {
+      await check(scene);
+      result.passed++;
+    });
+  }
+  return result;
+}
+
+export async function launch(entry: Scenario) {
+  const scene = entry.page ?? entry.id;
+  if (ios) {
+    const response = execFileSync(
+      "xcrun",
+      ["simctl", "launch", "--terminate-running-process", device, app],
+      { encoding: "utf8", env: { ...process.env, SIMCTL_CHILD_MOBILEUSE_SCENE: scene } },
+    );
+    expect(response.startsWith(`${app}: `)).toBe(true);
+    pid = Number(response.split(": ")[1]);
+    file = join(simctl("get_app_container", device, app, "data"), "tmp", `taps-${pid}`);
+  } else {
+    shell("am", "start", "-S", "-W", "--es", "scene", scene, "-n", `${app}/.MainActivity`);
+    pid = Number(shell("pidof", app));
+    file = `code_cache/taps-${pid}`;
+    if (
+      scene.startsWith("mixed-") ||
+      scene === "longpress" ||
+      scene === "drag" ||
+      scene === "doubletap"
+    )
+      shell("run-as", app, "touch", file);
+  }
+  await expect
+    .poll(() => muse("apps", "-d", device).apps, { timeout: 30000, interval: 200 })
+    .toContainEqual(expect.objectContaining({ appId: app, pid }));
+  return pid;
+}
+export function read() {
+  const data = ios
+    ? existsSync(file)
+      ? readFileSync(file, "utf8").trim()
+      : ""
+    : shell("run-as", app, "cat", file);
+  return data ? data.split("\n") : [];
+}
+export function flatten(roots: RawNode[]): RawNode[] {
+  return roots.flatMap((n) => [n, ...flatten(n.children ?? [])]);
+}
+export function requireNode(node: RawNode | undefined, name: string) {
+  if (!node) throw new Error(`Missing ${name}`);
+  return node;
+}
+export function oneNode(nodes: RawNode[], name: string) {
+  expect(nodes, name).toHaveLength(1);
+  return requireNode(nodes[0], name);
+}
+export async function refresh(mounts = 0) {
+  const deadline = performance.now() + 25000;
+  for (;;) {
+    const yaml = await captureFlutterTree((timeout) =>
+      muse.raw("tree", "--format", "yaml", ...target, "--timeout", `${timeout}ms`),
+    );
+    const view = parse(yaml);
+    const { snapshotId, snapshotPath } = view;
+    const full: JsonView = JSON.parse(readFileSync(snapshotPath, "utf8"));
+    checkSnapshotView(view, target, full);
+    const nodes = flatten(full.tree);
+    if (nodes.filter((n) => n.ext?.platformViewId === 0).length < mounts) {
+      if (performance.now() > deadline) throw new Error("Missing platform views");
+      await sleep(100);
+      continue;
+    }
+    const byClass = (name: string) => nodes.filter((n) => n.simpleName === name);
+    const tagged = (key: string) =>
+      oneNode(
+        nodes.filter((n) => n.testId === key),
+        key,
+      );
+    const text = (key: string) =>
+      oneNode(
+        nodes.filter((n) => n.text === key),
+        key,
+      );
+    const expand = (id: number) => {
+      const data = muse("tree", `@${id}`, "--full", "--format", "json", ...target);
+      expect(data).toMatchObject({ snapshotId, snapshotPath });
+      expect(data.tree[0].id).toBe(id);
+      return data.tree[0];
+    };
+    function frozen(node: RawNode) {
+      checkJson(expand(node.id), node);
+      checkJson(JSON.parse(readFileSync(snapshotPath, "utf8")), full);
+    }
+    function tap(node: RawNode) {
+      const ref = `@${node.id}`;
+      const result = muse("tap", ref, ...target);
+      expect(result).toMatchObject({ snapshotId, target: ref, via, delivery: "sent" });
+      return result.point;
+    }
+    return {
+      yaml,
+      full,
+      snapshotId,
+      snapshotPath,
+      nodes,
+      byClass,
+      tagged,
+      text,
+      expand,
+      frozen,
+      tap,
+      pid,
+    };
+  }
+}
+export async function open(entry: Scenario) {
+  await launch(entry);
+  const scene = entry.page ?? entry.id;
+  return refresh(
+    scene === "dual"
+      ? 2
+      : (scene.startsWith("mixed-") && scene !== "mixed-reverse") || scene === "hybrid"
+        ? 1
+        : 0,
+  );
+}

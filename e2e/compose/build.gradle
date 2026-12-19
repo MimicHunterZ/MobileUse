@@ -5,8 +5,8 @@ plugins {
 
 def sdkDir = file('../../sdk/android')
 def fixture = tasks.register('copyTapActivity', Sync) {
-    from "${sdkDir}/demo-app/src/debug/kotlin"
-    include '**/ComposeTapActivity.kt'
+    from "../../demos/android/src/debug/kotlin"
+    include '**/ComposeTapActivity.kt', '**/SwipeRow.kt'
     into layout.buildDirectory.dir('generated/tap')
 }
 

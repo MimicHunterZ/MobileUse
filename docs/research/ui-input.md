@@ -31,8 +31,8 @@ Android 和 Compose 已在采集时计算部分裁剪与上层覆盖，输出的
 | 环境 | 操作与独立预期 |
 |---|---|
 | Android API 37、Compose 1.12.1，1080 × 2400 px | 独立 APK，观察窗口分发与触摸目标，使用 adb 发送 16 次点击和 2 次滑动。核对示例控件的实际回调、取消记录和位移。另用 RecyclerView 1.4.0、LazyColumn 和软键盘验证重绑定与视口变化。 |
-| Xcode 26.6，iOS 16.0 iPhone 14 Pro 和 iOS 26.5 iPhone 17 Pro | 将测试观察器与 [Interactions](../../e2e/ios/Sources/Host/Interactions.swift) 和 SDK 的 Debug 产物链接到独立测试 App。由 `muse tree` 读全屏 px，独立 macOS 程序通过 SimulatorKit 的 Indigo HID 注入，每个场景前后核对 PID。对照 UIKit 的目标回调和 [SwiftUI 回执](../../e2e/ios/Sources/Host/Interactions.swift#L23)。 |
-| Flutter 3.47.6、Dart 3.13.5，Android API 37 与 iOS 26.5 | 使用[双引擎宿主](../../e2e/flutter/)，自定义测试 Binding 保存实际分发路径，指针全局路由重新命中并比对对象身份。两端各 12 组，Android 用 adb，iOS 先用 idb，再用独立 HID 程序复测 12 组。 |
+| Xcode 26.6，iOS 16.0 iPhone 14 Pro 和 iOS 26.5 iPhone 17 Pro | 将测试观察器与 [Interactions](../../demos/ios/Sources/Host/Interactions.swift) 和 SDK 的 Debug 产物链接到独立测试 App。由 `muse tree` 读全屏 px，独立 macOS 程序通过 SimulatorKit 的 Indigo HID 注入，每个场景前后核对 PID。对照 UIKit 的目标回调和 [SwiftUI 回执](../../demos/ios/Sources/Host/Interactions.swift#L28-L37)。 |
+| Flutter 3.47.6、Dart 3.13.5，Android API 37 与 iOS 26.5 | 使用[双引擎宿主](../../demos/flutter/)，自定义测试 Binding 保存实际分发路径，指针全局路由重新命中并比对对象身份。两端各 12 组，Android 用 adb，iOS 先用 idb，再用独立 HID 程序复测 12 组。 |
 
 上述输入均发生在测试应用。原型中的回调日志、自定义 Binding、测试标签和主线程重读入口只用于对照。生产接入仍需满足 [ADR 0004](../adr/0004-build-only-integration.md) 的宿主零业务修改约束。
 
@@ -74,7 +74,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 ## Android 坐标点击接入验证
 
-2026-12-16，在基线 `68634e8` 上接入 [#40](https://github.com/MimicHunterZ/MobileUse/issues/40)。从[正式 CLI](../commands/tap.md) 进入，Android API 26 和 37 分别运行 [A15 回归](../../e2e/android.test.ts)。每台设备连续执行一次限定 App 的点击和一次仅限定设备的点击，窗口收到两次指定位置的按下。原引用仍显示计数 0，主动重采后为 2。
+2026-12-16，在基线 `68634e8` 上接入 [#40](https://github.com/MimicHunterZ/MobileUse/issues/40)。从[正式 CLI](../commands/tap.md) 进入，Android API 26 和 37 分别运行 [A15 回归](../../e2e/android/)。每台设备连续执行一次限定 App 的点击和一次仅限定设备的点击，窗口收到两次指定位置的按下。原引用仍显示计数 0，主动重采后为 2。
 
 以下用例为独立手工验证，使用隔离的 `MUSE_HOME` 和两台模拟器。
 
@@ -89,7 +89,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 ## Android View 引用点击接入验证
 
-以下为 `f5dbaf2` 的历史验证。实时定位入口与区域算法的源码检索命令见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。Android API 26、37 使用[引用示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)和真实 CLI。用一次限深采集建立快照，搜索未展示的两个按钮。第一次点击 Move 后，原按钮向右移动自身宽度的 70%，由父级裁剪，原中心露出另一个按钮。点击 Remove 后，示例在原位置创建同名替代按钮。
+以下为 `f5dbaf2` 的历史验证。实时定位入口与区域算法的源码检索命令见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。Android API 26、37 使用[引用示例](../../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)和真实 CLI。用一次限深采集建立快照，搜索未展示的两个按钮。第一次点击 Move 后，原按钮向右移动自身宽度的 70%，由父级裁剪，原中心露出另一个按钮。点击 Remove 后，示例在原位置创建同名替代按钮。
 
 - 原 Remove 引用返回 `NOT_FOUND`，仍能展开原记录。再次使用原 Move 引用时点击位置右移，重采得到的回调序列为 `move remove move`，底层按钮和替代按钮均未触发。重采与重启 App 后分别核对旧引用返回 `STALE_REF`。
 - 通过 adb 转发直接连接两个版本的真实 SDK。连续两次采集得到相同局部编号，使用前一次采集 ID 定位返回 `STALE_REF`。取消定位后仍能使用当前采集，再建立另一连接抢占会话，沿用原采集 ID 定位被拒绝，重采后恢复。
@@ -98,7 +98,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 ## Android 遮挡与多窗口验证
 
-2026-12-16，在 `f5dbaf2` 的按引用点击基础上验证 [#42](https://github.com/MimicHunterZ/MobileUse/issues/42)。使用 [Debug 示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt) 和[真实 CLI](../../e2e/android.test.ts)，读示例事件与回调顺序核对结果。坐标单位为当前方向的全屏 px。抽屉和搜索框用原生 View 复现 [#11](https://github.com/MimicHunterZ/MobileUse/issues/11) 的重叠关系，本轮未重新运行原应用。
+2026-12-16，在 `f5dbaf2` 的按引用点击基础上验证 [#42](https://github.com/MimicHunterZ/MobileUse/issues/42)。使用 [Debug 示例](../../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt) 和[真实 CLI](../../e2e/android/)，读示例事件与回调顺序核对结果。坐标单位为当前方向的全屏 px。抽屉和搜索框用原生 View 复现 [#11](https://github.com/MimicHunterZ/MobileUse/issues/11) 的重叠关系，本轮未重新运行原应用。
 
 > [!NOTE]
 > 本节的 Dialog 阻断、PopupWindow 避让和焦点模态拒绝属于当时的实现。现行实现已移除窗口匹配，跨窗口场景照常发送一次，见 [#58](https://github.com/MimicHunterZ/MobileUse/issues/58)。
@@ -162,7 +162,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 ## Compose 与 AndroidView 引用点击验证
 
-2026-12-16，[#43](https://github.com/MimicHunterZ/MobileUse/issues/43)。在 `a42e7f5` 的快照定位与选点基础上，用[同一份示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ComposeTapActivity.kt)对照两版 Compose。版本从 APK 的 `META-INF` 核对。两版的 Material 均为 1.7.8，表中版本指 UI 和 Foundation。
+2026-12-16，[#43](https://github.com/MimicHunterZ/MobileUse/issues/43)。在 `a42e7f5` 的快照定位与选点基础上，用[同一份示例](../../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ComposeTapActivity.kt)对照两版 Compose。版本从 APK 的 `META-INF` 核对。两版的 Material 均为 1.7.8，表中版本指 UI 和 Foundation。
 
 | 宿主 | 版本与设备 | 采集差异 |
 |---|---|---|
@@ -183,12 +183,12 @@ pnpm run build
 (cd sdk/android && ./gradlew :mobileuse-protocol:jar :mobileuse-core:assembleDebug :mobileuse-sdk:assembleDebug :mobileuse-compose:assembleDebug)
 gradle -p e2e/compose assembleDebug
 MUSE_E2E_DEVICE=emulator-5554 MUSE_E2E_APK=e2e/compose/build/outputs/apk/debug/compose-tap-debug.apk \
-  pnpm exec vitest run --config e2e/vitest.config.ts -t 'Compose tap'
+  pnpm e2e android --suite touch --test 'Compose tap'
 ```
 
 ## iOS 模拟器坐标点击接入验证
 
-2026-12-17，基线 `105ddee`，Xcode 26.6。按 [#44](https://github.com/MimicHunterZ/MobileUse/issues/44) 运行[双模拟器验收](../../e2e/ios/tap.py)。测试脚本用 Python 调用 CLI，CLI 与守护进程的 `PATH` 仅提供 Node 和 xcrun。示例常规启动，加锁后先按设备点击，再限定应用。两端在旋转和连续输入期间保持 PID，复用同一份快照时仍能展开原引用。另一台模拟器没有新增回调。
+2026-12-17，基线 `105ddee`，Xcode 26.6。按 [#44](https://github.com/MimicHunterZ/MobileUse/issues/44) 运行[双模拟器验收](../../e2e/ios/multi.e2e.ts)。测试脚本用 Python 调用 CLI，CLI 与守护进程的 `PATH` 仅提供 Node 和 xcrun。示例常规启动，加锁后先按设备点击，再限定应用。两端在旋转和连续输入期间保持 PID，复用同一份快照时仍能展开原引用。另一台模拟器没有新增回调。
 
 | 单次实测，单位 ms | iOS 16.0 · iPhone 14 Pro | iOS 26.5 · iPhone 17 Pro |
 |---|---:|---:|
@@ -205,7 +205,7 @@ MUSE_E2E_DEVICE=emulator-5554 MUSE_E2E_APK=e2e/compose/build/outputs/apk/debug/c
 
 ### 安装后的坐标点击
 
-2026-12-17，在 Apple Silicon、macOS 26.5、Xcode 26.6、CoreSimulator 1051.55 上运行[安装验收](../../e2e/ios/package_tap.py)。四个工作区包经 `pnpm pack` 打包后，在临时目录离线执行 npm 安装，禁用安装脚本。安装后的 `muse` 和 `muse-indigo` 均可执行，后者的 Mach-O 最低部署版本为 15.6。用这份安装产物在 iOS 16.0、26.5 上通过上述双模拟器验收，包括辅助进程中断与模拟器重启后的真实触摸。macOS 15 上的运行验证由[独立 CI 作业](../../.github/workflows/ci.yml)执行，部署版本检查与实际运行结果分开记录。
+2026-12-17，在 Apple Silicon、macOS 26.5、Xcode 26.6、CoreSimulator 1051.55 上运行[安装验收](../../e2e/ios/package.e2e.ts)。四个工作区包经 `pnpm pack` 打包后，在临时目录离线执行 npm 安装，禁用安装脚本。安装后的 `muse` 和 `muse-indigo` 均可执行，后者的 Mach-O 最低部署版本为 15.6。用这份安装产物在 iOS 16.0、26.5 上通过上述双模拟器验收，包括辅助进程中断与模拟器重启后的真实触摸。macOS 15 上的运行验证由[独立 CI 作业](../../.github/workflows/ci.yml)执行，部署版本检查与实际运行结果分开记录。
 
 ### 模拟器连续点击开销
 
@@ -224,7 +224,7 @@ MUSE_E2E_DEVICE=emulator-5554 MUSE_E2E_APK=e2e/compose/build/outputs/apk/debug/c
 
 ## SwiftUI 引用点击
 
-2026-12-17，Xcode 26.6，iPhone 14（iOS 16.0）与 iPhone 17 Pro（iOS 26.5）。在已启动的模拟器上运行 `MUSE_IOS_SIMULATOR=<UDID> python3 -Bu e2e/ios/swiftui_tap.py`。[测试](../../e2e/ios/swiftui_tap.py)每个场景采集一次，使用正式 CLI 和 Indigo HID，记录每次命令的屏幕落点、发送状态及应用累计回调的增量。场景内 PID 和快照编号保持不变。每版 39 次发送均返回 `sent`，另有一次仅含共享位置的引用返回 `UNSUPPORTED` 和 `not_sent`，随后可继续使用同一快照。
+2026-12-17，Xcode 26.6，iPhone 14（iOS 16.0）与 iPhone 17 Pro（iOS 26.5）。在已启动的模拟器上运行 `pnpm e2e ios --device "$UDID" --suite swiftui-tap`。[测试](../../e2e/ios/swiftui-tap.e2e.ts)每个场景采集一次，使用正式 CLI 和 Indigo HID，记录每次命令的屏幕落点、发送状态及应用累计回调的增量。场景内 PID 和快照编号保持不变。每版 39 次发送均返回 `sent`，另有一次仅含共享位置的引用返回 `UNSUPPORTED` 和 `not_sent`，随后可继续使用同一快照。
 
 下表为 14 组区域对照，单位为 px。两版回调一致。联合覆盖仍发送一次，左右显式坐标各自验证上层按钮。iOS 16 两侧各 6 pt 的窄边均触发底层回调，与[独立 HID 实验](#可达区域与实际命中)一致，保留[旧 XCUITest 无回调记录](ios-validation.md#双版本快照报告)作对照。
 
@@ -260,7 +260,7 @@ MUSE_E2E_DEVICE=emulator-5554 MUSE_E2E_APK=e2e/compose/build/outputs/apk/debug/c
 
 ## Flutter 双宿主引用点击
 
-2026-12-17，Flutter 3.47.6、Android API 37、Xcode 26.6、iOS 16.0 和 26.5。按[设备验收](../../sdk/flutter/README.md#设备验收)运行 [tap.py](../../e2e/flutter/tap.py)，Android 通过 adb 发送，iOS 模拟器通过 Indigo HID 发送。Flutter 应用自行记录业务回调，双引擎场景另记录按下事件的视图、指针和局部坐标。测试专用 Binding 在一次采集中触发宿主重新挂载，产品无需替换 Binding。
+2026-12-17，Flutter 3.47.6、Android API 37、Xcode 26.6、iOS 16.0 和 26.5。按[设备验收](../../sdk/flutter/README.md#设备验收)运行 [Flutter 输入验收](../../e2e/flutter/input.e2e.ts)，Android 通过 adb 发送，iOS 模拟器通过 Indigo HID 发送。Flutter 应用自行记录业务回调，双引擎场景另记录按下事件的视图、指针和局部坐标。测试专用 Binding 在一次采集中触发宿主重新挂载，产品无需替换 Binding。
 
 | 场景 | Android API 37 | iOS 16.0 | iOS 26.5 |
 |---|---|---|---|
@@ -277,7 +277,7 @@ Android 宿主横向放大两倍时，局部物理区间 [40.1,40.9) 过早取�
 
 ## 长按时序与中断
 
-2026-12-17，按 [#50](https://github.com/MimicHunterZ/MobileUse/issues/50) 从 [CLI](../commands/longpress.md) 进入。Flutter 3.47.6 [双端示例](../../e2e/flutter/longpress.py)用指针事件时间戳计算按下至抬起的间隔，独立记录同一点的点击与长按回调。下表取一次完整验收的样本，单位为毫秒。普通点击只触发点击，800 毫秒和默认时长均只触发一次长按。
+2026-12-17，按 [#50](https://github.com/MimicHunterZ/MobileUse/issues/50) 从 [CLI](../commands/longpress.md) 进入。Flutter 3.47.6 [双端示例](../../e2e/flutter/input.e2e.ts)用指针事件时间戳计算按下至抬起的间隔，独立记录同一点的点击与长按回调。下表取一次完整验收的样本，单位为毫秒。普通点击只触发点击，800 毫秒和默认时长均只触发一次长按。
 
 | 环境 | 引用长按 800 | 坐标长按默认时长 | 记录按下后等待 160 再终止 CLI | 按住 3000，命令超时 1500 |
 |---|---:|---:|---|---|
@@ -294,31 +294,31 @@ Android 宿主横向放大两倍时，局部物理区间 [40.1,40.9) 过早取�
 
 在 Android API 37 上交替执行 6 次按下后超时和 6 次正常按压，复用同一条 App 连接。每次结束后检查 `mused`，连接关闭信号上残留的中断监听器和本次测试的 CLI 连接均为 0。
 
-[SwiftUI 互斥手势](../../e2e/ios/swiftui_tap.py)在同一位置先后执行普通点击、800 毫秒长按和 160 毫秒按压。iOS 16.0 仅在 800 毫秒时触发长按，另外两次没有回调。iOS 26.5 依次触发轻点、长按、轻点。普通点击与 800 毫秒长按的结果均与[独立 XCUITest 对照](../../e2e/ios/interactions.py)一致。
+[SwiftUI 互斥手势](../../e2e/ios/swiftui-tap.e2e.ts)在同一位置先后执行普通点击、800 毫秒长按和 160 毫秒按压。iOS 16.0 仅在 800 毫秒时触发长按，另外两次没有回调。iOS 26.5 依次触发轻点、长按、轻点。普通点击与 800 毫秒长按的结果均与[独立 XCUITest 对照](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/ios/interactions.py)一致。
 
 ## Android 与 Flutter 列表滑动
 
-2026-12-17，[Android 示例](../../e2e/android.test.ts)在 API 37 上对 View、Compose 和 Compose 内嵌 AndroidView 三组列表执行 `muse swipe @ref up`。手指上移 450 px，每组只记录一次按下，子项收到取消，第二行 y 从 700 移到 400 px。滚动后点击第二行旧引用触发第三行回调，重采后点击新引用触发第二行回调。Compose 在 (500, 850) px 轻点、长按和横拖分别记录 `tap1`、`long1`、`cancel1` 后接 `drag1`。
+2026-12-17，[Android 示例](../../e2e/android/)在 API 37 上对 View、Compose 和 Compose 内嵌 AndroidView 三组列表执行 `muse swipe @ref up`。手指上移 450 px，每组只记录一次按下，子项收到取消，第二行 y 从 700 移到 400 px。滚动后点击第二行旧引用触发第三行回调，重采后点击新引用触发第二行回调。Compose 在 (500, 850) px 轻点、长按和横拖分别记录 `tap1`、`long1`、`cancel1` 后接 `drag1`。
 
-[Flutter 示例](../../e2e/flutter/swipe.py)在同一点依次触发轻点、长按和横拖回调，再从列表项引用内向上滑动。重采得到的列表项位移在 Android API 26、iOS 16.0、iOS 26.5 上分别为 188、565、571 px，与 `ScrollEndNotification` 的偏移量乘以屏幕缩放系数相差不超过 1 px。两版 iOS 上，滚动后点击旧引用触发 `tap 2`，重采后点击原列表项的新引用触发 `tap 1`。
+[Flutter 示例](../../e2e/flutter/input.e2e.ts)在同一点依次触发轻点、长按和横拖回调，再从列表项引用内向上滑动。重采得到的列表项位移在 Android API 26、iOS 16.0、iOS 26.5 上分别为 188、565、571 px，与 `ScrollEndNotification` 的偏移量乘以屏幕缩放系数相差不超过 1 px。两版 iOS 上，滚动后点击旧引用触发 `tap 2`，重采后点击原列表项的新引用触发 `tap 1`。
 
 ## iOS 模拟器滑动与滚动接管
 
-2026-12-17，Xcode 26.6，iPhone 14 Pro（iOS 16.0，`6E8302AB-B62C-4556-9CD4-3CFB2B29E996`）与 iPhone 17（iOS 26.5，`CA0A7F43-A642-4849-BF05-F8DC8D632C9E`）。在已启动的竖屏模拟器执行 `MUSE_IOS_SIMULATOR=<UDID> python3 -Bu e2e/ios/swipe.py`。两个设备依次运行，避免多个守护进程同时连接同一个 SDK。
+2026-12-17，Xcode 26.6，iPhone 14 Pro（iOS 16.0，`6E8302AB-B62C-4556-9CD4-3CFB2B29E996`）与 iPhone 17（iOS 26.5，`CA0A7F43-A642-4849-BF05-F8DC8D632C9E`）。在已启动的竖屏模拟器执行 `pnpm e2e ios --device "$UDID" --suite swipe`。两个设备依次运行，避免多个守护进程同时连接同一个 SDK。
 
 ### 移动事件对照
 
-在 16.0 的 [UIKit 示例](../../e2e/ios/Sources/Host/Lifecycle.swift)中临时用 `UIWindow.sendEvent` 记录触摸阶段。连续用按下事件（类型 1）更新位置时，300 毫秒内只收到按下和抬起。将中间帧改为 `NSEventTypeLeftMouseDragged`（类型 6）后，从 (420, 1010) 到 (420, 620) px 的 300 毫秒轨迹收到按下、15 次移动和抬起，滚动手势进入 `began`。对同一路径用类型 1 缩短到 80 毫秒，仍只有按下和抬起。
+在 16.0 的 [UIKit 示例](../../demos/ios/Sources/Host/Lifecycle.swift)中临时用 `UIWindow.sendEvent` 记录触摸阶段。连续用按下事件（类型 1）更新位置时，300 毫秒内只收到按下和抬起。将中间帧改为 `NSEventTypeLeftMouseDragged`（类型 6）后，从 (420, 1010) 到 (420, 620) px 的 300 毫秒轨迹收到按下、15 次移动和抬起，滚动手势进入 `began`。对同一路径用类型 1 缩短到 80 毫秒，仍只有按下和抬起。
 
 在 26.5 上直接运行辅助程序，终点先构造移动事件再抬起时，5 次中有 4 次在进度达到 1 时移动事件构造返回空指针，辅助程序报错退出。改为只在中间位置构造移动事件、在终点抬起，连续 6 次收到 `sent`。
 
 ### 命令与应用结果
 
-[滑动验收](../../e2e/ios/swipe.py)从 SwiftUI 的 `scroll-drag` 中心向右滑 85 pt，再从同一点向上滑 95 pt，时长均为 300 毫秒。每次滑动后等待 550 毫秒，读取回调增量并完整重采首行“内容 0”的位置。两版横拖都只新增“横拖”，首行未动。下表对照纵拖结果。
+[滑动验收](../../e2e/ios/swipe.e2e.ts)从 SwiftUI 的 `scroll-drag` 中心向右滑 85 pt，再从同一点向上滑 95 pt，时长均为 300 毫秒。每次滑动后等待 550 毫秒，读取回调增量并完整重采首行“内容 0”的位置。两版横拖都只新增“横拖”，首行未动。下表对照纵拖结果。
 
 | 输入方式 | iOS 16.0 | iOS 26.5 |
 | --- | --- | --- |
-| [历史 XCUITest](ios-validation.md#路径和手势验收) | 无新增回调，列表滚动 | 新增“纵拖”，列表未动 |
+| [历史 XCUITest](ios-validation.md#历史-xcuitest-对照) | 无新增回调，列表滚动 | 新增“纵拖”，列表未动 |
 | 独立 HID 样本 | 新增“纵拖”，列表未动 | 无新增回调，首行 y 从 1901 到 1377 px |
 | 本轮 `muse swipe` | 无新增回调，首行 y 从 1864 到 1297 px | 无新增回调，首行 y 从 1901 到 1319 px |
 
@@ -328,7 +328,7 @@ Android 宿主横向放大两倍时，局部物理区间 [40.1,40.9) 过早取�
 
 两版另在滚动手势开始后分别终止 CLI、等待命令超时、强制解锁、用 `SIGKILL` 终止辅助程序。后三组依次返回 `TIMEOUT`、`LOCK_REQUIRED`、`DISCONNECTED`，均为 `delivery=unknown` 和 `release=confirmed`。26.5 在修复前强杀辅助程序后，新进程的首次点击未能切换开关。由新进程先补发抬起后，两版四组均可复用原快照的开关引用完成下一次点击，完整重采确认开关状态反转。
 
-[旋转与重启验收](../../e2e/ios/tap.py)在两版上先获取竖屏引用。转为横屏后按该引用滑动，均返回 `INVALID_ARGS` 和 `not_sent`。横屏按坐标从 (450, 420) 斜滑到 (300, 570) px，应用记录终点 (100, 190) pt。两台模拟器分别关机后请求返回 `DISCONNECTED`，重新启动并连接应用后，点击和长按均通过。
+[旋转与重启验收](../../e2e/ios/multi.e2e.ts)在两版上先获取竖屏引用。转为横屏后按该引用滑动，均返回 `INVALID_ARGS` 和 `not_sent`。横屏按坐标从 (450, 420) 斜滑到 (300, 570) px，应用记录终点 (100, 190) pt。两台模拟器分别关机后请求返回 `DISCONNECTED`，重新启动并连接应用后，点击和长按均通过。
 
 ## 设备按键与快照隔离
 
@@ -339,11 +339,11 @@ Android 宿主横向放大两倍时，局部物理区间 [40.1,40.9) 过早取�
 | Android API 26、37 | DELETE 将 `Draft` 改为 `Draf`，ENTER 记录一次 `submit:Draf`。重采前原引用仍显示 `Draft`。BACK 关闭对话框，底层页面保留。HOME 后仍可读取连接未断开的旧记录。 |
 | iOS 16.0、26.5 | 两台模拟器同时聚焦 `Edited`。向 16.0 发送 DELETE 后变为 `Edite`，同时向 26.5 发送 ENTER 后记录 `Submitted Edited`。两端均在退格后提交了 `Edite`。HOME 后两端的 `foreground` 变为 `false`，限定应用的 DELETE 返回 `APP_NOT_FOREGROUND`。后台和重新进入前台后都能展开原引用。 |
 
-在 API 37 上按 HOME 后等待 16 秒，后台与回到前台时的 `find --id input_user` 都与切换前完全相同。进程 PID 保持不变，恢复后用旧引用点击成功。iOS 16.0 和 26.5 分别在[后台挂起宿主](../../e2e/ios/lifecycle.py) 16 秒，原引用和搜索结果均保留。后台完整刷新返回 `APP_NOT_FOREGROUND`。原先 `mused` 在前台检查前作废旧快照，随后展开旧引用会返回 `STALE_REF`。
+在 API 37 上按 HOME 后等待 16 秒，后台与回到前台时的 `find --id input_user` 都与切换前完全相同。进程 PID 保持不变，恢复后用旧引用点击成功。iOS 16.0 和 26.5 分别在[后台挂起宿主](../../e2e/ios/lifecycle.e2e.ts) 16 秒，原引用和搜索结果均保留。后台完整刷新返回 `APP_NOT_FOREGROUND`。原先 `mused` 在前台检查前作废旧快照，随后展开旧引用会返回 `STALE_REF`。
 
 改为[发送采集请求时作废旧快照](../commands/tree.md#2-引用与文件)后，Android API 26、37 和 iOS 16.0、26.5 在后台拒绝刷新后，原引用、搜索结果和快照文件均保持不变。回到前台仍可使用同一引用，重新采集后旧引用失效。
 
-两版 iOS 还用[窗口示例](../../e2e/ios/pages.py)验证了另一个顺序。应用保持前台并隐藏全部窗口，原引用仍能展开。完整刷新时 SDK 收到请求并返回 `APP_NOT_FOREGROUND`（`No visible foreground application windows`），随后旧引用返回 `STALE_REF`。
+两版 iOS 还用[窗口示例](../../e2e/ios/pages.e2e.ts)验证了另一个顺序。应用保持前台并隐藏全部窗口，原引用仍能展开。完整刷新时 SDK 收到请求并返回 `APP_NOT_FOREGROUND`（`No visible foreground application windows`），随后旧引用返回 `STALE_REF`。
 
 另在两台 Android 模拟器的 `muse apps` 均为空时，启动系统设置并分别持锁并发发送 HOME。`dumpsys window` 的 `mCurrentFocus` 从设置应用分别切换到 Launcher3 和 Nexus Launcher。
 
@@ -351,7 +351,7 @@ Android 宿主横向放大两倍时，局部物理区间 [40.1,40.9) 过早取�
 
 ## 拖动时序与中断
 
-[Flutter 拖动验收](../../e2e/flutter/drag.py)在同一份快照上从 Source 拖到 Destination。按下后等待 800 毫秒，移动 400 毫秒，停留 300 毫秒。下表是应用收到的单次事件时间差，单位为毫秒。首次移动包含第一帧的等待。
+[Flutter 拖动验收](../../e2e/flutter/input.e2e.ts)在同一份快照上从 Source 拖到 Destination。按下后等待 800 毫秒，移动 400 毫秒，停留 300 毫秒。下表是应用收到的单次事件时间差，单位为毫秒。首次移动包含第一帧的等待。
 
 | 环境 | 按下到首次移动 | 最后移动到抬起 | 按下到抬起 |
 |---|---:|---:|---:|

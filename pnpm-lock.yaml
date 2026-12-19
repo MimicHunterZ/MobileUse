@@ -184,6 +184,9 @@ importers:
       '@mimichunterz/mobileuse-protocol':
         specifier: workspace:*
         version: link:packages/protocol
+      '@mimichunterz/mobileuse-rpc':
+        specifier: workspace:*
+        version: link:packages/rpc
       '@mimichunterz/mobileuse-snapshot-test':
         specifier: workspace:*
         version: link:packages/snapshot-test

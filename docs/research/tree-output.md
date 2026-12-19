@@ -4,7 +4,7 @@
 
 ## 信息缺失
 
-[Android 报告](../../e2e/mobileuse-android-demo-review.html#A20) A20 的 `snap_20` 中，默认输出是：
+[Android 报告](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#A20) A20 的 `snap_20` 中，默认输出是：
 
 ```yaml
 - ChartBar @347 [click]: "一季度"
@@ -40,15 +40,15 @@ MobileUse 本地缓存同一页面的 snap_41 重放后有 86 行，包含页面
 
 | 报告 | 状态数 | YAML token | 紧凑文本 token |
 |---|---:|---:|---:|
-| [Android](../../e2e/mobileuse-android-demo-review.html) | 54 | 11,818 | 11,298 |
-| [Flutter Android](../../e2e/mobileuse-flutter-demo-review.html) | 25 | 6,294 | 5,641 |
-| [Flutter iOS 16](../../e2e/mobileuse-flutter-ios-16.0-review.html) | 26 | 7,676 | 6,937 |
-| [Flutter iOS 26.5](../../e2e/mobileuse-flutter-ios-26.5-review.html) | 26 | 7,688 | 6,953 |
-| [iOS 16](../../e2e/mobileuse-ios-16.0-review.html) | 20 | 5,739 | 5,193 |
-| [iOS 26.5](../../e2e/mobileuse-ios-26.5-review.html) | 20 | 5,754 | 5,238 |
+| [Android](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html) | 54 | 11,818 | 11,298 |
+| [Flutter Android](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html) | 25 | 6,294 | 5,641 |
+| [Flutter iOS 16](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-ios-16.0-review.html) | 26 | 7,676 | 6,937 |
+| [Flutter iOS 26.5](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-ios-26.5-review.html) | 26 | 7,688 | 6,953 |
+| [iOS 16](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-ios-16.0-review.html) | 20 | 5,739 | 5,193 |
+| [iOS 26.5](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-ios-26.5-review.html) | 20 | 5,754 | 5,238 |
 | 合计 | 171 | 44,969 | 41,260 |
 
-实验从原 YAML 逐行转换。用每层一个制表符替代列表缩进和短横线。对类名仅含 ASCII 字母、数字、下划线、点或美元符，且元数据无双引号和内部右方括号的标准节点行，将类名与 @ref 相连、移除元数据外括号，末项为 +N folded 时移至引用后写作 +N。复杂行保留原字段写法。以下两行来自 [Flutter 表单](../../e2e/mobileuse-flutter-demo-review.html#form)。
+实验从原 YAML 逐行转换。用每层一个制表符替代列表缩进和短横线。对类名仅含 ASCII 字母、数字、下划线、点或美元符，且元数据无双引号和内部右方括号的标准节点行，将类名与 @ref 相连、移除元数据外括号，末项为 +N folded 时移至引用后写作 +N。复杂行保留原字段写法。以下两行来自 [Flutter 表单](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#form)。
 
 ```text
 FilledButton@861+37 click:
@@ -69,7 +69,7 @@ FilledButton@861+37 click:
 | 框架 | 采集行为 | 进一步合并的风险 |
 |---|---|---|
 | Android View | 普通 View 优先读取原生文本和描述，以无障碍字段补缺，省略与文本相同的标签。虚拟子节点也可独立进入树。[ViewProvider.kt 第 123–170 行](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewProvider.kt#L123-L170) | 跨节点按字符串去重会丢失同名控件或虚拟节点的定位信息。 |
-| Compose | 从未合并语义根递归读取已放置节点，逐个输出动作、状态和 testTag，未输出 `mergeDescendants` 标志。[ComposeProvider.kt 第 40、92–101、176–200 行](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeProvider.kt#L40) | 仅凭快照无法准确还原开发者指定的合并范围。可用 [A21 示例第 504–509 行](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/DemoCases.kt#L504-L509) 验证聚合后仍能按 `a21-merged-child` 找到子文本。 |
+| Compose | 从未合并语义根递归读取已放置节点，逐个输出动作、状态和 testTag，未输出 `mergeDescendants` 标志。[ComposeProvider.kt 第 40、92–101、176–200 行](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeProvider.kt#L40) | 仅凭快照无法准确还原开发者指定的合并范围。可用 [A21 示例第 504–509 行](../../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/DemoCases.kt#L507-L514) 验证聚合后仍能按 `a21-merged-child` 找到子文本。 |
 | UIKit | 按钮已有标题时省略其标题标签的重复文本。祖先已作为可点击的无障碍元素时，非独立无障碍子节点仅凭按钮或链接特征不会重复声明点击，独立控件事件和单击手势仍生效。[UIKitControl.swift 第 44–61、78–96 行](../../sdk/ios/Sources/MobileUseUIKit/UIKitControl.swift#L44-L96) | 按祖先可点击统一吞并后代，会隐藏独立操作。 |
 | SwiftUI | 按钮动作优先归到带标识的节点，其次归到有布局的节点。独立手势写入绑定节点的 `ext.gesture`，非按钮的 `actions` 为空。[SwiftUIProvider.swift 第 653–669 行](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift#L653-L669)、[第 872–899 行](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift#L872-L899) | 按空动作表折叠可能掩盖手势及命中路径。将子文本作为按钮摘要时，应保留按钮的动作、边界与引用，并保留文本来源。 |
 
@@ -96,14 +96,14 @@ FilledButton@861+37 click:
 布局声明位置、控件实现类和默认展示价值需要分别判断。当前 [ViewProvider](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewProvider.kt#L296-L304) 用 View ID 的资源条目名填充 `testId`，没有记录布局来源。[mused](../../packages/mused/src/tree/tree-compression.ts#L56-L111) 对可见节点保留页面根、跨框架边界、有效内容和交互等信息，单独的 `testId` 不触发保留。
 
 - [API 29](https://developer.android.com/sdk/api_diff/29/changes/android.view.View) 起可读取 [View.getSourceLayoutResId()](https://developer.android.com/reference/android/view/View#getSourceLayoutResId())。AOSP [View 构造函数](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-10.0.0_r1/core/java/android/view/View.java#L5200-L5215) 在调试属性开关外记录来源。[ResourcesImpl](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-10.0.0_r1/core/java/android/content/res/ResourcesImpl.java#L1305-L1310) 对空属性集和非系统 XML 解析器返回 `ID_NULL`（0）。API 26–28 或返回 0 时，来源记为未知。系统本身也使用 [XML 布局](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/res/res/layout/screen_simple.xml#L24-L42)，[应用与依赖库会合并资源](https://developer.android.com/studio/projects/android-library#Considerations)，区分宿主与依赖 XML 还需该构建变体的资源来源记录。
-- [B05](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/DemoCases.kt#L249-L255) 直接用 Kotlin 创建六层 `FrameLayout`。Signal v8.39.2 的 [chatHost](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/app/src/main/java/org/thoughtcrime/securesms/conversation/v2/ConversationFragment.kt#L1042-L1051) 同样由代码创建，承担 Fragment 根和层叠布局。两例都没有 XML 来源，[现有测试](../../packages/mused/src/tree/tree-service.test.ts#L85-L108)要求折叠六层包装，页面根则要保留。
+- [B05](../../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/DemoCases.kt#L253-L259) 直接用 Kotlin 创建六层 `FrameLayout`。Signal v8.39.2 的 [chatHost](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/app/src/main/java/org/thoughtcrime/securesms/conversation/v2/ConversationFragment.kt#L1042-L1051) 同样由代码创建，承担 Fragment 根和层叠布局。两例都没有 XML 来源，[现有测试](../../packages/mused/src/tree/tree-service.test.ts#L85-L108)要求折叠六层包装，页面根则要保留。
 - Signal 本机历史样本 `benchmark/signal-perf-29/validation/live/A-bottom.{json,yaml}`（`snap_777`）中，Decor 下 AppCompat 外层的 `@271081` 与页面根 `@271093` 都是全屏、无 testId、无动作的 `android.widget.FrameLayout`，后者由 `pages[].children[].rootId` 标识。同一快照中，9 个[发出消息的 FrameLayout](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/app/src/main/res/layout/v2_conversation_item_text_only_outgoing.xml#L34-L69) 和 8 个[收到消息的自定义 ShrinkWrapLinearLayout](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/app/src/main/res/layout/v2_conversation_item_text_only_incoming.xml#L90-L106) 均由应用 XML 声明，带 `conversation_item_body_wrapper`，默认 YAML 未显示这些容器。例如 `@271418` 折叠后保留正文 `@271419`。历史样本未采集布局来源 ID，来源判断依据源码和层级对照。
 
 建议遵循 [ADR 0003](../adr/0003-preserve-ui-node-structure.md) 保留完整结构。若需验证开发者声明的位置，可在 Debug 构建中核对 XML 合并来源，对代码创建的 View 另行记录创建位置。布局来源只辅助定位，默认折叠仍按页面边界与节点语义判断。
 
 ### UIKit
 
-[UIKitSnapshot](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift#L344-L393) 采集 subviews 及标识，标识还可能来自 SwiftUI 挂载。通过 [Bundle(for:)](https://developer.apple.com/documentation/foundation/bundle/init(for:)) 可定位类所属的映像资源包。项目用普通 UIView 搭布局时，实例仍具有 UIKit 的类型，如 [Controls.swift 中的 wrapper](../../e2e/ios/Sources/Host/Controls.swift#L106-L115)。Apple 对 [subviews](https://developer.apple.com/documentation/uikit/uiview/subviews) 特别说明系统复合控件的内部结构可能变化。
+[UIKitSnapshot](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift#L344-L393) 采集 subviews 及标识，标识还可能来自 SwiftUI 挂载。通过 [Bundle(for:)](https://developer.apple.com/documentation/foundation/bundle/init(for:)) 可定位类所属的映像资源包。项目用普通 UIView 搭布局时，实例仍具有 UIKit 的类型，如 [Controls.swift 中的 wrapper](../../demos/ios/Sources/Host/Controls.swift#L106-L115)。Apple 对 [subviews](https://developer.apple.com/documentation/uikit/uiview/subviews) 特别说明系统复合控件的内部结构可能变化。
 
 Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework/ExploreCardCollectionViewCell.swift、Wikipedia/Code/ArticleFullWidthImageCollectionViewCell.swift 和 Wikipedia/Code/WMFDailyGameExploreCell.swift，确认四个未展示的分支节点属于三种项目 Cell。只有 @25406 有标识，@25389、@25427、@25444 均无标识。相同的分支判断也命中系统导航栏内部容器。仅凭分叉数量会混入框架结构。
 
@@ -113,7 +113,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 
 [解析入口](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift#L195-L223) 已读取限定类型名并判断自定义 View 候选，但[组装节点](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift#L885-L899)时 className 使用短名，simpleName 还可能改为按钮展示名。本机 iPhoneSimulator 26.5 SDK 的 SwiftUICore.swiftinterface 中，_ViewDebug.Properties 提供 type、value、position、size、transform 等，未列出每个实例的源码创建位置。限定类型只能用于识别类型归属，应用声明的标准 Stack 仍属于框架类型。
 
-[iOS 26.5 报告](../../e2e/mobileuse-ios-26.5-review.html#overlay) overlay 对照 [Overlap 源码](../../e2e/ios/Sources/Host/Interactions.swift#L32-L46)。源码声明 VStack @19 和 ZStack @21，分支出现在它们的直接子节点 Tree @20、@22。两个按钮还引入 VStack @33、@83 和 HStack @60、@110。按类名会补入六个 Stack，按紧邻 Tree 的有效分支归回 Stack 则恢复两个。按钮 @23 和 @74 的 className 都是 AccessibilityAttachmentModifier，simpleName 是 Button。
+[iOS 26.5 报告](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-ios-26.5-review.html#overlay) overlay 对照 [Overlap 源码](../../demos/ios/Sources/Host/Interactions.swift#L39-L53)。源码声明 VStack @19 和 ZStack @21，分支出现在它们的直接子节点 Tree @20、@22。两个按钮还引入 VStack @33、@83 和 HStack @60、@110。按类名会补入六个 Stack，按紧邻 Tree 的有效分支归回 Stack 则恢复两个。按钮 @23 和 @74 的 className 都是 AccessibilityAttachmentModifier，simpleName 是 Button。
 
 候选规则为只跨过无独立信息的结构记录，遇到动作、手势、标识、独立状态、宿主或页面边界就停止。在目标路径上保留能解释多条分支的最近布局节点。若结构不匹配，保留完整树供展开。实验只验证了 Stack 与直接相邻 Tree 这一种形态。IceCubes 的 18 个候选缺少逐项源码对照。另有 14 个未展示 SwiftUI 节点在有效路径上带 ext.gesture，手势归属应单独验证，不宜按空动作表删除。
 
@@ -136,7 +136,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 
 - Wikipedia 的 explore_feed 恢复外层卡片 @25389 和 @25427。底栏 @25732 和 @25756 的范围重合，只按重复结构会同时保留。两个内层 Cell 在各自父级下均无匹配，继续折叠。
 - Signal 的 C-bottom 恢复表情容器 @269742 和 @269738。J-a 的工具栏、回到底部和输入区彼此分离，但内容结构不同，未新增分组。
-- [SwiftUI layers 源码](../../e2e/ios/Sources/Host/Interactions.swift#L51-L72)中有三组双按钮叠放。iOS 16.0 和 26.5 均恢复这三组 ZStack。单组 overlay 没有同级匹配，仍可按原始路径查看。
+- [SwiftUI layers 源码](../../demos/ios/Sources/Host/Interactions.swift#L55-L79)中有三组双按钮叠放。iOS 16.0 和 26.5 均恢复这三组 ZStack。单组 overlay 没有同级匹配，仍可按原始路径查看。
 
 这些反例修正了前文按组件类型直接决定去留的初步建议。平台类型信息仍可辅助定位，分组匹配只使用当前树中的相对关系和字段相等性。
 
@@ -201,7 +201,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 
 1. 同一外观分别使用双击回调开关、禁用态、仅 pointerInput、无语义叶子和同一处理器挂载多处。对照两版 Compose 运行时能读取的属性、节点归属和读取成本。自定义业务条件按本轮范围排除。
 2. 区分滚动、拖动、长按拖动、系统拖放会话和仅消费平移的变换回调。iOS 增加标准识别器与 SwiftUI 包装对照。逐项记录采集声明、真实输入和实际触发的回调，检查误报与漏报。
-3. 页面摘要对照引导页、Tab 切换、导航按钮、分栏、隐藏卡片和弹窗，核对每个保留引用展开的节点集合及原有操作入口。沿用[页面验收](../../e2e/ios/pages.py)的快照一致性检查。
+3. 页面摘要对照引导页、Tab 切换、导航按钮、分栏、隐藏卡片和弹窗，核对每个保留引用展开的节点集合及原有操作入口。沿用[页面验收](../../e2e/ios/pages.e2e.ts)的快照一致性检查。
 
 ## 手势与页面摘要的运行验证
 
@@ -230,7 +230,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 
 ### iPad 页面实验
 
-iPad Pro 13 英寸 M5，iPadOS 26.5。先构建 CLI，再执行 [pages.py](../../e2e/ios/pages.py)。首次在切换同级窗口后遇到 STALE_REF，常规流程复跑通过，含五份成功快照、导航页引用、模态弹窗、Tab 切换、全部窗口隐藏时的 APP_NOT_FOREGROUND 及恢复。额外设置 MUSE_IOS_MULTISCENE=1 时，最后一步实际返回新场景快照。模拟器 backboardd 日志显示原场景在 12:22:21.835 转为 inactive，新场景在 12:22:21.960 转为 foreground，未形成两个同时活跃的场景。随后在 iPad Pro 11 英寸第三代、iPadOS 16.0 上执行同一双场景测试，首次出现 STALE_REF，重跑通过，最终返回 AMBIGUOUS，消息中含两个前台场景编号。另 5 份 iPadOS 16.0 快照的 26 个引用均正确，保留 28 个已展示动作节点，末级方案漏掉 27 个按页入口对应的动作节点。
+iPad Pro 13 英寸 M5，iPadOS 26.5。先构建 CLI，再执行 [pages.e2e.ts](../../e2e/ios/pages.e2e.ts)。首次在切换同级窗口后遇到 STALE_REF，常规流程复跑通过，含五份成功快照、导航页引用、模态弹窗、Tab 切换、全部窗口隐藏时的 APP_NOT_FOREGROUND 及恢复。额外设置 MUSE_IOS_MULTISCENE=1 时，最后一步实际返回新场景快照。模拟器 backboardd 日志显示原场景在 12:22:21.835 转为 inactive，新场景在 12:22:21.960 转为 foreground，未形成两个同时活跃的场景。随后在 iPad Pro 11 英寸第三代、iPadOS 16.0 上执行同一双场景测试，首次出现 STALE_REF，重跑通过，最终返回 AMBIGUOUS，消息中含两个前台场景编号。另 5 份 iPadOS 16.0 快照的 26 个引用均正确，保留 28 个已展示动作节点，末级方案漏掉 27 个按页入口对应的动作节点。
 
 独立 UISplitViewController 双栏宿主分别放置 master 与 detail 按钮。第一次详情按钮位于主栏后方，采集标为 blocked。第二次将详情按钮移到外露区域，两个按钮均有 click 且未标遮挡。上述五份常规快照加两份双栏快照共 36 个页面，全部引用指向原根，对照方案保留两个分支、弹窗和切换后的页面，66 个已展示动作节点均保留。只留末级会有 41 个动作节点失去按页入口。
 
@@ -279,7 +279,7 @@ View 另用 `adb shell input draganddrop 200 300 200 1000 1200` 执行真实拖�
 
 复制基线 SDK 和 iOS 验收工程，在 [gestureTree](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIInteractions.swift#L149) 的解包失败处记录动态类型、直接字段名和字段类型。用 iPhone 14 Pro、iPhone 17 Pro 模拟器分别重采 20 份原有快照，输入由未链接 SDK 的独立 Demo 接收。首轮跨命令查找遇到引用失效，后续触点取自同一份已保存的快照。iOS 16.0 首台模拟器的测试进程加载停滞，换到另一台同型号、同运行时的模拟器执行输入，沿用相同坐标。
 
-两版各有 64 个顶层绑定，4 个 tap、3 个 exclusive、1 个 sequence、1 个 drag，余下 55 个全部为 SwiftUI.PhysicalButtonPressGesture。唯一直接字段是 allowedButtonTypes，缺少触屏点击次数和组合成员。每版 50 个位于按钮内，另外 5 个对应 [Review.swift](../../e2e/ios/Sources/Host/Review.swift) 中的开关，分别为 mixed、transform 的“启用”，profile 的“允许通知”和 state 前后的“允许提交”。因此只按按钮祖先过滤会遗漏开关，也可能误删业务手势。对每个未解析绑定重复 100 次反射、类型名转换及字符串拼接，取每个绑定的平均值后求中位数，16.0 为 4.224 µs，26.5 为 2.003 µs，不含序列化。
+两版各有 64 个顶层绑定，4 个 tap、3 个 exclusive、1 个 sequence、1 个 drag，余下 55 个全部为 SwiftUI.PhysicalButtonPressGesture。唯一直接字段是 allowedButtonTypes，缺少触屏点击次数和组合成员。每版 50 个位于按钮内，另外 5 个对应 [Review.swift](../../demos/ios/Sources/Host/Review.swift) 中的开关，分别为 mixed、transform 的“启用”，profile 的“允许通知”和 state 前后的“允许提交”。因此只按按钮祖先过滤会遗漏开关，也可能误删业务手势。对每个未解析绑定重复 100 次反射、类型名转换及字符串拼接，取每个绑定的平均值后求中位数，16.0 为 4.224 µs，26.5 为 2.003 µs，不含序列化。
 
 另用独立视图分别安装下表中的标准手势，每个回调记录场景名。现有解析器对这些样本也返回 unknown。
 
@@ -323,6 +323,6 @@ iOS 示例主线程和 Debug 包体的同源对照见[性能复测](ios-performa
 
 ### 离线报告与输入结果
 
-[Android 原生](../../e2e/mobileuse-android-demo-review.html) 54 份、[Android Flutter](../../e2e/mobileuse-flutter-demo-review.html) 25 份、[iOS 16.0](../../e2e/mobileuse-ios-16.0-review.html) 和 [26.5](../../e2e/mobileuse-ios-26.5-review.html) 各 20 份、[Flutter iOS 16.0](../../e2e/mobileuse-flutter-ios-16.0-review.html) 和 [26.5](../../e2e/mobileuse-flutter-ios-26.5-review.html) 各 26 份。逐份调用当前序列化器校验文本与 YAML，共 171 份一致，262 个完整页面引用均能定位原根。Android Switch 展示 click 和水平 drag，SeekBar 展示 setProgress。两版原生 iOS 各 55 个内部按键绑定保留在 JSON，默认树无 gesture=，模态内部平移不再输出 drag。
+[Android 原生](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html) 54 份、[Android Flutter](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html) 25 份、[iOS 16.0](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-ios-16.0-review.html) 和 [26.5](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-ios-26.5-review.html) 各 20 份、[Flutter iOS 16.0](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-ios-16.0-review.html) 和 [26.5](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-ios-26.5-review.html) 各 26 份。逐份调用当前序列化器校验文本与 YAML，共 171 份一致，262 个完整页面引用均能定位原根。Android Switch 展示 click 和水平 drag，SeekBar 展示 setProgress。两版原生 iOS 各 55 个内部按键绑定保留在 JSON，默认树无 gesture=，模态内部平移不再输出 drag。
 
 iOS 每版执行 47 点独立输入并核对最终快照的触点计划。16.0 一致 43 点、26.5 一致 46 点，差异同上节。已开启辅助功能的 16.0 设备在基线和新版均出现额外的无障碍点击节点，原脚本的精确断言失败。完整报告使用默认设置的同型号模拟器，未放宽断言。

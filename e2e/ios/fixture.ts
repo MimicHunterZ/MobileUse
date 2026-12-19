@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { parse } from "yaml";
+import { createMuse, type Muse } from "../shared/cli.ts";
+import { runDirectory } from "../shared/run.ts";
+import { device, install, launch, output, sim, waitApp } from "./host.ts";
+export type Json = ReturnType<typeof JSON.parse>;
+export type Rect = { x: number; y: number; width: number; height: number };
+export interface Item {
+  id: number;
+  rootId: number;
+  simpleName: string;
+  testId: string;
+  text: string;
+  label: string;
+  value: string;
+  hint: string;
+  actions: string[];
+  state: Record<string, boolean>;
+  bounds: Rect;
+  origin: string;
+  source: string;
+  role: string;
+  ext: Json;
+  visibility: Json;
+  children?: Item[];
+  isContainer?: boolean;
+  isPresented?: boolean;
+}
+export function walk(items: Item[]): Item[] {
+  return items.flatMap((node) => [node, ...walk(node.children ?? [])]);
+}
+export function one<T>(items: T[]): T {
+  assert.equal(items.length, 1, JSON.stringify(items));
+  return items[0] as T;
+}
+export function tagged(nodes: Item[]) {
+  return (name: string) => one(nodes.filter((n) => n.testId === name));
+}
+export function node(view: Json, name: string) {
+  return tagged(walk(view.tree))(name);
+}
+export function ref(n: Item) {
+  return `@${n.id}`;
+}
+export function saved(view: Json) {
+  const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
+  assert.equal(view.snapshotId, full.snapshotId);
+  assert(!("truncated" in full));
+  return full;
+}
+export function same(view: Json, result: Json) {
+  assert.equal(result.snapshotId, view.snapshotId);
+  assert.equal(result.snapshotPath, view.snapshotPath);
+}
+export function helperPid(muse: Muse, device: string) {
+  return Number(
+    one(
+      output(
+        "pgrep",
+        "-P",
+        String(muse("daemon", "status").pid),
+        "-f",
+        `muse-indigo .*${device}$`,
+      ).split(/\s+/),
+    ),
+  );
+}
+export function dataFile(device: string, bundle: string, name: string) {
+  return join(sim("get_app_container", device, bundle, "data"), "tmp", name);
+}
+export function session(muse: Muse, pid: number, bundle: string, lock: string) {
+  const target = ["--app", bundle, "--lock", lock];
+  function query(...args: string[]) {
+    return muse(...args, ...target);
+  }
+  function tree(...args: string[]) {
+    return query("tree", ...args, "--full", "--format", "json");
+  }
+  function expand(view: Json, item: Item, reference = ref(item)) {
+    const result = tree(reference);
+    same(view, result);
+    assert.deepEqual(result.tree, [item]);
+    assert(!("pages" in result));
+    return result;
+  }
+  function capture(yamlFormat: boolean, folder?: string, step?: string) {
+    const yaml: string = yamlFormat ? query("tree", "--format", "yaml") : "";
+    const view = yaml ? parse(yaml) : query("tree", "--format", "json");
+    const full = saved(view);
+    if (!yaml) assert.deepEqual(full.screen, view.screen);
+    const nodes = walk(full.tree),
+      pages = walk(full.pages);
+    assert.equal(new Set([...nodes, ...pages].map((n) => n.id)).size, nodes.length + pages.length);
+    const scale: number = full.screen.scale;
+    assert(full.screen.unit === "px" && scale > 1);
+    const directory = join(runDirectory(), folder ?? "");
+    if (folder) {
+      mkdirSync(directory, { recursive: true });
+      copyFileSync(view.snapshotPath, join(directory, `${step}.json`));
+    }
+    return {
+      yaml,
+      view,
+      full,
+      nodes,
+      pages,
+      tag: tagged(nodes),
+      scale,
+      image: join(directory, `${step}.png`),
+    };
+  }
+  async function advance(ms: number) {
+    process.kill(pid, "SIGUSR1");
+    await sleep(ms);
+  }
+  return { muse, pid, bundle, lock, target, query, tree, expand, capture, advance };
+}
+export type Session = ReturnType<typeof session>;
+export async function run(
+  host: string,
+  args: string[],
+  verify: (s: Session) => Promise<void> | void,
+  mask?: number,
+) {
+  const { bundle } = install(device, host);
+  const pid = launch(device, bundle, args, mask);
+  const muse = createMuse();
+  try {
+    await waitApp(muse, device, bundle, pid);
+    const s = session(muse, pid, bundle, muse("lock", "-d", device).lockId);
+    try {
+      await verify(s);
+    } finally {
+      muse("unlock", "--lock", s.target.at(-1) as string);
+    }
+  } finally {
+    try {
+      sim("terminate", device, bundle);
+    } finally {
+      muse.close();
+    }
+  }
+}

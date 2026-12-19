@@ -25,13 +25,12 @@ muse swipe 240,900 660,300
 
 ## 验证
 
-在对应模拟器已启动、示例已构建的环境中运行。测试页面独立记录子项取消、手势回调和滚动位移。双模拟器的 `tap.py` 还会验证旋转前的旧引用、横屏斜线终点与重启恢复，执行过程中会重启两台模拟器。
+在已启动的模拟器上运行。测试页面独立记录子项取消、手势回调和滚动位移。双模拟器的 `multi` 套件还会验证旋转前的旧引用、横屏斜线终点与重启恢复，执行过程中会重启两台模拟器。
 
 ```bash
-pnpm run build
-MUSE_E2E_DEVICE=emulator-5554 pnpm run e2e:android
-python3 -Bu e2e/ios/tap.py "$IOS16_UDID" "$IOS26_UDID"
-MUSE_IOS_SIMULATOR="$UDID" python3 -Bu e2e/ios/swipe.py
-MUSE_E2E_DEVICE=emulator-5554 python3 -Bu e2e/flutter/swipe.py
-MUSE_IOS_SIMULATOR="$UDID" python3 -Bu e2e/flutter/swipe.py
+pnpm e2e android --device emulator-5554 --suite touch
+pnpm e2e ios --suite multi --device "$IOS16_UDID" --second-device "$IOS26_UDID"
+pnpm e2e ios --device "$UDID" --suite swipe
+pnpm e2e flutter --platform android --device emulator-5554 --suite input --test swipe
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test swipe
 ```

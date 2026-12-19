@@ -1,0 +1,242 @@
+[
+  {
+    "id": "groups",
+    "title": "商品卡片与动作",
+    "group": "节点与内容",
+    "description": "两张 ProductCard 分别保留加入购物车、详情和收藏。可在完整树中搜索 YAML 折叠的 InkWell。",
+    "report": true
+  },
+  {
+    "id": "form",
+    "title": "表单与焦点",
+    "group": "节点与内容",
+    "description": "邮箱与姓名始终标记 setText。焦点从邮箱切换到姓名时，focused 随之移动。只读和停用输入框无 setText。",
+    "report": true
+  },
+  {
+    "id": "capabilities",
+    "title": "标准控件与自定义语义",
+    "group": "节点与内容",
+    "description": "对照 Material、Cupertino、自绘控件和自定义开关。合并的勾选框只有一个点击动作，详情区与收藏按钮可独立定位。",
+    "report": true
+  },
+  {
+    "id": "axes",
+    "title": "横纵滚动与边界",
+    "group": "节点与内容",
+    "description": "横向列表和纵向网格在首尾都保留 scroll。短内容和空列表在完整 JSON 中保留 scrollable，未提供滚动动作。",
+    "report": true
+  },
+  {
+    "id": "touch",
+    "title": "无动作的触摸拦截",
+    "group": "遮挡与弹层",
+    "description": "前三个按钮分别被透明的 AbsorbPointer、禁用按钮和 Listener 遮挡。AbsorbPointer 自身不加入命中路径，遮挡者标为推断。指针分发仅 IgnorePointer 允许命中底层。",
+    "report": true
+  },
+  {
+    "id": "list",
+    "title": "长列表与视口",
+    "group": "节点与内容",
+    "description": "ListView 提供 scroll，列表项各自保留 click。已构建的视口外项在 YAML 中按方向汇总。查找 Item 0 可见屏外标记，Item 499 尚未构建。",
+    "report": true
+  },
+  {
+    "id": "stack",
+    "title": "透明遮挡",
+    "group": "遮挡与弹层",
+    "description": "底层按钮可见，但点击由透明 FilledButton 接收。点击 blocked by 后的编号可以查看隐藏节点。",
+    "report": true
+  },
+  {
+    "id": "dialog",
+    "title": "模态弹窗",
+    "group": "遮挡与弹层",
+    "description": "底层五个编辑按钮和悬浮按钮被遮挡。弹窗中的取消和保存保持可用。",
+    "report": true
+  },
+  {
+    "id": "sheet",
+    "title": "底部面板",
+    "group": "遮挡与弹层",
+    "description": "ModalBarrier 阻挡底层五个编辑按钮，面板中的应用筛选按钮可用。",
+    "report": true
+  },
+  {
+    "id": "overlay",
+    "title": "局部浮层",
+    "group": "遮挡与弹层",
+    "description": "浮层只遮挡命中区域内的按钮。对照各编辑按钮的 blocked 状态。",
+    "report": true
+  },
+  {
+    "id": "hybrid",
+    "title": "原生与 Flutter 混排",
+    "group": "跨框架与引擎",
+    "description": "顶部显示原生宿主。Flutter 中嵌入 Android TextView 或 iOS UiKitView（UILabel），黄色区域的截图边界与快照允许相差 2 px。",
+    "report": true
+  },
+  {
+    "id": "native-clip",
+    "title": "滚动视口裁剪原生控件",
+    "group": "跨框架与引擎",
+    "description": "第一组完整可见，第二组只有上行可见。检查第二组下行和第三组两行的 offscreen(below) 标记。Android 保留未裁剪的布局坐标，iOS 第三组滑出视口后脱离窗口层级（window == nil），仍可定位 UIStackView。",
+    "report": true
+  },
+  {
+    "id": "native-overlay",
+    "title": "原生浮层遮挡 Flutter",
+    "group": "跨框架与引擎",
+    "description": "UIKit 兄弟遮罩覆盖 FlutterView，经 windowHitTest 检出提交按钮为 full occlusion 且 blocked by 原生遮罩。",
+    "report": true,
+    "platform": "ios"
+  },
+  {
+    "id": "dual",
+    "title": "双引擎坐标",
+    "group": "跨框架与引擎",
+    "description": "两个引擎的 PlatformView ID 同为 0。检查各自的原生文本和缩放色块，允许误差为 2 px。",
+    "report": true
+  },
+  {
+    "id": "rebuild",
+    "title": "引擎重建",
+    "group": "跨框架与引擎",
+    "description": "保留引擎 A，销毁 B。新引擎 C 延迟 11 秒创建自定义 Binding 与 Zone，期间返回 NOT_FOUND，首帧就绪后恢复采集且进程未重启。",
+    "report": true,
+    "page": "dual",
+    "menu": false
+  },
+  {
+    "id": "transition",
+    "title": "切页与引用",
+    "group": "快照生命周期",
+    "description": "切页后仍可展开旧快照。重新采集新页面后，原引用返回 STALE_REF，原 JSON 内容保持不变。",
+    "report": true
+  },
+  {
+    "id": "timeout-2s",
+    "title": "超时恢复 · 2 s",
+    "group": "快照生命周期",
+    "description": "CLI 预算为 2 秒。示例暂停 3 秒，触发采集超时。旧引用失效且迟到响应不会恢复旧引用，重新采集后可搜索暂停按钮。",
+    "report": true,
+    "page": "timeout"
+  },
+  {
+    "id": "timeout-700ms",
+    "title": "超时恢复 · 700 ms",
+    "group": "快照生命周期",
+    "description": "CLI 预算为 700 毫秒。请求提前超时，迟到的响应不会恢复旧引用。重新采集后可搜索暂停按钮。",
+    "report": true,
+    "page": "timeout",
+    "menu": false
+  },
+  {
+    "id": "regression",
+    "title": "深层组件与隐藏节点",
+    "group": "跨框架与引擎",
+    "description": "保留 300 层 Builder，显示隐藏节点时可定位透明拦截者，排除隐藏节点时同步清理遮挡引用。",
+    "report": true,
+    "platform": "ios"
+  },
+  {
+    "id": "tap",
+    "title": "点击与裁剪",
+    "group": "输入与回调",
+    "description": "验证可点击区域、局部遮挡、导航浮层和列表行复用后的回调。",
+    "report": false
+  },
+  {
+    "id": "doubletap",
+    "title": "双击",
+    "group": "输入与回调",
+    "description": "比较默认间隔的双击与长间隔的两次单击。",
+    "report": false
+  },
+  {
+    "id": "longpress",
+    "title": "长按",
+    "group": "输入与回调",
+    "description": "检查按下和抬起的时间，以及排队、取消、超时和断连后的事件。",
+    "report": false
+  },
+  {
+    "id": "swipe",
+    "title": "滑动",
+    "group": "输入与回调",
+    "description": "验证横向手势、纵向列表滚动和刷新前后的点击位置。",
+    "report": false
+  },
+  {
+    "id": "drag",
+    "title": "拖动",
+    "group": "输入与回调",
+    "description": "验证按住、移动和停留的时长，检查拖动轨迹、取消和失效引用。",
+    "report": false
+  },
+  {
+    "id": "remount",
+    "title": "重新挂载视图",
+    "group": "输入与回调",
+    "description": "在采集期间重新挂载宿主，检查旧响应被拒绝后能否重新采集。",
+    "report": false
+  },
+  {
+    "id": "rotate",
+    "title": "屏幕旋转",
+    "group": "输入与回调",
+    "description": "从竖屏切换到横屏再返回，检查按钮位置和真实点击回调。",
+    "report": false,
+    "platform": "ios"
+  },
+  {
+    "id": "scaled",
+    "title": "缩放后的窄控件",
+    "group": "输入与回调",
+    "description": "在缩放后的 Flutter 宿主中点击窄控件，核对实际落点。",
+    "report": false,
+    "platform": "android"
+  },
+  {
+    "id": "mixed-layers",
+    "title": "多层遮挡",
+    "group": "混合视图输入",
+    "description": "原生按钮上有两层 Flutter 控件，核对不同位置的点击回调。",
+    "report": false
+  },
+  {
+    "id": "mixed-A",
+    "title": "缩放后的原生按钮",
+    "group": "混合视图输入",
+    "description": "缩放混排视图，核对按钮 A 的遮挡范围和点击位置。",
+    "report": false
+  },
+  {
+    "id": "mixed-B",
+    "title": "移动后的原生按钮",
+    "group": "混合视图输入",
+    "description": "改变原生按钮 B 的位置，重新采集后验证点击和遮挡关系。",
+    "report": false
+  },
+  {
+    "id": "mixed-full",
+    "title": "完全遮挡",
+    "group": "混合视图输入",
+    "description": "Flutter 控件完全覆盖原生按钮 B，点击由上层接收。",
+    "report": false
+  },
+  {
+    "id": "mixed-pass",
+    "title": "触摸穿透",
+    "group": "混合视图输入",
+    "description": "Flutter 控件忽略指针事件，原生按钮接收点击。",
+    "report": false
+  },
+  {
+    "id": "mixed-reverse",
+    "title": "原生控件覆盖 Flutter",
+    "group": "混合视图输入",
+    "description": "核对原生控件与底层 Flutter 控件各自接收点击的区域。",
+    "report": false
+  }
+]

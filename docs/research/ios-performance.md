@@ -15,11 +15,11 @@
 
 主线程分批耗时波动明显，稳定页前两批基线的合并中位数为 2.37 ms，新版为 6.52 ms，调换运行顺序后差距缩小。使用同工具链重建基线，UIKit、SwiftUI、混排 Debug 包分别增加 16,720、16,704、16,656 B。Release 和未链接对照包大小与历史记录一致。
 
-单独执行完整脚本得到 [iOS 16.0](../../e2e/mobileuse-ios-16.0-performance.json) 和 [iOS 26.5](../../e2e/mobileuse-ios-26.5-performance.json) 两份当前记录。真实应用对照见[统一动作与页面摘要验收](tree-output.md#统一动作与页面摘要验收)。以下各节保留最初交付时的测量。
+这轮复测的原始记录见 [iOS 16.0](https://github.com/MimicHunterZ/MobileUse/blob/405cf7c48fda3a313fc9523d4b2659cc403ee7a7/e2e/mobileuse-ios-16.0-performance.json) 和 [iOS 26.5](https://github.com/MimicHunterZ/MobileUse/blob/405cf7c48fda3a313fc9523d4b2659cc403ee7a7/e2e/mobileuse-ios-26.5-performance.json)。真实应用对照见[统一动作与页面摘要验收](tree-output.md#统一动作与页面摘要验收)。以下各节保留最初交付时的测量。
 
 ## 冷启动与持续渲染
 
-[同源 SwiftUI 宿主](../../e2e/ios/Sources/Host/Performance.swift)按下表顺序分组运行，每组 3 次独立进程，表中取各列中位数。冷启动从调用 `xcrun simctl launch` 到页面出现后第一次 `CADisplayLink` 回调，包含命令、系统调度和进程启动时间。进程每次重新创建，系统缓存保留。
+[同源 SwiftUI 宿主](../../demos/ios/Sources/Host/Performance.swift)按下表顺序分组运行，每组 3 次独立进程，表中取各列中位数。冷启动从调用 `xcrun simctl launch` 到页面出现后第一次 `CADisplayLink` 回调，包含命令、系统调度和进程启动时间。进程每次重新创建，系统缓存保留。
 
 每次以 60 Hz 为目标更新帧序号和 8 行文字共 180 次。墙钟时间取首末回调之差，CPU 时间取 `CLOCK_PROCESS_CPUTIME_ID` 差值，覆盖应用全部线程。此阶段没有请求快照。回调次数和时长反映更新节奏，未测量 GPU 实际呈现帧数。
 
@@ -83,17 +83,17 @@ for root in .build/lsp-ios .build/device-ios; do
   for object in "$root"/debug/MobileUse*.build/*.o; do xcrun vtool -show-build "$object"; done
 done
 (cd sdk/android && ./gradlew :mobileuse-protocol:test :mobileuse-core:assembleDebug :mobileuse-sdk:assembleDebug :demo-app:assembleDebug)
-MUSE_E2E_DEVICE="<Android 设备 ID>" pnpm run e2e:android
+pnpm e2e android --device "<Android 设备 ID>"
 ```
 
 本机另用 `lsp-diagnostics` 检查变更的 Swift 文件。先按上节构建模拟器依赖，再编译包含计时代码的独立宿主，最后运行诊断。
 
 ```sh
 target=arm64-apple-ios15.0-simulator
-(cd e2e/ios && LINK_MOBILEUSE=1 swift build --triple "$target" --sdk "$sim" --scratch-path .build/lsp-ios \
+(cd demos/ios && LINK_MOBILEUSE=1 swift build --triple "$target" --sdk "$sim" --scratch-path .build/lsp-ios \
   -Xcc -isysroot -Xcc "$sim" -Xswiftc -DPERFORMANCE -Xswiftc -DMOBILEUSE_PERFORMANCE \
   -Xswiftc -Xclang-linker -Xswiftc "-isysroot$sim")
 LINK_MOBILEUSE=1 python3 ~/home/.agents/skills/lsp-diagnostics/lspcheck.py --ios-target "$target" \
   sdk/ios/Sources/MobileUseCore/SimulatorSession.swift sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift \
-  e2e/ios/Sources/Host/Host.swift e2e/ios/Sources/Host/Performance.swift
+  demos/ios/Sources/Host/Host.swift demos/ios/Sources/Host/Performance.swift
 ```

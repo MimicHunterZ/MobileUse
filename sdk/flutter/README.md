@@ -36,42 +36,25 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 ## 设备验收
 
-验证环境为 Flutter 3.47.6、Android API 37 arm64、JDK 21、Node.js 24、pnpm 和 ImageMagick 7。确保 `adb`、`flutter`、`magick`、`apkanalyzer`、`unzip` 在 PATH 中。连接一台 arm64 设备，或通过 `MUSE_E2E_DEVICE` 指定设备序列号。
+从仓库根目录运行[设备测试](../../e2e/README.md)。测试会构建并安装所选平台的 [Flutter 示例](../../demos/flutter/)。已验证 Flutter 3.47.6、Node.js 24、ImageMagick 7。Android 需要 arm64 设备、JDK 21 和 Android SDK，Release 检查另需 `apkanalyzer` 和 `unzip`。
 
 ```sh
-pnpm install --frozen-lockfile
-(cd sdk/android && ./gradlew testDebugUnitTest :demo-app:assembleDebug)
-bash e2e/flutter/build.sh
-MUSE_E2E_FLUTTER=1 pnpm e2e:android
-MUSE_E2E_DEVICE="<Android 设备序列号>" python3 -Bu e2e/flutter/tap.py
-node e2e/flutter/check-release.mjs
+pnpm e2e flutter --platform android --device "$SERIAL"
+pnpm e2e flutter --platform android --suite release
+pnpm review flutter --platform android --device "$SERIAL"
 ```
 
-[引用点击验收](../../e2e/flutter/tap.py)在两个宿主复用同一组 CLI 用例。分别核对部分裁剪、透明覆盖、独立动作、同位置子树替换和双引擎重建的实际回调，iOS 另测旋转。混排用例对照坐标点击与引用点击，覆盖 Flutter 多层遮挡、完全拦截、触摸穿透、缩放、滚动后重采及原生浮层覆盖 Flutter 按钮。日志按次记录快照、目标和遮挡者的编号与范围、实际落点和新增回调。两端分别设置设备变量。
-
-测试通过独立的 `MUSE_HOME` 启动真实守护进程，安装原生和 Flutter 两个 Debug 应用。Flutter 场景覆盖分组、默认与显式焦点、Material 与 Cupertino、自定义语义、横纵滚动边界、无动作遮罩、弹窗、底部面板、浮层、透明遮挡、混排、Flutter 滚动视口对原生子控件的裁剪、双引擎及延迟重建、自定义 Binding 和 Zone、切页及超时恢复。截图测试分别测量原生控件和缩放色块的像素范围，允许误差为 2 px。
+[输入用例](../../e2e/flutter/input.e2e.ts)在两个宿主复用相同的 CLI 操作，核对部分裁剪、透明覆盖、同位置子树替换、双引擎重建和触摸回调，iOS 另测旋转。[快照用例](../../e2e/flutter/catalog.e2e.ts)覆盖分组与搜索、焦点、Material 和 Cupertino 语义、滚动边界、弹层与遮挡、原生混排、引擎替换、切页和超时恢复。使用 `--suite input` 或 `--suite catalog` 单独执行。[像素校验](../../e2e/flutter/pixels.ts)测量截图中的原生控件与缩放色块，坐标和尺寸允许误差 2 px。
 
 ### iOS 模拟器验收
 
-验证环境为 macOS（Apple Silicon）、Xcode 26.6、CocoaPods 1.17、Flutter 3.47.6、Node.js 24、pnpm、ImageMagick 7，以及已启动的 iOS 16.0 或 iOS 26.5 模拟器。
+在 Apple Silicon Mac 上启动 iOS 16 或更高版本模拟器。默认 SwiftPM，CocoaPods 动态框架与静态链接分别构建到独立目录。已验证 Xcode 26.6、CocoaPods 1.17 和 iOS 16.0、26.5。
 
 ```sh
-pnpm run build
-# 默认 SwiftPM
-MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" python3 e2e/flutter/ios.py
-MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" MUSE_SKIP_FLUTTER_IOS_BUILD=1 python3 -Bu e2e/flutter/tap.py
-# CocoaPods（动态框架）
-MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" MUSE_IOS_FLUTTER_PM=cocoapods python3 e2e/flutter/ios.py
-# CocoaPods（静态链接）
-MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" MUSE_IOS_FLUTTER_PM=cocoapods MUSE_IOS_COCOAPODS_LINKAGE=static python3 e2e/flutter/ios.py
-# 生成 iOS 离线评审报告（自动按模拟器系统版本写入 e2e/mobileuse-flutter-ios-<版本>-review.html）
-MUSE_IOS_SIMULATOR="<已启动的模拟器 UDID>" node e2e/flutter/review-ios.mjs
+pnpm e2e flutter --platform ios --device "$UDID"
+MUSE_IOS_FLUTTER_PM=cocoapods pnpm e2e flutter --platform ios --device "$UDID"
+MUSE_IOS_FLUTTER_PM=cocoapods MUSE_IOS_COCOAPODS_LINKAGE=static pnpm e2e flutter --platform ios --device "$UDID"
+pnpm review flutter --platform ios --device "$UDID"
 ```
 
-脚本构建 [iOS Flutter 示例](../../e2e/flutter/build-ios.sh) 并通过真实 `mused` 与 `muse` CLI 依次验证全部 18 个场景（商品分组、表单与焦点、标准与自定义控件、横纵滚动边界、透明触摸拦截、长列表、透明遮挡、弹窗、底部面板、局部浮层、原生与 `UiKitView` 混排、滚动视口裁剪与视口外 `UiKitView`、UIKit 原生浮层遮挡 Flutter、双引擎坐标与延迟重建、切页引用以及超时恢复）。另有独立回归用例，验证查询缺失的原生视图 ID 后仍能以该 ID 创建视图、300 层 Flutter 组件的采集以及 `includeHidden` 开关下的节点和遮挡引用。
-
-三种构建方式均在 `ios.py` 内调用 [像素校验脚本](../../e2e/flutter/pixels.mjs)。混排、双引擎和引擎重建后分别核对每个引擎的原生标签归属及截图边界，双引擎还核对缩放色块，坐标和尺寸允许误差为 2 px。CocoaPods 的动态和静态示例分别构建到 `build/dynamic/` 与 `build/static/`。安装前通过 `otool -L` 和应用内嵌框架核对实际链接方式，再用 `nm` 检查插件类与 CocoaPods 生成的 `PodsDummy_mobileuse_flutter` 符号。复用已有构建产物时也执行这两项检查。
-
-运行 `review-ios.mjs` 可输出 [iOS 16.0 离线报告](../../e2e/mobileuse-flutter-ios-16.0-review.html) 与 [iOS 26.5 离线报告](../../e2e/mobileuse-flutter-ios-26.5-review.html)。
-
-构建两个 Debug APK 后，运行 `node e2e/flutter/review.mjs` 可重新执行 Flutter 用例并生成[离线报告](../../e2e/mobileuse-flutter-demo-review.html)。点击 YAML 的编号定位截图中的节点，点击快照文件名查看同一次采集的完整 JSON。
+CocoaPods 安装前用 `otool -L` 和内嵌框架核对链接方式，用 `nm` 检查插件类与 `PodsDummy_mobileuse_flutter` 符号。iOS 还会验证缺失的原生视图 ID 后续可以创建、300 层 Flutter 组件采集及 `includeHidden` 对遮挡引用的影响。报告写入本次运行的 `artifacts/<run>/review.html`。

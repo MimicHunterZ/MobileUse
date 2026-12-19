@@ -190,7 +190,7 @@ JSON 保持结构化字段和计数。紧凑文本的公共属性、遮挡简写
 
 问号逐节点对应 `inferred: true`，无问号表示未标为推断。遮挡状态不沿父子关系继承。整层折叠仍保留 `+M nodes`。紧凑文本省略遮挡者类名，不额外列多遮挡者字典。遮挡者在隐藏分支、限深范围外或其他子树时，仍按原编号从同一完整快照解析。
 
-[Flutter 底部面板](../../e2e/mobileuse-flutter-demo-review.html#sheet)的原型输出如下，省略快照头和页面列表。五个按钮共享一个遮挡者。五处 ` click` 共 30 字节，单独为该类添加 `common` 标题和声明行需要 31 字节，因此动作保留在实例上。
+[Flutter 底部面板](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#sheet)的原型输出如下，省略快照头和页面列表。五个按钮共享一个遮挡者。五处 ` click` 共 30 字节，单独为该类添加 `common` 标题和声明行需要 31 字节，因此动作保留在实例上。
 
 ```text
 blocker: @6865

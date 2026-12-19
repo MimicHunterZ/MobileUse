@@ -43,7 +43,7 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 
 `muse tree` 默认输出紧凑文本（`--format text`），以 `类名 @编号` 标识节点、两空格缩进；顶层 `common` 和 `blocker` 仅对本次输出生效，`--full` 保留原始层级，`--depth` 限制展示深度。语法见[紧凑文本](../architecture/tree-compression.md#紧凑文本)。
 
-以下为 [A20 原始快照](../../e2e/mobileuse-android-demo-review.html#A20) 的默认输出示例：
+以下为 [自绘图表的历史快照](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#A20) 的默认输出示例：
 
 ```text
 snapshotId: snap_20
@@ -114,7 +114,7 @@ SwiftUI 的 `bounds` 保留布局来源。按钮有手势绑定处的布局时�
 
 ### 透明遮挡示例
 
-以下为 [Flutter 设备报告透明遮挡场景](../../e2e/mobileuse-flutter-demo-review.html#stack) 的 `muse tree --format yaml` 与 `muse tree @4787 --full --format json`（`data.tree[0]` 节选）：
+以下为 [Flutter 设备报告透明遮挡场景](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#stack) 的 `muse tree --format yaml` 与 `muse tree @4787 --full --format json`（`data.tree[0]` 节选）：
 
 ```yaml
 snapshotId: snap_10
@@ -167,4 +167,4 @@ tree:
 | `TIMEOUT` | 采集或 RPC 超时、Flutter 宿主采集中失效，或 SDK 返回不完整树 |
 | `DISCONNECTED` / `PROTOCOL_MISMATCH` | 连接中断或响应不符合协议 |
 
-相关验证见[端到端用例](../../e2e/android.test.ts)、[Android 设备报告](../../e2e/mobileuse-android-demo-review.html)与[Flutter 设备报告](../../e2e/mobileuse-flutter-demo-review.html)。
+相关验证见[端到端用例](../../e2e/README.md)、[Android 设备报告](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html)与[Flutter 设备报告](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html)。

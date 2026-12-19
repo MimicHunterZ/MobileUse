@@ -44,5 +44,5 @@ description: 维护 MobileUse 的领域术语、架构决策和项目文档。�
 ## 验证
 
 - 移动、改名或调整标题后，用 `rg` 检查旧路径、相对链接和 `#锚点` 引用；渲染改动过的 Mermaid 图。
-- 按真实 schema、序列化逻辑或 CLI 输出核对 YAML/JSON 示例；对照同一快照时只采集一次，从 `snapshotPath` 读取完整 JSON 核对。设备报告可按 [示例验收技能](../mobileuse-android-demo-review/SKILL.md) 刷新。
+- 按真实 schema、序列化逻辑或 CLI 输出核对 YAML/JSON 示例；对照同一快照时只采集一次，从 `snapshotPath` 读取完整 JSON 核对。设备报告可按 [示例验收技能](../mobileuse-snapshot-review/SKILL.md) 刷新。
 - 运行 `git diff --check` 检查格式问题。

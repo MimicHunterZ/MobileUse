@@ -50,7 +50,7 @@ flowchart TB
 
 ## 2. 模块边界与工作区
 
-代码划分为三部分：`protocol/`（TypeBox schema 单一真源及零第三方依赖的 Kotlin / Swift codegen）、`packages/`（`protocol`、`rpc`、`mused`、`cli`）和 `sdk/`（`android`、`flutter`、`ios`），另有 `e2e/` 存放设备端到端测试与离线报告。各包坐标、构建脚本与依赖清单以 [package.json](../package.json)、[settings.gradle.kts](../sdk/android/settings.gradle.kts)、[Package.swift](../Package.swift) 和 [pubspec.yaml](../sdk/flutter/mobileuse_flutter/pubspec.yaml) 为准，模块分层与公开入口边界由 [check-layers.ts](../scripts/check-layers.ts) 强制校验。
+代码划分为三部分：`protocol/`（TypeBox schema 单一真源及零第三方依赖的 Kotlin / Swift codegen）、`packages/`（`protocol`、`rpc`、`mused`、`cli`）和 `sdk/`（`android`、`flutter`、`ios`），另有 [设备验收](../e2e/README.md)统一调度示例构建、CLI 验证与报告生成。各包坐标、构建脚本与依赖清单以 [package.json](../package.json)、[settings.gradle.kts](../sdk/android/settings.gradle.kts)、[Package.swift](../Package.swift) 和 [pubspec.yaml](../sdk/flutter/mobileuse_flutter/pubspec.yaml) 为准，模块分层与公开入口边界由 [check-layers.ts](../scripts/check-layers.ts) 强制校验。
 
 ## 3. 通信与发现
 
@@ -88,7 +88,7 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 | `mobileuse-flutter` | `FlutterView` 识别、引擎通道、子树回填与 `PlatformView` 回挂 |
 | `mobileuse_flutter` | Flutter 开发依赖，集成 Android Debug 源码并注册 Dart 采集器 |
 
-原生宿主通过 `debugImplementation` 接入（Compose 按需加入，见 [Android 示例](../sdk/android/demo-app/build.gradle.kts)），Flutter 宿主通过[单个开发依赖](../sdk/flutter/README.md)接入，均要求 Android API 26+。`MobileUseModule` 注册 RPC 模块，`NodeProvider` 接管框架子树，`NodeAdapter` 描述特定组件；同步遍历与异步回填共享节点模型和编号并在单次请求内完成拼接，协程生命周期管理见 [ADR 0005](adr/0005-sdk-subtree-assembly.md) 与 [ADR 0007](adr/0007-android-coroutines-rpc-lifecycle.md)。
+原生宿主通过 `debugImplementation` 接入（Compose 按需加入，见 [Android 示例](../demos/android/build.gradle.kts)），Flutter 宿主通过[单个开发依赖](../sdk/flutter/README.md)接入，均要求 Android API 26+。`MobileUseModule` 注册 RPC 模块，`NodeProvider` 接管框架子树，`NodeAdapter` 描述特定组件；同步遍历与异步回填共享节点模型和编号并在单次请求内完成拼接，协程生命周期管理见 [ADR 0005](adr/0005-sdk-subtree-assembly.md) 与 [ADR 0007](adr/0007-android-coroutines-rpc-lifecycle.md)。
 
 ## 6. iOS SDK
 
@@ -113,5 +113,5 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 静态检查、代码生成校验、分层/能力规则与各端自动化测试入口见 [AGENTS.md](../AGENTS.md) 与 [CI 配置](../.github/workflows/ci.yml)。补充说明：
 
 - [守护进程契约测试](../packages/cli/src/e2e.test.ts)通过 Unix socket 逐一验证方法和返回值；Android 测试从服务注册项加载模块并验证普通与流式分发，iOS 测试通过 TCP 握手读取声明的方法并发起请求。
-- [Android 与 Flutter 设备端到端用例](../e2e/android.test.ts)和 [iOS 双版本验收](research/ios-validation.md#双版本快照报告)通过真实 CLI 和 Debug App 验证行为；iOS 15.0 模拟器与真机目标仅作编译验证，运行覆盖与开销见[交付记录](research/ios-performance.md)。
-- [离线报告生成器](../e2e/review.mjs)校验采集时的 YAML 与完整 JSON，再用 `mused` 从该份完整 JSON 生成紧凑文本和压缩 YAML。报告默认显示紧凑文本，两种视图共用原有节点引用和设备截图。
+- [Android 与 Flutter 设备端到端用例](../e2e/README.md)和 [iOS 双版本验收](research/ios-validation.md#双版本快照报告)通过真实 CLI 和 Debug App 验证行为；iOS 15.0 模拟器与真机目标仅作编译验证，运行覆盖与开销见[交付记录](research/ios-performance.md)。
+- [离线报告生成器](../e2e/review.ts)校验采集时的 YAML 与完整 JSON，再用 `mused` 从该份完整 JSON 生成紧凑文本和压缩 YAML。报告默认显示紧凑文本，两种视图共用原有节点引用和设备截图。

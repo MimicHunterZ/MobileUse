@@ -6,7 +6,7 @@ export default defineConfig({
       "packages/**/*.test.ts",
       "protocol/**/*.test.ts",
       "scripts/**/*.test.ts",
-      "e2e/flutter/wait.test.ts",
+      "e2e/*/*.test.ts",
     ],
     environment: "node",
   },

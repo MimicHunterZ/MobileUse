@@ -173,7 +173,7 @@ await prober.tap(computedFinder);
 
 1. **单依赖接入**。本地插件在 Debug 源集编译 `sdk/android` 的 protocol、core、sdk、flutter 源码，复用清单与 ServiceLoader 声明。插件引入 AndroidX Startup 和 HiddenApiBypass，Flutter 工具提供匹配引擎的 embedding。宿主仅声明开发依赖，移除手动挂载的 AAR、JAR 和 Dart 初始化。
 2. **启动与多引擎**。Flutter 3.47.6 在用户 `main()` 前调用 `dartPluginClass.registerWith()`。每个根 isolate 只注册一次，等待宿主创建 Binding，检查间隔从 16 ms 递增至 1024 ms。开启语义并等首帧渲染后，向所属引擎报告就绪。替换第二个引擎时，示例延迟 11 秒再在自定义 Zone 内创建 Binding，超过原型的 10 秒上限。CLI 在等待期间返回 `NOT_FOUND`，随后自动恢复，两个 ID 为 0 的 PlatformView 分别挂回对应引擎。
-3. **Release 隔离**。同一工程通过 [产物检查](../../e2e/flutter/check-release.mjs)。Release 依赖图、合并清单、DEX 和 R8 映射均无 SDK，Dart AOT 编译记录无采集器。Flutter 自动生成的异常提示仍含插件名 `mobileuse_flutter`。切换构建模式需让 Flutter 重新生成原生注册文件，见[接入说明](../../sdk/flutter/README.md#应用接入)。
+3. **Release 隔离**。同一工程通过 [产物检查](../../e2e/flutter/release.e2e.ts)。Release 依赖图、合并清单、DEX 和 R8 映射均无 SDK，Dart AOT 编译记录无采集器。Flutter 自动生成的异常提示仍含插件名 `mobileuse_flutter`。切换构建模式需让 Flutter 重新生成原生注册文件，见[接入说明](../../sdk/flutter/README.md#应用接入)。
 
 复现入口为 `codex/flutter-connect-probe:e2e/flutter-connect-probe/README.md`。正式验收沿用[设备测试](../../sdk/flutter/README.md#设备验收)，核对同一冻结快照的 YAML、完整 JSON、`find`、局部展开和截图。
 
@@ -243,9 +243,9 @@ await prober.tap(computedFinder);
 
 这些对照支持分别记录语义来源、展示目标与命中路径。Widget 创建位置可辅助选择展示节点，语义父子关系用于区分独立操作。中心点落空不能单独判定遮挡，必须找到拦截路径上的其他节点。后续实现交互时仍需验证实际操作点和事件响应。
 
-设备回归时，在[触摸拦截场景](../../e2e/mobileuse-flutter-demo-review.html#touch)依次点击四个底层按钮的中心。透明 AbsorbPointer、禁用按钮和 Listener 均阻止了底层回调。只有 IgnorePointer 下方的按钮触发。前三个遮挡引用在同一份完整 JSON 中均可解析，遮挡者的动作列表为空。弹窗和底部面板的遮罩能定位到 ModalBarrier，外层 MaterialApp 不再承接点击动作。
+设备回归时，在[触摸拦截场景](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#touch)依次点击四个底层按钮的中心。透明 AbsorbPointer、禁用按钮和 Listener 均阻止了底层回调。只有 IgnorePointer 下方的按钮触发。前三个遮挡引用在同一份完整 JSON 中均可解析，遮挡者的动作列表为空。弹窗和底部面板的遮罩能定位到 ModalBarrier，外层 MaterialApp 不再承接点击动作。
 
-[滚动边界场景](../../e2e/mobileuse-flutter-demo-review.html#axes)中，横向列表和纵向网格到达末尾后都能反向滚动。起点和末尾的压缩视图均显示 `scroll`，空列表和短内容仅保留 `state.scrollable`。长列表的滚动动作只属于 ListView，列表项分别保留自己的点击动作。
+[滚动边界场景](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#axes)中，横向列表和纵向网格到达末尾后都能反向滚动。起点和末尾的压缩视图均显示 `scroll`，空列表和短内容仅保留 `state.scrollable`。长列表的滚动动作只属于 ListView，列表项分别保留自己的点击动作。
 
 ### 9.1 采集耗时对照
 

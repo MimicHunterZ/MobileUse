@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="back_btn" type="id" />
+    <item name="input_user" type="id" />
+    <item name="case_compose_root" type="id" />
+    <item name="nested_compose" type="id" />
+    <item name="compose_host_first" type="id" />
+    <item name="compose_host_second" type="id" />
+</resources>

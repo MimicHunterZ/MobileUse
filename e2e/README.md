@@ -1,0 +1,65 @@
+# 设备验收
+
+在仓库根目录使用 Node 24 和仓库指定的 pnpm，先执行 `pnpm install --frozen-lockfile`。用 `adb devices` 或 `xcrun simctl list devices booted` 查看设备。目标平台只有一台在线设备时可省略 `--device`。
+
+| 目标 | 环境 | 日常回归 |
+|---|---|---|
+| Android | JDK 21、Android SDK 35、API 26+ | `pnpm e2e android --device "$SERIAL"` |
+| iOS | Apple Silicon、Xcode、已启动的 iPhone 模拟器、ImageMagick 7 | `pnpm e2e ios --device "$UDID"` |
+| Flutter | 对应原生工具链、Flutter、ImageMagick 7，Android 需 arm64 | `pnpm e2e flutter --platform android --device "$SERIAL"` 或 `pnpm e2e flutter --platform ios --device "$UDID"` |
+
+首次执行构建 CLI 和所选示例，安装到指定设备。每轮使用隔离的守护进程目录，串行运行套件。两个进程同时构建会相互覆盖 CLI，多个守护进程扫描 iOS 模拟器也会争用 SDK 连接，因此同一工作区的验收入口按顺序运行。请使用空闲测试设备。
+
+## 定向执行
+
+```sh
+pnpm e2e android --case state/counter
+pnpm e2e android --suite touch --test 'Compose tap'
+pnpm e2e ios --case gestures
+pnpm e2e ios --suite swiftui-tap
+pnpm e2e flutter --platform ios --suite input
+pnpm e2e flutter --platform android --case groups
+```
+
+三个平台共用 `catalog` 套件。运行 `pnpm e2e android --list`、`pnpm e2e ios --list` 或 `pnpm e2e flutter --platform ios --list` 可查看该平台支持的 `--case`，无需构建或连接设备。`pnpm review` 使用相同的选择方式。`--suite` 选择套件，`--test` 按 Vitest 测试名正则筛选。
+
+| Demo | 场景清单 | 界面入口 | 报告用例 |
+|---|---|---|---|
+| Android | [scenarios.json](../demos/android/scenarios.json) | [DemoCases.kt](../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/DemoCases.kt) | [catalog.e2e.ts](android/catalog.e2e.ts) |
+| iOS | [scenarios.json](../demos/ios/scenarios.json) | [Demo.swift](../demos/ios/Sources/Host/Demo.swift) | [catalog.e2e.ts](ios/catalog.e2e.ts) |
+| Flutter | [scenarios.json](../demos/flutter/scenarios.json) | [main.dart](../demos/flutter/main.dart) | [catalog.e2e.ts](flutter/catalog.e2e.ts) |
+
+新增场景时在对应清单定义一次 ID、标题、分组和描述。菜单读取清单，`report: true` 的场景进入目录回归和报告。测试代码按 ID 绑定操作和独立断言。Flutter 的 `platform` 限定宿主，`page` 指定复用的页面，例如 `rebuild` 在 `dual` 上验证引擎重建，`menu: false` 避免同一页面在手动菜单重复出现。
+
+已安装示例后，可直接启动场景并保留界面进行交互。自动化用例用相同的启动参数直达页面，再通过真实 `muse` 命令操作，核对回调、状态、位移或截图。
+
+```sh
+adb -s "$SERIAL" shell am start -W -n io.github.mimichunterz.mobileuse.demo/.debug.CaseCatalogActivity --es scene state/counter
+xcrun simctl launch --terminate-running-process "$UDID" io.github.mimichunterz.mobileuse.demo -scenario gestures
+adb -s "$SERIAL" shell am start -S -W -n dev.mobileuse.snapshot_demo/.MainActivity --es scene groups
+SIMCTL_CHILD_MOBILEUSE_SCENE=groups xcrun simctl launch --terminate-running-process "$UDID" dev.mobileuse.iosSnapshotDemo
+```
+
+## 专项验收
+
+iOS 日常回归只安装一个原生 Demo，覆盖会话、控件、混排、布局、手势和目录场景。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。
+
+```sh
+pnpm e2e ios --suite multi --device "$IOS16_UDID" --second-device "$IOS26_UDID"
+pnpm e2e ios --suite package --device "$IOS16_UDID" --second-device "$IOS26_UDID"
+pnpm e2e ios --full --device "$IOS16_UDID" --second-device "$IOS26_UDID" --android-device "$SERIAL"
+pnpm e2e flutter --platform android --suite release
+```
+
+iOS 的 `multi` 和 `package` 需要两台已启动的 3 倍屏模拟器，测试会重启模拟器。`package` 从临时安装的 npm 包运行 CLI。`isolation` 另需一台已安装 Android 原生示例的设备。`--full` 在日常回归之外加入当前平台的这些专项套件。Compose 版本对照见[兼容性验证](../docs/research/ui-input.md#compose-与-androidview-引用点击验证)，Flutter 链接方式见[设备验收](../sdk/flutter/README.md#设备验收)。
+
+## 报告与失败排查
+
+```sh
+pnpm review android --device "$SERIAL"
+pnpm review ios --device "$UDID" --case shapes
+pnpm review flutter --platform ios --device "$UDID"
+pnpm review --from "artifacts/$RUN/review.html"
+```
+
+`pnpm review` 在对应场景的验收过程中采集截图、快照与交互证据。输出目录为 `artifacts/<run>/`，其中 `run.json` 记录代码版本、设备和执行参数，`results.json` 记录用例状态和错误。报告可离线打开，点击节点引用查看截图位置。只修改显示和格式时，用 `--from` 读取已有报告并在新目录生成副本，保留原始采集证据。历史实验引用的 HTML 见[当时的提交](https://github.com/MimicHunterZ/MobileUse/tree/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e)。

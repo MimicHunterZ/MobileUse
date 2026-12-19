@@ -59,11 +59,11 @@ sequenceDiagram
 
 **动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
 
-**输入能力与焦点。** 已启用且可编辑的输入框在聚焦前后都提供 `setText`，只读或禁用的输入框不提供该动作。`state.focused` 单独记录焦点状态。在[已验证的 Flutter 3.47.6 中](../research/flutter.md#9-控件能力动作归属与触摸命中)，`RenderEditable` 仅在已聚焦且非只读时注册 `onSetText`。采集器结合输入框语义、启用状态和 `RenderEditable.readOnly` 判断编辑能力，通过 `hasFocus` 读取焦点，采集时不改变焦点或唤起键盘。见[表单与焦点验收](../../e2e/mobileuse-flutter-demo-review.html#form)。
+**输入能力与焦点。** 已启用且可编辑的输入框在聚焦前后都提供 `setText`，只读或禁用的输入框不提供该动作。`state.focused` 单独记录焦点状态。在[已验证的 Flutter 3.47.6 中](../research/flutter.md#9-控件能力动作归属与触摸命中)，`RenderEditable` 仅在已聚焦且非只读时注册 `onSetText`。采集器结合输入框语义、启用状态和 `RenderEditable.readOnly` 判断编辑能力，通过 `hasFocus` 读取焦点，采集时不改变焦点或唤起键盘。见[表单与焦点验收](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#form)。
 
-**滚动容器与动作。** 语义中有滚动位置或滚动动作时，采集器标记 `state.scrollable: true`。控件已启用且语义提供上、下、左、右任一方向的滚动动作或 `scrollToOffset` 时，动作列表才包含 `scroll`。[滚动边界验收](../../e2e/mobileuse-flutter-demo-review.html#axes)中，空列表和短列表只有容器标记，长列表到达末尾后仍可反向滚动。
+**滚动容器与动作。** 语义中有滚动位置或滚动动作时，采集器标记 `state.scrollable: true`。控件已启用且语义提供上、下、左、右任一方向的滚动动作或 `scrollToOffset` 时，动作列表才包含 `scroll`。[滚动边界验收](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#axes)中，空列表和短列表只有容器标记，长列表到达末尾后仍可反向滚动。
 
-部分视口把滚动信息放在没有独立 Element 的子语义节点上。遍历完当前 Element 的子树后，采集器检查当前语义节点的直接子节点。如果子节点带有滚动位置、尚未采集且未合并到父节点，采集器就用它的语义补充滚动容器的状态和动作。[长列表](../../e2e/mobileuse-flutter-demo-review.html#list)的 `scroll` 归属 ListView，各列表项的 `click` 仍归属各自的按钮。
+部分视口把滚动信息放在没有独立 Element 的子语义节点上。遍历完当前 Element 的子树后，采集器检查当前语义节点的直接子节点。如果子节点带有滚动位置、尚未采集且未合并到父节点，采集器就用它的语义补充滚动容器的状态和动作。[长列表](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#list)的 `scroll` 归属 ListView，各列表项的 `click` 仍归属各自的按钮。
 
 **业务分组。** 本地创建的 `StatelessWidget` 或 `StatefulWidget` 至少有一个本地创建的直接子节点，且子树中至少有两个内容节点时，可标记为 `role: "group"`。内容节点包括 `Text`、带动作的节点、禁用节点和声明了 `checked` 的节点。这些节点自身不作为分组。分组只影响压缩展示，完整树保留原层级。
 
@@ -100,4 +100,4 @@ Flutter 的快照编号绑定解码后的节点，未建立到实时 Dart Elemen
 
 [引用点击对照](../research/ui-input.md#flutter-双宿主引用点击)记录两端的实际落点、回调和引擎重建结果。
 
-[Flutter 设备报告](../../e2e/mobileuse-flutter-demo-review.html) 可对照截图、YAML 和完整 JSON。[局部滚动列表](../../e2e/mobileuse-flutter-demo-review.html#native-clip) 同时验证原生控件完全可见、部分裁剪与整组移出视口三种情况。双引擎用例检查同编号原生视图的归属，重建用例让新引擎延迟 11 秒初始化自定义 Binding 和 Zone，切页用例核对旧记录与新引用。iOS 模拟器端到端脚本 [e2e/flutter/ios.py](../../e2e/flutter/ios.py) 与离线报告（[iOS 16.0 报告](../../e2e/mobileuse-flutter-ios-16.0-review.html)、[iOS 26.5 报告](../../e2e/mobileuse-flutter-ios-26.5-review.html)）覆盖全部 18 个场景（与 Android 同等的 17 项核心场景外加 UIKit 原生浮层遮挡 Flutter），并支持 SwiftPM 与 CocoaPods（动态与静态链接）。运行方式见 [SDK 验收](../../sdk/flutter/README.md#设备验收)。
+[Flutter 设备报告](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html) 可对照截图、YAML 和完整 JSON。[局部滚动列表](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#native-clip) 同时验证原生控件完全可见、部分裁剪与整组移出视口三种情况。双引擎用例检查同编号原生视图的归属，重建用例让新引擎延迟 11 秒初始化自定义 Binding 和 Zone，切页用例核对旧记录与新引用。iOS 模拟器端到端脚本 [e2e/flutter/catalog.e2e.ts](../../e2e/flutter/catalog.e2e.ts) 与离线报告（[iOS 16.0 报告](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-ios-16.0-review.html)、[iOS 26.5 报告](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-ios-26.5-review.html)）覆盖全部 18 个场景（与 Android 同等的 17 项核心场景外加 UIKit 原生浮层遮挡 Flutter），并支持 SwiftPM 与 CocoaPods（动态与静态链接）。运行方式见 [SDK 验收](../../sdk/flutter/README.md#设备验收)。

@@ -27,11 +27,9 @@ CLI 已退出或取消请求时，如果后端未能确认释放，`mused` 将�
 
 ## 验证
 
-[双端示例](../../e2e/flutter/longpress.py)用同一控件的按下、抬起时间和互斥回调检查点击、长按和中断，另用相邻按钮验证队列顺序和引用复用。在已启动的测试设备上运行对应命令。四个环境的实测时长见[长按时序与中断](../research/ui-input.md#长按时序与中断)。
+[双端示例](../../e2e/flutter/input.e2e.ts)用同一控件的按下、抬起时间和互斥回调检查点击、长按和中断，另用相邻按钮验证队列顺序和引用复用。在已启动的测试设备上运行对应命令。四个环境的实测时长见[长按时序与中断](../research/ui-input.md#长按时序与中断)。
 
 ```bash
-pnpm run build
-bash e2e/flutter/build.sh
-MUSE_E2E_DEVICE=emulator-5554 python3 -Bu e2e/flutter/longpress.py
-MUSE_IOS_SIMULATOR="$UDID" python3 -Bu e2e/flutter/longpress.py
+pnpm e2e flutter --platform android --device emulator-5554 --suite input --test longpress
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test longpress
 ```

@@ -66,22 +66,20 @@ Flutter 引用直接使用完整快照中的屏幕位置、裁剪和遮挡信息
 
 ## 验证
 
-[iOS 坐标与引用点击验收](../../e2e/ios/tap.py)需要两台已启动的 3 倍屏测试模拟器。脚本安装 Geometry 示例，通过控件回调验证部分遮挡、透明拦截、穿透、裁剪、变换、虚拟控件、键盘和模态窗口。另验证快照复用、超时恢复、旧引用失效、窗口偏移、旋转和进程隔离，随后分别重启这两台模拟器验证恢复。
+[iOS 坐标与引用点击验收](../../e2e/ios/tap.ts)需要两台已启动的 3 倍屏测试模拟器。脚本安装 Geometry 示例，通过控件回调验证部分遮挡、透明拦截、穿透、裁剪、变换、虚拟控件、键盘和模态窗口。另验证快照复用、超时恢复、旧引用失效、窗口偏移、旋转和进程隔离，随后分别重启这两台模拟器验证恢复。
 
 ```bash
-pnpm run build
-python3 -B e2e/ios/package_tap.py "$IOS16_UDID" "$IOS26_UDID"
+pnpm e2e ios --suite package --device "$IOS16_UDID" --second-device "$IOS26_UDID"
 ```
 
-发布前应在 Apple Silicon Mac 上构建并打包。Linux 构建不生成 `muse-indigo`。[安装验收](../../e2e/ios/package_tap.py)将四个 npm 包安装到独立临时目录，检查可执行权限和最低部署版本，用安装后的 `muse` 和辅助程序运行上述测试。直接验证工作区构建时使用相同参数运行 `e2e/ios/tap.py`。
+发布前应在 Apple Silicon Mac 上构建并打包。Linux 构建不生成 `muse-indigo`。[安装验收](../../e2e/ios/package.e2e.ts)将四个 npm 包安装到独立临时目录，检查可执行权限和最低部署版本，用安装后的 `muse` 和辅助程序运行上述测试。验证工作区构建时改用 `--suite multi`。
 
-[遮挡示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。窗口切换场景用 Activity 按下记录和 Dialog、PopupWindow 的触摸记录确认点击由当时的上层窗口接收。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[快照定位验证](../research/ui-input.md#android-快照定位与选点验证)。
+[遮挡示例](../../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。窗口切换场景用 Activity 按下记录和 Dialog、PopupWindow 的触摸记录确认点击由当时的上层窗口接收。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[快照定位验证](../research/ui-input.md#android-快照定位与选点验证)。
 
-[Compose 示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ComposeTapActivity.kt)用独立回调验证重组、滚动、透明导航层、手势、AndroidView 变换和双向遮挡。两个版本的测试条件见[混排验证](../research/ui-input.md#compose-与-androidview-引用点击验证)。
+[Compose 示例](../../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ComposeTapActivity.kt)用独立回调验证重组、滚动、透明导航层、手势、AndroidView 变换和双向遮挡。两个版本的测试条件见[混排验证](../research/ui-input.md#compose-与-androidview-引用点击验证)。
 
-构建 Android Debug 示例后运行[端到端测试](../../e2e/android.test.ts)。A15 用窗口记录的按下坐标核对落点，用重新采集后的计数核对回调次数。[引用示例](../../sdk/android/demo-app/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)先验证两个稳定引用的重复使用和 SDK 请求次数，再用移动、移除和同名替换对照冻结坐标。重采前核对原引用、快照编号和文件内容，重采后检查回调顺序和新落点。
+运行[端到端测试](../../e2e/android/input.e2e.ts)。`state/counter` 用窗口记录的按下坐标核对落点，用重新采集后的计数核对回调次数。[引用示例](../../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)先验证两个稳定引用的重复使用和 SDK 请求次数，再用移动、移除和同名替换对照冻结坐标。重采前核对原引用、快照编号和文件内容，重采后检查回调顺序和新落点。
 
 ```bash
-(cd sdk/android && ./gradlew :demo-app:assembleDebug)
-MUSE_E2E_DEVICE=emulator-5554 pnpm run e2e:android
+pnpm e2e android --device emulator-5554
 ```

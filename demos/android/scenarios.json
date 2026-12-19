@@ -1,0 +1,538 @@
+[
+  {
+    "id": "structure/native",
+    "title": "纯原生 View 页面",
+    "group": "基础结构",
+    "description": "原生 View、文本与常见控件均有独立节点。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "structure/compose",
+    "title": "纯 Compose 页面",
+    "group": "基础结构",
+    "description": "Compose 语义节点包含角色、文本、动作与 testTag。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "interop/compose-host",
+    "title": "原生 ViewGroup 承载 ComposeView",
+    "group": "混合嵌套",
+    "description": "Compose 子树挂在原生容器节点下。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "interop/native-text",
+    "title": "Compose AndroidView 文本",
+    "group": "混合嵌套",
+    "description": "原生 TextView 作为 Compose interop 子节点出现。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "interop/native-button",
+    "title": "Compose AndroidView 按钮",
+    "group": "混合嵌套",
+    "description": "原生 Button 的 click 动作和父子关系可见。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "interop/round-trip",
+    "title": "View → Compose → AndroidView",
+    "group": "混合嵌套",
+    "description": "两次框架边界切换后仍保持正确归属。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "interop/nested-hosts",
+    "title": "View → Compose → View → Compose",
+    "group": "混合嵌套",
+    "description": "交替嵌套三层，节点不丢失、不重复。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "interop/compose-hosts",
+    "title": "同一容器内多个 ComposeView",
+    "group": "混合嵌套",
+    "description": "两个 Compose 挂载点分别拥有自己的子树。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "interop/native-hosts",
+    "title": "Compose 内多个 AndroidView",
+    "group": "混合嵌套",
+    "description": "多个原生 interop 节点按位置唯一匹配。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "interop/siblings",
+    "title": "原生 View 与 Compose 同级",
+    "group": "混合嵌套",
+    "description": "同级节点顺序、bounds 与语义可区分。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "overlap/native-cover",
+    "title": "原生 View 覆盖 Compose",
+    "group": "遮挡与可见性",
+    "description": "被原生可点击层遮挡的 Compose 节点标记 blocked。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "overlap/compose-cover",
+    "title": "Compose 覆盖原生 View",
+    "group": "遮挡与可见性",
+    "description": "被 Compose 可点击层覆盖的原生节点可识别遮挡。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "interop/deep",
+    "title": "深层容器包裹混合节点",
+    "group": "混合嵌套",
+    "description": "布局容器可折叠，交界处节点路径完整。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "state/conditional",
+    "title": "动态添加与移除节点",
+    "group": "动态状态",
+    "description": "状态切换后节点新增或消失，旧节点句柄失效。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "state/counter",
+    "title": "动态更新文本",
+    "group": "动态状态",
+    "description": "更新计数后再次采集得到最新文本。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "state/controls",
+    "title": "Compose 语义状态切换",
+    "group": "动态状态",
+    "description": "启用、选中、勾选等状态随交互更新。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "semantics/native-state",
+    "title": "原生控件状态",
+    "group": "节点语义",
+    "description": "disabled、checked 和输入值按控件状态输出。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "semantics/text-fields",
+    "title": "文本、描述与输入值",
+    "group": "节点语义",
+    "description": "text、label、hint、value 分离且不重复。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "semantics/ids",
+    "title": "Compose testTag 与原生资源 ID",
+    "group": "节点语义",
+    "description": "Compose testTag 与 Android resource ID 可定位。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "semantics/virtual-chart",
+    "title": "自绘 View 与虚拟子节点",
+    "group": "节点语义",
+    "description": "AccessibilityNodeProvider 的图表虚拟子节点可见。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "semantics/merged",
+    "title": "合并与未合并语义",
+    "group": "节点语义",
+    "description": "合并语义和独立子节点的差异清晰可观察。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "scroll/native",
+    "title": "原生 ScrollView",
+    "group": "滚动与坐标",
+    "description": "滚动位置、屏幕外节点及可见子项数量可观察。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "scroll/lazy",
+    "title": "Compose LazyColumn",
+    "group": "滚动与坐标",
+    "description": "懒加载列表显示已构建子项及滚动变化。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "scroll/mixed",
+    "title": "View 与 Compose 交错滚动",
+    "group": "滚动与坐标",
+    "description": "混合滚动后各框架节点坐标同步更新。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "geometry/clipping",
+    "title": "部分裁剪",
+    "group": "滚动与坐标",
+    "description": "节点 bounds 与父容器裁剪范围分别正确。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "geometry/offscreen",
+    "title": "完全移出屏幕",
+    "group": "滚动与坐标",
+    "description": "离屏方向标记正确，滚回后恢复可见。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "geometry/visibility",
+    "title": "GONE、INVISIBLE 与透明度",
+    "group": "滚动与坐标",
+    "description": "三种不可见情况按各自规则呈现。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "geometry/transforms",
+    "title": "缩放与旋转坐标",
+    "group": "滚动与坐标",
+    "description": "变换后的节点屏幕坐标和可见区域正确。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "overlap/siblings",
+    "title": "重叠兄弟节点",
+    "group": "遮挡与可见性",
+    "description": "绘制顺序、命中目标与被挡节点状态可观察。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "windows/native-dialog",
+    "title": "原生 Dialog",
+    "group": "窗口与生命周期",
+    "description": "弹窗打开时底层按钮无响应，关闭后恢复响应。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "windows/compose-modal",
+    "title": "Compose Dialog 与 Popup",
+    "group": "窗口与生命周期",
+    "description": "Compose 弹窗打开时底层按钮无响应，关闭后恢复响应。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "windows/keyboard",
+    "title": "输入焦点与系统键盘",
+    "group": "窗口与生命周期",
+    "description": "焦点输入节点、输入值和键盘调整布局可观察。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "lifecycle/recreation",
+    "title": "Activity 重建与恢复",
+    "group": "窗口与生命周期",
+    "description": "旋转或重建后宿主、状态和节点句柄刷新。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "lifecycle/navigation",
+    "title": "多 Activity 页面",
+    "group": "窗口与生命周期",
+    "description": "页面根节点和 Activity 标识随页面切换更新。",
+    "report": true,
+    "toolkit": "compose"
+  },
+  {
+    "id": "semantics/image-button",
+    "title": "ImageButton 资源 ID 与描述",
+    "group": "原生 View 专项",
+    "description": "图标按钮通过 resource ID 和 contentDescription 定位。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "semantics/duplicate-label",
+    "title": "描述与文本相同",
+    "group": "原生 View 专项",
+    "description": "contentDescription 与 text 相同时不重复输出 label。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "semantics/clickable-parent",
+    "title": "可点击容器包裹文本",
+    "group": "原生 View 专项",
+    "description": "点击动作归属容器，子 TextView 文本保持独立。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "semantics/special-text",
+    "title": "YAML 字符与隐藏节点",
+    "group": "原生 View 专项",
+    "description": "引号、井号、换行、emoji 与 GONE 节点可安全采集。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "structure/deep-layout",
+    "title": "六层 FrameLayout 包装",
+    "group": "原生 View 专项",
+    "description": "深层纯布局折叠后保留内部按钮。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "extensions/adapter",
+    "title": "NodeAdapter 与虚拟子节点",
+    "group": "扩展节点",
+    "description": "自定义 View 适配器和虚拟 tag 适配器出现在同一子树。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "extensions/provider",
+    "title": "NodeProvider 虚拟子树",
+    "group": "扩展节点",
+    "description": "通过 ServiceLoader 注册的 Provider 返回带动作和 testId 的节点。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "semantics/progress",
+    "title": "SeekBar 当前值",
+    "group": "原生 View 专项",
+    "description": "进度条输出描述与当前值。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "semantics/editability",
+    "title": "自定义控件与只读输入",
+    "group": "原生 View 专项",
+    "description": "识别自定义输入与勾选状态，只读和禁用字段无 setText。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "extensions/deep-tree",
+    "title": "深层无障碍树",
+    "group": "扩展节点",
+    "description": "32 层虚拟节点保留末端操作，循环引用不重复展开。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "scroll/boundaries",
+    "title": "滚动容器与边界",
+    "group": "滚动与坐标",
+    "description": "区分容器、可用的滚动动作和类名相似的普通文本。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "overlap/blockers",
+    "title": "触摸拦截与控件动作",
+    "group": "遮挡与可见性",
+    "description": "透明监听器和禁用遮罩均拦截触摸，底层按钮标记遮挡者。",
+    "report": true,
+    "toolkit": "view"
+  },
+  {
+    "id": "snapshot/view",
+    "title": "原生页面快照",
+    "group": "快照专项",
+    "description": "采集原生控件、自绘节点和扩展节点。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "snapshot/geometry",
+    "title": "原生坐标与裁剪",
+    "group": "快照专项",
+    "description": "检查变换与裁剪后的节点边界。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "snapshot/unfocused",
+    "title": "窗口焦点",
+    "group": "快照专项",
+    "description": "检查失去焦点时的窗口状态。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "snapshot/show_dialog",
+    "title": "对话框快照",
+    "group": "快照专项",
+    "description": "检查对话框与底层窗口的关系。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "snapshot/compose",
+    "title": "Compose 页面快照",
+    "group": "快照专项",
+    "description": "检查语义节点和原生嵌入控件。",
+    "report": false,
+    "toolkit": "compose"
+  },
+  {
+    "id": "snapshot/transform",
+    "title": "Compose 坐标变换",
+    "group": "快照专项",
+    "description": "检查变换后的节点边界。",
+    "report": false,
+    "toolkit": "compose"
+  },
+  {
+    "id": "input/references",
+    "title": "引用点击",
+    "group": "引用输入",
+    "description": "按快照引用定位控件并验证点击结果。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "view/overflow",
+    "title": "越界绘制",
+    "group": "原生 View 输入",
+    "description": "检查父容器外的可见区域能否接收点击。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "view/swipe",
+    "title": "滑动手势",
+    "group": "原生 View 输入",
+    "description": "观察原生控件的滑动事件。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "view/navigation",
+    "title": "页面导航",
+    "group": "原生 View 输入",
+    "description": "检查页面切换后的点击目标。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "view/windows",
+    "title": "窗口遮挡",
+    "group": "原生 View 输入",
+    "description": "检查多窗口下的点击目标。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "view/keyboard",
+    "title": "键盘遮挡",
+    "group": "原生 View 输入",
+    "description": "检查键盘打开后的可点击区域。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "view/keys",
+    "title": "按键输入",
+    "group": "原生 View 输入",
+    "description": "检查系统按键和文本编辑结果。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "view/controls",
+    "title": "控件动作",
+    "group": "原生 View 输入",
+    "description": "检查原生控件的点击与长按。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "view/areas",
+    "title": "原生触摸区域",
+    "group": "原生 View 输入",
+    "description": "观察不同布局下的点击目标。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
+    "id": "compose/padding",
+    "title": "内边距",
+    "group": "Compose 输入",
+    "description": "检查内边距与可点击区域的关系。",
+    "report": false,
+    "toolkit": "compose"
+  },
+  {
+    "id": "compose/keyboard",
+    "title": "键盘遮挡",
+    "group": "Compose 输入",
+    "description": "检查输入框聚焦后的触摸区域。",
+    "report": false,
+    "toolkit": "compose"
+  },
+  {
+    "id": "compose/scroll",
+    "title": "列表滚动",
+    "group": "Compose 输入",
+    "description": "检查滚动和裁剪后的点击位置。",
+    "report": false,
+    "toolkit": "compose"
+  },
+  {
+    "id": "compose/swipe",
+    "title": "滑动手势",
+    "group": "Compose 输入",
+    "description": "观察 Compose 控件的滑动事件。",
+    "report": false,
+    "toolkit": "compose"
+  },
+  {
+    "id": "compose/interop",
+    "title": "混合控件",
+    "group": "Compose 输入",
+    "description": "检查嵌入原生控件的触摸区域。",
+    "report": false,
+    "toolkit": "compose"
+  },
+  {
+    "id": "compose/controls",
+    "title": "控件动作",
+    "group": "Compose 输入",
+    "description": "检查 Compose 控件的点击与长按。",
+    "report": false,
+    "toolkit": "compose"
+  }
+]

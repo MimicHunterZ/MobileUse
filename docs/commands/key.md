@@ -19,16 +19,14 @@
 
 ## 验证
 
-[Android 验收](../../e2e/android.test.ts)用预置文本、提交回调、弹窗和前台窗口验证四个键。
+[Android 验收](../../e2e/android/input.e2e.ts)用预置文本、提交回调、弹窗和前台窗口验证四个键。
 
 ```bash
-(cd sdk/android && ./gradlew :demo-app:assembleDebug)
-MUSE_E2E_DEVICE=emulator-5554 pnpm run e2e:android
+pnpm e2e android --device emulator-5554 --suite input
 ```
 
-[iOS 验收](../../e2e/ios/key.py)向两台已启动的模拟器并发发送不同的按键，验证焦点、文本、回调、锁过期、设备隔离及 HOME 后的会话生命周期。
+[iOS 验收](../../e2e/ios/multi.e2e.ts)向两台已启动的模拟器并发发送不同的按键，验证焦点、文本、回调、锁过期、设备隔离及 HOME 后的会话生命周期。
 
 ```bash
-pnpm run build
-python3 -Bu e2e/ios/key.py "$IOS16_UDID" "$IOS26_UDID"
+pnpm e2e ios --suite multi --device "$IOS16_UDID" --second-device "$IOS26_UDID"
 ```

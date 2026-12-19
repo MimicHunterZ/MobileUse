@@ -11,14 +11,15 @@
     "codegen": "pnpm --filter @mimichunterz/mobileuse-protocol-source run codegen",
     "codegen:check": "pnpm --filter @mimichunterz/mobileuse-protocol-source run codegen:check",
     "build": "pnpm -r --filter './packages/*' run build",
-    "typecheck": "pnpm -r run typecheck && tsc -p scripts",
+    "typecheck": "pnpm -r run typecheck && tsc -p scripts && tsc -p e2e",
     "test": "vitest run && node --test e2e/android-performance.test.mjs",
-    "e2e:android": "pnpm run build && vitest run --config e2e/vitest.config.ts",
     "lint": "biome check .",
     "format": "biome format --write .",
     "check": "pnpm run lint && pnpm run codegen:check && pnpm run check:layers && pnpm run check:capabilities && pnpm run build && pnpm run typecheck && pnpm run test",
     "check:layers": "node scripts/check-layers.ts",
-    "check:capabilities": "node scripts/check-capabilities.ts"
+    "check:capabilities": "node scripts/check-capabilities.ts",
+    "e2e": "sh e2e/launch.sh test",
+    "review": "sh e2e/launch.sh review"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
@@ -27,6 +28,7 @@
     "@lumis-sh/wasm-swift": "~0.26.7",
     "@mimichunterz/mobileuse-mused": "workspace:*",
     "@mimichunterz/mobileuse-protocol": "workspace:*",
+    "@mimichunterz/mobileuse-rpc": "workspace:*",
     "@mimichunterz/mobileuse-snapshot-test": "workspace:*",
     "@types/node": "^24.0.0",
     "rolldown": "1.4.0",
