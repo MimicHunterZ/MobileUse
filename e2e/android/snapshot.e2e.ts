@@ -12,10 +12,13 @@ import {
   muse,
   museJson,
   requireNode,
+  setupDemo,
   sleep,
   tapNode,
   tree,
 } from "./demo.ts";
+
+setupDemo();
 
 beforeAll(async () => {
   await launch();

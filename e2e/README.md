@@ -40,6 +40,10 @@ adb -s "$SERIAL" shell am start -S -W -n dev.mobileuse.snapshot_demo/.MainActivi
 SIMCTL_CHILD_MOBILEUSE_SCENE=groups xcrun simctl launch --terminate-running-process "$UDID" dev.mobileuse.iosSnapshotDemo
 ```
 
+## Android 源码定位
+
+`pnpm e2e android --suite locate --device "$SERIAL"` 同时跑 XML 和 Compose 回归。加 `--test 'Android XML locate'` 时只装独立 XML 验收包，不会构建、安装或启动普通 Demo。XML 套件直接消费当前 Gradle 构建产生的 SDK AAR 与协议 JAR，不需要预装 APK、本地 Maven 发布或旧验收产物。它比较打标前后 APK 的布局和 Manifest，检查 Release 无标记，并在设备上验收精确来源和坏标记回退。API 26 验证不可用，API 29+ 验证回退到 APK 候选。
+
 ## 专项验收
 
 iOS 日常回归只安装一个原生 Demo，覆盖会话、控件、混排、布局、手势和目录场景。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。

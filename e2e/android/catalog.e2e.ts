@@ -4,7 +4,19 @@ import { afterAll, expect, it } from "vitest";
 import { parse } from "yaml";
 import { type ReviewSample, writeReview } from "../review.ts";
 import { loadScenarios } from "../shared/scenarios.ts";
-import { adb, device, flatten, openScene, requireNode, sleep, tapNode, tree } from "./demo.ts";
+import {
+  adb,
+  device,
+  flatten,
+  openScene,
+  requireNode,
+  setupDemo,
+  sleep,
+  tapNode,
+  tree,
+} from "./demo.ts";
+
+setupDemo();
 
 const markers: Record<string, string[]> = {
   "structure/native": ["input_user", "记住登录"],

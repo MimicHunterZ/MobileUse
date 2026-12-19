@@ -8,8 +8,11 @@ import {
   launch,
   museJson,
   requireNode,
+  setupDemo,
   sleep,
 } from "./demo.ts";
+
+setupDemo();
 
 describe("Android tap regions", () => {
   const open = async (scene: string, compose: boolean) => {

@@ -9,7 +9,10 @@ import {
   launch,
   museJson,
   requireNode,
+  setupDemo,
 } from "./demo.ts";
+
+setupDemo();
 
 it("deletes once at the cursor and submits the focused field without replacing its snapshot", async () => {
   await launch(["--es", "scene", "keys"], ".debug.TapAreaActivity");

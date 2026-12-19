@@ -1,3 +1,7 @@
+import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.variant.LibraryAndroidComponentsExtension
+import org.gradle.jvm.tasks.Jar
+
 plugins {
     id("com.android.library") version "8.11.1" apply false
     id("com.android.application") version "8.11.1" apply false
@@ -9,4 +13,24 @@ plugins {
 subprojects {
     group = "io.github.mimichunterz"
     version = "0.1.0"
+}
+
+// Exercise explicit AAR/JAR consumption. Using project() would deliberately skip the marker.
+findProject(":locate-fixture")?.let { fixture ->
+    val archives = files()
+    fixture.plugins.withId("com.android.application") {
+        fixture.dependencies.add("debugImplementation", archives)
+    }
+    listOf(":mobileuse-sdk", ":mobileuse-core").map(::project).forEach { library ->
+        library.plugins.withId("com.android.library") {
+            val components = library.extensions.getByType<LibraryAndroidComponentsExtension>()
+            components.onVariants(components.selector().withBuildType("debug")) {
+                archives.from(it.artifacts.get(SingleArtifact.AAR))
+            }
+        }
+    }
+    val protocol = project(":mobileuse-protocol")
+    protocol.plugins.withId("org.jetbrains.kotlin.jvm") {
+        archives.from(protocol.tasks.named<Jar>("jar").flatMap { it.archiveFile })
+    }
 }

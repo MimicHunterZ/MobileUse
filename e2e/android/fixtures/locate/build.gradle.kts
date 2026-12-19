@@ -1,0 +1,40 @@
+plugins {
+    id("com.android.application")
+    id("io.github.mimichunterz.mobileuse.xml-locate") apply false
+}
+
+android {
+    namespace = "io.github.mimichunterz.mobileuse.e2e.locate"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = namespace
+        minSdk = 26
+        targetSdk = 35
+    }
+}
+
+if (providers.gradleProperty("mobileuseLocateTagged").isPresent) {
+    apply(plugin = "io.github.mimichunterz.mobileuse.xml-locate")
+}
+
+// Explicit local archives do not supply dependency metadata.
+dependencies {
+    debugImplementation("androidx.startup:startup-runtime:1.2.0")
+    debugImplementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
+    debugImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+    debugImplementation("org.jetbrains.kotlin:kotlin-stdlib:2.1.20")
+
+}
+
+val sdkPath = androidComponents.sdkComponents.sdkDirectory.map { it.asFile.absolutePath }
+val toolchain = layout.buildDirectory.file("e2e/android-sdk.txt")
+tasks.register("writeLocateToolchain") {
+    inputs.property("sdkPath", sdkPath)
+    outputs.file(toolchain)
+    doLast {
+        toolchain.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(sdkPath.get())
+        }
+    }
+}
