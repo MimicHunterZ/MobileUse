@@ -1,13 +1,11 @@
 package io.github.mimichunterz.mobileuse.sdk
 
-import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
-import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
-import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
 import android.view.View
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.MobileUseModule
+import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
 import io.github.mimichunterz.mobileuse.core.PerfKeys
 import io.github.mimichunterz.mobileuse.core.PerformanceContext
@@ -15,6 +13,7 @@ import io.github.mimichunterz.mobileuse.core.PerformanceTrace
 import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.ScreenHelper
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
+import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.currentCallerActive
@@ -25,12 +24,14 @@ import io.github.mimichunterz.mobileuse.core.withOwner
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
+import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
 import io.github.mimichunterz.mobileuse.protocol.PageNode
 import io.github.mimichunterz.mobileuse.protocol.Point
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
+import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
 import io.github.mimichunterz.mobileuse.protocol.encodeRpcSuccessResponse
 
 /** Discovered through `META-INF/services`; ServiceLoader needs the no-arg constructor. */
@@ -58,10 +59,15 @@ internal class UiModule : MobileUseModule {
                 val checkActive = { ensureRequestActive(active) }
                 MainThread.run {
                     checkActive()
+                    if (!ctx.foregroundTracker.isForeground) {
+                        throw MobileUseException(ErrorCode.APP_NOT_FOREGROUND, "Target app is currently in the background")
+                    }
                     val registry = ctx.registry
                     if (!registry.hasSnapshot || query.generation != registry.generation.toString()) stale()
-                    when (val target = registry.resolve(query.localId) ?: stale()) {
-                        is SourceLocatedHandle -> if (target.isAlive()) target.locate(checkActive) else stale()
+                    val target = registry.resolve(query.localId) ?: stale()
+                    if (target is NodeHandle && !target.isAlive()) stale()
+                    when (target) {
+                        is SourceLocatedHandle -> target.locate(checkActive)
                         is View -> if (target.isAttachedToWindow) locateXml(target, checkActive) else stale()
                         else -> LocationUnavailable("This node has no supported Android source location")
                     }.also { checkActive() }

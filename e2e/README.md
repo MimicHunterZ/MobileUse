@@ -42,7 +42,13 @@ SIMCTL_CHILD_MOBILEUSE_SCENE=groups xcrun simctl launch --terminate-running-proc
 
 ## Android 源码定位
 
-`pnpm e2e android --suite locate --device "$SERIAL"` 同时跑 XML 和 Compose 回归。加 `--test 'Android XML locate'` 时只装独立 XML 验收包，不会构建、安装或启动普通 Demo。XML 套件直接消费当前 Gradle 构建产生的 SDK AAR 与协议 JAR，不需要预装 APK、本地 Maven 发布或旧验收产物。它比较打标前后 APK 的布局和 Manifest，检查 Release 无标记，并在设备上验收精确来源和坏标记回退。API 26 验证不可用，API 29+ 验证回退到 APK 候选。
+`pnpm e2e android --suite locate --device "$SERIAL"` 同时跑 XML、虚拟节点和 Compose 回归。加 `--test 'Android XML locate'` 时只装独立 XML 验收包，不会构建、安装或启动普通 Demo。XML 套件直接消费当前 Gradle 构建产生的 SDK AAR 与协议 JAR，不需要预装 APK、本地 Maven 发布或旧验收产物。测试比较打标前后的 APK 布局和 Manifest，验证 Jetifier 处理的 AAR、5 MiB 布局增量重命名和删除、Release 无标记。设备端核对工程与 AAR 原始行、业务标签和行号损坏后的回退。无有效标记时，API 26 返回不可用，API 29+ 返回 APK 候选。
+
+默认以 Gradle 8.14 和 AGP 8.11.1 构建验收包。验证 AGP 9.4.0 时，指定本机 Gradle 9.6.0 可执行文件。两组均使用同一套 SDK 和 CLI 断言。
+
+```sh
+MUSE_E2E_GRADLE_9=/path/to/gradle-9.6.0/bin/gradle pnpm e2e android --suite locate --device "$SERIAL" --test 'Android XML locate'
+```
 
 ## 专项验收
 

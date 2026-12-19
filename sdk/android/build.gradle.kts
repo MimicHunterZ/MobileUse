@@ -16,10 +16,11 @@ subprojects {
 }
 
 // Exercise explicit AAR/JAR consumption. Using project() would deliberately skip the marker.
-findProject(":locate-fixture")?.let { fixture ->
+if (providers.gradleProperty("mobileuseLocateFixture").isPresent) {
     val archives = files()
-    fixture.plugins.withId("com.android.application") {
-        fixture.dependencies.add("debugImplementation", archives)
+    tasks.register<Sync>("stageLocateSdk") {
+        from(archives)
+        into(layout.buildDirectory.dir("locate-sdk"))
     }
     listOf(":mobileuse-sdk", ":mobileuse-core").map(::project).forEach { library ->
         library.plugins.withId("com.android.library") {

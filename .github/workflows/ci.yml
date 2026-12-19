@@ -36,6 +36,9 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
       - name: Compile and test Kotlin & Android SDK modules
         working-directory: sdk/android
         run: >-
@@ -44,6 +47,10 @@ jobs:
           :mobileuse-compose:testDebugUnitTest
           :mobileuse-sdk:testDebugUnitTest
           :mobileuse-core:assembleDebug :mobileuse-sdk:assembleDebug :demo-app:assembleDebug
+      - name: Test XML source markers and packaged layouts
+        run: |
+          sdk/android/gradlew -p sdk/android/xml-locate-plugin test
+          bash e2e/android/build-locate.sh "$RUNNER_TEMP/locate"
 
   ios:
     name: iOS / Swift SDK

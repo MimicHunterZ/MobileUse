@@ -1,8 +1,8 @@
 import {
-  checkSchema,
   DEFAULT_TREE_FORMAT,
   type FindParams,
   type FindResult,
+  isUiLocateResult,
   type LocateParams,
   type LocateResult,
   SdkMethod,
@@ -12,8 +12,6 @@ import {
   type TreeGetTextResult,
   type TreeGetYamlResult,
   type UiLocateParams,
-  type UiLocateResult,
-  UiLocateResultSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
@@ -114,7 +112,7 @@ export class SnapshotQuery {
       active.throwIfAborted();
       if (!target.isCurrent())
         throw new RpcProtocolError("STALE_REF", "Snapshot changed during locate");
-      if (!checkSchema<UiLocateResult>(UiLocateResultSchema, location))
+      if (!isUiLocateResult(location))
         throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid locate response");
       return { snapshotId: target.snapshotId, ref: `@${params.ref}`, location };
     });

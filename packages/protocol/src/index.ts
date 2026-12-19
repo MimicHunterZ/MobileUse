@@ -25,6 +25,8 @@ import {
   TreeGetJsonResultSchema,
   TreeGetTextResultSchema,
   TreeGetYamlResultSchema,
+  type UiLocateResult,
+  UiLocateResultSchema,
 } from "../../../protocol/schema/index.ts";
 
 import { compileMessage } from "./recursive-check.ts";
@@ -62,6 +64,16 @@ export function classifyRpcMessage(message: RpcMessage): RpcMessageKind {
 
 export function checkSchema<T>(schema: TSchema, value: unknown): value is T {
   return Value.Check(schema, value);
+}
+
+export function isUiLocateResult(value: unknown): value is UiLocateResult {
+  if (!checkSchema<UiLocateResult>(UiLocateResultSchema, value)) return false;
+  if (value.kind !== "xmlSource") return true;
+  const { origin, owner, resource, sourcePath } = value;
+  const layout = sourcePath.slice(sourcePath.lastIndexOf("/") + 1, -4);
+  if (!resource.endsWith(`:layout/${layout}`)) return false;
+  if (origin === "project") return /^:(?:[\w.-]+(?::[\w.-]+)*)?$/.test(owner);
+  return /^[\w.-]+:[\w.-]+:[\w.+-]+$/.test(owner) && /^res\/layout[^/]*\/[^/]+$/.test(sourcePath);
 }
 
 export function validateSchema<T>(
@@ -104,7 +116,12 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
     case DaemonMethod.CLI_HELLO:
       return "protocol" in params && "protocol" in value && value.protocol === params.protocol;
     case DaemonMethod.LOCATE:
-      return "ref" in params && "ref" in value && value.ref === `@${params.ref}`;
+      return (
+        "ref" in params &&
+        "ref" in value &&
+        value.ref === `@${params.ref}` &&
+        isUiLocateResult(value.location)
+      );
     case DaemonMethod.INPUT:
       return "delivery" in value && matchesReceipt(params as InputParams, value);
     case DaemonMethod.LOCK_RELEASE:

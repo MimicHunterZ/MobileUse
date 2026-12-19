@@ -8,6 +8,7 @@ import android.view.View
 import io.github.mimichunterz.mobileuse.protocol.XmlSourceLocation
 import io.github.mimichunterz.mobileuse.protocol.XmlSourceOrigin
 import java.util.Base64
+import java.util.zip.CRC32
 
 private const val TAG_ID = "mobileuse_locate_xml_source"
 private val apkLayout = Regex("res/layout(?:-[a-zA-Z0-9+_-]+)?/[a-z][a-z0-9_]*\\.xml")
@@ -18,8 +19,11 @@ internal data class XmlSourceTag(val origin: XmlSourceOrigin, val owner: String,
     companion object {
         fun parse(value: Any?): XmlSourceTag? {
             if (value !is String || value.length > 8192) return null
-            val fields = value.split('|', limit = 7)
-            if (fields.size != 6 || fields[0] != "MUSE_XML_1" || !apkLayout.matches(fields[2])) return null
+            val fields = value.split('|', limit = 8)
+            if (fields.size != 7 || fields[0] != "MUSE_XML_2" || !apkLayout.matches(fields[2])) return null
+            val payload = value.substringBeforeLast('|')
+            val checksum = CRC32().apply { update(payload.encodeToByteArray()) }.value
+            if (fields[6] != checksum.toString()) return null
             val origin = XmlSourceOrigin.entries.firstOrNull { it.wireValue == fields[1] } ?: return null
             val decoder = Base64.getUrlDecoder()
             fun decode(encoded: String): String? = try {
@@ -37,7 +41,7 @@ internal data class XmlSourceTag(val origin: XmlSourceOrigin, val owner: String,
                 segments.any { it.isEmpty() || it == "." || it == ".." } ||
                 (origin == XmlSourceOrigin.AAR && path != fields[2])
             ) return null
-            val line = fields[5].toIntOrNull()?.takeIf { it in 1..1_000_000 } ?: return null
+            val line = fields[5].toIntOrNull()?.takeIf { it > 0 } ?: return null
             return XmlSourceTag(origin, owner, path, fields[2], line)
         }
     }

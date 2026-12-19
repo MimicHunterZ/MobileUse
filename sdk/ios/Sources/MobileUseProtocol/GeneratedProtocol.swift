@@ -503,7 +503,7 @@ public struct ComposeCallSite: Codable, Equatable, Sendable {
     public let line: Int
     public let offset: Int
     public let length: Int
-    public let call: String?
+    public let call: String
 
     public init(
         file: String,
@@ -511,7 +511,7 @@ public struct ComposeCallSite: Codable, Equatable, Sendable {
         line: Int,
         offset: Int,
         length: Int,
-        call: String? = nil
+        call: String
     ) {
         self.file = file
         self.packageHash = packageHash

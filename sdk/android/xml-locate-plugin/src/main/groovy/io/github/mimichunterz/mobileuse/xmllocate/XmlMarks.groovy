@@ -3,11 +3,13 @@ package io.github.mimichunterz.mobileuse.xmllocate
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.util.regex.Pattern
+import java.util.zip.CRC32
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
+import javax.xml.parsers.SAXParserFactory
 import org.w3c.dom.Element
+import org.xml.sax.Attributes
 import org.xml.sax.InputSource
-import org.xml.sax.SAXException
 import org.xml.sax.helpers.DefaultHandler
 
 /** Only inject a standard LayoutInflater keyed tag; leave all existing XML bytes untouched. */
@@ -15,27 +17,60 @@ final class XmlMarks {
     static final String ID = 'mobileuse_locate_xml_source'
     private static final String NS = 'http://schemas.android.com/apk/res/android'
     private static final Pattern TOKEN = Pattern.compile('<!--[\\s\\S]*?-->|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|<\\?[\\s\\S]*?\\?>|</?[a-zA-Z_][^\\s/>]*(?:[^>\'"<]|\'[^\']*\'|"[^"]*")*>')
+    private static final Pattern NEWLINE = Pattern.compile(/\r\n?|\n/)
     private static final Set<String> DIRECTIVES = ['include', 'merge', 'requestFocus', 'tag'] as Set
     private static final Set<String> UNSUPPORTED = ['layout', 'data', 'fragment', 'blink'] as Set
 
-    static final int MAX_XML_BYTES = 4 * 1024 * 1024
+    static void recordDeclarations(InputStream content, boolean isValues, Set<String> aliases, Set<String> reserved) {
+        def factory = SAXParserFactory.newInstance()
+        factory.setFeature('http://apache.org/xml/features/disallow-doctype-decl', true)
+        def parser = factory.newSAXParser()
+        parser.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, '')
+        parser.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, '')
+        parser.parse(content, new DefaultHandler() {
+            private String tail = ''
 
-    static void recordDeclarations(byte[] content, boolean isValues, Set<String> aliases, Set<String> reserved) {
-        if (content.length > MAX_XML_BYTES) throw new IOException('Android resource exceeds probe limit')
-        String source = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(content)).toString()
-        if (source.contains(ID)) reserved.add(ID)
-        if (!isValues && !source.contains('&#')) return
-        Element root = parse(source)
-        def elements = root.getElementsByTagName('*')
-        for (int i = -1; i < elements.length; i++) {
-            def el = i < 0 ? root : elements.item(i)
-            if (isValues && (el.tagName == 'layout' || (el.tagName == 'item' && el.getAttribute('type') == 'layout'))) {
-                aliases.add(el.getAttribute('name'))
+            @Override void characters(char[] chars, int start, int length) {
+                if (!isValues || reserved.contains(ID)) return
+                String text = tail + new String(chars, start, length)
+                if (text.contains(ID)) reserved.add(ID)
+                tail = text.takeRight(ID.length() - 1)
             }
-            for (int j = 0; j < el.attributes.length; j++) {
-                if (el.attributes.item(j).nodeValue.contains(ID)) reserved.add(ID)
+
+            @Override void startElement(String uri, String localName, String name, Attributes attrs) {
+                tail = ''
+                if (isValues && (name == 'layout' || (name == 'item' && attrs.getValue('type') == 'layout'))) {
+                    aliases.add(attrs.getValue('name'))
+                }
+                for (int i = 0; i < attrs.length; i++) {
+                    if (attrs.getValue(i).contains(ID)) reserved.add(ID)
+                }
             }
+        })
+    }
+
+    static void checkDeclarations(InputStream original, byte[] effective) {
+        byte[] source = original.bytes
+        if (Arrays.equals(source, effective)) return
+        if (openingLines(source) != openingLines(effective)) throw new IOException('Layout declarations moved during transformation')
+    }
+
+    private static List<Integer> openingLines(byte[] source) {
+        def xml = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(source)).toString()
+        def tokens = TOKEN.matcher(xml)
+        def breaks = NEWLINE.matcher(xml)
+        boolean more = breaks.find()
+        int line = 1
+        def lines = []
+        while (tokens.find()) {
+            if (xml.charAt(tokens.start() + 1) in ['/' as char, '!' as char, '?' as char]) continue
+            while (more && breaks.start() < tokens.start()) {
+                line++
+                more = breaks.find()
+            }
+            lines.add(line)
         }
+        return lines
     }
 
     private static Element parse(String raw) {
@@ -53,7 +88,6 @@ final class XmlMarks {
     }
 
     static byte[] mark(byte[] source, String origin, String owner, String path, String apkPath) {
-        if (source.length > 1024 * 1024) return null
         String raw = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(source)).toString()
         if (raw.contains('@{') || raw.contains('@={') || raw.contains(ID)) return null
         Element root = parse(raw)
@@ -67,10 +101,12 @@ final class XmlMarks {
             it.getAttributeNS(NS, 'tag') ==~ /layout(?:-[^\/]+)?\/.+_[0-9]+/ }) return null
 
         def matcher = TOKEN.matcher(raw)
-        List patches = []
+        def edited = new StringBuilder(raw.length())
+        int copied = 0
+        def breaks = NEWLINE.matcher(raw)
+        boolean more = breaks.find()
         int elementIndex = 0
         int line = 1
-        int offset = 0
         def encoder = Base64.urlEncoder.withoutPadding()
         String packed = [encoder.encodeToString(owner.getBytes(StandardCharsets.UTF_8)),
                          encoder.encodeToString(path.getBytes(StandardCharsets.UTF_8))].join('|')
@@ -81,18 +117,24 @@ final class XmlMarks {
             def el = ordered[elementIndex++]
             def actualName = token.substring(1).takeWhile { !(it in [' ', '\r', '\n', '\t', '/', '>']) }
             if (actualName != el.tagName) return null
-            while (offset < matcher.start()) {
-                if (raw.charAt(offset) == '\r' || raw.charAt(offset) == '\n' && (offset == 0 || raw.charAt(offset - 1) != '\r')) line++
-                offset++
+            while (more && breaks.start() < matcher.start()) {
+                line++
+                more = breaks.find()
             }
             if (DIRECTIVES.contains(el.tagName)) continue
-            String tag = "<tag android:id=\"@id/${ID}\" android:value=\"MUSE_XML_1|${origin}|${apkPath}|${packed}|${line}\"/>"
+            String payload = "MUSE_XML_2|${origin}|${apkPath}|${packed}|${line}"
+            def crc = new CRC32()
+            crc.update(payload.getBytes(StandardCharsets.UTF_8))
+            String tag = "<tag android:id=\"@id/${ID}\" android:value=\"${payload}|${crc.value}\"/>"
             int end = matcher.end()
-            patches.add(token.endsWith('/>') ? [end - 2, end, ">${tag}</${el.tagName}>"] : [end, end, tag])
+            boolean empty = token.endsWith('/>')
+            edited.append(raw, copied, empty ? end - 2 : end)
+            if (empty) edited.append('>')
+            edited.append(tag)
+            if (empty) edited.append('</').append(el.tagName).append('>')
+            copied = end
         }
-        if (elementIndex != ordered.size() || patches.isEmpty()) return null
-        def edited = new StringBuilder(raw)
-        patches.reverseEach { edit -> edited.replace((int)edit[0], (int)edit[1], edit[2].toString()) }
-        return edited.toString().getBytes(StandardCharsets.UTF_8)
+        if (elementIndex != ordered.size() || copied == 0) return null
+        return edited.append(raw, copied, raw.length()).toString().getBytes(StandardCharsets.UTF_8)
     }
 }

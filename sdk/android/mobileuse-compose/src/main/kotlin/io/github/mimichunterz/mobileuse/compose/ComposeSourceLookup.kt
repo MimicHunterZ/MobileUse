@@ -57,8 +57,9 @@ private object ComposeTables {
                         val call = ancestor.group
                         val loc = call.location
                         val file = loc?.sourceFile
-                        if (!call.name.isNullOrBlank() && !file.isNullOrBlank() && loc.lineNumber > 0 && loc.offset >= 0 && loc.length >= 0) {
-                            calls.add(ComposeCallSite(file, loc.packageHash, loc.lineNumber, loc.offset, loc.length, call.name))
+                        val name = call.name
+                        if (!name.isNullOrBlank() && !file.isNullOrBlank() && loc.lineNumber > 0 && loc.offset >= 0 && loc.length >= 0) {
+                            calls.add(ComposeCallSite(file, loc.packageHash, loc.lineNumber, loc.offset, loc.length, name))
                         }
                         ancestor = ancestor.parent
                     }

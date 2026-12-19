@@ -5,6 +5,7 @@ import android.view.View
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.github.mimichunterz.mobileuse.core.MobileUseException
+import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
 import io.github.mimichunterz.mobileuse.core.PerfKeys
@@ -23,6 +24,7 @@ import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.Rect
 import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.ceil
 
@@ -41,6 +43,13 @@ private class Mount : View.OnAttachStateChangeListener, FlutterView.FlutterEngin
     override fun onViewDetachedFromWindow(view: View) { generation++ }
     override fun onFlutterEngineAttachedToFlutterView(engine: FlutterEngine) = Unit
     override fun onFlutterEngineDetachedFromFlutterView() { generation++ }
+}
+
+private class FlutterNodeHandle(host: FlutterView, private val mount: Mount) : NodeHandle {
+    private val hostRef = WeakReference(host)
+    private val generation = mount.generation
+    override val target: FlutterView? get() = hostRef.get()
+    override fun isAlive() = mount.generation == generation && target?.isAttachedToWindow == true
 }
 
 public class FlutterProvider : NodeProvider {
@@ -92,7 +101,9 @@ public class FlutterProvider : NodeProvider {
             }
             trace.withOwner(PerfKeys.providerOwner(id)) {
                 trace.measureOwnerMetric("flutterMerge") {
-                    mergeRoots(engine, geometry, current, ctx, roots, children)
+                    mergeRoots(engine, geometry, current, ctx, roots, children) { localId ->
+                        ctx.registry.idForVirtual(id, host, localId.toString()) { FlutterNodeHandle(host, attachment) }
+                    }
                 }
             }
         }
@@ -116,10 +127,11 @@ public class FlutterProvider : NodeProvider {
         ctx: SnapshotContext,
         roots: List<RawNode>,
         destination: MutableList<RawNode>,
+        registerId: (Int) -> Int,
     ) {
         val nodes = mutableMapOf<Int, Pair<Int, RawNode>>()
         fun register(node: RawNode) {
-            check(nodes.put(node.id, ctx.registry.idFor(node) to node) == null)
+            check(nodes.put(node.id, registerId(node.id) to node) == null)
             node.children?.forEach(::register)
         }
         roots.forEach(::register)

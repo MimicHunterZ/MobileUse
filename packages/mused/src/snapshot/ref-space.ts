@@ -1,4 +1,10 @@
-import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
+import {
+  checkSchema,
+  type PageNode,
+  type RawNode,
+  type UiGetTreeResult,
+  UiLocateParamsSchema,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { normalizeTreeToPixels, type PixelTree } from "../tree/tree-units.ts";
 import { mapTree } from "../tree/tree-walk.ts";
@@ -68,7 +74,10 @@ export class RefSpace {
   }
 
   public localId(owner: object, ref: number): number {
-    return ref - this.requireRange(owner, ref).base + 1;
+    const id = ref - this.requireRange(owner, ref).base + 1;
+    if (!checkSchema(UiLocateParamsSchema.properties.localId, id))
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid SDK locate ID: ${id}`);
+    return id;
   }
 
   public freeze(raw: LocalTree): FrozenTree {

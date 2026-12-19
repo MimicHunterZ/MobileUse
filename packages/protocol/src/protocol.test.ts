@@ -5,6 +5,8 @@ import {
   DaemonMethod,
   isRpcMessage,
   isUiGetTreeResult,
+  isUiLocateResult,
+  type JsonValue,
   matchesDaemonResult,
   type RpcMessage,
   SdkMethod,
@@ -28,6 +30,42 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     expect(matchesDaemonResult(DaemonMethod.LOCATE, { ref: 13 }, result)).toBe(true);
   });
 
+  it("rejects unnamed calls and contradictory XML owners at both RPC boundaries", () => {
+    const source = {
+      kind: "xmlSource",
+      resource: "demo:layout/main",
+      origin: "aar",
+      owner: "demo:widgets:1.0",
+      sourcePath: "res/layout/main.xml",
+      line: 2,
+    };
+    expect(isUiLocateResult(source)).toBe(true);
+    const invalid: JsonValue[] = [
+      { ...source, owner: ":app" },
+      { ...source, origin: "project" },
+      { ...source, sourcePath: "src/main/res/layout/main.xml" },
+      { ...source, resource: "demo:layout/different" },
+      {
+        kind: "compose",
+        calls: [{ file: "Main.kt", packageHash: 1, line: 1, offset: 0, length: 4 }],
+      },
+    ];
+    for (const location of invalid) {
+      expect(isUiLocateResult(location)).toBe(false);
+      expect(
+        matchesDaemonResult(
+          DaemonMethod.LOCATE,
+          { ref: 1 },
+          {
+            snapshotId: "snap_01",
+            ref: "@1",
+            location,
+          },
+        ),
+      ).toBe(false);
+    }
+  });
+
   it("keeps verified XML source and the system's APK candidate distinct", () => {
     const source = {
       kind: "xmlSource",
@@ -37,7 +75,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       sourcePath: "src/main/res/layout/main.xml",
       line: 12,
     };
-    expect(checkSchema(UiLocateResultSchema, source)).toBe(true);
+    expect(isUiLocateResult(source)).toBe(true);
     expect(checkSchema(UiLocateResultSchema, { ...source, origin: "unknown" })).toBe(false);
     expect(checkSchema(UiLocateResultSchema, { ...source, candidateLine: 12 })).toBe(false);
     for (const sourcePath of [

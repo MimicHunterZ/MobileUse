@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
 const KEY = "mobileuse_locate_xml_source";
-const MARKER = "MUSE_XML_1|";
+const MARKER = "MUSE_XML_2|";
 const LAYOUT = /^res\/layout(?:-[^/]+)?\/[^/]+\.xml$/;
 
 function dump(aapt: string, kind: string, apk: string, file?: string): string {

@@ -19,11 +19,13 @@ if (providers.gradleProperty("mobileuseLocateTagged").isPresent) {
 
 // Explicit local archives do not supply dependency metadata.
 dependencies {
+    debugImplementation(fileTree("libs"))
+    implementation("dev.locate:legacy:1.0")
+    implementation("androidx.core:core:1.13.1")
     debugImplementation("androidx.startup:startup-runtime:1.2.0")
     debugImplementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     debugImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     debugImplementation("org.jetbrains.kotlin:kotlin-stdlib:2.1.20")
-
 }
 
 val sdkPath = androidComponents.sdkComponents.sdkDirectory.map { it.asFile.absolutePath }

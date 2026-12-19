@@ -37,6 +37,10 @@ class XmlLocatePlugin implements Plugin<Project> {
                     lenient = true
                     attributes { attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, 'aar') }
                 }.artifacts
+                def expanded = variant.runtimeConfiguration.incoming.artifactView {
+                    lenient = true
+                    attributes { attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, 'android-exploded-aar') }
+                }.artifacts
                 def graph = variant.runtimeConfiguration.incoming.resolutionResult.rootComponent
                 def localArchives = variant.runtimeConfiguration.allDependencies.withType(FileCollectionDependency).collect { it.files }
                 def sdk = components.sdkComponents.sdkDirectory
@@ -53,7 +57,8 @@ class XmlLocatePlugin implements Plugin<Project> {
                     resourceInputs.from(layers)
                     sourceLayers.set(layers.map { sets -> sets.collect { dirs -> dirs.collect { d -> d.asFile.absolutePath }.sort().join('\n') } })
                     artifactCollection = archives
-                    artifactInputs.from(archives.artifactFiles)
+                    expandedArtifacts = expanded
+                    artifactInputs.from(archives.artifactFiles, expanded.artifactFiles)
                     localArtifactInputs.from(localArchives)
                     completeLibraryGraph.set(graph.map { root -> hasOnlyPublishedDependencies(root) })
                     sdkDirectory.set(sdk)

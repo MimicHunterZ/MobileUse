@@ -159,6 +159,12 @@ testScene("groups", async (entry) => {
   expect(found).toMatchObject({ snapshotId, snapshotPath });
   expect(found.matches[0].ref).toBe(`@${ink.id}`);
   expect(expand(ink.id).simpleName).toBe("InkWell");
+  if (!ios) {
+    expect(muse("locate", found.matches[0].ref, ...target)).toMatchObject({
+      snapshotId,
+      location: { kind: "unavailable" },
+    });
+  }
 });
 
 testScene("form", async (entry) => {

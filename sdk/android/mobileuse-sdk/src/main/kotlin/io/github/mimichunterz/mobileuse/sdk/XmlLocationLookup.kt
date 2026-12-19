@@ -34,6 +34,7 @@ internal fun locateXml(view: View, checkActive: () -> Unit): UiLocateResult {
                 checkActive()
                 if (xml.eventType != XmlPullParser.START_TAG) continue
                 if (xml.depth == 1) mergedRoot = xml.name == "merge"
+                if (xml.name == "tag" || xml.name == "requestFocus" || xml.name == "merge") continue
                 if (xml.getAttributeResourceValue("http://schemas.android.com/apk/res/android", "id", View.NO_ID) != view.id) continue
                 // <include android:id> replaces the included root's live ID after inflation.
                 if (unique != null || xml.name == "include" || (mayBeInflationRoot && xml.depth != if (mergedRoot) 2 else 1)) return@use null

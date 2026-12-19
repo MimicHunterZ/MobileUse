@@ -2,6 +2,7 @@ package io.github.mimichunterz.mobileuse.sdk
 
 import io.github.mimichunterz.mobileuse.protocol.XmlSourceOrigin
 import java.util.Base64
+import java.util.zip.CRC32
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -9,8 +10,17 @@ import kotlin.test.assertNull
 class XmlSourceTagTest {
     private val apk = "res/layout-land/example.xml"
     private fun encode(value: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(value.encodeToByteArray())
-    private fun marker(origin: String, owner: String, path: String, line: String = "17") =
-        "MUSE_XML_1|$origin|$apk|${encode(owner)}|${encode(path)}|$line"
+    private fun marker(origin: String, owner: String, path: String, line: String = "17"): String {
+        val payload = "MUSE_XML_2|$origin|$apk|${encode(owner)}|${encode(path)}|$line"
+        val checksum = CRC32().apply { update(payload.encodeToByteArray()) }.value
+        return "$payload|$checksum"
+    }
+
+    @Test fun changingOnlyTheLineInvalidatesAnActualPluginTag() {
+        val tag = "MUSE_XML_2|aar|res/layout/legacy.xml|ZGV2LmxvY2F0ZTpsZWdhY3k6MS4w|cmVzL2xheW91dC9sZWdhY3kueG1s|2|1378326824"
+        assertEquals(2, XmlSourceTag.parse(tag)?.line)
+        assertNull(XmlSourceTag.parse(tag.replace("|2|", "|2000|")))
+    }
 
     @Test fun projectAndAarOriginsAreNotConfusedWithApkPaths() {
         val source = "build/generated/res/layout-land/example.xml"

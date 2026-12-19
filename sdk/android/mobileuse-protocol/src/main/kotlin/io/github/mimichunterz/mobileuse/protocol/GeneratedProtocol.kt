@@ -658,7 +658,7 @@ public data class ComposeCallSite(
     public val line: Int,
     public val offset: Int,
     public val length: Int,
-    public val call: String? = null
+    public val call: String
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
@@ -667,7 +667,7 @@ public data class ComposeCallSite(
         map["line"] = JsonNumber.of(line)
         map["offset"] = JsonNumber.of(offset)
         map["length"] = JsonNumber.of(length)
-        call?.let { map["call"] = JsonString(it) }
+        map["call"] = JsonString(call)
         return JsonObject(map)
     }
 
@@ -680,7 +680,7 @@ public data class ComposeCallSite(
                 line = JsonCodec.asInt(obj.require("line", "ComposeCallSite"), "ComposeCallSite.line"),
                 offset = JsonCodec.asInt(obj.require("offset", "ComposeCallSite"), "ComposeCallSite.offset"),
                 length = JsonCodec.asInt(obj.require("length", "ComposeCallSite"), "ComposeCallSite.length"),
-                call = obj.entries["call"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "ComposeCallSite.call") }
+                call = JsonCodec.asString(obj.require("call", "ComposeCallSite"), "ComposeCallSite.call")
             )
         }
     }

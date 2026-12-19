@@ -8,4 +8,8 @@
         android:layout_width="wrap_content" android:layout_height="wrap_content" />
     <include android:id="@id/locate_included_child" layout="@layout/locate_included" />
     <include layout="@layout/locate_merged" />
+    <include layout="@layout/legacy" />
+    <TextView android:text="Business tag" android:tag="business" android:layout_width="wrap_content" android:layout_height="wrap_content">
+        <tag android:id="@+id/business_key" android:value="retained" />
+    </TextView>
 </LinearLayout>

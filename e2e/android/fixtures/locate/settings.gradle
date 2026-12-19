@@ -1,0 +1,14 @@
+pluginManagement {
+    includeBuild(providers.gradleProperty("mobileusePlugin").get())
+    repositories { google(); mavenCentral(); gradlePluginPortal() }
+    plugins { id 'com.android.application' version providers.gradleProperty('agp').get() }
+}
+dependencyResolutionManagement {
+    repositories {
+        maven { url = uri('repo'); content { includeGroup 'dev.locate' } }
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'locate'
+include ':locate-fixture'

@@ -1,7 +1,4 @@
 pluginManagement {
-    if (providers.gradleProperty("mobileuseLocateFixture").isPresent) {
-        includeBuild("xml-locate-plugin")
-    }
     repositories {
         google()
         gradlePluginPortal()
@@ -32,8 +29,3 @@ project(":demo-app").projectDir = file("../../demos/android")
 include(":mobileuse-compose")
 
 if (providers.gradleProperty("flutterEngineVersion").isPresent) include(":mobileuse-flutter")
-
-if (providers.gradleProperty("mobileuseLocateFixture").isPresent) {
-    include(":locate-fixture")
-    project(":locate-fixture").projectDir = file("../../e2e/android/fixtures/locate")
-}

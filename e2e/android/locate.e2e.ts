@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMuse, type Muse, ROOT } from "../shared/cli.ts";
@@ -18,46 +18,21 @@ import { checkPackagedXml } from "./packaged-xml.ts";
 
 describe("Android XML locate", () => {
   const app = "io.github.mimichunterz.mobileuse.e2e.locate";
-  const module = join(ROOT, "e2e/android/fixtures/locate");
-  const fixture = join(module, "build");
-  const apk = (kind: string) => join(runDirectory(), "xml-locate", `${kind}.apk`);
+  const directory = () => join(runDirectory(), "xml-locate");
+  const apk = (kind: string) => join(directory(), `${kind}.apk`);
   let cli: Muse;
   let installed = false;
   let otherForwards: string[];
   let api: number;
   let aapt: string;
 
-  function build(...tasks: string[]) {
-    execFileSync("./gradlew", ["-PmobileuseLocateFixture", ...tasks], {
-      cwd: join(ROOT, "sdk/android"),
-      stdio: "inherit",
-    });
-  }
-
   beforeAll(() => {
     const packages = adb(device, "shell", "pm", "list", "packages", app).split(/\r?\n/);
     expect(packages).not.toContain(`package:${app}`);
-    mkdirSync(join(runDirectory(), "xml-locate"), { recursive: true });
-    build(":locate-fixture:assembleDebug");
-    copyFileSync(join(fixture, "outputs/apk/debug/locate-fixture-debug.apk"), apk("baseline"));
-    build(
-      "-PmobileuseLocateTagged",
-      ":locate-fixture:assembleDebug",
-      ":locate-fixture:assembleRelease",
-      ":locate-fixture:writeLocateToolchain",
-    );
-    copyFileSync(join(fixture, "outputs/apk/debug/locate-fixture-debug.apk"), apk("tagged"));
-    copyFileSync(
-      join(fixture, "outputs/apk/release/locate-fixture-release-unsigned.apk"),
-      apk("release"),
-    );
-    const sdk = readFileSync(join(fixture, "e2e/android-sdk.txt"), "utf8").trim();
-    const choices = ["35.0.0", "36.0.0"].map((version) =>
-      join(sdk, "build-tools", version, "aapt2"),
-    );
-    const tool = choices.find(existsSync);
-    if (!tool) throw new Error("Install Android Build Tools 35.0.0 or 36.0.0");
-    aapt = tool;
+    execFileSync("bash", [join(ROOT, "e2e/android/build-locate.sh"), directory()], {
+      stdio: "inherit",
+    });
+    aapt = readFileSync(join(directory(), "aapt.txt"), "utf8").trim();
     api = Number(adb(device, "shell", "getprop", "ro.build.version.sdk").trim());
     otherForwards = forwardList();
     cli = createMuse();
@@ -126,16 +101,14 @@ describe("Android XML locate", () => {
 
   it("preserves effective Debug resources and keeps Release unmarked", () => {
     const evidence = checkPackagedXml(aapt, apk("baseline"), apk("tagged"), apk("release"));
-    writeFileSync(
-      join(runDirectory(), "xml-locate", "apk-equivalence.json"),
-      JSON.stringify(evidence),
-    );
+    writeFileSync(join(directory(), "apk-equivalence.json"), JSON.stringify(evidence));
   });
 
   it("uses only platform evidence without a marker and rejects an old reference", async () => {
     const { snap, see } = await load("baseline");
     expect(see("Created in code")).toMatchObject({ kind: "unavailable" });
     expectSystem(see("XML declaration"), "locate_fixture", 4);
+    expectSystem(see("Business tag"), "locate_fixture");
     expectSystem(see("First duplicate"), "locate_fixture");
     expectSystem(see("Second duplicate"), "locate_fixture");
     expectSystem(see("Included root"), "locate_included");
@@ -150,6 +123,14 @@ describe("Android XML locate", () => {
 
   it("returns exact original XML lines from actual Debug View tags", async () => {
     const { see } = await load("tagged");
+    expect(see("Legacy scroll")).toEqual({
+      kind: "xmlSource",
+      resource: declaration("legacy"),
+      origin: "aar",
+      owner: "dev.locate:legacy:1.0",
+      sourcePath: apkLayout("legacy"),
+      line: 2,
+    });
     const examples = [
       ["XML declaration", "locate_fixture", 4],
       ["First duplicate", "locate_fixture", 5],
@@ -178,6 +159,38 @@ describe("Android XML locate", () => {
   });
 });
 
+describe("Android virtual node locate", () => {
+  setupDemo();
+  it("distinguishes an unsupported chart node from a detached one", async () => {
+    await openScene("semantics/virtual-chart");
+    const snapshot = fullSnapshot();
+    const node = requireNode(
+      flatten(snapshot.tree).find((n) => n.origin === "a11y" && n.text === "一季度"),
+      "bar",
+    );
+    const ref = `@${node.id}`;
+    expect(museJson("locate", ref).body.data.location.kind).toBe("unavailable");
+    await openScene("structure/native");
+    await expect
+      .poll(() => museJson("locate", ref).body)
+      .toMatchObject({
+        ok: false,
+        error: { code: "STALE_REF" },
+      });
+    expect(museJson("find", "一季度", "--exact").body.data).toMatchObject({
+      snapshotId: snapshot.snapshotId,
+      matches: [{ ref }],
+    });
+  });
+});
+
+function expectCall(site: { line: number }, file: string, call: string, marker: string) {
+  expect(site).toMatchObject({ file, call });
+  const dir = "demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug";
+  const lines = readFileSync(join(ROOT, dir, file), "utf8").split("\n");
+  expect(lines[site.line - 1]).toContain(marker);
+}
+
 describe("Android Compose locate", () => {
   setupDemo();
   it("locates the business Button call from the actual Compose layout identity", async () => {
@@ -193,16 +206,12 @@ describe("Android Compose locate", () => {
       ok: true,
       data: { snapshotId: snapshot.snapshotId, ref, location: { kind: "compose" } },
     });
-    const site = result.data.location.calls[0];
-    expect(site).toMatchObject({ file: "ComposeTapActivity.kt", call: "Button" });
-    const source = readFileSync(
-      join(
-        ROOT,
-        "demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ComposeTapActivity.kt",
-      ),
-      "utf8",
-    ).split("\n");
-    expect(source[site.line - 1]).toContain('testTag("button")');
+    expectCall(
+      result.data.location.calls[0],
+      "ComposeTapActivity.kt",
+      "Button",
+      'testTag("button")',
+    );
   });
 
   it("locates visible LazyColumn items from their own subcompositions", async () => {
@@ -218,16 +227,7 @@ describe("Android Compose locate", () => {
         snapshotId: snapshot.snapshotId,
         location: { kind: "compose" },
       });
-      const site = data.location.calls[0];
-      expect(site).toMatchObject({ file: "DemoCases.kt", call: "Text" });
-      const source = readFileSync(
-        join(
-          ROOT,
-          "demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/DemoCases.kt",
-        ),
-        "utf8",
-      ).split("\n");
-      expect(source[site.line - 1]).toContain('testTag("scroll-lazy-item-');
+      expectCall(data.location.calls[0], "DemoCases.kt", "Text", 'testTag("scroll-lazy-item-');
     }
   });
 });

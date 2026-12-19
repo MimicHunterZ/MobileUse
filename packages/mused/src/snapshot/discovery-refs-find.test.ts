@@ -458,6 +458,16 @@ describe("RefSpace", () => {
     },
   );
 
+  it("only sends local IDs representable by Android, even for large global refs", () => {
+    const refs = new RefSpace();
+    refs.begin(owner);
+    refs.freeze({ screen, roots: [node(0x80000000)] });
+    expect(codeOf(() => refs.localId(owner, 0x80000000))).toBe("PROTOCOL_MISMATCH");
+    refs.begin(owner);
+    refs.freeze(sampleTree());
+    expect(refs.localId(owner, 0x80000001)).toBe(1);
+  });
+
   it("reserves issued ids but rejects gaps in the tree", () => {
     const space = new RefSpace();
     space.begin(owner);

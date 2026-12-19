@@ -373,7 +373,7 @@ export const ComposeCallSiteSchema = Type.Object(
     line,
     offset: Type.Integer({ minimum: 0 }),
     length: Type.Integer({ minimum: 0 }),
-    call: Type.Optional(name),
+    call: Type.String({ pattern: "\\S" }),
   },
   { $id: "ComposeCallSite", ...strict },
 );

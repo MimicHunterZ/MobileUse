@@ -1,5 +1,6 @@
 package io.github.mimichunterz.mobileuse.xmllocate
 
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -35,11 +36,38 @@ abstract class XmlLocateOverlay extends DefaultTask {
     @InputFiles @PathSensitive(PathSensitivity.RELATIVE) abstract ConfigurableFileCollection getArtifactInputs()
     @InputFiles @PathSensitive(PathSensitivity.RELATIVE) abstract ConfigurableFileCollection getLocalArtifactInputs()
     @Internal ArtifactCollection artifactCollection
+    @Internal ArtifactCollection expandedArtifacts
     @OutputDirectory abstract DirectoryProperty getOutputDirectory()
     @Inject abstract ExecOperations getExecution()
     @Inject abstract FileSystemOperations getFiles()
 
-    static boolean layout(String path) { path ==~ /res\/layout(?:-[a-zA-Z0-9+_-]+)?\/[a-z][a-z0-9_]*\.xml/ }
+    @groovy.transform.Immutable
+    static class Candidate {
+        String origin
+        String owner
+        String path
+        File effective
+        File archive
+
+        byte[] marked(String apk) {
+            byte[] xml = effective.bytes
+            if (archive != null) {
+                new ZipFile(archive).withCloseable { aar ->
+                    def entry = aar.getEntry(path)
+                    if (entry == null) throw new IOException("Missing original layout $path")
+                    aar.getInputStream(entry).withCloseable { input ->
+                        XmlMarks.checkDeclarations(input, xml)
+                    }
+                }
+            }
+            return XmlMarks.mark(xml, origin, owner, path, apk)
+        }
+    }
+
+    static boolean resourceXml(String path) {
+        return path ==~ /res\/(?!raw(?:-|\/))[^\/]+\/[^\/]+\.xml/
+    }
+
     static boolean supported(String path) { path ==~ /res\/layout(?:-land|-port)?\/[a-z][a-z0-9_]*\.xml/ }
     static boolean normalizedCollision(String path) { path ==~ /res\/layout(?:-land|-port)?-v1\/[a-z][a-z0-9_]*\.xml/ }
 
@@ -59,7 +87,7 @@ abstract class XmlLocateOverlay extends DefaultTask {
             return
         }
         if (!aaptIgnore.get().isEmpty()) return
-        if (!completeLibraryGraph.get() || !artifactCollection.failures.isEmpty()) {
+        if (!completeLibraryGraph.get() || !artifactCollection.failures.isEmpty() || !expandedArtifacts.failures.isEmpty()) {
             logger.info('MobileUse XML locate: cannot verify all Android dependency resources; leaving resources unchanged')
             return
         }
@@ -85,12 +113,11 @@ abstract class XmlLocateOverlay extends DefaultTask {
         for (def entry : inputs.entrySet()) {
             String apk = entry.key
             List candidates = entry.value
-            if (candidates.size() != 1 || candidates[0].origin == null) continue
-            def one = candidates[0]
-            if (one.read == null) continue
+            if (candidates.size() != 1 || candidates[0] == null) continue
+            Candidate one = candidates[0]
             byte[] tagged
             try {
-                tagged = XmlMarks.mark(one.read(), one.origin, one.owner, one.path, apk)
+                tagged = one.marked(apk)
             } catch (SAXException | IOException ex) {
                 logger.info("MobileUse XML locate: skipped ${apk}: ${ex.class.simpleName}")
                 continue
@@ -112,9 +139,11 @@ abstract class XmlLocateOverlay extends DefaultTask {
                 }
             }
         }
-        byte[] payload = staging.bytes
-        zip.bytes = payload
-        String checksum = MessageDigest.getInstance('SHA-256').digest(payload).encodeHex().toString()
+        def digest = MessageDigest.getInstance('SHA-256')
+        zip.withOutputStream { out ->
+            staging.withInputStream { input -> input.transferTo(new DigestOutputStream(out, digest)) }
+        }
+        String checksum = digest.digest().encodeHex().toString()
         // The manifest stays semantically identical (including original source line numbers).
         // Its input fingerprint makes AGP relink even when only provenance lines changed.
         outputManifestFile.append("\n<!-- MobileUse debug XML sources: ${checksum} -->\n", 'UTF-8')
@@ -163,55 +192,58 @@ abstract class XmlLocateOverlay extends DefaultTask {
                 File res = new File(path)
                 res.listFiles()?.findAll { it.isDirectory() }?.each { folder ->
                     folder.listFiles()?.findAll { it.isFile() && it.name.endsWith('.xml') }?.each { f ->
-                        def bytes = f.withInputStream { it.readNBytes(XmlMarks.MAX_XML_BYTES + 1) }
-                        XmlMarks.recordDeclarations(bytes, folder.name == 'values' || folder.name.startsWith('values-'), aliases, blocked)
                         def apk = "res/${folder.name}/${f.name}".toString()
+                        if (!XmlLocateOverlay.resourceXml(apk)) return
+                        f.withInputStream {
+                            XmlMarks.recordDeclarations(it, folder.name == 'values' || folder.name.startsWith('values-'), aliases, blocked)
+                        }
                         if (XmlLocateOverlay.normalizedCollision(apk)) blocked.add(apk.replace('-v1/', '/'))
                         if (!XmlLocateOverlay.supported(apk)) return
                         def canonical = f.canonicalFile.toPath()
                         def own = canonical.startsWith(root)
-                        layer[apk].add([origin:own ? 'project' : null, owner:projectOwner.get(),
-                            path: own ? root.relativize(canonical).toString().replace(File.separator, '/') : null,
-                            read:{ -> f.bytes }])
+                        layer[apk].add(own ? new Candidate('project', projectOwner.get(),
+                            root.relativize(canonical).toString().replace(File.separator, '/'), f, null) : null)
                     }
                 }
             }
             layer.each { k, choices -> if (!project.containsKey(k)) project[k] = choices }
         }
+        def expanded = expandedArtifacts.artifacts.groupBy { it.id.componentIdentifier }
         def archives = [:]
         artifactCollection.artifacts.each { artifact ->
             def id = artifact.id.componentIdentifier
-            archives[artifact.file.canonicalFile] = id instanceof ModuleComponentIdentifier ?
-                "${id.group}:${id.module}:${id.version}".toString() : null
+            def matches = expanded[id]
+            if (id instanceof ModuleComponentIdentifier && matches?.size() == 1) {
+                archives[artifact.file.canonicalFile] = [owner: "${id.group}:${id.module}:${id.version}".toString(), root: matches.first().file]
+            } else {
+                archives[artifact.file.canonicalFile] = null
+            }
         }
         localArtifactInputs.files.each { file -> archives.putIfAbsent(file.canonicalFile, null) }
-        archives.each { File file, String owner ->
+        archives.each { File file, library ->
             if (!file.name.endsWith('.aar')) {
                 if (!file.name.endsWith('.jar')) throw new IOException('Unknown Android dependency archive type')
                 return
             }
             new ZipFile(file).withCloseable { aar ->
-                    def symbols = aar.getEntry('R.txt')
-                    if (symbols != null) {
-                        byte[] text = aar.getInputStream(symbols).withCloseable { it.readNBytes(XmlMarks.MAX_XML_BYTES + 1) }
-                        if (text.length > XmlMarks.MAX_XML_BYTES) throw new IOException('Android dependency symbols exceed probe limit')
-                        if (new String(text, 'UTF-8').contains(XmlMarks.ID)) blocked.add(XmlMarks.ID)
+                def symbols = aar.getEntry('R.txt')
+                if (symbols != null) {
+                    aar.getInputStream(symbols).withReader('UTF-8') { reader ->
+                        if (reader.iterator().any { it.contains(XmlMarks.ID) }) blocked.add(XmlMarks.ID)
                     }
-                    aar.entries().each { entry ->
-                        if (entry.name ==~ /res\/[^\/]+\/[^\/]+\.xml/) {
-                            byte[] bytes = aar.getInputStream(entry).withCloseable { it.readNBytes(XmlMarks.MAX_XML_BYTES + 1) }
-                            XmlMarks.recordDeclarations(bytes, entry.name ==~ /res\/values(?:-[^\/]+)?\/[^\/]+\.xml/, aliases, blocked)
-                        }
-
-                        if (XmlLocateOverlay.normalizedCollision(entry.name)) blocked.add(entry.name.replace('-v1/', '/'))
-                        if (!XmlLocateOverlay.layout(entry.name) || !XmlLocateOverlay.supported(entry.name)) return
-                        if (project.containsKey(entry.name)) return
-                        def list = dependency.computeIfAbsent(entry.name) { [] }
-                        def archivePath = entry.name
-                        list.add([origin: owner != null ? 'aar' : null, owner: owner, path:archivePath, read:{ ->
-                            new ZipFile(file).withCloseable { original -> original.getInputStream(original.getEntry(archivePath)).withCloseable { it.readNBytes(1024 * 1024 + 1) } }
-                        }])
+                }
+                aar.entries().each { entry ->
+                    String path = entry.name
+                    if (!XmlLocateOverlay.resourceXml(path)) return
+                    aar.getInputStream(entry).withCloseable {
+                        XmlMarks.recordDeclarations(it, path ==~ /res\/values(?:-[^\/]+)?\/[^\/]+\.xml/, aliases, blocked)
                     }
+                    if (XmlLocateOverlay.normalizedCollision(path)) blocked.add(path.replace('-v1/', '/'))
+                    if (!XmlLocateOverlay.supported(path) || project.containsKey(path)) return
+                    File effective = library == null ? null : new File(library.root, path)
+                    def candidate = effective?.isFile() ? new Candidate('aar', library.owner, path, effective, file) : null
+                    dependency.computeIfAbsent(path) { [] }.add(candidate)
+                }
             }
         }
         if (blocked.contains(XmlMarks.ID)) return [:]
