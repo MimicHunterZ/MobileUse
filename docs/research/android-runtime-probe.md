@@ -27,7 +27,7 @@
 
 仅提供 `android.jar` 和 Kotlin 标准库时，显式导入业务类 `Inbox` 会在编译时报未解析引用。同一段代码改用应用变体的 [compileClasspath](https://developer.android.com/reference/tools/gradle-api/8.11/com/android/build/api/variant/Component) 或 [ScopedArtifact.CLASSES](https://developer.android.com/reference/tools/gradle-api/8.11/com/android/build/api/variant/ScopedArtifactsOperation) 的 `Scope.ALL` 均能编译运行。
 
-两种来源有实际差异。[Kotlin 插件](https://github.com/JetBrains/kotlin/blob/v2.1.20/libraries/tools/kotlin-gradle-plugin/src/common/kotlin/org/jetbrains/kotlin/gradle/targets/android/AndroidProjectHandler.kt#L250-L265) 将本模块 Kotlin 输出注册为 javac 前生成的字节码。本次 `compileClasspath` 包含这些类，却缺少新增的本模块 Java 类，编译该片段失败。`Scope.ALL` 取得的目录还包括 javac 输出，编译成功。应优先验证应用变体的实际类产物及其与安装包的关联，避免只缓存依赖清单。片段只依赖平台类型或通过反射访问对象时可以省去业务类型编译依赖。
+两种来源有实际差异。[Kotlin 插件](https://github.com/JetBrains/kotlin/blob/v2.1.20/libraries/tools/kotlin-gradle-plugin/src/common/kotlin/org/jetbrains/kotlin/gradle/targets/android/AndroidProjectHandler.kt#L250-L265) 将本模块 Kotlin 输出注册为 javac 前生成的字节码。本次 `compileClasspath` 包含这些类，却缺少新增的本模块 Java 类，编译该片段失败。`Scope.ALL` 取得的目录还包括 javac 输出，编译成功。直接编译业务类型需要核对应用变体的实际类产物及其与安装包的关联。片段只依赖平台类型或通过反射访问对象时可以省去业务类型编译依赖。
 
 ### 耗时与后续验证
 
@@ -35,10 +35,25 @@
 
 原型未覆盖多模块与构建变体匹配、编译缓存失效、线程调度、超时后的执行状态和加载器释放。绑定对象在片段里是 `Any?`，样例显式转换为 `TextView`。原型未验证虚拟节点解析、自动类型推导和跨会话句柄管理。
 
-## Android 命令验证
+## 宿主类路径实验（已移除）
 
-在 API 26 的 Demo 中为 Debug 构建增加两个临时渠道变体，启用 Java `BuildConfig`，通过正式 CLI 同时引用该类、应用的 Kotlin `MainActivity` 和依赖模块的 `MobileUseCore`。三个类的加载器均为应用加载器。另一渠道的构建配置在进入片段前返回 `BUILD_MISMATCH`。
+双模式实现保存在 Git 提交 `8f14e19`。以下是该版本的验证结果。当前命令只使用平台类路径，决策见 [ADR 0016](../adr/0016-android-eval-platform-classpath.md)。
+
+在 API 26 的 Demo 中为 Debug 构建增加两个临时渠道变体，启用 Java `BuildConfig`，通过正式 CLI 同时引用该类、应用的 Kotlin `MainActivity` 和依赖模块的 `MobileUseCore`。三个类的加载器均为应用加载器。另一渠道的构建配置在进入片段前被拒绝。
 
 同一渠道的 `BuildConfig` 版本从 1 增加到 2。输出目录保留旧 APK 副本，重新导出后配置只包含当前变体声明的 APK 摘要。以新配置连接旧安装包仍然在执行前拒绝，安装新 APK 后读到 2。此实验验证了增量构建、Java 与 Kotlin 混合输出和跨模块引用。编译器逐次启动，没有复用片段缓存。
+
+## 导出与反射成本
+
+在 Apple M5、JDK 21 上将现有产物传给同一 Gradle 导出任务，按 Gradle 任务报告计时。输入含应用模块编译目录、已有本地模块 JAR 和该变体声明的全部 APK，未包含完整外部依赖。测量不含宿主编译。强制重跑会重新复制类文件并计算所有 APK 的 SHA-256。摘要耗时使用相同文件和算法单独测量。
+
+| 样例 | 应用类文件 | APK | 首次导出 | 强制重跑 | 输入不变 | 单独计算摘要 |
+|---|---:|---:|---:|---:|---:|---:|
+| Operit | 14,182 | 1 个，160 MiB | 6.32 s | 4.49 s | 0.14 s | 0.46 s |
+| Signal | 16,249 | 5 个，合计 2.88 GiB | 21.71 s | 15.28～17.06 s | 0.19～0.28 s | 8.71 s |
+
+API 37 模拟器中对同一 `BadgeTag.label` 做进程内读取，每组 10,000 次，预热后取 18 组中位数。直接读取耗时 0.021 ms，复用 `Field` 耗时 0.473 ms，每次查找字段并读取耗时 1.237 ms。测试只读取内存字段，不包含业务方法内部的计算或 I/O。此前版本测得平台查询 `app.packageName` 后续 5 次完整 CLI 调用的中位数为 2.07 秒，主要开销来自启动编译器和 D8。
+
+## 命令回归
 
 日常回归由 [eval 设备套件](../../e2e/android/eval.e2e.ts)覆盖。用独立应用日志检查执行次数，冻结文件与刷新后的 UI 分别验证写入的影响。并行构建和模拟器启动期间曾出现编译超过默认 10 秒的情况，回执为 `TIMEOUT` 和 `not_started`。非计时用例显式设置 30 秒，执行超时用例单独核对 `unknown` 和应用写入次数。

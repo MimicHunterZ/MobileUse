@@ -50,9 +50,9 @@ flowchart TB
 
 ### Android 原生代码执行
 
-[`muse eval`](commands/eval.md) 在 CLI 读取片段，按设备锁排队。[`mused`](../packages/mused/src/eval/execute.ts) 确认应用和执行能力，按需从当前快照换算 SDK 代次与局部编号。开发机使用[构建配置](../sdk/android/README.md#kotlin-片段编译)调用 Kotlin 编译器和 D8，每次单独启动编译器。编译结束后复核原连接、目标及剩余期限。无绑定执行不依赖 UI 模块。
+[`muse eval`](commands/eval.md) 在 CLI 读取片段，按设备锁排队。[`mused`](../packages/mused/src/eval/execute.ts) 确认应用和执行能力，按需从当前快照换算 SDK 代次与局部编号。开发机自动查找[本机工具链](../sdk/android/README.md#kotlin-片段编译)，每次单独调用 Kotlin 编译器和 D8。片段的编译类路径仅包含 Android 平台 API 和 Kotlin 标准库，见 [ADR 0016](adr/0016-android-eval-platform-classpath.md)。编译结束后复核原连接、目标及剩余期限。无绑定执行不依赖 UI 模块。
 
-[EvalModule](../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 仅在可调试的应用中注册。使用宿主类路径时，先核对已安装 APK 的 SHA-256。每次执行创建独立的内存类加载器，父加载器提供宿主类型。SDK 在主线程解析节点，按请求线程执行片段并转换返回值。每个 [RPC 会话](../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/RpcRouter.kt) 独立保存对象弱引用，按实例身份分配句柄。SDK 不缓存片段加载器，宿主若保留片段创建的回调等实例，对应加载器也会继续存活。
+[EvalModule](../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 仅在可调试的应用中注册。每次执行创建独立的内存类加载器，以应用类加载器为父加载器。片段可在进程内通过反射访问 Java 和 Kotlin 业务对象。SDK 在主线程解析节点，按请求线程执行片段并转换返回值。每个 [RPC 会话](../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/RpcRouter.kt) 独立保存对象弱引用，按实例身份分配句柄。SDK 不缓存片段加载器，宿主若保留片段创建的回调等实例，对应加载器也会继续存活。
 
 取消会中止编译或等待，已在运行的同步片段可能继续执行。SDK 请求写入后无法确认结果时，调用方收到执行状态未知的回执。各层均不自动重发。
 

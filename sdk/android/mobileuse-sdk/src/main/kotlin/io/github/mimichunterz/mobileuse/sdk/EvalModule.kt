@@ -27,11 +27,8 @@ import io.github.mimichunterz.mobileuse.protocol.EvalValue
 import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
-import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.nio.ByteBuffer
-import java.security.DigestInputStream
-import java.security.MessageDigest
 import kotlin.coroutines.coroutineContext
 
 internal class EvalModule : MobileUseModule {
@@ -39,14 +36,6 @@ internal class EvalModule : MobileUseModule {
     override val version = 1
     override val methods = listOf(ProtocolMethods.RUNTIME_EVAL_METHOD)
     private lateinit var ctx: MobileUseContext
-    private val apkDigest by lazy {
-        val digest = MessageDigest.getInstance("SHA-256")
-        DigestInputStream(File(ctx.application.applicationInfo.sourceDir).inputStream(), digest).use { stream ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (stream.read(buffer) != -1) Unit
-        }
-        digest.digest().joinToString("") { "%02x".format(it) }
-    }
 
     override fun onAttach(context: MobileUseContext) {
         ctx = context
@@ -59,11 +48,6 @@ internal class EvalModule : MobileUseModule {
             val objects = checkNotNull(coroutineContext[SessionObjects])
             val target = query.target
             val checkActive = currentRequestCheck(requireSnapshot = target is EvalNode)
-            checkActive()
-            val builds = query.apkDigests
-            if (builds != null && apkDigest !in builds) {
-                throw MobileUseException(ErrorCode.BUILD_MISMATCH, "Install the APK matching the eval build profile")
-            }
             checkActive()
             val loader = loadDex(query.dex, ctx.application.classLoader)
             val entry = loader.loadClass("io.github.mimichunterz.mobileuse.eval.SnippetKt")

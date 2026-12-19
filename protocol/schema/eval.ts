@@ -31,9 +31,6 @@ export const EvalTargetSchema = Type.Union(
 export const AndroidEvalParamsSchema = Type.Object(
   {
     dex: Type.Array(name, { minItems: 1 }),
-    apkDigests: Type.Optional(
-      Type.Array(Type.String({ pattern: "^[a-f0-9]{64}$" }), { minItems: 1 }),
-    ),
     target: EvalTargetSchema,
     thread: EvalThreadSchema,
   },

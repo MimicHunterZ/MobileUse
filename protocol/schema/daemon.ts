@@ -253,7 +253,6 @@ export const EvalParamsSchema = Type.Object(
     target: Type.Optional(evalTarget),
     thread: EvalThreadSchema,
     code: Type.String({ minLength: 1 }),
-    build: Type.Optional(Type.String({ minLength: 1 })),
     deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
   },
   { $id: "EvalParams", ...strict },

@@ -79,8 +79,7 @@ export async function runCli(
     if (cmd === "daemon" && positionals[1]) commandName = `daemon ${positionals[1]}`;
     const daemon = cmd === "daemon" ? daemonRequest(positionals[1]) : undefined;
     const input = isInputAction(cmd) ? parseInput(cmd, args, startedAt) : undefined;
-    const evaluation =
-      cmd === "eval" ? await parseEval(args, startedAt, env.MUSE_EVAL_BUILD) : undefined;
+    const evaluation = cmd === "eval" ? await parseEval(args, startedAt) : undefined;
     const success = (data: CliData) => jsonSuccess(commandName, data, startedAt, pretty);
     const client = await connectToDaemon({
       paths: options.paths,

@@ -1,34 +1,21 @@
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, expect, it, onTestFinished } from "vitest";
-import { createMuse, ROOT } from "../shared/cli.ts";
+import { createMuse } from "../shared/cli.ts";
 import { APP_ID, installDemo } from "./demo.ts";
 import { adb, device, flatten, requireNode, startActivity } from "./device.ts";
 
-const profile = (name: string) =>
-  join(ROOT, "demos/android/build/mobileuse/eval", name, "profile.json");
 const evalArgs = ["eval", "--timeout", "30s"];
-const companion = "io.github.mimichunterz.mobileuse.demo.debug.CaseScenarioActivity.Companion";
+const activity = "io.github.mimichunterz.mobileuse.demo.debug.CaseScenarioActivity";
+const companion = `app.classLoader.loadClass("${activity}").getField("Companion").get(null)`;
 
-beforeAll(() => {
-  execFileSync(
-    "./gradlew",
-    [":demo-app:prepareMobileUseEval", ":demo-app:prepareDebugMobileUseEval"],
-    {
-      cwd: join(ROOT, "sdk/android"),
-      stdio: "inherit",
-    },
-  );
-  installDemo();
-});
+beforeAll(installDemo);
 
 function session() {
   const cli = createMuse({ android: { device, app: APP_ID } });
   onTestFinished(() => cli.close());
-  cli.env.MUSE_EVAL_BUILD = profile("debug");
   cli.env.MUSE_LOCK = cli("lock", "-d", device).lockId;
   return cli;
 }
@@ -62,13 +49,13 @@ for (i in 1..6) if (i % 2 == 0) numbers.add(i)
 mapOf("app" to app.packageName, "self" to self, "worker" to (Looper.myLooper() != Looper.getMainLooper()), "values" to numbers)
 `,
   );
-  expect(cli(...evalArgs, "--file", file, "--build", profile("platform"))).toEqual({
+  expect(cli(...evalArgs, "--file", file)).toEqual({
     thread: "worker",
     value: { app: APP_ID, self: null, worker: true, values: [2, 4, 6] },
   });
   const { value } = cli(...evalArgs, companion);
   expect(value.handle).toMatch(/^obj_[a-f0-9]{32}$/);
-  expect(value.type).toBe(companion.replace(".Companion", "$Companion"));
+  expect(value.type).toBe(`${activity}$Companion`);
   const artifacts = join(cli.home, "artifacts");
   expect(existsSync(artifacts) ? readdirSync(artifacts) : []).toEqual([]);
   cli("tree");
@@ -77,7 +64,7 @@ mapOf("app" to app.packageName, "self" to self, "worker" to (Looper.myLooper() !
     cli(
       ...evalArgs,
       value.handle,
-      `listOf(self === ${companion}, io.github.mimichunterz.mobileuse.core.MobileUseCore.javaClass.classLoader === app.classLoader, self)`,
+      `listOf(self === ${companion}, self?.javaClass?.classLoader === app.classLoader, self)`,
     ),
   ).toEqual({
     target: value.handle,
@@ -129,7 +116,8 @@ it("binds the corresponding Compose layout for both the root and button", async 
       cli(
         ...evalArgs,
         `@${node.id}`,
-        "self is androidx.compose.ui.layout.LayoutInfo && self.isAttached",
+        `val layout = app.classLoader.loadClass("androidx.compose.ui.layout.LayoutInfo")
+layout.isInstance(self) && layout.getMethod("isAttached").invoke(self) == true`,
       ).value,
     ).toBe(true);
   }
@@ -183,14 +171,31 @@ it("rejects a virtual node without an Android instance and a detached View", asy
   expect(receipt.count()).toBe(0);
 });
 
-it("reports compiler, cancellation and APK mismatches before any writes", async () => {
+it("reads a private business field by reflection without compiling against the host", async () => {
+  const cli = await launch(".MainActivity");
+  const { matches } = cli("find", "--id", "tag_vip");
+  expect(matches).toHaveLength(1);
+  expect(
+    cli(
+      ...evalArgs,
+      matches[0].ref,
+      `val tag = requireNotNull(self)
+tag.javaClass.getDeclaredField("label").apply { isAccessible = true }.get(tag)`,
+    ).value,
+  ).toBe("VIP");
+});
+
+it("rejects direct business class imports and cancels compilation before any writes", async () => {
   const cli = await launch(".MainActivity");
   const receipt = trace();
-  const bad = join(cli.home, "mismatch.json");
-  const config = JSON.parse(readFileSync(profile("debug"), "utf8"));
-  writeFileSync(bad, JSON.stringify({ ...config, apkDigests: ["0".repeat(64)] }));
   expect(
-    cli.error(2, ...evalArgs, "--build", profile("platform"), `${receipt.write}\n${companion}`),
+    cli.error(
+      2,
+      ...evalArgs,
+      `import ${activity}
+${receipt.write}
+CaseScenarioActivity.Companion`,
+    ),
   ).toMatchObject({
     code: "COMPILE_ERROR",
     message: expect.stringMatching(/unresolved reference/i),
@@ -198,10 +203,6 @@ it("reports compiler, cancellation and APK mismatches before any writes", async 
   });
   expect(cli.error(7, "eval", receipt.write, "--timeout", "300ms")).toMatchObject({
     code: "TIMEOUT",
-    data: { execution: "not_started" },
-  });
-  expect(cli.error(6, ...evalArgs, receipt.write, "--build", bad)).toMatchObject({
-    code: "BUILD_MISMATCH",
     data: { execution: "not_started" },
   });
   expect(receipt.count()).toBe(0);

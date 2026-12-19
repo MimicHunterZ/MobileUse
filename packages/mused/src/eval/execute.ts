@@ -52,14 +52,14 @@ export async function executeEval(
       const node = target?.startsWith("@")
         ? registry.snapshotStore(app).locateTarget(app.connection, Number(target.slice(1)))
         : undefined;
-      const program = await compileKotlin(params.code, params.build, active);
+      const dex = await compileKotlin(params.code, active);
       active.throwIfAborted();
       if (registry.resolveApp(deviceId, params.app) !== app)
         throw new RpcProtocolError("DISCONNECTED", "App changed during compilation");
       if (node && !node.isCurrent())
         throw new RpcProtocolError("STALE_REF", "Snapshot changed during compilation");
       const request: AndroidEvalParams = {
-        ...program,
+        dex,
         thread,
         target: node
           ? { kind: "node", generation: node.generation, localId: node.localId }

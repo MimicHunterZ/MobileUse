@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    id("io.github.mimichunterz.mobileuse.eval")
     kotlin("android")
     kotlin("plugin.compose")
 }

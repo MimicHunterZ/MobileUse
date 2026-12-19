@@ -60,7 +60,8 @@ it("rejects ambiguous eval source and target arguments before sending", async ()
     ["@2", "app", "--file", "other.kt"],
     ["--file", ""],
     ["--thread", "ui", "app"],
-    ["app", "--build", "a", "--build", "b"],
+    ["app", "--thread", "worker", "--thread", "main"],
+    ["app", "--build", "a"],
     ["app", "--force"],
   ]) {
     const result = await runCli(["eval", ...args], { paths, env: {} });

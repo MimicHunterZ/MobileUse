@@ -1,5 +1,4 @@
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
 import {
   checkSchema,
   DaemonMethod,
@@ -12,19 +11,14 @@ import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, getStringFlag, parseNodeRef, snapshotTarget } from "../argv.ts";
 import type { CallDaemon } from "../call-daemon.ts";
 
-export const evalUsage =
-  "eval [@ref|obj_…] <code|--file path> [--thread main|worker] [--build profile.json]";
+export const evalUsage = "eval [@ref|obj_…] <code|--file path> [--thread main|worker]";
 
-export async function parseEval(
-  args: CommandArgs,
-  startedAt: number,
-  defaultBuild: string | undefined,
-): Promise<EvalParams> {
+export async function parseEval(args: CommandArgs, startedAt: number): Promise<EvalParams> {
   const { flags, positionals, repeated } = args;
   if (repeated) throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
   for (const [key, value] of flags) {
     if (
-      !["device", "app", "lock", "timeout", "pretty", "file", "thread", "build"].includes(key) ||
+      !["device", "app", "lock", "timeout", "pretty", "file", "thread"].includes(key) ||
       value === ""
     )
       throw new RpcProtocolError("INVALID_ARGS", `Invalid eval option --${key}`);
@@ -54,13 +48,11 @@ export async function parseEval(
     }
   }
   if (!code?.trim()) throw new RpcProtocolError("INVALID_ARGS", "Empty Kotlin snippet");
-  const build = getStringFlag(flags, "build") ?? defaultBuild;
   return {
     ...snapshotTarget(args),
     ...(target && { target }),
     code,
     thread,
-    ...(build && { build: resolve(build) }),
     deadlineMs: startedAt + args.timeoutMs,
   };
 }

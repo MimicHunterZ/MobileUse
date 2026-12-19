@@ -13,12 +13,12 @@ Agent 需要在一次查询中访问业务单例、过滤集合、关联多个�
 
 ## 平台路线
 
-- **Android** 使用框架 API 和反射检查对象。开发机将 Kotlin 片段编译为 DEX，Debug 应用以宿主类加载器为父加载器在内存中加载。强类型访问需要与运行中应用匹配的类定义。依据与失败样例见 [Android 实验](../research/android-runtime-probe.md)。
+- **Android** 使用框架 API 和反射检查对象。开发机将 Kotlin 片段编译为 DEX，Debug 应用以宿主类加载器为父加载器在内存中加载。编译只依赖平台 API 和 Kotlin 标准库，业务类型通过反射访问。类路径取舍见 [ADR 0016](0016-android-eval-platform-classpath.md)。
 - **iOS** 由 SDK 提供轻量 UIKit 检查、KVC 和对象定位，纯 Swift 求值交给 [`mused` 托管的 LLDB](0009-mused-managed-native-debugging.md)。
 - **Flutter** 在目标 isolate 中通过 Dart VM Service 求值，由 Dart 侧关联运行时实例。需要有可用的[表达式编译服务和库上下文](../research/flutter.md)。
 
 ## 取舍
 
-原方案用 Android 反射执行单次操作，由主机编排过滤和条件判断。反射仍适合查看私有字段和探索未知类型，复杂查询可直接在应用内计算并返回所需结果。代价是管理编译环境、构建版本、执行线程和对象生命周期。一次调用不提供事务隔离或自动回滚。
+原方案用 Android 反射执行单次操作，由主机编排过滤和条件判断。反射仍适合查看私有字段和探索未知类型，复杂查询可直接在应用内计算并返回所需结果。代价是管理编译环境、执行线程和对象生命周期，业务成员的类型和签名要在运行时确认。一次调用不提供事务隔离或自动回滚。
 
 内嵌脚本引擎还需要维护语言桥接。原方案在 Android 增加约 1.5 MB 的引擎依赖，存在脚本类型与 Kotlin 类型转换问题。iOS 的 Objective-C 桥难以覆盖纯 Swift 类型，原生侧脚本引擎也无法直接访问 Dart 堆。宿主专用接口继续通过 `MobileUseModule` 提供。[UI 预览](0010-native-hot-execution-over-script-preview.md)另行处理渲染、截图与清理。

@@ -2,32 +2,8 @@ import { spawn } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { AndroidEvalParamsSchema, checkSchema } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-
-function paths(value: unknown): value is [string, ...string[]] {
-  return (
-    Array.isArray(value) &&
-    value.length > 0 &&
-    value.every((item) => typeof item === "string" && item.length > 0)
-  );
-}
-
-function parseBuild(text: string) {
-  const { compiler, boot, classpath, d8, apkDigests, revision } = JSON.parse(text);
-  if (
-    !paths(compiler) ||
-    !paths(boot) ||
-    !paths(classpath) ||
-    typeof d8 !== "string" ||
-    (revision === undefined
-      ? apkDigests !== undefined || classpath.length !== 1 || !compiler.includes(classpath[0])
-      : !checkSchema<string[]>(AndroidEvalParamsSchema.properties.apkDigests, apkDigests))
-  ) {
-    throw new RpcProtocolError("INVALID_ARGS", "Invalid MobileUse eval build profile");
-  }
-  return { compiler, boot, classpath, d8, apkDigests: apkDigests as string[] | undefined };
-}
+import { androidToolchain } from "./toolchain.ts";
 
 function wrapSnippet(code: string): string {
   const lines = code.split(/\r?\n/);
@@ -68,30 +44,25 @@ async function java(args: string[], signal: AbortSignal) {
   }
 }
 
-export async function compileKotlin(code: string, build: string | undefined, signal: AbortSignal) {
-  if (!build)
-    throw new RpcProtocolError(
-      "INVALID_ARGS",
-      "Set MUSE_EVAL_BUILD or --build to the profile.json from prepareMobileUseEval or prepareDebugMobileUseEval",
-    );
+export async function compileKotlin(code: string, signal: AbortSignal) {
   const dir = await mkdtemp(join(tmpdir(), "muse-eval-"));
   try {
-    const profile = await readFile(build, "utf8");
-    const { compiler, boot, classpath, d8, apkDigests } = parseBuild(profile);
+    const { compiler, stdlib, android, d8 } = await androidToolchain();
     const source = join(dir, "Snippet.kt");
     const jar = join(dir, "snippet.jar");
     await writeFile(source, wrapSnippet(code));
     await java(
       [
         "-cp",
-        compiler.join(delimiter),
+        compiler,
         "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+        "-no-jdk",
         "-no-stdlib",
         "-no-reflect",
         "-jvm-target",
         "17",
         "-classpath",
-        [...boot, ...classpath].join(delimiter),
+        [android, stdlib].join(delimiter),
         "-d",
         jar,
         source,
@@ -107,18 +78,18 @@ export async function compileKotlin(code: string, build: string | undefined, sig
         "26",
         "--output",
         dir,
-        ...boot.flatMap((file) => ["--lib", file]),
-        ...classpath.flatMap((file) => ["--classpath", file]),
+        "--lib",
+        android,
+        "--classpath",
+        stdlib,
         jar,
       ],
       signal,
     );
-    if ((await readFile(build, "utf8")) !== profile)
-      throw new RpcProtocolError("BUILD_MISMATCH", "Build profile changed during compilation");
     const files = (await readdir(dir)).filter((name) => name.endsWith(".dex")).sort();
     const dex = await Promise.all(files.map((file) => readFile(join(dir, file), "base64")));
     if (!dex.length) throw new RpcProtocolError("COMPILE_ERROR", "D8 produced no DEX files");
-    return { dex, ...(apkDigests && { apkDigests }) };
+    return dex;
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof RpcProtocolError) throw error;

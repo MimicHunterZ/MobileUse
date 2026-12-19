@@ -17,7 +17,6 @@ export function exitCodeForError(code: ErrorCode | string): number {
     case "ASSERTION_FAILED":
       return 5;
     case "UNSUPPORTED":
-    case "BUILD_MISMATCH":
     case "PROTOCOL_MISMATCH":
       return 6;
     case "TIMEOUT":

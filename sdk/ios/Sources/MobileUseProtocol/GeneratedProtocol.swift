@@ -44,7 +44,6 @@ public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
     case tapMissed = "TAP_MISSED"
     case notDelivered = "NOT_DELIVERED"
     case compileError = "COMPILE_ERROR"
-    case buildMismatch = "BUILD_MISMATCH"
     case evalFailed = "EVAL_FAILED"
     case `internal` = "INTERNAL"
 }
@@ -642,18 +641,15 @@ public enum EvalTarget: Codable, Equatable, Sendable {
 
 public struct AndroidEvalParams: Codable, Equatable, Sendable {
     public let dex: [String]
-    public let apkDigests: [String]?
     public let target: EvalTarget
     public let thread: EvalThread
 
     public init(
         dex: [String],
-        apkDigests: [String]? = nil,
         target: EvalTarget,
         thread: EvalThread
     ) {
         self.dex = dex
-        self.apkDigests = apkDigests
         self.target = target
         self.thread = thread
     }

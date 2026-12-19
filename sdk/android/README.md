@@ -17,24 +17,15 @@ AAPT2 链接时附加 Debug overlay。宿主实际已有其他链接参数时传
 
 ## Kotlin 片段编译
 
-[`muse eval`](../../docs/commands/eval.md) 使用本机 JDK、Kotlin 编译器和 Android Build Tools。应用用 `debugImplementation` 接入当前 SDK，保持 APK 可调试。编译器和 D8 只在开发机运行。使用仓库 Demo 时，在仓库根目录准备一次平台配置即可查询平台对象、使用标准库或通过反射访问宿主。
+Java 和 Kotlin 应用只需通过 `debugImplementation` 接入支持 [`muse eval`](../../docs/commands/eval.md) 的 MobileUse SDK。运行时模块在可调试应用中自动注册。无需接入额外的构建插件、导出类文件或提供 APK。修改业务代码后按原流程构建和安装应用即可。
 
-```sh
-sdk/android/gradlew -p sdk/android :demo-app:prepareMobileUseEval
-export MUSE_EVAL_BUILD="$PWD/demos/android/build/mobileuse/eval/platform/profile.json"
-muse eval 'app.packageName'
-```
+开发机需要可在 `PATH` 中执行的 `java`、Kotlin 编译器及 Android SDK。`mused` 使用启动时的环境查找工具，编译过程不访问宿主工程，也不下载依赖。
 
-直接引用业务类型时，在宿主的 `pluginManagement` 中通过 `includeBuild` 引入本仓库的 `sdk/android/eval-plugin`，在应用模块的 `plugins` 中应用 `io.github.mimichunterz.mobileuse.eval`。Demo 已配置。执行该应用模块的 `prepare<变体名>MobileUseEval`，使用同次构建的 APK 和对应的配置。
+| 工具 | 查找方式 |
+|---|---|
+| Kotlin 编译器和标准库 | 指定 `KOTLIN_HOME` 时使用该安装目录。否则先从 `PATH` 中的 `kotlinc` 定位，再查找默认安装位置的 Android Studio 内置编译器 |
+| Android 平台与 D8 | 使用 `ANDROID_HOME`、`ANDROID_SDK_ROOT` 或系统默认 SDK 目录。分别选择本机已安装且包含目标 JAR 的最高数字版本 |
 
-```sh
-sdk/android/gradlew -p sdk/android :demo-app:prepareDebugMobileUseEval
-adb -s "$SERIAL" install -r demos/android/build/outputs/apk/debug/demo-app-debug.apk
-adb -s "$SERIAL" shell am start -W -n io.github.mimichunterz.mobileuse.demo/.MainActivity
-export MUSE_EVAL_BUILD="$PWD/demos/android/build/mobileuse/eval/debug/profile.json"
-muse eval 'io.github.mimichunterz.mobileuse.demo.debug.CaseScenarioActivity.Companion'
-```
+非标准安装路径可在启动守护进程前设置 `KOTLIN_HOME` 和 `ANDROID_HOME`。`KOTLIN_HOME` 下应包含 `lib/kotlin-compiler.jar` 和 `lib/kotlin-stdlib.jar`。工具缺失时返回 `COMPILE_ERROR`，用户代码尚未执行。
 
-插件为 `debug` 构建类型的每个变体分别注册任务，导出到应用模块的 `build/mobileuse/eval/<变体名>/`。配置包含本机路径。更换 SDK 或 Gradle 缓存位置后重新生成。宿主配置使用 `ScopedArtifact.CLASSES` 的 `Scope.ALL`，保存 Java、Kotlin 及依赖类副本和当前变体 APK 摘要。片段仅打包自身编译产物。更新宿主后重新导出并安装对应 APK，版本不匹配会在执行前拒绝。平台配置不依赖应用 APK。
-
-本仓库使用 JDK 21、AGP 8.11.1、Kotlin 2.1.20。API 26 通过单个缓冲区加载 DEX，多个 DEX 需要 API 27 及以上。定向验收用 `pnpm e2e android --suite eval --device "$SERIAL"`。
+片段运行时使用设备的 Android API 和应用包含的 Kotlin 标准库。调用较新 API 前需核对运行环境。API 26 使用单个 DEX 缓冲区，多个 DEX 需要 API 27 及以上。定向验收用 `pnpm e2e android --suite eval --device "$SERIAL"`。

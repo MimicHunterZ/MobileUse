@@ -46,7 +46,6 @@ public enum class ErrorCode(public val wireValue: String) {
     TAP_MISSED("TAP_MISSED"),
     NOT_DELIVERED("NOT_DELIVERED"),
     COMPILE_ERROR("COMPILE_ERROR"),
-    BUILD_MISMATCH("BUILD_MISMATCH"),
     EVAL_FAILED("EVAL_FAILED"),
     INTERNAL("INTERNAL");
 
@@ -760,14 +759,12 @@ public sealed interface EvalTarget {
 
 public data class AndroidEvalParams(
     public val dex: List<String>,
-    public val apkDigests: List<String>? = null,
     public val target: EvalTarget,
     public val thread: EvalThread
 ) {
     public fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["dex"] = JsonArray(dex.map { item -> JsonString(item) })
-        apkDigests?.let { map["apkDigests"] = JsonArray(it.map { item -> JsonString(item) }) }
         map["target"] = target.toJson()
         map["thread"] = thread.toJson()
         return JsonObject(map)
@@ -778,7 +775,6 @@ public data class AndroidEvalParams(
             val obj = JsonCodec.asObject(value, "AndroidEvalParams")
             return AndroidEvalParams(
                 dex = JsonCodec.asArray(obj.require("dex", "AndroidEvalParams"), "AndroidEvalParams.dex").items.map { item -> JsonCodec.asString(item, "AndroidEvalParams.dex[]") },
-                apkDigests = obj.entries["apkDigests"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "AndroidEvalParams.apkDigests").items.map { item -> JsonCodec.asString(item, "AndroidEvalParams.apkDigests[]") } },
                 target = EvalTarget.fromJson(obj.require("target", "AndroidEvalParams")),
                 thread = EvalThread.fromJson(obj.require("thread", "AndroidEvalParams"))
             )

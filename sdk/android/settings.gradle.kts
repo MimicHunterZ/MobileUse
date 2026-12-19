@@ -1,5 +1,4 @@
 pluginManagement {
-    includeBuild("eval-plugin")
     repositories {
         google()
         gradlePluginPortal()
