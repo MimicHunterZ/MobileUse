@@ -50,6 +50,47 @@ class _EmptyClip extends CustomClipper<Rect> {
 }
 
 void main() {
+  testWidgets('tracks widget sites by local id only when tracking is enabled', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              for (final label in ['first', 'second'])
+                ElevatedButton(onPressed: () {}, child: Text(label)),
+            ],
+          ),
+        ),
+      ),
+    );
+    final data = captureSnapshotForTest(usePoints: true, flat: true);
+    final nodes = data['nodes'] as List<Map<String, dynamic>>;
+    final sources = data['sources'] as Map<String, Object>;
+    final ids = sources['byNode'] as List<int>;
+    if (!WidgetInspectorService.instance.isWidgetCreationTracked()) {
+      expect(ids, isEmpty);
+      expect(sources['sites'], isEmpty);
+      return;
+    }
+    expect(ids.length, nodes.length);
+    final buttons = nodes.where((n) => n['simpleName'] == 'ElevatedButton');
+    final sites = sources['sites'] as List;
+    final buttonIds = buttons.map((node) => ids[node['id'] - 1]).toList();
+    expect(buttonIds, hasLength(2));
+    expect(buttonIds.first, buttonIds.last);
+    final site = sites[buttonIds.first - 1];
+    expect(site['call'], 'ElevatedButton');
+    expect(site['local'], true);
+    expect(
+      (sources['files'] as List)[site['fileIndex']],
+      endsWith('/mobileuse_flutter_test.dart'),
+    );
+    final ink = nodes.firstWhere((n) => n['simpleName'] == 'InkWell');
+    expect(sites[ids[ink['id'] - 1] - 1]['local'], false);
+  });
+
   testWidgets('a rotated empty clip remains empty', (tester) async {
     await tester.pumpWidget(
       Center(
@@ -57,16 +98,20 @@ void main() {
           angle: 0.785398,
           child: ClipRect(
             clipper: _EmptyClip(),
-            child: const SizedBox.square(key: ValueKey('empty'), dimension: 100),
+            child: const SizedBox.square(
+              key: ValueKey('empty'),
+              dimension: 100,
+            ),
           ),
         ),
       ),
     );
-    final nodes = captureSnapshotForTest(usePoints: true, flat: true);
+    final nodes =
+        captureSnapshotForTest(usePoints: true, flat: true)['nodes']
+            as List<Map<String, dynamic>>;
     final node = _findByTestId(nodes, 'empty', flat: true);
     expect(node['visibility']['kind'], 'offscreen');
   });
-
 
   testWidgets(
     'captures nested (px) and flat (pt) snapshots with semantics, visibility, and invariants',
@@ -173,8 +218,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final nested = captureSnapshotForTest(usePoints: false, flat: false);
-        final flat = captureSnapshotForTest(usePoints: true, flat: true);
+        final android = captureSnapshotForTest(usePoints: false, flat: false);
+        final ios = captureSnapshotForTest(usePoints: true, flat: true);
+        final nested = android['nodes'] as List<Map<String, dynamic>>;
+        final flat = ios['nodes'] as List<Map<String, dynamic>>;
+        expect(ios['sources'], android['sources']);
 
         expect(nested, hasLength(1));
         expect(flat.length, greaterThan(1));
@@ -346,7 +394,7 @@ void main() {
           flat: false,
         );
         final focusedField = _findByTestId(
-          focusedSnapshot,
+          focusedSnapshot['nodes'] as List<Map<String, dynamic>>,
           'editable_field',
           flat: false,
         );

@@ -169,13 +169,13 @@ func simulatorSessionGetTreeParamsValidation() async throws {
             return CapturedTree(
                 tree: UiGetTreeResult(screen: screen, generation: generation, maxLocalId: 1, roots: [], pages: [])
             ) { _ in
-                .swiftUI(.init(sourcePath: "Old.swift", line: 1, column: 1, call: "Button"))
+                .swiftUI(.init(calls: [.init(file: "Old.swift", line: 1, column: 1, call: "Button")]))
             }
         }
         return CapturedTree(
             tree: UiGetTreeResult(screen: screen, generation: generation, maxLocalId: 2, roots: [], pages: [])
         ) { id in
-            .swiftUI(.init(sourcePath: "Screen.swift", line: id, column: 7, call: "Text"))
+            .swiftUI(.init(calls: [.init(file: "Screen.swift", line: id, column: 7, call: "Text")]))
         }
     }
     defer { server.stop() }
@@ -264,6 +264,6 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     #expect(bad.error.code == .invalidArgs)
     #expect(old.error.code == .staleRef)
     let location = try JSONDecoder().decode(UiLocateResult.self, from: JSONEncoder().encode(found.result))
-    #expect(location == .swiftUI(.init(sourcePath: "Screen.swift", line: 2, column: 7, call: "Text")))
+    #expect(location == .swiftUI(.init(calls: [.init(file: "Screen.swift", line: 2, column: 7, call: "Text")])))
 }
 #endif

@@ -18,6 +18,7 @@ import {
   open,
   output,
   pm,
+  read,
   refresh,
   requireNode,
   runScenes,
@@ -127,12 +128,56 @@ function tapNode(node: RawNode) {
   const { x, y, width, height } = node.bounds;
   muse("tap", `${Math.round(x + width / 2)},${Math.round(y + height / 2)}`, ...target);
 }
+const demoLines = readFileSync(
+  new URL("../../demos/flutter/main.dart", import.meta.url),
+  "utf8",
+).split("\n");
+
+function callSite(call: string, snippet: string) {
+  const lines = demoLines.filter((line) => line.includes(snippet));
+  const [line] = lines;
+  if (!line || lines.length !== 1) throw new Error(`Expected one Dart call for ${snippet}`);
+  return expect.objectContaining({
+    file: expect.stringMatching(/\/main\.dart$/),
+    line: demoLines.indexOf(line) + 1,
+    column: line.indexOf(`${call}(`) + 1,
+    call,
+    local: true,
+  });
+}
+
 testScene("groups", async (entry) => {
   const { yaml, byClass, nodes, expand, snapshotId, snapshotPath } = await capture(entry);
   expect(yaml.match(/ProductCard @/g)).toHaveLength(2);
   expect(yaml).toMatch(/\+\d+ folded/);
   expect(byClass("ProductCard")).toHaveLength(2);
   for (const [i, card] of byClass("ProductCard").entries()) {
+    const ink = requireNode(
+      flatten([card]).find((n) => n.simpleName === "InkWell"),
+      "button InkWell",
+    );
+    const result = muse("locate", `@${ink.id}`, ...target);
+    expect(result).toMatchObject({
+      snapshotId,
+      ref: `@${ink.id}`,
+      location: { kind: "flutter", resolution: "snapshot" },
+    });
+    expect(result.location.calls.slice(0, 4)).toEqual([
+      expect.objectContaining({ call: "InkWell", depth: 0, local: false }),
+      callSite(
+        "ElevatedButton",
+        "ElevatedButton(onPressed: () {}, child: const Text('加入购物车')",
+      ),
+      callSite("Column", "Widget build(BuildContext context) => Column("),
+      callSite("ProductCard", i === 0 ? "ProductCard('键盘')" : "ProductCard('鼠标')"),
+    ]);
+    const label = oneNode(
+      flatten([card]).filter((n) => n.text === "加入购物车"),
+      "cart label",
+    );
+    expect(muse("locate", `@${label.id}`, ...target).location.calls[0]).toEqual(
+      callSite("Text", "Text('加入购物车')"),
+    );
     const entries = flatten([card]);
     expect(entries.flatMap((n) => (n.text ? [n.text] : []))).toEqual([
       i === 0 ? "键盘" : "鼠标",
@@ -161,8 +206,11 @@ testScene("groups", async (entry) => {
   expect(expand(ink.id).simpleName).toBe("InkWell");
   expect(muse("locate", found.matches[0].ref, ...target)).toMatchObject({
     snapshotId,
-    location: { kind: "unavailable" },
+    location: { kind: "flutter", resolution: "snapshot" },
   });
+  expect(readFileSync(snapshotPath, "utf8")).not.toMatch(
+    /main\.dart|creationLocation|fileIndex|byNode/,
+  );
 });
 
 testScene("form", async (entry) => {
@@ -512,19 +560,18 @@ testScene("rebuild", async (entry) => {
     nodes.filter((n) => n.text === "dual-B"),
     "second engine",
   );
-  const locate = (node: RawNode) => JSON.parse(muse.raw("locate", `@${node.id}`, ...target).stdout);
-  const mounted = { ok: true, data: { snapshotId, location: { kind: "unavailable" } } };
-  if (!ios) expect(locate(secondary)).toMatchObject(mounted);
+  const locate = (node: RawNode) => muse("locate", `@${node.id}`, ...target);
+  const before = locate(secondary);
+  expect(before).toMatchObject({
+    snapshotId,
+    location: { kind: "flutter", resolution: "snapshot" },
+  });
+  expect(before.location.calls[0]).toEqual(callSite("Text", "child: Text(scene),"));
+  const other = locate(primary);
   tapNode(primary);
-  if (!ios) {
-    await expect
-      .poll(() => locate(secondary))
-      .toMatchObject({
-        ok: false,
-        error: { code: "STALE_REF" },
-      });
-    expect(locate(primary)).toMatchObject(mounted);
-  }
+  await expect.poll(read).toContain("restarted");
+  expect(locate(secondary)).toEqual(before);
+  expect(locate(primary)).toEqual(other);
   const refresh = () => JSON.parse(muse.raw("tree", "--format", "json", ...target).stdout);
   let pending: unknown;
   await expect
@@ -536,6 +583,7 @@ testScene("rebuild", async (entry) => {
   await expect.poll(() => refresh().ok, { timeout: 20000, interval: 500 }).toBe(true);
   const next = await snapshot(entry, "rebuilt", "重建后", pending);
   expect(next.snapshotId).not.toBe(snapshotId);
+  expect(muse.error(3, "locate", `@${secondary.id}`, ...target).code).toBe("STALE_REF");
   expect(muse("apps", "-d", device).apps).toContainEqual(
     expect.objectContaining({ appId: app, pid: next.pid }),
   );

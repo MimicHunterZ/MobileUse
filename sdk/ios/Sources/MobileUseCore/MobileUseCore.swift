@@ -15,6 +15,11 @@ public enum MobileUseCore {
 }
 
 #if DEBUG
+@MainActor
+public protocol SourceLocatedHandle: NodeHandle {
+    func locate() throws -> UiLocateResult
+}
+
 package typealias GetTree = @MainActor @Sendable (UiGetTreeParams, String) async throws -> CapturedTree
 package typealias Locate = @MainActor @Sendable (Int) throws -> UiLocateResult
 

@@ -34,6 +34,10 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 引擎启动时若收到 `NOT_FOUND: Flutter snapshot channel not ready`，待首帧显示后重新采集。采集超时返回 `TIMEOUT`。同一次采集允许不同框架之间存在帧差。输入、焦点和滚动能力的判断见 [Flutter 采集规则](../../docs/architecture/flutter.md#3-dart-子树)。
 
+## 源码定位
+
+在同一设备锁和前台应用下执行 `muse tree`，再用 `muse locate @12` 查询当前引用。Android 和 iOS 模拟器都需要启用 Widget 创建追踪。关闭追踪时仍可采集树，定位返回 `unavailable`。位置取自构建时的 Dart 文件，宿主无需连接 VM Service。创建层级、框架内部控件和引擎重建行为见[源码定位](../../docs/commands/locate.md#flutter)。
+
 ## 设备验收
 
 从仓库根目录运行[设备测试](../../e2e/README.md)。测试会构建并安装所选平台的 [Flutter 示例](../../demos/flutter/)。已验证 Flutter 3.47.6、Node.js 24、ImageMagick 7。Android 需要 arm64 设备、JDK 21 和 Android SDK，Release 检查另需 `apkanalyzer` 和 `unzip`。

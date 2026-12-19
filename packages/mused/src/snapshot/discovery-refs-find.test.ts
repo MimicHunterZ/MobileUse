@@ -787,7 +787,7 @@ async function startFakeSdk(
         if (req.params?.generation !== String(captures) || req.params.localId !== 2)
           throw new RpcProtocolError("STALE_REF", "Unexpected generation/local id");
         if (backgroundOnLocate) rpc.sendEvent(SdkMethod.SESSION_FOREGROUND, { foreground: false });
-        return { kind: "xml", resource: "test:layout/demo" };
+        return { kind: "xml", resolution: "live", resource: "test:layout/demo" };
       }
       if (req.method === SdkMethod.UI_GET_TREE) {
         captures++;
@@ -1035,7 +1035,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     await expect(locate(4)).resolves.toEqual({
       ref: "@4",
       snapshotId: latest.snapshotId,
-      location: { kind: "xml", resource: "test:layout/demo" },
+      location: { kind: "xml", resolution: "live", resource: "test:layout/demo" },
     });
     expect(sdkA.captures).toBe(2);
   });

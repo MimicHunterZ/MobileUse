@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import 'src/widget_sources.dart';
+
 const _channel = OptionalMethodChannel('io.github.mimichunterz.mobileuse/tree');
 
 abstract final class MobileUseFlutter {
@@ -91,12 +93,12 @@ int? _platformViewId(RenderObject? renderObject) => switch (renderObject) {
 };
 
 @visibleForTesting
-List<Map<String, dynamic>> captureSnapshotForTest({
+Map<String, dynamic> captureSnapshotForTest({
   required bool usePoints,
   required bool flat,
 }) => _capture(usePoints: usePoints, flat: flat);
 
-List<_Node> _capture({required bool usePoints, required bool flat}) {
+Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
   final binding = WidgetsBinding.instance;
   final view = binding.platformDispatcher.views.single;
   final scale = view.devicePixelRatio;
@@ -109,6 +111,7 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
   };
 
   final roots = <_Node>[];
+  final widgets = <Widget>[];
   final boxes = <RenderObject, _Node>{};
   final absorbers = <RenderObject, List<(RenderAbsorbPointer, _Node)>>{};
   final sources = <SemanticsNode>{};
@@ -120,6 +123,7 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
   var contents = 0;
   void visit(Element e, _Node? parent, Rect clip, bool hidden, _Node? control) {
     final w = e.widget;
+    widgets.add(w);
     final r = e is RenderObjectElement ? e.renderObject : null;
     if (w is Offstage && w.offstage) hidden = true;
     if (w is Opacity && w.opacity == 0) hidden = true;
@@ -405,5 +409,5 @@ List<_Node> _capture({required bool usePoints, required bool flat}) {
       'inferred': inferred,
     };
   }
-  return roots;
+  return {'nodes': roots, 'sources': WidgetSources().collect(widgets)};
 }

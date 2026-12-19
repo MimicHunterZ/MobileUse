@@ -18,7 +18,11 @@ function sites(s: Session, capture: ReturnType<Session["capture"]>, text: string
 }
 
 function swiftUI(name: string, line: number, column: number, call: string) {
-  return { kind: "swiftUI", sourcePath: `Sources/Host/${name}.swift`, line, column, call };
+  return {
+    kind: "swiftUI",
+    resolution: "snapshot",
+    calls: [{ file: `Sources/Host/${name}.swift`, line, column, call }],
+  };
 }
 
 test("locates a view declared directly in a WindowGroup", async () => {
@@ -99,6 +103,7 @@ test("returns original Storyboard and XIB opening lines only for marked objects"
     assert.equal(locate(s, capture.view, invalid).kind, "unavailable");
     const ib = (sourcePath: string, line: number, objectId: string) => ({
       kind: "interfaceBuilder",
+      resolution: "live",
       sourcePath,
       line,
       objectId,
@@ -123,6 +128,7 @@ test("symbolicates the UIKit constructor, not the later title setter", async () 
       const { view, tag } = s.capture(false);
       const site = locate(s, view, tag("save"));
       assert.equal(site.kind, "uiKit", JSON.stringify(site));
+      assert.equal(site.resolution, "live");
       assert(
         site.calls[0].sourcePath.endsWith("/Host.swift") && site.calls[0].line === 27,
         JSON.stringify(site),

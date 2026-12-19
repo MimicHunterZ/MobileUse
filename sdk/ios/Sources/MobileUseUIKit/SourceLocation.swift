@@ -7,11 +7,11 @@ import SwiftUI
 import UIKit
 
 private struct SourceKey: EnvironmentKey {
-    static let defaultValue: SwiftUILocation? = nil
+    static let defaultValue: SwiftUICallSite? = nil
 }
 
 extension EnvironmentValues {
-    var mobileUseSource: SwiftUILocation? {
+    var mobileUseSource: SwiftUICallSite? {
         get { self[SourceKey.self] }
         set { self[SourceKey.self] = newValue }
     }
@@ -21,7 +21,7 @@ public extension MobileUseUIKit {
     static func markSource<Content: View>(
         _ content: Content, file: String, line: Int, column: Int, call: String
     ) -> some View {
-        let source = SwiftUILocation(sourcePath: file, line: line, column: column, call: call)
+        let source = SwiftUICallSite(file: file, line: line, column: column, call: call)
         return content.environment(\.mobileUseSource, source)
     }
 
@@ -49,12 +49,12 @@ extension MobileUseUIKit {
         guard UIApplication.shared.applicationState == .active else {
             throw CaptureError(.appNotForeground, "App is not active")
         }
-        guard let object else { throw CaptureError(.staleRef, "Object released") }
-        if let handle = object as? any NodeHandle {
-            guard handle.isAlive else { throw CaptureError(.staleRef, "Detached host") }
-            if let swiftUI = handle as? SwiftUINodeHandle, let source = swiftUI.source {
-                return .swiftUI(source)
-            }
+        guard let object else { return .unavailable(.init(reason: "Object released")) }
+        if let handle = object as? any SourceLocatedHandle {
+            return try handle.locate()
+        }
+        if let handle = object as? any NodeHandle, !handle.isAlive {
+            return .unavailable(.init(reason: "Node detached"))
         }
         guard let view = object as? UIView else {
             return .unavailable(.init(reason: "No recorded source for this node"))

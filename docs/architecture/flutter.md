@@ -29,7 +29,7 @@ sequenceDiagram
     D->>K: ready
     P->>K: 检查所属引擎的就绪状态
     P->>D: snapshot
-    D-->>P: 已挂载 Element 树的 JSON 字符串
+    D-->>P: 当前引擎的节点与创建位置表
 ```
 
 [原生插件](../../sdk/flutter/mobileuse_flutter/android/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt) 在解绑时移除处理器并重置 `ready`。Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 等待 `BindingBase.debugBindingType()` 非空，检查间隔从 16 ms 逐次翻倍至 1024 ms，之后保持该间隔。慢启动不会因固定的等待上限漏注册。
@@ -73,11 +73,17 @@ sequenceDiagram
 
 Android 和 iOS 统一保留完整的 `bounds`。普通节点部分露出时，Dart 也通过 `ext.clipRect` 传递裁剪。宿主将其映射到屏幕，与原生视口及节点边界求交，把有效范围写入 `ext.touch.clip`。合并后移除局部裁剪，`mused` 只对 pt 记录换算一次。引用点击直接复用[统一选点](ui-input.md#选点和坐标)及宿主输入后端。
 
+### Widget 创建位置
+
+[位置采集器](../../sdk/flutter/mobileuse_flutter/lib/src/widget_sources.dart)在同一次同步采集内通过 Inspector 的诊断序列化委托批量读取创建位置。未启用创建追踪时位置表为空。每个引擎单独对文件和调用位置去重，节点按前序编号关联位置，位置编号 0 表示该节点自身缺少位置。Android 的嵌套节点和 iOS 的扁平节点共用这一规则。
+
+两端解码时校验表内索引及节点对应关系，在节点重新编号前记录父子关系。虚拟句柄共享本次采集的位置表，按需沿父链组装[调用位置](../commands/locate.md#flutter)。查询不访问 Dart，宿主解绑不会丢失已保存的位置。重新采集或断开连接后旧引用失效。位置表保留在 SDK，普通树和落盘文件不包含此表。
+
 ## 4. Android 回填
 
 [FlutterProvider](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterProvider.kt) 使用[通用异步回填机制](ui-snapshot.md#异步子树与失败处理)。挂载节点保留 `origin: "view"`，Dart 后代使用 `origin: "flutter"`。
 
-1. 记录 `FlutterView`、当前引擎、宿主变换与裁剪上下文，通过 `ctx.deferReply` 立即发出 `snapshot`。回包在请求仍活跃时于 `Dispatchers.Default` 解码为 `List<RawNode>`，取消后的迟到回包在解码前丢弃。
+1. 记录 `FlutterView`、当前引擎、宿主变换与裁剪上下文，通过 `ctx.deferReply` 立即发出 `snapshot`。回包在请求仍活跃时于 `Dispatchers.Default` 解码节点树和位置表，取消后的迟到回包在解码前丢弃。
 2. 回到主线程，检查采集仍有效、宿主仍挂载且引擎对象未更换。先为所有 Dart 节点分配 SDK 本地编号，再改写节点编号和 `visibility.byId`，允许遮挡者位于遍历顺序的后方。
 3. `ViewGeometry.map` 将局部物理像素映射到屏幕。保留 Dart 的隐藏状态，其他有效矩形优先应用宿主裁剪、透明度和遮挡关系。
 4. 将 Dart 节点的裁剪区域映射到屏幕，与 Android 宿主裁剪区取交集。用这个交集判断原生后代移出视口的方向，再与挂载点布局矩形相交，得到原生子树的有效裁剪区。回填写入完整布局坐标，移除通道内部的 `ext.clipRect`。

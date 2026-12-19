@@ -46,7 +46,7 @@ flowchart TB
 
 [ADR 0013](adr/0013-snapshot-target-resolution.md) 将框架责任限定在采集几何事实。操作时，`InputRouter` 通过 [TargetResolver](../packages/mused/src/input/target-resolver.ts) 获取目标几何，结合设备约束统一选点，再交给设备后端。当前注入的 `SnapshotResolver` 从完整快照解析引用。双击、长按、滑动和拖动复用点击的定位入口，显式坐标绕过引用解析。按引用输入无需额外 SDK 定位请求。滚动或重排后，Agent 需要最新位置时主动完整采集并取得新引用。实时定位另见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。
 
-操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，[源码定位](commands/locate.md)的分级策略和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。原生热执行与预览仍为[提案](adr/0010-native-hot-execution-over-script-preview.md)。
+操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，[源码定位](commands/locate.md)的证据来源与引用有效期见 [ADR 0015](adr/0015-source-location-evidence.md)，分级策略和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。原生热执行与预览仍为[提案](adr/0010-native-hot-execution-over-script-preview.md)。
 
 ## 2. 模块边界与工作区
 

@@ -261,6 +261,7 @@ export const LocateResultSchema = Type.Object(
       Type.Object(
         {
           kind: Type.Literal("uiKit"),
+          resolution: Type.Literal("live"),
           calls: Type.Array(
             Type.Object(
               {

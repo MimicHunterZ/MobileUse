@@ -242,7 +242,13 @@ testScene("dual", async (entry) => {
   const events = read();
   const downs = events.filter((e) => e.includes(" ")).map((e) => e.split(" "));
   expect(downs.map((e) => e[0])).toEqual(Array.from("ABABAAC", (name) => `dual-${name}`));
-  expect(events.filter((e) => !e.includes(" "))).toEqual(["dual-A", "dual-B", "dual-A", "dual-C"]);
+  expect(events.filter((e) => !e.includes(" "))).toEqual([
+    "dual-A",
+    "dual-B",
+    "restarted",
+    "dual-A",
+    "dual-C",
+  ]);
   for (const i of [0, 1, 6]) expect(downs[i]?.slice(1, 3)).toEqual(["0", "1"]);
   for (const entry of downs.slice(2, 4)) {
     expect(Math.abs(Number(entry[3]) * scale - x)).toBeLessThan(1);

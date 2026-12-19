@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
+import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
@@ -58,8 +59,12 @@ internal class ComposeNodeHandle(host: View, layout: LayoutInfo) : SourceLocated
     private val id = layout.semanticsId
     override val target: View? get() = ref.get()
 
-    override fun locate(checkActive: () -> Unit) = layoutRef.get()?.let { layout -> target?.let { host -> ComposeSourceLookup.locate(host, layout, checkActive) } }
-        ?: LocationUnavailable("Compose layout detached")
+    override fun locate(checkActive: () -> Unit): UiLocateResult {
+        val layout = layoutRef.get()
+        val host = target
+        if (layout == null || host == null || !isAlive()) return LocationUnavailable("Compose layout detached")
+        return ComposeSourceLookup.locate(host, layout, checkActive)
+    }
 
     override fun isAlive(): Boolean {
         val layout = layoutRef.get() ?: return false

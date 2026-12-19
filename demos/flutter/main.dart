@@ -458,8 +458,10 @@ Widget page(String scene) {
             ),
           ),
           ElevatedButton(
-            onPressed: () {
-              if (scene == 'dual-A') channel.invokeMethod<void>('restart');
+            onPressed: () async {
+              if (scene != 'dual-A') return;
+              await channel.invokeMethod<void>('restart');
+              record('restarted');
             },
             child: Text(scene),
           ),

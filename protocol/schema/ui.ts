@@ -385,14 +385,44 @@ const iosPath = (suffix: string) =>
     pattern: `^(?:(?!\\.{1,2}/)[^/\\\\\\x00-\\x1f]+/)*[^/\\\\\\x00-\\x1f]+\\.${suffix}$`,
   });
 
+export const SwiftUICallSiteSchema = Type.Object(
+  { file: iosPath("swift"), line, column: line, call: name },
+  { $id: "SwiftUICallSite", ...strict },
+);
+
+const flutterSite = { line, column: line, call: name, local: Type.Boolean() };
+export const FlutterCallSiteSchema = Type.Object(
+  { file: name, ...flutterSite, depth: Type.Integer({ minimum: 0 }) },
+  { $id: "FlutterCallSite", ...strict },
+);
+
+// Engine-local channel data, consumed before the SDK publishes the tree.
+export const FlutterSourceSiteSchema = Type.Object(
+  { fileIndex: Type.Integer({ minimum: 0 }), ...flutterSite },
+  { $id: "FlutterSourceSite", ...strict },
+);
+export const FlutterSourceTableSchema = Type.Object(
+  {
+    files: Type.Array(name),
+    sites: Type.Array(FlutterSourceSiteSchema),
+    byNode: Type.Array(Type.Integer({ minimum: 0 })),
+  },
+  { $id: "FlutterSourceTable", ...strict },
+);
+
 export const sharedLocationSchemas = [
   Type.Object(
-    { kind: Type.Literal("compose"), calls: Type.Array(ComposeCallSiteSchema, { minItems: 1 }) },
+    {
+      kind: Type.Literal("compose"),
+      resolution: Type.Literal("live"),
+      calls: Type.Array(ComposeCallSiteSchema, { minItems: 1 }),
+    },
     { $id: "ComposeLocation", ...strict },
   ),
   Type.Object(
     {
       kind: Type.Literal("xml"),
+      resolution: Type.Literal("live"),
       resource: name,
       apkPath: Type.Optional(name),
       candidateLine: Type.Optional(line),
@@ -402,6 +432,7 @@ export const sharedLocationSchemas = [
   Type.Object(
     {
       kind: Type.Literal("xmlSource"),
+      resolution: Type.Literal("live"),
       resource: name,
       origin: XmlSourceOriginSchema,
       owner: name,
@@ -417,16 +448,23 @@ export const sharedLocationSchemas = [
   Type.Object(
     {
       kind: Type.Literal("swiftUI"),
-      sourcePath: iosPath("swift"),
-      line,
-      column: line,
-      call: name,
+      resolution: Type.Literal("snapshot"),
+      calls: Type.Array(SwiftUICallSiteSchema, { minItems: 1 }),
     },
     { $id: "SwiftUILocation", ...strict },
   ),
   Type.Object(
     {
+      kind: Type.Literal("flutter"),
+      resolution: Type.Literal("snapshot"),
+      calls: Type.Array(FlutterCallSiteSchema, { minItems: 1 }),
+    },
+    { $id: "FlutterLocation", ...strict },
+  ),
+  Type.Object(
+    {
       kind: Type.Literal("interfaceBuilder"),
+      resolution: Type.Literal("live"),
       sourcePath: iosPath("(?:storyboard|xib)"),
       line,
       objectId: name,
@@ -445,6 +483,7 @@ export const UiLocateResultSchema = Type.Union(
     Type.Object(
       {
         kind: Type.Literal("uiKitStack"),
+        resolution: Type.Literal("live"),
         addresses: Type.Array(Type.String({ pattern: "^0x[0-9a-f]{1,16}$" }), { minItems: 1 }),
       },
       { $id: "UIKitCreationStack", ...strict },

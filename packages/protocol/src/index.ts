@@ -68,6 +68,18 @@ export function checkSchema<T>(schema: TSchema, value: unknown): value is T {
 
 export function isUiLocateResult(value: unknown): value is UiLocateResult {
   if (!checkSchema<UiLocateResult>(UiLocateResultSchema, value)) return false;
+  if (value.kind === "flutter") {
+    let previous = -1;
+    for (const site of value.calls) {
+      if (
+        !Number.isSafeInteger(site.depth) ||
+        site.depth <= previous ||
+        (site.depth > 0 && !site.local)
+      )
+        return false;
+      previous = site.depth;
+    }
+  }
   if (value.kind !== "xmlSource") return true;
   const { origin, owner, resource, sourcePath } = value;
   const layout = sourcePath.slice(sourcePath.lastIndexOf("/") + 1, -4);

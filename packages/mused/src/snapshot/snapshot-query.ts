@@ -115,6 +115,7 @@ export class SnapshotQuery {
       const ios = app.hello.sdk.platform === "ios";
       if (
         result.kind !== "unavailable" &&
+        result.kind !== "flutter" &&
         ios !==
           (result.kind === "swiftUI" ||
             result.kind === "interfaceBuilder" ||

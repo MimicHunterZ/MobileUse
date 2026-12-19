@@ -686,6 +686,124 @@ public data class ComposeCallSite(
     }
 }
 
+public data class FlutterCallSite(
+    public val file: String,
+    public val line: Int,
+    public val column: Int,
+    public val call: String,
+    public val local: Boolean,
+    public val depth: Int
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["file"] = JsonString(file)
+        map["line"] = JsonNumber.of(line)
+        map["column"] = JsonNumber.of(column)
+        map["call"] = JsonString(call)
+        map["local"] = JsonBool(local)
+        map["depth"] = JsonNumber.of(depth)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): FlutterCallSite {
+            val obj = JsonCodec.asObject(value, "FlutterCallSite")
+            return FlutterCallSite(
+                file = JsonCodec.asString(obj.require("file", "FlutterCallSite"), "FlutterCallSite.file"),
+                line = JsonCodec.asInt(obj.require("line", "FlutterCallSite"), "FlutterCallSite.line"),
+                column = JsonCodec.asInt(obj.require("column", "FlutterCallSite"), "FlutterCallSite.column"),
+                call = JsonCodec.asString(obj.require("call", "FlutterCallSite"), "FlutterCallSite.call"),
+                local = JsonCodec.asBoolean(obj.require("local", "FlutterCallSite"), "FlutterCallSite.local"),
+                depth = JsonCodec.asInt(obj.require("depth", "FlutterCallSite"), "FlutterCallSite.depth")
+            )
+        }
+    }
+}
+
+public data class FlutterSourceSite(
+    public val fileIndex: Int,
+    public val line: Int,
+    public val column: Int,
+    public val call: String,
+    public val local: Boolean
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["fileIndex"] = JsonNumber.of(fileIndex)
+        map["line"] = JsonNumber.of(line)
+        map["column"] = JsonNumber.of(column)
+        map["call"] = JsonString(call)
+        map["local"] = JsonBool(local)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): FlutterSourceSite {
+            val obj = JsonCodec.asObject(value, "FlutterSourceSite")
+            return FlutterSourceSite(
+                fileIndex = JsonCodec.asInt(obj.require("fileIndex", "FlutterSourceSite"), "FlutterSourceSite.fileIndex"),
+                line = JsonCodec.asInt(obj.require("line", "FlutterSourceSite"), "FlutterSourceSite.line"),
+                column = JsonCodec.asInt(obj.require("column", "FlutterSourceSite"), "FlutterSourceSite.column"),
+                call = JsonCodec.asString(obj.require("call", "FlutterSourceSite"), "FlutterSourceSite.call"),
+                local = JsonCodec.asBoolean(obj.require("local", "FlutterSourceSite"), "FlutterSourceSite.local")
+            )
+        }
+    }
+}
+
+public data class FlutterSourceTable(
+    public val files: List<String>,
+    public val sites: List<FlutterSourceSite>,
+    public val byNode: List<Int>
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["files"] = JsonArray(files.map { item -> JsonString(item) })
+        map["sites"] = JsonArray(sites.map { item -> item.toJson() })
+        map["byNode"] = JsonArray(byNode.map { item -> JsonNumber.of(item) })
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): FlutterSourceTable {
+            val obj = JsonCodec.asObject(value, "FlutterSourceTable")
+            return FlutterSourceTable(
+                files = JsonCodec.asArray(obj.require("files", "FlutterSourceTable"), "FlutterSourceTable.files").items.map { item -> JsonCodec.asString(item, "FlutterSourceTable.files[]") },
+                sites = JsonCodec.asArray(obj.require("sites", "FlutterSourceTable"), "FlutterSourceTable.sites").items.map { item -> FlutterSourceSite.fromJson(item) },
+                byNode = JsonCodec.asArray(obj.require("byNode", "FlutterSourceTable"), "FlutterSourceTable.byNode").items.map { item -> JsonCodec.asInt(item, "FlutterSourceTable.byNode[]") }
+            )
+        }
+    }
+}
+
+public data class SwiftUICallSite(
+    public val file: String,
+    public val line: Int,
+    public val column: Int,
+    public val call: String
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["file"] = JsonString(file)
+        map["line"] = JsonNumber.of(line)
+        map["column"] = JsonNumber.of(column)
+        map["call"] = JsonString(call)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): SwiftUICallSite {
+            val obj = JsonCodec.asObject(value, "SwiftUICallSite")
+            return SwiftUICallSite(
+                file = JsonCodec.asString(obj.require("file", "SwiftUICallSite"), "SwiftUICallSite.file"),
+                line = JsonCodec.asInt(obj.require("line", "SwiftUICallSite"), "SwiftUICallSite.line"),
+                column = JsonCodec.asInt(obj.require("column", "SwiftUICallSite"), "SwiftUICallSite.column"),
+                call = JsonCodec.asString(obj.require("call", "SwiftUICallSite"), "SwiftUICallSite.call")
+            )
+        }
+    }
+}
+
 public data class UiLocateParams(
     public val generation: String,
     public val localId: Int
@@ -727,9 +845,11 @@ public data class ComposeLocation(
     public val calls: List<ComposeCallSite>
 ) : UiLocateResult {
     public val kind: String = "compose"
+    public val resolution: String = "live"
     public override fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("compose")
+        map["resolution"] = JsonString("live")
         map["calls"] = JsonArray(calls.map { item -> item.toJson() })
         return JsonObject(map)
     }
@@ -740,6 +860,10 @@ public data class ComposeLocation(
             val actualKind = JsonCodec.asString(obj.require("kind", "ComposeLocation"), "ComposeLocation.kind")
             if (actualKind != "compose") {
                 throw ProtocolDecodeException("Expected ComposeLocation.kind == 'compose', got '$actualKind'")
+            }
+            val actualResolution = JsonCodec.asString(obj.require("resolution", "ComposeLocation"), "ComposeLocation.resolution")
+            if (actualResolution != "live") {
+                throw ProtocolDecodeException("Expected ComposeLocation.resolution == 'live', got '$actualResolution'")
             }
             return ComposeLocation(
                 calls = JsonCodec.asArray(obj.require("calls", "ComposeLocation"), "ComposeLocation.calls").items.map { item -> ComposeCallSite.fromJson(item) }
@@ -754,9 +878,11 @@ public data class XmlLocation(
     public val candidateLine: Int? = null
 ) : UiLocateResult {
     public val kind: String = "xml"
+    public val resolution: String = "live"
     public override fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("xml")
+        map["resolution"] = JsonString("live")
         map["resource"] = JsonString(resource)
         apkPath?.let { map["apkPath"] = JsonString(it) }
         candidateLine?.let { map["candidateLine"] = JsonNumber.of(it) }
@@ -769,6 +895,10 @@ public data class XmlLocation(
             val actualKind = JsonCodec.asString(obj.require("kind", "XmlLocation"), "XmlLocation.kind")
             if (actualKind != "xml") {
                 throw ProtocolDecodeException("Expected XmlLocation.kind == 'xml', got '$actualKind'")
+            }
+            val actualResolution = JsonCodec.asString(obj.require("resolution", "XmlLocation"), "XmlLocation.resolution")
+            if (actualResolution != "live") {
+                throw ProtocolDecodeException("Expected XmlLocation.resolution == 'live', got '$actualResolution'")
             }
             return XmlLocation(
                 resource = JsonCodec.asString(obj.require("resource", "XmlLocation"), "XmlLocation.resource"),
@@ -787,9 +917,11 @@ public data class XmlSourceLocation(
     public val line: Int
 ) : UiLocateResult {
     public val kind: String = "xmlSource"
+    public val resolution: String = "live"
     public override fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("xmlSource")
+        map["resolution"] = JsonString("live")
         map["resource"] = JsonString(resource)
         map["origin"] = origin.toJson()
         map["owner"] = JsonString(owner)
@@ -805,6 +937,10 @@ public data class XmlSourceLocation(
             if (actualKind != "xmlSource") {
                 throw ProtocolDecodeException("Expected XmlSourceLocation.kind == 'xmlSource', got '$actualKind'")
             }
+            val actualResolution = JsonCodec.asString(obj.require("resolution", "XmlSourceLocation"), "XmlSourceLocation.resolution")
+            if (actualResolution != "live") {
+                throw ProtocolDecodeException("Expected XmlSourceLocation.resolution == 'live', got '$actualResolution'")
+            }
             return XmlSourceLocation(
                 resource = JsonCodec.asString(obj.require("resource", "XmlSourceLocation"), "XmlSourceLocation.resource"),
                 origin = XmlSourceOrigin.fromJson(obj.require("origin", "XmlSourceLocation")),
@@ -817,19 +953,15 @@ public data class XmlSourceLocation(
 }
 
 public data class SwiftUILocation(
-    public val sourcePath: String,
-    public val line: Int,
-    public val column: Int,
-    public val call: String
+    public val calls: List<SwiftUICallSite>
 ) : UiLocateResult {
     public val kind: String = "swiftUI"
+    public val resolution: String = "snapshot"
     public override fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("swiftUI")
-        map["sourcePath"] = JsonString(sourcePath)
-        map["line"] = JsonNumber.of(line)
-        map["column"] = JsonNumber.of(column)
-        map["call"] = JsonString(call)
+        map["resolution"] = JsonString("snapshot")
+        map["calls"] = JsonArray(calls.map { item -> item.toJson() })
         return JsonObject(map)
     }
 
@@ -840,11 +972,43 @@ public data class SwiftUILocation(
             if (actualKind != "swiftUI") {
                 throw ProtocolDecodeException("Expected SwiftUILocation.kind == 'swiftUI', got '$actualKind'")
             }
+            val actualResolution = JsonCodec.asString(obj.require("resolution", "SwiftUILocation"), "SwiftUILocation.resolution")
+            if (actualResolution != "snapshot") {
+                throw ProtocolDecodeException("Expected SwiftUILocation.resolution == 'snapshot', got '$actualResolution'")
+            }
             return SwiftUILocation(
-                sourcePath = JsonCodec.asString(obj.require("sourcePath", "SwiftUILocation"), "SwiftUILocation.sourcePath"),
-                line = JsonCodec.asInt(obj.require("line", "SwiftUILocation"), "SwiftUILocation.line"),
-                column = JsonCodec.asInt(obj.require("column", "SwiftUILocation"), "SwiftUILocation.column"),
-                call = JsonCodec.asString(obj.require("call", "SwiftUILocation"), "SwiftUILocation.call")
+                calls = JsonCodec.asArray(obj.require("calls", "SwiftUILocation"), "SwiftUILocation.calls").items.map { item -> SwiftUICallSite.fromJson(item) }
+            )
+        }
+    }
+}
+
+public data class FlutterLocation(
+    public val calls: List<FlutterCallSite>
+) : UiLocateResult {
+    public val kind: String = "flutter"
+    public val resolution: String = "snapshot"
+    public override fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["kind"] = JsonString("flutter")
+        map["resolution"] = JsonString("snapshot")
+        map["calls"] = JsonArray(calls.map { item -> item.toJson() })
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): FlutterLocation {
+            val obj = JsonCodec.asObject(value, "FlutterLocation")
+            val actualKind = JsonCodec.asString(obj.require("kind", "FlutterLocation"), "FlutterLocation.kind")
+            if (actualKind != "flutter") {
+                throw ProtocolDecodeException("Expected FlutterLocation.kind == 'flutter', got '$actualKind'")
+            }
+            val actualResolution = JsonCodec.asString(obj.require("resolution", "FlutterLocation"), "FlutterLocation.resolution")
+            if (actualResolution != "snapshot") {
+                throw ProtocolDecodeException("Expected FlutterLocation.resolution == 'snapshot', got '$actualResolution'")
+            }
+            return FlutterLocation(
+                calls = JsonCodec.asArray(obj.require("calls", "FlutterLocation"), "FlutterLocation.calls").items.map { item -> FlutterCallSite.fromJson(item) }
             )
         }
     }
@@ -856,9 +1020,11 @@ public data class InterfaceBuilderLocation(
     public val objectId: String
 ) : UiLocateResult {
     public val kind: String = "interfaceBuilder"
+    public val resolution: String = "live"
     public override fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("interfaceBuilder")
+        map["resolution"] = JsonString("live")
         map["sourcePath"] = JsonString(sourcePath)
         map["line"] = JsonNumber.of(line)
         map["objectId"] = JsonString(objectId)
@@ -871,6 +1037,10 @@ public data class InterfaceBuilderLocation(
             val actualKind = JsonCodec.asString(obj.require("kind", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.kind")
             if (actualKind != "interfaceBuilder") {
                 throw ProtocolDecodeException("Expected InterfaceBuilderLocation.kind == 'interfaceBuilder', got '$actualKind'")
+            }
+            val actualResolution = JsonCodec.asString(obj.require("resolution", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.resolution")
+            if (actualResolution != "live") {
+                throw ProtocolDecodeException("Expected InterfaceBuilderLocation.resolution == 'live', got '$actualResolution'")
             }
             return InterfaceBuilderLocation(
                 sourcePath = JsonCodec.asString(obj.require("sourcePath", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.sourcePath"),
@@ -910,9 +1080,11 @@ public data class UIKitCreationStack(
     public val addresses: List<String>
 ) : UiLocateResult {
     public val kind: String = "uiKitStack"
+    public val resolution: String = "live"
     public override fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("uiKitStack")
+        map["resolution"] = JsonString("live")
         map["addresses"] = JsonArray(addresses.map { item -> JsonString(item) })
         return JsonObject(map)
     }
@@ -923,6 +1095,10 @@ public data class UIKitCreationStack(
             val actualKind = JsonCodec.asString(obj.require("kind", "UIKitCreationStack"), "UIKitCreationStack.kind")
             if (actualKind != "uiKitStack") {
                 throw ProtocolDecodeException("Expected UIKitCreationStack.kind == 'uiKitStack', got '$actualKind'")
+            }
+            val actualResolution = JsonCodec.asString(obj.require("resolution", "UIKitCreationStack"), "UIKitCreationStack.resolution")
+            if (actualResolution != "live") {
+                throw ProtocolDecodeException("Expected UIKitCreationStack.resolution == 'live', got '$actualResolution'")
             }
             return UIKitCreationStack(
                 addresses = JsonCodec.asArray(obj.require("addresses", "UIKitCreationStack"), "UIKitCreationStack.addresses").items.map { item -> JsonCodec.asString(item, "UIKitCreationStack.addresses[]") }
@@ -942,6 +1118,7 @@ public sealed interface UiLocateResult {
                 "xml" -> XmlLocation.fromJson(obj)
                 "xmlSource" -> XmlSourceLocation.fromJson(obj)
                 "swiftUI" -> SwiftUILocation.fromJson(obj)
+                "flutter" -> FlutterLocation.fromJson(obj)
                 "interfaceBuilder" -> InterfaceBuilderLocation.fromJson(obj)
                 "unavailable" -> LocationUnavailable.fromJson(obj)
                 "uiKitStack" -> UIKitCreationStack.fromJson(obj)

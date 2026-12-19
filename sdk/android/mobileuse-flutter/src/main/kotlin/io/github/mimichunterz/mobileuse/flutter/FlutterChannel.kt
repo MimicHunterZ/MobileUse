@@ -4,7 +4,12 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
-import io.github.mimichunterz.mobileuse.protocol.JsonArray
+import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
+import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
+import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
+import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
+import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
+import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
 import io.github.mimichunterz.mobileuse.protocol.JsonCodec
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 
@@ -31,5 +36,54 @@ internal fun sendTreeRequest(
     })
 }
 
-internal fun decodeTree(json: String): List<RawNode> =
-    (JsonCodec.parse(json) as JsonArray).items.map(RawNode::fromJson)
+internal class FlutterSources(private val table: FlutterSourceTable, roots: List<RawNode>) {
+    private val parents = IntArray(table.byNode.size)
+
+    init {
+        if (table.files.any { it.isEmpty() } || table.sites.any {
+                it.fileIndex !in table.files.indices || it.line <= 0 || it.column <= 0 || it.call.isEmpty()
+            } || table.byNode.any { it !in 0..table.sites.size } ||
+            (table.byNode.isEmpty() && (table.sites.isNotEmpty() || table.files.isNotEmpty()))
+        ) throw ProtocolDecodeException("Invalid Flutter source table")
+        var count = 0
+        fun visit(node: RawNode, parent: Int) {
+            if (node.id != ++count) throw ProtocolDecodeException("Unexpected Flutter node id: ${node.id}")
+            if (parents.isNotEmpty()) {
+                if (count > parents.size) throw ProtocolDecodeException("Missing Flutter source entry")
+                parents[count - 1] = parent
+            }
+            node.children?.forEach { visit(it, node.id) }
+        }
+        roots.forEach { visit(it, 0) }
+        if (parents.isNotEmpty() && count != parents.size) throw ProtocolDecodeException("Extra Flutter source entry")
+    }
+
+    fun locate(id: Int, checkActive: () -> Unit): UiLocateResult {
+        if (parents.isEmpty()) return LocationUnavailable("Flutter widget creation tracking is disabled")
+        val calls = mutableListOf<FlutterCallSite>()
+        var current = id
+        var depth = 0
+        while (current > 0) {
+            checkActive()
+            val index = table.byNode[current - 1]
+            if (index > 0) {
+                val site = table.sites[index - 1]
+                if (depth == 0 || site.local) {
+                    calls.add(FlutterCallSite(table.files[site.fileIndex], site.line, site.column, site.call, site.local, depth))
+                }
+            }
+            current = parents[current - 1]
+            depth++
+        }
+        return if (calls.isEmpty()) LocationUnavailable("No Flutter creation location") else FlutterLocation(calls)
+    }
+}
+
+internal data class FlutterSnapshot(val roots: List<RawNode>, val sources: FlutterSources)
+
+internal fun decodeTree(json: String): FlutterSnapshot {
+    val payload = JsonCodec.asObject(JsonCodec.parse(json), "Flutter snapshot")
+    val roots = JsonCodec.asArray(payload.require("nodes", "Flutter snapshot"), "nodes").items.map(RawNode::fromJson)
+    val table = FlutterSourceTable.fromJson(payload.require("sources", "Flutter snapshot"))
+    return FlutterSnapshot(roots, FlutterSources(table, roots))
+}

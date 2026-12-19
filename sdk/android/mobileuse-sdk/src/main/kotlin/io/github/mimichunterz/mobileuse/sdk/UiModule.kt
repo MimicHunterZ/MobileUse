@@ -64,11 +64,14 @@ internal class UiModule : MobileUseModule {
                     }
                     val registry = ctx.registry
                     if (!registry.hasSnapshot || query.generation != registry.generation.toString()) stale()
-                    val target = registry.resolve(query.localId) ?: stale()
-                    if (target is NodeHandle && !target.isAlive()) stale()
-                    when (target) {
+                    when (val target = registry.resolve(query.localId)) {
+                        null -> LocationUnavailable("Object released")
                         is SourceLocatedHandle -> target.locate(checkActive)
-                        is View -> if (target.isAttachedToWindow) locateXml(target, checkActive) else stale()
+                        is NodeHandle -> LocationUnavailable(
+                            if (target.isAlive()) "No recorded source for this node" else "Node detached",
+                        )
+                        is View -> if (target.isAttachedToWindow) locateXml(target, checkActive)
+                            else LocationUnavailable("View detached")
                         else -> LocationUnavailable("This node has no supported Android source location")
                     }.also { checkActive() }
                 }.toJson()
@@ -227,7 +230,7 @@ internal class UiModule : MobileUseModule {
     }
 
     private companion object {
-        private fun stale(): Nothing = throw MobileUseException(ErrorCode.STALE_REF, "Snapshot generation or live node changed; run tree again")
+        private fun stale(): Nothing = throw MobileUseException(ErrorCode.STALE_REF, "Snapshot expired; run tree again")
         private const val GET_TREE = ProtocolMethods.UI_GET_TREE_METHOD
     }
 }

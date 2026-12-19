@@ -50,7 +50,7 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 | `muse unlock [--force]` | 释放指定锁，`--force` 按设备强制解锁。两者都会取消该锁下的应用发现等待和输入，已发出的采集请求继续执行 |
 | `muse locks` | 列出所有设备的锁状态、持有者备注、获取时间与剩余时间 |
 | `muse tree [@ref] [--full] [--depth N] [--format yaml\|json\|text]` | 采集全新冻结快照或从当前快照展开 `@ref` 子树；默认输出紧凑文本，参数、格式与错误见 [tree 命令契约](commands/tree.md) 与[单次快照压缩](architecture/tree-compression.md) |
-| `muse locate @ref` | 在 Android 或 iOS 模拟器前台应用查询当前快照引用的调用位置、布局声明或创建栈候选。不会刷新快照，详见[源码定位](commands/locate.md) |
+| `muse locate @ref` | 查询 Android 或 iOS 模拟器前台应用的调用位置、布局声明或创建栈候选，支持 Flutter。结果标明采集时保存或按原对象查询，详见[源码定位](commands/locate.md) |
 | `muse find [text] [--class C] [--id ID] [--exact]` | 在当前快照**完整树**上搜索（含被压缩节点，仅尚无快照时自动采集一次）；至少传一个条件，多条件为 AND：`text` 默认不区分大小写子串匹配 `text` / `hint` / `label` / `value`（`--exact` 改为全等），`--class` 全等匹配简短或完整类名，`--id` 全等匹配 `testId`，命中全部返回 |
 | `muse tap <@ref\|x,y>` | [点击一次](commands/tap.md)，Android 和 iOS 模拟器支持全屏坐标，引用支持 Android View、Compose、iOS UIKit、SwiftUI 和两端的 Flutter。必须持有设备锁 |
 | `muse doubletap <@ref\|x,y> [--interval N]` | [双击](commands/doubletap.md)，默认间隔 100 毫秒。目标、设备锁与选点规则同 `tap` |

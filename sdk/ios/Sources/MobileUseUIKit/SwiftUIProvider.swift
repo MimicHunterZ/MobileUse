@@ -83,7 +83,7 @@ public final class SwiftUIProvider: NodeProvider {
 @MainActor
 final class ParsedSwiftUINode {
     let name: String
-    let source: SwiftUILocation?
+    let source: SwiftUICallSite?
     let displayName: String?
     let storage: ObjectIdentifier?
     let frame: CGRect?
@@ -111,7 +111,7 @@ final class ParsedSwiftUINode {
 
     init(
         name: String,
-        source: SwiftUILocation?,
+        source: SwiftUICallSite?,
         displayName: String?,
         storage: ObjectIdentifier?,
         frame: CGRect?,
@@ -264,7 +264,7 @@ private enum SwiftUIParser {
     @MainActor
     private final class DraftNode {
         let name: String
-        var source: SwiftUILocation?
+        var source: SwiftUICallSite?
         var displayName: String?
         let storage: ObjectIdentifier?
         let frame: CGRect?
@@ -593,7 +593,7 @@ private enum SwiftUIParser {
     private static func read(
         _ record: _ViewDebug.Data,
         inheritedEnabled: Bool?,
-        inheritedSource: SwiftUILocation?,
+        inheritedSource: SwiftUICallSite?,
         sharedFrame: CGRect?,
         identifierOwner: DraftNode?,
         layoutOwner: DraftNode?,
@@ -718,13 +718,18 @@ private enum SwiftUIParser {
 }
 
 @MainActor
-final class SwiftUINodeHandle: NodeHandle {
-    let source: SwiftUILocation?
+final class SwiftUINodeHandle: SourceLocatedHandle {
+    let source: SwiftUICallSite?
     private weak var host: UIView?
 
-    init(host: UIView, source: SwiftUILocation?) {
+    init(host: UIView, source: SwiftUICallSite?) {
         self.source = source
         self.host = host
+    }
+
+    func locate() -> UiLocateResult {
+        guard let source else { return .unavailable(.init(reason: "No SwiftUI source marker")) }
+        return .swiftUI(.init(calls: [source]))
     }
 
     var isAlive: Bool {

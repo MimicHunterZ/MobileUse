@@ -30,7 +30,7 @@ export async function symbolizeCreation(
       calls.push({ sourcePath: match[2], line, symbol: match[1] });
   }
   return calls.length
-    ? { kind: "uiKit", calls }
+    ? { kind: "uiKit", resolution: "live", calls }
     : {
         kind: "unavailable",
         reason: "No source lines in the UIKit creation stack. Check Debug symbols.",

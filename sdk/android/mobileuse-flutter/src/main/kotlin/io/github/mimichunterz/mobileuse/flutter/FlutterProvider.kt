@@ -5,7 +5,7 @@ import android.view.View
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.github.mimichunterz.mobileuse.core.MobileUseException
-import io.github.mimichunterz.mobileuse.core.NodeHandle
+import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
 import io.github.mimichunterz.mobileuse.core.PerfKeys
@@ -45,9 +45,15 @@ private class Mount : View.OnAttachStateChangeListener, FlutterView.FlutterEngin
     override fun onFlutterEngineDetachedFromFlutterView() { generation++ }
 }
 
-private class FlutterNodeHandle(host: FlutterView, private val mount: Mount) : NodeHandle {
+private class FlutterNodeHandle(
+    host: FlutterView,
+    private val mount: Mount,
+    private val sources: FlutterSources,
+    private val id: Int,
+) : SourceLocatedHandle {
     private val hostRef = WeakReference(host)
     private val generation = mount.generation
+    override fun locate(checkActive: () -> Unit) = sources.locate(id, checkActive)
     override val target: FlutterView? get() = hostRef.get()
     override fun isAlive() = mount.generation == generation && target?.isAttachedToWindow == true
 }
@@ -93,7 +99,7 @@ public class FlutterProvider : NodeProvider {
                 }
             },
             decode = { raw -> trace.measureMetric("flutterDecode") { decodeTree(raw) } },
-        ) { roots ->
+        ) { snapshot ->
             if (!ctx.isActive() || !host.isAttachedToWindow || host.attachedFlutterEngine !== engine ||
                 attachment.generation != generation || engine.dartExecutor.isolateServiceId != isolateId
             ) {
@@ -101,8 +107,10 @@ public class FlutterProvider : NodeProvider {
             }
             trace.withOwner(PerfKeys.providerOwner(id)) {
                 trace.measureOwnerMetric("flutterMerge") {
-                    mergeRoots(engine, geometry, current, ctx, roots, children) { localId ->
-                        ctx.registry.idForVirtual(id, host, localId.toString()) { FlutterNodeHandle(host, attachment) }
+                    mergeRoots(engine, geometry, current, ctx, snapshot.roots, children) { localId ->
+                        ctx.registry.idForVirtual(id, host, localId.toString()) {
+                            FlutterNodeHandle(host, attachment, snapshot.sources, localId)
+                        }
                     }
                 }
             }

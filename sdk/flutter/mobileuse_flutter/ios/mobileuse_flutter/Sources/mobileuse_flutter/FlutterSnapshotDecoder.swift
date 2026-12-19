@@ -4,7 +4,41 @@ import Foundation
 import MobileUse
 #endif
 
+struct FlutterSources: Sendable {
+    let table: FlutterSourceTable
+    let parents: [Int]
+
+    func locate(_ id: Int) throws -> UiLocateResult {
+        guard !table.byNode.isEmpty else {
+            return .unavailable(.init(reason: "Flutter widget creation tracking is disabled"))
+        }
+        var calls: [FlutterCallSite] = []
+        var current = id
+        var depth = 0
+        while current > 0 {
+            try Task.checkCancellation()
+            let index = table.byNode[current - 1]
+            if index > 0 {
+                let site = table.sites[index - 1]
+                if depth == 0 || site.local {
+                    calls.append(.init(file: table.files[site.fileIndex], line: site.line, column: site.column,
+                                       call: site.call, local: site.local, depth: depth))
+                }
+            }
+            current = parents[current - 1]
+            depth += 1
+        }
+        guard !calls.isEmpty else { return .unavailable(.init(reason: "No Flutter creation location")) }
+        return .flutter(.init(calls: calls))
+    }
+}
+
 enum FlutterSnapshotDecoder {
+    private struct Payload: Decodable {
+        let nodes: [FlatRow]
+        let sources: FlutterSourceTable
+    }
+
     private struct FlatRow: Decodable {
         private enum CodingKeys: CodingKey {
             case parentId, children
@@ -33,20 +67,28 @@ enum FlutterSnapshotDecoder {
         }
     }
 
-    static func decode(from data: Data, includeHidden: Bool) throws -> [RawNode] {
-        let rows: [FlatRow]
+    static func decode(from data: Data, includeHidden: Bool) throws -> (roots: [RawNode], sources: FlutterSources) {
+        let payload: Payload
         do {
-            rows = try JSONDecoder().decode([FlatRow].self, from: data)
+            payload = try JSONDecoder().decode(Payload.self, from: data)
         } catch is DecodingError {
             throw CaptureError(.internal, "Malformed Flutter snapshot")
         }
+        let rows = payload.nodes
+        let table = payload.sources
+        guard table.files.allSatisfy({ !$0.isEmpty }),
+              table.sites.allSatisfy({ table.files.indices.contains($0.fileIndex) && $0.line > 0 &&
+                  $0.column > 0 && !$0.call.isEmpty }),
+              table.byNode.isEmpty ? (table.sites.isEmpty && table.files.isEmpty) : table.byNode.count == rows.count,
+              table.byNode.allSatisfy({ (0...table.sites.count).contains($0) }) else {
+            throw CaptureError(.internal, "Invalid Flutter source table")
+        }
         var children: [Int: [RawNode]] = [:]
-        var seenIds: Set<Int> = []
-        for row in rows.reversed() {
+        for (offset, row) in rows.enumerated().reversed() {
             try Task.checkCancellation()
             let node = row.node
-            guard seenIds.insert(node.id).inserted else {
-                throw CaptureError(.internal, "Duplicate Flutter node id: \(node.id)")
+            guard node.id == offset + 1 else {
+                throw CaptureError(.internal, "Unexpected Flutter node id: \(node.id)")
             }
             let nested = children.removeValue(forKey: node.id)
             if !includeHidden, case .hidden = node.visibility { continue }
@@ -57,7 +99,7 @@ enum FlutterSnapshotDecoder {
         guard children.isEmpty else {
             throw CaptureError(.internal, "Missing Flutter snapshot parent")
         }
-        return Array(roots.reversed())
+        return (Array(roots.reversed()), FlutterSources(table: table, parents: rows.map(\.parentId)))
     }
 }
 #endif

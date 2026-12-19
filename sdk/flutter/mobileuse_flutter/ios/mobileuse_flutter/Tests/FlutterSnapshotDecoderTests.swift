@@ -15,23 +15,52 @@ private func row(_ id: Int, parent: Int?) throws -> [String: Any] {
     return fields
 }
 
+private func payload(_ nodes: [[String: Any]], _ sources: FlutterSourceTable) throws -> Data {
+    let table = try JSONSerialization.jsonObject(with: JSONEncoder().encode(sources))
+    return try JSONSerialization.data(withJSONObject: ["nodes": nodes, "sources": table])
+}
+
+private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
+
+@Test func locatesSelfAndOnlyLocalAncestorsAcrossRepeatedSites() throws {
+    let nodes = try (1...4).map { try row($0, parent: $0 == 1 ? nil : $0 - 1) }
+    let table = FlutterSourceTable(files: ["app.dart", "framework.dart"], sites: [
+        .init(fileIndex: 0, line: 15, column: 8, call: "Card", local: true),
+        .init(fileIndex: 1, line: 20, column: 9, call: "InkWell", local: false)
+    ], byNode: [1, 1, 2, 2])
+    let snapshot = try FlutterSnapshotDecoder.decode(from: payload(nodes, table), includeHidden: true)
+    #expect(try snapshot.sources.locate(4) == .flutter(.init(calls: [
+        .init(file: "framework.dart", line: 20, column: 9, call: "InkWell", local: false, depth: 0),
+        .init(file: "app.dart", line: 15, column: 8, call: "Card", local: true, depth: 2),
+        .init(file: "app.dart", line: 15, column: 8, call: "Card", local: true, depth: 3)
+    ])))
+    let off = try FlutterSnapshotDecoder.decode(from: payload(nodes, disabled), includeHidden: true)
+    #expect(try off.sources.locate(4) == .unavailable(.init(reason: "Flutter widget creation tracking is disabled")))
+    for ids in [[1], [1, 2, 3, 4], [1, -1, 0, 0]] {
+        let bad = FlutterSourceTable(files: table.files, sites: table.sites, byNode: ids)
+        #expect(throws: CaptureError.self) {
+            try FlutterSnapshotDecoder.decode(from: payload(nodes, bad), includeHidden: true)
+        }
+    }
+}
+
 @Test func restoresSiblingOrderAndOmitsHiddenSubtrees() throws {
     var hidden = try row(2, parent: 1)
     hidden["visibility"] = ["kind": "hidden"]
     let rows = try [row(1, parent: nil), hidden, row(3, parent: 2), row(4, parent: 1)]
-    let data = try JSONSerialization.data(withJSONObject: rows)
-    let full = try FlutterSnapshotDecoder.decode(from: data, includeHidden: true)
+    let data = try payload(rows, disabled)
+    let full = try FlutterSnapshotDecoder.decode(from: data, includeHidden: true).roots
     #expect(full.map(\.id) == [1])
     #expect(full.first?.children?.map(\.id) == [2, 4])
     #expect(full.first?.children?.first?.children?.map(\.id) == [3])
-    let visible = try FlutterSnapshotDecoder.decode(from: data, includeHidden: false)
+    let visible = try FlutterSnapshotDecoder.decode(from: data, includeHidden: false).roots
     #expect(visible.first?.children?.map(\.id) == [4])
 }
 
 @Test func rejectsDuplicateIdsAndMissingParents() throws {
     let root = try row(1, parent: nil)
     for rows in try [[root, root], [root, row(3, parent: 2)]] {
-        let data = try JSONSerialization.data(withJSONObject: rows)
+        let data = try payload(rows, disabled)
         #expect(throws: CaptureError.self) {
             try FlutterSnapshotDecoder.decode(from: data, includeHidden: true)
         }
@@ -49,7 +78,7 @@ private func row(_ id: Int, parent: Int?) throws -> [String: Any] {
     ]
     for fields in invalidFields {
         let row = root.merging(fields) { _, new in new }
-        let encoded = try JSONSerialization.data(withJSONObject: [row])
+        let encoded = try payload([row], disabled)
         #expect(throws: CaptureError.self, "\(fields)") {
             try FlutterSnapshotDecoder.decode(from: encoded, includeHidden: true)
         }

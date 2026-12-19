@@ -8,11 +8,19 @@ import MobileUseFlutterObjC
 import UIKit
 
 @MainActor
-private final class FlutterNodeHandle: NodeHandle {
+private final class FlutterNodeHandle: SourceLocatedHandle {
     private weak var host: UIView?
+    private let sources: FlutterSources
+    private let id: Int
 
-    init(host: UIView) {
+    init(host: UIView, sources: FlutterSources, id: Int) {
         self.host = host
+        self.sources = sources
+        self.id = id
+    }
+
+    func locate() throws -> UiLocateResult {
+        try sources.locate(id)
     }
 
     var isAlive: Bool {
@@ -77,7 +85,8 @@ final class FlutterProvider: NodeProvider {
             }
         }, decode: { (json: String) in
             try FlutterSnapshotDecoder.decode(from: Data(json.utf8), includeHidden: includeHidden)
-        }, merge: { roots in
+        }, merge: { snapshot in
+            let roots = snapshot.roots
             guard ctx.isActive(),
                   engine.isolateId == isolateID, host.window != nil,
                   attachment === MobileUseFlutterMountToken(host, engine),
@@ -95,7 +104,7 @@ final class FlutterProvider: NodeProvider {
                     host: host,
                     localKey: String(node.id)
                 ) {
-                    FlutterNodeHandle(host: host)
+                    FlutterNodeHandle(host: host, sources: snapshot.sources, id: node.id)
                 }
                 nodes[node.id] = (assigned, node)
                 if let children = node.children, !children.isEmpty {

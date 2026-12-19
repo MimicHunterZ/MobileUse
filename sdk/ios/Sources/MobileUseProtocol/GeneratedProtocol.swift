@@ -522,6 +522,88 @@ public struct ComposeCallSite: Codable, Equatable, Sendable {
     }
 }
 
+public struct FlutterCallSite: Codable, Equatable, Sendable {
+    public let file: String
+    public let line: Int
+    public let column: Int
+    public let call: String
+    public let local: Bool
+    public let depth: Int
+
+    public init(
+        file: String,
+        line: Int,
+        column: Int,
+        call: String,
+        local: Bool,
+        depth: Int
+    ) {
+        self.file = file
+        self.line = line
+        self.column = column
+        self.call = call
+        self.local = local
+        self.depth = depth
+    }
+}
+
+public struct FlutterSourceSite: Codable, Equatable, Sendable {
+    public let fileIndex: Int
+    public let line: Int
+    public let column: Int
+    public let call: String
+    public let local: Bool
+
+    public init(
+        fileIndex: Int,
+        line: Int,
+        column: Int,
+        call: String,
+        local: Bool
+    ) {
+        self.fileIndex = fileIndex
+        self.line = line
+        self.column = column
+        self.call = call
+        self.local = local
+    }
+}
+
+public struct FlutterSourceTable: Codable, Equatable, Sendable {
+    public let files: [String]
+    public let sites: [FlutterSourceSite]
+    public let byNode: [Int]
+
+    public init(
+        files: [String],
+        sites: [FlutterSourceSite],
+        byNode: [Int]
+    ) {
+        self.files = files
+        self.sites = sites
+        self.byNode = byNode
+    }
+}
+
+public struct SwiftUICallSite: Codable, Equatable, Sendable {
+    public let file: String
+    public let line: Int
+    public let column: Int
+    public let call: String
+
+    public init(
+        file: String,
+        line: Int,
+        column: Int,
+        call: String
+    ) {
+        self.file = file
+        self.line = line
+        self.column = column
+        self.call = call
+    }
+}
+
 public struct UiLocateParams: Codable, Equatable, Sendable {
     public let generation: String
     public let localId: Int
@@ -542,17 +624,20 @@ public enum XmlSourceOrigin: String, Codable, Equatable, Sendable, CaseIterable 
 
 public struct ComposeLocation: Codable, Equatable, Sendable {
     public let kind: String
+    public let resolution: String
     public let calls: [ComposeCallSite]
 
     public init(
         calls: [ComposeCallSite]
     ) {
         self.kind = "compose"
+        self.resolution = "live"
         self.calls = calls
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind
+        case resolution
         case calls
     }
 
@@ -567,12 +652,22 @@ public struct ComposeLocation: Codable, Equatable, Sendable {
             )
         }
         self.kind = decoded_kind
+        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
+        guard decoded_resolution == "live" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .resolution,
+                in: container,
+                debugDescription: "Expected ComposeLocation.resolution == 'live', got '\(decoded_resolution)'"
+            )
+        }
+        self.resolution = decoded_resolution
         self.calls = try container.decode([ComposeCallSite].self, forKey: .calls)
     }
 }
 
 public struct XmlLocation: Codable, Equatable, Sendable {
     public let kind: String
+    public let resolution: String
     public let resource: String
     public let apkPath: String?
     public let candidateLine: Int?
@@ -583,6 +678,7 @@ public struct XmlLocation: Codable, Equatable, Sendable {
         candidateLine: Int? = nil
     ) {
         self.kind = "xml"
+        self.resolution = "live"
         self.resource = resource
         self.apkPath = apkPath
         self.candidateLine = candidateLine
@@ -590,6 +686,7 @@ public struct XmlLocation: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case kind
+        case resolution
         case resource
         case apkPath
         case candidateLine
@@ -606,6 +703,15 @@ public struct XmlLocation: Codable, Equatable, Sendable {
             )
         }
         self.kind = decoded_kind
+        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
+        guard decoded_resolution == "live" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .resolution,
+                in: container,
+                debugDescription: "Expected XmlLocation.resolution == 'live', got '\(decoded_resolution)'"
+            )
+        }
+        self.resolution = decoded_resolution
         self.resource = try container.decode(String.self, forKey: .resource)
         self.apkPath = try container.decodeIfPresent(String.self, forKey: .apkPath)
         self.candidateLine = try container.decodeIfPresent(Int.self, forKey: .candidateLine)
@@ -614,6 +720,7 @@ public struct XmlLocation: Codable, Equatable, Sendable {
 
 public struct XmlSourceLocation: Codable, Equatable, Sendable {
     public let kind: String
+    public let resolution: String
     public let resource: String
     public let origin: XmlSourceOrigin
     public let owner: String
@@ -628,6 +735,7 @@ public struct XmlSourceLocation: Codable, Equatable, Sendable {
         line: Int
     ) {
         self.kind = "xmlSource"
+        self.resolution = "live"
         self.resource = resource
         self.origin = origin
         self.owner = owner
@@ -637,6 +745,7 @@ public struct XmlSourceLocation: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case kind
+        case resolution
         case resource
         case origin
         case owner
@@ -655,6 +764,15 @@ public struct XmlSourceLocation: Codable, Equatable, Sendable {
             )
         }
         self.kind = decoded_kind
+        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
+        guard decoded_resolution == "live" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .resolution,
+                in: container,
+                debugDescription: "Expected XmlSourceLocation.resolution == 'live', got '\(decoded_resolution)'"
+            )
+        }
+        self.resolution = decoded_resolution
         self.resource = try container.decode(String.self, forKey: .resource)
         self.origin = try container.decode(XmlSourceOrigin.self, forKey: .origin)
         self.owner = try container.decode(String.self, forKey: .owner)
@@ -665,30 +783,21 @@ public struct XmlSourceLocation: Codable, Equatable, Sendable {
 
 public struct SwiftUILocation: Codable, Equatable, Sendable {
     public let kind: String
-    public let sourcePath: String
-    public let line: Int
-    public let column: Int
-    public let call: String
+    public let resolution: String
+    public let calls: [SwiftUICallSite]
 
     public init(
-        sourcePath: String,
-        line: Int,
-        column: Int,
-        call: String
+        calls: [SwiftUICallSite]
     ) {
         self.kind = "swiftUI"
-        self.sourcePath = sourcePath
-        self.line = line
-        self.column = column
-        self.call = call
+        self.resolution = "snapshot"
+        self.calls = calls
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind
-        case sourcePath
-        case line
-        case column
-        case call
+        case resolution
+        case calls
     }
 
     public init(from decoder: Decoder) throws {
@@ -702,15 +811,65 @@ public struct SwiftUILocation: Codable, Equatable, Sendable {
             )
         }
         self.kind = decoded_kind
-        self.sourcePath = try container.decode(String.self, forKey: .sourcePath)
-        self.line = try container.decode(Int.self, forKey: .line)
-        self.column = try container.decode(Int.self, forKey: .column)
-        self.call = try container.decode(String.self, forKey: .call)
+        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
+        guard decoded_resolution == "snapshot" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .resolution,
+                in: container,
+                debugDescription: "Expected SwiftUILocation.resolution == 'snapshot', got '\(decoded_resolution)'"
+            )
+        }
+        self.resolution = decoded_resolution
+        self.calls = try container.decode([SwiftUICallSite].self, forKey: .calls)
+    }
+}
+
+public struct FlutterLocation: Codable, Equatable, Sendable {
+    public let kind: String
+    public let resolution: String
+    public let calls: [FlutterCallSite]
+
+    public init(
+        calls: [FlutterCallSite]
+    ) {
+        self.kind = "flutter"
+        self.resolution = "snapshot"
+        self.calls = calls
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case resolution
+        case calls
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "flutter" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected FlutterLocation.kind == 'flutter', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
+        guard decoded_resolution == "snapshot" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .resolution,
+                in: container,
+                debugDescription: "Expected FlutterLocation.resolution == 'snapshot', got '\(decoded_resolution)'"
+            )
+        }
+        self.resolution = decoded_resolution
+        self.calls = try container.decode([FlutterCallSite].self, forKey: .calls)
     }
 }
 
 public struct InterfaceBuilderLocation: Codable, Equatable, Sendable {
     public let kind: String
+    public let resolution: String
     public let sourcePath: String
     public let line: Int
     public let objectId: String
@@ -721,6 +880,7 @@ public struct InterfaceBuilderLocation: Codable, Equatable, Sendable {
         objectId: String
     ) {
         self.kind = "interfaceBuilder"
+        self.resolution = "live"
         self.sourcePath = sourcePath
         self.line = line
         self.objectId = objectId
@@ -728,6 +888,7 @@ public struct InterfaceBuilderLocation: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case kind
+        case resolution
         case sourcePath
         case line
         case objectId
@@ -744,6 +905,15 @@ public struct InterfaceBuilderLocation: Codable, Equatable, Sendable {
             )
         }
         self.kind = decoded_kind
+        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
+        guard decoded_resolution == "live" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .resolution,
+                in: container,
+                debugDescription: "Expected InterfaceBuilderLocation.resolution == 'live', got '\(decoded_resolution)'"
+            )
+        }
+        self.resolution = decoded_resolution
         self.sourcePath = try container.decode(String.self, forKey: .sourcePath)
         self.line = try container.decode(Int.self, forKey: .line)
         self.objectId = try container.decode(String.self, forKey: .objectId)
@@ -783,17 +953,20 @@ public struct LocationUnavailable: Codable, Equatable, Sendable {
 
 public struct UIKitCreationStack: Codable, Equatable, Sendable {
     public let kind: String
+    public let resolution: String
     public let addresses: [String]
 
     public init(
         addresses: [String]
     ) {
         self.kind = "uiKitStack"
+        self.resolution = "live"
         self.addresses = addresses
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind
+        case resolution
         case addresses
     }
 
@@ -808,6 +981,15 @@ public struct UIKitCreationStack: Codable, Equatable, Sendable {
             )
         }
         self.kind = decoded_kind
+        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
+        guard decoded_resolution == "live" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .resolution,
+                in: container,
+                debugDescription: "Expected UIKitCreationStack.resolution == 'live', got '\(decoded_resolution)'"
+            )
+        }
+        self.resolution = decoded_resolution
         self.addresses = try container.decode([String].self, forKey: .addresses)
     }
 }
@@ -817,6 +999,7 @@ public enum UiLocateResult: Codable, Equatable, Sendable {
     case xml(XmlLocation)
     case xmlSource(XmlSourceLocation)
     case swiftUI(SwiftUILocation)
+    case flutter(FlutterLocation)
     case interfaceBuilder(InterfaceBuilderLocation)
     case unavailable(LocationUnavailable)
     case uiKitStack(UIKitCreationStack)
@@ -837,6 +1020,8 @@ public enum UiLocateResult: Codable, Equatable, Sendable {
             self = .xmlSource(try XmlSourceLocation(from: decoder))
         case "swiftUI":
             self = .swiftUI(try SwiftUILocation(from: decoder))
+        case "flutter":
+            self = .flutter(try FlutterLocation(from: decoder))
         case "interfaceBuilder":
             self = .interfaceBuilder(try InterfaceBuilderLocation(from: decoder))
         case "unavailable":
@@ -861,6 +1046,8 @@ public enum UiLocateResult: Codable, Equatable, Sendable {
         case .xmlSource(let value):
             try value.encode(to: encoder)
         case .swiftUI(let value):
+            try value.encode(to: encoder)
+        case .flutter(let value):
             try value.encode(to: encoder)
         case .interfaceBuilder(let value):
             try value.encode(to: encoder)

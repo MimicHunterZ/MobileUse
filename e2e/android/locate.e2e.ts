@@ -100,6 +100,7 @@ describe("Android XML locate", () => {
     }
     expect(location).toEqual({
       kind: "xml",
+      resolution: "live",
       resource: declaration(file),
       apkPath: apkLayout(file),
       ...(candidateLine === undefined ? {} : { candidateLine }),
@@ -134,6 +135,7 @@ describe("Android XML locate", () => {
     const { see, checkClick } = await load("tagged");
     expect(see("Legacy scroll")).toEqual({
       kind: "xmlSource",
+      resolution: "live",
       resource: declaration("legacy"),
       origin: "aar",
       owner: "dev.locate:legacy:1.0",
@@ -151,6 +153,7 @@ describe("Android XML locate", () => {
     for (const [text, file, line] of examples) {
       expect(see(text)).toEqual({
         kind: "xmlSource",
+        resolution: "live",
         resource: declaration(file),
         origin: "project",
         owner: ":locate-fixture",
@@ -165,7 +168,7 @@ describe("Android XML locate", () => {
   it("falls back for a real tag corrupted after View inflation", async () => {
     const { see } = await load("tagged", "--ez", "corruptMarker", "true");
     expectSystem(see("XML declaration"), "locate_fixture", 4);
-    expect(see("First duplicate")).toMatchObject({ kind: "xmlSource" });
+    expect(see("First duplicate")).toMatchObject({ kind: "xmlSource", resolution: "live" });
   });
 });
 
@@ -184,8 +187,11 @@ describe("Android virtual node locate", () => {
     await expect
       .poll(() => museJson("locate", ref).body)
       .toMatchObject({
-        ok: false,
-        error: { code: "STALE_REF" },
+        ok: true,
+        data: {
+          snapshotId: snapshot.snapshotId,
+          location: { kind: "unavailable", reason: "Node detached" },
+        },
       });
     expect(museJson("find", "一季度", "--exact").body.data).toMatchObject({
       snapshotId: snapshot.snapshotId,
@@ -214,7 +220,11 @@ describe("Android Compose locate", () => {
     const result = museJson("locate", ref).body;
     expect(result).toMatchObject({
       ok: true,
-      data: { snapshotId: snapshot.snapshotId, ref, location: { kind: "compose" } },
+      data: {
+        snapshotId: snapshot.snapshotId,
+        ref,
+        location: { kind: "compose", resolution: "live" },
+      },
     });
     expectCall(
       result.data.location.calls[0],
@@ -235,7 +245,7 @@ describe("Android Compose locate", () => {
       const data = museJson("locate", `@${node.id}`).body.data;
       expect(data).toMatchObject({
         snapshotId: snapshot.snapshotId,
-        location: { kind: "compose" },
+        location: { kind: "compose", resolution: "live" },
       });
       expectCall(data.location.calls[0], "DemoCases.kt", "Text", 'testTag("scroll-lazy-item-');
     }
