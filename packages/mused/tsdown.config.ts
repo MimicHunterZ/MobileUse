@@ -1,7 +1,12 @@
 import { defineConfig } from "tsdown";
 
 export default defineConfig({
-  entry: ["src/index.ts", "src/client.ts", "src/daemon-bin.ts"],
+  entry: {
+    index: "src/index.ts",
+    client: "src/client.ts",
+    "daemon-bin": "src/daemon-bin.ts",
+    "adb-watch": "src/discovery/adb-watch.ts",
+  },
   format: ["esm"],
   dts: true,
   clean: true,

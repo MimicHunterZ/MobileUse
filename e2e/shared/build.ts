@@ -33,6 +33,7 @@ export function buildCli(root: string) {
     "mused/dist/index.mjs",
     "mused/dist/client.mjs",
     "mused/dist/daemon-bin.mjs",
+    "mused/dist/adb-watch.mjs",
     "mused/dist/muse-drag.jar",
   ];
   if (process.platform === "darwin")

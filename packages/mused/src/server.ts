@@ -1,4 +1,11 @@
-import { appendFileSync, chmodSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import {
@@ -65,6 +72,7 @@ export class MusedServer {
   private readonly input: ReturnType<typeof bindDeviceInput>;
   private readonly onStopRequested?: () => void;
   private server?: Server;
+  private stopping?: Promise<void>;
   private readonly cliConnections = new Set<RpcConnection>();
   private startedAt = 0;
 
@@ -72,7 +80,7 @@ export class MusedServer {
     this.paths = options.paths ?? resolveMusePaths();
     this.registry = new Registry(this.paths.artifactsDir);
     this.locks = new LockManager();
-    const backend = options.backend ?? new AdbBackend();
+    const backend = options.backend ?? new AdbBackend("adb", this.paths.homeDir);
     const simulators =
       !options.backend && process.platform === "darwin" ? new SimctlBackend() : undefined;
     this.appLink = new AppLink(backend, this.registry, {
@@ -127,7 +135,12 @@ export class MusedServer {
     }
   }
 
-  public async stop(): Promise<void> {
+  public stop(): Promise<void> {
+    this.stopping ??= this.shutdown();
+    return this.stopping;
+  }
+
+  private async shutdown(): Promise<void> {
     for (const conn of [...this.cliConnections]) {
       conn.close();
     }
@@ -141,14 +154,12 @@ export class MusedServer {
 
     await this.appLink.stop();
 
-    for (const p of [this.paths.socketPath, this.paths.pidPath]) {
-      if (existsSync(p)) {
-        try {
-          unlinkSync(p);
-        } catch {
-          // Ignore
-        }
-      }
+    // server.close() already unlinked its socket. A successor may now own both paths.
+    try {
+      if (readFileSync(this.paths.pidPath, "utf8").trim() === String(process.pid))
+        unlinkSync(this.paths.pidPath);
+    } catch {
+      // The PID file is optional.
     }
   }
 

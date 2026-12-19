@@ -8,13 +8,14 @@
 | iOS | Apple Silicon、Xcode、已启动的 iPhone 模拟器、ImageMagick 7 | `pnpm e2e ios --device "$UDID"` |
 | Flutter | 对应原生工具链、Flutter、ImageMagick 7，Android 需 arm64 | `pnpm e2e flutter --platform android --device "$SERIAL"` 或 `pnpm e2e flutter --platform ios --device "$UDID"` |
 
-首次执行构建 CLI 和所选示例，安装到指定设备。每轮使用隔离的守护进程目录，串行运行套件。测试守护进程只连接指定 Android 设备上的测试应用，只清理自己创建的 adb 转发。两个进程同时构建会相互覆盖 CLI，多个守护进程扫描 iOS 模拟器也会争用 SDK 连接，因此同一工作区的验收入口按顺序运行。请使用空闲测试设备。
+首次执行构建 CLI 和所选示例，安装到指定设备。每轮使用隔离的守护进程目录，串行运行套件。Android 验收只发现指定设备上的测试应用，转发的创建与回收使用真实 adb。`forwards` 套件验证多个守护进程之间的隔离、异常退出后的回收及转发改绑。两个进程同时构建会相互覆盖 CLI，多个守护进程扫描 iOS 模拟器也会争用 SDK 连接，因此同一工作区的验收入口按顺序运行。请使用空闲测试设备。
 
 ## 定向执行
 
 ```sh
 pnpm e2e android --case state/counter
 pnpm e2e android --suite touch --test 'Compose tap'
+pnpm e2e android --suite forwards
 pnpm e2e ios --case gestures
 pnpm e2e ios --suite swiftui-tap
 pnpm e2e flutter --platform ios --suite input

@@ -115,7 +115,6 @@ export class AppLink {
   }
 
   public async start(): Promise<void> {
-    await this.backend.cleanupStaleForwards();
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, this.initialDevicesTimeoutMs);
       this.deviceWatch = this.backend.watchDevices((devices) => {
@@ -156,7 +155,8 @@ export class AppLink {
     this.deviceWatch = undefined;
     for (const rpc of this.pending) rpc.close();
     this.registry.closeAll();
-    await this.backend.cleanupStaleForwards();
+    await Promise.allSettled(this.inflightAndroid.values());
+    await this.backend.drainForwards();
   }
 
   public scanApps(deviceId: string | undefined, signal: AbortSignal): Promise<void> {
@@ -250,19 +250,22 @@ export class AppLink {
     let registered = false;
     try {
       if (this.stopped) return;
-      const tcp = createConnection({ host: endpoint.host, port: endpoint.port });
+      const socket =
+        "path" in endpoint
+          ? createConnection(endpoint.path)
+          : createConnection({ host: endpoint.host, port: endpoint.port });
       const heartbeat = {
         intervalMs: this.heartbeatIntervalMs,
         timeoutMs: this.heartbeatTimeoutMs,
       };
-      rpc = new RpcConnection(tcp, {
+      rpc = new RpcConnection(socket, {
         heartbeat,
         onClose: () => {
           if (registered) this.registry.unregisterApp(socketKey);
         },
       });
       this.pending.add(rpc);
-      const hello = await this.waitForHello(rpc, tcp, HELLO_TIMEOUT_MS);
+      const hello = await this.waitForHello(rpc, socket, HELLO_TIMEOUT_MS);
       const udid = hello.device.simulatorUdid;
       if (source === this.simulators && udid && !this.registry.getDevice(udid)) {
         await this.refreshDevices();
@@ -323,13 +326,13 @@ export class AppLink {
 
   private waitForHello(
     rpc: RpcConnection,
-    tcp: Socket,
+    socket: Socket,
     timeoutMs: number,
   ): Promise<SessionHelloParams> {
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         clearTimeout(timer);
-        tcp.off("close", onClose);
+        socket.off("close", onClose);
         off();
       };
       const onClose = () => {
@@ -340,7 +343,7 @@ export class AppLink {
         cleanup();
         reject(new Error("Timed out waiting for session.hello"));
       }, timeoutMs);
-      tcp.once("close", onClose);
+      socket.once("close", onClose);
       const off = rpc.onEvent((event) => {
         if (event.method !== SdkMethod.SESSION_HELLO) return;
         cleanup();

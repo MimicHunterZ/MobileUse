@@ -54,17 +54,21 @@ export function openScene(id: string) {
     id,
   );
 }
+export function installDemo() {
+  oncePerRun("android-installed", () => {
+    if (!process.env.MUSE_E2E_APK)
+      execFileSync("./gradlew", [":demo-app:assembleDebug"], {
+        cwd: join(ROOT, "sdk/android"),
+        stdio: "inherit",
+      });
+    adb(device, "shell", "am", "force-stop", APP_ID);
+    adb(device, "install", "-r", APK);
+  });
+}
+
 export function setupDemo() {
-  beforeAll(async () => {
-    oncePerRun("android-installed", () => {
-      if (!process.env.MUSE_E2E_APK)
-        execFileSync("./gradlew", [":demo-app:assembleDebug"], {
-          cwd: join(ROOT, "sdk/android"),
-          stdio: "inherit",
-        });
-      adb(device, "shell", "am", "force-stop", APP_ID);
-      adb(device, "install", "-r", APK);
-    });
+  beforeAll(() => {
+    installDemo();
     cli = createMuse({ android: { device, app: APP_ID } });
     cli.env.MUSE_LOCK = cli("lock", "-d", device, "--note", "android e2e").lockId;
   }, 600_000);

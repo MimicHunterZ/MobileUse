@@ -15,13 +15,9 @@ export interface DiscoveredSocket {
   pid: number;
 }
 
-export interface ForwardHandle {
-  deviceId: string;
-  socketName: string;
-  host: string;
-  port: number;
+export type ForwardHandle = ({ path: string } | { host: string; port: number }) & {
   close(): Promise<void>;
-}
+};
 
 export interface DeviceWatch {
   close(): void;

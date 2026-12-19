@@ -1,7 +1,9 @@
-import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { type ChildProcess, execFile, fork } from "node:child_process";
+import { extname } from "node:path";
 import { promisify } from "node:util";
 import { AdbInput } from "../input/adb-input.ts";
 import type { InputBackend } from "../input/input-backend.ts";
+import { AdbForwards } from "./adb-forwards.ts";
 import type { DeviceWatch, DiscoveredDevice, DiscoveredSocket, ForwardHandle } from "./device.ts";
 
 const execFileAsync = promisify(execFile);
@@ -15,7 +17,7 @@ export interface DeviceDiscoveryBackend {
   watchDevices(onDevices: (devices: DiscoveredDevice[]) => void): DeviceWatch;
   listAppSockets(deviceId: string): Promise<DiscoveredSocket[]>;
   openForward(deviceId: string, socketName: string): Promise<ForwardHandle>;
-  cleanupStaleForwards(): Promise<void>;
+  drainForwards(): Promise<void>;
 }
 
 const MOBILEUSE_SOCKET_RE = /@(mobileuse_(\d+))\b/g;
@@ -72,17 +74,21 @@ export class TrackDevicesParser {
 
 export class AdbBackend implements DeviceDiscoveryBackend {
   public readonly input: AdbInput;
-  private readonly adbPath: string;
+  private readonly forwards: AdbForwards;
   /** `ro.build.version.release` never changes while a device stays connected. */
   private readonly osVersionCache = new Map<string, string>();
 
-  constructor(adbPath = "adb") {
-    this.adbPath = adbPath;
+  constructor(
+    private readonly adbPath: string,
+    home: string,
+  ) {
+    this.forwards = new AdbForwards(home, this.execAdb.bind(this));
     this.input = new AdbInput(adbPath);
   }
 
   /** Runs `adb track-devices -l` for the daemon's lifetime, restarting it with backoff if it exits. */
   public watchDevices(onDevices: (devices: DiscoveredDevice[]) => void): DeviceWatch {
+    this.forwards.recover();
     let closed = false;
     let child: ChildProcess | undefined;
     let restartTimer: ReturnType<typeof setTimeout> | undefined;
@@ -102,8 +108,10 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     const launch = () => {
       if (closed) return;
       const parser = new TrackDevicesParser(emit);
-      const proc = spawn(this.adbPath, ["track-devices", "-l"], {
-        stdio: ["ignore", "pipe", "ignore"],
+      const watcher = new URL(`./adb-watch${extname(import.meta.filename)}`, import.meta.url);
+      const proc = fork(watcher, [this.adbPath], {
+        execArgv: [],
+        stdio: ["ignore", "pipe", "ignore", "ipc"],
       });
       child = proc;
       proc.stdout?.on("data", (chunk: Buffer) => {
@@ -119,10 +127,10 @@ export class AdbBackend implements DeviceDiscoveryBackend {
         restartTimer = setTimeout(launch, backoffMs);
         backoffMs = Math.min(backoffMs * 2, TRACK_RESTART_MAX_MS);
       };
-      proc.once("error", (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") emit("");
-        onEnd();
+      proc.once("message", (code) => {
+        if (code === "ENOENT") emit("");
       });
+      proc.once("error", onEnd);
       proc.once("close", onEnd);
     };
 
@@ -131,7 +139,7 @@ export class AdbBackend implements DeviceDiscoveryBackend {
       close: () => {
         closed = true;
         if (restartTimer) clearTimeout(restartTimer);
-        child?.kill();
+        if (child?.connected) child.disconnect();
         child = undefined;
       },
     };
@@ -191,59 +199,12 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     }
   }
 
-  public async openForward(deviceId: string, socketName: string): Promise<ForwardHandle> {
-    const { stdout } = await this.execAdb(
-      ["-s", deviceId, "forward", "tcp:0", `localabstract:${socketName}`],
-      5000,
-    );
-    const port = Number.parseInt(stdout.trim(), 10);
-    if (!Number.isFinite(port) || port <= 0) {
-      throw new Error(`Unexpected adb forward port output: "${stdout.trim()}"`);
-    }
-
-    let closed = false;
-    return {
-      deviceId,
-      socketName,
-      host: "127.0.0.1",
-      port,
-      close: async () => {
-        if (closed) return;
-        closed = true;
-        try {
-          await this.execAdb(["-s", deviceId, "forward", "--remove", `tcp:${port}`], 3000);
-        } catch {
-          // Device may already have disconnected
-        }
-      },
-    };
+  public openForward(deviceId: string, socketName: string): Promise<ForwardHandle> {
+    return this.forwards.open(deviceId, socketName);
   }
 
-  /**
-   * Precisely removes only `localabstract:mobileuse_*` forwards using `adb forward --list`.
-   * Never uses `--remove-all` so unrelated developer forwards stay untouched.
-   */
-  public async cleanupStaleForwards(): Promise<void> {
-    let stdout: string;
-    try {
-      const res = await this.execAdb(["forward", "--list"], 4000);
-      stdout = res.stdout;
-    } catch {
-      return;
-    }
-
-    for (const rawLine of stdout.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line) continue;
-      const [serial, local, remote] = line.split(/\s+/);
-      if (!serial || !local || !remote) continue;
-      if (!remote.startsWith("localabstract:mobileuse_")) continue;
-      try {
-        await this.execAdb(["-s", serial, "forward", "--remove", local], 3000);
-      } catch {
-        // Ignore stale or already removed entry
-      }
-    }
+  public drainForwards(): Promise<void> {
+    return this.forwards.drain();
   }
 
   private execAdb(args: string[], timeoutMs: number): Promise<{ stdout: string; stderr: string }> {

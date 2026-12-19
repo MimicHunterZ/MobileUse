@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -32,9 +32,7 @@ function scopeAdb(env: NodeJS.ProcessEnv, home: string, target?: AndroidTarget) 
   assert(which.status === 0, "adb is required for Android tests");
   const executable = realpathSync(which.stdout.trim());
   const shim = join(home, "bin");
-  const ports = join(home, "adb-ports");
   mkdirSync(shim);
-  mkdirSync(ports);
   const script = join(shim, "adb");
   copyFileSync(join(import.meta.dirname, "scoped-adb.mjs"), script);
   chmodSync(script, 0o755);
@@ -43,7 +41,6 @@ function scopeAdb(env: NodeJS.ProcessEnv, home: string, target?: AndroidTarget) 
     MUSE_E2E_REAL_ADB: executable,
     MUSE_E2E_SCOPED_DEVICE: target?.device,
     MUSE_E2E_SCOPED_APP: target?.app,
-    MUSE_E2E_SCOPED_PORTS: ports,
   });
 }
 
@@ -114,10 +111,6 @@ export function createMuse({
         while (stopping && existsSync(pidPath)) {
           assert(performance.now() < deadline, `Daemon did not stop: ${pidPath}`);
           Atomics.wait(pause, 0, 0, 20);
-        }
-        if (android) {
-          const owned = execFileSync("adb", ["forward", "--list"], { env, encoding: "utf8" });
-          assert.equal(owned.trim(), "", "E2E daemon leaked adb forwards");
         }
       } finally {
         rmSync(home, { recursive: true, force: true });

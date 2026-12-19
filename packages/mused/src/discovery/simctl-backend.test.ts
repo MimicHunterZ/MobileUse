@@ -44,10 +44,14 @@ it("lists booted iOS devices by UDID, runtime version and model, independent of 
 it("preserves simulator discovery when adb is not installed", async ({ onTestFinished }) => {
   const registry = new Registry();
   const simulators = new SimctlBackend();
-  const link = new AppLink(new AdbBackend(join(tmpdir(), randomUUID())), registry, {
-    daemonVersion: MUSED_VERSION,
-    simulators,
-  });
+  const link = new AppLink(
+    new AdbBackend(join(tmpdir(), randomUUID()), join(tmpdir(), randomUUID())),
+    registry,
+    {
+      daemonVersion: MUSED_VERSION,
+      simulators,
+    },
+  );
   onTestFinished(() => link.stop());
   await link.start();
   const devices = await simulators.listDevices();

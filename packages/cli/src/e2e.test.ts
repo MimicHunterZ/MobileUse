@@ -157,16 +157,14 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       async listAppSockets(deviceId) {
         return [{ deviceId, socketName: "mobileuse_4242", pid: 4242 }];
       },
-      async openForward(deviceId, socketName) {
+      async openForward() {
         return {
-          deviceId,
-          socketName,
           host: "127.0.0.1",
           port: fakeSdkPort,
           async close() {},
         };
       },
-      async cleanupStaleForwards() {},
+      async drainForwards() {},
     };
 
     const paths = resolveMusePaths(tmpHome);

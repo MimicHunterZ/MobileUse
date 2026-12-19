@@ -988,12 +988,12 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
         listSocketCalls += 1;
         return [...activeSockets];
       },
-      async openForward(deviceId, socketName) {
+      async openForward(_deviceId, socketName) {
         const port = portsBySocket.get(socketName);
         if (!port) throw new Error(`Unknown socket ${socketName}`);
-        return { deviceId, socketName, host: "127.0.0.1", port, async close() {} };
+        return { host: "127.0.0.1", port, async close() {} };
       },
-      async cleanupStaleForwards() {},
+      async drainForwards() {},
     };
 
     const paths = resolveMusePaths(tmpHome);
