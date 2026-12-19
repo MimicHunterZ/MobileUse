@@ -1,11 +1,19 @@
 package io.github.mimichunterz.mobileuse.core
 
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.JsonCodec
 import io.github.mimichunterz.mobileuse.protocol.JsonNumber
 import io.github.mimichunterz.mobileuse.protocol.JsonString
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
+import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.RpcErrorResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcRequest
+import io.github.mimichunterz.mobileuse.protocol.RpcResponse
+import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
+import io.github.mimichunterz.mobileuse.protocol.ScreenInfo
+import io.github.mimichunterz.mobileuse.protocol.ScreenUnit
+import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
+import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -16,6 +24,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -33,6 +42,48 @@ class RpcRouterTest {
             method: String,
             params: Map<String, JsonValue>,
         ): JsonValue = onHandle(method, params)
+    }
+
+    @Test
+    fun directAndEncodedRefreshShareCaptureLifetime() = runBlocking {
+        val router = RpcRouter()
+        val entered = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val firstParams = UiGetTreeParams(includeHidden = true).toJson().entries
+        router.register(object : MobileUseModule {
+            override val name = ProtocolMethods.UI_MODULE
+            override val version = 1
+            override val methods = listOf(ProtocolMethods.UI_GET_TREE_METHOD)
+
+            override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue {
+                ensureRequestActive(currentCallerActive())
+                if (params == firstParams) {
+                    entered.complete(Unit)
+                    resume.await()
+                }
+                val (options, registry) = currentTreeCapture()
+                check(options.toJson().entries == params)
+                registry.beginSnapshot()
+                return UiGetTreeResult(
+                    screen = ScreenInfo(100, 200, ScreenUnit.PX, 1.0, 0),
+                    roots = emptyList(),
+                    generation = registry.generation,
+                ).toJson()
+            }
+        }, testContext())
+
+        val method = ProtocolMethods.UI_GET_TREE
+        assertIs<RpcSuccessResponse>(router.dispatch(RpcRequest("plain", method)))
+        val first = async { router.dispatch(RpcRequest("first", method, firstParams)) }
+        try {
+            entered.await()
+            val encoded = router.dispatchEncoded(RpcRequest("second", method))
+            assertIs<RpcSuccessResponse>(RpcResponse.fromJson(JsonCodec.parse(encoded.decodeToString())))
+        } finally {
+            resume.complete(Unit)
+        }
+        assertEquals(ErrorCode.TIMEOUT, assertIs<RpcErrorResponse>(first.await()).error.code)
+        router.detachAll()
     }
 
     @Test

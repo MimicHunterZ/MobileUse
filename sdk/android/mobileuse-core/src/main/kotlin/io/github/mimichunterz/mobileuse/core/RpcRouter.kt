@@ -34,6 +34,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 /**
@@ -62,34 +63,42 @@ internal class SessionNodes(val params: UiGetTreeParams) : AbstractCoroutineCont
         registry = null
     }
 
-    fun finish(bytes: Int) {
-        if (bytes <= ProtocolConstants.MAX_FRAME_BYTES) published = registry != null else invalidate()
+    fun publish() {
+        if (registry == null) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
+        published = true
     }
 }
 
-suspend fun currentNodeRegistry(): NodeRegistry =
-    currentCoroutineContext()[SessionNodes]?.registry
-        ?: throw MobileUseException(ErrorCode.STALE_REF, "Snapshot expired; run tree again")
-
-suspend fun currentLocateCheck(): () -> Unit {
+suspend fun currentLocateTarget(): Pair<NodeRegistry, () -> Unit> {
     val context = currentCoroutineContext()
     val snapshot = context[SessionNodes]
-    return {
+    val registry = snapshot?.registry
+        ?: throw MobileUseException(ErrorCode.STALE_REF, "Snapshot expired; run tree again")
+    return registry to {
         context.ensureActive()
-        if (snapshot?.registry == null) throw MobileUseException(ErrorCode.STALE_REF, "Snapshot expired; run tree again")
+        if (snapshot.registry == null) throw MobileUseException(ErrorCode.STALE_REF, "Snapshot expired; run tree again")
     }
 }
 
-suspend fun currentTreeParams(): UiGetTreeParams =
-    currentCoroutineContext()[SessionNodes]?.params
+suspend fun currentTreeCapture(): Pair<UiGetTreeParams, NodeRegistry> {
+    val snapshot = currentCoroutineContext()[SessionNodes]
         ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
+    val registry = snapshot.registry ?: throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
+    return snapshot.params to registry
+}
 
-internal class RpcSession(
-    private val router: RpcRouter,
-) {
+private class SessionSnapshots {
     private val nodes = AtomicReference<SessionNodes?>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val inFlight = ConcurrentHashMap<String, Job>()
+
+    fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): SessionNodes? = when (request.method) {
+        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)
+        ProtocolMethods.UI_LOCATE -> nodes.get()?.takeIf { it.published }
+        else -> null
+    }
+
+    fun clear() {
+        nodes.getAndSet(null)?.invalidate()
+    }
 
     private fun beginCapture(request: RpcRequest, perfCtx: PerformanceContext?): SessionNodes? {
         if (request.timeoutMs?.let { it <= 0 } == true) return null
@@ -107,6 +116,14 @@ internal class RpcSession(
         nodes.getAndSet(capture)?.invalidate()
         return capture
     }
+}
+
+internal class RpcSession(
+    private val router: RpcRouter,
+) {
+    private val snapshots = SessionSnapshots()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val inFlight = ConcurrentHashMap<String, Job>()
 
     fun launch(
         request: RpcRequest,
@@ -119,19 +136,16 @@ internal class RpcSession(
         onResponse: (ByteArray) -> Unit,
     ): Job {
         // Reserve the generation on the reader thread, even if cancellation wins before dispatch.
-        val capture = if (request.method == ProtocolMethods.UI_GET_TREE) beginCapture(request, perfCtx) else null
-        val snapshot = if (request.method == ProtocolMethods.UI_LOCATE) nodes.get()?.takeIf { it.published } else capture
-        val context = (perfCtx ?: EmptyCoroutineContext) + (snapshot ?: EmptyCoroutineContext)
-        val job = scope.launch(context = context, start = CoroutineStart.LAZY) {
-            val responseBytes = router.dispatchEncoded(request) { capture?.invalidate() }
+        val snapshot = snapshots.prepare(request, perfCtx)
+        val job = scope.launch(context = perfCtx ?: EmptyCoroutineContext, start = CoroutineStart.LAZY) {
+            val responseBytes = router.dispatchEncoded(request, snapshot)
             ensureActive()
-            capture?.finish(responseBytes.size)
             onResponse(responseBytes)
         }
         // Register synchronously on the reader thread so a following RpcCancel cannot race ahead of launch.
         inFlight[request.id] = job
         job.invokeOnCompletion { cause ->
-            if (cause != null) capture?.invalidate()
+            if (cause != null && request.method == ProtocolMethods.UI_GET_TREE) snapshot?.invalidate()
             inFlight.remove(request.id, job)
             if (cause is CancellationException) {
                 perfCtx?.emitRpc(PerfRpcStatus.CANCELLED, 0L)
@@ -153,12 +167,13 @@ internal class RpcSession(
 
     fun close() {
         scope.cancel()
-        nodes.getAndSet(null)?.invalidate()
+        snapshots.clear()
         inFlight.clear()
     }
 }
 
 class RpcRouter {
+    private val direct = SessionSnapshots()
     private val modules = LinkedHashMap<String, MobileUseModule>()
 
     fun register(module: MobileUseModule, context: MobileUseContext) {
@@ -172,18 +187,20 @@ class RpcRouter {
     suspend fun dispatch(request: RpcRequest): RpcResponse =
         execute(
             request = request,
+            snapshot = direct.prepare(request, currentPerformanceContext()),
             onError = { it },
         ) { module, methodName, params ->
             RpcSuccessResponse(id = request.id, result = module.handle(methodName, params))
         }
 
-    suspend fun dispatchEncoded(request: RpcRequest, onFailure: () -> Unit): ByteArray =
+    suspend fun dispatchEncoded(request: RpcRequest): ByteArray =
+        dispatchEncoded(request, direct.prepare(request, currentPerformanceContext()))
+
+    internal suspend fun dispatchEncoded(request: RpcRequest, snapshot: SessionNodes?): ByteArray =
         execute(
             request = request,
-            onError = {
-                onFailure()
-                encodeResponse(it)
-            },
+            snapshot = snapshot,
+            onError = ::encodeResponse,
         ) { module, methodName, params ->
             module.handleStream(request.id, methodName, params)
                 ?: encodeResponse(
@@ -193,11 +210,14 @@ class RpcRouter {
 
     private suspend fun <T> execute(
         request: RpcRequest,
+        snapshot: SessionNodes?,
         onError: (RpcErrorResponse) -> T,
         invoke: suspend (MobileUseModule, String, Map<String, JsonValue>) -> T,
     ): T {
         val perfCtx = currentPerformanceContext()
+        val capture = snapshot?.takeIf { request.method == ProtocolMethods.UI_GET_TREE }
         fun reject(code: ErrorCode, message: String): T {
+            capture?.invalidate()
             perfCtx?.markStatus(PerfRpcStatus.ERROR)
             return onError(RpcErrorResponse(id = request.id, error = RpcError(code = code, message = message)))
         }
@@ -222,10 +242,17 @@ class RpcRouter {
         }
 
         return try {
-            withTimeout(timeoutMs) {
-                invoke(module, methodName, request.params ?: emptyMap())
+            val result = withTimeout(timeoutMs) {
+                val params = request.params.orEmpty()
+                if (snapshot == null) invoke(module, methodName, params)
+                else withContext(snapshot) { invoke(module, methodName, params) }
             }
+            currentCoroutineContext().ensureActive()
+            if (result is ByteArray && result.size > ProtocolConstants.MAX_FRAME_BYTES) capture?.invalidate()
+            else capture?.publish()
+            result
         } catch (t: Throwable) {
+            capture?.invalidate()
             if (!currentCoroutineContext().isActive) {
                 throw (t as? CancellationException) ?: CancellationException(t.message, t)
             }
@@ -246,6 +273,7 @@ class RpcRouter {
         JsonCodec.stringify(response.toJson()).toByteArray(StandardCharsets.UTF_8)
 
     fun detachAll() {
+        direct.clear()
         for (module in modules.values) {
             module.onDetach()
         }

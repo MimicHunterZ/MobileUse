@@ -17,10 +17,9 @@ import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.currentCallerActive
-import io.github.mimichunterz.mobileuse.core.currentLocateCheck
-import io.github.mimichunterz.mobileuse.core.currentNodeRegistry
+import io.github.mimichunterz.mobileuse.core.currentLocateTarget
 import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
-import io.github.mimichunterz.mobileuse.core.currentTreeParams
+import io.github.mimichunterz.mobileuse.core.currentTreeCapture
 import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.core.measurePhase
 import io.github.mimichunterz.mobileuse.core.withOwner
@@ -58,8 +57,7 @@ internal class UiModule : MobileUseModule {
         return when (method) {
             ProtocolMethods.UI_LOCATE_METHOD -> {
                 val query = decodeLocateParams(params)
-                val registry = currentNodeRegistry()
-                val checkActive = currentLocateCheck()
+                val (registry, checkActive) = currentLocateTarget()
                 MainThread.run {
                     checkActive()
                     if (!ctx.foregroundTracker.isForeground) {
@@ -129,8 +127,7 @@ internal class UiModule : MobileUseModule {
         perfCtx: PerformanceContext?,
     ): UiGetTreeResult {
         ensureRequestActive(callerActive)
-        val params = currentTreeParams()
-        val registry = currentNodeRegistry()
+        val (params, registry) = currentTreeCapture()
         var snapshot: SnapshotContext? = null
         val mainDispatchedAt = if (perfCtx != null) System.nanoTime() else 0L
         var trace: PerformanceTrace? = null
