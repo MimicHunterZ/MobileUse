@@ -2,7 +2,6 @@ package io.github.mimichunterz.mobileuse.core
 
 import android.app.Application
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
-import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import io.github.mimichunterz.mobileuse.protocol.ModuleDescriptor
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
@@ -45,14 +44,14 @@ class MobileUseContext(
 )
 
 internal class SessionNodes(
-    val params: UiGetTreeParams?,
+    val options: UiGetTreeParams?,
     previous: NodeBindings,
     private val session: SessionState,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<SessionNodes>
 
     val registry by lazy { NodeRegistry(previous) }
-    val active: Boolean get() = params == null || session.pending === this
+    val active: Boolean get() = options == null || session.pending === this
 
     fun invalidate() = session.discard(this)
 
@@ -71,9 +70,9 @@ suspend fun currentNodeRegistry(): NodeRegistry =
 
 suspend fun currentTreeCapture(): Pair<UiGetTreeParams, NodeRegistry> {
     val capture = currentCoroutineContext()[SessionNodes]
-    val params = capture?.params ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
+    val options = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
     if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
-    return params to capture.registry
+    return options to capture.registry
 }
 
 internal class SessionState {
@@ -113,10 +112,9 @@ internal class SessionState {
 
     private fun beginCapture(request: RpcRequest, perfCtx: PerformanceContext?): SessionNodes? {
         if (request.timeoutMs?.let { it <= 0 } == true) return null
-        val params = request.params.orEmpty()
         val start = perfCtx?.let { System.nanoTime() }
         val options = try {
-            RpcCodec.tree(params)
+            RpcCodec.tree(request)
         } catch (_: ProtocolDecodeException) {
             return null
         } finally {
@@ -199,8 +197,8 @@ class RpcRouter {
             request = request,
             prepared = direct.prepare(request, currentPerformanceContext()),
             onError = { it },
-        ) { module, methodName, params ->
-            module.handle(request.id, methodName, params)
+        ) { module, methodName ->
+            module.handle(request, methodName)
         }
 
     suspend fun dispatchEncoded(request: RpcRequest): ByteArray =
@@ -211,16 +209,16 @@ class RpcRouter {
             request = request,
             prepared = prepared,
             onError = RpcCodec::encode,
-        ) { module, methodName, params ->
-            module.handleStream(request.id, methodName, params)
-                ?: RpcCodec.encode(module.handle(request.id, methodName, params))
+        ) { module, methodName ->
+            module.handleStream(request, methodName)
+                ?: RpcCodec.encode(module.handle(request, methodName))
         }
 
     private suspend fun <T> execute(
         request: RpcRequest,
         prepared: CoroutineContext,
         onError: (RpcErrorResponse) -> T,
-        invoke: suspend (MobileUseModule, String, Map<String, JsonValue>) -> T,
+        invoke: suspend (MobileUseModule, String) -> T,
     ): T {
         val perfCtx = currentPerformanceContext()
         val capture = prepared[SessionNodes]?.takeIf { request.method == ProtocolMethods.UI_GET_TREE }
@@ -251,9 +249,8 @@ class RpcRouter {
 
         return try {
             val result = withTimeout(timeoutMs) {
-                val params = request.params.orEmpty()
-                if (prepared === EmptyCoroutineContext) invoke(module, methodName, params)
-                else withContext(prepared) { invoke(module, methodName, params) }
+                if (prepared === EmptyCoroutineContext) invoke(module, methodName)
+                else withContext(prepared) { invoke(module, methodName) }
             }
             currentCoroutineContext().ensureActive()
             if (result is ByteArray && result.size > ProtocolConstants.MAX_FRAME_BYTES) capture?.invalidate()

@@ -42,6 +42,18 @@ const KOTLIN_KEYWORDS = new Set([
   "while",
 ]);
 
+const INTERNAL_CONSTRUCTOR_TYPES = new Set([
+  "RpcError",
+  "RpcEvent",
+  "RpcRequest",
+  "RpcSuccessResponse",
+]);
+
+const INTERNAL_FIELDS = new Map<string, ReadonlySet<string>>([
+  ["RpcEvent", new Set(["params"])],
+  ["RpcRequest", new Set(["params"])],
+]);
+
 function kotlinIdent(name: string): string {
   return KOTLIN_KEYWORDS.has(name) ? `\`${name}\`` : name;
 }
@@ -266,7 +278,9 @@ export function emitKotlin(
       ),
       ") {",
       "    public companion object {",
+      `        public const val CHANNEL = "${constants.flutter.channel}"`,
       `        public const val METHOD = "${constants.flutter.snapshot}"`,
+      `        public const val READY = "${constants.flutter.ready}"`,
       `        private val nodeKeys = setOf(${nested.map((f) => JSON.stringify(f.name)).join(", ")})`,
       "",
       "        public fun decode(json: String, checkActive: () -> Unit): FlutterSnapshotPayload {",
@@ -377,15 +391,29 @@ function emitObject(def: ObjectPlan, parents: string[], toJsonVis: string): stri
     return lines;
   }
 
-  lines.push(`public data class ${def.name}(`);
+  const internalCtor = INTERNAL_CONSTRUCTOR_TYPES.has(def.name);
+  const internalFields = INTERNAL_FIELDS.get(def.name);
+  const hasPublicRpcErrorCtor = def.name === "RpcError";
+  if (internalCtor) {
+    lines.push("@ConsistentCopyVisibility");
+  }
+  lines.push(`public data class ${def.name}${internalCtor ? " internal constructor" : ""}(`);
   nonLiteralFields.forEach((f, idx) => {
-    const defaultVal = f.optional ? " = null" : "";
+    const fieldVis = internalFields?.has(f.name) ? "internal" : "public";
+    const omitDefault = hasPublicRpcErrorCtor && f.name === "data";
+    const defaultVal = f.optional && !omitDefault ? " = null" : "";
     const comma = idx === nonLiteralFields.length - 1 ? "" : ",";
     lines.push(
-      `    public val ${kotlinIdent(f.name)}: ${kotlinType(f.type, f.optional)}${defaultVal}${comma}`,
+      `    ${fieldVis} val ${kotlinIdent(f.name)}: ${kotlinType(f.type, f.optional)}${defaultVal}${comma}`,
     );
   });
   lines.push(`)${superClause} {`);
+  if (hasPublicRpcErrorCtor) {
+    lines.push(
+      "    public constructor(code: ErrorCode, message: String) : this(code, message, null)",
+    );
+    lines.push("");
+  }
 
   for (const lf of literalFields) {
     lines.push(`    public val ${kotlinIdent(lf.name)}: String = "${lf.literalString}"`);

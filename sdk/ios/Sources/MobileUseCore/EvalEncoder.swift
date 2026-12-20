@@ -132,6 +132,10 @@ package struct EvalEncoder {
         self.objects = objects
     }
 
+    package func encodeValue(_ root: Any?) -> EvalValue {
+        EvalValue(value: encode(root))
+    }
+
     package func encode(_ root: Any?) -> JsonValue {
         var frames: [Frame] = [.enter(root)]
         var results: [JsonValue] = []

@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.Process
 import androidx.startup.Initializer
 import io.github.mimichunterz.mobileuse.core.MobileUseCore
-import io.github.mimichunterz.mobileuse.core.MobileUseModule
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import java.util.ServiceLoader
@@ -31,7 +30,7 @@ object MobileUseSdk {
         MobileUseCore.start(
             application = application,
             modules = buildList {
-                addAll(loadServices(MobileUseModule::class.java))
+                add(UiModule())
                 if (application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) add(EvalModule())
             },
             providers = loadServices(NodeProvider::class.java),

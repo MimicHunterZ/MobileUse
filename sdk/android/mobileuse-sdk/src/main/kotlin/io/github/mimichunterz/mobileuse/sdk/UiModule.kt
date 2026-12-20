@@ -36,7 +36,6 @@ import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
 import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
 
-/** Discovered through `META-INF/services`; ServiceLoader needs the no-arg constructor. */
 internal class UiModule : UiRpcModule() {
     private lateinit var capture: UiCapture
 

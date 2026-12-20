@@ -1,6 +1,7 @@
 import { Type } from "@sinclair/typebox";
 import { expect, it } from "vitest";
-import { FlutterChannel } from "../schema/index.ts";
+import { FLUTTER_CHANNEL_SCHEMAS, FlutterChannel, PROTOCOL_SCHEMAS } from "../schema/index.ts";
+import { emitDart } from "./emit-dart.ts";
 import { emitKotlin } from "./emit-kotlin.ts";
 import { emitSwift } from "./emit-swift.ts";
 import { buildIR } from "./ir.ts";
@@ -90,4 +91,33 @@ it("keeps toJson/fromJson/writeJson/jsonValue internal except for explicit eval 
     "internal fun fromJson(value: JsonValue): Sample",
   );
   expect(emitSwift(plan, evalConstants)).toContain("public var jsonValue: JsonValue");
+});
+
+it("restricts RPC envelope constructors and params while exposing two-arg RpcError and Flutter channel constants", () => {
+  const fullPlan = buildGenerationPlan(buildIR(PROTOCOL_SCHEMAS), []);
+  const kotlin = emitKotlin(fullPlan, constants);
+  const swift = emitSwift(fullPlan, constants);
+
+  for (const name of ["RpcRequest", "RpcEvent", "RpcSuccessResponse", "RpcError"]) {
+    expect(kotlin).toContain(
+      `@ConsistentCopyVisibility\npublic data class ${name} internal constructor(`,
+    );
+  }
+  expect(kotlin).toContain("internal val params: Map<String, JsonValue>? = null");
+  expect(kotlin).toContain(
+    "public constructor(code: ErrorCode, message: String) : this(code, message, null)",
+  );
+
+  expect(swift).toContain("internal let params: [String: JsonValue]?");
+  expect(swift).toContain("public init(code: ErrorCode, message: String)");
+  expect(swift).toContain(
+    "internal init(\n        code: ErrorCode,\n        message: String,\n        data: [String: JsonValue]?\n    )",
+  );
+  expect(swift).toContain("public struct EvalValue: Encodable, Equatable, Sendable {");
+  expect(swift).toContain("package init(\n        value: JsonValue\n    )");
+
+  const dart = emitDart(buildGenerationPlan(buildIR(FLUTTER_CHANNEL_SCHEMAS), []), constants);
+  expect(dart).toContain(`const _channel = OptionalMethodChannel('${FlutterChannel.channel}');`);
+  expect(dart).not.toContain("MethodChannel channel,");
+  expect(dart).not.toContain("@visibleForTesting");
 });

@@ -44,7 +44,7 @@ sequenceDiagram
 
 ## 2. 采集内核
 
-[AndroidX Startup 初始化器](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/MobileUseInitializer.kt) 在主进程启动 SDK。`ServiceLoader` 发现模块、Provider 和适配器。`UiModule` 注册 `ui.getTree`，创建内置 `ViewProvider` 并传入按优先级降序排列的外部 Provider。iOS 端在 `MobileUseCore`（[NodeSpi.swift](../../sdk/ios/Sources/MobileUseCore/NodeSpi.swift)、[NodeRegistry.swift](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift)）实现了对称的核心 SPI 与注册表，供 `SwiftUIProvider`、自定义 `UIView` 适配器及后续 iOS Flutter 接入复用。
+[AndroidX Startup 初始化器](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/MobileUseInitializer.kt) 在主进程启动 SDK，直接注册内置 `UiModule`（以及 Debug 应用的 `EvalModule`），并通过 `ServiceLoader` 发现外部 `NodeProvider` 与 `NodeAdapter`。`UiModule` 注册 `ui.getTree`，创建内置 `ViewProvider` 并传入按优先级降序排列的外部 Provider。iOS 端在 `MobileUseCore`（[NodeSpi.swift](../../sdk/ios/Sources/MobileUseCore/NodeSpi.swift)、[NodeRegistry.swift](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift)）实现了对称的核心 SPI 与注册表，供 `SwiftUIProvider`、自定义 `UIView` 适配器及后续 iOS Flutter 接入复用。
 
 | 对象 | 职责与作用范围 |
 |---|---|

@@ -3,7 +3,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import MobileUseCore
-import MobileUseProtocol
+@testable import MobileUseProtocol
 import Testing
 
 private final class PureSwiftEntity: @unchecked Sendable {
@@ -215,6 +215,10 @@ func encodesScalarsCollectionsHandlesCyclesAndDeepNesting() throws {
     #expect(deepBytesCount > 10_000)
 }
 
+private struct DecodedEvalValue: Decodable {
+    let value: JsonValue
+}
+
 private func readDescriptor(_ descriptor: String, expectedTag: Substring) throws -> Data {
     let parts = descriptor.split(separator: ":")
     try #require(parts.count == 3 && parts[0] == expectedTag)
@@ -254,7 +258,7 @@ func sessionObjectsWeakLifecycleAndEvalBridgeMemoryBuffer() throws {
         MobileUseEvalBridge.encodeSuccess(["ok": true, "items": [1, 2, 3]], session: sessionId),
         expectedTag: "OK"
     )
-    let evalValue = try JSONDecoder().decode(EvalValue.self, from: data)
+    let evalValue = try JSONDecoder().decode(DecodedEvalValue.self, from: data)
     #expect(evalValue.value == .object(["ok": .bool(true), "items": .array([.int(1), .int(2), .int(3)])]))
 
     struct CustomFailure: Error { let reason = "boom-42" }
@@ -266,7 +270,7 @@ func sessionObjectsWeakLifecycleAndEvalBridgeMemoryBuffer() throws {
         MobileUseEvalBridge.evaluate(session: sessionId) { () },
         expectedTag: "OK"
     )
-    #expect(try JSONDecoder().decode(EvalValue.self, from: voidData).value == .null)
+    #expect(try JSONDecoder().decode(DecodedEvalValue.self, from: voidData).value == .null)
 
     let unknownSessionErr = try readDescriptor(
         MobileUseEvalBridge.encodeSuccess(PureSwiftEntity(1), session: 999_999),
@@ -450,7 +454,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         MobileUseEvalBridge.encodeSuccess(liveChild, session: unbound.session),
         expectedTag: "OK"
     )
-    let mintedVal = try JSONDecoder().decode(EvalValue.self, from: mintedData)
+    let mintedVal = try JSONDecoder().decode(DecodedEvalValue.self, from: mintedData)
     guard case .object(let handleFields) = mintedVal.value,
           case .string(let mintedHandle) = handleFields["handle"] else {
         Issue.record("Expected minted object handle")

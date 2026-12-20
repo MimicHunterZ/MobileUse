@@ -102,7 +102,7 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 | `mobileuse-flutter` | `FlutterView` 识别、引擎通道、子树回填与 `PlatformView` 回挂 |
 | `mobileuse_flutter` | Flutter 开发依赖，集成 Android Debug 源码并注册 Dart 采集器 |
 
-原生宿主通过 `debugImplementation` 接入（Compose 按需加入，见 [Android 示例](../demos/android/build.gradle.kts)），Flutter 宿主通过[单个开发依赖](../sdk/flutter/README.md)接入，均要求 Android API 26+。`MobileUseModule` 注册 RPC 模块，`NodeProvider` 接管框架子树，`NodeAdapter` 描述特定组件；同步遍历与异步回填共享节点模型和编号并在单次请求内完成拼接，协程生命周期管理见 [ADR 0005](adr/0005-sdk-subtree-assembly.md) 与 [ADR 0007](adr/0007-android-coroutines-rpc-lifecycle.md)。
+原生宿主通过 `debugImplementation` 接入（Compose 按需加入，见 [Android 示例](../demos/android/build.gradle.kts)），Flutter 宿主通过[单个开发依赖](../sdk/flutter/README.md)接入，均要求 Android API 26+。内置模块在初始化时直接注册，宿主扩展点统一为 `NodeProvider`（接管框架子树）与 `NodeAdapter`（描述特定组件）；同步遍历与异步回填共享节点模型和编号并在单次请求内完成拼接，协程生命周期管理见 [ADR 0005](adr/0005-sdk-subtree-assembly.md) 与 [ADR 0007](adr/0007-android-coroutines-rpc-lifecycle.md)。
 
 ## 6. iOS SDK
 

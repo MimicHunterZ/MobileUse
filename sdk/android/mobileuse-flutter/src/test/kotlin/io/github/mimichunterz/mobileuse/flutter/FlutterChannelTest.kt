@@ -4,6 +4,7 @@ import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterElementTable
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
 import io.github.mimichunterz.mobileuse.protocol.FlutterNodeInfo
+import io.github.mimichunterz.mobileuse.protocol.FlutterSnapshotPayload
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
@@ -269,5 +270,11 @@ class FlutterChannelTest {
         assertFailsWith<ProtocolDecodeException> { decodeTree("{not valid json") {} }
         assertFailsWith<ProtocolDecodeException> { decodeTree("{}") {} }
         assertFailsWith<ProtocolDecodeException> { decodeTree("[{}]") {} }
+    }
+
+    @Test
+    fun `plugin channel constants match generated protocol constants`() {
+        assertEquals(FlutterSnapshotPayload.CHANNEL, MobileUsePlugin.CHANNEL)
+        assertEquals(FlutterSnapshotPayload.READY, MobileUsePlugin.READY)
     }
 }

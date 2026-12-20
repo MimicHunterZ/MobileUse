@@ -135,7 +135,7 @@ final class SimulatorSession: @unchecked Sendable {
             guard case .event(let event) = message, event.method == ProtocolMethods.sessionWelcome else {
                 throw InvalidMessage()
             }
-            let welcome = try event.decode(SessionWelcomeParams.self)
+            let welcome = try event.decodeWelcome()
             guard welcome.protocol == ProtocolConstants.protocolVersion else { throw InvalidMessage() }
             welcomed = true
             if let pendingForeground {
@@ -151,7 +151,7 @@ final class SimulatorSession: @unchecked Sendable {
 
         switch message {
         case .event(let event) where event.method == ProtocolMethods.ping:
-            let ping = try event.decode(PingParams.self)
+            let ping = try event.decodePing()
             try send(.event(PongParams(ts: ping.ts).event))
         case .request(let request):
             try startRequest(request)
@@ -199,12 +199,12 @@ final class SimulatorSession: @unchecked Sendable {
         let mode: CaptureMode
         switch request.method {
         case ProtocolMethods.runtimeRelease:
-            guard let query = try request.decode(IosEvalReleaseParams.self), !query.pinId.isEmpty else {
+            guard let query = try request.decodeEvalRelease(), !query.pinId.isEmpty else {
                 return try reject(.invalidArgs, "Invalid eval release request")
             }
             return try replyNow(IosEvalReleaseResult(released: objects.release(pinId: query.pinId)).response(id: id))
         case ProtocolMethods.runtimeResolve:
-            guard let query = try request.decode(IosEvalResolveParams.self) else {
+            guard let query = try request.decodeEvalResolve() else {
                 return try reject(.invalidArgs, "Invalid eval resolve request")
             }
             switch query.target {
@@ -226,14 +226,14 @@ final class SimulatorSession: @unchecked Sendable {
                 mode = .evalTarget(evalNode.localId)
             }
         case ProtocolMethods.uiGetTree:
-            guard let query = try request.decode(UiGetTreeParams.self),
+            guard let query = try request.decodeTree(),
                   query.targetIds.map({ !$0.isEmpty && $0.allSatisfy(validIds.contains) }) ?? true else {
                 return try reject(.invalidArgs, "Invalid tree request")
             }
             options = query
             mode = .tree
         case ProtocolMethods.uiLocate:
-            guard let query = try request.decode(UiLocateParams.self), validIds.contains(query.localId) else {
+            guard let query = try request.decodeLocate(), validIds.contains(query.localId) else {
                 return try reject(.invalidArgs, "Invalid locate request")
             }
             options = UiGetTreeParams(includeHidden: true, targetIds: [query.localId])

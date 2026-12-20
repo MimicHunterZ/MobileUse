@@ -2,6 +2,7 @@ package io.github.mimichunterz.mobileuse.sdk
 
 import io.github.mimichunterz.mobileuse.core.SessionObjects
 import io.github.mimichunterz.mobileuse.protocol.EvalHandle
+import io.github.mimichunterz.mobileuse.protocol.EvalValue
 import io.github.mimichunterz.mobileuse.protocol.JsonArray
 import io.github.mimichunterz.mobileuse.protocol.JsonBool
 import io.github.mimichunterz.mobileuse.protocol.JsonNull
@@ -18,7 +19,9 @@ internal class EvalEncoder(
 ) {
     private val path = IdentityHashMap<Any, Boolean>()
 
-    val encode = DeepRecursiveFunction<Any?, JsonValue> { value ->
+    fun encodeValue(value: Any?): EvalValue = EvalValue(encode(value))
+
+    private val encode = DeepRecursiveFunction<Any?, JsonValue> { value ->
         checkActive()
         scalar(value) ?: composite(requireNotNull(value))
     }

@@ -22,6 +22,7 @@ export interface ProtocolConstants {
   evalJsonTypes: string[];
   events: { method: string; params: string }[];
   flutter: {
+    channel: string;
     snapshot: string;
     ready: string;
     iosArguments: { unit: string; flat: boolean };

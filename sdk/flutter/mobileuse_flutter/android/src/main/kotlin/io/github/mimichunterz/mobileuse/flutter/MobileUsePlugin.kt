@@ -11,7 +11,7 @@ class MobileUsePlugin : FlutterPlugin {
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel = MethodChannel(binding.binaryMessenger, CHANNEL).apply {
             setMethodCallHandler { call, result ->
-                if (call.method != "ready") return@setMethodCallHandler result.notImplemented()
+                if (call.method != READY) return@setMethodCallHandler result.notImplemented()
                 ready = true
                 result.success(null)
             }
@@ -26,5 +26,6 @@ class MobileUsePlugin : FlutterPlugin {
 
     internal companion object {
         const val CHANNEL = "io.github.mimichunterz.mobileuse/tree"
+        const val READY = "ready"
     }
 }

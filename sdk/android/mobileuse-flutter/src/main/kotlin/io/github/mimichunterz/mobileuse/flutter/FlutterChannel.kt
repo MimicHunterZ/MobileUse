@@ -21,7 +21,7 @@ internal fun sendTreeRequest(
     if (plugin != null && !plugin.ready) {
         throw MobileUseException(ErrorCode.NOT_FOUND, "Flutter snapshot channel not ready")
     }
-    val channel = MethodChannel(engine.dartExecutor.binaryMessenger, MobileUsePlugin.CHANNEL)
+    val channel = MethodChannel(engine.dartExecutor.binaryMessenger, FlutterSnapshotPayload.CHANNEL)
     channel.invokeMethod(FlutterSnapshotPayload.METHOD, null, object : MethodChannel.Result {
         override fun success(result: Any?) {
             if (result is String) onResult(Result.success(result))

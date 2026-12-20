@@ -9,7 +9,20 @@ export interface WireFormatViolation {
   snippet: string;
 }
 
-const SOURCE_EXTENSIONS = new Set([".swift", ".m", ".mm", ".h", ".kt", ".java"]);
+const SOURCE_EXTENSIONS = new Set([
+  ".swift",
+  ".m",
+  ".mm",
+  ".h",
+  ".c",
+  ".cc",
+  ".cpp",
+  ".cxx",
+  ".hpp",
+  ".kt",
+  ".java",
+  ".dart",
+]);
 
 export function collectProtocolFieldNames(defs: readonly TypeDef[]): Set<string> {
   const fields = new Set<string>();
@@ -34,6 +47,7 @@ interface StringToken {
 interface LexerOptions {
   allowNestedBlockComments: boolean;
   hasSingleQuoteCharLiteral: boolean;
+  isDart: boolean;
   swiftInterpolation: boolean;
   kotlinInterpolation: boolean;
   hasTripleQuotedString: boolean;
@@ -46,6 +60,7 @@ function optionsForFile(filePath: string): LexerOptions {
     return {
       allowNestedBlockComments: true,
       hasSingleQuoteCharLiteral: false,
+      isDart: false,
       swiftInterpolation: true,
       kotlinInterpolation: false,
       hasTripleQuotedString: true,
@@ -56,15 +71,28 @@ function optionsForFile(filePath: string): LexerOptions {
     return {
       allowNestedBlockComments: true,
       hasSingleQuoteCharLiteral: true,
+      isDart: false,
       swiftInterpolation: false,
       kotlinInterpolation: true,
       hasTripleQuotedString: true,
       tripleQuoteSupportsEscapes: false,
     };
   }
+  if (ext === ".dart") {
+    return {
+      allowNestedBlockComments: true,
+      hasSingleQuoteCharLiteral: false,
+      isDart: true,
+      swiftInterpolation: false,
+      kotlinInterpolation: true,
+      hasTripleQuotedString: true,
+      tripleQuoteSupportsEscapes: true,
+    };
+  }
   return {
     allowNestedBlockComments: false,
     hasSingleQuoteCharLiteral: true,
+    isDart: false,
     swiftInterpolation: false,
     kotlinInterpolation: false,
     hasTripleQuotedString: ext === ".java",
@@ -141,25 +169,34 @@ class SourceStringLexer {
         continue;
       }
 
+      // Dart raw string: r'...', r"...", r'''...''', r"""..."""
+      if (this.opts.isDart && ch === "r" && (next === "'" || next === '"')) {
+        const prev = this.i > 0 ? this.source[this.i - 1] : "";
+        if (!prev || !/[A-Za-z0-9_$]/.test(prev)) {
+          this.scanDartRawString(next);
+          continue;
+        }
+      }
+
       // Swift raw string: #"..."# or #"""..."""#
       if (this.opts.swiftInterpolation && ch === "#") {
         if (this.tryScanSwiftRawString()) continue;
       }
 
-      // Triple-quoted string: """...""" (Swift/Kotlin/Java only)
+      // Triple-quoted string: """...""" (Swift/Kotlin/Java/Dart) or '''...''' (Dart)
       if (
         this.opts.hasTripleQuotedString &&
-        ch === '"' &&
-        next === '"' &&
-        this.source[this.i + 2] === '"'
+        (ch === '"' || (this.opts.isDart && ch === "'")) &&
+        next === ch &&
+        this.source[this.i + 2] === ch
       ) {
-        this.scanTripleQuotedString();
+        this.scanTripleQuotedString(ch);
         continue;
       }
 
-      // Standard double-quoted string: "..."
-      if (ch === '"') {
-        this.scanDoubleQuotedString();
+      // Standard quoted string: "..." (or '...' in Dart)
+      if (ch === '"' || (this.opts.isDart && ch === "'")) {
+        this.scanQuotedString(ch);
         continue;
       }
 
@@ -252,7 +289,27 @@ class SourceStringLexer {
     return true;
   }
 
-  private scanTripleQuotedString(): void {
+  private scanDartRawString(quote: string): void {
+    const start = this.i;
+    const startLine = this.line;
+    const isTriple = this.source[this.i + 2] === quote && this.source[this.i + 3] === quote;
+    const closing = isTriple ? quote.repeat(3) : quote;
+    this.i += 1 + closing.length;
+    const contentStart = this.i;
+
+    while (this.i < this.len) {
+      if (this.source.startsWith(closing, this.i)) {
+        const content = this.source.slice(contentStart, this.i);
+        this.i += closing.length;
+        this.tokens.push({ start, end: this.i, line: startLine, content, raw: true });
+        return;
+      }
+      if (this.source[this.i] === "\n") this.line += 1;
+      this.i += 1;
+    }
+  }
+
+  private scanTripleQuotedString(quote: string): void {
     const start = this.i;
     const startLine = this.line;
     this.i += 3;
@@ -274,7 +331,7 @@ class SourceStringLexer {
         this.i += 2;
         continue;
       }
-      if (ch === '"' && this.source[this.i + 1] === '"' && this.source[this.i + 2] === '"') {
+      if (ch === quote && this.source[this.i + 1] === quote && this.source[this.i + 2] === quote) {
         if (this.opts.tripleQuoteSupportsEscapes) {
           buf += this.source.slice(chunkStart, this.i);
           this.i += 3;
@@ -283,7 +340,7 @@ class SourceStringLexer {
         }
         // In Kotlin, 4+ consecutive quotes at the end of a raw string belong to content except the last 3.
         let quoteRun = 3;
-        while (this.i + quoteRun < this.len && this.source[this.i + quoteRun] === '"') {
+        while (this.i + quoteRun < this.len && this.source[this.i + quoteRun] === quote) {
           quoteRun += 1;
         }
         buf += this.source.slice(chunkStart, this.i + quoteRun - 3);
@@ -303,7 +360,7 @@ class SourceStringLexer {
     }
   }
 
-  private scanDoubleQuotedString(): void {
+  private scanQuotedString(quote: string): void {
     const start = this.i;
     const startLine = this.line;
     this.i += 1;
@@ -332,7 +389,7 @@ class SourceStringLexer {
         chunkStart = this.i;
         continue;
       }
-      if (ch === '"') {
+      if (ch === quote) {
         buf += this.source.slice(chunkStart, this.i);
         this.i += 1;
         this.tokens.push({ start, end: this.i, line: startLine, content: buf, raw: false });
@@ -425,6 +482,7 @@ export function sdkSourceFiles(
     new Set(["test", "androidTest"]),
     files,
   );
+  collectSourceFiles(resolve(repoRoot, "sdk/flutter/mobileuse_flutter/lib"), new Set(), files);
 
   if (excludedFiles.size === 0) return files;
   const excluded = normalizeExcluded(repoRoot, excludedFiles);

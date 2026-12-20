@@ -6,12 +6,10 @@ import 'dart:ui' show CheckedState;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/services.dart' show RootIsolateToken;
 
 import 'src/generated_protocol.dart' as wire;
 import 'src/widget_sources.dart';
-
-const _channel = OptionalMethodChannel('io.github.mimichunterz.mobileuse/tree');
 
 abstract final class MobileUseFlutter {
   static bool _registered = false;
@@ -33,7 +31,7 @@ abstract final class MobileUseFlutter {
     binding.ensureSemantics();
     await binding.endOfFrame;
     await binding.waitUntilFirstFrameRasterized;
-    await wire.bindSnapshotChannel(_channel, (usePoints, flat) async {
+    await wire.bindSnapshotChannel((usePoints, flat) async {
       if (binding.hasScheduledFrame) await binding.endOfFrame;
       return _capture(usePoints: usePoints, flat: flat);
     });

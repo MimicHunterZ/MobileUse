@@ -1,15 +1,21 @@
 package io.github.mimichunterz.mobileuse.core
 
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
-import io.github.mimichunterz.mobileuse.protocol.JsonNumber
-import io.github.mimichunterz.mobileuse.protocol.JsonValue
+import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
+import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
+import io.github.mimichunterz.mobileuse.protocol.RpcCodec
 import io.github.mimichunterz.mobileuse.protocol.RpcRequest
-import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
+import io.github.mimichunterz.mobileuse.protocol.ScreenInfo
+import io.github.mimichunterz.mobileuse.protocol.ScreenUnit
+import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
+import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
+import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -339,6 +345,12 @@ class PerformanceTraceTest {
         }
     }
 
+    private fun locateRequest(id: String, localId: Int, timeoutMs: Int? = null): RpcRequest {
+        val timeout = timeoutMs?.let { ""","timeoutMs":$it""" } ?: ""
+        val json = """{"id":"$id","method":"${ProtocolMethods.UI_LOCATE}","params":{"localId":$localId}$timeout}"""
+        return assertIs(RpcCodec.decode(json.encodeToByteArray()))
+    }
+
     @Test
     fun rpcSessionEmitsExactlyOneRpcRecordAfterCleanupPerTerminalOutcome() = runBlocking {
         withCapturedPerf(true) { lines ->
@@ -347,23 +359,18 @@ class PerformanceTraceTest {
             val finishWrite = CompletableDeferred<Unit>()
             val router = RpcRouter()
             router.register(
-                object : MobileUseModule {
-                    override val name: String = "probe"
-                    override val version: Int = 1
-                    override val methods: List<String> = listOf("ok", "fail", "slow", "timeout", "expired", "lateCancel")
+                object : UiRpcModule() {
+                    override suspend fun getTree(callerActive: () -> Boolean, perfCtx: PerformanceContext?): UiGetTreeResult =
+                        UiGetTreeResult(screen = ScreenInfo(100, 200, ScreenUnit.PX, 1.0, 0), roots = emptyList())
 
-                    override suspend fun handle(
-                        requestId: String,
-                        method: String,
-                        params: Map<String, JsonValue>,
-                    ): RpcSuccessResponse {
+                    override suspend fun locate(query: UiLocateParams): UiLocateResult {
                         val perf = currentPerformanceContext()
                         perf?.addDecodeNs(50L)
-                        return when (method) {
-                            "ok" -> RpcSuccessResponse(requestId, JsonNumber.of(1))
-                            "fail" -> throw MobileUseException(ErrorCode.NOT_FOUND, "missing")
-                            "expired" -> throw MobileUseException(ErrorCode.TIMEOUT, "Capture expired")
-                            "slow" -> {
+                        return when (query.localId) {
+                            1 -> LocationUnavailable("ok")
+                            2 -> throw MobileUseException(ErrorCode.NOT_FOUND, "missing")
+                            3 -> throw MobileUseException(ErrorCode.TIMEOUT, "Capture expired")
+                            4 -> {
                                 val trace = perf?.let { PerformanceTrace(it.requestId, System.nanoTime()) }
                                 try {
                                     slowStarted.complete(Unit)
@@ -372,11 +379,11 @@ class PerformanceTraceTest {
                                     perf?.recordCapture(trace, perf.receivedAtNs, 0)
                                 }
                             }
-                            "timeout" -> {
+                            5 -> {
                                 delay(5_000)
-                                RpcSuccessResponse(requestId, JsonNumber.of(0))
+                                LocationUnavailable("timeout")
                             }
-                            "lateCancel" -> RpcSuccessResponse(requestId, JsonNumber.of(2))
+                            6 -> LocationUnavailable("lateCancel")
                             else -> error("unexpected")
                         }
                     }
@@ -387,27 +394,27 @@ class PerformanceTraceTest {
             val session = RpcSession(router)
             try {
                 val okPerf = PerformanceContext("r-ok", System.nanoTime(), 100L)
-                session.launch(RpcRequest(id = "r-ok", method = "probe.ok"), okPerf) {
+                session.launch(locateRequest(id = "r-ok", localId = 1), okPerf) {
                     okPerf.emitRpc(20L)
                 }.join()
 
                 val failPerf = PerformanceContext("r-fail", System.nanoTime(), 80L)
-                session.launch(RpcRequest(id = "r-fail", method = "probe.fail"), failPerf) {
+                session.launch(locateRequest(id = "r-fail", localId = 2), failPerf) {
                     failPerf.emitRpc(15L)
                 }.join()
 
                 val timeoutPerf = PerformanceContext("r-timeout", System.nanoTime(), 60L)
-                session.launch(RpcRequest(id = "r-timeout", method = "probe.timeout", timeoutMs = 40), timeoutPerf) {
+                session.launch(locateRequest(id = "r-timeout", localId = 5, timeoutMs = 40), timeoutPerf) {
                     timeoutPerf.emitRpc(10L)
                 }.join()
 
                 val expiredPerf = PerformanceContext("r-expired", System.nanoTime(), 0L)
-                session.launch(RpcRequest(id = "r-expired", method = "probe.expired"), expiredPerf) {
+                session.launch(locateRequest(id = "r-expired", localId = 3), expiredPerf) {
                     expiredPerf.emitRpc(10L)
                 }.join()
 
                 val cancelPerf = PerformanceContext("r-cancel", System.nanoTime(), 40L)
-                val cancelJob = session.launch(RpcRequest(id = "r-cancel", method = "probe.slow"), cancelPerf) {
+                val cancelJob = session.launch(locateRequest(id = "r-cancel", localId = 4), cancelPerf) {
                     cancelPerf.emitRpc(10L)
                 }
                 slowStarted.await()
@@ -415,7 +422,7 @@ class PerformanceTraceTest {
                 cancelJob.join()
 
                 val lateCancelPerf = PerformanceContext("r-late", System.nanoTime(), 30L)
-                val lateJob = session.launch(RpcRequest(id = "r-late", method = "probe.lateCancel"), lateCancelPerf) {
+                val lateJob = session.launch(locateRequest(id = "r-late", localId = 6), lateCancelPerf) {
                     writeStarted.complete(Unit)
                     runBlocking { finishWrite.await() }
                     lateCancelPerf.emitRpc(25L)
@@ -533,21 +540,17 @@ class PerformanceTraceTest {
             assertEquals(false, PerformanceConfig.isEnabled())
             val router = RpcRouter()
             router.register(
-                object : MobileUseModule {
-                    override val name: String = "probe"
-                    override val version: Int = 1
-                    override val methods: List<String> = listOf("ok")
-                    override suspend fun handle(
-                        requestId: String,
-                        method: String,
-                        params: Map<String, JsonValue>,
-                    ): RpcSuccessResponse = RpcSuccessResponse(requestId, JsonNumber.of(1))
+                object : UiRpcModule() {
+                    override suspend fun getTree(callerActive: () -> Boolean, perfCtx: PerformanceContext?): UiGetTreeResult =
+                        UiGetTreeResult(screen = ScreenInfo(100, 200, ScreenUnit.PX, 1.0, 0), roots = emptyList())
+
+                    override suspend fun locate(query: UiLocateParams): UiLocateResult = LocationUnavailable("ok")
                 },
                 testContext(),
             )
             val session = RpcSession(router)
             try {
-                session.launch(RpcRequest(id = "r-off", method = "probe.ok"), null) {}.join()
+                session.launch(locateRequest(id = "r-off", localId = 1), null) {}.join()
             } finally {
                 session.close()
             }

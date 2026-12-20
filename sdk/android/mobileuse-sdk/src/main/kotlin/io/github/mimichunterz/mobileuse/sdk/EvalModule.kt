@@ -56,7 +56,7 @@ internal class EvalModule : EvalRpcModule() {
                 started = true
                 val result = execute.invoke(null, ctx.application, self)
                 checkActive()
-                return EvalValue(EvalEncoder(objects, checkActive).encode(result))
+                return EvalEncoder(objects, checkActive).encodeValue(result)
             }
             val self = when (target) {
                 EvalUnbound -> null

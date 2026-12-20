@@ -90,7 +90,27 @@ describe("findWireFormatViolationsInSource", () => {
     ]);
   });
 
-  it("includes Flutter native bridge sources and catches hand-written JSON in them", () => {
+  it("detects hand-written JSON keys in Dart single, double, triple, and raw strings", () => {
+    const src = [
+      "const a = '{\"id\":1}';",
+      'const b = "{\\"className\\":\\"A\\"}";',
+      "const c = '''",
+      '{"x":1}',
+      "''';",
+      'const d = r"""{"y":2}""";',
+      "// {'id':1} and {\"id\":1} in comment",
+      `const ok = "value=\${map['id']}";`,
+    ].join("\n");
+    const violations = findWireFormatViolationsInSource("mobileuse_flutter.dart", src, fields);
+    expect(violations.map((v) => ({ field: v.field, line: v.line }))).toEqual([
+      { field: "id", line: 1 },
+      { field: "className", line: 2 },
+      { field: "x", line: 3 },
+      { field: "y", line: 6 },
+    ]);
+  });
+
+  it("includes Flutter native bridge and Dart sources and catches hand-written JSON in them", () => {
     const repoRoot = resolve(import.meta.dirname, "../..");
     const files = new Set(
       sdkSourceFiles(repoRoot, GENERATED_PROTOCOL_FILES).map((file) => relative(repoRoot, file)),
@@ -101,9 +121,12 @@ describe("findWireFormatViolationsInSource", () => {
       "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/MobileUseFlutterObjC/MobileUseFlutterObjC.m";
     const flutterKotlin =
       "sdk/flutter/mobileuse_flutter/android/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt";
+    const flutterDart = "sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart";
     expect(files.has(flutterSwift)).toBe(true);
     expect(files.has(flutterObjc)).toBe(true);
     expect(files.has(flutterKotlin)).toBe(true);
+    expect(files.has(flutterDart)).toBe(true);
+    expect(files.has("sdk/flutter/mobileuse_flutter/lib/src/generated_protocol.dart")).toBe(false);
     expect(files.has("sdk/ios/Sources/MobileUseProtocol/JsonValue.swift")).toBe(true);
     expect(
       files.has(
@@ -126,6 +149,25 @@ describe("findWireFormatViolationsInSource", () => {
       findWireFormatViolationsInSource(
         flutterKotlin,
         'val raw = """{"className":"A"}"""',
+        fields,
+      ).map((v) => v.field),
+    ).toEqual(["className"]);
+    expect(
+      findWireFormatViolationsInSource(flutterDart, "const raw = '{\"id\":1}';", fields).map(
+        (v) => v.field,
+      ),
+    ).toEqual(["id"]);
+    expect(
+      findWireFormatViolationsInSource(
+        "sdk/ios/Sources/MobileUseRuntime/Native.c",
+        'const char *raw = "{\\"id\\":1}";',
+        fields,
+      ).map((v) => v.field),
+    ).toEqual(["id"]);
+    expect(
+      findWireFormatViolationsInSource(
+        "sdk/ios/Sources/MobileUseRuntime/Native.cpp",
+        'const char *raw = "{\\"className\\":\\"A\\"}";',
         fields,
       ).map((v) => v.field),
     ).toEqual(["className"]);

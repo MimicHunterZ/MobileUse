@@ -9,7 +9,6 @@ import MobileUseFlutterObjC
 public final class MobileUsePlugin: NSObject, FlutterPlugin {
     #if DEBUG && os(iOS) && targetEnvironment(simulator)
     static let pluginKey = "MobileUsePlugin"
-    static let channelName = "io.github.mimichunterz.mobileuse/tree"
 
     private(set) var channel: FlutterMethodChannel?
     private(set) var ready = false
@@ -17,7 +16,7 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
     public static func register(with registrar: FlutterPluginRegistrar) {
         MobileUseFlutterInstallPlatformViewTracking()
         let instance = MobileUsePlugin()
-        let channel = FlutterMethodChannel(name: channelName, binaryMessenger: registrar.messenger())
+        let channel = FlutterMethodChannel(name: FlutterSnapshotPayload.channel, binaryMessenger: registrar.messenger())
         instance.channel = channel
         registrar.addMethodCallDelegate(instance, channel: channel)
         registrar.publish(instance)

@@ -204,10 +204,16 @@ public struct RpcError: Codable, Equatable, Sendable {
     public let message: String
     public let data: [String: JsonValue]?
 
-    public init(
+    public init(code: ErrorCode, message: String) {
+        self.code = code
+        self.message = message
+        self.data = nil
+    }
+
+    internal init(
         code: ErrorCode,
         message: String,
-        data: [String: JsonValue]? = nil
+        data: [String: JsonValue]?
     ) {
         self.code = code
         self.message = message
@@ -226,10 +232,10 @@ public struct RpcError: Codable, Equatable, Sendable {
 public struct RpcRequest: Codable, Equatable, Sendable {
     public let id: String
     public let method: String
-    public let params: [String: JsonValue]?
+    internal let params: [String: JsonValue]?
     public let timeoutMs: Int?
 
-    public init(
+    internal init(
         id: String,
         method: String,
         params: [String: JsonValue]? = nil,
@@ -255,7 +261,7 @@ public struct RpcSuccessResponse: Codable, Equatable, Sendable {
     public let id: String
     public let result: JsonValue
 
-    public init(
+    internal init(
         id: String,
         result: JsonValue
     ) {
@@ -356,9 +362,9 @@ public struct RpcCancel: Codable, Equatable, Sendable {
 
 public struct RpcEvent: Codable, Equatable, Sendable {
     public let method: String
-    public let params: [String: JsonValue]?
+    internal let params: [String: JsonValue]?
 
-    public init(
+    internal init(
         method: String,
         params: [String: JsonValue]? = nil
     ) {
@@ -999,10 +1005,10 @@ public struct EvalValueSummary: Codable, Equatable, Sendable {
     }
 }
 
-public struct EvalValue: Codable, Equatable, Sendable {
+public struct EvalValue: Encodable, Equatable, Sendable {
     public let value: JsonValue
 
-    public init(
+    package init(
         value: JsonValue
     ) {
         self.value = value
@@ -4050,6 +4056,7 @@ public extension PongParams {
 }
 
 public struct FlutterSnapshotPayload: Decodable, Sendable {
+    public static let channel = "io.github.mimichunterz.mobileuse/tree"
     public static let method = "snapshot"
     public static let ready = "ready"
     public static var arguments: [String: Any] { ["unit": "pt", "flat": true] }

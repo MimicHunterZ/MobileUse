@@ -66,6 +66,15 @@ const SWIFT_KEYWORDS = new Set([
   "try",
 ]);
 
+const INTERNAL_INIT_TYPES = new Set(["RpcError", "RpcEvent", "RpcRequest", "RpcSuccessResponse"]);
+const PACKAGE_INIT_TYPES = new Set(["EvalValue"]);
+const ENCODE_ONLY_TYPES = new Set(["EvalValue"]);
+
+const INTERNAL_FIELDS = new Map<string, ReadonlySet<string>>([
+  ["RpcEvent", new Set(["params"])],
+  ["RpcRequest", new Set(["params"])],
+]);
+
 function swiftIdent(name: string): string {
   return SWIFT_KEYWORDS.has(name) ? `\`${name}\`` : name;
 }
@@ -203,6 +212,7 @@ export function emitSwift(
     const flat = node.filter((f) => f.name !== "children");
     lines.push(
       "public struct FlutterSnapshotPayload: Decodable, Sendable {",
+      `    public static let channel = "${constants.flutter.channel}"`,
       `    public static let method = "${constants.flutter.snapshot}"`,
       `    public static let ready = "${constants.flutter.ready}"`,
       `    public static var arguments: [String: Any] { ["unit": "${constants.flutter.iosArguments.unit}", "flat": ${constants.flutter.iosArguments.flat}] }`,
@@ -369,29 +379,48 @@ function emitObject(def: ObjectPlan, jsonVis: string): string[] {
   const { nonLiteralFields, literalFields } = def;
   const lines: string[] = [];
 
-  lines.push(`public struct ${def.name}: Codable, Equatable, Sendable {`);
+  const internalInit = INTERNAL_INIT_TYPES.has(def.name);
+  const packageInit = PACKAGE_INIT_TYPES.has(def.name);
+  const encodeOnly = ENCODE_ONLY_TYPES.has(def.name);
+  const internalFields = INTERNAL_FIELDS.get(def.name);
+  const hasPublicRpcErrorInit = def.name === "RpcError";
+
+  lines.push(
+    `public struct ${def.name}: ${encodeOnly ? "Encodable" : "Codable"}, Equatable, Sendable {`,
+  );
   for (const lf of literalFields) {
     lines.push(`    public let ${swiftIdent(lf.name)}: String`);
   }
   for (const f of nonLiteralFields) {
+    const fieldVis = internalFields?.has(f.name) ? "internal" : "public";
     lines.push(
-      `    public ${def.mutable && f.literalString === undefined ? "var" : "let"} ${swiftIdent(f.name)}: ${swiftType(f.type, f.optional)}`,
+      `    ${fieldVis} ${def.mutable && f.literalString === undefined ? "var" : "let"} ${swiftIdent(f.name)}: ${swiftType(f.type, f.optional)}`,
     );
   }
 
-  // Public initializer
+  // Initializer
+  const initVis = internalInit ? "internal" : packageInit ? "package" : "public";
   if (nonLiteralFields.length === 0) {
     lines.push("");
-    lines.push("    public init() {");
+    lines.push(`    ${initVis} init() {`);
     for (const lf of literalFields) {
       lines.push(`        self.${swiftIdent(lf.name)} = "${lf.literalString}"`);
     }
     lines.push("    }");
   } else {
+    if (hasPublicRpcErrorInit) {
+      lines.push("");
+      lines.push("    public init(code: ErrorCode, message: String) {");
+      lines.push("        self.code = code");
+      lines.push("        self.message = message");
+      lines.push("        self.data = nil");
+      lines.push("    }");
+    }
     lines.push("");
-    lines.push("    public init(");
+    lines.push(`    ${initVis} init(`);
     nonLiteralFields.forEach((f, idx) => {
-      const defaultVal = f.optional ? " = nil" : "";
+      const omitDefault = hasPublicRpcErrorInit && f.name === "data";
+      const defaultVal = f.optional && !omitDefault ? " = nil" : "";
       const comma = idx === nonLiteralFields.length - 1 ? "" : ",";
       lines.push(
         `        ${swiftIdent(f.name)}: ${swiftType(f.type, f.optional)}${defaultVal}${comma}`,
@@ -408,7 +437,7 @@ function emitObject(def: ObjectPlan, jsonVis: string): string[] {
   }
 
   // If the object has literal fields, enforce exact value on decode
-  if (literalFields.length > 0) {
+  if (literalFields.length > 0 && !encodeOnly) {
     lines.push("");
     lines.push("    private enum CodingKeys: String, CodingKey {");
     for (const f of def.fields) {

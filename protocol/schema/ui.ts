@@ -492,6 +492,7 @@ export const FlutterSourceTableSchema = Type.Object(
 );
 
 export const FlutterChannel = {
+  channel: "io.github.mimichunterz.mobileuse/tree",
   snapshot: "snapshot",
   ready: "ready",
   iosArguments: { unit: "pt", flat: true },

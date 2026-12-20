@@ -2,7 +2,7 @@
 import Darwin
 import Foundation
 import MobileUseCore
-import MobileUseProtocol
+@testable import MobileUseProtocol
 import Testing
 
 @Test(.timeLimit(.minutes(1)))

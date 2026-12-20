@@ -85,7 +85,7 @@ final class FlutterProvider: NodeProvider {
             throw CaptureError(.notFound, "Flutter snapshot channel not ready")
         }
         let channel = plugin?.channel ?? FlutterMethodChannel(
-            name: MobileUsePlugin.channelName,
+            name: FlutterSnapshotPayload.channel,
             binaryMessenger: engine.binaryMessenger
         )
         let screenSpace = MobileUseUIKit.screenCoordinateSpace(in: ctx)

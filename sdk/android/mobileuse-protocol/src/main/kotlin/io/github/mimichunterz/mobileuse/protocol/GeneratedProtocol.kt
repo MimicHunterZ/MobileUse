@@ -224,11 +224,14 @@ public data class ScreenInfo(
     }
 }
 
-public data class RpcError(
+@ConsistentCopyVisibility
+public data class RpcError internal constructor(
     public val code: ErrorCode,
     public val message: String,
-    public val data: Map<String, JsonValue>? = null
+    public val data: Map<String, JsonValue>?
 ) {
+    public constructor(code: ErrorCode, message: String) : this(code, message, null)
+
     internal fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["code"] = code.toJson()
@@ -249,10 +252,11 @@ public data class RpcError(
     }
 }
 
-public data class RpcRequest(
+@ConsistentCopyVisibility
+public data class RpcRequest internal constructor(
     public val id: String,
     public val method: String,
-    public val params: Map<String, JsonValue>? = null,
+    internal val params: Map<String, JsonValue>? = null,
     public val timeoutMs: Int? = null
 ) : RpcMessage {
     internal fun toJson(): JsonObject {
@@ -277,7 +281,8 @@ public data class RpcRequest(
     }
 }
 
-public data class RpcSuccessResponse(
+@ConsistentCopyVisibility
+public data class RpcSuccessResponse internal constructor(
     public val id: String,
     public val result: JsonValue
 ) : RpcResponse {
@@ -359,9 +364,10 @@ public data class RpcCancel(
     }
 }
 
-public data class RpcEvent(
+@ConsistentCopyVisibility
+public data class RpcEvent internal constructor(
     public val method: String,
-    public val params: Map<String, JsonValue>? = null
+    internal val params: Map<String, JsonValue>? = null
 ) : RpcMessage {
     internal fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
@@ -3372,7 +3378,9 @@ public class FlutterSnapshotPayload private constructor(
     public val sources: FlutterSourceTable,
 ) {
     public companion object {
+        public const val CHANNEL = "io.github.mimichunterz.mobileuse/tree"
         public const val METHOD = "snapshot"
+        public const val READY = "ready"
         private val nodeKeys = setOf("id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "flutter", "touch", "children")
 
         public fun decode(json: String, checkActive: () -> Unit): FlutterSnapshotPayload {

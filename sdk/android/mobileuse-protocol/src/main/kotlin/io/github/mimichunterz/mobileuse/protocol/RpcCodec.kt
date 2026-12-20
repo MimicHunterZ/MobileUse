@@ -19,13 +19,15 @@ object RpcCodec {
 
     fun rejection(event: RpcEvent): SessionRejectParams = SessionRejectParams.fromJson(JsonObject(event.params.orEmpty()))
 
-    fun tree(params: Map<String, JsonValue>): UiGetTreeParams {
+    fun tree(request: RpcRequest): UiGetTreeParams {
+        val params = request.params.orEmpty()
         val query = UiGetTreeParams.fromJson(JsonObject(params))
         if (params.keys != query.toJson().entries.keys) throw ProtocolDecodeException("Invalid tree request")
         return query
     }
 
-    fun locate(params: Map<String, JsonValue>): UiLocateParams {
+    fun locate(request: RpcRequest): UiLocateParams {
+        val params = request.params.orEmpty()
         val query = UiLocateParams.fromJson(JsonObject(params))
         if (query.localId <= 0 || params.keys != query.toJson().entries.keys) {
             throw ProtocolDecodeException("Invalid locate request")
@@ -33,7 +35,8 @@ object RpcCodec {
         return query
     }
 
-    fun eval(params: Map<String, JsonValue>): AndroidEvalParams {
+    fun eval(request: RpcRequest): AndroidEvalParams {
+        val params = request.params.orEmpty()
         val query = AndroidEvalParams.fromJson(JsonObject(params))
         if (query.toJson().entries != params) throw ProtocolDecodeException("Invalid eval request")
         return query

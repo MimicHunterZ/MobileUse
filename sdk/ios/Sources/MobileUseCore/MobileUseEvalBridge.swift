@@ -134,8 +134,7 @@ public enum MobileUseEvalBridge {
             return encodeFailure(InvalidSessionError(session: session))
         }
         do {
-            let encoded = EvalEncoder(objects: objects).encode(value)
-            let bytes = try EvalValue(value: encoded).encodedBytes(capacity: 256)
+            let bytes = try EvalEncoder(objects: objects).encodeValue(value).encodedBytes(capacity: 256)
             return storeBuffer(tag: .ok, bytes: bytes)
         } catch {
             return encodeFailure(error)

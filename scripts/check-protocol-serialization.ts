@@ -1,17 +1,15 @@
-import { globSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Node, Parser } from "web-tree-sitter";
-import {
-  collectProtocolFieldNames,
-  sdkSourceFiles,
-} from "../protocol/codegen/check-wire-format.ts";
+import { sdkSourceFiles } from "../protocol/codegen/check-wire-format.ts";
 import { buildIR } from "../protocol/codegen/ir.ts";
+import { buildGenerationPlan } from "../protocol/codegen/plan.ts";
 import { GENERATED_PROTOCOL_FILES } from "../protocol/codegen/targets.ts";
 import {
-  FLUTTER_CHANNEL_SCHEMAS,
+  FlutterSnapshotNodeSchema,
+  FlutterSnapshotSchema,
   PROTOCOL_SCHEMAS,
-  RawNodeSchema,
 } from "../protocol/schema/index.ts";
 import { createParser } from "./native-parser.ts";
 
@@ -24,6 +22,7 @@ const session = `${ios}/MobileUseCore/SimulatorSession.swift`;
 const treeResponse = `${ios}/MobileUseCore/TreeResponse.swift`;
 const router = `${core}/RpcRouter.kt`;
 const transport = `${core}/LocalSocketTransport.kt`;
+const modules = `${core}/Module.kt`;
 const spi = new Set([`${core}/NodeSpi.kt`, `${ios}/MobileUseCore/NodeSpi.swift`]);
 const codecs = new Set([
   `${android("protocol")}/JsonCodec.kt`,
@@ -35,28 +34,56 @@ const evalEncoders = new Set([
   `${android("sdk")}/EvalEncoder.kt`,
   `${ios}/MobileUseCore/EvalEncoder.swift`,
 ]);
-const channel = buildIR(FLUTTER_CHANNEL_SCHEMAS);
-const channelFields = collectProtocolFieldNames(channel);
-channelFields.add("ext");
-const channelShapes = channel.flatMap((type) => {
-  if (type.kind !== "object") return [];
-  const required = type.fields.filter((field) => field.required).map((field) => field.name);
-  if (required.length) return [required];
-  return type.fields.map((field) => [field.name]);
-});
-const protocolNames = new Set(PROTOCOL_SCHEMAS.map((schema) => schema.$id));
-const extIndex = Object.keys(RawNodeSchema.properties).indexOf("ext");
-
-const rawJson =
-  /^(?:Json(?:Codec|Value|Object|Array|String|Bool|Number|Null|StreamWriter|Encoder|Decoder|Output|Parser|Element|Builder)?|JSON(?:Encoder|Decoder|Serialization|Object|Array)|NSJSONSerialization|Gson|Moshi|ObjectMapper|toJson|fromJson|writeJson|jsonValue|jsonObject|encodeToString|decodeFromString|buildJsonObject|buildJsonArray|CodingKey|CodingKeys|Codable|Decodable|Encodable)$/;
-const envelopes =
-  /^(?:RpcRequest|RpcMessage|RpcEvent|RpcSuccessResponse|RpcResponse|RpcErrorResponse|RpcCancel)$/;
 const rpcCodecs = new Set([
   `${android("protocol")}/RpcCodec.kt`,
   `${ios}/MobileUseProtocol/RpcCodec.swift`,
 ]);
-const modules = `${core}/Module.kt`;
 const rpcFiles = new Set([session, router, transport, modules]);
+const androidTransports = new Set([transport]);
+const androidFlutterChannels = new Set([
+  `${android("flutter")}/FlutterChannel.kt`,
+  `${flutter}/android/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt`,
+]);
+const iosTransports = new Set([session, `${ios}/MobileUseCore/SimulatorServer.swift`]);
+const iosFlutterChannels = new Set([
+  `${flutter}/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterProvider.swift`,
+  `${flutter}/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift`,
+]);
+
+const protocolPlan = buildGenerationPlan(buildIR(PROTOCOL_SCHEMAS), []);
+const rawNodePlan = protocolPlan.types.find(
+  (type) => type.kind === "object" && type.name === "RawNode",
+);
+export const rawNodeExtIndex =
+  rawNodePlan?.kind === "object"
+    ? rawNodePlan.nonLiteralFields.findIndex((field) => field.name === "ext")
+    : -1;
+
+const protocolNames = new Set(
+  [...PROTOCOL_SCHEMAS, FlutterSnapshotNodeSchema, FlutterSnapshotSchema]
+    .map((schema) => schema.$id)
+    .filter((id): id is string => Boolean(id)),
+);
+protocolNames.add("FlutterSnapshotPayload");
+
+const rawJson =
+  /^(?:Json(?:Codec|Value|Object|Array|String|Bool|Number|Null|StreamWriter|Writer|Encoder|Decoder|Output|Parser|Element|Builder)?|JSON(?:Encoder|Decoder|Serialization|Object|Array|Stringer|Tokener|Writer)|NSJSONSerialization|Gson|Moshi|ObjectMapper|toJson|fromJson|writeJson|jsonValue|jsonObject|encodeToString|decodeFromString|buildJsonObject|buildJsonArray|Codable|Encodable|Decodable)$/;
+const envelopes =
+  /^(?:RpcRequest|RpcMessage|RpcEvent|RpcSuccessResponse|RpcResponse|RpcErrorResponse|RpcCancel)$/;
+const androidTransportTypes = /^(?:LocalSocket|LocalServerSocket)$/;
+const androidFlutterChannelTypes =
+  /^(?:MethodChannel|BasicMessageChannel|EventChannel|BinaryMessenger)$/;
+const androidForbiddenExits =
+  /^(?:Socket|ServerSocket|DatagramSocket|SocketChannel|ServerSocketChannel|HttpURLConnection|HttpsURLConnection|URLConnection|openStream)$/;
+const iosTransportTypes = /^(?:NWConnection|NWListener)$/;
+const iosFlutterChannelTypes =
+  /^(?:FlutterMethodChannel|FlutterBasicMessageChannel|FlutterEventChannel|FlutterBinaryMessenger)$/;
+const iosForbiddenExits =
+  /^(?:CFSocket|CFStream|URLSession|NSURLSession|OutputStream|NSStream|nw_connection_.*|nw_listener_.*)$/;
+const dartForbidden =
+  /^(?:json|jsonEncode|jsonDecode|JsonEncoder|JsonDecoder|JsonCodec|JsonUtf8Encoder|toJson|fromJson|MethodChannel|OptionalMethodChannel|BasicMessageChannel|EventChannel|BinaryMessenger|BackgroundIsolateBinaryMessenger|defaultBinaryMessenger|setMethodCallHandler|setMessageHandler|invokeMethod|invokeMapMethod|invokeListMethod|sendPlatformMessage|onPlatformMessage|channelBuffers|ChannelBuffers|StandardMethodCodec|StandardMessageCodec|JSONMethodCodec|JSONMessageCodec|StringCodec|BinaryCodec|registerExtension|postEvent|Socket|ServerSocket|HttpClient|WebSocket)$/;
+const nativeCOrObjcExt = /\.(?:m|mm|h|c|cc|cpp|cxx|hpp)$/;
+const nonAstForbiddenSymbols = /^(?:RpcCodec|RpcFrame|EvalValue|RpcError|RawNode)$/;
 
 function allowed(file: string, name: string) {
   if (spi.has(file)) return name === "JsonValue";
@@ -70,7 +97,21 @@ function allowed(file: string, name: string) {
       )
     );
   if (envelopes.test(name)) return rpcFiles.has(file);
-  return (file === router || file === modules) && name === "JsonValue";
+  return false;
+}
+
+function forbiddenExitType(file: string, name: string): boolean {
+  if (file.endsWith(".kt") || file.endsWith(".java")) {
+    if (androidTransportTypes.test(name)) return !androidTransports.has(file);
+    if (androidFlutterChannelTypes.test(name)) return !androidFlutterChannels.has(file);
+    return androidForbiddenExits.test(name);
+  }
+  if (file.endsWith(".swift") || nativeCOrObjcExt.test(file)) {
+    if (iosTransportTypes.test(name)) return !iosTransports.has(file);
+    if (iosFlutterChannelTypes.test(name)) return !iosFlutterChannels.has(file);
+    return iosForbiddenExits.test(name);
+  }
+  return false;
 }
 
 function forwardsMetadata(node: Node): boolean {
@@ -83,182 +124,287 @@ function forwardsMetadata(node: Node): boolean {
   for (let current = parent; current; current = current.parent) {
     if (
       current.type === "navigation_expression" &&
-      /^(?:builder\.)?ext\.isEmpty$/.test(current.text)
+      /^(?:[A-Za-z_][A-Za-z0-9_]*\.)?ext\.isEmpty$/.test(current.text)
     )
       return true;
-    if (current.type === "value_argument") return /^ext\s*=\s*builder\.ext$/.test(current.text);
-    if (current.type === "assignment") return /^node\.ext\s*=\s*ext$/.test(current.text);
+    if (current.type === "value_argument")
+      return /^ext\s*=\s*[A-Za-z_][A-Za-z0-9_]*\.ext$/.test(current.text);
+    if (current.type === "assignment")
+      return /^[A-Za-z_][A-Za-z0-9_]*\.ext\s*=\s*ext$/.test(current.text);
     if (current.type === "statements" || current.type === "function_body") return false;
   }
   return false;
 }
 
-function hasLiteralMapKey(node: Node): boolean {
-  return node
-    .descendantsOfType(["dictionary_literal", "infix_expression", "call_expression"])
-    .some((entry) => {
-      if (entry.type === "dictionary_literal")
-        return entry
-          .childrenForFieldName("key")
-          .some((key) => key?.type.endsWith("string_literal"));
-      if (entry.type === "infix_expression")
-        return (
-          entry.firstNamedChild?.type === "string_literal" && entry.namedChild(1)?.text === "to"
-        );
-      return /(?:^|\.)put\s*\(\s*"/.test(entry.text);
-    });
+function hasLiteralDictionaryKey(node: Node): boolean {
+  return node.childrenForFieldName("key").some((key) => key?.type.endsWith("string_literal"));
+}
+
+function hasLiteralToInfix(node: Node): boolean {
+  return node.firstNamedChild?.type === "string_literal" && node.namedChild(1)?.text === "to";
+}
+
+function hasKotlinLiteralKeyArg(args: Node): boolean {
+  const first = args.namedChild(0);
+  if (first && !first.children.some((child) => child?.text === "=")) {
+    return first.lastNamedChild?.type === "string_literal";
+  }
+  return args.namedChildren.some(
+    (arg) =>
+      arg?.children.some((child) => child?.text === "=") &&
+      arg.firstNamedChild?.text === "key" &&
+      arg.lastNamedChild?.type === "string_literal",
+  );
 }
 
 function hasLiteralSubscriptWrite(assignment: Node): boolean {
   const target = assignment.childForFieldName("target") ?? assignment.firstNamedChild;
   if (target?.type !== "directly_assignable_expression") return false;
-  return (
+  if (
     target
       .descendantsOfType("indexing_suffix")
-      .some((suffix) => suffix.descendantsOfType("string_literal").length > 0) ||
-    target
-      .descendantsOfType("call_expression")
-      .some((call) =>
-        call
-          .descendantsOfType("value_argument")
-          .some((arg) => arg.childForFieldName("value")?.type.endsWith("string_literal")),
-      )
-  );
+      .some((suffix) => suffix.descendantsOfType("string_literal").length > 0)
+  )
+    return true;
+  const direct = target.firstNamedChild;
+  if (direct?.type !== "call_expression") return false;
+  return direct
+    .descendantsOfType("value_argument")
+    .some((arg) => arg.childForFieldName("value")?.type.endsWith("string_literal"));
 }
 
-function hasTypedJsonLiteralMap(declaration: Node): boolean {
-  if (!declaration.descendantsOfType("type_identifier").some((id) => id.text === "JsonValue"))
-    return false;
-  return hasLiteralMapKey(declaration);
+function isPosixSocketCall(callee: string, argCount: number): boolean {
+  if (/^(?:Darwin|Glibc)\.(?:socket|send|sendto|sendmsg)$/.test(callee)) return true;
+  if ((callee === "socket" || callee === "sendmsg") && argCount >= 3) return true;
+  if ((callee === "send" || callee === "sendto") && argCount >= 4) return true;
+  return false;
+}
+
+function isForbiddenTypeInit(typeName: string, file: string, argCount: number): boolean {
+  if (typeName === "RpcRequest" || typeName === "RpcEvent") return true;
+  if (typeName === "RpcSuccessResponse") return !rpcCodecs.has(file);
+  if (typeName === "EvalValue") return !evalEncoders.has(file);
+  if (typeName === "RpcError" && argCount > 2) return !rpcCodecs.has(file);
+  return false;
+}
+
+function directTypeName(typeNode: Node | null): string | null {
+  let current = typeNode;
+  while (current?.type === "optional_type") {
+    current = current.childForFieldName("wrapped") ?? current.firstNamedChild;
+  }
+  if (current?.type !== "user_type") return null;
+  if (current.namedChildren.some((child) => child?.type === "type_arguments")) return null;
+  const ids = current.namedChildren.filter((child) => child?.type === "type_identifier");
+  return ids.at(-1)?.text.replaceAll("`", "") ?? null;
+}
+
+const swiftScopeBoundary = new Set([
+  "lambda_literal",
+  "computed_property",
+  "init_declaration",
+  "class_declaration",
+  "protocol_declaration",
+  "getter_specifier",
+  "setter_specifier",
+]);
+
+function implicitInitTargetType(node: Node): string | null {
+  const parent = node.parent;
+  if (parent?.type === "property_declaration") {
+    const typeAnnotation = parent.namedChildren.find((child) => child?.type === "type_annotation");
+    return directTypeName(typeAnnotation?.firstNamedChild ?? null);
+  }
+  let fn: Node | null = null;
+  if (parent?.type === "control_transfer_statement") {
+    for (let cur = parent.parent; cur; cur = cur.parent) {
+      if (swiftScopeBoundary.has(cur.type)) break;
+      if (cur.type === "function_declaration") {
+        fn = cur;
+        break;
+      }
+    }
+  } else if (
+    parent?.type === "statements" &&
+    parent.parent?.type === "function_body" &&
+    parent.parent.parent?.type === "function_declaration"
+  ) {
+    fn = parent.parent.parent;
+  }
+  if (!fn) return null;
+  return directTypeName(fn.childForFieldName("return_type"));
 }
 
 function checkCall(node: Node, file: string): boolean {
   const callee = node.firstNamedChild?.text.replaceAll(/\s|`/g, "") ?? "";
-  if (/(?:^|\.)Rpc(?:Request|Event)(?:\.init)?$/.test(callee)) return true;
-  if (/(?:^|\.)RpcSuccessResponse(?:\.init)?$/.test(callee)) return !rpcCodecs.has(file);
+  const args = node.lastNamedChild?.namedChildren.find(
+    (child) => child?.type === "value_arguments",
+  );
+  const argCount = args?.namedChildCount ?? 0;
+  const bareType =
+    callee
+      .replace(/\.init$/, "")
+      .split(".")
+      .pop() ?? "";
+  if (isForbiddenTypeInit(bareType, file, argCount)) return true;
+  if (callee === ".init") {
+    const targetType = implicitInitTargetType(node);
+    if (targetType && isForbiddenTypeInit(targetType, file, argCount)) return true;
+  }
+  if (file.endsWith(".swift") && isPosixSocketCall(callee, argCount)) return true;
+  if (!args) return false;
   if (evalEncoders.has(file) || rpcCodecs.has(file)) {
-    if (/^(?:JsonObject|(?:JsonValue)?\.object)$/.test(callee) && hasLiteralMapKey(node))
+    if (/(?:^|\.)(?:put|putIfAbsent|merge)$/.test(callee) && hasKotlinLiteralKeyArg(args))
       return true;
-    const args = node.lastNamedChild?.firstNamedChild;
-    if (args?.type === "value_arguments") {
-      if (
-        /(?:^|\.)put$/.test(callee) &&
-        args.namedChild(0)?.firstNamedChild?.type === "string_literal"
+    if (
+      /(?:^|\.)updateValue$/.test(callee) &&
+      args.namedChildren.some(
+        (arg) =>
+          arg?.childForFieldName("name")?.text === "forKey" &&
+          arg.childForFieldName("value")?.type.endsWith("string_literal"),
       )
-        return true;
-      if (
-        /(?:^|\.)updateValue$/.test(callee) &&
-        args.namedChildren.some(
-          (arg) =>
-            arg?.childForFieldName("name")?.text === "forKey" &&
-            arg.childForFieldName("value")?.type.endsWith("string_literal"),
-        )
-      )
-        return true;
-    }
+    )
+      return true;
   }
-  if (callee === ".object") {
-    const isVirtualKeyLocal =
-      file === `${ios}/MobileUseCore/NodeRegistry.swift` &&
-      node.parent?.type === "value_argument" &&
-      node.parent.childForFieldName("name")?.text === "local";
-    return !evalEncoders.has(file) && !isVirtualKeyLocal;
-  }
-  if (/\.(?:raw|byte)$/.test(callee)) return true;
-  const args = node.lastNamedChild?.firstNamedChild;
-  if (args?.type !== "value_arguments") return false;
-  if (/(?:^|\.)RpcError(?:\.init)?$/.test(callee) && args.namedChildCount > 2)
-    return !rpcCodecs.has(file);
-  if (
-    callee === ".init" &&
-    args.namedChildren.some((arg) => /^(?:method|params|result|data)\s*:/.test(arg?.text ?? ""))
-  )
-    return true;
-  if (file.endsWith(".kt") && /(?:^|\.)(?:RawNode|copy)$/.test(callee) && extIndex >= 0) {
-    const extArg = args.namedChildCount > extIndex ? args.namedChild(extIndex) : null;
+  if (file.endsWith(".kt") && /(?:^|\.)(?:RawNode|copy)$/.test(callee) && rawNodeExtIndex >= 0) {
+    const extArg = args.namedChildCount > rawNodeExtIndex ? args.namedChild(rawNodeExtIndex) : null;
     if (extArg && !extArg.children.some((child) => child?.text === "=")) return true;
   }
   return false;
 }
 
-function dartCallMethodName(argPart: Node): string | undefined {
-  const holder = argPart.parent?.type === "selector" ? argPart.parent : argPart;
-  const prev = holder.previousNamedSibling;
-  if (!prev) return undefined;
-  if (prev.type === "identifier") return prev.text;
-  return prev.descendantsOfType("identifier").at(-1)?.text;
+function dartViolations(root: Node, report: (node: Node) => void) {
+  for (const node of root.descendantsOfType(["identifier", "type_identifier", "string_literal"])) {
+    if (node.type === "string_literal") {
+      if (
+        /^r?(?:'''|"""|['"])dart:(?:convert|io|ffi)(?:'''|"""|['"])$/.test(node.text) ||
+        /[{,]\s*\\?"\w+\\?"\s*:/.test(node.text)
+      )
+        report(node);
+      continue;
+    }
+    if (dartForbidden.test(node.text)) report(node);
+  }
 }
 
-function dartViolations(root: Node, report: (node: Node) => void) {
-  for (const node of root.descendantsOfType([
-    "identifier",
-    "type_identifier",
-    "string_literal",
-    "assignment_expression",
-    "cascade_section",
-    "set_or_map_literal",
-    "argument_part",
-  ])) {
-    if (node.type === "argument_part") {
-      const method = dartCallMethodName(node);
-      if (method === "putIfAbsent" || method === "update" || method === "MapEntry") {
-        const key = node.firstNamedChild?.namedChild(0)?.firstNamedChild;
-        if (key?.type === "string_literal" && channelFields.has(key.text.slice(1, -1)))
-          report(node);
-      } else if (method === "addAll") {
-        const hasChannelKey = node.descendantsOfType("set_or_map_literal").some((literal) =>
-          literal.namedChildren.some((child) => {
-            if (child?.type !== "pair") return false;
-            const key = child.childForFieldName("key");
-            return key?.type === "string_literal" && channelFields.has(key.text.slice(1, -1));
-          }),
-        );
-        if (hasChannelKey) report(node);
+export function checkNonAstSource(file: string, source: string): string[] {
+  const errors: string[] = [];
+  const len = source.length;
+  let i = 0;
+  let line = 1;
+  let prevNonSpace = "";
+  let prevPrevNonSpace = "";
+
+  const pushError = (tokenLine: number, text: string) => {
+    errors.push(
+      `${file}:${tokenLine}: Use generated protocol types. Only host adapters supply ext. Forbidden: ${text}`,
+    );
+  };
+
+  while (i < len) {
+    const ch = source[i];
+    const next = source[i + 1];
+
+    if (ch === "\n") {
+      line += 1;
+      i += 1;
+      continue;
+    }
+
+    if (ch === "/" && next === "/") {
+      i += 2;
+      while (i < len && source[i] !== "\n") i += 1;
+      continue;
+    }
+
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (source[i] === "\n") line += 1;
+        i += 1;
       }
+      i = Math.min(len, i + 2);
       continue;
     }
-    if (node.type === "set_or_map_literal") {
-      const keys = new Set(
-        node.namedChildren.flatMap((child) => {
-          if (child?.type !== "pair") return [];
-          const key = child.childForFieldName("key");
-          return key?.type === "string_literal" ? [key.text.slice(1, -1)] : [];
-        }),
-      );
+
+    if (file.endsWith(".java") && source.startsWith('"""', i)) {
+      i += 3;
+      while (i < len) {
+        if (source[i] === "\\") {
+          if (source[i + 1] === "\n") line += 1;
+          i += 2;
+          continue;
+        }
+        if (source.startsWith('"""', i)) {
+          i += 3;
+          break;
+        }
+        if (source[i] === "\n") line += 1;
+        i += 1;
+      }
+      prevPrevNonSpace = prevNonSpace;
+      prevNonSpace = '"""';
+      continue;
+    }
+
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      while (i < len) {
+        if (source[i] === "\\") {
+          if (source[i + 1] === "\n") line += 1;
+          i += 2;
+          continue;
+        }
+        if (source[i] === "\n") line += 1;
+        if (source[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      prevPrevNonSpace = prevNonSpace;
+      prevNonSpace = quote;
+      continue;
+    }
+
+    if (ch && /[A-Za-z_$]/.test(ch)) {
+      const start = i;
+      const tokenLine = line;
+      i += 1;
+      while (i < len && /[A-Za-z0-9_$]/.test(source[i] ?? "")) i += 1;
+      const ident = source.slice(start, i);
+      let lookahead = i;
+      while (lookahead < len && /\s/.test(source[lookahead] ?? "")) lookahead += 1;
+      const isCall = source[lookahead] === "(";
+      const isMember = prevNonSpace === "." || (prevPrevNonSpace === "-" && prevNonSpace === ">");
+
       if (
-        keys.has("ext") ||
-        (keys.size && channelShapes.some((shape) => shape.every((name) => keys.has(name))))
-      )
-        report(node);
+        rawJson.test(ident) ||
+        envelopes.test(ident) ||
+        nonAstForbiddenSymbols.test(ident) ||
+        ident === "ext" ||
+        forbiddenExitType(file, ident) ||
+        (nativeCOrObjcExt.test(file) &&
+          isCall &&
+          !isMember &&
+          /^(?:socket|send|sendto|sendmsg)$/.test(ident))
+      ) {
+        pushError(tokenLine, ident);
+      }
+      prevPrevNonSpace = prevNonSpace;
+      prevNonSpace = ident;
       continue;
     }
-    if (node.type === "string_literal") {
-      if (/^r?['"]dart:convert['"]$/.test(node.text) || /[{,]\s*\\?"\w+\\?"\s*:/.test(node.text))
-        report(node);
-      continue;
+
+    if (ch && !/\s/.test(ch)) {
+      prevPrevNonSpace = prevNonSpace;
+      prevNonSpace = ch;
     }
-    if (node.type === "assignment_expression" || node.type === "cascade_section") {
-      const left =
-        node.type === "cascade_section" ? node.firstNamedChild : node.childForFieldName("left");
-      if (
-        left
-          ?.descendantsOfType("index_selector")
-          .some(
-            (index) =>
-              index.firstNamedChild?.type === "string_literal" &&
-              channelFields.has(index.firstNamedChild.text.slice(1, -1)),
-          )
-      )
-        report(node);
-      continue;
-    }
-    if (
-      /^(?:json|jsonEncode|jsonDecode|JsonEncoder|JsonDecoder|JsonCodec|toJson|fromJson|setMethodCallHandler|invokeMethod|sendPlatformMessage)$/.test(
-        node.text,
-      )
-    )
-      report(node);
+    i += 1;
   }
+
+  return errors;
 }
 
 export function checkSerialization(parser: Parser, file: string, source: string): string[] {
@@ -279,7 +425,9 @@ export function checkSerialization(parser: Parser, file: string, source: string)
     }
     if (codecs.has(file)) {
       for (const node of root.descendantsOfType(["simple_identifier", "type_identifier"])) {
-        if (protocolNames.has(node.text) || node.text === "ext") report(node);
+        const name = node.text.replaceAll("`", "");
+        if (protocolNames.has(name) || name === "ext" || forbiddenExitType(file, name))
+          report(node);
       }
       return errors;
     }
@@ -288,15 +436,21 @@ export function checkSerialization(parser: Parser, file: string, source: string)
       "type_identifier",
       "call_expression",
       "assignment",
-      "property_declaration",
+      "dictionary_literal",
+      "infix_expression",
     ])) {
-      if (node.type === "assignment") {
-        if ((evalEncoders.has(file) || rpcCodecs.has(file)) && hasLiteralSubscriptWrite(node))
+      if (node.type === "dictionary_literal") {
+        if ((evalEncoders.has(file) || rpcCodecs.has(file)) && hasLiteralDictionaryKey(node))
           report(node);
         continue;
       }
-      if (node.type === "property_declaration") {
-        if ((evalEncoders.has(file) || rpcCodecs.has(file)) && hasTypedJsonLiteralMap(node))
+      if (node.type === "infix_expression") {
+        if ((evalEncoders.has(file) || rpcCodecs.has(file)) && hasLiteralToInfix(node))
+          report(node);
+        continue;
+      }
+      if (node.type === "assignment") {
+        if ((evalEncoders.has(file) || rpcCodecs.has(file)) && hasLiteralSubscriptWrite(node))
           report(node);
         continue;
       }
@@ -311,8 +465,7 @@ export function checkSerialization(parser: Parser, file: string, source: string)
       }
       if (
         name === "params" &&
-        file !== router &&
-        !rpcCodecs.has(file) &&
+        rpcFiles.has(file) &&
         (node.parent?.type === "navigation_suffix" ||
           node.parent?.type === "value_argument_label" ||
           (node.parent?.type === "value_argument" && /^params\s*=/.test(node.parent.text)))
@@ -321,7 +474,7 @@ export function checkSerialization(parser: Parser, file: string, source: string)
       if (name === "RpcCodec" && !rpcFiles.has(file) && !rpcCodecs.has(file)) report(node);
       if (name === "RpcFrame" && file !== session && file !== treeResponse && !rpcCodecs.has(file))
         report(node);
-      if (name === "handleStream" && file !== router && file !== modules) report(node);
+      if (forbiddenExitType(file, name)) report(node);
       if ((rawJson.test(name) || envelopes.test(name)) && !allowed(file, name)) report(node);
     }
     return errors;
@@ -336,19 +489,12 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const kotlin = await createParser("kotlin");
   const dart = await createParser("dart");
   const files = sdkSourceFiles(root, GENERATED_PROTOCOL_FILES);
-  for (const file of globSync(`${flutter}/lib/**/*.dart`, { cwd: root })) {
-    if (!GENERATED_PROTOCOL_FILES.has(file)) files.push(resolve(root, file));
-  }
   for (const path of files) {
     const file = relative(root, path).replaceAll("\\", "/");
     const source = readFileSync(path, "utf8");
     if (!/\.(swift|kt|dart)$/.test(file)) {
-      if (
-        source
-          .match(/\b\w+\b/g)
-          ?.some((name) => rawJson.test(name) || envelopes.test(name) || name === "ext")
-      ) {
-        console.error(`${file}: Use the generated SDK protocol types for serialization.`);
+      for (const error of checkNonAstSource(file, source)) {
+        console.error(error);
         process.exitCode = 1;
       }
       continue;
