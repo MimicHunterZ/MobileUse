@@ -2,12 +2,17 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  FlutterChannel,
+  FlutterSnapshotNodeSchema,
+  FlutterSnapshotSchema,
   IOS_EVAL_WORKER_THREAD_NAME,
   IOS_SIMULATOR_PORT_END,
   IOS_SIMULATOR_PORT_START,
   MAX_FRAME_BYTES,
   PROTOCOL_SCHEMAS,
   PROTOCOL_VERSION,
+  SDK_OUTBOUND_EVENTS,
+  SDK_RESPONSE_SCHEMAS,
   SdkMethod,
   SdkModule,
 } from "../schema/index.ts";
@@ -30,7 +35,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     }
   }
 
-  const ir = buildIR(PROTOCOL_SCHEMAS);
+  const ir = buildIR([...PROTOCOL_SCHEMAS, FlutterSnapshotNodeSchema, FlutterSnapshotSchema]);
   const plan = buildGenerationPlan(ir, STREAM_ENCODE_ROOTS);
   const constants = {
     protocolVersion: PROTOCOL_VERSION,
@@ -39,6 +44,15 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     iosSimulatorPortEnd: IOS_SIMULATOR_PORT_END,
     iosEvalWorkerThreadName: IOS_EVAL_WORKER_THREAD_NAME,
     methods: { ...SdkMethod, ...moduleConstants },
+    responses: SDK_RESPONSE_SCHEMAS.map((schema) => {
+      if (!schema.$id) throw new Error("Missing response type");
+      return schema.$id;
+    }),
+    events: Object.entries(SDK_OUTBOUND_EVENTS).map(([method, schema]) => {
+      if (!schema.$id || !(method in SdkMethod)) throw new Error(`Invalid event: ${method}`);
+      return { method, params: schema.$id };
+    }),
+    flutter: FlutterChannel,
   };
 
   const targets = PROTOCOL_TARGETS.map(({ label, path, generate }) => ({

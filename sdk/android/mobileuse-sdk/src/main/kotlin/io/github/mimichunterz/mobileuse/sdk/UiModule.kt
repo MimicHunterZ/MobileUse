@@ -5,7 +5,6 @@ import android.view.View
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.MobileUseException
-import io.github.mimichunterz.mobileuse.core.MobileUseModule
 import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
@@ -17,113 +16,49 @@ import io.github.mimichunterz.mobileuse.core.ScreenHelper
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.core.TraversalContext
+import io.github.mimichunterz.mobileuse.core.UiRpcModule
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.WeakEvalHandle
 import io.github.mimichunterz.mobileuse.core.currentCallerActive
 import io.github.mimichunterz.mobileuse.core.currentNodeRegistry
-import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
 import io.github.mimichunterz.mobileuse.core.currentRequestCheck
 import io.github.mimichunterz.mobileuse.core.currentTreeCapture
 import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.core.measurePhase
 import io.github.mimichunterz.mobileuse.core.withOwner
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
-import io.github.mimichunterz.mobileuse.protocol.JsonObject
-import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
 import io.github.mimichunterz.mobileuse.protocol.PageNode
 import io.github.mimichunterz.mobileuse.protocol.Point
-import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
-import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
-import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
-import io.github.mimichunterz.mobileuse.protocol.encodeRpcSuccessResponse
+import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
 
 /** Discovered through `META-INF/services`; ServiceLoader needs the no-arg constructor. */
-internal class UiModule : MobileUseModule {
-    override val name: String = ProtocolMethods.UI_MODULE
-    override val version: Int = 1
-    override val methods: List<String> = listOf(GET_TREE, ProtocolMethods.UI_LOCATE_METHOD)
-
+internal class UiModule : UiRpcModule() {
     private lateinit var capture: UiCapture
 
     override fun onAttach(context: MobileUseContext) {
         capture = UiCapture(context)
     }
 
-    override suspend fun handle(
-        method: String,
-        params: Map<String, JsonValue>,
-    ): JsonValue {
-        return when (method) {
-            ProtocolMethods.UI_LOCATE_METHOD -> {
-                val query = decodeLocateParams(params)
-                val checkActive = currentRequestCheck()
-                capture.withTarget(query.localId, forEval = false) { target ->
-                    when (target) {
-                        is SourceLocatedHandle -> target.locate(checkActive)
-                        is View -> locateXml(target, checkActive)
-                        else -> LocationUnavailable("No recorded source for this node")
-                    }.also { checkActive() }
-                }.toJson()
-            }
-            GET_TREE -> getTree(currentCallerActive(), currentPerformanceContext()).toJson()
-            else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported ui method: $method")
+    override suspend fun locate(query: UiLocateParams): UiLocateResult {
+        val checkActive = currentRequestCheck()
+        return capture.withTarget(query.localId, forEval = false) { target ->
+            when (target) {
+                is SourceLocatedHandle -> target.locate(checkActive)
+                is View -> locateXml(target, checkActive)
+                else -> LocationUnavailable("No recorded source for this node")
+            }.also { checkActive() }
         }
     }
 
-    override suspend fun handleStream(
-        requestId: String,
-        method: String,
-        params: Map<String, JsonValue>,
-    ): ByteArray? {
-        if (method != GET_TREE) return null
-        val callerActive = currentCallerActive()
-        val perfCtx = currentPerformanceContext()
-        val tree = getTree(callerActive, perfCtx)
-        val estimated = currentNodeRegistry().currentSize.toLong() * 280L
-        val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()
-        val encodeStart = if (perfCtx != null) System.nanoTime() else 0L
-        val bytes = encodeRpcSuccessResponse(
-            id = requestId,
-            capacity = capacity,
-            checkCancelled = { ensureRequestActive(callerActive) },
-        ) { writer ->
-            tree.writeJson(writer)
-        }
-        if (perfCtx != null) {
-            perfCtx.recordEncode(
-                durationNs = System.nanoTime() - encodeStart,
-                frameBytes = bytes.size + 4,
-            )
-        }
-        ensureRequestActive(callerActive)
-        return bytes
-    }
-
-    private suspend fun getTree(callerActive: () -> Boolean, perfCtx: PerformanceContext?): UiGetTreeResult {
+    override suspend fun getTree(callerActive: () -> Boolean, perfCtx: PerformanceContext?): UiGetTreeResult {
         ensureRequestActive(callerActive)
         val (params, registry) = currentTreeCapture()
         return capture.read(params, registry, callerActive, perfCtx)
-    }
-
-    private fun decodeLocateParams(params: Map<String, JsonValue>): UiLocateParams {
-        val query = try {
-            UiLocateParams.fromJson(JsonObject(params))
-        } catch (_: ProtocolDecodeException) {
-            throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid locate request")
-        }
-        if (query.localId <= 0 || params.keys != query.toJson().entries.keys) {
-            throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid locate request")
-        }
-        return query
-    }
-
-    private companion object {
-        private const val GET_TREE = ProtocolMethods.UI_GET_TREE_METHOD
     }
 }
 

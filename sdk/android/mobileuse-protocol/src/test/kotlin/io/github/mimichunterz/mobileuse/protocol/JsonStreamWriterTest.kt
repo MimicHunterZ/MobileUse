@@ -87,9 +87,7 @@ class JsonStreamWriterTest {
             truncated = true,
         )
 
-        val bytes = encodeRpcSuccessResponse(id = "req-\"1\"") { writer ->
-            tree.writeJson(writer)
-        }
+        val bytes = encodeRpcSuccessResponse(id = "req-\"1\"", result = tree)
         val parsed = RpcSuccessResponse.fromJson(JsonCodec.parse(String(bytes, StandardCharsets.UTF_8)))
         assertEquals("req-\"1\"", parsed.id)
         val decoded = UiGetTreeResult.fromJson(parsed.result)
@@ -133,9 +131,7 @@ class JsonStreamWriterTest {
             truncated = false,
         )
 
-        val bytes = encodeRpcSuccessResponse(id = "deep-1") { writer ->
-            tree.writeJson(writer)
-        }
+        val bytes = encodeRpcSuccessResponse(id = "deep-1", result = tree)
         val json = String(bytes, StandardCharsets.UTF_8)
         assertTrue(json.startsWith("{\"id\":\"deep-1\",\"result\":{\"screen\":"))
         assertTrue(json.contains("\"id\":$depth"))
@@ -203,7 +199,7 @@ class JsonStreamWriterTest {
             origin = "view",
         )
         val tree = UiGetTreeResult(screen = screen, maxLocalId = 12, roots = listOf(nodeA, nodeB, nodeC))
-        val bytes = encodeRpcSuccessResponse(id = "edge-1") { tree.writeJson(it) }
+        val bytes = encodeRpcSuccessResponse(id = "edge-1", result = tree)
         val json = String(bytes, StandardCharsets.UTF_8)
         assertTrue(!json.contains("-0"))
         val parsed = RpcSuccessResponse.fromJson(JsonCodec.parse(json))
@@ -218,7 +214,7 @@ class JsonStreamWriterTest {
         assertEquals(expected, UiGetTreeResult.fromJson(parsed.result))
 
         val emptyTree = UiGetTreeResult(screen = screen.copy(windowOrigin = Point(x = 0.0, y = 0.0)), roots = emptyList())
-        val emptyBytes = encodeRpcSuccessResponse(id = "empty-1") { emptyTree.writeJson(it) }
+        val emptyBytes = encodeRpcSuccessResponse(id = "empty-1", result = emptyTree)
         val emptyParsed = RpcSuccessResponse.fromJson(JsonCodec.parse(String(emptyBytes, StandardCharsets.UTF_8)))
         assertEquals(emptyTree, UiGetTreeResult.fromJson(emptyParsed.result))
 
@@ -227,7 +223,7 @@ class JsonStreamWriterTest {
             roots = emptyList(),
         )
         assertFailsWith<IllegalArgumentException> {
-            encodeRpcSuccessResponse(id = "nan-1") { nanTree.writeJson(it) }
+            encodeRpcSuccessResponse(id = "nan-1", result = nanTree)
         }
 
         val minWriter = JsonStreamWriter()

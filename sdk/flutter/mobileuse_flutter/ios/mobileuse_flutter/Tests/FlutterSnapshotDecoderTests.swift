@@ -7,7 +7,7 @@ private func row(_ id: Int, parent: Int?) throws -> [String: Any] {
     let node = RawNode(
         id: id, className: "flutter.Text", simpleName: "Text",
         bounds: Rect(x: 0.25, y: 0, width: 20, height: 12),
-        state: NodeState(enabled: true), actions: [], origin: "flutter"
+        state: NodeState(enabled: true), actions: [], origin: "flutter", flutter: FlutterNodeInfo()
     )
     let data = try JSONEncoder().encode(node)
     var fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -110,12 +110,31 @@ private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
     }
 }
 
+@Test func channelPreservesFlatNodeFieldsWhileRebuildingChildren() throws {
+    let fields: [String: Any] = [
+        "id": 2, "className": "flutter.Text", "simpleName": "Text", "origin": "flutter",
+        "role": "button", "text": "A", "label": "B", "hint": "C", "value": "D", "testId": "E",
+        "bounds": ["x": 0.25, "y": 2, "width": 3, "height": 4], "state": ["enabled": true, "checked": false],
+        "visibility": ["kind": "hidden"], "actions": ["click", "longClick"],
+        "flutter": ["local": true, "platformViewId": 0, "noBox": false,
+                    "clipRect": ["x": 1, "y": 2, "width": 3, "height": 4]] as [String: Any],
+        "touch": ["blockerIds": [1]]
+    ]
+    var child = fields
+    child["parentId"] = 1
+    let data = try payload([row(1, parent: nil), child], disabled, elements(9, 5))
+    let snapshot = try FlutterSnapshotDecoder.decode(from: data, includeHidden: true)
+    let node = try #require(snapshot.roots.first?.children?.first)
+    let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(node)) as? NSDictionary
+    #expect(encoded == fields as NSDictionary)
+}
+
 @Test func rejectsInvalidFlutterNodeFields() throws {
     let root = try row(1, parent: nil)
     let invalidFields: [[String: Any]] = [
         ["id": 1.9], ["visibility": ["kind": "blocked", "byId": 2.5, "byName": "Overlay"]],
         ["visibility": ["kind": "offscreen", "direction": "diagonal"]],
-        ["state": ["enabled": true, "focused": 1]], ["text": false], ["ext": []],
+        ["state": ["enabled": true, "focused": 1]], ["text": false], ["ext": ["badgeType": "forbidden"]],
         ["flutter": ["platformViewId": 1.9]], ["flutter": ["platformViewId": UInt64.max]],
         ["parentId": 0.5], ["parentId": NSNull()], ["children": []], ["children": NSNull()],
     ]

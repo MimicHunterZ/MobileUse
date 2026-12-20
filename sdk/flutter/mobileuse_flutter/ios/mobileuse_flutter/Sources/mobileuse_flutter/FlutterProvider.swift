@@ -95,7 +95,7 @@ final class FlutterProvider: NodeProvider {
         let hostId = ctx.registry.idFor(host)
         let includeHidden = ctx.includeHidden
         ctx.deferReply({ complete in
-            channel.invokeMethod("snapshot", arguments: ["unit": "pt", "flat": true]) { reply in
+            channel.invokeMethod(FlutterSnapshotPayload.method, arguments: FlutterSnapshotPayload.arguments) { reply in
                 if let payload = reply as? String {
                     complete(.success(payload))
                 } else if let error = reply as? FlutterError {

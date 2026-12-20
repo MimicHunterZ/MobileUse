@@ -1,5 +1,6 @@
 import { Type } from "@sinclair/typebox";
 import { expect, it } from "vitest";
+import { FlutterChannel } from "../schema/index.ts";
 import { emitKotlin } from "./emit-kotlin.ts";
 import { emitSwift } from "./emit-swift.ts";
 import { buildIR } from "./ir.ts";
@@ -20,6 +21,9 @@ const constants = {
   iosSimulatorPortEnd: 2,
   iosEvalWorkerThreadName: "eval-worker",
   methods: {},
+  events: [],
+  responses: [],
+  flutter: FlutterChannel,
 };
 
 it("writes the first comma only if the nullable leading field was emitted", () => {

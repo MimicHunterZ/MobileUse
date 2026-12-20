@@ -166,6 +166,10 @@ public final class NodeMetadataBuilder {
     public var testId: String?
     public var ext: [String: JsonValue] = [:]
 
+    package func applyExtensions(to node: inout RawNode) {
+        if !ext.isEmpty { node.ext = ext }
+    }
+
     public init() {}
 }
 

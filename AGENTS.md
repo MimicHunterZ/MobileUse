@@ -7,6 +7,7 @@
 | 约束 | 检查 |
 |---|---|
 | 先改 `protocol/schema/` 再生成三端，禁手拼 JSON 或硬编码 RPC 名 | `pnpm run codegen:check`（同步：`pnpm run codegen`） |
+| SDK 采集器只使用生成的协议类型。宿主 `ext` 由 NodeSpi 透传，动态值由 EvalEncoder 编码。新增协议字段或 RPC 不扩展 JSON 访问权限 | `scripts/check-protocol-serialization.ts`、`pnpm run codegen:check` |
 | Kotlin 与 Swift 生成器只从 `plan.ts` 导入类型，共享决策由 `buildGenerationPlan` 负责 | `pnpm run check:layers`、`check-layers.test.ts` |
 | TS / Gradle / SwiftPM 仅沿声明依赖的公开入口引用 | `pnpm run check:layers` |
 | 能力按通用语义推导，禁按类名分支（[ADR 0006](docs/adr/0006-control-capabilities.md)） | `pnpm run check:capabilities` |

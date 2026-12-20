@@ -134,7 +134,7 @@ function screamingToCamel(name: string): string {
 }
 
 export function emitSwift(
-  { types: defs, streamable, rpcSuccessEnvelope }: GenerationPlan,
+  { types: defs, streamable, rpcSuccessEnvelope, flutterPayload }: GenerationPlan,
   constants: ProtocolConstants,
 ): string {
   const lines: string[] = [
@@ -174,20 +174,101 @@ export function emitSwift(
     }
   }
 
+  for (const name of constants.responses) {
+    lines.push(
+      `public extension ${name} {`,
+      "    func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }",
+      "}",
+      "",
+    );
+  }
+
+  for (const { method, params } of constants.events) {
+    lines.push(
+      `public extension ${params} {`,
+      "    var event: RpcEvent {",
+      '        guard case .object(let fields) = jsonValue else { preconditionFailure("Expected event parameters") }',
+      `        return RpcEvent(method: ProtocolMethods.${screamingToCamel(method)}, params: fields)`,
+      "    }",
+      "}",
+      "",
+    );
+  }
+
+  if (flutterPayload) {
+    const { fields, node } = flutterPayload;
+    const flat = node.filter((f) => f.name !== "children");
+    lines.push(
+      "public struct FlutterSnapshotPayload: Decodable, Sendable {",
+      `    public static let method = "${constants.flutter.snapshot}"`,
+      `    public static let ready = "${constants.flutter.ready}"`,
+      `    public static var arguments: [String: Any] { ["unit": "${constants.flutter.iosArguments.unit}", "flat": ${constants.flutter.iosArguments.flat}] }`,
+      ...fields.map(
+        (f) =>
+          `    public let ${f.name}: ${f.name === "nodes" ? "[Row]" : swiftType(f.type, f.optional)}`,
+      ),
+      "",
+      "    public static func decode(_ data: Data) throws -> Self {",
+      "        try JSONDecoder().decode(Self.self, from: data)",
+      "    }",
+      "",
+      "    public struct Row: Decodable, Sendable {",
+      "        public let node: RawNode",
+      "        public let parentId: Int",
+      `        private static let keys: Set<String> = [${flat.map((f) => JSON.stringify(f.name)).join(", ")}]`,
+      "        private struct Key: CodingKey {",
+      "            let stringValue: String",
+      "            let intValue: Int? = nil",
+      "            init(stringValue: String) { self.stringValue = stringValue }",
+      "            init?(intValue: Int) { return nil }",
+      "        }",
+      "",
+      "        public init(from decoder: Decoder) throws {",
+      "            try Task.checkCancellation()",
+      "            let row = try decoder.container(keyedBy: Key.self)",
+      "            guard row.allKeys.allSatisfy({ Self.keys.contains($0.stringValue) }) else {",
+      '                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid Flutter node field"))',
+      "            }",
+      '            let parent = Key(stringValue: "parentId")',
+      "            parentId = row.contains(parent) ? try row.decode(Int.self, forKey: parent) : 0",
+      "            node = try RawNode(from: decoder)",
+      "            guard node.flutter != nil, parentId >= 0, parentId < node.id else {",
+      '                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid Flutter row"))',
+      "            }",
+      "        }",
+      "    }",
+      "}",
+      "",
+    );
+  }
+
+  if (streamable.has("EvalValue")) {
+    lines.push(
+      "public extension EvalValue {",
+      "    func encodedBytes(capacity: Int) throws -> [UInt8] {",
+      "        var writer = JsonStreamWriter(capacity: capacity)",
+      "        try writeJson(to: &writer)",
+      "        return writer.bytes",
+      "    }",
+      "}",
+      "",
+    );
+  }
+
   if (rpcSuccessEnvelope) {
     const idPrefix = swiftRawStringLiteral(`{"${rpcSuccessEnvelope.idField}":`);
     const resultPrefix = swiftRawStringLiteral(`,"${rpcSuccessEnvelope.resultField}":`);
     lines.push(
-      "public func encodeRpcSuccessResponse(",
+      "internal func encodeRpcSuccessResponse(",
       "    id: String,",
       "    capacity: Int = 65536,",
-      "    writeResult: (inout JsonStreamWriter) throws -> Void",
+      "    result: UiGetTreeResult",
       ") throws -> Data {",
       "    var writer = JsonStreamWriter(capacity: capacity)",
       `    writer.raw(${idPrefix})`,
       "    writer.string(id)",
       `    writer.raw(${resultPrefix})`,
-      "    try writeResult(&writer)",
+      "    try result.writeJson(to: &writer)",
       "    writer.byte(0x7D)",
       "    return Data(writer.bytes)",
       "}",
@@ -423,7 +504,7 @@ function emitWriteValue(expr: string, type: StreamValue, indent: string, depth =
 }
 
 function emitObjectStreamWrite(plan: StreamPlan): string[] {
-  const method = plan.headerOnly ? "internal func writeJsonHeader" : "public func writeJson";
+  const method = plan.headerOnly ? "internal func writeJsonHeader" : "internal func writeJson";
   const lines = ["", `    ${method}(to writer: inout JsonStreamWriter) throws {`];
   if (plan.opening !== "inline") lines.push("        writer.byte(0x7B)");
   if (plan.opening === "trackFirst") lines.push("        var first = true");
@@ -500,7 +581,7 @@ function emitDiscriminatedUnion(def: DiscriminatedUnionDef, streamable: boolean)
   lines.push("    }");
   if (streamable) {
     lines.push("");
-    lines.push("    public func writeJson(to writer: inout JsonStreamWriter) throws {");
+    lines.push("    internal func writeJson(to writer: inout JsonStreamWriter) throws {");
     lines.push("        switch self {");
     for (const v of def.variants) {
       const caseName = toSwiftEnumCase(v.tagValue);

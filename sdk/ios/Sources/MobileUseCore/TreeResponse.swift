@@ -4,16 +4,11 @@ import Foundation
 import MobileUseProtocol
 #endif
 
-package func encodeTreeResponse(id: String, result: UiGetTreeResult, nodeCount: Int) throws -> Data {
+package func encodeTreeResponse(id: String, result: UiGetTreeResult, nodeCount: Int) throws -> RpcFrame {
     let estimated = Int64(nodeCount).multipliedReportingOverflow(by: 280)
     let clamped = estimated.overflow
         ? ProtocolConstants.maxFrameBytes
         : Int(min(estimated.partialValue, Int64(ProtocolConstants.maxFrameBytes)))
-    return try encodeRpcSuccessResponse(
-        id: id,
-        capacity: max(65536, clamped)
-    ) { writer in
-        try result.writeJson(to: &writer)
-    }
+    return try RpcFrame(id: id, tree: result, capacity: max(65536, clamped))
 }
 #endif

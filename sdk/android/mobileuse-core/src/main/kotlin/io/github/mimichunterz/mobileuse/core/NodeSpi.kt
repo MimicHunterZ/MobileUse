@@ -196,3 +196,6 @@ class NodeMetadataBuilder {
     var testId: String? = null
     val ext: MutableMap<String, JsonValue> = LinkedHashMap()
 }
+
+fun RawNode.withHostMetadata(builder: NodeMetadataBuilder?): RawNode =
+    if (builder == null || builder.ext.isEmpty()) this else copy(ext = builder.ext)

@@ -1,6 +1,16 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobileuse_flutter/mobileuse_flutter.dart';
+
+Map<String, dynamic> _snapshot({required bool usePoints, required bool flat}) {
+  final data =
+      jsonDecode(captureSnapshotForTest(usePoints: usePoints, flat: flat))
+          as Map<String, dynamic>;
+  data['nodes'] = (data['nodes'] as List).cast<Map<String, dynamic>>();
+  return data;
+}
 
 const _requiredKeys = <String>[
   'id',
@@ -50,10 +60,10 @@ class _EmptyClip extends CustomClipper<Rect> {
 }
 
 ({Map<int, Map<String, dynamic>> byId, List<int> retained}) _captureElements() {
-  final data = captureSnapshotForTest(usePoints: true, flat: true);
+  final data = _snapshot(usePoints: true, flat: true);
   final nodes = data['nodes'] as List<Map<String, dynamic>>;
   final elements = data['elements'] as Map;
-  final ids = elements['byNode'] as List<int>;
+  final ids = (elements['byNode'] as List).cast<int>();
   expect(ids.toSet(), hasLength(nodes.length));
   expect(elements['isolateId'], isNotEmpty);
   expect(
@@ -62,7 +72,7 @@ class _EmptyClip extends CustomClipper<Rect> {
   );
   return (
     byId: {for (final (index, node) in nodes.indexed) ids[index]: node},
-    retained: elements['retained'] as List<int>,
+    retained: (elements['retained'] as List).cast<int>(),
   );
 }
 
@@ -223,10 +233,10 @@ void main() {
         ),
       ),
     );
-    final data = captureSnapshotForTest(usePoints: true, flat: true);
+    final data = _snapshot(usePoints: true, flat: true);
     final nodes = data['nodes'] as List<Map<String, dynamic>>;
-    final sources = data['sources'] as Map<String, Object>;
-    final ids = sources['byNode'] as List<int>;
+    final sources = data['sources'] as Map<String, dynamic>;
+    final ids = (sources['byNode'] as List).cast<int>();
     if (!WidgetInspectorService.instance.isWidgetCreationTracked()) {
       expect(ids, isEmpty);
       expect(sources['sites'], isEmpty);
@@ -265,7 +275,7 @@ void main() {
       ),
     );
     final nodes =
-        captureSnapshotForTest(usePoints: true, flat: true)['nodes']
+        _snapshot(usePoints: true, flat: true)['nodes']
             as List<Map<String, dynamic>>;
     final node = _findByTestId(nodes, 'empty', flat: true);
     expect(node['visibility']['kind'], 'offscreen');
@@ -376,8 +386,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final android = captureSnapshotForTest(usePoints: false, flat: false);
-        final ios = captureSnapshotForTest(usePoints: true, flat: true);
+        final android = _snapshot(usePoints: false, flat: false);
+        final ios = _snapshot(usePoints: true, flat: true);
         final nested = android['nodes'] as List<Map<String, dynamic>>;
         final flat = ios['nodes'] as List<Map<String, dynamic>>;
         expect(ios['sources'], android['sources']);
@@ -548,10 +558,7 @@ void main() {
         // Verify focused state updates when tapping the editable TextField.
         await tester.tap(find.byKey(const ValueKey<String>('editable_field')));
         await tester.pump();
-        final focusedSnapshot = captureSnapshotForTest(
-          usePoints: false,
-          flat: false,
-        );
+        final focusedSnapshot = _snapshot(usePoints: false, flat: false);
         final focusedField = _findByTestId(
           focusedSnapshot['nodes'] as List<Map<String, dynamic>>,
           'editable_field',

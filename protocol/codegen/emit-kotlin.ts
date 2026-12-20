@@ -135,7 +135,7 @@ function decodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
 }
 
 export function emitKotlin(
-  { types: defs, streamable, rpcSuccessEnvelope }: GenerationPlan,
+  { types: defs, streamable, rpcSuccessEnvelope, flutterPayload }: GenerationPlan,
   constants: ProtocolConstants,
 ): string {
   // Track which sealed interfaces each object or union implements
@@ -227,19 +227,65 @@ export function emitKotlin(
     }
   }
 
+  for (const { method, params } of constants.events) {
+    lines.push(
+      `public fun ${params}.asEvent(): RpcEvent = RpcEvent(ProtocolMethods.${method}, toJson().entries)`,
+      "",
+    );
+  }
+
+  if (flutterPayload) {
+    const { fields, node } = flutterPayload;
+    const nested = node.filter((f) => f.name !== "parentId");
+    lines.push(
+      "public class FlutterSnapshotPayload private constructor(",
+      ...fields.map(
+        (f) =>
+          `    public val ${f.name}: ${f.name === "nodes" ? "List<RawNode>" : kotlinType(f.type, f.optional)},`,
+      ),
+      ") {",
+      "    public companion object {",
+      `        public const val METHOD = "${constants.flutter.snapshot}"`,
+      `        private val nodeKeys = setOf(${nested.map((f) => JSON.stringify(f.name)).join(", ")})`,
+      "",
+      "        public fun decode(json: String, checkActive: () -> Unit): FlutterSnapshotPayload {",
+      '            val obj = JsonCodec.asObject(JsonCodec.parse(json), "FlutterSnapshot")',
+      ...fields.flatMap((f) => [
+        "            checkActive()",
+        `            val ${f.name} = ${emitFieldDecode("FlutterSnapshot", f, "decodeNode")}`,
+      ]),
+      `            return FlutterSnapshotPayload(${fields.map((f) => f.name).join(", ")})`,
+      "        }",
+      "",
+      "        private fun decodeNode(value: JsonValue): RawNode {",
+      '            val obj = JsonCodec.asObject(value, "FlutterSnapshotNode")',
+      '            if (!nodeKeys.containsAll(obj.entries.keys)) throw ProtocolDecodeException("Invalid Flutter node field")',
+      "            return RawNode(",
+      ...nested.map(
+        (f) =>
+          `                ${f.name} = ${emitFieldDecode("FlutterSnapshotNode", f, "decodeNode")},`,
+      ),
+      "            )",
+      "        }",
+      "    }",
+      "}",
+      "",
+    );
+  }
+
   if (rpcSuccessEnvelope) {
     lines.push(
       "public fun encodeRpcSuccessResponse(",
       "    id: String,",
       "    capacity: Int = 65536,",
       "    checkCancelled: (() -> Unit)? = null,",
-      "    writeResult: (JsonStreamWriter) -> Unit,",
+      "    result: UiGetTreeResult,",
       "): ByteArray {",
       "    val writer = JsonStreamWriter(capacity, checkCancelled)",
       `    writer.raw(${JSON.stringify(`{"${rpcSuccessEnvelope.idField}":`)})`,
       "    writer.string(id)",
       `    writer.raw(${JSON.stringify(`,"${rpcSuccessEnvelope.resultField}":`)})`,
-      "    writeResult(writer)",
+      "    result.writeJson(writer)",
       "    writer.byte(0x7D)",
       "    return writer.toByteArray()",
       "}",
@@ -371,8 +417,20 @@ function emitObject(def: ObjectPlan, parents: string[], streamable: ReadonlySet<
   return lines;
 }
 
-function emitFieldDecode(owner: string, f: FieldPlan): string {
+function emitFieldDecode(owner: string, f: FieldPlan, nodeDecoder?: string): string {
   const label = `${owner}.${f.name}`;
+  if (
+    nodeDecoder &&
+    f.type.kind === "array" &&
+    f.type.item.kind === "ref" &&
+    f.type.item.name === "FlutterSnapshotNode"
+  ) {
+    const decode = (expr: string) =>
+      `JsonCodec.asArray(${expr}, "${label}").items.map(::${nodeDecoder})`;
+    return f.optional
+      ? `obj.entries["${f.name}"]?.takeUnless { it is JsonNull }?.let { ${decode("it")} }`
+      : decode(`obj.require("${f.name}", "${owner}")`);
+  }
   if (f.optional) {
     return `obj.entries["${f.name}"]?.takeUnless { it is JsonNull }?.let { ${decodeExpr("it", f.type, label)} }`;
   }

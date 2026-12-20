@@ -5,13 +5,12 @@ import io.flutter.plugin.common.MethodChannel
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
-import io.github.mimichunterz.mobileuse.protocol.FlutterElementTable
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
 import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
 import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
-import io.github.mimichunterz.mobileuse.protocol.JsonCodec
+import io.github.mimichunterz.mobileuse.protocol.FlutterSnapshotPayload
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 
 internal fun sendTreeRequest(
@@ -23,7 +22,7 @@ internal fun sendTreeRequest(
         throw MobileUseException(ErrorCode.NOT_FOUND, "Flutter snapshot channel not ready")
     }
     val channel = MethodChannel(engine.dartExecutor.binaryMessenger, MobileUsePlugin.CHANNEL)
-    channel.invokeMethod("snapshot", null, object : MethodChannel.Result {
+    channel.invokeMethod(FlutterSnapshotPayload.METHOD, null, object : MethodChannel.Result {
         override fun success(result: Any?) {
             if (result is String) onResult(Result.success(result))
             else error("decode", "Invalid Flutter snapshot", null)
@@ -108,13 +107,10 @@ internal data class FlutterSnapshot(
 )
 
 internal fun decodeTree(json: String, checkActive: () -> Unit): FlutterSnapshot {
-    val payload = JsonCodec.asObject(JsonCodec.parse(json), "Flutter snapshot")
-    checkActive()
-    val roots = JsonCodec.asArray(payload.require("nodes", "Flutter snapshot"), "nodes").items.map(RawNode::fromJson)
-    checkActive()
-    val table = FlutterSourceTable.fromJson(payload.require("sources", "Flutter snapshot"))
-    checkActive()
-    val elements = FlutterElementTable.fromJson(payload.require("elements", "Flutter snapshot"))
+    val payload = FlutterSnapshotPayload.decode(json, checkActive)
+    val roots = payload.nodes
+    val table = payload.sources
+    val elements = payload.elements
     if (elements.isolateId.isEmpty() || elements.viewId < 0) {
         throw ProtocolDecodeException("Invalid Flutter element owner")
     }

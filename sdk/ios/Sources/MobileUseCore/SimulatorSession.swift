@@ -13,7 +13,7 @@ final class SimulatorSession: @unchecked Sendable {
     }
 
     private enum ReplyPayload: Sendable {
-        case raw(Data)
+        case encoded(RpcFrame)
         case evalTarget(UncheckedObject)
     }
 
@@ -66,7 +66,7 @@ final class SimulatorSession: @unchecked Sendable {
     func start(hello: SessionHelloParams) {
         connection.start(queue: queue)
         do {
-            try send(.event(RpcEvent(method: ProtocolMethods.sessionHello, params: try Self.encodeJsonObject(hello))))
+            try send(.event(hello.event))
             receiveHeader()
         } catch {
             connection.cancel()
@@ -79,7 +79,7 @@ final class SimulatorSession: @unchecked Sendable {
             pendingForeground = foreground
             return
         }
-        sendEvent(ProtocolMethods.sessionForeground, SessionForegroundParams(foreground: foreground))
+        sendEvent(SessionForegroundParams(foreground: foreground).event)
     }
 
     func updateKeyboard(_ params: SessionKeyboardParams) {
@@ -87,12 +87,12 @@ final class SimulatorSession: @unchecked Sendable {
             pendingKeyboard = params
             return
         }
-        sendEvent(ProtocolMethods.sessionKeyboard, params)
+        sendEvent(params.event)
     }
 
-    private func sendEvent(_ method: String, _ params: some Encodable) {
+    private func sendEvent(_ event: RpcEvent) {
         do {
-            try send(.event(RpcEvent(method: method, params: try Self.encodeJsonObject(params))))
+            try send(.event(event))
         } catch {
             connection.cancel()
         }
@@ -122,7 +122,7 @@ final class SimulatorSession: @unchecked Sendable {
                 return
             }
             do {
-                try handle(JSONDecoder().decode(RpcMessage.self, from: data))
+                try handle(RpcFrame.decode(data))
                 if !complete { receiveHeader() } else { connection.cancel() }
             } catch {
                 connection.cancel()
@@ -132,9 +132,10 @@ final class SimulatorSession: @unchecked Sendable {
 
     private func handle(_ message: RpcMessage) throws {
         if !welcomed {
-            guard case .event(let event) = message, event.method == ProtocolMethods.sessionWelcome,
-                  let params = event.params else { throw InvalidMessage() }
-            let welcome = try JSONDecoder().decode(SessionWelcomeParams.self, from: JSONEncoder().encode(params))
+            guard case .event(let event) = message, event.method == ProtocolMethods.sessionWelcome else {
+                throw InvalidMessage()
+            }
+            let welcome = try event.decode(SessionWelcomeParams.self)
             guard welcome.protocol == ProtocolConstants.protocolVersion else { throw InvalidMessage() }
             welcomed = true
             if let pendingForeground {
@@ -150,8 +151,8 @@ final class SimulatorSession: @unchecked Sendable {
 
         switch message {
         case .event(let event) where event.method == ProtocolMethods.ping:
-            guard case .int(let ts) = event.params?["ts"] else { throw InvalidMessage() }
-            try send(.event(RpcEvent(method: ProtocolMethods.pong, params: ["ts": .int(ts)])))
+            let ping = try event.decode(PingParams.self)
+            try send(.event(PongParams(ts: ping.ts).event))
         case .request(let request):
             try startRequest(request)
         case .cancel(let cancel):
@@ -182,13 +183,12 @@ final class SimulatorSession: @unchecked Sendable {
             #endif
             try sendError(id, RpcError(code: code, message: message))
         }
-        let params = request.params ?? [:]
         let timeoutMs = request.timeoutMs ?? Self.defaultTimeoutMs
         guard timeoutMs > 0 else {
             return try reject(.invalidArgs, "Invalid timeout")
         }
-        func replyNow(_ value: some Encodable) throws {
-            try sendSuccess(id, value)
+        func replyNow(_ response: RpcSuccessResponse) throws {
+            try send(.successResponse(response))
             #if MOBILEUSE_PERFORMANCE
             let duration = DispatchTime.now().uptimeNanoseconds - decodeStarted
             emitRpc(id: id, status: "ok", decodeNs: duration, receivedAt: receivedAt)
@@ -199,17 +199,17 @@ final class SimulatorSession: @unchecked Sendable {
         let mode: CaptureMode
         switch request.method {
         case ProtocolMethods.runtimeRelease:
-            guard let query = try Self.decode(IosEvalReleaseParams.self, params), !query.pinId.isEmpty else {
+            guard let query = try request.decode(IosEvalReleaseParams.self), !query.pinId.isEmpty else {
                 return try reject(.invalidArgs, "Invalid eval release request")
             }
-            return try replyNow(IosEvalReleaseResult(released: objects.release(pinId: query.pinId)))
+            return try replyNow(IosEvalReleaseResult(released: objects.release(pinId: query.pinId)).response(id: id))
         case ProtocolMethods.runtimeResolve:
-            guard let query = try Self.decode(IosEvalResolveParams.self, params) else {
+            guard let query = try request.decode(IosEvalResolveParams.self) else {
                 return try reject(.invalidArgs, "Invalid eval resolve request")
             }
             switch query.target {
             case .unbound:
-                return try replyNow(resolveResult(pinning: nil))
+                return try replyNow(resolveResult(pinning: nil).response(id: id))
             case .object(let evalObject):
                 guard SessionObjects.isValidHandleFormat(evalObject.handle) else {
                     return try reject(.invalidArgs, "Invalid object handle")
@@ -217,7 +217,7 @@ final class SimulatorSession: @unchecked Sendable {
                 guard let instance = objects.resolve(evalObject.handle) else {
                     return try reject(.staleRef, "Object collected or session changed")
                 }
-                return try replyNow(resolveResult(pinning: instance))
+                return try replyNow(resolveResult(pinning: instance).response(id: id))
             case .node(let evalNode):
                 guard validIds.contains(evalNode.localId) else {
                     return try reject(.invalidArgs, "Invalid eval node")
@@ -226,14 +226,14 @@ final class SimulatorSession: @unchecked Sendable {
                 mode = .evalTarget(evalNode.localId)
             }
         case ProtocolMethods.uiGetTree:
-            guard let query = try Self.decode(UiGetTreeParams.self, params),
+            guard let query = try request.decode(UiGetTreeParams.self),
                   query.targetIds.map({ !$0.isEmpty && $0.allSatisfy(validIds.contains) }) ?? true else {
                 return try reject(.invalidArgs, "Invalid tree request")
             }
             options = query
             mode = .tree
         case ProtocolMethods.uiLocate:
-            guard let query = try Self.decode(UiLocateParams.self, params), validIds.contains(query.localId) else {
+            guard let query = try request.decode(UiLocateParams.self), validIds.contains(query.localId) else {
                 return try reject(.invalidArgs, "Invalid locate request")
             }
             options = UiGetTreeParams(includeHidden: true, targetIds: [query.localId])
@@ -341,8 +341,8 @@ final class SimulatorSession: @unchecked Sendable {
         case .evalTarget(let evalObject):
             return Reply(payload: .evalTarget(evalObject), base: base, updated: nil)
         case .locate(let location):
-            let response = RpcSuccessResponse(id: id, result: try Self.encodeJsonValue(location))
-            return Reply(payload: .raw(try JSONEncoder().encode(response)), base: base, updated: nil)
+            let response = location.response(id: id)
+            return Reply(payload: .encoded(try RpcFrame(.successResponse(response))), base: base, updated: nil)
         case .tree(let tree, let registry, let count):
             #if MOBILEUSE_PERFORMANCE
             let started = DispatchTime.now().uptimeNanoseconds
@@ -352,35 +352,14 @@ final class SimulatorSession: @unchecked Sendable {
             let duration = DispatchTime.now().uptimeNanoseconds - started
             var usage = rusage()
             precondition(getrusage(RUSAGE_SELF, &usage) == 0)
-            let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.count + 4) maxRSS=\(usage.ru_maxrss)\n"
+            let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.data.count + 4) maxRSS=\(usage.ru_maxrss)\n"
             FileHandle.standardOutput.write(Data(record.utf8))
             #endif
-            guard payload.count <= ProtocolConstants.maxFrameBytes else {
+            guard payload.data.count <= ProtocolConstants.maxFrameBytes else {
                 throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
             }
-            return Reply(payload: .raw(payload), base: base, updated: registry)
+            return Reply(payload: .encoded(payload), base: base, updated: registry)
         }
-    }
-
-    private static func decode<T: Codable>(_ type: T.Type, _ params: [String: JsonValue]) throws -> T? {
-        let encoded = try JSONEncoder().encode(params)
-        let options: T
-        do {
-            options = try JSONDecoder().decode(type, from: encoded)
-        } catch {
-            return nil
-        }
-        let roundTripped = try Self.encodeJsonObject(options)
-        guard roundTripped == params else { return nil }
-        return options
-    }
-
-    private static func encodeJsonValue(_ value: some Encodable) throws -> JsonValue {
-        try JSONDecoder().decode(JsonValue.self, from: JSONEncoder().encode(value))
-    }
-
-    private static func encodeJsonObject(_ value: some Encodable) throws -> [String: JsonValue] {
-        try JSONDecoder().decode([String: JsonValue].self, from: JSONEncoder().encode(value))
     }
 
     private func resolveResult(pinning target: AnyObject?) -> IosEvalResolveResult {
@@ -391,10 +370,6 @@ final class SimulatorSession: @unchecked Sendable {
             pinId: pinned?.pinId,
             address: pinned?.address
         )
-    }
-
-    private func sendSuccess(_ id: String, _ value: some Encodable) throws {
-        try send(.successResponse(RpcSuccessResponse(id: id, result: try Self.encodeJsonValue(value))))
     }
 
     private func finish(_ id: String, token: UUID, response: Result<Reply, CaptureError>?, deadline: DispatchTime) {
@@ -415,10 +390,10 @@ final class SimulatorSession: @unchecked Sendable {
                     return
                 }
                 switch reply.payload {
-                case .raw(let data):
+                case .encoded(let data):
                     try send(data)
                 case .evalTarget(let target):
-                    try sendSuccess(id, resolveResult(pinning: target.value))
+                    try send(.successResponse(resolveResult(pinning: target.value).response(id: id)))
                 }
                 if let updated = reply.updated { registry = updated }
                 #if MOBILEUSE_PERFORMANCE
@@ -452,14 +427,14 @@ final class SimulatorSession: @unchecked Sendable {
     }
 
     private func send(_ message: RpcMessage) throws {
-        try send(JSONEncoder().encode(message))
+        try send(RpcFrame(message))
     }
 
-    private func send(_ payload: Data) throws {
-        guard payload.count <= ProtocolConstants.maxFrameBytes else { throw InvalidMessage() }
-        var size = UInt32(payload.count).bigEndian
+    private func send(_ payload: RpcFrame) throws {
+        guard payload.data.count <= ProtocolConstants.maxFrameBytes else { throw InvalidMessage() }
+        var size = UInt32(payload.data.count).bigEndian
         var frame = withUnsafeBytes(of: &size) { Data($0) }
-        frame.append(payload)
+        frame.append(payload.data)
         connection.send(content: frame, completion: .contentProcessed { [weak self] error in
             if error != nil { self?.connection.cancel() }
         })

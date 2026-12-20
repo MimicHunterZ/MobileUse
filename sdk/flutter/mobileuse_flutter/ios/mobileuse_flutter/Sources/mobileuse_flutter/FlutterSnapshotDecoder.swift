@@ -42,41 +42,10 @@ struct FlutterSnapshot: Sendable {
 }
 
 enum FlutterSnapshotDecoder {
-    private struct Payload: Decodable {
-        let nodes: [FlatRow]
-        let sources: FlutterSourceTable
-        let elements: FlutterElementTable
-    }
-
-    private struct FlatRow: Decodable {
-        private enum CodingKeys: CodingKey {
-            case parentId, children
-        }
-
-        let node: RawNode
-        let parentId: Int
-
-        init(from decoder: Decoder) throws {
-            try Task.checkCancellation()
-            let row = try decoder.container(keyedBy: CodingKeys.self)
-            guard !row.contains(.children) else {
-                throw CaptureError(.internal, "Invalid Flutter snapshot row")
-            }
-            node = try RawNode(from: decoder)
-            guard node.id > 0 else {
-                throw CaptureError(.internal, "Invalid Flutter snapshot row")
-            }
-            parentId = row.contains(.parentId) ? try row.decode(Int.self, forKey: .parentId) : 0
-            guard parentId >= 0, parentId < node.id else {
-                throw CaptureError(.internal, "Invalid Flutter parent id")
-            }
-        }
-    }
-
     static func decode(from data: Data, includeHidden: Bool) throws -> FlutterSnapshot {
-        let payload: Payload
+        let payload: FlutterSnapshotPayload
         do {
-            payload = try JSONDecoder().decode(Payload.self, from: data)
+            payload = try FlutterSnapshotPayload.decode(data)
         } catch is DecodingError {
             throw CaptureError(.internal, "Malformed Flutter snapshot")
         }

@@ -10,6 +10,7 @@ import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.MountedView
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
 import io.github.mimichunterz.mobileuse.core.NodeMetadataBuilder
+import io.github.mimichunterz.mobileuse.core.withHostMetadata
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
 import io.github.mimichunterz.mobileuse.core.PerfKeys
@@ -152,7 +153,7 @@ internal class ViewProvider(
         var value: String? = null
         var source: String? = null
         var testId = resolveTestId(view)
-        var ext: Map<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
+        var metadata: NodeMetadataBuilder? = null
 
         val matchedAdapter = findAdapter(view)
         if (matchedAdapter != null) {
@@ -165,9 +166,7 @@ internal class ViewProvider(
             hint = builder.hint
             value = builder.value
             builder.testId?.let { testId = it }
-            if (builder.ext.isNotEmpty()) {
-                ext = builder.ext
-            }
+            metadata = builder
             source = "adapter:${matchedAdapter.javaClass.simpleName}"
         } else {
             if (view is TextView) {
@@ -267,9 +266,8 @@ internal class ViewProvider(
             touch = geometryInfo,
             window = window,
             hitPath = path,
-            ext = ext,
             children = childrenNodes.takeIf { it.isNotEmpty() },
-        )
+        ).withHostMetadata(metadata)
     }
 
     private fun isTouchBlockingCandidate(view: View): Boolean {
@@ -305,7 +303,7 @@ internal class ViewProvider(
         var value: String? = null
         var testId: String? = null
         var source: String? = null
-        var ext: Map<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
+        var metadata: NodeMetadataBuilder? = null
 
         val matchedAdapter = findAdapter(target)
         if (matchedAdapter != null) {
@@ -318,9 +316,7 @@ internal class ViewProvider(
             hint = builder.hint
             value = builder.value
             testId = builder.testId
-            if (builder.ext.isNotEmpty()) {
-                ext = builder.ext
-            }
+            metadata = builder
             source = "adapter:${matchedAdapter.javaClass.simpleName}"
         }
         if (label != null && label == text) label = null
@@ -357,9 +353,8 @@ internal class ViewProvider(
             actions = emptyList(),
             origin = "view",
             source = source,
-            ext = ext,
             children = childrenNodes,
-        )
+        ).withHostMetadata(metadata)
     }
 
     /**

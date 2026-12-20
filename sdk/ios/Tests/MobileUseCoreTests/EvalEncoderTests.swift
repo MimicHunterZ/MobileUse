@@ -202,9 +202,7 @@ func encodesScalarsCollectionsHandlesCyclesAndDeepNesting() throws {
                 nested = [nested]
             }
             let deepEncoded = EvalEncoder(objects: localObjects).encode(nested)
-            var writer = JsonStreamWriter(capacity: 32_768)
-            try EvalValue(value: deepEncoded).writeJson(to: &writer)
-            deepBytesCount = writer.bytes.count
+            deepBytesCount = try EvalValue(value: deepEncoded).encodedBytes(capacity: 32_768).count
         } catch {
             deepError = error
         }

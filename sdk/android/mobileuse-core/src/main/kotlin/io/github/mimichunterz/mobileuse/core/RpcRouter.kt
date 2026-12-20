@@ -2,20 +2,18 @@ package io.github.mimichunterz.mobileuse.core
 
 import android.app.Application
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
-import io.github.mimichunterz.mobileuse.protocol.JsonCodec
-import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import io.github.mimichunterz.mobileuse.protocol.ModuleDescriptor
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
+import io.github.mimichunterz.mobileuse.protocol.RpcCodec
 import io.github.mimichunterz.mobileuse.protocol.RpcError
 import io.github.mimichunterz.mobileuse.protocol.RpcErrorResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcRequest
 import io.github.mimichunterz.mobileuse.protocol.RpcResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -119,13 +117,12 @@ internal class SessionState {
         val params = request.params.orEmpty()
         val start = perfCtx?.let { System.nanoTime() }
         val options = try {
-            UiGetTreeParams.fromJson(JsonObject(params))
+            RpcCodec.tree(params)
         } catch (_: ProtocolDecodeException) {
             return null
         } finally {
             if (perfCtx != null && start != null) perfCtx.addDecodeNs(System.nanoTime() - start)
         }
-        if (params.keys != options.toJson().entries.keys) return null
         val targets = options.targetIds
         if (targets != null && (targets.isEmpty() || targets.any { it <= 0 })) return null
         return SessionNodes(options, bindings, this).also { pending = it }
@@ -214,10 +211,10 @@ class RpcRouter {
         execute(
             request = request,
             prepared = prepared,
-            onError = ::encodeResponse,
+            onError = RpcCodec::encode,
         ) { module, methodName, params ->
             module.handleStream(request.id, methodName, params)
-                ?: encodeResponse(
+                ?: RpcCodec.encode(
                     RpcSuccessResponse(id = request.id, result = module.handle(methodName, params)),
                 )
         }
@@ -277,14 +274,11 @@ class RpcRouter {
     }
 
     private fun mapError(t: Throwable): RpcError = when (t) {
-        is MobileUseException -> RpcError(code = t.code, message = t.message, data = t.data)
+        is MobileUseException -> RpcError(code = t.code, message = t.message, data = t.data?.toJson()?.entries)
         is TimeoutCancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request timed out")
         is CancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request cancelled")
         else -> RpcError(code = ErrorCode.INTERNAL, message = t.message ?: t::class.java.simpleName)
     }
-
-    private fun encodeResponse(response: RpcResponse): ByteArray =
-        JsonCodec.stringify(response.toJson()).toByteArray(StandardCharsets.UTF_8)
 
     fun detachAll() {
         direct.clear()

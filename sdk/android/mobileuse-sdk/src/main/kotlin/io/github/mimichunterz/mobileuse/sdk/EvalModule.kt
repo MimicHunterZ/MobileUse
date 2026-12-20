@@ -4,10 +4,10 @@ import android.app.Application
 import android.os.Build
 import android.util.Base64
 import dalvik.system.InMemoryDexClassLoader
+import io.github.mimichunterz.mobileuse.core.EvalRpcModule
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.MobileUseException
-import io.github.mimichunterz.mobileuse.core.MobileUseModule
 import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.SessionObjects
 import io.github.mimichunterz.mobileuse.core.currentRequestCheck
@@ -20,18 +20,11 @@ import io.github.mimichunterz.mobileuse.protocol.EvalObject
 import io.github.mimichunterz.mobileuse.protocol.EvalThread
 import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
-import io.github.mimichunterz.mobileuse.protocol.JsonObject
-import io.github.mimichunterz.mobileuse.protocol.JsonValue
-import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
-import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import java.lang.reflect.InvocationTargetException
 import java.nio.ByteBuffer
 import kotlin.coroutines.coroutineContext
 
-internal class EvalModule : MobileUseModule {
-    override val name = ProtocolMethods.RUNTIME_MODULE
-    override val version = 1
-    override val methods = listOf(ProtocolMethods.RUNTIME_EVAL_METHOD)
+internal class EvalModule : EvalRpcModule() {
     private lateinit var ctx: MobileUseContext
     private lateinit var capture: UiCapture
 
@@ -40,19 +33,12 @@ internal class EvalModule : MobileUseModule {
         capture = UiCapture(context)
     }
 
-    override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue {
+    override suspend fun evaluate(query: AndroidEvalParams): EvalValue {
         var started = false
         try {
-            val query = try {
-                AndroidEvalParams.fromJson(JsonObject(params))
-            } catch (_: ProtocolDecodeException) {
-                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval request")
-            }
             val objects = checkNotNull(coroutineContext[SessionObjects])
             val target = query.target
-            if (target is EvalNode &&
-                (target.localId <= 0 || (params["target"] as? JsonObject)?.entries?.keys != target.toJson().entries.keys)
-            ) {
+            if (target is EvalNode && target.localId <= 0) {
                 throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval node")
             }
             val checkActive = currentRequestCheck()
@@ -65,12 +51,12 @@ internal class EvalModule : MobileUseModule {
                 if (node !is NodeHandle) return node
                 return node.evalTarget ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "No Android instance for this virtual node")
             }
-            fun run(self: Any?): JsonValue {
+            fun run(self: Any?): EvalValue {
                 checkActive()
                 started = true
                 val result = execute.invoke(null, ctx.application, self)
                 checkActive()
-                return EvalValue(EvalEncoder(objects, checkActive).encode(result)).toJson()
+                return EvalValue(EvalEncoder(objects, checkActive).encode(result))
             }
             val self = when (target) {
                 EvalUnbound -> null
@@ -90,7 +76,7 @@ internal class EvalModule : MobileUseModule {
             val code = if (started) ErrorCode.EVAL_FAILED else (cause as? MobileUseException)?.code ?: ErrorCode.INTERNAL
             val execution = if (started) EvalExecution.FAILED else EvalExecution.NOT_STARTED
             val message = if (cause is MobileUseException && !started) cause.message else cause.toString()
-            throw MobileUseException(code, message, EvalErrorData(execution).toJson().entries)
+            throw MobileUseException(code, message, EvalErrorData(execution))
         }
     }
 

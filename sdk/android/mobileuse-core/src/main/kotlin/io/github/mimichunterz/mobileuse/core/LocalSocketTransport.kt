@@ -5,13 +5,11 @@ import android.net.LocalSocket
 import android.os.Process
 import android.util.Log
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
-import io.github.mimichunterz.mobileuse.protocol.JsonCodec
-import io.github.mimichunterz.mobileuse.protocol.JsonObject
-import io.github.mimichunterz.mobileuse.protocol.PingParams
 import io.github.mimichunterz.mobileuse.protocol.PongParams
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.RpcCancel
+import io.github.mimichunterz.mobileuse.protocol.RpcCodec
 import io.github.mimichunterz.mobileuse.protocol.RpcError
 import io.github.mimichunterz.mobileuse.protocol.RpcErrorResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcEvent
@@ -19,13 +17,12 @@ import io.github.mimichunterz.mobileuse.protocol.RpcMessage
 import io.github.mimichunterz.mobileuse.protocol.RpcRequest
 import io.github.mimichunterz.mobileuse.protocol.SessionForegroundParams
 import io.github.mimichunterz.mobileuse.protocol.SessionHelloParams
-import io.github.mimichunterz.mobileuse.protocol.SessionRejectParams
+import io.github.mimichunterz.mobileuse.protocol.asEvent
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.IOException
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.StateFlow
@@ -130,7 +127,7 @@ class LocalSocketTransport(
                 // Immediately send session.hello upon connect
                 val hello = helloSupplier(foreground.value)
                 announcedForeground = hello.foreground
-                sendMessage(RpcEvent(method = ProtocolMethods.SESSION_HELLO, params = hello.toJson().entries))
+                sendMessage(hello.asEvent())
 
                 while (!closed.get() && running.get()) {
                     val length = input.readInt()
@@ -142,8 +139,7 @@ class LocalSocketTransport(
                     input.readFully(payload)
                     val perfEnabled = PerformanceConfig.isEnabled()
                     val receivedAtNs = if (perfEnabled) System.nanoTime() else 0L
-                    val text = String(payload, StandardCharsets.UTF_8)
-                    val message = RpcMessage.fromJson(JsonCodec.parse(text))
+                    val message = RpcCodec.decode(payload)
                     val perfCtx = if (perfEnabled && message is RpcRequest) {
                         val frameDecodeNs = (System.nanoTime() - receivedAtNs).coerceAtLeast(0L)
                         PerformanceContext(message.id, receivedAtNs, frameDecodeNs)
@@ -187,13 +183,8 @@ class LocalSocketTransport(
                         // Heartbeat is one-way: mused pings, the SDK only answers. A dead peer
                         // surfaces as EOF / IOException on the blocking read, so no SDK-side ping.
                         ProtocolMethods.PING -> {
-                            val ping = PingParams.fromJson(JsonObject(message.params ?: emptyMap()))
-                            sendMessage(
-                                RpcEvent(
-                                    method = ProtocolMethods.PONG,
-                                    params = PongParams(ts = ping.ts).toJson().entries,
-                                ),
-                            )
+                            val ping = RpcCodec.ping(message)
+                            sendMessage(PongParams(ts = ping.ts).asEvent())
                         }
                         ProtocolMethods.SESSION_WELCOME -> {
                             if (welcomed) return
@@ -201,13 +192,13 @@ class LocalSocketTransport(
                             session.observeForeground(foreground) { active ->
                                 if (active == announcedForeground) return@observeForeground
                                 val params = SessionForegroundParams(active)
-                                sendMessage(RpcEvent(method = ProtocolMethods.SESSION_FOREGROUND, params = params.toJson().entries))
+                                sendMessage(params.asEvent())
                                 announcedForeground = active
                             }
                             Log.i(TAG, "Session established with mused")
                         }
                         ProtocolMethods.SESSION_REJECT -> {
-                            val reject = SessionRejectParams.fromJson(JsonObject(message.params ?: emptyMap()))
+                            val reject = RpcCodec.rejection(message)
                             Log.e(TAG, "Session rejected by mused: ${reject.code.wireValue} ${reject.message}")
                             close()
                         }
@@ -233,7 +224,7 @@ class LocalSocketTransport(
                 }
                 perfCtx?.markStatus(PerfRpcStatus.ERROR)
                 Log.e(TAG, "Response to $requestId exceeds MAX_FRAME_BYTES: ${bytes.size}")
-                val errorBytes = encode(
+                val errorBytes = RpcCodec.encode(
                     RpcErrorResponse(
                         id = requestId,
                         error = RpcError(
@@ -263,16 +254,13 @@ class LocalSocketTransport(
         }
 
         fun sendMessage(message: RpcMessage) {
-            val bytes = encode(message)
+            val bytes = RpcCodec.encode(message)
             if (bytes.size > ProtocolConstants.MAX_FRAME_BYTES) {
                 Log.e(TAG, "Dropping outgoing frame exceeding MAX_FRAME_BYTES: ${bytes.size}")
                 return
             }
             writeFrame(bytes)
         }
-
-        private fun encode(message: RpcMessage): ByteArray =
-            JsonCodec.stringify(message.toJson()).toByteArray(StandardCharsets.UTF_8)
 
         private fun writeFrame(bytes: ByteArray): Boolean {
             val output = out ?: return false

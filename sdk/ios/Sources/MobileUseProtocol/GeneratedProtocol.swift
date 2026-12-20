@@ -88,7 +88,7 @@ public struct Point: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"x":"#)
         try writer.double(self.x)
         writer.raw(#","y":"#)
@@ -124,7 +124,7 @@ public struct Rect: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"x":"#)
         try writer.double(self.x)
         writer.raw(#","y":"#)
@@ -176,7 +176,7 @@ public struct ScreenInfo: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"width":"#)
         writer.int(self.width)
         writer.raw(#","height":"#)
@@ -1014,7 +1014,7 @@ public struct EvalValue: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"value":"#)
         try writer.jsonValue(self.value)
         writer.byte(0x7D)
@@ -1840,7 +1840,7 @@ public struct LongClickActionParams: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
         if let value = self.minimumDurationMs {
             writer.raw(#""minimumDurationMs":"#)
@@ -1869,7 +1869,7 @@ public struct DragActionParams: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
         var first = true
         if let value = self.axis {
@@ -1905,7 +1905,7 @@ public struct LongPressDragActionParams: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
         var first = true
         if let value = self.minimumDurationMs {
@@ -1937,7 +1937,7 @@ public struct SwipeActionParams: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
         if let value = self.direction {
             writer.raw(#""direction":"#)
@@ -1974,7 +1974,7 @@ public struct ActionParams: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
         var first = true
         if let value = self.longClick {
@@ -2034,7 +2034,7 @@ public struct NodeState: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"enabled":"#)
         writer.bool(self.enabled)
         if let value = self.checked {
@@ -2087,7 +2087,7 @@ public struct NodeVisibilityHidden: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"hidden""#)
         writer.byte(0x7D)
     }
@@ -2130,7 +2130,7 @@ public struct NodeVisibilityOffscreen: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"offscreen""#)
         if let value = self.direction {
             writer.raw(#","direction":"#)
@@ -2189,7 +2189,7 @@ public struct NodeVisibilityBlocked: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"blocked""#)
         writer.raw(#","byId":"#)
         writer.int(self.byId)
@@ -2253,7 +2253,7 @@ public enum NodeVisibility: Codable, Equatable, Sendable {
         }
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         switch self {
         case .hidden(let value):
             try value.writeJson(to: &writer)
@@ -2302,7 +2302,7 @@ public struct HitPathM: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"M""#)
         writer.raw(#","coords":"#)
         writer.byte(0x5B)
@@ -2352,7 +2352,7 @@ public struct HitPathL: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"L""#)
         writer.raw(#","coords":"#)
         writer.byte(0x5B)
@@ -2402,7 +2402,7 @@ public struct HitPathQ: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"Q""#)
         writer.raw(#","coords":"#)
         writer.byte(0x5B)
@@ -2452,7 +2452,7 @@ public struct HitPathC: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"C""#)
         writer.raw(#","coords":"#)
         writer.byte(0x5B)
@@ -2502,7 +2502,7 @@ public struct HitPathZ: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"Z""#)
         writer.raw(#","coords":"#)
         writer.byte(0x5B)
@@ -2579,7 +2579,7 @@ public enum HitPathElement: Codable, Equatable, Sendable {
         }
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         switch self {
         case .m(let value):
             try value.writeJson(to: &writer)
@@ -2618,7 +2618,7 @@ public struct HitPath: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"clip":"#)
         try self.clip.writeJson(to: &writer)
         writer.raw(#","evenOdd":"#)
@@ -2657,7 +2657,7 @@ public struct TouchGeometry: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
         var first = true
         if let value = self.clip {
@@ -2704,7 +2704,7 @@ public struct TouchWindow: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"displayId":"#)
         writer.int(self.displayId)
         writer.raw(#","touchable":"#)
@@ -2740,7 +2740,7 @@ public struct FlutterNodeInfo: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
         var first = true
         if let value = self.local {
@@ -2832,7 +2832,7 @@ public struct IosNodeInfo: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
         var first = true
         if let value = self.windowLevel {
@@ -2952,7 +2952,7 @@ public struct GestureTap: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"tap""#)
         writer.raw(#","count":"#)
         writer.int(self.count)
@@ -3003,7 +3003,7 @@ public struct GestureLongPress: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"longPress""#)
         writer.raw(#","seconds":"#)
         try writer.double(self.seconds)
@@ -3050,7 +3050,7 @@ public struct GestureDrag: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"drag""#)
         writer.raw(#","minimumDistance":"#)
         try writer.double(self.minimumDistance)
@@ -3095,7 +3095,7 @@ public struct GestureExclusive: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"exclusive""#)
         writer.raw(#","children":"#)
         writer.byte(0x5B)
@@ -3145,7 +3145,7 @@ public struct GestureSequence: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"sequence""#)
         writer.raw(#","children":"#)
         writer.byte(0x5B)
@@ -3195,7 +3195,7 @@ public struct GestureSimultaneous: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"simultaneous""#)
         writer.raw(#","children":"#)
         writer.byte(0x5B)
@@ -3245,7 +3245,7 @@ public struct GesturePinch: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"pinch""#)
         writer.raw(#","minimumScaleDelta":"#)
         try writer.double(self.minimumScaleDelta)
@@ -3290,7 +3290,7 @@ public struct GestureRotate: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"rotate""#)
         writer.raw(#","minimumAngleDelta":"#)
         try writer.double(self.minimumAngleDelta)
@@ -3328,7 +3328,7 @@ public struct GesturePhysicalButtonPress: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"physicalButtonPress""#)
         writer.byte(0x7D)
     }
@@ -3364,7 +3364,7 @@ public struct GestureUnknown: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"unknown""#)
         writer.byte(0x7D)
     }
@@ -3469,7 +3469,7 @@ public enum GestureTree: Codable, Equatable, Sendable {
         }
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         switch self {
         case .tap(let value):
             try value.writeJson(to: &writer)
@@ -3527,7 +3527,7 @@ public struct GestureBinding: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"priority":"#)
         writer.string(self.priority.rawValue)
         if let value = self.mask {
@@ -3586,7 +3586,7 @@ public struct OcclusionBlocker: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"byId":"#)
         writer.int(self.byId)
         writer.raw(#","byName":"#)
@@ -3635,7 +3635,7 @@ public struct OcclusionEvidence: Codable, Equatable, Sendable {
         ])
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"coverage":"#)
         writer.string(self.coverage.rawValue)
         writer.raw(#","tested":"#)
@@ -3976,7 +3976,7 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
         return .object(fields)
     }
 
-    public func writeJson(to writer: inout JsonStreamWriter) throws {
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"screen":"#)
         try self.screen.writeJson(to: &writer)
         if let value = self.maxLocalId {
@@ -4001,16 +4001,107 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
     }
 }
 
-public func encodeRpcSuccessResponse(
+public extension UiLocateResult {
+    func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }
+}
+
+public extension IosEvalReleaseResult {
+    func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }
+}
+
+public extension IosEvalResolveResult {
+    func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }
+}
+
+public extension EvalValue {
+    func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }
+}
+
+public extension SessionHelloParams {
+    var event: RpcEvent {
+        guard case .object(let fields) = jsonValue else { preconditionFailure("Expected event parameters") }
+        return RpcEvent(method: ProtocolMethods.sessionHello, params: fields)
+    }
+}
+
+public extension SessionForegroundParams {
+    var event: RpcEvent {
+        guard case .object(let fields) = jsonValue else { preconditionFailure("Expected event parameters") }
+        return RpcEvent(method: ProtocolMethods.sessionForeground, params: fields)
+    }
+}
+
+public extension SessionKeyboardParams {
+    var event: RpcEvent {
+        guard case .object(let fields) = jsonValue else { preconditionFailure("Expected event parameters") }
+        return RpcEvent(method: ProtocolMethods.sessionKeyboard, params: fields)
+    }
+}
+
+public extension PongParams {
+    var event: RpcEvent {
+        guard case .object(let fields) = jsonValue else { preconditionFailure("Expected event parameters") }
+        return RpcEvent(method: ProtocolMethods.pong, params: fields)
+    }
+}
+
+public struct FlutterSnapshotPayload: Decodable, Sendable {
+    public static let method = "snapshot"
+    public static let ready = "ready"
+    public static var arguments: [String: Any] { ["unit": "pt", "flat": true] }
+    public let nodes: [Row]
+    public let elements: FlutterElementTable
+    public let sources: FlutterSourceTable
+
+    public static func decode(_ data: Data) throws -> Self {
+        try JSONDecoder().decode(Self.self, from: data)
+    }
+
+    public struct Row: Decodable, Sendable {
+        public let node: RawNode
+        public let parentId: Int
+        private static let keys: Set<String> = ["id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "flutter", "touch", "parentId"]
+        private struct Key: CodingKey {
+            let stringValue: String
+            let intValue: Int? = nil
+            init(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { return nil }
+        }
+
+        public init(from decoder: Decoder) throws {
+            try Task.checkCancellation()
+            let row = try decoder.container(keyedBy: Key.self)
+            guard row.allKeys.allSatisfy({ Self.keys.contains($0.stringValue) }) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid Flutter node field"))
+            }
+            let parent = Key(stringValue: "parentId")
+            parentId = row.contains(parent) ? try row.decode(Int.self, forKey: parent) : 0
+            node = try RawNode(from: decoder)
+            guard node.flutter != nil, parentId >= 0, parentId < node.id else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid Flutter row"))
+            }
+        }
+    }
+}
+
+public extension EvalValue {
+    func encodedBytes(capacity: Int) throws -> [UInt8] {
+        var writer = JsonStreamWriter(capacity: capacity)
+        try writeJson(to: &writer)
+        return writer.bytes
+    }
+}
+
+internal func encodeRpcSuccessResponse(
     id: String,
     capacity: Int = 65536,
-    writeResult: (inout JsonStreamWriter) throws -> Void
+    result: UiGetTreeResult
 ) throws -> Data {
     var writer = JsonStreamWriter(capacity: capacity)
     writer.raw(#"{"id":"#)
     writer.string(id)
     writer.raw(#","result":"#)
-    try writeResult(&writer)
+    try result.writeJson(to: &writer)
     writer.byte(0x7D)
     return Data(writer.bytes)
 }

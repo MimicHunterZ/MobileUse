@@ -2,7 +2,7 @@ package io.github.mimichunterz.mobileuse.protocol
 
 import java.nio.charset.StandardCharsets
 
-public class JsonStreamWriter(
+public class JsonStreamWriter internal constructor(
     initialCapacity: Int = 65536,
     private val checkCancelled: (() -> Unit)? = null,
 ) {
@@ -10,9 +10,9 @@ public class JsonStreamWriter(
     private var size = 0
     private val numberScratch = ByteArray(20)
 
-    public fun toByteArray(): ByteArray = buffer.copyOf(size)
+    internal fun toByteArray(): ByteArray = buffer.copyOf(size)
 
-    public fun raw(ascii: String) {
+    internal fun raw(ascii: String) {
         val len = ascii.length
         ensureCapacity(len)
         var pos = size
@@ -22,20 +22,20 @@ public class JsonStreamWriter(
         size = pos
     }
 
-    public fun byte(b: Int) {
+    internal fun byte(b: Int) {
         ensureCapacity(1)
         buffer[size++] = b.toByte()
     }
 
-    public fun bool(value: Boolean) {
+    internal fun bool(value: Boolean) {
         if (value) raw("true") else raw("false")
     }
 
-    public fun int(value: Int) {
+    internal fun int(value: Int) {
         long(value.toLong())
     }
 
-    public fun long(value: Long) {
+    internal fun long(value: Long) {
         if (value == 0L) {
             byte(0x30)
             return
@@ -60,7 +60,7 @@ public class JsonStreamWriter(
         size += count
     }
 
-    public fun double(value: Double) {
+    internal fun double(value: Double) {
         require(value.isFinite()) { "JSON numbers must be finite: $value" }
         if (value == 0.0) {
             byte(0x30)
@@ -73,7 +73,7 @@ public class JsonStreamWriter(
         raw(value.toString())
     }
 
-    public fun string(value: String) {
+    internal fun string(value: String) {
         byte(0x22)
         val len = value.length
         var i = 0
@@ -114,7 +114,7 @@ public class JsonStreamWriter(
         byte(0x22)
     }
 
-    public fun jsonValue(value: JsonValue) {
+    internal fun jsonValue(value: JsonValue) {
         when (value) {
             JsonNull -> raw("null")
             is JsonBool -> bool(value.value)
@@ -133,7 +133,7 @@ public class JsonStreamWriter(
         }
     }
 
-    public fun jsonObject(entries: Map<String, JsonValue>) {
+    internal fun jsonObject(entries: Map<String, JsonValue>) {
         byte(0x7B)
         var first = true
         for ((k, v) in entries) {
@@ -147,7 +147,7 @@ public class JsonStreamWriter(
     }
 
     // Iterative traversal avoids exhausting the call stack on deeply nested UI trees.
-    public fun <Node> writeForest(
+    internal fun <Node> writeForest(
         nodes: List<Node>,
         children: (Node) -> List<Node>?,
         childrenPrefix: String,

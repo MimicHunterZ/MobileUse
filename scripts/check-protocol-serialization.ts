@@ -8,130 +8,238 @@ import {
 } from "../protocol/codegen/check-wire-format.ts";
 import { buildIR } from "../protocol/codegen/ir.ts";
 import { GENERATED_PROTOCOL_FILES } from "../protocol/codegen/targets.ts";
-import { FLUTTER_CHANNEL_SCHEMAS, PROTOCOL_SCHEMAS } from "../protocol/schema/index.ts";
+import {
+  FLUTTER_CHANNEL_SCHEMAS,
+  PROTOCOL_SCHEMAS,
+  RawNodeSchema,
+} from "../protocol/schema/index.ts";
 import { createParser } from "./native-parser.ts";
 
-const protocolTypes = new Set(PROTOCOL_SCHEMAS.map((schema) => schema.$id));
-const channelFields = collectProtocolFieldNames(buildIR(FLUTTER_CHANNEL_SCHEMAS));
-const serializer = /^(?:jsonValue|toJson)$/;
+const android = (module: string) =>
+  `sdk/android/mobileuse-${module}/src/main/kotlin/io/github/mimichunterz/mobileuse/${module}`;
+const ios = "sdk/ios/Sources";
+const flutter = "sdk/flutter/mobileuse_flutter";
+const core = android("core");
+const session = `${ios}/MobileUseCore/SimulatorSession.swift`;
+const router = `${core}/RpcRouter.kt`;
+const transport = `${core}/LocalSocketTransport.kt`;
+const spi = new Set([`${core}/NodeSpi.kt`, `${ios}/MobileUseCore/NodeSpi.swift`]);
+const codecs = new Set([
+  `${android("protocol")}/JsonCodec.kt`,
+  `${android("protocol")}/JsonStreamWriter.kt`,
+  `${ios}/MobileUseProtocol/JsonValue.swift`,
+  `${ios}/MobileUseProtocol/JsonStreamWriter.swift`,
+]);
+const evalEncoders = new Set([
+  `${android("sdk")}/EvalEncoder.kt`,
+  `${ios}/MobileUseCore/EvalEncoder.swift`,
+]);
+const channel = buildIR(FLUTTER_CHANNEL_SCHEMAS);
+const channelFields = collectProtocolFieldNames(channel);
+channelFields.add("ext");
+const channelShapes = channel.flatMap((type) => {
+  if (type.kind !== "object") return [];
+  const required = type.fields.filter((field) => field.required).map((field) => field.name);
+  if (required.length) return [required];
+  return type.fields.map((field) => [field.name]);
+});
+const protocolNames = new Set(PROTOCOL_SCHEMAS.map((schema) => schema.$id));
+const extIndex = Object.keys(RawNodeSchema.properties).indexOf("ext");
 
-function serializesProtocolType(node: Node): boolean {
-  if (node.type === "class_declaration") {
-    const name = node.childForFieldName("name")?.text;
-    if (!name || !protocolTypes.has(name) || !node.children.some((c) => c?.text === "extension"))
-      return false;
+const rawJson =
+  /^(?:Json(?:Codec|Value|Object|Array|String|Bool|Number|Null|StreamWriter|Encoder|Decoder|Output|Parser|Element|Builder)?|JSON(?:Encoder|Decoder|Serialization|Object|Array)|NSJSONSerialization|Gson|Moshi|ObjectMapper|toJson|fromJson|writeJson|jsonValue|jsonObject|encodeToString|decodeFromString|buildJsonObject|buildJsonArray|CodingKey|CodingKeys|Codable|Decodable|Encodable)$/;
+const envelopes =
+  /^(?:RpcRequest|RpcMessage|RpcEvent|RpcSuccessResponse|RpcResponse|RpcErrorResponse|RpcCancel)$/;
+const rpcCodecs = new Set([
+  `${android("protocol")}/RpcCodec.kt`,
+  `${ios}/MobileUseProtocol/RpcCodec.swift`,
+]);
+const modules = `${core}/Module.kt`;
+const rpcFiles = new Set([session, router, transport, modules]);
+
+function allowed(file: string, name: string) {
+  if (spi.has(file)) return name === "JsonValue";
+  if (evalEncoders.has(file))
+    return /^(?:Json(?:Value|Object|Array|String|Bool|Number|Null)|toJson|jsonValue)$/.test(name);
+  if (rpcCodecs.has(file))
     return (
-      node
-        .childForFieldName("body")
-        ?.namedChildren.some(
-          (child) =>
-            /^(?:property|function)_declaration$/.test(child?.type ?? "") &&
-            serializer.test(child?.childForFieldName("name")?.text ?? ""),
-        ) ?? false
+      envelopes.test(name) ||
+      /^(?:JsonCodec|JsonValue|JsonObject|JSONEncoder|JSONDecoder|Codable|Decodable|fromJson|toJson)$/.test(
+        name,
+      )
     );
+  if (envelopes.test(name)) return rpcFiles.has(file);
+  return (file === router || file === modules) && (name === "JsonValue" || name === "toJson");
+}
+
+function forwardsMetadata(node: Node): boolean {
+  const parent = node.parent;
+  if (parent?.type === "pattern" || parent?.type === "variable_declaration")
+    return (
+      parent.parent?.type === "property_declaration" &&
+      /(?:=\s*\[:\]|=\s*LinkedHashMap\(\))$/.test(parent.parent.text)
+    );
+  for (let current = parent; current; current = current.parent) {
+    if (
+      current.type === "navigation_expression" &&
+      /^(?:builder\.)?ext\.isEmpty$/.test(current.text)
+    )
+      return true;
+    if (current.type === "value_argument") return /^ext\s*=\s*builder\.ext$/.test(current.text);
+    if (current.type === "assignment") return /^node\.ext\s*=\s*ext$/.test(current.text);
+    if (current.type === "statements" || current.type === "function_body") return false;
   }
-  const receiver = node.namedChildren.find((c) => c?.type === "user_type");
-  const name = node.namedChildren.find(
-    (c) => c?.type === "simple_identifier" || c?.type === "variable_declaration",
-  );
-  return !!receiver && protocolTypes.has(receiver.text) && !!name && serializer.test(name.text);
+  return false;
 }
 
-function hasStaticKeys(node: Node): boolean {
-  return node
-    .descendantsOfType(["dictionary_literal", "infix_expression", "call_expression"])
-    .some((entry) => {
-      if (entry.type === "dictionary_literal")
-        return entry
-          .childrenForFieldName("key")
-          .some((key) => key?.type.endsWith("string_literal"));
-      if (entry.type === "infix_expression")
-        return (
-          entry.firstNamedChild?.type === "string_literal" && entry.namedChild(1)?.text === "to"
-        );
-      return /(?:^|\.)put\s*\(\s*"/.test(entry.text);
-    });
+function checkCall(node: Node, file: string): boolean {
+  const callee = node.firstNamedChild?.text.replaceAll(/\s|`/g, "") ?? "";
+  if (/(?:^|\.)Rpc(?:Request|Event)(?:\.init)?$/.test(callee)) return true;
+  if (/(?:^|\.)RpcSuccessResponse(?:\.init)?$/.test(callee))
+    return file !== router || !/result\s*=\s*module\.handle\([^()]*\)\s*,?\s*\)$/.test(node.text);
+  if (
+    (evalEncoders.has(file) || rpcCodecs.has(file)) &&
+    /^(?:JsonObject|(?:JsonValue)?\.object)$/.test(callee)
+  ) {
+    return node
+      .descendantsOfType(["dictionary_literal", "infix_expression", "call_expression"])
+      .some((entry) => {
+        if (entry.type === "dictionary_literal")
+          return entry
+            .childrenForFieldName("key")
+            .some((key) => key?.type.endsWith("string_literal"));
+        if (entry.type === "infix_expression")
+          return (
+            entry.firstNamedChild?.type === "string_literal" && entry.namedChild(1)?.text === "to"
+          );
+        return /(?:^|\.)put\s*\(\s*"/.test(entry.text);
+      });
+  }
+  if (callee === ".object")
+    return !evalEncoders.has(file) && file !== `${ios}/MobileUseCore/NodeRegistry.swift`;
+  if (/\.(?:raw|byte)$/.test(callee)) return true;
+  const args = node.lastNamedChild?.firstNamedChild;
+  if (args?.type !== "value_arguments") return false;
+  if (/(?:^|\.)RpcError(?:\.init)?$/.test(callee) && args.namedChildCount > 2)
+    return (
+      file !== router ||
+      args.namedChild(2)?.text.replaceAll(/\s/g, "") !== "data=t.data?.toJson()?.entries"
+    );
+  if (
+    callee === ".init" &&
+    args.namedChildren.some((arg) => /^(?:method|params|result|data)\s*:/.test(arg?.text ?? ""))
+  )
+    return true;
+  if (file.endsWith(".kt") && /(?:^|\.)(?:RawNode|copy)$/.test(callee) && extIndex >= 0) {
+    if (args.namedChildCount > extIndex)
+      return args.namedChildren
+        .slice(0, extIndex + 1)
+        .every((arg) => !arg?.children.some((child) => child?.text === "="));
+  }
+  return false;
 }
 
-function buildsObject(node: Node): boolean {
-  const callee = node.firstNamedChild?.text;
-  if (!callee || !/^(?:JsonObject|(?:JsonValue)?\.object)$/.test(callee)) return false;
-  return keyedArgument(node, node.lastNamedChild?.descendantsOfType("value_argument")[0]?.text);
-}
-
-function keyedArgument(node: Node, arg: string | undefined): boolean {
-  if (hasStaticKeys(node)) return true;
-  if (!arg || !/^\w+$/.test(arg)) return false;
-  let scope = node.parent;
-  while (scope && !["function_body", "computed_property", "lambda_literal"].includes(scope.type))
-    scope = scope.parent;
-  if (!scope) return false;
-  return scope
-    .descendantsOfType(["property_declaration", "assignment", "call_expression"])
-    .some((other) => {
-      if (other.type === "property_declaration") {
-        return (
-          (other.childForFieldName("name")?.text === arg && hasStaticKeys(other)) ||
-          (other.namedChildren.some(
-            (c) => c?.type === "variable_declaration" && c.firstNamedChild?.text === arg,
-          ) &&
-            hasStaticKeys(other))
-        );
-      }
-      if (other.type === "assignment")
-        return new RegExp(`^${arg}\\s*\\[\\s*"`).test(other.firstNamedChild?.text ?? "");
-      return other.firstNamedChild?.text === `${arg}.put` && /\(\s*"/.test(other.text);
-    });
+function dartViolations(root: Node, report: (node: Node) => void) {
+  for (const node of root.descendantsOfType([
+    "identifier",
+    "type_identifier",
+    "string_literal",
+    "assignment_expression",
+    "cascade_section",
+    "set_or_map_literal",
+  ])) {
+    if (node.type === "set_or_map_literal") {
+      const keys = new Set(
+        node.namedChildren.flatMap((child) => {
+          if (child?.type !== "pair") return [];
+          const key = child.childForFieldName("key");
+          return key?.type === "string_literal" ? [key.text.slice(1, -1)] : [];
+        }),
+      );
+      if (
+        keys.has("ext") ||
+        (keys.size && channelShapes.some((shape) => shape.every((name) => keys.has(name))))
+      )
+        report(node);
+      continue;
+    }
+    if (node.type === "string_literal") {
+      if (/^r?['"]dart:convert['"]$/.test(node.text) || /[{,]\s*\\?"\w+\\?"\s*:/.test(node.text))
+        report(node);
+      continue;
+    }
+    if (node.type === "assignment_expression" || node.type === "cascade_section") {
+      const left =
+        node.type === "cascade_section" ? node.firstNamedChild : node.childForFieldName("left");
+      if (
+        left
+          ?.descendantsOfType("index_selector")
+          .some(
+            (index) =>
+              index.firstNamedChild?.type === "string_literal" &&
+              channelFields.has(index.firstNamedChild.text.slice(1, -1)),
+          )
+      )
+        report(node);
+      continue;
+    }
+    if (
+      /^(?:json|jsonEncode|jsonDecode|JsonEncoder|JsonDecoder|JsonCodec|toJson|fromJson|setMethodCallHandler|invokeMethod|sendPlatformMessage)$/.test(
+        node.text,
+      )
+    )
+      report(node);
+  }
 }
 
 export function checkSerialization(parser: Parser, file: string, source: string): string[] {
   const tree = parser.parse(source);
   if (!tree) throw new Error(`Could not parse ${file}`);
   const errors: string[] = [];
-  const swift = file.endsWith(".swift");
+  function report(node: Node) {
+    errors.push(
+      `${file}:${node.startPosition.row + 1}: Use generated protocol types. Only host adapters supply ext. Forbidden: ${node.text.slice(0, 64)}`,
+    );
+  }
   try {
     const root = tree.rootNode;
     if (root.hasError) throw new Error(`Invalid syntax in ${file}`);
     if (file.endsWith(".dart")) {
-      for (const node of root.descendantsOfType(["pair", "assignment_expression"])) {
-        const key =
-          node.type === "pair"
-            ? node.childForFieldName("key")
-            : node.childForFieldName("left")?.descendantsOfType("index_selector").at(-1)
-                ?.firstNamedChild;
-        if (key?.type === "string_literal" && channelFields.has(key.text.slice(1, -1))) {
-          errors.push(
-            `${file}:${node.startPosition.row + 1}: Use the generated Flutter channel types.`,
-          );
-        }
+      dartViolations(root, report);
+      return errors;
+    }
+    if (codecs.has(file)) {
+      for (const node of root.descendantsOfType(["simple_identifier", "type_identifier"])) {
+        if (protocolNames.has(node.text) || node.text === "ext") report(node);
       }
       return errors;
     }
-    const declarations = swift
-      ? ["class_declaration"]
-      : ["function_declaration", "property_declaration"];
-    for (const node of root.descendantsOfType(declarations)) {
-      if (serializesProtocolType(node))
-        errors.push(
-          `${file}:${node.startPosition.row + 1}: Use the generated protocol serializer.`,
-        );
-    }
     for (const node of root.descendantsOfType([
+      "simple_identifier",
+      "type_identifier",
       "call_expression",
-      "assignment",
-      "value_argument",
     ])) {
-      const target = node.firstNamedChild?.text ?? "";
-      const writesExt =
-        (node.type === "assignment" && /(?:^|\.)ext\??\s*\[/.test(target)) ||
-        (node.type === "value_argument" &&
-          target === "ext" &&
-          keyedArgument(node, node.lastNamedChild?.text));
-      if (writesExt || (node.type === "call_expression" && buildsObject(node))) {
-        errors.push(
-          `${file}:${node.startPosition.row + 1}: Use typed protocol fields. Reserve ext for host metadata.`,
-        );
+      if (node.type === "call_expression") {
+        if (checkCall(node, file)) report(node);
+        continue;
       }
+      const name = node.text.replaceAll("`", "");
+      if (name === "ext") {
+        if (!spi.has(file) || !forwardsMetadata(node)) report(node);
+        continue;
+      }
+      if (
+        name === "params" &&
+        file !== router &&
+        !rpcCodecs.has(file) &&
+        (node.parent?.type === "navigation_suffix" ||
+          node.parent?.type === "value_argument_label" ||
+          (node.parent?.type === "value_argument" && /^params\s*=/.test(node.parent.text)))
+      )
+        report(node);
+      if (name === "RpcCodec" && !rpcFiles.has(file) && !rpcCodecs.has(file)) report(node);
+      if (name === "handleStream" && file !== router && file !== modules) report(node);
+      if ((rawJson.test(name) || envelopes.test(name)) && !allowed(file, name)) report(node);
     }
     return errors;
   } finally {
@@ -145,17 +253,25 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const kotlin = await createParser("kotlin");
   const dart = await createParser("dart");
   const files = sdkSourceFiles(root, GENERATED_PROTOCOL_FILES);
-  for (const file of globSync("sdk/flutter/mobileuse_flutter/lib/**/*.dart", { cwd: root })) {
+  for (const file of globSync(`${flutter}/lib/**/*.dart`, { cwd: root })) {
     if (!GENERATED_PROTOCOL_FILES.has(file)) files.push(resolve(root, file));
   }
   for (const path of files) {
-    if (!/\.(swift|kt|dart)$/.test(path)) continue;
+    const file = relative(root, path).replaceAll("\\", "/");
+    const source = readFileSync(path, "utf8");
+    if (!/\.(swift|kt|dart)$/.test(file)) {
+      if (
+        source
+          .match(/\b\w+\b/g)
+          ?.some((name) => rawJson.test(name) || envelopes.test(name) || name === "ext")
+      ) {
+        console.error(`${file}: Use the generated SDK protocol types for serialization.`);
+        process.exitCode = 1;
+      }
+      continue;
+    }
     const parser = path.endsWith(".swift") ? swift : path.endsWith(".dart") ? dart : kotlin;
-    for (const error of checkSerialization(
-      parser,
-      relative(root, path),
-      readFileSync(path, "utf8"),
-    )) {
+    for (const error of checkSerialization(parser, file, source)) {
       console.error(error);
       process.exitCode = 1;
     }

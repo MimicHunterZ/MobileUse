@@ -3,7 +3,7 @@ import { emitDart } from "./emit-dart.ts";
 import { emitKotlin } from "./emit-kotlin.ts";
 import { emitSwift } from "./emit-swift.ts";
 import { buildIR } from "./ir.ts";
-import { buildGenerationPlan } from "./plan.ts";
+import { buildGenerationPlan, type GenerationPlan, type ProtocolConstants } from "./plan.ts";
 
 export const PROTOCOL_TARGETS = [
   {
@@ -19,7 +19,8 @@ export const PROTOCOL_TARGETS = [
   {
     label: "Dart",
     path: "sdk/flutter/mobileuse_flutter/lib/src/generated_protocol.dart",
-    generate: () => emitDart(buildGenerationPlan(buildIR(FLUTTER_CHANNEL_SCHEMAS), [])),
+    generate: (_plan: GenerationPlan, constants: ProtocolConstants) =>
+      emitDart(buildGenerationPlan(buildIR(FLUTTER_CHANNEL_SCHEMAS), []), constants),
   },
 ] as const;
 

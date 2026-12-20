@@ -18,6 +18,13 @@ export interface ProtocolConstants {
   iosSimulatorPortEnd: number;
   iosEvalWorkerThreadName: string;
   methods: Record<string, string>;
+  responses: string[];
+  events: { method: string; params: string }[];
+  flutter: {
+    snapshot: string;
+    ready: string;
+    iosArguments: { unit: string; flat: boolean };
+  };
 }
 
 export interface FieldPlan {
@@ -72,6 +79,7 @@ export interface GenerationPlan {
   types: (StringEnumDef | ObjectPlan | DiscriminatedUnionDef | ShapeUnionPlan)[];
   streamable: ReadonlySet<string>;
   rpcSuccessEnvelope?: RpcSuccessEnvelopePlan;
+  flutterPayload?: { fields: FieldPlan[]; node: FieldPlan[] };
 }
 
 function planValue(type: FieldType, context: StreamContext): StreamValue {
@@ -165,18 +173,40 @@ function planRpcSuccessEnvelope(defs: readonly TypeDef[]): RpcSuccessEnvelopePla
   return { idField: idField.name, resultField: resultField.name };
 }
 
+function planFlutterPayload(context: StreamContext): GenerationPlan["flutterPayload"] {
+  const snapshot = context.byName.get("FlutterSnapshot");
+  if (!snapshot || !context.byName.has("RawNode")) return undefined;
+  const node = context.byName.get("FlutterSnapshotNode");
+  const raw = context.byName.get("RawNode");
+  if (snapshot.kind !== "object" || node?.kind !== "object" || raw?.kind !== "object")
+    throw new Error("Flutter snapshot needs a node and RawNode");
+  for (const field of node.fields) {
+    if (field.name === "parentId" || field.name === "children") continue;
+    const target = raw.fields.find((f) => f.name === field.name);
+    if (!target || JSON.stringify(target.type) !== JSON.stringify(field.type))
+      throw new Error(`Flutter field ${field.name} has no matching RawNode field`);
+  }
+  return { fields: snapshot.fields.map(planField), node: node.fields.map(planField) };
+}
+
 export function buildGenerationPlan(
   defs: readonly TypeDef[],
   roots: readonly string[],
 ): GenerationPlan {
   const context = buildStreamContext(defs, roots);
+  const flutterPayload = planFlutterPayload(context);
   return {
     streamable: context.streamable,
     rpcSuccessEnvelope: planRpcSuccessEnvelope(defs),
-    types: defs.map((def) => {
-      if (def.kind === "object") return planObject(def, context);
-      if (def.kind === "shapeUnion") return planShapeUnion(def);
-      return def;
-    }),
+    flutterPayload,
+    types: defs
+      .filter(
+        (def) => !flutterPayload || !["FlutterSnapshot", "FlutterSnapshotNode"].includes(def.name),
+      )
+      .map((def) => {
+        if (def.kind === "object") return planObject(def, context);
+        if (def.kind === "shapeUnion") return planShapeUnion(def);
+        return def;
+      }),
   };
 }

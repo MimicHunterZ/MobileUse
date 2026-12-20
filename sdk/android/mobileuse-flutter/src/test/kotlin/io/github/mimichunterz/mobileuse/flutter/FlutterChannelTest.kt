@@ -3,6 +3,7 @@ package io.github.mimichunterz.mobileuse.flutter
 import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterElementTable
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
+import io.github.mimichunterz.mobileuse.protocol.FlutterNodeInfo
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
@@ -39,6 +40,7 @@ class FlutterChannelTest {
         state = NodeState(enabled = true),
         actions = emptyList(),
         origin = "flutter",
+        flutter = FlutterNodeInfo(),
     )
 
     @Test
@@ -111,6 +113,25 @@ class FlutterChannelTest {
     }
 
     @Test
+    fun `channel decoding preserves every nested node field before coordinate conversion`() {
+        val node = JsonCodec.parse(
+            """
+            {
+              "id":2, "className":"flutter.Text", "simpleName":"Text", "origin":"flutter",
+              "role":"button", "text":"A", "label":"B", "hint":"C", "value":"D", "testId":"E",
+              "bounds":{"x":0.25,"y":2,"width":3,"height":4}, "state":{"enabled":true,"checked":false},
+              "visibility":{"kind":"hidden"}, "actions":["click","longClick"],
+              "flutter":{"local":true,"platformViewId":0,"noBox":false,"clipRect":{"x":1,"y":2,"width":3,"height":4}},
+              "touch":{"blockerIds":[1]}
+            }
+            """.trimIndent(),
+        ) as JsonObject
+        val tree = root.toJson().entries + ("children" to JsonArray(listOf(node)))
+        val snapshot = decodeTree(payload(JsonObject(tree), disabled, elements(9, 5))) {}
+        assertEquals(tree, snapshot.roots.single().toJson().entries)
+    }
+
+    @Test
     fun `decodeTree rejects invalid field types and visibility variants`() {
         val fields = root.toJson().entries
         val invalidFields = listOf(
@@ -123,7 +144,8 @@ class FlutterChannelTest {
             ),
             "state" to JsonObject(mapOf("enabled" to JsonBool(true), "focused" to JsonNumber.of(1))),
             "text" to JsonBool(false),
-            "ext" to JsonArray(emptyList()),
+            "ext" to JsonObject(emptyMap()),
+            "parentId" to JsonNumber.of(1),
         )
         for ((key, value) in invalidFields) {
             val node = JsonObject(fields + (key to value))

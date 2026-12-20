@@ -135,9 +135,8 @@ public enum MobileUseEvalBridge {
         }
         do {
             let encoded = EvalEncoder(objects: objects).encode(value)
-            var writer = JsonStreamWriter(capacity: 256)
-            try EvalValue(value: encoded).writeJson(to: &writer)
-            return storeBuffer(tag: .ok, bytes: writer.bytes)
+            let bytes = try EvalValue(value: encoded).encodedBytes(capacity: 256)
+            return storeBuffer(tag: .ok, bytes: bytes)
         } catch {
             return encodeFailure(error)
         }

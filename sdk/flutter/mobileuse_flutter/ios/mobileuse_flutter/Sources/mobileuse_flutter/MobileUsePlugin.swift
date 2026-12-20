@@ -28,7 +28,7 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-        guard call.method == "ready" else {
+        guard call.method == FlutterSnapshotPayload.ready else {
             result(FlutterMethodNotImplemented)
             return
         }

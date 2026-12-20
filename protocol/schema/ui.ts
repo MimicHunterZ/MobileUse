@@ -491,6 +491,12 @@ export const FlutterSourceTableSchema = Type.Object(
   { $id: "FlutterSourceTable", ...strict },
 );
 
+export const FlutterChannel = {
+  snapshot: "snapshot",
+  ready: "ready",
+  iosArguments: { unit: "pt", flat: true },
+} as const;
+
 export const FlutterSnapshotNodeSchema = Type.Recursive(
   (Self) =>
     Type.Object({
@@ -500,7 +506,7 @@ export const FlutterSnapshotNodeSchema = Type.Recursive(
       parentId: Type.Optional(Type.Integer()),
       children: Type.Optional(Type.Array(Self)),
     }),
-  { $id: "FlutterSnapshotNode" },
+  { $id: "FlutterSnapshotNode", additionalProperties: false },
 );
 export const FlutterSnapshotSchema = Type.Object(
   {

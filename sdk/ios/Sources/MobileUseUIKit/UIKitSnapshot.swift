@@ -493,7 +493,7 @@ final class SnapshotReader {
         var hint = control.hint
         var value = control.value
         var nodeSource = source
-        var ext: [String: JsonValue]?
+        var metadata: NodeMetadataBuilder?
 
         if let adapter = findAdapter(for: object) {
             let builder = NodeMetadataBuilder()
@@ -504,7 +504,7 @@ final class SnapshotReader {
             if let adaptedHint = builder.hint { hint = adaptedHint }
             if let adaptedValue = builder.value { value = adaptedValue }
             if let adaptedTestId = builder.testId { testID = adaptedTestId }
-            if !builder.ext.isEmpty { ext = builder.ext }
+            metadata = builder
             if nodeSource == nil { nodeSource = "adapter:\(String(describing: type(of: adapter)))" }
 
             for child in adapter.childrenAny(of: object) ?? [] {
@@ -562,7 +562,7 @@ final class SnapshotReader {
             info.geometry = "unavailable"
             ios = info
         }
-        let node = RawNode(
+        var node = RawNode(
             id: id,
             className: NSStringFromClass(type(of: object)),
             simpleName: simpleTypeName(type(of: object)),
@@ -585,9 +585,9 @@ final class SnapshotReader {
             window: windowInfo,
             hitPath: hitPath,
             actionParams: control.actionParams,
-            ext: ext,
             children: children.isEmpty ? nil : children
         )
+        metadata?.applyExtensions(to: &node)
         if let owner { _ = occlusion.register(node, owner: owner, rect: clipped) }
         if let view, outerMounts?.attach(node, for: view) == true { return nil }
         return node
@@ -646,7 +646,7 @@ final class SnapshotReader {
             }
         }
         let childType: AnyObject.Type = type(of: child)
-        return RawNode(
+        var node = RawNode(
             id: id,
             className: String(reflecting: childType),
             simpleName: simpleTypeName(childType),
@@ -664,9 +664,10 @@ final class SnapshotReader {
             actions: [],
             origin: "adapter",
             source: adapter.map { "adapter:\(String(describing: type(of: $0)))" },
-            ext: builder.ext.isEmpty ? nil : builder.ext,
             children: nested.isEmpty ? nil : nested
         )
+        builder.applyExtensions(to: &node)
+        return node
     }
 
     private func findAdapter(for candidate: AnyObject) -> (any NodeAdapter)? {

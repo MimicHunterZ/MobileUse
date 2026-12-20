@@ -1,30 +1,30 @@
 import Foundation
 
-public struct JsonStreamWriter {
-    public private(set) var bytes: [UInt8]
+struct JsonStreamWriter {
+    private(set) var bytes: [UInt8]
 
-    public init(capacity: Int = 65536) {
+    init(capacity: Int = 65536) {
         bytes = []
         bytes.reserveCapacity(capacity)
     }
 
-    public mutating func raw(_ s: StaticString) {
+    mutating func raw(_ s: StaticString) {
         s.withUTF8Buffer { bytes.append(contentsOf: $0) }
     }
 
-    public mutating func byte(_ b: UInt8) {
+    mutating func byte(_ b: UInt8) {
         bytes.append(b)
     }
 
-    public mutating func bool(_ value: Bool) {
+    mutating func bool(_ value: Bool) {
         if value { raw("true") } else { raw("false") }
     }
 
-    public mutating func int(_ value: Int) {
+    mutating func int(_ value: Int) {
         int64(Int64(value))
     }
 
-    public mutating func int64(_ value: Int64) {
+    mutating func int64(_ value: Int64) {
         if value == 0 {
             bytes.append(0x30)
             return
@@ -53,7 +53,7 @@ public struct JsonStreamWriter {
         }
     }
 
-    public mutating func double(_ value: Double) throws {
+    mutating func double(_ value: Double) throws {
         guard value.isFinite else {
             throw EncodingError.invalidValue(
                 value,
@@ -71,7 +71,7 @@ public struct JsonStreamWriter {
         bytes.append(contentsOf: String(value).utf8)
     }
 
-    public mutating func string(_ value: String) {
+    mutating func string(_ value: String) {
         bytes.append(0x22)
         let utf8 = value.utf8
         var chunkStart = utf8.startIndex
@@ -119,7 +119,7 @@ public struct JsonStreamWriter {
         case objectKey(String)
     }
 
-    public mutating func jsonValue(_ root: JsonValue) throws {
+    mutating func jsonValue(_ root: JsonValue) throws {
         var stack: [ValueStep] = [.value(root)]
         while let step = stack.popLast() {
             switch step {
@@ -173,12 +173,12 @@ public struct JsonStreamWriter {
         }
     }
 
-    public mutating func jsonObject(_ dict: [String: JsonValue]) throws {
+    mutating func jsonObject(_ dict: [String: JsonValue]) throws {
         try jsonValue(.object(dict))
     }
 
     // Iterative traversal avoids exhausting the worker stack on deeply nested trees.
-    public mutating func writeForest<Node>(
+    mutating func writeForest<Node>(
         _ nodes: [Node],
         children: KeyPath<Node, [Node]?>,
         childrenPrefix: StaticString,

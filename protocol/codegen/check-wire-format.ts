@@ -421,8 +421,8 @@ export function sdkSourceFiles(
     files,
   );
   collectSourceFiles(
-    resolve(repoRoot, "sdk/flutter/mobileuse_flutter/android/src/main/kotlin"),
-    new Set(),
+    resolve(repoRoot, "sdk/flutter/mobileuse_flutter/android/src"),
+    new Set(["test", "androidTest"]),
     files,
   );
 

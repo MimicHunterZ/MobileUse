@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:developer' show Service;
 import 'dart:isolate' show Isolate;
 import 'dart:ui' show CheckedState;
@@ -34,15 +33,10 @@ abstract final class MobileUseFlutter {
     binding.ensureSemantics();
     await binding.endOfFrame;
     await binding.waitUntilFirstFrameRasterized;
-    _channel.setMethodCallHandler((call) async {
-      if (call.method != 'snapshot') throw MissingPluginException();
-      final args = call.arguments;
-      final usePoints = args is Map && args['unit'] == 'pt';
-      final flat = args is Map && args['flat'] == true;
+    await wire.bindSnapshotChannel(_channel, (usePoints, flat) async {
       if (binding.hasScheduledFrame) await binding.endOfFrame;
-      return jsonEncode(_capture(usePoints: usePoints, flat: flat));
+      return _capture(usePoints: usePoints, flat: flat);
     });
-    await _channel.invokeMethod<void>('ready');
   }
 }
 
@@ -108,12 +102,10 @@ int? _platformViewId(RenderObject? renderObject) => switch (renderObject) {
 };
 
 @visibleForTesting
-Map<String, dynamic> captureSnapshotForTest({
-  required bool usePoints,
-  required bool flat,
-}) => _capture(usePoints: usePoints, flat: flat);
+String captureSnapshotForTest({required bool usePoints, required bool flat}) =>
+    wire.encodeSnapshot(_capture(usePoints: usePoints, flat: flat));
 
-Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
+wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
   final binding = WidgetsBinding.instance;
   final view = binding.platformDispatcher.views.single;
   final scale = view.devicePixelRatio;
@@ -443,5 +435,5 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
       retained: _elements.keys.where((id) => !elementIds.contains(id)).toList(),
     ),
     sources: widgetSources.collect(),
-  ).json;
+  );
 }

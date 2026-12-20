@@ -3274,17 +3274,71 @@ public data class UiGetTreeResult(
     }
 }
 
+public fun SessionHelloParams.asEvent(): RpcEvent = RpcEvent(ProtocolMethods.SESSION_HELLO, toJson().entries)
+
+public fun SessionForegroundParams.asEvent(): RpcEvent = RpcEvent(ProtocolMethods.SESSION_FOREGROUND, toJson().entries)
+
+public fun SessionKeyboardParams.asEvent(): RpcEvent = RpcEvent(ProtocolMethods.SESSION_KEYBOARD, toJson().entries)
+
+public fun PongParams.asEvent(): RpcEvent = RpcEvent(ProtocolMethods.PONG, toJson().entries)
+
+public class FlutterSnapshotPayload private constructor(
+    public val nodes: List<RawNode>,
+    public val elements: FlutterElementTable,
+    public val sources: FlutterSourceTable,
+) {
+    public companion object {
+        public const val METHOD = "snapshot"
+        private val nodeKeys = setOf("id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "flutter", "touch", "children")
+
+        public fun decode(json: String, checkActive: () -> Unit): FlutterSnapshotPayload {
+            val obj = JsonCodec.asObject(JsonCodec.parse(json), "FlutterSnapshot")
+            checkActive()
+            val nodes = JsonCodec.asArray(obj.require("nodes", "FlutterSnapshot"), "FlutterSnapshot.nodes").items.map(::decodeNode)
+            checkActive()
+            val elements = FlutterElementTable.fromJson(obj.require("elements", "FlutterSnapshot"))
+            checkActive()
+            val sources = FlutterSourceTable.fromJson(obj.require("sources", "FlutterSnapshot"))
+            return FlutterSnapshotPayload(nodes, elements, sources)
+        }
+
+        private fun decodeNode(value: JsonValue): RawNode {
+            val obj = JsonCodec.asObject(value, "FlutterSnapshotNode")
+            if (!nodeKeys.containsAll(obj.entries.keys)) throw ProtocolDecodeException("Invalid Flutter node field")
+            return RawNode(
+                id = JsonCodec.asInt(obj.require("id", "FlutterSnapshotNode"), "FlutterSnapshotNode.id"),
+                className = JsonCodec.asString(obj.require("className", "FlutterSnapshotNode"), "FlutterSnapshotNode.className"),
+                simpleName = JsonCodec.asString(obj.require("simpleName", "FlutterSnapshotNode"), "FlutterSnapshotNode.simpleName"),
+                role = obj.entries["role"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.role") },
+                text = obj.entries["text"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.text") },
+                label = obj.entries["label"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.label") },
+                hint = obj.entries["hint"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.hint") },
+                value = obj.entries["value"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.value") },
+                testId = obj.entries["testId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.testId") },
+                bounds = Rect.fromJson(obj.require("bounds", "FlutterSnapshotNode")),
+                state = NodeState.fromJson(obj.require("state", "FlutterSnapshotNode")),
+                visibility = obj.entries["visibility"]?.takeUnless { it is JsonNull }?.let { NodeVisibility.fromJson(it) },
+                actions = JsonCodec.asArray(obj.require("actions", "FlutterSnapshotNode"), "FlutterSnapshotNode.actions").items.map { item -> NodeActionKind.fromJson(item) },
+                origin = JsonCodec.asString(obj.require("origin", "FlutterSnapshotNode"), "FlutterSnapshotNode.origin"),
+                flutter = FlutterNodeInfo.fromJson(obj.require("flutter", "FlutterSnapshotNode")),
+                touch = obj.entries["touch"]?.takeUnless { it is JsonNull }?.let { TouchGeometry.fromJson(it) },
+                children = obj.entries["children"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "FlutterSnapshotNode.children").items.map(::decodeNode) },
+            )
+        }
+    }
+}
+
 public fun encodeRpcSuccessResponse(
     id: String,
     capacity: Int = 65536,
     checkCancelled: (() -> Unit)? = null,
-    writeResult: (JsonStreamWriter) -> Unit,
+    result: UiGetTreeResult,
 ): ByteArray {
     val writer = JsonStreamWriter(capacity, checkCancelled)
     writer.raw("{\"id\":")
     writer.string(id)
     writer.raw(",\"result\":")
-    writeResult(writer)
+    result.writeJson(writer)
     writer.byte(0x7D)
     return writer.toByteArray()
 }

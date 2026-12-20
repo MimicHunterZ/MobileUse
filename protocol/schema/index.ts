@@ -191,6 +191,20 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   UiGetTreeResultSchema,
 ];
 
+export const SDK_RESPONSE_SCHEMAS = [
+  UiLocateResultSchema,
+  IosEvalReleaseResultSchema,
+  IosEvalResolveResultSchema,
+  EvalValueSchema,
+];
+
+export const SDK_OUTBOUND_EVENTS = {
+  SESSION_HELLO: SessionHelloParamsSchema,
+  SESSION_FOREGROUND: SessionForegroundParamsSchema,
+  SESSION_KEYBOARD: SessionKeyboardParamsSchema,
+  PONG: PongParamsSchema,
+} as const;
+
 export const FLUTTER_CHANNEL_SCHEMAS = [
   RectSchema,
   NodeActionKindSchema,

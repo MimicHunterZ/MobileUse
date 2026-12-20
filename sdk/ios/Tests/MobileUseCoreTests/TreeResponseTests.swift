@@ -21,7 +21,7 @@ func deepTreeResponse() throws {
         pages = [PageNode(id: depth + id, className: "Example.Page", simpleName: "Page", rootId: id, children: pages)]
     }
     let tree = UiGetTreeResult(screen: screen, maxLocalId: depth * 2, roots: roots, pages: pages, truncated: false)
-    let data = try encodeTreeResponse(id: "a\"b", result: tree, nodeCount: depth * 2)
+    let data = try encodeTreeResponse(id: "a\"b", result: tree, nodeCount: depth * 2).data
     let response = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     #expect(response["id"] as? String == "a\"b")
     let result = try #require(response["result"] as? [String: Any])
@@ -125,7 +125,7 @@ func fullFieldsRoundTripMatchesCodable() throws {
         truncated: true
     )
 
-    let data = try encodeTreeResponse(id: "req-1", result: tree, nodeCount: 5)
+    let data = try encodeTreeResponse(id: "req-1", result: tree, nodeCount: 5).data
     let envelope = try JSONDecoder().decode(RpcSuccessResponse.self, from: data)
     #expect(envelope.id == "req-1")
     let resultData = try JSONEncoder().encode(envelope.result)
@@ -173,13 +173,13 @@ func edgeCasesSiblingsEmptyAndPrimitives() throws {
         state: NodeState(enabled: true), actions: [], origin: "uikit"
     )
     let tree = UiGetTreeResult(screen: screen, maxLocalId: 12, roots: [nodeA, nodeB, nodeC])
-    let data = try encodeTreeResponse(id: "edge-1", result: tree, nodeCount: 5)
+    let data = try encodeTreeResponse(id: "edge-1", result: tree, nodeCount: 5).data
     let envelope = try JSONDecoder().decode(RpcSuccessResponse.self, from: data)
     let decoded = try JSONDecoder().decode(UiGetTreeResult.self, from: JSONEncoder().encode(envelope.result))
     #expect(decoded == tree)
 
     let emptyTree = UiGetTreeResult(screen: screen, roots: [])
-    let emptyData = try encodeTreeResponse(id: "empty-1", result: emptyTree, nodeCount: 0)
+    let emptyData = try encodeTreeResponse(id: "empty-1", result: emptyTree, nodeCount: 0).data
     let emptyEnv = try JSONDecoder().decode(RpcSuccessResponse.self, from: emptyData)
     let emptyDecoded = try JSONDecoder().decode(UiGetTreeResult.self, from: JSONEncoder().encode(emptyEnv.result))
     #expect(emptyDecoded == emptyTree)
