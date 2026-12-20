@@ -1,4 +1,12 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  watch,
+  writeFileSync,
+} from "node:fs";
 import {
   type AddressInfo,
   createConnection,
@@ -12,6 +20,7 @@ import { duplexPair } from "node:stream";
 import {
   DaemonMethod,
   type JsonValue,
+  MAX_FRAME_BYTES,
   PROTOCOL_VERSION,
   type RawNode,
   SdkMethod,
@@ -606,7 +615,7 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
         roots: [node(1, { children: [{ ...node(42), ext } as RawNode] })],
       }) as unknown as JsonValue,
   );
-  const snapshot = await store.refresh(connection, signal, 10000, { refs: [] });
+  const snapshot = await store.refresh(connection, signal, 10000, {});
   const saved = JSON.parse(readFileSync(snapshot.snapshotPath, "utf8"));
   expect(saved.screen.unit).toBe("px");
   const savedExt = saved.tree[0].children[0].ext;
@@ -624,7 +633,7 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
   expect(() => checkSnapshotView(view, ["tree", "--full", "--format", "json"], saved)).toThrow();
   const files = readdirSync(dir);
   Object.assign(leaf, { minimumDistance: "bad" });
-  await expect(store.refresh(connection, signal, 10000, { refs: [] })).rejects.toMatchObject({
+  await expect(store.refresh(connection, signal, 10000, {})).rejects.toMatchObject({
     code: "PROTOCOL_MISMATCH",
     message: `Invalid SDK node 42 ext.gesture.tree${".children[1]".repeat(6000)}.minimumDistance: Expected number`,
   });
@@ -766,28 +775,30 @@ async function startFakeSdk(
   server: Server;
   readonly captures: number;
   readonly queries: JsonValue[];
-  show(tree: UiGetTreeResult): void;
-  backgroundOnLocate(): void;
+  show(tree: UiGetTreeResult | RpcProtocolError): void;
+  backgroundOn(method: string): void;
   close(): Promise<void>;
 }> {
   const connections: RpcConnection[] = [];
   const queries: JsonValue[] = [];
-  let visible: UiGetTreeResult | undefined;
+  let visible: UiGetTreeResult | RpcProtocolError | undefined;
   let captures = 0;
-  let backgroundOnLocate = false;
+  let backgroundOn: string | undefined;
   const server: Server = createServer((socket) => {
     const rpc = new RpcConnection(socket);
     connections.push(rpc);
     rpc.onRequest(async (req) => {
+      if (req.method === backgroundOn)
+        rpc.sendEvent(SdkMethod.SESSION_FOREGROUND, { foreground: false });
       if (req.method === SdkMethod.UI_LOCATE) {
         if (req.params?.localId !== 2 || "generation" in req.params)
           throw new RpcProtocolError("STALE_REF", "Unexpected session id");
-        if (backgroundOnLocate) rpc.sendEvent(SdkMethod.SESSION_FOREGROUND, { foreground: false });
         return { kind: "xml", resolution: "live", resource: "test:layout/demo" };
       }
       if (req.method === SdkMethod.UI_GET_TREE) {
         captures++;
         queries.push(req.params?.targetIds ?? req.params?.afterInput ?? null);
+        if (visible instanceof RpcProtocolError) throw visible;
         if (visible) return visible as unknown as JsonValue;
         return {
           screen,
@@ -813,8 +824,8 @@ async function startFakeSdk(
   return {
     port,
     server,
-    backgroundOnLocate() {
-      backgroundOnLocate = true;
+    backgroundOn(method) {
+      backgroundOn = method;
     },
     queries,
     show(tree) {
@@ -866,17 +877,17 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     registry.registerApp(app1);
 
     const store = registry.snapshotStore(app1);
-    const lateCapture = store.refresh(conn1, signal, 10000, { refs: [] });
-    const latest = store.refresh(conn1, signal, 10000, { refs: [] });
+    const lateCapture = store.refresh(conn1, signal, 10000, {});
+    const latest = store.refresh(conn1, signal, 10000, {});
     await expect(lateCapture).rejects.toMatchObject({ code: "STALE_REF" });
     const first = await latest;
     expect(ids).toHaveLength(2);
     expect(first.snapshotPath.endsWith(`-${ids[1]}.json`)).toBe(true);
     const resolver: TargetResolver = new LiveResolver(registry);
-    store.presented(conn1, first);
+    store.pendingPresentation(conn1, first)(true);
     const binding = await resolver.resolve(app1, { ref: 2 }, signal, 10000);
     expect(binding.screen).toEqual(screen);
-    expect(binding.isCurrent()).toBe(true);
+    expect(store.requireRef(conn1, 2)).toBe(2);
     expect(binding.start?.shape.bounds).toEqual(node(2).bounds);
     await expect(resolver.resolve(app1, { ref: 4 }, signal, 10000)).rejects.toMatchObject({
       code: "NOT_FOUND",
@@ -886,42 +897,42 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     ).rejects.toMatchObject({
       name: "AbortError",
     });
-    expect(binding.isCurrent()).toBe(true);
-    await expect(
-      store.refresh(conn1, AbortSignal.abort(), 10000, { refs: [] }),
-    ).rejects.toMatchObject({
+    expect(store.requireRef(conn1, 2)).toBe(2);
+    await expect(store.refresh(conn1, AbortSignal.abort(), 10000, {})).rejects.toMatchObject({
       name: "AbortError",
     });
     const { connection: tiny } = connect(1);
-    await expect(store.refresh(tiny, signal, 10000, { refs: [] })).rejects.toBeInstanceOf(
-      FrameTooLargeError,
-    );
+    await expect(store.refresh(tiny, signal, 10000, {})).rejects.toBeInstanceOf(FrameTooLargeError);
     expect(store.baseline(conn1)).toBe(first);
-    expect(binding.isCurrent()).toBe(true);
+    expect(store.requireRef(conn1, 2)).toBe(2);
 
     sdk1.onRequest(() => {
       throw new RpcProtocolError("APP_NOT_FOREGROUND", "App left foreground during capture");
     });
-    const failed = store.refresh(conn1, signal, 10000, { refs: [] });
-    expect(binding.isCurrent()).toBe(true);
+    const failed = store.refresh(conn1, signal, 10000, {});
+    expect(store.requireRef(conn1, 2)).toBe(2);
     await expect(failed).rejects.toMatchObject({ code: "APP_NOT_FOREGROUND" });
     expect(store.baseline(conn1)).toBe(first);
 
     sdk1.onRequest(() => ({ screen, roots: [node(1)] }) as unknown as JsonValue);
     const cancelled = new AbortController();
-    const aborted = store.refresh(conn1, cancelled.signal, 10000, { refs: [] });
+    const aborted = store.refresh(conn1, cancelled.signal, 10000, {});
     cancelled.abort();
-    const replacement = store.refresh(conn1, signal, 10000, { refs: [] });
+    const replacement = store.refresh(conn1, signal, 10000, {});
     await expect(aborted).rejects.toMatchObject({ name: "RpcCancelledError" });
-    expect((await replacement).raw.roots[0]?.id).toBe(1);
-    expect(binding.isCurrent()).toBe(true);
+    const current = await replacement;
+    expect(current.raw.roots[0]?.id).toBe(1);
+    store.pendingPresentation(conn1, current)(true);
+    store.pendingPresentation(conn1, first)(true);
+    expect(store.baseline(conn1)).toBe(current);
+    expect(store.requireRef(conn1, 2)).toBe(2);
     await expect(resolver.resolve(app1, { ref: 2 }, signal, 10000)).rejects.toMatchObject({
       code: "NOT_HITTABLE",
     });
     const replaced = await resolver.resolve(app1, { ref: 1 }, signal, 10000);
-    expect(replaced.isCurrent()).toBe(true);
+    expect(replaced.start?.shape.bounds).toEqual(node(1).bounds);
     registry.unregisterApp(app1.socketKey);
-    expect(replaced.isCurrent()).toBe(false);
+    expect(conn1.isClosed).toBe(true);
     expect(store.baseline(conn1)).toBeUndefined();
     expect(codeOf(() => store.requireRef(conn1, 1))).toBe("STALE_REF");
 
@@ -944,8 +955,8 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
           pages: [{ id: 4, className: "Page", simpleName: "Page", rootId: 3 }],
         }) as unknown as JsonValue,
     );
-    const second = await next.refresh(conn2, signal, 10000, { refs: [] });
-    next.presented(conn2, second);
+    const second = await next.refresh(conn2, signal, 10000, {});
+    next.pendingPresentation(conn2, second)(true);
     expect(second.raw.roots[0]?.id).toBe(4);
     await expect(resolver.resolve(app1, { ref: 5 }, signal, 10000)).rejects.toMatchObject({
       code: "STALE_REF",
@@ -961,18 +972,18 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     const child = await resolver.resolve(app2, { ref: 6 }, signal, 10000);
     expect(child.start?.avoid.map((shape) => shape.bounds)).toEqual([node(2).bounds]);
     const reconnected = await resolver.resolve(app2, { ref: 4 }, signal, 10000);
+    expect(reconnected.start?.shape.bounds).toEqual(node(1).bounds);
     expect(codeOf(() => next.requireRef(conn2, 1))).toBe("STALE_REF");
     next.invalidate(conn1);
     expect(next.baseline(conn2)).toBe(second);
-    expect(reconnected.isCurrent()).toBe(true);
+    expect(next.requireRef(conn2, 4)).toBe(4);
     sdk2.onRequest(() => ({ ...sampleTree(), truncated: true }) as unknown as JsonValue);
-    await expect(next.refresh(conn2, signal, 10000, { refs: [] })).rejects.toMatchObject({
+    await expect(next.refresh(conn2, signal, 10000, {})).rejects.toMatchObject({
       code: "TIMEOUT",
     });
-    expect(reconnected.isCurrent()).toBe(true);
     expect(next.requireRef(conn2, 4)).toBe(4);
 
-    const late = next.refresh(conn2, signal, 10000, { refs: [] });
+    const late = next.refresh(conn2, signal, 10000, {});
     registry.unregisterApp(app2.socketKey);
     await expect(late).rejects.toMatchObject({ code: "DISCONNECTED" });
     expect(next.baseline(conn2)).toBeUndefined();
@@ -1041,6 +1052,116 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     return { daemon, cli, cliSocket, sdkA, sdkB, activeSockets, scans: () => listSocketCalls };
   }
 
+  it("rejects missing and ambiguous page roots before publishing any new bindings", async () => {
+    const { cli, sdkA } = await startDiscovery();
+    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const page = { id: 2, className: "Page", simpleName: "Page" };
+    const tree = (rootId?: number) =>
+      cli.request(DaemonMethod.TREE_GET, { lock, format: "json", ...(rootId && { rootId }) });
+    sdkA.show({ screen, roots: [node(1)], pages: [{ ...page, rootId: 1 }] });
+    await expect(tree()).resolves.toMatchObject({ snapshotId: "snap_01", pages: [{ id: 2 }] });
+    sdkA.show({
+      screen,
+      roots: [node(10)],
+      pages: [{ ...page, children: [{ ...page, id: 20, rootId: 10 }] }],
+    });
+    await expect(tree(2)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    await expect(tree(3)).rejects.toMatchObject({ code: "NOT_FOUND" });
+    sdkA.show({ screen, roots: [node(1), node(1)], pages: [{ ...page, rootId: 1 }] });
+    await expect(tree(2)).rejects.toMatchObject({ code: "AMBIGUOUS" });
+    sdkA.show({
+      screen,
+      roots: [node(1)],
+      pages: [
+        { ...page, rootId: 1 },
+        { ...page, id: 1 },
+      ],
+    });
+    await expect(tree(2)).rejects.toMatchObject({ code: "AMBIGUOUS" });
+    sdkA.show({ screen, roots: [node(90)], pages: [{ ...page, rootId: 90 }] });
+    await expect(tree(2)).resolves.toMatchObject({ snapshotId: "snap_02", tree: [{ id: 3 }] });
+  });
+
+  it("protects a pending global file from pruning until the CLI reads its response", async () => {
+    const { cli, cliSocket, sdkA, daemon } = await startDiscovery();
+    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const other = new RpcConnection(createConnection(daemon.paths.socketPath));
+    onTestFinished(() => other.close());
+    sdkA.show({ screen, roots: [node(1, { text: "x".repeat(2 * 1024 * 1024) })] });
+    cliSocket.pause();
+    const pending = cli.request<{ snapshotId: string; snapshotPath: string }>(
+      DaemonMethod.TREE_GET,
+      {
+        lock,
+        format: "json",
+        full: true,
+      },
+    );
+    await expect.poll(() => sdkA.captures).toBe(1);
+    const app = daemon.registry.resolveApp("emulator-5554");
+    const store = daemon.registry.snapshotStore(app);
+    sdkA.show(sampleTree());
+    const find = () =>
+      other.request<{ snapshotPath: string }>(DaemonMethod.FIND, { lock, text: "OK" });
+    const local = await find();
+    for (let i = 0; i < 20; i++) await find();
+    await expect.poll(() => existsSync(local.snapshotPath)).toBe(false);
+    expect(store.baseline(app.connection)).toBeUndefined();
+    cliSocket.resume();
+    const view = await pending;
+    expect(store.baseline(app.connection)?.snapshotId).toBe(view.snapshotId);
+    expect(JSON.parse(readFileSync(view.snapshotPath, "utf8")).snapshotId).toBe(view.snapshotId);
+  });
+
+  it.each(["locate", "tap", "tree"])(
+    "rejects %s with STALE_REF when the SDK disconnects during target lookup",
+    async (command) => {
+      const { cli, sdkA } = await startDiscovery();
+      const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+      let socket!: Socket;
+      sdkA.server.once("connection", (connection) => {
+        socket = connection;
+      });
+      await cli.request(DaemonMethod.TREE_GET, { lock });
+      socket.cork();
+      const pending =
+        command === "locate"
+          ? cli.request(DaemonMethod.LOCATE, { lock, ref: 2 })
+          : command === "tree"
+            ? cli.request(DaemonMethod.TREE_GET, { lock, rootId: 2 })
+            : cli.request(DaemonMethod.INPUT, {
+                lock,
+                action: "tap",
+                target: { ref: 2 },
+                deadlineMs: Date.now() + 10000,
+              });
+      const rejected = expect(pending).rejects.toMatchObject({
+        code: "STALE_REF",
+        ...(command === "tap" && { data: { delivery: "not_sent" } }),
+      });
+      await expect.poll(() => socket.writableLength).toBeGreaterThan(0);
+      socket.destroy();
+      await rejected;
+    },
+  );
+
+  it("returns LOCK_REQUIRED when unlocked during the SDK locate request", async () => {
+    const { cli, sdkA } = await startDiscovery();
+    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    let socket!: Socket;
+    sdkA.server.once("connection", (connection) => {
+      socket = connection;
+    });
+    await cli.request(DaemonMethod.TREE_GET, { lock });
+    socket.cork();
+    const pending = cli.request(DaemonMethod.LOCATE, { lock, ref: 2 });
+    await expect.poll(() => socket.writableLength).toBeGreaterThan(0);
+    const cancelled = expect(pending).rejects.toMatchObject({ code: "LOCK_REQUIRED" });
+    await cli.request(DaemonMethod.LOCK_RELEASE, { lock });
+    socket.uncork();
+    await cancelled;
+  });
+
   it("locates the same session target after refresh", async () => {
     const { cli, sdkA } = await startDiscovery();
     const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
@@ -1060,31 +1181,56 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     const { cli, sdkA } = await startDiscovery();
     const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
     await cli.request(DaemonMethod.TREE_GET, { lock });
-    sdkA.backgroundOnLocate();
+    sdkA.backgroundOn(SdkMethod.UI_LOCATE);
     await expect(cli.request(DaemonMethod.LOCATE, { lock, ref: 2 })).rejects.toMatchObject({
       code: "APP_NOT_FOREGROUND",
     });
+  });
+
+  it("keeps the last binding and baseline if the app backgrounds during capture", async () => {
+    const { cli, sdkA, daemon } = await startDiscovery();
+    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const first = await cli.request<{ snapshotId: string }>(DaemonMethod.TREE_GET, { lock });
+    const app = daemon.registry.resolveApp("emulator-5554");
+    const store = daemon.registry.snapshotStore(app);
+    sdkA.show({ screen, roots: [node(10)] });
+    sdkA.backgroundOn(SdkMethod.UI_GET_TREE);
+    await expect(cli.request(DaemonMethod.TREE_GET, { lock })).rejects.toMatchObject({
+      code: "APP_NOT_FOREGROUND",
+    });
+    expect(store.baseline(app.connection)?.snapshotId).toBe(first.snapshotId);
+    expect(store.requireRef(app.connection, 2)).toBe(2);
+    expect(codeOf(() => store.requireRef(app.connection, 3))).toBe("NOT_FOUND");
   });
 
   async function startAdbInput({ secondTapPid = 1001, motionEvents = false } = {}) {
     const { cli, daemon, sdkA } = await startDiscovery();
     const home = daemon.paths.homeDir;
     const submissionsFile = join(home, "submissions");
+    writeFileSync(submissionsFile, "");
     writeFileSync(
       join(home, "adb"),
       `#!/bin/sh
+dir=\${0%/*}
+pause_at() {
+  [ -f "$dir/$1" ] || return 0
+  : > "$dir/waiting"
+  while [ -f "$dir/$1" ]; do sleep 0.01; done
+}
 focus_window() {
   printf 'mCurrentFocus=Window{abc u0 com.example.a/.MainActivity}\\nWindow #0 Window{abc u0 com.example.a/.MainActivity}:\\n  mDisplayId=0\\n  mSession=Session{abc %s:u0a123}\\n  mOwnerUid=10123 package=com.example.a\\n' "$1"
 }
 for command do :; done
 case "$command" in
   *"dumpsys display"*)
+    if [ -f "$dir/first-read" ]; then pause_at verify; else : > "$dir/first-read"; fi
     echo "DisplayViewport{valid=true, displayId=0, orientation=0, logicalFrame=Rect(0, 0 - 1080, 2400)}"
     case "$command" in *"dumpsys window"*) focus_window 1001;; esac
     case "$command" in *"input help"*) if ${motionEvents}; then echo '  event <DOWN|UP|MOVE> <x> <y>'; fi;; esac;;
   *)
-    printf '%s\\0' "$command" >> "$(dirname "$0")/submissions"
+    printf '%s\\0' "$command" >> "$dir/submissions"
     case "$command" in
+      "input swipe "*) pause_at swipe;;
       *"echo ready"*)
         echo 'tap 1'
         case "$command" in *"dumpsys window |"*) focus_window ${secondTapPid} | sed 's/^/focus /';; esac
@@ -1102,8 +1248,131 @@ esac
     const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
     const submittedCommands = () =>
       readFileSync(submissionsFile, "utf8").split("\0").filter(Boolean);
-    return { cli, lock, submittedCommands, sdk: sdkA };
+    function pauseAt(stage: "swipe" | "verify") {
+      const file = join(home, stage);
+      writeFileSync(file, "");
+      const ready = new Promise<void>((resolve) => {
+        const watcher = watch(home, () => {
+          if (existsSync(join(home, "waiting"))) resolve();
+        });
+        onTestFinished(() => watcher.close());
+      });
+      return {
+        entered: (request: Promise<JsonValue>) => Promise.race([ready, request]),
+        resume: () => rmSync(file),
+      };
+    }
+    return { cli, lock, submittedCommands, sdk: sdkA, daemon, pauseAt };
   }
+
+  it.skipIf(process.platform === "win32")(
+    "keeps the device queue occupied until a submitted swipe finishes after unlock",
+    async () => {
+      const { cli, lock, submittedCommands, pauseAt } = await startAdbInput();
+      const gate = pauseAt("swipe");
+      const deadlineMs = Date.now() + 10000;
+      const swipe = cli.request(DaemonMethod.INPUT, {
+        lock,
+        action: "swipe",
+        target: { x: 20, y: 80 },
+        end: { x: 20, y: 10 },
+        durationMs: 1000,
+        deadlineMs,
+      });
+      await gate.entered(swipe);
+      await cli.request(DaemonMethod.LOCK_RELEASE, { lock });
+      const next = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+      const tap = cli.request(DaemonMethod.INPUT, {
+        lock: next.lockId,
+        action: "tap",
+        target: { x: 50, y: 50 },
+        deadlineMs,
+      });
+      await expect(swipe).rejects.toMatchObject({
+        code: "LOCK_REQUIRED",
+        data: { delivery: "unknown", release: "unknown" },
+      });
+      expect(submittedCommands()).toEqual(["input swipe 20 80 20 10 1000"]);
+      gate.resume();
+      await expect(tap).resolves.toMatchObject({ delivery: "sent", point: { x: 50, y: 50 } });
+      expect(submittedCommands()).toEqual(["input swipe 20 80 20 10 1000", "input tap 50 50"]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "queries the SDK per reference gesture and skips it for an unbound coordinate swipe",
+    async () => {
+      const { cli, lock, sdk, submittedCommands } = await startAdbInput();
+      sdk.show({ screen, roots: [node(7, { bounds: { x: 20, y: 40, width: 40, height: 40 } })] });
+      await cli.request(DaemonMethod.TREE_GET, { lock });
+      const params = { lock, deadlineMs: Date.now() + 10000 };
+      const target = { ref: 1 };
+      const gestures: Record<string, JsonValue>[] = [
+        { action: "tap" },
+        { action: "longpress", durationMs: 650 },
+      ];
+      for (const gesture of gestures) {
+        const result = await cli.request(DaemonMethod.INPUT, { ...params, ...gesture, target });
+        expect(result).toMatchObject({
+          delivery: "sent",
+          point: { x: 40, y: 60 },
+          target: "@1",
+          ui: { kind: "diff" },
+        });
+      }
+      const point = { x: 18, y: 73 };
+      const end = { x: 19, y: 21 };
+      const swipe = await cli.request(DaemonMethod.INPUT, {
+        ...params,
+        action: "swipe",
+        target: point,
+        end,
+        durationMs: 300,
+      });
+      expect(swipe).toEqual({
+        deviceId: "emulator-5554",
+        via: "adb",
+        delivery: "sent",
+        point,
+        end,
+      });
+      expect(sdk.queries).toEqual([null, [7], true, [7], true]);
+      expect(submittedCommands()).toEqual([
+        "input tap 40 60",
+        "input swipe 40 60 40 60 650",
+        "input swipe 18 73 19 21 300",
+      ]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not send a reference swipe if the SDK disconnects during the final screen read",
+    async () => {
+      const { cli, lock, sdk, daemon, submittedCommands, pauseAt } = await startAdbInput();
+      sdk.show({ screen, roots: [node(7, { bounds: { x: 20, y: 40, width: 40, height: 40 } })] });
+      await cli.request(DaemonMethod.TREE_GET, { lock });
+      const app = daemon.registry.resolveApp("emulator-5554");
+      const gate = pauseAt("verify");
+      const pending = cli.request(DaemonMethod.INPUT, {
+        lock,
+        action: "swipe",
+        target: { ref: 1 },
+        direction: "up",
+        durationMs: 300,
+        deadlineMs: Date.now() + 10000,
+      });
+      await gate.entered(pending);
+      await sdk.close();
+      await expect.poll(() => app.connection.isClosed).toBe(true);
+      gate.resume();
+      await expect(pending).rejects.toMatchObject({
+        code: "STALE_REF",
+        data: { delivery: "not_sent" },
+      });
+      expect(sdk.queries).toEqual([null, [7]]);
+      expect(submittedCommands()).toEqual([]);
+    },
+  );
 
   it.skipIf(process.platform === "win32")(
     "queries live geometry once, keeps local reads out of diffs and never resends after observation failure",
@@ -1190,6 +1459,97 @@ esac
         "input tap 21 32",
         "input tap 21 32",
       ]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "cancels an observation on unlock without losing the sent receipt or the last baseline",
+    async () => {
+      const { cli, lock, sdk, submittedCommands } = await startAdbInput();
+      let socket!: Socket;
+      sdk.server.once("connection", (connection) => {
+        socket = connection;
+      });
+      const first = await cli.request<{ snapshotId: string }>(DaemonMethod.TREE_GET, { lock });
+      const tap = (lock: string) =>
+        cli.request(DaemonMethod.INPUT, {
+          lock,
+          app: "com.example.a",
+          action: "tap",
+          target: { x: 21, y: 32 },
+          deadlineMs: Date.now() + 10000,
+        });
+      socket.cork();
+      const pending = tap(lock);
+      await expect.poll(() => sdk.queries).toEqual([null, true]);
+      await cli.request(DaemonMethod.LOCK_RELEASE, { lock });
+      socket.uncork();
+      await expect(pending).resolves.toMatchObject({
+        delivery: "sent",
+        ui: { kind: "unavailable", code: "LOCK_REQUIRED" },
+      });
+      const next = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+      await expect(tap(next.lockId)).resolves.toMatchObject({
+        delivery: "sent",
+        ui: { kind: "diff", baseSnapshotId: first.snapshotId },
+      });
+      expect(submittedCommands()).toEqual(["input tap 21 32", "input tap 21 32"]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps the sent receipt if the SDK diagnostic exceeds the outgoing frame",
+    async () => {
+      const { cli, lock, sdk, submittedCommands } = await startAdbInput();
+      sdk.show(new RpcProtocolError("TIMEOUT", "x".repeat(MAX_FRAME_BYTES - 132)));
+      const result = await cli.request(DaemonMethod.INPUT, {
+        lock,
+        app: "com.example.a",
+        action: "tap",
+        target: { x: 21, y: 32 },
+        deadlineMs: Date.now() + 10000,
+      });
+      expect(result).toMatchObject({
+        delivery: "sent",
+        ui: { kind: "unavailable", code: "INTERNAL", message: expect.stringContaining("frame") },
+      });
+      expect(submittedCommands()).toEqual(["input tap 21 32"]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not publish new refs or advance the baseline when the observation cannot be compared",
+    async () => {
+      const { cli, lock, sdk, submittedCommands } = await startAdbInput();
+      sdk.show({ screen, roots: [node(1)] });
+      await cli.request(DaemonMethod.TREE_GET, { lock });
+      const tap = () =>
+        cli.request(DaemonMethod.INPUT, {
+          lock,
+          app: "com.example.a",
+          action: "tap",
+          target: { x: 21, y: 32 },
+          deadlineMs: Date.now() + 10000,
+        });
+      sdk.show({ screen, roots: [node(1), node(5), node(5)] });
+      await expect(tap()).resolves.toMatchObject({
+        delivery: "sent",
+        ui: { kind: "unavailable", code: "AMBIGUOUS" },
+      });
+      await expect(cli.request(DaemonMethod.TREE_GET, { lock, rootId: 2 })).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+      sdk.show({ screen, roots: [node(1), node(8, { text: "next" })] });
+      await expect(tap()).resolves.toMatchObject({
+        delivery: "sent",
+        ui: {
+          kind: "diff",
+          baseSnapshotId: "snap_01",
+          snapshotId: "snap_02",
+          added: { "@2": { text: "next" } },
+        },
+      });
+      expect(submittedCommands()).toEqual(["input tap 21 32", "input tap 21 32"]);
     },
   );
 

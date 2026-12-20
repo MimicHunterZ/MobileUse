@@ -2,9 +2,7 @@
 
 **Status: accepted**
 
-> [ADR 0013](0013-snapshot-target-resolution.md) 已替代原先由 SDK 在每次动作前重新定位和选点的决定。设备注入、快照生命周期和可选接收观测继续有效。
-
-> [ADR 0017](0017-session-node-references.md) 替代了操作后不采集的决定。设备发送和接收观测仍相互独立。
+> [ADR 0013](0013-snapshot-target-resolution.md) 将选点移至 `mused`。[ADR 0017](0017-session-node-references.md) 将引用绑定到 SDK 会话，手势前查询当前几何，操作后采集界面用于比较。以下记录当时的快照策略，设备发送和接收观测仍相互独立。
 
 Agent 从一份冻结快照选出多个目标，可能在同一页面连续操作。每次输入后都作废快照，会迫使 Agent 重复采集和定位。沿用旧坐标又可能点中键盘、遮罩或复用后的列表项。
 

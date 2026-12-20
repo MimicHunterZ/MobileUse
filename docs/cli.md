@@ -47,7 +47,7 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 | `muse devices` | 列出设备：`id`、平台、型号、系统版本、锁状态（macOS 同时列出 Android 与已启动的 iOS 模拟器 UDID；仅用 iOS 模拟器时无需 adb） |
 | `muse apps` | 扫描并列出已连接应用及其目标、设备、平台、应用标识、PID、前台状态 `foreground` 与声明模块 |
 | `muse lock [--ttl 10m] [--note <text>]` | 锁定目标设备并返回 `lockId`，无需扫描应用 |
-| `muse unlock [--force]` | 释放指定锁，`--force` 按设备强制解锁。两者都会取消该锁下的应用发现等待、源码定位、原生代码执行等待和输入，已发出的采集请求继续执行 |
+| `muse unlock [--force]` | 释放指定锁，`--force` 按设备强制解锁。两者都会取消该锁下的应用发现等待、源码定位、原生代码执行等待和输入。`tree`、`find` 已发出的采集请求继续执行，输入期间的采集见[设备锁与命令调度](architecture.md#4-设备锁与命令调度) |
 | `muse locks` | 列出所有设备的锁状态、持有者备注、获取时间与剩余时间 |
 | `muse tree [@ref] [--full] [--depth N] [--format yaml\|json\|text]` | 查询当前界面或 `@ref` 的当前子树；默认输出紧凑文本，参数、格式与错误见 [tree 命令契约](commands/tree.md) 与[单次快照压缩](architecture/tree-compression.md) |
 | `muse eval [@ref\|handle] <code\|--file path>` | 在 Android Debug 应用内[执行 Kotlin 片段](commands/eval.md)。可选目标和执行线程，省略目标无需采集树。通过反射访问业务类型 |

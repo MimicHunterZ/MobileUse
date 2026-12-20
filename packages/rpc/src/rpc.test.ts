@@ -107,13 +107,49 @@ describe("@mimichunterz/mobileuse-rpc RpcConnection", () => {
     server.close();
   });
 
+  it("acknowledges flushed replies and skips a cancelled buffered reply", async () => {
+    const [stream, peer] = duplexPair();
+    const client = new RpcConnection(stream);
+    const server = new RpcConnection(peer);
+    const sent: string[] = [];
+    server.onRequest(({ method }, _signal, reply) => {
+      reply.onFinish = (written) => {
+        if (written) sent.push(method);
+      };
+      return true;
+    });
+    try {
+      peer.cork();
+      const abort = new AbortController();
+      const first = client.request("cancel", {}, { signal: abort.signal });
+      const next = client.request("next");
+      await setImmediate();
+      const buffered = peer.writableLength;
+      const beforeFlush = [...sent];
+      abort.abort();
+      await expect(first).rejects.toBeInstanceOf(RpcCancelledError);
+      await setImmediate();
+      peer.uncork();
+      await expect(next).resolves.toBe(true);
+      await setImmediate();
+      expect(buffered).toBeGreaterThan(0);
+      expect(beforeFlush).toEqual([]);
+      expect(sent).toEqual(["next"]);
+    } finally {
+      client.close();
+      server.close();
+    }
+  });
+
   it("acknowledges only a full response and preserves the receipt when it exceeds the frame", async () => {
     const [stream, peer] = duplexPair();
     const client = new RpcConnection(stream);
     const server = new RpcConnection(peer, { maxFrameBytes: 256 });
     const sent: string[] = [];
     server.onRequest(({ method }, _signal, reply) => {
-      reply.onSent = () => sent.push(method);
+      reply.onFinish = (written) => {
+        if (written) sent.push(method);
+      };
       reply.onFrameTooLarge = () => ({ delivery: "sent", ui: { kind: "unavailable" } });
       return { delivery: "sent", ui: method === "large" ? "界面".repeat(256) : "ok" };
     });

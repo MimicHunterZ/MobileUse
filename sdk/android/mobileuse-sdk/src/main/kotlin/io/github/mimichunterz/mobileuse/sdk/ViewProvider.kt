@@ -6,9 +6,9 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.MountedView
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
-import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.NodeMetadataBuilder
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
@@ -17,7 +17,10 @@ import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
+import io.github.mimichunterz.mobileuse.core.WeakEvalHandle
+import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.core.withOwner
+import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibility
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
@@ -25,6 +28,7 @@ import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
 import io.github.mimichunterz.mobileuse.protocol.TouchWindow
 import java.lang.ref.WeakReference
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -40,6 +44,43 @@ internal class ViewProvider(
     override val priority: Int = 0
 
     override fun claims(host: Any): Boolean = host is View
+
+    fun checkAdapterMembership(handle: WeakEvalHandle, callerActive: () -> Boolean) {
+        if (handle !is AdapterVirtualNodeHandle) return
+        fun detached(): Nothing = throw MobileUseException(ErrorCode.NOT_HITTABLE, "Node is detached")
+        checkAdapterChild(handle.host ?: detached(), handle.target ?: detached(), callerActive)
+    }
+
+    fun checkAdapterChild(host: Any, target: Any, callerActive: () -> Boolean) {
+        val path = ArrayDeque<Any>()
+        val children = IdentityHashMap<Any, Iterator<Any>>()
+        fun enter(parent: Any) {
+            if (children.containsKey(parent)) return
+            @Suppress("UNCHECKED_CAST")
+            val adapter = findAdapter(parent) as? NodeAdapter<Any> ?: return
+            path.addLast(parent)
+            children[parent] = adapter.children(parent).iterator()
+        }
+        enter(host)
+        var found = false
+        while (path.isNotEmpty()) {
+            ensureRequestActive(callerActive)
+            val iterator = children.getValue(path.last())
+            if (!iterator.hasNext()) {
+                children.remove(path.removeLast())
+                continue
+            }
+            val child = iterator.next()
+            if (child is View || child is MountedView || delegates.any { it.claims(child) }) continue
+            if (child !== target) {
+                enter(child)
+                continue
+            }
+            if (found) throw MobileUseException(ErrorCode.AMBIGUOUS, "Multiple adapter children match the target")
+            found = true
+        }
+        if (!found) throw MobileUseException(ErrorCode.NOT_HITTABLE, "Adapter child is detached")
+    }
 
     override fun snapshot(mount: Any, ctx: SnapshotContext, traversal: TraversalContext): RawNode? {
         val view = mount as? View ?: return null
@@ -376,8 +417,9 @@ internal class ViewProvider(
     }
 }
 
-private class AdapterVirtualNodeHandle(host: View, child: Any) : NodeHandle {
+private class AdapterVirtualNodeHandle(host: View, child: Any) : WeakEvalHandle {
     private val hostRef = WeakReference(host)
+    val host: View? get() = hostRef.get()
     private val childRef = WeakReference(child)
     override val target: Any? get() = childRef.get()
     override val evalTarget: Any? get() = childRef.get()

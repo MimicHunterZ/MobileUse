@@ -45,17 +45,23 @@ export async function executeEval(
         )
       )
         throw new RpcProtocolError("UNSUPPORTED", "Android Debug SDK with eval support required");
-      active = AbortSignal.any([active, app.connection.closedSignal]);
+      const compiling = AbortSignal.any([active, app.connection.closedSignal]);
       const { target, thread } = params;
       const node = target?.startsWith("@")
         ? registry.snapshotStore(app).locateTarget(app.connection, Number(target.slice(1)))
         : undefined;
-      const dex = await compileKotlin(params.code, active);
+      const dex = await compileKotlin(params.code, compiling).finally(() => {
+        active.throwIfAborted();
+        if (target && app.connection.isClosed)
+          throw new RpcProtocolError("STALE_REF", "Session changed during compilation");
+      });
+      active = compiling;
       active.throwIfAborted();
       if (registry.resolveApp(deviceId, params.app) !== app)
-        throw new RpcProtocolError("DISCONNECTED", "App changed during compilation");
-      if (node && !node.isCurrent())
-        throw new RpcProtocolError("STALE_REF", "Session changed during compilation");
+        throw new RpcProtocolError(
+          target ? "STALE_REF" : "DISCONNECTED",
+          "App changed during compilation",
+        );
       const request: AndroidEvalParams = {
         dex,
         thread,

@@ -23,6 +23,7 @@ internal data class NodeKey(
     val local: String?,
 ) {
     val released: Boolean get() = host.get() == null || (instance != null && instance.get() == null)
+    var evalHandle: WeakEvalHandle? = null
 }
 
 internal class NodeBindings(val keys: Map<Int, NodeKey>, val maxId: Int)
@@ -47,7 +48,7 @@ class NodeRegistry internal constructor(previous: NodeBindings) {
         }
     }
 
-    // Only identities survive a capture. Handles may own an entire framework source table.
+    // Capture-specific handles may own a framework source table and stay out of bindings.
     internal fun bindings() = NodeBindings(keys.toMap(), maxIssuedId)
 
     val currentSize: Int get() = currentRoots.size + handles.size
@@ -79,6 +80,11 @@ class NodeRegistry internal constructor(previous: NodeBindings) {
     ): Int {
         val key = NodeKey(IdentityKey(host), provider, IdentityKey(instance), localKey)
         val id = register(key, handleFactory)
+        val handle = handles[id]
+        if (handle is WeakEvalHandle) {
+            key.evalHandle = handle
+            keys[id] = key
+        }
         if (isRoot) currentRoots[key.host] = id
         return id
     }
@@ -109,6 +115,11 @@ class NodeRegistry internal constructor(previous: NodeBindings) {
     }
 
     fun isVirtual(id: Int): Boolean = keys[id]?.provider != null
+
+    fun evalHandle(id: Int): WeakEvalHandle? {
+        requireKnown(id)
+        return keys[id]?.evalHandle
+    }
 
     fun resolve(id: Int): Any? {
         val key = keys[id] ?: return null

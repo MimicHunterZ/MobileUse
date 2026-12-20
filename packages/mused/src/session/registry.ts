@@ -1,7 +1,8 @@
-import type {
-  AppView,
-  SessionHelloParams,
-  SessionKeyboardParams,
+import {
+  type AppView,
+  SdkModule,
+  type SessionHelloParams,
+  type SessionKeyboardParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice, ForwardHandle } from "../discovery/device.ts";
@@ -18,6 +19,10 @@ export interface ConnectedApp {
   keyboard?: SessionKeyboardParams;
   connection: RpcConnection;
   forward?: ForwardHandle;
+}
+
+export function hasUiMethod(app: ConnectedApp, method: string): boolean {
+  return app.hello.modules.some((m) => m.name === SdkModule.UI.NAME && m.methods.includes(method));
 }
 
 export function requireForeground(app: ConnectedApp): void {

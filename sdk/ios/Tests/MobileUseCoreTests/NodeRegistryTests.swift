@@ -125,7 +125,7 @@ func nodeRegistryPreservesLiveIdsAcrossCaptures() {
     #expect(registry.idFor(DummyNode(42)) == 3)
 }
 
-private func tree(_ ids: [Int], page: Int? = nil) -> UiGetTreeResult {
+private func tree(_ ids: [Int], page: Int?) -> UiGetTreeResult {
     UiGetTreeResult(
         screen: ScreenInfo(width: 320, height: 480, unit: .pt, scale: 2, rotation: 0),
         roots: ids.map {
@@ -171,8 +171,8 @@ func captureTransactionsPreserveDetachedObjectsAndRejectReplacements() throws {
     #expect(newId > first.maxIssuedId)
     #expect(first.maxIssuedId == missing.maxIssuedId)
     #expect(returned.idFor(owner) == stable)
-    try returned.validate([newId, stable], in: tree([stable, newId]))
-    #expect(try errorCode(returned, stable, tree([stable, stable])) == .ambiguous)
+    try returned.validate([newId, stable], in: tree([stable, newId], page: nil))
+    #expect(try errorCode(returned, stable, tree([stable, stable], page: nil)) == .ambiguous)
     #expect(try errorCode(returned, stable, tree([stable], page: stable)) == .ambiguous)
 }
 
@@ -193,7 +193,7 @@ func virtualKeysOutliveHandlesUntilConfirmedRetired() throws {
     #expect(local != separate)
     registry.beginSnapshot()
     #expect(prior == nil)
-    #expect(try errorCode(registry, local, tree([])) == .notHittable)
+    #expect(try errorCode(registry, local, tree([], page: nil)) == .notHittable)
     registry.retainVirtualKeys(provider: "engine", host: host, localKeys: ["42"])
     let renewed = registry.idForVirtual(provider: "engine", host: host, localKey: "42") {
         DummyHandle(owner: host, key: "new")
@@ -202,8 +202,8 @@ func virtualKeysOutliveHandlesUntilConfirmedRetired() throws {
     #expect((registry.resolve(local) as? DummyHandle)?.key == "new")
     registry.beginSnapshot()
     registry.retainVirtualKeys(provider: "engine", host: host, localKeys: [])
-    #expect(try errorCode(registry, local, tree([])) == .staleRef)
-    #expect(try errorCode(registry, separate, tree([])) == .notHittable)
+    #expect(try errorCode(registry, local, tree([], page: nil)) == .staleRef)
+    #expect(try errorCode(registry, separate, tree([], page: nil)) == .notHittable)
 }
 
 @Test
@@ -224,18 +224,18 @@ func runtimeCandidatesRequireUniqueEvidenceAndLiveWitnesses() throws {
     let a = register("one", [try #require(layout)], ambiguous: true)
     let b = register("one", [try #require(layout)], ambiguous: true)
     #expect(Set([initial, a, b]).count == 3)
-    #expect(try errorCode(registry, unsupported, tree([a, b])) == .notHittable)
-    #expect(try errorCode(registry, initial, tree([a, b])) == .ambiguous)
-    #expect(try errorCode(registry, a, tree([a, b])) == .ambiguous)
+    #expect(try errorCode(registry, unsupported, tree([a, b], page: nil)) == .notHittable)
+    #expect(try errorCode(registry, initial, tree([a, b], page: nil)) == .ambiguous)
+    #expect(try errorCode(registry, a, tree([a, b], page: nil)) == .ambiguous)
     registry.beginSnapshot()
     #expect(register("one", [try #require(layout)], ambiguous: false) == initial)
-    try registry.validate([initial], in: tree([initial]))
+    try registry.validate([initial], in: tree([initial], page: nil))
     layout = nil
     registry.beginSnapshot()
     let replacement = register("one", [DummyNode(1)], ambiguous: false)
     #expect(initial != replacement)
-    #expect(try errorCode(registry, initial, tree([replacement])) == .notHittable)
-    #expect(try errorCode(registry, a, tree([replacement])) == .ambiguous)
+    #expect(try errorCode(registry, initial, tree([replacement], page: nil)) == .notHittable)
+    #expect(try errorCode(registry, a, tree([replacement], page: nil)) == .ambiguous)
 }
 
 @Test

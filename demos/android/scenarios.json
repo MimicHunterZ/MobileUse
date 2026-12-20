@@ -419,7 +419,7 @@
     "id": "input/references",
     "title": "引用点击",
     "group": "引用输入",
-    "description": "按快照引用定位控件并验证点击结果。",
+    "description": "验证按钮移动后按新位置点击，同名按钮替换原控件后拒绝旧引用。",
     "report": false,
     "toolkit": "view"
   },
@@ -486,6 +486,14 @@
     "description": "观察不同布局下的点击目标。",
     "report": false,
     "toolkit": "view"
+  },
+  {
+    "id": "compose/move-host",
+    "title": "跨宿主移动",
+    "group": "Compose 输入",
+    "description": "在两个 ComposeView 之间移动同一布局，验证旧宿主的引用失效。",
+    "report": false,
+    "toolkit": "compose"
   },
   {
     "id": "compose/padding",

@@ -15,6 +15,7 @@ beforeAll(installDemo);
 
 function session() {
   const cli = createMuse({ android: { device, app: APP_ID } });
+  cli.env.TMPDIR = cli.home;
   onTestFinished(() => cli.close());
   cli.env.MUSE_LOCK = cli("lock", "-d", device).lockId;
   return cli;
@@ -25,6 +26,14 @@ async function launch(activity: string, ...extras: string[]) {
   adb(device, "shell", "am", "force-stop", APP_ID);
   await startActivity(cli, APP_ID, activity, ...extras);
   return cli;
+}
+
+async function background(cli: ReturnType<typeof session>) {
+  const pid = cli("apps").apps.find((app: { appId: string }) => app.appId === APP_ID).pid;
+  expect(cli("key", "HOME").delivery).toBe("sent");
+  await expect
+    .poll(() => cli("apps").apps, { timeout: 10000 })
+    .toContainEqual(expect.objectContaining({ appId: APP_ID, pid, foreground: false }));
 }
 
 function trace() {
@@ -150,17 +159,89 @@ it("binds the corresponding Compose layout for both the root and button", async 
   );
   expect(root.id).not.toBe(button.id);
   expect(root.bounds.width).not.toBe(button.bounds.width);
-  for (const node of [root, button]) {
-    expect(
-      cli(
-        ...evalArgs,
-        `@${node.id}`,
-        `val layout = app.classLoader.loadClass("androidx.compose.ui.layout.LayoutInfo")
+  const width = (id: number) =>
+    cli(
+      ...evalArgs,
+      `@${id}`,
+      `val layout = app.classLoader.loadClass("androidx.compose.ui.layout.LayoutInfo")
 check(layout.getMethod("isAttached").invoke(self) == true)
 layout.getMethod("getWidth").invoke(self)`,
-      ).value,
-    ).toBe(node.bounds.width);
-  }
+    ).value;
+  for (const node of [root, button]) expect(width(node.id)).toBe(node.bounds.width);
+  await background(cli);
+  expect(width(button.id)).toBe(button.bounds.width);
+});
+
+it("keeps a reused LazyColumn layout bound when its semantics ID changes before HOME", async () => {
+  const cli = await launch(".debug.CaseScenarioActivity", "--es", "scene", "scroll/lazy");
+  const nodes = flatten(cli("tree", "--full", "--format", "json").tree);
+  const list = requireNode(
+    nodes.find((n) => n.testId === "scroll-lazy-list"),
+    "list",
+  );
+  const first = requireNode(
+    nodes.find((n) => n.testId === "scroll-lazy-item-1"),
+    "first row",
+  );
+  const ref = `@${first.id}`;
+  const layout = (target: string) =>
+    cli(
+      ...evalArgs,
+      target,
+      `val layout = app.classLoader.loadClass("androidx.compose.ui.layout.LayoutInfo")
+check(layout.getMethod("isAttached").invoke(self) == true)
+check(layout.getMethod("isPlaced").invoke(self) == true)
+listOf(self, layout.getMethod("getSemanticsId").invoke(self))`,
+    ).value;
+  const [original, semantics] = layout(ref);
+  const { x, y, width, height } = list.bounds;
+  const point = (dy: number) => `${Math.round(x + width / 2)},${Math.round(y + height * dy)}`;
+  const swipe = cli("swipe", point(0.9), point(0.1), "--duration", "350");
+  expect(swipe).not.toHaveProperty("ui");
+  await background(cli);
+  const current = layout(original.handle);
+  expect(current[1]).not.toBe(semantics);
+  expect(layout(ref)).toEqual(current);
+});
+
+it("rejects an original host reference after a gesture layout moves to another ComposeView", async () => {
+  const cli = await launch(".debug.ComposeTapActivity", "--es", "scene", "move-host");
+  const nodes = flatten(cli("tree", "--full", "--format", "json").tree);
+  const gesture = requireNode(
+    nodes.find((n) => n.testId === "moving"),
+    "gesture",
+  );
+  const move = requireNode(
+    nodes.find((n) => n.text === "Move"),
+    "move",
+  );
+  const ref = `@${gesture.id}`;
+  const inspect = (target: string) =>
+    cli(
+      ...evalArgs,
+      target,
+      `val layout = app.classLoader.loadClass("androidx.compose.ui.layout.LayoutInfo")
+check(layout.getMethod("isAttached").invoke(self) == true)
+check(layout.getMethod("isPlaced").invoke(self) == true)
+val parent = layout.getMethod("getParentInfo")
+val root = generateSequence(self) { parent.invoke(it) }.last()
+listOf(self, root)`,
+    ).value;
+  const [original, root] = inspect(ref);
+  const { x, y, width, height } = move.bounds;
+  expect(
+    cli("tap", `${Math.round(x + width / 2)},${Math.round(y + height / 2)}`),
+  ).not.toHaveProperty("ui");
+  const [current, nextRoot] = inspect(original.handle);
+  expect(current).toEqual(original);
+  expect(nextRoot).not.toEqual(root);
+  await background(cli);
+  const receipt = trace();
+  expect(cli.error(3, ...evalArgs, ref, receipt.write)).toMatchObject({
+    code: "NOT_HITTABLE",
+    data: { execution: "not_started" },
+  });
+  expect(receipt.count()).toBe(0);
 });
 
 it("keeps hidden fragments bound until they are removed", async () => {
@@ -273,6 +354,17 @@ it("rejects a collected object in the same session", async () => {
   expect(receipt.count()).toBe(0);
 });
 
+it("keeps a live Activity available to eval while tree and locate require foreground", async () => {
+  const cli = await launch(".MainActivity");
+  const snapshot = cli("tree", "--full", "--format", "json");
+  const page = `@${snapshot.pages[0].id}`;
+  const view = `@${snapshot.tree[0].id}`;
+  await background(cli);
+  expect(cli.error(8, "tree", page).code).toBe("APP_NOT_FOREGROUND");
+  expect(cli.error(8, "locate", view).code).toBe("APP_NOT_FOREGROUND");
+  expect(cli(...evalArgs, page, "self is android.app.Activity").value).toBe(true);
+});
+
 it("rejects a virtual node without an Android instance and a detached View", async () => {
   const cli = await launch(
     ".debug.CaseScenarioActivity",
@@ -313,15 +405,63 @@ it("reads a private business field by reflection without compiling against the h
   const cli = await launch(".MainActivity");
   const { matches } = cli("find", "--id", "tag_vip");
   expect(matches).toHaveLength(1);
-  expect(
+  const label = () =>
     cli(
       ...evalArgs,
       matches[0].ref,
       `val tag = requireNotNull(self)
 tag.javaClass.getDeclaredField("label").apply { isAccessible = true }.get(tag)`,
-    ).value,
-  ).toBe("VIP");
+    ).value;
+  expect(label()).toBe("VIP");
+  await background(cli);
+  expect(label()).toBe("VIP");
 });
+
+it.each(["foreground", "background"])(
+  "rejects a removed adapter child retained in the %s",
+  async (phase) => {
+    const cli = await launch(".MainActivity");
+    const nodes = flatten(cli("tree", "--full", "--format", "json").tree);
+    const host = requireNode(
+      nodes.find((n) => n.simpleName === "VipBadgeView"),
+      "badge",
+    );
+    const child = requireNode(
+      nodes.find((n) => n.testId === "tag_vip"),
+      "VIP",
+    );
+    const receipt = trace();
+    cli(
+      ...evalArgs,
+      `@${host.id}`,
+      `val view = self as android.view.View
+val tags = view.javaClass.getMethod("getTags").invoke(view) as MutableList<Any>
+val prior = tags.first()
+val replacement = prior.javaClass.getConstructor(String::class.java, String::class.java)
+    .newInstance("tag_vip", "VIP")
+view.tag = prior
+if (${phase === "foreground"}) {
+    val field = view.javaClass.superclass!!.getDeclaredField("tags").apply { isAccessible = true }
+    field.set(view, object : AbstractList<Any>() {
+        override val size = tags.size
+        override fun get(index: Int): Any {
+            if (index == 0) view.post { tags[0] = replacement }
+            return tags[index]
+        }
+    })
+} else {
+    tags[0] = replacement
+}
+Unit`,
+    );
+    if (phase === "background") await background(cli);
+    expect(cli.error(3, ...evalArgs, `@${child.id}`, receipt.write)).toMatchObject({
+      code: "NOT_HITTABLE",
+      data: { execution: "not_started" },
+    });
+    expect(receipt.count()).toBe(0);
+  },
+);
 
 it("rejects direct business class imports and cancels compilation before any writes", async () => {
   const cli = await launch(".MainActivity");
@@ -364,6 +504,30 @@ it("does not retry a timed out snippet after it starts", async () => {
     ).value,
   ).toEqual([APP_ID, true]);
   expect(receipt.count()).toBe(1);
+});
+
+it("rejects a stale binding before submission if its SDK disconnects during compilation", async () => {
+  const cli = await launch(".MainActivity");
+  const page = cli("tree", "--full", "--format", "json").pages[0];
+  const receipt = trace();
+  const child = cli.start(...evalArgs, `@${page.id}`, receipt.write);
+  const closed = once(child, "close");
+  let output = "";
+  child.stdout.on("data", (chunk) => {
+    output += chunk;
+  });
+  await expect
+    .poll(() => readdirSync(cli.home).some((name) => name.startsWith("muse-eval-")), {
+      timeout: 10000,
+    })
+    .toBe(true);
+  adb(device, "shell", "am", "force-stop", APP_ID);
+  expect((await closed)[0]).toBe(3);
+  expect(JSON.parse(output).error).toMatchObject({
+    code: "STALE_REF",
+    data: { execution: "not_started" },
+  });
+  expect(receipt.count()).toBe(0);
 });
 
 it("rejects old handles on a new connection to the same process and never replays lost responses", async () => {

@@ -25,6 +25,55 @@ import {
 } from "./index.ts";
 
 describe("@mimichunterz/mobileuse-protocol", () => {
+  it("matches an input observation to the requested app, references and diff fields", () => {
+    const point = { x: 12, y: 34 };
+    const tap = { action: "tap", target: point, deadlineMs: 1000 } as const;
+    const bound = { ...tap, target: { ref: 4 } };
+    const sent = { deviceId: "device", delivery: "sent", via: "adb", point };
+    const target = { ...sent, target: "@4" };
+    const ui = {
+      kind: "diff",
+      snapshotId: "snap_02",
+      snapshotPath: "current.json",
+      baseSnapshotId: "snap_01",
+      added: { "@8": { kind: "page", parent: null, index: 0, className: "P", simpleName: "P" } },
+      changed: { "@4": { parent: "@1", index: 2, text: null } },
+      removed: ["@3"],
+    };
+    const method = DaemonMethod.INPUT;
+    expect(matchesDaemonResult(method, tap, sent)).toBe(true);
+    expect(matchesDaemonResult(method, tap, { ...sent, ui })).toBe(false);
+    expect(matchesDaemonResult(method, { ...tap, app: "demo" }, { ...sent, ui })).toBe(true);
+    expect(matchesDaemonResult(method, bound, target)).toBe(false);
+    expect(matchesDaemonResult(method, bound, { ...target, ui })).toBe(true);
+    const invalidDiffs: Record<string, JsonValue>[] = [
+      { baseSnapshotId: ui.snapshotId },
+      { added: { bad: 3 } },
+      { added: { "@8": { index: 0 } } },
+      { changed: { "@4": { parent: "bad" } } },
+      { changed: { "@4": { parent: "@4" } } },
+      { changed: { "@4": { parent: "@3" } } },
+      { changed: { "@4": { parent: "@5" }, "@5": { parent: "@4" } } },
+      { added: { "@8": { ...ui.added["@8"], parent: "@3" } } },
+      { changed: { "@4": { index: "2" } } },
+      { removed: ["@4"] },
+      { removed: ["@9007199254740992"] },
+      { changed: { "@9007199254740993": { index: 1 } } },
+      { changed: { "@4": { parent: "@9007199254740993" } } },
+      { changed: { "@4": { rootId: -1 } } },
+      { added: { "@9007199254740993": ui.added["@8"] } },
+      { added: { "@8": { ...ui.added["@8"], rootId: 0 } } },
+      { changed: { "@4": { visibility: { kind: "blocked", byId: -7, byName: "View" } } } },
+      { changed: { "@4": { ext: { touch: { blockerIds: [0, -2] } } } } },
+      { changed: { "@4": { className: null } } },
+    ];
+    for (const invalid of invalidDiffs) {
+      expect(matchesDaemonResult(method, bound, { ...target, ui: { ...ui, ...invalid } })).toBe(
+        false,
+      );
+    }
+  });
+
   it("validates deep eval results without losing target or thread checks", () => {
     const params = { thread: "worker", target: "@1", code: "app", deadlineMs: 1 } as const;
     let value: JsonValue = 42;

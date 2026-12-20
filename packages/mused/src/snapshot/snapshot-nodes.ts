@@ -5,20 +5,27 @@ import { walkTree } from "../tree/tree-walk.ts";
 import type { FrozenTree, GlobalRef } from "./ref-space.ts";
 
 export interface TreeSnapshot {
+  sequence: number;
   snapshotId: string;
   snapshotPath: string;
   raw: FrozenTree;
 }
 
 function lookup<T extends { id: number; children?: T[] }>(nodes: T[], id: number): T | undefined {
+  let found: T | undefined;
   for (const { node } of walkTree(nodes)) {
-    if (node.id === id) return node;
+    if (node.id !== id) continue;
+    if (found) throw new RpcProtocolError("AMBIGUOUS", `Multiple nodes match @${id}`);
+    found = node;
   }
+  return found;
 }
 
 export function subtree(raw: FrozenTree, ref: GlobalRef): PixelTree {
   const page = raw.pages && lookup(raw.pages, ref);
   const id = page ? page.rootId : ref;
+  if (page && id !== undefined && raw.pages && lookup(raw.pages, id))
+    throw new RpcProtocolError("AMBIGUOUS", `Page root @${id} is also a page reference`);
   const root = id !== undefined && lookup(raw.roots, id);
   if (!root)
     throw new RpcProtocolError("NOT_FOUND", `No node for @${ref}`, {

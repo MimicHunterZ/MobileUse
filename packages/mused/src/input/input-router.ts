@@ -86,9 +86,6 @@ export class InputRouter {
         );
       }
       if (app) requireForeground(app);
-      if (targets && !targets.isCurrent()) {
-        throw new RpcProtocolError("STALE_REF", "Target expired during input preparation");
-      }
     };
     if (params.action === "key") {
       return { checkBeforeSend, key: params.key, app };

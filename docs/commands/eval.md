@@ -49,7 +49,7 @@ tag.javaClass.getDeclaredField("label").apply { isAccessible = true }.get(tag)
 | `@ref` | 原 SDK 会话绑定的实例。View 需要仍挂载，Compose 提供对应的 `LayoutInfo`，适配器子节点提供子对象，页面引用提供仍存活的 Activity 或 Fragment | `main` |
 | `obj_…` | 同一 SDK 连接中先前返回的对象 | `main` |
 
-`--thread main|worker` 显式选择线程。访问 UI 用主线程，耗时计算用工作线程。解析节点时在主线程检查会话和实例，切到工作线程后界面仍可能变化。无对应 Android 实例的虚拟节点返回 `UNSUPPORTED`。原控件仍存活但暂时离开界面时返回 `NOT_HITTABLE`。实例已回收或所属会话已结束时返回 `STALE_REF`。显式绑定失败不会运行片段。
+`--thread main|worker` 显式选择线程。访问 UI 用主线程，耗时计算用工作线程。解析节点时在主线程检查会话和实例，切到工作线程后界面仍可能变化。应用退到后台后，可以继续查询同一会话中存活的页面或仍挂载的控件。Compose 和适配器节点通过弱引用复核原实例，不在后台采集界面。无对应 Android 实例的虚拟节点返回 `UNSUPPORTED`。原控件仍存活但暂时离开界面时返回 `NOT_HITTABLE`。实例已回收或所属会话已结束时返回 `STALE_REF`。显式绑定失败不会运行片段。
 
 `data.thread` 记录所选线程，有目标时 `data.target` 保留原标识。布尔、字符串、字符和常规数值直接返回，`Unit` 和空值返回 `null`。超出 JavaScript 安全整数范围的 `Long` 和非有限浮点数以字符串保留。数组和集合返回数组。映射的键都是字符串且文本互不重复时返回对象，其余映射返回键值对数组。普通对象和循环引用返回 `handle` 与 `type`，嵌套结果也适用。
 

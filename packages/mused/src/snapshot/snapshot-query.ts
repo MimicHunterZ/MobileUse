@@ -16,11 +16,16 @@ import {
 import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
 import type { AppLink } from "../session/app-link.ts";
-import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
+import {
+  type ConnectedApp,
+  hasUiMethod,
+  type Registry,
+  requireForeground,
+} from "../session/registry.ts";
 import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "../tree/tree-service.ts";
 import { findNodes } from "./find.ts";
 import { symbolizeCreation } from "./ios-symbols.ts";
-import { subtree, type TreeSnapshot } from "./snapshot-nodes.ts";
+import type { GlobalRef } from "./ref-space.ts";
 
 // Leave time for the SDK timeout response to reach the CLI.
 const SDK_TIMEOUT_MARGIN_MS = 200;
@@ -45,10 +50,9 @@ export class SnapshotQuery {
     return this.withApp(params, signal, async (app) => {
       const store = this.registry.snapshotStore(app);
       const root = rootId === undefined ? undefined : store.requireRef(app.connection, rootId);
-      const snapshot = await this.capture(app, timeoutMs, signal, root === undefined ? [] : [root]);
-      const { raw, snapshotId, snapshotPath } = snapshot;
-      const tree = root === undefined ? raw : subtree(raw, root);
-      if (root === undefined) reply.onSent = () => store.presented(app.connection, snapshot);
+      const snapshot = await this.capture(app, timeoutMs, signal, root);
+      const { view: tree, snapshotId, snapshotPath } = snapshot;
+      if (root === undefined) reply.onFinish = store.pendingPresentation(app.connection, snapshot);
       const options = { full, depth, explicitRoot: rootId !== undefined, snapshotPath };
       if (format === "json")
         return { ...serializeTreeJson(snapshotId, tree, options), snapshotPath };
@@ -79,7 +83,12 @@ export class SnapshotQuery {
       );
     }
     return this.withApp(params, signal, async (app) => {
-      const { raw, snapshotId, snapshotPath } = await this.capture(app, timeoutMs, signal, []);
+      const { raw, snapshotId, snapshotPath } = await this.capture(
+        app,
+        timeoutMs,
+        signal,
+        undefined,
+      );
       return { snapshotId, snapshotPath, matches: findNodes(raw, params) };
     });
   }
@@ -90,23 +99,23 @@ export class SnapshotQuery {
     signal: AbortSignal,
   ): Promise<LocateResult> {
     return this.withApp(params, signal, async (app, active) => {
-      if (
-        !app.hello.modules.some(
-          (m) => m.name === SdkModule.UI.NAME && m.methods.includes(SdkModule.UI.LOCATE),
-        )
-      ) {
+      if (!hasUiMethod(app, SdkModule.UI.LOCATE)) {
         throw new RpcProtocolError("UNSUPPORTED", "SDK with locate support required");
       }
       requireForeground(app);
       const target = this.registry.snapshotStore(app).locateTarget(app.connection, params.ref);
-      const result = await app.connection.request(
-        SdkMethod.UI_LOCATE,
-        {
-          localId: target.localId,
-        } satisfies UiLocateParams,
-        { timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS), signal: active },
-      );
-      active.throwIfAborted();
+      const checkTarget = () => {
+        active.throwIfAborted();
+        if (!target.isCurrent())
+          throw new RpcProtocolError("STALE_REF", "Session changed during locate");
+        requireForeground(app);
+      };
+      const result = await app.connection
+        .request(SdkMethod.UI_LOCATE, { localId: target.localId } satisfies UiLocateParams, {
+          timeoutMs: Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS),
+          signal: active,
+        })
+        .finally(checkTarget);
       if (!isUiLocateResult(result))
         throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid locate response");
       const ios = app.hello.sdk.platform === "ios";
@@ -123,10 +132,7 @@ export class SnapshotQuery {
         result.kind === "uiKitStack"
           ? await symbolizeCreation(app.pid, result.addresses, active)
           : result;
-      active.throwIfAborted();
-      if (!target.isCurrent())
-        throw new RpcProtocolError("STALE_REF", "Session changed during locate");
-      requireForeground(app);
+      checkTarget();
       return { ref: `@${params.ref}`, location };
     });
   }
@@ -147,8 +153,7 @@ export class SnapshotQuery {
         waiting.throwIfAborted();
         app = this.registry.resolveApp(deviceId, params.app);
       }
-      const uiModule = app.hello.modules.find((m) => m.name === SdkModule.UI.NAME);
-      if (!uiModule?.methods.includes(SdkModule.UI.GET_TREE)) {
+      if (!hasUiMethod(app, SdkModule.UI.GET_TREE)) {
         throw new RpcProtocolError(
           "UNSUPPORTED",
           `App ${app.appId} does not declare ${SdkMethod.UI_GET_TREE} capability`,
@@ -162,11 +167,14 @@ export class SnapshotQuery {
     app: ConnectedApp,
     timeoutMs: number,
     signal: AbortSignal,
-    refs: number[],
-  ): Promise<TreeSnapshot> {
+    root: GlobalRef | undefined,
+  ) {
     requireForeground(app);
     return this.registry
       .snapshotStore(app)
-      .refresh(app.connection, signal, Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS), { refs });
+      .refresh(app.connection, signal, Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS), {
+        root,
+        checkForeground: () => requireForeground(app),
+      });
   }
 }

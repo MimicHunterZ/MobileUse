@@ -18,6 +18,7 @@ import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
+import io.github.mimichunterz.mobileuse.core.WeakEvalHandle
 import io.github.mimichunterz.mobileuse.core.currentCallerActive
 import io.github.mimichunterz.mobileuse.core.currentNodeRegistry
 import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
@@ -61,7 +62,7 @@ internal class UiModule : MobileUseModule {
             ProtocolMethods.UI_LOCATE_METHOD -> {
                 val query = decodeLocateParams(params)
                 val checkActive = currentRequestCheck()
-                capture.withTarget(query.localId) { target ->
+                capture.withTarget(query.localId, forEval = false) { target ->
                     when (target) {
                         is SourceLocatedHandle -> target.locate(checkActive)
                         is View -> locateXml(target, checkActive)
@@ -129,16 +130,20 @@ internal class UiModule : MobileUseModule {
 internal class UiCapture(private val ctx: MobileUseContext) {
     private val viewProvider = ViewProvider(delegates = ctx.providers, adapters = ctx.adapters)
 
-    suspend fun <T> withTarget(id: Int, operation: (Any) -> T): T {
+    suspend fun <T> withTarget(id: Int, forEval: Boolean, operation: (Any) -> T): T {
         val registry = currentNodeRegistry()
         val callerActive = currentCallerActive()
-        if (registry.isVirtual(id)) {
+        val virtual = registry.isVirtual(id)
+        val backgroundEval = forEval && virtual && !ctx.foregroundTracker.isForeground
+        if (virtual && !backgroundEval) {
             read(UiGetTreeParams(targetIds = listOf(id)), registry, callerActive, null)
         }
         return MainThread.run {
             ensureRequestActive(callerActive)
-            requireForeground()
-            operation(requireAttached(registry, id))
+            if (!forEval) requireForeground()
+            val target = requireAttached(registry, id, backgroundEval)
+            if (forEval && target is WeakEvalHandle) viewProvider.checkAdapterMembership(target, callerActive)
+            operation(target)
         }
     }
 
@@ -148,9 +153,14 @@ internal class UiCapture(private val ctx: MobileUseContext) {
         }
     }
 
-    private fun requireAttached(registry: NodeRegistry, id: Int): Any {
-        registry.requireKnown(id)
-        val target = registry.resolve(id)
+    private fun requireAttached(registry: NodeRegistry, id: Int, backgroundEval: Boolean): Any {
+        val target = if (backgroundEval) {
+            registry.evalHandle(id)
+                ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "No Android instance for this virtual node")
+        } else {
+            registry.requireKnown(id)
+            registry.resolve(id)
+        }
         val attached = when (target) {
             null -> false
             is NodeHandle -> target.isAlive()
@@ -186,13 +196,13 @@ internal class UiCapture(private val ctx: MobileUseContext) {
             lateinit var controllers: List<PageCollector.Page>
             var pages: List<PageNode>? = null
             fun finish(roots: List<RawNode>) {
+                requireForeground()
                 pages = trace.measurePhase(PerfKeys.PHASE_PAGES) {
                     controllers.mapNotNull { it.resolve(registry) }.takeIf { it.isNotEmpty() }
                 }
                 val targets = params.targetIds ?: return
-                requireForeground()
                 checkUniqueTargets(targets, roots, pages.orEmpty(), callerActive) { id ->
-                    requireAttached(registry, id)
+                    requireAttached(registry, id, backgroundEval = false)
                 }
             }
 

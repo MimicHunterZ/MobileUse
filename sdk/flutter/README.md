@@ -1,4 +1,4 @@
-# Debug 接入 Flutter 只读快照
+# Flutter Debug 接入与实时节点查询
 
 接入后，`muse tree` 在同一份快照中展示原生宿主（Android View / iOS UIKit）、Flutter 内容及内嵌的原生视图（`AndroidView` / `UiKitView`）。纯原生应用继续使用原有构建命令。引擎生命周期、采集和回填见 [Flutter 快照架构](../../docs/architecture/flutter.md)。
 
@@ -30,7 +30,7 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 取得设备锁后运行 `muse tree --format yaml`，读取 YAML 中的 `snapshotId` 和 `snapshotPath`。压缩树保留业务分组、独立动作和禁用控件。`+N folded` 表示已折叠的节点数。使用 `muse find --class InkWell` 搜索内部节点，将结果里的引用传给 `muse tree @ref --full`。三次查询分别采集，存活的同一 Element 复用编号。
 
-执行不带引用的 `muse tree` 会请求刷新。排队或查找 App 期间取消请求，旧引用仍有效。会话结束后的失效规则见 [引用与文件](../../docs/commands/tree.md#2-引用与文件)。
+采集取消或超时保留原引用。断连或 Element 销毁后，从 `tree` 或 `find` 取得新引用，详见[引用与文件](../../docs/commands/tree.md#2-引用与文件)。
 
 引擎启动时若收到 `NOT_FOUND: Flutter snapshot channel not ready`，待首帧显示后重新采集。采集超时返回 `TIMEOUT`。同一次采集允许不同框架之间存在帧差。输入、焦点和滚动能力的判断见 [Flutter 采集规则](../../docs/architecture/flutter.md#3-dart-子树)。
 

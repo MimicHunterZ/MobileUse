@@ -19,7 +19,6 @@ export interface ResolvedTargets {
   screen: Pick<ScreenInfo, "width" | "height" | "rotation">;
   start?: TargetGeometry;
   end?: TargetGeometry;
-  isCurrent(): boolean;
 }
 
 export interface TouchShape {

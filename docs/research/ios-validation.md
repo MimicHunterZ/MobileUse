@@ -14,7 +14,7 @@ node packages/cli/dist/bin.mjs devices
 
 按[接入指南](../../sdk/ios/README.md)在独立的单 target Swift App 验证。环境为 Apple Silicon、Xcode 26.6、iOS 26.5 模拟器，部署目标 iOS 15.0。页面同时包含 SwiftUI `Text` 和通过 `UIViewRepresentable` 挂载的 `UILabel`。应用源码没有导入 SDK。
 
-- Debug 冷启动后，`apps` 返回与启动进程一致的 PID 和 `ui` 模块。`tree` 同时读到两个控件，`find` 命中同一份快照的文字节点。用 `xcrun nm` 检查 App 主程序或 Xcode 生成的 `.debug.dylib`，可见 `+[MobileUseBootstrap load]` 和 `_MobileUseSetForeground`。
+- Debug 冷启动后，`apps` 返回与启动进程一致的 PID 和 `ui` 模块。用 `tree` 核对两个控件，再用 `find` 重新查询，核对同一文字节点的引用。用 `xcrun nm` 检查 App 主程序或 Xcode 生成的 `.debug.dylib`，可见 `+[MobileUseBootstrap load]` 和 `_MobileUseSetForeground`。
 - Release 模拟器与未签名的真机目标均编译通过。链接命令未包含 `libMobileUse.a`，用 `xcrun nm`、`xcrun otool -L` 和 `strings` 检查主程序，未发现 SDK 符号、依赖或 `SWIFTUI_VIEW_DEBUG`。模拟器冷启动 Release 后，`apps` 中没有该应用。
 
 ## 自动初始化验收
@@ -31,10 +31,12 @@ pnpm e2e ios --device "$UDID" --suite startup
 
 执行[会话脚本](../../e2e/ios/session.e2e.ts)。脚本使用独立的 `MUSE_HOME`，在指定模拟器安装并依次启动 UIKit 和 SwiftUI 宿主，核对应用与进程归属、重复发现、心跳、端口冲突及退出后的会话清理。宿主不链接自动初始化验收的观察代码。
 
-- UIKit 页面加锁后执行一次 `tree`，读取 `snapshotPath`，通过 `find --id save` 取得按钮引用，再按按钮和页面引用展开同一份快照，最后解锁。
-- SwiftUI 页面冷启动后，`find Save --exact` 返回完整快照中所有精确匹配的节点，包括两个同名文字节点和快照中标签为 `Save` 的无障碍节点。脚本用 `find --id save` 定位禁用按钮，按按钮引用执行 `tree @ref --full --format json`，与同一快照中的子树比对。
+- UIKit 页面加锁后依次执行 `tree`、`find --id save`，再分别按按钮和页面引用执行 `tree @ref`。四次查询各有独立的 `snapshotId` 和 `snapshotPath`。同一按钮沿用原引用，首次采集的文件内容不变。
+- SwiftUI 页面冷启动后，`find Save --exact` 重新采集，核对所有精确匹配的引用，包括两个同名文字节点和无障碍标签为 `Save` 的节点。再用 `find --id save` 定位禁用按钮，执行 `tree @ref --full --format json`，将返回的子树与这次 `tree @ref` 保存的完整 JSON [逐项比对](../../e2e/ios/fixture.ts#L91-L98)。
 
-脚本还会分别预设 `SWIFTUI_VIEW_DEBUG` 并冷启动 SwiftUI 宿主。下表中的值仅用于在本次验收的运行时上复现错误，含义随 SwiftUI 内部实现而变。
+SDK 默认使用 `SWIFTUI_VIEW_DEBUG=511`，保留宿主预设值。预设为 [`63`](../../e2e/ios/session.e2e.ts#L118-L128) 并冷启动时，`tree` 能列出 `save` 按钮，`locate` 和 `tap` 都返回 `NOT_HITTABLE`，点击回执为 `delivery=not_sent`。
+
+下表中的预设值用于在本次验收的运行时上复现采集错误，含义随 SwiftUI 内部实现而变。
 
 | 预设值 | 场景 | `tree` 错误码 | 退出码 |
 |---|---|---|---|
@@ -55,7 +57,7 @@ pnpm e2e ios --device "$UDID" --suite session
 pnpm e2e ios --device "$UDID" --suite mixed
 ```
 
-脚本在 UIKit 页面嵌入多个 SwiftUI 宿主，再通过原生控制器嵌套独立宿主。它按页面和按钮引用展开同一份快照，核对原生输入、开关、滚动、嵌套动作以及[同位置控件的关联证据](../architecture/ui-snapshot.md#swiftui)。宿主切换并恢复状态时，旧引用继续读取冻结值。守护进程退出后，脚本通过 `lsof` 定位测试进程自己的监听端口，另发一次 `ui.getTree` 核对 `maxLocalId`。关闭调试记录后，`tree` 和按纯 UIKit 标识执行的 `find` 都应返回 `UNSUPPORTED`。
+脚本在 UIKit 页面嵌入多个 SwiftUI 宿主，再通过原生控制器嵌套独立宿主。它分别按页面和按钮引用查询当前子树，核对原生输入、开关、滚动、嵌套动作以及[同位置控件的关联证据](../architecture/ui-snapshot.md#swiftui)。宿主更新后，用原引用核对输入框从 `Draft` 变为 `Edited`、开关从关闭变为开启。宿主恢复后再核对两者的初始值。守护进程退出后，脚本通过 `lsof` 定位测试进程自己的监听端口，另发一次 `ui.getTree` 核对 `maxLocalId`。关闭调试记录后，`tree` 和按纯 UIKit 标识执行的 `find` 都应返回 `UNSUPPORTED`。
 
 ## SwiftUI 布局与滚动验收
 
@@ -65,7 +67,7 @@ pnpm e2e ios --device "$UDID" --suite mixed
 pnpm e2e ios --device "$UDID" --suite layout
 ```
 
-脚本对照初始、滚动后、宿主旋转 5° 并沿横轴缩放至 75% 三个状态，核对[布局来源](../architecture/ui-snapshot.md#swiftui)、截图中的文字与原生标签、部分裁剪、缓存行、压缩视图和视口外引用。每个状态只采集一次，完整 JSON 与截图保存在 `artifacts/<run>/layout/`。
+脚本对照初始、滚动后、宿主旋转 5° 并沿横轴缩放至 75% 三个状态，核对[布局来源](../architecture/ui-snapshot.md#swiftui)、截图中的文字与原生标签、部分裁剪、缓存行、压缩视图和视口外引用。每个状态的完整 JSON 与截图保存在 `artifacts/<run>/layout/`。随后分别执行 `find Clipped --exact` 和 `tree @ref`，核对重新采集后同一文字节点的引用及其子树。
 
 ## 遮挡验收
 
@@ -92,7 +94,7 @@ pnpm e2e ios --device "$UDID" --case gestures
 pnpm review ios --device "$UDID"
 ```
 
-[目录测试](../../e2e/ios/catalog.e2e.ts)运行 [10 个布局与状态场景](../../demos/ios/Sources/Host/Review.swift)和 [5 个交互场景](../../demos/ios/Sources/Host/Interactions.swift)。五个场景在同一进程内分别记录操作前后的快照。每份报告状态的完整 JSON、搜索结果和引用展开均来自同一次采集。交互场景在发送前确定点位与预期，发送后核对控件新增的回调。操作使用全屏 px，报告按屏幕比例折算为 pt。输出及复查见[设备验收](../../e2e/README.md)。
+[目录测试](../../e2e/ios/catalog.e2e.ts)运行 [10 个布局与状态场景](../../demos/ios/Sources/Host/Review.swift)和 [5 个交互场景](../../demos/ios/Sources/Host/Interactions.swift)。五个场景在同一进程内分别记录操作前后的快照。每个状态的 YAML 和完整 JSON 来自同一次 `tree`。搜索和按引用展开各自重新采集，[脚本](../../e2e/ios/catalog.e2e.ts#L82-L119)核对引用和子树，并检查报告所用的原始 JSON 未被改写。交互场景在发送前确定点位与预期，发送后核对控件新增的回调。操作使用全屏 px，报告按屏幕比例折算为 pt。输出及复查见[设备验收](../../e2e/README.md)。
 
 ### 历史 XCUITest 对照
 
@@ -110,8 +112,8 @@ pnpm review ios --device "$UDID"
 在同一台 Mac 上依次运行各组验收。每组使用独立的守护进程，SDK 同一时刻只接受一个会话。
 
 - [设备隔离](../../e2e/ios/isolation.e2e.ts) 需要两台已启动的 iOS 模拟器和一台已安装 Android Debug demo 的设备。验证缺少 adb、同一应用跨设备运行、同机切换应用、锁冲突、命令队列、重复发现和连接断开后的引用归属。
-- [快照生命周期](../../e2e/ios/lifecycle.e2e.ts) 在测试宿主内切换文字、焦点、开关和滚动位置，核对刷新、排队取消、采集中取消、超时、后台恢复与进程重建。退到后台后挂起宿主 16 秒，跨过一次心跳间隔和超时。验证原记录可展开和搜索，限定应用的输入被拒绝，后台完整刷新返回 `APP_NOT_FOREGROUND`，原引用在后台和恢复前台后均可用。另验证采集请求发出后取消或超时会作废旧引用。
-- [窗口与页面](../../e2e/ios/pages.e2e.ts) 覆盖窗口原点和层级、同级窗口切换、导航与标签页、模态弹窗和无可见窗口。应用仍处于前台但所有窗口隐藏时，SDK 收到采集请求后返回 `APP_NOT_FOREGROUND`，旧引用失效。支持分屏的 iPad 可额外设置 `MUSE_IOS_MULTISCENE=1`，验证同时存在两个前台场景时返回 `AMBIGUOUS`。
+- [引用生命周期](../../e2e/ios/lifecycle.e2e.ts) 先用 `find` 取得输入框引用，再执行 `tree`。切换文字、焦点、开关和滚动位置后，用原引用读到的文字从 `Draft` 变为 `Edited`。排队取消、采集中取消和超时均保留原绑定。应用退到后台并挂起 16 秒后，`tree`、`tree @ref` 和 `find` 均返回 `APP_NOT_FOREGROUND`，限定应用的输入未发送。恢复前台后可继续使用原引用，重启应用后旧引用返回 `STALE_REF`。
+- [窗口与页面](../../e2e/ios/pages.e2e.ts) 覆盖窗口原点和层级、同级窗口切换、导航与标签页、模态弹窗和无可见窗口。应用仍处于前台但所有窗口隐藏时，`tree` 和 `tree @ref` 均返回 `APP_NOT_FOREGROUND`。窗口重新显示后，同一页面保留原引用。支持分屏的 iPad 可额外设置 `MUSE_IOS_MULTISCENE=1`，验证同时存在两个前台场景时返回 `AMBIGUOUS`。
 - [控件与虚拟节点](../../e2e/ios/controls.e2e.ts) 核对文字与无障碍属性、密码隐藏、状态与动作归属、嵌套虚拟节点的去重和引用展开，并检查采集未触发整表加载。
 - [几何与裁剪](../../e2e/ios/geometry.e2e.ts) 需要 ImageMagick 的 `magick` 命令。脚本在初始、滚动后和横屏三个状态下对照模拟器截图，核对像素坐标、嵌套裁剪、视口外方向、压缩计数和列表复用。
 

@@ -105,5 +105,6 @@ xcrun ibtool --target-device iphone --minimum-deployment-target 15.0 \
 | `apps` 没有目标 App | 核对 Run 使用 Debug、App 在前台，检查链接命令是否包含静态库和 `-ObjC`。应用激活后开始监听，退到后台时保留已有连接，退出后断连。 |
 | `apps` 显示 `foreground: false` | 切回前台再执行 `tree`、`find`、`locate` 或限定应用的输入。历史快照可直接读取文件。 |
 | SwiftUI 页面提示缺少调试记录 | SDK 在首次构建界面前启用记录，并保留已有的 `SWIFTUI_VIEW_DEBUG` 值。检查 Scheme 的环境变量，移除预设的 `0` 等覆盖值后冷启动。 |
+| SwiftUI 节点在树中可见，`tap` 或 `locate` 返回 `NOT_HITTABLE` | 宿主预设 `SWIFTUI_VIEW_DEBUG=63` 时，调试记录可能缺少[核对原节点身份](../../docs/architecture/ui-snapshot.md#swiftui)所需的绘制项或布局对象。如果该预设无需保留，移除后冷启动即可使用 SDK 默认值 `511`。 |
 
 SDK 维护者请参阅 [iOS SDK 开发验收](../../docs/research/ios-validation.md)和[交付记录](../../docs/research/ios-performance.md)。

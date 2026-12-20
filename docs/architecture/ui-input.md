@@ -12,9 +12,9 @@
 
 ### Android 引用点击
 
-[MusedServer](../../packages/mused/src/server.ts) 将 [LiveResolver](../../packages/mused/src/input/live-resolver.ts) 作为 [TargetResolver](../../packages/mused/src/input/target-resolver.ts) 注入 `InputRouter`。路由在设备队列中确定唯一应用，传入应用会话、目标引用、剩余执行时间与取消信号。定位和选点使用节点边界、有效裁剪、路径及遮挡证据，不按 `origin` 或设备平台筛选节点。定位器返回屏幕参数、统一的 `TargetGeometry` 和提交前的有效性检查。路由保留用户传入的引用，显式坐标跳过定位器。
+[MusedServer](../../packages/mused/src/server.ts) 将 [LiveResolver](../../packages/mused/src/input/live-resolver.ts) 作为 [TargetResolver](../../packages/mused/src/input/target-resolver.ts) 注入 `InputRouter`。路由在设备队列中确定唯一应用，传入应用会话、目标引用、剩余执行时间与取消信号。定位和选点使用节点边界、有效裁剪、路径及遮挡证据，不按 `origin` 或设备平台筛选节点。定位器返回屏幕参数和各目标的 `TargetGeometry`。路由保留用户传入的引用，显式坐标跳过定位器。
 
-[快照模块](ui-snapshot.md#6-引用与快照生命周期)按连接换算目标引用，在一次 `ui.getTree` 中查询本次手势的全部目标，解析目标节点、父节点与窗口根。`LiveResolver` 根据裁剪、遮挡与独立子动作确定需要查找的关联节点，再计算目标几何。断连后，原定位结果的 `isCurrent()` 返回 `false`，路由在提交前以 `STALE_REF` 停止。展示用的 `snapshotId` 不参与身份校验。
+[快照模块](ui-snapshot.md#6-引用与快照生命周期)按连接换算目标引用，在一次 `ui.getTree` 中查询本次手势的全部目标，解析目标节点、父节点与窗口根。`LiveResolver` 根据裁剪、遮挡与独立子动作确定需要查找的关联节点，再计算目标几何。[输入路由](../../packages/mused/src/input/input-router.ts)在提交前复核原连接及前台状态。原连接已断开或所选应用会话已更换时，引用手势返回 `STALE_REF`。展示用的 `snapshotId` 不参与身份校验。
 
 [选点逻辑](../../packages/mused/src/input/tap-point.ts) 复用基线 `760fb6c` 的触摸区域规则，落点按[选点和坐标](#选点和坐标)确定。矩形采用左闭右开的整数像素范围，直线和二次、三次贝塞尔曲线按扫描线计算内部区间，保留奇偶或非零填充规则。后端先量化坐标，选点逻辑复核量化后的点仍在区域内。曲线按纵坐标极值拆分为单调段，各段按下端点包含、上端点排除的数值区间计算交点。只剩单行区间时，优先选择能容纳较大正方形的内部点，避免最长单行贴近曲线边界。
 
@@ -78,11 +78,11 @@ sequenceDiagram
     S->>A: ui.getTree，指定本次手势的目标
     A-->>S: 核对身份，返回当前完整树
     S-->>R: 归一化节点和本次索引
-    R-->>D: 几何、屏幕参数与有效性检查
+    R-->>D: 各目标的当前几何与屏幕参数
     D->>B: 核对屏幕、前台窗口与系统占用
     B-->>D: 当前设备约束
     D->>D: 计算落点或轨迹
-    D->>D: 复核取消状态、连接、定位结果、设备约束与截止时间
+    D->>D: 复核取消状态、原连接、前台状态、设备约束与截止时间
     alt 解析或复核失败
         D-->>C: 未发送，清理本次准备
     else 允许发送

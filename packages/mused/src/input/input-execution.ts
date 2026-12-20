@@ -106,7 +106,7 @@ export async function executeInput<T>(
       }
       active.removeEventListener("abort", cancel);
       appSignal?.removeEventListener("abort", disconnect);
-      return input.afterSend ? input.afterSend(result) : result;
+      return input.afterSend ? await input.afterSend(result) : result;
     });
     return await Promise.race([task, cancelled]);
   } catch (error) {

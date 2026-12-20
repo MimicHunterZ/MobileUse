@@ -26,7 +26,6 @@ export class LiveResolver implements TargetResolver {
       .readTargets(app.connection, ids, signal, timeoutMs);
     return {
       screen: live.screen,
-      isCurrent: live.isCurrent,
       start: ref === undefined ? undefined : targetGeometry(live.resolve(ref)),
       end: endRef === undefined ? undefined : targetGeometry(live.resolve(endRef)),
     };

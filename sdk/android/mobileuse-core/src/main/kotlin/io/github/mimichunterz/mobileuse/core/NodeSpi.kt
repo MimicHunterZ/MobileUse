@@ -166,6 +166,9 @@ interface NodeHandle {
     val target: Any?
 }
 
+// Session bindings may retain this handle. It must hold its host and instance weakly.
+interface WeakEvalHandle : NodeHandle
+
 interface SourceLocatedHandle : NodeHandle {
     fun locate(checkActive: () -> Unit): io.github.mimichunterz.mobileuse.protocol.UiLocateResult
 }

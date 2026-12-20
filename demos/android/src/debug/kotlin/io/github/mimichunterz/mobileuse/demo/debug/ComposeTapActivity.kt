@@ -5,6 +5,8 @@ import android.os.Bundle
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
+import android.widget.Button as AndroidButton
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
@@ -25,11 +27,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Button
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,6 +51,10 @@ class ComposeTapActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getStringExtra("scene") == "move-host") {
+            setContentView(movingGesture())
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             window.setDecorFitsSystemWindows(false)
         } else {
@@ -73,6 +81,33 @@ class ComposeTapActivity : ComponentActivity() {
                 }
             }
         })
+    }
+
+    private fun movingGesture(): View {
+        var destination by mutableIntStateOf(0)
+        val content = movableContentOf {
+            BasicText("Gesture", Modifier.testTag("moving").pointerInput(Unit) {
+                detectTapGestures { record("moving") }
+            })
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            repeat(2) { index ->
+                if (index == 1) {
+                    addView(AndroidButton(context).apply {
+                        text = "Move"
+                        setOnClickListener { destination = 1 - destination }
+                    })
+                }
+                addView(ComposeView(context).apply {
+                    setContent {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            if (index == destination) content()
+                        }
+                    }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+            }
+        }
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

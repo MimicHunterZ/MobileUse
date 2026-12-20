@@ -294,6 +294,7 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
     via: "adb",
     delivery: "sent",
     point: { x: 12, y: 34 },
+    ui: { kind: "full", snapshotId: "snap_01", snapshotPath: "tree.json", text: "tree:" },
     ...receipt,
   };
   const { paths, requests } = await listen((_, req) =>

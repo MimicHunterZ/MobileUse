@@ -175,26 +175,20 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
       for (const [key, expected] of Object.entries({
         priority: "父优先",
         simultaneous: "子点击、父同时",
-        exclusive: "单击",
       })) {
         const candidates = swiftuiClickTargets([tag(key)]);
-        const item = candidates.at(-1);
-        assert(item);
-        if (candidates.length > 1) {
-          const lookup = muse.raw("tree", ref(item), "--format", "json", ...target);
-          if (lookup.code !== 0) {
-            assert.equal(JSON.parse(lookup.stdout).error.code, "AMBIGUOUS");
-            for (const candidate of candidates) {
-              const error = muse.error(2, "tap", ref(candidate), ...target);
-              assert.equal(error.code, "AMBIGUOUS");
-              assert.equal(error.data.delivery, "not_sent");
-            }
-            assert.deepEqual(read(), events);
-            continue;
-          }
+        assert.equal(candidates.length, 2);
+        for (const candidate of candidates) {
+          const lookup = muse.error(2, "tree", ref(candidate), "--format", "json", ...target);
+          assert.equal(lookup.code, "AMBIGUOUS");
+          const error = muse.error(2, "tap", ref(candidate), ...target);
+          assert.equal(error.code, "AMBIGUOUS");
+          assert.equal(error.data.delivery, "not_sent");
         }
-        await tap(item, expected);
+        assert.deepEqual(read(), events);
+        await tap(tag(key), expected, 0.5);
       }
+      await tap(one(swiftuiClickTargets([tag("exclusive")])), "单击");
       const press = one(walk([tag("press")]).filter((n) => n.actions.includes("longClick")));
       const short = legacy ? null : "轻点",
         point = await tap(press, short);

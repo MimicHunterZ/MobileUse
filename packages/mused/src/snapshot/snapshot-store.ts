@@ -8,8 +8,8 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { serializeTreeJson } from "../tree/tree-service.ts";
-import { RefSpace } from "./ref-space.ts";
-import { SnapshotIndex, type TreeSnapshot } from "./snapshot-nodes.ts";
+import { type GlobalRef, RefSpace } from "./ref-space.ts";
+import { SnapshotIndex, subtree, type TreeSnapshot } from "./snapshot-nodes.ts";
 
 const MAX_SNAPSHOT_FILES = 20;
 
@@ -33,12 +33,17 @@ export class SnapshotStore {
     return this.baselines.get(connection);
   }
 
-  public presented(connection: RpcConnection, snapshot: TreeSnapshot): void {
-    if (connection.isClosed) return;
-    const previous = this.baselines.get(connection);
-    if (previous) this.activePaths.delete(previous.snapshotPath);
-    this.baselines.set(connection, snapshot);
+  public pendingPresentation(connection: RpcConnection, snapshot: TreeSnapshot) {
     this.activePaths.add(snapshot.snapshotPath);
+    return (sent: boolean) => {
+      const previous = this.baselines.get(connection);
+      if (!sent || connection.isClosed || (previous && previous.sequence >= snapshot.sequence)) {
+        this.activePaths.delete(snapshot.snapshotPath);
+        return;
+      }
+      if (previous) this.activePaths.delete(previous.snapshotPath);
+      this.baselines.set(connection, snapshot);
+    };
   }
 
   public requireRef(connection: RpcConnection, ref: number) {
@@ -68,7 +73,6 @@ export class SnapshotStore {
     return {
       screen: raw.screen,
       resolve: (ref: number) => index.resolve(this.refs.requireRef(connection, ref)),
-      isCurrent: () => !connection.isClosed,
     };
   }
 
@@ -90,28 +94,57 @@ export class SnapshotStore {
       { timeoutMs, signal },
     );
     this.captureId = requestId;
-    const result = await response;
-    this.checkActive(connection, signal, requestId);
+    const checkActive = () => {
+      signal.throwIfAborted();
+      if (connection.isClosed)
+        throw new RpcProtocolError(
+          targetIds.length ? "STALE_REF" : "DISCONNECTED",
+          "App disconnected during capture",
+        );
+      if (this.captureId !== requestId)
+        throw new RpcProtocolError("STALE_REF", "Capture superseded by a newer request");
+    };
+    const result = await response.catch((error) => {
+      if (targetIds.length && connection.isClosed && !signal.aborted) checkActive();
+      throw error;
+    });
+    checkActive();
     const checked = validateCompleteTree(result);
     if (!checked.ok) throw new RpcProtocolError(checked.code, checked.message);
     const frozen = this.refs.freeze(connection, checked.value, targetIds);
-    return { requestId, ...frozen };
+    return { requestId, checkActive, ...frozen };
   }
 
   public async refresh(
     connection: RpcConnection,
     signal: AbortSignal,
     timeoutMs: number,
-    query: CaptureQuery,
-  ): Promise<TreeSnapshot> {
-    const { requestId, raw, commit } = await this.capture(connection, signal, timeoutMs, query);
+    query: {
+      root?: GlobalRef;
+      afterInput?: (snapshot: TreeSnapshot) => void;
+      checkForeground?: () => void;
+    },
+  ) {
+    const { root, afterInput, checkForeground } = query;
+    const { requestId, checkActive, raw, commit } = await this.capture(
+      connection,
+      signal,
+      timeoutMs,
+      {
+        refs: root === undefined ? [] : [root],
+        afterInput: afterInput !== undefined,
+      },
+    );
+    checkForeground?.();
+    const view = root === undefined ? raw : subtree(raw, root);
     const snapshotId = `snap_${String(this.sequence + 1).padStart(2, "0")}`;
     const capturedAt = Date.now();
     const snapshotPath = resolve(this.dir, `tree-${capturedAt}-${requestId}.json`);
+    const snapshot = { sequence: this.sequence + 1, snapshotId, snapshotPath, raw, view };
     const data = { capturedAt, ...serializeTreeJson(snapshotId, raw, { full: true }) };
     const bytes = stringifyJson(data, false);
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
-    this.checkActive(connection, signal, requestId);
+    checkActive();
     const file = await open(snapshotPath, "wx", 0o600);
     try {
       try {
@@ -119,23 +152,17 @@ export class SnapshotStore {
       } finally {
         await file.close();
       }
-      this.checkActive(connection, signal, requestId);
+      checkActive();
+      checkForeground?.();
+      afterInput?.(snapshot);
       commit();
     } catch (error) {
       await unlink(snapshotPath).catch(() => {});
       throw error;
     }
-    this.sequence++;
+    this.sequence = snapshot.sequence;
     void this.pruneSnapshots().catch(() => {});
-    return { snapshotId, snapshotPath, raw };
-  }
-
-  private checkActive(connection: RpcConnection, signal: AbortSignal, requestId: string): void {
-    signal.throwIfAborted();
-    if (connection.isClosed)
-      throw new RpcProtocolError("DISCONNECTED", "App disconnected during capture");
-    if (this.captureId !== requestId)
-      throw new RpcProtocolError("STALE_REF", "Capture superseded by a newer request");
+    return snapshot;
   }
 
   private async pruneSnapshots(): Promise<void> {

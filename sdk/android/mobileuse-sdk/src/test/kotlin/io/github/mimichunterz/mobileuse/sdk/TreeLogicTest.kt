@@ -1,6 +1,8 @@
 package io.github.mimichunterz.mobileuse.sdk
 
 import io.github.mimichunterz.mobileuse.core.MobileUseException
+import io.github.mimichunterz.mobileuse.core.NodeAdapter
+import io.github.mimichunterz.mobileuse.core.NodeMetadataBuilder
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
 import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
@@ -16,6 +18,24 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class TreeLogicTest {
+    @Test
+    fun countsAdapterChildOccurrencesAcrossSharedParents() {
+        class Group(val children: List<Any>)
+        val adapter = object : NodeAdapter<Group> {
+            override val targetType = Group::class.java
+            override fun describe(target: Group, builder: NodeMetadataBuilder) = Unit
+            override fun children(target: Group) = target.children
+        }
+        val provider = ViewProvider(emptyList(), listOf(adapter))
+        val item = Any()
+        val group = Group(listOf(item))
+        provider.checkAdapterChild(Group(listOf(group)), item) { true }
+        val duplicate = assertFailsWith<MobileUseException> {
+            provider.checkAdapterChild(Group(listOf(group, group)), item) { true }
+        }
+        assertEquals(ErrorCode.AMBIGUOUS, duplicate.code)
+    }
+
     @Test
     fun checksNodeAndPageOccurrencesWithoutCountingReferencesToRoots() {
         val child = RawNode(

@@ -77,8 +77,8 @@ internal class EvalModule : MobileUseModule {
                 is EvalObject -> objects.resolve(target.handle)
                     ?: throw MobileUseException(ErrorCode.STALE_REF, "Object collected or session changed")
                 is EvalNode -> return when (query.thread) {
-                    EvalThread.MAIN -> capture.withTarget(target.localId) { run(instance(it)) }
-                    EvalThread.WORKER -> run(capture.withTarget(target.localId, ::instance))
+                    EvalThread.MAIN -> capture.withTarget(target.localId, forEval = true) { run(instance(it)) }
+                    EvalThread.WORKER -> run(capture.withTarget(target.localId, forEval = true, operation = ::instance))
                 }
             }
             return when (query.thread) {

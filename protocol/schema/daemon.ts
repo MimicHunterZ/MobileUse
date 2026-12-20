@@ -1,4 +1,11 @@
-import { type Static, type TNever, type TSchema, type TUnsafe, Type } from "@sinclair/typebox";
+import {
+  OptionalKind,
+  type Static,
+  type TNever,
+  type TSchema,
+  type TUnsafe,
+  Type,
+} from "@sinclair/typebox";
 import { ErrorCodeSchema, type JsonValue, PlatformSchema, ScreenInfoSchema } from "./common.ts";
 import { EvalThreadSchema, EvalValueSchema, ObjectHandleSchema } from "./eval.ts";
 import {
@@ -443,10 +450,40 @@ export type InputParams = Static<typeof InputParamsSchema>;
 const reference = Type.String({ pattern: "^@[1-9][0-9]*$" });
 const snapshotId = Type.String({ minLength: 1 });
 const observation = { snapshotId, snapshotPath: Type.String({ minLength: 1 }) };
-const nodeChanges = Type.Record(
-  reference,
-  Type.Record(Type.String(), Type.Unknown() as TUnsafe<JsonValue>),
+const position = {
+  parent: Type.Union([reference, Type.Null()]),
+  index: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+};
+function flatFields(schema: TSchema) {
+  const { id: _id, children: _children, ...fields } = schema.properties as Record<string, TSchema>;
+  return fields;
+}
+const nodeFields = {
+  ...flatFields(RawNodeSchema),
+  ext: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+};
+const pageFields = {
+  ...flatFields(PageNodeSchema),
+  rootId: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
+};
+const addedRow = Type.Union([
+  Type.Object({ kind: Type.Literal("node"), ...position, ...nodeFields }, strict),
+  Type.Object({ kind: Type.Literal("page"), ...position, ...pageFields }, strict),
+]);
+const changedRow = Type.Partial(
+  Type.Object({
+    ...Object.fromEntries(
+      Object.entries({ ...nodeFields, ...pageFields }).map(([key, schema]) => [
+        key,
+        schema[OptionalKind] ? Type.Union([schema, Type.Null()]) : schema,
+      ]),
+    ),
+    ...position,
+    kind: Type.Union([Type.Literal("node"), Type.Literal("page")]),
+  }),
+  { minProperties: 1, ...strict },
 );
+type DiffFields = TUnsafe<Record<string, JsonValue>>;
 export const InputUiSchema = Type.Union([
   Type.Object({ kind: Type.Literal("full"), ...observation, text: Type.String() }, strict),
   Type.Object(
@@ -454,8 +491,8 @@ export const InputUiSchema = Type.Union([
       kind: Type.Literal("diff"),
       ...observation,
       baseSnapshotId: snapshotId,
-      added: nodeChanges,
-      changed: nodeChanges,
+      added: Type.Record(reference, addedRow as DiffFields, strict),
+      changed: Type.Record(reference, changedRow as DiffFields, strict),
       removed: Type.Array(reference),
       screen: Type.Optional(ScreenInfoSchema),
     },

@@ -44,7 +44,7 @@ export interface RpcRequestOptions {
 }
 
 export interface RpcReplyOptions {
-  onSent?: () => void;
+  onFinish?: (sent: boolean) => void;
   onFrameTooLarge?: () => JsonValue;
 }
 
@@ -230,10 +230,10 @@ export class RpcConnection {
     this.onClose?.(reason);
   }
 
-  private sendRaw(message: RpcMessage): void {
+  private sendRaw(message: RpcMessage, written?: (error?: Error | null) => void): void {
     const json = stringifyJson(message, false);
     const frame = encodeFrame(json, this.maxFrameBytes);
-    this.stream.write(frame);
+    this.stream.write(frame, written);
   }
 
   public setHeartbeat(opts: HeartbeatOptions | undefined): void {
@@ -329,22 +329,26 @@ export class RpcConnection {
 
     const controller = new AbortController();
     this.activeInbound.set(req.id, controller);
-
+    const reply: RpcReplyOptions = {};
+    let sent = false;
     try {
-      const reply: RpcReplyOptions = {};
       const result = await this.requestHandler(req, controller.signal, reply);
       if (this.isClosed || controller.signal.aborted) {
         return;
       }
       const response: RpcSuccessResponse = { id: req.id, result };
       try {
-        this.sendRaw(response);
+        if (!reply.onFinish) return this.sendRaw(response);
+        const written = await new Promise<boolean>((resolve) => {
+          controller.signal.addEventListener("abort", () => resolve(false), { once: true });
+          this.sendRaw(response, (error) => resolve(!error));
+        });
+        sent = written && !this.isClosed && !controller.signal.aborted;
       } catch (error) {
         if (!(error instanceof FrameTooLargeError) || !reply.onFrameTooLarge) throw error;
         this.sendRaw({ id: req.id, result: reply.onFrameTooLarge() });
         return;
       }
-      reply.onSent?.();
     } catch (err) {
       if (this.isClosed || controller.signal.aborted) {
         return;
@@ -360,6 +364,7 @@ export class RpcConnection {
       }
     } finally {
       this.activeInbound.delete(req.id);
+      reply.onFinish?.(sent);
     }
   }
 

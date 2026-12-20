@@ -23,6 +23,7 @@ import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
+import io.github.mimichunterz.mobileuse.core.WeakEvalHandle
 import io.github.mimichunterz.mobileuse.core.measureOwnerMetric
 import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
@@ -53,10 +54,9 @@ class ComposeProvider : NodeProvider {
     }
 }
 
-internal class ComposeNodeHandle(host: View, layout: LayoutInfo) : SourceLocatedHandle {
+internal class ComposeNodeHandle(host: View, layout: LayoutInfo) : SourceLocatedHandle, WeakEvalHandle {
     private val ref = WeakReference(host)
     private val layoutRef = WeakReference(layout)
-    private val id = layout.semanticsId
     override val target: View? get() = ref.get()
     override val evalTarget: Any? get() = layoutRef.get()
 
@@ -70,8 +70,11 @@ internal class ComposeNodeHandle(host: View, layout: LayoutInfo) : SourceLocated
     override fun isAlive(): Boolean {
         val layout = layoutRef.get() ?: return false
         val host = target?.takeIf { it.isAttachedToWindow } as? RootForTest ?: return false
-        if (!layout.isAttached || !layout.isPlaced || layout.isDeactivated || layout.semanticsId != id) return false
-        return host.semanticsOwner.unmergedRootSemanticsNode.layoutInfo === layout ||
+        if (!layout.isAttached || !layout.isPlaced || layout.isDeactivated) return false
+        val root = host.semanticsOwner.unmergedRootSemanticsNode.layoutInfo
+        var ancestor = layout
+        while (ancestor !== root) ancestor = ancestor.parentInfo ?: return false
+        return root === layout ||
             host.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false).any { it.layoutInfo === layout } ||
             LayoutAccess.of(layout).actions(layout).hasGesture
     }

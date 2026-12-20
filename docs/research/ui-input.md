@@ -1,6 +1,6 @@
 # 操作前选点、设备注入与命中观察
 
-> **阅读范围**　[ADR 0013](../adr/0013-snapshot-target-resolution.md) 由 `mused` 从当前快照定位并统一选点。[Android 快照定位与选点验证](#android-快照定位与选点验证)记录新路径结果。原型与实时定位的历史数据分列。实时能力的后续讨论见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。
+> 本文按实验日期保留原型、[冻结快照定位](../adr/0013-snapshot-target-resolution.md)及设备输入的实测结果。现行 [ADR 0017](../adr/0017-session-node-references.md) 规定引用手势在发送前复核原控件并读取当前几何，操作后再采集界面。实现见[实时节点查询](../architecture/live-node-queries.md)，移动和替换实验见[会话引用接入后的 Android 实测](live-target-resolution.md#会话引用接入后的-android-实测)。
 
 ## 现有快照能提供哪些几何证据
 
@@ -68,7 +68,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 独立辅助程序通过 Xcode 本机的 SimulatorKit 构造输入，未链接 idb、Python 客户端或 gRPC 服务。参阅 [Indigo 传输](https://github.com/meta/idb/blob/main/FBSimulatorControl/HID/SimulatorIndigoHIDClient.swift) 和 [事件构造](https://github.com/meta/idb/blob/main/FBSimulatorControl/HID/SimulatorIndigoHID.swift)。本机调用 SimulatorKit 原生构造函数即可发送单指事件。14 组区域点击指定持续 50 ms，常驻进程写入到收齐回执的中位数约为 53 ms 和 52 ms，含手势时长，未包含 CLI 启动、SDK 查找和业务完成时间。
 
-两个系统横屏 rotation=90 时，显示坐标 (300,570) px 在 3 倍屏上都命中 UIKit (100,190) pt。屏幕方向转换需要独立于比例换算。当时的 SDK 在 HOME 后主动结束会话。现行生命周期见[设备按键与快照隔离](#设备按键与快照隔离)。按住期间约 160 ms 发送 SIGTERM，辅助程序补发抬起，两端均触发按钮点击，后续触摸正常。**第一次按下可能送达后，取消只停止后续工作，无法撤销已触发的操作。** [基础操作 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 禁止此时自动重放。操作本身保留当前快照，若 SDK 断连则按[现有规则](../commands/tree.md#2-引用与文件)清理。
+两个系统横屏 rotation=90 时，显示坐标 (300,570) px 在 3 倍屏上都命中 UIKit (100,190) pt。屏幕方向转换需要独立于比例换算。当时的 SDK 在 HOME 后主动结束会话。按住期间约 160 ms 发送 SIGTERM，辅助程序补发抬起，两端均触发按钮点击，后续触摸正常。**第一次按下可能送达后，取消只停止后续工作，无法撤销已触发的操作。** [基础操作 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 禁止此时自动重放。当时操作本身保留快照，SDK 断连后清理。现行规则见[引用与文件](../commands/tree.md#2-引用与文件)。
 
 本轮仅验证单指及 HOME，未覆盖 Xcode 27 DTUHID、iOS 真机、多指、强制终止恢复和端到端时延。Android 首次冷启动出现系统服务和弹窗干扰，恢复后使用完整序列重新验收。现有观测尚未形成 SDK 的通用实时绑定和监控接口。
 
@@ -89,7 +89,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 ## Android View 引用点击接入验证
 
-以下为 `f5dbaf2` 的历史验证。实时定位入口与区域算法的源码检索命令见 [#57](https://github.com/MimicHunterZ/MobileUse/issues/57)。Android API 26、37 使用[引用示例](../../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)和真实 CLI。用一次限深采集建立快照，搜索未展示的两个按钮。第一次点击 Move 后，原按钮向右移动自身宽度的 70%，由父级裁剪，原中心露出另一个按钮。点击 Remove 后，示例在原位置创建同名替代按钮。
+以下为 `f5dbaf2` 的历史验证。当时的实时定位入口与区域算法的源码检索命令见[早期讨论 #57](https://github.com/MimicHunterZ/MobileUse/issues/57)。Android API 26、37 使用[引用示例](../../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)和真实 CLI。用一次限深采集建立快照，搜索未展示的两个按钮。第一次点击 Move 后，原按钮向右移动自身宽度的 70%，由父级裁剪，原中心露出另一个按钮。点击 Remove 后，示例在原位置创建同名替代按钮。
 
 - 原 Remove 引用返回 `NOT_FOUND`，仍能展开原记录。再次使用原 Move 引用时点击位置右移，重采得到的回调序列为 `move remove move`，底层按钮和替代按钮均未触发。重采与重启 App 后分别核对旧引用返回 `STALE_REF`。
 - 通过 adb 转发直接连接两个版本的真实 SDK。连续两次采集得到相同局部编号，使用前一次采集 ID 定位返回 `STALE_REF`。取消定位后仍能使用当前采集，再建立另一连接抢占会话，沿用原采集 ID 定位被拒绝，重采后恢复。
@@ -328,22 +328,24 @@ Android 宿主横向放大两倍时，局部物理区间 [40.1,40.9) 过早取�
 
 两版另在滚动手势开始后分别终止 CLI、等待命令超时、强制解锁、用 `SIGKILL` 终止辅助程序。后三组依次返回 `TIMEOUT`、`LOCK_REQUIRED`、`DISCONNECTED`，均为 `delivery=unknown` 和 `release=confirmed`。26.5 在修复前强杀辅助程序后，新进程的首次点击未能切换开关。由新进程先补发抬起后，两版四组均可复用原快照的开关引用完成下一次点击，完整重采确认开关状态反转。
 
-[旋转与重启验收](../../e2e/ios/multi.e2e.ts)在两版上先获取竖屏引用。转为横屏后按该引用滑动，均返回 `INVALID_ARGS` 和 `not_sent`。横屏按坐标从 (450, 420) 斜滑到 (300, 570) px，应用记录终点 (100, 190) pt。两台模拟器分别关机后请求返回 `DISCONNECTED`，重新启动并连接应用后，点击和长按均通过。
+当时的旋转与重启验收在两版上先获取竖屏引用。转为横屏后按该引用滑动，均返回 `INVALID_ARGS` 和 `not_sent`。横屏按坐标从 (450, 420) 斜滑到 (300, 570) px，应用记录终点 (100, 190) pt。两台模拟器分别关机后请求返回 `DISCONNECTED`，重新启动并连接应用后，点击和长按均通过。
 
 ## 设备按键与快照隔离
 
-2026-12-18，[设备按键验收](../commands/key.md#验证)从 CLI 发送输入，用前台窗口、重新采集的文本和提交回调核对结果。
+> 现行[按键命令](../commands/key.md)在指定的应用支持采集时返回操作后的界面。应用退到后台时，[在线查询](../commands/tree.md#2-引用与文件)返回 `APP_NOT_FOREGROUND`。应用恢复前台后，同一连接可继续查询存活控件。见 [iOS 会话验收](ios-validation.md#设备隔离生命周期与-uikit-验收)。
+
+以下为 2026-12-18 的历史结果，按键由 CLI 发送，用前台窗口、重新采集的文本和提交回调核对。当时 `find` 和 `tree @ref` 可读取已有快照。
 
 | 环境 | 操作与结果 |
 |---|---|
 | Android API 26、37 | DELETE 将 `Draft` 改为 `Draf`，ENTER 记录一次 `submit:Draf`。重采前原引用仍显示 `Draft`。BACK 关闭对话框，底层页面保留。HOME 后仍可读取连接未断开的旧记录。 |
 | iOS 16.0、26.5 | 两台模拟器同时聚焦 `Edited`。向 16.0 发送 DELETE 后变为 `Edite`，同时向 26.5 发送 ENTER 后记录 `Submitted Edited`。两端均在退格后提交了 `Edite`。HOME 后两端的 `foreground` 变为 `false`，限定应用的 DELETE 返回 `APP_NOT_FOREGROUND`。后台和重新进入前台后都能展开原引用。 |
 
-在 API 37 上按 HOME 后等待 16 秒，后台与回到前台时的 `find --id input_user` 都与切换前完全相同。进程 PID 保持不变，恢复后用旧引用点击成功。iOS 16.0 和 26.5 分别在[后台挂起宿主](../../e2e/ios/lifecycle.e2e.ts) 16 秒，原引用和搜索结果均保留。后台完整刷新返回 `APP_NOT_FOREGROUND`。原先 `mused` 在前台检查前作废旧快照，随后展开旧引用会返回 `STALE_REF`。
+在 API 37 上按 HOME 后等待 16 秒，后台与回到前台时的 `find --id input_user` 都与切换前完全相同。进程 PID 保持不变，恢复后用旧引用点击成功。iOS 16.0 和 26.5 分别在后台挂起宿主 16 秒，原引用和搜索结果均保留。后台完整刷新返回 `APP_NOT_FOREGROUND`。原先 `mused` 在前台检查前作废旧快照，随后展开旧引用会返回 `STALE_REF`。
 
-改为[发送采集请求时作废旧快照](../commands/tree.md#2-引用与文件)后，Android API 26、37 和 iOS 16.0、26.5 在后台拒绝刷新后，原引用、搜索结果和快照文件均保持不变。回到前台仍可使用同一引用，重新采集后旧引用失效。
+将旧快照的作废时机推迟到发出采集请求后，Android API 26、37 和 iOS 16.0、26.5 在后台拒绝刷新后，原引用、搜索结果和快照文件均保持不变。回到前台仍可使用同一引用，重新采集后旧引用失效。
 
-两版 iOS 还用[窗口示例](../../e2e/ios/pages.e2e.ts)验证了另一个顺序。应用保持前台并隐藏全部窗口，原引用仍能展开。完整刷新时 SDK 收到请求并返回 `APP_NOT_FOREGROUND`（`No visible foreground application windows`），随后旧引用返回 `STALE_REF`。
+两版 iOS 还用窗口示例验证了另一个顺序。应用保持前台并隐藏全部窗口，原引用仍能展开。完整刷新时 SDK 收到请求并返回 `APP_NOT_FOREGROUND`（`No visible foreground application windows`），随后旧引用返回 `STALE_REF`。
 
 另在两台 Android 模拟器的 `muse apps` 均为空时，启动系统设置并分别持锁并发发送 HOME。`dumpsys window` 的 `mCurrentFocus` 从设置应用分别切换到 Launcher3 和 Nexus Launcher。
 

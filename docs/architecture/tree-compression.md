@@ -9,9 +9,9 @@
 | 环节 | 责任与入口 |
 |---|---|
 | SDK 采集 | [快照内核](ui-snapshot.md)和 [Flutter 采集器](flutter.md)组装已构建节点，提供动作、状态、角色、几何、挂载及遮挡证据。节点字段见 [RawNode](../../protocol/schema/ui.ts)。 |
-| 冻结与查询 | [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 刷新时请求包含隐藏节点的树。[SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts) 发布快照时先按全量、不限深保存 JSON。按引用查询从本次完整树选根，沿用控件编号，返回新记录的编号和路径。 |
-| 结构归约 | `mused` 的 [buildDisplayTree](../../packages/mused/src/tree/tree-compression.ts#L263) 读取 `UiGetTreeResult` 及 `explicitRoot`、`full`、`depth`，输出 `DisplayNode[]`。每项包含原节点、展示子节点、计数及整层遮挡折叠标记。 |
-| 输出 | [YAML](../../packages/mused/src/tree/tree-service.ts#L171) 和 [JSON](../../packages/mused/src/tree/tree-service.ts#L217) 共用展示树。[紧凑文本](../../packages/mused/src/tree/tree-text.ts)也使用同一展示树。CLI 负责参数和输出。 |
+| 采集与查询 | `tree`、`tree @ref` 和 `find` 每次都通过 [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 采集包含隐藏节点的完整树，由 [SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts) 保存完整 JSON。`tree @ref` 从本次采集选根，`find` 在压缩前搜索。 |
+| 结构归约 | [buildDisplay](../../packages/mused/src/tree/tree-compression.ts#L230-L257) 读取 `PixelTree` 及 `explicitRoot`、`full`、`depth`，返回展示树和页面摘要。展示节点包含原节点、展示子节点、计数及整层遮挡折叠标记。[buildDisplayTree](../../packages/mused/src/tree/tree-compression.ts#L259) 只返回展示树。 |
+| 输出 | [YAML](../../packages/mused/src/tree/tree-service.ts#L170) 和 [JSON](../../packages/mused/src/tree/tree-service.ts#L215) 共用展示树。[紧凑文本](../../packages/mused/src/tree/tree-text.ts)也使用同一展示树。CLI 负责参数和输出。 |
 
 将归约独立成可离线调用的 TypeScript 纯函数。它只依赖冻结数据和查询参数，不调用平台 SDK、读取实时对象、修改原树或分配新编号。SDK 传输量不随展示压缩而改变。按 [ADR 0003](../adr/0003-preserve-ui-node-structure.md) 保留所有已采集节点供 `find`、显式展开和完整文件使用。
 
@@ -33,7 +33,7 @@
 
 ## 可见性、计数与深度
 
-以下为[现行归约逻辑](../../packages/mused/src/tree/tree-compression.ts#L131-L256)及后续实现须保持的边界。所有数量只统计已采集内容，未构建的懒加载项不计入。
+以下为[现行归约逻辑](../../packages/mused/src/tree/tree-compression.ts#L125-L257)及后续实现须保持的边界。所有数量只统计已采集内容，未构建的懒加载项不计入。
 
 | 情况 | 行为与计数 |
 |---|---|
@@ -58,7 +58,7 @@
 
 ### 业务与语义节点
 
-[现行保留条件](../../packages/mused/src/tree/tree-compression.ts#L56-L111)满足任一即可。判断发生在可见性处理之后。
+[现行保留条件](../../packages/mused/src/tree/tree-compression.ts#L52-L98)满足任一即可。判断发生在可见性处理之后。
 
 - 节点有动作，或有非空 `text`、`value`、`label`、`hint`。无文字的图标可以由动作或无障碍描述保留。
 - 节点具有独立状态（显式 `checked`、已选中或已聚焦），或 `ext.gesture` 为独立手势绑定。内部 `physicalButtonPress` 不单独保留节点。
@@ -159,7 +159,7 @@ Stack @4745
 2. `disabled`、`checked` 或 `unchecked`、`selected`、`focused`。全量视图还显示 `hidden`、`offscreen` 及方向。
 3. SDK 动作序列、遮挡关系和计数。计数顺序为 `folded`、`hidden`、`below`、`above`、`left`、`right`、`offscreen`、`deeper`、`nodes`。
 
-[当前文本序列化](../../packages/mused/src/tree/tree-service.ts#L35-L169)取首个非空 `text` 或 `value`。有子节点时用 `text="…"`，普通叶节点用冒号后的双引号字符串，无文字时只列节点。整层遮挡折叠时不输出叶节点标量。标识、描述和提示不充当正文。现有 YAML 单个文本字段超过 160 个 Unicode 码点时在前 160 个后追加 `…(len=N)`，全文见完整 JSON。
+[当前文本序列化](../../packages/mused/src/tree/tree-service.ts#L34-L169)取首个非空 `text` 或 `value`。有子节点时用 `text="…"`，普通叶节点用冒号后的双引号字符串，无文字时只列节点。整层遮挡折叠时不输出叶节点标量。标识、描述和提示不充当正文。现有 YAML 单个文本字段超过 160 个 Unicode 码点时在前 160 个后追加 `…(len=N)`，全文见完整 JSON。
 
 JSON 保持结构化字段和计数。紧凑文本的公共属性、遮挡简写及标点规则不改变 YAML 语法、JSON 字段或完整文件。格式入口和示例见[命令输出](../commands/tree.md#4-输出格式)。
 
@@ -227,10 +227,10 @@ DecorView @6440 +1 hidden
 
 ## 实现与验收
 
-1. **固定基线**。在同一份完整 JSON 上对照[树服务测试](../../packages/mused/src/tree/tree-service.test.ts)和[设备验收](ui-snapshot.md#7-设备验收)。覆盖显式隐藏根、视口外后代提升、禁用链、跨框架挂载、页面根、遮挡整层、局部查询和限深。核对查询前后的快照 ID、文件内容和引用不变。
+1. **离线对照**。用同一份完整 JSON 对照[树服务测试](../../packages/mused/src/tree/tree-service.test.ts)和[设备验收样本](ui-snapshot.md#7-设备验收)。覆盖显式隐藏根、视口外后代提升、禁用链、跨框架挂载、页面根、遮挡整层、局部查询和限深。核对各格式使用相同的快照编号和引用，原始文件内容不变。
 2. **验证结构**。先在不限深视图移除新增分组并按序提升子节点，逐项核对原节点编号、父子关系、兄弟顺序、独立动作、文本来源与遮挡关系。检查非 `folded` 计数总量及其新归属。再按新层级验证 `deeper`。不能用限深后行数相等代替结构验证。
 3. **验证序列化**。从紧凑文本反向展开公共属性和遮挡编号，与同次逐行结果逐字段比较。覆盖同名异来源、同类缺字段、动作顺序不同、单实例、局部查询、同一遮挡者的不同推断标记、正文中的特殊字符和长文本。用同一批样本分别统计结构变化和排版变化。
 4. **核对回归案例**。Signal 的图片引用和投票选项保持独立，表情与数量归属正确。Wikipedia 保留两张外层卡片，重合的底栏视图不重复展开。IceCubes 列表项保持分组。SwiftUI 的 `layers` 在两个系统版本都恢复三组叠放按钮。Flutter 商品卡片不重复补入行列，Android B05 不恢复六层纯包装。样本编号和实验口径见[分组实验](../research/tree-output.md#重复分组离线实验)。
-5. **核对接口**。[CLI](../../packages/cli/src/commands/tree.ts) 参数与[守护进程协议](../../protocol/schema/daemon.ts#L156-L230)一致。CLI 和 `tree.get` 共用协议中的 `DEFAULT_TREE_FORMAT`，缺省为 `text`。紧凑文本通过 `TreeGetTextResult.text` 返回。通过 `@ref` 切换格式时复用快照，不额外采集。
+5. **核对接口**。[CLI](../../packages/cli/src/commands/tree.ts) 参数与[守护进程协议](../../protocol/schema/daemon.ts#L170-L245)一致。CLI 和 `tree.get` 共用协议中的 `DEFAULT_TREE_FORMAT`，缺省为 `text`。紧凑文本通过 `TreeGetTextResult.text` 返回。[CLI 验收](../../packages/cli/src/e2e.test.ts#L413-L445)核对每次在线查询都返回新的 `snapshotId` 和 `snapshotPath`，同一控件沿用原引用，先前保存的文件内容不变。
 
-本轮不改变 SDK 消息、引用生命周期、点击行为或跨快照差量。独立的布局路径入口及仅有标识时是否进一步保留节点仍待确认。
+[操作后的界面差异](../commands/tap.md#操作后的界面)基于两份完整树计算，不受展示压缩影响。独立的布局路径入口及仅有标识时是否进一步保留节点仍待确认。

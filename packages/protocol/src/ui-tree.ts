@@ -2,6 +2,7 @@ import type { TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import {
   NodeExtensionsSchema,
+  type RawNode,
   type UiGetTreeResult,
   UiGetTreeResultSchema,
 } from "../../../protocol/schema/index.ts";
@@ -9,6 +10,27 @@ import { compileMessage, gestureChildren, gestureNode } from "./recursive-check.
 
 const result = compileMessage(UiGetTreeResultSchema);
 const extensions = compileMessage(NodeExtensionsSchema);
+
+export function validDiffFields(fields: Record<string, unknown>): boolean {
+  const { parent, visibility, ext } = fields;
+  if (typeof parent === "string" && !Number.isSafeInteger(Number(parent.slice(1)))) return false;
+  if (
+    visibility &&
+    typeof visibility === "object" &&
+    "byId" in visibility &&
+    !validId(visibility.byId)
+  )
+    return false;
+  if (ext == null) return true;
+  if (!extensions.Check(ext)) return false;
+  const { touch, occlusion } = ext as NonNullable<RawNode["ext"]>;
+  if (touch?.blockerIds?.some((id) => !validId(id))) return false;
+  return !occlusion?.blockers.some((blocker) => !validId(blocker.byId));
+}
+
+function validId(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
 
 function describeError(prefix: string, schema: TSchema, value: unknown): string {
   const error = Value.Errors(schema, value).First();
