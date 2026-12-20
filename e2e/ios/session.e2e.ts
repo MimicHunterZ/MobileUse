@@ -5,7 +5,17 @@ import { basename, dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "vitest";
 import { createMuse } from "../shared/cli.ts";
-import { type Json, one, ref, refreshed, type Session, saved, session, walk } from "./fixture.ts";
+import {
+  checkedDiff,
+  type Json,
+  one,
+  ref,
+  refreshed,
+  type Session,
+  saved,
+  session,
+  walk,
+} from "./fixture.ts";
 import { device, install, launch, sim, waitApp } from "./host.ts";
 
 function uikit({ capture, query, expand }: Session) {
@@ -77,6 +87,7 @@ function swiftui({ capture, query, expand }: Session) {
   for (const label of labels) assert(refs.includes(label));
   const match = one<Json>(query("find", "--id", "save").matches);
   expand(view, one(buttons.filter((n) => !n.state.enabled)), match.ref);
+  return match.ref as string;
 }
 test("session discovery, heartbeat, occupied port and SwiftUI diagnostics", async () => {
   const muse = createMuse();
@@ -114,16 +125,30 @@ test("session discovery, heartbeat, occupied port and SwiftUI diagnostics", asyn
       );
       server.listen(27100, "127.0.0.1", resolve);
     });
-    await verify("swiftui", swiftui);
+    let prior = "";
+    await verify("swiftui", (s) => {
+      prior = swiftui(s);
+    });
     await verify(
       "swiftui",
-      ({ capture, target }) => {
-        const { tag } = capture(false);
-        const button = ref(tag("save"));
-        assert.equal(muse.error(3, "locate", button, ...target).code, "NOT_HITTABLE");
-        const failure = muse.error(3, "tap", button, ...target);
-        assert.equal(failure.code, "NOT_HITTABLE");
-        assert.equal(failure.data.delivery, "not_sent");
+      ({ capture, query, expand, target }) => {
+        const { view, nodes, tag } = capture(false);
+        const stale = muse.error(3, "tap", prior, ...target);
+        assert.equal(stale.code, "STALE_REF");
+        assert.equal(stale.data.delivery, "not_sent");
+        const button = one(nodes.filter((node) => node.role === "button" && node.state.enabled));
+        expand(view, tag("save"));
+        assert.equal(query("locate", ref(button)).location.kind, "unavailable");
+        const receipt = query("tap", ref(button));
+        assert.equal(receipt.delivery, "sent");
+        const ui = checkedDiff(receipt, view);
+        assert.deepEqual(ui.added, {});
+        assert.deepEqual(ui.removed, []);
+        assert.deepEqual(ui.changed, {});
+        assert.deepEqual(
+          walk(saved(ui).tree).map((node) => node.id),
+          nodes.map((node) => node.id),
+        );
       },
       63,
     );

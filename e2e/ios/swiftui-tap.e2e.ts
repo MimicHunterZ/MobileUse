@@ -65,7 +65,8 @@ const tapScenes = loadScenarios("ios", "ios").filter(
   (s) => s.id === "mixed-hosts" || (s.host === "interactions" && s.report),
 );
 test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
-  run("Demo", ["-scenario", scene], async ({ capture, bundle, pid, muse, query, target }) => {
+  run("Demo", ["-scenario", scene], async (s) => {
+    const { capture, bundle, pid, muse, query, target, expand } = s;
     const { view, full, nodes, tag } = capture(true);
     const file = dataFile(device, bundle, `callbacks-${pid}`);
     rmSync(file, { force: true });
@@ -178,14 +179,11 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
       })) {
         const candidates = swiftuiClickTargets([tag(key)]);
         assert.equal(candidates.length, 2);
+        assert.notEqual(candidates[0]?.id, candidates[1]?.id);
         for (const candidate of candidates) {
-          const lookup = muse.error(2, "tree", ref(candidate), "--format", "json", ...target);
-          assert.equal(lookup.code, "AMBIGUOUS");
-          const error = muse.error(2, "tap", ref(candidate), ...target);
-          assert.equal(error.code, "AMBIGUOUS");
-          assert.equal(error.data.delivery, "not_sent");
+          expand(baseline, candidate);
+          await tap(candidate, expected);
         }
-        assert.deepEqual(read(), events);
         await tap(tag(key), expected, 0.5);
       }
       await tap(one(swiftuiClickTargets([tag("exclusive")])), "单击");

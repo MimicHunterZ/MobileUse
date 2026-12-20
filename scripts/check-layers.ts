@@ -22,7 +22,7 @@ const allowed: Record<string, string[]> = {
   MobileUseProtocol: [],
   MobileUseRuntime: [],
   MobileUseCore: ["MobileUseProtocol", "MobileUseRuntime"],
-  MobileUseUIKit: ["MobileUseCore", "MobileUseProtocol"],
+  MobileUseUIKit: ["MobileUseCore", "MobileUseProtocol", "MobileUseRuntime"],
   MobileUse: ["MobileUseCore", "MobileUseUIKit"],
   MobileUseFlutterObjC: ["FlutterFramework"],
   mobileuse_flutter: ["FlutterFramework", "MobileUse", "MobileUseFlutterObjC"],

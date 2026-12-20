@@ -2,7 +2,7 @@
 
 **Status: accepted**
 
-本决策细化 [ADR 0017](0017-session-node-references.md#引用与身份) 的 SwiftUI 身份依据。**正式 SDK 尚未接入**，当前行为见[实时节点查询](../architecture/live-node-queries.md#2-让手势读取当前几何)，原型、实现入口和验收见[调研记录](../research/swiftui-attributegraph.md)。
+本决策细化 [ADR 0017](0017-session-node-references.md#引用与身份) 的 SwiftUI 身份依据。实现见[快照采集](../architecture/ui-snapshot.md#swiftui)与[实时节点查询](../architecture/live-node-queries.md#2-让手势读取当前几何)，原型和验收见[调研记录](../research/swiftui-attributegraph.md)。
 
 ## 背景
 
@@ -21,4 +21,4 @@
 
 选择在身份来源处消除可避免的换号。保持单一 `@ref` 空间、协议、`RefSpace`、差异基线和 CLI 输出不变。按路径或相似度合并会掩盖真实重建。另设展示编号、压缩临时映射或过滤 diff 均无法恢复原控件的身份。源码标记描述声明位置，同一调用点可以创建多行，独立于引用判定。
 
-接受私有 ABI 的维护成本与部分内部记录的持续换号。仅有导出符号不足以选定调用约定。具体能力检测与不可用环境的采集方案在接入时确定，保持已有系统支持和宿主调试配置。任何失败都不得发布部分绑定或把弱属性失效解释为可以换证据继续使用旧号。
+接受私有 ABI 的维护成本与部分内部记录的持续换号。SwiftUI 在 iOS 16.0 及以上模拟器使用一套 AttributeGraph 采集路径，保留宿主的调试配置。按可用接口取得同一根子图，缺少必要能力时报告采集失败。按实测版本分流会使同一套引用契约依赖两组身份规则，因此不保留基于绘制项和布局对象的采集路径。系统升级时需要运行验证调用约定和读值语义。任何失败都不得发布部分绑定或改用其他证据重绑旧号。

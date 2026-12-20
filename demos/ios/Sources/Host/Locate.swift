@@ -52,6 +52,7 @@ func locatePage() -> UIViewController? {
         let root = UIViewController()
         addLayoutHost(to: root)
         return root
+    case "identity": return UIHostingController(rootView: IdentitySample())
     case "switch": return UIHostingController(rootView: SwitchingView())
     case "buttons": return UIHostingController(rootView: SwiftUISample())
     default: return nil

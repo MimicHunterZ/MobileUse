@@ -9,6 +9,10 @@ public protocol NodeHandle: AnyObject {
     var target: AnyObject? { get }
 }
 
+package protocol NodeCandidate: Hashable {
+    @MainActor var isAlive: Bool { get }
+}
+
 @MainActor
 public final class NodeRegistry {
     private final class WeakBox {
@@ -35,7 +39,6 @@ public final class NodeRegistry {
         let id: Int
         weak var host: AnyObject?
         let child: WeakBox?
-        let witnesses: [WeakBox]
     }
 
     private struct Unresolved {
@@ -87,10 +90,11 @@ public final class NodeRegistry {
         releaseObservations()
         objectToId = objectToId.filter { $0.value.ref.value != nil }
         unresolved = unresolved.filter { $0.value.host != nil }
-        virtualIds = virtualIds.filter { _, entry in
+        virtualIds = virtualIds.filter { key, entry in
             guard let host = entry.host, entry.child?.value != nil || entry.child == nil else { return false }
-            if entry.witnesses.allSatisfy({ $0.value != nil }) { return true }
-            // A released layout object alone does not establish destruction of its owner.
+            guard case .candidate(let identity) = key.local,
+                  let candidate = identity.base as? any NodeCandidate, !candidate.isAlive else { return true }
+            // Losing the evidence does not imply that the owning control was destroyed.
             markUnresolved(entry.id, host: host, ambiguous: false)
             return false
         }
@@ -118,7 +122,7 @@ public final class NodeRegistry {
     ) -> Int {
         registerVirtual(
             key: VirtualKey(provider: provider, host: ObjectIdentifier(host), local: .string(localKey)),
-            host: host, child: nil, witnesses: [], handleFactory: handleFactory
+            host: host, child: nil, handleFactory: handleFactory
         )
     }
 
@@ -138,19 +142,19 @@ public final class NodeRegistry {
     ) -> Int {
         registerVirtual(
             key: VirtualKey(provider: "adapter", host: ObjectIdentifier(host), local: .object(ObjectIdentifier(child))),
-            host: host, child: child, witnesses: [], handleFactory: handleFactory
+            host: host, child: child, handleFactory: handleFactory
         )
     }
 
-    package func idForCandidate(
-        provider: String, host: AnyObject, identity: AnyHashable?, witnesses: [AnyObject],
-        ambiguous: Bool, handleFactory: () -> any NodeHandle
+    package func idForCandidate<Identity: NodeCandidate>(
+        provider: String, host: AnyObject, identity: Identity?,
+        ambiguous: Bool, handleFactory: (Identity) -> any NodeHandle
     ) -> Int {
         if !hasSnapshot { beginSnapshot() }
         let key = identity.map {
             VirtualKey(provider: provider, host: ObjectIdentifier(host), local: .candidate($0))
         }
-        guard let key, !ambiguous else {
+        guard let key, let identity, !ambiguous else {
             if let key, let entry = virtualIds[key], entry.host === host {
                 conflicts.insert(entry.id)
             }
@@ -159,9 +163,7 @@ public final class NodeRegistry {
             markUnresolved(id, host: host, ambiguous: ambiguous)
             return id
         }
-        return registerVirtual(
-            key: key, host: host, child: nil, witnesses: witnesses, handleFactory: handleFactory
-        )
+        return registerVirtual(key: key, host: host, child: nil) { handleFactory(identity) }
     }
 
     public func existingIdFor(_ target: AnyObject) -> Int? {
@@ -192,19 +194,18 @@ public final class NodeRegistry {
     }
 
     private func registerVirtual(
-        key: VirtualKey, host: AnyObject, child: AnyObject?, witnesses: [AnyObject],
+        key: VirtualKey, host: AnyObject, child: AnyObject?,
         handleFactory: () -> any NodeHandle
     ) -> Int {
         if !hasSnapshot { beginSnapshot() }
         let id: Int
         if let entry = virtualIds[key], entry.host === host,
-           child == nil || entry.child?.value === child,
-           entry.witnesses.allSatisfy({ $0.value != nil }) {
+           child == nil || entry.child?.value === child {
             id = entry.id
         } else {
             id = allocate()
             virtualIds[key] = VirtualEntry(
-                id: id, host: host, child: child.map(WeakBox.init), witnesses: witnesses.map(WeakBox.init)
+                id: id, host: host, child: child.map(WeakBox.init)
             )
         }
         if handles[id] == nil { handles[id] = handleFactory() }

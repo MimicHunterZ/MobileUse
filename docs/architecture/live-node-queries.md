@@ -24,11 +24,11 @@
 | Android View、UIKit | 按弱引用核对原实例、窗口和挂载。重读祖先裁剪和相关视图，覆盖移动、被裁剪、移除后同名替换。无障碍元素和适配器子项需验证自身身份 |
 | Compose | 按宿主和原布局实例验证当前语义、放置和停用状态，复核动作归属。验证重组、LazyColumn 复用和 AndroidView 混排 |
 | Flutter | 在 Dart 侧保存原 Element 弱引用，核对宿主、引擎、isolate 与挂载代次。在布局完成后取当前绘制对象并转换坐标。验证保活、滚动裁剪、换父、双引擎重建和 PlatformView |
-| SwiftUI | 优先在 Debug SDK 内请求掩码 `511`，保留宿主已有设置。按实际可用的绘制项编号或布局对象，在原宿主中核对候选。验证分支替换、列表重排、内部文字重建和嵌套手势 |
+| SwiftUI | 在原宿主内以[弱属性和精确元类型](ui-snapshot.md#swiftui)核对候选。滚动缓存中的副本与另一宿主中的可见记录各自编号。按引用操作仍需检查当前挂载、裁剪和触摸区域 |
 
-[SwiftUI 复验](../research/live-target-resolution.md#运行时证据)中，两版模拟器各有 24/28 个样例动作节点在更新后仍能唯一匹配。iOS 16.0 用绘制项编号，26.5 用布局对象。该比例只描述示例中的目标识别，[源码位置覆盖范围](../research/live-target-resolution.md#源码位置的覆盖范围与采集耗时)另计。
+[iOS 注册表](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift)在新请求中复核历史候选。弱属性仍有效但记录暂时缺席时保留绑定。同键冲突期间返回 `AMBIGUOUS`，恢复唯一后原绑定继续可用，冲突期间发放的临时编号始终拒绝。弱属性失效时释放候选键，按宿主保留旧号的拒绝原因，宿主存活时返回 `NOT_HITTABLE`。宿主释放或原连接结束后返回 `STALE_REF`。验证见 [SwiftUI 实例跟踪](../research/swiftui-attributegraph.md#正式接入验收)。
 
-暂时无法唯一识别的节点仍在树中展示。多个手势共享标识或按钮内部绘制对象重建时，SDK 可能拒绝按引用操作。定位失败时，`mused` 不向设备后端提交输入。真实应用中的影响另见 [#61](https://github.com/MimicHunterZ/MobileUse/issues/61)。
+暂时无法唯一识别的节点仍在树中展示。定位失败时，`mused` 不向设备后端提交输入。真实应用中的影响另见 [#61](https://github.com/MimicHunterZ/MobileUse/issues/61)。
 
 ## 3. 搜索、子树、源码定位与对象执行
 

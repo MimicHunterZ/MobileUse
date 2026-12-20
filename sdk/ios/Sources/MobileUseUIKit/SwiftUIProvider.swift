@@ -7,9 +7,7 @@ import SwiftUI
 import UIKit
 
 @MainActor
-protocol SwiftUIDebugHost {
-    func _viewDebugData() -> [_ViewDebug.Data]
-}
+protocol SwiftUIDebugHost {}
 
 extension _UIHostingView: SwiftUIDebugHost {}
 
@@ -27,15 +25,16 @@ public final class SwiftUIProvider: NodeProvider {
     }
 
     public func snapshot(mount: AnyObject, ctx: SnapshotContext, traversal: TraversalContext) throws -> RawNode? {
-        guard let view = mount as? UIView, let host = view as? any SwiftUIDebugHost else { return nil }
+        guard let view = mount as? UIView, view is any SwiftUIDebugHost else { return nil }
         guard let reader = ctx.attachment(for: SnapshotReader.self) else { return nil }
         try Task.checkCancellation()
+        let graph = try SwiftUIAttributeGraph.shared.get()
         #if MOBILEUSE_PERFORMANCE
         let trace = reader.trace
         trace?.swiftuiHosts += 1
-        let records = trace?.measure(\.swiftuiDebugNs) { host._viewDebugData() } ?? host._viewDebugData()
+        let records = try trace?.measure(\.swiftuiDebugNs) { try graph.capture(view) } ?? graph.capture(view)
         #else
-        let records = host._viewDebugData()
+        let records = try graph.capture(view)
         #endif
         guard !records.isEmpty else {
             throw CaptureError(.unsupported, "SwiftUI debug records unavailable for mounted host")
@@ -82,8 +81,7 @@ public final class SwiftUIProvider: NodeProvider {
 
 @MainActor
 final class ParsedSwiftUINode {
-    let identity: SwiftUIIdentity.Key?
-    let witnesses: [AnyObject]
+    let identity: SwiftUIIdentity?
     let name: String
     let source: SwiftUICallSite?
     let displayName: String?
@@ -112,7 +110,7 @@ final class ParsedSwiftUINode {
     }
 
     init(
-        identity: SwiftUIIdentity,
+        identity: SwiftUIIdentity?,
         name: String,
         source: SwiftUICallSite?,
         displayName: String?,
@@ -135,8 +133,7 @@ final class ParsedSwiftUINode {
         ext: [String: JsonValue],
         children: [ParsedSwiftUINode]
     ) {
-        self.identity = identity.key(isButton: isButton, gesture: gesture)
-        self.witnesses = identity.witnesses
+        self.identity = identity
         self.name = name
         self.source = source
         self.displayName = displayName
@@ -268,7 +265,7 @@ private enum SwiftUIParser {
 
     @MainActor
     private final class DraftNode {
-        var identity: SwiftUIIdentity
+        let identity: SwiftUIIdentity?
         let name: String
         var source: SwiftUICallSite?
         var displayName: String?
@@ -292,7 +289,7 @@ private enum SwiftUIParser {
         var children: [DraftNode] = []
 
         init(
-            identity: SwiftUIIdentity,
+            identity: SwiftUIIdentity?,
             meta: TypeMeta,
             value: Any,
             fields: NodeFields,
@@ -566,19 +563,19 @@ private enum SwiftUIParser {
     }
 
     #if MOBILEUSE_PERFORMANCE
-    static func parse(_ records: [_ViewDebug.Data], trace: PerformanceTrace?) throws -> [ParsedSwiftUINode] {
+    static func parse(_ records: [SwiftUIRecord], trace: PerformanceTrace?) throws -> [ParsedSwiftUINode] {
         var coverage = LayoutCoverage()
         defer { trace?.swiftuiRecords += coverage.recordCount }
         return try parse(records, coverage: &coverage)
     }
     #else
-    static func parse(_ records: [_ViewDebug.Data]) throws -> [ParsedSwiftUINode] {
+    static func parse(_ records: [SwiftUIRecord]) throws -> [ParsedSwiftUINode] {
         var coverage = LayoutCoverage()
         return try parse(records, coverage: &coverage)
     }
     #endif
 
-    private static func parse(_ records: [_ViewDebug.Data], coverage: inout LayoutCoverage) throws -> [ParsedSwiftUINode] {
+    private static func parse(_ records: [SwiftUIRecord], coverage: inout LayoutCoverage) throws -> [ParsedSwiftUINode] {
         let nodes = try records.map { record in
             try read(
                 record,
@@ -600,7 +597,7 @@ private enum SwiftUIParser {
     }
 
     private static func read(
-        _ record: _ViewDebug.Data,
+        _ record: SwiftUIRecord,
         inheritedEnabled: Bool?,
         inheritedSource: SwiftUICallSite?,
         sharedFrame: CGRect?,
@@ -615,23 +612,10 @@ private enum SwiftUIParser {
         #if MOBILEUSE_PERFORMANCE
         coverage.recordCount += 1
         #endif
-        var rawData: [_ViewDebug.Property: Any]?
-        var rawChildren: [_ViewDebug.Data]?
-        for child in Mirror(reflecting: record).children {
-            switch child.label {
-            case "data": rawData = child.value as? [_ViewDebug.Property: Any]
-            case "childData": rawChildren = child.value as? [_ViewDebug.Data]
-            default: break
-            }
-        }
-        guard let data = rawData,
-              let children = rawChildren,
-              let type = data[.type] as? Any.Type else {
-            throw CaptureError(.unsupported, "Unrecognized SwiftUI debug record structure")
-        }
-        guard let value = data[.value] else {
-            throw CaptureError(.unsupported, "SwiftUI debug value unavailable for \(type)")
-        }
+        let data = record.properties
+        let children = record.children
+        let type = record.type
+        let value = record.value
         let environment = data[.environment] as? EnvironmentValues
         guard environment != nil || data[.environment] == nil else {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug environment for \(type)")
@@ -662,7 +646,7 @@ private enum SwiftUIParser {
         let meta = typeMeta(for: type)
         let fields = extractFields(value)
         let draft = DraftNode(
-            identity: SwiftUIIdentity(type: type, data: data),
+            identity: record.identity,
             meta: meta,
             value: value,
             fields: fields,
@@ -718,7 +702,6 @@ private enum SwiftUIParser {
                 transformState: childTransform,
                 coverage: &coverage
             )
-            draft.identity.include(branch.identity)
             draft.children.append(branch)
         }
         if draft.textSizes.isEmpty, draft.children.count == 1 {
@@ -733,7 +716,10 @@ final class SwiftUINodeHandle: SourceLocatedHandle {
     let source: SwiftUICallSite?
     private weak var host: UIView?
 
-    init(host: UIView, source: SwiftUICallSite?) {
+    private let identity: SwiftUIIdentity
+
+    init(host: UIView, identity: SwiftUIIdentity, source: SwiftUICallSite?) {
+        self.identity = identity
         self.source = source
         self.host = host
     }
@@ -744,7 +730,7 @@ final class SwiftUINodeHandle: SourceLocatedHandle {
     }
 
     var isAlive: Bool {
-        host?.window != nil
+        host?.window != nil && identity.isAlive
     }
 
     var target: AnyObject? {
@@ -786,7 +772,7 @@ private final class SwiftUIFreezer {
     private let registry: NodeRegistry
     private let visibility: (CGRect, CGRect) -> NodeVisibility?
     private var hasResolvedLayout = false
-    private var candidates: [SwiftUIIdentity.Key: Int] = [:]
+    private var candidates: [SwiftUIIdentity: Int] = [:]
 
     init(
         host: UIView,
@@ -830,10 +816,10 @@ private final class SwiftUIFreezer {
         try Task.checkCancellation()
         let id = registry.idForCandidate(
             provider: SwiftUIProvider.providerId, host: host,
-            identity: node.identity, witnesses: node.witnesses,
+            identity: node.identity,
             ambiguous: node.identity.map { candidates[$0] != 1 } ?? false
-        ) {
-            SwiftUINodeHandle(host: host, source: node.source)
+        ) { identity in
+            SwiftUINodeHandle(host: host, identity: identity, source: node.source)
         }
         let hidden = state.hidden || node.hiddenForReuse || (node.text != nil && node.frame?.isEmpty == true)
         var ext = node.ext

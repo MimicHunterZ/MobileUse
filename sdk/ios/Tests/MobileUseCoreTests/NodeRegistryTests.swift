@@ -206,33 +206,48 @@ func virtualKeysOutliveHandlesUntilConfirmedRetired() throws {
     #expect(try errorCode(registry, separate, tree([], page: nil)) == .notHittable)
 }
 
+private struct Candidate: NodeCandidate {
+    let key: String
+    weak var owner: DummyNode?
+    var isAlive: Bool { owner != nil }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.key == rhs.key }
+    func hash(into hasher: inout Hasher) { hasher.combine(key) }
+}
+
 @Test
 @MainActor
-func runtimeCandidatesRequireUniqueEvidenceAndLiveWitnesses() throws {
+func runtimeCandidatesRequireUniqueLiveEvidenceInOriginalHost() throws {
     let registry = NodeRegistry()
     let host = DummyNode(1)
-    func register(_ key: String?, _ witnesses: [AnyObject], ambiguous: Bool) -> Int {
-        registry.idForCandidate(provider: "test", host: host, identity: key,
-                                witnesses: witnesses, ambiguous: ambiguous) {
-            DummyHandle(owner: host, key: "candidate")
+    let other = DummyNode(2)
+    func register(_ owner: DummyNode?, in view: DummyNode, ambiguous: Bool) -> Int {
+        registry.idForCandidate(provider: "test", host: view,
+                                identity: owner.map { Candidate(key: "one", owner: $0) },
+                                ambiguous: ambiguous) { candidate in
+            DummyHandle(owner: view, key: candidate.key)
         }
     }
-    var layout: DummyNode? = DummyNode(1)
-    let initial = register("one", [try #require(layout)], ambiguous: false)
-    let unsupported = register(nil, [], ambiguous: false)
+    var evidence: DummyNode? = DummyNode(3)
+    let initial = register(evidence, in: host, ambiguous: false)
+    let unsupported = register(nil, in: host, ambiguous: false)
     registry.beginSnapshot()
-    let a = register("one", [try #require(layout)], ambiguous: true)
-    let b = register("one", [try #require(layout)], ambiguous: true)
+    let copy = register(evidence, in: other, ambiguous: false)
+    #expect(copy != initial)
+    #expect(try errorCode(registry, initial, tree([copy], page: nil)) == .notHittable)
+    registry.beginSnapshot()
+    let a = register(evidence, in: host, ambiguous: true)
+    let b = register(evidence, in: host, ambiguous: true)
     #expect(Set([initial, a, b]).count == 3)
     #expect(try errorCode(registry, unsupported, tree([a, b], page: nil)) == .notHittable)
     #expect(try errorCode(registry, initial, tree([a, b], page: nil)) == .ambiguous)
     #expect(try errorCode(registry, a, tree([a, b], page: nil)) == .ambiguous)
     registry.beginSnapshot()
-    #expect(register("one", [try #require(layout)], ambiguous: false) == initial)
+    #expect(register(evidence, in: host, ambiguous: false) == initial)
     try registry.validate([initial], in: tree([initial], page: nil))
-    layout = nil
+    evidence = nil
     registry.beginSnapshot()
-    let replacement = register("one", [DummyNode(1)], ambiguous: false)
+    let replacement = register(other, in: host, ambiguous: false)
     #expect(initial != replacement)
     #expect(try errorCode(registry, initial, tree([replacement], page: nil)) == .notHittable)
     #expect(try errorCode(registry, a, tree([replacement], page: nil)) == .ambiguous)

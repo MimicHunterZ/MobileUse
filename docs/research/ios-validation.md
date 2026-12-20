@@ -34,7 +34,7 @@ pnpm e2e ios --device "$UDID" --suite startup
 - UIKit 页面加锁后依次执行 `tree`、`find --id save`，再分别按按钮和页面引用执行 `tree @ref`。四次查询各有独立的 `snapshotId` 和 `snapshotPath`。同一按钮沿用原引用，首次采集的文件内容不变。
 - SwiftUI 页面冷启动后，`find Save --exact` 重新采集，核对所有精确匹配的引用，包括两个同名文字节点和无障碍标签为 `Save` 的节点。再用 `find --id save` 定位禁用按钮，执行 `tree @ref --full --format json`，将返回的子树与这次 `tree @ref` 保存的完整 JSON [逐项比对](../../e2e/ios/fixture.ts#L91-L98)。
 
-SDK 默认使用 `SWIFTUI_VIEW_DEBUG=511`，保留宿主预设值。预设为 [`63`](../../e2e/ios/session.e2e.ts#L118-L128) 并冷启动时，`tree` 能列出 `save` 按钮，`locate` 和 `tap` 都返回 `NOT_HITTABLE`，点击回执为 `delivery=not_sent`。
+SDK 默认使用 `SWIFTUI_VIEW_DEBUG=511`，保留宿主预设值。早期依赖绘制项或布局对象时，掩码 `63` 下的按钮可见但无法复核身份。接入 [AttributeGraph](swiftui-attributegraph.md#正式接入验收) 后，预设为 [`63`](../../e2e/ios/session.e2e.ts) 并冷启动，禁用按钮可以按引用展开。可用按钮没有源码标记时 `locate` 返回 `unavailable`，`tap` 返回 `delivery=sent`，静态页差异为空。
 
 下表中的预设值用于在本次验收的运行时上复现采集错误，含义随 SwiftUI 内部实现而变。
 

@@ -29,7 +29,7 @@ let package = Package(
         ),
         .target(
             name: "MobileUseUIKit",
-            dependencies: ["MobileUseCore", "MobileUseProtocol"],
+            dependencies: ["MobileUseCore", "MobileUseProtocol", "MobileUseRuntime"],
             path: "sdk/ios/Sources/MobileUseUIKit"
         ),
         .target(

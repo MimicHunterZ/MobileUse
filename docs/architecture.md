@@ -12,7 +12,7 @@ MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android �
 | 参数、文件与错误 | [CLI 规范](cli.md)、[tree 命令契约](commands/tree.md) |
 | 实时定位、统一选点、设备输入与命中观测 | [UI 操作架构](architecture/ui-input.md)、[三端实验](research/ui-input.md) |
 | 会话内复用引用和操作后差异 | [ADR 0017](adr/0017-session-node-references.md)、[实时节点查询](architecture/live-node-queries.md)、[跨更新识别实验](research/live-target-resolution.md) |
-| SwiftUI 实例跟踪改造（已决策，尚未接入） | [ADR 0018](adr/0018-swiftui-attributegraph-identity.md)、[单次采集原型与实施交接](research/swiftui-attributegraph.md) |
+| SwiftUI 实例跟踪 | [ADR 0018](adr/0018-swiftui-attributegraph-identity.md)、[单次采集与验收](research/swiftui-attributegraph.md) |
 | 方案取舍和实验依据 | [架构决策](adr/)、[Flutter 调研](research/flutter.md)、[快照展示压缩调研](research/tree-output.md)、[iOS 源码定位调研](research/ios-source-location.md) |
 
 ## 1. 进程与职责
@@ -108,7 +108,7 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 | 模块 | 职责 |
 |---|---|
 | `MobileUseProtocol` | 生成的 Swift 协议类型、常量及 JSON 编解码 |
-| `MobileUseRuntime` | ObjC `+load` 自动初始化，在应用入口前启用 SwiftUI 调试记录 |
+| `MobileUseRuntime` | ObjC `+load` 自动初始化、在应用入口前启用 SwiftUI 调试记录、提供 AttributeGraph 迭代器布局与 Swift 调用约定桥接 |
 | `MobileUseCore` | 模拟器 TCP 服务、RPC 会话与超时管理、`NodeRegistry`、跨框架 `NodeProvider` / `NodeAdapter` SPI |
 | `MobileUseUIKit` | UIKit 窗口/页面/控件/无障碍采集、遮挡推断及内置 `SwiftUIProvider` |
 | `MobileUse` | 聚合接入产物，启动模拟器会话并桥接前后台生命周期 |

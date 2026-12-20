@@ -173,7 +173,9 @@ iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk
 
 [SwiftUIProvider](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 作为内置 `NodeProvider` 接入 `UIKitSnapshot`，从已挂载的 `_UIHostingView` 读取调试记录，内部拆分为解析器（`SwiftUIParser` 产出只读 `ParsedSwiftUINode`）、外部挂载表（`SwiftUIMounts`）与冻结器（`SwiftUIFreezer`），按原有层级生成 `origin=swiftui` 的子树，与 UIKit 共用 `NodeRegistry` 编号和屏幕坐标。文字和无障碍标签保留在 `Text` 节点上，标识写入 `testId`。同名文字各自拥有独立引用。
 
-SwiftUI 默认启用调试掩码 `511`，宿主已有设置优先。[身份核对](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIIdentity.swift)在同一宿主中比较每条分支最内层的非空绘制项编号或布局对象，并用弱引用复核布局对象。iOS 16 按钮高亮时会临时增加透明度效果，外层新增的绘制项不改变原内容的编号。缺少证据或候选不唯一时，保留展示节点，按引用查询或操作时报告原因。
+SwiftUI 默认启用调试掩码 `511`，宿主已有设置优先。[采集器](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIAttributeGraph.swift)在主线程持有宿主的 `ViewGraph` 和根子图，按子元素迭代顺序读取 AttributeGraph。每条记录的元类型、主值、附加属性和弱属性均取自同一树元素。无独立调试记录的元素只提升其子节点，顺序不变。动态值在本次读取内复制。缺少必要接口、根子图或解析所需的属性时，整次采集失败，保留上次有效绑定。
+
+[身份核对](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIIdentity.swift)使用实际输出记录的完整弱属性和精确元类型，保留泛型实参。动作归属到外层按钮时，按钮仍用自身记录的身份。每个宿主独立统计候选次数，复核弱属性指向本次主属性且候选唯一后才登记可复用编号。缺证据和同键冲突都保留完整节点，分别分配临时编号。引用的失效与恢复见[实时节点查询](live-node-queries.md#2-让手势读取当前几何)。
 
 采集器根据同一记录中的手势和动作识别按钮，优先将 `click` 归给单子节点链上带标识的节点，其次选择带布局的节点，最后使用动作节点本身。`state.enabled` 取自动作所在的环境。禁用按钮仍有 `click`，继承禁用状态的内部节点也会保留在压缩 YAML 中。
 
@@ -203,7 +205,7 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 | `shared` | 单子节点链共享的布局范围。带动作的节点可保留外层范围，单靠该范围不能推断独立点击区域。手势绑定处另有布局时，通过 [ext.touch.clip](../commands/tree.md#swiftui-路径和手势) 提供实际候选范围 |
 | `none` | 未参与布局且不在单子节点链上的节点，记为空矩形并标记 `hidden`，不参与遮挡注册 |
 
-解析 `_ViewDebug.Data` 时，遇到带有 `transform`（如 `.glassEffect`、`.geometryGroup`、`.drawingGroup`、`.scaleEffect`、`.rotationEffect` 引入的局部坐标空间）的节点，采集器按当前宿主或滚动容器的基准节点组合 `ViewTransform` 链表与待应用平移，将子树局部布局换算回所属宿主或滚动内容坐标系。文字绘制层在宿主或已匹配的滚动视图内按该坐标系查找。SDK 通过对应视图一次换算到屏幕坐标，保留变换后的轴对齐外接矩形。滚动视图启用裁剪时，子节点按滚动视口与祖先裁剪区的交集判断可见性，部分可见节点保留完整边界。标记为隐藏复用的分支和布局为空的文字保留在完整树中，标记为 `hidden`。
+解析 SwiftUI 调试记录时，遇到带有 `transform`（如 `.glassEffect`、`.geometryGroup`、`.drawingGroup`、`.scaleEffect`、`.rotationEffect` 引入的局部坐标空间）的节点，采集器按当前宿主或滚动容器的基准节点组合 `ViewTransform` 链表与待应用平移，将子树局部布局换算回所属宿主或滚动内容坐标系。文字绘制层在宿主或已匹配的滚动视图内按该坐标系查找。SDK 通过对应视图一次换算到屏幕坐标，保留变换后的轴对齐外接矩形。滚动视图启用裁剪时，子节点按滚动视口与祖先裁剪区的交集判断可见性，部分可见节点保留完整边界。标记为隐藏复用的分支和布局为空的文字保留在完整树中，标记为 `hidden`。
 
 缺少调试记录、无法取得启用状态所需的环境、记录格式或字段类型无法解析，或整棵宿主树存在半边布局且从未同时出现位置与尺寸时，整次请求返回 `UNSUPPORTED`。整棵宿主树缺少任何真实布局（`layout` 或 `mount`）时，整次请求返回 `INTERNAL`。失败时不发布部分快照。
 
