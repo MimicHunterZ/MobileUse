@@ -1,0 +1,167 @@
+#if DEBUG
+import Foundation
+#if !MOBILEUSE_SINGLE_MODULE
+import MobileUseProtocol
+#endif
+
+public enum MobileUseEvalBridge {
+    package static let workerThreadName = "io.github.mimichunterz.mobileuse.eval-worker"
+
+    private final class WeakObjects {
+        weak var value: SessionObjects?
+
+        init(_ value: SessionObjects) {
+            self.value = value
+        }
+    }
+
+    private struct BufferSlot {
+        var ptr: UnsafeMutableRawPointer?
+        var capacity = 0
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var nextSessionId = 0
+    nonisolated(unsafe) private static var sessions: [Int: WeakObjects] = [:]
+    nonisolated(unsafe) private static var fallbackObjects = SessionObjects()
+    nonisolated(unsafe) private static var bufferRing = Array(repeating: BufferSlot(), count: 8)
+    nonisolated(unsafe) private static var bufferIndex = 0
+    nonisolated(unsafe) private static var workerInitialized = false
+
+    package static var bridgeModuleName: String {
+        let full = String(reflecting: MobileUseEvalBridge.self)
+        if let dot = full.firstIndex(of: ".") {
+            return String(full[..<dot])
+        }
+        return "MobileUse"
+    }
+
+    package static func register(_ objects: SessionObjects) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+
+        nextSessionId = nextSessionId >= Int(Int32.max) - 1 ? 1 : nextSessionId + 1
+        let id = nextSessionId
+        sessions[id] = WeakObjects(objects)
+        if sessions.count >= 32 {
+            sessions = sessions.filter { $0.value.value != nil }
+        }
+        return id
+    }
+
+    package static func unregister(_ id: Int, _ objects: SessionObjects) {
+        objects.clear()
+        lock.lock()
+        if sessions[id]?.value === objects || sessions[id]?.value == nil {
+            sessions.removeValue(forKey: id)
+        }
+        lock.unlock()
+    }
+
+    package static func ensureWorkerStarted() {
+        lock.lock()
+        if workerInitialized {
+            lock.unlock()
+            return
+        }
+        workerInitialized = true
+        lock.unlock()
+
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            evalWorkerEntryPoint(ready)
+        }
+        thread.name = workerThreadName
+        thread.stackSize = 8 * 1024 * 1024
+        thread.qualityOfService = .userInitiated
+        thread.start()
+        ready.wait()
+    }
+
+    @inline(never)
+    private static func evalWorkerEntryPoint(_ ready: DispatchSemaphore) {
+        ready.signal()
+        while true {
+            Thread.sleep(forTimeInterval: 3600)
+        }
+    }
+
+    public static func object(at address: UInt) -> AnyObject {
+        precondition(address != 0, "Invalid eval target address")
+        return Unmanaged<AnyObject>.fromOpaque(UnsafeRawPointer(bitPattern: address)!).takeUnretainedValue()
+    }
+
+    public static func evaluate<T>(session: Int, _ body: () throws -> T) -> String {
+        do {
+            let result = try body()
+            if result is Void {
+                return encodeSuccess(nil, session: session)
+            }
+            return encodeSuccess(result, session: session)
+        } catch {
+            return encodeFailure(error)
+        }
+    }
+
+    @_disfavoredOverload
+    public static func evaluate(session: Int, _ body: () throws -> Any?) -> String {
+        do {
+            let result = try body()
+            return encodeSuccess(result, session: session)
+        } catch {
+            return encodeFailure(error)
+        }
+    }
+
+    public static func encodeSuccess(_ value: Any?, session: Int) -> String {
+        let objects: SessionObjects = {
+            lock.lock()
+            defer { lock.unlock() }
+            return sessions[session]?.value ?? fallbackObjects
+        }()
+        do {
+            let encoded = EvalEncoder(objects: objects).encode(value)
+            var writer = JsonStreamWriter(capacity: 256)
+            try EvalValue(value: encoded).writeJson(to: &writer)
+            return storeBuffer(tag: "OK", bytes: writer.bytes)
+        } catch {
+            return encodeFailure(error)
+        }
+    }
+
+    public static func encodeFailure(_ error: any Error) -> String {
+        let description = String(reflecting: error)
+        let message = description.isEmpty ? "Evaluation failed" : description
+        return storeBuffer(tag: "ERR", bytes: Array(message.utf8))
+    }
+
+    private static func storeBuffer(tag: String, bytes: [UInt8]) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let slotIndex = bufferIndex
+        bufferIndex = (bufferIndex + 1) % bufferRing.count
+        var slot = bufferRing[slotIndex]
+
+        let count = max(bytes.count, 1)
+        let maxRetainedIdleCapacity = 65_536
+        if slot.ptr == nil || slot.capacity < count || (slot.capacity > maxRetainedIdleCapacity && count <= maxRetainedIdleCapacity) {
+            slot.ptr?.deallocate()
+            let allocSize = max(count, 256)
+            slot.ptr = UnsafeMutableRawPointer.allocate(byteCount: allocSize, alignment: 8)
+            slot.capacity = allocSize
+            bufferRing[slotIndex] = slot
+        }
+        let ptr = slot.ptr!
+        if !bytes.isEmpty {
+            bytes.withUnsafeBytes { raw in
+                if let base = raw.baseAddress {
+                    ptr.copyMemory(from: base, byteCount: bytes.count)
+                }
+            }
+        }
+        let addr = UInt(bitPattern: ptr)
+        return "\(tag):\(addr):\(bytes.count)"
+    }
+}
+#endif

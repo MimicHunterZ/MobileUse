@@ -36,12 +36,50 @@ export const AndroidEvalParamsSchema = Type.Object(
   { $id: "AndroidEvalParams", ...strict },
 );
 export type AndroidEvalParams = Static<typeof AndroidEvalParamsSchema>;
+export const IosEvalResolveParamsSchema = Type.Object(
+  {
+    target: EvalTargetSchema,
+  },
+  { $id: "IosEvalResolveParams", ...strict },
+);
+export type IosEvalResolveParams = Static<typeof IosEvalResolveParamsSchema>;
+export const IosEvalResolveResultSchema = Type.Object(
+  {
+    session: Type.Integer({ minimum: 1, maximum: 0x7fffffff }),
+    bridgeModule: Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }),
+    pinId: Type.Optional(name),
+    address: Type.Optional(Type.String({ pattern: "^0x[1-9a-f][0-9a-f]*$" })),
+  },
+  { $id: "IosEvalResolveResult", ...strict },
+);
+export type IosEvalResolveResult = Static<typeof IosEvalResolveResultSchema>;
+export const IosEvalReleaseParamsSchema = Type.Object(
+  {
+    pinId: name,
+  },
+  { $id: "IosEvalReleaseParams", ...strict },
+);
+export type IosEvalReleaseParams = Static<typeof IosEvalReleaseParamsSchema>;
+export const IosEvalReleaseResultSchema = Type.Object(
+  {
+    released: Type.Boolean(),
+  },
+  { $id: "IosEvalReleaseResult", ...strict },
+);
+export type IosEvalReleaseResult = Static<typeof IosEvalReleaseResultSchema>;
 export const EvalHandleSchema = Type.Object(
   {
     handle: ObjectHandleSchema,
     type: name,
   },
   { $id: "EvalHandle", ...strict },
+);
+export const EvalValueSummarySchema = Type.Object(
+  {
+    type: name,
+    description: Type.String(),
+  },
+  { $id: "EvalValueSummary", ...strict },
 );
 export const EvalValueSchema = Type.Object(
   {

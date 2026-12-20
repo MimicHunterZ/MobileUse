@@ -17,10 +17,14 @@ public enum ProtocolMethods {
     public static let ping = "ping"
     public static let pong = "pong"
     public static let runtimeEval = "runtime.eval"
+    public static let runtimeResolve = "runtime.resolve"
+    public static let runtimeRelease = "runtime.release"
     public static let uiLocate = "ui.locate"
     public static let uiGetTree = "ui.getTree"
     public static let runtimeModule = "runtime"
     public static let runtimeEvalMethod = "eval"
+    public static let runtimeResolveMethod = "resolve"
+    public static let runtimeReleaseMethod = "release"
     public static let uiModule = "ui"
     public static let uiGetTreeMethod = "getTree"
     public static let uiLocateMethod = "locate"
@@ -650,6 +654,55 @@ public struct AndroidEvalParams: Codable, Equatable, Sendable {
     }
 }
 
+public struct IosEvalResolveParams: Codable, Equatable, Sendable {
+    public let target: EvalTarget
+
+    public init(
+        target: EvalTarget
+    ) {
+        self.target = target
+    }
+}
+
+public struct IosEvalResolveResult: Codable, Equatable, Sendable {
+    public let session: Int
+    public let bridgeModule: String
+    public let pinId: String?
+    public let address: String?
+
+    public init(
+        session: Int,
+        bridgeModule: String,
+        pinId: String? = nil,
+        address: String? = nil
+    ) {
+        self.session = session
+        self.bridgeModule = bridgeModule
+        self.pinId = pinId
+        self.address = address
+    }
+}
+
+public struct IosEvalReleaseParams: Codable, Equatable, Sendable {
+    public let pinId: String
+
+    public init(
+        pinId: String
+    ) {
+        self.pinId = pinId
+    }
+}
+
+public struct IosEvalReleaseResult: Codable, Equatable, Sendable {
+    public let released: Bool
+
+    public init(
+        released: Bool
+    ) {
+        self.released = released
+    }
+}
+
 public struct EvalHandle: Codable, Equatable, Sendable {
     public let handle: String
     public let type: String
@@ -663,6 +716,19 @@ public struct EvalHandle: Codable, Equatable, Sendable {
     }
 }
 
+public struct EvalValueSummary: Codable, Equatable, Sendable {
+    public let type: String
+    public let description: String
+
+    public init(
+        type: String,
+        description: String
+    ) {
+        self.type = type
+        self.description = description
+    }
+}
+
 public struct EvalValue: Codable, Equatable, Sendable {
     public let value: JsonValue
 
@@ -670,6 +736,12 @@ public struct EvalValue: Codable, Equatable, Sendable {
         value: JsonValue
     ) {
         self.value = value
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"value":"#)
+        try writer.jsonValue(self.value)
+        writer.byte(0x7D)
     }
 }
 

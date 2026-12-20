@@ -42,5 +42,23 @@ public enum MobileUseUIKit {
     static var registeredAdapters: [any NodeAdapter] {
         adapters
     }
+
+    @MainActor
+    static func adapter(for candidate: AnyObject) -> (any NodeAdapter)? {
+        findAdapter(for: candidate, in: adapters)
+    }
+
+    @MainActor
+    static func findAdapter(for candidate: AnyObject, in adapters: [any NodeAdapter]) -> (any NodeAdapter)? {
+        guard !adapters.isEmpty else { return nil }
+        var current: AnyClass? = type(of: candidate)
+        while let cls = current {
+            if let exact = adapters.first(where: { $0.targetType == cls }) {
+                return exact
+            }
+            current = class_getSuperclass(cls)
+        }
+        return adapters.first { $0.matches(candidate) }
+    }
     #endif
 }

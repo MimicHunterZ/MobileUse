@@ -19,10 +19,14 @@ public object ProtocolMethods {
     public const val PING: String = "ping"
     public const val PONG: String = "pong"
     public const val RUNTIME_EVAL: String = "runtime.eval"
+    public const val RUNTIME_RESOLVE: String = "runtime.resolve"
+    public const val RUNTIME_RELEASE: String = "runtime.release"
     public const val UI_LOCATE: String = "ui.locate"
     public const val UI_GET_TREE: String = "ui.getTree"
     public const val RUNTIME_MODULE: String = "runtime"
     public const val RUNTIME_EVAL_METHOD: String = "eval"
+    public const val RUNTIME_RESOLVE_METHOD: String = "resolve"
+    public const val RUNTIME_RELEASE_METHOD: String = "release"
     public const val UI_MODULE: String = "ui"
     public const val UI_GET_TREE_METHOD: String = "getTree"
     public const val UI_LOCATE_METHOD: String = "locate"
@@ -779,6 +783,91 @@ public data class AndroidEvalParams(
     }
 }
 
+public data class IosEvalResolveParams(
+    public val target: EvalTarget
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["target"] = target.toJson()
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): IosEvalResolveParams {
+            val obj = JsonCodec.asObject(value, "IosEvalResolveParams")
+            return IosEvalResolveParams(
+                target = EvalTarget.fromJson(obj.require("target", "IosEvalResolveParams"))
+            )
+        }
+    }
+}
+
+public data class IosEvalResolveResult(
+    public val session: Int,
+    public val bridgeModule: String,
+    public val pinId: String? = null,
+    public val address: String? = null
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["session"] = JsonNumber.of(session)
+        map["bridgeModule"] = JsonString(bridgeModule)
+        pinId?.let { map["pinId"] = JsonString(it) }
+        address?.let { map["address"] = JsonString(it) }
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): IosEvalResolveResult {
+            val obj = JsonCodec.asObject(value, "IosEvalResolveResult")
+            return IosEvalResolveResult(
+                session = JsonCodec.asInt(obj.require("session", "IosEvalResolveResult"), "IosEvalResolveResult.session"),
+                bridgeModule = JsonCodec.asString(obj.require("bridgeModule", "IosEvalResolveResult"), "IosEvalResolveResult.bridgeModule"),
+                pinId = obj.entries["pinId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "IosEvalResolveResult.pinId") },
+                address = obj.entries["address"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "IosEvalResolveResult.address") }
+            )
+        }
+    }
+}
+
+public data class IosEvalReleaseParams(
+    public val pinId: String
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["pinId"] = JsonString(pinId)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): IosEvalReleaseParams {
+            val obj = JsonCodec.asObject(value, "IosEvalReleaseParams")
+            return IosEvalReleaseParams(
+                pinId = JsonCodec.asString(obj.require("pinId", "IosEvalReleaseParams"), "IosEvalReleaseParams.pinId")
+            )
+        }
+    }
+}
+
+public data class IosEvalReleaseResult(
+    public val released: Boolean
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["released"] = JsonBool(released)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): IosEvalReleaseResult {
+            val obj = JsonCodec.asObject(value, "IosEvalReleaseResult")
+            return IosEvalReleaseResult(
+                released = JsonCodec.asBoolean(obj.require("released", "IosEvalReleaseResult"), "IosEvalReleaseResult.released")
+            )
+        }
+    }
+}
+
 public data class EvalHandle(
     public val handle: String,
     public val type: String
@@ -801,6 +890,28 @@ public data class EvalHandle(
     }
 }
 
+public data class EvalValueSummary(
+    public val type: String,
+    public val description: String
+) {
+    public fun toJson(): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["type"] = JsonString(type)
+        map["description"] = JsonString(description)
+        return JsonObject(map)
+    }
+
+    public companion object {
+        public fun fromJson(value: JsonValue): EvalValueSummary {
+            val obj = JsonCodec.asObject(value, "EvalValueSummary")
+            return EvalValueSummary(
+                type = JsonCodec.asString(obj.require("type", "EvalValueSummary"), "EvalValueSummary.type"),
+                description = JsonCodec.asString(obj.require("description", "EvalValueSummary"), "EvalValueSummary.description")
+            )
+        }
+    }
+}
+
 public data class EvalValue(
     public val value: JsonValue
 ) {
@@ -808,6 +919,12 @@ public data class EvalValue(
         val map = LinkedHashMap<String, JsonValue>()
         map["value"] = value
         return JsonObject(map)
+    }
+
+    public fun writeJson(writer: JsonStreamWriter) {
+        writer.raw("{\"value\":")
+        writer.jsonValue(this.value)
+        writer.byte(0x7D)
     }
 
     public companion object {

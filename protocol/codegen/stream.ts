@@ -1,6 +1,6 @@
 import type { FieldDef, FieldType, ObjectDef, TypeDef } from "./ir.ts";
 
-export const STREAM_ENCODE_ROOTS = ["UiGetTreeResult"] as const;
+export const STREAM_ENCODE_ROOTS = ["UiGetTreeResult", "EvalValue"] as const;
 
 export interface StreamContext {
   byName: Map<string, TypeDef>;

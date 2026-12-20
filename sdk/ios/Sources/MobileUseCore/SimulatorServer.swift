@@ -24,9 +24,20 @@ package final class SimulatorServer: @unchecked Sendable {
         sdk: SdkInfo, app: AppInfo, device: DeviceInfo, screen: ScreenInfo,
         onReady: @Sendable @escaping (UInt16) -> Void
     ) {
-        let modules = getTree == nil ? [] : [ModuleDescriptor(
-            name: ProtocolMethods.uiModule, version: 1, methods: [ProtocolMethods.uiGetTreeMethod, ProtocolMethods.uiLocateMethod]
-        )]
+        MobileUseEvalBridge.ensureWorkerStarted()
+        let runtime = ModuleDescriptor(
+            name: ProtocolMethods.runtimeModule,
+            version: 1,
+            methods: [ProtocolMethods.runtimeResolveMethod, ProtocolMethods.runtimeReleaseMethod]
+        )
+        let modules = getTree == nil ? [runtime] : [
+            ModuleDescriptor(
+                name: ProtocolMethods.uiModule,
+                version: 1,
+                methods: [ProtocolMethods.uiGetTreeMethod, ProtocolMethods.uiLocateMethod]
+            ),
+            runtime,
+        ]
         queue.async {
             if !self.foreground {
                 self.foreground = true
@@ -63,7 +74,7 @@ package final class SimulatorServer: @unchecked Sendable {
             self.keyboard = nil
             self.listener?.cancel()
             self.listener = nil
-            self.session?.connection.cancel()
+            self.session?.close()
             self.session = nil
         }
     }
@@ -97,14 +108,14 @@ package final class SimulatorServer: @unchecked Sendable {
                     connection.cancel()
                     return
                 }
-                self.session?.connection.cancel()
+                self.session?.close()
                 let session = SimulatorSession(connection: connection, queue: self.queue, getTree: self.getTree)
                 self.session = session
                 connection.stateUpdateHandler = { [weak self, weak connection] state in
                     guard let self, let connection, self.session?.connection === connection else { return }
                     switch state {
                     case .cancelled, .failed, .waiting:
-                        connection.cancel()
+                        self.session?.close()
                         self.session = nil
                     default:
                         break

@@ -211,22 +211,32 @@ private final class InputFrame: NSObject {
 @MainActor
 private final class AdapterChildHandle: NodeHandle {
     private weak var host: AnyObject?
+    private weak var parent: AnyObject?
     private weak var child: AnyObject?
 
-    init(host: AnyObject, child: AnyObject) {
+    init(host: AnyObject, parent: AnyObject, child: AnyObject) {
         self.host = host
+        self.parent = parent
         self.child = child
     }
 
     var isAlive: Bool {
-        if let view = host as? UIView {
-            return view.window != nil && child != nil
+        guard let host, let parent, let child else { return false }
+        if let view = host as? UIView, view.window == nil {
+            return false
         }
-        return host != nil && child != nil
+        guard let adapter = MobileUseUIKit.adapter(for: parent) else {
+            return false
+        }
+        return adapter.childrenAny(of: parent)?.contains(where: { $0 === child }) == true
     }
 
     var target: AnyObject? {
         child
+    }
+
+    var evalTarget: AnyObject? {
+        isAlive ? child : nil
     }
 }
 
@@ -509,6 +519,7 @@ final class SnapshotReader {
                 } else if let virtualNode = try snapshotAdapterChild(
                     child,
                     host: object,
+                    parent: object,
                     hostFrame: frame,
                     traversal: childTraversal
                 ) {
@@ -595,13 +606,14 @@ final class SnapshotReader {
     private func snapshotAdapterChild(
         _ child: AnyObject,
         host: NSObject,
+        parent: AnyObject,
         hostFrame: CGRect,
         traversal: TraversalContext
     ) throws -> RawNode? {
         try Task.checkCancellation()
         guard ctx.isActive() else { return nil }
         let id = ctx.registry.idForAdapterChild(host: host, child: child) {
-            AdapterChildHandle(host: host, child: child)
+            AdapterChildHandle(host: host, parent: parent, child: child)
         }
         let builder = NodeMetadataBuilder()
         let adapter = findAdapter(for: child)
@@ -612,6 +624,7 @@ final class SnapshotReader {
                 if let node = try snapshotAdapterChild(
                     grandChild,
                     host: host,
+                    parent: child,
                     hostFrame: hostFrame,
                     traversal: traversal
                 ) {
@@ -644,15 +657,7 @@ final class SnapshotReader {
     }
 
     private func findAdapter(for candidate: AnyObject) -> (any NodeAdapter)? {
-        guard !adapters.isEmpty else { return nil }
-        var current: AnyClass? = type(of: candidate)
-        while let cls = current {
-            if let exact = adapters.first(where: { $0.targetType == cls }) {
-                return exact
-            }
-            current = class_getSuperclass(cls)
-        }
-        return adapters.first { $0.matches(candidate) }
+        MobileUseUIKit.findAdapter(for: candidate, in: adapters)
     }
 }
 

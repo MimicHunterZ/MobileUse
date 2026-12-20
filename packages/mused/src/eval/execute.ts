@@ -12,6 +12,7 @@ import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
 import type { AppLink } from "../session/app-link.ts";
 import type { Registry } from "../session/registry.ts";
+import { executeIosEval } from "./ios.ts";
 import { compileKotlin } from "./kotlin.ts";
 
 export async function executeEval(
@@ -38,6 +39,32 @@ export async function executeEval(
       await link.scanApps(deviceId, active);
       active.throwIfAborted();
       const app = registry.resolveApp(deviceId, params.app);
+      const { target, thread } = params;
+      if (app.hello.sdk.platform === "ios") {
+        const hasIosRuntime = app.hello.modules.some(
+          (m) =>
+            m.name === SdkModule.RUNTIME.NAME &&
+            m.methods.includes(SdkModule.RUNTIME.RESOLVE) &&
+            m.methods.includes(SdkModule.RUNTIME.RELEASE),
+        );
+        if (!hasIosRuntime) {
+          throw new RpcProtocolError("UNSUPPORTED", "iOS Debug SDK with eval support required");
+        }
+        const response = await executeIosEval({
+          deviceId,
+          app,
+          registry,
+          link,
+          params,
+          deadline,
+          active,
+          timeoutError: timeout,
+          onSent: () => {
+            sent = true;
+          },
+        });
+        return { ...(target && { target }), thread, value: response.value };
+      }
       if (
         app.hello.sdk.platform !== "android" ||
         !app.hello.modules.some(
@@ -46,7 +73,6 @@ export async function executeEval(
       )
         throw new RpcProtocolError("UNSUPPORTED", "Android Debug SDK with eval support required");
       const compiling = AbortSignal.any([active, app.connection.closedSignal]);
-      const { target, thread } = params;
       const node = target?.startsWith("@")
         ? registry.snapshotStore(app).locateTarget(app.connection, Number(target.slice(1)))
         : undefined;
@@ -92,6 +118,14 @@ export async function executeEval(
         throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK eval error receipt", {
           execution: "unknown",
         });
+    }
+    if (
+      !active.aborted &&
+      error instanceof RpcProtocolError &&
+      !(error instanceof RpcRemoteError) &&
+      matchesEvalError(error.code, error.data)
+    ) {
+      throw error;
     }
     const cause = active.aborted ? active.reason : error;
     const data = { execution: sent ? "unknown" : "not_started" } satisfies EvalErrorData;

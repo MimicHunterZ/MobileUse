@@ -80,13 +80,18 @@ private func start(_ server: SimulatorServer, hello: SessionHelloParams) async t
 
 @Test(.timeLimit(.minutes(1)))
 func simulatorSession() async throws {
+    let runtimeModule = ModuleDescriptor(
+        name: ProtocolMethods.runtimeModule,
+        version: 1,
+        methods: [ProtocolMethods.runtimeResolveMethod, ProtocolMethods.runtimeReleaseMethod]
+    )
     let hello = SessionHelloParams(
         protocol: ProtocolConstants.protocolVersion,
         sdk: SdkInfo(version: "1", platform: .ios),
         app: AppInfo(id: "test", name: "Test", version: "1", pid: Int(getpid())),
         device: DeviceInfo(osVersion: "16", model: "Simulator", simulatorUdid: UUID().uuidString),
         screen: ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0),
-        modules: [], foreground: true
+        modules: [runtimeModule], foreground: true
     )
     let occupied = SimulatorServer(ports: 49152...65535, getTree: nil)
     defer { occupied.stop() }
@@ -217,7 +222,12 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     let methods = announced.modules.flatMap { module in
         module.methods.map { "\(module.name).\($0)" }
     }
-    try #require(methods == [ProtocolMethods.uiGetTree, ProtocolMethods.uiLocate])
+    try #require(methods == [
+        ProtocolMethods.uiGetTree,
+        ProtocolMethods.uiLocate,
+        ProtocolMethods.runtimeResolve,
+        ProtocolMethods.runtimeRelease,
+    ])
     let method = try #require(methods.first)
 
     let welcome = try welcomeFrame()

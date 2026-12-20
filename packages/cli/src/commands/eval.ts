@@ -69,11 +69,11 @@ export async function parseEval(args: CommandArgs, startedAt: number): Promise<E
       code = new TextDecoder("utf-8", { fatal: true }).decode(await readSource(file, signal));
     } catch (error) {
       if (signal.aborted) throw new RpcProtocolError("TIMEOUT", "Eval deadline exceeded");
-      throw new RpcProtocolError("INVALID_ARGS", `Cannot read Kotlin file ${file}: ${error}`);
+      throw new RpcProtocolError("INVALID_ARGS", `Cannot read source file ${file}: ${error}`);
     }
   }
   remainingTime(deadlineMs);
-  if (!code?.trim()) throw new RpcProtocolError("INVALID_ARGS", "Empty Kotlin snippet");
+  if (!code?.trim()) throw new RpcProtocolError("INVALID_ARGS", "Empty code snippet");
   return {
     ...snapshotTarget(args),
     ...(target && { target }),

@@ -18,6 +18,7 @@ pnpm e2e android --suite touch --test 'Compose tap'
 pnpm e2e android --suite forwards
 pnpm e2e android --suite eval
 pnpm e2e ios --case gestures
+pnpm e2e ios --suite eval
 pnpm e2e ios --suite swiftui-tap
 pnpm e2e flutter --platform ios --suite input
 pnpm e2e flutter --platform android --case groups

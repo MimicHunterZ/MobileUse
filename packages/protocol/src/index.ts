@@ -16,6 +16,10 @@ import {
   InputErrorDataSchema,
   type InputParams,
   type InputResult,
+  type IosEvalReleaseResult,
+  IosEvalReleaseResultSchema,
+  type IosEvalResolveResult,
+  IosEvalResolveResultSchema,
   type JsonValue,
   type RawNode,
   type RpcCancel,
@@ -114,6 +118,20 @@ const evalValue = compileMessage(EvalValueSchema);
 
 export function isEvalValue(value: unknown): value is EvalValue {
   return evalValue.Check(value);
+}
+
+export function isIosEvalResolveResult(
+  bound: boolean,
+  value: unknown,
+): value is IosEvalResolveResult {
+  if (!checkSchema<IosEvalResolveResult>(IosEvalResolveResultSchema, value)) return false;
+  return bound
+    ? value.pinId !== undefined && value.address !== undefined
+    : value.pinId === undefined && value.address === undefined;
+}
+
+export function isIosEvalReleaseResult(value: unknown): value is IosEvalReleaseResult {
+  return checkSchema<IosEvalReleaseResult>(IosEvalReleaseResultSchema, value);
 }
 
 export function matchesEvalError(code: ErrorCode, data: unknown): data is EvalErrorData {

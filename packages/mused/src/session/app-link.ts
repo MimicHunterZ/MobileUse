@@ -96,6 +96,7 @@ export class AppLink {
   private readonly initialDevicesTimeoutMs: number;
 
   private readonly pending = new Set<RpcConnection>();
+  private readonly heartbeatSuspensions = new Map<RpcConnection, number>();
   private deviceWatch?: DeviceWatch;
   private watchedDevices: DiscoveredDevice[] = [];
   private bootedSimulators: DiscoveredDevice[] = [];
@@ -165,6 +166,31 @@ export class AppLink {
 
   public scanInputApps(deviceId: string, signal: AbortSignal): Promise<void> {
     return waitForDiscovery(signal, () => this.discoverInputApps(deviceId));
+  }
+
+  public suspendHeartbeat(app: ConnectedApp): () => void {
+    const rpc = app.connection;
+    const next = (this.heartbeatSuspensions.get(rpc) ?? 0) + 1;
+    this.heartbeatSuspensions.set(rpc, next);
+    rpc.setHeartbeat(undefined);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      const remaining = (this.heartbeatSuspensions.get(rpc) ?? 1) - 1;
+      if (remaining > 0) {
+        this.heartbeatSuspensions.set(rpc, remaining);
+        return;
+      }
+      this.heartbeatSuspensions.delete(rpc);
+      if (!rpc.isClosed) {
+        rpc.setHeartbeat(
+          app.foreground
+            ? { intervalMs: this.heartbeatIntervalMs, timeoutMs: this.heartbeatTimeoutMs }
+            : undefined,
+        );
+      }
+    };
   }
 
   private async discoverApps(deviceId: string | undefined): Promise<void> {
@@ -261,6 +287,7 @@ export class AppLink {
       rpc = new RpcConnection(socket, {
         heartbeat,
         onClose: () => {
+          if (rpc) this.heartbeatSuspensions.delete(rpc);
           if (registered) this.registry.unregisterApp(socketKey);
         },
       });
@@ -303,7 +330,8 @@ export class AppLink {
           app.foreground = params.foreground;
           if (!app.foreground) app.keyboard = undefined;
           // Suspended apps cannot answer pings. Transport closure still ends the session.
-          app.connection.setHeartbeat(app.foreground ? heartbeat : undefined);
+          const paused = (this.heartbeatSuspensions.get(app.connection) ?? 0) > 0;
+          app.connection.setHeartbeat(!paused && app.foreground ? heartbeat : undefined);
           return;
         }
         if (method !== SdkMethod.SESSION_KEYBOARD) return;

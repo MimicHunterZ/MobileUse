@@ -7,6 +7,11 @@ import MobileUseProtocol
 public protocol NodeHandle: AnyObject {
     var isAlive: Bool { get }
     var target: AnyObject? { get }
+    var evalTarget: AnyObject? { get }
+}
+
+public extension NodeHandle {
+    var evalTarget: AnyObject? { nil }
 }
 
 package protocol NodeCandidate: Hashable {

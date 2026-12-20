@@ -5,7 +5,13 @@ import {
   classifyRpcMessage,
   DaemonMethod,
   EvalValueSchema,
+  IosEvalReleaseParamsSchema,
+  IosEvalReleaseResultSchema,
+  IosEvalResolveParamsSchema,
+  IosEvalResolveResultSchema,
   isEvalValue,
+  isIosEvalReleaseResult,
+  isIosEvalResolveResult,
   isRpcMessage,
   isUiGetTreeResult,
   isUiLocateResult,
@@ -285,9 +291,37 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     type Schema = Parameters<typeof checkSchema>[0];
     const requests = {
       [SdkMethod.RUNTIME_EVAL]: { params: AndroidEvalParamsSchema, result: EvalValueSchema },
+      [SdkMethod.RUNTIME_RESOLVE]: {
+        params: IosEvalResolveParamsSchema,
+        result: IosEvalResolveResultSchema,
+      },
+      [SdkMethod.RUNTIME_RELEASE]: {
+        params: IosEvalReleaseParamsSchema,
+        result: IosEvalReleaseResultSchema,
+      },
       [SdkMethod.UI_LOCATE]: { params: UiLocateParamsSchema, result: UiLocateResultSchema },
       [SdkMethod.UI_GET_TREE]: { params: UiGetTreeParamsSchema, result: UiGetTreeResultSchema },
     } satisfies Record<RequestMethod, { params: Schema; result: Schema }>;
+
+    expect(isIosEvalResolveResult(false, { session: 1, bridgeModule: "MobileUseCore" })).toBe(true);
+    expect(isIosEvalResolveResult(true, { session: 1, bridgeModule: "MobileUseCore" })).toBe(false);
+    expect(
+      isIosEvalResolveResult(true, {
+        session: 1,
+        bridgeModule: "MobileUseCore",
+        pinId: "p1",
+        address: "0x600001234560",
+      }),
+    ).toBe(true);
+    expect(
+      isIosEvalResolveResult(true, {
+        session: 1,
+        bridgeModule: "Invalid-Module",
+        pinId: "p1",
+        address: "0x600001234560",
+      }),
+    ).toBe(false);
+    expect(isIosEvalReleaseResult({ released: true })).toBe(true);
 
     const moduleMethods = Object.values(SdkModule).flatMap(({ NAME, ...rest }) =>
       Object.values(rest).map((method) => `${NAME}.${method}`),
