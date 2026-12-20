@@ -7,7 +7,7 @@ import {
   RawNodeSchema,
 } from "../../../protocol/schema/index.ts";
 
-function compile(schema: TSchema) {
+function compile<T extends TSchema>(schema: T) {
   const copy = CloneType(schema);
   function replace(item: TSchema) {
     if (item[Kind] === "This" && item.$ref === copy.$id) {
@@ -48,9 +48,6 @@ function register(schema: TSchema, children: (node: object) => unknown[]) {
 }
 
 register(JsonValueSchema, (node) => (Array.isArray(node) ? node : Object.values(node)));
-for (const schema of [RawNodeSchema, PageNodeSchema]) {
-  register(schema, (node: { children?: unknown[] }) => node.children ?? []);
-}
 
 export function gestureChildren(node: { kind?: string; children?: unknown[] }): unknown[] {
   switch (node.kind) {
@@ -64,5 +61,9 @@ export function gestureChildren(node: { kind?: string; children?: unknown[] }): 
 }
 
 export const gestureNode = register(GestureBindingSchema.properties.tree, gestureChildren);
+
+for (const schema of [RawNodeSchema, PageNodeSchema]) {
+  register(schema, (node: { children?: unknown[] }) => node.children ?? []);
+}
 
 export { compile as compileMessage };

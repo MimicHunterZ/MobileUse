@@ -8,7 +8,7 @@
   },
   "scripts": {
     "codegen": "node codegen/generate.ts",
-    "codegen:check": "node codegen/generate.ts --check",
+    "codegen:check": "node codegen/generate.ts --check && node ../scripts/check-protocol-serialization.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

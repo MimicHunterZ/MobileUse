@@ -51,6 +51,7 @@ export interface ObjectPlan {
   kind: "object";
   name: string;
   fields: FieldPlan[];
+  mutable?: boolean;
   literalFields: FieldPlan[];
   nonLiteralFields: FieldPlan[];
   stream?: StreamPlan;
@@ -62,9 +63,15 @@ export interface ShapeUnionPlan {
   variants: { memberName: string; checks: { key: string; present: boolean }[] }[];
 }
 
+export interface RpcSuccessEnvelopePlan {
+  idField: string;
+  resultField: string;
+}
+
 export interface GenerationPlan {
   types: (StringEnumDef | ObjectPlan | DiscriminatedUnionDef | ShapeUnionPlan)[];
   streamable: ReadonlySet<string>;
+  rpcSuccessEnvelope?: RpcSuccessEnvelopePlan;
 }
 
 function planValue(type: FieldType, context: StreamContext): StreamValue {
@@ -121,6 +128,7 @@ function planObject(def: ObjectDef, context: StreamContext): ObjectPlan {
   return {
     kind: def.kind,
     name: def.name,
+    mutable: def.mutable,
     fields,
     literalFields: fields.filter((f) => f.literalString !== undefined),
     nonLiteralFields: fields.filter((f) => f.literalString === undefined),
@@ -142,6 +150,21 @@ function planShapeUnion(def: ShapeUnionDef): ShapeUnionPlan {
   };
 }
 
+function planRpcSuccessEnvelope(defs: readonly TypeDef[]): RpcSuccessEnvelopePlan | undefined {
+  const def = defs.find(
+    (entry): entry is ObjectDef => entry.kind === "object" && entry.name === "RpcSuccessResponse",
+  );
+  if (!def) return undefined;
+  const idField = def.fields.find((f) => f.type.kind === "string");
+  const resultField = def.fields.find((f) => f.type.kind === "jsonValue");
+  if (!idField || !resultField || def.fields.length !== 2) {
+    throw new Error(
+      "RpcSuccessResponse must have exactly one string id field and one jsonValue result field",
+    );
+  }
+  return { idField: idField.name, resultField: resultField.name };
+}
+
 export function buildGenerationPlan(
   defs: readonly TypeDef[],
   roots: readonly string[],
@@ -149,6 +172,7 @@ export function buildGenerationPlan(
   const context = buildStreamContext(defs, roots);
   return {
     streamable: context.streamable,
+    rpcSuccessEnvelope: planRpcSuccessEnvelope(defs),
     types: defs.map((def) => {
       if (def.kind === "object") return planObject(def, context);
       if (def.kind === "shapeUnion") return planShapeUnion(def);

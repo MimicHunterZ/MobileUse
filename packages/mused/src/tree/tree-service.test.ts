@@ -690,23 +690,21 @@ describe("snapshot grouping and compact text", () => {
         id: 2,
         simpleName: "Target",
         actions: ["swipe", "longPressDrag", "pinch", "rotate"],
-        ext: {
-          actionParams: {
-            swipe: { direction: "left" },
-            longPressDrag: { minimumDurationMs: 500, minimumDistance: 24 },
-          },
-          gesture: { priority: "default", tree: { kind: "pinch", minimumScaleDelta: 0.1 } },
+        actionParams: {
+          swipe: { direction: "left" },
+          longPressDrag: { minimumDurationMs: 500, minimumDistance: 24 },
         },
+        gesture: { priority: "default", tree: { kind: "pinch", minimumScaleDelta: 0.1 } },
       }),
       makeNode({
         id: 3,
         simpleName: "Independent",
-        ext: { gesture: { priority: "default", tree: { kind: "unknown" } } },
+        gesture: { priority: "default", tree: { kind: "unknown" } },
       }),
       makeNode({
         id: 4,
         simpleName: "Internal",
-        ext: { gesture: { priority: "default", tree: { kind: "physicalButtonPress" } } },
+        gesture: { priority: "default", tree: { kind: "physicalButtonPress" } },
       }),
     );
     const text = serializeTreeText("snap", raw);
@@ -731,20 +729,16 @@ describe("snapshot grouping and compact text", () => {
         id: 2,
         simpleName: "Item",
         actions: ["drag", "swipe", "longClick", "pinch"],
-        ext: {
-          actionParams: {
-            drag: { axis: "horizontal" },
-          },
+        actionParams: {
+          drag: { axis: "horizontal" },
         },
       }),
       makeNode({
         id: 3,
         simpleName: "Item",
         actions: ["drag", "swipe", "longClick", "pinch"],
-        ext: {
-          actionParams: {
-            drag: { axis: "vertical" },
-          },
+        actionParams: {
+          drag: { axis: "vertical" },
         },
       }),
     );
@@ -766,15 +760,13 @@ describe("snapshot grouping and compact text", () => {
               id: 2,
               simpleName: "Card",
               actions: ["drag", "longPressDrag"],
-              ext: {
-                gesture: {
-                  priority: "default",
-                  tree: { kind: "drag", minimumDistance: 10 },
-                },
-                actionParams: {
-                  drag: { axis: "horizontal", minimumDistance: 10 },
-                  longPressDrag: { minimumDurationMs: 500, minimumDistance: 12 },
-                },
+              gesture: {
+                priority: "default",
+                tree: { kind: "drag", minimumDistance: 10 },
+              },
+              actionParams: {
+                drag: { axis: "horizontal", minimumDistance: 10 },
+                longPressDrag: { minimumDurationMs: 500, minimumDistance: 12 },
               },
             }),
           ],
@@ -782,11 +774,11 @@ describe("snapshot grouping and compact text", () => {
       ],
     });
     const json = serializeTreeJson("snap", raw);
-    expect(json.tree[0]?.children?.[0]?.ext?.actionParams).toEqual({
+    expect(json.tree[0]?.children?.[0]?.actionParams).toEqual({
       drag: { axis: "horizontal", minimumDistance: 30 },
       longPressDrag: { minimumDurationMs: 500, minimumDistance: 36 },
     });
-    expect(json.tree[0]?.children?.[0]?.ext?.gesture).toEqual({
+    expect(json.tree[0]?.children?.[0]?.gesture).toEqual({
       priority: "default",
       tree: { kind: "drag", minimumDistance: 30 },
     });
@@ -962,7 +954,7 @@ describe("snapshot grouping and compact text", () => {
       makeNode({
         id: 2,
         simpleName: "Host",
-        ext: { gesture: { priority: "default", tree: { kind: "physicalButtonPress" } } },
+        gesture: { priority: "default", tree: { kind: "physicalButtonPress" } },
         children: [makeNode({ id: 3, simpleName: "Content", actions: ["click"] })],
       }),
       makeNode({ id: 4, simpleName: "Hidden", visibility: { kind: "hidden" } }),
@@ -988,7 +980,7 @@ describe("snapshot grouping and compact text", () => {
       makeNode({
         id: 6,
         simpleName: "Binding",
-        ext: { gesture: { priority: "default", tree: { kind: "tap", count: 2 } } },
+        gesture: { priority: "default", tree: { kind: "tap", count: 2 } },
       }),
       makeNode({ id: 7, simpleName: "List", state: { enabled: true, scrollable: true } }),
       makeNode({

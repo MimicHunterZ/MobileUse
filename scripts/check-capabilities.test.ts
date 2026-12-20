@@ -32,6 +32,7 @@ for (const language of ["kotlin", "swift", "dart"] as const) {
       ],
       dart: [
         "if (w.runtimeType.toString() == 'Button') add('click');",
+        "if (w.runtimeType.toString() == 'Button') add(wire.NodeActionKind.click);",
         "if(widget.runtimeType.toString().contains('TextField')) actions.add('setText');",
         "final name = w.runtimeType.toString(); if(name == 'Toggle') state['checked'] = true;",
         "final String name = w.runtimeType.toString(); if(name == 'Toggle') state['checked'] = true;",

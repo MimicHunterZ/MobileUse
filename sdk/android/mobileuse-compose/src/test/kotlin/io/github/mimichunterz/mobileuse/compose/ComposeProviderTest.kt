@@ -4,7 +4,6 @@ import androidx.compose.ui.semantics.AccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import io.github.mimichunterz.mobileuse.core.RectPx
-import io.github.mimichunterz.mobileuse.protocol.ACTION_PARAMS_EXT_KEY
 import io.github.mimichunterz.mobileuse.protocol.ActionParams
 import io.github.mimichunterz.mobileuse.protocol.DragActionParams
 import io.github.mimichunterz.mobileuse.protocol.DragAxis
@@ -50,16 +49,16 @@ class ComposeProviderTest {
 
     @Test
     fun encodesTypedDragAxisActionParams() {
-        assertNull(ModifierActions.Empty.copy(drag = true).extensions())
-        val horizontal = ModifierActions.Empty.copy(drag = true, axis = DragAxis.HORIZONTAL).extensions()
+        assertNull(ModifierActions.Empty.copy(drag = true).actionParams())
+        val horizontal = ModifierActions.Empty.copy(drag = true, axis = DragAxis.HORIZONTAL).actionParams()
         assertEquals(
-            mapOf(ACTION_PARAMS_EXT_KEY to ActionParams(drag = DragActionParams(axis = DragAxis.HORIZONTAL)).toJson()),
+            ActionParams(drag = DragActionParams(axis = DragAxis.HORIZONTAL)),
             horizontal,
         )
-        val vertical = ModifierActions.Empty.copy(drag = true, axis = DragAxis.VERTICAL).extensions()
+        val vertical = ModifierActions.Empty.copy(drag = true, axis = DragAxis.VERTICAL).actionParams()
         assertEquals(
             ActionParams(drag = DragActionParams(axis = DragAxis.VERTICAL)),
-            ActionParams.fromJson(vertical!!.getValue(ACTION_PARAMS_EXT_KEY)),
+            vertical,
         )
     }
 }

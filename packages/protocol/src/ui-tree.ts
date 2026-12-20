@@ -1,7 +1,7 @@
 import type { TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import {
-  NodeExtensionsSchema,
+  NodeMetadataSchema,
   type RawNode,
   type UiGetTreeResult,
   UiGetTreeResultSchema,
@@ -9,10 +9,10 @@ import {
 import { compileMessage, gestureChildren, gestureNode } from "./recursive-check.ts";
 
 const result = compileMessage(UiGetTreeResultSchema);
-const extensions = compileMessage(NodeExtensionsSchema);
+const metadata = compileMessage(NodeMetadataSchema);
 
 export function validDiffFields(fields: Record<string, unknown>): boolean {
-  const { parent, visibility, ext } = fields;
+  const { parent, visibility } = fields;
   if (typeof parent === "string" && !Number.isSafeInteger(Number(parent.slice(1)))) return false;
   if (
     visibility &&
@@ -21,9 +21,7 @@ export function validDiffFields(fields: Record<string, unknown>): boolean {
     !validId(visibility.byId)
   )
     return false;
-  if (ext == null) return true;
-  if (!extensions.Check(ext)) return false;
-  const { touch, occlusion } = ext as NonNullable<RawNode["ext"]>;
+  const { touch, occlusion } = fields as Partial<RawNode>;
   if (touch?.blockerIds?.some((id) => !validId(id))) return false;
   return !occlusion?.blockers.some((blocker) => !validId(blocker.byId));
 }
@@ -64,21 +62,26 @@ function describeGesture(path: string, root: unknown): string {
   return `${path}: invalid gesture`;
 }
 
-function extensionError(tree: UiGetTreeResult): string | undefined {
-  const pending = tree.roots.toReversed();
-  for (let node = pending.pop(); node; node = pending.pop()) {
-    if (node.ext && !extensions.Check(node.ext)) {
-      const detail = describeError("ext", extensions.Schema(), node.ext);
-      return `Invalid SDK node ${node.id} ${detail}`;
+function metadataError(value: unknown): string | undefined {
+  if (!value || typeof value !== "object" || !("roots" in value) || !Array.isArray(value.roots))
+    return;
+  const pending: unknown[] = value.roots.toReversed();
+  while (pending.length) {
+    const node = pending.pop();
+    if (!node || typeof node !== "object" || !("id" in node) || typeof node.id !== "number") return;
+    const id = node.id;
+    if (!metadata.Check(node)) {
+      const detail = describeError("", metadata.Schema(), node);
+      return `Invalid SDK node ${id} ${detail.replace(/^\./, "")}`;
     }
-    if (node.children) {
+    if ("children" in node && Array.isArray(node.children)) {
       for (const child of node.children.toReversed()) pending.push(child);
     }
   }
 }
 
 export function isUiGetTreeResult(value: unknown): value is UiGetTreeResult {
-  return result.Check(value) && extensionError(value as UiGetTreeResult) === undefined;
+  return result.Check(value);
 }
 
 export function validateCompleteTree(
@@ -86,14 +89,19 @@ export function validateCompleteTree(
 ):
   | { ok: true; value: UiGetTreeResult }
   | { ok: false; code: "PROTOCOL_MISMATCH" | "TIMEOUT"; message: string } {
-  if (!result.Check(value)) {
-    return { ok: false, code: "PROTOCOL_MISMATCH", message: "Invalid SDK tree" };
+  if (!isUiGetTreeResult(value)) {
+    const message = metadataError(value);
+    if (
+      !message ||
+      !value ||
+      typeof value !== "object" ||
+      !("truncated" in value) ||
+      value.truncated !== true
+    ) {
+      return { ok: false, code: "PROTOCOL_MISMATCH", message: message ?? "Invalid SDK tree" };
+    }
+  } else if (!value.truncated) {
+    return { ok: true, value };
   }
-  const tree = value as UiGetTreeResult;
-  if (tree.truncated) {
-    return { ok: false, code: "TIMEOUT", message: "SDK returned an incomplete tree" };
-  }
-  const message = extensionError(tree);
-  if (message) return { ok: false, code: "PROTOCOL_MISMATCH", message };
-  return { ok: true, value: tree };
+  return { ok: false, code: "TIMEOUT", message: "SDK returned an incomplete tree" };
 }

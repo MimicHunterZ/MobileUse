@@ -119,8 +119,8 @@ extension MobileUseUIKit {
         _ = reader.occlusion.register(node, owner: owner, rect: rect)
     }
 
-    public static func touchGeometry(clip: CGRect) -> JsonValue {
-        .object(["clip": clip.json])
+    public static func touchGeometry(clip: CGRect) -> TouchGeometry {
+        TouchGeometry(clip: Rect(clip))
     }
 
     public static func offscreen(_ frame: CGRect, clip: CGRect, scrollBounds: CGRect? = nil) -> NodeVisibility? {
@@ -536,33 +536,31 @@ final class SnapshotReader {
             try visit(child, source: childSource, traversal: childTraversal, parent: control.context, mounts: nil)
         }
 
-        var touch: [String: JsonValue] = [:]
         let clipped = frame.intersection(traversal.clipRect)
-        if !clipped.isEmpty, clipped != frame { touch["clip"] = clipped.json }
-        if let owner, let local, !clipped.isEmpty,
-           let path = transformedPath(local, in: owner, clip: clipped) {
-            ext = ext ?? [:]
-            ext?["hitPath"] = path
-            if view?.clipsToBounds == true || view is UIWindow { touch["clipsChildren"] = .bool(true) }
+        let touchClip = (!clipped.isEmpty && clipped != frame) ? Rect(clipped) : nil
+        var hitPath: HitPath?
+        if let owner, let local, !clipped.isEmpty {
+            hitPath = transformedPath(local, in: owner, clip: clipped)
         }
-        if !touch.isEmpty {
-            ext = ext ?? [:]
-            ext?["touch"] = .object(touch)
-        }
+        let clipsChildren = hitPath != nil && (view?.clipsToBounds == true || view is UIWindow)
+        let touch = touchClip != nil || clipsChildren
+            ? TouchGeometry(clip: touchClip, clipsChildren: clipsChildren ? true : nil) : nil
+        var windowInfo: TouchWindow?
+        var ios: IosNodeInfo?
         if let window = view as? UIWindow {
-            ext = ext ?? [:]
-            ext?["window"] = .object([
-                "displayId": .int(window.screen === UIScreen.main ? 0 : 1),
-                "touchable": .bool(window.isUserInteractionEnabled && window.alpha > 0.01),
-            ])
-            ext?["windowLevel"] = .double(window.windowLevel.rawValue)
-            ext?["sceneId"] = window.windowScene.map { .string($0.session.persistentIdentifier) }
+            windowInfo = TouchWindow(
+                displayId: window.screen === UIScreen.main ? 0 : 1,
+                touchable: window.isUserInteractionEnabled && window.alpha > 0.01
+            )
+            ios = IosNodeInfo(
+                windowLevel: window.windowLevel.rawValue,
+                sceneId: window.windowScene?.session.persistentIdentifier
+            )
         }
         if missingFrame {
-            ext = (ext ?? [:]).merging(["geometry": .string("unavailable")]) { _, new in new }
-        }
-        if let params = control.actionParams {
-            ext = (ext ?? [:]).merging([ActionParams.extKey: params.jsonValue]) { _, new in new }
+            var info = ios ?? IosNodeInfo()
+            info.geometry = "unavailable"
+            ios = info
         }
         let node = RawNode(
             id: id,
@@ -582,6 +580,11 @@ final class SnapshotReader {
             actions: control.actions,
             origin: view == nil ? "a11y" : MobileUseUIKit.providerId,
             source: nodeSource,
+            ios: ios,
+            touch: touch,
+            window: windowInfo,
+            hitPath: hitPath,
+            actionParams: control.actionParams,
             ext: ext,
             children: children.isEmpty ? nil : children
         )
@@ -590,7 +593,7 @@ final class SnapshotReader {
         return node
     }
 
-    private func transformedPath(_ rect: CGRect, in owner: UIView, clip: CGRect) -> JsonValue? {
+    private func transformedPath(_ rect: CGRect, in owner: UIView, clip: CGRect) -> HitPath? {
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
             owner.convert(CGPoint(x: x, y: y), to: screen.coordinateSpace)
         }
@@ -600,11 +603,15 @@ final class SnapshotReader {
         let d = point(rect.minX, rect.maxY)
         if (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y) ||
             (a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x) { return nil }
-        return HitPathPayload(elements: [
-            .init(verb: "M", coords: [a.x, a.y]), .init(verb: "L", coords: [b.x, b.y]),
-            .init(verb: "L", coords: [c.x, c.y]), .init(verb: "L", coords: [d.x, d.y]),
-            .init(verb: "Z", coords: []),
-        ], evenOdd: false, clip: RectPayload(clip)).jsonValue
+        return HitPath(
+            clip: Rect(clip),
+            evenOdd: false,
+            elements: [
+                .m(HitPathM(coords: [a.x, a.y])), .l(HitPathL(coords: [b.x, b.y])),
+                .l(HitPathL(coords: [c.x, c.y])), .l(HitPathL(coords: [d.x, d.y])),
+                .z(HitPathZ(coords: [])),
+            ]
+        )
     }
 
     private func snapshotAdapterChild(

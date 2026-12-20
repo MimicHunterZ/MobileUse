@@ -71,8 +71,8 @@ async function references(
     const view = tree(),
       window = node(view, "offset");
     assert.deepEqual(window.value?.split(/\s+/).filter(Boolean) ?? [], expected);
-    if (!legacy) assert(window.ext.sceneId);
-    assert(window.ext.window.touchable);
+    if (!legacy) assert(window.ios.sceneId);
+    assert(window.window.touchable);
     assert.deepEqual(view.screen.windowOrigin, { x: 60, y: 240 });
     return view;
   }
@@ -106,7 +106,7 @@ async function references(
   }
   const original = reference("item-A");
   assert.equal(item("under").visibility.byId, item("transparent").id);
-  assert("hitPath" in item("rotated").ext);
+  assert("hitPath" in item("rotated"));
   assert.equal(item("virtual").origin, "a11y");
   reject(muse, 6, "UNSUPPORTED", "tap", reference("missing"), ...target);
   gesture("tap", "570,570");
@@ -127,7 +127,7 @@ async function references(
   click("pass", 250, 355);
   click("virtual", 80, 425);
   click("absolute", 80, 425);
-  assert.equal(item("behindDiamond").ext.occlusion.coverage, "path");
+  assert.equal(item("behindDiamond").occlusion.coverage, "path");
   const diamond = gesture("tap", reference("behindDiamond"));
   assert(
     diamond.target === reference("behindDiamond") &&
@@ -139,7 +139,7 @@ async function references(
     ["thin", 915, 1635, 1, 305, 570],
     ["translated", 885, 1200, 1, 295, 425],
   ] as const) {
-    assert.deepEqual(item(name).ext.occlusion.remaining, [{ x, y, width, height: 150 }]);
+    assert.deepEqual(item(name).occlusion.remaining, [{ x, y, width, height: 150 }]);
     click(name, cx, cy);
   }
   click("clipped", 70, 495);

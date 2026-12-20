@@ -61,7 +61,7 @@ test("UIKit actions, states, accessibility and lazy rows", () =>
     check("favorite", ["click"], { selected: false });
     check("wrapper", []);
     check("gesture", ["click", "longClick", "doubleClick", "swipe", "drag", "pinch", "rotate"]);
-    assert.deepEqual(tag("gesture").ext.actionParams, {
+    assert.deepEqual(tag("gesture").actionParams, {
       longClick: { minimumDurationMs: 500 },
       swipe: { direction: "left" },
     });
@@ -100,7 +100,7 @@ test("UIKit actions, states, accessibility and lazy rows", () =>
     for (const name of ["nested", "peer"]) bounds(name, 25, 496, 90, 24);
     check("unplaced", ["click"]);
     bounds("unplaced", 0, 0, 0, 0);
-    assert.deepEqual(tag("unplaced").ext, { geometry: "unavailable" });
+    assert.deepEqual(tag("unplaced").ios, { geometry: "unavailable" });
     assert.deepEqual(tag("unplaced").children, [tag("positioned")]);
     bounds("positioned", 40, 540, 60, 15);
     search(["unplaced"], "Unplaced action", "--exact");

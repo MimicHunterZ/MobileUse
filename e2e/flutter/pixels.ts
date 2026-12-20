@@ -27,7 +27,7 @@ export function verifyPixels(
   const result: { ref: number; bounds: RawNode["bounds"]; pixels: RawNode["bounds"] }[] = [];
   for (const [index, host] of views.entries()) {
     const nodes = flatten([host]);
-    const mounts = nodes.filter((n) => n.ext?.platformViewId === 0);
+    const mounts = nodes.filter((n) => n.flutter?.platformViewId === 0);
     assert.equal(mounts.length, 1, `${name}: expected one PlatformView #0 per engine`);
     const [mount] = mounts;
     const native = (mount?.children ?? []).find((n) => n.origin === origin);

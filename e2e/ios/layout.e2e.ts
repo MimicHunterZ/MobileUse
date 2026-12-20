@@ -46,16 +46,16 @@ test("SwiftUI layout, clipping and transformations", () =>
       const { view, nodes, tag, image, scale } = capture(false, "layout", step);
       sim("io", device, "screenshot", image);
       assert.deepEqual(
-        new Set(nodes.filter((n) => n.origin === "swiftui").map((n) => n.ext.geometry)),
+        new Set(nodes.filter((n) => n.origin === "swiftui").map((n) => n.ios.geometry)),
         new Set(["layout", "drawing", "mount", "children", "shared"]),
       );
       for (const n of nodes) {
         const children = n.children ?? [];
-        if (n.ext?.geometry === "mount")
+        if (n.ios?.geometry === "mount")
           assert.deepEqual(n.bounds, one(children.filter((c) => c.origin === "uikit")).bounds);
-        if (n.ext?.geometry === "children") {
+        if (n.ios?.geometry === "children") {
           const independent = children
-            .filter((c) => c.ext.geometry !== "shared")
+            .filter((c) => c.ios.geometry !== "shared")
             .map((c) => edges(c.bounds));
           compare(edges(n.bounds), [
             Math.min(...independent.map((e) => e[0])),
@@ -64,7 +64,7 @@ test("SwiftUI layout, clipping and transformations", () =>
             Math.max(...independent.map((e) => e[3])),
           ]);
         }
-        if (children.some((c) => c.ext?.geometry === "shared"))
+        if (children.some((c) => c.ios?.geometry === "shared"))
           one(children.filter((c) => c.origin === "swiftui"));
       }
       const displayed = new Set(walk(view.tree).map((n) => n.id));
@@ -87,7 +87,7 @@ test("SwiftUI layout, clipping and transformations", () =>
       }
       const label = text("Submit"),
         submit = tag("submit");
-      assert.equal(label.ext.geometry, "drawing");
+      assert.equal(label.ios.geometry, "drawing");
       assert(
         walk([submit]).includes(label) &&
           submit.actions.includes("click") &&
@@ -100,7 +100,7 @@ test("SwiftUI layout, clipping and transformations", () =>
         .sort((a, b) => a[0] - b[0]);
       assert(duplicates.length === 2 && Number(duplicates[0]?.[2]) < Number(duplicates[1]?.[0]));
       const rows = nodes.filter((n) => n.text?.startsWith("Row "));
-      assert(rows.length < 50 && rows.every((n) => n.ext.geometry === "layout"));
+      assert(rows.length < 50 && rows.every((n) => n.ios.geometry === "layout"));
       const visible = rows.filter((n) => !n.visibility).sort((a, b) => a.bounds.y - b.bounds.y);
       assert.deepEqual(
         visible.map((n) => n.text),
@@ -109,7 +109,7 @@ test("SwiftUI layout, clipping and transformations", () =>
       assert(rows.every((n) => displayed.has(n.id) === visible.includes(n)));
       assert(
         nodes.some(
-          (n) => n.ext?.geometry === "children" && n.children?.some((c) => visible.includes(c)),
+          (n) => n.ios?.geometry === "children" && n.children?.some((c) => visible.includes(c)),
         ),
       );
       const native = text("Native");

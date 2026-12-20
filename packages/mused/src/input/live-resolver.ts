@@ -35,30 +35,30 @@ export class LiveResolver implements TargetResolver {
 const DEFAULT_WINDOW: TouchWindow = { displayId: 0, touchable: true };
 
 function touchWindow(root: RawNode): TouchWindow {
-  return root.ext?.window ?? DEFAULT_WINDOW;
+  return root.window ?? DEFAULT_WINDOW;
 }
 
 export function targetGeometry({ entry, related }: ResolvedNode): TargetGeometry {
   function shape(source: SnapshotEntry): TouchShape {
     const { node } = source;
     const paths: HitPath[] = [];
-    if (node.ext?.hitPath) paths.push(node.ext.hitPath);
+    if (node.hitPath) paths.push(node.hitPath);
     for (let parent = source.parent; parent; parent = related(parent.id).parent) {
-      if (parent.ext?.touch?.clipsChildren) {
-        if (!parent.ext.hitPath)
+      if (parent.touch?.clipsChildren) {
+        if (!parent.hitPath)
           throw new RpcProtocolError("PROTOCOL_MISMATCH", "Missing ancestor clipping path");
-        paths.push(parent.ext.hitPath);
+        paths.push(parent.hitPath);
       }
     }
-    return { bounds: node.bounds, clip: node.ext?.touch?.clip, paths };
+    return { bounds: node.bounds, clip: node.touch?.clip, paths };
   }
 
   const { node, root } = entry;
   const ref = node.id;
   const rootWindow = touchWindow(root);
-  const ids = new Set(node.ext?.touch?.blockerIds);
+  const ids = new Set(node.touch?.blockerIds);
   const avoid: TouchShape[] = [];
-  const evidence = node.ext?.occlusion;
+  const evidence = node.occlusion;
   const useRemaining =
     evidence?.coverage === "partial" &&
     evidence.blockers.every((b) => b.source === "windowHitTest" && related(b.byId).root === root);
@@ -77,7 +77,7 @@ export function targetGeometry({ entry, related }: ResolvedNode): TargetGeometry
   for (const { node: child } of walkTree(node.children ?? [])) {
     if (
       child.actions.length &&
-      child.ext?.allowsHitTesting !== false &&
+      child.ios?.allowsHitTesting !== false &&
       child.visibility?.kind !== "offscreen" &&
       child.visibility?.kind !== "hidden"
     ) {
@@ -96,9 +96,9 @@ export function targetGeometry({ entry, related }: ResolvedNode): TargetGeometry
   if (
     node.visibility?.kind === "hidden" ||
     rootWindow.displayId !== 0 ||
-    (node.ext?.geometry === "shared" && !node.ext.touch?.clip) ||
-    node.ext?.geometry === "none" ||
-    node.ext?.geometry === "unavailable"
+    (node.ios?.geometry === "shared" && !node.touch?.clip) ||
+    node.ios?.geometry === "none" ||
+    node.ios?.geometry === "unavailable"
   ) {
     throw new RpcProtocolError("UNSUPPORTED", "No reliable target geometry on the default display");
   }

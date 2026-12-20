@@ -160,7 +160,7 @@ describe("Android tap regions", () => {
       origin: "compose",
       actions: [],
     });
-    expect(back.ext?.touch?.blockerIds).toContain(cover.byId);
+    expect(back.touch?.blockerIds).toContain(cover.byId);
     tap("433,942");
     expect(tap("back")).toEqual({ x: 735, y: 942 });
     expect(nodes().filter((n) => n.text === "nestedNative")).toHaveLength(1);
@@ -168,12 +168,12 @@ describe("Android tap regions", () => {
     expect(view("mount-nativeBack").children?.[0]?.id).toBe(view("nativeBack").id);
     tap("450,1125");
     expect(tap("nativeBack")).toEqual({ x: 740, y: 1125 });
-    expect(view("composeBack").ext?.touch?.blockerIds).toContain(view("nativeFront").id);
+    expect(view("composeBack").touch?.blockerIds).toContain(view("nativeFront").id);
     tap("450,1305");
     expect(tap("composeBack")).toEqual({ x: 730, y: 1305 });
-    expect(view("Rotated").ext?.hitPath).toBeDefined();
+    expect(view("Rotated").hitPath).toBeDefined();
     tap("Rotated");
-    expect(view("mount-movedNative").ext?.hitPath).toBeDefined();
+    expect(view("mount-movedNative").hitPath).toBeDefined();
     expect(view("movedNative").bounds).toEqual(view("mount-movedNative").bounds);
     expect(tap("movedNative")).toEqual({ x: 820, y: 1540 });
     await expect
@@ -195,7 +195,7 @@ describe("Android tap regions", () => {
     const { tap, ref, calls, view, refresh, reject, nodes } = await open("scroll", true);
     expect(nodes().some((n) => n.text === "Unplaced")).toBe(false);
     expect(view("Item1").bounds).toMatchObject({ y: 700, height: 300 });
-    expect(view("Item1").ext?.touch?.clip).toEqual({ x: 0, y: 700, width: 800, height: 50 });
+    expect(view("Item1").touch?.clip).toEqual({ x: 0, y: 700, width: 800, height: 50 });
     const old = ref("Item1");
     reject("Item2", "OFFSCREEN");
     const first = tap("Item1");
@@ -311,7 +311,7 @@ describe("Android tap regions", () => {
     tap("scroll");
     const rotated = tap("rotated");
     refresh();
-    expect(view("rotated").ext?.hitPath).toBeDefined();
+    expect(view("rotated").hitPath).toBeDefined();
     expect(rotated.x).toBeGreaterThanOrEqual(610);
     expect(rotated.y).toBeGreaterThan(1340);
     await expect

@@ -44,7 +44,11 @@ class JsonStreamWriterTest {
             actions = listOf(NodeActionKind.CLICK, NodeActionKind.LONG_CLICK, NodeActionKind.SCROLL),
             origin = "compose",
             source = "ExampleApp",
+            touch = TouchGeometry(blockerIds = listOf(3)),
+            hitPath = HitPath(Rect(0.0, 0.0, 4.0, 5.0), false, listOf(HitPathM(listOf(1.0, 2.0)))),
+            actionParams = ActionParams(drag = DragActionParams(axis = DragAxis.HORIZONTAL)),
             ext = mapOf(
+                "touch" to JsonString("host"),
                 "nullVal" to JsonNull,
                 "boolVal" to JsonBool(true),
                 "intVal" to JsonNumber.of(-42L),

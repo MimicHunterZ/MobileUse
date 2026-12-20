@@ -53,7 +53,7 @@ for (const { id: scene } of catalog.filter((item) => item.id.startsWith("mixed-"
       if (!ios) {
         const shields = view.nodes.filter((n) => n.text === "side" || n.text === "cover");
         expect(shields).toHaveLength(3);
-        expect(new Set(button.ext?.touch?.blockerIds)).toEqual(new Set(shields.map((n) => n.id)));
+        expect(new Set(button.touch?.blockerIds)).toEqual(new Set(shields.map((n) => n.id)));
       }
       view.current(button);
       return;
@@ -61,7 +61,7 @@ for (const { id: scene } of catalog.filter((item) => item.id.startsWith("mixed-"
     const key = scene === "mixed-A" ? "A" : "B";
     const button = view.text(key);
     const box = oneNode(
-      view.nodes.filter((n) => n.ext?.platformViewId === 0),
+      view.nodes.filter((n) => n.flutter?.platformViewId === 0),
       "mount",
     ).bounds;
     const scale = view.full.screen.scale * (key === "A" ? 0.8 : 1);
@@ -85,7 +85,7 @@ for (const { id: scene } of catalog.filter((item) => item.id.startsWith("mixed-"
     for (const label of "ABC") {
       const node = view.text(label);
       await check(node, scene === "mixed-full" && label === "B" ? "cover" : label);
-      expect(new Set(node.ext?.touch?.blockerIds)).toEqual(label === key ? blockers : new Set());
+      expect(new Set(node.touch?.blockerIds)).toEqual(label === key ? blockers : new Set());
       if (label !== key || scene === "mixed-pass")
         expect(node.visibility?.kind).not.toBe("blocked");
     }
@@ -98,7 +98,7 @@ for (const { id: scene } of catalog.filter((item) => item.id.startsWith("mixed-"
       expect(moved.id).toBe(button.id);
       expect(moved.bounds.y).toBeLessThan(button.bounds.y);
       await check(moved, "B");
-      expect(moved.ext?.touch?.blockerIds).toEqual([view.tagged("cover").id]);
+      expect(moved.touch?.blockerIds).toEqual([view.tagged("cover").id]);
       view.current(moved);
     }
     expect(read()).toEqual(events);
@@ -215,7 +215,7 @@ testScene("dual", async (entry) => {
       const nodes = flatten([host]);
       expect(nodes.some((n) => n.text === `dual-${names[i]}`)).toBe(true);
       const mount = oneNode(
-        nodes.filter((n) => n.ext?.platformViewId === 0),
+        nodes.filter((n) => n.flutter?.platformViewId === 0),
         "mount",
       );
       const shield = oneNode(
@@ -223,7 +223,7 @@ testScene("dual", async (entry) => {
         "shield",
       );
       expect(mount.children).toHaveLength(1);
-      expect(mount.children?.[0]?.ext?.touch?.blockerIds).toEqual([shield.id]);
+      expect(mount.children?.[0]?.touch?.blockerIds).toEqual([shield.id]);
       return {
         host,
         marker: oneNode(

@@ -268,7 +268,7 @@ internal object A11ySupport {
                     visibility = visibility,
                     actions = fields.actions,
                     origin = "a11y",
-                    ext = clip?.let { mapOf("touch" to TouchGeometry(clip = it).toJson()) },
+                    touch = clip?.let { TouchGeometry(clip = it) },
                     children = children,
                 ))
             } finally {

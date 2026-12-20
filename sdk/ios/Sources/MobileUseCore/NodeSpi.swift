@@ -242,27 +242,13 @@ public extension RawNode {
         id: Int? = nil,
         bounds: Rect? = nil,
         visibility: NodeVisibility?? = nil,
-        ext: [String: JsonValue]?? = nil,
         children: [RawNode]?? = nil
     ) -> RawNode {
-        RawNode(
-            id: id ?? self.id,
-            className: className,
-            simpleName: simpleName,
-            role: role,
-            text: text,
-            label: label,
-            hint: hint,
-            value: value,
-            testId: testId,
-            bounds: bounds ?? self.bounds,
-            state: state,
-            visibility: visibility ?? self.visibility,
-            actions: actions,
-            origin: origin,
-            source: source,
-            ext: ext ?? self.ext,
-            children: children ?? self.children
-        )
+        var copy = self
+        if let id { copy.id = id }
+        if let bounds { copy.bounds = bounds }
+        if let visibility { copy.visibility = visibility }
+        if let children { copy.children = children }
+        return copy
     }
 }

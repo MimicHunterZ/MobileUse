@@ -135,7 +135,7 @@ function decodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
 }
 
 export function emitKotlin(
-  { types: defs, streamable }: GenerationPlan,
+  { types: defs, streamable, rpcSuccessEnvelope }: GenerationPlan,
   constants: ProtocolConstants,
 ): string {
   // Track which sealed interfaces each object or union implements
@@ -225,6 +225,26 @@ export function emitKotlin(
         lines.push(...emitShapeUnion(def, superInterfaces.get(def.name) ?? []), "");
         break;
     }
+  }
+
+  if (rpcSuccessEnvelope) {
+    lines.push(
+      "public fun encodeRpcSuccessResponse(",
+      "    id: String,",
+      "    capacity: Int = 65536,",
+      "    checkCancelled: (() -> Unit)? = null,",
+      "    writeResult: (JsonStreamWriter) -> Unit,",
+      "): ByteArray {",
+      "    val writer = JsonStreamWriter(capacity, checkCancelled)",
+      `    writer.raw(${JSON.stringify(`{"${rpcSuccessEnvelope.idField}":`)})`,
+      "    writer.string(id)",
+      `    writer.raw(${JSON.stringify(`,"${rpcSuccessEnvelope.resultField}":`)})`,
+      "    writeResult(writer)",
+      "    writer.byte(0x7D)",
+      "    return writer.toByteArray()",
+      "}",
+      "",
+    );
   }
 
   return `${lines.join("\n").trimEnd()}\n`;

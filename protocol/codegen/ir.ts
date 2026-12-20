@@ -29,6 +29,7 @@ export interface ObjectDef {
   kind: "object";
   name: string;
   fields: FieldDef[];
+  mutable?: boolean;
 }
 
 export interface DiscriminatedUnionDef {
@@ -61,7 +62,8 @@ interface RawJsonSchema {
   anyOf?: RawJsonSchema[];
   properties?: Record<string, RawJsonSchema>;
   required?: string[];
-  items?: RawJsonSchema;
+  items?: RawJsonSchema | RawJsonSchema[];
+  readOnly?: boolean;
   additionalProperties?: boolean | RawJsonSchema;
 }
 
@@ -126,6 +128,13 @@ function parseFieldType(
       if (!schema.items) {
         throw new Error(`Array missing items in ${selfName}`);
       }
+      if (Array.isArray(schema.items)) {
+        const name = schema.items[0]?.$ref;
+        if (!name || !schema.items.every((entry) => entry.$ref === name)) {
+          throw new Error(`Unsupported tuple in ${selfName}`);
+        }
+        return { type: { kind: "array", item: { kind: "ref", name } }, nullable: false };
+      }
       const item = parseFieldType(schema.items, selfName);
       if (item.nullable) {
         throw new Error(`Nullable array items not supported in ${selfName}`);
@@ -168,7 +177,7 @@ export function buildIR(schemas: readonly TSchema[]): TypeDef[] {
           literalString: parsed.literalString,
         };
       });
-      defs.push({ kind: "object", name, fields });
+      defs.push({ kind: "object", name, fields, mutable: s.readOnly === false });
       continue;
     }
 

@@ -119,8 +119,8 @@ sequenceDiagram
 |---|---|
 | `bounds`、`screen`、完整树层级 | 给出采集时的范围和坐标系。矩形可能是未裁剪边界或变换后的外接框。父子关系不自动表示裁剪，树顺序也不必然等于触摸顺序。 |
 | `visibility`、`actions`、`state` | 识别隐藏、视口外、中心遮挡提示和独立子动作。单个 `blocked.byId` 无法恢复全部遮挡区域，未声明点击不排除纯手势。 |
-| `ext.occlusion`、`ext.hitPath` | 复用已验证的裁剪、剩余矩形、路径与填充规则。区分普通覆盖与系统限制。剩余矩形为空时须结合原因判断。 |
-| [`ext.touch`、`ext.window`](../commands/tree.md#android-触摸区域) | Android View 与 Compose 在采集时保留矩形裁剪和相关遮挡编号，View 还提供路径裁剪标志，窗口根另记录窗口约束。额外的关联编号与 `blocked.byId` 一同解析，保留透明监听器和禁用控件。窗口根缺少 `ext.window` 时按默认屏、可触摸处理。 |
+| `occlusion`、`hitPath` | 复用已验证的裁剪、剩余矩形、路径与填充规则。区分普通覆盖与系统限制。剩余矩形为空时须结合原因判断。 |
+| [`touch`、`window`](../commands/tree.md#android-触摸区域) | Android View 与 Compose 在采集时保留矩形裁剪和相关遮挡编号，View 还提供路径裁剪标志，窗口根另记录窗口约束。额外的关联编号与 `blocked.byId` 一同解析，保留透明监听器和禁用控件。窗口根缺少 `window` 时按默认屏、可触摸处理。 |
 
 缺少可选扩展时按已有可信信息判断。普通独立矩形可以直接参与计算。空框、共享宿主、纯绘制占位或无法复核的裁剪不能仅靠外接框强行选点。
 

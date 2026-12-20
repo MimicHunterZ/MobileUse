@@ -5,64 +5,13 @@ import MobileUseProtocol
 #endif
 import UIKit
 
-struct RectPayload: Encodable {
-    let x: Double
-    let y: Double
-    let width: Double
-    let height: Double
-
+extension Rect {
     init(_ rect: CGRect) {
-        x = rect.minX
-        y = rect.minY
-        width = rect.width
-        height = rect.height
-    }
-
-    var jsonValue: JsonValue {
-        .object(["x": .double(x), "y": .double(y), "width": .double(width), "height": .double(height)])
-    }
-}
-
-private struct OcclusionBlockerPayload: Encodable {
-    let byId: Int
-    let byName: String
-    let source: String
-    let inferred: Bool
-    let cells: [CGRect]?
-
-    var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [
-            "byId": .int(Int64(byId)),
-            "byName": .string(byName),
-            "source": .string(source),
-            "inferred": .bool(inferred),
-        ]
-        if let cells { fields["cells"] = .array(cells.map(\.json)) }
-        return .object(fields)
-    }
-}
-
-private struct OcclusionEvidencePayload: Encodable {
-    let tested: RectPayload
-    let remaining: [RectPayload]
-    let coverage: String
-    let blockers: [OcclusionBlockerPayload]
-
-    var jsonValue: JsonValue {
-        .object([
-            "tested": tested.jsonValue,
-            "remaining": .array(remaining.map(\.jsonValue)),
-            "coverage": .string(coverage),
-            "blockers": .array(blockers.map(\.jsonValue)),
-        ])
+        self.init(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height)
     }
 }
 
 extension CGRect {
-    var json: JsonValue {
-        RectPayload(self).jsonValue
-    }
-
     fileprivate func subtract(_ other: CGRect) -> [CGRect] {
         let overlap = intersection(other)
         guard !overlap.isEmpty else { return [self] }
@@ -100,7 +49,7 @@ final class Occlusion {
     private struct Blocker {
         let id: Int
         let name: String
-        let source: String
+        let source: OcclusionSource
         let rect: CGRect
         let hasPath: Bool
     }
@@ -113,8 +62,8 @@ final class Occlusion {
 
     func register(_ node: RawNode, owner: UIView, rect: CGRect) -> Target? {
         guard node.visibility == nil, !rect.isEmpty else { return nil }
-        if node.ext?["hitPath"] != nil { transformed.insert(node.id) }
-        let hasGesture = node.ext?["gesture"] != nil
+        if node.hitPath != nil { transformed.insert(node.id) }
+        let hasGesture = node.gesture != nil
         let textOnly = node.actions.isEmpty && node.state.focused == nil && node.state.checked == nil && !hasGesture
         guard !textOnly || node.text?.isEmpty == false else { return nil }
         let target = Target(
@@ -122,7 +71,7 @@ final class Occlusion {
             name: node.simpleName,
             owner: owner,
             rect: rect,
-            hasPath: node.ext?["hitPath"] != nil,
+            hasPath: node.hitPath != nil,
             textOnly: textOnly,
             emptyInput: node.state.focused != nil && (node.text?.isEmpty ?? true)
         )
@@ -194,13 +143,13 @@ final class Occlusion {
 
     func apply(_ roots: [RawNode], windows: [UIWindow], registry: NodeRegistry) throws -> [RawNode] {
         try resolveStacks(roots)
-        var evidence: [Int: JsonValue] = [:]
+        var evidence: [Int: OcclusionEvidence] = [:]
         var blocked: [Int: NodeVisibility] = [:]
         for target in targets.values {
             try Task.checkCancellation()
             var blockers = try hits(target, windows: windows, registry: registry)
             blockers += (stacks[target.id] ?? []).map {
-                Blocker(id: $0.id, name: $0.name, source: "swiftuiStack", rect: $0.rect, hasPath: $0.hasPath)
+                Blocker(id: $0.id, name: $0.name, source: .swiftuiStack, rect: $0.rect, hasPath: $0.hasPath)
             }
             var remaining = [target.rect]
             var contributors: [Blocker] = []
@@ -218,31 +167,33 @@ final class Occlusion {
             if remaining.isEmpty {
                 blocked[target.id] = .blocked(.init(byId: first.id, byName: first.name, inferred: true))
             }
-            let cells = Dictionary(grouping: blockers.filter { $0.source == "windowHitTest" }, by: \.id)
-            let payload = OcclusionEvidencePayload(
-                tested: RectPayload(target.rect),
-                remaining: remaining.map(RectPayload.init),
-                coverage: remaining.isEmpty ? "full" : pathDependent ? "path" : "partial",
+            let cells = Dictionary(grouping: blockers.filter { $0.source == .windowHitTest }, by: \.id)
+            evidence[target.id] = OcclusionEvidence(
+                coverage: remaining.isEmpty ? .full : pathDependent ? .path : .partial,
+                tested: Rect(target.rect),
+                remaining: remaining.map(Rect.init),
                 blockers: contributors.map {
-                    OcclusionBlockerPayload(
-                        byId: $0.id, byName: $0.name, source: $0.source, inferred: true,
-                        cells: cells[$0.id]?.map(\.rect)
+                    OcclusionBlocker(
+                        byId: $0.id, byName: $0.name, cells: cells[$0.id]?.map { Rect($0.rect) },
+                        source: $0.source, inferred: true
                     )
                 }
             )
-            evidence[target.id] = payload.jsonValue
         }
         guard !evidence.isEmpty || !placeholders.isEmpty else { return roots }
 
         func buildAnnotated(_ node: RawNode, children: [RawNode]?) -> RawNode {
-            var ext = node.ext ?? [:]
-            if let value = evidence[node.id] { ext["occlusion"] = value }
-            if placeholders.contains(node.id) { ext["placeholder"] = .bool(true) }
-            return node.replacing(
+            var result = node.replacing(
                 visibility: .some(blocked[node.id] ?? node.visibility),
-                ext: .some(ext.isEmpty ? nil : ext),
                 children: .some(children)
             )
+            if let value = evidence[node.id] { result.occlusion = value }
+            if placeholders.contains(node.id) {
+                var ios = node.ios ?? IosNodeInfo()
+                ios.placeholder = true
+                result.ios = ios
+            }
+            return result
         }
 
         return roots.map { $0.mapSubtree(buildAnnotated) }
@@ -360,7 +311,7 @@ final class Occlusion {
                     Blocker(
                         id: id,
                         name: simpleTypeName(type(of: hit)),
-                        source: "windowHitTest",
+                        source: .windowHitTest,
                         rect: cell,
                         hasPath: transformed.contains(id)
                     )

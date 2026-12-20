@@ -23,7 +23,13 @@ export interface Item {
   origin: string;
   source: string;
   role: string;
-  ext: Json;
+  ios: Json;
+  touch: Json;
+  window: Json;
+  occlusion: Json;
+  hitPath: Json;
+  gesture: Json;
+  actionParams: Json;
   visibility: Json;
   children?: Item[];
   isContainer?: boolean;

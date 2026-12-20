@@ -17,7 +17,6 @@ import io.github.mimichunterz.mobileuse.core.measureMetric
 import io.github.mimichunterz.mobileuse.core.measureOwnerMetric
 import io.github.mimichunterz.mobileuse.core.withOwner
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
-import io.github.mimichunterz.mobileuse.protocol.JsonNumber
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityBlocked
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
@@ -162,8 +161,8 @@ public class FlutterProvider : NodeProvider {
         ctx.trace?.incrementCounter("flutterNodes", nodes.size)
         val mounted = mutableSetOf<View>()
         fun clipOf(node: RawNode): RectPx {
-            val raw = node.ext?.get("clipRect") ?: return current.clipRect
-            return geometry.screenPixels(Rect.fromJson(raw).toRectF()).intersect(current.clipRect)
+            val raw = node.flutter?.clipRect ?: return current.clipRect
+            return geometry.screenPixels(raw.toRectF()).intersect(current.clipRect)
         }
         fun convert(node: RawNode): RawNode {
             if (!ctx.isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Flutter capture cancelled")
@@ -179,11 +178,11 @@ public class FlutterProvider : NodeProvider {
             val visibility = if (local is NodeVisibilityHidden || bounds.empty) local
                 else area.visibility(bounds, node.actions.isNotEmpty(), ctx.registry) ?: local
             val nested = node.children.orEmpty().mapTo(mutableListOf(), ::convert)
-            val platformId = (node.ext?.get("platformViewId") as? JsonNumber)?.toInt()
+            val platformId = node.flutter?.platformViewId?.let(Math::toIntExact)
             if (platformId != null) {
                 val native = checkNotNull(engine.platformViewsControllerDelegator.getPlatformViewById(platformId))
                 if (mounted.add(native)) {
-                    val overlays = node.ext?.get("touch")?.let { TouchGeometry.fromJson(it).blockerIds }
+                    val overlays = node.touch?.blockerIds
                         .orEmpty().map { id ->
                             val (blockerId, blocker) = nodes.getValue(id)
                             val frame = geometry.screenPixels(blocker.bounds.toRectF()).intersect(clipOf(blocker))
@@ -198,20 +197,18 @@ public class FlutterProvider : NodeProvider {
                     nested.add(checkNotNull(next.snapshotChild(geometry.mount(native, rect), next)))
                 }
             }
-            var ext = node.ext
-            if (platformId != null) ext = ext?.minus("touch")
-            if (ext?.containsKey("clipRect") == true) ext = ext - "clipRect"
             val touch = current.touchBounds(visible)
             val clipped = current.rectangularClip(bounds, touch)
             val blockers = current.blockerIds(touch, emptyList(), ctx.registry)
-            if (clipped != null || blockers != null) {
-                ext = ext.orEmpty() + ("touch" to TouchGeometry(clip = clipped, blockerIds = blockers).toJson())
-            }
+            val geometryInfo = if (clipped != null || blockers != null) {
+                TouchGeometry(clip = clipped, blockerIds = blockers)
+            } else node.touch.takeIf { platformId == null }
             return node.copy(
                 id = nodes.getValue(node.id).first,
                 bounds = bounds.toRect(),
                 visibility = visibility,
-                ext = ext,
+                flutter = node.flutter?.copy(clipRect = null),
+                touch = geometryInfo,
                 children = nested.takeIf { it.isNotEmpty() },
             )
         }

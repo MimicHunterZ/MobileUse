@@ -41,6 +41,13 @@ it("writes the first comma only if the nullable leading field was emitted", () =
 
   expect(swift).toContain("label: String? = nil");
   expect(swift).toContain("container.decodeIfPresent(String.self, forKey: .label)");
+  expect(swift).toContain(`public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let value = self.label { fields["label"] = .string(value) }
+        fields["kind"] = .string("示例")
+        fields["count"] = .int(Int64(self.count))
+        return .object(fields)
+    }`);
   expect(swift).toContain(`if let value = self.label {
             first = false
             writer.raw(#""label":"#)

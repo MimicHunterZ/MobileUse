@@ -63,13 +63,10 @@ function scaleActionParams(params: ActionParams, scale: number): ActionParams {
 function scaleNode(node: RawNode, scale: number): RawNode {
   const { children: _ignored, ...rest } = node;
   const out: RawNode = { ...rest, bounds: scaleRect(node.bounds, scale) };
-  if (!out.ext) return out;
-  const { occlusion, hitPath, actionParams, touch, gesture } = out.ext;
-  if (!touch?.clip && !occlusion && !hitPath && !gesture && !actionParams) return out;
-  out.ext = { ...out.ext };
-  if (touch?.clip) out.ext.touch = { ...touch, clip: scaleRect(touch.clip, scale) };
+  const { occlusion, hitPath, actionParams, touch, gesture } = node;
+  if (touch?.clip) out.touch = { ...touch, clip: scaleRect(touch.clip, scale) };
   if (occlusion) {
-    out.ext.occlusion = {
+    out.occlusion = {
       ...occlusion,
       tested: scaleRect(occlusion.tested, scale),
       blockers: occlusion.blockers.map((blocker) =>
@@ -81,7 +78,7 @@ function scaleNode(node: RawNode, scale: number): RawNode {
     };
   }
   if (hitPath) {
-    out.ext.hitPath = {
+    out.hitPath = {
       ...hitPath,
       clip: scaleRect(hitPath.clip, scale),
       elements: hitPath.elements.map((element) => ({
@@ -90,8 +87,8 @@ function scaleNode(node: RawNode, scale: number): RawNode {
       })),
     };
   }
-  if (gesture) out.ext.gesture = { ...gesture, tree: scaleGesture(gesture.tree, scale) };
-  if (actionParams) out.ext.actionParams = scaleActionParams(actionParams, scale);
+  if (gesture) out.gesture = { ...gesture, tree: scaleGesture(gesture.tree, scale) };
+  if (actionParams) out.actionParams = scaleActionParams(actionParams, scale);
   return out;
 }
 

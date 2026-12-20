@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import 'src/generated_protocol.dart' as wire;
 import 'src/widget_sources.dart';
 
 const _channel = OptionalMethodChannel('io.github.mimichunterz.mobileuse/tree');
@@ -45,7 +46,7 @@ abstract final class MobileUseFlutter {
   }
 }
 
-typedef _Node = Map<String, dynamic>;
+typedef _Node = wire.FlutterSnapshotNode;
 
 final _elementIds = Expando<int>();
 final _elements = <int, WeakReference<Element>>{};
@@ -58,7 +59,7 @@ int _register(Element element) {
 }
 
 void _readSemantics(_Node node, SemanticsData data) {
-  final state = node['state'] as Map<String, dynamic>;
+  final state = node.state;
   final flags = data.flagsCollection;
   final enabled = flags.isEnabled.toBoolOrNull();
   final checked = switch (flags.isChecked) {
@@ -69,34 +70,35 @@ void _readSemantics(_Node node, SemanticsData data) {
   };
   final selected = flags.isSelected.toBoolOrNull();
   final focused = flags.isFocused.toBoolOrNull();
-  if (enabled != null) state['enabled'] = enabled;
-  if (checked != null) state['checked'] = checked;
-  if (selected != null) state['selected'] = selected;
-  if (focused != null) state['focused'] = focused;
-  if (flags.isSlider && data.value.isNotEmpty) node['value'] = data.value;
+  if (enabled != null) state.enabled = enabled;
+  if (checked != null) state.checked = checked;
+  if (selected != null) state.selected = selected;
+  if (focused != null) state.focused = focused;
+  if (flags.isSlider && data.value.isNotEmpty) node.value = data.value;
   final scroll =
       data.hasAction(SemanticsAction.scrollUp) ||
       data.hasAction(SemanticsAction.scrollDown) ||
       data.hasAction(SemanticsAction.scrollLeft) ||
       data.hasAction(SemanticsAction.scrollRight) ||
       data.hasAction(SemanticsAction.scrollToOffset);
-  if (scroll || data.scrollPosition != null) state['scrollable'] = true;
-  final actions = node['actions'] as List<String>;
-  if (!state['enabled']) {
+  if (scroll || data.scrollPosition != null) state.scrollable = true;
+  final actions = node.actions;
+  if (!state.enabled) {
     actions.clear();
     return;
   }
-  void add(String name) {
+  void add(wire.NodeActionKind name) {
     if (!actions.contains(name)) actions.add(name);
   }
 
-  if (data.hasAction(SemanticsAction.tap)) add('click');
-  if (data.hasAction(SemanticsAction.longPress)) add('longClick');
+  if (data.hasAction(SemanticsAction.tap)) add(wire.NodeActionKind.click);
+  if (data.hasAction(SemanticsAction.longPress))
+    add(wire.NodeActionKind.longClick);
   if (!flags.isReadOnly &&
       (flags.isTextField || data.hasAction(SemanticsAction.setText))) {
-    add('setText');
+    add(wire.NodeActionKind.setText);
   }
-  if (scroll) add('scroll');
+  if (scroll) add(wire.NodeActionKind.scroll);
 }
 
 int? _platformViewId(RenderObject? renderObject) => switch (renderObject) {
@@ -116,12 +118,12 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
   final view = binding.platformDispatcher.views.single;
   final scale = view.devicePixelRatio;
   final unitScale = usePoints ? 1.0 : scale;
-  Map<String, double> encodeRect(Rect rect) => {
-    'x': rect.left * unitScale,
-    'y': rect.top * unitScale,
-    'width': rect.width * unitScale,
-    'height': rect.height * unitScale,
-  };
+  wire.Rect encodeRect(Rect rect) => wire.Rect(
+    x: rect.left * unitScale,
+    y: rect.top * unitScale,
+    width: rect.width * unitScale,
+    height: rect.height * unitScale,
+  );
 
   final roots = <_Node>[];
   final elementIds = <int>{};
@@ -171,50 +173,51 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
     final name = w.runtimeType.toString();
     widgetSources.add(w, name, local);
     final platformViewId = _platformViewId(r);
-    final node = <String, dynamic>{
-      'id': visibleById.length,
-      'simpleName': name,
-      'className': 'flutter.$name',
-      'origin': 'flutter',
-      if (w.key is ValueKey<String> && local)
-        'testId': (w.key as ValueKey<String>).value,
-      if (w is TextField && !w.obscureText && w.controller != null)
-        'value': w.controller!.text,
-      if (w is Text) 'text': w.data ?? w.textSpan?.toPlainText(),
-      if (w is TextField && w.decoration?.hintText != null)
-        'hint': w.decoration!.hintText,
-      'ext': {
-        if (local) 'local': true,
-        if (platformViewId != null) 'platformViewId': platformViewId,
-        if (platformViewId != null ||
-            (laidOut && !visible.isEmpty && visible != rect))
-          'clipRect': encodeRect(clip.isEmpty ? Rect.zero : clip),
-        if (!laidOut) 'noBox': true,
-      },
-      'bounds': encodeRect(rect),
-      'actions': <String>[],
-      'state': <String, dynamic>{'enabled': true},
-      if (hidden)
-        'visibility': {'kind': 'hidden'}
-      else if (laidOut && !rect.isEmpty && visible.isEmpty)
-        'visibility': {
-          'kind': 'offscreen',
-          'direction': rect.bottom <= clip.top
-              ? 'above'
-              : rect.top >= clip.bottom
-              ? 'below'
-              : rect.right <= clip.left
-              ? 'left'
-              : 'right',
-        },
-      if (flat && parent != null) 'parentId': parent['id'],
-      if (!flat) 'children': <_Node>[],
-    };
+    final node = _Node(
+      id: visibleById.length,
+      simpleName: name,
+      className: 'flutter.$name',
+      origin: 'flutter',
+      testId: w.key is ValueKey<String> && local
+          ? (w.key as ValueKey<String>).value
+          : null,
+      value: w is TextField && !w.obscureText ? w.controller?.text : null,
+      text: w is Text ? w.data ?? w.textSpan?.toPlainText() : null,
+      hint: w is TextField ? w.decoration?.hintText : null,
+      flutter: wire.FlutterNodeInfo(
+        local: local ? true : null,
+        platformViewId: platformViewId,
+        clipRect:
+            platformViewId != null ||
+                (laidOut && !visible.isEmpty && visible != rect)
+            ? encodeRect(clip.isEmpty ? Rect.zero : clip)
+            : null,
+        noBox: !laidOut ? true : null,
+      ),
+      bounds: encodeRect(rect),
+      actions: [],
+      state: wire.NodeState(enabled: true),
+      parentId: flat ? parent?.id : null,
+      children: flat ? null : [],
+    );
+    if (hidden) {
+      node.visibility = wire.NodeVisibilityHidden();
+    } else if (laidOut && !rect.isEmpty && visible.isEmpty) {
+      node.visibility = wire.NodeVisibilityOffscreen(
+        direction: rect.bottom <= clip.top
+            ? wire.OffscreenDirection.above
+            : rect.top >= clip.bottom
+            ? wire.OffscreenDirection.below
+            : rect.right <= clip.left
+            ? wire.OffscreenDirection.left
+            : wire.OffscreenDirection.right,
+      );
+    }
     visibleById.add(visible);
     if (flat || parent == null) {
       roots.add(node);
     } else {
-      parent['children'].add(node);
+      parent.children!.add(node);
     }
     final semantics = r?.debugSemantics;
     final separate =
@@ -249,19 +252,21 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
     }
     if (r is RenderSemanticsAnnotations) {
       final props = r.properties;
-      if (local && props.label != null) node['label'] = props.label;
-      if (hidden && props.enabled != null) {
-        target['state']['enabled'] = props.enabled;
+      final label = props.label;
+      if (local && label != null) node.label = label;
+      final enabled = props.enabled;
+      if (hidden && enabled != null) {
+        target.state.enabled = enabled;
       }
     }
     if (r is RenderEditable) {
-      final state = target['state'];
-      final actions = target['actions'] as List<String>;
-      state['focused'] = r.hasFocus;
-      if (r.readOnly || !state['enabled']) {
-        actions.remove('setText');
-      } else if (!actions.contains('setText')) {
-        actions.add('setText');
+      final state = target.state;
+      final actions = target.actions;
+      state.focused = r.hasFocus;
+      if (r.readOnly || !state.enabled) {
+        actions.remove(wire.NodeActionKind.setText);
+      } else if (!actions.contains(wire.NodeActionKind.setText)) {
+        actions.add(wire.NodeActionKind.setText);
       }
     }
 
@@ -297,9 +302,9 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
       });
     }
     final interactive =
-        node['actions'].isNotEmpty ||
-        node['state']['enabled'] == false ||
-        node['state']['checked'] != null;
+        node.actions.isNotEmpty ||
+        node.state.enabled == false ||
+        node.state.checked != null;
     if (laidOut &&
         (interactive || platformViewId != null) &&
         !hidden &&
@@ -314,7 +319,7 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
         (w is StatelessWidget || w is StatefulWidget) &&
         w is! Text &&
         !interactive) {
-      node['role'] = 'group';
+      node.role = 'group';
     }
     return local;
   }
@@ -396,7 +401,7 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
       final point = area.center;
       final hit = blockerAt(box, point, hitAt(point));
       if (hit == null) continue;
-      final id = hit.$1['id'] as int;
+      final id = hit.$1.id;
       ids.add(id);
 
       // A narrower blocker can hide the center of another touch surface.
@@ -413,32 +418,30 @@ Map<String, dynamic> _capture({required bool usePoints, required bool flat}) {
   for (final (box, node, rect) in checks) {
     final center = rect.center;
     final result = blockerAt(box, center, hitAt(center));
-    if (node['ext']['platformViewId'] != null) {
-      final ids = mountBlockers(box, rect)..remove(node['id']);
-      if (ids.isNotEmpty) node['ext']['touch'] = {'blockerIds': ids.toList()};
+    if (node.flutter.platformViewId != null) {
+      final ids = mountBlockers(box, rect)..remove(node.id);
+      if (ids.isNotEmpty)
+        node.touch = wire.TouchGeometry(blockerIds: ids.toList());
     }
     if (result == null) continue;
     final (blocker, inferred) = result;
     if (identical(blocker, node)) continue;
-    node['visibility'] = {
-      'kind': 'blocked',
-      'byId': blocker['id'],
-      'byName': blocker['simpleName'],
-      'inferred': inferred,
-    };
+    node.visibility = wire.NodeVisibilityBlocked(
+      byId: blocker.id,
+      byName: blocker.simpleName,
+      inferred: inferred,
+    );
   }
   // An Element missing from this traversal may still be mounted.
   _elements.removeWhere((_, ref) => ref.target?.mounted != true);
-  return {
-    'nodes': roots,
-    'elements': {
-      'isolateId': Service.getIsolateId(Isolate.current),
-      'viewId': view.viewId,
-      'byNode': elementIds.toList(),
-      'retained': _elements.keys
-          .where((id) => !elementIds.contains(id))
-          .toList(),
-    },
-    'sources': widgetSources.collect(),
-  };
+  return wire.FlutterSnapshot(
+    nodes: roots,
+    elements: wire.FlutterElementTable(
+      isolateId: Service.getIsolateId(Isolate.current)!,
+      viewId: view.viewId,
+      byNode: elementIds.toList(),
+      retained: _elements.keys.where((id) => !elementIds.contains(id)).toList(),
+    ),
+    sources: widgetSources.collect(),
+  ).json;
 }

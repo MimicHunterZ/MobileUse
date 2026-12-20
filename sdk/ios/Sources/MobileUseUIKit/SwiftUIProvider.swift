@@ -96,12 +96,12 @@ final class ParsedSwiftUINode {
     let testID: String?
     let enabled: Bool
     let isButton: Bool
-    let gesture: GestureBindingPayload?
+    let gesture: GestureBinding?
     let gestureBounds: CGRect?
     let mount: MountKind?
     let hiddenForReuse: Bool
     let textSizes: [CGSize]
-    let ext: [String: JsonValue]
+    let ios: IosNodeInfo
     let children: [ParsedSwiftUINode]
 
     var bounds: CGRect {
@@ -125,12 +125,12 @@ final class ParsedSwiftUINode {
         testID: String?,
         enabled: Bool,
         isButton: Bool,
-        gesture: GestureBindingPayload?,
+        gesture: GestureBinding?,
         gestureBounds: CGRect?,
         mount: MountKind?,
         hiddenForReuse: Bool,
         textSizes: [CGSize],
-        ext: [String: JsonValue],
+        ios: IosNodeInfo,
         children: [ParsedSwiftUINode]
     ) {
         self.identity = identity
@@ -153,7 +153,7 @@ final class ParsedSwiftUINode {
         self.mount = mount
         self.hiddenForReuse = hiddenForReuse
         self.textSizes = textSizes
-        self.ext = ext
+        self.ios = ios
         self.children = children
     }
 
@@ -280,12 +280,12 @@ private enum SwiftUIParser {
         let testID: String?
         var enabled: Bool
         var isButton = false
-        var gesture: GestureBindingPayload?
+        var gesture: GestureBinding?
         var gestureBounds: CGRect?
         let mount: MountKind?
         let hiddenForReuse: Bool
         var textSizes: [CGSize]
-        var ext: [String: JsonValue]
+        var ios: IosNodeInfo
         var children: [DraftNode] = []
 
         init(
@@ -325,16 +325,14 @@ private enum SwiftUIParser {
             }
             slots = parsedSlots
 
-            var parsedExt: [String: JsonValue] = [
-                "enabledSource": .string(inheritedEnvironment ? "inherited" : "environment"),
-            ]
+            var info = IosNodeInfo(enabledSource: inheritedEnvironment ? "inherited" : "environment")
             var parsedText: String?
             var parsedLabel: String?
             if let textValue = value as? Text {
                 if let resolved = SwiftUIReflection.resolveText(textValue) {
                     parsedText = resolved.text
                     if let source = resolved.source {
-                        parsedExt["textSource"] = .string(source)
+                        info.textSource = source
                     }
                 }
                 if let modifiers = SwiftUIReflection.field(textValue, "modifiers") {
@@ -349,7 +347,7 @@ private enum SwiftUIParser {
             }
             text = parsedText
             label = parsedLabel
-            ext = parsedExt
+            ios = info
             if let textField = fields.text,
                let entries = SwiftUIReflection.field(textField, "cache", "entries") {
                 textSizes = SwiftUIReflection.metricSizes(entries)
@@ -380,7 +378,7 @@ private enum SwiftUIParser {
                 mount: mount,
                 hiddenForReuse: hiddenForReuse,
                 textSizes: textSizes,
-                ext: ext,
+                ios: ios,
                 children: children.map { $0.seal() }
             )
         }
@@ -671,8 +669,8 @@ private enum SwiftUIParser {
             owner.displayName = currentCustomView ?? "Button"
             owner.gestureBounds = measured?.frame
             owner.enabled = enabled
-            owner.ext["enabledSource"] = .string("actionEnvironment")
-            owner.ext["actionSource"] = .string("gesture+action")
+            owner.ios.enabledSource = "actionEnvironment"
+            owner.ios.actionSource = "gesture+action"
         } else if let gesture {
             draft.gesture = gestureBinding(value, gesture: gesture)
         }
@@ -761,7 +759,7 @@ private final class SwiftUIFreezer {
 
     private struct FrozenNode {
         let raw: RawNode
-        let hitPath: JsonValue?
+        let hitPath: HitPath?
         let targets: [Occlusion.StackMember]
     }
 
@@ -822,23 +820,23 @@ private final class SwiftUIFreezer {
             SwiftUINodeHandle(host: host, identity: identity, source: node.source)
         }
         let hidden = state.hidden || node.hiddenForReuse || (node.text != nil && node.frame?.isEmpty == true)
-        var ext = node.ext
+        var ios = node.ios
         if let mountMeta = mounts.metadata(for: node) {
-            ext["mountCandidates"] = .int(Int64(mountMeta.candidates))
-            ext["mountSource"] = .string(mountMeta.source)
+            ios.mountCandidates = mountMeta.candidates
+            ios.mountSource = mountMeta.source
         }
         if let branchOverride {
-            ext["stackIndex"] = .int(Int64(branchOverride.stackIndex))
-            ext["zIndex"] = .double(branchOverride.zIndex)
+            ios.stackIndex = branchOverride.stackIndex
+            ios.zIndex = branchOverride.zIndex
         }
         let order = node.slots.isEmpty ? nil : orderedBranches(for: node)
         if !node.slots.isEmpty {
-            ext["paintOrder"] = .string(order == nil ? "ambiguous" : "zIndex+tuple")
+            ios.paintOrder = order == nil ? "ambiguous" : "zIndex+tuple"
         }
         let nodeAllowsHit = node.allowsHit && (branchOverride?.allowsHit ?? true)
         let allowsHit = state.allowsHit && nodeAllowsHit
         if !allowsHit && (node.isButton || !nodeAllowsHit) {
-            ext["allowsHitTesting"] = .bool(false)
+            ios.allowsHitTesting = false
         }
 
         let childOverrides = Dictionary(
@@ -874,12 +872,12 @@ private final class SwiftUIFreezer {
         if source == "layout" || source == "mount" {
             hasResolvedLayout = true
         }
-        ext["geometry"] = .string(source)
+        ios.geometry = source
         guard !rect.isNull, !rect.isInfinite else {
             throw CaptureError(.internal, "SwiftUI snapshot merge failed: invalid layout for \(node.name)")
         }
 
-        let hitPath: JsonValue?
+        let hitPath: HitPath?
         if let shape = node.shape {
             let layout = node.bounds
             guard !layout.isNull else {
@@ -899,23 +897,16 @@ private final class SwiftUIFreezer {
 
         var actions = GestureActions()
         if node.isButton { actions.add(.click) }
-        if let binding = node.gesture {
-            ext["gesture"] = binding.jsonValue
-            if binding.acceptsTouch {
-                binding.tree.collect(into: &actions)
-                ext[ActionParams.extKey] = actions.actionParams?.jsonValue
-            }
-        }
         let hasGesture = node.gesture?.acceptsTouch == true
-        if node.isButton || hasGesture || (node.shape != nil && !state.inButton) {
-            ext["hitPath"] = hitPath
-        }
+        if hasGesture { node.gesture?.tree.collect(into: &actions) }
+        let includePath = node.isButton || hasGesture || (node.shape != nil && !state.inButton)
 
         let gestureRect = node.gestureBounds.map(state.space.convert)
         let region = gestureRect ?? rect
         let clipped = region.intersection(state.space.clip)
+        var touch: TouchGeometry?
         if !clipped.isEmpty, gestureRect != nil || (source != "shared" && clipped != rect) {
-            ext["touch"] = MobileUseUIKit.touchGeometry(clip: clipped)
+            touch = MobileUseUIKit.touchGeometry(clip: clipped)
         }
         let resolvedHidden = hidden || source == "none"
         let nodeVisibility = resolvedHidden ? NodeVisibility.hidden(.init()) : visibility(region, state.space.clip)
@@ -932,7 +923,11 @@ private final class SwiftUIFreezer {
             visibility: nodeVisibility,
             actions: actions.kinds,
             origin: SwiftUIProvider.providerId,
-            ext: ext,
+            ios: ios,
+            touch: touch,
+            hitPath: includePath ? hitPath : nil,
+            gesture: node.gesture,
+            actionParams: hasGesture ? actions.actionParams : nil,
             children: nested.isEmpty ? nil : nested
         )
 
@@ -978,7 +973,7 @@ private final class SwiftUIFreezer {
             if node.isButton || node.mount != nil { return (space.convert(shared), "shared") }
         }
         var union = CGRect.null
-        for child in nested where child.ext?["geometry"] != .string("shared") && child.ext?["geometry"] != .string("none") {
+        for child in nested where child.ios?.geometry != "shared" && child.ios?.geometry != "none" {
             let rect = child.bounds
             union = union.union(CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height))
         }

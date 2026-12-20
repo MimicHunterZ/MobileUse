@@ -63,7 +63,7 @@ flowchart TB
 
 ## 2. 模块边界与工作区
 
-代码划分为三部分：`protocol/`（TypeBox schema 单一真源及零第三方依赖的 Kotlin / Swift codegen）、`packages/`（`protocol`、`rpc`、`mused`、`cli`）和 `sdk/`（`android`、`flutter`、`ios`），另有 [设备验收](../e2e/README.md)统一调度示例构建、CLI 验证与报告生成。各包坐标、构建脚本与依赖清单以 [package.json](../package.json)、[settings.gradle.kts](../sdk/android/settings.gradle.kts)、[Package.swift](../Package.swift) 和 [pubspec.yaml](../sdk/flutter/mobileuse_flutter/pubspec.yaml) 为准，模块分层与公开入口边界由 [check-layers.ts](../scripts/check-layers.ts) 强制校验。
+代码划分为三部分：`protocol/`（以 TypeBox schema 为单一真源，生成 Kotlin、Swift 协议和 Dart 快照通道类型）、`packages/`（`protocol`、`rpc`、`mused`、`cli`）和 `sdk/`（`android`、`flutter`、`ios`），另有 [设备验收](../e2e/README.md)统一调度示例构建、CLI 验证与报告生成。各包坐标、构建脚本与依赖清单以 [package.json](../package.json)、[settings.gradle.kts](../sdk/android/settings.gradle.kts)、[Package.swift](../Package.swift) 和 [pubspec.yaml](../sdk/flutter/mobileuse_flutter/pubspec.yaml) 为准，模块分层与公开入口边界由 [check-layers.ts](../scripts/check-layers.ts) 强制校验。
 
 ## 3. 通信与发现
 

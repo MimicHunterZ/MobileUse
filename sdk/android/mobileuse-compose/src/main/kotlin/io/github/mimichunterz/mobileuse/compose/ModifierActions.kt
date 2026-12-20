@@ -7,8 +7,6 @@ import androidx.compose.ui.node.ModifierNodeElement
 import io.github.mimichunterz.mobileuse.protocol.ActionParams
 import io.github.mimichunterz.mobileuse.protocol.DragActionParams
 import io.github.mimichunterz.mobileuse.protocol.DragAxis
-import io.github.mimichunterz.mobileuse.protocol.JsonObject
-import io.github.mimichunterz.mobileuse.protocol.toExtEntry
 import java.util.concurrent.ConcurrentHashMap
 
 // LayoutInfo exposes neither drawing order nor the applied modifier without tooling metadata.
@@ -42,9 +40,9 @@ internal data class ModifierActions(
 
     val hasGesture get() = doubleClick || drag || pointerInput
 
-    fun extensions(): Map<String, JsonObject>? {
+    fun actionParams(): ActionParams? {
         val direction = axis ?: return null
-        return mapOf(ActionParams(drag = DragActionParams(axis = direction)).toExtEntry())
+        return ActionParams(drag = DragActionParams(axis = direction))
     }
 }
 

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { extname, join, relative, resolve } from "node:path";
+import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import type { TypeDef } from "./ir.ts";
 
 export interface WireFormatViolation {
@@ -394,13 +394,25 @@ function collectSourceFiles(
   }
 }
 
-export function sdkSourceFiles(repoRoot: string): string[] {
+function normalizeExcluded(repoRoot: string, excludedFiles: ReadonlySet<string>): Set<string> {
+  const normalized = new Set<string>();
+  for (const file of excludedFiles) {
+    const rel = isAbsolute(file) ? relative(repoRoot, file) : file;
+    normalized.add(rel.replaceAll("\\", "/"));
+  }
+  return normalized;
+}
+
+export function sdkSourceFiles(
+  repoRoot: string,
+  excludedFiles: ReadonlySet<string> = new Set(),
+): string[] {
   const files: string[] = [];
 
-  collectSourceFiles(resolve(repoRoot, "sdk/ios/Sources"), new Set(["MobileUseProtocol"]), files);
+  collectSourceFiles(resolve(repoRoot, "sdk/ios/Sources"), new Set(), files);
   collectSourceFiles(
     resolve(repoRoot, "sdk/android"),
-    new Set(["mobileuse-protocol", "build", ".gradle", "test", "androidTest"]),
+    new Set(["build", "bin", ".gradle", "test", "androidTest"]),
     files,
   );
   collectSourceFiles(
@@ -414,16 +426,19 @@ export function sdkSourceFiles(repoRoot: string): string[] {
     files,
   );
 
-  return files;
+  if (excludedFiles.size === 0) return files;
+  const excluded = normalizeExcluded(repoRoot, excludedFiles);
+  return files.filter((file) => !excluded.has(relative(repoRoot, file).replaceAll("\\", "/")));
 }
 
 export function checkSdkWireFormat(
   repoRoot: string,
   defs: readonly TypeDef[],
+  excludedFiles: ReadonlySet<string> = new Set(),
 ): WireFormatViolation[] {
   const protocolFields = collectProtocolFieldNames(defs);
   const violations: WireFormatViolation[] = [];
-  for (const file of sdkSourceFiles(repoRoot)) {
+  for (const file of sdkSourceFiles(repoRoot, excludedFiles)) {
     const source = readFileSync(file, "utf8");
     const relPath = relative(repoRoot, file);
     violations.push(...findWireFormatViolationsInSource(relPath, source, protocolFields));

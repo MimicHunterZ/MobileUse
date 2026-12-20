@@ -61,7 +61,7 @@
 [现行保留条件](../../packages/mused/src/tree/tree-compression.ts#L52-L98)满足任一即可。判断发生在可见性处理之后。
 
 - 节点有动作，或有非空 `text`、`value`、`label`、`hint`。无文字的图标可以由动作或无障碍描述保留。
-- 节点具有独立状态（显式 `checked`、已选中或已聚焦），或 `ext.gesture` 为独立手势绑定。内部 `physicalButtonPress` 不单独保留节点。
+- 节点具有独立状态（显式 `checked`、已选中或已聚焦），或 `gesture` 为独立手势绑定。内部 `physicalButtonPress` 不单独保留节点。
 - 节点为 `role=group`、禁用链上的首个禁用节点或带独立遮挡关系的节点。只继承禁用状态的纯布局包装仍可折叠。
 - 窗口根、页面根、滚动容器、原始父子 `origin` 不同的挂载边界，以及弹窗和标签页等结构节点。当前实现还识别角色 `dialog/tab/tablist` 和名称中的 `Dialog/Popup/TabLayout/TabBar/WebView`。这些是既有兼容条件，新增分组算法不扩充组件清单。
 
@@ -87,7 +87,7 @@
 
 | 框架 | 可用信息与边界 |
 |---|---|
-| Flutter | [本地创建信息](flutter.md) `ext.local` 和 `role=group` 可辅助判断。缺少创建追踪时字段可能不存在。开发者创建的标准布局仍可折叠。 |
+| Flutter | [本地创建信息](flutter.md) `flutter.local` 和 `role=group` 可辅助判断。缺少创建追踪时字段可能不存在。开发者创建的标准布局仍可折叠。 |
 | Android View | 页面根、视图类型、资源条目名和原始层级可用于定位。普通系统类型也可由应用创建，资源 ID 不能证明布局作者。 |
 | Compose | 基于已采集的未合并语义树、角色、动作和 `testTag`。没有进入快照的普通布局无法恢复。 |
 | UIKit | 控制器根、运行时类型、挂载关系和标识可辅助定位。不要求业务使用某种 Cell、列表或栈组件。 |
@@ -180,7 +180,7 @@ JSON 保持结构化字段和计数。紧凑文本的公共属性、遮挡简写
 
 ### 遮挡简写 blocker
 
-以本次展示节点上的 `visibility.byId` 为准。一个弹窗可包含多个实际遮挡者。仅部分覆盖的 `ext.occlusion` 证据不产生新的遮挡标记。
+以本次展示节点上的 `visibility.byId` 为准。一个弹窗可包含多个实际遮挡者。仅部分覆盖的 `occlusion` 证据不产生新的遮挡标记。
 
 | 展示范围内的关系 | 紧凑文本 |
 |---|---|
@@ -222,7 +222,7 @@ DecorView @6440 +1 hidden
 | `text` 和 `value` | 原值不同且均非空时保留正文和具名 `value`，如 `ChartBar @347 click value="40/100" "一季度"`。同值不重复展示。只有值时保留 `value` 字段名。 |
 | 独立状态 | 显式选中、聚焦、勾选和未勾选均可独立保留节点，`checked=false` 与字段缺失分开。仅继承禁用状态时仍允许折叠纯布局包装。 |
 | 只有 `testId` | 标识单独存在不触发保留。仍可用 `find --id` 和显式根定位。 |
-| 手势和拦截 | `ext.gesture` 符合协议时，保留独立绑定引用，操作统一由 `actions` 展示。仅在 JSON 保留底层手势，未解析的 `unknown` 不推断动作。结合无动作遮挡层的编号和计数定位拦截者。路径不产生额外 `click`。 |
+| 手势和拦截 | `gesture` 符合协议时，保留独立绑定引用，操作统一由 `actions` 展示。仅在 JSON 保留底层手势，未解析的 `unknown` 不推断动作。结合无动作遮挡层的编号和计数定位拦截者。路径不产生额外 `click`。 |
 | 滚动 | `scrollable` 来自 `state.scrollable`，表示滚动容器。`scroll` 来自 `actions`，表示当前动作。前者可独立出现，例如空列表或不足一屏的内容。 |
 
 ## 实现与验收

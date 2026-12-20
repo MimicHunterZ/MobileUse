@@ -206,17 +206,3 @@ public struct JsonStreamWriter {
         }
     }
 }
-
-public func encodeRpcSuccessResponse(
-    id: String,
-    capacity: Int = 65536,
-    writeResult: (inout JsonStreamWriter) throws -> Void
-) throws -> Data {
-    var writer = JsonStreamWriter(capacity: capacity)
-    writer.raw(#"{"id":"#)
-    writer.string(id)
-    writer.raw(#","result":"#)
-    try writeResult(&writer)
-    writer.byte(0x7D)
-    return Data(writer.bytes)
-}

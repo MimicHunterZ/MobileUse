@@ -193,7 +193,7 @@ void main() {
       await tester.pump();
       final partial = _captureElements().byId[first]!;
       expect(partial['bounds']['y'], -48);
-      expect(partial['ext']['clipRect']['y'], 0);
+      expect(partial['flutter']['clipRect']['y'], 0);
       controller.jumpTo(2048);
       await tester.pump();
       final cached = _captureElements();
@@ -522,7 +522,7 @@ void main() {
           expect(listView['actions'], contains('scroll'));
 
           final partial = _findByTestId(nodes, 'item_2', flat: isFlat);
-          final clip = partial['ext']['clipRect'];
+          final clip = partial['flutter']['clipRect'];
           expect(clip['height'], isFlat ? 100.125 : 200.25);
           expect(partial['bounds']['y'] - clip['y'], isFlat ? 100 : 200);
 

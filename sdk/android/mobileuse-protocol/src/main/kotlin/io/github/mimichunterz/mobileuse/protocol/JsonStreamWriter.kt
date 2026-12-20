@@ -201,18 +201,3 @@ public class JsonStreamWriter(
             if (nibble < 10) 0x30 + nibble else 0x57 + nibble
     }
 }
-
-public fun encodeRpcSuccessResponse(
-    id: String,
-    capacity: Int = 65536,
-    checkCancelled: (() -> Unit)? = null,
-    writeResult: (JsonStreamWriter) -> Unit,
-): ByteArray {
-    val writer = JsonStreamWriter(capacity, checkCancelled)
-    writer.raw("{\"id\":")
-    writer.string(id)
-    writer.raw(",\"result\":")
-    writeResult(writer)
-    writer.byte(0x7D)
-    return writer.toByteArray()
-}

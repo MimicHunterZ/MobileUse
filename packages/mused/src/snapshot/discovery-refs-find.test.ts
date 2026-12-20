@@ -158,19 +158,17 @@ describe("RefSpace", () => {
           children: [
             node(7),
             node(9, { visibility: { kind: "blocked", byId: 2, byName: "duplicate" } }),
-            node(10, { ext: { touch: { blockerIds: [4] } } }),
-            node(11, { ext: { touch: { blockerIds: [99] } } }),
+            node(10, { touch: { blockerIds: [4] } }),
+            node(11, { touch: { blockerIds: [99] } }),
             node(12, { children: [node(13, { actions: ["click"] }), node(13)] }),
             node(14, {
-              ext: {
-                occlusion: {
-                  coverage: "full",
-                  tested: node(1).bounds,
-                  remaining: [],
-                  blockers: [
-                    { byId: 2, byName: "duplicate", source: "windowHitTest", inferred: false },
-                  ],
-                },
+              occlusion: {
+                coverage: "full",
+                tested: node(1).bounds,
+                remaining: [],
+                blockers: [
+                  { byId: 2, byName: "duplicate", source: "windowHitTest", inferred: false },
+                ],
               },
             }),
           ],
@@ -199,7 +197,8 @@ describe("RefSpace", () => {
         node(1, {
           children: [
             node(2, {
-              ext: { touch: { clip: { x: 1, y: 1, width: 8, height: 6 }, blockerIds: [3] } },
+              touch: { clip: { x: 1, y: 1, width: 8, height: 6 }, blockerIds: [3] },
+              ext: { touch: { blockerIds: [999] }, geometry: "unavailable" },
             }),
             node(3, { bounds: { x: 0, y: 0, width: 8, height: 10 } }),
           ],
@@ -230,8 +229,8 @@ describe("RefSpace", () => {
             origin,
             bounds,
             children: [
-              node(2, { origin, bounds, ext: { touch: { clip } } }),
-              node(3, { origin, bounds, ext: { geometry: "shared" } }),
+              node(2, { origin, bounds, touch: { clip } }),
+              node(3, { origin, bounds, ios: { geometry: "shared" } }),
             ],
           }),
         ],
@@ -249,14 +248,14 @@ describe("RefSpace", () => {
     const geometry = geometryForRaw({
       screen,
       roots: [
-        node(1, { children: [node(2, { ext: { touch: { blockerIds: [3] } } })] }),
+        node(1, { children: [node(2, { touch: { blockerIds: [3] } })] }),
         node(3),
         node(4, {
-          ext: { window: { displayId: 0, touchable: false } },
+          window: { displayId: 0, touchable: false },
           children: [node(5)],
         }),
         node(6, {
-          ext: { window: { displayId: 1, touchable: true } },
+          window: { displayId: 1, touchable: true },
           children: [node(7)],
         }),
       ],
@@ -325,19 +324,15 @@ describe("RefSpace", () => {
         node(1, {
           children: [
             node(2, {
-              ext: {
-                touch: { clipsChildren: true },
-                hitPath: { clip, evenOdd: false, elements: ring(1, 1, 4, 8) },
-              },
-              children: [node(3, { ext: { touch: { blockerIds: [4] } } })],
+              touch: { clipsChildren: true },
+              hitPath: { clip, evenOdd: false, elements: ring(1, 1, 4, 8) },
+              children: [node(3, { touch: { blockerIds: [4] } })],
             }),
             node(4, {
-              ext: {
-                hitPath: {
-                  clip,
-                  evenOdd: true,
-                  elements: [...ring(0, 0, 10, 10), ...ring(3, 5, 8, 6)],
-                },
+              hitPath: {
+                clip,
+                evenOdd: true,
+                elements: [...ring(0, 0, 10, 10), ...ring(3, 5, 8, 6)],
               },
             }),
           ],
@@ -360,18 +355,16 @@ describe("RefSpace", () => {
           children: [
             node(2, {
               origin: "swiftui",
-              ext: {
-                geometry: "layout",
-                touch: { blockerIds: [3] },
-                hitPath: {
-                  clip,
-                  evenOdd: false,
-                  elements: [
-                    { verb: "M", coords: [0, 10] },
-                    { verb: "Q", coords: [5, 0, 10, 10] },
-                    { verb: "Z", coords: [] },
-                  ],
-                },
+              ios: { geometry: "layout" },
+              touch: { blockerIds: [3] },
+              hitPath: {
+                clip,
+                evenOdd: false,
+                elements: [
+                  { verb: "M", coords: [0, 10] },
+                  { verb: "Q", coords: [5, 0, 10, 10] },
+                  { verb: "Z", coords: [] },
+                ],
               },
             }),
             node(3, { origin: "uikit", bounds: { ...clip, width: 7 } }),
@@ -393,17 +386,15 @@ describe("RefSpace", () => {
         node(1, {
           origin: "swiftui",
           bounds,
-          ext: {
-            geometry: "layout",
-            hitPath: {
-              clip: bounds,
-              evenOdd: false,
-              elements: [
-                { verb: "M", coords: [0, 100.2] },
-                { verb: "C", coords: [33, 2.7, 67, 2.7, 100, 100.2] },
-                { verb: "Z", coords: [] },
-              ],
-            },
+          ios: { geometry: "layout" },
+          hitPath: {
+            clip: bounds,
+            evenOdd: false,
+            elements: [
+              { verb: "M", coords: [0, 100.2] },
+              { verb: "C", coords: [33, 2.7, 67, 2.7, 100, 100.2] },
+              { verb: "Z", coords: [] },
+            ],
           },
         }),
       ],
@@ -458,7 +449,7 @@ describe("RefSpace", () => {
   it.each([
     { roots: [node(1)], maxLocalId: Number.MAX_SAFE_INTEGER },
     { roots: [node(1), node(Number.MAX_SAFE_INTEGER + 1)] },
-    { roots: [node(1, { ext: { touch: { blockerIds: [Number.MAX_SAFE_INTEGER] } } })] },
+    { roots: [node(1, { touch: { blockerIds: [Number.MAX_SAFE_INTEGER] } })] },
     { roots: [node(1)], pages: [{ id: 2, className: "Page", simpleName: "Page", rootId: 0 }] },
   ])(
     "rejects invalid reference arithmetic without advancing or publishing a partial range %#",
@@ -545,7 +536,7 @@ describe("RefSpace", () => {
     const roots = [
       node(1, {
         visibility: { kind: "blocked", byId: 8, byName: "Overlay" },
-        ext: { occlusion },
+        occlusion,
         children: [node(6), node(8)],
       }),
     ];
@@ -555,7 +546,7 @@ describe("RefSpace", () => {
     const refs = assertSnapshotIntegrity({ tree: global.roots, pages: global.pages });
     expect(refs.pages.get(7)?.rootId).toBe(6);
     expect(refs.nodes.get(4)?.visibility).toMatchObject({ byId: 5 });
-    expect(refs.nodes.get(4)?.ext?.occlusion?.blockers.map((b) => b.byId)).toEqual([5, 6]);
+    expect(refs.nodes.get(4)?.occlusion?.blockers.map((b) => b.byId)).toEqual([5, 6]);
     for (const ref of [...refs.nodes.keys(), ...refs.pages.keys()]) {
       expect(space.requireRef(owner, ref)).toBe(ref);
     }
@@ -571,18 +562,16 @@ describe("RefSpace", () => {
       screen,
       roots: [
         node(1, {
-          ext: {
-            actionParams: {
-              longClick: { minimumDurationMs: 500 },
-              drag: { axis: "horizontal", minimumDistance: 0 },
-              longPressDrag: { minimumDurationMs: 350, minimumDistance: 24 },
-              swipe: { direction: "left" },
-            },
+          actionParams: {
+            longClick: { minimumDurationMs: 500 },
+            drag: { axis: "horizontal", minimumDistance: 0 },
+            longPressDrag: { minimumDurationMs: 350, minimumDistance: 24 },
+            swipe: { direction: "left" },
           },
         }),
       ],
     });
-    expect(valid.roots[0]?.ext?.actionParams).toEqual({
+    expect(valid.roots[0]?.actionParams).toEqual({
       longClick: { minimumDurationMs: 500 },
       drag: { axis: "horizontal", minimumDistance: 0 },
       longPressDrag: { minimumDurationMs: 350, minimumDistance: 24 },
@@ -617,20 +606,21 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
     };
   }
   const extra = { nested: [true, null, { value: "kept" }] };
-  const ext = { gesture: { priority: "default", tree }, extra };
+  const gesture = { priority: "default", tree };
+  const ext = { extra, touch: { blockerIds: [123] }, gesture: { tree: "custom" } };
   sdk.onRequest(
     () =>
       ({
         screen: { ...screen, unit: "pt", scale: 3 },
-        roots: [node(1, { children: [{ ...node(42), ext } as RawNode] })],
+        roots: [node(1, { children: [{ ...node(42), gesture, ext } as RawNode] })],
       }) as unknown as JsonValue,
   );
   const snapshot = await store.refresh(connection, signal, 10000, treeQuery());
   const saved = JSON.parse(readFileSync(snapshot.snapshotPath, "utf8"));
   expect(saved.screen.unit).toBe("px");
-  const savedExt = saved.tree[0].children[0].ext;
-  expect(savedExt.extra).toEqual(extra);
-  let current = savedExt.gesture.tree;
+  const savedNode = saved.tree[0].children[0];
+  expect(savedNode.ext).toEqual(ext);
+  let current = savedNode.gesture.tree;
   expect(current.children[0]).toEqual({ kind: "longPress", seconds: 1, maximumDistance: 15 });
   for (let i = 0; i < 6000; i++) current = current.children[1];
   expect(current).toEqual({ kind: "drag", minimumDistance: 12 });
@@ -645,7 +635,7 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
   Object.assign(leaf, { minimumDistance: "bad" });
   await expect(store.refresh(connection, signal, 10000, treeQuery())).rejects.toMatchObject({
     code: "PROTOCOL_MISMATCH",
-    message: `Invalid SDK node 42 ext.gesture.tree${".children[1]".repeat(6000)}.minimumDistance: Expected number`,
+    message: `Invalid SDK node 42 gesture.tree${".children[1]".repeat(6000)}.minimumDistance: Expected number`,
   });
   expect(store.baseline(connection)).toBeUndefined();
   expect(readdirSync(dir)).toEqual(files);

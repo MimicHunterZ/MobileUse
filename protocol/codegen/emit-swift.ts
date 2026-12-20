@@ -134,7 +134,7 @@ function screamingToCamel(name: string): string {
 }
 
 export function emitSwift(
-  { types: defs, streamable }: GenerationPlan,
+  { types: defs, streamable, rpcSuccessEnvelope }: GenerationPlan,
   constants: ProtocolConstants,
 ): string {
   const lines: string[] = [
@@ -174,6 +174,27 @@ export function emitSwift(
     }
   }
 
+  if (rpcSuccessEnvelope) {
+    const idPrefix = swiftRawStringLiteral(`{"${rpcSuccessEnvelope.idField}":`);
+    const resultPrefix = swiftRawStringLiteral(`,"${rpcSuccessEnvelope.resultField}":`);
+    lines.push(
+      "public func encodeRpcSuccessResponse(",
+      "    id: String,",
+      "    capacity: Int = 65536,",
+      "    writeResult: (inout JsonStreamWriter) throws -> Void",
+      ") throws -> Data {",
+      "    var writer = JsonStreamWriter(capacity: capacity)",
+      `    writer.raw(${idPrefix})`,
+      "    writer.string(id)",
+      `    writer.raw(${resultPrefix})`,
+      "    try writeResult(&writer)",
+      "    writer.byte(0x7D)",
+      "    return Data(writer.bytes)",
+      "}",
+      "",
+    );
+  }
+
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
@@ -188,7 +209,75 @@ function emitStringEnum(def: StringEnumDef): string[] {
       lines.push(`    case ${swiftIdent(caseName)} = "${v}"`);
     }
   }
+  lines.push("");
+  lines.push("    public var jsonValue: JsonValue { .string(rawValue) }");
   lines.push("}");
+  return lines;
+}
+
+function swiftJsonValueExpr(expr: string, type: FieldType, depth = 0): string {
+  switch (type.kind) {
+    case "string":
+      return `.string(${expr})`;
+    case "boolean":
+      return `.bool(${expr})`;
+    case "int":
+      return `.int(Int64(${expr}))`;
+    case "int64":
+      return `.int(${expr})`;
+    case "double":
+      return `.double(${expr})`;
+    case "jsonValue":
+      return expr;
+    case "jsonObject":
+      return `.object(${expr})`;
+    case "ref":
+      return `${expr}.jsonValue`;
+    case "array": {
+      const itemVar = depth === 0 ? "item" : `item${depth}`;
+      return `.array(${expr}.map { ${itemVar} in ${swiftJsonValueExpr(itemVar, type.item, depth + 1)} })`;
+    }
+  }
+}
+
+function emitObjectJsonValue(def: ObjectPlan): string[] {
+  if (def.fields.length === 0) {
+    return ["", "    public var jsonValue: JsonValue { .object([:]) }"];
+  }
+  const hasOptional = def.fields.some((f) => f.optional);
+  if (!hasOptional) {
+    const lines = ["", "    public var jsonValue: JsonValue {", "        .object(["];
+    for (const f of def.fields) {
+      const value =
+        f.literalString !== undefined
+          ? `.string(${JSON.stringify(f.literalString)})`
+          : swiftJsonValueExpr(`self.${swiftIdent(f.name)}`, f.type);
+      lines.push(`            "${f.name}": ${value},`);
+    }
+    lines.push("        ])");
+    lines.push("    }");
+    return lines;
+  }
+  const lines = [
+    "",
+    "    public var jsonValue: JsonValue {",
+    "        var fields: [String: JsonValue] = [:]",
+  ];
+  for (const f of def.fields) {
+    if (f.literalString !== undefined) {
+      lines.push(`        fields["${f.name}"] = .string(${JSON.stringify(f.literalString)})`);
+    } else if (f.optional) {
+      lines.push(
+        `        if let value = self.${swiftIdent(f.name)} { fields["${f.name}"] = ${swiftJsonValueExpr("value", f.type)} }`,
+      );
+    } else {
+      lines.push(
+        `        fields["${f.name}"] = ${swiftJsonValueExpr(`self.${swiftIdent(f.name)}`, f.type)}`,
+      );
+    }
+  }
+  lines.push("        return .object(fields)");
+  lines.push("    }");
   return lines;
 }
 
@@ -201,7 +290,9 @@ function emitObject(def: ObjectPlan): string[] {
     lines.push(`    public let ${swiftIdent(lf.name)}: String`);
   }
   for (const f of nonLiteralFields) {
-    lines.push(`    public let ${swiftIdent(f.name)}: ${swiftType(f.type, f.optional)}`);
+    lines.push(
+      `    public ${def.mutable && f.literalString === undefined ? "var" : "let"} ${swiftIdent(f.name)}: ${swiftType(f.type, f.optional)}`,
+    );
   }
 
   // Public initializer
@@ -271,6 +362,8 @@ function emitObject(def: ObjectPlan): string[] {
     }
     lines.push("    }");
   }
+
+  lines.push(...emitObjectJsonValue(def));
 
   if (def.stream) {
     lines.push(...emitObjectStreamWrite(def.stream));
@@ -395,6 +488,16 @@ function emitDiscriminatedUnion(def: DiscriminatedUnionDef, streamable: boolean)
   }
   lines.push("        }");
   lines.push("    }");
+  lines.push("");
+  lines.push("    public var jsonValue: JsonValue {");
+  lines.push("        switch self {");
+  for (const v of def.variants) {
+    const caseName = toSwiftEnumCase(v.tagValue);
+    lines.push(`        case .${caseName}(let value):`);
+    lines.push("            return value.jsonValue");
+  }
+  lines.push("        }");
+  lines.push("    }");
   if (streamable) {
     lines.push("");
     lines.push("    public func writeJson(to writer: inout JsonStreamWriter) throws {");
@@ -456,6 +559,16 @@ function emitShapeUnion(def: ShapeUnionPlan): string[] {
     const caseName = toSwiftCaseFromMember(def.name, v.memberName);
     lines.push(`        case .${caseName}(let value):`);
     lines.push("            try value.encode(to: encoder)");
+  }
+  lines.push("        }");
+  lines.push("    }");
+  lines.push("");
+  lines.push("    public var jsonValue: JsonValue {");
+  lines.push("        switch self {");
+  for (const v of def.variants) {
+    const caseName = toSwiftCaseFromMember(def.name, v.memberName);
+    lines.push(`        case .${caseName}(let value):`);
+    lines.push("            return value.jsonValue");
   }
   lines.push("        }");
   lines.push("    }");

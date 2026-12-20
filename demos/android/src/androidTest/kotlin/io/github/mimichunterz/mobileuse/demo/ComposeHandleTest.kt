@@ -28,8 +28,7 @@ import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.demo.debug.ComposeActivity
-import io.github.mimichunterz.mobileuse.protocol.JsonObject
-import io.github.mimichunterz.mobileuse.protocol.JsonString
+import io.github.mimichunterz.mobileuse.protocol.DragAxis
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import java.util.concurrent.CountDownLatch
@@ -158,8 +157,7 @@ class ComposeHandleTest {
                 assertEquals(4, nodes.size)
                 assertEquals(listOf(NodeActionKind.DRAG), drag.actions)
                 assertEquals("nested", requireNotNull(drag.children).single().testId)
-                val params = drag.ext?.get("actionParams") as JsonObject
-                assertEquals(JsonObject(mapOf("axis" to JsonString("horizontal"))), params.entries["drag"])
+                assertEquals(DragAxis.HORIZONTAL, drag.actionParams?.drag?.axis)
                 assertTrue((registry.resolve(drag.id) as NodeHandle).isAlive())
                 assertEquals(listOf(NodeActionKind.CLICK, NodeActionKind.DOUBLE_CLICK), nodes[1].actions)
                 assertEquals(listOf(NodeActionKind.CLICK), nodes[2].actions)

@@ -9,11 +9,11 @@ Android Debug 与 iOS 模拟器 Debug 均使用 `mobileuse_flutter` 接入。即
 - **Android**：[插件构建脚本](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts) 在 Debug 源集编译仓库里的 protocol、core、sdk、flutter 源码，复用初始化清单和 ServiceLoader 注册文件。AndroidX Startup 启动进程级 SDK，独立 Gradle 模块 `mobileuse-flutter` 使用 `compileOnly` 编译对应版本的 embedding。Release 构建通过开发依赖隔离原生 SDK，Dart 的 `kDebugMode` 分支使采集器可被裁剪。已验证的依赖图和产物边界见 [实验记录](../research/flutter.md#7-单插件接入验证)。
 - **iOS**：同时提供 [SwiftPM 插件清单](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Package.swift) 与 [CocoaPods podspec](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter.podspec)，共享同一份桥接源码（`MobileUsePlugin.swift`、`FlutterProvider.swift`、`FlutterSnapshotDecoder.swift`、`MobileUseFlutterObjC.m`），且不向纯原生 iOS SDK 引入 `Flutter.framework` 依赖。Flutter 启用 SwiftPM 时走 `Package.swift`（通过 `#filePath` 解析软链接定位仓库根 [Package.swift](../../Package.swift) 并跳过 Pod）；禁用 SwiftPM 或 Add-to-App Flutter Module 时走 `mobileuse_flutter.podspec`，在 `pod install` 解析阶段将仓库 `sdk/ios/Sources` 以相对文件软链接增量镜像至 git 忽略目录 `ios/MobileUseSources/`，通过 `MOBILEUSE_SINGLE_MODULE` 条件导入宏与 `-package-name MobileUse` 在单 Pod target 内复用源码，兼容动态框架（`use_frameworks!`）、静态框架（`use_frameworks! :linkage => :static`）与 `use_modular_headers!`。[MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift) 在 Debug 模拟器下注册 `FlutterProvider` 并调用 `MobileUseSDK.ensureStarted()`（同时强引用 `MobileUseCore.runtimeVersion` 以保留 `MobileUseRuntime` 的 ObjC `+load`）；在非 Debug 或非模拟器目标下编译为空壳入口，保证真机与 Release 编译通过。Flutter 3.47.6 尚未在 iOS 上过滤 `dev_dependencies`（`flutter/flutter#163874`）。
 - Flutter 工具按 [pubspec.yaml](../../sdk/flutter/mobileuse_flutter/pubspec.yaml) 分别生成原生和 Dart 插件注册入口。原生插件每个引擎一个实例，Dart 在每个根 isolate 注册一次。切换构建模式需要重新生成注册文件。
-- iOS 使用 `flutter run` 时默认开启 `TRACK_WIDGET_CREATION=true`；使用离线命令 `flutter build ios --simulator --debug` 时，Flutter 工具默认写入 `TRACK_WIDGET_CREATION=false`，需在构建配置中设为 `true` 才能保留本地 Widget 创建位置（`ext.local`）、业务分组与外层控件动作归属。
+- iOS 使用 `flutter run` 时默认开启 `TRACK_WIDGET_CREATION=true`；使用离线命令 `flutter build ios --simulator --debug` 时，Flutter 工具默认写入 `TRACK_WIDGET_CREATION=false`，需在构建配置中设为 `true` 才能保留本地 Widget 创建位置（`flutter.local`）、业务分组与外层控件动作归属。
 
 ## 2. 引擎生命周期与通道
 
-双方使用同一个引擎的 `io.github.mimichunterz.mobileuse/tree` 通道。
+Dart 采集器通过[生成的通道类型](../../sdk/flutter/mobileuse_flutter/lib/src/generated_protocol.dart)组织快照，原生端将引擎局部编号和坐标转换到宿主空间。双方使用同一个引擎的 `io.github.mimichunterz.mobileuse/tree` 通道。
 
 ```mermaid
 sequenceDiagram
@@ -50,12 +50,12 @@ sequenceDiagram
 
 | 数据 | 采集方式 |
 |---|---|
-| 结构与身份 | `widget.runtimeType` 生成 `simpleName` 和 `flutter.<类型>`。`debugIsWidgetLocalCreation` 标记 `ext.local`，本地 Widget 的 `ValueKey<String>` 对应 `testId` |
-| 几何 | `findRenderObject()` 取得已布局的 RenderBox，用 `getTransformTo(null)` 映射布局矩形。Android 不传参数时乘 `devicePixelRatio` 后传递保留小数的局部 px，宿主变换完成后才分别向上取整四边，保留左闭右开区间内的整数像素；iOS 传入 `unit: "pt"` 直接输出局部逻辑点（`pt`）。未布局时标记 `ext.noBox` |
+| 结构与身份 | `widget.runtimeType` 生成 `simpleName` 和 `flutter.<类型>`。`debugIsWidgetLocalCreation` 标记 `flutter.local`，本地 Widget 的 `ValueKey<String>` 对应 `testId` |
+| 几何 | `findRenderObject()` 取得已布局的 RenderBox，用 `getTransformTo(null)` 映射布局矩形。Android 不传参数时乘 `devicePixelRatio` 后传递保留小数的局部 px，宿主变换完成后才分别向上取整四边，保留左闭右开区间内的整数像素；iOS 传入 `unit: "pt"` 直接输出局部逻辑点（`pt`）。未布局时标记 `flutter.noBox` |
 | 可见性 | `Offstage` 和透明度为零的 `Opacity` 向后代传播隐藏状态。视口和 `ClipRect` 参与裁剪，完全移出裁剪区时记录方向 |
 | 文字与状态 | 文字来自 Text，输入提示和显式控制器内容来自 TextField。状态优先取自语义标志，输入框结合 RenderEditable 的只读和焦点状态。字段对应关系见 [统一节点模型](ui-snapshot.md#3-节点与页面) |
 | 语义与动作 | 读取 `RenderObject.debugSemantics` 中的点击、长按、输入和四向滚动及偏移滚动动作。勾选与开关状态共用 `checked`，混合状态省略该字段。禁用控件保留状态并清空动作 |
-| 原生挂载点 | `RenderAndroidView.controller.viewId` 与 `RenderUiKitView.viewController.id` 写入 `ext.platformViewId`。Dart 通过通道内的 `ext.clipRect` 传递各级视口和 `ClipRect`（含自定义矩形）相交后的裁剪区域（单位同 `bounds`），同时对可见的平台视图节点执行 `hitTestInView` 以识别 Flutter 弹层遮挡 |
+| 原生挂载点 | `RenderAndroidView.controller.viewId` 与 `RenderUiKitView.viewController.id` 写入 `flutter.platformViewId`。Dart 通过通道内的 `flutter.clipRect` 传递各级视口和 `ClipRect`（含自定义矩形）相交后的裁剪区域（单位同 `bounds`），同时对可见的平台视图节点执行 `hitTestInView` 以识别 Flutter 弹层遮挡 |
 
 **动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
 
@@ -69,9 +69,9 @@ sequenceDiagram
 
 **遮挡。** 采集器独立登记触摸监听器、手势处理器和吸收触摸的绘制对象。对可见控件的可见矩形中心调用 `hitTestInView`。路径缺少目标绘制对象时，在与目标的共同祖先之前查找遮挡者。直接命中时写入 `visibility.byId` 和 `inferred: false`。吸收触摸的 `RenderAbsorbPointer` 自身不加入路径，按首个命中对象与子对象的空间关系推断，标记 `inferred: true`。透明控件和禁用控件即使没有动作也可拦截触摸。中心点落空且找不到遮挡者时不标记遮挡。见[原型对照](../research/flutter.md#9-控件能力动作归属与触摸命中)。
 
-**原生子控件的遮挡。** 挂载点中心的 `blocked` 仅描述该点。采集时，Dart 在挂载点与 Flutter 候选遮挡区域的交集中心检查命中路径，同一快照内复用同坐标的结果。若上层只覆盖候选区域的一部分，继续检查剩余矩形，避免遗漏中心重合的下层遮挡者。命中路径仍包含挂载点时，该点可穿透。对加入路径的 `translucent` 监听器，采集时按局部命中测试的返回值排除只观察事件的监听器。宿主在所属引擎内解析遮挡者编号，用裁剪后的屏幕范围与具体原生后代求交，写入 `ext.touch.blockerIds`。该过程复用原有快照回包，无需向 Dart 查询每个原生后代。点击时沿用[统一选点规则](ui-input.md)。
+**原生子控件的遮挡。** 挂载点中心的 `blocked` 仅描述该点。采集时，Dart 在挂载点与 Flutter 候选遮挡区域的交集中心检查命中路径，同一快照内复用同坐标的结果。若上层只覆盖候选区域的一部分，继续检查剩余矩形，避免遗漏中心重合的下层遮挡者。命中路径仍包含挂载点时，该点可穿透。对加入路径的 `translucent` 监听器，采集时按局部命中测试的返回值排除只观察事件的监听器。宿主在所属引擎内解析遮挡者编号，用裁剪后的屏幕范围与具体原生后代求交，写入 `touch.blockerIds`。该过程复用原有快照回包，无需向 Dart 查询每个原生后代。点击时沿用[统一选点规则](ui-input.md)。
 
-Android 和 iOS 统一保留完整的 `bounds`。普通节点部分露出时，Dart 也通过 `ext.clipRect` 传递裁剪。宿主将其映射到屏幕，与原生视口及节点边界求交，把有效范围写入 `ext.touch.clip`。合并后移除局部裁剪，`mused` 只对 pt 记录换算一次。引用点击直接复用[统一选点](ui-input.md#选点和坐标)及宿主输入后端。
+Android 和 iOS 统一保留完整的 `bounds`。普通节点部分露出时，Dart 也通过 `flutter.clipRect` 传递裁剪。宿主将其映射到屏幕，与原生视口及节点边界求交，把有效范围写入 `touch.clip`。合并后移除局部裁剪，`mused` 只对 pt 记录换算一次。引用点击直接复用[统一选点](ui-input.md#选点和坐标)及宿主输入后端。
 
 ### Widget 创建位置
 
@@ -86,7 +86,7 @@ Android 和 iOS 统一保留完整的 `bounds`。普通节点部分露出时，D
 1. 记录 `FlutterView`、当前引擎、宿主变换与裁剪上下文，通过 `ctx.deferReply` 立即发出 `snapshot`。回包在请求仍活跃时于 `Dispatchers.Default` 解码节点树和位置表，取消后的迟到回包在解码前丢弃。
 2. 回到主线程，检查采集仍有效、宿主仍挂载且引擎对象未更换。先为所有 Dart 节点分配 SDK 本地编号，再改写节点编号和 `visibility.byId`，允许遮挡者位于遍历顺序的后方。
 3. `ViewGeometry.map` 将局部物理像素映射到屏幕。保留 Dart 的隐藏状态，其他有效矩形优先应用宿主裁剪、透明度和遮挡关系。
-4. 将 Dart 节点的裁剪区域映射到屏幕，与 Android 宿主裁剪区取交集。用这个交集判断原生后代移出视口的方向，再与挂载点布局矩形相交，得到原生子树的有效裁剪区。回填写入完整布局坐标，移除通道内部的 `ext.clipRect`。
+4. 将 Dart 节点的裁剪区域映射到屏幕，与 Android 宿主裁剪区取交集。用这个交集判断原生后代移出视口的方向，再与挂载点布局矩形相交，得到原生子树的有效裁剪区。回填写入完整布局坐标，移除通道内部的 `flutter.clipRect`。
 5. 用所属引擎的 `platformViewsControllerDelegator.getPlatformViewById` 找到原生视图。`ViewGeometry.mount` 按目标矩形和实际尺寸定位、缩放原生子树，交回 `snapshotChild`。每个挂载点内按 View 去重。两个引擎都使用 ID 0 时，查找范围仍各自独立。
 
 Dart 端按 Element 身份分配编号，仅弱引用原对象。通道响应包含 isolate、视图、采集序号与 Element 编号的对应关系，并列出仍挂载的对象。原生端按宿主和稳定标识复用引用，核对引擎与挂载关系，按仍存活的标识清理失效映射。每次重读当前绘制对象、裁剪和遮挡。当前不采集 Navigator Route 层级，也不按路由版本重试。

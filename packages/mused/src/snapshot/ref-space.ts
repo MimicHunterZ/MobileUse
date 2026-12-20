@@ -83,20 +83,14 @@ export class RefSpace {
       if (node.visibility?.kind === "blocked") {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
-      const { touch, occlusion } = node.ext ?? {};
+      const { touch, occlusion } = node;
       if (touch?.blockerIds) {
-        out.ext = {
-          ...node.ext,
-          touch: { ...touch, blockerIds: touch.blockerIds.map(toGlobal) },
-        };
+        out.touch = { ...touch, blockerIds: touch.blockerIds.map(toGlobal) };
       }
       if (occlusion) {
-        out.ext = {
-          ...out.ext,
-          occlusion: {
-            ...occlusion,
-            blockers: occlusion.blockers.map((b) => ({ ...b, byId: toGlobal(b.byId) })),
-          },
+        out.occlusion = {
+          ...occlusion,
+          blockers: occlusion.blockers.map((b) => ({ ...b, byId: toGlobal(b.byId) })),
         };
       }
       if (node.children?.length === 0) out.children = [];

@@ -152,7 +152,7 @@ internal class ViewProvider(
         var value: String? = null
         var source: String? = null
         var testId = resolveTestId(view)
-        var ext: MutableMap<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
+        var ext: Map<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
 
         val matchedAdapter = findAdapter(view)
         if (matchedAdapter != null) {
@@ -235,28 +235,18 @@ internal class ViewProvider(
         val touch = current.touchBounds(boundsRect.intersect(current.clipRect))
         val isWindow = view.parent !is View && view.rootView === view
         val path = geometry.hitPath(view, touch)
-        if (path != null) {
-            if (ext == null) ext = mutableMapOf()
-            ext["hitPath"] = path.toJson()
-        }
         val clipped = if (path == null) current.rectangularClip(boundsRect, touch) else null
         val clipsChildren = path != null && view is ViewGroup
         val blockers = current.blockerIds(touch, if (intercepts) above else emptyList(), ctx.registry)
-        if (clipped != null || blockers != null || clipsChildren) {
-            if (ext == null) ext = mutableMapOf()
-            ext["touch"] = TouchGeometry(
-                clip = clipped,
-                blockerIds = blockers,
-                clipsChildren = true.takeIf { clipsChildren },
-            ).toJson()
-        }
-        if (isWindow) {
-            if (ext == null) ext = mutableMapOf()
-            ext["window"] = TouchWindow(
+        val geometryInfo = if (clipped != null || blockers != null || clipsChildren) {
+            TouchGeometry(clip = clipped, blockerIds = blockers, clipsChildren = true.takeIf { clipsChildren })
+        } else null
+        val window = if (isWindow) {
+            TouchWindow(
                 displayId = view.display?.displayId ?: Display.DEFAULT_DISPLAY,
                 touchable = WindowRoots.touchable(view),
-            ).toJson()
-        }
+            )
+        } else null
         traversal.publishBlockers(touch, simpleName, id, intercepts, above)
         return RawNode(
             id = id,
@@ -274,6 +264,9 @@ internal class ViewProvider(
             actions = fields.actions,
             origin = "view",
             source = source,
+            touch = geometryInfo,
+            window = window,
+            hitPath = path,
             ext = ext,
             children = childrenNodes.takeIf { it.isNotEmpty() },
         )
@@ -312,7 +305,7 @@ internal class ViewProvider(
         var value: String? = null
         var testId: String? = null
         var source: String? = null
-        var ext: MutableMap<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
+        var ext: Map<String, io.github.mimichunterz.mobileuse.protocol.JsonValue>? = null
 
         val matchedAdapter = findAdapter(target)
         if (matchedAdapter != null) {

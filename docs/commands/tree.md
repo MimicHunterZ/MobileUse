@@ -21,7 +21,7 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 | `muse tree @12 --full --format json` | 重新采集 | 展开 `@12` 的当前后代，含坐标、状态与扩展字段 |
 
 - `@ref` 指向页面时通过 `pages[].rootId` 展开对应子树。局部结果带本次采集的 `snapshotId` 与 `snapshotPath`，压缩时保留子树内页面根节点，省略顶层 `pages`。需要查阅同一时刻的完整树时直接读取该文件。
-- [UIKit 与 SwiftUI 混排页面](../architecture/ui-snapshot.md#swiftui)中，按宿主引用展开可查看已关联的原生控件；标识唯一归属时可直接按标识搜索，存在歧义时原生节点留在 UIKit 层级，可在完整 JSON 查看挂载点的 `ext.mountSource` 和 `ext.mountCandidates`。SwiftUI 节点的 `ext.geometry` 标明边界来源。`shared`（共享布局）需要额外的手势范围，`drawing`（独立文字绘制范围）可用于选点。
+- [UIKit 与 SwiftUI 混排页面](../architecture/ui-snapshot.md#swiftui)中，按宿主引用展开可查看已关联的原生控件；标识唯一归属时可直接按标识搜索，存在歧义时原生节点留在 UIKit 层级，可在完整 JSON 查看挂载点的 `ios.mountSource` 和 `ios.mountCandidates`。SwiftUI 节点的 `ios.geometry` 标明边界来源。`shared`（共享布局）需要额外的手势范围，`drawing`（独立文字绘制范围）可用于选点。
 - Android 的 JSON 快照始终包含 `screen.hasWindowFocus`，表示是否有应用窗口持有焦点。全部失焦时，紧凑文本与 YAML 在顶层输出 `hasWindowFocus: false`。系统权限框等系统窗口不在应用树内，此时应先核对设备画面。
 
 ## 2. 引用与文件
@@ -69,7 +69,7 @@ DecorView @337 +1 hidden
 
 默认 `pages` 省略隐藏根，折叠没有独立内容且只包含一个可定位子页的框架容器。业务控制器、独立导航操作、分栏和模态入口保留。完整 JSON 中 `isContainer` 标记框架容器，`isPresented` 标记直接呈现的模态页。省略页面入口不注销原引用，仍可按页查询当前子树。
 
-`actions` 描述已识别的操作。紧凑文本与 YAML 直接列出动作和可用参数，JSON 在 `ext.actionParams` 中按动作名组织参数。选择目标时还要检查启用、可见性与遮挡。
+`actions` 描述已识别的操作。紧凑文本与 YAML 直接列出动作和可用参数，JSON 在 `actionParams` 中按动作名组织参数。选择目标时还要检查启用、可见性与遮挡。
 
 | 操作 | 参数及含义 |
 |---|---|
@@ -79,11 +79,11 @@ DecorView @337 +1 hidden
 | `scroll`、`setText`、`setProgress` | 滚动、输入、设置进度。可设置进度时不据此推断拖动或滚动 |
 | `expand`、`collapse`、`dismiss` | 展开、收起、关闭。按框架实际声明输出 |
 
-iOS 无障碍节点的 `ext.geometry=unavailable` 表示没有有效屏幕矩形，零矩形只用于表示空区域，不能据此选取触摸点。
+iOS 无障碍节点的 `ios.geometry=unavailable` 表示没有有效屏幕矩形，零矩形只用于表示空区域，不能据此选取触摸点。
 
 ### Android 触摸区域
 
-View、Compose 和 UIKit 在完整 JSON 中通过 `ext.touch` 按需记录裁剪后的矩形 `clip`、覆盖或独立子动作的编号 `blockerIds`。View 和 UIKit 窗口根通过 `ext.window` 记录显示屏 `displayId` 和触摸能力 `touchable`。UIKit 窗口另有场景标识 `ext.sceneId` 和层级 `ext.windowLevel`。旋转变换使用屏幕坐标的 `ext.hitPath`，`clipsChildren` 表示该路径同时裁剪子节点。编号与节点使用同一份快照的全局编号。单独展开目标时，相关控件可能在子树外。
+View、Compose 和 UIKit 在完整 JSON 中通过 `touch` 按需记录裁剪后的矩形 `clip`、覆盖或独立子动作的编号 `blockerIds`。View 和 UIKit 窗口根通过 `window` 记录显示屏 `displayId` 和触摸能力 `touchable`。UIKit 窗口另有场景标识 `ios.sceneId` 和层级 `ios.windowLevel`。旋转变换使用屏幕坐标的 `hitPath`，`clipsChildren` 表示该路径同时裁剪子节点。编号与节点使用同一份快照的全局编号。单独展开目标时，相关控件可能在子树外。
 
 Compose 中已放置的布局保留原始 `bounds`，部分露出时另记录裁剪区域。仅声明 `pointerInput` 的布局可作为遮挡者出现在完整树中，其编号可以在 `blocked` 或 `blockerIds` 中找到。触摸处理器本身不产生 `click` 声明。
 
@@ -91,7 +91,7 @@ Compose 中已放置的布局保留原始 `bounds`，部分露出时另记录裁
 
 ### iOS 遮挡证据
 
-仅在裁剪后的目标区域被完全覆盖时标记遮挡，局部覆盖保留原有可见状态。`click` 仅表示控件具备点击能力，实际响应取决于运行时命中与手势竞争（可按 `muse tree @N --full --format json` 读取 [`ext.occlusion`](../architecture/ui-snapshot.md#ios-遮挡判断)，仅存在遮挡证据时提供）。
+仅在裁剪后的目标区域被完全覆盖时标记遮挡，局部覆盖保留原有可见状态。`click` 仅表示控件具备点击能力，实际响应取决于运行时命中与手势竞争（可按 `muse tree @N --full --format json` 读取 [`occlusion`](../architecture/ui-snapshot.md#ios-遮挡判断)，仅存在遮挡证据时提供）。
 
 | 字段 | 含义 |
 |---|---|
@@ -105,13 +105,13 @@ Compose 中已放置的布局保留原始 `bounds`，部分露出时另记录裁
 
 ### SwiftUI 路径和手势
 
-SwiftUI 的 `bounds` 保留布局来源。按钮有手势绑定处的布局时，`ext.touch.clip` 保存其与视口的交集。`geometry=shared` 时仅在取得该独立范围后才提供此字段。
+SwiftUI 的 `bounds` 保留布局来源。按钮有手势绑定处的布局时，`touch.clip` 保存其与视口的交集。`geometry=shared` 时仅在取得该独立范围后才提供此字段。
 
 手势修饰器与路径几何需通过 `muse tree @N --full --format json` 查看，所有几何与距离单位均为 px：
 
-- **`ext.hitPath`**：`clip` 为裁剪矩形，`evenOdd=true` 使用奇偶填充，否则为非零环绕规则；`elements` 按顺序保存指令 `verb` 与绝对坐标数组 `coords`（`x, y` 成对：`M` 起点、`L` 直线、`Q`/`C` 控制点与终点、`Z` 闭合且空坐标；曲线保留小数）。路径声明本身不产生 `click`。
+- **`hitPath`**：`clip` 为裁剪矩形，`evenOdd=true` 使用奇偶填充，否则为非零环绕规则；`elements` 按顺序保存指令 `verb` 与绝对坐标数组 `coords`（`x, y` 成对：`M` 起点、`L` 直线、`Q`/`C` 控制点与终点、`Z` 闭合且空坐标；曲线保留小数）。路径声明本身不产生 `click`。
 - **`coverage=path`**：先检查点是否在 `remaining` 与目标裁剪/填充区域内，再按 `blockers[].byId` 排除落入上层路径裁剪与填充区域内的点。
-- **`ext.gesture`**：`priority` 为 `high`、`default`、`simultaneous` 或 `unknown`，可读掩码时附 `mask`；`tree.kind` 为 `tap` 时含 `count`，`longPress` 含 `seconds` 与 `maximumDistance`，`drag` 含 `minimumDistance`。`pinch` 和 `rotate` 分别记录最小缩放变化与角度变化（弧度），`physicalButtonPress` 保留内部按键诊断。组合手势 `exclusive`、`sequence`、`simultaneous` 的 `children` 按声明顺序保留两分支，未识别手势记为 `unknown`。回调顺序与实际接收者由运行时决定。
+- **`gesture`**：`priority` 为 `high`、`default`、`simultaneous` 或 `unknown`，可读掩码时附 `mask`；`tree.kind` 为 `tap` 时含 `count`，`longPress` 含 `seconds` 与 `maximumDistance`，`drag` 含 `minimumDistance`。`pinch` 和 `rotate` 分别记录最小缩放变化与角度变化（弧度），`physicalButtonPress` 保留内部按键诊断。组合手势 `exclusive`、`sequence`、`simultaneous` 的 `children` 按声明顺序保留两分支，未识别手势记为 `unknown`。回调顺序与实际接收者由运行时决定。
 
 ### 透明遮挡示例
 
@@ -140,7 +140,7 @@ tree:
   "visibility": { "kind": "hidden" },
   "actions": [],
   "origin": "flutter",
-  "ext": { "local": true }
+  "flutter": { "local": true }
 }
 ```
 

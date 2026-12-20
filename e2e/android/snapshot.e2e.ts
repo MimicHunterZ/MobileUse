@@ -148,6 +148,7 @@ it("routes adapter, provider and accessibility nodes into the same snapshot", ()
   expect(nodes.find((n) => n.text === "会员专属")).toMatchObject({
     origin: "view",
     source: "adapter:CustomBadgeViewAdapter",
+    ext: { badgeType: "VipBadgeView" },
   });
   expect(nodes.find((n) => n.testId === "tag_vip")).toMatchObject({
     origin: "view",
@@ -296,7 +297,7 @@ it.each([false, true])(
     const { x, y, width, height } = mount.bounds;
     const point = embedded.body.data.point;
     if (transform) {
-      expect(mount.ext?.hitPath).toBeDefined();
+      expect(mount.hitPath).toBeDefined();
       expect(point.x).toBeGreaterThanOrEqual(Math.max(0, x));
       expect(point.x).toBeLessThan(x + width);
       expect(point.y).toBeGreaterThanOrEqual(y);

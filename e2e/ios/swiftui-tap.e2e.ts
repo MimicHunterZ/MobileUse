@@ -38,12 +38,12 @@ test("transform gestures", () =>
       physical = new Set<number>(),
       blockers = new Set<number>();
     for (const n of nodes) {
-      for (const b of n.ext?.occlusion?.blockers ?? []) blockers.add(b.byId);
-      let tree = n.ext?.gesture?.tree;
+      for (const b of n.occlusion?.blockers ?? []) blockers.add(b.byId);
+      let tree = n.gesture?.tree;
       if (!tree) continue;
       const visible = new RegExp(` ${ref(n)}\\b`).test(yaml);
       if (tree.kind === "physicalButtonPress") {
-        assert(!n.actions.length && !n.ext.occlusion && !visible);
+        assert(!n.actions.length && !n.occlusion && !visible);
         physical.add(n.id);
         continue;
       }
@@ -113,7 +113,7 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
     const legacy = sim("getenv", device, "SIMULATOR_RUNTIME_VERSION").startsWith("16.");
     if (scene === "overlay") await tap(tag("overlay-under"), "上层按钮");
     if (scene === "layers") {
-      const shared = nodes.find((n) => n.ext?.geometry === "shared" && !n.ext.touch);
+      const shared = nodes.find((n) => n.ios?.geometry === "shared" && !n.touch);
       assert(shared);
       const rejected = muse.raw("tap", ref(shared), ...target);
       const error = JSON.parse(rejected.stdout).error;

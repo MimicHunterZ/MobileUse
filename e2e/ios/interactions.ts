@@ -42,13 +42,13 @@ function gestures(nodes: Item[], scale: number) {
     });
   }
   function bindings(key: string) {
-    return walk([tag(key)]).filter((n) => n.ext?.gesture);
+    return walk([tag(key)]).filter((n) => n.gesture);
   }
   function check(key: string, actions: string[], params: Json, tree: Json) {
     const node = one(bindings(key));
     assert.deepEqual(node.actions, actions);
-    assert.deepEqual(node.ext.actionParams, params);
-    assert.deepEqual(node.ext.gesture, { priority: "default", mask: 3, tree });
+    assert.deepEqual(node.actionParams, params);
+    assert.deepEqual(node.gesture, { priority: "default", mask: 3, tree });
   }
   const tap = { kind: "tap", count: 1 };
   for (const [key, priority, expected] of [
@@ -56,7 +56,7 @@ function gestures(nodes: Item[], scale: number) {
     ["simultaneous", "simultaneous", "子点击+父同时"],
   ] as const) {
     assert.deepEqual(
-      bindings(key).map((n) => n.ext.gesture),
+      bindings(key).map((n) => n.gesture),
       [
         { priority, mask: 3, tree: tap },
         { priority: "default", mask: 3, tree: tap },
@@ -90,8 +90,8 @@ function gestures(nodes: Item[], scale: number) {
   );
   const scroll = one(bindings("scroll-drag"));
   assert.deepEqual(scroll.actions, ["drag"]);
-  assert.deepEqual(scroll.ext.actionParams, { drag: { minimumDistance: 12 * scale } });
-  assert.deepEqual(scroll.ext.gesture, { priority: "simultaneous", mask: 3, tree: drag });
+  assert.deepEqual(scroll.actionParams, { drag: { minimumDistance: 12 * scale } });
+  assert.deepEqual(scroll.gesture, { priority: "simultaneous", mask: 3, tree: drag });
   add("exclusive", "tap", "单击");
   add("exclusive", "double", "双击");
   add("press", "tap", "轻点");
@@ -177,7 +177,7 @@ function clicks(scene: string, roots: Item[], scale: number) {
   for (const [title, dx, expected, dy = 0.5] of entries) {
     const node = targets.get(scene === "shapes" ? `${title}底层` : title);
     assert(node, title);
-    const evidence = node.ext?.occlusion;
+    const evidence = node.occlusion;
     const rect: Rect =
       title === "左侧按钮"
         ? one(walk([node]).filter((n) => n.text === title)).bounds
@@ -193,7 +193,7 @@ function clicks(scene: string, roots: Item[], scale: number) {
     if (evidence.coverage === "path") {
       const blocker = one<{ byId: number }>(evidence.blockers);
       const upper = one(buttons.filter((n) => n.id === blocker.byId));
-      const path = upper.ext.hitPath;
+      const path = upper.hitPath;
       assert.deepEqual(path.clip, rect);
       assert.equal(path.evenOdd, title === "奇偶环");
       assert.deepEqual(evidence.remaining, [rect]);
@@ -224,9 +224,9 @@ function clicks(scene: string, roots: Item[], scale: number) {
     const top = targets.get("裁剪上层"),
       base = targets.get("裁剪底层");
     assert(top && base);
-    const path = top.ext.hitPath,
+    const path = top.hitPath,
       clip = path.clip;
-    assert.deepEqual(clip, base.ext.occlusion.tested);
+    assert.deepEqual(clip, base.occlusion.tested);
     assert.equal(clip.width, 120 * scale);
     assert.equal(top.bounds.width, 240 * scale);
     assert(Math.abs(path.elements[1].coords[0] - clip.x - 240 * scale) <= 1);

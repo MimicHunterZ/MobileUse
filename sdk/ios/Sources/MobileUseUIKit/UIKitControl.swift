@@ -12,13 +12,13 @@ struct GestureActions {
     private var swipe: SwipeActionParams?
 
     var actionParams: ActionParams? {
-        let params = ActionParams(
+        guard longClick != nil || drag != nil || longPressDrag != nil || swipe != nil else { return nil }
+        return ActionParams(
             longClick: longClick,
             drag: drag,
             longPressDrag: longPressDrag,
             swipe: swipe
         )
-        return params.isEmpty ? nil : params
     }
 
     mutating func add(_ kind: NodeActionKind) {

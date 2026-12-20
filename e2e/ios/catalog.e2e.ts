@@ -104,16 +104,15 @@ function verifyQueries(
     assert.doesNotMatch(yaml, /bounds|hitPath|gesture=|occlusion/);
     assert(nodes.some((n) => n.text === "等待操作"));
     if (id === "overlay") {
-      const bindings = nodes.filter((n) => n.ext?.gesture);
+      const bindings = nodes.filter((n) => n.gesture);
       assert.equal(bindings.length, 2);
       for (const n of bindings) {
-        assert.deepEqual(n.ext.gesture.tree, { kind: "physicalButtonPress" });
+        assert.deepEqual(n.gesture.tree, { kind: "physicalButtonPress" });
         assert.deepEqual(n.actions, []);
         assert.doesNotMatch(yaml, new RegExp(` @${n.id}\\b`));
       }
     }
-    for (const blocker of selected.ext?.occlusion?.blockers ?? [])
-      s.expand(view, byId(blocker.byId));
+    for (const blocker of selected.occlusion?.blockers ?? []) s.expand(view, byId(blocker.byId));
   }
   assert.deepEqual(JSON.parse(readFileSync(view.snapshotPath, "utf8")), full);
   return { query, match, expanded };
@@ -177,10 +176,10 @@ for (const { id, title, group, description, samples, host } of selected) {
         for (const n of nodes.filter((n) => n.origin === "swiftui")) {
           assert(
             ["layout", "drawing", "mount", "children", "shared", "unknown"].includes(
-              n.ext?.geometry,
+              n.ios?.geometry,
             ),
           );
-          if (n.ext.geometry === "unknown") assert(n.bounds.width === 0 && n.bounds.height === 0);
+          if (n.ios.geometry === "unknown") assert(n.bounds.width === 0 && n.bounds.height === 0);
         }
         let png = "";
         if (report || ["mixed", "transform"].includes(id)) {

@@ -2,7 +2,7 @@
 import Foundation
 
 public enum ProtocolConstants {
-    public static let protocolVersion: Int = 2
+    public static let protocolVersion: Int = 3
     public static let maxFrameBytes: Int = 16777216
     public static let iosSimulatorPortStart: Int = 27100
     public static let iosSimulatorPortEnd: Int = 27119
@@ -51,16 +51,22 @@ public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
     case compileError = "COMPILE_ERROR"
     case evalFailed = "EVAL_FAILED"
     case `internal` = "INTERNAL"
+
+    public var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public enum Platform: String, Codable, Equatable, Sendable, CaseIterable {
     case android
     case ios
+
+    public var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public enum ScreenUnit: String, Codable, Equatable, Sendable, CaseIterable {
     case px
     case pt
+
+    public var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct Point: Codable, Equatable, Sendable {
@@ -73,6 +79,13 @@ public struct Point: Codable, Equatable, Sendable {
     ) {
         self.x = x
         self.y = y
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "x": .double(self.x),
+            "y": .double(self.y),
+        ])
     }
 
     public func writeJson(to writer: inout JsonStreamWriter) throws {
@@ -100,6 +113,15 @@ public struct Rect: Codable, Equatable, Sendable {
         self.y = y
         self.width = width
         self.height = height
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "x": .double(self.x),
+            "y": .double(self.y),
+            "width": .double(self.width),
+            "height": .double(self.height),
+        ])
     }
 
     public func writeJson(to writer: inout JsonStreamWriter) throws {
@@ -142,6 +164,18 @@ public struct ScreenInfo: Codable, Equatable, Sendable {
         self.hasWindowFocus = hasWindowFocus
     }
 
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["width"] = .int(Int64(self.width))
+        fields["height"] = .int(Int64(self.height))
+        fields["unit"] = self.unit.jsonValue
+        fields["scale"] = .double(self.scale)
+        fields["rotation"] = .int(Int64(self.rotation))
+        if let value = self.windowOrigin { fields["windowOrigin"] = value.jsonValue }
+        if let value = self.hasWindowFocus { fields["hasWindowFocus"] = .bool(value) }
+        return .object(fields)
+    }
+
     public func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"width":"#)
         writer.int(self.width)
@@ -179,6 +213,14 @@ public struct RpcError: Codable, Equatable, Sendable {
         self.message = message
         self.data = data
     }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["code"] = self.code.jsonValue
+        fields["message"] = .string(self.message)
+        if let value = self.data { fields["data"] = .object(value) }
+        return .object(fields)
+    }
 }
 
 public struct RpcRequest: Codable, Equatable, Sendable {
@@ -198,6 +240,15 @@ public struct RpcRequest: Codable, Equatable, Sendable {
         self.params = params
         self.timeoutMs = timeoutMs
     }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["id"] = .string(self.id)
+        fields["method"] = .string(self.method)
+        if let value = self.params { fields["params"] = .object(value) }
+        if let value = self.timeoutMs { fields["timeoutMs"] = .int(Int64(value)) }
+        return .object(fields)
+    }
 }
 
 public struct RpcSuccessResponse: Codable, Equatable, Sendable {
@@ -211,6 +262,13 @@ public struct RpcSuccessResponse: Codable, Equatable, Sendable {
         self.id = id
         self.result = result
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "id": .string(self.id),
+            "result": self.result,
+        ])
+    }
 }
 
 public struct RpcErrorResponse: Codable, Equatable, Sendable {
@@ -223,6 +281,13 @@ public struct RpcErrorResponse: Codable, Equatable, Sendable {
     ) {
         self.id = id
         self.error = error
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "id": .string(self.id),
+            "error": self.error.jsonValue,
+        ])
     }
 }
 
@@ -262,6 +327,15 @@ public enum RpcResponse: Codable, Equatable, Sendable {
             try value.encode(to: encoder)
         }
     }
+
+    public var jsonValue: JsonValue {
+        switch self {
+        case .successResponse(let value):
+            return value.jsonValue
+        case .errorResponse(let value):
+            return value.jsonValue
+        }
+    }
 }
 
 public struct RpcCancel: Codable, Equatable, Sendable {
@@ -271,6 +345,12 @@ public struct RpcCancel: Codable, Equatable, Sendable {
         id: String
     ) {
         self.id = id
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "id": .string(self.id),
+        ])
     }
 }
 
@@ -284,6 +364,13 @@ public struct RpcEvent: Codable, Equatable, Sendable {
     ) {
         self.method = method
         self.params = params
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["method"] = .string(self.method)
+        if let value = self.params { fields["params"] = .object(value) }
+        return .object(fields)
     }
 }
 
@@ -338,6 +425,21 @@ public enum RpcMessage: Codable, Equatable, Sendable {
             try value.encode(to: encoder)
         }
     }
+
+    public var jsonValue: JsonValue {
+        switch self {
+        case .request(let value):
+            return value.jsonValue
+        case .successResponse(let value):
+            return value.jsonValue
+        case .errorResponse(let value):
+            return value.jsonValue
+        case .cancel(let value):
+            return value.jsonValue
+        case .event(let value):
+            return value.jsonValue
+        }
+    }
 }
 
 public struct SdkInfo: Codable, Equatable, Sendable {
@@ -350,6 +452,13 @@ public struct SdkInfo: Codable, Equatable, Sendable {
     ) {
         self.version = version
         self.platform = platform
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "version": .string(self.version),
+            "platform": self.platform.jsonValue,
+        ])
     }
 }
 
@@ -370,6 +479,15 @@ public struct AppInfo: Codable, Equatable, Sendable {
         self.version = version
         self.pid = pid
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "id": .string(self.id),
+            "name": .string(self.name),
+            "version": .string(self.version),
+            "pid": .int(Int64(self.pid)),
+        ])
+    }
 }
 
 public struct DeviceInfo: Codable, Equatable, Sendable {
@@ -385,6 +503,14 @@ public struct DeviceInfo: Codable, Equatable, Sendable {
         self.osVersion = osVersion
         self.model = model
         self.simulatorUdid = simulatorUdid
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["osVersion"] = .string(self.osVersion)
+        fields["model"] = .string(self.model)
+        if let value = self.simulatorUdid { fields["simulatorUdid"] = .string(value) }
+        return .object(fields)
     }
 }
 
@@ -402,6 +528,14 @@ public struct ModuleDescriptor: Codable, Equatable, Sendable {
         self.version = version
         self.methods = methods
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "name": .string(self.name),
+            "version": .int(Int64(self.version)),
+            "methods": .array(self.methods.map { item in .string(item) }),
+        ])
+    }
 }
 
 public struct SessionForegroundParams: Codable, Equatable, Sendable {
@@ -411,6 +545,12 @@ public struct SessionForegroundParams: Codable, Equatable, Sendable {
         foreground: Bool
     ) {
         self.foreground = foreground
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "foreground": .bool(self.foreground),
+        ])
     }
 }
 
@@ -440,6 +580,18 @@ public struct SessionHelloParams: Codable, Equatable, Sendable {
         self.modules = modules
         self.foreground = foreground
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "protocol": .int(Int64(self.`protocol`)),
+            "sdk": self.sdk.jsonValue,
+            "app": self.app.jsonValue,
+            "device": self.device.jsonValue,
+            "screen": self.screen.jsonValue,
+            "modules": .array(self.modules.map { item in item.jsonValue }),
+            "foreground": .bool(self.foreground),
+        ])
+    }
 }
 
 public struct SessionKeyboardParams: Codable, Equatable, Sendable {
@@ -452,6 +604,13 @@ public struct SessionKeyboardParams: Codable, Equatable, Sendable {
     ) {
         self.screen = screen
         self.frame = frame
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["screen"] = self.screen.jsonValue
+        if let value = self.frame { fields["frame"] = value.jsonValue }
+        return .object(fields)
     }
 }
 
@@ -469,6 +628,14 @@ public struct SessionWelcomeParams: Codable, Equatable, Sendable {
         self.daemonVersion = daemonVersion
         self.sessionId = sessionId
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "protocol": .int(Int64(self.`protocol`)),
+            "daemonVersion": .string(self.daemonVersion),
+            "sessionId": .string(self.sessionId),
+        ])
+    }
 }
 
 public struct SessionRejectParams: Codable, Equatable, Sendable {
@@ -485,6 +652,14 @@ public struct SessionRejectParams: Codable, Equatable, Sendable {
         self.message = message
         self.expectedProtocol = expectedProtocol
     }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["code"] = self.code.jsonValue
+        fields["message"] = .string(self.message)
+        if let value = self.expectedProtocol { fields["expectedProtocol"] = .int(Int64(value)) }
+        return .object(fields)
+    }
 }
 
 public struct PingParams: Codable, Equatable, Sendable {
@@ -494,6 +669,12 @@ public struct PingParams: Codable, Equatable, Sendable {
         ts: Int64
     ) {
         self.ts = ts
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "ts": .int(self.ts),
+        ])
     }
 }
 
@@ -505,11 +686,19 @@ public struct PongParams: Codable, Equatable, Sendable {
     ) {
         self.ts = ts
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "ts": .int(self.ts),
+        ])
+    }
 }
 
 public enum EvalThread: String, Codable, Equatable, Sendable, CaseIterable {
     case main
     case worker
+
+    public var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct EvalUnbound: Codable, Equatable, Sendable {
@@ -534,6 +723,12 @@ public struct EvalUnbound: Codable, Equatable, Sendable {
             )
         }
         self.kind = decoded_kind
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("unbound"),
+        ])
     }
 }
 
@@ -566,6 +761,13 @@ public struct EvalNode: Codable, Equatable, Sendable {
         self.kind = decoded_kind
         self.localId = try container.decode(Int.self, forKey: .localId)
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("node"),
+            "localId": .int(Int64(self.localId)),
+        ])
+    }
 }
 
 public struct EvalObject: Codable, Equatable, Sendable {
@@ -596,6 +798,13 @@ public struct EvalObject: Codable, Equatable, Sendable {
         }
         self.kind = decoded_kind
         self.handle = try container.decode(String.self, forKey: .handle)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("object"),
+            "handle": .string(self.handle),
+        ])
     }
 }
 
@@ -637,6 +846,17 @@ public enum EvalTarget: Codable, Equatable, Sendable {
             try value.encode(to: encoder)
         }
     }
+
+    public var jsonValue: JsonValue {
+        switch self {
+        case .unbound(let value):
+            return value.jsonValue
+        case .node(let value):
+            return value.jsonValue
+        case .object(let value):
+            return value.jsonValue
+        }
+    }
 }
 
 public struct AndroidEvalParams: Codable, Equatable, Sendable {
@@ -653,6 +873,14 @@ public struct AndroidEvalParams: Codable, Equatable, Sendable {
         self.target = target
         self.thread = thread
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "dex": .array(self.dex.map { item in .string(item) }),
+            "target": self.target.jsonValue,
+            "thread": self.thread.jsonValue,
+        ])
+    }
 }
 
 public struct IosEvalResolveParams: Codable, Equatable, Sendable {
@@ -662,6 +890,12 @@ public struct IosEvalResolveParams: Codable, Equatable, Sendable {
         target: EvalTarget
     ) {
         self.target = target
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "target": self.target.jsonValue,
+        ])
     }
 }
 
@@ -682,6 +916,15 @@ public struct IosEvalResolveResult: Codable, Equatable, Sendable {
         self.pinId = pinId
         self.address = address
     }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["session"] = .int(Int64(self.session))
+        fields["bridgeModule"] = .string(self.bridgeModule)
+        if let value = self.pinId { fields["pinId"] = .string(value) }
+        if let value = self.address { fields["address"] = .string(value) }
+        return .object(fields)
+    }
 }
 
 public struct IosEvalReleaseParams: Codable, Equatable, Sendable {
@@ -692,6 +935,12 @@ public struct IosEvalReleaseParams: Codable, Equatable, Sendable {
     ) {
         self.pinId = pinId
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "pinId": .string(self.pinId),
+        ])
+    }
 }
 
 public struct IosEvalReleaseResult: Codable, Equatable, Sendable {
@@ -701,6 +950,12 @@ public struct IosEvalReleaseResult: Codable, Equatable, Sendable {
         released: Bool
     ) {
         self.released = released
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "released": .bool(self.released),
+        ])
     }
 }
 
@@ -715,6 +970,13 @@ public struct EvalHandle: Codable, Equatable, Sendable {
         self.handle = handle
         self.type = type
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "handle": .string(self.handle),
+            "type": .string(self.type),
+        ])
+    }
 }
 
 public struct EvalValueSummary: Codable, Equatable, Sendable {
@@ -728,6 +990,13 @@ public struct EvalValueSummary: Codable, Equatable, Sendable {
         self.type = type
         self.description = description
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "type": .string(self.type),
+            "description": .string(self.description),
+        ])
+    }
 }
 
 public struct EvalValue: Codable, Equatable, Sendable {
@@ -737,6 +1006,12 @@ public struct EvalValue: Codable, Equatable, Sendable {
         value: JsonValue
     ) {
         self.value = value
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "value": self.value,
+        ])
     }
 
     public func writeJson(to writer: inout JsonStreamWriter) throws {
@@ -750,6 +1025,8 @@ public enum EvalExecution: String, Codable, Equatable, Sendable, CaseIterable {
     case not_started
     case failed
     case unknown
+
+    public var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct EvalErrorData: Codable, Equatable, Sendable {
@@ -759,6 +1036,12 @@ public struct EvalErrorData: Codable, Equatable, Sendable {
         execution: EvalExecution
     ) {
         self.execution = execution
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "execution": self.execution.jsonValue,
+        ])
     }
 }
 
@@ -785,6 +1068,17 @@ public struct ComposeCallSite: Codable, Equatable, Sendable {
         self.length = length
         self.call = call
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "file": .string(self.file),
+            "packageHash": .int(Int64(self.packageHash)),
+            "line": .int(Int64(self.line)),
+            "offset": .int(Int64(self.offset)),
+            "length": .int(Int64(self.length)),
+            "call": .string(self.call),
+        ])
+    }
 }
 
 public struct FlutterCallSite: Codable, Equatable, Sendable {
@@ -810,6 +1104,17 @@ public struct FlutterCallSite: Codable, Equatable, Sendable {
         self.local = local
         self.depth = depth
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "file": .string(self.file),
+            "line": .int(Int64(self.line)),
+            "column": .int(Int64(self.column)),
+            "call": .string(self.call),
+            "local": .bool(self.local),
+            "depth": .int(Int64(self.depth)),
+        ])
+    }
 }
 
 public struct FlutterElementTable: Codable, Equatable, Sendable {
@@ -828,6 +1133,15 @@ public struct FlutterElementTable: Codable, Equatable, Sendable {
         self.viewId = viewId
         self.byNode = byNode
         self.retained = retained
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "isolateId": .string(self.isolateId),
+            "viewId": .int(Int64(self.viewId)),
+            "byNode": .array(self.byNode.map { item in .int(Int64(item)) }),
+            "retained": .array(self.retained.map { item in .int(Int64(item)) }),
+        ])
     }
 }
 
@@ -851,6 +1165,16 @@ public struct FlutterSourceSite: Codable, Equatable, Sendable {
         self.call = call
         self.local = local
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "fileIndex": .int(Int64(self.fileIndex)),
+            "line": .int(Int64(self.line)),
+            "column": .int(Int64(self.column)),
+            "call": .string(self.call),
+            "local": .bool(self.local),
+        ])
+    }
 }
 
 public struct FlutterSourceTable: Codable, Equatable, Sendable {
@@ -866,6 +1190,14 @@ public struct FlutterSourceTable: Codable, Equatable, Sendable {
         self.files = files
         self.sites = sites
         self.byNode = byNode
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "files": .array(self.files.map { item in .string(item) }),
+            "sites": .array(self.sites.map { item in item.jsonValue }),
+            "byNode": .array(self.byNode.map { item in .int(Int64(item)) }),
+        ])
     }
 }
 
@@ -886,6 +1218,15 @@ public struct SwiftUICallSite: Codable, Equatable, Sendable {
         self.column = column
         self.call = call
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "file": .string(self.file),
+            "line": .int(Int64(self.line)),
+            "column": .int(Int64(self.column)),
+            "call": .string(self.call),
+        ])
+    }
 }
 
 public struct UiLocateParams: Codable, Equatable, Sendable {
@@ -896,11 +1237,19 @@ public struct UiLocateParams: Codable, Equatable, Sendable {
     ) {
         self.localId = localId
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "localId": .int(Int64(self.localId)),
+        ])
+    }
 }
 
 public enum XmlSourceOrigin: String, Codable, Equatable, Sendable, CaseIterable {
     case project
     case aar
+
+    public var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct ComposeLocation: Codable, Equatable, Sendable {
@@ -943,6 +1292,14 @@ public struct ComposeLocation: Codable, Equatable, Sendable {
         }
         self.resolution = decoded_resolution
         self.calls = try container.decode([ComposeCallSite].self, forKey: .calls)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("compose"),
+            "resolution": .string("live"),
+            "calls": .array(self.calls.map { item in item.jsonValue }),
+        ])
     }
 }
 
@@ -996,6 +1353,16 @@ public struct XmlLocation: Codable, Equatable, Sendable {
         self.resource = try container.decode(String.self, forKey: .resource)
         self.apkPath = try container.decodeIfPresent(String.self, forKey: .apkPath)
         self.candidateLine = try container.decodeIfPresent(Int.self, forKey: .candidateLine)
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["kind"] = .string("xml")
+        fields["resolution"] = .string("live")
+        fields["resource"] = .string(self.resource)
+        if let value = self.apkPath { fields["apkPath"] = .string(value) }
+        if let value = self.candidateLine { fields["candidateLine"] = .int(Int64(value)) }
+        return .object(fields)
     }
 }
 
@@ -1060,6 +1427,18 @@ public struct XmlSourceLocation: Codable, Equatable, Sendable {
         self.sourcePath = try container.decode(String.self, forKey: .sourcePath)
         self.line = try container.decode(Int.self, forKey: .line)
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("xmlSource"),
+            "resolution": .string("live"),
+            "resource": .string(self.resource),
+            "origin": self.origin.jsonValue,
+            "owner": .string(self.owner),
+            "sourcePath": .string(self.sourcePath),
+            "line": .int(Int64(self.line)),
+        ])
+    }
 }
 
 public struct SwiftUILocation: Codable, Equatable, Sendable {
@@ -1103,6 +1482,14 @@ public struct SwiftUILocation: Codable, Equatable, Sendable {
         self.resolution = decoded_resolution
         self.calls = try container.decode([SwiftUICallSite].self, forKey: .calls)
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("swiftUI"),
+            "resolution": .string("snapshot"),
+            "calls": .array(self.calls.map { item in item.jsonValue }),
+        ])
+    }
 }
 
 public struct FlutterLocation: Codable, Equatable, Sendable {
@@ -1145,6 +1532,14 @@ public struct FlutterLocation: Codable, Equatable, Sendable {
         }
         self.resolution = decoded_resolution
         self.calls = try container.decode([FlutterCallSite].self, forKey: .calls)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("flutter"),
+            "resolution": .string("snapshot"),
+            "calls": .array(self.calls.map { item in item.jsonValue }),
+        ])
     }
 }
 
@@ -1199,6 +1594,16 @@ public struct InterfaceBuilderLocation: Codable, Equatable, Sendable {
         self.line = try container.decode(Int.self, forKey: .line)
         self.objectId = try container.decode(String.self, forKey: .objectId)
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("interfaceBuilder"),
+            "resolution": .string("live"),
+            "sourcePath": .string(self.sourcePath),
+            "line": .int(Int64(self.line)),
+            "objectId": .string(self.objectId),
+        ])
+    }
 }
 
 public struct LocationUnavailable: Codable, Equatable, Sendable {
@@ -1229,6 +1634,13 @@ public struct LocationUnavailable: Codable, Equatable, Sendable {
         }
         self.kind = decoded_kind
         self.reason = try container.decode(String.self, forKey: .reason)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("unavailable"),
+            "reason": .string(self.reason),
+        ])
     }
 }
 
@@ -1272,6 +1684,14 @@ public struct UIKitCreationStack: Codable, Equatable, Sendable {
         }
         self.resolution = decoded_resolution
         self.addresses = try container.decode([String].self, forKey: .addresses)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("uiKitStack"),
+            "resolution": .string("live"),
+            "addresses": .array(self.addresses.map { item in .string(item) }),
+        ])
     }
 }
 
@@ -1338,6 +1758,27 @@ public enum UiLocateResult: Codable, Equatable, Sendable {
             try value.encode(to: encoder)
         }
     }
+
+    public var jsonValue: JsonValue {
+        switch self {
+        case .compose(let value):
+            return value.jsonValue
+        case .xml(let value):
+            return value.jsonValue
+        case .xmlSource(let value):
+            return value.jsonValue
+        case .swiftUI(let value):
+            return value.jsonValue
+        case .flutter(let value):
+            return value.jsonValue
+        case .interfaceBuilder(let value):
+            return value.jsonValue
+        case .unavailable(let value):
+            return value.jsonValue
+        case .uiKitStack(let value):
+            return value.jsonValue
+        }
+    }
 }
 
 public enum NodeActionKind: String, Codable, Equatable, Sendable, CaseIterable {
@@ -1355,6 +1796,8 @@ public enum NodeActionKind: String, Codable, Equatable, Sendable, CaseIterable {
     case expand
     case collapse
     case dismiss
+
+    public var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public enum OffscreenDirection: String, Codable, Equatable, Sendable, CaseIterable {
@@ -1362,6 +1805,8 @@ public enum OffscreenDirection: String, Codable, Equatable, Sendable, CaseIterab
     case below
     case left
     case right
+
+    public var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public enum SwipeDirection: String, Codable, Equatable, Sendable, CaseIterable {
@@ -1369,11 +1814,15 @@ public enum SwipeDirection: String, Codable, Equatable, Sendable, CaseIterable {
     case down
     case left
     case right
+
+    public var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public enum DragAxis: String, Codable, Equatable, Sendable, CaseIterable {
     case horizontal
     case vertical
+
+    public var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct LongClickActionParams: Codable, Equatable, Sendable {
@@ -1383,6 +1832,21 @@ public struct LongClickActionParams: Codable, Equatable, Sendable {
         minimumDurationMs: Double? = nil
     ) {
         self.minimumDurationMs = minimumDurationMs
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let value = self.minimumDurationMs { fields["minimumDurationMs"] = .double(value) }
+        return .object(fields)
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.byte(0x7B)
+        if let value = self.minimumDurationMs {
+            writer.raw(#""minimumDurationMs":"#)
+            try writer.double(value)
+        }
+        writer.byte(0x7D)
     }
 }
 
@@ -1397,6 +1861,29 @@ public struct DragActionParams: Codable, Equatable, Sendable {
         self.axis = axis
         self.minimumDistance = minimumDistance
     }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let value = self.axis { fields["axis"] = value.jsonValue }
+        if let value = self.minimumDistance { fields["minimumDistance"] = .double(value) }
+        return .object(fields)
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.byte(0x7B)
+        var first = true
+        if let value = self.axis {
+            first = false
+            writer.raw(#""axis":"#)
+            writer.string(value.rawValue)
+        }
+        if let value = self.minimumDistance {
+            if !first { writer.byte(0x2C) }
+            writer.raw(#""minimumDistance":"#)
+            try writer.double(value)
+        }
+        writer.byte(0x7D)
+    }
 }
 
 public struct LongPressDragActionParams: Codable, Equatable, Sendable {
@@ -1410,6 +1897,29 @@ public struct LongPressDragActionParams: Codable, Equatable, Sendable {
         self.minimumDurationMs = minimumDurationMs
         self.minimumDistance = minimumDistance
     }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let value = self.minimumDurationMs { fields["minimumDurationMs"] = .double(value) }
+        if let value = self.minimumDistance { fields["minimumDistance"] = .double(value) }
+        return .object(fields)
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.byte(0x7B)
+        var first = true
+        if let value = self.minimumDurationMs {
+            first = false
+            writer.raw(#""minimumDurationMs":"#)
+            try writer.double(value)
+        }
+        if let value = self.minimumDistance {
+            if !first { writer.byte(0x2C) }
+            writer.raw(#""minimumDistance":"#)
+            try writer.double(value)
+        }
+        writer.byte(0x7D)
+    }
 }
 
 public struct SwipeActionParams: Codable, Equatable, Sendable {
@@ -1419,6 +1929,21 @@ public struct SwipeActionParams: Codable, Equatable, Sendable {
         direction: SwipeDirection? = nil
     ) {
         self.direction = direction
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let value = self.direction { fields["direction"] = value.jsonValue }
+        return .object(fields)
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.byte(0x7B)
+        if let value = self.direction {
+            writer.raw(#""direction":"#)
+            writer.string(value.rawValue)
+        }
+        writer.byte(0x7D)
     }
 }
 
@@ -1438,6 +1963,43 @@ public struct ActionParams: Codable, Equatable, Sendable {
         self.drag = drag
         self.longPressDrag = longPressDrag
         self.swipe = swipe
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let value = self.longClick { fields["longClick"] = value.jsonValue }
+        if let value = self.drag { fields["drag"] = value.jsonValue }
+        if let value = self.longPressDrag { fields["longPressDrag"] = value.jsonValue }
+        if let value = self.swipe { fields["swipe"] = value.jsonValue }
+        return .object(fields)
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.byte(0x7B)
+        var first = true
+        if let value = self.longClick {
+            first = false
+            writer.raw(#""longClick":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.drag {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""drag":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.longPressDrag {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""longPressDrag":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.swipe {
+            if !first { writer.byte(0x2C) }
+            writer.raw(#""swipe":"#)
+            try value.writeJson(to: &writer)
+        }
+        writer.byte(0x7D)
     }
 }
 
@@ -1460,6 +2022,16 @@ public struct NodeState: Codable, Equatable, Sendable {
         self.selected = selected
         self.focused = focused
         self.scrollable = scrollable
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["enabled"] = .bool(self.enabled)
+        if let value = self.checked { fields["checked"] = .bool(value) }
+        if let value = self.selected { fields["selected"] = .bool(value) }
+        if let value = self.focused { fields["focused"] = .bool(value) }
+        if let value = self.scrollable { fields["scrollable"] = .bool(value) }
+        return .object(fields)
     }
 
     public func writeJson(to writer: inout JsonStreamWriter) throws {
@@ -1509,6 +2081,12 @@ public struct NodeVisibilityHidden: Codable, Equatable, Sendable {
         self.kind = decoded_kind
     }
 
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("hidden"),
+        ])
+    }
+
     public func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"hidden""#)
         writer.byte(0x7D)
@@ -1543,6 +2121,13 @@ public struct NodeVisibilityOffscreen: Codable, Equatable, Sendable {
         }
         self.kind = decoded_kind
         self.direction = try container.decodeIfPresent(OffscreenDirection.self, forKey: .direction)
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["kind"] = .string("offscreen")
+        if let value = self.direction { fields["direction"] = value.jsonValue }
+        return .object(fields)
     }
 
     public func writeJson(to writer: inout JsonStreamWriter) throws {
@@ -1593,6 +2178,15 @@ public struct NodeVisibilityBlocked: Codable, Equatable, Sendable {
         self.byId = try container.decode(Int.self, forKey: .byId)
         self.byName = try container.decode(String.self, forKey: .byName)
         self.inferred = try container.decodeIfPresent(Bool.self, forKey: .inferred)
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["kind"] = .string("blocked")
+        fields["byId"] = .int(Int64(self.byId))
+        fields["byName"] = .string(self.byName)
+        if let value = self.inferred { fields["inferred"] = .bool(value) }
+        return .object(fields)
     }
 
     public func writeJson(to writer: inout JsonStreamWriter) throws {
@@ -1648,6 +2242,17 @@ public enum NodeVisibility: Codable, Equatable, Sendable {
         }
     }
 
+    public var jsonValue: JsonValue {
+        switch self {
+        case .hidden(let value):
+            return value.jsonValue
+        case .offscreen(let value):
+            return value.jsonValue
+        case .blocked(let value):
+            return value.jsonValue
+        }
+    }
+
     public func writeJson(to writer: inout JsonStreamWriter) throws {
         switch self {
         case .hidden(let value):
@@ -1689,6 +2294,25 @@ public struct HitPathM: Codable, Equatable, Sendable {
         self.verb = decoded_verb
         self.coords = try container.decode([Double].self, forKey: .coords)
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "verb": .string("M"),
+            "coords": .array(self.coords.map { item in .double(item) }),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"verb":"M""#)
+        writer.raw(#","coords":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.coords.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            try writer.double(item)
+        }
+        writer.byte(0x5D)
+        writer.byte(0x7D)
+    }
 }
 
 public struct HitPathL: Codable, Equatable, Sendable {
@@ -1719,6 +2343,25 @@ public struct HitPathL: Codable, Equatable, Sendable {
         }
         self.verb = decoded_verb
         self.coords = try container.decode([Double].self, forKey: .coords)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "verb": .string("L"),
+            "coords": .array(self.coords.map { item in .double(item) }),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"verb":"L""#)
+        writer.raw(#","coords":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.coords.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            try writer.double(item)
+        }
+        writer.byte(0x5D)
+        writer.byte(0x7D)
     }
 }
 
@@ -1751,6 +2394,25 @@ public struct HitPathQ: Codable, Equatable, Sendable {
         self.verb = decoded_verb
         self.coords = try container.decode([Double].self, forKey: .coords)
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "verb": .string("Q"),
+            "coords": .array(self.coords.map { item in .double(item) }),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"verb":"Q""#)
+        writer.raw(#","coords":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.coords.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            try writer.double(item)
+        }
+        writer.byte(0x5D)
+        writer.byte(0x7D)
+    }
 }
 
 public struct HitPathC: Codable, Equatable, Sendable {
@@ -1782,6 +2444,25 @@ public struct HitPathC: Codable, Equatable, Sendable {
         self.verb = decoded_verb
         self.coords = try container.decode([Double].self, forKey: .coords)
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "verb": .string("C"),
+            "coords": .array(self.coords.map { item in .double(item) }),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"verb":"C""#)
+        writer.raw(#","coords":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.coords.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            try writer.double(item)
+        }
+        writer.byte(0x5D)
+        writer.byte(0x7D)
+    }
 }
 
 public struct HitPathZ: Codable, Equatable, Sendable {
@@ -1812,6 +2493,25 @@ public struct HitPathZ: Codable, Equatable, Sendable {
         }
         self.verb = decoded_verb
         self.coords = try container.decode([Double].self, forKey: .coords)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "verb": .string("Z"),
+            "coords": .array(self.coords.map { item in .double(item) }),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"verb":"Z""#)
+        writer.raw(#","coords":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.coords.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            try writer.double(item)
+        }
+        writer.byte(0x5D)
+        writer.byte(0x7D)
     }
 }
 
@@ -1863,6 +2563,36 @@ public enum HitPathElement: Codable, Equatable, Sendable {
             try value.encode(to: encoder)
         }
     }
+
+    public var jsonValue: JsonValue {
+        switch self {
+        case .m(let value):
+            return value.jsonValue
+        case .l(let value):
+            return value.jsonValue
+        case .q(let value):
+            return value.jsonValue
+        case .c(let value):
+            return value.jsonValue
+        case .z(let value):
+            return value.jsonValue
+        }
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        switch self {
+        case .m(let value):
+            try value.writeJson(to: &writer)
+        case .l(let value):
+            try value.writeJson(to: &writer)
+        case .q(let value):
+            try value.writeJson(to: &writer)
+        case .c(let value):
+            try value.writeJson(to: &writer)
+        case .z(let value):
+            try value.writeJson(to: &writer)
+        }
+    }
 }
 
 public struct HitPath: Codable, Equatable, Sendable {
@@ -1878,6 +2608,29 @@ public struct HitPath: Codable, Equatable, Sendable {
         self.clip = clip
         self.evenOdd = evenOdd
         self.elements = elements
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "clip": self.clip.jsonValue,
+            "evenOdd": .bool(self.evenOdd),
+            "elements": .array(self.elements.map { item in item.jsonValue }),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"clip":"#)
+        try self.clip.writeJson(to: &writer)
+        writer.raw(#","evenOdd":"#)
+        writer.bool(self.evenOdd)
+        writer.raw(#","elements":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.elements.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            try item.writeJson(to: &writer)
+        }
+        writer.byte(0x5D)
+        writer.byte(0x7D)
     }
 }
 
@@ -1895,6 +2648,41 @@ public struct TouchGeometry: Codable, Equatable, Sendable {
         self.blockerIds = blockerIds
         self.clipsChildren = clipsChildren
     }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let value = self.clip { fields["clip"] = value.jsonValue }
+        if let value = self.blockerIds { fields["blockerIds"] = .array(value.map { item in .int(Int64(item)) }) }
+        if let value = self.clipsChildren { fields["clipsChildren"] = .bool(value) }
+        return .object(fields)
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.byte(0x7B)
+        var first = true
+        if let value = self.clip {
+            first = false
+            writer.raw(#""clip":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.blockerIds {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""blockerIds":"#)
+            writer.byte(0x5B)
+            for (i, item) in value.enumerated() {
+                if i > 0 { writer.byte(0x2C) }
+                writer.int(item)
+            }
+            writer.byte(0x5D)
+        }
+        if let value = self.clipsChildren {
+            if !first { writer.byte(0x2C) }
+            writer.raw(#""clipsChildren":"#)
+            writer.bool(value)
+        }
+        writer.byte(0x7D)
+    }
 }
 
 public struct TouchWindow: Codable, Equatable, Sendable {
@@ -1908,26 +2696,994 @@ public struct TouchWindow: Codable, Equatable, Sendable {
         self.displayId = displayId
         self.touchable = touchable
     }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "displayId": .int(Int64(self.displayId)),
+            "touchable": .bool(self.touchable),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"displayId":"#)
+        writer.int(self.displayId)
+        writer.raw(#","touchable":"#)
+        writer.bool(self.touchable)
+        writer.byte(0x7D)
+    }
+}
+
+public struct FlutterNodeInfo: Codable, Equatable, Sendable {
+    public var local: Bool?
+    public var platformViewId: Int64?
+    public var noBox: Bool?
+    public var clipRect: Rect?
+
+    public init(
+        local: Bool? = nil,
+        platformViewId: Int64? = nil,
+        noBox: Bool? = nil,
+        clipRect: Rect? = nil
+    ) {
+        self.local = local
+        self.platformViewId = platformViewId
+        self.noBox = noBox
+        self.clipRect = clipRect
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let value = self.local { fields["local"] = .bool(value) }
+        if let value = self.platformViewId { fields["platformViewId"] = .int(value) }
+        if let value = self.noBox { fields["noBox"] = .bool(value) }
+        if let value = self.clipRect { fields["clipRect"] = value.jsonValue }
+        return .object(fields)
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.byte(0x7B)
+        var first = true
+        if let value = self.local {
+            first = false
+            writer.raw(#""local":"#)
+            writer.bool(value)
+        }
+        if let value = self.platformViewId {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""platformViewId":"#)
+            writer.int64(value)
+        }
+        if let value = self.noBox {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""noBox":"#)
+            writer.bool(value)
+        }
+        if let value = self.clipRect {
+            if !first { writer.byte(0x2C) }
+            writer.raw(#""clipRect":"#)
+            try value.writeJson(to: &writer)
+        }
+        writer.byte(0x7D)
+    }
+}
+
+public struct IosNodeInfo: Codable, Equatable, Sendable {
+    public var windowLevel: Double?
+    public var sceneId: String?
+    public var geometry: String?
+    public var enabledSource: String?
+    public var actionSource: String?
+    public var textSource: String?
+    public var mountCandidates: Int?
+    public var mountSource: String?
+    public var stackIndex: Int?
+    public var zIndex: Double?
+    public var paintOrder: String?
+    public var allowsHitTesting: Bool?
+    public var placeholder: Bool?
+
+    public init(
+        windowLevel: Double? = nil,
+        sceneId: String? = nil,
+        geometry: String? = nil,
+        enabledSource: String? = nil,
+        actionSource: String? = nil,
+        textSource: String? = nil,
+        mountCandidates: Int? = nil,
+        mountSource: String? = nil,
+        stackIndex: Int? = nil,
+        zIndex: Double? = nil,
+        paintOrder: String? = nil,
+        allowsHitTesting: Bool? = nil,
+        placeholder: Bool? = nil
+    ) {
+        self.windowLevel = windowLevel
+        self.sceneId = sceneId
+        self.geometry = geometry
+        self.enabledSource = enabledSource
+        self.actionSource = actionSource
+        self.textSource = textSource
+        self.mountCandidates = mountCandidates
+        self.mountSource = mountSource
+        self.stackIndex = stackIndex
+        self.zIndex = zIndex
+        self.paintOrder = paintOrder
+        self.allowsHitTesting = allowsHitTesting
+        self.placeholder = placeholder
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let value = self.windowLevel { fields["windowLevel"] = .double(value) }
+        if let value = self.sceneId { fields["sceneId"] = .string(value) }
+        if let value = self.geometry { fields["geometry"] = .string(value) }
+        if let value = self.enabledSource { fields["enabledSource"] = .string(value) }
+        if let value = self.actionSource { fields["actionSource"] = .string(value) }
+        if let value = self.textSource { fields["textSource"] = .string(value) }
+        if let value = self.mountCandidates { fields["mountCandidates"] = .int(Int64(value)) }
+        if let value = self.mountSource { fields["mountSource"] = .string(value) }
+        if let value = self.stackIndex { fields["stackIndex"] = .int(Int64(value)) }
+        if let value = self.zIndex { fields["zIndex"] = .double(value) }
+        if let value = self.paintOrder { fields["paintOrder"] = .string(value) }
+        if let value = self.allowsHitTesting { fields["allowsHitTesting"] = .bool(value) }
+        if let value = self.placeholder { fields["placeholder"] = .bool(value) }
+        return .object(fields)
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.byte(0x7B)
+        var first = true
+        if let value = self.windowLevel {
+            first = false
+            writer.raw(#""windowLevel":"#)
+            try writer.double(value)
+        }
+        if let value = self.sceneId {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""sceneId":"#)
+            writer.string(value)
+        }
+        if let value = self.geometry {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""geometry":"#)
+            writer.string(value)
+        }
+        if let value = self.enabledSource {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""enabledSource":"#)
+            writer.string(value)
+        }
+        if let value = self.actionSource {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""actionSource":"#)
+            writer.string(value)
+        }
+        if let value = self.textSource {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""textSource":"#)
+            writer.string(value)
+        }
+        if let value = self.mountCandidates {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""mountCandidates":"#)
+            writer.int(value)
+        }
+        if let value = self.mountSource {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""mountSource":"#)
+            writer.string(value)
+        }
+        if let value = self.stackIndex {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""stackIndex":"#)
+            writer.int(value)
+        }
+        if let value = self.zIndex {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""zIndex":"#)
+            try writer.double(value)
+        }
+        if let value = self.paintOrder {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""paintOrder":"#)
+            writer.string(value)
+        }
+        if let value = self.allowsHitTesting {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.raw(#""allowsHitTesting":"#)
+            writer.bool(value)
+        }
+        if let value = self.placeholder {
+            if !first { writer.byte(0x2C) }
+            writer.raw(#""placeholder":"#)
+            writer.bool(value)
+        }
+        writer.byte(0x7D)
+    }
+}
+
+public struct GestureTap: Codable, Equatable, Sendable {
+    public let kind: String
+    public let count: Int
+
+    public init(
+        count: Int
+    ) {
+        self.kind = "tap"
+        self.count = count
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case count
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "tap" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected GestureTap.kind == 'tap', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.count = try container.decode(Int.self, forKey: .count)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("tap"),
+            "count": .int(Int64(self.count)),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"tap""#)
+        writer.raw(#","count":"#)
+        writer.int(self.count)
+        writer.byte(0x7D)
+    }
+}
+
+public struct GestureLongPress: Codable, Equatable, Sendable {
+    public let kind: String
+    public let seconds: Double
+    public let maximumDistance: Double
+
+    public init(
+        seconds: Double,
+        maximumDistance: Double
+    ) {
+        self.kind = "longPress"
+        self.seconds = seconds
+        self.maximumDistance = maximumDistance
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case seconds
+        case maximumDistance
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "longPress" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected GestureLongPress.kind == 'longPress', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.seconds = try container.decode(Double.self, forKey: .seconds)
+        self.maximumDistance = try container.decode(Double.self, forKey: .maximumDistance)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("longPress"),
+            "seconds": .double(self.seconds),
+            "maximumDistance": .double(self.maximumDistance),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"longPress""#)
+        writer.raw(#","seconds":"#)
+        try writer.double(self.seconds)
+        writer.raw(#","maximumDistance":"#)
+        try writer.double(self.maximumDistance)
+        writer.byte(0x7D)
+    }
+}
+
+public struct GestureDrag: Codable, Equatable, Sendable {
+    public let kind: String
+    public let minimumDistance: Double
+
+    public init(
+        minimumDistance: Double
+    ) {
+        self.kind = "drag"
+        self.minimumDistance = minimumDistance
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case minimumDistance
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "drag" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected GestureDrag.kind == 'drag', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.minimumDistance = try container.decode(Double.self, forKey: .minimumDistance)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("drag"),
+            "minimumDistance": .double(self.minimumDistance),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"drag""#)
+        writer.raw(#","minimumDistance":"#)
+        try writer.double(self.minimumDistance)
+        writer.byte(0x7D)
+    }
+}
+
+public struct GestureExclusive: Codable, Equatable, Sendable {
+    public let kind: String
+    public let children: [GestureTree]
+
+    public init(
+        children: [GestureTree]
+    ) {
+        self.kind = "exclusive"
+        self.children = children
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case children
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "exclusive" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected GestureExclusive.kind == 'exclusive', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.children = try container.decode([GestureTree].self, forKey: .children)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("exclusive"),
+            "children": .array(self.children.map { item in item.jsonValue }),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"exclusive""#)
+        writer.raw(#","children":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.children.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            try item.writeJson(to: &writer)
+        }
+        writer.byte(0x5D)
+        writer.byte(0x7D)
+    }
+}
+
+public struct GestureSequence: Codable, Equatable, Sendable {
+    public let kind: String
+    public let children: [GestureTree]
+
+    public init(
+        children: [GestureTree]
+    ) {
+        self.kind = "sequence"
+        self.children = children
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case children
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "sequence" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected GestureSequence.kind == 'sequence', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.children = try container.decode([GestureTree].self, forKey: .children)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("sequence"),
+            "children": .array(self.children.map { item in item.jsonValue }),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"sequence""#)
+        writer.raw(#","children":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.children.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            try item.writeJson(to: &writer)
+        }
+        writer.byte(0x5D)
+        writer.byte(0x7D)
+    }
+}
+
+public struct GestureSimultaneous: Codable, Equatable, Sendable {
+    public let kind: String
+    public let children: [GestureTree]
+
+    public init(
+        children: [GestureTree]
+    ) {
+        self.kind = "simultaneous"
+        self.children = children
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case children
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "simultaneous" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected GestureSimultaneous.kind == 'simultaneous', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.children = try container.decode([GestureTree].self, forKey: .children)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("simultaneous"),
+            "children": .array(self.children.map { item in item.jsonValue }),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"simultaneous""#)
+        writer.raw(#","children":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.children.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            try item.writeJson(to: &writer)
+        }
+        writer.byte(0x5D)
+        writer.byte(0x7D)
+    }
+}
+
+public struct GesturePinch: Codable, Equatable, Sendable {
+    public let kind: String
+    public let minimumScaleDelta: Double
+
+    public init(
+        minimumScaleDelta: Double
+    ) {
+        self.kind = "pinch"
+        self.minimumScaleDelta = minimumScaleDelta
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case minimumScaleDelta
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "pinch" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected GesturePinch.kind == 'pinch', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.minimumScaleDelta = try container.decode(Double.self, forKey: .minimumScaleDelta)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("pinch"),
+            "minimumScaleDelta": .double(self.minimumScaleDelta),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"pinch""#)
+        writer.raw(#","minimumScaleDelta":"#)
+        try writer.double(self.minimumScaleDelta)
+        writer.byte(0x7D)
+    }
+}
+
+public struct GestureRotate: Codable, Equatable, Sendable {
+    public let kind: String
+    public let minimumAngleDelta: Double
+
+    public init(
+        minimumAngleDelta: Double
+    ) {
+        self.kind = "rotate"
+        self.minimumAngleDelta = minimumAngleDelta
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case minimumAngleDelta
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "rotate" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected GestureRotate.kind == 'rotate', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+        self.minimumAngleDelta = try container.decode(Double.self, forKey: .minimumAngleDelta)
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("rotate"),
+            "minimumAngleDelta": .double(self.minimumAngleDelta),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"rotate""#)
+        writer.raw(#","minimumAngleDelta":"#)
+        try writer.double(self.minimumAngleDelta)
+        writer.byte(0x7D)
+    }
+}
+
+public struct GesturePhysicalButtonPress: Codable, Equatable, Sendable {
+    public let kind: String
+
+    public init() {
+        self.kind = "physicalButtonPress"
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "physicalButtonPress" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected GesturePhysicalButtonPress.kind == 'physicalButtonPress', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("physicalButtonPress"),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"physicalButtonPress""#)
+        writer.byte(0x7D)
+    }
+}
+
+public struct GestureUnknown: Codable, Equatable, Sendable {
+    public let kind: String
+
+    public init() {
+        self.kind = "unknown"
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decoded_kind = try container.decode(String.self, forKey: .kind)
+        guard decoded_kind == "unknown" else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Expected GestureUnknown.kind == 'unknown', got '\(decoded_kind)'"
+            )
+        }
+        self.kind = decoded_kind
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "kind": .string("unknown"),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"kind":"unknown""#)
+        writer.byte(0x7D)
+    }
+}
+
+public enum GestureTree: Codable, Equatable, Sendable {
+    case tap(GestureTap)
+    case longPress(GestureLongPress)
+    case drag(GestureDrag)
+    case exclusive(GestureExclusive)
+    case sequence(GestureSequence)
+    case simultaneous(GestureSimultaneous)
+    case pinch(GesturePinch)
+    case rotate(GestureRotate)
+    case physicalButtonPress(GesturePhysicalButtonPress)
+    case unknown(GestureUnknown)
+
+    private enum DiscriminatorKeys: String, CodingKey {
+        case kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: DiscriminatorKeys.self)
+        let tag = try container.decode(String.self, forKey: .kind)
+        switch tag {
+        case "tap":
+            self = .tap(try GestureTap(from: decoder))
+        case "longPress":
+            self = .longPress(try GestureLongPress(from: decoder))
+        case "drag":
+            self = .drag(try GestureDrag(from: decoder))
+        case "exclusive":
+            self = .exclusive(try GestureExclusive(from: decoder))
+        case "sequence":
+            self = .sequence(try GestureSequence(from: decoder))
+        case "simultaneous":
+            self = .simultaneous(try GestureSimultaneous(from: decoder))
+        case "pinch":
+            self = .pinch(try GesturePinch(from: decoder))
+        case "rotate":
+            self = .rotate(try GestureRotate(from: decoder))
+        case "physicalButtonPress":
+            self = .physicalButtonPress(try GesturePhysicalButtonPress(from: decoder))
+        case "unknown":
+            self = .unknown(try GestureUnknown(from: decoder))
+        default:
+            throw DecodingError.dataCorruptedError(
+                forKey: .kind,
+                in: container,
+                debugDescription: "Unknown GestureTree.kind: \(tag)"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .tap(let value):
+            try value.encode(to: encoder)
+        case .longPress(let value):
+            try value.encode(to: encoder)
+        case .drag(let value):
+            try value.encode(to: encoder)
+        case .exclusive(let value):
+            try value.encode(to: encoder)
+        case .sequence(let value):
+            try value.encode(to: encoder)
+        case .simultaneous(let value):
+            try value.encode(to: encoder)
+        case .pinch(let value):
+            try value.encode(to: encoder)
+        case .rotate(let value):
+            try value.encode(to: encoder)
+        case .physicalButtonPress(let value):
+            try value.encode(to: encoder)
+        case .unknown(let value):
+            try value.encode(to: encoder)
+        }
+    }
+
+    public var jsonValue: JsonValue {
+        switch self {
+        case .tap(let value):
+            return value.jsonValue
+        case .longPress(let value):
+            return value.jsonValue
+        case .drag(let value):
+            return value.jsonValue
+        case .exclusive(let value):
+            return value.jsonValue
+        case .sequence(let value):
+            return value.jsonValue
+        case .simultaneous(let value):
+            return value.jsonValue
+        case .pinch(let value):
+            return value.jsonValue
+        case .rotate(let value):
+            return value.jsonValue
+        case .physicalButtonPress(let value):
+            return value.jsonValue
+        case .unknown(let value):
+            return value.jsonValue
+        }
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        switch self {
+        case .tap(let value):
+            try value.writeJson(to: &writer)
+        case .longPress(let value):
+            try value.writeJson(to: &writer)
+        case .drag(let value):
+            try value.writeJson(to: &writer)
+        case .exclusive(let value):
+            try value.writeJson(to: &writer)
+        case .sequence(let value):
+            try value.writeJson(to: &writer)
+        case .simultaneous(let value):
+            try value.writeJson(to: &writer)
+        case .pinch(let value):
+            try value.writeJson(to: &writer)
+        case .rotate(let value):
+            try value.writeJson(to: &writer)
+        case .physicalButtonPress(let value):
+            try value.writeJson(to: &writer)
+        case .unknown(let value):
+            try value.writeJson(to: &writer)
+        }
+    }
+}
+
+public enum GesturePriority: String, Codable, Equatable, Sendable, CaseIterable {
+    case `default`
+    case high
+    case simultaneous
+    case unknown
+
+    public var jsonValue: JsonValue { .string(rawValue) }
+}
+
+public struct GestureBinding: Codable, Equatable, Sendable {
+    public let priority: GesturePriority
+    public let mask: Int64?
+    public let tree: GestureTree
+
+    public init(
+        priority: GesturePriority,
+        mask: Int64? = nil,
+        tree: GestureTree
+    ) {
+        self.priority = priority
+        self.mask = mask
+        self.tree = tree
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["priority"] = self.priority.jsonValue
+        if let value = self.mask { fields["mask"] = .int(value) }
+        fields["tree"] = self.tree.jsonValue
+        return .object(fields)
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"priority":"#)
+        writer.string(self.priority.rawValue)
+        if let value = self.mask {
+            writer.raw(#","mask":"#)
+            writer.int64(value)
+        }
+        writer.raw(#","tree":"#)
+        try self.tree.writeJson(to: &writer)
+        writer.byte(0x7D)
+    }
+}
+
+public enum OcclusionCoverage: String, Codable, Equatable, Sendable, CaseIterable {
+    case partial
+    case full
+    case path
+
+    public var jsonValue: JsonValue { .string(rawValue) }
+}
+
+public enum OcclusionSource: String, Codable, Equatable, Sendable, CaseIterable {
+    case windowHitTest
+    case swiftuiStack
+
+    public var jsonValue: JsonValue { .string(rawValue) }
+}
+
+public struct OcclusionBlocker: Codable, Equatable, Sendable {
+    public let byId: Int
+    public let byName: String
+    public let cells: [Rect]?
+    public let source: OcclusionSource
+    public let inferred: Bool
+
+    public init(
+        byId: Int,
+        byName: String,
+        cells: [Rect]? = nil,
+        source: OcclusionSource,
+        inferred: Bool
+    ) {
+        self.byId = byId
+        self.byName = byName
+        self.cells = cells
+        self.source = source
+        self.inferred = inferred
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["byId"] = .int(Int64(self.byId))
+        fields["byName"] = .string(self.byName)
+        if let value = self.cells { fields["cells"] = .array(value.map { item in item.jsonValue }) }
+        fields["source"] = self.source.jsonValue
+        fields["inferred"] = .bool(self.inferred)
+        return .object(fields)
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"byId":"#)
+        writer.int(self.byId)
+        writer.raw(#","byName":"#)
+        writer.string(self.byName)
+        if let value = self.cells {
+            writer.raw(#","cells":"#)
+            writer.byte(0x5B)
+            for (i, item) in value.enumerated() {
+                if i > 0 { writer.byte(0x2C) }
+                try item.writeJson(to: &writer)
+            }
+            writer.byte(0x5D)
+        }
+        writer.raw(#","source":"#)
+        writer.string(self.source.rawValue)
+        writer.raw(#","inferred":"#)
+        writer.bool(self.inferred)
+        writer.byte(0x7D)
+    }
+}
+
+public struct OcclusionEvidence: Codable, Equatable, Sendable {
+    public let coverage: OcclusionCoverage
+    public let tested: Rect
+    public let remaining: [Rect]
+    public let blockers: [OcclusionBlocker]
+
+    public init(
+        coverage: OcclusionCoverage,
+        tested: Rect,
+        remaining: [Rect],
+        blockers: [OcclusionBlocker]
+    ) {
+        self.coverage = coverage
+        self.tested = tested
+        self.remaining = remaining
+        self.blockers = blockers
+    }
+
+    public var jsonValue: JsonValue {
+        .object([
+            "coverage": self.coverage.jsonValue,
+            "tested": self.tested.jsonValue,
+            "remaining": .array(self.remaining.map { item in item.jsonValue }),
+            "blockers": .array(self.blockers.map { item in item.jsonValue }),
+        ])
+    }
+
+    public func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"coverage":"#)
+        writer.string(self.coverage.rawValue)
+        writer.raw(#","tested":"#)
+        try self.tested.writeJson(to: &writer)
+        writer.raw(#","remaining":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.remaining.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            try item.writeJson(to: &writer)
+        }
+        writer.byte(0x5D)
+        writer.raw(#","blockers":"#)
+        writer.byte(0x5B)
+        for (i, item) in self.blockers.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            try item.writeJson(to: &writer)
+        }
+        writer.byte(0x5D)
+        writer.byte(0x7D)
+    }
 }
 
 public struct RawNode: Codable, Equatable, Sendable {
-    public let id: Int
-    public let className: String
-    public let simpleName: String
-    public let role: String?
-    public let text: String?
-    public let label: String?
-    public let hint: String?
-    public let value: String?
-    public let testId: String?
-    public let bounds: Rect
-    public let state: NodeState
-    public let visibility: NodeVisibility?
-    public let actions: [NodeActionKind]
-    public let origin: String
-    public let source: String?
-    public let ext: [String: JsonValue]?
-    public let children: [RawNode]?
+    public var id: Int
+    public var className: String
+    public var simpleName: String
+    public var role: String?
+    public var text: String?
+    public var label: String?
+    public var hint: String?
+    public var value: String?
+    public var testId: String?
+    public var bounds: Rect
+    public var state: NodeState
+    public var visibility: NodeVisibility?
+    public var actions: [NodeActionKind]
+    public var origin: String
+    public var source: String?
+    public var ios: IosNodeInfo?
+    public var flutter: FlutterNodeInfo?
+    public var touch: TouchGeometry?
+    public var window: TouchWindow?
+    public var occlusion: OcclusionEvidence?
+    public var hitPath: HitPath?
+    public var gesture: GestureBinding?
+    public var actionParams: ActionParams?
+    public var ext: [String: JsonValue]?
+    public var children: [RawNode]?
 
     public init(
         id: Int,
@@ -1945,6 +3701,14 @@ public struct RawNode: Codable, Equatable, Sendable {
         actions: [NodeActionKind],
         origin: String,
         source: String? = nil,
+        ios: IosNodeInfo? = nil,
+        flutter: FlutterNodeInfo? = nil,
+        touch: TouchGeometry? = nil,
+        window: TouchWindow? = nil,
+        occlusion: OcclusionEvidence? = nil,
+        hitPath: HitPath? = nil,
+        gesture: GestureBinding? = nil,
+        actionParams: ActionParams? = nil,
         ext: [String: JsonValue]? = nil,
         children: [RawNode]? = nil
     ) {
@@ -1963,8 +3727,46 @@ public struct RawNode: Codable, Equatable, Sendable {
         self.actions = actions
         self.origin = origin
         self.source = source
+        self.ios = ios
+        self.flutter = flutter
+        self.touch = touch
+        self.window = window
+        self.occlusion = occlusion
+        self.hitPath = hitPath
+        self.gesture = gesture
+        self.actionParams = actionParams
         self.ext = ext
         self.children = children
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["id"] = .int(Int64(self.id))
+        fields["className"] = .string(self.className)
+        fields["simpleName"] = .string(self.simpleName)
+        if let value = self.role { fields["role"] = .string(value) }
+        if let value = self.text { fields["text"] = .string(value) }
+        if let value = self.label { fields["label"] = .string(value) }
+        if let value = self.hint { fields["hint"] = .string(value) }
+        if let value = self.value { fields["value"] = .string(value) }
+        if let value = self.testId { fields["testId"] = .string(value) }
+        fields["bounds"] = self.bounds.jsonValue
+        fields["state"] = self.state.jsonValue
+        if let value = self.visibility { fields["visibility"] = value.jsonValue }
+        fields["actions"] = .array(self.actions.map { item in item.jsonValue })
+        fields["origin"] = .string(self.origin)
+        if let value = self.source { fields["source"] = .string(value) }
+        if let value = self.ios { fields["ios"] = value.jsonValue }
+        if let value = self.flutter { fields["flutter"] = value.jsonValue }
+        if let value = self.touch { fields["touch"] = value.jsonValue }
+        if let value = self.window { fields["window"] = value.jsonValue }
+        if let value = self.occlusion { fields["occlusion"] = value.jsonValue }
+        if let value = self.hitPath { fields["hitPath"] = value.jsonValue }
+        if let value = self.gesture { fields["gesture"] = value.jsonValue }
+        if let value = self.actionParams { fields["actionParams"] = value.jsonValue }
+        if let value = self.ext { fields["ext"] = .object(value) }
+        if let value = self.children { fields["children"] = .array(value.map { item in item.jsonValue }) }
+        return .object(fields)
     }
 
     internal func writeJsonHeader(to writer: inout JsonStreamWriter) throws {
@@ -2019,6 +3821,38 @@ public struct RawNode: Codable, Equatable, Sendable {
             writer.raw(#","source":"#)
             writer.string(value)
         }
+        if let value = self.ios {
+            writer.raw(#","ios":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.flutter {
+            writer.raw(#","flutter":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.touch {
+            writer.raw(#","touch":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.window {
+            writer.raw(#","window":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.occlusion {
+            writer.raw(#","occlusion":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.hitPath {
+            writer.raw(#","hitPath":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.gesture {
+            writer.raw(#","gesture":"#)
+            try value.writeJson(to: &writer)
+        }
+        if let value = self.actionParams {
+            writer.raw(#","actionParams":"#)
+            try value.writeJson(to: &writer)
+        }
         if let value = self.ext {
             writer.raw(#","ext":"#)
             try writer.jsonObject(value)
@@ -2051,6 +3885,18 @@ public struct PageNode: Codable, Equatable, Sendable {
         self.isContainer = isContainer
         self.isPresented = isPresented
         self.children = children
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["id"] = .int(Int64(self.id))
+        fields["className"] = .string(self.className)
+        fields["simpleName"] = .string(self.simpleName)
+        if let value = self.rootId { fields["rootId"] = .int(Int64(value)) }
+        if let value = self.isContainer { fields["isContainer"] = .bool(value) }
+        if let value = self.isPresented { fields["isPresented"] = .bool(value) }
+        if let value = self.children { fields["children"] = .array(value.map { item in item.jsonValue }) }
+        return .object(fields)
     }
 
     internal func writeJsonHeader(to writer: inout JsonStreamWriter) throws {
@@ -2089,6 +3935,14 @@ public struct UiGetTreeParams: Codable, Equatable, Sendable {
         self.afterInput = afterInput
         self.targetIds = targetIds
     }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let value = self.includeHidden { fields["includeHidden"] = .bool(value) }
+        if let value = self.afterInput { fields["afterInput"] = .bool(value) }
+        if let value = self.targetIds { fields["targetIds"] = .array(value.map { item in .int(Int64(item)) }) }
+        return .object(fields)
+    }
 }
 
 public struct UiGetTreeResult: Codable, Equatable, Sendable {
@@ -2110,6 +3964,16 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
         self.roots = roots
         self.pages = pages
         self.truncated = truncated
+    }
+
+    public var jsonValue: JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["screen"] = self.screen.jsonValue
+        if let value = self.maxLocalId { fields["maxLocalId"] = .int(Int64(value)) }
+        fields["roots"] = .array(self.roots.map { item in item.jsonValue })
+        if let value = self.pages { fields["pages"] = .array(value.map { item in item.jsonValue }) }
+        if let value = self.truncated { fields["truncated"] = .bool(value) }
+        return .object(fields)
     }
 
     public func writeJson(to writer: inout JsonStreamWriter) throws {
@@ -2135,4 +3999,18 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
         }
         writer.byte(0x7D)
     }
+}
+
+public func encodeRpcSuccessResponse(
+    id: String,
+    capacity: Int = 65536,
+    writeResult: (inout JsonStreamWriter) throws -> Void
+) throws -> Data {
+    var writer = JsonStreamWriter(capacity: capacity)
+    writer.raw(#"{"id":"#)
+    writer.string(id)
+    writer.raw(#","result":"#)
+    try writeResult(&writer)
+    writer.byte(0x7D)
+    return Data(writer.bytes)
 }

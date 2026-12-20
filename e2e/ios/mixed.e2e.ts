@@ -65,22 +65,22 @@ function verify({ capture, expand, query, pid }: Session) {
     ] as const) {
       const branch = walk([tag(key)]);
       assert.deepEqual(branch.map((n) => n.text).filter(Boolean), [title]);
-      const mount = one(branch.filter((n) => n.ext?.mountSource)).ext;
+      const mount = one(branch.filter((n) => n.ios?.mountSource)).ios;
       assert(mount.mountSource === "stackOrder" && mount.mountCandidates === 2);
     }
     for (const [key, count] of Object.entries({ ambiguous: 2, back: 3, front: 3, extra: 3 })) {
       const branch = walk([tag(key)]);
       assert(branch.every((n) => n.origin === "swiftui"));
-      const mounts = branch.filter((n) => n.ext?.mountSource);
+      const mounts = branch.filter((n) => n.ios?.mountSource);
       assert.equal(mounts.length, key === "ambiguous" ? 2 : 1);
       assert(
-        mounts.every((n) => n.ext.mountSource === "ambiguous" && n.ext.mountCandidates === count),
+        mounts.every((n) => n.ios.mountSource === "ambiguous" && n.ios.mountCandidates === count),
       );
     }
     for (const title of ["First", "Second", "Back", "Front", "Extra"])
       assert.equal(one(nodes.filter((n) => n.text === title)).origin, "uikit");
     const mount = one(
-      nodes.filter((n) => n.ext?.mountSource === "layout" && walk([n]).includes(scroll)),
+      nodes.filter((n) => n.ios?.mountSource === "layout" && walk([n]).includes(scroll)),
     );
     assert(walk([mount]).some((n) => n.text === "Scroll title"));
     const page = one<Item>(full.pages);

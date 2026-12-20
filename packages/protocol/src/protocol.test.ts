@@ -52,7 +52,19 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     expect(matchesDaemonResult(method, { ...tap, app: "demo" }, { ...sent, ui })).toBe(true);
     expect(matchesDaemonResult(method, bound, target)).toBe(false);
     expect(matchesDaemonResult(method, bound, { ...target, ui })).toBe(true);
+    let tree: JsonValue = { kind: "tap", count: 1 };
+    for (let depth = 0; depth < 6000; depth++)
+      tree = { kind: "sequence", children: [{ kind: "unknown" }, tree] };
+    const changed = {
+      "@4": { touch: null, gesture: { priority: "default", tree }, ext: { gesture: "host" } },
+    };
+    expect(matchesDaemonResult(method, bound, { ...target, ui: { ...ui, changed } })).toBe(true);
     const invalidDiffs: Record<string, JsonValue>[] = [
+      {
+        changed: {
+          "@4": { gesture: { priority: "default", tree: { kind: "sequence", children: [] } } },
+        },
+      },
       { baseSnapshotId: ui.snapshotId },
       { added: { bad: 3 } },
       { added: { "@8": { index: 0 } } },
@@ -70,7 +82,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       { added: { "@9007199254740993": ui.added["@8"] } },
       { added: { "@8": { ...ui.added["@8"], rootId: 0 } } },
       { changed: { "@4": { visibility: { kind: "blocked", byId: -7, byName: "View" } } } },
-      { changed: { "@4": { ext: { touch: { blockerIds: [0, -2] } } } } },
+      { changed: { "@4": { touch: { blockerIds: [0, -2] } } } },
       { changed: { "@4": { className: null } } },
     ];
     for (const invalid of invalidDiffs) {
@@ -355,8 +367,8 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     expect(isUiGetTreeResult(result)).toBe(false);
   });
 
-  it("validates known node extensions and preserves arbitrary JSON fields", () => {
-    const result = (ext: unknown) => ({
+  it("validates built-in node fields independently of custom metadata", () => {
+    const result = (metadata: object) => ({
       screen: { width: 1, height: 1, unit: "px", scale: 1, rotation: 0 },
       roots: [
         {
@@ -367,11 +379,13 @@ describe("@mimichunterz/mobileuse-protocol", () => {
           bounds: { x: 0, y: 0, width: 1, height: 1 },
           state: { enabled: true },
           actions: [],
-          ext,
+          ...metadata,
         },
       ],
     });
-    const invalidExts = [
+    const invalidFields = [
+      { ios: { allowsHitTesting: 1 } },
+      { flutter: { platformViewId: 1.5 } },
       { hitPath: { invalid: true } },
       { touch: { blockerIds: ["bad"] } },
       { window: { displayId: 0 } },
@@ -389,11 +403,15 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       { actionParams: { pinch: { minimumDistance: 10 } } },
       { actionParams: { drag: { axis: "horizontal", direction: "left" } } },
     ];
-    for (const ext of invalidExts) expect(isUiGetTreeResult(result(ext))).toBe(false);
+    for (const fields of invalidFields) expect(isUiGetTreeResult(result(fields))).toBe(false);
+    expect(validateCompleteTree({ truncated: true })).toMatchObject({
+      ok: false,
+      code: "PROTOCOL_MISMATCH",
+    });
     const incomplete = { ...result({ gesture: {} }), truncated: true };
     expect(validateCompleteTree(incomplete)).toMatchObject({ ok: false, code: "TIMEOUT" });
     const valid = result({
-      vendor: { children: [null, false, { value: 1 }] },
+      ext: { touch: "custom", vendor: { children: [null, false, { value: 1 }] } },
       gesture: { priority: "default", tree: { kind: "unknown", children: ["opaque"] } },
     });
     expect(validateCompleteTree(valid)).toEqual({ ok: true, value: valid });
@@ -401,7 +419,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       validateCompleteTree(result({ actionParams: { drag: { minimumDistance: -1 } } })),
     ).toMatchObject({
       ok: false,
-      message: expect.stringContaining("node 42 ext.actionParams.drag.minimumDistance: Expected"),
+      message: expect.stringContaining("node 42 actionParams.drag.minimumDistance: Expected"),
     });
     expect(
       validateCompleteTree(
@@ -418,7 +436,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       ),
     ).toMatchObject({
       ok: false,
-      message: expect.stringContaining("node 42 ext.hitPath.elements[1].coords: Expected"),
+      message: expect.stringContaining("node 42 hitPath.elements[1].coords: Expected"),
     });
   });
 

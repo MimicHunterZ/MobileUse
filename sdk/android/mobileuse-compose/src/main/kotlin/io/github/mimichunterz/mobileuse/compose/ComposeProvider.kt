@@ -25,7 +25,6 @@ import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.WeakEvalHandle
 import io.github.mimichunterz.mobileuse.core.measureOwnerMetric
-import io.github.mimichunterz.mobileuse.protocol.JsonObject
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
@@ -268,13 +267,9 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
         val blockers = current.blockerIds(touch, if (entry.intercepts) above else emptyList(), ctx.registry)
         val path = if (entry.rotated && !touch.empty) entry.corners?.let { ViewGeometry.screenPath(it, touch) } else null
         val clipped = if (path == null) current.rectangularClip(entry.bounds, touch) else null
-        val ext = buildMap<String, JsonObject> {
-            if (NodeActionKind.DRAG in entry.actions) entry.modifiers.extensions()?.let(::putAll)
-            if (path != null) put("hitPath", path.toJson())
-            if (clipped != null || blockers != null) {
-                put("touch", TouchGeometry(clip = clipped, blockerIds = blockers).toJson())
-            }
-        }
+        val geometry = if (clipped != null || blockers != null) {
+            TouchGeometry(clip = clipped, blockerIds = blockers)
+        } else null
         val text = config.getOrNull(SemanticsProperties.EditableText)?.text
             ?: config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }
         val label = config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(", ")
@@ -298,7 +293,9 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
                 scrollable = scrollable.takeIf { it },
             ),
             visibility = visibility, actions = entry.actions, origin = ORIGIN,
-            ext = ext.takeIf { it.isNotEmpty() },
+            touch = geometry,
+            hitPath = path,
+            actionParams = if (NodeActionKind.DRAG in entry.actions) entry.modifiers.actionParams() else null,
             children = children.takeIf { it.isNotEmpty() },
         )
     }

@@ -120,7 +120,7 @@ export async function refresh(mounts = 0) {
     const full: JsonView = JSON.parse(readFileSync(snapshotPath, "utf8"));
     checkSnapshotView(view, target, full);
     const nodes = flatten(full.tree);
-    if (nodes.filter((n) => n.ext?.platformViewId === 0).length < mounts) {
+    if (nodes.filter((n) => n.flutter?.platformViewId === 0).length < mounts) {
       if (performance.now() > deadline) throw new Error("Missing platform views");
       await sleep(100);
       continue;

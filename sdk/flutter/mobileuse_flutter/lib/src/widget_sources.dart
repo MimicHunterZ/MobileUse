@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import 'generated_protocol.dart' as wire;
+
 final class WidgetSources with WidgetInspectorService, Diagnosticable {
   final _widgets = <(Widget, String, bool)>[];
   final _files = <String, int>{};
@@ -11,7 +13,7 @@ final class WidgetSources with WidgetInspectorService, Diagnosticable {
     if (isWidgetCreationTracked()) _widgets.add((widget, name, local));
   }
 
-  Map<String, Object> collect() {
+  wire.FlutterSourceTable collect() {
     if (_widgets.isNotEmpty) {
       const group = 'mobileuse';
       try {
@@ -24,20 +26,20 @@ final class WidgetSources with WidgetInspectorService, Diagnosticable {
         throw StateError('Incomplete Flutter Inspector source table');
       }
     }
-    return {
-      'files': _files.keys.toList(),
-      'sites': [
+    return wire.FlutterSourceTable(
+      files: _files.keys.toList(),
+      sites: [
         for (final (fileIndex, line, column, call, local) in _sites.keys)
-          {
-            'fileIndex': fileIndex,
-            'line': line,
-            'column': column,
-            'call': call,
-            'local': local,
-          },
+          wire.FlutterSourceSite(
+            fileIndex: fileIndex,
+            line: line,
+            column: column,
+            call: call,
+            local: local,
+          ),
       ],
-      'byNode': _byNode,
-    };
+      byNode: _byNode,
+    );
   }
 
   void _read(DiagnosticsSerializationDelegate delegate) {

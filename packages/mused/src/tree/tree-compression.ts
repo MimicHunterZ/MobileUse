@@ -88,7 +88,7 @@ function shouldKeepNode(
   if (node.actions.length > 0) return true;
   if (node.state.checked !== undefined || node.state.selected || node.state.focused) return true;
   if (node.text || node.value) return true;
-  const gesture = node.ext?.gesture;
+  const gesture = node.gesture;
   if (gesture && gesture.tree.kind !== "physicalButtonPress") return true;
   if (node.label !== undefined && node.label.length > 0) return true;
   if (node.hint !== undefined && node.hint.length > 0) return true;

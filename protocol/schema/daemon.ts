@@ -458,10 +458,7 @@ function flatFields(schema: TSchema) {
   const { id: _id, children: _children, ...fields } = schema.properties as Record<string, TSchema>;
   return fields;
 }
-const nodeFields = {
-  ...flatFields(RawNodeSchema),
-  ext: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
-};
+const nodeFields = flatFields(RawNodeSchema);
 const pageFields = {
   ...flatFields(PageNodeSchema),
   rootId: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),

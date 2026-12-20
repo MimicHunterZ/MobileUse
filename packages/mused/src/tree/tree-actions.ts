@@ -1,7 +1,7 @@
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 
 export function actionTokens(node: RawNode): string[] {
-  const params = node.ext?.actionParams;
+  const params = node.actionParams;
   if (!params) return node.actions;
   const tokens: string[] = [];
   for (const action of node.actions) {

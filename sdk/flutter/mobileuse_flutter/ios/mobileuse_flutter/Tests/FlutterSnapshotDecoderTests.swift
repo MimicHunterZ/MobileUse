@@ -116,7 +116,7 @@ private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
         ["id": 1.9], ["visibility": ["kind": "blocked", "byId": 2.5, "byName": "Overlay"]],
         ["visibility": ["kind": "offscreen", "direction": "diagonal"]],
         ["state": ["enabled": true, "focused": 1]], ["text": false], ["ext": []],
-        ["ext": ["platformViewId": 1.9]], ["ext": ["platformViewId": UInt64.max]],
+        ["flutter": ["platformViewId": 1.9]], ["flutter": ["platformViewId": UInt64.max]],
         ["parentId": 0.5], ["parentId": NSNull()], ["children": []], ["children": NSNull()],
     ]
     for fields in invalidFields {

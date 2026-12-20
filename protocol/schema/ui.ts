@@ -168,60 +168,94 @@ export const HitPathSchema = Type.Object(
 );
 export type HitPath = Static<typeof HitPathSchema>;
 
-const GestureTreeSchema = Type.Recursive(
+export const GestureTreeSchema = Type.Recursive(
   (Self) =>
     Type.Union([
-      Type.Object({ kind: Type.Literal("tap"), count: Type.Integer() }),
-      Type.Object({
-        kind: Type.Literal("longPress"),
-        seconds: Type.Number(),
-        maximumDistance: Type.Number(),
-      }),
-      Type.Object({ kind: Type.Literal("drag"), minimumDistance: Type.Number() }),
-      Type.Object({
-        kind: Type.Union([
-          Type.Literal("exclusive"),
-          Type.Literal("sequence"),
-          Type.Literal("simultaneous"),
-        ]),
-        children: Type.Tuple([Self, Self]),
-      }),
-      Type.Object({ kind: Type.Literal("pinch"), minimumScaleDelta: Type.Number() }),
-      Type.Object({ kind: Type.Literal("rotate"), minimumAngleDelta: Type.Number() }),
-      Type.Object({ kind: Type.Literal("physicalButtonPress") }),
-      Type.Object({ kind: Type.Literal("unknown") }),
+      Type.Object({ kind: Type.Literal("tap"), count: Type.Integer() }, { $id: "GestureTap" }),
+      Type.Object(
+        { kind: Type.Literal("longPress"), seconds: Type.Number(), maximumDistance: Type.Number() },
+        { $id: "GestureLongPress" },
+      ),
+      Type.Object(
+        { kind: Type.Literal("drag"), minimumDistance: Type.Number() },
+        { $id: "GestureDrag" },
+      ),
+      Type.Object(
+        { kind: Type.Literal("exclusive"), children: Type.Tuple([Self, Self]) },
+        { $id: "GestureExclusive" },
+      ),
+      Type.Object(
+        { kind: Type.Literal("sequence"), children: Type.Tuple([Self, Self]) },
+        { $id: "GestureSequence" },
+      ),
+      Type.Object(
+        { kind: Type.Literal("simultaneous"), children: Type.Tuple([Self, Self]) },
+        { $id: "GestureSimultaneous" },
+      ),
+      Type.Object(
+        { kind: Type.Literal("pinch"), minimumScaleDelta: Type.Number() },
+        { $id: "GesturePinch" },
+      ),
+      Type.Object(
+        { kind: Type.Literal("rotate"), minimumAngleDelta: Type.Number() },
+        { $id: "GestureRotate" },
+      ),
+      Type.Object(
+        { kind: Type.Literal("physicalButtonPress") },
+        { $id: "GesturePhysicalButtonPress" },
+      ),
+      Type.Object({ kind: Type.Literal("unknown") }, { $id: "GestureUnknown" }),
     ]),
   { $id: "GestureTree" },
 );
 export type GestureTree = Static<typeof GestureTreeSchema>;
 
-export const GestureBindingSchema = Type.Object({
-  priority: Type.Union([
+export const GesturePrioritySchema = Type.Union(
+  [
     Type.Literal("default"),
     Type.Literal("high"),
     Type.Literal("simultaneous"),
     Type.Literal("unknown"),
-  ]),
-  mask: Type.Optional(Type.Integer()),
-  tree: GestureTreeSchema,
-});
+  ],
+  { $id: "GesturePriority" },
+);
+export const GestureBindingSchema = Type.Object(
+  {
+    priority: GesturePrioritySchema,
+    mask: Type.Optional(Type.Integer({ format: "int64" })),
+    tree: GestureTreeSchema,
+  },
+  { $id: "GestureBinding" },
+);
 export type GestureBinding = Static<typeof GestureBindingSchema>;
 
-export const OcclusionSchema = Type.Object({
-  coverage: Type.Union([Type.Literal("partial"), Type.Literal("full"), Type.Literal("path")]),
-  tested: RectSchema,
-  remaining: Type.Array(RectSchema),
-  blockers: Type.Array(
-    Type.Object({
-      byId: Type.Integer(),
-      byName: Type.String(),
-      cells: Type.Optional(Type.Array(RectSchema, { minItems: 1 })),
-      source: Type.Union([Type.Literal("windowHitTest"), Type.Literal("swiftuiStack")]),
-      inferred: Type.Boolean(),
-    }),
-    { minItems: 1 },
-  ),
-});
+export const OcclusionCoverageSchema = Type.Union(
+  [Type.Literal("partial"), Type.Literal("full"), Type.Literal("path")],
+  { $id: "OcclusionCoverage" },
+);
+export const OcclusionSourceSchema = Type.Union(
+  [Type.Literal("windowHitTest"), Type.Literal("swiftuiStack")],
+  { $id: "OcclusionSource" },
+);
+export const OcclusionBlockerSchema = Type.Object(
+  {
+    byId: Type.Integer(),
+    byName: Type.String(),
+    cells: Type.Optional(Type.Array(RectSchema, { minItems: 1 })),
+    source: OcclusionSourceSchema,
+    inferred: Type.Boolean(),
+  },
+  { $id: "OcclusionBlocker" },
+);
+export const OcclusionSchema = Type.Object(
+  {
+    coverage: OcclusionCoverageSchema,
+    tested: RectSchema,
+    remaining: Type.Array(RectSchema),
+    blockers: Type.Array(OcclusionBlockerSchema, { minItems: 1 }),
+  },
+  { $id: "OcclusionEvidence" },
+);
 export type Occlusion = Static<typeof OcclusionSchema>;
 
 export const TouchGeometrySchema = Type.Object(
@@ -243,7 +277,38 @@ export const TouchWindowSchema = Type.Object(
 );
 export type TouchWindow = Static<typeof TouchWindowSchema>;
 
-export const NodeExtensionsSchema = Type.Object({
+export const IosNodeInfoSchema = Type.Object(
+  {
+    windowLevel: Type.Optional(Type.Number()),
+    sceneId: Type.Optional(Type.String()),
+    geometry: Type.Optional(Type.String()),
+    enabledSource: Type.Optional(Type.String()),
+    actionSource: Type.Optional(Type.String()),
+    textSource: Type.Optional(Type.String()),
+    mountCandidates: Type.Optional(Type.Integer()),
+    mountSource: Type.Optional(Type.String()),
+    stackIndex: Type.Optional(Type.Integer()),
+    zIndex: Type.Optional(Type.Number()),
+    paintOrder: Type.Optional(Type.String()),
+    allowsHitTesting: Type.Optional(Type.Boolean()),
+    placeholder: Type.Optional(Type.Boolean()),
+  },
+  { $id: "IosNodeInfo", additionalProperties: false, readOnly: false },
+);
+
+export const FlutterNodeInfoSchema = Type.Object(
+  {
+    local: Type.Optional(Type.Boolean()),
+    platformViewId: Type.Optional(Type.Integer({ format: "int64" })),
+    noBox: Type.Optional(Type.Boolean()),
+    clipRect: Type.Optional(RectSchema),
+  },
+  { $id: "FlutterNodeInfo", additionalProperties: false, readOnly: false },
+);
+
+export const NodeMetadataSchema = Type.Object({
+  ios: Type.Optional(IosNodeInfoSchema),
+  flutter: Type.Optional(FlutterNodeInfoSchema),
   touch: Type.Optional(TouchGeometrySchema),
   window: Type.Optional(TouchWindowSchema),
   occlusion: Type.Optional(OcclusionSchema),
@@ -252,7 +317,7 @@ export const NodeExtensionsSchema = Type.Object({
   actionParams: Type.Optional(ActionParamsSchema),
 });
 
-export interface RawNode {
+export interface RawNode extends Static<typeof NodeMetadataSchema> {
   id: number;
   className: string;
   simpleName: string;
@@ -269,35 +334,40 @@ export interface RawNode {
   actions: NodeActionKind[];
   origin: string;
   source?: string;
-  ext?: Record<string, JsonValue> & Static<typeof NodeExtensionsSchema>;
+  ext?: Record<string, JsonValue>;
   children?: RawNode[];
 }
+
+const nodeFields = {
+  id: Type.Integer(),
+  className: Type.String(),
+  simpleName: Type.String(),
+  role: Type.Optional(Type.String()),
+  text: Type.Optional(Type.String()),
+  label: Type.Optional(Type.String()),
+  hint: Type.Optional(Type.String()),
+  value: Type.Optional(Type.String()),
+  testId: Type.Optional(Type.String()),
+  bounds: RectSchema,
+  state: NodeStateSchema,
+  visibility: Type.Optional(NodeVisibilitySchema),
+  actions: Type.Array(NodeActionKindSchema),
+  origin: Type.String(),
+};
 
 export const RawNodeSchema: TSchema = Type.Recursive(
   (Self) =>
     Type.Object(
       {
-        id: Type.Integer(),
-        className: Type.String(),
-        simpleName: Type.String(),
-        role: Type.Optional(Type.String()),
-        text: Type.Optional(Type.String()),
-        label: Type.Optional(Type.String()),
-        hint: Type.Optional(Type.String()),
-        value: Type.Optional(Type.String()),
-        testId: Type.Optional(Type.String()),
-        bounds: RectSchema,
-        state: NodeStateSchema,
-        visibility: Type.Optional(NodeVisibilitySchema),
-        actions: Type.Array(NodeActionKindSchema),
-        origin: Type.String(),
+        ...nodeFields,
         source: Type.Optional(Type.String()),
+        ...NodeMetadataSchema.properties,
         ext: Type.Optional(JsonObjectSchema),
         children: Type.Optional(Type.Array(Self)),
       },
       { additionalProperties: false },
     ),
-  { $id: "RawNode" },
+  { $id: "RawNode", readOnly: false },
 );
 
 export interface PageNode {
@@ -419,6 +489,26 @@ export const FlutterSourceTableSchema = Type.Object(
     byNode: Type.Array(Type.Integer({ minimum: 0 })),
   },
   { $id: "FlutterSourceTable", ...strict },
+);
+
+export const FlutterSnapshotNodeSchema = Type.Recursive(
+  (Self) =>
+    Type.Object({
+      ...nodeFields,
+      flutter: FlutterNodeInfoSchema,
+      touch: NodeMetadataSchema.properties.touch,
+      parentId: Type.Optional(Type.Integer()),
+      children: Type.Optional(Type.Array(Self)),
+    }),
+  { $id: "FlutterSnapshotNode" },
+);
+export const FlutterSnapshotSchema = Type.Object(
+  {
+    nodes: Type.Array(FlutterSnapshotNodeSchema),
+    elements: FlutterElementTableSchema,
+    sources: FlutterSourceTableSchema,
+  },
+  { $id: "FlutterSnapshot" },
 );
 
 export const sharedLocationSchemas = [

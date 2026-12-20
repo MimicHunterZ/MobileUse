@@ -139,7 +139,7 @@ final class FlutterProvider: NodeProvider {
             }
 
             @MainActor func clip(_ node: RawNode) -> CGRect {
-                guard let rect = Self.rectValue(node.ext?["clipRect"]) else { return hostClip }
+                guard let rect = node.flutter?.clipRect.map(Self.rectValue) else { return hostClip }
                 return host.convert(rect, to: screenSpace).intersection(hostClip)
             }
 
@@ -149,10 +149,9 @@ final class FlutterProvider: NodeProvider {
                 if let visibility, case .offscreen = visibility {
                     return Self.propagateVisibility(visibility, to: root)
                 }
-                guard case .object(let touch) = mount.ext?["touch"],
-                      case .array(let blockers) = touch["blockerIds"] else { return root }
-                let overlays = try blockers.compactMap { value -> (Int, CGRect)? in
-                    guard case .int(let id) = value, let blocker = nodes[Int(id)] else {
+                guard let blockers = mount.touch?.blockerIds else { return root }
+                let overlays = try blockers.compactMap { id -> (Int, CGRect)? in
+                    guard let blocker = nodes[id] else {
                         if !includeHidden { return nil }
                         throw CaptureError(.internal, "Missing Flutter blocker")
                     }
@@ -210,7 +209,7 @@ final class FlutterProvider: NodeProvider {
 
                 let visibleRect = screenRect.intersection(localClip)
                 var nested = convertedChildren ?? []
-                if case .int(let platformId) = node.ext?["platformViewId"] {
+                if let platformId = node.flutter?.platformViewId {
                     guard let nativeView = MobileUseFlutterPlatformViewForId(engine, platformId) else {
                         throw CaptureError(.internal, "Flutter platform view \(platformId) unavailable")
                     }
@@ -230,16 +229,7 @@ final class FlutterProvider: NodeProvider {
                     }
                 }
 
-                var cleanedExt = node.ext
-                cleanedExt?.removeValue(forKey: "clipRect")
-                if node.ext?["platformViewId"] != nil { cleanedExt?.removeValue(forKey: "touch") }
-                if !visibleRect.isEmpty, visibleRect != screenRect {
-                    if cleanedExt == nil { cleanedExt = [:] }
-                    cleanedExt?["touch"] = MobileUseUIKit.touchGeometry(clip: visibleRect)
-                }
-                if cleanedExt?.isEmpty == true { cleanedExt = nil }
-
-                let converted = node.replacing(
+                var converted = node.replacing(
                     id: localId,
                     bounds: Rect(
                         x: screenRect.minX,
@@ -248,9 +238,13 @@ final class FlutterProvider: NodeProvider {
                         height: screenRect.height
                     ),
                     visibility: .some(visibility),
-                    ext: .some(cleanedExt),
                     children: .some(nested.isEmpty ? nil : nested)
                 )
+                converted.flutter?.clipRect = nil
+                if node.flutter?.platformViewId != nil { converted.touch = nil }
+                if !visibleRect.isEmpty, visibleRect != screenRect {
+                    converted.touch = MobileUseUIKit.touchGeometry(clip: visibleRect)
+                }
                 if visibility == nil, !visibleRect.isEmpty {
                     MobileUseUIKit.registerOcclusion(converted, owner: host, rect: visibleRect, in: ctx)
                 }
@@ -283,17 +277,15 @@ final class FlutterProvider: NodeProvider {
 
     private static func applyBlockers(_ overlays: [(Int, CGRect)], to root: RawNode) -> RawNode {
         root.mapSubtree { node, children in
-            var ext = node.ext ?? [:]
-            var touch: [String: JsonValue] = [:]
-            if case .object(let fields) = ext["touch"] { touch = fields }
-            let rect = rectValue(touch["clip"]) ?? frame(node)
-            let ids = overlays.compactMap { id, overlay -> JsonValue? in
-                rect.intersects(overlay) ? .int(Int64(id)) : nil
+            let rect = node.touch?.clip.map(rectValue) ?? frame(node)
+            let ids = overlays.compactMap { id, overlay in rect.intersects(overlay) ? id : nil }
+            var result = node.replacing(children: .some(children))
+            if !ids.isEmpty {
+                result.touch = TouchGeometry(
+                    clip: node.touch?.clip, blockerIds: ids, clipsChildren: node.touch?.clipsChildren
+                )
             }
-            guard !ids.isEmpty else { return node.replacing(children: .some(children)) }
-            touch["blockerIds"] = .array(ids)
-            ext["touch"] = .object(touch)
-            return node.replacing(ext: .some(ext), children: .some(children))
+            return result
         }
     }
 
@@ -303,26 +295,8 @@ final class FlutterProvider: NodeProvider {
         }
     }
 
-    private static func rectValue(_ value: JsonValue?) -> CGRect? {
-        guard case .object(let fields) = value,
-              let x = doubleValue(fields["x"]),
-              let y = doubleValue(fields["y"]),
-              let width = doubleValue(fields["width"]),
-              let height = doubleValue(fields["height"]) else {
-            return nil
-        }
-        return CGRect(x: x, y: y, width: width, height: height)
-    }
-
-    private static func doubleValue(_ value: JsonValue?) -> Double? {
-        switch value {
-        case .double(let d):
-            return d
-        case .int(let n):
-            return Double(n)
-        default:
-            return nil
-        }
+    private static func rectValue(_ rect: Rect) -> CGRect {
+        CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
     }
 }
 #endif

@@ -465,10 +465,10 @@ for (const scene of ["dialog", "sheet", "overlay"])
 testScene("native-clip", async (entry) => {
   const { nodes, yaml, full, snapshotId, snapshotPath, expand } = await capture(entry);
   if (ios) {
-    const mounts = nodes.filter((n) => n.ext?.platformViewId != null);
+    const mounts = nodes.filter((n) => n.flutter?.platformViewId != null);
     expect(mounts).toHaveLength(3);
     const third = oneNode(
-      mounts.filter((n) => n.ext?.platformViewId === 2),
+      mounts.filter((n) => n.flutter?.platformViewId === 2),
       "third mount",
     );
     const stack = oneNode(
@@ -538,11 +538,11 @@ for (const scene of ["hybrid", "dual"])
         const banner = tagged("native-host-banner");
         expect(banner).toMatchObject({ origin: "uikit", text: "iOS / Native host" });
         const host = oneNode(
-          nodes.filter((n) => n.ext?.platformViewId === 0),
+          nodes.filter((n) => n.flutter?.platformViewId === 0),
           "native host",
         );
         expect(host.origin).toBe("flutter");
-        expect(host.ext).not.toHaveProperty("clipRect");
+        expect(host.flutter).not.toHaveProperty("clipRect");
         const label = oneNode(
           flatten([host]).filter((n) => n.origin === "uikit" && n.text === "iOS UILabel #0"),
           "label",
@@ -613,7 +613,7 @@ testScene("rebuild", async (entry) => {
     else expect(button.id).not.toBe(secondary.id);
     locate(button, tag);
     const mount = oneNode(
-      subtree.filter((n) => n.ext?.platformViewId === 0),
+      subtree.filter((n) => n.flutter?.platformViewId === 0),
       tag,
     );
     expect(mount.children?.map((n) => n.text)).toContain(
@@ -666,7 +666,7 @@ testScene("native-overlay", async (entry) => {
     "submit",
   );
   expect(submit.visibility).toMatchObject({ kind: "blocked", byId: shield.id });
-  expect(submit.ext?.occlusion).toMatchObject({
+  expect(submit.occlusion).toMatchObject({
     coverage: "full",
     blockers: expect.arrayContaining([expect.objectContaining({ byId: shield.id })]),
   });

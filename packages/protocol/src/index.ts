@@ -113,6 +113,7 @@ export function validateSchema<T>(
 
 // The daemon already validated the recursive nodes before publishing the snapshot.
 const treeMetadata = Type.Omit(TreeGetJsonResultSchema, ["tree", "pages"]);
+const inputResult = compileMessage(daemonContracts[DaemonMethod.INPUT].result);
 const evalResult = compileMessage(daemonContracts[DaemonMethod.EVAL].result);
 const evalValue = compileMessage(EvalValueSchema);
 
@@ -170,9 +171,12 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
       value.target === params.target
     );
   }
-  if (!Value.Check(daemonContracts[method].result, value)) return false;
   const device = "device" in params ? params.device : undefined;
   if (device !== undefined && "deviceId" in value && value.deviceId !== device) return false;
+  if (method === DaemonMethod.INPUT) {
+    return inputResult.Check(value) && matchesReceipt(params as InputParams, value);
+  }
+  if (!Value.Check(daemonContracts[method].result, value)) return false;
   switch (method) {
     case DaemonMethod.CLI_HELLO:
       return "protocol" in params && "protocol" in value && value.protocol === params.protocol;
@@ -183,8 +187,6 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
         value.ref === `@${params.ref}` &&
         (value.location.kind === "uiKit" || isUiLocateResult(value.location))
       );
-    case DaemonMethod.INPUT:
-      return "delivery" in value && matchesReceipt(params as InputParams, value);
     case DaemonMethod.LOCK_RELEASE:
       return (
         ("force" in params && params.force === true) ||
@@ -275,7 +277,7 @@ export function isSessionHelloParams(value: unknown): value is SessionHelloParam
 
 export function isPageContentNode(node: RawNode): boolean {
   const { state } = node;
-  const gesture = node.ext?.gesture;
+  const gesture = node.gesture;
   return Boolean(
     node.actions.length ||
       node.text ||

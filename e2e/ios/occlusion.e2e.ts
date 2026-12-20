@@ -7,11 +7,15 @@ test("UIKit hit testing and SwiftUI partial occlusion", () =>
     for (const step of ["initial", "modal", "restored"]) {
       if (step !== "initial") await advance(500);
       const { view, yaml, nodes, scale, tag } = capture(step === "initial", "occlusion", step);
-      assert.doesNotMatch(yaml, /bounds|tested|remaining|occlusion/);
+      assert.doesNotMatch(
+        yaml.replace(/^snapshotPath: .*$/m, ""),
+        /bounds|tested|remaining|occlusion/,
+      );
       const byId = (id: number) => one(nodes.filter((n) => n.id === id));
       const text = (value: string) => one(nodes.filter((n) => n.text === value));
-      if (!yaml) for (const n of walk(view.tree)) assert.deepEqual(n.ext, byId(n.id).ext);
-      const evidence = (n: Item) => n.ext?.occlusion;
+      if (!yaml)
+        for (const n of walk(view.tree)) assert.deepEqual(n.occlusion, byId(n.id).occlusion);
+      const evidence = (n: Item) => n.occlusion;
       function check(
         n: Item,
         source: string,
@@ -142,9 +146,9 @@ test("UIKit hit testing and SwiftUI partial occlusion", () =>
         assert.equal(evidence(tag("narrow")).tested.width, 60 * scale);
         assert(text("Narrow").bounds.width < 60 * scale);
         assert.equal(evidence(tag("clipped")).tested.width, 120 * scale);
-        assert.equal(tag("through").ext.allowsHitTesting, false);
+        assert.equal(tag("through").ios.allowsHitTesting, false);
         assert(!evidence(tag("pass")) && !evidence(tag("through")));
-        assert(text("Search here").ext.placeholder && !evidence(text("Search here")));
+        assert(text("Search here").ios.placeholder && !evidence(text("Search here")));
         check(text("Behind"), "swiftuiStack", ["input"], []);
         if (yaml) {
           const row = (key: string) =>

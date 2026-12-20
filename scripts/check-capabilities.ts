@@ -34,7 +34,7 @@ const typeTest = /\b(?:is|as\?)\s+[A-Z]\w*/;
 const comparison =
   /==|!=|\bin\b|\b(?:contains|equals|endsWith|startsWith|matches|hasPrefix|hasSuffix)\s*\(/;
 const actionWrite =
-  /\bactions\b(?:['"]\])?\s*(?:\.(?:add|append|insert|remove|clear)\s*\(|\+=|=\s*(?:\[|listOf\(|<String>\[))|\badd\s*\(\s*(?:NodeActionKind\.|['"])/;
+  /\bactions\b(?:['"]\])?\s*(?:\.(?:add|append|insert|remove|clear)\s*\(|\+=|=\s*(?:\[|listOf\(|<String>\[))|\badd\s*\(\s*(?:(?:\w+\.)?NodeActionKind\.|['"])/;
 const stateWrite =
   /\b(?:checked|enabled|focused|selected|scrollable)\b(?:['"]\])?\s*[:=]\s*(?:true|false)\b/;
 

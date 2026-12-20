@@ -66,9 +66,6 @@ enum FlutterSnapshotDecoder {
             guard node.id > 0 else {
                 throw CaptureError(.internal, "Invalid Flutter snapshot row")
             }
-            if case .double = node.ext?["platformViewId"] {
-                throw CaptureError(.internal, "Invalid Flutter platform view id")
-            }
             parentId = row.contains(.parentId) ? try row.decode(Int.self, forKey: .parentId) : 0
             guard parentId >= 0, parentId < node.id else {
                 throw CaptureError(.internal, "Invalid Flutter parent id")

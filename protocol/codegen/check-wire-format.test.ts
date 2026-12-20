@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { findWireFormatViolationsInSource, sdkSourceFiles } from "./check-wire-format.ts";
 import type { TypeDef } from "./ir.ts";
 import { buildStreamContext } from "./stream.ts";
+import { GENERATED_PROTOCOL_FILES } from "./targets.ts";
 
 describe("findWireFormatViolationsInSource", () => {
   const fields = new Set(["id", "className", "x", "y"]);
@@ -91,7 +92,9 @@ describe("findWireFormatViolationsInSource", () => {
 
   it("includes Flutter native bridge sources and catches hand-written JSON in them", () => {
     const repoRoot = resolve(import.meta.dirname, "../..");
-    const files = new Set(sdkSourceFiles(repoRoot).map((file) => relative(repoRoot, file)));
+    const files = new Set(
+      sdkSourceFiles(repoRoot, GENERATED_PROTOCOL_FILES).map((file) => relative(repoRoot, file)),
+    );
     const flutterSwift =
       "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift";
     const flutterObjc =
@@ -101,6 +104,18 @@ describe("findWireFormatViolationsInSource", () => {
     expect(files.has(flutterSwift)).toBe(true);
     expect(files.has(flutterObjc)).toBe(true);
     expect(files.has(flutterKotlin)).toBe(true);
+    expect(files.has("sdk/ios/Sources/MobileUseProtocol/JsonValue.swift")).toBe(true);
+    expect(
+      files.has(
+        "sdk/android/mobileuse-protocol/src/main/kotlin/io/github/mimichunterz/mobileuse/protocol/JsonCodec.kt",
+      ),
+    ).toBe(true);
+    expect(files.has("sdk/ios/Sources/MobileUseProtocol/GeneratedProtocol.swift")).toBe(false);
+    expect(
+      files.has(
+        "sdk/android/mobileuse-protocol/src/main/kotlin/io/github/mimichunterz/mobileuse/protocol/GeneratedProtocol.kt",
+      ),
+    ).toBe(false);
 
     expect(
       findWireFormatViolationsInSource(flutterSwift, 'let raw = #"{"id":1}"#', fields).map(

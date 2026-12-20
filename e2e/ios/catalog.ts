@@ -104,16 +104,16 @@ function mixed({ byId, text, pages, nodes, state }: Context) {
     assert(flatten([byId(id)]).includes(label));
   }
   for (const title of ["重叠原生1", "重叠原生2"]) text(title);
-  assert.equal(nodes.filter((n) => n.ext?.mountCandidates === 2).length, 2);
+  assert.equal(nodes.filter((n) => n.ios?.mountCandidates === 2).length, 2);
   checkGeometry(state, byId("interop").id);
   assert(!byId("search-hint").visibility);
-  assert.equal(text("搜索设置").ext.placeholder, true);
+  assert.equal(text("搜索设置").ios.placeholder, true);
   const underTitle = text("下层标题");
   const editor = byId("overlay-target");
-  const coverage = underTitle.ext.occlusion;
+  const coverage = underTitle.occlusion;
   assert.equal(coverage.blockers[0].byId, editor.id);
   if (state.key === "transform") {
-    assert(editor.ext.hitPath);
+    assert(editor.hitPath);
     assert.equal(coverage.coverage, "path");
     assert.deepEqual(coverage.remaining, [coverage.tested]);
     assert(!underTitle.visibility);
@@ -121,12 +121,12 @@ function mixed({ byId, text, pages, nodes, state }: Context) {
     assert.equal(coverage.coverage, "full");
     assert.equal(underTitle.visibility.byId, editor.id);
   }
-  assert.equal(button.ext.occlusion.blockers[0].source, "windowHitTest");
-  assert.equal(text("提交").ext.geometry, "drawing");
+  assert.equal(button.occlusion.blockers[0].source, "windowHitTest");
+  assert.equal(text("提交").ios.geometry, "drawing");
   for (const index of [1, 2]) {
     const mount = flatten([byId(`overlap${index}`)]);
     assert(mount.includes(text(`重叠原生${index}`)));
-    assert(mount.some((n) => n.ext?.mountSource === "stackOrder"));
+    assert(mount.some((n) => n.ios?.mountSource === "stackOrder"));
   }
   const label = text("提交").bounds;
   const ink = execFileSync(
@@ -277,14 +277,14 @@ for (const [id, before, after, check] of transitions) {
 
 add("overlay", "重叠", ({ byId }) => {
   assert.equal(byId("overlay-under").visibility.byId, byId("overlay-over").id);
-  assert.equal(byId("overlay-under").ext.occlusion.coverage, "full");
+  assert.equal(byId("overlay-under").occlusion.coverage, "full");
   assert(!byId("overlay-over").visibility);
   for (const id of ["overlay-under", "overlay-over"]) assert.deepEqual(byId(id).actions, ["click"]);
 });
 
 add("layers", "层级", ({ byId, text }) => {
   assert.equal(byId("lowered").visibility.byId, byId("raised").id);
-  assert.equal(byId("pass-top").ext.allowsHitTesting, false);
+  assert.equal(byId("pass-top").ios.allowsHitTesting, false);
   for (const id of ["pass-base", "decoration-base", "wide", "edge", "raised"])
     assert(!byId(id).visibility);
   assert(text("左侧按钮").bounds.width < byId("wide").bounds.width);
@@ -300,20 +300,20 @@ add("regions", "差集", ({ nodes, text, scale }) => {
   ] as const) {
     const candidate = button(title);
     assert(candidate);
-    assert.equal(candidate.ext.occlusion.coverage, "partial");
+    assert.equal(candidate.occlusion.coverage, "partial");
     assert(!candidate.visibility);
     assert.deepEqual(
-      candidate.ext.occlusion.remaining.map((r: Rect) => r.width / scale),
+      candidate.occlusion.remaining.map((r: Rect) => r.width / scale),
       widths,
     );
   }
   assert.equal(button("联合下方").visibility.kind, "blocked");
-  assert.equal(button("联合下方").ext.occlusion.blockers.length, 2);
-  assert.equal(button("孔洞下方").ext.occlusion.remaining[0].height, 24 * scale);
-  const circle = button("圆形下方").ext.occlusion;
+  assert.equal(button("联合下方").occlusion.blockers.length, 2);
+  assert.equal(button("孔洞下方").occlusion.remaining[0].height, 24 * scale);
+  const circle = button("圆形下方").occlusion;
   assert.equal(circle.coverage, "path");
   assert.equal(
-    one(nodes.filter((n) => n.id === circle.blockers[0].byId)).ext.hitPath.clip.height,
+    one(nodes.filter((n) => n.id === circle.blockers[0].byId)).hitPath.clip.height,
     72 * scale,
   );
 });
@@ -326,7 +326,7 @@ add("geometry", "复合按钮", ({ byId, text, nodes }) => {
   assert(
     nodes.some(
       (n) =>
-        n.ext?.geometry === "children" &&
+        n.ios?.geometry === "children" &&
         n.bounds.x === left.x &&
         Math.abs(n.bounds.width - (right.x + right.width - left.x)) <= 1,
     ),
@@ -341,11 +341,11 @@ add("shapes", "路径", ({ byId, state }) => {
   for (const name of ["菱形", "奇偶环", "非零环", "曲线"]) {
     const top = byId(`${name}-shape`);
     const lower = byId(`${name}-base`);
-    assert.equal(top.ext.hitPath.evenOdd, name === "奇偶环");
-    assert.equal(lower.ext.occlusion.blockers[0].byId, top.id);
+    assert.equal(top.hitPath.evenOdd, name === "奇偶环");
+    assert.equal(lower.occlusion.blockers[0].byId, top.id);
     assert(!lower.visibility);
   }
-  assert(byId("曲线-shape").ext.hitPath.elements.some((e: { verb: string }) => e.verb === "C"));
+  assert(byId("曲线-shape").hitPath.elements.some((e: { verb: string }) => e.verb === "C"));
 });
 add("gestures", "手势", ({ state }) => {
   assert.equal(state.touches.length, 13);

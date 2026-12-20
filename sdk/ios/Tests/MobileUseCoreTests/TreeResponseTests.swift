@@ -79,7 +79,14 @@ func fullFieldsRoundTripMatchesCodable() throws {
         actions: [.click, .longClick, .scroll],
         origin: "swiftui",
         source: "ExampleApp",
+        ios: IosNodeInfo(geometry: "layout", allowsHitTesting: false),
+        touch: TouchGeometry(blockerIds: [3]),
+        gesture: GestureBinding(priority: .default, mask: 3, tree: .sequence(.init(children: [
+            .longPress(.init(seconds: 0.3, maximumDistance: 8)), .drag(.init(minimumDistance: 4))
+        ]))),
+        actionParams: ActionParams(drag: DragActionParams(axis: .horizontal)),
         ext: [
+            "touch": .string("host"),
             "nullVal": .null,
             "boolVal": .bool(true),
             "intVal": .int(-42),
