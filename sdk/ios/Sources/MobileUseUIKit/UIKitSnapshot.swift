@@ -212,17 +212,20 @@ private final class InputFrame: NSObject {
 private final class AdapterChildHandle: NodeHandle {
     private weak var host: AnyObject?
     private weak var parent: AnyObject?
+    private let parentHandle: AdapterChildHandle?
     private weak var child: AnyObject?
 
-    init(host: AnyObject, parent: AnyObject, child: AnyObject) {
+    init(host: AnyObject, parent: AnyObject, parentHandle: AdapterChildHandle? = nil, child: AnyObject) {
         self.host = host
         self.parent = parent
+        self.parentHandle = parentHandle
         self.child = child
     }
 
     var isAlive: Bool {
+        guard parentHandle?.isAlive ?? true else { return false }
         guard let host, let parent, let child else { return false }
-        if let view = host as? UIView, view.window == nil {
+        if parentHandle == nil, let view = host as? UIView, view.window == nil {
             return false
         }
         guard let adapter = MobileUseUIKit.adapter(for: parent) else {
@@ -236,7 +239,7 @@ private final class AdapterChildHandle: NodeHandle {
     }
 
     var evalTarget: AnyObject? {
-        isAlive ? child : nil
+        child
     }
 }
 
@@ -520,6 +523,7 @@ final class SnapshotReader {
                     child,
                     host: object,
                     parent: object,
+                    parentHandle: nil,
                     hostFrame: frame,
                     traversal: childTraversal
                 ) {
@@ -607,14 +611,15 @@ final class SnapshotReader {
         _ child: AnyObject,
         host: NSObject,
         parent: AnyObject,
+        parentHandle: AdapterChildHandle?,
         hostFrame: CGRect,
         traversal: TraversalContext
     ) throws -> RawNode? {
         try Task.checkCancellation()
         guard ctx.isActive() else { return nil }
-        let id = ctx.registry.idForAdapterChild(host: host, child: child) {
-            AdapterChildHandle(host: host, parent: parent, child: child)
-        }
+        let handle = AdapterChildHandle(host: host, parent: parent, parentHandle: parentHandle, child: child)
+        let id = ctx.registry.idForAdapterChild(host: host, child: child) { handle }
+        let activeHandle = (ctx.registry.resolve(id) as? AdapterChildHandle) ?? handle
         let builder = NodeMetadataBuilder()
         let adapter = findAdapter(for: child)
         _ = adapter?.describeAny(child, into: builder)
@@ -625,6 +630,7 @@ final class SnapshotReader {
                     grandChild,
                     host: host,
                     parent: child,
+                    parentHandle: activeHandle,
                     hostFrame: hostFrame,
                     traversal: traversal
                 ) {

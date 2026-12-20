@@ -33,15 +33,17 @@ private final class VirtualOnlyHandle: NodeHandle {
 @MainActor
 private final class AdapterBackedHandle: NodeHandle {
     private weak var child: AnyObject?
+    private let parentHandle: AdapterBackedHandle?
     var mounted = true
 
-    init(child: AnyObject) {
+    init(child: AnyObject, parentHandle: AdapterBackedHandle? = nil) {
         self.child = child
+        self.parentHandle = parentHandle
     }
 
-    var isAlive: Bool { mounted && child != nil }
+    var isAlive: Bool { (parentHandle?.isAlive ?? true) && mounted && child != nil }
     var target: AnyObject? { child }
-    var evalTarget: AnyObject? { isAlive ? child : nil }
+    var evalTarget: AnyObject? { child }
 }
 
 @Test
@@ -78,6 +80,20 @@ func encodesScalarsCollectionsHandlesCyclesAndDeepNesting() throws {
     #expect(encoder.encode(Double.nan) == .string("NaN"))
     #expect(encoder.encode(Double.infinity) == .string("Infinity"))
     #expect(encoder.encode(-Float.infinity) == .string("-Infinity"))
+    #if arch(arm64)
+    if #available(iOS 14.0, macOS 11.0, *) {
+        #expect(encoder.encode(Float16(3.5)) == .double(3.5))
+        #expect(encoder.encode(Float16.nan) == .string("NaN"))
+    }
+    #endif
+
+    #expect(encoder.encode(NSDecimalNumber(string: "9007199254740991")) == .int(9_007_199_254_740_991))
+    #expect(encoder.encode(NSDecimalNumber(string: "-9007199254740991")) == .int(-9_007_199_254_740_991))
+    #expect(encoder.encode(NSDecimalNumber(string: "9007199254740993")) == .string("9007199254740993"))
+    #expect(encoder.encode(NSDecimalNumber(string: "-9007199254740993")) == .string("-9007199254740993"))
+    #expect(encoder.encode(NSDecimalNumber(string: "9007199254740993.00")) == .string("9007199254740993"))
+    #expect(encoder.encode(NSDecimalNumber.notANumber) == .string("NaN"))
+    #expect(encoder.encode(NSDecimalNumber(string: "12.5")) == .double(12.5))
 
     #expect(encoder.encode([1, 2, 3][1...2]) == .array([.int(2), .int(3)]))
     #expect(encoder.encode(["a": 1, "b": 2]) == .object(["a": .int(1), "b": .int(2)]))
@@ -97,6 +113,43 @@ func encodesScalarsCollectionsHandlesCyclesAndDeepNesting() throws {
         return
     }
     #expect(pairs.count == 2)
+
+    let weakHash = NSHashTable<AnyObject>.weakObjects()
+    let weakKey = NSString(string: "weak-item")
+    weakHash.add(weakKey)
+    #expect(encoder.encode(weakHash) == .array([.string("weak-item")]))
+
+    let opaqueMap = NSMapTable<AnyObject, AnyObject>(
+        keyOptions: [.opaqueMemory, .opaquePersonality],
+        valueOptions: [.opaqueMemory, .opaquePersonality]
+    )
+    NSMapInsert(opaqueMap, UnsafeRawPointer(bitPattern: 0x1234), UnsafeRawPointer(bitPattern: 0x5678))
+    guard case .object(let opaqueMapHandle) = encoder.encode(opaqueMap),
+          case .string(let opaqueMapId) = opaqueMapHandle["handle"] else {
+        Issue.record("Expected object handle for opaque NSMapTable")
+        return
+    }
+    #expect(objects.resolve(opaqueMapId).map(ObjectIdentifier.init) == ObjectIdentifier(opaqueMap))
+
+    let opaqueObjectMap = NSMapTable<AnyObject, AnyObject>(
+        keyOptions: [.opaqueMemory, .objectPersonality],
+        valueOptions: [.strongMemory, .objectPersonality]
+    )
+    guard case .object(let opaqueObjectMapHandle) = encoder.encode(opaqueObjectMap),
+          case .string(let opaqueObjectMapId) = opaqueObjectMapHandle["handle"] else {
+        Issue.record("Expected object handle for opaqueMemory NSMapTable")
+        return
+    }
+    #expect(objects.resolve(opaqueObjectMapId).map(ObjectIdentifier.init) == ObjectIdentifier(opaqueObjectMap))
+
+    let opaqueHash = NSHashTable<AnyObject>(options: [.opaqueMemory, .integerPersonality])
+    NSHashInsert(opaqueHash, UnsafeRawPointer(bitPattern: 0x1234))
+    guard case .object(let opaqueHashHandle) = encoder.encode(opaqueHash),
+          case .string(let opaqueHashId) = opaqueHashHandle["handle"] else {
+        Issue.record("Expected object handle for opaque NSHashTable")
+        return
+    }
+    #expect(objects.resolve(opaqueHashId).map(ObjectIdentifier.init) == ObjectIdentifier(opaqueHash))
 
     let entity = PureSwiftEntity(7)
     guard case .object(let firstHandle) = encoder.encode(entity),
@@ -210,13 +263,34 @@ func sessionObjectsWeakLifecycleAndEvalBridgeMemoryBuffer() throws {
     let errData = try readDescriptor(MobileUseEvalBridge.encodeFailure(CustomFailure()), expectedTag: "ERR")
     let errText = String(decoding: errData, as: UTF8.self)
     #expect(errText.contains("boom-42"))
+
+    let voidData = try readDescriptor(
+        MobileUseEvalBridge.evaluate(session: sessionId) { () },
+        expectedTag: "OK"
+    )
+    #expect(try JSONDecoder().decode(EvalValue.self, from: voidData).value == .null)
+
+    let unknownSessionErr = try readDescriptor(
+        MobileUseEvalBridge.encodeSuccess(PureSwiftEntity(1), session: 999_999),
+        expectedTag: "ERR"
+    )
+    #expect(String(decoding: unknownSessionErr, as: UTF8.self).contains("999999"))
+
+    MobileUseEvalBridge.unregister(sessionId, objects)
+    let closedSessionErr = try readDescriptor(
+        MobileUseEvalBridge.encodeSuccess(PureSwiftEntity(2), session: sessionId),
+        expectedTag: "ERR"
+    )
+    #expect(String(decoding: closedSessionErr, as: UTF8.self).contains("\(sessionId)"))
 }
 
 @MainActor
 private final class HostFixture {
     var mountedView: PureSwiftEntity? = PureSwiftEntity(10)
     let adapterChild = PureSwiftEntity(20)
+    let nestedGrandChild = PureSwiftEntity(30)
     var adapterMounted = true
+    var parentHandleAlive = true
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -242,13 +316,26 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
             ))
             if fixture.adapterMounted {
                 let child = fixture.adapterChild
+                let parentHandle = AdapterBackedHandle(child: child)
+                parentHandle.mounted = fixture.parentHandleAlive
                 let childId = registry.idForAdapterChild(host: view, child: child) {
-                    AdapterBackedHandle(child: child)
+                    parentHandle
+                }
+                let grandChild = fixture.nestedGrandChild
+                let grandChildId = registry.idForAdapterChild(host: view, child: grandChild) {
+                    AdapterBackedHandle(child: grandChild, parentHandle: parentHandle)
                 }
                 roots.append(RawNode(
                     id: childId, className: "Tag", simpleName: "Tag",
                     bounds: Rect(x: 0, y: 40, width: 40, height: 20),
-                    state: NodeState(enabled: true), actions: [], origin: "adapter"
+                    state: NodeState(enabled: true), actions: [], origin: "adapter",
+                    children: [
+                        RawNode(
+                            id: grandChildId, className: "SubTag", simpleName: "SubTag",
+                            bounds: Rect(x: 0, y: 40, width: 20, height: 20),
+                            state: NodeState(enabled: true), actions: [], origin: "adapter"
+                        ),
+                    ]
                 ))
             }
         }
@@ -258,61 +345,24 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     }
     defer { server.stop() }
 
-    let (ports, continuation) = AsyncStream<UInt16>.makeStream()
-    server.start(
+    let port = try await SimulatorTestClient.startServer(
+        server,
         sdk: SdkInfo(version: "1", platform: .ios),
         app: AppInfo(id: "test", name: "Test", version: "1", pid: Int(getpid())),
         device: DeviceInfo(osVersion: "16", model: "Simulator", simulatorUdid: UUID().uuidString),
         screen: screen
-    ) { continuation.yield($0) }
-    var portIter = ports.makeAsyncIterator()
-    let port = try #require(await portIter.next())
-
-    let fd = socket(AF_INET, SOCK_STREAM, 0)
-    try #require(fd >= 0)
-    defer { close(fd) }
-    var addr = sockaddr_in()
-    addr.sin_family = sa_family_t(AF_INET)
-    addr.sin_port = port.bigEndian
-    addr.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
-    let connected = withUnsafePointer(to: &addr) {
-        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-        }
-    }
-    try #require(connected == 0)
-
-    func sendMessage(_ message: RpcMessage) throws {
-        let payload = try JSONEncoder().encode(message)
-        var size = UInt32(payload.count).bigEndian
-        let packet = withUnsafeBytes(of: &size) { Data($0) } + payload
-        _ = packet.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, packet.count, 0) }
-    }
-    func readMessage() throws -> RpcMessage {
-        var header = Data(count: 4)
-        _ = header.withUnsafeMutableBytes { recv(fd, $0.baseAddress, 4, MSG_WAITALL) }
-        let count = header.reduce(0) { ($0 << 8) | Int($1) }
-        var body = Data(count: count)
-        _ = body.withUnsafeMutableBytes { recv(fd, $0.baseAddress, count, MSG_WAITALL) }
-        return try JSONDecoder().decode(RpcMessage.self, from: body)
-    }
-
-    _ = try readMessage() // session.hello
-    let welcome = try JSONDecoder().decode(
-        [String: JsonValue].self,
-        from: JSONEncoder().encode(SessionWelcomeParams(
-            protocol: ProtocolConstants.protocolVersion, daemonVersion: "1", sessionId: "s"
-        ))
     )
-    try sendMessage(.event(RpcEvent(method: ProtocolMethods.sessionWelcome, params: welcome)))
+
+    let client = try SimulatorTestClient(port: port)
+    defer { client.close() }
+
+    _ = try client.readMessage() // session.hello
+    try client.send(try SimulatorTestClient.welcomeFrame())
 
     func callResolve(_ id: String, _ target: EvalTarget) throws -> RpcMessage {
-        let params = try JSONDecoder().decode(
-            [String: JsonValue].self,
-            from: JSONEncoder().encode(IosEvalResolveParams(target: target))
-        )
-        try sendMessage(.request(RpcRequest(id: id, method: ProtocolMethods.runtimeResolve, params: params)))
-        return try readMessage()
+        let params = try SimulatorTestClient.encodeParams(IosEvalResolveParams(target: target))
+        try client.send(.request(RpcRequest(id: id, method: ProtocolMethods.runtimeResolve, params: params)))
+        return try client.readMessage()
     }
 
     // 1. Unbound target works before any snapshot.
@@ -320,13 +370,13 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         Issue.record("Expected unbound resolve success")
         return
     }
-    let unbound = try JSONDecoder().decode(IosEvalResolveResult.self, from: JSONEncoder().encode(unboundResp.result))
+    let unbound = try SimulatorTestClient.decodeResult(IosEvalResolveResult.self, from: unboundResp.result)
     #expect(unbound.bridgeModule == MobileUseEvalBridge.bridgeModuleName)
     #expect(unbound.pinId == nil && unbound.address == nil)
 
-    // 2. Capture initial tree so local IDs 1 (view), 2 (swiftui virtual), 3 (adapter child) are registered.
-    try sendMessage(.request(RpcRequest(id: "t1", method: ProtocolMethods.uiGetTree, params: [:])))
-    guard case .successResponse = try readMessage() else {
+    // 2. Capture initial tree so local IDs 1 (view), 2 (swiftui virtual), 3 (adapter child), 4 (nested adapter grandchild) are registered.
+    try client.send(.request(RpcRequest(id: "t1", method: ProtocolMethods.uiGetTree, params: [:])))
+    guard case .successResponse = try client.readMessage() else {
         Issue.record("Expected initial tree")
         return
     }
@@ -336,23 +386,28 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         Issue.record("Expected view node resolve success")
         return
     }
-    let resolvedView = try JSONDecoder().decode(IosEvalResolveResult.self, from: JSONEncoder().encode(viewResp.result))
+    let resolvedView = try SimulatorTestClient.decodeResult(IosEvalResolveResult.self, from: viewResp.result)
     let viewPin = try #require(resolvedView.pinId)
     let viewAddr = try parseAddress(resolvedView.address)
     let liveViewId = await MainActor.run { fixture.mountedView.map(ObjectIdentifier.init) }
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: viewAddr)) == liveViewId)
 
-    // Release pin.
-    let releaseParams = try JSONDecoder().decode(
-        [String: JsonValue].self,
-        from: JSONEncoder().encode(IosEvalReleaseParams(pinId: viewPin))
-    )
-    try sendMessage(.request(RpcRequest(id: "rel1", method: ProtocolMethods.runtimeRelease, params: releaseParams)))
-    guard case .successResponse(let relResp) = try readMessage() else {
+    // Release pin (and reject empty pinId).
+    let emptyReleaseParams = try SimulatorTestClient.encodeParams(IosEvalReleaseParams(pinId: ""))
+    try client.send(.request(RpcRequest(id: "rel0", method: ProtocolMethods.runtimeRelease, params: emptyReleaseParams)))
+    guard case .errorResponse(let emptyReleaseErr) = try client.readMessage() else {
+        Issue.record("Expected invalidArgs for empty pinId")
+        return
+    }
+    #expect(emptyReleaseErr.error.code == .invalidArgs)
+
+    let releaseParams = try SimulatorTestClient.encodeParams(IosEvalReleaseParams(pinId: viewPin))
+    try client.send(.request(RpcRequest(id: "rel1", method: ProtocolMethods.runtimeRelease, params: releaseParams)))
+    guard case .successResponse(let relResp) = try client.readMessage() else {
         Issue.record("Expected release success")
         return
     }
-    let released = try JSONDecoder().decode(IosEvalReleaseResult.self, from: JSONEncoder().encode(relResp.result))
+    let released = try SimulatorTestClient.decodeResult(IosEvalReleaseResult.self, from: relResp.result)
     #expect(released.released)
 
     // 4. Virtual node without instance (id 2) returns UNSUPPORTED.
@@ -362,18 +417,37 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     }
     #expect(virtErr.error.code == .unsupported)
 
-    // 5. Adapter child node (id 3) returns child while mounted, NOT_HITTABLE when removed.
+    // 5. Adapter child node (id 3) and nested grandchild (id 4) resolve while mounted; detached parent invalidates grandchild.
     guard case .successResponse(let childResp) = try callResolve("r4", .node(EvalNode(localId: 3))) else {
         Issue.record("Expected adapter child resolve success")
         return
     }
-    let resolvedChild = try JSONDecoder().decode(IosEvalResolveResult.self, from: JSONEncoder().encode(childResp.result))
+    let resolvedChild = try SimulatorTestClient.decodeResult(IosEvalResolveResult.self, from: childResp.result)
     let childAddr = try parseAddress(resolvedChild.address)
     let liveChild = await MainActor.run { fixture.adapterChild }
     let liveChildId = ObjectIdentifier(liveChild)
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: childAddr)) == liveChildId)
 
-    await MainActor.run { fixture.adapterMounted = false }
+    guard case .successResponse(let grandChildResp) = try callResolve("r4b", .node(EvalNode(localId: 4))) else {
+        Issue.record("Expected nested adapter grandchild resolve success")
+        return
+    }
+    let resolvedGrandChild = try SimulatorTestClient.decodeResult(IosEvalResolveResult.self, from: grandChildResp.result)
+    let grandChildAddr = try parseAddress(resolvedGrandChild.address)
+    let liveGrandChildId = await MainActor.run { ObjectIdentifier(fixture.nestedGrandChild) }
+    #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: grandChildAddr)) == liveGrandChildId)
+
+    await MainActor.run { fixture.parentHandleAlive = false }
+    guard case .errorResponse(let detachedParentErr) = try callResolve("r4c", .node(EvalNode(localId: 4))) else {
+        Issue.record("Expected detached intermediate parent to invalidate nested grandchild")
+        return
+    }
+    #expect(detachedParentErr.error.code == .notHittable)
+
+    await MainActor.run {
+        fixture.parentHandleAlive = true
+        fixture.adapterMounted = false
+    }
     guard case .errorResponse(let unmountedErr) = try callResolve("r5", .node(EvalNode(localId: 3))) else {
         Issue.record("Expected removed adapter child NOT_HITTABLE")
         return
@@ -395,7 +469,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         Issue.record("Expected object handle resolve success")
         return
     }
-    let resolvedObj = try JSONDecoder().decode(IosEvalResolveResult.self, from: JSONEncoder().encode(objResp.result))
+    let resolvedObj = try SimulatorTestClient.decodeResult(IosEvalResolveResult.self, from: objResp.result)
     let objAddr = try parseAddress(resolvedObj.address)
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: objAddr)) == liveChildId)
 

@@ -52,6 +52,27 @@ final class EvalBadgeView: UIView {
     var retained: EvalTag?
 }
 
+final class EvalAccessibilityView: UIView {
+    let item: UIAccessibilityElement
+
+    override init(frame: CGRect) {
+        let element = UIAccessibilityElement(accessibilityContainer: NSNull())
+        element.accessibilityIdentifier = "a11y_item"
+        element.accessibilityLabel = "A11y Action"
+        element.accessibilityFrameInContainerSpace = CGRect(x: 0, y: 0, width: 120, height: 32)
+        self.item = element
+        super.init(frame: frame)
+        self.item.accessibilityContainer = self
+        isAccessibilityElement = false
+        accessibilityElements = [item]
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
 #if canImport(MobileUse)
 @MainActor
 private final class EvalBadgeAdapter: NodeAdapter {
@@ -134,6 +155,10 @@ private func makeEvalHost() -> UIViewController {
     hosting.view.frame = CGRect(x: 20, y: 248, width: 220, height: 80)
     root.view.addSubview(hosting.view)
     hosting.didMove(toParent: root)
+
+    let a11yHost = EvalAccessibilityView(frame: CGRect(x: 20, y: 344, width: 220, height: 40))
+    a11yHost.accessibilityIdentifier = "a11y_host"
+    root.view.addSubview(a11yHost)
 
     return root
 }

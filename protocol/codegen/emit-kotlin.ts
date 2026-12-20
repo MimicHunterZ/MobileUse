@@ -196,6 +196,7 @@ export function emitKotlin(
     `    public const val MAX_FRAME_BYTES: Int = ${constants.maxFrameBytes}`,
     `    public const val IOS_SIMULATOR_PORT_START: Int = ${constants.iosSimulatorPortStart}`,
     `    public const val IOS_SIMULATOR_PORT_END: Int = ${constants.iosSimulatorPortEnd}`,
+    `    public const val IOS_EVAL_WORKER_THREAD_NAME: String = ${JSON.stringify(constants.iosEvalWorkerThreadName)}`,
     "}",
     "",
     "public object ProtocolMethods {",

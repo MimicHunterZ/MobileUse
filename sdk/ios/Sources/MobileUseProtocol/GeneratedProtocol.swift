@@ -6,6 +6,7 @@ public enum ProtocolConstants {
     public static let maxFrameBytes: Int = 16777216
     public static let iosSimulatorPortStart: Int = 27100
     public static let iosSimulatorPortEnd: Int = 27119
+    public static let iosEvalWorkerThreadName: String = "io.github.mimichunterz.mobileuse.eval-worker"
 }
 
 public enum ProtocolMethods {

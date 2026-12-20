@@ -4,20 +4,22 @@ import { join } from "node:path";
 import { duplexPair } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  IOS_EVAL_WORKER_THREAD_NAME,
   type JsonValue,
   PROTOCOL_VERSION,
   SdkMethod,
   SdkModule,
   type SessionHelloParams,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
+import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
 import { LockManager } from "../lock-manager.ts";
 import { AppLink } from "../session/app-link.ts";
-import { Registry } from "../session/registry.ts";
+import { type ConnectedApp, Registry } from "../session/registry.ts";
 import { executeEval } from "./execute.ts";
-import { wrapSwiftSnippet } from "./ios.ts";
+import { isMobileUseSdkSource, selectTargetFrame } from "./ios.ts";
+import { wrapSwiftSnippet } from "./swift.ts";
 
 describe("wrapSwiftSnippet", () => {
   it("hoists attributed top-level imports and elides redundant Foundation/UIKit imports", () => {
@@ -44,7 +46,46 @@ return value`;
     expect(wrapped).toContain("let value = 21 * 2\nreturn value");
   });
 
-  it("keeps non-import leading attributes inside the snippet body", () => {
+  it("hoists Swift 6 access-level imports and SPI/implementationOnly attributes while keeping declarations in body", () => {
+    const code = `public import CoreAnimation
+package import SharedModels
+internal import InternalKit
+fileprivate import LocalHelpers
+private import SecretKit
+@_spi(Internal) import SpiModule
+@_spi(Testing) public import SpiPublicModule
+@_spiOnly import OnlySpi
+@_implementationOnly import LegacyC
+@preconcurrency public import AsyncKit
+public func compute() -> Int { 42 }
+return compute()`;
+    const wrapped = wrapSwiftSnippet(code, {
+      session: 4,
+      bridgeModule: "MobileUseCore",
+    });
+    expect(wrapped).toContain(
+      [
+        "import UIKit",
+        "import MobileUseCore",
+        "public import CoreAnimation",
+        "package import SharedModels",
+        "internal import InternalKit",
+        "fileprivate import LocalHelpers",
+        "private import SecretKit",
+        "@_spi(Internal) import SpiModule",
+        "@_spi(Testing) public import SpiPublicModule",
+        "@_spiOnly import OnlySpi",
+        "@_implementationOnly import LegacyC",
+        "@preconcurrency public import AsyncKit",
+        "({ () -> String in",
+      ].join("\n"),
+    );
+    expect(wrapped).toContain(
+      "return MobileUseEvalBridge.evaluate(session: 4) {\npublic func compute() -> Int { 42 }\nreturn compute()",
+    );
+  });
+
+  it("keeps non-import leading attributes and access modifiers inside the snippet body", () => {
     const wrapped = wrapSwiftSnippet("@MainActor func helper() -> Int { 1 }\nreturn helper()", {
       session: 2,
       bridgeModule: "mobileuse_flutter",
@@ -52,6 +93,14 @@ return value`;
     expect(wrapped).toContain("let `self`: AnyObject? = nil");
     expect(wrapped).toContain(
       "return MobileUseEvalBridge.evaluate(session: 2) {\n@MainActor func helper()",
+    );
+
+    const privateDecl = wrapSwiftSnippet("private let count = 3\nreturn count", {
+      session: 2,
+      bridgeModule: "MobileUseCore",
+    });
+    expect(privateDecl).toContain(
+      "return MobileUseEvalBridge.evaluate(session: 2) {\nprivate let count = 3\nreturn count",
     );
   });
 
@@ -72,14 +121,99 @@ return value`;
   });
 });
 
+describe("selectTargetFrame", () => {
+  it("skips line 0 synthetic thunk frames and CocoaPods MobileUseSources mirror paths", () => {
+    expect(
+      isMobileUseSdkSource("/Users/dev/Pods/mobileuse_flutter/MobileUseSources/MobileUse.swift"),
+    ).toBe(true);
+    expect(
+      isMobileUseSdkSource(
+        "/Users/dev/DerivedData/SourcePackages/checkouts/MobileUse/Sources/MobileUseCore/Bridge.swift",
+      ),
+    ).toBe(true);
+    expect(isMobileUseSdkSource("/app/Sources/MobileUseDemo/AppDelegate.swift")).toBe(false);
+
+    const frame = selectTargetFrame(
+      [
+        { id: 1, name: "mach_msg2_trap", line: 0 },
+        {
+          id: 2,
+          name: "@objc closure #1 in HostView.layoutSubviews()",
+          line: 0,
+          source: { path: "/app/Sources/Host/HostView.swift" },
+        },
+        {
+          id: 3,
+          name: "SimulatorSession.handle()",
+          line: 42,
+          source: { path: "/Users/dev/Pods/mobileuse_flutter/MobileUseSources/Session.swift" },
+        },
+        {
+          id: 4,
+          name: "MobileUse.start()",
+          line: 18,
+          source: {
+            path: "/Users/dev/SourcePackages/checkouts/MobileUse/Sources/MobileUse/MobileUse.swift",
+          },
+        },
+        {
+          id: 5,
+          name: "HostViewController.viewDidAppear(_:)",
+          line: 64,
+          source: { path: "/app/Sources/Host/HostViewController.swift" },
+        },
+      ],
+      "main",
+    );
+    expect(frame.id).toBe(5);
+  });
+
+  it("falls back to $main when only synthetic line 0 or SDK Swift frames are present", () => {
+    const frame = selectTargetFrame(
+      [
+        { id: 1, name: "mach_msg2_trap", line: 0 },
+        {
+          id: 2,
+          name: "thunk for @escaping",
+          line: 0,
+          source: { path: "/app/Sources/Host/Thunk.swift" },
+        },
+        { id: 3, name: "static Demo.$main()", line: 0 },
+      ],
+      "main",
+    );
+    expect(frame.id).toBe(3);
+  });
+});
+
+interface FakeDapConfig {
+  mode:
+    | "ok"
+    | "worker"
+    | "err"
+    | "compile_error"
+    | "dap_internal_error"
+    | "trap"
+    | "busy"
+    | "slow"
+    | "terminated_on_attach"
+    | "exit_on_attach"
+    | "malformed_header"
+    | "slow_read_memory";
+}
+
 function createDapAdapterScript(dir: string) {
   const scriptPath = join(dir, "fake-lldb-dap.mjs");
   const logPath = join(dir, "dap-events.jsonl");
+  const configPath = join(dir, "dap-config.json");
+  const workerThreadName = IOS_EVAL_WORKER_THREAD_NAME;
   const source = `#!/usr/bin/env node
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 
-const mode = process.env.TEST_DAP_MODE ?? "ok";
+const configPath = ${JSON.stringify(configPath)};
 const logPath = ${JSON.stringify(logPath)};
+const workerThreadName = ${JSON.stringify(workerThreadName)};
+const { mode } = JSON.parse(readFileSync(configPath, "utf8"));
 let buf = Buffer.alloc(0);
 let seq = 1;
 const memoryPayload = Buffer.from(
@@ -120,6 +254,10 @@ async function handle(req) {
   record({ command: req.command, arguments: req.arguments });
   switch (req.command) {
     case "initialize":
+      if (mode === "malformed_header") {
+        process.stdout.write("X-Invalid-Header: 123\\r\\n\\r\\n{}");
+        return;
+      }
       send({ type: "response", request_seq: req.seq, command: req.command, success: true, body: {} });
       return;
     case "attach":
@@ -133,12 +271,20 @@ async function handle(req) {
         });
         return;
       }
+      if (mode === "exit_on_attach") {
+        send({ type: "response", request_seq: req.seq, command: req.command, success: true, body: {} });
+        process.exit(1);
+      }
       send({ type: "event", event: "initialized", body: {} });
       send({ type: "response", request_seq: req.seq, command: req.command, success: true, body: {} });
       return;
     case "configurationDone":
       send({ type: "response", request_seq: req.seq, command: req.command, success: true, body: {} });
-      send({ type: "event", event: "stopped", body: { reason: "entry", threadId: 1 } });
+      if (mode === "terminated_on_attach") {
+        send({ type: "event", event: "terminated", body: {} });
+        return;
+      }
+      send({ type: "event", event: "stopped", body: { reason: "entry", threadId: 2 } });
       return;
     case "threads":
       send({
@@ -148,8 +294,9 @@ async function handle(req) {
         success: true,
         body: {
           threads: [
-            { id: 1, name: "main" },
-            { id: 9, name: "io.github.mimichunterz.mobileuse.eval-worker" },
+            { id: 7, name: "com.apple.uikit.eventfetch-thread" },
+            { id: 2, name: "com.apple.main-thread" },
+            { id: 9, name: workerThreadName },
           ],
         },
       });
@@ -164,23 +311,32 @@ async function handle(req) {
           stackFrames:
             req.arguments.threadId === 9
               ? [
-                  { id: 90, name: "mach_msg2_trap" },
+                  { id: 90, name: "mach_msg2_trap", line: 0 },
                   {
                     id: 91,
                     name: "MobileUseEvalBridge.evalWorkerEntryPoint",
+                    line: 88,
                     source: { path: "/repo/sdk/ios/Sources/MobileUseCore/MobileUseEvalBridge.swift" },
                   },
                 ]
               : [
-                  { id: 10, name: "mach_msg2_trap" },
+                  { id: 10, name: "mach_msg2_trap", line: 0 },
                   {
                     id: 11,
-                    name: "KeyboardObserver.update",
-                    source: { path: "/repo/sdk/ios/Sources/MobileUse/MobileUse.swift" },
+                    name: "thunk for @callee_guaranteed",
+                    line: 0,
+                    source: { path: "/app/Sources/Host/Thunk.swift" },
                   },
                   {
                     id: 12,
+                    name: "KeyboardObserver.update",
+                    line: 25,
+                    source: { path: "/Pods/mobileuse_flutter/MobileUseSources/MobileUse.swift" },
+                  },
+                  {
+                    id: 13,
                     name: "static Demo.$main()",
+                    line: 14,
                     source: { path: "/app/Sources/Host/Demo.swift" },
                   },
                 ],
@@ -195,6 +351,16 @@ async function handle(req) {
           command: req.command,
           success: false,
           message: "error: <EXPR>:8:5: cannot find 'unknownSymbol' in scope",
+        });
+        return;
+      }
+      if (mode === "dap_internal_error") {
+        send({
+          type: "response",
+          request_seq: req.seq,
+          command: req.command,
+          success: false,
+          message: "Invalid frameId 999",
         });
         return;
       }
@@ -222,6 +388,9 @@ async function handle(req) {
       });
       return;
     case "readMemory": {
+      if (mode === "slow_read_memory") {
+        await new Promise((r) => setTimeout(r, 300));
+      }
       const offset = Number(req.arguments.offset ?? 0);
       const step = Math.max(1, Math.ceil(memoryPayload.length / 2));
       const slice = memoryPayload.subarray(offset, Math.min(memoryPayload.length, offset + step));
@@ -242,19 +411,30 @@ async function handle(req) {
 `;
   writeFileSync(scriptPath, source, "utf8");
   chmodSync(scriptPath, 0o755);
+  writeFileSync(configPath, JSON.stringify({ mode: "ok" } satisfies FakeDapConfig), "utf8");
+  writeFileSync(logPath, "", "utf8");
   return {
     scriptPath,
-    readLog: () =>
-      readFileSync(logPath, "utf8")
-        .trim()
+    setMode: (mode: FakeDapConfig["mode"]) =>
+      writeFileSync(configPath, JSON.stringify({ mode } satisfies FakeDapConfig), "utf8"),
+    readLog: () => {
+      const content = readFileSync(logPath, "utf8").trim();
+      if (!content) return [];
+      return content
         .split("\n")
         .filter(Boolean)
-        .map((line) => JSON.parse(line) as { command: string; arguments: Record<string, unknown> }),
+        .map((line) => JSON.parse(line) as { command: string; arguments: Record<string, unknown> });
+    },
     clearLog: () => writeFileSync(logPath, "", "utf8"),
   };
 }
 
-function setupIosHarness(options?: { foreground?: boolean; heartbeatMs?: number }) {
+function setupIosHarness(options?: {
+  foreground?: boolean;
+  heartbeatMs?: number;
+  onResolve?: (app: ConnectedApp) => void;
+  releaseBehavior?: "ok" | "throw" | "invalid";
+}) {
   const dir = mkdtempSync(join(tmpdir(), "muse-ios-eval-test-"));
   const deviceId = "00008110-0011223344556677";
   const appId = "io.github.mimichunterz.mobileuse.demo";
@@ -300,28 +480,6 @@ function setupIosHarness(options?: { foreground?: boolean; heartbeatMs?: number 
 
   const state = { freezePings: false };
 
-  sdkRpc.onRequest(async (request): Promise<JsonValue> => {
-    if (request.method === SdkMethod.RUNTIME_RESOLVE) {
-      resolveCount += 1;
-      const target = (request.params as { target: { kind: string } }).target;
-      if (target.kind === "unbound") {
-        return { session: 3, bridgeModule: "MobileUseCore" };
-      }
-      return {
-        session: 3,
-        bridgeModule: "MobileUseCore",
-        pinId: "pin-1",
-        address: "0x600002c481c0",
-      };
-    }
-    if (request.method === SdkMethod.RUNTIME_RELEASE) {
-      const pinId = (request.params as { pinId: string }).pinId;
-      releasedPins.push(pinId);
-      return { released: true };
-    }
-    throw new Error(`Unexpected method ${request.method}`);
-  });
-
   const hello: SessionHelloParams = {
     protocol: PROTOCOL_VERSION,
     sdk: { version: "0.1.0", platform: "ios" },
@@ -338,7 +496,7 @@ function setupIosHarness(options?: { foreground?: boolean; heartbeatMs?: number 
     foreground: options?.foreground ?? true,
   };
 
-  registry.registerApp({
+  const app: ConnectedApp = {
     socketKey: "127.0.0.1:27100",
     deviceId,
     appId,
@@ -346,6 +504,36 @@ function setupIosHarness(options?: { foreground?: boolean; heartbeatMs?: number 
     hello,
     foreground: options?.foreground ?? true,
     connection: daemonRpc,
+  };
+  registry.registerApp(app);
+
+  sdkRpc.onRequest(async (request): Promise<JsonValue> => {
+    if (request.method === SdkMethod.RUNTIME_RESOLVE) {
+      resolveCount += 1;
+      options?.onResolve?.(app);
+      const target = (request.params as { target: { kind: string } }).target;
+      if (target.kind === "unbound") {
+        return { session: 3, bridgeModule: "MobileUseCore" };
+      }
+      return {
+        session: 3,
+        bridgeModule: "MobileUseCore",
+        pinId: "pin-1",
+        address: "0x600002c481c0",
+      };
+    }
+    if (request.method === SdkMethod.RUNTIME_RELEASE) {
+      const pinId = (request.params as { pinId: string }).pinId;
+      releasedPins.push(pinId);
+      if (options?.releaseBehavior === "throw") {
+        throw new RpcProtocolError("INTERNAL", "release failed");
+      }
+      if (options?.releaseBehavior === "invalid") {
+        return { ok: true };
+      }
+      return { released: true };
+    }
+    throw new Error(`Unexpected method ${request.method}`);
   });
 
   const cleanup = () => {
@@ -361,7 +549,9 @@ function setupIosHarness(options?: { foreground?: boolean; heartbeatMs?: number 
     locks,
     registry,
     link,
+    app,
     daemonRpc,
+    sdkRpc,
     releasedPins,
     state,
     getResolveCount: () => resolveCount,
@@ -370,23 +560,13 @@ function setupIosHarness(options?: { foreground?: boolean; heartbeatMs?: number 
 }
 
 describe("executeEval on iOS via lldb-dap", () => {
-  it("runs 3-phase resolve/evaluate/readMemory/release, selects host vs worker frames, and suspends heartbeats", async () => {
+  it("runs 3-phase resolve/evaluate/readMemory/release, selects named main/worker threads and host frames, and suspends heartbeats", async () => {
     const harness = setupIosHarness({ heartbeatMs: 40 });
-    const prevDap = process.env.MUSE_LLDB_DAP;
-    const prevMode = process.env.TEST_DAP_MODE;
     const dap = createDapAdapterScript(harness.dir);
-    dap.clearLog();
-    process.env.MUSE_LLDB_DAP = dap.scriptPath;
-    onTestFinished(() => {
-      if (prevDap === undefined) delete process.env.MUSE_LLDB_DAP;
-      else process.env.MUSE_LLDB_DAP = prevDap;
-      if (prevMode === undefined) delete process.env.TEST_DAP_MODE;
-      else process.env.TEST_DAP_MODE = prevMode;
-      harness.cleanup();
-    });
+    onTestFinished(() => harness.cleanup());
 
     // Freeze pong responses during attach (> 2x 40ms heartbeat timeout) to verify heartbeat suspension.
-    process.env.TEST_DAP_MODE = "slow";
+    dap.setMode("slow");
     harness.state.freezePings = true;
     const handle = "obj_0123456789abcdef0123456789abcdef";
     const mainRes = await executeEval(
@@ -403,6 +583,7 @@ describe("executeEval on iOS via lldb-dap", () => {
       },
       10_000,
       new AbortController().signal,
+      { lldbDapPath: dap.scriptPath },
     );
     harness.state.freezePings = false;
 
@@ -415,9 +596,11 @@ describe("executeEval on iOS via lldb-dap", () => {
     expect(harness.releasedPins).toEqual(["pin-1"]);
 
     const mainLog = dap.readLog();
+    // Must pick com.apple.main-thread (id 2) even when another thread appears first in threads[].
+    expect(mainLog.find((entry) => entry.command === "stackTrace")?.arguments.threadId).toBe(2);
     const evalCmd = mainLog.find((entry) => entry.command === "evaluate");
-    // Must skip MobileUse.swift SDK frame (id 11) and select host Demo.swift frame (id 12).
-    expect(evalCmd?.arguments.frameId).toBe(12);
+    // Must skip line 0 thunk (11) and MobileUseSources SDK frame (12), selecting Demo.swift (13).
+    expect(evalCmd?.arguments.frameId).toBe(13);
     expect(evalCmd?.arguments.context).toBe("watch");
     expect(
       mainLog.some(
@@ -430,7 +613,7 @@ describe("executeEval on iOS via lldb-dap", () => {
 
     // Verify worker thread frame selection (id 91).
     dap.clearLog();
-    process.env.TEST_DAP_MODE = "worker";
+    dap.setMode("worker");
     const workerRes = await executeEval(
       harness.locks,
       harness.registry,
@@ -444,6 +627,7 @@ describe("executeEval on iOS via lldb-dap", () => {
       },
       10_000,
       new AbortController().signal,
+      { lldbDapPath: dap.scriptPath },
     );
     expect(workerRes).toEqual({
       thread: "worker",
@@ -482,20 +666,150 @@ describe("executeEval on iOS via lldb-dap", () => {
     expect(harness.getResolveCount()).toBe(0);
   });
 
-  it("maps compile errors, thrown Swift errors, runtime traps, debugger conflicts, and timeouts accurately", async () => {
-    const harness = setupIosHarness();
-    const prevDap = process.env.MUSE_LLDB_DAP;
-    const prevMode = process.env.TEST_DAP_MODE;
-    const dap = createDapAdapterScript(harness.dir);
-    dap.clearLog();
-    process.env.MUSE_LLDB_DAP = dap.scriptPath;
-    onTestFinished(() => {
-      if (prevDap === undefined) delete process.env.MUSE_LLDB_DAP;
-      else process.env.MUSE_LLDB_DAP = prevDap;
-      if (prevMode === undefined) delete process.env.TEST_DAP_MODE;
-      else process.env.TEST_DAP_MODE = prevMode;
-      harness.cleanup();
+  it("releases pinId when the app moves to background after runtime.resolve", async () => {
+    const harness = setupIosHarness({
+      onResolve: (app) => {
+        app.foreground = false;
+      },
     });
+    const dap = createDapAdapterScript(harness.dir);
+    onTestFinished(() => harness.cleanup());
+
+    const handle = "obj_0123456789abcdef0123456789abcdef";
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          target: handle,
+          thread: "main",
+          code: "return self",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { lldbDapPath: dap.scriptPath },
+      ),
+    ).rejects.toMatchObject({
+      code: "APP_NOT_FOREGROUND",
+      data: { execution: "not_started" },
+    });
+    expect(harness.releasedPins).toEqual(["pin-1"]);
+    expect(dap.readLog()).toEqual([]);
+  });
+
+  it("fails immediately with DISCONNECTED when lldb-dap emits terminated or exits during attach", async () => {
+    const harness = setupIosHarness();
+    const dap = createDapAdapterScript(harness.dir);
+    onTestFinished(() => harness.cleanup());
+
+    const run = () =>
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          thread: "main",
+          code: "1 + 1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { lldbDapPath: dap.scriptPath },
+      );
+
+    for (const mode of ["terminated_on_attach", "exit_on_attach"] as const) {
+      dap.clearLog();
+      dap.setMode(mode);
+      const startedAt = Date.now();
+      await expect(run()).rejects.toMatchObject({
+        code: "DISCONNECTED",
+        data: { execution: "not_started" },
+      });
+      expect(Date.now() - startedAt).toBeLessThan(2000);
+    }
+
+    dap.clearLog();
+    dap.setMode("malformed_header");
+    await expect(run()).rejects.toMatchObject({
+      code: "PROTOCOL_MISMATCH",
+      data: { execution: "not_started" },
+    });
+    expect(dap.readLog().some((entry) => entry.command === "disconnect")).toBe(false);
+  });
+
+  it("maps SDK disconnect during readMemory to DISCONNECTED rather than INTERNAL", async () => {
+    const harness = setupIosHarness();
+    const dap = createDapAdapterScript(harness.dir);
+    dap.setMode("slow_read_memory");
+    onTestFinished(() => harness.cleanup());
+
+    const evalPromise = executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        thread: "main",
+        code: "1 + 1",
+        deadlineMs: Date.now() + 5000,
+      },
+      5000,
+      new AbortController().signal,
+      { lldbDapPath: dap.scriptPath },
+    );
+
+    await expect
+      .poll(() => dap.readLog().some((entry) => entry.command === "readMemory"))
+      .toBe(true);
+    harness.sdkRpc.close();
+
+    await expect(evalPromise).rejects.toMatchObject({
+      code: "DISCONNECTED",
+      data: { execution: "unknown" },
+    });
+  });
+
+  it("closes the SDK connection when runtime.release fails or returns an invalid payload", async () => {
+    for (const releaseBehavior of ["throw", "invalid"] as const) {
+      const harness = setupIosHarness({ releaseBehavior });
+      const dap = createDapAdapterScript(harness.dir);
+      onTestFinished(() => harness.cleanup());
+
+      const handle = "obj_0123456789abcdef0123456789abcdef";
+      const res = await executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          target: handle,
+          thread: "main",
+          code: "return self",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { lldbDapPath: dap.scriptPath },
+      );
+
+      expect(res.target).toBe(handle);
+      expect(harness.releasedPins).toEqual(["pin-1"]);
+      expect(harness.daemonRpc.isClosed).toBe(true);
+    }
+  });
+
+  it("maps compile errors, DAP internal errors, thrown Swift errors, runtime traps, debugger conflicts, and completes cleanup before returning TIMEOUT", async () => {
+    const harness = setupIosHarness();
+    const dap = createDapAdapterScript(harness.dir);
+    onTestFinished(() => harness.cleanup());
 
     const handle = "obj_0123456789abcdef0123456789abcdef";
     const run = (timeoutMs = 5000) =>
@@ -513,45 +827,51 @@ describe("executeEval on iOS via lldb-dap", () => {
         },
         timeoutMs,
         new AbortController().signal,
+        { lldbDapPath: dap.scriptPath },
       );
 
-    process.env.TEST_DAP_MODE = "compile_error";
+    dap.setMode("compile_error");
     await expect(run()).rejects.toMatchObject({
       code: "COMPILE_ERROR",
       data: { execution: "not_started" },
       message: expect.stringContaining("cannot find 'unknownSymbol'"),
     });
 
-    process.env.TEST_DAP_MODE = "err";
+    dap.setMode("dap_internal_error");
+    await expect(run()).rejects.toMatchObject({
+      code: "INTERNAL",
+      data: { execution: "unknown" },
+      message: expect.stringContaining("Invalid frameId 999"),
+    });
+
+    dap.setMode("err");
     await expect(run()).rejects.toMatchObject({
       code: "EVAL_FAILED",
       data: { execution: "failed" },
       message: expect.stringContaining("校验失败"),
     });
 
-    process.env.TEST_DAP_MODE = "trap";
+    dap.setMode("trap");
     await expect(run()).rejects.toMatchObject({
       code: "EVAL_FAILED",
       data: { execution: "failed" },
       message: expect.stringContaining("EXC_BREAKPOINT"),
     });
 
-    process.env.TEST_DAP_MODE = "busy";
+    dap.setMode("busy");
     await expect(run()).rejects.toMatchObject({
       code: "DEVICE_BUSY",
       data: { execution: "not_started" },
     });
 
     dap.clearLog();
-    process.env.TEST_DAP_MODE = "slow";
+    dap.setMode("slow");
     await expect(run(120)).rejects.toMatchObject({
       code: "TIMEOUT",
       data: { execution: "unknown" },
     });
-    // Must still send clean disconnect(terminateDebuggee: false) and release pin after timeout.
-    await expect
-      .poll(() => dap.readLog().some((entry) => entry.command === "disconnect"))
-      .toBe(true);
-    await expect.poll(() => harness.releasedPins.length).toBe(5);
+    // Disconnect and pin release must already be finished before executeEval resolves with TIMEOUT.
+    expect(dap.readLog().some((entry) => entry.command === "disconnect")).toBe(true);
+    expect(harness.releasedPins.length).toBe(6);
   });
 });

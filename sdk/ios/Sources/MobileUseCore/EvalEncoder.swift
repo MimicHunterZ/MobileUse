@@ -54,10 +54,69 @@ extension Set: AnySequenceCollection {
     func collectElements() -> [Any] { map { $0 as Any } }
 }
 
+@objc private protocol WeakBarrierReadable {
+    var usesWeakReadAndWriteBarriers: Bool { get }
+}
+
+private struct ObjectPointerSignature: Sendable {
+    let description: UInt
+    let objectHash: UInt
+    let objectEqual: UInt
+    let pointerHash: UInt
+    let pointerEqual: UInt
+    let strongAcquire: UInt
+    let strongRelinquish: UInt
+
+    static let shared: ObjectPointerSignature = {
+        let strongObj = NSPointerFunctions(options: [.strongMemory, .objectPersonality])
+        let strongPtr = NSPointerFunctions(options: [.strongMemory, .objectPointerPersonality])
+        return ObjectPointerSignature(
+            description: rawAddress(strongObj.descriptionFunction),
+            objectHash: rawAddress(strongObj.hashFunction),
+            objectEqual: rawAddress(strongObj.isEqualFunction),
+            pointerHash: rawAddress(strongPtr.hashFunction),
+            pointerEqual: rawAddress(strongPtr.isEqualFunction),
+            strongAcquire: rawAddress(strongObj.acquireFunction),
+            strongRelinquish: rawAddress(strongObj.relinquishFunction)
+        )
+    }()
+
+    private static func rawAddress<T>(_ fn: T?) -> UInt {
+        guard let fn else { return 0 }
+        return UInt(bitPattern: unsafeBitCast(fn, to: UnsafeRawPointer.self))
+    }
+
+    func matches(_ pointerFunctions: NSPointerFunctions) -> Bool {
+        guard description != 0, Self.rawAddress(pointerFunctions.descriptionFunction) == description else {
+            return false
+        }
+        let hash = Self.rawAddress(pointerFunctions.hashFunction)
+        let equal = Self.rawAddress(pointerFunctions.isEqualFunction)
+        let matchesObjectPersonality =
+            (hash == objectHash && equal == objectEqual) ||
+            (hash == pointerHash && equal == pointerEqual)
+        guard matchesObjectPersonality else {
+            return false
+        }
+        let acquire = Self.rawAddress(pointerFunctions.acquireFunction)
+        let relinquish = Self.rawAddress(pointerFunctions.relinquishFunction)
+        if acquire == strongAcquire && relinquish == strongRelinquish {
+            return true
+        }
+        if acquire == 0 && relinquish == 0,
+           pointerFunctions.responds(to: #selector(getter: WeakBarrierReadable.usesWeakReadAndWriteBarriers)) {
+            return (pointerFunctions as AnyObject).usesWeakReadAndWriteBarriers
+        }
+        return false
+    }
+}
+
 package struct EvalEncoder {
     private static let maxSafeInt64: Int64 = 9_007_199_254_740_991
     private static let minSafeInt64: Int64 = -9_007_199_254_740_991
     private static let maxSafeUInt64: UInt64 = 9_007_199_254_740_991
+    private static let maxSafeDecimal = Decimal(maxSafeInt64)
+    private static let minSafeDecimal = Decimal(minSafeInt64)
 
     private enum Frame {
         case enter(Any?)
@@ -118,17 +177,7 @@ package struct EvalEncoder {
                     results.append(.array(pairs))
                 }
             case .enter(let raw):
-                var candidate = raw
-                while let current = candidate {
-                    if let opt = current as? any AnyOptional {
-                        candidate = opt.unwrappedOptional
-                    } else if type(of: current) == AnyHashable.self, let hashable = current as? AnyHashable {
-                        candidate = hashable.base
-                    } else {
-                        break
-                    }
-                }
-                guard let value = candidate else {
+                guard let value = Self.unwrap(raw) else {
                     results.append(.null)
                     continue
                 }
@@ -142,21 +191,13 @@ package struct EvalEncoder {
                     } else if let str = object as? NSString {
                         results.append(.string(str as String))
                     } else if let entries = Self.referenceMapEntries(object) {
-                        let id = ObjectIdentifier(object)
-                        guard activePath.insert(id).inserted else {
-                            results.append(handleValue(for: object))
-                            continue
+                        enterReferenceContainer(object, activePath: &activePath, frames: &frames, results: &results) {
+                            pushEntries(entries, into: &$0)
                         }
-                        frames.append(.exitObject(id))
-                        pushEntries(entries, into: &frames)
                     } else if let items = Self.referenceSequenceElements(object) {
-                        let id = ObjectIdentifier(object)
-                        guard activePath.insert(id).inserted else {
-                            results.append(handleValue(for: object))
-                            continue
+                        enterReferenceContainer(object, activePath: &activePath, frames: &frames, results: &results) {
+                            pushElements(items, into: &$0)
                         }
-                        frames.append(.exitObject(id))
-                        pushElements(items, into: &frames)
                     } else {
                         results.append(handleValue(for: object))
                     }
@@ -204,8 +245,38 @@ package struct EvalEncoder {
         }
     }
 
+    private func enterReferenceContainer(
+        _ object: AnyObject,
+        activePath: inout Set<ObjectIdentifier>,
+        frames: inout [Frame],
+        results: inout [JsonValue],
+        push: (inout [Frame]) -> Void
+    ) {
+        let id = ObjectIdentifier(object)
+        guard activePath.insert(id).inserted else {
+            results.append(handleValue(for: object))
+            return
+        }
+        frames.append(.exitObject(id))
+        push(&frames)
+    }
+
     private func handleValue(for object: AnyObject) -> JsonValue {
         EvalHandle(handle: objects.handle(for: object), type: Self.typeName(of: object)).jsonValue
+    }
+
+    private static func unwrap(_ raw: Any?) -> Any? {
+        var candidate = raw
+        while let current = candidate {
+            if let opt = current as? any AnyOptional {
+                candidate = opt.unwrappedOptional
+            } else if type(of: current) == AnyHashable.self, let hashable = current as? AnyHashable {
+                candidate = hashable.base
+            } else {
+                break
+            }
+        }
+        return candidate
     }
 
     private static func uniqueStringKeys(_ entries: [(Any, Any)]) -> [String]? {
@@ -213,17 +284,7 @@ package struct EvalEncoder {
         keys.reserveCapacity(entries.count)
         var seen = Set<String>(minimumCapacity: entries.count)
         for (rawKey, _) in entries {
-            var candidate: Any? = rawKey
-            while let current = candidate {
-                if let opt = current as? any AnyOptional {
-                    candidate = opt.unwrappedOptional
-                } else if type(of: current) == AnyHashable.self, let hashable = current as? AnyHashable {
-                    candidate = hashable.base
-                } else {
-                    break
-                }
-            }
-            guard let key = candidate, let str = stringKey(key), seen.insert(str).inserted else {
+            guard let key = unwrap(rawKey), let str = stringKey(key), seen.insert(str).inserted else {
                 return nil
             }
             keys.append(str)
@@ -252,6 +313,10 @@ package struct EvalEncoder {
         if let mapClass = NSClassFromString("NSMapTable"),
            (object as? NSObject)?.isKind(of: mapClass) == true {
             let table = unsafeDowncast(object, to: NSMapTable<AnyObject, AnyObject>.self)
+            guard ObjectPointerSignature.shared.matches(table.keyPointerFunctions),
+                  ObjectPointerSignature.shared.matches(table.valuePointerFunctions) else {
+                return nil
+            }
             var entries: [(Any, Any)] = []
             let enumerator = table.keyEnumerator()
             while let key = enumerator.nextObject() {
@@ -278,6 +343,9 @@ package struct EvalEncoder {
         if let hashClass = NSClassFromString("NSHashTable"),
            (object as? NSObject)?.isKind(of: hashClass) == true {
             let table = unsafeDowncast(object, to: NSHashTable<AnyObject>.self)
+            guard ObjectPointerSignature.shared.matches(table.pointerFunctions) else {
+                return nil
+            }
             return table.allObjects
         }
         return nil
@@ -301,6 +369,11 @@ package struct EvalEncoder {
         if let u = value as? UInt64 { return encodeUInt64(u) }
         if let d = value as? Double { return encodeDouble(d) }
         if let f = value as? Float { return encodeDouble(Double(f)) }
+        #if arch(arm64)
+        if #available(iOS 14.0, macOS 11.0, *), let f16 = value as? Float16 {
+            return encodeDouble(Double(f16))
+        }
+        #endif
         if let cg = value as? CGFloat { return encodeDouble(Double(cg)) }
         return nil
     }
@@ -309,19 +382,33 @@ package struct EvalEncoder {
         if CFGetTypeID(num) == CFBooleanGetTypeID() {
             return .bool(num.boolValue)
         }
-        if num is NSDecimalNumber {
-            return encodeDouble(num.doubleValue)
+        if let decimal = num as? NSDecimalNumber {
+            return encodeDecimalNumber(decimal)
         }
         switch num.objCType.pointee {
         case 0x66, 0x64: // 'f', 'd'
             return encodeDouble(num.doubleValue)
-        case 0x51: // 'Q' (unsigned long long)
-            return encodeUInt64(num.uint64Value)
-        case 0x49, 0x4C: // 'I', 'L'
+        case 0x49, 0x4C, 0x51: // 'I', 'L', 'Q'
             return encodeUInt64(num.uint64Value)
         default:
             return encodeInt64(num.int64Value)
         }
+    }
+
+    private static func encodeDecimalNumber(_ num: NSDecimalNumber) -> JsonValue {
+        var value = num.decimalValue
+        if value.isNaN {
+            return .string("NaN")
+        }
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &value, 0, .plain)
+        if rounded == value {
+            if value > maxSafeDecimal || value < minSafeDecimal {
+                return .string(NSDecimalString(&rounded, nil))
+            }
+            return .int(NSDecimalNumber(decimal: rounded).int64Value)
+        }
+        return encodeDouble(num.doubleValue)
     }
 
     private static func encodeInt64(_ value: Int64) -> JsonValue {

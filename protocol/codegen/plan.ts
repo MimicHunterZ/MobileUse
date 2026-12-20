@@ -16,6 +16,7 @@ export interface ProtocolConstants {
   maxFrameBytes: number;
   iosSimulatorPortStart: number;
   iosSimulatorPortEnd: number;
+  iosEvalWorkerThreadName: string;
   methods: Record<string, string>;
 }
 

@@ -18,6 +18,7 @@ const constants = {
   maxFrameBytes: 1024,
   iosSimulatorPortStart: 1,
   iosSimulatorPortEnd: 2,
+  iosEvalWorkerThreadName: "eval-worker",
   methods: {},
 };
 

@@ -66,8 +66,7 @@ final class SimulatorSession: @unchecked Sendable {
     func start(hello: SessionHelloParams) {
         connection.start(queue: queue)
         do {
-            let params = try JSONDecoder().decode([String: JsonValue].self, from: JSONEncoder().encode(hello))
-            try send(.event(RpcEvent(method: ProtocolMethods.sessionHello, params: params)))
+            try send(.event(RpcEvent(method: ProtocolMethods.sessionHello, params: try Self.encodeJsonObject(hello))))
             receiveHeader()
         } catch {
             connection.cancel()
@@ -93,9 +92,7 @@ final class SimulatorSession: @unchecked Sendable {
 
     private func sendEvent(_ method: String, _ params: some Encodable) {
         do {
-            let data = try JSONEncoder().encode(params)
-            let fields = try JSONDecoder().decode([String: JsonValue].self, from: data)
-            try send(.event(RpcEvent(method: method, params: fields)))
+            try send(.event(RpcEvent(method: method, params: try Self.encodeJsonObject(params))))
         } catch {
             connection.cancel()
         }
@@ -191,8 +188,7 @@ final class SimulatorSession: @unchecked Sendable {
             return try reject(.invalidArgs, "Invalid timeout")
         }
         func replyNow(_ value: some Encodable) throws {
-            let result = try JSONDecoder().decode(JsonValue.self, from: JSONEncoder().encode(value))
-            try send(.successResponse(RpcSuccessResponse(id: id, result: result)))
+            try sendSuccess(id, value)
             #if MOBILEUSE_PERFORMANCE
             let duration = DispatchTime.now().uptimeNanoseconds - decodeStarted
             emitRpc(id: id, status: "ok", decodeNs: duration, receivedAt: receivedAt)
@@ -203,7 +199,7 @@ final class SimulatorSession: @unchecked Sendable {
         let mode: CaptureMode
         switch request.method {
         case ProtocolMethods.runtimeRelease:
-            guard let query = try Self.decode(IosEvalReleaseParams.self, params) else {
+            guard let query = try Self.decode(IosEvalReleaseParams.self, params), !query.pinId.isEmpty else {
                 return try reject(.invalidArgs, "Invalid eval release request")
             }
             return try replyNow(IosEvalReleaseResult(released: objects.release(pinId: query.pinId)))
@@ -213,10 +209,7 @@ final class SimulatorSession: @unchecked Sendable {
             }
             switch query.target {
             case .unbound:
-                return try replyNow(IosEvalResolveResult(
-                    session: evalSessionId,
-                    bridgeModule: MobileUseEvalBridge.bridgeModuleName
-                ))
+                return try replyNow(resolveResult())
             case .object(let evalObject):
                 guard SessionObjects.isValidHandleFormat(evalObject.handle) else {
                     return try reject(.invalidArgs, "Invalid object handle")
@@ -224,13 +217,7 @@ final class SimulatorSession: @unchecked Sendable {
                 guard let instance = objects.resolve(evalObject.handle) else {
                     return try reject(.staleRef, "Object collected or session changed")
                 }
-                let pinned = objects.pin(instance)
-                return try replyNow(IosEvalResolveResult(
-                    session: evalSessionId,
-                    bridgeModule: MobileUseEvalBridge.bridgeModuleName,
-                    pinId: pinned.pinId,
-                    address: pinned.address
-                ))
+                return try replyNow(resolveResult(pinning: instance))
             case .node(let evalNode):
                 guard validIds.contains(evalNode.localId) else {
                     return try reject(.invalidArgs, "Invalid eval node")
@@ -294,15 +281,18 @@ final class SimulatorSession: @unchecked Sendable {
         case evalTarget(Int)
     }
 
+    private enum CaptureOutcome: Sendable {
+        case tree(UiGetTreeResult, NodeRegistry, Int)
+        case locate(UiLocateResult)
+        case evalTarget(UncheckedObject)
+    }
+
     @MainActor
     private static func evalInstance(_ resolved: AnyObject?) throws -> AnyObject {
         guard let resolved else {
             throw CaptureError(.staleRef, "Unknown or released node")
         }
         if let handle = resolved as? any NodeHandle {
-            guard handle.isAlive else {
-                throw CaptureError(.notHittable, "Requested node is detached")
-            }
             guard let target = handle.evalTarget else {
                 throw CaptureError(.unsupported, "No UIKit instance for this virtual node")
             }
@@ -314,7 +304,7 @@ final class SimulatorSession: @unchecked Sendable {
     private static func capture(
         _ id: String, _ options: UiGetTreeParams, _ mode: CaptureMode, _ base: NodeRegistry?, _ getTree: GetTree
     ) async throws -> Reply {
-        @MainActor @Sendable func collect() async throws -> (UiGetTreeResult, NodeRegistry, UiLocateResult?, UncheckedObject?, Int) {
+        @MainActor @Sendable func collect() async throws -> CaptureOutcome {
             try Task.checkCancellation()
             let registry = NodeRegistry(continuing: base)
             let ids = options.targetIds ?? []
@@ -324,57 +314,52 @@ final class SimulatorSession: @unchecked Sendable {
             let capture = try await getTree(options, registry)
             try Task.checkCancellation()
             try registry.validate(ids, in: capture.tree)
-            let location: UiLocateResult?
-            let evalObject: UncheckedObject?
+            let outcome: CaptureOutcome
             switch mode {
             case .tree:
-                location = nil
-                evalObject = nil
+                outcome = .tree(capture.tree, registry, registry.observedCount)
             case .locate(let locateId):
-                location = try capture.locate(locateId)
-                evalObject = nil
+                outcome = .locate(try capture.locate(locateId))
             case .evalTarget(let evalId):
-                location = nil
-                evalObject = UncheckedObject(value: try evalInstance(registry.resolve(evalId)))
+                outcome = .evalTarget(UncheckedObject(value: try evalInstance(registry.resolve(evalId))))
             }
-            let count = registry.observedCount
             registry.releaseObservations()
-            return (capture.tree, registry, location, evalObject, count)
+            return outcome
         }
         #if MOBILEUSE_PERFORMANCE
         let dispatchedAt = DispatchTime.now().uptimeNanoseconds
-        let (tree, registry, location, evalObject, count) = try await PerformanceContext.$requestId.withValue(id) {
+        let outcome = try await PerformanceContext.$requestId.withValue(id) {
             try await PerformanceContext.$mainDispatchedAt.withValue(dispatchedAt) {
                 try await collect()
             }
         }
         #else
-        let (tree, registry, location, evalObject, count) = try await collect()
+        let outcome = try await collect()
         #endif
         try Task.checkCancellation()
-        if let evalObject {
+        switch outcome {
+        case .evalTarget(let evalObject):
             return Reply(payload: .evalTarget(evalObject), base: base, updated: nil)
-        }
-        if let location {
-            let result = try JSONDecoder().decode(JsonValue.self, from: JSONEncoder().encode(location))
-            let response = RpcSuccessResponse(id: id, result: result)
+        case .locate(let location):
+            let response = RpcSuccessResponse(id: id, result: try Self.encodeJsonValue(location))
             return Reply(payload: .raw(try JSONEncoder().encode(response)), base: base, updated: nil)
+        case .tree(let tree, let registry, let count):
+            #if MOBILEUSE_PERFORMANCE
+            let started = DispatchTime.now().uptimeNanoseconds
+            #endif
+            let payload = try encodeTreeResponse(id: id, result: tree, nodeCount: count)
+            #if MOBILEUSE_PERFORMANCE
+            let duration = DispatchTime.now().uptimeNanoseconds - started
+            var usage = rusage()
+            precondition(getrusage(RUSAGE_SELF, &usage) == 0)
+            let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.count + 4) maxRSS=\(usage.ru_maxrss)\n"
+            FileHandle.standardOutput.write(Data(record.utf8))
+            #endif
+            guard payload.count <= ProtocolConstants.maxFrameBytes else {
+                throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
+            }
+            return Reply(payload: .raw(payload), base: base, updated: registry)
         }
-        #if MOBILEUSE_PERFORMANCE
-        let started = DispatchTime.now().uptimeNanoseconds
-        #endif
-        let payload = try encodeTreeResponse(id: id, result: tree, nodeCount: count)
-        #if MOBILEUSE_PERFORMANCE
-        let duration = DispatchTime.now().uptimeNanoseconds - started
-        var usage = rusage()
-        precondition(getrusage(RUSAGE_SELF, &usage) == 0)
-        let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.count + 4) maxRSS=\(usage.ru_maxrss)\n"
-        FileHandle.standardOutput.write(Data(record.utf8))
-        #endif
-        guard payload.count <= ProtocolConstants.maxFrameBytes else {
-            throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
-        }
-        return Reply(payload: .raw(payload), base: base, updated: registry)
     }
 
     private static func decode<T: Codable>(_ type: T.Type, _ params: [String: JsonValue]) throws -> T? {
@@ -385,9 +370,31 @@ final class SimulatorSession: @unchecked Sendable {
         } catch {
             return nil
         }
-        let roundTripped = try JSONDecoder().decode([String: JsonValue].self, from: JSONEncoder().encode(options))
+        let roundTripped = try Self.encodeJsonObject(options)
         guard roundTripped == params else { return nil }
         return options
+    }
+
+    private static func encodeJsonValue(_ value: some Encodable) throws -> JsonValue {
+        try JSONDecoder().decode(JsonValue.self, from: JSONEncoder().encode(value))
+    }
+
+    private static func encodeJsonObject(_ value: some Encodable) throws -> [String: JsonValue] {
+        try JSONDecoder().decode([String: JsonValue].self, from: JSONEncoder().encode(value))
+    }
+
+    private func resolveResult(pinning target: AnyObject? = nil) -> IosEvalResolveResult {
+        let pinned = target.map(objects.pin)
+        return IosEvalResolveResult(
+            session: evalSessionId,
+            bridgeModule: MobileUseEvalBridge.bridgeModuleName,
+            pinId: pinned?.pinId,
+            address: pinned?.address
+        )
+    }
+
+    private func sendSuccess(_ id: String, _ value: some Encodable) throws {
+        try send(.successResponse(RpcSuccessResponse(id: id, result: try Self.encodeJsonValue(value))))
     }
 
     private func finish(_ id: String, token: UUID, response: Result<Reply, CaptureError>?, deadline: DispatchTime) {
@@ -411,15 +418,7 @@ final class SimulatorSession: @unchecked Sendable {
                 case .raw(let data):
                     try send(data)
                 case .evalTarget(let target):
-                    let pinned = objects.pin(target.value)
-                    let resolved = IosEvalResolveResult(
-                        session: evalSessionId,
-                        bridgeModule: MobileUseEvalBridge.bridgeModuleName,
-                        pinId: pinned.pinId,
-                        address: pinned.address
-                    )
-                    let result = try JSONDecoder().decode(JsonValue.self, from: JSONEncoder().encode(resolved))
-                    try send(.successResponse(RpcSuccessResponse(id: id, result: result)))
+                    try sendSuccess(id, resolveResult(pinning: target.value))
                 }
                 if let updated = reply.updated { registry = updated }
                 #if MOBILEUSE_PERFORMANCE

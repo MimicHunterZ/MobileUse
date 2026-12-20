@@ -146,6 +146,7 @@ export function emitSwift(
     `    public static let maxFrameBytes: Int = ${constants.maxFrameBytes}`,
     `    public static let iosSimulatorPortStart: Int = ${constants.iosSimulatorPortStart}`,
     `    public static let iosSimulatorPortEnd: Int = ${constants.iosSimulatorPortEnd}`,
+    `    public static let iosEvalWorkerThreadName: String = ${JSON.stringify(constants.iosEvalWorkerThreadName)}`,
     "}",
     "",
     "public enum ProtocolMethods {",

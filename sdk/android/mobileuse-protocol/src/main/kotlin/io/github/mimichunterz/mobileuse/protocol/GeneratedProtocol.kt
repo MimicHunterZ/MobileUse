@@ -8,6 +8,7 @@ public object ProtocolConstants {
     public const val MAX_FRAME_BYTES: Int = 16777216
     public const val IOS_SIMULATOR_PORT_START: Int = 27100
     public const val IOS_SIMULATOR_PORT_END: Int = 27119
+    public const val IOS_EVAL_WORKER_THREAD_NAME: String = "io.github.mimichunterz.mobileuse.eval-worker"
 }
 
 public object ProtocolMethods {

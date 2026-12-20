@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import {
+  IOS_EVAL_WORKER_THREAD_NAME,
   IOS_SIMULATOR_PORT_END,
   IOS_SIMULATOR_PORT_START,
   MAX_FRAME_BYTES,
@@ -35,6 +36,7 @@ const constants = {
   maxFrameBytes: MAX_FRAME_BYTES,
   iosSimulatorPortStart: IOS_SIMULATOR_PORT_START,
   iosSimulatorPortEnd: IOS_SIMULATOR_PORT_END,
+  iosEvalWorkerThreadName: IOS_EVAL_WORKER_THREAD_NAME,
   methods: { ...SdkMethod, ...moduleConstants },
 };
 

@@ -43,57 +43,53 @@ function makeTrace(bundle: string) {
 }
 
 async function attachExternalDebugger(pid: number) {
-  const lldbDap = output("xcrun", "--find", "lldb-dap");
-  const child = spawn(lldbDap, [], { stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(output("xcrun", "--find", "lldb-dap"), [], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  child.stdin.on("error", () => {});
   let buffer = Buffer.alloc(0);
   let seq = 1;
   const pending = new Map<
     number,
     { resolve: (body: Record<string, unknown>) => void; reject: (err: Error) => void }
   >();
-  let initializedResolve: (() => void) | undefined;
-  let stoppedResolve: (() => void) | undefined;
-  const initialized = new Promise<void>((resolve) => {
-    initializedResolve = resolve;
-  });
-  const stopped = new Promise<void>((resolve) => {
-    stoppedResolve = resolve;
-  });
+  const events = new Map<string, () => void>();
+  const waitEvent = (name: string) =>
+    new Promise<void>((resolve) => {
+      events.set(name, resolve);
+    });
 
   child.stdout.on("data", (chunk: Buffer) => {
     buffer = Buffer.concat([buffer, chunk]);
     while (true) {
       const headerEnd = buffer.indexOf("\r\n\r\n");
       if (headerEnd < 0) return;
-      const match = /Content-Length:\s*(\d+)/i.exec(
-        buffer.subarray(0, headerEnd).toString("ascii"),
+      const len = Number(
+        /Content-Length:\s*(\d+)/i.exec(buffer.subarray(0, headerEnd).toString("ascii"))?.[1] ?? 0,
       );
-      const len = Number(match?.[1] ?? 0);
       if (buffer.length < headerEnd + 4 + len) return;
       const msg = JSON.parse(buffer.subarray(headerEnd + 4, headerEnd + 4 + len).toString("utf8"));
       buffer = buffer.subarray(headerEnd + 4 + len);
       if (msg.type === "response") {
         const req = pending.get(msg.request_seq);
-        if (req) {
-          pending.delete(msg.request_seq);
-          if (msg.success) req.resolve(msg.body ?? {});
-          else req.reject(new Error(msg.message ?? "DAP error"));
-        }
+        if (!req) continue;
+        pending.delete(msg.request_seq);
+        if (msg.success) req.resolve(msg.body ?? {});
+        else req.reject(new Error(msg.message ?? "DAP error"));
       } else if (msg.type === "event") {
-        if (msg.event === "initialized") initializedResolve?.();
-        if (msg.event === "stopped") stoppedResolve?.();
+        events.get(msg.event)?.();
       }
     }
   });
 
-  function send(command: string, args: Record<string, unknown>) {
+  const send = (command: string, args: Record<string, unknown>) => {
     const cur = seq++;
     const raw = JSON.stringify({ seq: cur, type: "request", command, arguments: args });
     child.stdin.write(`Content-Length: ${Buffer.byteLength(raw, "utf8")}\r\n\r\n${raw}`);
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       pending.set(cur, { resolve, reject });
     });
-  }
+  };
 
   await send("initialize", {
     adapterID: "external",
@@ -101,9 +97,13 @@ async function attachExternalDebugger(pid: number) {
     linesStartAt1: true,
     columnsStartAt1: true,
   });
-  const attachReq = send("attach", { pid, stopOnEntry: true });
-  const cfgDone = initialized.then(() => send("configurationDone", {}));
-  await Promise.all([attachReq, cfgDone, stopped]);
+  const initialized = waitEvent("initialized");
+  const stopped = waitEvent("stopped");
+  await Promise.all([
+    send("attach", { pid, stopOnEntry: true }),
+    initialized.then(() => send("configurationDone", {})),
+    stopped,
+  ]);
   const threadsBody = await send("threads", {});
   const firstThreadId = (threadsBody.threads as Array<{ id: number }> | undefined)?.[0]?.id ?? 1;
   await send("continue", { threadId: firstThreadId });
@@ -292,7 +292,7 @@ if let view = root.retainedView {
   ]);
 });
 
-it("resolves UIViewController pages and NodeAdapter children, rejects SwiftUI virtual nodes with UNSUPPORTED, and rejects collected objects with STALE_REF", async () => {
+it("resolves UIViewController pages, UIAccessibilityElement nodes, and NodeAdapter children, rejects SwiftUI virtual nodes with UNSUPPORTED, and rejects collected objects with STALE_REF", async () => {
   const { cli, bundle } = await startEvalSession();
   const targetFlags = ["-d", device, "-a", bundle];
 
@@ -304,6 +304,7 @@ it("resolves UIViewController pages and NodeAdapter children, rejects SwiftUI vi
   const detailPage = one(pages.filter((p) => p.simpleName === "EvalDetailController"));
   const badgeNode = one(nodes.filter((n) => n.testId === "vip_badge"));
   const tagNode = one(nodes.filter((n) => n.testId === "tag_vip"));
+  const a11yNode = one(nodes.filter((n) => n.testId === "a11y_item" && n.origin === "a11y"));
   const virtualBtn = one(nodes.filter((n) => n.testId === "virtual_btn" && n.origin === "swiftui"));
 
   // 1. SwiftUI virtual node must return UNSUPPORTED instead of the shared _UIHostingView.
@@ -316,7 +317,17 @@ it("resolves UIViewController pages and NodeAdapter children, rejects SwiftUI vi
   });
   expect(virtualTrace.count()).toBe(0);
 
-  // 2. Adapter child node binds directly to the pure Swift EvalTag instance, and rejects after removal.
+  // 2. Accessibility element node binds directly to the live UIAccessibilityElement.
+  expect(
+    cli(
+      ...evalArgs,
+      ...targetFlags,
+      ref(a11yNode),
+      "(self as? UIAccessibilityElement)?.accessibilityLabel",
+    ).value,
+  ).toBe("A11y Action");
+
+  // 3. Adapter child node binds directly to the pure Swift EvalTag instance, and rejects after removal.
   expect(cli(...evalArgs, ...targetFlags, ref(tagNode), "(self as? EvalTag)?.label").value).toBe(
     "VIP",
   );
@@ -337,7 +348,7 @@ badge.tags.removeAll()`,
   });
   expect(removedTagTrace.count()).toBe(0);
 
-  // 3. Page ref binds to live UIViewController, and fails after removal from controller hierarchy.
+  // 4. Page ref binds to live UIViewController, and fails after removal from controller hierarchy.
   expect(
     cli(...evalArgs, ...targetFlags, ref(detailPage), "self is EvalDetailController").value,
   ).toBe(true);
@@ -351,7 +362,7 @@ badge.tags.removeAll()`,
   );
   expect(pageTrace.count()).toBe(0);
 
-  // 4. Ephemeral reference object collected by ARC returns STALE_REF.
+  // 5. Ephemeral reference object collected by ARC returns STALE_REF.
   const { handle: ephemeralHandle } = cli(
     ...evalArgs,
     ...targetFlags,

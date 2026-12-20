@@ -4,6 +4,7 @@ export const PROTOCOL_VERSION = 2 as const;
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024; // 16 MiB
 export const IOS_SIMULATOR_PORT_START = 27100;
 export const IOS_SIMULATOR_PORT_END = 27119;
+export const IOS_EVAL_WORKER_THREAD_NAME = "io.github.mimichunterz.mobileuse.eval-worker";
 
 export type JsonValue =
   | string

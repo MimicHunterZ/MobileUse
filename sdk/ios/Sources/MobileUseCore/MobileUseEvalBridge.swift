@@ -5,7 +5,15 @@ import MobileUseProtocol
 #endif
 
 public enum MobileUseEvalBridge {
-    package static let workerThreadName = "io.github.mimichunterz.mobileuse.eval-worker"
+    package static let workerThreadName = ProtocolConstants.iosEvalWorkerThreadName
+
+    private struct InvalidSessionError: Error, CustomDebugStringConvertible {
+        let session: Int
+
+        var debugDescription: String {
+            "Invalid or closed eval session: \(session)"
+        }
+    }
 
     private final class WeakObjects {
         weak var value: SessionObjects?
@@ -23,10 +31,19 @@ public enum MobileUseEvalBridge {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var nextSessionId = 0
     nonisolated(unsafe) private static var sessions: [Int: WeakObjects] = [:]
-    nonisolated(unsafe) private static var fallbackObjects = SessionObjects()
     nonisolated(unsafe) private static var bufferRing = Array(repeating: BufferSlot(), count: 8)
     nonisolated(unsafe) private static var bufferIndex = 0
-    nonisolated(unsafe) private static var workerInitialized = false
+    private static let workerStarted: Void = {
+        let ready = DispatchSemaphore(value: 0)
+        let thread = Thread {
+            evalWorkerEntryPoint(ready)
+        }
+        thread.name = workerThreadName
+        thread.stackSize = 8 * 1024 * 1024
+        thread.qualityOfService = .userInitiated
+        thread.start()
+        ready.wait()
+    }()
 
     package static var bridgeModuleName: String {
         let full = String(reflecting: MobileUseEvalBridge.self)
@@ -59,23 +76,7 @@ public enum MobileUseEvalBridge {
     }
 
     package static func ensureWorkerStarted() {
-        lock.lock()
-        if workerInitialized {
-            lock.unlock()
-            return
-        }
-        workerInitialized = true
-        lock.unlock()
-
-        let ready = DispatchSemaphore(value: 0)
-        let thread = Thread {
-            evalWorkerEntryPoint(ready)
-        }
-        thread.name = workerThreadName
-        thread.stackSize = 8 * 1024 * 1024
-        thread.qualityOfService = .userInitiated
-        thread.start()
-        ready.wait()
+        _ = workerStarted
     }
 
     @inline(never)
@@ -92,33 +93,31 @@ public enum MobileUseEvalBridge {
     }
 
     public static func evaluate<T>(session: Int, _ body: () throws -> T) -> String {
-        do {
-            let result = try body()
-            if result is Void {
-                return encodeSuccess(nil, session: session)
-            }
-            return encodeSuccess(result, session: session)
-        } catch {
-            return encodeFailure(error)
-        }
+        evaluateAny(session: session) { try body() }
     }
 
     @_disfavoredOverload
     public static func evaluate(session: Int, _ body: () throws -> Any?) -> String {
+        evaluateAny(session: session, body)
+    }
+
+    private static func evaluateAny(session: Int, _ body: () throws -> Any?) -> String {
         do {
-            let result = try body()
-            return encodeSuccess(result, session: session)
+            return encodeSuccess(try body(), session: session)
         } catch {
             return encodeFailure(error)
         }
     }
 
     public static func encodeSuccess(_ value: Any?, session: Int) -> String {
-        let objects: SessionObjects = {
+        let objects: SessionObjects? = {
             lock.lock()
             defer { lock.unlock() }
-            return sessions[session]?.value ?? fallbackObjects
+            return sessions[session]?.value
         }()
+        guard let objects else {
+            return encodeFailure(InvalidSessionError(session: session))
+        }
         do {
             let encoded = EvalEncoder(objects: objects).encode(value)
             var writer = JsonStreamWriter(capacity: 256)

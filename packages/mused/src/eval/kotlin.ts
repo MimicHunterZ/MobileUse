@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { skipNestedBlockComment } from "./comments.ts";
 import { androidToolchain } from "./toolchain.ts";
 
 function bodyStart(code: string): number {
@@ -22,15 +23,7 @@ function bodyStart(code: string): number {
     if (token === "import") importing = true;
     if (/[\n\r]/.test(token)) importing = false;
     if (token !== "/*") continue;
-    const delimiters = /\/\*|\*\//g;
-    delimiters.lastIndex = offset;
-    let depth = 1;
-    while (depth) {
-      const next = delimiters.exec(code);
-      if (!next) throw new RpcProtocolError("COMPILE_ERROR", "Unterminated Kotlin comment");
-      depth += next[0] === "/*" ? 1 : -1;
-    }
-    offset = delimiters.lastIndex;
+    offset = skipNestedBlockComment(code, offset, "Kotlin");
   }
   return offset;
 }

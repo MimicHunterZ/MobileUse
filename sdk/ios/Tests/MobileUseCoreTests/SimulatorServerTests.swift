@@ -5,79 +5,6 @@ import MobileUseCore
 import MobileUseProtocol
 import Testing
 
-private struct Client {
-    let fd: Int32
-
-    init(port: UInt16) throws {
-        let socket = socket(AF_INET, SOCK_STREAM, 0)
-        guard socket >= 0 else { throw POSIXError(.EIO) }
-        var timeout = timeval(tv_sec: 5, tv_usec: 0)
-        setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout)))
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = port.bigEndian
-        address.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
-        let result = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard result == 0 else {
-            close(socket)
-            throw POSIXError(.ECONNREFUSED)
-        }
-        fd = socket
-    }
-
-    func send(_ data: Data) throws {
-        let sent = data.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, data.count, 0) }
-        try #require(sent == data.count)
-    }
-
-    func receive(_ count: Int) throws -> Data {
-        var data = Data(count: count)
-        let size = data.withUnsafeMutableBytes { recv(fd, $0.baseAddress, count, MSG_WAITALL) }
-        try #require(size == count)
-        return data
-    }
-
-    func readMessage() throws -> RpcMessage {
-        let size = try receive(4).reduce(0) { ($0 << 8) | Int($1) }
-        try #require(size > 0 && size <= ProtocolConstants.maxFrameBytes)
-        return try JSONDecoder().decode(RpcMessage.self, from: receive(size))
-    }
-
-    func expectDisconnect() {
-        var byte: UInt8 = 0
-        let length = recv(fd, &byte, 1, 0)
-        #expect(length == 0 || (length == -1 && errno == ECONNRESET))
-    }
-}
-
-private func frame(_ json: String) -> Data {
-    var length = UInt32(json.utf8.count).bigEndian
-    return withUnsafeBytes(of: &length) { Data($0) } + Data(json.utf8)
-}
-
-private func welcomeFrame() throws -> Data {
-    let welcome = SessionWelcomeParams(
-        protocol: ProtocolConstants.protocolVersion, daemonVersion: "1", sessionId: "s"
-    )
-    let params = try JSONDecoder().decode([String: JsonValue].self, from: JSONEncoder().encode(welcome))
-    let message = RpcMessage.event(.init(method: ProtocolMethods.sessionWelcome, params: params))
-    return try frame(String(decoding: JSONEncoder().encode(message), as: UTF8.self))
-}
-
-private func start(_ server: SimulatorServer, hello: SessionHelloParams) async throws -> UInt16 {
-    let (ports, continuation) = AsyncStream<UInt16>.makeStream()
-    server.start(sdk: hello.sdk, app: hello.app, device: hello.device, screen: hello.screen) {
-        continuation.yield($0)
-    }
-    var iterator = ports.makeAsyncIterator()
-    let port = await iterator.next()
-    return try #require(port)
-}
-
 @Test(.timeLimit(.minutes(1)))
 func simulatorSession() async throws {
     let runtimeModule = ModuleDescriptor(
@@ -95,14 +22,14 @@ func simulatorSession() async throws {
     )
     let occupied = SimulatorServer(ports: 49152...65535, getTree: nil)
     defer { occupied.stop() }
-    let firstPort = try await start(occupied, hello: hello)
+    let firstPort = try await SimulatorTestClient.startServer(occupied, hello: hello)
     let server = SimulatorServer(ports: firstPort...65535, getTree: nil)
     defer { server.stop() }
-    let port = try await start(server, hello: hello)
+    let port = try await SimulatorTestClient.startServer(server, hello: hello)
     try #require(port > firstPort)
 
-    let client = try Client(port: port)
-    defer { close(client.fd) }
+    let client = try SimulatorTestClient(port: port)
+    defer { client.close() }
     let message = try client.readMessage()
     guard case .event(let event) = message else {
         Issue.record("Expected session hello")
@@ -112,10 +39,10 @@ func simulatorSession() async throws {
     let params = try JSONEncoder().encode(event.params)
     #expect(try JSONDecoder().decode(SessionHelloParams.self, from: params) == hello)
 
-    let welcome = try welcomeFrame()
+    let welcome = try SimulatorTestClient.welcomeFrame()
     server.enterBackground()
-    let ping = frame(#"{"method":"ping","params":{"ts":1733760000000}}"#)
-    let request = frame(#"{"id":"1","method":"ui.getTree"}"#)
+    let ping = SimulatorTestClient.frame(#"{"method":"ping","params":{"ts":1733760000000}}"#)
+    let request = SimulatorTestClient.frame(#"{"id":"1","method":"ui.getTree"}"#)
     try client.send(welcome.prefix(2))
     try client.send(welcome.dropFirst(2).prefix(5))
     try client.send(welcome.dropFirst(7) + ping + request)
@@ -143,12 +70,12 @@ func simulatorSession() async throws {
     try expectForeground(true)
 
     for invalid in [
-        frame(#"{"method":"session.reject","params":{"code":"PROTOCOL_MISMATCH","message":"unsupported"}}"#),
-        frame(#"{"method":"session.welcome","params":{"protocol":0,"daemonVersion":"1","sessionId":"s"}}"#),
+        SimulatorTestClient.frame(#"{"method":"session.reject","params":{"code":"PROTOCOL_MISMATCH","message":"unsupported"}}"#),
+        SimulatorTestClient.frame(#"{"method":"session.welcome","params":{"protocol":0,"daemonVersion":"1","sessionId":"s"}}"#),
         Data([1, 0, 0, 1]),
     ] {
-        let next = try Client(port: port)
-        defer { close(next.fd) }
+        let next = try SimulatorTestClient(port: port)
+        defer { next.close() }
         #expect(try next.readMessage() == message)
         try next.send(invalid)
         next.expectDisconnect()
@@ -208,10 +135,10 @@ func simulatorSessionGetTreeParamsValidation() async throws {
         }
     }
     defer { server.stop() }
-    let port = try await start(server, hello: hello)
+    let port = try await SimulatorTestClient.startServer(server, hello: hello)
 
-    let client = try Client(port: port)
-    defer { close(client.fd) }
+    let client = try SimulatorTestClient(port: port)
+    defer { client.close() }
     guard case .event(let event) = try client.readMessage() else {
         Issue.record("Expected session hello")
         return
@@ -230,7 +157,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     ])
     let method = try #require(methods.first)
 
-    let welcome = try welcomeFrame()
+    let welcome = try SimulatorTestClient.welcomeFrame()
     try client.send(welcome)
 
     for (id, json) in [
@@ -238,7 +165,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
         ("wrongType", #"{"id":"wrongType","method":"ui.getTree","params":{"includeHidden":"yes"}}"#),
         ("badTimeout", #"{"id":"badTimeout","method":"ui.getTree","timeoutMs":0}"#),
     ] {
-        try client.send(frame(json))
+        try client.send(SimulatorTestClient.frame(json))
         guard case .errorResponse(let response) = try client.readMessage() else {
             Issue.record("Expected invalidArgs error for \(id)")
             return
@@ -247,25 +174,21 @@ func simulatorSessionGetTreeParamsValidation() async throws {
         #expect(response.error.code == .invalidArgs)
     }
 
-    try client.send(frame(#"{"id":"bad","method":"ui.unregistered"}"#))
+    try client.send(SimulatorTestClient.frame(#"{"id":"bad","method":"ui.unregistered"}"#))
     guard case .errorResponse(let rejected) = try client.readMessage() else {
         Issue.record("Expected unsupported method")
         return
     }
     #expect(rejected.error.code == .unsupported)
 
-    func send(_ message: RpcMessage) throws {
-        let data = try JSONEncoder().encode(message)
-        try client.send(frame(String(decoding: data, as: UTF8.self)))
-    }
-    try send(.request(.init(id: "ok", method: method, params: ["includeHidden": .bool(true)])))
+    try client.send(.request(.init(id: "ok", method: method, params: ["includeHidden": .bool(true)])))
     let started = await iterator.next()
     try #require(started == "started")
-    try send(.cancel(.init(id: "ok")))
+    try client.send(.cancel(.init(id: "ok")))
     let cancelled = await iterator.next()
     try #require(cancelled == "cancelled")
 
-    try client.send(frame(#"{"id":"ok","method":"\#(method)","params":{"includeHidden":false}}"#))
+    try client.send(SimulatorTestClient.frame(#"{"id":"ok","method":"\#(method)","params":{"includeHidden":false}}"#))
     guard case .successResponse(let response) = try client.readMessage() else {
         Issue.record("Expected success response")
         return
@@ -284,13 +207,13 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     try #require(completed == "late")
 
     func locate(_ localId: Int64) throws -> RpcMessage {
-        try send(.request(.init(id: "lookup", method: ProtocolMethods.uiLocate,
-                                params: ["localId": .int(localId)])))
+        try client.send(.request(.init(id: "lookup", method: ProtocolMethods.uiLocate,
+                                       params: ["localId": .int(localId)])))
         return try client.readMessage()
     }
     func query(_ ids: [Int64]) throws -> RpcMessage {
-        try send(.request(.init(id: "tree", method: method,
-                                params: ["targetIds": .array(ids.map(JsonValue.int))])))
+        try client.send(.request(.init(id: "tree", method: method,
+                                       params: ["targetIds": .array(ids.map(JsonValue.int))])))
         return try client.readMessage()
     }
     for ids: [Int64] in [[], [0], [1, -1], [Int64(Int32.max) + 1]] {

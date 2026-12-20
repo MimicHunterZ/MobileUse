@@ -24,7 +24,6 @@ package final class SimulatorServer: @unchecked Sendable {
         sdk: SdkInfo, app: AppInfo, device: DeviceInfo, screen: ScreenInfo,
         onReady: @Sendable @escaping (UInt16) -> Void
     ) {
-        MobileUseEvalBridge.ensureWorkerStarted()
         let runtime = ModuleDescriptor(
             name: ProtocolMethods.runtimeModule,
             version: 1,
@@ -44,6 +43,7 @@ package final class SimulatorServer: @unchecked Sendable {
                 self.session?.updateForeground(true)
             }
             guard self.listener == nil else { return }
+            MobileUseEvalBridge.ensureWorkerStarted()
             self.listen(self.ports.lowerBound, hello: { foreground in
                 SessionHelloParams(
                     protocol: ProtocolConstants.protocolVersion,
