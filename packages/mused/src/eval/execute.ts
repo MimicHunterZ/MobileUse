@@ -135,13 +135,13 @@ export async function executeEval(
           execution: "unknown",
         });
     }
-    if (
-      error instanceof RpcProtocolError &&
-      !(error instanceof RpcRemoteError) &&
-      error !== active.reason &&
-      matchesEvalError(error.code, error.data)
-    ) {
-      throw error;
+    if (error instanceof RpcProtocolError && error !== active.reason) {
+      if (!(error instanceof RpcRemoteError) && matchesEvalError(error.code, error.data)) {
+        throw error;
+      }
+      if (!sent) {
+        throw new RpcProtocolError(error.code, error.message, { execution: "not_started" });
+      }
     }
     const cause = active.aborted ? active.reason : error;
     const data = { execution: sent ? "unknown" : "not_started" } satisfies EvalErrorData;

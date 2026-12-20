@@ -71,6 +71,7 @@ export interface DapStackFrame {
   id: number;
   name?: string;
   line?: number;
+  moduleId?: string | number;
   source?: { name?: string; path?: string };
 }
 
@@ -297,6 +298,9 @@ export class LldbDapClient {
       return Promise.reject(
         this.closeError ?? new RpcProtocolError("DISCONNECTED", "lldb-dap stdin is closed"),
       );
+    }
+    if (this.terminatedError && command !== "disconnect") {
+      return Promise.reject(this.terminatedError);
     }
     const seq = this.nextSeq++;
     const payload = JSON.stringify({ seq, type: "request", command, arguments: args });

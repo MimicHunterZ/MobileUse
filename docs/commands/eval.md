@@ -58,7 +58,7 @@ Android 中 `app` 为当前进程的 `Application`，`self` 静态类型为 `Any
 | 目标 | `self` | 默认线程 |
 |---|---|---|
 | 省略 | `null` / `nil`，无需快照 | `worker` |
-| `@ref` | 原 SDK 会话绑定的实例。Android 支持仍挂载的 `View`、Compose `LayoutInfo`、适配器子对象及存活的 `Activity` 或 `Fragment`；iOS 支持仍挂载的 `UIView` / `UIWindow`、适配器子对象、无障碍元素及存活的 `UIViewController` 页面 | `main` |
+| `@ref` | 原 SDK 会话绑定的实例。Android 支持仍挂载的 `View`、Compose `LayoutInfo`、适配器子对象及当前页面树中存活的 `Activity` 或 `Fragment`；iOS 支持仍挂载的 `UIView` / `UIWindow`、适配器子对象、无障碍元素及当前页面树中存活的 `UIViewController` 页面 | `main` |
 | `obj_…` | 同一 SDK 连接中先前返回的引用类型实例 | `main` |
 
 `--thread main|worker` 显式选择线程。访问 UI 或利用 iOS 宿主主线程模块作用域时用主线程，耗时计算用工作线程。解析节点时先在主线程核对会话和实例状态，切到工作线程后界面仍可能变化。无对应原生对象实例的虚拟节点（如 SwiftUI 与 Flutter 虚拟节点）返回 `UNSUPPORTED`，不会回退到共享宿主视图。原控件仍存活但暂时离开当前界面时返回 `NOT_HITTABLE`。实例已回收或所属会话已结束时返回 `STALE_REF`。显式绑定失败不会运行片段。

@@ -199,6 +199,37 @@ describe("selectTargetFrame", () => {
     );
     expect(frame.id).toBe(3);
   });
+
+  it("prefers host .app $main and Swift frames over non-host C main frames", () => {
+    const hostAppMain = selectTargetFrame(
+      [
+        { id: 1, name: "main", line: 12, source: { path: "/usr/lib/dyld/main.c" } },
+        { id: 2, name: "static Other.$main()", line: 0 },
+        {
+          id: 3,
+          name: "static Demo.$main()",
+          line: 0,
+          moduleId: "/DerivedData/Build/Products/Debug-iphonesimulator/Demo.app/Demo",
+        },
+      ],
+      "main",
+    );
+    expect(hostAppMain.id).toBe(3);
+
+    const swiftOverCMain = selectTargetFrame(
+      [
+        { id: 1, name: "main", line: 12, source: { path: "/app/main.m" } },
+        {
+          id: 2,
+          name: "thunk for @escaping",
+          line: 0,
+          source: { path: "/app/Sources/Host.swift" },
+        },
+      ],
+      "main",
+    );
+    expect(swiftOverCMain.id).toBe(2);
+  });
 });
 
 interface FakeDapConfig {
@@ -486,6 +517,7 @@ function setupIosHarness(options?: {
   foreground?: boolean;
   heartbeatMs?: number;
   onResolve?: (app: ConnectedApp) => void | Promise<void>;
+  onRelease?: () => void | Promise<void>;
   releaseBehavior?: "ok" | "throw" | "invalid";
 }) {
   const dir = mkdtempSync(join(tmpdir(), "muse-ios-eval-test-"));
@@ -578,6 +610,7 @@ function setupIosHarness(options?: {
     if (request.method === SdkMethod.RUNTIME_RELEASE) {
       const pinId = (request.params as { pinId: string }).pinId;
       releasedPins.push(pinId);
+      await options?.onRelease?.();
       if (options?.releaseBehavior === "throw") {
         throw new RpcProtocolError("INTERNAL", "release failed");
       }
@@ -1138,5 +1171,100 @@ describe("executeEval on iOS via lldb-dap", () => {
     } finally {
       await client.detachAndClose(false);
     }
+  });
+
+  it("rejects non-disconnect DAP requests immediately with DISCONNECTED after terminated event", async () => {
+    const harness = setupIosHarness();
+    const dap = createDapAdapterScript(harness.dir);
+    dap.setMode("terminated_on_attach");
+    onTestFinished(() => harness.cleanup());
+
+    const client = new LldbDapClient(dap.scriptPath);
+    try {
+      const ac = new AbortController();
+      await client.request("initialize", { adapterID: "test" }, ac.signal);
+      const terminatedWait = client.waitForEvent("terminated", ac.signal);
+      await client.request("attach", { pid: 1, stopOnEntry: true }, ac.signal);
+      await client.request("configurationDone", {}, ac.signal);
+      await terminatedWait;
+
+      await expect(client.request("threads", {}, ac.signal)).rejects.toMatchObject({
+        code: "DISCONNECTED",
+      });
+      expect(dap.readLog().some((entry) => entry.command === "threads")).toBe(false);
+    } finally {
+      await client.detachAndClose(true);
+    }
+  });
+
+  it("preserves pre-send APP_NOT_FOREGROUND and DEVICE_BUSY when finally cleanup crosses deadline", async () => {
+    const bgHarness = setupIosHarness({
+      onResolve: (app) => {
+        app.foreground = false;
+      },
+      onRelease: async () => {
+        await sleep(140);
+      },
+    });
+    const bgDap = createDapAdapterScript(bgHarness.dir);
+    onTestFinished(() => bgHarness.cleanup());
+
+    await expect(
+      executeEval(
+        bgHarness.locks,
+        bgHarness.registry,
+        bgHarness.link,
+        {
+          lock: bgHarness.lockId,
+          device: bgHarness.deviceId,
+          target: "obj_0123456789abcdef0123456789abcdef",
+          thread: "main",
+          code: "return self",
+          deadlineMs: Date.now() + 70,
+        },
+        70,
+        new AbortController().signal,
+        { lldbDapPath: bgDap.scriptPath },
+      ),
+    ).rejects.toMatchObject({
+      code: "APP_NOT_FOREGROUND",
+      data: { execution: "not_started" },
+    });
+    expect(bgHarness.releasedPins).toEqual(["pin-1"]);
+
+    let busyDeadline = 0;
+    const busyHarness = setupIosHarness({
+      onRelease: async () => {
+        const waitMs = Math.max(0, busyDeadline - Date.now()) + 60;
+        await sleep(waitMs);
+      },
+    });
+    const busyDap = createDapAdapterScript(busyHarness.dir);
+    busyDap.setMode("busy");
+    onTestFinished(() => busyHarness.cleanup());
+
+    busyDeadline = Date.now() + 1500;
+    await expect(
+      executeEval(
+        busyHarness.locks,
+        busyHarness.registry,
+        busyHarness.link,
+        {
+          lock: busyHarness.lockId,
+          device: busyHarness.deviceId,
+          target: "obj_0123456789abcdef0123456789abcdef",
+          thread: "main",
+          code: "return self",
+          deadlineMs: busyDeadline,
+        },
+        1500,
+        new AbortController().signal,
+        { lldbDapPath: busyDap.scriptPath },
+      ),
+    ).rejects.toMatchObject({
+      code: "DEVICE_BUSY",
+      data: { execution: "not_started" },
+    });
+    expect(busyHarness.releasedPins).toEqual(["pin-1"]);
   });
 });

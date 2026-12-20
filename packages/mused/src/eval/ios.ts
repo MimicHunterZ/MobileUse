@@ -46,6 +46,26 @@ function isSwiftSource(frame: DapStackFrame): boolean {
   return frame.source?.path?.endsWith(".swift") === true;
 }
 
+function isNonSdkSource(frame: DapStackFrame): boolean {
+  return frame.source?.path === undefined || !isMobileUseSdkSource(frame.source.path);
+}
+
+function isHostAppFrame(frame: DapStackFrame): boolean {
+  const sourcePath = frame.source?.path?.replaceAll("\\", "/");
+  if (sourcePath?.includes(".app/")) return true;
+  if (
+    typeof frame.moduleId === "string" &&
+    frame.moduleId.replaceAll("\\", "/").includes(".app/")
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isSwiftMainFrame(frame: DapStackFrame): boolean {
+  return frame.name?.includes(".$main(") === true;
+}
+
 export function selectTargetFrame(
   frames: DapStackFrame[],
   thread: EvalParams["thread"],
@@ -70,8 +90,11 @@ export function selectTargetFrame(
         f.source?.path !== undefined &&
         !isMobileUseSdkSource(f.source.path),
     ) ??
-    frames.find((f) => f.name?.includes(".$main(") || f.name === "main") ??
+    frames.find((f) => isHostAppFrame(f) && isSwiftMainFrame(f)) ??
+    frames.find((f) => isSwiftMainFrame(f) && isNonSdkSource(f)) ??
+    frames.find((f) => isSwiftSource(f) && isNonSdkSource(f)) ??
     frames.find((f) => isSwiftSource(f)) ??
+    frames.find((f) => isHostAppFrame(f) && f.name === "main") ??
     first
   );
 }
@@ -165,11 +188,8 @@ function parseEvalDescriptor(summary: string): EvalResultDescriptor {
 interface IosEvalContext {
   app: ConnectedApp;
   bound: boolean;
-  deadline: number;
-  signal: AbortSignal;
+  control: EvalControl;
   sessionSignal: AbortSignal;
-  timeoutError: RpcProtocolError;
-  onSent: () => void;
   checkPreSendAbort: (closedMessage: string) => void;
 }
 
@@ -177,7 +197,8 @@ async function resolveEvalTarget(
   ctx: IosEvalContext,
   target: EvalTarget,
 ): Promise<IosEvalResolveResult> {
-  const { app, bound, deadline, timeoutError, signal, sessionSignal } = ctx;
+  const { app, bound, sessionSignal } = ctx;
+  const { deadline, timeoutError, signal } = ctx.control;
   const remaining = deadline - Date.now();
   if (remaining <= 0) throw timeoutError;
 
@@ -297,7 +318,8 @@ async function evaluateAndReadResult(
   expression: string,
   frameId: number,
 ): Promise<EvalValue> {
-  const { app, signal, sessionSignal, onSent } = ctx;
+  const { app, sessionSignal } = ctx;
+  const { signal, onSent } = ctx.control;
   let evalBody: Record<string, unknown>;
   try {
     evalBody = await client.request(
@@ -367,7 +389,7 @@ export async function executeIosEval(
   control: EvalControl,
   host: IosDebuggerHost,
 ): Promise<EvalValue> {
-  const { deadline, signal, timeoutError, isCurrentApp, onSent } = control;
+  const { deadline, signal, timeoutError, isCurrentApp } = control;
   const { suspendHeartbeat, lldbDapPath } = host;
   const bound = target.kind !== "unbound";
   const sessionSignal = AbortSignal.any([signal, app.connection.closedSignal]);
@@ -380,11 +402,8 @@ export async function executeIosEval(
   const ctx: IosEvalContext = {
     app,
     bound,
-    deadline,
-    signal,
+    control,
     sessionSignal,
-    timeoutError,
-    onSent,
     checkPreSendAbort,
   };
 
