@@ -2,7 +2,7 @@
 
 **Status: accepted**
 
-会话绑定、查询和操作后比较见[实时节点查询](../architecture/live-node-queries.md)。
+会话绑定、查询和操作后比较见[实时节点查询](../architecture/live-node-queries.md)。跨采集复用编号与单份快照内的唯一性见[会话引用唯一性验证](../research/live-target-resolution.md#会话引用唯一性验证)。
 
 点击展开菜单后，原按钮可能下移，弹窗也可能在原位置创建同名按钮。沿用旧坐标会误点，完整刷新则会让所有旧编号失效。[两版 iOS 的回调对照](../research/live-target-resolution.md#真实引用和触摸回调)中，重排后点击原坐标触发了第 2 项，找回原按钮再点击触发了第 1 项。我们决定将控件的生命周期与界面记录的生命周期分开。
 
