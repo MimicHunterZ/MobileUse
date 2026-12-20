@@ -213,6 +213,7 @@ interface FakeDapConfig {
     | "dap_internal_error"
     | "trap"
     | "busy"
+    | "no_such_process"
     | "slow"
     | "terminated_on_attach"
     | "exit_on_attach"
@@ -286,6 +287,16 @@ async function handle(req) {
           command: req.command,
           success: false,
           message: "attach failed: tried to attach to process already being debugged",
+        });
+        return;
+      }
+      if (mode === "no_such_process") {
+        send({
+          type: "response",
+          request_seq: req.seq,
+          command: req.command,
+          success: false,
+          message: "attach failed: no such process",
         });
         return;
       }
@@ -1033,6 +1044,78 @@ describe("executeEval on iOS via lldb-dap", () => {
       code: "TIMEOUT",
     });
     expect(harness.daemonRpc.isClosed).toBe(true);
+  });
+
+  it("maps attach no-such-process and pre-resolve session closure to STALE_REF for bound targets and DISCONNECTED for unbound targets", async () => {
+    const harness = setupIosHarness();
+    const dap = createDapAdapterScript(harness.dir);
+    onTestFinished(() => harness.cleanup());
+
+    dap.setMode("no_such_process");
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          target: "obj_0123456789abcdef0123456789abcdef",
+          thread: "main",
+          code: "return self",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { lldbDapPath: dap.scriptPath },
+      ),
+    ).rejects.toMatchObject({
+      code: "STALE_REF",
+      data: { execution: "not_started" },
+    });
+
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          thread: "main",
+          code: "return 1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { lldbDapPath: dap.scriptPath },
+      ),
+    ).rejects.toMatchObject({
+      code: "DISCONNECTED",
+      data: { execution: "not_started" },
+    });
+
+    harness.daemonRpc.close();
+    await expect(
+      executeIosEval(
+        harness.app,
+        { kind: "object", handle: "obj_0123456789abcdef0123456789abcdef" },
+        { code: "return self", thread: "main" },
+        {
+          deadline: Date.now() + 5000,
+          signal: new AbortController().signal,
+          timeoutError: new RpcProtocolError("TIMEOUT", "Eval deadline exceeded"),
+          isCurrentApp: () => true,
+          onSent: () => {},
+        },
+        {
+          suspendHeartbeat: () => harness.link.suspendHeartbeat(harness.app),
+          lldbDapPath: dap.scriptPath,
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: "STALE_REF",
+    });
   });
 
   it("does not replay already-consumed DAP events on subsequent waitForEvent calls", async () => {

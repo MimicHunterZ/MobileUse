@@ -8,7 +8,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { ConnectedApp } from "../session/registry.ts";
-import { type EvalControl, sessionClosedError } from "./execute.ts";
+import { type EvalControl, sessionClosedError, throwIfEvalSessionClosed } from "./control.ts";
 import { compileKotlin } from "./kotlin.ts";
 
 export async function executeAndroidEval(
@@ -51,10 +51,7 @@ export async function executeAndroidEval(
       onSent,
     });
   } catch (err) {
-    signal.throwIfAborted();
-    if (app.connection.isClosed) {
-      throw new RpcProtocolError("DISCONNECTED", "Session closed during evaluation");
-    }
+    throwIfEvalSessionClosed(app, signal, "Session closed during evaluation");
     throw err;
   }
 

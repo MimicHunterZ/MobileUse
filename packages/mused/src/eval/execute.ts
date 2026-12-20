@@ -12,22 +12,11 @@ import type { LockManager } from "../lock-manager.ts";
 import type { AppLink } from "../session/app-link.ts";
 import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
 import { executeAndroidEval } from "./android.ts";
+import type { EvalControl } from "./control.ts";
 import { executeIosEval } from "./ios.ts";
-
-export interface EvalControl {
-  deadline: number;
-  signal: AbortSignal;
-  timeoutError: RpcProtocolError;
-  isCurrentApp: () => boolean;
-  onSent: () => void;
-}
 
 export interface ExecuteEvalOptions {
   lldbDapPath?: string;
-}
-
-export function sessionClosedError(bound: boolean, message: string): RpcProtocolError {
-  return new RpcProtocolError(bound ? "STALE_REF" : "DISCONNECTED", message);
 }
 
 function buildEvalTarget(

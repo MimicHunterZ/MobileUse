@@ -124,7 +124,7 @@ public enum MobileUseEvalBridge {
         }
     }
 
-    public static func encodeSuccess(_ value: Any?, session: Int) -> String {
+    package static func encodeSuccess(_ value: Any?, session: Int) -> String {
         let objects: SessionObjects? = {
             lock.lock()
             defer { lock.unlock() }
@@ -143,7 +143,7 @@ public enum MobileUseEvalBridge {
         }
     }
 
-    public static func encodeFailure(_ error: any Error) -> String {
+    package static func encodeFailure(_ error: any Error) -> String {
         let description = String(reflecting: error)
         let message = description.isEmpty ? "Evaluation failed" : description
         return storeBuffer(tag: .err, bytes: Array(message.utf8))

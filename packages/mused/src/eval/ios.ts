@@ -13,7 +13,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
-import { type EvalControl, sessionClosedError } from "./execute.ts";
+import { type EvalControl, sessionClosedError, throwIfEvalSessionClosed } from "./control.ts";
 import { DapFailureError, type DapStackFrame, LldbDapClient, resolveLldbDap } from "./lldb-dap.ts";
 import { formatSwiftSnippet, parseSwiftSnippet } from "./swift.ts";
 
@@ -76,14 +76,14 @@ export function selectTargetFrame(
   );
 }
 
-function mapAttachFailure(err: unknown): never {
+function mapAttachFailure(err: unknown, bound: boolean): never {
   if (err instanceof RpcProtocolError) throw err;
   const message = err instanceof Error ? err.message : String(err);
   if (/already being debugged|attach failed.*busy|resource busy/i.test(message)) {
     throw new RpcProtocolError("DEVICE_BUSY", message);
   }
   if (/no such process|unable to find process|invalid pid/i.test(message)) {
-    throw new RpcProtocolError("DISCONNECTED", message);
+    throw sessionClosedError(bound, message);
   }
   throw new RpcProtocolError("INTERNAL", `Failed to attach debugger: ${message}`);
 }
@@ -162,15 +162,22 @@ function parseEvalDescriptor(summary: string): EvalResultDescriptor {
   };
 }
 
+interface IosEvalContext {
+  app: ConnectedApp;
+  bound: boolean;
+  deadline: number;
+  signal: AbortSignal;
+  sessionSignal: AbortSignal;
+  timeoutError: RpcProtocolError;
+  onSent: () => void;
+  checkPreSendAbort: (closedMessage: string) => void;
+}
+
 async function resolveEvalTarget(
-  app: ConnectedApp,
+  ctx: IosEvalContext,
   target: EvalTarget,
-  deadline: number,
-  timeoutError: RpcProtocolError,
-  signal: AbortSignal,
-  sessionSignal: AbortSignal,
 ): Promise<IosEvalResolveResult> {
-  const bound = target.kind !== "unbound";
+  const { app, bound, deadline, timeoutError, signal, sessionSignal } = ctx;
   const remaining = deadline - Date.now();
   if (remaining <= 0) throw timeoutError;
 
@@ -204,12 +211,11 @@ async function resolveEvalTarget(
 }
 
 async function attachDebugger(
+  ctx: IosEvalContext,
   client: LldbDapClient,
-  pid: number,
-  sessionSignal: AbortSignal,
   onAttachRequested: () => void,
-  checkPreSendAbort: () => void,
 ): Promise<void> {
+  const { app, bound, sessionSignal, checkPreSendAbort } = ctx;
   try {
     await client.request(
       "initialize",
@@ -230,7 +236,11 @@ async function attachDebugger(
     stoppedWait.catch(() => {});
 
     onAttachRequested();
-    const attachPromise = client.request("attach", { pid, stopOnEntry: true }, sessionSignal);
+    const attachPromise = client.request(
+      "attach",
+      { pid: app.pid, stopOnEntry: true },
+      sessionSignal,
+    );
     const configDonePromise = initializedWait.then(() =>
       client.request("configurationDone", {}, sessionSignal),
     );
@@ -239,17 +249,17 @@ async function attachDebugger(
     await attachPromise;
     await Promise.all([configDonePromise, stoppedWait]);
   } catch (err) {
-    checkPreSendAbort();
-    mapAttachFailure(err);
+    checkPreSendAbort("Session closed before evaluation started");
+    mapAttachFailure(err, bound);
   }
 }
 
 async function selectThreadAndFrame(
+  ctx: IosEvalContext,
   client: LldbDapClient,
   thread: EvalParams["thread"],
-  sessionSignal: AbortSignal,
-  checkPreSendAbort: () => void,
 ): Promise<DapStackFrame> {
+  const { sessionSignal, checkPreSendAbort } = ctx;
   try {
     const threadsBody = await client.request("threads", {}, sessionSignal);
     const threads = Array.isArray(threadsBody.threads)
@@ -276,20 +286,18 @@ async function selectThreadAndFrame(
       : [];
     return selectTargetFrame(frames, thread);
   } catch (err) {
-    checkPreSendAbort();
+    checkPreSendAbort("Session closed before evaluation started");
     throw err;
   }
 }
 
 async function evaluateAndReadResult(
+  ctx: IosEvalContext,
   client: LldbDapClient,
-  app: ConnectedApp,
   expression: string,
   frameId: number,
-  signal: AbortSignal,
-  sessionSignal: AbortSignal,
-  onSent: () => void,
 ): Promise<EvalValue> {
+  const { app, signal, sessionSignal, onSent } = ctx;
   let evalBody: Record<string, unknown>;
   try {
     evalBody = await client.request(
@@ -299,10 +307,7 @@ async function evaluateAndReadResult(
       onSent,
     );
   } catch (err) {
-    signal.throwIfAborted();
-    if (app.connection.isClosed) {
-      throw new RpcProtocolError("DISCONNECTED", "Session closed during evaluation");
-    }
+    throwIfEvalSessionClosed(app, signal, "Session closed during evaluation");
     mapEvaluateFailure(err);
   }
 
@@ -313,10 +318,7 @@ async function evaluateAndReadResult(
   try {
     rawBytes = await readAllMemory(client, descriptor.address, descriptor.byteCount, sessionSignal);
   } catch (err) {
-    signal.throwIfAborted();
-    if (app.connection.isClosed) {
-      throw new RpcProtocolError("DISCONNECTED", "Session closed while reading eval result");
-    }
+    throwIfEvalSessionClosed(app, signal, "Session closed while reading eval result");
     throw err;
   }
 
@@ -368,22 +370,36 @@ export async function executeIosEval(
   const { deadline, signal, timeoutError, isCurrentApp, onSent } = control;
   const { suspendHeartbeat, lldbDapPath } = host;
   const bound = target.kind !== "unbound";
-
-  requireForeground(app);
   const sessionSignal = AbortSignal.any([signal, app.connection.closedSignal]);
-  const lldbDap = await resolveLldbDap(lldbDapPath, sessionSignal);
-  signal.throwIfAborted();
+  const checkPreSendAbort = (closedMessage: string) => {
+    signal.throwIfAborted();
+    if (app.connection.isClosed) {
+      throw sessionClosedError(bound, closedMessage);
+    }
+  };
+  const ctx: IosEvalContext = {
+    app,
+    bound,
+    deadline,
+    signal,
+    sessionSignal,
+    timeoutError,
+    onSent,
+    checkPreSendAbort,
+  };
+
+  let lldbDap: string;
+  try {
+    lldbDap = await resolveLldbDap(lldbDapPath, sessionSignal);
+  } catch (err) {
+    checkPreSendAbort("Session closed while resolving debugger");
+    throw err;
+  }
+  checkPreSendAbort("Session closed while resolving debugger");
 
   // Parse once upfront so syntax errors fail before touching the target process.
   const parsedSnippet = parseSwiftSnippet(params.code);
-  const resolved = await resolveEvalTarget(
-    app,
-    target,
-    deadline,
-    timeoutError,
-    signal,
-    sessionSignal,
-  );
+  const resolved = await resolveEvalTarget(ctx, target);
 
   let restoreHeartbeat: (() => void) | undefined;
   let dap: LldbDapClient | undefined;
@@ -405,41 +421,15 @@ export async function executeIosEval(
     const client = new LldbDapClient(lldbDap);
     dap = client;
 
-    const checkPreSendAbort = () => {
-      signal.throwIfAborted();
-      if (app.connection.isClosed) {
-        throw sessionClosedError(bound, "Session closed before evaluation started");
-      }
-    };
-
-    await attachDebugger(
-      client,
-      app.pid,
-      sessionSignal,
-      () => {
-        attachRequested = true;
-      },
-      checkPreSendAbort,
-    );
-    const frame = await selectThreadAndFrame(
-      client,
-      params.thread,
-      sessionSignal,
-      checkPreSendAbort,
-    );
+    await attachDebugger(ctx, client, () => {
+      attachRequested = true;
+    });
+    const frame = await selectThreadAndFrame(ctx, client, params.thread);
 
     if (deadline - Date.now() <= 0) throw timeoutError;
-    checkPreSendAbort();
+    checkPreSendAbort("Session closed before evaluation started");
 
-    return await evaluateAndReadResult(
-      client,
-      app,
-      expression,
-      frame.id,
-      signal,
-      sessionSignal,
-      onSent,
-    );
+    return await evaluateAndReadResult(ctx, client, expression, frame.id);
   } finally {
     if (dap) {
       await dap.detachAndClose(attachRequested);
