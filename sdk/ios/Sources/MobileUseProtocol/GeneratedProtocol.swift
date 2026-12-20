@@ -52,21 +52,21 @@ public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
     case evalFailed = "EVAL_FAILED"
     case `internal` = "INTERNAL"
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public enum Platform: String, Codable, Equatable, Sendable, CaseIterable {
     case android
     case ios
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public enum ScreenUnit: String, Codable, Equatable, Sendable, CaseIterable {
     case px
     case pt
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct Point: Codable, Equatable, Sendable {
@@ -81,7 +81,7 @@ public struct Point: Codable, Equatable, Sendable {
         self.y = y
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "x": .double(self.x),
             "y": .double(self.y),
@@ -115,7 +115,7 @@ public struct Rect: Codable, Equatable, Sendable {
         self.height = height
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "x": .double(self.x),
             "y": .double(self.y),
@@ -164,7 +164,7 @@ public struct ScreenInfo: Codable, Equatable, Sendable {
         self.hasWindowFocus = hasWindowFocus
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["width"] = .int(Int64(self.width))
         fields["height"] = .int(Int64(self.height))
@@ -214,7 +214,7 @@ public struct RpcError: Codable, Equatable, Sendable {
         self.data = data
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["code"] = self.code.jsonValue
         fields["message"] = .string(self.message)
@@ -241,7 +241,7 @@ public struct RpcRequest: Codable, Equatable, Sendable {
         self.timeoutMs = timeoutMs
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["id"] = .string(self.id)
         fields["method"] = .string(self.method)
@@ -263,7 +263,7 @@ public struct RpcSuccessResponse: Codable, Equatable, Sendable {
         self.result = result
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "id": .string(self.id),
             "result": self.result,
@@ -283,7 +283,7 @@ public struct RpcErrorResponse: Codable, Equatable, Sendable {
         self.error = error
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "id": .string(self.id),
             "error": self.error.jsonValue,
@@ -328,7 +328,7 @@ public enum RpcResponse: Codable, Equatable, Sendable {
         }
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         switch self {
         case .successResponse(let value):
             return value.jsonValue
@@ -347,7 +347,7 @@ public struct RpcCancel: Codable, Equatable, Sendable {
         self.id = id
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "id": .string(self.id),
         ])
@@ -366,7 +366,7 @@ public struct RpcEvent: Codable, Equatable, Sendable {
         self.params = params
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["method"] = .string(self.method)
         if let value = self.params { fields["params"] = .object(value) }
@@ -426,7 +426,7 @@ public enum RpcMessage: Codable, Equatable, Sendable {
         }
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         switch self {
         case .request(let value):
             return value.jsonValue
@@ -454,7 +454,7 @@ public struct SdkInfo: Codable, Equatable, Sendable {
         self.platform = platform
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "version": .string(self.version),
             "platform": self.platform.jsonValue,
@@ -480,7 +480,7 @@ public struct AppInfo: Codable, Equatable, Sendable {
         self.pid = pid
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "id": .string(self.id),
             "name": .string(self.name),
@@ -505,7 +505,7 @@ public struct DeviceInfo: Codable, Equatable, Sendable {
         self.simulatorUdid = simulatorUdid
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["osVersion"] = .string(self.osVersion)
         fields["model"] = .string(self.model)
@@ -529,7 +529,7 @@ public struct ModuleDescriptor: Codable, Equatable, Sendable {
         self.methods = methods
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "name": .string(self.name),
             "version": .int(Int64(self.version)),
@@ -547,7 +547,7 @@ public struct SessionForegroundParams: Codable, Equatable, Sendable {
         self.foreground = foreground
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "foreground": .bool(self.foreground),
         ])
@@ -581,7 +581,7 @@ public struct SessionHelloParams: Codable, Equatable, Sendable {
         self.foreground = foreground
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "protocol": .int(Int64(self.`protocol`)),
             "sdk": self.sdk.jsonValue,
@@ -606,7 +606,7 @@ public struct SessionKeyboardParams: Codable, Equatable, Sendable {
         self.frame = frame
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["screen"] = self.screen.jsonValue
         if let value = self.frame { fields["frame"] = value.jsonValue }
@@ -629,7 +629,7 @@ public struct SessionWelcomeParams: Codable, Equatable, Sendable {
         self.sessionId = sessionId
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "protocol": .int(Int64(self.`protocol`)),
             "daemonVersion": .string(self.daemonVersion),
@@ -653,7 +653,7 @@ public struct SessionRejectParams: Codable, Equatable, Sendable {
         self.expectedProtocol = expectedProtocol
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["code"] = self.code.jsonValue
         fields["message"] = .string(self.message)
@@ -671,7 +671,7 @@ public struct PingParams: Codable, Equatable, Sendable {
         self.ts = ts
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "ts": .int(self.ts),
         ])
@@ -687,7 +687,7 @@ public struct PongParams: Codable, Equatable, Sendable {
         self.ts = ts
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "ts": .int(self.ts),
         ])
@@ -698,7 +698,7 @@ public enum EvalThread: String, Codable, Equatable, Sendable, CaseIterable {
     case main
     case worker
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct EvalUnbound: Codable, Equatable, Sendable {
@@ -725,7 +725,7 @@ public struct EvalUnbound: Codable, Equatable, Sendable {
         self.kind = decoded_kind
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("unbound"),
         ])
@@ -762,7 +762,7 @@ public struct EvalNode: Codable, Equatable, Sendable {
         self.localId = try container.decode(Int.self, forKey: .localId)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("node"),
             "localId": .int(Int64(self.localId)),
@@ -800,7 +800,7 @@ public struct EvalObject: Codable, Equatable, Sendable {
         self.handle = try container.decode(String.self, forKey: .handle)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("object"),
             "handle": .string(self.handle),
@@ -847,7 +847,7 @@ public enum EvalTarget: Codable, Equatable, Sendable {
         }
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         switch self {
         case .unbound(let value):
             return value.jsonValue
@@ -874,7 +874,7 @@ public struct AndroidEvalParams: Codable, Equatable, Sendable {
         self.thread = thread
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "dex": .array(self.dex.map { item in .string(item) }),
             "target": self.target.jsonValue,
@@ -892,7 +892,7 @@ public struct IosEvalResolveParams: Codable, Equatable, Sendable {
         self.target = target
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "target": self.target.jsonValue,
         ])
@@ -917,7 +917,7 @@ public struct IosEvalResolveResult: Codable, Equatable, Sendable {
         self.address = address
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["session"] = .int(Int64(self.session))
         fields["bridgeModule"] = .string(self.bridgeModule)
@@ -936,7 +936,7 @@ public struct IosEvalReleaseParams: Codable, Equatable, Sendable {
         self.pinId = pinId
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "pinId": .string(self.pinId),
         ])
@@ -952,7 +952,7 @@ public struct IosEvalReleaseResult: Codable, Equatable, Sendable {
         self.released = released
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "released": .bool(self.released),
         ])
@@ -1008,7 +1008,7 @@ public struct EvalValue: Codable, Equatable, Sendable {
         self.value = value
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "value": self.value,
         ])
@@ -1026,7 +1026,7 @@ public enum EvalExecution: String, Codable, Equatable, Sendable, CaseIterable {
     case failed
     case unknown
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct EvalErrorData: Codable, Equatable, Sendable {
@@ -1038,7 +1038,7 @@ public struct EvalErrorData: Codable, Equatable, Sendable {
         self.execution = execution
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "execution": self.execution.jsonValue,
         ])
@@ -1069,7 +1069,7 @@ public struct ComposeCallSite: Codable, Equatable, Sendable {
         self.call = call
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "file": .string(self.file),
             "packageHash": .int(Int64(self.packageHash)),
@@ -1105,7 +1105,7 @@ public struct FlutterCallSite: Codable, Equatable, Sendable {
         self.depth = depth
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "file": .string(self.file),
             "line": .int(Int64(self.line)),
@@ -1135,7 +1135,7 @@ public struct FlutterElementTable: Codable, Equatable, Sendable {
         self.retained = retained
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "isolateId": .string(self.isolateId),
             "viewId": .int(Int64(self.viewId)),
@@ -1166,7 +1166,7 @@ public struct FlutterSourceSite: Codable, Equatable, Sendable {
         self.local = local
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "fileIndex": .int(Int64(self.fileIndex)),
             "line": .int(Int64(self.line)),
@@ -1192,7 +1192,7 @@ public struct FlutterSourceTable: Codable, Equatable, Sendable {
         self.byNode = byNode
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "files": .array(self.files.map { item in .string(item) }),
             "sites": .array(self.sites.map { item in item.jsonValue }),
@@ -1219,7 +1219,7 @@ public struct SwiftUICallSite: Codable, Equatable, Sendable {
         self.call = call
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "file": .string(self.file),
             "line": .int(Int64(self.line)),
@@ -1238,7 +1238,7 @@ public struct UiLocateParams: Codable, Equatable, Sendable {
         self.localId = localId
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "localId": .int(Int64(self.localId)),
         ])
@@ -1249,7 +1249,7 @@ public enum XmlSourceOrigin: String, Codable, Equatable, Sendable, CaseIterable 
     case project
     case aar
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct ComposeLocation: Codable, Equatable, Sendable {
@@ -1294,7 +1294,7 @@ public struct ComposeLocation: Codable, Equatable, Sendable {
         self.calls = try container.decode([ComposeCallSite].self, forKey: .calls)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("compose"),
             "resolution": .string("live"),
@@ -1355,7 +1355,7 @@ public struct XmlLocation: Codable, Equatable, Sendable {
         self.candidateLine = try container.decodeIfPresent(Int.self, forKey: .candidateLine)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["kind"] = .string("xml")
         fields["resolution"] = .string("live")
@@ -1428,7 +1428,7 @@ public struct XmlSourceLocation: Codable, Equatable, Sendable {
         self.line = try container.decode(Int.self, forKey: .line)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("xmlSource"),
             "resolution": .string("live"),
@@ -1483,7 +1483,7 @@ public struct SwiftUILocation: Codable, Equatable, Sendable {
         self.calls = try container.decode([SwiftUICallSite].self, forKey: .calls)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("swiftUI"),
             "resolution": .string("snapshot"),
@@ -1534,7 +1534,7 @@ public struct FlutterLocation: Codable, Equatable, Sendable {
         self.calls = try container.decode([FlutterCallSite].self, forKey: .calls)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("flutter"),
             "resolution": .string("snapshot"),
@@ -1595,7 +1595,7 @@ public struct InterfaceBuilderLocation: Codable, Equatable, Sendable {
         self.objectId = try container.decode(String.self, forKey: .objectId)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("interfaceBuilder"),
             "resolution": .string("live"),
@@ -1636,7 +1636,7 @@ public struct LocationUnavailable: Codable, Equatable, Sendable {
         self.reason = try container.decode(String.self, forKey: .reason)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("unavailable"),
             "reason": .string(self.reason),
@@ -1686,7 +1686,7 @@ public struct UIKitCreationStack: Codable, Equatable, Sendable {
         self.addresses = try container.decode([String].self, forKey: .addresses)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("uiKitStack"),
             "resolution": .string("live"),
@@ -1759,7 +1759,7 @@ public enum UiLocateResult: Codable, Equatable, Sendable {
         }
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         switch self {
         case .compose(let value):
             return value.jsonValue
@@ -1797,7 +1797,7 @@ public enum NodeActionKind: String, Codable, Equatable, Sendable, CaseIterable {
     case collapse
     case dismiss
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public enum OffscreenDirection: String, Codable, Equatable, Sendable, CaseIterable {
@@ -1806,7 +1806,7 @@ public enum OffscreenDirection: String, Codable, Equatable, Sendable, CaseIterab
     case left
     case right
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public enum SwipeDirection: String, Codable, Equatable, Sendable, CaseIterable {
@@ -1815,14 +1815,14 @@ public enum SwipeDirection: String, Codable, Equatable, Sendable, CaseIterable {
     case left
     case right
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public enum DragAxis: String, Codable, Equatable, Sendable, CaseIterable {
     case horizontal
     case vertical
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct LongClickActionParams: Codable, Equatable, Sendable {
@@ -1834,7 +1834,7 @@ public struct LongClickActionParams: Codable, Equatable, Sendable {
         self.minimumDurationMs = minimumDurationMs
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         if let value = self.minimumDurationMs { fields["minimumDurationMs"] = .double(value) }
         return .object(fields)
@@ -1862,7 +1862,7 @@ public struct DragActionParams: Codable, Equatable, Sendable {
         self.minimumDistance = minimumDistance
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         if let value = self.axis { fields["axis"] = value.jsonValue }
         if let value = self.minimumDistance { fields["minimumDistance"] = .double(value) }
@@ -1898,7 +1898,7 @@ public struct LongPressDragActionParams: Codable, Equatable, Sendable {
         self.minimumDistance = minimumDistance
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         if let value = self.minimumDurationMs { fields["minimumDurationMs"] = .double(value) }
         if let value = self.minimumDistance { fields["minimumDistance"] = .double(value) }
@@ -1931,7 +1931,7 @@ public struct SwipeActionParams: Codable, Equatable, Sendable {
         self.direction = direction
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         if let value = self.direction { fields["direction"] = value.jsonValue }
         return .object(fields)
@@ -1965,7 +1965,7 @@ public struct ActionParams: Codable, Equatable, Sendable {
         self.swipe = swipe
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         if let value = self.longClick { fields["longClick"] = value.jsonValue }
         if let value = self.drag { fields["drag"] = value.jsonValue }
@@ -2024,7 +2024,7 @@ public struct NodeState: Codable, Equatable, Sendable {
         self.scrollable = scrollable
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["enabled"] = .bool(self.enabled)
         if let value = self.checked { fields["checked"] = .bool(value) }
@@ -2081,7 +2081,7 @@ public struct NodeVisibilityHidden: Codable, Equatable, Sendable {
         self.kind = decoded_kind
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("hidden"),
         ])
@@ -2123,7 +2123,7 @@ public struct NodeVisibilityOffscreen: Codable, Equatable, Sendable {
         self.direction = try container.decodeIfPresent(OffscreenDirection.self, forKey: .direction)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["kind"] = .string("offscreen")
         if let value = self.direction { fields["direction"] = value.jsonValue }
@@ -2180,7 +2180,7 @@ public struct NodeVisibilityBlocked: Codable, Equatable, Sendable {
         self.inferred = try container.decodeIfPresent(Bool.self, forKey: .inferred)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["kind"] = .string("blocked")
         fields["byId"] = .int(Int64(self.byId))
@@ -2242,7 +2242,7 @@ public enum NodeVisibility: Codable, Equatable, Sendable {
         }
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         switch self {
         case .hidden(let value):
             return value.jsonValue
@@ -2295,7 +2295,7 @@ public struct HitPathM: Codable, Equatable, Sendable {
         self.coords = try container.decode([Double].self, forKey: .coords)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "verb": .string("M"),
             "coords": .array(self.coords.map { item in .double(item) }),
@@ -2345,7 +2345,7 @@ public struct HitPathL: Codable, Equatable, Sendable {
         self.coords = try container.decode([Double].self, forKey: .coords)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "verb": .string("L"),
             "coords": .array(self.coords.map { item in .double(item) }),
@@ -2395,7 +2395,7 @@ public struct HitPathQ: Codable, Equatable, Sendable {
         self.coords = try container.decode([Double].self, forKey: .coords)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "verb": .string("Q"),
             "coords": .array(self.coords.map { item in .double(item) }),
@@ -2445,7 +2445,7 @@ public struct HitPathC: Codable, Equatable, Sendable {
         self.coords = try container.decode([Double].self, forKey: .coords)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "verb": .string("C"),
             "coords": .array(self.coords.map { item in .double(item) }),
@@ -2495,7 +2495,7 @@ public struct HitPathZ: Codable, Equatable, Sendable {
         self.coords = try container.decode([Double].self, forKey: .coords)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "verb": .string("Z"),
             "coords": .array(self.coords.map { item in .double(item) }),
@@ -2564,7 +2564,7 @@ public enum HitPathElement: Codable, Equatable, Sendable {
         }
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         switch self {
         case .m(let value):
             return value.jsonValue
@@ -2610,7 +2610,7 @@ public struct HitPath: Codable, Equatable, Sendable {
         self.elements = elements
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "clip": self.clip.jsonValue,
             "evenOdd": .bool(self.evenOdd),
@@ -2649,7 +2649,7 @@ public struct TouchGeometry: Codable, Equatable, Sendable {
         self.clipsChildren = clipsChildren
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         if let value = self.clip { fields["clip"] = value.jsonValue }
         if let value = self.blockerIds { fields["blockerIds"] = .array(value.map { item in .int(Int64(item)) }) }
@@ -2697,7 +2697,7 @@ public struct TouchWindow: Codable, Equatable, Sendable {
         self.touchable = touchable
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "displayId": .int(Int64(self.displayId)),
             "touchable": .bool(self.touchable),
@@ -2731,7 +2731,7 @@ public struct FlutterNodeInfo: Codable, Equatable, Sendable {
         self.clipRect = clipRect
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         if let value = self.local { fields["local"] = .bool(value) }
         if let value = self.platformViewId { fields["platformViewId"] = .int(value) }
@@ -2814,7 +2814,7 @@ public struct IosNodeInfo: Codable, Equatable, Sendable {
         self.placeholder = placeholder
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         if let value = self.windowLevel { fields["windowLevel"] = .double(value) }
         if let value = self.sceneId { fields["sceneId"] = .string(value) }
@@ -2945,7 +2945,7 @@ public struct GestureTap: Codable, Equatable, Sendable {
         self.count = try container.decode(Int.self, forKey: .count)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("tap"),
             "count": .int(Int64(self.count)),
@@ -2995,7 +2995,7 @@ public struct GestureLongPress: Codable, Equatable, Sendable {
         self.maximumDistance = try container.decode(Double.self, forKey: .maximumDistance)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("longPress"),
             "seconds": .double(self.seconds),
@@ -3043,7 +3043,7 @@ public struct GestureDrag: Codable, Equatable, Sendable {
         self.minimumDistance = try container.decode(Double.self, forKey: .minimumDistance)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("drag"),
             "minimumDistance": .double(self.minimumDistance),
@@ -3088,7 +3088,7 @@ public struct GestureExclusive: Codable, Equatable, Sendable {
         self.children = try container.decode([GestureTree].self, forKey: .children)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("exclusive"),
             "children": .array(self.children.map { item in item.jsonValue }),
@@ -3138,7 +3138,7 @@ public struct GestureSequence: Codable, Equatable, Sendable {
         self.children = try container.decode([GestureTree].self, forKey: .children)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("sequence"),
             "children": .array(self.children.map { item in item.jsonValue }),
@@ -3188,7 +3188,7 @@ public struct GestureSimultaneous: Codable, Equatable, Sendable {
         self.children = try container.decode([GestureTree].self, forKey: .children)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("simultaneous"),
             "children": .array(self.children.map { item in item.jsonValue }),
@@ -3238,7 +3238,7 @@ public struct GesturePinch: Codable, Equatable, Sendable {
         self.minimumScaleDelta = try container.decode(Double.self, forKey: .minimumScaleDelta)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("pinch"),
             "minimumScaleDelta": .double(self.minimumScaleDelta),
@@ -3283,7 +3283,7 @@ public struct GestureRotate: Codable, Equatable, Sendable {
         self.minimumAngleDelta = try container.decode(Double.self, forKey: .minimumAngleDelta)
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("rotate"),
             "minimumAngleDelta": .double(self.minimumAngleDelta),
@@ -3322,7 +3322,7 @@ public struct GesturePhysicalButtonPress: Codable, Equatable, Sendable {
         self.kind = decoded_kind
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("physicalButtonPress"),
         ])
@@ -3358,7 +3358,7 @@ public struct GestureUnknown: Codable, Equatable, Sendable {
         self.kind = decoded_kind
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "kind": .string("unknown"),
         ])
@@ -3444,7 +3444,7 @@ public enum GestureTree: Codable, Equatable, Sendable {
         }
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         switch self {
         case .tap(let value):
             return value.jsonValue
@@ -3501,7 +3501,7 @@ public enum GesturePriority: String, Codable, Equatable, Sendable, CaseIterable 
     case simultaneous
     case unknown
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct GestureBinding: Codable, Equatable, Sendable {
@@ -3519,7 +3519,7 @@ public struct GestureBinding: Codable, Equatable, Sendable {
         self.tree = tree
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["priority"] = self.priority.jsonValue
         if let value = self.mask { fields["mask"] = .int(value) }
@@ -3545,14 +3545,14 @@ public enum OcclusionCoverage: String, Codable, Equatable, Sendable, CaseIterabl
     case full
     case path
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public enum OcclusionSource: String, Codable, Equatable, Sendable, CaseIterable {
     case windowHitTest
     case swiftuiStack
 
-    public var jsonValue: JsonValue { .string(rawValue) }
+    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
 public struct OcclusionBlocker: Codable, Equatable, Sendable {
@@ -3576,7 +3576,7 @@ public struct OcclusionBlocker: Codable, Equatable, Sendable {
         self.inferred = inferred
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["byId"] = .int(Int64(self.byId))
         fields["byName"] = .string(self.byName)
@@ -3626,7 +3626,7 @@ public struct OcclusionEvidence: Codable, Equatable, Sendable {
         self.blockers = blockers
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "coverage": self.coverage.jsonValue,
             "tested": self.tested.jsonValue,
@@ -3739,7 +3739,7 @@ public struct RawNode: Codable, Equatable, Sendable {
         self.children = children
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["id"] = .int(Int64(self.id))
         fields["className"] = .string(self.className)
@@ -3887,7 +3887,7 @@ public struct PageNode: Codable, Equatable, Sendable {
         self.children = children
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["id"] = .int(Int64(self.id))
         fields["className"] = .string(self.className)
@@ -3936,7 +3936,7 @@ public struct UiGetTreeParams: Codable, Equatable, Sendable {
         self.targetIds = targetIds
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         if let value = self.includeHidden { fields["includeHidden"] = .bool(value) }
         if let value = self.afterInput { fields["afterInput"] = .bool(value) }
@@ -3966,7 +3966,7 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
         self.truncated = truncated
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["screen"] = self.screen.jsonValue
         if let value = self.maxLocalId { fields["maxLocalId"] = .int(Int64(value)) }
@@ -4002,6 +4002,10 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
 }
 
 public extension UiLocateResult {
+    func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }
+}
+
+public extension UiGetTreeResult {
     func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }
 }
 

@@ -2,7 +2,7 @@ package io.github.mimichunterz.mobileuse.protocol
 
 import java.nio.charset.StandardCharsets
 
-public class JsonStreamWriter internal constructor(
+internal class JsonStreamWriter internal constructor(
     initialCapacity: Int = 65536,
     private val checkCancelled: (() -> Unit)? = null,
 ) {

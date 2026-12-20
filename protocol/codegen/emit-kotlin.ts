@@ -207,24 +207,45 @@ export function emitKotlin(
     "",
   ];
 
+  const evalJsonTypes = new Set(constants.evalJsonTypes);
+  const toJsonVis = (name: string) => (evalJsonTypes.has(name) ? "public" : "internal");
+
   for (const def of defs) {
     switch (def.kind) {
       case "stringEnum":
-        lines.push(...emitStringEnum(def), "");
+        lines.push(...emitStringEnum(def, toJsonVis(def.name)), "");
         break;
       case "object":
-        lines.push(...emitObject(def, superInterfaces.get(def.name) ?? [], streamable), "");
+        lines.push(
+          ...emitObject(def, superInterfaces.get(def.name) ?? [], toJsonVis(def.name)),
+          "",
+        );
         break;
       case "discriminatedUnion":
         lines.push(
-          ...emitDiscriminatedUnion(def, superInterfaces.get(def.name) ?? [], streamable),
+          ...emitDiscriminatedUnion(
+            def,
+            superInterfaces.get(def.name) ?? [],
+            streamable,
+            toJsonVis(def.name),
+          ),
           "",
         );
         break;
       case "shapeUnion":
-        lines.push(...emitShapeUnion(def, superInterfaces.get(def.name) ?? []), "");
+        lines.push(
+          ...emitShapeUnion(def, superInterfaces.get(def.name) ?? [], toJsonVis(def.name)),
+          "",
+        );
         break;
     }
+  }
+
+  for (const name of constants.responses) {
+    lines.push(
+      `public fun ${name}.asResponse(id: String): RpcSuccessResponse = RpcSuccessResponse(id, toJson())`,
+      "",
+    );
   }
 
   for (const { method, params } of constants.events) {
@@ -275,7 +296,7 @@ export function emitKotlin(
 
   if (rpcSuccessEnvelope) {
     lines.push(
-      "public fun encodeRpcSuccessResponse(",
+      "internal fun encodeRpcSuccessResponse(",
       "    id: String,",
       "    capacity: Int = 65536,",
       "    checkCancelled: (() -> Unit)? = null,",
@@ -296,7 +317,7 @@ export function emitKotlin(
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
-function emitStringEnum(def: StringEnumDef): string[] {
+function emitStringEnum(def: StringEnumDef, toJsonVis: string): string[] {
   const lines: string[] = [];
   lines.push(`public enum class ${def.name}(public val wireValue: String) {`);
   def.values.forEach((v, idx) => {
@@ -304,10 +325,10 @@ function emitStringEnum(def: StringEnumDef): string[] {
     lines.push(`    ${toEnumIdentifier(v)}("${v}")${suffix}`);
   });
   lines.push("");
-  lines.push("    public fun toJson(): JsonValue = JsonString(wireValue)");
+  lines.push(`    ${toJsonVis} fun toJson(): JsonValue = JsonString(wireValue)`);
   lines.push("");
   lines.push("    public companion object {");
-  lines.push(`        public fun fromJson(value: JsonValue): ${def.name} {`);
+  lines.push(`        internal fun fromJson(value: JsonValue): ${def.name} {`);
   lines.push(`            val raw = JsonCodec.asString(value, "${def.name}")`);
   lines.push("            return entries.firstOrNull { it.wireValue == raw }");
   lines.push(`                ?: throw ProtocolDecodeException("Unknown ${def.name}: $raw")`);
@@ -317,11 +338,9 @@ function emitStringEnum(def: StringEnumDef): string[] {
   return lines;
 }
 
-function emitObject(def: ObjectPlan, parents: string[], streamable: ReadonlySet<string>): string[] {
+function emitObject(def: ObjectPlan, parents: string[], toJsonVis: string): string[] {
   const { nonLiteralFields, literalFields } = def;
   const superClause = parents.length > 0 ? ` : ${parents.join(", ")}` : "";
-  const overrideToJson = parents.length > 0 ? "override " : "";
-  const overrideWriteJson = parents.some((p) => streamable.has(p)) ? "override " : "";
   const lines: string[] = [];
 
   if (nonLiteralFields.length === 0) {
@@ -330,16 +349,16 @@ function emitObject(def: ObjectPlan, parents: string[], streamable: ReadonlySet<
     for (const lf of literalFields) {
       lines.push(`    public val ${lf.name}: String get() = "${lf.literalString}"`);
     }
-    lines.push(`    public ${overrideToJson}fun toJson(): JsonObject = JsonObject(mapOf(`);
+    lines.push(`    ${toJsonVis} fun toJson(): JsonObject = JsonObject(mapOf(`);
     for (const lf of literalFields) {
       lines.push(`        "${lf.name}" to JsonString("${lf.literalString}"),`);
     }
     lines.push("    ))");
     if (def.stream) {
-      lines.push(...emitObjectStreamWrite(def.stream, overrideWriteJson));
+      lines.push(...emitObjectStreamWrite(def.stream));
     }
     lines.push("");
-    lines.push(`    public fun fromJson(value: JsonValue): ${def.name} {`);
+    lines.push(`    internal fun fromJson(value: JsonValue): ${def.name} {`);
     lines.push(`        val obj = JsonCodec.asObject(value, "${def.name}")`);
     for (const lf of literalFields) {
       const actual = `actual${lf.name.charAt(0).toUpperCase()}${lf.name.slice(1)}`;
@@ -372,7 +391,7 @@ function emitObject(def: ObjectPlan, parents: string[], streamable: ReadonlySet<
     lines.push(`    public val ${kotlinIdent(lf.name)}: String = "${lf.literalString}"`);
   }
 
-  lines.push(`    public ${overrideToJson}fun toJson(): JsonObject {`);
+  lines.push(`    ${toJsonVis} fun toJson(): JsonObject {`);
   lines.push("        val map = LinkedHashMap<String, JsonValue>()");
   for (const f of def.fields) {
     if (f.literalString !== undefined) {
@@ -388,11 +407,11 @@ function emitObject(def: ObjectPlan, parents: string[], streamable: ReadonlySet<
   lines.push("        return JsonObject(map)");
   lines.push("    }");
   if (def.stream) {
-    lines.push(...emitObjectStreamWrite(def.stream, overrideWriteJson));
+    lines.push(...emitObjectStreamWrite(def.stream));
   }
   lines.push("");
   lines.push("    public companion object {");
-  lines.push(`        public fun fromJson(value: JsonValue): ${def.name} {`);
+  lines.push(`        internal fun fromJson(value: JsonValue): ${def.name} {`);
   lines.push(`            val obj = JsonCodec.asObject(value, "${def.name}")`);
   for (const lf of literalFields) {
     const actual = `actual${lf.name.charAt(0).toUpperCase()}${lf.name.slice(1)}`;
@@ -493,10 +512,9 @@ function emitKotlinWriteValue(
   }
 }
 
-function emitObjectStreamWrite(plan: StreamPlan, overridePrefix: string): string[] {
-  const visibility = plan.headerOnly ? "internal" : "public";
+function emitObjectStreamWrite(plan: StreamPlan): string[] {
   const name = plan.headerOnly ? "writeJsonHeader" : "writeJson";
-  const lines = ["", `    ${visibility} ${overridePrefix}fun ${name}(writer: JsonStreamWriter) {`];
+  const lines = ["", `    internal fun ${name}(writer: JsonStreamWriter) {`];
   if (plan.opening !== "inline") lines.push("        writer.byte(0x7B)");
   if (plan.opening === "trackFirst") lines.push("        var first = true");
   for (const field of plan.fields) {
@@ -528,19 +546,13 @@ function emitDiscriminatedUnion(
   def: DiscriminatedUnionDef,
   parents: string[],
   streamable: ReadonlySet<string>,
+  toJsonVis: string,
 ): string[] {
   const superClause = parents.length > 0 ? ` : ${parents.join(", ")}` : "";
   const lines: string[] = [];
   lines.push(`public sealed interface ${def.name}${superClause} {`);
-  if (parents.length === 0) {
-    lines.push("    public fun toJson(): JsonObject");
-  }
-  if (streamable.has(def.name) && !parents.some((p) => streamable.has(p))) {
-    lines.push("    public fun writeJson(writer: JsonStreamWriter)");
-  }
-  lines.push("");
   lines.push("    public companion object {");
-  lines.push(`        public fun fromJson(value: JsonValue): ${def.name} {`);
+  lines.push(`        internal fun fromJson(value: JsonValue): ${def.name} {`);
   lines.push(`            val obj = JsonCodec.asObject(value, "${def.name}")`);
   lines.push(
     `            return when (val tag = JsonCodec.asString(obj.require("${def.discriminator}", "${def.name}"), "${def.name}.${def.discriminator}")) {`,
@@ -555,19 +567,31 @@ function emitDiscriminatedUnion(
   lines.push("        }");
   lines.push("    }");
   lines.push("}");
+  lines.push("");
+  lines.push(`${toJsonVis} fun ${def.name}.toJson(): JsonObject = when (this) {`);
+  for (const v of def.variants) {
+    lines.push(`    is ${v.memberName} -> toJson()`);
+  }
+  lines.push("}");
+  if (streamable.has(def.name)) {
+    lines.push("");
+    lines.push(`internal fun ${def.name}.writeJson(writer: JsonStreamWriter) {`);
+    lines.push("    when (this) {");
+    for (const v of def.variants) {
+      lines.push(`        is ${v.memberName} -> writeJson(writer)`);
+    }
+    lines.push("    }");
+    lines.push("}");
+  }
   return lines;
 }
 
-function emitShapeUnion(def: ShapeUnionPlan, parents: string[]): string[] {
+function emitShapeUnion(def: ShapeUnionPlan, parents: string[], toJsonVis: string): string[] {
   const superClause = parents.length > 0 ? ` : ${parents.join(", ")}` : "";
   const lines: string[] = [];
   lines.push(`public sealed interface ${def.name}${superClause} {`);
-  if (parents.length === 0) {
-    lines.push("    public fun toJson(): JsonObject");
-  }
-  lines.push("");
   lines.push("    public companion object {");
-  lines.push(`        public fun fromJson(value: JsonValue): ${def.name} {`);
+  lines.push(`        internal fun fromJson(value: JsonValue): ${def.name} {`);
   lines.push(`            val obj = JsonCodec.asObject(value, "${def.name}")`);
   lines.push("            val keys = obj.entries.keys");
   lines.push("            return when {");
@@ -581,6 +605,12 @@ function emitShapeUnion(def: ShapeUnionPlan, parents: string[]): string[] {
   lines.push("            }");
   lines.push("        }");
   lines.push("    }");
+  lines.push("}");
+  lines.push("");
+  lines.push(`${toJsonVis} fun ${def.name}.toJson(): JsonObject = when (this) {`);
+  for (const v of def.variants) {
+    lines.push(`    is ${v.memberName} -> toJson()`);
+  }
   lines.push("}");
   return lines;
 }

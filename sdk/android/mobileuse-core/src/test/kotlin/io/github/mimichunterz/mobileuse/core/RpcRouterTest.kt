@@ -1,19 +1,21 @@
 package io.github.mimichunterz.mobileuse.core
 
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
-import io.github.mimichunterz.mobileuse.protocol.JsonCodec
+import io.github.mimichunterz.mobileuse.protocol.JsonArray
+import io.github.mimichunterz.mobileuse.protocol.JsonBool
 import io.github.mimichunterz.mobileuse.protocol.JsonNumber
 import io.github.mimichunterz.mobileuse.protocol.JsonString
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
+import io.github.mimichunterz.mobileuse.protocol.RpcCodec
 import io.github.mimichunterz.mobileuse.protocol.RpcErrorResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcRequest
-import io.github.mimichunterz.mobileuse.protocol.RpcResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
 import io.github.mimichunterz.mobileuse.protocol.ScreenInfo
 import io.github.mimichunterz.mobileuse.protocol.ScreenUnit
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
+import io.github.mimichunterz.mobileuse.protocol.asResponse
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -39,9 +41,10 @@ class RpcRouterTest {
         override val methods: List<String> = listOf("run")
 
         override suspend fun handle(
+            requestId: String,
             method: String,
             params: Map<String, JsonValue>,
-        ): JsonValue = onHandle(method, params)
+        ): RpcSuccessResponse = RpcSuccessResponse(requestId, onHandle(method, params))
     }
 
     @Test
@@ -49,24 +52,29 @@ class RpcRouterTest {
         val router = RpcRouter()
         val entered = CompletableDeferred<Unit>()
         val resume = CompletableDeferred<Unit>()
-        val firstParams = UiGetTreeParams(includeHidden = true).toJson().entries
+        val firstParams = mapOf("includeHidden" to JsonBool(true))
         router.register(object : MobileUseModule {
             override val name = ProtocolMethods.UI_MODULE
             override val version = 1
             override val methods = listOf(ProtocolMethods.UI_GET_TREE_METHOD)
 
-            override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue {
+            override suspend fun handle(
+                requestId: String,
+                method: String,
+                params: Map<String, JsonValue>,
+            ): RpcSuccessResponse {
                 ensureRequestActive(currentCallerActive())
                 if (params == firstParams) {
                     entered.complete(Unit)
                     resume.await()
                 }
-                val (options, registry) = currentTreeCapture()
-                check(options.toJson().entries == params)
+                val (options, _) = currentTreeCapture()
+                val expected = if (params == firstParams) UiGetTreeParams(includeHidden = true) else UiGetTreeParams()
+                check(options == expected)
                 return UiGetTreeResult(
                     screen = ScreenInfo(100, 200, ScreenUnit.PX, 1.0, 0),
                     roots = emptyList(),
-                ).toJson()
+                ).asResponse(requestId)
             }
         }, testContext())
 
@@ -76,7 +84,7 @@ class RpcRouterTest {
         try {
             entered.await()
             val encoded = router.dispatchEncoded(RpcRequest("second", method))
-            assertIs<RpcSuccessResponse>(RpcResponse.fromJson(JsonCodec.parse(encoded.decodeToString())))
+            assertIs<RpcSuccessResponse>(RpcCodec.decode(encoded))
         } finally {
             resume.complete(Unit)
         }
@@ -95,16 +103,20 @@ class RpcRouterTest {
             override val version = 1
             override val methods = listOf(ProtocolMethods.UI_GET_TREE_METHOD, ProtocolMethods.UI_LOCATE_METHOD)
 
-            override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue {
+            override suspend fun handle(
+                requestId: String,
+                method: String,
+                params: Map<String, JsonValue>,
+            ): RpcSuccessResponse {
                 if (method == ProtocolMethods.UI_LOCATE_METHOD) {
                     val registry = currentNodeRegistry()
                     registry.requireKnown(1)
                     check(registry.resolve(1) === original)
-                    return JsonNumber.of(registry.maxIssuedId)
+                    return RpcSuccessResponse(requestId, JsonNumber.of(registry.maxIssuedId))
                 }
                 val (options, registry) = currentTreeCapture()
                 val id = registry.idFor(original)
-                if (options.includeHidden == null) return JsonNumber.of(id)
+                if (options.includeHidden == null) return RpcSuccessResponse(requestId, JsonNumber.of(id))
                 registry.idFor(added)
                 if (options.includeHidden == true) {
                     began.complete(Unit)
@@ -115,7 +127,8 @@ class RpcRouterTest {
         }, testContext())
 
         val method = ProtocolMethods.UI_GET_TREE
-        fun request(id: String, hidden: Boolean) = RpcRequest(id, method, UiGetTreeParams(includeHidden = hidden).toJson().entries)
+        fun request(id: String, hidden: Boolean) =
+            RpcRequest(id, method, mapOf("includeHidden" to JsonBool(hidden)))
         suspend fun lookup() = router.dispatch(RpcRequest("read", ProtocolMethods.UI_LOCATE))
         assertEquals(ErrorCode.STALE_REF, assertIs<RpcErrorResponse>(lookup()).error.code)
         assertEquals(JsonNumber.of(1), assertIs<RpcSuccessResponse>(router.dispatch(RpcRequest("first", method))).result)
@@ -129,7 +142,9 @@ class RpcRouterTest {
         cancelled.join()
         assertEquals(JsonNumber.of(1), assertIs<RpcSuccessResponse>(lookup()).result)
         for (invalid in listOf(emptyList(), listOf(0), listOf(-1))) {
-            val result = router.dispatch(RpcRequest("invalid", method, UiGetTreeParams(targetIds = invalid).toJson().entries))
+            val result = router.dispatch(
+                RpcRequest("invalid", method, mapOf("targetIds" to JsonArray(invalid.map(JsonNumber::of)))),
+            )
             assertEquals(ErrorCode.INVALID_ARGS, assertIs<RpcErrorResponse>(result).error.code)
         }
         router.detachAll()

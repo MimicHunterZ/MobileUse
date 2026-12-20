@@ -157,19 +157,22 @@ export function emitSwift(
     "",
   ];
 
+  const evalJsonTypes = new Set(constants.evalJsonTypes);
+  const jsonVis = (name: string) => (evalJsonTypes.has(name) ? "public" : "internal");
+
   for (const def of defs) {
     switch (def.kind) {
       case "stringEnum":
-        lines.push(...emitStringEnum(def), "");
+        lines.push(...emitStringEnum(def, jsonVis(def.name)), "");
         break;
       case "object":
-        lines.push(...emitObject(def), "");
+        lines.push(...emitObject(def, jsonVis(def.name)), "");
         break;
       case "discriminatedUnion":
-        lines.push(...emitDiscriminatedUnion(def, streamable.has(def.name)), "");
+        lines.push(...emitDiscriminatedUnion(def, streamable.has(def.name), jsonVis(def.name)), "");
         break;
       case "shapeUnion":
-        lines.push(...emitShapeUnion(def), "");
+        lines.push(...emitShapeUnion(def, jsonVis(def.name)), "");
         break;
     }
   }
@@ -279,7 +282,7 @@ export function emitSwift(
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
-function emitStringEnum(def: StringEnumDef): string[] {
+function emitStringEnum(def: StringEnumDef, jsonVis: string): string[] {
   const lines: string[] = [];
   lines.push(`public enum ${def.name}: String, Codable, Equatable, Sendable, CaseIterable {`);
   for (const v of def.values) {
@@ -291,7 +294,7 @@ function emitStringEnum(def: StringEnumDef): string[] {
     }
   }
   lines.push("");
-  lines.push("    public var jsonValue: JsonValue { .string(rawValue) }");
+  lines.push(`    ${jsonVis} var jsonValue: JsonValue { .string(rawValue) }`);
   lines.push("}");
   return lines;
 }
@@ -321,13 +324,13 @@ function swiftJsonValueExpr(expr: string, type: FieldType, depth = 0): string {
   }
 }
 
-function emitObjectJsonValue(def: ObjectPlan): string[] {
+function emitObjectJsonValue(def: ObjectPlan, jsonVis: string): string[] {
   if (def.fields.length === 0) {
-    return ["", "    public var jsonValue: JsonValue { .object([:]) }"];
+    return ["", `    ${jsonVis} var jsonValue: JsonValue { .object([:]) }`];
   }
   const hasOptional = def.fields.some((f) => f.optional);
   if (!hasOptional) {
-    const lines = ["", "    public var jsonValue: JsonValue {", "        .object(["];
+    const lines = ["", `    ${jsonVis} var jsonValue: JsonValue {`, "        .object(["];
     for (const f of def.fields) {
       const value =
         f.literalString !== undefined
@@ -341,7 +344,7 @@ function emitObjectJsonValue(def: ObjectPlan): string[] {
   }
   const lines = [
     "",
-    "    public var jsonValue: JsonValue {",
+    `    ${jsonVis} var jsonValue: JsonValue {`,
     "        var fields: [String: JsonValue] = [:]",
   ];
   for (const f of def.fields) {
@@ -362,7 +365,7 @@ function emitObjectJsonValue(def: ObjectPlan): string[] {
   return lines;
 }
 
-function emitObject(def: ObjectPlan): string[] {
+function emitObject(def: ObjectPlan, jsonVis: string): string[] {
   const { nonLiteralFields, literalFields } = def;
   const lines: string[] = [];
 
@@ -444,7 +447,7 @@ function emitObject(def: ObjectPlan): string[] {
     lines.push("    }");
   }
 
-  lines.push(...emitObjectJsonValue(def));
+  lines.push(...emitObjectJsonValue(def, jsonVis));
 
   if (def.stream) {
     lines.push(...emitObjectStreamWrite(def.stream));
@@ -528,7 +531,11 @@ function emitObjectStreamWrite(plan: StreamPlan): string[] {
   return lines;
 }
 
-function emitDiscriminatedUnion(def: DiscriminatedUnionDef, streamable: boolean): string[] {
+function emitDiscriminatedUnion(
+  def: DiscriminatedUnionDef,
+  streamable: boolean,
+  jsonVis: string,
+): string[] {
   const lines: string[] = [];
   lines.push(`public enum ${def.name}: Codable, Equatable, Sendable {`);
   for (const v of def.variants) {
@@ -570,7 +577,7 @@ function emitDiscriminatedUnion(def: DiscriminatedUnionDef, streamable: boolean)
   lines.push("        }");
   lines.push("    }");
   lines.push("");
-  lines.push("    public var jsonValue: JsonValue {");
+  lines.push(`    ${jsonVis} var jsonValue: JsonValue {`);
   lines.push("        switch self {");
   for (const v of def.variants) {
     const caseName = toSwiftEnumCase(v.tagValue);
@@ -595,7 +602,7 @@ function emitDiscriminatedUnion(def: DiscriminatedUnionDef, streamable: boolean)
   return lines;
 }
 
-function emitShapeUnion(def: ShapeUnionPlan): string[] {
+function emitShapeUnion(def: ShapeUnionPlan, jsonVis: string): string[] {
   const lines: string[] = [];
   lines.push(`public enum ${def.name}: Codable, Equatable, Sendable {`);
   for (const v of def.variants) {
@@ -644,7 +651,7 @@ function emitShapeUnion(def: ShapeUnionPlan): string[] {
   lines.push("        }");
   lines.push("    }");
   lines.push("");
-  lines.push("    public var jsonValue: JsonValue {");
+  lines.push(`    ${jsonVis} var jsonValue: JsonValue {`);
   lines.push("        switch self {");
   for (const v of def.variants) {
     const caseName = toSwiftCaseFromMember(def.name, v.memberName);

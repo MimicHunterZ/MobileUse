@@ -7,17 +7,16 @@ import io.github.mimichunterz.mobileuse.protocol.FlutterNodeInfo
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
-import io.github.mimichunterz.mobileuse.protocol.JsonArray
-import io.github.mimichunterz.mobileuse.protocol.JsonBool
-import io.github.mimichunterz.mobileuse.protocol.JsonCodec
-import io.github.mimichunterz.mobileuse.protocol.JsonNumber
-import io.github.mimichunterz.mobileuse.protocol.JsonObject
-import io.github.mimichunterz.mobileuse.protocol.JsonString
+import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
+import io.github.mimichunterz.mobileuse.protocol.NodeVisibility
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityBlocked
+import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
+import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityOffscreen
 import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.Rect
+import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -28,8 +27,97 @@ class FlutterChannelTest {
 
     private fun elements(vararg ids: Int) = FlutterElementTable("isolates/1", 0, ids.toList(), emptyList())
 
-    private fun payload(node: JsonObject, sources: FlutterSourceTable, elements: FlutterElementTable) = JsonCodec.stringify(
-        JsonObject(mapOf("nodes" to JsonArray(listOf(node)), "sources" to sources.toJson(), "elements" to elements.toJson())),
+    private fun encodeJson(value: Any?): String = when (value) {
+        null -> "null"
+        is Boolean, is Number -> value.toString()
+        is String -> buildString {
+            append('"')
+            for (ch in value) {
+                when (ch) {
+                    '"' -> append("\\\"")
+                    '\\' -> append("\\\\")
+                    else -> append(ch)
+                }
+            }
+            append('"')
+        }
+        is List<*> -> value.joinToString(",", "[", "]", transform = ::encodeJson)
+        is Map<*, *> -> value.entries.joinToString(",", "{", "}") { (k, v) -> "${encodeJson(k.toString())}:${encodeJson(v)}" }
+        else -> error("Unsupported test JSON value: $value")
+    }
+
+    private fun rectMap(rect: Rect) = mapOf("x" to rect.x, "y" to rect.y, "width" to rect.width, "height" to rect.height)
+
+    private fun visibilityMap(visibility: NodeVisibility): Map<String, Any?> = when (visibility) {
+        NodeVisibilityHidden -> mapOf("kind" to "hidden")
+        is NodeVisibilityOffscreen -> buildMap {
+            put("kind", "offscreen")
+            visibility.direction?.let { put("direction", it.wireValue) }
+        }
+        is NodeVisibilityBlocked -> buildMap {
+            put("kind", "blocked")
+            put("byId", visibility.byId)
+            put("byName", visibility.byName)
+            visibility.inferred?.let { put("inferred", it) }
+        }
+    }
+
+    private fun nodeMap(node: RawNode): Map<String, Any?> = buildMap {
+        put("id", node.id)
+        put("className", node.className)
+        put("simpleName", node.simpleName)
+        node.role?.let { put("role", it) }
+        node.text?.let { put("text", it) }
+        node.label?.let { put("label", it) }
+        node.hint?.let { put("hint", it) }
+        node.value?.let { put("value", it) }
+        node.testId?.let { put("testId", it) }
+        put("bounds", rectMap(node.bounds))
+        put("state", buildMap {
+            put("enabled", node.state.enabled)
+            node.state.checked?.let { put("checked", it) }
+            node.state.selected?.let { put("selected", it) }
+            node.state.focused?.let { put("focused", it) }
+            node.state.scrollable?.let { put("scrollable", it) }
+        })
+        node.visibility?.let { put("visibility", visibilityMap(it)) }
+        put("actions", node.actions.map { it.wireValue })
+        put("origin", node.origin)
+        node.flutter?.let { f ->
+            put("flutter", buildMap {
+                f.local?.let { put("local", it) }
+                f.platformViewId?.let { put("platformViewId", it) }
+                f.noBox?.let { put("noBox", it) }
+                f.clipRect?.let { put("clipRect", rectMap(it)) }
+            })
+        }
+        node.touch?.let { t ->
+            put("touch", buildMap {
+                t.clip?.let { put("clip", rectMap(it)) }
+                t.blockerIds?.let { put("blockerIds", it) }
+                t.clipsChildren?.let { put("clipsChildren", it) }
+            })
+        }
+        node.children?.let { put("children", it.map(::nodeMap)) }
+    }
+
+    private fun payload(node: Map<String, Any?>, sources: FlutterSourceTable, elements: FlutterElementTable) = encodeJson(
+        mapOf(
+            "nodes" to listOf(node),
+            "sources" to mapOf(
+                "files" to sources.files,
+                "sites" to sources.sites.map {
+                    mapOf("fileIndex" to it.fileIndex, "line" to it.line, "column" to it.column, "call" to it.call, "local" to it.local)
+                },
+                "byNode" to sources.byNode,
+            ),
+            "elements" to mapOf(
+                "isolateId" to elements.isolateId,
+                "viewId" to elements.viewId,
+                "byNode" to elements.byNode,
+                "retained" to elements.retained,
+            ),
+        ),
     )
 
     private val root = RawNode(
@@ -54,7 +142,7 @@ class FlutterChannelTest {
         )
         val blocker = root.copy(id = 3, className = "flutter.AbsorbPointer", simpleName = "AbsorbPointer")
         val tree = root.copy(children = listOf(target, blocker))
-        val json = payload(tree.toJson(), disabled, elements(9, 5, 1))
+        val json = payload(nodeMap(tree), disabled, elements(9, 5, 1))
         val snapshot = decodeTree(json) {}
         assertEquals(tree, snapshot.roots.single())
         assertEquals(LocationUnavailable("Flutter widget creation tracking is disabled"), snapshot.sources.locate(1) {})
@@ -69,7 +157,7 @@ class FlutterChannelTest {
             listOf(1, 1, 2, 2),
         )
         val elements = elements(100, 80, 70, 60)
-        val snapshot = decodeTree(payload(tree.toJson(), table, elements)) {}
+        val snapshot = decodeTree(payload(nodeMap(tree), table, elements)) {}
         assertEquals(
             FlutterLocation(listOf(
                 FlutterCallSite("framework.dart", 20, 9, "InkWell", false, 0),
@@ -79,13 +167,13 @@ class FlutterChannelTest {
             snapshot.sources.locate(4) {},
         )
         for (ids in listOf(listOf(1), listOf(1, 2, 3, 4), listOf(1, -1, 0, 0))) {
-            assertFailsWith<ProtocolDecodeException> { decodeTree(payload(tree.toJson(), table.copy(byNode = ids), elements)) {} }
+            assertFailsWith<ProtocolDecodeException> { decodeTree(payload(nodeMap(tree), table.copy(byNode = ids), elements)) {} }
         }
     }
 
     @Test
     fun `element keys follow identities across reorder and separate isolates and views`() {
-        val tree = root.copy(children = listOf(root.copy(id = 2), root.copy(id = 3))).toJson()
+        val tree = nodeMap(root.copy(children = listOf(root.copy(id = 2), root.copy(id = 3))))
         fun read(table: FlutterElementTable) = decodeTree(payload(tree, disabled, table)) {}
         val original = read(elements(10, 20, 30))
         val moved = read(elements(10, 30, 20).copy(retained = listOf(40)))
@@ -102,7 +190,7 @@ class FlutterChannelTest {
 
     @Test
     fun `decodeTree rejects ambiguous and incomplete element tables`() {
-        val tree = root.copy(children = listOf(root.copy(id = 2))).toJson()
+        val tree = nodeMap(root.copy(children = listOf(root.copy(id = 2))))
         for (table in listOf(
             elements(1), elements(1, 2, 3), elements(1, 1), elements(0, 2),
             elements(1, 2).copy(isolateId = ""), elements(1, 2).copy(viewId = -1),
@@ -114,8 +202,7 @@ class FlutterChannelTest {
 
     @Test
     fun `channel decoding preserves every nested node field before coordinate conversion`() {
-        val node = JsonCodec.parse(
-            """
+        val childJson = """
             {
               "id":2, "className":"flutter.Text", "simpleName":"Text", "origin":"flutter",
               "role":"button", "text":"A", "label":"B", "hint":"C", "value":"D", "testId":"E",
@@ -124,31 +211,54 @@ class FlutterChannelTest {
               "flutter":{"local":true,"platformViewId":0,"noBox":false,"clipRect":{"x":1,"y":2,"width":3,"height":4}},
               "touch":{"blockerIds":[1]}
             }
-            """.trimIndent(),
-        ) as JsonObject
-        val tree = root.toJson().entries + ("children" to JsonArray(listOf(node)))
-        val snapshot = decodeTree(payload(JsonObject(tree), disabled, elements(9, 5))) {}
-        assertEquals(tree, snapshot.roots.single().toJson().entries)
+        """.trimIndent()
+        val rootJson = encodeJson(nodeMap(root)).dropLast(1) + ""","children":[$childJson]}"""
+        val json = """{"nodes":[$rootJson],"sources":{"files":[],"sites":[],"byNode":[]},"elements":{"isolateId":"isolates/1","viewId":0,"byNode":[9,5],"retained":[]}}"""
+        val snapshot = decodeTree(json) {}
+        val expected = root.copy(
+            children = listOf(
+                RawNode(
+                    id = 2,
+                    className = "flutter.Text",
+                    simpleName = "Text",
+                    role = "button",
+                    text = "A",
+                    label = "B",
+                    hint = "C",
+                    value = "D",
+                    testId = "E",
+                    bounds = Rect(0.25, 2.0, 3.0, 4.0),
+                    state = NodeState(enabled = true, checked = false),
+                    visibility = NodeVisibilityHidden,
+                    actions = listOf(NodeActionKind.CLICK, NodeActionKind.LONG_CLICK),
+                    origin = "flutter",
+                    flutter = FlutterNodeInfo(
+                        local = true,
+                        platformViewId = 0,
+                        noBox = false,
+                        clipRect = Rect(1.0, 2.0, 3.0, 4.0),
+                    ),
+                    touch = TouchGeometry(blockerIds = listOf(1)),
+                ),
+            ),
+        )
+        assertEquals(expected, snapshot.roots.single())
     }
 
     @Test
     fun `decodeTree rejects invalid field types and visibility variants`() {
-        val fields = root.toJson().entries
+        val fields = nodeMap(root)
         val invalidFields = listOf(
-            "id" to JsonNumber.of(1.9),
-            "visibility" to JsonObject(
-                NodeVisibilityBlocked(2, "Overlay").toJson().entries + ("byId" to JsonNumber.of(2.5)),
-            ),
-            "visibility" to JsonObject(
-                mapOf("kind" to JsonString("offscreen"), "direction" to JsonString("diagonal")),
-            ),
-            "state" to JsonObject(mapOf("enabled" to JsonBool(true), "focused" to JsonNumber.of(1))),
-            "text" to JsonBool(false),
-            "ext" to JsonObject(emptyMap()),
-            "parentId" to JsonNumber.of(1),
+            "id" to 1.9,
+            "visibility" to (visibilityMap(NodeVisibilityBlocked(2, "Overlay")) + ("byId" to 2.5)),
+            "visibility" to mapOf("kind" to "offscreen", "direction" to "diagonal"),
+            "state" to mapOf("enabled" to true, "focused" to 1),
+            "text" to false,
+            "ext" to emptyMap<String, Any?>(),
+            "parentId" to 1,
         )
         for ((key, value) in invalidFields) {
-            val node = JsonObject(fields + (key to value))
+            val node = fields + (key to value)
             val json = payload(node, disabled, elements(1))
             assertFailsWith<ProtocolDecodeException>("$key=$value") { decodeTree(json) {} }
         }

@@ -12,7 +12,6 @@ import io.github.mimichunterz.mobileuse.protocol.RpcError
 import io.github.mimichunterz.mobileuse.protocol.RpcErrorResponse
 import io.github.mimichunterz.mobileuse.protocol.RpcRequest
 import io.github.mimichunterz.mobileuse.protocol.RpcResponse
-import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -201,7 +200,7 @@ class RpcRouter {
             prepared = direct.prepare(request, currentPerformanceContext()),
             onError = { it },
         ) { module, methodName, params ->
-            RpcSuccessResponse(id = request.id, result = module.handle(methodName, params))
+            module.handle(request.id, methodName, params)
         }
 
     suspend fun dispatchEncoded(request: RpcRequest): ByteArray =
@@ -214,9 +213,7 @@ class RpcRouter {
             onError = RpcCodec::encode,
         ) { module, methodName, params ->
             module.handleStream(request.id, methodName, params)
-                ?: RpcCodec.encode(
-                    RpcSuccessResponse(id = request.id, result = module.handle(methodName, params)),
-                )
+                ?: RpcCodec.encode(module.handle(request.id, methodName, params))
         }
 
     private suspend fun <T> execute(
@@ -274,7 +271,7 @@ class RpcRouter {
     }
 
     private fun mapError(t: Throwable): RpcError = when (t) {
-        is MobileUseException -> RpcError(code = t.code, message = t.message, data = t.data?.toJson()?.entries)
+        is MobileUseException -> RpcCodec.error(t.code, t.message, t.data)
         is TimeoutCancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request timed out")
         is CancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request cancelled")
         else -> RpcError(code = ErrorCode.INTERNAL, message = t.message ?: t::class.java.simpleName)

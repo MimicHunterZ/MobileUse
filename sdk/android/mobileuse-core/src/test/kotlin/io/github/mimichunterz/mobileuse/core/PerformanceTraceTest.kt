@@ -4,6 +4,7 @@ import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.JsonNumber
 import io.github.mimichunterz.mobileuse.protocol.JsonValue
 import io.github.mimichunterz.mobileuse.protocol.RpcRequest
+import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.test.Test
@@ -351,11 +352,15 @@ class PerformanceTraceTest {
                     override val version: Int = 1
                     override val methods: List<String> = listOf("ok", "fail", "slow", "timeout", "expired", "lateCancel")
 
-                    override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue {
+                    override suspend fun handle(
+                        requestId: String,
+                        method: String,
+                        params: Map<String, JsonValue>,
+                    ): RpcSuccessResponse {
                         val perf = currentPerformanceContext()
                         perf?.addDecodeNs(50L)
                         return when (method) {
-                            "ok" -> JsonNumber.of(1)
+                            "ok" -> RpcSuccessResponse(requestId, JsonNumber.of(1))
                             "fail" -> throw MobileUseException(ErrorCode.NOT_FOUND, "missing")
                             "expired" -> throw MobileUseException(ErrorCode.TIMEOUT, "Capture expired")
                             "slow" -> {
@@ -369,9 +374,9 @@ class PerformanceTraceTest {
                             }
                             "timeout" -> {
                                 delay(5_000)
-                                JsonNumber.of(0)
+                                RpcSuccessResponse(requestId, JsonNumber.of(0))
                             }
-                            "lateCancel" -> JsonNumber.of(2)
+                            "lateCancel" -> RpcSuccessResponse(requestId, JsonNumber.of(2))
                             else -> error("unexpected")
                         }
                     }
@@ -532,8 +537,11 @@ class PerformanceTraceTest {
                     override val name: String = "probe"
                     override val version: Int = 1
                     override val methods: List<String> = listOf("ok")
-                    override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue =
-                        JsonNumber.of(1)
+                    override suspend fun handle(
+                        requestId: String,
+                        method: String,
+                        params: Map<String, JsonValue>,
+                    ): RpcSuccessResponse = RpcSuccessResponse(requestId, JsonNumber.of(1))
                 },
                 testContext(),
             )

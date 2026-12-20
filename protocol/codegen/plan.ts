@@ -19,6 +19,7 @@ export interface ProtocolConstants {
   iosEvalWorkerThreadName: string;
   methods: Record<string, string>;
   responses: string[];
+  evalJsonTypes: string[];
   events: { method: string; params: string }[];
   flutter: {
     snapshot: string;

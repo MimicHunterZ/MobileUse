@@ -64,7 +64,7 @@ data class JsonObject(val entries: Map<String, JsonValue>) : JsonValue {
 
 class ProtocolDecodeException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
-object JsonCodec {
+internal object JsonCodec {
     fun parse(input: String): JsonValue {
         val parser = Parser(input)
         val value = parser.parseValue()

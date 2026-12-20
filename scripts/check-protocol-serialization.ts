@@ -21,6 +21,7 @@ const ios = "sdk/ios/Sources";
 const flutter = "sdk/flutter/mobileuse_flutter";
 const core = android("core");
 const session = `${ios}/MobileUseCore/SimulatorSession.swift`;
+const treeResponse = `${ios}/MobileUseCore/TreeResponse.swift`;
 const router = `${core}/RpcRouter.kt`;
 const transport = `${core}/LocalSocketTransport.kt`;
 const spi = new Set([`${core}/NodeSpi.kt`, `${ios}/MobileUseCore/NodeSpi.swift`]);
@@ -69,7 +70,7 @@ function allowed(file: string, name: string) {
       )
     );
   if (envelopes.test(name)) return rpcFiles.has(file);
-  return (file === router || file === modules) && (name === "JsonValue" || name === "toJson");
+  return (file === router || file === modules) && name === "JsonValue";
 }
 
 function forwardsMetadata(node: Node): boolean {
@@ -92,51 +93,100 @@ function forwardsMetadata(node: Node): boolean {
   return false;
 }
 
+function hasLiteralMapKey(node: Node): boolean {
+  return node
+    .descendantsOfType(["dictionary_literal", "infix_expression", "call_expression"])
+    .some((entry) => {
+      if (entry.type === "dictionary_literal")
+        return entry
+          .childrenForFieldName("key")
+          .some((key) => key?.type.endsWith("string_literal"));
+      if (entry.type === "infix_expression")
+        return (
+          entry.firstNamedChild?.type === "string_literal" && entry.namedChild(1)?.text === "to"
+        );
+      return /(?:^|\.)put\s*\(\s*"/.test(entry.text);
+    });
+}
+
+function hasLiteralSubscriptWrite(assignment: Node): boolean {
+  const target = assignment.childForFieldName("target") ?? assignment.firstNamedChild;
+  if (target?.type !== "directly_assignable_expression") return false;
+  return (
+    target
+      .descendantsOfType("indexing_suffix")
+      .some((suffix) => suffix.descendantsOfType("string_literal").length > 0) ||
+    target
+      .descendantsOfType("call_expression")
+      .some((call) =>
+        call
+          .descendantsOfType("value_argument")
+          .some((arg) => arg.childForFieldName("value")?.type.endsWith("string_literal")),
+      )
+  );
+}
+
+function hasTypedJsonLiteralMap(declaration: Node): boolean {
+  if (!declaration.descendantsOfType("type_identifier").some((id) => id.text === "JsonValue"))
+    return false;
+  return hasLiteralMapKey(declaration);
+}
+
 function checkCall(node: Node, file: string): boolean {
   const callee = node.firstNamedChild?.text.replaceAll(/\s|`/g, "") ?? "";
   if (/(?:^|\.)Rpc(?:Request|Event)(?:\.init)?$/.test(callee)) return true;
-  if (/(?:^|\.)RpcSuccessResponse(?:\.init)?$/.test(callee))
-    return file !== router || !/result\s*=\s*module\.handle\([^()]*\)\s*,?\s*\)$/.test(node.text);
-  if (
-    (evalEncoders.has(file) || rpcCodecs.has(file)) &&
-    /^(?:JsonObject|(?:JsonValue)?\.object)$/.test(callee)
-  ) {
-    return node
-      .descendantsOfType(["dictionary_literal", "infix_expression", "call_expression"])
-      .some((entry) => {
-        if (entry.type === "dictionary_literal")
-          return entry
-            .childrenForFieldName("key")
-            .some((key) => key?.type.endsWith("string_literal"));
-        if (entry.type === "infix_expression")
-          return (
-            entry.firstNamedChild?.type === "string_literal" && entry.namedChild(1)?.text === "to"
-          );
-        return /(?:^|\.)put\s*\(\s*"/.test(entry.text);
-      });
+  if (/(?:^|\.)RpcSuccessResponse(?:\.init)?$/.test(callee)) return !rpcCodecs.has(file);
+  if (evalEncoders.has(file) || rpcCodecs.has(file)) {
+    if (/^(?:JsonObject|(?:JsonValue)?\.object)$/.test(callee) && hasLiteralMapKey(node))
+      return true;
+    const args = node.lastNamedChild?.firstNamedChild;
+    if (args?.type === "value_arguments") {
+      if (
+        /(?:^|\.)put$/.test(callee) &&
+        args.namedChild(0)?.firstNamedChild?.type === "string_literal"
+      )
+        return true;
+      if (
+        /(?:^|\.)updateValue$/.test(callee) &&
+        args.namedChildren.some(
+          (arg) =>
+            arg?.childForFieldName("name")?.text === "forKey" &&
+            arg.childForFieldName("value")?.type.endsWith("string_literal"),
+        )
+      )
+        return true;
+    }
   }
-  if (callee === ".object")
-    return !evalEncoders.has(file) && file !== `${ios}/MobileUseCore/NodeRegistry.swift`;
+  if (callee === ".object") {
+    const isVirtualKeyLocal =
+      file === `${ios}/MobileUseCore/NodeRegistry.swift` &&
+      node.parent?.type === "value_argument" &&
+      node.parent.childForFieldName("name")?.text === "local";
+    return !evalEncoders.has(file) && !isVirtualKeyLocal;
+  }
   if (/\.(?:raw|byte)$/.test(callee)) return true;
   const args = node.lastNamedChild?.firstNamedChild;
   if (args?.type !== "value_arguments") return false;
   if (/(?:^|\.)RpcError(?:\.init)?$/.test(callee) && args.namedChildCount > 2)
-    return (
-      file !== router ||
-      args.namedChild(2)?.text.replaceAll(/\s/g, "") !== "data=t.data?.toJson()?.entries"
-    );
+    return !rpcCodecs.has(file);
   if (
     callee === ".init" &&
     args.namedChildren.some((arg) => /^(?:method|params|result|data)\s*:/.test(arg?.text ?? ""))
   )
     return true;
   if (file.endsWith(".kt") && /(?:^|\.)(?:RawNode|copy)$/.test(callee) && extIndex >= 0) {
-    if (args.namedChildCount > extIndex)
-      return args.namedChildren
-        .slice(0, extIndex + 1)
-        .every((arg) => !arg?.children.some((child) => child?.text === "="));
+    const extArg = args.namedChildCount > extIndex ? args.namedChild(extIndex) : null;
+    if (extArg && !extArg.children.some((child) => child?.text === "=")) return true;
   }
   return false;
+}
+
+function dartCallMethodName(argPart: Node): string | undefined {
+  const holder = argPart.parent?.type === "selector" ? argPart.parent : argPart;
+  const prev = holder.previousNamedSibling;
+  if (!prev) return undefined;
+  if (prev.type === "identifier") return prev.text;
+  return prev.descendantsOfType("identifier").at(-1)?.text;
 }
 
 function dartViolations(root: Node, report: (node: Node) => void) {
@@ -147,7 +197,26 @@ function dartViolations(root: Node, report: (node: Node) => void) {
     "assignment_expression",
     "cascade_section",
     "set_or_map_literal",
+    "argument_part",
   ])) {
+    if (node.type === "argument_part") {
+      const method = dartCallMethodName(node);
+      if (method === "putIfAbsent" || method === "update" || method === "MapEntry") {
+        const key = node.firstNamedChild?.namedChild(0)?.firstNamedChild;
+        if (key?.type === "string_literal" && channelFields.has(key.text.slice(1, -1)))
+          report(node);
+      } else if (method === "addAll") {
+        const hasChannelKey = node.descendantsOfType("set_or_map_literal").some((literal) =>
+          literal.namedChildren.some((child) => {
+            if (child?.type !== "pair") return false;
+            const key = child.childForFieldName("key");
+            return key?.type === "string_literal" && channelFields.has(key.text.slice(1, -1));
+          }),
+        );
+        if (hasChannelKey) report(node);
+      }
+      continue;
+    }
     if (node.type === "set_or_map_literal") {
       const keys = new Set(
         node.namedChildren.flatMap((child) => {
@@ -218,7 +287,19 @@ export function checkSerialization(parser: Parser, file: string, source: string)
       "simple_identifier",
       "type_identifier",
       "call_expression",
+      "assignment",
+      "property_declaration",
     ])) {
+      if (node.type === "assignment") {
+        if ((evalEncoders.has(file) || rpcCodecs.has(file)) && hasLiteralSubscriptWrite(node))
+          report(node);
+        continue;
+      }
+      if (node.type === "property_declaration") {
+        if ((evalEncoders.has(file) || rpcCodecs.has(file)) && hasTypedJsonLiteralMap(node))
+          report(node);
+        continue;
+      }
       if (node.type === "call_expression") {
         if (checkCall(node, file)) report(node);
         continue;
@@ -238,6 +319,8 @@ export function checkSerialization(parser: Parser, file: string, source: string)
       )
         report(node);
       if (name === "RpcCodec" && !rpcFiles.has(file) && !rpcCodecs.has(file)) report(node);
+      if (name === "RpcFrame" && file !== session && file !== treeResponse && !rpcCodecs.has(file))
+        report(node);
       if (name === "handleStream" && file !== router && file !== modules) report(node);
       if ((rawJson.test(name) || envelopes.test(name)) && !allowed(file, name)) report(node);
     }

@@ -193,10 +193,13 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
 
 export const SDK_RESPONSE_SCHEMAS = [
   UiLocateResultSchema,
+  UiGetTreeResultSchema,
   IosEvalReleaseResultSchema,
   IosEvalResolveResultSchema,
   EvalValueSchema,
 ];
+
+export const SDK_EVAL_JSON_SCHEMAS = [EvalHandleSchema, EvalValueSummarySchema];
 
 export const SDK_OUTBOUND_EVENTS = {
   SESSION_HELLO: SessionHelloParamsSchema,

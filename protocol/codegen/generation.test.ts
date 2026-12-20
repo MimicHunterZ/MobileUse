@@ -23,6 +23,7 @@ const constants = {
   methods: {},
   events: [],
   responses: [],
+  evalJsonTypes: [],
   flutter: FlutterChannel,
 };
 
@@ -45,7 +46,7 @@ it("writes the first comma only if the nullable leading field was emitted", () =
 
   expect(swift).toContain("label: String? = nil");
   expect(swift).toContain("container.decodeIfPresent(String.self, forKey: .label)");
-  expect(swift).toContain(`public var jsonValue: JsonValue {
+  expect(swift).toContain(`internal var jsonValue: JsonValue {
         var fields: [String: JsonValue] = [:]
         if let value = self.label { fields["label"] = .string(value) }
         fields["kind"] = .string("示例")
@@ -72,4 +73,21 @@ it("handles an object whose only field can be omitted without a separator flag",
       /writer\.byte\(0x7B\)[\s\S]*writer\.bool\(value\)[\s\S]*writer\.byte\(0x7D\)/,
     );
   }
+});
+
+it("keeps toJson/fromJson/writeJson/jsonValue internal except for explicit eval types", () => {
+  const plan = buildGenerationPlan(buildIR([sample]), ["Sample"]);
+  const restrictedKt = emitKotlin(plan, constants);
+  const restrictedSwift = emitSwift(plan, constants);
+  expect(restrictedKt).toContain("internal fun toJson(): JsonObject");
+  expect(restrictedKt).toContain("internal fun fromJson(value: JsonValue): Sample");
+  expect(restrictedKt).toContain("internal fun writeJson(writer: JsonStreamWriter)");
+  expect(restrictedSwift).toContain("internal var jsonValue: JsonValue");
+
+  const evalConstants = { ...constants, evalJsonTypes: ["Sample"] };
+  expect(emitKotlin(plan, evalConstants)).toContain("public fun toJson(): JsonObject");
+  expect(emitKotlin(plan, evalConstants)).toContain(
+    "internal fun fromJson(value: JsonValue): Sample",
+  );
+  expect(emitSwift(plan, evalConstants)).toContain("public var jsonValue: JsonValue");
 });

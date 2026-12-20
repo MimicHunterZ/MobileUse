@@ -5,6 +5,16 @@ object RpcCodec {
 
     fun encode(message: RpcMessage): ByteArray = JsonCodec.stringify(message.toJson()).encodeToByteArray()
 
+    fun encodeTree(
+        id: String,
+        tree: UiGetTreeResult,
+        capacity: Int,
+        checkCancelled: (() -> Unit)?,
+    ): ByteArray = encodeRpcSuccessResponse(id, capacity, checkCancelled, tree)
+
+    fun error(code: ErrorCode, message: String, data: EvalErrorData?): RpcError =
+        RpcError(code = code, message = message, data = data?.toJson()?.entries)
+
     fun ping(event: RpcEvent): PingParams = PingParams.fromJson(JsonObject(event.params.orEmpty()))
 
     fun rejection(event: RpcEvent): SessionRejectParams = SessionRejectParams.fromJson(JsonObject(event.params.orEmpty()))

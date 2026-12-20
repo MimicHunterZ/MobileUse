@@ -1,6 +1,9 @@
 import { afterAll, expect, it } from "vitest";
+import { RawNodeSchema } from "../protocol/schema/index.ts";
 import { checkSerialization } from "./check-protocol-serialization.ts";
 import { createParser } from "./native-parser.ts";
+
+const extIndex = Object.keys(RawNodeSchema.properties).indexOf("ext");
 
 const swift = await createParser("swift");
 const kotlin = await createParser("kotlin");
@@ -74,6 +77,28 @@ it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and co
       'let data = JsonValue.object(["handle": .string(id)])',
     ),
   ).not.toHaveLength(0);
+  for (const code of [
+    'func encode() -> JsonValue { var fields: [String: JsonValue] = [:]; fields["handle"] = .string(id); return .object(fields) }',
+    'func encode() -> JsonValue { var fields: [String: JsonValue] = [:]; fields.updateValue(.string(id), forKey: "handle"); return .object(fields) }',
+    'func encode() -> JsonValue { let fields: [String: JsonValue] = ["handle": .string(id)]; return .object(fields) }',
+  ])
+    expect(
+      checkSerialization(swift, "sdk/ios/Sources/MobileUseCore/EvalEncoder.swift", code),
+      code,
+    ).not.toHaveLength(0);
+  for (const code of [
+    'fun encode(): JsonObject { val fields = mutableMapOf<String, JsonValue>(); fields["handle"] = JsonString(id); return JsonObject(fields) }',
+    'fun encode(): JsonObject { val fields = mutableMapOf<String, JsonValue>(); fields.put("handle", JsonString(id)); return JsonObject(fields) }',
+    'fun encode(): JsonObject { val fields: Map<String, JsonValue> = mapOf("handle" to JsonString(id)); return JsonObject(fields) }',
+  ])
+    expect(
+      checkSerialization(
+        kotlin,
+        "sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalEncoder.kt",
+        code,
+      ),
+      code,
+    ).not.toHaveLength(0);
   expect(
     checkSerialization(
       kotlin,
@@ -114,6 +139,13 @@ it("rejects the previous Compose provider and indirect extension writes", () => 
     'fun build() = node.ext?.get("clipRect")',
     "import io.github.mimichunterz.mobileuse.protocol.JsonObject as ObjectBuilder",
     'fun write() { writer.byte(0x7B); writer.string("id"); writer.byte(0x3A) }',
+    `val node = RawNode(${Array(extIndex).fill("x").join(", ")}, extMap)`,
+    `val node = RawNode(id = 1, ${Array(extIndex - 1)
+      .fill("x")
+      .join(", ")}, extMap)`,
+    `val updated = node.copy(id = 1, ${Array(extIndex - 1)
+      .fill("x")
+      .join(", ")}, extMap)`,
   ])
     expect(checkSerialization(kotlin, "ComposeProvider.kt", code), code).not.toHaveLength(0);
   for (const code of [
@@ -162,6 +194,31 @@ it("keeps RPC envelopes and manual encoding out of transport and capture code", 
   expect(
     checkSerialization(swift, "Model.swift", "struct Payload: Decodable { let nodes: [RawNode] }"),
   ).not.toHaveLength(0);
+  for (const code of [
+    "func read(_ data: Data) throws { _ = try RpcFrame.decode(data) }",
+    "func send(_ tree: UiGetTreeResult) throws { _ = try RpcFrame(id: id, tree: tree, capacity: 64) }",
+  ])
+    expect(checkSerialization(swift, "UIKitSnapshot.swift", code), code).not.toHaveLength(0);
+  expect(
+    checkSerialization(
+      swift,
+      `${swiftCore}/NodeRegistry.swift`,
+      'func encode() -> JsonValue { .object(["id": .int(1)]) }',
+    ),
+  ).not.toHaveLength(0);
+  expect(
+    checkSerialization(
+      swift,
+      `${swiftCore}/NodeRegistry.swift`,
+      "let k = VirtualKey(local: .object(ObjectIdentifier(child)))",
+    ),
+  ).toEqual([]);
+  expect(
+    checkSerialization(kotlin, `${core}/RpcRouter.kt`, "val data = value.toJson()"),
+  ).not.toHaveLength(0);
+  expect(
+    checkSerialization(kotlin, `${core}/Module.kt`, "val data = value.toJson()"),
+  ).not.toHaveLength(0);
 });
 
 it("rejects direct Dart encoders, raw maps on generated nodes and untyped channel callbacks", () => {
@@ -169,7 +226,11 @@ it("rejects direct Dart encoders, raw maps on generated nodes and untyped channe
     "void build() { node['ext'] = {}; }",
     "void build() { node.json['ext'] = {'badgeType': 'a'}; }",
     "void build() { node.json..['touch'] = 'invalid'; }",
-    "void build() { node.json.putIfAbsent('touch', () => {}); }",
+    "void build() { fields.putIfAbsent('touch', () => {}); }",
+    "void build() { fields..putIfAbsent('touch', () => {}); }",
+    "void build() { fields.update('touch', (_) => {}); }",
+    "void build() { fields.addAll({'blockerIds': ids}); }",
+    "void build() { fields.addEntries([MapEntry('touch', {})]); }",
     "String encode() => jsonEncode(data);",
     "Map<String, Object> collect() => {'files': files, 'sites': sites, 'byNode': ids};",
     "String encode() => '{\"nodes\":[]}';",

@@ -10,10 +10,11 @@ import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.RpcCodec
+import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
 import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
-import io.github.mimichunterz.mobileuse.protocol.encodeRpcSuccessResponse
+import io.github.mimichunterz.mobileuse.protocol.asResponse
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 
@@ -45,9 +46,10 @@ interface MobileUseModule {
     fun onDetach() {}
 
     suspend fun handle(
+        requestId: String,
         method: String,
         params: Map<String, JsonValue>,
-    ): JsonValue
+    ): RpcSuccessResponse
 
     suspend fun handleStream(
         requestId: String,
@@ -64,10 +66,14 @@ abstract class UiRpcModule : MobileUseModule {
     protected abstract suspend fun locate(query: UiLocateParams): UiLocateResult
     protected abstract suspend fun getTree(callerActive: () -> Boolean, perfCtx: PerformanceContext?): UiGetTreeResult
 
-    final override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue =
+    final override suspend fun handle(
+        requestId: String,
+        method: String,
+        params: Map<String, JsonValue>,
+    ): RpcSuccessResponse =
         when (method) {
-            ProtocolMethods.UI_LOCATE_METHOD -> locate(decodeLocateParams(params)).toJson()
-            GET_TREE -> getTree(currentCallerActive(), currentPerformanceContext()).toJson()
+            ProtocolMethods.UI_LOCATE_METHOD -> locate(decodeLocateParams(params)).asResponse(requestId)
+            GET_TREE -> getTree(currentCallerActive(), currentPerformanceContext()).asResponse(requestId)
             else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported ui method: $method")
         }
 
@@ -83,11 +89,11 @@ abstract class UiRpcModule : MobileUseModule {
         val estimated = currentNodeRegistry().currentSize.toLong() * 280L
         val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()
         val encodeStart = if (perfCtx != null) System.nanoTime() else 0L
-        val bytes = encodeRpcSuccessResponse(
+        val bytes = RpcCodec.encodeTree(
             id = requestId,
+            tree = tree,
             capacity = capacity,
             checkCancelled = { ensureRequestActive(callerActive) },
-            result = tree,
         )
         if (perfCtx != null) {
             perfCtx.recordEncode(
@@ -117,12 +123,16 @@ abstract class EvalRpcModule : MobileUseModule {
 
     protected abstract suspend fun evaluate(query: AndroidEvalParams): EvalValue
 
-    final override suspend fun handle(method: String, params: Map<String, JsonValue>): JsonValue {
+    final override suspend fun handle(
+        requestId: String,
+        method: String,
+        params: Map<String, JsonValue>,
+    ): RpcSuccessResponse {
         val query = try {
             RpcCodec.eval(params)
         } catch (_: ProtocolDecodeException) {
             throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval request", EvalErrorData(EvalExecution.NOT_STARTED))
         }
-        return evaluate(query).toJson()
+        return evaluate(query).asResponse(requestId)
     }
 }

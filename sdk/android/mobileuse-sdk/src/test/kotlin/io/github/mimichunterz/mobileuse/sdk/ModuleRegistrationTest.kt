@@ -21,7 +21,7 @@ class ModuleRegistrationTest {
         assertEquals(setOf(ProtocolMethods.UI_GET_TREE, ProtocolMethods.UI_LOCATE), module.methods.map { "${module.name}.$it" }.toSet())
 
         assertEquals(ErrorCode.UNSUPPORTED, assertFailsWith<MobileUseException> {
-            module.handle("unregistered", emptyMap())
+            module.handle("1", "unregistered", emptyMap())
         }.code)
         assertNull(module.handleStream("2", "unregistered", emptyMap()))
 
@@ -29,7 +29,7 @@ class ModuleRegistrationTest {
         launch {
             coroutineContext.cancel()
             assertEquals(ErrorCode.TIMEOUT, assertFailsWith<MobileUseException> {
-                module.handle(method, emptyMap())
+                module.handle("1", method, emptyMap())
             }.code)
             assertEquals(ErrorCode.TIMEOUT, assertFailsWith<MobileUseException> {
                 module.handleStream("1", method, emptyMap())
