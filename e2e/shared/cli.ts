@@ -11,12 +11,24 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { resolveMusePaths } from "@mimichunterz/mobileuse-mused/client";
+import type { InputUi } from "@mimichunterz/mobileuse-protocol";
 import { checkSnapshot } from "@mimichunterz/mobileuse-snapshot-test";
 import { parse } from "yaml";
 
 export const ROOT = resolve(import.meta.dirname, "../..");
 export const CLI = join(ROOT, "packages/cli/dist/bin.mjs");
 export type Muse = ReturnType<typeof createMuse>;
+
+export function parseMuseJson(stdout: string, args: string[]) {
+  const body = JSON.parse(stdout);
+  if (!body.ok) return { body };
+  if (args[0] === "tree" || args[0] === "find") {
+    return { body, snapshot: checkSnapshot(body.data, args) };
+  }
+  const ui: InputUi | undefined = body.data.ui;
+  if (!ui || ui.kind === "unavailable") return { body };
+  return { body, snapshot: checkSnapshot(ui, args) };
+}
 
 function treeFormat(args: string[]) {
   const index = args.indexOf("--format");
@@ -84,11 +96,9 @@ export function createMuse({
       if (treeFormat(args) === "yaml") checkSnapshot(parse(result.stdout), args);
       return result.stdout;
     }
-    const body = JSON.parse(result.stdout);
+    const { body } = parseMuseJson(result.stdout, args);
     assert.equal(body.ok, code === 0, result.stdout);
-    if (!body.ok) return body.error;
-    if (args[0] === "tree" || args[0] === "find") checkSnapshot(body.data, args);
-    return body.data;
+    return body.ok ? body.data : body.error;
   }
 
   return Object.assign((...args: string[]) => invoke(0, args), {

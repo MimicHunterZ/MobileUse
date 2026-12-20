@@ -61,7 +61,6 @@ export function checkedDiff(receipt: Json, previous: Json) {
   assert.equal(ui.kind, "diff", JSON.stringify(ui));
   assert.equal(ui.baseSnapshotId, previous.snapshotId);
   refreshed(previous, ui);
-  saved(ui);
   return ui;
 }
 export function helperPid(muse: Muse, device: string) {

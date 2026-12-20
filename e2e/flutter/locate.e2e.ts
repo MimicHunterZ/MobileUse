@@ -1,7 +1,7 @@
 import { SdkMethod, validateCompleteTree } from "@mimichunterz/mobileuse-protocol";
 import type { RpcConnection } from "@mimichunterz/mobileuse-rpc";
-import { checkSnapshot } from "@mimichunterz/mobileuse-snapshot-test";
 import { afterAll, expect, it } from "vitest";
+import { parseMuseJson } from "../shared/cli.ts";
 import { shell } from "./build.ts";
 import {
   app,
@@ -29,8 +29,7 @@ it("uses references from find before a global tree and preserves the last displa
   const result = await captureFlutterTree((timeout) =>
     muse.raw(...args, "--timeout", `${timeout}ms`),
   );
-  const found = JSON.parse(result).data;
-  checkSnapshot(found, args);
+  const found = parseMuseJson(result, args).body.data;
   expect(found.matches).toHaveLength(1);
   const ref = found.matches[0].ref;
   const subtree = muse("tree", ref, "--format", "json", ...target);

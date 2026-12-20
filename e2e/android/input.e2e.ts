@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { expect, it } from "vitest";
+import { assert, expect, it } from "vitest";
 import {
   APP_ID,
   adb,
@@ -173,25 +173,30 @@ it("returns the full UI on the first action after find and a diff on the next ac
   await launch([], ".debug.ReferenceTapActivity");
   const first = museJson("find", "First", "--exact").body.data;
   const target = first.matches[0].ref;
-  const initial = museJson("tap", target).body.data;
+  const { body, snapshot } = museJson("tap", target);
+  const initial = body.data;
   expect(initial).toMatchObject({
     delivery: "sent",
     target,
     ui: { kind: "full", text: expect.stringContaining("Calls First") },
   });
   expect(initial.ui.snapshotId).not.toBe(first.snapshotId);
-  const saved = JSON.parse(readFileSync(initial.ui.snapshotPath, "utf8"));
-  expect(saved.snapshotId).toBe(initial.ui.snapshotId);
+  assert.isDefined(snapshot);
   const log = requireNode(
-    flatten(saved.tree).find((node) => node.text === "Calls First"),
+    flatten(snapshot.tree).find((node) => node.text === "Calls First"),
     "first call",
   );
   const second = museJson("find", "Second", "--exact").body.data.matches[0].ref;
-  expect(museJson("tap", second).body.data.ui).toMatchObject({
+  const next = museJson("tap", second);
+  expect(next.body.data.ui).toMatchObject({
     kind: "diff",
     baseSnapshotId: initial.ui.snapshotId,
     changed: { [`@${log.id}`]: { text: "Calls First Second" } },
   });
+  assert.isDefined(next.snapshot);
+  expect(flatten(next.snapshot.tree).find((node) => node.id === log.id)?.text).toBe(
+    "Calls First Second",
+  );
   expect(flatten(fullSnapshot().tree).map((n) => n.text)).toContain("Calls First Second");
 });
 

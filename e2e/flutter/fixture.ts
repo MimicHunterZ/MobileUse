@@ -106,7 +106,6 @@ export function checkDiff({ ui, ...receipt }: InputResult) {
   expect(receipt).not.toHaveProperty("snapshotId");
   if (ui?.kind !== "diff") throw new Error(`Expected a post-input diff, got ${JSON.stringify(ui)}`);
   expect(ui.snapshotId).not.toBe(ui.baseSnapshotId);
-  expect(JSON.parse(readFileSync(ui.snapshotPath, "utf8")).snapshotId).toBe(ui.snapshotId);
   return receipt;
 }
 

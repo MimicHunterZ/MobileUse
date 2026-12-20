@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { text } from "node:stream/consumers";
-import { checkSnapshot } from "@mimichunterz/mobileuse-snapshot-test";
-import type { Muse } from "../shared/cli.ts";
+import { type Muse, parseMuseJson } from "../shared/cli.ts";
 import { device, sim } from "./host.ts";
 export function pair(): [string, string] {
   const second = process.env.MUSE_E2E_SECOND_DEVICE;
@@ -17,9 +16,8 @@ export async function concurrent(muse: Muse, ...args: string[]) {
     text(proc.stderr),
   ]);
   assert.equal(code, 0, stderr + stdout);
-  const body = JSON.parse(stdout);
+  const { body } = parseMuseJson(stdout, args);
   assert(body.ok);
-  if (args[0] === "find") checkSnapshot(body.data, args);
   return body.data;
 }
 

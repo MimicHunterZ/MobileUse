@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import { afterAll, expect } from "vitest";
+import { parseMuseJson } from "../shared/cli.ts";
 import {
   api,
   catalog,
@@ -332,7 +333,7 @@ function background(...args: string[]) {
     },
     async result() {
       await done;
-      return JSON.parse(stdout);
+      return parseMuseJson(stdout, args).body;
     },
   };
 }

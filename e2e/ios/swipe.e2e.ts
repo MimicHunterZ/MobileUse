@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "vitest";
+import { parseMuseJson } from "../shared/cli.ts";
 import {
   checkedDiff,
   dataFile,
@@ -102,7 +103,7 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
         if (action === "disconnect") process.kill(helper, "SIGKILL");
         const body = await stdout;
         if (action === "expiry") {
-          const { data } = JSON.parse(body);
+          const { data } = parseMuseJson(body, args).body;
           assert(data.delivery === "sent" && data.target === scroll());
           baseline = checkedDiff(data, view);
         } else if (action !== "cancel") {

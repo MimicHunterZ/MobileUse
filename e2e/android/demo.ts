@@ -1,9 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
-import { checkSnapshot } from "@mimichunterz/mobileuse-snapshot-test";
 import { afterAll, beforeAll, expect } from "vitest";
-import { createMuse, type Muse, ROOT } from "../shared/cli.ts";
+import { createMuse, type Muse, parseMuseJson, ROOT } from "../shared/cli.ts";
 import { oncePerRun } from "../shared/run.ts";
 import { adb, device, startActivity } from "./device.ts";
 
@@ -29,9 +28,7 @@ export function muse(...args: string[]) {
 export function museJson(...args: string[]) {
   const res = muse(...args);
   if (!res.stdout) throw new Error(`muse ${args.join(" ")} exited ${res.code}: ${res.stderr}`);
-  const body = JSON.parse(res.stdout);
-  if (body.ok && (args[0] === "tree" || args[0] === "find")) checkSnapshot(body.data, args);
-  return { code: res.code, body };
+  return { code: res.code, ...parseMuseJson(res.stdout, args) };
 }
 export function demoApp() {
   return museJson("apps", "-d", device).body.data.apps.find(

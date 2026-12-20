@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   type FindResult,
+  type InputUi,
   isPageContentNode,
   type PageNode,
   type RawNode,
@@ -182,15 +183,16 @@ function hasVisibleDescendantPage(page: PageNode, nodes: Map<number, RawNode>): 
   return false;
 }
 
-export function checkSnapshot(view: YamlView | JsonView | FindResult, args: string[]) {
-  checkSnapshotView(view, args, JSON.parse(readFileSync(view.snapshotPath, "utf8")));
+type SnapshotView = YamlView | JsonView | FindResult | Extract<InputUi, { kind: "full" | "diff" }>;
+type SavedSnapshot = Pick<JsonView, "snapshotId" | "tree" | "pages" | "screen" | "truncated">;
+
+export function checkSnapshot(view: SnapshotView, args: string[]) {
+  const full: SavedSnapshot = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
+  checkSnapshotView(view, args, full);
+  return full;
 }
 
-export function checkSnapshotView(
-  view: YamlView | JsonView | FindResult,
-  args: string[],
-  full: Pick<JsonView, "snapshotId" | "tree" | "pages" | "screen" | "truncated">,
-) {
+export function checkSnapshotView(view: SnapshotView, args: string[], full: SavedSnapshot) {
   assert.equal(full.snapshotId, view.snapshotId);
   assert.equal(full.screen.unit, "px");
   const checked = validateCompleteTree({
@@ -201,6 +203,10 @@ export function checkSnapshotView(
   });
   if (!checked.ok) assert.fail(checked.message);
   const { nodes, pages } = assertSnapshotIntegrity(full);
+  if ("kind" in view) {
+    assert(!("truncated" in full));
+    return;
+  }
   if ("matches" in view) {
     const parents = new Map<number, string>();
     for (const node of nodes.values()) {
