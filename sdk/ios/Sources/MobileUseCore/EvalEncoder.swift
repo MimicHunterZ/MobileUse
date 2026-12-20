@@ -386,9 +386,9 @@ package struct EvalEncoder {
             return encodeDecimalNumber(decimal)
         }
         switch num.objCType.pointee {
-        case 0x66, 0x64: // 'f', 'd'
+        case CChar(UInt8(ascii: "f")), CChar(UInt8(ascii: "d")):
             return encodeDouble(num.doubleValue)
-        case 0x49, 0x4C, 0x51: // 'I', 'L', 'Q'
+        case CChar(UInt8(ascii: "I")), CChar(UInt8(ascii: "L")), CChar(UInt8(ascii: "Q")):
             return encodeUInt64(num.uint64Value)
         default:
             return encodeInt64(num.int64Value)

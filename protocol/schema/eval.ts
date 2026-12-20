@@ -27,6 +27,7 @@ export const EvalTargetSchema = Type.Union(
   ],
   { $id: "EvalTarget" },
 );
+export type EvalTarget = Static<typeof EvalTargetSchema>;
 export const AndroidEvalParamsSchema = Type.Object(
   {
     dex: Type.Array(name, { minItems: 1 }),

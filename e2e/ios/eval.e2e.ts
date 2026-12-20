@@ -166,11 +166,9 @@ return [
   });
   expect(workerOut.value.cycle[0].handle).toMatch(/^obj_[a-f0-9]{32}$/);
 
-  // Verify no snapshot files were created by unbound eval.
   const artifacts = join(cli.home, "artifacts");
   expect(existsSync(artifacts) ? readdirSync(artifacts) : []).toEqual([]);
 
-  // Access pure Swift internal singleton, struct array, and file-private property on main thread.
   const mainState = cli(
     ...evalArgs,
     ...targetFlags,
@@ -204,7 +202,6 @@ return [
   expect(inboxHandle.handle).toMatch(/^obj_[a-f0-9]{32}$/);
   expect(inboxHandle.type).toBe("Host.EvalInbox");
 
-  // Capture UI trees and verify obj_... handle remains valid across snapshots.
   cli("tree", ...targetFlags);
   cli("tree", ...targetFlags);
   expect(
@@ -252,7 +249,6 @@ throw PostWriteError()`;
     { ref: labelRef },
   ]);
 
-  // Detach the UILabel while retaining it on EvalRootController, verify NOT_HITTABLE, then reattach.
   const detachTrace = makeTrace(bundle);
   const { handle: parentHandle } = cli(
     ...evalArgs,
@@ -307,7 +303,6 @@ it("resolves UIViewController pages, UIAccessibilityElement nodes, and NodeAdapt
   const a11yNode = one(nodes.filter((n) => n.testId === "a11y_item" && n.origin === "a11y"));
   const virtualBtn = one(nodes.filter((n) => n.testId === "virtual_btn" && n.origin === "swiftui"));
 
-  // 1. SwiftUI virtual node must return UNSUPPORTED instead of the shared _UIHostingView.
   const virtualTrace = makeTrace(bundle);
   expect(
     cli.error(6, ...evalArgs, ...targetFlags, ref(virtualBtn), virtualTrace.write),
@@ -317,7 +312,6 @@ it("resolves UIViewController pages, UIAccessibilityElement nodes, and NodeAdapt
   });
   expect(virtualTrace.count()).toBe(0);
 
-  // 2. Accessibility element node binds directly to the live UIAccessibilityElement.
   expect(
     cli(
       ...evalArgs,
@@ -327,7 +321,6 @@ it("resolves UIViewController pages, UIAccessibilityElement nodes, and NodeAdapt
     ).value,
   ).toBe("A11y Action");
 
-  // 3. Adapter child node binds directly to the pure Swift EvalTag instance, and rejects after removal.
   expect(cli(...evalArgs, ...targetFlags, ref(tagNode), "(self as? EvalTag)?.label").value).toBe(
     "VIP",
   );
@@ -348,7 +341,6 @@ badge.tags.removeAll()`,
   });
   expect(removedTagTrace.count()).toBe(0);
 
-  // 4. Page ref binds to live UIViewController, and fails after removal from controller hierarchy.
   expect(
     cli(...evalArgs, ...targetFlags, ref(detailPage), "self is EvalDetailController").value,
   ).toBe(true);
@@ -362,7 +354,6 @@ badge.tags.removeAll()`,
   );
   expect(pageTrace.count()).toBe(0);
 
-  // 5. Ephemeral reference object collected by ARC returns STALE_REF.
   const { handle: ephemeralHandle } = cli(
     ...evalArgs,
     ...targetFlags,
@@ -387,7 +378,6 @@ it("rejects compile errors, backgrounded apps, and concurrent debuggers without 
     cli("find", ...targetFlags, "Pending", "--exact").matches,
   ).ref;
 
-  // 1. Compile error fails before any target instruction runs.
   const compileTrace = makeTrace(bundle);
   expect(
     cli.error(
@@ -405,7 +395,6 @@ it("rejects compile errors, backgrounded apps, and concurrent debuggers without 
   });
   expect(compileTrace.count()).toBe(0);
 
-  // 2. Concurrent external debugger holding pid returns DEVICE_BUSY (not_started), then recovers on detach.
   const detachExternal = await attachExternalDebugger(pid);
   try {
     const busyTrace = makeTrace(bundle);
@@ -423,7 +412,6 @@ it("rejects compile errors, backgrounded apps, and concurrent debuggers without 
     "Pending",
   );
 
-  // 3. Backgrounding via HOME causes fast APP_NOT_FOREGROUND (not_started); foregrounding resumes same pid & ref.
   expect(cli("key", "HOME", "-d", device).delivery).toBe("sent");
   await waitApp(cli as Muse, device, bundle, pid, false);
 
@@ -436,7 +424,6 @@ it("rejects compile errors, backgrounded apps, and concurrent debuggers without 
   });
   expect(bgTrace.count()).toBe(0);
 
-  // Bring existing process back to foreground without terminating it.
   sim("launch", device, bundle);
   await waitApp(cli as Muse, device, bundle, pid, true);
   expect(cli(...evalArgs, ...targetFlags, labelRef, "(self as! UILabel).text").value).toBe(

@@ -1,5 +1,6 @@
 import {
   type EvalParams,
+  type EvalTarget,
   type EvalValue,
   IOS_EVAL_WORKER_THREAD_NAME,
   type IosEvalReleaseParams,
@@ -9,8 +10,9 @@ import {
   isIosEvalResolveResult,
   SdkMethod,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
+import type { EvalControl } from "./execute.ts";
 import { DapFailureError, type DapStackFrame, LldbDapClient, resolveLldbDap } from "./lldb-dap.ts";
 import { formatSwiftSnippet, parseSwiftSnippet } from "./swift.ts";
 
@@ -20,16 +22,14 @@ const RELEASE_TIMEOUT_MS = 2000;
 const MOBILEUSE_SDK_SOURCE_RE =
   /\/(?:Sources\/MobileUse(?:Core|Protocol|UIKit|Runtime)?|MobileUseSources|mobileuse_flutter\/Sources)\//;
 
-const SWIFT_COMPILE_ERROR_RE =
-  /(?:^|\n)\s*(?:<EXPR>:\d+:\d+:\s*)?error:|(?:^|\b)(?:cannot find|cannot convert|cannot assign|cannot call|unresolved|use of undeclared|expected\s|type of expression|no exact matches|value of type|missing argument|extra argument|no such module|ambiguous use of|invalid redeclaration|consecutive statements|unterminated string literal|expression failed to parse)/i;
+const SWIFT_EXPR_ERROR_RE =
+  /(?:^|\n)\s*(?:<EXPR>:\d+:\d+:\s*error:|error:\s*<EXPR>:\d+:\d+:|error:\s*expression failed to parse\b)/i;
 
-export interface IosEvalControl {
-  deadline: number;
-  signal: AbortSignal;
-  timeoutError: RpcProtocolError;
-  isCurrentApp: () => boolean;
+const SWIFT_COMPILE_PHRASE_RE =
+  /(?:^|\b)(?:cannot find|cannot convert|cannot assign|cannot call|unresolved|use of undeclared|expected\s|type of expression|no exact matches|value of type|missing argument|extra argument|no such module|ambiguous use of|invalid redeclaration|consecutive statements|unterminated string literal|expression failed to parse)/i;
+
+export interface IosDebuggerHost {
   suspendHeartbeat: () => () => void;
-  onSent: () => void;
   lldbDapPath?: string;
 }
 
@@ -91,8 +91,12 @@ function mapEvaluateFailure(err: unknown): never {
   if (err instanceof RpcProtocolError) throw err;
   if (err instanceof DapFailureError) {
     const msg = err.message;
+    // Match explicit compiler diagnostics before runtime patterns because LLDB echoes source lines.
+    if (SWIFT_EXPR_ERROR_RE.test(msg)) {
+      throw new RpcProtocolError("COMPILE_ERROR", msg, { execution: "not_started" });
+    }
     if (
-      /Expression execution was interrupted|Execution was interrupted|process exited|signal SIG|EXC_/i.test(
+      /Expression execution was interrupted|Execution was interrupted|process exited|signal SIG|EXC_[A-Z_]+/i.test(
         msg,
       )
     ) {
@@ -101,7 +105,7 @@ function mapEvaluateFailure(err: unknown): never {
     if (/timed out/i.test(msg)) {
       throw new RpcProtocolError("TIMEOUT", msg, { execution: "unknown" });
     }
-    if (SWIFT_COMPILE_ERROR_RE.test(msg)) {
+    if (SWIFT_COMPILE_PHRASE_RE.test(msg)) {
       throw new RpcProtocolError("COMPILE_ERROR", msg, { execution: "not_started" });
     }
     throw new RpcProtocolError("INTERNAL", msg, { execution: "unknown" });
@@ -137,22 +141,23 @@ async function readAllMemory(
 
 export async function executeIosEval(
   app: ConnectedApp,
-  target: IosEvalResolveParams["target"],
+  target: EvalTarget,
   params: Pick<EvalParams, "code" | "thread">,
-  control: IosEvalControl,
+  control: EvalControl,
+  host: IosDebuggerHost,
 ): Promise<EvalValue> {
-  const { deadline, signal, timeoutError, isCurrentApp, suspendHeartbeat, onSent, lldbDapPath } =
-    control;
+  const { deadline, signal, timeoutError, isCurrentApp, onSent } = control;
+  const { suspendHeartbeat, lldbDapPath } = host;
   const bound = target.kind !== "unbound";
 
   requireForeground(app);
-  const lldbDap = await resolveLldbDap(lldbDapPath);
+  const sessionSignal = AbortSignal.any([signal, app.connection.closedSignal]);
+  const lldbDap = await resolveLldbDap(lldbDapPath, sessionSignal);
   signal.throwIfAborted();
 
   // Parse once upfront so syntax errors fail before touching the target process.
   const parsedSnippet = parseSwiftSnippet(params.code);
 
-  const resolveSignal = AbortSignal.any([signal, app.connection.closedSignal]);
   const remainingBeforeResolve = deadline - Date.now();
   if (remainingBeforeResolve <= 0) throw timeoutError;
 
@@ -163,10 +168,14 @@ export async function executeIosEval(
       { target } satisfies IosEvalResolveParams,
       {
         timeoutMs: remainingBeforeResolve,
-        signal: resolveSignal,
+        signal: sessionSignal,
       },
     );
   } catch (err) {
+    if (bound && !(err instanceof RpcRemoteError) && !app.connection.isClosed) {
+      // Close the session if an in-flight resolve was aborted so any minted pin cannot leak.
+      app.connection.close();
+    }
     signal.throwIfAborted();
     if (app.connection.isClosed) {
       throw new RpcProtocolError(
@@ -178,6 +187,9 @@ export async function executeIosEval(
   }
 
   if (!isIosEvalResolveResult(bound, resolvedRaw)) {
+    if (bound && !app.connection.isClosed) {
+      app.connection.close();
+    }
     throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK eval resolve result");
   }
   const resolved = resolvedRaw;
@@ -205,7 +217,6 @@ export async function executeIosEval(
     const client = new LldbDapClient(lldbDap);
     dap = client;
 
-    const preSendSignal = AbortSignal.any([signal, app.connection.closedSignal]);
     const checkPreSendAbort = () => {
       signal.throwIfAborted();
       if (app.connection.isClosed) {
@@ -226,11 +237,11 @@ export async function executeIosEval(
           linesStartAt1: true,
           columnsStartAt1: true,
         },
-        preSendSignal,
+        sessionSignal,
       );
 
-      const initializedWait = client.waitForEvent("initialized", preSendSignal);
-      const stoppedWait = client.waitForEvent("stopped", preSendSignal);
+      const initializedWait = client.waitForEvent("initialized", sessionSignal);
+      const stoppedWait = client.waitForEvent("stopped", sessionSignal);
       // Prevent unhandled rejection if attach fails before initialized/stopped resolve.
       initializedWait.catch(() => {});
       stoppedWait.catch(() => {});
@@ -239,10 +250,10 @@ export async function executeIosEval(
       const attachPromise = client.request(
         "attach",
         { pid: app.pid, stopOnEntry: true },
-        preSendSignal,
+        sessionSignal,
       );
       const configDonePromise = initializedWait.then(() =>
-        client.request("configurationDone", {}, preSendSignal),
+        client.request("configurationDone", {}, sessionSignal),
       );
       configDonePromise.catch(() => {});
 
@@ -255,7 +266,7 @@ export async function executeIosEval(
 
     let frame: DapStackFrame;
     try {
-      const threadsBody = await client.request("threads", {}, preSendSignal);
+      const threadsBody = await client.request("threads", {}, sessionSignal);
       const threads = Array.isArray(threadsBody.threads)
         ? (threadsBody.threads as Array<{ id: number; name?: string }>)
         : [];
@@ -272,8 +283,8 @@ export async function executeIosEval(
       }
       const stackBody = await client.request(
         "stackTrace",
-        { threadId: targetThread.id, startFrame: 0, levels: params.thread === "worker" ? 32 : 64 },
-        preSendSignal,
+        { threadId: targetThread.id, startFrame: 0 },
+        sessionSignal,
       );
       const frames = Array.isArray(stackBody.stackFrames)
         ? (stackBody.stackFrames as DapStackFrame[])
@@ -287,13 +298,12 @@ export async function executeIosEval(
     if (deadline - Date.now() <= 0) throw timeoutError;
     checkPreSendAbort();
 
-    const evalSignal = AbortSignal.any([signal, app.connection.closedSignal]);
     let evalBody: Record<string, unknown>;
     try {
       evalBody = await client.request(
         "evaluate",
         { expression, frameId: frame.id, context: "watch" },
-        evalSignal,
+        sessionSignal,
         onSent,
       );
     } catch (err) {
@@ -316,7 +326,7 @@ export async function executeIosEval(
 
     let rawBytes: Buffer;
     try {
-      rawBytes = await readAllMemory(client, match[2], Number(match[3]), evalSignal);
+      rawBytes = await readAllMemory(client, match[2], Number(match[3]), sessionSignal);
     } catch (err) {
       signal.throwIfAborted();
       if (app.connection.isClosed) {

@@ -12,8 +12,8 @@ export interface FormatSwiftOptions {
   address?: string;
 }
 
-function skipTrivia(code: string, start: number, allowNewlines: boolean): number {
-  const trivia = allowNewlines ? /\s+|\/\/[^\r\n]*|\/\*/y : /[^\S\r\n]+|\/\/[^\r\n]*|\/\*/y;
+function skipTrivia(code: string, start: number): number {
+  const trivia = /\s+|\/\/[^\r\n]*|\/\*/y;
   let offset = start;
   while (offset < code.length) {
     trivia.lastIndex = offset;
@@ -62,21 +62,21 @@ export function parseSwiftSnippet(code: string): ParsedSwiftSnippet {
   let offset = 0;
 
   while (offset < code.length) {
-    offset = skipTrivia(code, offset, true);
+    offset = skipTrivia(code, offset);
     const stmtStart = offset;
     let sawAccess = false;
 
     while (offset < code.length) {
       attrRe.lastIndex = offset;
       if (attrRe.exec(code)) {
-        offset = skipTrivia(code, attrRe.lastIndex, true);
+        offset = skipTrivia(code, attrRe.lastIndex);
         continue;
       }
       if (!sawAccess) {
         accessRe.lastIndex = offset;
         if (accessRe.exec(code)) {
           sawAccess = true;
-          offset = skipTrivia(code, accessRe.lastIndex, true);
+          offset = skipTrivia(code, accessRe.lastIndex);
           continue;
         }
       }
@@ -90,25 +90,50 @@ export function parseSwiftSnippet(code: string): ParsedSwiftSnippet {
     }
 
     offset = importRe.lastIndex;
+    let stmtEnd = offset;
     while (offset < code.length) {
-      offset = skipTrivia(code, offset, false);
       const ch = code[offset];
-      if (ch === undefined || ch === "\n" || ch === "\r") break;
-      if (ch === ";") {
-        offset += 1;
+      if (ch === "\n" || ch === "\r") {
+        stmtEnd = offset;
         break;
       }
+      if (ch === ";") {
+        offset += 1;
+        stmtEnd = offset;
+        break;
+      }
+      if (ch === "/" && code[offset + 1] === "/") {
+        stmtEnd = offset;
+        offset += 2;
+        while (offset < code.length && code[offset] !== "\n" && code[offset] !== "\r") {
+          offset += 1;
+        }
+        break;
+      }
+      if (ch === "/" && code[offset + 1] === "*") {
+        const commentEnd = skipNestedBlockComment(code, offset + 2, "Swift");
+        // In Swift, a block comment containing a newline acts as a statement terminator.
+        if (/[\r\n]/.test(code.slice(offset + 2, commentEnd - 2))) {
+          stmtEnd = offset;
+          offset = commentEnd;
+          break;
+        }
+        offset = commentEnd;
+        stmtEnd = offset;
+        continue;
+      }
       offset += 1;
+      stmtEnd = offset;
     }
 
-    const rawStmt = code.slice(stmtStart, offset).trim();
+    const rawStmt = code.slice(stmtStart, stmtEnd).trim();
     if (rawStmt && !isRedundantPlatformImport(rawStmt)) {
       imports.push(rawStmt);
     }
   }
 
   const body = code.slice(offset);
-  if (skipTrivia(body, 0, true) >= body.length) {
+  if (skipTrivia(body, 0) >= body.length) {
     throw new RpcProtocolError("INVALID_ARGS", "Expected a Swift snippet");
   }
   return { imports, body };
@@ -131,8 +156,4 @@ export function formatSwiftSnippet(
     "  }",
     "}())",
   ].join("\n");
-}
-
-export function wrapSwiftSnippet(code: string, options: FormatSwiftOptions): string {
-  return formatSwiftSnippet(parseSwiftSnippet(code), options);
 }

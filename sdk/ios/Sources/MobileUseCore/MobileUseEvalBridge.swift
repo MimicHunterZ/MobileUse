@@ -31,7 +31,7 @@ public enum MobileUseEvalBridge {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var nextSessionId = 0
     nonisolated(unsafe) private static var sessions: [Int: WeakObjects] = [:]
-    nonisolated(unsafe) private static var bufferRing = Array(repeating: BufferSlot(), count: 8)
+    nonisolated(unsafe) private static var bufferRing = Array(repeating: BufferSlot(), count: 2)
     nonisolated(unsafe) private static var bufferIndex = 0
     private static let workerStarted: Void = {
         let ready = DispatchSemaphore(value: 0)

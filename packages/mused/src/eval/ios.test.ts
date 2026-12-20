@@ -19,9 +19,14 @@ import { AppLink } from "../session/app-link.ts";
 import { type ConnectedApp, Registry } from "../session/registry.ts";
 import { executeEval } from "./execute.ts";
 import { isMobileUseSdkSource, selectTargetFrame } from "./ios.ts";
-import { wrapSwiftSnippet } from "./swift.ts";
+import { LldbDapClient } from "./lldb-dap.ts";
+import { type FormatSwiftOptions, formatSwiftSnippet, parseSwiftSnippet } from "./swift.ts";
 
-describe("wrapSwiftSnippet", () => {
+function wrapSwiftSnippet(code: string, options: FormatSwiftOptions): string {
+  return formatSwiftSnippet(parseSwiftSnippet(code), options);
+}
+
+describe("parseSwiftSnippet and formatSwiftSnippet", () => {
   it("hoists attributed top-level imports and elides redundant Foundation/UIKit imports", () => {
     const code = `/* Outer /* nested */ comment */
 // Leading line comment
@@ -119,6 +124,16 @@ return compute()`;
       }),
     ).toThrow(/Unterminated Swift comment/);
   });
+
+  it("treats multiline block comments after imports as statement terminators without swallowing the body", () => {
+    const parsed = parseSwiftSnippet("import CoreGraphics /*\n*/ return 1");
+    expect(parsed.imports).toEqual(["import CoreGraphics"]);
+    expect(parsed.body.trim()).toBe("return 1");
+
+    const inlineComment = parseSwiftSnippet("import CoreGraphics /* inline */; return 2");
+    expect(inlineComment.imports).toEqual(["import CoreGraphics /* inline */;"]);
+    expect(inlineComment.body.trim()).toBe("return 2");
+  });
 });
 
 describe("selectTargetFrame", () => {
@@ -192,6 +207,9 @@ interface FakeDapConfig {
     | "worker"
     | "err"
     | "compile_error"
+    | "compile_error_with_exc_echo"
+    | "compile_error_slow_disconnect"
+    | "lldb_error_prefix"
     | "dap_internal_error"
     | "trap"
     | "busy"
@@ -344,13 +362,34 @@ async function handle(req) {
       });
       return;
     case "evaluate":
-      if (mode === "compile_error") {
+      if (mode === "compile_error" || mode === "compile_error_slow_disconnect") {
         send({
           type: "response",
           request_seq: req.seq,
           command: req.command,
           success: false,
           message: "error: <EXPR>:8:5: cannot find 'unknownSymbol' in scope",
+        });
+        return;
+      }
+      if (mode === "compile_error_with_exc_echo") {
+        send({
+          type: "response",
+          request_seq: req.seq,
+          command: req.command,
+          success: false,
+          message:
+            "error: <EXPR>:2:1: error: cannot find 'EXC_BAD_ACCESS' in scope\\nlet msg = \\"timed out\\"; EXC_BAD_ACCESS",
+        });
+        return;
+      }
+      if (mode === "lldb_error_prefix") {
+        send({
+          type: "response",
+          request_seq: req.seq,
+          command: req.command,
+          success: false,
+          message: "error: Couldn't allocate memory for expression",
         });
         return;
       }
@@ -404,6 +443,9 @@ async function handle(req) {
       return;
     }
     case "disconnect":
+      if (mode === "compile_error_slow_disconnect") {
+        await new Promise((r) => setTimeout(r, 220));
+      }
       send({ type: "response", request_seq: req.seq, command: req.command, success: true, body: {} });
       process.exit(0);
   }
@@ -432,7 +474,7 @@ async function handle(req) {
 function setupIosHarness(options?: {
   foreground?: boolean;
   heartbeatMs?: number;
-  onResolve?: (app: ConnectedApp) => void;
+  onResolve?: (app: ConnectedApp) => void | Promise<void>;
   releaseBehavior?: "ok" | "throw" | "invalid";
 }) {
   const dir = mkdtempSync(join(tmpdir(), "muse-ios-eval-test-"));
@@ -510,7 +552,7 @@ function setupIosHarness(options?: {
   sdkRpc.onRequest(async (request): Promise<JsonValue> => {
     if (request.method === SdkMethod.RUNTIME_RESOLVE) {
       resolveCount += 1;
-      options?.onResolve?.(app);
+      await options?.onResolve?.(app);
       const target = (request.params as { target: { kind: string } }).target;
       if (target.kind === "unbound") {
         return { session: 3, bridgeModule: "MobileUseCore" };
@@ -836,12 +878,33 @@ describe("executeEval on iOS via lldb-dap", () => {
       data: { execution: "not_started" },
       message: expect.stringContaining("cannot find 'unknownSymbol'"),
     });
+    const stackReq = dap.readLog().find((entry) => entry.command === "stackTrace");
+    expect(stackReq?.arguments).not.toHaveProperty("levels");
+
+    dap.setMode("compile_error_with_exc_echo");
+    await expect(run()).rejects.toMatchObject({
+      code: "COMPILE_ERROR",
+      data: { execution: "not_started" },
+    });
+
+    dap.setMode("lldb_error_prefix");
+    await expect(run()).rejects.toMatchObject({
+      code: "INTERNAL",
+      data: { execution: "unknown" },
+      message: expect.stringContaining("Couldn't allocate memory"),
+    });
 
     dap.setMode("dap_internal_error");
     await expect(run()).rejects.toMatchObject({
       code: "INTERNAL",
       data: { execution: "unknown" },
       message: expect.stringContaining("Invalid frameId 999"),
+    });
+
+    dap.setMode("compile_error_slow_disconnect");
+    await expect(run(120)).rejects.toMatchObject({
+      code: "COMPILE_ERROR",
+      data: { execution: "not_started" },
     });
 
     dap.setMode("err");
@@ -872,6 +935,92 @@ describe("executeEval on iOS via lldb-dap", () => {
     });
     // Disconnect and pin release must already be finished before executeEval resolves with TIMEOUT.
     expect(dap.readLog().some((entry) => entry.command === "disconnect")).toBe(true);
-    expect(harness.releasedPins.length).toBe(6);
+    expect(harness.releasedPins.length).toBe(9);
+  });
+
+  it("closes the SDK connection if an in-flight bound runtime.resolve is aborted, while keeping it open on SDK business rejections", async () => {
+    const abortHarness = setupIosHarness({
+      onResolve: async () => {
+        await sleep(250);
+      },
+    });
+    const dap = createDapAdapterScript(abortHarness.dir);
+    onTestFinished(() => abortHarness.cleanup());
+
+    await expect(
+      executeEval(
+        abortHarness.locks,
+        abortHarness.registry,
+        abortHarness.link,
+        {
+          lock: abortHarness.lockId,
+          device: abortHarness.deviceId,
+          target: "obj_0123456789abcdef0123456789abcdef",
+          thread: "main",
+          code: "return self",
+          deadlineMs: Date.now() + 80,
+        },
+        80,
+        new AbortController().signal,
+        { lldbDapPath: dap.scriptPath },
+      ),
+    ).rejects.toMatchObject({
+      code: "TIMEOUT",
+      data: { execution: "not_started" },
+    });
+    expect(abortHarness.daemonRpc.isClosed).toBe(true);
+
+    const rejectHarness = setupIosHarness({
+      onResolve: () => {
+        throw new RpcProtocolError("STALE_REF", "Object collected");
+      },
+    });
+    const rejectDap = createDapAdapterScript(rejectHarness.dir);
+    onTestFinished(() => rejectHarness.cleanup());
+
+    await expect(
+      executeEval(
+        rejectHarness.locks,
+        rejectHarness.registry,
+        rejectHarness.link,
+        {
+          lock: rejectHarness.lockId,
+          device: rejectHarness.deviceId,
+          target: "obj_0123456789abcdef0123456789abcdef",
+          thread: "main",
+          code: "return self",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { lldbDapPath: rejectDap.scriptPath },
+      ),
+    ).rejects.toMatchObject({
+      code: "STALE_REF",
+      data: { execution: "not_started" },
+    });
+    expect(rejectHarness.daemonRpc.isClosed).toBe(false);
+  });
+
+  it("does not replay already-consumed DAP events on subsequent waitForEvent calls", async () => {
+    const harness = setupIosHarness();
+    const dap = createDapAdapterScript(harness.dir);
+    onTestFinished(() => harness.cleanup());
+
+    const client = new LldbDapClient(dap.scriptPath);
+    try {
+      const ac = new AbortController();
+      await client.request("initialize", { adapterID: "test" }, ac.signal);
+      const initializedWait = client.waitForEvent("initialized", ac.signal);
+      await client.request("attach", { pid: 1, stopOnEntry: true }, ac.signal);
+      await initializedWait;
+
+      const secondAc = new AbortController();
+      const secondWait = client.waitForEvent("initialized", secondAc.signal);
+      secondAc.abort(new Error("no_second_event"));
+      await expect(secondWait).rejects.toThrow("no_second_event");
+    } finally {
+      await client.detachAndClose(false);
+    }
   });
 });

@@ -356,7 +356,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     let client = try SimulatorTestClient(port: port)
     defer { client.close() }
 
-    _ = try client.readMessage() // session.hello
+    _ = try client.readMessage()
     try client.send(try SimulatorTestClient.welcomeFrame())
 
     func callResolve(_ id: String, _ target: EvalTarget) throws -> RpcMessage {
@@ -365,7 +365,6 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         return try client.readMessage()
     }
 
-    // 1. Unbound target works before any snapshot.
     guard case .successResponse(let unboundResp) = try callResolve("r1", .unbound(EvalUnbound())) else {
         Issue.record("Expected unbound resolve success")
         return
@@ -374,14 +373,12 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     #expect(unbound.bridgeModule == MobileUseEvalBridge.bridgeModuleName)
     #expect(unbound.pinId == nil && unbound.address == nil)
 
-    // 2. Capture initial tree so local IDs 1 (view), 2 (swiftui virtual), 3 (adapter child), 4 (nested adapter grandchild) are registered.
     try client.send(.request(RpcRequest(id: "t1", method: ProtocolMethods.uiGetTree, params: [:])))
     guard case .successResponse = try client.readMessage() else {
         Issue.record("Expected initial tree")
         return
     }
 
-    // 3. Direct node (id 1) resolves to fixture.mountedView address.
     guard case .successResponse(let viewResp) = try callResolve("r2", .node(EvalNode(localId: 1))) else {
         Issue.record("Expected view node resolve success")
         return
@@ -392,7 +389,6 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     let liveViewId = await MainActor.run { fixture.mountedView.map(ObjectIdentifier.init) }
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: viewAddr)) == liveViewId)
 
-    // Release pin (and reject empty pinId).
     let emptyReleaseParams = try SimulatorTestClient.encodeParams(IosEvalReleaseParams(pinId: ""))
     try client.send(.request(RpcRequest(id: "rel0", method: ProtocolMethods.runtimeRelease, params: emptyReleaseParams)))
     guard case .errorResponse(let emptyReleaseErr) = try client.readMessage() else {
@@ -410,14 +406,12 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     let released = try SimulatorTestClient.decodeResult(IosEvalReleaseResult.self, from: relResp.result)
     #expect(released.released)
 
-    // 4. Virtual node without instance (id 2) returns UNSUPPORTED.
     guard case .errorResponse(let virtErr) = try callResolve("r3", .node(EvalNode(localId: 2))) else {
         Issue.record("Expected virtual node UNSUPPORTED")
         return
     }
     #expect(virtErr.error.code == .unsupported)
 
-    // 5. Adapter child node (id 3) and nested grandchild (id 4) resolve while mounted; detached parent invalidates grandchild.
     guard case .successResponse(let childResp) = try callResolve("r4", .node(EvalNode(localId: 3))) else {
         Issue.record("Expected adapter child resolve success")
         return
@@ -454,7 +448,6 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     }
     #expect(unmountedErr.error.code == .notHittable)
 
-    // 6. Object handle minted via MobileUseEvalBridge resolves in the same session, and fails with STALE_REF on unknown handle.
     let mintedData = try readDescriptor(
         MobileUseEvalBridge.encodeSuccess(liveChild, session: unbound.session),
         expectedTag: "OK"

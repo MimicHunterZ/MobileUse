@@ -10,7 +10,26 @@ const KILL_GRACE_MS = 500;
 
 let cachedLldbDap: Promise<string> | undefined;
 
-export async function resolveLldbDap(overridePath?: string): Promise<string> {
+function waitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const cleanup = addAbortListener(signal, () => reject(signal.reason));
+    promise.then(
+      (value) => {
+        cleanup[Symbol.dispose]();
+        resolve(value);
+      },
+      (err) => {
+        cleanup[Symbol.dispose]();
+        reject(err);
+      },
+    );
+  });
+}
+
+export async function resolveLldbDap(overridePath?: string, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
   const explicit = overridePath?.trim();
   if (explicit) return explicit;
   if (process.platform !== "darwin") {
@@ -32,7 +51,7 @@ export async function resolveLldbDap(overridePath?: string): Promise<string> {
         `lldb-dap not found (${err instanceof Error ? err.message : String(err)})`,
       );
     });
-  return cachedLldbDap;
+  return waitWithAbort(cachedLldbDap, signal);
 }
 
 interface DapMessage {
@@ -200,11 +219,12 @@ export class LldbDapClient {
 
     if (msg.type === "event" && msg.event) {
       const body = msg.body ?? {};
-      this.seenEvents.set(msg.event, body);
       const waiters = this.eventWaiters.get(msg.event);
       if (waiters) {
         this.eventWaiters.delete(msg.event);
         for (const waiter of waiters) waiter.resolve(body);
+      } else {
+        this.seenEvents.set(msg.event, body);
       }
       if (msg.event === "terminated" || msg.event === "exited") {
         const disconnect = new RpcProtocolError(

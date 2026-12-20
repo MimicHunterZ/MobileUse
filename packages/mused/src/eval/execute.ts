@@ -1,8 +1,8 @@
 import {
-  type AndroidEvalParams,
   type EvalErrorData,
   type EvalParams,
   type EvalResult,
+  type EvalTarget,
   matchesEvalError,
   SdkModule,
 } from "@mimichunterz/mobileuse-protocol";
@@ -13,11 +13,17 @@ import { type ConnectedApp, type Registry, requireForeground } from "../session/
 import { executeAndroidEval } from "./android.ts";
 import { executeIosEval } from "./ios.ts";
 
+export interface EvalControl {
+  deadline: number;
+  signal: AbortSignal;
+  timeoutError: RpcProtocolError;
+  isCurrentApp: () => boolean;
+  onSent: () => void;
+}
+
 export interface ExecuteEvalOptions {
   lldbDapPath?: string;
 }
-
-type EvalTarget = AndroidEvalParams["target"];
 
 function buildEvalTarget(
   registry: Registry,
@@ -106,34 +112,21 @@ export async function executeEval(
       }
 
       const evalTarget = buildEvalTarget(registry, app, target);
+      const snippet = { code, thread };
+      const control: EvalControl = {
+        deadline,
+        signal: active,
+        timeoutError: timeout,
+        isCurrentApp,
+        onSent,
+      };
       const response =
         platform === "ios"
-          ? await executeIosEval(
-              app,
-              evalTarget,
-              { code, thread },
-              {
-                deadline,
-                signal: active,
-                timeoutError: timeout,
-                isCurrentApp,
-                suspendHeartbeat: () => link.suspendHeartbeat(app),
-                onSent,
-                lldbDapPath: options?.lldbDapPath,
-              },
-            )
-          : await executeAndroidEval(
-              app,
-              evalTarget,
-              { code, thread },
-              {
-                deadline,
-                signal: active,
-                timeoutError: timeout,
-                isCurrentApp,
-                onSent,
-              },
-            );
+          ? await executeIosEval(app, evalTarget, snippet, control, {
+              suspendHeartbeat: () => link.suspendHeartbeat(app),
+              lldbDapPath: options?.lldbDapPath,
+            })
+          : await executeAndroidEval(app, evalTarget, snippet, control);
       return { ...(target && { target }), thread, value: response.value };
     });
     job.catch(() => {});
@@ -148,9 +141,9 @@ export async function executeEval(
         });
     }
     if (
-      !active.aborted &&
       error instanceof RpcProtocolError &&
       !(error instanceof RpcRemoteError) &&
+      error !== active.reason &&
       matchesEvalError(error.code, error.data)
     ) {
       throw error;

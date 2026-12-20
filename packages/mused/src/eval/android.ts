@@ -1,27 +1,21 @@
 import {
   type AndroidEvalParams,
   type EvalParams,
+  type EvalTarget,
   type EvalValue,
   isEvalValue,
   SdkMethod,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { ConnectedApp } from "../session/registry.ts";
+import type { EvalControl } from "./execute.ts";
 import { compileKotlin } from "./kotlin.ts";
-
-export interface AndroidEvalControl {
-  deadline: number;
-  signal: AbortSignal;
-  timeoutError: RpcProtocolError;
-  isCurrentApp: () => boolean;
-  onSent: () => void;
-}
 
 export async function executeAndroidEval(
   app: ConnectedApp,
-  target: AndroidEvalParams["target"],
+  target: EvalTarget,
   params: Pick<EvalParams, "code" | "thread">,
-  control: AndroidEvalControl,
+  control: EvalControl,
 ): Promise<EvalValue> {
   const { deadline, signal, timeoutError, isCurrentApp, onSent } = control;
   const bound = target.kind !== "unbound";
