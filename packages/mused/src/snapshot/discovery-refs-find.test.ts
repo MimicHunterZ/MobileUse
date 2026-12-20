@@ -15,7 +15,7 @@ import {
   type Socket,
 } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { duplexPair } from "node:stream";
 import {
   DaemonMethod,
@@ -28,7 +28,12 @@ import {
   type SessionHelloParams,
   type UiGetTreeResult,
 } from "@mimichunterz/mobileuse-protocol";
-import { FrameTooLargeError, RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import {
+  FrameTooLargeError,
+  RpcConnection,
+  RpcProtocolError,
+  type RpcReplyOptions,
+} from "@mimichunterz/mobileuse-rpc";
 import { assertSnapshotIntegrity, checkSnapshotView } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
@@ -586,6 +591,11 @@ describe("RefSpace", () => {
   });
 });
 
+function treeQuery() {
+  const reply: RpcReplyOptions = {};
+  return { kind: "tree" as const, reply };
+}
+
 it("freezes deeply nested gestures in px and reports the SDK path on a failed refresh", async () => {
   const dir = mkdtempSync(join(tmpdir(), "muse-gestures-"));
   const [client, server] = duplexPair();
@@ -596,7 +606,7 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
     sdk.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  const store = new SnapshotStore(dir, new Set());
+  const store = new SnapshotStore(dir);
   const signal = new AbortController().signal;
   const leaf = { kind: "drag", minimumDistance: 4 };
   let tree: unknown = leaf;
@@ -615,7 +625,7 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
         roots: [node(1, { children: [{ ...node(42), ext } as RawNode] })],
       }) as unknown as JsonValue,
   );
-  const snapshot = await store.refresh(connection, signal, 10000, {});
+  const snapshot = await store.refresh(connection, signal, 10000, treeQuery());
   const saved = JSON.parse(readFileSync(snapshot.snapshotPath, "utf8"));
   expect(saved.screen.unit).toBe("px");
   const savedExt = saved.tree[0].children[0].ext;
@@ -633,7 +643,7 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
   expect(() => checkSnapshotView(view, ["tree", "--full", "--format", "json"], saved)).toThrow();
   const files = readdirSync(dir);
   Object.assign(leaf, { minimumDistance: "bad" });
-  await expect(store.refresh(connection, signal, 10000, {})).rejects.toMatchObject({
+  await expect(store.refresh(connection, signal, 10000, treeQuery())).rejects.toMatchObject({
     code: "PROTOCOL_MISMATCH",
     message: `Invalid SDK node 42 ext.gesture.tree${".children[1]".repeat(6000)}.minimumDistance: Expected number`,
   });
@@ -877,14 +887,15 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     registry.registerApp(app1);
 
     const store = registry.snapshotStore(app1);
-    const lateCapture = store.refresh(conn1, signal, 10000, {});
-    const latest = store.refresh(conn1, signal, 10000, {});
+    const lateCapture = store.refresh(conn1, signal, 10000, treeQuery());
+    const initial = treeQuery();
+    const latest = store.refresh(conn1, signal, 10000, initial);
     await expect(lateCapture).rejects.toMatchObject({ code: "STALE_REF" });
     const first = await latest;
     expect(ids).toHaveLength(2);
     expect(first.snapshotPath.endsWith(`-${ids[1]}.json`)).toBe(true);
     const resolver: TargetResolver = new LiveResolver(registry);
-    store.pendingPresentation(conn1, first)(true);
+    initial.reply.onFinish?.(true);
     const binding = await resolver.resolve(app1, { ref: 2 }, signal, 10000);
     expect(binding.screen).toEqual(screen);
     expect(store.requireRef(conn1, 2)).toBe(2);
@@ -898,32 +909,39 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       name: "AbortError",
     });
     expect(store.requireRef(conn1, 2)).toBe(2);
-    await expect(store.refresh(conn1, AbortSignal.abort(), 10000, {})).rejects.toMatchObject({
+    await expect(
+      store.refresh(conn1, AbortSignal.abort(), 10000, treeQuery()),
+    ).rejects.toMatchObject({
       name: "AbortError",
     });
     const { connection: tiny } = connect(1);
-    await expect(store.refresh(tiny, signal, 10000, {})).rejects.toBeInstanceOf(FrameTooLargeError);
+    await expect(store.refresh(tiny, signal, 10000, treeQuery())).rejects.toBeInstanceOf(
+      FrameTooLargeError,
+    );
     expect(store.baseline(conn1)).toBe(first);
     expect(store.requireRef(conn1, 2)).toBe(2);
 
     sdk1.onRequest(() => {
       throw new RpcProtocolError("APP_NOT_FOREGROUND", "App left foreground during capture");
     });
-    const failed = store.refresh(conn1, signal, 10000, {});
+    const failed = store.refresh(conn1, signal, 10000, treeQuery());
     expect(store.requireRef(conn1, 2)).toBe(2);
     await expect(failed).rejects.toMatchObject({ code: "APP_NOT_FOREGROUND" });
     expect(store.baseline(conn1)).toBe(first);
 
     sdk1.onRequest(() => ({ screen, roots: [node(1)] }) as unknown as JsonValue);
     const cancelled = new AbortController();
-    const aborted = store.refresh(conn1, cancelled.signal, 10000, {});
+    const aborted = store.refresh(conn1, cancelled.signal, 10000, treeQuery());
     cancelled.abort();
-    const replacement = store.refresh(conn1, signal, 10000, {});
+    const older = treeQuery();
+    const replacement = store.refresh(conn1, signal, 10000, older);
     await expect(aborted).rejects.toMatchObject({ name: "RpcCancelledError" });
-    const current = await replacement;
+    await replacement;
+    const newer = treeQuery();
+    const current = await store.refresh(conn1, signal, 10000, newer);
     expect(current.raw.roots[0]?.id).toBe(1);
-    store.pendingPresentation(conn1, current)(true);
-    store.pendingPresentation(conn1, first)(true);
+    newer.reply.onFinish?.(true);
+    older.reply.onFinish?.(true);
     expect(store.baseline(conn1)).toBe(current);
     expect(store.requireRef(conn1, 2)).toBe(2);
     await expect(resolver.resolve(app1, { ref: 2 }, signal, 10000)).rejects.toMatchObject({
@@ -955,8 +973,10 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
           pages: [{ id: 4, className: "Page", simpleName: "Page", rootId: 3 }],
         }) as unknown as JsonValue,
     );
-    const second = await next.refresh(conn2, signal, 10000, {});
-    next.pendingPresentation(conn2, second)(true);
+    const reconnectedTree = treeQuery();
+    const second = await next.refresh(conn2, signal, 10000, reconnectedTree);
+    reconnectedTree.reply.onFinish?.(true);
+    expect(dirname(second.snapshotPath)).toBe(dirname(first.snapshotPath));
     expect(second.raw.roots[0]?.id).toBe(4);
     await expect(resolver.resolve(app1, { ref: 5 }, signal, 10000)).rejects.toMatchObject({
       code: "STALE_REF",
@@ -978,18 +998,18 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     expect(next.baseline(conn2)).toBe(second);
     expect(next.requireRef(conn2, 4)).toBe(4);
     sdk2.onRequest(() => ({ ...sampleTree(), truncated: true }) as unknown as JsonValue);
-    await expect(next.refresh(conn2, signal, 10000, {})).rejects.toMatchObject({
+    await expect(next.refresh(conn2, signal, 10000, treeQuery())).rejects.toMatchObject({
       code: "TIMEOUT",
     });
     expect(next.requireRef(conn2, 4)).toBe(4);
 
-    const late = next.refresh(conn2, signal, 10000, {});
+    const late = next.refresh(conn2, signal, 10000, treeQuery());
     registry.unregisterApp(app2.socketKey);
     await expect(late).rejects.toMatchObject({ code: "DISCONNECTED" });
     expect(next.baseline(conn2)).toBeUndefined();
   });
 
-  async function startDiscovery() {
+  async function startDiscovery(...extraDevices: string[]) {
     const tmpHome = mkdtempSync(join(tmpdir(), "muse-multi-app-"));
     const sdkA = await startFakeSdk("com.example.a", 1001);
     const sdkB = await startFakeSdk("com.example.b", 1002);
@@ -998,30 +1018,33 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       ["mobileuse_1002", sdkB.port],
     ]);
 
-    const activeSockets: DiscoveredSocket[] = [
-      { deviceId: "emulator-5554", socketName: "mobileuse_1001", pid: 1001 },
-    ];
+    const devices = ["emulator-5554", ...extraDevices];
+    const activeSockets: DiscoveredSocket[] = devices.map((deviceId) => ({
+      deviceId,
+      socketName: "mobileuse_1001",
+      pid: 1001,
+    }));
     let listSocketCalls = 0;
 
     const backend: DeviceDiscoveryBackend = {
       input: new AdbInput(join(tmpHome, "adb")),
       watchDevices(onDevices) {
         queueMicrotask(() =>
-          onDevices([
-            {
-              id: "emulator-5554",
+          onDevices(
+            devices.map((id) => ({
+              id,
               platform: "android",
               model: "Pixel 8",
               osVersion: "15",
               state: "online",
-            },
-          ]),
+            })),
+          ),
         );
         return { close() {} };
       },
-      async listAppSockets() {
+      async listAppSockets(deviceId) {
         listSocketCalls += 1;
-        return [...activeSockets];
+        return activeSockets.filter((socket) => socket.deviceId === deviceId);
       },
       async openForward(_deviceId, socketName) {
         const port = portsBySocket.get(socketName);
@@ -1082,36 +1105,143 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     await expect(tree(2)).resolves.toMatchObject({ snapshotId: "snap_02", tree: [{ id: 3 }] });
   });
 
-  it("protects a pending global file from pruning until the CLI reads its response", async () => {
-    const { cli, cliSocket, sdkA, daemon } = await startDiscovery();
-    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
-    const other = new RpcConnection(createConnection(daemon.paths.socketPath));
-    onTestFinished(() => other.close());
-    sdkA.show({ screen, roots: [node(1, { text: "x".repeat(2 * 1024 * 1024) })] });
-    cliSocket.pause();
-    const pending = cli.request<{ snapshotId: string; snapshotPath: string }>(
-      DaemonMethod.TREE_GET,
-      {
+  it("isolates the same app across devices without interpreting device ids as paths", async () => {
+    const others = ["Emulator-5554", "192.0.2.1:5555", "../emulator-5554"];
+    const { cli, daemon } = await startDiscovery(...others);
+    const dirs = new Set<string>();
+    for (const device of ["emulator-5554", ...others]) {
+      const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE, {
+        device,
+      });
+      const { snapshotPath } = await cli.request<{ snapshotPath: string }>(DaemonMethod.FIND, {
         lock,
-        format: "json",
-        full: true,
-      },
-    );
-    await expect.poll(() => sdkA.captures).toBe(1);
-    const app = daemon.registry.resolveApp("emulator-5554");
-    const store = daemon.registry.snapshotStore(app);
-    sdkA.show(sampleTree());
-    const find = () =>
-      other.request<{ snapshotPath: string }>(DaemonMethod.FIND, { lock, text: "OK" });
-    const local = await find();
-    for (let i = 0; i < 20; i++) await find();
-    await expect.poll(() => existsSync(local.snapshotPath)).toBe(false);
-    expect(store.baseline(app.connection)).toBeUndefined();
-    cliSocket.resume();
-    const view = await pending;
-    expect(store.baseline(app.connection)?.snapshotId).toBe(view.snapshotId);
-    expect(JSON.parse(readFileSync(view.snapshotPath, "utf8")).snapshotId).toBe(view.snapshotId);
+        text: "com.example.a",
+      });
+      const dir = dirname(snapshotPath);
+      expect(dirname(dirname(dir))).toBe(daemon.paths.artifactsDir);
+      dirs.add(dir.toLowerCase());
+    }
+    expect(dirs.size).toBe(1 + others.length);
   });
+
+  it("retains the last 20 snapshots per app across sequential queries on one device", async () => {
+    const { cli, activeSockets, daemon } = await startDiscovery();
+    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const deviceId = "emulator-5554";
+    activeSockets.push({ deviceId, socketName: "mobileuse_1002", pid: 1002 });
+    const find = (app: string) =>
+      cli.request<{ snapshotPath: string }>(DaemonMethod.FIND, { lock, app, text: app });
+    const a = "com.example.a";
+    const b = "com.example.b";
+    const first = await find(a);
+    const legacy = join(
+      daemon.paths.artifactsDir,
+      "tree-1000000000000-00000000-0000-4000-8000-000000000000.json",
+    );
+    writeFileSync(legacy, "{}");
+    const oldest = await find(b);
+    await expect.poll(() => Date.now()).toBeGreaterThan(Date.now());
+    const retained = [];
+    for (let i = 0; i < 20; i++) retained.push((await find(b)).snapshotPath);
+    await expect.poll(() => existsSync(oldest.snapshotPath)).toBe(false);
+    expect(existsSync(first.snapshotPath)).toBe(true);
+    expect(existsSync(legacy)).toBe(true);
+    expect(dirname(first.snapshotPath)).toBe(join(daemon.paths.artifactsDir, deviceId, a));
+    expect(dirname(oldest.snapshotPath)).toBe(join(daemon.paths.artifactsDir, deviceId, b));
+    for (let i = 0; i < 20; i++) await find(a);
+    await expect.poll(() => existsSync(first.snapshotPath)).toBe(false);
+    expect(retained.every((path) => existsSync(path))).toBe(true);
+  });
+
+  it.each(["tree", "tree @ref", "find"])(
+    "protects %s files until RPC write completion",
+    async (command) => {
+      const { cli, cliSocket, sdkA, daemon } = await startDiscovery();
+      const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+      const other = new RpcConnection(createConnection(daemon.paths.socketPath));
+      onTestFinished(() => other.close());
+      await cli.request(DaemonMethod.FIND, { lock, className: "DecorView" });
+      sdkA.show({ screen, roots: [node(1, { text: "x".repeat(2 * 1024 * 1024) })] });
+      cliSocket.pause();
+      const pending = cli.request<{ snapshotId: string; snapshotPath: string }>(
+        command === "find" ? DaemonMethod.FIND : DaemonMethod.TREE_GET,
+        command === "find"
+          ? { lock, className: "View" }
+          : { lock, format: "json", full: true, ...(command === "tree @ref" && { rootId: 1 }) },
+      );
+      await expect.poll(() => sdkA.captures).toBe(2);
+      const app = daemon.registry.resolveApp("emulator-5554");
+      const store = daemon.registry.snapshotStore(app);
+      sdkA.show(sampleTree());
+      const find = () =>
+        other.request<{ snapshotPath: string }>(DaemonMethod.FIND, { lock, text: "OK" });
+      const local = await find();
+      await expect.poll(() => Date.now()).toBeGreaterThan(Date.now());
+      for (let i = 0; i < 20; i++) await find();
+      await expect.poll(() => existsSync(local.snapshotPath)).toBe(false);
+      expect(store.baseline(app.connection)).toBeUndefined();
+      cliSocket.resume();
+      const view = await pending;
+      expect(JSON.parse(readFileSync(view.snapshotPath, "utf8")).snapshotId).toBe(view.snapshotId);
+      if (command === "tree") {
+        expect(store.baseline(app.connection)?.snapshotId).toBe(view.snapshotId);
+        await find();
+        expect(existsSync(view.snapshotPath)).toBe(true);
+      } else {
+        expect(store.baseline(app.connection)).toBeUndefined();
+        await find();
+        await expect.poll(() => existsSync(view.snapshotPath)).toBe(false);
+      }
+    },
+  );
+
+  it.each(["cancel", "disconnect", "oversize"])(
+    "releases a failed reply's file and retains the previous baseline on %s",
+    async (failure) => {
+      const { cli, cliSocket, sdkA, daemon } = await startDiscovery();
+      const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+      const first = await cli.request<{ snapshotPath: string }>(DaemonMethod.TREE_GET, { lock });
+      const dir = dirname(first.snapshotPath);
+      const other = new RpcConnection(createConnection(daemon.paths.socketPath));
+      onTestFinished(() => other.close());
+      const find = () => other.request(DaemonMethod.FIND, { lock, text: "OK" });
+      if (failure === "oversize") {
+        // Escaping once for compact text and again for RPC exceeds the outgoing frame only.
+        sdkA.show({ screen, roots: [node(1, { text: "\\".repeat(MAX_FRAME_BYTES / 4) })] });
+        await expect(cli.request(DaemonMethod.TREE_GET, { lock })).rejects.toMatchObject({
+          code: "INTERNAL",
+          message: expect.stringContaining("exceeds limit"),
+        });
+      } else {
+        sdkA.show({ screen, roots: [node(1, { text: "x".repeat(2 * 1024 * 1024) })] });
+        const controller = new AbortController();
+        cliSocket.pause();
+        const pending = cli.request(
+          DaemonMethod.FIND,
+          { lock, className: "View" },
+          { signal: controller.signal },
+        );
+        await expect.poll(() => sdkA.captures).toBe(2);
+        sdkA.show(sampleTree());
+        await find();
+        if (failure === "cancel") {
+          controller.abort();
+          await expect(pending).rejects.toMatchObject({ name: "RpcCancelledError" });
+        } else {
+          cli.close();
+          await expect(pending).rejects.toMatchObject({ code: "DISCONNECTED" });
+        }
+      }
+      sdkA.show(sampleTree());
+      for (let i = 0; i < 21; i++) await find();
+      await expect.poll(() => readdirSync(dir).length).toBe(21);
+      expect(existsSync(first.snapshotPath)).toBe(true);
+      const app = daemon.registry.resolveApp("emulator-5554");
+      expect(daemon.registry.snapshotStore(app).baseline(app.connection)?.snapshotPath).toBe(
+        first.snapshotPath,
+      );
+    },
+  );
 
   it.each(["locate", "tap", "tree"])(
     "rejects %s with STALE_REF when the SDK disconnects during target lookup",

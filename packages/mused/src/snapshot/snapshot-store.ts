@@ -1,4 +1,4 @@
-import { mkdir, open, readdir, unlink } from "node:fs/promises";
+import { type FileHandle, mkdir, open, readdir, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   SdkMethod,
@@ -6,7 +6,11 @@ import {
   type UiGetTreeParams,
   validateCompleteTree,
 } from "@mimichunterz/mobileuse-protocol";
-import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import {
+  type RpcConnection,
+  RpcProtocolError,
+  type RpcReplyOptions,
+} from "@mimichunterz/mobileuse-rpc";
 import { serializeTreeJson } from "../tree/tree-service.ts";
 import { type GlobalRef, RefSpace } from "./ref-space.ts";
 import { SnapshotIndex, subtree, type TreeSnapshot } from "./snapshot-nodes.ts";
@@ -18,31 +22,40 @@ interface CaptureQuery {
   afterInput?: boolean;
 }
 
+export type SnapshotRead = { kind: "tree"; root?: GlobalRef } | { kind: "find" };
+
+type RefreshQuery = (
+  | SnapshotRead
+  | { kind: "afterInput"; observe(snapshot: TreeSnapshot): void }
+) & {
+  reply: RpcReplyOptions;
+  checkForeground?: () => void;
+};
+
 export class SnapshotStore {
   private readonly refs = new RefSpace();
   private sequence = 0;
   private readonly baselines = new Map<RpcConnection, TreeSnapshot>();
+  private readonly pendingPaths = new Set<string>();
   private captureId?: string;
 
-  constructor(
-    private readonly dir: string,
-    private readonly activePaths: Set<string>,
-  ) {}
+  constructor(private readonly dir: string) {}
 
   public baseline(connection: RpcConnection) {
     return this.baselines.get(connection);
   }
 
-  public pendingPresentation(connection: RpcConnection, snapshot: TreeSnapshot) {
-    this.activePaths.add(snapshot.snapshotPath);
+  private onReplyFinished(
+    connection: RpcConnection,
+    path: string,
+    candidate: TreeSnapshot | undefined,
+  ) {
     return (sent: boolean) => {
+      this.pendingPaths.delete(path);
+      if (!sent || !candidate || connection.isClosed) return;
       const previous = this.baselines.get(connection);
-      if (!sent || connection.isClosed || (previous && previous.sequence >= snapshot.sequence)) {
-        this.activePaths.delete(snapshot.snapshotPath);
-        return;
-      }
-      if (previous) this.activePaths.delete(previous.snapshotPath);
-      this.baselines.set(connection, snapshot);
+      if (previous && previous.sequence >= candidate.sequence) return;
+      this.baselines.set(connection, candidate);
     };
   }
 
@@ -56,8 +69,6 @@ export class SnapshotStore {
   }
 
   public invalidate(connection: RpcConnection): void {
-    const baseline = this.baselines.get(connection);
-    if (baseline) this.activePaths.delete(baseline.snapshotPath);
     this.baselines.delete(connection);
     this.refs.invalidate(connection);
   }
@@ -119,20 +130,17 @@ export class SnapshotStore {
     connection: RpcConnection,
     signal: AbortSignal,
     timeoutMs: number,
-    query: {
-      root?: GlobalRef;
-      afterInput?: (snapshot: TreeSnapshot) => void;
-      checkForeground?: () => void;
-    },
+    query: RefreshQuery,
   ) {
-    const { root, afterInput, checkForeground } = query;
+    const { reply, checkForeground } = query;
+    const root = query.kind === "tree" ? query.root : undefined;
     const { requestId, checkActive, raw, commit } = await this.capture(
       connection,
       signal,
       timeoutMs,
       {
         refs: root === undefined ? [] : [root],
-        afterInput: afterInput !== undefined,
+        afterInput: query.kind === "afterInput",
       },
     );
     checkForeground?.();
@@ -145,8 +153,10 @@ export class SnapshotStore {
     const bytes = stringifyJson(data, false);
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
     checkActive();
-    const file = await open(snapshotPath, "wx", 0o600);
+    this.pendingPaths.add(snapshotPath);
+    let file: FileHandle | undefined;
     try {
+      file = await open(snapshotPath, "wx", 0o600);
       try {
         await file.writeFile(bytes, { signal });
       } finally {
@@ -154,12 +164,19 @@ export class SnapshotStore {
       }
       checkActive();
       checkForeground?.();
-      afterInput?.(snapshot);
+      if (query.kind === "afterInput") query.observe(snapshot);
       commit();
     } catch (error) {
-      await unlink(snapshotPath).catch(() => {});
+      this.pendingPaths.delete(snapshotPath);
+      if (file) await unlink(snapshotPath).catch(() => {});
       throw error;
     }
+    const isGlobal = query.kind === "afterInput" || (query.kind === "tree" && root === undefined);
+    reply.onFinish = this.onReplyFinished(
+      connection,
+      snapshotPath,
+      isGlobal ? snapshot : undefined,
+    );
     this.sequence = snapshot.sequence;
     void this.pruneSnapshots().catch(() => {});
     return snapshot;
@@ -170,9 +187,11 @@ export class SnapshotStore {
       .filter((name) => /^tree-\d{13}-[a-f0-9-]{36}\.json$/.test(name))
       .sort()
       .reverse();
+    const protectedPaths = new Set(this.pendingPaths);
+    for (const baseline of this.baselines.values()) protectedPaths.add(baseline.snapshotPath);
     for (const name of files.slice(MAX_SNAPSHOT_FILES)) {
       const path = resolve(this.dir, name);
-      if (!this.activePaths.has(path)) await unlink(path).catch(() => {});
+      if (!protectedPaths.has(path)) await unlink(path).catch(() => {});
     }
   }
 }

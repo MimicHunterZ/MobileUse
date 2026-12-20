@@ -131,7 +131,7 @@ Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`�
 
 常规命令成功及所有命令失败均返回 `{ok, command, data|error, meta}` JSON 信封；`muse tree` 默认输出紧凑文本，`--format yaml` 返回裸 YAML，`--format json` 返回 JSON 信封（示例与差异见 [tree 命令契约](commands/tree.md#4-输出格式)）。
 
-以下 `muse find --class EditText` 响应来自 [Android 设备报告 B09](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#B09)。命中节点的父节点 `@1035` 在压缩树中已折叠，可用 `muse tree @1035 --full` 展开。
+以下 `muse find --class EditText` 响应来自 [Android 设备报告 B09](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#B09)，快照路径按当前目录结构展示。命中节点的父节点 `@1035` 在压缩树中已折叠，可用 `muse tree @1035 --full` 展开。
 
 `find` 分开列出文本类字段，省略未设置的字段。`visibility` 采用 `offscreen(below)`、`blocked? by @47 (DecorView)` 等写法，正常可见时省略。仅禁用节点返回 `disabled: true`。
 
@@ -141,7 +141,7 @@ Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`�
   "command": "find",
   "data": {
     "snapshotId": "snap_53",
-    "snapshotPath": "/Users/demo/.mobileuse/artifacts/tree-1797133150522-3c2daf33-a3ca-4e40-9405-c09d1d0cac0a.json",
+    "snapshotPath": "/Users/demo/.mobileuse/artifacts/emulator-5554/io.github.mimichunterz.mobileuse.demo/tree-1797133150522-3c2daf33-a3ca-4e40-9405-c09d1d0cac0a.json",
     "matches": [
       {"ref": "@1036", "className": "EditText", "hint": "可编辑", "actions": ["click", "longClick", "setText"], "parent": "@1035"},
       {"ref": "@1037", "className": "EditText", "hint": "只读", "actions": ["click", "longClick"], "parent": "@1035"},

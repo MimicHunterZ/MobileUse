@@ -29,7 +29,8 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 - 同一设备、App 进程和 SDK 连接中，同一控件保留原编号。界面重排、完整采集、解锁再加锁都不改变绑定。列表复用控件时，引用指向这个控件当前显示的内容。
 - 应用退到后台时保留绑定。此时 `tree`、`tree @ref` 和 `find` 返回 `APP_NOT_FOREGROUND`。采集失败、取消或超时不撤销已发布的编号。
 - 原对象销毁后同名替代控件另取新号。断连后所属引用全部失效，重连后编号继续递增。`mused` 重启会重置计数器，请通过 `tree` 或 `find` 重新取得引用。
-- 查询及操作后采集的完整记录位于 `$MUSE_HOME/artifacts/tree-<毫秒时间戳>-<UUID>.json`（默认目录为 `~/.mobileuse/artifacts`）。保留最近 20 份文件，另保护各会话的差异基线。文件仅供查阅。
+- 查询及操作后采集的完整记录位于 `$MUSE_HOME/artifacts/<设备目录>/<应用目录>/tree-<毫秒时间戳>-<UUID>.json`。`MUSE_HOME` 默认为 `~/.mobileuse`。目录名可能经过编码，请按响应中的 `snapshotPath` 读取文件。
+- 每台设备上的每个应用独立保留最近 20 份快照，同一应用的多个进程共享目录。每次成功落盘时只清理该目录，跳过响应尚未写完的文件和各会话的差异基线。解除保护后，文件在该应用下次落盘时参与清理。
 
 无引用的 `tree` 返回后更新[操作后界面差异](tap.md#操作后的界面)的基线。`tree @ref` 和 `find` 只展示局部结果，保留原基线。
 
@@ -43,11 +44,11 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 
 `muse tree` 默认输出紧凑文本（`--format text`），以 `类名 @编号` 标识节点、两空格缩进；顶层 `common` 和 `blocker` 仅对本次输出生效，`--full` 保留原始层级，`--depth` 限制展示深度。语法见[紧凑文本](../architecture/tree-compression.md#紧凑文本)。
 
-以下为 [自绘图表的历史快照](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#A20) 的默认输出示例：
+以下为 [自绘图表的历史快照](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#A20) 的默认输出示例，本文示例路径按当前目录结构展示。
 
 ```text
 snapshotId: snap_20
-snapshotPath: /Users/demo/.mobileuse/artifacts/tree-1797133100988-c939dc90-52a7-4de3-b16a-ee5012237503.json
+snapshotPath: /Users/demo/.mobileuse/artifacts/emulator-5554/io.github.mimichunterz.mobileuse.demo/tree-1797133100988-c939dc90-52a7-4de3-b16a-ee5012237503.json
 pages:
   CaseScenarioActivity @351 root=@337
 tree:
@@ -118,7 +119,7 @@ SwiftUI 的 `bounds` 保留布局来源。按钮有手势绑定处的布局时�
 
 ```yaml
 snapshotId: snap_10
-snapshotPath: /Users/demo/.mobileuse/artifacts/tree-1797132783492-f9718124-46f1-4a0e-9cf2-419f6bbbfbe3.json
+snapshotPath: /Users/demo/.mobileuse/artifacts/emulator-5554/dev.mobileuse.snapshot_demo/tree-1797132783492-f9718124-46f1-4a0e-9cf2-419f6bbbfbe3.json
 pages:
   - MainActivity @4576 [root=@4571]
 tree:

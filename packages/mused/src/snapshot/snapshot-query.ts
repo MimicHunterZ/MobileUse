@@ -25,7 +25,7 @@ import {
 import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "../tree/tree-service.ts";
 import { findNodes } from "./find.ts";
 import { symbolizeCreation } from "./ios-symbols.ts";
-import type { GlobalRef } from "./ref-space.ts";
+import type { SnapshotRead } from "./snapshot-store.ts";
 
 // Leave time for the SDK timeout response to reach the CLI.
 const SDK_TIMEOUT_MARGIN_MS = 200;
@@ -50,9 +50,8 @@ export class SnapshotQuery {
     return this.withApp(params, signal, async (app) => {
       const store = this.registry.snapshotStore(app);
       const root = rootId === undefined ? undefined : store.requireRef(app.connection, rootId);
-      const snapshot = await this.capture(app, timeoutMs, signal, root);
+      const snapshot = await this.capture(app, timeoutMs, signal, reply, { kind: "tree", root });
       const { view: tree, snapshotId, snapshotPath } = snapshot;
-      if (root === undefined) reply.onFinish = store.pendingPresentation(app.connection, snapshot);
       const options = { full, depth, explicitRoot: rootId !== undefined, snapshotPath };
       if (format === "json")
         return { ...serializeTreeJson(snapshotId, tree, options), snapshotPath };
@@ -71,6 +70,7 @@ export class SnapshotQuery {
     params: FindParams,
     timeoutMs: number,
     signal: AbortSignal,
+    reply: RpcReplyOptions,
   ): Promise<FindResult> {
     if (
       params.text === undefined &&
@@ -83,12 +83,9 @@ export class SnapshotQuery {
       );
     }
     return this.withApp(params, signal, async (app) => {
-      const { raw, snapshotId, snapshotPath } = await this.capture(
-        app,
-        timeoutMs,
-        signal,
-        undefined,
-      );
+      const { raw, snapshotId, snapshotPath } = await this.capture(app, timeoutMs, signal, reply, {
+        kind: "find",
+      });
       return { snapshotId, snapshotPath, matches: findNodes(raw, params) };
     });
   }
@@ -167,13 +164,15 @@ export class SnapshotQuery {
     app: ConnectedApp,
     timeoutMs: number,
     signal: AbortSignal,
-    root: GlobalRef | undefined,
+    reply: RpcReplyOptions,
+    query: SnapshotRead,
   ) {
     requireForeground(app);
     return this.registry
       .snapshotStore(app)
       .refresh(app.connection, signal, Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS), {
-        root,
+        ...query,
+        reply,
         checkForeground: () => requireForeground(app),
       });
   }

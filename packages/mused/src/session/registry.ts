@@ -1,3 +1,5 @@
+import { hash } from "node:crypto";
+import { join } from "node:path";
 import {
   type AppView,
   SdkModule,
@@ -36,11 +38,17 @@ export function requireForeground(app: ConnectedApp): void {
 
 export type AppSummaryView = AppView;
 
+function snapshotSegment(id: string): string {
+  // Keep names distinct even on case-insensitive filesystems.
+  const name = id.replace(/[A-Z]+/g, "~$&~");
+  if (/^[\w-][\w.-]*$/.test(id) && !id.endsWith(".") && name.length <= 255) return name;
+  return `@${hash("sha256", Buffer.from(id, "utf16le"))}`;
+}
+
 export class Registry {
   private readonly devices = new Map<string, DiscoveredDevice>();
   private readonly appsBySocketKey = new Map<string, ConnectedApp>();
   private readonly stores = new Map<string, SnapshotStore>();
-  private readonly activeSnapshotPaths = new Set<string>();
 
   constructor(private readonly artifactsDir = resolveMusePaths().artifactsDir) {}
 
@@ -207,14 +215,14 @@ export class Registry {
     const key = this.appSnapshotKey(app);
     let store = this.stores.get(key);
     if (!store) {
-      store = new SnapshotStore(this.artifactsDir, this.activeSnapshotPaths);
+      store = new SnapshotStore(join(this.artifactsDir, key));
       this.stores.set(key, store);
     }
     return store;
   }
 
   private appSnapshotKey(app: ConnectedApp): string {
-    return `${app.deviceId}/${app.appId}`;
+    return join(snapshotSegment(app.deviceId), snapshotSegment(app.appId));
   }
 
   public closeAll(): void {

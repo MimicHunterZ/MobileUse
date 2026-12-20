@@ -30,15 +30,16 @@ export async function observeInput(
     const store = registry.snapshotStore(app);
     const { connection } = app;
     let ui: InputUi | undefined;
-    const snapshot = await store.refresh(connection, signal, remaining(), {
-      afterInput(current) {
+    await store.refresh(connection, signal, remaining(), {
+      kind: "afterInput",
+      reply,
+      observe(current) {
         ui = describeChanges(store.baseline(connection), current);
         signal.throwIfAborted();
         remaining();
       },
       checkForeground: () => requireForeground(app),
     });
-    reply.onFinish = store.pendingPresentation(connection, snapshot);
     return { ...receipt, ui };
   } catch (error) {
     const reason = signal.aborted ? signal.reason : error;

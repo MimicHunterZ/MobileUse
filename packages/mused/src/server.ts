@@ -315,7 +315,7 @@ export class MusedServer {
       executeEval(this.locks, this.registry, this.appLink, params, timeoutMs, signal),
     [DaemonMethod.LOCATE]: (params, timeoutMs, signal) =>
       this.snapshotQuery.locate(params, timeoutMs, signal),
-    [DaemonMethod.FIND]: (params, timeoutMs, signal) =>
-      this.snapshotQuery.find(params, timeoutMs, signal),
+    [DaemonMethod.FIND]: (params, timeoutMs, signal, reply) =>
+      this.snapshotQuery.find(params, timeoutMs, signal, reply),
   };
 }
