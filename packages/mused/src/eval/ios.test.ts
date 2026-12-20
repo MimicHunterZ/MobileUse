@@ -18,7 +18,7 @@ import { LockManager } from "../lock-manager.ts";
 import { AppLink } from "../session/app-link.ts";
 import { type ConnectedApp, Registry } from "../session/registry.ts";
 import { executeEval } from "./execute.ts";
-import { isMobileUseSdkSource, selectTargetFrame } from "./ios.ts";
+import { executeIosEval, isMobileUseSdkSource, selectTargetFrame } from "./ios.ts";
 import { LldbDapClient } from "./lldb-dap.ts";
 import { type FormatSwiftOptions, formatSwiftSnippet, parseSwiftSnippet } from "./swift.ts";
 
@@ -1000,6 +1000,39 @@ describe("executeEval on iOS via lldb-dap", () => {
       data: { execution: "not_started" },
     });
     expect(rejectHarness.daemonRpc.isClosed).toBe(false);
+  });
+
+  it("preserves TIMEOUT instead of misreporting STALE_REF when bound runtime.resolve hits request timeout before signal abort", async () => {
+    const harness = setupIosHarness({
+      onResolve: async () => {
+        await sleep(250);
+      },
+    });
+    const dap = createDapAdapterScript(harness.dir);
+    onTestFinished(() => harness.cleanup());
+
+    const neverAborted = new AbortController().signal;
+    await expect(
+      executeIosEval(
+        harness.app,
+        { kind: "object", handle: "obj_0123456789abcdef0123456789abcdef" },
+        { code: "return self", thread: "main" },
+        {
+          deadline: Date.now() + 40,
+          signal: neverAborted,
+          timeoutError: new RpcProtocolError("TIMEOUT", "Eval deadline exceeded"),
+          isCurrentApp: () => true,
+          onSent: () => {},
+        },
+        {
+          suspendHeartbeat: () => harness.link.suspendHeartbeat(harness.app),
+          lldbDapPath: dap.scriptPath,
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: "TIMEOUT",
+    });
+    expect(harness.daemonRpc.isClosed).toBe(true);
   });
 
   it("does not replay already-consumed DAP events on subsequent waitForEvent calls", async () => {

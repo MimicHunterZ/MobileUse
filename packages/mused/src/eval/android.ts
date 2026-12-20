@@ -8,7 +8,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { ConnectedApp } from "../session/registry.ts";
-import type { EvalControl } from "./execute.ts";
+import { type EvalControl, sessionClosedError } from "./execute.ts";
 import { compileKotlin } from "./kotlin.ts";
 
 export async function executeAndroidEval(
@@ -23,22 +23,16 @@ export async function executeAndroidEval(
   const dex = await compileKotlin(params.code, compiling).finally(() => {
     signal.throwIfAborted();
     if (bound && app.connection.isClosed) {
-      throw new RpcProtocolError("STALE_REF", "Session changed during compilation");
+      throw sessionClosedError(true, "Session changed during compilation");
     }
   });
 
   if (app.connection.isClosed) {
-    throw new RpcProtocolError(
-      bound ? "STALE_REF" : "DISCONNECTED",
-      "Session closed during compilation",
-    );
+    throw sessionClosedError(bound, "Session closed during compilation");
   }
   signal.throwIfAborted();
   if (!isCurrentApp()) {
-    throw new RpcProtocolError(
-      bound ? "STALE_REF" : "DISCONNECTED",
-      "App changed during compilation",
-    );
+    throw sessionClosedError(bound, "App changed during compilation");
   }
 
   const remaining = deadline - Date.now();

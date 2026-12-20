@@ -209,7 +209,7 @@ final class SimulatorSession: @unchecked Sendable {
             }
             switch query.target {
             case .unbound:
-                return try replyNow(resolveResult())
+                return try replyNow(resolveResult(pinning: nil))
             case .object(let evalObject):
                 guard SessionObjects.isValidHandleFormat(evalObject.handle) else {
                     return try reject(.invalidArgs, "Invalid object handle")
@@ -383,7 +383,7 @@ final class SimulatorSession: @unchecked Sendable {
         try JSONDecoder().decode([String: JsonValue].self, from: JSONEncoder().encode(value))
     }
 
-    private func resolveResult(pinning target: AnyObject? = nil) -> IosEvalResolveResult {
+    private func resolveResult(pinning target: AnyObject?) -> IosEvalResolveResult {
         let pinned = target.map(objects.pin)
         return IosEvalResolveResult(
             session: evalSessionId,

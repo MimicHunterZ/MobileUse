@@ -215,7 +215,7 @@ private final class AdapterChildHandle: NodeHandle {
     private let parentHandle: AdapterChildHandle?
     private weak var child: AnyObject?
 
-    init(host: AnyObject, parent: AnyObject, parentHandle: AdapterChildHandle? = nil, child: AnyObject) {
+    init(host: AnyObject, parent: AnyObject, parentHandle: AdapterChildHandle?, child: AnyObject) {
         self.host = host
         self.parent = parent
         self.parentHandle = parentHandle

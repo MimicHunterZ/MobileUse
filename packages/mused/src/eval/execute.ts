@@ -3,6 +3,7 @@ import {
   type EvalParams,
   type EvalResult,
   type EvalTarget,
+  type EvalValue,
   matchesEvalError,
   SdkModule,
 } from "@mimichunterz/mobileuse-protocol";
@@ -23,6 +24,10 @@ export interface EvalControl {
 
 export interface ExecuteEvalOptions {
   lldbDapPath?: string;
+}
+
+export function sessionClosedError(bound: boolean, message: string): RpcProtocolError {
+  return new RpcProtocolError(bound ? "STALE_REF" : "DISCONNECTED", message);
 }
 
 function buildEvalTarget(
@@ -102,16 +107,6 @@ export async function executeEval(
       };
 
       const platform = app.hello.sdk.platform;
-      if (platform === "ios") {
-        if (!hasIosRuntime(app)) {
-          throw new RpcProtocolError("UNSUPPORTED", "iOS Debug SDK with eval support required");
-        }
-        requireForeground(app);
-      } else if (platform !== "android" || !hasAndroidRuntime(app)) {
-        throw new RpcProtocolError("UNSUPPORTED", "Android Debug SDK with eval support required");
-      }
-
-      const evalTarget = buildEvalTarget(registry, app, target);
       const snippet = { code, thread };
       const control: EvalControl = {
         deadline,
@@ -120,13 +115,24 @@ export async function executeEval(
         isCurrentApp,
         onSent,
       };
-      const response =
-        platform === "ios"
-          ? await executeIosEval(app, evalTarget, snippet, control, {
-              suspendHeartbeat: () => link.suspendHeartbeat(app),
-              lldbDapPath: options?.lldbDapPath,
-            })
-          : await executeAndroidEval(app, evalTarget, snippet, control);
+      let runPlatformEval: (evalTarget: EvalTarget) => Promise<EvalValue>;
+      if (platform === "ios") {
+        if (!hasIosRuntime(app)) {
+          throw new RpcProtocolError("UNSUPPORTED", "iOS Debug SDK with eval support required");
+        }
+        requireForeground(app);
+        runPlatformEval = (evalTarget) =>
+          executeIosEval(app, evalTarget, snippet, control, {
+            suspendHeartbeat: () => link.suspendHeartbeat(app),
+            lldbDapPath: options?.lldbDapPath,
+          });
+      } else if (platform === "android" && hasAndroidRuntime(app)) {
+        runPlatformEval = (evalTarget) => executeAndroidEval(app, evalTarget, snippet, control);
+      } else {
+        throw new RpcProtocolError("UNSUPPORTED", "Android Debug SDK with eval support required");
+      }
+
+      const response = await runPlatformEval(buildEvalTarget(registry, app, target));
       return { ...(target && { target }), thread, value: response.value };
     });
     job.catch(() => {});

@@ -28,6 +28,21 @@ public enum MobileUseEvalBridge {
         var capacity = 0
     }
 
+    private enum ResultTag: String {
+        case ok = "OK"
+        case err = "ERR"
+    }
+
+    private struct BufferDescriptor {
+        let tag: ResultTag
+        let address: UInt
+        let byteCount: Int
+
+        var wireValue: String {
+            "\(tag.rawValue):\(address):\(byteCount)"
+        }
+    }
+
     private static let lock = NSLock()
     nonisolated(unsafe) private static var nextSessionId = 0
     nonisolated(unsafe) private static var sessions: [Int: WeakObjects] = [:]
@@ -122,7 +137,7 @@ public enum MobileUseEvalBridge {
             let encoded = EvalEncoder(objects: objects).encode(value)
             var writer = JsonStreamWriter(capacity: 256)
             try EvalValue(value: encoded).writeJson(to: &writer)
-            return storeBuffer(tag: "OK", bytes: writer.bytes)
+            return storeBuffer(tag: .ok, bytes: writer.bytes)
         } catch {
             return encodeFailure(error)
         }
@@ -131,10 +146,10 @@ public enum MobileUseEvalBridge {
     public static func encodeFailure(_ error: any Error) -> String {
         let description = String(reflecting: error)
         let message = description.isEmpty ? "Evaluation failed" : description
-        return storeBuffer(tag: "ERR", bytes: Array(message.utf8))
+        return storeBuffer(tag: .err, bytes: Array(message.utf8))
     }
 
-    private static func storeBuffer(tag: String, bytes: [UInt8]) -> String {
+    private static func storeBuffer(tag: ResultTag, bytes: [UInt8]) -> String {
         lock.lock()
         defer { lock.unlock() }
 
@@ -159,8 +174,11 @@ public enum MobileUseEvalBridge {
                 }
             }
         }
-        let addr = UInt(bitPattern: ptr)
-        return "\(tag):\(addr):\(bytes.count)"
+        return BufferDescriptor(
+            tag: tag,
+            address: UInt(bitPattern: ptr),
+            byteCount: bytes.count
+        ).wireValue
     }
 }
 #endif

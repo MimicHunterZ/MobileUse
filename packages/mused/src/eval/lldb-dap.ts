@@ -10,8 +10,7 @@ const KILL_GRACE_MS = 500;
 
 let cachedLldbDap: Promise<string> | undefined;
 
-function waitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
+function waitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(signal.reason);
   return new Promise<T>((resolve, reject) => {
     const cleanup = addAbortListener(signal, () => reject(signal.reason));
@@ -28,8 +27,11 @@ function waitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
   });
 }
 
-export async function resolveLldbDap(overridePath?: string, signal?: AbortSignal): Promise<string> {
-  signal?.throwIfAborted();
+export async function resolveLldbDap(
+  overridePath: string | undefined,
+  signal: AbortSignal,
+): Promise<string> {
+  signal.throwIfAborted();
   const explicit = overridePath?.trim();
   if (explicit) return explicit;
   if (process.platform !== "darwin") {
@@ -101,7 +103,7 @@ export class LldbDapClient {
   private readonly seenEvents = new Map<string, Record<string, unknown>>();
   private readonly closedPromise: Promise<void>;
   private buffer: Buffer = Buffer.alloc(0);
-  private stderrText = "";
+  private stderrChunks: string[] = [];
   private nextSeq = 1;
   private closed = false;
   private exited = false;
@@ -122,8 +124,8 @@ export class LldbDapClient {
     });
     this.child.stdout.on("data", (chunk: Buffer) => this.onStdout(chunk));
     this.child.stderr.on("data", (chunk: Buffer) => {
-      if (this.stderrText.length < 8192) {
-        this.stderrText += chunk.toString("utf8");
+      if (!this.exited) {
+        this.stderrChunks.push(chunk.toString("utf8"));
       }
     });
     this.closedPromise = new Promise<void>((resolve) => {
@@ -132,13 +134,12 @@ export class LldbDapClient {
         this.exited = true;
         this.closed = true;
         this.buffer = Buffer.alloc(0);
+        const stderr = this.stderrChunks.join("").trim();
+        this.stderrChunks = [];
         const reason =
           err ??
           this.closeError ??
-          new RpcProtocolError(
-            "DISCONNECTED",
-            this.stderrText.trim() || "lldb-dap terminated unexpectedly",
-          );
+          new RpcProtocolError("DISCONNECTED", stderr || "lldb-dap terminated unexpectedly");
         this.closeError = reason;
         this.failAll(reason);
         resolve();
@@ -288,10 +289,10 @@ export class LldbDapClient {
   request(
     command: string,
     args: Record<string, unknown>,
-    signal?: AbortSignal,
+    signal: AbortSignal,
     onWrite?: () => void,
   ): Promise<Record<string, unknown>> {
-    signal?.throwIfAborted();
+    signal.throwIfAborted();
     if (this.closed || !this.child.stdin.writable) {
       return Promise.reject(
         this.closeError ?? new RpcProtocolError("DISCONNECTED", "lldb-dap stdin is closed"),
@@ -302,29 +303,26 @@ export class LldbDapClient {
     const packet = `Content-Length: ${Buffer.byteLength(payload, "utf8")}\r\n\r\n${payload}`;
 
     return new Promise((resolve, reject) => {
-      let cleanup: Disposable | undefined;
-      if (signal) {
-        cleanup = addAbortListener(signal, () => {
-          if (this.pending.delete(seq)) {
-            reject(signal.reason);
-          }
-        });
-      }
+      const cleanup = addAbortListener(signal, () => {
+        if (this.pending.delete(seq)) {
+          reject(signal.reason);
+        }
+      });
       this.pending.set(seq, {
         command,
         resolve: (body) => {
-          cleanup?.[Symbol.dispose]();
+          cleanup[Symbol.dispose]();
           resolve(body);
         },
         reject: (err) => {
-          cleanup?.[Symbol.dispose]();
+          cleanup[Symbol.dispose]();
           reject(err);
         },
       });
       onWrite?.();
       this.child.stdin.write(packet, (err) => {
         if (err && this.pending.delete(seq)) {
-          cleanup?.[Symbol.dispose]();
+          cleanup[Symbol.dispose]();
           reject(
             new RpcProtocolError("DISCONNECTED", `Failed writing DAP request: ${err.message}`),
           );
