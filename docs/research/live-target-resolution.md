@@ -98,6 +98,8 @@ MobileUse `d6abfcb`，Flutter 3.47.6（`5fc346839b5`），Dart 3.13.5。临时�
 
 ## SwiftUI 仅链接 Debug SDK 的复验
 
+后续 [AttributeGraph 单次采集与身份实验](swiftui-attributegraph.md)针对修饰器换号和列表复用，结论见 [ADR 0018](../adr/0018-swiftui-attributegraph-identity.md)。本节保留现行绘制项与布局对象方案的选型依据。
+
 **无额外宿主配置可以跟踪部分原控件，尚未找到覆盖所有 SwiftUI 节点的实例标识。** 本节按 `tree @ref`、`find`、引用手势与 `locate` 均查询当前界面评估。沿用短编号需要单独确认原实例。Apple 将[视图身份与值的变化](https://developer.apple.com/videos/play/wwdc2021/10022/)分开，同一源码调用可以生成多行，原地改变 [`.id`](https://developer.apple.com/documentation/swiftui/view/id%28_%3A%29) 也会重置身份。
 
 ### 运行时证据

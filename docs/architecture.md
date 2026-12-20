@@ -12,6 +12,7 @@ MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android �
 | 参数、文件与错误 | [CLI 规范](cli.md)、[tree 命令契约](commands/tree.md) |
 | 实时定位、统一选点、设备输入与命中观测 | [UI 操作架构](architecture/ui-input.md)、[三端实验](research/ui-input.md) |
 | 会话内复用引用和操作后差异 | [ADR 0017](adr/0017-session-node-references.md)、[实时节点查询](architecture/live-node-queries.md)、[跨更新识别实验](research/live-target-resolution.md) |
+| SwiftUI 实例跟踪改造（已决策，尚未接入） | [ADR 0018](adr/0018-swiftui-attributegraph-identity.md)、[单次采集原型与实施交接](research/swiftui-attributegraph.md) |
 | 方案取舍和实验依据 | [架构决策](adr/)、[Flutter 调研](research/flutter.md)、[快照展示压缩调研](research/tree-output.md)、[iOS 源码定位调研](research/ios-source-location.md) |
 
 ## 1. 进程与职责

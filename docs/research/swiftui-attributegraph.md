@@ -1,0 +1,144 @@
+# SwiftUI 实例跟踪与 AttributeGraph 单次采集
+
+**交接于 2026-12-20，基线 `58ee7f1`。调研已结束，下一步在 iOS Debug SDK 实施 [ADR 0018](../adr/0018-swiftui-attributegraph-identity.md)。** 仓库里的 [SwiftUI 采集](../architecture/ui-snapshot.md#swiftui) 仍使用绘制项与布局对象。本文的新方案数据全部来自隔离原型或离线回放。尚未完成正式 SDK、真实 CLI 引用手势和操作后差异的联合验收。
+
+原始问题是架构审查第 5 项。SwiftUI 内部记录缺少唯一证据时，SDK 每次发新号，固定子节点的 `parent` 也跟着变。新方案在两个 Demo 消除了这类变化。Ice Cubes 真实时间线组件每次换号从 874 降到 36，62 个动作节点全部保号。**优化目标是业务组件和可操作目标的可靠跟踪。** 接受内部修饰器的剩余冲突，不再为消除这 36 个编号扩大调研。
+
+## 接手入口
+
+1. 先读 [ADR 0017 的引用语义](../adr/0017-session-node-references.md#引用与身份)和 [ADR 0018 的实施边界](../adr/0018-swiftui-attributegraph-identity.md)。保留现有挂载、动作归属、选点和错误分类。此次只改 iOS SDK 及相应构建、测试、文档。
+2. 原型和原始数据在本仓库本地 `artifacts/swiftui-identity-20261220/`。该目录按项目约定由 Git 忽略。换机器或工作树时，从原工作树复制该目录，或在仓库根目录解开 `artifacts/swiftui-identity-20261220.zip`。先看目录内的 `README.md` 与校验清单。
+3. **从 `perf26.zip` 的 `Sources/MobileUseUIKit/` 入手。** `Probe.swift` 取图与遍历，`Reader.swift` 读值，`SwiftUIProvider.swift` 串联解析，`SwiftUIIdentity.swift` 构造候选。对照 `ios16-perf.zip` 中的 `graph/Sources/` 与 `native/Sources/`。两个版本的性能原型共同使用自有记录 `Tagged`，可省去直接构造系统私有 Swift 类型的依赖。实验开关、计时驱动、强制解包及硬编码路径留在实验材料中。
+4. 实施顺序为采集入口与同源记录 → 身份复核与现有注册表 → CLI 回归与性能复测。按下文的[验收条件](#正式接入验收)判断完成。既有数据可直接当对照，除非契约、实现或触发路径有变化，无需重跑探索性实验。
+
+### 离线复核
+
+在仓库根目录执行以下命令。Python 校验直接读取存档，不启动设备。最后一条命令使用当前工作树的 TypeScript 源码与既有依赖，记录基线用 Node 24.21.0。比较时只忽略首行提交号。基线和逐轮结果见 `ref-replay.txt`。
+
+```bash
+set -o pipefail
+D="$PWD/artifacts/swiftui-identity-20261220"
+(cd "$D" && shasum -a 256 -c SHA256SUMS)
+python3 "$D/verify.py"
+MOBILEUSE_ROOT="$PWD" bash "$D/ref-replay.sh" "$D/ios16-single-pass.zip" \
+  | sed '1d' | diff -u <(sed '1d' "$D/ref-replay.txt") -
+```
+
+| 核对内容 | 本地包与入口 |
+|---|---|
+| 原始换号原因、静态与点击对照 | `ios16-historical.zip`、`ios16-causes.zip` 的 `summary.md`、`probe.patch` |
+| 16.0 注册表和旧号拒绝 | `ios16-single-pass.zip` 的 `sdkcase/registry.py` 及原始 SDK 响应。内层 `sdk-compare.zip` 是只换数据源的对照 |
+| 26.5 弱属性判活、单次读取与双列表点击 | `ag-direct.zip`、`ag-single.zip` 的日志、Swift/C 原型和核验程序 |
+| 离屏、删除重插、同型兄弟和跨宿主副本 | `ios16-lazy.zip`、`ag-scroll.zip`、`ag-tree-evidence.zip`、`ag-scope-replay.zip` |
+| 两版性能、真实应用碰撞与内存 | `ios16-perf.zip`、`perf26.zip`、`ice-perf.zip` 的 `report.md`、原始输出及统计脚本。Ice Cubes 的 `check-trace.py` 核对 30 轮冲突 |
+
+## 实施依据
+
+### 单次读取
+
+原版 [SwiftUIProvider](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 调用宿主的 `_viewDebugData()`，解析时将子树证据合入祖先，[SwiftUIIdentity](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIIdentity.swift) 优先用子绘制项，触摸手势统一为同一类。父子可能同键。另取一棵属性图再按顺序关联同样有问题。早期离线样本共 517 次宿主采集、57,859 条记录，其中 66 组兄弟的完整有序类型子树相同，涉及 23,123 条记录。只核对深度和类型会漏掉整组互换。这是结构校验的盲区，实验未观察到真实错序。
+
+| 环节 | 原型已验证的做法 | 接入注意事项 |
+|---|---|---|
+| 取得根图 | 16.0 沿宿主及父类镜像找 `viewGraph`，经父类的 `data.rootSubgraph` 取根。26.5 用 `_UIHostingView.viewGraph` 和 `GraphHost.rootSubgraph` 的 getter，含 `CellHostingView` | 在主线程保留图对象直至读取完成。26.5 的 `globalSubgraph` 在对照中给出空根。避免固定宿主字段层数 |
+| 同源遍历 | `AGSubgraphGetTreeRoot` 起始，按 child iterator 顺序遍历。与两版系统行为一致，flags 最低位置位、无属性或无元类型的元素不生成记录，子元素提升至当前层 | 保留完整顺序、现有取消与失败传播。身份和值来自同一元素，系统树只用作实验对照 |
+| 读取属性 | 通过 `AGTreeElementGetValue/GetType` 取得主属性与元类型，值迭代器取得附加属性。按实际元类型以 `AGGraphGetValue` 和 `_openExistential` 在本次读取内复制值 | 保留原解析器所需的 type、value、position、size、transform、environment、phase、displayList、layoutComputer。16.0 的 position 和 size、26.5 的 size 取包装对象的 value。不要跨帧保存裸地址 |
+| 复核属性 | `AGCreateWeakAttribute` 取得完整弱属性，`AGWeakAttributeGetAttribute` 核对当前属性。读取 `AGAttributeNil`，原型观察值为 2 | 保留完整弱属性中的代次信息。区分当前元素无有效候选、旧属性失效与整次采集失败。勿把示例的数值阈值和结构偏移当作系统契约 |
+| 登记身份 | 精确元类型使用含泛型实参的 `ObjectIdentifier`。在实际输出节点上取身份，宿主内先计数再调用 [NodeRegistry.idForCandidate](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift#L145) | 按钮的动作和归属记录可以不同。保留原有归属算法。树序号、业务 ID、位置、文字和测试令牌只用于独立核验 |
+
+**兼容边界。** 实测为 Apple Silicon、Xcode 26.6、Debug、arm64 模拟器，部署目标 iOS 15.0，运行 iOS 16.0 (20A360) 与 26.5 (23F77)。两版默认 `SWIFTUI_VIEW_DEBUG=511`，保留[宿主已有配置](../../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m#L47)。16.0 的系统记录缺少可绑定的初始化和赋值入口。26.5 的 `ag-single.zip` 使用私有初始化函数和 setter 构造了真实 `_ViewDebug.Data`，性能版改用了 `Tagged`。两版都依赖私有符号、迭代器布局、动态值和调用约定。普通 Debug 宿主无需业务插桩。
+
+iOS 27.0、27.1 真机 SDK 镜像的 [SwiftUI](https://github.com/xybp888/iOS-SDKs/blob/e006ed40fc54e646622695c057bf430cc4babd57/iPhoneOS27.0.sdk/System/Library/Frameworks/SwiftUI.framework/SwiftUI.tbd#L3056)、[SwiftUICore](https://github.com/xybp888/iOS-SDKs/blob/e006ed40fc54e646622695c057bf430cc4babd57/iPhoneOS27.0.sdk/System/Library/Frameworks/SwiftUICore.framework/SwiftUICore.tbd#L55688)、[AttributeGraph](https://github.com/xybp888/iOS-SDKs/blob/e006ed40fc54e646622695c057bf430cc4babd57/iPhoneOS27.1.sdk/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph.tbd#L10-L130) 列有上述遍历和读取入口。[27.2 符号表](https://raw.githubusercontent.com/xybp888/iOS-SDKs/master/iPhoneOS27.2.sdk/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph.tbd)仅核过根、主值、创建和解析弱属性四个符号。iOS 15 与 27 的新路径均无运行实测。
+
+**接入时需落实的边界。** 将符号解析、调用约定和数据转换隔离在 iOS 采集层。核对 [SwiftPM](../../Package.swift)、[Flutter CocoaPods](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter.podspec) 和[单模块编译](../../scripts/check-flutter-bridge.sh)能否共同使用原型的 C 迭代器与 `swiftcall` 桥。实验中使用 `dlsym(...)!`、`as!`、`precondition`，不可原样放入宿主。仅检查符号存在无法发现签名或语义变化。缺少整套能力时沿用现有采集路径是备选，启用条件与失败行为尚未定案。需先区分环境不支持、采集中途失败与单个候选失效，涉及对外降级时按项目规则确认。禁止凭另一套证据重绑已发布的弱属性引用。
+
+### 注册表与错误
+
+[SimulatorSession](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift#L228) 每次延续上一份有效注册表，验证目标后释放当次观察结果。取消、失败、迟到请求不得推进绑定。两版原型都保留了原注册表。现行缺证据为 `NOT_HITTABLE`、候选冲突为 `AMBIGUOUS`、已释放或不属于该会话为 `STALE_REF`。宿主仍在但旧属性无法复核时，16.0 原型拒绝旧号并返回 `NOT_HITTABLE`。弱属性失效本身不能证明外层控件已销毁。
+
+[NodeRegistryTests](../../sdk/ios/Tests/MobileUseCoreTests/NodeRegistryTests.swift#L211) 覆盖原候选暂时冲突再恢复、临时号始终拒绝。保留这一区别。原型对存活宿主下失效的历史弱属性键尚无独立回收策略。正式接入需核对长期重建时的保留成本和旧号拒绝原因，不能用一次采集中的缺席作为清理条件。
+
+## 从原始问题到验证结果
+
+### 换号与差异
+
+报告第 5 项的进程内构造实验固定宿主和子项，让父项每次无键。100 次后仍可换算 102 个编号，99 次比较每次一增、一删、一个父编号变化。历史 iOS 16 Demo 在 `d280c1d` 的 `snap_05 → 06` 和 `snap_42 → 43` 也出现了仅编号变化。另在 `58ee7f1` 独立采集静态页面和点击后的页面，两种条件都复现。
+
+- 32 个换号节点包括 24 个无障碍修饰器、4 个手势、2 个透明度效果和 2 个无键形状。附加自身绘制项多识别 0 个，手势元类型能区分样例的 4 个手势。无障碍 `storage` 静止时能区分 24 个，更新后只剩 15 个原对象。持续存在的按钮也曾更换两次 storage。
+- iOS 16 首先保持原编号规则，只切换调试记录来源。24 对采集共 4,158 条 SwiftUI 记录、4,542 个 SDK 节点，完整 `UiGetTreeResult` 逐字段一致。再换成新身份键，两个页面每页采集 6 次，在第 2、4 次后点击。每次相邻比较，`swiftui` 的 12/72、`gestures` 的 20/197 个 SwiftUI 节点换号均降到 0。全树节点分别为 79 和 228。
+- 26.5 原解析器对照 4,321 条记录，类型、字段集合、文字、几何与动作归属一致。其中 192 条主值可直接比较，其余核对动态类型和解析字段。该样本未读到 displayList。
+
+将 16.0 两页两组共 24 份完整 SDK 响应交给基线版本的 [RefSpace](../../packages/mused/src/snapshot/ref-space.ts) 和 [describeChanges](../../packages/mused/src/snapshot/changes.ts) 离线回放。每行累计 5 轮，首帧不计新增。仅 `parent` 一列是 changed 的子集。
+
+| 页面 | 方案 | 新增映射 | added | removed | changed | 仅 parent |
+|---|---|---:|---:|---:|---:|---:|
+| swiftui | 原版 | 60 | 60 | 60 | 40 | 40 |
+| swiftui | 单遍 | 0 | 0 | 0 | 0 | 0 |
+| gestures | 原版 | 100 | 100 | 100 | 95 | 87 |
+| gestures | 单遍 | 0 | 0 | 0 | 10 | 0 |
+
+10 条剩余变化是 8 条 bounds、1 条 bounds 和 text、1 条 text。该实验核对数据处理，未通过真实 CLI 写出响应或推进基线。
+
+### 重建与滚动
+
+[Apple 对身份和生命周期的说明](https://developer.apple.com/videos/play/wwdc2021/10022/)用于设计独立预期。下列现象均来自模拟器隔离样例。
+
+| 场景 | 结果与约束 |
+|---|---|
+| 同位置同名条件分支、整按钮切换 `.id` | 16.0 原注册表实际拒绝旧号。26.5 六帧中重建按钮子树的 765 次历史弱属性查询均失效，其他 480 次仍有效 |
+| 谨防数值复用 | 26.5 第 4、6 帧同类文字同时复用树元素 47584、属性 47569 和元类型，页代次 15 → 19。实际查询旧弱属性 64424557009 得空值 2，新弱属性 81604426193 得 47569 |
+| 仅标签 `Text.id` 改变 | 外层动作记录保留、旧文字失效。六条内部修饰器曾更换树元素但保留弱属性，故不能将属性存活等同于整棵子树未变 |
+| 列表重排 | 稳定数据 ID 下属性随行移动，按下标时属性留在原位置而内容变更。按运行时实例解释，不把业务数据加入身份键 |
+| `LazyVStack` 删除再插入 | 旧记录和状态可仍在缓存。16.0 原 SDK 读到按钮空几何且文字隐藏，26.5 见祖先隐藏复用标记。原位置坐标点击可能触发另一行，未复现引用点击误发 |
+| `List` 滚出再返回 | 16.0 状态与回调可保留而宿主已换，旧属性失效。14 个复用宿主各有 28 条外层包装记录保留但业务行变化。26.5 可见动作与缓存副本可共用属性和子图，两个列表还可共用根图 |
+
+26.5 显式按钮列表离线回放 257 次跨帧组合，严格同宿主时有 84 个可见候选。允许迁移后为 177 个，增加的 93 次中 42 次原宿主已换绑，51 次有隐藏副本。双列表样例另按图、子图、原滚动容器和可见性挑选，用 Indigo 点击两次均命中原行并核对 UUID。这是放弃的迁移方案的可行性记录。当前选定方案接受少找回部分旧号，按新采集记录操作，避免把副本判定引入引用契约。
+
+[LookInside 的图层关联](https://github.com/LookInsideApp/LookInside/blob/6b7c812aee07df0eea3ec108f07da4f5639015bd/LookInside/Hierarchy/HierarchyDataSource.swift#L919-L1015)用于当前界面的渲染查找，[手势调试](https://lookinside-app.com/docs/gesture-debug)可辅助核对事件。预览的[源码选择](https://developer.apple.com/documentation/xcode/interacting-with-previews-in-the-canvas)与[源码标记实验](live-target-resolution.md#源码调用行与实例身份)定位表达式。本机 Xcode 26.6 的预览工具通过 `SelectionRewriter` 生成 `__designTimeSelection` 标记和选择区，普通 Ice Cubes Debug 产物含 33 个预览注册项但未检出 designTime 符号。同一条 `ForEach` 表达式会生成多行，这些手段均未被采用为生命周期证据。
+
+## 性能与剩余冲突
+
+2026-12-20，SwiftPM Debug，原版和单遍版各独立启动 4 次，按 ABBA、BAAB 交替。每次预热 5 次，再测 25 次，每页每版 100 个正式样本。主线程计 `MobileUseUIKit.getTree`，总耗时从切换主线程前到完整响应编码结束，包括注册表与调度。单位 ms，表格为 P50 / P95。未测 RPC、CLI、写文件或 `mused` 内存。16.0 使用两份同配置构建，26.5 使用同一二进制切换模式。只在同一页面同一系统内比较。
+
+| 模拟器与页面 | 全树节点 | 原主线程 | 单遍主线程 | 原总耗时 | 单遍总耗时 |
+|---|---:|---:|---:|---:|---:|
+| 16.0 swiftui | 79 | 1.59 / 1.98 | 1.69 / 2.00 | 2.08 / 2.60 | 2.24 / 2.78 |
+| 16.0 gestures | 228 | 5.00 / 5.96 | 4.74 / 5.56 | 6.37 / 7.93 | 6.15 / 7.80 |
+| 16.0 regions | 445 | 9.19 / 9.59 | 9.50 / 14.09 | 11.62 / 12.22 | 12.23 / 17.66 |
+| 16.0 regions 独立复测 | 445 | 10.12 / 12.05 | 10.29 / 14.40 | 12.78 / 15.06 | 13.52 / 20.28 |
+| 26.5 稳定页 | 155 | 2.75 / 3.04 | 2.19 / 2.55 | 3.49 / 3.81 | 2.89 / 3.67 |
+| 26.5 万行列表初始视口 | 254 | 5.63 / 9.00 | 3.58 / 4.22 | 7.28 / 10.93 | 4.71 / 6.22 |
+| 26.5 Ice Cubes 时间线 | 3,859 | 97.59 / 112.29 | 74.64 / 90.04 | 120.76 / 143.26 | 94.79 / 120.20 |
+
+- **Demo。** 16.0 三页原有 12、20、49 个换号均降至 0。regions 首轮两个慢批次接近其他构建，错开后复测 P95 仍回退，原因未定。26.5 两个 Demo 的两种方案原本均无换号，32 份首尾响应同场景逐字段相等。万行指数据源长度。
+- **真实组件。** 独立宿主链接 IceCubesApp `26e5470` 的 `TimelineListView`、`TimelineViewModel`、`StatusesListView`、`StatusRowView`，固定 50 条本地帖子，未登录。与[完整应用的联网页面](tree-output.md#与-codex-computer-use-对照)分开看。稳定首屏含 16 个 SwiftUI 宿主、3,746 条 SwiftUI 记录、3,859 个视图节点及 3 个页面。16 份正式首尾响应按树内关系统一编号，排除请求 UUID、maxLocalId 和 sceneId 后逐字段相等。主线程 P50 降低 23.5%。其中记录读取 11.14 → 13.62，解析 39.90 → 21.39，节点生成 28.24 → 22.30。直接读取 Tagged 字段和简化身份聚合也影响耗时。
+- **真实冲突。** 每轮新发 SwiftUI 编号 874 → 36（减少 95.9%）。原版首尾 6 个可点击的 AddGestureModifier 换号，单遍版 62 个动作节点均保号。独立追踪 30 轮，6 个帖子行宿主各有 6 个无动作 `EmptyModifier` 共用相同非零弱属性和元类型，宿主内候选数恒为 6。36 个直接子项 `ModifiedContent` 本身保号，父编号变化。早期 57,859 条样本中组合键无冲突的结论只适用于那批数据。这里验证了必须保留候选计数和歧义拒绝。
+
+### 连续采集
+
+16.0 gestures 各两次启动、每次 300 轮，末次物理占用相对首采前的增量中位数 3.055 → 3.023 MiB，最大局部编号 6,209 → 229。26.5 两个 Demo 单遍版峰值 RSS 均高约 3.55 MiB，第 30 次物理占用差异分别为 +0.008、−0.336 MiB。
+
+Ice Cubes 两版各另启一个进程，连续采集 300 次，沿用 `NodeRegistry(continuing:)` 和 `releaseObservations`。下表取进程级 `phys_footprint`（MiB）及 SDK 的 `maxLocalId`。最大编号是已发放编号上界，不能换算成活对象数量。
+
+| 轮次 | 原物理占用 | 单遍物理占用 | 原最大编号 | 单遍最大编号 |
+|---:|---:|---:|---:|---:|
+| 6 | 43.89 | 41.53 | 7,944 | 4,042 |
+| 30 | 43.78 | 41.28 | 28,920 | 4,906 |
+| 100 | 43.83 | 41.21 | 90,100 | 7,426 |
+| 200 | 43.71 | 41.19 | 177,500 | 11,026 |
+| 300 | 43.71 | 46.46 | 264,900 | 14,626 |
+
+单遍版第 292 至 297 次物理占用从 41.16 升至 46.66 MiB，同期 RSS 从 297.61 降至 286.73 MiB。此后只观测 3 轮和 100 ms 空闲，原因及持续性未知。既有数据支持编号增长放缓。正式版需单独核对长会话中的历史键保留与进程内存，尤其是持续重建但宿主未释放的场景。
+
+## 正式接入验收
+
+| 入口 | 通过条件 |
+|---|---|
+| 采集与构建 | 保持完整树的顺序、字段、挂载、动作归属、遮挡与可见性。比较不同编号体系时同步换算所有树内引用，另验身份连续性。按 [AGENTS.md](../../AGENTS.md) 做 iOS LSP、Swift 测试及受影响的 iOS 与 Flutter 构建，保留部署目标和宿主配置 |
+| 注册与失效 | 原实例移动、普通更新、仅内部标签重建后，仍能找回原按钮。整按钮重建、同名分支替换、同一数据 ID 删除后确实重建时，旧号不得触发新目标。按独立状态令牌与回调判断，缓存未销毁时另验隐藏和触摸区域 |
+| 冲突与输入 | [手势用例](../../e2e/ios/swiftui-tap.e2e.ts#L174) 现对两对手势硬性要求 AMBIGUOUS。新证据可区分时应验证按原引用定位与真实事件，不能承诺只触发一个回调。另保留真正同键的拒绝用例，检查未发送。不要为保留旧断言而抹去已取得的身份 |
+| 宿主与连接 | 滚出、缓存、换宿主、回到原宿主、断连分别检查。另一个宿主的可见副本不能接管旧号。核对[掩码 63](../../e2e/ios/session.e2e.ts#L118) 下证据可用性和[分支替换](../../e2e/ios/locate.e2e.ts#L66)的现有断言，失败不发布部分结果 |
+| CLI 和差异 | 从真实 `muse tree`、`find`、`tree @ref`、`tap @ref`、`swipe` 进入。对照设备回调、输入回执、操作后 full/diff 及 snapshotPath。检查稳定节点不虚增差异、真实变化保留。按[会话引用唯一性复查条件](live-target-resolution.md#会话引用唯一性验证)覆盖新身份键引入的同宿主共享属性，使用现有完整树校验 |
+| 性能和文档 | 对比正式实现与上述相同口径，单列 regions 尾部耗时、Ice Cubes 末段内存变化与剩余冲突。落地后更新[快照架构](../architecture/ui-snapshot.md#swiftui)、[实时查询](../architecture/live-node-queries.md)、[iOS 接入](../../sdk/ios/README.md)和架构总览的实施状态 |
+
+按 [E2E 入口](../../e2e/README.md) 选择现成场景，例如 `pnpm e2e ios --suite swiftui-tap --device "$UDID"` 和 `pnpm e2e ios --suite locate --device "$UDID"`。已验证的 Indigo 坐标点击与离线 diff 不能代替这一步。不要将早期 24/28 的动作识别率、Demo 的零换号或符号表存在当作所有 App 的通过条件。
