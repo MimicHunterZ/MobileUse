@@ -51,7 +51,15 @@ if (args.join(" ") === "track-devices -l" || args.join(" ") === "forward --list"
         .filter((line) => line.trim().split(/\s+/).at(-1) === `@${socket}`);
       if (rows.length) process.stdout.write(`${rows.join("\n")}\n`);
     }
-  } else if (command[0] === "forward") {
+  } else if (
+    command[0] === "forward" ||
+    (command[0] === "shell" &&
+      command[1] === "pm" &&
+      command[2] === "path" &&
+      command[3] === app) ||
+    (command[0] === "shell" && command[1] === "stat") ||
+    command[0] === "pull"
+  ) {
     process.execve(executable, [executable, ...args], process.env);
   } else {
     throw new Error(`Unexpected fixture adb command: ${command.join(" ")}`);
