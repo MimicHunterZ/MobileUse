@@ -517,18 +517,34 @@ interface VmLibraryRef {
   uri: string;
 }
 
-interface VmIsolate {
+export interface VmIsolate {
   id: string;
   rootLib?: VmLibraryRef;
   libraries?: VmLibraryRef[];
 }
 
-export async function resolveBridgeRuntimeRef(
+interface VmInstanceRef {
+  type?: string;
+  kind?: string;
+  id?: string;
+  valueAsString?: string;
+  class?: { id?: string; name?: string };
+}
+
+export interface ResolvedBridgeContext {
+  readonly scope: Record<string, string>;
+  readonly nullBindings: readonly string[];
+  readonly defaultLibraryUri?: string;
+}
+
+export async function resolveBridgeContext(
   client: VmServiceClient,
   isolateId: string,
   isolate: VmIsolate,
+  pinId: string | undefined,
+  isNodeTarget: boolean,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<ResolvedBridgeContext> {
   const libs = isolate.libraries ?? [];
   const bridgeLibRef =
     libs.find((l) => l.uri === "package:mobileuse_flutter/src/eval_bridge.dart") ??
@@ -560,9 +576,11 @@ export async function resolveBridgeRuntimeRef(
   if (!runtimeFieldRef) {
     throw new RpcProtocolError("UNSUPPORTED", "MobileUseEvalBridge.runtime field not found");
   }
-  const runtimeField = await client.call<{
-    staticValue?: { type?: string; id?: string; valueAsString?: string };
-  }>("getObject", { isolateId, objectId: runtimeFieldRef.id }, signal);
+  const runtimeField = await client.call<{ staticValue?: VmInstanceRef }>(
+    "getObject",
+    { isolateId, objectId: runtimeFieldRef.id },
+    signal,
+  );
   const staticVal = runtimeField.staticValue;
   if (!staticVal?.id || staticVal.type === "@Sentinel") {
     throw new RpcProtocolError(
@@ -570,7 +588,124 @@ export async function resolveBridgeRuntimeRef(
       `MobileUseEvalBridge.runtime is not initialized (${staticVal?.valueAsString ?? staticVal?.type ?? "missing"})`,
     );
   }
-  return staticVal.id;
+
+  const scope: Record<string, string> = { muBridge: staticVal.id };
+  const nullBindings: string[] = [];
+  if (!pinId) {
+    return { scope, nullBindings };
+  }
+
+  const pinsFieldRef = bridgeClass.fields?.find((f) => f.name === "_pendingPins");
+  if (!pinsFieldRef) {
+    throw new RpcProtocolError("UNSUPPORTED", "MobileUseEvalBridge._pendingPins field not found");
+  }
+  const pinsField = await client.call<{ staticValue?: VmInstanceRef }>(
+    "getObject",
+    { isolateId, objectId: pinsFieldRef.id },
+    signal,
+  );
+  const pinsMapId = pinsField.staticValue?.id;
+  if (!pinsMapId || pinsField.staticValue?.type === "@Sentinel") {
+    throw new RpcProtocolError("INTERNAL", "MobileUseEvalBridge._pendingPins is not initialized");
+  }
+  const pinsMap = await client.call<{
+    associations?: Array<{ key?: VmInstanceRef; value?: VmInstanceRef }>;
+  }>("getObject", { isolateId, objectId: pinsMapId }, signal);
+  const assoc = (pinsMap.associations ?? []).find((a) => a.key?.valueAsString === pinId);
+  if (!assoc?.value?.id) {
+    throw new RpcProtocolError("STALE_REF", `Flutter eval pin ${pinId} expired or missing`, {
+      execution: "not_started",
+    });
+  }
+
+  const pinEntry = await client.call<{
+    fields?: Array<{ decl?: { name?: string }; value?: VmInstanceRef }>;
+  }>("getObject", { isolateId, objectId: assoc.value.id }, signal);
+  const fieldByName = new Map<string, VmInstanceRef>();
+  for (const field of pinEntry.fields ?? []) {
+    if (field.decl?.name && field.value) {
+      fieldByName.set(field.decl.name, field.value);
+    }
+  }
+
+  const bindingNames = isNodeTarget ? ["self", "state", "widget", "renderObject"] : ["self"];
+  for (const name of bindingNames) {
+    const ref = fieldByName.get(name);
+    if (ref?.id && ref.kind !== "Null") {
+      scope[name] = ref.id;
+    } else if (isNodeTarget && name !== "self") {
+      nullBindings.push(name);
+    } else {
+      throw new RpcProtocolError("STALE_REF", `Flutter eval pin ${pinId} is missing ${name}`, {
+        execution: "not_started",
+      });
+    }
+  }
+
+  const primary =
+    pickNonNull(fieldByName.get("state")) ??
+    pickNonNull(fieldByName.get("widget")) ??
+    pickNonNull(fieldByName.get("self"));
+  let defaultLibraryUri: string | undefined;
+  if (primary?.class?.id) {
+    const clsObj = await client.call<{ library?: { uri?: string } }>(
+      "getObject",
+      { isolateId, objectId: primary.class.id },
+      signal,
+    );
+    defaultLibraryUri = clsObj.library?.uri;
+  }
+
+  return { scope, nullBindings, defaultLibraryUri };
+}
+
+function pickNonNull(ref: VmInstanceRef | undefined): VmInstanceRef | undefined {
+  return ref && ref.kind !== "Null" ? ref : undefined;
+}
+
+export function resolveTargetLibrary(
+  isolate: VmIsolate,
+  requestedLibrary: string | undefined,
+  defaultLibraryUri: string | undefined,
+): VmLibraryRef {
+  const libs = isolate.libraries ?? [];
+  if (requestedLibrary) {
+    const exact = libs.find((lib) => lib.uri === requestedLibrary);
+    if (exact) return exact;
+    const normalized = requestedLibrary.startsWith("/")
+      ? requestedLibrary.slice(1)
+      : requestedLibrary;
+    const matches = libs.filter(
+      (lib) =>
+        lib.uri === requestedLibrary ||
+        lib.uri.endsWith(`/${normalized}`) ||
+        lib.uri.endsWith(`:${normalized}`),
+    );
+    if (matches.length === 0) {
+      throw new RpcProtocolError(
+        "NOT_FOUND",
+        `Library not found in target Flutter isolate: ${requestedLibrary}`,
+        { execution: "not_started" },
+      );
+    }
+    if (matches.length > 1) {
+      throw new RpcProtocolError(
+        "AMBIGUOUS",
+        `Multiple libraries match "${requestedLibrary}": ${matches.map((m) => m.uri).join(", ")}`,
+        { execution: "not_started" },
+      );
+    }
+    return matches[0] as VmLibraryRef;
+  }
+
+  if (defaultLibraryUri) {
+    const declared = libs.find((lib) => lib.uri === defaultLibraryUri);
+    if (declared) return declared;
+  }
+  if (!isolate.rootLib?.id || !isolate.rootLib?.uri) {
+    throw new RpcProtocolError("INTERNAL", "Target Flutter isolate has no root library");
+  }
+  return isolate.rootLib;
 }
 
 export async function readFullVmString(

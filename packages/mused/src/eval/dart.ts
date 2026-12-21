@@ -7,8 +7,7 @@ export interface PreparedDartSnippet {
   readonly expression: string;
 }
 
-const STATEMENT_START_RE =
-  /^(?:var|final|const|late|if|for|while|do|switch|try|return|throw|assert|break|continue|class|typedef|void)\b/;
+const BLOCK_STATEMENT_START_RE = /^(?:if|for|while|try)\b/;
 
 function skipLineComment(code: string, start: number): number {
   let i = start;
@@ -232,7 +231,15 @@ export function foldDartSingleLine(code: string): {
   return { folded: out.trim(), hasTopLevelSemicolon };
 }
 
-export function prepareDartSnippet(code: string, pinId?: string): PreparedDartSnippet {
+export interface PrepareDartOptions {
+  readonly pinId?: string;
+  readonly nullBindings?: readonly string[];
+}
+
+export function prepareDartSnippet(
+  code: string,
+  options?: PrepareDartOptions,
+): PreparedDartSnippet {
   const start = skipLeadingTrivia(code, 0);
   if (start >= code.length) {
     throw new RpcProtocolError("INVALID_ARGS", "Expected a Dart snippet");
@@ -250,11 +257,17 @@ export function prepareDartSnippet(code: string, pinId?: string): PreparedDartSn
     throw new RpcProtocolError("INVALID_ARGS", "Expected a Dart snippet");
   }
 
-  const isStatements = hasTopLevelSemicolon || STATEMENT_START_RE.test(folded);
-  const consumePart = pinId ? `muBridge.consumePin(${JSON.stringify(pinId)}); ` : "";
+  const isStatements = hasTopLevelSemicolon || BLOCK_STATEMENT_START_RE.test(folded);
+  const consumePart = options?.pinId
+    ? `muBridge.consumePin(${JSON.stringify(options.pinId)}); `
+    : "";
+  const nullPart = (options?.nullBindings ?? [])
+    .map((name) => `final dynamic ${name} = null; `)
+    .join("");
+  // Invoke through a dynamic closure so void expressions (e.g. setState) evaluate cleanly to null.
   const body = isStatements
-    ? `final dynamic muRes = (() { ${folded} })(); return muBridge.encode(muRes);`
-    : `return muBridge.encode((${folded}));`;
-  const expression = `(() { ${consumePart}${body} })()`;
+    ? `final dynamic muFn = () { ${folded} }; return muBridge.encode(muFn());`
+    : `final dynamic muFn = () => (${folded}); return muBridge.encode(muFn());`;
+  const expression = `(() { ${consumePart}${nullPart}${body} })()`;
   return { folded, isStatements, expression };
 }

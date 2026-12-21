@@ -34,6 +34,7 @@ const VALUE_FLAGS = new Set([
   "--file",
   "--thread",
   "--runtime",
+  "--library",
   "--class",
   "--id",
 ]);
@@ -91,9 +92,12 @@ export function parseArgv(argv: readonly string[], positionals: string[]): Parse
   }
   if (
     positionals[0] !== "eval" &&
-    (flags.has("file") || flags.has("thread") || flags.has("runtime"))
+    (flags.has("file") || flags.has("thread") || flags.has("runtime") || flags.has("library"))
   ) {
-    throw new RpcProtocolError("INVALID_ARGS", "--file, --thread, and --runtime require eval");
+    throw new RpcProtocolError(
+      "INVALID_ARGS",
+      "--file, --thread, --runtime, and --library require eval",
+    );
   }
   return { flags, positionals, repeated };
 }

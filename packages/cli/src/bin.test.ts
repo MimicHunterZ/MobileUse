@@ -97,6 +97,9 @@ it("rejects ambiguous eval source and target arguments before sending", async ()
     ["app", "--thread", "worker", "--thread", "main"],
     ["--runtime", "jvm", "app"],
     ["app", "--runtime", "native", "--runtime", "flutter"],
+    ["--library", "", "app"],
+    ["--library", "   ", "app"],
+    ["app", "--library", "a.dart", "--library", "b.dart"],
     ["app", "--build", "a"],
     ["app", "--force"],
   ]) {
@@ -130,13 +133,17 @@ it("forwards eval runtime, source file path, and omits unspecified thread", asyn
   writeFileSync(dartFile, "1 + 2\n");
   onTestFinished(() => unlinkSync(dartFile));
 
-  const fromFile = await runCli(["eval", "--runtime", "flutter", "--file", dartFile], {
-    paths,
-    env: {},
-  });
+  const fromFile = await runCli(
+    ["eval", "--runtime", "flutter", "--library", "eval_repo.dart", "--file", dartFile],
+    {
+      paths,
+      env: {},
+    },
+  );
   expect(fromFile.exitCode).toBe(0);
   expect(requests[3]?.params).toEqual({
     runtime: "flutter",
+    library: "eval_repo.dart",
     file: dartFile,
     code: "1 + 2\n",
     deadlineMs: expect.any(Number),

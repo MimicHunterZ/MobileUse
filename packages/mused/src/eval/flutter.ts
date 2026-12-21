@@ -20,7 +20,9 @@ import {
   type CompileExpressionParams,
   type FrontendServerPool,
   readFullVmString,
-  resolveBridgeRuntimeRef,
+  resolveBridgeContext,
+  resolveTargetLibrary,
+  type VmIsolate,
   VmRpcError,
   VmServiceClient,
 } from "./flutter-vm.ts";
@@ -155,13 +157,19 @@ function mapVmEvaluateError(err: unknown): never {
   throw err;
 }
 
+export interface FlutterEvalRequest {
+  readonly code: string;
+  readonly library?: string;
+}
+
 export async function executeFlutterEval(
   app: ConnectedApp,
   target: EvalTarget,
-  code: string,
+  request: FlutterEvalRequest,
   control: EvalControl,
   host: FlutterEvalHost | undefined,
 ): Promise<EvalValue> {
+  const { code, library } = request;
   const bound = target.kind !== "unbound";
   const sessionSignal = AbortSignal.any([control.signal, app.connection.closedSignal]);
   const checkPreSendAbort = (message: string) => {
@@ -219,14 +227,24 @@ export async function executeFlutterEval(
     const dartVer = parseVmDartVersion(vmVersion);
     const fallbackMajorMinor = dartVer ? dartVer.split(".").slice(0, 2).join(".") : "3.0";
 
-    const isolate = await client.call<{
-      id: string;
-      rootLib?: { id: string; uri: string };
-      libraries?: Array<{ id: string; uri: string }>;
-    }>("getIsolate", { isolateId: resolved.isolateId }, sessionSignal);
+    const isolate = await client.call<VmIsolate>(
+      "getIsolate",
+      { isolateId: resolved.isolateId },
+      sessionSignal,
+    );
     if (!isolate.rootLib?.id || !isolate.rootLib?.uri) {
       throw new RpcProtocolError("INTERNAL", "Target Flutter isolate has no root library");
     }
+
+    const bridgeCtx = await resolveBridgeContext(
+      client,
+      resolved.isolateId,
+      isolate,
+      resolved.pinId,
+      target.kind === "node",
+      sessionSignal,
+    );
+    const targetLib = resolveTargetLibrary(isolate, library, bridgeCtx.defaultLibraryUri);
 
     const remainingForKernel = Math.max(1000, control.deadline - Date.now());
     const kernel = await extractAndroidKernelBlob({
@@ -260,15 +278,10 @@ export async function executeFlutterEval(
       sessionSignal,
     );
 
-    const bridgeRuntimeId = await resolveBridgeRuntimeRef(
-      client,
-      resolved.isolateId,
-      isolate,
-      sessionSignal,
-    );
-
-    const prepared = prepareDartSnippet(code, resolved.pinId);
-    const scope: Record<string, string> = { muBridge: bridgeRuntimeId };
+    const prepared = prepareDartSnippet(code, {
+      pinId: resolved.pinId,
+      nullBindings: bridgeCtx.nullBindings,
+    });
 
     if (control.deadline - Date.now() <= 0) throw control.timeoutError;
     checkPreSendAbort("Session closed before Flutter evaluation started");
@@ -287,9 +300,9 @@ export async function executeFlutterEval(
         "evaluate",
         {
           isolateId: resolved.isolateId,
-          targetId: isolate.rootLib.id,
+          targetId: targetLib.id,
           expression: prepared.expression,
-          scope,
+          scope: bridgeCtx.scope,
           disableBreakpoints: true,
         },
         sessionSignal,
@@ -301,6 +314,15 @@ export async function executeFlutterEval(
     }
 
     if (evalResult.type === "@Error" || evalResult.type === "Error") {
+      if (evalResult.kind === "LanguageError") {
+        throw new RpcProtocolError(
+          "COMPILE_ERROR",
+          evalResult.message || "Dart expression compilation failed",
+          { execution: "not_started" },
+        );
+      }
+      // The wrapper consumes pinId before running user code, so runtime failures need no release RPC.
+      pinConsumed = true;
       throw new RpcProtocolError(
         "EVAL_FAILED",
         evalResult.message || `Dart evaluation failed (${evalResult.kind ?? "error"})`,

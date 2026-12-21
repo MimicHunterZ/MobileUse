@@ -345,9 +345,23 @@ describe("prepareDartSnippet single-line folding, wrapping, and import guard", (
   it("wraps single expressions and multi-statement blocks into single-line muBridge closures", () => {
     const expr = prepareDartSnippet("1 + 2");
     expect(expr.isStatements).toBe(false);
-    expect(expr.expression).toBe("(() { return muBridge.encode((1 + 2)); })()");
+    expect(expr.expression).toBe(
+      "(() { final dynamic muFn = () => (1 + 2); return muBridge.encode(muFn()); })()",
+    );
     expect(expr.expression).not.toContain("\n");
     expect(expr.expression).not.toContain("__");
+
+    const boundVoid = prepareDartSnippet("state.setState(() { state._count++; })", {
+      pinId: "pin_abc",
+      nullBindings: ["renderObject"],
+    });
+    expect(boundVoid.isStatements).toBe(false);
+    expect(boundVoid.expression).toBe(
+      '(() { muBridge.consumePin("pin_abc"); final dynamic renderObject = null; final dynamic muFn = () => (state.setState(() { state._count++; })); return muBridge.encode(muFn()); })()',
+    );
+
+    expect(prepareDartSnippet("const [1, 2]").isStatements).toBe(false);
+    expect(prepareDartSnippet("throw StateError('boom')").isStatements).toBe(false);
 
     const stmts = prepareDartSnippet(`
       // compute sum
@@ -360,8 +374,8 @@ describe("prepareDartSnippet single-line folding, wrapping, and import guard", (
     expect(stmts.expression).toContain('"hello // not a comment"');
     expect(stmts.expression).not.toContain("compute sum");
     expect(stmts.expression).not.toContain("nested");
-    expect(stmts.expression).toContain("final dynamic muRes = (() {");
-    expect(stmts.expression).toContain("return muBridge.encode(muRes);");
+    expect(stmts.expression).toContain("final dynamic muFn = () {");
+    expect(stmts.expression).toContain("return muBridge.encode(muFn());");
   });
 
   it("folds multiline triple-quoted strings safely without breaking single-line protocol", () => {
@@ -391,13 +405,23 @@ describe("prepareDartSnippet single-line folding, wrapping, and import guard", (
   });
 });
 
+interface FakePinEntry {
+  self: { id: string; classId: string; libraryUri: string };
+  state?: { id: string; classId: string; libraryUri: string } | null;
+  widget?: { id: string; classId: string; libraryUri: string } | null;
+  renderObject?: { id: string; classId: string; libraryUri: string } | null;
+}
+
 interface LocalVmServerOptions {
   vmVersion: string;
+  libraries?: Array<{ id: string; uri: string }>;
+  pendingPins?: Map<string, FakePinEntry>;
   onEvaluate: (
     params: Record<string, unknown>,
     compiledKernelBase64: string | null,
     compileError: { code: number; message: string; data?: unknown } | null,
-  ) => Record<string, unknown>;
+    socket: Socket,
+  ) => Promise<Record<string, unknown> | null> | Record<string, unknown> | null;
   fullStringByObjectId?: Map<string, string>;
 }
 
@@ -497,6 +521,11 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
         return;
       }
       if (method === "getIsolate") {
+        const extraLibs = (opts.libraries ?? []).map((l) => ({
+          type: "@Library",
+          id: l.id,
+          uri: l.uri,
+        }));
         reply({
           type: "Isolate",
           id: "isolates/1",
@@ -508,6 +537,7 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
               id: "libraries/bridge",
               uri: "package:mobileuse_flutter/src/eval_bridge.dart",
             },
+            ...extraLibs,
           ],
         });
         return;
@@ -531,7 +561,10 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
           reply({
             type: "Class",
             id: objectId,
-            fields: [{ type: "@Field", id: "fields/runtime", name: "runtime" }],
+            fields: [
+              { type: "@Field", id: "fields/runtime", name: "runtime" },
+              { type: "@Field", id: "fields/pendingPins", name: "_pendingPins" },
+            ],
           });
           return;
         }
@@ -542,6 +575,79 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
             staticValue: { type: "@Instance", kind: "PlainInstance", id: "objects/mu-runtime" },
           });
           return;
+        }
+        if (objectId === "fields/pendingPins") {
+          reply({
+            type: "Field",
+            id: objectId,
+            staticValue: { type: "@Instance", kind: "Map", id: "objects/pending-pins-map" },
+          });
+          return;
+        }
+        if (objectId === "objects/pending-pins-map") {
+          const associations = [...(opts.pendingPins?.keys() ?? [])].map((pinId) => ({
+            key: { type: "@Instance", kind: "String", valueAsString: pinId },
+            value: { type: "@Instance", kind: "PlainInstance", id: `objects/pin-entry/${pinId}` },
+          }));
+          reply({
+            type: "Instance",
+            kind: "Map",
+            id: objectId,
+            associations,
+          });
+          return;
+        }
+        if (objectId.startsWith("objects/pin-entry/")) {
+          const pinId = objectId.slice("objects/pin-entry/".length);
+          const entry = opts.pendingPins?.get(pinId);
+          if (!entry) {
+            replyError(100, `Unknown pin ${pinId}`);
+            return;
+          }
+          const toField = (
+            name: string,
+            ref: { id: string; classId: string; libraryUri: string } | null | undefined,
+          ) => ({
+            decl: { name },
+            value: ref
+              ? {
+                  type: "@Instance",
+                  kind: "PlainInstance",
+                  id: ref.id,
+                  class: { type: "@Class", id: ref.classId, name: name },
+                }
+              : { type: "@Instance", kind: "Null", valueAsString: "null" },
+          });
+          reply({
+            type: "Instance",
+            kind: "PlainInstance",
+            id: objectId,
+            fields: [
+              toField("self", entry.self),
+              toField("state", entry.state),
+              toField("widget", entry.widget),
+              toField("renderObject", entry.renderObject),
+            ],
+          });
+          return;
+        }
+        if (objectId.startsWith("classes/custom/")) {
+          for (const entry of opts.pendingPins?.values() ?? []) {
+            for (const candidate of [entry.self, entry.state, entry.widget, entry.renderObject]) {
+              if (candidate && candidate.classId === objectId) {
+                reply({
+                  type: "Class",
+                  id: objectId,
+                  library: {
+                    type: "@Library",
+                    id: "libraries/resolved",
+                    uri: candidate.libraryUri,
+                  },
+                });
+                return;
+              }
+            }
+          }
         }
         const full = opts.fullStringByObjectId?.get(objectId);
         if (full !== undefined) {
@@ -597,7 +703,10 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
           replyError(compileError.code, compileError.message, compileError.data);
           return;
         }
-        reply(opts.onEvaluate(params, compiled, compileError));
+        const evalReply = await opts.onEvaluate(params, compiled, compileError, socket);
+        if (evalReply !== null) {
+          reply(evalReply);
+        }
         return;
       }
       replyError(-32601, `Unknown method: ${method}`);
@@ -1014,7 +1123,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     const harness = setupEvalHarness({
       platform: "android",
       hasFlutterModule: true,
-      onRequest: (method, params) => {
+      onRequest: (method, params): JsonValue => {
         if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
           resolveCalls.push(params);
           return {
@@ -1149,5 +1258,563 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     ).rejects.toMatchObject({ code: "EVAL_FAILED", data: { execution: "failed" } });
     expect(tcpForwardsClosed).toBe(4);
     await expect.poll(() => vmServer.getStats().activeConnections).toBe(0);
+  });
+
+  it("binds @ref with 4-variable scope, resolves default/explicit --library, tracks obj_ handles, enforces routing conflicts, and releases pins only when unconsumed", async () => {
+    const dir = makeTempDir("muse-flutter-73-");
+    const sdkDir = createFakeFrontendServerSdk(join(dir, "flutter-sdk"), {
+      dartVersion: "3.13.5",
+      kernelFormat: 127,
+    });
+    const kernelDir = join(dir, "apk-src");
+    mkdirSync(join(kernelDir, "assets", "flutter_assets"), { recursive: true });
+    writeFileSync(
+      join(kernelDir, "assets", "flutter_assets", "kernel_blob.bin"),
+      buildKernelComponent({
+        formatVersion: 127,
+        languageMajor: 3,
+        languageMinor: 11,
+        strings: ["package:demo_app/main.dart", "file:///nonexistent/demo_app/lib/main.dart"],
+      }),
+    );
+    const apkPath = join(dir, "demo.apk");
+    expect(spawnSync("zip", ["-r", apkPath, "assets"], { cwd: kernelDir }).status).toBe(0);
+
+    const pendingPins = new Map<string, FakePinEntry>([
+      [
+        "pin_stateful",
+        {
+          self: {
+            id: "objects/el-1",
+            classId: "classes/custom/el",
+            libraryUri: "package:flutter/src/widgets/framework.dart",
+          },
+          state: {
+            id: "objects/state-1",
+            classId: "classes/custom/state",
+            libraryUri: "package:demo_app/features/counter_page.dart",
+          },
+          widget: {
+            id: "objects/widget-1",
+            classId: "classes/custom/widget",
+            libraryUri: "package:demo_app/widgets/counter_widget.dart",
+          },
+          renderObject: {
+            id: "objects/ro-1",
+            classId: "classes/custom/ro",
+            libraryUri: "package:flutter/src/rendering/box.dart",
+          },
+        },
+      ],
+      [
+        "pin_stateless",
+        {
+          self: {
+            id: "objects/el-2",
+            classId: "classes/custom/el2",
+            libraryUri: "package:flutter/src/widgets/framework.dart",
+          },
+          state: null,
+          widget: {
+            id: "objects/widget-2",
+            classId: "classes/custom/widget2",
+            libraryUri: "package:demo_app/widgets/badge.dart",
+          },
+          renderObject: null,
+        },
+      ],
+      [
+        "pin_object",
+        {
+          self: {
+            id: "objects/repo-1",
+            classId: "classes/custom/repo",
+            libraryUri: "package:demo_app/data/eval_repo.dart",
+          },
+        },
+      ],
+    ]);
+
+    const observedEvals: Array<Record<string, unknown>> = [];
+    let evalBehavior: "normal" | "handle" | "runtime_err" | "hang" | "disconnect" = "normal";
+    const mintedHandle = "obj_0123456789abcdef0123456789abcdef";
+
+    const vmServer = await startLocalVmServiceServer({
+      vmVersion: "3.13.5 (stable)",
+      libraries: [
+        { id: "libraries/counter_page", uri: "package:demo_app/features/counter_page.dart" },
+        { id: "libraries/counter_widget", uri: "package:demo_app/widgets/counter_widget.dart" },
+        { id: "libraries/badge", uri: "package:demo_app/widgets/badge.dart" },
+        { id: "libraries/eval_repo", uri: "package:demo_app/data/eval_repo.dart" },
+        { id: "libraries/other_eval_repo", uri: "package:demo_app/data/other_eval_repo.dart" },
+        { id: "libraries/dup_a", uri: "package:demo_app/a/shared.dart" },
+        { id: "libraries/dup_b", uri: "package:demo_app/b/shared.dart" },
+      ],
+      pendingPins,
+      onEvaluate: async (params, _compiled, _compileError, socket) => {
+        observedEvals.push(params);
+        if (evalBehavior === "hang") {
+          await new Promise(() => {});
+          return null;
+        }
+        if (evalBehavior === "disconnect") {
+          socket.destroy();
+          return null;
+        }
+        if (evalBehavior === "runtime_err") {
+          return {
+            type: "@Error",
+            kind: "UnhandledException",
+            message: "NoSuchMethodError: Class '_CounterState' has no instance getter 'missing'",
+          };
+        }
+        if (evalBehavior === "handle") {
+          return {
+            type: "@Instance",
+            kind: "String",
+            id: "objects/handle-res",
+            valueAsString: JSON.stringify({
+              value: { nested: [{ handle: mintedHandle, type: "EvalRepo" }] },
+            }),
+            valueAsStringIsTruncated: false,
+          };
+        }
+        return {
+          type: "@Instance",
+          kind: "String",
+          id: "objects/ok-res",
+          valueAsString: JSON.stringify({ value: "ok" }),
+          valueAsStringIsTruncated: false,
+        };
+      },
+    });
+
+    const releasedPins: string[] = [];
+    const harness = setupEvalHarness({
+      platform: "android",
+      hasFlutterModule: true,
+      onRequest: (method, params): JsonValue => {
+        if (method === SdkMethod.UI_GET_TREE) {
+          return {
+            screen: { width: 1080, height: 2400, unit: "px", scale: 2, rotation: 0 },
+            maxLocalId: 3,
+            roots: [
+              {
+                id: 1,
+                className: "io.flutter.embedding.android.FlutterView",
+                simpleName: "FlutterView",
+                bounds: { x: 0, y: 0, width: 1080, height: 2400 },
+                state: { enabled: true },
+                actions: [],
+                origin: "view",
+                children: [
+                  {
+                    id: 2,
+                    className: "flutter.CounterPage",
+                    simpleName: "CounterPage",
+                    bounds: { x: 0, y: 0, width: 1080, height: 400 },
+                    state: { enabled: true },
+                    actions: [],
+                    origin: "flutter",
+                    flutter: { local: true },
+                  },
+                  {
+                    id: 3,
+                    className: "flutter.Badge",
+                    simpleName: "Badge",
+                    bounds: { x: 0, y: 400, width: 200, height: 100 },
+                    state: { enabled: true },
+                    actions: [],
+                    origin: "flutter",
+                    flutter: { local: true },
+                  },
+                ],
+              },
+            ],
+          };
+        }
+        if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
+          const target = params.target as { kind: string; localId?: number; handle?: string };
+          if (target.kind === "node" && target.localId === 2) {
+            return {
+              vmServiceUri: "ws://127.0.0.1:45678/auth=/ws",
+              isolateId: "isolates/1",
+              pinId: "pin_stateful",
+            };
+          }
+          if (target.kind === "node" && target.localId === 3) {
+            return {
+              vmServiceUri: "ws://127.0.0.1:45678/auth=/ws",
+              isolateId: "isolates/1",
+              pinId: "pin_stateless",
+            };
+          }
+          if (target.kind === "object" && target.handle === mintedHandle) {
+            return {
+              vmServiceUri: "ws://127.0.0.1:45678/auth=/ws",
+              isolateId: "isolates/1",
+              pinId: "pin_object",
+            };
+          }
+          return {
+            vmServiceUri: "ws://127.0.0.1:45678/auth=/ws",
+            isolateId: "isolates/1",
+          };
+        }
+        if (method === SdkMethod.RUNTIME_FLUTTER_RELEASE) {
+          releasedPins.push(String(params.pinId ?? ""));
+          return { released: true };
+        }
+        throw new Error(`Unexpected SDK method: ${method}`);
+      },
+    });
+
+    // Capture a real snapshot through SnapshotStore so RefSpace records Flutter vs native refs.
+    const app = harness.registry.resolveApp(harness.deviceId);
+    const snapshot = await harness.registry
+      .snapshotStore(app)
+      .refresh(app.connection, new AbortController().signal, 5000, {
+        kind: "tree",
+        reply: {},
+      });
+    const rootNode = snapshot.raw.roots[0];
+    if (!rootNode?.children?.[0] || !rootNode.children[1]) {
+      throw new Error("Expected FlutterView root with two Flutter children");
+    }
+    const nativeRef = `@${rootNode.id}`;
+    const statefulRef = `@${rootNode.children[0].id}`;
+    const statelessRef = `@${rootNode.children[1].id}`;
+
+    const pool = new FrontendServerPool();
+    onTestFinished(() => pool.dispose());
+    const flutterHost = {
+      cacheDir: join(dir, "cache"),
+      env: { MUSE_FLUTTER_ROOT: sdkDir, PATH: "" },
+      homeDir: dir,
+      frontendPool: pool,
+      openAndroidTcpForward: async () => ({
+        host: "127.0.0.1",
+        port: vmServer.port,
+        close: async () => {},
+      }),
+      runAdb: async (args: string[]) => {
+        if (args.includes("pm") && args.includes("path")) {
+          return { stdout: "package:/data/app/base.apk\n", stderr: "" };
+        }
+        if (args.includes("stat")) return { stdout: "123:1700\n", stderr: "" };
+        if (args.includes("pull")) {
+          const dst = args.at(-1);
+          if (!dst) throw new Error("Missing pull destination");
+          writeFileSync(dst, readFileSync(apkPath));
+          return { stdout: "", stderr: "" };
+        }
+        throw new Error(`Unexpected adb command: ${args.join(" ")}`);
+      },
+    };
+
+    // 1. Routing conflict checks: native @ref vs flutter, flutter @ref vs native, --library vs native.
+    for (const conflict of [
+      { target: statefulRef, runtime: "native" as const, code: "self" },
+      { target: statefulRef, file: "check.kt", code: "self" },
+      { target: nativeRef, runtime: "flutter" as const, code: "self" },
+      { target: nativeRef, file: "check.dart", code: "self" },
+      { runtime: "native" as const, library: "eval_repo.dart", code: "1 + 1" },
+    ]) {
+      await expect(
+        executeEval(
+          harness.locks,
+          harness.registry,
+          harness.link,
+          {
+            lock: harness.lockId,
+            device: harness.deviceId,
+            ...conflict,
+            deadlineMs: Date.now() + 5000,
+          },
+          5000,
+          new AbortController().signal,
+          { flutter: flutterHost },
+        ),
+      ).rejects.toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
+    }
+
+    // 2. Stateful @ref injects all 4 variables, resolves state's library, and skips flutterRelease on success.
+    const statefulRes = await executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        target: statefulRef,
+        code: "state._count",
+        deadlineMs: Date.now() + 10_000,
+      },
+      10_000,
+      new AbortController().signal,
+      { flutter: flutterHost },
+    );
+    expect(statefulRes).toEqual({ target: statefulRef, thread: "main", value: "ok" });
+    expect(observedEvals.at(-1)).toMatchObject({
+      targetId: "libraries/counter_page",
+      scope: {
+        muBridge: "objects/mu-runtime",
+        self: "objects/el-1",
+        state: "objects/state-1",
+        widget: "objects/widget-1",
+        renderObject: "objects/ro-1",
+      },
+    });
+    expect(String(observedEvals.at(-1)?.expression)).toContain(
+      'muBridge.consumePin("pin_stateful")',
+    );
+    expect(releasedPins).toEqual([]);
+
+    // 3. Stateless @ref declares null bindings for state/renderObject and resolves widget's library.
+    await executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        target: statelessRef,
+        code: "state == null",
+        deadlineMs: Date.now() + 10_000,
+      },
+      10_000,
+      new AbortController().signal,
+      { flutter: flutterHost },
+    );
+    expect(observedEvals.at(-1)).toMatchObject({
+      targetId: "libraries/badge",
+      scope: {
+        muBridge: "objects/mu-runtime",
+        self: "objects/el-2",
+        widget: "objects/widget-2",
+      },
+    });
+    expect(String(observedEvals.at(-1)?.expression)).toContain("final dynamic state = null;");
+    expect(String(observedEvals.at(-1)?.expression)).toContain(
+      "final dynamic renderObject = null;",
+    );
+    expect(releasedPins).toEqual([]);
+
+    // 4. --library suffix match (path boundary safe) + minting obj_ handle and subsequent binding.
+    evalBehavior = "handle";
+    const minted = await executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        library: "eval_repo.dart",
+        code: "EvalRepo.instance",
+        deadlineMs: Date.now() + 10_000,
+      },
+      10_000,
+      new AbortController().signal,
+      { flutter: flutterHost },
+    );
+    expect(observedEvals.at(-1)?.targetId).toBe("libraries/eval_repo");
+    expect(minted.value).toEqual({ nested: [{ handle: mintedHandle, type: "EvalRepo" }] });
+
+    // Conflicting --runtime native with Flutter-minted handle must fail with INVALID_ARGS.
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          target: mintedHandle,
+          runtime: "native",
+          code: "self",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
+
+    // Binding obj_ handle auto-routes to Flutter, injects self only, and resolves self's library.
+    evalBehavior = "normal";
+    await executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        target: mintedHandle,
+        code: "self._secret",
+        deadlineMs: Date.now() + 10_000,
+      },
+      10_000,
+      new AbortController().signal,
+      { flutter: flutterHost },
+    );
+    expect(observedEvals.at(-1)).toMatchObject({
+      targetId: "libraries/eval_repo",
+      scope: {
+        muBridge: "objects/mu-runtime",
+        self: "objects/repo-1",
+      },
+    });
+    expect(releasedPins).toEqual([]);
+
+    // 5. --library NOT_FOUND and AMBIGUOUS with candidate URIs.
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          library: "missing_file.dart",
+          code: "1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "NOT_FOUND", data: { execution: "not_started" } });
+
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          library: "shared.dart",
+          code: "1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({
+      code: "AMBIGUOUS",
+      data: { execution: "not_started" },
+      message: expect.stringMatching(/a\/shared\.dart.*b\/shared\.dart/),
+    });
+
+    // 6. EVAL_FAILED (UnhandledException) skips flutterRelease because entry already consumed pin.
+    evalBehavior = "runtime_err";
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          target: statefulRef,
+          code: "state.missing",
+          deadlineMs: Date.now() + 10_000,
+        },
+        10_000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "EVAL_FAILED", data: { execution: "failed" } });
+    expect(releasedPins).toEqual([]);
+
+    // 7. COMPILE_ERROR (113) triggers flutterRelease because snippet never ran.
+    evalBehavior = "normal";
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          target: statefulRef,
+          code: "TRIGGER_COMPILE_ERROR",
+          deadlineMs: Date.now() + 10_000,
+        },
+        10_000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "COMPILE_ERROR", data: { execution: "not_started" } });
+    expect(releasedPins).toEqual(["pin_stateful"]);
+
+    // 8. Timeout after evaluate sent -> TIMEOUT (execution: "unknown") + triggers flutterRelease.
+    evalBehavior = "hang";
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          target: statefulRef,
+          code: "1 + 1",
+          deadlineMs: Date.now() + 300,
+        },
+        300,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "TIMEOUT", data: { execution: "unknown" } });
+    expect(releasedPins).toEqual(["pin_stateful", "pin_stateful"]);
+
+    // 9. Disconnect after evaluate sent -> DISCONNECTED (execution: "unknown") + triggers flutterRelease.
+    evalBehavior = "disconnect";
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          target: statefulRef,
+          code: "1 + 1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "DISCONNECTED", data: { execution: "unknown" } });
+    expect(releasedPins).toEqual(["pin_stateful", "pin_stateful", "pin_stateful"]);
+
+    // 10. Explicit unlock while evaluate is in flight -> LOCK_REQUIRED (execution: "unknown") + release.
+    evalBehavior = "hang";
+    const beforeUnlockCount = observedEvals.length;
+    const unlockPromise = executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        target: statefulRef,
+        code: "1 + 1",
+        deadlineMs: Date.now() + 5000,
+      },
+      5000,
+      new AbortController().signal,
+      { flutter: flutterHost },
+    );
+    await expect.poll(() => observedEvals.length).toBe(beforeUnlockCount + 1);
+    harness.locks.release({ lockId: harness.lockId });
+    await expect(unlockPromise).rejects.toMatchObject({
+      code: "LOCK_REQUIRED",
+      data: { execution: "unknown" },
+    });
+    expect(releasedPins).toEqual(["pin_stateful", "pin_stateful", "pin_stateful", "pin_stateful"]);
   });
 });

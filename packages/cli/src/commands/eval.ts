@@ -16,7 +16,7 @@ import { type CommandArgs, getStringFlag, parseNodeRef, snapshotTarget } from ".
 import type { CallDaemon } from "../call-daemon.ts";
 
 export const evalUsage =
-  "eval [@ref|obj_…] <code|--file path> [--runtime native|flutter] [--thread main|worker]";
+  "eval [@ref|obj_…] <code|--file path> [--runtime native|flutter] [--library <uri-or-suffix>] [--thread main|worker]";
 
 function remainingTime(deadlineMs: number) {
   const remaining = deadlineMs - Date.now();
@@ -43,7 +43,17 @@ export async function parseEval(args: CommandArgs, startedAt: number): Promise<E
   if (repeated) throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
   for (const [key, value] of flags) {
     if (
-      !["device", "app", "lock", "timeout", "pretty", "file", "thread", "runtime"].includes(key) ||
+      ![
+        "device",
+        "app",
+        "lock",
+        "timeout",
+        "pretty",
+        "file",
+        "thread",
+        "runtime",
+        "library",
+      ].includes(key) ||
       value === ""
     )
       throw new RpcProtocolError("INVALID_ARGS", `Invalid eval option --${key}`);
@@ -70,6 +80,11 @@ export async function parseEval(args: CommandArgs, startedAt: number): Promise<E
     }
     runtime = rawRuntime;
   }
+  const rawLibrary = getStringFlag(flags, "library");
+  if (rawLibrary !== undefined && !rawLibrary.trim()) {
+    throw new RpcProtocolError("INVALID_ARGS", "Invalid eval option --library");
+  }
+  const library = rawLibrary?.trim();
   const rawThread = getStringFlag(flags, "thread");
   let thread: EvalThread | undefined;
   if (rawThread !== undefined) {
@@ -94,6 +109,7 @@ export async function parseEval(args: CommandArgs, startedAt: number): Promise<E
     ...snapshotTarget(args),
     ...(target && { target }),
     ...(runtime && { runtime }),
+    ...(library && { library }),
     ...(thread && { thread }),
     ...(file && { file }),
     code,

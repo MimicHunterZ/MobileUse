@@ -264,6 +264,7 @@ export const EvalParamsSchema = Type.Object(
     app: Type.Optional(Type.String()),
     target: Type.Optional(evalTarget),
     runtime: Type.Optional(EvalRuntimeSchema),
+    library: Type.Optional(Type.String({ minLength: 1 })),
     thread: Type.Optional(EvalThreadSchema),
     file: Type.Optional(Type.String({ minLength: 1 })),
     code: Type.String({ minLength: 1 }),
