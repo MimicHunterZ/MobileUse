@@ -16,7 +16,7 @@ func deepTreeResponse() throws {
             text: "\"Save\"", label: "Title", hint: "Hint", value: "Value", testId: "save",
             bounds: Rect(x: 12, y: 20, width: 90, height: 32), state: NodeState(enabled: true),
             visibility: .hidden(.init()), actions: [.click], origin: "swiftui", source: "example",
-            ext: ["index": .int(Int64(id))], children: roots
+            ext: HostExtensions.build { $0.put("index", id) }, children: roots
         )]
         pages = [PageNode(id: depth + id, className: "Example.Page", simpleName: "Page", rootId: id, children: pages)]
     }
@@ -85,16 +85,16 @@ func fullFieldsRoundTripMatchesCodable() throws {
             .longPress(.init(seconds: 0.3, maximumDistance: 8)), .drag(.init(minimumDistance: 4))
         ]))),
         actionParams: ActionParams(drag: DragActionParams(axis: .horizontal)),
-        ext: [
-            "touch": .string("host"),
-            "nullVal": .null,
-            "boolVal": .bool(true),
-            "intVal": .int(-42),
-            "doubleVal": .double(3.14),
-            "strVal": .string("hi"),
-            "arrVal": .array([.int(1), .string("a")]),
-            "objVal": .object(["nested": .bool(false)]),
-        ],
+        ext: HostExtensions.build {
+            $0.put("touch", "host")
+            $0.putNull("nullVal")
+            $0.put("boolVal", true)
+            $0.put("intVal", -42)
+            $0.put("doubleVal", 3.14)
+            $0.put("strVal", "hi")
+            $0.putArray("arrVal", [.int(1), .string("a")])
+            $0.putObject("objVal") { $0.put("nested", false) }
+        },
         children: [hiddenNode]
     )
     let blockedNode = RawNode(
@@ -148,7 +148,10 @@ func edgeCasesSiblingsEmptyAndPrimitives() throws {
         id: 11, className: "A1", simpleName: "A1", text: controlChars,
         bounds: Rect(x: -0.0, y: 0, width: 1, height: 1),
         state: NodeState(enabled: true), actions: [], origin: "uikit",
-        ext: ["minInt": .int(Int64.min), "maxInt": .int(Int64.max)]
+        ext: HostExtensions.build {
+            $0.put("minInt", Int64.min)
+            $0.put("maxInt", Int64.max)
+        }
     )
     let a2 = RawNode(
         id: 12, className: "A2", simpleName: "A2",

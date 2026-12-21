@@ -124,71 +124,62 @@ func encodesScalarsCollectionsHandlesCyclesAndDeepNesting() throws {
         valueOptions: [.opaqueMemory, .opaquePersonality]
     )
     NSMapInsert(opaqueMap, UnsafeRawPointer(bitPattern: 0x1234), UnsafeRawPointer(bitPattern: 0x5678))
-    guard case .object(let opaqueMapHandle) = encoder.encode(opaqueMap),
-          case .string(let opaqueMapId) = opaqueMapHandle["handle"] else {
+    guard case .handle(let opaqueMapHandle) = encoder.encode(opaqueMap) else {
         Issue.record("Expected object handle for opaque NSMapTable")
         return
     }
-    #expect(objects.resolve(opaqueMapId).map(ObjectIdentifier.init) == ObjectIdentifier(opaqueMap))
+    #expect(objects.resolve(opaqueMapHandle.handle).map(ObjectIdentifier.init) == ObjectIdentifier(opaqueMap))
 
     let opaqueObjectMap = NSMapTable<AnyObject, AnyObject>(
         keyOptions: [.opaqueMemory, .objectPersonality],
         valueOptions: [.strongMemory, .objectPersonality]
     )
-    guard case .object(let opaqueObjectMapHandle) = encoder.encode(opaqueObjectMap),
-          case .string(let opaqueObjectMapId) = opaqueObjectMapHandle["handle"] else {
+    guard case .handle(let opaqueObjectMapHandle) = encoder.encode(opaqueObjectMap) else {
         Issue.record("Expected object handle for opaqueMemory NSMapTable")
         return
     }
-    #expect(objects.resolve(opaqueObjectMapId).map(ObjectIdentifier.init) == ObjectIdentifier(opaqueObjectMap))
+    #expect(objects.resolve(opaqueObjectMapHandle.handle).map(ObjectIdentifier.init) == ObjectIdentifier(opaqueObjectMap))
 
     let opaqueHash = NSHashTable<AnyObject>(options: [.opaqueMemory, .integerPersonality])
     NSHashInsert(opaqueHash, UnsafeRawPointer(bitPattern: 0x1234))
-    guard case .object(let opaqueHashHandle) = encoder.encode(opaqueHash),
-          case .string(let opaqueHashId) = opaqueHashHandle["handle"] else {
+    guard case .handle(let opaqueHashHandle) = encoder.encode(opaqueHash) else {
         Issue.record("Expected object handle for opaque NSHashTable")
         return
     }
-    #expect(objects.resolve(opaqueHashId).map(ObjectIdentifier.init) == ObjectIdentifier(opaqueHash))
+    #expect(objects.resolve(opaqueHashHandle.handle).map(ObjectIdentifier.init) == ObjectIdentifier(opaqueHash))
 
     let entity = PureSwiftEntity(7)
-    guard case .object(let firstHandle) = encoder.encode(entity),
-          case .string(let handleStr) = firstHandle["handle"],
-          case .string(let typeStr) = firstHandle["type"] else {
+    guard case .handle(let firstHandle) = encoder.encode(entity) else {
         Issue.record("Expected object handle")
         return
     }
-    #expect(SessionObjects.isValidHandleFormat(handleStr))
-    #expect(typeStr.hasSuffix("PureSwiftEntity"))
-    #expect(encoder.encode(entity) == .object(firstHandle))
-    #expect(objects.resolve(handleStr).map(ObjectIdentifier.init) == ObjectIdentifier(entity))
+    #expect(SessionObjects.isValidHandleFormat(firstHandle.handle))
+    #expect(firstHandle.type.hasSuffix("PureSwiftEntity"))
+    #expect(encoder.encode(entity) == .handle(firstHandle))
+    #expect(objects.resolve(firstHandle.handle).map(ObjectIdentifier.init) == ObjectIdentifier(entity))
 
     let cycle = NSMutableArray()
     cycle.add(cycle)
     guard case .array(let cycleItems) = encoder.encode(cycle),
           cycleItems.count == 1,
-          case .object(let cycleHandle) = cycleItems[0],
-          case .string(let cycleId) = cycleHandle["handle"] else {
+          case .handle(let cycleHandle) = cycleItems[0] else {
         Issue.record("Expected cycle element to encode as handle")
         return
     }
-    #expect(objects.resolve(cycleId).map(ObjectIdentifier.init) == ObjectIdentifier(cycle))
+    #expect(objects.resolve(cycleHandle.handle).map(ObjectIdentifier.init) == ObjectIdentifier(cycle))
 
-    guard case .object(let structSummary) = encoder.encode(SampleRecord(id: 3, title: "Draft")),
-          case .string(let structType) = structSummary["type"],
-          case .string(let structDesc) = structSummary["description"] else {
+    guard case .summary(let structSummary) = encoder.encode(SampleRecord(id: 3, title: "Draft")) else {
         Issue.record("Expected value summary for Swift struct")
         return
     }
-    #expect(structType.hasSuffix("SampleRecord"))
-    #expect(structDesc.contains("Draft"))
+    #expect(structSummary.type.hasSuffix("SampleRecord"))
+    #expect(structSummary.description.contains("Draft"))
 
-    guard case .object(let enumSummary) = encoder.encode(LoadPhase.failed(503)),
-          case .string(let enumDesc) = enumSummary["description"] else {
+    guard case .summary(let enumSummary) = encoder.encode(LoadPhase.failed(503)) else {
         Issue.record("Expected value summary for Swift enum")
         return
     }
-    #expect(enumDesc.contains("503"))
+    #expect(enumSummary.description.contains("503"))
 
     let finished = DispatchSemaphore(value: 0)
     nonisolated(unsafe) var deepBytesCount = 0
@@ -260,6 +251,35 @@ func sessionObjectsWeakLifecycleAndEvalBridgeMemoryBuffer() throws {
     )
     let evalValue = try JSONDecoder().decode(DecodedEvalValue.self, from: data)
     #expect(evalValue.value == .object(["ok": .bool(true), "items": .array([.int(1), .int(2), .int(3)])]))
+
+    let liveEntity = PureSwiftEntity(5)
+    let handleData = try readDescriptor(
+        MobileUseEvalBridge.encodeSuccess(liveEntity, session: sessionId),
+        expectedTag: "OK"
+    )
+    let decodedHandleValue = try JSONDecoder().decode(DecodedEvalValue.self, from: handleData)
+    guard case .object(let wireHandle) = decodedHandleValue.value,
+          case .string(let wireHandleId) = wireHandle["handle"],
+          case .string(let wireHandleType) = wireHandle["type"] else {
+        Issue.record("Expected EvalHandle v3 wire JSON from eval bridge buffer")
+        return
+    }
+    #expect(objects.resolve(wireHandleId).map(ObjectIdentifier.init) == ObjectIdentifier(liveEntity))
+    #expect(wireHandleType.hasSuffix("PureSwiftEntity"))
+
+    let summaryData = try readDescriptor(
+        MobileUseEvalBridge.encodeSuccess(SampleRecord(id: 7, title: "Shipped"), session: sessionId),
+        expectedTag: "OK"
+    )
+    let decodedSummaryValue = try JSONDecoder().decode(DecodedEvalValue.self, from: summaryData)
+    guard case .object(let wireSummary) = decodedSummaryValue.value,
+          case .string(let wireSummaryType) = wireSummary["type"],
+          case .string(let wireSummaryDesc) = wireSummary["description"] else {
+        Issue.record("Expected EvalValueSummary v3 wire JSON from eval bridge buffer")
+        return
+    }
+    #expect(wireSummaryType.hasSuffix("SampleRecord"))
+    #expect(wireSummaryDesc.contains("Shipped"))
 
     struct CustomFailure: Error { let reason = "boom-42" }
     let errData = try readDescriptor(MobileUseEvalBridge.encodeFailure(CustomFailure()), expectedTag: "ERR")

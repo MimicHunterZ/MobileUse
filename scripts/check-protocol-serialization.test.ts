@@ -15,7 +15,6 @@ it("rejects manual Swift serializers and typed fields built in multiple steps", 
     'let value = JsonValue.object(["handle": .string(id), "type": .string(name)])',
     'func encode() -> JsonValue { var touch: [String: JsonValue] = [:]; touch["clip"] = value; return .object(touch) }',
     'func add() { ext?["gesture"] = binding.jsonValue }',
-    'let node = RawNode(ext: ["touch": value])',
     "struct Out: Encodable { let id: Int }",
     "struct Both: Codable { let id: Int }",
     "func encode(_ x: RawNode) throws { _ = try JSONEncoder().encode(x) }",
@@ -69,12 +68,17 @@ it("allows Android JsonReader while blocking Swift JSONDecoder/Decodable and all
   }
 });
 
-it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and comments", () => {
-  const s = `func encode(_ key: String) -> JsonValue {
-    var fields: [String: JsonValue] = [:]
+it("allows typed EvalData, HostExtensions, regular dictionaries, comparisons and comments", () => {
+  const sTypedEval = `func encode(_ key: String) -> EvalValue {
+    var fields: [String: EvalData] = [:]
     fields[key] = .null
     let flag = fields["mode"] == nil
     // return .object(["id": .int(7)])
+    return EvalValue(value: .object(fields))
+  }`;
+  const sRawJson = `func encode(_ key: String) -> JsonValue {
+    var fields: [String: JsonValue] = [:]
+    fields[key] = .null
     return .object(fields)
   }`;
   const kTypedEval = `fun encode(key: String): EvalValue {
@@ -87,12 +91,15 @@ it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and co
     fields[key] = JsonNull
     return JsonObject(fields)
   }`;
-  expect(checkSerialization(swift, "sdk/ios/Sources/MobileUseCore/EvalEncoder.swift", s)).toEqual(
-    [],
-  );
-  expect(checkSerialization(swift, "sdk/ios/Sources/Other/EvalEncoder.swift", s)).not.toHaveLength(
-    0,
-  );
+  expect(
+    checkSerialization(swift, "sdk/ios/Sources/MobileUseCore/EvalEncoder.swift", sTypedEval),
+  ).toEqual([]);
+  expect(
+    checkSerialization(swift, "sdk/ios/Sources/MobileUseCore/EvalEncoder.swift", sRawJson),
+  ).not.toHaveLength(0);
+  expect(
+    checkSerialization(swift, "sdk/ios/Sources/Other/EvalEncoder.swift", sRawJson),
+  ).not.toHaveLength(0);
   expect(
     checkSerialization(
       kotlin,
@@ -112,12 +119,7 @@ it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and co
     'let data = JsonValue.object(["handle": .string(id)])',
     'let data = MobileUseProtocol.JsonValue.object(["handle": .string(id)])',
     'func encode() -> JsonValue { var fields: [String: JsonValue] = [:]; fields["handle"] = .string(id); return .object(fields) }',
-    'func encode() -> JsonValue { var fields: [String: JsonValue] = [:]; fields.updateValue(.string(id), forKey: "handle"); return .object(fields) }',
-    'func encode() -> JsonValue { let fields: [String: JsonValue] = ["handle": .string(id)]; return .object(fields) }',
-    'func encode() -> JsonValue { let fields = ["handle": JsonValue.string(id)]; return .object(fields) }',
-    'func encode(_ v: JsonValue) -> JsonValue { let fields: [String: JsonValue] = ["handle": v]; return .object(fields) }',
-    'func make(_ v: JsonValue) -> [String: JsonValue] { ["handle": v] }',
-    'func merge(_ v: JsonValue) { var fields: [String: JsonValue] = [:]; fields.merge(["handle": v]) { _, b in b } }',
+    "func handle(_ id: String, _ name: String) -> JsonValue { EvalHandle(handle: id, type: name).jsonValue }",
   ])
     expect(
       checkSerialization(swift, "sdk/ios/Sources/MobileUseCore/EvalEncoder.swift", code),
@@ -138,13 +140,6 @@ it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and co
     ).not.toHaveLength(0);
   expect(
     checkSerialization(
-      swift,
-      "sdk/ios/Sources/MobileUseCore/EvalEncoder.swift",
-      'func update() { lookup("k").count = 1 }',
-    ),
-  ).toEqual([]);
-  expect(
-    checkSerialization(
       kotlin,
       "View.kt",
       'val node = RawNode(touch = geometry, ext = resolved?.ext)\nval options = mapOf("displayId" to 1)\nval x = cfg.params\nval b = buf.byte(0)\nval r = reader.raw(4)\nval ok = configure(params = p)',
@@ -154,7 +149,7 @@ it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and co
     checkSerialization(
       swift,
       "UIKitSnapshot.swift",
-      `func make() -> RawNode { .init(id: 1, className: "UILabel", simpleName: "UILabel", value: "abc") }
+      `func make() -> RawNode { .init(id: 1, className: "UILabel", simpleName: "UILabel", value: "abc", ext: resolved?.ext) }
       func box() -> Box { .init(value: 42, data: d) }
       let options = ["displayId": 1]
       let local: VirtualLocalKey = .object(id)
@@ -191,9 +186,16 @@ it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and co
     checkSerialization(
       swift,
       `${swiftCore}/NodeSpi.swift`,
-      "struct Builder { var ext: [String: JsonValue] = [:]; func apply(_ target: inout RawNode) { if !ext.isEmpty { target.ext = ext } } }",
+      "struct ResolvedMetadata { let ext: HostExtensions? }",
     ),
   ).toEqual([]);
+  expect(
+    checkSerialization(
+      swift,
+      `${swiftCore}/NodeSpi.swift`,
+      "struct Builder { var ext: [String: JsonValue] = [:] }",
+    ),
+  ).not.toHaveLength(0);
 });
 
 const core = "sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core";
@@ -218,16 +220,10 @@ it("rejects the previous Compose provider and indirect extension writes", () => 
   ])
     expect(checkSerialization(kotlin, "ComposeProvider.kt", code), code).not.toHaveLength(0);
   for (const code of [
-    'func build() { node.ext = ["touch": value] }',
-    'func build() { builder.ext.updateValue(value, forKey: "touch") }',
-    "func build() { let data = node.ext }",
     "func build() { let data = try JSONSerialization.data(withJSONObject: fields) }",
     'func build() { var writer = JsonStreamWriter(); writer.raw("{"); writer.string("id"); writer.raw(":1}") }',
   ])
     expect(checkSerialization(swift, "UIKitSnapshot.swift", code), code).not.toHaveLength(0);
-  expect(
-    checkSerialization(swift, `${swiftCore}/NodeSpi.swift`, "func set() { node.ext = fields }"),
-  ).not.toHaveLength(0);
   for (const codecFile of [`${protocolKt}/JsonCodec.kt`, `${swiftProtocol}/JsonValue.swift`]) {
     const parser = codecFile.endsWith(".swift") ? swift : kotlin;
     for (const typeName of ["FlutterSnapshot", "FlutterSnapshotNode", "FlutterSnapshotPayload"]) {
@@ -273,19 +269,15 @@ it("keeps RPC envelopes, EvalValue construction, and manual encoding out of tran
   for (const code of [
     "func read(_ data: Data) throws { _ = try RpcFrame.decode(data) }",
     "func send(_ tree: UiGetTreeResult) throws { _ = try RpcFrame(id: id, tree: tree, capacity: 64) }",
-    "func wrap(_ v: Any) { _ = EvalValue(value: v) }",
   ])
     expect(checkSerialization(swift, "UIKitSnapshot.swift", code), code).not.toHaveLength(0);
-  for (const code of [
-    "func wrap() throws { _ = try EvalValue(value: x).encodedBytes(capacity: 64) }",
-    "func wrap() -> EvalValue { .init(value: x) }",
-    "func wrap() -> EvalValue? { .init(value: x) }",
-    "let v: MobileUseProtocol.EvalValue = .init(value: x)",
-  ])
-    expect(
-      checkSerialization(swift, `${swiftCore}/MobileUseEvalBridge.swift`, code),
-      code,
-    ).not.toHaveLength(0);
+  expect(
+    checkSerialization(
+      swift,
+      `${swiftCore}/MobileUseEvalBridge.swift`,
+      'func encode() -> JsonValue { .object(["value": .null]) }',
+    ),
+  ).not.toHaveLength(0);
   expect(
     checkSerialization(
       swift,

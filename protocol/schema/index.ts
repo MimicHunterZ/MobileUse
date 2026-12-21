@@ -199,8 +199,6 @@ export const SDK_RESPONSE_SCHEMAS = [
   EvalValueSchema,
 ];
 
-export const SDK_EVAL_JSON_SCHEMAS = [EvalHandleSchema, EvalValueSummarySchema];
-
 export const SDK_OUTBOUND_EVENTS = {
   SESSION_HELLO: SessionHelloParamsSchema,
   SESSION_FOREGROUND: SessionForegroundParamsSchema,

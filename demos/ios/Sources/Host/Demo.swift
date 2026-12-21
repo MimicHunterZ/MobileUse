@@ -78,6 +78,7 @@ final class EvalAccessibilityView: UIView {
 private final class EvalBadgeAdapter: NodeAdapter {
     func describe(_ target: EvalBadgeView, into builder: NodeMetadataBuilder) {
         builder.role = "group"
+        builder.putExt("badgeType", String(describing: type(of: target)))
     }
 
     func children(of target: EvalBadgeView) -> [AnyObject] {

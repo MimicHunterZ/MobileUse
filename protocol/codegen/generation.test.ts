@@ -24,7 +24,6 @@ const constants = {
   methods: {},
   events: [],
   responses: [],
-  evalJsonTypes: [],
   flutter: FlutterChannel,
 };
 
@@ -76,25 +75,19 @@ it("handles an object whose only field can be omitted without a separator flag",
   }
 });
 
-it("keeps Kotlin toJson/fromJson/writeJson internal while Swift still exposes evalJsonTypes", () => {
+it("keeps Kotlin and Swift JSON conversion helpers internal", () => {
   const plan = buildGenerationPlan(buildIR([sample]), ["Sample"]);
-  const restrictedKt = emitKotlin(plan, constants);
-  const restrictedSwift = emitSwift(plan, constants);
-  expect(restrictedKt).toContain("internal fun toJson(): JsonObject");
-  expect(restrictedKt).toContain("internal fun fromJson(value: JsonValue): Sample");
-  expect(restrictedKt).toContain("internal fun writeJson(writer: JsonStreamWriter)");
-  expect(restrictedSwift).toContain("internal var jsonValue: JsonValue");
-
-  const evalConstants = { ...constants, evalJsonTypes: ["Sample"] };
-  expect(emitKotlin(plan, evalConstants)).not.toContain("public fun toJson()");
-  expect(emitKotlin(plan, evalConstants)).toContain("internal fun toJson(): JsonObject");
-  expect(emitKotlin(plan, evalConstants)).toContain(
-    "internal fun fromJson(value: JsonValue): Sample",
-  );
-  expect(emitSwift(plan, evalConstants)).toContain("public var jsonValue: JsonValue");
+  const kotlin = emitKotlin(plan, constants);
+  const swift = emitSwift(plan, constants);
+  expect(kotlin).toContain("internal fun toJson(): JsonObject");
+  expect(kotlin).toContain("internal fun fromJson(value: JsonValue): Sample");
+  expect(kotlin).toContain("internal fun writeJson(writer: JsonStreamWriter)");
+  expect(kotlin).not.toContain("public fun toJson()");
+  expect(swift).toContain("internal var jsonValue: JsonValue");
+  expect(swift).not.toContain("public var jsonValue: JsonValue");
 });
 
-it("plans HostExtensions for RawNode.ext and EvalData for EvalValue.value and emits strongly typed Kotlin", () => {
+it("plans HostExtensions for RawNode.ext and EvalData for EvalValue.value and emits strongly typed Kotlin and Swift", () => {
   const plan = buildGenerationPlan(buildIR(PROTOCOL_SCHEMAS), ["UiGetTreeResult", "EvalValue"]);
   const rawNode = plan.types.find((t) => t.kind === "object" && t.name === "RawNode");
   const evalValue = plan.types.find((t) => t.kind === "object" && t.name === "EvalValue");
@@ -114,8 +107,7 @@ it("plans HostExtensions for RawNode.ext and EvalData for EvalValue.value and em
   expect(plan.streamable.has("EvalHandle")).toBe(true);
   expect(plan.streamable.has("EvalValueSummary")).toBe(true);
 
-  const evalConstants = { ...constants, evalJsonTypes: ["EvalHandle", "EvalValueSummary"] };
-  const kotlin = emitKotlin(plan, evalConstants);
+  const kotlin = emitKotlin(plan, constants);
   expect(kotlin).toContain("public sealed interface ExtValue");
   expect(kotlin).toContain("public class HostExtensions private constructor(");
   expect(kotlin).toContain("public val ext: HostExtensions? = null");
@@ -128,9 +120,17 @@ it("plans HostExtensions for RawNode.ext and EvalData for EvalValue.value and em
   expect(kotlin).toContain("value.writeJson(writer)");
   expect(kotlin).not.toContain("public fun toJson()");
 
-  const swift = emitSwift(plan, evalConstants);
-  expect(swift).toContain("public var ext: [String: JsonValue]?");
-  expect(swift).toContain("package init(\n        value: JsonValue\n    )");
+  const swift = emitSwift(plan, constants);
+  expect(swift).toContain("public enum ExtValue: Codable, Equatable, Sendable");
+  expect(swift).toContain("public struct HostExtensions: Codable, Equatable, Sendable");
+  expect(swift).toContain("public var ext: HostExtensions?");
+  expect(swift).toContain("public enum EvalData: Encodable, Equatable, Sendable");
+  expect(swift).toContain("case handle(EvalHandle)");
+  expect(swift).toContain("case summary(EvalValueSummary)");
+  expect(swift).toContain("public let value: EvalData");
+  expect(swift).toContain("public init(\n        value: EvalData\n    )");
+  expect(swift).toContain("try value.writeJson(to: &writer)");
+  expect(swift).not.toContain("public var jsonValue: JsonValue");
 });
 
 it("restricts RPC envelope constructors and params while exposing two-arg RpcError and Flutter channel constants", () => {
@@ -154,7 +154,7 @@ it("restricts RPC envelope constructors and params while exposing two-arg RpcErr
     "internal init(\n        code: ErrorCode,\n        message: String,\n        data: [String: JsonValue]?\n    )",
   );
   expect(swift).toContain("public struct EvalValue: Encodable, Equatable, Sendable {");
-  expect(swift).toContain("package init(\n        value: JsonValue\n    )");
+  expect(swift).toContain("public init(\n        value: EvalData\n    )");
 
   const dart = emitDart(buildGenerationPlan(buildIR(FLUTTER_CHANNEL_SCHEMAS), []), constants);
   expect(dart).toContain(`const _channel = OptionalMethodChannel('${FlutterChannel.channel}');`);
