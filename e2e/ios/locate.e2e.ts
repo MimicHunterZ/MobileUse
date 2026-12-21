@@ -114,15 +114,23 @@ test("distinguishes nested expressions, duplicate text and lazy rows", async () 
     await s.advance(900);
     const after = s.capture(false);
     const rows = after.nodes.filter((n) => n.text === "Row 0");
+    let expected: readonly [number, string];
     if (rows.length) {
       const cached = one(rows);
-      assert.equal(cached.visibility?.kind, "hidden");
       assert.equal(cached.id, first.id);
+      if (cached.visibility?.kind === "offscreen") {
+        assert.equal(cached.visibility.direction, "above");
+        expected = [3, "OFFSCREEN"];
+      } else {
+        assert.equal(cached.visibility?.kind, "hidden");
+        expected = [6, "UNSUPPORTED"];
+      }
     } else {
       assert(!after.nodes.some((n) => n.id === first.id));
+      expected = [3, "NOT_HITTABLE"];
     }
-    const rejected = s.muse.error(rows.length ? 6 : 3, "tap", ref(first), ...s.target);
-    assert.equal(rejected.code, rows.length ? "UNSUPPORTED" : "NOT_HITTABLE");
+    const rejected = s.muse.error(expected[0], "tap", ref(first), ...s.target);
+    assert.equal(rejected.code, expected[1]);
     assert.equal(rejected.data.delivery, "not_sent");
     assert.deepEqual(
       locate(s, one(after.nodes.filter((n) => n.text === "Row 10"))),
