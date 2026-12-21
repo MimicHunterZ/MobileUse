@@ -25,7 +25,7 @@ final class SwiftUIAttributeGraph {
     private let attribute: @convention(c) (UInt32) -> UInt32
     private let metadata: @convention(c) (UInt32) -> UInt
     private let children: @convention(c) (UInt32) -> MobileUseChildIterator
-    private let nextChild: @convention(c) (UnsafeMutablePointer<MobileUseChildIterator>) -> UInt32
+    private let nextChild: (UnsafeMutablePointer<MobileUseChildIterator>) -> UInt32
     private let values: @convention(c) (UInt32) -> MobileUseValueIterator
     private let nextValue: @convention(c) (UnsafeMutablePointer<MobileUseValueIterator>) -> UInt32
     private let valueKey: @convention(c) (UInt32) -> UnsafePointer<CChar>?
@@ -58,7 +58,16 @@ final class SwiftUIAttributeGraph {
         attribute = try bind("AGTreeElementGetValue")
         metadata = try bind("AGTreeElementGetType")
         children = try bind("AGTreeElementMakeChildIterator")
-        nextChild = try bind("AGTreeElementGetNextChild")
+        // iOS 18.5 AGTreeElementGetNextChild omits child subgraphs; AGTreeElementGetNextChild2(..., true) includes them.
+        if let pointer = dlsym(scope, "AGTreeElementGetNextChild2") {
+            typealias NextWithSubgraphs = @convention(c) (UnsafeMutablePointer<MobileUseChildIterator>, Bool) -> UInt32
+            let step = unsafeBitCast(pointer, to: NextWithSubgraphs.self)
+            nextChild = { step($0, true) }
+        } else {
+            let step: @convention(c) (UnsafeMutablePointer<MobileUseChildIterator>) -> UInt32 =
+                try bind("AGTreeElementGetNextChild")
+            nextChild = { step($0) }
+        }
         values = try bind("AGTreeElementMakeValueIterator")
         nextValue = try bind("AGTreeElementGetNextValue")
         valueKey = try bind("AGTreeValueGetKey")
