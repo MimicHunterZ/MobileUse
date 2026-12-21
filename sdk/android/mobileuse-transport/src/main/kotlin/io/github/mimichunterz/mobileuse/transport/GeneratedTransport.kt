@@ -15,14 +15,14 @@ import io.github.mimichunterz.mobileuse.protocol.*
 internal data class RpcError(
     internal val code: ErrorCode,
     internal val message: String,
-    internal val data: Map<String, JsonValue>? = null
+    internal val data: Map<String, JsonValue>?
 )
 
 internal data class RpcRequest(
     internal val id: String,
     internal val method: String,
-    internal val params: Map<String, JsonValue>? = null,
-    internal val timeoutMs: Int? = null
+    internal val params: Map<String, JsonValue>?,
+    internal val timeoutMs: Int?
 ) : RpcMessage
 
 internal data class RpcSuccessResponse(
@@ -43,7 +43,7 @@ internal data class RpcCancel(
 
 internal data class RpcEvent(
     internal val method: String,
-    internal val params: Map<String, JsonValue>? = null
+    internal val params: Map<String, JsonValue>?
 ) : RpcMessage
 
 internal sealed interface RpcMessage
@@ -82,18 +82,6 @@ internal object GeneratedWireCodec {
         }
     }(value)
 
-    internal fun decodeHostExtensions(value: JsonValue): HostExtensions {
-        val obj = JsonCodec.asObject(value, "HostExtensions")
-        return HostExtensions.build {
-            for ((k, v) in obj.entries) {
-                put(k, decodeExtValue(v))
-            }
-        }
-    }
-
-    internal fun encodeHostExtensions(value: HostExtensions): JsonObject =
-        JsonObject(value.entries.mapValues { (_, v) -> encodeExtValue(v) })
-
     internal fun writeExtValue(value: ExtValue, writer: JsonStreamWriter) {
         DeepRecursiveFunction<ExtValue, Unit> { node ->
             when (node) {
@@ -125,6 +113,18 @@ internal object GeneratedWireCodec {
             }
         }(value)
     }
+
+    internal fun decodeHostExtensions(value: JsonValue): HostExtensions {
+        val obj = JsonCodec.asObject(value, "HostExtensions")
+        return HostExtensions.build {
+            for ((k, v) in obj.entries) {
+                put(k, decodeExtValue(v))
+            }
+        }
+    }
+
+    internal fun encodeHostExtensions(value: HostExtensions): JsonObject =
+        JsonObject(value.entries.mapValues { (_, v) -> encodeExtValue(v) })
 
     internal fun writeHostExtensions(value: HostExtensions, writer: JsonStreamWriter) {
         writer.byte(0x7B)
@@ -2976,7 +2976,7 @@ internal object GeneratedWireCodec {
     internal fun encodeMessage(message: RpcMessage): ByteArray =
         JsonCodec.stringify(encodeRpcMessage(message)).encodeToByteArray()
 
-    internal fun error(code: ErrorCode, message: String, data: EvalErrorData? = null): RpcError =
+    internal fun error(code: ErrorCode, message: String, data: EvalErrorData?): RpcError =
         RpcError(code = code, message = message, data = data?.let(::encodeEvalErrorData)?.entries)
 
     internal fun decodePingParams(event: RpcEvent): PingParams =
@@ -3017,20 +3017,20 @@ internal object GeneratedWireCodec {
         return query
     }
 
-    internal fun asResponse(value: UiLocateResult, id: String): RpcSuccessResponse =
-        RpcSuccessResponse(id, encodeUiLocateResult(value))
-
     internal fun asResponse(value: UiGetTreeResult, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeUiGetTreeResult(value))
 
-    internal fun asResponse(value: IosEvalReleaseResult, id: String): RpcSuccessResponse =
-        RpcSuccessResponse(id, encodeIosEvalReleaseResult(value))
+    internal fun asResponse(value: UiLocateResult, id: String): RpcSuccessResponse =
+        RpcSuccessResponse(id, encodeUiLocateResult(value))
+
+    internal fun asResponse(value: EvalValue, id: String): RpcSuccessResponse =
+        RpcSuccessResponse(id, encodeEvalValue(value))
 
     internal fun asResponse(value: IosEvalResolveResult, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeIosEvalResolveResult(value))
 
-    internal fun asResponse(value: EvalValue, id: String): RpcSuccessResponse =
-        RpcSuccessResponse(id, encodeEvalValue(value))
+    internal fun asResponse(value: IosEvalReleaseResult, id: String): RpcSuccessResponse =
+        RpcSuccessResponse(id, encodeIosEvalReleaseResult(value))
 
     internal fun asEvent(value: SessionHelloParams): RpcEvent =
         RpcEvent(ProtocolMethods.SESSION_HELLO, encodeSessionHelloParams(value).entries)
@@ -3047,8 +3047,8 @@ internal object GeneratedWireCodec {
     internal fun encodeRpcSuccessResponse(
         id: String,
         result: UiGetTreeResult,
-        capacity: Int = 65536,
-        checkCancelled: (() -> Unit)? = null,
+        capacity: Int,
+        checkCancelled: (() -> Unit)?,
     ): ByteArray {
         val writer = JsonStreamWriter(capacity, checkCancelled)
         writer.raw("{\"id\":")
@@ -3084,6 +3084,20 @@ internal object GeneratedDispatcher {
         return null
     }
 
+    private suspend fun executeUiGetTree(
+        prepared: PreparedCall,
+        callerActive: () -> Boolean,
+        perfCtx: PerformanceContext?,
+        uiService: UiService,
+    ): Pair<SessionNodes, UiGetTreeResult> {
+        ensureRequestActive(callerActive)
+        val capture = prepared.nodes
+        val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
+        if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
+        val result: UiGetTreeResult = uiService.getTree(params, RequestContext(capture.registry, callerActive, perfCtx))
+        return capture to result
+    }
+
     internal suspend fun dispatch(
         request: RpcRequest,
         prepared: PreparedCall,
@@ -3093,12 +3107,8 @@ internal object GeneratedDispatcher {
         evalService: EvalService?,
     ): RpcSuccessResponse = when (request.method) {
         ProtocolMethods.UI_GET_TREE -> {
-            ensureRequestActive(callerActive)
-            val capture = prepared.nodes
-            val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
-            if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
-            val result = uiService.getTree(params, RequestContext(capture.registry, callerActive, perfCtx))
-            GeneratedWireCodec.asResponse(result, request.id)
+            val (_, result) = executeUiGetTree(prepared, callerActive, perfCtx, uiService)
+            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeUiGetTreeResult(result))
         }
         ProtocolMethods.UI_LOCATE -> {
             val params = try {
@@ -3107,20 +3117,20 @@ internal object GeneratedDispatcher {
                 throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid locate request")
             }
             val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result = uiService.locate(params, RequestContext(nodes.registry, callerActive, perfCtx))
-            GeneratedWireCodec.asResponse(result, request.id)
+            val result: UiLocateResult = uiService.locate(params, RequestContext(nodes.registry, callerActive, perfCtx))
+            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeUiLocateResult(result))
         }
         ProtocolMethods.RUNTIME_EVAL -> {
             val service = evalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
             val params = try {
                 GeneratedWireCodec.decodeAndroidEvalParams(request.params)
             } catch (_: ProtocolDecodeException) {
-                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval request", EvalErrorData(EvalExecution.NOT_STARTED))
+                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval request", EvalErrorData(execution = EvalExecution.NOT_STARTED))
             }
             val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
             val objects = prepared.objects ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result = service.evaluate(params, EvalRequestContext(nodes.registry, objects, callerActive, perfCtx))
-            GeneratedWireCodec.asResponse(result, request.id)
+            val result: EvalValue = service.evaluate(params, EvalRequestContext(nodes.registry, objects, callerActive, perfCtx))
+            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeEvalValue(result))
         }
         else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: ${request.method}")
     }
@@ -3134,11 +3144,7 @@ internal object GeneratedDispatcher {
         evalService: EvalService?,
     ): ByteArray {
         if (request.method == ProtocolMethods.UI_GET_TREE) {
-            ensureRequestActive(callerActive)
-            val capture = prepared.nodes
-            val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
-            if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
-            val tree = uiService.getTree(params, RequestContext(capture.registry, callerActive, perfCtx))
+            val (capture, tree) = executeUiGetTree(prepared, callerActive, perfCtx, uiService)
             val estimated = capture.registry.currentSize.toLong() * 280L
             val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()
             val encodeStart = if (perfCtx != null) System.nanoTime() else 0L

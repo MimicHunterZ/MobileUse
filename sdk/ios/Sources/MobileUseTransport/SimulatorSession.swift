@@ -15,7 +15,7 @@ internal final class SimulatorSession: @unchecked Sendable {
     }
 
     private enum ReplyPayload: Sendable {
-        case encoded(RpcFrame)
+        case encoded(Data)
         case evalTarget(UncheckedObject)
     }
 
@@ -31,32 +31,46 @@ internal final class SimulatorSession: @unchecked Sendable {
         case evalTarget(Int)
     }
 
-    private enum RequestAction {
-        case immediate(RpcSuccessResponse)
-        case asyncCapture(UiGetTreeParams, CaptureMode)
+    private struct DeferredCapture {
+        let options: UiGetTreeParams
+        let mode: CaptureMode
     }
 
     private struct SessionRequestHandler: GeneratedRpcHandler {
         let session: SimulatorSession
 
-        func handleUiGetTree(id _: String, params: UiGetTreeParams) throws -> RequestAction {
+        func handleUiGetTree(
+            id _: String,
+            params: UiGetTreeParams
+        ) throws -> GeneratedRpcOutcome<UiGetTreeResult, DeferredCapture> {
             guard params.targetIds.map({ !$0.isEmpty && $0.allSatisfy(SimulatorSession.validIds.contains) }) ?? true else {
                 throw CaptureError(.invalidArgs, "Invalid tree request")
             }
-            return .asyncCapture(params, .tree)
+            return .deferred(DeferredCapture(options: params, mode: .tree))
         }
 
-        func handleUiLocate(id _: String, params: UiLocateParams) throws -> RequestAction {
+        func handleUiLocate(
+            id _: String,
+            params: UiLocateParams
+        ) throws -> GeneratedRpcOutcome<UiLocateResult, DeferredCapture> {
             guard SimulatorSession.validIds.contains(params.localId) else {
                 throw CaptureError(.invalidArgs, "Invalid locate request")
             }
-            return .asyncCapture(UiGetTreeParams(includeHidden: true, targetIds: [params.localId]), .locate(params))
+            return .deferred(
+                DeferredCapture(
+                    options: UiGetTreeParams(includeHidden: true, targetIds: [params.localId]),
+                    mode: .locate(params)
+                )
+            )
         }
 
-        func handleRuntimeResolve(id: String, params: IosEvalResolveParams) throws -> RequestAction {
+        func handleRuntimeResolve(
+            id _: String,
+            params: IosEvalResolveParams
+        ) throws -> GeneratedRpcOutcome<IosEvalResolveResult, DeferredCapture> {
             switch params.target {
             case .unbound:
-                return .immediate(GeneratedWireCodec.asResponse(session.resolveResult(pinning: nil), id: id))
+                return .immediate(session.resolveResult(pinning: nil))
             case .object(let evalObject):
                 guard SessionObjects.isValidHandleFormat(evalObject.handle) else {
                     throw CaptureError(.invalidArgs, "Invalid object handle")
@@ -64,24 +78,28 @@ internal final class SimulatorSession: @unchecked Sendable {
                 guard let instance = session.objects.resolve(evalObject.handle) else {
                     throw CaptureError(.staleRef, "Object collected or session changed")
                 }
-                return .immediate(GeneratedWireCodec.asResponse(session.resolveResult(pinning: instance), id: id))
+                return .immediate(session.resolveResult(pinning: instance))
             case .node(let evalNode):
                 guard SimulatorSession.validIds.contains(evalNode.localId) else {
                     throw CaptureError(.invalidArgs, "Invalid eval node")
                 }
-                return .asyncCapture(
-                    UiGetTreeParams(includeHidden: true, targetIds: [evalNode.localId]),
-                    .evalTarget(evalNode.localId)
+                return .deferred(
+                    DeferredCapture(
+                        options: UiGetTreeParams(includeHidden: true, targetIds: [evalNode.localId]),
+                        mode: .evalTarget(evalNode.localId)
+                    )
                 )
             }
         }
 
-        func handleRuntimeRelease(id: String, params: IosEvalReleaseParams) throws -> RequestAction {
+        func handleRuntimeRelease(
+            id _: String,
+            params: IosEvalReleaseParams
+        ) throws -> GeneratedRpcOutcome<IosEvalReleaseResult, DeferredCapture> {
             guard !params.pinId.isEmpty else {
                 throw CaptureError(.invalidArgs, "Invalid eval release request")
             }
-            let result = IosEvalReleaseResult(released: session.objects.release(pinId: params.pinId))
-            return .immediate(GeneratedWireCodec.asResponse(result, id: id))
+            return .immediate(IosEvalReleaseResult(released: session.objects.release(pinId: params.pinId)))
         }
     }
 
@@ -184,7 +202,7 @@ internal final class SimulatorSession: @unchecked Sendable {
                 return
             }
             do {
-                try handle(RpcFrame.decode(data))
+                try handle(GeneratedWireCodec.decodeMessage(data))
                 if !complete { receiveHeader() } else { connection.cancel() }
             } catch {
                 connection.cancel()
@@ -243,7 +261,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             let duration = DispatchTime.now().uptimeNanoseconds - decodeStarted
             emitRpc(id: id, status: "error", decodeNs: duration, receivedAt: receivedAt)
             #endif
-            try sendError(id, RpcError(code: code, message: message))
+            try sendError(id, RpcError(code: code, message: message, data: nil))
         }
         let timeoutMs = request.timeoutMs ?? Self.defaultTimeoutMs
         guard timeoutMs > 0 else {
@@ -256,7 +274,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             emitRpc(id: id, status: "ok", decodeNs: duration, receivedAt: receivedAt)
             #endif
         }
-        let action: RequestAction
+        let action: GeneratedDispatchResult<DeferredCapture>
         do {
             action = try GeneratedDispatcher.dispatch(request, to: SessionRequestHandler(session: self))
         } catch let error as CaptureError {
@@ -267,9 +285,9 @@ internal final class SimulatorSession: @unchecked Sendable {
         switch action {
         case .immediate(let response):
             return try replyNow(response)
-        case .asyncCapture(let captureOptions, let captureMode):
-            options = captureOptions
-            mode = captureMode
+        case .deferred(let capture):
+            options = capture.options
+            mode = capture.mode
         }
         guard let uiService else {
             return try reject(.unsupported, "UI unavailable")
@@ -366,7 +384,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             return Reply(payload: .evalTarget(evalObject), base: base, updated: nil)
         case .locate(let location):
             let response = GeneratedWireCodec.asResponse(location, id: id)
-            return Reply(payload: .encoded(try RpcFrame(.successResponse(response))), base: base, updated: nil)
+            return Reply(payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))), base: base, updated: nil)
         case .tree(let tree, let registry, let count):
             #if MOBILEUSE_PERFORMANCE
             let started = DispatchTime.now().uptimeNanoseconds
@@ -376,10 +394,10 @@ internal final class SimulatorSession: @unchecked Sendable {
             let duration = DispatchTime.now().uptimeNanoseconds - started
             var usage = rusage()
             precondition(getrusage(RUSAGE_SELF, &usage) == 0)
-            let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.data.count + 4) maxRSS=\(usage.ru_maxrss)\n"
+            let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.count + 4) maxRSS=\(usage.ru_maxrss)\n"
             FileHandle.standardOutput.write(Data(record.utf8))
             #endif
-            guard payload.data.count <= ProtocolConstants.maxFrameBytes else {
+            guard payload.count <= ProtocolConstants.maxFrameBytes else {
                 throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
             }
             return Reply(payload: .encoded(payload), base: base, updated: registry)
@@ -401,7 +419,7 @@ internal final class SimulatorSession: @unchecked Sendable {
         do {
             guard let response, .now() < deadline else {
                 request.task.cancel()
-                try sendError(id, RpcError(code: .timeout, message: "UI request timed out"))
+                try sendError(id, RpcError(code: .timeout, message: "UI request timed out", data: nil))
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "timeout", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif
@@ -410,7 +428,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             switch response {
             case .success(let reply):
                 guard registry === reply.base else {
-                    try sendError(id, RpcError(code: .timeout, message: "UI capture superseded"))
+                    try sendError(id, RpcError(code: .timeout, message: "UI capture superseded", data: nil))
                     return
                 }
                 switch reply.payload {
@@ -425,7 +443,7 @@ internal final class SimulatorSession: @unchecked Sendable {
                 emitRpc(id: id, status: "ok", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif
             case .failure(let error):
-                try sendError(id, RpcError(code: error.code, message: error.message))
+                try sendError(id, RpcError(code: error.code, message: error.message, data: nil))
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "error", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif
@@ -452,14 +470,14 @@ internal final class SimulatorSession: @unchecked Sendable {
     }
 
     private func send(_ message: RpcMessage) throws {
-        try send(RpcFrame(message))
+        try send(try GeneratedWireCodec.encodeMessage(message))
     }
 
-    private func send(_ payload: RpcFrame) throws {
-        guard payload.data.count <= ProtocolConstants.maxFrameBytes else { throw InvalidMessage() }
-        var size = UInt32(payload.data.count).bigEndian
+    private func send(_ payload: Data) throws {
+        guard payload.count <= ProtocolConstants.maxFrameBytes else { throw InvalidMessage() }
+        var size = UInt32(payload.count).bigEndian
         var frame = withUnsafeBytes(of: &size) { Data($0) }
-        frame.append(payload.data)
+        frame.append(payload)
         connection.send(content: frame, completion: .contentProcessed { [weak self] error in
             if error != nil { self?.connection.cancel() }
         })

@@ -400,7 +400,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         guard case .object(let params) = GeneratedWireCodec.encodeIosEvalResolveParams(IosEvalResolveParams(target: target)) else {
             throw ProtocolDecodeError("Expected object")
         }
-        try client.send(.request(RpcRequest(id: id, method: ProtocolMethods.runtimeResolve, params: params)))
+        try client.send(.request(RpcRequest(id: id, method: ProtocolMethods.runtimeResolve, params: params, timeoutMs: nil)))
         return try client.readMessage()
     }
 
@@ -413,7 +413,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     #expect(unbound.bridgeModule == MobileUseEvalBridge.bridgeModuleName)
     #expect(unbound.pinId == nil && unbound.address == nil)
 
-    try client.send(.request(RpcRequest(id: "t1", method: ProtocolMethods.uiGetTree, params: [:])))
+    try client.send(.request(RpcRequest(id: "t1", method: ProtocolMethods.uiGetTree, params: [:], timeoutMs: nil)))
     guard case .successResponse = try client.readMessage() else {
         Issue.record("Expected initial tree")
         return
@@ -432,7 +432,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     guard case .object(let emptyReleaseParams) = GeneratedWireCodec.encodeIosEvalReleaseParams(IosEvalReleaseParams(pinId: "")) else {
         throw ProtocolDecodeError("Expected object")
     }
-    try client.send(.request(RpcRequest(id: "rel0", method: ProtocolMethods.runtimeRelease, params: emptyReleaseParams)))
+    try client.send(.request(RpcRequest(id: "rel0", method: ProtocolMethods.runtimeRelease, params: emptyReleaseParams, timeoutMs: nil)))
     guard case .errorResponse(let emptyReleaseErr) = try client.readMessage() else {
         Issue.record("Expected invalidArgs for empty pinId")
         return
@@ -442,7 +442,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     guard case .object(let releaseParams) = GeneratedWireCodec.encodeIosEvalReleaseParams(IosEvalReleaseParams(pinId: viewPin)) else {
         throw ProtocolDecodeError("Expected object")
     }
-    try client.send(.request(RpcRequest(id: "rel1", method: ProtocolMethods.runtimeRelease, params: releaseParams)))
+    try client.send(.request(RpcRequest(id: "rel1", method: ProtocolMethods.runtimeRelease, params: releaseParams, timeoutMs: nil)))
     guard case .successResponse(let relResp) = try client.readMessage() else {
         Issue.record("Expected release success")
         return

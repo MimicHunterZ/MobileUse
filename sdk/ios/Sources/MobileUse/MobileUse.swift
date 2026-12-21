@@ -3,6 +3,16 @@
 @_exported import MobileUseUIKit
 import MobileUseProtocol
 import MobileUseTransport
+
+public typealias RawNode = MobileUseProtocol.RawNode
+public typealias Rect = MobileUseProtocol.Rect
+public typealias NodeState = MobileUseProtocol.NodeState
+public typealias NodeVisibility = MobileUseProtocol.NodeVisibility
+public typealias NodeActionKind = MobileUseProtocol.NodeActionKind
+public typealias GestureBinding = MobileUseProtocol.GestureBinding
+public typealias HostExtensions = MobileUseProtocol.HostExtensions
+public typealias ExtValue = MobileUseProtocol.ExtValue
+public typealias ErrorCode = MobileUseProtocol.ErrorCode
 #endif
 
 public enum MobileUseSDK {

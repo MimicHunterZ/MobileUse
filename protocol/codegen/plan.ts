@@ -1,3 +1,4 @@
+import type { TSchema } from "@sinclair/typebox";
 import type {
   DiscriminatedUnionDef,
   FieldDef,
@@ -97,6 +98,47 @@ export interface FlutterPayloadPlan {
   types: PlanType[];
 }
 
+export type RpcPlatform = "android" | "ios";
+
+export interface RpcErrorDataInput {
+  readonly schema: TSchema;
+  readonly fields: Readonly<
+    Record<string, { readonly enumSchema: TSchema; readonly value: string }>
+  >;
+}
+
+export interface RpcMethodInput {
+  readonly key: string;
+  readonly name: string;
+  readonly params: TSchema;
+  readonly result: TSchema;
+  readonly platforms: readonly RpcPlatform[];
+  readonly streaming: boolean;
+  readonly androidHandler?: string;
+  readonly invalidArgsMessage: string;
+  readonly invalidArgsErrorData?: RpcErrorDataInput;
+}
+
+export interface RpcPlatformModuleInput {
+  readonly optional: boolean;
+  readonly serviceName: string;
+  readonly serviceType?: string;
+  readonly contextKind?: "request" | "eval";
+}
+
+export interface RpcModuleInput {
+  readonly key: string;
+  readonly name: string;
+  readonly version: number;
+  readonly platforms: Readonly<Partial<Record<RpcPlatform, RpcPlatformModuleInput>>>;
+  readonly methods: readonly RpcMethodInput[];
+}
+
+export interface RpcErrorDataPlan {
+  typeName: string;
+  fields: { name: string; enumType: string; wireValue: string }[];
+}
+
 export interface RpcMethodPlan {
   name: string;
   methodConst: string;
@@ -106,7 +148,7 @@ export interface RpcMethodPlan {
   streaming: boolean;
   serviceHandler: string;
   invalidArgsMessage: string;
-  invalidArgsErrorData?: string;
+  invalidArgsErrorData?: RpcErrorDataPlan;
 }
 
 export interface RpcModulePlan {
@@ -115,6 +157,8 @@ export interface RpcModulePlan {
   version: number;
   optional: boolean;
   serviceName: string;
+  serviceType?: string;
+  contextKind?: "request" | "eval";
   methods: RpcMethodPlan[];
 }
 
@@ -322,141 +366,92 @@ function planFlutterPayload(
   };
 }
 
-function planRpcModules(byName: ReadonlyMap<string, TypeDef>): RpcModulePlan[] {
-  const modules: RpcModulePlan[] = [];
-  if (
-    byName.has("UiGetTreeParams") &&
-    byName.has("UiGetTreeResult") &&
-    byName.has("UiLocateParams") &&
-    byName.has("UiLocateResult")
-  ) {
-    modules.push({
-      name: "ui",
-      moduleConst: "UI_MODULE",
-      version: 1,
-      optional: false,
-      serviceName: "uiService",
-      methods: [
-        {
-          name: "getTree",
-          methodConst: "UI_GET_TREE",
-          shortConst: "UI_GET_TREE_METHOD",
-          paramsType: "UiGetTreeParams",
-          resultType: "UiGetTreeResult",
-          streaming: true,
-          serviceHandler: "getTree",
-          invalidArgsMessage: "Invalid tree request",
-        },
-        {
-          name: "locate",
-          methodConst: "UI_LOCATE",
-          shortConst: "UI_LOCATE_METHOD",
-          paramsType: "UiLocateParams",
-          resultType: "UiLocateResult",
-          streaming: false,
-          serviceHandler: "locate",
-          invalidArgsMessage: "Invalid locate request",
-        },
-      ],
-    });
-  }
-  if (byName.has("AndroidEvalParams") && byName.has("EvalValue")) {
-    modules.push({
-      name: "runtime",
-      moduleConst: "RUNTIME_MODULE",
-      version: 1,
-      optional: true,
-      serviceName: "evalService",
-      methods: [
-        {
-          name: "eval",
-          methodConst: "RUNTIME_EVAL",
-          shortConst: "RUNTIME_EVAL_METHOD",
-          paramsType: "AndroidEvalParams",
-          resultType: "EvalValue",
-          streaming: false,
-          serviceHandler: "evaluate",
-          invalidArgsMessage: "Invalid eval request",
-          invalidArgsErrorData: "EvalErrorData(EvalExecution.NOT_STARTED)",
-        },
-      ],
-    });
-  }
-  return modules;
+function pascalCase(name: string): string {
+  return name.slice(0, 1).toUpperCase() + name.slice(1);
 }
 
-function planIosRpcModules(byName: ReadonlyMap<string, TypeDef>): RpcModulePlan[] {
-  const modules: RpcModulePlan[] = [];
-  if (
-    byName.has("UiGetTreeParams") &&
-    byName.has("UiGetTreeResult") &&
-    byName.has("UiLocateParams") &&
-    byName.has("UiLocateResult")
-  ) {
-    modules.push({
-      name: "ui",
-      moduleConst: "UI_MODULE",
-      version: 1,
-      optional: true,
-      serviceName: "uiService",
-      methods: [
-        {
-          name: "getTree",
-          methodConst: "UI_GET_TREE",
-          shortConst: "UI_GET_TREE_METHOD",
-          paramsType: "UiGetTreeParams",
-          resultType: "UiGetTreeResult",
-          streaming: true,
-          serviceHandler: "handleUiGetTree",
-          invalidArgsMessage: "Invalid tree request",
-        },
-        {
-          name: "locate",
-          methodConst: "UI_LOCATE",
-          shortConst: "UI_LOCATE_METHOD",
-          paramsType: "UiLocateParams",
-          resultType: "UiLocateResult",
-          streaming: false,
-          serviceHandler: "handleUiLocate",
-          invalidArgsMessage: "Invalid locate request",
-        },
-      ],
-    });
+function schemaId(schema: TSchema, label: string): string {
+  const id = (schema as { $id?: unknown }).$id;
+  if (typeof id !== "string" || id.length === 0) {
+    throw new Error(`Missing $id on ${label} schema`);
   }
-  if (
-    byName.has("IosEvalResolveParams") &&
-    byName.has("IosEvalResolveResult") &&
-    byName.has("IosEvalReleaseParams") &&
-    byName.has("IosEvalReleaseResult")
-  ) {
+  return id;
+}
+
+function planErrorData(
+  input: RpcErrorDataInput,
+  byName: ReadonlyMap<string, TypeDef>,
+  methodLabel: string,
+): RpcErrorDataPlan {
+  const typeName = schemaId(input.schema, `${methodLabel} errorData`);
+  const def = byName.get(typeName);
+  if (def?.kind !== "object") {
+    throw new Error(`RPC errorData schema "${typeName}" for ${methodLabel} must be an object`);
+  }
+  const fields: RpcErrorDataPlan["fields"] = [];
+  for (const [fieldName, fieldSpec] of Object.entries(input.fields)) {
+    if (!def.fields.some((f) => f.name === fieldName)) {
+      throw new Error(`RPC errorData "${typeName}" has no field "${fieldName}"`);
+    }
+    const enumType = schemaId(fieldSpec.enumSchema, `${typeName}.${fieldName}`);
+    const enumDef = byName.get(enumType);
+    if (enumDef?.kind !== "stringEnum" || !enumDef.values.includes(fieldSpec.value)) {
+      throw new Error(
+        `RPC errorData "${typeName}.${fieldName}" value "${fieldSpec.value}" is not in enum "${enumType}"`,
+      );
+    }
+    fields.push({ name: fieldName, enumType, wireValue: fieldSpec.value });
+  }
+  return { typeName, fields };
+}
+
+function planPlatformRpcModules(
+  byName: ReadonlyMap<string, TypeDef>,
+  sdkModules: readonly RpcModuleInput[],
+  platform: RpcPlatform,
+): RpcModulePlan[] {
+  const modules: RpcModulePlan[] = [];
+  for (const mod of sdkModules) {
+    const platformSpec = mod.platforms[platform];
+    if (!platformSpec) continue;
+    const methods: RpcMethodPlan[] = [];
+    for (const method of mod.methods) {
+      if (!method.platforms.includes(platform)) continue;
+      const paramsType = schemaId(method.params, `${mod.name}.${method.name} params`);
+      const resultType = schemaId(method.result, `${mod.name}.${method.name} result`);
+      if (!byName.has(paramsType) || !byName.has(resultType)) {
+        throw new Error(
+          `RPC method "${mod.name}.${method.name}" references unknown schema (${paramsType} -> ${resultType})`,
+        );
+      }
+      const serviceHandler =
+        platform === "android"
+          ? (method.androidHandler ?? method.name)
+          : `handle${pascalCase(mod.name)}${pascalCase(method.name)}`;
+      methods.push({
+        name: method.name,
+        methodConst: `${mod.key}_${method.key}`,
+        shortConst: `${mod.key}_${method.key}_METHOD`,
+        paramsType,
+        resultType,
+        streaming: method.streaming,
+        serviceHandler,
+        invalidArgsMessage: method.invalidArgsMessage,
+        invalidArgsErrorData: method.invalidArgsErrorData
+          ? planErrorData(method.invalidArgsErrorData, byName, `${mod.name}.${method.name}`)
+          : undefined,
+      });
+    }
+    if (methods.length === 0) continue;
     modules.push({
-      name: "runtime",
-      moduleConst: "RUNTIME_MODULE",
-      version: 1,
-      optional: false,
-      serviceName: "runtimeService",
-      methods: [
-        {
-          name: "resolve",
-          methodConst: "RUNTIME_RESOLVE",
-          shortConst: "RUNTIME_RESOLVE_METHOD",
-          paramsType: "IosEvalResolveParams",
-          resultType: "IosEvalResolveResult",
-          streaming: false,
-          serviceHandler: "handleRuntimeResolve",
-          invalidArgsMessage: "Invalid eval resolve request",
-        },
-        {
-          name: "release",
-          methodConst: "RUNTIME_RELEASE",
-          shortConst: "RUNTIME_RELEASE_METHOD",
-          paramsType: "IosEvalReleaseParams",
-          resultType: "IosEvalReleaseResult",
-          streaming: false,
-          serviceHandler: "handleRuntimeRelease",
-          invalidArgsMessage: "Invalid eval release request",
-        },
-      ],
+      name: mod.name,
+      moduleConst: `${mod.key}_MODULE`,
+      version: mod.version,
+      optional: platformSpec.optional,
+      serviceName: platformSpec.serviceName,
+      serviceType: platformSpec.serviceType,
+      contextKind: platformSpec.contextKind,
+      methods,
     });
   }
   return modules;
@@ -465,6 +460,7 @@ function planIosRpcModules(byName: ReadonlyMap<string, TypeDef>): RpcModulePlan[
 export function buildGenerationPlan(
   defs: readonly TypeDef[],
   roots: readonly string[],
+  sdkModules: readonly RpcModuleInput[] = [],
 ): GenerationPlan {
   const context = buildStreamContext(defs, roots);
   const hasFlutterPayload = context.byName.has("FlutterSnapshot") && context.byName.has("RawNode");
@@ -489,8 +485,8 @@ export function buildGenerationPlan(
     }
   }
   const flutterPayload = planFlutterPayload(context, types);
-  const rpcModules = planRpcModules(context.byName);
-  const iosRpcModules = planIosRpcModules(context.byName);
+  const rpcModules = planPlatformRpcModules(context.byName, sdkModules, "android");
+  const iosRpcModules = planPlatformRpcModules(context.byName, sdkModules, "ios");
   const hostExtensions = types.some(
     (def) =>
       def.kind === "object" && def.fields.some((field) => field.type.kind === "hostExtensions"),

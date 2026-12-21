@@ -21,11 +21,11 @@ class ProtocolContractTest {
     @Test
     fun `wire round trip distinguishes null results from cancellation and requests from events`() {
         val messages = listOf(
-            RpcRequest("1", ProtocolMethods.UI_GET_TREE),
+            RpcRequest("1", ProtocolMethods.UI_GET_TREE, null, null),
             RpcSuccessResponse("1", JsonNull),
-            RpcErrorResponse("1", RpcError(ErrorCode.NOT_FOUND, "missing")),
+            RpcErrorResponse("1", RpcError(ErrorCode.NOT_FOUND, "missing", null)),
             RpcCancel("1"),
-            RpcEvent(ProtocolMethods.PING),
+            RpcEvent(ProtocolMethods.PING, null),
         )
         for (message in messages) {
             val wire = GeneratedWireCodec.encodeMessage(message)
@@ -137,7 +137,7 @@ class ProtocolContractTest {
         val fromEncode = JsonCodec.stringify(GeneratedWireCodec.encodeEvalValue(eval))
         assertEquals(expectedWire, fromEncode)
 
-        val writer = JsonStreamWriter()
+        val writer = JsonStreamWriter(64, null)
         GeneratedWireCodec.writeEvalValue(eval, writer)
         val fromStream = String(writer.toByteArray(), StandardCharsets.UTF_8)
         assertEquals(expectedWire, fromStream)
@@ -157,7 +157,7 @@ class ProtocolContractTest {
         }
         val eval = EvalValue(current)
         val fromEncode = JsonCodec.stringify(GeneratedWireCodec.encodeEvalValue(eval))
-        val writer = JsonStreamWriter()
+        val writer = JsonStreamWriter(64, null)
         GeneratedWireCodec.writeEvalValue(eval, writer)
         val fromStream = String(writer.toByteArray(), StandardCharsets.UTF_8)
         assertEquals(fromEncode, fromStream)

@@ -8,6 +8,7 @@ import type {
   ObjectPlan,
   PlanType,
   ProtocolConstants,
+  RpcErrorDataPlan,
   RpcModulePlan,
   ShapeUnionPlan,
   StreamPlan,
@@ -144,16 +145,23 @@ function kotlinStringLiteral(text: string): string {
   return JSON.stringify(text).replace(/\$/g, "\\$");
 }
 
+function pascalCase(name: string): string {
+  return name.slice(0, 1).toUpperCase() + name.slice(1);
+}
+
+function formatKotlinErrorData(data: RpcErrorDataPlan): string {
+  const args = data.fields
+    .map((f) => `${kotlinIdent(f.name)} = ${f.enumType}.${toEnumIdentifier(f.wireValue)}`)
+    .join(", ");
+  return `${data.typeName}(${args})`;
+}
+
 function isAscii(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
     if (text.charCodeAt(i) >= 0x80) return false;
   }
   return true;
 }
-
-// ---------------------------------------------------------------------------
-// 1. mobileuse-protocol: Pure DTOs, constants, HostExtensions, EvalData
-// ---------------------------------------------------------------------------
 
 export function emitKotlinProtocol(
   { types: defs, rpcEnvelopeTypes, hostExtensions, evalData }: GenerationPlan,
@@ -332,7 +340,7 @@ function emitKotlinModelDef(
       }
       const lines = [`${vis} data class ${def.name}(`];
       nonLiteralFields.forEach((f, idx) => {
-        const defaultVal = f.optional ? " = null" : "";
+        const defaultVal = vis === "public" && f.optional ? " = null" : "";
         const comma = idx === nonLiteralFields.length - 1 ? "" : ",";
         lines.push(
           `    ${vis} val ${kotlinIdent(f.name)}: ${kotlinType(f.type, f.optional)}${defaultVal}${comma}`,
@@ -351,10 +359,6 @@ function emitKotlinModelDef(
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// 2. mobileuse-transport: Internal RPC envelopes, GeneratedWireCodec, GeneratedDispatcher
-// ---------------------------------------------------------------------------
 
 function wireEncodeExpr(expr: string, type: FieldType): string {
   switch (type.kind) {
@@ -444,15 +448,18 @@ export function emitKotlinTransport(
   ];
 
   if (rpcModules.length > 0) {
-    lines.push(
-      "import io.github.mimichunterz.mobileuse.core.EvalRequestContext",
-      "import io.github.mimichunterz.mobileuse.core.EvalService",
-      "import io.github.mimichunterz.mobileuse.core.MobileUseException",
-      "import io.github.mimichunterz.mobileuse.core.PerformanceContext",
-      "import io.github.mimichunterz.mobileuse.core.RequestContext",
-      "import io.github.mimichunterz.mobileuse.core.UiService",
-      "import io.github.mimichunterz.mobileuse.core.ensureRequestActive",
-    );
+    const coreImports = new Set<string>([
+      "MobileUseException",
+      "PerformanceContext",
+      "ensureRequestActive",
+    ]);
+    for (const mod of rpcModules) {
+      if (mod.serviceType) coreImports.add(mod.serviceType);
+      coreImports.add(mod.contextKind === "eval" ? "EvalRequestContext" : "RequestContext");
+    }
+    for (const name of [...coreImports].sort()) {
+      lines.push(`import io.github.mimichunterz.mobileuse.core.${name}`);
+    }
   }
   lines.push("import io.github.mimichunterz.mobileuse.protocol.*", "");
 
@@ -500,7 +507,7 @@ export function emitKotlinTransport(
 
   if (byName.has("RpcError") && byName.has("EvalErrorData")) {
     lines.push(
-      "    internal fun error(code: ErrorCode, message: String, data: EvalErrorData? = null): RpcError =",
+      "    internal fun error(code: ErrorCode, message: String, data: EvalErrorData?): RpcError =",
       "        RpcError(code = code, message = message, data = data?.let(::encodeEvalErrorData)?.entries)",
       "",
     );
@@ -522,7 +529,9 @@ export function emitKotlinTransport(
     );
   }
 
+  const specializedParamDecoders = new Set<string>();
   if (byName.has("UiGetTreeParams")) {
+    specializedParamDecoders.add("UiGetTreeParams");
     lines.push(
       "    internal fun decodeUiGetTreeParams(params: Map<String, JsonValue>?): UiGetTreeParams {",
       "        val entries = params.orEmpty()",
@@ -540,6 +549,7 @@ export function emitKotlinTransport(
   }
 
   if (byName.has("UiLocateParams")) {
+    specializedParamDecoders.add("UiLocateParams");
     lines.push(
       "    internal fun decodeUiLocateParams(params: Map<String, JsonValue>?): UiLocateParams {",
       "        val entries = params.orEmpty()",
@@ -554,6 +564,7 @@ export function emitKotlinTransport(
   }
 
   if (byName.has("AndroidEvalParams")) {
+    specializedParamDecoders.add("AndroidEvalParams");
     lines.push(
       "    internal fun decodeAndroidEvalParams(params: Map<String, JsonValue>?): AndroidEvalParams {",
       "        val entries = params.orEmpty()",
@@ -567,6 +578,18 @@ export function emitKotlinTransport(
       "    }",
       "",
     );
+  }
+
+  for (const mod of rpcModules) {
+    for (const m of mod.methods) {
+      if (m.streaming || specializedParamDecoders.has(m.paramsType)) continue;
+      specializedParamDecoders.add(m.paramsType);
+      lines.push(
+        `    internal fun decode${m.paramsType}(params: Map<String, JsonValue>?): ${m.paramsType} =`,
+        `        decode${m.paramsType}(JsonObject(params.orEmpty()))`,
+        "",
+      );
+    }
   }
 
   if (byName.has("RpcSuccessResponse")) {
@@ -596,8 +619,8 @@ export function emitKotlinTransport(
       "    internal fun encodeRpcSuccessResponse(",
       "        id: String,",
       "        result: UiGetTreeResult,",
-      "        capacity: Int = 65536,",
-      "        checkCancelled: (() -> Unit)? = null,",
+      "        capacity: Int,",
+      "        checkCancelled: (() -> Unit)?,",
       "    ): ByteArray {",
       "        val writer = JsonStreamWriter(capacity, checkCancelled)",
       `        writer.raw(${JSON.stringify(`{"${rpcSuccessEnvelope.idField}":`)})`,
@@ -620,40 +643,90 @@ export function emitKotlinTransport(
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
-function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
+function emitKotlinValueTreeCodec(
+  typeName: string,
+  extraEncodeArms: readonly string[],
+  extraWriteArms: readonly string[],
+  streamable: boolean,
+): string[] {
   const lines: string[] = [
-    "    internal fun decodeExtValue(value: JsonValue): ExtValue = DeepRecursiveFunction<JsonValue, ExtValue> { node ->",
+    `    internal fun decode${typeName}(value: JsonValue): ${typeName} = DeepRecursiveFunction<JsonValue, ${typeName}> { node ->`,
     "        when (node) {",
-    "            JsonNull -> ExtValue.Null",
-    "            is JsonBool -> ExtValue.Bool(node.value)",
+    `            JsonNull -> ${typeName}.Null`,
+    `            is JsonBool -> ${typeName}.Bool(node.value)`,
     "            is JsonNumber -> {",
     "                if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {",
     "                    try {",
-    "                        ExtValue.Int(node.toLong())",
+    `                        ${typeName}.Int(node.toLong())`,
     "                    } catch (_: ArithmeticException) {",
-    "                        ExtValue.Double(node.toDouble())",
+    `                        ${typeName}.Double(node.toDouble())`,
     "                    }",
     "                } else {",
-    "                    ExtValue.Double(node.toDouble())",
+    `                    ${typeName}.Double(node.toDouble())`,
     "                }",
     "            }",
-    "            is JsonString -> ExtValue.String(node.value)",
-    "            is JsonArray -> ExtValue.Array(node.items.map { callRecursive(it) })",
-    "            is JsonObject -> ExtValue.Object(node.entries.mapValues { (_, v) -> callRecursive(v) })",
+    `            is JsonString -> ${typeName}.String(node.value)`,
+    `            is JsonArray -> ${typeName}.Array(node.items.map { callRecursive(it) })`,
+    `            is JsonObject -> ${typeName}.Object(node.entries.mapValues { (_, v) -> callRecursive(v) })`,
     "        }",
     "    }(value)",
     "",
-    "    internal fun encodeExtValue(value: ExtValue): JsonValue = DeepRecursiveFunction<ExtValue, JsonValue> { node ->",
+    `    internal fun encode${typeName}(value: ${typeName}): JsonValue = DeepRecursiveFunction<${typeName}, JsonValue> { node ->`,
     "        when (node) {",
-    "            ExtValue.Null -> JsonNull",
-    "            is ExtValue.Bool -> JsonBool(node.value)",
-    "            is ExtValue.Int -> JsonNumber.of(node.value)",
-    "            is ExtValue.Double -> JsonNumber.of(node.value)",
-    "            is ExtValue.String -> JsonString(node.value)",
-    "            is ExtValue.Array -> JsonArray(node.items.map { callRecursive(it) })",
-    "            is ExtValue.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })",
+    `            ${typeName}.Null -> JsonNull`,
+    `            is ${typeName}.Bool -> JsonBool(node.value)`,
+    `            is ${typeName}.Int -> JsonNumber.of(node.value)`,
+    `            is ${typeName}.Double -> JsonNumber.of(node.value)`,
+    `            is ${typeName}.String -> JsonString(node.value)`,
+    `            is ${typeName}.Array -> JsonArray(node.items.map { callRecursive(it) })`,
+    `            is ${typeName}.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })`,
+    ...extraEncodeArms,
     "        }",
     "    }(value)",
+  ];
+  if (streamable) {
+    lines.push(
+      "",
+      `    internal fun write${typeName}(value: ${typeName}, writer: JsonStreamWriter) {`,
+      `        DeepRecursiveFunction<${typeName}, Unit> { node ->`,
+      "            when (node) {",
+      `                ${typeName}.Null -> writer.raw("null")`,
+      `                is ${typeName}.Bool -> writer.bool(node.value)`,
+      `                is ${typeName}.Int -> writer.long(node.value)`,
+      `                is ${typeName}.Double -> writer.double(node.value)`,
+      `                is ${typeName}.String -> writer.string(node.value)`,
+      `                is ${typeName}.Array -> {`,
+      "                    writer.byte(0x5B)",
+      "                    for (i in node.items.indices) {",
+      "                        if (i > 0) writer.byte(0x2C)",
+      "                        callRecursive(node.items[i])",
+      "                    }",
+      "                    writer.byte(0x5D)",
+      "                }",
+      `                is ${typeName}.Object -> {`,
+      "                    writer.byte(0x7B)",
+      "                    var first = true",
+      "                    for ((k, v) in node.entries) {",
+      "                        if (!first) writer.byte(0x2C)",
+      "                        first = false",
+      "                        writer.string(k)",
+      "                        writer.byte(0x3A)",
+      "                        callRecursive(v)",
+      "                    }",
+      "                    writer.byte(0x7D)",
+      "                }",
+      ...extraWriteArms,
+      "            }",
+      "        }(value)",
+      "    }",
+    );
+  }
+  return lines;
+}
+
+function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
+  const lines = emitKotlinValueTreeCodec("ExtValue", [], [], streamable);
+  lines.push(
     "",
     "    internal fun decodeHostExtensions(value: JsonValue): HostExtensions {",
     '        val obj = JsonCodec.asObject(value, "HostExtensions")',
@@ -666,41 +739,9 @@ function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
     "",
     "    internal fun encodeHostExtensions(value: HostExtensions): JsonObject =",
     "        JsonObject(value.entries.mapValues { (_, v) -> encodeExtValue(v) })",
-  ];
+  );
   if (streamable) {
     lines.push(
-      "",
-      "    internal fun writeExtValue(value: ExtValue, writer: JsonStreamWriter) {",
-      "        DeepRecursiveFunction<ExtValue, Unit> { node ->",
-      "            when (node) {",
-      '                ExtValue.Null -> writer.raw("null")',
-      "                is ExtValue.Bool -> writer.bool(node.value)",
-      "                is ExtValue.Int -> writer.long(node.value)",
-      "                is ExtValue.Double -> writer.double(node.value)",
-      "                is ExtValue.String -> writer.string(node.value)",
-      "                is ExtValue.Array -> {",
-      "                    writer.byte(0x5B)",
-      "                    for (i in node.items.indices) {",
-      "                        if (i > 0) writer.byte(0x2C)",
-      "                        callRecursive(node.items[i])",
-      "                    }",
-      "                    writer.byte(0x5D)",
-      "                }",
-      "                is ExtValue.Object -> {",
-      "                    writer.byte(0x7B)",
-      "                    var first = true",
-      "                    for ((k, v) in node.entries) {",
-      "                        if (!first) writer.byte(0x2C)",
-      "                        first = false",
-      "                        writer.string(k)",
-      "                        writer.byte(0x3A)",
-      "                        callRecursive(v)",
-      "                    }",
-      "                    writer.byte(0x7D)",
-      "                }",
-      "            }",
-      "        }(value)",
-      "    }",
       "",
       "    internal fun writeHostExtensions(value: HostExtensions, writer: JsonStreamWriter) {",
       "        writer.byte(0x7B)",
@@ -720,90 +761,23 @@ function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
 }
 
 function emitTransportEvalDataCodec(plan: EvalDataPlan, streamable: boolean): string[] {
-  const lines: string[] = [
-    "    internal fun decodeEvalData(value: JsonValue): EvalData = DeepRecursiveFunction<JsonValue, EvalData> { node ->",
-    "        when (node) {",
-    "            JsonNull -> EvalData.Null",
-    "            is JsonBool -> EvalData.Bool(node.value)",
-    "            is JsonNumber -> {",
-    "                if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {",
-    "                    try {",
-    "                        EvalData.Int(node.toLong())",
-    "                    } catch (_: ArithmeticException) {",
-    "                        EvalData.Double(node.toDouble())",
-    "                    }",
-    "                } else {",
-    "                    EvalData.Double(node.toDouble())",
-    "                }",
-    "            }",
-    "            is JsonString -> EvalData.String(node.value)",
-    "            is JsonArray -> EvalData.Array(node.items.map { callRecursive(it) })",
-    "            is JsonObject -> EvalData.Object(node.entries.mapValues { (_, v) -> callRecursive(v) })",
-    "        }",
-    "    }(value)",
-    "",
-    "    internal fun encodeEvalData(value: EvalData): JsonValue = DeepRecursiveFunction<EvalData, JsonValue> { node ->",
-    "        when (node) {",
-    "            EvalData.Null -> JsonNull",
-    "            is EvalData.Bool -> JsonBool(node.value)",
-    "            is EvalData.Int -> JsonNumber.of(node.value)",
-    "            is EvalData.Double -> JsonNumber.of(node.value)",
-    "            is EvalData.String -> JsonString(node.value)",
-    "            is EvalData.Array -> JsonArray(node.items.map { callRecursive(it) })",
-    "            is EvalData.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })",
-  ];
+  const extraEncodeArms: string[] = [];
+  const extraWriteArms: string[] = [];
   if (plan.handleType) {
-    lines.push(`            is EvalData.Handle -> encode${plan.handleType}(node.value)`);
+    extraEncodeArms.push(`            is EvalData.Handle -> encode${plan.handleType}(node.value)`);
+    extraWriteArms.push(
+      `                is EvalData.Handle -> write${plan.handleType}(node.value, writer)`,
+    );
   }
   if (plan.summaryType) {
-    lines.push(`            is EvalData.Summary -> encode${plan.summaryType}(node.value)`);
-  }
-  lines.push("        }", "    }(value)");
-  if (streamable) {
-    lines.push(
-      "",
-      "    internal fun writeEvalData(value: EvalData, writer: JsonStreamWriter) {",
-      "        DeepRecursiveFunction<EvalData, Unit> { node ->",
-      "            when (node) {",
-      '                EvalData.Null -> writer.raw("null")',
-      "                is EvalData.Bool -> writer.bool(node.value)",
-      "                is EvalData.Int -> writer.long(node.value)",
-      "                is EvalData.Double -> writer.double(node.value)",
-      "                is EvalData.String -> writer.string(node.value)",
-      "                is EvalData.Array -> {",
-      "                    writer.byte(0x5B)",
-      "                    for (i in node.items.indices) {",
-      "                        if (i > 0) writer.byte(0x2C)",
-      "                        callRecursive(node.items[i])",
-      "                    }",
-      "                    writer.byte(0x5D)",
-      "                }",
-      "                is EvalData.Object -> {",
-      "                    writer.byte(0x7B)",
-      "                    var first = true",
-      "                    for ((k, v) in node.entries) {",
-      "                        if (!first) writer.byte(0x2C)",
-      "                        first = false",
-      "                        writer.string(k)",
-      "                        writer.byte(0x3A)",
-      "                        callRecursive(v)",
-      "                    }",
-      "                    writer.byte(0x7D)",
-      "                }",
+    extraEncodeArms.push(
+      `            is EvalData.Summary -> encode${plan.summaryType}(node.value)`,
     );
-    if (plan.handleType) {
-      lines.push(
-        `                is EvalData.Handle -> write${plan.handleType}(node.value, writer)`,
-      );
-    }
-    if (plan.summaryType) {
-      lines.push(
-        `                is EvalData.Summary -> write${plan.summaryType}(node.value, writer)`,
-      );
-    }
-    lines.push("            }", "        }(value)", "    }");
+    extraWriteArms.push(
+      `                is EvalData.Summary -> write${plan.summaryType}(node.value, writer)`,
+    );
   }
-  return lines;
+  return emitKotlinValueTreeCodec("EvalData", extraEncodeArms, extraWriteArms, streamable);
 }
 
 function emitWireStringEnumCodec(def: StringEnumDef): string[] {
@@ -1079,32 +1053,40 @@ function emitWireShapeUnionCodec(def: ShapeUnionPlan): string[] {
 }
 
 function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
+  const optionalMods = modules.filter((m) => m.optional);
+  const flagName = (mod: RpcModulePlan) => `has${pascalCase(mod.serviceName)}`;
+  const flagParams = optionalMods.map((mod) => `${flagName(mod)}: Boolean`).join(", ");
+  const flagArgs = optionalMods.map(flagName).join(", ");
+  const serviceParams = modules.map(
+    (mod) =>
+      `        ${mod.serviceName}: ${mod.serviceType ?? `${pascalCase(mod.name)}Service`}${mod.optional ? "?" : ""},`,
+  );
+  const serviceArgs = modules.map((mod) => mod.serviceName).join(", ");
+
   const lines: string[] = [
     "internal object GeneratedDispatcher {",
-    "    internal fun descriptors(hasEvalService: Boolean): List<ModuleDescriptor> = buildList {",
+    `    internal fun descriptors(${flagParams}): List<ModuleDescriptor> = buildList {`,
   ];
   for (const mod of modules) {
     const methodsExpr = mod.methods.map((m) => `ProtocolMethods.${m.shortConst}`).join(", ");
-    const addBlock = [
-      `add(ModuleDescriptor(name = ProtocolMethods.${mod.moduleConst}, version = ${mod.version}, methods = listOf(${methodsExpr})))`,
-    ];
+    const addStmt = `add(ModuleDescriptor(name = ProtocolMethods.${mod.moduleConst}, version = ${mod.version}, methods = listOf(${methodsExpr})))`;
     if (mod.optional) {
-      lines.push("        if (hasEvalService) {", `            ${addBlock[0]}`, "        }");
+      lines.push(`        if (${flagName(mod)}) {`, `            ${addStmt}`, "        }");
     } else {
-      lines.push(`        ${addBlock[0]}`);
+      lines.push(`        ${addStmt}`);
     }
   }
   lines.push(
     "    }",
     "",
-    "    internal fun validateMethod(method: String, hasEvalService: Boolean): String? {",
+    `    internal fun validateMethod(method: String${flagParams ? `, ${flagParams}` : ""}): String? {`,
     "        val dot = method.indexOf('.')",
     "        if (dot <= 0 || dot == method.lastIndex) {",
     "            return \"Invalid method name '$method': expected <module>.<method>\"",
     "        }",
     "        val moduleName = method.substring(0, dot)",
     "        val methodName = method.substring(dot + 1)",
-    "        val descriptor = descriptors(hasEvalService).firstOrNull { it.name == moduleName }",
+    `        val descriptor = descriptors(${flagArgs}).firstOrNull { it.name == moduleName }`,
     "            ?: return \"Module '$moduleName' is not registered\"",
     "        if (methodName !in descriptor.methods) {",
     "            return \"Method '$method' is not declared by module '$moduleName'\"",
@@ -1112,13 +1094,39 @@ function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
     "        return null",
     "    }",
     "",
+  );
+
+  for (const mod of modules) {
+    const serviceType = mod.serviceType ?? `${pascalCase(mod.name)}Service`;
+    for (const m of mod.methods) {
+      if (!m.streaming) continue;
+      const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
+      lines.push(
+        `    private suspend fun ${helperName}(`,
+        "        prepared: PreparedCall,",
+        "        callerActive: () -> Boolean,",
+        "        perfCtx: PerformanceContext?,",
+        `        ${mod.serviceName}: ${serviceType},`,
+        `    ): Pair<SessionNodes, ${m.resultType}> {`,
+        "        ensureRequestActive(callerActive)",
+        "        val capture = prepared.nodes",
+        `        val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
+        '        if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
+        `        val result: ${m.resultType} = ${mod.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
+        "        return capture to result",
+        "    }",
+        "",
+      );
+    }
+  }
+
+  lines.push(
     "    internal suspend fun dispatch(",
     "        request: RpcRequest,",
     "        prepared: PreparedCall,",
     "        callerActive: () -> Boolean,",
     "        perfCtx: PerformanceContext?,",
-    "        uiService: UiService,",
-    "        evalService: EvalService?,",
+    ...serviceParams,
     "    ): RpcSuccessResponse = when (request.method) {",
   );
 
@@ -1126,30 +1134,21 @@ function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
     for (const m of mod.methods) {
       lines.push(`        ProtocolMethods.${m.methodConst} -> {`);
       if (m.streaming) {
+        const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
         lines.push(
-          "            ensureRequestActive(callerActive)",
-          "            val capture = prepared.nodes",
-          `            val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
-          '            if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
-          `            val result = ${mod.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
-          "            GeneratedWireCodec.asResponse(result, request.id)",
-        );
-      } else if (mod.optional) {
-        const errorDataArg = m.invalidArgsErrorData ? `, ${m.invalidArgsErrorData}` : "";
-        lines.push(
-          `            val service = ${mod.serviceName} ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module '${mod.name}' is not registered")`,
-          "            val params = try {",
-          `                GeneratedWireCodec.decode${m.paramsType}(request.params)`,
-          "            } catch (_: ProtocolDecodeException) {",
-          `                throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)}${errorDataArg})`,
-          "            }",
-          '            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
-          '            val objects = prepared.objects ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
-          `            val result = service.${m.serviceHandler}(params, EvalRequestContext(nodes.registry, objects, callerActive, perfCtx))`,
-          "            GeneratedWireCodec.asResponse(result, request.id)",
+          `            val (_, result) = ${helperName}(prepared, callerActive, perfCtx, ${mod.serviceName})`,
+          `            RpcSuccessResponse(request.id, GeneratedWireCodec.encode${m.resultType}(result))`,
         );
       } else {
-        const errorDataArg = m.invalidArgsErrorData ? `, ${m.invalidArgsErrorData}` : "";
+        const errorDataArg = m.invalidArgsErrorData
+          ? `, ${formatKotlinErrorData(m.invalidArgsErrorData)}`
+          : "";
+        const target = mod.optional ? "service" : mod.serviceName;
+        if (mod.optional) {
+          lines.push(
+            `            val service = ${mod.serviceName} ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module '${mod.name}' is not registered")`,
+          );
+        }
         lines.push(
           "            val params = try {",
           `                GeneratedWireCodec.decode${m.paramsType}(request.params)`,
@@ -1157,8 +1156,19 @@ function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
           `                throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)}${errorDataArg})`,
           "            }",
           '            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
-          `            val result = ${mod.serviceName}.${m.serviceHandler}(params, RequestContext(nodes.registry, callerActive, perfCtx))`,
-          "            GeneratedWireCodec.asResponse(result, request.id)",
+        );
+        if (mod.contextKind === "eval") {
+          lines.push(
+            '            val objects = prepared.objects ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
+            `            val result: ${m.resultType} = ${target}.${m.serviceHandler}(params, EvalRequestContext(nodes.registry, objects, callerActive, perfCtx))`,
+          );
+        } else {
+          lines.push(
+            `            val result: ${m.resultType} = ${target}.${m.serviceHandler}(params, RequestContext(nodes.registry, callerActive, perfCtx))`,
+          );
+        }
+        lines.push(
+          `            RpcSuccessResponse(request.id, GeneratedWireCodec.encode${m.resultType}(result))`,
         );
       }
       lines.push("        }");
@@ -1173,21 +1183,17 @@ function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
     "        prepared: PreparedCall,",
     "        callerActive: () -> Boolean,",
     "        perfCtx: PerformanceContext?,",
-    "        uiService: UiService,",
-    "        evalService: EvalService?,",
+    ...serviceParams,
     "    ): ByteArray {",
   );
 
   for (const mod of modules) {
     for (const m of mod.methods) {
       if (!m.streaming) continue;
+      const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
       lines.push(
         `        if (request.method == ProtocolMethods.${m.methodConst}) {`,
-        "            ensureRequestActive(callerActive)",
-        "            val capture = prepared.nodes",
-        `            val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
-        '            if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
-        `            val tree = ${mod.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
+        `            val (capture, tree) = ${helperName}(prepared, callerActive, perfCtx, ${mod.serviceName})`,
         "            val estimated = capture.registry.currentSize.toLong() * 280L",
         "            val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()",
         "            val encodeStart = if (perfCtx != null) System.nanoTime() else 0L",
@@ -1212,17 +1218,13 @@ function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
 
   lines.push(
     "        return GeneratedWireCodec.encodeMessage(",
-    "            dispatch(request, prepared, callerActive, perfCtx, uiService, evalService),",
+    `            dispatch(request, prepared, callerActive, perfCtx, ${serviceArgs}),`,
     "        )",
     "    }",
     "}",
   );
   return lines;
 }
-
-// ---------------------------------------------------------------------------
-// 3. mobileuse-flutter: Self-contained internal Flutter snapshot bridge decoder
-// ---------------------------------------------------------------------------
 
 function flutterDecodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
   switch (type.kind) {
@@ -1294,7 +1296,9 @@ function emitFlutterBridgeSource(
     ...importedNames.map((name) => `import io.github.mimichunterz.mobileuse.protocol.${name}`),
     "import java.math.BigDecimal",
     "",
-    "internal class FlutterDecodeException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)",
+    "internal class FlutterDecodeException(message: String, cause: Throwable?) : RuntimeException(message, cause) {",
+    "    internal constructor(message: String) : this(message, null)",
+    "}",
     "",
     "internal class FlutterSnapshotPayload private constructor(",
     ...fields.map(

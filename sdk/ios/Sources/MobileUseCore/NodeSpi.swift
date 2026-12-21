@@ -269,6 +269,29 @@ public struct ResolvedMetadata: Equatable, Sendable {
         self.source = source
         self.ext = ext
     }
+
+    public func merged(
+        role: String? = nil,
+        text: String? = nil,
+        label: String? = nil,
+        hint: String? = nil,
+        value: String? = nil,
+        testId: String? = nil,
+        source: String? = nil
+    ) -> ResolvedMetadata {
+        let finalText = self.text ?? text
+        let candidateLabel = self.label ?? label
+        return ResolvedMetadata(
+            role: self.role ?? role,
+            text: finalText,
+            label: candidateLabel == finalText ? nil : candidateLabel,
+            hint: self.hint ?? hint,
+            value: self.value ?? value,
+            testId: self.testId ?? testId,
+            source: source ?? self.source,
+            ext: self.ext
+        )
+    }
 }
 
 @MainActor
@@ -295,12 +318,10 @@ public final class NodeAdapterRunner {
         guard let adapter = find(for: target) else { return nil }
         let builder = NodeMetadataBuilder()
         _ = adapter.describeAny(target, into: builder)
-        let text = builder.text
-        let label = builder.label == text ? nil : builder.label
         return ResolvedMetadata(
             role: builder.role,
-            text: text,
-            label: label,
+            text: builder.text,
+            label: builder.label,
             hint: builder.hint,
             value: builder.value,
             testId: builder.testId,

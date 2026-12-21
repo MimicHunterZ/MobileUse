@@ -6,12 +6,13 @@ import {
   FlutterSnapshotNodeSchema,
   FlutterSnapshotSchema,
   PROTOCOL_SCHEMAS,
+  SDK_MODULES,
 } from "../schema/index.ts";
 import { emitDart } from "./emit-dart.ts";
 import { emitKotlinFlutterBridge, emitKotlinProtocol, emitKotlinTransport } from "./emit-kotlin.ts";
 import { emitSwiftFlutterBridge, emitSwiftProtocol, emitSwiftTransport } from "./emit-swift.ts";
 import { buildIR, type TypeDef } from "./ir.ts";
-import { buildGenerationPlan } from "./plan.ts";
+import { buildGenerationPlan, type RpcModuleInput } from "./plan.ts";
 import { buildStreamContext } from "./stream.ts";
 
 const sample = Type.Object(
@@ -140,7 +141,7 @@ it("keeps Kotlin and Swift wire codecs internal inside transport", () => {
 
 it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge cleanly and emits strongly typed Swift", () => {
   const ir = buildIR([...PROTOCOL_SCHEMAS, FlutterSnapshotNodeSchema, FlutterSnapshotSchema]);
-  const plan = buildGenerationPlan(ir, ["UiGetTreeResult", "EvalValue"]);
+  const plan = buildGenerationPlan(ir, ["UiGetTreeResult", "EvalValue"], SDK_MODULES);
   const rawNode = plan.types.find((t) => t.kind === "object" && t.name === "RawNode");
   const evalValue = plan.types.find((t) => t.kind === "object" && t.name === "EvalValue");
 
@@ -311,7 +312,7 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
   expect(swiftProto).toContain("public init(\n        value: EvalData\n    )");
   expect(swiftTransport).toContain("internal let params: [String: JsonValue]?");
   expect(swiftTransport).toContain(
-    "internal init(\n        code: ErrorCode,\n        message: String,\n        data: [String: JsonValue]? = nil\n    )",
+    "internal init(\n        code: ErrorCode,\n        message: String,\n        data: [String: JsonValue]?\n    )",
   );
 
   const dart = emitDart(buildGenerationPlan(buildIR(FLUTTER_CHANNEL_SCHEMAS), []), constants);
@@ -383,5 +384,119 @@ describe("buildStreamContext", () => {
       },
     ];
     expect(() => buildStreamContext(defs, ["Root"])).toThrow(/referenced as an array/);
+  });
+});
+
+describe("schema-driven RPC module planning and dispatcher emission", () => {
+  it("derives Android and iOS RPC modules, structured errorData, and typed dispatchers from schema definitions", () => {
+    const customParams = Type.Object(
+      { target: Type.String() },
+      { $id: "CustomCheckParams", additionalProperties: false },
+    );
+    const customResult = Type.Object(
+      { ok: Type.Boolean() },
+      { $id: "CustomCheckResult", additionalProperties: false },
+    );
+    const customReason = Type.Union([Type.Literal("bad_input"), Type.Literal("not_ready")], {
+      $id: "CustomErrorReason",
+    });
+    const customErrorData = Type.Object(
+      { reason: customReason },
+      { $id: "CustomErrorData", additionalProperties: false },
+    );
+    const customModules: RpcModuleInput[] = [
+      ...SDK_MODULES,
+      {
+        key: "DIAG",
+        name: "diag",
+        version: 2,
+        platforms: {
+          android: {
+            optional: true,
+            serviceName: "diagService",
+            serviceType: "DiagService",
+            contextKind: "request",
+          },
+          ios: {
+            optional: true,
+            serviceName: "diagService",
+          },
+        },
+        methods: [
+          {
+            key: "CHECK",
+            name: "check",
+            params: customParams,
+            result: customResult,
+            platforms: ["android", "ios"],
+            streaming: false,
+            invalidArgsMessage: "Invalid diag check",
+            invalidArgsErrorData: {
+              schema: customErrorData,
+              fields: {
+                reason: { enumSchema: customReason, value: "bad_input" },
+              },
+            },
+          },
+        ],
+      },
+    ];
+
+    const ir = buildIR([
+      ...PROTOCOL_SCHEMAS,
+      customParams,
+      customResult,
+      customReason,
+      customErrorData,
+    ]);
+    const plan = buildGenerationPlan(ir, ["UiGetTreeResult", "EvalValue"], customModules);
+
+    const evalMethod = plan.rpcModules
+      .find((m) => m.name === "runtime")
+      ?.methods.find((m) => m.name === "eval");
+    expect(evalMethod?.invalidArgsErrorData).toEqual({
+      typeName: "EvalErrorData",
+      fields: [{ name: "execution", enumType: "EvalExecution", wireValue: "not_started" }],
+    });
+
+    const diagAndroid = plan.rpcModules.find((m) => m.name === "diag");
+    const diagIos = plan.iosRpcModules.find((m) => m.name === "diag");
+    expect(diagAndroid?.methods[0]).toMatchObject({
+      name: "check",
+      methodConst: "DIAG_CHECK",
+      shortConst: "DIAG_CHECK_METHOD",
+      paramsType: "CustomCheckParams",
+      resultType: "CustomCheckResult",
+      serviceHandler: "check",
+    });
+    expect(diagIos?.methods[0]).toMatchObject({
+      name: "check",
+      methodConst: "DIAG_CHECK",
+      shortConst: "DIAG_CHECK_METHOD",
+      paramsType: "CustomCheckParams",
+      resultType: "CustomCheckResult",
+      serviceHandler: "handleDiagCheck",
+    });
+
+    const kotlinTransport = emitKotlinTransport(plan, constants);
+    expect(kotlinTransport).toContain("EvalErrorData(execution = EvalExecution.NOT_STARTED)");
+    expect(kotlinTransport).toContain("CustomErrorData(reason = CustomErrorReason.BAD_INPUT)");
+    expect(kotlinTransport).toContain(
+      "internal fun decodeCustomCheckParams(params: Map<String, JsonValue>?): CustomCheckParams =",
+    );
+    expect(kotlinTransport).toContain("val result: CustomCheckResult = service.check(");
+    expect(kotlinTransport).toContain(
+      "RpcSuccessResponse(request.id, GeneratedWireCodec.encodeCustomCheckResult(result))",
+    );
+    expect(kotlinTransport).toContain("hasEvalService: Boolean, hasDiagService: Boolean");
+    expect(kotlinTransport).toContain("diagService: DiagService?,");
+
+    const swiftTransport = emitSwiftTransport(plan, constants);
+    expect(swiftTransport).toContain(
+      "func handleDiagCheck(id: String, params: CustomCheckParams) throws -> GeneratedRpcOutcome<CustomCheckResult, Deferred>",
+    );
+    expect(swiftTransport).toContain("case ProtocolMethods.diagCheck:");
+    expect(swiftTransport).toContain("GeneratedWireCodec.encodeCustomCheckResult(result)");
+    expect(swiftTransport).toContain("hasUiService: Bool, hasDiagService: Bool");
   });
 });

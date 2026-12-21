@@ -19,7 +19,9 @@ import io.github.mimichunterz.mobileuse.protocol.Rect
 import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
 import java.math.BigDecimal
 
-internal class FlutterDecodeException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+internal class FlutterDecodeException(message: String, cause: Throwable?) : RuntimeException(message, cause) {
+    internal constructor(message: String) : this(message, null)
+}
 
 internal class FlutterSnapshotPayload private constructor(
     internal val nodes: List<RawNode>,

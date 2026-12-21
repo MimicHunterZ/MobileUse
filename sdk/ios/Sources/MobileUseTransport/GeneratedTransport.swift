@@ -21,7 +21,7 @@ internal struct RpcError: Equatable, Sendable {
     internal init(
         code: ErrorCode,
         message: String,
-        data: [String: JsonValue]? = nil
+        data: [String: JsonValue]?
     ) {
         self.code = code
         self.message = message
@@ -38,8 +38,8 @@ internal struct RpcRequest: Equatable, Sendable {
     internal init(
         id: String,
         method: String,
-        params: [String: JsonValue]? = nil,
-        timeoutMs: Int? = nil
+        params: [String: JsonValue]?,
+        timeoutMs: Int?
     ) {
         self.id = id
         self.method = method
@@ -95,7 +95,7 @@ internal struct RpcEvent: Equatable, Sendable {
 
     internal init(
         method: String,
-        params: [String: JsonValue]? = nil
+        params: [String: JsonValue]?
     ) {
         self.method = method
         self.params = params
@@ -119,14 +119,14 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    internal static func stringifyJson(_ value: JsonValue, capacity: Int = 256) throws -> Data {
+    internal static func stringifyJson(_ value: JsonValue, capacity: Int) throws -> Data {
         var writer = JsonStreamWriter(capacity: capacity)
         try writer.jsonValue(value)
         return Data(writer.bytes)
     }
 
     internal static func encodeMessage(_ message: RpcMessage) throws -> Data {
-        try stringifyJson(encodeRpcMessage(message))
+        try stringifyJson(encodeRpcMessage(message), capacity: 256)
     }
 
     internal static func decodeMessage(_ data: Data) throws -> RpcMessage {
@@ -336,19 +336,6 @@ internal enum GeneratedWireCodec {
         return results.last ?? .null
     }
 
-    internal static func decodeHostExtensions(_ value: JsonValue) throws -> HostExtensions {
-        let obj = try asObject(value, "HostExtensions")
-        let builder = HostExtensions.Builder()
-        for (key, entry) in obj {
-            builder.put(key, try decodeExtValue(entry))
-        }
-        return builder.build()
-    }
-
-    internal static func encodeHostExtensions(_ value: HostExtensions) -> JsonValue {
-        .object(value.entries.mapValues(encodeExtValue))
-    }
-
     internal static func writeExtValue(_ root: ExtValue, to writer: inout JsonStreamWriter) throws {
         enum Step {
             case value(ExtValue)
@@ -408,6 +395,19 @@ internal enum GeneratedWireCodec {
                 }
             }
         }
+    }
+
+    internal static func decodeHostExtensions(_ value: JsonValue) throws -> HostExtensions {
+        let obj = try asObject(value, "HostExtensions")
+        let builder = HostExtensions.Builder()
+        for (key, entry) in obj {
+            builder.put(key, try decodeExtValue(entry))
+        }
+        return builder.build()
+    }
+
+    internal static func encodeHostExtensions(_ value: HostExtensions) -> JsonValue {
+        .object(value.entries.mapValues(encodeExtValue))
     }
 
     internal static func writeHostExtensions(_ value: HostExtensions, to writer: inout JsonStreamWriter) throws {
@@ -3523,24 +3523,24 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    internal static func asResponse(_ value: UiLocateResult, id: String) -> RpcSuccessResponse {
-        RpcSuccessResponse(id: id, result: encodeUiLocateResult(value))
-    }
-
     internal static func asResponse(_ value: UiGetTreeResult, id: String) -> RpcSuccessResponse {
         RpcSuccessResponse(id: id, result: encodeUiGetTreeResult(value))
     }
 
-    internal static func asResponse(_ value: IosEvalReleaseResult, id: String) -> RpcSuccessResponse {
-        RpcSuccessResponse(id: id, result: encodeIosEvalReleaseResult(value))
+    internal static func asResponse(_ value: UiLocateResult, id: String) -> RpcSuccessResponse {
+        RpcSuccessResponse(id: id, result: encodeUiLocateResult(value))
+    }
+
+    internal static func asResponse(_ value: EvalValue, id: String) -> RpcSuccessResponse {
+        RpcSuccessResponse(id: id, result: encodeEvalValue(value))
     }
 
     internal static func asResponse(_ value: IosEvalResolveResult, id: String) -> RpcSuccessResponse {
         RpcSuccessResponse(id: id, result: encodeIosEvalResolveResult(value))
     }
 
-    internal static func asResponse(_ value: EvalValue, id: String) -> RpcSuccessResponse {
-        RpcSuccessResponse(id: id, result: encodeEvalValue(value))
+    internal static func asResponse(_ value: IosEvalReleaseResult, id: String) -> RpcSuccessResponse {
+        RpcSuccessResponse(id: id, result: encodeIosEvalReleaseResult(value))
     }
 
     internal static func asEvent(_ value: SessionHelloParams) -> RpcEvent {
@@ -3563,7 +3563,7 @@ internal enum GeneratedWireCodec {
         return RpcEvent(method: ProtocolMethods.pong, params: fields)
     }
 
-    internal static func encodeEvalValueBytes(_ value: EvalValue, capacity: Int = 256) throws -> [UInt8] {
+    internal static func encodeEvalValueBytes(_ value: EvalValue, capacity: Int) throws -> [UInt8] {
         var writer = JsonStreamWriter(capacity: capacity)
         try writeEvalValue(value, to: &writer)
         return writer.bytes
@@ -3571,7 +3571,7 @@ internal enum GeneratedWireCodec {
 
     internal static func encodeRpcSuccessResponse(
         id: String,
-        capacity: Int = 65536,
+        capacity: Int,
         result: UiGetTreeResult
     ) throws -> Data {
         var writer = JsonStreamWriter(capacity: capacity)
@@ -3585,12 +3585,22 @@ internal enum GeneratedWireCodec {
 }
 
 #if DEBUG
+internal enum GeneratedRpcOutcome<Result, Deferred> {
+    case immediate(Result)
+    case deferred(Deferred)
+}
+
+internal enum GeneratedDispatchResult<Deferred> {
+    case immediate(RpcSuccessResponse)
+    case deferred(Deferred)
+}
+
 internal protocol GeneratedRpcHandler {
-    associatedtype Output
-    func handleUiGetTree(id: String, params: UiGetTreeParams) throws -> Output
-    func handleUiLocate(id: String, params: UiLocateParams) throws -> Output
-    func handleRuntimeResolve(id: String, params: IosEvalResolveParams) throws -> Output
-    func handleRuntimeRelease(id: String, params: IosEvalReleaseParams) throws -> Output
+    associatedtype Deferred
+    func handleUiGetTree(id: String, params: UiGetTreeParams) throws -> GeneratedRpcOutcome<UiGetTreeResult, Deferred>
+    func handleUiLocate(id: String, params: UiLocateParams) throws -> GeneratedRpcOutcome<UiLocateResult, Deferred>
+    func handleRuntimeResolve(id: String, params: IosEvalResolveParams) throws -> GeneratedRpcOutcome<IosEvalResolveResult, Deferred>
+    func handleRuntimeRelease(id: String, params: IosEvalReleaseParams) throws -> GeneratedRpcOutcome<IosEvalReleaseResult, Deferred>
 }
 
 internal enum GeneratedDispatcher {
@@ -3606,28 +3616,48 @@ internal enum GeneratedDispatcher {
     internal static func dispatch<Handler: GeneratedRpcHandler>(
         _ request: RpcRequest,
         to handler: Handler
-    ) throws -> Handler.Output {
+    ) throws -> GeneratedDispatchResult<Handler.Deferred> {
         switch request.method {
         case ProtocolMethods.uiGetTree:
             guard let params = try? GeneratedWireCodec.decodeUiGetTreeParams(.object(request.params ?? [:])) else {
                 throw CaptureError(.invalidArgs, "Invalid tree request")
             }
-            return try handler.handleUiGetTree(id: request.id, params: params)
+            switch try handler.handleUiGetTree(id: request.id, params: params) {
+            case .immediate(let result):
+                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeUiGetTreeResult(result)))
+            case .deferred(let deferred):
+                return .deferred(deferred)
+            }
         case ProtocolMethods.uiLocate:
             guard let params = try? GeneratedWireCodec.decodeUiLocateParams(.object(request.params ?? [:])) else {
                 throw CaptureError(.invalidArgs, "Invalid locate request")
             }
-            return try handler.handleUiLocate(id: request.id, params: params)
+            switch try handler.handleUiLocate(id: request.id, params: params) {
+            case .immediate(let result):
+                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeUiLocateResult(result)))
+            case .deferred(let deferred):
+                return .deferred(deferred)
+            }
         case ProtocolMethods.runtimeResolve:
             guard let params = try? GeneratedWireCodec.decodeIosEvalResolveParams(.object(request.params ?? [:])) else {
                 throw CaptureError(.invalidArgs, "Invalid eval resolve request")
             }
-            return try handler.handleRuntimeResolve(id: request.id, params: params)
+            switch try handler.handleRuntimeResolve(id: request.id, params: params) {
+            case .immediate(let result):
+                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeIosEvalResolveResult(result)))
+            case .deferred(let deferred):
+                return .deferred(deferred)
+            }
         case ProtocolMethods.runtimeRelease:
             guard let params = try? GeneratedWireCodec.decodeIosEvalReleaseParams(.object(request.params ?? [:])) else {
                 throw CaptureError(.invalidArgs, "Invalid eval release request")
             }
-            return try handler.handleRuntimeRelease(id: request.id, params: params)
+            switch try handler.handleRuntimeRelease(id: request.id, params: params) {
+            case .immediate(let result):
+                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeIosEvalReleaseResult(result)))
+            case .deferred(let deferred):
+                return .deferred(deferred)
+            }
         default:
             throw CaptureError(.unsupported, "Unsupported method: \(request.method)")
         }

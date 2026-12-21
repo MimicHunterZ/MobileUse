@@ -142,6 +142,10 @@ function screamingToCamel(name: string): string {
   return name.toLowerCase().replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 }
 
+function pascalCase(name: string): string {
+  return name.slice(0, 1).toUpperCase() + name.slice(1);
+}
+
 function swiftRawStringLiteral(text: string): string {
   let hashes = "#";
   while (text.includes(`"${hashes}`)) {
@@ -149,10 +153,6 @@ function swiftRawStringLiteral(text: string): string {
   }
   return `${hashes}"${text}"${hashes}`;
 }
-
-// ---------------------------------------------------------------------------
-// 1. MobileUseProtocol: Pure DTOs, constants, HostExtensions, EvalData
-// ---------------------------------------------------------------------------
 
 export function emitSwiftProtocol(
   { types: defs, rpcEnvelopeTypes, hostExtensions, evalData }: GenerationPlan,
@@ -355,7 +355,7 @@ function emitSwiftModelDef(def: PlanType, vis: "public" | "internal"): string[] 
       } else {
         lines.push("", `    ${vis} init(`);
         nonLiteralFields.forEach((f, idx) => {
-          const defaultVal = f.optional ? " = nil" : "";
+          const defaultVal = vis === "public" && f.optional ? " = nil" : "";
           const comma = idx === nonLiteralFields.length - 1 ? "" : ",";
           lines.push(
             `        ${swiftIdent(f.name)}: ${swiftType(f.type, f.optional)}${defaultVal}${comma}`,
@@ -393,10 +393,6 @@ function emitSwiftModelDef(def: PlanType, vis: "public" | "internal"): string[] 
     }
   }
 }
-
-// ---------------------------------------------------------------------------
-// 2. MobileUseTransport: Internal RPC envelopes, GeneratedWireCodec, GeneratedDispatcher
-// ---------------------------------------------------------------------------
 
 function wireEncodeExpr(expr: string, type: FieldType, depth = 0): string {
   switch (type.kind) {
@@ -572,7 +568,7 @@ export function emitSwiftTransport(
   if (streamable.has("EvalValue")) {
     lines.push(
       "",
-      "    internal static func encodeEvalValueBytes(_ value: EvalValue, capacity: Int = 256) throws -> [UInt8] {",
+      "    internal static func encodeEvalValueBytes(_ value: EvalValue, capacity: Int) throws -> [UInt8] {",
       "        var writer = JsonStreamWriter(capacity: capacity)",
       "        try writeEvalValue(value, to: &writer)",
       "        return writer.bytes",
@@ -587,7 +583,7 @@ export function emitSwiftTransport(
       "",
       "    internal static func encodeRpcSuccessResponse(",
       "        id: String,",
-      "        capacity: Int = 65536,",
+      "        capacity: Int,",
       "        result: UiGetTreeResult",
       "    ) throws -> Data {",
       "        var writer = JsonStreamWriter(capacity: capacity)",
@@ -620,7 +616,7 @@ function emitWirePrimitives(hasRpcMessage: boolean): string[] {
     "        }",
     "    }",
     "",
-    "    internal static func stringifyJson(_ value: JsonValue, capacity: Int = 256) throws -> Data {",
+    "    internal static func stringifyJson(_ value: JsonValue, capacity: Int) throws -> Data {",
     "        var writer = JsonStreamWriter(capacity: capacity)",
     "        try writer.jsonValue(value)",
     "        return Data(writer.bytes)",
@@ -630,7 +626,7 @@ function emitWirePrimitives(hasRpcMessage: boolean): string[] {
     lines.push(
       "",
       "    internal static func encodeMessage(_ message: RpcMessage) throws -> Data {",
-      "        try stringifyJson(encodeRpcMessage(message))",
+      "        try stringifyJson(encodeRpcMessage(message), capacity: 256)",
       "    }",
       "",
       "    internal static func decodeMessage(_ data: Data) throws -> RpcMessage {",
@@ -725,16 +721,21 @@ function emitWirePrimitives(hasRpcMessage: boolean): string[] {
   return lines;
 }
 
-function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
+function emitSwiftValueTreeCodec(
+  typeName: string,
+  extraEncodeCases: readonly string[],
+  extraWriteCases: readonly string[],
+  streamable: boolean,
+): string[] {
   const lines: string[] = [
-    "    internal static func decodeExtValue(_ root: JsonValue) throws -> ExtValue {",
+    `    internal static func decode${typeName}(_ root: JsonValue) throws -> ${typeName} {`,
     "        enum Step {",
     "            case enter(JsonValue)",
     "            case finishArray(Int)",
     "            case finishObject([String])",
     "        }",
     "        var stack: [Step] = [.enter(root)]",
-    "        var results: [ExtValue] = []",
+    `        var results: [${typeName}] = []`,
     "        while let step = stack.popLast() {",
     "            switch step {",
     "            case .finishArray(let count):",
@@ -750,7 +751,7 @@ function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
     "                    results.append(.object([:]))",
     "                } else {",
     "                    let values = results.suffix(keys.count)",
-    "                    var dict = [String: ExtValue](minimumCapacity: keys.count)",
+    `                    var dict = [String: ${typeName}](minimumCapacity: keys.count)`,
     "                    for (key, value) in zip(keys, values) {",
     "                        dict[key] = value",
     "                    }",
@@ -767,7 +768,7 @@ function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
     "                    results.append(.int(value))",
     "                case .double(let value):",
     "                    guard value.isFinite else {",
-    '                        throw ProtocolDecodeError("Non-finite ExtValue.double")',
+    `                        throw ProtocolDecodeError("Non-finite ${typeName}.double")`,
     "                    }",
     "                    results.append(.double(value))",
     "                case .string(let value):",
@@ -789,9 +790,9 @@ function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
     "        return results.last ?? .null",
     "    }",
     "",
-    "    internal static func encodeExtValue(_ root: ExtValue) -> JsonValue {",
+    `    internal static func encode${typeName}(_ root: ${typeName}) -> JsonValue {`,
     "        enum Step {",
-    "            case enter(ExtValue)",
+    `            case enter(${typeName})`,
     "            case finishArray(Int)",
     "            case finishObject([String])",
     "        }",
@@ -842,31 +843,19 @@ function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
     "                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {",
     "                        stack.append(.enter(pairs[index].value))",
     "                    }",
+    ...extraEncodeCases,
     "                }",
     "            }",
     "        }",
     "        return results.last ?? .null",
     "    }",
-    "",
-    "    internal static func decodeHostExtensions(_ value: JsonValue) throws -> HostExtensions {",
-    '        let obj = try asObject(value, "HostExtensions")',
-    "        let builder = HostExtensions.Builder()",
-    "        for (key, entry) in obj {",
-    "            builder.put(key, try decodeExtValue(entry))",
-    "        }",
-    "        return builder.build()",
-    "    }",
-    "",
-    "    internal static func encodeHostExtensions(_ value: HostExtensions) -> JsonValue {",
-    "        .object(value.entries.mapValues(encodeExtValue))",
-    "    }",
   ];
   if (streamable) {
     lines.push(
       "",
-      "    internal static func writeExtValue(_ root: ExtValue, to writer: inout JsonStreamWriter) throws {",
+      `    internal static func write${typeName}(_ root: ${typeName}, to writer: inout JsonStreamWriter) throws {`,
       "        enum Step {",
-      "            case value(ExtValue)",
+      `            case value(${typeName})`,
       "            case closeArray",
       "            case closeObject",
       "            case comma",
@@ -920,10 +909,35 @@ function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
       "                        stack.append(.objectKey(pairs[index].key))",
       "                        if index > 0 { stack.append(.comma) }",
       "                    }",
+      ...extraWriteCases,
       "                }",
       "            }",
       "        }",
       "    }",
+    );
+  }
+  return lines;
+}
+
+function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
+  const lines = emitSwiftValueTreeCodec("ExtValue", [], [], streamable);
+  lines.push(
+    "",
+    "    internal static func decodeHostExtensions(_ value: JsonValue) throws -> HostExtensions {",
+    '        let obj = try asObject(value, "HostExtensions")',
+    "        let builder = HostExtensions.Builder()",
+    "        for (key, entry) in obj {",
+    "            builder.put(key, try decodeExtValue(entry))",
+    "        }",
+    "        return builder.build()",
+    "    }",
+    "",
+    "    internal static func encodeHostExtensions(_ value: HostExtensions) -> JsonValue {",
+    "        .object(value.entries.mapValues(encodeExtValue))",
+    "    }",
+  );
+  if (streamable) {
+    lines.push(
       "",
       "    internal static func writeHostExtensions(_ value: HostExtensions, to writer: inout JsonStreamWriter) throws {",
       "        writer.byte(0x7B)",
@@ -943,217 +957,29 @@ function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
 }
 
 function emitTransportEvalDataCodec(plan: EvalDataPlan, streamable: boolean): string[] {
-  const lines: string[] = [
-    "    internal static func decodeEvalData(_ root: JsonValue) throws -> EvalData {",
-    "        enum Step {",
-    "            case enter(JsonValue)",
-    "            case finishArray(Int)",
-    "            case finishObject([String])",
-    "        }",
-    "        var stack: [Step] = [.enter(root)]",
-    "        var results: [EvalData] = []",
-    "        while let step = stack.popLast() {",
-    "            switch step {",
-    "            case .finishArray(let count):",
-    "                if count == 0 {",
-    "                    results.append(.array([]))",
-    "                } else {",
-    "                    let items = Array(results.suffix(count))",
-    "                    results.removeLast(count)",
-    "                    results.append(.array(items))",
-    "                }",
-    "            case .finishObject(let keys):",
-    "                if keys.isEmpty {",
-    "                    results.append(.object([:]))",
-    "                } else {",
-    "                    let values = results.suffix(keys.count)",
-    "                    var dict = [String: EvalData](minimumCapacity: keys.count)",
-    "                    for (key, value) in zip(keys, values) {",
-    "                        dict[key] = value",
-    "                    }",
-    "                    results.removeLast(keys.count)",
-    "                    results.append(.object(dict))",
-    "                }",
-    "            case .enter(let current):",
-    "                switch current {",
-    "                case .null:",
-    "                    results.append(.null)",
-    "                case .bool(let value):",
-    "                    results.append(.bool(value))",
-    "                case .int(let value):",
-    "                    results.append(.int(value))",
-    "                case .double(let value):",
-    "                    guard value.isFinite else {",
-    '                        throw ProtocolDecodeError("Non-finite EvalData.double")',
-    "                    }",
-    "                    results.append(.double(value))",
-    "                case .string(let value):",
-    "                    results.append(.string(value))",
-    "                case .array(let items):",
-    "                    stack.append(.finishArray(items.count))",
-    "                    for index in stride(from: items.count - 1, through: 0, by: -1) {",
-    "                        stack.append(.enter(items[index]))",
-    "                    }",
-    "                case .object(let dict):",
-    "                    let pairs = Array(dict)",
-    "                    stack.append(.finishObject(pairs.map(\\.key)))",
-    "                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {",
-    "                        stack.append(.enter(pairs[index].value))",
-    "                    }",
-    "                }",
-    "            }",
-    "        }",
-    "        return results.last ?? .null",
-    "    }",
-    "",
-    "    internal static func encodeEvalData(_ root: EvalData) -> JsonValue {",
-    "        enum Step {",
-    "            case enter(EvalData)",
-    "            case finishArray(Int)",
-    "            case finishObject([String])",
-    "        }",
-    "        var stack: [Step] = [.enter(root)]",
-    "        var results: [JsonValue] = []",
-    "        while let step = stack.popLast() {",
-    "            switch step {",
-    "            case .finishArray(let count):",
-    "                if count == 0 {",
-    "                    results.append(.array([]))",
-    "                } else {",
-    "                    let items = Array(results.suffix(count))",
-    "                    results.removeLast(count)",
-    "                    results.append(.array(items))",
-    "                }",
-    "            case .finishObject(let keys):",
-    "                if keys.isEmpty {",
-    "                    results.append(.object([:]))",
-    "                } else {",
-    "                    let values = results.suffix(keys.count)",
-    "                    var dict = [String: JsonValue](minimumCapacity: keys.count)",
-    "                    for (key, value) in zip(keys, values) {",
-    "                        dict[key] = value",
-    "                    }",
-    "                    results.removeLast(keys.count)",
-    "                    results.append(.object(dict))",
-    "                }",
-    "            case .enter(let current):",
-    "                switch current {",
-    "                case .null:",
-    "                    results.append(.null)",
-    "                case .bool(let value):",
-    "                    results.append(.bool(value))",
-    "                case .int(let value):",
-    "                    results.append(.int(value))",
-    "                case .double(let value):",
-    "                    results.append(.double(value))",
-    "                case .string(let value):",
-    "                    results.append(.string(value))",
-    "                case .array(let items):",
-    "                    stack.append(.finishArray(items.count))",
-    "                    for index in stride(from: items.count - 1, through: 0, by: -1) {",
-    "                        stack.append(.enter(items[index]))",
-    "                    }",
-    "                case .object(let dict):",
-    "                    let pairs = Array(dict)",
-    "                    stack.append(.finishObject(pairs.map(\\.key)))",
-    "                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {",
-    "                        stack.append(.enter(pairs[index].value))",
-    "                    }",
-  ];
+  const extraEncodeCases: string[] = [];
+  const extraWriteCases: string[] = [];
   if (plan.handleType) {
-    lines.push(
+    extraEncodeCases.push(
       "                case .handle(let value):",
       `                    results.append(encode${plan.handleType}(value))`,
     );
+    extraWriteCases.push(
+      "                case .handle(let value):",
+      `                    try write${plan.handleType}(value, to: &writer)`,
+    );
   }
   if (plan.summaryType) {
-    lines.push(
+    extraEncodeCases.push(
       "                case .summary(let value):",
       `                    results.append(encode${plan.summaryType}(value))`,
     );
-  }
-  lines.push(
-    "                }",
-    "            }",
-    "        }",
-    "        return results.last ?? .null",
-    "    }",
-  );
-  if (streamable) {
-    lines.push(
-      "",
-      "    internal static func writeEvalData(_ root: EvalData, to writer: inout JsonStreamWriter) throws {",
-      "        enum Step {",
-      "            case value(EvalData)",
-      "            case closeArray",
-      "            case closeObject",
-      "            case comma",
-      "            case objectKey(String)",
-      "        }",
-      "        var stack: [Step] = [.value(root)]",
-      "        while let step = stack.popLast() {",
-      "            switch step {",
-      "            case .comma:",
-      "                writer.byte(0x2C)",
-      "            case .closeArray:",
-      "                writer.byte(0x5D)",
-      "            case .closeObject:",
-      "                writer.byte(0x7D)",
-      "            case .objectKey(let key):",
-      "                writer.string(key)",
-      "                writer.byte(0x3A)",
-      "            case .value(let current):",
-      "                switch current {",
-      "                case .null:",
-      '                    writer.raw("null")',
-      "                case .bool(let value):",
-      "                    writer.bool(value)",
-      "                case .int(let value):",
-      "                    writer.int64(value)",
-      "                case .double(let value):",
-      "                    try writer.double(value)",
-      "                case .string(let value):",
-      "                    writer.string(value)",
-      "                case .array(let items):",
-      "                    writer.byte(0x5B)",
-      "                    if items.isEmpty {",
-      "                        writer.byte(0x5D)",
-      "                        continue",
-      "                    }",
-      "                    stack.append(.closeArray)",
-      "                    for index in stride(from: items.count - 1, through: 0, by: -1) {",
-      "                        stack.append(.value(items[index]))",
-      "                        if index > 0 { stack.append(.comma) }",
-      "                    }",
-      "                case .object(let dict):",
-      "                    writer.byte(0x7B)",
-      "                    if dict.isEmpty {",
-      "                        writer.byte(0x7D)",
-      "                        continue",
-      "                    }",
-      "                    stack.append(.closeObject)",
-      "                    let pairs = Array(dict)",
-      "                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {",
-      "                        stack.append(.value(pairs[index].value))",
-      "                        stack.append(.objectKey(pairs[index].key))",
-      "                        if index > 0 { stack.append(.comma) }",
-      "                    }",
+    extraWriteCases.push(
+      "                case .summary(let value):",
+      `                    try write${plan.summaryType}(value, to: &writer)`,
     );
-    if (plan.handleType) {
-      lines.push(
-        "                case .handle(let value):",
-        `                    try write${plan.handleType}(value, to: &writer)`,
-      );
-    }
-    if (plan.summaryType) {
-      lines.push(
-        "                case .summary(let value):",
-        `                    try write${plan.summaryType}(value, to: &writer)`,
-      );
-    }
-    lines.push("                }", "            }", "        }", "    }");
   }
-  return lines;
+  return emitSwiftValueTreeCodec("EvalData", extraEncodeCases, extraWriteCases, streamable);
 }
 
 function emitWireStringEnumCodec(def: StringEnumDef): string[] {
@@ -1453,15 +1279,29 @@ function emitWireShapeUnionCodec(def: ShapeUnionPlan): string[] {
 }
 
 function emitSwiftDispatcher(modules: readonly RpcModulePlan[]): string[] {
+  const optionalMods = modules.filter((m) => m.optional);
+  const flagName = (mod: RpcModulePlan) => `has${pascalCase(mod.serviceName)}`;
+  const flagParams = optionalMods.map((mod) => `${flagName(mod)}: Bool`).join(", ");
+
   const lines: string[] = [
     "#if DEBUG",
+    "internal enum GeneratedRpcOutcome<Result, Deferred> {",
+    "    case immediate(Result)",
+    "    case deferred(Deferred)",
+    "}",
+    "",
+    "internal enum GeneratedDispatchResult<Deferred> {",
+    "    case immediate(RpcSuccessResponse)",
+    "    case deferred(Deferred)",
+    "}",
+    "",
     "internal protocol GeneratedRpcHandler {",
-    "    associatedtype Output",
+    "    associatedtype Deferred",
   ];
   for (const mod of modules) {
     for (const m of mod.methods) {
       lines.push(
-        `    func ${m.serviceHandler}(id: String, params: ${m.paramsType}) throws -> Output`,
+        `    func ${m.serviceHandler}(id: String, params: ${m.paramsType}) throws -> GeneratedRpcOutcome<${m.resultType}, Deferred>`,
       );
     }
   }
@@ -1469,7 +1309,7 @@ function emitSwiftDispatcher(modules: readonly RpcModulePlan[]): string[] {
     "}",
     "",
     "internal enum GeneratedDispatcher {",
-    "    internal static func descriptors(hasUiService: Bool) -> [ModuleDescriptor] {",
+    `    internal static func descriptors(${flagParams}) -> [ModuleDescriptor] {`,
     "        var list: [ModuleDescriptor] = []",
   );
   for (const mod of modules) {
@@ -1478,7 +1318,7 @@ function emitSwiftDispatcher(modules: readonly RpcModulePlan[]): string[] {
       .join(", ");
     const appendStmt = `list.append(ModuleDescriptor(name: ProtocolMethods.${screamingToCamel(mod.moduleConst)}, version: ${mod.version}, methods: [${methodsExpr}]))`;
     if (mod.optional) {
-      lines.push("        if hasUiService {", `            ${appendStmt}`, "        }");
+      lines.push(`        if ${flagName(mod)} {`, `            ${appendStmt}`, "        }");
     } else {
       lines.push(`        ${appendStmt}`);
     }
@@ -1490,7 +1330,7 @@ function emitSwiftDispatcher(modules: readonly RpcModulePlan[]): string[] {
     "    internal static func dispatch<Handler: GeneratedRpcHandler>(",
     "        _ request: RpcRequest,",
     "        to handler: Handler",
-    "    ) throws -> Handler.Output {",
+    "    ) throws -> GeneratedDispatchResult<Handler.Deferred> {",
     "        switch request.method {",
   );
   for (const mod of modules) {
@@ -1500,7 +1340,12 @@ function emitSwiftDispatcher(modules: readonly RpcModulePlan[]): string[] {
         `            guard let params = try? GeneratedWireCodec.decode${m.paramsType}(.object(request.params ?? [:])) else {`,
         `                throw CaptureError(.invalidArgs, ${JSON.stringify(m.invalidArgsMessage)})`,
         "            }",
-        `            return try handler.${m.serviceHandler}(id: request.id, params: params)`,
+        `            switch try handler.${m.serviceHandler}(id: request.id, params: params) {`,
+        "            case .immediate(let result):",
+        `                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encode${m.resultType}(result)))`,
+        "            case .deferred(let deferred):",
+        "                return .deferred(deferred)",
+        "            }",
       );
     }
   }
@@ -1514,10 +1359,6 @@ function emitSwiftDispatcher(modules: readonly RpcModulePlan[]): string[] {
   );
   return lines;
 }
-
-// ---------------------------------------------------------------------------
-// 3. mobileuse_flutter (iOS): Self-contained internal Flutter snapshot bridge
-// ---------------------------------------------------------------------------
 
 function flutterDecodeExpr(expr: string, type: FieldType, fieldLabel: string, depth = 0): string {
   switch (type.kind) {

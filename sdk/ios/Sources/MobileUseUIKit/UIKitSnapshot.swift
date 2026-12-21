@@ -504,13 +504,22 @@ final class SnapshotReader {
 
         let resolved = ctx.adapters.describe(object)
         if let resolved {
-            if let adaptedRole = resolved.role { role = adaptedRole }
-            if let adaptedText = resolved.text { text = adaptedText }
-            if let adaptedLabel = resolved.label { label = adaptedLabel }
-            if let adaptedHint = resolved.hint { hint = adaptedHint }
-            if let adaptedValue = resolved.value { value = adaptedValue }
-            if let adaptedTestId = resolved.testId { testID = adaptedTestId }
-            if nodeSource == nil { nodeSource = resolved.source }
+            let merged = resolved.merged(
+                role: role,
+                text: text,
+                label: label,
+                hint: hint,
+                value: value,
+                testId: testID,
+                source: nodeSource
+            )
+            role = merged.role
+            text = merged.text
+            label = merged.label
+            hint = merged.hint
+            value = merged.value
+            testID = merged.testId
+            nodeSource = merged.source
 
             for child in ctx.adapters.children(of: object) {
                 if let childObject = child as? NSObject,
@@ -633,6 +642,7 @@ final class SnapshotReader {
         let id = ctx.registry.idForAdapterChild(host: host, child: child) { handle }
         let activeHandle = (ctx.registry.resolve(id) as? AdapterChildHandle) ?? handle
         let resolved = ctx.adapters.describe(child)
+        let merged = resolved?.merged()
         var nested: [RawNode] = []
         if resolved != nil {
             for grandChild in ctx.adapters.children(of: child) {
@@ -653,12 +663,12 @@ final class SnapshotReader {
             id: id,
             className: String(reflecting: childType),
             simpleName: simpleTypeName(childType),
-            role: resolved?.role,
-            text: resolved?.text,
-            label: resolved?.label,
-            hint: resolved?.hint,
-            value: resolved?.value,
-            testId: resolved?.testId,
+            role: merged?.role,
+            text: merged?.text,
+            label: merged?.label,
+            hint: merged?.hint,
+            value: merged?.value,
+            testId: merged?.testId,
             bounds: Rect(x: hostFrame.minX, y: hostFrame.minY, width: hostFrame.width, height: hostFrame.height),
             state: NodeState(enabled: true),
             visibility: traversal.parentHidden
@@ -666,8 +676,8 @@ final class SnapshotReader {
                 : MobileUseUIKit.offscreen(hostFrame, clip: traversal.clipRect, scrollBounds: traversal.scrollBounds),
             actions: [],
             origin: "adapter",
-            source: resolved?.source,
-            ext: resolved?.ext,
+            source: merged?.source,
+            ext: merged?.ext,
             children: nested.isEmpty ? nil : nested
         )
     }

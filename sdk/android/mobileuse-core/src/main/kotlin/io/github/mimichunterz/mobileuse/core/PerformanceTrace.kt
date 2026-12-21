@@ -28,12 +28,6 @@ object PerformanceConfig {
     const val TAG: String = "MobileUsePerf"
     const val PROP_ENABLED: String = "debug.mobileuse.perf"
 
-    @Volatile
-    internal var overrideEnabled: Boolean? = null
-
-    @Volatile
-    internal var sink: (String) -> Unit = ::defaultSink
-
     private val systemPropertyGet: Method? by lazy {
         runCatching {
             Class.forName("android.os.SystemProperties")
@@ -42,24 +36,12 @@ object PerformanceConfig {
     }
 
     fun isEnabled(): Boolean {
-        overrideEnabled?.let { return it }
         val raw = readSystemProperty(PROP_ENABLED) ?: return false
         return raw == "1" || raw.equals("true", ignoreCase = true)
     }
 
     fun emit(line: String) {
-        sink(line)
-    }
-
-    fun overrideForTest(enabled: Boolean, testSink: (String) -> Unit): AutoCloseable {
-        val prevOverride = overrideEnabled
-        val prevSink = sink
-        overrideEnabled = enabled
-        sink = testSink
-        return AutoCloseable {
-            overrideEnabled = prevOverride
-            sink = prevSink
-        }
+        runCatching { Log.i(TAG, line) }
     }
 
     fun readMaxRssBytes(): Long {
@@ -83,24 +65,15 @@ object PerformanceConfig {
             method.invoke(null, key, "") as? String
         }.getOrNull()?.trim()
     }
-
-    private fun defaultSink(line: String) {
-        runCatching { Log.i(TAG, line) }
-    }
 }
 
-class PerformanceContext internal constructor(
+class PerformanceContext(
     val requestId: String,
     val receivedAtNs: Long,
     initialDecodeNs: Long,
-    private val clock: () -> Long,
+    private val clock: () -> Long = System::nanoTime,
+    private val sink: (String) -> Unit = PerformanceConfig::emit,
 ) : AbstractCoroutineContextElement(Key) {
-    constructor(
-        requestId: String,
-        receivedAtNs: Long,
-        initialDecodeNs: Long,
-    ) : this(requestId, receivedAtNs, initialDecodeNs, System::nanoTime)
-
     private val decodeNs = AtomicLong(initialDecodeNs.coerceAtLeast(0L))
     private val emitted = AtomicBoolean(false)
 
@@ -110,6 +83,9 @@ class PerformanceContext internal constructor(
 
     @Volatile
     private var status: PerfRpcStatus = PerfRpcStatus.OK
+
+    fun createTrace(mainDispatchedAtNs: Long): PerformanceTrace =
+        PerformanceTrace(requestId, mainDispatchedAtNs, clock, sink)
 
     fun addDecodeNs(durationNs: Long) {
         if (durationNs > 0L) decodeNs.addAndGet(durationNs)
@@ -122,7 +98,7 @@ class PerformanceContext internal constructor(
     fun recordCapture(trace: PerformanceTrace?, mainDispatchedAtNs: Long, maxLocalId: Int) {
         val end = trace?.finish() ?: clock()
         // Cancellation can prevent the initial main-thread block from ever starting.
-        val capture = trace ?: PerformanceTrace(requestId, mainDispatchedAtNs) { end }
+        val capture = trace ?: PerformanceTrace(requestId, mainDispatchedAtNs, { end }, sink)
         emitCapture = { capture.emit(maxLocalId, end) }
     }
 
@@ -134,7 +110,7 @@ class PerformanceContext internal constructor(
     fun emitEncode(durationNs: Long, frameBytes: Int) {
         val safeDuration = durationNs.coerceAtLeast(0L)
         val maxRssBytes = PerformanceConfig.readMaxRssBytes()
-        PerformanceConfig.emit(
+        sink(
             "encode id=$requestId duration=$safeDuration frameBytes=$frameBytes maxRSS=$maxRssBytes",
         )
     }
@@ -149,7 +125,7 @@ class PerformanceContext internal constructor(
         val safeWriteNs = writeNs.coerceAtLeast(0L)
         emitCapture?.invoke()
         if (encodedFrameBytes > 0) emitEncode(encodeNs, encodedFrameBytes)
-        PerformanceConfig.emit(
+        sink(
             "rpc id=$requestId status=${finalStatus.wireValue} decode=${decodeNs.get()} write=$safeWriteNs total=$totalNs",
         )
     }
@@ -166,15 +142,12 @@ internal class OwnerFrame(
     val previousMetric: String?,
 )
 
-class PerformanceTrace internal constructor(
+class PerformanceTrace(
     val requestId: String,
     mainDispatchedAtNs: Long,
-    private val clock: () -> Long,
+    private val clock: () -> Long = System::nanoTime,
+    private val sink: (String) -> Unit = PerformanceConfig::emit,
 ) {
-    constructor(
-        requestId: String,
-        mainDispatchedAtNs: Long,
-    ) : this(requestId, mainDispatchedAtNs, System::nanoTime)
 
     private val startedAtNs: Long = clock()
     val mainWaitNs: Long = (startedAtNs - mainDispatchedAtNs).coerceAtLeast(0L)
@@ -349,8 +322,8 @@ class PerformanceTrace internal constructor(
             append(" maxLocalId=").append(maxLocalId)
         }
 
-        PerformanceConfig.emit(captureLine)
-        PerformanceConfig.emit(breakdownLine)
+        sink(captureLine)
+        sink(breakdownLine)
     }
 
     private fun flushActive(now: Long) {

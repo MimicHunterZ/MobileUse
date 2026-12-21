@@ -7,11 +7,11 @@ import Testing
 
 @Test func roundTripsDistinctRpcMessageKinds() throws {
     let messages: [RpcMessage] = [
-        .request(RpcRequest(id: "1", method: ProtocolMethods.uiGetTree)),
+        .request(RpcRequest(id: "1", method: ProtocolMethods.uiGetTree, params: nil, timeoutMs: nil)),
         .successResponse(RpcSuccessResponse(id: "1", result: .null)),
-        .errorResponse(RpcErrorResponse(id: "1", error: RpcError(code: .notFound, message: "missing"))),
+        .errorResponse(RpcErrorResponse(id: "1", error: RpcError(code: .notFound, message: "missing", data: nil))),
         .cancel(RpcCancel(id: "1")),
-        .event(RpcEvent(method: ProtocolMethods.ping)),
+        .event(RpcEvent(method: ProtocolMethods.ping, params: nil)),
     ]
     for message in messages {
         let data = try GeneratedWireCodec.encodeMessage(message)
@@ -28,7 +28,7 @@ import Testing
         longPressDrag: LongPressDragActionParams(minimumDurationMs: 350, minimumDistance: 36),
         swipe: SwipeActionParams(direction: .left)
     )
-    let encoded = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeActionParams(params))
+    let encoded = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeActionParams(params), capacity: 256)
     let decoded = try GeneratedWireCodec.decodeActionParams(try GeneratedWireCodec.parseJson(encoded))
     #expect(decoded == params)
 }
@@ -80,7 +80,7 @@ import Testing
         ext: ext
     )
 
-    let encoded = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeRawNode(node))
+    let encoded = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeRawNode(node), capacity: 256)
     let jsonObj = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
     #expect(jsonObj["id"] as? Int == 7)
     #expect(jsonObj["origin"] as? String == "uikit")
@@ -93,7 +93,7 @@ import Testing
         screen: ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0),
         roots: [node]
     )
-    let streamData = try GeneratedWireCodec.encodeRpcSuccessResponse(id: "req-ext", result: tree)
+    let streamData = try GeneratedWireCodec.encodeRpcSuccessResponse(id: "req-ext", capacity: 65536, result: tree)
     let envelope = try GeneratedWireCodec.decodeRpcSuccessResponse(try GeneratedWireCodec.parseJson(streamData))
     let streamedTree = try GeneratedWireCodec.decodeUiGetTreeResult(envelope.result)
     #expect(streamedTree == tree)
@@ -101,7 +101,7 @@ import Testing
     for nonFinite in [Double.nan, Double.infinity, -Double.infinity] {
         let badExt = HostExtensions.build { $0.put("bad", nonFinite) }
         #expect(throws: EncodingError.self) {
-            _ = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeHostExtensions(badExt))
+            _ = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeHostExtensions(badExt), capacity: 256)
         }
         let badNode = RawNode(
             id: 1, className: "Bad", simpleName: "Bad",
@@ -112,6 +112,7 @@ import Testing
         #expect(throws: EncodingError.self) {
             _ = try GeneratedWireCodec.encodeRpcSuccessResponse(
                 id: "bad-ext",
+                capacity: 65536,
                 result: UiGetTreeResult(
                     screen: ScreenInfo(width: 1, height: 1, unit: .pt, scale: 1, rotation: 0),
                     roots: [badNode]
@@ -168,7 +169,7 @@ import Testing
             _ = try GeneratedWireCodec.encodeEvalValueBytes(bad, capacity: 64)
         }
         #expect(throws: EncodingError.self) {
-            _ = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeEvalValue(bad))
+            _ = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeEvalValue(bad), capacity: 64)
         }
     }
 }

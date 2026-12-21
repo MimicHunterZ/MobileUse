@@ -3,8 +3,8 @@ package io.github.mimichunterz.mobileuse.transport
 import java.nio.charset.StandardCharsets
 
 internal class JsonStreamWriter internal constructor(
-    initialCapacity: Int = 65536,
-    private val checkCancelled: (() -> Unit)? = null,
+    initialCapacity: Int,
+    private val checkCancelled: (() -> Unit)?,
 ) {
     private var buffer = ByteArray(maxOf(64, initialCapacity))
     private var size = 0

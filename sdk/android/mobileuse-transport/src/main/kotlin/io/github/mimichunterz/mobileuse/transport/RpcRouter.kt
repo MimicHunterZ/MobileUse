@@ -49,11 +49,11 @@ internal class SessionNodes(
 }
 
 internal class PreparedCall(
-    val nodes: SessionNodes? = null,
-    val objects: SessionObjects? = null,
+    val nodes: SessionNodes?,
+    val objects: SessionObjects?,
 ) {
     companion object {
-        val EMPTY: PreparedCall = PreparedCall()
+        val EMPTY: PreparedCall = PreparedCall(null, null)
     }
 }
 
@@ -67,9 +67,9 @@ internal class SessionState {
 
     @Synchronized
     fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): PreparedCall = when (request.method) {
-        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)?.let { PreparedCall(nodes = it) } ?: PreparedCall.EMPTY
-        ProtocolMethods.UI_LOCATE -> PreparedCall(nodes = SessionNodes(null, bindings, this))
-        ProtocolMethods.RUNTIME_EVAL -> PreparedCall(nodes = SessionNodes(null, bindings, this), objects = objects)
+        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)?.let { PreparedCall(it, null) } ?: PreparedCall.EMPTY
+        ProtocolMethods.UI_LOCATE -> PreparedCall(SessionNodes(null, bindings, this), null)
+        ProtocolMethods.RUNTIME_EVAL -> PreparedCall(SessionNodes(null, bindings, this), objects)
         else -> PreparedCall.EMPTY
     }
 
@@ -162,7 +162,7 @@ internal class RpcSession(
 
 internal class RpcRouter(
     private val uiService: UiService,
-    private val evalService: EvalService? = null,
+    private val evalService: EvalService?,
 ) {
     private val direct = SessionState()
 
@@ -200,7 +200,7 @@ internal class RpcRouter(
         fun reject(code: ErrorCode, message: String): T {
             capture?.invalidate()
             perfCtx?.markStatus(PerfRpcStatus.ERROR)
-            return onError(RpcErrorResponse(id = request.id, error = RpcError(code = code, message = message)))
+            return onError(RpcErrorResponse(id = request.id, error = RpcError(code = code, message = message, data = null)))
         }
 
         val methodError = GeneratedDispatcher.validateMethod(request.method, evalService != null)
@@ -237,9 +237,9 @@ internal class RpcRouter(
 
     private fun mapError(t: Throwable): RpcError = when (t) {
         is MobileUseException -> GeneratedWireCodec.error(t.code, t.message, t.data)
-        is TimeoutCancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request timed out")
-        is CancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request cancelled")
-        else -> RpcError(code = ErrorCode.INTERNAL, message = t.message ?: t::class.java.simpleName)
+        is TimeoutCancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request timed out", data = null)
+        is CancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request cancelled", data = null)
+        else -> RpcError(code = ErrorCode.INTERNAL, message = t.message ?: t::class.java.simpleName, data = null)
     }
 
     fun close() {

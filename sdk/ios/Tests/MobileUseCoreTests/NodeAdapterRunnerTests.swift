@@ -129,16 +129,47 @@ func resolvesMostSpecificAdapterAcrossClassSuperclassAndProtocol() throws {
 
 @Test
 @MainActor
-func buildsTypedHostExtensionsAndDeduplicatesLabelMatchingText() throws {
+func buildsTypedHostExtensionsAndDeduplicatesLabelAfterMerge() throws {
     let runner = NodeAdapterRunner(adapters: [CardAdapter()])
     let resolved = try #require(runner.describe(BaseWidget("Hello")))
     #expect(resolved.role == "card")
     #expect(resolved.text == "Hello")
-    #expect(resolved.label == nil)
+    #expect(resolved.label == "Hello")
     #expect(resolved.hint == "tap")
     #expect(resolved.value == "active")
     #expect(resolved.testId == "card-1")
     #expect(resolved.source == "adapter:CardAdapter")
+
+    // When a UIView already has a pre-existing control.label and an adapter sets identical text & label,
+    // merging must override and deduplicate label to nil rather than retaining the stale label.
+    let mergedOverStale = resolved.merged(
+        role: "view",
+        text: "OldText",
+        label: "StaleControlLabel",
+        hint: "OldHint",
+        value: "OldVal",
+        testId: "old-id",
+        source: nil
+    )
+    #expect(mergedOverStale.role == "card")
+    #expect(mergedOverStale.text == "Hello")
+    #expect(mergedOverStale.label == nil)
+    #expect(mergedOverStale.hint == "tap")
+    #expect(mergedOverStale.value == "active")
+    #expect(mergedOverStale.testId == "card-1")
+    #expect(mergedOverStale.source == "adapter:CardAdapter")
+
+    // Virtual adapter nodes with no base control also deduplicate identical text & label.
+    let mergedStandalone = resolved.merged()
+    #expect(mergedStandalone.text == "Hello")
+    #expect(mergedStandalone.label == nil)
+
+    // Adapter setting only text equal to an existing control.label clears the redundant label;
+    // setting a distinct text preserves the existing label.
+    let textOnlyRunner = NodeAdapterRunner(adapters: [BaseWidgetAdapter()])
+    let textOnly = try #require(textOnlyRunner.describe(BaseWidget("Same")))
+    #expect(textOnly.merged(label: "Same").label == nil)
+    #expect(textOnly.merged(label: "Different").label == "Different")
 
     let expectedExt = HostExtensions.build {
         $0.put("name", "Hello")

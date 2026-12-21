@@ -3,7 +3,7 @@ import Foundation
 struct JsonStreamWriter {
     private(set) var bytes: [UInt8]
 
-    init(capacity: Int = 65536) {
+    init(capacity: Int) {
         bytes = []
         bytes.reserveCapacity(capacity)
     }

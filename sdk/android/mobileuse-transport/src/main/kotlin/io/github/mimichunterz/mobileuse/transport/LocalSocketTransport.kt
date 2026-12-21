@@ -5,7 +5,6 @@ import android.net.LocalSocket
 import android.os.Process
 import android.util.Log
 import io.github.mimichunterz.mobileuse.core.PerfRpcStatus
-import io.github.mimichunterz.mobileuse.core.PerformanceConfig
 import io.github.mimichunterz.mobileuse.core.PerformanceContext
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.PongParams
@@ -26,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 internal class LocalSocketTransport(
     private val router: RpcRouter,
     private val foreground: StateFlow<Boolean>,
+    private val performanceEnabled: () -> Boolean,
     private val helloSupplier: (Boolean) -> SessionHelloParams,
 ) {
     private val running = AtomicBoolean(false)
@@ -126,7 +126,7 @@ internal class LocalSocketTransport(
                     }
                     val payload = ByteArray(length)
                     input.readFully(payload)
-                    val perfEnabled = PerformanceConfig.isEnabled()
+                    val perfEnabled = performanceEnabled()
                     val receivedAtNs = if (perfEnabled) System.nanoTime() else 0L
                     val message = GeneratedWireCodec.decodeMessage(payload)
                     val perfCtx = if (perfEnabled && message is RpcRequest) {
@@ -214,6 +214,7 @@ internal class LocalSocketTransport(
                         error = RpcError(
                             code = ErrorCode.INTERNAL,
                             message = "Response of ${bytes.size} bytes exceeds the ${ProtocolConstants.MAX_FRAME_BYTES}-byte frame limit",
+                            data = null,
                         ),
                     ),
                 )

@@ -201,7 +201,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     }
     #expect(rejected.error.code == .unsupported)
 
-    try client.send(.request(.init(id: "ok", method: method, params: ["includeHidden": .bool(true)])))
+    try client.send(.request(.init(id: "ok", method: method, params: ["includeHidden": .bool(true)], timeoutMs: nil)))
     let started = await iterator.next()
     try #require(started == "started")
     try client.send(.cancel(.init(id: "ok")))
@@ -228,12 +228,12 @@ func simulatorSessionGetTreeParamsValidation() async throws {
 
     func locate(_ localId: Int64) throws -> RpcMessage {
         try client.send(.request(.init(id: "lookup", method: ProtocolMethods.uiLocate,
-                                       params: ["localId": .int(localId)])))
+                                       params: ["localId": .int(localId)], timeoutMs: nil)))
         return try client.readMessage()
     }
     func query(_ ids: [Int64]) throws -> RpcMessage {
         try client.send(.request(.init(id: "tree", method: method,
-                                       params: ["targetIds": .array(ids.map(JsonValue.int))])))
+                                       params: ["targetIds": .array(ids.map(JsonValue.int))], timeoutMs: nil)))
         return try client.readMessage()
     }
     for ids: [Int64] in [[], [0], [1, -1], [Int64(Int32.max) + 1]] {

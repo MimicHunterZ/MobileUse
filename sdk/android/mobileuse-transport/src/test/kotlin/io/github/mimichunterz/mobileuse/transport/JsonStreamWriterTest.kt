@@ -111,7 +111,12 @@ class JsonStreamWriterTest {
             truncated = true,
         )
 
-        val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(id = "req-\"1\"", result = tree)
+        val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(
+            id = "req-\"1\"",
+            result = tree,
+            capacity = 65536,
+            checkCancelled = null,
+        )
         val parsed = GeneratedWireCodec.decodeRpcSuccessResponse(JsonCodec.parse(String(bytes, StandardCharsets.UTF_8)))
         assertEquals("req-\"1\"", parsed.id)
         val decoded = GeneratedWireCodec.decodeUiGetTreeResult(parsed.result)
@@ -155,7 +160,12 @@ class JsonStreamWriterTest {
             truncated = false,
         )
 
-        val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(id = "deep-1", result = tree)
+        val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(
+            id = "deep-1",
+            result = tree,
+            capacity = 65536,
+            checkCancelled = null,
+        )
         val json = String(bytes, StandardCharsets.UTF_8)
         assertTrue(json.startsWith("{\"id\":\"deep-1\",\"result\":{\"screen\":"))
         assertTrue(json.contains("\"id\":$depth"))
@@ -166,6 +176,7 @@ class JsonStreamWriterTest {
             GeneratedWireCodec.encodeRpcSuccessResponse(
                 id = "cancel-1",
                 result = tree,
+                capacity = 65536,
                 checkCancelled = {
                     if (visited.incrementAndGet() == 10) throw IllegalStateException("cancelled")
                 },
@@ -238,7 +249,12 @@ class JsonStreamWriterTest {
             origin = "view",
         )
         val tree = UiGetTreeResult(screen = screen, maxLocalId = 12, roots = listOf(nodeA, nodeB, nodeC))
-        val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(id = "edge-1", result = tree)
+        val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(
+            id = "edge-1",
+            result = tree,
+            capacity = 65536,
+            checkCancelled = null,
+        )
         val json = String(bytes, StandardCharsets.UTF_8)
         assertTrue(!json.contains("-0"))
         val parsed = GeneratedWireCodec.decodeRpcSuccessResponse(JsonCodec.parse(json))
@@ -253,7 +269,12 @@ class JsonStreamWriterTest {
         assertEquals(expected, GeneratedWireCodec.decodeUiGetTreeResult(parsed.result))
 
         val emptyTree = UiGetTreeResult(screen = screen.copy(windowOrigin = Point(x = 0.0, y = 0.0)), roots = emptyList())
-        val emptyBytes = GeneratedWireCodec.encodeRpcSuccessResponse(id = "empty-1", result = emptyTree)
+        val emptyBytes = GeneratedWireCodec.encodeRpcSuccessResponse(
+            id = "empty-1",
+            result = emptyTree,
+            capacity = 65536,
+            checkCancelled = null,
+        )
         val emptyParsed = GeneratedWireCodec.decodeRpcSuccessResponse(JsonCodec.parse(String(emptyBytes, StandardCharsets.UTF_8)))
         assertEquals(emptyTree, GeneratedWireCodec.decodeUiGetTreeResult(emptyParsed.result))
 
@@ -262,14 +283,19 @@ class JsonStreamWriterTest {
             roots = emptyList(),
         )
         assertFailsWith<IllegalArgumentException> {
-            GeneratedWireCodec.encodeRpcSuccessResponse(id = "nan-1", result = nanTree)
+            GeneratedWireCodec.encodeRpcSuccessResponse(
+                id = "nan-1",
+                result = nanTree,
+                capacity = 65536,
+                checkCancelled = null,
+            )
         }
 
-        val minWriter = JsonStreamWriter()
+        val minWriter = JsonStreamWriter(64, null)
         minWriter.long(Long.MIN_VALUE)
         assertEquals("-9223372036854775808", String(minWriter.toByteArray(), StandardCharsets.UTF_8))
 
-        val maxWriter = JsonStreamWriter()
+        val maxWriter = JsonStreamWriter(64, null)
         maxWriter.long(Long.MAX_VALUE)
         assertEquals("9223372036854775807", String(maxWriter.toByteArray(), StandardCharsets.UTF_8))
     }

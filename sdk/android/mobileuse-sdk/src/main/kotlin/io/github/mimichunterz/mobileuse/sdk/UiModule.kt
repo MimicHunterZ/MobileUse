@@ -142,7 +142,7 @@ internal class UiCapture(private val ctx: MobileUseContext) {
             }
 
             val tree = MainThread.run {
-                val activeTrace = perfCtx?.let { PerformanceTrace(it.requestId, mainDispatchedAt) }
+                val activeTrace = perfCtx?.createTrace(mainDispatchedAt)
                 trace = activeTrace
                 try {
                     ensureRequestActive(callerActive)

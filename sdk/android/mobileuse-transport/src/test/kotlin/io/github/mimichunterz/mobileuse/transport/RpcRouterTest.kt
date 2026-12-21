@@ -80,7 +80,7 @@ class RpcRouterTest {
 
     @Test
     fun descriptorsAndDispatchRespectOptionalEvalService() = runBlocking {
-        val uiOnly = RpcRouter(StubUiService())
+        val uiOnly = RpcRouter(StubUiService(), null)
         assertEquals(
             mapOf(ProtocolMethods.UI_MODULE to setOf(ProtocolMethods.UI_GET_TREE_METHOD, ProtocolMethods.UI_LOCATE_METHOD)),
             uiOnly.descriptors().associate { it.name to it.methods.toSet() },
@@ -156,6 +156,7 @@ class RpcRouterTest {
                     )
                 },
             ),
+            null,
         )
 
         val method = ProtocolMethods.UI_GET_TREE
@@ -218,6 +219,7 @@ class RpcRouterTest {
                     throw MobileUseException(ErrorCode.NOT_HITTABLE, "Detached")
                 },
             ),
+            null,
         )
 
         val method = ProtocolMethods.UI_GET_TREE
@@ -263,6 +265,7 @@ class RpcRouterTest {
                     LocationUnavailable("ok")
                 },
             ),
+            null,
         )
 
         for (badTimeout in listOf(0, -100)) {
@@ -289,6 +292,7 @@ class RpcRouterTest {
                     }
                 },
             ),
+            null,
         )
 
         val response = assertIs<RpcErrorResponse>(
@@ -306,6 +310,7 @@ class RpcRouterTest {
                     throw MobileUseException(ErrorCode.NOT_FOUND, "missing target")
                 },
             ),
+            null,
         )
 
         val response = assertIs<RpcErrorResponse>(
@@ -330,6 +335,7 @@ class RpcRouterTest {
                     LocationUnavailable("ok")
                 },
             ),
+            null,
         )
 
         var caughtCancellation = false
@@ -365,6 +371,7 @@ class RpcRouterTest {
                     LocationUnavailable("ok")
                 },
             ),
+            null,
         )
 
         val session = RpcSession(router)
@@ -401,6 +408,7 @@ class RpcRouterTest {
                     LocationUnavailable("ok")
                 },
             ),
+            null,
         )
 
         val session = RpcSession(router)
@@ -432,6 +440,7 @@ class RpcRouterTest {
                     awaitCancellation()
                 },
             ),
+            null,
         )
 
         val session = RpcSession(router)
@@ -475,6 +484,7 @@ class RpcRouterTest {
                     }
                 },
             ),
+            null,
         )
 
         val oldSession = RpcSession(router)
