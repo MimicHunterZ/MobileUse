@@ -420,6 +420,8 @@ interface LocalVmServerOptions {
   vmVersion: string;
   libraries?: Array<{ id: string; uri: string }>;
   pendingPins?: Map<string, FakePinEntry>;
+  redirectTo?: string;
+  initialServices?: Array<{ service: string; alias: string; method?: string }>;
   onEvaluate: (
     params: Record<string, unknown>,
     compiledKernelBase64: string | null,
@@ -452,19 +454,45 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
   let activeConnections = 0;
   let totalConnections = 0;
   let closedConnections = 0;
+  let redirectedUpgradeCount = 0;
+  let nonUpgradeWsRequests = 0;
+  const wsPaths: string[] = [];
   const registeredServices: string[] = [];
+  const listenedStreams: string[] = [];
 
-  const server = createServer((_req, res) => {
+  const server = createServer((req, res) => {
+    if (opts.redirectTo) {
+      res.writeHead(302, { Location: opts.redirectTo });
+      res.end();
+      return;
+    }
+    if ((req.url ?? "").endsWith("/ws")) {
+      // Mirror Dart vm-service behavior: a plain non-Upgrade GET on /ws breaks the service isolate.
+      nonUpgradeWsRequests += 1;
+      res.writeHead(400);
+      res.end("Invalid WebSocket upgrade request");
+      server.close();
+      return;
+    }
     res.writeHead(404);
     res.end();
   });
 
   server.on("upgrade", (req: IncomingMessage, socket: Socket) => {
+    if (opts.redirectTo) {
+      redirectedUpgradeCount += 1;
+      socket.write(
+        `HTTP/1.1 302 Found\r\nLocation: ${opts.redirectTo}\r\nConnection: close\r\n\r\n`,
+      );
+      socket.destroy();
+      return;
+    }
     const key = req.headers["sec-websocket-key"];
     if (typeof key !== "string") {
       socket.destroy();
       return;
     }
+    wsPaths.push(req.url ?? "");
     const accept = createHash("sha1")
       .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
       .digest("base64");
@@ -544,6 +572,33 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
             ...extraLibs,
           ],
         });
+        return;
+      }
+      if (method === "streamListen") {
+        const streamId = String(params.streamId ?? "");
+        listenedStreams.push(streamId);
+        if (streamId === "Service") {
+          for (const [idx, svc] of (opts.initialServices ?? []).entries()) {
+            sendWsText(
+              socket,
+              JSON.stringify({
+                jsonrpc: "2.0",
+                method: "streamNotify",
+                params: {
+                  streamId: "Service",
+                  event: {
+                    type: "Event",
+                    kind: "ServiceRegistered",
+                    service: svc.service,
+                    alias: svc.alias,
+                    method: svc.method ?? `s${idx}.${svc.service}`,
+                  },
+                },
+              }),
+            );
+          }
+        }
+        reply({ type: "Success" });
         return;
       }
       if (method === "registerService") {
@@ -769,7 +824,11 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
       activeConnections,
       totalConnections,
       closedConnections,
+      redirectedUpgradeCount,
+      nonUpgradeWsRequests,
+      wsPaths,
       registeredServices,
+      listenedStreams,
     }),
   };
 }
@@ -2002,7 +2061,9 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
     );
     expect(ok).toEqual({ thread: "main", value: "ios-dart-ok" });
     expect(flutterResolveCalls).toBe(1);
-    expect(vm.getStats().totalConnections).toBe(1);
+    const connectionsAfterForegroundEval = vm.getStats().totalConnections;
+    expect(connectionsAfterForegroundEval).toBeGreaterThan(0);
+    expect(vm.getStats().nonUpgradeWsRequests).toBe(0);
     await expect.poll(() => vm.getStats().activeConnections).toBe(0);
 
     // 3. If app moves to background during flutterResolve, abort before touching VM Service port and do not hang on release.
@@ -2025,7 +2086,7 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
         { flutter: flutterHost },
       ),
     ).rejects.toMatchObject({ code: "APP_NOT_FOREGROUND", data: { execution: "not_started" } });
-    expect(vm.getStats().totalConnections).toBe(1);
+    expect(vm.getStats().totalConnections).toBe(connectionsAfterForegroundEval);
     expect(flutterReleaseCalls).toBe(0);
     dropForegroundDuringResolve = false;
     harness.registry.resolveApp(harness.deviceId).foreground = true;
@@ -2147,5 +2208,324 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
         new AbortController().signal,
       ),
     ).rejects.toMatchObject({ code: "UNSUPPORTED", data: { execution: "not_started" } });
+  });
+});
+
+describe("DDS HTTP 302 redirect and ServiceRegistered collaborative compiler detection", () => {
+  it("follows HTTP 302 to DDS, reuses external compileExpression without starting frontend_server, and releases the short connection", async () => {
+    const dir = makeTempDir("muse-dds-collab-");
+    const ddsServer = await startLocalVmServiceServer({
+      vmVersion: "3.13.5 (stable)",
+      initialServices: [
+        { service: "reloadSources", alias: "Flutter Tools" },
+        { service: "compileExpression", alias: "Flutter Tools" },
+      ],
+      onEvaluate: async () => ({
+        type: "@Instance",
+        kind: "String",
+        valueAsString: JSON.stringify({ value: "dds-collab-ok" }),
+      }),
+    });
+    const rawVmServer = await startLocalVmServiceServer({
+      vmVersion: "3.13.5 (stable)",
+      redirectTo: `http://127.0.0.1:${ddsServer.port}/ddsTok=/`,
+      onEvaluate: async () => {
+        throw new Error("should have redirected to DDS");
+      },
+    });
+
+    let forwardClosed = 0;
+    let kernelExtracted = 0;
+    const harness = setupEvalHarness({
+      platform: "android",
+      hasFlutterModule: true,
+      onRequest: (method): JsonValue => {
+        if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
+          return {
+            vmServiceUri: `ws://127.0.0.1:40021/rawTok=/ws`,
+            isolateId: "isolates/1",
+          };
+        }
+        throw new Error(`Unexpected SDK method: ${method}`);
+      },
+    });
+
+    const pool = new FrontendServerPool(60_000);
+    onTestFinished(() => pool.dispose());
+
+    const result = await executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        code: "1 + 2",
+        deadlineMs: Date.now() + 10_000,
+      },
+      10_000,
+      new AbortController().signal,
+      {
+        flutter: {
+          cacheDir: join(dir, "cache"),
+          frontendPool: pool,
+          openAndroidTcpForward: async () => ({
+            host: "127.0.0.1",
+            port: rawVmServer.port,
+            close: async () => {
+              forwardClosed += 1;
+            },
+          }),
+          runAdb: async () => {
+            kernelExtracted += 1;
+            throw new Error("collaborative mode must not extract APK kernel_blob.bin");
+          },
+          env: { PATH: "" },
+          homeDir: dir,
+        },
+      },
+    );
+
+    expect(result).toEqual({ thread: "main", value: "dds-collab-ok" });
+    expect(rawVmServer.getStats().redirectedUpgradeCount).toBe(1);
+    expect(rawVmServer.getStats().totalConnections).toBe(0);
+    expect(rawVmServer.getStats().nonUpgradeWsRequests).toBe(0);
+    expect(ddsServer.getStats().wsPaths).toEqual(["/ddsTok=/ws"]);
+    expect(ddsServer.getStats().listenedStreams).toContain("Service");
+    expect(ddsServer.getStats().registeredServices).toEqual([]);
+    expect(kernelExtracted).toBe(0);
+    expect(forwardClosed).toBe(1);
+    await expect.poll(() => ddsServer.getStats().activeConnections).toBe(0);
+  });
+
+  it("falls back to standalone frontend_server when 302 Location already ends with /ws and Service stream has no compileExpression", async () => {
+    const dir = makeTempDir("muse-dds-standalone-");
+    const sdkRoot = createFakeFrontendServerSdk(join(dir, "flutter-sdk"), {
+      dartVersion: "3.13.5",
+      kernelFormat: 127,
+    });
+    const appBundle = join(dir, "Runner.app");
+    const assetsDir = join(appBundle, "Frameworks", "App.framework", "flutter_assets");
+    mkdirSync(assetsDir, { recursive: true });
+    writeFileSync(
+      join(assetsDir, "kernel_blob.bin"),
+      buildKernelComponent({
+        formatVersion: 127,
+        languageMajor: 3,
+        languageMinor: 11,
+        strings: ["package:demo_app/main.dart", "file:///app/demo_app/lib/main.dart"],
+      }),
+    );
+
+    let observedCompiledKernel: string | null = null;
+    const ddsServer = await startLocalVmServiceServer({
+      vmVersion: "3.13.5 (stable)",
+      initialServices: [{ service: "reloadSources", alias: "Other Tool" }],
+      onEvaluate: async (_params, compiled) => {
+        observedCompiledKernel = compiled;
+        return {
+          type: "@Instance",
+          kind: "String",
+          valueAsString: JSON.stringify({ value: "standalone-after-302" }),
+        };
+      },
+    });
+    const rawVmServer = await startLocalVmServiceServer({
+      vmVersion: "3.13.5 (stable)",
+      redirectTo: `http://127.0.0.1:${ddsServer.port}/ddsTok=/ws`,
+      onEvaluate: async () => {
+        throw new Error("should have redirected to DDS");
+      },
+    });
+
+    const harness = setupEvalHarness({
+      platform: "ios",
+      hasFlutterModule: true,
+      onRequest: (method): JsonValue => {
+        if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
+          return {
+            vmServiceUri: `ws://127.0.0.1:${rawVmServer.port}/rawTok=/ws`,
+            isolateId: "isolates/1",
+          };
+        }
+        throw new Error(`Unexpected SDK method: ${method}`);
+      },
+    });
+
+    const pool = new FrontendServerPool(60_000);
+    onTestFinished(() => pool.dispose());
+
+    const result = await executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        code: "1 + 2",
+        deadlineMs: Date.now() + 10_000,
+      },
+      10_000,
+      new AbortController().signal,
+      {
+        flutter: {
+          cacheDir: join(dir, "cache"),
+          frontendPool: pool,
+          getIosAppContainer: async () => appBundle,
+          env: { MUSE_FLUTTER_ROOT: sdkRoot },
+          homeDir: dir,
+        },
+      },
+    );
+
+    expect(result).toEqual({ thread: "main", value: "standalone-after-302" });
+    expect(ddsServer.getStats().wsPaths).toEqual(["/ddsTok=/ws"]);
+    expect(ddsServer.getStats().registeredServices).toEqual(["compileExpression"]);
+    expect(Buffer.from(observedCompiledKernel ?? "", "base64").toString("utf8")).toContain(
+      "COMPILED:",
+    );
+    await expect.poll(() => ddsServer.getStats().activeConnections).toBe(0);
+  });
+
+  it("enters collaborative mode on direct VM Service without 302 when ServiceRegistered already lists compileExpression", async () => {
+    const dir = makeTempDir("muse-direct-collab-");
+    const directServer = await startLocalVmServiceServer({
+      vmVersion: "3.13.5 (stable)",
+      initialServices: [{ service: "compileExpression", alias: "External IDE" }],
+      onEvaluate: async () => ({
+        type: "@Instance",
+        kind: "String",
+        valueAsString: JSON.stringify({ value: "direct-collab-ok" }),
+      }),
+    });
+
+    const harness = setupEvalHarness({
+      platform: "ios",
+      hasFlutterModule: true,
+      onRequest: (method): JsonValue => {
+        if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
+          return {
+            vmServiceUri: `ws://127.0.0.1:${directServer.port}/directTok=/ws`,
+            isolateId: "isolates/1",
+          };
+        }
+        throw new Error(`Unexpected SDK method: ${method}`);
+      },
+    });
+
+    const pool = new FrontendServerPool(60_000);
+    onTestFinished(() => pool.dispose());
+
+    const result = await executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        code: "1 + 2",
+        deadlineMs: Date.now() + 10_000,
+      },
+      10_000,
+      new AbortController().signal,
+      {
+        flutter: {
+          cacheDir: join(dir, "cache"),
+          frontendPool: pool,
+          getIosAppContainer: async () => {
+            throw new Error("collaborative mode must not resolve app container");
+          },
+          env: { PATH: "" },
+          homeDir: dir,
+        },
+      },
+    );
+
+    expect(result).toEqual({ thread: "main", value: "direct-collab-ok" });
+    expect(directServer.getStats().nonUpgradeWsRequests).toBe(0);
+    expect(directServer.getStats().wsPaths).toEqual(["/directTok=/ws", "/directTok=/ws"]);
+    expect(directServer.getStats().registeredServices).toEqual([]);
+    await expect.poll(() => directServer.getStats().activeConnections).toBe(0);
+  });
+
+  it("connects directly to host-side DDS on Android when Service.getInfo() already yields host DDS port", async () => {
+    const dir = makeTempDir("muse-android-host-dds-");
+    const hostDdsServer = await startLocalVmServiceServer({
+      vmVersion: "3.13.5 (stable)",
+      initialServices: [{ service: "compileExpression", alias: "Flutter Tools" }],
+      onEvaluate: async () => ({
+        type: "@Instance",
+        kind: "String",
+        valueAsString: JSON.stringify({ value: "android-host-dds-ok" }),
+      }),
+    });
+    // Simulate an ADB forward to a non-existent device port (immediately closes TCP sockets).
+    const refusedForwardServer = createServer((_req, res) => {
+      res.socket?.destroy();
+    });
+    refusedForwardServer.on("upgrade", (_req, socket) => {
+      socket.destroy();
+    });
+    await new Promise<void>((resolve) => refusedForwardServer.listen(0, "127.0.0.1", resolve));
+    onTestFinished(
+      () => new Promise<void>((resolve) => refusedForwardServer.close(() => resolve())),
+    );
+    const deadForwardPort = (refusedForwardServer.address() as AddressInfo).port;
+
+    let forwardClosed = 0;
+    const harness = setupEvalHarness({
+      platform: "android",
+      hasFlutterModule: true,
+      onRequest: (method): JsonValue => {
+        if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
+          return {
+            vmServiceUri: `ws://127.0.0.1:${hostDdsServer.port}/hostDdsTok=/ws`,
+            isolateId: "isolates/1",
+          };
+        }
+        throw new Error(`Unexpected SDK method: ${method}`);
+      },
+    });
+
+    const pool = new FrontendServerPool(60_000);
+    onTestFinished(() => pool.dispose());
+
+    const result = await executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        code: "1 + 2",
+        deadlineMs: Date.now() + 10_000,
+      },
+      10_000,
+      new AbortController().signal,
+      {
+        flutter: {
+          cacheDir: join(dir, "cache"),
+          frontendPool: pool,
+          openAndroidTcpForward: async () => ({
+            host: "127.0.0.1",
+            port: deadForwardPort,
+            close: async () => {
+              forwardClosed += 1;
+            },
+          }),
+          runAdb: async () => {
+            throw new Error("collaborative mode must not extract APK kernel_blob.bin");
+          },
+          env: { PATH: "" },
+          homeDir: dir,
+        },
+      },
+    );
+
+    expect(result).toEqual({ thread: "main", value: "android-host-dds-ok" });
+    expect(forwardClosed).toBe(1);
+    expect(hostDdsServer.getStats().wsPaths).toEqual(["/hostDdsTok=/ws", "/hostDdsTok=/ws"]);
+    expect(hostDdsServer.getStats().registeredServices).toEqual([]);
+    await expect.poll(() => hostDdsServer.getStats().activeConnections).toBe(0);
   });
 });

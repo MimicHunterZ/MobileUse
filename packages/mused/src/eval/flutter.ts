@@ -24,9 +24,12 @@ import { discoverFlutterSdk, parseVmDartVersion } from "./flutter-toolchain.ts";
 import {
   type CompileExpressionParams,
   type FrontendServerPool,
+  probeVmServiceWsUri,
   readFullVmString,
   resolveBridgeContext,
   resolveTargetLibrary,
+  type ServiceRegistrations,
+  subscribeServiceRegistrations,
   type VmIsolate,
   VmRpcError,
   VmServiceClient,
@@ -197,6 +200,7 @@ export async function executeFlutterEval(
 
   let forward: TcpForwardHandle | undefined;
   let client: VmServiceClient | undefined;
+  let services: ServiceRegistrations | undefined;
   let pinConsumed = false;
 
   try {
@@ -208,9 +212,9 @@ export async function executeFlutterEval(
       throw sessionClosedError(bound, "App changed before connecting to Dart VM Service");
     }
 
-    let wsUri: string;
+    let activeWsUri: string;
     if (app.hello.sdk.platform === "android") {
-      if (!host.openAndroidTcpForward || !host.runAdb) {
+      if (!host.openAndroidTcpForward) {
         throw new RpcProtocolError(
           "INTERNAL",
           "Android ADB transport is unavailable for Flutter eval",
@@ -218,18 +222,42 @@ export async function executeFlutterEval(
       }
       const devicePort = parseDevicePort(resolved.vmServiceUri);
       forward = await host.openAndroidTcpForward(app.deviceId, devicePort);
-      wsUri = rewriteWebSocketPort(resolved.vmServiceUri, forward.host, forward.port).localWsUri;
+      const forwardedWsUri = rewriteWebSocketPort(
+        resolved.vmServiceUri,
+        forward.host,
+        forward.port,
+      ).localWsUri;
+      const probed = await probeVmServiceWsUri(forwardedWsUri, sessionSignal);
+      if (probed.kind === "redirect") {
+        activeWsUri = probed.wsUri;
+        await forward.close();
+        forward = undefined;
+      } else if (probed.kind === "ready") {
+        activeWsUri = probed.wsUri;
+      } else {
+        // After flutter attach calls _yieldControlToDDS on Android, Dart's Service.getInfo()
+        // reports the host-side DDS URI directly, so the device port does not exist.
+        const hostWsUri = rewriteWebSocketPort(
+          resolved.vmServiceUri,
+          "127.0.0.1",
+          devicePort,
+        ).localWsUri;
+        const hostProbed = await probeVmServiceWsUri(hostWsUri, sessionSignal);
+        if (hostProbed.kind === "ready" || hostProbed.kind === "redirect") {
+          activeWsUri = hostProbed.wsUri;
+          await forward.close();
+          forward = undefined;
+        } else {
+          activeWsUri = forwardedWsUri;
+        }
+      }
     } else if (app.hello.sdk.platform === "ios") {
       // Re-check foreground right before touching the simulator VM Service port to avoid hanging a suspended isolate.
       requireForeground(app);
-      if (!host.getIosAppContainer) {
-        throw new RpcProtocolError(
-          "INTERNAL",
-          "iOS simulator backend is unavailable for Flutter eval",
-        );
-      }
       const devicePort = parseDevicePort(resolved.vmServiceUri);
-      wsUri = rewriteWebSocketPort(resolved.vmServiceUri, "127.0.0.1", devicePort).localWsUri;
+      const wsUri = rewriteWebSocketPort(resolved.vmServiceUri, "127.0.0.1", devicePort).localWsUri;
+      const probed = await probeVmServiceWsUri(wsUri, sessionSignal);
+      activeWsUri = probed.kind === "redirect" ? probed.wsUri : wsUri;
     } else {
       throw new RpcProtocolError(
         "UNSUPPORTED",
@@ -238,13 +266,14 @@ export async function executeFlutterEval(
     }
 
     let compileCallback: ((params: CompileExpressionParams) => Promise<string>) | undefined;
-    client = new VmServiceClient(wsUri, async (compileParams) => {
+    client = new VmServiceClient(activeWsUri, async (compileParams) => {
       if (!compileCallback) {
         throw new RpcProtocolError("INTERNAL", "Expression compiler not initialized");
       }
       return compileCallback(compileParams);
     });
     await client.connect(sessionSignal);
+    services = await subscribeServiceRegistrations(client, sessionSignal);
 
     const vm = await client.call<{ version?: string }>("getVM", {}, sessionSignal);
     const vmVersion = vm.version ?? "";
@@ -270,47 +299,63 @@ export async function executeFlutterEval(
     );
     const targetLib = resolveTargetLibrary(isolate, library, bridgeCtx.defaultLibraryUri);
 
-    const remainingForKernel = Math.max(1000, control.deadline - Date.now());
-    const kernel =
-      app.hello.sdk.platform === "android"
-        ? await extractAndroidKernelBlob({
-            adb: host.runAdb as AdbExecutor,
-            deviceId: app.deviceId,
-            appId: app.appId,
-            cacheRoot: host.cacheDir,
-            fallbackMajorMinor,
-            timeoutMs: remainingForKernel,
-            signal: sessionSignal,
-          })
-        : await resolveIosKernelBlob({
-            getAppContainer: host.getIosAppContainer as IosAppContainerResolver,
-            deviceId: app.deviceId,
-            appId: app.appId,
-            cacheRoot: host.cacheDir,
-            fallbackMajorMinor,
-            signal: sessionSignal,
-          });
+    if (!services.hasService("compileExpression")) {
+      const remainingForKernel = Math.max(1000, control.deadline - Date.now());
+      let kernel: Awaited<ReturnType<typeof extractAndroidKernelBlob>>;
+      if (app.hello.sdk.platform === "android") {
+        if (!host.runAdb) {
+          throw new RpcProtocolError(
+            "INTERNAL",
+            "Android ADB transport is unavailable for Flutter eval",
+          );
+        }
+        kernel = await extractAndroidKernelBlob({
+          adb: host.runAdb,
+          deviceId: app.deviceId,
+          appId: app.appId,
+          cacheRoot: host.cacheDir,
+          fallbackMajorMinor,
+          timeoutMs: remainingForKernel,
+          signal: sessionSignal,
+        });
+      } else {
+        if (!host.getIosAppContainer) {
+          throw new RpcProtocolError(
+            "INTERNAL",
+            "iOS simulator backend is unavailable for Flutter eval",
+          );
+        }
+        kernel = await resolveIosKernelBlob({
+          getAppContainer: host.getIosAppContainer,
+          deviceId: app.deviceId,
+          appId: app.appId,
+          cacheRoot: host.cacheDir,
+          fallbackMajorMinor,
+          signal: sessionSignal,
+        });
+      }
 
-    const sdk = discoverFlutterSdk(
-      { vmVersion, kernelFormat: kernel.formatVersion },
-      { env: host.env, homeDir: host.homeDir },
-    );
+      const sdk = discoverFlutterSdk(
+        { vmVersion, kernelFormat: kernel.formatVersion },
+        { env: host.env, homeDir: host.homeDir },
+      );
 
-    const poolKey = `${app.appId}:${kernel.fingerprint}:${sdk.sdkDir}`;
-    const frontend = host.frontendPool.acquire(
-      poolKey,
-      sdk,
-      kernel.kernelBlobPath,
-      kernel.packageConfigPath,
-    );
-    await frontend.ensureInitialized(isolate.rootLib.uri, sessionSignal);
-    compileCallback = (compileParams) => frontend.compileExpression(compileParams, sessionSignal);
+      const poolKey = `${app.appId}:${kernel.fingerprint}:${sdk.sdkDir}`;
+      const frontend = host.frontendPool.acquire(
+        poolKey,
+        sdk,
+        kernel.kernelBlobPath,
+        kernel.packageConfigPath,
+      );
+      await frontend.ensureInitialized(isolate.rootLib.uri, sessionSignal);
+      compileCallback = (compileParams) => frontend.compileExpression(compileParams, sessionSignal);
 
-    await client.call(
-      "registerService",
-      { service: "compileExpression", alias: "mobileuse" },
-      sessionSignal,
-    );
+      await client.call(
+        "registerService",
+        { service: "compileExpression", alias: "mobileuse" },
+        sessionSignal,
+      );
+    }
 
     const prepared = prepareDartSnippet(code, {
       pinId: resolved.pinId,
@@ -399,6 +444,7 @@ export async function executeFlutterEval(
     }
     return parsed;
   } finally {
+    services?.dispose();
     if (client) {
       await client.close();
     }

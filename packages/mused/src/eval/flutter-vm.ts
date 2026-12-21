@@ -1,6 +1,8 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -324,9 +326,130 @@ export class FrontendServerPool {
   }
 }
 
+const WS_CLIENT_CLOSE_FRAME = Buffer.from([0x88, 0x80, 0x00, 0x00, 0x00, 0x00]);
+
+export type VmWsProbeResult =
+  | { readonly kind: "ready"; readonly wsUri: string }
+  | { readonly kind: "redirect"; readonly wsUri: string }
+  | { readonly kind: "unreachable" };
+
+function normalizeRedirectWsUri(
+  location: string,
+  baseWsUri: string,
+  isSecure: boolean,
+): string | null {
+  let target: URL;
+  try {
+    const baseUrl = new URL(baseWsUri);
+    baseUrl.protocol = isSecure ? "https:" : "http:";
+    target = new URL(location, baseUrl);
+  } catch {
+    return null;
+  }
+  if (target.protocol === "http:") {
+    target.protocol = "ws:";
+  } else if (target.protocol === "https:") {
+    target.protocol = "wss:";
+  } else if (target.protocol !== "ws:" && target.protocol !== "wss:") {
+    return null;
+  }
+  if (!target.pathname.endsWith("/ws")) {
+    target.pathname = target.pathname.endsWith("/")
+      ? `${target.pathname}ws`
+      : `${target.pathname}/ws`;
+  }
+  return target.toString();
+}
+
+export async function probeVmServiceWsUri(
+  wsUri: string,
+  signal: AbortSignal,
+): Promise<VmWsProbeResult> {
+  signal.throwIfAborted();
+  let probeUrl: URL;
+  try {
+    probeUrl = new URL(wsUri);
+  } catch {
+    return { kind: "unreachable" };
+  }
+  const isSecure = probeUrl.protocol === "wss:";
+  if (!isSecure && probeUrl.protocol !== "ws:") {
+    return { kind: "unreachable" };
+  }
+
+  // Send a valid RFC 6455 Upgrade handshake: raw Dart vm-service crashes its service isolate
+  // with an uncaught WebSocketException if /ws receives a plain non-Upgrade HTTP GET.
+  return await new Promise<VmWsProbeResult>((resolve, reject) => {
+    const requestFn = isSecure ? httpsRequest : httpRequest;
+    const req = requestFn({
+      hostname: probeUrl.hostname,
+      port: probeUrl.port || (isSecure ? 443 : 80),
+      path: `${probeUrl.pathname}${probeUrl.search}`,
+      method: "GET",
+      headers: {
+        Connection: "Upgrade",
+        Upgrade: "websocket",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
+      },
+    });
+
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      fn();
+    };
+    const onAbort = () => {
+      req.destroy();
+      finish(() => reject(signal.reason));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    req.on("upgrade", (_res, socket) => {
+      try {
+        socket.end(WS_CLIENT_CLOSE_FRAME);
+      } catch {
+        socket.destroy();
+      }
+      finish(() => resolve({ kind: "ready", wsUri }));
+    });
+    req.on("response", (res) => {
+      const status = res.statusCode ?? 0;
+      const location = typeof res.headers.location === "string" ? res.headers.location : null;
+      res.resume();
+      const isRedirect =
+        status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
+      if (isRedirect && location) {
+        const redirected = normalizeRedirectWsUri(location, wsUri, isSecure);
+        if (redirected) {
+          finish(() => resolve({ kind: "redirect", wsUri: redirected }));
+          return;
+        }
+      }
+      finish(() => resolve({ kind: "unreachable" }));
+    });
+    req.on("error", () => {
+      finish(() => {
+        if (signal.aborted) {
+          reject(signal.reason);
+        } else {
+          resolve({ kind: "unreachable" });
+        }
+      });
+    });
+    req.end();
+  });
+}
+
 export class VmServiceClient {
   private ws: WebSocket | null = null;
   private nextId = 1;
+  private readonly streamListeners = new Map<
+    string,
+    Set<(event: Record<string, unknown>) => void>
+  >();
   private readonly pending = new Map<
     string,
     { resolve: (value: unknown) => void; reject: (error: unknown) => void; cleanup: () => void }
@@ -336,6 +459,24 @@ export class VmServiceClient {
     private readonly wsUrl: string,
     private readonly compileHandler?: (params: CompileExpressionParams) => Promise<string>,
   ) {}
+
+  public onStreamNotify(
+    streamId: string,
+    listener: (event: Record<string, unknown>) => void,
+  ): () => void {
+    let listeners = this.streamListeners.get(streamId);
+    if (!listeners) {
+      listeners = new Set();
+      this.streamListeners.set(streamId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) {
+        this.streamListeners.delete(streamId);
+      }
+    };
+  }
 
   public async connect(signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();
@@ -393,6 +534,20 @@ export class VmServiceClient {
         }
         if (typeof msg.method === "string" && msg.id !== undefined) {
           void this.handleIncoming(msg);
+          return;
+        }
+        if (msg.method === "streamNotify" && msg.id === undefined) {
+          const params = msg.params as
+            | { streamId?: unknown; event?: Record<string, unknown> }
+            | undefined;
+          if (typeof params?.streamId === "string" && params.event) {
+            const listeners = this.streamListeners.get(params.streamId);
+            if (listeners) {
+              for (const listener of listeners) {
+                listener(params.event);
+              }
+            }
+          }
           return;
         }
         if (msg.id !== undefined) {
@@ -510,6 +665,58 @@ export class VmServiceClient {
       }),
     );
   }
+}
+
+export interface ServiceRegistrations {
+  hasService(service: string): boolean;
+  dispose(): void;
+}
+
+export async function subscribeServiceRegistrations(
+  client: VmServiceClient,
+  signal: AbortSignal,
+): Promise<ServiceRegistrations> {
+  const registered = new Map<string, Set<string>>();
+  const unsubscribe = client.onStreamNotify("Service", (event) => {
+    const kind = typeof event.kind === "string" ? event.kind : "";
+    const service = typeof event.service === "string" ? event.service : "";
+    if (!service) return;
+    const key =
+      typeof event.method === "string"
+        ? event.method
+        : typeof event.alias === "string"
+          ? event.alias
+          : "";
+    if (kind === "ServiceRegistered") {
+      let providers = registered.get(service);
+      if (!providers) {
+        providers = new Set();
+        registered.set(service, providers);
+      }
+      providers.add(key);
+    } else if (kind === "ServiceUnregistered") {
+      const providers = registered.get(service);
+      if (!providers) return;
+      providers.delete(key);
+      if (providers.size === 0) {
+        registered.delete(service);
+      }
+    }
+  });
+
+  try {
+    await client.call("streamListen", { streamId: "Service" }, signal);
+  } catch (err) {
+    if (!(err instanceof VmRpcError && err.code === 103)) {
+      unsubscribe();
+      throw err;
+    }
+  }
+
+  return {
+    hasService: (service: string) => (registered.get(service)?.size ?? 0) > 0,
+    dispose: unsubscribe,
+  };
 }
 
 interface VmLibraryRef {
