@@ -22,6 +22,12 @@ const execFileAsync = promisify(execFile);
 
 const KERNEL_MAGIC = 0x90abcdef;
 const KERNEL_BLOB_APK_ENTRY = "assets/flutter_assets/kernel_blob.bin";
+const KERNEL_BLOB_IOS_RELATIVE = join(
+  "Frameworks",
+  "App.framework",
+  "flutter_assets",
+  "kernel_blob.bin",
+);
 
 export interface KernelHeader {
   magic: number;
@@ -45,6 +51,12 @@ export type AdbExecutor = (
   timeoutMs: number,
   signal?: AbortSignal,
 ) => Promise<{ stdout: string; stderr: string }>;
+
+export type IosAppContainerResolver = (
+  udid: string,
+  bundleId: string,
+  signal?: AbortSignal,
+) => Promise<string>;
 
 export function readKernelHeader(filePath: string): KernelHeader {
   let fd: number;
@@ -331,4 +343,63 @@ export async function extractAndroidKernelBlob(options: {
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
+}
+
+export async function resolveIosKernelBlob(options: {
+  getAppContainer: IosAppContainerResolver;
+  deviceId: string;
+  appId: string;
+  cacheRoot: string;
+  fallbackMajorMinor: string;
+  signal: AbortSignal;
+}): Promise<CachedKernelArtifact> {
+  const { getAppContainer, deviceId, appId, cacheRoot, fallbackMajorMinor, signal } = options;
+  signal.throwIfAborted();
+  let appContainer: string;
+  try {
+    appContainer = (await getAppContainer(deviceId, appId, signal)).trim();
+  } catch (error) {
+    signal.throwIfAborted();
+    throw new RpcProtocolError(
+      "NOT_FOUND",
+      `Cannot locate installed iOS app container for ${appId}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (!appContainer) {
+    throw new RpcProtocolError(
+      "NOT_FOUND",
+      `Cannot locate installed iOS app container for ${appId}`,
+    );
+  }
+
+  const kernelBlobPath = join(appContainer, KERNEL_BLOB_IOS_RELATIVE);
+  if (!existsSync(kernelBlobPath)) {
+    throw new RpcProtocolError(
+      "UNSUPPORTED",
+      `Installed iOS app ${appId} does not contain ${KERNEL_BLOB_IOS_RELATIVE} (Debug build required)`,
+    );
+  }
+  const st = statSync(kernelBlobPath);
+  if (st.size <= 0) {
+    throw new RpcProtocolError(
+      "UNSUPPORTED",
+      `Installed iOS app ${appId} has an empty ${KERNEL_BLOB_IOS_RELATIVE} (Debug build required)`,
+    );
+  }
+
+  const header = readKernelHeader(kernelBlobPath);
+  const fingerprint = createHash("sha256")
+    .update(`${kernelBlobPath}|${st.size}:${Math.trunc(st.mtimeMs)}`)
+    .digest("hex")
+    .slice(0, 24);
+  const entryDir = join(cacheRoot, sanitizeKey(appId), fingerprint);
+  mkdirSync(entryDir, { recursive: true, mode: 0o700 });
+  const packageConfigPath = join(entryDir, "package_config.json");
+  ensurePackageConfig(kernelBlobPath, packageConfigPath, fallbackMajorMinor);
+  return {
+    kernelBlobPath,
+    packageConfigPath,
+    fingerprint,
+    formatVersion: header.formatVersion,
+  };
 }

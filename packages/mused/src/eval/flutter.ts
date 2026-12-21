@@ -11,10 +11,15 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import type { TcpForwardHandle } from "../discovery/adb-forwards.ts";
-import type { ConnectedApp } from "../session/registry.ts";
+import { type ConnectedApp, requireForeground } from "../session/registry.ts";
 import { type EvalControl, sessionClosedError, throwIfEvalSessionClosed } from "./control.ts";
 import { prepareDartSnippet } from "./dart.ts";
-import { type AdbExecutor, extractAndroidKernelBlob } from "./flutter-kernel.ts";
+import {
+  type AdbExecutor,
+  extractAndroidKernelBlob,
+  type IosAppContainerResolver,
+  resolveIosKernelBlob,
+} from "./flutter-kernel.ts";
 import { discoverFlutterSdk, parseVmDartVersion } from "./flutter-toolchain.ts";
 import {
   type CompileExpressionParams,
@@ -34,6 +39,7 @@ export interface FlutterEvalHost {
   frontendPool: FrontendServerPool;
   openAndroidTcpForward?: (deviceId: string, remotePort: number) => Promise<TcpForwardHandle>;
   runAdb?: AdbExecutor;
+  getIosAppContainer?: IosAppContainerResolver;
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
 }
@@ -128,6 +134,7 @@ async function resolveFlutterTarget(
 
 async function releaseFlutterPin(app: ConnectedApp, pinId: string | undefined): Promise<void> {
   if (!pinId || app.connection.isClosed) return;
+  if (app.hello.sdk.platform === "ios" && !app.foreground) return;
   try {
     const res = await app.connection.request(
       SdkMethod.RUNTIME_FLUTTER_RELEASE,
@@ -181,6 +188,9 @@ export async function executeFlutterEval(
 
   // Validate syntax / reject top-level import upfront before touching the target process.
   prepareDartSnippet(code);
+  if (app.hello.sdk.platform === "ios") {
+    requireForeground(app);
+  }
 
   const session = sessionIdFor(app.connection);
   const resolved = await resolveFlutterTarget(app, target, session, control, sessionSignal);
@@ -198,7 +208,7 @@ export async function executeFlutterEval(
       throw sessionClosedError(bound, "App changed before connecting to Dart VM Service");
     }
 
-    let wsUri = resolved.vmServiceUri;
+    let wsUri: string;
     if (app.hello.sdk.platform === "android") {
       if (!host.openAndroidTcpForward || !host.runAdb) {
         throw new RpcProtocolError(
@@ -209,8 +219,22 @@ export async function executeFlutterEval(
       const devicePort = parseDevicePort(resolved.vmServiceUri);
       forward = await host.openAndroidTcpForward(app.deviceId, devicePort);
       wsUri = rewriteWebSocketPort(resolved.vmServiceUri, forward.host, forward.port).localWsUri;
+    } else if (app.hello.sdk.platform === "ios") {
+      // Re-check foreground right before touching the simulator VM Service port to avoid hanging a suspended isolate.
+      requireForeground(app);
+      if (!host.getIosAppContainer) {
+        throw new RpcProtocolError(
+          "INTERNAL",
+          "iOS simulator backend is unavailable for Flutter eval",
+        );
+      }
+      const devicePort = parseDevicePort(resolved.vmServiceUri);
+      wsUri = rewriteWebSocketPort(resolved.vmServiceUri, "127.0.0.1", devicePort).localWsUri;
     } else {
-      throw new RpcProtocolError("UNSUPPORTED", "iOS Flutter eval is not wired in this build");
+      throw new RpcProtocolError(
+        "UNSUPPORTED",
+        `Unsupported Flutter eval host platform: ${app.hello.sdk.platform}`,
+      );
     }
 
     let compileCallback: ((params: CompileExpressionParams) => Promise<string>) | undefined;
@@ -247,15 +271,25 @@ export async function executeFlutterEval(
     const targetLib = resolveTargetLibrary(isolate, library, bridgeCtx.defaultLibraryUri);
 
     const remainingForKernel = Math.max(1000, control.deadline - Date.now());
-    const kernel = await extractAndroidKernelBlob({
-      adb: host.runAdb,
-      deviceId: app.deviceId,
-      appId: app.appId,
-      cacheRoot: host.cacheDir,
-      fallbackMajorMinor,
-      timeoutMs: remainingForKernel,
-      signal: sessionSignal,
-    });
+    const kernel =
+      app.hello.sdk.platform === "android"
+        ? await extractAndroidKernelBlob({
+            adb: host.runAdb as AdbExecutor,
+            deviceId: app.deviceId,
+            appId: app.appId,
+            cacheRoot: host.cacheDir,
+            fallbackMajorMinor,
+            timeoutMs: remainingForKernel,
+            signal: sessionSignal,
+          })
+        : await resolveIosKernelBlob({
+            getAppContainer: host.getIosAppContainer as IosAppContainerResolver,
+            deviceId: app.deviceId,
+            appId: app.appId,
+            cacheRoot: host.cacheDir,
+            fallbackMajorMinor,
+            signal: sessionSignal,
+          });
 
     const sdk = discoverFlutterSdk(
       { vmVersion, kernelFormat: kernel.formatVersion },

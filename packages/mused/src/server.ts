@@ -105,6 +105,7 @@ export class MusedServer {
       frontendPool: new FrontendServerPool(),
       openAndroidTcpForward: backend.openTcpForward?.bind(backend),
       runAdb: backend.runAdb?.bind(backend),
+      getIosAppContainer: simulators?.getAppContainer.bind(simulators),
     };
     this.onStopRequested = options.onStopRequested;
   }

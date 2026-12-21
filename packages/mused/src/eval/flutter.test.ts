@@ -33,7 +33,11 @@ import { AppLink } from "../session/app-link.ts";
 import { Registry } from "../session/registry.ts";
 import { prepareDartSnippet } from "./dart.ts";
 import { executeEval } from "./execute.ts";
-import { readKernelHeader, synthesizePackageConfig } from "./flutter-kernel.ts";
+import {
+  readKernelHeader,
+  resolveIosKernelBlob,
+  synthesizePackageConfig,
+} from "./flutter-kernel.ts";
 import { discoverFlutterSdk, parseVmDartVersion } from "./flutter-toolchain.ts";
 import { FrontendServerPool } from "./flutter-vm.ts";
 
@@ -997,7 +1001,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     const flutterAndroid = setupEvalHarness({
       platform: "android",
       hasFlutterModule: true,
-      onRequest: (method) => {
+      onRequest: (method): JsonValue => {
         if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
           throw new RpcProtocolError(
             "NOT_FOUND",
@@ -1816,5 +1820,332 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
       data: { execution: "unknown" },
     });
     expect(releasedPins).toEqual(["pin_stateful", "pin_stateful", "pin_stateful", "pin_stateful"]);
+  });
+});
+
+describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, foreground hard-block, and cross-platform suffix checks", () => {
+  it("resolves iOS simulator kernel_blob.bin in place without copying and rejects missing debug assets", async () => {
+    const dir = makeTempDir("muse-ios-kernel-");
+    const appBundle = join(dir, "Runner.app");
+    const assetsDir = join(appBundle, "Frameworks", "App.framework", "flutter_assets");
+    mkdirSync(assetsDir, { recursive: true });
+    const inPlaceBlob = join(assetsDir, "kernel_blob.bin");
+    const comp = buildKernelComponent({
+      formatVersion: 127,
+      languageMajor: 3,
+      languageMinor: 11,
+      strings: ["package:ios_demo/main.dart", "file:///src/ios_demo/lib/main.dart"],
+    });
+    writeFileSync(inPlaceBlob, comp);
+
+    const cacheRoot = join(dir, "cache");
+    const resolved = await resolveIosKernelBlob({
+      getAppContainer: async () => appBundle,
+      deviceId: "SIM-UDID-1",
+      appId: "dev.mobileuse.iosDemo",
+      cacheRoot,
+      fallbackMajorMinor: "3.0",
+      signal: new AbortController().signal,
+    });
+    expect(resolved.kernelBlobPath).toBe(inPlaceBlob);
+    expect(resolved.formatVersion).toBe(127);
+    expect(existsSync(resolved.packageConfigPath)).toBe(true);
+    expect(
+      existsSync(join(cacheRoot, "dev.mobileuse.iosDemo", resolved.fingerprint, "kernel_blob.bin")),
+    ).toBe(false);
+
+    const pkgConfig = JSON.parse(readFileSync(resolved.packageConfigPath, "utf8")) as {
+      packages: Array<{ name: string; languageVersion: string }>;
+    };
+    expect(pkgConfig.packages).toContainEqual(
+      expect.objectContaining({ name: "ios_demo", languageVersion: "3.11" }),
+    );
+
+    const releaseBundle = join(dir, "ReleaseRunner.app");
+    mkdirSync(releaseBundle, { recursive: true });
+    await expect(
+      resolveIosKernelBlob({
+        getAppContainer: async () => releaseBundle,
+        deviceId: "SIM-UDID-1",
+        appId: "dev.mobileuse.iosRelease",
+        cacheRoot,
+        fallbackMajorMinor: "3.0",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ code: "UNSUPPORTED" });
+
+    await expect(
+      resolveIosKernelBlob({
+        getAppContainer: async () => {
+          throw new Error("No such app");
+        },
+        deviceId: "SIM-UDID-1",
+        appId: "dev.mobileuse.missing",
+        cacheRoot,
+        fallbackMajorMinor: "3.0",
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("enforces iOS foreground hard-block before flutterResolve or VM Service, connects directly to 127.0.0.1, and validates .kt/.swift/.dart suffixes", async () => {
+    const dir = makeTempDir("muse-ios-flutter-e2e-");
+    const sdkRoot = createFakeFrontendServerSdk(join(dir, "flutter-sdk"), {
+      dartVersion: "3.13.5",
+      kernelFormat: 127,
+    });
+    const appBundle = join(dir, "Runner.app");
+    const assetsDir = join(appBundle, "Frameworks", "App.framework", "flutter_assets");
+    mkdirSync(assetsDir, { recursive: true });
+    const inPlaceBlob = join(assetsDir, "kernel_blob.bin");
+    writeFileSync(
+      inPlaceBlob,
+      buildKernelComponent({
+        formatVersion: 127,
+        languageMajor: 3,
+        languageMinor: 11,
+        strings: ["package:demo_app/main.dart", "file:///app/demo_app/lib/main.dart"],
+      }),
+    );
+
+    const vm = await startLocalVmServiceServer({
+      vmVersion: "3.13.5 (stable)",
+      onEvaluate: async () => ({
+        type: "@Instance",
+        kind: "String",
+        valueAsString: JSON.stringify({ value: "ios-dart-ok" }),
+      }),
+    });
+
+    let flutterResolveCalls = 0;
+    let flutterReleaseCalls = 0;
+    let nativeResolveCalls = 0;
+    let dropForegroundDuringResolve = false;
+
+    const harness = setupEvalHarness({
+      platform: "ios",
+      hasFlutterModule: true,
+      onRequest: (method): JsonValue => {
+        if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
+          flutterResolveCalls += 1;
+          if (dropForegroundDuringResolve) {
+            harness.registry.resolveApp(harness.deviceId).foreground = false;
+            return {
+              vmServiceUri: `ws://127.0.0.1:${vm.port}/tok=/ws`,
+              isolateId: "isolates/1",
+              pinId: "pin_bg_race",
+            };
+          }
+          return {
+            vmServiceUri: `ws://127.0.0.1:${vm.port}/tok=/ws`,
+            isolateId: "isolates/1",
+          };
+        }
+        if (method === SdkMethod.RUNTIME_FLUTTER_RELEASE) {
+          flutterReleaseCalls += 1;
+          return { released: true };
+        }
+        if (method === SdkMethod.RUNTIME_RESOLVE) {
+          nativeResolveCalls += 1;
+          throw new RpcProtocolError("UNSUPPORTED", "stop-at-native-resolve");
+        }
+        throw new Error(`Unexpected SDK method: ${method}`);
+      },
+    });
+
+    const pool = new FrontendServerPool(60_000);
+    onTestFinished(() => pool.dispose());
+    const flutterHost = {
+      cacheDir: join(dir, "cache"),
+      frontendPool: pool,
+      getIosAppContainer: async () => appBundle,
+      env: { MUSE_FLUTTER_ROOT: sdkRoot },
+      homeDir: dir,
+    };
+
+    // 1. Backgrounded iOS Flutter app must fail immediately with APP_NOT_FOREGROUND before flutterResolve or VM Service.
+    harness.registry.resolveApp(harness.deviceId).foreground = false;
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          code: "1 + 1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "APP_NOT_FOREGROUND", data: { execution: "not_started" } });
+    expect(flutterResolveCalls).toBe(0);
+    expect(vm.getStats().totalConnections).toBe(0);
+
+    // 2. Foreground iOS Flutter app connects directly to 127.0.0.1 (no ADB forward) and evaluates via in-place kernel_blob.bin.
+    harness.registry.resolveApp(harness.deviceId).foreground = true;
+    const ok = await executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        code: "1 + 1",
+        deadlineMs: Date.now() + 10_000,
+      },
+      10_000,
+      new AbortController().signal,
+      { flutter: flutterHost },
+    );
+    expect(ok).toEqual({ thread: "main", value: "ios-dart-ok" });
+    expect(flutterResolveCalls).toBe(1);
+    expect(vm.getStats().totalConnections).toBe(1);
+    await expect.poll(() => vm.getStats().activeConnections).toBe(0);
+
+    // 3. If app moves to background during flutterResolve, abort before touching VM Service port and do not hang on release.
+    dropForegroundDuringResolve = true;
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          target: "obj_0123456789abcdef0123456789abcdef",
+          runtime: "flutter",
+          code: "self",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "APP_NOT_FOREGROUND", data: { execution: "not_started" } });
+    expect(vm.getStats().totalConnections).toBe(1);
+    expect(flutterReleaseCalls).toBe(0);
+    dropForegroundDuringResolve = false;
+    harness.registry.resolveApp(harness.deviceId).foreground = true;
+
+    // 4. Cross-platform suffix checks on iOS Flutter app: .kt rejected, .swift routes to native, .dart routes to Flutter.
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          file: "probe.kt",
+          code: "1 + 1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
+
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          file: "probe.swift",
+          runtime: "flutter",
+          code: "1 + 1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
+
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          file: "probe.dart",
+          runtime: "native",
+          code: "1 + 1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
+
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          file: "probe.swift",
+          code: "1 + 1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+        { flutter: flutterHost },
+      ),
+    ).rejects.toMatchObject({ code: "UNSUPPORTED", message: "stop-at-native-resolve" });
+    expect(nativeResolveCalls).toBe(1);
+
+    const dartFileRes = await executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        file: "probe.dart",
+        code: "1 + 1",
+        deadlineMs: Date.now() + 10_000,
+      },
+      10_000,
+      new AbortController().signal,
+      { flutter: flutterHost },
+    );
+    expect(dartFileRes).toEqual({ thread: "main", value: "ios-dart-ok" });
+
+    // 5. Pure native iOS app rejects .dart with UNSUPPORTED.
+    const pureIos = setupEvalHarness({
+      platform: "ios",
+      hasFlutterModule: false,
+      onRequest: () => {
+        throw new Error("should not reach SDK");
+      },
+    });
+    await expect(
+      executeEval(
+        pureIos.locks,
+        pureIos.registry,
+        pureIos.link,
+        {
+          lock: pureIos.lockId,
+          device: pureIos.deviceId,
+          file: "probe.dart",
+          code: "1 + 1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ code: "UNSUPPORTED", data: { execution: "not_started" } });
   });
 });

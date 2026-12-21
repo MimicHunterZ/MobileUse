@@ -60,6 +60,19 @@ export class SimctlBackend {
     return pending;
   }
 
+  public async getAppContainer(
+    udid: string,
+    bundleId: string,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    const { stdout } = await execFileAsync(
+      "xcrun",
+      ["simctl", "get_app_container", udid, bundleId, "app"],
+      { signal },
+    );
+    return stdout.trim();
+  }
+
   public async listDevices(): Promise<DiscoveredDevice[]> {
     try {
       const { stdout } = await execFileAsync("xcrun", ["simctl", "list", "--json"], {
