@@ -54,7 +54,7 @@ iOS 27.0、27.1 真机 SDK 镜像的 [SwiftUI](https://github.com/xybp888/iOS-SD
 
 ### 注册表与错误
 
-[SimulatorSession](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift#L317) 每次延续上一份有效注册表，验证目标后释放当次观察结果。取消、失败、迟到请求不得推进绑定。两版原型都保留了原注册表。现行缺证据为 `NOT_HITTABLE`、候选冲突为 `AMBIGUOUS`、已释放或不属于该会话为 `STALE_REF`。宿主仍在但旧属性无法复核时，16.0 原型拒绝旧号并返回 `NOT_HITTABLE`。弱属性失效本身不能证明外层控件已销毁。
+[SimulatorSession](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift) 每次延续上一份有效注册表，验证目标后释放当次观察结果。取消、失败、迟到请求不得推进绑定。两版原型都保留了原注册表。现行缺证据为 `NOT_HITTABLE`、候选冲突为 `AMBIGUOUS`、已释放或不属于该会话为 `STALE_REF`。宿主仍在但旧属性无法复核时，16.0 原型拒绝旧号并返回 `NOT_HITTABLE`。弱属性失效本身不能证明外层控件已销毁。
 
 [NodeRegistryTests](../../sdk/ios/Tests/MobileUseCoreTests/NodeRegistryTests.swift) 覆盖跨宿主独立编号、原候选冲突后恢复、临时号持续拒绝及证据失效。原型对存活宿主下的历史弱属性键缺少回收策略，正式实现见[实时节点查询](../architecture/live-node-queries.md#2-让手势读取当前几何)。
 

@@ -16,7 +16,7 @@ Android SDK 在采集 UI 快照时需要并发请求多个 Flutter 引擎、按�
 1. **会话与请求作用域**：`LocalSocketTransport` 的 `acceptLoop` 与 `ActiveSession.runLoop` 继续使用专用阻塞 I/O daemon 线程；每个 `ActiveSession` 持有独立的 `RpcSession`（内含 `CoroutineScope(SupervisorJob() + Dispatchers.Default)` 与会话专属的 `requestId -> Job` 映射）。单个 `RpcRequest` 启动为该作用域下的子 `Job`，会话关闭时取消整个作用域，单个 RPC 失败不影响同会话其他 RPC，跨会话抢占时同名 `requestId` 互不干扰。
 2. **超时与取消**：`RpcRouter` 以 `withTimeout(timeoutMs)` 包裹模块执行并统一映射超时与错误码；收到 `RpcCancel` 时由当前 `RpcSession` 取消对应 `Job`。移除 `RequestCancellation` 与 `MainThread` 的 25 ms 轮询。同步遍历与流式编码通过 `currentCoroutineContext().ensureActive()`（或活跃判定闭包）协作检查取消。
 3. **SPI 形态**：
-   - 内置 `MobileUseModule`（`sealed class`）的 `internal` 分发方法 `handle` 与 `handleStream` 改为 `suspend fun`，移除 `RequestCancellation` 参数。
+   - 原内置 `MobileUseModule`（`sealed class`）的 `internal` 分发方法 `handle` 与 `handleStream` 改为 `suspend fun`，移除 `RequestCancellation` 参数（后续按 [ADR 0020](0020-protocol-module-boundaries.md) 拆层为 `mobileuse-core` 的强类型 `suspend` 服务接口 `UiService` / `EvalService` 与 `mobileuse-transport` 内部生成的 `GeneratedDispatcher`，协程会话、取消与超时生命周期保持不变）。
    - `NodeProvider.snapshot` 保持主线程同步调用；`SnapshotContext` 提供 `defer` 与 `deferReply` 异步回填接口，与 iOS 端 [NodeSpi.swift](../../sdk/ios/Sources/MobileUseCore/NodeSpi.swift) 保持对称。
    - 公开 SPI 签名仅使用 Kotlin 语言级 `suspend` 函数类型，不暴露 `kotlinx.coroutines.*` 类型（如 `Deferred`、`CoroutineScope`）。
 4. **分批回填与失败传播**：`UiModule` 保留现有分批回填模型。每批在 `coroutineScope` 内以 `async` 启动任务并通过 `awaitAll()` 等待，任一子任务失败立即取消同批其他任务；全部成功后在 `Dispatchers.Main.immediate` 按登记顺序合并。迟到的 `MethodChannel` 回包在进入 `Dispatchers.Default` 解码前检查取消并丢弃。

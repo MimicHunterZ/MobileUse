@@ -1,5 +1,5 @@
 import { Type } from "@sinclair/typebox";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   FLUTTER_CHANNEL_SCHEMAS,
   FlutterChannel,
@@ -10,8 +10,9 @@ import {
 import { emitDart } from "./emit-dart.ts";
 import { emitKotlinFlutterBridge, emitKotlinProtocol, emitKotlinTransport } from "./emit-kotlin.ts";
 import { emitSwiftFlutterBridge, emitSwiftProtocol, emitSwiftTransport } from "./emit-swift.ts";
-import { buildIR } from "./ir.ts";
+import { buildIR, type TypeDef } from "./ir.ts";
 import { buildGenerationPlan } from "./plan.ts";
+import { buildStreamContext } from "./stream.ts";
 
 const sample = Type.Object(
   {
@@ -320,4 +321,67 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
   expect(dart).not.toMatch(/\bencodeSnapshot\b/);
   expect(dart).not.toContain("MethodChannel channel,");
   expect(dart).not.toContain("@visibleForTesting");
+});
+
+describe("buildStreamContext", () => {
+  it("throws when a shapeUnion is reachable from stream roots", () => {
+    const defs: TypeDef[] = [
+      {
+        kind: "object",
+        name: "Root",
+        fields: [{ name: "u", type: { kind: "ref", name: "U" }, required: true, nullable: false }],
+      },
+      {
+        kind: "shapeUnion",
+        name: "U",
+        variants: [{ memberName: "A", requiredKeys: ["a"], forbiddenKeys: [] }],
+      },
+    ];
+    expect(() => buildStreamContext(defs, ["Root"])).toThrow(/shapeUnion/);
+  });
+
+  it("throws when a self-recursive object lacks an always-present leading field", () => {
+    const defs: TypeDef[] = [
+      {
+        kind: "object",
+        name: "Node",
+        fields: [
+          { name: "label", type: { kind: "string" }, required: false, nullable: false },
+          {
+            name: "children",
+            type: { kind: "array", item: { kind: "ref", name: "Node" } },
+            required: false,
+            nullable: false,
+          },
+        ],
+      },
+    ];
+    expect(() => buildStreamContext(defs, ["Node"])).toThrow(/always-present/);
+  });
+
+  it("throws when a self-recursive object is referenced directly as a non-array field", () => {
+    const defs: TypeDef[] = [
+      {
+        kind: "object",
+        name: "Root",
+        fields: [
+          { name: "node", type: { kind: "ref", name: "Node" }, required: true, nullable: false },
+        ],
+      },
+      {
+        kind: "object",
+        name: "Node",
+        fields: [
+          { name: "id", type: { kind: "int" }, required: true, nullable: false },
+          {
+            name: "children",
+            type: { kind: "array", item: { kind: "ref", name: "Node" } },
+            required: false,
+            nullable: false,
+          },
+        ],
+      },
+    ];
+    expect(() => buildStreamContext(defs, ["Root"])).toThrow(/referenced as an array/);
+  });
 });

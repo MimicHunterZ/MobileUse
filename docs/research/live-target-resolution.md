@@ -146,7 +146,7 @@ MobileUse `d6abfcb`，Flutter 3.47.6（`5fc346839b5`），Dart 3.13.5。临时�
 
 在 `d6abfcb` 上，`tree @ref` 展开已有快照，`find` 仅在缺少有效快照时采集，引用手势使用快照几何，`locate` 向 SDK 查询采集时保存的标记。
 
-按[现行查询规则](../architecture/live-node-queries.md)，`tree @ref` 和 `find` 每次都重新采集，引用手势按当前几何选点。iOS [处理 `ui.locate`](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift#L188-L206) 时复核原节点。SwiftUI 的 `resolution=snapshot` 表示使用本次复核时取得的[源码标记](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift#L732-L746)。确认原节点但缺少标记时返回 `unavailable`。
+按[现行查询规则](../architecture/live-node-queries.md)，`tree @ref` 和 `find` 每次都重新采集，引用手势按当前几何选点。iOS [处理 `ui.locate`](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift) 时复核原节点。SwiftUI 的 `resolution=snapshot` 表示使用本次复核时取得的[源码标记](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift#L732-L746)。确认原节点但缺少标记时返回 `unavailable`。
 
 `SWIFTUI_VIEW_DEBUG` 按属性位选择记录内容。本机 `SwiftUICore.swiftinterface` 第 14615–14648 行给出位序。基线 `+load` 默认 63，[接入后的默认值](../../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m)为 511，保留宿主已有值。63 开启类型、值、变换、位置、尺寸、环境，511 再请求 `phase`、`layoutComputer`、`displayList`。本轮 16.0 分别有 34、1、57 条记录带这三项，26.5 为 32、34、0。绘制项编号及布局对象由实验从这些字段提取。
 

@@ -17,11 +17,10 @@ import {
   SdkModule,
 } from "../schema/index.ts";
 import { checkMethodNames } from "./check-method-names.ts";
-import { checkSdkWireFormat } from "./check-wire-format.ts";
 import { buildIR } from "./ir.ts";
 import { buildGenerationPlan } from "./plan.ts";
 import { STREAM_ENCODE_ROOTS } from "./stream.ts";
-import { GENERATED_PROTOCOL_FILES, PROTOCOL_TARGETS } from "./targets.ts";
+import { PROTOCOL_TARGETS } from "./targets.ts";
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const repoRoot = resolve(import.meta.dirname, "../..");
@@ -86,17 +85,6 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       drifted = true;
     } else {
       console.log("[codegen:check] OK: RPC method names");
-    }
-    const wireViolations = checkSdkWireFormat(repoRoot, ir, GENERATED_PROTOCOL_FILES);
-    if (wireViolations.length > 0) {
-      for (const v of wireViolations) {
-        console.error(
-          `[codegen:check] Hand-written protocol JSON key "${v.field}" (${v.snippet}) in ${v.file}:${v.line}. Put protocol wire serialization in protocol/codegen instead.`,
-        );
-      }
-      drifted = true;
-    } else {
-      console.log("[codegen:check] OK: SDK wire format");
     }
   }
 

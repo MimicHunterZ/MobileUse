@@ -8,7 +8,7 @@
 
 | 归属 | 职责 |
 |---|---|
-| [Android 会话](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/RpcRouter.kt)、[iOS 会话](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift) | 以连接为单位保存原对象弱引用或可复核的虚拟节点句柄。同一目标可反查原编号。采集请求仍有独立标识，用于取消和拒绝迟到响应，刷新不清空会话绑定 |
+| [Android 会话](../../sdk/android/mobileuse-transport/src/main/kotlin/io/github/mimichunterz/mobileuse/transport/RpcRouter.kt)、[iOS 会话](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift) | 以连接为单位保存原对象弱引用或可复核的虚拟节点句柄。同一目标可反查原编号。采集请求仍有独立标识，用于取消和拒绝迟到响应，刷新不清空会话绑定 |
 | `mused` | 按应用和 SDK 连接维护节点与 `@ref` 的双向映射，沿用正安全整数。页面根、遮挡者、子树和搜索结果里的同一节点使用同号。验证完成后一起发布新增绑定，失败不推进编号、不覆盖已发布绑定 |
 | [SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts) | 保存完整界面记录及差异基线。历史文件中的编号只说明采集时的目标。清理文件不影响存活的会话引用 |
 | [命令结果](../../protocol/schema/daemon.ts) | 分清原目标、实际发送位置与操作后的界面记录。局部结果只在确有对应完整记录时附上快照信息，不借用旧快照编号或路径 |

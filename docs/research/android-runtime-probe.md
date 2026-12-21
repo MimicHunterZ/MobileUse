@@ -8,7 +8,7 @@
 
 2026-12-19，SDK 基线 `73ac615`。JDK 21、Gradle 8.14、AGP 8.11.1、Kotlin 2.1.20、Build Tools 36.0.0，宿主 minSdk 26、compileSdk 和 targetSdk 35。每台模拟器只安装一次样例 APK，后续查询期间进程号保持不变。
 
-1. 独立 Debug 应用接入当前 SDK。实验模块通过 [MobileUseContext](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/RpcRouter.kt) 取得与 UI 采集共用的 [NodeRegistry](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeRegistry.kt)。页面有一个显示 Pending 的 TextView，业务单例持有三条消息和私有重试计数。
+1. 独立 Debug 应用接入当前 SDK。实验模块通过 [MobileUseContext](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/Services.kt) 取得与 UI 采集共用的 [NodeRegistry](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeRegistry.kt)。页面有一个显示 Pending 的 TextView，业务单例持有三条消息和私有重试计数。
 2. 启动应用后，开发机将入口为 `execute(Application, Any?)` 的 Kotlin 文件单独编译为 JAR。用 [D8](https://developer.android.com/tools/d8) 转换，片段 JAR 是唯一程序输入，平台和业务类型作为库或类路径传入。每个片段独立生成单个 DEX。
 3. 实验通过 `run-as` 把字节放入样例应用私有目录，在前台 Activity 的主线程读取缓冲区。每次用 [InMemoryDexClassLoader](https://developer.android.com/reference/dalvik/system/InMemoryDexClassLoader) 和宿主父加载器加载同名入口。实验用文件传递字节，加载器直接接收内存缓冲区。API 26 支持单缓冲区构造函数。
 4. 无绑定时传入 Application 和空对象。指定节点时核对快照代次、局部编号、实例身份和挂载状态。用独立 `MUSE_HOME` 的首份快照测试，此时[全局编号与局部编号相同](../../packages/mused/src/snapshot/ref-space.ts)。后续快照需要由 `mused` 转换编号。跨次查询用一个弱引用保存宿主单例，实际存活由宿主维持。

@@ -48,12 +48,12 @@ sequenceDiagram
 
 | 对象 | 职责与作用范围 |
 |---|---|
-| [UiModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/UiModule.kt) | 一次请求的截止时间、窗口遍历、等待与回填、最终序列化 |
+| [UiModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/UiModule.kt) | 实现 `UiService`，管理单次请求的截止时间、窗口遍历、等待与回填（流式线格式编码由 `mobileuse-transport` 完成） |
 | [SnapshotContext](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeSpi.kt) | 整次采集共用注册表、取消状态和待回填任务 |
 | [TraversalContext](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/TraversalContext.kt) | 每条遍历路径携带屏幕、裁剪区、最近滚动区域、累计透明度、模态与局部遮挡者、`snapshotChild` |
 | [NodeRegistry](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeRegistry.kt) | 主线程分配本地编号，维护对象身份与虚拟节点句柄 |
 | `NodeProvider` | `claims(host)` 认领框架挂载点，`snapshot(mount, ctx, traversal)` 返回节点或跳过该子树 |
-| `NodeAdapter` | 按 `targetType` 描述一类组件。`describe` 填写元数据，`children` 补充子对象 |
+| `NodeAdapter` / `NodeAdapterRunner` | `NodeAdapter` 按 `targetType` 描述一类组件并通过 `NodeMetadataBuilder` 写入描述字段与 `HostExtensions`；`NodeAdapterRunner` 统一执行类型匹配与元数据合并 |
 
 ### 分发与回交
 
@@ -85,7 +85,7 @@ DecorView                                  ViewProvider
 
 - `screen` 记录尺寸、单位、缩放、旋转和可选窗口偏移。`roots` 按窗口从低到高排列。`bounds` 表示屏幕坐标系中的布局矩形，Android 使用物理像素。
 - `RawNode` 包含编号、类名、语义字段、`state`、`actions`、可见性和子节点。`role` 可表示显式语义角色或 Flutter 推断的业务分组。交互标记描述控件能力，启用状态另见 `state.enabled`。
-- `origin` 标识节点来源（`view`、`compose`、`a11y`、`flutter`、`uikit`、`swiftui` 或扩展 Provider）。`source` 记录提取方式，例如 `adapter:<Name>`。交互与遮挡信息直接保存在节点上，平台信息归入 `ios` 和 `flutter`。`ext` 保留[宿主自定义数据](../adr/0018-node-metadata.md)。压缩时按父子 `origin` 的变化识别框架边界。
+- `origin` 标识节点来源（`view`、`compose`、`a11y`、`flutter`、`uikit`、`swiftui` 或扩展 Provider）。`source` 记录提取方式，例如 `adapter:<Name>`。交互与遮挡信息直接保存在节点上，平台信息归入 `ios` 和 `flutter`。`ext` 通过 `HostExtensions` 保留[宿主自定义数据](../adr/0019-node-metadata.md)。压缩时按父子 `origin` 的变化识别框架边界。
 - [PageCollector](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/PageCollector.kt) 在同步遍历后记录已登记 DecorView 的 Activity、可见 AndroidX Fragment 层级及其根 View。异步子树全部回填后，再从同一份注册表解析 `rootId` 并分配页面编号，以包含回挂时才登记的根 View。没有异步子树时在首轮遍历结束时完成解析。`pages` 独立于节点树，与节点共用编号。只有子页面可定位时父页面可缺少 `rootId`。Dialog、Popup 窗口不会自动变成页面，Flutter Route 当前也不写入 `pages`。
 
 ### 字段来源
@@ -153,7 +153,7 @@ Android 与 iOS 端的 `FlutterProvider` 均保留原生 `FlutterView`，向所�
 
 ### UIKit
 
-iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift) 收到 `ui.getTree` 后，在主线程执行 [UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)。[SnapshotContext.captureRoots](../../sdk/ios/Sources/MobileUseCore/NodeSpi.swift) 管理初始遍历、分批回填与子树拼接。回填结束后统一收集页面、计算遮挡，再在后台编码并传输结果。
+iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift) 收到 `ui.getTree` 后，在主线程执行 [UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)。[SnapshotContext.captureRoots](../../sdk/ios/Sources/MobileUseCore/NodeSpi.swift) 管理初始遍历、分批回填与子树拼接。回填结束后统一收集页面、计算遮挡，再在后台编码并传输结果。
 
 异步 Provider 通过 `defer` 登记操作与合并闭包。使用回调的 Provider 可通过 `deferReply` 在遍历时立即发出请求。每批操作在同一 `withThrowingTaskGroup` 中并发等待和解码。整批成功后，主线程按登记顺序合并，合并时新登记的操作进入下一批。任一操作抛错时，任务组取消同批剩余子任务，当前批次不执行合并。
 
@@ -192,7 +192,7 @@ SwiftUI 默认启用调试掩码 `511`，宿主已有设置优先。[采集器](
 | `ambiguous` | 有候选但无法唯一配对，保留原生层级 |
 | `unmatched` | 未找到布局匹配的候选，保留原生层级 |
 
-SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没有标识时转移给原生控件。SwiftUI 按钮保留自己的标识和动作，内部的独立按钮分别记录动作。状态与输入、滚动能力仍取自 UIKit。主线程完成合并后，[响应编码器](../../sdk/ios/Sources/MobileUseCore/TreeResponse.swift) 在后台按显式栈逐节点编码视图和页面，避免深层混排耗尽工作线程栈。
+SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没有标识时转移给原生控件。SwiftUI 按钮保留自己的标识和动作，内部的独立按钮分别记录动作。状态与输入、滚动能力仍取自 UIKit。主线程完成合并后，[响应编码器](../../sdk/ios/Sources/MobileUseTransport/TreeResponse.swift) 在后台按显式栈逐节点编码视图和页面，避免深层混排耗尽工作线程栈。
 
 完整树用 `ios.geometry` 标明 SwiftUI 节点的 `bounds` 来源。
 

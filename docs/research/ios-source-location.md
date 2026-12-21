@@ -1,6 +1,6 @@
 # iOS 源码定位调研
 
-> 本文记录 `8210b65` 上的原型与接入建议。iOS 模拟器已支持[源码定位](../commands/locate.md#ios-模拟器)。按 [ADR 0017](../adr/0017-session-node-references.md)，SDK 通过[会话内的 `localId`](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift#L188-L206) 复核原目标，再查询来源。
+> 本文记录 `8210b65` 上的原型与接入建议。iOS 模拟器已支持[源码定位](../commands/locate.md#ios-模拟器)。按 [ADR 0017](../adr/0017-session-node-references.md)，SDK 通过[会话内的 `localId`](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift) 复核原目标，再查询来源。
 
 当时建议沿用 [`muse locate @ref`](../commands/locate.md)，先返回快照中可核对的页面、组件和标识。有匹配的构建产物时，再给出自定义类型声明和方法定义。UIKit 的创建、属性写入和 SwiftUI 的控件调用各需独立证据，结果应写清行号指向什么。
 
@@ -95,6 +95,6 @@ xcrun swift-frontend -emit-silgen -Onone -g -emit-verbose-sil \
 ## 原型阶段的接入建议
 
 1. 先在 [`SnapshotStore`](../../packages/mused/src/snapshot/snapshot-store.ts) 的完整快照上验证结构查询。按 [父节点索引](../../packages/mused/src/snapshot/snapshot-nodes.ts) 和页面 `rootId` 找最近页面，页面引用单独处理。自定义组件身份由 SDK 在解析时保留，避免守护进程猜测框架类名。Flutter 的 Widget 位置应由 [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)提供，当时只记录本地来源标志等信息。回挂的 UIKit 子树仍按原生节点处理。
-2. 正式接入时沿用 [`ui.locate`](../../protocol/schema/ui.ts) 的代次与本地编号，扩展结果类型，区分归属、定义、构造调用、写入和处理函数。保持 [现有前台、连接、引用和对象存活检查](../commands/locate.md)。[`SnapshotQuery`](../../packages/mused/src/snapshot/snapshot-query.ts) 当时只支持 Android，iOS 的 [握手](../../sdk/ios/Sources/MobileUseCore/SimulatorServer.swift)和[请求分发](../../sdk/ios/Sources/MobileUseCore/SimulatorSession.swift)只支持采集。SDK 与守护进程的契约需一起更新。
+2. 正式接入时沿用 [`ui.locate`](../../protocol/schema/ui.ts) 的代次与本地编号，扩展结果类型，区分归属、定义、构造调用、写入和处理函数。保持 [现有前台、连接、引用和对象存活检查](../commands/locate.md)。[`SnapshotQuery`](../../packages/mused/src/snapshot/snapshot-query.ts) 当时只支持 Android，iOS 的 [握手](../../sdk/ios/Sources/MobileUseTransport/SimulatorServer.swift)和[请求分发](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift)只支持采集。SDK 与守护进程的契约需一起更新。
 3. 每次采集新建 [`NodeRegistry`](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift)，首次 `beginSnapshot()` 后计数均为 1，当时的响应省略代次。建议用 `ui.getTree` 请求 UUID 标识该代，会话仅保留成功发布的一代、对象弱引用与按本地编号冻结的证据。新采集开始、断连时作废旧表，防止取消或迟到响应覆盖新表。`SwiftUINodeHandle` 只弱持有宿主，查询时不能按旧路径重找子视图。
 4. 将双版本样例接到正式命令，补测树刷新、断连、对象释放、Cell 复用及未插桩场景。涉及本机符号化时另验缺失产物、UUID 不匹配、旧路径和重复定义。UIKit 的属性修改历史可独立评估。

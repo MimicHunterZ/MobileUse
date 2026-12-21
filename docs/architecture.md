@@ -13,6 +13,7 @@ MobileUse 在开发机上运行 `muse` 和 `mused`，通过 adb 连接 Android �
 | 实时定位、统一选点、设备输入与命中观测 | [UI 操作架构](architecture/ui-input.md)、[三端实验](research/ui-input.md) |
 | 会话内复用引用和操作后差异 | [ADR 0017](adr/0017-session-node-references.md)、[实时节点查询](architecture/live-node-queries.md)、[跨更新识别实验](research/live-target-resolution.md) |
 | SwiftUI 实例跟踪 | [ADR 0018](adr/0018-swiftui-attributegraph-identity.md)、[单次采集与验收](research/swiftui-attributegraph.md) |
+| 协议模型与 SDK 模块分层 | [ADR 0019](adr/0019-node-metadata.md)、[ADR 0020](adr/0020-protocol-module-boundaries.md) |
 | 方案取舍和实验依据 | [架构决策](adr/)、[Flutter 调研](research/flutter.md)、[快照展示压缩调研](research/tree-output.md)、[iOS 源码定位调研](research/ios-source-location.md)、[Android 对象探针实验](research/android-runtime-probe.md)、[iOS 对象探针实验](research/ios-runtime-probe.md) |
 
 ## 1. 进程与职责
@@ -30,7 +31,7 @@ flowchart TB
     end
     A -->|"adb 转发"| SDK
     subgraph Android["Android App 进程"]
-        SDK["SDK 传输和 RPC"] --> U["UiModule"]
+        SDK["mobileuse-transport（传输与 RPC 分发）"] --> U["UiModule（UiService）"]
         U --> V["ViewProvider"]
         V --> C["ComposeProvider"]
         V --> F["FlutterProvider"]
@@ -56,14 +57,14 @@ flowchart TB
 
 [`muse eval`](commands/eval.md) 在 CLI 读取片段，按设备锁排队。[`mused`](../packages/mused/src/eval/execute.ts) 确认应用和执行能力，按需将引用换算成原 SDK 连接内的节点编号。无绑定执行不依赖已有快照。
 
-- **Android**：开发机自动查找[本机工具链](../sdk/android/README.md#kotlin-片段编译)，每次单独调用 Kotlin 编译器和 D8，编译类路径仅包含 Android 平台 API 和 Kotlin 标准库（[ADR 0016](adr/0016-android-eval-platform-classpath.md)）。[EvalModule](../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 在可调试应用中创建独立的内存类加载器（父加载器为应用类加载器），在主线程解析节点，按请求线程执行片段并转换返回值。每个 [RPC 会话](../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/RpcRouter.kt) 独立保存对象弱引用，按实例身份分配句柄。
-- **iOS 模拟器**：遵循 [ADR 0009](adr/0009-mused-managed-native-debugging.md) 采用三段式短调试会话（实验依据见 [iOS 对象探针实验](research/ios-runtime-probe.md)）。附着前，`mused` 核对应用处于前台，通过 [`swift.ts`](../packages/mused/src/eval/swift.ts) 解析片段并通过 `runtime.resolve` 对节点引用在主线程校验、对对象句柄在会话对象锁下校验，同时临时强引用钉住目标实例并取得内存地址；附着期间，[`ios.ts`](../packages/mused/src/eval/ios.ts) 暂停该连接的心跳计时，通过 [`lldb-dap.ts`](../packages/mused/src/eval/lldb-dap.ts) 调用 `xcrun lldb-dap` 附着目标进程，选取宿主主线程 Swift 栈帧或 SDK 常驻工作线程栈帧求值，由 [MobileUseEvalBridge](../sdk/ios/Sources/MobileUseCore/MobileUseEvalBridge.swift) 在进程内编码 UTF-8 JSON 缓冲区并经 DAP `readMemory` 直读字节；`finally` 中调用不终止目标进程的 `disconnect`、恢复心跳，并通过 `runtime.release` 释放钉住引用。
+- **Android**：开发机自动查找[本机工具链](../sdk/android/README.md#kotlin-片段编译)，每次单独调用 Kotlin 编译器和 D8，编译类路径仅包含 Android 平台 API 和 Kotlin 标准库（[ADR 0016](adr/0016-android-eval-platform-classpath.md)）。[EvalModule](../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 实现 `EvalService`，在可调试应用中创建独立的内存类加载器（父加载器为应用类加载器），在主线程解析节点，按请求线程执行片段并通过 `EvalEncoder` 产出强类型 `EvalData`。每个 [RPC 会话](../sdk/android/mobileuse-transport/src/main/kotlin/io/github/mimichunterz/mobileuse/transport/RpcRouter.kt) 独立保存对象弱引用，按实例身份分配句柄。
+- **iOS 模拟器**：遵循 [ADR 0009](adr/0009-mused-managed-native-debugging.md) 采用三段式短调试会话（实验依据见 [iOS 对象探针实验](research/ios-runtime-probe.md)）。附着前，`mused` 核对应用处于前台，通过 [`swift.ts`](../packages/mused/src/eval/swift.ts) 解析片段并通过 `runtime.resolve` 对节点引用在主线程校验、对对象句柄在会话对象锁下校验，同时临时强引用钉住目标实例并取得内存地址；附着期间，[`ios.ts`](../packages/mused/src/eval/ios.ts) 暂停该连接的心跳计时，通过 [`lldb-dap.ts`](../packages/mused/src/eval/lldb-dap.ts) 调用 `xcrun lldb-dap` 附着目标进程，选取宿主主线程 Swift 栈帧或 SDK 常驻工作线程栈帧求值，由 [MobileUseEvalBridge](../sdk/ios/Sources/MobileUseTransport/MobileUseEvalBridge.swift) 在进程内经 `EvalEncoder` 生成 `EvalData` 并由 `MobileUseTransport` 内部编码器写入 UTF-8 JSON 缓冲区，再经 DAP `readMemory` 直读字节；`finally` 中调用不终止目标进程的 `disconnect`、恢复心跳，并通过 `runtime.release` 释放钉住引用。
 
 取消会中止编译、附着或等待；求值请求发出后无法确认结果时，调用方收到执行状态未知的回执。各层均不自动重发。
 
 ## 2. 模块边界与工作区
 
-代码划分为三部分：`protocol/`（以 TypeBox schema 为单一真源，生成 Kotlin、Swift 协议和 Dart 快照通道类型）、`packages/`（`protocol`、`rpc`、`mused`、`cli`）和 `sdk/`（`android`、`flutter`、`ios`），另有 [设备验收](../e2e/README.md)统一调度示例构建、CLI 验证与报告生成。各包坐标、构建脚本与依赖清单以 [package.json](../package.json)、[settings.gradle.kts](../sdk/android/settings.gradle.kts)、[Package.swift](../Package.swift) 和 [pubspec.yaml](../sdk/flutter/mobileuse_flutter/pubspec.yaml) 为准，模块分层与公开入口边界由 [check-layers.ts](../scripts/check-layers.ts) 强制校验。
+代码划分为三部分：`protocol/`（以 TypeBox schema 为单一真源，分别生成纯强类型 Kotlin/Swift DTO、`transport` 内部 Wire 编解码器与 RPC 分发器、以及 Android/iOS/Dart Flutter 桥接编解码器，见 [ADR 0020](adr/0020-protocol-module-boundaries.md)）、`packages/`（`protocol`、`rpc`、`mused`、`cli`）和 `sdk/`（`android`、`flutter`、`ios`），另有 [设备验收](../e2e/README.md)统一调度示例构建、CLI 验证与报告生成。各包坐标、构建脚本与依赖清单以 [package.json](../package.json)、[settings.gradle.kts](../sdk/android/settings.gradle.kts)、[Package.swift](../Package.swift) 和 [pubspec.yaml](../sdk/flutter/mobileuse_flutter/pubspec.yaml) 为准，模块分层与公开入口边界由 [check-layers.ts](../scripts/check-layers.ts) 强制校验。
 
 ## 3. 通信与发现
 
@@ -95,32 +96,34 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 
 | 模块 | 职责 |
 |---|---|
-| `mobileuse-protocol` | 生成的 Kotlin 协议类型及 JSON 编解码 |
-| `mobileuse-core` | 传输、RPC 分发、主线程调度、节点注册表与扩展 SPI |
-| `mobileuse-sdk` | AndroidX Startup、窗口枚举、`UiModule`、View 与无障碍节点、`EvalModule` |
+| `mobileuse-protocol` | 生成的纯强类型 Kotlin DTO、协议常量、`HostExtensions` / `ExtValue` 与 `EvalData`（不含 JSON 编解码与 RPC 信封） |
+| `mobileuse-core` | 强类型服务契约（`UiService`、`EvalService`）、主线程调度、节点注册表、`SessionObjects`、`NodeProvider` / `NodeAdapter` SPI 与 `NodeAdapterRunner` |
+| `mobileuse-transport` | 本地套接字传输、RPC 会话与超时取消、内部生成的 `GeneratedWireCodec` 与 `GeneratedDispatcher`（编解码全部收口为 `internal`，对外仅暴露 `MobileUseTransport.start`） |
+| `mobileuse-sdk` | AndroidX Startup、窗口枚举、View 与无障碍节点、`UiModule`（`UiService`）、`EvalModule`（`EvalService`）与 `EvalEncoder`（产出 `EvalData`） |
 | `mobileuse-compose` | 可选的未合并语义树采集和 `AndroidView` 回挂 |
-| `mobileuse-flutter` | `FlutterView` 识别、引擎通道、子树回填与 `PlatformView` 回挂 |
-| `mobileuse_flutter` | Flutter 开发依赖，集成 Android Debug 源码并注册 Dart 采集器 |
+| `mobileuse-flutter` | `FlutterView` 识别、引擎通道、内部生成的 Flutter 桥接解码器、子树回填与 `PlatformView` 回挂 |
+| `mobileuse_flutter` | Flutter 开发依赖，集成 Android Debug 源码并注册 Dart 采集器（通道编码私有封装于 `bindSnapshotChannel` 内） |
 
-原生宿主通过 `debugImplementation` 接入（Compose 按需加入，见 [Android 示例](../demos/android/build.gradle.kts)），Flutter 宿主通过[单个开发依赖](../sdk/flutter/README.md)接入，均要求 Android API 26+。内置模块在初始化时直接注册，宿主扩展点统一为 `NodeProvider`（接管框架子树）与 `NodeAdapter`（描述特定组件）；同步遍历与异步回填共享节点模型和编号并在单次请求内完成拼接，协程生命周期管理见 [ADR 0005](adr/0005-sdk-subtree-assembly.md) 与 [ADR 0007](adr/0007-android-coroutines-rpc-lifecycle.md)。
+原生宿主通过 `debugImplementation` 接入（Compose 按需加入，见 [Android 示例](../demos/android/build.gradle.kts)），Flutter 宿主通过[单个开发依赖](../sdk/flutter/README.md)接入，均要求 Android API 26+。内置服务在初始化时注入 `mobileuse-transport`，宿主扩展点统一为 `NodeProvider`（接管框架子树）与 `NodeAdapter`（通过 `NodeMetadataBuilder` 与 `NodeAdapterRunner` 写入描述字段与 `HostExtensions`）；同步遍历与异步回填共享节点模型和编号并在单次请求内完成拼接，协程生命周期管理见 [ADR 0005](adr/0005-sdk-subtree-assembly.md) 与 [ADR 0007](adr/0007-android-coroutines-rpc-lifecycle.md)，四层模块隔离见 [ADR 0020](adr/0020-protocol-module-boundaries.md)。
 
 ## 6. iOS SDK
 
 | 模块 | 职责 |
 |---|---|
-| `MobileUseProtocol` | 生成的 Swift 协议类型、常量及 JSON 编解码 |
+| `MobileUseProtocol` | 生成的纯强类型 Swift DTO、协议常量、`HostExtensions` / `ExtValue` 与 `EvalData`（不含 `Codable`、JSON 编解码与 RPC 信封） |
 | `MobileUseRuntime` | ObjC `+load` 自动初始化、在应用入口前启用 SwiftUI 调试记录、提供 AttributeGraph 迭代器布局与 Swift 调用约定桥接 |
-| `MobileUseCore` | 模拟器 TCP 服务、RPC 会话与超时管理、`NodeRegistry`、会话对象表与 `eval` 结果编码桥接、跨框架 `NodeProvider` / `NodeAdapter` SPI |
-| `MobileUseUIKit` | UIKit 窗口/页面/控件/无障碍采集、遮挡推断及内置 `SwiftUIProvider` |
-| `MobileUse` | 聚合接入产物，启动模拟器会话并桥接前后台生命周期 |
+| `MobileUseCore` | 强类型 `UiService` 契约、`NodeRegistry`、`CaptureError`、跨框架 `NodeProvider` / `NodeAdapter` SPI 与 `NodeAdapterRunner` |
+| `MobileUseTransport` | 模拟器 TCP 服务（`SimulatorServer`）、RPC 会话与超时取消、内部生成的 `GeneratedWireCodec` 与 `GeneratedDispatcher`、`SessionObjects`、`EvalEncoder` 与 `MobileUseEvalBridge`（iOS + macOS 兼容，编解码实现均为 `internal`） |
+| `MobileUseUIKit` | UIKit 窗口/页面/控件/无障碍采集、遮挡推断、内置 `SwiftUIProvider` 与 `UIKitUiService` |
+| `MobileUse` | 薄聚合接入产物，启动 `SimulatorServer`、注入 `UIKitUiService` 并桥接前后台与键盘生命周期（不重导出 `MobileUseProtocol`） |
 
-[原生 Debug 宿主](../sdk/ios/README.md)通过 SwiftPM 链接 `MobileUse`，由 [MobileUseRuntime.m](../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 的 ObjC `+load` 在应用入口前启用 SwiftUI 调试记录（已有记录配置由宿主决定，Release 不链接 SDK）。`MobileUseUIKit` 默认注册 `SwiftUIProvider`，通过 `registerProvider` / `registerAdapter` 扩展其他框架与自定义 `UIView`。
+[原生 Debug 宿主](../sdk/ios/README.md)通过 SwiftPM 链接 `MobileUse`，由 [MobileUseRuntime.m](../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 的 ObjC `+load` 在应用入口前启用 SwiftUI 调试记录（已有记录配置由宿主决定，Release 不链接 SDK）。`MobileUseUIKit` 默认注册 `SwiftUIProvider`，通过 `registerProvider` / `registerAdapter` 扩展其他框架与自定义 `UIView`，自定义扩展属性由 `HostExtensions` 与 `NodeAdapterRunner` 统一承载。
 
-[Flutter 宿主](../sdk/flutter/README.md)通过 `mobileuse_flutter` 接入，SwiftPM 构建依赖仓库根包，CocoaPods 构建将原生 SDK 与桥接源码编入同一 Pod（兼容动态与静态链接），共用 [FlutterProvider](architecture/flutter.md#5-ios-回填) 并通过 `SnapshotContext.deferReply` 回填各引擎子树。
+[Flutter 宿主](../sdk/flutter/README.md)通过 `mobileuse_flutter` 接入，SwiftPM 构建依赖仓库根包，CocoaPods 构建将原生 SDK 与桥接源码编入同一 Pod（兼容动态与静态链接），共用 [FlutterProvider](architecture/flutter.md#5-ios-回填) 与模块内部生成的 Flutter 桥接解码器，并通过 `SnapshotContext.deferReply` 回填各引擎子树。
 
 [源码定位](commands/locate.md)使用会话引用。`SimulatorSession` 在请求成功后发布当前绑定，取消、超时和迟到响应无法替换有效记录。SwiftUI 按宿主与运行时证据核对原节点，从本次采集读取作用域内的源码标记。UIKit 通过弱引用查询原对象，按需将创建栈中的应用地址交给 `mused` 在本机符号化。
 
-应用激活后，[SimulatorServer](../sdk/ios/Sources/MobileUseCore/SimulatorServer.swift) 在 `127.0.0.1` 上依次监听[协议定义](../protocol/schema/common.ts)的端口区间 `27100`–`27119`，退到后台时保留监听器和已有会话，在串行队列上处理分帧与心跳并由新连接替换旧会话。因同机模拟器共享回环地址，`AppLink` 按本机端点去重并在收到 `session.hello` 后核对平台、`simulatorUdid` 与目标模拟器的 `launchctl list`（应用标识及 PID），匹配后才回复 `session.welcome` 并登记会话。
+应用激活后，[SimulatorServer](../sdk/ios/Sources/MobileUseTransport/SimulatorServer.swift) 在 `127.0.0.1` 上依次监听[协议定义](../protocol/schema/common.ts)的端口区间 `27100`–`27119`，退到后台时保留监听器和已有会话，在串行队列上处理分帧与心跳并由新连接替换旧会话。因同机模拟器共享回环地址，`AppLink` 按本机端点去重并在收到 `session.hello` 后核对平台、`simulatorUdid` 与目标模拟器的 `launchctl list`（应用标识及 PID），匹配后才回复 `session.welcome` 并登记会话。
 
 ## 7. 快照与验证
 
