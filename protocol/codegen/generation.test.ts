@@ -519,6 +519,7 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     const kotlinTransport = emitKotlinTransport(plan, constants);
     const swiftTransport = emitSwiftTransport(plan, constants);
     const kotlinFlutter = emitKotlinFlutterBridge(plan, constants);
+    const swiftFlutter = emitSwiftFlutterBridge(plan, constants);
 
     expect(kotlinTransport).toContain("if (hasFlutterEvalService) {");
     expect(kotlinTransport).toContain("ProtocolMethods.RUNTIME_FLUTTER_RESOLVE_METHOD");
@@ -532,6 +533,25 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     );
     expect(kotlinFlutter).toContain(
       `const val EVAL_RELEASE: String = "${FlutterChannel.evalRelease}"`,
+    );
+    expect(swiftFlutter).toContain("internal enum FlutterEvalPayload");
+    expect(swiftFlutter).toContain(
+      `internal static let evalResolve = "${FlutterChannel.evalResolve}"`,
+    );
+    expect(swiftFlutter).toContain(
+      `internal static let evalRelease = "${FlutterChannel.evalRelease}"`,
+    );
+    expect(swiftFlutter).toContain(
+      "internal static func encodeResolveParams(_ value: FlutterEvalResolveParams) -> String",
+    );
+    expect(swiftFlutter).toContain(
+      "internal static func decodeResolveResult(_ json: String) throws -> FlutterEvalResolveResult",
+    );
+    expect(swiftFlutter).toContain(
+      "internal static func encodeReleaseParams(_ value: FlutterEvalReleaseParams) -> String",
+    );
+    expect(swiftFlutter).toContain(
+      "internal static func decodeReleaseResult(_ json: String) throws -> FlutterEvalReleaseResult",
     );
   });
 });

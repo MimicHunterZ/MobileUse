@@ -27,6 +27,11 @@ public enum MobileUseSDK {
             setForeground(1)
         }
     }
+
+    @MainActor
+    public static func registerFlutterEvalService(_ service: any FlutterEvalService) {
+        server.registerFlutterEvalService(service)
+    }
     #endif
 }
 

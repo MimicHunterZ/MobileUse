@@ -11,24 +11,38 @@ public final class SimulatorServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.mimichunterz.mobileuse.simulator")
     private let ports: ClosedRange<UInt16>
     private let uiService: (any UiService)?
+    private var flutterEvalService: (any FlutterEvalService)?
     private var listener: NWListener?
     private var session: SimulatorSession?
     private var keyboard: SessionKeyboardParams?
     private var foreground = false
 
-    public init(ports: ClosedRange<UInt16>, uiService: (any UiService)?) {
+    public init(
+        ports: ClosedRange<UInt16>,
+        uiService: (any UiService)?,
+        flutterEvalService: (any FlutterEvalService)? = nil
+    ) {
         self.uiService = uiService
+        self.flutterEvalService = flutterEvalService
         self.ports = ports
+    }
+
+    public func registerFlutterEvalService(_ service: any FlutterEvalService) {
+        queue.async {
+            let wasRegistered = self.flutterEvalService != nil
+            self.flutterEvalService = service
+            // Re-announce updated runtime capabilities if a client connected before plugin registration.
+            if !wasRegistered, let session = self.session {
+                session.close()
+                self.session = nil
+            }
+        }
     }
 
     public func start(
         sdk: SdkInfo, app: AppInfo, device: DeviceInfo, screen: ScreenInfo,
         onReady: @Sendable @escaping (UInt16) -> Void
     ) {
-        let modules = GeneratedDispatcher.descriptors(
-            hasUiService: uiService != nil,
-            hasFlutterEvalService: false
-        )
         queue.async {
             if !self.foreground {
                 self.foreground = true
@@ -36,8 +50,12 @@ public final class SimulatorServer: @unchecked Sendable {
             }
             guard self.listener == nil else { return }
             MobileUseEvalBridge.ensureWorkerStarted()
-            self.listen(self.ports.lowerBound, hello: { foreground in
-                SessionHelloParams(
+            self.listen(self.ports.lowerBound, hello: { foreground, hasFlutterEvalService in
+                let modules = GeneratedDispatcher.descriptors(
+                    hasUiService: self.uiService != nil,
+                    hasFlutterEvalService: hasFlutterEvalService
+                )
+                return SessionHelloParams(
                     protocol: ProtocolConstants.protocolVersion,
                     sdk: sdk, app: app, device: device, screen: screen,
                     modules: modules, foreground: foreground
@@ -71,7 +89,11 @@ public final class SimulatorServer: @unchecked Sendable {
         }
     }
 
-    private func listen(_ number: UInt16, hello: @Sendable @escaping (Bool) -> SessionHelloParams, onReady: @Sendable @escaping (UInt16) -> Void) {
+    private func listen(
+        _ number: UInt16,
+        hello: @Sendable @escaping (Bool, Bool) -> SessionHelloParams,
+        onReady: @Sendable @escaping (UInt16) -> Void
+    ) {
         let parameters = NWParameters.tcp
         guard let port = NWEndpoint.Port(rawValue: number) else { return }
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
@@ -101,7 +123,13 @@ public final class SimulatorServer: @unchecked Sendable {
                     return
                 }
                 self.session?.close()
-                let session = SimulatorSession(connection: connection, queue: self.queue, uiService: self.uiService)
+                let flutterEvalService = self.flutterEvalService
+                let session = SimulatorSession(
+                    connection: connection,
+                    queue: self.queue,
+                    uiService: self.uiService,
+                    flutterEvalService: flutterEvalService
+                )
                 self.session = session
                 connection.stateUpdateHandler = { [weak self, weak connection] state in
                     guard let self, let connection, self.session?.connection === connection else { return }
@@ -114,7 +142,7 @@ public final class SimulatorServer: @unchecked Sendable {
                     }
                 }
                 if let keyboard = self.keyboard { session.updateKeyboard(keyboard) }
-                session.start(hello: hello(self.foreground))
+                session.start(hello: hello(self.foreground, flutterEvalService != nil))
             }
             listener.start(queue: queue)
         } catch {

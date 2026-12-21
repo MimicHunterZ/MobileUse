@@ -28,6 +28,17 @@ public protocol UiService: Sendable {
     func locate(_ params: UiLocateParams, registry: NodeRegistry) throws -> UiLocateResult
 }
 
+public protocol FlutterEvalService: Sendable {
+    @MainActor
+    func flutterResolve(
+        _ params: FlutterEvalResolveParams,
+        registry: NodeRegistry?
+    ) async throws -> FlutterEvalResolveResult
+
+    @MainActor
+    func flutterRelease(_ params: FlutterEvalReleaseParams) async throws -> FlutterEvalReleaseResult
+}
+
 public struct CaptureError: Error, Equatable, Sendable {
     public let code: ErrorCode
     public let message: String

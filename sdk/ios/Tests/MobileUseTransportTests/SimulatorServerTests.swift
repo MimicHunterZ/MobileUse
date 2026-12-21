@@ -267,4 +267,168 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     #expect(removed.error.code == .staleRef)
     #expect(updated["maxLocalId"] == .int(3))
 }
+
+private struct ClosureFlutterEvalService: FlutterEvalService {
+    let onResolve: @MainActor @Sendable (FlutterEvalResolveParams, NodeRegistry?) async throws -> FlutterEvalResolveResult
+    let onRelease: @MainActor @Sendable (FlutterEvalReleaseParams) async throws -> FlutterEvalReleaseResult
+
+    @MainActor
+    func flutterResolve(
+        _ params: FlutterEvalResolveParams,
+        registry: NodeRegistry?
+    ) async throws -> FlutterEvalResolveResult {
+        try await onResolve(params, registry)
+    }
+
+    @MainActor
+    func flutterRelease(_ params: FlutterEvalReleaseParams) async throws -> FlutterEvalReleaseResult {
+        try await onRelease(params)
+    }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
+    let screen = ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0)
+    let hello = SessionHelloParams(
+        protocol: ProtocolConstants.protocolVersion,
+        sdk: SdkInfo(version: "1", platform: .ios),
+        app: AppInfo(id: "test", name: "Test", version: "1", pid: Int(getpid())),
+        device: DeviceInfo(osVersion: "16", model: "Simulator", simulatorUdid: UUID().uuidString),
+        screen: screen,
+        modules: [],
+        foreground: true
+    )
+    let scene = await Scene()
+    let uiService = ClosureUiService(
+        onGetTree: { _, registry in
+            let id = registry.idFor(scene.view)
+            let row = RawNode(
+                id: id, className: "Text", simpleName: "Text",
+                bounds: Rect(x: 0, y: 0, width: 10, height: 10),
+                state: NodeState(enabled: true), actions: [], origin: "test"
+            )
+            return UiGetTreeResult(screen: screen, maxLocalId: registry.maxIssuedId, roots: [row])
+        },
+        onLocate: { _, _ in .unavailable(.init(reason: "none")) }
+    )
+    let server = SimulatorServer(ports: 49152...65535, uiService: uiService)
+    defer { server.stop() }
+    let port = try await SimulatorTestClient.startServer(server, hello: hello)
+
+    let beforeClient = try SimulatorTestClient(port: port)
+    defer { beforeClient.close() }
+    guard case .event(let beforeEvent) = try beforeClient.readMessage() else {
+        Issue.record("Expected initial session hello")
+        return
+    }
+    let beforeHello = try GeneratedWireCodec.decodeSessionHelloParams(.object(beforeEvent.params ?? [:]))
+    let beforeMethods = beforeHello.modules.flatMap { m in m.methods.map { "\(m.name).\($0)" } }
+    #expect(!beforeMethods.contains(ProtocolMethods.runtimeFlutterResolve))
+    #expect(!beforeMethods.contains(ProtocolMethods.runtimeFlutterRelease))
+
+    try beforeClient.send(try SimulatorTestClient.welcomeFrame())
+    try beforeClient.send(
+        .request(.init(
+            id: "unreg",
+            method: ProtocolMethods.runtimeFlutterResolve,
+            params: ["target": .object(["kind": .string("unbound")]), "session": .int(1)],
+            timeoutMs: nil
+        ))
+    )
+    guard case .errorResponse(let unregErr) = try beforeClient.readMessage() else {
+        Issue.record("Expected unsupported error before Flutter registration")
+        return
+    }
+    #expect(unregErr.error.code == .unsupported)
+
+    let flutterService = ClosureFlutterEvalService(
+        onResolve: { params, registry in
+            switch params.target {
+            case .unbound:
+                return FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:42000/tok=/ws", isolateId: "isolates/1")
+            case .node(let node):
+                guard let registry else { throw CaptureError(.staleRef, "No snapshot yet") }
+                _ = try registry.evalHandle(node.localId)
+                return FlutterEvalResolveResult(
+                    vmServiceUri: "ws://127.0.0.1:42000/tok=/ws",
+                    isolateId: "isolates/1",
+                    pinId: "pin_node_\(node.localId)"
+                )
+            case .object(let obj):
+                return FlutterEvalResolveResult(
+                    vmServiceUri: "ws://127.0.0.1:42000/tok=/ws",
+                    isolateId: "isolates/1",
+                    pinId: "pin_\(obj.handle)"
+                )
+            }
+        },
+        onRelease: { params in
+            FlutterEvalReleaseResult(released: params.pinId == "pin_ok")
+        }
+    )
+
+    // First registration after server.start closes the pre-registration session so the daemon reconnects with updated modules.
+    server.registerFlutterEvalService(flutterService)
+    beforeClient.expectDisconnect()
+
+    let afterClient = try SimulatorTestClient(port: port)
+    defer { afterClient.close() }
+    guard case .event(let afterEvent) = try afterClient.readMessage() else {
+        Issue.record("Expected updated session hello")
+        return
+    }
+    let afterHello = try GeneratedWireCodec.decodeSessionHelloParams(.object(afterEvent.params ?? [:]))
+    let afterMethods = afterHello.modules.flatMap { m in m.methods.map { "\(m.name).\($0)" } }
+    #expect(afterMethods.contains(ProtocolMethods.runtimeFlutterResolve))
+    #expect(afterMethods.contains(ProtocolMethods.runtimeFlutterRelease))
+
+    try afterClient.send(try SimulatorTestClient.welcomeFrame())
+
+    // Second registration (e.g. second FlutterEngine) must keep the active session connected.
+    server.registerFlutterEvalService(flutterService)
+
+    try afterClient.send(
+        .request(.init(
+            id: "f1",
+            method: ProtocolMethods.runtimeFlutterResolve,
+            params: ["target": .object(["kind": .string("unbound")]), "session": .int(1)],
+            timeoutMs: nil
+        ))
+    )
+    guard case .successResponse(let res1) = try afterClient.readMessage() else {
+        Issue.record("Expected flutterResolve success")
+        return
+    }
+    let decoded1 = try GeneratedWireCodec.decodeFlutterEvalResolveResult(res1.result)
+    #expect(decoded1 == FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:42000/tok=/ws", isolateId: "isolates/1"))
+
+    try afterClient.send(
+        .request(.init(
+            id: "f_bad_session",
+            method: ProtocolMethods.runtimeFlutterResolve,
+            params: ["target": .object(["kind": .string("unbound")]), "session": .int(0)],
+            timeoutMs: nil
+        ))
+    )
+    guard case .errorResponse(let badSession) = try afterClient.readMessage() else {
+        Issue.record("Expected invalidArgs for session 0")
+        return
+    }
+    #expect(badSession.error.code == .invalidArgs)
+
+    try afterClient.send(
+        .request(.init(
+            id: "f_rel",
+            method: ProtocolMethods.runtimeFlutterRelease,
+            params: ["pinId": .string("pin_ok")],
+            timeoutMs: nil
+        ))
+    )
+    guard case .successResponse(let relRes) = try afterClient.readMessage() else {
+        Issue.record("Expected flutterRelease success")
+        return
+    }
+    let decodedRel = try GeneratedWireCodec.decodeFlutterEvalReleaseResult(relRes.result)
+    #expect(decodedRel == FlutterEvalReleaseResult(released: true))
+}
 #endif

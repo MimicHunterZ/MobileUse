@@ -457,4 +457,76 @@ func cancellationDropsLateReplyWhileFirstOperationIsBlocked() async throws {
     let complete = try #require(silent)
     complete(.success(3))
 }
+
+@MainActor
+private final class DummyWeakEvalHandle: WeakEvalHandle {
+    private weak var owner: AnyObject?
+    let elementId: Int
+
+    init(owner: AnyObject, elementId: Int) {
+        self.owner = owner
+        self.elementId = elementId
+    }
+
+    var isAlive: Bool { owner != nil }
+    var target: AnyObject? { owner }
+}
+
+@Test
+@MainActor
+func weakEvalHandleSurvivesReleaseAndRetiresWithVirtualKeyOrHost() throws {
+    let first = NodeRegistry(continuing: nil)
+    let native = DummyNode(10)
+    var host: DummyNode? = DummyNode(20)
+    let liveHost = try #require(host)
+    let nativeId = first.idFor(native)
+    let virtualId = first.idForVirtual(
+        provider: "flutter",
+        host: liveHost,
+        localKey: "isolates/1:0:7",
+        evalHandle: DummyWeakEvalHandle(owner: liveHost, elementId: 7)
+    ) {
+        DummyHandle(owner: liveHost, key: "isolates/1:0:7")
+    }
+    first.releaseObservations()
+
+    let resolved = try #require(first.evalHandle(virtualId) as? DummyWeakEvalHandle)
+    #expect(resolved.elementId == 7)
+    #expect(try first.evalHandle(nativeId) == nil)
+    #expect(throws: CaptureError.self) {
+        _ = try first.evalHandle(999)
+    }
+
+    let next = NodeRegistry(continuing: first)
+    let continued = try #require(next.evalHandle(virtualId) as? DummyWeakEvalHandle)
+    #expect(continued.elementId == 7)
+
+    next.retainVirtualKeys(provider: "flutter", host: liveHost, localKeys: [])
+    do {
+        _ = try next.evalHandle(virtualId)
+        Issue.record("Expected staleRef after virtual key retirement")
+    } catch let error as CaptureError {
+        #expect(error.code == .staleRef)
+    }
+
+    let hostBound = NodeRegistry(continuing: nil)
+    let boundId: Int = {
+        let ephemeral = DummyNode(30)
+        return hostBound.idForVirtual(
+            provider: "flutter",
+            host: ephemeral,
+            localKey: "isolates/1:0:9",
+            evalHandle: DummyWeakEvalHandle(owner: ephemeral, elementId: 9)
+        ) {
+            DummyHandle(owner: ephemeral, key: "isolates/1:0:9")
+        }
+    }()
+    host = nil
+    do {
+        _ = try hostBound.evalHandle(boundId)
+        Issue.record("Expected staleRef after host deallocation")
+    } catch let error as CaptureError {
+        #expect(error.code == .staleRef)
+    }
+}
 #endif

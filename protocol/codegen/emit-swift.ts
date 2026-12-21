@@ -1465,7 +1465,7 @@ function emitSwiftFlutterBridgeSource(
   rawNode: ObjectPlan,
   constants: ProtocolConstants,
 ): string {
-  const { fields, node, types } = payload;
+  const { fields, node, types, evalTypes } = payload;
   const flat = node.filter((f) => f.name !== "children");
   const flatByName = new Map(flat.map((f) => [f.name, f]));
   const rawNodeOrderedFields: FieldPlan[] = [];
@@ -1494,8 +1494,6 @@ function emitSwiftFlutterBridgeSource(
     `    internal static let channel = "${constants.flutter.channel}"`,
     `    internal static let method = "${constants.flutter.snapshot}"`,
     `    internal static let ready = "${constants.flutter.ready}"`,
-    `    internal static let evalResolve = "${constants.flutter.evalResolve}"`,
-    `    internal static let evalRelease = "${constants.flutter.evalRelease}"`,
     `    internal static var arguments: [String: Any] { ["unit": "${constants.flutter.iosArguments.unit}", "flat": ${constants.flutter.iosArguments.flat}] }`,
     ...fields.map(
       (f) =>
@@ -1555,9 +1553,132 @@ function emitSwiftFlutterBridgeSource(
     lines.push("", ...emitSwiftFlutterTypeDecoder(def));
   }
 
-  lines.push("}", "", ...emitPrivateSwiftFlutterJsonCodec(), "#endif");
+  lines.push("}");
+
+  if (evalTypes && evalTypes.length > 0) {
+    lines.push("", ...emitSwiftFlutterEvalPayload(evalTypes, constants));
+  }
+
+  lines.push("", ...emitPrivateSwiftFlutterJsonCodec(), "#endif");
 
   return `${lines.join("\n").trimEnd()}\n`;
+}
+
+function swiftFlutterEncodeExpr(expr: string, type: FieldType): string {
+  switch (type.kind) {
+    case "string":
+      return `FlutterJsonCodec.quote(${expr})`;
+    case "boolean":
+      return `(${expr} ? "true" : "false")`;
+    case "int":
+    case "int64":
+    case "double":
+      return `String(${expr})`;
+    case "ref":
+      return `encode${type.name}(${expr})`;
+    case "array":
+      return `"[" + ${expr}.map { item in ${swiftFlutterEncodeExpr("item", type.item)} }.joined(separator: ",") + "]"`;
+    default:
+      throw new Error(`Unsupported Flutter eval bridge encode type: ${type.kind}`);
+  }
+}
+
+function emitSwiftFlutterEvalEncoder(def: PlanType): string[] {
+  switch (def.kind) {
+    case "stringEnum":
+      return [
+        `    private static func encode${def.name}(_ value: ${def.name}) -> String {`,
+        "        FlutterJsonCodec.quote(value.rawValue)",
+        "    }",
+      ];
+    case "discriminatedUnion":
+      return [
+        `    private static func encode${def.name}(_ value: ${def.name}) -> String {`,
+        "        switch value {",
+        ...def.variants.flatMap((v) => {
+          const caseName = toSwiftEnumCase(v.tagValue);
+          return [
+            `        case .${caseName}(let inner):`,
+            `            return encode${v.memberName}(inner)`,
+          ];
+        }),
+        "        }",
+        "    }",
+      ];
+    case "object": {
+      const param = def.nonLiteralFields.length === 0 ? "_ _: " : "_ value: ";
+      const lines = [
+        `    private static func encode${def.name}(${param}${def.name}) -> String {`,
+        "        var parts: [String] = []",
+      ];
+      for (const f of def.fields) {
+        if (f.literalString !== undefined) {
+          lines.push(
+            `        parts.append(${JSON.stringify(`"${f.name}":`)} + FlutterJsonCodec.quote(${JSON.stringify(f.literalString)}))`,
+          );
+        } else if (f.optional) {
+          lines.push(
+            `        if let fieldValue = value.${swiftIdent(f.name)} { parts.append(${JSON.stringify(`"${f.name}":`)} + ${swiftFlutterEncodeExpr("fieldValue", f.type)}) }`,
+          );
+        } else {
+          lines.push(
+            `        parts.append(${JSON.stringify(`"${f.name}":`)} + ${swiftFlutterEncodeExpr(`value.${swiftIdent(f.name)}`, f.type)})`,
+          );
+        }
+      }
+      lines.push('        return "{" + parts.joined(separator: ",") + "}"', "    }");
+      return lines;
+    }
+    case "shapeUnion":
+      throw new Error(`Unsupported shapeUnion in Flutter eval bridge: ${def.name}`);
+  }
+}
+
+function emitSwiftFlutterEvalPayload(
+  evalTypes: readonly PlanType[],
+  constants: ProtocolConstants,
+): string[] {
+  const lines: string[] = [
+    "internal enum FlutterEvalPayload {",
+    `    internal static let evalResolve = "${constants.flutter.evalResolve}"`,
+    `    internal static let evalRelease = "${constants.flutter.evalRelease}"`,
+    "",
+    "    internal static func encodeResolveParams(_ value: FlutterEvalResolveParams) -> String {",
+    "        encodeFlutterEvalResolveParams(value)",
+    "    }",
+    "",
+    "    internal static func decodeResolveResult(_ json: String) throws -> FlutterEvalResolveResult {",
+    "        try decodeFlutterEvalResolveResult(try FlutterJsonCodec.parse(json))",
+    "    }",
+    "",
+    "    internal static func encodeReleaseParams(_ value: FlutterEvalReleaseParams) -> String {",
+    "        encodeFlutterEvalReleaseParams(value)",
+    "    }",
+    "",
+    "    internal static func decodeReleaseResult(_ json: String) throws -> FlutterEvalReleaseResult {",
+    "        try decodeFlutterEvalReleaseResult(try FlutterJsonCodec.parse(json))",
+    "    }",
+  ];
+  const byName = new Map(evalTypes.map((t) => [t.name, t]));
+  const encodeNames = [
+    "EvalUnbound",
+    "EvalNode",
+    "EvalObject",
+    "EvalTarget",
+    "FlutterEvalResolveParams",
+    "FlutterEvalReleaseParams",
+  ];
+  const decodeNames = ["FlutterEvalResolveResult", "FlutterEvalReleaseResult"];
+  for (const name of encodeNames) {
+    const def = byName.get(name);
+    if (def) lines.push("", ...emitSwiftFlutterEvalEncoder(def));
+  }
+  for (const name of decodeNames) {
+    const def = byName.get(name);
+    if (def) lines.push("", ...emitSwiftFlutterTypeDecoder(def));
+  }
+  lines.push("}");
+  return lines;
 }
 
 function emitSwiftFlutterTypeDecoder(def: PlanType): string[] {
@@ -1675,6 +1796,43 @@ function emitPrivateSwiftFlutterJsonCodec(): string[] {
     "}",
     "",
     "private enum FlutterJsonCodec {",
+    "    static func parse(_ json: String) throws -> FlutterJsonValue {",
+    "        do {",
+    "            return try JSONDecoder().decode(FlutterJsonValue.self, from: Data(json.utf8))",
+    "        } catch {",
+    '            throw FlutterDecodeError("Invalid Flutter bridge JSON")',
+    "        }",
+    "    }",
+    "",
+    "    static func quote(_ value: String) -> String {",
+    '        var out = "\\""',
+    "        for scalar in value.unicodeScalars {",
+    "            switch scalar.value {",
+    "            case 0x22:",
+    '                out.append("\\\\\\"")',
+    "            case 0x5C:",
+    '                out.append("\\\\\\\\")',
+    "            case 0x08:",
+    '                out.append("\\\\b")',
+    "            case 0x0C:",
+    '                out.append("\\\\f")',
+    "            case 0x0A:",
+    '                out.append("\\\\n")',
+    "            case 0x0D:",
+    '                out.append("\\\\r")',
+    "            case 0x09:",
+    '                out.append("\\\\t")',
+    "            case 0x00..<0x20:",
+    "                let hex = String(scalar.value, radix: 16)",
+    '                out.append("\\\\u" + String(repeating: "0", count: max(0, 4 - hex.count)) + hex)',
+    "            default:",
+    "                out.unicodeScalars.append(scalar)",
+    "            }",
+    "        }",
+    '        out.append("\\"")',
+    "        return out",
+    "    }",
+    "",
     "    static func asObject(_ value: FlutterJsonValue, _ label: String) throws -> [String: FlutterJsonValue] {",
     "        guard case .object(let fields) = value else {",
     '            throw FlutterDecodeError("Expected object for \\(label)")',

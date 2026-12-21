@@ -23,6 +23,7 @@ internal final class SimulatorSession: @unchecked Sendable {
         let payload: ReplyPayload
         let base: NodeRegistry?
         let updated: NodeRegistry?
+        let checkBase: Bool
     }
 
     private enum CaptureMode: Sendable {
@@ -31,9 +32,10 @@ internal final class SimulatorSession: @unchecked Sendable {
         case evalTarget(Int)
     }
 
-    private struct DeferredCapture {
-        let options: UiGetTreeParams
-        let mode: CaptureMode
+    private enum DeferredAction: Sendable {
+        case capture(UiGetTreeParams, CaptureMode)
+        case flutterResolve(FlutterEvalResolveParams)
+        case flutterRelease(FlutterEvalReleaseParams)
     }
 
     private struct SessionRequestHandler: GeneratedRpcHandler {
@@ -42,24 +44,24 @@ internal final class SimulatorSession: @unchecked Sendable {
         func handleUiGetTree(
             id _: String,
             params: UiGetTreeParams
-        ) throws -> GeneratedRpcOutcome<UiGetTreeResult, DeferredCapture> {
+        ) throws -> GeneratedRpcOutcome<UiGetTreeResult, DeferredAction> {
             guard params.targetIds.map({ !$0.isEmpty && $0.allSatisfy(SimulatorSession.validIds.contains) }) ?? true else {
                 throw CaptureError(.invalidArgs, "Invalid tree request")
             }
-            return .deferred(DeferredCapture(options: params, mode: .tree))
+            return .deferred(.capture(params, .tree))
         }
 
         func handleUiLocate(
             id _: String,
             params: UiLocateParams
-        ) throws -> GeneratedRpcOutcome<UiLocateResult, DeferredCapture> {
+        ) throws -> GeneratedRpcOutcome<UiLocateResult, DeferredAction> {
             guard SimulatorSession.validIds.contains(params.localId) else {
                 throw CaptureError(.invalidArgs, "Invalid locate request")
             }
             return .deferred(
-                DeferredCapture(
-                    options: UiGetTreeParams(includeHidden: true, targetIds: [params.localId]),
-                    mode: .locate(params)
+                .capture(
+                    UiGetTreeParams(includeHidden: true, targetIds: [params.localId]),
+                    .locate(params)
                 )
             )
         }
@@ -67,7 +69,7 @@ internal final class SimulatorSession: @unchecked Sendable {
         func handleRuntimeResolve(
             id _: String,
             params: IosEvalResolveParams
-        ) throws -> GeneratedRpcOutcome<IosEvalResolveResult, DeferredCapture> {
+        ) throws -> GeneratedRpcOutcome<IosEvalResolveResult, DeferredAction> {
             switch params.target {
             case .unbound:
                 return .immediate(session.resolveResult(pinning: nil))
@@ -84,9 +86,9 @@ internal final class SimulatorSession: @unchecked Sendable {
                     throw CaptureError(.invalidArgs, "Invalid eval node")
                 }
                 return .deferred(
-                    DeferredCapture(
-                        options: UiGetTreeParams(includeHidden: true, targetIds: [evalNode.localId]),
-                        mode: .evalTarget(evalNode.localId)
+                    .capture(
+                        UiGetTreeParams(includeHidden: true, targetIds: [evalNode.localId]),
+                        .evalTarget(evalNode.localId)
                     )
                 )
             }
@@ -95,7 +97,7 @@ internal final class SimulatorSession: @unchecked Sendable {
         func handleRuntimeRelease(
             id _: String,
             params: IosEvalReleaseParams
-        ) throws -> GeneratedRpcOutcome<IosEvalReleaseResult, DeferredCapture> {
+        ) throws -> GeneratedRpcOutcome<IosEvalReleaseResult, DeferredAction> {
             guard !params.pinId.isEmpty else {
                 throw CaptureError(.invalidArgs, "Invalid eval release request")
             }
@@ -104,16 +106,40 @@ internal final class SimulatorSession: @unchecked Sendable {
 
         func handleRuntimeFlutterResolve(
             id _: String,
-            params _: FlutterEvalResolveParams
-        ) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, DeferredCapture> {
-            throw CaptureError(.unsupported, "Flutter eval service is not registered")
+            params: FlutterEvalResolveParams
+        ) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, DeferredAction> {
+            guard session.flutterEvalService != nil else {
+                throw CaptureError(.unsupported, "Flutter eval service is not registered")
+            }
+            guard params.session > 0 else {
+                throw CaptureError(.invalidArgs, "Invalid Flutter eval session")
+            }
+            switch params.target {
+            case .unbound:
+                break
+            case .node(let evalNode):
+                guard SimulatorSession.validIds.contains(evalNode.localId) else {
+                    throw CaptureError(.invalidArgs, "Invalid eval node")
+                }
+            case .object(let evalObject):
+                guard SessionObjects.isValidHandleFormat(evalObject.handle) else {
+                    throw CaptureError(.invalidArgs, "Invalid object handle")
+                }
+            }
+            return .deferred(.flutterResolve(params))
         }
 
         func handleRuntimeFlutterRelease(
             id _: String,
-            params _: FlutterEvalReleaseParams
-        ) throws -> GeneratedRpcOutcome<FlutterEvalReleaseResult, DeferredCapture> {
-            throw CaptureError(.unsupported, "Flutter eval service is not registered")
+            params: FlutterEvalReleaseParams
+        ) throws -> GeneratedRpcOutcome<FlutterEvalReleaseResult, DeferredAction> {
+            guard session.flutterEvalService != nil else {
+                throw CaptureError(.unsupported, "Flutter eval service is not registered")
+            }
+            guard !params.pinId.isEmpty else {
+                throw CaptureError(.invalidArgs, "Invalid Flutter eval release request")
+            }
+            return .deferred(.flutterRelease(params))
         }
     }
 
@@ -133,14 +159,21 @@ internal final class SimulatorSession: @unchecked Sendable {
     let connection: NWConnection
     private let queue: DispatchQueue
     private let uiService: (any UiService)?
+    private let flutterEvalService: (any FlutterEvalService)?
     private var requests: [String: PendingRequest] = [:]
     private var welcomed = false
     private var pendingForeground: Bool?
     private var pendingKeyboard: SessionKeyboardParams?
 
-    init(connection: NWConnection, queue: DispatchQueue, uiService: (any UiService)?) {
+    init(
+        connection: NWConnection,
+        queue: DispatchQueue,
+        uiService: (any UiService)?,
+        flutterEvalService: (any FlutterEvalService)? = nil
+    ) {
         self.queue = queue
         self.uiService = uiService
+        self.flutterEvalService = flutterEvalService
         self.connection = connection
         self.evalSessionId = MobileUseEvalBridge.register(objects)
     }
@@ -288,23 +321,18 @@ internal final class SimulatorSession: @unchecked Sendable {
             emitRpc(id: id, status: "ok", decodeNs: duration, receivedAt: receivedAt)
             #endif
         }
-        let action: GeneratedDispatchResult<DeferredCapture>
+        let action: GeneratedDispatchResult<DeferredAction>
         do {
             action = try GeneratedDispatcher.dispatch(request, to: SessionRequestHandler(session: self))
         } catch let error as CaptureError {
             return try reject(error.code, error.message)
         }
-        let options: UiGetTreeParams
-        let mode: CaptureMode
+        let deferred: DeferredAction
         switch action {
         case .immediate(let response):
             return try replyNow(response)
-        case .deferred(let capture):
-            options = capture.options
-            mode = capture.mode
-        }
-        guard let uiService else {
-            return try reject(.unsupported, "UI unavailable")
+        case .deferred(let pending):
+            deferred = pending
         }
         let token = UUID()
         let base = registry
@@ -312,15 +340,51 @@ internal final class SimulatorSession: @unchecked Sendable {
         let decodeNs = DispatchTime.now().uptimeNanoseconds - decodeStarted
         #endif
         let deadline = DispatchTime.now() + .milliseconds(timeoutMs)
+        let work: @Sendable () async throws -> Reply
+        switch deferred {
+        case .capture(let options, let mode):
+            guard let uiService else {
+                return try reject(.unsupported, "UI unavailable")
+            }
+            work = { try await Self.capture(id, options, mode, base, uiService) }
+        case .flutterResolve(let params):
+            guard let flutterEvalService else {
+                return try reject(.unsupported, "Flutter eval service is not registered")
+            }
+            work = {
+                let result = try await flutterEvalService.flutterResolve(params, registry: base)
+                let response = GeneratedWireCodec.asResponse(result, id: id)
+                return Reply(
+                    payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))),
+                    base: base,
+                    updated: nil,
+                    checkBase: false
+                )
+            }
+        case .flutterRelease(let params):
+            guard let flutterEvalService else {
+                return try reject(.unsupported, "Flutter eval service is not registered")
+            }
+            work = {
+                let result = try await flutterEvalService.flutterRelease(params)
+                let response = GeneratedWireCodec.asResponse(result, id: id)
+                return Reply(
+                    payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))),
+                    base: base,
+                    updated: nil,
+                    checkBase: false
+                )
+            }
+        }
         let task = Task { [weak self, queue] in
             let response: Result<Reply, CaptureError>
             do {
                 try Task.checkCancellation()
-                response = .success(try await Self.capture(id, options, mode, base, uiService))
+                response = .success(try await work())
             } catch let error as CaptureError {
                 response = .failure(error)
             } catch {
-                response = .failure(CaptureError(.internal, "Failed to process UI request"))
+                response = .failure(CaptureError(.internal, "Failed to process request"))
             }
             guard !Task.isCancelled else { return }
             queue.async { [weak self] in
@@ -395,10 +459,15 @@ internal final class SimulatorSession: @unchecked Sendable {
         try Task.checkCancellation()
         switch outcome {
         case .evalTarget(let evalObject):
-            return Reply(payload: .evalTarget(evalObject), base: base, updated: nil)
+            return Reply(payload: .evalTarget(evalObject), base: base, updated: nil, checkBase: true)
         case .locate(let location):
             let response = GeneratedWireCodec.asResponse(location, id: id)
-            return Reply(payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))), base: base, updated: nil)
+            return Reply(
+                payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))),
+                base: base,
+                updated: nil,
+                checkBase: true
+            )
         case .tree(let tree, let registry, let count):
             #if MOBILEUSE_PERFORMANCE
             let started = DispatchTime.now().uptimeNanoseconds
@@ -414,7 +483,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             guard payload.count <= ProtocolConstants.maxFrameBytes else {
                 throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
             }
-            return Reply(payload: .encoded(payload), base: base, updated: registry)
+            return Reply(payload: .encoded(payload), base: base, updated: registry, checkBase: true)
         }
     }
 
@@ -441,7 +510,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             }
             switch response {
             case .success(let reply):
-                guard registry === reply.base else {
+                if reply.checkBase, registry !== reply.base {
                     try sendError(id, RpcError(code: .timeout, message: "UI capture superseded", data: nil))
                     return
                 }

@@ -38,6 +38,7 @@ struct FlutterSnapshot: Sendable {
     let roots: [RawNode]
     let sources: FlutterSources
     let isolateId: String
+    let elementIds: [Int]
     let elementKeys: [String]
     let liveKeys: Set<String>
 }
@@ -94,6 +95,7 @@ enum FlutterSnapshotDecoder {
             roots: Array(roots.reversed()),
             sources: FlutterSources(table: table, parents: rows.map(\.parentId)),
             isolateId: elements.isolateId,
+            elementIds: elements.byNode,
             elementKeys: keys,
             liveKeys: liveKeys
         )

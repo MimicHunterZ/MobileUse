@@ -14,6 +14,10 @@ public extension NodeHandle {
     var evalTarget: AnyObject? { nil }
 }
 
+// Session bindings may retain this handle. It must hold its host and engine weakly.
+@MainActor
+public protocol WeakEvalHandle: NodeHandle {}
+
 package protocol NodeCandidate: Hashable {
     @MainActor var isAlive: Bool { get }
 }
@@ -44,6 +48,7 @@ public final class NodeRegistry {
         let id: Int
         weak var host: AnyObject?
         let child: WeakBox?
+        var evalHandle: (any WeakEvalHandle)?
     }
 
     private struct Unresolved {
@@ -123,11 +128,12 @@ public final class NodeRegistry {
         provider: String,
         host: AnyObject,
         localKey: String,
+        evalHandle: (any WeakEvalHandle)? = nil,
         handleFactory: () -> any NodeHandle
     ) -> Int {
         registerVirtual(
             key: VirtualKey(provider: provider, host: ObjectIdentifier(host), local: .string(localKey)),
-            host: host, child: nil, handleFactory: handleFactory
+            host: host, child: nil, evalHandle: evalHandle, handleFactory: handleFactory
         )
     }
 
@@ -200,17 +206,22 @@ public final class NodeRegistry {
 
     private func registerVirtual(
         key: VirtualKey, host: AnyObject, child: AnyObject?,
+        evalHandle: (any WeakEvalHandle)? = nil,
         handleFactory: () -> any NodeHandle
     ) -> Int {
         if !hasSnapshot { beginSnapshot() }
         let id: Int
-        if let entry = virtualIds[key], entry.host === host,
+        if var entry = virtualIds[key], entry.host === host,
            child == nil || entry.child?.value === child {
             id = entry.id
+            if let evalHandle {
+                entry.evalHandle = evalHandle
+                virtualIds[key] = entry
+            }
         } else {
             id = allocate()
             virtualIds[key] = VirtualEntry(
-                id: id, host: host, child: child.map(WeakBox.init)
+                id: id, host: host, child: child.map(WeakBox.init), evalHandle: evalHandle
             )
         }
         if handles[id] == nil { handles[id] = handleFactory() }
@@ -218,6 +229,21 @@ public final class NodeRegistry {
     }
 
     #if DEBUG
+    public func evalHandle(_ id: Int) throws -> (any WeakEvalHandle)? {
+        guard id > 0, id <= maxIssuedId else {
+            throw CaptureError(.staleRef, "Unknown node in this session")
+        }
+        if let entry = virtualIds.values.first(where: { $0.id == id }) {
+            guard entry.host != nil, entry.child == nil || entry.child?.value != nil else {
+                throw CaptureError(.staleRef, "Unknown or released node")
+            }
+            return entry.evalHandle
+        }
+        if objectToId.values.contains(where: { $0.id == id && $0.ref.value != nil }) {
+            return nil
+        }
+        throw CaptureError(.staleRef, "Unknown or released node")
+    }
     package func validate(_ ids: [Int], in tree: UiGetTreeResult) throws {
         guard maxIssuedId <= Int(Int32.max) else {
             throw CaptureError(.internal, "Session node IDs exhausted")

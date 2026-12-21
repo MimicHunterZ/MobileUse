@@ -30,6 +30,34 @@ private final class FlutterAttachment {
             engine.viewController === controller && controller.engine === engine &&
             engine.isolateId == isolateId && token === MobileUseFlutterMountToken(host, engine)
     }
+
+    func resolveChannel() -> (any FlutterEvalChannel)? {
+        guard isCurrent, let engine else { return nil }
+        return engine.valuePublished(byPlugin: MobileUsePlugin.pluginKey) as? MobileUsePlugin
+    }
+}
+
+@MainActor
+private final class FlutterEvalHandle: FlutterEvalTarget {
+    private let attachment: FlutterAttachment
+    let elementId: Int
+
+    init(attachment: FlutterAttachment, elementId: Int) {
+        self.attachment = attachment
+        self.elementId = elementId
+    }
+
+    var isAlive: Bool {
+        attachment.isCurrent
+    }
+
+    var target: AnyObject? {
+        attachment.host
+    }
+
+    func resolveChannel() -> (any FlutterEvalChannel)? {
+        attachment.resolveChannel()
+    }
 }
 
 @MainActor
@@ -37,11 +65,13 @@ private final class FlutterNodeHandle: SourceLocatedHandle {
     private let attachment: FlutterAttachment
     private let sources: FlutterSources
     private let id: Int
+    let elementId: Int
 
-    init(attachment: FlutterAttachment, sources: FlutterSources, id: Int) {
+    init(attachment: FlutterAttachment, sources: FlutterSources, id: Int, elementId: Int) {
         self.attachment = attachment
         self.sources = sources
         self.id = id
+        self.elementId = elementId
     }
 
     func locate() throws -> UiLocateResult {
@@ -120,12 +150,14 @@ final class FlutterProvider: NodeProvider {
             var registerStack = Array(roots.reversed())
             while let node = registerStack.popLast() {
                 try Task.checkCancellation()
+                let elementId = snapshot.elementIds[node.id - 1]
                 let assigned = ctx.registry.idForVirtual(
                     provider: self.id,
                     host: host,
-                    localKey: snapshot.elementKeys[node.id - 1]
+                    localKey: snapshot.elementKeys[node.id - 1],
+                    evalHandle: FlutterEvalHandle(attachment: attachment, elementId: elementId)
                 ) {
-                    FlutterNodeHandle(attachment: attachment, sources: snapshot.sources, id: node.id)
+                    FlutterNodeHandle(attachment: attachment, sources: snapshot.sources, id: node.id, elementId: elementId)
                 }
                 nodes[node.id] = (assigned, node)
                 if let children = node.children, !children.isEmpty {
