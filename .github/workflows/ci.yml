@@ -73,6 +73,7 @@ jobs:
   ios-input:
     name: iOS Simulator / installed npm packages
     runs-on: macos-15
+    timeout-minutes: 20
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
     steps:
@@ -101,10 +102,22 @@ jobs:
             jq -er --arg runtime "com.apple.CoreSimulator.SimRuntime.iOS-$1" --arg name "$2" \
               '.devices[$runtime][] | select(.name == $name) | .udid' <<<"$devices"
           }
+          boot_device() {
+            local udid="$1"
+            for attempt in 1 2; do
+              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=180, check=True)' "$udid"; then
+                return 0
+              fi
+              echo "Simulator $udid boot attempt $attempt failed or timed out; retrying after shutdown..." >&2
+              xcrun simctl shutdown "$udid" || true
+              sleep 5
+            done
+            return 1
+          }
           older=$(device_id 18-5 "iPhone 16 Pro")
           newer=$(device_id 26-0 "iPhone 17 Pro")
-          xcrun simctl bootstatus "$older" -b
-          xcrun simctl bootstatus "$newer" -b
+          boot_device "$older"
+          boot_device "$newer"
           pnpm e2e ios --suite package --device "$older" --second-device "$newer"
           pnpm e2e ios --suite locate --device "$older"
           pnpm e2e ios --suite locate --device "$newer"
