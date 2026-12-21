@@ -3,6 +3,7 @@ import type {
   EvalDataPlan,
   FieldPlan,
   FieldType,
+  FlutterEvalPlan,
   FlutterPayloadPlan,
   GenerationPlan,
   ObjectPlan,
@@ -1318,15 +1319,14 @@ function emitSwiftDispatcher(
     "        var list: [ModuleDescriptor] = []",
   );
   for (const mod of modules) {
-    const serviceNames = new Set(mod.methods.map((m) => m.serviceName));
-    if (serviceNames.size === 1) {
-      const only = mod.methods[0];
+    if (mod.serviceGroups.length === 1) {
+      const only = mod.serviceGroups[0];
       if (!only) continue;
-      const methodsExpr = mod.methods
+      const methodsExpr = only.methods
         .map((m) => `ProtocolMethods.${screamingToCamel(m.shortConst)}`)
         .join(", ");
       const appendStmt = `list.append(ModuleDescriptor(name: ProtocolMethods.${screamingToCamel(mod.moduleConst)}, version: ${mod.version}, methods: [${methodsExpr}]))`;
-      if (only.serviceOptional) {
+      if (only.optional) {
         lines.push(
           `        if ${flagName(only.serviceName)} {`,
           `            ${appendStmt}`,
@@ -1339,29 +1339,20 @@ function emitSwiftDispatcher(
     }
     const methodsVar = `${mod.name}Methods`;
     lines.push(`        var ${methodsVar}: [String] = []`);
-    const grouped: Array<{ serviceName: string; optional: boolean; methods: string[] }> = [];
-    for (const m of mod.methods) {
-      const last = grouped.at(-1);
-      if (last && last.serviceName === m.serviceName) {
-        last.methods.push(`ProtocolMethods.${screamingToCamel(m.shortConst)}`);
-      } else {
-        grouped.push({
-          serviceName: m.serviceName,
-          optional: m.serviceOptional,
-          methods: [`ProtocolMethods.${screamingToCamel(m.shortConst)}`],
-        });
-      }
-    }
-    for (const group of grouped) {
+    for (const group of mod.serviceGroups) {
       if (group.optional) {
         lines.push(`        if ${flagName(group.serviceName)} {`);
-        for (const methodConst of group.methods) {
-          lines.push(`            ${methodsVar}.append(${methodConst})`);
+        for (const m of group.methods) {
+          lines.push(
+            `            ${methodsVar}.append(ProtocolMethods.${screamingToCamel(m.shortConst)})`,
+          );
         }
         lines.push("        }");
       } else {
-        for (const methodConst of group.methods) {
-          lines.push(`        ${methodsVar}.append(${methodConst})`);
+        for (const m of group.methods) {
+          lines.push(
+            `        ${methodsVar}.append(ProtocolMethods.${screamingToCamel(m.shortConst)})`,
+          );
         }
       }
     }
@@ -1445,7 +1436,7 @@ function emitFlutterFieldDecode(owner: string, f: FieldPlan): string {
 }
 
 export function emitSwiftFlutterBridge(
-  { flutterPayload, types }: GenerationPlan,
+  { flutterPayload, flutterEval, types }: GenerationPlan,
   constants: ProtocolConstants,
 ): string {
   if (!flutterPayload) {
@@ -1457,15 +1448,16 @@ export function emitSwiftFlutterBridge(
   if (!rawNode) {
     throw new Error("RawNode plan is required to emit Swift Flutter bridge");
   }
-  return emitSwiftFlutterBridgeSource(flutterPayload, rawNode, constants);
+  return emitSwiftFlutterBridgeSource(flutterPayload, flutterEval, rawNode, constants);
 }
 
 function emitSwiftFlutterBridgeSource(
   payload: FlutterPayloadPlan,
+  flutterEval: FlutterEvalPlan | undefined,
   rawNode: ObjectPlan,
   constants: ProtocolConstants,
 ): string {
-  const { fields, node, types, evalTypes } = payload;
+  const { fields, node, types } = payload;
   const flat = node.filter((f) => f.name !== "children");
   const flatByName = new Map(flat.map((f) => [f.name, f]));
   const rawNodeOrderedFields: FieldPlan[] = [];
@@ -1555,8 +1547,8 @@ function emitSwiftFlutterBridgeSource(
 
   lines.push("}");
 
-  if (evalTypes && evalTypes.length > 0) {
-    lines.push("", ...emitSwiftFlutterEvalPayload(evalTypes, constants));
+  if (flutterEval) {
+    lines.push("", ...emitSwiftFlutterEvalPayload(flutterEval, constants));
   }
 
   lines.push("", ...emitPrivateSwiftFlutterJsonCodec(), "#endif");
@@ -1635,7 +1627,7 @@ function emitSwiftFlutterEvalEncoder(def: PlanType): string[] {
 }
 
 function emitSwiftFlutterEvalPayload(
-  evalTypes: readonly PlanType[],
+  flutterEval: FlutterEvalPlan,
   constants: ProtocolConstants,
 ): string[] {
   const lines: string[] = [
@@ -1659,23 +1651,11 @@ function emitSwiftFlutterEvalPayload(
     "        try decodeFlutterEvalReleaseResult(try FlutterJsonCodec.parse(json))",
     "    }",
   ];
-  const byName = new Map(evalTypes.map((t) => [t.name, t]));
-  const encodeNames = [
-    "EvalUnbound",
-    "EvalNode",
-    "EvalObject",
-    "EvalTarget",
-    "FlutterEvalResolveParams",
-    "FlutterEvalReleaseParams",
-  ];
-  const decodeNames = ["FlutterEvalResolveResult", "FlutterEvalReleaseResult"];
-  for (const name of encodeNames) {
-    const def = byName.get(name);
-    if (def) lines.push("", ...emitSwiftFlutterEvalEncoder(def));
+  for (const def of flutterEval.paramsTypes) {
+    lines.push("", ...emitSwiftFlutterEvalEncoder(def));
   }
-  for (const name of decodeNames) {
-    const def = byName.get(name);
-    if (def) lines.push("", ...emitSwiftFlutterTypeDecoder(def));
+  for (const def of flutterEval.resultTypes) {
+    lines.push("", ...emitSwiftFlutterTypeDecoder(def));
   }
   lines.push("}");
   return lines;

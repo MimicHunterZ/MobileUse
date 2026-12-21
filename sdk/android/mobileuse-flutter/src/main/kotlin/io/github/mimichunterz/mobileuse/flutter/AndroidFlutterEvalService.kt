@@ -32,10 +32,16 @@ public class AndroidFlutterEvalService internal constructor(
         if (params.session <= 0) {
             throw notStarted(ErrorCode.INVALID_ARGS, "Invalid Flutter eval session")
         }
-        return when (val target = params.target) {
-            EvalUnbound -> resolveUnbound(params, context)
-            is EvalObject -> resolveObject(params, context)
-            is EvalNode -> resolveNode(target.localId, params.session, context)
+        val pinTtlMs = params.pinTtlMs
+        if (pinTtlMs != null && pinTtlMs <= 0) {
+            throw notStarted(ErrorCode.INVALID_ARGS, "Invalid Flutter eval pin TTL")
+        }
+        val effectiveSession = if (context.sessionId > 0) context.sessionId else params.session
+        val effectiveParams = if (effectiveSession == params.session) params else params.copy(session = effectiveSession)
+        return when (val target = effectiveParams.target) {
+            EvalUnbound -> resolveUnbound(effectiveParams, context)
+            is EvalObject -> resolveObject(effectiveParams, context)
+            is EvalNode -> resolveNode(target.localId, effectiveParams, context)
         }
     }
 
@@ -116,7 +122,7 @@ public class AndroidFlutterEvalService internal constructor(
 
     private suspend fun resolveNode(
         localId: Int,
-        session: Int,
+        params: FlutterEvalResolveParams,
         context: RequestContext,
     ): FlutterEvalResolveResult {
         if (localId <= 0) {
@@ -137,7 +143,8 @@ public class AndroidFlutterEvalService internal constructor(
             channel,
             FlutterEvalResolveParams(
                 target = EvalNode(localId = flutterHandle.elementId),
-                session = session,
+                session = params.session,
+                pinTtlMs = params.pinTtlMs,
             ),
         )
     }

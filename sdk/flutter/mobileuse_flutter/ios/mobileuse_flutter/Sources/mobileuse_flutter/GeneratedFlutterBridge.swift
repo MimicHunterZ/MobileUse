@@ -309,6 +309,7 @@ internal enum FlutterEvalPayload {
         var parts: [String] = []
         parts.append("\"target\":" + encodeEvalTarget(value.target))
         parts.append("\"session\":" + String(value.session))
+        if let fieldValue = value.pinTtlMs { parts.append("\"pinTtlMs\":" + String(fieldValue)) }
         return "{" + parts.joined(separator: ",") + "}"
     }
 

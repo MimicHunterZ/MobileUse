@@ -1347,12 +1347,13 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysFlutterEvalResolveParams: Set<String> = ["target", "session"]
+    private static let keysFlutterEvalResolveParams: Set<String> = ["target", "session", "pinTtlMs"]
     internal static func encodeFlutterEvalResolveParams(_ value: FlutterEvalResolveParams) -> JsonValue {
-        .object([
-            "target": encodeEvalTarget(value.target),
-            "session": .int(Int64(value.session)),
-        ])
+        var fields: [String: JsonValue] = [:]
+        fields["target"] = encodeEvalTarget(value.target)
+        fields["session"] = .int(Int64(value.session))
+        if let fieldValue = value.pinTtlMs { fields["pinTtlMs"] = .int(Int64(fieldValue)) }
+        return .object(fields)
     }
 
     internal static func decodeFlutterEvalResolveParams(_ value: JsonValue) throws -> FlutterEvalResolveParams {
@@ -1362,7 +1363,8 @@ internal enum GeneratedWireCodec {
         }
         return FlutterEvalResolveParams(
             target: try decodeEvalTarget(try require("target", in: obj, owner: "FlutterEvalResolveParams")),
-            session: try asInt(try require("session", in: obj, owner: "FlutterEvalResolveParams"), "FlutterEvalResolveParams.session")
+            session: try asInt(try require("session", in: obj, owner: "FlutterEvalResolveParams"), "FlutterEvalResolveParams.session"),
+            pinTtlMs: try optional("pinTtlMs", in: obj) { raw in try asInt(raw, "FlutterEvalResolveParams.pinTtlMs") }
         )
     }
 

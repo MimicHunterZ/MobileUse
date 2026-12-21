@@ -39,9 +39,8 @@ final class FlutterEvalBridgeRuntime {
   }
 
   String encode(Object? value) {
-    final buffer = StringBuffer('{"value":');
-    _writeJsonValue(buffer, value);
-    buffer.write('}');
+    final buffer = StringBuffer();
+    wire.writeEvalValue(buffer, (out) => _writeJsonValue(out, value));
     return buffer.toString();
   }
 
@@ -55,7 +54,7 @@ final class FlutterEvalBridgeRuntime {
         case _TokenStep(:final token):
           out.write(token);
         case _KeyStep(:final key):
-          _writeJsonString(out, key);
+          wire.writeJsonString(out, key);
           out.write(':');
         case _ExitContainerStep(:final container, :final closing):
           ancestors.remove(container);
@@ -70,12 +69,12 @@ final class FlutterEvalBridgeRuntime {
             continue;
           }
           if (value is String) {
-            _writeJsonString(out, value);
+            wire.writeJsonString(out, value);
             continue;
           }
           if (value is int) {
             if (value > _maxSafeJsInt || value < _minSafeJsInt) {
-              _writeJsonString(out, value.toString());
+              wire.writeJsonString(out, value.toString());
             } else {
               out.write(value);
             }
@@ -83,7 +82,7 @@ final class FlutterEvalBridgeRuntime {
           }
           if (value is double) {
             if (value.isNaN || value.isInfinite) {
-              _writeJsonString(out, value.toString());
+              wire.writeJsonString(out, value.toString());
             } else {
               out.write(value);
             }
@@ -136,50 +135,16 @@ final class FlutterEvalBridgeRuntime {
 
   static void _writeHandle(StringBuffer out, Object value) {
     final handle = MobileUseEvalBridge.registerSessionObject(value);
+    final typeName = value.runtimeType.toString();
     if (handle == null) {
-      out.write('{"type":');
-      _writeJsonString(out, value.runtimeType.toString());
-      out.write(',"description":');
-      _writeJsonString(out, value.toString());
-      out.write('}');
+      wire.writeEvalValueSummary(
+        out,
+        type: typeName,
+        description: value.toString(),
+      );
       return;
     }
-    out.write('{"handle":');
-    _writeJsonString(out, handle);
-    out.write(',"type":');
-    _writeJsonString(out, value.runtimeType.toString());
-    out.write('}');
-  }
-
-  static void _writeJsonString(StringBuffer out, String value) {
-    out.write('"');
-    var chunkStart = 0;
-    final len = value.length;
-    for (var i = 0; i < len; i++) {
-      final code = value.codeUnitAt(i);
-      String? escaped;
-      if (code == 0x22) {
-        escaped = r'\"';
-      } else if (code == 0x5c) {
-        escaped = r'\\';
-      } else if (code < 0x20) {
-        escaped = switch (code) {
-          0x08 => r'\b',
-          0x09 => r'\t',
-          0x0a => r'\n',
-          0x0c => r'\f',
-          0x0d => r'\r',
-          _ => '\\u${code.toRadixString(16).padLeft(4, '0')}',
-        };
-      }
-      if (escaped != null) {
-        if (i > chunkStart) out.write(value.substring(chunkStart, i));
-        out.write(escaped);
-        chunkStart = i + 1;
-      }
-    }
-    if (chunkStart < len) out.write(value.substring(chunkStart));
-    out.write('"');
+    wire.writeEvalHandle(out, handle: handle, type: typeName);
   }
 
   static List<String>? _uniqueStringKeys(
@@ -241,6 +206,9 @@ abstract final class MobileUseEvalBridge {
   @visibleForTesting
   static MobileUsePinEntry? debugPeekPin(String pinId) => _pendingPins[pinId];
 
+  @visibleForTesting
+  static int get debugPendingPinCount => _pendingPins.length;
+
   static void ensureInitialized() {
     // Eagerly evaluate static finals so VM Service getObject never sees @Sentinel NotInitialized.
     runtime.hashCode;
@@ -254,13 +222,23 @@ abstract final class MobileUseEvalBridge {
     Future<String> Function()? resolveVmServiceUri,
   }) async {
     ensureInitialized();
+    final requestedPinTtlMs = params.pinTtlMs;
+    if (requestedPinTtlMs != null && requestedPinTtlMs <= 0) {
+      throw PlatformException(
+        code: wire.ErrorCode.invalidArgs.wireValue,
+        message: 'Invalid Flutter eval pin TTL: $requestedPinTtlMs',
+      );
+    }
+    final requestedPinTtl = requestedPinTtlMs != null
+        ? Duration(milliseconds: requestedPinTtlMs)
+        : null;
     _syncSession(params.session);
     _pruneExpiredPins();
     final vmServiceUri = await (resolveVmServiceUri ?? _ensureVmServiceUri)();
     final isolateId = developer.Service.getIsolateId(Isolate.current);
     if (isolateId == null || isolateId.isEmpty) {
       throw PlatformException(
-        code: 'UNSUPPORTED',
+        code: wire.ErrorCode.unsupported.wireValue,
         message: 'Dart isolate service ID is unavailable',
       );
     }
@@ -275,11 +253,11 @@ abstract final class MobileUseEvalBridge {
         final obj = getSessionObject(handle);
         if (obj == null) {
           throw PlatformException(
-            code: 'STALE_REF',
+            code: wire.ErrorCode.staleRef.wireValue,
             message: 'Object collected or session changed',
           );
         }
-        final pinId = _pinTarget(self: obj);
+        final pinId = _pinTarget(self: obj, ttl: requestedPinTtl);
         return wire.FlutterEvalResolveResult(
           vmServiceUri: vmServiceUri,
           isolateId: isolateId,
@@ -289,13 +267,13 @@ abstract final class MobileUseEvalBridge {
         final element = lookupElement?.call(localId);
         if (element == null) {
           throw PlatformException(
-            code: 'STALE_REF',
+            code: wire.ErrorCode.staleRef.wireValue,
             message: 'Element disposed or unknown: $localId',
           );
         }
         if (!element.mounted) {
           throw PlatformException(
-            code: 'NOT_HITTABLE',
+            code: wire.ErrorCode.notHittable.wireValue,
             message: 'Element is no longer mounted: $localId',
           );
         }
@@ -305,6 +283,7 @@ abstract final class MobileUseEvalBridge {
           state: state,
           widget: element.widget,
           renderObject: element.findRenderObject(),
+          ttl: requestedPinTtl,
         );
         return wire.FlutterEvalResolveResult(
           vmServiceUri: vmServiceUri,
@@ -354,7 +333,7 @@ abstract final class MobileUseEvalBridge {
     final wsUri = info.serverWebSocketUri ?? _toWebSocketUri(info.serverUri);
     if (wsUri == null) {
       throw PlatformException(
-        code: 'UNSUPPORTED',
+        code: wire.ErrorCode.unsupported.wireValue,
         message: 'Dart VM Service is unavailable in this Flutter runtime',
       );
     }
@@ -423,10 +402,11 @@ abstract final class MobileUseEvalBridge {
     State? state,
     Widget? widget,
     RenderObject? renderObject,
+    Duration? ttl,
   }) {
     final pinId = 'pin_${_randomHex(8)}';
-    final ttl = pinTtl;
-    final timer = Timer(ttl, () {
+    final effectiveTtl = ttl ?? pinTtl;
+    final timer = Timer(effectiveTtl, () {
       _pendingPins.remove(pinId);
     });
     _pendingPins[pinId] = MobileUsePinEntry(
@@ -436,7 +416,7 @@ abstract final class MobileUseEvalBridge {
       widget: widget,
       renderObject: renderObject,
       timer: timer,
-      expiresAt: DateTime.now().add(ttl),
+      expiresAt: DateTime.now().add(effectiveTtl),
     );
     return pinId;
   }

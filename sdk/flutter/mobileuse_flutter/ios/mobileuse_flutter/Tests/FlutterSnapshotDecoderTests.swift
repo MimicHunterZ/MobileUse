@@ -209,8 +209,8 @@ private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
 
     let unboundJson = FlutterEvalPayload.encodeResolveParams(FlutterEvalResolveParams(target: .unbound(.init()), session: 3))
     #expect(unboundJson == #"{"target":{"kind":"unbound"},"session":3}"#)
-    let nodeJson = FlutterEvalPayload.encodeResolveParams(FlutterEvalResolveParams(target: .node(.init(localId: 42)), session: 4))
-    #expect(nodeJson == #"{"target":{"kind":"node","localId":42},"session":4}"#)
+    let nodeJson = FlutterEvalPayload.encodeResolveParams(FlutterEvalResolveParams(target: .node(.init(localId: 42)), session: 4, pinTtlMs: 35_000))
+    #expect(nodeJson == #"{"target":{"kind":"node","localId":42},"session":4,"pinTtlMs":35000}"#)
     let objJson = FlutterEvalPayload.encodeResolveParams(
         FlutterEvalResolveParams(target: .object(.init(handle: "obj_0123456789abcdef0123456789abcdef")), session: 5)
     )
@@ -343,11 +343,11 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
     registry.releaseObservations()
 
     let nodeRes = try await service.flutterResolve(
-        FlutterEvalResolveParams(target: .node(.init(localId: flutterId)), session: 2),
+        FlutterEvalResolveParams(target: .node(.init(localId: flutterId)), session: 2, pinTtlMs: 35_000),
         registry: registry
     )
     #expect(nodeRes.isolateId == "isolates/101")
-    #expect(ch1.received.last?.1 == #"{"target":{"kind":"node","localId":77},"session":2}"#)
+    #expect(ch1.received.last?.1 == #"{"target":{"kind":"node","localId":77},"session":2,"pinTtlMs":35000}"#)
 
     do {
         _ = try await service.flutterResolve(

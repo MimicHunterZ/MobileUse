@@ -905,11 +905,12 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysFlutterEvalResolveParams = setOf("target", "session")
+    private val keysFlutterEvalResolveParams = setOf("target", "session", "pinTtlMs")
     internal fun encodeFlutterEvalResolveParams(value: FlutterEvalResolveParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["target"] = encodeEvalTarget(value.target)
         map["session"] = JsonNumber.of(value.session)
+        value.pinTtlMs?.let { map["pinTtlMs"] = JsonNumber.of(it) }
         return JsonObject(map)
     }
 
@@ -920,7 +921,8 @@ internal object GeneratedWireCodec {
         }
         return FlutterEvalResolveParams(
             target = decodeEvalTarget(obj.require("target", "FlutterEvalResolveParams")),
-            session = JsonCodec.asInt(obj.require("session", "FlutterEvalResolveParams"), "FlutterEvalResolveParams.session")
+            session = JsonCodec.asInt(obj.require("session", "FlutterEvalResolveParams"), "FlutterEvalResolveParams.session"),
+            pinTtlMs = obj.entries["pinTtlMs"]?.let { JsonCodec.asInt(it, "FlutterEvalResolveParams.pinTtlMs") }
         )
     }
 
@@ -3190,7 +3192,7 @@ internal object GeneratedDispatcher {
         val capture = prepared.nodes
         val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
         if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
-        val result: UiGetTreeResult = uiService.getTree(params, RequestContext(capture.registry, callerActive, perfCtx))
+        val result: UiGetTreeResult = uiService.getTree(params, RequestContext(capture.registry, callerActive, perfCtx, prepared.sessionId))
         return capture to result
     }
 
@@ -3214,7 +3216,7 @@ internal object GeneratedDispatcher {
                 throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid locate request")
             }
             val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result: UiLocateResult = uiService.locate(params, RequestContext(nodes.registry, callerActive, perfCtx))
+            val result: UiLocateResult = uiService.locate(params, RequestContext(nodes.registry, callerActive, perfCtx, prepared.sessionId))
             RpcSuccessResponse(request.id, GeneratedWireCodec.encodeUiLocateResult(result))
         }
         ProtocolMethods.RUNTIME_EVAL -> {
@@ -3237,7 +3239,7 @@ internal object GeneratedDispatcher {
                 throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval resolve request", EvalErrorData(execution = EvalExecution.NOT_STARTED))
             }
             val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result: FlutterEvalResolveResult = service.flutterResolve(params, RequestContext(nodes.registry, callerActive, perfCtx))
+            val result: FlutterEvalResolveResult = service.flutterResolve(params, RequestContext(nodes.registry, callerActive, perfCtx, prepared.sessionId))
             RpcSuccessResponse(request.id, GeneratedWireCodec.encodeFlutterEvalResolveResult(result))
         }
         ProtocolMethods.RUNTIME_FLUTTER_RELEASE -> {
@@ -3248,7 +3250,7 @@ internal object GeneratedDispatcher {
                 throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval release request")
             }
             val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result: FlutterEvalReleaseResult = service.flutterRelease(params, RequestContext(nodes.registry, callerActive, perfCtx))
+            val result: FlutterEvalReleaseResult = service.flutterRelease(params, RequestContext(nodes.registry, callerActive, perfCtx, prepared.sessionId))
             RpcSuccessResponse(request.id, GeneratedWireCodec.encodeFlutterEvalReleaseResult(result))
         }
         else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: ${request.method}")

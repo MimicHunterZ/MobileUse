@@ -98,7 +98,11 @@ export interface FlutterPayloadPlan {
   fields: FieldPlan[];
   node: FieldPlan[];
   types: PlanType[];
-  evalTypes?: PlanType[];
+}
+
+export interface FlutterEvalPlan {
+  paramsTypes: PlanType[];
+  resultTypes: PlanType[];
 }
 
 export type RpcPlatform = "android" | "ios";
@@ -166,6 +170,12 @@ export interface RpcMethodPlan {
   invalidArgsErrorData?: RpcErrorDataPlan;
 }
 
+export interface RpcModuleServiceGroup {
+  serviceName: string;
+  optional: boolean;
+  methods: RpcMethodPlan[];
+}
+
 export interface RpcModulePlan {
   name: string;
   moduleConst: string;
@@ -175,6 +185,7 @@ export interface RpcModulePlan {
   serviceType?: string;
   contextKind?: "request" | "eval";
   methods: RpcMethodPlan[];
+  serviceGroups: RpcModuleServiceGroup[];
 }
 
 export interface GenerationPlan {
@@ -183,6 +194,7 @@ export interface GenerationPlan {
   streamable: ReadonlySet<string>;
   rpcSuccessEnvelope?: RpcSuccessEnvelopePlan;
   flutterPayload?: FlutterPayloadPlan;
+  flutterEval?: FlutterEvalPlan;
   rpcModules: RpcModulePlan[];
   rpcServices: RpcServicePlan[];
   iosRpcModules: RpcModulePlan[];
@@ -333,6 +345,29 @@ function planRpcSuccessEnvelope(defs: readonly TypeDef[]): RpcSuccessEnvelopePla
   return { idField: idField.name, resultField: resultField.name };
 }
 
+function collectReachableTypes(
+  byName: ReadonlyMap<string, PlanType>,
+  seeds: readonly string[],
+): Set<string> {
+  const reachable = new Set<string>();
+  const stack = [...seeds];
+  while (stack.length > 0) {
+    const name = stack.pop();
+    if (!name || reachable.has(name)) continue;
+    const def = byName.get(name);
+    if (!def) continue;
+    reachable.add(name);
+    if (def.kind === "object") {
+      const refs = new Set<string>();
+      for (const f of def.fields) collectTypeRefs(f.type, refs);
+      for (const ref of refs) stack.push(ref);
+    } else if (def.kind === "discriminatedUnion" || def.kind === "shapeUnion") {
+      for (const v of def.variants) stack.push(v.memberName);
+    }
+  }
+  return reachable;
+}
+
 function planFlutterPayload(
   context: StreamContext,
   plannedTypes: readonly PlanType[],
@@ -352,61 +387,33 @@ function planFlutterPayload(
   const fields = snapshot.fields.map((field) => planField(snapshot.name, field));
   const nodeFields = node.fields.map((field) => planField(node.name, field));
   const byName = new Map(plannedTypes.map((t) => [t.name, t]));
-  const reachable = new Set<string>();
-  const stack: string[] = [];
+  const seeds: string[] = [];
   for (const field of [...fields, ...nodeFields]) {
     if (field.name === "parentId") continue;
     const refs = new Set<string>();
     collectTypeRefs(field.type, refs);
     for (const ref of refs) {
-      if (ref !== "FlutterSnapshotNode") stack.push(ref);
+      if (ref !== "FlutterSnapshotNode") seeds.push(ref);
     }
   }
-  while (stack.length > 0) {
-    const name = stack.pop();
-    if (!name || reachable.has(name)) continue;
-    const def = byName.get(name);
-    if (!def) continue;
-    reachable.add(name);
-    if (def.kind === "object") {
-      const refs = new Set<string>();
-      for (const f of def.fields) collectTypeRefs(f.type, refs);
-      for (const ref of refs) stack.push(ref);
-    } else if (def.kind === "discriminatedUnion" || def.kind === "shapeUnion") {
-      for (const v of def.variants) stack.push(v.memberName);
-    }
-  }
-  const evalRoots = [
-    "FlutterEvalResolveParams",
-    "FlutterEvalResolveResult",
-    "FlutterEvalReleaseParams",
-    "FlutterEvalReleaseResult",
-  ];
-  let evalTypes: PlanType[] | undefined;
-  if (evalRoots.every((name) => byName.has(name))) {
-    const evalReachable = new Set<string>();
-    const evalStack = [...evalRoots];
-    while (evalStack.length > 0) {
-      const name = evalStack.pop();
-      if (!name || evalReachable.has(name)) continue;
-      const def = byName.get(name);
-      if (!def) continue;
-      evalReachable.add(name);
-      if (def.kind === "object") {
-        const refs = new Set<string>();
-        for (const f of def.fields) collectTypeRefs(f.type, refs);
-        for (const ref of refs) evalStack.push(ref);
-      } else if (def.kind === "discriminatedUnion" || def.kind === "shapeUnion") {
-        for (const v of def.variants) evalStack.push(v.memberName);
-      }
-    }
-    evalTypes = plannedTypes.filter((t) => evalReachable.has(t.name));
-  }
+  const reachable = collectReachableTypes(byName, seeds);
   return {
     fields,
     node: nodeFields,
     types: plannedTypes.filter((t) => reachable.has(t.name)),
-    ...(evalTypes ? { evalTypes } : {}),
+  };
+}
+
+function planFlutterEval(plannedTypes: readonly PlanType[]): FlutterEvalPlan | undefined {
+  const byName = new Map(plannedTypes.map((t) => [t.name, t]));
+  const paramsRoots = ["FlutterEvalResolveParams", "FlutterEvalReleaseParams"];
+  const resultRoots = ["FlutterEvalResolveResult", "FlutterEvalReleaseResult"];
+  if (![...paramsRoots, ...resultRoots].every((name) => byName.has(name))) return undefined;
+  const paramsReachable = collectReachableTypes(byName, paramsRoots);
+  const resultReachable = collectReachableTypes(byName, resultRoots);
+  return {
+    paramsTypes: plannedTypes.filter((t) => paramsReachable.has(t.name)),
+    resultTypes: plannedTypes.filter((t) => resultReachable.has(t.name)),
   };
 }
 
@@ -492,6 +499,19 @@ function planPlatformRpcModules(
       });
     }
     if (methods.length === 0) continue;
+    const serviceGroups: RpcModuleServiceGroup[] = [];
+    for (const m of methods) {
+      const last = serviceGroups.at(-1);
+      if (last && last.serviceName === m.serviceName) {
+        last.methods.push(m);
+      } else {
+        serviceGroups.push({
+          serviceName: m.serviceName,
+          optional: m.serviceOptional,
+          methods: [m],
+        });
+      }
+    }
     modules.push({
       name: mod.name,
       moduleConst: `${mod.key}_MODULE`,
@@ -501,6 +521,7 @@ function planPlatformRpcModules(
       serviceType: platformSpec.serviceType,
       contextKind: platformSpec.contextKind,
       methods,
+      serviceGroups,
     });
   }
   return modules;
@@ -550,6 +571,7 @@ export function buildGenerationPlan(
     }
   }
   const flutterPayload = planFlutterPayload(context, types);
+  const flutterEval = planFlutterEval(types);
   const rpcModules = planPlatformRpcModules(context.byName, sdkModules, "android");
   const rpcServices = collectPlatformServices(rpcModules);
   const iosRpcModules = planPlatformRpcModules(context.byName, sdkModules, "ios");
@@ -572,6 +594,7 @@ export function buildGenerationPlan(
     rpcEnvelopeTypes,
     rpcSuccessEnvelope: planRpcSuccessEnvelope(defs),
     flutterPayload,
+    flutterEval,
     rpcModules,
     rpcServices,
     iosRpcModules,

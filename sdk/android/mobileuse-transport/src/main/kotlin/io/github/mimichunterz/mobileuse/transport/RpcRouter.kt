@@ -16,6 +16,7 @@ import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -52,13 +53,15 @@ internal class SessionNodes(
 internal class PreparedCall(
     val nodes: SessionNodes?,
     val objects: SessionObjects?,
+    val sessionId: Int = 0,
 ) {
     companion object {
-        val EMPTY: PreparedCall = PreparedCall(null, null)
+        val EMPTY: PreparedCall = PreparedCall(null, null, 0)
     }
 }
 
 internal class SessionState {
+    val sessionId: Int = nextSessionId.incrementAndGet()
     private var bindings = NodeBindings.EMPTY
     private var objects = SessionObjects()
 
@@ -68,11 +71,11 @@ internal class SessionState {
 
     @Synchronized
     fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): PreparedCall = when (request.method) {
-        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)?.let { PreparedCall(it, null) } ?: PreparedCall.EMPTY
+        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)?.let { PreparedCall(it, null, sessionId) } ?: PreparedCall.EMPTY
         ProtocolMethods.UI_LOCATE,
         ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
-        ProtocolMethods.RUNTIME_FLUTTER_RELEASE -> PreparedCall(SessionNodes(null, bindings, this), null)
-        ProtocolMethods.RUNTIME_EVAL -> PreparedCall(SessionNodes(null, bindings, this), objects)
+        ProtocolMethods.RUNTIME_FLUTTER_RELEASE -> PreparedCall(SessionNodes(null, bindings, this), null, sessionId)
+        ProtocolMethods.RUNTIME_EVAL -> PreparedCall(SessionNodes(null, bindings, this), objects, sessionId)
         else -> PreparedCall.EMPTY
     }
 
@@ -106,6 +109,10 @@ internal class SessionState {
             if (perfCtx != null && start != null) perfCtx.addDecodeNs(System.nanoTime() - start)
         }
         return SessionNodes(options, bindings, this).also { pending = it }
+    }
+
+    companion object {
+        private val nextSessionId = AtomicInteger(0)
     }
 }
 

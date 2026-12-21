@@ -290,6 +290,7 @@ internal object FlutterEvalPayload {
         val parts = ArrayList<String>()
         parts.add("\"target\":" + encodeEvalTarget(value.target))
         parts.add("\"session\":" + value.session.toString())
+        value.pinTtlMs?.let { parts.add("\"pinTtlMs\":" + it.toString()) }
         return parts.joinToString(",", "{", "}")
     }
 

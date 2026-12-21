@@ -299,9 +299,9 @@ class FlutterChannelTest {
             """{"target":{"kind":"unbound"},"session":3}""",
             FlutterEvalPayload.encodeResolveParams(unbound),
         )
-        val node = FlutterEvalResolveParams(target = EvalNode(localId = 7), session = 4)
+        val node = FlutterEvalResolveParams(target = EvalNode(localId = 7), session = 4, pinTtlMs = 35_000)
         assertEquals(
-            """{"target":{"kind":"node","localId":7},"session":4}""",
+            """{"target":{"kind":"node","localId":7},"session":4,"pinTtlMs":35000}""",
             FlutterEvalPayload.encodeResolveParams(node),
         )
         val obj = FlutterEvalResolveParams(
@@ -417,7 +417,6 @@ class FlutterChannelTest {
         val sessionRegistry = NodeRegistry(capture.bindings())
         val ctx = RequestContext(sessionRegistry, isActive = { true })
 
-        // Unbound with 2 active engines returns AMBIGUOUS listing both candidate isolateIds.
         val ambiguous = assertFailsWith<MobileUseException> {
             service.flutterResolve(FlutterEvalResolveParams(target = EvalUnbound, session = 1), ctx)
         }
@@ -426,19 +425,17 @@ class FlutterChannelTest {
         assertTrue(ambiguous.message.contains("isolates/101"))
         assertTrue(ambiguous.message.contains("isolates/202"))
 
-        // Bound @ref routes directly to owning engine B using Dart elementId=77.
         val nodeResolved = service.flutterResolve(
-            FlutterEvalResolveParams(target = EvalNode(localId = liveId), session = 2),
-            ctx,
+            FlutterEvalResolveParams(target = EvalNode(localId = liveId), session = 2, pinTtlMs = 35_000),
+            RequestContext(sessionRegistry, isActive = { true }, sessionId = 99),
         )
         assertEquals("isolates/202", nodeResolved.isolateId)
         assertEquals("pin_node", nodeResolved.pinId)
         assertEquals(
-            FlutterEvalPayload.EVAL_RESOLVE to """{"target":{"kind":"node","localId":77},"session":2}""",
+            FlutterEvalPayload.EVAL_RESOLVE to """{"target":{"kind":"node","localId":77},"session":99,"pinTtlMs":35000}""",
             engineB.receivedPayloads.last(),
         )
 
-        // Bound obj_... routes to owning engine B even when multiple engines exist.
         val objResolved = service.flutterResolve(
             FlutterEvalResolveParams(target = EvalObject("obj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), session = 2),
             ctx,
@@ -446,21 +443,18 @@ class FlutterChannelTest {
         assertEquals("isolates/202", objResolved.isolateId)
         assertEquals("pin_obj", objResolved.pinId)
 
-        // Detached/replaced host returns STALE_REF before touching Dart channel.
         val deadError = assertFailsWith<MobileUseException> {
             service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = deadId), session = 2), ctx)
         }
         assertEquals(ErrorCode.STALE_REF, deadError.code)
         assertEquals(EvalExecution.NOT_STARTED, deadError.data?.execution)
 
-        // Unknown localId returns STALE_REF.
         val unknownError = assertFailsWith<MobileUseException> {
             service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = 9999), session = 2), ctx)
         }
         assertEquals(ErrorCode.STALE_REF, unknownError.code)
         assertEquals(EvalExecution.NOT_STARTED, unknownError.data?.execution)
 
-        // Non-Flutter native localId is rejected with INVALID_ARGS.
         val nativeError = assertFailsWith<MobileUseException> {
             service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = nativeId), session = 2), ctx)
         }

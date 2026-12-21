@@ -6,6 +6,33 @@ sealed class _WireValue {
   Object _encode();
 }
 
+enum ErrorCode implements _WireValue {
+  invalidArgs('INVALID_ARGS'),
+  ambiguous('AMBIGUOUS'),
+  notFound('NOT_FOUND'),
+  staleRef('STALE_REF'),
+  offscreen('OFFSCREEN'),
+  notHittable('NOT_HITTABLE'),
+  lockRequired('LOCK_REQUIRED'),
+  deviceBusy('DEVICE_BUSY'),
+  assertionFailed('ASSERTION_FAILED'),
+  unsupported('UNSUPPORTED'),
+  protocolMismatch('PROTOCOL_MISMATCH'),
+  timeout('TIMEOUT'),
+  appNotForeground('APP_NOT_FOREGROUND'),
+  disconnected('DISCONNECTED'),
+  tapMissed('TAP_MISSED'),
+  notDelivered('NOT_DELIVERED'),
+  compileError('COMPILE_ERROR'),
+  evalFailed('EVAL_FAILED'),
+  internal('INTERNAL');
+
+  const ErrorCode(this.wireValue);
+  final String wireValue;
+  @override
+  String _encode() => wireValue;
+}
+
 final class Rect implements _WireValue {
   double x;
   double y;
@@ -312,14 +339,17 @@ sealed class EvalTarget implements _WireValue {}
 final class FlutterEvalResolveParams implements _WireValue {
   EvalTarget target;
   int session;
+  int? pinTtlMs;
   FlutterEvalResolveParams({
     required this.target,
     required this.session,
+    this.pinTtlMs,
   });
   @override
   Map<String, Object?> _encode() => {
     'target': target,
     'session': session,
+    if (pinTtlMs != null) 'pinTtlMs': pinTtlMs,
   };
 }
 
@@ -360,6 +390,59 @@ final class FlutterEvalReleaseResult implements _WireValue {
   Map<String, Object?> _encode() => {
     'released': released,
   };
+}
+
+void writeJsonString(StringBuffer out, String value) {
+  out.write('"');
+  var chunkStart = 0;
+  final len = value.length;
+  for (var i = 0; i < len; i++) {
+    final code = value.codeUnitAt(i);
+    String? escaped;
+    if (code == 0x22) {
+      escaped = r'\"';
+    } else if (code == 0x5c) {
+      escaped = r'\\';
+    } else if (code < 0x20) {
+      escaped = switch (code) {
+        0x08 => r'\b',
+        0x09 => r'\t',
+        0x0a => r'\n',
+        0x0c => r'\f',
+        0x0d => r'\r',
+        _ => '\\u${code.toRadixString(16).padLeft(4, '0')}',
+      };
+    }
+    if (escaped != null) {
+      if (i > chunkStart) out.write(value.substring(chunkStart, i));
+      out.write(escaped);
+      chunkStart = i + 1;
+    }
+  }
+  if (chunkStart < len) out.write(value.substring(chunkStart));
+  out.write('"');
+}
+
+void writeEvalValue(StringBuffer out, void Function(StringBuffer out) writeValue) {
+  out.write('{"value":');
+  writeValue(out);
+  out.write('}');
+}
+
+void writeEvalHandle(StringBuffer out, {required String handle, required String type}) {
+  out.write('{"handle":');
+  writeJsonString(out, handle);
+  out.write(',"type":');
+  writeJsonString(out, type);
+  out.write('}');
+}
+
+void writeEvalValueSummary(StringBuffer out, {required String type, required String description}) {
+  out.write('{"type":');
+  writeJsonString(out, type);
+  out.write(',"description":');
+  writeJsonString(out, description);
+  out.write('}');
 }
 
 Map<String, Object?> _decodeJsonObject(Object? raw) {
@@ -437,11 +520,12 @@ EvalTarget _decodeEvalTarget(Object? value) {
 
 FlutterEvalResolveParams _decodeFlutterEvalResolveParams(Object? value) {
   final map = _asMap(value, 'FlutterEvalResolveParams');
-  const allowed = {'target', 'session'};
+  const allowed = {'target', 'session', 'pinTtlMs'};
   if (!map.keys.every(allowed.contains)) throw const FormatException('Unexpected field in FlutterEvalResolveParams');
   return FlutterEvalResolveParams(
     target: _decodeEvalTarget(_require(map, 'target', 'FlutterEvalResolveParams')),
     session: _asInt(_require(map, 'session', 'FlutterEvalResolveParams'), 'FlutterEvalResolveParams.session'),
+    pinTtlMs: map['pinTtlMs'] == null ? null : _asInt(map['pinTtlMs'], 'FlutterEvalResolveParams.pinTtlMs'),
   );
 }
 

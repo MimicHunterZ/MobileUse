@@ -321,6 +321,18 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
   expect(dart).toContain(`const _channel = OptionalMethodChannel('${FlutterChannel.channel}');`);
   expect(dart).toContain("String _encodeSnapshot(FlutterSnapshot snapshot) =>");
   expect(dart).toContain("return _encodeSnapshot(await capture(usePoints, flat));");
+  expect(dart).toContain("enum ErrorCode implements _WireValue {");
+  expect(dart).toContain("staleRef('STALE_REF'),");
+  expect(dart).toContain(
+    "void writeEvalValue(StringBuffer out, void Function(StringBuffer out) writeValue)",
+  );
+  expect(dart).toContain(
+    "void writeEvalHandle(StringBuffer out, {required String handle, required String type})",
+  );
+  expect(dart).toContain(
+    "void writeEvalValueSummary(StringBuffer out, {required String type, required String description})",
+  );
+  expect(dart).toContain("int? pinTtlMs;");
   expect(dart).toContain(
     `if (call.method == '${FlutterChannel.evalResolve}' && evalResolve != null)`,
   );
@@ -521,6 +533,34 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     const kotlinFlutter = emitKotlinFlutterBridge(plan, constants);
     const swiftFlutter = emitSwiftFlutterBridge(plan, constants);
 
+    expect(plan.flutterEval?.paramsTypes.map((t) => t.name)).toEqual([
+      "EvalUnbound",
+      "EvalNode",
+      "EvalObject",
+      "EvalTarget",
+      "FlutterEvalResolveParams",
+      "FlutterEvalReleaseParams",
+    ]);
+    expect(plan.flutterEval?.resultTypes.map((t) => t.name)).toEqual([
+      "FlutterEvalResolveResult",
+      "FlutterEvalReleaseResult",
+    ]);
+    expect(
+      plan.rpcModules
+        .find((m) => m.name === "runtime")
+        ?.serviceGroups.map((g) => ({
+          serviceName: g.serviceName,
+          optional: g.optional,
+          methods: g.methods.map((m) => m.name),
+        })),
+    ).toEqual([
+      { serviceName: "evalService", optional: true, methods: ["eval"] },
+      {
+        serviceName: "flutterEvalService",
+        optional: true,
+        methods: ["flutterResolve", "flutterRelease"],
+      },
+    ]);
     expect(kotlinTransport).toContain("if (hasFlutterEvalService) {");
     expect(kotlinTransport).toContain("ProtocolMethods.RUNTIME_FLUTTER_RESOLVE_METHOD");
     expect(kotlinTransport).toContain("ProtocolMethods.RUNTIME_FLUTTER_RELEASE_METHOD");

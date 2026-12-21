@@ -2,10 +2,12 @@ package io.github.mimichunterz.mobileuse.flutter
 
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodChannel
+import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import java.util.concurrent.CopyOnWriteArrayList
 
 class MobileUsePlugin : FlutterPlugin, FlutterEvalChannel {
     private var channel: MethodChannel? = null
+    @Volatile
     override var ready = false
         private set
 
@@ -30,7 +32,7 @@ class MobileUsePlugin : FlutterPlugin, FlutterEvalChannel {
     override fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
         val current = channel
         if (current == null) {
-            result.error("NOT_FOUND", "Flutter plugin channel is detached", null)
+            result.error(ErrorCode.NOT_FOUND.wireValue, "Flutter plugin channel is detached", null)
             return
         }
         current.invokeMethod(method, arguments, result)

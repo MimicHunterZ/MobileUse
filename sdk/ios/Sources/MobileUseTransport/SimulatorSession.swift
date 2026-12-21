@@ -114,6 +114,9 @@ internal final class SimulatorSession: @unchecked Sendable {
             guard params.session > 0 else {
                 throw CaptureError(.invalidArgs, "Invalid Flutter eval session")
             }
+            if let pinTtlMs = params.pinTtlMs, pinTtlMs <= 0 {
+                throw CaptureError(.invalidArgs, "Invalid Flutter eval pin TTL")
+            }
             switch params.target {
             case .unbound:
                 break
@@ -351,8 +354,13 @@ internal final class SimulatorSession: @unchecked Sendable {
             guard let flutterEvalService else {
                 return try reject(.unsupported, "Flutter eval service is not registered")
             }
+            let sessionParams = FlutterEvalResolveParams(
+                target: params.target,
+                session: evalSessionId,
+                pinTtlMs: params.pinTtlMs
+            )
             work = {
-                let result = try await flutterEvalService.flutterResolve(params, registry: base)
+                let result = try await flutterEvalService.flutterResolve(sessionParams, registry: base)
                 let response = GeneratedWireCodec.asResponse(result, id: id)
                 return Reply(
                     payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))),

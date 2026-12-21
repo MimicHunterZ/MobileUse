@@ -65,13 +65,11 @@ private final class FlutterNodeHandle: SourceLocatedHandle {
     private let attachment: FlutterAttachment
     private let sources: FlutterSources
     private let id: Int
-    let elementId: Int
 
-    init(attachment: FlutterAttachment, sources: FlutterSources, id: Int, elementId: Int) {
+    init(attachment: FlutterAttachment, sources: FlutterSources, id: Int) {
         self.attachment = attachment
         self.sources = sources
         self.id = id
-        self.elementId = elementId
     }
 
     func locate() throws -> UiLocateResult {
@@ -157,7 +155,7 @@ final class FlutterProvider: NodeProvider {
                     localKey: snapshot.elementKeys[node.id - 1],
                     evalHandle: FlutterEvalHandle(attachment: attachment, elementId: elementId)
                 ) {
-                    FlutterNodeHandle(attachment: attachment, sources: snapshot.sources, id: node.id, elementId: elementId)
+                    FlutterNodeHandle(attachment: attachment, sources: snapshot.sources, id: node.id)
                 }
                 nodes[node.id] = (assigned, node)
                 if let children = node.children, !children.isEmpty {

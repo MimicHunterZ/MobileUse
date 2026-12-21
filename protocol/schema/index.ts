@@ -212,6 +212,7 @@ export const SDK_OUTBOUND_EVENTS = {
 } as const;
 
 export const FLUTTER_CHANNEL_SCHEMAS = [
+  ErrorCodeSchema,
   RectSchema,
   NodeActionKindSchema,
   NodeStateSchema,
@@ -233,4 +234,7 @@ export const FLUTTER_CHANNEL_SCHEMAS = [
   FlutterEvalResolveResultSchema,
   FlutterEvalReleaseParamsSchema,
   FlutterEvalReleaseResultSchema,
+  EvalHandleSchema,
+  EvalValueSummarySchema,
+  EvalValueSchema,
 ];

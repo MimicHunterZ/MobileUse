@@ -3,6 +3,7 @@ import type {
   EvalDataPlan,
   FieldPlan,
   FieldType,
+  FlutterEvalPlan,
   FlutterPayloadPlan,
   GenerationPlan,
   ObjectPlan,
@@ -1075,13 +1076,12 @@ function emitKotlinDispatcher(
     `    internal fun descriptors(${flagParams}): List<ModuleDescriptor> = buildList {`,
   ];
   for (const mod of modules) {
-    const serviceNames = new Set(mod.methods.map((m) => m.serviceName));
-    if (serviceNames.size === 1) {
-      const only = mod.methods[0];
+    if (mod.serviceGroups.length === 1) {
+      const only = mod.serviceGroups[0];
       if (!only) continue;
-      const methodsExpr = mod.methods.map((m) => `ProtocolMethods.${m.shortConst}`).join(", ");
+      const methodsExpr = only.methods.map((m) => `ProtocolMethods.${m.shortConst}`).join(", ");
       const addStmt = `add(ModuleDescriptor(name = ProtocolMethods.${mod.moduleConst}, version = ${mod.version}, methods = listOf(${methodsExpr})))`;
-      if (only.serviceOptional) {
+      if (only.optional) {
         lines.push(
           `        if (${flagName(only.serviceName)}) {`,
           `            ${addStmt}`,
@@ -1094,26 +1094,15 @@ function emitKotlinDispatcher(
     }
     const methodsVar = `${mod.name}Methods`;
     lines.push(`        val ${methodsVar} = buildList {`);
-    const grouped: Array<{ serviceName: string; optional: boolean; methods: string[] }> = [];
-    for (const m of mod.methods) {
-      const last = grouped.at(-1);
-      if (last && last.serviceName === m.serviceName) {
-        last.methods.push(`ProtocolMethods.${m.shortConst}`);
-      } else {
-        grouped.push({
-          serviceName: m.serviceName,
-          optional: m.serviceOptional,
-          methods: [`ProtocolMethods.${m.shortConst}`],
-        });
-      }
-    }
-    for (const group of grouped) {
+    for (const group of mod.serviceGroups) {
       if (group.optional) {
         lines.push(`            if (${flagName(group.serviceName)}) {`);
-        for (const methodConst of group.methods) lines.push(`                add(${methodConst})`);
+        for (const m of group.methods)
+          lines.push(`                add(ProtocolMethods.${m.shortConst})`);
         lines.push("            }");
       } else {
-        for (const methodConst of group.methods) lines.push(`            add(${methodConst})`);
+        for (const m of group.methods)
+          lines.push(`            add(ProtocolMethods.${m.shortConst})`);
       }
     }
     lines.push(
@@ -1159,7 +1148,7 @@ function emitKotlinDispatcher(
         "        val capture = prepared.nodes",
         `        val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
         '        if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
-        `        val result: ${m.resultType} = ${m.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
+        `        val result: ${m.resultType} = ${m.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx, prepared.sessionId))`,
         "        return capture to result",
         "    }",
         "",
@@ -1211,7 +1200,7 @@ function emitKotlinDispatcher(
           );
         } else {
           lines.push(
-            `            val result: ${m.resultType} = ${target}.${m.serviceHandler}(params, RequestContext(nodes.registry, callerActive, perfCtx))`,
+            `            val result: ${m.resultType} = ${target}.${m.serviceHandler}(params, RequestContext(nodes.registry, callerActive, perfCtx, prepared.sessionId))`,
           );
         }
         lines.push(
@@ -1317,23 +1306,27 @@ function emitFlutterFieldDecode(owner: string, f: FieldPlan, nodeDecoder?: strin
 }
 
 export function emitKotlinFlutterBridge(
-  { flutterPayload }: GenerationPlan,
+  { flutterPayload, flutterEval }: GenerationPlan,
   constants: ProtocolConstants,
 ): string {
   if (!flutterPayload) {
     throw new Error("Flutter payload plan is required to emit Kotlin Flutter bridge");
   }
-  return emitFlutterBridgeSource(flutterPayload, constants);
+  return emitFlutterBridgeSource(flutterPayload, flutterEval, constants);
 }
 
 function emitFlutterBridgeSource(
   payload: FlutterPayloadPlan,
+  flutterEval: FlutterEvalPlan | undefined,
   constants: ProtocolConstants,
 ): string {
-  const { fields, node, types, evalTypes } = payload;
+  const { fields, node, types } = payload;
   const nested = node.filter((f) => f.name !== "parentId");
+  const evalTypeNames = flutterEval
+    ? [...flutterEval.paramsTypes, ...flutterEval.resultTypes].map((t) => t.name)
+    : [];
   const importedNames = Array.from(
-    new Set(["RawNode", ...types.map((t) => t.name), ...(evalTypes ?? []).map((t) => t.name)]),
+    new Set(["RawNode", ...types.map((t) => t.name), ...evalTypeNames]),
   ).sort();
 
   const lines: string[] = [
@@ -1388,8 +1381,8 @@ function emitFlutterBridgeSource(
 
   lines.push("    }", "}");
 
-  if (evalTypes && evalTypes.length > 0) {
-    lines.push("", ...emitKotlinFlutterEvalPayload(evalTypes, constants));
+  if (flutterEval) {
+    lines.push("", ...emitKotlinFlutterEvalPayload(flutterEval, constants));
   }
 
   lines.push("", ...emitPrivateFlutterJsonParser());
@@ -1458,7 +1451,7 @@ function emitKotlinFlutterEvalEncoder(def: PlanType): string[] {
 }
 
 function emitKotlinFlutterEvalPayload(
-  evalTypes: readonly PlanType[],
+  flutterEval: FlutterEvalPlan,
   constants: ProtocolConstants,
 ): string[] {
   const lines: string[] = [
@@ -1478,25 +1471,11 @@ function emitKotlinFlutterEvalPayload(
     "    internal fun decodeReleaseResult(json: String): FlutterEvalReleaseResult =",
     "        decodeFlutterEvalReleaseResult(FlutterJsonCodec.parse(json))",
   ];
-  const byName = new Map(evalTypes.map((t) => [t.name, t]));
-  const encodeNames = [
-    "EvalUnbound",
-    "EvalNode",
-    "EvalObject",
-    "EvalTarget",
-    "FlutterEvalResolveParams",
-    "FlutterEvalReleaseParams",
-  ];
-  const decodeNames = ["FlutterEvalResolveResult", "FlutterEvalReleaseResult"];
-  for (const name of encodeNames) {
-    const def = byName.get(name);
-    if (def) lines.push("", ...emitKotlinFlutterEvalEncoder(def));
+  for (const def of flutterEval.paramsTypes) {
+    lines.push("", ...emitKotlinFlutterEvalEncoder(def));
   }
-  for (const name of decodeNames) {
-    const def = byName.get(name);
-    if (def) {
-      lines.push("", ...emitFlutterTypeDecoder(def).map((line) => line.replace(/^ {8}/, "    ")));
-    }
+  for (const def of flutterEval.resultTypes) {
+    lines.push("", ...emitFlutterTypeDecoder(def).map((line) => line.replace(/^ {8}/, "    ")));
   }
   lines.push("}");
   return lines;

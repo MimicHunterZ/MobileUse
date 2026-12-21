@@ -67,14 +67,18 @@ class RpcRouterTest {
             onEvaluate(params, context)
     }
 
-    private class StubFlutterEvalService : FlutterEvalService {
+    private class StubFlutterEvalService(
+        private val onResolve: suspend (FlutterEvalResolveParams, RequestContext) -> FlutterEvalResolveResult = { _, _ ->
+            FlutterEvalResolveResult(
+                vmServiceUri = "ws://127.0.0.1:8181/token=/ws",
+                isolateId = "isolates/1",
+            )
+        },
+    ) : FlutterEvalService {
         override suspend fun flutterResolve(
             params: FlutterEvalResolveParams,
             context: RequestContext,
-        ): FlutterEvalResolveResult = FlutterEvalResolveResult(
-            vmServiceUri = "ws://127.0.0.1:8181/token=/ws",
-            isolateId = "isolates/1",
-        )
+        ): FlutterEvalResolveResult = onResolve(params, context)
 
         override suspend fun flutterRelease(
             params: FlutterEvalReleaseParams,
@@ -201,6 +205,44 @@ class RpcRouterTest {
             FlutterEvalReleaseResult(released = true),
             GeneratedWireCodec.decodeFlutterEvalReleaseResult(flutterReleaseOk.result),
         )
+
+        val observedSessionIds = mutableListOf<Int>()
+        val sessionRouter = RpcRouter(
+            StubUiService(),
+            StubEvalService(),
+            StubFlutterEvalService(
+                onResolve = { _, ctx ->
+                    observedSessionIds += ctx.sessionId
+                    FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/token=/ws", isolateId = "isolates/1")
+                },
+            ),
+        )
+        val firstSession = RpcSession(sessionRouter)
+        val secondSession = RpcSession(sessionRouter)
+        val firstReply = CompletableDeferred<ByteArray>()
+        val secondReply = CompletableDeferred<ByteArray>()
+        firstSession.launch(
+            decodeRequest(
+                id = "flutter-s1",
+                method = ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
+                paramsJson = """{"target":{"kind":"unbound"},"session":1}""",
+            ),
+        ) { firstReply.complete(it) }
+        firstReply.await()
+        secondSession.launch(
+            decodeRequest(
+                id = "flutter-s2",
+                method = ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
+                paramsJson = """{"target":{"kind":"unbound"},"session":1}""",
+            ),
+        ) { secondReply.complete(it) }
+        secondReply.await()
+        assertEquals(2, observedSessionIds.size)
+        assertTrue(observedSessionIds[0] > 0)
+        assertTrue(observedSessionIds[1] > observedSessionIds[0])
+        firstSession.close()
+        secondSession.close()
+        sessionRouter.close()
 
         uiOnly.close()
         withEval.close()

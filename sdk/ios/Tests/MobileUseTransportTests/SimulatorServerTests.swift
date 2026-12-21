@@ -341,8 +341,13 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
     }
     #expect(unregErr.error.code == .unsupported)
 
+    @MainActor final class SessionLog {
+        var sessions: [Int] = []
+    }
+    let sessionLog = await MainActor.run { SessionLog() }
     let flutterService = ClosureFlutterEvalService(
         onResolve: { params, registry in
+            sessionLog.sessions.append(params.session)
             switch params.target {
             case .unbound:
                 return FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:42000/tok=/ws", isolateId: "isolates/1")
@@ -430,5 +435,29 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
     }
     let decodedRel = try GeneratedWireCodec.decodeFlutterEvalReleaseResult(relRes.result)
     #expect(decodedRel == FlutterEvalReleaseResult(released: true))
+
+    let reconnectClient = try SimulatorTestClient(port: port)
+    defer { reconnectClient.close() }
+    guard case .event = try reconnectClient.readMessage() else {
+        Issue.record("Expected session hello on reconnect")
+        return
+    }
+    try reconnectClient.send(try SimulatorTestClient.welcomeFrame())
+    try reconnectClient.send(
+        .request(.init(
+            id: "f2",
+            method: ProtocolMethods.runtimeFlutterResolve,
+            params: ["target": .object(["kind": .string("unbound")]), "session": .int(1)],
+            timeoutMs: nil
+        ))
+    )
+    guard case .successResponse = try reconnectClient.readMessage() else {
+        Issue.record("Expected flutterResolve success on reconnect")
+        return
+    }
+    let recordedSessions = await MainActor.run { sessionLog.sessions }
+    #expect(recordedSessions.count == 2)
+    #expect(recordedSessions[0] > 0)
+    #expect(recordedSessions[1] > recordedSessions[0])
 }
 #endif

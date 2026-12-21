@@ -71,13 +71,16 @@ internal struct IosFlutterEvalService: FlutterEvalService {
         guard params.session > 0 else {
             throw CaptureError(.invalidArgs, "Invalid Flutter eval session")
         }
+        if let pinTtlMs = params.pinTtlMs, pinTtlMs <= 0 {
+            throw CaptureError(.invalidArgs, "Invalid Flutter eval pin TTL")
+        }
         switch params.target {
         case .unbound:
             return try await resolveUnbound(params)
         case .object:
             return try await resolveObject(params)
         case .node(let node):
-            return try await resolveNode(localId: node.localId, session: params.session, registry: registry)
+            return try await resolveNode(localId: node.localId, params: params, registry: registry)
         }
     }
 
@@ -153,7 +156,7 @@ internal struct IosFlutterEvalService: FlutterEvalService {
     @MainActor
     private func resolveNode(
         localId: Int,
-        session: Int,
+        params: FlutterEvalResolveParams,
         registry: NodeRegistry?
     ) async throws -> FlutterEvalResolveResult {
         guard localId > 0 else {
@@ -171,7 +174,11 @@ internal struct IosFlutterEvalService: FlutterEvalService {
         }
         return try await sendEvalResolve(
             channel: channel,
-            params: FlutterEvalResolveParams(target: .node(.init(localId: flutterTarget.elementId)), session: session)
+            params: FlutterEvalResolveParams(
+                target: .node(.init(localId: flutterTarget.elementId)),
+                session: params.session,
+                pinTtlMs: params.pinTtlMs
+            )
         )
     }
 

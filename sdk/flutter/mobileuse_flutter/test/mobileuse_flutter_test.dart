@@ -530,7 +530,6 @@ void main() {
         expect(nested, hasLength(1));
         expect(flat.length, greaterThan(1));
 
-        // Verify required RawNode fields on nested tree and collect preorder IDs.
         final preorder = <Map<String, dynamic>>[];
         final parents = <int, int>{};
         _walkNested(nested, (node) {
@@ -595,7 +594,6 @@ void main() {
           }
         }
 
-        // Verify widget semantics, text/value/hint, and visibility in both modes.
         for (final mode in [
           (nodes: nested, flat: false),
           (nodes: flat, flat: true),
@@ -677,7 +675,6 @@ void main() {
           );
         }
 
-        // Verify usePoints coordinate scaling vs devicePixelRatio (2.0).
         final pxBounds =
             _findByTestId(nested, 'enabled_btn', flat: false)['bounds']
                 as Map<String, dynamic>;
@@ -689,7 +686,6 @@ void main() {
           expect(pxBounds[key], ptBounds[key] * dpr);
         }
 
-        // Verify focused state updates when tapping the editable TextField.
         await tester.tap(find.byKey(const ValueKey<String>('editable_field')));
         await tester.pump();
         final focusedSnapshot = await _snapshot(
@@ -814,14 +810,12 @@ void main() {
     expect(deepMapJson.startsWith('{"value":{"n":{"n":'), isTrue);
     expect(deepMapJson.endsWith('"leaf"${'}' * 5001}'), isTrue);
 
-    // Identical sibling containers (DAG, not a cycle) expand normally.
     final shared = <Object?>[1, 2];
     expect(decode([shared, shared]), [
       [1, 2],
       [1, 2],
     ]);
 
-    // Map cycle through both value and key converts back-edge to handle.
     final cyclicMap = <Object?, Object?>{};
     cyclicMap['self'] = cyclicMap;
     final cyclicMapEncoded = decode(cyclicMap) as Map<String, dynamic>;
@@ -841,7 +835,6 @@ void main() {
     );
     expect(cyclicKeyPair[1], 'v');
 
-    // Distinct object keys sharing identical toString() must encode as [key, value] pairs.
     final keyA = _SameToStringKey('dup');
     final keyB = _SameToStringKey('dup');
     final sameToStringEncoded = decode({keyA: 10, keyB: 20}) as List<dynamic>;
@@ -857,14 +850,12 @@ void main() {
     expect(firstPair[1], 10);
     expect(secondPair[1], 20);
 
-    // Empty map stays JSON object; mixed string/non-string keys become pairs.
     expect(decode(<Object?, Object?>{}), <String, dynamic>{});
     expect(decode({'a': 1, 2: 'b'}), [
       ['a', 1],
       [2, 'b'],
     ]);
 
-    // Objects whose operator == throws must not break handle deduplication or cycle checks.
     final hostile = _ThrowingEqBox();
     final hostileFirst = decode([hostile, hostile]) as List<dynamic>;
     expect(
@@ -872,19 +863,16 @@ void main() {
       (hostileFirst[1] as Map<String, dynamic>)['handle'],
     );
 
-    // Dart Records cannot be wrapped in WeakReference and degrade cleanly to EvalValueSummary.
     final rec = (42, 'pair');
     final recEncoded = decode(rec) as Map<String, dynamic>;
     expect(recEncoded['type'], isNotEmpty);
     expect(recEncoded['description'], '(42, pair)');
     expect(recEncoded.containsKey('handle'), isFalse);
 
-    // Calling a void expression via dynamic closure encodes to null without compile errors.
     void doSideEffect() {}
     final dynamic voidFn = () => (doSideEffect());
     expect(decode(voidFn()), isNull);
 
-    // Special string escaping in iterative encoder.
     expect(decode('quote"slash\\ctrl\n\r\t\b\f\u0000\u001f'), 'quote"slash\\ctrl\n\r\t\b\f\u0000\u001f');
   });
 
@@ -920,7 +908,6 @@ void main() {
         (e) => e.value['testId'] == 'eval_stateless',
       );
 
-      // Keep strong reference to unmounted element later to verify NOT_HITTABLE vs STALE_REF.
       final counterElement = tester.element(
         find.byKey(const ValueKey<String>('eval_counter')),
       );
@@ -934,6 +921,7 @@ void main() {
         resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
       );
       expect(resolvedStateful.pinId, isNotNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 1);
       final statefulPin = MobileUseEvalBridge.debugPeekPin(
         resolvedStateful.pinId!,
       );
@@ -943,8 +931,8 @@ void main() {
       expect(statefulPin.widget, same(counterElement.widget));
       expect(statefulPin.renderObject, isNotNull);
 
-      // Single-use consumePin removes entry and subsequent release/consume reflects empty state.
       MobileUseEvalBridge.runtime.consumePin(resolvedStateful.pinId!);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
       expect(
         MobileUseEvalBridge.debugPeekPin(resolvedStateful.pinId!),
         isNull,
@@ -960,7 +948,6 @@ void main() {
         isFalse,
       );
 
-      // Stateless element pins state == null.
       final statelessElement = tester.element(
         find.byKey(const ValueKey<String>('eval_stateless')),
       );
@@ -986,7 +973,6 @@ void main() {
         isTrue,
       );
 
-      // Session object handle resolves in same session and becomes STALE_REF on session change.
       final box = _TestBox('held');
       final encodedBox =
           (jsonDecode(MobileUseEvalBridge.runtime.encode(box))
@@ -1007,7 +993,6 @@ void main() {
       expect(objPin.widget, isNull);
       expect(objPin.renderObject, isNull);
 
-      // Unmount counter widget without taking a new snapshot -> NOT_HITTABLE.
       showCounter.value = false;
       await tester.pump();
       expect(counterElement.mounted, isFalse);
@@ -1024,12 +1009,11 @@ void main() {
           isA<PlatformException>().having(
             (e) => e.code,
             'code',
-            'NOT_HITTABLE',
+            wire.ErrorCode.notHittable.wireValue,
           ),
         ),
       );
 
-      // Unknown / collected element -> STALE_REF.
       await expectLater(
         () => MobileUseEvalBridge.resolve(
           wire.FlutterEvalResolveParams(
@@ -1040,11 +1024,14 @@ void main() {
           resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
         ),
         throwsA(
-          isA<PlatformException>().having((e) => e.code, 'code', 'STALE_REF'),
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            wire.ErrorCode.staleRef.wireValue,
+          ),
         ),
       );
 
-      // Changing session clears previous session objects and pending pins.
       await expectLater(
         () => MobileUseEvalBridge.resolve(
           wire.FlutterEvalResolveParams(
@@ -1054,12 +1041,16 @@ void main() {
           resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
         ),
         throwsA(
-          isA<PlatformException>().having((e) => e.code, 'code', 'STALE_REF'),
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            wire.ErrorCode.staleRef.wireValue,
+          ),
         ),
       );
       expect(MobileUseEvalBridge.debugPeekPin(resolvedObj.pinId!), isNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
 
-      // Short TTL expires unconsumed pin automatically.
       final prevTtl = MobileUseEvalBridge.pinTtl;
       MobileUseEvalBridge.pinTtl = const Duration(milliseconds: 50);
       addTearDown(() => MobileUseEvalBridge.pinTtl = prevTtl);
@@ -1078,6 +1069,21 @@ void main() {
       expect(MobileUseEvalBridge.debugPeekPin(expiring.pinId!), isNotNull);
       await tester.pump(const Duration(milliseconds: 60));
       expect(MobileUseEvalBridge.debugPeekPin(expiring.pinId!), isNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
+
+      final extended = await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(
+          target: wire.EvalObject(handle: handle2),
+          session: 11,
+          pinTtlMs: 200,
+        ),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(MobileUseEvalBridge.debugPeekPin(extended.pinId!), isNotNull);
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(MobileUseEvalBridge.debugPeekPin(extended.pinId!), isNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
     },
   );
 }

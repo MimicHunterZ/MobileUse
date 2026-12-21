@@ -517,13 +517,16 @@ public struct IosEvalReleaseResult: Equatable, Sendable {
 public struct FlutterEvalResolveParams: Equatable, Sendable {
     public let target: EvalTarget
     public let session: Int
+    public let pinTtlMs: Int?
 
     public init(
         target: EvalTarget,
-        session: Int
+        session: Int,
+        pinTtlMs: Int? = nil
     ) {
         self.target = target
         self.session = session
+        self.pinTtlMs = pinTtlMs
     }
 }
 

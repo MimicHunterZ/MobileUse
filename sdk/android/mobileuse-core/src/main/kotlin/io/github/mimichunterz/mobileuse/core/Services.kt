@@ -41,6 +41,7 @@ class RequestContext(
     val registry: NodeRegistry,
     val isActive: () -> Boolean,
     val perf: PerformanceContext? = null,
+    val sessionId: Int = 0,
 ) {
     fun checkActive() {
         ensureRequestActive(isActive)

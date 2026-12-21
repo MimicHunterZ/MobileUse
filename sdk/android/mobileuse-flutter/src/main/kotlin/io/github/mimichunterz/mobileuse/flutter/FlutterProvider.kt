@@ -88,7 +88,6 @@ private class FlutterNodeHandle(
     private val attachment: FlutterAttachment,
     private val sources: FlutterSources,
     private val id: Int,
-    val elementId: Int,
 ) : SourceLocatedHandle {
     override fun locate(checkActive: () -> Unit) = sources.locate(id, checkActive)
     override val target: FlutterView? get() = attachment.host
@@ -152,7 +151,7 @@ public class FlutterProvider : NodeProvider {
                             snapshot.elementKeys[localId - 1],
                             FlutterEvalHandle(attachment, elementId),
                         ) {
-                            FlutterNodeHandle(attachment, snapshot.sources, localId, elementId)
+                            FlutterNodeHandle(attachment, snapshot.sources, localId)
                         }
                     }
                 }

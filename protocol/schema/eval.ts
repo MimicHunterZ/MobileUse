@@ -77,6 +77,7 @@ export const FlutterEvalResolveParamsSchema = Type.Object(
   {
     target: EvalTargetSchema,
     session: Type.Integer({ minimum: 1, maximum: 0x7fffffff }),
+    pinTtlMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 0x7fffffff })),
   },
   { $id: "FlutterEvalResolveParams", ...strict },
 );

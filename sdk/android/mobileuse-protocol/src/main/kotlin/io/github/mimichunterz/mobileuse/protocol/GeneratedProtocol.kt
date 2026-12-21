@@ -293,7 +293,8 @@ public data class IosEvalReleaseResult(
 
 public data class FlutterEvalResolveParams(
     public val target: EvalTarget,
-    public val session: Int
+    public val session: Int,
+    public val pinTtlMs: Int? = null
 )
 
 public data class FlutterEvalResolveResult(
