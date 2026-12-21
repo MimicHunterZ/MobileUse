@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobileuse_flutter/mobileuse_flutter.dart';
+import 'package:mobileuse_flutter/src/eval_bridge.dart';
+import 'package:mobileuse_flutter/src/generated_protocol.dart' as wire;
 
 const _channelName = 'io.github.mimichunterz.mobileuse/tree';
 const _codec = StandardMethodCodec();
@@ -706,4 +708,107 @@ void main() {
       }
     },
   );
+
+  testWidgets('handles evalResolve and evalRelease over the method channel', (
+    tester,
+  ) async {
+    final resolveReply = await tester.runAsync(
+      () => _sendPlatformMethodCall(
+        tester,
+        'evalResolve',
+        jsonEncode({
+          'target': {'kind': 'unbound'},
+          'session': 1,
+        }),
+      ),
+    );
+    expect(resolveReply, isNotNull);
+    try {
+      final resolvedPayload = _codec.decodeEnvelope(resolveReply!) as String;
+      final resolved = jsonDecode(resolvedPayload) as Map<String, dynamic>;
+      expect(resolved['vmServiceUri'], matches(RegExp(r'^ws://')));
+      expect(resolved['isolateId'], isA<String>());
+      expect((resolved['isolateId'] as String).isNotEmpty, isTrue);
+      expect(resolved.containsKey('pinId'), isFalse);
+    } on PlatformException catch (error) {
+      // Headless `flutter test` isolates run without a VM Service web server.
+      expect(error.code, 'UNSUPPORTED');
+    }
+
+    final resolvedWithUri = await MobileUseEvalBridge.resolve(
+      wire.FlutterEvalResolveParams(target: wire.EvalUnbound(), session: 1),
+      resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/token=/ws',
+    );
+    expect(resolvedWithUri.vmServiceUri, 'ws://127.0.0.1:8181/token=/ws');
+    expect(resolvedWithUri.isolateId, isNotEmpty);
+    expect(resolvedWithUri.pinId, isNull);
+
+    final releaseReply = await tester.runAsync(
+      () => _sendPlatformMethodCall(
+        tester,
+        'evalRelease',
+        jsonEncode({'pinId': 'pin_missing'}),
+      ),
+    );
+    expect(releaseReply, isNotNull);
+    final released =
+        jsonDecode(_codec.decodeEnvelope(releaseReply!) as String)
+            as Map<String, dynamic>;
+    expect(released, {'released': false});
+  });
+
+  test('encodes scalars, special numbers, collections, cycles, deep nesting, and handles', () {
+    MobileUseEvalBridge.ensureInitialized();
+    final runtime = MobileUseEvalBridge.runtime;
+
+    Object? decode(Object? value) =>
+        (jsonDecode(runtime.encode(value)) as Map<String, dynamic>)['value'];
+
+    expect(decode(null), isNull);
+    expect(decode(true), isTrue);
+    expect(decode('hello'), 'hello');
+    expect(decode(42), 42);
+    expect(decode(9007199254740991), 9007199254740991);
+    expect(decode(-9007199254740991), -9007199254740991);
+    expect(decode(9007199254740992), '9007199254740992');
+    expect(decode(-9007199254740992), '-9007199254740992');
+    expect(decode(double.nan), 'NaN');
+    expect(decode(double.infinity), 'Infinity');
+    expect(decode(double.negativeInfinity), '-Infinity');
+    expect(decode(1.5), 1.5);
+    expect(decode([1, 'a', false]), [1, 'a', false]);
+    expect(decode({'a': 1, 'b': 'two'}), {'a': 1, 'b': 'two'});
+    expect(decode({1: 'one', 2: 'two'}), [
+      [1, 'one'],
+      [2, 'two'],
+    ]);
+
+    final obj = _TestBox('v1');
+    final first = decode(obj) as Map<String, dynamic>;
+    final second = decode(obj) as Map<String, dynamic>;
+    expect(first['handle'], matches(RegExp(r'^obj_[a-f0-9]{32}$')));
+    expect(first['type'], '_TestBox');
+    expect(second['handle'], first['handle']);
+
+    final cyclic = <Object?>[];
+    cyclic.add(cyclic);
+    final cyclicEncoded = decode(cyclic) as List<dynamic>;
+    expect(cyclicEncoded, hasLength(1));
+    expect(
+      (cyclicEncoded.single as Map<String, dynamic>)['handle'],
+      matches(RegExp(r'^obj_[a-f0-9]{32}$')),
+    );
+
+    Object? deep = 7;
+    for (var i = 0; i < 3000; i++) {
+      deep = <Object?>[deep];
+    }
+    final deepJson = runtime.encode(deep);
+    expect(deepJson.startsWith('{"value":[[['), isTrue);
+  });
+}
+
+final class _TestBox {
+  _TestBox(this.label);
+  final String label;
 }

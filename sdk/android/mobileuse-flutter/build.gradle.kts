@@ -24,7 +24,9 @@ android {
 
 dependencies {
     api(project(":mobileuse-core"))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     val engine = providers.gradleProperty("flutterEngineVersion").get()
     compileOnly("io.flutter:flutter_embedding_debug:1.0.0-$engine") { isTransitive = false }
+    testImplementation("io.flutter:flutter_embedding_debug:1.0.0-$engine") { isTransitive = false }
     testImplementation(kotlin("test"))
 }

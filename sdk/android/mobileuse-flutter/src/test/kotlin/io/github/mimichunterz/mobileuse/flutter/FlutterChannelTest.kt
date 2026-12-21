@@ -1,7 +1,18 @@
 package io.github.mimichunterz.mobileuse.flutter
 
+import io.github.mimichunterz.mobileuse.core.MobileUseException
+import io.github.mimichunterz.mobileuse.core.NodeRegistry
+import io.github.mimichunterz.mobileuse.core.RequestContext
+import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.EvalNode
+import io.github.mimichunterz.mobileuse.protocol.EvalObject
+import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
 import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterElementTable
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseParams
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseResult
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
 import io.github.mimichunterz.mobileuse.protocol.FlutterNodeInfo
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceSite
@@ -20,6 +31,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 class FlutterChannelTest {
     private val disabled = FlutterSourceTable(emptyList(), emptyList(), emptyList())
@@ -274,5 +287,59 @@ class FlutterChannelTest {
     fun `plugin channel constants match generated protocol constants`() {
         assertEquals(FlutterSnapshotPayload.CHANNEL, MobileUsePlugin.CHANNEL)
         assertEquals(FlutterSnapshotPayload.READY, MobileUsePlugin.READY)
+    }
+
+    @Test
+    fun `eval bridge payload encodes and decodes resolve and release contracts`() {
+        val unbound = FlutterEvalResolveParams(target = EvalUnbound, session = 3)
+        assertEquals(
+            """{"target":{"kind":"unbound"},"session":3}""",
+            FlutterEvalPayload.encodeResolveParams(unbound),
+        )
+        val node = FlutterEvalResolveParams(target = EvalNode(localId = 7), session = 4)
+        assertEquals(
+            """{"target":{"kind":"node","localId":7},"session":4}""",
+            FlutterEvalPayload.encodeResolveParams(node),
+        )
+        val obj = FlutterEvalResolveParams(
+            target = EvalObject(handle = "obj_0123456789abcdef0123456789abcdef"),
+            session = 5,
+        )
+        assertEquals(
+            """{"target":{"kind":"object","handle":"obj_0123456789abcdef0123456789abcdef"},"session":5}""",
+            FlutterEvalPayload.encodeResolveParams(obj),
+        )
+        assertEquals(
+            FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/a=/ws", isolateId = "isolates/1"),
+            FlutterEvalPayload.decodeResolveResult("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1"}"""),
+        )
+        assertEquals(
+            FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/a=/ws", isolateId = "isolates/1", pinId = "pin_1"),
+            FlutterEvalPayload.decodeResolveResult("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1","pinId":"pin_1"}"""),
+        )
+        assertEquals(
+            """{"pinId":"pin_1"}""",
+            FlutterEvalPayload.encodeReleaseParams(FlutterEvalReleaseParams(pinId = "pin_1")),
+        )
+        assertEquals(
+            FlutterEvalReleaseResult(released = true),
+            FlutterEvalPayload.decodeReleaseResult("""{"released":true}"""),
+        )
+        assertFailsWith<FlutterDecodeException> {
+            FlutterEvalPayload.decodeResolveResult("""{"vmServiceUri":"ws://127.0.0.1:1/ws","isolateId":"isolates/1","extra":1}""")
+        }
+    }
+
+    @Test
+    fun `AndroidFlutterEvalService rejects unbound resolve when no Flutter engine is attached`() = runBlocking {
+        val service = AndroidFlutterEvalService()
+        val error = assertFailsWith<MobileUseException> {
+            service.flutterResolve(
+                FlutterEvalResolveParams(target = EvalUnbound, session = 1),
+                RequestContext(NodeRegistry(), isActive = { true }),
+            )
+        }
+        assertEquals(ErrorCode.NOT_FOUND, error.code)
+        assertTrue(error.message.contains("--runtime native"))
     }
 }

@@ -1,15 +1,26 @@
 package io.github.mimichunterz.mobileuse.flutter
 
+import android.os.Handler
+import android.os.Looper
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.EvalErrorData
+import io.github.mimichunterz.mobileuse.protocol.EvalExecution
 import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseParams
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseResult
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
-import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
 import io.github.mimichunterz.mobileuse.protocol.RawNode
+import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 internal fun sendTreeRequest(
     engine: FlutterEngine,
@@ -32,6 +43,113 @@ internal fun sendTreeRequest(
 
         override fun notImplemented() = error("missing", "Flutter snapshot channel unavailable", null)
     })
+}
+
+internal fun mapFlutterChannelError(code: String, message: String?): MobileUseException {
+    val parsed = ErrorCode.entries.firstOrNull { it.wireValue == code } ?: ErrorCode.INTERNAL
+    val text = message?.takeIf { it.isNotEmpty() } ?: "Flutter channel error: $code"
+    val data = if (parsed == ErrorCode.EVAL_FAILED) {
+        EvalErrorData(execution = EvalExecution.FAILED)
+    } else {
+        EvalErrorData(execution = EvalExecution.NOT_STARTED)
+    }
+    return MobileUseException(parsed, text, data)
+}
+
+private suspend fun invokeEvalMethod(
+    plugin: MobileUsePlugin,
+    method: String,
+    payload: String,
+): String {
+    if (!plugin.ready) {
+        throw MobileUseException(
+            ErrorCode.NOT_FOUND,
+            "Flutter bridge channel is not ready yet",
+            EvalErrorData(execution = EvalExecution.NOT_STARTED),
+        )
+    }
+    return suspendCancellableCoroutine { cont ->
+        val callback = object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                if (!cont.isActive) return
+                if (result is String) {
+                    cont.resume(result)
+                } else {
+                    cont.resumeWithException(
+                        MobileUseException(
+                            ErrorCode.PROTOCOL_MISMATCH,
+                            "Invalid Flutter $method payload",
+                            EvalErrorData(execution = EvalExecution.NOT_STARTED),
+                        ),
+                    )
+                }
+            }
+
+            override fun error(code: String, message: String?, details: Any?) {
+                if (!cont.isActive) return
+                cont.resumeWithException(mapFlutterChannelError(code, message))
+            }
+
+            override fun notImplemented() {
+                if (!cont.isActive) return
+                cont.resumeWithException(
+                    MobileUseException(
+                        ErrorCode.UNSUPPORTED,
+                        "Flutter $method channel is unavailable",
+                        EvalErrorData(execution = EvalExecution.NOT_STARTED),
+                    ),
+                )
+            }
+        }
+        val mainLooper = Looper.getMainLooper()
+        if (Looper.myLooper() === mainLooper) {
+            plugin.invoke(method, payload, callback)
+        } else {
+            Handler(mainLooper).post {
+                if (cont.isActive) plugin.invoke(method, payload, callback)
+            }
+        }
+    }
+}
+
+internal suspend fun sendEvalResolve(
+    plugin: MobileUsePlugin,
+    params: FlutterEvalResolveParams,
+): FlutterEvalResolveResult {
+    val raw = invokeEvalMethod(
+        plugin = plugin,
+        method = FlutterEvalPayload.EVAL_RESOLVE,
+        payload = FlutterEvalPayload.encodeResolveParams(params),
+    )
+    return try {
+        FlutterEvalPayload.decodeResolveResult(raw)
+    } catch (e: FlutterDecodeException) {
+        throw MobileUseException(
+            ErrorCode.PROTOCOL_MISMATCH,
+            e.message ?: "Invalid Flutter eval resolve response",
+            EvalErrorData(execution = EvalExecution.NOT_STARTED),
+        )
+    }
+}
+
+internal suspend fun sendEvalRelease(
+    plugin: MobileUsePlugin,
+    params: FlutterEvalReleaseParams,
+): FlutterEvalReleaseResult {
+    val raw = invokeEvalMethod(
+        plugin = plugin,
+        method = FlutterEvalPayload.EVAL_RELEASE,
+        payload = FlutterEvalPayload.encodeReleaseParams(params),
+    )
+    return try {
+        FlutterEvalPayload.decodeReleaseResult(raw)
+    } catch (e: FlutterDecodeException) {
+        throw MobileUseException(
+            ErrorCode.PROTOCOL_MISMATCH,
+            e.message ?: "Invalid Flutter eval release response",
+            EvalErrorData(execution = EvalExecution.NOT_STARTED),
+        )
+    }
 }
 
 internal class FlutterSources(
