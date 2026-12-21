@@ -25,6 +25,8 @@ import { AdbBackend, type DeviceDiscoveryBackend } from "./discovery/adb-backend
 import { SimctlBackend } from "./discovery/simctl-backend.ts";
 import { parseDurationMs } from "./duration.ts";
 import { executeEval } from "./eval/execute.ts";
+import type { FlutterEvalHost } from "./eval/flutter.ts";
+import { FrontendServerPool } from "./eval/flutter-vm.ts";
 import { bindDeviceInput } from "./input/input-dispatch.ts";
 import { InputRouter } from "./input/input-router.ts";
 import { LiveResolver } from "./input/live-resolver.ts";
@@ -72,6 +74,7 @@ export class MusedServer {
 
   private readonly snapshotQuery: SnapshotQuery;
   private readonly input: ReturnType<typeof bindDeviceInput>;
+  private readonly flutterEvalHost: FlutterEvalHost;
   private readonly onStopRequested?: () => void;
   private server?: Server;
   private stopping?: Promise<void>;
@@ -97,6 +100,12 @@ export class MusedServer {
       backend.input,
       simulators?.input,
     );
+    this.flutterEvalHost = {
+      cacheDir: join(this.paths.homeDir, "cache", "flutter"),
+      frontendPool: new FrontendServerPool(),
+      openAndroidTcpForward: backend.openTcpForward?.bind(backend),
+      runAdb: backend.runAdb?.bind(backend),
+    };
     this.onStopRequested = options.onStopRequested;
   }
 
@@ -156,6 +165,7 @@ export class MusedServer {
     }
 
     await this.appLink.stop();
+    this.flutterEvalHost.frontendPool.dispose();
 
     // server.close() already unlinked its socket. A successor may now own both paths.
     try {
@@ -312,7 +322,9 @@ export class MusedServer {
     },
 
     [DaemonMethod.EVAL]: (params, timeoutMs, signal) =>
-      executeEval(this.locks, this.registry, this.appLink, params, timeoutMs, signal),
+      executeEval(this.locks, this.registry, this.appLink, params, timeoutMs, signal, {
+        flutter: this.flutterEvalHost,
+      }),
     [DaemonMethod.LOCATE]: (params, timeoutMs, signal) =>
       this.snapshotQuery.locate(params, timeoutMs, signal),
     [DaemonMethod.FIND]: (params, timeoutMs, signal, reply) =>

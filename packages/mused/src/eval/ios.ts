@@ -1,6 +1,6 @@
 import {
-  type EvalParams,
   type EvalTarget,
+  type EvalThread,
   type EvalValue,
   IOS_EVAL_WORKER_THREAD_NAME,
   type IosEvalReleaseParams,
@@ -66,10 +66,7 @@ function isSwiftMainFrame(frame: DapStackFrame): boolean {
   return frame.name?.includes(".$main(") === true;
 }
 
-export function selectTargetFrame(
-  frames: DapStackFrame[],
-  thread: EvalParams["thread"],
-): DapStackFrame {
+export function selectTargetFrame(frames: DapStackFrame[], thread: EvalThread): DapStackFrame {
   const first = frames[0];
   if (!first) {
     throw new RpcProtocolError("INTERNAL", `No stack frames found on ${thread} thread`);
@@ -278,7 +275,7 @@ async function attachDebugger(
 async function selectThreadAndFrame(
   ctx: IosEvalContext,
   client: LldbDapClient,
-  thread: EvalParams["thread"],
+  thread: EvalThread,
 ): Promise<DapStackFrame> {
   const { sessionSignal, checkPreSendAbort } = ctx;
   try {
@@ -385,7 +382,7 @@ async function releaseEvalPin(app: ConnectedApp, pinId: string | undefined): Pro
 export async function executeIosEval(
   app: ConnectedApp,
   target: EvalTarget,
-  params: Pick<EvalParams, "code" | "thread">,
+  params: { code: string; thread: EvalThread },
   control: EvalControl,
   host: IosDebuggerHost,
 ): Promise<EvalValue> {

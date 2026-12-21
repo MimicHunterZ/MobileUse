@@ -1,8 +1,11 @@
+import { extname } from "node:path";
 import {
   type EvalErrorData,
   type EvalParams,
   type EvalResult,
+  type EvalRuntime,
   type EvalTarget,
+  type EvalThread,
   type EvalValue,
   matchesEvalError,
   SdkModule,
@@ -13,10 +16,12 @@ import type { AppLink } from "../session/app-link.ts";
 import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
 import { executeAndroidEval } from "./android.ts";
 import type { EvalControl } from "./control.ts";
+import { executeFlutterEval, type FlutterEvalHost } from "./flutter.ts";
 import { executeIosEval } from "./ios.ts";
 
 export interface ExecuteEvalOptions {
   lldbDapPath?: string;
+  flutter?: FlutterEvalHost;
 }
 
 function buildEvalTarget(
@@ -45,6 +50,80 @@ function hasAndroidRuntime(app: ConnectedApp): boolean {
   return app.hello.modules.some(
     (m) => m.name === SdkModule.RUNTIME.NAME && m.methods.includes(SdkModule.RUNTIME.EVAL),
   );
+}
+
+function hasFlutterRuntime(app: ConnectedApp): boolean {
+  return app.hello.modules.some(
+    (m) =>
+      m.name === SdkModule.RUNTIME.NAME &&
+      m.methods.includes(SdkModule.RUNTIME.FLUTTER_RESOLVE) &&
+      m.methods.includes(SdkModule.RUNTIME.FLUTTER_RELEASE),
+  );
+}
+
+function inferRuntimeFromFile(
+  file: string | undefined,
+  platform: "android" | "ios",
+): EvalRuntime | undefined {
+  if (!file) return undefined;
+  const ext = extname(file).toLowerCase();
+  if (ext === ".dart") return "flutter";
+  if (ext === ".kt") {
+    if (platform !== "android") {
+      throw new RpcProtocolError(
+        "INVALID_ARGS",
+        `Kotlin source file (${file}) cannot run on ${platform} host`,
+      );
+    }
+    return "native";
+  }
+  if (ext === ".swift") {
+    if (platform !== "ios") {
+      throw new RpcProtocolError(
+        "INVALID_ARGS",
+        `Swift source file (${file}) cannot run on ${platform} host`,
+      );
+    }
+    return "native";
+  }
+  return undefined;
+}
+
+function resolveRuntimeAndThread(
+  app: ConnectedApp,
+  params: EvalParams,
+): { runtime: EvalRuntime; thread: EvalThread } {
+  const platform = app.hello.sdk.platform;
+  const fromFile = inferRuntimeFromFile(params.file, platform);
+  if (params.runtime && fromFile && params.runtime !== fromFile) {
+    throw new RpcProtocolError(
+      "INVALID_ARGS",
+      `Conflicting eval options: --runtime ${params.runtime} conflicts with source file ${params.file}`,
+    );
+  }
+  const runtime: EvalRuntime =
+    params.runtime ?? fromFile ?? (hasFlutterRuntime(app) ? "flutter" : "native");
+
+  if (runtime === "flutter") {
+    if (!hasFlutterRuntime(app)) {
+      throw new RpcProtocolError(
+        "UNSUPPORTED",
+        "Flutter Debug SDK (mobileuse_flutter) with eval support required",
+      );
+    }
+    if (params.thread === "worker") {
+      throw new RpcProtocolError(
+        "UNSUPPORTED",
+        "Flutter eval runs on the target UI Isolate and does not support --thread worker",
+      );
+    }
+    return { runtime, thread: "main" };
+  }
+
+  return {
+    runtime,
+    thread: params.thread ?? (params.target ? "main" : "worker"),
+  };
 }
 
 export async function executeEval(
@@ -83,7 +162,7 @@ export async function executeEval(
       active.throwIfAborted();
 
       const app = registry.resolveApp(deviceId, params.app);
-      const { target, thread, code } = params;
+      const { target, code } = params;
       const isCurrentApp = () => {
         try {
           return registry.resolveApp(deviceId, params.app) === app;
@@ -95,6 +174,7 @@ export async function executeEval(
         sent = true;
       };
 
+      const { runtime, thread } = resolveRuntimeAndThread(app, params);
       const platform = app.hello.sdk.platform;
       const snippet = { code, thread };
       const control: EvalControl = {
@@ -105,7 +185,13 @@ export async function executeEval(
         onSent,
       };
       let runPlatformEval: (evalTarget: EvalTarget) => Promise<EvalValue>;
-      if (platform === "ios") {
+      if (runtime === "flutter") {
+        if (platform === "ios") {
+          requireForeground(app);
+        }
+        runPlatformEval = (evalTarget) =>
+          executeFlutterEval(app, evalTarget, code, control, options?.flutter);
+      } else if (platform === "ios") {
         if (!hasIosRuntime(app)) {
           throw new RpcProtocolError("UNSUPPORTED", "iOS Debug SDK with eval support required");
         }

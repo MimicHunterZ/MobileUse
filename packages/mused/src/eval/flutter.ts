@@ -1,0 +1,356 @@
+import {
+  type EvalTarget,
+  type EvalValue,
+  type FlutterEvalReleaseParams,
+  type FlutterEvalResolveParams,
+  type FlutterEvalResolveResult,
+  isEvalValue,
+  isFlutterEvalReleaseResult,
+  isFlutterEvalResolveResult,
+  SdkMethod,
+} from "@mimichunterz/mobileuse-protocol";
+import { type RpcConnection, RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
+import type { TcpForwardHandle } from "../discovery/adb-forwards.ts";
+import type { ConnectedApp } from "../session/registry.ts";
+import { type EvalControl, sessionClosedError, throwIfEvalSessionClosed } from "./control.ts";
+import { prepareDartSnippet } from "./dart.ts";
+import { type AdbExecutor, extractAndroidKernelBlob } from "./flutter-kernel.ts";
+import { discoverFlutterSdk, parseVmDartVersion } from "./flutter-toolchain.ts";
+import {
+  type CompileExpressionParams,
+  type FrontendServerPool,
+  readFullVmString,
+  resolveBridgeRuntimeRef,
+  VmRpcError,
+  VmServiceClient,
+} from "./flutter-vm.ts";
+
+const RELEASE_TIMEOUT_MS = 2000;
+
+export interface FlutterEvalHost {
+  cacheDir: string;
+  frontendPool: FrontendServerPool;
+  openAndroidTcpForward?: (deviceId: string, remotePort: number) => Promise<TcpForwardHandle>;
+  runAdb?: AdbExecutor;
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+}
+
+const connectionSessions = new WeakMap<RpcConnection, number>();
+let nextSessionSeq = 1;
+
+function sessionIdFor(connection: RpcConnection): number {
+  let id = connectionSessions.get(connection);
+  if (id === undefined) {
+    id = nextSessionSeq++;
+    connectionSessions.set(connection, id);
+  }
+  return id;
+}
+
+function rewriteWebSocketPort(
+  rawUri: string,
+  host: string,
+  port: number,
+): {
+  localWsUri: string;
+  devicePort: number;
+} {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUri);
+  } catch {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid Flutter VM Service URI: ${rawUri}`);
+  }
+  const devicePort = Number.parseInt(parsed.port, 10);
+  if (!Number.isSafeInteger(devicePort) || devicePort <= 0 || devicePort > 65535) {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", `Missing port in VM Service URI: ${rawUri}`);
+  }
+  parsed.hostname = host;
+  parsed.port = String(port);
+  return { localWsUri: parsed.toString(), devicePort };
+}
+
+function parseDevicePort(rawUri: string): number {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUri);
+  } catch {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid Flutter VM Service URI: ${rawUri}`);
+  }
+  const port = Number.parseInt(parsed.port, 10);
+  if (!Number.isSafeInteger(port) || port <= 0 || port > 65535) {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", `Missing port in VM Service URI: ${rawUri}`);
+  }
+  return port;
+}
+
+async function resolveFlutterTarget(
+  app: ConnectedApp,
+  target: EvalTarget,
+  session: number,
+  control: EvalControl,
+  sessionSignal: AbortSignal,
+): Promise<FlutterEvalResolveResult> {
+  const bound = target.kind !== "unbound";
+  const remaining = control.deadline - Date.now();
+  if (remaining <= 0) throw control.timeoutError;
+
+  let raw: unknown;
+  try {
+    raw = await app.connection.request(
+      SdkMethod.RUNTIME_FLUTTER_RESOLVE,
+      { target, session } satisfies FlutterEvalResolveParams,
+      { timeoutMs: remaining, signal: sessionSignal },
+    );
+  } catch (err) {
+    const wasClosed = app.connection.isClosed;
+    if (bound && !(err instanceof RpcRemoteError) && !wasClosed) {
+      app.connection.close();
+    }
+    control.signal.throwIfAborted();
+    if (wasClosed) {
+      throw sessionClosedError(bound, "Session closed during Flutter target resolution");
+    }
+    throw err;
+  }
+
+  if (!isFlutterEvalResolveResult(bound, raw)) {
+    if (bound && !app.connection.isClosed) {
+      app.connection.close();
+    }
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK Flutter eval resolve result");
+  }
+  return raw;
+}
+
+async function releaseFlutterPin(app: ConnectedApp, pinId: string | undefined): Promise<void> {
+  if (!pinId || app.connection.isClosed) return;
+  try {
+    const res = await app.connection.request(
+      SdkMethod.RUNTIME_FLUTTER_RELEASE,
+      { pinId } satisfies FlutterEvalReleaseParams,
+      { timeoutMs: RELEASE_TIMEOUT_MS },
+    );
+    if (!isFlutterEvalReleaseResult(res)) {
+      app.connection.close();
+    }
+  } catch {
+    app.connection.close();
+  }
+}
+
+function mapVmEvaluateError(err: unknown): never {
+  if (err instanceof RpcProtocolError) throw err;
+  if (err instanceof VmRpcError) {
+    if (err.code === 113) {
+      const details =
+        typeof (err.data as { details?: unknown } | undefined)?.details === "string"
+          ? (err.data as { details: string }).details
+          : err.rpcMessage;
+      throw new RpcProtocolError("COMPILE_ERROR", details, { execution: "not_started" });
+    }
+    throw new RpcProtocolError("EVAL_FAILED", err.rpcMessage, { execution: "failed" });
+  }
+  throw err;
+}
+
+export async function executeFlutterEval(
+  app: ConnectedApp,
+  target: EvalTarget,
+  code: string,
+  control: EvalControl,
+  host: FlutterEvalHost | undefined,
+): Promise<EvalValue> {
+  const bound = target.kind !== "unbound";
+  const sessionSignal = AbortSignal.any([control.signal, app.connection.closedSignal]);
+  const checkPreSendAbort = (message: string) => {
+    control.signal.throwIfAborted();
+    if (app.connection.isClosed) {
+      throw sessionClosedError(bound, message);
+    }
+  };
+
+  // Validate syntax / reject top-level import upfront before touching the target process.
+  prepareDartSnippet(code);
+
+  const session = sessionIdFor(app.connection);
+  const resolved = await resolveFlutterTarget(app, target, session, control, sessionSignal);
+
+  let forward: TcpForwardHandle | undefined;
+  let client: VmServiceClient | undefined;
+  let pinConsumed = false;
+
+  try {
+    if (!host) {
+      throw new RpcProtocolError("INTERNAL", "Flutter eval host is not configured");
+    }
+    checkPreSendAbort("Session closed before connecting to Dart VM Service");
+    if (!control.isCurrentApp()) {
+      throw sessionClosedError(bound, "App changed before connecting to Dart VM Service");
+    }
+
+    let wsUri = resolved.vmServiceUri;
+    if (app.hello.sdk.platform === "android") {
+      if (!host.openAndroidTcpForward || !host.runAdb) {
+        throw new RpcProtocolError(
+          "INTERNAL",
+          "Android ADB transport is unavailable for Flutter eval",
+        );
+      }
+      const devicePort = parseDevicePort(resolved.vmServiceUri);
+      forward = await host.openAndroidTcpForward(app.deviceId, devicePort);
+      wsUri = rewriteWebSocketPort(resolved.vmServiceUri, forward.host, forward.port).localWsUri;
+    } else {
+      throw new RpcProtocolError("UNSUPPORTED", "iOS Flutter eval is not wired in this build");
+    }
+
+    let compileCallback: ((params: CompileExpressionParams) => Promise<string>) | undefined;
+    client = new VmServiceClient(wsUri, async (compileParams) => {
+      if (!compileCallback) {
+        throw new RpcProtocolError("INTERNAL", "Expression compiler not initialized");
+      }
+      return compileCallback(compileParams);
+    });
+    await client.connect(sessionSignal);
+
+    const vm = await client.call<{ version?: string }>("getVM", {}, sessionSignal);
+    const vmVersion = vm.version ?? "";
+    const dartVer = parseVmDartVersion(vmVersion);
+    const fallbackMajorMinor = dartVer ? dartVer.split(".").slice(0, 2).join(".") : "3.0";
+
+    const isolate = await client.call<{
+      id: string;
+      rootLib?: { id: string; uri: string };
+      libraries?: Array<{ id: string; uri: string }>;
+    }>("getIsolate", { isolateId: resolved.isolateId }, sessionSignal);
+    if (!isolate.rootLib?.id || !isolate.rootLib?.uri) {
+      throw new RpcProtocolError("INTERNAL", "Target Flutter isolate has no root library");
+    }
+
+    const remainingForKernel = Math.max(1000, control.deadline - Date.now());
+    const kernel = await extractAndroidKernelBlob({
+      adb: host.runAdb,
+      deviceId: app.deviceId,
+      appId: app.appId,
+      cacheRoot: host.cacheDir,
+      fallbackMajorMinor,
+      timeoutMs: remainingForKernel,
+      signal: sessionSignal,
+    });
+
+    const sdk = discoverFlutterSdk(
+      { vmVersion, kernelFormat: kernel.formatVersion },
+      { env: host.env, homeDir: host.homeDir },
+    );
+
+    const poolKey = `${app.appId}:${kernel.fingerprint}:${sdk.sdkDir}`;
+    const frontend = host.frontendPool.acquire(
+      poolKey,
+      sdk,
+      kernel.kernelBlobPath,
+      kernel.packageConfigPath,
+    );
+    await frontend.ensureInitialized(isolate.rootLib.uri, sessionSignal);
+    compileCallback = (compileParams) => frontend.compileExpression(compileParams, sessionSignal);
+
+    await client.call(
+      "registerService",
+      { service: "compileExpression", alias: "mobileuse" },
+      sessionSignal,
+    );
+
+    const bridgeRuntimeId = await resolveBridgeRuntimeRef(
+      client,
+      resolved.isolateId,
+      isolate,
+      sessionSignal,
+    );
+
+    const prepared = prepareDartSnippet(code, resolved.pinId);
+    const scope: Record<string, string> = { muBridge: bridgeRuntimeId };
+
+    if (control.deadline - Date.now() <= 0) throw control.timeoutError;
+    checkPreSendAbort("Session closed before Flutter evaluation started");
+
+    let evalResult: {
+      type?: string;
+      kind?: string;
+      id?: string;
+      length?: number;
+      message?: string;
+      valueAsString?: string;
+      valueAsStringIsTruncated?: boolean;
+    };
+    try {
+      evalResult = await client.call(
+        "evaluate",
+        {
+          isolateId: resolved.isolateId,
+          targetId: isolate.rootLib.id,
+          expression: prepared.expression,
+          scope,
+          disableBreakpoints: true,
+        },
+        sessionSignal,
+        control.onSent,
+      );
+    } catch (err) {
+      throwIfEvalSessionClosed(app, control.signal, "Session closed during Flutter evaluation");
+      mapVmEvaluateError(err);
+    }
+
+    if (evalResult.type === "@Error" || evalResult.type === "Error") {
+      throw new RpcProtocolError(
+        "EVAL_FAILED",
+        evalResult.message || `Dart evaluation failed (${evalResult.kind ?? "error"})`,
+        { execution: "failed" },
+      );
+    }
+    if (evalResult.kind !== "String") {
+      throw new RpcProtocolError(
+        "PROTOCOL_MISMATCH",
+        `Unexpected Flutter eval result kind: ${evalResult.kind ?? evalResult.type ?? "unknown"}`,
+        { execution: "unknown" },
+      );
+    }
+
+    pinConsumed = true;
+    let text: string;
+    try {
+      text = await readFullVmString(client, resolved.isolateId, evalResult, sessionSignal);
+    } catch (err) {
+      throwIfEvalSessionClosed(
+        app,
+        control.signal,
+        "Session closed while reading Flutter eval result",
+      );
+      throw err;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Malformed JSON from Flutter eval encoder", {
+        execution: "unknown",
+      });
+    }
+    if (!isEvalValue(parsed)) {
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid Flutter eval value payload", {
+        execution: "unknown",
+      });
+    }
+    return parsed;
+  } finally {
+    if (client) {
+      await client.close();
+    }
+    if (forward) {
+      await forward.close();
+    }
+    if (resolved.pinId && !pinConsumed) {
+      await releaseFlutterPin(app, resolved.pinId);
+    }
+  }
+}

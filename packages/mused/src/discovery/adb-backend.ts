@@ -3,7 +3,7 @@ import { extname } from "node:path";
 import { promisify } from "node:util";
 import { AdbInput } from "../input/adb-input.ts";
 import type { InputBackend } from "../input/input-backend.ts";
-import { AdbForwards } from "./adb-forwards.ts";
+import { AdbForwards, type TcpForwardHandle } from "./adb-forwards.ts";
 import type { DeviceWatch, DiscoveredDevice, DiscoveredSocket, ForwardHandle } from "./device.ts";
 
 const execFileAsync = promisify(execFile);
@@ -17,6 +17,12 @@ export interface DeviceDiscoveryBackend {
   watchDevices(onDevices: (devices: DiscoveredDevice[]) => void): DeviceWatch;
   listAppSockets(deviceId: string): Promise<DiscoveredSocket[]>;
   openForward(deviceId: string, socketName: string): Promise<ForwardHandle>;
+  openTcpForward?(deviceId: string, remotePort: number): Promise<TcpForwardHandle>;
+  runAdb?(
+    args: string[],
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<{ stdout: string; stderr: string }>;
   drainForwards(): Promise<void>;
 }
 
@@ -201,6 +207,22 @@ export class AdbBackend implements DeviceDiscoveryBackend {
 
   public openForward(deviceId: string, socketName: string): Promise<ForwardHandle> {
     return this.forwards.open(deviceId, socketName);
+  }
+
+  public openTcpForward(deviceId: string, remotePort: number): Promise<TcpForwardHandle> {
+    return this.forwards.openTcp(deviceId, remotePort);
+  }
+
+  public runAdb(
+    args: string[],
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<{ stdout: string; stderr: string }> {
+    return execFileAsync(this.adbPath, args, {
+      timeout: timeoutMs,
+      signal,
+      maxBuffer: 16 * 1024 * 1024,
+    });
   }
 
   public drainForwards(): Promise<void> {

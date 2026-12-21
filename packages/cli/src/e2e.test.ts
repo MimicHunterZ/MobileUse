@@ -635,7 +635,7 @@ it("rejects replies that belong to a different request on the daemon socket", as
       [["tree", "--format", "json"], { ...snapshot, yaml: "tree: []" }],
       [["tree", "--format", "yaml"], { ...snapshot, text: "tree" }],
       [["eval", "@2", "self"], { target: "@3", thread: "main", value: null }],
-      [["eval", "1"], { thread: "main", value: 1 }],
+      [["eval", "--thread", "worker", "1"], { thread: "main", value: 1 }],
       [["eval", "1"], { thread: "worker" }],
       [["key", "ENTER"], { ...sent, key: "HOME" }],
       [["tap", "@2"], { ...sent, point, target: "@3" }],

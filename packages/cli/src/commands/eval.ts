@@ -6,6 +6,8 @@ import {
   checkSchema,
   DaemonMethod,
   type EvalParams,
+  type EvalRuntime,
+  type EvalThread,
   matchesEvalError,
   ObjectHandleSchema,
 } from "@mimichunterz/mobileuse-protocol";
@@ -13,7 +15,8 @@ import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, getStringFlag, parseNodeRef, snapshotTarget } from "../argv.ts";
 import type { CallDaemon } from "../call-daemon.ts";
 
-export const evalUsage = "eval [@ref|obj_…] <code|--file path> [--thread main|worker]";
+export const evalUsage =
+  "eval [@ref|obj_…] <code|--file path> [--runtime native|flutter] [--thread main|worker]";
 
 function remainingTime(deadlineMs: number) {
   const remaining = deadlineMs - Date.now();
@@ -40,7 +43,7 @@ export async function parseEval(args: CommandArgs, startedAt: number): Promise<E
   if (repeated) throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
   for (const [key, value] of flags) {
     if (
-      !["device", "app", "lock", "timeout", "pretty", "file", "thread"].includes(key) ||
+      !["device", "app", "lock", "timeout", "pretty", "file", "thread", "runtime"].includes(key) ||
       value === ""
     )
       throw new RpcProtocolError("INVALID_ARGS", `Invalid eval option --${key}`);
@@ -59,9 +62,22 @@ export async function parseEval(args: CommandArgs, startedAt: number): Promise<E
   if (target?.startsWith("@")) target = `@${parseNodeRef(target)}`;
   else if (target && !checkSchema(ObjectHandleSchema, target))
     throw new RpcProtocolError("INVALID_ARGS", "Expected @ref or object handle");
-  const thread = getStringFlag(flags, "thread") ?? (target ? "main" : "worker");
-  if (thread !== "main" && thread !== "worker")
-    throw new RpcProtocolError("INVALID_ARGS", "Expected --thread main|worker");
+  const rawRuntime = getStringFlag(flags, "runtime");
+  let runtime: EvalRuntime | undefined;
+  if (rawRuntime !== undefined) {
+    if (rawRuntime !== "native" && rawRuntime !== "flutter") {
+      throw new RpcProtocolError("INVALID_ARGS", "Expected --runtime native|flutter");
+    }
+    runtime = rawRuntime;
+  }
+  const rawThread = getStringFlag(flags, "thread");
+  let thread: EvalThread | undefined;
+  if (rawThread !== undefined) {
+    if (rawThread !== "main" && rawThread !== "worker") {
+      throw new RpcProtocolError("INVALID_ARGS", "Expected --thread main|worker");
+    }
+    thread = rawThread;
+  }
   const deadlineMs = startedAt + args.timeoutMs;
   if (file) {
     const signal = AbortSignal.timeout(remainingTime(deadlineMs));
@@ -77,8 +93,10 @@ export async function parseEval(args: CommandArgs, startedAt: number): Promise<E
   return {
     ...snapshotTarget(args),
     ...(target && { target }),
+    ...(runtime && { runtime }),
+    ...(thread && { thread }),
+    ...(file && { file }),
     code,
-    thread,
     deadlineMs,
   };
 }

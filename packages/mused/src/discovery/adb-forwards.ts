@@ -13,7 +13,18 @@ import { join } from "node:path";
 import type { ForwardHandle } from "./device.ts";
 
 type RunAdb = (args: string[], timeout: number) => Promise<{ stdout: string }>;
-type Lease = { id: string; deviceId: string; socketName: string; pid: number };
+type UnixLease = { id: string; kind?: "unix"; deviceId: string; socketName: string; pid: number };
+type TcpLease = {
+  id: string;
+  kind: "tcp";
+  deviceId: string;
+  localPort: number;
+  remotePort: number;
+  pid: number;
+};
+type Lease = UnixLease | TcpLease;
+
+export type TcpForwardHandle = { host: string; port: number; close(): Promise<void> };
 
 function endpoint(id: string) {
   const dir = `/tmp/muse-adb-${id}`;
@@ -21,25 +32,33 @@ function endpoint(id: string) {
   return { dir, path, local: `localfilesystem:${path}` };
 }
 
-function abandoned(value: unknown): value is Omit<Lease, "id"> {
-  if (!value || typeof value !== "object") return false;
-  const { pid, deviceId, socketName } = value as Partial<Lease>;
-  if (
-    typeof pid !== "number" ||
-    !Number.isSafeInteger(pid) ||
-    pid <= 0 ||
-    typeof deviceId !== "string" ||
-    !/^\S+$/.test(deviceId) ||
-    typeof socketName !== "string" ||
-    !/^mobileuse_\d+$/.test(socketName)
-  )
-    return false;
+function isValidPort(port: unknown): port is number {
+  return typeof port === "number" && Number.isSafeInteger(port) && port >= 1 && port <= 65535;
+}
+
+function isProcessDead(pid: unknown): pid is number {
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return false;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "ESRCH";
   }
+}
+
+function abandoned(value: unknown): value is Omit<UnixLease, "id"> | Omit<TcpLease, "id"> {
+  if (!value || typeof value !== "object") return false;
+  const raw = value as Record<string, unknown>;
+  if (typeof raw.deviceId !== "string" || !/^\S+$/.test(raw.deviceId)) return false;
+  if (!isProcessDead(raw.pid)) return false;
+  if (raw.kind === "tcp") {
+    return isValidPort(raw.localPort) && isValidPort(raw.remotePort);
+  }
+  return (
+    (raw.kind === undefined || raw.kind === "unix") &&
+    typeof raw.socketName === "string" &&
+    /^mobileuse_\d+$/.test(raw.socketName)
+  );
 }
 
 export class AdbForwards {
@@ -74,7 +93,7 @@ export class AdbForwards {
 
   public async open(deviceId: string, socketName: string): Promise<ForwardHandle> {
     const id = randomUUID();
-    const lease = { id, deviceId, socketName, pid: process.pid };
+    const lease: UnixLease = { id, kind: "unix", deviceId, socketName, pid: process.pid };
     const { dir, path, local } = endpoint(id);
     mkdirSync(this.records, { recursive: true, mode: 0o700 });
     // Record the unique endpoint before adb can create a listener, even if mused is killed mid-command.
@@ -96,6 +115,44 @@ export class AdbForwards {
     }
     let closing: Promise<void> | undefined;
     return { path, close: () => (closing ??= this.release(lease)) };
+  }
+
+  public async openTcp(deviceId: string, remotePort: number): Promise<TcpForwardHandle> {
+    if (!isValidPort(remotePort)) {
+      throw new Error(`Invalid remote TCP port: ${remotePort}`);
+    }
+    const { stdout } = await this.adb(
+      ["-s", deviceId, "forward", "tcp:0", `tcp:${remotePort}`],
+      5000,
+    );
+    const localPort = Number.parseInt(stdout.trim(), 10);
+    if (!isValidPort(localPort)) {
+      throw new Error(`Unexpected adb forward port: ${stdout.trim()}`);
+    }
+    const id = randomUUID();
+    const lease: TcpLease = {
+      id,
+      kind: "tcp",
+      deviceId,
+      localPort,
+      remotePort,
+      pid: process.pid,
+    };
+    try {
+      mkdirSync(this.records, { recursive: true, mode: 0o700 });
+      writeFileSync(join(this.records, id), JSON.stringify(lease), { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      await this.adb(["-s", deviceId, "forward", "--remove", `tcp:${localPort}`], 3000).catch(
+        () => {},
+      );
+      throw error;
+    }
+    let closing: Promise<void> | undefined;
+    return {
+      host: "127.0.0.1",
+      port: localPort,
+      close: () => (closing ??= this.release(lease)),
+    };
   }
 
   public async drain(): Promise<void> {
@@ -126,9 +183,19 @@ export class AdbForwards {
     return task;
   }
 
-  private async remove({ id, deviceId, socketName }: Lease, rows: Map<string, string>) {
+  private async remove(lease: Lease, rows: Map<string, string>) {
+    const record = join(this.records, lease.id);
+    if (lease.kind === "tcp") {
+      const local = `tcp:${lease.localPort}`;
+      const row = rows.get(local);
+      if (row === `${lease.deviceId} ${local} tcp:${lease.remotePort}`) {
+        await this.adb(["-s", lease.deviceId, "forward", "--remove", local], 3000);
+      }
+      unlinkSync(record);
+      return;
+    }
+    const { id, deviceId, socketName } = lease;
     const { dir, path, local } = endpoint(id);
-    const record = join(this.records, id);
     const info = lstatSync(dir, { throwIfNoEntry: false });
     if (info && (!info.isDirectory() || info.uid !== process.getuid?.())) return;
     const row = rows.get(local);

@@ -1,0 +1,334 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+
+const execFileAsync = promisify(execFile);
+
+const KERNEL_MAGIC = 0x90abcdef;
+const KERNEL_BLOB_APK_ENTRY = "assets/flutter_assets/kernel_blob.bin";
+
+export interface KernelHeader {
+  magic: number;
+  formatVersion: number;
+}
+
+export interface SynthesizedPackageConfig {
+  path: string;
+  packageCount: number;
+}
+
+export interface CachedKernelArtifact {
+  kernelBlobPath: string;
+  packageConfigPath: string;
+  fingerprint: string;
+  formatVersion: number;
+}
+
+export type AdbExecutor = (
+  args: string[],
+  timeoutMs: number,
+  signal?: AbortSignal,
+) => Promise<{ stdout: string; stderr: string }>;
+
+export function readKernelHeader(filePath: string): KernelHeader {
+  let fd: number;
+  try {
+    fd = openSync(filePath, "r");
+  } catch (error) {
+    throw new RpcProtocolError("INTERNAL", `Cannot read kernel binary ${filePath}: ${error}`);
+  }
+  try {
+    const header = Buffer.alloc(8);
+    const bytesRead = readSync(fd, header, 0, 8, 0);
+    if (bytesRead < 8) {
+      throw new RpcProtocolError("INTERNAL", `Truncated Dart kernel binary: ${filePath}`);
+    }
+    const magic = header.readUInt32BE(0);
+    if (magic !== KERNEL_MAGIC) {
+      throw new RpcProtocolError(
+        "INTERNAL",
+        `Invalid Dart kernel magic 0x${magic.toString(16)} in ${filePath}`,
+      );
+    }
+    return { magic, formatVersion: header.readUInt32BE(4) };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readU30(buf: Buffer, pos: number): [number, number] {
+  if (pos >= buf.length) {
+    throw new RpcProtocolError("INTERNAL", "Unexpected EOF while decoding Dart Kernel U30");
+  }
+  const b = buf.readUInt8(pos);
+  if ((b & 0x80) === 0) return [b, pos + 1];
+  if ((b & 0x40) === 0) {
+    if (pos + 1 >= buf.length) {
+      throw new RpcProtocolError("INTERNAL", "Truncated 2-byte Dart Kernel U30");
+    }
+    return [((b & 0x3f) << 8) | buf.readUInt8(pos + 1), pos + 2];
+  }
+  if (pos + 3 >= buf.length) {
+    throw new RpcProtocolError("INTERNAL", "Truncated 4-byte Dart Kernel U30");
+  }
+  return [
+    (((b & 0x3f) << 24) |
+      (buf.readUInt8(pos + 1) << 16) |
+      (buf.readUInt8(pos + 2) << 8) |
+      buf.readUInt8(pos + 3)) >>>
+      0,
+    pos + 4,
+  ];
+}
+
+function splitKernelComponents(raw: Buffer): Array<[number, number]> {
+  const components: Array<[number, number]> = [];
+  let pos = raw.length;
+  while (pos > 0) {
+    if (pos < 12) {
+      throw new RpcProtocolError("INTERNAL", "Truncated Dart kernel component trailer");
+    }
+    const size = raw.readUInt32BE(pos - 4);
+    if (size < 12 || size > pos) {
+      throw new RpcProtocolError(
+        "INTERNAL",
+        `Invalid Dart kernel component size ${size} at offset ${pos}`,
+      );
+    }
+    const start = pos - size;
+    if (raw.readUInt32BE(start) !== KERNEL_MAGIC) {
+      throw new RpcProtocolError(
+        "INTERNAL",
+        `Invalid Dart kernel component magic at offset ${start}`,
+      );
+    }
+    components.push([start, pos]);
+    pos = start;
+  }
+  components.reverse();
+  return components;
+}
+
+export function synthesizePackageConfig(
+  kernelBlobPath: string,
+  outPath: string,
+  fallbackMajorMinor: string,
+): SynthesizedPackageConfig {
+  const raw = readFileSync(kernelBlobPath);
+  const components = splitKernelComponents(raw);
+
+  const pkgInfo = new Map<
+    string,
+    { name: string; rootUri: string; packageUri: string; languageVersion: string }
+  >();
+
+  for (const [start, end] of components) {
+    const libCount = raw.readUInt32BE(end - 8);
+    if (libCount === 0) continue;
+    const libOffsStart = end - 8 - (libCount + 1) * 4;
+    if (libOffsStart < start) continue;
+
+    let compLang = fallbackMajorMinor;
+    const l0 = start + raw.readUInt32BE(libOffsStart);
+    if (l0 + 1 < end) {
+      const [maj, p1] = readU30(raw, l0 + 1);
+      const [min] = readU30(raw, p1);
+      if (maj > 0 && maj < 100 && min < 100) {
+        compLang = `${maj}.${min}`;
+      }
+    }
+
+    const sliceStr = raw.subarray(start, end).toString("latin1");
+    const fileUris = new Set(
+      sliceStr.match(/file:\/\/\/[!#$%&()*+,\-./0-9:;=?@A-Z[\]^_`a-z{|}~]+?\.dart/g) ?? [],
+    );
+    const pkgUris = new Set(
+      sliceStr.match(/package:[a-zA-Z0-9_]+\/[!#$%&()*+,\-./0-9:;=?@A-Z[\]^_`a-z{|}~]+?\.dart/g) ??
+        [],
+    );
+
+    const byPkg = new Map<string, string[]>();
+    for (const pu of pkgUris) {
+      const rest = pu.slice("package:".length);
+      const slash = rest.indexOf("/");
+      if (slash <= 0) continue;
+      const name = rest.slice(0, slash);
+      const sub = rest.slice(slash + 1);
+      const list = byPkg.get(name);
+      if (list) list.push(sub);
+      else byPkg.set(name, [sub]);
+    }
+
+    for (const [name, subs] of byPkg.entries()) {
+      if (pkgInfo.has(name)) continue;
+      subs.sort((a, b) => b.length - a.length);
+      let prefix: string | null = null;
+      for (const sub of subs.slice(0, 10)) {
+        const suffix = `/${sub}`;
+        for (const fu of fileUris) {
+          if (fu.endsWith(suffix)) {
+            prefix = fu.slice(0, fu.length - sub.length);
+            break;
+          }
+        }
+        if (prefix) break;
+      }
+      if (!prefix) continue;
+      if (prefix.endsWith("/lib/")) {
+        pkgInfo.set(name, {
+          name,
+          rootUri: prefix.slice(0, -"/lib/".length),
+          packageUri: "lib/",
+          languageVersion: compLang,
+        });
+      } else {
+        pkgInfo.set(name, {
+          name,
+          rootUri: prefix,
+          packageUri: "",
+          languageVersion: compLang,
+        });
+      }
+    }
+  }
+
+  const packages = [...pkgInfo.values()];
+  writeFileSync(outPath, JSON.stringify({ configVersion: 2, packages }, null, 2));
+  return { path: outPath, packageCount: packages.length };
+}
+
+function sanitizeKey(value: string): string {
+  return value.replace(/[^a-zA-Z0-9._-]/g, "_");
+}
+
+function ensurePackageConfig(
+  kernelBlobPath: string,
+  packageConfigPath: string,
+  fallbackMajorMinor: string,
+): void {
+  if (existsSync(packageConfigPath) && statSync(packageConfigPath).size > 0) return;
+  const tmpOut = `${packageConfigPath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    synthesizePackageConfig(kernelBlobPath, tmpOut, fallbackMajorMinor);
+    renameSync(tmpOut, packageConfigPath);
+  } finally {
+    rmSync(tmpOut, { force: true });
+  }
+}
+
+export async function extractAndroidKernelBlob(options: {
+  adb: AdbExecutor;
+  deviceId: string;
+  appId: string;
+  cacheRoot: string;
+  fallbackMajorMinor: string;
+  timeoutMs: number;
+  signal: AbortSignal;
+}): Promise<CachedKernelArtifact> {
+  const { adb, deviceId, appId, cacheRoot, fallbackMajorMinor, timeoutMs, signal } = options;
+  const { stdout: pmOut } = await adb(
+    ["-s", deviceId, "shell", "pm", "path", appId],
+    timeoutMs,
+    signal,
+  );
+  const apkPaths = pmOut
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith("package:"))
+    .map((line) => line.slice("package:".length).trim())
+    .filter(Boolean);
+  if (apkPaths.length === 0) {
+    throw new RpcProtocolError("NOT_FOUND", `Cannot locate installed APK for ${appId}`);
+  }
+
+  const statLines: string[] = [];
+  for (const apkPath of apkPaths) {
+    const statRes = await adb(
+      ["-s", deviceId, "shell", "stat", "-c", "%s:%Y", apkPath],
+      timeoutMs,
+      signal,
+    )
+      .catch(() => adb(["-s", deviceId, "shell", "ls", "-l", apkPath], timeoutMs, signal))
+      .catch(() => ({ stdout: "" }));
+    statLines.push(`${apkPath}|${statRes.stdout.trim()}`);
+  }
+  const fingerprint = createHash("sha256").update(statLines.join("\n")).digest("hex").slice(0, 24);
+
+  const entryDir = join(cacheRoot, sanitizeKey(appId), fingerprint);
+  const kernelBlobPath = join(entryDir, "kernel_blob.bin");
+  const packageConfigPath = join(entryDir, "package_config.json");
+
+  if (existsSync(kernelBlobPath) && statSync(kernelBlobPath).size > 0) {
+    const header = readKernelHeader(kernelBlobPath);
+    ensurePackageConfig(kernelBlobPath, packageConfigPath, fallbackMajorMinor);
+    return {
+      kernelBlobPath,
+      packageConfigPath,
+      fingerprint,
+      formatVersion: header.formatVersion,
+    };
+  }
+
+  mkdirSync(entryDir, { recursive: true, mode: 0o700 });
+  const workDir = await mkdtemp(join(tmpdir(), "muse-flutter-apk-"));
+  try {
+    let extractedPath: string | null = null;
+    for (let i = 0; i < apkPaths.length; i++) {
+      const apkPath = apkPaths[i];
+      if (!apkPath) continue;
+      signal.throwIfAborted();
+      const localApk = join(workDir, `apk_${i}.apk`);
+      await adb(["-s", deviceId, "pull", apkPath, localApk], timeoutMs, signal);
+      try {
+        await execFileAsync("unzip", ["-o", "-j", localApk, KERNEL_BLOB_APK_ENTRY, "-d", workDir], {
+          timeout: timeoutMs,
+          signal,
+        });
+        const candidate = join(workDir, "kernel_blob.bin");
+        if (existsSync(candidate) && statSync(candidate).size > 0) {
+          extractedPath = candidate;
+          break;
+        }
+      } catch {
+        // Split APK may not hold assets; continue scanning remaining splits.
+      } finally {
+        rmSync(localApk, { force: true });
+      }
+    }
+    if (!extractedPath) {
+      throw new RpcProtocolError(
+        "UNSUPPORTED",
+        `Installed APK for ${appId} does not contain ${KERNEL_BLOB_APK_ENTRY} (Debug build required)`,
+      );
+    }
+    const header = readKernelHeader(extractedPath);
+    const tmpKernel = join(entryDir, `kernel_blob.${process.pid}.${Date.now()}.tmp`);
+    renameSync(extractedPath, tmpKernel);
+    renameSync(tmpKernel, kernelBlobPath);
+    ensurePackageConfig(kernelBlobPath, packageConfigPath, fallbackMajorMinor);
+    return {
+      kernelBlobPath,
+      packageConfigPath,
+      fingerprint,
+      formatVersion: header.formatVersion,
+    };
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+}
