@@ -74,7 +74,7 @@ return inbox.messages.filter(\.failed).map(\.id)
 
 通过 `--library <uri-or-suffix>` 可指定完整库 URI 或路径后缀切换 Dart 求值作用域，直接访问未被 `main.dart` 导入的业务库及库私有成员；未命中返回 `NOT_FOUND`，多库命中返回 `AMBIGUOUS` 并列出候选 URI：
 
-```dart
+```sh
 muse eval --library eval_repo.dart 'EvalRepo.instance.bump(5)'
 ```
 
