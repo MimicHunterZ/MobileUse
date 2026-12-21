@@ -1,16 +1,51 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobileuse_flutter/mobileuse_flutter.dart';
 
-Map<String, dynamic> _snapshot({required bool usePoints, required bool flat}) {
-  final data =
-      jsonDecode(captureSnapshotForTest(usePoints: usePoints, flat: flat))
-          as Map<String, dynamic>;
+const _channelName = 'io.github.mimichunterz.mobileuse/tree';
+const _codec = StandardMethodCodec();
+
+Future<ByteData?> _sendPlatformMethodCall(
+  WidgetTester tester,
+  String method, [
+  Object? arguments,
+]) async {
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final completer = Completer<ByteData?>();
+  final delivery = messenger.handlePlatformMessage(
+    _channelName,
+    _codec.encodeMethodCall(MethodCall(method, arguments)),
+    completer.complete,
+  );
+  while (!completer.isCompleted && tester.binding.hasScheduledFrame) {
+    await tester.pump();
+  }
+  await delivery;
+  return completer.future;
+}
+
+Future<Map<String, dynamic>> _requestSnapshot(
+  WidgetTester tester, [
+  Object? arguments,
+]) async {
+  final reply = await _sendPlatformMethodCall(tester, 'snapshot', arguments);
+  expect(reply, isNotNull);
+  final payload = _codec.decodeEnvelope(reply!) as String;
+  final data = jsonDecode(payload) as Map<String, dynamic>;
   data['nodes'] = (data['nodes'] as List).cast<Map<String, dynamic>>();
   return data;
 }
+
+Future<Map<String, dynamic>> _snapshot(
+  WidgetTester tester, {
+  required bool usePoints,
+  required bool flat,
+}) => _requestSnapshot(tester, {'unit': usePoints ? 'pt' : 'px', 'flat': flat});
 
 const _requiredKeys = <String>[
   'id',
@@ -59,8 +94,9 @@ class _EmptyClip extends CustomClipper<Rect> {
   bool shouldReclip(_EmptyClip oldClipper) => false;
 }
 
-({Map<int, Map<String, dynamic>> byId, List<int> retained}) _captureElements() {
-  final data = _snapshot(usePoints: true, flat: true);
+Future<({Map<int, Map<String, dynamic>> byId, List<int> retained})>
+_captureElements(WidgetTester tester) async {
+  final data = await _snapshot(tester, usePoints: true, flat: true);
   final nodes = data['nodes'] as List<Map<String, dynamic>>;
   final elements = data['elements'] as Map;
   final ids = (elements['byNode'] as List).cast<int>();
@@ -77,6 +113,102 @@ class _EmptyClip extends CustomClipper<Rect> {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() async {
+    await MobileUseFlutter.bindSnapshotChannel();
+  });
+
+  tearDown(() {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(const MethodChannel(_channelName), null);
+    messenger.setMessageHandler(_channelName, null);
+  });
+
+  testWidgets(
+    'binds snapshot channel, notifies ready, routes unit and flat arguments, and rejects unknown methods',
+    (tester) async {
+      final hostCalls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel(_channelName), (
+            call,
+          ) async {
+            hostCalls.add(call);
+            return null;
+          });
+      await MobileUseFlutter.bindSnapshotChannel();
+      expect(hostCalls.map((c) => c.method), ['ready']);
+
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        const Directionality(
+          textDirection: TextDirection.ltr,
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              key: ValueKey<String>('box'),
+              width: 100,
+              height: 50,
+            ),
+          ),
+        ),
+      );
+
+      for (final args in <Object?>[
+        null,
+        const <String, Object?>{},
+        const {'unit': 'px', 'flat': false},
+        const {'unit': 'invalid', 'flat': 'true'},
+      ]) {
+        final data = await _requestSnapshot(tester, args);
+        final nodes = data['nodes'] as List<Map<String, dynamic>>;
+        expect(nodes, hasLength(1));
+        expect(nodes.single.containsKey('children'), isTrue);
+        expect(nodes.single.containsKey('parentId'), isFalse);
+        final box = _findByTestId(nodes, 'box', flat: false);
+        expect(box['bounds']['width'], 200.0);
+        expect(box['bounds']['height'], 100.0);
+      }
+
+      final ptNested = await _requestSnapshot(tester, const {
+        'unit': 'pt',
+        'flat': false,
+      });
+      final ptNestedNodes = ptNested['nodes'] as List<Map<String, dynamic>>;
+      expect(ptNestedNodes, hasLength(1));
+      final ptNestedBox = _findByTestId(ptNestedNodes, 'box', flat: false);
+      expect(ptNestedBox['bounds']['width'], 100.0);
+      expect(ptNestedBox['bounds']['height'], 50.0);
+
+      final pxFlat = await _requestSnapshot(tester, const {
+        'unit': 'px',
+        'flat': true,
+      });
+      final pxFlatNodes = pxFlat['nodes'] as List<Map<String, dynamic>>;
+      expect(pxFlatNodes.length, greaterThan(1));
+      expect(pxFlatNodes.first.containsKey('children'), isFalse);
+      final pxFlatBox = _findByTestId(pxFlatNodes, 'box', flat: true);
+      expect(pxFlatBox['parentId'], isA<int>());
+      expect(pxFlatBox['bounds']['width'], 200.0);
+      expect(pxFlatBox['bounds']['height'], 100.0);
+
+      final ptFlat = await _requestSnapshot(tester, const {
+        'unit': 'pt',
+        'flat': true,
+      });
+      final ptFlatNodes = ptFlat['nodes'] as List<Map<String, dynamic>>;
+      final ptFlatBox = _findByTestId(ptFlatNodes, 'box', flat: true);
+      expect(ptFlatBox['bounds']['width'], 100.0);
+      expect(ptFlatBox['bounds']['height'], 50.0);
+
+      expect(await _sendPlatformMethodCall(tester, 'unknown'), isNull);
+    },
+  );
   testWidgets(
     'follows the same Element across parents but not an identical replacement',
     (tester) async {
@@ -106,11 +238,11 @@ void main() {
 
       await tester.pumpWidget(page(20, 'A'));
       final original = key.currentContext;
-      final id = _captureElements().byId.entries
+      final id = (await _captureElements(tester)).byId.entries
           .singleWhere((e) => e.value['simpleName'] == 'GestureDetector')
           .key;
       await tester.pumpWidget(page(220, 'A'));
-      final moved = _captureElements().byId[id]!;
+      final moved = (await _captureElements(tester)).byId[id]!;
       expect(key.currentContext, same(original));
       expect(moved['bounds']['x'], 220);
       await tester.tapAt(const Offset(260, 44));
@@ -118,7 +250,7 @@ void main() {
 
       await tester.pumpWidget(page(0, ''));
       await tester.pumpWidget(page(220, 'B'));
-      final replaced = _captureElements();
+      final replaced = await _captureElements(tester);
       expect(key.currentContext, isNot(same(original)));
       expect(replaced.byId, isNot(contains(id)));
       expect(replaced.retained, isNot(contains(id)));
@@ -158,12 +290,12 @@ void main() {
           ),
         );
         await tester.pumpWidget(list(['A', 'B']));
-        final row = _captureElements().byId.entries.firstWhere(
+        final row = (await _captureElements(tester)).byId.entries.firstWhere(
           (e) => e.value['actions'].contains('click'),
         );
         await tester.tapAt(const Offset(20, 32));
         await tester.pumpWidget(list(['B', 'A']));
-        final current = _captureElements().byId[row.key]!;
+        final current = (await _captureElements(tester)).byId[row.key]!;
         final y = current['bounds']['y'] as double;
         expect(y, keyed ? 64 : 0);
         expect(current['actions'], contains('click'));
@@ -196,23 +328,23 @@ void main() {
           ),
         ),
       );
-      final rows = _captureElements().byId.entries;
+      final rows = (await _captureElements(tester)).byId.entries;
       final first = rows.singleWhere((e) => e.value['text'] == 'item-0').key;
       final second = rows.singleWhere((e) => e.value['text'] == 'item-1').key;
       controller.jumpTo(48);
       await tester.pump();
-      final partial = _captureElements().byId[first]!;
+      final partial = (await _captureElements(tester)).byId[first]!;
       expect(partial['bounds']['y'], -48);
       expect(partial['flutter']['clipRect']['y'], 0);
       controller.jumpTo(2048);
       await tester.pump();
-      final cached = _captureElements();
+      final cached = await _captureElements(tester);
       expect(cached.byId[first]!['bounds']['width'], 0);
       expect(cached.byId, isNot(contains(second)));
       expect(cached.retained, isNot(contains(second)));
       controller.jumpTo(0);
       await tester.pump();
-      final again = _captureElements().byId;
+      final again = (await _captureElements(tester)).byId;
       expect(again[first]!['text'], 'item-0');
       expect(again, isNot(contains(second)));
     },
@@ -233,7 +365,7 @@ void main() {
         ),
       ),
     );
-    final data = _snapshot(usePoints: true, flat: true);
+    final data = await _snapshot(tester, usePoints: true, flat: true);
     final nodes = data['nodes'] as List<Map<String, dynamic>>;
     final sources = data['sources'] as Map<String, dynamic>;
     final ids = (sources['byNode'] as List).cast<int>();
@@ -275,7 +407,7 @@ void main() {
       ),
     );
     final nodes =
-        _snapshot(usePoints: true, flat: true)['nodes']
+        (await _snapshot(tester, usePoints: true, flat: true))['nodes']
             as List<Map<String, dynamic>>;
     final node = _findByTestId(nodes, 'empty', flat: true);
     expect(node['visibility']['kind'], 'offscreen');
@@ -386,8 +518,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final android = _snapshot(usePoints: false, flat: false);
-        final ios = _snapshot(usePoints: true, flat: true);
+        final android = await _snapshot(tester, usePoints: false, flat: false);
+        final ios = await _snapshot(tester, usePoints: true, flat: true);
         final nested = android['nodes'] as List<Map<String, dynamic>>;
         final flat = ios['nodes'] as List<Map<String, dynamic>>;
         expect(ios['sources'], android['sources']);
@@ -558,7 +690,11 @@ void main() {
         // Verify focused state updates when tapping the editable TextField.
         await tester.tap(find.byKey(const ValueKey<String>('editable_field')));
         await tester.pump();
-        final focusedSnapshot = _snapshot(usePoints: false, flat: false);
+        final focusedSnapshot = await _snapshot(
+          tester,
+          usePoints: false,
+          flat: false,
+        );
         final focusedField = _findByTestId(
           focusedSnapshot['nodes'] as List<Map<String, dynamic>>,
           'editable_field',

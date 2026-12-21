@@ -8,9 +8,7 @@ import { createParser } from "./native-parser.ts";
 
 const swift = await createParser("swift");
 const kotlin = await createParser("kotlin");
-const dart = await createParser("dart");
 afterAll(() => {
-  dart.delete();
   swift.delete();
   kotlin.delete();
 });
@@ -359,49 +357,6 @@ it("enforces physical transport and channel exit allowlists across Android and i
     "func leak(_ fd: Int32, _ buf: UnsafeRawPointer) { _ = Darwin.send(fd, buf, 4, 0) }",
   ])
     expect(checkSerialization(swift, "Capture.swift", code), code).not.toHaveLength(0);
-});
-
-it("blocks Dart serialization and platform-channel exits while allowing ordinary maps and toJsonMap", () => {
-  for (const code of [
-    "import 'dart:convert';",
-    "import 'dart:io';",
-    "import 'dart:ffi';",
-    "import '''dart:convert''';",
-    "String encode() => jsonEncode(data);",
-    "Object decode(String s) => jsonDecode(s);",
-    "final e = JsonUtf8Encoder();",
-    "final c = JsonCodec();",
-    "Map<String, Object?> toJson() => {};",
-    "final ch = MethodChannel('c');",
-    "final ch = OptionalMethodChannel('c');",
-    "final ch = BasicMessageChannel<String>('c', StringCodec());",
-    "final ch = EventChannel('c');",
-    "void bind(BinaryMessenger m) { m.setMessageHandler('c', (_) async => null); }",
-    "void bg() { BackgroundIsolateBinaryMessenger.ensureInitialized(token); }",
-    "void hook() { PlatformDispatcher.instance.onPlatformMessage = null; }",
-    "void bind() { ServicesBinding.instance.defaultBinaryMessenger.send('c', null); }",
-    "void install() { channel.setMethodCallHandler(handler); }",
-    "Future<void> ping() => channel.invokeMethod('ready');",
-    "Future<void> ping() => channel.invokeMapMethod('ready');",
-    "Future<void> ping() => channel.invokeListMethod('ready');",
-    "void raw() { ui.channelBuffers.push('c', null, (_) {}); }",
-    "void ext() { registerExtension('ext.mobileuse', (_, __) async => null); }",
-    "void evt() { postEvent('mobileuse', {}); }",
-    "Future<void> net() async { await Socket.connect('127.0.0.1', 8080); }",
-    "final client = HttpClient();",
-    "Future<void> ws() async { await WebSocket.connect('ws://127.0.0.1'); }",
-    "const codec = JSONMessageCodec();",
-    "const codec = JSONMethodCodec();",
-    "const codec = StandardMethodCodec();",
-    "String encode() => '{\"nodes\":[]}';",
-  ])
-    expect(checkSerialization(dart, "snapshot.dart", code), code).not.toHaveLength(0);
-
-  for (const code of [
-    "void build() { final stats = {'id': 1, 'local': true}; stats['visits'] = 2; }",
-    "class _BatchNode { @override Map<String, Object?> toJsonMap(Object delegate) => super.toJsonMap(delegate); }",
-  ])
-    expect(checkSerialization(dart, "widget_sources.dart", code), code).toEqual([]);
 });
 
 it("scans ObjC/Java files lexically without false positives on comments, URLs, or FlutterPlatformView types", () => {

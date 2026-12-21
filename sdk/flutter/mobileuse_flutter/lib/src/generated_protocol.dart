@@ -278,7 +278,7 @@ final class FlutterSnapshot implements _WireValue {
 
 const _channel = OptionalMethodChannel('io.github.mimichunterz.mobileuse/tree');
 
-String encodeSnapshot(FlutterSnapshot snapshot) =>
+String _encodeSnapshot(FlutterSnapshot snapshot) =>
     jsonEncode(snapshot, toEncodable: (value) => (value as _WireValue)._encode());
 
 Future<void> bindSnapshotChannel(
@@ -289,7 +289,7 @@ Future<void> bindSnapshotChannel(
     final args = call.arguments;
     final usePoints = args is Map && args['unit'] == 'pt';
     final flat = args is Map && args['flat'] == true;
-    return encodeSnapshot(await capture(usePoints, flat));
+    return _encodeSnapshot(await capture(usePoints, flat));
   });
   await _channel.invokeMethod<void>('ready');
 }

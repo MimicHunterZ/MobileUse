@@ -118,6 +118,9 @@ it("restricts RPC envelope constructors and params while exposing two-arg RpcErr
 
   const dart = emitDart(buildGenerationPlan(buildIR(FLUTTER_CHANNEL_SCHEMAS), []), constants);
   expect(dart).toContain(`const _channel = OptionalMethodChannel('${FlutterChannel.channel}');`);
+  expect(dart).toContain("String _encodeSnapshot(FlutterSnapshot snapshot) =>");
+  expect(dart).toContain("return _encodeSnapshot(await capture(usePoints, flat));");
+  expect(dart).not.toMatch(/\bencodeSnapshot\b/);
   expect(dart).not.toContain("MethodChannel channel,");
   expect(dart).not.toContain("@visibleForTesting");
 });

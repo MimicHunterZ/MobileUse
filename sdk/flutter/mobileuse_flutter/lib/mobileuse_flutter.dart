@@ -31,7 +31,13 @@ abstract final class MobileUseFlutter {
     binding.ensureSemantics();
     await binding.endOfFrame;
     await binding.waitUntilFirstFrameRasterized;
-    await wire.bindSnapshotChannel((usePoints, flat) async {
+    await bindSnapshotChannel();
+  }
+
+  @visibleForTesting
+  static Future<void> bindSnapshotChannel() {
+    final binding = WidgetsBinding.instance;
+    return wire.bindSnapshotChannel((usePoints, flat) async {
       if (binding.hasScheduledFrame) await binding.endOfFrame;
       return _capture(usePoints: usePoints, flat: flat);
     });
@@ -98,10 +104,6 @@ int? _platformViewId(RenderObject? renderObject) => switch (renderObject) {
   RenderUiKitView() => renderObject.viewController.id,
   _ => null,
 };
-
-@visibleForTesting
-String captureSnapshotForTest({required bool usePoints, required bool flat}) =>
-    wire.encodeSnapshot(_capture(usePoints: usePoints, flat: flat));
 
 wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
   final binding = WidgetsBinding.instance;
