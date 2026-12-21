@@ -52,27 +52,80 @@ function escapeRawCharForDoubleQuoted(ch: string): string {
   }
 }
 
-function escapeMultilineNonRaw(content: string, quote: string): string {
+function isRawStringStart(code: string, i: number): boolean {
+  const next = code[i + 1];
+  return (
+    code[i] === "r" &&
+    (next === "'" || next === '"') &&
+    (i === 0 || !/[A-Za-z0-9_$]/.test(code[i - 1] ?? ""))
+  );
+}
+
+function foldStringAt(code: string, i: number): { text: string; next: number } | null {
+  if (isRawStringStart(code, i)) {
+    const quote = code.charAt(i + 1);
+    if (code[i + 2] === quote && code[i + 3] === quote) {
+      return foldTripleQuoted(code, i, quote, true);
+    }
+    return scanSingleLineString(code, i, quote, true);
+  }
+  const ch = code.charAt(i);
+  if (ch === "'" || ch === '"') {
+    if (code[i + 1] === ch && code[i + 2] === ch) {
+      return foldTripleQuoted(code, i, ch, false);
+    }
+    return scanSingleLineString(code, i, ch, false);
+  }
+  return null;
+}
+
+function foldInterpolationExpr(code: string, start: number): { text: string; next: number } {
   let out = "";
-  for (let i = 0; i < content.length; i += 1) {
-    const ch = content.charAt(i);
-    if (ch === "\\" && i + 1 < content.length) {
-      out += ch + content.charAt(i + 1);
+  let i = start;
+  let braceDepth = 1;
+  while (i < code.length) {
+    const ch = code.charAt(i);
+    const next = code[i + 1];
+    if (ch === "/" && next === "/") {
+      i = skipLineComment(code, i + 2);
+      out += " ";
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i = skipNestedBlockComment(code, i + 2, "Dart");
+      out += " ";
+      continue;
+    }
+    const str = foldStringAt(code, i);
+    if (str) {
+      out += str.text;
+      i = str.next;
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth += 1;
+      out += ch;
       i += 1;
       continue;
     }
-    if (ch === "\r") {
-      if (content[i + 1] === "\n") i += 1;
-      out += "\\n";
-    } else if (ch === "\n") {
-      out += "\\n";
-    } else if (ch === quote) {
-      out += `\\${quote}`;
-    } else {
+    if (ch === "}") {
+      braceDepth -= 1;
+      if (braceDepth === 0) {
+        return { text: out, next: i + 1 };
+      }
       out += ch;
+      i += 1;
+      continue;
     }
+    if (ch === "\r" || ch === "\n") {
+      out += " ";
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
   }
-  return out;
+  throw new RpcProtocolError("COMPILE_ERROR", "Unterminated Dart string interpolation");
 }
 
 function foldTripleQuoted(
@@ -87,22 +140,53 @@ function foldTripleQuoted(
   if (code[i] === "\r" && code[i + 1] === "\n") i += 2;
   else if (code[i] === "\n") i += 1;
 
-  const contentStart = i;
-  while (i < code.length) {
-    if (!isRaw && code[i] === "\\") {
-      i += 2;
-      continue;
-    }
-    if (code.startsWith(closing, i)) {
-      const content = code.slice(contentStart, i);
-      const next = i + 3;
-      if (isRaw) {
+  if (isRaw) {
+    const contentStart = i;
+    while (i < code.length) {
+      if (code.startsWith(closing, i)) {
+        const content = code.slice(contentStart, i);
         let escaped = '"';
         for (const ch of content) escaped += escapeRawCharForDoubleQuoted(ch);
         escaped += '"';
-        return { text: escaped, next };
+        return { text: escaped, next: i + 3 };
       }
-      return { text: `${quote}${escapeMultilineNonRaw(content, quote)}${quote}`, next };
+      i += 1;
+    }
+    throw new RpcProtocolError("COMPILE_ERROR", "Unterminated Dart multiline string literal");
+  }
+
+  let out = quote;
+  while (i < code.length) {
+    if (code.startsWith(closing, i)) {
+      return { text: `${out}${quote}`, next: i + 3 };
+    }
+    const ch = code.charAt(i);
+    if (ch === "\\" && i + 1 < code.length) {
+      const escaped = code.charAt(i + 1);
+      if (escaped === "\r" || escaped === "\n") {
+        if (escaped === "\r" && code[i + 2] === "\n") i += 1;
+        out += "\\n";
+      } else {
+        out += ch + escaped;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === "$" && code[i + 1] === "{") {
+      const expr = foldInterpolationExpr(code, i + 2);
+      out += `\${${expr.text}}`;
+      i = expr.next;
+      continue;
+    }
+    if (ch === "\r") {
+      if (code[i + 1] === "\n") i += 1;
+      out += "\\n";
+    } else if (ch === "\n") {
+      out += "\\n";
+    } else if (ch === quote) {
+      out += `\\${quote}`;
+    } else {
+      out += ch;
     }
     i += 1;
   }
@@ -116,33 +200,137 @@ function scanSingleLineString(
   isRaw: boolean,
 ): { text: string; next: number } {
   let i = start + (isRaw ? 2 : 1);
-  let braceDepth = 0;
+  if (isRaw) {
+    while (i < code.length) {
+      const ch = code.charAt(i);
+      if (ch === quote) {
+        return { text: code.slice(start, i + 1), next: i + 1 };
+      }
+      if (ch === "\n" || ch === "\r") {
+        throw new RpcProtocolError("COMPILE_ERROR", "Unterminated Dart string literal");
+      }
+      i += 1;
+    }
+    throw new RpcProtocolError("COMPILE_ERROR", "Unterminated Dart string literal");
+  }
+
+  let out = quote;
   while (i < code.length) {
     const ch = code.charAt(i);
-    if (!isRaw && ch === "\\") {
+    if (ch === "\\" && i + 1 < code.length) {
+      out += ch + code.charAt(i + 1);
       i += 2;
       continue;
     }
-    if (!isRaw && ch === "$" && code[i + 1] === "{") {
-      braceDepth += 1;
-      i += 2;
-      continue;
-    }
-    if (braceDepth > 0) {
-      if (ch === "{") braceDepth += 1;
-      else if (ch === "}") braceDepth -= 1;
-      i += 1;
+    if (ch === "$" && code[i + 1] === "{") {
+      const expr = foldInterpolationExpr(code, i + 2);
+      out += `\${${expr.text}}`;
+      i = expr.next;
       continue;
     }
     if (ch === quote) {
-      return { text: code.slice(start, i + 1), next: i + 1 };
+      return { text: `${out}${quote}`, next: i + 1 };
     }
     if (ch === "\n" || ch === "\r") {
       throw new RpcProtocolError("COMPILE_ERROR", "Unterminated Dart string literal");
     }
+    out += ch;
     i += 1;
   }
   throw new RpcProtocolError("COMPILE_ERROR", "Unterminated Dart string literal");
+}
+
+function isIdentChar(ch: string | undefined): boolean {
+  return ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
+}
+
+function isSwitchStatement(folded: string): boolean {
+  if (!/^switch\b/.test(folded)) return false;
+  let i = "switch".length;
+  while (i < folded.length && /\s/.test(folded.charAt(i))) i += 1;
+  if (folded[i] !== "(") return false;
+  let parenDepth = 0;
+  while (i < folded.length) {
+    const str = foldStringAt(folded, i);
+    if (str) {
+      i = str.next;
+      continue;
+    }
+    const ch = folded.charAt(i);
+    if (ch === "(") parenDepth += 1;
+    else if (ch === ")") {
+      parenDepth -= 1;
+      if (parenDepth === 0) {
+        i += 1;
+        break;
+      }
+    }
+    i += 1;
+  }
+  if (parenDepth !== 0) return false;
+  while (i < folded.length && /\s/.test(folded.charAt(i))) i += 1;
+  if (folded[i] !== "{") return false;
+  i += 1;
+
+  let braceDepth = 1;
+  let nestedParen = 0;
+  let nestedBracket = 0;
+  while (i < folded.length) {
+    const str = foldStringAt(folded, i);
+    if (str) {
+      i = str.next;
+      continue;
+    }
+    const ch = folded.charAt(i);
+    if (ch === "(") {
+      nestedParen += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      if (nestedParen > 0) nestedParen -= 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "[") {
+      nestedBracket += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "]") {
+      if (nestedBracket > 0) nestedBracket -= 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === "}") {
+      braceDepth -= 1;
+      i += 1;
+      if (braceDepth === 0) {
+        return folded.slice(i).trim().length === 0;
+      }
+      continue;
+    }
+    if (braceDepth === 1 && nestedParen === 0 && nestedBracket === 0) {
+      if (ch === "=" && folded[i + 1] === ">") {
+        return false;
+      }
+      if (!isIdentChar(folded[i - 1])) {
+        if (folded.startsWith("case", i) && !isIdentChar(folded[i + 4])) {
+          return true;
+        }
+        if (folded.startsWith("default", i) && !isIdentChar(folded[i + 7])) {
+          return true;
+        }
+      }
+    }
+    i += 1;
+  }
+  return false;
 }
 
 export function foldDartSingleLine(code: string): {
@@ -169,34 +357,10 @@ export function foldDartSingleLine(code: string): {
       continue;
     }
 
-    const isRawString =
-      ch === "r" &&
-      (next === "'" || next === '"') &&
-      (i === 0 || !/[A-Za-z0-9_$]/.test(code[i - 1] ?? ""));
-    if (isRawString && (next === "'" || next === '"')) {
-      const quote = next;
-      if (code[i + 2] === quote && code[i + 3] === quote) {
-        const res = foldTripleQuoted(code, i, quote, true);
-        out += res.text;
-        i = res.next;
-      } else {
-        const res = scanSingleLineString(code, i, quote, true);
-        out += res.text;
-        i = res.next;
-      }
-      continue;
-    }
-
-    if (ch === "'" || ch === '"') {
-      if (next === ch && code[i + 2] === ch) {
-        const res = foldTripleQuoted(code, i, ch, false);
-        out += res.text;
-        i = res.next;
-      } else {
-        const res = scanSingleLineString(code, i, ch, false);
-        out += res.text;
-        i = res.next;
-      }
+    const str = foldStringAt(code, i);
+    if (str) {
+      out += str.text;
+      i = str.next;
       continue;
     }
 
@@ -257,7 +421,8 @@ export function prepareDartSnippet(
     throw new RpcProtocolError("INVALID_ARGS", "Expected a Dart snippet");
   }
 
-  const isStatements = hasTopLevelSemicolon || BLOCK_STATEMENT_START_RE.test(folded);
+  const isStatements =
+    hasTopLevelSemicolon || BLOCK_STATEMENT_START_RE.test(folded) || isSwitchStatement(folded);
   const consumePart = options?.pinId
     ? `muBridge.consumePin(${JSON.stringify(options.pinId)}); `
     : "";

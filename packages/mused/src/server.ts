@@ -26,7 +26,7 @@ import { SimctlBackend } from "./discovery/simctl-backend.ts";
 import { parseDurationMs } from "./duration.ts";
 import { executeEval } from "./eval/execute.ts";
 import type { FlutterEvalHost } from "./eval/flutter.ts";
-import { FrontendServerPool } from "./eval/flutter-vm.ts";
+import { FrontendServerPool } from "./eval/flutter-frontend.ts";
 import { bindDeviceInput } from "./input/input-dispatch.ts";
 import { InputRouter } from "./input/input-router.ts";
 import { LiveResolver } from "./input/live-resolver.ts";

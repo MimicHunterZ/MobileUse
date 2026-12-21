@@ -13,7 +13,7 @@ import { join } from "node:path";
 import type { ForwardHandle } from "./device.ts";
 
 type RunAdb = (args: string[], timeout: number) => Promise<{ stdout: string }>;
-type UnixLease = { id: string; kind?: "unix"; deviceId: string; socketName: string; pid: number };
+type UnixLease = { id: string; kind: "unix"; deviceId: string; socketName: string; pid: number };
 type TcpLease = {
   id: string;
   kind: "tcp";
@@ -55,7 +55,7 @@ function abandoned(value: unknown): value is Omit<UnixLease, "id"> | Omit<TcpLea
     return isValidPort(raw.localPort) && isValidPort(raw.remotePort);
   }
   return (
-    (raw.kind === undefined || raw.kind === "unix") &&
+    raw.kind === "unix" &&
     typeof raw.socketName === "string" &&
     /^mobileuse_\d+$/.test(raw.socketName)
   );

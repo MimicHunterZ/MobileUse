@@ -28,7 +28,13 @@ export interface DiscoverFlutterSdkOptions {
 }
 
 export function parseVmDartVersion(vmVersion: string): string | null {
-  const match = /^(\d+\.\d+\.\d+)/.exec(vmVersion.trim());
+  const match = /^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(vmVersion.trim());
+  return match?.[1] ?? null;
+}
+
+function baseSemver(version: string | null): string | null {
+  if (!version) return null;
+  const match = /^(\d+\.\d+\.\d+)/.exec(version);
   return match?.[1] ?? null;
 }
 
@@ -121,7 +127,8 @@ function inspectFlutterSdk(sdkDir: string): FlutterSdkInfo | null {
   }
 
   try {
-    const dartVersion = readFileSync(versionFile, "utf8").trim();
+    const rawVersion = readFileSync(versionFile, "utf8").trim();
+    const dartVersion = parseVmDartVersion(rawVersion) ?? rawVersion;
     const { formatVersion } = readKernelHeader(platformDill);
     return {
       sdkDir,
@@ -143,6 +150,7 @@ export function discoverFlutterSdk(
   const env = options?.env ?? process.env;
   const home = options?.homeDir ?? homedir();
   const targetDart = parseVmDartVersion(target.vmVersion);
+  const targetBase = baseSemver(targetDart);
   const targetMajorMinor = majorMinor(targetDart);
 
   const candidates: FlutterSdkInfo[] = [];
@@ -156,6 +164,13 @@ export function discoverFlutterSdk(
       (c) => c.platformFormat === target.kernelFormat && c.dartVersion === targetDart,
     );
     if (exact) return { ...exact, matchKind: "exact" };
+  }
+
+  if (targetBase) {
+    const sameBase = candidates.find(
+      (c) => c.platformFormat === target.kernelFormat && baseSemver(c.dartVersion) === targetBase,
+    );
+    if (sameBase) return { ...sameBase, matchKind: "compatible" };
   }
 
   if (targetMajorMinor) {

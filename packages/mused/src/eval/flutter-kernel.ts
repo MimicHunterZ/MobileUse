@@ -13,7 +13,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -191,7 +190,7 @@ export function synthesizePackageConfig(
       if (pkgInfo.has(name)) continue;
       subs.sort((a, b) => b.length - a.length);
       let prefix: string | null = null;
-      for (const sub of subs.slice(0, 10)) {
+      for (const sub of subs) {
         const suffix = `/${sub}`;
         for (const fu of fileUris) {
           if (fu.endsWith(suffix)) {
@@ -271,14 +270,30 @@ export async function extractAndroidKernelBlob(options: {
 
   const statLines: string[] = [];
   for (const apkPath of apkPaths) {
-    const statRes = await adb(
-      ["-s", deviceId, "shell", "stat", "-c", "%s:%Y", apkPath],
-      timeoutMs,
-      signal,
-    )
-      .catch(() => adb(["-s", deviceId, "shell", "ls", "-l", apkPath], timeoutMs, signal))
-      .catch(() => ({ stdout: "" }));
-    statLines.push(`${apkPath}|${statRes.stdout.trim()}`);
+    signal.throwIfAborted();
+    let statOut: string;
+    try {
+      statOut = (
+        await adb(["-s", deviceId, "shell", "stat", "-c", "%s:%Y", apkPath], timeoutMs, signal)
+      ).stdout.trim();
+    } catch (statErr) {
+      if (signal.aborted) throw statErr;
+      try {
+        statOut = (
+          await adb(["-s", deviceId, "shell", "ls", "-l", apkPath], timeoutMs, signal)
+        ).stdout.trim();
+      } catch (lsErr) {
+        if (signal.aborted) throw lsErr;
+        throw new RpcProtocolError(
+          "INTERNAL",
+          `Failed to fingerprint installed APK ${apkPath} for ${appId}: ${lsErr instanceof Error ? lsErr.message : String(lsErr)}`,
+        );
+      }
+    }
+    if (!statOut) {
+      throw new RpcProtocolError("INTERNAL", `Empty APK stat output for ${apkPath} (${appId})`);
+    }
+    statLines.push(`${apkPath}|${statOut}`);
   }
   const fingerprint = createHash("sha256").update(statLines.join("\n")).digest("hex").slice(0, 24);
 
@@ -298,7 +313,8 @@ export async function extractAndroidKernelBlob(options: {
   }
 
   mkdirSync(entryDir, { recursive: true, mode: 0o700 });
-  const workDir = await mkdtemp(join(tmpdir(), "muse-flutter-apk-"));
+  // Keep workDir inside entryDir so renameSync stays on the same filesystem without EXDEV.
+  const workDir = await mkdtemp(join(entryDir, ".extract-"));
   try {
     let extractedPath: string | null = null;
     for (let i = 0; i < apkPaths.length; i++) {
@@ -330,9 +346,7 @@ export async function extractAndroidKernelBlob(options: {
       );
     }
     const header = readKernelHeader(extractedPath);
-    const tmpKernel = join(entryDir, `kernel_blob.${process.pid}.${Date.now()}.tmp`);
-    renameSync(extractedPath, tmpKernel);
-    renameSync(tmpKernel, kernelBlobPath);
+    renameSync(extractedPath, kernelBlobPath);
     ensurePackageConfig(kernelBlobPath, packageConfigPath, fallbackMajorMinor);
     return {
       kernelBlobPath,

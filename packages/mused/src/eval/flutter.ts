@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import {
   type EvalTarget,
   type EvalValue,
@@ -14,6 +15,7 @@ import type { TcpForwardHandle } from "../discovery/adb-forwards.ts";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
 import { type EvalControl, sessionClosedError, throwIfEvalSessionClosed } from "./control.ts";
 import { prepareDartSnippet } from "./dart.ts";
+import type { CompileExpressionParams, FrontendServerPool } from "./flutter-frontend.ts";
 import {
   type AdbExecutor,
   extractAndroidKernelBlob,
@@ -22,8 +24,6 @@ import {
 } from "./flutter-kernel.ts";
 import { discoverFlutterSdk, parseVmDartVersion } from "./flutter-toolchain.ts";
 import {
-  type CompileExpressionParams,
-  type FrontendServerPool,
   probeVmServiceWsUri,
   readFullVmString,
   resolveBridgeContext,
@@ -36,6 +36,9 @@ import {
 } from "./flutter-vm.ts";
 
 const RELEASE_TIMEOUT_MS = 2000;
+const MIN_PIN_TTL_MS = 15_000;
+const PIN_TTL_GRACE_MS = 5_000;
+const MAX_INT32 = 0x7fffffff;
 
 export interface FlutterEvalHost {
   cacheDir: string;
@@ -48,41 +51,21 @@ export interface FlutterEvalHost {
 }
 
 const connectionSessions = new WeakMap<RpcConnection, number>();
-let nextSessionSeq = 1;
+const issuedSessionIds = new Set<number>();
 
 function sessionIdFor(connection: RpcConnection): number {
   let id = connectionSessions.get(connection);
   if (id === undefined) {
-    id = nextSessionSeq++;
+    do {
+      id = randomInt(1, MAX_INT32);
+    } while (issuedSessionIds.has(id));
+    issuedSessionIds.add(id);
     connectionSessions.set(connection, id);
   }
   return id;
 }
 
-function rewriteWebSocketPort(
-  rawUri: string,
-  host: string,
-  port: number,
-): {
-  localWsUri: string;
-  devicePort: number;
-} {
-  let parsed: URL;
-  try {
-    parsed = new URL(rawUri);
-  } catch {
-    throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid Flutter VM Service URI: ${rawUri}`);
-  }
-  const devicePort = Number.parseInt(parsed.port, 10);
-  if (!Number.isSafeInteger(devicePort) || devicePort <= 0 || devicePort > 65535) {
-    throw new RpcProtocolError("PROTOCOL_MISMATCH", `Missing port in VM Service URI: ${rawUri}`);
-  }
-  parsed.hostname = host;
-  parsed.port = String(port);
-  return { localWsUri: parsed.toString(), devicePort };
-}
-
-function parseDevicePort(rawUri: string): number {
+function parseVmServiceUrl(rawUri: string): { url: URL; port: number } {
   let parsed: URL;
   try {
     parsed = new URL(rawUri);
@@ -93,7 +76,14 @@ function parseDevicePort(rawUri: string): number {
   if (!Number.isSafeInteger(port) || port <= 0 || port > 65535) {
     throw new RpcProtocolError("PROTOCOL_MISMATCH", `Missing port in VM Service URI: ${rawUri}`);
   }
-  return port;
+  return { url: parsed, port };
+}
+
+function formatVmServiceWsUri(url: URL, host: string, port: number): string {
+  const rewritten = new URL(url.toString());
+  rewritten.hostname = host;
+  rewritten.port = String(port);
+  return rewritten.toString();
 }
 
 async function resolveFlutterTarget(
@@ -106,12 +96,19 @@ async function resolveFlutterTarget(
   const bound = target.kind !== "unbound";
   const remaining = control.deadline - Date.now();
   if (remaining <= 0) throw control.timeoutError;
+  const pinTtlMs = bound
+    ? Math.min(MAX_INT32, Math.max(MIN_PIN_TTL_MS, Math.ceil(remaining) + PIN_TTL_GRACE_MS))
+    : undefined;
 
   let raw: unknown;
   try {
     raw = await app.connection.request(
       SdkMethod.RUNTIME_FLUTTER_RESOLVE,
-      { target, session } satisfies FlutterEvalResolveParams,
+      {
+        target,
+        session,
+        ...(pinTtlMs !== undefined ? { pinTtlMs } : {}),
+      } satisfies FlutterEvalResolveParams,
       { timeoutMs: remaining, signal: sessionSignal },
     );
   } catch (err) {
@@ -152,7 +149,7 @@ async function releaseFlutterPin(app: ConnectedApp, pinId: string | undefined): 
   }
 }
 
-function mapVmEvaluateError(err: unknown): never {
+export function mapVmEvaluateError(err: unknown): never {
   if (err instanceof RpcProtocolError) throw err;
   if (err instanceof VmRpcError) {
     if (err.code === 113) {
@@ -162,7 +159,20 @@ function mapVmEvaluateError(err: unknown): never {
           : err.rpcMessage;
       throw new RpcProtocolError("COMPILE_ERROR", details, { execution: "not_started" });
     }
-    throw new RpcProtocolError("EVAL_FAILED", err.rpcMessage, { execution: "failed" });
+    if (err.code === 112) {
+      throw new RpcProtocolError(
+        "DISCONNECTED",
+        err.rpcMessage || "Dart VM Service disappeared during evaluation",
+        { execution: "unknown" },
+      );
+    }
+    if (err.code === -32601) {
+      throw new RpcProtocolError("UNSUPPORTED", err.rpcMessage, { execution: "not_started" });
+    }
+    if (err.code === 105 || err.code === -32602 || err.code === -32600) {
+      throw new RpcProtocolError("INTERNAL", err.rpcMessage, { execution: "not_started" });
+    }
+    throw new RpcProtocolError("INTERNAL", err.rpcMessage, { execution: "unknown" });
   }
   throw err;
 }
@@ -189,7 +199,6 @@ export async function executeFlutterEval(
     }
   };
 
-  // Validate syntax / reject top-level import upfront before touching the target process.
   prepareDartSnippet(code);
   if (app.hello.sdk.platform === "ios") {
     requireForeground(app);
@@ -220,13 +229,9 @@ export async function executeFlutterEval(
           "Android ADB transport is unavailable for Flutter eval",
         );
       }
-      const devicePort = parseDevicePort(resolved.vmServiceUri);
+      const { url: vmUrl, port: devicePort } = parseVmServiceUrl(resolved.vmServiceUri);
       forward = await host.openAndroidTcpForward(app.deviceId, devicePort);
-      const forwardedWsUri = rewriteWebSocketPort(
-        resolved.vmServiceUri,
-        forward.host,
-        forward.port,
-      ).localWsUri;
+      const forwardedWsUri = formatVmServiceWsUri(vmUrl, forward.host, forward.port);
       const probed = await probeVmServiceWsUri(forwardedWsUri, sessionSignal);
       if (probed.kind === "redirect") {
         activeWsUri = probed.wsUri;
@@ -237,11 +242,7 @@ export async function executeFlutterEval(
       } else {
         // After flutter attach calls _yieldControlToDDS on Android, Dart's Service.getInfo()
         // reports the host-side DDS URI directly, so the device port does not exist.
-        const hostWsUri = rewriteWebSocketPort(
-          resolved.vmServiceUri,
-          "127.0.0.1",
-          devicePort,
-        ).localWsUri;
+        const hostWsUri = formatVmServiceWsUri(vmUrl, "127.0.0.1", devicePort);
         const hostProbed = await probeVmServiceWsUri(hostWsUri, sessionSignal);
         if (hostProbed.kind === "ready" || hostProbed.kind === "redirect") {
           activeWsUri = hostProbed.wsUri;
@@ -254,10 +255,17 @@ export async function executeFlutterEval(
     } else if (app.hello.sdk.platform === "ios") {
       // Re-check foreground right before touching the simulator VM Service port to avoid hanging a suspended isolate.
       requireForeground(app);
-      const devicePort = parseDevicePort(resolved.vmServiceUri);
-      const wsUri = rewriteWebSocketPort(resolved.vmServiceUri, "127.0.0.1", devicePort).localWsUri;
+      const { url: vmUrl, port: devicePort } = parseVmServiceUrl(resolved.vmServiceUri);
+      const wsUri = formatVmServiceWsUri(vmUrl, "127.0.0.1", devicePort);
       const probed = await probeVmServiceWsUri(wsUri, sessionSignal);
-      activeWsUri = probed.kind === "redirect" ? probed.wsUri : wsUri;
+      if (probed.kind === "unreachable") {
+        throw new RpcProtocolError(
+          "DISCONNECTED",
+          `Failed to connect to Dart VM Service at ${wsUri}`,
+          { execution: "not_started" },
+        );
+      }
+      activeWsUri = probed.wsUri;
     } else {
       throw new RpcProtocolError(
         "UNSUPPORTED",
