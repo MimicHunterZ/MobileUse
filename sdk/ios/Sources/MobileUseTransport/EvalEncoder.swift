@@ -111,7 +111,7 @@ private struct ObjectPointerSignature: Sendable {
     }
 }
 
-package struct EvalEncoder {
+internal struct EvalEncoder {
     private static let maxSafeInt64: Int64 = 9_007_199_254_740_991
     private static let minSafeInt64: Int64 = -9_007_199_254_740_991
     private static let maxSafeUInt64: UInt64 = 9_007_199_254_740_991
@@ -128,15 +128,15 @@ package struct EvalEncoder {
 
     private let objects: SessionObjects
 
-    package init(objects: SessionObjects) {
+    internal init(objects: SessionObjects) {
         self.objects = objects
     }
 
-    package func encodeValue(_ root: Any?) -> EvalValue {
+    internal func encodeValue(_ root: Any?) -> EvalValue {
         EvalValue(value: encode(root))
     }
 
-    package func encode(_ root: Any?) -> EvalData {
+    internal func encode(_ root: Any?) -> EvalData {
         var frames: [Frame] = [.enter(root)]
         var results: [EvalData] = []
         var activePath: Set<ObjectIdentifier> = []

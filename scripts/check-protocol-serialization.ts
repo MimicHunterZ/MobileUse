@@ -1,38 +1,8 @@
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Node, Parser } from "web-tree-sitter";
 import { sdkSourceFiles } from "../protocol/codegen/check-wire-format.ts";
 import { GENERATED_PROTOCOL_FILES } from "../protocol/codegen/targets.ts";
-import {
-  FlutterSnapshotNodeSchema,
-  FlutterSnapshotSchema,
-  PROTOCOL_SCHEMAS,
-} from "../protocol/schema/index.ts";
-import { createParser } from "./native-parser.ts";
-
-const ios = "sdk/ios/Sources";
-const flutter = "sdk/flutter/mobileuse_flutter";
-const session = `${ios}/MobileUseCore/SimulatorSession.swift`;
-const treeResponse = `${ios}/MobileUseCore/TreeResponse.swift`;
-const codecs = new Set([
-  `${ios}/MobileUseProtocol/JsonValue.swift`,
-  `${ios}/MobileUseProtocol/JsonStreamWriter.swift`,
-]);
-const rpcCodecs = new Set([`${ios}/MobileUseProtocol/RpcCodec.swift`]);
-const rpcFiles = new Set([session]);
-const iosTransports = new Set([session, `${ios}/MobileUseCore/SimulatorServer.swift`]);
-const iosFlutterChannels = new Set([
-  `${flutter}/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterProvider.swift`,
-  `${flutter}/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift`,
-]);
-
-const protocolNames = new Set(
-  [...PROTOCOL_SCHEMAS, FlutterSnapshotNodeSchema, FlutterSnapshotSchema]
-    .map((schema) => schema.$id)
-    .filter((id): id is string => Boolean(id)),
-);
-protocolNames.add("FlutterSnapshotPayload");
 
 const rawJson =
   /^(?:Json(?:Codec|Value|Object|Array|String|Bool|Number|Null|StreamWriter|Writer|Encoder|Decoder|Output|Parser|Element|Builder)?|JSON(?:Encoder|Decoder|Serialization|Object|Array|Stringer|Tokener|Writer)|NSJSONSerialization|toJson|fromJson|writeJson|jsonValue|jsonObject|encodeToString|decodeFromString|Codable|Encodable|Decodable)$/;
@@ -46,130 +16,13 @@ const iosForbiddenExits =
 const nativeCOrObjcExt = /\.(?:m|mm|h|c|cc|cpp|cxx|hpp)$/;
 const nonAstForbiddenSymbols = /^(?:RpcCodec|RpcFrame|EvalValue|RpcError|RawNode)$/;
 
-function allowed(file: string, name: string) {
-  if (rpcCodecs.has(file))
-    return (
-      envelopes.test(name) ||
-      /^(?:JsonCodec|JsonValue|JsonObject|JSONEncoder|JSONDecoder|Codable|Decodable|fromJson|toJson)$/.test(
-        name,
-      )
-    );
-  if (envelopes.test(name)) return rpcFiles.has(file);
-  return false;
-}
-
 function forbiddenExitType(file: string, name: string): boolean {
-  if (file.endsWith(".swift") || nativeCOrObjcExt.test(file)) {
-    if (iosTransportTypes.test(name)) return !iosTransports.has(file);
-    if (iosFlutterChannelTypes.test(name)) return !iosFlutterChannels.has(file);
-    return iosForbiddenExits.test(name);
-  }
-  return false;
-}
-
-function hasLiteralDictionaryKey(node: Node): boolean {
-  return node.childrenForFieldName("key").some((key) => key?.type.endsWith("string_literal"));
-}
-
-function hasLiteralSubscriptWrite(assignment: Node): boolean {
-  const target = assignment.childForFieldName("target") ?? assignment.firstNamedChild;
-  if (target?.type !== "directly_assignable_expression") return false;
-  const direct = target.firstNamedChild;
-  if (direct?.type !== "call_expression") return false;
-  return direct
-    .descendantsOfType("value_argument")
-    .some((arg) => arg.childForFieldName("value")?.type.endsWith("string_literal"));
-}
-
-function isPosixSocketCall(callee: string, argCount: number): boolean {
-  if (/^(?:Darwin|Glibc)\.(?:socket|send|sendto|sendmsg)$/.test(callee)) return true;
-  if ((callee === "socket" || callee === "sendmsg") && argCount >= 3) return true;
-  if ((callee === "send" || callee === "sendto") && argCount >= 4) return true;
-  return false;
-}
-
-function isForbiddenTypeInit(typeName: string, file: string, argCount: number): boolean {
-  if (typeName === "RpcRequest" || typeName === "RpcEvent") return true;
-  if (typeName === "RpcSuccessResponse") return !rpcCodecs.has(file);
-  if (typeName === "RpcError" && argCount > 2) return !rpcCodecs.has(file);
-  return false;
-}
-
-function directTypeName(typeNode: Node | null): string | null {
-  let current = typeNode;
-  while (current?.type === "optional_type") {
-    current = current.childForFieldName("wrapped") ?? current.firstNamedChild;
-  }
-  if (current?.type !== "user_type") return null;
-  if (current.namedChildren.some((child) => child?.type === "type_arguments")) return null;
-  const ids = current.namedChildren.filter((child) => child?.type === "type_identifier");
-  return ids.at(-1)?.text.replaceAll("`", "") ?? null;
-}
-
-const swiftScopeBoundary = new Set([
-  "lambda_literal",
-  "computed_property",
-  "init_declaration",
-  "class_declaration",
-  "protocol_declaration",
-  "getter_specifier",
-  "setter_specifier",
-]);
-
-function implicitInitTargetType(node: Node): string | null {
-  const parent = node.parent;
-  if (parent?.type === "property_declaration") {
-    const typeAnnotation = parent.namedChildren.find((child) => child?.type === "type_annotation");
-    return directTypeName(typeAnnotation?.firstNamedChild ?? null);
-  }
-  let fn: Node | null = null;
-  if (parent?.type === "control_transfer_statement") {
-    for (let cur = parent.parent; cur; cur = cur.parent) {
-      if (swiftScopeBoundary.has(cur.type)) break;
-      if (cur.type === "function_declaration") {
-        fn = cur;
-        break;
-      }
-    }
-  } else if (
-    parent?.type === "statements" &&
-    parent.parent?.type === "function_body" &&
-    parent.parent.parent?.type === "function_declaration"
-  ) {
-    fn = parent.parent.parent;
-  }
-  if (!fn) return null;
-  return directTypeName(fn.childForFieldName("return_type"));
-}
-
-function checkCall(node: Node, file: string): boolean {
-  const callee = node.firstNamedChild?.text.replaceAll(/\s|`/g, "") ?? "";
-  const args = node.lastNamedChild?.namedChildren.find(
-    (child) => child?.type === "value_arguments",
-  );
-  const argCount = args?.namedChildCount ?? 0;
-  const bareType =
-    callee
-      .replace(/\.init$/, "")
-      .split(".")
-      .pop() ?? "";
-  if (isForbiddenTypeInit(bareType, file, argCount)) return true;
-  if (callee === ".init") {
-    const targetType = implicitInitTargetType(node);
-    if (targetType && isForbiddenTypeInit(targetType, file, argCount)) return true;
-  }
-  if (file.endsWith(".swift") && isPosixSocketCall(callee, argCount)) return true;
-  if (!args) return false;
-  if (rpcCodecs.has(file)) {
-    if (
-      /(?:^|\.)updateValue$/.test(callee) &&
-      args.namedChildren.some(
-        (arg) =>
-          arg?.childForFieldName("name")?.text === "forKey" &&
-          arg.childForFieldName("value")?.type.endsWith("string_literal"),
-      )
-    )
-      return true;
+  if (nativeCOrObjcExt.test(file)) {
+    return (
+      iosTransportTypes.test(name) ||
+      iosFlutterChannelTypes.test(name) ||
+      iosForbiddenExits.test(name)
+    );
   }
   return false;
 }
@@ -274,87 +127,25 @@ export function checkNonAstSource(file: string, source: string): string[] {
   return errors;
 }
 
-export function checkSerialization(parser: Parser, file: string, source: string): string[] {
-  const tree = parser.parse(source);
-  if (!tree) throw new Error(`Could not parse ${file}`);
-  const errors: string[] = [];
-  function report(node: Node) {
-    errors.push(
-      `${file}:${node.startPosition.row + 1}: Use generated protocol types. Only host adapters supply ext. Forbidden: ${node.text.slice(0, 64)}`,
-    );
-  }
-  try {
-    const root = tree.rootNode;
-    if (root.hasError) throw new Error(`Invalid syntax in ${file}`);
-    if (codecs.has(file)) {
-      for (const node of root.descendantsOfType(["simple_identifier", "type_identifier"])) {
-        const name = node.text.replaceAll("`", "");
-        if (protocolNames.has(name) || name === "ext" || forbiddenExitType(file, name))
-          report(node);
-      }
-      return errors;
-    }
-    for (const node of root.descendantsOfType([
-      "simple_identifier",
-      "type_identifier",
-      "call_expression",
-      "assignment",
-      "dictionary_literal",
-    ])) {
-      if (node.type === "dictionary_literal") {
-        if (rpcCodecs.has(file) && hasLiteralDictionaryKey(node)) report(node);
-        continue;
-      }
-      if (node.type === "assignment") {
-        if (rpcCodecs.has(file) && hasLiteralSubscriptWrite(node)) report(node);
-        continue;
-      }
-      if (node.type === "call_expression") {
-        if (checkCall(node, file)) report(node);
-        continue;
-      }
-      const name = node.text.replaceAll("`", "");
-      if (
-        name === "params" &&
-        rpcFiles.has(file) &&
-        (node.parent?.type === "navigation_suffix" ||
-          node.parent?.type === "value_argument_label" ||
-          (node.parent?.type === "value_argument" && /^params\s*=/.test(node.parent.text)))
-      )
-        report(node);
-      if (name === "RpcCodec" && !rpcFiles.has(file) && !rpcCodecs.has(file)) report(node);
-      if (name === "RpcFrame" && file !== session && file !== treeResponse && !rpcCodecs.has(file))
-        report(node);
-      if (forbiddenExitType(file, name)) report(node);
-      if ((rawJson.test(name) || envelopes.test(name)) && !allowed(file, name)) report(node);
-    }
-    return errors;
-  } finally {
-    tree.delete();
-  }
-}
-
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const root = resolve(import.meta.dirname, "..");
-  const swift = await createParser("swift");
   const files = sdkSourceFiles(root, GENERATED_PROTOCOL_FILES);
   for (const path of files) {
     const file = relative(root, path).replaceAll("\\", "/");
-    // Dart and Android/Kotlin boundaries are enforced by Dart library privacy and Gradle/Kotlin module isolation.
-    if (file.endsWith(".dart") || file.endsWith(".kt") || file.endsWith(".java")) continue;
-    const source = readFileSync(path, "utf8");
-    if (!file.endsWith(".swift")) {
-      for (const error of checkNonAstSource(file, source)) {
-        console.error(error);
-        process.exitCode = 1;
-      }
+    // Dart, Android/Kotlin, and iOS/Swift boundaries are enforced by language visibility and module isolation.
+    if (
+      file.endsWith(".dart") ||
+      file.endsWith(".kt") ||
+      file.endsWith(".java") ||
+      file.endsWith(".swift")
+    ) {
       continue;
     }
-    for (const error of checkSerialization(swift, file, source)) {
+    const source = readFileSync(path, "utf8");
+    for (const error of checkNonAstSource(file, source)) {
       console.error(error);
       process.exitCode = 1;
     }
   }
-  swift.delete();
   if (!process.exitCode) console.log("[codegen:check] OK: protocol serialization");
 }

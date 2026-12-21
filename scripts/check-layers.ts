@@ -23,10 +23,11 @@ const allowed: Record<string, string[]> = {
   MobileUseProtocol: [],
   MobileUseRuntime: [],
   MobileUseCore: ["MobileUseProtocol", "MobileUseRuntime"],
+  MobileUseTransport: ["MobileUseProtocol", "MobileUseCore"],
   MobileUseUIKit: ["MobileUseCore", "MobileUseProtocol", "MobileUseRuntime"],
-  MobileUse: ["MobileUseCore", "MobileUseUIKit"],
+  MobileUse: ["MobileUseCore", "MobileUseProtocol", "MobileUseTransport", "MobileUseUIKit"],
   MobileUseFlutterObjC: ["FlutterFramework"],
-  mobileuse_flutter: ["FlutterFramework", "MobileUse", "MobileUseFlutterObjC"],
+  mobileuse_flutter: ["FlutterFramework", "MobileUse", "MobileUseProtocol", "MobileUseFlutterObjC"],
 };
 
 function checkEdge(from: string, to: string, location: string): string[] {
@@ -381,7 +382,7 @@ export function checkFlutterAndroidDeps(
 }
 
 const internalSwiftModuleRe =
-  /(?:^|\s)import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(MobileUseProtocol|MobileUseRuntime|MobileUseCore|MobileUseUIKit|MobileUse|MobileUseFlutterObjC)(?=\s|\.|$|;|\/\/|\/\*)/;
+  /(?:^|\s)import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(MobileUseProtocol|MobileUseRuntime|MobileUseCore|MobileUseTransport|MobileUseUIKit|MobileUse|MobileUseFlutterObjC)(?=\s|\.|$|;|\/\/|\/\*)/;
 
 function stripSwiftDirectiveComments(text: string): string {
   return text.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -552,9 +553,12 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       errors.push(...checkNative(swift, file, readFileSync(resolve(repoRoot, file), "utf8")));
     }
     const swiftSources = [
-      ...globSync("sdk/ios/Sources/{MobileUseCore,MobileUseUIKit,MobileUse}/**/*.swift", {
-        cwd: repoRoot,
-      }),
+      ...globSync(
+        "sdk/ios/Sources/{MobileUseCore,MobileUseTransport,MobileUseUIKit,MobileUse}/**/*.swift",
+        {
+          cwd: repoRoot,
+        },
+      ),
       ...globSync(
         "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/**/*.swift",
         { cwd: repoRoot },

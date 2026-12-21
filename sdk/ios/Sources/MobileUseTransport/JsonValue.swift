@@ -1,7 +1,6 @@
 import Foundation
 
-/// Zero-dependency recursive JSON value supporting Codable, Equatable, and Swift 6 Sendable.
-public enum JsonValue: Equatable, Sendable, Codable {
+internal enum JsonValue: Equatable, Sendable, Codable {
     case null
     case bool(Bool)
     case int(Int64)
@@ -10,7 +9,7 @@ public enum JsonValue: Equatable, Sendable, Codable {
     case array([JsonValue])
     case object([String: JsonValue])
 
-    public init(from decoder: Decoder) throws {
+    internal init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {
             self = .null
@@ -34,7 +33,7 @@ public enum JsonValue: Equatable, Sendable, Codable {
         }
     }
 
-    public func encode(to encoder: Encoder) throws {
+    internal func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         switch self {
         case .null:

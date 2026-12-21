@@ -6,6 +6,20 @@ import MobileUseProtocol
 import SwiftUI
 import UIKit
 
+public struct UIKitUiService: UiService {
+    public init() {}
+
+    @MainActor
+    public func getTree(_ params: UiGetTreeParams, registry: NodeRegistry) async throws -> UiGetTreeResult {
+        try await MobileUseUIKit.getTree(params, registry: registry)
+    }
+
+    @MainActor
+    public func locate(_ params: UiLocateParams, registry: NodeRegistry) throws -> UiLocateResult {
+        try MobileUseUIKit.locate(registry.resolve(params.localId))
+    }
+}
+
 @MainActor
 extension MobileUseUIKit {
     package static func screenInfo(scene: UIWindowScene?) -> ScreenInfo {
@@ -32,7 +46,7 @@ extension MobileUseUIKit {
         )
     }
 
-    package static func getTree(_ params: UiGetTreeParams, registry: NodeRegistry) async throws -> CapturedTree {
+    static func getTree(_ params: UiGetTreeParams, registry: NodeRegistry) async throws -> UiGetTreeResult {
         #if MOBILEUSE_PERFORMANCE
         let trace = PerformanceTrace()
         var emittedNodes = 0
@@ -106,15 +120,12 @@ extension MobileUseUIKit {
         let pages = try windows.compactMap(\.rootViewController).compactMap { try reader.page($0, presented: false) }
         let occludedRoots = try reader.occlusion.apply(roots, windows: windows, registry: registry)
         #endif
-        let tree = UiGetTreeResult(
+        return UiGetTreeResult(
             screen: screenInfo(scene: first.windowScene, screen: screen, origin: origin),
             maxLocalId: registry.maxIssuedId,
             roots: occludedRoots,
             pages: pages
         )
-        return CapturedTree(tree: tree) { id in
-            try locate(registry.resolve(id))
-        }
     }
 
     public static func registerOcclusion(_ node: RawNode, owner: UIView, rect: CGRect, in ctx: SnapshotContext) {

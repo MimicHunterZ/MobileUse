@@ -127,13 +127,19 @@ describe("findWireFormatViolationsInSource", () => {
     expect(files.has(flutterKotlin)).toBe(true);
     expect(files.has(flutterDart)).toBe(true);
     expect(files.has("sdk/flutter/mobileuse_flutter/lib/src/generated_protocol.dart")).toBe(false);
-    expect(files.has("sdk/ios/Sources/MobileUseProtocol/JsonValue.swift")).toBe(true);
+    expect(files.has("sdk/ios/Sources/MobileUseTransport/JsonValue.swift")).toBe(true);
     expect(
       files.has(
         "sdk/android/mobileuse-transport/src/main/kotlin/io/github/mimichunterz/mobileuse/transport/JsonCodec.kt",
       ),
     ).toBe(true);
     expect(files.has("sdk/ios/Sources/MobileUseProtocol/GeneratedProtocol.swift")).toBe(false);
+    expect(files.has("sdk/ios/Sources/MobileUseTransport/GeneratedTransport.swift")).toBe(false);
+    expect(
+      files.has(
+        "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/GeneratedFlutterBridge.swift",
+      ),
+    ).toBe(false);
     expect(
       files.has(
         "sdk/android/mobileuse-protocol/src/main/kotlin/io/github/mimichunterz/mobileuse/protocol/GeneratedProtocol.kt",

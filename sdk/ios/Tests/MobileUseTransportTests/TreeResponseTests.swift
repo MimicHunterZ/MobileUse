@@ -2,6 +2,7 @@
 import Foundation
 import MobileUseCore
 import MobileUseProtocol
+@testable import MobileUseTransport
 import Testing
 
 @Test
@@ -34,8 +35,12 @@ func deepTreeResponse() throws {
         var page = try #require(controllers.first)
         nodes = try #require(node.removeValue(forKey: "children") as? [[String: Any]])
         controllers = try #require(page.removeValue(forKey: "children") as? [[String: Any]])
-        let view = try JSONDecoder().decode(RawNode.self, from: JSONSerialization.data(withJSONObject: node))
-        let controller = try JSONDecoder().decode(PageNode.self, from: JSONSerialization.data(withJSONObject: page))
+        let view = try GeneratedWireCodec.decodeRawNode(
+            try GeneratedWireCodec.parseJson(try JSONSerialization.data(withJSONObject: node))
+        )
+        let controller = try GeneratedWireCodec.decodePageNode(
+            try GeneratedWireCodec.parseJson(try JSONSerialization.data(withJSONObject: page))
+        )
         #expect(view.id == id && controller.rootId == id && controller.id == depth + id)
         #expect(view.text == "\"Save\"" && view.actions == [.click] && view.ext?["index"] == .int(Int64(id)))
     }
@@ -43,7 +48,7 @@ func deepTreeResponse() throws {
 }
 
 @Test
-func fullFieldsRoundTripMatchesCodable() throws {
+func fullFieldsRoundTripMatchesWireCodec() throws {
     let screen = ScreenInfo(
         width: 393,
         height: 852,
@@ -82,7 +87,7 @@ func fullFieldsRoundTripMatchesCodable() throws {
         ios: IosNodeInfo(geometry: "layout", allowsHitTesting: false),
         touch: TouchGeometry(blockerIds: [3]),
         gesture: GestureBinding(priority: .default, mask: 3, tree: .sequence(.init(children: [
-            .longPress(.init(seconds: 0.3, maximumDistance: 8)), .drag(.init(minimumDistance: 4))
+            .longPress(.init(seconds: 0.3, maximumDistance: 8)), .drag(.init(minimumDistance: 4)),
         ]))),
         actionParams: ActionParams(drag: DragActionParams(axis: .horizontal)),
         ext: HostExtensions.build {
@@ -114,7 +119,7 @@ func fullFieldsRoundTripMatchesCodable() throws {
         simpleName: "RootController",
         rootId: 3,
         children: [
-            PageNode(id: 101, className: "Example.ChildController", simpleName: "ChildController", rootId: 2)
+            PageNode(id: 101, className: "Example.ChildController", simpleName: "ChildController", rootId: 2),
         ]
     )
     let tree = UiGetTreeResult(
@@ -126,10 +131,9 @@ func fullFieldsRoundTripMatchesCodable() throws {
     )
 
     let data = try encodeTreeResponse(id: "req-1", result: tree, nodeCount: 5).data
-    let envelope = try JSONDecoder().decode(RpcSuccessResponse.self, from: data)
+    let envelope = try GeneratedWireCodec.decodeRpcSuccessResponse(try GeneratedWireCodec.parseJson(data))
     #expect(envelope.id == "req-1")
-    let resultData = try JSONEncoder().encode(envelope.result)
-    let decoded = try JSONDecoder().decode(UiGetTreeResult.self, from: resultData)
+    let decoded = try GeneratedWireCodec.decodeUiGetTreeResult(envelope.result)
     #expect(decoded == tree)
 }
 
@@ -177,14 +181,14 @@ func edgeCasesSiblingsEmptyAndPrimitives() throws {
     )
     let tree = UiGetTreeResult(screen: screen, maxLocalId: 12, roots: [nodeA, nodeB, nodeC])
     let data = try encodeTreeResponse(id: "edge-1", result: tree, nodeCount: 5).data
-    let envelope = try JSONDecoder().decode(RpcSuccessResponse.self, from: data)
-    let decoded = try JSONDecoder().decode(UiGetTreeResult.self, from: JSONEncoder().encode(envelope.result))
+    let envelope = try GeneratedWireCodec.decodeRpcSuccessResponse(try GeneratedWireCodec.parseJson(data))
+    let decoded = try GeneratedWireCodec.decodeUiGetTreeResult(envelope.result)
     #expect(decoded == tree)
 
     let emptyTree = UiGetTreeResult(screen: screen, roots: [])
     let emptyData = try encodeTreeResponse(id: "empty-1", result: emptyTree, nodeCount: 0).data
-    let emptyEnv = try JSONDecoder().decode(RpcSuccessResponse.self, from: emptyData)
-    let emptyDecoded = try JSONDecoder().decode(UiGetTreeResult.self, from: JSONEncoder().encode(emptyEnv.result))
+    let emptyEnv = try GeneratedWireCodec.decodeRpcSuccessResponse(try GeneratedWireCodec.parseJson(emptyData))
+    let emptyDecoded = try GeneratedWireCodec.decodeUiGetTreeResult(emptyEnv.result)
     #expect(emptyDecoded == emptyTree)
 
     let nanTree = UiGetTreeResult(

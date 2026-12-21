@@ -192,16 +192,22 @@ describe("native dependencies", async () => {
       checkModule("mobileuse-core", 'implementation(project(":mobileuse-transport"))'),
     ).toHaveLength(1);
   });
-  it("checks Swift target names and explicit references", () => {
+  it("checks Swift target names, MobileUseTransport isolation, and explicit references", () => {
     expect(
       spm(
-        '.target(name: "MobileUseCore", dependencies: ["MobileUseProtocol", "MobileUseRuntime"]), .testTarget(name: "Tests", dependencies: ["MobileUse"])',
+        '.target(name: "MobileUseCore", dependencies: ["MobileUseProtocol", "MobileUseRuntime"]), .target(name: "MobileUseTransport", dependencies: ["MobileUseProtocol", "MobileUseCore"]), .target(name: "MobileUse", dependencies: ["MobileUseCore", "MobileUseProtocol", "MobileUseTransport", "MobileUseUIKit"]), .testTarget(name: "Tests", dependencies: ["MobileUse"])',
       ),
     ).toEqual([]);
     expect(
       spm(
         '.target(name: "MobileUseCore", dependencies: [/* ok */ "MobileUseProtocol", .target(name: "MobileUseUIKit")])',
       ),
+    ).toHaveLength(1);
+    expect(
+      spm('.target(name: "MobileUseUIKit", dependencies: ["MobileUseTransport"])'),
+    ).toHaveLength(1);
+    expect(
+      spm('.target(name: "MobileUseCore", dependencies: ["MobileUseTransport"])'),
     ).toHaveLength(1);
     expect(spm('.target(name: "MobileUseProtocol", dependencies: ["MobileUseCore"])')).toHaveLength(
       1,
@@ -211,9 +217,14 @@ describe("native dependencies", async () => {
   it("checks Flutter SwiftPM target edges including .product references", () => {
     expect(
       spm(
-        '.target(name: "MobileUseFlutterObjC", dependencies: [.product(name: "FlutterFramework", package: "FlutterFramework")]), .target(name: "mobileuse_flutter", dependencies: [.product(name: "FlutterFramework", package: "FlutterFramework"), .product(name: "MobileUse", package: "MobileUse"), "MobileUseFlutterObjC"])',
+        '.target(name: "MobileUseFlutterObjC", dependencies: [.product(name: "FlutterFramework", package: "FlutterFramework")]), .target(name: "mobileuse_flutter", dependencies: [.product(name: "FlutterFramework", package: "FlutterFramework"), .product(name: "MobileUse", package: "MobileUse"), .product(name: "MobileUseProtocol", package: "MobileUse"), "MobileUseFlutterObjC"])',
       ),
     ).toEqual([]);
+    expect(
+      spm(
+        '.target(name: "mobileuse_flutter", dependencies: [.product(name: "MobileUseTransport", package: "MobileUse")])',
+      ),
+    ).toHaveLength(1);
     const forbidden = spm(
       '.target(name: "MobileUseFlutterObjC", dependencies: [.product(name: "MobileUse", package: "MobileUse")])',
     );
@@ -348,12 +359,14 @@ import MobileUseCore
       swift,
       "Foo.swift",
       `import Foundation
-import MobileUseProtocol`,
+import MobileUseProtocol
+import MobileUseTransport`,
     );
-    expect(unguarded).toHaveLength(1);
+    expect(unguarded).toHaveLength(2);
     expect(unguarded[0]).toContain(
       "Wrap internal MobileUse imports in #if !MOBILEUSE_SINGLE_MODULE for CocoaPods single-module builds.",
     );
+    expect(unguarded[1]).toContain("unguarded import MobileUseTransport");
 
     expect(
       checkSwiftSingleModuleImports(

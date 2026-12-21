@@ -20,24 +20,21 @@ public protocol SourceLocatedHandle: NodeHandle {
     func locate() throws -> UiLocateResult
 }
 
-package typealias GetTree = @MainActor @Sendable (UiGetTreeParams, NodeRegistry) async throws -> CapturedTree
-package typealias Locate = @MainActor @Sendable (Int) throws -> UiLocateResult
+public protocol UiService: Sendable {
+    @MainActor
+    func getTree(_ params: UiGetTreeParams, registry: NodeRegistry) async throws -> UiGetTreeResult
 
-package struct CapturedTree: Sendable {
-    let tree: UiGetTreeResult
-    let locate: Locate
-
-    package init(tree: UiGetTreeResult, locate: @escaping Locate) {
-        self.tree = tree
-        self.locate = locate
-    }
+    @MainActor
+    func locate(_ params: UiLocateParams, registry: NodeRegistry) throws -> UiLocateResult
 }
 
-public struct CaptureError: Error {
-    public let error: RpcError
+public struct CaptureError: Error, Equatable, Sendable {
+    public let code: ErrorCode
+    public let message: String
 
     public init(_ code: ErrorCode, _ message: String) {
-        error = RpcError(code: code, message: message)
+        self.code = code
+        self.message = message
     }
 }
 #endif

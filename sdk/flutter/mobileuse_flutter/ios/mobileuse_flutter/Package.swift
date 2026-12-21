@@ -39,6 +39,7 @@ let package = Package(
             dependencies: [
                 .product(name: "FlutterFramework", package: "FlutterFramework"),
                 .product(name: "MobileUse", package: "MobileUse"),
+                .product(name: "MobileUseProtocol", package: "MobileUse"),
                 "MobileUseFlutterObjC",
             ]
         ),

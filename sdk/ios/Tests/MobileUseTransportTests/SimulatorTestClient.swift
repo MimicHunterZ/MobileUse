@@ -2,7 +2,8 @@
 import Darwin
 import Foundation
 import MobileUseCore
-@testable import MobileUseProtocol
+import MobileUseProtocol
+@testable import MobileUseTransport
 import Testing
 
 struct SimulatorTestClient {
@@ -52,7 +53,7 @@ struct SimulatorTestClient {
     func readMessage() throws -> RpcMessage {
         let size = try receive(4).reduce(0) { ($0 << 8) | Int($1) }
         try #require(size > 0 && size <= ProtocolConstants.maxFrameBytes)
-        return try JSONDecoder().decode(RpcMessage.self, from: receive(size))
+        return try GeneratedWireCodec.decodeMessage(receive(size))
     }
 
     func expectDisconnect() {
@@ -67,7 +68,7 @@ struct SimulatorTestClient {
     }
 
     static func frame(_ message: RpcMessage) throws -> Data {
-        let payload = try JSONEncoder().encode(message)
+        let payload = try GeneratedWireCodec.encodeMessage(message)
         var length = UInt32(payload.count).bigEndian
         return withUnsafeBytes(of: &length) { Data($0) } + payload
     }
@@ -76,16 +77,10 @@ struct SimulatorTestClient {
         let welcome = SessionWelcomeParams(
             protocol: ProtocolConstants.protocolVersion, daemonVersion: "1", sessionId: "s"
         )
-        let params = try encodeParams(welcome)
+        guard case .object(let params) = GeneratedWireCodec.encodeSessionWelcomeParams(welcome) else {
+            throw ProtocolDecodeError("Expected object")
+        }
         return try frame(.event(.init(method: ProtocolMethods.sessionWelcome, params: params)))
-    }
-
-    static func encodeParams(_ value: some Encodable) throws -> [String: JsonValue] {
-        try JSONDecoder().decode([String: JsonValue].self, from: JSONEncoder().encode(value))
-    }
-
-    static func decodeResult<T: Decodable>(_ type: T.Type, from value: JsonValue) throws -> T {
-        try JSONDecoder().decode(type, from: JSONEncoder().encode(value))
     }
 
     static func startServer(

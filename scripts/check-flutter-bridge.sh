@@ -20,7 +20,7 @@ case "${1:-}" in
       -Xcc -include -Xcc "$sources/MobileUseFlutterObjC/include/MobileUseFlutterObjC.h" \
       -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
       -target "$(uname -m)-apple-ios15.0-simulator" -F "$framework" \
-      sdk/ios/Sources/{MobileUseProtocol,MobileUseCore,MobileUseUIKit,MobileUse}/*.swift \
+      sdk/ios/Sources/{MobileUseProtocol,MobileUseCore,MobileUseTransport,MobileUseUIKit,MobileUse}/*.swift \
       "$sources"/mobileuse_flutter/*.swift
     ;;
   *)

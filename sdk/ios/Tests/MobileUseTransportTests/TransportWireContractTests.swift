@@ -1,0 +1,227 @@
+#if DEBUG && os(macOS)
+import Foundation
+import MobileUseCore
+import MobileUseProtocol
+@testable import MobileUseTransport
+import Testing
+
+@Test func roundTripsDistinctRpcMessageKinds() throws {
+    let messages: [RpcMessage] = [
+        .request(RpcRequest(id: "1", method: ProtocolMethods.uiGetTree)),
+        .successResponse(RpcSuccessResponse(id: "1", result: .null)),
+        .errorResponse(RpcErrorResponse(id: "1", error: RpcError(code: .notFound, message: "missing"))),
+        .cancel(RpcCancel(id: "1")),
+        .event(RpcEvent(method: ProtocolMethods.ping)),
+    ]
+    for message in messages {
+        let data = try GeneratedWireCodec.encodeMessage(message)
+        let decoded = try GeneratedWireCodec.decodeMessage(data)
+        #expect(decoded == message)
+    }
+}
+
+@Test func encodesAndDecodesTypedActionParamsThroughWireCodec() throws {
+    #expect(GeneratedWireCodec.encodeActionParams(ActionParams()) == .object([:]))
+    let params = ActionParams(
+        longClick: LongClickActionParams(minimumDurationMs: 500),
+        drag: DragActionParams(axis: .horizontal, minimumDistance: 24),
+        longPressDrag: LongPressDragActionParams(minimumDurationMs: 350, minimumDistance: 36),
+        swipe: SwipeActionParams(direction: .left)
+    )
+    let encoded = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeActionParams(params))
+    let decoded = try GeneratedWireCodec.decodeActionParams(try GeneratedWireCodec.parseJson(encoded))
+    #expect(decoded == params)
+}
+
+@Test func roundTripsGeneratedProtocolTypesThroughWireCodec() throws {
+    let handle = EvalHandle(handle: "obj_0123456789abcdef0123456789abcdef", type: "Demo.Item")
+    #expect(try GeneratedWireCodec.decodeEvalHandle(GeneratedWireCodec.encodeEvalHandle(handle)) == handle)
+
+    let summary = EvalValueSummary(type: "Demo.State", description: "State(count: 2)")
+    #expect(try GeneratedWireCodec.decodeEvalValueSummary(GeneratedWireCodec.encodeEvalValueSummary(summary)) == summary)
+
+    let hitPath = HitPath(
+        clip: Rect(x: 1, y: 2, width: 30, height: 40),
+        evenOdd: true,
+        elements: [.m(HitPathM(coords: [1, 2])), .z(HitPathZ(coords: []))]
+    )
+    #expect(try GeneratedWireCodec.decodeHitPath(GeneratedWireCodec.encodeHitPath(hitPath)) == hitPath)
+
+    let touch = TouchGeometry(clip: Rect(x: 0, y: 0, width: 10, height: 20), clipsChildren: true)
+    #expect(try GeneratedWireCodec.decodeTouchGeometry(GeneratedWireCodec.encodeTouchGeometry(touch)) == touch)
+
+    let window = TouchWindow(displayId: 0, touchable: true)
+    #expect(try GeneratedWireCodec.decodeTouchWindow(GeneratedWireCodec.encodeTouchWindow(window)) == window)
+}
+
+@Test func hostExtensionsOnlySerializesInsideExtAndRejectsNonFiniteDouble() throws {
+    let ext = HostExtensions.build {
+        $0.put("id", "host-id")
+        $0.put("origin", "custom")
+        $0.put("flag", true)
+        $0.put("count", 42)
+        $0.put("big", Int64(9_007_199_254_740_991))
+        $0.put("ratio", 1.5)
+        $0.putNull("empty")
+        $0.putArray("list", [.int(1), .string("a")])
+        $0.putObject("nested") { inner in
+            inner.put("inner", false)
+        }
+    }
+
+    let node = RawNode(
+        id: 7,
+        className: "Demo.Widget",
+        simpleName: "Widget",
+        bounds: Rect(x: 0, y: 0, width: 10, height: 20),
+        state: NodeState(enabled: true),
+        actions: [],
+        origin: "uikit",
+        ext: ext
+    )
+
+    let encoded = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeRawNode(node))
+    let jsonObj = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    #expect(jsonObj["id"] as? Int == 7)
+    #expect(jsonObj["origin"] as? String == "uikit")
+    let extObj = try #require(jsonObj["ext"] as? [String: Any])
+    #expect(extObj["id"] as? String == "host-id")
+    #expect(extObj["origin"] as? String == "custom")
+    #expect(try GeneratedWireCodec.decodeRawNode(try GeneratedWireCodec.parseJson(encoded)) == node)
+
+    let tree = UiGetTreeResult(
+        screen: ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0),
+        roots: [node]
+    )
+    let streamData = try GeneratedWireCodec.encodeRpcSuccessResponse(id: "req-ext", result: tree)
+    let envelope = try GeneratedWireCodec.decodeRpcSuccessResponse(try GeneratedWireCodec.parseJson(streamData))
+    let streamedTree = try GeneratedWireCodec.decodeUiGetTreeResult(envelope.result)
+    #expect(streamedTree == tree)
+
+    for nonFinite in [Double.nan, Double.infinity, -Double.infinity] {
+        let badExt = HostExtensions.build { $0.put("bad", nonFinite) }
+        #expect(throws: EncodingError.self) {
+            _ = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeHostExtensions(badExt))
+        }
+        let badNode = RawNode(
+            id: 1, className: "Bad", simpleName: "Bad",
+            bounds: Rect(x: 0, y: 0, width: 1, height: 1),
+            state: NodeState(enabled: true), actions: [], origin: "uikit",
+            ext: badExt
+        )
+        #expect(throws: EncodingError.self) {
+            _ = try GeneratedWireCodec.encodeRpcSuccessResponse(
+                id: "bad-ext",
+                result: UiGetTreeResult(
+                    screen: ScreenInfo(width: 1, height: 1, unit: .pt, scale: 1, rotation: 0),
+                    roots: [badNode]
+                )
+            )
+        }
+    }
+}
+
+@Test func evalDataEncodesScalarsCollectionsHandleAndSummaryToV3WireJson() throws {
+    let handle = EvalHandle(handle: "obj_0123456789abcdef0123456789abcdef", type: "Demo.Item")
+    let summary = EvalValueSummary(type: "Demo.State", description: "State(count: 2)")
+    let evalValue = EvalValue(value: .object([
+        "nullVal": .null,
+        "boolVal": .bool(true),
+        "intVal": .int(-9_007_199_254_740_991),
+        "doubleVal": .double(2.25),
+        "strVal": .string("ok"),
+        "arrVal": .array([.int(1), .handle(handle)]),
+        "summaryVal": .summary(summary),
+    ]))
+
+    let expected: JsonValue = .object([
+        "value": .object([
+            "nullVal": .null,
+            "boolVal": .bool(true),
+            "intVal": .int(-9_007_199_254_740_991),
+            "doubleVal": .double(2.25),
+            "strVal": .string("ok"),
+            "arrVal": .array([
+                .int(1),
+                .object([
+                    "handle": .string("obj_0123456789abcdef0123456789abcdef"),
+                    "type": .string("Demo.Item"),
+                ]),
+            ]),
+            "summaryVal": .object([
+                "type": .string("Demo.State"),
+                "description": .string("State(count: 2)"),
+            ]),
+        ]),
+    ])
+
+    let streamBytes = try GeneratedWireCodec.encodeEvalValueBytes(evalValue, capacity: 256)
+    let fromStream = try GeneratedWireCodec.parseJson(Data(streamBytes))
+    #expect(fromStream == expected)
+
+    let fromWire = GeneratedWireCodec.encodeEvalValue(evalValue)
+    #expect(fromWire == expected)
+
+    for nonFinite in [Double.nan, Double.infinity, -Double.infinity] {
+        let bad = EvalValue(value: .double(nonFinite))
+        #expect(throws: EncodingError.self) {
+            _ = try GeneratedWireCodec.encodeEvalValueBytes(bad, capacity: 64)
+        }
+        #expect(throws: EncodingError.self) {
+            _ = try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeEvalValue(bad))
+        }
+    }
+}
+
+@Test func evalDataAndExtValueEncodeDeepNestingIteratively() throws {
+    let finished = DispatchSemaphore(value: 0)
+    nonisolated(unsafe) var evalPrefix = ""
+    nonisolated(unsafe) var extNonNull = false
+    nonisolated(unsafe) var evalNonNull = false
+    nonisolated(unsafe) var threadError: (any Error)?
+    let thread = Thread {
+        do {
+            var evalNested: EvalData = .int(1)
+            var extNested: ExtValue = .int(1)
+            for _ in 0..<2000 {
+                evalNested = .array([evalNested])
+                extNested = .array([extNested])
+            }
+            let evalBytes = try GeneratedWireCodec.encodeEvalValueBytes(
+                EvalValue(value: evalNested),
+                capacity: 4096
+            )
+            evalPrefix = String(decoding: evalBytes.prefix(16), as: UTF8.self)
+            if case .array = GeneratedWireCodec.encodeEvalData(evalNested) { evalNonNull = true }
+            if case .array = GeneratedWireCodec.encodeExtValue(extNested) { extNonNull = true }
+        } catch {
+            threadError = error
+        }
+        finished.signal()
+    }
+    thread.stackSize = 8 * 1024 * 1024
+    thread.start()
+    finished.wait()
+    if let threadError { throw threadError }
+    #expect(evalPrefix.hasPrefix(#"{"value":[[["#))
+    #expect(evalNonNull)
+    #expect(extNonNull)
+}
+
+@Test func rejectsUnknownKeysAndInvalidTypesInStrictPayloads() {
+    #expect(throws: ProtocolDecodeError.self) {
+        _ = try GeneratedWireCodec.decodeUiGetTreeParams(.object(["unknownKey": .bool(true)]))
+    }
+    #expect(throws: ProtocolDecodeError.self) {
+        _ = try GeneratedWireCodec.decodeUiGetTreeParams(.object(["includeHidden": .null]))
+    }
+    #expect(throws: ProtocolDecodeError.self) {
+        _ = try GeneratedWireCodec.decodeUiLocateParams(.object(["localId": .int(1), "extra": .bool(false)]))
+    }
+    #expect(throws: ProtocolDecodeError.self) {
+        _ = try GeneratedWireCodec.decodeIosEvalResolveParams(
+            .object(["target": .object(["kind": .string("unbound"), "extra": .int(1)])])
+        )
+    }
+}
+#endif

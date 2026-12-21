@@ -1,7 +1,8 @@
 #if !MOBILEUSE_SINGLE_MODULE
 @_exported import MobileUseCore
-@_exported import MobileUseProtocol
 @_exported import MobileUseUIKit
+import MobileUseProtocol
+import MobileUseTransport
 #endif
 
 public enum MobileUseSDK {
@@ -24,7 +25,7 @@ import UIKit
 
 private let server = SimulatorServer(
     ports: UInt16(ProtocolConstants.iosSimulatorPortStart)...UInt16(ProtocolConstants.iosSimulatorPortEnd),
-    getTree: MobileUseUIKit.getTree
+    uiService: UIKitUiService()
 )
 
 @MainActor

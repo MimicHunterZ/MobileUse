@@ -1,5 +1,6 @@
 #if OCCLUSION
 import MobileUse
+import MobileUseProtocol
 import SwiftUI
 import UIKit
 

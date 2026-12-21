@@ -1,12 +1,14 @@
 #if DEBUG && (os(macOS) || (os(iOS) && targetEnvironment(simulator)))
 import Foundation
 #if !MOBILEUSE_SINGLE_MODULE
+import MobileUseCore
 import MobileUseProtocol
 #endif
 import Network
 
-final class SimulatorSession: @unchecked Sendable {
+internal final class SimulatorSession: @unchecked Sendable {
     private static let defaultTimeoutMs = 10_000
+    private static let validIds = 1...Int(Int32.max)
 
     private struct UncheckedObject: @unchecked Sendable {
         let value: AnyObject
@@ -21,6 +23,66 @@ final class SimulatorSession: @unchecked Sendable {
         let payload: ReplyPayload
         let base: NodeRegistry?
         let updated: NodeRegistry?
+    }
+
+    private enum CaptureMode: Sendable {
+        case tree
+        case locate(UiLocateParams)
+        case evalTarget(Int)
+    }
+
+    private enum RequestAction {
+        case immediate(RpcSuccessResponse)
+        case asyncCapture(UiGetTreeParams, CaptureMode)
+    }
+
+    private struct SessionRequestHandler: GeneratedRpcHandler {
+        let session: SimulatorSession
+
+        func handleUiGetTree(id _: String, params: UiGetTreeParams) throws -> RequestAction {
+            guard params.targetIds.map({ !$0.isEmpty && $0.allSatisfy(SimulatorSession.validIds.contains) }) ?? true else {
+                throw CaptureError(.invalidArgs, "Invalid tree request")
+            }
+            return .asyncCapture(params, .tree)
+        }
+
+        func handleUiLocate(id _: String, params: UiLocateParams) throws -> RequestAction {
+            guard SimulatorSession.validIds.contains(params.localId) else {
+                throw CaptureError(.invalidArgs, "Invalid locate request")
+            }
+            return .asyncCapture(UiGetTreeParams(includeHidden: true, targetIds: [params.localId]), .locate(params))
+        }
+
+        func handleRuntimeResolve(id: String, params: IosEvalResolveParams) throws -> RequestAction {
+            switch params.target {
+            case .unbound:
+                return .immediate(GeneratedWireCodec.asResponse(session.resolveResult(pinning: nil), id: id))
+            case .object(let evalObject):
+                guard SessionObjects.isValidHandleFormat(evalObject.handle) else {
+                    throw CaptureError(.invalidArgs, "Invalid object handle")
+                }
+                guard let instance = session.objects.resolve(evalObject.handle) else {
+                    throw CaptureError(.staleRef, "Object collected or session changed")
+                }
+                return .immediate(GeneratedWireCodec.asResponse(session.resolveResult(pinning: instance), id: id))
+            case .node(let evalNode):
+                guard SimulatorSession.validIds.contains(evalNode.localId) else {
+                    throw CaptureError(.invalidArgs, "Invalid eval node")
+                }
+                return .asyncCapture(
+                    UiGetTreeParams(includeHidden: true, targetIds: [evalNode.localId]),
+                    .evalTarget(evalNode.localId)
+                )
+            }
+        }
+
+        func handleRuntimeRelease(id: String, params: IosEvalReleaseParams) throws -> RequestAction {
+            guard !params.pinId.isEmpty else {
+                throw CaptureError(.invalidArgs, "Invalid eval release request")
+            }
+            let result = IosEvalReleaseResult(released: session.objects.release(pinId: params.pinId))
+            return .immediate(GeneratedWireCodec.asResponse(result, id: id))
+        }
     }
 
     private var registry: NodeRegistry?
@@ -38,15 +100,15 @@ final class SimulatorSession: @unchecked Sendable {
 
     let connection: NWConnection
     private let queue: DispatchQueue
-    private let getTree: GetTree?
+    private let uiService: (any UiService)?
     private var requests: [String: PendingRequest] = [:]
     private var welcomed = false
     private var pendingForeground: Bool?
     private var pendingKeyboard: SessionKeyboardParams?
 
-    init(connection: NWConnection, queue: DispatchQueue, getTree: GetTree?) {
+    init(connection: NWConnection, queue: DispatchQueue, uiService: (any UiService)?) {
         self.queue = queue
-        self.getTree = getTree
+        self.uiService = uiService
         self.connection = connection
         self.evalSessionId = MobileUseEvalBridge.register(objects)
     }
@@ -66,7 +128,7 @@ final class SimulatorSession: @unchecked Sendable {
     func start(hello: SessionHelloParams) {
         connection.start(queue: queue)
         do {
-            try send(.event(hello.event))
+            try send(.event(GeneratedWireCodec.asEvent(hello)))
             receiveHeader()
         } catch {
             connection.cancel()
@@ -79,7 +141,7 @@ final class SimulatorSession: @unchecked Sendable {
             pendingForeground = foreground
             return
         }
-        sendEvent(SessionForegroundParams(foreground: foreground).event)
+        sendEvent(GeneratedWireCodec.asEvent(SessionForegroundParams(foreground: foreground)))
     }
 
     func updateKeyboard(_ params: SessionKeyboardParams) {
@@ -87,7 +149,7 @@ final class SimulatorSession: @unchecked Sendable {
             pendingKeyboard = params
             return
         }
-        sendEvent(params.event)
+        sendEvent(GeneratedWireCodec.asEvent(params))
     }
 
     private func sendEvent(_ event: RpcEvent) {
@@ -135,7 +197,7 @@ final class SimulatorSession: @unchecked Sendable {
             guard case .event(let event) = message, event.method == ProtocolMethods.sessionWelcome else {
                 throw InvalidMessage()
             }
-            let welcome = try event.decodeWelcome()
+            let welcome = try GeneratedWireCodec.decodeSessionWelcomeParams(.object(event.params ?? [:]))
             guard welcome.protocol == ProtocolConstants.protocolVersion else { throw InvalidMessage() }
             welcomed = true
             if let pendingForeground {
@@ -151,8 +213,8 @@ final class SimulatorSession: @unchecked Sendable {
 
         switch message {
         case .event(let event) where event.method == ProtocolMethods.ping:
-            let ping = try event.decodePing()
-            try send(.event(PongParams(ts: ping.ts).event))
+            let ping = try GeneratedWireCodec.decodePingParams(.object(event.params ?? [:]))
+            try send(.event(GeneratedWireCodec.asEvent(PongParams(ts: ping.ts))))
         case .request(let request):
             try startRequest(request)
         case .cancel(let cancel):
@@ -194,54 +256,22 @@ final class SimulatorSession: @unchecked Sendable {
             emitRpc(id: id, status: "ok", decodeNs: duration, receivedAt: receivedAt)
             #endif
         }
-        let validIds = 1...Int(Int32.max)
+        let action: RequestAction
+        do {
+            action = try GeneratedDispatcher.dispatch(request, to: SessionRequestHandler(session: self))
+        } catch let error as CaptureError {
+            return try reject(error.code, error.message)
+        }
         let options: UiGetTreeParams
         let mode: CaptureMode
-        switch request.method {
-        case ProtocolMethods.runtimeRelease:
-            guard let query = try request.decodeEvalRelease(), !query.pinId.isEmpty else {
-                return try reject(.invalidArgs, "Invalid eval release request")
-            }
-            return try replyNow(IosEvalReleaseResult(released: objects.release(pinId: query.pinId)).response(id: id))
-        case ProtocolMethods.runtimeResolve:
-            guard let query = try request.decodeEvalResolve() else {
-                return try reject(.invalidArgs, "Invalid eval resolve request")
-            }
-            switch query.target {
-            case .unbound:
-                return try replyNow(resolveResult(pinning: nil).response(id: id))
-            case .object(let evalObject):
-                guard SessionObjects.isValidHandleFormat(evalObject.handle) else {
-                    return try reject(.invalidArgs, "Invalid object handle")
-                }
-                guard let instance = objects.resolve(evalObject.handle) else {
-                    return try reject(.staleRef, "Object collected or session changed")
-                }
-                return try replyNow(resolveResult(pinning: instance).response(id: id))
-            case .node(let evalNode):
-                guard validIds.contains(evalNode.localId) else {
-                    return try reject(.invalidArgs, "Invalid eval node")
-                }
-                options = UiGetTreeParams(includeHidden: true, targetIds: [evalNode.localId])
-                mode = .evalTarget(evalNode.localId)
-            }
-        case ProtocolMethods.uiGetTree:
-            guard let query = try request.decodeTree(),
-                  query.targetIds.map({ !$0.isEmpty && $0.allSatisfy(validIds.contains) }) ?? true else {
-                return try reject(.invalidArgs, "Invalid tree request")
-            }
-            options = query
-            mode = .tree
-        case ProtocolMethods.uiLocate:
-            guard let query = try request.decodeLocate(), validIds.contains(query.localId) else {
-                return try reject(.invalidArgs, "Invalid locate request")
-            }
-            options = UiGetTreeParams(includeHidden: true, targetIds: [query.localId])
-            mode = .locate(query.localId)
-        default:
-            return try reject(.unsupported, "Unsupported method: \(request.method)")
+        switch action {
+        case .immediate(let response):
+            return try replyNow(response)
+        case .asyncCapture(let captureOptions, let captureMode):
+            options = captureOptions
+            mode = captureMode
         }
-        guard let getTree else {
+        guard let uiService else {
             return try reject(.unsupported, "UI unavailable")
         }
         let token = UUID()
@@ -254,7 +284,7 @@ final class SimulatorSession: @unchecked Sendable {
             let response: Result<Reply, CaptureError>
             do {
                 try Task.checkCancellation()
-                response = .success(try await Self.capture(id, options, mode, base, getTree))
+                response = .success(try await Self.capture(id, options, mode, base, uiService))
             } catch let error as CaptureError {
                 response = .failure(error)
             } catch {
@@ -273,12 +303,6 @@ final class SimulatorSession: @unchecked Sendable {
         queue.asyncAfter(deadline: deadline) { [weak self] in
             self?.finish(id, token: token, response: nil, deadline: deadline)
         }
-    }
-
-    private enum CaptureMode: Sendable {
-        case tree
-        case locate(Int)
-        case evalTarget(Int)
     }
 
     private enum CaptureOutcome: Sendable {
@@ -302,7 +326,7 @@ final class SimulatorSession: @unchecked Sendable {
     }
 
     private static func capture(
-        _ id: String, _ options: UiGetTreeParams, _ mode: CaptureMode, _ base: NodeRegistry?, _ getTree: GetTree
+        _ id: String, _ options: UiGetTreeParams, _ mode: CaptureMode, _ base: NodeRegistry?, _ uiService: any UiService
     ) async throws -> Reply {
         @MainActor @Sendable func collect() async throws -> CaptureOutcome {
             try Task.checkCancellation()
@@ -311,15 +335,15 @@ final class SimulatorSession: @unchecked Sendable {
             guard ids.allSatisfy({ $0 <= registry.maxIssuedId }) else {
                 throw CaptureError(.staleRef, "Unknown node in this session")
             }
-            let capture = try await getTree(options, registry)
+            let tree = try await uiService.getTree(options, registry: registry)
             try Task.checkCancellation()
-            try registry.validate(ids, in: capture.tree)
+            try registry.validate(ids, in: tree)
             let outcome: CaptureOutcome
             switch mode {
             case .tree:
-                outcome = .tree(capture.tree, registry, registry.observedCount)
-            case .locate(let locateId):
-                outcome = .locate(try capture.locate(locateId))
+                outcome = .tree(tree, registry, registry.observedCount)
+            case .locate(let locateParams):
+                outcome = .locate(try uiService.locate(locateParams, registry: registry))
             case .evalTarget(let evalId):
                 outcome = .evalTarget(UncheckedObject(value: try evalInstance(registry.resolve(evalId))))
             }
@@ -341,7 +365,7 @@ final class SimulatorSession: @unchecked Sendable {
         case .evalTarget(let evalObject):
             return Reply(payload: .evalTarget(evalObject), base: base, updated: nil)
         case .locate(let location):
-            let response = location.response(id: id)
+            let response = GeneratedWireCodec.asResponse(location, id: id)
             return Reply(payload: .encoded(try RpcFrame(.successResponse(response))), base: base, updated: nil)
         case .tree(let tree, let registry, let count):
             #if MOBILEUSE_PERFORMANCE
@@ -393,14 +417,15 @@ final class SimulatorSession: @unchecked Sendable {
                 case .encoded(let data):
                     try send(data)
                 case .evalTarget(let target):
-                    try send(.successResponse(resolveResult(pinning: target.value).response(id: id)))
+                    let resolved = resolveResult(pinning: target.value)
+                    try send(.successResponse(GeneratedWireCodec.asResponse(resolved, id: id)))
                 }
                 if let updated = reply.updated { registry = updated }
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "ok", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif
             case .failure(let error):
-                try sendError(id, error.error)
+                try sendError(id, RpcError(code: error.code, message: error.message))
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "error", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif

@@ -9,7 +9,7 @@ import {
 } from "../schema/index.ts";
 import { emitDart } from "./emit-dart.ts";
 import { emitKotlinFlutterBridge, emitKotlinProtocol, emitKotlinTransport } from "./emit-kotlin.ts";
-import { emitSwift } from "./emit-swift.ts";
+import { emitSwiftFlutterBridge, emitSwiftProtocol, emitSwiftTransport } from "./emit-swift.ts";
 import { buildIR } from "./ir.ts";
 import { buildGenerationPlan } from "./plan.ts";
 
@@ -37,7 +37,8 @@ it("writes the first comma only if the nullable leading field was emitted", () =
   const plan = buildGenerationPlan(buildIR([sample]), ["Sample"]);
   const kotlinProto = emitKotlinProtocol(plan, constants);
   const kotlinTransport = emitKotlinTransport(plan, constants);
-  const swift = emitSwift(plan, constants);
+  const swiftProto = emitSwiftProtocol(plan, constants);
+  const swiftTransport = emitSwiftTransport(plan, constants);
 
   expect(kotlinProto).toContain("label: String? = null");
   expect(kotlinProto).not.toContain("fromJson");
@@ -57,19 +58,27 @@ it("writes the first comma only if the nullable leading field was emitted", () =
         writer.string("示例")
         writer.raw(",\"count\":")`);
 
-  expect(swift).toContain("label: String? = nil");
-  expect(swift).toContain("container.decodeIfPresent(String.self, forKey: .label)");
-  expect(swift).toContain(`internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let value = self.label { fields["label"] = .string(value) }
+  expect(swiftProto).toContain("label: String? = nil");
+  expect(swiftProto).not.toContain("Codable");
+  expect(swiftProto).not.toContain("Decodable");
+  expect(swiftProto).not.toContain("Encodable");
+  expect(swiftProto).not.toContain("jsonValue");
+  expect(swiftProto).not.toContain("writeJson");
+  expect(swiftProto).not.toContain("JsonValue");
+  expect(swiftProto).not.toContain("JsonStreamWriter");
+
+  expect(swiftTransport).toContain(
+    "internal static func encodeSample(_ value: Sample) -> JsonValue",
+  );
+  expect(swiftTransport).toContain(`        var fields: [String: JsonValue] = [:]
+        if let fieldValue = value.label { fields["label"] = .string(fieldValue) }
         fields["kind"] = .string("示例")
-        fields["count"] = .int(Int64(self.count))
-        return .object(fields)
-    }`);
-  expect(swift).toContain(`if let value = self.label {
+        fields["count"] = .int(Int64(value.count))
+        return .object(fields)`);
+  expect(swiftTransport).toContain(`if let fieldValue = value.label {
             first = false
             writer.raw(#""label":"#)
-            writer.string(value)
+            writer.string(fieldValue)
         }
         if !first { writer.byte(0x2C) }
         writer.raw(#""kind":"示例""#)
@@ -79,7 +88,10 @@ it("writes the first comma only if the nullable leading field was emitted", () =
 it("handles an object whose only field can be omitted without a separator flag", () => {
   const object = Type.Object({ flag: Type.Optional(Type.Boolean()) }, { $id: "Flags" });
   const plan = buildGenerationPlan(buildIR([object]), ["Flags"]);
-  for (const source of [emitKotlinTransport(plan, constants), emitSwift(plan, constants)]) {
+  for (const source of [
+    emitKotlinTransport(plan, constants),
+    emitSwiftTransport(plan, constants),
+  ]) {
     expect(source).not.toContain("var first");
     expect(source).not.toContain("writer.byte(0x2C)");
     expect(source).toMatch(
@@ -88,11 +100,12 @@ it("handles an object whose only field can be omitted without a separator flag",
   }
 });
 
-it("keeps Kotlin wire codecs internal inside transport and Swift JSON conversion helpers internal", () => {
+it("keeps Kotlin and Swift wire codecs internal inside transport", () => {
   const plan = buildGenerationPlan(buildIR([sample]), ["Sample"]);
   const protoKt = emitKotlinProtocol(plan, constants);
   const transportKt = emitKotlinTransport(plan, constants);
-  const swift = emitSwift(plan, constants);
+  const protoSwift = emitSwiftProtocol(plan, constants);
+  const transportSwift = emitSwiftTransport(plan, constants);
 
   expect(protoKt).not.toContain("JsonObject");
   expect(protoKt).not.toContain("JsonValue");
@@ -105,8 +118,23 @@ it("keeps Kotlin wire codecs internal inside transport and Swift JSON conversion
   );
   expect(transportKt).toContain("if (!keysSample.containsAll(obj.entries.keys))");
   expect(transportKt).not.toContain("public ");
-  expect(swift).toContain("internal var jsonValue: JsonValue");
-  expect(swift).not.toContain("public var jsonValue: JsonValue");
+
+  expect(protoSwift).not.toContain("JsonValue");
+  expect(protoSwift).not.toContain("JsonStreamWriter");
+  expect(transportSwift).toContain("#if !MOBILEUSE_SINGLE_MODULE");
+  expect(transportSwift).toContain("internal enum GeneratedWireCodec");
+  expect(transportSwift).toContain(
+    "internal static func encodeSample(_ value: Sample) -> JsonValue",
+  );
+  expect(transportSwift).toContain(
+    "internal static func decodeSample(_ value: JsonValue) throws -> Sample",
+  );
+  expect(transportSwift).toContain(
+    "internal static func writeSample(_ value: Sample, to writer: inout JsonStreamWriter) throws",
+  );
+  expect(transportSwift).toContain("guard keysSample.isSuperset(of: obj.keys) else");
+  expect(transportSwift).not.toContain("public ");
+  expect(transportSwift).not.toContain("package ");
 });
 
 it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge cleanly and emits strongly typed Swift", () => {
@@ -145,6 +173,7 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(plan.flutterPayload?.types.map((t) => t.name)).toContain("FlutterElementTable");
   expect(plan.flutterPayload?.types.map((t) => t.name)).not.toContain("RpcRequest");
   expect(plan.rpcModules.map((m) => m.name)).toEqual(["ui", "runtime"]);
+  expect(plan.iosRpcModules.map((m) => m.name)).toEqual(["ui", "runtime"]);
 
   const kotlinProto = emitKotlinProtocol(plan, constants);
   expect(kotlinProto).toContain("package io.github.mimichunterz.mobileuse.protocol");
@@ -210,30 +239,79 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(kotlinFlutter).not.toContain("mobileuse.transport");
   expect(kotlinFlutter).not.toContain("public ");
 
-  const swift = emitSwift(plan, constants);
-  expect(swift).toContain("public enum ExtValue: Codable, Equatable, Sendable");
-  expect(swift).toContain("public struct HostExtensions: Codable, Equatable, Sendable");
-  expect(swift).toContain("public var ext: HostExtensions?");
-  expect(swift).toContain("public enum EvalData: Encodable, Equatable, Sendable");
-  expect(swift).toContain("case handle(EvalHandle)");
-  expect(swift).toContain("case summary(EvalValueSummary)");
-  expect(swift).toContain("public let value: EvalData");
-  expect(swift).toContain("public init(\n        value: EvalData\n    )");
-  expect(swift).toContain("try value.writeJson(to: &writer)");
-  expect(swift).not.toContain("public var jsonValue: JsonValue");
+  const swiftProto = emitSwiftProtocol(plan, constants);
+  expect(swiftProto).toContain("public enum ExtValue: Equatable, Sendable");
+  expect(swiftProto).toContain("public struct HostExtensions: Equatable, Sendable");
+  expect(swiftProto).toContain("public var ext: HostExtensions?");
+  expect(swiftProto).toContain("public enum EvalData: Equatable, Sendable");
+  expect(swiftProto).toContain("case handle(EvalHandle)");
+  expect(swiftProto).toContain("case summary(EvalValueSummary)");
+  expect(swiftProto).toContain("public let value: EvalData");
+  expect(swiftProto).toContain("public init(\n        value: EvalData\n    )");
+  for (const forbidden of [
+    "RpcMessage",
+    "RpcRequest",
+    "RpcResponse",
+    "RpcSuccessResponse",
+    "RpcErrorResponse",
+    "RpcCancel",
+    "RpcEvent",
+    "RpcError",
+    "JsonValue",
+    "JsonStreamWriter",
+    "RpcFrame",
+    "FlutterSnapshotPayload",
+    "Codable",
+    "Encodable",
+    "Decodable",
+    "jsonValue",
+    "writeJson",
+    "encodeRpcSuccessResponse",
+    "encodedBytes",
+  ]) {
+    expect(swiftProto).not.toContain(forbidden);
+  }
+
+  const swiftTransport = emitSwiftTransport(plan, constants);
+  expect(swiftTransport).toContain("#if !MOBILEUSE_SINGLE_MODULE");
+  expect(swiftTransport).toContain("internal enum RpcMessage: Equatable, Sendable");
+  expect(swiftTransport).toContain("internal struct RpcRequest: Equatable, Sendable");
+  expect(swiftTransport).toContain("internal struct RpcError: Equatable, Sendable");
+  expect(swiftTransport).toContain("internal enum GeneratedWireCodec");
+  expect(swiftTransport).toContain("internal protocol GeneratedRpcHandler");
+  expect(swiftTransport).toContain("internal enum GeneratedDispatcher");
+  expect(swiftTransport).toContain("descriptors(hasUiService: Bool) -> [ModuleDescriptor]");
+  expect(swiftTransport).toContain("encodeRpcSuccessResponse");
+  expect(swiftTransport).toContain("try writeEvalHandle(value, to: &writer)");
+  expect(swiftTransport).toContain("try writeEvalValueSummary(value, to: &writer)");
+  expect(swiftTransport).not.toContain("public ");
+  expect(swiftTransport).not.toContain("package ");
+  expect(swiftTransport).not.toContain("FlutterSnapshotPayload");
+
+  const swiftFlutter = emitSwiftFlutterBridge(plan, constants);
+  expect(swiftFlutter).toContain("#if !MOBILEUSE_SINGLE_MODULE");
+  expect(swiftFlutter).toContain("internal struct FlutterDecodeError: Error, Equatable, Sendable");
+  expect(swiftFlutter).toContain("internal struct FlutterSnapshotPayload: Sendable");
+  expect(swiftFlutter).toContain(`internal static let channel = "${FlutterChannel.channel}"`);
+  expect(swiftFlutter).toContain(`internal static let method = "${FlutterChannel.snapshot}"`);
+  expect(swiftFlutter).toContain(`internal static let ready = "${FlutterChannel.ready}"`);
+  expect(swiftFlutter).toContain("private enum FlutterJsonValue: Decodable");
+  expect(swiftFlutter).not.toContain("MobileUseTransport");
+  expect(swiftFlutter).not.toContain("public ");
+  expect(swiftFlutter).not.toContain("package ");
 });
 
-it("preserves Swift RPC envelope restrictions and Dart private channel encoding", () => {
+it("preserves Swift transport RPC envelope restrictions and Dart private channel encoding", () => {
   const fullPlan = buildGenerationPlan(buildIR(PROTOCOL_SCHEMAS), []);
-  const swift = emitSwift(fullPlan, constants);
+  const swiftProto = emitSwiftProtocol(fullPlan, constants);
+  const swiftTransport = emitSwiftTransport(fullPlan, constants);
 
-  expect(swift).toContain("internal let params: [String: JsonValue]?");
-  expect(swift).toContain("public init(code: ErrorCode, message: String)");
-  expect(swift).toContain(
-    "internal init(\n        code: ErrorCode,\n        message: String,\n        data: [String: JsonValue]?\n    )",
+  expect(swiftProto).toContain("public struct EvalValue: Equatable, Sendable {");
+  expect(swiftProto).toContain("public init(\n        value: EvalData\n    )");
+  expect(swiftTransport).toContain("internal let params: [String: JsonValue]?");
+  expect(swiftTransport).toContain(
+    "internal init(\n        code: ErrorCode,\n        message: String,\n        data: [String: JsonValue]? = nil\n    )",
   );
-  expect(swift).toContain("public struct EvalValue: Encodable, Equatable, Sendable {");
-  expect(swift).toContain("public init(\n        value: EvalData\n    )");
 
   const dart = emitDart(buildGenerationPlan(buildIR(FLUTTER_CHANNEL_SCHEMAS), []), constants);
   expect(dart).toContain(`const _channel = OptionalMethodChannel('${FlutterChannel.channel}');`);

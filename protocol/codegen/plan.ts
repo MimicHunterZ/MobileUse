@@ -125,6 +125,7 @@ export interface GenerationPlan {
   rpcSuccessEnvelope?: RpcSuccessEnvelopePlan;
   flutterPayload?: FlutterPayloadPlan;
   rpcModules: RpcModulePlan[];
+  iosRpcModules: RpcModulePlan[];
   hostExtensions: boolean;
   evalData?: EvalDataPlan;
 }
@@ -384,6 +385,83 @@ function planRpcModules(byName: ReadonlyMap<string, TypeDef>): RpcModulePlan[] {
   return modules;
 }
 
+function planIosRpcModules(byName: ReadonlyMap<string, TypeDef>): RpcModulePlan[] {
+  const modules: RpcModulePlan[] = [];
+  if (
+    byName.has("UiGetTreeParams") &&
+    byName.has("UiGetTreeResult") &&
+    byName.has("UiLocateParams") &&
+    byName.has("UiLocateResult")
+  ) {
+    modules.push({
+      name: "ui",
+      moduleConst: "UI_MODULE",
+      version: 1,
+      optional: true,
+      serviceName: "uiService",
+      methods: [
+        {
+          name: "getTree",
+          methodConst: "UI_GET_TREE",
+          shortConst: "UI_GET_TREE_METHOD",
+          paramsType: "UiGetTreeParams",
+          resultType: "UiGetTreeResult",
+          streaming: true,
+          serviceHandler: "handleUiGetTree",
+          invalidArgsMessage: "Invalid tree request",
+        },
+        {
+          name: "locate",
+          methodConst: "UI_LOCATE",
+          shortConst: "UI_LOCATE_METHOD",
+          paramsType: "UiLocateParams",
+          resultType: "UiLocateResult",
+          streaming: false,
+          serviceHandler: "handleUiLocate",
+          invalidArgsMessage: "Invalid locate request",
+        },
+      ],
+    });
+  }
+  if (
+    byName.has("IosEvalResolveParams") &&
+    byName.has("IosEvalResolveResult") &&
+    byName.has("IosEvalReleaseParams") &&
+    byName.has("IosEvalReleaseResult")
+  ) {
+    modules.push({
+      name: "runtime",
+      moduleConst: "RUNTIME_MODULE",
+      version: 1,
+      optional: false,
+      serviceName: "runtimeService",
+      methods: [
+        {
+          name: "resolve",
+          methodConst: "RUNTIME_RESOLVE",
+          shortConst: "RUNTIME_RESOLVE_METHOD",
+          paramsType: "IosEvalResolveParams",
+          resultType: "IosEvalResolveResult",
+          streaming: false,
+          serviceHandler: "handleRuntimeResolve",
+          invalidArgsMessage: "Invalid eval resolve request",
+        },
+        {
+          name: "release",
+          methodConst: "RUNTIME_RELEASE",
+          shortConst: "RUNTIME_RELEASE_METHOD",
+          paramsType: "IosEvalReleaseParams",
+          resultType: "IosEvalReleaseResult",
+          streaming: false,
+          serviceHandler: "handleRuntimeRelease",
+          invalidArgsMessage: "Invalid eval release request",
+        },
+      ],
+    });
+  }
+  return modules;
+}
+
 export function buildGenerationPlan(
   defs: readonly TypeDef[],
   roots: readonly string[],
@@ -412,6 +490,7 @@ export function buildGenerationPlan(
   }
   const flutterPayload = planFlutterPayload(context, types);
   const rpcModules = planRpcModules(context.byName);
+  const iosRpcModules = planIosRpcModules(context.byName);
   const hostExtensions = types.some(
     (def) =>
       def.kind === "object" && def.fields.some((field) => field.type.kind === "hostExtensions"),
@@ -431,6 +510,7 @@ export function buildGenerationPlan(
     rpcSuccessEnvelope: planRpcSuccessEnvelope(defs),
     flutterPayload,
     rpcModules,
+    iosRpcModules,
     hostExtensions,
     evalData,
     types,

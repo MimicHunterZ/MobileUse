@@ -1,42 +1,31 @@
 #if DEBUG && (os(macOS) || (os(iOS) && targetEnvironment(simulator)))
 import Foundation
 #if !MOBILEUSE_SINGLE_MODULE
+import MobileUseCore
 import MobileUseProtocol
 #endif
 import Network
 
 // All mutable listener and session state belongs to the same serial Network queue.
-package final class SimulatorServer: @unchecked Sendable {
+public final class SimulatorServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.mimichunterz.mobileuse.simulator")
     private let ports: ClosedRange<UInt16>
-    private let getTree: GetTree?
+    private let uiService: (any UiService)?
     private var listener: NWListener?
     private var session: SimulatorSession?
     private var keyboard: SessionKeyboardParams?
     private var foreground = false
 
-    package init(ports: ClosedRange<UInt16>, getTree: GetTree?) {
-        self.getTree = getTree
+    public init(ports: ClosedRange<UInt16>, uiService: (any UiService)?) {
+        self.uiService = uiService
         self.ports = ports
     }
 
-    package func start(
+    public func start(
         sdk: SdkInfo, app: AppInfo, device: DeviceInfo, screen: ScreenInfo,
         onReady: @Sendable @escaping (UInt16) -> Void
     ) {
-        let runtime = ModuleDescriptor(
-            name: ProtocolMethods.runtimeModule,
-            version: 1,
-            methods: [ProtocolMethods.runtimeResolveMethod, ProtocolMethods.runtimeReleaseMethod]
-        )
-        let modules = getTree == nil ? [runtime] : [
-            ModuleDescriptor(
-                name: ProtocolMethods.uiModule,
-                version: 1,
-                methods: [ProtocolMethods.uiGetTreeMethod, ProtocolMethods.uiLocateMethod]
-            ),
-            runtime,
-        ]
+        let modules = GeneratedDispatcher.descriptors(hasUiService: uiService != nil)
         queue.async {
             if !self.foreground {
                 self.foreground = true
@@ -54,7 +43,7 @@ package final class SimulatorServer: @unchecked Sendable {
         }
     }
 
-    package func enterBackground() {
+    public func enterBackground() {
         queue.async {
             self.foreground = false
             self.keyboard = nil
@@ -62,14 +51,14 @@ package final class SimulatorServer: @unchecked Sendable {
         }
     }
 
-    package func updateKeyboard(_ params: SessionKeyboardParams) {
+    public func updateKeyboard(_ params: SessionKeyboardParams) {
         queue.async {
             self.keyboard = params
             self.session?.updateKeyboard(params)
         }
     }
 
-    package func stop() {
+    public func stop() {
         queue.async {
             self.keyboard = nil
             self.listener?.cancel()
@@ -109,7 +98,7 @@ package final class SimulatorServer: @unchecked Sendable {
                     return
                 }
                 self.session?.close()
-                let session = SimulatorSession(connection: connection, queue: self.queue, getTree: self.getTree)
+                let session = SimulatorSession(connection: connection, queue: self.queue, uiService: self.uiService)
                 self.session = session
                 connection.stateUpdateHandler = { [weak self, weak connection] state in
                     guard let self, let connection, self.session?.connection === connection else { return }

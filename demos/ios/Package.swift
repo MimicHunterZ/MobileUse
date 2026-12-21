@@ -12,6 +12,7 @@ if let host = environment["MUSE_IOS_HOST"] {
 var dependencies: [Target.Dependency] = []
 if linkSDK {
     dependencies.append(.product(name: "MobileUse", package: "MobileUse"))
+    dependencies.append(.product(name: "MobileUseProtocol", package: "MobileUse"))
 }
 if checkStartup {
     dependencies.append("StartupCheck")

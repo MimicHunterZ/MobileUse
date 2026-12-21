@@ -4,7 +4,7 @@ import Foundation
 import MobileUseProtocol
 #endif
 
-package func encodeTreeResponse(id: String, result: UiGetTreeResult, nodeCount: Int) throws -> RpcFrame {
+internal func encodeTreeResponse(id: String, result: UiGetTreeResult, nodeCount: Int) throws -> RpcFrame {
     let estimated = Int64(nodeCount).multipliedReportingOverflow(by: 280)
     let clamped = estimated.overflow
         ? ProtocolConstants.maxFrameBytes

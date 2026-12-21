@@ -1,7 +1,7 @@
 import { FLUTTER_CHANNEL_SCHEMAS } from "../schema/index.ts";
 import { emitDart } from "./emit-dart.ts";
 import { emitKotlinFlutterBridge, emitKotlinProtocol, emitKotlinTransport } from "./emit-kotlin.ts";
-import { emitSwift } from "./emit-swift.ts";
+import { emitSwiftFlutterBridge, emitSwiftProtocol, emitSwiftTransport } from "./emit-swift.ts";
 import { buildIR } from "./ir.ts";
 import { buildGenerationPlan, type GenerationPlan, type ProtocolConstants } from "./plan.ts";
 
@@ -22,9 +22,19 @@ export const PROTOCOL_TARGETS = [
     generate: emitKotlinFlutterBridge,
   },
   {
-    label: "Swift",
+    label: "Swift Protocol",
     path: "sdk/ios/Sources/MobileUseProtocol/GeneratedProtocol.swift",
-    generate: emitSwift,
+    generate: emitSwiftProtocol,
+  },
+  {
+    label: "Swift Transport",
+    path: "sdk/ios/Sources/MobileUseTransport/GeneratedTransport.swift",
+    generate: emitSwiftTransport,
+  },
+  {
+    label: "Swift Flutter Bridge",
+    path: "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/GeneratedFlutterBridge.swift",
+    generate: emitSwiftFlutterBridge,
   },
   {
     label: "Dart",

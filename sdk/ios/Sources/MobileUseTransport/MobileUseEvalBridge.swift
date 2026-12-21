@@ -5,7 +5,7 @@ import MobileUseProtocol
 #endif
 
 public enum MobileUseEvalBridge {
-    package static let workerThreadName = ProtocolConstants.iosEvalWorkerThreadName
+    internal static let workerThreadName = ProtocolConstants.iosEvalWorkerThreadName
 
     private struct InvalidSessionError: Error, CustomDebugStringConvertible {
         let session: Int
@@ -60,7 +60,7 @@ public enum MobileUseEvalBridge {
         ready.wait()
     }()
 
-    package static var bridgeModuleName: String {
+    internal static var bridgeModuleName: String {
         let full = String(reflecting: MobileUseEvalBridge.self)
         if let dot = full.firstIndex(of: ".") {
             return String(full[..<dot])
@@ -68,7 +68,7 @@ public enum MobileUseEvalBridge {
         return "MobileUse"
     }
 
-    package static func register(_ objects: SessionObjects) -> Int {
+    internal static func register(_ objects: SessionObjects) -> Int {
         lock.lock()
         defer { lock.unlock() }
 
@@ -81,7 +81,7 @@ public enum MobileUseEvalBridge {
         return id
     }
 
-    package static func unregister(_ id: Int, _ objects: SessionObjects) {
+    internal static func unregister(_ id: Int, _ objects: SessionObjects) {
         objects.clear()
         lock.lock()
         if sessions[id]?.value === objects || sessions[id]?.value == nil {
@@ -90,7 +90,7 @@ public enum MobileUseEvalBridge {
         lock.unlock()
     }
 
-    package static func ensureWorkerStarted() {
+    internal static func ensureWorkerStarted() {
         _ = workerStarted
     }
 
@@ -124,7 +124,7 @@ public enum MobileUseEvalBridge {
         }
     }
 
-    package static func encodeSuccess(_ value: Any?, session: Int) -> String {
+    internal static func encodeSuccess(_ value: Any?, session: Int) -> String {
         let objects: SessionObjects? = {
             lock.lock()
             defer { lock.unlock() }
@@ -134,14 +134,17 @@ public enum MobileUseEvalBridge {
             return encodeFailure(InvalidSessionError(session: session))
         }
         do {
-            let bytes = try EvalEncoder(objects: objects).encodeValue(value).encodedBytes(capacity: 256)
+            let bytes = try GeneratedWireCodec.encodeEvalValueBytes(
+                EvalEncoder(objects: objects).encodeValue(value),
+                capacity: 256
+            )
             return storeBuffer(tag: .ok, bytes: bytes)
         } catch {
             return encodeFailure(error)
         }
     }
 
-    package static func encodeFailure(_ error: any Error) -> String {
+    internal static func encodeFailure(_ error: any Error) -> String {
         let description = String(reflecting: error)
         let message = description.isEmpty ? "Evaluation failed" : description
         return storeBuffer(tag: .err, bytes: Array(message.utf8))

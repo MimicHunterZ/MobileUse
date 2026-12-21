@@ -2,8 +2,24 @@
 import Darwin
 import Foundation
 import MobileUseCore
-@testable import MobileUseProtocol
+import MobileUseProtocol
+@testable import MobileUseTransport
 import Testing
+
+private struct ClosureUiService: UiService {
+    let onGetTree: @MainActor @Sendable (UiGetTreeParams, NodeRegistry) async throws -> UiGetTreeResult
+    let onLocate: @MainActor @Sendable (UiLocateParams, NodeRegistry) throws -> UiLocateResult
+
+    @MainActor
+    func getTree(_ params: UiGetTreeParams, registry: NodeRegistry) async throws -> UiGetTreeResult {
+        try await onGetTree(params, registry)
+    }
+
+    @MainActor
+    func locate(_ params: UiLocateParams, registry: NodeRegistry) throws -> UiLocateResult {
+        try onLocate(params, registry)
+    }
+}
 
 @Test(.timeLimit(.minutes(1)))
 func simulatorSession() async throws {
@@ -20,10 +36,10 @@ func simulatorSession() async throws {
         screen: ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0),
         modules: [runtimeModule], foreground: true
     )
-    let occupied = SimulatorServer(ports: 49152...65535, getTree: nil)
+    let occupied = SimulatorServer(ports: 49152...65535, uiService: nil)
     defer { occupied.stop() }
     let firstPort = try await SimulatorTestClient.startServer(occupied, hello: hello)
-    let server = SimulatorServer(ports: firstPort...65535, getTree: nil)
+    let server = SimulatorServer(ports: firstPort...65535, uiService: nil)
     defer { server.stop() }
     let port = try await SimulatorTestClient.startServer(server, hello: hello)
     try #require(port > firstPort)
@@ -36,8 +52,8 @@ func simulatorSession() async throws {
         return
     }
     #expect(event.method == ProtocolMethods.sessionHello)
-    let params = try JSONEncoder().encode(event.params)
-    #expect(try JSONDecoder().decode(SessionHelloParams.self, from: params) == hello)
+    let decodedHello = try GeneratedWireCodec.decodeSessionHelloParams(.object(event.params ?? [:]))
+    #expect(decodedHello == hello)
 
     let welcome = try SimulatorTestClient.welcomeFrame()
     server.enterBackground()
@@ -52,8 +68,8 @@ func simulatorSession() async throws {
             return
         }
         #expect(event.method == ProtocolMethods.sessionForeground)
-        let data = try JSONEncoder().encode(event.params)
-        #expect(try JSONDecoder().decode(SessionForegroundParams.self, from: data).foreground == expected)
+        let fg = try GeneratedWireCodec.decodeSessionForegroundParams(.object(event.params ?? [:]))
+        #expect(fg.foreground == expected)
     }
     try expectForeground(false)
     #expect(try client.readMessage() == .event(RpcEvent(method: "pong", params: ["ts": .int(1733760000000)])))
@@ -107,33 +123,38 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     let (late, release) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
     var iterator = events.makeAsyncIterator()
     let scene = await Scene()
-    let server = SimulatorServer(ports: 49152...65535) { options, registry in
-        if options.includeHidden == true && options.targetIds == nil {
-            _ = registry.idFor(NSObject())
-            progress.yield("started")
-            do {
-                try await Task.sleep(nanoseconds: 10_000_000_000)
-            } catch is CancellationError {
-                progress.yield("cancelled")
-                await withCheckedContinuation { release.yield($0) }
+    let uiService = ClosureUiService(
+        onGetTree: { options, registry in
+            if options.includeHidden == true && options.targetIds == nil {
+                _ = registry.idFor(NSObject())
+                progress.yield("started")
+                do {
+                    try await Task.sleep(nanoseconds: 10_000_000_000)
+                } catch is CancellationError {
+                    progress.yield("cancelled")
+                    await withCheckedContinuation { release.yield($0) }
+                }
+                progress.yield("late")
             }
-            progress.yield("late")
+            let page = registry.idFor(scene)
+            let id = registry.idFor(scene.view)
+            let row = RawNode(
+                id: id, className: "Text", simpleName: "Text",
+                bounds: Rect(x: 1, y: 1, width: 30, height: 24), state: NodeState(enabled: true),
+                actions: [], origin: "test"
+            )
+            return UiGetTreeResult(
+                screen: screen,
+                maxLocalId: registry.maxIssuedId,
+                roots: [row],
+                pages: [PageNode(id: page, className: "Page", simpleName: "Page", rootId: id)]
+            )
+        },
+        onLocate: { _, _ in
+            .swiftUI(.init(calls: [.init(file: "Screen.swift", line: scene.line, column: 7, call: "Text")]))
         }
-        let page = registry.idFor(scene)
-        let id = registry.idFor(scene.view)
-        let row = RawNode(
-            id: id, className: "Text", simpleName: "Text",
-            bounds: Rect(x: 1, y: 1, width: 30, height: 24), state: NodeState(enabled: true),
-            actions: [], origin: "test"
-        )
-        let line = scene.line
-        return CapturedTree(
-            tree: UiGetTreeResult(screen: screen, maxLocalId: registry.maxIssuedId, roots: [row],
-                                  pages: [PageNode(id: page, className: "Page", simpleName: "Page", rootId: id)])
-        ) { _ in
-            .swiftUI(.init(calls: [.init(file: "Screen.swift", line: line, column: 7, call: "Text")]))
-        }
-    }
+    )
+    let server = SimulatorServer(ports: 49152...65535, uiService: uiService)
     defer { server.stop() }
     let port = try await SimulatorTestClient.startServer(server, hello: hello)
 
@@ -144,8 +165,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
         return
     }
     #expect(event.method == ProtocolMethods.sessionHello)
-    let params = try JSONEncoder().encode(event.params)
-    let announced = try JSONDecoder().decode(SessionHelloParams.self, from: params)
+    let announced = try GeneratedWireCodec.decodeSessionHelloParams(.object(event.params ?? [:]))
     let methods = announced.modules.flatMap { module in
         module.methods.map { "\(module.name).\($0)" }
     }
@@ -233,7 +253,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     }
     #expect(bad.error.code == .invalidArgs)
     #expect(old.error.code == .staleRef)
-    let location = try JSONDecoder().decode(UiLocateResult.self, from: JSONEncoder().encode(found.result))
+    let location = try GeneratedWireCodec.decodeUiLocateResult(found.result)
     #expect(location == .swiftUI(.init(calls: [.init(file: "Screen.swift", line: 12, column: 7, call: "Text")])))
     await scene.replaceView()
     guard case .errorResponse(let released) = try locate(2),

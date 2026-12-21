@@ -143,7 +143,7 @@ private func errorCode(_ registry: NodeRegistry, _ target: Int, _ result: UiGetT
         try registry.validate([target], in: result)
         return nil
     } catch let error as CaptureError {
-        return error.error.code
+        return error.code
     }
 }
 
@@ -320,7 +320,7 @@ func snapshotContextDeferFailsWhenGenerationChanges() async {
         _ = try await ctx.captureRoots { [] }
         Issue.record("Expected stale snapshot error")
     } catch let error as CaptureError {
-        #expect(error.error.code == .timeout)
+        #expect(error.code == .timeout)
     } catch {
         Issue.record("Unexpected error: \(error)")
     }
@@ -345,7 +345,7 @@ func failedTraversalReleasesPendingMergeAndAttachments() async throws {
         }
         Issue.record("Expected traversal failure")
     } catch let error as CaptureError {
-        #expect(error.error.code == .notFound)
+        #expect(error.code == .notFound)
     }
     #expect(retained == nil)
 }
@@ -406,7 +406,7 @@ func laterFailureCancelsWaitingSiblingWithoutMerging() async throws {
         }
         Issue.record("Expected batch failure")
     } catch let error as CaptureError {
-        #expect(error.error.code == .internal)
+        #expect(error.code == .internal)
     }
 }
 

@@ -31,7 +31,7 @@ public enum ProtocolMethods {
     public static let uiLocateMethod = "locate"
 }
 
-public enum ExtValue: Codable, Equatable, Sendable {
+public enum ExtValue: Equatable, Sendable {
     case null
     case bool(Bool)
     case int(Int64)
@@ -39,188 +39,9 @@ public enum ExtValue: Codable, Equatable, Sendable {
     case string(String)
     case array([ExtValue])
     case object([String: ExtValue])
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if container.decodeNil() {
-            self = .null
-        } else if let value = try? container.decode(Bool.self) {
-            self = .bool(value)
-        } else if let value = try? container.decode(Int64.self) {
-            self = .int(value)
-        } else if let value = try? container.decode(Double.self) {
-            guard value.isFinite else {
-                throw DecodingError.dataCorruptedError(
-                    in: container,
-                    debugDescription: "Non-finite ExtValue.double"
-                )
-            }
-            self = .double(value)
-        } else if let value = try? container.decode(String.self) {
-            self = .string(value)
-        } else if let value = try? container.decode([ExtValue].self) {
-            self = .array(value)
-        } else if let value = try? container.decode([String: ExtValue].self) {
-            self = .object(value)
-        } else {
-            throw DecodingError.dataCorruptedError(
-                in: container,
-                debugDescription: "Unsupported ExtValue"
-            )
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        switch self {
-        case .null:
-            try container.encodeNil()
-        case .bool(let value):
-            try container.encode(value)
-        case .int(let value):
-            try container.encode(value)
-        case .double(let value):
-            guard value.isFinite else {
-                throw EncodingError.invalidValue(
-                    value,
-                    EncodingError.Context(
-                        codingPath: encoder.codingPath,
-                        debugDescription: "Non-finite floating point value"
-                    )
-                )
-            }
-            try container.encode(value)
-        case .string(let value):
-            try container.encode(value)
-        case .array(let value):
-            try container.encode(value)
-        case .object(let value):
-            try container.encode(value)
-        }
-    }
-
-    internal var jsonValue: JsonValue {
-        enum Step {
-            case enter(ExtValue)
-            case finishArray(Int)
-            case finishObject([String])
-        }
-        var stack: [Step] = [.enter(self)]
-        var results: [JsonValue] = []
-        while let step = stack.popLast() {
-            switch step {
-            case .finishArray(let count):
-                if count == 0 {
-                    results.append(.array([]))
-                } else {
-                    let items = Array(results.suffix(count))
-                    results.removeLast(count)
-                    results.append(.array(items))
-                }
-            case .finishObject(let keys):
-                if keys.isEmpty {
-                    results.append(.object([:]))
-                } else {
-                    let values = results.suffix(keys.count)
-                    var dict = [String: JsonValue](minimumCapacity: keys.count)
-                    for (key, value) in zip(keys, values) {
-                        dict[key] = value
-                    }
-                    results.removeLast(keys.count)
-                    results.append(.object(dict))
-                }
-            case .enter(let current):
-                switch current {
-                case .null:
-                    results.append(.null)
-                case .bool(let value):
-                    results.append(.bool(value))
-                case .int(let value):
-                    results.append(.int(value))
-                case .double(let value):
-                    results.append(.double(value))
-                case .string(let value):
-                    results.append(.string(value))
-                case .array(let items):
-                    stack.append(.finishArray(items.count))
-                    for index in stride(from: items.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(items[index]))
-                    }
-                case .object(let dict):
-                    let pairs = Array(dict)
-                    stack.append(.finishObject(pairs.map(\.key)))
-                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(pairs[index].value))
-                    }
-                }
-            }
-        }
-        return results.last ?? .null
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        enum Step {
-            case value(ExtValue)
-            case closeArray
-            case closeObject
-            case comma
-            case objectKey(String)
-        }
-        var stack: [Step] = [.value(self)]
-        while let step = stack.popLast() {
-            switch step {
-            case .comma:
-                writer.byte(0x2C)
-            case .closeArray:
-                writer.byte(0x5D)
-            case .closeObject:
-                writer.byte(0x7D)
-            case .objectKey(let key):
-                writer.string(key)
-                writer.byte(0x3A)
-            case .value(let current):
-                switch current {
-                case .null:
-                    writer.raw("null")
-                case .bool(let value):
-                    writer.bool(value)
-                case .int(let value):
-                    writer.int64(value)
-                case .double(let value):
-                    try writer.double(value)
-                case .string(let value):
-                    writer.string(value)
-                case .array(let items):
-                    writer.byte(0x5B)
-                    if items.isEmpty {
-                        writer.byte(0x5D)
-                        continue
-                    }
-                    stack.append(.closeArray)
-                    for index in stride(from: items.count - 1, through: 0, by: -1) {
-                        stack.append(.value(items[index]))
-                        if index > 0 { stack.append(.comma) }
-                    }
-                case .object(let dict):
-                    writer.byte(0x7B)
-                    if dict.isEmpty {
-                        writer.byte(0x7D)
-                        continue
-                    }
-                    stack.append(.closeObject)
-                    let pairs = Array(dict)
-                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
-                        stack.append(.value(pairs[index].value))
-                        stack.append(.objectKey(pairs[index].key))
-                        if index > 0 { stack.append(.comma) }
-                    }
-                }
-            }
-        }
-    }
 }
 
-public struct HostExtensions: Codable, Equatable, Sendable {
+public struct HostExtensions: Equatable, Sendable {
     public static let empty = HostExtensions(entries: [:])
 
     public let entries: [String: ExtValue]
@@ -231,33 +52,6 @@ public struct HostExtensions: Codable, Equatable, Sendable {
 
     private init(entries: [String: ExtValue]) {
         self.entries = entries
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        self.entries = try container.decode([String: ExtValue].self)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(entries)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object(entries.mapValues(\.jsonValue))
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.byte(0x7B)
-        var first = true
-        for (key, value) in entries {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.string(key)
-            writer.byte(0x3A)
-            try value.writeJson(to: &writer)
-        }
-        writer.byte(0x7D)
     }
 
     public final class Builder {
@@ -337,7 +131,7 @@ public struct HostExtensions: Codable, Equatable, Sendable {
     }
 }
 
-public enum EvalData: Encodable, Equatable, Sendable {
+public enum EvalData: Equatable, Sendable {
     case null
     case bool(Bool)
     case int(Int64)
@@ -347,176 +141,9 @@ public enum EvalData: Encodable, Equatable, Sendable {
     case object([String: EvalData])
     case handle(EvalHandle)
     case summary(EvalValueSummary)
-
-    public func encode(to encoder: Encoder) throws {
-        switch self {
-        case .null:
-            var container = encoder.singleValueContainer()
-            try container.encodeNil()
-        case .bool(let value):
-            var container = encoder.singleValueContainer()
-            try container.encode(value)
-        case .int(let value):
-            var container = encoder.singleValueContainer()
-            try container.encode(value)
-        case .double(let value):
-            guard value.isFinite else {
-                throw EncodingError.invalidValue(
-                    value,
-                    EncodingError.Context(
-                        codingPath: encoder.codingPath,
-                        debugDescription: "Non-finite floating point value"
-                    )
-                )
-            }
-            var container = encoder.singleValueContainer()
-            try container.encode(value)
-        case .string(let value):
-            var container = encoder.singleValueContainer()
-            try container.encode(value)
-        case .array(let value):
-            var container = encoder.singleValueContainer()
-            try container.encode(value)
-        case .object(let value):
-            var container = encoder.singleValueContainer()
-            try container.encode(value)
-        case .handle(let value):
-            try value.encode(to: encoder)
-        case .summary(let value):
-            try value.encode(to: encoder)
-        }
-    }
-
-    internal var jsonValue: JsonValue {
-        enum Step {
-            case enter(EvalData)
-            case finishArray(Int)
-            case finishObject([String])
-        }
-        var stack: [Step] = [.enter(self)]
-        var results: [JsonValue] = []
-        while let step = stack.popLast() {
-            switch step {
-            case .finishArray(let count):
-                if count == 0 {
-                    results.append(.array([]))
-                } else {
-                    let items = Array(results.suffix(count))
-                    results.removeLast(count)
-                    results.append(.array(items))
-                }
-            case .finishObject(let keys):
-                if keys.isEmpty {
-                    results.append(.object([:]))
-                } else {
-                    let values = results.suffix(keys.count)
-                    var dict = [String: JsonValue](minimumCapacity: keys.count)
-                    for (key, value) in zip(keys, values) {
-                        dict[key] = value
-                    }
-                    results.removeLast(keys.count)
-                    results.append(.object(dict))
-                }
-            case .enter(let current):
-                switch current {
-                case .null:
-                    results.append(.null)
-                case .bool(let value):
-                    results.append(.bool(value))
-                case .int(let value):
-                    results.append(.int(value))
-                case .double(let value):
-                    results.append(.double(value))
-                case .string(let value):
-                    results.append(.string(value))
-                case .array(let items):
-                    stack.append(.finishArray(items.count))
-                    for index in stride(from: items.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(items[index]))
-                    }
-                case .object(let dict):
-                    let pairs = Array(dict)
-                    stack.append(.finishObject(pairs.map(\.key)))
-                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(pairs[index].value))
-                    }
-                case .handle(let value):
-                    results.append(value.jsonValue)
-                case .summary(let value):
-                    results.append(value.jsonValue)
-                }
-            }
-        }
-        return results.last ?? .null
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        enum Step {
-            case value(EvalData)
-            case closeArray
-            case closeObject
-            case comma
-            case objectKey(String)
-        }
-        var stack: [Step] = [.value(self)]
-        while let step = stack.popLast() {
-            switch step {
-            case .comma:
-                writer.byte(0x2C)
-            case .closeArray:
-                writer.byte(0x5D)
-            case .closeObject:
-                writer.byte(0x7D)
-            case .objectKey(let key):
-                writer.string(key)
-                writer.byte(0x3A)
-            case .value(let current):
-                switch current {
-                case .null:
-                    writer.raw("null")
-                case .bool(let value):
-                    writer.bool(value)
-                case .int(let value):
-                    writer.int64(value)
-                case .double(let value):
-                    try writer.double(value)
-                case .string(let value):
-                    writer.string(value)
-                case .array(let items):
-                    writer.byte(0x5B)
-                    if items.isEmpty {
-                        writer.byte(0x5D)
-                        continue
-                    }
-                    stack.append(.closeArray)
-                    for index in stride(from: items.count - 1, through: 0, by: -1) {
-                        stack.append(.value(items[index]))
-                        if index > 0 { stack.append(.comma) }
-                    }
-                case .object(let dict):
-                    writer.byte(0x7B)
-                    if dict.isEmpty {
-                        writer.byte(0x7D)
-                        continue
-                    }
-                    stack.append(.closeObject)
-                    let pairs = Array(dict)
-                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
-                        stack.append(.value(pairs[index].value))
-                        stack.append(.objectKey(pairs[index].key))
-                        if index > 0 { stack.append(.comma) }
-                    }
-                case .handle(let value):
-                    try value.writeJson(to: &writer)
-                case .summary(let value):
-                    try value.writeJson(to: &writer)
-                }
-            }
-        }
-    }
 }
 
-public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
+public enum ErrorCode: String, Equatable, Sendable, CaseIterable {
     case invalidArgs = "INVALID_ARGS"
     case ambiguous = "AMBIGUOUS"
     case notFound = "NOT_FOUND"
@@ -536,25 +163,19 @@ public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
     case compileError = "COMPILE_ERROR"
     case evalFailed = "EVAL_FAILED"
     case `internal` = "INTERNAL"
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public enum Platform: String, Codable, Equatable, Sendable, CaseIterable {
+public enum Platform: String, Equatable, Sendable, CaseIterable {
     case android
     case ios
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public enum ScreenUnit: String, Codable, Equatable, Sendable, CaseIterable {
+public enum ScreenUnit: String, Equatable, Sendable, CaseIterable {
     case px
     case pt
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public struct Point: Codable, Equatable, Sendable {
+public struct Point: Equatable, Sendable {
     public let x: Double
     public let y: Double
 
@@ -565,24 +186,9 @@ public struct Point: Codable, Equatable, Sendable {
         self.x = x
         self.y = y
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "x": .double(self.x),
-            "y": .double(self.y),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"x":"#)
-        try writer.double(self.x)
-        writer.raw(#","y":"#)
-        try writer.double(self.y)
-        writer.byte(0x7D)
-    }
 }
 
-public struct Rect: Codable, Equatable, Sendable {
+public struct Rect: Equatable, Sendable {
     public let x: Double
     public let y: Double
     public let width: Double
@@ -599,30 +205,9 @@ public struct Rect: Codable, Equatable, Sendable {
         self.width = width
         self.height = height
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "x": .double(self.x),
-            "y": .double(self.y),
-            "width": .double(self.width),
-            "height": .double(self.height),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"x":"#)
-        try writer.double(self.x)
-        writer.raw(#","y":"#)
-        try writer.double(self.y)
-        writer.raw(#","width":"#)
-        try writer.double(self.width)
-        writer.raw(#","height":"#)
-        try writer.double(self.height)
-        writer.byte(0x7D)
-    }
 }
 
-public struct ScreenInfo: Codable, Equatable, Sendable {
+public struct ScreenInfo: Equatable, Sendable {
     public let width: Int
     public let height: Int
     public let unit: ScreenUnit
@@ -648,292 +233,9 @@ public struct ScreenInfo: Codable, Equatable, Sendable {
         self.windowOrigin = windowOrigin
         self.hasWindowFocus = hasWindowFocus
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["width"] = .int(Int64(self.width))
-        fields["height"] = .int(Int64(self.height))
-        fields["unit"] = self.unit.jsonValue
-        fields["scale"] = .double(self.scale)
-        fields["rotation"] = .int(Int64(self.rotation))
-        if let value = self.windowOrigin { fields["windowOrigin"] = value.jsonValue }
-        if let value = self.hasWindowFocus { fields["hasWindowFocus"] = .bool(value) }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"width":"#)
-        writer.int(self.width)
-        writer.raw(#","height":"#)
-        writer.int(self.height)
-        writer.raw(#","unit":"#)
-        writer.string(self.unit.rawValue)
-        writer.raw(#","scale":"#)
-        try writer.double(self.scale)
-        writer.raw(#","rotation":"#)
-        writer.int(self.rotation)
-        if let value = self.windowOrigin {
-            writer.raw(#","windowOrigin":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.hasWindowFocus {
-            writer.raw(#","hasWindowFocus":"#)
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public struct RpcError: Codable, Equatable, Sendable {
-    public let code: ErrorCode
-    public let message: String
-    public let data: [String: JsonValue]?
-
-    public init(code: ErrorCode, message: String) {
-        self.code = code
-        self.message = message
-        self.data = nil
-    }
-
-    internal init(
-        code: ErrorCode,
-        message: String,
-        data: [String: JsonValue]?
-    ) {
-        self.code = code
-        self.message = message
-        self.data = data
-    }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["code"] = self.code.jsonValue
-        fields["message"] = .string(self.message)
-        if let value = self.data { fields["data"] = .object(value) }
-        return .object(fields)
-    }
-}
-
-public struct RpcRequest: Codable, Equatable, Sendable {
-    public let id: String
-    public let method: String
-    internal let params: [String: JsonValue]?
-    public let timeoutMs: Int?
-
-    internal init(
-        id: String,
-        method: String,
-        params: [String: JsonValue]? = nil,
-        timeoutMs: Int? = nil
-    ) {
-        self.id = id
-        self.method = method
-        self.params = params
-        self.timeoutMs = timeoutMs
-    }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["id"] = .string(self.id)
-        fields["method"] = .string(self.method)
-        if let value = self.params { fields["params"] = .object(value) }
-        if let value = self.timeoutMs { fields["timeoutMs"] = .int(Int64(value)) }
-        return .object(fields)
-    }
-}
-
-public struct RpcSuccessResponse: Codable, Equatable, Sendable {
-    public let id: String
-    public let result: JsonValue
-
-    internal init(
-        id: String,
-        result: JsonValue
-    ) {
-        self.id = id
-        self.result = result
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "id": .string(self.id),
-            "result": self.result,
-        ])
-    }
-}
-
-public struct RpcErrorResponse: Codable, Equatable, Sendable {
-    public let id: String
-    public let error: RpcError
-
-    public init(
-        id: String,
-        error: RpcError
-    ) {
-        self.id = id
-        self.error = error
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "id": .string(self.id),
-            "error": self.error.jsonValue,
-        ])
-    }
-}
-
-public enum RpcResponse: Codable, Equatable, Sendable {
-    case successResponse(RpcSuccessResponse)
-    case errorResponse(RpcErrorResponse)
-
-    private struct AnyCodingKey: CodingKey {
-        let stringValue: String
-        let intValue: Int? = nil
-        init?(stringValue: String) { self.stringValue = stringValue }
-        init?(intValue: Int) { return nil }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: AnyCodingKey.self)
-        let keys = Set(container.allKeys.map(\.stringValue))
-        if keys.contains("id") && keys.contains("result") && !keys.contains("error") {
-            self = .successResponse(try RpcSuccessResponse(from: decoder))
-        } else if keys.contains("id") && keys.contains("error") && !keys.contains("result") {
-            self = .errorResponse(try RpcErrorResponse(from: decoder))
-        } else {
-            throw DecodingError.dataCorrupted(
-                DecodingError.Context(
-                    codingPath: decoder.codingPath,
-                    debugDescription: "Cannot match RpcResponse for keys: \(keys.sorted())"
-                )
-            )
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        switch self {
-        case .successResponse(let value):
-            try value.encode(to: encoder)
-        case .errorResponse(let value):
-            try value.encode(to: encoder)
-        }
-    }
-
-    internal var jsonValue: JsonValue {
-        switch self {
-        case .successResponse(let value):
-            return value.jsonValue
-        case .errorResponse(let value):
-            return value.jsonValue
-        }
-    }
-}
-
-public struct RpcCancel: Codable, Equatable, Sendable {
-    public let id: String
-
-    public init(
-        id: String
-    ) {
-        self.id = id
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "id": .string(self.id),
-        ])
-    }
-}
-
-public struct RpcEvent: Codable, Equatable, Sendable {
-    public let method: String
-    internal let params: [String: JsonValue]?
-
-    internal init(
-        method: String,
-        params: [String: JsonValue]? = nil
-    ) {
-        self.method = method
-        self.params = params
-    }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["method"] = .string(self.method)
-        if let value = self.params { fields["params"] = .object(value) }
-        return .object(fields)
-    }
-}
-
-public enum RpcMessage: Codable, Equatable, Sendable {
-    case request(RpcRequest)
-    case successResponse(RpcSuccessResponse)
-    case errorResponse(RpcErrorResponse)
-    case cancel(RpcCancel)
-    case event(RpcEvent)
-
-    private struct AnyCodingKey: CodingKey {
-        let stringValue: String
-        let intValue: Int? = nil
-        init?(stringValue: String) { self.stringValue = stringValue }
-        init?(intValue: Int) { return nil }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: AnyCodingKey.self)
-        let keys = Set(container.allKeys.map(\.stringValue))
-        if keys.contains("id") && keys.contains("method") && !keys.contains("result") && !keys.contains("error") {
-            self = .request(try RpcRequest(from: decoder))
-        } else if keys.contains("id") && keys.contains("result") && !keys.contains("method") && !keys.contains("params") && !keys.contains("timeoutMs") && !keys.contains("error") {
-            self = .successResponse(try RpcSuccessResponse(from: decoder))
-        } else if keys.contains("id") && keys.contains("error") && !keys.contains("method") && !keys.contains("params") && !keys.contains("timeoutMs") && !keys.contains("result") {
-            self = .errorResponse(try RpcErrorResponse(from: decoder))
-        } else if keys.contains("id") && !keys.contains("method") && !keys.contains("params") && !keys.contains("timeoutMs") && !keys.contains("result") && !keys.contains("error") {
-            self = .cancel(try RpcCancel(from: decoder))
-        } else if keys.contains("method") && !keys.contains("id") && !keys.contains("timeoutMs") && !keys.contains("result") && !keys.contains("error") {
-            self = .event(try RpcEvent(from: decoder))
-        } else {
-            throw DecodingError.dataCorrupted(
-                DecodingError.Context(
-                    codingPath: decoder.codingPath,
-                    debugDescription: "Cannot match RpcMessage for keys: \(keys.sorted())"
-                )
-            )
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        switch self {
-        case .request(let value):
-            try value.encode(to: encoder)
-        case .successResponse(let value):
-            try value.encode(to: encoder)
-        case .errorResponse(let value):
-            try value.encode(to: encoder)
-        case .cancel(let value):
-            try value.encode(to: encoder)
-        case .event(let value):
-            try value.encode(to: encoder)
-        }
-    }
-
-    internal var jsonValue: JsonValue {
-        switch self {
-        case .request(let value):
-            return value.jsonValue
-        case .successResponse(let value):
-            return value.jsonValue
-        case .errorResponse(let value):
-            return value.jsonValue
-        case .cancel(let value):
-            return value.jsonValue
-        case .event(let value):
-            return value.jsonValue
-        }
-    }
-}
-
-public struct SdkInfo: Codable, Equatable, Sendable {
+public struct SdkInfo: Equatable, Sendable {
     public let version: String
     public let platform: Platform
 
@@ -944,16 +246,9 @@ public struct SdkInfo: Codable, Equatable, Sendable {
         self.version = version
         self.platform = platform
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "version": .string(self.version),
-            "platform": self.platform.jsonValue,
-        ])
-    }
 }
 
-public struct AppInfo: Codable, Equatable, Sendable {
+public struct AppInfo: Equatable, Sendable {
     public let id: String
     public let name: String
     public let version: String
@@ -970,18 +265,9 @@ public struct AppInfo: Codable, Equatable, Sendable {
         self.version = version
         self.pid = pid
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "id": .string(self.id),
-            "name": .string(self.name),
-            "version": .string(self.version),
-            "pid": .int(Int64(self.pid)),
-        ])
-    }
 }
 
-public struct DeviceInfo: Codable, Equatable, Sendable {
+public struct DeviceInfo: Equatable, Sendable {
     public let osVersion: String
     public let model: String
     public let simulatorUdid: String?
@@ -995,17 +281,9 @@ public struct DeviceInfo: Codable, Equatable, Sendable {
         self.model = model
         self.simulatorUdid = simulatorUdid
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["osVersion"] = .string(self.osVersion)
-        fields["model"] = .string(self.model)
-        if let value = self.simulatorUdid { fields["simulatorUdid"] = .string(value) }
-        return .object(fields)
-    }
 }
 
-public struct ModuleDescriptor: Codable, Equatable, Sendable {
+public struct ModuleDescriptor: Equatable, Sendable {
     public let name: String
     public let version: Int
     public let methods: [String]
@@ -1019,17 +297,9 @@ public struct ModuleDescriptor: Codable, Equatable, Sendable {
         self.version = version
         self.methods = methods
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "name": .string(self.name),
-            "version": .int(Int64(self.version)),
-            "methods": .array(self.methods.map { item in .string(item) }),
-        ])
-    }
 }
 
-public struct SessionForegroundParams: Codable, Equatable, Sendable {
+public struct SessionForegroundParams: Equatable, Sendable {
     public let foreground: Bool
 
     public init(
@@ -1037,15 +307,9 @@ public struct SessionForegroundParams: Codable, Equatable, Sendable {
     ) {
         self.foreground = foreground
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "foreground": .bool(self.foreground),
-        ])
-    }
 }
 
-public struct SessionHelloParams: Codable, Equatable, Sendable {
+public struct SessionHelloParams: Equatable, Sendable {
     public let `protocol`: Int
     public let sdk: SdkInfo
     public let app: AppInfo
@@ -1071,21 +335,9 @@ public struct SessionHelloParams: Codable, Equatable, Sendable {
         self.modules = modules
         self.foreground = foreground
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "protocol": .int(Int64(self.`protocol`)),
-            "sdk": self.sdk.jsonValue,
-            "app": self.app.jsonValue,
-            "device": self.device.jsonValue,
-            "screen": self.screen.jsonValue,
-            "modules": .array(self.modules.map { item in item.jsonValue }),
-            "foreground": .bool(self.foreground),
-        ])
-    }
 }
 
-public struct SessionKeyboardParams: Codable, Equatable, Sendable {
+public struct SessionKeyboardParams: Equatable, Sendable {
     public let screen: ScreenInfo
     public let frame: Rect?
 
@@ -1096,16 +348,9 @@ public struct SessionKeyboardParams: Codable, Equatable, Sendable {
         self.screen = screen
         self.frame = frame
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["screen"] = self.screen.jsonValue
-        if let value = self.frame { fields["frame"] = value.jsonValue }
-        return .object(fields)
-    }
 }
 
-public struct SessionWelcomeParams: Codable, Equatable, Sendable {
+public struct SessionWelcomeParams: Equatable, Sendable {
     public let `protocol`: Int
     public let daemonVersion: String
     public let sessionId: String
@@ -1119,17 +364,9 @@ public struct SessionWelcomeParams: Codable, Equatable, Sendable {
         self.daemonVersion = daemonVersion
         self.sessionId = sessionId
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "protocol": .int(Int64(self.`protocol`)),
-            "daemonVersion": .string(self.daemonVersion),
-            "sessionId": .string(self.sessionId),
-        ])
-    }
 }
 
-public struct SessionRejectParams: Codable, Equatable, Sendable {
+public struct SessionRejectParams: Equatable, Sendable {
     public let code: ErrorCode
     public let message: String
     public let expectedProtocol: Int?
@@ -1143,17 +380,9 @@ public struct SessionRejectParams: Codable, Equatable, Sendable {
         self.message = message
         self.expectedProtocol = expectedProtocol
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["code"] = self.code.jsonValue
-        fields["message"] = .string(self.message)
-        if let value = self.expectedProtocol { fields["expectedProtocol"] = .int(Int64(value)) }
-        return .object(fields)
-    }
 }
 
-public struct PingParams: Codable, Equatable, Sendable {
+public struct PingParams: Equatable, Sendable {
     public let ts: Int64
 
     public init(
@@ -1161,15 +390,9 @@ public struct PingParams: Codable, Equatable, Sendable {
     ) {
         self.ts = ts
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "ts": .int(self.ts),
-        ])
-    }
 }
 
-public struct PongParams: Codable, Equatable, Sendable {
+public struct PongParams: Equatable, Sendable {
     public let ts: Int64
 
     public init(
@@ -1177,53 +400,22 @@ public struct PongParams: Codable, Equatable, Sendable {
     ) {
         self.ts = ts
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "ts": .int(self.ts),
-        ])
-    }
 }
 
-public enum EvalThread: String, Codable, Equatable, Sendable, CaseIterable {
+public enum EvalThread: String, Equatable, Sendable, CaseIterable {
     case main
     case worker
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public struct EvalUnbound: Codable, Equatable, Sendable {
+public struct EvalUnbound: Equatable, Sendable {
     public let kind: String
 
     public init() {
         self.kind = "unbound"
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "unbound" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected EvalUnbound.kind == 'unbound', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("unbound"),
-        ])
-    }
 }
 
-public struct EvalNode: Codable, Equatable, Sendable {
+public struct EvalNode: Equatable, Sendable {
     public let kind: String
     public let localId: Int
 
@@ -1233,35 +425,9 @@ public struct EvalNode: Codable, Equatable, Sendable {
         self.kind = "node"
         self.localId = localId
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case localId
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "node" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected EvalNode.kind == 'node', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.localId = try container.decode(Int.self, forKey: .localId)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("node"),
-            "localId": .int(Int64(self.localId)),
-        ])
-    }
 }
 
-public struct EvalObject: Codable, Equatable, Sendable {
+public struct EvalObject: Equatable, Sendable {
     public let kind: String
     public let handle: String
 
@@ -1271,86 +437,15 @@ public struct EvalObject: Codable, Equatable, Sendable {
         self.kind = "object"
         self.handle = handle
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case handle
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "object" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected EvalObject.kind == 'object', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.handle = try container.decode(String.self, forKey: .handle)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("object"),
-            "handle": .string(self.handle),
-        ])
-    }
 }
 
-public enum EvalTarget: Codable, Equatable, Sendable {
+public enum EvalTarget: Equatable, Sendable {
     case unbound(EvalUnbound)
     case node(EvalNode)
     case object(EvalObject)
-
-    private enum DiscriminatorKeys: String, CodingKey {
-        case kind
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: DiscriminatorKeys.self)
-        let tag = try container.decode(String.self, forKey: .kind)
-        switch tag {
-        case "unbound":
-            self = .unbound(try EvalUnbound(from: decoder))
-        case "node":
-            self = .node(try EvalNode(from: decoder))
-        case "object":
-            self = .object(try EvalObject(from: decoder))
-        default:
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Unknown EvalTarget.kind: \(tag)"
-            )
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        switch self {
-        case .unbound(let value):
-            try value.encode(to: encoder)
-        case .node(let value):
-            try value.encode(to: encoder)
-        case .object(let value):
-            try value.encode(to: encoder)
-        }
-    }
-
-    internal var jsonValue: JsonValue {
-        switch self {
-        case .unbound(let value):
-            return value.jsonValue
-        case .node(let value):
-            return value.jsonValue
-        case .object(let value):
-            return value.jsonValue
-        }
-    }
 }
 
-public struct AndroidEvalParams: Codable, Equatable, Sendable {
+public struct AndroidEvalParams: Equatable, Sendable {
     public let dex: [String]
     public let target: EvalTarget
     public let thread: EvalThread
@@ -1364,17 +459,9 @@ public struct AndroidEvalParams: Codable, Equatable, Sendable {
         self.target = target
         self.thread = thread
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "dex": .array(self.dex.map { item in .string(item) }),
-            "target": self.target.jsonValue,
-            "thread": self.thread.jsonValue,
-        ])
-    }
 }
 
-public struct IosEvalResolveParams: Codable, Equatable, Sendable {
+public struct IosEvalResolveParams: Equatable, Sendable {
     public let target: EvalTarget
 
     public init(
@@ -1382,15 +469,9 @@ public struct IosEvalResolveParams: Codable, Equatable, Sendable {
     ) {
         self.target = target
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "target": self.target.jsonValue,
-        ])
-    }
 }
 
-public struct IosEvalResolveResult: Codable, Equatable, Sendable {
+public struct IosEvalResolveResult: Equatable, Sendable {
     public let session: Int
     public let bridgeModule: String
     public let pinId: String?
@@ -1407,18 +488,9 @@ public struct IosEvalResolveResult: Codable, Equatable, Sendable {
         self.pinId = pinId
         self.address = address
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["session"] = .int(Int64(self.session))
-        fields["bridgeModule"] = .string(self.bridgeModule)
-        if let value = self.pinId { fields["pinId"] = .string(value) }
-        if let value = self.address { fields["address"] = .string(value) }
-        return .object(fields)
-    }
 }
 
-public struct IosEvalReleaseParams: Codable, Equatable, Sendable {
+public struct IosEvalReleaseParams: Equatable, Sendable {
     public let pinId: String
 
     public init(
@@ -1426,15 +498,9 @@ public struct IosEvalReleaseParams: Codable, Equatable, Sendable {
     ) {
         self.pinId = pinId
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "pinId": .string(self.pinId),
-        ])
-    }
 }
 
-public struct IosEvalReleaseResult: Codable, Equatable, Sendable {
+public struct IosEvalReleaseResult: Equatable, Sendable {
     public let released: Bool
 
     public init(
@@ -1442,15 +508,9 @@ public struct IosEvalReleaseResult: Codable, Equatable, Sendable {
     ) {
         self.released = released
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "released": .bool(self.released),
-        ])
-    }
 }
 
-public struct EvalHandle: Codable, Equatable, Sendable {
+public struct EvalHandle: Equatable, Sendable {
     public let handle: String
     public let type: String
 
@@ -1461,24 +521,9 @@ public struct EvalHandle: Codable, Equatable, Sendable {
         self.handle = handle
         self.type = type
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "handle": .string(self.handle),
-            "type": .string(self.type),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"handle":"#)
-        writer.string(self.handle)
-        writer.raw(#","type":"#)
-        writer.string(self.type)
-        writer.byte(0x7D)
-    }
 }
 
-public struct EvalValueSummary: Codable, Equatable, Sendable {
+public struct EvalValueSummary: Equatable, Sendable {
     public let type: String
     public let description: String
 
@@ -1489,24 +534,9 @@ public struct EvalValueSummary: Codable, Equatable, Sendable {
         self.type = type
         self.description = description
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "type": .string(self.type),
-            "description": .string(self.description),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"type":"#)
-        writer.string(self.type)
-        writer.raw(#","description":"#)
-        writer.string(self.description)
-        writer.byte(0x7D)
-    }
 }
 
-public struct EvalValue: Encodable, Equatable, Sendable {
+public struct EvalValue: Equatable, Sendable {
     public let value: EvalData
 
     public init(
@@ -1514,29 +544,15 @@ public struct EvalValue: Encodable, Equatable, Sendable {
     ) {
         self.value = value
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "value": self.value.jsonValue,
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"value":"#)
-        try self.value.writeJson(to: &writer)
-        writer.byte(0x7D)
-    }
 }
 
-public enum EvalExecution: String, Codable, Equatable, Sendable, CaseIterable {
+public enum EvalExecution: String, Equatable, Sendable, CaseIterable {
     case not_started
     case failed
     case unknown
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public struct EvalErrorData: Codable, Equatable, Sendable {
+public struct EvalErrorData: Equatable, Sendable {
     public let execution: EvalExecution
 
     public init(
@@ -1544,15 +560,9 @@ public struct EvalErrorData: Codable, Equatable, Sendable {
     ) {
         self.execution = execution
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "execution": self.execution.jsonValue,
-        ])
-    }
 }
 
-public struct ComposeCallSite: Codable, Equatable, Sendable {
+public struct ComposeCallSite: Equatable, Sendable {
     public let file: String
     public let packageHash: Int
     public let line: Int
@@ -1575,20 +585,9 @@ public struct ComposeCallSite: Codable, Equatable, Sendable {
         self.length = length
         self.call = call
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "file": .string(self.file),
-            "packageHash": .int(Int64(self.packageHash)),
-            "line": .int(Int64(self.line)),
-            "offset": .int(Int64(self.offset)),
-            "length": .int(Int64(self.length)),
-            "call": .string(self.call),
-        ])
-    }
 }
 
-public struct FlutterCallSite: Codable, Equatable, Sendable {
+public struct FlutterCallSite: Equatable, Sendable {
     public let file: String
     public let line: Int
     public let column: Int
@@ -1611,20 +610,9 @@ public struct FlutterCallSite: Codable, Equatable, Sendable {
         self.local = local
         self.depth = depth
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "file": .string(self.file),
-            "line": .int(Int64(self.line)),
-            "column": .int(Int64(self.column)),
-            "call": .string(self.call),
-            "local": .bool(self.local),
-            "depth": .int(Int64(self.depth)),
-        ])
-    }
 }
 
-public struct FlutterElementTable: Codable, Equatable, Sendable {
+public struct FlutterElementTable: Equatable, Sendable {
     public let isolateId: String
     public let viewId: Int
     public let byNode: [Int]
@@ -1641,18 +629,9 @@ public struct FlutterElementTable: Codable, Equatable, Sendable {
         self.byNode = byNode
         self.retained = retained
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "isolateId": .string(self.isolateId),
-            "viewId": .int(Int64(self.viewId)),
-            "byNode": .array(self.byNode.map { item in .int(Int64(item)) }),
-            "retained": .array(self.retained.map { item in .int(Int64(item)) }),
-        ])
-    }
 }
 
-public struct FlutterSourceSite: Codable, Equatable, Sendable {
+public struct FlutterSourceSite: Equatable, Sendable {
     public let fileIndex: Int
     public let line: Int
     public let column: Int
@@ -1672,19 +651,9 @@ public struct FlutterSourceSite: Codable, Equatable, Sendable {
         self.call = call
         self.local = local
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "fileIndex": .int(Int64(self.fileIndex)),
-            "line": .int(Int64(self.line)),
-            "column": .int(Int64(self.column)),
-            "call": .string(self.call),
-            "local": .bool(self.local),
-        ])
-    }
 }
 
-public struct FlutterSourceTable: Codable, Equatable, Sendable {
+public struct FlutterSourceTable: Equatable, Sendable {
     public let files: [String]
     public let sites: [FlutterSourceSite]
     public let byNode: [Int]
@@ -1698,17 +667,9 @@ public struct FlutterSourceTable: Codable, Equatable, Sendable {
         self.sites = sites
         self.byNode = byNode
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "files": .array(self.files.map { item in .string(item) }),
-            "sites": .array(self.sites.map { item in item.jsonValue }),
-            "byNode": .array(self.byNode.map { item in .int(Int64(item)) }),
-        ])
-    }
 }
 
-public struct SwiftUICallSite: Codable, Equatable, Sendable {
+public struct SwiftUICallSite: Equatable, Sendable {
     public let file: String
     public let line: Int
     public let column: Int
@@ -1725,18 +686,9 @@ public struct SwiftUICallSite: Codable, Equatable, Sendable {
         self.column = column
         self.call = call
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "file": .string(self.file),
-            "line": .int(Int64(self.line)),
-            "column": .int(Int64(self.column)),
-            "call": .string(self.call),
-        ])
-    }
 }
 
-public struct UiLocateParams: Codable, Equatable, Sendable {
+public struct UiLocateParams: Equatable, Sendable {
     public let localId: Int
 
     public init(
@@ -1744,22 +696,14 @@ public struct UiLocateParams: Codable, Equatable, Sendable {
     ) {
         self.localId = localId
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "localId": .int(Int64(self.localId)),
-        ])
-    }
 }
 
-public enum XmlSourceOrigin: String, Codable, Equatable, Sendable, CaseIterable {
+public enum XmlSourceOrigin: String, Equatable, Sendable, CaseIterable {
     case project
     case aar
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public struct ComposeLocation: Codable, Equatable, Sendable {
+public struct ComposeLocation: Equatable, Sendable {
     public let kind: String
     public let resolution: String
     public let calls: [ComposeCallSite]
@@ -1771,46 +715,9 @@ public struct ComposeLocation: Codable, Equatable, Sendable {
         self.resolution = "live"
         self.calls = calls
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case resolution
-        case calls
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "compose" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected ComposeLocation.kind == 'compose', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
-        guard decoded_resolution == "live" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .resolution,
-                in: container,
-                debugDescription: "Expected ComposeLocation.resolution == 'live', got '\(decoded_resolution)'"
-            )
-        }
-        self.resolution = decoded_resolution
-        self.calls = try container.decode([ComposeCallSite].self, forKey: .calls)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("compose"),
-            "resolution": .string("live"),
-            "calls": .array(self.calls.map { item in item.jsonValue }),
-        ])
-    }
 }
 
-public struct XmlLocation: Codable, Equatable, Sendable {
+public struct XmlLocation: Equatable, Sendable {
     public let kind: String
     public let resolution: String
     public let resource: String
@@ -1828,52 +735,9 @@ public struct XmlLocation: Codable, Equatable, Sendable {
         self.apkPath = apkPath
         self.candidateLine = candidateLine
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case resolution
-        case resource
-        case apkPath
-        case candidateLine
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "xml" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected XmlLocation.kind == 'xml', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
-        guard decoded_resolution == "live" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .resolution,
-                in: container,
-                debugDescription: "Expected XmlLocation.resolution == 'live', got '\(decoded_resolution)'"
-            )
-        }
-        self.resolution = decoded_resolution
-        self.resource = try container.decode(String.self, forKey: .resource)
-        self.apkPath = try container.decodeIfPresent(String.self, forKey: .apkPath)
-        self.candidateLine = try container.decodeIfPresent(Int.self, forKey: .candidateLine)
-    }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["kind"] = .string("xml")
-        fields["resolution"] = .string("live")
-        fields["resource"] = .string(self.resource)
-        if let value = self.apkPath { fields["apkPath"] = .string(value) }
-        if let value = self.candidateLine { fields["candidateLine"] = .int(Int64(value)) }
-        return .object(fields)
-    }
 }
 
-public struct XmlSourceLocation: Codable, Equatable, Sendable {
+public struct XmlSourceLocation: Equatable, Sendable {
     public let kind: String
     public let resolution: String
     public let resource: String
@@ -1897,58 +761,9 @@ public struct XmlSourceLocation: Codable, Equatable, Sendable {
         self.sourcePath = sourcePath
         self.line = line
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case resolution
-        case resource
-        case origin
-        case owner
-        case sourcePath
-        case line
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "xmlSource" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected XmlSourceLocation.kind == 'xmlSource', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
-        guard decoded_resolution == "live" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .resolution,
-                in: container,
-                debugDescription: "Expected XmlSourceLocation.resolution == 'live', got '\(decoded_resolution)'"
-            )
-        }
-        self.resolution = decoded_resolution
-        self.resource = try container.decode(String.self, forKey: .resource)
-        self.origin = try container.decode(XmlSourceOrigin.self, forKey: .origin)
-        self.owner = try container.decode(String.self, forKey: .owner)
-        self.sourcePath = try container.decode(String.self, forKey: .sourcePath)
-        self.line = try container.decode(Int.self, forKey: .line)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("xmlSource"),
-            "resolution": .string("live"),
-            "resource": .string(self.resource),
-            "origin": self.origin.jsonValue,
-            "owner": .string(self.owner),
-            "sourcePath": .string(self.sourcePath),
-            "line": .int(Int64(self.line)),
-        ])
-    }
 }
 
-public struct SwiftUILocation: Codable, Equatable, Sendable {
+public struct SwiftUILocation: Equatable, Sendable {
     public let kind: String
     public let resolution: String
     public let calls: [SwiftUICallSite]
@@ -1960,46 +775,9 @@ public struct SwiftUILocation: Codable, Equatable, Sendable {
         self.resolution = "snapshot"
         self.calls = calls
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case resolution
-        case calls
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "swiftUI" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected SwiftUILocation.kind == 'swiftUI', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
-        guard decoded_resolution == "snapshot" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .resolution,
-                in: container,
-                debugDescription: "Expected SwiftUILocation.resolution == 'snapshot', got '\(decoded_resolution)'"
-            )
-        }
-        self.resolution = decoded_resolution
-        self.calls = try container.decode([SwiftUICallSite].self, forKey: .calls)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("swiftUI"),
-            "resolution": .string("snapshot"),
-            "calls": .array(self.calls.map { item in item.jsonValue }),
-        ])
-    }
 }
 
-public struct FlutterLocation: Codable, Equatable, Sendable {
+public struct FlutterLocation: Equatable, Sendable {
     public let kind: String
     public let resolution: String
     public let calls: [FlutterCallSite]
@@ -2011,46 +789,9 @@ public struct FlutterLocation: Codable, Equatable, Sendable {
         self.resolution = "snapshot"
         self.calls = calls
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case resolution
-        case calls
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "flutter" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected FlutterLocation.kind == 'flutter', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
-        guard decoded_resolution == "snapshot" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .resolution,
-                in: container,
-                debugDescription: "Expected FlutterLocation.resolution == 'snapshot', got '\(decoded_resolution)'"
-            )
-        }
-        self.resolution = decoded_resolution
-        self.calls = try container.decode([FlutterCallSite].self, forKey: .calls)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("flutter"),
-            "resolution": .string("snapshot"),
-            "calls": .array(self.calls.map { item in item.jsonValue }),
-        ])
-    }
 }
 
-public struct InterfaceBuilderLocation: Codable, Equatable, Sendable {
+public struct InterfaceBuilderLocation: Equatable, Sendable {
     public let kind: String
     public let resolution: String
     public let sourcePath: String
@@ -2068,52 +809,9 @@ public struct InterfaceBuilderLocation: Codable, Equatable, Sendable {
         self.line = line
         self.objectId = objectId
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case resolution
-        case sourcePath
-        case line
-        case objectId
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "interfaceBuilder" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected InterfaceBuilderLocation.kind == 'interfaceBuilder', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
-        guard decoded_resolution == "live" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .resolution,
-                in: container,
-                debugDescription: "Expected InterfaceBuilderLocation.resolution == 'live', got '\(decoded_resolution)'"
-            )
-        }
-        self.resolution = decoded_resolution
-        self.sourcePath = try container.decode(String.self, forKey: .sourcePath)
-        self.line = try container.decode(Int.self, forKey: .line)
-        self.objectId = try container.decode(String.self, forKey: .objectId)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("interfaceBuilder"),
-            "resolution": .string("live"),
-            "sourcePath": .string(self.sourcePath),
-            "line": .int(Int64(self.line)),
-            "objectId": .string(self.objectId),
-        ])
-    }
 }
 
-public struct LocationUnavailable: Codable, Equatable, Sendable {
+public struct LocationUnavailable: Equatable, Sendable {
     public let kind: String
     public let reason: String
 
@@ -2123,35 +821,9 @@ public struct LocationUnavailable: Codable, Equatable, Sendable {
         self.kind = "unavailable"
         self.reason = reason
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case reason
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "unavailable" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected LocationUnavailable.kind == 'unavailable', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.reason = try container.decode(String.self, forKey: .reason)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("unavailable"),
-            "reason": .string(self.reason),
-        ])
-    }
 }
 
-public struct UIKitCreationStack: Codable, Equatable, Sendable {
+public struct UIKitCreationStack: Equatable, Sendable {
     public let kind: String
     public let resolution: String
     public let addresses: [String]
@@ -2163,46 +835,9 @@ public struct UIKitCreationStack: Codable, Equatable, Sendable {
         self.resolution = "live"
         self.addresses = addresses
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case resolution
-        case addresses
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "uiKitStack" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected UIKitCreationStack.kind == 'uiKitStack', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        let decoded_resolution = try container.decode(String.self, forKey: .resolution)
-        guard decoded_resolution == "live" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .resolution,
-                in: container,
-                debugDescription: "Expected UIKitCreationStack.resolution == 'live', got '\(decoded_resolution)'"
-            )
-        }
-        self.resolution = decoded_resolution
-        self.addresses = try container.decode([String].self, forKey: .addresses)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("uiKitStack"),
-            "resolution": .string("live"),
-            "addresses": .array(self.addresses.map { item in .string(item) }),
-        ])
-    }
 }
 
-public enum UiLocateResult: Codable, Equatable, Sendable {
+public enum UiLocateResult: Equatable, Sendable {
     case compose(ComposeLocation)
     case xml(XmlLocation)
     case xmlSource(XmlSourceLocation)
@@ -2211,84 +846,9 @@ public enum UiLocateResult: Codable, Equatable, Sendable {
     case interfaceBuilder(InterfaceBuilderLocation)
     case unavailable(LocationUnavailable)
     case uiKitStack(UIKitCreationStack)
-
-    private enum DiscriminatorKeys: String, CodingKey {
-        case kind
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: DiscriminatorKeys.self)
-        let tag = try container.decode(String.self, forKey: .kind)
-        switch tag {
-        case "compose":
-            self = .compose(try ComposeLocation(from: decoder))
-        case "xml":
-            self = .xml(try XmlLocation(from: decoder))
-        case "xmlSource":
-            self = .xmlSource(try XmlSourceLocation(from: decoder))
-        case "swiftUI":
-            self = .swiftUI(try SwiftUILocation(from: decoder))
-        case "flutter":
-            self = .flutter(try FlutterLocation(from: decoder))
-        case "interfaceBuilder":
-            self = .interfaceBuilder(try InterfaceBuilderLocation(from: decoder))
-        case "unavailable":
-            self = .unavailable(try LocationUnavailable(from: decoder))
-        case "uiKitStack":
-            self = .uiKitStack(try UIKitCreationStack(from: decoder))
-        default:
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Unknown UiLocateResult.kind: \(tag)"
-            )
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        switch self {
-        case .compose(let value):
-            try value.encode(to: encoder)
-        case .xml(let value):
-            try value.encode(to: encoder)
-        case .xmlSource(let value):
-            try value.encode(to: encoder)
-        case .swiftUI(let value):
-            try value.encode(to: encoder)
-        case .flutter(let value):
-            try value.encode(to: encoder)
-        case .interfaceBuilder(let value):
-            try value.encode(to: encoder)
-        case .unavailable(let value):
-            try value.encode(to: encoder)
-        case .uiKitStack(let value):
-            try value.encode(to: encoder)
-        }
-    }
-
-    internal var jsonValue: JsonValue {
-        switch self {
-        case .compose(let value):
-            return value.jsonValue
-        case .xml(let value):
-            return value.jsonValue
-        case .xmlSource(let value):
-            return value.jsonValue
-        case .swiftUI(let value):
-            return value.jsonValue
-        case .flutter(let value):
-            return value.jsonValue
-        case .interfaceBuilder(let value):
-            return value.jsonValue
-        case .unavailable(let value):
-            return value.jsonValue
-        case .uiKitStack(let value):
-            return value.jsonValue
-        }
-    }
 }
 
-public enum NodeActionKind: String, Codable, Equatable, Sendable, CaseIterable {
+public enum NodeActionKind: String, Equatable, Sendable, CaseIterable {
     case click
     case doubleClick
     case longClick
@@ -2303,36 +863,28 @@ public enum NodeActionKind: String, Codable, Equatable, Sendable, CaseIterable {
     case expand
     case collapse
     case dismiss
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public enum OffscreenDirection: String, Codable, Equatable, Sendable, CaseIterable {
+public enum OffscreenDirection: String, Equatable, Sendable, CaseIterable {
     case above
     case below
     case left
     case right
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public enum SwipeDirection: String, Codable, Equatable, Sendable, CaseIterable {
+public enum SwipeDirection: String, Equatable, Sendable, CaseIterable {
     case up
     case down
     case left
     case right
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public enum DragAxis: String, Codable, Equatable, Sendable, CaseIterable {
+public enum DragAxis: String, Equatable, Sendable, CaseIterable {
     case horizontal
     case vertical
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public struct LongClickActionParams: Codable, Equatable, Sendable {
+public struct LongClickActionParams: Equatable, Sendable {
     public let minimumDurationMs: Double?
 
     public init(
@@ -2340,24 +892,9 @@ public struct LongClickActionParams: Codable, Equatable, Sendable {
     ) {
         self.minimumDurationMs = minimumDurationMs
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let value = self.minimumDurationMs { fields["minimumDurationMs"] = .double(value) }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.byte(0x7B)
-        if let value = self.minimumDurationMs {
-            writer.raw(#""minimumDurationMs":"#)
-            try writer.double(value)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public struct DragActionParams: Codable, Equatable, Sendable {
+public struct DragActionParams: Equatable, Sendable {
     public let axis: DragAxis?
     public let minimumDistance: Double?
 
@@ -2368,32 +905,9 @@ public struct DragActionParams: Codable, Equatable, Sendable {
         self.axis = axis
         self.minimumDistance = minimumDistance
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let value = self.axis { fields["axis"] = value.jsonValue }
-        if let value = self.minimumDistance { fields["minimumDistance"] = .double(value) }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.byte(0x7B)
-        var first = true
-        if let value = self.axis {
-            first = false
-            writer.raw(#""axis":"#)
-            writer.string(value.rawValue)
-        }
-        if let value = self.minimumDistance {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""minimumDistance":"#)
-            try writer.double(value)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public struct LongPressDragActionParams: Codable, Equatable, Sendable {
+public struct LongPressDragActionParams: Equatable, Sendable {
     public let minimumDurationMs: Double?
     public let minimumDistance: Double?
 
@@ -2404,32 +918,9 @@ public struct LongPressDragActionParams: Codable, Equatable, Sendable {
         self.minimumDurationMs = minimumDurationMs
         self.minimumDistance = minimumDistance
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let value = self.minimumDurationMs { fields["minimumDurationMs"] = .double(value) }
-        if let value = self.minimumDistance { fields["minimumDistance"] = .double(value) }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.byte(0x7B)
-        var first = true
-        if let value = self.minimumDurationMs {
-            first = false
-            writer.raw(#""minimumDurationMs":"#)
-            try writer.double(value)
-        }
-        if let value = self.minimumDistance {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""minimumDistance":"#)
-            try writer.double(value)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public struct SwipeActionParams: Codable, Equatable, Sendable {
+public struct SwipeActionParams: Equatable, Sendable {
     public let direction: SwipeDirection?
 
     public init(
@@ -2437,24 +928,9 @@ public struct SwipeActionParams: Codable, Equatable, Sendable {
     ) {
         self.direction = direction
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let value = self.direction { fields["direction"] = value.jsonValue }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.byte(0x7B)
-        if let value = self.direction {
-            writer.raw(#""direction":"#)
-            writer.string(value.rawValue)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public struct ActionParams: Codable, Equatable, Sendable {
+public struct ActionParams: Equatable, Sendable {
     public let longClick: LongClickActionParams?
     public let drag: DragActionParams?
     public let longPressDrag: LongPressDragActionParams?
@@ -2471,46 +947,9 @@ public struct ActionParams: Codable, Equatable, Sendable {
         self.longPressDrag = longPressDrag
         self.swipe = swipe
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let value = self.longClick { fields["longClick"] = value.jsonValue }
-        if let value = self.drag { fields["drag"] = value.jsonValue }
-        if let value = self.longPressDrag { fields["longPressDrag"] = value.jsonValue }
-        if let value = self.swipe { fields["swipe"] = value.jsonValue }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.byte(0x7B)
-        var first = true
-        if let value = self.longClick {
-            first = false
-            writer.raw(#""longClick":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.drag {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""drag":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.longPressDrag {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""longPressDrag":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.swipe {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""swipe":"#)
-            try value.writeJson(to: &writer)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public struct NodeState: Codable, Equatable, Sendable {
+public struct NodeState: Equatable, Sendable {
     public let enabled: Bool
     public let checked: Bool?
     public let selected: Bool?
@@ -2530,77 +969,17 @@ public struct NodeState: Codable, Equatable, Sendable {
         self.focused = focused
         self.scrollable = scrollable
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["enabled"] = .bool(self.enabled)
-        if let value = self.checked { fields["checked"] = .bool(value) }
-        if let value = self.selected { fields["selected"] = .bool(value) }
-        if let value = self.focused { fields["focused"] = .bool(value) }
-        if let value = self.scrollable { fields["scrollable"] = .bool(value) }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"enabled":"#)
-        writer.bool(self.enabled)
-        if let value = self.checked {
-            writer.raw(#","checked":"#)
-            writer.bool(value)
-        }
-        if let value = self.selected {
-            writer.raw(#","selected":"#)
-            writer.bool(value)
-        }
-        if let value = self.focused {
-            writer.raw(#","focused":"#)
-            writer.bool(value)
-        }
-        if let value = self.scrollable {
-            writer.raw(#","scrollable":"#)
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public struct NodeVisibilityHidden: Codable, Equatable, Sendable {
+public struct NodeVisibilityHidden: Equatable, Sendable {
     public let kind: String
 
     public init() {
         self.kind = "hidden"
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "hidden" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected NodeVisibilityHidden.kind == 'hidden', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("hidden"),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"hidden""#)
-        writer.byte(0x7D)
-    }
 }
 
-public struct NodeVisibilityOffscreen: Codable, Equatable, Sendable {
+public struct NodeVisibilityOffscreen: Equatable, Sendable {
     public let kind: String
     public let direction: OffscreenDirection?
 
@@ -2610,44 +989,9 @@ public struct NodeVisibilityOffscreen: Codable, Equatable, Sendable {
         self.kind = "offscreen"
         self.direction = direction
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case direction
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "offscreen" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected NodeVisibilityOffscreen.kind == 'offscreen', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.direction = try container.decodeIfPresent(OffscreenDirection.self, forKey: .direction)
-    }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["kind"] = .string("offscreen")
-        if let value = self.direction { fields["direction"] = value.jsonValue }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"offscreen""#)
-        if let value = self.direction {
-            writer.raw(#","direction":"#)
-            writer.string(value.rawValue)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public struct NodeVisibilityBlocked: Codable, Equatable, Sendable {
+public struct NodeVisibilityBlocked: Equatable, Sendable {
     public let kind: String
     public let byId: Int
     public let byName: String
@@ -2663,116 +1007,15 @@ public struct NodeVisibilityBlocked: Codable, Equatable, Sendable {
         self.byName = byName
         self.inferred = inferred
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case byId
-        case byName
-        case inferred
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "blocked" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected NodeVisibilityBlocked.kind == 'blocked', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.byId = try container.decode(Int.self, forKey: .byId)
-        self.byName = try container.decode(String.self, forKey: .byName)
-        self.inferred = try container.decodeIfPresent(Bool.self, forKey: .inferred)
-    }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["kind"] = .string("blocked")
-        fields["byId"] = .int(Int64(self.byId))
-        fields["byName"] = .string(self.byName)
-        if let value = self.inferred { fields["inferred"] = .bool(value) }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"blocked""#)
-        writer.raw(#","byId":"#)
-        writer.int(self.byId)
-        writer.raw(#","byName":"#)
-        writer.string(self.byName)
-        if let value = self.inferred {
-            writer.raw(#","inferred":"#)
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public enum NodeVisibility: Codable, Equatable, Sendable {
+public enum NodeVisibility: Equatable, Sendable {
     case hidden(NodeVisibilityHidden)
     case offscreen(NodeVisibilityOffscreen)
     case blocked(NodeVisibilityBlocked)
-
-    private enum DiscriminatorKeys: String, CodingKey {
-        case kind
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: DiscriminatorKeys.self)
-        let tag = try container.decode(String.self, forKey: .kind)
-        switch tag {
-        case "hidden":
-            self = .hidden(try NodeVisibilityHidden(from: decoder))
-        case "offscreen":
-            self = .offscreen(try NodeVisibilityOffscreen(from: decoder))
-        case "blocked":
-            self = .blocked(try NodeVisibilityBlocked(from: decoder))
-        default:
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Unknown NodeVisibility.kind: \(tag)"
-            )
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        switch self {
-        case .hidden(let value):
-            try value.encode(to: encoder)
-        case .offscreen(let value):
-            try value.encode(to: encoder)
-        case .blocked(let value):
-            try value.encode(to: encoder)
-        }
-    }
-
-    internal var jsonValue: JsonValue {
-        switch self {
-        case .hidden(let value):
-            return value.jsonValue
-        case .offscreen(let value):
-            return value.jsonValue
-        case .blocked(let value):
-            return value.jsonValue
-        }
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        switch self {
-        case .hidden(let value):
-            try value.writeJson(to: &writer)
-        case .offscreen(let value):
-            try value.writeJson(to: &writer)
-        case .blocked(let value):
-            try value.writeJson(to: &writer)
-        }
-    }
 }
 
-public struct HitPathM: Codable, Equatable, Sendable {
+public struct HitPathM: Equatable, Sendable {
     public let verb: String
     public let coords: [Double]
 
@@ -2782,47 +1025,9 @@ public struct HitPathM: Codable, Equatable, Sendable {
         self.verb = "M"
         self.coords = coords
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case verb
-        case coords
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_verb = try container.decode(String.self, forKey: .verb)
-        guard decoded_verb == "M" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .verb,
-                in: container,
-                debugDescription: "Expected HitPathM.verb == 'M', got '\(decoded_verb)'"
-            )
-        }
-        self.verb = decoded_verb
-        self.coords = try container.decode([Double].self, forKey: .coords)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "verb": .string("M"),
-            "coords": .array(self.coords.map { item in .double(item) }),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"verb":"M""#)
-        writer.raw(#","coords":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.coords.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writer.double(item)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
 }
 
-public struct HitPathL: Codable, Equatable, Sendable {
+public struct HitPathL: Equatable, Sendable {
     public let verb: String
     public let coords: [Double]
 
@@ -2832,47 +1037,9 @@ public struct HitPathL: Codable, Equatable, Sendable {
         self.verb = "L"
         self.coords = coords
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case verb
-        case coords
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_verb = try container.decode(String.self, forKey: .verb)
-        guard decoded_verb == "L" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .verb,
-                in: container,
-                debugDescription: "Expected HitPathL.verb == 'L', got '\(decoded_verb)'"
-            )
-        }
-        self.verb = decoded_verb
-        self.coords = try container.decode([Double].self, forKey: .coords)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "verb": .string("L"),
-            "coords": .array(self.coords.map { item in .double(item) }),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"verb":"L""#)
-        writer.raw(#","coords":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.coords.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writer.double(item)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
 }
 
-public struct HitPathQ: Codable, Equatable, Sendable {
+public struct HitPathQ: Equatable, Sendable {
     public let verb: String
     public let coords: [Double]
 
@@ -2882,47 +1049,9 @@ public struct HitPathQ: Codable, Equatable, Sendable {
         self.verb = "Q"
         self.coords = coords
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case verb
-        case coords
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_verb = try container.decode(String.self, forKey: .verb)
-        guard decoded_verb == "Q" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .verb,
-                in: container,
-                debugDescription: "Expected HitPathQ.verb == 'Q', got '\(decoded_verb)'"
-            )
-        }
-        self.verb = decoded_verb
-        self.coords = try container.decode([Double].self, forKey: .coords)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "verb": .string("Q"),
-            "coords": .array(self.coords.map { item in .double(item) }),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"verb":"Q""#)
-        writer.raw(#","coords":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.coords.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writer.double(item)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
 }
 
-public struct HitPathC: Codable, Equatable, Sendable {
+public struct HitPathC: Equatable, Sendable {
     public let verb: String
     public let coords: [Double]
 
@@ -2932,47 +1061,9 @@ public struct HitPathC: Codable, Equatable, Sendable {
         self.verb = "C"
         self.coords = coords
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case verb
-        case coords
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_verb = try container.decode(String.self, forKey: .verb)
-        guard decoded_verb == "C" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .verb,
-                in: container,
-                debugDescription: "Expected HitPathC.verb == 'C', got '\(decoded_verb)'"
-            )
-        }
-        self.verb = decoded_verb
-        self.coords = try container.decode([Double].self, forKey: .coords)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "verb": .string("C"),
-            "coords": .array(self.coords.map { item in .double(item) }),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"verb":"C""#)
-        writer.raw(#","coords":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.coords.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writer.double(item)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
 }
 
-public struct HitPathZ: Codable, Equatable, Sendable {
+public struct HitPathZ: Equatable, Sendable {
     public let verb: String
     public let coords: [Double]
 
@@ -2982,127 +1073,17 @@ public struct HitPathZ: Codable, Equatable, Sendable {
         self.verb = "Z"
         self.coords = coords
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case verb
-        case coords
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_verb = try container.decode(String.self, forKey: .verb)
-        guard decoded_verb == "Z" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .verb,
-                in: container,
-                debugDescription: "Expected HitPathZ.verb == 'Z', got '\(decoded_verb)'"
-            )
-        }
-        self.verb = decoded_verb
-        self.coords = try container.decode([Double].self, forKey: .coords)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "verb": .string("Z"),
-            "coords": .array(self.coords.map { item in .double(item) }),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"verb":"Z""#)
-        writer.raw(#","coords":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.coords.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writer.double(item)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
 }
 
-public enum HitPathElement: Codable, Equatable, Sendable {
+public enum HitPathElement: Equatable, Sendable {
     case m(HitPathM)
     case l(HitPathL)
     case q(HitPathQ)
     case c(HitPathC)
     case z(HitPathZ)
-
-    private enum DiscriminatorKeys: String, CodingKey {
-        case verb
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: DiscriminatorKeys.self)
-        let tag = try container.decode(String.self, forKey: .verb)
-        switch tag {
-        case "M":
-            self = .m(try HitPathM(from: decoder))
-        case "L":
-            self = .l(try HitPathL(from: decoder))
-        case "Q":
-            self = .q(try HitPathQ(from: decoder))
-        case "C":
-            self = .c(try HitPathC(from: decoder))
-        case "Z":
-            self = .z(try HitPathZ(from: decoder))
-        default:
-            throw DecodingError.dataCorruptedError(
-                forKey: .verb,
-                in: container,
-                debugDescription: "Unknown HitPathElement.verb: \(tag)"
-            )
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        switch self {
-        case .m(let value):
-            try value.encode(to: encoder)
-        case .l(let value):
-            try value.encode(to: encoder)
-        case .q(let value):
-            try value.encode(to: encoder)
-        case .c(let value):
-            try value.encode(to: encoder)
-        case .z(let value):
-            try value.encode(to: encoder)
-        }
-    }
-
-    internal var jsonValue: JsonValue {
-        switch self {
-        case .m(let value):
-            return value.jsonValue
-        case .l(let value):
-            return value.jsonValue
-        case .q(let value):
-            return value.jsonValue
-        case .c(let value):
-            return value.jsonValue
-        case .z(let value):
-            return value.jsonValue
-        }
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        switch self {
-        case .m(let value):
-            try value.writeJson(to: &writer)
-        case .l(let value):
-            try value.writeJson(to: &writer)
-        case .q(let value):
-            try value.writeJson(to: &writer)
-        case .c(let value):
-            try value.writeJson(to: &writer)
-        case .z(let value):
-            try value.writeJson(to: &writer)
-        }
-    }
 }
 
-public struct HitPath: Codable, Equatable, Sendable {
+public struct HitPath: Equatable, Sendable {
     public let clip: Rect
     public let evenOdd: Bool
     public let elements: [HitPathElement]
@@ -3116,32 +1097,9 @@ public struct HitPath: Codable, Equatable, Sendable {
         self.evenOdd = evenOdd
         self.elements = elements
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "clip": self.clip.jsonValue,
-            "evenOdd": .bool(self.evenOdd),
-            "elements": .array(self.elements.map { item in item.jsonValue }),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"clip":"#)
-        try self.clip.writeJson(to: &writer)
-        writer.raw(#","evenOdd":"#)
-        writer.bool(self.evenOdd)
-        writer.raw(#","elements":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.elements.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try item.writeJson(to: &writer)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
 }
 
-public struct TouchGeometry: Codable, Equatable, Sendable {
+public struct TouchGeometry: Equatable, Sendable {
     public let clip: Rect?
     public let blockerIds: [Int]?
     public let clipsChildren: Bool?
@@ -3155,44 +1113,9 @@ public struct TouchGeometry: Codable, Equatable, Sendable {
         self.blockerIds = blockerIds
         self.clipsChildren = clipsChildren
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let value = self.clip { fields["clip"] = value.jsonValue }
-        if let value = self.blockerIds { fields["blockerIds"] = .array(value.map { item in .int(Int64(item)) }) }
-        if let value = self.clipsChildren { fields["clipsChildren"] = .bool(value) }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.byte(0x7B)
-        var first = true
-        if let value = self.clip {
-            first = false
-            writer.raw(#""clip":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.blockerIds {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""blockerIds":"#)
-            writer.byte(0x5B)
-            for (i, item) in value.enumerated() {
-                if i > 0 { writer.byte(0x2C) }
-                writer.int(item)
-            }
-            writer.byte(0x5D)
-        }
-        if let value = self.clipsChildren {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""clipsChildren":"#)
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public struct TouchWindow: Codable, Equatable, Sendable {
+public struct TouchWindow: Equatable, Sendable {
     public let displayId: Int
     public let touchable: Bool
 
@@ -3203,24 +1126,9 @@ public struct TouchWindow: Codable, Equatable, Sendable {
         self.displayId = displayId
         self.touchable = touchable
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "displayId": .int(Int64(self.displayId)),
-            "touchable": .bool(self.touchable),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"displayId":"#)
-        writer.int(self.displayId)
-        writer.raw(#","touchable":"#)
-        writer.bool(self.touchable)
-        writer.byte(0x7D)
-    }
 }
 
-public struct FlutterNodeInfo: Codable, Equatable, Sendable {
+public struct FlutterNodeInfo: Equatable, Sendable {
     public var local: Bool?
     public var platformViewId: Int64?
     public var noBox: Bool?
@@ -3237,46 +1145,9 @@ public struct FlutterNodeInfo: Codable, Equatable, Sendable {
         self.noBox = noBox
         self.clipRect = clipRect
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let value = self.local { fields["local"] = .bool(value) }
-        if let value = self.platformViewId { fields["platformViewId"] = .int(value) }
-        if let value = self.noBox { fields["noBox"] = .bool(value) }
-        if let value = self.clipRect { fields["clipRect"] = value.jsonValue }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.byte(0x7B)
-        var first = true
-        if let value = self.local {
-            first = false
-            writer.raw(#""local":"#)
-            writer.bool(value)
-        }
-        if let value = self.platformViewId {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""platformViewId":"#)
-            writer.int64(value)
-        }
-        if let value = self.noBox {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""noBox":"#)
-            writer.bool(value)
-        }
-        if let value = self.clipRect {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""clipRect":"#)
-            try value.writeJson(to: &writer)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public struct IosNodeInfo: Codable, Equatable, Sendable {
+public struct IosNodeInfo: Equatable, Sendable {
     public var windowLevel: Double?
     public var sceneId: String?
     public var geometry: String?
@@ -3320,109 +1191,9 @@ public struct IosNodeInfo: Codable, Equatable, Sendable {
         self.allowsHitTesting = allowsHitTesting
         self.placeholder = placeholder
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let value = self.windowLevel { fields["windowLevel"] = .double(value) }
-        if let value = self.sceneId { fields["sceneId"] = .string(value) }
-        if let value = self.geometry { fields["geometry"] = .string(value) }
-        if let value = self.enabledSource { fields["enabledSource"] = .string(value) }
-        if let value = self.actionSource { fields["actionSource"] = .string(value) }
-        if let value = self.textSource { fields["textSource"] = .string(value) }
-        if let value = self.mountCandidates { fields["mountCandidates"] = .int(Int64(value)) }
-        if let value = self.mountSource { fields["mountSource"] = .string(value) }
-        if let value = self.stackIndex { fields["stackIndex"] = .int(Int64(value)) }
-        if let value = self.zIndex { fields["zIndex"] = .double(value) }
-        if let value = self.paintOrder { fields["paintOrder"] = .string(value) }
-        if let value = self.allowsHitTesting { fields["allowsHitTesting"] = .bool(value) }
-        if let value = self.placeholder { fields["placeholder"] = .bool(value) }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.byte(0x7B)
-        var first = true
-        if let value = self.windowLevel {
-            first = false
-            writer.raw(#""windowLevel":"#)
-            try writer.double(value)
-        }
-        if let value = self.sceneId {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""sceneId":"#)
-            writer.string(value)
-        }
-        if let value = self.geometry {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""geometry":"#)
-            writer.string(value)
-        }
-        if let value = self.enabledSource {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""enabledSource":"#)
-            writer.string(value)
-        }
-        if let value = self.actionSource {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""actionSource":"#)
-            writer.string(value)
-        }
-        if let value = self.textSource {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""textSource":"#)
-            writer.string(value)
-        }
-        if let value = self.mountCandidates {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""mountCandidates":"#)
-            writer.int(value)
-        }
-        if let value = self.mountSource {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""mountSource":"#)
-            writer.string(value)
-        }
-        if let value = self.stackIndex {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""stackIndex":"#)
-            writer.int(value)
-        }
-        if let value = self.zIndex {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""zIndex":"#)
-            try writer.double(value)
-        }
-        if let value = self.paintOrder {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""paintOrder":"#)
-            writer.string(value)
-        }
-        if let value = self.allowsHitTesting {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""allowsHitTesting":"#)
-            writer.bool(value)
-        }
-        if let value = self.placeholder {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""placeholder":"#)
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
 }
 
-public struct GestureTap: Codable, Equatable, Sendable {
+public struct GestureTap: Equatable, Sendable {
     public let kind: String
     public let count: Int
 
@@ -3432,42 +1203,9 @@ public struct GestureTap: Codable, Equatable, Sendable {
         self.kind = "tap"
         self.count = count
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case count
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "tap" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected GestureTap.kind == 'tap', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.count = try container.decode(Int.self, forKey: .count)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("tap"),
-            "count": .int(Int64(self.count)),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"tap""#)
-        writer.raw(#","count":"#)
-        writer.int(self.count)
-        writer.byte(0x7D)
-    }
 }
 
-public struct GestureLongPress: Codable, Equatable, Sendable {
+public struct GestureLongPress: Equatable, Sendable {
     public let kind: String
     public let seconds: Double
     public let maximumDistance: Double
@@ -3480,47 +1218,9 @@ public struct GestureLongPress: Codable, Equatable, Sendable {
         self.seconds = seconds
         self.maximumDistance = maximumDistance
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case seconds
-        case maximumDistance
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "longPress" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected GestureLongPress.kind == 'longPress', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.seconds = try container.decode(Double.self, forKey: .seconds)
-        self.maximumDistance = try container.decode(Double.self, forKey: .maximumDistance)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("longPress"),
-            "seconds": .double(self.seconds),
-            "maximumDistance": .double(self.maximumDistance),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"longPress""#)
-        writer.raw(#","seconds":"#)
-        try writer.double(self.seconds)
-        writer.raw(#","maximumDistance":"#)
-        try writer.double(self.maximumDistance)
-        writer.byte(0x7D)
-    }
 }
 
-public struct GestureDrag: Codable, Equatable, Sendable {
+public struct GestureDrag: Equatable, Sendable {
     public let kind: String
     public let minimumDistance: Double
 
@@ -3530,42 +1230,9 @@ public struct GestureDrag: Codable, Equatable, Sendable {
         self.kind = "drag"
         self.minimumDistance = minimumDistance
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case minimumDistance
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "drag" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected GestureDrag.kind == 'drag', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.minimumDistance = try container.decode(Double.self, forKey: .minimumDistance)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("drag"),
-            "minimumDistance": .double(self.minimumDistance),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"drag""#)
-        writer.raw(#","minimumDistance":"#)
-        try writer.double(self.minimumDistance)
-        writer.byte(0x7D)
-    }
 }
 
-public struct GestureExclusive: Codable, Equatable, Sendable {
+public struct GestureExclusive: Equatable, Sendable {
     public let kind: String
     public let children: [GestureTree]
 
@@ -3575,47 +1242,9 @@ public struct GestureExclusive: Codable, Equatable, Sendable {
         self.kind = "exclusive"
         self.children = children
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case children
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "exclusive" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected GestureExclusive.kind == 'exclusive', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.children = try container.decode([GestureTree].self, forKey: .children)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("exclusive"),
-            "children": .array(self.children.map { item in item.jsonValue }),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"exclusive""#)
-        writer.raw(#","children":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.children.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try item.writeJson(to: &writer)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
 }
 
-public struct GestureSequence: Codable, Equatable, Sendable {
+public struct GestureSequence: Equatable, Sendable {
     public let kind: String
     public let children: [GestureTree]
 
@@ -3625,47 +1254,9 @@ public struct GestureSequence: Codable, Equatable, Sendable {
         self.kind = "sequence"
         self.children = children
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case children
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "sequence" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected GestureSequence.kind == 'sequence', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.children = try container.decode([GestureTree].self, forKey: .children)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("sequence"),
-            "children": .array(self.children.map { item in item.jsonValue }),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"sequence""#)
-        writer.raw(#","children":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.children.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try item.writeJson(to: &writer)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
 }
 
-public struct GestureSimultaneous: Codable, Equatable, Sendable {
+public struct GestureSimultaneous: Equatable, Sendable {
     public let kind: String
     public let children: [GestureTree]
 
@@ -3675,47 +1266,9 @@ public struct GestureSimultaneous: Codable, Equatable, Sendable {
         self.kind = "simultaneous"
         self.children = children
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case children
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "simultaneous" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected GestureSimultaneous.kind == 'simultaneous', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.children = try container.decode([GestureTree].self, forKey: .children)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("simultaneous"),
-            "children": .array(self.children.map { item in item.jsonValue }),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"simultaneous""#)
-        writer.raw(#","children":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.children.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try item.writeJson(to: &writer)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
 }
 
-public struct GesturePinch: Codable, Equatable, Sendable {
+public struct GesturePinch: Equatable, Sendable {
     public let kind: String
     public let minimumScaleDelta: Double
 
@@ -3725,42 +1278,9 @@ public struct GesturePinch: Codable, Equatable, Sendable {
         self.kind = "pinch"
         self.minimumScaleDelta = minimumScaleDelta
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case minimumScaleDelta
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "pinch" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected GesturePinch.kind == 'pinch', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.minimumScaleDelta = try container.decode(Double.self, forKey: .minimumScaleDelta)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("pinch"),
-            "minimumScaleDelta": .double(self.minimumScaleDelta),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"pinch""#)
-        writer.raw(#","minimumScaleDelta":"#)
-        try writer.double(self.minimumScaleDelta)
-        writer.byte(0x7D)
-    }
 }
 
-public struct GestureRotate: Codable, Equatable, Sendable {
+public struct GestureRotate: Equatable, Sendable {
     public let kind: String
     public let minimumAngleDelta: Double
 
@@ -3770,114 +1290,25 @@ public struct GestureRotate: Codable, Equatable, Sendable {
         self.kind = "rotate"
         self.minimumAngleDelta = minimumAngleDelta
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case minimumAngleDelta
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "rotate" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected GestureRotate.kind == 'rotate', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-        self.minimumAngleDelta = try container.decode(Double.self, forKey: .minimumAngleDelta)
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("rotate"),
-            "minimumAngleDelta": .double(self.minimumAngleDelta),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"rotate""#)
-        writer.raw(#","minimumAngleDelta":"#)
-        try writer.double(self.minimumAngleDelta)
-        writer.byte(0x7D)
-    }
 }
 
-public struct GesturePhysicalButtonPress: Codable, Equatable, Sendable {
+public struct GesturePhysicalButtonPress: Equatable, Sendable {
     public let kind: String
 
     public init() {
         self.kind = "physicalButtonPress"
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "physicalButtonPress" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected GesturePhysicalButtonPress.kind == 'physicalButtonPress', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("physicalButtonPress"),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"physicalButtonPress""#)
-        writer.byte(0x7D)
-    }
 }
 
-public struct GestureUnknown: Codable, Equatable, Sendable {
+public struct GestureUnknown: Equatable, Sendable {
     public let kind: String
 
     public init() {
         self.kind = "unknown"
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        let decoded_kind = try container.decode(String.self, forKey: .kind)
-        guard decoded_kind == "unknown" else {
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Expected GestureUnknown.kind == 'unknown', got '\(decoded_kind)'"
-            )
-        }
-        self.kind = decoded_kind
-    }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "kind": .string("unknown"),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"kind":"unknown""#)
-        writer.byte(0x7D)
-    }
 }
 
-public enum GestureTree: Codable, Equatable, Sendable {
+public enum GestureTree: Equatable, Sendable {
     case tap(GestureTap)
     case longPress(GestureLongPress)
     case drag(GestureDrag)
@@ -3888,130 +1319,16 @@ public enum GestureTree: Codable, Equatable, Sendable {
     case rotate(GestureRotate)
     case physicalButtonPress(GesturePhysicalButtonPress)
     case unknown(GestureUnknown)
-
-    private enum DiscriminatorKeys: String, CodingKey {
-        case kind
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: DiscriminatorKeys.self)
-        let tag = try container.decode(String.self, forKey: .kind)
-        switch tag {
-        case "tap":
-            self = .tap(try GestureTap(from: decoder))
-        case "longPress":
-            self = .longPress(try GestureLongPress(from: decoder))
-        case "drag":
-            self = .drag(try GestureDrag(from: decoder))
-        case "exclusive":
-            self = .exclusive(try GestureExclusive(from: decoder))
-        case "sequence":
-            self = .sequence(try GestureSequence(from: decoder))
-        case "simultaneous":
-            self = .simultaneous(try GestureSimultaneous(from: decoder))
-        case "pinch":
-            self = .pinch(try GesturePinch(from: decoder))
-        case "rotate":
-            self = .rotate(try GestureRotate(from: decoder))
-        case "physicalButtonPress":
-            self = .physicalButtonPress(try GesturePhysicalButtonPress(from: decoder))
-        case "unknown":
-            self = .unknown(try GestureUnknown(from: decoder))
-        default:
-            throw DecodingError.dataCorruptedError(
-                forKey: .kind,
-                in: container,
-                debugDescription: "Unknown GestureTree.kind: \(tag)"
-            )
-        }
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        switch self {
-        case .tap(let value):
-            try value.encode(to: encoder)
-        case .longPress(let value):
-            try value.encode(to: encoder)
-        case .drag(let value):
-            try value.encode(to: encoder)
-        case .exclusive(let value):
-            try value.encode(to: encoder)
-        case .sequence(let value):
-            try value.encode(to: encoder)
-        case .simultaneous(let value):
-            try value.encode(to: encoder)
-        case .pinch(let value):
-            try value.encode(to: encoder)
-        case .rotate(let value):
-            try value.encode(to: encoder)
-        case .physicalButtonPress(let value):
-            try value.encode(to: encoder)
-        case .unknown(let value):
-            try value.encode(to: encoder)
-        }
-    }
-
-    internal var jsonValue: JsonValue {
-        switch self {
-        case .tap(let value):
-            return value.jsonValue
-        case .longPress(let value):
-            return value.jsonValue
-        case .drag(let value):
-            return value.jsonValue
-        case .exclusive(let value):
-            return value.jsonValue
-        case .sequence(let value):
-            return value.jsonValue
-        case .simultaneous(let value):
-            return value.jsonValue
-        case .pinch(let value):
-            return value.jsonValue
-        case .rotate(let value):
-            return value.jsonValue
-        case .physicalButtonPress(let value):
-            return value.jsonValue
-        case .unknown(let value):
-            return value.jsonValue
-        }
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        switch self {
-        case .tap(let value):
-            try value.writeJson(to: &writer)
-        case .longPress(let value):
-            try value.writeJson(to: &writer)
-        case .drag(let value):
-            try value.writeJson(to: &writer)
-        case .exclusive(let value):
-            try value.writeJson(to: &writer)
-        case .sequence(let value):
-            try value.writeJson(to: &writer)
-        case .simultaneous(let value):
-            try value.writeJson(to: &writer)
-        case .pinch(let value):
-            try value.writeJson(to: &writer)
-        case .rotate(let value):
-            try value.writeJson(to: &writer)
-        case .physicalButtonPress(let value):
-            try value.writeJson(to: &writer)
-        case .unknown(let value):
-            try value.writeJson(to: &writer)
-        }
-    }
 }
 
-public enum GesturePriority: String, Codable, Equatable, Sendable, CaseIterable {
+public enum GesturePriority: String, Equatable, Sendable, CaseIterable {
     case `default`
     case high
     case simultaneous
     case unknown
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public struct GestureBinding: Codable, Equatable, Sendable {
+public struct GestureBinding: Equatable, Sendable {
     public let priority: GesturePriority
     public let mask: Int64?
     public let tree: GestureTree
@@ -4025,44 +1342,20 @@ public struct GestureBinding: Codable, Equatable, Sendable {
         self.mask = mask
         self.tree = tree
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["priority"] = self.priority.jsonValue
-        if let value = self.mask { fields["mask"] = .int(value) }
-        fields["tree"] = self.tree.jsonValue
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"priority":"#)
-        writer.string(self.priority.rawValue)
-        if let value = self.mask {
-            writer.raw(#","mask":"#)
-            writer.int64(value)
-        }
-        writer.raw(#","tree":"#)
-        try self.tree.writeJson(to: &writer)
-        writer.byte(0x7D)
-    }
 }
 
-public enum OcclusionCoverage: String, Codable, Equatable, Sendable, CaseIterable {
+public enum OcclusionCoverage: String, Equatable, Sendable, CaseIterable {
     case partial
     case full
     case path
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public enum OcclusionSource: String, Codable, Equatable, Sendable, CaseIterable {
+public enum OcclusionSource: String, Equatable, Sendable, CaseIterable {
     case windowHitTest
     case swiftuiStack
-
-    internal var jsonValue: JsonValue { .string(rawValue) }
 }
 
-public struct OcclusionBlocker: Codable, Equatable, Sendable {
+public struct OcclusionBlocker: Equatable, Sendable {
     public let byId: Int
     public let byName: String
     public let cells: [Rect]?
@@ -4082,40 +1375,9 @@ public struct OcclusionBlocker: Codable, Equatable, Sendable {
         self.source = source
         self.inferred = inferred
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["byId"] = .int(Int64(self.byId))
-        fields["byName"] = .string(self.byName)
-        if let value = self.cells { fields["cells"] = .array(value.map { item in item.jsonValue }) }
-        fields["source"] = self.source.jsonValue
-        fields["inferred"] = .bool(self.inferred)
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"byId":"#)
-        writer.int(self.byId)
-        writer.raw(#","byName":"#)
-        writer.string(self.byName)
-        if let value = self.cells {
-            writer.raw(#","cells":"#)
-            writer.byte(0x5B)
-            for (i, item) in value.enumerated() {
-                if i > 0 { writer.byte(0x2C) }
-                try item.writeJson(to: &writer)
-            }
-            writer.byte(0x5D)
-        }
-        writer.raw(#","source":"#)
-        writer.string(self.source.rawValue)
-        writer.raw(#","inferred":"#)
-        writer.bool(self.inferred)
-        writer.byte(0x7D)
-    }
 }
 
-public struct OcclusionEvidence: Codable, Equatable, Sendable {
+public struct OcclusionEvidence: Equatable, Sendable {
     public let coverage: OcclusionCoverage
     public let tested: Rect
     public let remaining: [Rect]
@@ -4132,40 +1394,9 @@ public struct OcclusionEvidence: Codable, Equatable, Sendable {
         self.remaining = remaining
         self.blockers = blockers
     }
-
-    internal var jsonValue: JsonValue {
-        .object([
-            "coverage": self.coverage.jsonValue,
-            "tested": self.tested.jsonValue,
-            "remaining": .array(self.remaining.map { item in item.jsonValue }),
-            "blockers": .array(self.blockers.map { item in item.jsonValue }),
-        ])
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"coverage":"#)
-        writer.string(self.coverage.rawValue)
-        writer.raw(#","tested":"#)
-        try self.tested.writeJson(to: &writer)
-        writer.raw(#","remaining":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.remaining.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try item.writeJson(to: &writer)
-        }
-        writer.byte(0x5D)
-        writer.raw(#","blockers":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.blockers.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try item.writeJson(to: &writer)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
 }
 
-public struct RawNode: Codable, Equatable, Sendable {
+public struct RawNode: Equatable, Sendable {
     public var id: Int
     public var className: String
     public var simpleName: String
@@ -4245,129 +1476,9 @@ public struct RawNode: Codable, Equatable, Sendable {
         self.ext = ext
         self.children = children
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["id"] = .int(Int64(self.id))
-        fields["className"] = .string(self.className)
-        fields["simpleName"] = .string(self.simpleName)
-        if let value = self.role { fields["role"] = .string(value) }
-        if let value = self.text { fields["text"] = .string(value) }
-        if let value = self.label { fields["label"] = .string(value) }
-        if let value = self.hint { fields["hint"] = .string(value) }
-        if let value = self.value { fields["value"] = .string(value) }
-        if let value = self.testId { fields["testId"] = .string(value) }
-        fields["bounds"] = self.bounds.jsonValue
-        fields["state"] = self.state.jsonValue
-        if let value = self.visibility { fields["visibility"] = value.jsonValue }
-        fields["actions"] = .array(self.actions.map { item in item.jsonValue })
-        fields["origin"] = .string(self.origin)
-        if let value = self.source { fields["source"] = .string(value) }
-        if let value = self.ios { fields["ios"] = value.jsonValue }
-        if let value = self.flutter { fields["flutter"] = value.jsonValue }
-        if let value = self.touch { fields["touch"] = value.jsonValue }
-        if let value = self.window { fields["window"] = value.jsonValue }
-        if let value = self.occlusion { fields["occlusion"] = value.jsonValue }
-        if let value = self.hitPath { fields["hitPath"] = value.jsonValue }
-        if let value = self.gesture { fields["gesture"] = value.jsonValue }
-        if let value = self.actionParams { fields["actionParams"] = value.jsonValue }
-        if let value = self.ext { fields["ext"] = value.jsonValue }
-        if let value = self.children { fields["children"] = .array(value.map { item in item.jsonValue }) }
-        return .object(fields)
-    }
-
-    internal func writeJsonHeader(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"id":"#)
-        writer.int(self.id)
-        writer.raw(#","className":"#)
-        writer.string(self.className)
-        writer.raw(#","simpleName":"#)
-        writer.string(self.simpleName)
-        if let value = self.role {
-            writer.raw(#","role":"#)
-            writer.string(value)
-        }
-        if let value = self.text {
-            writer.raw(#","text":"#)
-            writer.string(value)
-        }
-        if let value = self.label {
-            writer.raw(#","label":"#)
-            writer.string(value)
-        }
-        if let value = self.hint {
-            writer.raw(#","hint":"#)
-            writer.string(value)
-        }
-        if let value = self.value {
-            writer.raw(#","value":"#)
-            writer.string(value)
-        }
-        if let value = self.testId {
-            writer.raw(#","testId":"#)
-            writer.string(value)
-        }
-        writer.raw(#","bounds":"#)
-        try self.bounds.writeJson(to: &writer)
-        writer.raw(#","state":"#)
-        try self.state.writeJson(to: &writer)
-        if let value = self.visibility {
-            writer.raw(#","visibility":"#)
-            try value.writeJson(to: &writer)
-        }
-        writer.raw(#","actions":"#)
-        writer.byte(0x5B)
-        for (i, item) in self.actions.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            writer.string(item.rawValue)
-        }
-        writer.byte(0x5D)
-        writer.raw(#","origin":"#)
-        writer.string(self.origin)
-        if let value = self.source {
-            writer.raw(#","source":"#)
-            writer.string(value)
-        }
-        if let value = self.ios {
-            writer.raw(#","ios":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.flutter {
-            writer.raw(#","flutter":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.touch {
-            writer.raw(#","touch":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.window {
-            writer.raw(#","window":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.occlusion {
-            writer.raw(#","occlusion":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.hitPath {
-            writer.raw(#","hitPath":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.gesture {
-            writer.raw(#","gesture":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.actionParams {
-            writer.raw(#","actionParams":"#)
-            try value.writeJson(to: &writer)
-        }
-        if let value = self.ext {
-            writer.raw(#","ext":"#)
-            try value.writeJson(to: &writer)
-        }
-    }
 }
 
-public struct PageNode: Codable, Equatable, Sendable {
+public struct PageNode: Equatable, Sendable {
     public let id: Int
     public let className: String
     public let simpleName: String
@@ -4393,42 +1504,9 @@ public struct PageNode: Codable, Equatable, Sendable {
         self.isPresented = isPresented
         self.children = children
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["id"] = .int(Int64(self.id))
-        fields["className"] = .string(self.className)
-        fields["simpleName"] = .string(self.simpleName)
-        if let value = self.rootId { fields["rootId"] = .int(Int64(value)) }
-        if let value = self.isContainer { fields["isContainer"] = .bool(value) }
-        if let value = self.isPresented { fields["isPresented"] = .bool(value) }
-        if let value = self.children { fields["children"] = .array(value.map { item in item.jsonValue }) }
-        return .object(fields)
-    }
-
-    internal func writeJsonHeader(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"id":"#)
-        writer.int(self.id)
-        writer.raw(#","className":"#)
-        writer.string(self.className)
-        writer.raw(#","simpleName":"#)
-        writer.string(self.simpleName)
-        if let value = self.rootId {
-            writer.raw(#","rootId":"#)
-            writer.int(value)
-        }
-        if let value = self.isContainer {
-            writer.raw(#","isContainer":"#)
-            writer.bool(value)
-        }
-        if let value = self.isPresented {
-            writer.raw(#","isPresented":"#)
-            writer.bool(value)
-        }
-    }
 }
 
-public struct UiGetTreeParams: Codable, Equatable, Sendable {
+public struct UiGetTreeParams: Equatable, Sendable {
     public let includeHidden: Bool?
     public let afterInput: Bool?
     public let targetIds: [Int]?
@@ -4442,17 +1520,9 @@ public struct UiGetTreeParams: Codable, Equatable, Sendable {
         self.afterInput = afterInput
         self.targetIds = targetIds
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let value = self.includeHidden { fields["includeHidden"] = .bool(value) }
-        if let value = self.afterInput { fields["afterInput"] = .bool(value) }
-        if let value = self.targetIds { fields["targetIds"] = .array(value.map { item in .int(Int64(item)) }) }
-        return .object(fields)
-    }
 }
 
-public struct UiGetTreeResult: Codable, Equatable, Sendable {
+public struct UiGetTreeResult: Equatable, Sendable {
     public let screen: ScreenInfo
     public let maxLocalId: Int?
     public let roots: [RawNode]
@@ -4472,148 +1542,4 @@ public struct UiGetTreeResult: Codable, Equatable, Sendable {
         self.pages = pages
         self.truncated = truncated
     }
-
-    internal var jsonValue: JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["screen"] = self.screen.jsonValue
-        if let value = self.maxLocalId { fields["maxLocalId"] = .int(Int64(value)) }
-        fields["roots"] = .array(self.roots.map { item in item.jsonValue })
-        if let value = self.pages { fields["pages"] = .array(value.map { item in item.jsonValue }) }
-        if let value = self.truncated { fields["truncated"] = .bool(value) }
-        return .object(fields)
-    }
-
-    internal func writeJson(to writer: inout JsonStreamWriter) throws {
-        writer.raw(#"{"screen":"#)
-        try self.screen.writeJson(to: &writer)
-        if let value = self.maxLocalId {
-            writer.raw(#","maxLocalId":"#)
-            writer.int(value)
-        }
-        writer.raw(#","roots":"#)
-        try writer.writeForest(self.roots, children: \.children, childrenPrefix: #","children":["#) { writer, item in
-            try item.writeJsonHeader(to: &writer)
-        }
-        if let value = self.pages {
-            writer.raw(#","pages":"#)
-            try writer.writeForest(value, children: \.children, childrenPrefix: #","children":["#) { writer, item in
-                try item.writeJsonHeader(to: &writer)
-            }
-        }
-        if let value = self.truncated {
-            writer.raw(#","truncated":"#)
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
-}
-
-public extension UiLocateResult {
-    func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }
-}
-
-public extension UiGetTreeResult {
-    func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }
-}
-
-public extension IosEvalReleaseResult {
-    func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }
-}
-
-public extension IosEvalResolveResult {
-    func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }
-}
-
-public extension EvalValue {
-    func response(id: String) -> RpcSuccessResponse { RpcSuccessResponse(id: id, result: jsonValue) }
-}
-
-public extension SessionHelloParams {
-    var event: RpcEvent {
-        guard case .object(let fields) = jsonValue else { preconditionFailure("Expected event parameters") }
-        return RpcEvent(method: ProtocolMethods.sessionHello, params: fields)
-    }
-}
-
-public extension SessionForegroundParams {
-    var event: RpcEvent {
-        guard case .object(let fields) = jsonValue else { preconditionFailure("Expected event parameters") }
-        return RpcEvent(method: ProtocolMethods.sessionForeground, params: fields)
-    }
-}
-
-public extension SessionKeyboardParams {
-    var event: RpcEvent {
-        guard case .object(let fields) = jsonValue else { preconditionFailure("Expected event parameters") }
-        return RpcEvent(method: ProtocolMethods.sessionKeyboard, params: fields)
-    }
-}
-
-public extension PongParams {
-    var event: RpcEvent {
-        guard case .object(let fields) = jsonValue else { preconditionFailure("Expected event parameters") }
-        return RpcEvent(method: ProtocolMethods.pong, params: fields)
-    }
-}
-
-public struct FlutterSnapshotPayload: Decodable, Sendable {
-    public static let channel = "io.github.mimichunterz.mobileuse/tree"
-    public static let method = "snapshot"
-    public static let ready = "ready"
-    public static var arguments: [String: Any] { ["unit": "pt", "flat": true] }
-    public let nodes: [Row]
-    public let elements: FlutterElementTable
-    public let sources: FlutterSourceTable
-
-    public static func decode(_ data: Data) throws -> Self {
-        try JSONDecoder().decode(Self.self, from: data)
-    }
-
-    public struct Row: Decodable, Sendable {
-        public let node: RawNode
-        public let parentId: Int
-        private static let keys: Set<String> = ["id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "flutter", "touch", "parentId"]
-        private struct Key: CodingKey {
-            let stringValue: String
-            let intValue: Int? = nil
-            init(stringValue: String) { self.stringValue = stringValue }
-            init?(intValue: Int) { return nil }
-        }
-
-        public init(from decoder: Decoder) throws {
-            try Task.checkCancellation()
-            let row = try decoder.container(keyedBy: Key.self)
-            guard row.allKeys.allSatisfy({ Self.keys.contains($0.stringValue) }) else {
-                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid Flutter node field"))
-            }
-            let parent = Key(stringValue: "parentId")
-            parentId = row.contains(parent) ? try row.decode(Int.self, forKey: parent) : 0
-            node = try RawNode(from: decoder)
-            guard node.flutter != nil, parentId >= 0, parentId < node.id else {
-                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid Flutter row"))
-            }
-        }
-    }
-}
-
-public extension EvalValue {
-    func encodedBytes(capacity: Int) throws -> [UInt8] {
-        var writer = JsonStreamWriter(capacity: capacity)
-        try writeJson(to: &writer)
-        return writer.bytes
-    }
-}
-
-internal func encodeRpcSuccessResponse(
-    id: String,
-    capacity: Int = 65536,
-    result: UiGetTreeResult
-) throws -> Data {
-    var writer = JsonStreamWriter(capacity: capacity)
-    writer.raw(#"{"id":"#)
-    writer.string(id)
-    writer.raw(#","result":"#)
-    try result.writeJson(to: &writer)
-    writer.byte(0x7D)
-    return Data(writer.bytes)
 }

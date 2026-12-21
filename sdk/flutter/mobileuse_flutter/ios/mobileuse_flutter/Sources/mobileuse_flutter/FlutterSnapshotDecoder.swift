@@ -2,6 +2,7 @@
 import Foundation
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUse
+import MobileUseProtocol
 #endif
 
 struct FlutterSources: Sendable {
@@ -46,7 +47,7 @@ enum FlutterSnapshotDecoder {
         let payload: FlutterSnapshotPayload
         do {
             payload = try FlutterSnapshotPayload.decode(data)
-        } catch is DecodingError {
+        } catch is FlutterDecodeError {
             throw CaptureError(.internal, "Malformed Flutter snapshot")
         }
         let rows = payload.nodes

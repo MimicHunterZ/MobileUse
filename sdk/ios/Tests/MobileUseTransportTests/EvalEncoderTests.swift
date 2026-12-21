@@ -3,7 +3,8 @@ import CoreGraphics
 import Darwin
 import Foundation
 import MobileUseCore
-@testable import MobileUseProtocol
+import MobileUseProtocol
+@testable import MobileUseTransport
 import Testing
 
 private final class PureSwiftEntity: @unchecked Sendable {
@@ -193,7 +194,10 @@ func encodesScalarsCollectionsHandlesCyclesAndDeepNesting() throws {
                 nested = [nested]
             }
             let deepEncoded = EvalEncoder(objects: localObjects).encode(nested)
-            deepBytesCount = try EvalValue(value: deepEncoded).encodedBytes(capacity: 32_768).count
+            deepBytesCount = try GeneratedWireCodec.encodeEvalValueBytes(
+                EvalValue(value: deepEncoded),
+                capacity: 32_768
+            ).count
         } catch {
             deepError = error
         }
@@ -315,11 +319,12 @@ private final class HostFixture {
     var parentHandleAlive = true
 }
 
-@Test(.timeLimit(.minutes(1)))
-func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
-    let screen = ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0)
-    let fixture = await MainActor.run { HostFixture() }
-    let server = SimulatorServer(ports: 49152...65535) { _, registry in
+private struct EvalFixtureUiService: UiService {
+    let screen: ScreenInfo
+    let fixture: HostFixture
+
+    @MainActor
+    func getTree(_ _: UiGetTreeParams, registry: NodeRegistry) async throws -> UiGetTreeResult {
         var roots: [RawNode] = []
         if let view = fixture.mountedView {
             let viewId = registry.idFor(view)
@@ -361,10 +366,20 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
                 ))
             }
         }
-        return CapturedTree(
-            tree: UiGetTreeResult(screen: screen, maxLocalId: registry.maxIssuedId, roots: roots)
-        ) { _ in .unavailable(.init(reason: "none")) }
+        return UiGetTreeResult(screen: screen, maxLocalId: registry.maxIssuedId, roots: roots)
     }
+
+    @MainActor
+    func locate(_ _: UiLocateParams, registry _: NodeRegistry) throws -> UiLocateResult {
+        .unavailable(.init(reason: "none"))
+    }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
+    let screen = ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0)
+    let fixture = await MainActor.run { HostFixture() }
+    let server = SimulatorServer(ports: 49152...65535, uiService: EvalFixtureUiService(screen: screen, fixture: fixture))
     defer { server.stop() }
 
     let port = try await SimulatorTestClient.startServer(
@@ -382,7 +397,9 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     try client.send(try SimulatorTestClient.welcomeFrame())
 
     func callResolve(_ id: String, _ target: EvalTarget) throws -> RpcMessage {
-        let params = try SimulatorTestClient.encodeParams(IosEvalResolveParams(target: target))
+        guard case .object(let params) = GeneratedWireCodec.encodeIosEvalResolveParams(IosEvalResolveParams(target: target)) else {
+            throw ProtocolDecodeError("Expected object")
+        }
         try client.send(.request(RpcRequest(id: id, method: ProtocolMethods.runtimeResolve, params: params)))
         return try client.readMessage()
     }
@@ -391,7 +408,8 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         Issue.record("Expected unbound resolve success")
         return
     }
-    let unbound = try SimulatorTestClient.decodeResult(IosEvalResolveResult.self, from: unboundResp.result)
+    let unbound = try GeneratedWireCodec.decodeIosEvalResolveResult(unboundResp.result)
+    #expect(unbound.bridgeModule == "MobileUseTransport")
     #expect(unbound.bridgeModule == MobileUseEvalBridge.bridgeModuleName)
     #expect(unbound.pinId == nil && unbound.address == nil)
 
@@ -405,13 +423,15 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         Issue.record("Expected view node resolve success")
         return
     }
-    let resolvedView = try SimulatorTestClient.decodeResult(IosEvalResolveResult.self, from: viewResp.result)
+    let resolvedView = try GeneratedWireCodec.decodeIosEvalResolveResult(viewResp.result)
     let viewPin = try #require(resolvedView.pinId)
     let viewAddr = try parseAddress(resolvedView.address)
     let liveViewId = await MainActor.run { fixture.mountedView.map(ObjectIdentifier.init) }
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: viewAddr)) == liveViewId)
 
-    let emptyReleaseParams = try SimulatorTestClient.encodeParams(IosEvalReleaseParams(pinId: ""))
+    guard case .object(let emptyReleaseParams) = GeneratedWireCodec.encodeIosEvalReleaseParams(IosEvalReleaseParams(pinId: "")) else {
+        throw ProtocolDecodeError("Expected object")
+    }
     try client.send(.request(RpcRequest(id: "rel0", method: ProtocolMethods.runtimeRelease, params: emptyReleaseParams)))
     guard case .errorResponse(let emptyReleaseErr) = try client.readMessage() else {
         Issue.record("Expected invalidArgs for empty pinId")
@@ -419,13 +439,15 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     }
     #expect(emptyReleaseErr.error.code == .invalidArgs)
 
-    let releaseParams = try SimulatorTestClient.encodeParams(IosEvalReleaseParams(pinId: viewPin))
+    guard case .object(let releaseParams) = GeneratedWireCodec.encodeIosEvalReleaseParams(IosEvalReleaseParams(pinId: viewPin)) else {
+        throw ProtocolDecodeError("Expected object")
+    }
     try client.send(.request(RpcRequest(id: "rel1", method: ProtocolMethods.runtimeRelease, params: releaseParams)))
     guard case .successResponse(let relResp) = try client.readMessage() else {
         Issue.record("Expected release success")
         return
     }
-    let released = try SimulatorTestClient.decodeResult(IosEvalReleaseResult.self, from: relResp.result)
+    let released = try GeneratedWireCodec.decodeIosEvalReleaseResult(relResp.result)
     #expect(released.released)
 
     guard case .errorResponse(let virtErr) = try callResolve("r3", .node(EvalNode(localId: 2))) else {
@@ -438,7 +460,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         Issue.record("Expected adapter child resolve success")
         return
     }
-    let resolvedChild = try SimulatorTestClient.decodeResult(IosEvalResolveResult.self, from: childResp.result)
+    let resolvedChild = try GeneratedWireCodec.decodeIosEvalResolveResult(childResp.result)
     let childAddr = try parseAddress(resolvedChild.address)
     let liveChild = await MainActor.run { fixture.adapterChild }
     let liveChildId = ObjectIdentifier(liveChild)
@@ -448,7 +470,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         Issue.record("Expected nested adapter grandchild resolve success")
         return
     }
-    let resolvedGrandChild = try SimulatorTestClient.decodeResult(IosEvalResolveResult.self, from: grandChildResp.result)
+    let resolvedGrandChild = try GeneratedWireCodec.decodeIosEvalResolveResult(grandChildResp.result)
     let grandChildAddr = try parseAddress(resolvedGrandChild.address)
     let liveGrandChildId = await MainActor.run { ObjectIdentifier(fixture.nestedGrandChild) }
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: grandChildAddr)) == liveGrandChildId)
@@ -484,7 +506,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         Issue.record("Expected object handle resolve success")
         return
     }
-    let resolvedObj = try SimulatorTestClient.decodeResult(IosEvalResolveResult.self, from: objResp.result)
+    let resolvedObj = try GeneratedWireCodec.decodeIosEvalResolveResult(objResp.result)
     let objAddr = try parseAddress(resolvedObj.address)
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: objAddr)) == liveChildId)
 

@@ -4,6 +4,7 @@ import Foundation
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUse
 import MobileUseFlutterObjC
+import MobileUseProtocol
 #endif
 import UIKit
 

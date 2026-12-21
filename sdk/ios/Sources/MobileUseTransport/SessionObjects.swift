@@ -1,7 +1,7 @@
 #if DEBUG
 import Foundation
 
-package final class SessionObjects: @unchecked Sendable {
+internal final class SessionObjects: @unchecked Sendable {
     private final class Entry {
         weak var value: AnyObject?
         let identifier: ObjectIdentifier
@@ -20,9 +20,9 @@ package final class SessionObjects: @unchecked Sendable {
     private var pins: [String: AnyObject] = [:]
     private var insertsSinceSweep = 0
 
-    package init() {}
+    internal init() {}
 
-    package func handle(for object: AnyObject) -> String {
+    internal func handle(for object: AnyObject) -> String {
         lock.lock()
         defer { lock.unlock() }
 
@@ -47,7 +47,7 @@ package final class SessionObjects: @unchecked Sendable {
         return handle
     }
 
-    package func resolve(_ handle: String) -> AnyObject? {
+    internal func resolve(_ handle: String) -> AnyObject? {
         lock.lock()
         defer { lock.unlock() }
 
@@ -62,7 +62,7 @@ package final class SessionObjects: @unchecked Sendable {
         return value
     }
 
-    package func pin(_ object: AnyObject) -> (pinId: String, address: String) {
+    internal func pin(_ object: AnyObject) -> (pinId: String, address: String) {
         lock.lock()
         defer { lock.unlock() }
 
@@ -72,14 +72,14 @@ package final class SessionObjects: @unchecked Sendable {
         return (pinId, "0x" + String(raw, radix: 16))
     }
 
-    package func release(pinId: String) -> Bool {
+    internal func release(pinId: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
 
         return pins.removeValue(forKey: pinId) != nil
     }
 
-    package func clear() {
+    internal func clear() {
         lock.lock()
         defer { lock.unlock() }
 
@@ -89,7 +89,7 @@ package final class SessionObjects: @unchecked Sendable {
         insertsSinceSweep = 0
     }
 
-    package static func isValidHandleFormat(_ handle: String) -> Bool {
+    internal static func isValidHandleFormat(_ handle: String) -> Bool {
         guard handle.utf8.count == 36, handle.hasPrefix("obj_") else { return false }
         for byte in handle.utf8.dropFirst(4) {
             let isDigit = byte >= 0x30 && byte <= 0x39
