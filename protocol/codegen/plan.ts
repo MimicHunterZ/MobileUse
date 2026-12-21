@@ -36,6 +36,8 @@ export interface ProtocolConstants {
     channel: string;
     snapshot: string;
     ready: string;
+    evalResolve: string;
+    evalRelease: string;
     iosArguments: { unit: string; flat: boolean };
   };
 }
@@ -96,6 +98,7 @@ export interface FlutterPayloadPlan {
   fields: FieldPlan[];
   node: FieldPlan[];
   types: PlanType[];
+  evalTypes?: PlanType[];
 }
 
 export type RpcPlatform = "android" | "ios";
@@ -115,6 +118,7 @@ export interface RpcMethodInput {
   readonly platforms: readonly RpcPlatform[];
   readonly streaming: boolean;
   readonly androidHandler?: string;
+  readonly service?: Readonly<Partial<Record<RpcPlatform, RpcPlatformModuleInput>>>;
   readonly invalidArgsMessage: string;
   readonly invalidArgsErrorData?: RpcErrorDataInput;
 }
@@ -139,6 +143,13 @@ export interface RpcErrorDataPlan {
   fields: { name: string; enumType: string; wireValue: string }[];
 }
 
+export interface RpcServicePlan {
+  serviceName: string;
+  serviceType?: string;
+  optional: boolean;
+  contextKind?: "request" | "eval";
+}
+
 export interface RpcMethodPlan {
   name: string;
   methodConst: string;
@@ -147,6 +158,10 @@ export interface RpcMethodPlan {
   resultType: string;
   streaming: boolean;
   serviceHandler: string;
+  serviceName: string;
+  serviceType?: string;
+  serviceOptional: boolean;
+  contextKind?: "request" | "eval";
   invalidArgsMessage: string;
   invalidArgsErrorData?: RpcErrorDataPlan;
 }
@@ -169,7 +184,9 @@ export interface GenerationPlan {
   rpcSuccessEnvelope?: RpcSuccessEnvelopePlan;
   flutterPayload?: FlutterPayloadPlan;
   rpcModules: RpcModulePlan[];
+  rpcServices: RpcServicePlan[];
   iosRpcModules: RpcModulePlan[];
+  iosRpcServices: RpcServicePlan[];
   hostExtensions: boolean;
   evalData?: EvalDataPlan;
 }
@@ -359,10 +376,37 @@ function planFlutterPayload(
       for (const v of def.variants) stack.push(v.memberName);
     }
   }
+  const evalRoots = [
+    "FlutterEvalResolveParams",
+    "FlutterEvalResolveResult",
+    "FlutterEvalReleaseParams",
+    "FlutterEvalReleaseResult",
+  ];
+  let evalTypes: PlanType[] | undefined;
+  if (evalRoots.every((name) => byName.has(name))) {
+    const evalReachable = new Set<string>();
+    const evalStack = [...evalRoots];
+    while (evalStack.length > 0) {
+      const name = evalStack.pop();
+      if (!name || evalReachable.has(name)) continue;
+      const def = byName.get(name);
+      if (!def) continue;
+      evalReachable.add(name);
+      if (def.kind === "object") {
+        const refs = new Set<string>();
+        for (const f of def.fields) collectTypeRefs(f.type, refs);
+        for (const ref of refs) evalStack.push(ref);
+      } else if (def.kind === "discriminatedUnion" || def.kind === "shapeUnion") {
+        for (const v of def.variants) evalStack.push(v.memberName);
+      }
+    }
+    evalTypes = plannedTypes.filter((t) => evalReachable.has(t.name));
+  }
   return {
     fields,
     node: nodeFields,
     types: plannedTypes.filter((t) => reachable.has(t.name)),
+    ...(evalTypes ? { evalTypes } : {}),
   };
 }
 
@@ -424,6 +468,7 @@ function planPlatformRpcModules(
           `RPC method "${mod.name}.${method.name}" references unknown schema (${paramsType} -> ${resultType})`,
         );
       }
+      const serviceSpec = method.service?.[platform] ?? platformSpec;
       const serviceHandler =
         platform === "android"
           ? (method.androidHandler ?? method.name)
@@ -436,6 +481,10 @@ function planPlatformRpcModules(
         resultType,
         streaming: method.streaming,
         serviceHandler,
+        serviceName: serviceSpec.serviceName,
+        serviceType: serviceSpec.serviceType,
+        serviceOptional: serviceSpec.optional,
+        contextKind: serviceSpec.contextKind,
         invalidArgsMessage: method.invalidArgsMessage,
         invalidArgsErrorData: method.invalidArgsErrorData
           ? planErrorData(method.invalidArgsErrorData, byName, `${mod.name}.${method.name}`)
@@ -455,6 +504,22 @@ function planPlatformRpcModules(
     });
   }
   return modules;
+}
+
+function collectPlatformServices(modules: readonly RpcModulePlan[]): RpcServicePlan[] {
+  const byName = new Map<string, RpcServicePlan>();
+  for (const mod of modules) {
+    for (const m of mod.methods) {
+      if (byName.has(m.serviceName)) continue;
+      byName.set(m.serviceName, {
+        serviceName: m.serviceName,
+        serviceType: m.serviceType,
+        optional: m.serviceOptional,
+        contextKind: m.contextKind,
+      });
+    }
+  }
+  return [...byName.values()];
 }
 
 export function buildGenerationPlan(
@@ -486,7 +551,9 @@ export function buildGenerationPlan(
   }
   const flutterPayload = planFlutterPayload(context, types);
   const rpcModules = planPlatformRpcModules(context.byName, sdkModules, "android");
+  const rpcServices = collectPlatformServices(rpcModules);
   const iosRpcModules = planPlatformRpcModules(context.byName, sdkModules, "ios");
+  const iosRpcServices = collectPlatformServices(iosRpcModules);
   const hostExtensions = types.some(
     (def) =>
       def.kind === "object" && def.fields.some((field) => field.type.kind === "hostExtensions"),
@@ -506,7 +573,9 @@ export function buildGenerationPlan(
     rpcSuccessEnvelope: planRpcSuccessEnvelope(defs),
     flutterPayload,
     rpcModules,
+    rpcServices,
     iosRpcModules,
+    iosRpcServices,
     hostExtensions,
     evalData,
     types,

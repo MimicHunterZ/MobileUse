@@ -222,7 +222,7 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(kotlinTransport).toContain("internal object GeneratedWireCodec");
   expect(kotlinTransport).toContain("internal object GeneratedDispatcher");
   expect(kotlinTransport).toContain(
-    "fun descriptors(hasEvalService: Boolean): List<ModuleDescriptor>",
+    "fun descriptors(hasEvalService: Boolean, hasFlutterEvalService: Boolean): List<ModuleDescriptor>",
   );
   expect(kotlinTransport).toContain("encodeRpcSuccessResponse");
   expect(kotlinTransport).toContain("writeEvalHandle(node.value, writer)");
@@ -282,7 +282,9 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(swiftTransport).toContain("internal enum GeneratedWireCodec");
   expect(swiftTransport).toContain("internal protocol GeneratedRpcHandler");
   expect(swiftTransport).toContain("internal enum GeneratedDispatcher");
-  expect(swiftTransport).toContain("descriptors(hasUiService: Bool) -> [ModuleDescriptor]");
+  expect(swiftTransport).toContain(
+    "descriptors(hasUiService: Bool, hasFlutterEvalService: Bool) -> [ModuleDescriptor]",
+  );
   expect(swiftTransport).toContain("encodeRpcSuccessResponse");
   expect(swiftTransport).toContain("try writeEvalHandle(value, to: &writer)");
   expect(swiftTransport).toContain("try writeEvalValueSummary(value, to: &writer)");
@@ -319,6 +321,12 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
   expect(dart).toContain(`const _channel = OptionalMethodChannel('${FlutterChannel.channel}');`);
   expect(dart).toContain("String _encodeSnapshot(FlutterSnapshot snapshot) =>");
   expect(dart).toContain("return _encodeSnapshot(await capture(usePoints, flat));");
+  expect(dart).toContain(
+    `if (call.method == '${FlutterChannel.evalResolve}' && evalResolve != null)`,
+  );
+  expect(dart).toContain(
+    `if (call.method == '${FlutterChannel.evalRelease}' && evalRelease != null)`,
+  );
   expect(dart).not.toMatch(/\bencodeSnapshot\b/);
   expect(dart).not.toContain("MethodChannel channel,");
   expect(dart).not.toContain("@visibleForTesting");
@@ -488,7 +496,10 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     expect(kotlinTransport).toContain(
       "RpcSuccessResponse(request.id, GeneratedWireCodec.encodeCustomCheckResult(result))",
     );
-    expect(kotlinTransport).toContain("hasEvalService: Boolean, hasDiagService: Boolean");
+    expect(kotlinTransport).toContain(
+      "hasEvalService: Boolean, hasFlutterEvalService: Boolean, hasDiagService: Boolean",
+    );
+    expect(kotlinTransport).toContain("flutterEvalService: FlutterEvalService?,");
     expect(kotlinTransport).toContain("diagService: DiagService?,");
 
     const swiftTransport = emitSwiftTransport(plan, constants);
@@ -497,6 +508,30 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     );
     expect(swiftTransport).toContain("case ProtocolMethods.diagCheck:");
     expect(swiftTransport).toContain("GeneratedWireCodec.encodeCustomCheckResult(result)");
-    expect(swiftTransport).toContain("hasUiService: Bool, hasDiagService: Bool");
+    expect(swiftTransport).toContain(
+      "hasUiService: Bool, hasFlutterEvalService: Bool, hasDiagService: Bool",
+    );
+  });
+
+  it("declares optional Flutter eval methods only when flutterEvalService is present", () => {
+    const ir = buildIR([...PROTOCOL_SCHEMAS, FlutterSnapshotNodeSchema, FlutterSnapshotSchema]);
+    const plan = buildGenerationPlan(ir, ["UiGetTreeResult", "EvalValue"], SDK_MODULES);
+    const kotlinTransport = emitKotlinTransport(plan, constants);
+    const swiftTransport = emitSwiftTransport(plan, constants);
+    const kotlinFlutter = emitKotlinFlutterBridge(plan, constants);
+
+    expect(kotlinTransport).toContain("if (hasFlutterEvalService) {");
+    expect(kotlinTransport).toContain("ProtocolMethods.RUNTIME_FLUTTER_RESOLVE_METHOD");
+    expect(kotlinTransport).toContain("ProtocolMethods.RUNTIME_FLUTTER_RELEASE_METHOD");
+    expect(swiftTransport).toContain("if hasFlutterEvalService {");
+    expect(swiftTransport).toContain("ProtocolMethods.runtimeFlutterResolveMethod");
+    expect(swiftTransport).toContain("ProtocolMethods.runtimeFlutterReleaseMethod");
+    expect(kotlinFlutter).toContain("internal object FlutterEvalPayload");
+    expect(kotlinFlutter).toContain(
+      `const val EVAL_RESOLVE: String = "${FlutterChannel.evalResolve}"`,
+    );
+    expect(kotlinFlutter).toContain(
+      `const val EVAL_RELEASE: String = "${FlutterChannel.evalRelease}"`,
+    );
   });
 });

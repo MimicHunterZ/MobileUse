@@ -25,7 +25,10 @@ public final class SimulatorServer: @unchecked Sendable {
         sdk: SdkInfo, app: AppInfo, device: DeviceInfo, screen: ScreenInfo,
         onReady: @Sendable @escaping (UInt16) -> Void
     ) {
-        let modules = GeneratedDispatcher.descriptors(hasUiService: uiService != nil)
+        let modules = GeneratedDispatcher.descriptors(
+            hasUiService: uiService != nil,
+            hasFlutterEvalService: false
+        )
         queue.async {
             if !self.foreground {
                 self.foreground = true

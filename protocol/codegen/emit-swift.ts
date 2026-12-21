@@ -9,6 +9,7 @@ import type {
   PlanType,
   ProtocolConstants,
   RpcModulePlan,
+  RpcServicePlan,
   ShapeUnionPlan,
   StreamPlan,
   StreamValue,
@@ -468,6 +469,7 @@ export function emitSwiftTransport(
     streamable,
     rpcSuccessEnvelope,
     iosRpcModules,
+    iosRpcServices,
     hostExtensions,
     evalData,
   }: GenerationPlan,
@@ -600,7 +602,7 @@ export function emitSwiftTransport(
   lines.push("}");
 
   if (iosRpcModules.length > 0) {
-    lines.push("", ...emitSwiftDispatcher(iosRpcModules));
+    lines.push("", ...emitSwiftDispatcher(iosRpcModules, iosRpcServices));
   }
 
   return `${lines.join("\n").trimEnd()}\n`;
@@ -1278,10 +1280,13 @@ function emitWireShapeUnionCodec(def: ShapeUnionPlan): string[] {
   return lines;
 }
 
-function emitSwiftDispatcher(modules: readonly RpcModulePlan[]): string[] {
-  const optionalMods = modules.filter((m) => m.optional);
-  const flagName = (mod: RpcModulePlan) => `has${pascalCase(mod.serviceName)}`;
-  const flagParams = optionalMods.map((mod) => `${flagName(mod)}: Bool`).join(", ");
+function emitSwiftDispatcher(
+  modules: readonly RpcModulePlan[],
+  services: readonly RpcServicePlan[],
+): string[] {
+  const optionalServices = services.filter((s) => s.optional);
+  const flagName = (serviceName: string) => `has${pascalCase(serviceName)}`;
+  const flagParams = optionalServices.map((svc) => `${flagName(svc.serviceName)}: Bool`).join(", ");
 
   const lines: string[] = [
     "#if DEBUG",
@@ -1313,15 +1318,58 @@ function emitSwiftDispatcher(modules: readonly RpcModulePlan[]): string[] {
     "        var list: [ModuleDescriptor] = []",
   );
   for (const mod of modules) {
-    const methodsExpr = mod.methods
-      .map((m) => `ProtocolMethods.${screamingToCamel(m.shortConst)}`)
-      .join(", ");
-    const appendStmt = `list.append(ModuleDescriptor(name: ProtocolMethods.${screamingToCamel(mod.moduleConst)}, version: ${mod.version}, methods: [${methodsExpr}]))`;
-    if (mod.optional) {
-      lines.push(`        if ${flagName(mod)} {`, `            ${appendStmt}`, "        }");
-    } else {
-      lines.push(`        ${appendStmt}`);
+    const serviceNames = new Set(mod.methods.map((m) => m.serviceName));
+    if (serviceNames.size === 1) {
+      const only = mod.methods[0];
+      if (!only) continue;
+      const methodsExpr = mod.methods
+        .map((m) => `ProtocolMethods.${screamingToCamel(m.shortConst)}`)
+        .join(", ");
+      const appendStmt = `list.append(ModuleDescriptor(name: ProtocolMethods.${screamingToCamel(mod.moduleConst)}, version: ${mod.version}, methods: [${methodsExpr}]))`;
+      if (only.serviceOptional) {
+        lines.push(
+          `        if ${flagName(only.serviceName)} {`,
+          `            ${appendStmt}`,
+          "        }",
+        );
+      } else {
+        lines.push(`        ${appendStmt}`);
+      }
+      continue;
     }
+    const methodsVar = `${mod.name}Methods`;
+    lines.push(`        var ${methodsVar}: [String] = []`);
+    const grouped: Array<{ serviceName: string; optional: boolean; methods: string[] }> = [];
+    for (const m of mod.methods) {
+      const last = grouped.at(-1);
+      if (last && last.serviceName === m.serviceName) {
+        last.methods.push(`ProtocolMethods.${screamingToCamel(m.shortConst)}`);
+      } else {
+        grouped.push({
+          serviceName: m.serviceName,
+          optional: m.serviceOptional,
+          methods: [`ProtocolMethods.${screamingToCamel(m.shortConst)}`],
+        });
+      }
+    }
+    for (const group of grouped) {
+      if (group.optional) {
+        lines.push(`        if ${flagName(group.serviceName)} {`);
+        for (const methodConst of group.methods) {
+          lines.push(`            ${methodsVar}.append(${methodConst})`);
+        }
+        lines.push("        }");
+      } else {
+        for (const methodConst of group.methods) {
+          lines.push(`        ${methodsVar}.append(${methodConst})`);
+        }
+      }
+    }
+    lines.push(
+      `        if !${methodsVar}.isEmpty {`,
+      `            list.append(ModuleDescriptor(name: ProtocolMethods.${screamingToCamel(mod.moduleConst)}, version: ${mod.version}, methods: ${methodsVar}))`,
+      "        }",
+    );
   }
   lines.push(
     "        return list",
@@ -1446,6 +1494,8 @@ function emitSwiftFlutterBridgeSource(
     `    internal static let channel = "${constants.flutter.channel}"`,
     `    internal static let method = "${constants.flutter.snapshot}"`,
     `    internal static let ready = "${constants.flutter.ready}"`,
+    `    internal static let evalResolve = "${constants.flutter.evalResolve}"`,
+    `    internal static let evalRelease = "${constants.flutter.evalRelease}"`,
     `    internal static var arguments: [String: Any] { ["unit": "${constants.flutter.iosArguments.unit}", "flat": ${constants.flutter.iosArguments.flat}] }`,
     ...fields.map(
       (f) =>

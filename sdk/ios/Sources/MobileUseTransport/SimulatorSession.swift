@@ -101,6 +101,20 @@ internal final class SimulatorSession: @unchecked Sendable {
             }
             return .immediate(IosEvalReleaseResult(released: session.objects.release(pinId: params.pinId)))
         }
+
+        func handleRuntimeFlutterResolve(
+            id _: String,
+            params _: FlutterEvalResolveParams
+        ) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, DeferredCapture> {
+            throw CaptureError(.unsupported, "Flutter eval service is not registered")
+        }
+
+        func handleRuntimeFlutterRelease(
+            id _: String,
+            params _: FlutterEvalReleaseParams
+        ) throws -> GeneratedRpcOutcome<FlutterEvalReleaseResult, DeferredCapture> {
+            throw CaptureError(.unsupported, "Flutter eval service is not registered")
+        }
     }
 
     private var registry: NodeRegistry?

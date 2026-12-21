@@ -7,6 +7,11 @@ export const ObjectHandleSchema = Type.String({ pattern: "^obj_[a-f0-9]{32}$" })
 export const EvalThreadSchema = Type.Union([Type.Literal("main"), Type.Literal("worker")], {
   $id: "EvalThread",
 });
+export type EvalThread = Static<typeof EvalThreadSchema>;
+export const EvalRuntimeSchema = Type.Union([Type.Literal("native"), Type.Literal("flutter")], {
+  $id: "EvalRuntime",
+});
+export type EvalRuntime = Static<typeof EvalRuntimeSchema>;
 export const EvalTargetSchema = Type.Union(
   [
     Type.Object({ kind: Type.Literal("unbound") }, { $id: "EvalUnbound", ...strict }),
@@ -68,6 +73,37 @@ export const IosEvalReleaseResultSchema = Type.Object(
   { $id: "IosEvalReleaseResult", ...strict },
 );
 export type IosEvalReleaseResult = Static<typeof IosEvalReleaseResultSchema>;
+export const FlutterEvalResolveParamsSchema = Type.Object(
+  {
+    target: EvalTargetSchema,
+    session: Type.Integer({ minimum: 1, maximum: 0x7fffffff }),
+  },
+  { $id: "FlutterEvalResolveParams", ...strict },
+);
+export type FlutterEvalResolveParams = Static<typeof FlutterEvalResolveParamsSchema>;
+export const FlutterEvalResolveResultSchema = Type.Object(
+  {
+    vmServiceUri: name,
+    isolateId: name,
+    pinId: Type.Optional(name),
+  },
+  { $id: "FlutterEvalResolveResult", ...strict },
+);
+export type FlutterEvalResolveResult = Static<typeof FlutterEvalResolveResultSchema>;
+export const FlutterEvalReleaseParamsSchema = Type.Object(
+  {
+    pinId: name,
+  },
+  { $id: "FlutterEvalReleaseParams", ...strict },
+);
+export type FlutterEvalReleaseParams = Static<typeof FlutterEvalReleaseParamsSchema>;
+export const FlutterEvalReleaseResultSchema = Type.Object(
+  {
+    released: Type.Boolean(),
+  },
+  { $id: "FlutterEvalReleaseResult", ...strict },
+);
+export type FlutterEvalReleaseResult = Static<typeof FlutterEvalReleaseResultSchema>;
 export const EvalHandleSchema = Type.Object(
   {
     handle: ObjectHandleSchema,

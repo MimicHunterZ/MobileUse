@@ -12,6 +12,10 @@ import {
   EvalErrorDataSchema,
   type EvalValue,
   EvalValueSchema,
+  type FlutterEvalReleaseResult,
+  FlutterEvalReleaseResultSchema,
+  type FlutterEvalResolveResult,
+  FlutterEvalResolveResultSchema,
   type InputErrorData,
   InputErrorDataSchema,
   type InputParams,
@@ -135,6 +139,18 @@ export function isIosEvalReleaseResult(value: unknown): value is IosEvalReleaseR
   return checkSchema<IosEvalReleaseResult>(IosEvalReleaseResultSchema, value);
 }
 
+export function isFlutterEvalResolveResult(
+  bound: boolean,
+  value: unknown,
+): value is FlutterEvalResolveResult {
+  if (!checkSchema<FlutterEvalResolveResult>(FlutterEvalResolveResultSchema, value)) return false;
+  return bound ? value.pinId !== undefined : value.pinId === undefined;
+}
+
+export function isFlutterEvalReleaseResult(value: unknown): value is FlutterEvalReleaseResult {
+  return checkSchema<FlutterEvalReleaseResult>(FlutterEvalReleaseResultSchema, value);
+}
+
 export function matchesEvalError(code: ErrorCode, data: unknown): data is EvalErrorData {
   if (!checkSchema<EvalErrorData>(EvalErrorDataSchema, data)) return false;
   if (code === "EVAL_FAILED") return data.execution === "failed";
@@ -164,11 +180,11 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
     );
   }
   if (method === DaemonMethod.EVAL) {
+    const evalParams = params as DaemonParams<typeof DaemonMethod.EVAL>;
     return (
       evalResult.Check(value) &&
-      "thread" in params &&
-      value.thread === params.thread &&
-      value.target === params.target
+      (evalParams.thread === undefined || value.thread === evalParams.thread) &&
+      value.target === evalParams.target
     );
   }
   const device = "device" in params ? params.device : undefined;

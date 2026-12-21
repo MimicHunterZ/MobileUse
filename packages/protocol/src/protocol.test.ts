@@ -5,11 +5,17 @@ import {
   classifyRpcMessage,
   DaemonMethod,
   EvalValueSchema,
+  FlutterEvalReleaseParamsSchema,
+  FlutterEvalReleaseResultSchema,
+  FlutterEvalResolveParamsSchema,
+  FlutterEvalResolveResultSchema,
   IosEvalReleaseParamsSchema,
   IosEvalReleaseResultSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
   isEvalValue,
+  isFlutterEvalReleaseResult,
+  isFlutterEvalResolveResult,
   isIosEvalReleaseResult,
   isIosEvalResolveResult,
   isRpcMessage,
@@ -104,6 +110,18 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     expect(matchesDaemonResult(DaemonMethod.EVAL, params, { ...result, thread: "main" })).toBe(
       false,
     );
+    const implicitThreadParams = {
+      code: "1 + 2",
+      runtime: "flutter",
+      file: "query.dart",
+      deadlineMs: 1,
+    } as const;
+    expect(
+      matchesDaemonResult(DaemonMethod.EVAL, implicitThreadParams, { thread: "main", value: 3 }),
+    ).toBe(true);
+    expect(
+      matchesDaemonResult(DaemonMethod.EVAL, implicitThreadParams, { thread: "worker", value: 3 }),
+    ).toBe(true);
   });
 
   it("requires consistent eval error codes and execution states", () => {
@@ -311,6 +329,14 @@ describe("@mimichunterz/mobileuse-protocol", () => {
         params: IosEvalReleaseParamsSchema,
         result: IosEvalReleaseResultSchema,
       },
+      [SdkMethod.RUNTIME_FLUTTER_RESOLVE]: {
+        params: FlutterEvalResolveParamsSchema,
+        result: FlutterEvalResolveResultSchema,
+      },
+      [SdkMethod.RUNTIME_FLUTTER_RELEASE]: {
+        params: FlutterEvalReleaseParamsSchema,
+        result: FlutterEvalReleaseResultSchema,
+      },
       [SdkMethod.UI_LOCATE]: { params: UiLocateParamsSchema, result: UiLocateResultSchema },
       [SdkMethod.UI_GET_TREE]: { params: UiGetTreeParamsSchema, result: UiGetTreeResultSchema },
     } satisfies Record<RequestMethod, { params: Schema; result: Schema }>;
@@ -334,6 +360,26 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       }),
     ).toBe(false);
     expect(isIosEvalReleaseResult({ released: true })).toBe(true);
+    expect(
+      isFlutterEvalResolveResult(false, {
+        vmServiceUri: "ws://127.0.0.1:8181/abc=/ws",
+        isolateId: "isolates/123",
+      }),
+    ).toBe(true);
+    expect(
+      isFlutterEvalResolveResult(true, {
+        vmServiceUri: "ws://127.0.0.1:8181/abc=/ws",
+        isolateId: "isolates/123",
+      }),
+    ).toBe(false);
+    expect(
+      isFlutterEvalResolveResult(true, {
+        vmServiceUri: "ws://127.0.0.1:8181/abc=/ws",
+        isolateId: "isolates/123",
+        pinId: "pin_1",
+      }),
+    ).toBe(true);
+    expect(isFlutterEvalReleaseResult({ released: true })).toBe(true);
 
     const moduleMethods = Object.values(SdkModule).flatMap(({ NAME, ...rest }) =>
       Object.values(rest).map((method) => `${NAME}.${method}`),

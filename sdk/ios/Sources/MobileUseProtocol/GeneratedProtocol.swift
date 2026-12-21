@@ -20,12 +20,16 @@ public enum ProtocolMethods {
     public static let runtimeEval = "runtime.eval"
     public static let runtimeResolve = "runtime.resolve"
     public static let runtimeRelease = "runtime.release"
+    public static let runtimeFlutterResolve = "runtime.flutterResolve"
+    public static let runtimeFlutterRelease = "runtime.flutterRelease"
     public static let uiLocate = "ui.locate"
     public static let uiGetTree = "ui.getTree"
     public static let runtimeModule = "runtime"
     public static let runtimeEvalMethod = "eval"
     public static let runtimeResolveMethod = "resolve"
     public static let runtimeReleaseMethod = "release"
+    public static let runtimeFlutterResolveMethod = "flutterResolve"
+    public static let runtimeFlutterReleaseMethod = "flutterRelease"
     public static let uiModule = "ui"
     public static let uiGetTreeMethod = "getTree"
     public static let uiLocateMethod = "locate"
@@ -501,6 +505,55 @@ public struct IosEvalReleaseParams: Equatable, Sendable {
 }
 
 public struct IosEvalReleaseResult: Equatable, Sendable {
+    public let released: Bool
+
+    public init(
+        released: Bool
+    ) {
+        self.released = released
+    }
+}
+
+public struct FlutterEvalResolveParams: Equatable, Sendable {
+    public let target: EvalTarget
+    public let session: Int
+
+    public init(
+        target: EvalTarget,
+        session: Int
+    ) {
+        self.target = target
+        self.session = session
+    }
+}
+
+public struct FlutterEvalResolveResult: Equatable, Sendable {
+    public let vmServiceUri: String
+    public let isolateId: String
+    public let pinId: String?
+
+    public init(
+        vmServiceUri: String,
+        isolateId: String,
+        pinId: String? = nil
+    ) {
+        self.vmServiceUri = vmServiceUri
+        self.isolateId = isolateId
+        self.pinId = pinId
+    }
+}
+
+public struct FlutterEvalReleaseParams: Equatable, Sendable {
+    public let pinId: String
+
+    public init(
+        pinId: String
+    ) {
+        self.pinId = pinId
+    }
+}
+
+public struct FlutterEvalReleaseResult: Equatable, Sendable {
     public let released: Bool
 
     public init(

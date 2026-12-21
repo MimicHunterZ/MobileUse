@@ -7,7 +7,12 @@ import {
   Type,
 } from "@sinclair/typebox";
 import { ErrorCodeSchema, type JsonValue, PlatformSchema, ScreenInfoSchema } from "./common.ts";
-import { EvalThreadSchema, EvalValueSchema, ObjectHandleSchema } from "./eval.ts";
+import {
+  EvalRuntimeSchema,
+  EvalThreadSchema,
+  EvalValueSchema,
+  ObjectHandleSchema,
+} from "./eval.ts";
 import {
   type PageNode,
   PageNodeSchema,
@@ -258,7 +263,9 @@ export const EvalParamsSchema = Type.Object(
     device: Type.Optional(Type.String()),
     app: Type.Optional(Type.String()),
     target: Type.Optional(evalTarget),
-    thread: EvalThreadSchema,
+    runtime: Type.Optional(EvalRuntimeSchema),
+    thread: Type.Optional(EvalThreadSchema),
+    file: Type.Optional(Type.String({ minLength: 1 })),
     code: Type.String({ minLength: 1 }),
     deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
   },

@@ -2,6 +2,7 @@ package io.github.mimichunterz.mobileuse.transport
 
 import io.github.mimichunterz.mobileuse.core.EvalRequestContext
 import io.github.mimichunterz.mobileuse.core.EvalService
+import io.github.mimichunterz.mobileuse.core.FlutterEvalService
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.RequestContext
 import io.github.mimichunterz.mobileuse.core.UiService
@@ -9,6 +10,10 @@ import io.github.mimichunterz.mobileuse.protocol.AndroidEvalParams
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalData
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseParams
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseResult
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
@@ -60,6 +65,21 @@ class RpcRouterTest {
     ) : EvalService {
         override suspend fun evaluate(params: AndroidEvalParams, context: EvalRequestContext): EvalValue =
             onEvaluate(params, context)
+    }
+
+    private class StubFlutterEvalService : FlutterEvalService {
+        override suspend fun flutterResolve(
+            params: FlutterEvalResolveParams,
+            context: RequestContext,
+        ): FlutterEvalResolveResult = FlutterEvalResolveResult(
+            vmServiceUri = "ws://127.0.0.1:8181/token=/ws",
+            isolateId = "isolates/1",
+        )
+
+        override suspend fun flutterRelease(
+            params: FlutterEvalReleaseParams,
+            context: RequestContext,
+        ): FlutterEvalReleaseResult = FlutterEvalReleaseResult(released = params.pinId == "pin_1")
     }
 
     private fun decodeRequest(
@@ -132,8 +152,59 @@ class RpcRouterTest {
         )
         assertEquals(ErrorCode.UNSUPPORTED, unsupported.error.code)
 
+        val noFlutterResolve = assertIs<RpcErrorResponse>(
+            withEval.dispatch(
+                decodeRequest(
+                    id = "no-flutter",
+                    method = ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
+                    paramsJson = """{"target":{"kind":"unbound"},"session":1}""",
+                ),
+            ),
+        )
+        assertEquals(ErrorCode.UNSUPPORTED, noFlutterResolve.error.code)
+
+        val withFlutter = RpcRouter(StubUiService(), StubEvalService(), StubFlutterEvalService())
+        assertEquals(
+            mapOf(
+                ProtocolMethods.UI_MODULE to setOf(ProtocolMethods.UI_GET_TREE_METHOD, ProtocolMethods.UI_LOCATE_METHOD),
+                ProtocolMethods.RUNTIME_MODULE to setOf(
+                    ProtocolMethods.RUNTIME_EVAL_METHOD,
+                    ProtocolMethods.RUNTIME_FLUTTER_RESOLVE_METHOD,
+                    ProtocolMethods.RUNTIME_FLUTTER_RELEASE_METHOD,
+                ),
+            ),
+            withFlutter.descriptors().associate { it.name to it.methods.toSet() },
+        )
+        val flutterResolveOk = assertIs<RpcSuccessResponse>(
+            withFlutter.dispatch(
+                decodeRequest(
+                    id = "flutter-resolve",
+                    method = ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
+                    paramsJson = """{"target":{"kind":"unbound"},"session":1}""",
+                ),
+            ),
+        )
+        assertEquals(
+            FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/token=/ws", isolateId = "isolates/1"),
+            GeneratedWireCodec.decodeFlutterEvalResolveResult(flutterResolveOk.result),
+        )
+        val flutterReleaseOk = assertIs<RpcSuccessResponse>(
+            withFlutter.dispatch(
+                decodeRequest(
+                    id = "flutter-release",
+                    method = ProtocolMethods.RUNTIME_FLUTTER_RELEASE,
+                    paramsJson = """{"pinId":"pin_1"}""",
+                ),
+            ),
+        )
+        assertEquals(
+            FlutterEvalReleaseResult(released = true),
+            GeneratedWireCodec.decodeFlutterEvalReleaseResult(flutterReleaseOk.result),
+        )
+
         uiOnly.close()
         withEval.close()
+        withFlutter.close()
     }
 
     @Test

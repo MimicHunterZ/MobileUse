@@ -1,6 +1,7 @@
 package io.github.mimichunterz.mobileuse.transport
 
 import io.github.mimichunterz.mobileuse.core.EvalService
+import io.github.mimichunterz.mobileuse.core.FlutterEvalService
 import io.github.mimichunterz.mobileuse.core.ForegroundTracker
 import io.github.mimichunterz.mobileuse.core.PerformanceConfig
 import io.github.mimichunterz.mobileuse.core.UiService
@@ -17,8 +18,9 @@ object MobileUseTransport {
         helloSupplier: (modules: List<ModuleDescriptor>, foreground: Boolean) -> SessionHelloParams,
         uiService: UiService,
         evalService: EvalService? = null,
+        flutterEvalService: FlutterEvalService? = null,
     ): TransportHandle {
-        val router = RpcRouter(uiService, evalService)
+        val router = RpcRouter(uiService, evalService, flutterEvalService)
         val modules = router.descriptors()
         val transport = LocalSocketTransport(
             router = router,

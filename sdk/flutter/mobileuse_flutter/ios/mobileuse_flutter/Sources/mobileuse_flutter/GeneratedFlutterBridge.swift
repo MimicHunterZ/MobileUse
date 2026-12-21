@@ -17,6 +17,8 @@ internal struct FlutterSnapshotPayload: Sendable {
     internal static let channel = "io.github.mimichunterz.mobileuse/tree"
     internal static let method = "snapshot"
     internal static let ready = "ready"
+    internal static let evalResolve = "evalResolve"
+    internal static let evalRelease = "evalRelease"
     internal static var arguments: [String: Any] { ["unit": "pt", "flat": true] }
     internal let nodes: [Row]
     internal let elements: FlutterElementTable

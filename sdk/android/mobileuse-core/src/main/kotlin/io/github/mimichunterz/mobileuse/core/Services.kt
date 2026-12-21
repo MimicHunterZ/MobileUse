@@ -5,6 +5,10 @@ import io.github.mimichunterz.mobileuse.protocol.AndroidEvalParams
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalErrorData
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseParams
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseResult
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
@@ -61,4 +65,9 @@ interface UiService {
 
 interface EvalService {
     suspend fun evaluate(params: AndroidEvalParams, context: EvalRequestContext): EvalValue
+}
+
+interface FlutterEvalService {
+    suspend fun flutterResolve(params: FlutterEvalResolveParams, context: RequestContext): FlutterEvalResolveResult
+    suspend fun flutterRelease(params: FlutterEvalReleaseParams, context: RequestContext): FlutterEvalReleaseResult
 }

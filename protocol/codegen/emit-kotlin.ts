@@ -10,6 +10,7 @@ import type {
   ProtocolConstants,
   RpcErrorDataPlan,
   RpcModulePlan,
+  RpcServicePlan,
   ShapeUnionPlan,
   StreamPlan,
   StreamValue,
@@ -430,6 +431,7 @@ export function emitKotlinTransport(
     streamable,
     rpcSuccessEnvelope,
     rpcModules,
+    rpcServices,
     hostExtensions,
     evalData,
   }: GenerationPlan,
@@ -453,9 +455,9 @@ export function emitKotlinTransport(
       "PerformanceContext",
       "ensureRequestActive",
     ]);
-    for (const mod of rpcModules) {
-      if (mod.serviceType) coreImports.add(mod.serviceType);
-      coreImports.add(mod.contextKind === "eval" ? "EvalRequestContext" : "RequestContext");
+    for (const svc of rpcServices) {
+      if (svc.serviceType) coreImports.add(svc.serviceType);
+      coreImports.add(svc.contextKind === "eval" ? "EvalRequestContext" : "RequestContext");
     }
     for (const name of [...coreImports].sort()) {
       lines.push(`import io.github.mimichunterz.mobileuse.core.${name}`);
@@ -637,7 +639,7 @@ export function emitKotlinTransport(
   lines.push("}");
 
   if (rpcModules.length > 0) {
-    lines.push("", ...emitKotlinDispatcher(rpcModules));
+    lines.push("", ...emitKotlinDispatcher(rpcModules, rpcServices));
   }
 
   return `${lines.join("\n").trimEnd()}\n`;
@@ -1052,29 +1054,74 @@ function emitWireShapeUnionCodec(def: ShapeUnionPlan): string[] {
   ];
 }
 
-function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
-  const optionalMods = modules.filter((m) => m.optional);
-  const flagName = (mod: RpcModulePlan) => `has${pascalCase(mod.serviceName)}`;
-  const flagParams = optionalMods.map((mod) => `${flagName(mod)}: Boolean`).join(", ");
-  const flagArgs = optionalMods.map(flagName).join(", ");
-  const serviceParams = modules.map(
-    (mod) =>
-      `        ${mod.serviceName}: ${mod.serviceType ?? `${pascalCase(mod.name)}Service`}${mod.optional ? "?" : ""},`,
+function emitKotlinDispatcher(
+  modules: readonly RpcModulePlan[],
+  services: readonly RpcServicePlan[],
+): string[] {
+  const optionalServices = services.filter((s) => s.optional);
+  const flagName = (serviceName: string) => `has${pascalCase(serviceName)}`;
+  const flagParams = optionalServices
+    .map((svc) => `${flagName(svc.serviceName)}: Boolean`)
+    .join(", ");
+  const flagArgs = optionalServices.map((svc) => flagName(svc.serviceName)).join(", ");
+  const serviceParams = services.map(
+    (svc) =>
+      `        ${svc.serviceName}: ${svc.serviceType ?? `${pascalCase(svc.serviceName)}`}${svc.optional ? "?" : ""},`,
   );
-  const serviceArgs = modules.map((mod) => mod.serviceName).join(", ");
+  const serviceArgs = services.map((svc) => svc.serviceName).join(", ");
 
   const lines: string[] = [
     "internal object GeneratedDispatcher {",
     `    internal fun descriptors(${flagParams}): List<ModuleDescriptor> = buildList {`,
   ];
   for (const mod of modules) {
-    const methodsExpr = mod.methods.map((m) => `ProtocolMethods.${m.shortConst}`).join(", ");
-    const addStmt = `add(ModuleDescriptor(name = ProtocolMethods.${mod.moduleConst}, version = ${mod.version}, methods = listOf(${methodsExpr})))`;
-    if (mod.optional) {
-      lines.push(`        if (${flagName(mod)}) {`, `            ${addStmt}`, "        }");
-    } else {
-      lines.push(`        ${addStmt}`);
+    const serviceNames = new Set(mod.methods.map((m) => m.serviceName));
+    if (serviceNames.size === 1) {
+      const only = mod.methods[0];
+      if (!only) continue;
+      const methodsExpr = mod.methods.map((m) => `ProtocolMethods.${m.shortConst}`).join(", ");
+      const addStmt = `add(ModuleDescriptor(name = ProtocolMethods.${mod.moduleConst}, version = ${mod.version}, methods = listOf(${methodsExpr})))`;
+      if (only.serviceOptional) {
+        lines.push(
+          `        if (${flagName(only.serviceName)}) {`,
+          `            ${addStmt}`,
+          "        }",
+        );
+      } else {
+        lines.push(`        ${addStmt}`);
+      }
+      continue;
     }
+    const methodsVar = `${mod.name}Methods`;
+    lines.push(`        val ${methodsVar} = buildList {`);
+    const grouped: Array<{ serviceName: string; optional: boolean; methods: string[] }> = [];
+    for (const m of mod.methods) {
+      const last = grouped.at(-1);
+      if (last && last.serviceName === m.serviceName) {
+        last.methods.push(`ProtocolMethods.${m.shortConst}`);
+      } else {
+        grouped.push({
+          serviceName: m.serviceName,
+          optional: m.serviceOptional,
+          methods: [`ProtocolMethods.${m.shortConst}`],
+        });
+      }
+    }
+    for (const group of grouped) {
+      if (group.optional) {
+        lines.push(`            if (${flagName(group.serviceName)}) {`);
+        for (const methodConst of group.methods) lines.push(`                add(${methodConst})`);
+        lines.push("            }");
+      } else {
+        for (const methodConst of group.methods) lines.push(`            add(${methodConst})`);
+      }
+    }
+    lines.push(
+      "        }",
+      `        if (${methodsVar}.isNotEmpty()) {`,
+      `            add(ModuleDescriptor(name = ProtocolMethods.${mod.moduleConst}, version = ${mod.version}, methods = ${methodsVar}))`,
+      "        }",
+    );
   }
   lines.push(
     "    }",
@@ -1097,22 +1144,22 @@ function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
   );
 
   for (const mod of modules) {
-    const serviceType = mod.serviceType ?? `${pascalCase(mod.name)}Service`;
     for (const m of mod.methods) {
       if (!m.streaming) continue;
+      const serviceType = m.serviceType ?? `${pascalCase(mod.name)}Service`;
       const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
       lines.push(
         `    private suspend fun ${helperName}(`,
         "        prepared: PreparedCall,",
         "        callerActive: () -> Boolean,",
         "        perfCtx: PerformanceContext?,",
-        `        ${mod.serviceName}: ${serviceType},`,
+        `        ${m.serviceName}: ${serviceType},`,
         `    ): Pair<SessionNodes, ${m.resultType}> {`,
         "        ensureRequestActive(callerActive)",
         "        val capture = prepared.nodes",
         `        val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
         '        if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
-        `        val result: ${m.resultType} = ${mod.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
+        `        val result: ${m.resultType} = ${m.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
         "        return capture to result",
         "    }",
         "",
@@ -1136,17 +1183,17 @@ function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
       if (m.streaming) {
         const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
         lines.push(
-          `            val (_, result) = ${helperName}(prepared, callerActive, perfCtx, ${mod.serviceName})`,
+          `            val (_, result) = ${helperName}(prepared, callerActive, perfCtx, ${m.serviceName})`,
           `            RpcSuccessResponse(request.id, GeneratedWireCodec.encode${m.resultType}(result))`,
         );
       } else {
         const errorDataArg = m.invalidArgsErrorData
           ? `, ${formatKotlinErrorData(m.invalidArgsErrorData)}`
           : "";
-        const target = mod.optional ? "service" : mod.serviceName;
-        if (mod.optional) {
+        const target = m.serviceOptional ? "service" : m.serviceName;
+        if (m.serviceOptional) {
           lines.push(
-            `            val service = ${mod.serviceName} ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module '${mod.name}' is not registered")`,
+            `            val service = ${m.serviceName} ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module '${mod.name}' is not registered")`,
           );
         }
         lines.push(
@@ -1157,7 +1204,7 @@ function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
           "            }",
           '            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
         );
-        if (mod.contextKind === "eval") {
+        if (m.contextKind === "eval") {
           lines.push(
             '            val objects = prepared.objects ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
             `            val result: ${m.resultType} = ${target}.${m.serviceHandler}(params, EvalRequestContext(nodes.registry, objects, callerActive, perfCtx))`,
@@ -1193,7 +1240,7 @@ function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
       const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
       lines.push(
         `        if (request.method == ProtocolMethods.${m.methodConst}) {`,
-        `            val (capture, tree) = ${helperName}(prepared, callerActive, perfCtx, ${mod.serviceName})`,
+        `            val (capture, tree) = ${helperName}(prepared, callerActive, perfCtx, ${m.serviceName})`,
         "            val estimated = capture.registry.currentSize.toLong() * 280L",
         "            val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()",
         "            val encodeStart = if (perfCtx != null) System.nanoTime() else 0L",
@@ -1283,9 +1330,11 @@ function emitFlutterBridgeSource(
   payload: FlutterPayloadPlan,
   constants: ProtocolConstants,
 ): string {
-  const { fields, node, types } = payload;
+  const { fields, node, types, evalTypes } = payload;
   const nested = node.filter((f) => f.name !== "parentId");
-  const importedNames = Array.from(new Set(["RawNode", ...types.map((t) => t.name)])).sort();
+  const importedNames = Array.from(
+    new Set(["RawNode", ...types.map((t) => t.name), ...(evalTypes ?? []).map((t) => t.name)]),
+  ).sort();
 
   const lines: string[] = [
     "// DO NOT EDIT — generated by protocol/codegen/generate.ts from protocol/schema",
@@ -1337,9 +1386,120 @@ function emitFlutterBridgeSource(
     lines.push("", ...emitFlutterTypeDecoder(def));
   }
 
-  lines.push("    }", "}", "", ...emitPrivateFlutterJsonParser());
+  lines.push("    }", "}");
+
+  if (evalTypes && evalTypes.length > 0) {
+    lines.push("", ...emitKotlinFlutterEvalPayload(evalTypes, constants));
+  }
+
+  lines.push("", ...emitPrivateFlutterJsonParser());
 
   return `${lines.join("\n").trimEnd()}\n`;
+}
+
+function flutterEncodeExpr(expr: string, type: FieldType): string {
+  switch (type.kind) {
+    case "string":
+      return `FlutterJsonCodec.quote(${expr})`;
+    case "boolean":
+    case "int":
+    case "int64":
+    case "double":
+      return `${expr}.toString()`;
+    case "ref":
+      return `encode${type.name}(${expr})`;
+    case "array":
+      return `${expr}.joinToString(",", "[", "]") { item -> ${flutterEncodeExpr("item", type.item)} }`;
+    default:
+      throw new Error(`Unsupported Flutter eval bridge encode type: ${type.kind}`);
+  }
+}
+
+function emitKotlinFlutterEvalEncoder(def: PlanType): string[] {
+  switch (def.kind) {
+    case "stringEnum":
+      return [
+        `    private fun encode${def.name}(value: ${def.name}): String = FlutterJsonCodec.quote(value.wireValue)`,
+      ];
+    case "discriminatedUnion":
+      return [
+        `    private fun encode${def.name}(value: ${def.name}): String = when (value) {`,
+        ...def.variants.map((v) => `        is ${v.memberName} -> encode${v.memberName}(value)`),
+        "    }",
+      ];
+    case "object": {
+      const param =
+        def.nonLiteralFields.length === 0 ? '@Suppress("UNUSED_PARAMETER") value' : "value";
+      const lines = [
+        `    private fun encode${def.name}(${param}: ${def.name}): String {`,
+        "        val parts = ArrayList<String>()",
+      ];
+      for (const f of def.fields) {
+        if (f.literalString !== undefined) {
+          lines.push(
+            `        parts.add(${JSON.stringify(`"${f.name}":`)} + FlutterJsonCodec.quote(${JSON.stringify(f.literalString)}))`,
+          );
+        } else if (f.optional) {
+          lines.push(
+            `        value.${kotlinIdent(f.name)}?.let { parts.add(${JSON.stringify(`"${f.name}":`)} + ${flutterEncodeExpr("it", f.type)}) }`,
+          );
+        } else {
+          lines.push(
+            `        parts.add(${JSON.stringify(`"${f.name}":`)} + ${flutterEncodeExpr(`value.${kotlinIdent(f.name)}`, f.type)})`,
+          );
+        }
+      }
+      lines.push('        return parts.joinToString(",", "{", "}")', "    }");
+      return lines;
+    }
+    case "shapeUnion":
+      throw new Error(`Unsupported shapeUnion in Flutter eval bridge: ${def.name}`);
+  }
+}
+
+function emitKotlinFlutterEvalPayload(
+  evalTypes: readonly PlanType[],
+  constants: ProtocolConstants,
+): string[] {
+  const lines: string[] = [
+    "internal object FlutterEvalPayload {",
+    `    internal const val EVAL_RESOLVE: String = "${constants.flutter.evalResolve}"`,
+    `    internal const val EVAL_RELEASE: String = "${constants.flutter.evalRelease}"`,
+    "",
+    "    internal fun encodeResolveParams(value: FlutterEvalResolveParams): String =",
+    "        encodeFlutterEvalResolveParams(value)",
+    "",
+    "    internal fun decodeResolveResult(json: String): FlutterEvalResolveResult =",
+    "        decodeFlutterEvalResolveResult(FlutterJsonCodec.parse(json))",
+    "",
+    "    internal fun encodeReleaseParams(value: FlutterEvalReleaseParams): String =",
+    "        encodeFlutterEvalReleaseParams(value)",
+    "",
+    "    internal fun decodeReleaseResult(json: String): FlutterEvalReleaseResult =",
+    "        decodeFlutterEvalReleaseResult(FlutterJsonCodec.parse(json))",
+  ];
+  const byName = new Map(evalTypes.map((t) => [t.name, t]));
+  const encodeNames = [
+    "EvalUnbound",
+    "EvalNode",
+    "EvalObject",
+    "EvalTarget",
+    "FlutterEvalResolveParams",
+    "FlutterEvalReleaseParams",
+  ];
+  const decodeNames = ["FlutterEvalResolveResult", "FlutterEvalReleaseResult"];
+  for (const name of encodeNames) {
+    const def = byName.get(name);
+    if (def) lines.push("", ...emitKotlinFlutterEvalEncoder(def));
+  }
+  for (const name of decodeNames) {
+    const def = byName.get(name);
+    if (def) {
+      lines.push("", ...emitFlutterTypeDecoder(def).map((line) => line.replace(/^ {8}/, "    ")));
+    }
+  }
+  lines.push("}");
+  return lines;
 }
 
 function emitFlutterTypeDecoder(def: PlanType): string[] {
@@ -1475,6 +1635,29 @@ function emitPrivateFlutterJsonParser(): string[] {
     "        val num = value as? FlutterJsonNumber",
     `            ?: throw FlutterDecodeException("Expected number for $label, got \${value::class.simpleName}")`,
     "        return num.toDouble()",
+    "    }",
+    "",
+    "    fun quote(value: String): String {",
+    "        val sb = StringBuilder(value.length + 2)",
+    "        sb.append('\"')",
+    "        for (ch in value) {",
+    "            when (ch) {",
+    '                \'"\' -> sb.append("\\\\\\"")',
+    "                '\\\\' -> sb.append(\"\\\\\\\\\")",
+    "                '\\b' -> sb.append(\"\\\\b\")",
+    "                '\\u000C' -> sb.append(\"\\\\f\")",
+    "                '\\n' -> sb.append(\"\\\\n\")",
+    "                '\\r' -> sb.append(\"\\\\r\")",
+    "                '\\t' -> sb.append(\"\\\\t\")",
+    "                else -> if (ch.code < 0x20) {",
+    '                    sb.append(String.format("\\\\u%04x", ch.code))',
+    "                } else {",
+    "                    sb.append(ch)",
+    "                }",
+    "            }",
+    "        }",
+    "        sb.append('\"')",
+    "        return sb.toString()",
     "    }",
     "",
     "    private class Parser(private val src: String) {",
