@@ -1076,20 +1076,21 @@ rl.on('line', (line) => {
       continue;
     }
     if (cmd.startsWith('compile-expression ')) {
-      const key = cmd.slice('compile-expression '.length);
+      const inputKey = cmd.slice('compile-expression '.length);
+      const outKey = 'out-' + Math.random().toString(16).slice(2);
       const expr = await nextLine();
       for (let section = 0; section < 5; section++) {
-        while ((await nextLine()) !== key) {}
+        while ((await nextLine()) !== inputKey) {}
       }
       await nextLine(); // libraryUri
       await nextLine(); // klass
       await nextLine(); // method
       await nextLine(); // isStatic
       if (expr.includes('TRIGGER_COMPILE_ERROR')) {
-        process.stdout.write('result ' + key + '\\nError: Undefined name TRIGGER_COMPILE_ERROR\\n' + key + ' ' + outDill + ' 1\\n');
+        process.stdout.write('result ' + outKey + '\\nError: Undefined name TRIGGER_COMPILE_ERROR\\n' + outKey + ' ' + outDill + ' 1\\n');
       } else {
         fs.writeFileSync(outDill, Buffer.from('COMPILED:' + expr, 'utf8'));
-        process.stdout.write('result ' + key + '\\n' + key + ' ' + outDill + ' 0\\n');
+        process.stdout.write('result ' + outKey + '\\n' + outKey + ' ' + outDill + ' 0\\n');
       }
     }
   }
@@ -2715,7 +2716,7 @@ describe("DDS HTTP 302 redirect and ServiceRegistered collaborative compiler det
 });
 
 describe("Flutter eval review regression checks (S1, S2, S3, S4, S8)", () => {
-  it("S1: stops FrontendServerProcess on abort, rejects key desync, handles spawn error, and avoids stale output on next compile", async () => {
+  it("S1: stops FrontendServerProcess on abort, accepts independent output boundary keys, handles mid-result exit and spawn error, and avoids stale output on next compile", async () => {
     const dir = makeTempDir("muse-s1-frontend-");
     const sdkDir = createFakeFlutterSdk(join(dir, "sdk"), {
       dartVersion: "3.13.5",
@@ -2732,6 +2733,7 @@ const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity 
 const lines = [];
 let idx = 0;
 let waiting = null;
+let outSeq = 0;
 function nextLine() {
   if (idx < lines.length) return Promise.resolve(lines[idx++]);
   return new Promise((r) => { waiting = r; });
@@ -2751,10 +2753,11 @@ rl.on('line', (line) => {
       continue;
     }
     if (cmd.startsWith('compile-expression ')) {
-      const key = cmd.slice('compile-expression '.length);
+      const inputKey = cmd.slice('compile-expression '.length);
+      const outKey = 'server-out-key-' + (++outSeq);
       const expr = await nextLine();
       for (let section = 0; section < 5; section++) {
-        while ((await nextLine()) !== key) {}
+        while ((await nextLine()) !== inputKey) {}
       }
       await nextLine();
       await nextLine();
@@ -2763,16 +2766,15 @@ rl.on('line', (line) => {
       if (expr.includes('SLOW_ABORT')) {
         await new Promise((r) => setTimeout(r, 300));
         fs.writeFileSync(outDill, Buffer.from('STALE_RESULT', 'utf8'));
-        process.stdout.write('result ' + key + '\\n' + key + ' ' + outDill + ' 0\\n');
+        process.stdout.write('result ' + outKey + '\\n' + outKey + ' ' + outDill + ' 0\\n');
         continue;
       }
-      if (expr.includes('WRONG_KEY')) {
-        fs.writeFileSync(outDill, Buffer.from('WRONG_KEY_RESULT', 'utf8'));
-        process.stdout.write('result mismatched-key\\nmismatched-key ' + outDill + ' 0\\n');
-        continue;
+      if (expr.includes('CRASH_MID_RESULT')) {
+        process.stdout.write('result ' + outKey + '\\npartial diag\\n');
+        process.exit(1);
       }
       fs.writeFileSync(outDill, Buffer.from('OK:' + expr, 'utf8'));
-      process.stdout.write('result ' + key + '\\n' + key + ' ' + outDill + ' 0\\n');
+      process.stdout.write('result ' + outKey + '\\n' + outKey + ' ' + outDill + ' 0\\n');
     }
   }
 })();
@@ -2816,7 +2818,7 @@ rl.on('line', (line) => {
 
     await expect(
       proc2.compileExpression(
-        { expression: "WRONG_KEY", libraryUri: "package:demo/main.dart" },
+        { expression: "CRASH_MID_RESULT", libraryUri: "package:demo/main.dart" },
         new AbortController().signal,
       ),
     ).rejects.toMatchObject({ code: "INTERNAL" });

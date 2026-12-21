@@ -103,9 +103,9 @@ export class FrontendServerProcess {
       let res: { outputFile: string | null; errorCount: number; diags: string[] };
       try {
         stdin.write(payload);
-        res = await this.readResult(false, signal, key);
+        res = await this.readResult(false, signal);
       } catch (err) {
-        // Abort, timeout, crash, or key desync leaves unread stdout bytes; recycle the process.
+        // Abort, timeout, or process exit can leave unread stdout bytes; recycle the process.
         this.stop();
         throw err;
       }
@@ -268,7 +268,6 @@ export class FrontendServerProcess {
   private async readResult(
     expectSources: boolean,
     signal: AbortSignal,
-    expectedKey?: string,
   ): Promise<{ outputFile: string | null; errorCount: number; diags: string[] }> {
     let key: string | null = null;
     let state: 0 | 1 = 0;
@@ -277,12 +276,6 @@ export class FrontendServerProcess {
       const line = await this.nextLine(signal);
       if (!key && line.startsWith("result ")) {
         key = line.slice("result ".length).trim();
-        if (expectedKey !== undefined && key !== expectedKey) {
-          throw new RpcProtocolError(
-            "INTERNAL",
-            `frontend_server protocol desync: expected key ${expectedKey}, got ${key}`,
-          );
-        }
         continue;
       }
       if (key && line.startsWith(key)) {

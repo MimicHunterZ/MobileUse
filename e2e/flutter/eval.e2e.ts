@@ -8,6 +8,7 @@ import {
   app,
   catalog,
   device,
+  flatten,
   ios,
   launch,
   muse,
@@ -548,19 +549,9 @@ it("evaluates in standalone mode from kernel_blob.bin without local Dart sources
       expect(
         zeroSourceMuse(...evalArgs, "--library", "eval_repo.dart", "EvalRepo.instance.bump(1)"),
       ).toEqual({ thread: "main", value: 8 });
-      const snapRes = zeroSourceMuse("tree", "--json", ...target);
-      const findTagged = (
-        nodes: Array<Record<string, unknown>>,
-      ): Record<string, unknown> | null => {
-        for (const node of nodes) {
-          if (node.testId === "eval-panel") return node;
-          const child = findTagged((node.children as Array<Record<string, unknown>>) ?? []);
-          if (child) return child;
-        }
-        return null;
-      };
-      const panel = findTagged(snapRes.roots);
-      expect(panel).not.toBeNull();
+      const snapRes = zeroSourceMuse("tree", "--full", "--format", "json", ...target);
+      const panel = flatten(snapRes.tree).find((node) => node.testId === "eval-panel");
+      expect(panel).toBeDefined();
       expect(zeroSourceMuse(...evalArgs, `@${panel?.id}`, "state._counter")).toEqual({
         target: `@${panel?.id}`,
         thread: "main",
