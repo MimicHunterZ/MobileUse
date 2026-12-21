@@ -95,6 +95,32 @@ class NodeRegistryTest {
         assertEquals(setOf(2), next.bindings().keys.keys)
     }
 
+    private class WeakHandle(host: Any, val tag: String) : WeakEvalHandle {
+        private val hostRef = WeakReference(host)
+        override val target: Any? get() = hostRef.get()
+        override fun isAlive() = target != null
+    }
+
+    @Test
+    fun virtualEvalHandlesPersistAcrossBindingsUpdateOnRecaptureAndClearOnEviction() {
+        val host = Node("host")
+        val first = NodeRegistry()
+        val initialEval = WeakHandle(host, "v1")
+        val id = first.idForVirtual("flutter", host, "iso:0:42", initialEval) { Handle(host) }
+        assertEquals(1, id)
+
+        val next = NodeRegistry(first.bindings())
+        assertSame(initialEval, next.evalHandle(id))
+
+        val refreshedEval = WeakHandle(host, "v2")
+        assertEquals(id, next.idForVirtual("flutter", host, "iso:0:42", refreshedEval) { Handle(host) })
+        val afterRefresh = NodeRegistry(next.bindings())
+        assertSame(refreshedEval, afterRefresh.evalHandle(id))
+
+        afterRefresh.retainVirtualKeys("flutter", host, emptySet())
+        assertEquals(ErrorCode.STALE_REF, assertFailsWith<MobileUseException> { afterRefresh.evalHandle(id) }.code)
+    }
+
     @Test
     fun refusesToWrapPositiveIds() {
         val registry = NodeRegistry(NodeBindings(emptyMap(), Int.MAX_VALUE - 1))

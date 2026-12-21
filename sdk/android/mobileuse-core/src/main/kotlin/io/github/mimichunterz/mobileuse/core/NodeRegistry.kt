@@ -76,6 +76,19 @@ class NodeRegistry(previous: NodeBindings = NodeBindings.EMPTY) {
     fun idForVirtual(provider: String, host: Any, localKey: String, handleFactory: () -> NodeHandle): Int =
         register(NodeKey(IdentityKey(host), provider, null, localKey), handleFactory)
 
+    fun idForVirtual(
+        provider: String,
+        host: Any,
+        localKey: String,
+        evalHandle: WeakEvalHandle,
+        handleFactory: () -> NodeHandle,
+    ): Int {
+        val id = register(NodeKey(IdentityKey(host), provider, null, localKey), handleFactory)
+        val entry = keys.getValue(id)
+        entry.evalHandle = evalHandle
+        return id
+    }
+
     fun idForVirtualObject(
         provider: String,
         host: Any,

@@ -1,9 +1,12 @@
 package io.github.mimichunterz.mobileuse.flutter
 
+import io.flutter.plugin.common.MethodChannel
 import io.github.mimichunterz.mobileuse.core.MobileUseException
+import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
 import io.github.mimichunterz.mobileuse.core.RequestContext
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.EvalExecution
 import io.github.mimichunterz.mobileuse.protocol.EvalNode
 import io.github.mimichunterz.mobileuse.protocol.EvalObject
 import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
@@ -341,5 +344,127 @@ class FlutterChannelTest {
         }
         assertEquals(ErrorCode.NOT_FOUND, error.code)
         assertTrue(error.message.contains("--runtime native"))
+    }
+
+    @Test
+    fun `decodeTree exposes Dart elementIds in preorder matching byNode`() {
+        val tree = nodeMap(root.copy(children = listOf(root.copy(id = 2), root.copy(id = 3))))
+        val snapshot = decodeTree(payload(tree, disabled, elements(11, 22, 33))) {}
+        assertEquals(listOf(11, 22, 33), snapshot.elementIds)
+    }
+
+    @Test
+    fun `AndroidFlutterEvalService resolves node elementId on owning engine and disambiguates multiple engines`() = runBlocking {
+        class InMemoryChannel(
+            val isolateId: String,
+            override val ready: Boolean = true,
+            val objects: Set<String> = emptySet(),
+        ) : FlutterEvalChannel {
+            val receivedPayloads = mutableListOf<Pair<String, String>>()
+            override fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
+                val payload = arguments as String
+                receivedPayloads.add(method to payload)
+                when (method) {
+                    FlutterEvalPayload.EVAL_RESOLVE -> {
+                        if (payload.contains("\"kind\":\"object\"")) {
+                            val hit = objects.any { payload.contains(it) }
+                            if (!hit) {
+                                result.error("STALE_REF", "Object not in $isolateId", null)
+                                return
+                            }
+                            result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"$isolateId","pinId":"pin_obj"}""")
+                        } else if (payload.contains("\"kind\":\"node\"")) {
+                            result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"$isolateId","pinId":"pin_node"}""")
+                        } else {
+                            result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"$isolateId"}""")
+                        }
+                    }
+                    FlutterEvalPayload.EVAL_RELEASE -> result.success("""{"released":true}""")
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
+        class FakeFlutterHandle(
+            override val elementId: Int,
+            var alive: Boolean,
+            private val channel: FlutterEvalChannel,
+        ) : FlutterEvalTarget {
+            override val target: Any? get() = if (alive) channel else null
+            override fun isAlive(): Boolean = alive
+            override fun resolveChannel(): FlutterEvalChannel? = if (alive) channel else null
+        }
+
+        class NativeNodeHandle : NodeHandle {
+            override val target: Any = Any()
+            override fun isAlive(): Boolean = true
+        }
+
+        val engineA = InMemoryChannel("isolates/101")
+        val engineB = InMemoryChannel("isolates/202", objects = setOf("obj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        val service = AndroidFlutterEvalService(
+            activeChannels = { listOf(engineA, engineB) },
+            runOnMain = { block -> block() },
+        )
+
+        val host = Any()
+        val liveHandle = FakeFlutterHandle(elementId = 77, alive = true, channel = engineB)
+        val deadHandle = FakeFlutterHandle(elementId = 88, alive = false, channel = engineA)
+        val capture = NodeRegistry()
+        val nativeId = capture.idFor(host)
+        val liveId = capture.idForVirtual("flutter", host, "isolates/202:0:77", liveHandle) { NativeNodeHandle() }
+        val deadId = capture.idForVirtual("flutter", host, "isolates/101:0:88", deadHandle) { NativeNodeHandle() }
+        val sessionRegistry = NodeRegistry(capture.bindings())
+        val ctx = RequestContext(sessionRegistry, isActive = { true })
+
+        // Unbound with 2 active engines returns AMBIGUOUS listing both candidate isolateIds.
+        val ambiguous = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalUnbound, session = 1), ctx)
+        }
+        assertEquals(ErrorCode.AMBIGUOUS, ambiguous.code)
+        assertEquals(EvalExecution.NOT_STARTED, ambiguous.data?.execution)
+        assertTrue(ambiguous.message.contains("isolates/101"))
+        assertTrue(ambiguous.message.contains("isolates/202"))
+
+        // Bound @ref routes directly to owning engine B using Dart elementId=77.
+        val nodeResolved = service.flutterResolve(
+            FlutterEvalResolveParams(target = EvalNode(localId = liveId), session = 2),
+            ctx,
+        )
+        assertEquals("isolates/202", nodeResolved.isolateId)
+        assertEquals("pin_node", nodeResolved.pinId)
+        assertEquals(
+            FlutterEvalPayload.EVAL_RESOLVE to """{"target":{"kind":"node","localId":77},"session":2}""",
+            engineB.receivedPayloads.last(),
+        )
+
+        // Bound obj_... routes to owning engine B even when multiple engines exist.
+        val objResolved = service.flutterResolve(
+            FlutterEvalResolveParams(target = EvalObject("obj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), session = 2),
+            ctx,
+        )
+        assertEquals("isolates/202", objResolved.isolateId)
+        assertEquals("pin_obj", objResolved.pinId)
+
+        // Detached/replaced host returns STALE_REF before touching Dart channel.
+        val deadError = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = deadId), session = 2), ctx)
+        }
+        assertEquals(ErrorCode.STALE_REF, deadError.code)
+        assertEquals(EvalExecution.NOT_STARTED, deadError.data?.execution)
+
+        // Unknown localId returns STALE_REF.
+        val unknownError = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = 9999), session = 2), ctx)
+        }
+        assertEquals(ErrorCode.STALE_REF, unknownError.code)
+        assertEquals(EvalExecution.NOT_STARTED, unknownError.data?.execution)
+
+        // Non-Flutter native localId is rejected with INVALID_ARGS.
+        val nativeError = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = nativeId), session = 2), ctx)
+        }
+        assertEquals(ErrorCode.INVALID_ARGS, nativeError.code)
+        assertEquals(EvalExecution.NOT_STARTED, nativeError.data?.execution)
     }
 }

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:isolate' show Isolate;
 import 'dart:math';
@@ -11,13 +10,13 @@ import 'generated_protocol.dart' as wire;
 
 const int _maxSafeJsInt = 9007199254740991;
 const int _minSafeJsInt = -9007199254740991;
-const Duration _pinTtl = Duration(seconds: 15);
 
 final class MobileUsePinEntry {
   MobileUsePinEntry({
     required this.pinId,
     required this.self,
     required this.timer,
+    required this.expiresAt,
     this.state,
     this.widget,
     this.renderObject,
@@ -29,6 +28,7 @@ final class MobileUsePinEntry {
   final Widget? widget;
   final RenderObject? renderObject;
   final Timer timer;
+  final DateTime expiresAt;
 }
 
 final class FlutterEvalBridgeRuntime {
@@ -39,102 +39,147 @@ final class FlutterEvalBridgeRuntime {
   }
 
   String encode(Object? value) {
-    return jsonEncode(<String, Object?>{'value': _encodeValue(value)});
+    final buffer = StringBuffer('{"value":');
+    _writeJsonValue(buffer, value);
+    buffer.write('}');
+    return buffer.toString();
   }
 
-  Object? _encodeValue(Object? root) {
+  static void _writeJsonValue(StringBuffer out, Object? root) {
     final steps = <_EncodeStep>[_EnterStep(root)];
-    final results = <Object?>[];
-    final ancestors = <Object>[];
+    final ancestors = Set<Object>.identity();
 
     while (steps.isNotEmpty) {
       final step = steps.removeLast();
       switch (step) {
-        case _FinishListStep(:final count):
-          final start = results.length - count;
-          final items = results.sublist(start);
-          results.length = start;
-          ancestors.removeLast();
-          results.add(items);
-        case _FinishStringMapStep(:final keys):
-          final count = keys.length;
-          final start = results.length - count;
-          final out = <String, Object?>{};
-          for (var i = 0; i < count; i++) {
-            out[keys[i]] = results[start + i];
-          }
-          results.length = start;
-          ancestors.removeLast();
-          results.add(out);
-        case _FinishPairMapStep(:final pairCount):
-          final count = pairCount * 2;
-          final start = results.length - count;
-          final entries = <List<Object?>>[];
-          for (var i = 0; i < count; i += 2) {
-            entries.add(<Object?>[results[start + i], results[start + i + 1]]);
-          }
-          results.length = start;
-          ancestors.removeLast();
-          results.add(entries);
+        case _TokenStep(:final token):
+          out.write(token);
+        case _KeyStep(:final key):
+          _writeJsonString(out, key);
+          out.write(':');
+        case _ExitContainerStep(:final container, :final closing):
+          ancestors.remove(container);
+          out.write(closing);
         case _EnterStep(:final value):
-          if (value == null || value is bool || value is String) {
-            results.add(value);
+          if (value == null) {
+            out.write('null');
+            continue;
+          }
+          if (value is bool) {
+            out.write(value ? 'true' : 'false');
+            continue;
+          }
+          if (value is String) {
+            _writeJsonString(out, value);
             continue;
           }
           if (value is int) {
-            results.add(
-              value > _maxSafeJsInt || value < _minSafeJsInt
-                  ? value.toString()
-                  : value,
-            );
+            if (value > _maxSafeJsInt || value < _minSafeJsInt) {
+              _writeJsonString(out, value.toString());
+            } else {
+              out.write(value);
+            }
             continue;
           }
           if (value is double) {
-            results.add(value.isNaN || value.isInfinite ? value.toString() : value);
+            if (value.isNaN || value.isInfinite) {
+              _writeJsonString(out, value.toString());
+            } else {
+              out.write(value);
+            }
             continue;
           }
-          if (_containsIdentical(ancestors, value)) {
-            results.add(_toHandle(value));
+          if (!ancestors.add(value)) {
+            _writeHandle(out, value);
             continue;
           }
           if (value is Iterable<Object?>) {
             final items = value.toList(growable: false);
-            ancestors.add(value);
-            steps.add(_FinishListStep(items.length));
+            out.write('[');
+            steps.add(_ExitContainerStep(value, ']'));
             for (var i = items.length - 1; i >= 0; i--) {
               steps.add(_EnterStep(items[i]));
+              if (i > 0) steps.add(const _TokenStep(','));
             }
             continue;
           }
           if (value is Map<Object?, Object?>) {
             final entries = value.entries.toList(growable: false);
             final stringKeys = _uniqueStringKeys(entries);
-            ancestors.add(value);
             if (stringKeys != null) {
-              steps.add(_FinishStringMapStep(stringKeys));
+              out.write('{');
+              steps.add(_ExitContainerStep(value, '}'));
               for (var i = entries.length - 1; i >= 0; i--) {
                 steps.add(_EnterStep(entries[i].value));
+                steps.add(_KeyStep(stringKeys[i]));
+                if (i > 0) steps.add(const _TokenStep(','));
               }
             } else {
-              steps.add(_FinishPairMapStep(entries.length));
+              out.write('[');
+              steps.add(_ExitContainerStep(value, ']'));
               for (var i = entries.length - 1; i >= 0; i--) {
+                steps.add(const _TokenStep(']'));
                 steps.add(_EnterStep(entries[i].value));
+                steps.add(const _TokenStep(','));
                 steps.add(_EnterStep(entries[i].key));
+                steps.add(const _TokenStep('['));
+                if (i > 0) steps.add(const _TokenStep(','));
               }
             }
             continue;
           }
-          results.add(_toHandle(value));
+          ancestors.remove(value);
+          _writeHandle(out, value);
       }
     }
-    return results.isEmpty ? null : results.last;
   }
 
-  static bool _containsIdentical(List<Object> list, Object candidate) {
-    for (final item in list) {
-      if (identical(item, candidate)) return true;
+  static void _writeHandle(StringBuffer out, Object value) {
+    final handle = MobileUseEvalBridge.registerSessionObject(value);
+    if (handle == null) {
+      out.write('{"type":');
+      _writeJsonString(out, value.runtimeType.toString());
+      out.write(',"description":');
+      _writeJsonString(out, value.toString());
+      out.write('}');
+      return;
     }
-    return false;
+    out.write('{"handle":');
+    _writeJsonString(out, handle);
+    out.write(',"type":');
+    _writeJsonString(out, value.runtimeType.toString());
+    out.write('}');
+  }
+
+  static void _writeJsonString(StringBuffer out, String value) {
+    out.write('"');
+    var chunkStart = 0;
+    final len = value.length;
+    for (var i = 0; i < len; i++) {
+      final code = value.codeUnitAt(i);
+      String? escaped;
+      if (code == 0x22) {
+        escaped = r'\"';
+      } else if (code == 0x5c) {
+        escaped = r'\\';
+      } else if (code < 0x20) {
+        escaped = switch (code) {
+          0x08 => r'\b',
+          0x09 => r'\t',
+          0x0a => r'\n',
+          0x0c => r'\f',
+          0x0d => r'\r',
+          _ => '\\u${code.toRadixString(16).padLeft(4, '0')}',
+        };
+      }
+      if (escaped != null) {
+        if (i > chunkStart) out.write(value.substring(chunkStart, i));
+        out.write(escaped);
+        chunkStart = i + 1;
+      }
+    }
+    if (chunkStart < len) out.write(value.substring(chunkStart));
+    out.write('"');
   }
 
   static List<String>? _uniqueStringKeys(
@@ -149,13 +194,6 @@ final class FlutterEvalBridgeRuntime {
     }
     return keys;
   }
-
-  static Map<String, String> _toHandle(Object value) {
-    return <String, String>{
-      'handle': MobileUseEvalBridge.registerSessionObject(value),
-      'type': value.runtimeType.toString(),
-    };
-  }
 }
 
 sealed class _EncodeStep {
@@ -167,19 +205,20 @@ final class _EnterStep extends _EncodeStep {
   final Object? value;
 }
 
-final class _FinishListStep extends _EncodeStep {
-  const _FinishListStep(this.count);
-  final int count;
+final class _TokenStep extends _EncodeStep {
+  const _TokenStep(this.token);
+  final String token;
 }
 
-final class _FinishStringMapStep extends _EncodeStep {
-  const _FinishStringMapStep(this.keys);
-  final List<String> keys;
+final class _KeyStep extends _EncodeStep {
+  const _KeyStep(this.key);
+  final String key;
 }
 
-final class _FinishPairMapStep extends _EncodeStep {
-  const _FinishPairMapStep(this.pairCount);
-  final int pairCount;
+final class _ExitContainerStep extends _EncodeStep {
+  const _ExitContainerStep(this.container, this.closing);
+  final Object container;
+  final String closing;
 }
 
 abstract final class MobileUseEvalBridge {
@@ -196,6 +235,12 @@ abstract final class MobileUseEvalBridge {
   static final Random _random = Random.secure();
   static int? _currentSession;
 
+  @visibleForTesting
+  static Duration pinTtl = const Duration(seconds: 15);
+
+  @visibleForTesting
+  static MobileUsePinEntry? debugPeekPin(String pinId) => _pendingPins[pinId];
+
   static void ensureInitialized() {
     // Eagerly evaluate static finals so VM Service getObject never sees @Sentinel NotInitialized.
     runtime.hashCode;
@@ -210,6 +255,7 @@ abstract final class MobileUseEvalBridge {
   }) async {
     ensureInitialized();
     _syncSession(params.session);
+    _pruneExpiredPins();
     final vmServiceUri = await (resolveVmServiceUri ?? _ensureVmServiceUri)();
     final isolateId = developer.Service.getIsolateId(Isolate.current);
     if (isolateId == null || isolateId.isEmpty) {
@@ -285,6 +331,18 @@ abstract final class MobileUseEvalBridge {
     _sessionObjects.clear();
   }
 
+  static void _pruneExpiredPins() {
+    if (_pendingPins.isEmpty) return;
+    final now = DateTime.now();
+    final expired = <String>[];
+    _pendingPins.forEach((id, entry) {
+      if (!entry.expiresAt.isAfter(now)) expired.add(id);
+    });
+    for (final id in expired) {
+      _pendingPins.remove(id)?.timer.cancel();
+    }
+  }
+
   static Future<String> _ensureVmServiceUri() async {
     var info = await developer.Service.getInfo();
     if (info.serverWebSocketUri == null && info.serverUri == null) {
@@ -320,7 +378,7 @@ abstract final class MobileUseEvalBridge {
     return sb.toString();
   }
 
-  static String registerSessionObject(Object obj) {
+  static String? registerSessionObject(Object obj) {
     _pruneDeadSessionObjects();
     try {
       final existing = _objectToId[obj];
@@ -332,12 +390,18 @@ abstract final class MobileUseEvalBridge {
         if (identical(entry.value.target, obj)) return entry.key;
       }
     }
+    final WeakReference<Object> weakRef;
+    try {
+      weakRef = WeakReference<Object>(obj);
+    } on ArgumentError {
+      return null;
+    }
     final id = 'obj_${_randomHex(16)}';
-    _sessionObjects[id] = WeakReference<Object>(obj);
+    _sessionObjects[id] = weakRef;
     try {
       _objectToId[obj] = id;
     } on ArgumentError {
-      // Non-Expando types (e.g. Records) fall back to identical scan.
+      // Non-Expando weak-referenceable types fall back to identical scan.
     }
     return id;
   }
@@ -361,7 +425,8 @@ abstract final class MobileUseEvalBridge {
     RenderObject? renderObject,
   }) {
     final pinId = 'pin_${_randomHex(8)}';
-    final timer = Timer(_pinTtl, () {
+    final ttl = pinTtl;
+    final timer = Timer(ttl, () {
       _pendingPins.remove(pinId);
     });
     _pendingPins[pinId] = MobileUsePinEntry(
@@ -371,6 +436,7 @@ abstract final class MobileUseEvalBridge {
       widget: widget,
       renderObject: renderObject,
       timer: timer,
+      expiresAt: DateTime.now().add(ttl),
     );
     return pinId;
   }

@@ -4,9 +4,9 @@ import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.CopyOnWriteArrayList
 
-class MobileUsePlugin : FlutterPlugin {
+class MobileUsePlugin : FlutterPlugin, FlutterEvalChannel {
     private var channel: MethodChannel? = null
-    internal var ready = false
+    override var ready = false
         private set
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -27,7 +27,7 @@ class MobileUsePlugin : FlutterPlugin {
         ready = false
     }
 
-    internal fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
+    override fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
         val current = channel
         if (current == null) {
             result.error("NOT_FOUND", "Flutter plugin channel is detached", null)

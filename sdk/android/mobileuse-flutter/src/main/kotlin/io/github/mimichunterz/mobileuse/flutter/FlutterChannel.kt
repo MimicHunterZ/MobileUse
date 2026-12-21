@@ -45,6 +45,11 @@ internal fun sendTreeRequest(
     })
 }
 
+internal interface FlutterEvalChannel {
+    val ready: Boolean
+    fun invoke(method: String, arguments: Any?, result: MethodChannel.Result)
+}
+
 internal fun mapFlutterChannelError(code: String, message: String?): MobileUseException {
     val parsed = ErrorCode.entries.firstOrNull { it.wireValue == code } ?: ErrorCode.INTERNAL
     val text = message?.takeIf { it.isNotEmpty() } ?: "Flutter channel error: $code"
@@ -57,11 +62,11 @@ internal fun mapFlutterChannelError(code: String, message: String?): MobileUseEx
 }
 
 private suspend fun invokeEvalMethod(
-    plugin: MobileUsePlugin,
+    channel: FlutterEvalChannel,
     method: String,
     payload: String,
 ): String {
-    if (!plugin.ready) {
+    if (!channel.ready) {
         throw MobileUseException(
             ErrorCode.NOT_FOUND,
             "Flutter bridge channel is not ready yet",
@@ -101,23 +106,27 @@ private suspend fun invokeEvalMethod(
                 )
             }
         }
-        val mainLooper = Looper.getMainLooper()
-        if (Looper.myLooper() === mainLooper) {
-            plugin.invoke(method, payload, callback)
+        val mainLooper = try {
+            Looper.getMainLooper()
+        } catch (_: Throwable) {
+            null
+        }
+        if (mainLooper == null || Looper.myLooper() === mainLooper) {
+            channel.invoke(method, payload, callback)
         } else {
             Handler(mainLooper).post {
-                if (cont.isActive) plugin.invoke(method, payload, callback)
+                if (cont.isActive) channel.invoke(method, payload, callback)
             }
         }
     }
 }
 
 internal suspend fun sendEvalResolve(
-    plugin: MobileUsePlugin,
+    channel: FlutterEvalChannel,
     params: FlutterEvalResolveParams,
 ): FlutterEvalResolveResult {
     val raw = invokeEvalMethod(
-        plugin = plugin,
+        channel = channel,
         method = FlutterEvalPayload.EVAL_RESOLVE,
         payload = FlutterEvalPayload.encodeResolveParams(params),
     )
@@ -133,11 +142,11 @@ internal suspend fun sendEvalResolve(
 }
 
 internal suspend fun sendEvalRelease(
-    plugin: MobileUsePlugin,
+    channel: FlutterEvalChannel,
     params: FlutterEvalReleaseParams,
 ): FlutterEvalReleaseResult {
     val raw = invokeEvalMethod(
-        plugin = plugin,
+        channel = channel,
         method = FlutterEvalPayload.EVAL_RELEASE,
         payload = FlutterEvalPayload.encodeReleaseParams(params),
     )
@@ -218,6 +227,7 @@ internal data class FlutterSnapshot(
     val roots: List<RawNode>,
     val sources: FlutterSources,
     val isolateId: String,
+    val elementIds: List<Int>,
     val elementKeys: List<String>,
     val liveKeys: Set<String>,
 )
@@ -240,5 +250,5 @@ internal fun decodeTree(json: String, checkActive: () -> Unit): FlutterSnapshot 
     val keys = elements.byNode.map(::register)
     elements.retained.forEach(::register)
     val sources = FlutterSources(table, roots, keys.size, checkActive)
-    return FlutterSnapshot(roots, sources, elements.isolateId, keys, liveKeys)
+    return FlutterSnapshot(roots, sources, elements.isolateId, elements.byNode, keys, liveKeys)
 }
