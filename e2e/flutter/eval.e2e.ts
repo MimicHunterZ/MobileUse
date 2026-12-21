@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { createMuse } from "../shared/cli.ts";
@@ -58,7 +58,6 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
   const badgeRef = `@${badge.id}`;
   const transientRef = `@${transient.id}`;
 
-  // Bind StatefulWidget: access private _State field, widget, renderObject, Theme.of(self), and setState.
   const inspected = muse(
     ...evalArgs,
     panelRef,
@@ -75,7 +74,6 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
     },
   });
 
-  // Mutate state via void expression state.setState(...) without casting or private class names.
   const mutated = muse(
     ...evalArgs,
     panelRef,
@@ -83,21 +81,30 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
   );
   expect(mutated).toEqual({ target: panelRef, thread: "main", value: null });
 
-  // Frozen snapshot file remains byte-for-byte unchanged while refreshed tree observes updated UI.
   expect(readFileSync(snap.snapshotPath)).toEqual(beforeBytes);
   const updated = await refresh();
   expect(updated.tagged("eval-label").text).toBe("count=42");
 
-  // Verify _pendingPins was consumed inline by wrapper without requiring flutterRelease.
-  const pinCount = muse(
+  const pendingPinsAfterConsume = muse(
     ...evalArgs,
     "--library",
     "mobileuse_flutter/src/eval_bridge.dart",
-    "MobileUseEvalBridge.debugPeekPin('nonexistent') == null",
+    "MobileUseEvalBridge.debugPendingPinCount",
   );
-  expect(pinCount.value).toBe(true);
+  expect(pendingPinsAfterConsume.value).toBe(0);
 
-  // Bind StatelessWidget: state is null while widget & renderObject are populated.
+  expect(muse.error(2, ...evalArgs, panelRef, "noSuchCompileSymbol + 1")).toMatchObject({
+    code: "COMPILE_ERROR",
+    data: { execution: "not_started" },
+  });
+  const pendingPinsAfterCompileError = muse(
+    ...evalArgs,
+    "--library",
+    "mobileuse_flutter/src/eval_bridge.dart",
+    "MobileUseEvalBridge.debugPendingPinCount",
+  );
+  expect(pendingPinsAfterCompileError.value).toBe(0);
+
   const statelessRes = muse(
     ...evalArgs,
     badgeRef,
@@ -109,7 +116,6 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
     value: { stateIsNull: true, title: "badge-ready", hasRenderObject: true },
   });
 
-  // Platform background semantics: Android runs in background; iOS hard-blocks before touching VM Service and recovers on resume.
   await sendToBackground(pid);
   if (ios) {
     expect(muse.error(8, ...evalArgs, "10 + 32")).toMatchObject({
@@ -137,7 +143,7 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
     await bringToForeground(pid);
   }
 
-  // Keep a reference to the transient Element before unmounting so GC cannot collect it yet -> NOT_HITTABLE.
+  // Hold a strong reference to the detached Element so GC cannot reclaim it before verifying NOT_HITTABLE.
   muse(
     ...evalArgs,
     transientRef,
@@ -155,7 +161,6 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
     data: { execution: "not_started" },
   });
 
-  // After releasing and capturing a fresh snapshot, the retired element returns STALE_REF.
   muse(...evalArgs, panelRef, "state.clearDetached()");
   await refresh();
   expect(muse.error(3, ...evalArgs, transientRef, "self.mounted")).toMatchObject({
@@ -169,7 +174,6 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   const snap = await refresh();
   const panelRef = `@${snap.tagged("eval-panel").id}`;
 
-  // Unimported library symbol fails in root library, succeeds via --library suffix, and mints obj_ handle.
   expect(muse.error(2, ...evalArgs, "EvalRepo.instance")).toMatchObject({
     code: "COMPILE_ERROR",
     data: { execution: "not_started" },
@@ -182,7 +186,6 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   });
   const repoHandle = repoHandleRes.value.handle as string;
 
-  // Subsequent call on a fresh short VM Service connection auto-locates EvalRepo's declaring library.
   expect(muse(...evalArgs, repoHandle, "self.bump(5)")).toEqual({
     target: repoHandle,
     thread: "main",
@@ -194,7 +197,6 @@ it("supports --library cross-library access, obj_ handle chaining across short c
     value: 12,
   });
 
-  // --library NOT_FOUND and AMBIGUOUS with candidate URIs.
   expect(muse.error(3, ...evalArgs, "--library", "no_such_lib.dart", "1")).toMatchObject({
     code: "NOT_FOUND",
     data: { execution: "not_started" },
@@ -204,14 +206,12 @@ it("supports --library cross-library access, obj_ handle chaining across short c
     data: { execution: "not_started" },
   });
 
-  // >64KB chunked string read over VM Service getObject(offset, count).
   const largeRes = muse(...evalArgs, "'A' * 98304");
   expect(typeof largeRes.value).toBe("string");
   expect((largeRes.value as string).length).toBe(98304);
   expect((largeRes.value as string).startsWith("AAAA")).toBe(true);
   expect((largeRes.value as string).endsWith("AAAA")).toBe(true);
 
-  // Full edge encoding: unsafe ints, non-finite doubles, non-string & same-toString map keys, cycle, 5000-level nesting.
   const edgeRes = muse(
     ...evalArgs,
     `
@@ -263,7 +263,6 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   }
   expect(node).toBe(7);
 
-  // Write then throw -> EVAL_FAILED (execution: "failed") while prior mutation persists.
   expect(
     muse.error(1, ...evalArgs, repoHandle, "self.bump(3); throw StateError('after-write');"),
   ).toMatchObject({
@@ -272,7 +271,6 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   });
   expect(muse(...evalArgs, repoHandle, "self._secretCount").value).toBe(15);
 
-  // Timeout after request sent -> TIMEOUT (execution: "unknown") without replay.
   expect(
     muse.error(
       7,
@@ -288,7 +286,6 @@ it("supports --library cross-library access, obj_ handle chaining across short c
     data: { execution: "unknown" },
   });
 
-  // Restarting app invalidates old @ref and old obj_ handle -> STALE_REF (not_started).
   await launch(evalScene);
   expect(muse.error(3, ...evalArgs, panelRef, "self.mounted")).toMatchObject({
     code: "STALE_REF",
@@ -330,7 +327,6 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
     ),
   ).toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
 
-  // Native @ref auto-routes to host native runtime even inside a Flutter app.
   if (ios) {
     expect(muse(...evalArgs, nativeRef, "(self as? UILabel)?.text")).toEqual({
       target: nativeRef,
@@ -348,7 +344,6 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
     expect(typeof nativeEval.value).toBe("string");
   }
 
-  // File suffix routing (.dart / .swift / .kt) and cross-platform suffix rejection.
   const dartFile = join(muse.home, "probe.dart");
   const swiftFile = join(muse.home, "probe.swift");
   const ktFile = join(muse.home, "probe.kt");
@@ -371,7 +366,6 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
     });
   }
 
-  // Dual Flutter engines: unbound returns AMBIGUOUS with candidates; bound @ref disambiguates.
   const dualSnap = await open(dual);
   const dualFlutterNode = dualSnap.nodes.find((n) => n.origin === "flutter" && n.text);
   if (!dualFlutterNode) throw new Error("Expected a Flutter text node in dual scene");
@@ -434,7 +428,6 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
   const snap = await refresh();
   const panelRef = `@${snap.tagged("eval-panel").id}`;
 
-  // Run standalone eval first to verify short connections close cleanly and do not block flutter attach.
   const repoHandle = muse(...evalArgs, "--library", "eval_repo.dart", "EvalRepo.instance").value
     .handle as string;
   muse(
@@ -487,7 +480,6 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
       )
       .toBe(true);
 
-    // Collaborative eval via DDS 302 with @ref binding while flutter attach owns compileExpression.
     expect(
       muse(
         ...evalArgs,
@@ -498,7 +490,6 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
     const afterMutate = await refresh();
     expect(afterMutate.tagged("eval-label").text).toBe("attached=99");
 
-    // Verify flutter attach remains healthy and hot reload still succeeds.
     const reloadCountBefore = (attachStdout.match(/Reloaded /g) ?? []).length;
     attachProc.stdin.write("r");
     await expect
@@ -508,7 +499,6 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
       })
       .toBeGreaterThan(reloadCountBefore);
 
-    // Isolated mused with no discoverable Flutter SDK must still evaluate via DDS without extracting kernel_blob.bin.
     const collabMuse = createMuse(ios ? {} : { android: { device, app } });
     try {
       const emptyFvm = join(collabMuse.home, "empty-fvm");
@@ -530,7 +520,6 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
     await stopAttachProcess(attachProc);
   }
 
-  // After flutter attach detaches, standalone mode resumes cleanly.
   await expect
     .poll(
       () => {
@@ -542,3 +531,47 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
     )
     .toBe(42);
 }, 180000);
+
+it("evaluates in standalone mode from kernel_blob.bin without local Dart sources", async () => {
+  await launch(evalScene);
+
+  const libDir = join(projectDir, "lib");
+  const hiddenLibDir = join(projectDir, "lib.e2e-hidden");
+  expect(existsSync(libDir)).toBe(true);
+  renameSync(libDir, hiddenLibDir);
+  try {
+    expect(existsSync(libDir)).toBe(false);
+    const zeroSourceMuse = createMuse(ios ? {} : { android: { device, app } });
+    try {
+      zeroSourceMuse.env.MUSE_LOCK = zeroSourceMuse("lock", "-d", device).lockId;
+      expect(zeroSourceMuse(...evalArgs, "19 + 23")).toEqual({ thread: "main", value: 42 });
+      expect(
+        zeroSourceMuse(...evalArgs, "--library", "eval_repo.dart", "EvalRepo.instance.bump(1)"),
+      ).toEqual({ thread: "main", value: 8 });
+      const snapRes = zeroSourceMuse("tree", "--json", ...target);
+      const findTagged = (
+        nodes: Array<Record<string, unknown>>,
+      ): Record<string, unknown> | null => {
+        for (const node of nodes) {
+          if (node.testId === "eval-panel") return node;
+          const child = findTagged((node.children as Array<Record<string, unknown>>) ?? []);
+          if (child) return child;
+        }
+        return null;
+      };
+      const panel = findTagged(snapRes.roots);
+      expect(panel).not.toBeNull();
+      expect(zeroSourceMuse(...evalArgs, `@${panel?.id}`, "state._counter")).toEqual({
+        target: `@${panel?.id}`,
+        thread: "main",
+        value: 3,
+      });
+    } finally {
+      zeroSourceMuse.close();
+    }
+  } finally {
+    if (existsSync(hiddenLibDir)) {
+      renameSync(hiddenLibDir, libDir);
+    }
+  }
+}, 120000);
