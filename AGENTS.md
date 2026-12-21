@@ -42,6 +42,7 @@
 ## 人工约定
 
 - 默认简体中文；代码标识符与技术术语保持英文。
+- Git 分支同步与整合优先使用 `git rebase` 并快进合入，保持提交历史线性，避免产生 `merge` 提交。
 - 审查会话引用重复编号或差异基线的编号唯一性时，先读[会话引用唯一性验证](docs/research/live-target-resolution.md#会话引用唯一性验证)。未满足复查条件时，沿用结论，不重复提报或重跑专项验收。
 - iOS LSP 诊断须在仓库根目录按 `Package.swift` 最低版本构建 SwiftPM 依赖并用同目标模拟器（Apple Silicon：`--ios-target arm64-apple-ios15.0-simulator`）。
 - 维护术语、架构、契约、调研或 ADR 使用 [mobileuse-docs](.agents/skills/mobileuse-docs/SKILL.md)。
