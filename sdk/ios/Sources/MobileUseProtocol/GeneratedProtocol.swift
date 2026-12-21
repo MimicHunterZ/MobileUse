@@ -31,6 +31,491 @@ public enum ProtocolMethods {
     public static let uiLocateMethod = "locate"
 }
 
+public enum ExtValue: Codable, Equatable, Sendable {
+    case null
+    case bool(Bool)
+    case int(Int64)
+    case double(Double)
+    case string(String)
+    case array([ExtValue])
+    case object([String: ExtValue])
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Int64.self) {
+            self = .int(value)
+        } else if let value = try? container.decode(Double.self) {
+            guard value.isFinite else {
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "Non-finite ExtValue.double"
+                )
+            }
+            self = .double(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? container.decode([ExtValue].self) {
+            self = .array(value)
+        } else if let value = try? container.decode([String: ExtValue].self) {
+            self = .object(value)
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unsupported ExtValue"
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null:
+            try container.encodeNil()
+        case .bool(let value):
+            try container.encode(value)
+        case .int(let value):
+            try container.encode(value)
+        case .double(let value):
+            guard value.isFinite else {
+                throw EncodingError.invalidValue(
+                    value,
+                    EncodingError.Context(
+                        codingPath: encoder.codingPath,
+                        debugDescription: "Non-finite floating point value"
+                    )
+                )
+            }
+            try container.encode(value)
+        case .string(let value):
+            try container.encode(value)
+        case .array(let value):
+            try container.encode(value)
+        case .object(let value):
+            try container.encode(value)
+        }
+    }
+
+    internal var jsonValue: JsonValue {
+        enum Step {
+            case enter(ExtValue)
+            case finishArray(Int)
+            case finishObject([String])
+        }
+        var stack: [Step] = [.enter(self)]
+        var results: [JsonValue] = []
+        while let step = stack.popLast() {
+            switch step {
+            case .finishArray(let count):
+                if count == 0 {
+                    results.append(.array([]))
+                } else {
+                    let items = Array(results.suffix(count))
+                    results.removeLast(count)
+                    results.append(.array(items))
+                }
+            case .finishObject(let keys):
+                if keys.isEmpty {
+                    results.append(.object([:]))
+                } else {
+                    let values = results.suffix(keys.count)
+                    var dict = [String: JsonValue](minimumCapacity: keys.count)
+                    for (key, value) in zip(keys, values) {
+                        dict[key] = value
+                    }
+                    results.removeLast(keys.count)
+                    results.append(.object(dict))
+                }
+            case .enter(let current):
+                switch current {
+                case .null:
+                    results.append(.null)
+                case .bool(let value):
+                    results.append(.bool(value))
+                case .int(let value):
+                    results.append(.int(value))
+                case .double(let value):
+                    results.append(.double(value))
+                case .string(let value):
+                    results.append(.string(value))
+                case .array(let items):
+                    stack.append(.finishArray(items.count))
+                    for index in stride(from: items.count - 1, through: 0, by: -1) {
+                        stack.append(.enter(items[index]))
+                    }
+                case .object(let dict):
+                    let pairs = Array(dict)
+                    stack.append(.finishObject(pairs.map(\.key)))
+                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
+                        stack.append(.enter(pairs[index].value))
+                    }
+                }
+            }
+        }
+        return results.last ?? .null
+    }
+
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
+        enum Step {
+            case value(ExtValue)
+            case closeArray
+            case closeObject
+            case comma
+            case objectKey(String)
+        }
+        var stack: [Step] = [.value(self)]
+        while let step = stack.popLast() {
+            switch step {
+            case .comma:
+                writer.byte(0x2C)
+            case .closeArray:
+                writer.byte(0x5D)
+            case .closeObject:
+                writer.byte(0x7D)
+            case .objectKey(let key):
+                writer.string(key)
+                writer.byte(0x3A)
+            case .value(let current):
+                switch current {
+                case .null:
+                    writer.raw("null")
+                case .bool(let value):
+                    writer.bool(value)
+                case .int(let value):
+                    writer.int64(value)
+                case .double(let value):
+                    try writer.double(value)
+                case .string(let value):
+                    writer.string(value)
+                case .array(let items):
+                    writer.byte(0x5B)
+                    if items.isEmpty {
+                        writer.byte(0x5D)
+                        continue
+                    }
+                    stack.append(.closeArray)
+                    for index in stride(from: items.count - 1, through: 0, by: -1) {
+                        stack.append(.value(items[index]))
+                        if index > 0 { stack.append(.comma) }
+                    }
+                case .object(let dict):
+                    writer.byte(0x7B)
+                    if dict.isEmpty {
+                        writer.byte(0x7D)
+                        continue
+                    }
+                    stack.append(.closeObject)
+                    let pairs = Array(dict)
+                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
+                        stack.append(.value(pairs[index].value))
+                        stack.append(.objectKey(pairs[index].key))
+                        if index > 0 { stack.append(.comma) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public struct HostExtensions: Codable, Equatable, Sendable {
+    public static let empty = HostExtensions(entries: [:])
+
+    public let entries: [String: ExtValue]
+
+    public var isEmpty: Bool { entries.isEmpty }
+
+    public subscript(key: String) -> ExtValue? { entries[key] }
+
+    private init(entries: [String: ExtValue]) {
+        self.entries = entries
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        self.entries = try container.decode([String: ExtValue].self)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(entries)
+    }
+
+    internal var jsonValue: JsonValue {
+        .object(entries.mapValues(\.jsonValue))
+    }
+
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.byte(0x7B)
+        var first = true
+        for (key, value) in entries {
+            if !first { writer.byte(0x2C) }
+            first = false
+            writer.string(key)
+            writer.byte(0x3A)
+            try value.writeJson(to: &writer)
+        }
+        writer.byte(0x7D)
+    }
+
+    public final class Builder {
+        private var map: [String: ExtValue] = [:]
+
+        public init() {}
+
+        @discardableResult
+        public func put(_ key: String, _ value: ExtValue) -> Builder {
+            map[key] = value
+            return self
+        }
+
+        @discardableResult
+        public func put(_ key: String, _ value: String) -> Builder {
+            put(key, .string(value))
+        }
+
+        @discardableResult
+        public func put(_ key: String, _ value: Bool) -> Builder {
+            put(key, .bool(value))
+        }
+
+        @discardableResult
+        public func put(_ key: String, _ value: Int) -> Builder {
+            put(key, .int(Int64(value)))
+        }
+
+        @discardableResult
+        public func put(_ key: String, _ value: Int64) -> Builder {
+            put(key, .int(value))
+        }
+
+        @discardableResult
+        public func put(_ key: String, _ value: Double) -> Builder {
+            put(key, .double(value))
+        }
+
+        @discardableResult
+        public func putNull(_ key: String) -> Builder {
+            put(key, .null)
+        }
+
+        @discardableResult
+        public func putArray(_ key: String, _ items: [ExtValue]) -> Builder {
+            put(key, .array(items))
+        }
+
+        @discardableResult
+        public func putObject(_ key: String, _ configure: (Builder) -> Void) -> Builder {
+            let nested = Builder()
+            configure(nested)
+            return put(key, .object(nested.map))
+        }
+
+        public var isEmpty: Bool { map.isEmpty }
+
+        public func build() -> HostExtensions {
+            HostExtensions(entries: map)
+        }
+
+        public func buildOrNil() -> HostExtensions? {
+            map.isEmpty ? nil : build()
+        }
+    }
+
+    public static func build(_ configure: (Builder) -> Void) -> HostExtensions {
+        let builder = Builder()
+        configure(builder)
+        return builder.build()
+    }
+
+    public static func buildOrNil(_ configure: (Builder) -> Void) -> HostExtensions? {
+        let builder = Builder()
+        configure(builder)
+        return builder.buildOrNil()
+    }
+}
+
+public enum EvalData: Encodable, Equatable, Sendable {
+    case null
+    case bool(Bool)
+    case int(Int64)
+    case double(Double)
+    case string(String)
+    case array([EvalData])
+    case object([String: EvalData])
+    case handle(EvalHandle)
+    case summary(EvalValueSummary)
+
+    public func encode(to encoder: Encoder) throws {
+        switch self {
+        case .null:
+            var container = encoder.singleValueContainer()
+            try container.encodeNil()
+        case .bool(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .int(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .double(let value):
+            guard value.isFinite else {
+                throw EncodingError.invalidValue(
+                    value,
+                    EncodingError.Context(
+                        codingPath: encoder.codingPath,
+                        debugDescription: "Non-finite floating point value"
+                    )
+                )
+            }
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .string(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .array(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .object(let value):
+            var container = encoder.singleValueContainer()
+            try container.encode(value)
+        case .handle(let value):
+            try value.encode(to: encoder)
+        case .summary(let value):
+            try value.encode(to: encoder)
+        }
+    }
+
+    internal var jsonValue: JsonValue {
+        enum Step {
+            case enter(EvalData)
+            case finishArray(Int)
+            case finishObject([String])
+        }
+        var stack: [Step] = [.enter(self)]
+        var results: [JsonValue] = []
+        while let step = stack.popLast() {
+            switch step {
+            case .finishArray(let count):
+                if count == 0 {
+                    results.append(.array([]))
+                } else {
+                    let items = Array(results.suffix(count))
+                    results.removeLast(count)
+                    results.append(.array(items))
+                }
+            case .finishObject(let keys):
+                if keys.isEmpty {
+                    results.append(.object([:]))
+                } else {
+                    let values = results.suffix(keys.count)
+                    var dict = [String: JsonValue](minimumCapacity: keys.count)
+                    for (key, value) in zip(keys, values) {
+                        dict[key] = value
+                    }
+                    results.removeLast(keys.count)
+                    results.append(.object(dict))
+                }
+            case .enter(let current):
+                switch current {
+                case .null:
+                    results.append(.null)
+                case .bool(let value):
+                    results.append(.bool(value))
+                case .int(let value):
+                    results.append(.int(value))
+                case .double(let value):
+                    results.append(.double(value))
+                case .string(let value):
+                    results.append(.string(value))
+                case .array(let items):
+                    stack.append(.finishArray(items.count))
+                    for index in stride(from: items.count - 1, through: 0, by: -1) {
+                        stack.append(.enter(items[index]))
+                    }
+                case .object(let dict):
+                    let pairs = Array(dict)
+                    stack.append(.finishObject(pairs.map(\.key)))
+                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
+                        stack.append(.enter(pairs[index].value))
+                    }
+                case .handle(let value):
+                    results.append(value.jsonValue)
+                case .summary(let value):
+                    results.append(value.jsonValue)
+                }
+            }
+        }
+        return results.last ?? .null
+    }
+
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
+        enum Step {
+            case value(EvalData)
+            case closeArray
+            case closeObject
+            case comma
+            case objectKey(String)
+        }
+        var stack: [Step] = [.value(self)]
+        while let step = stack.popLast() {
+            switch step {
+            case .comma:
+                writer.byte(0x2C)
+            case .closeArray:
+                writer.byte(0x5D)
+            case .closeObject:
+                writer.byte(0x7D)
+            case .objectKey(let key):
+                writer.string(key)
+                writer.byte(0x3A)
+            case .value(let current):
+                switch current {
+                case .null:
+                    writer.raw("null")
+                case .bool(let value):
+                    writer.bool(value)
+                case .int(let value):
+                    writer.int64(value)
+                case .double(let value):
+                    try writer.double(value)
+                case .string(let value):
+                    writer.string(value)
+                case .array(let items):
+                    writer.byte(0x5B)
+                    if items.isEmpty {
+                        writer.byte(0x5D)
+                        continue
+                    }
+                    stack.append(.closeArray)
+                    for index in stride(from: items.count - 1, through: 0, by: -1) {
+                        stack.append(.value(items[index]))
+                        if index > 0 { stack.append(.comma) }
+                    }
+                case .object(let dict):
+                    writer.byte(0x7B)
+                    if dict.isEmpty {
+                        writer.byte(0x7D)
+                        continue
+                    }
+                    stack.append(.closeObject)
+                    let pairs = Array(dict)
+                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
+                        stack.append(.value(pairs[index].value))
+                        stack.append(.objectKey(pairs[index].key))
+                        if index > 0 { stack.append(.comma) }
+                    }
+                case .handle(let value):
+                    try value.writeJson(to: &writer)
+                case .summary(let value):
+                    try value.writeJson(to: &writer)
+                }
+            }
+        }
+    }
+}
+
 public enum ErrorCode: String, Codable, Equatable, Sendable, CaseIterable {
     case invalidArgs = "INVALID_ARGS"
     case ambiguous = "AMBIGUOUS"
@@ -977,7 +1462,7 @@ public struct EvalHandle: Codable, Equatable, Sendable {
         self.type = type
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "handle": .string(self.handle),
             "type": .string(self.type),
@@ -1005,7 +1490,7 @@ public struct EvalValueSummary: Codable, Equatable, Sendable {
         self.description = description
     }
 
-    public var jsonValue: JsonValue {
+    internal var jsonValue: JsonValue {
         .object([
             "type": .string(self.type),
             "description": .string(self.description),
@@ -1022,23 +1507,23 @@ public struct EvalValueSummary: Codable, Equatable, Sendable {
 }
 
 public struct EvalValue: Encodable, Equatable, Sendable {
-    public let value: JsonValue
+    public let value: EvalData
 
-    package init(
-        value: JsonValue
+    public init(
+        value: EvalData
     ) {
         self.value = value
     }
 
     internal var jsonValue: JsonValue {
         .object([
-            "value": self.value,
+            "value": self.value.jsonValue,
         ])
     }
 
     internal func writeJson(to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"value":"#)
-        try writer.jsonValue(self.value)
+        try self.value.writeJson(to: &writer)
         writer.byte(0x7D)
     }
 }
@@ -3704,7 +4189,7 @@ public struct RawNode: Codable, Equatable, Sendable {
     public var hitPath: HitPath?
     public var gesture: GestureBinding?
     public var actionParams: ActionParams?
-    public var ext: [String: JsonValue]?
+    public var ext: HostExtensions?
     public var children: [RawNode]?
 
     public init(
@@ -3731,7 +4216,7 @@ public struct RawNode: Codable, Equatable, Sendable {
         hitPath: HitPath? = nil,
         gesture: GestureBinding? = nil,
         actionParams: ActionParams? = nil,
-        ext: [String: JsonValue]? = nil,
+        ext: HostExtensions? = nil,
         children: [RawNode]? = nil
     ) {
         self.id = id
@@ -3786,7 +4271,7 @@ public struct RawNode: Codable, Equatable, Sendable {
         if let value = self.hitPath { fields["hitPath"] = value.jsonValue }
         if let value = self.gesture { fields["gesture"] = value.jsonValue }
         if let value = self.actionParams { fields["actionParams"] = value.jsonValue }
-        if let value = self.ext { fields["ext"] = .object(value) }
+        if let value = self.ext { fields["ext"] = value.jsonValue }
         if let value = self.children { fields["children"] = .array(value.map { item in item.jsonValue }) }
         return .object(fields)
     }
@@ -3877,7 +4362,7 @@ public struct RawNode: Codable, Equatable, Sendable {
         }
         if let value = self.ext {
             writer.raw(#","ext":"#)
-            try writer.jsonObject(value)
+            try value.writeJson(to: &writer)
         }
     }
 }

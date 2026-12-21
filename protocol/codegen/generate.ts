@@ -11,7 +11,6 @@ import {
   MAX_FRAME_BYTES,
   PROTOCOL_SCHEMAS,
   PROTOCOL_VERSION,
-  SDK_EVAL_JSON_SCHEMAS,
   SDK_OUTBOUND_EVENTS,
   SDK_RESPONSE_SCHEMAS,
   SdkMethod,
@@ -47,10 +46,6 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     methods: { ...SdkMethod, ...moduleConstants },
     responses: SDK_RESPONSE_SCHEMAS.map((schema) => {
       if (!schema.$id) throw new Error("Missing response type");
-      return schema.$id;
-    }),
-    evalJsonTypes: SDK_EVAL_JSON_SCHEMAS.map((schema) => {
-      if (!schema.$id) throw new Error("Missing eval json type");
       return schema.$id;
     }),
     events: Object.entries(SDK_OUTBOUND_EVENTS).map(([method, schema]) => {

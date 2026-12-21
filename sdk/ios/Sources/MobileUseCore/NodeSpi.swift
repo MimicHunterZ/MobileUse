@@ -11,15 +11,21 @@ public final class SnapshotContext {
 
     public let registry: NodeRegistry
     public let includeHidden: Bool
+    public let adapters: NodeAdapterRunner
 
     private let generation: UInt64
     private var pending: [Pending] = []
     private var deferredChildren: [Int: [RawNode]] = [:]
     private var attachments: [ObjectIdentifier: Any] = [:]
 
-    public init(registry: NodeRegistry, includeHidden: Bool) {
+    public init(
+        registry: NodeRegistry,
+        includeHidden: Bool,
+        adapters: NodeAdapterRunner = NodeAdapterRunner()
+    ) {
         self.registry = registry
         self.includeHidden = includeHidden
+        self.adapters = adapters
         self.generation = registry.generation
     }
 
@@ -164,13 +170,149 @@ public final class NodeMetadataBuilder {
     public var hint: String?
     public var value: String?
     public var testId: String?
-    public var ext: [String: JsonValue] = [:]
-
-    package func applyExtensions(to node: inout RawNode) {
-        if !ext.isEmpty { node.ext = ext }
-    }
+    private var extBuilder: HostExtensions.Builder?
 
     public init() {}
+
+    private func ext() -> HostExtensions.Builder {
+        if let existing = extBuilder { return existing }
+        let created = HostExtensions.Builder()
+        extBuilder = created
+        return created
+    }
+
+    @discardableResult
+    public func putExt(_ key: String, _ value: ExtValue) -> NodeMetadataBuilder {
+        ext().put(key, value)
+        return self
+    }
+
+    @discardableResult
+    public func putExt(_ key: String, _ value: String) -> NodeMetadataBuilder {
+        ext().put(key, value)
+        return self
+    }
+
+    @discardableResult
+    public func putExt(_ key: String, _ value: Bool) -> NodeMetadataBuilder {
+        ext().put(key, value)
+        return self
+    }
+
+    @discardableResult
+    public func putExt(_ key: String, _ value: Int) -> NodeMetadataBuilder {
+        ext().put(key, value)
+        return self
+    }
+
+    @discardableResult
+    public func putExt(_ key: String, _ value: Int64) -> NodeMetadataBuilder {
+        ext().put(key, value)
+        return self
+    }
+
+    @discardableResult
+    public func putExt(_ key: String, _ value: Double) -> NodeMetadataBuilder {
+        ext().put(key, value)
+        return self
+    }
+
+    @discardableResult
+    public func putExtNull(_ key: String) -> NodeMetadataBuilder {
+        ext().putNull(key)
+        return self
+    }
+
+    @discardableResult
+    public func putExtArray(_ key: String, _ items: [ExtValue]) -> NodeMetadataBuilder {
+        ext().putArray(key, items)
+        return self
+    }
+
+    @discardableResult
+    public func putExtObject(_ key: String, _ configure: (HostExtensions.Builder) -> Void) -> NodeMetadataBuilder {
+        ext().putObject(key, configure)
+        return self
+    }
+
+    public func buildExtensions() -> HostExtensions? {
+        extBuilder?.buildOrNil()
+    }
+}
+
+public struct ResolvedMetadata: Equatable, Sendable {
+    public let role: String?
+    public let text: String?
+    public let label: String?
+    public let hint: String?
+    public let value: String?
+    public let testId: String?
+    public let source: String
+    public let ext: HostExtensions?
+
+    public init(
+        role: String? = nil,
+        text: String? = nil,
+        label: String? = nil,
+        hint: String? = nil,
+        value: String? = nil,
+        testId: String? = nil,
+        source: String,
+        ext: HostExtensions? = nil
+    ) {
+        self.role = role
+        self.text = text
+        self.label = label
+        self.hint = hint
+        self.value = value
+        self.testId = testId
+        self.source = source
+        self.ext = ext
+    }
+}
+
+@MainActor
+public final class NodeAdapterRunner {
+    private let adapters: [any NodeAdapter]
+
+    public init(adapters: [any NodeAdapter] = []) {
+        self.adapters = adapters
+    }
+
+    public func find(for target: AnyObject) -> (any NodeAdapter)? {
+        guard !adapters.isEmpty else { return nil }
+        var current: AnyClass? = type(of: target)
+        while let cls = current {
+            if let exact = adapters.first(where: { $0.targetType == cls }) {
+                return exact
+            }
+            current = class_getSuperclass(cls)
+        }
+        return adapters.first { $0.matches(target) }
+    }
+
+    public func describe(_ target: AnyObject) -> ResolvedMetadata? {
+        guard let adapter = find(for: target) else { return nil }
+        let builder = NodeMetadataBuilder()
+        _ = adapter.describeAny(target, into: builder)
+        let text = builder.text
+        let label = builder.label == text ? nil : builder.label
+        return ResolvedMetadata(
+            role: builder.role,
+            text: text,
+            label: label,
+            hint: builder.hint,
+            value: builder.value,
+            testId: builder.testId,
+            source: "adapter:\(String(describing: type(of: adapter)))",
+            ext: builder.buildExtensions()
+        )
+    }
+
+    public func children(of target: AnyObject) -> [AnyObject] {
+        guard let adapter = find(for: target) else { return [] }
+        return adapter.childrenAny(of: target) ?? []
+    }
 }
 
 @MainActor

@@ -15,12 +15,10 @@ const ios = "sdk/ios/Sources";
 const flutter = "sdk/flutter/mobileuse_flutter";
 const session = `${ios}/MobileUseCore/SimulatorSession.swift`;
 const treeResponse = `${ios}/MobileUseCore/TreeResponse.swift`;
-const spi = new Set([`${ios}/MobileUseCore/NodeSpi.swift`]);
 const codecs = new Set([
   `${ios}/MobileUseProtocol/JsonValue.swift`,
   `${ios}/MobileUseProtocol/JsonStreamWriter.swift`,
 ]);
-const evalEncoders = new Set([`${ios}/MobileUseCore/EvalEncoder.swift`]);
 const rpcCodecs = new Set([`${ios}/MobileUseProtocol/RpcCodec.swift`]);
 const rpcFiles = new Set([session]);
 const iosTransports = new Set([session, `${ios}/MobileUseCore/SimulatorServer.swift`]);
@@ -49,9 +47,6 @@ const nativeCOrObjcExt = /\.(?:m|mm|h|c|cc|cpp|cxx|hpp)$/;
 const nonAstForbiddenSymbols = /^(?:RpcCodec|RpcFrame|EvalValue|RpcError|RawNode)$/;
 
 function allowed(file: string, name: string) {
-  if (spi.has(file)) return name === "JsonValue";
-  if (evalEncoders.has(file))
-    return /^(?:Json(?:Value|Object|Array|String|Bool|Number|Null)|toJson|jsonValue)$/.test(name);
   if (rpcCodecs.has(file))
     return (
       envelopes.test(name) ||
@@ -68,23 +63,6 @@ function forbiddenExitType(file: string, name: string): boolean {
     if (iosTransportTypes.test(name)) return !iosTransports.has(file);
     if (iosFlutterChannelTypes.test(name)) return !iosFlutterChannels.has(file);
     return iosForbiddenExits.test(name);
-  }
-  return false;
-}
-
-function forwardsMetadata(node: Node): boolean {
-  const parent = node.parent;
-  if (parent?.type === "pattern")
-    return parent.parent?.type === "property_declaration" && /=\s*\[:\]$/.test(parent.parent.text);
-  for (let current = parent; current; current = current.parent) {
-    if (
-      current.type === "navigation_expression" &&
-      /^(?:[A-Za-z_][A-Za-z0-9_]*\.)?ext\.isEmpty$/.test(current.text)
-    )
-      return true;
-    if (current.type === "assignment")
-      return /^[A-Za-z_][A-Za-z0-9_]*\.ext\s*=\s*ext$/.test(current.text);
-    if (current.type === "statements" || current.type === "function_body") return false;
   }
   return false;
 }
@@ -113,7 +91,6 @@ function isPosixSocketCall(callee: string, argCount: number): boolean {
 function isForbiddenTypeInit(typeName: string, file: string, argCount: number): boolean {
   if (typeName === "RpcRequest" || typeName === "RpcEvent") return true;
   if (typeName === "RpcSuccessResponse") return !rpcCodecs.has(file);
-  if (typeName === "EvalValue") return file.endsWith(".swift") && !evalEncoders.has(file);
   if (typeName === "RpcError" && argCount > 2) return !rpcCodecs.has(file);
   return false;
 }
@@ -183,7 +160,7 @@ function checkCall(node: Node, file: string): boolean {
   }
   if (file.endsWith(".swift") && isPosixSocketCall(callee, argCount)) return true;
   if (!args) return false;
-  if (evalEncoders.has(file) || rpcCodecs.has(file)) {
+  if (rpcCodecs.has(file)) {
     if (
       /(?:^|\.)updateValue$/.test(callee) &&
       args.namedChildren.some(
@@ -325,13 +302,11 @@ export function checkSerialization(parser: Parser, file: string, source: string)
       "dictionary_literal",
     ])) {
       if (node.type === "dictionary_literal") {
-        if ((evalEncoders.has(file) || rpcCodecs.has(file)) && hasLiteralDictionaryKey(node))
-          report(node);
+        if (rpcCodecs.has(file) && hasLiteralDictionaryKey(node)) report(node);
         continue;
       }
       if (node.type === "assignment") {
-        if ((evalEncoders.has(file) || rpcCodecs.has(file)) && hasLiteralSubscriptWrite(node))
-          report(node);
+        if (rpcCodecs.has(file) && hasLiteralSubscriptWrite(node)) report(node);
         continue;
       }
       if (node.type === "call_expression") {
@@ -339,10 +314,6 @@ export function checkSerialization(parser: Parser, file: string, source: string)
         continue;
       }
       const name = node.text.replaceAll("`", "");
-      if (name === "ext" && file.endsWith(".swift")) {
-        if (!spi.has(file) || !forwardsMetadata(node)) report(node);
-        continue;
-      }
       if (
         name === "params" &&
         rpcFiles.has(file) &&

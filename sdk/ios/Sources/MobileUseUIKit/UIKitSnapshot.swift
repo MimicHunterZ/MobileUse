@@ -49,12 +49,15 @@ extension MobileUseUIKit {
         let first = windows[0]
         let screen = first.screen
         let origin = first.convert(first.bounds, to: screen.coordinateSpace).origin
-        let ctx = SnapshotContext(registry: registry, includeHidden: params.includeHidden ?? true)
+        let ctx = SnapshotContext(
+            registry: registry,
+            includeHidden: params.includeHidden ?? true,
+            adapters: adapterRunner
+        )
         let reader = SnapshotReader(
             screen: screen,
             ctx: ctx,
-            providers: registeredProviders,
-            adapters: registeredAdapters
+            providers: registeredProviders
         )
         #if MOBILEUSE_PERFORMANCE
         reader.trace = trace
@@ -228,10 +231,7 @@ private final class AdapterChildHandle: NodeHandle {
         if parentHandle == nil, let view = host as? UIView, view.window == nil {
             return false
         }
-        guard let adapter = MobileUseUIKit.adapter(for: parent) else {
-            return false
-        }
-        return adapter.childrenAny(of: parent)?.contains(where: { $0 === child }) == true
+        return MobileUseUIKit.adapterRunner.children(of: parent).contains(where: { $0 === child })
     }
 
     var target: AnyObject? {
@@ -253,7 +253,6 @@ final class SnapshotReader {
     #endif
 
     private let providers: [any NodeProvider]
-    private let adapters: [any NodeAdapter]
     private let accessibility = AccessibilityElements()
     private(set) var mounted = Set<Int>()
     private var controllers: Set<ObjectIdentifier> = []
@@ -262,13 +261,11 @@ final class SnapshotReader {
     init(
         screen: UIScreen,
         ctx: SnapshotContext,
-        providers: [any NodeProvider],
-        adapters: [any NodeAdapter]
+        providers: [any NodeProvider]
     ) {
         self.screen = screen
         self.ctx = ctx
         self.providers = providers
-        self.adapters = adapters
     }
 
     func makeTraversal(
@@ -493,21 +490,18 @@ final class SnapshotReader {
         var hint = control.hint
         var value = control.value
         var nodeSource = source
-        var metadata: NodeMetadataBuilder?
 
-        if let adapter = findAdapter(for: object) {
-            let builder = NodeMetadataBuilder()
-            _ = adapter.describeAny(object, into: builder)
-            if let adaptedRole = builder.role { role = adaptedRole }
-            if let adaptedText = builder.text { text = adaptedText }
-            if let adaptedLabel = builder.label { label = adaptedLabel }
-            if let adaptedHint = builder.hint { hint = adaptedHint }
-            if let adaptedValue = builder.value { value = adaptedValue }
-            if let adaptedTestId = builder.testId { testID = adaptedTestId }
-            metadata = builder
-            if nodeSource == nil { nodeSource = "adapter:\(String(describing: type(of: adapter)))" }
+        let resolved = ctx.adapters.describe(object)
+        if let resolved {
+            if let adaptedRole = resolved.role { role = adaptedRole }
+            if let adaptedText = resolved.text { text = adaptedText }
+            if let adaptedLabel = resolved.label { label = adaptedLabel }
+            if let adaptedHint = resolved.hint { hint = adaptedHint }
+            if let adaptedValue = resolved.value { value = adaptedValue }
+            if let adaptedTestId = resolved.testId { testID = adaptedTestId }
+            if nodeSource == nil { nodeSource = resolved.source }
 
-            for child in adapter.childrenAny(of: object) ?? [] {
+            for child in ctx.adapters.children(of: object) {
                 if let childObject = child as? NSObject,
                    childObject is UIView || providers.contains(where: { $0.claims(childObject) }) {
                     if let childNode = try visit(
@@ -562,7 +556,7 @@ final class SnapshotReader {
             info.geometry = "unavailable"
             ios = info
         }
-        var node = RawNode(
+        let node = RawNode(
             id: id,
             className: NSStringFromClass(type(of: object)),
             simpleName: simpleTypeName(type(of: object)),
@@ -585,9 +579,9 @@ final class SnapshotReader {
             window: windowInfo,
             hitPath: hitPath,
             actionParams: control.actionParams,
+            ext: resolved?.ext,
             children: children.isEmpty ? nil : children
         )
-        metadata?.applyExtensions(to: &node)
         if let owner { _ = occlusion.register(node, owner: owner, rect: clipped) }
         if let view, outerMounts?.attach(node, for: view) == true { return nil }
         return node
@@ -627,12 +621,10 @@ final class SnapshotReader {
         let handle = AdapterChildHandle(host: host, parent: parent, parentHandle: parentHandle, child: child)
         let id = ctx.registry.idForAdapterChild(host: host, child: child) { handle }
         let activeHandle = (ctx.registry.resolve(id) as? AdapterChildHandle) ?? handle
-        let builder = NodeMetadataBuilder()
-        let adapter = findAdapter(for: child)
-        _ = adapter?.describeAny(child, into: builder)
+        let resolved = ctx.adapters.describe(child)
         var nested: [RawNode] = []
-        if let adapter {
-            for grandChild in adapter.childrenAny(of: child) ?? [] {
+        if resolved != nil {
+            for grandChild in ctx.adapters.children(of: child) {
                 if let node = try snapshotAdapterChild(
                     grandChild,
                     host: host,
@@ -646,16 +638,16 @@ final class SnapshotReader {
             }
         }
         let childType: AnyObject.Type = type(of: child)
-        var node = RawNode(
+        return RawNode(
             id: id,
             className: String(reflecting: childType),
             simpleName: simpleTypeName(childType),
-            role: builder.role,
-            text: builder.text,
-            label: builder.label,
-            hint: builder.hint,
-            value: builder.value,
-            testId: builder.testId,
+            role: resolved?.role,
+            text: resolved?.text,
+            label: resolved?.label,
+            hint: resolved?.hint,
+            value: resolved?.value,
+            testId: resolved?.testId,
             bounds: Rect(x: hostFrame.minX, y: hostFrame.minY, width: hostFrame.width, height: hostFrame.height),
             state: NodeState(enabled: true),
             visibility: traversal.parentHidden
@@ -663,15 +655,10 @@ final class SnapshotReader {
                 : MobileUseUIKit.offscreen(hostFrame, clip: traversal.clipRect, scrollBounds: traversal.scrollBounds),
             actions: [],
             origin: "adapter",
-            source: adapter.map { "adapter:\(String(describing: type(of: $0)))" },
+            source: resolved?.source,
+            ext: resolved?.ext,
             children: nested.isEmpty ? nil : nested
         )
-        builder.applyExtensions(to: &node)
-        return node
-    }
-
-    private func findAdapter(for candidate: AnyObject) -> (any NodeAdapter)? {
-        MobileUseUIKit.findAdapter(for: candidate, in: adapters)
     }
 }
 

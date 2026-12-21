@@ -136,9 +136,9 @@ package struct EvalEncoder {
         EvalValue(value: encode(root))
     }
 
-    package func encode(_ root: Any?) -> JsonValue {
+    package func encode(_ root: Any?) -> EvalData {
         var frames: [Frame] = [.enter(root)]
-        var results: [JsonValue] = []
+        var results: [EvalData] = []
         var activePath: Set<ObjectIdentifier> = []
 
         while let frame = frames.popLast() {
@@ -158,7 +158,7 @@ package struct EvalEncoder {
                     results.append(.object([:]))
                 } else {
                     let values = results.suffix(keys.count)
-                    var dict = [String: JsonValue](minimumCapacity: keys.count)
+                    var dict = [String: EvalData](minimumCapacity: keys.count)
                     for (key, val) in zip(keys, values) {
                         dict[key] = val
                     }
@@ -171,7 +171,7 @@ package struct EvalEncoder {
                 } else {
                     let flat = Array(results.suffix(count * 2))
                     results.removeLast(count * 2)
-                    var pairs: [JsonValue] = []
+                    var pairs: [EvalData] = []
                     pairs.reserveCapacity(count)
                     var index = 0
                     while index < flat.count {
@@ -219,7 +219,7 @@ package struct EvalEncoder {
                         type: Self.typeName(of: value),
                         description: String(describing: value)
                     )
-                    results.append(summary.jsonValue)
+                    results.append(.summary(summary))
                 }
             }
         }
@@ -253,7 +253,7 @@ package struct EvalEncoder {
         _ object: AnyObject,
         activePath: inout Set<ObjectIdentifier>,
         frames: inout [Frame],
-        results: inout [JsonValue],
+        results: inout [EvalData],
         push: (inout [Frame]) -> Void
     ) {
         let id = ObjectIdentifier(object)
@@ -265,8 +265,8 @@ package struct EvalEncoder {
         push(&frames)
     }
 
-    private func handleValue(for object: AnyObject) -> JsonValue {
-        EvalHandle(handle: objects.handle(for: object), type: Self.typeName(of: object)).jsonValue
+    private func handleValue(for object: AnyObject) -> EvalData {
+        .handle(EvalHandle(handle: objects.handle(for: object), type: Self.typeName(of: object)))
     }
 
     private static func unwrap(_ raw: Any?) -> Any? {
@@ -355,7 +355,7 @@ package struct EvalEncoder {
         return nil
     }
 
-    private static func encodeValueScalar(_ value: Any) -> JsonValue? {
+    private static func encodeValueScalar(_ value: Any) -> EvalData? {
         if value is Void { return .null }
         if type(of: value) == Bool.self, let b = value as? Bool { return .bool(b) }
         if let s = value as? String { return .string(s) }
@@ -382,7 +382,7 @@ package struct EvalEncoder {
         return nil
     }
 
-    private static func encodeNSNumber(_ num: NSNumber) -> JsonValue {
+    private static func encodeNSNumber(_ num: NSNumber) -> EvalData {
         if CFGetTypeID(num) == CFBooleanGetTypeID() {
             return .bool(num.boolValue)
         }
@@ -399,7 +399,7 @@ package struct EvalEncoder {
         }
     }
 
-    private static func encodeDecimalNumber(_ num: NSDecimalNumber) -> JsonValue {
+    private static func encodeDecimalNumber(_ num: NSDecimalNumber) -> EvalData {
         var value = num.decimalValue
         if value.isNaN {
             return .string("NaN")
@@ -415,21 +415,21 @@ package struct EvalEncoder {
         return encodeDouble(num.doubleValue)
     }
 
-    private static func encodeInt64(_ value: Int64) -> JsonValue {
+    private static func encodeInt64(_ value: Int64) -> EvalData {
         if value >= minSafeInt64 && value <= maxSafeInt64 {
             return .int(value)
         }
         return .string(String(value))
     }
 
-    private static func encodeUInt64(_ value: UInt64) -> JsonValue {
+    private static func encodeUInt64(_ value: UInt64) -> EvalData {
         if value <= maxSafeUInt64 {
             return .int(Int64(value))
         }
         return .string(String(value))
     }
 
-    private static func encodeDouble(_ value: Double) -> JsonValue {
+    private static func encodeDouble(_ value: Double) -> EvalData {
         if value.isFinite {
             return .double(value)
         }

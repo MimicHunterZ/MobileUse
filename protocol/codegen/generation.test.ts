@@ -30,7 +30,6 @@ const constants = {
   methods: {},
   events: [],
   responses: [],
-  evalJsonTypes: [],
   flutter: FlutterChannel,
 };
 
@@ -89,11 +88,11 @@ it("handles an object whose only field can be omitted without a separator flag",
   }
 });
 
-it("keeps Kotlin wire codecs internal inside transport while Swift still exposes evalJsonTypes", () => {
+it("keeps Kotlin wire codecs internal inside transport and Swift JSON conversion helpers internal", () => {
   const plan = buildGenerationPlan(buildIR([sample]), ["Sample"]);
   const protoKt = emitKotlinProtocol(plan, constants);
   const transportKt = emitKotlinTransport(plan, constants);
-  const restrictedSwift = emitSwift(plan, constants);
+  const swift = emitSwift(plan, constants);
 
   expect(protoKt).not.toContain("JsonObject");
   expect(protoKt).not.toContain("JsonValue");
@@ -106,14 +105,11 @@ it("keeps Kotlin wire codecs internal inside transport while Swift still exposes
   );
   expect(transportKt).toContain("if (!keysSample.containsAll(obj.entries.keys))");
   expect(transportKt).not.toContain("public ");
-  expect(restrictedSwift).toContain("internal var jsonValue: JsonValue");
-
-  const evalConstants = { ...constants, evalJsonTypes: ["Sample"] };
-  expect(emitKotlinTransport(plan, evalConstants)).not.toContain("public ");
-  expect(emitSwift(plan, evalConstants)).toContain("public var jsonValue: JsonValue");
+  expect(swift).toContain("internal var jsonValue: JsonValue");
+  expect(swift).not.toContain("public var jsonValue: JsonValue");
 });
 
-it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge cleanly", () => {
+it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge cleanly and emits strongly typed Swift", () => {
   const ir = buildIR([...PROTOCOL_SCHEMAS, FlutterSnapshotNodeSchema, FlutterSnapshotSchema]);
   const plan = buildGenerationPlan(ir, ["UiGetTreeResult", "EvalValue"]);
   const rawNode = plan.types.find((t) => t.kind === "object" && t.name === "RawNode");
@@ -150,8 +146,7 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(plan.flutterPayload?.types.map((t) => t.name)).not.toContain("RpcRequest");
   expect(plan.rpcModules.map((m) => m.name)).toEqual(["ui", "runtime"]);
 
-  const evalConstants = { ...constants, evalJsonTypes: ["EvalHandle", "EvalValueSummary"] };
-  const kotlinProto = emitKotlinProtocol(plan, evalConstants);
+  const kotlinProto = emitKotlinProtocol(plan, constants);
   expect(kotlinProto).toContain("package io.github.mimichunterz.mobileuse.protocol");
   expect(kotlinProto).toContain("public sealed interface ExtValue");
   expect(kotlinProto).toContain("public class HostExtensions private constructor(");
@@ -188,7 +183,7 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
     expect(kotlinProto).not.toContain(forbidden);
   }
 
-  const kotlinTransport = emitKotlinTransport(plan, evalConstants);
+  const kotlinTransport = emitKotlinTransport(plan, constants);
   expect(kotlinTransport).toContain("package io.github.mimichunterz.mobileuse.transport");
   expect(kotlinTransport).toContain("internal sealed interface RpcMessage");
   expect(kotlinTransport).toContain("internal data class RpcRequest(");
@@ -204,7 +199,7 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(kotlinTransport).not.toContain("public ");
   expect(kotlinTransport).not.toContain("FlutterSnapshotPayload");
 
-  const kotlinFlutter = emitKotlinFlutterBridge(plan, evalConstants);
+  const kotlinFlutter = emitKotlinFlutterBridge(plan, constants);
   expect(kotlinFlutter).toContain("package io.github.mimichunterz.mobileuse.flutter");
   expect(kotlinFlutter).toContain("internal class FlutterDecodeException");
   expect(kotlinFlutter).toContain("internal class FlutterSnapshotPayload private constructor(");
@@ -215,9 +210,17 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(kotlinFlutter).not.toContain("mobileuse.transport");
   expect(kotlinFlutter).not.toContain("public ");
 
-  const swift = emitSwift(plan, evalConstants);
-  expect(swift).toContain("public var ext: [String: JsonValue]?");
-  expect(swift).toContain("package init(\n        value: JsonValue\n    )");
+  const swift = emitSwift(plan, constants);
+  expect(swift).toContain("public enum ExtValue: Codable, Equatable, Sendable");
+  expect(swift).toContain("public struct HostExtensions: Codable, Equatable, Sendable");
+  expect(swift).toContain("public var ext: HostExtensions?");
+  expect(swift).toContain("public enum EvalData: Encodable, Equatable, Sendable");
+  expect(swift).toContain("case handle(EvalHandle)");
+  expect(swift).toContain("case summary(EvalValueSummary)");
+  expect(swift).toContain("public let value: EvalData");
+  expect(swift).toContain("public init(\n        value: EvalData\n    )");
+  expect(swift).toContain("try value.writeJson(to: &writer)");
+  expect(swift).not.toContain("public var jsonValue: JsonValue");
 });
 
 it("preserves Swift RPC envelope restrictions and Dart private channel encoding", () => {
@@ -230,7 +233,7 @@ it("preserves Swift RPC envelope restrictions and Dart private channel encoding"
     "internal init(\n        code: ErrorCode,\n        message: String,\n        data: [String: JsonValue]?\n    )",
   );
   expect(swift).toContain("public struct EvalValue: Encodable, Equatable, Sendable {");
-  expect(swift).toContain("package init(\n        value: JsonValue\n    )");
+  expect(swift).toContain("public init(\n        value: EvalData\n    )");
 
   const dart = emitDart(buildGenerationPlan(buildIR(FLUTTER_CHANNEL_SCHEMAS), []), constants);
   expect(dart).toContain(`const _channel = OptionalMethodChannel('${FlutterChannel.channel}');`);
