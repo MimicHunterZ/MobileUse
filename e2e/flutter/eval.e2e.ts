@@ -1,7 +1,9 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { shell, simctl } from "./build.ts";
+import { createMuse } from "../shared/cli.ts";
+import { projectDir, shell, simctl } from "./build.ts";
 import {
   app,
   catalog,
@@ -392,3 +394,151 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
     value: dualFlutterNode.simpleName,
   });
 }, 120000);
+
+function stripFlutterFromPath(pathEnv: string | undefined): string {
+  const launcher = process.platform === "win32" ? "flutter.bat" : "flutter";
+  return (pathEnv ?? "")
+    .split(delimiter)
+    .filter((dir) => dir && !existsSync(join(dir, launcher)))
+    .join(delimiter);
+}
+
+async function stopAttachProcess(proc: ChildProcess): Promise<void> {
+  if (proc.exitCode !== null) return;
+  try {
+    proc.stdin?.write("d");
+    proc.stdin?.end();
+  } catch {
+    // Ignore stdin close races.
+  }
+  await new Promise<void>((resolve) => {
+    const onExit = () => {
+      clearTimeout(termTimer);
+      clearTimeout(killTimer);
+      resolve();
+    };
+    proc.once("exit", onExit);
+    const termTimer = setTimeout(() => {
+      if (proc.exitCode === null) proc.kill("SIGTERM");
+    }, 6000);
+    const killTimer = setTimeout(() => {
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+      proc.off("exit", onExit);
+      resolve();
+    }, 10000);
+  });
+}
+
+it("coexists with external flutter attach via DDS 302 without starting local frontend_server and preserves hot reload", async () => {
+  await launch(evalScene);
+  const snap = await refresh();
+  const panelRef = `@${snap.tagged("eval-panel").id}`;
+
+  // Run standalone eval first to verify short connections close cleanly and do not block flutter attach.
+  const repoHandle = muse(...evalArgs, "--library", "eval_repo.dart", "EvalRepo.instance").value
+    .handle as string;
+  muse(
+    ...evalArgs,
+    "--library",
+    "mobileuse_flutter/src/eval_bridge.dart",
+    repoHandle,
+    "developer.Service.getInfo().then((info) { self.tag = info.serverUri?.toString() ?? ''; });",
+  );
+  let debugUri = "";
+  await expect
+    .poll(
+      () => {
+        const value = muse(...evalArgs, repoHandle, "self.tag").value;
+        if (typeof value === "string" && value.startsWith("http://")) {
+          debugUri = value;
+          return true;
+        }
+        return false;
+      },
+      { timeout: 10000, interval: 150 },
+    )
+    .toBe(true);
+
+  const attachProc = spawn("flutter", ["attach", `--debug-uri=${debugUri}`, "-d", device], {
+    cwd: projectDir,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let attachStdout = "";
+  let attachStderr = "";
+  attachProc.stdout.on("data", (chunk: Buffer) => {
+    attachStdout += chunk.toString("utf8");
+  });
+  attachProc.stderr.on("data", (chunk: Buffer) => {
+    attachStderr += chunk.toString("utf8");
+  });
+
+  try {
+    await expect
+      .poll(
+        () => {
+          if (attachProc.exitCode !== null) {
+            throw new Error(
+              `flutter attach exited early (${attachProc.exitCode})\n${attachStdout}\n${attachStderr}`,
+            );
+          }
+          return /To detach, press "d"|Flutter run key commands/i.test(attachStdout);
+        },
+        { timeout: 60000, interval: 250 },
+      )
+      .toBe(true);
+
+    // Collaborative eval via DDS 302 with @ref binding while flutter attach owns compileExpression.
+    expect(
+      muse(
+        ...evalArgs,
+        panelRef,
+        'state.setState(() { state._counter = 99; state._label = "attached=99"; })',
+      ),
+    ).toEqual({ target: panelRef, thread: "main", value: null });
+    const afterMutate = await refresh();
+    expect(afterMutate.tagged("eval-label").text).toBe("attached=99");
+
+    // Verify flutter attach remains healthy and hot reload still succeeds.
+    const reloadCountBefore = (attachStdout.match(/Reloaded /g) ?? []).length;
+    attachProc.stdin.write("r");
+    await expect
+      .poll(() => (attachStdout.match(/Reloaded /g) ?? []).length, {
+        timeout: 30000,
+        interval: 250,
+      })
+      .toBeGreaterThan(reloadCountBefore);
+
+    // Isolated mused with no discoverable Flutter SDK must still evaluate via DDS without extracting kernel_blob.bin.
+    const collabMuse = createMuse(ios ? {} : { android: { device, app } });
+    try {
+      const emptyFvm = join(collabMuse.home, "empty-fvm");
+      mkdirSync(emptyFvm, { recursive: true });
+      delete collabMuse.env.FLUTTER_ROOT;
+      delete collabMuse.env.MUSE_FLUTTER_ROOT;
+      collabMuse.env.FVM_CACHE_PATH = emptyFvm;
+      collabMuse.env.PATH = stripFlutterFromPath(collabMuse.env.PATH);
+      collabMuse.env.MUSE_LOCK = collabMuse("lock", "-d", device).lockId;
+
+      expect(collabMuse(...evalArgs, "20 + 22")).toEqual({ thread: "main", value: 42 });
+      expect(existsSync(join(collabMuse.home, "cache", "flutter"))).toBe(false);
+    } finally {
+      collabMuse.close();
+    }
+
+    expect(attachProc.exitCode).toBeNull();
+  } finally {
+    await stopAttachProcess(attachProc);
+  }
+
+  // After flutter attach detaches, standalone mode resumes cleanly.
+  await expect
+    .poll(
+      () => {
+        const res = muse.raw(...evalArgs, "30 + 12");
+        if (res.code !== 0) return null;
+        return JSON.parse(res.stdout).data?.value ?? null;
+      },
+      { timeout: 15000, interval: 300 },
+    )
+    .toBe(42);
+}, 180000);
