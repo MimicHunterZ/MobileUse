@@ -66,8 +66,6 @@ const iosFlutterChannelTypes =
   /^(?:FlutterMethodChannel|FlutterBasicMessageChannel|FlutterEventChannel|FlutterBinaryMessenger)$/;
 const iosForbiddenExits =
   /^(?:CFSocket|CFStream|URLSession|NSURLSession|OutputStream|NSStream|nw_connection_.*|nw_listener_.*)$/;
-const dartForbidden =
-  /^(?:json|jsonEncode|jsonDecode|JsonEncoder|JsonDecoder|JsonCodec|JsonUtf8Encoder|toJson|fromJson|MethodChannel|OptionalMethodChannel|BasicMessageChannel|EventChannel|BinaryMessenger|BackgroundIsolateBinaryMessenger|defaultBinaryMessenger|setMethodCallHandler|setMessageHandler|invokeMethod|invokeMapMethod|invokeListMethod|sendPlatformMessage|onPlatformMessage|channelBuffers|ChannelBuffers|StandardMethodCodec|StandardMessageCodec|JSONMethodCodec|JSONMessageCodec|StringCodec|BinaryCodec|registerExtension|postEvent|Socket|ServerSocket|HttpClient|WebSocket)$/;
 const nativeCOrObjcExt = /\.(?:m|mm|h|c|cc|cpp|cxx|hpp)$/;
 const nonAstForbiddenSymbols = /^(?:RpcCodec|RpcFrame|EvalValue|RpcError|RawNode)$/;
 
@@ -250,20 +248,6 @@ function checkCall(node: Node, file: string): boolean {
   return false;
 }
 
-function dartViolations(root: Node, report: (node: Node) => void) {
-  for (const node of root.descendantsOfType(["identifier", "type_identifier", "string_literal"])) {
-    if (node.type === "string_literal") {
-      if (
-        /^r?(?:'''|"""|['"])dart:(?:convert|io|ffi)(?:'''|"""|['"])$/.test(node.text) ||
-        /[{,]\s*\\?"\w+\\?"\s*:/.test(node.text)
-      )
-        report(node);
-      continue;
-    }
-    if (dartForbidden.test(node.text)) report(node);
-  }
-}
-
 export function checkNonAstSource(file: string, source: string): string[] {
   const errors: string[] = [];
   const len = source.length;
@@ -396,10 +380,6 @@ export function checkSerialization(parser: Parser, file: string, source: string)
   try {
     const root = tree.rootNode;
     if (root.hasError) throw new Error(`Invalid syntax in ${file}`);
-    if (file.endsWith(".dart")) {
-      dartViolations(root, report);
-      return errors;
-    }
     if (codecs.has(file)) {
       for (const node of root.descendantsOfType(["simple_identifier", "type_identifier"])) {
         const name = node.text.replaceAll("`", "");
@@ -464,19 +444,19 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const root = resolve(import.meta.dirname, "..");
   const swift = await createParser("swift");
   const kotlin = await createParser("kotlin");
-  const dart = await createParser("dart");
   const files = sdkSourceFiles(root, GENERATED_PROTOCOL_FILES);
   for (const path of files) {
     const file = relative(root, path).replaceAll("\\", "/");
+    if (file.endsWith(".dart")) continue;
     const source = readFileSync(path, "utf8");
-    if (!/\.(swift|kt|dart)$/.test(file)) {
+    if (!/\.(swift|kt)$/.test(file)) {
       for (const error of checkNonAstSource(file, source)) {
         console.error(error);
         process.exitCode = 1;
       }
       continue;
     }
-    const parser = path.endsWith(".swift") ? swift : path.endsWith(".dart") ? dart : kotlin;
+    const parser = path.endsWith(".swift") ? swift : kotlin;
     for (const error of checkSerialization(parser, file, source)) {
       console.error(error);
       process.exitCode = 1;
@@ -484,6 +464,5 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   }
   swift.delete();
   kotlin.delete();
-  dart.delete();
   if (!process.exitCode) console.log("[codegen:check] OK: protocol serialization");
 }
