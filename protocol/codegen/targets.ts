@@ -1,15 +1,25 @@
 import { FLUTTER_CHANNEL_SCHEMAS } from "../schema/index.ts";
 import { emitDart } from "./emit-dart.ts";
-import { emitKotlin } from "./emit-kotlin.ts";
+import { emitKotlinFlutterBridge, emitKotlinProtocol, emitKotlinTransport } from "./emit-kotlin.ts";
 import { emitSwift } from "./emit-swift.ts";
 import { buildIR } from "./ir.ts";
 import { buildGenerationPlan, type GenerationPlan, type ProtocolConstants } from "./plan.ts";
 
 export const PROTOCOL_TARGETS = [
   {
-    label: "Kotlin",
+    label: "Kotlin Protocol",
     path: "sdk/android/mobileuse-protocol/src/main/kotlin/io/github/mimichunterz/mobileuse/protocol/GeneratedProtocol.kt",
-    generate: emitKotlin,
+    generate: emitKotlinProtocol,
+  },
+  {
+    label: "Kotlin Transport",
+    path: "sdk/android/mobileuse-transport/src/main/kotlin/io/github/mimichunterz/mobileuse/transport/GeneratedTransport.kt",
+    generate: emitKotlinTransport,
+  },
+  {
+    label: "Kotlin Flutter Bridge",
+    path: "sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/GeneratedFlutterBridge.kt",
+    generate: emitKotlinFlutterBridge,
   },
   {
     label: "Swift",

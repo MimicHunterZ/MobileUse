@@ -45,73 +45,6 @@ public sealed interface ExtValue {
     public data class String(public val value: kotlin.String) : ExtValue
     public data class Array(public val items: List<ExtValue>) : ExtValue
     public data class Object(public val entries: Map<kotlin.String, ExtValue>) : ExtValue
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): ExtValue = DeepRecursiveFunction<JsonValue, ExtValue> { node ->
-            when (node) {
-                JsonNull -> Null
-                is JsonBool -> Bool(node.value)
-                is JsonNumber -> {
-                    if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {
-                        try {
-                            Int(node.toLong())
-                        } catch (_: ArithmeticException) {
-                            Double(node.toDouble())
-                        }
-                    } else {
-                        Double(node.toDouble())
-                    }
-                }
-                is JsonString -> String(node.value)
-                is JsonArray -> Array(node.items.map { callRecursive(it) })
-                is JsonObject -> Object(node.entries.mapValues { (_, v) -> callRecursive(v) })
-            }
-        }(value)
-    }
-}
-
-internal fun ExtValue.toJson(): JsonValue = DeepRecursiveFunction<ExtValue, JsonValue> { node ->
-    when (node) {
-        ExtValue.Null -> JsonNull
-        is ExtValue.Bool -> JsonBool(node.value)
-        is ExtValue.Int -> JsonNumber.of(node.value)
-        is ExtValue.Double -> JsonNumber.of(node.value)
-        is ExtValue.String -> JsonString(node.value)
-        is ExtValue.Array -> JsonArray(node.items.map { callRecursive(it) })
-        is ExtValue.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })
-    }
-}(this)
-
-internal fun ExtValue.writeJson(writer: JsonStreamWriter) {
-    DeepRecursiveFunction<ExtValue, Unit> { node ->
-        when (node) {
-            ExtValue.Null -> writer.raw("null")
-            is ExtValue.Bool -> writer.bool(node.value)
-            is ExtValue.Int -> writer.long(node.value)
-            is ExtValue.Double -> writer.double(node.value)
-            is ExtValue.String -> writer.string(node.value)
-            is ExtValue.Array -> {
-                writer.byte(0x5B)
-                for (i in node.items.indices) {
-                    if (i > 0) writer.byte(0x2C)
-                    callRecursive(node.items[i])
-                }
-                writer.byte(0x5D)
-            }
-            is ExtValue.Object -> {
-                writer.byte(0x7B)
-                var first = true
-                for ((k, v) in node.entries) {
-                    if (!first) writer.byte(0x2C)
-                    first = false
-                    writer.string(k)
-                    writer.byte(0x3A)
-                    callRecursive(v)
-                }
-                writer.byte(0x7D)
-            }
-        }
-    }(this)
 }
 
 public class HostExtensions private constructor(
@@ -125,21 +58,6 @@ public class HostExtensions private constructor(
     override fun hashCode(): Int = entries.hashCode()
 
     override fun toString(): String = "HostExtensions($entries)"
-
-    internal fun toJson(): JsonObject = JsonObject(entries.mapValues { (_, v) -> v.toJson() })
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.byte(0x7B)
-        var first = true
-        for ((k, v) in entries) {
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.string(k)
-            writer.byte(0x3A)
-            v.writeJson(writer)
-        }
-        writer.byte(0x7D)
-    }
 
     public class Builder {
         private val map = LinkedHashMap<String, ExtValue>()
@@ -185,15 +103,6 @@ public class HostExtensions private constructor(
 
         public fun buildOrNull(block: Builder.() -> Unit): HostExtensions? =
             Builder().apply(block).buildOrNull()
-
-        internal fun fromJson(value: JsonValue): HostExtensions {
-            val obj = JsonCodec.asObject(value, "HostExtensions")
-            return HostExtensions(
-                java.util.Collections.unmodifiableMap(
-                    obj.entries.mapValuesTo(LinkedHashMap(obj.entries.size)) { (_, v) -> ExtValue.fromJson(v) },
-                ),
-            )
-        }
     }
 }
 
@@ -211,77 +120,6 @@ public sealed interface EvalData {
     public data class Object(public val entries: Map<kotlin.String, EvalData>) : EvalData
     public data class Handle(public val value: EvalHandle) : EvalData
     public data class Summary(public val value: EvalValueSummary) : EvalData
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): EvalData = DeepRecursiveFunction<JsonValue, EvalData> { node ->
-            when (node) {
-                JsonNull -> Null
-                is JsonBool -> Bool(node.value)
-                is JsonNumber -> {
-                    if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {
-                        try {
-                            Int(node.toLong())
-                        } catch (_: ArithmeticException) {
-                            Double(node.toDouble())
-                        }
-                    } else {
-                        Double(node.toDouble())
-                    }
-                }
-                is JsonString -> String(node.value)
-                is JsonArray -> Array(node.items.map { callRecursive(it) })
-                is JsonObject -> Object(node.entries.mapValues { (_, v) -> callRecursive(v) })
-            }
-        }(value)
-    }
-}
-
-internal fun EvalData.toJson(): JsonValue = DeepRecursiveFunction<EvalData, JsonValue> { node ->
-    when (node) {
-        EvalData.Null -> JsonNull
-        is EvalData.Bool -> JsonBool(node.value)
-        is EvalData.Int -> JsonNumber.of(node.value)
-        is EvalData.Double -> JsonNumber.of(node.value)
-        is EvalData.String -> JsonString(node.value)
-        is EvalData.Array -> JsonArray(node.items.map { callRecursive(it) })
-        is EvalData.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })
-        is EvalData.Handle -> node.value.toJson()
-        is EvalData.Summary -> node.value.toJson()
-    }
-}(this)
-
-internal fun EvalData.writeJson(writer: JsonStreamWriter) {
-    DeepRecursiveFunction<EvalData, Unit> { node ->
-        when (node) {
-            EvalData.Null -> writer.raw("null")
-            is EvalData.Bool -> writer.bool(node.value)
-            is EvalData.Int -> writer.long(node.value)
-            is EvalData.Double -> writer.double(node.value)
-            is EvalData.String -> writer.string(node.value)
-            is EvalData.Array -> {
-                writer.byte(0x5B)
-                for (i in node.items.indices) {
-                    if (i > 0) writer.byte(0x2C)
-                    callRecursive(node.items[i])
-                }
-                writer.byte(0x5D)
-            }
-            is EvalData.Object -> {
-                writer.byte(0x7B)
-                var first = true
-                for ((k, v) in node.entries) {
-                    if (!first) writer.byte(0x2C)
-                    first = false
-                    writer.string(k)
-                    writer.byte(0x3A)
-                    callRecursive(v)
-                }
-                writer.byte(0x7D)
-            }
-            is EvalData.Handle -> node.value.writeJson(writer)
-            is EvalData.Summary -> node.value.writeJson(writer)
-        }
-    }(this)
 }
 
 public enum class ErrorCode(public val wireValue: String) {
@@ -304,117 +142,29 @@ public enum class ErrorCode(public val wireValue: String) {
     COMPILE_ERROR("COMPILE_ERROR"),
     EVAL_FAILED("EVAL_FAILED"),
     INTERNAL("INTERNAL");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): ErrorCode {
-            val raw = JsonCodec.asString(value, "ErrorCode")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown ErrorCode: $raw")
-        }
-    }
 }
 
 public enum class Platform(public val wireValue: String) {
     ANDROID("android"),
     IOS("ios");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): Platform {
-            val raw = JsonCodec.asString(value, "Platform")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown Platform: $raw")
-        }
-    }
 }
 
 public enum class ScreenUnit(public val wireValue: String) {
     PX("px"),
     PT("pt");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): ScreenUnit {
-            val raw = JsonCodec.asString(value, "ScreenUnit")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown ScreenUnit: $raw")
-        }
-    }
 }
 
 public data class Point(
     public val x: Double,
     public val y: Double
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["x"] = JsonNumber.of(x)
-        map["y"] = JsonNumber.of(y)
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"x\":")
-        writer.double(this.x)
-        writer.raw(",\"y\":")
-        writer.double(this.y)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): Point {
-            val obj = JsonCodec.asObject(value, "Point")
-            return Point(
-                x = JsonCodec.asDouble(obj.require("x", "Point"), "Point.x"),
-                y = JsonCodec.asDouble(obj.require("y", "Point"), "Point.y")
-            )
-        }
-    }
-}
+)
 
 public data class Rect(
     public val x: Double,
     public val y: Double,
     public val width: Double,
     public val height: Double
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["x"] = JsonNumber.of(x)
-        map["y"] = JsonNumber.of(y)
-        map["width"] = JsonNumber.of(width)
-        map["height"] = JsonNumber.of(height)
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"x\":")
-        writer.double(this.x)
-        writer.raw(",\"y\":")
-        writer.double(this.y)
-        writer.raw(",\"width\":")
-        writer.double(this.width)
-        writer.raw(",\"height\":")
-        writer.double(this.height)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): Rect {
-            val obj = JsonCodec.asObject(value, "Rect")
-            return Rect(
-                x = JsonCodec.asDouble(obj.require("x", "Rect"), "Rect.x"),
-                y = JsonCodec.asDouble(obj.require("y", "Rect"), "Rect.y"),
-                width = JsonCodec.asDouble(obj.require("width", "Rect"), "Rect.width"),
-                height = JsonCodec.asDouble(obj.require("height", "Rect"), "Rect.height")
-            )
-        }
-    }
-}
+)
 
 public data class ScreenInfo(
     public val width: Int,
@@ -424,363 +174,35 @@ public data class ScreenInfo(
     public val rotation: Int,
     public val windowOrigin: Point? = null,
     public val hasWindowFocus: Boolean? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["width"] = JsonNumber.of(width)
-        map["height"] = JsonNumber.of(height)
-        map["unit"] = unit.toJson()
-        map["scale"] = JsonNumber.of(scale)
-        map["rotation"] = JsonNumber.of(rotation)
-        windowOrigin?.let { map["windowOrigin"] = it.toJson() }
-        hasWindowFocus?.let { map["hasWindowFocus"] = JsonBool(it) }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"width\":")
-        writer.int(this.width)
-        writer.raw(",\"height\":")
-        writer.int(this.height)
-        writer.raw(",\"unit\":")
-        writer.string(this.unit.wireValue)
-        writer.raw(",\"scale\":")
-        writer.double(this.scale)
-        writer.raw(",\"rotation\":")
-        writer.int(this.rotation)
-        this.windowOrigin?.let { value ->
-            writer.raw(",\"windowOrigin\":")
-            value.writeJson(writer)
-        }
-        this.hasWindowFocus?.let { value ->
-            writer.raw(",\"hasWindowFocus\":")
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): ScreenInfo {
-            val obj = JsonCodec.asObject(value, "ScreenInfo")
-            return ScreenInfo(
-                width = JsonCodec.asInt(obj.require("width", "ScreenInfo"), "ScreenInfo.width"),
-                height = JsonCodec.asInt(obj.require("height", "ScreenInfo"), "ScreenInfo.height"),
-                unit = ScreenUnit.fromJson(obj.require("unit", "ScreenInfo")),
-                scale = JsonCodec.asDouble(obj.require("scale", "ScreenInfo"), "ScreenInfo.scale"),
-                rotation = JsonCodec.asInt(obj.require("rotation", "ScreenInfo"), "ScreenInfo.rotation"),
-                windowOrigin = obj.entries["windowOrigin"]?.takeUnless { it is JsonNull }?.let { Point.fromJson(it) },
-                hasWindowFocus = obj.entries["hasWindowFocus"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "ScreenInfo.hasWindowFocus") }
-            )
-        }
-    }
-}
-
-@ConsistentCopyVisibility
-public data class RpcError internal constructor(
-    public val code: ErrorCode,
-    public val message: String,
-    public val data: Map<String, JsonValue>?
-) {
-    public constructor(code: ErrorCode, message: String) : this(code, message, null)
-
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["code"] = code.toJson()
-        map["message"] = JsonString(message)
-        data?.let { map["data"] = JsonObject(it) }
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): RpcError {
-            val obj = JsonCodec.asObject(value, "RpcError")
-            return RpcError(
-                code = ErrorCode.fromJson(obj.require("code", "RpcError")),
-                message = JsonCodec.asString(obj.require("message", "RpcError"), "RpcError.message"),
-                data = obj.entries["data"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asObject(it, "RpcError.data").entries }
-            )
-        }
-    }
-}
-
-@ConsistentCopyVisibility
-public data class RpcRequest internal constructor(
-    public val id: String,
-    public val method: String,
-    internal val params: Map<String, JsonValue>? = null,
-    public val timeoutMs: Int? = null
-) : RpcMessage {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["id"] = JsonString(id)
-        map["method"] = JsonString(method)
-        params?.let { map["params"] = JsonObject(it) }
-        timeoutMs?.let { map["timeoutMs"] = JsonNumber.of(it) }
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): RpcRequest {
-            val obj = JsonCodec.asObject(value, "RpcRequest")
-            return RpcRequest(
-                id = JsonCodec.asString(obj.require("id", "RpcRequest"), "RpcRequest.id"),
-                method = JsonCodec.asString(obj.require("method", "RpcRequest"), "RpcRequest.method"),
-                params = obj.entries["params"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asObject(it, "RpcRequest.params").entries },
-                timeoutMs = obj.entries["timeoutMs"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "RpcRequest.timeoutMs") }
-            )
-        }
-    }
-}
-
-@ConsistentCopyVisibility
-public data class RpcSuccessResponse internal constructor(
-    public val id: String,
-    public val result: JsonValue
-) : RpcResponse {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["id"] = JsonString(id)
-        map["result"] = result
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): RpcSuccessResponse {
-            val obj = JsonCodec.asObject(value, "RpcSuccessResponse")
-            return RpcSuccessResponse(
-                id = JsonCodec.asString(obj.require("id", "RpcSuccessResponse"), "RpcSuccessResponse.id"),
-                result = obj.require("result", "RpcSuccessResponse")
-            )
-        }
-    }
-}
-
-public data class RpcErrorResponse(
-    public val id: String,
-    public val error: RpcError
-) : RpcResponse {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["id"] = JsonString(id)
-        map["error"] = error.toJson()
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): RpcErrorResponse {
-            val obj = JsonCodec.asObject(value, "RpcErrorResponse")
-            return RpcErrorResponse(
-                id = JsonCodec.asString(obj.require("id", "RpcErrorResponse"), "RpcErrorResponse.id"),
-                error = RpcError.fromJson(obj.require("error", "RpcErrorResponse"))
-            )
-        }
-    }
-}
-
-public sealed interface RpcResponse : RpcMessage {
-    public companion object {
-        internal fun fromJson(value: JsonValue): RpcResponse {
-            val obj = JsonCodec.asObject(value, "RpcResponse")
-            val keys = obj.entries.keys
-            return when {
-                "id" in keys && "result" in keys && "error" !in keys -> RpcSuccessResponse.fromJson(obj)
-                "id" in keys && "error" in keys && "result" !in keys -> RpcErrorResponse.fromJson(obj)
-                else -> throw ProtocolDecodeException("Cannot match RpcResponse for keys: $keys")
-            }
-        }
-    }
-}
-
-internal fun RpcResponse.toJson(): JsonObject = when (this) {
-    is RpcSuccessResponse -> toJson()
-    is RpcErrorResponse -> toJson()
-}
-
-public data class RpcCancel(
-    public val id: String
-) : RpcMessage {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["id"] = JsonString(id)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): RpcCancel {
-            val obj = JsonCodec.asObject(value, "RpcCancel")
-            return RpcCancel(
-                id = JsonCodec.asString(obj.require("id", "RpcCancel"), "RpcCancel.id")
-            )
-        }
-    }
-}
-
-@ConsistentCopyVisibility
-public data class RpcEvent internal constructor(
-    public val method: String,
-    internal val params: Map<String, JsonValue>? = null
-) : RpcMessage {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["method"] = JsonString(method)
-        params?.let { map["params"] = JsonObject(it) }
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): RpcEvent {
-            val obj = JsonCodec.asObject(value, "RpcEvent")
-            return RpcEvent(
-                method = JsonCodec.asString(obj.require("method", "RpcEvent"), "RpcEvent.method"),
-                params = obj.entries["params"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asObject(it, "RpcEvent.params").entries }
-            )
-        }
-    }
-}
-
-public sealed interface RpcMessage {
-    public companion object {
-        internal fun fromJson(value: JsonValue): RpcMessage {
-            val obj = JsonCodec.asObject(value, "RpcMessage")
-            val keys = obj.entries.keys
-            return when {
-                "id" in keys && "method" in keys && "result" !in keys && "error" !in keys -> RpcRequest.fromJson(obj)
-                "id" in keys && "result" in keys && "method" !in keys && "params" !in keys && "timeoutMs" !in keys && "error" !in keys -> RpcSuccessResponse.fromJson(obj)
-                "id" in keys && "error" in keys && "method" !in keys && "params" !in keys && "timeoutMs" !in keys && "result" !in keys -> RpcErrorResponse.fromJson(obj)
-                "id" in keys && "method" !in keys && "params" !in keys && "timeoutMs" !in keys && "result" !in keys && "error" !in keys -> RpcCancel.fromJson(obj)
-                "method" in keys && "id" !in keys && "timeoutMs" !in keys && "result" !in keys && "error" !in keys -> RpcEvent.fromJson(obj)
-                else -> throw ProtocolDecodeException("Cannot match RpcMessage for keys: $keys")
-            }
-        }
-    }
-}
-
-internal fun RpcMessage.toJson(): JsonObject = when (this) {
-    is RpcRequest -> toJson()
-    is RpcSuccessResponse -> toJson()
-    is RpcErrorResponse -> toJson()
-    is RpcCancel -> toJson()
-    is RpcEvent -> toJson()
-}
+)
 
 public data class SdkInfo(
     public val version: String,
     public val platform: Platform
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["version"] = JsonString(version)
-        map["platform"] = platform.toJson()
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): SdkInfo {
-            val obj = JsonCodec.asObject(value, "SdkInfo")
-            return SdkInfo(
-                version = JsonCodec.asString(obj.require("version", "SdkInfo"), "SdkInfo.version"),
-                platform = Platform.fromJson(obj.require("platform", "SdkInfo"))
-            )
-        }
-    }
-}
+)
 
 public data class AppInfo(
     public val id: String,
     public val name: String,
     public val version: String,
     public val pid: Int
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["id"] = JsonString(id)
-        map["name"] = JsonString(name)
-        map["version"] = JsonString(version)
-        map["pid"] = JsonNumber.of(pid)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): AppInfo {
-            val obj = JsonCodec.asObject(value, "AppInfo")
-            return AppInfo(
-                id = JsonCodec.asString(obj.require("id", "AppInfo"), "AppInfo.id"),
-                name = JsonCodec.asString(obj.require("name", "AppInfo"), "AppInfo.name"),
-                version = JsonCodec.asString(obj.require("version", "AppInfo"), "AppInfo.version"),
-                pid = JsonCodec.asInt(obj.require("pid", "AppInfo"), "AppInfo.pid")
-            )
-        }
-    }
-}
+)
 
 public data class DeviceInfo(
     public val osVersion: String,
     public val model: String,
     public val simulatorUdid: String? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["osVersion"] = JsonString(osVersion)
-        map["model"] = JsonString(model)
-        simulatorUdid?.let { map["simulatorUdid"] = JsonString(it) }
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): DeviceInfo {
-            val obj = JsonCodec.asObject(value, "DeviceInfo")
-            return DeviceInfo(
-                osVersion = JsonCodec.asString(obj.require("osVersion", "DeviceInfo"), "DeviceInfo.osVersion"),
-                model = JsonCodec.asString(obj.require("model", "DeviceInfo"), "DeviceInfo.model"),
-                simulatorUdid = obj.entries["simulatorUdid"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "DeviceInfo.simulatorUdid") }
-            )
-        }
-    }
-}
+)
 
 public data class ModuleDescriptor(
     public val name: String,
     public val version: Int,
     public val methods: List<String>
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["name"] = JsonString(name)
-        map["version"] = JsonNumber.of(version)
-        map["methods"] = JsonArray(methods.map { item -> JsonString(item) })
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): ModuleDescriptor {
-            val obj = JsonCodec.asObject(value, "ModuleDescriptor")
-            return ModuleDescriptor(
-                name = JsonCodec.asString(obj.require("name", "ModuleDescriptor"), "ModuleDescriptor.name"),
-                version = JsonCodec.asInt(obj.require("version", "ModuleDescriptor"), "ModuleDescriptor.version"),
-                methods = JsonCodec.asArray(obj.require("methods", "ModuleDescriptor"), "ModuleDescriptor.methods").items.map { item -> JsonCodec.asString(item, "ModuleDescriptor.methods[]") }
-            )
-        }
-    }
-}
+)
 
 public data class SessionForegroundParams(
     public val foreground: Boolean
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["foreground"] = JsonBool(foreground)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): SessionForegroundParams {
-            val obj = JsonCodec.asObject(value, "SessionForegroundParams")
-            return SessionForegroundParams(
-                foreground = JsonCodec.asBoolean(obj.require("foreground", "SessionForegroundParams"), "SessionForegroundParams.foreground")
-            )
-        }
-    }
-}
+)
 
 public data class SessionHelloParams(
     public val protocol: Int,
@@ -790,475 +212,104 @@ public data class SessionHelloParams(
     public val screen: ScreenInfo,
     public val modules: List<ModuleDescriptor>,
     public val foreground: Boolean
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["protocol"] = JsonNumber.of(protocol)
-        map["sdk"] = sdk.toJson()
-        map["app"] = app.toJson()
-        map["device"] = device.toJson()
-        map["screen"] = screen.toJson()
-        map["modules"] = JsonArray(modules.map { item -> item.toJson() })
-        map["foreground"] = JsonBool(foreground)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): SessionHelloParams {
-            val obj = JsonCodec.asObject(value, "SessionHelloParams")
-            return SessionHelloParams(
-                protocol = JsonCodec.asInt(obj.require("protocol", "SessionHelloParams"), "SessionHelloParams.protocol"),
-                sdk = SdkInfo.fromJson(obj.require("sdk", "SessionHelloParams")),
-                app = AppInfo.fromJson(obj.require("app", "SessionHelloParams")),
-                device = DeviceInfo.fromJson(obj.require("device", "SessionHelloParams")),
-                screen = ScreenInfo.fromJson(obj.require("screen", "SessionHelloParams")),
-                modules = JsonCodec.asArray(obj.require("modules", "SessionHelloParams"), "SessionHelloParams.modules").items.map { item -> ModuleDescriptor.fromJson(item) },
-                foreground = JsonCodec.asBoolean(obj.require("foreground", "SessionHelloParams"), "SessionHelloParams.foreground")
-            )
-        }
-    }
-}
+)
 
 public data class SessionKeyboardParams(
     public val screen: ScreenInfo,
     public val frame: Rect? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["screen"] = screen.toJson()
-        frame?.let { map["frame"] = it.toJson() }
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): SessionKeyboardParams {
-            val obj = JsonCodec.asObject(value, "SessionKeyboardParams")
-            return SessionKeyboardParams(
-                screen = ScreenInfo.fromJson(obj.require("screen", "SessionKeyboardParams")),
-                frame = obj.entries["frame"]?.takeUnless { it is JsonNull }?.let { Rect.fromJson(it) }
-            )
-        }
-    }
-}
+)
 
 public data class SessionWelcomeParams(
     public val protocol: Int,
     public val daemonVersion: String,
     public val sessionId: String
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["protocol"] = JsonNumber.of(protocol)
-        map["daemonVersion"] = JsonString(daemonVersion)
-        map["sessionId"] = JsonString(sessionId)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): SessionWelcomeParams {
-            val obj = JsonCodec.asObject(value, "SessionWelcomeParams")
-            return SessionWelcomeParams(
-                protocol = JsonCodec.asInt(obj.require("protocol", "SessionWelcomeParams"), "SessionWelcomeParams.protocol"),
-                daemonVersion = JsonCodec.asString(obj.require("daemonVersion", "SessionWelcomeParams"), "SessionWelcomeParams.daemonVersion"),
-                sessionId = JsonCodec.asString(obj.require("sessionId", "SessionWelcomeParams"), "SessionWelcomeParams.sessionId")
-            )
-        }
-    }
-}
+)
 
 public data class SessionRejectParams(
     public val code: ErrorCode,
     public val message: String,
     public val expectedProtocol: Int? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["code"] = code.toJson()
-        map["message"] = JsonString(message)
-        expectedProtocol?.let { map["expectedProtocol"] = JsonNumber.of(it) }
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): SessionRejectParams {
-            val obj = JsonCodec.asObject(value, "SessionRejectParams")
-            return SessionRejectParams(
-                code = ErrorCode.fromJson(obj.require("code", "SessionRejectParams")),
-                message = JsonCodec.asString(obj.require("message", "SessionRejectParams"), "SessionRejectParams.message"),
-                expectedProtocol = obj.entries["expectedProtocol"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "SessionRejectParams.expectedProtocol") }
-            )
-        }
-    }
-}
+)
 
 public data class PingParams(
     public val ts: Long
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["ts"] = JsonNumber.of(ts)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): PingParams {
-            val obj = JsonCodec.asObject(value, "PingParams")
-            return PingParams(
-                ts = JsonCodec.asLong(obj.require("ts", "PingParams"), "PingParams.ts")
-            )
-        }
-    }
-}
+)
 
 public data class PongParams(
     public val ts: Long
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["ts"] = JsonNumber.of(ts)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): PongParams {
-            val obj = JsonCodec.asObject(value, "PongParams")
-            return PongParams(
-                ts = JsonCodec.asLong(obj.require("ts", "PongParams"), "PongParams.ts")
-            )
-        }
-    }
-}
+)
 
 public enum class EvalThread(public val wireValue: String) {
     MAIN("main"),
     WORKER("worker");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): EvalThread {
-            val raw = JsonCodec.asString(value, "EvalThread")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown EvalThread: $raw")
-        }
-    }
 }
 
 public data object EvalUnbound : EvalTarget {
     public val kind: String get() = "unbound"
-    internal fun toJson(): JsonObject = JsonObject(mapOf(
-        "kind" to JsonString("unbound"),
-    ))
-
-    internal fun fromJson(value: JsonValue): EvalUnbound {
-        val obj = JsonCodec.asObject(value, "EvalUnbound")
-        val actualKind = JsonCodec.asString(obj.require("kind", "EvalUnbound"), "EvalUnbound.kind")
-        if (actualKind != "unbound") {
-            throw ProtocolDecodeException("Expected EvalUnbound.kind == 'unbound', got '$actualKind'")
-        }
-        return EvalUnbound
-    }
 }
 
 public data class EvalNode(
     public val localId: Int
 ) : EvalTarget {
     public val kind: String = "node"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("node")
-        map["localId"] = JsonNumber.of(localId)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): EvalNode {
-            val obj = JsonCodec.asObject(value, "EvalNode")
-            val actualKind = JsonCodec.asString(obj.require("kind", "EvalNode"), "EvalNode.kind")
-            if (actualKind != "node") {
-                throw ProtocolDecodeException("Expected EvalNode.kind == 'node', got '$actualKind'")
-            }
-            return EvalNode(
-                localId = JsonCodec.asInt(obj.require("localId", "EvalNode"), "EvalNode.localId")
-            )
-        }
-    }
 }
 
 public data class EvalObject(
     public val handle: String
 ) : EvalTarget {
     public val kind: String = "object"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("object")
-        map["handle"] = JsonString(handle)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): EvalObject {
-            val obj = JsonCodec.asObject(value, "EvalObject")
-            val actualKind = JsonCodec.asString(obj.require("kind", "EvalObject"), "EvalObject.kind")
-            if (actualKind != "object") {
-                throw ProtocolDecodeException("Expected EvalObject.kind == 'object', got '$actualKind'")
-            }
-            return EvalObject(
-                handle = JsonCodec.asString(obj.require("handle", "EvalObject"), "EvalObject.handle")
-            )
-        }
-    }
 }
 
-public sealed interface EvalTarget {
-    public companion object {
-        internal fun fromJson(value: JsonValue): EvalTarget {
-            val obj = JsonCodec.asObject(value, "EvalTarget")
-            return when (val tag = JsonCodec.asString(obj.require("kind", "EvalTarget"), "EvalTarget.kind")) {
-                "unbound" -> EvalUnbound.fromJson(obj)
-                "node" -> EvalNode.fromJson(obj)
-                "object" -> EvalObject.fromJson(obj)
-                else -> throw ProtocolDecodeException("Unknown EvalTarget.kind: $tag")
-            }
-        }
-    }
-}
-
-internal fun EvalTarget.toJson(): JsonObject = when (this) {
-    is EvalUnbound -> toJson()
-    is EvalNode -> toJson()
-    is EvalObject -> toJson()
-}
+public sealed interface EvalTarget
 
 public data class AndroidEvalParams(
     public val dex: List<String>,
     public val target: EvalTarget,
     public val thread: EvalThread
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["dex"] = JsonArray(dex.map { item -> JsonString(item) })
-        map["target"] = target.toJson()
-        map["thread"] = thread.toJson()
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): AndroidEvalParams {
-            val obj = JsonCodec.asObject(value, "AndroidEvalParams")
-            return AndroidEvalParams(
-                dex = JsonCodec.asArray(obj.require("dex", "AndroidEvalParams"), "AndroidEvalParams.dex").items.map { item -> JsonCodec.asString(item, "AndroidEvalParams.dex[]") },
-                target = EvalTarget.fromJson(obj.require("target", "AndroidEvalParams")),
-                thread = EvalThread.fromJson(obj.require("thread", "AndroidEvalParams"))
-            )
-        }
-    }
-}
+)
 
 public data class IosEvalResolveParams(
     public val target: EvalTarget
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["target"] = target.toJson()
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): IosEvalResolveParams {
-            val obj = JsonCodec.asObject(value, "IosEvalResolveParams")
-            return IosEvalResolveParams(
-                target = EvalTarget.fromJson(obj.require("target", "IosEvalResolveParams"))
-            )
-        }
-    }
-}
+)
 
 public data class IosEvalResolveResult(
     public val session: Int,
     public val bridgeModule: String,
     public val pinId: String? = null,
     public val address: String? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["session"] = JsonNumber.of(session)
-        map["bridgeModule"] = JsonString(bridgeModule)
-        pinId?.let { map["pinId"] = JsonString(it) }
-        address?.let { map["address"] = JsonString(it) }
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): IosEvalResolveResult {
-            val obj = JsonCodec.asObject(value, "IosEvalResolveResult")
-            return IosEvalResolveResult(
-                session = JsonCodec.asInt(obj.require("session", "IosEvalResolveResult"), "IosEvalResolveResult.session"),
-                bridgeModule = JsonCodec.asString(obj.require("bridgeModule", "IosEvalResolveResult"), "IosEvalResolveResult.bridgeModule"),
-                pinId = obj.entries["pinId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "IosEvalResolveResult.pinId") },
-                address = obj.entries["address"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "IosEvalResolveResult.address") }
-            )
-        }
-    }
-}
+)
 
 public data class IosEvalReleaseParams(
     public val pinId: String
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["pinId"] = JsonString(pinId)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): IosEvalReleaseParams {
-            val obj = JsonCodec.asObject(value, "IosEvalReleaseParams")
-            return IosEvalReleaseParams(
-                pinId = JsonCodec.asString(obj.require("pinId", "IosEvalReleaseParams"), "IosEvalReleaseParams.pinId")
-            )
-        }
-    }
-}
+)
 
 public data class IosEvalReleaseResult(
     public val released: Boolean
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["released"] = JsonBool(released)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): IosEvalReleaseResult {
-            val obj = JsonCodec.asObject(value, "IosEvalReleaseResult")
-            return IosEvalReleaseResult(
-                released = JsonCodec.asBoolean(obj.require("released", "IosEvalReleaseResult"), "IosEvalReleaseResult.released")
-            )
-        }
-    }
-}
+)
 
 public data class EvalHandle(
     public val handle: String,
     public val type: String
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["handle"] = JsonString(handle)
-        map["type"] = JsonString(type)
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"handle\":")
-        writer.string(this.handle)
-        writer.raw(",\"type\":")
-        writer.string(this.type)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): EvalHandle {
-            val obj = JsonCodec.asObject(value, "EvalHandle")
-            return EvalHandle(
-                handle = JsonCodec.asString(obj.require("handle", "EvalHandle"), "EvalHandle.handle"),
-                type = JsonCodec.asString(obj.require("type", "EvalHandle"), "EvalHandle.type")
-            )
-        }
-    }
-}
+)
 
 public data class EvalValueSummary(
     public val type: String,
     public val description: String
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["type"] = JsonString(type)
-        map["description"] = JsonString(description)
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"type\":")
-        writer.string(this.type)
-        writer.raw(",\"description\":")
-        writer.string(this.description)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): EvalValueSummary {
-            val obj = JsonCodec.asObject(value, "EvalValueSummary")
-            return EvalValueSummary(
-                type = JsonCodec.asString(obj.require("type", "EvalValueSummary"), "EvalValueSummary.type"),
-                description = JsonCodec.asString(obj.require("description", "EvalValueSummary"), "EvalValueSummary.description")
-            )
-        }
-    }
-}
+)
 
 public data class EvalValue(
     public val value: EvalData
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["value"] = value.toJson()
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"value\":")
-        this.value.writeJson(writer)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): EvalValue {
-            val obj = JsonCodec.asObject(value, "EvalValue")
-            return EvalValue(
-                value = EvalData.fromJson(obj.require("value", "EvalValue"))
-            )
-        }
-    }
-}
+)
 
 public enum class EvalExecution(public val wireValue: String) {
     NOT_STARTED("not_started"),
     FAILED("failed"),
     UNKNOWN("unknown");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): EvalExecution {
-            val raw = JsonCodec.asString(value, "EvalExecution")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown EvalExecution: $raw")
-        }
-    }
 }
 
 public data class EvalErrorData(
     public val execution: EvalExecution
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["execution"] = execution.toJson()
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): EvalErrorData {
-            val obj = JsonCodec.asObject(value, "EvalErrorData")
-            return EvalErrorData(
-                execution = EvalExecution.fromJson(obj.require("execution", "EvalErrorData"))
-            )
-        }
-    }
-}
+)
 
 public data class ComposeCallSite(
     public val file: String,
@@ -1267,32 +318,7 @@ public data class ComposeCallSite(
     public val offset: Int,
     public val length: Int,
     public val call: String
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["file"] = JsonString(file)
-        map["packageHash"] = JsonNumber.of(packageHash)
-        map["line"] = JsonNumber.of(line)
-        map["offset"] = JsonNumber.of(offset)
-        map["length"] = JsonNumber.of(length)
-        map["call"] = JsonString(call)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): ComposeCallSite {
-            val obj = JsonCodec.asObject(value, "ComposeCallSite")
-            return ComposeCallSite(
-                file = JsonCodec.asString(obj.require("file", "ComposeCallSite"), "ComposeCallSite.file"),
-                packageHash = JsonCodec.asInt(obj.require("packageHash", "ComposeCallSite"), "ComposeCallSite.packageHash"),
-                line = JsonCodec.asInt(obj.require("line", "ComposeCallSite"), "ComposeCallSite.line"),
-                offset = JsonCodec.asInt(obj.require("offset", "ComposeCallSite"), "ComposeCallSite.offset"),
-                length = JsonCodec.asInt(obj.require("length", "ComposeCallSite"), "ComposeCallSite.length"),
-                call = JsonCodec.asString(obj.require("call", "ComposeCallSite"), "ComposeCallSite.call")
-            )
-        }
-    }
-}
+)
 
 public data class FlutterCallSite(
     public val file: String,
@@ -1301,60 +327,14 @@ public data class FlutterCallSite(
     public val call: String,
     public val local: Boolean,
     public val depth: Int
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["file"] = JsonString(file)
-        map["line"] = JsonNumber.of(line)
-        map["column"] = JsonNumber.of(column)
-        map["call"] = JsonString(call)
-        map["local"] = JsonBool(local)
-        map["depth"] = JsonNumber.of(depth)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): FlutterCallSite {
-            val obj = JsonCodec.asObject(value, "FlutterCallSite")
-            return FlutterCallSite(
-                file = JsonCodec.asString(obj.require("file", "FlutterCallSite"), "FlutterCallSite.file"),
-                line = JsonCodec.asInt(obj.require("line", "FlutterCallSite"), "FlutterCallSite.line"),
-                column = JsonCodec.asInt(obj.require("column", "FlutterCallSite"), "FlutterCallSite.column"),
-                call = JsonCodec.asString(obj.require("call", "FlutterCallSite"), "FlutterCallSite.call"),
-                local = JsonCodec.asBoolean(obj.require("local", "FlutterCallSite"), "FlutterCallSite.local"),
-                depth = JsonCodec.asInt(obj.require("depth", "FlutterCallSite"), "FlutterCallSite.depth")
-            )
-        }
-    }
-}
+)
 
 public data class FlutterElementTable(
     public val isolateId: String,
     public val viewId: Int,
     public val byNode: List<Int>,
     public val retained: List<Int>
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["isolateId"] = JsonString(isolateId)
-        map["viewId"] = JsonNumber.of(viewId)
-        map["byNode"] = JsonArray(byNode.map { item -> JsonNumber.of(item) })
-        map["retained"] = JsonArray(retained.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): FlutterElementTable {
-            val obj = JsonCodec.asObject(value, "FlutterElementTable")
-            return FlutterElementTable(
-                isolateId = JsonCodec.asString(obj.require("isolateId", "FlutterElementTable"), "FlutterElementTable.isolateId"),
-                viewId = JsonCodec.asInt(obj.require("viewId", "FlutterElementTable"), "FlutterElementTable.viewId"),
-                byNode = JsonCodec.asArray(obj.require("byNode", "FlutterElementTable"), "FlutterElementTable.byNode").items.map { item -> JsonCodec.asInt(item, "FlutterElementTable.byNode[]") },
-                retained = JsonCodec.asArray(obj.require("retained", "FlutterElementTable"), "FlutterElementTable.retained").items.map { item -> JsonCodec.asInt(item, "FlutterElementTable.retained[]") }
-            )
-        }
-    }
-}
+)
 
 public data class FlutterSourceSite(
     public val fileIndex: Int,
@@ -1362,116 +342,28 @@ public data class FlutterSourceSite(
     public val column: Int,
     public val call: String,
     public val local: Boolean
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["fileIndex"] = JsonNumber.of(fileIndex)
-        map["line"] = JsonNumber.of(line)
-        map["column"] = JsonNumber.of(column)
-        map["call"] = JsonString(call)
-        map["local"] = JsonBool(local)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): FlutterSourceSite {
-            val obj = JsonCodec.asObject(value, "FlutterSourceSite")
-            return FlutterSourceSite(
-                fileIndex = JsonCodec.asInt(obj.require("fileIndex", "FlutterSourceSite"), "FlutterSourceSite.fileIndex"),
-                line = JsonCodec.asInt(obj.require("line", "FlutterSourceSite"), "FlutterSourceSite.line"),
-                column = JsonCodec.asInt(obj.require("column", "FlutterSourceSite"), "FlutterSourceSite.column"),
-                call = JsonCodec.asString(obj.require("call", "FlutterSourceSite"), "FlutterSourceSite.call"),
-                local = JsonCodec.asBoolean(obj.require("local", "FlutterSourceSite"), "FlutterSourceSite.local")
-            )
-        }
-    }
-}
+)
 
 public data class FlutterSourceTable(
     public val files: List<String>,
     public val sites: List<FlutterSourceSite>,
     public val byNode: List<Int>
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["files"] = JsonArray(files.map { item -> JsonString(item) })
-        map["sites"] = JsonArray(sites.map { item -> item.toJson() })
-        map["byNode"] = JsonArray(byNode.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): FlutterSourceTable {
-            val obj = JsonCodec.asObject(value, "FlutterSourceTable")
-            return FlutterSourceTable(
-                files = JsonCodec.asArray(obj.require("files", "FlutterSourceTable"), "FlutterSourceTable.files").items.map { item -> JsonCodec.asString(item, "FlutterSourceTable.files[]") },
-                sites = JsonCodec.asArray(obj.require("sites", "FlutterSourceTable"), "FlutterSourceTable.sites").items.map { item -> FlutterSourceSite.fromJson(item) },
-                byNode = JsonCodec.asArray(obj.require("byNode", "FlutterSourceTable"), "FlutterSourceTable.byNode").items.map { item -> JsonCodec.asInt(item, "FlutterSourceTable.byNode[]") }
-            )
-        }
-    }
-}
+)
 
 public data class SwiftUICallSite(
     public val file: String,
     public val line: Int,
     public val column: Int,
     public val call: String
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["file"] = JsonString(file)
-        map["line"] = JsonNumber.of(line)
-        map["column"] = JsonNumber.of(column)
-        map["call"] = JsonString(call)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): SwiftUICallSite {
-            val obj = JsonCodec.asObject(value, "SwiftUICallSite")
-            return SwiftUICallSite(
-                file = JsonCodec.asString(obj.require("file", "SwiftUICallSite"), "SwiftUICallSite.file"),
-                line = JsonCodec.asInt(obj.require("line", "SwiftUICallSite"), "SwiftUICallSite.line"),
-                column = JsonCodec.asInt(obj.require("column", "SwiftUICallSite"), "SwiftUICallSite.column"),
-                call = JsonCodec.asString(obj.require("call", "SwiftUICallSite"), "SwiftUICallSite.call")
-            )
-        }
-    }
-}
+)
 
 public data class UiLocateParams(
     public val localId: Int
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["localId"] = JsonNumber.of(localId)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): UiLocateParams {
-            val obj = JsonCodec.asObject(value, "UiLocateParams")
-            return UiLocateParams(
-                localId = JsonCodec.asInt(obj.require("localId", "UiLocateParams"), "UiLocateParams.localId")
-            )
-        }
-    }
-}
+)
 
 public enum class XmlSourceOrigin(public val wireValue: String) {
     PROJECT("project"),
     AAR("aar");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): XmlSourceOrigin {
-            val raw = JsonCodec.asString(value, "XmlSourceOrigin")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown XmlSourceOrigin: $raw")
-        }
-    }
 }
 
 public data class ComposeLocation(
@@ -1479,30 +371,6 @@ public data class ComposeLocation(
 ) : UiLocateResult {
     public val kind: String = "compose"
     public val resolution: String = "live"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("compose")
-        map["resolution"] = JsonString("live")
-        map["calls"] = JsonArray(calls.map { item -> item.toJson() })
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): ComposeLocation {
-            val obj = JsonCodec.asObject(value, "ComposeLocation")
-            val actualKind = JsonCodec.asString(obj.require("kind", "ComposeLocation"), "ComposeLocation.kind")
-            if (actualKind != "compose") {
-                throw ProtocolDecodeException("Expected ComposeLocation.kind == 'compose', got '$actualKind'")
-            }
-            val actualResolution = JsonCodec.asString(obj.require("resolution", "ComposeLocation"), "ComposeLocation.resolution")
-            if (actualResolution != "live") {
-                throw ProtocolDecodeException("Expected ComposeLocation.resolution == 'live', got '$actualResolution'")
-            }
-            return ComposeLocation(
-                calls = JsonCodec.asArray(obj.require("calls", "ComposeLocation"), "ComposeLocation.calls").items.map { item -> ComposeCallSite.fromJson(item) }
-            )
-        }
-    }
 }
 
 public data class XmlLocation(
@@ -1512,34 +380,6 @@ public data class XmlLocation(
 ) : UiLocateResult {
     public val kind: String = "xml"
     public val resolution: String = "live"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("xml")
-        map["resolution"] = JsonString("live")
-        map["resource"] = JsonString(resource)
-        apkPath?.let { map["apkPath"] = JsonString(it) }
-        candidateLine?.let { map["candidateLine"] = JsonNumber.of(it) }
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): XmlLocation {
-            val obj = JsonCodec.asObject(value, "XmlLocation")
-            val actualKind = JsonCodec.asString(obj.require("kind", "XmlLocation"), "XmlLocation.kind")
-            if (actualKind != "xml") {
-                throw ProtocolDecodeException("Expected XmlLocation.kind == 'xml', got '$actualKind'")
-            }
-            val actualResolution = JsonCodec.asString(obj.require("resolution", "XmlLocation"), "XmlLocation.resolution")
-            if (actualResolution != "live") {
-                throw ProtocolDecodeException("Expected XmlLocation.resolution == 'live', got '$actualResolution'")
-            }
-            return XmlLocation(
-                resource = JsonCodec.asString(obj.require("resource", "XmlLocation"), "XmlLocation.resource"),
-                apkPath = obj.entries["apkPath"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "XmlLocation.apkPath") },
-                candidateLine = obj.entries["candidateLine"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "XmlLocation.candidateLine") }
-            )
-        }
-    }
 }
 
 public data class XmlSourceLocation(
@@ -1551,38 +391,6 @@ public data class XmlSourceLocation(
 ) : UiLocateResult {
     public val kind: String = "xmlSource"
     public val resolution: String = "live"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("xmlSource")
-        map["resolution"] = JsonString("live")
-        map["resource"] = JsonString(resource)
-        map["origin"] = origin.toJson()
-        map["owner"] = JsonString(owner)
-        map["sourcePath"] = JsonString(sourcePath)
-        map["line"] = JsonNumber.of(line)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): XmlSourceLocation {
-            val obj = JsonCodec.asObject(value, "XmlSourceLocation")
-            val actualKind = JsonCodec.asString(obj.require("kind", "XmlSourceLocation"), "XmlSourceLocation.kind")
-            if (actualKind != "xmlSource") {
-                throw ProtocolDecodeException("Expected XmlSourceLocation.kind == 'xmlSource', got '$actualKind'")
-            }
-            val actualResolution = JsonCodec.asString(obj.require("resolution", "XmlSourceLocation"), "XmlSourceLocation.resolution")
-            if (actualResolution != "live") {
-                throw ProtocolDecodeException("Expected XmlSourceLocation.resolution == 'live', got '$actualResolution'")
-            }
-            return XmlSourceLocation(
-                resource = JsonCodec.asString(obj.require("resource", "XmlSourceLocation"), "XmlSourceLocation.resource"),
-                origin = XmlSourceOrigin.fromJson(obj.require("origin", "XmlSourceLocation")),
-                owner = JsonCodec.asString(obj.require("owner", "XmlSourceLocation"), "XmlSourceLocation.owner"),
-                sourcePath = JsonCodec.asString(obj.require("sourcePath", "XmlSourceLocation"), "XmlSourceLocation.sourcePath"),
-                line = JsonCodec.asInt(obj.require("line", "XmlSourceLocation"), "XmlSourceLocation.line")
-            )
-        }
-    }
 }
 
 public data class SwiftUILocation(
@@ -1590,30 +398,6 @@ public data class SwiftUILocation(
 ) : UiLocateResult {
     public val kind: String = "swiftUI"
     public val resolution: String = "snapshot"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("swiftUI")
-        map["resolution"] = JsonString("snapshot")
-        map["calls"] = JsonArray(calls.map { item -> item.toJson() })
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): SwiftUILocation {
-            val obj = JsonCodec.asObject(value, "SwiftUILocation")
-            val actualKind = JsonCodec.asString(obj.require("kind", "SwiftUILocation"), "SwiftUILocation.kind")
-            if (actualKind != "swiftUI") {
-                throw ProtocolDecodeException("Expected SwiftUILocation.kind == 'swiftUI', got '$actualKind'")
-            }
-            val actualResolution = JsonCodec.asString(obj.require("resolution", "SwiftUILocation"), "SwiftUILocation.resolution")
-            if (actualResolution != "snapshot") {
-                throw ProtocolDecodeException("Expected SwiftUILocation.resolution == 'snapshot', got '$actualResolution'")
-            }
-            return SwiftUILocation(
-                calls = JsonCodec.asArray(obj.require("calls", "SwiftUILocation"), "SwiftUILocation.calls").items.map { item -> SwiftUICallSite.fromJson(item) }
-            )
-        }
-    }
 }
 
 public data class FlutterLocation(
@@ -1621,30 +405,6 @@ public data class FlutterLocation(
 ) : UiLocateResult {
     public val kind: String = "flutter"
     public val resolution: String = "snapshot"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("flutter")
-        map["resolution"] = JsonString("snapshot")
-        map["calls"] = JsonArray(calls.map { item -> item.toJson() })
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): FlutterLocation {
-            val obj = JsonCodec.asObject(value, "FlutterLocation")
-            val actualKind = JsonCodec.asString(obj.require("kind", "FlutterLocation"), "FlutterLocation.kind")
-            if (actualKind != "flutter") {
-                throw ProtocolDecodeException("Expected FlutterLocation.kind == 'flutter', got '$actualKind'")
-            }
-            val actualResolution = JsonCodec.asString(obj.require("resolution", "FlutterLocation"), "FlutterLocation.resolution")
-            if (actualResolution != "snapshot") {
-                throw ProtocolDecodeException("Expected FlutterLocation.resolution == 'snapshot', got '$actualResolution'")
-            }
-            return FlutterLocation(
-                calls = JsonCodec.asArray(obj.require("calls", "FlutterLocation"), "FlutterLocation.calls").items.map { item -> FlutterCallSite.fromJson(item) }
-            )
-        }
-    }
 }
 
 public data class InterfaceBuilderLocation(
@@ -1654,59 +414,12 @@ public data class InterfaceBuilderLocation(
 ) : UiLocateResult {
     public val kind: String = "interfaceBuilder"
     public val resolution: String = "live"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("interfaceBuilder")
-        map["resolution"] = JsonString("live")
-        map["sourcePath"] = JsonString(sourcePath)
-        map["line"] = JsonNumber.of(line)
-        map["objectId"] = JsonString(objectId)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): InterfaceBuilderLocation {
-            val obj = JsonCodec.asObject(value, "InterfaceBuilderLocation")
-            val actualKind = JsonCodec.asString(obj.require("kind", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.kind")
-            if (actualKind != "interfaceBuilder") {
-                throw ProtocolDecodeException("Expected InterfaceBuilderLocation.kind == 'interfaceBuilder', got '$actualKind'")
-            }
-            val actualResolution = JsonCodec.asString(obj.require("resolution", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.resolution")
-            if (actualResolution != "live") {
-                throw ProtocolDecodeException("Expected InterfaceBuilderLocation.resolution == 'live', got '$actualResolution'")
-            }
-            return InterfaceBuilderLocation(
-                sourcePath = JsonCodec.asString(obj.require("sourcePath", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.sourcePath"),
-                line = JsonCodec.asInt(obj.require("line", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.line"),
-                objectId = JsonCodec.asString(obj.require("objectId", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.objectId")
-            )
-        }
-    }
 }
 
 public data class LocationUnavailable(
     public val reason: String
 ) : UiLocateResult {
     public val kind: String = "unavailable"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("unavailable")
-        map["reason"] = JsonString(reason)
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): LocationUnavailable {
-            val obj = JsonCodec.asObject(value, "LocationUnavailable")
-            val actualKind = JsonCodec.asString(obj.require("kind", "LocationUnavailable"), "LocationUnavailable.kind")
-            if (actualKind != "unavailable") {
-                throw ProtocolDecodeException("Expected LocationUnavailable.kind == 'unavailable', got '$actualKind'")
-            }
-            return LocationUnavailable(
-                reason = JsonCodec.asString(obj.require("reason", "LocationUnavailable"), "LocationUnavailable.reason")
-            )
-        }
-    }
 }
 
 public data class UIKitCreationStack(
@@ -1714,61 +427,9 @@ public data class UIKitCreationStack(
 ) : UiLocateResult {
     public val kind: String = "uiKitStack"
     public val resolution: String = "live"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("uiKitStack")
-        map["resolution"] = JsonString("live")
-        map["addresses"] = JsonArray(addresses.map { item -> JsonString(item) })
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): UIKitCreationStack {
-            val obj = JsonCodec.asObject(value, "UIKitCreationStack")
-            val actualKind = JsonCodec.asString(obj.require("kind", "UIKitCreationStack"), "UIKitCreationStack.kind")
-            if (actualKind != "uiKitStack") {
-                throw ProtocolDecodeException("Expected UIKitCreationStack.kind == 'uiKitStack', got '$actualKind'")
-            }
-            val actualResolution = JsonCodec.asString(obj.require("resolution", "UIKitCreationStack"), "UIKitCreationStack.resolution")
-            if (actualResolution != "live") {
-                throw ProtocolDecodeException("Expected UIKitCreationStack.resolution == 'live', got '$actualResolution'")
-            }
-            return UIKitCreationStack(
-                addresses = JsonCodec.asArray(obj.require("addresses", "UIKitCreationStack"), "UIKitCreationStack.addresses").items.map { item -> JsonCodec.asString(item, "UIKitCreationStack.addresses[]") }
-            )
-        }
-    }
 }
 
-public sealed interface UiLocateResult {
-    public companion object {
-        internal fun fromJson(value: JsonValue): UiLocateResult {
-            val obj = JsonCodec.asObject(value, "UiLocateResult")
-            return when (val tag = JsonCodec.asString(obj.require("kind", "UiLocateResult"), "UiLocateResult.kind")) {
-                "compose" -> ComposeLocation.fromJson(obj)
-                "xml" -> XmlLocation.fromJson(obj)
-                "xmlSource" -> XmlSourceLocation.fromJson(obj)
-                "swiftUI" -> SwiftUILocation.fromJson(obj)
-                "flutter" -> FlutterLocation.fromJson(obj)
-                "interfaceBuilder" -> InterfaceBuilderLocation.fromJson(obj)
-                "unavailable" -> LocationUnavailable.fromJson(obj)
-                "uiKitStack" -> UIKitCreationStack.fromJson(obj)
-                else -> throw ProtocolDecodeException("Unknown UiLocateResult.kind: $tag")
-            }
-        }
-    }
-}
-
-internal fun UiLocateResult.toJson(): JsonObject = when (this) {
-    is ComposeLocation -> toJson()
-    is XmlLocation -> toJson()
-    is XmlSourceLocation -> toJson()
-    is SwiftUILocation -> toJson()
-    is FlutterLocation -> toJson()
-    is InterfaceBuilderLocation -> toJson()
-    is LocationUnavailable -> toJson()
-    is UIKitCreationStack -> toJson()
-}
+public sealed interface UiLocateResult
 
 public enum class NodeActionKind(public val wireValue: String) {
     CLICK("click"),
@@ -1785,16 +446,6 @@ public enum class NodeActionKind(public val wireValue: String) {
     EXPAND("expand"),
     COLLAPSE("collapse"),
     DISMISS("dismiss");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): NodeActionKind {
-            val raw = JsonCodec.asString(value, "NodeActionKind")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown NodeActionKind: $raw")
-        }
-    }
 }
 
 public enum class OffscreenDirection(public val wireValue: String) {
@@ -1802,16 +453,6 @@ public enum class OffscreenDirection(public val wireValue: String) {
     BELOW("below"),
     LEFT("left"),
     RIGHT("right");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): OffscreenDirection {
-            val raw = JsonCodec.asString(value, "OffscreenDirection")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown OffscreenDirection: $raw")
-        }
-    }
 }
 
 public enum class SwipeDirection(public val wireValue: String) {
@@ -1819,220 +460,37 @@ public enum class SwipeDirection(public val wireValue: String) {
     DOWN("down"),
     LEFT("left"),
     RIGHT("right");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): SwipeDirection {
-            val raw = JsonCodec.asString(value, "SwipeDirection")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown SwipeDirection: $raw")
-        }
-    }
 }
 
 public enum class DragAxis(public val wireValue: String) {
     HORIZONTAL("horizontal"),
     VERTICAL("vertical");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): DragAxis {
-            val raw = JsonCodec.asString(value, "DragAxis")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown DragAxis: $raw")
-        }
-    }
 }
 
 public data class LongClickActionParams(
     public val minimumDurationMs: Double? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.byte(0x7B)
-        this.minimumDurationMs?.let { value ->
-            writer.raw("\"minimumDurationMs\":")
-            writer.double(value)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): LongClickActionParams {
-            val obj = JsonCodec.asObject(value, "LongClickActionParams")
-            return LongClickActionParams(
-                minimumDurationMs = obj.entries["minimumDurationMs"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asDouble(it, "LongClickActionParams.minimumDurationMs") }
-            )
-        }
-    }
-}
+)
 
 public data class DragActionParams(
     public val axis: DragAxis? = null,
     public val minimumDistance: Double? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        axis?.let { map["axis"] = it.toJson() }
-        minimumDistance?.let { map["minimumDistance"] = JsonNumber.of(it) }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.byte(0x7B)
-        var first = true
-        this.axis?.let { value ->
-            first = false
-            writer.raw("\"axis\":")
-            writer.string(value.wireValue)
-        }
-        this.minimumDistance?.let { value ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"minimumDistance\":")
-            writer.double(value)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): DragActionParams {
-            val obj = JsonCodec.asObject(value, "DragActionParams")
-            return DragActionParams(
-                axis = obj.entries["axis"]?.takeUnless { it is JsonNull }?.let { DragAxis.fromJson(it) },
-                minimumDistance = obj.entries["minimumDistance"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asDouble(it, "DragActionParams.minimumDistance") }
-            )
-        }
-    }
-}
+)
 
 public data class LongPressDragActionParams(
     public val minimumDurationMs: Double? = null,
     public val minimumDistance: Double? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
-        minimumDistance?.let { map["minimumDistance"] = JsonNumber.of(it) }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.byte(0x7B)
-        var first = true
-        this.minimumDurationMs?.let { value ->
-            first = false
-            writer.raw("\"minimumDurationMs\":")
-            writer.double(value)
-        }
-        this.minimumDistance?.let { value ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"minimumDistance\":")
-            writer.double(value)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): LongPressDragActionParams {
-            val obj = JsonCodec.asObject(value, "LongPressDragActionParams")
-            return LongPressDragActionParams(
-                minimumDurationMs = obj.entries["minimumDurationMs"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asDouble(it, "LongPressDragActionParams.minimumDurationMs") },
-                minimumDistance = obj.entries["minimumDistance"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asDouble(it, "LongPressDragActionParams.minimumDistance") }
-            )
-        }
-    }
-}
+)
 
 public data class SwipeActionParams(
     public val direction: SwipeDirection? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        direction?.let { map["direction"] = it.toJson() }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.byte(0x7B)
-        this.direction?.let { value ->
-            writer.raw("\"direction\":")
-            writer.string(value.wireValue)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): SwipeActionParams {
-            val obj = JsonCodec.asObject(value, "SwipeActionParams")
-            return SwipeActionParams(
-                direction = obj.entries["direction"]?.takeUnless { it is JsonNull }?.let { SwipeDirection.fromJson(it) }
-            )
-        }
-    }
-}
+)
 
 public data class ActionParams(
     public val longClick: LongClickActionParams? = null,
     public val drag: DragActionParams? = null,
     public val longPressDrag: LongPressDragActionParams? = null,
     public val swipe: SwipeActionParams? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        longClick?.let { map["longClick"] = it.toJson() }
-        drag?.let { map["drag"] = it.toJson() }
-        longPressDrag?.let { map["longPressDrag"] = it.toJson() }
-        swipe?.let { map["swipe"] = it.toJson() }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.byte(0x7B)
-        var first = true
-        this.longClick?.let { value ->
-            first = false
-            writer.raw("\"longClick\":")
-            value.writeJson(writer)
-        }
-        this.drag?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"drag\":")
-            value.writeJson(writer)
-        }
-        this.longPressDrag?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"longPressDrag\":")
-            value.writeJson(writer)
-        }
-        this.swipe?.let { value ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"swipe\":")
-            value.writeJson(writer)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): ActionParams {
-            val obj = JsonCodec.asObject(value, "ActionParams")
-            return ActionParams(
-                longClick = obj.entries["longClick"]?.takeUnless { it is JsonNull }?.let { LongClickActionParams.fromJson(it) },
-                drag = obj.entries["drag"]?.takeUnless { it is JsonNull }?.let { DragActionParams.fromJson(it) },
-                longPressDrag = obj.entries["longPressDrag"]?.takeUnless { it is JsonNull }?.let { LongPressDragActionParams.fromJson(it) },
-                swipe = obj.entries["swipe"]?.takeUnless { it is JsonNull }?.let { SwipeActionParams.fromJson(it) }
-            )
-        }
-    }
-}
+)
 
 public data class NodeState(
     public val enabled: Boolean,
@@ -2040,106 +498,16 @@ public data class NodeState(
     public val selected: Boolean? = null,
     public val focused: Boolean? = null,
     public val scrollable: Boolean? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["enabled"] = JsonBool(enabled)
-        checked?.let { map["checked"] = JsonBool(it) }
-        selected?.let { map["selected"] = JsonBool(it) }
-        focused?.let { map["focused"] = JsonBool(it) }
-        scrollable?.let { map["scrollable"] = JsonBool(it) }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"enabled\":")
-        writer.bool(this.enabled)
-        this.checked?.let { value ->
-            writer.raw(",\"checked\":")
-            writer.bool(value)
-        }
-        this.selected?.let { value ->
-            writer.raw(",\"selected\":")
-            writer.bool(value)
-        }
-        this.focused?.let { value ->
-            writer.raw(",\"focused\":")
-            writer.bool(value)
-        }
-        this.scrollable?.let { value ->
-            writer.raw(",\"scrollable\":")
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): NodeState {
-            val obj = JsonCodec.asObject(value, "NodeState")
-            return NodeState(
-                enabled = JsonCodec.asBoolean(obj.require("enabled", "NodeState"), "NodeState.enabled"),
-                checked = obj.entries["checked"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "NodeState.checked") },
-                selected = obj.entries["selected"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "NodeState.selected") },
-                focused = obj.entries["focused"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "NodeState.focused") },
-                scrollable = obj.entries["scrollable"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "NodeState.scrollable") }
-            )
-        }
-    }
-}
+)
 
 public data object NodeVisibilityHidden : NodeVisibility {
     public val kind: String get() = "hidden"
-    internal fun toJson(): JsonObject = JsonObject(mapOf(
-        "kind" to JsonString("hidden"),
-    ))
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"hidden\"")
-        writer.byte(0x7D)
-    }
-
-    internal fun fromJson(value: JsonValue): NodeVisibilityHidden {
-        val obj = JsonCodec.asObject(value, "NodeVisibilityHidden")
-        val actualKind = JsonCodec.asString(obj.require("kind", "NodeVisibilityHidden"), "NodeVisibilityHidden.kind")
-        if (actualKind != "hidden") {
-            throw ProtocolDecodeException("Expected NodeVisibilityHidden.kind == 'hidden', got '$actualKind'")
-        }
-        return NodeVisibilityHidden
-    }
 }
 
 public data class NodeVisibilityOffscreen(
     public val direction: OffscreenDirection? = null
 ) : NodeVisibility {
     public val kind: String = "offscreen"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("offscreen")
-        direction?.let { map["direction"] = it.toJson() }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"offscreen\"")
-        this.direction?.let { value ->
-            writer.raw(",\"direction\":")
-            writer.string(value.wireValue)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): NodeVisibilityOffscreen {
-            val obj = JsonCodec.asObject(value, "NodeVisibilityOffscreen")
-            val actualKind = JsonCodec.asString(obj.require("kind", "NodeVisibilityOffscreen"), "NodeVisibilityOffscreen.kind")
-            if (actualKind != "offscreen") {
-                throw ProtocolDecodeException("Expected NodeVisibilityOffscreen.kind == 'offscreen', got '$actualKind'")
-            }
-            return NodeVisibilityOffscreen(
-                direction = obj.entries["direction"]?.takeUnless { it is JsonNull }?.let { OffscreenDirection.fromJson(it) }
-            )
-        }
-    }
 }
 
 public data class NodeVisibilityBlocked(
@@ -2148,468 +516,65 @@ public data class NodeVisibilityBlocked(
     public val inferred: Boolean? = null
 ) : NodeVisibility {
     public val kind: String = "blocked"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("blocked")
-        map["byId"] = JsonNumber.of(byId)
-        map["byName"] = JsonString(byName)
-        inferred?.let { map["inferred"] = JsonBool(it) }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"blocked\"")
-        writer.raw(",\"byId\":")
-        writer.int(this.byId)
-        writer.raw(",\"byName\":")
-        writer.string(this.byName)
-        this.inferred?.let { value ->
-            writer.raw(",\"inferred\":")
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): NodeVisibilityBlocked {
-            val obj = JsonCodec.asObject(value, "NodeVisibilityBlocked")
-            val actualKind = JsonCodec.asString(obj.require("kind", "NodeVisibilityBlocked"), "NodeVisibilityBlocked.kind")
-            if (actualKind != "blocked") {
-                throw ProtocolDecodeException("Expected NodeVisibilityBlocked.kind == 'blocked', got '$actualKind'")
-            }
-            return NodeVisibilityBlocked(
-                byId = JsonCodec.asInt(obj.require("byId", "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byId"),
-                byName = JsonCodec.asString(obj.require("byName", "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byName"),
-                inferred = obj.entries["inferred"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "NodeVisibilityBlocked.inferred") }
-            )
-        }
-    }
 }
 
-public sealed interface NodeVisibility {
-    public companion object {
-        internal fun fromJson(value: JsonValue): NodeVisibility {
-            val obj = JsonCodec.asObject(value, "NodeVisibility")
-            return when (val tag = JsonCodec.asString(obj.require("kind", "NodeVisibility"), "NodeVisibility.kind")) {
-                "hidden" -> NodeVisibilityHidden.fromJson(obj)
-                "offscreen" -> NodeVisibilityOffscreen.fromJson(obj)
-                "blocked" -> NodeVisibilityBlocked.fromJson(obj)
-                else -> throw ProtocolDecodeException("Unknown NodeVisibility.kind: $tag")
-            }
-        }
-    }
-}
-
-internal fun NodeVisibility.toJson(): JsonObject = when (this) {
-    is NodeVisibilityHidden -> toJson()
-    is NodeVisibilityOffscreen -> toJson()
-    is NodeVisibilityBlocked -> toJson()
-}
-
-internal fun NodeVisibility.writeJson(writer: JsonStreamWriter) {
-    when (this) {
-        is NodeVisibilityHidden -> writeJson(writer)
-        is NodeVisibilityOffscreen -> writeJson(writer)
-        is NodeVisibilityBlocked -> writeJson(writer)
-    }
-}
+public sealed interface NodeVisibility
 
 public data class HitPathM(
     public val coords: List<Double>
 ) : HitPathElement {
     public val verb: String = "M"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["verb"] = JsonString("M")
-        map["coords"] = JsonArray(coords.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"verb\":\"M\"")
-        writer.raw(",\"coords\":")
-        writer.byte(0x5B)
-        for (i in this.coords.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.double(this.coords[i])
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): HitPathM {
-            val obj = JsonCodec.asObject(value, "HitPathM")
-            val actualVerb = JsonCodec.asString(obj.require("verb", "HitPathM"), "HitPathM.verb")
-            if (actualVerb != "M") {
-                throw ProtocolDecodeException("Expected HitPathM.verb == 'M', got '$actualVerb'")
-            }
-            return HitPathM(
-                coords = JsonCodec.asArray(obj.require("coords", "HitPathM"), "HitPathM.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathM.coords[]") }
-            )
-        }
-    }
 }
 
 public data class HitPathL(
     public val coords: List<Double>
 ) : HitPathElement {
     public val verb: String = "L"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["verb"] = JsonString("L")
-        map["coords"] = JsonArray(coords.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"verb\":\"L\"")
-        writer.raw(",\"coords\":")
-        writer.byte(0x5B)
-        for (i in this.coords.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.double(this.coords[i])
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): HitPathL {
-            val obj = JsonCodec.asObject(value, "HitPathL")
-            val actualVerb = JsonCodec.asString(obj.require("verb", "HitPathL"), "HitPathL.verb")
-            if (actualVerb != "L") {
-                throw ProtocolDecodeException("Expected HitPathL.verb == 'L', got '$actualVerb'")
-            }
-            return HitPathL(
-                coords = JsonCodec.asArray(obj.require("coords", "HitPathL"), "HitPathL.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathL.coords[]") }
-            )
-        }
-    }
 }
 
 public data class HitPathQ(
     public val coords: List<Double>
 ) : HitPathElement {
     public val verb: String = "Q"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["verb"] = JsonString("Q")
-        map["coords"] = JsonArray(coords.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"verb\":\"Q\"")
-        writer.raw(",\"coords\":")
-        writer.byte(0x5B)
-        for (i in this.coords.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.double(this.coords[i])
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): HitPathQ {
-            val obj = JsonCodec.asObject(value, "HitPathQ")
-            val actualVerb = JsonCodec.asString(obj.require("verb", "HitPathQ"), "HitPathQ.verb")
-            if (actualVerb != "Q") {
-                throw ProtocolDecodeException("Expected HitPathQ.verb == 'Q', got '$actualVerb'")
-            }
-            return HitPathQ(
-                coords = JsonCodec.asArray(obj.require("coords", "HitPathQ"), "HitPathQ.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathQ.coords[]") }
-            )
-        }
-    }
 }
 
 public data class HitPathC(
     public val coords: List<Double>
 ) : HitPathElement {
     public val verb: String = "C"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["verb"] = JsonString("C")
-        map["coords"] = JsonArray(coords.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"verb\":\"C\"")
-        writer.raw(",\"coords\":")
-        writer.byte(0x5B)
-        for (i in this.coords.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.double(this.coords[i])
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): HitPathC {
-            val obj = JsonCodec.asObject(value, "HitPathC")
-            val actualVerb = JsonCodec.asString(obj.require("verb", "HitPathC"), "HitPathC.verb")
-            if (actualVerb != "C") {
-                throw ProtocolDecodeException("Expected HitPathC.verb == 'C', got '$actualVerb'")
-            }
-            return HitPathC(
-                coords = JsonCodec.asArray(obj.require("coords", "HitPathC"), "HitPathC.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathC.coords[]") }
-            )
-        }
-    }
 }
 
 public data class HitPathZ(
     public val coords: List<Double>
 ) : HitPathElement {
     public val verb: String = "Z"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["verb"] = JsonString("Z")
-        map["coords"] = JsonArray(coords.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"verb\":\"Z\"")
-        writer.raw(",\"coords\":")
-        writer.byte(0x5B)
-        for (i in this.coords.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.double(this.coords[i])
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): HitPathZ {
-            val obj = JsonCodec.asObject(value, "HitPathZ")
-            val actualVerb = JsonCodec.asString(obj.require("verb", "HitPathZ"), "HitPathZ.verb")
-            if (actualVerb != "Z") {
-                throw ProtocolDecodeException("Expected HitPathZ.verb == 'Z', got '$actualVerb'")
-            }
-            return HitPathZ(
-                coords = JsonCodec.asArray(obj.require("coords", "HitPathZ"), "HitPathZ.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathZ.coords[]") }
-            )
-        }
-    }
 }
 
-public sealed interface HitPathElement {
-    public companion object {
-        internal fun fromJson(value: JsonValue): HitPathElement {
-            val obj = JsonCodec.asObject(value, "HitPathElement")
-            return when (val tag = JsonCodec.asString(obj.require("verb", "HitPathElement"), "HitPathElement.verb")) {
-                "M" -> HitPathM.fromJson(obj)
-                "L" -> HitPathL.fromJson(obj)
-                "Q" -> HitPathQ.fromJson(obj)
-                "C" -> HitPathC.fromJson(obj)
-                "Z" -> HitPathZ.fromJson(obj)
-                else -> throw ProtocolDecodeException("Unknown HitPathElement.verb: $tag")
-            }
-        }
-    }
-}
-
-internal fun HitPathElement.toJson(): JsonObject = when (this) {
-    is HitPathM -> toJson()
-    is HitPathL -> toJson()
-    is HitPathQ -> toJson()
-    is HitPathC -> toJson()
-    is HitPathZ -> toJson()
-}
-
-internal fun HitPathElement.writeJson(writer: JsonStreamWriter) {
-    when (this) {
-        is HitPathM -> writeJson(writer)
-        is HitPathL -> writeJson(writer)
-        is HitPathQ -> writeJson(writer)
-        is HitPathC -> writeJson(writer)
-        is HitPathZ -> writeJson(writer)
-    }
-}
+public sealed interface HitPathElement
 
 public data class HitPath(
     public val clip: Rect,
     public val evenOdd: Boolean,
     public val elements: List<HitPathElement>
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["clip"] = clip.toJson()
-        map["evenOdd"] = JsonBool(evenOdd)
-        map["elements"] = JsonArray(elements.map { item -> item.toJson() })
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"clip\":")
-        this.clip.writeJson(writer)
-        writer.raw(",\"evenOdd\":")
-        writer.bool(this.evenOdd)
-        writer.raw(",\"elements\":")
-        writer.byte(0x5B)
-        for (i in this.elements.indices) {
-            if (i > 0) writer.byte(0x2C)
-            this.elements[i].writeJson(writer)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): HitPath {
-            val obj = JsonCodec.asObject(value, "HitPath")
-            return HitPath(
-                clip = Rect.fromJson(obj.require("clip", "HitPath")),
-                evenOdd = JsonCodec.asBoolean(obj.require("evenOdd", "HitPath"), "HitPath.evenOdd"),
-                elements = JsonCodec.asArray(obj.require("elements", "HitPath"), "HitPath.elements").items.map { item -> HitPathElement.fromJson(item) }
-            )
-        }
-    }
-}
+)
 
 public data class TouchGeometry(
     public val clip: Rect? = null,
     public val blockerIds: List<Int>? = null,
     public val clipsChildren: Boolean? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        clip?.let { map["clip"] = it.toJson() }
-        blockerIds?.let { map["blockerIds"] = JsonArray(it.map { item -> JsonNumber.of(item) }) }
-        clipsChildren?.let { map["clipsChildren"] = JsonBool(it) }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.byte(0x7B)
-        var first = true
-        this.clip?.let { value ->
-            first = false
-            writer.raw("\"clip\":")
-            value.writeJson(writer)
-        }
-        this.blockerIds?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"blockerIds\":")
-            writer.byte(0x5B)
-            for (i in value.indices) {
-                if (i > 0) writer.byte(0x2C)
-                writer.int(value[i])
-            }
-            writer.byte(0x5D)
-        }
-        this.clipsChildren?.let { value ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"clipsChildren\":")
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): TouchGeometry {
-            val obj = JsonCodec.asObject(value, "TouchGeometry")
-            return TouchGeometry(
-                clip = obj.entries["clip"]?.takeUnless { it is JsonNull }?.let { Rect.fromJson(it) },
-                blockerIds = obj.entries["blockerIds"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "TouchGeometry.blockerIds").items.map { item -> JsonCodec.asInt(item, "TouchGeometry.blockerIds[]") } },
-                clipsChildren = obj.entries["clipsChildren"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "TouchGeometry.clipsChildren") }
-            )
-        }
-    }
-}
+)
 
 public data class TouchWindow(
     public val displayId: Int,
     public val touchable: Boolean
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["displayId"] = JsonNumber.of(displayId)
-        map["touchable"] = JsonBool(touchable)
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"displayId\":")
-        writer.int(this.displayId)
-        writer.raw(",\"touchable\":")
-        writer.bool(this.touchable)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): TouchWindow {
-            val obj = JsonCodec.asObject(value, "TouchWindow")
-            return TouchWindow(
-                displayId = JsonCodec.asInt(obj.require("displayId", "TouchWindow"), "TouchWindow.displayId"),
-                touchable = JsonCodec.asBoolean(obj.require("touchable", "TouchWindow"), "TouchWindow.touchable")
-            )
-        }
-    }
-}
+)
 
 public data class FlutterNodeInfo(
     public val local: Boolean? = null,
     public val platformViewId: Long? = null,
     public val noBox: Boolean? = null,
     public val clipRect: Rect? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        local?.let { map["local"] = JsonBool(it) }
-        platformViewId?.let { map["platformViewId"] = JsonNumber.of(it) }
-        noBox?.let { map["noBox"] = JsonBool(it) }
-        clipRect?.let { map["clipRect"] = it.toJson() }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.byte(0x7B)
-        var first = true
-        this.local?.let { value ->
-            first = false
-            writer.raw("\"local\":")
-            writer.bool(value)
-        }
-        this.platformViewId?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"platformViewId\":")
-            writer.long(value)
-        }
-        this.noBox?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"noBox\":")
-            writer.bool(value)
-        }
-        this.clipRect?.let { value ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"clipRect\":")
-            value.writeJson(writer)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): FlutterNodeInfo {
-            val obj = JsonCodec.asObject(value, "FlutterNodeInfo")
-            return FlutterNodeInfo(
-                local = obj.entries["local"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "FlutterNodeInfo.local") },
-                platformViewId = obj.entries["platformViewId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asLong(it, "FlutterNodeInfo.platformViewId") },
-                noBox = obj.entries["noBox"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "FlutterNodeInfo.noBox") },
-                clipRect = obj.entries["clipRect"]?.takeUnless { it is JsonNull }?.let { Rect.fromJson(it) }
-            )
-        }
-    }
-}
+)
 
 public data class IosNodeInfo(
     public val windowLevel: Double? = null,
@@ -2625,159 +590,12 @@ public data class IosNodeInfo(
     public val paintOrder: String? = null,
     public val allowsHitTesting: Boolean? = null,
     public val placeholder: Boolean? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        windowLevel?.let { map["windowLevel"] = JsonNumber.of(it) }
-        sceneId?.let { map["sceneId"] = JsonString(it) }
-        geometry?.let { map["geometry"] = JsonString(it) }
-        enabledSource?.let { map["enabledSource"] = JsonString(it) }
-        actionSource?.let { map["actionSource"] = JsonString(it) }
-        textSource?.let { map["textSource"] = JsonString(it) }
-        mountCandidates?.let { map["mountCandidates"] = JsonNumber.of(it) }
-        mountSource?.let { map["mountSource"] = JsonString(it) }
-        stackIndex?.let { map["stackIndex"] = JsonNumber.of(it) }
-        zIndex?.let { map["zIndex"] = JsonNumber.of(it) }
-        paintOrder?.let { map["paintOrder"] = JsonString(it) }
-        allowsHitTesting?.let { map["allowsHitTesting"] = JsonBool(it) }
-        placeholder?.let { map["placeholder"] = JsonBool(it) }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.byte(0x7B)
-        var first = true
-        this.windowLevel?.let { value ->
-            first = false
-            writer.raw("\"windowLevel\":")
-            writer.double(value)
-        }
-        this.sceneId?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"sceneId\":")
-            writer.string(value)
-        }
-        this.geometry?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"geometry\":")
-            writer.string(value)
-        }
-        this.enabledSource?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"enabledSource\":")
-            writer.string(value)
-        }
-        this.actionSource?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"actionSource\":")
-            writer.string(value)
-        }
-        this.textSource?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"textSource\":")
-            writer.string(value)
-        }
-        this.mountCandidates?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"mountCandidates\":")
-            writer.int(value)
-        }
-        this.mountSource?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"mountSource\":")
-            writer.string(value)
-        }
-        this.stackIndex?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"stackIndex\":")
-            writer.int(value)
-        }
-        this.zIndex?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"zIndex\":")
-            writer.double(value)
-        }
-        this.paintOrder?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"paintOrder\":")
-            writer.string(value)
-        }
-        this.allowsHitTesting?.let { value ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"allowsHitTesting\":")
-            writer.bool(value)
-        }
-        this.placeholder?.let { value ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"placeholder\":")
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): IosNodeInfo {
-            val obj = JsonCodec.asObject(value, "IosNodeInfo")
-            return IosNodeInfo(
-                windowLevel = obj.entries["windowLevel"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asDouble(it, "IosNodeInfo.windowLevel") },
-                sceneId = obj.entries["sceneId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "IosNodeInfo.sceneId") },
-                geometry = obj.entries["geometry"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "IosNodeInfo.geometry") },
-                enabledSource = obj.entries["enabledSource"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "IosNodeInfo.enabledSource") },
-                actionSource = obj.entries["actionSource"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "IosNodeInfo.actionSource") },
-                textSource = obj.entries["textSource"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "IosNodeInfo.textSource") },
-                mountCandidates = obj.entries["mountCandidates"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "IosNodeInfo.mountCandidates") },
-                mountSource = obj.entries["mountSource"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "IosNodeInfo.mountSource") },
-                stackIndex = obj.entries["stackIndex"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "IosNodeInfo.stackIndex") },
-                zIndex = obj.entries["zIndex"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asDouble(it, "IosNodeInfo.zIndex") },
-                paintOrder = obj.entries["paintOrder"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "IosNodeInfo.paintOrder") },
-                allowsHitTesting = obj.entries["allowsHitTesting"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "IosNodeInfo.allowsHitTesting") },
-                placeholder = obj.entries["placeholder"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "IosNodeInfo.placeholder") }
-            )
-        }
-    }
-}
+)
 
 public data class GestureTap(
     public val count: Int
 ) : GestureTree {
     public val kind: String = "tap"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("tap")
-        map["count"] = JsonNumber.of(count)
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"tap\"")
-        writer.raw(",\"count\":")
-        writer.int(this.count)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): GestureTap {
-            val obj = JsonCodec.asObject(value, "GestureTap")
-            val actualKind = JsonCodec.asString(obj.require("kind", "GestureTap"), "GestureTap.kind")
-            if (actualKind != "tap") {
-                throw ProtocolDecodeException("Expected GestureTap.kind == 'tap', got '$actualKind'")
-            }
-            return GestureTap(
-                count = JsonCodec.asInt(obj.require("count", "GestureTap"), "GestureTap.count")
-            )
-        }
-    }
 }
 
 public data class GestureLongPress(
@@ -2785,419 +603,76 @@ public data class GestureLongPress(
     public val maximumDistance: Double
 ) : GestureTree {
     public val kind: String = "longPress"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("longPress")
-        map["seconds"] = JsonNumber.of(seconds)
-        map["maximumDistance"] = JsonNumber.of(maximumDistance)
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"longPress\"")
-        writer.raw(",\"seconds\":")
-        writer.double(this.seconds)
-        writer.raw(",\"maximumDistance\":")
-        writer.double(this.maximumDistance)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): GestureLongPress {
-            val obj = JsonCodec.asObject(value, "GestureLongPress")
-            val actualKind = JsonCodec.asString(obj.require("kind", "GestureLongPress"), "GestureLongPress.kind")
-            if (actualKind != "longPress") {
-                throw ProtocolDecodeException("Expected GestureLongPress.kind == 'longPress', got '$actualKind'")
-            }
-            return GestureLongPress(
-                seconds = JsonCodec.asDouble(obj.require("seconds", "GestureLongPress"), "GestureLongPress.seconds"),
-                maximumDistance = JsonCodec.asDouble(obj.require("maximumDistance", "GestureLongPress"), "GestureLongPress.maximumDistance")
-            )
-        }
-    }
 }
 
 public data class GestureDrag(
     public val minimumDistance: Double
 ) : GestureTree {
     public val kind: String = "drag"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("drag")
-        map["minimumDistance"] = JsonNumber.of(minimumDistance)
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"drag\"")
-        writer.raw(",\"minimumDistance\":")
-        writer.double(this.minimumDistance)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): GestureDrag {
-            val obj = JsonCodec.asObject(value, "GestureDrag")
-            val actualKind = JsonCodec.asString(obj.require("kind", "GestureDrag"), "GestureDrag.kind")
-            if (actualKind != "drag") {
-                throw ProtocolDecodeException("Expected GestureDrag.kind == 'drag', got '$actualKind'")
-            }
-            return GestureDrag(
-                minimumDistance = JsonCodec.asDouble(obj.require("minimumDistance", "GestureDrag"), "GestureDrag.minimumDistance")
-            )
-        }
-    }
 }
 
 public data class GestureExclusive(
     public val children: List<GestureTree>
 ) : GestureTree {
     public val kind: String = "exclusive"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("exclusive")
-        map["children"] = JsonArray(children.map { item -> item.toJson() })
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"exclusive\"")
-        writer.raw(",\"children\":")
-        writer.byte(0x5B)
-        for (i in this.children.indices) {
-            if (i > 0) writer.byte(0x2C)
-            this.children[i].writeJson(writer)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): GestureExclusive {
-            val obj = JsonCodec.asObject(value, "GestureExclusive")
-            val actualKind = JsonCodec.asString(obj.require("kind", "GestureExclusive"), "GestureExclusive.kind")
-            if (actualKind != "exclusive") {
-                throw ProtocolDecodeException("Expected GestureExclusive.kind == 'exclusive', got '$actualKind'")
-            }
-            return GestureExclusive(
-                children = JsonCodec.asArray(obj.require("children", "GestureExclusive"), "GestureExclusive.children").items.map { item -> GestureTree.fromJson(item) }
-            )
-        }
-    }
 }
 
 public data class GestureSequence(
     public val children: List<GestureTree>
 ) : GestureTree {
     public val kind: String = "sequence"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("sequence")
-        map["children"] = JsonArray(children.map { item -> item.toJson() })
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"sequence\"")
-        writer.raw(",\"children\":")
-        writer.byte(0x5B)
-        for (i in this.children.indices) {
-            if (i > 0) writer.byte(0x2C)
-            this.children[i].writeJson(writer)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): GestureSequence {
-            val obj = JsonCodec.asObject(value, "GestureSequence")
-            val actualKind = JsonCodec.asString(obj.require("kind", "GestureSequence"), "GestureSequence.kind")
-            if (actualKind != "sequence") {
-                throw ProtocolDecodeException("Expected GestureSequence.kind == 'sequence', got '$actualKind'")
-            }
-            return GestureSequence(
-                children = JsonCodec.asArray(obj.require("children", "GestureSequence"), "GestureSequence.children").items.map { item -> GestureTree.fromJson(item) }
-            )
-        }
-    }
 }
 
 public data class GestureSimultaneous(
     public val children: List<GestureTree>
 ) : GestureTree {
     public val kind: String = "simultaneous"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("simultaneous")
-        map["children"] = JsonArray(children.map { item -> item.toJson() })
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"simultaneous\"")
-        writer.raw(",\"children\":")
-        writer.byte(0x5B)
-        for (i in this.children.indices) {
-            if (i > 0) writer.byte(0x2C)
-            this.children[i].writeJson(writer)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): GestureSimultaneous {
-            val obj = JsonCodec.asObject(value, "GestureSimultaneous")
-            val actualKind = JsonCodec.asString(obj.require("kind", "GestureSimultaneous"), "GestureSimultaneous.kind")
-            if (actualKind != "simultaneous") {
-                throw ProtocolDecodeException("Expected GestureSimultaneous.kind == 'simultaneous', got '$actualKind'")
-            }
-            return GestureSimultaneous(
-                children = JsonCodec.asArray(obj.require("children", "GestureSimultaneous"), "GestureSimultaneous.children").items.map { item -> GestureTree.fromJson(item) }
-            )
-        }
-    }
 }
 
 public data class GesturePinch(
     public val minimumScaleDelta: Double
 ) : GestureTree {
     public val kind: String = "pinch"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("pinch")
-        map["minimumScaleDelta"] = JsonNumber.of(minimumScaleDelta)
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"pinch\"")
-        writer.raw(",\"minimumScaleDelta\":")
-        writer.double(this.minimumScaleDelta)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): GesturePinch {
-            val obj = JsonCodec.asObject(value, "GesturePinch")
-            val actualKind = JsonCodec.asString(obj.require("kind", "GesturePinch"), "GesturePinch.kind")
-            if (actualKind != "pinch") {
-                throw ProtocolDecodeException("Expected GesturePinch.kind == 'pinch', got '$actualKind'")
-            }
-            return GesturePinch(
-                minimumScaleDelta = JsonCodec.asDouble(obj.require("minimumScaleDelta", "GesturePinch"), "GesturePinch.minimumScaleDelta")
-            )
-        }
-    }
 }
 
 public data class GestureRotate(
     public val minimumAngleDelta: Double
 ) : GestureTree {
     public val kind: String = "rotate"
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("rotate")
-        map["minimumAngleDelta"] = JsonNumber.of(minimumAngleDelta)
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"rotate\"")
-        writer.raw(",\"minimumAngleDelta\":")
-        writer.double(this.minimumAngleDelta)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): GestureRotate {
-            val obj = JsonCodec.asObject(value, "GestureRotate")
-            val actualKind = JsonCodec.asString(obj.require("kind", "GestureRotate"), "GestureRotate.kind")
-            if (actualKind != "rotate") {
-                throw ProtocolDecodeException("Expected GestureRotate.kind == 'rotate', got '$actualKind'")
-            }
-            return GestureRotate(
-                minimumAngleDelta = JsonCodec.asDouble(obj.require("minimumAngleDelta", "GestureRotate"), "GestureRotate.minimumAngleDelta")
-            )
-        }
-    }
 }
 
 public data object GesturePhysicalButtonPress : GestureTree {
     public val kind: String get() = "physicalButtonPress"
-    internal fun toJson(): JsonObject = JsonObject(mapOf(
-        "kind" to JsonString("physicalButtonPress"),
-    ))
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"physicalButtonPress\"")
-        writer.byte(0x7D)
-    }
-
-    internal fun fromJson(value: JsonValue): GesturePhysicalButtonPress {
-        val obj = JsonCodec.asObject(value, "GesturePhysicalButtonPress")
-        val actualKind = JsonCodec.asString(obj.require("kind", "GesturePhysicalButtonPress"), "GesturePhysicalButtonPress.kind")
-        if (actualKind != "physicalButtonPress") {
-            throw ProtocolDecodeException("Expected GesturePhysicalButtonPress.kind == 'physicalButtonPress', got '$actualKind'")
-        }
-        return GesturePhysicalButtonPress
-    }
 }
 
 public data object GestureUnknown : GestureTree {
     public val kind: String get() = "unknown"
-    internal fun toJson(): JsonObject = JsonObject(mapOf(
-        "kind" to JsonString("unknown"),
-    ))
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"kind\":\"unknown\"")
-        writer.byte(0x7D)
-    }
-
-    internal fun fromJson(value: JsonValue): GestureUnknown {
-        val obj = JsonCodec.asObject(value, "GestureUnknown")
-        val actualKind = JsonCodec.asString(obj.require("kind", "GestureUnknown"), "GestureUnknown.kind")
-        if (actualKind != "unknown") {
-            throw ProtocolDecodeException("Expected GestureUnknown.kind == 'unknown', got '$actualKind'")
-        }
-        return GestureUnknown
-    }
 }
 
-public sealed interface GestureTree {
-    public companion object {
-        internal fun fromJson(value: JsonValue): GestureTree {
-            val obj = JsonCodec.asObject(value, "GestureTree")
-            return when (val tag = JsonCodec.asString(obj.require("kind", "GestureTree"), "GestureTree.kind")) {
-                "tap" -> GestureTap.fromJson(obj)
-                "longPress" -> GestureLongPress.fromJson(obj)
-                "drag" -> GestureDrag.fromJson(obj)
-                "exclusive" -> GestureExclusive.fromJson(obj)
-                "sequence" -> GestureSequence.fromJson(obj)
-                "simultaneous" -> GestureSimultaneous.fromJson(obj)
-                "pinch" -> GesturePinch.fromJson(obj)
-                "rotate" -> GestureRotate.fromJson(obj)
-                "physicalButtonPress" -> GesturePhysicalButtonPress.fromJson(obj)
-                "unknown" -> GestureUnknown.fromJson(obj)
-                else -> throw ProtocolDecodeException("Unknown GestureTree.kind: $tag")
-            }
-        }
-    }
-}
-
-internal fun GestureTree.toJson(): JsonObject = when (this) {
-    is GestureTap -> toJson()
-    is GestureLongPress -> toJson()
-    is GestureDrag -> toJson()
-    is GestureExclusive -> toJson()
-    is GestureSequence -> toJson()
-    is GestureSimultaneous -> toJson()
-    is GesturePinch -> toJson()
-    is GestureRotate -> toJson()
-    is GesturePhysicalButtonPress -> toJson()
-    is GestureUnknown -> toJson()
-}
-
-internal fun GestureTree.writeJson(writer: JsonStreamWriter) {
-    when (this) {
-        is GestureTap -> writeJson(writer)
-        is GestureLongPress -> writeJson(writer)
-        is GestureDrag -> writeJson(writer)
-        is GestureExclusive -> writeJson(writer)
-        is GestureSequence -> writeJson(writer)
-        is GestureSimultaneous -> writeJson(writer)
-        is GesturePinch -> writeJson(writer)
-        is GestureRotate -> writeJson(writer)
-        is GesturePhysicalButtonPress -> writeJson(writer)
-        is GestureUnknown -> writeJson(writer)
-    }
-}
+public sealed interface GestureTree
 
 public enum class GesturePriority(public val wireValue: String) {
     DEFAULT("default"),
     HIGH("high"),
     SIMULTANEOUS("simultaneous"),
     UNKNOWN("unknown");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): GesturePriority {
-            val raw = JsonCodec.asString(value, "GesturePriority")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown GesturePriority: $raw")
-        }
-    }
 }
 
 public data class GestureBinding(
     public val priority: GesturePriority,
     public val mask: Long? = null,
     public val tree: GestureTree
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["priority"] = priority.toJson()
-        mask?.let { map["mask"] = JsonNumber.of(it) }
-        map["tree"] = tree.toJson()
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"priority\":")
-        writer.string(this.priority.wireValue)
-        this.mask?.let { value ->
-            writer.raw(",\"mask\":")
-            writer.long(value)
-        }
-        writer.raw(",\"tree\":")
-        this.tree.writeJson(writer)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): GestureBinding {
-            val obj = JsonCodec.asObject(value, "GestureBinding")
-            return GestureBinding(
-                priority = GesturePriority.fromJson(obj.require("priority", "GestureBinding")),
-                mask = obj.entries["mask"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asLong(it, "GestureBinding.mask") },
-                tree = GestureTree.fromJson(obj.require("tree", "GestureBinding"))
-            )
-        }
-    }
-}
+)
 
 public enum class OcclusionCoverage(public val wireValue: String) {
     PARTIAL("partial"),
     FULL("full"),
     PATH("path");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): OcclusionCoverage {
-            val raw = JsonCodec.asString(value, "OcclusionCoverage")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown OcclusionCoverage: $raw")
-        }
-    }
 }
 
 public enum class OcclusionSource(public val wireValue: String) {
     WINDOW_HIT_TEST("windowHitTest"),
     SWIFTUI_STACK("swiftuiStack");
-
-    internal fun toJson(): JsonValue = JsonString(wireValue)
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): OcclusionSource {
-            val raw = JsonCodec.asString(value, "OcclusionSource")
-            return entries.firstOrNull { it.wireValue == raw }
-                ?: throw ProtocolDecodeException("Unknown OcclusionSource: $raw")
-        }
-    }
 }
 
 public data class OcclusionBlocker(
@@ -3206,101 +681,14 @@ public data class OcclusionBlocker(
     public val cells: List<Rect>? = null,
     public val source: OcclusionSource,
     public val inferred: Boolean
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["byId"] = JsonNumber.of(byId)
-        map["byName"] = JsonString(byName)
-        cells?.let { map["cells"] = JsonArray(it.map { item -> item.toJson() }) }
-        map["source"] = source.toJson()
-        map["inferred"] = JsonBool(inferred)
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"byId\":")
-        writer.int(this.byId)
-        writer.raw(",\"byName\":")
-        writer.string(this.byName)
-        this.cells?.let { value ->
-            writer.raw(",\"cells\":")
-            writer.byte(0x5B)
-            for (i in value.indices) {
-                if (i > 0) writer.byte(0x2C)
-                value[i].writeJson(writer)
-            }
-            writer.byte(0x5D)
-        }
-        writer.raw(",\"source\":")
-        writer.string(this.source.wireValue)
-        writer.raw(",\"inferred\":")
-        writer.bool(this.inferred)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): OcclusionBlocker {
-            val obj = JsonCodec.asObject(value, "OcclusionBlocker")
-            return OcclusionBlocker(
-                byId = JsonCodec.asInt(obj.require("byId", "OcclusionBlocker"), "OcclusionBlocker.byId"),
-                byName = JsonCodec.asString(obj.require("byName", "OcclusionBlocker"), "OcclusionBlocker.byName"),
-                cells = obj.entries["cells"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "OcclusionBlocker.cells").items.map { item -> Rect.fromJson(item) } },
-                source = OcclusionSource.fromJson(obj.require("source", "OcclusionBlocker")),
-                inferred = JsonCodec.asBoolean(obj.require("inferred", "OcclusionBlocker"), "OcclusionBlocker.inferred")
-            )
-        }
-    }
-}
+)
 
 public data class OcclusionEvidence(
     public val coverage: OcclusionCoverage,
     public val tested: Rect,
     public val remaining: List<Rect>,
     public val blockers: List<OcclusionBlocker>
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["coverage"] = coverage.toJson()
-        map["tested"] = tested.toJson()
-        map["remaining"] = JsonArray(remaining.map { item -> item.toJson() })
-        map["blockers"] = JsonArray(blockers.map { item -> item.toJson() })
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"coverage\":")
-        writer.string(this.coverage.wireValue)
-        writer.raw(",\"tested\":")
-        this.tested.writeJson(writer)
-        writer.raw(",\"remaining\":")
-        writer.byte(0x5B)
-        for (i in this.remaining.indices) {
-            if (i > 0) writer.byte(0x2C)
-            this.remaining[i].writeJson(writer)
-        }
-        writer.byte(0x5D)
-        writer.raw(",\"blockers\":")
-        writer.byte(0x5B)
-        for (i in this.blockers.indices) {
-            if (i > 0) writer.byte(0x2C)
-            this.blockers[i].writeJson(writer)
-        }
-        writer.byte(0x5D)
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): OcclusionEvidence {
-            val obj = JsonCodec.asObject(value, "OcclusionEvidence")
-            return OcclusionEvidence(
-                coverage = OcclusionCoverage.fromJson(obj.require("coverage", "OcclusionEvidence")),
-                tested = Rect.fromJson(obj.require("tested", "OcclusionEvidence")),
-                remaining = JsonCodec.asArray(obj.require("remaining", "OcclusionEvidence"), "OcclusionEvidence.remaining").items.map { item -> Rect.fromJson(item) },
-                blockers = JsonCodec.asArray(obj.require("blockers", "OcclusionEvidence"), "OcclusionEvidence.blockers").items.map { item -> OcclusionBlocker.fromJson(item) }
-            )
-        }
-    }
-}
+)
 
 public data class RawNode(
     public val id: Int,
@@ -3328,160 +716,7 @@ public data class RawNode(
     public val actionParams: ActionParams? = null,
     public val ext: HostExtensions? = null,
     public val children: List<RawNode>? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["id"] = JsonNumber.of(id)
-        map["className"] = JsonString(className)
-        map["simpleName"] = JsonString(simpleName)
-        role?.let { map["role"] = JsonString(it) }
-        text?.let { map["text"] = JsonString(it) }
-        label?.let { map["label"] = JsonString(it) }
-        hint?.let { map["hint"] = JsonString(it) }
-        value?.let { map["value"] = JsonString(it) }
-        testId?.let { map["testId"] = JsonString(it) }
-        map["bounds"] = bounds.toJson()
-        map["state"] = state.toJson()
-        visibility?.let { map["visibility"] = it.toJson() }
-        map["actions"] = JsonArray(actions.map { item -> item.toJson() })
-        map["origin"] = JsonString(origin)
-        source?.let { map["source"] = JsonString(it) }
-        ios?.let { map["ios"] = it.toJson() }
-        flutter?.let { map["flutter"] = it.toJson() }
-        touch?.let { map["touch"] = it.toJson() }
-        window?.let { map["window"] = it.toJson() }
-        occlusion?.let { map["occlusion"] = it.toJson() }
-        hitPath?.let { map["hitPath"] = it.toJson() }
-        gesture?.let { map["gesture"] = it.toJson() }
-        actionParams?.let { map["actionParams"] = it.toJson() }
-        ext?.let { map["ext"] = it.toJson() }
-        children?.let { map["children"] = JsonArray(it.map { item -> item.toJson() }) }
-        return JsonObject(map)
-    }
-
-    internal fun writeJsonHeader(writer: JsonStreamWriter) {
-        writer.raw("{\"id\":")
-        writer.int(this.id)
-        writer.raw(",\"className\":")
-        writer.string(this.className)
-        writer.raw(",\"simpleName\":")
-        writer.string(this.simpleName)
-        this.role?.let { value ->
-            writer.raw(",\"role\":")
-            writer.string(value)
-        }
-        this.text?.let { value ->
-            writer.raw(",\"text\":")
-            writer.string(value)
-        }
-        this.label?.let { value ->
-            writer.raw(",\"label\":")
-            writer.string(value)
-        }
-        this.hint?.let { value ->
-            writer.raw(",\"hint\":")
-            writer.string(value)
-        }
-        this.value?.let { value ->
-            writer.raw(",\"value\":")
-            writer.string(value)
-        }
-        this.testId?.let { value ->
-            writer.raw(",\"testId\":")
-            writer.string(value)
-        }
-        writer.raw(",\"bounds\":")
-        this.bounds.writeJson(writer)
-        writer.raw(",\"state\":")
-        this.state.writeJson(writer)
-        this.visibility?.let { value ->
-            writer.raw(",\"visibility\":")
-            value.writeJson(writer)
-        }
-        writer.raw(",\"actions\":")
-        writer.byte(0x5B)
-        for (i in this.actions.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.string(this.actions[i].wireValue)
-        }
-        writer.byte(0x5D)
-        writer.raw(",\"origin\":")
-        writer.string(this.origin)
-        this.source?.let { value ->
-            writer.raw(",\"source\":")
-            writer.string(value)
-        }
-        this.ios?.let { value ->
-            writer.raw(",\"ios\":")
-            value.writeJson(writer)
-        }
-        this.flutter?.let { value ->
-            writer.raw(",\"flutter\":")
-            value.writeJson(writer)
-        }
-        this.touch?.let { value ->
-            writer.raw(",\"touch\":")
-            value.writeJson(writer)
-        }
-        this.window?.let { value ->
-            writer.raw(",\"window\":")
-            value.writeJson(writer)
-        }
-        this.occlusion?.let { value ->
-            writer.raw(",\"occlusion\":")
-            value.writeJson(writer)
-        }
-        this.hitPath?.let { value ->
-            writer.raw(",\"hitPath\":")
-            value.writeJson(writer)
-        }
-        this.gesture?.let { value ->
-            writer.raw(",\"gesture\":")
-            value.writeJson(writer)
-        }
-        this.actionParams?.let { value ->
-            writer.raw(",\"actionParams\":")
-            value.writeJson(writer)
-        }
-        this.ext?.let { value ->
-            writer.raw(",\"ext\":")
-            value.writeJson(writer)
-        }
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): RawNode {
-            val obj = JsonCodec.asObject(value, "RawNode")
-            return RawNode(
-                id = JsonCodec.asInt(obj.require("id", "RawNode"), "RawNode.id"),
-                className = JsonCodec.asString(obj.require("className", "RawNode"), "RawNode.className"),
-                simpleName = JsonCodec.asString(obj.require("simpleName", "RawNode"), "RawNode.simpleName"),
-                role = obj.entries["role"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.role") },
-                text = obj.entries["text"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.text") },
-                label = obj.entries["label"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.label") },
-                hint = obj.entries["hint"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.hint") },
-                value = obj.entries["value"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.value") },
-                testId = obj.entries["testId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.testId") },
-                bounds = Rect.fromJson(obj.require("bounds", "RawNode")),
-                state = NodeState.fromJson(obj.require("state", "RawNode")),
-                visibility = obj.entries["visibility"]?.takeUnless { it is JsonNull }?.let { NodeVisibility.fromJson(it) },
-                actions = JsonCodec.asArray(obj.require("actions", "RawNode"), "RawNode.actions").items.map { item -> NodeActionKind.fromJson(item) },
-                origin = JsonCodec.asString(obj.require("origin", "RawNode"), "RawNode.origin"),
-                source = obj.entries["source"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "RawNode.source") },
-                ios = obj.entries["ios"]?.takeUnless { it is JsonNull }?.let { IosNodeInfo.fromJson(it) },
-                flutter = obj.entries["flutter"]?.takeUnless { it is JsonNull }?.let { FlutterNodeInfo.fromJson(it) },
-                touch = obj.entries["touch"]?.takeUnless { it is JsonNull }?.let { TouchGeometry.fromJson(it) },
-                window = obj.entries["window"]?.takeUnless { it is JsonNull }?.let { TouchWindow.fromJson(it) },
-                occlusion = obj.entries["occlusion"]?.takeUnless { it is JsonNull }?.let { OcclusionEvidence.fromJson(it) },
-                hitPath = obj.entries["hitPath"]?.takeUnless { it is JsonNull }?.let { HitPath.fromJson(it) },
-                gesture = obj.entries["gesture"]?.takeUnless { it is JsonNull }?.let { GestureBinding.fromJson(it) },
-                actionParams = obj.entries["actionParams"]?.takeUnless { it is JsonNull }?.let { ActionParams.fromJson(it) },
-                ext = obj.entries["ext"]?.takeUnless { it is JsonNull }?.let { HostExtensions.fromJson(it) },
-                children = obj.entries["children"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "RawNode.children").items.map { item -> RawNode.fromJson(item) } }
-            )
-        }
-    }
-}
+)
 
 public data class PageNode(
     public val id: Int,
@@ -3491,80 +726,13 @@ public data class PageNode(
     public val isContainer: Boolean? = null,
     public val isPresented: Boolean? = null,
     public val children: List<PageNode>? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["id"] = JsonNumber.of(id)
-        map["className"] = JsonString(className)
-        map["simpleName"] = JsonString(simpleName)
-        rootId?.let { map["rootId"] = JsonNumber.of(it) }
-        isContainer?.let { map["isContainer"] = JsonBool(it) }
-        isPresented?.let { map["isPresented"] = JsonBool(it) }
-        children?.let { map["children"] = JsonArray(it.map { item -> item.toJson() }) }
-        return JsonObject(map)
-    }
-
-    internal fun writeJsonHeader(writer: JsonStreamWriter) {
-        writer.raw("{\"id\":")
-        writer.int(this.id)
-        writer.raw(",\"className\":")
-        writer.string(this.className)
-        writer.raw(",\"simpleName\":")
-        writer.string(this.simpleName)
-        this.rootId?.let { value ->
-            writer.raw(",\"rootId\":")
-            writer.int(value)
-        }
-        this.isContainer?.let { value ->
-            writer.raw(",\"isContainer\":")
-            writer.bool(value)
-        }
-        this.isPresented?.let { value ->
-            writer.raw(",\"isPresented\":")
-            writer.bool(value)
-        }
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): PageNode {
-            val obj = JsonCodec.asObject(value, "PageNode")
-            return PageNode(
-                id = JsonCodec.asInt(obj.require("id", "PageNode"), "PageNode.id"),
-                className = JsonCodec.asString(obj.require("className", "PageNode"), "PageNode.className"),
-                simpleName = JsonCodec.asString(obj.require("simpleName", "PageNode"), "PageNode.simpleName"),
-                rootId = obj.entries["rootId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "PageNode.rootId") },
-                isContainer = obj.entries["isContainer"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "PageNode.isContainer") },
-                isPresented = obj.entries["isPresented"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "PageNode.isPresented") },
-                children = obj.entries["children"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "PageNode.children").items.map { item -> PageNode.fromJson(item) } }
-            )
-        }
-    }
-}
+)
 
 public data class UiGetTreeParams(
     public val includeHidden: Boolean? = null,
     public val afterInput: Boolean? = null,
     public val targetIds: List<Int>? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        includeHidden?.let { map["includeHidden"] = JsonBool(it) }
-        afterInput?.let { map["afterInput"] = JsonBool(it) }
-        targetIds?.let { map["targetIds"] = JsonArray(it.map { item -> JsonNumber.of(item) }) }
-        return JsonObject(map)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): UiGetTreeParams {
-            val obj = JsonCodec.asObject(value, "UiGetTreeParams")
-            return UiGetTreeParams(
-                includeHidden = obj.entries["includeHidden"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.includeHidden") },
-                afterInput = obj.entries["afterInput"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.afterInput") },
-                targetIds = obj.entries["targetIds"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "UiGetTreeParams.targetIds").items.map { item -> JsonCodec.asInt(item, "UiGetTreeParams.targetIds[]") } }
-            )
-        }
-    }
-}
+)
 
 public data class UiGetTreeResult(
     public val screen: ScreenInfo,
@@ -3572,132 +740,4 @@ public data class UiGetTreeResult(
     public val roots: List<RawNode>,
     public val pages: List<PageNode>? = null,
     public val truncated: Boolean? = null
-) {
-    internal fun toJson(): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["screen"] = screen.toJson()
-        maxLocalId?.let { map["maxLocalId"] = JsonNumber.of(it) }
-        map["roots"] = JsonArray(roots.map { item -> item.toJson() })
-        pages?.let { map["pages"] = JsonArray(it.map { item -> item.toJson() }) }
-        truncated?.let { map["truncated"] = JsonBool(it) }
-        return JsonObject(map)
-    }
-
-    internal fun writeJson(writer: JsonStreamWriter) {
-        writer.raw("{\"screen\":")
-        this.screen.writeJson(writer)
-        this.maxLocalId?.let { value ->
-            writer.raw(",\"maxLocalId\":")
-            writer.int(value)
-        }
-        writer.raw(",\"roots\":")
-        writer.writeForest(this.roots, { it.children }, ",\"children\":[") { w, item ->
-            item.writeJsonHeader(w)
-        }
-        this.pages?.let { value ->
-            writer.raw(",\"pages\":")
-            writer.writeForest(value, { it.children }, ",\"children\":[") { w, item ->
-                item.writeJsonHeader(w)
-            }
-        }
-        this.truncated?.let { value ->
-            writer.raw(",\"truncated\":")
-            writer.bool(value)
-        }
-        writer.byte(0x7D)
-    }
-
-    public companion object {
-        internal fun fromJson(value: JsonValue): UiGetTreeResult {
-            val obj = JsonCodec.asObject(value, "UiGetTreeResult")
-            return UiGetTreeResult(
-                screen = ScreenInfo.fromJson(obj.require("screen", "UiGetTreeResult")),
-                maxLocalId = obj.entries["maxLocalId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asInt(it, "UiGetTreeResult.maxLocalId") },
-                roots = JsonCodec.asArray(obj.require("roots", "UiGetTreeResult"), "UiGetTreeResult.roots").items.map { item -> RawNode.fromJson(item) },
-                pages = obj.entries["pages"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "UiGetTreeResult.pages").items.map { item -> PageNode.fromJson(item) } },
-                truncated = obj.entries["truncated"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asBoolean(it, "UiGetTreeResult.truncated") }
-            )
-        }
-    }
-}
-
-public fun UiLocateResult.asResponse(id: String): RpcSuccessResponse = RpcSuccessResponse(id, toJson())
-
-public fun UiGetTreeResult.asResponse(id: String): RpcSuccessResponse = RpcSuccessResponse(id, toJson())
-
-public fun IosEvalReleaseResult.asResponse(id: String): RpcSuccessResponse = RpcSuccessResponse(id, toJson())
-
-public fun IosEvalResolveResult.asResponse(id: String): RpcSuccessResponse = RpcSuccessResponse(id, toJson())
-
-public fun EvalValue.asResponse(id: String): RpcSuccessResponse = RpcSuccessResponse(id, toJson())
-
-public fun SessionHelloParams.asEvent(): RpcEvent = RpcEvent(ProtocolMethods.SESSION_HELLO, toJson().entries)
-
-public fun SessionForegroundParams.asEvent(): RpcEvent = RpcEvent(ProtocolMethods.SESSION_FOREGROUND, toJson().entries)
-
-public fun SessionKeyboardParams.asEvent(): RpcEvent = RpcEvent(ProtocolMethods.SESSION_KEYBOARD, toJson().entries)
-
-public fun PongParams.asEvent(): RpcEvent = RpcEvent(ProtocolMethods.PONG, toJson().entries)
-
-public class FlutterSnapshotPayload private constructor(
-    public val nodes: List<RawNode>,
-    public val elements: FlutterElementTable,
-    public val sources: FlutterSourceTable,
-) {
-    public companion object {
-        public const val CHANNEL = "io.github.mimichunterz.mobileuse/tree"
-        public const val METHOD = "snapshot"
-        public const val READY = "ready"
-        private val nodeKeys = setOf("id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "flutter", "touch", "children")
-
-        public fun decode(json: String, checkActive: () -> Unit): FlutterSnapshotPayload {
-            val obj = JsonCodec.asObject(JsonCodec.parse(json), "FlutterSnapshot")
-            checkActive()
-            val nodes = JsonCodec.asArray(obj.require("nodes", "FlutterSnapshot"), "FlutterSnapshot.nodes").items.map(::decodeNode)
-            checkActive()
-            val elements = FlutterElementTable.fromJson(obj.require("elements", "FlutterSnapshot"))
-            checkActive()
-            val sources = FlutterSourceTable.fromJson(obj.require("sources", "FlutterSnapshot"))
-            return FlutterSnapshotPayload(nodes, elements, sources)
-        }
-
-        private fun decodeNode(value: JsonValue): RawNode {
-            val obj = JsonCodec.asObject(value, "FlutterSnapshotNode")
-            if (!nodeKeys.containsAll(obj.entries.keys)) throw ProtocolDecodeException("Invalid Flutter node field")
-            return RawNode(
-                id = JsonCodec.asInt(obj.require("id", "FlutterSnapshotNode"), "FlutterSnapshotNode.id"),
-                className = JsonCodec.asString(obj.require("className", "FlutterSnapshotNode"), "FlutterSnapshotNode.className"),
-                simpleName = JsonCodec.asString(obj.require("simpleName", "FlutterSnapshotNode"), "FlutterSnapshotNode.simpleName"),
-                role = obj.entries["role"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.role") },
-                text = obj.entries["text"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.text") },
-                label = obj.entries["label"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.label") },
-                hint = obj.entries["hint"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.hint") },
-                value = obj.entries["value"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.value") },
-                testId = obj.entries["testId"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "FlutterSnapshotNode.testId") },
-                bounds = Rect.fromJson(obj.require("bounds", "FlutterSnapshotNode")),
-                state = NodeState.fromJson(obj.require("state", "FlutterSnapshotNode")),
-                visibility = obj.entries["visibility"]?.takeUnless { it is JsonNull }?.let { NodeVisibility.fromJson(it) },
-                actions = JsonCodec.asArray(obj.require("actions", "FlutterSnapshotNode"), "FlutterSnapshotNode.actions").items.map { item -> NodeActionKind.fromJson(item) },
-                origin = JsonCodec.asString(obj.require("origin", "FlutterSnapshotNode"), "FlutterSnapshotNode.origin"),
-                flutter = FlutterNodeInfo.fromJson(obj.require("flutter", "FlutterSnapshotNode")),
-                touch = obj.entries["touch"]?.takeUnless { it is JsonNull }?.let { TouchGeometry.fromJson(it) },
-                children = obj.entries["children"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "FlutterSnapshotNode.children").items.map(::decodeNode) },
-            )
-        }
-    }
-}
-
-internal fun encodeRpcSuccessResponse(
-    id: String,
-    capacity: Int = 65536,
-    checkCancelled: (() -> Unit)? = null,
-    result: UiGetTreeResult,
-): ByteArray {
-    val writer = JsonStreamWriter(capacity, checkCancelled)
-    writer.raw("{\"id\":")
-    writer.string(id)
-    writer.raw(",\"result\":")
-    result.writeJson(writer)
-    writer.byte(0x7D)
-    return writer.toByteArray()
-}
+)

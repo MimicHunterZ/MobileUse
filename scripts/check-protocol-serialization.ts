@@ -11,34 +11,18 @@ import {
 } from "../protocol/schema/index.ts";
 import { createParser } from "./native-parser.ts";
 
-const android = (module: string) =>
-  `sdk/android/mobileuse-${module}/src/main/kotlin/io/github/mimichunterz/mobileuse/${module}`;
 const ios = "sdk/ios/Sources";
 const flutter = "sdk/flutter/mobileuse_flutter";
-const core = android("core");
 const session = `${ios}/MobileUseCore/SimulatorSession.swift`;
 const treeResponse = `${ios}/MobileUseCore/TreeResponse.swift`;
-const router = `${core}/RpcRouter.kt`;
-const transport = `${core}/LocalSocketTransport.kt`;
-const modules = `${core}/Module.kt`;
 const spi = new Set([`${ios}/MobileUseCore/NodeSpi.swift`]);
 const codecs = new Set([
-  `${android("protocol")}/JsonCodec.kt`,
-  `${android("protocol")}/JsonStreamWriter.kt`,
   `${ios}/MobileUseProtocol/JsonValue.swift`,
   `${ios}/MobileUseProtocol/JsonStreamWriter.swift`,
 ]);
 const evalEncoders = new Set([`${ios}/MobileUseCore/EvalEncoder.swift`]);
-const rpcCodecs = new Set([
-  `${android("protocol")}/RpcCodec.kt`,
-  `${ios}/MobileUseProtocol/RpcCodec.swift`,
-]);
-const rpcFiles = new Set([session, router, transport, modules]);
-const androidTransports = new Set([transport]);
-const androidFlutterChannels = new Set([
-  `${android("flutter")}/FlutterChannel.kt`,
-  `${flutter}/android/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt`,
-]);
+const rpcCodecs = new Set([`${ios}/MobileUseProtocol/RpcCodec.swift`]);
+const rpcFiles = new Set([session]);
 const iosTransports = new Set([session, `${ios}/MobileUseCore/SimulatorServer.swift`]);
 const iosFlutterChannels = new Set([
   `${flutter}/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterProvider.swift`,
@@ -53,14 +37,9 @@ const protocolNames = new Set(
 protocolNames.add("FlutterSnapshotPayload");
 
 const rawJson =
-  /^(?:Json(?:Codec|Value|Object|Array|String|Bool|Number|Null|StreamWriter|Writer|Encoder|Decoder|Output|Parser|Element|Builder)?|JSON(?:Encoder|Decoder|Serialization|Object|Array|Stringer|Tokener|Writer)|NSJSONSerialization|Gson|Moshi|ObjectMapper|toJson|fromJson|writeJson|jsonValue|jsonObject|encodeToString|decodeFromString|buildJsonObject|buildJsonArray|Codable|Encodable|Decodable)$/;
+  /^(?:Json(?:Codec|Value|Object|Array|String|Bool|Number|Null|StreamWriter|Writer|Encoder|Decoder|Output|Parser|Element|Builder)?|JSON(?:Encoder|Decoder|Serialization|Object|Array|Stringer|Tokener|Writer)|NSJSONSerialization|toJson|fromJson|writeJson|jsonValue|jsonObject|encodeToString|decodeFromString|Codable|Encodable|Decodable)$/;
 const envelopes =
   /^(?:RpcRequest|RpcMessage|RpcEvent|RpcSuccessResponse|RpcResponse|RpcErrorResponse|RpcCancel)$/;
-const androidTransportTypes = /^(?:LocalSocket|LocalServerSocket)$/;
-const androidFlutterChannelTypes =
-  /^(?:MethodChannel|BasicMessageChannel|EventChannel|BinaryMessenger)$/;
-const androidForbiddenExits =
-  /^(?:Socket|ServerSocket|DatagramSocket|SocketChannel|ServerSocketChannel|HttpURLConnection|HttpsURLConnection|URLConnection|openStream)$/;
 const iosTransportTypes = /^(?:NWConnection|NWListener)$/;
 const iosFlutterChannelTypes =
   /^(?:FlutterMethodChannel|FlutterBasicMessageChannel|FlutterEventChannel|FlutterBinaryMessenger)$/;
@@ -85,11 +64,6 @@ function allowed(file: string, name: string) {
 }
 
 function forbiddenExitType(file: string, name: string): boolean {
-  if (file.endsWith(".kt") || file.endsWith(".java")) {
-    if (androidTransportTypes.test(name)) return !androidTransports.has(file);
-    if (androidFlutterChannelTypes.test(name)) return !androidFlutterChannels.has(file);
-    return androidForbiddenExits.test(name);
-  }
   if (file.endsWith(".swift") || nativeCOrObjcExt.test(file)) {
     if (iosTransportTypes.test(name)) return !iosTransports.has(file);
     if (iosFlutterChannelTypes.test(name)) return !iosFlutterChannels.has(file);
@@ -119,32 +93,9 @@ function hasLiteralDictionaryKey(node: Node): boolean {
   return node.childrenForFieldName("key").some((key) => key?.type.endsWith("string_literal"));
 }
 
-function hasLiteralToInfix(node: Node): boolean {
-  return node.firstNamedChild?.type === "string_literal" && node.namedChild(1)?.text === "to";
-}
-
-function hasKotlinLiteralKeyArg(args: Node): boolean {
-  const first = args.namedChild(0);
-  if (first && !first.children.some((child) => child?.text === "=")) {
-    return first.lastNamedChild?.type === "string_literal";
-  }
-  return args.namedChildren.some(
-    (arg) =>
-      arg?.children.some((child) => child?.text === "=") &&
-      arg.firstNamedChild?.text === "key" &&
-      arg.lastNamedChild?.type === "string_literal",
-  );
-}
-
 function hasLiteralSubscriptWrite(assignment: Node): boolean {
   const target = assignment.childForFieldName("target") ?? assignment.firstNamedChild;
   if (target?.type !== "directly_assignable_expression") return false;
-  if (
-    target
-      .descendantsOfType("indexing_suffix")
-      .some((suffix) => suffix.descendantsOfType("string_literal").length > 0)
-  )
-    return true;
   const direct = target.firstNamedChild;
   if (direct?.type !== "call_expression") return false;
   return direct
@@ -233,8 +184,6 @@ function checkCall(node: Node, file: string): boolean {
   if (file.endsWith(".swift") && isPosixSocketCall(callee, argCount)) return true;
   if (!args) return false;
   if (evalEncoders.has(file) || rpcCodecs.has(file)) {
-    if (/(?:^|\.)(?:put|putIfAbsent|merge)$/.test(callee) && hasKotlinLiteralKeyArg(args))
-      return true;
     if (
       /(?:^|\.)updateValue$/.test(callee) &&
       args.namedChildren.some(
@@ -285,26 +234,6 @@ export function checkNonAstSource(file: string, source: string): string[] {
         i += 1;
       }
       i = Math.min(len, i + 2);
-      continue;
-    }
-
-    if (file.endsWith(".java") && source.startsWith('"""', i)) {
-      i += 3;
-      while (i < len) {
-        if (source[i] === "\\") {
-          if (source[i + 1] === "\n") line += 1;
-          i += 2;
-          continue;
-        }
-        if (source.startsWith('"""', i)) {
-          i += 3;
-          break;
-        }
-        if (source[i] === "\n") line += 1;
-        i += 1;
-      }
-      prevPrevNonSpace = prevNonSpace;
-      prevNonSpace = '"""';
       continue;
     }
 
@@ -394,15 +323,9 @@ export function checkSerialization(parser: Parser, file: string, source: string)
       "call_expression",
       "assignment",
       "dictionary_literal",
-      "infix_expression",
     ])) {
       if (node.type === "dictionary_literal") {
         if ((evalEncoders.has(file) || rpcCodecs.has(file)) && hasLiteralDictionaryKey(node))
-          report(node);
-        continue;
-      }
-      if (node.type === "infix_expression") {
-        if ((evalEncoders.has(file) || rpcCodecs.has(file)) && hasLiteralToInfix(node))
           report(node);
         continue;
       }
@@ -443,26 +366,24 @@ export function checkSerialization(parser: Parser, file: string, source: string)
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const root = resolve(import.meta.dirname, "..");
   const swift = await createParser("swift");
-  const kotlin = await createParser("kotlin");
   const files = sdkSourceFiles(root, GENERATED_PROTOCOL_FILES);
   for (const path of files) {
     const file = relative(root, path).replaceAll("\\", "/");
-    if (file.endsWith(".dart")) continue;
+    // Dart and Android/Kotlin boundaries are enforced by Dart library privacy and Gradle/Kotlin module isolation.
+    if (file.endsWith(".dart") || file.endsWith(".kt") || file.endsWith(".java")) continue;
     const source = readFileSync(path, "utf8");
-    if (!/\.(swift|kt)$/.test(file)) {
+    if (!file.endsWith(".swift")) {
       for (const error of checkNonAstSource(file, source)) {
         console.error(error);
         process.exitCode = 1;
       }
       continue;
     }
-    const parser = path.endsWith(".swift") ? swift : kotlin;
-    for (const error of checkSerialization(parser, file, source)) {
+    for (const error of checkSerialization(swift, file, source)) {
       console.error(error);
       process.exitCode = 1;
     }
   }
   swift.delete();
-  kotlin.delete();
   if (!process.exitCode) console.log("[codegen:check] OK: protocol serialization");
 }

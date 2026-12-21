@@ -3,11 +3,12 @@ import { checkNonAstSource, checkSerialization } from "./check-protocol-serializ
 import { createParser } from "./native-parser.ts";
 
 const swift = await createParser("swift");
-const kotlin = await createParser("kotlin");
 afterAll(() => {
   swift.delete();
-  kotlin.delete();
 });
+
+const swiftCore = "sdk/ios/Sources/MobileUseCore";
+const swiftProtocol = "sdk/ios/Sources/MobileUseProtocol";
 
 it("rejects manual Swift serializers and typed fields built in multiple steps", () => {
   for (const code of [
@@ -23,30 +24,7 @@ it("rejects manual Swift serializers and typed fields built in multiple steps", 
     expect(checkSerialization(swift, "Snapshot.swift", code), code).not.toHaveLength(0);
 });
 
-it("rejects Kotlin serializers, built-in writers, and raw JSON construction", () => {
-  for (const code of [
-    "fun EvalHandle.toJson() = JsonNull",
-    'fun encode() = JsonObject(buildMap { put("handle", JsonString(id)) })',
-    'fun encode() { val m = mutableMapOf<String, JsonValue>(); m["type"] = value; return JsonObject(m) }',
-    "fun write(w: android.util.JsonWriter) { w.beginObject() }",
-    'fun write() = org.json.JSONStringer().`object`().key("id").value(1).endObject().toString()',
-    "fun parse(s: String) = org.json.JSONTokener(s).nextValue()",
-    ...["mapOf", "linkedMapOf", "mutableMapOf"].map(
-      (name) =>
-        `val obj = JsonObject(${name}("displayId" to JsonNumber.of(id), "touchable" to JsonBool(true)))`,
-    ),
-  ])
-    expect(checkSerialization(kotlin, "Snapshot.kt", code), code).not.toHaveLength(0);
-});
-
-it("allows Android JsonReader while blocking Swift JSONDecoder/Decodable and all writers", () => {
-  expect(
-    checkSerialization(
-      kotlin,
-      "ExternalData.kt",
-      "fun parse(reader: android.util.JsonReader): String { reader.beginObject(); return reader.nextName() }",
-    ),
-  ).toEqual([]);
+it("blocks Swift JSONDecoder/Decodable outside codecs", () => {
   for (const [file, code] of [
     [
       `${swiftCore}/SimulatorSession.swift`,
@@ -69,7 +47,7 @@ it("allows Android JsonReader while blocking Swift JSONDecoder/Decodable and all
   }
 });
 
-it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and comments", () => {
+it("allows dynamic JSON in EvalEncoder, user metadata, regular dictionaries, and comments", () => {
   const s = `func encode(_ key: String) -> JsonValue {
     var fields: [String: JsonValue] = [:]
     fields[key] = .null
@@ -77,37 +55,12 @@ it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and co
     // return .object(["id": .int(7)])
     return .object(fields)
   }`;
-  const kTypedEval = `fun encode(key: String): EvalValue {
-    val fields = mutableMapOf<String, EvalData>()
-    fields[key] = EvalData.Null
-    return EvalValue(EvalData.Object(fields))
-  }`;
-  const kRawJson = `fun encode(key: String): JsonObject {
-    val fields = mutableMapOf<String, JsonValue>()
-    fields[key] = JsonNull
-    return JsonObject(fields)
-  }`;
   expect(checkSerialization(swift, "sdk/ios/Sources/MobileUseCore/EvalEncoder.swift", s)).toEqual(
     [],
   );
   expect(checkSerialization(swift, "sdk/ios/Sources/Other/EvalEncoder.swift", s)).not.toHaveLength(
     0,
   );
-  expect(
-    checkSerialization(
-      kotlin,
-      "sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalEncoder.kt",
-      kTypedEval,
-    ),
-  ).toEqual([]);
-  expect(
-    checkSerialization(
-      kotlin,
-      "sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalEncoder.kt",
-      kRawJson,
-    ),
-  ).not.toHaveLength(0);
-  expect(checkSerialization(kotlin, "JsonCodec.kt", kRawJson)).not.toHaveLength(0);
   for (const code of [
     'let data = JsonValue.object(["handle": .string(id)])',
     'let data = MobileUseProtocol.JsonValue.object(["handle": .string(id)])',
@@ -123,31 +76,11 @@ it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and co
       checkSerialization(swift, "sdk/ios/Sources/MobileUseCore/EvalEncoder.swift", code),
       code,
     ).not.toHaveLength(0);
-  for (const code of [
-    'fun encode() = io.github.mimichunterz.mobileuse.protocol.JsonObject(mapOf("handle" to JsonString(id)))',
-    'fun encode(): JsonObject { val fields = mutableMapOf<String, JsonValue>(); fields["handle"] = JsonString(id); return JsonObject(fields) }',
-    "fun handle(value: Any) = EvalHandle(id, name).toJson()",
-  ])
-    expect(
-      checkSerialization(
-        kotlin,
-        "sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalEncoder.kt",
-        code,
-      ),
-      code,
-    ).not.toHaveLength(0);
   expect(
     checkSerialization(
       swift,
       "sdk/ios/Sources/MobileUseCore/EvalEncoder.swift",
       'func update() { lookup("k").count = 1 }',
-    ),
-  ).toEqual([]);
-  expect(
-    checkSerialization(
-      kotlin,
-      "View.kt",
-      'val node = RawNode(touch = geometry, ext = resolved?.ext)\nval options = mapOf("displayId" to 1)\nval x = cfg.params\nval b = buf.byte(0)\nval r = reader.raw(4)\nval ok = configure(params = p)',
     ),
   ).toEqual([]);
   expect(
@@ -175,20 +108,6 @@ it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and co
   ).toEqual([]);
   expect(
     checkSerialization(
-      kotlin,
-      `${core}/NodeSpi.kt`,
-      "data class ResolvedMetadata(val ext: HostExtensions? = null)",
-    ),
-  ).toEqual([]);
-  expect(
-    checkSerialization(
-      kotlin,
-      `${core}/NodeSpi.kt`,
-      "val raw: MutableMap<String, JsonValue> = LinkedHashMap()",
-    ),
-  ).not.toHaveLength(0);
-  expect(
-    checkSerialization(
       swift,
       `${swiftCore}/NodeSpi.swift`,
       "struct Builder { var ext: [String: JsonValue] = [:]; func apply(_ target: inout RawNode) { if !ext.isEmpty { target.ext = ext } } }",
@@ -196,27 +115,7 @@ it("allows dynamic JSON, user metadata, regular dictionaries, comparisons and co
   ).toEqual([]);
 });
 
-const core = "sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core";
-const protocolKt =
-  "sdk/android/mobileuse-protocol/src/main/kotlin/io/github/mimichunterz/mobileuse/protocol";
-const swiftCore = "sdk/ios/Sources/MobileUseCore";
-const swiftProtocol = "sdk/ios/Sources/MobileUseProtocol";
-
-it("rejects the previous Compose provider and indirect extension writes", () => {
-  const previous = `fun collect() {
-    val ext = buildMap<String, JsonObject> {
-      if (path != null) put("hitPath", path.toJson())
-      if (clipped != null) put("touch", TouchGeometry(clip = clipped).toJson())
-    }
-    RawNode(ext = ext.takeIf { it.isNotEmpty() })
-  }`;
-  for (const code of [
-    previous,
-    "fun build() { val fields = mutableMapOf<String, Any>(); fields.putAll(source); JsonObject(fields.toMap()) }",
-    "import io.github.mimichunterz.mobileuse.protocol.JsonObject as ObjectBuilder",
-    'fun write() { val writer = JsonStreamWriter(); writer.byte(0x7B); writer.string("id"); writer.byte(0x3A) }',
-  ])
-    expect(checkSerialization(kotlin, "ComposeProvider.kt", code), code).not.toHaveLength(0);
+it("rejects indirect Swift extension writes and codec leakage", () => {
   for (const code of [
     'func build() { node.ext = ["touch": value] }',
     'func build() { builder.ext.updateValue(value, forKey: "touch") }',
@@ -228,25 +127,19 @@ it("rejects the previous Compose provider and indirect extension writes", () => 
   expect(
     checkSerialization(swift, `${swiftCore}/NodeSpi.swift`, "func set() { node.ext = fields }"),
   ).not.toHaveLength(0);
-  for (const codecFile of [`${protocolKt}/JsonCodec.kt`, `${swiftProtocol}/JsonValue.swift`]) {
-    const parser = codecFile.endsWith(".swift") ? swift : kotlin;
-    for (const typeName of ["FlutterSnapshot", "FlutterSnapshotNode", "FlutterSnapshotPayload"]) {
-      const code = codecFile.endsWith(".swift")
-        ? `func bad(_ x: ${typeName}) {}`
-        : `fun bad(x: ${typeName}) {}`;
-      expect(
-        checkSerialization(parser, codecFile, code),
-        `${codecFile}:${typeName}`,
-      ).not.toHaveLength(0);
-    }
-    const leak = codecFile.endsWith(".swift")
-      ? "func leak() { _ = URLSession.shared }"
-      : 'fun leak() { val s = Socket("127.0.0.1", 80) }';
-    expect(checkSerialization(parser, codecFile, leak), `${codecFile}:${leak}`).not.toHaveLength(0);
+  const codecFile = `${swiftProtocol}/JsonValue.swift`;
+  for (const typeName of ["FlutterSnapshot", "FlutterSnapshotNode", "FlutterSnapshotPayload"]) {
+    expect(
+      checkSerialization(swift, codecFile, `func bad(_ x: ${typeName}) {}`),
+      `${codecFile}:${typeName}`,
+    ).not.toHaveLength(0);
   }
+  expect(
+    checkSerialization(swift, codecFile, "func leak() { _ = URLSession.shared }"),
+  ).not.toHaveLength(0);
 });
 
-it("keeps RPC envelopes, EvalValue construction, and manual encoding out of transport and capture code", () => {
+it("keeps Swift RPC envelopes, EvalValue construction, and manual encoding out of transport and capture code", () => {
   for (const code of [
     'let event = RpcEvent(method: ProtocolMethods.pong, params: ["ts": .int(ts)])',
     "let event: RpcEvent = .init(method: method, params: fields)",
@@ -257,17 +150,6 @@ it("keeps RPC envelopes, EvalValue construction, and manual encoding out of tran
   ])
     expect(
       checkSerialization(swift, `${swiftCore}/SimulatorSession.swift`, code),
-      code,
-    ).not.toHaveLength(0);
-  for (const code of [
-    'val event = RpcEvent(method = ProtocolMethods.PONG, params = mapOf("ts" to ts))',
-    "val event = RpcEvent(method, fields)",
-    "val event = message.copy(params = fields)",
-    'val ts = event.params?.get("ts")',
-    "val data = JsonCodec.stringify(message)",
-  ])
-    expect(
-      checkSerialization(kotlin, `${core}/LocalSocketTransport.kt`, code),
       code,
     ).not.toHaveLength(0);
   for (const code of [
@@ -300,29 +182,9 @@ it("keeps RPC envelopes, EvalValue construction, and manual encoding out of tran
       "let k = VirtualKey(local: .object(ObjectIdentifier(child)))",
     ),
   ).toEqual([]);
-  for (const file of [`${core}/RpcRouter.kt`, `${core}/Module.kt`]) {
-    expect(checkSerialization(kotlin, file, "val data = value.toJson()")).not.toHaveLength(0);
-    expect(checkSerialization(kotlin, file, "val x: JsonValue = v")).not.toHaveLength(0);
-    expect(checkSerialization(kotlin, file, "val p = request.params")).not.toHaveLength(0);
-  }
 });
 
-it("enforces physical transport and channel exit allowlists across Android and iOS", () => {
-  for (const code of [
-    "fun leak() { val s = LocalSocket() }",
-    'fun leak() { val s = LocalServerSocket("x") }',
-    'fun leak(m: BinaryMessenger) { MethodChannel(m, "c") }',
-    'fun leak(m: BinaryMessenger) { BasicMessageChannel(m, "c", codec) }',
-    'fun leak(m: BinaryMessenger) { EventChannel(m, "c") }',
-    'fun leak() { val s = Socket("127.0.0.1", 8080) }',
-    "fun leak() { val s = ServerSocket(8080) }",
-    "fun leak() { val s = DatagramSocket() }",
-    "fun leak() { val s = SocketChannel.open() }",
-    "fun leak() { val s = ServerSocketChannel.open() }",
-    "fun leak(u: java.net.URL) { val c = u.openConnection() as HttpURLConnection }",
-  ])
-    expect(checkSerialization(kotlin, "Capture.kt", code), code).not.toHaveLength(0);
-
+it("enforces physical transport and channel exit allowlists on iOS", () => {
   for (const code of [
     "func leak(_ c: NWConnection) {}",
     "func leak(_ l: NWListener) {}",
@@ -341,7 +203,7 @@ it("enforces physical transport and channel exit allowlists across Android and i
     expect(checkSerialization(swift, "Capture.swift", code), code).not.toHaveLength(0);
 });
 
-it("scans ObjC/Java files lexically without false positives on comments, URLs, or FlutterPlatformView types", () => {
+it("scans ObjC/C files lexically without false positives on comments, URLs, or FlutterPlatformView types", () => {
   expect(
     checkNonAstSource(
       "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/MobileUseFlutterObjC/MobileUseFlutterObjC.m",
@@ -360,12 +222,6 @@ it("scans ObjC/Java files lexically without false positives on comments, URLs, o
     ],
     ["Bridge.m", "void leak(int fd, const void *b) { send(fd, b, 4, 0); }"],
     ["Bridge.m", "void leak(FlutterMethodChannel *c) { (void)c; }"],
-    ["Helper.java", "class Helper { void leak(android.util.JsonWriter w) { w.beginObject(); } }"],
-    ["Helper.java", "class Helper { void leak() { new java.net.Socket(); } }"],
-    [
-      "Helper.java",
-      'class Helper { String note = """\nhello "world\n"""; void leak() { new org.json.JSONObject(); } }',
-    ],
     ["Bridge.c", "void leak(int fd, const void *b) { send(fd, b, 4, 0); }"],
   ] as const) {
     expect(checkNonAstSource(file, code), `${file}: ${code}`).not.toHaveLength(0);

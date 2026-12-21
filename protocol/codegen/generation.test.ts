@@ -1,8 +1,14 @@
 import { Type } from "@sinclair/typebox";
 import { expect, it } from "vitest";
-import { FLUTTER_CHANNEL_SCHEMAS, FlutterChannel, PROTOCOL_SCHEMAS } from "../schema/index.ts";
+import {
+  FLUTTER_CHANNEL_SCHEMAS,
+  FlutterChannel,
+  FlutterSnapshotNodeSchema,
+  FlutterSnapshotSchema,
+  PROTOCOL_SCHEMAS,
+} from "../schema/index.ts";
 import { emitDart } from "./emit-dart.ts";
-import { emitKotlin } from "./emit-kotlin.ts";
+import { emitKotlinFlutterBridge, emitKotlinProtocol, emitKotlinTransport } from "./emit-kotlin.ts";
 import { emitSwift } from "./emit-swift.ts";
 import { buildIR } from "./ir.ts";
 import { buildGenerationPlan } from "./plan.ts";
@@ -13,7 +19,7 @@ const sample = Type.Object(
     kind: Type.Literal("示例"),
     count: Type.Integer(),
   },
-  { $id: "Sample" },
+  { $id: "Sample", additionalProperties: false },
 );
 const constants = {
   protocolVersion: 1,
@@ -30,15 +36,22 @@ const constants = {
 
 it("writes the first comma only if the nullable leading field was emitted", () => {
   const plan = buildGenerationPlan(buildIR([sample]), ["Sample"]);
-  const kotlin = emitKotlin(plan, constants);
+  const kotlinProto = emitKotlinProtocol(plan, constants);
+  const kotlinTransport = emitKotlinTransport(plan, constants);
   const swift = emitSwift(plan, constants);
 
-  expect(kotlin).toContain("label: String? = null");
-  expect(kotlin).toContain('obj.entries["label"]?.takeUnless { it is JsonNull }');
-  expect(kotlin).toContain(String.raw`this.label?.let { value ->
+  expect(kotlinProto).toContain("label: String? = null");
+  expect(kotlinProto).not.toContain("fromJson");
+  expect(kotlinProto).not.toContain("toJson");
+  expect(kotlinProto).not.toContain("writeJson");
+  expect(kotlinProto).not.toContain("JsonValue");
+  expect(kotlinProto).not.toContain("JsonStreamWriter");
+
+  expect(kotlinTransport).toContain('obj.entries["label"]?.takeUnless { it is JsonNull }');
+  expect(kotlinTransport).toContain(String.raw`value.label?.let { fieldValue ->
             first = false
             writer.raw("\"label\":")
-            writer.string(value)
+            writer.string(fieldValue)
         }
         if (!first) writer.byte(0x2C)
         writer.raw("\"kind\":")
@@ -67,37 +80,45 @@ it("writes the first comma only if the nullable leading field was emitted", () =
 it("handles an object whose only field can be omitted without a separator flag", () => {
   const object = Type.Object({ flag: Type.Optional(Type.Boolean()) }, { $id: "Flags" });
   const plan = buildGenerationPlan(buildIR([object]), ["Flags"]);
-  for (const source of [emitKotlin(plan, constants), emitSwift(plan, constants)]) {
+  for (const source of [emitKotlinTransport(plan, constants), emitSwift(plan, constants)]) {
     expect(source).not.toContain("var first");
     expect(source).not.toContain("writer.byte(0x2C)");
     expect(source).toMatch(
-      /writer\.byte\(0x7B\)[\s\S]*writer\.bool\(value\)[\s\S]*writer\.byte\(0x7D\)/,
+      /writer\.byte\(0x7B\)[\s\S]*writer\.bool\((?:value|fieldValue)\)[\s\S]*writer\.byte\(0x7D\)/,
     );
   }
 });
 
-it("keeps Kotlin toJson/fromJson/writeJson internal while Swift still exposes evalJsonTypes", () => {
+it("keeps Kotlin wire codecs internal inside transport while Swift still exposes evalJsonTypes", () => {
   const plan = buildGenerationPlan(buildIR([sample]), ["Sample"]);
-  const restrictedKt = emitKotlin(plan, constants);
+  const protoKt = emitKotlinProtocol(plan, constants);
+  const transportKt = emitKotlinTransport(plan, constants);
   const restrictedSwift = emitSwift(plan, constants);
-  expect(restrictedKt).toContain("internal fun toJson(): JsonObject");
-  expect(restrictedKt).toContain("internal fun fromJson(value: JsonValue): Sample");
-  expect(restrictedKt).toContain("internal fun writeJson(writer: JsonStreamWriter)");
+
+  expect(protoKt).not.toContain("JsonObject");
+  expect(protoKt).not.toContain("JsonValue");
+  expect(transportKt).toContain("package io.github.mimichunterz.mobileuse.transport");
+  expect(transportKt).toContain("internal object GeneratedWireCodec");
+  expect(transportKt).toContain("internal fun encodeSample(value: Sample): JsonObject");
+  expect(transportKt).toContain("internal fun decodeSample(value: JsonValue): Sample");
+  expect(transportKt).toContain(
+    "internal fun writeSample(value: Sample, writer: JsonStreamWriter)",
+  );
+  expect(transportKt).toContain("if (!keysSample.containsAll(obj.entries.keys))");
+  expect(transportKt).not.toContain("public ");
   expect(restrictedSwift).toContain("internal var jsonValue: JsonValue");
 
   const evalConstants = { ...constants, evalJsonTypes: ["Sample"] };
-  expect(emitKotlin(plan, evalConstants)).not.toContain("public fun toJson()");
-  expect(emitKotlin(plan, evalConstants)).toContain("internal fun toJson(): JsonObject");
-  expect(emitKotlin(plan, evalConstants)).toContain(
-    "internal fun fromJson(value: JsonValue): Sample",
-  );
+  expect(emitKotlinTransport(plan, evalConstants)).not.toContain("public ");
   expect(emitSwift(plan, evalConstants)).toContain("public var jsonValue: JsonValue");
 });
 
-it("plans HostExtensions for RawNode.ext and EvalData for EvalValue.value and emits strongly typed Kotlin", () => {
-  const plan = buildGenerationPlan(buildIR(PROTOCOL_SCHEMAS), ["UiGetTreeResult", "EvalValue"]);
+it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge cleanly", () => {
+  const ir = buildIR([...PROTOCOL_SCHEMAS, FlutterSnapshotNodeSchema, FlutterSnapshotSchema]);
+  const plan = buildGenerationPlan(ir, ["UiGetTreeResult", "EvalValue"]);
   const rawNode = plan.types.find((t) => t.kind === "object" && t.name === "RawNode");
   const evalValue = plan.types.find((t) => t.kind === "object" && t.name === "EvalValue");
+
   expect(plan.hostExtensions).toBe(true);
   expect(plan.evalData).toEqual({
     handleType: "EvalHandle",
@@ -113,40 +134,95 @@ it("plans HostExtensions for RawNode.ext and EvalData for EvalValue.value and em
   });
   expect(plan.streamable.has("EvalHandle")).toBe(true);
   expect(plan.streamable.has("EvalValueSummary")).toBe(true);
+  expect(plan.rpcEnvelopeTypes).toEqual(
+    new Set([
+      "RpcError",
+      "RpcRequest",
+      "RpcSuccessResponse",
+      "RpcErrorResponse",
+      "RpcResponse",
+      "RpcCancel",
+      "RpcEvent",
+      "RpcMessage",
+    ]),
+  );
+  expect(plan.flutterPayload?.types.map((t) => t.name)).toContain("FlutterElementTable");
+  expect(plan.flutterPayload?.types.map((t) => t.name)).not.toContain("RpcRequest");
+  expect(plan.rpcModules.map((m) => m.name)).toEqual(["ui", "runtime"]);
 
   const evalConstants = { ...constants, evalJsonTypes: ["EvalHandle", "EvalValueSummary"] };
-  const kotlin = emitKotlin(plan, evalConstants);
-  expect(kotlin).toContain("public sealed interface ExtValue");
-  expect(kotlin).toContain("public class HostExtensions private constructor(");
-  expect(kotlin).toContain("public val ext: HostExtensions? = null");
-  expect(kotlin).toContain("public sealed interface EvalData");
-  expect(kotlin).toContain("public data class Handle(public val value: EvalHandle) : EvalData");
-  expect(kotlin).toContain(
+  const kotlinProto = emitKotlinProtocol(plan, evalConstants);
+  expect(kotlinProto).toContain("package io.github.mimichunterz.mobileuse.protocol");
+  expect(kotlinProto).toContain("public sealed interface ExtValue");
+  expect(kotlinProto).toContain("public class HostExtensions private constructor(");
+  expect(kotlinProto).toContain("public val ext: HostExtensions? = null");
+  expect(kotlinProto).toContain("public sealed interface EvalData");
+  expect(kotlinProto).toContain(
+    "public data class Handle(public val value: EvalHandle) : EvalData",
+  );
+  expect(kotlinProto).toContain(
     "public data class Summary(public val value: EvalValueSummary) : EvalData",
   );
-  expect(kotlin).toContain("public val value: EvalData");
-  expect(kotlin).toContain("value.writeJson(writer)");
-  expect(kotlin).not.toContain("public fun toJson()");
+  expect(kotlinProto).toContain("public val value: EvalData");
+  for (const forbidden of [
+    "RpcMessage",
+    "RpcRequest",
+    "RpcResponse",
+    "RpcSuccessResponse",
+    "RpcErrorResponse",
+    "RpcCancel",
+    "RpcEvent",
+    "RpcError",
+    "JsonValue",
+    "JsonCodec",
+    "JsonStreamWriter",
+    "ProtocolDecodeException",
+    "FlutterSnapshotPayload",
+    "toJson",
+    "fromJson",
+    "writeJson",
+    "asResponse",
+    "asEvent",
+    "encodeRpcSuccessResponse",
+  ]) {
+    expect(kotlinProto).not.toContain(forbidden);
+  }
+
+  const kotlinTransport = emitKotlinTransport(plan, evalConstants);
+  expect(kotlinTransport).toContain("package io.github.mimichunterz.mobileuse.transport");
+  expect(kotlinTransport).toContain("internal sealed interface RpcMessage");
+  expect(kotlinTransport).toContain("internal data class RpcRequest(");
+  expect(kotlinTransport).toContain("internal data class RpcError(");
+  expect(kotlinTransport).toContain("internal object GeneratedWireCodec");
+  expect(kotlinTransport).toContain("internal object GeneratedDispatcher");
+  expect(kotlinTransport).toContain(
+    "fun descriptors(hasEvalService: Boolean): List<ModuleDescriptor>",
+  );
+  expect(kotlinTransport).toContain("encodeRpcSuccessResponse");
+  expect(kotlinTransport).toContain("writeEvalHandle(node.value, writer)");
+  expect(kotlinTransport).toContain("writeEvalValueSummary(node.value, writer)");
+  expect(kotlinTransport).not.toContain("public ");
+  expect(kotlinTransport).not.toContain("FlutterSnapshotPayload");
+
+  const kotlinFlutter = emitKotlinFlutterBridge(plan, evalConstants);
+  expect(kotlinFlutter).toContain("package io.github.mimichunterz.mobileuse.flutter");
+  expect(kotlinFlutter).toContain("internal class FlutterDecodeException");
+  expect(kotlinFlutter).toContain("internal class FlutterSnapshotPayload private constructor(");
+  expect(kotlinFlutter).toContain(`const val CHANNEL: String = "${FlutterChannel.channel}"`);
+  expect(kotlinFlutter).toContain(`const val METHOD: String = "${FlutterChannel.snapshot}"`);
+  expect(kotlinFlutter).toContain(`const val READY: String = "${FlutterChannel.ready}"`);
+  expect(kotlinFlutter).toContain("private sealed interface FlutterJsonValue");
+  expect(kotlinFlutter).not.toContain("mobileuse.transport");
+  expect(kotlinFlutter).not.toContain("public ");
 
   const swift = emitSwift(plan, evalConstants);
   expect(swift).toContain("public var ext: [String: JsonValue]?");
   expect(swift).toContain("package init(\n        value: JsonValue\n    )");
 });
 
-it("restricts RPC envelope constructors and params while exposing two-arg RpcError and Flutter channel constants", () => {
+it("preserves Swift RPC envelope restrictions and Dart private channel encoding", () => {
   const fullPlan = buildGenerationPlan(buildIR(PROTOCOL_SCHEMAS), []);
-  const kotlin = emitKotlin(fullPlan, constants);
   const swift = emitSwift(fullPlan, constants);
-
-  for (const name of ["RpcRequest", "RpcEvent", "RpcSuccessResponse", "RpcError"]) {
-    expect(kotlin).toContain(
-      `@ConsistentCopyVisibility\npublic data class ${name} internal constructor(`,
-    );
-  }
-  expect(kotlin).toContain("internal val params: Map<String, JsonValue>? = null");
-  expect(kotlin).toContain(
-    "public constructor(code: ErrorCode, message: String) : this(code, message, null)",
-  );
 
   expect(swift).toContain("internal let params: [String: JsonValue]?");
   expect(swift).toContain("public init(code: ErrorCode, message: String)");

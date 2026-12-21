@@ -44,6 +44,7 @@ export interface FieldPlan {
   name: string;
   type: FieldType;
   optional: boolean;
+  nullable: boolean;
   literalString?: string;
 }
 
@@ -72,6 +73,7 @@ export interface ObjectPlan {
   name: string;
   fields: FieldPlan[];
   mutable?: boolean;
+  strictKeys: boolean;
   literalFields: FieldPlan[];
   nonLiteralFields: FieldPlan[];
   stream?: StreamPlan;
@@ -83,18 +85,82 @@ export interface ShapeUnionPlan {
   variants: { memberName: string; checks: { key: string; present: boolean }[] }[];
 }
 
+export type PlanType = StringEnumDef | ObjectPlan | DiscriminatedUnionDef | ShapeUnionPlan;
+
 export interface RpcSuccessEnvelopePlan {
   idField: string;
   resultField: string;
 }
 
+export interface FlutterPayloadPlan {
+  fields: FieldPlan[];
+  node: FieldPlan[];
+  types: PlanType[];
+}
+
+export interface RpcMethodPlan {
+  name: string;
+  methodConst: string;
+  shortConst: string;
+  paramsType: string;
+  resultType: string;
+  streaming: boolean;
+  serviceHandler: string;
+  invalidArgsMessage: string;
+  invalidArgsErrorData?: string;
+}
+
+export interface RpcModulePlan {
+  name: string;
+  moduleConst: string;
+  version: number;
+  optional: boolean;
+  serviceName: string;
+  methods: RpcMethodPlan[];
+}
+
 export interface GenerationPlan {
-  types: (StringEnumDef | ObjectPlan | DiscriminatedUnionDef | ShapeUnionPlan)[];
+  types: PlanType[];
+  rpcEnvelopeTypes: ReadonlySet<string>;
   streamable: ReadonlySet<string>;
   rpcSuccessEnvelope?: RpcSuccessEnvelopePlan;
-  flutterPayload?: { fields: FieldPlan[]; node: FieldPlan[] };
+  flutterPayload?: FlutterPayloadPlan;
+  rpcModules: RpcModulePlan[];
   hostExtensions: boolean;
   evalData?: EvalDataPlan;
+}
+
+const RPC_ENVELOPE_ROOTS = ["RpcMessage", "RpcResponse", "RpcError"] as const;
+
+function collectTypeRefs(type: FieldType, out: Set<string>): void {
+  if (type.kind === "ref") {
+    out.add(type.name);
+  } else if (type.kind === "array") {
+    collectTypeRefs(type.item, out);
+  }
+}
+
+function hasRawJsonType(type: FieldType): boolean {
+  if (type.kind === "jsonValue" || type.kind === "jsonObject") return true;
+  if (type.kind === "array") return hasRawJsonType(type.item);
+  return false;
+}
+
+function collectRpcEnvelopeTypes(types: readonly PlanType[]): Set<string> {
+  const byName = new Map(types.map((t) => [t.name, t]));
+  const result = new Set<string>();
+  const stack: string[] = [...RPC_ENVELOPE_ROOTS];
+  while (stack.length > 0) {
+    const name = stack.pop();
+    if (!name || result.has(name)) continue;
+    const def = byName.get(name);
+    if (!def) continue;
+    result.add(name);
+    if (def.kind === "shapeUnion") {
+      for (const variant of def.variants) stack.push(variant.memberName);
+    }
+  }
+  return result;
 }
 
 function planValue(type: FieldType, context: StreamContext): StreamValue {
@@ -158,6 +224,7 @@ function planField(owner: string, field: FieldDef): FieldPlan {
     name: field.name,
     type: planFieldType(owner, field),
     optional: !isFieldAlwaysPresent(field),
+    nullable: field.nullable,
     literalString: field.literalString,
   };
 }
@@ -168,6 +235,7 @@ function planObject(def: ObjectDef, context: StreamContext): ObjectPlan {
     kind: def.kind,
     name: def.name,
     mutable: def.mutable,
+    strictKeys: def.strictKeys === true,
     fields,
     literalFields: fields.filter((f) => f.literalString !== undefined),
     nonLiteralFields: fields.filter((f) => f.literalString === undefined),
@@ -204,7 +272,10 @@ function planRpcSuccessEnvelope(defs: readonly TypeDef[]): RpcSuccessEnvelopePla
   return { idField: idField.name, resultField: resultField.name };
 }
 
-function planFlutterPayload(context: StreamContext): GenerationPlan["flutterPayload"] {
+function planFlutterPayload(
+  context: StreamContext,
+  plannedTypes: readonly PlanType[],
+): FlutterPayloadPlan | undefined {
   const snapshot = context.byName.get("FlutterSnapshot");
   if (!snapshot || !context.byName.has("RawNode")) return undefined;
   const node = context.byName.get("FlutterSnapshotNode");
@@ -217,10 +288,101 @@ function planFlutterPayload(context: StreamContext): GenerationPlan["flutterPayl
     if (!target || JSON.stringify(target.type) !== JSON.stringify(field.type))
       throw new Error(`Flutter field ${field.name} has no matching RawNode field`);
   }
+  const fields = snapshot.fields.map((field) => planField(snapshot.name, field));
+  const nodeFields = node.fields.map((field) => planField(node.name, field));
+  const byName = new Map(plannedTypes.map((t) => [t.name, t]));
+  const reachable = new Set<string>();
+  const stack: string[] = [];
+  for (const field of [...fields, ...nodeFields]) {
+    if (field.name === "parentId") continue;
+    const refs = new Set<string>();
+    collectTypeRefs(field.type, refs);
+    for (const ref of refs) {
+      if (ref !== "FlutterSnapshotNode") stack.push(ref);
+    }
+  }
+  while (stack.length > 0) {
+    const name = stack.pop();
+    if (!name || reachable.has(name)) continue;
+    const def = byName.get(name);
+    if (!def) continue;
+    reachable.add(name);
+    if (def.kind === "object") {
+      const refs = new Set<string>();
+      for (const f of def.fields) collectTypeRefs(f.type, refs);
+      for (const ref of refs) stack.push(ref);
+    } else if (def.kind === "discriminatedUnion" || def.kind === "shapeUnion") {
+      for (const v of def.variants) stack.push(v.memberName);
+    }
+  }
   return {
-    fields: snapshot.fields.map((field) => planField(snapshot.name, field)),
-    node: node.fields.map((field) => planField(node.name, field)),
+    fields,
+    node: nodeFields,
+    types: plannedTypes.filter((t) => reachable.has(t.name)),
   };
+}
+
+function planRpcModules(byName: ReadonlyMap<string, TypeDef>): RpcModulePlan[] {
+  const modules: RpcModulePlan[] = [];
+  if (
+    byName.has("UiGetTreeParams") &&
+    byName.has("UiGetTreeResult") &&
+    byName.has("UiLocateParams") &&
+    byName.has("UiLocateResult")
+  ) {
+    modules.push({
+      name: "ui",
+      moduleConst: "UI_MODULE",
+      version: 1,
+      optional: false,
+      serviceName: "uiService",
+      methods: [
+        {
+          name: "getTree",
+          methodConst: "UI_GET_TREE",
+          shortConst: "UI_GET_TREE_METHOD",
+          paramsType: "UiGetTreeParams",
+          resultType: "UiGetTreeResult",
+          streaming: true,
+          serviceHandler: "getTree",
+          invalidArgsMessage: "Invalid tree request",
+        },
+        {
+          name: "locate",
+          methodConst: "UI_LOCATE",
+          shortConst: "UI_LOCATE_METHOD",
+          paramsType: "UiLocateParams",
+          resultType: "UiLocateResult",
+          streaming: false,
+          serviceHandler: "locate",
+          invalidArgsMessage: "Invalid locate request",
+        },
+      ],
+    });
+  }
+  if (byName.has("AndroidEvalParams") && byName.has("EvalValue")) {
+    modules.push({
+      name: "runtime",
+      moduleConst: "RUNTIME_MODULE",
+      version: 1,
+      optional: true,
+      serviceName: "evalService",
+      methods: [
+        {
+          name: "eval",
+          methodConst: "RUNTIME_EVAL",
+          shortConst: "RUNTIME_EVAL_METHOD",
+          paramsType: "AndroidEvalParams",
+          resultType: "EvalValue",
+          streaming: false,
+          serviceHandler: "evaluate",
+          invalidArgsMessage: "Invalid eval request",
+          invalidArgsErrorData: "EvalErrorData(EvalExecution.NOT_STARTED)",
+        },
+      ],
+    });
+  }
+  return modules;
 }
 
 export function buildGenerationPlan(
@@ -228,16 +390,29 @@ export function buildGenerationPlan(
   roots: readonly string[],
 ): GenerationPlan {
   const context = buildStreamContext(defs, roots);
-  const flutterPayload = planFlutterPayload(context);
-  const types = defs
+  const hasFlutterPayload = context.byName.has("FlutterSnapshot") && context.byName.has("RawNode");
+  const types: PlanType[] = defs
     .filter(
-      (def) => !flutterPayload || !["FlutterSnapshot", "FlutterSnapshotNode"].includes(def.name),
+      (def) => !hasFlutterPayload || !["FlutterSnapshot", "FlutterSnapshotNode"].includes(def.name),
     )
     .map((def) => {
       if (def.kind === "object") return planObject(def, context);
       if (def.kind === "shapeUnion") return planShapeUnion(def);
       return def;
     });
+  const rpcEnvelopeTypes = collectRpcEnvelopeTypes(types);
+  for (const def of types) {
+    if (def.kind !== "object" || rpcEnvelopeTypes.has(def.name)) continue;
+    for (const field of def.fields) {
+      if (hasRawJsonType(field.type)) {
+        throw new Error(
+          `Non-envelope DTO "${def.name}.${field.name}" must not expose raw JsonValue/JsonObject`,
+        );
+      }
+    }
+  }
+  const flutterPayload = planFlutterPayload(context, types);
+  const rpcModules = planRpcModules(context.byName);
   const hostExtensions = types.some(
     (def) =>
       def.kind === "object" && def.fields.some((field) => field.type.kind === "hostExtensions"),
@@ -253,8 +428,10 @@ export function buildGenerationPlan(
     : undefined;
   return {
     streamable: context.streamable,
+    rpcEnvelopeTypes,
     rpcSuccessEnvelope: planRpcSuccessEnvelope(defs),
     flutterPayload,
+    rpcModules,
     hostExtensions,
     evalData,
     types,

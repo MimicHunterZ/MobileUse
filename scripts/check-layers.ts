@@ -16,7 +16,8 @@ const allowed: Record<string, string[]> = {
   "packages/cli": ["packages/protocol", "packages/rpc", "packages/mused"],
   "mobileuse-protocol": [],
   "mobileuse-core": ["mobileuse-protocol"],
-  "mobileuse-sdk": ["mobileuse-core"],
+  "mobileuse-transport": ["mobileuse-protocol", "mobileuse-core"],
+  "mobileuse-sdk": ["mobileuse-core", "mobileuse-transport"],
   "mobileuse-compose": ["mobileuse-core"],
   "mobileuse-flutter": ["mobileuse-core"],
   MobileUseProtocol: [],
@@ -182,24 +183,27 @@ function swiftName(value: Node | undefined | null) {
     : null;
 }
 
-function isProductionDependency(project: Node): boolean {
+function productionDependencyConfig(project: Node): string | null {
   for (let node = project.parent; node; node = node.parent) {
     if (node.type !== "call_expression") continue;
     const name = node.firstNamedChild?.text;
-    if (!name || name === "dependencies") return false;
+    if (!name || name === "dependencies") return null;
     if (/^(?:platform|enforcedPlatform)$/.test(name)) continue;
     const configuration = /^(?:dependencies\.)?add$/.test(name)
       ? node.lastNamedChild?.firstNamedChild?.firstNamedChild?.text.replaceAll('"', "")
       : name.replaceAll('"', "");
-    return (
-      !!configuration &&
+    if (
+      configuration &&
       !/^(?:test|androidTest)/.test(configuration) &&
       /(?:api|implementation|compileOnly|runtimeOnly|annotationProcessor|ksp|kapt)$/i.test(
         configuration,
       )
-    );
+    ) {
+      return configuration;
+    }
+    return null;
   }
-  return false;
+  return null;
 }
 
 export function checkNative(parser: Parser, file: string, source: string): string[] {
@@ -212,7 +216,9 @@ export function checkNative(parser: Parser, file: string, source: string): strin
       const where = `${file}:${call.startPosition.row + 1}`;
       const name = call.firstNamedChild?.text;
       if (file.endsWith(".kts")) {
-        if (name !== "project" || !isProductionDependency(call)) continue;
+        if (name !== "project") continue;
+        const configuration = productionDependencyConfig(call);
+        if (!configuration) continue;
         const path = call.lastNamedChild?.firstNamedChild?.firstNamedChild?.lastNamedChild;
         if (
           path?.type !== "string_literal" ||
@@ -222,9 +228,17 @@ export function checkNative(parser: Parser, file: string, source: string): strin
           errors.push(`${where}: unresolved project dependency`);
           continue;
         }
-        errors.push(
-          ...checkEdge(basename(dirname(file)), path.firstNamedChild.text.replace(/^:/, ""), where),
-        );
+        const from = basename(dirname(file));
+        const to = path.firstNamedChild.text.replace(/^:/, "");
+        errors.push(...checkEdge(from, to, where));
+        if (
+          /api$/i.test(configuration) &&
+          (from === "mobileuse-transport" || to === "mobileuse-transport")
+        ) {
+          errors.push(
+            `${where}: ${from} must use implementation(project(":${to}")), not ${configuration}, to keep mobileuse-transport encapsulated.`,
+          );
+        }
         continue;
       }
       if (name !== ".target" && name !== "Target.target") continue;

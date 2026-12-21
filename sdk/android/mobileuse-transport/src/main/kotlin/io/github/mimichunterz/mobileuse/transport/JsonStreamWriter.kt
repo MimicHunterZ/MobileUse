@@ -1,4 +1,4 @@
-package io.github.mimichunterz.mobileuse.protocol
+package io.github.mimichunterz.mobileuse.transport
 
 import java.nio.charset.StandardCharsets
 

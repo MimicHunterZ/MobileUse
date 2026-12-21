@@ -3,6 +3,7 @@ import { relative, resolve } from "node:path";
 import { type ESTree, parseSync, Visitor } from "rolldown/utils";
 import { DaemonMethod, SdkMethod, SdkModule } from "../schema/index.ts";
 import { sdkSourceFiles, sourceStrings } from "./check-wire-format.ts";
+import { GENERATED_PROTOCOL_FILES } from "./targets.ts";
 
 const methods = new Set<string>([...Object.values(SdkMethod), ...Object.values(DaemonMethod)]);
 const moduleNames = new Set<string>(Object.values(SdkModule).map((m) => m.NAME));
@@ -123,7 +124,9 @@ export function findMethodLiterals(file: string, source: string): string[] {
 
 export function checkMethodNames(repoRoot: string): string[] {
   const files = globSync("packages/*/src/**/*.ts", { cwd: repoRoot, exclude: ["**/*.test.ts"] });
-  files.push(...sdkSourceFiles(repoRoot).map((path) => relative(repoRoot, path)));
+  files.push(
+    ...sdkSourceFiles(repoRoot, GENERATED_PROTOCOL_FILES).map((path) => relative(repoRoot, path)),
+  );
   return files.flatMap((file) =>
     findMethodLiterals(file, readFileSync(resolve(repoRoot, file), "utf8")),
   );

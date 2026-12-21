@@ -163,6 +163,35 @@ describe("native dependencies", async () => {
     expect(gradle('"implementation"(project(":mobileuse-sdk"))')).toHaveLength(1);
     expect(gradle('androidTestImplementation(project(":mobileuse-sdk"))')).toEqual([]);
   });
+  it("enforces mobileuse-transport isolation and forbids api exposure", () => {
+    const checkModule = (mod: string, body: string) =>
+      checkNative(kotlin, `sdk/android/${mod}/build.gradle.kts`, `dependencies {\n${body}\n}`);
+    expect(
+      checkModule(
+        "mobileuse-transport",
+        'implementation(project(":mobileuse-protocol"))\nimplementation(project(":mobileuse-core"))',
+      ),
+    ).toEqual([]);
+    expect(checkModule("mobileuse-transport", 'api(project(":mobileuse-protocol"))')).toHaveLength(
+      1,
+    );
+    expect(
+      checkModule(
+        "mobileuse-sdk",
+        'api(project(":mobileuse-core"))\nimplementation(project(":mobileuse-transport"))',
+      ),
+    ).toEqual([]);
+    expect(checkModule("mobileuse-sdk", 'api(project(":mobileuse-transport"))')).toHaveLength(1);
+    expect(
+      checkModule("mobileuse-compose", 'implementation(project(":mobileuse-transport"))'),
+    ).toHaveLength(1);
+    expect(
+      checkModule("mobileuse-flutter", 'implementation(project(":mobileuse-transport"))'),
+    ).toHaveLength(1);
+    expect(
+      checkModule("mobileuse-core", 'implementation(project(":mobileuse-transport"))'),
+    ).toHaveLength(1);
+  });
   it("checks Swift target names and explicit references", () => {
     expect(
       spm(

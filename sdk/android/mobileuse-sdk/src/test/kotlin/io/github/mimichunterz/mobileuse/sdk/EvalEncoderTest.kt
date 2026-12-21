@@ -4,8 +4,6 @@ import io.github.mimichunterz.mobileuse.core.SessionObjects
 import io.github.mimichunterz.mobileuse.protocol.EvalData
 import io.github.mimichunterz.mobileuse.protocol.EvalHandle
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
-import io.github.mimichunterz.mobileuse.protocol.RpcCodec
-import io.github.mimichunterz.mobileuse.protocol.asResponse
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -38,7 +36,7 @@ class EvalEncoderTest {
     }
 
     @Test
-    fun encodesCollectionsArraysMapsHandlesAndCyclesIntoTypedEvalDataAndV3WireJson() {
+    fun encodesCollectionsArraysMapsHandlesAndCyclesIntoTypedEvalData() {
         val objects = SessionObjects()
         val encoder = EvalEncoder(objects) {}
 
@@ -48,12 +46,6 @@ class EvalEncoderTest {
         assertTrue(handleVariant.value.handle.startsWith("obj_"))
         assertEquals(SampleObject::class.java.name, handleVariant.value.type)
         assertEquals(obj, objects.resolve(handleVariant.value.handle))
-
-        val wireObj = RpcCodec.encode(encodedObj.asResponse("1")).decodeToString()
-        assertEquals(
-            """{"id":"1","result":{"value":{"handle":"${handleVariant.value.handle}","type":"${SampleObject::class.java.name}"}}}""",
-            wireObj,
-        )
 
         val cyclic = ArrayList<Any?>()
         cyclic.add("head")

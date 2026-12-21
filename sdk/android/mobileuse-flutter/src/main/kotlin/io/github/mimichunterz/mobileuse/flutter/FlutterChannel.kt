@@ -8,9 +8,7 @@ import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
-import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
 import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
-import io.github.mimichunterz.mobileuse.protocol.FlutterSnapshotPayload
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 
 internal fun sendTreeRequest(
@@ -46,35 +44,35 @@ internal class FlutterSources(
 
     init {
         if (table.byNode.isEmpty() && (table.sites.isNotEmpty() || table.files.isNotEmpty())) {
-            throw ProtocolDecodeException("Invalid Flutter source table")
+            throw FlutterDecodeException("Invalid Flutter source table")
         }
         for (file in table.files) {
             checkActive()
-            if (file.isEmpty()) throw ProtocolDecodeException("Invalid Flutter source file")
+            if (file.isEmpty()) throw FlutterDecodeException("Invalid Flutter source file")
         }
         for (site in table.sites) {
             checkActive()
             if (site.fileIndex !in table.files.indices || site.line <= 0 || site.column <= 0 || site.call.isEmpty()) {
-                throw ProtocolDecodeException("Invalid Flutter source site")
+                throw FlutterDecodeException("Invalid Flutter source site")
             }
         }
         var count = 0
         fun visit(node: RawNode, parent: Int) {
             checkActive()
             count++
-            if (node.id != count) throw ProtocolDecodeException("Unexpected Flutter node id: ${node.id}")
+            if (node.id != count) throw FlutterDecodeException("Unexpected Flutter node id: ${node.id}")
             if (parents.isNotEmpty()) {
-                if (count > parents.size) throw ProtocolDecodeException("Missing Flutter source entry")
+                if (count > parents.size) throw FlutterDecodeException("Missing Flutter source entry")
                 if (table.byNode[count - 1] !in 0..table.sites.size) {
-                    throw ProtocolDecodeException("Invalid Flutter source index")
+                    throw FlutterDecodeException("Invalid Flutter source index")
                 }
                 parents[count - 1] = parent
             }
             node.children?.forEach { visit(it, node.id) }
         }
         roots.forEach { visit(it, 0) }
-        if (count != elementCount) throw ProtocolDecodeException("Mismatched Flutter element count")
-        if (parents.isNotEmpty() && count != parents.size) throw ProtocolDecodeException("Extra Flutter source entry")
+        if (count != elementCount) throw FlutterDecodeException("Mismatched Flutter element count")
+        if (parents.isNotEmpty() && count != parents.size) throw FlutterDecodeException("Extra Flutter source entry")
     }
 
     fun locate(id: Int, checkActive: () -> Unit): UiLocateResult {
@@ -112,13 +110,13 @@ internal fun decodeTree(json: String, checkActive: () -> Unit): FlutterSnapshot 
     val table = payload.sources
     val elements = payload.elements
     if (elements.isolateId.isEmpty() || elements.viewId < 0) {
-        throw ProtocolDecodeException("Invalid Flutter element owner")
+        throw FlutterDecodeException("Invalid Flutter element owner")
     }
     val liveKeys = HashSet<String>()
     fun register(id: Int): String {
         checkActive()
         val key = "${elements.isolateId}:${elements.viewId}:$id"
-        if (id <= 0 || !liveKeys.add(key)) throw ProtocolDecodeException("Invalid Flutter element id: $id")
+        if (id <= 0 || !liveKeys.add(key)) throw FlutterDecodeException("Invalid Flutter element id: $id")
         return key
     }
     val keys = elements.byNode.map(::register)

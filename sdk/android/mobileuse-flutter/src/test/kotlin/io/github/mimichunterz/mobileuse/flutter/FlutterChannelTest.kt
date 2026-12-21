@@ -4,7 +4,6 @@ import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterElementTable
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
 import io.github.mimichunterz.mobileuse.protocol.FlutterNodeInfo
-import io.github.mimichunterz.mobileuse.protocol.FlutterSnapshotPayload
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
@@ -14,7 +13,6 @@ import io.github.mimichunterz.mobileuse.protocol.NodeVisibility
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityBlocked
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityOffscreen
-import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.Rect
 import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
@@ -168,7 +166,7 @@ class FlutterChannelTest {
             snapshot.sources.locate(4) {},
         )
         for (ids in listOf(listOf(1), listOf(1, 2, 3, 4), listOf(1, -1, 0, 0))) {
-            assertFailsWith<ProtocolDecodeException> { decodeTree(payload(nodeMap(tree), table.copy(byNode = ids), elements)) {} }
+            assertFailsWith<FlutterDecodeException> { decodeTree(payload(nodeMap(tree), table.copy(byNode = ids), elements)) {} }
         }
     }
 
@@ -197,7 +195,7 @@ class FlutterChannelTest {
             elements(1, 2).copy(isolateId = ""), elements(1, 2).copy(viewId = -1),
             elements(1, 2).copy(retained = listOf(2)), elements(1, 2).copy(retained = listOf(-1)),
         )) {
-            assertFailsWith<ProtocolDecodeException> { decodeTree(payload(tree, disabled, table)) {} }
+            assertFailsWith<FlutterDecodeException> { decodeTree(payload(tree, disabled, table)) {} }
         }
     }
 
@@ -261,15 +259,15 @@ class FlutterChannelTest {
         for ((key, value) in invalidFields) {
             val node = fields + (key to value)
             val json = payload(node, disabled, elements(1))
-            assertFailsWith<ProtocolDecodeException>("$key=$value") { decodeTree(json) {} }
+            assertFailsWith<FlutterDecodeException>("$key=$value") { decodeTree(json) {} }
         }
     }
 
     @Test
     fun `decodeTree rejects malformed, non-array, and incomplete JSON`() {
-        assertFailsWith<ProtocolDecodeException> { decodeTree("{not valid json") {} }
-        assertFailsWith<ProtocolDecodeException> { decodeTree("{}") {} }
-        assertFailsWith<ProtocolDecodeException> { decodeTree("[{}]") {} }
+        assertFailsWith<FlutterDecodeException> { decodeTree("{not valid json") {} }
+        assertFailsWith<FlutterDecodeException> { decodeTree("{}") {} }
+        assertFailsWith<FlutterDecodeException> { decodeTree("[{}]") {} }
     }
 
     @Test

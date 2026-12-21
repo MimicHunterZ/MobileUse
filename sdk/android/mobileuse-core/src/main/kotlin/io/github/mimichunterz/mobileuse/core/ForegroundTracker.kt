@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 class ForegroundTracker : Application.ActivityLifecycleCallbacks {
     private var startedCount = 0
     private val foregroundState = MutableStateFlow(false)
-    internal val foreground: StateFlow<Boolean> = foregroundState
+    val foreground: StateFlow<Boolean> = foregroundState
     private val activities = CopyOnWriteArrayList<WeakReference<Activity>>()
     @Volatile
     private var topResumed: WeakReference<Activity>? = null

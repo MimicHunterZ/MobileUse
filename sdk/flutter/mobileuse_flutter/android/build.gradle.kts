@@ -15,7 +15,7 @@ android {
     sourceSets {
         getByName("debug") {
             manifest.srcFile(sdk.resolve("mobileuse-sdk/src/main/AndroidManifest.xml"))
-            for (module in listOf("protocol", "core", "sdk", "flutter")) {
+            for (module in listOf("protocol", "core", "transport", "sdk", "flutter")) {
                 val src = sdk.resolve("mobileuse-$module/src/main")
                 java.srcDir(src.resolve("kotlin"))
                 resources.srcDir(src.resolve("resources"))

@@ -30,6 +30,7 @@ export interface ObjectDef {
   name: string;
   fields: FieldDef[];
   mutable?: boolean;
+  strictKeys?: boolean;
 }
 
 export interface DiscriminatedUnionDef {
@@ -177,7 +178,13 @@ export function buildIR(schemas: readonly TSchema[]): TypeDef[] {
           literalString: parsed.literalString,
         };
       });
-      defs.push({ kind: "object", name, fields, mutable: s.readOnly === false });
+      defs.push({
+        kind: "object",
+        name,
+        fields,
+        mutable: s.readOnly === false,
+        strictKeys: s.additionalProperties === false,
+      });
       continue;
     }
 

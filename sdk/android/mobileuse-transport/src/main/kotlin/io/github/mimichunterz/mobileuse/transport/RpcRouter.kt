@@ -1,20 +1,20 @@
-package io.github.mimichunterz.mobileuse.core
+package io.github.mimichunterz.mobileuse.transport
 
-import android.app.Application
+import io.github.mimichunterz.mobileuse.core.EvalService
+import io.github.mimichunterz.mobileuse.core.MobileUseException
+import io.github.mimichunterz.mobileuse.core.NodeBindings
+import io.github.mimichunterz.mobileuse.core.NodeRegistry
+import io.github.mimichunterz.mobileuse.core.PerfRpcStatus
+import io.github.mimichunterz.mobileuse.core.PerformanceContext
+import io.github.mimichunterz.mobileuse.core.SessionObjects
+import io.github.mimichunterz.mobileuse.core.UiService
+import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.ModuleDescriptor
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
-import io.github.mimichunterz.mobileuse.protocol.ProtocolDecodeException
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
-import io.github.mimichunterz.mobileuse.protocol.RpcCodec
-import io.github.mimichunterz.mobileuse.protocol.RpcError
-import io.github.mimichunterz.mobileuse.protocol.RpcErrorResponse
-import io.github.mimichunterz.mobileuse.protocol.RpcRequest
-import io.github.mimichunterz.mobileuse.protocol.RpcResponse
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.AbstractCoroutineContextElement
-import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,27 +29,13 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-
-/**
- * @param providers NodeProviders for UI frameworks embedded in the View tree, highest priority first.
- * @param adapters NodeAdapters describing specific component types through their public API.
- */
-class MobileUseContext(
-    val application: Application,
-    val foregroundTracker: ForegroundTracker,
-    val providers: List<NodeProvider>,
-    val adapters: List<NodeAdapter<*>>,
-)
 
 internal class SessionNodes(
     val options: UiGetTreeParams?,
     previous: NodeBindings,
     private val session: SessionState,
-) : AbstractCoroutineContextElement(Key) {
-    companion object Key : CoroutineContext.Key<SessionNodes>
-
+) {
     val registry by lazy { NodeRegistry(previous) }
     val active: Boolean get() = options == null || session.pending === this
 
@@ -62,21 +48,17 @@ internal class SessionNodes(
     }
 }
 
-suspend fun currentRequestCheck(): () -> Unit = currentCoroutineContext()::ensureActive
-
-suspend fun currentNodeRegistry(): NodeRegistry =
-    currentCoroutineContext()[SessionNodes]?.registry
-        ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-
-suspend fun currentTreeCapture(): Pair<UiGetTreeParams, NodeRegistry> {
-    val capture = currentCoroutineContext()[SessionNodes]
-    val options = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
-    if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
-    return options to capture.registry
+internal class PreparedCall(
+    val nodes: SessionNodes? = null,
+    val objects: SessionObjects? = null,
+) {
+    companion object {
+        val EMPTY: PreparedCall = PreparedCall()
+    }
 }
 
 internal class SessionState {
-    private var bindings = NodeBindings(emptyMap(), 0)
+    private var bindings = NodeBindings.EMPTY
     private var objects = SessionObjects()
 
     @Volatile
@@ -84,11 +66,11 @@ internal class SessionState {
         private set
 
     @Synchronized
-    fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): CoroutineContext = when (request.method) {
-        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx) ?: EmptyCoroutineContext
-        ProtocolMethods.UI_LOCATE -> SessionNodes(null, bindings, this)
-        ProtocolMethods.RUNTIME_EVAL -> objects + SessionNodes(null, bindings, this)
-        else -> EmptyCoroutineContext
+    fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): PreparedCall = when (request.method) {
+        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)?.let { PreparedCall(nodes = it) } ?: PreparedCall.EMPTY
+        ProtocolMethods.UI_LOCATE -> PreparedCall(nodes = SessionNodes(null, bindings, this))
+        ProtocolMethods.RUNTIME_EVAL -> PreparedCall(nodes = SessionNodes(null, bindings, this), objects = objects)
+        else -> PreparedCall.EMPTY
     }
 
     @Synchronized
@@ -106,7 +88,7 @@ internal class SessionState {
     @Synchronized
     fun clear() {
         pending = null
-        bindings = NodeBindings(emptyMap(), 0)
+        bindings = NodeBindings.EMPTY
         objects = SessionObjects()
     }
 
@@ -114,14 +96,12 @@ internal class SessionState {
         if (request.timeoutMs?.let { it <= 0 } == true) return null
         val start = perfCtx?.let { System.nanoTime() }
         val options = try {
-            RpcCodec.tree(request)
+            GeneratedWireCodec.decodeUiGetTreeParams(request.params)
         } catch (_: ProtocolDecodeException) {
             return null
         } finally {
             if (perfCtx != null && start != null) perfCtx.addDecodeNs(System.nanoTime() - start)
         }
-        val targets = options.targetIds
-        if (targets != null && (targets.isEmpty() || targets.any { it <= 0 })) return null
         return SessionNodes(options, bindings, this).also { pending = it }
     }
 }
@@ -153,7 +133,7 @@ internal class RpcSession(
         // Register synchronously on the reader thread so a following RpcCancel cannot race ahead of launch.
         inFlight[request.id] = job
         job.invokeOnCompletion { cause ->
-            if (cause != null && request.method == ProtocolMethods.UI_GET_TREE) prepared[SessionNodes]?.invalidate()
+            if (cause != null && request.method == ProtocolMethods.UI_GET_TREE) prepared.nodes?.invalidate()
             inFlight.remove(request.id, job)
             if (cause is CancellationException) {
                 perfCtx?.emitRpc(PerfRpcStatus.CANCELLED, 0L)
@@ -180,66 +160,52 @@ internal class RpcSession(
     }
 }
 
-class RpcRouter {
+internal class RpcRouter(
+    private val uiService: UiService,
+    private val evalService: EvalService? = null,
+) {
     private val direct = SessionState()
-    private val modules = LinkedHashMap<String, MobileUseModule>()
 
-    fun register(module: MobileUseModule, context: MobileUseContext) {
-        modules[module.name] = module
-        module.onAttach(context)
-    }
-
-    fun descriptors(): List<ModuleDescriptor> =
-        modules.values.map { ModuleDescriptor(it.name, it.version, it.methods) }
+    fun descriptors(): List<ModuleDescriptor> = GeneratedDispatcher.descriptors(evalService != null)
 
     suspend fun dispatch(request: RpcRequest): RpcResponse =
         execute(
             request = request,
             prepared = direct.prepare(request, currentPerformanceContext()),
             onError = { it },
-        ) { module, methodName ->
-            module.handle(request, methodName)
+        ) { callerActive, perfCtx, prepared ->
+            GeneratedDispatcher.dispatch(request, prepared, callerActive, perfCtx, uiService, evalService)
         }
 
     suspend fun dispatchEncoded(request: RpcRequest): ByteArray =
         dispatchEncoded(request, direct.prepare(request, currentPerformanceContext()))
 
-    internal suspend fun dispatchEncoded(request: RpcRequest, prepared: CoroutineContext): ByteArray =
+    internal suspend fun dispatchEncoded(request: RpcRequest, prepared: PreparedCall): ByteArray =
         execute(
             request = request,
             prepared = prepared,
-            onError = RpcCodec::encode,
-        ) { module, methodName ->
-            module.handleStream(request, methodName)
-                ?: RpcCodec.encode(module.handle(request, methodName))
+            onError = GeneratedWireCodec::encodeMessage,
+        ) { callerActive, perfCtx, call ->
+            GeneratedDispatcher.dispatchEncoded(request, call, callerActive, perfCtx, uiService, evalService)
         }
 
     private suspend fun <T> execute(
         request: RpcRequest,
-        prepared: CoroutineContext,
+        prepared: PreparedCall,
         onError: (RpcErrorResponse) -> T,
-        invoke: suspend (MobileUseModule, String) -> T,
+        invoke: suspend (() -> Boolean, PerformanceContext?, PreparedCall) -> T,
     ): T {
         val perfCtx = currentPerformanceContext()
-        val capture = prepared[SessionNodes]?.takeIf { request.method == ProtocolMethods.UI_GET_TREE }
+        val capture = prepared.nodes?.takeIf { request.method == ProtocolMethods.UI_GET_TREE }
         fun reject(code: ErrorCode, message: String): T {
             capture?.invalidate()
             perfCtx?.markStatus(PerfRpcStatus.ERROR)
             return onError(RpcErrorResponse(id = request.id, error = RpcError(code = code, message = message)))
         }
 
-        val dot = request.method.indexOf('.')
-        if (dot <= 0 || dot == request.method.lastIndex) {
-            return reject(ErrorCode.UNSUPPORTED, "Invalid method name '${request.method}': expected <module>.<method>")
-        }
-
-        val moduleName = request.method.substring(0, dot)
-        val methodName = request.method.substring(dot + 1)
-        val module = modules[moduleName]
-            ?: return reject(ErrorCode.UNSUPPORTED, "Module '$moduleName' is not registered")
-
-        if (methodName !in module.methods) {
-            return reject(ErrorCode.UNSUPPORTED, "Method '${request.method}' is not declared by module '$moduleName'")
+        val methodError = GeneratedDispatcher.validateMethod(request.method, evalService != null)
+        if (methodError != null) {
+            return reject(ErrorCode.UNSUPPORTED, methodError)
         }
 
         val timeoutMs = request.timeoutMs?.toLong() ?: DEFAULT_TIMEOUT_MS
@@ -249,8 +215,10 @@ class RpcRouter {
 
         return try {
             val result = withTimeout(timeoutMs) {
-                if (prepared === EmptyCoroutineContext) invoke(module, methodName)
-                else withContext(prepared) { invoke(module, methodName) }
+                val job = currentCoroutineContext()[Job]
+                val nodes = prepared.nodes
+                val callerActive: () -> Boolean = { job?.isActive != false && nodes?.active != false }
+                invoke(callerActive, perfCtx, prepared)
             }
             currentCoroutineContext().ensureActive()
             if (result is ByteArray && result.size > ProtocolConstants.MAX_FRAME_BYTES) capture?.invalidate()
@@ -268,18 +236,14 @@ class RpcRouter {
     }
 
     private fun mapError(t: Throwable): RpcError = when (t) {
-        is MobileUseException -> RpcCodec.error(t.code, t.message, t.data)
+        is MobileUseException -> GeneratedWireCodec.error(t.code, t.message, t.data)
         is TimeoutCancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request timed out")
         is CancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request cancelled")
         else -> RpcError(code = ErrorCode.INTERNAL, message = t.message ?: t::class.java.simpleName)
     }
 
-    fun detachAll() {
+    fun close() {
         direct.clear()
-        for (module in modules.values) {
-            module.onDetach()
-        }
-        modules.clear()
     }
 
     companion object {

@@ -1,18 +1,15 @@
-package io.github.mimichunterz.mobileuse.protocol
+package io.github.mimichunterz.mobileuse.transport
 
 import java.math.BigDecimal
 
-/**
- * Zero-dependency JSON AST and RFC 8259 codec used by generated protocol types.
- * Avoids third-party JSON library version conflicts when embedded in host Android apps.
- */
-sealed interface JsonValue
+// Zero-dependency JSON AST and RFC 8259 codec to avoid third-party JSON library conflicts in host apps.
+internal sealed interface JsonValue
 
-data object JsonNull : JsonValue
+internal data object JsonNull : JsonValue
 
-data class JsonBool(val value: Boolean) : JsonValue
+internal data class JsonBool(val value: Boolean) : JsonValue
 
-class JsonNumber private constructor(
+internal class JsonNumber private constructor(
     val raw: String,
     private val numericValue: BigDecimal,
 ) : JsonValue {
@@ -52,17 +49,17 @@ class JsonNumber private constructor(
     }
 }
 
-data class JsonString(val value: String) : JsonValue
+internal data class JsonString(val value: String) : JsonValue
 
-data class JsonArray(val items: List<JsonValue>) : JsonValue
+internal data class JsonArray(val items: List<JsonValue>) : JsonValue
 
-data class JsonObject(val entries: Map<String, JsonValue>) : JsonValue {
+internal data class JsonObject(val entries: Map<String, JsonValue>) : JsonValue {
     fun require(key: String, owner: String): JsonValue {
         return entries[key] ?: throw ProtocolDecodeException("Missing required field '$key' in $owner")
     }
 }
 
-class ProtocolDecodeException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+internal class ProtocolDecodeException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 internal object JsonCodec {
     fun parse(input: String): JsonValue {
@@ -211,7 +208,7 @@ internal object JsonCodec {
         }
 
         private fun parseObject(): JsonObject {
-            index++ // '{'
+            index++
             skipWhitespace()
             val map = LinkedHashMap<String, JsonValue>()
             if (!isAtEnd() && src[index] == '}') {
@@ -244,7 +241,7 @@ internal object JsonCodec {
         }
 
         private fun parseArray(): JsonArray {
-            index++ // '['
+            index++
             skipWhitespace()
             val list = ArrayList<JsonValue>()
             if (!isAtEnd() && src[index] == ']') {
@@ -267,7 +264,7 @@ internal object JsonCodec {
         }
 
         private fun parseString(): String {
-            index++ // opening '"'
+            index++
             val sb = StringBuilder()
             while (!isAtEnd()) {
                 when (val ch = src[index++]) {

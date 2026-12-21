@@ -4,12 +4,12 @@ import android.app.Application
 import android.os.Build
 import android.util.Base64
 import dalvik.system.InMemoryDexClassLoader
-import io.github.mimichunterz.mobileuse.core.EvalRpcModule
+import io.github.mimichunterz.mobileuse.core.EvalRequestContext
+import io.github.mimichunterz.mobileuse.core.EvalService
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.NodeHandle
-import io.github.mimichunterz.mobileuse.core.SessionObjects
 import io.github.mimichunterz.mobileuse.core.currentRequestCheck
 import io.github.mimichunterz.mobileuse.protocol.AndroidEvalParams
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
@@ -22,28 +22,26 @@ import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
 import java.lang.reflect.InvocationTargetException
 import java.nio.ByteBuffer
-import kotlin.coroutines.coroutineContext
 
-internal class EvalModule : EvalRpcModule() {
-    private lateinit var ctx: MobileUseContext
-    private lateinit var capture: UiCapture
-
-    override fun onAttach(context: MobileUseContext) {
-        ctx = context
-        capture = UiCapture(context)
-    }
-
-    override suspend fun evaluate(query: AndroidEvalParams): EvalValue {
+internal class EvalModule(
+    private val ctx: MobileUseContext,
+    private val capture: UiCapture,
+) : EvalService {
+    override suspend fun evaluate(params: AndroidEvalParams, context: EvalRequestContext): EvalValue {
         var started = false
         try {
-            val objects = checkNotNull(coroutineContext[SessionObjects])
-            val target = query.target
+            val objects = context.objects
+            val target = params.target
             if (target is EvalNode && target.localId <= 0) {
                 throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval node")
             }
-            val checkActive = currentRequestCheck()
+            val checkCoroutine = currentRequestCheck()
+            val checkActive: () -> Unit = {
+                checkCoroutine()
+                context.checkActive()
+            }
             checkActive()
-            val loader = loadDex(query.dex, ctx.application.classLoader)
+            val loader = loadDex(params.dex, ctx.application.classLoader)
             val entry = loader.loadClass("io.github.mimichunterz.mobileuse.eval.SnippetKt")
             check(entry.classLoader === loader) { "Host defines the eval entry point" }
             val execute = entry.getMethod("execute", Application::class.java, Any::class.java)
@@ -62,12 +60,25 @@ internal class EvalModule : EvalRpcModule() {
                 EvalUnbound -> null
                 is EvalObject -> objects.resolve(target.handle)
                     ?: throw MobileUseException(ErrorCode.STALE_REF, "Object collected or session changed")
-                is EvalNode -> return when (query.thread) {
-                    EvalThread.MAIN -> capture.withTarget(target.localId, forEval = true) { run(instance(it)) }
-                    EvalThread.WORKER -> run(capture.withTarget(target.localId, forEval = true, operation = ::instance))
+                is EvalNode -> return when (params.thread) {
+                    EvalThread.MAIN -> capture.withTarget(
+                        target.localId,
+                        forEval = true,
+                        registry = context.registry,
+                        callerActive = context.isActive,
+                    ) { run(instance(it)) }
+                    EvalThread.WORKER -> run(
+                        capture.withTarget(
+                            target.localId,
+                            forEval = true,
+                            registry = context.registry,
+                            callerActive = context.isActive,
+                            operation = ::instance,
+                        ),
+                    )
                 }
             }
-            return when (query.thread) {
+            return when (params.thread) {
                 EvalThread.MAIN -> MainThread.run { run(self) }
                 EvalThread.WORKER -> run(self)
             }

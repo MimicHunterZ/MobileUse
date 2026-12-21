@@ -26,10 +26,16 @@ internal data class NodeKey(
     var evalHandle: WeakEvalHandle? = null
 }
 
-internal class NodeBindings(val keys: Map<Int, NodeKey>, val maxId: Int)
+class NodeBindings internal constructor(
+    internal val keys: Map<Int, NodeKey>,
+    internal val maxId: Int,
+) {
+    companion object {
+        val EMPTY: NodeBindings = NodeBindings(emptyMap(), 0)
+    }
+}
 
-class NodeRegistry internal constructor(previous: NodeBindings) {
-    constructor() : this(NodeBindings(emptyMap(), 0))
+class NodeRegistry(previous: NodeBindings = NodeBindings.EMPTY) {
 
     private val previousMax = previous.maxId
     private val keys = HashMap<Int, NodeKey>()
@@ -49,7 +55,7 @@ class NodeRegistry internal constructor(previous: NodeBindings) {
     }
 
     // Capture-specific handles may own a framework source table and stay out of bindings.
-    internal fun bindings() = NodeBindings(keys.toMap(), maxIssuedId)
+    fun bindings(): NodeBindings = NodeBindings(keys.toMap(), maxIssuedId)
 
     val currentSize: Int get() = currentRoots.size + handles.size
 

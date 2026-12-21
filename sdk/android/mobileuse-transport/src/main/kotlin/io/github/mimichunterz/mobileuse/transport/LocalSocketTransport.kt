@@ -1,23 +1,18 @@
-package io.github.mimichunterz.mobileuse.core
+package io.github.mimichunterz.mobileuse.transport
 
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.os.Process
 import android.util.Log
+import io.github.mimichunterz.mobileuse.core.PerfRpcStatus
+import io.github.mimichunterz.mobileuse.core.PerformanceConfig
+import io.github.mimichunterz.mobileuse.core.PerformanceContext
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.PongParams
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
-import io.github.mimichunterz.mobileuse.protocol.RpcCancel
-import io.github.mimichunterz.mobileuse.protocol.RpcCodec
-import io.github.mimichunterz.mobileuse.protocol.RpcError
-import io.github.mimichunterz.mobileuse.protocol.RpcErrorResponse
-import io.github.mimichunterz.mobileuse.protocol.RpcEvent
-import io.github.mimichunterz.mobileuse.protocol.RpcMessage
-import io.github.mimichunterz.mobileuse.protocol.RpcRequest
 import io.github.mimichunterz.mobileuse.protocol.SessionForegroundParams
 import io.github.mimichunterz.mobileuse.protocol.SessionHelloParams
-import io.github.mimichunterz.mobileuse.protocol.asEvent
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -27,13 +22,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.StateFlow
 
-/**
- * Listens on Android abstract socket `mobileuse_<pid>`, enforces peer uid == shell(2000) or root(0),
- * maintains a single active session (preempting stale connections), and speaks 4-byte BE JSON frames.
- *
- * Single-use: once [stop] is called the instance cannot be restarted; [MobileUseCore] builds a new one per start.
- */
-class LocalSocketTransport(
+// Single-use abstract socket transport: once stopped, a new instance is created per start.
+internal class LocalSocketTransport(
     private val router: RpcRouter,
     private val foreground: StateFlow<Boolean>,
     private val helloSupplier: (Boolean) -> SessionHelloParams,
@@ -124,10 +114,9 @@ class LocalSocketTransport(
                 val output = DataOutputStream(socket.outputStream)
                 out = output
 
-                // Immediately send session.hello upon connect
                 val hello = helloSupplier(foreground.value)
                 announcedForeground = hello.foreground
-                sendMessage(hello.asEvent())
+                sendMessage(GeneratedWireCodec.asEvent(hello))
 
                 while (!closed.get() && running.get()) {
                     val length = input.readInt()
@@ -139,7 +128,7 @@ class LocalSocketTransport(
                     input.readFully(payload)
                     val perfEnabled = PerformanceConfig.isEnabled()
                     val receivedAtNs = if (perfEnabled) System.nanoTime() else 0L
-                    val message = RpcCodec.decode(payload)
+                    val message = GeneratedWireCodec.decodeMessage(payload)
                     val perfCtx = if (perfEnabled && message is RpcRequest) {
                         val frameDecodeNs = (System.nanoTime() - receivedAtNs).coerceAtLeast(0L)
                         PerformanceContext(message.id, receivedAtNs, frameDecodeNs)
@@ -147,7 +136,6 @@ class LocalSocketTransport(
                     handleMessage(message, perfCtx)
                 }
             } catch (_: EOFException) {
-                // Normal disconnect
             } catch (e: IOException) {
                 if (!closed.get()) {
                     Log.d(TAG, "Session I/O ended: ${e.message}")
@@ -180,37 +168,33 @@ class LocalSocketTransport(
                 }
                 is RpcEvent -> {
                     when (message.method) {
-                        // Heartbeat is one-way: mused pings, the SDK only answers. A dead peer
-                        // surfaces as EOF / IOException on the blocking read, so no SDK-side ping.
+                        // Heartbeat is one-way: mused pings, the SDK only answers.
                         ProtocolMethods.PING -> {
-                            val ping = RpcCodec.ping(message)
-                            sendMessage(PongParams(ts = ping.ts).asEvent())
+                            val ping = GeneratedWireCodec.decodePingParams(message)
+                            sendMessage(GeneratedWireCodec.asEvent(PongParams(ts = ping.ts)))
                         }
                         ProtocolMethods.SESSION_WELCOME -> {
                             if (welcomed) return
                             welcomed = true
                             session.observeForeground(foreground) { active ->
                                 if (active == announcedForeground) return@observeForeground
-                                val params = SessionForegroundParams(active)
-                                sendMessage(params.asEvent())
+                                sendMessage(GeneratedWireCodec.asEvent(SessionForegroundParams(active)))
                                 announcedForeground = active
                             }
                             Log.i(TAG, "Session established with mused")
                         }
                         ProtocolMethods.SESSION_REJECT -> {
-                            val reject = RpcCodec.rejection(message)
+                            val reject = GeneratedWireCodec.decodeSessionRejectParams(message)
                             Log.e(TAG, "Session rejected by mused: ${reject.code.wireValue} ${reject.message}")
                             close()
                         }
                     }
                 }
-                else -> {
-                    // Responses to SDK-initiated requests (unused in M1)
-                }
+                else -> Unit
             }
         }
 
-        /** Sends a response; an oversized one is replaced by an INTERNAL error so mused never waits for a dropped frame. */
+        // Oversized responses are replaced by an INTERNAL error so mused never waits for a dropped frame.
         private fun sendResponseBytes(
             requestId: String,
             bytes: ByteArray,
@@ -224,7 +208,7 @@ class LocalSocketTransport(
                 }
                 perfCtx?.markStatus(PerfRpcStatus.ERROR)
                 Log.e(TAG, "Response to $requestId exceeds MAX_FRAME_BYTES: ${bytes.size}")
-                val errorBytes = RpcCodec.encode(
+                val errorBytes = GeneratedWireCodec.encodeMessage(
                     RpcErrorResponse(
                         id = requestId,
                         error = RpcError(
@@ -254,7 +238,7 @@ class LocalSocketTransport(
         }
 
         fun sendMessage(message: RpcMessage) {
-            val bytes = RpcCodec.encode(message)
+            val bytes = GeneratedWireCodec.encodeMessage(message)
             if (bytes.size > ProtocolConstants.MAX_FRAME_BYTES) {
                 Log.e(TAG, "Dropping outgoing frame exceeding MAX_FRAME_BYTES: ${bytes.size}")
                 return
@@ -290,7 +274,7 @@ class LocalSocketTransport(
 
     private companion object {
         private const val TAG = "MobileUseTransport"
-        /** Emulators and userdebug builds run adbd as root, so `adb forward` connects with uid 0. */
+        // Emulators and userdebug builds run adbd as root, so `adb forward` connects with uid 0.
         private const val UID_ROOT = 0
         private const val UID_SHELL = 2000
     }

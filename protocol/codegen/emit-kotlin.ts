@@ -3,9 +3,12 @@ import type {
   EvalDataPlan,
   FieldPlan,
   FieldType,
+  FlutterPayloadPlan,
   GenerationPlan,
   ObjectPlan,
+  PlanType,
   ProtocolConstants,
+  RpcModulePlan,
   ShapeUnionPlan,
   StreamPlan,
   StreamValue,
@@ -43,24 +46,11 @@ const KOTLIN_KEYWORDS = new Set([
   "while",
 ]);
 
-const INTERNAL_CONSTRUCTOR_TYPES = new Set([
-  "RpcError",
-  "RpcEvent",
-  "RpcRequest",
-  "RpcSuccessResponse",
-]);
-
-const INTERNAL_FIELDS = new Map<string, ReadonlySet<string>>([
-  ["RpcEvent", new Set(["params"])],
-  ["RpcRequest", new Set(["params"])],
-]);
-
 function kotlinIdent(name: string): string {
   return KOTLIN_KEYWORDS.has(name) ? `\`${name}\`` : name;
 }
 
 function toEnumIdentifier(wireValue: string): string {
-  // Convert camelCase / snake_case / UPPER_SNAKE to UPPER_SNAKE_CASE
   return wireValue
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .replace(/[^a-zA-Z0-9]+/g, "_")
@@ -107,72 +97,7 @@ function kotlinType(type: FieldType, optional: boolean): string {
   return optional ? `${base}?` : base;
 }
 
-function encodeExpr(expr: string, type: FieldType): string {
-  switch (type.kind) {
-    case "string":
-      return `JsonString(${expr})`;
-    case "boolean":
-      return `JsonBool(${expr})`;
-    case "int":
-      return `JsonNumber.of(${expr})`;
-    case "int64":
-      return `JsonNumber.of(${expr})`;
-    case "double":
-      return `JsonNumber.of(${expr})`;
-    case "jsonValue":
-      return expr;
-    case "jsonObject":
-      return `JsonObject(${expr})`;
-    case "hostExtensions":
-      return `${expr}.toJson()`;
-    case "evalData":
-      return `${expr}.toJson()`;
-    case "ref":
-      return `${expr}.toJson()`;
-    case "array":
-      return `JsonArray(${expr}.map { item -> ${encodeExpr("item", type.item)} })`;
-  }
-}
-
-function decodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
-  switch (type.kind) {
-    case "string":
-      return `JsonCodec.asString(${expr}, "${fieldLabel}")`;
-    case "boolean":
-      return `JsonCodec.asBoolean(${expr}, "${fieldLabel}")`;
-    case "int":
-      return `JsonCodec.asInt(${expr}, "${fieldLabel}")`;
-    case "int64":
-      return `JsonCodec.asLong(${expr}, "${fieldLabel}")`;
-    case "double":
-      return `JsonCodec.asDouble(${expr}, "${fieldLabel}")`;
-    case "jsonValue":
-      return expr;
-    case "jsonObject":
-      return `JsonCodec.asObject(${expr}, "${fieldLabel}").entries`;
-    case "hostExtensions":
-      return `HostExtensions.fromJson(${expr})`;
-    case "evalData":
-      return `EvalData.fromJson(${expr})`;
-    case "ref":
-      return `${type.name}.fromJson(${expr})`;
-    case "array":
-      return `JsonCodec.asArray(${expr}, "${fieldLabel}").items.map { item -> ${decodeExpr("item", type.item, `${fieldLabel}[]`)} }`;
-  }
-}
-
-export function emitKotlin(
-  {
-    types: defs,
-    streamable,
-    rpcSuccessEnvelope,
-    flutterPayload,
-    hostExtensions,
-    evalData,
-  }: GenerationPlan,
-  constants: ProtocolConstants,
-): string {
-  // Track which sealed interfaces each object or union implements
+function computeSuperInterfaces(defs: readonly PlanType[]): Map<string, string[]> {
   const superInterfaces = new Map<string, string[]>();
   const addSuper = (child: string, parent: string) => {
     const list = superInterfaces.get(child) ?? [];
@@ -183,18 +108,11 @@ export function emitKotlin(
   };
 
   for (const def of defs) {
-    if (def.kind === "discriminatedUnion") {
-      for (const v of def.variants) {
-        addSuper(v.memberName, def.name);
-      }
-    } else if (def.kind === "shapeUnion") {
-      for (const v of def.variants) {
-        addSuper(v.memberName, def.name);
-      }
+    if (def.kind === "discriminatedUnion" || def.kind === "shapeUnion") {
+      for (const v of def.variants) addSuper(v.memberName, def.name);
     }
   }
 
-  // If all members of union A are also members of union B, let A extend B and drop duplicate B on members
   const unionMembers = new Map<string, Set<string>>();
   for (const def of defs) {
     if (def.kind === "shapeUnion") {
@@ -219,6 +137,31 @@ export function emitKotlin(
     }
   }
 
+  return superInterfaces;
+}
+
+function kotlinStringLiteral(text: string): string {
+  return JSON.stringify(text).replace(/\$/g, "\\$");
+}
+
+function isAscii(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) >= 0x80) return false;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// 1. mobileuse-protocol: Pure DTOs, constants, HostExtensions, EvalData
+// ---------------------------------------------------------------------------
+
+export function emitKotlinProtocol(
+  { types: defs, rpcEnvelopeTypes, hostExtensions, evalData }: GenerationPlan,
+  constants: ProtocolConstants,
+): string {
+  const dtoDefs = defs.filter((def) => !rpcEnvelopeTypes.has(def.name));
+  const superInterfaces = computeSuperInterfaces(dtoDefs);
+
   const lines: string[] = [
     "// DO NOT EDIT — generated by protocol/codegen/generate.ts from protocol/schema",
     '@file:Suppress("UNUSED", "REDUNDANT_VISIBILITY_MODIFIER")',
@@ -242,113 +185,22 @@ export function emitKotlin(
   ];
 
   if (hostExtensions) {
-    lines.push(...emitHostExtensions(streamable.has("RawNode")), "");
+    lines.push(...emitPureHostExtensions(), "");
   }
 
   if (evalData) {
-    lines.push(...emitEvalData(evalData, streamable.has("EvalValue")), "");
+    lines.push(...emitPureEvalData(evalData), "");
   }
 
-  for (const def of defs) {
-    switch (def.kind) {
-      case "stringEnum":
-        lines.push(...emitStringEnum(def), "");
-        break;
-      case "object":
-        lines.push(...emitObject(def, superInterfaces.get(def.name) ?? []), "");
-        break;
-      case "discriminatedUnion":
-        lines.push(
-          ...emitDiscriminatedUnion(def, superInterfaces.get(def.name) ?? [], streamable),
-          "",
-        );
-        break;
-      case "shapeUnion":
-        lines.push(...emitShapeUnion(def, superInterfaces.get(def.name) ?? []), "");
-        break;
-    }
-  }
-
-  for (const name of constants.responses) {
-    lines.push(
-      `public fun ${name}.asResponse(id: String): RpcSuccessResponse = RpcSuccessResponse(id, toJson())`,
-      "",
-    );
-  }
-
-  for (const { method, params } of constants.events) {
-    lines.push(
-      `public fun ${params}.asEvent(): RpcEvent = RpcEvent(ProtocolMethods.${method}, toJson().entries)`,
-      "",
-    );
-  }
-
-  if (flutterPayload) {
-    const { fields, node } = flutterPayload;
-    const nested = node.filter((f) => f.name !== "parentId");
-    lines.push(
-      "public class FlutterSnapshotPayload private constructor(",
-      ...fields.map(
-        (f) =>
-          `    public val ${f.name}: ${f.name === "nodes" ? "List<RawNode>" : kotlinType(f.type, f.optional)},`,
-      ),
-      ") {",
-      "    public companion object {",
-      `        public const val CHANNEL = "${constants.flutter.channel}"`,
-      `        public const val METHOD = "${constants.flutter.snapshot}"`,
-      `        public const val READY = "${constants.flutter.ready}"`,
-      `        private val nodeKeys = setOf(${nested.map((f) => JSON.stringify(f.name)).join(", ")})`,
-      "",
-      "        public fun decode(json: String, checkActive: () -> Unit): FlutterSnapshotPayload {",
-      '            val obj = JsonCodec.asObject(JsonCodec.parse(json), "FlutterSnapshot")',
-      ...fields.flatMap((f) => [
-        "            checkActive()",
-        `            val ${f.name} = ${emitFieldDecode("FlutterSnapshot", f, "decodeNode")}`,
-      ]),
-      `            return FlutterSnapshotPayload(${fields.map((f) => f.name).join(", ")})`,
-      "        }",
-      "",
-      "        private fun decodeNode(value: JsonValue): RawNode {",
-      '            val obj = JsonCodec.asObject(value, "FlutterSnapshotNode")',
-      '            if (!nodeKeys.containsAll(obj.entries.keys)) throw ProtocolDecodeException("Invalid Flutter node field")',
-      "            return RawNode(",
-      ...nested.map(
-        (f) =>
-          `                ${f.name} = ${emitFieldDecode("FlutterSnapshotNode", f, "decodeNode")},`,
-      ),
-      "            )",
-      "        }",
-      "    }",
-      "}",
-      "",
-    );
-  }
-
-  if (rpcSuccessEnvelope) {
-    lines.push(
-      "internal fun encodeRpcSuccessResponse(",
-      "    id: String,",
-      "    capacity: Int = 65536,",
-      "    checkCancelled: (() -> Unit)? = null,",
-      "    result: UiGetTreeResult,",
-      "): ByteArray {",
-      "    val writer = JsonStreamWriter(capacity, checkCancelled)",
-      `    writer.raw(${JSON.stringify(`{"${rpcSuccessEnvelope.idField}":`)})`,
-      "    writer.string(id)",
-      `    writer.raw(${JSON.stringify(`,"${rpcSuccessEnvelope.resultField}":`)})`,
-      "    result.writeJson(writer)",
-      "    writer.byte(0x7D)",
-      "    return writer.toByteArray()",
-      "}",
-      "",
-    );
+  for (const def of dtoDefs) {
+    lines.push(...emitKotlinModelDef(def, superInterfaces.get(def.name) ?? [], "public"), "");
   }
 
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
-function emitHostExtensions(streamable: boolean): string[] {
-  const lines: string[] = [
+function emitPureHostExtensions(): string[] {
+  return [
     "public sealed interface ExtValue {",
     "    public data object Null : ExtValue",
     "    public data class Bool(public val value: Boolean) : ExtValue",
@@ -361,80 +213,7 @@ function emitHostExtensions(streamable: boolean): string[] {
     "    public data class String(public val value: kotlin.String) : ExtValue",
     "    public data class Array(public val items: List<ExtValue>) : ExtValue",
     "    public data class Object(public val entries: Map<kotlin.String, ExtValue>) : ExtValue",
-    "",
-    "    public companion object {",
-    "        internal fun fromJson(value: JsonValue): ExtValue = DeepRecursiveFunction<JsonValue, ExtValue> { node ->",
-    "            when (node) {",
-    "                JsonNull -> Null",
-    "                is JsonBool -> Bool(node.value)",
-    "                is JsonNumber -> {",
-    "                    if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {",
-    "                        try {",
-    "                            Int(node.toLong())",
-    "                        } catch (_: ArithmeticException) {",
-    "                            Double(node.toDouble())",
-    "                        }",
-    "                    } else {",
-    "                        Double(node.toDouble())",
-    "                    }",
-    "                }",
-    "                is JsonString -> String(node.value)",
-    "                is JsonArray -> Array(node.items.map { callRecursive(it) })",
-    "                is JsonObject -> Object(node.entries.mapValues { (_, v) -> callRecursive(v) })",
-    "            }",
-    "        }(value)",
-    "    }",
     "}",
-    "",
-    "internal fun ExtValue.toJson(): JsonValue = DeepRecursiveFunction<ExtValue, JsonValue> { node ->",
-    "    when (node) {",
-    "        ExtValue.Null -> JsonNull",
-    "        is ExtValue.Bool -> JsonBool(node.value)",
-    "        is ExtValue.Int -> JsonNumber.of(node.value)",
-    "        is ExtValue.Double -> JsonNumber.of(node.value)",
-    "        is ExtValue.String -> JsonString(node.value)",
-    "        is ExtValue.Array -> JsonArray(node.items.map { callRecursive(it) })",
-    "        is ExtValue.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })",
-    "    }",
-    "}(this)",
-  ];
-  if (streamable) {
-    lines.push(
-      "",
-      "internal fun ExtValue.writeJson(writer: JsonStreamWriter) {",
-      "    DeepRecursiveFunction<ExtValue, Unit> { node ->",
-      "        when (node) {",
-      '            ExtValue.Null -> writer.raw("null")',
-      "            is ExtValue.Bool -> writer.bool(node.value)",
-      "            is ExtValue.Int -> writer.long(node.value)",
-      "            is ExtValue.Double -> writer.double(node.value)",
-      "            is ExtValue.String -> writer.string(node.value)",
-      "            is ExtValue.Array -> {",
-      "                writer.byte(0x5B)",
-      "                for (i in node.items.indices) {",
-      "                    if (i > 0) writer.byte(0x2C)",
-      "                    callRecursive(node.items[i])",
-      "                }",
-      "                writer.byte(0x5D)",
-      "            }",
-      "            is ExtValue.Object -> {",
-      "                writer.byte(0x7B)",
-      "                var first = true",
-      "                for ((k, v) in node.entries) {",
-      "                    if (!first) writer.byte(0x2C)",
-      "                    first = false",
-      "                    writer.string(k)",
-      "                    writer.byte(0x3A)",
-      "                    callRecursive(v)",
-      "                }",
-      "                writer.byte(0x7D)",
-      "            }",
-      "        }",
-      "    }(this)",
-      "}",
-    );
-  }
-  lines.push(
     "",
     "public class HostExtensions private constructor(",
     "    public val entries: Map<String, ExtValue>,",
@@ -447,27 +226,6 @@ function emitHostExtensions(streamable: boolean): string[] {
     "    override fun hashCode(): Int = entries.hashCode()",
     "",
     '    override fun toString(): String = "HostExtensions($entries)"',
-    "",
-    "    internal fun toJson(): JsonObject = JsonObject(entries.mapValues { (_, v) -> v.toJson() })",
-  );
-  if (streamable) {
-    lines.push(
-      "",
-      "    internal fun writeJson(writer: JsonStreamWriter) {",
-      "        writer.byte(0x7B)",
-      "        var first = true",
-      "        for ((k, v) in entries) {",
-      "            if (!first) writer.byte(0x2C)",
-      "            first = false",
-      "            writer.string(k)",
-      "            writer.byte(0x3A)",
-      "            v.writeJson(writer)",
-      "        }",
-      "        writer.byte(0x7D)",
-      "    }",
-    );
-  }
-  lines.push(
     "",
     "    public class Builder {",
     "        private val map = LinkedHashMap<String, ExtValue>()",
@@ -513,22 +271,12 @@ function emitHostExtensions(streamable: boolean): string[] {
     "",
     "        public fun buildOrNull(block: Builder.() -> Unit): HostExtensions? =",
     "            Builder().apply(block).buildOrNull()",
-    "",
-    "        internal fun fromJson(value: JsonValue): HostExtensions {",
-    '            val obj = JsonCodec.asObject(value, "HostExtensions")',
-    "            return HostExtensions(",
-    "                java.util.Collections.unmodifiableMap(",
-    "                    obj.entries.mapValuesTo(LinkedHashMap(obj.entries.size)) { (_, v) -> ExtValue.fromJson(v) },",
-    "                ),",
-    "            )",
-    "        }",
     "    }",
     "}",
-  );
-  return lines;
+  ];
 }
 
-function emitEvalData(plan: EvalDataPlan, streamable: boolean): string[] {
+function emitPureEvalData(plan: EvalDataPlan): string[] {
   const lines: string[] = [
     "public sealed interface EvalData {",
     "    public data object Null : EvalData",
@@ -549,135 +297,556 @@ function emitEvalData(plan: EvalDataPlan, streamable: boolean): string[] {
   if (plan.summaryType) {
     lines.push(`    public data class Summary(public val value: ${plan.summaryType}) : EvalData`);
   }
-  lines.push(
-    "",
-    "    public companion object {",
-    "        internal fun fromJson(value: JsonValue): EvalData = DeepRecursiveFunction<JsonValue, EvalData> { node ->",
-    "            when (node) {",
-    "                JsonNull -> Null",
-    "                is JsonBool -> Bool(node.value)",
-    "                is JsonNumber -> {",
-    "                    if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {",
-    "                        try {",
-    "                            Int(node.toLong())",
-    "                        } catch (_: ArithmeticException) {",
-    "                            Double(node.toDouble())",
-    "                        }",
-    "                    } else {",
-    "                        Double(node.toDouble())",
-    "                    }",
-    "                }",
-    "                is JsonString -> String(node.value)",
-    "                is JsonArray -> Array(node.items.map { callRecursive(it) })",
-    "                is JsonObject -> Object(node.entries.mapValues { (_, v) -> callRecursive(v) })",
-    "            }",
-    "        }(value)",
-    "    }",
-    "}",
-    "",
-    "internal fun EvalData.toJson(): JsonValue = DeepRecursiveFunction<EvalData, JsonValue> { node ->",
-    "    when (node) {",
-    "        EvalData.Null -> JsonNull",
-    "        is EvalData.Bool -> JsonBool(node.value)",
-    "        is EvalData.Int -> JsonNumber.of(node.value)",
-    "        is EvalData.Double -> JsonNumber.of(node.value)",
-    "        is EvalData.String -> JsonString(node.value)",
-    "        is EvalData.Array -> JsonArray(node.items.map { callRecursive(it) })",
-    "        is EvalData.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })",
-  );
-  if (plan.handleType) {
-    lines.push("        is EvalData.Handle -> node.value.toJson()");
-  }
-  if (plan.summaryType) {
-    lines.push("        is EvalData.Summary -> node.value.toJson()");
-  }
-  lines.push("    }", "}(this)");
-  if (streamable) {
-    lines.push(
-      "",
-      "internal fun EvalData.writeJson(writer: JsonStreamWriter) {",
-      "    DeepRecursiveFunction<EvalData, Unit> { node ->",
-      "        when (node) {",
-      '            EvalData.Null -> writer.raw("null")',
-      "            is EvalData.Bool -> writer.bool(node.value)",
-      "            is EvalData.Int -> writer.long(node.value)",
-      "            is EvalData.Double -> writer.double(node.value)",
-      "            is EvalData.String -> writer.string(node.value)",
-      "            is EvalData.Array -> {",
-      "                writer.byte(0x5B)",
-      "                for (i in node.items.indices) {",
-      "                    if (i > 0) writer.byte(0x2C)",
-      "                    callRecursive(node.items[i])",
-      "                }",
-      "                writer.byte(0x5D)",
-      "            }",
-      "            is EvalData.Object -> {",
-      "                writer.byte(0x7B)",
-      "                var first = true",
-      "                for ((k, v) in node.entries) {",
-      "                    if (!first) writer.byte(0x2C)",
-      "                    first = false",
-      "                    writer.string(k)",
-      "                    writer.byte(0x3A)",
-      "                    callRecursive(v)",
-      "                }",
-      "                writer.byte(0x7D)",
-      "            }",
-    );
-    if (plan.handleType) {
-      lines.push("            is EvalData.Handle -> node.value.writeJson(writer)");
-    }
-    if (plan.summaryType) {
-      lines.push("            is EvalData.Summary -> node.value.writeJson(writer)");
-    }
-    lines.push("        }", "    }(this)", "}");
-  }
-  return lines;
-}
-
-function emitStringEnum(def: StringEnumDef): string[] {
-  const lines: string[] = [];
-  lines.push(`public enum class ${def.name}(public val wireValue: String) {`);
-  def.values.forEach((v, idx) => {
-    const suffix = idx === def.values.length - 1 ? ";" : ",";
-    lines.push(`    ${toEnumIdentifier(v)}("${v}")${suffix}`);
-  });
-  lines.push("");
-  lines.push("    internal fun toJson(): JsonValue = JsonString(wireValue)");
-  lines.push("");
-  lines.push("    public companion object {");
-  lines.push(`        internal fun fromJson(value: JsonValue): ${def.name} {`);
-  lines.push(`            val raw = JsonCodec.asString(value, "${def.name}")`);
-  lines.push("            return entries.firstOrNull { it.wireValue == raw }");
-  lines.push(`                ?: throw ProtocolDecodeException("Unknown ${def.name}: $raw")`);
-  lines.push("        }");
-  lines.push("    }");
   lines.push("}");
   return lines;
 }
 
-function emitObject(def: ObjectPlan, parents: string[]): string[] {
-  const { nonLiteralFields, literalFields } = def;
+function emitKotlinModelDef(
+  def: PlanType,
+  parents: string[],
+  vis: "public" | "internal",
+): string[] {
   const superClause = parents.length > 0 ? ` : ${parents.join(", ")}` : "";
+  switch (def.kind) {
+    case "stringEnum": {
+      const lines = [`${vis} enum class ${def.name}(${vis} val wireValue: String) {`];
+      def.values.forEach((v, idx) => {
+        const suffix = idx === def.values.length - 1 ? ";" : ",";
+        lines.push(`    ${toEnumIdentifier(v)}("${v}")${suffix}`);
+      });
+      lines.push("}");
+      return lines;
+    }
+    case "discriminatedUnion":
+    case "shapeUnion":
+      return [`${vis} sealed interface ${def.name}${superClause}`];
+    case "object": {
+      const { nonLiteralFields, literalFields } = def;
+      if (nonLiteralFields.length === 0) {
+        const lines = [`${vis} data object ${def.name}${superClause} {`];
+        for (const lf of literalFields) {
+          lines.push(`    ${vis} val ${lf.name}: String get() = "${lf.literalString}"`);
+        }
+        lines.push("}");
+        return lines;
+      }
+      const lines = [`${vis} data class ${def.name}(`];
+      nonLiteralFields.forEach((f, idx) => {
+        const defaultVal = f.optional ? " = null" : "";
+        const comma = idx === nonLiteralFields.length - 1 ? "" : ",";
+        lines.push(
+          `    ${vis} val ${kotlinIdent(f.name)}: ${kotlinType(f.type, f.optional)}${defaultVal}${comma}`,
+        );
+      });
+      if (literalFields.length === 0) {
+        lines.push(`)${superClause}`);
+      } else {
+        lines.push(`)${superClause} {`);
+        for (const lf of literalFields) {
+          lines.push(`    ${vis} val ${kotlinIdent(lf.name)}: String = "${lf.literalString}"`);
+        }
+        lines.push("}");
+      }
+      return lines;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. mobileuse-transport: Internal RPC envelopes, GeneratedWireCodec, GeneratedDispatcher
+// ---------------------------------------------------------------------------
+
+function wireEncodeExpr(expr: string, type: FieldType): string {
+  switch (type.kind) {
+    case "string":
+      return `JsonString(${expr})`;
+    case "boolean":
+      return `JsonBool(${expr})`;
+    case "int":
+    case "int64":
+    case "double":
+      return `JsonNumber.of(${expr})`;
+    case "jsonValue":
+      return expr;
+    case "jsonObject":
+      return `JsonObject(${expr})`;
+    case "hostExtensions":
+      return `encodeHostExtensions(${expr})`;
+    case "evalData":
+      return `encodeEvalData(${expr})`;
+    case "ref":
+      return `encode${type.name}(${expr})`;
+    case "array":
+      return `JsonArray(${expr}.map { item -> ${wireEncodeExpr("item", type.item)} })`;
+  }
+}
+
+function wireDecodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
+  switch (type.kind) {
+    case "string":
+      return `JsonCodec.asString(${expr}, "${fieldLabel}")`;
+    case "boolean":
+      return `JsonCodec.asBoolean(${expr}, "${fieldLabel}")`;
+    case "int":
+      return `JsonCodec.asInt(${expr}, "${fieldLabel}")`;
+    case "int64":
+      return `JsonCodec.asLong(${expr}, "${fieldLabel}")`;
+    case "double":
+      return `JsonCodec.asDouble(${expr}, "${fieldLabel}")`;
+    case "jsonValue":
+      return expr;
+    case "jsonObject":
+      return `JsonCodec.asObject(${expr}, "${fieldLabel}").entries`;
+    case "hostExtensions":
+      return `decodeHostExtensions(${expr})`;
+    case "evalData":
+      return `decodeEvalData(${expr})`;
+    case "ref":
+      return `decode${type.name}(${expr})`;
+    case "array":
+      return `JsonCodec.asArray(${expr}, "${fieldLabel}").items.map { item -> ${wireDecodeExpr("item", type.item, `${fieldLabel}[]`)} }`;
+  }
+}
+
+function emitWireFieldDecode(owner: string, f: FieldPlan): string {
+  const label = `${owner}.${f.name}`;
+  if (f.optional) {
+    if (f.nullable) {
+      return `obj.entries["${f.name}"]?.takeUnless { it is JsonNull }?.let { ${wireDecodeExpr("it", f.type, label)} }`;
+    }
+    return `obj.entries["${f.name}"]?.let { ${wireDecodeExpr("it", f.type, label)} }`;
+  }
+  return wireDecodeExpr(`obj.require("${f.name}", "${owner}")`, f.type, label);
+}
+
+export function emitKotlinTransport(
+  {
+    types: defs,
+    rpcEnvelopeTypes,
+    streamable,
+    rpcSuccessEnvelope,
+    rpcModules,
+    hostExtensions,
+    evalData,
+  }: GenerationPlan,
+  constants: ProtocolConstants,
+): string {
+  const byName = new Map(defs.map((d) => [d.name, d]));
+  const envelopeDefs = defs.filter((def) => rpcEnvelopeTypes.has(def.name));
+  const envelopeSupers = computeSuperInterfaces(envelopeDefs);
+
+  const lines: string[] = [
+    "// DO NOT EDIT — generated by protocol/codegen/generate.ts from protocol/schema",
+    '@file:Suppress("UNUSED", "REDUNDANT_VISIBILITY_MODIFIER")',
+    "",
+    "package io.github.mimichunterz.mobileuse.transport",
+    "",
+  ];
+
+  if (rpcModules.length > 0) {
+    lines.push(
+      "import io.github.mimichunterz.mobileuse.core.EvalRequestContext",
+      "import io.github.mimichunterz.mobileuse.core.EvalService",
+      "import io.github.mimichunterz.mobileuse.core.MobileUseException",
+      "import io.github.mimichunterz.mobileuse.core.PerformanceContext",
+      "import io.github.mimichunterz.mobileuse.core.RequestContext",
+      "import io.github.mimichunterz.mobileuse.core.UiService",
+      "import io.github.mimichunterz.mobileuse.core.ensureRequestActive",
+    );
+  }
+  lines.push("import io.github.mimichunterz.mobileuse.protocol.*", "");
+
+  for (const def of envelopeDefs) {
+    lines.push(...emitKotlinModelDef(def, envelopeSupers.get(def.name) ?? [], "internal"), "");
+  }
+
+  lines.push("internal object GeneratedWireCodec {");
+
+  if (hostExtensions) {
+    lines.push(...emitTransportHostExtensionsCodec(streamable.has("RawNode")), "");
+  }
+
+  if (evalData) {
+    lines.push(...emitTransportEvalDataCodec(evalData, streamable.has("EvalValue")), "");
+  }
+
+  for (const def of defs) {
+    switch (def.kind) {
+      case "stringEnum":
+        lines.push(...emitWireStringEnumCodec(def), "");
+        break;
+      case "object":
+        lines.push(...emitWireObjectCodec(def), "");
+        break;
+      case "discriminatedUnion":
+        lines.push(...emitWireDiscriminatedUnionCodec(def, streamable.has(def.name)), "");
+        break;
+      case "shapeUnion":
+        lines.push(...emitWireShapeUnionCodec(def), "");
+        break;
+    }
+  }
+
+  if (byName.has("RpcMessage")) {
+    lines.push(
+      "    internal fun decodeMessage(bytes: ByteArray): RpcMessage =",
+      "        decodeRpcMessage(JsonCodec.parse(bytes.decodeToString()))",
+      "",
+      "    internal fun encodeMessage(message: RpcMessage): ByteArray =",
+      "        JsonCodec.stringify(encodeRpcMessage(message)).encodeToByteArray()",
+      "",
+    );
+  }
+
+  if (byName.has("RpcError") && byName.has("EvalErrorData")) {
+    lines.push(
+      "    internal fun error(code: ErrorCode, message: String, data: EvalErrorData? = null): RpcError =",
+      "        RpcError(code = code, message = message, data = data?.let(::encodeEvalErrorData)?.entries)",
+      "",
+    );
+  }
+
+  if (byName.has("RpcEvent") && byName.has("PingParams")) {
+    lines.push(
+      "    internal fun decodePingParams(event: RpcEvent): PingParams =",
+      "        decodePingParams(JsonObject(event.params.orEmpty()))",
+      "",
+    );
+  }
+
+  if (byName.has("RpcEvent") && byName.has("SessionRejectParams")) {
+    lines.push(
+      "    internal fun decodeSessionRejectParams(event: RpcEvent): SessionRejectParams =",
+      "        decodeSessionRejectParams(JsonObject(event.params.orEmpty()))",
+      "",
+    );
+  }
+
+  if (byName.has("UiGetTreeParams")) {
+    lines.push(
+      "    internal fun decodeUiGetTreeParams(params: Map<String, JsonValue>?): UiGetTreeParams {",
+      "        val entries = params.orEmpty()",
+      "        val query = decodeUiGetTreeParams(JsonObject(entries))",
+      "        val targets = query.targetIds",
+      "        if (entries.keys != encodeUiGetTreeParams(query).entries.keys ||",
+      "            (targets != null && (targets.isEmpty() || targets.any { it <= 0 }))",
+      "        ) {",
+      '            throw ProtocolDecodeException("Invalid tree request")',
+      "        }",
+      "        return query",
+      "    }",
+      "",
+    );
+  }
+
+  if (byName.has("UiLocateParams")) {
+    lines.push(
+      "    internal fun decodeUiLocateParams(params: Map<String, JsonValue>?): UiLocateParams {",
+      "        val entries = params.orEmpty()",
+      "        val query = decodeUiLocateParams(JsonObject(entries))",
+      "        if (query.localId <= 0 || entries.keys != encodeUiLocateParams(query).entries.keys) {",
+      '            throw ProtocolDecodeException("Invalid locate request")',
+      "        }",
+      "        return query",
+      "    }",
+      "",
+    );
+  }
+
+  if (byName.has("AndroidEvalParams")) {
+    lines.push(
+      "    internal fun decodeAndroidEvalParams(params: Map<String, JsonValue>?): AndroidEvalParams {",
+      "        val entries = params.orEmpty()",
+      "        val query = decodeAndroidEvalParams(JsonObject(entries))",
+      "        if (encodeAndroidEvalParams(query).entries != entries ||",
+      "            query.dex.isEmpty() || query.dex.any { it.isEmpty() }",
+      "        ) {",
+      '            throw ProtocolDecodeException("Invalid eval request")',
+      "        }",
+      "        return query",
+      "    }",
+      "",
+    );
+  }
+
+  if (byName.has("RpcSuccessResponse")) {
+    for (const name of constants.responses) {
+      if (!byName.has(name)) continue;
+      lines.push(
+        `    internal fun asResponse(value: ${name}, id: String): RpcSuccessResponse =`,
+        `        RpcSuccessResponse(id, encode${name}(value))`,
+        "",
+      );
+    }
+  }
+
+  if (byName.has("RpcEvent")) {
+    for (const { method, params } of constants.events) {
+      if (!byName.has(params)) continue;
+      lines.push(
+        `    internal fun asEvent(value: ${params}): RpcEvent =`,
+        `        RpcEvent(ProtocolMethods.${method}, encode${params}(value).entries)`,
+        "",
+      );
+    }
+  }
+
+  if (rpcSuccessEnvelope && byName.has("UiGetTreeResult") && streamable.has("UiGetTreeResult")) {
+    lines.push(
+      "    internal fun encodeRpcSuccessResponse(",
+      "        id: String,",
+      "        result: UiGetTreeResult,",
+      "        capacity: Int = 65536,",
+      "        checkCancelled: (() -> Unit)? = null,",
+      "    ): ByteArray {",
+      "        val writer = JsonStreamWriter(capacity, checkCancelled)",
+      `        writer.raw(${JSON.stringify(`{"${rpcSuccessEnvelope.idField}":`)})`,
+      "        writer.string(id)",
+      `        writer.raw(${JSON.stringify(`,"${rpcSuccessEnvelope.resultField}":`)})`,
+      "        writeUiGetTreeResult(result, writer)",
+      "        writer.byte(0x7D)",
+      "        return writer.toByteArray()",
+      "    }",
+      "",
+    );
+  }
+
+  lines.push("}");
+
+  if (rpcModules.length > 0) {
+    lines.push("", ...emitKotlinDispatcher(rpcModules));
+  }
+
+  return `${lines.join("\n").trimEnd()}\n`;
+}
+
+function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
+  const lines: string[] = [
+    "    internal fun decodeExtValue(value: JsonValue): ExtValue = DeepRecursiveFunction<JsonValue, ExtValue> { node ->",
+    "        when (node) {",
+    "            JsonNull -> ExtValue.Null",
+    "            is JsonBool -> ExtValue.Bool(node.value)",
+    "            is JsonNumber -> {",
+    "                if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {",
+    "                    try {",
+    "                        ExtValue.Int(node.toLong())",
+    "                    } catch (_: ArithmeticException) {",
+    "                        ExtValue.Double(node.toDouble())",
+    "                    }",
+    "                } else {",
+    "                    ExtValue.Double(node.toDouble())",
+    "                }",
+    "            }",
+    "            is JsonString -> ExtValue.String(node.value)",
+    "            is JsonArray -> ExtValue.Array(node.items.map { callRecursive(it) })",
+    "            is JsonObject -> ExtValue.Object(node.entries.mapValues { (_, v) -> callRecursive(v) })",
+    "        }",
+    "    }(value)",
+    "",
+    "    internal fun encodeExtValue(value: ExtValue): JsonValue = DeepRecursiveFunction<ExtValue, JsonValue> { node ->",
+    "        when (node) {",
+    "            ExtValue.Null -> JsonNull",
+    "            is ExtValue.Bool -> JsonBool(node.value)",
+    "            is ExtValue.Int -> JsonNumber.of(node.value)",
+    "            is ExtValue.Double -> JsonNumber.of(node.value)",
+    "            is ExtValue.String -> JsonString(node.value)",
+    "            is ExtValue.Array -> JsonArray(node.items.map { callRecursive(it) })",
+    "            is ExtValue.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })",
+    "        }",
+    "    }(value)",
+    "",
+    "    internal fun decodeHostExtensions(value: JsonValue): HostExtensions {",
+    '        val obj = JsonCodec.asObject(value, "HostExtensions")',
+    "        return HostExtensions.build {",
+    "            for ((k, v) in obj.entries) {",
+    "                put(k, decodeExtValue(v))",
+    "            }",
+    "        }",
+    "    }",
+    "",
+    "    internal fun encodeHostExtensions(value: HostExtensions): JsonObject =",
+    "        JsonObject(value.entries.mapValues { (_, v) -> encodeExtValue(v) })",
+  ];
+  if (streamable) {
+    lines.push(
+      "",
+      "    internal fun writeExtValue(value: ExtValue, writer: JsonStreamWriter) {",
+      "        DeepRecursiveFunction<ExtValue, Unit> { node ->",
+      "            when (node) {",
+      '                ExtValue.Null -> writer.raw("null")',
+      "                is ExtValue.Bool -> writer.bool(node.value)",
+      "                is ExtValue.Int -> writer.long(node.value)",
+      "                is ExtValue.Double -> writer.double(node.value)",
+      "                is ExtValue.String -> writer.string(node.value)",
+      "                is ExtValue.Array -> {",
+      "                    writer.byte(0x5B)",
+      "                    for (i in node.items.indices) {",
+      "                        if (i > 0) writer.byte(0x2C)",
+      "                        callRecursive(node.items[i])",
+      "                    }",
+      "                    writer.byte(0x5D)",
+      "                }",
+      "                is ExtValue.Object -> {",
+      "                    writer.byte(0x7B)",
+      "                    var first = true",
+      "                    for ((k, v) in node.entries) {",
+      "                        if (!first) writer.byte(0x2C)",
+      "                        first = false",
+      "                        writer.string(k)",
+      "                        writer.byte(0x3A)",
+      "                        callRecursive(v)",
+      "                    }",
+      "                    writer.byte(0x7D)",
+      "                }",
+      "            }",
+      "        }(value)",
+      "    }",
+      "",
+      "    internal fun writeHostExtensions(value: HostExtensions, writer: JsonStreamWriter) {",
+      "        writer.byte(0x7B)",
+      "        var first = true",
+      "        for ((k, v) in value.entries) {",
+      "            if (!first) writer.byte(0x2C)",
+      "            first = false",
+      "            writer.string(k)",
+      "            writer.byte(0x3A)",
+      "            writeExtValue(v, writer)",
+      "        }",
+      "        writer.byte(0x7D)",
+      "    }",
+    );
+  }
+  return lines;
+}
+
+function emitTransportEvalDataCodec(plan: EvalDataPlan, streamable: boolean): string[] {
+  const lines: string[] = [
+    "    internal fun decodeEvalData(value: JsonValue): EvalData = DeepRecursiveFunction<JsonValue, EvalData> { node ->",
+    "        when (node) {",
+    "            JsonNull -> EvalData.Null",
+    "            is JsonBool -> EvalData.Bool(node.value)",
+    "            is JsonNumber -> {",
+    "                if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {",
+    "                    try {",
+    "                        EvalData.Int(node.toLong())",
+    "                    } catch (_: ArithmeticException) {",
+    "                        EvalData.Double(node.toDouble())",
+    "                    }",
+    "                } else {",
+    "                    EvalData.Double(node.toDouble())",
+    "                }",
+    "            }",
+    "            is JsonString -> EvalData.String(node.value)",
+    "            is JsonArray -> EvalData.Array(node.items.map { callRecursive(it) })",
+    "            is JsonObject -> EvalData.Object(node.entries.mapValues { (_, v) -> callRecursive(v) })",
+    "        }",
+    "    }(value)",
+    "",
+    "    internal fun encodeEvalData(value: EvalData): JsonValue = DeepRecursiveFunction<EvalData, JsonValue> { node ->",
+    "        when (node) {",
+    "            EvalData.Null -> JsonNull",
+    "            is EvalData.Bool -> JsonBool(node.value)",
+    "            is EvalData.Int -> JsonNumber.of(node.value)",
+    "            is EvalData.Double -> JsonNumber.of(node.value)",
+    "            is EvalData.String -> JsonString(node.value)",
+    "            is EvalData.Array -> JsonArray(node.items.map { callRecursive(it) })",
+    "            is EvalData.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })",
+  ];
+  if (plan.handleType) {
+    lines.push(`            is EvalData.Handle -> encode${plan.handleType}(node.value)`);
+  }
+  if (plan.summaryType) {
+    lines.push(`            is EvalData.Summary -> encode${plan.summaryType}(node.value)`);
+  }
+  lines.push("        }", "    }(value)");
+  if (streamable) {
+    lines.push(
+      "",
+      "    internal fun writeEvalData(value: EvalData, writer: JsonStreamWriter) {",
+      "        DeepRecursiveFunction<EvalData, Unit> { node ->",
+      "            when (node) {",
+      '                EvalData.Null -> writer.raw("null")',
+      "                is EvalData.Bool -> writer.bool(node.value)",
+      "                is EvalData.Int -> writer.long(node.value)",
+      "                is EvalData.Double -> writer.double(node.value)",
+      "                is EvalData.String -> writer.string(node.value)",
+      "                is EvalData.Array -> {",
+      "                    writer.byte(0x5B)",
+      "                    for (i in node.items.indices) {",
+      "                        if (i > 0) writer.byte(0x2C)",
+      "                        callRecursive(node.items[i])",
+      "                    }",
+      "                    writer.byte(0x5D)",
+      "                }",
+      "                is EvalData.Object -> {",
+      "                    writer.byte(0x7B)",
+      "                    var first = true",
+      "                    for ((k, v) in node.entries) {",
+      "                        if (!first) writer.byte(0x2C)",
+      "                        first = false",
+      "                        writer.string(k)",
+      "                        writer.byte(0x3A)",
+      "                        callRecursive(v)",
+      "                    }",
+      "                    writer.byte(0x7D)",
+      "                }",
+    );
+    if (plan.handleType) {
+      lines.push(
+        `                is EvalData.Handle -> write${plan.handleType}(node.value, writer)`,
+      );
+    }
+    if (plan.summaryType) {
+      lines.push(
+        `                is EvalData.Summary -> write${plan.summaryType}(node.value, writer)`,
+      );
+    }
+    lines.push("            }", "        }(value)", "    }");
+  }
+  return lines;
+}
+
+function emitWireStringEnumCodec(def: StringEnumDef): string[] {
+  return [
+    `    internal fun encode${def.name}(value: ${def.name}): JsonValue = JsonString(value.wireValue)`,
+    "",
+    `    internal fun decode${def.name}(value: JsonValue): ${def.name} {`,
+    `        val raw = JsonCodec.asString(value, "${def.name}")`,
+    `        return ${def.name}.entries.firstOrNull { it.wireValue == raw }`,
+    `            ?: throw ProtocolDecodeException("Unknown ${def.name}: $raw")`,
+    "    }",
+  ];
+}
+
+function emitWireObjectCodec(def: ObjectPlan): string[] {
+  const fieldByName = new Map(def.fields.map((f) => [f.name, f]));
+  const { nonLiteralFields, literalFields } = def;
   const lines: string[] = [];
 
+  if (def.strictKeys) {
+    const keyLiterals = def.fields.map((f) => JSON.stringify(f.name)).join(", ");
+    lines.push(`    private val keys${def.name} = setOf(${keyLiterals})`);
+  }
+
   if (nonLiteralFields.length === 0) {
-    // Pure marker object (e.g. NodeVisibilityHidden with only literal kind="hidden")
-    lines.push(`public data object ${def.name}${superClause} {`);
-    for (const lf of literalFields) {
-      lines.push(`    public val ${lf.name}: String get() = "${lf.literalString}"`);
-    }
-    lines.push("    internal fun toJson(): JsonObject = JsonObject(mapOf(");
+    lines.push(
+      `    internal fun encode${def.name}(@Suppress("UNUSED_PARAMETER") value: ${def.name}): JsonObject = JsonObject(mapOf(`,
+    );
     for (const lf of literalFields) {
       lines.push(`        "${lf.name}" to JsonString("${lf.literalString}"),`);
     }
     lines.push("    ))");
     if (def.stream) {
-      lines.push(...emitObjectStreamWrite(def.stream));
+      lines.push(...emitStreamFn(def.name, def.stream, fieldByName));
     }
     lines.push("");
-    lines.push(`    internal fun fromJson(value: JsonValue): ${def.name} {`);
+    lines.push(`    internal fun decode${def.name}(value: JsonValue): ${def.name} {`);
     lines.push(`        val obj = JsonCodec.asObject(value, "${def.name}")`);
+    if (def.strictKeys) {
+      lines.push(`        if (!keys${def.name}.containsAll(obj.entries.keys)) {`);
+      lines.push(`            throw ProtocolDecodeException("Unexpected field in ${def.name}")`);
+      lines.push("        }");
+    }
     for (const lf of literalFields) {
       const actual = `actual${lf.name.charAt(0).toUpperCase()}${lf.name.slice(1)}`;
       lines.push(
@@ -691,117 +860,64 @@ function emitObject(def: ObjectPlan, parents: string[]): string[] {
     }
     lines.push(`        return ${def.name}`);
     lines.push("    }");
-    lines.push("}");
     return lines;
   }
 
-  const internalCtor = INTERNAL_CONSTRUCTOR_TYPES.has(def.name);
-  const internalFields = INTERNAL_FIELDS.get(def.name);
-  const hasPublicRpcErrorCtor = def.name === "RpcError";
-  if (internalCtor) {
-    lines.push("@ConsistentCopyVisibility");
-  }
-  lines.push(`public data class ${def.name}${internalCtor ? " internal constructor" : ""}(`);
-  nonLiteralFields.forEach((f, idx) => {
-    const fieldVis = internalFields?.has(f.name) ? "internal" : "public";
-    const omitDefault = hasPublicRpcErrorCtor && f.name === "data";
-    const defaultVal = f.optional && !omitDefault ? " = null" : "";
-    const comma = idx === nonLiteralFields.length - 1 ? "" : ",";
-    lines.push(
-      `    ${fieldVis} val ${kotlinIdent(f.name)}: ${kotlinType(f.type, f.optional)}${defaultVal}${comma}`,
-    );
-  });
-  lines.push(`)${superClause} {`);
-  if (hasPublicRpcErrorCtor) {
-    lines.push(
-      "    public constructor(code: ErrorCode, message: String) : this(code, message, null)",
-    );
-    lines.push("");
-  }
-
-  for (const lf of literalFields) {
-    lines.push(`    public val ${kotlinIdent(lf.name)}: String = "${lf.literalString}"`);
-  }
-
-  lines.push("    internal fun toJson(): JsonObject {");
+  lines.push(`    internal fun encode${def.name}(value: ${def.name}): JsonObject {`);
   lines.push("        val map = LinkedHashMap<String, JsonValue>()");
   for (const f of def.fields) {
     if (f.literalString !== undefined) {
       lines.push(`        map["${f.name}"] = JsonString("${f.literalString}")`);
     } else if (f.optional) {
       lines.push(
-        `        ${kotlinIdent(f.name)}?.let { map["${f.name}"] = ${encodeExpr("it", f.type)} }`,
+        `        value.${kotlinIdent(f.name)}?.let { map["${f.name}"] = ${wireEncodeExpr("it", f.type)} }`,
       );
     } else {
-      lines.push(`        map["${f.name}"] = ${encodeExpr(kotlinIdent(f.name), f.type)}`);
+      lines.push(
+        `        map["${f.name}"] = ${wireEncodeExpr(`value.${kotlinIdent(f.name)}`, f.type)}`,
+      );
     }
   }
   lines.push("        return JsonObject(map)");
   lines.push("    }");
+
   if (def.stream) {
-    lines.push(...emitObjectStreamWrite(def.stream));
+    lines.push(...emitStreamFn(def.name, def.stream, fieldByName));
   }
+
   lines.push("");
-  lines.push("    public companion object {");
-  lines.push(`        internal fun fromJson(value: JsonValue): ${def.name} {`);
-  lines.push(`            val obj = JsonCodec.asObject(value, "${def.name}")`);
+  lines.push(`    internal fun decode${def.name}(value: JsonValue): ${def.name} {`);
+  lines.push(`        val obj = JsonCodec.asObject(value, "${def.name}")`);
+  if (def.strictKeys) {
+    lines.push(`        if (!keys${def.name}.containsAll(obj.entries.keys)) {`);
+    lines.push(`            throw ProtocolDecodeException("Unexpected field in ${def.name}")`);
+    lines.push("        }");
+  }
   for (const lf of literalFields) {
     const actual = `actual${lf.name.charAt(0).toUpperCase()}${lf.name.slice(1)}`;
     lines.push(
-      `            val ${actual} = JsonCodec.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
+      `        val ${actual} = JsonCodec.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
     );
-    lines.push(`            if (${actual} != "${lf.literalString}") {`);
+    lines.push(`        if (${actual} != "${lf.literalString}") {`);
     lines.push(
-      `                throw ProtocolDecodeException("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$${actual}'")`,
+      `            throw ProtocolDecodeException("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$${actual}'")`,
     );
-    lines.push("            }");
+    lines.push("        }");
   }
-  lines.push(`            return ${def.name}(`);
+  lines.push(`        return ${def.name}(`);
   nonLiteralFields.forEach((f, idx) => {
     const comma = idx === nonLiteralFields.length - 1 ? "" : ",";
-    lines.push(`                ${kotlinIdent(f.name)} = ${emitFieldDecode(def.name, f)}${comma}`);
+    lines.push(`            ${kotlinIdent(f.name)} = ${emitWireFieldDecode(def.name, f)}${comma}`);
   });
-  lines.push("            )");
-  lines.push("        }");
+  lines.push("        )");
   lines.push("    }");
-  lines.push("}");
   return lines;
 }
 
-function emitFieldDecode(owner: string, f: FieldPlan, nodeDecoder?: string): string {
-  const label = `${owner}.${f.name}`;
-  if (
-    nodeDecoder &&
-    f.type.kind === "array" &&
-    f.type.item.kind === "ref" &&
-    f.type.item.name === "FlutterSnapshotNode"
-  ) {
-    const decode = (expr: string) =>
-      `JsonCodec.asArray(${expr}, "${label}").items.map(::${nodeDecoder})`;
-    return f.optional
-      ? `obj.entries["${f.name}"]?.takeUnless { it is JsonNull }?.let { ${decode("it")} }`
-      : decode(`obj.require("${f.name}", "${owner}")`);
-  }
-  if (f.optional) {
-    return `obj.entries["${f.name}"]?.takeUnless { it is JsonNull }?.let { ${decodeExpr("it", f.type, label)} }`;
-  }
-  return decodeExpr(`obj.require("${f.name}", "${owner}")`, f.type, label);
-}
-
-function kotlinStringLiteral(text: string): string {
-  return JSON.stringify(text).replace(/\$/g, "\\$");
-}
-
-function isAscii(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    if (text.charCodeAt(i) >= 0x80) return false;
-  }
-  return true;
-}
-
-function emitKotlinWriteValue(
+function emitWireWriteValue(
   expr: string,
   type: StreamValue,
+  fieldType: FieldType,
   indent: string,
   depth = 0,
 ): string[] {
@@ -821,25 +937,44 @@ function emitKotlinWriteValue(
     case "jsonObject":
       return [`${indent}writer.jsonObject(${expr})`];
     case "hostExtensions":
+      return [`${indent}writeHostExtensions(${expr}, writer)`];
     case "evalData":
-      return [`${indent}${expr}.writeJson(writer)`];
+      return [`${indent}writeEvalData(${expr}, writer)`];
     case "stringEnum":
       return [`${indent}writer.string(${expr}.wireValue)`];
-    case "object":
-      return [`${indent}${expr}.writeJson(writer)`];
-    case "forest":
+    case "object": {
+      if (fieldType.kind !== "ref") {
+        throw new Error(`Expected ref fieldType for streamable object, got ${fieldType.kind}`);
+      }
+      return [`${indent}write${fieldType.name}(${expr}, writer)`];
+    }
+    case "forest": {
+      if (fieldType.kind !== "array" || fieldType.item.kind !== "ref") {
+        throw new Error("Expected array of ref for forest");
+      }
+      const itemName = fieldType.item.name;
       return [
         `${indent}writer.writeForest(${expr}, { it.${kotlinIdent(type.children)} }, ${kotlinStringLiteral(type.prefix)}) { w, item ->`,
-        `${indent}    item.writeJsonHeader(w)`,
+        `${indent}    write${itemName}Header(item, w)`,
         `${indent}}`,
       ];
+    }
     case "array": {
+      if (fieldType.kind !== "array") {
+        throw new Error(`Expected array fieldType, got ${fieldType.kind}`);
+      }
       const idxVar = depth === 0 ? "i" : `i${depth}`;
       return [
         `${indent}writer.byte(0x5B)`,
         `${indent}for (${idxVar} in ${expr}.indices) {`,
         `${indent}    if (${idxVar} > 0) writer.byte(0x2C)`,
-        ...emitKotlinWriteValue(`${expr}[${idxVar}]`, type.item, `${indent}    `, depth + 1),
+        ...emitWireWriteValue(
+          `${expr}[${idxVar}]`,
+          type.item,
+          fieldType.item,
+          `${indent}    `,
+          depth + 1,
+        ),
         `${indent}}`,
         `${indent}writer.byte(0x5D)`,
       ];
@@ -847,16 +982,26 @@ function emitKotlinWriteValue(
   }
 }
 
-function emitObjectStreamWrite(plan: StreamPlan): string[] {
-  const name = plan.headerOnly ? "writeJsonHeader" : "writeJson";
-  const lines = ["", `    internal fun ${name}(writer: JsonStreamWriter) {`];
+function emitStreamFn(
+  typeName: string,
+  plan: StreamPlan,
+  fieldByName: ReadonlyMap<string, FieldPlan>,
+): string[] {
+  const fnName = plan.headerOnly ? `write${typeName}Header` : `write${typeName}`;
+  const unusedParam = plan.fields.every((f) => f.value.kind === "literal")
+    ? '@Suppress("UNUSED_PARAMETER") '
+    : "";
+  const lines = [
+    "",
+    `    internal fun ${fnName}(${unusedParam}value: ${typeName}, writer: JsonStreamWriter) {`,
+  ];
   if (plan.opening !== "inline") lines.push("        writer.byte(0x7B)");
   if (plan.opening === "trackFirst") lines.push("        var first = true");
   for (const field of plan.fields) {
     const { key, value, optional } = field;
-    const member = `this.${kotlinIdent(field.name)}`;
+    const member = `value.${kotlinIdent(field.name)}`;
     const indent = optional ? "            " : "        ";
-    if (optional) lines.push(`        ${member}?.let { value ->`);
+    if (optional) lines.push(`        ${member}?.let { fieldValue ->`);
     if (field.checkFirst) lines.push(`${indent}if (!first) writer.byte(0x2C)`);
     if (field.markWritten) lines.push(`${indent}first = false`);
     if (value.kind === "literal") {
@@ -868,8 +1013,12 @@ function emitObjectStreamWrite(plan: StreamPlan): string[] {
       }
       continue;
     }
+    const fieldPlan = fieldByName.get(field.name);
+    if (!fieldPlan) throw new Error(`Missing field plan for ${typeName}.${field.name}`);
     lines.push(`${indent}writer.raw(${kotlinStringLiteral(key)})`);
-    lines.push(...emitKotlinWriteValue(optional ? "value" : member, value, indent));
+    lines.push(
+      ...emitWireWriteValue(optional ? "fieldValue" : member, value, fieldPlan.type, indent),
+    );
     if (optional) lines.push("        }");
   }
   if (!plan.headerOnly) lines.push("        writer.byte(0x7D)");
@@ -877,74 +1026,620 @@ function emitObjectStreamWrite(plan: StreamPlan): string[] {
   return lines;
 }
 
-function emitDiscriminatedUnion(
+function emitWireDiscriminatedUnionCodec(
   def: DiscriminatedUnionDef,
-  parents: string[],
-  streamable: ReadonlySet<string>,
+  isStreamable: boolean,
 ): string[] {
-  const superClause = parents.length > 0 ? ` : ${parents.join(", ")}` : "";
-  const lines: string[] = [];
-  lines.push(`public sealed interface ${def.name}${superClause} {`);
-  lines.push("    public companion object {");
-  lines.push(`        internal fun fromJson(value: JsonValue): ${def.name} {`);
-  lines.push(`            val obj = JsonCodec.asObject(value, "${def.name}")`);
-  lines.push(
-    `            return when (val tag = JsonCodec.asString(obj.require("${def.discriminator}", "${def.name}"), "${def.name}.${def.discriminator}")) {`,
-  );
-  for (const v of def.variants) {
-    lines.push(`                "${v.tagValue}" -> ${v.memberName}.fromJson(obj)`);
-  }
-  lines.push(
-    `                else -> throw ProtocolDecodeException("Unknown ${def.name}.${def.discriminator}: $tag")`,
-  );
-  lines.push("            }");
-  lines.push("        }");
-  lines.push("    }");
-  lines.push("}");
-  lines.push("");
-  lines.push(`internal fun ${def.name}.toJson(): JsonObject = when (this) {`);
-  for (const v of def.variants) {
-    lines.push(`    is ${v.memberName} -> toJson()`);
-  }
-  lines.push("}");
-  if (streamable.has(def.name)) {
-    lines.push("");
-    lines.push(`internal fun ${def.name}.writeJson(writer: JsonStreamWriter) {`);
-    lines.push("    when (this) {");
-    for (const v of def.variants) {
-      lines.push(`        is ${v.memberName} -> writeJson(writer)`);
-    }
-    lines.push("    }");
-    lines.push("}");
+  const lines: string[] = [
+    `    internal fun encode${def.name}(value: ${def.name}): JsonObject = when (value) {`,
+    ...def.variants.map((v) => `        is ${v.memberName} -> encode${v.memberName}(value)`),
+    "    }",
+    "",
+    `    internal fun decode${def.name}(value: JsonValue): ${def.name} {`,
+    `        val obj = JsonCodec.asObject(value, "${def.name}")`,
+    `        return when (val tag = JsonCodec.asString(obj.require("${def.discriminator}", "${def.name}"), "${def.name}.${def.discriminator}")) {`,
+    ...def.variants.map((v) => `            "${v.tagValue}" -> decode${v.memberName}(obj)`),
+    `            else -> throw ProtocolDecodeException("Unknown ${def.name}.${def.discriminator}: $tag")`,
+    "        }",
+    "    }",
+  ];
+  if (isStreamable) {
+    lines.push(
+      "",
+      `    internal fun write${def.name}(value: ${def.name}, writer: JsonStreamWriter) {`,
+      "        when (value) {",
+      ...def.variants.map(
+        (v) => `            is ${v.memberName} -> write${v.memberName}(value, writer)`,
+      ),
+      "        }",
+      "    }",
+    );
   }
   return lines;
 }
 
-function emitShapeUnion(def: ShapeUnionPlan, parents: string[]): string[] {
-  const superClause = parents.length > 0 ? ` : ${parents.join(", ")}` : "";
-  const lines: string[] = [];
-  lines.push(`public sealed interface ${def.name}${superClause} {`);
-  lines.push("    public companion object {");
-  lines.push(`        internal fun fromJson(value: JsonValue): ${def.name} {`);
-  lines.push(`            val obj = JsonCodec.asObject(value, "${def.name}")`);
-  lines.push("            val keys = obj.entries.keys");
-  lines.push("            return when {");
-  for (const v of def.variants) {
-    const checks = v.checks.map(({ key, present }) => `"${key}" ${present ? "in" : "!in"} keys`);
-    lines.push(`                ${checks.join(" && ")} -> ${v.memberName}.fromJson(obj)`);
+function emitWireShapeUnionCodec(def: ShapeUnionPlan): string[] {
+  return [
+    `    internal fun encode${def.name}(value: ${def.name}): JsonObject = when (value) {`,
+    ...def.variants.map((v) => `        is ${v.memberName} -> encode${v.memberName}(value)`),
+    "    }",
+    "",
+    `    internal fun decode${def.name}(value: JsonValue): ${def.name} {`,
+    `        val obj = JsonCodec.asObject(value, "${def.name}")`,
+    "        val keys = obj.entries.keys",
+    "        return when {",
+    ...def.variants.map((v) => {
+      const checks = v.checks.map(({ key, present }) => `"${key}" ${present ? "in" : "!in"} keys`);
+      return `            ${checks.join(" && ")} -> decode${v.memberName}(obj)`;
+    }),
+    `            else -> throw ProtocolDecodeException("Cannot match ${def.name} for keys: $keys")`,
+    "        }",
+    "    }",
+  ];
+}
+
+function emitKotlinDispatcher(modules: readonly RpcModulePlan[]): string[] {
+  const lines: string[] = [
+    "internal object GeneratedDispatcher {",
+    "    internal fun descriptors(hasEvalService: Boolean): List<ModuleDescriptor> = buildList {",
+  ];
+  for (const mod of modules) {
+    const methodsExpr = mod.methods.map((m) => `ProtocolMethods.${m.shortConst}`).join(", ");
+    const addBlock = [
+      `add(ModuleDescriptor(name = ProtocolMethods.${mod.moduleConst}, version = ${mod.version}, methods = listOf(${methodsExpr})))`,
+    ];
+    if (mod.optional) {
+      lines.push("        if (hasEvalService) {", `            ${addBlock[0]}`, "        }");
+    } else {
+      lines.push(`        ${addBlock[0]}`);
+    }
   }
   lines.push(
-    `                else -> throw ProtocolDecodeException("Cannot match ${def.name} for keys: $keys")`,
+    "    }",
+    "",
+    "    internal fun validateMethod(method: String, hasEvalService: Boolean): String? {",
+    "        val dot = method.indexOf('.')",
+    "        if (dot <= 0 || dot == method.lastIndex) {",
+    "            return \"Invalid method name '$method': expected <module>.<method>\"",
+    "        }",
+    "        val moduleName = method.substring(0, dot)",
+    "        val methodName = method.substring(dot + 1)",
+    "        val descriptor = descriptors(hasEvalService).firstOrNull { it.name == moduleName }",
+    "            ?: return \"Module '$moduleName' is not registered\"",
+    "        if (methodName !in descriptor.methods) {",
+    "            return \"Method '$method' is not declared by module '$moduleName'\"",
+    "        }",
+    "        return null",
+    "    }",
+    "",
+    "    internal suspend fun dispatch(",
+    "        request: RpcRequest,",
+    "        prepared: PreparedCall,",
+    "        callerActive: () -> Boolean,",
+    "        perfCtx: PerformanceContext?,",
+    "        uiService: UiService,",
+    "        evalService: EvalService?,",
+    "    ): RpcSuccessResponse = when (request.method) {",
   );
-  lines.push("            }");
-  lines.push("        }");
-  lines.push("    }");
-  lines.push("}");
-  lines.push("");
-  lines.push(`internal fun ${def.name}.toJson(): JsonObject = when (this) {`);
-  for (const v of def.variants) {
-    lines.push(`    is ${v.memberName} -> toJson()`);
+
+  for (const mod of modules) {
+    for (const m of mod.methods) {
+      lines.push(`        ProtocolMethods.${m.methodConst} -> {`);
+      if (m.streaming) {
+        lines.push(
+          "            ensureRequestActive(callerActive)",
+          "            val capture = prepared.nodes",
+          `            val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
+          '            if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
+          `            val result = ${mod.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
+          "            GeneratedWireCodec.asResponse(result, request.id)",
+        );
+      } else if (mod.optional) {
+        const errorDataArg = m.invalidArgsErrorData ? `, ${m.invalidArgsErrorData}` : "";
+        lines.push(
+          `            val service = ${mod.serviceName} ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module '${mod.name}' is not registered")`,
+          "            val params = try {",
+          `                GeneratedWireCodec.decode${m.paramsType}(request.params)`,
+          "            } catch (_: ProtocolDecodeException) {",
+          `                throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)}${errorDataArg})`,
+          "            }",
+          '            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
+          '            val objects = prepared.objects ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
+          `            val result = service.${m.serviceHandler}(params, EvalRequestContext(nodes.registry, objects, callerActive, perfCtx))`,
+          "            GeneratedWireCodec.asResponse(result, request.id)",
+        );
+      } else {
+        const errorDataArg = m.invalidArgsErrorData ? `, ${m.invalidArgsErrorData}` : "";
+        lines.push(
+          "            val params = try {",
+          `                GeneratedWireCodec.decode${m.paramsType}(request.params)`,
+          "            } catch (_: ProtocolDecodeException) {",
+          `                throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)}${errorDataArg})`,
+          "            }",
+          '            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
+          `            val result = ${mod.serviceName}.${m.serviceHandler}(params, RequestContext(nodes.registry, callerActive, perfCtx))`,
+          "            GeneratedWireCodec.asResponse(result, request.id)",
+        );
+      }
+      lines.push("        }");
+    }
   }
-  lines.push("}");
+  lines.push(
+    `        else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: \${request.method}")`,
+    "    }",
+    "",
+    "    internal suspend fun dispatchEncoded(",
+    "        request: RpcRequest,",
+    "        prepared: PreparedCall,",
+    "        callerActive: () -> Boolean,",
+    "        perfCtx: PerformanceContext?,",
+    "        uiService: UiService,",
+    "        evalService: EvalService?,",
+    "    ): ByteArray {",
+  );
+
+  for (const mod of modules) {
+    for (const m of mod.methods) {
+      if (!m.streaming) continue;
+      lines.push(
+        `        if (request.method == ProtocolMethods.${m.methodConst}) {`,
+        "            ensureRequestActive(callerActive)",
+        "            val capture = prepared.nodes",
+        `            val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
+        '            if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
+        `            val tree = ${mod.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
+        "            val estimated = capture.registry.currentSize.toLong() * 280L",
+        "            val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()",
+        "            val encodeStart = if (perfCtx != null) System.nanoTime() else 0L",
+        "            val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(",
+        "                id = request.id,",
+        "                result = tree,",
+        "                capacity = capacity,",
+        "                checkCancelled = { ensureRequestActive(callerActive) },",
+        "            )",
+        "            if (perfCtx != null) {",
+        "                perfCtx.recordEncode(",
+        "                    durationNs = System.nanoTime() - encodeStart,",
+        "                    frameBytes = bytes.size + 4,",
+        "                )",
+        "            }",
+        "            ensureRequestActive(callerActive)",
+        "            return bytes",
+        "        }",
+      );
+    }
+  }
+
+  lines.push(
+    "        return GeneratedWireCodec.encodeMessage(",
+    "            dispatch(request, prepared, callerActive, perfCtx, uiService, evalService),",
+    "        )",
+    "    }",
+    "}",
+  );
   return lines;
+}
+
+// ---------------------------------------------------------------------------
+// 3. mobileuse-flutter: Self-contained internal Flutter snapshot bridge decoder
+// ---------------------------------------------------------------------------
+
+function flutterDecodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
+  switch (type.kind) {
+    case "string":
+      return `FlutterJsonCodec.asString(${expr}, "${fieldLabel}")`;
+    case "boolean":
+      return `FlutterJsonCodec.asBoolean(${expr}, "${fieldLabel}")`;
+    case "int":
+      return `FlutterJsonCodec.asInt(${expr}, "${fieldLabel}")`;
+    case "int64":
+      return `FlutterJsonCodec.asLong(${expr}, "${fieldLabel}")`;
+    case "double":
+      return `FlutterJsonCodec.asDouble(${expr}, "${fieldLabel}")`;
+    case "ref":
+      return `decode${type.name}(${expr})`;
+    case "array":
+      return `FlutterJsonCodec.asArray(${expr}, "${fieldLabel}").items.map { item -> ${flutterDecodeExpr("item", type.item, `${fieldLabel}[]`)} }`;
+    default:
+      throw new Error(`Unsupported Flutter bridge field type: ${type.kind}`);
+  }
+}
+
+function emitFlutterFieldDecode(owner: string, f: FieldPlan, nodeDecoder?: string): string {
+  const label = `${owner}.${f.name}`;
+  if (
+    nodeDecoder &&
+    f.type.kind === "array" &&
+    f.type.item.kind === "ref" &&
+    f.type.item.name === "FlutterSnapshotNode"
+  ) {
+    const decode = (expr: string) =>
+      `FlutterJsonCodec.asArray(${expr}, "${label}").items.map(::${nodeDecoder})`;
+    return f.optional
+      ? `obj.entries["${f.name}"]?.takeUnless { it is FlutterJsonNull }?.let { ${decode("it")} }`
+      : decode(`obj.require("${f.name}", "${owner}")`);
+  }
+  if (f.optional) {
+    return f.nullable
+      ? `obj.entries["${f.name}"]?.takeUnless { it is FlutterJsonNull }?.let { ${flutterDecodeExpr("it", f.type, label)} }`
+      : `obj.entries["${f.name}"]?.let { ${flutterDecodeExpr("it", f.type, label)} }`;
+  }
+  return flutterDecodeExpr(`obj.require("${f.name}", "${owner}")`, f.type, label);
+}
+
+export function emitKotlinFlutterBridge(
+  { flutterPayload }: GenerationPlan,
+  constants: ProtocolConstants,
+): string {
+  if (!flutterPayload) {
+    throw new Error("Flutter payload plan is required to emit Kotlin Flutter bridge");
+  }
+  return emitFlutterBridgeSource(flutterPayload, constants);
+}
+
+function emitFlutterBridgeSource(
+  payload: FlutterPayloadPlan,
+  constants: ProtocolConstants,
+): string {
+  const { fields, node, types } = payload;
+  const nested = node.filter((f) => f.name !== "parentId");
+  const importedNames = Array.from(new Set(["RawNode", ...types.map((t) => t.name)])).sort();
+
+  const lines: string[] = [
+    "// DO NOT EDIT — generated by protocol/codegen/generate.ts from protocol/schema",
+    '@file:Suppress("UNUSED", "REDUNDANT_VISIBILITY_MODIFIER")',
+    "",
+    "package io.github.mimichunterz.mobileuse.flutter",
+    "",
+    ...importedNames.map((name) => `import io.github.mimichunterz.mobileuse.protocol.${name}`),
+    "import java.math.BigDecimal",
+    "",
+    "internal class FlutterDecodeException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)",
+    "",
+    "internal class FlutterSnapshotPayload private constructor(",
+    ...fields.map(
+      (f) =>
+        `    internal val ${f.name}: ${f.name === "nodes" ? "List<RawNode>" : kotlinType(f.type, f.optional)},`,
+    ),
+    ") {",
+    "    internal companion object {",
+    `        internal const val CHANNEL: String = "${constants.flutter.channel}"`,
+    `        internal const val METHOD: String = "${constants.flutter.snapshot}"`,
+    `        internal const val READY: String = "${constants.flutter.ready}"`,
+    `        private val nodeKeys = setOf(${nested.map((f) => JSON.stringify(f.name)).join(", ")})`,
+    "",
+    "        internal fun decode(json: String, checkActive: () -> Unit): FlutterSnapshotPayload {",
+    '            val obj = FlutterJsonCodec.asObject(FlutterJsonCodec.parse(json), "FlutterSnapshot")',
+    ...fields.flatMap((f) => [
+      "            checkActive()",
+      `            val ${f.name} = ${emitFlutterFieldDecode("FlutterSnapshot", f, "decodeNode")}`,
+    ]),
+    `            return FlutterSnapshotPayload(${fields.map((f) => f.name).join(", ")})`,
+    "        }",
+    "",
+    "        private fun decodeNode(value: FlutterJsonValue): RawNode {",
+    '            val obj = FlutterJsonCodec.asObject(value, "FlutterSnapshotNode")',
+    '            if (!nodeKeys.containsAll(obj.entries.keys)) throw FlutterDecodeException("Invalid Flutter node field")',
+    "            return RawNode(",
+    ...nested.map(
+      (f) =>
+        `                ${f.name} = ${emitFlutterFieldDecode("FlutterSnapshotNode", f, "decodeNode")},`,
+    ),
+    "            )",
+    "        }",
+  ];
+
+  for (const def of types) {
+    lines.push("", ...emitFlutterTypeDecoder(def));
+  }
+
+  lines.push("    }", "}", "", ...emitPrivateFlutterJsonParser());
+
+  return `${lines.join("\n").trimEnd()}\n`;
+}
+
+function emitFlutterTypeDecoder(def: PlanType): string[] {
+  switch (def.kind) {
+    case "stringEnum":
+      return [
+        `        private fun decode${def.name}(value: FlutterJsonValue): ${def.name} {`,
+        `            val raw = FlutterJsonCodec.asString(value, "${def.name}")`,
+        `            return ${def.name}.entries.firstOrNull { it.wireValue == raw }`,
+        `                ?: throw FlutterDecodeException("Unknown ${def.name}: $raw")`,
+        "        }",
+      ];
+    case "discriminatedUnion":
+      return [
+        `        private fun decode${def.name}(value: FlutterJsonValue): ${def.name} {`,
+        `            val obj = FlutterJsonCodec.asObject(value, "${def.name}")`,
+        `            return when (val tag = FlutterJsonCodec.asString(obj.require("${def.discriminator}", "${def.name}"), "${def.name}.${def.discriminator}")) {`,
+        ...def.variants.map((v) => `                "${v.tagValue}" -> decode${v.memberName}(obj)`),
+        `                else -> throw FlutterDecodeException("Unknown ${def.name}.${def.discriminator}: $tag")`,
+        "            }",
+        "        }",
+      ];
+    case "object": {
+      const lines: string[] = [];
+      if (def.strictKeys) {
+        lines.push(
+          `        private val keys${def.name} = setOf(${def.fields.map((f) => JSON.stringify(f.name)).join(", ")})`,
+        );
+      }
+      lines.push(`        private fun decode${def.name}(value: FlutterJsonValue): ${def.name} {`);
+      lines.push(`            val obj = FlutterJsonCodec.asObject(value, "${def.name}")`);
+      if (def.strictKeys) {
+        lines.push(`            if (!keys${def.name}.containsAll(obj.entries.keys)) {`);
+        lines.push(
+          `                throw FlutterDecodeException("Unexpected field in ${def.name}")`,
+        );
+        lines.push("            }");
+      }
+      for (const lf of def.literalFields) {
+        const actual = `actual${lf.name.charAt(0).toUpperCase()}${lf.name.slice(1)}`;
+        lines.push(
+          `            val ${actual} = FlutterJsonCodec.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
+        );
+        lines.push(`            if (${actual} != "${lf.literalString}") {`);
+        lines.push(
+          `                throw FlutterDecodeException("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$${actual}'")`,
+        );
+        lines.push("            }");
+      }
+      if (def.nonLiteralFields.length === 0) {
+        lines.push(`            return ${def.name}`);
+      } else {
+        lines.push(`            return ${def.name}(`);
+        def.nonLiteralFields.forEach((f, idx) => {
+          const comma = idx === def.nonLiteralFields.length - 1 ? "" : ",";
+          lines.push(
+            `                ${kotlinIdent(f.name)} = ${emitFlutterFieldDecode(def.name, f)}${comma}`,
+          );
+        });
+        lines.push("            )");
+      }
+      lines.push("        }");
+      return lines;
+    }
+    case "shapeUnion":
+      throw new Error(`Unsupported shapeUnion in Flutter bridge: ${def.name}`);
+  }
+}
+
+function emitPrivateFlutterJsonParser(): string[] {
+  return [
+    "private sealed interface FlutterJsonValue",
+    "private data object FlutterJsonNull : FlutterJsonValue",
+    "private data class FlutterJsonBool(val value: Boolean) : FlutterJsonValue",
+    "private class FlutterJsonNumber(val raw: String, private val numericValue: BigDecimal) : FlutterJsonValue {",
+    "    fun toInt(): Int = numericValue.intValueExact()",
+    "    fun toLong(): Long = numericValue.longValueExact()",
+    "    fun toDouble(): Double = numericValue.toDouble()",
+    "}",
+    "private data class FlutterJsonString(val value: String) : FlutterJsonValue",
+    "private data class FlutterJsonArray(val items: List<FlutterJsonValue>) : FlutterJsonValue",
+    "private data class FlutterJsonObject(val entries: Map<String, FlutterJsonValue>) : FlutterJsonValue {",
+    "    fun require(key: String, owner: String): FlutterJsonValue =",
+    "        entries[key] ?: throw FlutterDecodeException(\"Missing required field '$key' in $owner\")",
+    "}",
+    "",
+    "private object FlutterJsonCodec {",
+    "    fun parse(input: String): FlutterJsonValue {",
+    "        val parser = Parser(input)",
+    "        val value = parser.parseValue()",
+    "        parser.skipWhitespace()",
+    "        if (!parser.isAtEnd()) {",
+    `            throw FlutterDecodeException("Unexpected trailing character at index \${parser.index}")`,
+    "        }",
+    "        return value",
+    "    }",
+    "",
+    "    fun asObject(value: FlutterJsonValue, label: String): FlutterJsonObject =",
+    `        value as? FlutterJsonObject ?: throw FlutterDecodeException("Expected object for $label, got \${value::class.simpleName}")`,
+    "",
+    "    fun asArray(value: FlutterJsonValue, label: String): FlutterJsonArray =",
+    `        value as? FlutterJsonArray ?: throw FlutterDecodeException("Expected array for $label, got \${value::class.simpleName}")`,
+    "",
+    "    fun asString(value: FlutterJsonValue, label: String): String =",
+    "        (value as? FlutterJsonString)?.value",
+    `            ?: throw FlutterDecodeException("Expected string for $label, got \${value::class.simpleName}")`,
+    "",
+    "    fun asBoolean(value: FlutterJsonValue, label: String): Boolean =",
+    "        (value as? FlutterJsonBool)?.value",
+    `            ?: throw FlutterDecodeException("Expected boolean for $label, got \${value::class.simpleName}")`,
+    "",
+    "    fun asInt(value: FlutterJsonValue, label: String): Int {",
+    "        val num = value as? FlutterJsonNumber",
+    `            ?: throw FlutterDecodeException("Expected integer for $label, got \${value::class.simpleName}")`,
+    "        return try {",
+    "            num.toInt()",
+    "        } catch (e: ArithmeticException) {",
+    `            throw FlutterDecodeException("Expected 32-bit integer for $label, got \${num.raw}", e)`,
+    "        }",
+    "    }",
+    "",
+    "    fun asLong(value: FlutterJsonValue, label: String): Long {",
+    "        val num = value as? FlutterJsonNumber",
+    `            ?: throw FlutterDecodeException("Expected int64 for $label, got \${value::class.simpleName}")`,
+    "        return try {",
+    "            num.toLong()",
+    "        } catch (e: ArithmeticException) {",
+    `            throw FlutterDecodeException("Expected 64-bit integer for $label, got \${num.raw}", e)`,
+    "        }",
+    "    }",
+    "",
+    "    fun asDouble(value: FlutterJsonValue, label: String): Double {",
+    "        val num = value as? FlutterJsonNumber",
+    `            ?: throw FlutterDecodeException("Expected number for $label, got \${value::class.simpleName}")`,
+    "        return num.toDouble()",
+    "    }",
+    "",
+    "    private class Parser(private val src: String) {",
+    "        var index: Int = 0",
+    "",
+    "        fun isAtEnd(): Boolean = index >= src.length",
+    "",
+    "        fun skipWhitespace() {",
+    '            while (index < src.length && src[index] in " \\t\\r\\n") index++',
+    "        }",
+    "",
+    "        fun parseValue(): FlutterJsonValue {",
+    "            skipWhitespace()",
+    '            if (isAtEnd()) throw FlutterDecodeException("Unexpected end of JSON input")',
+    "            return when (src[index]) {",
+    "                '{' -> parseObject()",
+    "                '[' -> parseArray()",
+    "                '\"' -> FlutterJsonString(parseString())",
+    "                't' -> {",
+    '                    expectLiteral("true")',
+    "                    FlutterJsonBool(true)",
+    "                }",
+    "                'f' -> {",
+    '                    expectLiteral("false")',
+    "                    FlutterJsonBool(false)",
+    "                }",
+    "                'n' -> {",
+    '                    expectLiteral("null")',
+    "                    FlutterJsonNull",
+    "                }",
+    "                '-', in '0'..'9' -> parseNumber()",
+    `                else -> throw FlutterDecodeException("Unexpected character '\${src[index]}' at index $index")`,
+    "            }",
+    "        }",
+    "",
+    "        private fun parseObject(): FlutterJsonObject {",
+    "            index++",
+    "            skipWhitespace()",
+    "            val map = LinkedHashMap<String, FlutterJsonValue>()",
+    "            if (!isAtEnd() && src[index] == '}') {",
+    "                index++",
+    "                return FlutterJsonObject(map)",
+    "            }",
+    "            while (true) {",
+    "                skipWhitespace()",
+    "                if (isAtEnd() || src[index] != '\"') {",
+    '                    throw FlutterDecodeException("Expected string key at index $index")',
+    "                }",
+    "                val key = parseString()",
+    "                skipWhitespace()",
+    "                if (isAtEnd() || src[index] != ':') {",
+    "                    throw FlutterDecodeException(\"Expected ':' after key '$key' at index $index\")",
+    "                }",
+    "                index++",
+    "                map[key] = parseValue()",
+    "                skipWhitespace()",
+    '                if (isAtEnd()) throw FlutterDecodeException("Unterminated object")',
+    "                when (src[index]) {",
+    "                    ',' -> index++",
+    "                    '}' -> {",
+    "                        index++",
+    "                        return FlutterJsonObject(map)",
+    "                    }",
+    "                    else -> throw FlutterDecodeException(\"Expected ',' or '}' at index $index\")",
+    "                }",
+    "            }",
+    "        }",
+    "",
+    "        private fun parseArray(): FlutterJsonArray {",
+    "            index++",
+    "            skipWhitespace()",
+    "            val list = ArrayList<FlutterJsonValue>()",
+    "            if (!isAtEnd() && src[index] == ']') {",
+    "                index++",
+    "                return FlutterJsonArray(list)",
+    "            }",
+    "            while (true) {",
+    "                list.add(parseValue())",
+    "                skipWhitespace()",
+    '                if (isAtEnd()) throw FlutterDecodeException("Unterminated array")',
+    "                when (src[index]) {",
+    "                    ',' -> index++",
+    "                    ']' -> {",
+    "                        index++",
+    "                        return FlutterJsonArray(list)",
+    "                    }",
+    "                    else -> throw FlutterDecodeException(\"Expected ',' or ']' at index $index\")",
+    "                }",
+    "            }",
+    "        }",
+    "",
+    "        private fun parseString(): String {",
+    "            index++",
+    "            val sb = StringBuilder()",
+    "            while (!isAtEnd()) {",
+    "                when (val ch = src[index++]) {",
+    "                    '\"' -> return sb.toString()",
+    "                    '\\\\' -> {",
+    '                        if (isAtEnd()) throw FlutterDecodeException("Unterminated escape sequence")',
+    "                        when (val esc = src[index++]) {",
+    "                            '\"' -> sb.append('\"')",
+    "                            '\\\\' -> sb.append('\\\\')",
+    "                            '/' -> sb.append('/')",
+    "                            'b' -> sb.append('\\b')",
+    "                            'f' -> sb.append('\\u000C')",
+    "                            'n' -> sb.append('\\n')",
+    "                            'r' -> sb.append('\\r')",
+    "                            't' -> sb.append('\\t')",
+    "                            'u' -> {",
+    "                                if (index + 4 > src.length) {",
+    '                                    throw FlutterDecodeException("Incomplete \\\\u escape at index $index")',
+    "                                }",
+    "                                val hex = src.substring(index, index + 4)",
+    "                                val code = hex.toIntOrNull(16)",
+    '                                    ?: throw FlutterDecodeException("Invalid \\\\u escape: \\\\u$hex")',
+    "                                sb.append(code.toChar())",
+    "                                index += 4",
+    "                            }",
+    `                            else -> throw FlutterDecodeException("Invalid escape '\\\\$esc' at index \${index - 1}")`,
+    "                        }",
+    "                    }",
+    "                    else -> {",
+    "                        if (ch.code < 0x20) {",
+    `                            throw FlutterDecodeException("Unescaped control char in string at index \${index - 1}")`,
+    "                        }",
+    "                        sb.append(ch)",
+    "                    }",
+    "                }",
+    "            }",
+    '            throw FlutterDecodeException("Unterminated string")',
+    "        }",
+    "",
+    "        private fun parseNumber(): FlutterJsonNumber {",
+    "            val start = index",
+    "            if (src[index] == '-') index++",
+    "            if (isAtEnd() || src[index] !in '0'..'9') {",
+    '                throw FlutterDecodeException("Invalid number at index $start")',
+    "            }",
+    "            if (src[index] == '0') {",
+    "                index++",
+    "            } else {",
+    "                while (!isAtEnd() && src[index] in '0'..'9') index++",
+    "            }",
+    "            if (!isAtEnd() && src[index] == '.') {",
+    "                index++",
+    "                if (isAtEnd() || src[index] !in '0'..'9') {",
+    '                    throw FlutterDecodeException("Invalid fractional number at index $start")',
+    "                }",
+    "                while (!isAtEnd() && src[index] in '0'..'9') index++",
+    "            }",
+    "            if (!isAtEnd() && (src[index] == 'e' || src[index] == 'E')) {",
+    "                index++",
+    "                if (!isAtEnd() && (src[index] == '+' || src[index] == '-')) index++",
+    "                if (isAtEnd() || src[index] !in '0'..'9') {",
+    '                    throw FlutterDecodeException("Invalid exponent in number at index $start")',
+    "                }",
+    "                while (!isAtEnd() && src[index] in '0'..'9') index++",
+    "            }",
+    "            val raw = src.substring(start, index)",
+    "            return FlutterJsonNumber(raw, BigDecimal(raw))",
+    "        }",
+    "",
+    "        private fun expectLiteral(literal: String) {",
+    "            if (!src.startsWith(literal, index)) {",
+    "                throw FlutterDecodeException(\"Expected '$literal' at index $index\")",
+    "            }",
+    "            index += literal.length",
+    "        }",
+    "    }",
+    "}",
+  ];
 }

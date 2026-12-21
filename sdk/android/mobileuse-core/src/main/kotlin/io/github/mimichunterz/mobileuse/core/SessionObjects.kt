@@ -3,11 +3,8 @@ package io.github.mimichunterz.mobileuse.core
 import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.util.UUID
-import kotlin.coroutines.AbstractCoroutineContextElement
-import kotlin.coroutines.CoroutineContext
 
-class SessionObjects : AbstractCoroutineContextElement(Key) {
-    companion object Key : CoroutineContext.Key<SessionObjects>
+class SessionObjects {
 
     private class Entry(value: Any, queue: ReferenceQueue<Any>) : WeakReference<Any>(value, queue) {
         val identity = System.identityHashCode(value)

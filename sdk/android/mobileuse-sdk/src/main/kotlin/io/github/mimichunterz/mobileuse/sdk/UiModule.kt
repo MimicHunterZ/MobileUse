@@ -13,17 +13,15 @@ import io.github.mimichunterz.mobileuse.core.PerfKeys
 import io.github.mimichunterz.mobileuse.core.PerformanceContext
 import io.github.mimichunterz.mobileuse.core.PerformanceTrace
 import io.github.mimichunterz.mobileuse.core.RectPx
+import io.github.mimichunterz.mobileuse.core.RequestContext
 import io.github.mimichunterz.mobileuse.core.ScreenHelper
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.core.TraversalContext
-import io.github.mimichunterz.mobileuse.core.UiRpcModule
+import io.github.mimichunterz.mobileuse.core.UiService
 import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.WeakEvalHandle
-import io.github.mimichunterz.mobileuse.core.currentCallerActive
-import io.github.mimichunterz.mobileuse.core.currentNodeRegistry
 import io.github.mimichunterz.mobileuse.core.currentRequestCheck
-import io.github.mimichunterz.mobileuse.core.currentTreeCapture
 import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.core.measurePhase
 import io.github.mimichunterz.mobileuse.core.withOwner
@@ -37,16 +35,14 @@ import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
 import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
 
-internal class UiModule : UiRpcModule() {
-    private lateinit var capture: UiCapture
-
-    override fun onAttach(context: MobileUseContext) {
-        capture = UiCapture(context)
-    }
-
-    override suspend fun locate(query: UiLocateParams): UiLocateResult {
-        val checkActive = currentRequestCheck()
-        return capture.withTarget(query.localId, forEval = false) { target ->
+internal class UiModule(private val capture: UiCapture) : UiService {
+    override suspend fun locate(params: UiLocateParams, context: RequestContext): UiLocateResult {
+        val checkCoroutine = currentRequestCheck()
+        val checkActive: () -> Unit = {
+            checkCoroutine()
+            context.checkActive()
+        }
+        return capture.withTarget(params.localId, forEval = false, registry = context.registry, callerActive = context.isActive) { target ->
             when (target) {
                 is SourceLocatedHandle -> target.locate(checkActive)
                 is View -> locateXml(target, checkActive)
@@ -55,10 +51,9 @@ internal class UiModule : UiRpcModule() {
         }
     }
 
-    override suspend fun getTree(callerActive: () -> Boolean, perfCtx: PerformanceContext?): UiGetTreeResult {
-        ensureRequestActive(callerActive)
-        val (params, registry) = currentTreeCapture()
-        return capture.read(params, registry, callerActive, perfCtx)
+    override suspend fun getTree(params: UiGetTreeParams, context: RequestContext): UiGetTreeResult {
+        context.checkActive()
+        return capture.read(params, context.registry, context.isActive, context.perf)
     }
 }
 
@@ -66,9 +61,13 @@ internal class UiCapture(private val ctx: MobileUseContext) {
     private val adapterRunner = NodeAdapterRunner(ctx.adapters)
     private val viewProvider = ViewProvider(delegates = ctx.providers, adapters = adapterRunner)
 
-    suspend fun <T> withTarget(id: Int, forEval: Boolean, operation: (Any) -> T): T {
-        val registry = currentNodeRegistry()
-        val callerActive = currentCallerActive()
+    suspend fun <T> withTarget(
+        id: Int,
+        forEval: Boolean,
+        registry: NodeRegistry,
+        callerActive: () -> Boolean,
+        operation: (Any) -> T,
+    ): T {
         val virtual = registry.isVirtual(id)
         val backgroundEval = forEval && virtual && !ctx.foregroundTracker.isForeground
         if (virtual && !backgroundEval) {

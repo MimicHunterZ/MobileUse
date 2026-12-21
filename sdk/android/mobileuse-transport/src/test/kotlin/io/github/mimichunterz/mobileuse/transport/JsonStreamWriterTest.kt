@@ -1,6 +1,28 @@
-package io.github.mimichunterz.mobileuse.protocol
+package io.github.mimichunterz.mobileuse.transport
 
+import io.github.mimichunterz.mobileuse.protocol.ActionParams
+import io.github.mimichunterz.mobileuse.protocol.DragActionParams
+import io.github.mimichunterz.mobileuse.protocol.DragAxis
+import io.github.mimichunterz.mobileuse.protocol.ExtValue
+import io.github.mimichunterz.mobileuse.protocol.HitPath
+import io.github.mimichunterz.mobileuse.protocol.HitPathM
+import io.github.mimichunterz.mobileuse.protocol.HostExtensions
+import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
+import io.github.mimichunterz.mobileuse.protocol.NodeState
+import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityBlocked
+import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
+import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityOffscreen
+import io.github.mimichunterz.mobileuse.protocol.OffscreenDirection
+import io.github.mimichunterz.mobileuse.protocol.PageNode
+import io.github.mimichunterz.mobileuse.protocol.Point
+import io.github.mimichunterz.mobileuse.protocol.RawNode
+import io.github.mimichunterz.mobileuse.protocol.Rect
+import io.github.mimichunterz.mobileuse.protocol.ScreenInfo
+import io.github.mimichunterz.mobileuse.protocol.ScreenUnit
+import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
+import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -89,15 +111,15 @@ class JsonStreamWriterTest {
             truncated = true,
         )
 
-        val bytes = encodeRpcSuccessResponse(id = "req-\"1\"", result = tree)
-        val parsed = RpcSuccessResponse.fromJson(JsonCodec.parse(String(bytes, StandardCharsets.UTF_8)))
+        val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(id = "req-\"1\"", result = tree)
+        val parsed = GeneratedWireCodec.decodeRpcSuccessResponse(JsonCodec.parse(String(bytes, StandardCharsets.UTF_8)))
         assertEquals("req-\"1\"", parsed.id)
-        val decoded = UiGetTreeResult.fromJson(parsed.result)
+        val decoded = GeneratedWireCodec.decodeUiGetTreeResult(parsed.result)
         assertEquals(tree, decoded)
     }
 
     @Test
-    fun `encodes deeply nested tree iteratively without stack overflow`() {
+    fun `encodes deeply nested tree iteratively without stack overflow and honors cancellation`() {
         val depth = 1500
         val screen = ScreenInfo(width = 1080, height = 2400, unit = ScreenUnit.PX, scale = 3.0, rotation = 0)
         var roots: List<RawNode> = emptyList()
@@ -133,11 +155,23 @@ class JsonStreamWriterTest {
             truncated = false,
         )
 
-        val bytes = encodeRpcSuccessResponse(id = "deep-1", result = tree)
+        val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(id = "deep-1", result = tree)
         val json = String(bytes, StandardCharsets.UTF_8)
         assertTrue(json.startsWith("{\"id\":\"deep-1\",\"result\":{\"screen\":"))
         assertTrue(json.contains("\"id\":$depth"))
         assertTrue(json.contains("\"id\":${depth * 2}"))
+
+        val visited = AtomicInteger(0)
+        assertFailsWith<IllegalStateException> {
+            GeneratedWireCodec.encodeRpcSuccessResponse(
+                id = "cancel-1",
+                result = tree,
+                checkCancelled = {
+                    if (visited.incrementAndGet() == 10) throw IllegalStateException("cancelled")
+                },
+            )
+        }
+        assertEquals(10, visited.get())
     }
 
     @Test
@@ -204,10 +238,10 @@ class JsonStreamWriterTest {
             origin = "view",
         )
         val tree = UiGetTreeResult(screen = screen, maxLocalId = 12, roots = listOf(nodeA, nodeB, nodeC))
-        val bytes = encodeRpcSuccessResponse(id = "edge-1", result = tree)
+        val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(id = "edge-1", result = tree)
         val json = String(bytes, StandardCharsets.UTF_8)
         assertTrue(!json.contains("-0"))
-        val parsed = RpcSuccessResponse.fromJson(JsonCodec.parse(json))
+        val parsed = GeneratedWireCodec.decodeRpcSuccessResponse(JsonCodec.parse(json))
         val expected = tree.copy(
             screen = screen.copy(windowOrigin = Point(x = 0.0, y = 0.0)),
             roots = listOf(
@@ -216,19 +250,19 @@ class JsonStreamWriterTest {
                 nodeC,
             ),
         )
-        assertEquals(expected, UiGetTreeResult.fromJson(parsed.result))
+        assertEquals(expected, GeneratedWireCodec.decodeUiGetTreeResult(parsed.result))
 
         val emptyTree = UiGetTreeResult(screen = screen.copy(windowOrigin = Point(x = 0.0, y = 0.0)), roots = emptyList())
-        val emptyBytes = encodeRpcSuccessResponse(id = "empty-1", result = emptyTree)
-        val emptyParsed = RpcSuccessResponse.fromJson(JsonCodec.parse(String(emptyBytes, StandardCharsets.UTF_8)))
-        assertEquals(emptyTree, UiGetTreeResult.fromJson(emptyParsed.result))
+        val emptyBytes = GeneratedWireCodec.encodeRpcSuccessResponse(id = "empty-1", result = emptyTree)
+        val emptyParsed = GeneratedWireCodec.decodeRpcSuccessResponse(JsonCodec.parse(String(emptyBytes, StandardCharsets.UTF_8)))
+        assertEquals(emptyTree, GeneratedWireCodec.decodeUiGetTreeResult(emptyParsed.result))
 
         val nanTree = UiGetTreeResult(
             screen = ScreenInfo(width = 1, height = 1, unit = ScreenUnit.PX, scale = Double.NaN, rotation = 0),
             roots = emptyList(),
         )
         assertFailsWith<IllegalArgumentException> {
-            encodeRpcSuccessResponse(id = "nan-1", result = nanTree)
+            GeneratedWireCodec.encodeRpcSuccessResponse(id = "nan-1", result = nanTree)
         }
 
         val minWriter = JsonStreamWriter()

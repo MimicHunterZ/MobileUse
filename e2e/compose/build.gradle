@@ -37,6 +37,7 @@ dependencies {
         include 'mobileuse-protocol-*.jar'
     }.singleFile)
     implementation files("${sdkDir}/mobileuse-core/build/outputs/aar/mobileuse-core-debug.aar")
+    implementation files("${sdkDir}/mobileuse-transport/build/outputs/aar/mobileuse-transport-debug.aar")
     implementation files("${sdkDir}/mobileuse-compose/build/outputs/aar/mobileuse-compose-debug.aar")
     implementation files("${sdkDir}/mobileuse-sdk/build/outputs/aar/mobileuse-sdk-debug.aar")
 

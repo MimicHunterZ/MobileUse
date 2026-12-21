@@ -22,7 +22,7 @@ if (providers.gradleProperty("mobileuseLocateFixture").isPresent) {
         from(archives)
         into(layout.buildDirectory.dir("locate-sdk"))
     }
-    listOf(":mobileuse-sdk", ":mobileuse-core").map(::project).forEach { library ->
+    listOf(":mobileuse-sdk", ":mobileuse-core", ":mobileuse-transport").map(::project).forEach { library ->
         library.plugins.withId("com.android.library") {
             val components = library.extensions.getByType<LibraryAndroidComponentsExtension>()
             components.onVariants(components.selector().withBuildType("debug")) {

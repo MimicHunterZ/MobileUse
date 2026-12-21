@@ -23,6 +23,7 @@ rootProject.name = "mobileuse-android"
 
 include(":mobileuse-protocol")
 include(":mobileuse-core")
+include(":mobileuse-transport")
 include(":mobileuse-sdk")
 include(":demo-app")
 project(":demo-app").projectDir = file("../../demos/android")

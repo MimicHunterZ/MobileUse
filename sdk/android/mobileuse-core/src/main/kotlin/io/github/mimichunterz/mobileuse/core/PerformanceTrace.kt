@@ -51,6 +51,17 @@ object PerformanceConfig {
         sink(line)
     }
 
+    fun overrideForTest(enabled: Boolean, testSink: (String) -> Unit): AutoCloseable {
+        val prevOverride = overrideEnabled
+        val prevSink = sink
+        overrideEnabled = enabled
+        sink = testSink
+        return AutoCloseable {
+            overrideEnabled = prevOverride
+            sink = prevSink
+        }
+    }
+
     fun readMaxRssBytes(): Long {
         val status = File("/proc/self/status")
         if (!status.canRead()) return 0L

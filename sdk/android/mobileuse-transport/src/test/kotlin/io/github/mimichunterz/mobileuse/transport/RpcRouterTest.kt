@@ -1,12 +1,20 @@
-package io.github.mimichunterz.mobileuse.core
+package io.github.mimichunterz.mobileuse.transport
 
+import io.github.mimichunterz.mobileuse.core.EvalRequestContext
+import io.github.mimichunterz.mobileuse.core.EvalService
+import io.github.mimichunterz.mobileuse.core.MobileUseException
+import io.github.mimichunterz.mobileuse.core.RequestContext
+import io.github.mimichunterz.mobileuse.core.UiService
+import io.github.mimichunterz.mobileuse.protocol.AndroidEvalParams
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.EvalData
+import io.github.mimichunterz.mobileuse.protocol.EvalValue
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
+import io.github.mimichunterz.mobileuse.protocol.NodeState
+import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
-import io.github.mimichunterz.mobileuse.protocol.RpcCodec
-import io.github.mimichunterz.mobileuse.protocol.RpcErrorResponse
-import io.github.mimichunterz.mobileuse.protocol.RpcRequest
-import io.github.mimichunterz.mobileuse.protocol.RpcSuccessResponse
+import io.github.mimichunterz.mobileuse.protocol.RawNode
+import io.github.mimichunterz.mobileuse.protocol.Rect
 import io.github.mimichunterz.mobileuse.protocol.ScreenInfo
 import io.github.mimichunterz.mobileuse.protocol.ScreenUnit
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
@@ -30,16 +38,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 class RpcRouterTest {
-    private class StubUiModule(
-        private val onLocate: suspend (UiLocateParams) -> UiLocateResult = { LocationUnavailable("ok") },
-        private val onGetTree: suspend (() -> Boolean, PerformanceContext?) -> UiGetTreeResult = { _, _ ->
+    private class StubUiService(
+        private val onLocate: suspend (UiLocateParams, RequestContext) -> UiLocateResult = { _, _ ->
+            LocationUnavailable("ok")
+        },
+        private val onGetTree: suspend (UiGetTreeParams, RequestContext) -> UiGetTreeResult = { _, _ ->
             UiGetTreeResult(screen = ScreenInfo(100, 200, ScreenUnit.PX, 1.0, 0), roots = emptyList())
         },
-    ) : UiRpcModule() {
-        override suspend fun locate(query: UiLocateParams): UiLocateResult = onLocate(query)
+    ) : UiService {
+        override suspend fun locate(params: UiLocateParams, context: RequestContext): UiLocateResult =
+            onLocate(params, context)
 
-        override suspend fun getTree(callerActive: () -> Boolean, perfCtx: PerformanceContext?): UiGetTreeResult =
-            onGetTree(callerActive, perfCtx)
+        override suspend fun getTree(params: UiGetTreeParams, context: RequestContext): UiGetTreeResult =
+            onGetTree(params, context)
+    }
+
+    private class StubEvalService(
+        private val onEvaluate: suspend (AndroidEvalParams, EvalRequestContext) -> EvalValue = { _, _ ->
+            EvalValue(EvalData.String("ok"))
+        },
+    ) : EvalService {
+        override suspend fun evaluate(params: AndroidEvalParams, context: EvalRequestContext): EvalValue =
+            onEvaluate(params, context)
     }
 
     private fun decodeRequest(
@@ -52,22 +72,78 @@ class RpcRouterTest {
         if (paramsJson != null) parts.add(""""params":$paramsJson""")
         if (timeoutMs != null) parts.add(""""timeoutMs":$timeoutMs""")
         val json = "{${parts.joinToString(",")}}"
-        return assertIs(RpcCodec.decode(json.encodeToByteArray()))
+        return assertIs(GeneratedWireCodec.decodeMessage(json.encodeToByteArray()))
     }
 
     private fun locateRequest(id: String, localId: Int = 1, timeoutMs: Int? = null): RpcRequest =
         decodeRequest(id = id, method = ProtocolMethods.UI_LOCATE, paramsJson = """{"localId":$localId}""", timeoutMs = timeoutMs)
 
     @Test
+    fun descriptorsAndDispatchRespectOptionalEvalService() = runBlocking {
+        val uiOnly = RpcRouter(StubUiService())
+        assertEquals(
+            mapOf(ProtocolMethods.UI_MODULE to setOf(ProtocolMethods.UI_GET_TREE_METHOD, ProtocolMethods.UI_LOCATE_METHOD)),
+            uiOnly.descriptors().associate { it.name to it.methods.toSet() },
+        )
+        val noEval = assertIs<RpcErrorResponse>(
+            uiOnly.dispatch(
+                decodeRequest(
+                    id = "no-eval",
+                    method = ProtocolMethods.RUNTIME_EVAL,
+                    paramsJson = """{"dex":["AA=="],"target":{"kind":"unbound"},"thread":"main"}""",
+                ),
+            ),
+        )
+        assertEquals(ErrorCode.UNSUPPORTED, noEval.error.code)
+
+        val withEval = RpcRouter(StubUiService(), StubEvalService())
+        assertEquals(
+            mapOf(
+                ProtocolMethods.UI_MODULE to setOf(ProtocolMethods.UI_GET_TREE_METHOD, ProtocolMethods.UI_LOCATE_METHOD),
+                ProtocolMethods.RUNTIME_MODULE to setOf(ProtocolMethods.RUNTIME_EVAL_METHOD),
+            ),
+            withEval.descriptors().associate { it.name to it.methods.toSet() },
+        )
+        val evalOk = assertIs<RpcSuccessResponse>(
+            withEval.dispatch(
+                decodeRequest(
+                    id = "eval-ok",
+                    method = ProtocolMethods.RUNTIME_EVAL,
+                    paramsJson = """{"dex":["AA=="],"target":{"kind":"unbound"},"thread":"main"}""",
+                ),
+            ),
+        )
+        assertEquals(EvalValue(EvalData.String("ok")), GeneratedWireCodec.decodeEvalValue(evalOk.result))
+
+        val evalBad = assertIs<RpcErrorResponse>(
+            withEval.dispatch(
+                decodeRequest(
+                    id = "eval-bad",
+                    method = ProtocolMethods.RUNTIME_EVAL,
+                    paramsJson = """{"dex":["AA=="],"target":{"kind":"unbound","extra":1},"thread":"main"}""",
+                ),
+            ),
+        )
+        assertEquals(ErrorCode.INVALID_ARGS, evalBad.error.code)
+        assertEquals(JsonString("not_started"), evalBad.error.data?.get("execution"))
+
+        val unsupported = assertIs<RpcErrorResponse>(
+            withEval.dispatch(decodeRequest("u1", "${ProtocolMethods.UI_MODULE}.unregistered")),
+        )
+        assertEquals(ErrorCode.UNSUPPORTED, unsupported.error.code)
+
+        uiOnly.close()
+        withEval.close()
+    }
+
+    @Test
     fun directAndEncodedRefreshShareCaptureLifetime() = runBlocking {
-        val router = RpcRouter()
         val entered = CompletableDeferred<Unit>()
         val resume = CompletableDeferred<Unit>()
-        router.register(
-            StubUiModule(
-                onGetTree = { callerActive, _ ->
-                    ensureRequestActive(callerActive)
-                    val (options, _) = currentTreeCapture()
+        val router = RpcRouter(
+            StubUiService(
+                onGetTree = { options, ctx ->
+                    ctx.checkActive()
                     if (options.includeHidden == true) {
                         entered.complete(Unit)
                         resume.await()
@@ -80,7 +156,6 @@ class RpcRouterTest {
                     )
                 },
             ),
-            testContext(),
         )
 
         val method = ProtocolMethods.UI_GET_TREE
@@ -89,36 +164,53 @@ class RpcRouterTest {
         try {
             entered.await()
             val encoded = router.dispatchEncoded(decodeRequest("second", method))
-            assertIs<RpcSuccessResponse>(RpcCodec.decode(encoded))
+            assertIs<RpcSuccessResponse>(GeneratedWireCodec.decodeMessage(encoded))
         } finally {
             resume.complete(Unit)
         }
         assertEquals(ErrorCode.TIMEOUT, assertIs<RpcErrorResponse>(first.await()).error.code)
-        router.detachAll()
+        router.close()
     }
 
     @Test
-    fun failedAndCancelledCapturesDoNotChangePublishedSessionBindings() = runBlocking {
-        val router = RpcRouter()
+    fun failedCancelledAndOversizedCapturesDoNotChangePublishedSessionBindings() = runBlocking {
         val original = Any()
         val added = Any()
         val began = CompletableDeferred<Unit>()
         val screen = ScreenInfo(100, 200, ScreenUnit.PX, 1.0, 0)
-        router.register(
-            StubUiModule(
-                onLocate = { query ->
-                    val registry = currentNodeRegistry()
-                    registry.requireKnown(query.localId)
-                    check(registry.resolve(query.localId) === original)
-                    LocationUnavailable("max=${registry.maxIssuedId}")
+        val router = RpcRouter(
+            StubUiService(
+                onLocate = { query, ctx ->
+                    ctx.registry.requireKnown(query.localId)
+                    check(ctx.registry.resolve(query.localId) === original)
+                    LocationUnavailable("max=${ctx.registry.maxIssuedId}")
                 },
-                onGetTree = { _, _ ->
-                    val (options, registry) = currentTreeCapture()
-                    val id = registry.idFor(original)
-                    if (options.includeHidden == null) {
-                        return@StubUiModule UiGetTreeResult(screen = screen, roots = emptyList(), maxLocalId = id)
+                onGetTree = { options, ctx ->
+                    val id = ctx.registry.idFor(original)
+                    if (options.afterInput == true) {
+                        val extraId = ctx.registry.idFor(added)
+                        val hugeText = "x".repeat(ProtocolConstants.MAX_FRAME_BYTES + 1024)
+                        return@StubUiService UiGetTreeResult(
+                            screen = screen,
+                            maxLocalId = extraId,
+                            roots = listOf(
+                                RawNode(
+                                    id = extraId,
+                                    className = "Huge",
+                                    simpleName = "Huge",
+                                    text = hugeText,
+                                    bounds = Rect(0.0, 0.0, 1.0, 1.0),
+                                    state = NodeState(enabled = true),
+                                    actions = emptyList(),
+                                    origin = "view",
+                                ),
+                            ),
+                        )
                     }
-                    registry.idFor(added)
+                    if (options.includeHidden == null) {
+                        return@StubUiService UiGetTreeResult(screen = screen, roots = emptyList(), maxLocalId = id)
+                    }
+                    ctx.registry.idFor(added)
                     if (options.includeHidden == true) {
                         began.complete(Unit)
                         awaitCancellation()
@@ -126,14 +218,14 @@ class RpcRouterTest {
                     throw MobileUseException(ErrorCode.NOT_HITTABLE, "Detached")
                 },
             ),
-            testContext(),
         )
 
         val method = ProtocolMethods.UI_GET_TREE
         fun request(id: String, hidden: Boolean) =
             decodeRequest(id, method, """{"includeHidden":$hidden}""")
         suspend fun lookup() = router.dispatch(locateRequest("read", 1))
-        fun encodedResult(response: RpcSuccessResponse): String = RpcCodec.encode(response).decodeToString()
+        fun encodedResult(response: RpcSuccessResponse): String =
+            GeneratedWireCodec.encodeMessage(response).decodeToString()
 
         assertEquals(ErrorCode.STALE_REF, assertIs<RpcErrorResponse>(lookup()).error.code)
         val firstResponse = assertIs<RpcSuccessResponse>(router.dispatch(decodeRequest("first", method)))
@@ -150,25 +242,27 @@ class RpcRouterTest {
         cancelled.join()
         assertTrue(encodedResult(assertIs(lookup())).contains(""""reason":"max=1""""))
 
+        val oversized = router.dispatchEncoded(decodeRequest("oversized", method, """{"afterInput":true}"""))
+        assertTrue(oversized.size > ProtocolConstants.MAX_FRAME_BYTES)
+        assertTrue(encodedResult(assertIs(lookup())).contains(""""reason":"max=1""""))
+
         for (invalid in listOf("[]", "[0]", "[-1]")) {
             val result = router.dispatch(decodeRequest("invalid", method, """{"targetIds":$invalid}"""))
             assertEquals(ErrorCode.INVALID_ARGS, assertIs<RpcErrorResponse>(result).error.code)
         }
-        router.detachAll()
+        router.close()
     }
 
     @Test
-    fun rejectsNonPositiveTimeoutMsBeforeInvokingModule() = runBlocking {
-        val router = RpcRouter()
+    fun rejectsNonPositiveTimeoutMsBeforeInvokingService() = runBlocking {
         var invoked = false
-        router.register(
-            StubUiModule(
-                onLocate = {
+        val router = RpcRouter(
+            StubUiService(
+                onLocate = { _, _ ->
                     invoked = true
                     LocationUnavailable("ok")
                 },
             ),
-            testContext(),
         )
 
         for (badTimeout in listOf(0, -100)) {
@@ -182,11 +276,10 @@ class RpcRouterTest {
 
     @Test
     fun timesOutSlowRequestAndReturnsTimeoutError() = runBlocking {
-        val router = RpcRouter()
         var cancelled = false
-        router.register(
-            StubUiModule(
-                onLocate = {
+        val router = RpcRouter(
+            StubUiService(
+                onLocate = { _, _ ->
                     try {
                         delay(5_000)
                         LocationUnavailable("ok")
@@ -196,7 +289,6 @@ class RpcRouterTest {
                     }
                 },
             ),
-            testContext(),
         )
 
         val response = assertIs<RpcErrorResponse>(
@@ -208,14 +300,12 @@ class RpcRouterTest {
 
     @Test
     fun preservesMobileUseExceptionCode() = runBlocking {
-        val router = RpcRouter()
-        router.register(
-            StubUiModule(
-                onLocate = {
+        val router = RpcRouter(
+            StubUiService(
+                onLocate = { _, _ ->
                     throw MobileUseException(ErrorCode.NOT_FOUND, "missing target")
                 },
             ),
-            testContext(),
         )
 
         val response = assertIs<RpcErrorResponse>(
@@ -227,21 +317,19 @@ class RpcRouterTest {
 
     @Test
     fun propagatesParentScopeCancellationEvenWhenSyncCheckThrowsMobileUseException() = runBlocking {
-        val router = RpcRouter()
         val entered = CompletableDeferred<Unit>()
         val parentCancelled = CompletableDeferred<Unit>()
-        router.register(
-            StubUiModule(
-                onLocate = {
+        val router = RpcRouter(
+            StubUiService(
+                onLocate = { _, ctx ->
                     entered.complete(Unit)
                     while (!parentCancelled.isCompleted) {
                         Thread.yield()
                     }
-                    ensureRequestActive(currentCallerActive())
+                    ctx.checkActive()
                     LocationUnavailable("ok")
                 },
             ),
-            testContext(),
         )
 
         var caughtCancellation = false
@@ -262,14 +350,13 @@ class RpcRouterTest {
 
     @Test
     fun sessionCancelsTargetedRequestWithoutAffectingSiblingRequest() = runBlocking {
-        val router = RpcRouter()
         val firstStarted = CompletableDeferred<Unit>()
         val releaseSecond = CompletableDeferred<Unit>()
         val firstResponded = AtomicBoolean(false)
         val secondResponded = AtomicBoolean(false)
-        router.register(
-            StubUiModule(
-                onLocate = { query ->
+        val router = RpcRouter(
+            StubUiService(
+                onLocate = { query, _ ->
                     if (query.localId == 1) {
                         firstStarted.complete(Unit)
                         awaitCancellation()
@@ -278,7 +365,6 @@ class RpcRouterTest {
                     LocationUnavailable("ok")
                 },
             ),
-            testContext(),
         )
 
         val session = RpcSession(router)
@@ -307,16 +393,14 @@ class RpcRouterTest {
 
     @Test
     fun sessionLaunchRegistersSynchronouslySoImmediateCancelNeverRaces() = runBlocking {
-        val router = RpcRouter()
         val responded = AtomicBoolean(false)
-        router.register(
-            StubUiModule(
-                onLocate = {
+        val router = RpcRouter(
+            StubUiService(
+                onLocate = { _, _ ->
                     delay(5_000)
                     LocationUnavailable("ok")
                 },
             ),
-            testContext(),
         )
 
         val session = RpcSession(router)
@@ -335,13 +419,12 @@ class RpcRouterTest {
 
     @Test
     fun sessionCloseCancelsAllInFlightRequestsWithoutResponse() = runBlocking {
-        val router = RpcRouter()
         val firstStarted = CompletableDeferred<Unit>()
         val secondStarted = CompletableDeferred<Unit>()
         val responded = AtomicBoolean(false)
-        router.register(
-            StubUiModule(
-                onLocate = { query ->
+        val router = RpcRouter(
+            StubUiService(
+                onLocate = { query, _ ->
                     when (query.localId) {
                         1 -> firstStarted.complete(Unit)
                         2 -> secondStarted.complete(Unit)
@@ -349,7 +432,6 @@ class RpcRouterTest {
                     awaitCancellation()
                 },
             ),
-            testContext(),
         )
 
         val session = RpcSession(router)
@@ -373,20 +455,19 @@ class RpcRouterTest {
 
     @Test
     fun preemptedSessionWithSameRequestIdDoesNotBlockNewSessionCancel() = runBlocking {
-        val router = RpcRouter()
         val oldEntered = CompletableDeferred<Unit>()
         val releaseOld = CompletableDeferred<Unit>()
         val newStarted = CompletableDeferred<Unit>()
         val responses = AtomicInteger(0)
-        router.register(
-            StubUiModule(
-                onLocate = { query ->
+        val router = RpcRouter(
+            StubUiService(
+                onLocate = { query, ctx ->
                     if (query.localId == 1) {
                         oldEntered.complete(Unit)
                         while (!releaseOld.isCompleted) {
                             Thread.yield()
                         }
-                        ensureRequestActive(currentCallerActive())
+                        ctx.checkActive()
                         LocationUnavailable("ok")
                     } else {
                         newStarted.complete(Unit)
@@ -394,7 +475,6 @@ class RpcRouterTest {
                     }
                 },
             ),
-            testContext(),
         )
 
         val oldSession = RpcSession(router)
@@ -425,12 +505,4 @@ class RpcRouterTest {
             newSession.close()
         }
     }
-
-    private fun testContext(): MobileUseContext =
-        MobileUseContext(
-            application = android.app.Application(),
-            foregroundTracker = ForegroundTracker(),
-            providers = emptyList(),
-            adapters = emptyList(),
-        )
 }
