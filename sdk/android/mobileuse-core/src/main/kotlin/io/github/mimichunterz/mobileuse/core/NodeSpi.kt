@@ -1,7 +1,9 @@
 package io.github.mimichunterz.mobileuse.core
 
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
-import io.github.mimichunterz.mobileuse.protocol.JsonValue
+import io.github.mimichunterz.mobileuse.protocol.ExtValue
+import io.github.mimichunterz.mobileuse.protocol.HostExtensions
+import io.github.mimichunterz.mobileuse.protocol.HostExtensions.Builder
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -16,13 +18,15 @@ class SnapshotContext(
     val registry: NodeRegistry,
     val includeHidden: Boolean,
     val trace: PerformanceTrace?,
+    val adapters: NodeAdapterRunner,
     private val isCallerActive: () -> Boolean,
 ) {
     constructor(
         registry: NodeRegistry,
         includeHidden: Boolean,
+        trace: PerformanceTrace? = null,
         isCallerActive: () -> Boolean,
-    ) : this(registry, includeHidden, null, isCallerActive)
+    ) : this(registry, includeHidden, trace, NodeAdapterRunner(), isCallerActive)
     private val pending = mutableListOf<suspend () -> () -> Unit>()
 
     val hasPending: Boolean get() = pending.isNotEmpty()
@@ -192,10 +196,106 @@ class NodeMetadataBuilder {
     var label: String? = null
     var hint: String? = null
     var value: String? = null
-    /** Overrides the default stable id (the View's resource entry name) when set. */
     var testId: String? = null
-    val ext: MutableMap<String, JsonValue> = LinkedHashMap()
+    private var extBuilder: HostExtensions.Builder? = null
+
+    private fun ext(): HostExtensions.Builder =
+        extBuilder ?: HostExtensions.Builder().also { extBuilder = it }
+
+    fun putExt(key: String, value: ExtValue): NodeMetadataBuilder {
+        ext().put(key, value)
+        return this
+    }
+
+    fun putExt(key: String, value: String): NodeMetadataBuilder {
+        ext().put(key, value)
+        return this
+    }
+
+    fun putExt(key: String, value: Boolean): NodeMetadataBuilder {
+        ext().put(key, value)
+        return this
+    }
+
+    fun putExt(key: String, value: Int): NodeMetadataBuilder {
+        ext().put(key, value)
+        return this
+    }
+
+    fun putExt(key: String, value: Long): NodeMetadataBuilder {
+        ext().put(key, value)
+        return this
+    }
+
+    fun putExt(key: String, value: Double): NodeMetadataBuilder {
+        ext().put(key, value)
+        return this
+    }
+
+    fun putExtNull(key: String): NodeMetadataBuilder {
+        ext().putNull(key)
+        return this
+    }
+
+    fun putExtArray(key: String, items: List<ExtValue>): NodeMetadataBuilder {
+        ext().putArray(key, items)
+        return this
+    }
+
+    fun putExtObject(key: String, block: Builder.() -> Unit): NodeMetadataBuilder {
+        ext().putObject(key, block)
+        return this
+    }
+
+    fun buildExtensions(): HostExtensions? = extBuilder?.buildOrNull()
 }
 
-fun RawNode.withHostMetadata(builder: NodeMetadataBuilder?): RawNode =
-    if (builder == null || builder.ext.isEmpty()) this else copy(ext = builder.ext)
+data class ResolvedMetadata(
+    val role: String? = null,
+    val text: String? = null,
+    val label: String? = null,
+    val hint: String? = null,
+    val value: String? = null,
+    val testId: String? = null,
+    val source: String,
+    val ext: HostExtensions? = null,
+)
+
+class NodeAdapterRunner(
+    private val adapters: List<NodeAdapter<*>> = emptyList(),
+) {
+    fun find(target: Any): NodeAdapter<*>? {
+        if (adapters.isEmpty()) return null
+        var current: Class<*>? = target.javaClass
+        while (current != null) {
+            adapters.firstOrNull { it.targetType == current }?.let { return it }
+            current = current.superclass
+        }
+        return adapters.firstOrNull { it.targetType.isInstance(target) }
+    }
+
+    fun describe(target: Any): ResolvedMetadata? {
+        val adapter = find(target) ?: return null
+        val builder = NodeMetadataBuilder()
+        @Suppress("UNCHECKED_CAST")
+        (adapter as NodeAdapter<Any>).describe(target, builder)
+        val text = builder.text
+        val label = builder.label?.takeUnless { it == text }
+        return ResolvedMetadata(
+            role = builder.role,
+            text = text,
+            label = label,
+            hint = builder.hint,
+            value = builder.value,
+            testId = builder.testId,
+            source = "adapter:${adapter.javaClass.simpleName}",
+            ext = builder.buildExtensions(),
+        )
+    }
+
+    fun children(target: Any): List<Any> {
+        val adapter = find(target) ?: return emptyList()
+        @Suppress("UNCHECKED_CAST")
+        return (adapter as NodeAdapter<Any>).children(target)
+    }
+}

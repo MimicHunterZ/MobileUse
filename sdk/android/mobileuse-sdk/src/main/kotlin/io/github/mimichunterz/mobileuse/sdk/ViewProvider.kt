@@ -8,9 +8,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.MountedView
-import io.github.mimichunterz.mobileuse.core.NodeAdapter
-import io.github.mimichunterz.mobileuse.core.NodeMetadataBuilder
-import io.github.mimichunterz.mobileuse.core.withHostMetadata
+import io.github.mimichunterz.mobileuse.core.NodeAdapterRunner
 import io.github.mimichunterz.mobileuse.core.NodeProvider
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
 import io.github.mimichunterz.mobileuse.core.PerfKeys
@@ -37,7 +35,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class ViewProvider(
     private val delegates: List<NodeProvider>,
-    private val adapters: List<NodeAdapter<*>>,
+    private val adapters: NodeAdapterRunner,
 ) : NodeProvider {
     private val customTouch = ConcurrentHashMap<Class<*>, Boolean>()
 
@@ -57,10 +55,9 @@ internal class ViewProvider(
         val children = IdentityHashMap<Any, Iterator<Any>>()
         fun enter(parent: Any) {
             if (children.containsKey(parent)) return
-            @Suppress("UNCHECKED_CAST")
-            val adapter = findAdapter(parent) as? NodeAdapter<Any> ?: return
+            if (adapters.find(parent) == null) return
             path.addLast(parent)
-            children[parent] = adapter.children(parent).iterator()
+            children[parent] = adapters.children(parent).iterator()
         }
         enter(host)
         var found = false
@@ -153,21 +150,16 @@ internal class ViewProvider(
         var value: String? = null
         var source: String? = null
         var testId = resolveTestId(view)
-        var metadata: NodeMetadataBuilder? = null
 
-        val matchedAdapter = findAdapter(view)
-        if (matchedAdapter != null) {
-            val builder = NodeMetadataBuilder()
-            @Suppress("UNCHECKED_CAST")
-            (matchedAdapter as NodeAdapter<Any>).describe(view, builder)
-            role = builder.role
-            text = builder.text
-            label = builder.label
-            hint = builder.hint
-            value = builder.value
-            builder.testId?.let { testId = it }
-            metadata = builder
-            source = "adapter:${matchedAdapter.javaClass.simpleName}"
+        val resolved = ctx.adapters.describe(view)
+        if (resolved != null) {
+            role = resolved.role
+            text = resolved.text
+            label = resolved.label
+            hint = resolved.hint
+            value = resolved.value
+            resolved.testId?.let { testId = it }
+            source = resolved.source
         } else {
             if (view is TextView) {
                 text = view.text?.toString()?.takeIf { it.isNotEmpty() }
@@ -179,9 +171,8 @@ internal class ViewProvider(
             if (hint == null) hint = fields.hint
             value = fields.value
             if (label == null) label = fields.label
+            if (label == text) label = null
         }
-
-        if (label == text) label = null
         val clipRect = view.clipBounds?.let { traversal.clipRect.intersect(geometry.map(RectF(it))) } ?: traversal.clipRect
         val current = traversal.copy(clipRect = clipRect, accumulatedAlpha = effectiveAlpha)
         val intercepts = isTouchBlockingCandidate(view)
@@ -220,8 +211,8 @@ internal class ViewProvider(
                 }
                 nodes.filterNotNullTo(childrenNodes)
             }
-            if (matchedAdapter != null) {
-                for (child in matchedAdapter.children(view)) {
+            if (resolved != null) {
+                for (child in ctx.adapters.children(view)) {
                     if (!ctx.isActive()) break
                     if (child is View && child.parent === view) continue
                     next.snapshotChild(child, next)?.let(childrenNodes::add)
@@ -266,8 +257,9 @@ internal class ViewProvider(
             touch = geometryInfo,
             window = window,
             hitPath = path,
+            ext = resolved?.ext,
             children = childrenNodes.takeIf { it.isNotEmpty() },
-        ).withHostMetadata(metadata)
+        )
     }
 
     private fun isTouchBlockingCandidate(view: View): Boolean {
@@ -296,33 +288,9 @@ internal class ViewProvider(
         val className = target.javaClass.name
         val simpleName = resolveSimpleName(target.javaClass)
 
-        var role: String? = null
-        var text: String? = null
-        var label: String? = null
-        var hint: String? = null
-        var value: String? = null
-        var testId: String? = null
-        var source: String? = null
-        var metadata: NodeMetadataBuilder? = null
-
-        val matchedAdapter = findAdapter(target)
-        if (matchedAdapter != null) {
-            val builder = NodeMetadataBuilder()
-            @Suppress("UNCHECKED_CAST")
-            (matchedAdapter as NodeAdapter<Any>).describe(target, builder)
-            role = builder.role
-            text = builder.text
-            label = builder.label
-            hint = builder.hint
-            value = builder.value
-            testId = builder.testId
-            metadata = builder
-            source = "adapter:${matchedAdapter.javaClass.simpleName}"
-        }
-        if (label != null && label == text) label = null
-
-        val childrenNodes = if (matchedAdapter != null && ctx.isActive()) {
-            val nested = matchedAdapter.children(target)
+        val resolved = ctx.adapters.describe(target)
+        val childrenNodes = if (resolved != null && ctx.isActive()) {
+            val nested = ctx.adapters.children(target)
             if (nested.isEmpty()) {
                 null
             } else {
@@ -341,35 +309,21 @@ internal class ViewProvider(
             id = id,
             className = className,
             simpleName = simpleName,
-            role = role,
-            text = text,
-            label = label,
-            hint = hint,
-            value = value,
-            testId = testId,
+            role = resolved?.role,
+            text = resolved?.text,
+            label = resolved?.label,
+            hint = resolved?.hint,
+            value = resolved?.value,
+            testId = resolved?.testId,
             bounds = parentBounds.toRect(),
             state = NodeState(enabled = true),
             visibility = parentVisibility,
             actions = emptyList(),
             origin = "view",
-            source = source,
+            source = resolved?.source,
+            ext = resolved?.ext,
             children = childrenNodes,
-        ).withHostMetadata(metadata)
-    }
-
-    /**
-     * Resolves the most specific adapter for [target]: walks the concrete superclass chain first,
-     * then falls back to interface matches. Unregistered subclasses automatically inherit their
-     * nearest registered superclass adapter.
-     */
-    private fun findAdapter(target: Any): NodeAdapter<*>? {
-        if (adapters.isEmpty()) return null
-        var current: Class<*>? = target.javaClass
-        while (current != null) {
-            adapters.firstOrNull { it.targetType == current }?.let { return it }
-            current = current.superclass
-        }
-        return adapters.firstOrNull { it.targetType.isInstance(target) }
+        )
     }
 
     private fun resolveTestId(view: View): String? {

@@ -33,6 +33,257 @@ public object ProtocolMethods {
     public const val UI_LOCATE_METHOD: String = "locate"
 }
 
+public sealed interface ExtValue {
+    public data object Null : ExtValue
+    public data class Bool(public val value: Boolean) : ExtValue
+    public data class Int(public val value: Long) : ExtValue
+    public data class Double(public val value: kotlin.Double) : ExtValue {
+        init {
+            require(value.isFinite()) { "ExtValue.Double must be finite: $value" }
+        }
+    }
+    public data class String(public val value: kotlin.String) : ExtValue
+    public data class Array(public val items: List<ExtValue>) : ExtValue
+    public data class Object(public val entries: Map<kotlin.String, ExtValue>) : ExtValue
+
+    public companion object {
+        internal fun fromJson(value: JsonValue): ExtValue = DeepRecursiveFunction<JsonValue, ExtValue> { node ->
+            when (node) {
+                JsonNull -> Null
+                is JsonBool -> Bool(node.value)
+                is JsonNumber -> {
+                    if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {
+                        try {
+                            Int(node.toLong())
+                        } catch (_: ArithmeticException) {
+                            Double(node.toDouble())
+                        }
+                    } else {
+                        Double(node.toDouble())
+                    }
+                }
+                is JsonString -> String(node.value)
+                is JsonArray -> Array(node.items.map { callRecursive(it) })
+                is JsonObject -> Object(node.entries.mapValues { (_, v) -> callRecursive(v) })
+            }
+        }(value)
+    }
+}
+
+internal fun ExtValue.toJson(): JsonValue = DeepRecursiveFunction<ExtValue, JsonValue> { node ->
+    when (node) {
+        ExtValue.Null -> JsonNull
+        is ExtValue.Bool -> JsonBool(node.value)
+        is ExtValue.Int -> JsonNumber.of(node.value)
+        is ExtValue.Double -> JsonNumber.of(node.value)
+        is ExtValue.String -> JsonString(node.value)
+        is ExtValue.Array -> JsonArray(node.items.map { callRecursive(it) })
+        is ExtValue.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })
+    }
+}(this)
+
+internal fun ExtValue.writeJson(writer: JsonStreamWriter) {
+    DeepRecursiveFunction<ExtValue, Unit> { node ->
+        when (node) {
+            ExtValue.Null -> writer.raw("null")
+            is ExtValue.Bool -> writer.bool(node.value)
+            is ExtValue.Int -> writer.long(node.value)
+            is ExtValue.Double -> writer.double(node.value)
+            is ExtValue.String -> writer.string(node.value)
+            is ExtValue.Array -> {
+                writer.byte(0x5B)
+                for (i in node.items.indices) {
+                    if (i > 0) writer.byte(0x2C)
+                    callRecursive(node.items[i])
+                }
+                writer.byte(0x5D)
+            }
+            is ExtValue.Object -> {
+                writer.byte(0x7B)
+                var first = true
+                for ((k, v) in node.entries) {
+                    if (!first) writer.byte(0x2C)
+                    first = false
+                    writer.string(k)
+                    writer.byte(0x3A)
+                    callRecursive(v)
+                }
+                writer.byte(0x7D)
+            }
+        }
+    }(this)
+}
+
+public class HostExtensions private constructor(
+    public val entries: Map<String, ExtValue>,
+) {
+    public fun isEmpty(): Boolean = entries.isEmpty()
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is HostExtensions && entries == other.entries)
+
+    override fun hashCode(): Int = entries.hashCode()
+
+    override fun toString(): String = "HostExtensions($entries)"
+
+    internal fun toJson(): JsonObject = JsonObject(entries.mapValues { (_, v) -> v.toJson() })
+
+    internal fun writeJson(writer: JsonStreamWriter) {
+        writer.byte(0x7B)
+        var first = true
+        for ((k, v) in entries) {
+            if (!first) writer.byte(0x2C)
+            first = false
+            writer.string(k)
+            writer.byte(0x3A)
+            v.writeJson(writer)
+        }
+        writer.byte(0x7D)
+    }
+
+    public class Builder {
+        private val map = LinkedHashMap<String, ExtValue>()
+
+        public fun put(key: String, value: ExtValue): Builder {
+            map[key] = value
+            return this
+        }
+
+        public fun put(key: String, value: String): Builder = put(key, ExtValue.String(value))
+
+        public fun put(key: String, value: Boolean): Builder = put(key, ExtValue.Bool(value))
+
+        public fun put(key: String, value: Int): Builder = put(key, ExtValue.Int(value.toLong()))
+
+        public fun put(key: String, value: Long): Builder = put(key, ExtValue.Int(value))
+
+        public fun put(key: String, value: Double): Builder = put(key, ExtValue.Double(value))
+
+        public fun putNull(key: String): Builder = put(key, ExtValue.Null)
+
+        public fun putArray(key: String, items: List<ExtValue>): Builder =
+            put(key, ExtValue.Array(java.util.Collections.unmodifiableList(ArrayList(items))))
+
+        public fun putObject(key: String, block: Builder.() -> Unit): Builder =
+            put(key, ExtValue.Object(Builder().apply(block).toUnmodifiableEntries()))
+
+        public fun isEmpty(): Boolean = map.isEmpty()
+
+        private fun toUnmodifiableEntries(): Map<String, ExtValue> =
+            java.util.Collections.unmodifiableMap(LinkedHashMap(map))
+
+        public fun build(): HostExtensions = HostExtensions(toUnmodifiableEntries())
+
+        public fun buildOrNull(): HostExtensions? = if (map.isEmpty()) null else build()
+    }
+
+    public companion object {
+        public val EMPTY: HostExtensions = HostExtensions(emptyMap())
+
+        public fun build(block: Builder.() -> Unit): HostExtensions =
+            Builder().apply(block).build()
+
+        public fun buildOrNull(block: Builder.() -> Unit): HostExtensions? =
+            Builder().apply(block).buildOrNull()
+
+        internal fun fromJson(value: JsonValue): HostExtensions {
+            val obj = JsonCodec.asObject(value, "HostExtensions")
+            return HostExtensions(
+                java.util.Collections.unmodifiableMap(
+                    obj.entries.mapValuesTo(LinkedHashMap(obj.entries.size)) { (_, v) -> ExtValue.fromJson(v) },
+                ),
+            )
+        }
+    }
+}
+
+public sealed interface EvalData {
+    public data object Null : EvalData
+    public data class Bool(public val value: Boolean) : EvalData
+    public data class Int(public val value: Long) : EvalData
+    public data class Double(public val value: kotlin.Double) : EvalData {
+        init {
+            require(value.isFinite()) { "EvalData.Double must be finite: $value" }
+        }
+    }
+    public data class String(public val value: kotlin.String) : EvalData
+    public data class Array(public val items: List<EvalData>) : EvalData
+    public data class Object(public val entries: Map<kotlin.String, EvalData>) : EvalData
+    public data class Handle(public val value: EvalHandle) : EvalData
+    public data class Summary(public val value: EvalValueSummary) : EvalData
+
+    public companion object {
+        internal fun fromJson(value: JsonValue): EvalData = DeepRecursiveFunction<JsonValue, EvalData> { node ->
+            when (node) {
+                JsonNull -> Null
+                is JsonBool -> Bool(node.value)
+                is JsonNumber -> {
+                    if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {
+                        try {
+                            Int(node.toLong())
+                        } catch (_: ArithmeticException) {
+                            Double(node.toDouble())
+                        }
+                    } else {
+                        Double(node.toDouble())
+                    }
+                }
+                is JsonString -> String(node.value)
+                is JsonArray -> Array(node.items.map { callRecursive(it) })
+                is JsonObject -> Object(node.entries.mapValues { (_, v) -> callRecursive(v) })
+            }
+        }(value)
+    }
+}
+
+internal fun EvalData.toJson(): JsonValue = DeepRecursiveFunction<EvalData, JsonValue> { node ->
+    when (node) {
+        EvalData.Null -> JsonNull
+        is EvalData.Bool -> JsonBool(node.value)
+        is EvalData.Int -> JsonNumber.of(node.value)
+        is EvalData.Double -> JsonNumber.of(node.value)
+        is EvalData.String -> JsonString(node.value)
+        is EvalData.Array -> JsonArray(node.items.map { callRecursive(it) })
+        is EvalData.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })
+        is EvalData.Handle -> node.value.toJson()
+        is EvalData.Summary -> node.value.toJson()
+    }
+}(this)
+
+internal fun EvalData.writeJson(writer: JsonStreamWriter) {
+    DeepRecursiveFunction<EvalData, Unit> { node ->
+        when (node) {
+            EvalData.Null -> writer.raw("null")
+            is EvalData.Bool -> writer.bool(node.value)
+            is EvalData.Int -> writer.long(node.value)
+            is EvalData.Double -> writer.double(node.value)
+            is EvalData.String -> writer.string(node.value)
+            is EvalData.Array -> {
+                writer.byte(0x5B)
+                for (i in node.items.indices) {
+                    if (i > 0) writer.byte(0x2C)
+                    callRecursive(node.items[i])
+                }
+                writer.byte(0x5D)
+            }
+            is EvalData.Object -> {
+                writer.byte(0x7B)
+                var first = true
+                for ((k, v) in node.entries) {
+                    if (!first) writer.byte(0x2C)
+                    first = false
+                    writer.string(k)
+                    writer.byte(0x3A)
+                    callRecursive(v)
+                }
+                writer.byte(0x7D)
+            }
+            is EvalData.Handle -> node.value.writeJson(writer)
+            is EvalData.Summary -> node.value.writeJson(writer)
+        }
+    }(this)
+}
+
 public enum class ErrorCode(public val wireValue: String) {
     INVALID_ARGS("INVALID_ARGS"),
     AMBIGUOUS("AMBIGUOUS"),
@@ -893,11 +1144,19 @@ public data class EvalHandle(
     public val handle: String,
     public val type: String
 ) {
-    public fun toJson(): JsonObject {
+    internal fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["handle"] = JsonString(handle)
         map["type"] = JsonString(type)
         return JsonObject(map)
+    }
+
+    internal fun writeJson(writer: JsonStreamWriter) {
+        writer.raw("{\"handle\":")
+        writer.string(this.handle)
+        writer.raw(",\"type\":")
+        writer.string(this.type)
+        writer.byte(0x7D)
     }
 
     public companion object {
@@ -915,11 +1174,19 @@ public data class EvalValueSummary(
     public val type: String,
     public val description: String
 ) {
-    public fun toJson(): JsonObject {
+    internal fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["type"] = JsonString(type)
         map["description"] = JsonString(description)
         return JsonObject(map)
+    }
+
+    internal fun writeJson(writer: JsonStreamWriter) {
+        writer.raw("{\"type\":")
+        writer.string(this.type)
+        writer.raw(",\"description\":")
+        writer.string(this.description)
+        writer.byte(0x7D)
     }
 
     public companion object {
@@ -934,17 +1201,17 @@ public data class EvalValueSummary(
 }
 
 public data class EvalValue(
-    public val value: JsonValue
+    public val value: EvalData
 ) {
     internal fun toJson(): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
-        map["value"] = value
+        map["value"] = value.toJson()
         return JsonObject(map)
     }
 
     internal fun writeJson(writer: JsonStreamWriter) {
         writer.raw("{\"value\":")
-        writer.jsonValue(this.value)
+        this.value.writeJson(writer)
         writer.byte(0x7D)
     }
 
@@ -952,7 +1219,7 @@ public data class EvalValue(
         internal fun fromJson(value: JsonValue): EvalValue {
             val obj = JsonCodec.asObject(value, "EvalValue")
             return EvalValue(
-                value = obj.require("value", "EvalValue")
+                value = EvalData.fromJson(obj.require("value", "EvalValue"))
             )
         }
     }
@@ -3059,7 +3326,7 @@ public data class RawNode(
     public val hitPath: HitPath? = null,
     public val gesture: GestureBinding? = null,
     public val actionParams: ActionParams? = null,
-    public val ext: Map<String, JsonValue>? = null,
+    public val ext: HostExtensions? = null,
     public val children: List<RawNode>? = null
 ) {
     internal fun toJson(): JsonObject {
@@ -3087,7 +3354,7 @@ public data class RawNode(
         hitPath?.let { map["hitPath"] = it.toJson() }
         gesture?.let { map["gesture"] = it.toJson() }
         actionParams?.let { map["actionParams"] = it.toJson() }
-        ext?.let { map["ext"] = JsonObject(it) }
+        ext?.let { map["ext"] = it.toJson() }
         children?.let { map["children"] = JsonArray(it.map { item -> item.toJson() }) }
         return JsonObject(map)
     }
@@ -3178,7 +3445,7 @@ public data class RawNode(
         }
         this.ext?.let { value ->
             writer.raw(",\"ext\":")
-            writer.jsonObject(value)
+            value.writeJson(writer)
         }
     }
 
@@ -3209,7 +3476,7 @@ public data class RawNode(
                 hitPath = obj.entries["hitPath"]?.takeUnless { it is JsonNull }?.let { HitPath.fromJson(it) },
                 gesture = obj.entries["gesture"]?.takeUnless { it is JsonNull }?.let { GestureBinding.fromJson(it) },
                 actionParams = obj.entries["actionParams"]?.takeUnless { it is JsonNull }?.let { ActionParams.fromJson(it) },
-                ext = obj.entries["ext"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asObject(it, "RawNode.ext").entries },
+                ext = obj.entries["ext"]?.takeUnless { it is JsonNull }?.let { HostExtensions.fromJson(it) },
                 children = obj.entries["children"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asArray(it, "RawNode.children").items.map { item -> RawNode.fromJson(item) } }
             )
         }

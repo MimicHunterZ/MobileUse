@@ -123,9 +123,11 @@ function swiftType(type: FieldType, optional: boolean): string {
       base = "Double";
       break;
     case "jsonValue":
+    case "evalData":
       base = "JsonValue";
       break;
     case "jsonObject":
+    case "hostExtensions":
       base = "[String: JsonValue]";
       break;
     case "ref":
@@ -322,8 +324,10 @@ function swiftJsonValueExpr(expr: string, type: FieldType, depth = 0): string {
     case "double":
       return `.double(${expr})`;
     case "jsonValue":
+    case "evalData":
       return expr;
     case "jsonObject":
+    case "hostExtensions":
       return `.object(${expr})`;
     case "ref":
       return `${expr}.jsonValue`;
@@ -507,8 +511,10 @@ function emitWriteValue(expr: string, type: StreamValue, indent: string, depth =
     case "double":
       return [`${indent}try writer.double(${expr})`];
     case "jsonValue":
+    case "evalData":
       return [`${indent}try writer.jsonValue(${expr})`];
     case "jsonObject":
+    case "hostExtensions":
       return [`${indent}try writer.jsonObject(${expr})`];
     case "stringEnum":
       return [`${indent}writer.string(${expr}.rawValue)`];

@@ -76,7 +76,7 @@ it("handles an object whose only field can be omitted without a separator flag",
   }
 });
 
-it("keeps toJson/fromJson/writeJson/jsonValue internal except for explicit eval types", () => {
+it("keeps Kotlin toJson/fromJson/writeJson internal while Swift still exposes evalJsonTypes", () => {
   const plan = buildGenerationPlan(buildIR([sample]), ["Sample"]);
   const restrictedKt = emitKotlin(plan, constants);
   const restrictedSwift = emitSwift(plan, constants);
@@ -86,11 +86,51 @@ it("keeps toJson/fromJson/writeJson/jsonValue internal except for explicit eval 
   expect(restrictedSwift).toContain("internal var jsonValue: JsonValue");
 
   const evalConstants = { ...constants, evalJsonTypes: ["Sample"] };
-  expect(emitKotlin(plan, evalConstants)).toContain("public fun toJson(): JsonObject");
+  expect(emitKotlin(plan, evalConstants)).not.toContain("public fun toJson()");
+  expect(emitKotlin(plan, evalConstants)).toContain("internal fun toJson(): JsonObject");
   expect(emitKotlin(plan, evalConstants)).toContain(
     "internal fun fromJson(value: JsonValue): Sample",
   );
   expect(emitSwift(plan, evalConstants)).toContain("public var jsonValue: JsonValue");
+});
+
+it("plans HostExtensions for RawNode.ext and EvalData for EvalValue.value and emits strongly typed Kotlin", () => {
+  const plan = buildGenerationPlan(buildIR(PROTOCOL_SCHEMAS), ["UiGetTreeResult", "EvalValue"]);
+  const rawNode = plan.types.find((t) => t.kind === "object" && t.name === "RawNode");
+  const evalValue = plan.types.find((t) => t.kind === "object" && t.name === "EvalValue");
+  expect(plan.hostExtensions).toBe(true);
+  expect(plan.evalData).toEqual({
+    handleType: "EvalHandle",
+    summaryType: "EvalValueSummary",
+  });
+  expect(rawNode?.kind === "object" && rawNode.fields.find((f) => f.name === "ext")?.type).toEqual({
+    kind: "hostExtensions",
+  });
+  expect(
+    evalValue?.kind === "object" && evalValue.fields.find((f) => f.name === "value")?.type,
+  ).toEqual({
+    kind: "evalData",
+  });
+  expect(plan.streamable.has("EvalHandle")).toBe(true);
+  expect(plan.streamable.has("EvalValueSummary")).toBe(true);
+
+  const evalConstants = { ...constants, evalJsonTypes: ["EvalHandle", "EvalValueSummary"] };
+  const kotlin = emitKotlin(plan, evalConstants);
+  expect(kotlin).toContain("public sealed interface ExtValue");
+  expect(kotlin).toContain("public class HostExtensions private constructor(");
+  expect(kotlin).toContain("public val ext: HostExtensions? = null");
+  expect(kotlin).toContain("public sealed interface EvalData");
+  expect(kotlin).toContain("public data class Handle(public val value: EvalHandle) : EvalData");
+  expect(kotlin).toContain(
+    "public data class Summary(public val value: EvalValueSummary) : EvalData",
+  );
+  expect(kotlin).toContain("public val value: EvalData");
+  expect(kotlin).toContain("value.writeJson(writer)");
+  expect(kotlin).not.toContain("public fun toJson()");
+
+  const swift = emitSwift(plan, evalConstants);
+  expect(swift).toContain("public var ext: [String: JsonValue]?");
+  expect(swift).toContain("package init(\n        value: JsonValue\n    )");
 });
 
 it("restricts RPC envelope constructors and params while exposing two-arg RpcError and Flutter channel constants", () => {

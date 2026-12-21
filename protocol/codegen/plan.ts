@@ -1,7 +1,7 @@
 import type {
   DiscriminatedUnionDef,
   FieldDef,
-  FieldType,
+  FieldType as IrFieldType,
   ObjectDef,
   ShapeUnionDef,
   StringEnumDef,
@@ -9,7 +9,18 @@ import type {
 } from "./ir.ts";
 import { buildStreamContext, isFieldAlwaysPresent, type StreamContext } from "./stream.ts";
 
-export type { DiscriminatedUnionDef, FieldType, StringEnumDef };
+export type { DiscriminatedUnionDef, StringEnumDef };
+
+export type FieldType =
+  | Exclude<IrFieldType, { kind: "array" }>
+  | { kind: "hostExtensions" }
+  | { kind: "evalData" }
+  | { kind: "array"; item: FieldType };
+
+export interface EvalDataPlan {
+  handleType?: string;
+  summaryType?: string;
+}
 
 export interface ProtocolConstants {
   protocolVersion: number;
@@ -82,6 +93,8 @@ export interface GenerationPlan {
   streamable: ReadonlySet<string>;
   rpcSuccessEnvelope?: RpcSuccessEnvelopePlan;
   flutterPayload?: { fields: FieldPlan[]; node: FieldPlan[] };
+  hostExtensions: boolean;
+  evalData?: EvalDataPlan;
 }
 
 function planValue(type: FieldType, context: StreamContext): StreamValue {
@@ -124,17 +137,33 @@ function planStream(name: string, fields: FieldPlan[], context: StreamContext): 
   };
 }
 
-function planField(field: FieldDef): FieldPlan {
+function planFieldType(owner: string, field: FieldDef): FieldType {
+  if (owner === "RawNode" && field.name === "ext") {
+    if (field.type.kind !== "jsonObject") {
+      throw new Error(`Expected RawNode.ext to be jsonObject, got ${field.type.kind}`);
+    }
+    return { kind: "hostExtensions" };
+  }
+  if (owner === "EvalValue" && field.name === "value") {
+    if (field.type.kind !== "jsonValue") {
+      throw new Error(`Expected EvalValue.value to be jsonValue, got ${field.type.kind}`);
+    }
+    return { kind: "evalData" };
+  }
+  return field.type;
+}
+
+function planField(owner: string, field: FieldDef): FieldPlan {
   return {
     name: field.name,
-    type: field.type,
+    type: planFieldType(owner, field),
     optional: !isFieldAlwaysPresent(field),
     literalString: field.literalString,
   };
 }
 
 function planObject(def: ObjectDef, context: StreamContext): ObjectPlan {
-  const fields = def.fields.map(planField);
+  const fields = def.fields.map((field) => planField(def.name, field));
   return {
     kind: def.kind,
     name: def.name,
@@ -188,7 +217,10 @@ function planFlutterPayload(context: StreamContext): GenerationPlan["flutterPayl
     if (!target || JSON.stringify(target.type) !== JSON.stringify(field.type))
       throw new Error(`Flutter field ${field.name} has no matching RawNode field`);
   }
-  return { fields: snapshot.fields.map(planField), node: node.fields.map(planField) };
+  return {
+    fields: snapshot.fields.map((field) => planField(snapshot.name, field)),
+    node: node.fields.map((field) => planField(node.name, field)),
+  };
 }
 
 export function buildGenerationPlan(
@@ -197,18 +229,34 @@ export function buildGenerationPlan(
 ): GenerationPlan {
   const context = buildStreamContext(defs, roots);
   const flutterPayload = planFlutterPayload(context);
+  const types = defs
+    .filter(
+      (def) => !flutterPayload || !["FlutterSnapshot", "FlutterSnapshotNode"].includes(def.name),
+    )
+    .map((def) => {
+      if (def.kind === "object") return planObject(def, context);
+      if (def.kind === "shapeUnion") return planShapeUnion(def);
+      return def;
+    });
+  const hostExtensions = types.some(
+    (def) =>
+      def.kind === "object" && def.fields.some((field) => field.type.kind === "hostExtensions"),
+  );
+  const hasEvalData = types.some(
+    (def) => def.kind === "object" && def.fields.some((field) => field.type.kind === "evalData"),
+  );
+  const evalData: EvalDataPlan | undefined = hasEvalData
+    ? {
+        handleType: context.byName.has("EvalHandle") ? "EvalHandle" : undefined,
+        summaryType: context.byName.has("EvalValueSummary") ? "EvalValueSummary" : undefined,
+      }
+    : undefined;
   return {
     streamable: context.streamable,
     rpcSuccessEnvelope: planRpcSuccessEnvelope(defs),
     flutterPayload,
-    types: defs
-      .filter(
-        (def) => !flutterPayload || !["FlutterSnapshot", "FlutterSnapshotNode"].includes(def.name),
-      )
-      .map((def) => {
-        if (def.kind === "object") return planObject(def, context);
-        if (def.kind === "shapeUnion") return planShapeUnion(def);
-        return def;
-      }),
+    hostExtensions,
+    evalData,
+    types,
   };
 }

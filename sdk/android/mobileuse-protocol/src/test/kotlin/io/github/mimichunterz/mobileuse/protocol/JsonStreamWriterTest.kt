@@ -47,16 +47,18 @@ class JsonStreamWriterTest {
             touch = TouchGeometry(blockerIds = listOf(3)),
             hitPath = HitPath(Rect(0.0, 0.0, 4.0, 5.0), false, listOf(HitPathM(listOf(1.0, 2.0)))),
             actionParams = ActionParams(drag = DragActionParams(axis = DragAxis.HORIZONTAL)),
-            ext = mapOf(
-                "touch" to JsonString("host"),
-                "nullVal" to JsonNull,
-                "boolVal" to JsonBool(true),
-                "intVal" to JsonNumber.of(-42L),
-                "doubleVal" to JsonNumber.of(3.14),
-                "strVal" to JsonString("hi"),
-                "arrVal" to JsonArray(listOf(JsonNumber.of(1), JsonString("a"))),
-                "objVal" to JsonObject(mapOf("nested" to JsonBool(false))),
-            ),
+            ext = HostExtensions.build {
+                put("touch", "host")
+                putNull("nullVal")
+                put("boolVal", true)
+                put("intVal", -42L)
+                put("doubleVal", 3.14)
+                put("strVal", "hi")
+                putArray("arrVal", listOf(ExtValue.Int(1), ExtValue.String("a")))
+                putObject("objVal") {
+                    put("nested", false)
+                }
+            },
             children = listOf(hiddenNode),
         )
         val blockedNode = RawNode(
@@ -158,7 +160,10 @@ class JsonStreamWriterTest {
             state = NodeState(enabled = true),
             actions = emptyList(),
             origin = "view",
-            ext = mapOf("minLong" to JsonNumber.of(Long.MIN_VALUE), "maxLong" to JsonNumber.of(Long.MAX_VALUE)),
+            ext = HostExtensions.build {
+                put("minLong", Long.MIN_VALUE)
+                put("maxLong", Long.MAX_VALUE)
+            },
         )
         val a2 = RawNode(
             id = 12,

@@ -2,6 +2,7 @@ package io.github.mimichunterz.mobileuse.sdk
 
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
+import io.github.mimichunterz.mobileuse.core.NodeAdapterRunner
 import io.github.mimichunterz.mobileuse.core.NodeMetadataBuilder
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
 import io.github.mimichunterz.mobileuse.core.RectPx
@@ -26,7 +27,7 @@ class TreeLogicTest {
             override fun describe(target: Group, builder: NodeMetadataBuilder) = Unit
             override fun children(target: Group) = target.children
         }
-        val provider = ViewProvider(emptyList(), listOf(adapter))
+        val provider = ViewProvider(emptyList(), NodeAdapterRunner(listOf(adapter)))
         val item = Any()
         val group = Group(listOf(item))
         provider.checkAdapterChild(Group(listOf(group)), item) { true }

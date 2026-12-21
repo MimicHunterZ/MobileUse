@@ -5,6 +5,7 @@ import android.view.View
 import io.github.mimichunterz.mobileuse.core.MainThread
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.MobileUseException
+import io.github.mimichunterz.mobileuse.core.NodeAdapterRunner
 import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
@@ -62,7 +63,8 @@ internal class UiModule : UiRpcModule() {
 }
 
 internal class UiCapture(private val ctx: MobileUseContext) {
-    private val viewProvider = ViewProvider(delegates = ctx.providers, adapters = ctx.adapters)
+    private val adapterRunner = NodeAdapterRunner(ctx.adapters)
+    private val viewProvider = ViewProvider(delegates = ctx.providers, adapters = adapterRunner)
 
     suspend fun <T> withTarget(id: Int, forEval: Boolean, operation: (Any) -> T): T {
         val registry = currentNodeRegistry()
@@ -150,7 +152,7 @@ internal class UiCapture(private val ctx: MobileUseContext) {
                     val includeHidden = params.includeHidden ?: true
                     val screen = ScreenHelper.currentScreen(ctx.application)
                     val screenRect = RectPx(0, 0, screen.width, screen.height)
-                    val snapCtx = SnapshotContext(registry, includeHidden, activeTrace, callerActive)
+                    val snapCtx = SnapshotContext(registry, includeHidden, activeTrace, adapterRunner, callerActive)
                     snapshot = snapCtx
                     val (windowRoots, windows) = activeTrace.measurePhase(PerfKeys.PHASE_WINDOW_ROOTS) {
                         collectWindowRoots()

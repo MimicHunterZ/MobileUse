@@ -6,7 +6,7 @@ import java.util.UUID
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
-class SessionObjects internal constructor() : AbstractCoroutineContextElement(Key) {
+class SessionObjects : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<SessionObjects>
 
     private class Entry(value: Any, queue: ReferenceQueue<Any>) : WeakReference<Any>(value, queue) {

@@ -983,6 +983,14 @@ public struct EvalHandle: Codable, Equatable, Sendable {
             "type": .string(self.type),
         ])
     }
+
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"handle":"#)
+        writer.string(self.handle)
+        writer.raw(#","type":"#)
+        writer.string(self.type)
+        writer.byte(0x7D)
+    }
 }
 
 public struct EvalValueSummary: Codable, Equatable, Sendable {
@@ -1002,6 +1010,14 @@ public struct EvalValueSummary: Codable, Equatable, Sendable {
             "type": .string(self.type),
             "description": .string(self.description),
         ])
+    }
+
+    internal func writeJson(to writer: inout JsonStreamWriter) throws {
+        writer.raw(#"{"type":"#)
+        writer.string(self.type)
+        writer.raw(#","description":"#)
+        writer.string(self.description)
+        writer.byte(0x7D)
     }
 }
 

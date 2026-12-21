@@ -55,6 +55,10 @@ export function buildStreamContext(
     if (def.kind === "object") {
       const refs = new Set<string>();
       for (const f of def.fields) collectTypeRefs(f.type, refs);
+      if (def.name === "EvalValue") {
+        if (byName.has("EvalHandle")) refs.add("EvalHandle");
+        if (byName.has("EvalValueSummary")) refs.add("EvalValueSummary");
+      }
       for (const r of refs) stack.push(r);
     } else if (def.kind === "discriminatedUnion") {
       for (const v of def.variants) stack.push(v.memberName);

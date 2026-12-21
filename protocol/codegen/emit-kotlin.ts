@@ -1,5 +1,6 @@
 import type {
   DiscriminatedUnionDef,
+  EvalDataPlan,
   FieldPlan,
   FieldType,
   GenerationPlan,
@@ -90,6 +91,12 @@ function kotlinType(type: FieldType, optional: boolean): string {
     case "jsonObject":
       base = "Map<String, JsonValue>";
       break;
+    case "hostExtensions":
+      base = "HostExtensions";
+      break;
+    case "evalData":
+      base = "EvalData";
+      break;
     case "ref":
       base = type.name;
       break;
@@ -116,6 +123,10 @@ function encodeExpr(expr: string, type: FieldType): string {
       return expr;
     case "jsonObject":
       return `JsonObject(${expr})`;
+    case "hostExtensions":
+      return `${expr}.toJson()`;
+    case "evalData":
+      return `${expr}.toJson()`;
     case "ref":
       return `${expr}.toJson()`;
     case "array":
@@ -139,6 +150,10 @@ function decodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
       return expr;
     case "jsonObject":
       return `JsonCodec.asObject(${expr}, "${fieldLabel}").entries`;
+    case "hostExtensions":
+      return `HostExtensions.fromJson(${expr})`;
+    case "evalData":
+      return `EvalData.fromJson(${expr})`;
     case "ref":
       return `${type.name}.fromJson(${expr})`;
     case "array":
@@ -147,7 +162,14 @@ function decodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
 }
 
 export function emitKotlin(
-  { types: defs, streamable, rpcSuccessEnvelope, flutterPayload }: GenerationPlan,
+  {
+    types: defs,
+    streamable,
+    rpcSuccessEnvelope,
+    flutterPayload,
+    hostExtensions,
+    evalData,
+  }: GenerationPlan,
   constants: ProtocolConstants,
 ): string {
   // Track which sealed interfaces each object or union implements
@@ -219,36 +241,30 @@ export function emitKotlin(
     "",
   ];
 
-  const evalJsonTypes = new Set(constants.evalJsonTypes);
-  const toJsonVis = (name: string) => (evalJsonTypes.has(name) ? "public" : "internal");
+  if (hostExtensions) {
+    lines.push(...emitHostExtensions(streamable.has("RawNode")), "");
+  }
+
+  if (evalData) {
+    lines.push(...emitEvalData(evalData, streamable.has("EvalValue")), "");
+  }
 
   for (const def of defs) {
     switch (def.kind) {
       case "stringEnum":
-        lines.push(...emitStringEnum(def, toJsonVis(def.name)), "");
+        lines.push(...emitStringEnum(def), "");
         break;
       case "object":
-        lines.push(
-          ...emitObject(def, superInterfaces.get(def.name) ?? [], toJsonVis(def.name)),
-          "",
-        );
+        lines.push(...emitObject(def, superInterfaces.get(def.name) ?? []), "");
         break;
       case "discriminatedUnion":
         lines.push(
-          ...emitDiscriminatedUnion(
-            def,
-            superInterfaces.get(def.name) ?? [],
-            streamable,
-            toJsonVis(def.name),
-          ),
+          ...emitDiscriminatedUnion(def, superInterfaces.get(def.name) ?? [], streamable),
           "",
         );
         break;
       case "shapeUnion":
-        lines.push(
-          ...emitShapeUnion(def, superInterfaces.get(def.name) ?? [], toJsonVis(def.name)),
-          "",
-        );
+        lines.push(...emitShapeUnion(def, superInterfaces.get(def.name) ?? []), "");
         break;
     }
   }
@@ -331,7 +347,295 @@ export function emitKotlin(
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
-function emitStringEnum(def: StringEnumDef, toJsonVis: string): string[] {
+function emitHostExtensions(streamable: boolean): string[] {
+  const lines: string[] = [
+    "public sealed interface ExtValue {",
+    "    public data object Null : ExtValue",
+    "    public data class Bool(public val value: Boolean) : ExtValue",
+    "    public data class Int(public val value: Long) : ExtValue",
+    "    public data class Double(public val value: kotlin.Double) : ExtValue {",
+    "        init {",
+    '            require(value.isFinite()) { "ExtValue.Double must be finite: $value" }',
+    "        }",
+    "    }",
+    "    public data class String(public val value: kotlin.String) : ExtValue",
+    "    public data class Array(public val items: List<ExtValue>) : ExtValue",
+    "    public data class Object(public val entries: Map<kotlin.String, ExtValue>) : ExtValue",
+    "",
+    "    public companion object {",
+    "        internal fun fromJson(value: JsonValue): ExtValue = DeepRecursiveFunction<JsonValue, ExtValue> { node ->",
+    "            when (node) {",
+    "                JsonNull -> Null",
+    "                is JsonBool -> Bool(node.value)",
+    "                is JsonNumber -> {",
+    "                    if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {",
+    "                        try {",
+    "                            Int(node.toLong())",
+    "                        } catch (_: ArithmeticException) {",
+    "                            Double(node.toDouble())",
+    "                        }",
+    "                    } else {",
+    "                        Double(node.toDouble())",
+    "                    }",
+    "                }",
+    "                is JsonString -> String(node.value)",
+    "                is JsonArray -> Array(node.items.map { callRecursive(it) })",
+    "                is JsonObject -> Object(node.entries.mapValues { (_, v) -> callRecursive(v) })",
+    "            }",
+    "        }(value)",
+    "    }",
+    "}",
+    "",
+    "internal fun ExtValue.toJson(): JsonValue = DeepRecursiveFunction<ExtValue, JsonValue> { node ->",
+    "    when (node) {",
+    "        ExtValue.Null -> JsonNull",
+    "        is ExtValue.Bool -> JsonBool(node.value)",
+    "        is ExtValue.Int -> JsonNumber.of(node.value)",
+    "        is ExtValue.Double -> JsonNumber.of(node.value)",
+    "        is ExtValue.String -> JsonString(node.value)",
+    "        is ExtValue.Array -> JsonArray(node.items.map { callRecursive(it) })",
+    "        is ExtValue.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })",
+    "    }",
+    "}(this)",
+  ];
+  if (streamable) {
+    lines.push(
+      "",
+      "internal fun ExtValue.writeJson(writer: JsonStreamWriter) {",
+      "    DeepRecursiveFunction<ExtValue, Unit> { node ->",
+      "        when (node) {",
+      '            ExtValue.Null -> writer.raw("null")',
+      "            is ExtValue.Bool -> writer.bool(node.value)",
+      "            is ExtValue.Int -> writer.long(node.value)",
+      "            is ExtValue.Double -> writer.double(node.value)",
+      "            is ExtValue.String -> writer.string(node.value)",
+      "            is ExtValue.Array -> {",
+      "                writer.byte(0x5B)",
+      "                for (i in node.items.indices) {",
+      "                    if (i > 0) writer.byte(0x2C)",
+      "                    callRecursive(node.items[i])",
+      "                }",
+      "                writer.byte(0x5D)",
+      "            }",
+      "            is ExtValue.Object -> {",
+      "                writer.byte(0x7B)",
+      "                var first = true",
+      "                for ((k, v) in node.entries) {",
+      "                    if (!first) writer.byte(0x2C)",
+      "                    first = false",
+      "                    writer.string(k)",
+      "                    writer.byte(0x3A)",
+      "                    callRecursive(v)",
+      "                }",
+      "                writer.byte(0x7D)",
+      "            }",
+      "        }",
+      "    }(this)",
+      "}",
+    );
+  }
+  lines.push(
+    "",
+    "public class HostExtensions private constructor(",
+    "    public val entries: Map<String, ExtValue>,",
+    ") {",
+    "    public fun isEmpty(): Boolean = entries.isEmpty()",
+    "",
+    "    override fun equals(other: Any?): Boolean =",
+    "        this === other || (other is HostExtensions && entries == other.entries)",
+    "",
+    "    override fun hashCode(): Int = entries.hashCode()",
+    "",
+    '    override fun toString(): String = "HostExtensions($entries)"',
+    "",
+    "    internal fun toJson(): JsonObject = JsonObject(entries.mapValues { (_, v) -> v.toJson() })",
+  );
+  if (streamable) {
+    lines.push(
+      "",
+      "    internal fun writeJson(writer: JsonStreamWriter) {",
+      "        writer.byte(0x7B)",
+      "        var first = true",
+      "        for ((k, v) in entries) {",
+      "            if (!first) writer.byte(0x2C)",
+      "            first = false",
+      "            writer.string(k)",
+      "            writer.byte(0x3A)",
+      "            v.writeJson(writer)",
+      "        }",
+      "        writer.byte(0x7D)",
+      "    }",
+    );
+  }
+  lines.push(
+    "",
+    "    public class Builder {",
+    "        private val map = LinkedHashMap<String, ExtValue>()",
+    "",
+    "        public fun put(key: String, value: ExtValue): Builder {",
+    "            map[key] = value",
+    "            return this",
+    "        }",
+    "",
+    "        public fun put(key: String, value: String): Builder = put(key, ExtValue.String(value))",
+    "",
+    "        public fun put(key: String, value: Boolean): Builder = put(key, ExtValue.Bool(value))",
+    "",
+    "        public fun put(key: String, value: Int): Builder = put(key, ExtValue.Int(value.toLong()))",
+    "",
+    "        public fun put(key: String, value: Long): Builder = put(key, ExtValue.Int(value))",
+    "",
+    "        public fun put(key: String, value: Double): Builder = put(key, ExtValue.Double(value))",
+    "",
+    "        public fun putNull(key: String): Builder = put(key, ExtValue.Null)",
+    "",
+    "        public fun putArray(key: String, items: List<ExtValue>): Builder =",
+    "            put(key, ExtValue.Array(java.util.Collections.unmodifiableList(ArrayList(items))))",
+    "",
+    "        public fun putObject(key: String, block: Builder.() -> Unit): Builder =",
+    "            put(key, ExtValue.Object(Builder().apply(block).toUnmodifiableEntries()))",
+    "",
+    "        public fun isEmpty(): Boolean = map.isEmpty()",
+    "",
+    "        private fun toUnmodifiableEntries(): Map<String, ExtValue> =",
+    "            java.util.Collections.unmodifiableMap(LinkedHashMap(map))",
+    "",
+    "        public fun build(): HostExtensions = HostExtensions(toUnmodifiableEntries())",
+    "",
+    "        public fun buildOrNull(): HostExtensions? = if (map.isEmpty()) null else build()",
+    "    }",
+    "",
+    "    public companion object {",
+    "        public val EMPTY: HostExtensions = HostExtensions(emptyMap())",
+    "",
+    "        public fun build(block: Builder.() -> Unit): HostExtensions =",
+    "            Builder().apply(block).build()",
+    "",
+    "        public fun buildOrNull(block: Builder.() -> Unit): HostExtensions? =",
+    "            Builder().apply(block).buildOrNull()",
+    "",
+    "        internal fun fromJson(value: JsonValue): HostExtensions {",
+    '            val obj = JsonCodec.asObject(value, "HostExtensions")',
+    "            return HostExtensions(",
+    "                java.util.Collections.unmodifiableMap(",
+    "                    obj.entries.mapValuesTo(LinkedHashMap(obj.entries.size)) { (_, v) -> ExtValue.fromJson(v) },",
+    "                ),",
+    "            )",
+    "        }",
+    "    }",
+    "}",
+  );
+  return lines;
+}
+
+function emitEvalData(plan: EvalDataPlan, streamable: boolean): string[] {
+  const lines: string[] = [
+    "public sealed interface EvalData {",
+    "    public data object Null : EvalData",
+    "    public data class Bool(public val value: Boolean) : EvalData",
+    "    public data class Int(public val value: Long) : EvalData",
+    "    public data class Double(public val value: kotlin.Double) : EvalData {",
+    "        init {",
+    '            require(value.isFinite()) { "EvalData.Double must be finite: $value" }',
+    "        }",
+    "    }",
+    "    public data class String(public val value: kotlin.String) : EvalData",
+    "    public data class Array(public val items: List<EvalData>) : EvalData",
+    "    public data class Object(public val entries: Map<kotlin.String, EvalData>) : EvalData",
+  ];
+  if (plan.handleType) {
+    lines.push(`    public data class Handle(public val value: ${plan.handleType}) : EvalData`);
+  }
+  if (plan.summaryType) {
+    lines.push(`    public data class Summary(public val value: ${plan.summaryType}) : EvalData`);
+  }
+  lines.push(
+    "",
+    "    public companion object {",
+    "        internal fun fromJson(value: JsonValue): EvalData = DeepRecursiveFunction<JsonValue, EvalData> { node ->",
+    "            when (node) {",
+    "                JsonNull -> Null",
+    "                is JsonBool -> Bool(node.value)",
+    "                is JsonNumber -> {",
+    "                    if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {",
+    "                        try {",
+    "                            Int(node.toLong())",
+    "                        } catch (_: ArithmeticException) {",
+    "                            Double(node.toDouble())",
+    "                        }",
+    "                    } else {",
+    "                        Double(node.toDouble())",
+    "                    }",
+    "                }",
+    "                is JsonString -> String(node.value)",
+    "                is JsonArray -> Array(node.items.map { callRecursive(it) })",
+    "                is JsonObject -> Object(node.entries.mapValues { (_, v) -> callRecursive(v) })",
+    "            }",
+    "        }(value)",
+    "    }",
+    "}",
+    "",
+    "internal fun EvalData.toJson(): JsonValue = DeepRecursiveFunction<EvalData, JsonValue> { node ->",
+    "    when (node) {",
+    "        EvalData.Null -> JsonNull",
+    "        is EvalData.Bool -> JsonBool(node.value)",
+    "        is EvalData.Int -> JsonNumber.of(node.value)",
+    "        is EvalData.Double -> JsonNumber.of(node.value)",
+    "        is EvalData.String -> JsonString(node.value)",
+    "        is EvalData.Array -> JsonArray(node.items.map { callRecursive(it) })",
+    "        is EvalData.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })",
+  );
+  if (plan.handleType) {
+    lines.push("        is EvalData.Handle -> node.value.toJson()");
+  }
+  if (plan.summaryType) {
+    lines.push("        is EvalData.Summary -> node.value.toJson()");
+  }
+  lines.push("    }", "}(this)");
+  if (streamable) {
+    lines.push(
+      "",
+      "internal fun EvalData.writeJson(writer: JsonStreamWriter) {",
+      "    DeepRecursiveFunction<EvalData, Unit> { node ->",
+      "        when (node) {",
+      '            EvalData.Null -> writer.raw("null")',
+      "            is EvalData.Bool -> writer.bool(node.value)",
+      "            is EvalData.Int -> writer.long(node.value)",
+      "            is EvalData.Double -> writer.double(node.value)",
+      "            is EvalData.String -> writer.string(node.value)",
+      "            is EvalData.Array -> {",
+      "                writer.byte(0x5B)",
+      "                for (i in node.items.indices) {",
+      "                    if (i > 0) writer.byte(0x2C)",
+      "                    callRecursive(node.items[i])",
+      "                }",
+      "                writer.byte(0x5D)",
+      "            }",
+      "            is EvalData.Object -> {",
+      "                writer.byte(0x7B)",
+      "                var first = true",
+      "                for ((k, v) in node.entries) {",
+      "                    if (!first) writer.byte(0x2C)",
+      "                    first = false",
+      "                    writer.string(k)",
+      "                    writer.byte(0x3A)",
+      "                    callRecursive(v)",
+      "                }",
+      "                writer.byte(0x7D)",
+      "            }",
+    );
+    if (plan.handleType) {
+      lines.push("            is EvalData.Handle -> node.value.writeJson(writer)");
+    }
+    if (plan.summaryType) {
+      lines.push("            is EvalData.Summary -> node.value.writeJson(writer)");
+    }
+    lines.push("        }", "    }(this)", "}");
+  }
+  return lines;
+}
+
+function emitStringEnum(def: StringEnumDef): string[] {
   const lines: string[] = [];
   lines.push(`public enum class ${def.name}(public val wireValue: String) {`);
   def.values.forEach((v, idx) => {
@@ -339,7 +643,7 @@ function emitStringEnum(def: StringEnumDef, toJsonVis: string): string[] {
     lines.push(`    ${toEnumIdentifier(v)}("${v}")${suffix}`);
   });
   lines.push("");
-  lines.push(`    ${toJsonVis} fun toJson(): JsonValue = JsonString(wireValue)`);
+  lines.push("    internal fun toJson(): JsonValue = JsonString(wireValue)");
   lines.push("");
   lines.push("    public companion object {");
   lines.push(`        internal fun fromJson(value: JsonValue): ${def.name} {`);
@@ -352,7 +656,7 @@ function emitStringEnum(def: StringEnumDef, toJsonVis: string): string[] {
   return lines;
 }
 
-function emitObject(def: ObjectPlan, parents: string[], toJsonVis: string): string[] {
+function emitObject(def: ObjectPlan, parents: string[]): string[] {
   const { nonLiteralFields, literalFields } = def;
   const superClause = parents.length > 0 ? ` : ${parents.join(", ")}` : "";
   const lines: string[] = [];
@@ -363,7 +667,7 @@ function emitObject(def: ObjectPlan, parents: string[], toJsonVis: string): stri
     for (const lf of literalFields) {
       lines.push(`    public val ${lf.name}: String get() = "${lf.literalString}"`);
     }
-    lines.push(`    ${toJsonVis} fun toJson(): JsonObject = JsonObject(mapOf(`);
+    lines.push("    internal fun toJson(): JsonObject = JsonObject(mapOf(");
     for (const lf of literalFields) {
       lines.push(`        "${lf.name}" to JsonString("${lf.literalString}"),`);
     }
@@ -419,7 +723,7 @@ function emitObject(def: ObjectPlan, parents: string[], toJsonVis: string): stri
     lines.push(`    public val ${kotlinIdent(lf.name)}: String = "${lf.literalString}"`);
   }
 
-  lines.push(`    ${toJsonVis} fun toJson(): JsonObject {`);
+  lines.push("    internal fun toJson(): JsonObject {");
   lines.push("        val map = LinkedHashMap<String, JsonValue>()");
   for (const f of def.fields) {
     if (f.literalString !== undefined) {
@@ -516,6 +820,9 @@ function emitKotlinWriteValue(
       return [`${indent}writer.jsonValue(${expr})`];
     case "jsonObject":
       return [`${indent}writer.jsonObject(${expr})`];
+    case "hostExtensions":
+    case "evalData":
+      return [`${indent}${expr}.writeJson(writer)`];
     case "stringEnum":
       return [`${indent}writer.string(${expr}.wireValue)`];
     case "object":
@@ -574,7 +881,6 @@ function emitDiscriminatedUnion(
   def: DiscriminatedUnionDef,
   parents: string[],
   streamable: ReadonlySet<string>,
-  toJsonVis: string,
 ): string[] {
   const superClause = parents.length > 0 ? ` : ${parents.join(", ")}` : "";
   const lines: string[] = [];
@@ -596,7 +902,7 @@ function emitDiscriminatedUnion(
   lines.push("    }");
   lines.push("}");
   lines.push("");
-  lines.push(`${toJsonVis} fun ${def.name}.toJson(): JsonObject = when (this) {`);
+  lines.push(`internal fun ${def.name}.toJson(): JsonObject = when (this) {`);
   for (const v of def.variants) {
     lines.push(`    is ${v.memberName} -> toJson()`);
   }
@@ -614,7 +920,7 @@ function emitDiscriminatedUnion(
   return lines;
 }
 
-function emitShapeUnion(def: ShapeUnionPlan, parents: string[], toJsonVis: string): string[] {
+function emitShapeUnion(def: ShapeUnionPlan, parents: string[]): string[] {
   const superClause = parents.length > 0 ? ` : ${parents.join(", ")}` : "";
   const lines: string[] = [];
   lines.push(`public sealed interface ${def.name}${superClause} {`);
@@ -635,7 +941,7 @@ function emitShapeUnion(def: ShapeUnionPlan, parents: string[], toJsonVis: strin
   lines.push("    }");
   lines.push("}");
   lines.push("");
-  lines.push(`${toJsonVis} fun ${def.name}.toJson(): JsonObject = when (this) {`);
+  lines.push(`internal fun ${def.name}.toJson(): JsonObject = when (this) {`);
   for (const v of def.variants) {
     lines.push(`    is ${v.memberName} -> toJson()`);
   }

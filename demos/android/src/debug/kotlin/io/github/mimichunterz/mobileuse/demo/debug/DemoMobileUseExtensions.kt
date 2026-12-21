@@ -11,7 +11,6 @@ import io.github.mimichunterz.mobileuse.demo.BadgeTag
 import io.github.mimichunterz.mobileuse.demo.CustomBadgeView
 import io.github.mimichunterz.mobileuse.demo.MockCanvasHostView
 import io.github.mimichunterz.mobileuse.demo.MockCanvasWidget
-import io.github.mimichunterz.mobileuse.protocol.JsonString
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.RawNode
@@ -25,7 +24,7 @@ class CustomBadgeViewAdapter : NodeAdapter<CustomBadgeView> {
     override fun describe(target: CustomBadgeView, builder: NodeMetadataBuilder) {
         builder.role = "card"
         builder.text = target.badgeTitle
-        builder.ext["badgeType"] = JsonString(target.javaClass.simpleName)
+        builder.putExt("badgeType", target.javaClass.simpleName)
     }
 
     override fun children(target: CustomBadgeView): List<Any> = target.tags

@@ -3,8 +3,6 @@ import { relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Node, Parser } from "web-tree-sitter";
 import { sdkSourceFiles } from "../protocol/codegen/check-wire-format.ts";
-import { buildIR } from "../protocol/codegen/ir.ts";
-import { buildGenerationPlan } from "../protocol/codegen/plan.ts";
 import { GENERATED_PROTOCOL_FILES } from "../protocol/codegen/targets.ts";
 import {
   FlutterSnapshotNodeSchema,
@@ -23,17 +21,14 @@ const treeResponse = `${ios}/MobileUseCore/TreeResponse.swift`;
 const router = `${core}/RpcRouter.kt`;
 const transport = `${core}/LocalSocketTransport.kt`;
 const modules = `${core}/Module.kt`;
-const spi = new Set([`${core}/NodeSpi.kt`, `${ios}/MobileUseCore/NodeSpi.swift`]);
+const spi = new Set([`${ios}/MobileUseCore/NodeSpi.swift`]);
 const codecs = new Set([
   `${android("protocol")}/JsonCodec.kt`,
   `${android("protocol")}/JsonStreamWriter.kt`,
   `${ios}/MobileUseProtocol/JsonValue.swift`,
   `${ios}/MobileUseProtocol/JsonStreamWriter.swift`,
 ]);
-const evalEncoders = new Set([
-  `${android("sdk")}/EvalEncoder.kt`,
-  `${ios}/MobileUseCore/EvalEncoder.swift`,
-]);
+const evalEncoders = new Set([`${ios}/MobileUseCore/EvalEncoder.swift`]);
 const rpcCodecs = new Set([
   `${android("protocol")}/RpcCodec.kt`,
   `${ios}/MobileUseProtocol/RpcCodec.swift`,
@@ -49,15 +44,6 @@ const iosFlutterChannels = new Set([
   `${flutter}/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterProvider.swift`,
   `${flutter}/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift`,
 ]);
-
-const protocolPlan = buildGenerationPlan(buildIR(PROTOCOL_SCHEMAS), []);
-const rawNodePlan = protocolPlan.types.find(
-  (type) => type.kind === "object" && type.name === "RawNode",
-);
-export const rawNodeExtIndex =
-  rawNodePlan?.kind === "object"
-    ? rawNodePlan.nonLiteralFields.findIndex((field) => field.name === "ext")
-    : -1;
 
 const protocolNames = new Set(
   [...PROTOCOL_SCHEMAS, FlutterSnapshotNodeSchema, FlutterSnapshotSchema]
@@ -116,19 +102,14 @@ function forbiddenExitType(file: string, name: string): boolean {
 
 function forwardsMetadata(node: Node): boolean {
   const parent = node.parent;
-  if (parent?.type === "pattern" || parent?.type === "variable_declaration")
-    return (
-      parent.parent?.type === "property_declaration" &&
-      /(?:=\s*\[:\]|=\s*LinkedHashMap\(\))$/.test(parent.parent.text)
-    );
+  if (parent?.type === "pattern")
+    return parent.parent?.type === "property_declaration" && /=\s*\[:\]$/.test(parent.parent.text);
   for (let current = parent; current; current = current.parent) {
     if (
       current.type === "navigation_expression" &&
       /^(?:[A-Za-z_][A-Za-z0-9_]*\.)?ext\.isEmpty$/.test(current.text)
     )
       return true;
-    if (current.type === "value_argument")
-      return /^ext\s*=\s*[A-Za-z_][A-Za-z0-9_]*\.ext$/.test(current.text);
     if (current.type === "assignment")
       return /^[A-Za-z_][A-Za-z0-9_]*\.ext\s*=\s*ext$/.test(current.text);
     if (current.type === "statements" || current.type === "function_body") return false;
@@ -183,7 +164,7 @@ function isPosixSocketCall(callee: string, argCount: number): boolean {
 function isForbiddenTypeInit(typeName: string, file: string, argCount: number): boolean {
   if (typeName === "RpcRequest" || typeName === "RpcEvent") return true;
   if (typeName === "RpcSuccessResponse") return !rpcCodecs.has(file);
-  if (typeName === "EvalValue") return !evalEncoders.has(file);
+  if (typeName === "EvalValue") return file.endsWith(".swift") && !evalEncoders.has(file);
   if (typeName === "RpcError" && argCount > 2) return !rpcCodecs.has(file);
   return false;
 }
@@ -265,10 +246,6 @@ function checkCall(node: Node, file: string): boolean {
       )
     )
       return true;
-  }
-  if (file.endsWith(".kt") && /(?:^|\.)(?:RawNode|copy)$/.test(callee) && rawNodeExtIndex >= 0) {
-    const extArg = args.namedChildCount > rawNodeExtIndex ? args.namedChild(rawNodeExtIndex) : null;
-    if (extArg && !extArg.children.some((child) => child?.text === "=")) return true;
   }
   return false;
 }
@@ -459,7 +436,7 @@ export function checkSerialization(parser: Parser, file: string, source: string)
         continue;
       }
       const name = node.text.replaceAll("`", "");
-      if (name === "ext") {
+      if (name === "ext" && file.endsWith(".swift")) {
         if (!spi.has(file) || !forwardsMetadata(node)) report(node);
         continue;
       }
