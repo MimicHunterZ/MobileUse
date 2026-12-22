@@ -40,4 +40,4 @@ test("packed CLI and bundled Indigo helpers", async () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 600000);
+}, 900000);

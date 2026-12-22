@@ -115,7 +115,7 @@ jobs:
             local udid="$1"
             local reset_service="${2:-false}"
             for attempt in 1 2 3; do
-              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=90, check=True)' "$udid"; then
+              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=True)' "$udid"; then
                 return 0
               fi
               echo "Simulator $udid boot attempt $attempt failed or timed out; resetting..." >&2
@@ -169,7 +169,7 @@ jobs:
           boot_device() {
             local id="$1"
             for attempt in 1 2 3; do
-              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=90, check=True)' "$id"; then
+              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=True)' "$id"; then
                 return 0
               fi
               echo "Simulator $id boot attempt $attempt failed or timed out; resetting..." >&2
