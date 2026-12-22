@@ -106,7 +106,10 @@ test("screen coordinates, clipping and cell reuse", () =>
         expected,
       );
       assert.equal(Number(value.slice(0, split)) > 0, scrolled);
-      for (const i of expected.slice(-2)) tag(`item-${i}`);
+      // A cell and its accessibility element can share the same identifier.
+      for (const i of expected.slice(-2)) {
+        one(nodes.filter((n) => n.origin === "uikit" && n.testId === `item-${i}`));
+      }
       for (const n of nodes)
         if (n.testId?.startsWith("item-")) assert(expected.includes(Number(n.testId.slice(5))));
       if (!scrolled)

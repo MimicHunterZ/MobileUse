@@ -25,19 +25,22 @@ function verifyIds(nodes: Item[], pages: Item[]) {
 }
 function verify({ capture, expand, query, pid }: Session) {
   function read() {
-    const { view, nodes, pages, tag, yaml, full } = capture(true);
+    const { view, nodes, pages, yaml, full } = capture(true);
     verifyIds(nodes, pages);
-    const field = tag("name"),
-      toggle = tag("enabled"),
-      scroll = tag("list");
-    assert([field, toggle, scroll].every((n) => n.origin === "uikit"));
+    // Accessibility enumeration can copy SwiftUI identifiers onto hosted UIViews.
+    const tag = (name: string, origin = "swiftui") =>
+      one(nodes.filter((n) => n.testId === name && n.origin === origin));
+    const field = tag("name", "uikit"),
+      toggle = tag("enabled", "uikit"),
+      scroll = tag("list", "uikit");
     assert.deepEqual(field.actions, ["setText"]);
     assert(field.hint === "Name" && !field.state.focused);
     assert(toggle.role === "switch" && yaml.includes("Available"));
     assert.deepEqual(scroll.actions, ["scroll"]);
     assert(scroll.state.scrollable);
-    for (const key of ["name", "enabled", "list", "inner", "outer", "star"]) {
-      assert(yaml.includes(` ${ref(tag(key))} [`) && yaml.includes(`id="${key}"`));
+    const star = tag("star", "uikit");
+    for (const target of [field, toggle, scroll, tag("inner"), tag("outer"), star]) {
+      assert(yaml.includes(` ${ref(target)} [`) && yaml.includes(`id="${target.testId}"`));
     }
     assert.deepEqual(
       nodes.filter((n) => n.actions.includes("setText")),
@@ -49,16 +52,15 @@ function verify({ capture, expand, query, pid }: Session) {
     );
     const outer = tag("outer"),
       nested = walk([outer]);
-    assert(nested.includes(tag("panel")) && nested.includes(tag("inner")));
+    assert(nested.includes(tag("panel", "uikit")) && nested.includes(tag("inner")));
     assert.deepEqual(
       nested
-        .filter((n) => n.actions.includes("click"))
+        .filter((n) => n.origin !== "a11y" && n.actions.includes("click"))
         .map((n) => n.testId)
         .sort(),
       ["inner", "outer", "star"],
     );
     assert(walk([tag("inner")]).some((n) => n.text === "Inner title"));
-    assert(tag("star").origin === "uikit" && tag("inner").origin === "swiftui");
     for (const [key, title] of [
       ["raised", "Raised"],
       ["lower", "Lower"],
@@ -157,6 +159,45 @@ test("mixed host ownership and local IDs", async () => {
     sim("terminate", device, bundle);
   }
 });
+test("a second SwiftUI capture keeps the accessible controls without a duplicate visible label", () =>
+  run("Demo", ["-scenario", "mixed"], ({ capture, query }) => {
+    const appAccessibility = /\bApplicationAccessibilityEnabled = 1;/.test(
+      sim("spawn", device, "defaults", "read", "com.apple.Accessibility"),
+    );
+    const first = capture(true);
+    const submit = first.tag("submit");
+    const found = query("find", "--id", "submit");
+    assert.equal(one<Json>(found.matches).ref, ref(submit));
+    const next = capture(true);
+    assert.equal(next.tag("submit").id, submit.id);
+    const toggles = (nodes: Item[]) =>
+      nodes.filter((n) => n.origin === "a11y" && n.label === "启用");
+    const initial = toggles(first.nodes);
+    if (appAccessibility) assert.equal(initial.length, 1);
+    assert.deepEqual(toggles(next.nodes).map(ref), initial.map(ref));
+    for (const { nodes } of [first, next]) {
+      const control = one(nodes.filter((n) => n.origin === "uikit" && n.testId === "enabled"));
+      assert(control.state.enabled && control.state.checked);
+      for (const toggle of toggles(nodes))
+        assert(toggle.state.enabled && toggle.actions.includes("click"));
+      const label = one(nodes.filter((n) => n.text === "启用" && !n.visibility));
+      assert(label.bounds.width > 0 && label.bounds.height > 0);
+    }
+  }));
+
+test("a missing environment on the main SwiftUI tree still rejects capture", () =>
+  run(
+    "Demo",
+    ["-scenario", "mixed"],
+    ({ muse, target }) => {
+      for (const args of [["tree"], ["find", "--id", "submit"]]) {
+        const error = muse.error(6, ...args, ...target);
+        assert.equal(error.code, "UNSUPPORTED");
+        assert.match(error.message, /SwiftUI debug environment unavailable/);
+      }
+    },
+    511 & ~(1 << 5), // omit only the environment
+  ));
 test("unavailable SwiftUI data rejects partial snapshots", () =>
   run(
     "Demo",

@@ -167,6 +167,14 @@ final class ParsedSwiftUINode {
     }
 }
 
+private protocol ModifierWrapper {
+    static var wrappedModifier: Any.Type { get }
+}
+
+extension ModifiedContent: ModifierWrapper {
+    fileprivate static var wrappedModifier: Any.Type { Modifier.self }
+}
+
 @MainActor
 private enum SwiftUIParser {
     private struct TypeMeta {
@@ -573,10 +581,43 @@ private enum SwiftUIParser {
     }
     #endif
 
+    // Reading accessibilityElements can add a separate zero-size root to a live host.
+    // Only peel inert modifier pairs. Never infer enabled from an unrelated root.
+    private static func auxiliaryContent(_ root: SwiftUIRecord, among roots: [SwiftUIRecord]) -> SwiftUIRecord? {
+        guard root.properties[.environment] == nil,
+              root.properties[.size] as? CGSize == .zero,
+              root.properties[.position] is CGPoint,
+              root.properties.keys.allSatisfy({ $0 == .position || $0 == .size || $0 == .transform }),
+              roots.contains(where: { other in
+                  guard other.properties[.environment] is EnvironmentValues,
+                        other.properties[.position] is CGPoint,
+                        let size = other.properties[.size] as? CGSize else { return false }
+                  return size.width > 0 && size.height > 0
+              }) else { return nil }
+
+        var content = root
+        while content.properties[.environment] == nil {
+            guard let wrapper = content.type as? any ModifierWrapper.Type,
+                  content.children.count == 1, let modifier = content.children.first,
+                  modifier.type == wrapper.wrappedModifier, modifier.value is any ViewModifier,
+                  modifier.properties.isEmpty, !(modifier.value is any HitShapeModifier),
+                  !extractFields(modifier.value).hasAny,
+                  modifier.children.count == 1, let next = modifier.children.first,
+                  next.properties.keys.allSatisfy({ $0 == .environment }) else { return nil }
+            content = next
+        }
+        var pending = content.children
+        while let child = pending.popLast() {
+            guard child.properties.keys.allSatisfy({ $0 == .environment }) else { return nil }
+            pending.append(contentsOf: child.children)
+        }
+        return content
+    }
+
     private static func parse(_ records: [SwiftUIRecord], coverage: inout LayoutCoverage) throws -> [ParsedSwiftUINode] {
         let nodes = try records.map { record in
             try read(
-                record,
+                auxiliaryContent(record, among: records) ?? record,
                 inheritedEnabled: nil,
                 inheritedSource: nil,
                 sharedFrame: nil,
@@ -908,7 +949,8 @@ private final class SwiftUIFreezer {
         if !clipped.isEmpty, gestureRect != nil || (source != "shared" && clipped != rect) {
             touch = MobileUseUIKit.touchGeometry(clip: clipped)
         }
-        let resolvedHidden = hidden || source == "none"
+        // Accessibility labels can inherit a zero-size frame without a frame of their own.
+        let resolvedHidden = hidden || source == "none" || (node.text != nil && source == "shared" && rect.isEmpty)
         let nodeVisibility = resolvedHidden ? NodeVisibility.hidden(.init()) : visibility(region, state.space.clip)
         let raw = RawNode(
             id: id,
