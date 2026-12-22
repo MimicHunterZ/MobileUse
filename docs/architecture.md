@@ -107,7 +107,7 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 | `mobileuse-flutter` | `FlutterView` 识别、引擎通道、内部生成的 Flutter 桥接解码器、子树回填、`PlatformView` 回挂与 `FlutterEvalService` SPI 实现 |
 | `mobileuse_flutter` | Flutter 开发依赖，集成 Android Debug 源码并注册 Dart 采集器与求值桥接（通道编码私有封装于生成桥接层内） |
 
-原生宿主通过 `debugImplementation` 接入（Compose 按需加入，见 [Android 示例](../demos/android/build.gradle.kts)），Flutter 宿主通过[单个开发依赖](../sdk/flutter/README.md)接入，均要求 Android API 26+。内置服务在初始化时注入 `mobileuse-transport`，宿主扩展点统一为 `NodeProvider`（接管框架子树）与 `NodeAdapter`（通过 `NodeMetadataBuilder` 与 `NodeAdapterRunner` 写入描述字段与 `HostExtensions`）；同步遍历与异步回填共享节点模型和编号并在单次请求内完成拼接，协程生命周期管理见 [ADR 0005](adr/0005-sdk-subtree-assembly.md) 与 [ADR 0007](adr/0007-android-coroutines-rpc-lifecycle.md)，四层模块隔离见 [ADR 0020](adr/0020-protocol-module-boundaries.md)。
+原生宿主通过 `debugImplementation` 接入（Compose 按需加入，见 [Android 示例](../demos/android/build.gradle.kts)），Flutter 宿主通过[单个开发依赖](../sdk/flutter/README.md)接入，均要求 Android API 24+。内置服务在初始化时注入 `mobileuse-transport`，宿主扩展点统一为 `NodeProvider`（接管框架子树）与 `NodeAdapter`（通过 `NodeMetadataBuilder` 与 `NodeAdapterRunner` 写入描述字段与 `HostExtensions`）；同步遍历与异步回填共享节点模型和编号并在单次请求内完成拼接，协程生命周期管理见 [ADR 0005](adr/0005-sdk-subtree-assembly.md) 与 [ADR 0007](adr/0007-android-coroutines-rpc-lifecycle.md)，四层模块隔离见 [ADR 0020](adr/0020-protocol-module-boundaries.md)。
 
 ## 6. iOS SDK
 

@@ -28,4 +28,4 @@ Java 和 Kotlin 应用只需通过 `debugImplementation` 接入支持 [`muse eva
 
 非标准安装路径可在启动守护进程前设置 `KOTLIN_HOME` 和 `ANDROID_HOME`。`KOTLIN_HOME` 下应包含 `lib/kotlin-compiler.jar` 和 `lib/kotlin-stdlib.jar`。工具缺失时返回 `COMPILE_ERROR`，用户代码尚未执行。
 
-片段运行时使用设备的 Android API 和应用包含的 Kotlin 标准库。调用较新 API 前需核对运行环境。API 26 使用单个 DEX 缓冲区，多个 DEX 需要 API 27 及以上。定向验收用 `pnpm e2e android --suite eval --device "$SERIAL"`。
+片段运行时使用设备的 Android API 和应用包含的 Kotlin 标准库。调用较新 API 前需核对运行环境。API 24–25 通过 `DexClassLoader` 写入应用私有缓存目录加载，API 26 使用单个内存 DEX 缓冲区，多个内存 DEX 缓冲区需要 API 27 及以上。定向验收用 `pnpm e2e android --suite eval --device "$SERIAL"`。

@@ -4,7 +4,7 @@
 
 | 目标 | 环境 | 日常回归 |
 |---|---|---|
-| Android | JDK 21、Android SDK 35、API 26+ | `pnpm e2e android --device "$SERIAL"` |
+| Android | JDK 21、Android SDK 35、API 24+ | `pnpm e2e android --device "$SERIAL"` |
 | iOS | Apple Silicon、Xcode、已启动的 iPhone 模拟器、ImageMagick 7 | `pnpm e2e ios --device "$UDID"` |
 | Flutter | 对应原生工具链、Flutter、ImageMagick 7，Android 需 arm64 | `pnpm e2e flutter --platform android --device "$SERIAL"` 或 `pnpm e2e flutter --platform ios --device "$UDID"` |
 
@@ -45,7 +45,7 @@ SIMCTL_CHILD_MOBILEUSE_SCENE=groups xcrun simctl launch --terminate-running-proc
 
 ## Android 源码定位
 
-`pnpm e2e android --suite locate --device "$SERIAL"` 同时跑 XML、虚拟节点和 Compose 回归。加 `--test 'Android XML locate'` 时只装独立 XML 验收包，不会构建、安装或启动普通 Demo。XML 套件直接消费当前 Gradle 构建产生的 SDK AAR 与协议 JAR，不需要预装 APK、本地 Maven 发布或旧验收产物。设备端核对工程与 AAR 原始行、解锁再加锁后的引用和行号损坏后的回退。基线包和打标包都用 `muse tap` 点击同一控件，从应用点击回调核对普通标签与带键标签。无有效标记时，API 26 返回不可用，API 29+ 返回 APK 候选。
+`pnpm e2e android --suite locate --device "$SERIAL"` 同时跑 XML、虚拟节点和 Compose 回归。加 `--test 'Android XML locate'` 时只装独立 XML 验收包，不会构建、安装或启动普通 Demo。XML 套件直接消费当前 Gradle 构建产生的 SDK AAR 与协议 JAR，不需要预装 APK、本地 Maven 发布或旧验收产物。设备端核对工程与 AAR 原始行、解锁再加锁后的引用和行号损坏后的回退。基线包和打标包都用 `muse tap` 点击同一控件，从应用点击回调核对普通标签与带键标签。无有效标记时，API 24–28 返回不可用，API 29+ 返回 APK 候选。
 
 `pnpm e2e android --suite locate-apk` 无需设备，与上述套件共用 APK 检查。它对比打标前后的 Manifest 和全部布局，验证 Jetifier 转换、应用与生成布局的优先级、横屏和夜间资源、同名 AAR 布局、保留 ID 冲突、5 MiB 布局的增量重命名与删除，以及 Release 无标记。构建工具路径与 AGP 版本记录在 `run.json`。
 

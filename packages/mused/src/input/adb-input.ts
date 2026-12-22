@@ -142,8 +142,7 @@ function doubletapCommand(point: string, intervalMs: number, checkWindow: boolea
     : "";
   return `input tap ${point} || exit 1
           echo tap 1
-          read -t ${(intervalMs / 1000).toFixed(3)} interrupt
-          if [ "$?" -le 128 ]; then echo interrupted; exit; fi
+          if read -t ${(intervalMs / 1000).toFixed(3)} interrupt; then echo interrupted; exit; fi
           ${focus}
           echo ready
           if ! read reply || [ "$reply" != continue ]; then echo interrupted; exit; fi
@@ -315,7 +314,10 @@ export class AdbInput implements InputBackend {
       ...(start && { maxBuffer: Infinity }),
     });
     const { stdin, stdout, pid } = submission.child;
-    const interrupt = () => stdin?.end();
+    const interrupt = () => {
+      if (start && !stdin?.writableEnded) stdin?.write("cancel\n");
+      stdin?.end();
+    };
     const active = pid === undefined ? undefined : onSubmit();
     const receipt =
       active && start && stdin && stdout ? readAdbReceipt(start(active), stdin, stdout) : undefined;

@@ -10,7 +10,7 @@
 flutter pub add --dev mobileuse_flutter --path=/path/to/MobileUse/sdk/flutter/mobileuse_flutter
 ```
 
-### Android（API 26+）
+### Android（API 24+）
 
 Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启动 SDK，ServiceLoader 加载 FlutterProvider。Flutter 自动注册每个引擎的采集通道，应用自行初始化 Binding。旧版接入需移除手动配置的 AAR、JAR、Dart 导入与 `installMobileUse()`，执行 `flutter clean` 后重新构建。
 

@@ -7,7 +7,7 @@ val sdk = file("../../../android")
 android {
     namespace = "io.github.mimichunterz.mobileuse.flutter"
     compileSdk = 35
-    defaultConfig { minSdk = 26 }
+    defaultConfig { minSdk = 24 }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

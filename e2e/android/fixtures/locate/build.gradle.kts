@@ -8,7 +8,7 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = namespace
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
     }
 }

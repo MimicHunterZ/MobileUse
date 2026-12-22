@@ -3,6 +3,7 @@ package io.github.mimichunterz.mobileuse.sdk
 import android.app.Application
 import android.os.Build
 import android.util.Base64
+import dalvik.system.DexClassLoader
 import dalvik.system.InMemoryDexClassLoader
 import io.github.mimichunterz.mobileuse.core.EvalRequestContext
 import io.github.mimichunterz.mobileuse.core.EvalService
@@ -20,8 +21,10 @@ import io.github.mimichunterz.mobileuse.protocol.EvalObject
 import io.github.mimichunterz.mobileuse.protocol.EvalThread
 import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
+import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.nio.ByteBuffer
+import java.util.UUID
 
 internal class EvalModule(
     private val ctx: MobileUseContext,
@@ -92,11 +95,49 @@ internal class EvalModule(
     }
 
     private fun loadDex(dex: List<String>, parent: ClassLoader): ClassLoader {
+        if (dex.isEmpty()) {
+            throw MobileUseException(ErrorCode.INVALID_ARGS, "Empty DEX payload")
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return loadDexFromDisk(dex, parent)
+        }
         val buffers = dex.map { ByteBuffer.wrap(Base64.decode(it, Base64.NO_WRAP)) }
         if (buffers.size == 1) return InMemoryDexClassLoader(buffers.single(), parent)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
             throw MobileUseException(ErrorCode.UNSUPPORTED, "Multiple DEX buffers require API 27")
         }
         return InMemoryDexClassLoader(buffers.toTypedArray(), parent)
+    }
+
+    private fun loadDexFromDisk(dex: List<String>, parent: ClassLoader): ClassLoader {
+        val runDir = File(cacheDir(ctx.application), UUID.randomUUID().toString())
+        val dexDir = File(runDir, "dex")
+        val oatDir = File(runDir, "oat")
+        if (!dexDir.mkdirs() || !oatDir.mkdirs()) {
+            runDir.deleteRecursively()
+            throw MobileUseException(ErrorCode.INTERNAL, "Cannot create eval cache directory")
+        }
+        try {
+            val paths = dex.mapIndexed { index, encoded ->
+                val file = File(dexDir, "classes$index.dex")
+                file.writeBytes(Base64.decode(encoded, Base64.NO_WRAP))
+                file.absolutePath
+            }
+            return DexClassLoader(paths.joinToString(File.pathSeparator), oatDir.absolutePath, null, parent)
+        } catch (t: Throwable) {
+            runDir.deleteRecursively()
+            throw t
+        }
+    }
+
+    companion object {
+        private const val CACHE_DIR_NAME = "mobileuse-eval"
+
+        private fun cacheDir(application: Application): File = File(application.codeCacheDir, CACHE_DIR_NAME)
+
+        internal fun clearCache(application: Application) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) return
+            runCatching { cacheDir(application).deleteRecursively() }
+        }
     }
 }

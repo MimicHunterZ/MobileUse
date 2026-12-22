@@ -10,4 +10,4 @@ if [[ ! -x "$d8" || ! -f "$android" ]]; then
 fi
 mkdir -p build/drag dist
 javac --release 17 -Xlint:all -Werror -cp "$android" -d build/drag native/MuseDrag.java
-"$d8" --min-api 26 --lib "$android" --output dist/muse-drag.jar build/drag/MuseDrag.class
+"$d8" --min-api 24 --lib "$android" --output dist/muse-drag.jar build/drag/MuseDrag.class

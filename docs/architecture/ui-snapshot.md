@@ -130,7 +130,7 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 - 四向滚动能力或无障碍滚动动作提供 `scroll`。仅声明为滚动容器时保留 `state.scrollable`。滑块的前进、后退动作可用于调值，不能单独据此标记滚动。遮挡判断另检查点击、长按和触摸监听器。
 - `NodeAdapter` 按具体类型、父类、接口的顺序匹配。命中后，适配器负责描述性字段与额外子对象，宿主状态和动作仍由 SDK 采集。真实子 View 照常遍历，额外子对象取自适配器的 `children`，不会同时展开无障碍虚拟子树。普通 View 的 `simpleName` 对匿名类回退到父类短名。
 - [A11ySupport](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/A11ySupport.kt) 默认直接读取 View。存在无障碍代理、虚拟节点提供方、重写的 `onInitializeAccessibilityNodeInfo` 或 `createAccessibilityNodeInfo` 时，才额外构造宿主无障碍节点。进度控件缺少自身状态描述时也读取该节点，保留系统生成的本地化描述。
-- 方法重写情况按运行时类弱引用缓存，继承的重写同样有效。代理和提供方每次按实例检查。API 29 起直接查询代理。API 26–28 通过字段检查，字段不可访问时仍读取无障碍节点以保留代理语义。
+- 方法重写情况按运行时类弱引用缓存，继承的重写同样有效。代理和提供方每次按实例检查。API 29 起直接查询代理。API 24–28 通过字段检查，字段不可访问时仍读取无障碍节点以保留代理语义。
 - 未匹配适配器时，无障碍节点可补充文字、提示和标签。API 36 起读取无障碍节点的三态勾选值，部分勾选时省略 `checked`。`value` 依次取 View 的 `stateDescription`、无障碍节点的 `stateDescription`、`rangeInfo` 或 `progress/max`。
 - 带 `AccessibilityNodeProvider` 的自绘控件通过显式栈按深度优先顺序展开 `a11y` 虚拟子树。同一宿主内按虚拟编号去重，循环引用停止展开。遍历不设固定层数，枚举子节点和出栈时检查取消与超时。已声明的子节点无法读取时整次采集失败。
 - [自绘图表](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#A20)通过 Android 无障碍接口公开各柱的范围、边界和点击能力。若业务信息只存在于对象属性中，可像[徽章适配器](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#B06)一样将标题和标签映射到快照。适配器返回的普通虚拟对象沿用父节点边界，动作列表为空。

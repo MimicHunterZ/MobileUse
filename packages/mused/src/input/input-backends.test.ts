@@ -291,3 +291,90 @@ it("rejects a simulator point outside the display before any press", async () =>
   });
   expect(read().filter((line) => /^(press|doubletap|drag) /.test(line))).toEqual([]);
 });
+
+it.skipIf(process.platform === "win32")(
+  "completes ADB doubletap when read -t exits 1 on timeout and cancels when interrupted",
+  async () => {
+    const { dir, log } = fixture();
+    const script = join(dir, "adb");
+    writeFileSync(
+      script,
+      `#!${process.execPath}
+const { appendFileSync } = require("node:fs");
+const { spawn } = require("node:child_process");
+const args = process.argv.slice(2);
+const command = args.at(-1);
+if (command.includes("dumpsys display")) {
+  console.log("DisplayViewport{valid=true, displayId=0, orientation=0, logicalFrame=Rect(0, 0 - 100, 200)}");
+  process.exit(0);
+}
+const prelude = [
+  'input() { printf "%s\\\\n" "$*" >> ' + ${JSON.stringify(log)} + '; }',
+  'read() {',
+  '  if [ "$1" = "-t" ]; then',
+  '    shift 2',
+  '    if [ "\${FAKE_READ_MODE:-timeout}" = "cancel" ]; then',
+  '      IFS= command read -r "$1"',
+  '      return $?',
+  '    fi',
+  '    return 1',
+  '  fi',
+  '  IFS= command read -r "$@"',
+  '}',
+].join("\\n");
+const child = spawn("/bin/sh", ["-c", prelude + "\\n" + command], { stdio: "inherit" });
+child.on("exit", (code) => process.exit(code ?? 1));
+`,
+      { mode: 0o700 },
+    );
+    const backend = new AdbInput(script);
+    const screen = await backend.screen(
+      android,
+      undefined,
+      new AbortController().signal,
+      false,
+      "doubletap",
+    );
+    const active = {
+      report: vi.fn(),
+      checkBeforeSend: vi.fn(),
+    };
+    await expect(
+      backend.sendGesture(android, { action: "doubletap", point, intervalMs: 125 }, screen, {
+        deadlineMs,
+        signal: new AbortController().signal,
+        onSubmit: () => active,
+        revalidate: unexpectedRevalidation,
+      }),
+    ).resolves.toBe("adb");
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["tap 12 34", "tap 12 34"]);
+
+    writeFileSync(log, "");
+    process.env.FAKE_READ_MODE = "cancel";
+    onTestFinished(() => {
+      delete process.env.FAKE_READ_MODE;
+    });
+    const controller = new AbortController();
+    const cancelError = new RpcProtocolError("LOCK_REQUIRED", "Lock lost");
+    const cancelled = backend.sendGesture(
+      android,
+      { action: "doubletap", point, intervalMs: 125 },
+      screen,
+      {
+        deadlineMs,
+        signal: controller.signal,
+        onSubmit: () => ({
+          report: (progress) => {
+            if ("completedTaps" in progress && progress.completedTaps === 1) {
+              controller.abort(cancelError);
+            }
+          },
+          checkBeforeSend: vi.fn(),
+        }),
+        revalidate: unexpectedRevalidation,
+      },
+    );
+    await expect(cancelled).rejects.toBe(cancelError);
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["tap 12 34"]);
+  },
+);

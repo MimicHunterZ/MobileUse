@@ -98,7 +98,7 @@ export async function compileKotlin(code: string, signal: AbortSignal) {
         d8,
         "com.android.tools.r8.D8",
         "--min-api",
-        "26",
+        "24",
         "--output",
         dir,
         "--lib",

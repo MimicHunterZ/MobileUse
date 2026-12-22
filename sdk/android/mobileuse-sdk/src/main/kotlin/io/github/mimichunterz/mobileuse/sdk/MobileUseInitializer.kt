@@ -62,6 +62,7 @@ object MobileUseSdk {
         val capture = UiCapture(ctx)
         val uiService = UiModule(capture)
         val debuggable = application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        if (debuggable) EvalModule.clearCache(application)
         val evalService = if (debuggable) EvalModule(ctx, capture) else null
         val flutterEvalService = if (debuggable) {
             loadServices(FlutterEvalService::class.java).firstOrNull()
@@ -90,6 +91,9 @@ object MobileUseSdk {
         val app = appRef
         if (t != null && app != null) {
             app.unregisterActivityLifecycleCallbacks(t)
+        }
+        if (app != null && app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            EvalModule.clearCache(app)
         }
         tracker = null
         appRef = null

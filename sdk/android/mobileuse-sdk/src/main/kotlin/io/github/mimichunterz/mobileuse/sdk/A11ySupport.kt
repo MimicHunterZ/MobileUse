@@ -167,9 +167,19 @@ internal object A11ySupport {
             if (info.hasAction(AccessibilityNodeInfo.ACTION_COLLAPSE)) add(NodeActionKind.COLLAPSE)
             if (info.hasAction(AccessibilityNodeInfo.ACTION_DISMISS)) add(NodeActionKind.DISMISS)
         }
-        val text = info?.text?.toString()?.takeIf { it.isNotEmpty() && !info.isShowingHintText }
+        val infoText = info?.text?.toString()?.takeIf { it.isNotEmpty() }
+        val showingHint: Boolean
+        val hint: String?
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            showingHint = info?.isShowingHintText == true
+            hint = info?.hintText?.toString()?.takeIf { it.isNotEmpty() }
+        } else {
+            showingHint = infoText != null && view is TextView && view.text.isNullOrEmpty() &&
+                !view.hint.isNullOrEmpty() && infoText == view.hint.toString()
+            hint = null
+        }
+        val text = infoText?.takeIf { !showingHint }
         val label = info?.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
-        val hint = info?.hintText?.toString()?.takeIf { it.isNotEmpty() }
         return ViewFields(text, value, label, hint, state, actions, childIds)
     }
 

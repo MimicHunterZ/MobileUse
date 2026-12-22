@@ -14,7 +14,7 @@ fi
 cp "$src/MainActivity.kt" android/app/src/main/kotlin/dev/mobileuse/snapshot_demo/
 flutter pub add --offline --dev mobileuse_flutter --path="$sdk/flutter/mobileuse_flutter" ||
     flutter pub add --dev mobileuse_flutter --path="$sdk/flutter/mobileuse_flutter"
-sed -i.bak 's/minSdk = flutter.minSdkVersion/minSdk = 26/' android/app/build.gradle.kts
+sed -i.bak 's/minSdk = flutter.minSdkVersion/minSdk = 24/' android/app/build.gradle.kts
 rm android/app/build.gradle.kts.bak
 sed -i.bak 's/android:launchMode="singleTop"/android:launchMode="standard"/' android/app/src/main/AndroidManifest.xml
 rm android/app/src/main/AndroidManifest.xml.bak

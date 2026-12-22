@@ -19,7 +19,7 @@ android {
 
     defaultConfig {
         applicationId = "io.github.mimichunterz.mobileuse.demo"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 35
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
