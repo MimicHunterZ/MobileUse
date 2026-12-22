@@ -269,15 +269,15 @@ func simulatorSessionGetTreeParamsValidation() async throws {
 }
 
 private struct ClosureFlutterEvalService: FlutterEvalService {
-    let onResolve: @MainActor @Sendable (FlutterEvalResolveParams, NodeRegistry?) async throws -> FlutterEvalResolveResult
+    let onResolve: @MainActor @Sendable (FlutterEvalResolveParams, (any EvalNodeLookup)?) async throws -> FlutterEvalResolveResult
     let onRelease: @MainActor @Sendable (EvalReleaseParams) async throws -> EvalReleaseResult
 
     @MainActor
     func flutterResolve(
         _ params: FlutterEvalResolveParams,
-        registry: NodeRegistry?
+        nodes: (any EvalNodeLookup)?
     ) async throws -> FlutterEvalResolveResult {
-        try await onResolve(params, registry)
+        try await onResolve(params, nodes)
     }
 
     @MainActor
@@ -332,7 +332,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
         .request(.init(
             id: "unreg",
             method: ProtocolMethods.runtimeFlutterResolve,
-            params: ["target": .object(["kind": .string("unbound")]), "session": .int(0)],
+            params: ["target": .object(["kind": .string("unbound")]), "pinTtlMs": .int(0)],
             timeoutMs: nil
         ))
     )
@@ -364,14 +364,14 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
     }
     let sessionLog = await MainActor.run { SessionLog() }
     let flutterService = ClosureFlutterEvalService(
-        onResolve: { params, registry in
+        onResolve: { params, nodes in
             sessionLog.sessions.append(params.session)
             switch params.target {
             case .unbound:
                 return FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:42000/tok=/ws", isolateId: "isolates/1")
             case .node(let node):
-                guard let registry else { throw CaptureError(.staleRef, "No snapshot yet") }
-                _ = try registry.evalHandle(node.localId)
+                guard let nodes else { throw CaptureError(.staleRef, "No snapshot yet") }
+                _ = try nodes.evalHandle(node.localId)
                 return FlutterEvalResolveResult(
                     vmServiceUri: "ws://127.0.0.1:42000/tok=/ws",
                     isolateId: "isolates/1",
@@ -410,11 +410,14 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
     // Second registration (e.g. second FlutterEngine) must keep the active session connected.
     server.registerFlutterEvalService(flutterService)
 
+    guard case .object(let unbound) = GeneratedWireCodec.encodeFlutterEvalResolveRpcParams(
+        FlutterEvalResolveRpcParams(target: .unbound(.init()))
+    ) else { throw ProtocolDecodeError("Expected object") }
     try afterClient.send(
         .request(.init(
             id: "f1",
             method: ProtocolMethods.runtimeFlutterResolve,
-            params: ["target": .object(["kind": .string("unbound")]), "session": .int(1)],
+            params: unbound,
             timeoutMs: nil
         ))
     )
@@ -425,19 +428,34 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
     let decoded1 = try GeneratedWireCodec.decodeFlutterEvalResolveResult(res1.result)
     #expect(decoded1 == FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:42000/tok=/ws", isolateId: "isolates/1"))
 
+    var suppliedSession = unbound
+    suppliedSession["session"] = .int(1)
     try afterClient.send(
         .request(.init(
             id: "f_bad_session",
             method: ProtocolMethods.runtimeFlutterResolve,
-            params: ["target": .object(["kind": .string("unbound")]), "session": .int(0)],
+            params: suppliedSession,
             timeoutMs: nil
         ))
     )
     guard case .errorResponse(let badSession) = try afterClient.readMessage() else {
-        Issue.record("Expected invalidArgs for session 0")
+        Issue.record("Expected invalidArgs for caller-supplied session")
         return
     }
     #expect(badSession.error.code == .invalidArgs)
+
+    for ttl in [Int64(0), Int64(Int32.max) + 1] {
+        var params = unbound
+        params["pinTtlMs"] = .int(ttl)
+        try afterClient.send(.request(.init(
+            id: "ttl_\(ttl)", method: ProtocolMethods.runtimeFlutterResolve, params: params, timeoutMs: nil
+        )))
+        guard case .errorResponse(let invalid) = try afterClient.readMessage() else {
+            Issue.record("Expected invalidArgs for invalid pin TTL")
+            return
+        }
+        #expect(invalid.error.code == .invalidArgs)
+    }
 
     try afterClient.send(
         .request(.init(
@@ -500,7 +518,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
         .request(.init(
             id: "f2",
             method: ProtocolMethods.runtimeFlutterResolve,
-            params: ["target": .object(["kind": .string("unbound")]), "session": .int(1)],
+            params: unbound,
             timeoutMs: nil
         ))
     )
@@ -509,9 +527,9 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
         return
     }
     let recordedSessions = await MainActor.run { sessionLog.sessions }
-    #expect(recordedSessions.count == 2)
-    #expect(recordedSessions[0] > 0)
-    #expect(recordedSessions[1] > recordedSessions[0])
+    try #require(recordedSessions.count == 2)
+    #expect(recordedSessions.allSatisfy { $0 > 0 })
+    #expect(recordedSessions[1] != recordedSessions[0])
 }
 
 private final class WeakServerBox: @unchecked Sendable {

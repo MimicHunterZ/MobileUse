@@ -90,7 +90,7 @@ internal struct IosFlutterEvalService: FlutterEvalService {
     @MainActor
     internal func flutterResolve(
         _ params: FlutterEvalResolveParams,
-        registry: NodeRegistry?
+        nodes: (any EvalNodeLookup)?
     ) async throws -> FlutterEvalResolveResult {
         try Task.checkCancellation()
         guard params.session > 0 else {
@@ -105,7 +105,7 @@ internal struct IosFlutterEvalService: FlutterEvalService {
         case .object:
             return try await resolveObject(params)
         case .node(let node):
-            return try await resolveNode(localId: node.localId, params: params, registry: registry)
+            return try await resolveNode(localId: node.localId, params: params, nodes: nodes)
         }
     }
 
@@ -187,15 +187,15 @@ internal struct IosFlutterEvalService: FlutterEvalService {
     private func resolveNode(
         localId: Int,
         params: FlutterEvalResolveParams,
-        registry: NodeRegistry?
+        nodes: (any EvalNodeLookup)?
     ) async throws -> FlutterEvalResolveResult {
         guard localId > 0 else {
             throw CaptureError(.invalidArgs, "Invalid eval node")
         }
-        guard let registry else {
+        guard let nodes else {
             throw CaptureError(.staleRef, "Unknown node in this session")
         }
-        let handle = try registry.evalHandle(localId)
+        let handle = try nodes.evalHandle(localId)
         guard let flutterTarget = handle as? any FlutterEvalTarget else {
             throw CaptureError(.invalidArgs, "Target @\(localId) is not a Flutter node")
         }

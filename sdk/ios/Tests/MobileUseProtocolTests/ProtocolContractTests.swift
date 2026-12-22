@@ -41,7 +41,7 @@ import Testing
         "strVal": .string("ok"),
         "arrVal": .array([.int(1), .handle(handle)]),
         "summaryVal": .summary(summary),
-    ]))
+    ]), handles: [handle.handle])
     if case .object(let fields) = evalValue.value {
         #expect(fields["summaryVal"] == .summary(summary))
         #expect(fields["arrVal"] == .array([.int(1), .handle(handle)]))

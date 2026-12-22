@@ -275,7 +275,7 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
     let service = IosFlutterEvalService { box.channels }
 
     do {
-        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), registry: nil)
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), nodes: nil)
         Issue.record("Expected notFound with zero engines")
     } catch let error as CaptureError {
         #expect(error.code == .notFound)
@@ -308,12 +308,12 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
     }
 
     box.channels = [ch1]
-    let single = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), registry: nil)
+    let single = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), nodes: nil)
     #expect(single.isolateId == "isolates/101")
 
     box.channels = [ch1, ch2]
     do {
-        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), registry: nil)
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), nodes: nil)
         Issue.record("Expected ambiguous with two engines")
     } catch let error as CaptureError {
         #expect(error.code == .ambiguous)
@@ -323,7 +323,7 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
 
     let objFound = try await service.flutterResolve(
         FlutterEvalResolveParams(target: .object(.init(handle: "obj_00000000000000000000000000000002")), session: 1),
-        registry: nil
+        nodes: nil
     )
     #expect(objFound.isolateId == "isolates/202")
     #expect(objFound.pinId == "p2")
@@ -344,7 +344,7 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
 
     let nodeRes = try await service.flutterResolve(
         FlutterEvalResolveParams(target: .node(.init(localId: flutterId)), session: 2, pinTtlMs: 35_000),
-        registry: registry
+        nodes: registry
     )
     #expect(nodeRes.isolateId == "isolates/101")
     #expect(ch1.received.last?.1 == #"{"target":{"kind":"node","localId":77},"session":2,"pinTtlMs":35000}"#)
@@ -352,7 +352,7 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
     do {
         _ = try await service.flutterResolve(
             FlutterEvalResolveParams(target: .node(.init(localId: nativeId)), session: 2),
-            registry: registry
+            nodes: registry
         )
         Issue.record("Expected invalidArgs for native node")
     } catch let error as CaptureError {
@@ -362,7 +362,7 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
     do {
         _ = try await service.flutterResolve(
             FlutterEvalResolveParams(target: .node(.init(localId: detachedId)), session: 2),
-            registry: registry
+            nodes: registry
         )
         Issue.record("Expected notHittable from Dart")
     } catch let error as CaptureError {
@@ -373,7 +373,7 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
     do {
         _ = try await service.flutterResolve(
             FlutterEvalResolveParams(target: .node(.init(localId: flutterId)), session: 2),
-            registry: registry
+            nodes: registry
         )
         Issue.record("Expected staleRef when engine is no longer current")
     } catch let error as CaptureError {
@@ -423,7 +423,7 @@ func iosFlutterEvalServiceMapsSendEvalDecodeAndChannelErrors() async throws {
     box.channels = [malformed]
 
     do {
-        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), registry: nil)
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), nodes: nil)
         Issue.record("Expected protocolMismatch on malformed evalResolve payload")
     } catch let error as CaptureError {
         #expect(error.code == .protocolMismatch)
@@ -442,7 +442,7 @@ func iosFlutterEvalServiceMapsSendEvalDecodeAndChannelErrors() async throws {
     box.channels = [detached]
 
     do {
-        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), registry: nil)
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), nodes: nil)
         Issue.record("Expected notFound when plugin channel is detached")
     } catch let error as CaptureError {
         #expect(error.code == .notFound)

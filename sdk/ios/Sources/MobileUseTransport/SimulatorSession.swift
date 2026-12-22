@@ -19,11 +19,14 @@ internal final class SimulatorSession: @unchecked Sendable {
         case evalTarget(UncheckedObject)
     }
 
-    private struct Reply: Sendable {
-        let payload: ReplyPayload
+    private struct CaptureState: Sendable {
         let base: NodeRegistry?
         let updated: NodeRegistry?
-        let checkBase: Bool
+    }
+
+    private struct Reply: Sendable {
+        let payload: ReplyPayload
+        let capture: CaptureState?
     }
 
     private enum CaptureMode: Sendable {
@@ -34,7 +37,7 @@ internal final class SimulatorSession: @unchecked Sendable {
 
     private enum DeferredAction: Sendable {
         case capture(UiGetTreeParams, CaptureMode)
-        case flutterResolve(FlutterEvalResolveParams, any FlutterEvalService)
+        case flutterResolve(FlutterEvalResolveRpcParams, any FlutterEvalService)
         case flutterRelease(EvalReleaseParams, any FlutterEvalService)
     }
 
@@ -106,15 +109,12 @@ internal final class SimulatorSession: @unchecked Sendable {
 
         func handleRuntimeFlutterResolve(
             id _: String,
-            params: FlutterEvalResolveParams
+            params: FlutterEvalResolveRpcParams
         ) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, DeferredAction> {
             guard let flutterEvalService = session.flutterEvalService else {
                 throw CaptureError(.unsupported, "Flutter eval service is not registered")
             }
-            guard params.session > 0 else {
-                throw CaptureError(.invalidArgs, "Invalid Flutter eval session")
-            }
-            if let pinTtlMs = params.pinTtlMs, pinTtlMs <= 0 {
+            if let pinTtlMs = params.pinTtlMs, !(1...Int(Int32.max)).contains(pinTtlMs) {
                 throw CaptureError(.invalidArgs, "Invalid Flutter eval pin TTL")
             }
             switch params.target {
@@ -357,13 +357,13 @@ internal final class SimulatorSession: @unchecked Sendable {
                 pinTtlMs: params.pinTtlMs
             )
             work = {
-                let result = try await flutterEvalService.flutterResolve(sessionParams, registry: base)
-                return try Self.encodedReply(GeneratedWireCodec.asResponse(result, id: id), base: base)
+                let result = try await flutterEvalService.flutterResolve(sessionParams, nodes: base)
+                return try Self.encodedReply(GeneratedWireCodec.asResponse(result, id: id), capture: nil)
             }
         case .flutterRelease(let params, let flutterEvalService):
             work = {
                 let result = try await flutterEvalService.flutterRelease(params)
-                return try Self.encodedReply(GeneratedWireCodec.asResponse(result, id: id), base: base)
+                return try Self.encodedReply(GeneratedWireCodec.asResponse(result, id: id), capture: nil)
             }
         }
         let task = Task { [weak self, queue] in
@@ -449,9 +449,12 @@ internal final class SimulatorSession: @unchecked Sendable {
         try Task.checkCancellation()
         switch outcome {
         case .evalTarget(let evalObject):
-            return Reply(payload: .evalTarget(evalObject), base: base, updated: nil, checkBase: true)
+            return Reply(payload: .evalTarget(evalObject), capture: CaptureState(base: base, updated: nil))
         case .locate(let location):
-            return try encodedReply(GeneratedWireCodec.asResponse(location, id: id), base: base, checkBase: true)
+            return try encodedReply(
+                GeneratedWireCodec.asResponse(location, id: id),
+                capture: CaptureState(base: base, updated: nil)
+            )
         case .tree(let tree, let registry, let count):
             #if MOBILEUSE_PERFORMANCE
             let started = DispatchTime.now().uptimeNanoseconds
@@ -467,21 +470,17 @@ internal final class SimulatorSession: @unchecked Sendable {
             guard payload.count <= ProtocolConstants.maxFrameBytes else {
                 throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
             }
-            return Reply(payload: .encoded(payload), base: base, updated: registry, checkBase: true)
+            return Reply(payload: .encoded(payload), capture: CaptureState(base: base, updated: registry))
         }
     }
 
     private static func encodedReply(
         _ response: RpcSuccessResponse,
-        base: NodeRegistry? = nil,
-        updated: NodeRegistry? = nil,
-        checkBase: Bool = false
+        capture: CaptureState?
     ) throws -> Reply {
         Reply(
             payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))),
-            base: base,
-            updated: updated,
-            checkBase: checkBase
+            capture: capture
         )
     }
 
@@ -508,7 +507,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             }
             switch response {
             case .success(let reply):
-                if reply.checkBase, registry !== reply.base {
+                if let capture = reply.capture, registry !== capture.base {
                     try sendError(id, RpcError(code: .timeout, message: "UI capture superseded", data: nil))
                     return
                 }
@@ -519,7 +518,7 @@ internal final class SimulatorSession: @unchecked Sendable {
                     let resolved = resolveResult(pinning: target.value)
                     try send(.successResponse(GeneratedWireCodec.asResponse(resolved, id: id)))
                 }
-                if let updated = reply.updated { registry = updated }
+                if let updated = reply.capture?.updated { registry = updated }
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "ok", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif

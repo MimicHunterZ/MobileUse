@@ -133,13 +133,27 @@ internal struct EvalEncoder {
     }
 
     internal func encodeValue(_ root: Any?) -> EvalValue {
-        EvalValue(value: encode(root))
-    }
-
-    internal func encode(_ root: Any?) -> EvalData {
         var frames: [Frame] = [.enter(root)]
         var results: [EvalData] = []
         var activePath: Set<ObjectIdentifier> = []
+        var handles: [String] = []
+        var seenHandles: Set<String> = []
+
+        func appendHandle(_ object: AnyObject) {
+            let handle = objects.handle(for: object)
+            if seenHandles.insert(handle).inserted { handles.append(handle) }
+            results.append(.handle(EvalHandle(handle: handle, type: Self.typeName(of: object))))
+        }
+
+        func enterReferenceContainer(_ object: AnyObject, push: (inout [Frame]) -> Void) {
+            let id = ObjectIdentifier(object)
+            guard activePath.insert(id).inserted else {
+                appendHandle(object)
+                return
+            }
+            frames.append(.exitObject(id))
+            push(&frames)
+        }
 
         while let frame = frames.popLast() {
             switch frame {
@@ -195,15 +209,15 @@ internal struct EvalEncoder {
                     } else if let str = object as? NSString {
                         results.append(.string(str as String))
                     } else if let entries = Self.referenceMapEntries(object) {
-                        enterReferenceContainer(object, activePath: &activePath, frames: &frames, results: &results) {
+                        enterReferenceContainer(object) {
                             pushEntries(entries, into: &$0)
                         }
                     } else if let items = Self.referenceSequenceElements(object) {
-                        enterReferenceContainer(object, activePath: &activePath, frames: &frames, results: &results) {
+                        enterReferenceContainer(object) {
                             pushElements(items, into: &$0)
                         }
                     } else {
-                        results.append(handleValue(for: object))
+                        appendHandle(object)
                     }
                     continue
                 }
@@ -224,7 +238,7 @@ internal struct EvalEncoder {
             }
         }
 
-        return results.last ?? .null
+        return EvalValue(value: results.last ?? .null, handles: handles)
     }
 
     private func pushElements(_ items: [Any], into frames: inout [Frame]) {
@@ -247,26 +261,6 @@ internal struct EvalEncoder {
                 frames.append(.enter(entries[index].0))
             }
         }
-    }
-
-    private func enterReferenceContainer(
-        _ object: AnyObject,
-        activePath: inout Set<ObjectIdentifier>,
-        frames: inout [Frame],
-        results: inout [EvalData],
-        push: (inout [Frame]) -> Void
-    ) {
-        let id = ObjectIdentifier(object)
-        guard activePath.insert(id).inserted else {
-            results.append(handleValue(for: object))
-            return
-        }
-        frames.append(.exitObject(id))
-        push(&frames)
-    }
-
-    private func handleValue(for object: AnyObject) -> EvalData {
-        .handle(EvalHandle(handle: objects.handle(for: object), type: Self.typeName(of: object)))
     }
 
     private static func unwrap(_ raw: Any?) -> Any? {

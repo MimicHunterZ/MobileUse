@@ -133,9 +133,10 @@ import Testing
         "strVal": .string("ok"),
         "arrVal": .array([.int(1), .handle(handle)]),
         "summaryVal": .summary(summary),
-    ]))
+    ]), handles: [handle.handle])
 
     let expected: JsonValue = .object([
+        "handles": .array([.string("obj_0123456789abcdef0123456789abcdef")]),
         "value": .object([
             "nullVal": .null,
             "boolVal": .bool(true),
@@ -164,7 +165,7 @@ import Testing
     #expect(fromWire == expected)
 
     for nonFinite in [Double.nan, Double.infinity, -Double.infinity] {
-        let bad = EvalValue(value: .double(nonFinite))
+        let bad = EvalValue(value: .double(nonFinite), handles: [])
         #expect(throws: EncodingError.self) {
             _ = try GeneratedWireCodec.encodeEvalValueBytes(bad, capacity: 64)
         }
@@ -189,7 +190,7 @@ import Testing
                 extNested = .array([extNested])
             }
             let evalBytes = try GeneratedWireCodec.encodeEvalValueBytes(
-                EvalValue(value: evalNested),
+                EvalValue(value: evalNested, handles: []),
                 capacity: 4096
             )
             evalPrefix = String(decoding: evalBytes.prefix(16), as: UTF8.self)

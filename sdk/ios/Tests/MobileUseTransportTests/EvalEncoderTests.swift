@@ -47,6 +47,12 @@ private final class AdapterBackedHandle: NodeHandle {
     var evalTarget: AnyObject? { child }
 }
 
+private extension EvalEncoder {
+    func encode(_ value: Any?) -> EvalData {
+        encodeValue(value).value
+    }
+}
+
 @Test
 func encodesScalarsCollectionsHandlesCyclesAndDeepNesting() throws {
     let objects = SessionObjects()
@@ -193,9 +199,10 @@ func encodesScalarsCollectionsHandlesCyclesAndDeepNesting() throws {
             for _ in 0..<5000 {
                 nested = [nested]
             }
-            let deepEncoded = EvalEncoder(objects: localObjects).encode(nested)
+            let deepEncoded = EvalEncoder(objects: localObjects).encodeValue(nested)
+            #expect(deepEncoded.handles == [localObjects.handle(for: localEntity)])
             deepBytesCount = try GeneratedWireCodec.encodeEvalValueBytes(
-                EvalValue(value: deepEncoded),
+                deepEncoded,
                 capacity: 32_768
             ).count
         } catch {
@@ -210,8 +217,29 @@ func encodesScalarsCollectionsHandlesCyclesAndDeepNesting() throws {
     #expect(deepBytesCount > 10_000)
 }
 
+@Test
+func evalValueTracksOnlyEmittedHandlesInEachResult() throws {
+    let objects = SessionObjects()
+    let encoder = EvalEncoder(objects: objects)
+    let entity = PureSwiftEntity(7)
+    let reused = objects.handle(for: entity)
+    let lookalike = ["handle": "obj_0123456789abcdef0123456789abcdef", "type": "Demo.Item"]
+    let cycle = NSMutableArray()
+    cycle.add(cycle)
+    defer { cycle.removeAllObjects() }
+
+    let result = encoder.encodeValue([lookalike, ["entity": entity], cycle, entity] as [Any])
+    let cycleHandle = try #require(result.handles.last)
+    #expect(result.handles == [reused, cycleHandle])
+    #expect(objects.resolve(cycleHandle) === cycle)
+    #expect(objects.resolve(reused) === entity)
+    #expect(encoder.encodeValue(lookalike).handles.isEmpty)
+    #expect(encoder.encodeValue(entity).handles == [reused])
+}
+
 private struct DecodedEvalValue: Decodable {
     let value: JsonValue
+    let handles: [String]
 }
 
 private func readDescriptor(_ descriptor: String, expectedTag: Substring) throws -> Data {
@@ -254,6 +282,7 @@ func sessionObjectsWeakLifecycleAndEvalBridgeMemoryBuffer() throws {
         expectedTag: "OK"
     )
     let evalValue = try JSONDecoder().decode(DecodedEvalValue.self, from: data)
+    #expect(evalValue.handles.isEmpty)
     #expect(evalValue.value == .object(["ok": .bool(true), "items": .array([.int(1), .int(2), .int(3)])]))
 
     let liveEntity = PureSwiftEntity(5)
@@ -268,6 +297,7 @@ func sessionObjectsWeakLifecycleAndEvalBridgeMemoryBuffer() throws {
         Issue.record("Expected EvalHandle v3 wire JSON from eval bridge buffer")
         return
     }
+    #expect(decodedHandleValue.handles == [wireHandleId])
     #expect(objects.resolve(wireHandleId).map(ObjectIdentifier.init) == ObjectIdentifier(liveEntity))
     #expect(wireHandleType.hasSuffix("PureSwiftEntity"))
 
@@ -282,6 +312,7 @@ func sessionObjectsWeakLifecycleAndEvalBridgeMemoryBuffer() throws {
         Issue.record("Expected EvalValueSummary v3 wire JSON from eval bridge buffer")
         return
     }
+    #expect(decodedSummaryValue.handles.isEmpty)
     #expect(wireSummaryType.hasSuffix("SampleRecord"))
     #expect(wireSummaryDesc.contains("Shipped"))
 
