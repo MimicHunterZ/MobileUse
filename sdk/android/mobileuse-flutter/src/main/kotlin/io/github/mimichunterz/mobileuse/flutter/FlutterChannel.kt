@@ -6,11 +6,7 @@ import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalErrorData
 import io.github.mimichunterz.mobileuse.protocol.EvalExecution
-import io.github.mimichunterz.mobileuse.protocol.EvalReleaseParams
-import io.github.mimichunterz.mobileuse.protocol.EvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
-import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
-import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
@@ -64,7 +60,7 @@ internal fun mapFlutterChannelError(code: String, message: String?): MobileUseEx
 internal fun evalNotStarted(code: ErrorCode, message: String): MobileUseException =
     MobileUseException(code, message, EvalErrorData(execution = EvalExecution.NOT_STARTED))
 
-private suspend fun invokeEvalMethod(
+internal suspend fun invokeEvalMethod(
     channel: FlutterEvalChannel,
     method: String,
     payload: String,
@@ -100,52 +96,6 @@ private suspend fun invokeEvalMethod(
         channel.invoke(method, payload, callback)
     }
 }
-
-private suspend fun <T> sendEval(
-    method: String,
-    payload: String,
-    fallbackMessage: String,
-    decode: (String) -> T,
-    runOnMain: suspend (suspend () -> String) -> String,
-    resolveChannel: () -> FlutterEvalChannel?,
-): T {
-    val response = runOnMain {
-        val channel = resolveChannel()
-            ?: throw evalNotStarted(ErrorCode.STALE_REF, "Flutter host or engine is no longer current")
-        invokeEvalMethod(channel, method, payload)
-    }
-    return try {
-        decode(response)
-    } catch (e: FlutterDecodeException) {
-        throw evalNotStarted(ErrorCode.PROTOCOL_MISMATCH, e.message ?: fallbackMessage)
-    }
-}
-
-internal suspend fun sendEvalResolve(
-    params: FlutterEvalResolveParams,
-    runOnMain: suspend (suspend () -> String) -> String,
-    resolveChannel: () -> FlutterEvalChannel?,
-): FlutterEvalResolveResult = sendEval(
-    method = FlutterEvalPayload.EVAL_RESOLVE,
-    payload = FlutterEvalPayload.encodeResolveParams(params),
-    fallbackMessage = "Invalid Flutter eval resolve response",
-    decode = FlutterEvalPayload::decodeResolveResult,
-    runOnMain = runOnMain,
-    resolveChannel = resolveChannel,
-)
-
-internal suspend fun sendEvalRelease(
-    channel: FlutterEvalChannel,
-    params: EvalReleaseParams,
-    runOnMain: suspend (suspend () -> String) -> String,
-): EvalReleaseResult = sendEval(
-    method = FlutterEvalPayload.EVAL_RELEASE,
-    payload = FlutterEvalPayload.encodeReleaseParams(params),
-    fallbackMessage = "Invalid Flutter eval release response",
-    decode = FlutterEvalPayload::decodeReleaseResult,
-    runOnMain = runOnMain,
-    resolveChannel = { channel },
-)
 
 internal class FlutterSources(
     private val table: FlutterSourceTable,

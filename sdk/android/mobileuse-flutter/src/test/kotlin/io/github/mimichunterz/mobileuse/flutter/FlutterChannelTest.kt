@@ -33,6 +33,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 
@@ -337,6 +338,7 @@ class FlutterChannelTest {
             )
         }
         assertEquals(ErrorCode.NOT_FOUND, error.code)
+        assertEquals(EvalExecution.NOT_STARTED, error.data?.execution)
         assertTrue(error.message.contains("--runtime native"))
     }
 
@@ -466,17 +468,34 @@ class FlutterChannelTest {
             }
         }
 
+        val service = AndroidFlutterEvalService(
+            activeChannels = { listOf(malformedChannel) },
+            runOnMain = { it() },
+        )
         val resolveError = assertFailsWith<MobileUseException> {
-            sendEvalResolve(FlutterEvalResolveParams(target = EvalUnbound, session = 1), { it() }) { malformedChannel }
+            service.flutterResolve(FlutterEvalResolveParams(EvalUnbound, 1), { true }) { error("Unexpected node lookup") }
         }
         assertEquals(ErrorCode.PROTOCOL_MISMATCH, resolveError.code)
         assertEquals(EvalExecution.NOT_STARTED, resolveError.data?.execution)
 
         val releaseError = assertFailsWith<MobileUseException> {
-            sendEvalRelease(malformedChannel, EvalReleaseParams(pinId = "pin_1")) { it() }
+            service.flutterRelease(EvalReleaseParams(pinId = "pin_1")) { true }
         }
         assertEquals(ErrorCode.PROTOCOL_MISMATCH, releaseError.code)
         assertEquals(EvalExecution.NOT_STARTED, releaseError.data?.execution)
+    }
+
+    @Test
+    fun `a temporary Flutter detachment requires a fresh mount while a replaced engine invalidates the reference`() {
+        val mount = FlutterMount()
+        val original = mount.generation
+        assertNull(mount.errorSince(original, attached = true, engineChanged = false))
+        assertEquals(ErrorCode.NOT_HITTABLE, mount.errorSince(original, attached = false, engineChanged = false))
+
+        mount.onFlutterEngineDetachedFromFlutterView()
+        assertEquals(ErrorCode.NOT_HITTABLE, mount.errorSince(original, attached = true, engineChanged = false))
+        assertEquals(ErrorCode.STALE_REF, mount.errorSince(original, attached = true, engineChanged = true))
+        assertNull(mount.errorSince(mount.generation, attached = true, engineChanged = false))
     }
 
     @Test
@@ -534,24 +553,33 @@ class FlutterChannelTest {
     }
 
     @Test
-    fun `requireActiveChannels rejects empty engines for unbound and object targets while release returns false`() = runBlocking {
-        val service = AndroidFlutterEvalService(
-            activeChannels = { emptyList() },
-            runOnMain = { block -> block() },
-        )
-
-        for (target in listOf(EvalUnbound, EvalObject("obj_0123456789abcdef0123456789abcdef"))) {
-            val error = assertFailsWith<MobileUseException> {
-                service.flutterResolve(FlutterEvalResolveParams(target = target, session = 1), { true }) { error("Unexpected node lookup") }
-            }
-            assertEquals(ErrorCode.NOT_FOUND, error.code)
-            assertEquals(EvalExecution.NOT_STARTED, error.data?.execution)
-            assertTrue(error.message.contains("--runtime native"))
+    fun `object handles are stale and release returns false when no engine is attached`() = runBlocking {
+        val service = AndroidFlutterEvalService()
+        val target = EvalObject("obj_0123456789abcdef0123456789abcdef")
+        val error = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target, 1), { true }) { error("Unexpected node lookup") }
         }
-
+        assertEquals(ErrorCode.STALE_REF, error.code)
+        assertEquals(EvalExecution.NOT_STARTED, error.data?.execution)
+        assertTrue("--runtime native" !in error.message)
         assertEquals(
             EvalReleaseResult(released = false),
             service.flutterRelease(EvalReleaseParams(pinId = "pin_1")) { true },
         )
+    }
+
+    @Test
+    fun `object resolution reports an attached engine whose channel is not ready`() = runBlocking {
+        val service = AndroidFlutterEvalService(
+            activeChannels = { listOf(MobileUseBridge()) },
+            runOnMain = { it() },
+        )
+        val target = EvalObject("obj_0123456789abcdef0123456789abcdef")
+        val error = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target, 1), { true }) { error("Unexpected node lookup") }
+        }
+        assertEquals(ErrorCode.NOT_FOUND, error.code)
+        assertEquals(EvalExecution.NOT_STARTED, error.data?.execution)
+        assertTrue("not ready" in error.message)
     }
 }

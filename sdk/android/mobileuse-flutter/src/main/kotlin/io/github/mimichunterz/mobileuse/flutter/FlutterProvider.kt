@@ -35,7 +35,7 @@ private fun ViewGeometry.screenPixels(rect: RectF): RectPx {
     return RectPx(ceil(box.left).toInt(), ceil(box.top).toInt(), ceil(box.right).toInt(), ceil(box.bottom).toInt())
 }
 
-private class Mount : View.OnAttachStateChangeListener, FlutterView.FlutterEngineAttachmentListener {
+internal class FlutterMount : View.OnAttachStateChangeListener, FlutterView.FlutterEngineAttachmentListener {
     var generation = 0L
         private set
 
@@ -43,6 +43,12 @@ private class Mount : View.OnAttachStateChangeListener, FlutterView.FlutterEngin
     override fun onViewDetachedFromWindow(view: View) { generation++ }
     override fun onFlutterEngineAttachedToFlutterView(engine: FlutterEngine) = Unit
     override fun onFlutterEngineDetachedFromFlutterView() { generation++ }
+
+    fun errorSince(expectedGeneration: Long, attached: Boolean, engineChanged: Boolean): ErrorCode? = when {
+        engineChanged -> ErrorCode.STALE_REF
+        !attached || generation != expectedGeneration -> ErrorCode.NOT_HITTABLE
+        else -> null
+    }
 }
 
 internal interface FlutterEvalTarget : WeakEvalHandle {
@@ -53,7 +59,7 @@ internal interface FlutterEvalTarget : WeakEvalHandle {
 private class FlutterAttachment(
     host: FlutterView,
     engine: FlutterEngine,
-    private val mount: Mount,
+    private val mount: FlutterMount,
 ) {
     private val hostRef = WeakReference(host)
     private val engineRef = WeakReference(engine)
@@ -61,16 +67,29 @@ private class FlutterAttachment(
     val isolateId = engine.dartExecutor.isolateServiceId
     val host: FlutterView? get() = hostRef.get()
 
+    private fun mountError(view: FlutterView, engine: FlutterEngine): ErrorCode? {
+        val attachedEngine = view.attachedFlutterEngine
+        return mount.errorSince(
+            expectedGeneration = generation,
+            attached = view.isAttachedToWindow && attachedEngine != null,
+            engineChanged = (attachedEngine != null && attachedEngine !== engine) ||
+                engine.dartExecutor.isolateServiceId != isolateId,
+        )
+    }
+
     fun isCurrent(): Boolean {
         val view = host ?: return false
         val engine = engineRef.get() ?: return false
-        return view.isAttachedToWindow && view.attachedFlutterEngine === engine &&
-            mount.generation == generation && engine.dartExecutor.isolateServiceId == isolateId
+        return mountError(view, engine) == null
     }
 
     fun resolveChannel(): FlutterEvalChannel? {
-        if (!isCurrent()) return null
-        return engineRef.get()?.mobileUseBridge
+        val view = host ?: return null
+        val engine = engineRef.get() ?: return null
+        val channel = engine.mobileUseBridge ?: return null
+        val error = mountError(view, engine)
+        if (error != null) throw evalNotStarted(error, "Cannot verify the original Flutter host attachment")
+        return channel
     }
 }
 
@@ -94,7 +113,7 @@ private class FlutterNodeHandle(
 }
 
 public class FlutterProvider : NodeProvider {
-    private val mounts = WeakHashMap<FlutterView, Mount>()
+    private val mounts = WeakHashMap<FlutterView, FlutterMount>()
 
     override val id = "flutter"
     override val priority = 100
@@ -104,7 +123,7 @@ public class FlutterProvider : NodeProvider {
         val host = mount as FlutterView
         val engine = checkNotNull(host.attachedFlutterEngine)
         val tracker = mounts.getOrPut(host) {
-            Mount().also {
+            FlutterMount().also {
                 host.addOnAttachStateChangeListener(it)
                 host.addFlutterEngineAttachmentListener(it)
             }
