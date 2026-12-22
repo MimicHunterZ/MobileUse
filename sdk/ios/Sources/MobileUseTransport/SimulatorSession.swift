@@ -172,7 +172,7 @@ internal final class SimulatorSession: @unchecked Sendable {
         connection: NWConnection,
         queue: DispatchQueue,
         uiService: (any UiService)?,
-        flutterEvalService: (any FlutterEvalService)? = nil
+        flutterEvalService: (any FlutterEvalService)?
     ) {
         self.queue = queue
         self.uiService = uiService

@@ -17,13 +17,8 @@ public final class SimulatorServer: @unchecked Sendable {
     private var keyboard: SessionKeyboardParams?
     private var foreground = false
 
-    public init(
-        ports: ClosedRange<UInt16>,
-        uiService: (any UiService)?,
-        flutterEvalService: (any FlutterEvalService)? = nil
-    ) {
+    public init(ports: ClosedRange<UInt16>, uiService: (any UiService)?) {
         self.uiService = uiService
-        self.flutterEvalService = flutterEvalService
         self.ports = ports
     }
 

@@ -25,14 +25,23 @@ private final class FlutterAttachment {
     }
 
     var isCurrent: Bool {
-        guard let host, let controller, let engine else { return false }
-        return host.window != nil && host.next === controller && controller.viewIfLoaded === host &&
-            engine.viewController === controller && controller.engine === engine &&
-            engine.isolateId == isolateId && token === MobileUseFlutterMountToken(host, engine)
+        (try? requireMountedEngine()) != nil
     }
 
-    func resolveChannel() -> (any FlutterEvalChannel)? {
-        guard isCurrent, let engine else { return nil }
+    private func requireMountedEngine() throws -> FlutterEngine {
+        guard let host, let controller, let engine,
+              controller.engine === engine, engine.isolateId == isolateId else {
+            throw CaptureError(.staleRef, "Flutter host or engine is no longer current")
+        }
+        guard host.window != nil, host.next === controller, controller.viewIfLoaded === host,
+              engine.viewController === controller, token === MobileUseFlutterMountToken(host, engine) else {
+            throw CaptureError(.notHittable, "Cannot verify the original Flutter host attachment")
+        }
+        return engine
+    }
+
+    func resolveChannel() throws -> (any FlutterEvalChannel)? {
+        let engine = try requireMountedEngine()
         return engine.valuePublished(byPlugin: MobileUsePlugin.pluginKey) as? MobileUsePlugin
     }
 }
@@ -55,8 +64,8 @@ private final class FlutterEvalHandle: FlutterEvalTarget {
         attachment.host
     }
 
-    func resolveChannel() -> (any FlutterEvalChannel)? {
-        attachment.resolveChannel()
+    func resolveChannel() throws -> (any FlutterEvalChannel)? {
+        try attachment.resolveChannel()
     }
 }
 

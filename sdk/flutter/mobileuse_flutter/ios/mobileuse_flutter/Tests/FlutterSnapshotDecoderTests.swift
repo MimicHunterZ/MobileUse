@@ -268,11 +268,44 @@ private final class ChannelRegistryBox {
     var channels: [FakeFlutterChannel] = []
 }
 
+@Test(arguments: [true, false])
+@MainActor
+func cancelledFlutterEvalDropsQueuedOrLateReply(replyQueued: Bool) async throws {
+    let (callbacks, sent) = AsyncStream<@Sendable (FlutterChannelReply) -> Void>.makeStream()
+    let request = Task {
+        try await IosFlutterEvalService.invokeEvalMethod(FlutterEvalPayload.evalResolve) { complete in
+            sent.yield(complete)
+            sent.finish()
+        }
+    }
+    var iterator = callbacks.makeAsyncIterator()
+    let complete = try #require(await iterator.next())
+    let watchdog = Task {
+        try await Task.sleep(for: .seconds(5))
+        Issue.record("Cancelled eval is still waiting for a reply")
+        complete(.string("delayed"))
+    }
+    defer { watchdog.cancel() }
+    if replyQueued { complete(.string("queued")) }
+    request.cancel()
+    do {
+        _ = try await request.value
+        Issue.record("Expected cancellation")
+    } catch is CancellationError {}
+    if !replyQueued { complete(.string("late")) }
+}
+
 @Test
 @MainActor
-func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async throws {
-    let box = ChannelRegistryBox()
-    let service = IosFlutterEvalService { box.channels }
+func iosFlutterEvalServiceDistinguishesStaleObjectsFromUnboundRequestsWithoutEngines() async throws {
+    let service = IosFlutterEvalService { [] }
+    let object = EvalTarget.object(.init(handle: "obj_0123456789abcdef0123456789abcdef"))
+    do {
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: object, session: 1), nodes: nil)
+        Issue.record("Expected staleRef after the last engine detached")
+    } catch let error as CaptureError {
+        #expect(error.code == .staleRef)
+    }
 
     do {
         _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), nodes: nil)
@@ -281,7 +314,13 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
         #expect(error.code == .notFound)
         #expect(error.message.contains("--runtime native"))
     }
+}
 
+@Test
+@MainActor
+func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async throws {
+    let box = ChannelRegistryBox()
+    let service = IosFlutterEvalService { box.channels }
     let ch1 = FakeFlutterChannel { method, args in
         if method == FlutterEvalPayload.evalResolve {
             if args.contains("obj_00000000000000000000000000000002") {

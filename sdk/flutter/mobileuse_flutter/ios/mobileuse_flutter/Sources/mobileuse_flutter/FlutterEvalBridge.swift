@@ -46,38 +46,7 @@ internal protocol FlutterEvalChannel: AnyObject {
 @MainActor
 internal protocol FlutterEvalTarget: WeakEvalHandle {
     var elementId: Int { get }
-    func resolveChannel() -> (any FlutterEvalChannel)?
-}
-
-private final class EvalReplySlot: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cancelled = false
-    private var continuation: CheckedContinuation<String, Error>?
-
-    func bind(_ continuation: CheckedContinuation<String, Error>) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if cancelled { return false }
-        self.continuation = continuation
-        return true
-    }
-
-    func resume(with result: Result<String, Error>) {
-        lock.lock()
-        let pending = continuation
-        continuation = nil
-        lock.unlock()
-        pending?.resume(with: result)
-    }
-
-    func cancel() {
-        lock.lock()
-        cancelled = true
-        let pending = continuation
-        continuation = nil
-        lock.unlock()
-        pending?.resume(throwing: CancellationError())
-    }
+    func resolveChannel() throws -> (any FlutterEvalChannel)?
 }
 
 internal struct IosFlutterEvalService: FlutterEvalService {
@@ -129,7 +98,7 @@ internal struct IosFlutterEvalService: FlutterEvalService {
     }
 
     @MainActor
-    private func requireActiveChannels() throws -> [any FlutterEvalChannel] {
+    private func resolveUnbound(_ params: FlutterEvalResolveParams) async throws -> FlutterEvalResolveResult {
         let channels = activeChannels()
         guard !channels.isEmpty else {
             throw CaptureError(
@@ -137,12 +106,6 @@ internal struct IosFlutterEvalService: FlutterEvalService {
                 "No active Flutter engine attached. Use --runtime native to evaluate in the native runtime."
             )
         }
-        return channels
-    }
-
-    @MainActor
-    private func resolveUnbound(_ params: FlutterEvalResolveParams) async throws -> FlutterEvalResolveResult {
-        let channels = try requireActiveChannels()
         if channels.count > 1 {
             var candidates: [String] = []
             for (index, channel) in channels.enumerated() {
@@ -167,7 +130,10 @@ internal struct IosFlutterEvalService: FlutterEvalService {
 
     @MainActor
     private func resolveObject(_ params: FlutterEvalResolveParams) async throws -> FlutterEvalResolveResult {
-        let channels = try requireActiveChannels()
+        let channels = activeChannels()
+        guard !channels.isEmpty else {
+            throw CaptureError(.staleRef, "No active Flutter engine for this object")
+        }
         let readyChannels = channels.filter(\.ready)
         guard !readyChannels.isEmpty else {
             throw CaptureError(.notFound, "Flutter bridge channel is not ready yet")
@@ -199,8 +165,8 @@ internal struct IosFlutterEvalService: FlutterEvalService {
         guard let flutterTarget = handle as? any FlutterEvalTarget else {
             throw CaptureError(.invalidArgs, "Target @\(localId) is not a Flutter node")
         }
-        guard let channel = flutterTarget.resolveChannel() else {
-            throw CaptureError(.staleRef, "Flutter host or engine is no longer current")
+        guard let channel = try flutterTarget.resolveChannel() else {
+            throw CaptureError(.staleRef, "Flutter channel is no longer registered")
         }
         return try await sendEvalResolve(
             channel: channel,
@@ -232,7 +198,12 @@ internal struct IosFlutterEvalService: FlutterEvalService {
         payload: String,
         decode: (String) throws -> Result
     ) async throws -> Result {
-        let raw = try await invokeEvalMethod(channel: channel, method: method, payload: payload)
+        guard channel.ready else {
+            throw CaptureError(.notFound, "Flutter bridge channel is not ready yet")
+        }
+        let raw = try await Self.invokeEvalMethod(method) { complete in
+            channel.invoke(method, arguments: payload, completion: complete)
+        }
         do {
             return try decode(raw)
         } catch let error as FlutterDecodeError {
@@ -241,39 +212,32 @@ internal struct IosFlutterEvalService: FlutterEvalService {
     }
 
     @MainActor
-    private func invokeEvalMethod(
-        channel: any FlutterEvalChannel,
-        method: String,
-        payload: String
+    internal static func invokeEvalMethod(
+        _ method: String,
+        send: (@escaping @Sendable (FlutterChannelReply) -> Void) -> Void
     ) async throws -> String {
-        guard channel.ready else {
-            throw CaptureError(.notFound, "Flutter bridge channel is not ready yet")
+        let (replies, continuation) = AsyncStream<FlutterChannelReply>.makeStream()
+        try Task.checkCancellation()
+        send { reply in
+            continuation.yield(reply)
+            continuation.finish()
         }
-        let slot = EvalReplySlot()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                guard slot.bind(continuation) else {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-                channel.invoke(method, arguments: payload) { reply in
-                    switch reply {
-                    case .string(let text):
-                        slot.resume(with: .success(text))
-                    case .error(let code, let message):
-                        let parsed = ErrorCode(rawValue: code) ?? .internal
-                        let detail = message.flatMap { $0.isEmpty ? nil : $0 } ?? "Flutter channel error: \(code)"
-                        slot.resume(with: .failure(CaptureError(parsed, detail)))
-                    case .notImplemented:
-                        slot.resume(with: .failure(CaptureError(.unsupported, "Flutter \(method) channel is unavailable")))
-                    case .invalid:
-                        slot.resume(with: .failure(CaptureError(.protocolMismatch, "Invalid Flutter \(method) payload")))
-                    }
-                }
+        for await reply in replies {
+            try Task.checkCancellation()
+            switch reply {
+            case .string(let text):
+                return text
+            case .error(let code, let message):
+                let parsed = ErrorCode(rawValue: code) ?? .internal
+                let detail = message.flatMap { $0.isEmpty ? nil : $0 } ?? "Flutter channel error: \(code)"
+                throw CaptureError(parsed, detail)
+            case .notImplemented:
+                throw CaptureError(.unsupported, "Flutter \(method) channel is unavailable")
+            case .invalid:
+                throw CaptureError(.protocolMismatch, "Invalid Flutter \(method) payload")
             }
-        } onCancel: {
-            slot.cancel()
         }
+        throw CancellationError()
     }
 }
 #endif
