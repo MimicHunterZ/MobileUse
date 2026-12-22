@@ -70,8 +70,7 @@ private class FlutterAttachment(
 
     fun resolveChannel(): FlutterEvalChannel? {
         if (!isCurrent()) return null
-        val engine = engineRef.get() ?: return null
-        return engine.plugins.get(MobileUsePlugin::class.java) as? MobileUsePlugin
+        return engineRef.get()?.mobileUseBridge
     }
 }
 

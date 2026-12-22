@@ -11,6 +11,9 @@ import io.github.mimichunterz.mobileuse.core.SessionObjects
 import io.github.mimichunterz.mobileuse.core.UiService
 import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveRpcParams
 import io.github.mimichunterz.mobileuse.protocol.ModuleDescriptor
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
@@ -35,9 +38,10 @@ import kotlinx.coroutines.withTimeout
 
 internal class SessionNodes(
     val options: UiGetTreeParams?,
-    previous: NodeBindings,
+    val previous: NodeBindings,
     private val session: SessionState,
 ) {
+    val sessionId: Int get() = session.sessionId
     val registry by lazy { NodeRegistry(previous) }
     val active: Boolean get() = options == null || session.pending === this
 
@@ -53,10 +57,22 @@ internal class SessionNodes(
 internal class PreparedCall(
     val nodes: SessionNodes?,
     val objects: SessionObjects?,
-    val sessionId: Int = 0,
 ) {
+    suspend fun resolveFlutter(
+        service: FlutterEvalService,
+        params: FlutterEvalResolveRpcParams,
+        callerActive: () -> Boolean,
+    ): FlutterEvalResolveResult {
+        val sessionNodes = nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
+        return service.flutterResolve(
+            FlutterEvalResolveParams(params.target, sessionNodes.sessionId, params.pinTtlMs),
+            callerActive,
+            sessionNodes.previous::evalHandle,
+        )
+    }
+
     companion object {
-        val EMPTY: PreparedCall = PreparedCall(null, null, 0)
+        val EMPTY: PreparedCall = PreparedCall(null, null)
     }
 }
 
@@ -71,11 +87,10 @@ internal class SessionState {
 
     @Synchronized
     fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): PreparedCall = when (request.method) {
-        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)?.let { PreparedCall(it, null, sessionId) } ?: PreparedCall.EMPTY
+        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)?.let { PreparedCall(it, null) } ?: PreparedCall.EMPTY
         ProtocolMethods.UI_LOCATE,
-        ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
-        ProtocolMethods.RUNTIME_FLUTTER_RELEASE -> PreparedCall(SessionNodes(null, bindings, this), null, sessionId)
-        ProtocolMethods.RUNTIME_EVAL -> PreparedCall(SessionNodes(null, bindings, this), objects, sessionId)
+        ProtocolMethods.RUNTIME_FLUTTER_RESOLVE -> PreparedCall(SessionNodes(null, bindings, this), null)
+        ProtocolMethods.RUNTIME_EVAL -> PreparedCall(SessionNodes(null, bindings, this), objects)
         else -> PreparedCall.EMPTY
     }
 

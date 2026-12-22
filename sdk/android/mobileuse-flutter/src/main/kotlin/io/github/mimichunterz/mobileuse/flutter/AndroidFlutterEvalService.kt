@@ -2,7 +2,8 @@ package io.github.mimichunterz.mobileuse.flutter
 
 import io.github.mimichunterz.mobileuse.core.FlutterEvalService
 import io.github.mimichunterz.mobileuse.core.MobileUseException
-import io.github.mimichunterz.mobileuse.core.RequestContext
+import io.github.mimichunterz.mobileuse.core.WeakEvalHandle
+import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalNode
 import io.github.mimichunterz.mobileuse.protocol.EvalObject
@@ -19,15 +20,16 @@ public class AndroidFlutterEvalService internal constructor(
     private val runOnMain: suspend (suspend () -> String) -> String,
 ) : FlutterEvalService {
     public constructor() : this(
-        activeChannels = { MobileUsePlugin.activePlugins() },
+        activeChannels = { MobileUseBridge.activePlugins() },
         runOnMain = { block -> withContext(Dispatchers.Main.immediate) { block() } },
     )
 
     override suspend fun flutterResolve(
         params: FlutterEvalResolveParams,
-        context: RequestContext,
+        isActive: () -> Boolean,
+        evalHandle: (Int) -> WeakEvalHandle?,
     ): FlutterEvalResolveResult {
-        context.checkActive()
+        ensureRequestActive(isActive)
         if (params.session <= 0) {
             throw evalNotStarted(ErrorCode.INVALID_ARGS, "Invalid Flutter eval session")
         }
@@ -35,27 +37,25 @@ public class AndroidFlutterEvalService internal constructor(
         if (pinTtlMs != null && pinTtlMs <= 0) {
             throw evalNotStarted(ErrorCode.INVALID_ARGS, "Invalid Flutter eval pin TTL")
         }
-        val effectiveSession = if (context.sessionId > 0) context.sessionId else params.session
-        val effectiveParams = if (effectiveSession == params.session) params else params.copy(session = effectiveSession)
-        return when (val target = effectiveParams.target) {
-            EvalUnbound -> resolveUnbound(effectiveParams, context)
-            is EvalObject -> resolveObject(effectiveParams, context)
-            is EvalNode -> resolveNode(target.localId, effectiveParams, context)
+        return when (val target = params.target) {
+            EvalUnbound -> resolveUnbound(params, isActive)
+            is EvalObject -> resolveObject(params, isActive)
+            is EvalNode -> resolveNode(target.localId, params, isActive, evalHandle)
         }
     }
 
     override suspend fun flutterRelease(
         params: EvalReleaseParams,
-        context: RequestContext,
+        isActive: () -> Boolean,
     ): EvalReleaseResult {
-        context.checkActive()
+        ensureRequestActive(isActive)
         if (params.pinId.isEmpty()) {
             throw evalNotStarted(ErrorCode.INVALID_ARGS, "Invalid Flutter eval release request")
         }
         val channels = activeChannels().filter { it.ready }
         for (channel in channels) {
-            context.checkActive()
-            val result = sendEvalRelease(channel, params)
+            ensureRequestActive(isActive)
+            val result = sendEvalRelease(channel, params, runOnMain)
             if (result.released) return result
         }
         return EvalReleaseResult(released = false)
@@ -74,17 +74,17 @@ public class AndroidFlutterEvalService internal constructor(
 
     private suspend fun resolveUnbound(
         params: FlutterEvalResolveParams,
-        context: RequestContext,
+        isActive: () -> Boolean,
     ): FlutterEvalResolveResult {
         val channels = requireActiveChannels()
         if (channels.size > 1) {
             val candidates = channels.mapIndexed { index, channel ->
-                context.checkActive()
+                ensureRequestActive(isActive)
                 if (!channel.ready) {
                     "engine#${index + 1} (not ready)"
                 } else {
                     try {
-                        sendEvalResolve(channel, params).isolateId
+                        sendEvalResolve(params, runOnMain) { channel }.isolateId
                     } catch (_: MobileUseException) {
                         "engine#${index + 1}"
                     }
@@ -95,21 +95,21 @@ public class AndroidFlutterEvalService internal constructor(
                 "Multiple active Flutter engines attached (${channels.size}): ${candidates.joinToString(", ")}; bind a @ref or object handle.",
             )
         }
-        return sendEvalResolve(channels.single(), params)
+        return sendEvalResolve(params, runOnMain) { channels.single() }
     }
 
     private suspend fun resolveObject(
         params: FlutterEvalResolveParams,
-        context: RequestContext,
+        isActive: () -> Boolean,
     ): FlutterEvalResolveResult {
         val readyChannels = requireActiveChannels().filter { it.ready }
         if (readyChannels.isEmpty()) {
             throw evalNotStarted(ErrorCode.NOT_FOUND, "Flutter bridge channel is not ready yet")
         }
         for (channel in readyChannels) {
-            context.checkActive()
+            ensureRequestActive(isActive)
             try {
-                return sendEvalResolve(channel, params)
+                return sendEvalResolve(params, runOnMain) { channel }
             } catch (e: MobileUseException) {
                 if (e.code != ErrorCode.STALE_REF) throw e
             }
@@ -120,13 +120,14 @@ public class AndroidFlutterEvalService internal constructor(
     private suspend fun resolveNode(
         localId: Int,
         params: FlutterEvalResolveParams,
-        context: RequestContext,
+        isActive: () -> Boolean,
+        evalHandle: (Int) -> WeakEvalHandle?,
     ): FlutterEvalResolveResult {
         if (localId <= 0) {
             throw evalNotStarted(ErrorCode.INVALID_ARGS, "Invalid eval node")
         }
         val handle = try {
-            context.registry.evalHandle(localId)
+            evalHandle(localId)
         } catch (e: MobileUseException) {
             throw evalNotStarted(e.code, e.message)
         }
@@ -136,7 +137,7 @@ public class AndroidFlutterEvalService internal constructor(
             params = params.copy(target = EvalNode(localId = flutterHandle.elementId)),
             runOnMain = runOnMain,
         ) {
-            context.checkActive()
+            ensureRequestActive(isActive)
             flutterHandle.resolveChannel()
         }
     }

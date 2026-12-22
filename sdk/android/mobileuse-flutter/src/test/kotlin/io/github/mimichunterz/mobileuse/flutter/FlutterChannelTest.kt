@@ -4,7 +4,6 @@ import io.flutter.plugin.common.MethodChannel
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
-import io.github.mimichunterz.mobileuse.core.RequestContext
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalExecution
 import io.github.mimichunterz.mobileuse.protocol.EvalNode
@@ -333,7 +332,8 @@ class FlutterChannelTest {
         val error = assertFailsWith<MobileUseException> {
             service.flutterResolve(
                 FlutterEvalResolveParams(target = EvalUnbound, session = 1),
-                RequestContext(NodeRegistry(), isActive = { true }),
+                { true },
+                { error("Unbound evaluation does not use a node") },
             )
         }
         assertEquals(ErrorCode.NOT_FOUND, error.code)
@@ -408,11 +408,10 @@ class FlutterChannelTest {
         val nativeId = capture.idFor(host)
         val liveId = capture.idForVirtual("flutter", host, "isolates/202:0:77", liveHandle) { NativeNodeHandle() }
         val deadId = capture.idForVirtual("flutter", host, "isolates/101:0:88", deadHandle) { NativeNodeHandle() }
-        val sessionRegistry = NodeRegistry(capture.bindings())
-        val ctx = RequestContext(sessionRegistry, isActive = { true })
+        val bindings = capture.bindings()
 
         val ambiguous = assertFailsWith<MobileUseException> {
-            service.flutterResolve(FlutterEvalResolveParams(target = EvalUnbound, session = 1), ctx)
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalUnbound, session = 1), { true }, bindings::evalHandle)
         }
         assertEquals(ErrorCode.AMBIGUOUS, ambiguous.code)
         assertEquals(EvalExecution.NOT_STARTED, ambiguous.data?.execution)
@@ -420,8 +419,9 @@ class FlutterChannelTest {
         assertTrue(ambiguous.message.contains("isolates/202"))
 
         val nodeResolved = service.flutterResolve(
-            FlutterEvalResolveParams(target = EvalNode(localId = liveId), session = 2, pinTtlMs = 35_000),
-            RequestContext(sessionRegistry, isActive = { true }, sessionId = 99),
+            FlutterEvalResolveParams(target = EvalNode(localId = liveId), session = 99, pinTtlMs = 35_000),
+            { true },
+            bindings::evalHandle,
         )
         assertEquals("isolates/202", nodeResolved.isolateId)
         assertEquals("pin_node", nodeResolved.pinId)
@@ -432,25 +432,26 @@ class FlutterChannelTest {
 
         val objResolved = service.flutterResolve(
             FlutterEvalResolveParams(target = EvalObject("obj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), session = 2),
-            ctx,
+            { true },
+            { error("Object evaluation does not use a node") },
         )
         assertEquals("isolates/202", objResolved.isolateId)
         assertEquals("pin_obj", objResolved.pinId)
 
         val deadError = assertFailsWith<MobileUseException> {
-            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = deadId), session = 2), ctx)
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = deadId), session = 2), { true }, bindings::evalHandle)
         }
         assertEquals(ErrorCode.STALE_REF, deadError.code)
         assertEquals(EvalExecution.NOT_STARTED, deadError.data?.execution)
 
         val unknownError = assertFailsWith<MobileUseException> {
-            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = 9999), session = 2), ctx)
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = 9999), session = 2), { true }, bindings::evalHandle)
         }
         assertEquals(ErrorCode.STALE_REF, unknownError.code)
         assertEquals(EvalExecution.NOT_STARTED, unknownError.data?.execution)
 
         val nativeError = assertFailsWith<MobileUseException> {
-            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = nativeId), session = 2), ctx)
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = nativeId), session = 2), { true }, bindings::evalHandle)
         }
         assertEquals(ErrorCode.INVALID_ARGS, nativeError.code)
         assertEquals(EvalExecution.NOT_STARTED, nativeError.data?.execution)
@@ -466,13 +467,13 @@ class FlutterChannelTest {
         }
 
         val resolveError = assertFailsWith<MobileUseException> {
-            sendEvalResolve(malformedChannel, FlutterEvalResolveParams(target = EvalUnbound, session = 1))
+            sendEvalResolve(FlutterEvalResolveParams(target = EvalUnbound, session = 1), { it() }) { malformedChannel }
         }
         assertEquals(ErrorCode.PROTOCOL_MISMATCH, resolveError.code)
         assertEquals(EvalExecution.NOT_STARTED, resolveError.data?.execution)
 
         val releaseError = assertFailsWith<MobileUseException> {
-            sendEvalRelease(malformedChannel, EvalReleaseParams(pinId = "pin_1"))
+            sendEvalRelease(malformedChannel, EvalReleaseParams(pinId = "pin_1")) { it() }
         }
         assertEquals(ErrorCode.PROTOCOL_MISMATCH, releaseError.code)
         assertEquals(EvalExecution.NOT_STARTED, releaseError.data?.execution)
@@ -524,7 +525,8 @@ class FlutterChannelTest {
         )
         val result = service.flutterResolve(
             FlutterEvalResolveParams(target = EvalNode(localId = nodeId), session = 7),
-            RequestContext(NodeRegistry(capture.bindings()), isActive = { true }),
+            { true },
+            capture.bindings()::evalHandle,
         )
         assertEquals("pin_single", result.pinId)
         assertEquals(1, mainDispatches)
@@ -537,11 +539,10 @@ class FlutterChannelTest {
             activeChannels = { emptyList() },
             runOnMain = { block -> block() },
         )
-        val ctx = RequestContext(NodeRegistry(), isActive = { true })
 
         for (target in listOf(EvalUnbound, EvalObject("obj_0123456789abcdef0123456789abcdef"))) {
             val error = assertFailsWith<MobileUseException> {
-                service.flutterResolve(FlutterEvalResolveParams(target = target, session = 1), ctx)
+                service.flutterResolve(FlutterEvalResolveParams(target = target, session = 1), { true }) { error("Unexpected node lookup") }
             }
             assertEquals(ErrorCode.NOT_FOUND, error.code)
             assertEquals(EvalExecution.NOT_STARTED, error.data?.execution)
@@ -550,7 +551,7 @@ class FlutterChannelTest {
 
         assertEquals(
             EvalReleaseResult(released = false),
-            service.flutterRelease(EvalReleaseParams(pinId = "pin_1"), ctx),
+            service.flutterRelease(EvalReleaseParams(pinId = "pin_1")) { true },
         )
     }
 }

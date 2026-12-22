@@ -5,7 +5,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import java.util.concurrent.CopyOnWriteArrayList
 
-class MobileUsePlugin : FlutterPlugin, FlutterEvalChannel {
+internal class MobileUseBridge : FlutterPlugin, FlutterEvalChannel {
     @Volatile
     private var channel: MethodChannel? = null
     @Volatile
@@ -40,9 +40,9 @@ class MobileUsePlugin : FlutterPlugin, FlutterEvalChannel {
     }
 
     internal companion object {
-        private val attached = CopyOnWriteArrayList<MobileUsePlugin>()
+        private val attached = CopyOnWriteArrayList<MobileUseBridge>()
 
-        internal fun activePlugins(): List<MobileUsePlugin> =
+        internal fun activePlugins(): List<MobileUseBridge> =
             attached.filter { it.channel != null }
     }
 }

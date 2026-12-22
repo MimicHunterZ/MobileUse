@@ -109,11 +109,14 @@ class NodeRegistryTest {
         val id = first.idForVirtual("flutter", host, "iso:0:42", initialEval) { Handle(host) }
         assertEquals(1, id)
 
-        val next = NodeRegistry(first.bindings())
+        val published = first.bindings()
+        val next = NodeRegistry(published)
         assertSame(initialEval, next.evalHandle(id))
 
         val refreshedEval = WeakHandle(host, "v2")
         assertEquals(id, next.idForVirtual("flutter", host, "iso:0:42", refreshedEval) { Handle(host) })
+        assertSame(initialEval, published.evalHandle(id))
+        assertSame(initialEval, NodeRegistry(published).evalHandle(id))
         val afterRefresh = NodeRegistry(next.bindings())
         assertSame(refreshedEval, afterRefresh.evalHandle(id))
 

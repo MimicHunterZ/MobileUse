@@ -1,7 +1,5 @@
 package io.github.mimichunterz.mobileuse.flutter
 
-import android.os.Handler
-import android.os.Looper
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.github.mimichunterz.mobileuse.core.MobileUseException
@@ -22,12 +20,14 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 
+internal val FlutterEngine.mobileUseBridge: MobileUseBridge?
+    get() = (plugins.get(MobileUsePlugin::class.java) as? MobileUsePlugin)?.bridge
+
 internal fun sendTreeRequest(
     engine: FlutterEngine,
     onResult: (Result<String>) -> Unit,
 ) {
-    val plugin = engine.plugins.get(MobileUsePlugin::class.java) as? MobileUsePlugin
-    if (plugin != null && !plugin.ready) {
+    if (engine.mobileUseBridge?.ready == false) {
         throw MobileUseException(ErrorCode.NOT_FOUND, "Flutter snapshot channel not ready")
     }
     val channel = MethodChannel(engine.dartExecutor.binaryMessenger, FlutterSnapshotPayload.CHANNEL)
@@ -97,18 +97,7 @@ private suspend fun invokeEvalMethod(
                 )
             }
         }
-        val mainLooper = try {
-            Looper.getMainLooper()
-        } catch (_: Throwable) {
-            null
-        }
-        if (mainLooper == null || Looper.myLooper() === mainLooper) {
-            channel.invoke(method, payload, callback)
-        } else {
-            Handler(mainLooper).post {
-                if (cont.isActive) channel.invoke(method, payload, callback)
-            }
-        }
+        channel.invoke(method, payload, callback)
     }
 }
 
@@ -117,52 +106,46 @@ private suspend fun <T> sendEval(
     payload: String,
     fallbackMessage: String,
     decode: (String) -> T,
-    invoke: suspend (String, String) -> String,
-): T = try {
-    decode(invoke(method, payload))
-} catch (e: FlutterDecodeException) {
-    throw evalNotStarted(ErrorCode.PROTOCOL_MISMATCH, e.message ?: fallbackMessage)
-}
-
-internal suspend fun sendEvalResolve(
-    channel: FlutterEvalChannel,
-    params: FlutterEvalResolveParams,
-): FlutterEvalResolveResult = sendEvalResolve(params) { method, payload ->
-    invokeEvalMethod(channel, method, payload)
+    runOnMain: suspend (suspend () -> String) -> String,
+    resolveChannel: () -> FlutterEvalChannel?,
+): T {
+    val response = runOnMain {
+        val channel = resolveChannel()
+            ?: throw evalNotStarted(ErrorCode.STALE_REF, "Flutter host or engine is no longer current")
+        invokeEvalMethod(channel, method, payload)
+    }
+    return try {
+        decode(response)
+    } catch (e: FlutterDecodeException) {
+        throw evalNotStarted(ErrorCode.PROTOCOL_MISMATCH, e.message ?: fallbackMessage)
+    }
 }
 
 internal suspend fun sendEvalResolve(
     params: FlutterEvalResolveParams,
     runOnMain: suspend (suspend () -> String) -> String,
     resolveChannel: () -> FlutterEvalChannel?,
-): FlutterEvalResolveResult = sendEvalResolve(params) { method, payload ->
-    runOnMain {
-        val channel = resolveChannel()
-            ?: throw evalNotStarted(ErrorCode.STALE_REF, "Flutter host or engine is no longer current")
-        invokeEvalMethod(channel, method, payload)
-    }
-}
-
-private suspend fun sendEvalResolve(
-    params: FlutterEvalResolveParams,
-    invoke: suspend (String, String) -> String,
 ): FlutterEvalResolveResult = sendEval(
     method = FlutterEvalPayload.EVAL_RESOLVE,
     payload = FlutterEvalPayload.encodeResolveParams(params),
     fallbackMessage = "Invalid Flutter eval resolve response",
     decode = FlutterEvalPayload::decodeResolveResult,
-    invoke = invoke,
+    runOnMain = runOnMain,
+    resolveChannel = resolveChannel,
 )
 
 internal suspend fun sendEvalRelease(
     channel: FlutterEvalChannel,
     params: EvalReleaseParams,
+    runOnMain: suspend (suspend () -> String) -> String,
 ): EvalReleaseResult = sendEval(
     method = FlutterEvalPayload.EVAL_RELEASE,
     payload = FlutterEvalPayload.encodeReleaseParams(params),
     fallbackMessage = "Invalid Flutter eval release response",
     decode = FlutterEvalPayload::decodeReleaseResult,
-) { method, payload -> invokeEvalMethod(channel, method, payload) }
+    runOnMain = runOnMain,
+    resolveChannel = { channel },
+)
 
 internal class FlutterSources(
     private val table: FlutterSourceTable,

@@ -41,7 +41,6 @@ class RequestContext(
     val registry: NodeRegistry,
     val isActive: () -> Boolean,
     val perf: PerformanceContext? = null,
-    val sessionId: Int = 0,
 ) {
     fun checkActive() {
         ensureRequestActive(isActive)
@@ -69,6 +68,10 @@ interface EvalService {
 }
 
 interface FlutterEvalService {
-    suspend fun flutterResolve(params: FlutterEvalResolveParams, context: RequestContext): FlutterEvalResolveResult
-    suspend fun flutterRelease(params: EvalReleaseParams, context: RequestContext): EvalReleaseResult
+    suspend fun flutterResolve(
+        params: FlutterEvalResolveParams,
+        isActive: () -> Boolean,
+        evalHandle: (Int) -> WeakEvalHandle?,
+    ): FlutterEvalResolveResult
+    suspend fun flutterRelease(params: EvalReleaseParams, isActive: () -> Boolean): EvalReleaseResult
 }

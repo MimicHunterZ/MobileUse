@@ -6,6 +6,7 @@ import io.github.mimichunterz.mobileuse.core.FlutterEvalService
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.RequestContext
 import io.github.mimichunterz.mobileuse.core.UiService
+import io.github.mimichunterz.mobileuse.core.WeakEvalHandle
 import io.github.mimichunterz.mobileuse.protocol.AndroidEvalParams
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalData
@@ -60,7 +61,7 @@ class RpcRouterTest {
 
     private class StubEvalService(
         private val onEvaluate: suspend (AndroidEvalParams, EvalRequestContext) -> EvalValue = { _, _ ->
-            EvalValue(EvalData.String("ok"))
+            EvalValue(EvalData.String("ok"), emptyList())
         },
     ) : EvalService {
         override suspend fun evaluate(params: AndroidEvalParams, context: EvalRequestContext): EvalValue =
@@ -68,7 +69,7 @@ class RpcRouterTest {
     }
 
     private class StubFlutterEvalService(
-        private val onResolve: suspend (FlutterEvalResolveParams, RequestContext) -> FlutterEvalResolveResult = { _, _ ->
+        private val onResolve: suspend (FlutterEvalResolveParams) -> FlutterEvalResolveResult = {
             FlutterEvalResolveResult(
                 vmServiceUri = "ws://127.0.0.1:8181/token=/ws",
                 isolateId = "isolates/1",
@@ -77,12 +78,13 @@ class RpcRouterTest {
     ) : FlutterEvalService {
         override suspend fun flutterResolve(
             params: FlutterEvalResolveParams,
-            context: RequestContext,
-        ): FlutterEvalResolveResult = onResolve(params, context)
+            isActive: () -> Boolean,
+            evalHandle: (Int) -> WeakEvalHandle?,
+        ): FlutterEvalResolveResult = onResolve(params)
 
         override suspend fun flutterRelease(
             params: EvalReleaseParams,
-            context: RequestContext,
+            isActive: () -> Boolean,
         ): EvalReleaseResult = EvalReleaseResult(released = params.pinId == "pin_1")
     }
 
@@ -137,7 +139,7 @@ class RpcRouterTest {
                 ),
             ),
         )
-        assertEquals(EvalValue(EvalData.String("ok")), GeneratedWireCodec.decodeEvalValue(evalOk.result))
+        assertEquals(EvalValue(EvalData.String("ok"), emptyList()), GeneratedWireCodec.decodeEvalValue(evalOk.result))
 
         val evalBad = assertIs<RpcErrorResponse>(
             withEval.dispatch(
@@ -161,7 +163,7 @@ class RpcRouterTest {
                 decodeRequest(
                     id = "no-flutter",
                     method = ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
-                    paramsJson = """{"target":{"kind":"unbound"},"session":1}""",
+                    paramsJson = """{"target":{"kind":"unbound"}}""",
                 ),
             ),
         )
@@ -184,7 +186,7 @@ class RpcRouterTest {
                 decodeRequest(
                     id = "flutter-resolve",
                     method = ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
-                    paramsJson = """{"target":{"kind":"unbound"},"session":1}""",
+                    paramsJson = """{"target":{"kind":"unbound"}}""",
                 ),
             ),
         )
@@ -192,6 +194,16 @@ class RpcRouterTest {
             FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/token=/ws", isolateId = "isolates/1"),
             GeneratedWireCodec.decodeFlutterEvalResolveResult(flutterResolveOk.result),
         )
+        val callerSession = assertIs<RpcErrorResponse>(
+            withFlutter.dispatch(
+                decodeRequest(
+                    id = "flutter-session",
+                    method = ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
+                    paramsJson = """{"target":{"kind":"unbound"},"session":1}""",
+                ),
+            ),
+        )
+        assertEquals(ErrorCode.INVALID_ARGS, callerSession.error.code)
         val flutterReleaseOk = assertIs<RpcSuccessResponse>(
             withFlutter.dispatch(
                 decodeRequest(
@@ -211,8 +223,8 @@ class RpcRouterTest {
             StubUiService(),
             StubEvalService(),
             StubFlutterEvalService(
-                onResolve = { _, ctx ->
-                    observedSessionIds += ctx.sessionId
+                onResolve = { params ->
+                    observedSessionIds += params.session
                     FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/token=/ws", isolateId = "isolates/1")
                 },
             ),
@@ -225,7 +237,7 @@ class RpcRouterTest {
             decodeRequest(
                 id = "flutter-s1",
                 method = ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
-                paramsJson = """{"target":{"kind":"unbound"},"session":1}""",
+                paramsJson = """{"target":{"kind":"unbound"}}""",
             ),
         ) { firstReply.complete(it) }
         firstReply.await()
@@ -233,7 +245,7 @@ class RpcRouterTest {
             decodeRequest(
                 id = "flutter-s2",
                 method = ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
-                paramsJson = """{"target":{"kind":"unbound"},"session":1}""",
+                paramsJson = """{"target":{"kind":"unbound"}}""",
             ),
         ) { secondReply.complete(it) }
         secondReply.await()

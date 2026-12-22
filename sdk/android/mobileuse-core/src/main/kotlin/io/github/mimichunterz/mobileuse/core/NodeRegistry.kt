@@ -26,10 +26,20 @@ internal data class NodeKey(
     var evalHandle: WeakEvalHandle? = null
 }
 
+private fun Map<Int, NodeKey>.knownKey(id: Int, maxId: Int): NodeKey {
+    val key = get(id)
+    if (id > maxId || key == null || key.released) {
+        throw MobileUseException(ErrorCode.STALE_REF, "Node was released or is unknown to this session")
+    }
+    return key
+}
+
 class NodeBindings internal constructor(
     internal val keys: Map<Int, NodeKey>,
     internal val maxId: Int,
 ) {
+    fun evalHandle(id: Int): WeakEvalHandle? = keys.knownKey(id, maxId).evalHandle
+
     companion object {
         val EMPTY: NodeBindings = NodeBindings(emptyMap(), 0)
     }
@@ -80,10 +90,11 @@ class NodeRegistry(previous: NodeBindings = NodeBindings.EMPTY) {
         evalHandle: WeakEvalHandle? = null,
         handleFactory: () -> NodeHandle,
     ): Int {
-        val id = register(NodeKey(IdentityKey(host), provider, null, localKey), handleFactory)
+        val key = NodeKey(IdentityKey(host), provider, null, localKey)
+        val id = register(key, handleFactory)
         if (evalHandle != null) {
-            val entry = keys.getValue(id)
-            entry.evalHandle = evalHandle
+            key.evalHandle = evalHandle
+            keys[id] = key
         }
         return id
     }
@@ -127,17 +138,12 @@ class NodeRegistry(previous: NodeBindings = NodeBindings.EMPTY) {
     fun existingIdFor(target: Any): Int? = currentRoots[IdentityKey(target)]
 
     fun requireKnown(id: Int) {
-        if (id > previousMax || keys[id]?.released != false) {
-            throw MobileUseException(ErrorCode.STALE_REF, "Node was released or is unknown to this session")
-        }
+        keys.knownKey(id, previousMax)
     }
 
     fun isVirtual(id: Int): Boolean = keys[id]?.provider != null
 
-    fun evalHandle(id: Int): WeakEvalHandle? {
-        requireKnown(id)
-        return keys[id]?.evalHandle
-    }
+    fun evalHandle(id: Int): WeakEvalHandle? = keys.knownKey(id, previousMax).evalHandle
 
     fun resolve(id: Int): Any? {
         val key = keys[id] ?: return null
