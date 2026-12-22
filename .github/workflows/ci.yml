@@ -111,12 +111,17 @@ jobs:
           }
           boot_device() {
             local udid="$1"
-            for attempt in 1 2; do
-              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=180, check=True)' "$udid"; then
+            local reset_service="${2:-false}"
+            for attempt in 1 2 3; do
+              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=True)' "$udid"; then
                 return 0
               fi
-              echo "Simulator $udid boot attempt $attempt failed or timed out; retrying after shutdown..." >&2
+              echo "Simulator $udid boot attempt $attempt failed or timed out; resetting..." >&2
               xcrun simctl shutdown "$udid" || true
+              xcrun simctl erase "$udid" || true
+              if [ "$reset_service" = "true" ]; then
+                killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
+              fi
               sleep 5
             done
             return 1
@@ -124,8 +129,8 @@ jobs:
           older=$(device_id 18-5 "iPhone 16 Pro")
           newer=$(device_id 26-0 "iPhone 17 Pro")
           # Boot the heavier iOS 26.0 runtime first while full runner memory is available.
-          boot_device "$newer"
-          boot_device "$older"
+          boot_device "$newer" true
+          boot_device "$older" false
           pnpm e2e ios --suite package --device "$older" --second-device "$newer"
 
   ios-locate:
@@ -161,12 +166,14 @@ jobs:
             '.devices[$runtime][] | select(.name == $name) | .udid' <<<"$devices")
           boot_device() {
             local id="$1"
-            for attempt in 1 2; do
-              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=180, check=True)' "$id"; then
+            for attempt in 1 2 3; do
+              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=True)' "$id"; then
                 return 0
               fi
-              echo "Simulator $id boot attempt $attempt failed or timed out; retrying after shutdown..." >&2
+              echo "Simulator $id boot attempt $attempt failed or timed out; resetting..." >&2
               xcrun simctl shutdown "$id" || true
+              xcrun simctl erase "$id" || true
+              killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
               sleep 5
             done
             return 1
