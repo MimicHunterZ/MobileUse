@@ -1,7 +1,7 @@
 import {
   type AndroidEvalParams,
-  type EvalParams,
   type EvalTarget,
+  type EvalThread,
   type EvalValue,
   isEvalValue,
   SdkMethod,
@@ -14,7 +14,7 @@ import { compileKotlin } from "./kotlin.ts";
 export async function executeAndroidEval(
   app: ConnectedApp,
   target: EvalTarget,
-  params: Pick<EvalParams, "code" | "thread">,
+  params: { code: string; thread: EvalThread },
   control: EvalControl,
 ): Promise<EvalValue> {
   const { deadline, signal, timeoutError, isCurrentApp, onSent } = control;

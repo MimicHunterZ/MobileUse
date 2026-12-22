@@ -1,6 +1,6 @@
-# Flutter Debug 接入与实时节点查询
+# Flutter Debug 接入、实时节点查询与运行态代码执行
 
-接入后，`muse tree` 在同一份快照中展示原生宿主（Android View / iOS UIKit）、Flutter 内容及内嵌的原生视图（`AndroidView` / `UiKitView`）。纯原生应用继续使用原有构建命令。引擎生命周期、采集和回填见 [Flutter 快照架构](../../docs/architecture/flutter.md)。
+接入后，`muse tree` 在同一份快照中展示原生宿主（Android View / iOS UIKit）、Flutter 内容及内嵌的原生视图（`AndroidView` / `UiKitView`），`muse eval` 可在 Android 与 iOS 模拟器 Debug 应用内直接执行 Dart 片段或按需切换到宿主原生运行时。纯原生应用继续使用原有构建命令。引擎生命周期、采集、回填与 Dart 求值机制见 [Flutter 架构](../../docs/architecture/flutter.md)。
 
 ## 应用接入
 
@@ -38,17 +38,26 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 在同一设备锁和前台应用下执行 `muse tree`，再用 `muse locate @12` 查询当前引用。Android 和 iOS 模拟器都需要启用 Widget 创建追踪。关闭追踪时仍可采集树，定位返回 `unavailable`。位置取自构建时的 Dart 文件，宿主无需连接 VM Service。创建层级、框架内部控件和引擎重建行为见[源码定位](../../docs/commands/locate.md#flutter)。
 
+## 运行态代码执行（eval）
+
+无需新增依赖或修改业务代码，接入上述 `mobileuse_flutter` 开发依赖后，`runtime.flutterResolve` 与 `runtime.flutterRelease` 能力会自动注册。已接入该插件的应用默认将无绑定内联 `muse eval` 路由到 Flutter（Dart）运行时，也支持通过 `--runtime native` 或 `.kt`/`.swift` 文件切换到宿主原生运行时。
+
+- **独立零源码模式**：直接启动的 Debug 包无需开启 `flutter run` / `flutter attach`，开发机按目标应用的 Dart 版本与 `kernel_blob.bin` 格式号在 `MUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 及 FVM/版本管理器目录自动匹配本机 Flutter SDK。
+- **外部调试协同模式**：正在使用 `flutter run` / `flutter attach` 调试时，`muse eval` 自动跟随 DDS 重定向并复用外部编译服务（支持热重载后的最新代码），单次短连接结束即关闭，不干扰热重载与后续附着。
+- **平台与参数契约**：Android 支持后台执行，iOS 模拟器要求应用处于前台；4 变量绑定（`self`、`state`、`widget`、`renderObject`）、`--library` 跨库匹配、多引擎消歧与错误码语义见 [eval 命令契约](../../docs/commands/eval.md)。
+
 ## 设备验收
 
 从仓库根目录运行[设备测试](../../e2e/README.md)。测试会构建并安装所选平台的 [Flutter 示例](../../demos/flutter/)。已验证 Flutter 3.47.6、Node.js 24、ImageMagick 7。Android 需要 arm64 设备、JDK 21 和 Android SDK，Release 检查另需 `apkanalyzer` 和 `unzip`。
 
 ```sh
 pnpm e2e flutter --platform android --device "$SERIAL"
+pnpm e2e flutter --platform android --device "$SERIAL" --suite eval
 pnpm e2e flutter --platform android --suite release
 pnpm review flutter --platform android --device "$SERIAL"
 ```
 
-[输入用例](../../e2e/flutter/input.e2e.ts)在两个宿主复用相同的 CLI 操作，核对部分裁剪、透明覆盖、同位置子树替换、双引擎重建和触摸回调，iOS 另测旋转。[快照用例](../../e2e/flutter/catalog.e2e.ts)覆盖分组与搜索、焦点、Material 和 Cupertino 语义、滚动边界、弹层与遮挡、原生混排、引擎替换、切页和超时恢复。使用 `--suite input` 或 `--suite catalog` 单独执行。[像素校验](../../e2e/flutter/pixels.ts)测量截图中的原生控件与缩放色块，坐标和尺寸允许误差 2 px。
+[输入用例](../../e2e/flutter/input.e2e.ts)在两个宿主复用相同的 CLI 操作，核对部分裁剪、透明覆盖、同位置子树替换、双引擎重建和触摸回调，iOS 另测旋转。[快照用例](../../e2e/flutter/catalog.e2e.ts)覆盖分组与搜索、焦点、Material 和 Cupertino 语义、滚动边界、弹层与遮挡、原生混排、引擎替换、切页和超时恢复。[求值用例](../../e2e/flutter/eval.e2e.ts)在 Android 与 iOS 模拟器双端覆盖 4 变量绑定、冻结快照不变性、`--library` 跨库、跨短连接句柄、`>64 KB` 分片直读、全边界编码、错误分类、原生/Flutter 路由与多引擎消歧、平台前后台行为，以及真实 `flutter attach`（DDS 302）协同共存与热重载。使用 `--suite input`、`--suite catalog` 或 `--suite eval` 单独执行。[像素校验](../../e2e/flutter/pixels.ts)测量截图中的原生控件与缩放色块，坐标和尺寸允许误差 2 px。
 
 ### iOS 模拟器验收
 
@@ -56,6 +65,7 @@ pnpm review flutter --platform android --device "$SERIAL"
 
 ```sh
 pnpm e2e flutter --platform ios --device "$UDID"
+pnpm e2e flutter --platform ios --device "$UDID" --suite eval
 MUSE_IOS_FLUTTER_PM=cocoapods pnpm e2e flutter --platform ios --device "$UDID"
 MUSE_IOS_FLUTTER_PM=cocoapods MUSE_IOS_COCOAPODS_LINKAGE=static pnpm e2e flutter --platform ios --device "$UDID"
 pnpm review flutter --platform ios --device "$UDID"

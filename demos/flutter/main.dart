@@ -10,6 +10,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'eval_scene.dart';
+
 const channel = MethodChannel('probe');
 final nav = GlobalKey<NavigatorState>();
 final defaultFocus = FocusNode();
@@ -802,6 +804,8 @@ Widget page(String scene) {
           ),
         ],
       );
+    case 'eval':
+      return const EvalProbePanel(key: ValueKey('eval-panel'));
     default:
       return Center(
         child: Column(

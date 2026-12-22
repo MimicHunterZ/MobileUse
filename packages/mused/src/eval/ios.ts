@@ -1,24 +1,23 @@
 import {
-  type EvalParams,
   type EvalTarget,
+  type EvalThread,
   type EvalValue,
   IOS_EVAL_WORKER_THREAD_NAME,
-  type IosEvalReleaseParams,
-  type IosEvalResolveParams,
-  type IosEvalResolveResult,
-  isEvalValue,
-  isIosEvalReleaseResult,
-  isIosEvalResolveResult,
-  SdkMethod,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
-import { type EvalControl, sessionClosedError, throwIfEvalSessionClosed } from "./control.ts";
+import {
+  checkPreSendAbort,
+  type EvalControl,
+  parseEvalValueJson,
+  resolvePinnedTarget,
+  sessionClosedError,
+  throwIfEvalSessionClosed,
+} from "./control.ts";
 import { DapFailureError, type DapStackFrame, LldbDapClient, resolveLldbDap } from "./lldb-dap.ts";
 import { formatSwiftSnippet, parseSwiftSnippet } from "./swift.ts";
 
 const MEMORY_CHUNK_BYTES = 256 * 1024;
-const RELEASE_TIMEOUT_MS = 2000;
 
 const MOBILEUSE_SDK_SOURCE_RE =
   /\/(?:Sources\/MobileUse(?:Core|Protocol|UIKit|Runtime)?|MobileUseSources|mobileuse_flutter\/Sources)\//;
@@ -66,10 +65,7 @@ function isSwiftMainFrame(frame: DapStackFrame): boolean {
   return frame.name?.includes(".$main(") === true;
 }
 
-export function selectTargetFrame(
-  frames: DapStackFrame[],
-  thread: EvalParams["thread"],
-): DapStackFrame {
+export function selectTargetFrame(frames: DapStackFrame[], thread: EvalThread): DapStackFrame {
   const first = frames[0];
   if (!first) {
     throw new RpcProtocolError("INTERNAL", `No stack frames found on ${thread} thread`);
@@ -83,13 +79,7 @@ export function selectTargetFrame(
     );
   }
   return (
-    frames.find(
-      (f) =>
-        isSwiftSource(f) &&
-        hasValidLine(f) &&
-        f.source?.path !== undefined &&
-        !isMobileUseSdkSource(f.source.path),
-    ) ??
+    frames.find((f) => isSwiftSource(f) && hasValidLine(f) && isNonSdkSource(f)) ??
     frames.find((f) => isHostAppFrame(f) && isSwiftMainFrame(f)) ??
     frames.find((f) => isSwiftMainFrame(f) && isNonSdkSource(f)) ??
     frames.find((f) => isSwiftSource(f) && isNonSdkSource(f)) ??
@@ -190,45 +180,6 @@ interface IosEvalContext {
   bound: boolean;
   control: EvalControl;
   sessionSignal: AbortSignal;
-  checkPreSendAbort: (closedMessage: string) => void;
-}
-
-async function resolveEvalTarget(
-  ctx: IosEvalContext,
-  target: EvalTarget,
-): Promise<IosEvalResolveResult> {
-  const { app, bound, sessionSignal } = ctx;
-  const { deadline, timeoutError, signal } = ctx.control;
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) throw timeoutError;
-
-  let resolvedRaw: unknown;
-  try {
-    resolvedRaw = await app.connection.request(
-      SdkMethod.RUNTIME_RESOLVE,
-      { target } satisfies IosEvalResolveParams,
-      { timeoutMs: remaining, signal: sessionSignal },
-    );
-  } catch (err) {
-    const wasClosed = app.connection.isClosed;
-    if (bound && !(err instanceof RpcRemoteError) && !wasClosed) {
-      // Close the session if an in-flight resolve was aborted so any minted pin cannot leak.
-      app.connection.close();
-    }
-    signal.throwIfAborted();
-    if (wasClosed) {
-      throw sessionClosedError(bound, "Session closed during target resolution");
-    }
-    throw err;
-  }
-
-  if (!isIosEvalResolveResult(bound, resolvedRaw)) {
-    if (bound && !app.connection.isClosed) {
-      app.connection.close();
-    }
-    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK eval resolve result");
-  }
-  return resolvedRaw;
 }
 
 async function attachDebugger(
@@ -236,7 +187,7 @@ async function attachDebugger(
   client: LldbDapClient,
   onAttachRequested: () => void,
 ): Promise<void> {
-  const { app, bound, sessionSignal, checkPreSendAbort } = ctx;
+  const { app, bound, control, sessionSignal } = ctx;
   try {
     await client.request(
       "initialize",
@@ -270,7 +221,7 @@ async function attachDebugger(
     await attachPromise;
     await Promise.all([configDonePromise, stoppedWait]);
   } catch (err) {
-    checkPreSendAbort("Session closed before evaluation started");
+    checkPreSendAbort(app, control.signal, bound, "Session closed before evaluation started");
     mapAttachFailure(err, bound);
   }
 }
@@ -278,9 +229,9 @@ async function attachDebugger(
 async function selectThreadAndFrame(
   ctx: IosEvalContext,
   client: LldbDapClient,
-  thread: EvalParams["thread"],
+  thread: EvalThread,
 ): Promise<DapStackFrame> {
-  const { sessionSignal, checkPreSendAbort } = ctx;
+  const { app, bound, control, sessionSignal } = ctx;
   try {
     const threadsBody = await client.request("threads", {}, sessionSignal);
     const threads = Array.isArray(threadsBody.threads)
@@ -307,7 +258,7 @@ async function selectThreadAndFrame(
       : [];
     return selectTargetFrame(frames, thread);
   } catch (err) {
-    checkPreSendAbort("Session closed before evaluation started");
+    checkPreSendAbort(app, control.signal, bound, "Session closed before evaluation started");
     throw err;
   }
 }
@@ -350,42 +301,17 @@ async function evaluateAndReadResult(
     });
   }
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(rawBytes.toString("utf8"));
-  } catch {
-    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Malformed JSON in eval memory buffer", {
-      execution: "unknown",
-    });
-  }
-  if (!isEvalValue(parsed)) {
-    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid SDK eval value payload", {
-      execution: "unknown",
-    });
-  }
-  return parsed;
-}
-
-async function releaseEvalPin(app: ConnectedApp, pinId: string | undefined): Promise<void> {
-  if (!pinId || app.connection.isClosed) return;
-  const releaseReq: IosEvalReleaseParams = { pinId };
-  try {
-    const res = await app.connection.request(SdkMethod.RUNTIME_RELEASE, releaseReq, {
-      timeoutMs: RELEASE_TIMEOUT_MS,
-    });
-    if (!isIosEvalReleaseResult(res)) {
-      app.connection.close();
-    }
-  } catch {
-    // Close the session if pin release fails so strong references are not leaked.
-    app.connection.close();
-  }
+  return parseEvalValueJson(
+    rawBytes.toString("utf8"),
+    "Malformed JSON in eval memory buffer",
+    "Invalid SDK eval value payload",
+  );
 }
 
 export async function executeIosEval(
   app: ConnectedApp,
   target: EvalTarget,
-  params: Pick<EvalParams, "code" | "thread">,
+  params: { code: string; thread: EvalThread },
   control: EvalControl,
   host: IosDebuggerHost,
 ): Promise<EvalValue> {
@@ -393,32 +319,25 @@ export async function executeIosEval(
   const { suspendHeartbeat, lldbDapPath } = host;
   const bound = target.kind !== "unbound";
   const sessionSignal = AbortSignal.any([signal, app.connection.closedSignal]);
-  const checkPreSendAbort = (closedMessage: string) => {
-    signal.throwIfAborted();
-    if (app.connection.isClosed) {
-      throw sessionClosedError(bound, closedMessage);
-    }
-  };
   const ctx: IosEvalContext = {
     app,
     bound,
     control,
     sessionSignal,
-    checkPreSendAbort,
   };
 
   let lldbDap: string;
   try {
     lldbDap = await resolveLldbDap(lldbDapPath, sessionSignal);
   } catch (err) {
-    checkPreSendAbort("Session closed while resolving debugger");
+    checkPreSendAbort(app, signal, bound, "Session closed while resolving debugger");
     throw err;
   }
-  checkPreSendAbort("Session closed while resolving debugger");
+  checkPreSendAbort(app, signal, bound, "Session closed while resolving debugger");
 
   // Parse once upfront so syntax errors fail before touching the target process.
   const parsedSnippet = parseSwiftSnippet(params.code);
-  const resolved = await resolveEvalTarget(ctx, target);
+  const resolved = await resolvePinnedTarget("ios", { app, target, control, sessionSignal });
 
   let restoreHeartbeat: (() => void) | undefined;
   let dap: LldbDapClient | undefined;
@@ -446,7 +365,7 @@ export async function executeIosEval(
     const frame = await selectThreadAndFrame(ctx, client, params.thread);
 
     if (deadline - Date.now() <= 0) throw timeoutError;
-    checkPreSendAbort("Session closed before evaluation started");
+    checkPreSendAbort(app, signal, bound, "Session closed before evaluation started");
 
     return await evaluateAndReadResult(ctx, client, expression, frame.id);
   } finally {
@@ -454,6 +373,6 @@ export async function executeIosEval(
       await dap.detachAndClose(attachRequested);
     }
     restoreHeartbeat?.();
-    await releaseEvalPin(app, resolved.pinId);
+    await resolved.release();
   }
 }

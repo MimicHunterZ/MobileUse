@@ -16,12 +16,11 @@ import {
   EvalThreadSchema,
   EvalValueSchema,
   EvalValueSummarySchema,
-  IosEvalReleaseParamsSchema,
-  IosEvalReleaseResultSchema,
+  FlutterEvalResolveRpcParamsSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
 } from "./eval.ts";
-import { SDK_MODULES } from "./methods.ts";
+import { FLUTTER_EVAL_OPERATIONS, SDK_MODULES } from "./methods.ts";
 import {
   RpcCancelSchema,
   RpcErrorResponseSchema,
@@ -98,6 +97,11 @@ export * from "./rpc.ts";
 export * from "./session.ts";
 export * from "./ui.ts";
 
+const flutterEvalSchemas = Object.values(FLUTTER_EVAL_OPERATIONS).flatMap(({ params, result }) => [
+  params,
+  result,
+]);
+
 /**
  * Ordered list of all protocol schemas exported to codegen.
  * Dependencies appear before types that reference them where helpful,
@@ -139,8 +143,8 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   AndroidEvalParamsSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
-  IosEvalReleaseParamsSchema,
-  IosEvalReleaseResultSchema,
+  FlutterEvalResolveRpcParamsSchema,
+  ...flutterEvalSchemas,
   EvalHandleSchema,
   EvalValueSummarySchema,
   EvalValueSchema,
@@ -204,6 +208,7 @@ export const SDK_OUTBOUND_EVENTS = {
 } as const;
 
 export const FLUTTER_CHANNEL_SCHEMAS = [
+  ErrorCodeSchema,
   RectSchema,
   NodeActionKindSchema,
   NodeStateSchema,
@@ -219,4 +224,10 @@ export const FLUTTER_CHANNEL_SCHEMAS = [
   FlutterSourceTableSchema,
   FlutterSnapshotNodeSchema,
   FlutterSnapshotSchema,
+  ...EvalTargetSchema.anyOf,
+  EvalTargetSchema,
+  ...flutterEvalSchemas,
+  EvalHandleSchema,
+  EvalValueSummarySchema,
+  EvalValueSchema,
 ];

@@ -65,7 +65,8 @@ export class SnapshotStore {
 
   public locateTarget(connection: RpcConnection, ref: number) {
     const localId = this.refs.localId(connection, ref);
-    return { localId, isCurrent: () => !connection.isClosed };
+    const isFlutter = this.refs.isFlutter(connection, ref);
+    return { localId, isFlutter, isCurrent: () => !connection.isClosed };
   }
 
   public invalidate(connection: RpcConnection): void {

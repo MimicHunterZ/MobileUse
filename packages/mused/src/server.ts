@@ -25,6 +25,8 @@ import { AdbBackend, type DeviceDiscoveryBackend } from "./discovery/adb-backend
 import { SimctlBackend } from "./discovery/simctl-backend.ts";
 import { parseDurationMs } from "./duration.ts";
 import { executeEval } from "./eval/execute.ts";
+import type { FlutterEvalHost } from "./eval/flutter.ts";
+import { FrontendServerPool } from "./eval/flutter-frontend.ts";
 import { bindDeviceInput } from "./input/input-dispatch.ts";
 import { InputRouter } from "./input/input-router.ts";
 import { LiveResolver } from "./input/live-resolver.ts";
@@ -36,6 +38,7 @@ import { SnapshotQuery } from "./snapshot/snapshot-query.ts";
 
 const daemonMethods = Object.values(DaemonMethod);
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
+const FRONTEND_IDLE_TTL_MS = 120_000;
 
 type DaemonHandlers = {
   [M in DaemonMethodName]: (
@@ -72,9 +75,11 @@ export class MusedServer {
 
   private readonly snapshotQuery: SnapshotQuery;
   private readonly input: ReturnType<typeof bindDeviceInput>;
+  private readonly flutterEvalHost: FlutterEvalHost;
   private readonly onStopRequested?: () => void;
   private server?: Server;
   private stopping?: Promise<void>;
+  private readonly evaluations = new Set<ReturnType<typeof executeEval>>();
   private readonly cliConnections = new Set<RpcConnection>();
   private startedAt = 0;
 
@@ -97,6 +102,13 @@ export class MusedServer {
       backend.input,
       simulators?.input,
     );
+    this.flutterEvalHost = {
+      cacheDir: join(this.paths.homeDir, "cache", "flutter"),
+      frontendPool: new FrontendServerPool(FRONTEND_IDLE_TTL_MS),
+      openAndroidTcpForward: backend.openTcpForward?.bind(backend),
+      runAdb: backend.runAdb?.bind(backend),
+      getIosAppContainer: simulators?.getAppContainer.bind(simulators),
+    };
     this.onStopRequested = options.onStopRequested;
   }
 
@@ -155,7 +167,9 @@ export class MusedServer {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
 
+    await Promise.allSettled(this.evaluations);
     await this.appLink.stop();
+    this.flutterEvalHost.frontendPool.dispose();
 
     // server.close() already unlinked its socket. A successor may now own both paths.
     try {
@@ -311,8 +325,25 @@ export class MusedServer {
       }
     },
 
-    [DaemonMethod.EVAL]: (params, timeoutMs, signal) =>
-      executeEval(this.locks, this.registry, this.appLink, params, timeoutMs, signal),
+    [DaemonMethod.EVAL]: async (params, timeoutMs, signal) => {
+      const evaluation = executeEval(
+        this.locks,
+        this.registry,
+        this.appLink,
+        params,
+        timeoutMs,
+        signal,
+        {
+          flutter: this.flutterEvalHost,
+        },
+      );
+      this.evaluations.add(evaluation);
+      try {
+        return await evaluation;
+      } finally {
+        this.evaluations.delete(evaluation);
+      }
+    },
     [DaemonMethod.LOCATE]: (params, timeoutMs, signal) =>
       this.snapshotQuery.locate(params, timeoutMs, signal),
     [DaemonMethod.FIND]: (params, timeoutMs, signal, reply) =>

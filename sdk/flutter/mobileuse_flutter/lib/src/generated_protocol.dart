@@ -6,6 +6,33 @@ sealed class _WireValue {
   Object _encode();
 }
 
+enum ErrorCode implements _WireValue {
+  invalidArgs('INVALID_ARGS'),
+  ambiguous('AMBIGUOUS'),
+  notFound('NOT_FOUND'),
+  staleRef('STALE_REF'),
+  offscreen('OFFSCREEN'),
+  notHittable('NOT_HITTABLE'),
+  lockRequired('LOCK_REQUIRED'),
+  deviceBusy('DEVICE_BUSY'),
+  assertionFailed('ASSERTION_FAILED'),
+  unsupported('UNSUPPORTED'),
+  protocolMismatch('PROTOCOL_MISMATCH'),
+  timeout('TIMEOUT'),
+  appNotForeground('APP_NOT_FOREGROUND'),
+  disconnected('DISCONNECTED'),
+  tapMissed('TAP_MISSED'),
+  notDelivered('NOT_DELIVERED'),
+  compileError('COMPILE_ERROR'),
+  evalFailed('EVAL_FAILED'),
+  internal('INTERNAL');
+
+  const ErrorCode(this.wireValue);
+  final String wireValue;
+  @override
+  String _encode() => wireValue;
+}
+
 final class Rect implements _WireValue {
   double x;
   double y;
@@ -28,8 +55,9 @@ final class Rect implements _WireValue {
 
 enum NodeActionKind implements _WireValue {
   click, doubleClick, longClick, drag, longPressDrag, swipe, pinch, rotate, scroll, setText, setProgress, expand, collapse, dismiss;
+  String get wireValue => name;
   @override
-  String _encode() => name;
+  String _encode() => wireValue;
 }
 
 final class NodeState implements _WireValue {
@@ -57,8 +85,9 @@ final class NodeState implements _WireValue {
 
 enum OffscreenDirection implements _WireValue {
   above, below, left, right;
+  String get wireValue => name;
   @override
-  String _encode() => name;
+  String _encode() => wireValue;
 }
 
 final class NodeVisibilityHidden implements NodeVisibility {
@@ -276,20 +305,293 @@ final class FlutterSnapshot implements _WireValue {
   };
 }
 
+final class EvalUnbound implements EvalTarget {
+  @override
+  Map<String, Object?> _encode() => {
+    'kind': 'unbound',
+  };
+}
+
+final class EvalNode implements EvalTarget {
+  int localId;
+  EvalNode({
+    required this.localId,
+  });
+  @override
+  Map<String, Object?> _encode() => {
+    'kind': 'node',
+    'localId': localId,
+  };
+}
+
+final class EvalObject implements EvalTarget {
+  String handle;
+  EvalObject({
+    required this.handle,
+  });
+  @override
+  Map<String, Object?> _encode() => {
+    'kind': 'object',
+    'handle': handle,
+  };
+}
+
+sealed class EvalTarget implements _WireValue {}
+
+final class EvalReleaseParams implements _WireValue {
+  String pinId;
+  EvalReleaseParams({
+    required this.pinId,
+  });
+  @override
+  Map<String, Object?> _encode() => {
+    'pinId': pinId,
+  };
+}
+
+final class EvalReleaseResult implements _WireValue {
+  bool released;
+  EvalReleaseResult({
+    required this.released,
+  });
+  @override
+  Map<String, Object?> _encode() => {
+    'released': released,
+  };
+}
+
+final class FlutterEvalResolveParams implements _WireValue {
+  EvalTarget target;
+  int session;
+  int? pinTtlMs;
+  FlutterEvalResolveParams({
+    required this.target,
+    required this.session,
+    this.pinTtlMs,
+  });
+  @override
+  Map<String, Object?> _encode() => {
+    'target': target,
+    'session': session,
+    if (pinTtlMs != null) 'pinTtlMs': pinTtlMs,
+  };
+}
+
+final class FlutterEvalResolveResult implements _WireValue {
+  String vmServiceUri;
+  String isolateId;
+  String? pinId;
+  FlutterEvalResolveResult({
+    required this.vmServiceUri,
+    required this.isolateId,
+    this.pinId,
+  });
+  @override
+  Map<String, Object?> _encode() => {
+    'vmServiceUri': vmServiceUri,
+    'isolateId': isolateId,
+    if (pinId != null) 'pinId': pinId,
+  };
+}
+
+String encodeEvalValue(Object? value, void Function(EvalDataWriter, Object?) writeValue) {
+  final writer = EvalDataWriter._();
+  writeValue(writer, value);
+  return writer._finish();
+}
+
+enum _Scope { root, done, emptyArray, array, emptyObject, object, afterKey }
+
+final class EvalDataWriter {
+  EvalDataWriter._();
+
+  final _out = StringBuffer('{"value":');
+  final _handles = <String>{};
+  final _scopes = <_Scope>[_Scope.root];
+
+  void _beforeValue() {
+    switch (_scopes.last) {
+      case _Scope.root: _scopes.last = _Scope.done;
+      case _Scope.emptyArray: _scopes.last = _Scope.array;
+      case _Scope.array: _out.write(',');
+      case _Scope.afterKey: _scopes.last = _Scope.object;
+      default: throw StateError('Unexpected eval value');
+    }
+  }
+
+  void _write(Object? value) {
+    _beforeValue();
+    _out.write(jsonEncode(value));
+  }
+
+  void writeNull() => _write(null);
+  void writeBool(bool value) => _write(value);
+  void writeNumber(num value) => _write(value);
+  void writeString(String value) => _write(value);
+
+  void beginArray() {
+    _beforeValue();
+    _out.write('[');
+    _scopes.add(_Scope.emptyArray);
+  }
+
+  void beginObject() {
+    _beforeValue();
+    _out.write('{');
+    _scopes.add(_Scope.emptyObject);
+  }
+
+  void writeKey(String key) {
+    if (_scopes.last == _Scope.object) {
+      _out.write(',');
+    } else if (_scopes.last != _Scope.emptyObject) {
+      throw StateError('Unexpected eval key');
+    }
+    _out.write(jsonEncode(key));
+    _out.write(':');
+    _scopes.last = _Scope.afterKey;
+  }
+
+  void endContainer() {
+    _out.write(switch (_scopes.last) {
+      _Scope.emptyArray || _Scope.array => ']',
+      _Scope.emptyObject || _Scope.object => '}',
+      _ => throw StateError('Unexpected end of eval container'),
+    });
+    _scopes.removeLast();
+  }
+
+  void writeEvalHandle({required String handle, required String type}) {
+    _write({'handle': handle, 'type': type});
+    _handles.add(handle);
+  }
+
+  void writeEvalValueSummary({required String type, required String description}) {
+    _write({'type': type, 'description': description});
+  }
+
+  String _finish() {
+    if (_scopes.last != _Scope.done) throw StateError('Incomplete eval value');
+    _out.write(',"handles":');
+    _out.write(jsonEncode(_handles.toList(growable: false)));
+    _out.write('}');
+    return _out.toString();
+  }
+}
+
+Map<String, Object?> _asMap(Object? value, String label) {
+  if (value is Map<String, Object?>) return value;
+  throw FormatException('Expected object for $label');
+}
+
+Object? _require(Map<String, Object?> map, String key, String owner) {
+  if (!map.containsKey(key)) throw FormatException('Missing $key in $owner');
+  return map[key];
+}
+
+String _asString(Object? value, String label) {
+  if (value is String) return value;
+  throw FormatException('Expected string for $label');
+}
+
+int _asInt(Object? value, String label) {
+  if (value is int) return value;
+  throw FormatException('Expected int for $label');
+}
+
+EvalUnbound _decodeEvalUnbound(Object? value) {
+  final map = _asMap(value, 'EvalUnbound');
+  const allowed = {'kind'};
+  if (!map.keys.every(allowed.contains)) throw const FormatException('Unexpected field in EvalUnbound');
+  if (_asString(_require(map, 'kind', 'EvalUnbound'), 'EvalUnbound.kind') != 'unbound') {
+    throw const FormatException('Invalid EvalUnbound.kind');
+  }
+  return EvalUnbound();
+}
+
+EvalNode _decodeEvalNode(Object? value) {
+  final map = _asMap(value, 'EvalNode');
+  const allowed = {'kind', 'localId'};
+  if (!map.keys.every(allowed.contains)) throw const FormatException('Unexpected field in EvalNode');
+  if (_asString(_require(map, 'kind', 'EvalNode'), 'EvalNode.kind') != 'node') {
+    throw const FormatException('Invalid EvalNode.kind');
+  }
+  return EvalNode(
+    localId: _asInt(_require(map, 'localId', 'EvalNode'), 'EvalNode.localId'),
+  );
+}
+
+EvalObject _decodeEvalObject(Object? value) {
+  final map = _asMap(value, 'EvalObject');
+  const allowed = {'kind', 'handle'};
+  if (!map.keys.every(allowed.contains)) throw const FormatException('Unexpected field in EvalObject');
+  if (_asString(_require(map, 'kind', 'EvalObject'), 'EvalObject.kind') != 'object') {
+    throw const FormatException('Invalid EvalObject.kind');
+  }
+  return EvalObject(
+    handle: _asString(_require(map, 'handle', 'EvalObject'), 'EvalObject.handle'),
+  );
+}
+
+EvalTarget _decodeEvalTarget(Object? value) {
+  final map = _asMap(value, 'EvalTarget');
+  final tag = _asString(_require(map, 'kind', 'EvalTarget'), 'EvalTarget.kind');
+  return switch (tag) {
+    'unbound' => _decodeEvalUnbound(map),
+    'node' => _decodeEvalNode(map),
+    'object' => _decodeEvalObject(map),
+    _ => throw FormatException('Unknown EvalTarget.kind: $tag'),
+  };
+}
+
+EvalReleaseParams _decodeEvalReleaseParams(Object? value) {
+  final map = _asMap(value, 'EvalReleaseParams');
+  const allowed = {'pinId'};
+  if (!map.keys.every(allowed.contains)) throw const FormatException('Unexpected field in EvalReleaseParams');
+  return EvalReleaseParams(
+    pinId: _asString(_require(map, 'pinId', 'EvalReleaseParams'), 'EvalReleaseParams.pinId'),
+  );
+}
+
+FlutterEvalResolveParams _decodeFlutterEvalResolveParams(Object? value) {
+  final map = _asMap(value, 'FlutterEvalResolveParams');
+  const allowed = {'target', 'session', 'pinTtlMs'};
+  if (!map.keys.every(allowed.contains)) throw const FormatException('Unexpected field in FlutterEvalResolveParams');
+  return FlutterEvalResolveParams(
+    target: _decodeEvalTarget(_require(map, 'target', 'FlutterEvalResolveParams')),
+    session: _asInt(_require(map, 'session', 'FlutterEvalResolveParams'), 'FlutterEvalResolveParams.session'),
+    pinTtlMs: map['pinTtlMs'] == null ? null : _asInt(map['pinTtlMs'], 'FlutterEvalResolveParams.pinTtlMs'),
+  );
+}
+
 const _channel = OptionalMethodChannel('io.github.mimichunterz.mobileuse/tree');
 
-String _encodeSnapshot(FlutterSnapshot snapshot) =>
-    jsonEncode(snapshot, toEncodable: (value) => (value as _WireValue)._encode());
+String _encodeWire(_WireValue value) =>
+    jsonEncode(value, toEncodable: (item) => (item as _WireValue)._encode());
 
 Future<void> bindSnapshotChannel(
-  Future<FlutterSnapshot> Function(bool usePoints, bool flat) capture,
-) async {
+  Future<FlutterSnapshot> Function(bool usePoints, bool flat) capture, {
+  Future<EvalReleaseResult> Function(EvalReleaseParams params)? evalRelease,
+  Future<FlutterEvalResolveResult> Function(FlutterEvalResolveParams params)? evalResolve,
+}) async {
   _channel.setMethodCallHandler((call) async {
-    if (call.method != 'snapshot') throw MissingPluginException();
-    final args = call.arguments;
-    final usePoints = args is Map && args['unit'] == 'pt';
-    final flat = args is Map && args['flat'] == true;
-    return _encodeSnapshot(await capture(usePoints, flat));
+    if (call.method == 'snapshot') {
+      final args = call.arguments;
+      final usePoints = args is Map && args['unit'] == 'pt';
+      final flat = args is Map && args['flat'] == true;
+      return _encodeWire(await capture(usePoints, flat));
+    }
+    if (call.method == 'evalRelease' && evalRelease != null) {
+      final args = jsonDecode(_asString(call.arguments, 'arguments'));
+      final params = _decodeEvalReleaseParams(args);
+      return _encodeWire(await evalRelease(params));
+    }
+    if (call.method == 'evalResolve' && evalResolve != null) {
+      final args = jsonDecode(_asString(call.arguments, 'arguments'));
+      final params = _decodeFlutterEvalResolveParams(args);
+      return _encodeWire(await evalResolve(params));
+    }
+    throw MissingPluginException();
   });
   await _channel.invokeMethod<void>('ready');
 }

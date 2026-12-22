@@ -1,5 +1,5 @@
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { skipNestedBlockComment } from "./comments.ts";
+import { skipCommentAt } from "./comments.ts";
 
 export interface ParsedSwiftSnippet {
   readonly imports: readonly string[];
@@ -17,22 +17,6 @@ const ATTR_RE =
 const ACCESS_RE = /(?:public|internal|package|fileprivate|private)(?=\s|\/\*)/y;
 const IMPORT_RE = /import(?=\s|\/\*)/y;
 
-function skipLineComment(code: string, start: number): number {
-  let offset = start;
-  while (offset < code.length && code[offset] !== "\n" && code[offset] !== "\r") {
-    offset += 1;
-  }
-  return offset;
-}
-
-function skipCommentAt(code: string, offset: number): number | undefined {
-  if (code[offset] !== "/") return undefined;
-  const next = code[offset + 1];
-  if (next === "/") return skipLineComment(code, offset + 2);
-  if (next === "*") return skipNestedBlockComment(code, offset + 2, "Swift");
-  return undefined;
-}
-
 function skipTrivia(code: string, start: number): number {
   let offset = start;
   while (offset < code.length) {
@@ -40,7 +24,7 @@ function skipTrivia(code: string, start: number): number {
       offset += 1;
       continue;
     }
-    const afterComment = skipCommentAt(code, offset);
+    const afterComment = skipCommentAt(code, offset, "Swift");
     if (afterComment === undefined) break;
     offset = afterComment;
   }
@@ -51,7 +35,7 @@ function stripComments(segment: string): string {
   let out = "";
   let i = 0;
   while (i < segment.length) {
-    const afterComment = skipCommentAt(segment, i);
+    const afterComment = skipCommentAt(segment, i, "Swift");
     if (afterComment !== undefined) {
       i = afterComment;
       out += " ";
@@ -103,7 +87,7 @@ function scanImportStatementEnd(
     if (ch === ";") {
       return { stmtEnd: offset + 1, nextOffset: offset + 1 };
     }
-    const afterComment = skipCommentAt(code, offset);
+    const afterComment = skipCommentAt(code, offset, "Swift");
     if (afterComment !== undefined) {
       if (code[offset + 1] === "/") {
         return { stmtEnd: offset, nextOffset: afterComment };

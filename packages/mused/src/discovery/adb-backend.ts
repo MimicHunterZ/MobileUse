@@ -3,7 +3,7 @@ import { extname } from "node:path";
 import { promisify } from "node:util";
 import { AdbInput } from "../input/adb-input.ts";
 import type { InputBackend } from "../input/input-backend.ts";
-import { AdbForwards } from "./adb-forwards.ts";
+import { AdbForwards, type TcpForwardHandle } from "./adb-forwards.ts";
 import type { DeviceWatch, DiscoveredDevice, DiscoveredSocket, ForwardHandle } from "./device.ts";
 
 const execFileAsync = promisify(execFile);
@@ -17,6 +17,12 @@ export interface DeviceDiscoveryBackend {
   watchDevices(onDevices: (devices: DiscoveredDevice[]) => void): DeviceWatch;
   listAppSockets(deviceId: string): Promise<DiscoveredSocket[]>;
   openForward(deviceId: string, socketName: string): Promise<ForwardHandle>;
+  openTcpForward?(deviceId: string, remotePort: number): Promise<TcpForwardHandle>;
+  runAdb?(
+    args: string[],
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<{ stdout: string; stderr: string }>;
   drainForwards(): Promise<void>;
 }
 
@@ -82,7 +88,7 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     private readonly adbPath: string,
     home: string,
   ) {
-    this.forwards = new AdbForwards(home, this.execAdb.bind(this));
+    this.forwards = new AdbForwards(home, this.runAdb.bind(this));
     this.input = new AdbInput(adbPath);
   }
 
@@ -164,7 +170,7 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     const cached = this.osVersionCache.get(deviceId);
     if (cached !== undefined) return cached;
     try {
-      const prop = await this.execAdb(
+      const prop = await this.runAdb(
         ["-s", deviceId, "shell", "getprop", "ro.build.version.release"],
         3000,
       );
@@ -178,7 +184,7 @@ export class AdbBackend implements DeviceDiscoveryBackend {
 
   public async listAppSockets(deviceId: string): Promise<DiscoveredSocket[]> {
     try {
-      const { stdout } = await this.execAdb(
+      const { stdout } = await this.runAdb(
         ["-s", deviceId, "shell", "cat", "/proc/net/unix"],
         4000,
       );
@@ -203,14 +209,26 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     return this.forwards.open(deviceId, socketName);
   }
 
-  public drainForwards(): Promise<void> {
-    return this.forwards.drain();
+  public openTcpForward(deviceId: string, remotePort: number): Promise<TcpForwardHandle> {
+    return this.forwards.openTcp(deviceId, remotePort);
   }
 
-  private execAdb(args: string[], timeoutMs: number): Promise<{ stdout: string; stderr: string }> {
+  public runAdb(
+    args: string[],
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<{ stdout: string; stderr: string }> {
     return execFileAsync(this.adbPath, args, {
       timeout: timeoutMs,
-      maxBuffer: 4 * 1024 * 1024,
+      signal,
+      maxBuffer: 16 * 1024 * 1024,
+    }).catch((error) => {
+      signal?.throwIfAborted();
+      throw error;
     });
+  }
+
+  public drainForwards(): Promise<void> {
+    return this.forwards.drain();
   }
 }

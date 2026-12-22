@@ -14,13 +14,12 @@ export const app = ios
   ? `dev.mobileuse.iosSnapshotDemo${pods ? "Cocoapods" : ""}`
   : "dev.mobileuse.snapshot_demo";
 const buildDir = join(import.meta.dirname, "build");
+export const projectDir = ios
+  ? join(buildDir, pods ? `${linkage}/ios_snapshot_demo_cocoapods` : "ios_snapshot_demo")
+  : join(buildDir, "snapshot_demo");
 const binary = ios
-  ? join(
-      buildDir,
-      pods ? `${linkage}/ios_snapshot_demo_cocoapods` : "ios_snapshot_demo",
-      "build/ios/iphonesimulator/Runner.app",
-    )
-  : join(buildDir, "snapshot_demo/build/app/outputs/flutter-apk/app-debug.apk");
+  ? join(projectDir, "build/ios/iphonesimulator/Runner.app")
+  : join(projectDir, "build/app/outputs/flutter-apk/app-debug.apk");
 export const output = (cmd: string, ...args: string[]) =>
   execFileSync(cmd, args, { encoding: "utf8", maxBuffer: Infinity }).trim();
 export const shell = (...args: string[]) => output("adb", "-s", device, "shell", ...args);

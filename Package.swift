@@ -53,6 +53,7 @@ let package = Package(
                 "Sources/mobileuse_flutter/MobileUsePlugin.swift",
             ],
             sources: [
+                "Sources/mobileuse_flutter/FlutterEvalBridge.swift",
                 "Sources/mobileuse_flutter/FlutterSnapshotDecoder.swift",
                 "Sources/mobileuse_flutter/GeneratedFlutterBridge.swift",
                 "Tests",

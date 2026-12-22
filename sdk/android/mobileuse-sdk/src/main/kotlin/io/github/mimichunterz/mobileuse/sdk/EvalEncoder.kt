@@ -13,11 +13,13 @@ internal class EvalEncoder(
 ) {
     private val path = IdentityHashMap<Any, Boolean>()
 
-    fun encodeValue(value: Any?): EvalValue = EvalValue(encode(value))
-
-    private val encode = DeepRecursiveFunction<Any?, EvalData> { value ->
-        checkActive()
-        scalar(value) ?: composite(requireNotNull(value))
+    fun encodeValue(value: Any?): EvalValue {
+        val handles = linkedSetOf<String>()
+        val encode = DeepRecursiveFunction<Any?, EvalData> { item ->
+            checkActive()
+            scalar(item) ?: composite(requireNotNull(item), handles)
+        }
+        return EvalValue(encode(value), handles.toList())
     }
 
     private fun scalar(value: Any?): EvalData? = when (value) {
@@ -34,8 +36,8 @@ internal class EvalEncoder(
         else -> null
     }
 
-    private suspend fun DeepRecursiveScope<Any?, EvalData>.composite(value: Any): EvalData {
-        if (path.put(value, true) != null) return handle(value)
+    private suspend fun DeepRecursiveScope<Any?, EvalData>.composite(value: Any, handles: MutableSet<String>): EvalData {
+        if (path.put(value, true) != null) return handle(value, handles)
         return try {
             when {
                 value is Map<*, *> -> {
@@ -47,7 +49,7 @@ internal class EvalEncoder(
                 }
                 value is Collection<*> -> EvalData.Array(value.map { callRecursive(it) })
                 value.javaClass.isArray -> EvalData.Array(List(Array.getLength(value)) { callRecursive(Array.get(value, it)) })
-                else -> handle(value)
+                else -> handle(value, handles)
             }
         } finally {
             path.remove(value)
@@ -62,5 +64,9 @@ internal class EvalEncoder(
         }
     }
 
-    private fun handle(value: Any): EvalData = EvalData.Handle(EvalHandle(objects.handle(value), value.javaClass.name))
+    private fun handle(value: Any, handles: MutableSet<String>): EvalData {
+        val id = objects.handle(value)
+        handles.add(id)
+        return EvalData.Handle(EvalHandle(id, value.javaClass.name))
+    }
 }

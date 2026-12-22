@@ -1,6 +1,7 @@
 package io.github.mimichunterz.mobileuse.transport
 
 import io.github.mimichunterz.mobileuse.core.EvalService
+import io.github.mimichunterz.mobileuse.core.FlutterEvalService
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.NodeBindings
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
@@ -10,11 +11,15 @@ import io.github.mimichunterz.mobileuse.core.SessionObjects
 import io.github.mimichunterz.mobileuse.core.UiService
 import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveRpcParams
 import io.github.mimichunterz.mobileuse.protocol.ModuleDescriptor
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -33,9 +38,10 @@ import kotlinx.coroutines.withTimeout
 
 internal class SessionNodes(
     val options: UiGetTreeParams?,
-    previous: NodeBindings,
+    val previous: NodeBindings,
     private val session: SessionState,
 ) {
+    val sessionId: Int get() = session.sessionId
     val registry by lazy { NodeRegistry(previous) }
     val active: Boolean get() = options == null || session.pending === this
 
@@ -52,12 +58,26 @@ internal class PreparedCall(
     val nodes: SessionNodes?,
     val objects: SessionObjects?,
 ) {
+    suspend fun resolveFlutter(
+        service: FlutterEvalService,
+        params: FlutterEvalResolveRpcParams,
+        callerActive: () -> Boolean,
+    ): FlutterEvalResolveResult {
+        val sessionNodes = nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
+        return service.flutterResolve(
+            FlutterEvalResolveParams(params.target, sessionNodes.sessionId, params.pinTtlMs),
+            callerActive,
+            sessionNodes.previous::evalHandle,
+        )
+    }
+
     companion object {
         val EMPTY: PreparedCall = PreparedCall(null, null)
     }
 }
 
 internal class SessionState {
+    val sessionId: Int = nextSessionId.incrementAndGet()
     private var bindings = NodeBindings.EMPTY
     private var objects = SessionObjects()
 
@@ -68,7 +88,8 @@ internal class SessionState {
     @Synchronized
     fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): PreparedCall = when (request.method) {
         ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)?.let { PreparedCall(it, null) } ?: PreparedCall.EMPTY
-        ProtocolMethods.UI_LOCATE -> PreparedCall(SessionNodes(null, bindings, this), null)
+        ProtocolMethods.UI_LOCATE,
+        ProtocolMethods.RUNTIME_FLUTTER_RESOLVE -> PreparedCall(SessionNodes(null, bindings, this), null)
         ProtocolMethods.RUNTIME_EVAL -> PreparedCall(SessionNodes(null, bindings, this), objects)
         else -> PreparedCall.EMPTY
     }
@@ -103,6 +124,10 @@ internal class SessionState {
             if (perfCtx != null && start != null) perfCtx.addDecodeNs(System.nanoTime() - start)
         }
         return SessionNodes(options, bindings, this).also { pending = it }
+    }
+
+    companion object {
+        private val nextSessionId = AtomicInteger(0)
     }
 }
 
@@ -163,10 +188,12 @@ internal class RpcSession(
 internal class RpcRouter(
     private val uiService: UiService,
     private val evalService: EvalService?,
+    private val flutterEvalService: FlutterEvalService? = null,
 ) {
     private val direct = SessionState()
 
-    fun descriptors(): List<ModuleDescriptor> = GeneratedDispatcher.descriptors(evalService != null)
+    fun descriptors(): List<ModuleDescriptor> =
+        GeneratedDispatcher.descriptors(evalService != null, flutterEvalService != null)
 
     suspend fun dispatch(request: RpcRequest): RpcResponse =
         execute(
@@ -174,7 +201,7 @@ internal class RpcRouter(
             prepared = direct.prepare(request, currentPerformanceContext()),
             onError = { it },
         ) { callerActive, perfCtx, prepared ->
-            GeneratedDispatcher.dispatch(request, prepared, callerActive, perfCtx, uiService, evalService)
+            GeneratedDispatcher.dispatch(request, prepared, callerActive, perfCtx, uiService, evalService, flutterEvalService)
         }
 
     suspend fun dispatchEncoded(request: RpcRequest): ByteArray =
@@ -186,7 +213,7 @@ internal class RpcRouter(
             prepared = prepared,
             onError = GeneratedWireCodec::encodeMessage,
         ) { callerActive, perfCtx, call ->
-            GeneratedDispatcher.dispatchEncoded(request, call, callerActive, perfCtx, uiService, evalService)
+            GeneratedDispatcher.dispatchEncoded(request, call, callerActive, perfCtx, uiService, evalService, flutterEvalService)
         }
 
     private suspend fun <T> execute(
@@ -203,7 +230,7 @@ internal class RpcRouter(
             return onError(RpcErrorResponse(id = request.id, error = RpcError(code = code, message = message, data = null)))
         }
 
-        val methodError = GeneratedDispatcher.validateMethod(request.method, evalService != null)
+        val methodError = GeneratedDispatcher.validateMethod(request.method, evalService != null, flutterEvalService != null)
         if (methodError != null) {
             return reject(ErrorCode.UNSUPPORTED, methodError)
         }

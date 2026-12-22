@@ -7,6 +7,13 @@ export const ObjectHandleSchema = Type.String({ pattern: "^obj_[a-f0-9]{32}$" })
 export const EvalThreadSchema = Type.Union([Type.Literal("main"), Type.Literal("worker")], {
   $id: "EvalThread",
 });
+export type EvalThread = Static<typeof EvalThreadSchema>;
+export const EvalThreads = Object.freeze(EvalThreadSchema.anyOf.map((option) => option.const));
+export const EvalRuntimeSchema = Type.Union([Type.Literal("native"), Type.Literal("flutter")], {
+  $id: "EvalRuntime",
+});
+export type EvalRuntime = Static<typeof EvalRuntimeSchema>;
+export const EvalRuntimes = Object.freeze(EvalRuntimeSchema.anyOf.map((option) => option.const));
 export const EvalTargetSchema = Type.Union(
   [
     Type.Object({ kind: Type.Literal("unbound") }, { $id: "EvalUnbound", ...strict }),
@@ -54,20 +61,44 @@ export const IosEvalResolveResultSchema = Type.Object(
   { $id: "IosEvalResolveResult", ...strict },
 );
 export type IosEvalResolveResult = Static<typeof IosEvalResolveResultSchema>;
-export const IosEvalReleaseParamsSchema = Type.Object(
+export const EvalReleaseParamsSchema = Type.Object(
   {
     pinId: name,
   },
-  { $id: "IosEvalReleaseParams", ...strict },
+  { $id: "EvalReleaseParams", ...strict },
 );
-export type IosEvalReleaseParams = Static<typeof IosEvalReleaseParamsSchema>;
-export const IosEvalReleaseResultSchema = Type.Object(
+export type EvalReleaseParams = Static<typeof EvalReleaseParamsSchema>;
+export const EvalReleaseResultSchema = Type.Object(
   {
     released: Type.Boolean(),
   },
-  { $id: "IosEvalReleaseResult", ...strict },
+  { $id: "EvalReleaseResult", ...strict },
 );
-export type IosEvalReleaseResult = Static<typeof IosEvalReleaseResultSchema>;
+export type EvalReleaseResult = Static<typeof EvalReleaseResultSchema>;
+const pinTtlMs = Type.Optional(Type.Integer({ minimum: 1, maximum: 0x7fffffff }));
+export const FlutterEvalResolveRpcParamsSchema = Type.Object(
+  { target: EvalTargetSchema, pinTtlMs },
+  { $id: "FlutterEvalResolveRpcParams", ...strict },
+);
+export type FlutterEvalResolveRpcParams = Static<typeof FlutterEvalResolveRpcParamsSchema>;
+export const FlutterEvalResolveParamsSchema = Type.Object(
+  {
+    target: EvalTargetSchema,
+    session: Type.Integer({ minimum: 1, maximum: 0x7fffffff }),
+    pinTtlMs,
+  },
+  { $id: "FlutterEvalResolveParams", ...strict },
+);
+export type FlutterEvalResolveParams = Static<typeof FlutterEvalResolveParamsSchema>;
+export const FlutterEvalResolveResultSchema = Type.Object(
+  {
+    vmServiceUri: name,
+    isolateId: name,
+    pinId: Type.Optional(name),
+  },
+  { $id: "FlutterEvalResolveResult", ...strict },
+);
+export type FlutterEvalResolveResult = Static<typeof FlutterEvalResolveResultSchema>;
 export const EvalHandleSchema = Type.Object(
   {
     handle: ObjectHandleSchema,
@@ -85,6 +116,7 @@ export const EvalValueSummarySchema = Type.Object(
 export const EvalValueSchema = Type.Object(
   {
     value: JsonValueSchema as TUnsafe<JsonValue>,
+    handles: Type.Array(ObjectHandleSchema),
   },
   { $id: "EvalValue", ...strict },
 );

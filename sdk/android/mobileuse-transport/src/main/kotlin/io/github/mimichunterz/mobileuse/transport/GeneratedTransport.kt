@@ -5,6 +5,7 @@ package io.github.mimichunterz.mobileuse.transport
 
 import io.github.mimichunterz.mobileuse.core.EvalRequestContext
 import io.github.mimichunterz.mobileuse.core.EvalService
+import io.github.mimichunterz.mobileuse.core.FlutterEvalService
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.PerformanceContext
 import io.github.mimichunterz.mobileuse.core.RequestContext
@@ -232,7 +233,6 @@ internal object GeneratedWireCodec {
             ?: throw ProtocolDecodeException("Unknown ScreenUnit: $raw")
     }
 
-    private val keysPoint = setOf("x", "y")
     internal fun encodePoint(value: Point): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["x"] = JsonNumber.of(value.x)
@@ -248,6 +248,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysPoint = setOf("x", "y")
     internal fun decodePoint(value: JsonValue): Point {
         val obj = JsonCodec.asObject(value, "Point")
         if (!keysPoint.containsAll(obj.entries.keys)) {
@@ -259,7 +260,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysRect = setOf("x", "y", "width", "height")
     internal fun encodeRect(value: Rect): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["x"] = JsonNumber.of(value.x)
@@ -281,6 +281,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysRect = setOf("x", "y", "width", "height")
     internal fun decodeRect(value: JsonValue): Rect {
         val obj = JsonCodec.asObject(value, "Rect")
         if (!keysRect.containsAll(obj.entries.keys)) {
@@ -294,7 +295,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysScreenInfo = setOf("width", "height", "unit", "scale", "rotation", "windowOrigin", "hasWindowFocus")
     internal fun encodeScreenInfo(value: ScreenInfo): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["width"] = JsonNumber.of(value.width)
@@ -329,6 +329,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysScreenInfo = setOf("width", "height", "unit", "scale", "rotation", "windowOrigin", "hasWindowFocus")
     internal fun decodeScreenInfo(value: JsonValue): ScreenInfo {
         val obj = JsonCodec.asObject(value, "ScreenInfo")
         if (!keysScreenInfo.containsAll(obj.entries.keys)) {
@@ -345,7 +346,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysRpcError = setOf("code", "message", "data")
     internal fun encodeRpcError(value: RpcError): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["code"] = encodeErrorCode(value.code)
@@ -354,6 +354,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysRpcError = setOf("code", "message", "data")
     internal fun decodeRpcError(value: JsonValue): RpcError {
         val obj = JsonCodec.asObject(value, "RpcError")
         if (!keysRpcError.containsAll(obj.entries.keys)) {
@@ -366,7 +367,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysRpcRequest = setOf("id", "method", "params", "timeoutMs")
     internal fun encodeRpcRequest(value: RpcRequest): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["id"] = JsonString(value.id)
@@ -376,6 +376,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysRpcRequest = setOf("id", "method", "params", "timeoutMs")
     internal fun decodeRpcRequest(value: JsonValue): RpcRequest {
         val obj = JsonCodec.asObject(value, "RpcRequest")
         if (!keysRpcRequest.containsAll(obj.entries.keys)) {
@@ -389,7 +390,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysRpcSuccessResponse = setOf("id", "result")
     internal fun encodeRpcSuccessResponse(value: RpcSuccessResponse): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["id"] = JsonString(value.id)
@@ -397,6 +397,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysRpcSuccessResponse = setOf("id", "result")
     internal fun decodeRpcSuccessResponse(value: JsonValue): RpcSuccessResponse {
         val obj = JsonCodec.asObject(value, "RpcSuccessResponse")
         if (!keysRpcSuccessResponse.containsAll(obj.entries.keys)) {
@@ -408,7 +409,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysRpcErrorResponse = setOf("id", "error")
     internal fun encodeRpcErrorResponse(value: RpcErrorResponse): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["id"] = JsonString(value.id)
@@ -416,6 +416,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysRpcErrorResponse = setOf("id", "error")
     internal fun decodeRpcErrorResponse(value: JsonValue): RpcErrorResponse {
         val obj = JsonCodec.asObject(value, "RpcErrorResponse")
         if (!keysRpcErrorResponse.containsAll(obj.entries.keys)) {
@@ -442,13 +443,13 @@ internal object GeneratedWireCodec {
         }
     }
 
-    private val keysRpcCancel = setOf("id")
     internal fun encodeRpcCancel(value: RpcCancel): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["id"] = JsonString(value.id)
         return JsonObject(map)
     }
 
+    private val keysRpcCancel = setOf("id")
     internal fun decodeRpcCancel(value: JsonValue): RpcCancel {
         val obj = JsonCodec.asObject(value, "RpcCancel")
         if (!keysRpcCancel.containsAll(obj.entries.keys)) {
@@ -459,7 +460,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysRpcEvent = setOf("method", "params")
     internal fun encodeRpcEvent(value: RpcEvent): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["method"] = JsonString(value.method)
@@ -467,6 +467,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysRpcEvent = setOf("method", "params")
     internal fun decodeRpcEvent(value: JsonValue): RpcEvent {
         val obj = JsonCodec.asObject(value, "RpcEvent")
         if (!keysRpcEvent.containsAll(obj.entries.keys)) {
@@ -499,7 +500,6 @@ internal object GeneratedWireCodec {
         }
     }
 
-    private val keysSdkInfo = setOf("version", "platform")
     internal fun encodeSdkInfo(value: SdkInfo): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["version"] = JsonString(value.version)
@@ -507,6 +507,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysSdkInfo = setOf("version", "platform")
     internal fun decodeSdkInfo(value: JsonValue): SdkInfo {
         val obj = JsonCodec.asObject(value, "SdkInfo")
         if (!keysSdkInfo.containsAll(obj.entries.keys)) {
@@ -518,7 +519,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysAppInfo = setOf("id", "name", "version", "pid")
     internal fun encodeAppInfo(value: AppInfo): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["id"] = JsonString(value.id)
@@ -528,6 +528,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysAppInfo = setOf("id", "name", "version", "pid")
     internal fun decodeAppInfo(value: JsonValue): AppInfo {
         val obj = JsonCodec.asObject(value, "AppInfo")
         if (!keysAppInfo.containsAll(obj.entries.keys)) {
@@ -541,7 +542,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysDeviceInfo = setOf("osVersion", "model", "simulatorUdid")
     internal fun encodeDeviceInfo(value: DeviceInfo): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["osVersion"] = JsonString(value.osVersion)
@@ -550,6 +550,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysDeviceInfo = setOf("osVersion", "model", "simulatorUdid")
     internal fun decodeDeviceInfo(value: JsonValue): DeviceInfo {
         val obj = JsonCodec.asObject(value, "DeviceInfo")
         if (!keysDeviceInfo.containsAll(obj.entries.keys)) {
@@ -562,7 +563,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysModuleDescriptor = setOf("name", "version", "methods")
     internal fun encodeModuleDescriptor(value: ModuleDescriptor): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["name"] = JsonString(value.name)
@@ -571,6 +571,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysModuleDescriptor = setOf("name", "version", "methods")
     internal fun decodeModuleDescriptor(value: JsonValue): ModuleDescriptor {
         val obj = JsonCodec.asObject(value, "ModuleDescriptor")
         if (!keysModuleDescriptor.containsAll(obj.entries.keys)) {
@@ -583,13 +584,13 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysSessionForegroundParams = setOf("foreground")
     internal fun encodeSessionForegroundParams(value: SessionForegroundParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["foreground"] = JsonBool(value.foreground)
         return JsonObject(map)
     }
 
+    private val keysSessionForegroundParams = setOf("foreground")
     internal fun decodeSessionForegroundParams(value: JsonValue): SessionForegroundParams {
         val obj = JsonCodec.asObject(value, "SessionForegroundParams")
         if (!keysSessionForegroundParams.containsAll(obj.entries.keys)) {
@@ -600,7 +601,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysSessionHelloParams = setOf("protocol", "sdk", "app", "device", "screen", "modules", "foreground")
     internal fun encodeSessionHelloParams(value: SessionHelloParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["protocol"] = JsonNumber.of(value.protocol)
@@ -613,6 +613,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysSessionHelloParams = setOf("protocol", "sdk", "app", "device", "screen", "modules", "foreground")
     internal fun decodeSessionHelloParams(value: JsonValue): SessionHelloParams {
         val obj = JsonCodec.asObject(value, "SessionHelloParams")
         if (!keysSessionHelloParams.containsAll(obj.entries.keys)) {
@@ -629,7 +630,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysSessionKeyboardParams = setOf("screen", "frame")
     internal fun encodeSessionKeyboardParams(value: SessionKeyboardParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["screen"] = encodeScreenInfo(value.screen)
@@ -637,6 +637,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysSessionKeyboardParams = setOf("screen", "frame")
     internal fun decodeSessionKeyboardParams(value: JsonValue): SessionKeyboardParams {
         val obj = JsonCodec.asObject(value, "SessionKeyboardParams")
         if (!keysSessionKeyboardParams.containsAll(obj.entries.keys)) {
@@ -648,7 +649,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysSessionWelcomeParams = setOf("protocol", "daemonVersion", "sessionId")
     internal fun encodeSessionWelcomeParams(value: SessionWelcomeParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["protocol"] = JsonNumber.of(value.protocol)
@@ -657,6 +657,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysSessionWelcomeParams = setOf("protocol", "daemonVersion", "sessionId")
     internal fun decodeSessionWelcomeParams(value: JsonValue): SessionWelcomeParams {
         val obj = JsonCodec.asObject(value, "SessionWelcomeParams")
         if (!keysSessionWelcomeParams.containsAll(obj.entries.keys)) {
@@ -669,7 +670,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysSessionRejectParams = setOf("code", "message", "expectedProtocol")
     internal fun encodeSessionRejectParams(value: SessionRejectParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["code"] = encodeErrorCode(value.code)
@@ -678,6 +678,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysSessionRejectParams = setOf("code", "message", "expectedProtocol")
     internal fun decodeSessionRejectParams(value: JsonValue): SessionRejectParams {
         val obj = JsonCodec.asObject(value, "SessionRejectParams")
         if (!keysSessionRejectParams.containsAll(obj.entries.keys)) {
@@ -690,13 +691,13 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysPingParams = setOf("ts")
     internal fun encodePingParams(value: PingParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["ts"] = JsonNumber.of(value.ts)
         return JsonObject(map)
     }
 
+    private val keysPingParams = setOf("ts")
     internal fun decodePingParams(value: JsonValue): PingParams {
         val obj = JsonCodec.asObject(value, "PingParams")
         if (!keysPingParams.containsAll(obj.entries.keys)) {
@@ -707,13 +708,13 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysPongParams = setOf("ts")
     internal fun encodePongParams(value: PongParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["ts"] = JsonNumber.of(value.ts)
         return JsonObject(map)
     }
 
+    private val keysPongParams = setOf("ts")
     internal fun decodePongParams(value: JsonValue): PongParams {
         val obj = JsonCodec.asObject(value, "PongParams")
         if (!keysPongParams.containsAll(obj.entries.keys)) {
@@ -732,11 +733,11 @@ internal object GeneratedWireCodec {
             ?: throw ProtocolDecodeException("Unknown EvalThread: $raw")
     }
 
-    private val keysEvalUnbound = setOf("kind")
     internal fun encodeEvalUnbound(@Suppress("UNUSED_PARAMETER") value: EvalUnbound): JsonObject = JsonObject(mapOf(
         "kind" to JsonString("unbound"),
     ))
 
+    private val keysEvalUnbound = setOf("kind")
     internal fun decodeEvalUnbound(value: JsonValue): EvalUnbound {
         val obj = JsonCodec.asObject(value, "EvalUnbound")
         if (!keysEvalUnbound.containsAll(obj.entries.keys)) {
@@ -749,7 +750,6 @@ internal object GeneratedWireCodec {
         return EvalUnbound
     }
 
-    private val keysEvalNode = setOf("kind", "localId")
     internal fun encodeEvalNode(value: EvalNode): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("node")
@@ -757,6 +757,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysEvalNode = setOf("kind", "localId")
     internal fun decodeEvalNode(value: JsonValue): EvalNode {
         val obj = JsonCodec.asObject(value, "EvalNode")
         if (!keysEvalNode.containsAll(obj.entries.keys)) {
@@ -771,7 +772,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysEvalObject = setOf("kind", "handle")
     internal fun encodeEvalObject(value: EvalObject): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("object")
@@ -779,6 +779,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysEvalObject = setOf("kind", "handle")
     internal fun decodeEvalObject(value: JsonValue): EvalObject {
         val obj = JsonCodec.asObject(value, "EvalObject")
         if (!keysEvalObject.containsAll(obj.entries.keys)) {
@@ -809,7 +810,6 @@ internal object GeneratedWireCodec {
         }
     }
 
-    private val keysAndroidEvalParams = setOf("dex", "target", "thread")
     internal fun encodeAndroidEvalParams(value: AndroidEvalParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["dex"] = JsonArray(value.dex.map { item -> JsonString(item) })
@@ -818,6 +818,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysAndroidEvalParams = setOf("dex", "target", "thread")
     internal fun decodeAndroidEvalParams(value: JsonValue): AndroidEvalParams {
         val obj = JsonCodec.asObject(value, "AndroidEvalParams")
         if (!keysAndroidEvalParams.containsAll(obj.entries.keys)) {
@@ -830,13 +831,13 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysIosEvalResolveParams = setOf("target")
     internal fun encodeIosEvalResolveParams(value: IosEvalResolveParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["target"] = encodeEvalTarget(value.target)
         return JsonObject(map)
     }
 
+    private val keysIosEvalResolveParams = setOf("target")
     internal fun decodeIosEvalResolveParams(value: JsonValue): IosEvalResolveParams {
         val obj = JsonCodec.asObject(value, "IosEvalResolveParams")
         if (!keysIosEvalResolveParams.containsAll(obj.entries.keys)) {
@@ -847,7 +848,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysIosEvalResolveResult = setOf("session", "bridgeModule", "pinId", "address")
     internal fun encodeIosEvalResolveResult(value: IosEvalResolveResult): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["session"] = JsonNumber.of(value.session)
@@ -857,6 +857,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysIosEvalResolveResult = setOf("session", "bridgeModule", "pinId", "address")
     internal fun decodeIosEvalResolveResult(value: JsonValue): IosEvalResolveResult {
         val obj = JsonCodec.asObject(value, "IosEvalResolveResult")
         if (!keysIosEvalResolveResult.containsAll(obj.entries.keys)) {
@@ -870,41 +871,101 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysIosEvalReleaseParams = setOf("pinId")
-    internal fun encodeIosEvalReleaseParams(value: IosEvalReleaseParams): JsonObject {
+    internal fun encodeFlutterEvalResolveRpcParams(value: FlutterEvalResolveRpcParams): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["target"] = encodeEvalTarget(value.target)
+        value.pinTtlMs?.let { map["pinTtlMs"] = JsonNumber.of(it) }
+        return JsonObject(map)
+    }
+
+    private val keysFlutterEvalResolveRpcParams = setOf("target", "pinTtlMs")
+    internal fun decodeFlutterEvalResolveRpcParams(value: JsonValue): FlutterEvalResolveRpcParams {
+        val obj = JsonCodec.asObject(value, "FlutterEvalResolveRpcParams")
+        if (!keysFlutterEvalResolveRpcParams.containsAll(obj.entries.keys)) {
+            throw ProtocolDecodeException("Unexpected field in FlutterEvalResolveRpcParams")
+        }
+        return FlutterEvalResolveRpcParams(
+            target = decodeEvalTarget(obj.require("target", "FlutterEvalResolveRpcParams")),
+            pinTtlMs = obj.entries["pinTtlMs"]?.let { JsonCodec.asInt(it, "FlutterEvalResolveRpcParams.pinTtlMs") }
+        )
+    }
+
+    internal fun encodeEvalReleaseParams(value: EvalReleaseParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["pinId"] = JsonString(value.pinId)
         return JsonObject(map)
     }
 
-    internal fun decodeIosEvalReleaseParams(value: JsonValue): IosEvalReleaseParams {
-        val obj = JsonCodec.asObject(value, "IosEvalReleaseParams")
-        if (!keysIosEvalReleaseParams.containsAll(obj.entries.keys)) {
-            throw ProtocolDecodeException("Unexpected field in IosEvalReleaseParams")
+    private val keysEvalReleaseParams = setOf("pinId")
+    internal fun decodeEvalReleaseParams(value: JsonValue): EvalReleaseParams {
+        val obj = JsonCodec.asObject(value, "EvalReleaseParams")
+        if (!keysEvalReleaseParams.containsAll(obj.entries.keys)) {
+            throw ProtocolDecodeException("Unexpected field in EvalReleaseParams")
         }
-        return IosEvalReleaseParams(
-            pinId = JsonCodec.asString(obj.require("pinId", "IosEvalReleaseParams"), "IosEvalReleaseParams.pinId")
+        return EvalReleaseParams(
+            pinId = JsonCodec.asString(obj.require("pinId", "EvalReleaseParams"), "EvalReleaseParams.pinId")
         )
     }
 
-    private val keysIosEvalReleaseResult = setOf("released")
-    internal fun encodeIosEvalReleaseResult(value: IosEvalReleaseResult): JsonObject {
+    internal fun encodeEvalReleaseResult(value: EvalReleaseResult): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["released"] = JsonBool(value.released)
         return JsonObject(map)
     }
 
-    internal fun decodeIosEvalReleaseResult(value: JsonValue): IosEvalReleaseResult {
-        val obj = JsonCodec.asObject(value, "IosEvalReleaseResult")
-        if (!keysIosEvalReleaseResult.containsAll(obj.entries.keys)) {
-            throw ProtocolDecodeException("Unexpected field in IosEvalReleaseResult")
+    private val keysEvalReleaseResult = setOf("released")
+    internal fun decodeEvalReleaseResult(value: JsonValue): EvalReleaseResult {
+        val obj = JsonCodec.asObject(value, "EvalReleaseResult")
+        if (!keysEvalReleaseResult.containsAll(obj.entries.keys)) {
+            throw ProtocolDecodeException("Unexpected field in EvalReleaseResult")
         }
-        return IosEvalReleaseResult(
-            released = JsonCodec.asBoolean(obj.require("released", "IosEvalReleaseResult"), "IosEvalReleaseResult.released")
+        return EvalReleaseResult(
+            released = JsonCodec.asBoolean(obj.require("released", "EvalReleaseResult"), "EvalReleaseResult.released")
         )
     }
 
-    private val keysEvalHandle = setOf("handle", "type")
+    internal fun encodeFlutterEvalResolveParams(value: FlutterEvalResolveParams): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["target"] = encodeEvalTarget(value.target)
+        map["session"] = JsonNumber.of(value.session)
+        value.pinTtlMs?.let { map["pinTtlMs"] = JsonNumber.of(it) }
+        return JsonObject(map)
+    }
+
+    private val keysFlutterEvalResolveParams = setOf("target", "session", "pinTtlMs")
+    internal fun decodeFlutterEvalResolveParams(value: JsonValue): FlutterEvalResolveParams {
+        val obj = JsonCodec.asObject(value, "FlutterEvalResolveParams")
+        if (!keysFlutterEvalResolveParams.containsAll(obj.entries.keys)) {
+            throw ProtocolDecodeException("Unexpected field in FlutterEvalResolveParams")
+        }
+        return FlutterEvalResolveParams(
+            target = decodeEvalTarget(obj.require("target", "FlutterEvalResolveParams")),
+            session = JsonCodec.asInt(obj.require("session", "FlutterEvalResolveParams"), "FlutterEvalResolveParams.session"),
+            pinTtlMs = obj.entries["pinTtlMs"]?.let { JsonCodec.asInt(it, "FlutterEvalResolveParams.pinTtlMs") }
+        )
+    }
+
+    internal fun encodeFlutterEvalResolveResult(value: FlutterEvalResolveResult): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["vmServiceUri"] = JsonString(value.vmServiceUri)
+        map["isolateId"] = JsonString(value.isolateId)
+        value.pinId?.let { map["pinId"] = JsonString(it) }
+        return JsonObject(map)
+    }
+
+    private val keysFlutterEvalResolveResult = setOf("vmServiceUri", "isolateId", "pinId")
+    internal fun decodeFlutterEvalResolveResult(value: JsonValue): FlutterEvalResolveResult {
+        val obj = JsonCodec.asObject(value, "FlutterEvalResolveResult")
+        if (!keysFlutterEvalResolveResult.containsAll(obj.entries.keys)) {
+            throw ProtocolDecodeException("Unexpected field in FlutterEvalResolveResult")
+        }
+        return FlutterEvalResolveResult(
+            vmServiceUri = JsonCodec.asString(obj.require("vmServiceUri", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
+            isolateId = JsonCodec.asString(obj.require("isolateId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
+            pinId = obj.entries["pinId"]?.let { JsonCodec.asString(it, "FlutterEvalResolveResult.pinId") }
+        )
+    }
+
     internal fun encodeEvalHandle(value: EvalHandle): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["handle"] = JsonString(value.handle)
@@ -920,6 +981,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysEvalHandle = setOf("handle", "type")
     internal fun decodeEvalHandle(value: JsonValue): EvalHandle {
         val obj = JsonCodec.asObject(value, "EvalHandle")
         if (!keysEvalHandle.containsAll(obj.entries.keys)) {
@@ -931,7 +993,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysEvalValueSummary = setOf("type", "description")
     internal fun encodeEvalValueSummary(value: EvalValueSummary): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["type"] = JsonString(value.type)
@@ -947,6 +1008,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysEvalValueSummary = setOf("type", "description")
     internal fun decodeEvalValueSummary(value: JsonValue): EvalValueSummary {
         val obj = JsonCodec.asObject(value, "EvalValueSummary")
         if (!keysEvalValueSummary.containsAll(obj.entries.keys)) {
@@ -958,26 +1020,35 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysEvalValue = setOf("value")
     internal fun encodeEvalValue(value: EvalValue): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["value"] = encodeEvalData(value.value)
+        map["handles"] = JsonArray(value.handles.map { item -> JsonString(item) })
         return JsonObject(map)
     }
 
     internal fun writeEvalValue(value: EvalValue, writer: JsonStreamWriter) {
         writer.raw("{\"value\":")
         writeEvalData(value.value, writer)
+        writer.raw(",\"handles\":")
+        writer.byte(0x5B)
+        for (i in value.handles.indices) {
+            if (i > 0) writer.byte(0x2C)
+            writer.string(value.handles[i])
+        }
+        writer.byte(0x5D)
         writer.byte(0x7D)
     }
 
+    private val keysEvalValue = setOf("value", "handles")
     internal fun decodeEvalValue(value: JsonValue): EvalValue {
         val obj = JsonCodec.asObject(value, "EvalValue")
         if (!keysEvalValue.containsAll(obj.entries.keys)) {
             throw ProtocolDecodeException("Unexpected field in EvalValue")
         }
         return EvalValue(
-            value = decodeEvalData(obj.require("value", "EvalValue"))
+            value = decodeEvalData(obj.require("value", "EvalValue")),
+            handles = JsonCodec.asArray(obj.require("handles", "EvalValue"), "EvalValue.handles").items.map { item -> JsonCodec.asString(item, "EvalValue.handles[]") }
         )
     }
 
@@ -989,13 +1060,13 @@ internal object GeneratedWireCodec {
             ?: throw ProtocolDecodeException("Unknown EvalExecution: $raw")
     }
 
-    private val keysEvalErrorData = setOf("execution")
     internal fun encodeEvalErrorData(value: EvalErrorData): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["execution"] = encodeEvalExecution(value.execution)
         return JsonObject(map)
     }
 
+    private val keysEvalErrorData = setOf("execution")
     internal fun decodeEvalErrorData(value: JsonValue): EvalErrorData {
         val obj = JsonCodec.asObject(value, "EvalErrorData")
         if (!keysEvalErrorData.containsAll(obj.entries.keys)) {
@@ -1006,7 +1077,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysComposeCallSite = setOf("file", "packageHash", "line", "offset", "length", "call")
     internal fun encodeComposeCallSite(value: ComposeCallSite): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["file"] = JsonString(value.file)
@@ -1018,6 +1088,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysComposeCallSite = setOf("file", "packageHash", "line", "offset", "length", "call")
     internal fun decodeComposeCallSite(value: JsonValue): ComposeCallSite {
         val obj = JsonCodec.asObject(value, "ComposeCallSite")
         if (!keysComposeCallSite.containsAll(obj.entries.keys)) {
@@ -1033,7 +1104,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysFlutterCallSite = setOf("file", "line", "column", "call", "local", "depth")
     internal fun encodeFlutterCallSite(value: FlutterCallSite): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["file"] = JsonString(value.file)
@@ -1045,6 +1115,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysFlutterCallSite = setOf("file", "line", "column", "call", "local", "depth")
     internal fun decodeFlutterCallSite(value: JsonValue): FlutterCallSite {
         val obj = JsonCodec.asObject(value, "FlutterCallSite")
         if (!keysFlutterCallSite.containsAll(obj.entries.keys)) {
@@ -1060,7 +1131,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysFlutterElementTable = setOf("isolateId", "viewId", "byNode", "retained")
     internal fun encodeFlutterElementTable(value: FlutterElementTable): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["isolateId"] = JsonString(value.isolateId)
@@ -1070,6 +1140,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysFlutterElementTable = setOf("isolateId", "viewId", "byNode", "retained")
     internal fun decodeFlutterElementTable(value: JsonValue): FlutterElementTable {
         val obj = JsonCodec.asObject(value, "FlutterElementTable")
         if (!keysFlutterElementTable.containsAll(obj.entries.keys)) {
@@ -1083,7 +1154,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysFlutterSourceSite = setOf("fileIndex", "line", "column", "call", "local")
     internal fun encodeFlutterSourceSite(value: FlutterSourceSite): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["fileIndex"] = JsonNumber.of(value.fileIndex)
@@ -1094,6 +1164,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysFlutterSourceSite = setOf("fileIndex", "line", "column", "call", "local")
     internal fun decodeFlutterSourceSite(value: JsonValue): FlutterSourceSite {
         val obj = JsonCodec.asObject(value, "FlutterSourceSite")
         if (!keysFlutterSourceSite.containsAll(obj.entries.keys)) {
@@ -1108,7 +1179,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysFlutterSourceTable = setOf("files", "sites", "byNode")
     internal fun encodeFlutterSourceTable(value: FlutterSourceTable): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["files"] = JsonArray(value.files.map { item -> JsonString(item) })
@@ -1117,6 +1187,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysFlutterSourceTable = setOf("files", "sites", "byNode")
     internal fun decodeFlutterSourceTable(value: JsonValue): FlutterSourceTable {
         val obj = JsonCodec.asObject(value, "FlutterSourceTable")
         if (!keysFlutterSourceTable.containsAll(obj.entries.keys)) {
@@ -1129,7 +1200,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysSwiftUICallSite = setOf("file", "line", "column", "call")
     internal fun encodeSwiftUICallSite(value: SwiftUICallSite): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["file"] = JsonString(value.file)
@@ -1139,6 +1209,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysSwiftUICallSite = setOf("file", "line", "column", "call")
     internal fun decodeSwiftUICallSite(value: JsonValue): SwiftUICallSite {
         val obj = JsonCodec.asObject(value, "SwiftUICallSite")
         if (!keysSwiftUICallSite.containsAll(obj.entries.keys)) {
@@ -1152,13 +1223,13 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysUiLocateParams = setOf("localId")
     internal fun encodeUiLocateParams(value: UiLocateParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["localId"] = JsonNumber.of(value.localId)
         return JsonObject(map)
     }
 
+    private val keysUiLocateParams = setOf("localId")
     internal fun decodeUiLocateParams(value: JsonValue): UiLocateParams {
         val obj = JsonCodec.asObject(value, "UiLocateParams")
         if (!keysUiLocateParams.containsAll(obj.entries.keys)) {
@@ -1177,7 +1248,6 @@ internal object GeneratedWireCodec {
             ?: throw ProtocolDecodeException("Unknown XmlSourceOrigin: $raw")
     }
 
-    private val keysComposeLocation = setOf("kind", "resolution", "calls")
     internal fun encodeComposeLocation(value: ComposeLocation): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("compose")
@@ -1186,6 +1256,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysComposeLocation = setOf("kind", "resolution", "calls")
     internal fun decodeComposeLocation(value: JsonValue): ComposeLocation {
         val obj = JsonCodec.asObject(value, "ComposeLocation")
         if (!keysComposeLocation.containsAll(obj.entries.keys)) {
@@ -1204,7 +1275,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysXmlLocation = setOf("kind", "resolution", "resource", "apkPath", "candidateLine")
     internal fun encodeXmlLocation(value: XmlLocation): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("xml")
@@ -1215,6 +1285,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysXmlLocation = setOf("kind", "resolution", "resource", "apkPath", "candidateLine")
     internal fun decodeXmlLocation(value: JsonValue): XmlLocation {
         val obj = JsonCodec.asObject(value, "XmlLocation")
         if (!keysXmlLocation.containsAll(obj.entries.keys)) {
@@ -1235,7 +1306,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysXmlSourceLocation = setOf("kind", "resolution", "resource", "origin", "owner", "sourcePath", "line")
     internal fun encodeXmlSourceLocation(value: XmlSourceLocation): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("xmlSource")
@@ -1248,6 +1318,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysXmlSourceLocation = setOf("kind", "resolution", "resource", "origin", "owner", "sourcePath", "line")
     internal fun decodeXmlSourceLocation(value: JsonValue): XmlSourceLocation {
         val obj = JsonCodec.asObject(value, "XmlSourceLocation")
         if (!keysXmlSourceLocation.containsAll(obj.entries.keys)) {
@@ -1270,7 +1341,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysSwiftUILocation = setOf("kind", "resolution", "calls")
     internal fun encodeSwiftUILocation(value: SwiftUILocation): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("swiftUI")
@@ -1279,6 +1349,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysSwiftUILocation = setOf("kind", "resolution", "calls")
     internal fun decodeSwiftUILocation(value: JsonValue): SwiftUILocation {
         val obj = JsonCodec.asObject(value, "SwiftUILocation")
         if (!keysSwiftUILocation.containsAll(obj.entries.keys)) {
@@ -1297,7 +1368,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysFlutterLocation = setOf("kind", "resolution", "calls")
     internal fun encodeFlutterLocation(value: FlutterLocation): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("flutter")
@@ -1306,6 +1376,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysFlutterLocation = setOf("kind", "resolution", "calls")
     internal fun decodeFlutterLocation(value: JsonValue): FlutterLocation {
         val obj = JsonCodec.asObject(value, "FlutterLocation")
         if (!keysFlutterLocation.containsAll(obj.entries.keys)) {
@@ -1324,7 +1395,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysInterfaceBuilderLocation = setOf("kind", "resolution", "sourcePath", "line", "objectId")
     internal fun encodeInterfaceBuilderLocation(value: InterfaceBuilderLocation): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("interfaceBuilder")
@@ -1335,6 +1405,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysInterfaceBuilderLocation = setOf("kind", "resolution", "sourcePath", "line", "objectId")
     internal fun decodeInterfaceBuilderLocation(value: JsonValue): InterfaceBuilderLocation {
         val obj = JsonCodec.asObject(value, "InterfaceBuilderLocation")
         if (!keysInterfaceBuilderLocation.containsAll(obj.entries.keys)) {
@@ -1355,7 +1426,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysLocationUnavailable = setOf("kind", "reason")
     internal fun encodeLocationUnavailable(value: LocationUnavailable): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("unavailable")
@@ -1363,6 +1433,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysLocationUnavailable = setOf("kind", "reason")
     internal fun decodeLocationUnavailable(value: JsonValue): LocationUnavailable {
         val obj = JsonCodec.asObject(value, "LocationUnavailable")
         if (!keysLocationUnavailable.containsAll(obj.entries.keys)) {
@@ -1377,7 +1448,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysUIKitCreationStack = setOf("kind", "resolution", "addresses")
     internal fun encodeUIKitCreationStack(value: UIKitCreationStack): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("uiKitStack")
@@ -1386,6 +1456,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysUIKitCreationStack = setOf("kind", "resolution", "addresses")
     internal fun decodeUIKitCreationStack(value: JsonValue): UIKitCreationStack {
         val obj = JsonCodec.asObject(value, "UIKitCreationStack")
         if (!keysUIKitCreationStack.containsAll(obj.entries.keys)) {
@@ -1462,7 +1533,6 @@ internal object GeneratedWireCodec {
             ?: throw ProtocolDecodeException("Unknown DragAxis: $raw")
     }
 
-    private val keysLongClickActionParams = setOf("minimumDurationMs")
     internal fun encodeLongClickActionParams(value: LongClickActionParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         value.minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
@@ -1478,6 +1548,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysLongClickActionParams = setOf("minimumDurationMs")
     internal fun decodeLongClickActionParams(value: JsonValue): LongClickActionParams {
         val obj = JsonCodec.asObject(value, "LongClickActionParams")
         if (!keysLongClickActionParams.containsAll(obj.entries.keys)) {
@@ -1488,7 +1559,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysDragActionParams = setOf("axis", "minimumDistance")
     internal fun encodeDragActionParams(value: DragActionParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         value.axis?.let { map["axis"] = encodeDragAxis(it) }
@@ -1512,6 +1582,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysDragActionParams = setOf("axis", "minimumDistance")
     internal fun decodeDragActionParams(value: JsonValue): DragActionParams {
         val obj = JsonCodec.asObject(value, "DragActionParams")
         if (!keysDragActionParams.containsAll(obj.entries.keys)) {
@@ -1523,7 +1594,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysLongPressDragActionParams = setOf("minimumDurationMs", "minimumDistance")
     internal fun encodeLongPressDragActionParams(value: LongPressDragActionParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         value.minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
@@ -1547,6 +1617,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysLongPressDragActionParams = setOf("minimumDurationMs", "minimumDistance")
     internal fun decodeLongPressDragActionParams(value: JsonValue): LongPressDragActionParams {
         val obj = JsonCodec.asObject(value, "LongPressDragActionParams")
         if (!keysLongPressDragActionParams.containsAll(obj.entries.keys)) {
@@ -1558,7 +1629,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysSwipeActionParams = setOf("direction")
     internal fun encodeSwipeActionParams(value: SwipeActionParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         value.direction?.let { map["direction"] = encodeSwipeDirection(it) }
@@ -1574,6 +1644,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysSwipeActionParams = setOf("direction")
     internal fun decodeSwipeActionParams(value: JsonValue): SwipeActionParams {
         val obj = JsonCodec.asObject(value, "SwipeActionParams")
         if (!keysSwipeActionParams.containsAll(obj.entries.keys)) {
@@ -1584,7 +1655,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysActionParams = setOf("longClick", "drag", "longPressDrag", "swipe")
     internal fun encodeActionParams(value: ActionParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         value.longClick?.let { map["longClick"] = encodeLongClickActionParams(it) }
@@ -1622,6 +1692,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysActionParams = setOf("longClick", "drag", "longPressDrag", "swipe")
     internal fun decodeActionParams(value: JsonValue): ActionParams {
         val obj = JsonCodec.asObject(value, "ActionParams")
         if (!keysActionParams.containsAll(obj.entries.keys)) {
@@ -1635,7 +1706,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysNodeState = setOf("enabled", "checked", "selected", "focused", "scrollable")
     internal fun encodeNodeState(value: NodeState): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["enabled"] = JsonBool(value.enabled)
@@ -1668,6 +1738,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysNodeState = setOf("enabled", "checked", "selected", "focused", "scrollable")
     internal fun decodeNodeState(value: JsonValue): NodeState {
         val obj = JsonCodec.asObject(value, "NodeState")
         if (!keysNodeState.containsAll(obj.entries.keys)) {
@@ -1682,7 +1753,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysNodeVisibilityHidden = setOf("kind")
     internal fun encodeNodeVisibilityHidden(@Suppress("UNUSED_PARAMETER") value: NodeVisibilityHidden): JsonObject = JsonObject(mapOf(
         "kind" to JsonString("hidden"),
     ))
@@ -1692,6 +1762,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysNodeVisibilityHidden = setOf("kind")
     internal fun decodeNodeVisibilityHidden(value: JsonValue): NodeVisibilityHidden {
         val obj = JsonCodec.asObject(value, "NodeVisibilityHidden")
         if (!keysNodeVisibilityHidden.containsAll(obj.entries.keys)) {
@@ -1704,7 +1775,6 @@ internal object GeneratedWireCodec {
         return NodeVisibilityHidden
     }
 
-    private val keysNodeVisibilityOffscreen = setOf("kind", "direction")
     internal fun encodeNodeVisibilityOffscreen(value: NodeVisibilityOffscreen): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("offscreen")
@@ -1721,6 +1791,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysNodeVisibilityOffscreen = setOf("kind", "direction")
     internal fun decodeNodeVisibilityOffscreen(value: JsonValue): NodeVisibilityOffscreen {
         val obj = JsonCodec.asObject(value, "NodeVisibilityOffscreen")
         if (!keysNodeVisibilityOffscreen.containsAll(obj.entries.keys)) {
@@ -1735,7 +1806,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysNodeVisibilityBlocked = setOf("kind", "byId", "byName", "inferred")
     internal fun encodeNodeVisibilityBlocked(value: NodeVisibilityBlocked): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["kind"] = JsonString("blocked")
@@ -1758,6 +1828,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysNodeVisibilityBlocked = setOf("kind", "byId", "byName", "inferred")
     internal fun decodeNodeVisibilityBlocked(value: JsonValue): NodeVisibilityBlocked {
         val obj = JsonCodec.asObject(value, "NodeVisibilityBlocked")
         if (!keysNodeVisibilityBlocked.containsAll(obj.entries.keys)) {
@@ -2010,7 +2081,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysTouchGeometry = setOf("clip", "blockerIds", "clipsChildren")
     internal fun encodeTouchGeometry(value: TouchGeometry): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         value.clip?.let { map["clip"] = encodeRect(it) }
@@ -2046,6 +2116,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysTouchGeometry = setOf("clip", "blockerIds", "clipsChildren")
     internal fun decodeTouchGeometry(value: JsonValue): TouchGeometry {
         val obj = JsonCodec.asObject(value, "TouchGeometry")
         if (!keysTouchGeometry.containsAll(obj.entries.keys)) {
@@ -2058,7 +2129,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysTouchWindow = setOf("displayId", "touchable")
     internal fun encodeTouchWindow(value: TouchWindow): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["displayId"] = JsonNumber.of(value.displayId)
@@ -2074,6 +2144,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysTouchWindow = setOf("displayId", "touchable")
     internal fun decodeTouchWindow(value: JsonValue): TouchWindow {
         val obj = JsonCodec.asObject(value, "TouchWindow")
         if (!keysTouchWindow.containsAll(obj.entries.keys)) {
@@ -2085,7 +2156,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysFlutterNodeInfo = setOf("local", "platformViewId", "noBox", "clipRect")
     internal fun encodeFlutterNodeInfo(value: FlutterNodeInfo): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         value.local?.let { map["local"] = JsonBool(it) }
@@ -2123,6 +2193,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysFlutterNodeInfo = setOf("local", "platformViewId", "noBox", "clipRect")
     internal fun decodeFlutterNodeInfo(value: JsonValue): FlutterNodeInfo {
         val obj = JsonCodec.asObject(value, "FlutterNodeInfo")
         if (!keysFlutterNodeInfo.containsAll(obj.entries.keys)) {
@@ -2136,7 +2207,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysIosNodeInfo = setOf("windowLevel", "sceneId", "geometry", "enabledSource", "actionSource", "textSource", "mountCandidates", "mountSource", "stackIndex", "zIndex", "paintOrder", "allowsHitTesting", "placeholder")
     internal fun encodeIosNodeInfo(value: IosNodeInfo): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         value.windowLevel?.let { map["windowLevel"] = JsonNumber.of(it) }
@@ -2237,6 +2307,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysIosNodeInfo = setOf("windowLevel", "sceneId", "geometry", "enabledSource", "actionSource", "textSource", "mountCandidates", "mountSource", "stackIndex", "zIndex", "paintOrder", "allowsHitTesting", "placeholder")
     internal fun decodeIosNodeInfo(value: JsonValue): IosNodeInfo {
         val obj = JsonCodec.asObject(value, "IosNodeInfo")
         if (!keysIosNodeInfo.containsAll(obj.entries.keys)) {
@@ -2695,7 +2766,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysRawNode = setOf("id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "source", "ios", "flutter", "touch", "window", "occlusion", "hitPath", "gesture", "actionParams", "ext", "children")
     internal fun encodeRawNode(value: RawNode): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["id"] = JsonNumber.of(value.id)
@@ -2816,6 +2886,7 @@ internal object GeneratedWireCodec {
         }
     }
 
+    private val keysRawNode = setOf("id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "source", "ios", "flutter", "touch", "window", "occlusion", "hitPath", "gesture", "actionParams", "ext", "children")
     internal fun decodeRawNode(value: JsonValue): RawNode {
         val obj = JsonCodec.asObject(value, "RawNode")
         if (!keysRawNode.containsAll(obj.entries.keys)) {
@@ -2850,7 +2921,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysPageNode = setOf("id", "className", "simpleName", "rootId", "isContainer", "isPresented", "children")
     internal fun encodePageNode(value: PageNode): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["id"] = JsonNumber.of(value.id)
@@ -2884,6 +2954,7 @@ internal object GeneratedWireCodec {
         }
     }
 
+    private val keysPageNode = setOf("id", "className", "simpleName", "rootId", "isContainer", "isPresented", "children")
     internal fun decodePageNode(value: JsonValue): PageNode {
         val obj = JsonCodec.asObject(value, "PageNode")
         if (!keysPageNode.containsAll(obj.entries.keys)) {
@@ -2900,7 +2971,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysUiGetTreeParams = setOf("includeHidden", "afterInput", "targetIds")
     internal fun encodeUiGetTreeParams(value: UiGetTreeParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         value.includeHidden?.let { map["includeHidden"] = JsonBool(it) }
@@ -2909,6 +2979,7 @@ internal object GeneratedWireCodec {
         return JsonObject(map)
     }
 
+    private val keysUiGetTreeParams = setOf("includeHidden", "afterInput", "targetIds")
     internal fun decodeUiGetTreeParams(value: JsonValue): UiGetTreeParams {
         val obj = JsonCodec.asObject(value, "UiGetTreeParams")
         if (!keysUiGetTreeParams.containsAll(obj.entries.keys)) {
@@ -2921,7 +2992,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    private val keysUiGetTreeResult = setOf("screen", "maxLocalId", "roots", "pages", "truncated")
     internal fun encodeUiGetTreeResult(value: UiGetTreeResult): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["screen"] = encodeScreenInfo(value.screen)
@@ -2956,6 +3026,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private val keysUiGetTreeResult = setOf("screen", "maxLocalId", "roots", "pages", "truncated")
     internal fun decodeUiGetTreeResult(value: JsonValue): UiGetTreeResult {
         val obj = JsonCodec.asObject(value, "UiGetTreeResult")
         if (!keysUiGetTreeResult.containsAll(obj.entries.keys)) {
@@ -3017,6 +3088,12 @@ internal object GeneratedWireCodec {
         return query
     }
 
+    internal fun decodeFlutterEvalResolveRpcParams(params: Map<String, JsonValue>?): FlutterEvalResolveRpcParams =
+        decodeFlutterEvalResolveRpcParams(JsonObject(params.orEmpty()))
+
+    internal fun decodeEvalReleaseParams(params: Map<String, JsonValue>?): EvalReleaseParams =
+        decodeEvalReleaseParams(JsonObject(params.orEmpty()))
+
     internal fun asResponse(value: UiGetTreeResult, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeUiGetTreeResult(value))
 
@@ -3029,8 +3106,11 @@ internal object GeneratedWireCodec {
     internal fun asResponse(value: IosEvalResolveResult, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeIosEvalResolveResult(value))
 
-    internal fun asResponse(value: IosEvalReleaseResult, id: String): RpcSuccessResponse =
-        RpcSuccessResponse(id, encodeIosEvalReleaseResult(value))
+    internal fun asResponse(value: EvalReleaseResult, id: String): RpcSuccessResponse =
+        RpcSuccessResponse(id, encodeEvalReleaseResult(value))
+
+    internal fun asResponse(value: FlutterEvalResolveResult, id: String): RpcSuccessResponse =
+        RpcSuccessResponse(id, encodeFlutterEvalResolveResult(value))
 
     internal fun asEvent(value: SessionHelloParams): RpcEvent =
         RpcEvent(ProtocolMethods.SESSION_HELLO, encodeSessionHelloParams(value).entries)
@@ -3062,21 +3142,34 @@ internal object GeneratedWireCodec {
 }
 
 internal object GeneratedDispatcher {
-    internal fun descriptors(hasEvalService: Boolean): List<ModuleDescriptor> = buildList {
-        add(ModuleDescriptor(name = ProtocolMethods.UI_MODULE, version = 1, methods = listOf(ProtocolMethods.UI_GET_TREE_METHOD, ProtocolMethods.UI_LOCATE_METHOD)))
-        if (hasEvalService) {
-            add(ModuleDescriptor(name = ProtocolMethods.RUNTIME_MODULE, version = 1, methods = listOf(ProtocolMethods.RUNTIME_EVAL_METHOD)))
+    internal fun descriptors(hasEvalService: Boolean, hasFlutterEvalService: Boolean): List<ModuleDescriptor> = buildList {
+        val uiMethods = buildList {
+            add(ProtocolMethods.UI_GET_TREE_METHOD)
+            add(ProtocolMethods.UI_LOCATE_METHOD)
+        }
+        add(ModuleDescriptor(name = ProtocolMethods.UI_MODULE, version = 1, methods = uiMethods))
+        val runtimeMethods = buildList {
+            if (hasEvalService) {
+                add(ProtocolMethods.RUNTIME_EVAL_METHOD)
+            }
+            if (hasFlutterEvalService) {
+                add(ProtocolMethods.RUNTIME_FLUTTER_RESOLVE_METHOD)
+                add(ProtocolMethods.RUNTIME_FLUTTER_RELEASE_METHOD)
+            }
+        }
+        if (runtimeMethods.isNotEmpty()) {
+            add(ModuleDescriptor(name = ProtocolMethods.RUNTIME_MODULE, version = 1, methods = runtimeMethods))
         }
     }
 
-    internal fun validateMethod(method: String, hasEvalService: Boolean): String? {
+    internal fun validateMethod(method: String, hasEvalService: Boolean, hasFlutterEvalService: Boolean): String? {
         val dot = method.indexOf('.')
         if (dot <= 0 || dot == method.lastIndex) {
             return "Invalid method name '$method': expected <module>.<method>"
         }
         val moduleName = method.substring(0, dot)
         val methodName = method.substring(dot + 1)
-        val descriptor = descriptors(hasEvalService).firstOrNull { it.name == moduleName }
+        val descriptor = descriptors(hasEvalService, hasFlutterEvalService).firstOrNull { it.name == moduleName }
             ?: return "Module '$moduleName' is not registered"
         if (methodName !in descriptor.methods) {
             return "Method '$method' is not declared by module '$moduleName'"
@@ -3105,6 +3198,7 @@ internal object GeneratedDispatcher {
         perfCtx: PerformanceContext?,
         uiService: UiService,
         evalService: EvalService?,
+        flutterEvalService: FlutterEvalService?,
     ): RpcSuccessResponse = when (request.method) {
         ProtocolMethods.UI_GET_TREE -> {
             val (_, result) = executeUiGetTree(prepared, callerActive, perfCtx, uiService)
@@ -3132,6 +3226,26 @@ internal object GeneratedDispatcher {
             val result: EvalValue = service.evaluate(params, EvalRequestContext(nodes.registry, objects, callerActive, perfCtx))
             RpcSuccessResponse(request.id, GeneratedWireCodec.encodeEvalValue(result))
         }
+        ProtocolMethods.RUNTIME_FLUTTER_RESOLVE -> {
+            val service = flutterEvalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
+            val params = try {
+                GeneratedWireCodec.decodeFlutterEvalResolveRpcParams(request.params)
+            } catch (_: ProtocolDecodeException) {
+                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval resolve request")
+            }
+            val result: FlutterEvalResolveResult = prepared.resolveFlutter(service, params, callerActive)
+            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeFlutterEvalResolveResult(result))
+        }
+        ProtocolMethods.RUNTIME_FLUTTER_RELEASE -> {
+            val service = flutterEvalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
+            val params = try {
+                GeneratedWireCodec.decodeEvalReleaseParams(request.params)
+            } catch (_: ProtocolDecodeException) {
+                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval release request")
+            }
+            val result: EvalReleaseResult = service.flutterRelease(params, callerActive)
+            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeEvalReleaseResult(result))
+        }
         else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: ${request.method}")
     }
 
@@ -3142,6 +3256,7 @@ internal object GeneratedDispatcher {
         perfCtx: PerformanceContext?,
         uiService: UiService,
         evalService: EvalService?,
+        flutterEvalService: FlutterEvalService?,
     ): ByteArray {
         if (request.method == ProtocolMethods.UI_GET_TREE) {
             val (capture, tree) = executeUiGetTree(prepared, callerActive, perfCtx, uiService)
@@ -3164,7 +3279,7 @@ internal object GeneratedDispatcher {
             return bytes
         }
         return GeneratedWireCodec.encodeMessage(
-            dispatch(request, prepared, callerActive, perfCtx, uiService, evalService),
+            dispatch(request, prepared, callerActive, perfCtx, uiService, evalService, flutterEvalService),
         )
     }
 }

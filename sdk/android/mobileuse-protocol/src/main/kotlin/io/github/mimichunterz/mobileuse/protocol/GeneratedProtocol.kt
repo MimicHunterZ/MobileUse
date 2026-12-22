@@ -22,12 +22,16 @@ public object ProtocolMethods {
     public const val RUNTIME_EVAL: String = "runtime.eval"
     public const val RUNTIME_RESOLVE: String = "runtime.resolve"
     public const val RUNTIME_RELEASE: String = "runtime.release"
+    public const val RUNTIME_FLUTTER_RESOLVE: String = "runtime.flutterResolve"
+    public const val RUNTIME_FLUTTER_RELEASE: String = "runtime.flutterRelease"
     public const val UI_LOCATE: String = "ui.locate"
     public const val UI_GET_TREE: String = "ui.getTree"
     public const val RUNTIME_MODULE: String = "runtime"
     public const val RUNTIME_EVAL_METHOD: String = "eval"
     public const val RUNTIME_RESOLVE_METHOD: String = "resolve"
     public const val RUNTIME_RELEASE_METHOD: String = "release"
+    public const val RUNTIME_FLUTTER_RESOLVE_METHOD: String = "flutterResolve"
+    public const val RUNTIME_FLUTTER_RELEASE_METHOD: String = "flutterRelease"
     public const val UI_MODULE: String = "ui"
     public const val UI_GET_TREE_METHOD: String = "getTree"
     public const val UI_LOCATE_METHOD: String = "locate"
@@ -279,12 +283,29 @@ public data class IosEvalResolveResult(
     public val address: String? = null
 )
 
-public data class IosEvalReleaseParams(
+public data class FlutterEvalResolveRpcParams(
+    public val target: EvalTarget,
+    public val pinTtlMs: Int? = null
+)
+
+public data class EvalReleaseParams(
     public val pinId: String
 )
 
-public data class IosEvalReleaseResult(
+public data class EvalReleaseResult(
     public val released: Boolean
+)
+
+public data class FlutterEvalResolveParams(
+    public val target: EvalTarget,
+    public val session: Int,
+    public val pinTtlMs: Int? = null
+)
+
+public data class FlutterEvalResolveResult(
+    public val vmServiceUri: String,
+    public val isolateId: String,
+    public val pinId: String? = null
 )
 
 public data class EvalHandle(
@@ -298,7 +319,8 @@ public data class EvalValueSummary(
 )
 
 public data class EvalValue(
-    public val value: EvalData
+    public val value: EvalData,
+    public val handles: List<String>
 )
 
 public enum class EvalExecution(public val wireValue: String) {

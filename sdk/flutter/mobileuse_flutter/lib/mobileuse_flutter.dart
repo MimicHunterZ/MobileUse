@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show RootIsolateToken;
 
+import 'src/eval_bridge.dart';
 import 'src/generated_protocol.dart' as wire;
 import 'src/widget_sources.dart';
 
@@ -37,10 +38,18 @@ abstract final class MobileUseFlutter {
   @visibleForTesting
   static Future<void> bindSnapshotChannel() {
     final binding = WidgetsBinding.instance;
-    return wire.bindSnapshotChannel((usePoints, flat) async {
-      if (binding.hasScheduledFrame) await binding.endOfFrame;
-      return _capture(usePoints: usePoints, flat: flat);
-    });
+    MobileUseEvalBridge.ensureInitialized();
+    return wire.bindSnapshotChannel(
+      (usePoints, flat) async {
+        if (binding.hasScheduledFrame) await binding.endOfFrame;
+        return _capture(usePoints: usePoints, flat: flat);
+      },
+      evalResolve: (params) => MobileUseEvalBridge.resolve(
+        params,
+        lookupElement: (id) => _elements[id]?.target,
+      ),
+      evalRelease: (params) async => MobileUseEvalBridge.release(params),
+    );
   }
 }
 

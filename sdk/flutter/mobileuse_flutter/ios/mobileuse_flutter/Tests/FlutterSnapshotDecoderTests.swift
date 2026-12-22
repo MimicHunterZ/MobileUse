@@ -201,4 +201,291 @@ private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
         }
     }
 }
+
+@Test func snapshotExposesElementIdsAndEvalPayloadRoundTrips() throws {
+    let nodes = [row(1, parent: nil), row(2, parent: 1)]
+    let snapshot = try FlutterSnapshotDecoder.decode(from: payload(nodes, disabled, elements(11, 22)), includeHidden: true)
+    #expect(snapshot.elementIds == [11, 22])
+
+    let unboundJson = FlutterEvalPayload.encodeResolveParams(FlutterEvalResolveParams(target: .unbound(.init()), session: 3))
+    #expect(unboundJson == #"{"target":{"kind":"unbound"},"session":3}"#)
+    let nodeJson = FlutterEvalPayload.encodeResolveParams(FlutterEvalResolveParams(target: .node(.init(localId: 42)), session: 4, pinTtlMs: 35_000))
+    #expect(nodeJson == #"{"target":{"kind":"node","localId":42},"session":4,"pinTtlMs":35000}"#)
+    let objJson = FlutterEvalPayload.encodeResolveParams(
+        FlutterEvalResolveParams(target: .object(.init(handle: "obj_0123456789abcdef0123456789abcdef")), session: 5)
+    )
+    #expect(objJson == #"{"target":{"kind":"object","handle":"obj_0123456789abcdef0123456789abcdef"},"session":5}"#)
+
+    let resolved = try FlutterEvalPayload.decodeResolveResult(
+        #"{"vmServiceUri":"ws://127.0.0.1:41234/tok=/ws","isolateId":"isolates/7","pinId":"pin_1"}"#
+    )
+    #expect(resolved == FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:41234/tok=/ws", isolateId: "isolates/7", pinId: "pin_1"))
+
+    let relJson = FlutterEvalPayload.encodeReleaseParams(EvalReleaseParams(pinId: "pin_1"))
+    #expect(relJson == #"{"pinId":"pin_1"}"#)
+    #expect(try FlutterEvalPayload.decodeReleaseResult(#"{"released":true}"#) == EvalReleaseResult(released: true))
+    #expect(throws: FlutterDecodeError.self) {
+        _ = try FlutterEvalPayload.decodeReleaseResult(#"{"released":true,"extra":1}"#)
+    }
+}
+
+@MainActor
+private final class FakeFlutterChannel: FlutterEvalChannel {
+    var ready: Bool
+    let handler: (String, String) -> FlutterChannelReply
+    var received: [(String, String)] = []
+
+    init(ready: Bool = true, handler: @escaping (String, String) -> FlutterChannelReply) {
+        self.ready = ready
+        self.handler = handler
+    }
+
+    func invoke(_ method: String, arguments: String, completion: @escaping @Sendable (FlutterChannelReply) -> Void) {
+        received.append((method, arguments))
+        completion(handler(method, arguments))
+    }
+}
+
+@MainActor
+private final class FakeFlutterEvalTarget: FlutterEvalTarget {
+    private weak var host: AnyObject?
+    let elementId: Int
+    var channel: (any FlutterEvalChannel)?
+
+    init(host: AnyObject, elementId: Int, channel: (any FlutterEvalChannel)?) {
+        self.host = host
+        self.elementId = elementId
+        self.channel = channel
+    }
+
+    var isAlive: Bool { host != nil && channel != nil }
+    var target: AnyObject? { host }
+    func resolveChannel() -> (any FlutterEvalChannel)? { host != nil ? channel : nil }
+}
+
+@MainActor
+private final class ChannelRegistryBox {
+    var channels: [FakeFlutterChannel] = []
+}
+
+@Test(arguments: [true, false])
+@MainActor
+func cancelledFlutterEvalDropsQueuedOrLateReply(replyQueued: Bool) async throws {
+    let (callbacks, sent) = AsyncStream<@Sendable (FlutterChannelReply) -> Void>.makeStream()
+    let request = Task {
+        try await IosFlutterEvalService.invokeEvalMethod(FlutterEvalPayload.evalResolve) { complete in
+            sent.yield(complete)
+            sent.finish()
+        }
+    }
+    var iterator = callbacks.makeAsyncIterator()
+    let complete = try #require(await iterator.next())
+    let watchdog = Task {
+        try await Task.sleep(for: .seconds(5))
+        Issue.record("Cancelled eval is still waiting for a reply")
+        complete(.string("delayed"))
+    }
+    defer { watchdog.cancel() }
+    if replyQueued { complete(.string("queued")) }
+    request.cancel()
+    do {
+        _ = try await request.value
+        Issue.record("Expected cancellation")
+    } catch is CancellationError {}
+    if !replyQueued { complete(.string("late")) }
+}
+
+@Test
+@MainActor
+func iosFlutterEvalServiceDistinguishesStaleObjectsFromUnboundRequestsWithoutEngines() async throws {
+    let service = IosFlutterEvalService { [] }
+    let object = EvalTarget.object(.init(handle: "obj_0123456789abcdef0123456789abcdef"))
+    do {
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: object, session: 1), nodes: nil)
+        Issue.record("Expected staleRef after the last engine detached")
+    } catch let error as CaptureError {
+        #expect(error.code == .staleRef)
+    }
+
+    do {
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), nodes: nil)
+        Issue.record("Expected notFound with zero engines")
+    } catch let error as CaptureError {
+        #expect(error.code == .notFound)
+        #expect(error.message.contains("--runtime native"))
+    }
+}
+
+@Test
+@MainActor
+func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async throws {
+    let box = ChannelRegistryBox()
+    let service = IosFlutterEvalService { box.channels }
+    let ch1 = FakeFlutterChannel { method, args in
+        if method == FlutterEvalPayload.evalResolve {
+            if args.contains("obj_00000000000000000000000000000002") {
+                return .error(code: "STALE_REF", message: "not in engine 1")
+            }
+            if args.contains("\"localId\":99") {
+                return .error(code: "NOT_HITTABLE", message: "detached")
+            }
+            return .string(#"{"vmServiceUri":"ws://127.0.0.1:41001/a=/ws","isolateId":"isolates/101","pinId":"p1"}"#)
+        }
+        return .string(#"{"released":false}"#)
+    }
+    let ch2 = FakeFlutterChannel { method, args in
+        if method == FlutterEvalPayload.evalResolve {
+            if args.contains("obj_00000000000000000000000000000002") {
+                return .string(#"{"vmServiceUri":"ws://127.0.0.1:41002/b=/ws","isolateId":"isolates/202","pinId":"p2"}"#)
+            }
+            if args.contains("obj_ffffffffffffffffffffffffffffffff") {
+                return .error(code: "STALE_REF", message: "missing")
+            }
+            return .string(#"{"vmServiceUri":"ws://127.0.0.1:41002/b=/ws","isolateId":"isolates/202"}"#)
+        }
+        return .string(#"{"released":true}"#)
+    }
+
+    box.channels = [ch1]
+    let single = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), nodes: nil)
+    #expect(single.isolateId == "isolates/101")
+
+    box.channels = [ch1, ch2]
+    do {
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), nodes: nil)
+        Issue.record("Expected ambiguous with two engines")
+    } catch let error as CaptureError {
+        #expect(error.code == .ambiguous)
+        #expect(error.message.contains("isolates/101"))
+        #expect(error.message.contains("isolates/202"))
+    }
+
+    let objFound = try await service.flutterResolve(
+        FlutterEvalResolveParams(target: .object(.init(handle: "obj_00000000000000000000000000000002")), session: 1),
+        nodes: nil
+    )
+    #expect(objFound.isolateId == "isolates/202")
+    #expect(objFound.pinId == "p2")
+
+    let registry = NodeRegistry(continuing: nil)
+    let nativeObj = NSObject()
+    let hostObj = NSObject()
+    let nativeId = registry.idFor(nativeObj)
+    let targetHandle = FakeFlutterEvalTarget(host: hostObj, elementId: 77, channel: ch1)
+    let flutterId = registry.idForVirtual(provider: "flutter", host: hostObj, localKey: "isolates/101:0:77", evalHandle: targetHandle) {
+        targetHandle
+    }
+    let detachedHandle = FakeFlutterEvalTarget(host: hostObj, elementId: 99, channel: ch1)
+    let detachedId = registry.idForVirtual(provider: "flutter", host: hostObj, localKey: "isolates/101:0:99", evalHandle: detachedHandle) {
+        detachedHandle
+    }
+    registry.releaseObservations()
+
+    let nodeRes = try await service.flutterResolve(
+        FlutterEvalResolveParams(target: .node(.init(localId: flutterId)), session: 2, pinTtlMs: 35_000),
+        nodes: registry
+    )
+    #expect(nodeRes.isolateId == "isolates/101")
+    #expect(ch1.received.last?.1 == #"{"target":{"kind":"node","localId":77},"session":2,"pinTtlMs":35000}"#)
+
+    do {
+        _ = try await service.flutterResolve(
+            FlutterEvalResolveParams(target: .node(.init(localId: nativeId)), session: 2),
+            nodes: registry
+        )
+        Issue.record("Expected invalidArgs for native node")
+    } catch let error as CaptureError {
+        #expect(error.code == .invalidArgs)
+    }
+
+    do {
+        _ = try await service.flutterResolve(
+            FlutterEvalResolveParams(target: .node(.init(localId: detachedId)), session: 2),
+            nodes: registry
+        )
+        Issue.record("Expected notHittable from Dart")
+    } catch let error as CaptureError {
+        #expect(error.code == .notHittable)
+    }
+
+    targetHandle.channel = nil
+    do {
+        _ = try await service.flutterResolve(
+            FlutterEvalResolveParams(target: .node(.init(localId: flutterId)), session: 2),
+            nodes: registry
+        )
+        Issue.record("Expected staleRef when engine is no longer current")
+    } catch let error as CaptureError {
+        #expect(error.code == .staleRef)
+    }
+
+    let released = try await service.flutterRelease(EvalReleaseParams(pinId: "p2"))
+    #expect(released == EvalReleaseResult(released: true))
+}
+
+private struct FakeFlutterChannelError: FlutterChannelError {
+    let code: String
+    let message: String?
+}
+
+@Test func flutterChannelReplyClassifiesRawReplies() {
+    #expect(FlutterChannelReply(rawReply: "payload") == .string("payload"))
+    #expect(
+        FlutterChannelReply(rawReply: FakeFlutterChannelError(code: "NOT_FOUND", message: "detached"))
+            == .error(code: "NOT_FOUND", message: "detached")
+    )
+    #expect(
+        FlutterChannelReply(rawReply: FakeFlutterChannelError(code: "INTERNAL", message: nil))
+            == .error(code: "INTERNAL", message: nil)
+    )
+    #expect(FlutterChannelReply(rawReply: nil) == .invalid)
+    #expect(FlutterChannelReply(rawReply: 42) == .invalid)
+    #expect(FlutterChannelReply(rawReply: NSNull()) == .invalid)
+
+    let sentinel = NSObject()
+    #expect(FlutterChannelReply(rawReply: sentinel, notImplementedSentinel: sentinel) == .notImplemented)
+    #expect(FlutterChannelReply(rawReply: NSObject(), notImplementedSentinel: sentinel) == .invalid)
+}
+
+@Test
+@MainActor
+func iosFlutterEvalServiceMapsSendEvalDecodeAndChannelErrors() async throws {
+    let box = ChannelRegistryBox()
+    let service = IosFlutterEvalService { box.channels }
+
+    let malformed = FakeFlutterChannel { method, _ in
+        if method == FlutterEvalPayload.evalResolve {
+            return .string(#"{"vmServiceUri":"ws://127.0.0.1:41001/a=/ws"}"#)
+        }
+        return .string(#"{"released":true,"extra":1}"#)
+    }
+    box.channels = [malformed]
+
+    do {
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), nodes: nil)
+        Issue.record("Expected protocolMismatch on malformed evalResolve payload")
+    } catch let error as CaptureError {
+        #expect(error.code == .protocolMismatch)
+    }
+
+    do {
+        _ = try await service.flutterRelease(EvalReleaseParams(pinId: "p1"))
+        Issue.record("Expected protocolMismatch on malformed evalRelease payload")
+    } catch let error as CaptureError {
+        #expect(error.code == .protocolMismatch)
+    }
+
+    let detached = FakeFlutterChannel { _, _ in
+        .error(code: ErrorCode.notFound.rawValue, message: "Flutter plugin channel is detached")
+    }
+    box.channels = [detached]
+
+    do {
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), nodes: nil)
+        Issue.record("Expected notFound when plugin channel is detached")
+    } catch let error as CaptureError {
+        #expect(error.code == .notFound)
+        #expect(error.message == "Flutter plugin channel is detached")
+    }
+}
 #endif

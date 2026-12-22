@@ -20,12 +20,16 @@ public enum ProtocolMethods {
     public static let runtimeEval = "runtime.eval"
     public static let runtimeResolve = "runtime.resolve"
     public static let runtimeRelease = "runtime.release"
+    public static let runtimeFlutterResolve = "runtime.flutterResolve"
+    public static let runtimeFlutterRelease = "runtime.flutterRelease"
     public static let uiLocate = "ui.locate"
     public static let uiGetTree = "ui.getTree"
     public static let runtimeModule = "runtime"
     public static let runtimeEvalMethod = "eval"
     public static let runtimeResolveMethod = "resolve"
     public static let runtimeReleaseMethod = "release"
+    public static let runtimeFlutterResolveMethod = "flutterResolve"
+    public static let runtimeFlutterReleaseMethod = "flutterRelease"
     public static let uiModule = "ui"
     public static let uiGetTreeMethod = "getTree"
     public static let uiLocateMethod = "locate"
@@ -490,7 +494,20 @@ public struct IosEvalResolveResult: Equatable, Sendable {
     }
 }
 
-public struct IosEvalReleaseParams: Equatable, Sendable {
+public struct FlutterEvalResolveRpcParams: Equatable, Sendable {
+    public let target: EvalTarget
+    public let pinTtlMs: Int?
+
+    public init(
+        target: EvalTarget,
+        pinTtlMs: Int? = nil
+    ) {
+        self.target = target
+        self.pinTtlMs = pinTtlMs
+    }
+}
+
+public struct EvalReleaseParams: Equatable, Sendable {
     public let pinId: String
 
     public init(
@@ -500,13 +517,45 @@ public struct IosEvalReleaseParams: Equatable, Sendable {
     }
 }
 
-public struct IosEvalReleaseResult: Equatable, Sendable {
+public struct EvalReleaseResult: Equatable, Sendable {
     public let released: Bool
 
     public init(
         released: Bool
     ) {
         self.released = released
+    }
+}
+
+public struct FlutterEvalResolveParams: Equatable, Sendable {
+    public let target: EvalTarget
+    public let session: Int
+    public let pinTtlMs: Int?
+
+    public init(
+        target: EvalTarget,
+        session: Int,
+        pinTtlMs: Int? = nil
+    ) {
+        self.target = target
+        self.session = session
+        self.pinTtlMs = pinTtlMs
+    }
+}
+
+public struct FlutterEvalResolveResult: Equatable, Sendable {
+    public let vmServiceUri: String
+    public let isolateId: String
+    public let pinId: String?
+
+    public init(
+        vmServiceUri: String,
+        isolateId: String,
+        pinId: String? = nil
+    ) {
+        self.vmServiceUri = vmServiceUri
+        self.isolateId = isolateId
+        self.pinId = pinId
     }
 }
 
@@ -538,11 +587,14 @@ public struct EvalValueSummary: Equatable, Sendable {
 
 public struct EvalValue: Equatable, Sendable {
     public let value: EvalData
+    public let handles: [String]
 
     public init(
-        value: EvalData
+        value: EvalData,
+        handles: [String]
     ) {
         self.value = value
+        self.handles = handles
     }
 }
 

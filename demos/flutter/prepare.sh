@@ -5,7 +5,7 @@ app="$2"
 src="$(cd "$(dirname "$0")" && pwd)"
 flutter create --overwrite --platforms "$platform" --empty --no-pub --org dev.mobileuse "$app"
 cd "$app"
-cp "$src/main.dart" lib/
+cp "$src/"*.dart lib/
 cp "$src/scenarios.json" .
 sed -i.bak '/^flutter:$/a\
   assets:\

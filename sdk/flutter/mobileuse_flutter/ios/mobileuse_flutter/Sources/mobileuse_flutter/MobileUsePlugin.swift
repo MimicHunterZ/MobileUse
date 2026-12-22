@@ -10,6 +10,40 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
     #if DEBUG && os(iOS) && targetEnvironment(simulator)
     static let pluginKey = "MobileUsePlugin"
 
+    @MainActor
+    private final class WeakPluginBox {
+        weak var value: MobileUsePlugin?
+
+        init(_ value: MobileUsePlugin) {
+            self.value = value
+        }
+    }
+
+    @MainActor
+    private static var activeBoxes: [WeakPluginBox] = []
+    @MainActor
+    private static var registeredBridge = false
+
+    @MainActor
+    static func activePlugins() -> [any FlutterEvalChannel] {
+        activeBoxes.removeAll { $0.value == nil || $0.value?.channel == nil }
+        return activeBoxes.compactMap(\.value)
+    }
+
+    @MainActor
+    private static func registerActive(_ plugin: MobileUsePlugin) {
+        activeBoxes.removeAll { $0.value == nil || $0.value === plugin }
+        activeBoxes.append(WeakPluginBox(plugin))
+    }
+
+    @MainActor
+    private static func unregisterActive(_ id: ObjectIdentifier) {
+        activeBoxes.removeAll { box in
+            guard let value = box.value else { return true }
+            return ObjectIdentifier(value) == id
+        }
+    }
+
     private(set) var channel: FlutterMethodChannel?
     private(set) var ready = false
 
@@ -21,7 +55,12 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
         registrar.addMethodCallDelegate(instance, channel: channel)
         registrar.publish(instance)
         MainActor.assumeIsolated {
-            MobileUseUIKit.registerProvider(FlutterProvider.shared)
+            registerActive(instance)
+            if !registeredBridge {
+                registeredBridge = true
+                MobileUseUIKit.registerProvider(FlutterProvider.shared)
+                MobileUseSDK.registerFlutterEvalService(IosFlutterEvalService { activePlugins() })
+            }
             MobileUseSDK.ensureStarted()
         }
     }
@@ -39,8 +78,39 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
         channel?.setMethodCallHandler(nil)
         channel = nil
         ready = false
+        let id = ObjectIdentifier(self)
+        MainActor.assumeIsolated {
+            Self.unregisterActive(id)
+        }
     }
     #else
     public static func register(with registrar: FlutterPluginRegistrar) {}
     #endif
 }
+
+#if DEBUG && os(iOS) && targetEnvironment(simulator)
+extension FlutterError: FlutterChannelError {}
+
+extension FlutterChannelReply {
+    init(rawReply: Any?) {
+        self.init(rawReply: rawReply, notImplementedSentinel: FlutterMethodNotImplemented as AnyObject)
+    }
+}
+
+extension MobileUsePlugin: FlutterEvalChannel {
+    @MainActor
+    func invoke(
+        _ method: String,
+        arguments: String,
+        completion: @escaping @Sendable (FlutterChannelReply) -> Void
+    ) {
+        guard let channel else {
+            completion(.error(code: ErrorCode.notFound.rawValue, message: "Flutter plugin channel is detached"))
+            return
+        }
+        channel.invokeMethod(method, arguments: arguments) { reply in
+            completion(FlutterChannelReply(rawReply: reply))
+        }
+    }
+}
+#endif

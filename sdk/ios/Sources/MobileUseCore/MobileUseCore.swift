@@ -28,6 +28,24 @@ public protocol UiService: Sendable {
     func locate(_ params: UiLocateParams, registry: NodeRegistry) throws -> UiLocateResult
 }
 
+@MainActor
+public protocol EvalNodeLookup: Sendable {
+    func evalHandle(_ id: Int) throws -> (any WeakEvalHandle)?
+}
+
+extension NodeRegistry: EvalNodeLookup {}
+
+public protocol FlutterEvalService: Sendable {
+    @MainActor
+    func flutterResolve(
+        _ params: FlutterEvalResolveParams,
+        nodes: (any EvalNodeLookup)?
+    ) async throws -> FlutterEvalResolveResult
+
+    @MainActor
+    func flutterRelease(_ params: EvalReleaseParams) async throws -> EvalReleaseResult
+}
+
 public struct CaptureError: Error, Equatable, Sendable {
     public let code: ErrorCode
     public let message: String

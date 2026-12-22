@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import androidx.startup.Initializer
+import io.github.mimichunterz.mobileuse.core.FlutterEvalService
 import io.github.mimichunterz.mobileuse.core.ForegroundTracker
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
@@ -60,8 +61,10 @@ object MobileUseSdk {
         )
         val capture = UiCapture(ctx)
         val uiService = UiModule(capture)
-        val evalService = if (application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-            EvalModule(ctx, capture)
+        val debuggable = application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val evalService = if (debuggable) EvalModule(ctx, capture) else null
+        val flutterEvalService = if (debuggable) {
+            loadServices(FlutterEvalService::class.java).firstOrNull()
         } else null
 
         val transportHandle = MobileUseTransport.start(
@@ -71,6 +74,7 @@ object MobileUseSdk {
             },
             uiService = uiService,
             evalService = evalService,
+            flutterEvalService = flutterEvalService,
         )
 
         appRef = application

@@ -95,6 +95,52 @@ class NodeRegistryTest {
         assertEquals(setOf(2), next.bindings().keys.keys)
     }
 
+    private class WeakHandle(host: Any, val tag: String) : WeakEvalHandle {
+        private val hostRef = WeakReference(host)
+        override val target: Any? get() = hostRef.get()
+        override fun isAlive() = target != null
+    }
+
+    @Test
+    fun virtualEvalHandlesPersistAcrossBindingsUpdateOnRecaptureAndClearOnEviction() {
+        val host = Node("host")
+        val first = NodeRegistry()
+        val initialEval = WeakHandle(host, "v1")
+        val id = first.idForVirtual("flutter", host, "iso:0:42", initialEval) { Handle(host) }
+        assertEquals(1, id)
+
+        val published = first.bindings()
+        val next = NodeRegistry(published)
+        assertSame(initialEval, next.evalHandle(id))
+
+        val refreshedEval = WeakHandle(host, "v2")
+        assertEquals(id, next.idForVirtual("flutter", host, "iso:0:42", refreshedEval) { Handle(host) })
+        assertSame(initialEval, published.evalHandle(id))
+        assertSame(initialEval, NodeRegistry(published).evalHandle(id))
+        val afterRefresh = NodeRegistry(next.bindings())
+        assertSame(refreshedEval, afterRefresh.evalHandle(id))
+
+        afterRefresh.retainVirtualKeys("flutter", host, emptySet())
+        assertEquals(ErrorCode.STALE_REF, assertFailsWith<MobileUseException> { afterRefresh.evalHandle(id) }.code)
+    }
+
+    @Test
+    fun idForVirtualDefaultEvalHandleDefaultsNewToNullAndPreservesExisting() {
+        val host = Node("host")
+        val first = NodeRegistry()
+        val defaultId = first.idForVirtual("flutter", host, "iso:0:1") { Handle(host) }
+        val explicitEval = WeakHandle(host, "explicit")
+        val explicitId = first.idForVirtual("flutter", host, "iso:0:2", explicitEval) { Handle(host) }
+
+        val second = NodeRegistry(first.bindings())
+        assertNull(second.evalHandle(defaultId))
+        assertSame(explicitEval, second.evalHandle(explicitId))
+
+        assertEquals(explicitId, second.idForVirtual("flutter", host, "iso:0:2") { Handle(host) })
+        val third = NodeRegistry(second.bindings())
+        assertSame(explicitEval, third.evalHandle(explicitId))
+    }
+
     @Test
     fun refusesToWrapPositiveIds() {
         val registry = NodeRegistry(NodeBindings(emptyMap(), Int.MAX_VALUE - 1))

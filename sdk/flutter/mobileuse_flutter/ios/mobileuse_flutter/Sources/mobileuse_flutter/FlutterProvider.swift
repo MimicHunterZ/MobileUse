@@ -25,10 +25,47 @@ private final class FlutterAttachment {
     }
 
     var isCurrent: Bool {
-        guard let host, let controller, let engine else { return false }
-        return host.window != nil && host.next === controller && controller.viewIfLoaded === host &&
-            engine.viewController === controller && controller.engine === engine &&
-            engine.isolateId == isolateId && token === MobileUseFlutterMountToken(host, engine)
+        (try? requireMountedEngine()) != nil
+    }
+
+    private func requireMountedEngine() throws -> FlutterEngine {
+        guard let host, let controller, let engine,
+              controller.engine === engine, engine.isolateId == isolateId else {
+            throw CaptureError(.staleRef, "Flutter host or engine is no longer current")
+        }
+        guard host.window != nil, host.next === controller, controller.viewIfLoaded === host,
+              engine.viewController === controller, token === MobileUseFlutterMountToken(host, engine) else {
+            throw CaptureError(.notHittable, "Cannot verify the original Flutter host attachment")
+        }
+        return engine
+    }
+
+    func resolveChannel() throws -> (any FlutterEvalChannel)? {
+        let engine = try requireMountedEngine()
+        return engine.valuePublished(byPlugin: MobileUsePlugin.pluginKey) as? MobileUsePlugin
+    }
+}
+
+@MainActor
+private final class FlutterEvalHandle: FlutterEvalTarget {
+    private let attachment: FlutterAttachment
+    let elementId: Int
+
+    init(attachment: FlutterAttachment, elementId: Int) {
+        self.attachment = attachment
+        self.elementId = elementId
+    }
+
+    var isAlive: Bool {
+        attachment.isCurrent
+    }
+
+    var target: AnyObject? {
+        attachment.host
+    }
+
+    func resolveChannel() throws -> (any FlutterEvalChannel)? {
+        try attachment.resolveChannel()
     }
 }
 
@@ -97,13 +134,14 @@ final class FlutterProvider: NodeProvider {
         let includeHidden = ctx.includeHidden
         ctx.deferReply({ complete in
             channel.invokeMethod(FlutterSnapshotPayload.method, arguments: FlutterSnapshotPayload.arguments) { reply in
-                if let payload = reply as? String {
+                switch FlutterChannelReply(rawReply: reply) {
+                case .string(let payload):
                     complete(.success(payload))
-                } else if let error = reply as? FlutterError {
-                    complete(.failure(CaptureError(.internal, "Flutter \(error.code): \(error.message ?? "")")))
-                } else if reply is NSObject && (reply as AnyObject) === (FlutterMethodNotImplemented as AnyObject) {
+                case .error(let code, let message):
+                    complete(.failure(CaptureError(.internal, "Flutter \(code): \(message ?? "")")))
+                case .notImplemented:
                     complete(.failure(CaptureError(.notFound, "Flutter snapshot channel unavailable")))
-                } else {
+                case .invalid:
                     complete(.failure(CaptureError(.internal, "Invalid Flutter snapshot")))
                 }
             }
@@ -120,10 +158,12 @@ final class FlutterProvider: NodeProvider {
             var registerStack = Array(roots.reversed())
             while let node = registerStack.popLast() {
                 try Task.checkCancellation()
+                let elementId = snapshot.elementIds[node.id - 1]
                 let assigned = ctx.registry.idForVirtual(
                     provider: self.id,
                     host: host,
-                    localKey: snapshot.elementKeys[node.id - 1]
+                    localKey: snapshot.elementKeys[node.id - 1],
+                    evalHandle: FlutterEvalHandle(attachment: attachment, elementId: elementId)
                 ) {
                     FlutterNodeHandle(attachment: attachment, sources: snapshot.sources, id: node.id)
                 }

@@ -16,23 +16,39 @@ class EvalEncoderTest {
     fun encodesScalarsSafeAndUnsafeNumbersAndNonFiniteFloats() {
         val encoder = EvalEncoder(SessionObjects()) {}
 
-        assertEquals(EvalValue(EvalData.Null), encoder.encodeValue(null))
-        assertEquals(EvalValue(EvalData.Null), encoder.encodeValue(Unit))
-        assertEquals(EvalValue(EvalData.Bool(true)), encoder.encodeValue(true))
-        assertEquals(EvalValue(EvalData.String("A")), encoder.encodeValue('A'))
-        assertEquals(EvalValue(EvalData.String("hello")), encoder.encodeValue(StringBuilder("hello")))
-        assertEquals(EvalValue(EvalData.Int(7L)), encoder.encodeValue(7.toByte()))
-        assertEquals(EvalValue(EvalData.Int(-12L)), encoder.encodeValue((-12).toShort()))
-        assertEquals(EvalValue(EvalData.Int(42L)), encoder.encodeValue(42))
-        assertEquals(EvalValue(EvalData.Int(9_007_199_254_740_991L)), encoder.encodeValue(9_007_199_254_740_991L))
-        assertEquals(EvalValue(EvalData.Int(-9_007_199_254_740_991L)), encoder.encodeValue(-9_007_199_254_740_991L))
-        assertEquals(EvalValue(EvalData.String("9007199254740992")), encoder.encodeValue(9_007_199_254_740_992L))
-        assertEquals(EvalValue(EvalData.String("-9007199254740992")), encoder.encodeValue(-9_007_199_254_740_992L))
-        assertEquals(EvalValue(EvalData.Double(1.5)), encoder.encodeValue(1.5f))
-        assertEquals(EvalValue(EvalData.Double(3.25)), encoder.encodeValue(3.25))
-        assertEquals(EvalValue(EvalData.String("NaN")), encoder.encodeValue(Double.NaN))
-        assertEquals(EvalValue(EvalData.String("Infinity")), encoder.encodeValue(Double.POSITIVE_INFINITY))
-        assertEquals(EvalValue(EvalData.String("-Infinity")), encoder.encodeValue(Float.NEGATIVE_INFINITY))
+        assertEquals(EvalValue(EvalData.Null, emptyList()), encoder.encodeValue(null))
+        assertEquals(EvalValue(EvalData.Null, emptyList()), encoder.encodeValue(Unit))
+        assertEquals(EvalValue(EvalData.Bool(true), emptyList()), encoder.encodeValue(true))
+        assertEquals(EvalValue(EvalData.String("A"), emptyList()), encoder.encodeValue('A'))
+        assertEquals(EvalValue(EvalData.String("hello"), emptyList()), encoder.encodeValue(StringBuilder("hello")))
+        assertEquals(EvalValue(EvalData.Int(7L), emptyList()), encoder.encodeValue(7.toByte()))
+        assertEquals(EvalValue(EvalData.Int(-12L), emptyList()), encoder.encodeValue((-12).toShort()))
+        assertEquals(EvalValue(EvalData.Int(42L), emptyList()), encoder.encodeValue(42))
+        assertEquals(EvalValue(EvalData.Int(9_007_199_254_740_991L), emptyList()), encoder.encodeValue(9_007_199_254_740_991L))
+        assertEquals(EvalValue(EvalData.Int(-9_007_199_254_740_991L), emptyList()), encoder.encodeValue(-9_007_199_254_740_991L))
+        assertEquals(EvalValue(EvalData.String("9007199254740992"), emptyList()), encoder.encodeValue(9_007_199_254_740_992L))
+        assertEquals(EvalValue(EvalData.String("-9007199254740992"), emptyList()), encoder.encodeValue(-9_007_199_254_740_992L))
+        assertEquals(EvalValue(EvalData.Double(1.5), emptyList()), encoder.encodeValue(1.5f))
+        assertEquals(EvalValue(EvalData.Double(3.25), emptyList()), encoder.encodeValue(3.25))
+        assertEquals(EvalValue(EvalData.String("NaN"), emptyList()), encoder.encodeValue(Double.NaN))
+        assertEquals(EvalValue(EvalData.String("Infinity"), emptyList()), encoder.encodeValue(Double.POSITIVE_INFINITY))
+        assertEquals(EvalValue(EvalData.String("-Infinity"), emptyList()), encoder.encodeValue(Float.NEGATIVE_INFINITY))
+    }
+
+    @Test
+    fun reportsOnlyDistinctHandlesWrittenForThisValueIncludingReusedObjects() {
+        val objects = SessionObjects()
+        val encoder = EvalEncoder(objects) {}
+        val reused = SampleObject()
+        val other = SampleObject()
+        val reusedId = objects.handle(reused)
+        val otherId = objects.handle(other)
+        val businessData = mapOf("handle" to otherId, "type" to "BusinessData")
+
+        assertEquals(listOf(otherId), encoder.encodeValue(other).handles)
+        val result = encoder.encodeValue(listOf(reused, mapOf("nested" to reused), businessData))
+        assertEquals(listOf(reusedId), result.handles)
+        assertEquals(emptyList(), encoder.encodeValue(businessData).handles)
     }
 
     @Test
@@ -54,6 +70,7 @@ class EvalEncoderTest {
         val cycleArr = assertIs<EvalData.Array>(encodedCycle.value)
         assertEquals(EvalData.String("head"), cycleArr.items[0])
         val cycleHandle = assertIs<EvalData.Handle>(cycleArr.items[1])
+        assertEquals(listOf(cycleHandle.value.handle), encodedCycle.handles)
         assertEquals(EvalHandle(objects.handle(cyclic), ArrayList::class.java.name), cycleHandle.value)
 
         val stringMap = linkedMapOf<String, Any?>("a" to 1, "b" to intArrayOf(2, 3), "c" to obj)

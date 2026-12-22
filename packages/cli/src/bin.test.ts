@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, constants, openSync, unlinkSync } from "node:fs";
+import { closeSync, constants, openSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,6 +95,11 @@ it("rejects ambiguous eval source and target arguments before sending", async ()
     ["--file", ""],
     ["--thread", "ui", "app"],
     ["app", "--thread", "worker", "--thread", "main"],
+    ["--runtime", "jvm", "app"],
+    ["app", "--runtime", "native", "--runtime", "flutter"],
+    ["--library", "", "app"],
+    ["--library", "   ", "app"],
+    ["app", "--library", "a.dart", "--library", "b.dart"],
     ["app", "--build", "a"],
     ["app", "--force"],
   ]) {
@@ -106,6 +111,82 @@ it("rejects ambiguous eval source and target arguments before sending", async ()
     });
   }
   expect(requests).toHaveLength(0);
+});
+
+it("forwards eval runtime, source file path, and omits unspecified thread", async () => {
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO ? hello : { thread: "main", value: 3 },
+  );
+  const inline = await runCli(["eval", "1 + 2"], { paths, env: {} });
+  expect(inline.exitCode).toBe(0);
+  expect(requests[1]?.params).toEqual({
+    code: "1 + 2",
+    deadlineMs: expect.any(Number),
+  });
+  expect(JSON.parse(inline.stdout)).toMatchObject({
+    ok: true,
+    command: "eval",
+    data: { thread: "main", value: 3 },
+  });
+
+  const dartFile = join(tmpdir(), `muse-cli-${randomUUID().slice(0, 8)}.dart`);
+  writeFileSync(dartFile, "1 + 2\n");
+  onTestFinished(() => unlinkSync(dartFile));
+
+  const fromFile = await runCli(
+    ["eval", "--runtime", "flutter", "--library", "eval_repo.dart", "--file", dartFile],
+    {
+      paths,
+      env: {},
+    },
+  );
+  expect(fromFile.exitCode).toBe(0);
+  expect(requests[3]?.params).toEqual({
+    runtime: "flutter",
+    library: "eval_repo.dart",
+    file: dartFile,
+    code: "1 + 2\n",
+    deadlineMs: expect.any(Number),
+  });
+});
+
+it("validates allowed and disallowed --runtime and --thread eval flags", async () => {
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO
+      ? hello
+      : {
+          thread: (req.params as { thread?: "main" | "worker" } | undefined)?.thread ?? "main",
+          value: 1,
+        },
+  );
+
+  for (const [args, expected] of [
+    [["--runtime", "native", "--thread", "main", "1"], { runtime: "native", thread: "main" }],
+    [["--runtime", "flutter", "--thread", "worker", "1"], { runtime: "flutter", thread: "worker" }],
+  ] as const) {
+    const result = await runCli(["eval", ...args], { paths, env: {} });
+    expect(result.exitCode).toBe(0);
+    expect(requests.at(-1)?.params).toMatchObject(expected);
+  }
+
+  const sentCount = requests.length;
+  for (const [args, expectedMessage] of [
+    [["--runtime", "dart", "1"], "Expected --runtime native|flutter"],
+    [["--runtime", "FLUTTER", "1"], "Expected --runtime native|flutter"],
+    [["--runtime", "", "1"], "Invalid eval option --runtime"],
+    [["--thread", "background", "1"], "Expected --thread main|worker"],
+    [["--thread", "MAIN", "1"], "Expected --thread main|worker"],
+    [["--thread", "", "1"], "Invalid eval option --thread"],
+  ] as const) {
+    const result = await runCli(["eval", ...args], { paths, env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: "INVALID_ARGS",
+      message: expectedMessage,
+      data: { execution: "not_started" },
+    });
+  }
+  expect(requests).toHaveLength(sentCount);
 });
 
 it.each(["tap", "longpress"])(

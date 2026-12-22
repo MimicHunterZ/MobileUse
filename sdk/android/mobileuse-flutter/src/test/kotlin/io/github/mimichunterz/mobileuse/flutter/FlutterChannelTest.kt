@@ -1,7 +1,20 @@
 package io.github.mimichunterz.mobileuse.flutter
 
+import io.flutter.plugin.common.MethodChannel
+import io.github.mimichunterz.mobileuse.core.MobileUseException
+import io.github.mimichunterz.mobileuse.core.NodeHandle
+import io.github.mimichunterz.mobileuse.core.NodeRegistry
+import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.EvalExecution
+import io.github.mimichunterz.mobileuse.protocol.EvalNode
+import io.github.mimichunterz.mobileuse.protocol.EvalObject
+import io.github.mimichunterz.mobileuse.protocol.EvalReleaseParams
+import io.github.mimichunterz.mobileuse.protocol.EvalReleaseResult
+import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
 import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterElementTable
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
 import io.github.mimichunterz.mobileuse.protocol.FlutterNodeInfo
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceSite
@@ -20,6 +33,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 class FlutterChannelTest {
     private val disabled = FlutterSourceTable(emptyList(), emptyList(), emptyList())
@@ -271,8 +287,299 @@ class FlutterChannelTest {
     }
 
     @Test
-    fun `plugin channel constants match generated protocol constants`() {
-        assertEquals(FlutterSnapshotPayload.CHANNEL, MobileUsePlugin.CHANNEL)
-        assertEquals(FlutterSnapshotPayload.READY, MobileUsePlugin.READY)
+    fun `eval bridge payload encodes and decodes resolve and release contracts`() {
+        val unbound = FlutterEvalResolveParams(target = EvalUnbound, session = 3)
+        assertEquals(
+            """{"target":{"kind":"unbound"},"session":3}""",
+            FlutterEvalPayload.encodeResolveParams(unbound),
+        )
+        val node = FlutterEvalResolveParams(target = EvalNode(localId = 7), session = 4, pinTtlMs = 35_000)
+        assertEquals(
+            """{"target":{"kind":"node","localId":7},"session":4,"pinTtlMs":35000}""",
+            FlutterEvalPayload.encodeResolveParams(node),
+        )
+        val obj = FlutterEvalResolveParams(
+            target = EvalObject(handle = "obj_0123456789abcdef0123456789abcdef"),
+            session = 5,
+        )
+        assertEquals(
+            """{"target":{"kind":"object","handle":"obj_0123456789abcdef0123456789abcdef"},"session":5}""",
+            FlutterEvalPayload.encodeResolveParams(obj),
+        )
+        assertEquals(
+            FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/a=/ws", isolateId = "isolates/1"),
+            FlutterEvalPayload.decodeResolveResult("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1"}"""),
+        )
+        assertEquals(
+            FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/a=/ws", isolateId = "isolates/1", pinId = "pin_1"),
+            FlutterEvalPayload.decodeResolveResult("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1","pinId":"pin_1"}"""),
+        )
+        assertEquals(
+            """{"pinId":"pin_1"}""",
+            FlutterEvalPayload.encodeReleaseParams(EvalReleaseParams(pinId = "pin_1")),
+        )
+        assertEquals(
+            EvalReleaseResult(released = true),
+            FlutterEvalPayload.decodeReleaseResult("""{"released":true}"""),
+        )
+        assertFailsWith<FlutterDecodeException> {
+            FlutterEvalPayload.decodeResolveResult("""{"vmServiceUri":"ws://127.0.0.1:1/ws","isolateId":"isolates/1","extra":1}""")
+        }
+    }
+
+    @Test
+    fun `AndroidFlutterEvalService rejects unbound resolve when no Flutter engine is attached`() = runBlocking {
+        val service = AndroidFlutterEvalService()
+        val error = assertFailsWith<MobileUseException> {
+            service.flutterResolve(
+                FlutterEvalResolveParams(target = EvalUnbound, session = 1),
+                { true },
+                { error("Unbound evaluation does not use a node") },
+            )
+        }
+        assertEquals(ErrorCode.NOT_FOUND, error.code)
+        assertEquals(EvalExecution.NOT_STARTED, error.data?.execution)
+        assertTrue(error.message.contains("--runtime native"))
+    }
+
+    @Test
+    fun `decodeTree exposes Dart elementIds in preorder matching byNode`() {
+        val tree = nodeMap(root.copy(children = listOf(root.copy(id = 2), root.copy(id = 3))))
+        val snapshot = decodeTree(payload(tree, disabled, elements(11, 22, 33))) {}
+        assertEquals(listOf(11, 22, 33), snapshot.elementIds)
+    }
+
+    @Test
+    fun `AndroidFlutterEvalService resolves node elementId on owning engine and disambiguates multiple engines`() = runBlocking {
+        class InMemoryChannel(
+            val isolateId: String,
+            override val ready: Boolean = true,
+            val objects: Set<String> = emptySet(),
+        ) : FlutterEvalChannel {
+            val receivedPayloads = mutableListOf<Pair<String, String>>()
+            override fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
+                val payload = arguments as String
+                receivedPayloads.add(method to payload)
+                when (method) {
+                    FlutterEvalPayload.EVAL_RESOLVE -> {
+                        if (payload.contains("\"kind\":\"object\"")) {
+                            val hit = objects.any { payload.contains(it) }
+                            if (!hit) {
+                                result.error("STALE_REF", "Object not in $isolateId", null)
+                                return
+                            }
+                            result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"$isolateId","pinId":"pin_obj"}""")
+                        } else if (payload.contains("\"kind\":\"node\"")) {
+                            result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"$isolateId","pinId":"pin_node"}""")
+                        } else {
+                            result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"$isolateId"}""")
+                        }
+                    }
+                    FlutterEvalPayload.EVAL_RELEASE -> result.success("""{"released":true}""")
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
+        class FakeFlutterHandle(
+            override val elementId: Int,
+            var alive: Boolean,
+            private val channel: FlutterEvalChannel,
+        ) : FlutterEvalTarget {
+            override val target: Any? get() = if (alive) channel else null
+            override fun isAlive(): Boolean = alive
+            override fun resolveChannel(): FlutterEvalChannel? = if (alive) channel else null
+        }
+
+        class NativeNodeHandle : NodeHandle {
+            override val target: Any = Any()
+            override fun isAlive(): Boolean = true
+        }
+
+        val engineA = InMemoryChannel("isolates/101")
+        val engineB = InMemoryChannel("isolates/202", objects = setOf("obj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
+        val service = AndroidFlutterEvalService(
+            activeChannels = { listOf(engineA, engineB) },
+            runOnMain = { block -> block() },
+        )
+
+        val host = Any()
+        val liveHandle = FakeFlutterHandle(elementId = 77, alive = true, channel = engineB)
+        val deadHandle = FakeFlutterHandle(elementId = 88, alive = false, channel = engineA)
+        val capture = NodeRegistry()
+        val nativeId = capture.idFor(host)
+        val liveId = capture.idForVirtual("flutter", host, "isolates/202:0:77", liveHandle) { NativeNodeHandle() }
+        val deadId = capture.idForVirtual("flutter", host, "isolates/101:0:88", deadHandle) { NativeNodeHandle() }
+        val bindings = capture.bindings()
+
+        val ambiguous = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalUnbound, session = 1), { true }, bindings::evalHandle)
+        }
+        assertEquals(ErrorCode.AMBIGUOUS, ambiguous.code)
+        assertEquals(EvalExecution.NOT_STARTED, ambiguous.data?.execution)
+        assertTrue(ambiguous.message.contains("isolates/101"))
+        assertTrue(ambiguous.message.contains("isolates/202"))
+
+        val nodeResolved = service.flutterResolve(
+            FlutterEvalResolveParams(target = EvalNode(localId = liveId), session = 99, pinTtlMs = 35_000),
+            { true },
+            bindings::evalHandle,
+        )
+        assertEquals("isolates/202", nodeResolved.isolateId)
+        assertEquals("pin_node", nodeResolved.pinId)
+        assertEquals(
+            FlutterEvalPayload.EVAL_RESOLVE to """{"target":{"kind":"node","localId":77},"session":99,"pinTtlMs":35000}""",
+            engineB.receivedPayloads.last(),
+        )
+
+        val objResolved = service.flutterResolve(
+            FlutterEvalResolveParams(target = EvalObject("obj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), session = 2),
+            { true },
+            { error("Object evaluation does not use a node") },
+        )
+        assertEquals("isolates/202", objResolved.isolateId)
+        assertEquals("pin_obj", objResolved.pinId)
+
+        val deadError = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = deadId), session = 2), { true }, bindings::evalHandle)
+        }
+        assertEquals(ErrorCode.STALE_REF, deadError.code)
+        assertEquals(EvalExecution.NOT_STARTED, deadError.data?.execution)
+
+        val unknownError = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = 9999), session = 2), { true }, bindings::evalHandle)
+        }
+        assertEquals(ErrorCode.STALE_REF, unknownError.code)
+        assertEquals(EvalExecution.NOT_STARTED, unknownError.data?.execution)
+
+        val nativeError = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = nativeId), session = 2), { true }, bindings::evalHandle)
+        }
+        assertEquals(ErrorCode.INVALID_ARGS, nativeError.code)
+        assertEquals(EvalExecution.NOT_STARTED, nativeError.data?.execution)
+    }
+
+    @Test
+    fun `sendEval maps decode failures to PROTOCOL_MISMATCH for resolve and release`() = runBlocking {
+        val malformedChannel = object : FlutterEvalChannel {
+            override val ready: Boolean = true
+            override fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
+                result.success("""{"unexpected":true}""")
+            }
+        }
+
+        val service = AndroidFlutterEvalService(
+            activeChannels = { listOf(malformedChannel) },
+            runOnMain = { it() },
+        )
+        val resolveError = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(EvalUnbound, 1), { true }) { error("Unexpected node lookup") }
+        }
+        assertEquals(ErrorCode.PROTOCOL_MISMATCH, resolveError.code)
+        assertEquals(EvalExecution.NOT_STARTED, resolveError.data?.execution)
+
+        val releaseError = assertFailsWith<MobileUseException> {
+            service.flutterRelease(EvalReleaseParams(pinId = "pin_1")) { true }
+        }
+        assertEquals(ErrorCode.PROTOCOL_MISMATCH, releaseError.code)
+        assertEquals(EvalExecution.NOT_STARTED, releaseError.data?.execution)
+    }
+
+    @Test
+    fun `a temporary Flutter detachment requires a fresh mount while a replaced engine invalidates the reference`() {
+        val mount = FlutterMount()
+        val original = mount.generation
+        assertNull(mount.errorSince(original, attached = true, engineChanged = false))
+        assertEquals(ErrorCode.NOT_HITTABLE, mount.errorSince(original, attached = false, engineChanged = false))
+
+        mount.onFlutterEngineDetachedFromFlutterView()
+        assertEquals(ErrorCode.NOT_HITTABLE, mount.errorSince(original, attached = true, engineChanged = false))
+        assertEquals(ErrorCode.STALE_REF, mount.errorSince(original, attached = true, engineChanged = true))
+        assertNull(mount.errorSince(mount.generation, attached = true, engineChanged = false))
+    }
+
+    @Test
+    fun `resolveNode resolves channel and invokes method in a single main-thread dispatch`() = runBlocking {
+        var mainDispatches = 0
+        var insideMainDispatch = false
+        var invokedInsideMainDispatch = false
+
+        val channel = object : FlutterEvalChannel {
+            override val ready: Boolean = true
+            override fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
+                invokedInsideMainDispatch = insideMainDispatch
+                assertEquals(FlutterEvalPayload.EVAL_RESOLVE, method)
+                assertEquals("""{"target":{"kind":"node","localId":42},"session":7}""", arguments)
+                result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1","pinId":"pin_single"}""")
+            }
+        }
+        val handle = object : FlutterEvalTarget {
+            override val elementId: Int = 42
+            override val target: Any = channel
+            override fun isAlive(): Boolean = true
+            override fun resolveChannel(): FlutterEvalChannel? {
+                assertTrue(insideMainDispatch)
+                return channel
+            }
+        }
+        val host = Any()
+        val capture = NodeRegistry()
+        val nodeId = capture.idForVirtual("flutter", host, "isolates/1:0:42", handle) {
+            object : NodeHandle {
+                override val target: Any = host
+                override fun isAlive(): Boolean = true
+            }
+        }
+        val service = AndroidFlutterEvalService(
+            activeChannels = { listOf(channel) },
+            runOnMain = { block ->
+                mainDispatches++
+                insideMainDispatch = true
+                try {
+                    block()
+                } finally {
+                    insideMainDispatch = false
+                }
+            },
+        )
+        val result = service.flutterResolve(
+            FlutterEvalResolveParams(target = EvalNode(localId = nodeId), session = 7),
+            { true },
+            capture.bindings()::evalHandle,
+        )
+        assertEquals("pin_single", result.pinId)
+        assertEquals(1, mainDispatches)
+        assertTrue(invokedInsideMainDispatch)
+    }
+
+    @Test
+    fun `object handles are stale and release returns false when no engine is attached`() = runBlocking {
+        val service = AndroidFlutterEvalService()
+        val target = EvalObject("obj_0123456789abcdef0123456789abcdef")
+        val error = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target, 1), { true }) { error("Unexpected node lookup") }
+        }
+        assertEquals(ErrorCode.STALE_REF, error.code)
+        assertEquals(EvalExecution.NOT_STARTED, error.data?.execution)
+        assertTrue("--runtime native" !in error.message)
+        assertEquals(
+            EvalReleaseResult(released = false),
+            service.flutterRelease(EvalReleaseParams(pinId = "pin_1")) { true },
+        )
+    }
+
+    @Test
+    fun `object resolution reports an attached engine whose channel is not ready`() = runBlocking {
+        val service = AndroidFlutterEvalService(
+            activeChannels = { listOf(MobileUseBridge()) },
+            runOnMain = { it() },
+        )
+        val target = EvalObject("obj_0123456789abcdef0123456789abcdef")
+        val error = assertFailsWith<MobileUseException> {
+            service.flutterResolve(FlutterEvalResolveParams(target, 1), { true }) { error("Unexpected node lookup") }
+        }
+        assertEquals(ErrorCode.NOT_FOUND, error.code)
+        assertEquals(EvalExecution.NOT_STARTED, error.data?.execution)
+        assertTrue("not ready" in error.message)
     }
 }

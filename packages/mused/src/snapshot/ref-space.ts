@@ -16,6 +16,7 @@ export type GlobalRef = number & { readonly [globalRefs]: true };
 interface SessionRefs {
   readonly local: Map<number, GlobalRef>;
   readonly global: Map<GlobalRef, number>;
+  readonly flutter: Set<GlobalRef>;
 }
 
 const maxId = UiLocateParamsSchema.properties.localId.maximum as number;
@@ -48,9 +49,14 @@ export class RefSpace {
     });
   }
 
+  public isFlutter(owner: object, ref: number): boolean {
+    return this.sessions.get(owner)?.flutter.has(ref as GlobalRef) ?? false;
+  }
+
   public freeze(owner: object, raw: LocalTree, targetIds: number[]) {
     const session = this.sessions.get(owner);
     const additions = new Map<number, GlobalRef>();
+    const flutterAdditions = new Set<GlobalRef>();
     const numbered = new Set<number>();
     const register = (id: number) => {
       if (numbered.has(id) && targetIds.includes(id))
@@ -79,7 +85,11 @@ export class RefSpace {
       return ref;
     };
     const mapNode = (node: RawNode): RawNode => {
-      const out: RawNode = { ...node, id: register(node.id) };
+      const globalId = register(node.id);
+      if (node.flutter !== undefined || node.origin === "flutter") {
+        flutterAdditions.add(globalId);
+      }
+      const out: RawNode = { ...node, id: globalId };
       if (node.visibility?.kind === "blocked") {
         out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
@@ -121,9 +131,11 @@ export class RefSpace {
         const bindings = session ?? {
           local: new Map<number, GlobalRef>(),
           global: new Map<GlobalRef, number>(),
+          flutter: new Set<GlobalRef>(),
         };
         for (const [local, ref] of additions) bindings.local.set(local, ref);
         for (const local of numbered) bindings.global.set(toGlobal(local), local);
+        for (const ref of flutterAdditions) bindings.flutter.add(ref);
         this.sessions.set(owner, bindings);
         this.nextRef = next;
       },

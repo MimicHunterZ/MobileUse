@@ -6,7 +6,7 @@ import MobileUseProtocol
 @testable import MobileUseTransport
 import Testing
 
-struct SimulatorTestClient {
+struct SimulatorTestClient: Sendable {
     let fd: Int32
 
     init(port: UInt16) throws {
@@ -43,23 +43,38 @@ struct SimulatorTestClient {
         try send(Self.frame(message))
     }
 
-    func receive(_ count: Int) throws -> Data {
+    private func receiveSync(_ count: Int) throws -> Data {
         var data = Data(count: count)
         let size = data.withUnsafeMutableBytes { recv(fd, $0.baseAddress, count, MSG_WAITALL) }
         try #require(size == count)
         return data
     }
 
-    func readMessage() throws -> RpcMessage {
-        let size = try receive(4).reduce(0) { ($0 << 8) | Int($1) }
-        try #require(size > 0 && size <= ProtocolConstants.maxFrameBytes)
-        return try GeneratedWireCodec.decodeMessage(receive(size))
+    func readMessage() async throws -> RpcMessage {
+        // Offload blocking recv so concurrent Swift Testing tasks never starve the cooperative thread pool.
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let size = try self.receiveSync(4).reduce(0) { ($0 << 8) | Int($1) }
+                    try #require(size > 0 && size <= ProtocolConstants.maxFrameBytes)
+                    let message = try GeneratedWireCodec.decodeMessage(self.receiveSync(size))
+                    continuation.resume(returning: message)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
-    func expectDisconnect() {
-        var byte: UInt8 = 0
-        let length = recv(fd, &byte, 1, 0)
-        #expect(length == 0 || (length == -1 && errno == ECONNRESET))
+    func expectDisconnect() async {
+        let (length, code): (Int, Int32) = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var byte: UInt8 = 0
+                let length = recv(self.fd, &byte, 1, 0)
+                continuation.resume(returning: (length, errno))
+            }
+        }
+        #expect(length == 0 || (length == -1 && code == ECONNRESET))
     }
 
     static func frame(_ json: String) -> Data {

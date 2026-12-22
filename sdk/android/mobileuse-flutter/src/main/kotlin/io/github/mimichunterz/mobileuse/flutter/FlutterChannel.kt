@@ -4,19 +4,26 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.EvalErrorData
+import io.github.mimichunterz.mobileuse.protocol.EvalExecution
 import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
 import io.github.mimichunterz.mobileuse.protocol.FlutterSourceTable
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
-import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
 import io.github.mimichunterz.mobileuse.protocol.RawNode
+import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+
+internal val FlutterEngine.mobileUseBridge: MobileUseBridge?
+    get() = (plugins.get(MobileUsePlugin::class.java) as? MobileUsePlugin)?.bridge
 
 internal fun sendTreeRequest(
     engine: FlutterEngine,
     onResult: (Result<String>) -> Unit,
 ) {
-    val plugin = engine.plugins.get(MobileUsePlugin::class.java) as? MobileUsePlugin
-    if (plugin != null && !plugin.ready) {
+    if (engine.mobileUseBridge?.ready == false) {
         throw MobileUseException(ErrorCode.NOT_FOUND, "Flutter snapshot channel not ready")
     }
     val channel = MethodChannel(engine.dartExecutor.binaryMessenger, FlutterSnapshotPayload.CHANNEL)
@@ -32,6 +39,62 @@ internal fun sendTreeRequest(
 
         override fun notImplemented() = error("missing", "Flutter snapshot channel unavailable", null)
     })
+}
+
+internal interface FlutterEvalChannel {
+    val ready: Boolean
+    fun invoke(method: String, arguments: Any?, result: MethodChannel.Result)
+}
+
+internal fun mapFlutterChannelError(code: String, message: String?): MobileUseException {
+    val parsed = ErrorCode.entries.firstOrNull { it.wireValue == code } ?: ErrorCode.INTERNAL
+    val text = message?.takeIf { it.isNotEmpty() } ?: "Flutter channel error: $code"
+    val data = if (parsed == ErrorCode.EVAL_FAILED) {
+        EvalErrorData(execution = EvalExecution.FAILED)
+    } else {
+        EvalErrorData(execution = EvalExecution.NOT_STARTED)
+    }
+    return MobileUseException(parsed, text, data)
+}
+
+internal fun evalNotStarted(code: ErrorCode, message: String): MobileUseException =
+    MobileUseException(code, message, EvalErrorData(execution = EvalExecution.NOT_STARTED))
+
+internal suspend fun invokeEvalMethod(
+    channel: FlutterEvalChannel,
+    method: String,
+    payload: String,
+): String {
+    if (!channel.ready) {
+        throw evalNotStarted(ErrorCode.NOT_FOUND, "Flutter bridge channel is not ready yet")
+    }
+    return suspendCancellableCoroutine { cont ->
+        val callback = object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                if (!cont.isActive) return
+                if (result is String) {
+                    cont.resume(result)
+                } else {
+                    cont.resumeWithException(
+                        evalNotStarted(ErrorCode.PROTOCOL_MISMATCH, "Invalid Flutter $method payload"),
+                    )
+                }
+            }
+
+            override fun error(code: String, message: String?, details: Any?) {
+                if (!cont.isActive) return
+                cont.resumeWithException(mapFlutterChannelError(code, message))
+            }
+
+            override fun notImplemented() {
+                if (!cont.isActive) return
+                cont.resumeWithException(
+                    evalNotStarted(ErrorCode.UNSUPPORTED, "Flutter $method channel is unavailable"),
+                )
+            }
+        }
+        channel.invoke(method, payload, callback)
+    }
 }
 
 internal class FlutterSources(
@@ -100,6 +163,7 @@ internal data class FlutterSnapshot(
     val roots: List<RawNode>,
     val sources: FlutterSources,
     val isolateId: String,
+    val elementIds: List<Int>,
     val elementKeys: List<String>,
     val liveKeys: Set<String>,
 )
@@ -122,5 +186,5 @@ internal fun decodeTree(json: String, checkActive: () -> Unit): FlutterSnapshot 
     val keys = elements.byNode.map(::register)
     elements.retained.forEach(::register)
     val sources = FlutterSources(table, roots, keys.size, checkActive)
-    return FlutterSnapshot(roots, sources, elements.isolateId, keys, liveKeys)
+    return FlutterSnapshot(roots, sources, elements.isolateId, elements.byNode, keys, liveKeys)
 }

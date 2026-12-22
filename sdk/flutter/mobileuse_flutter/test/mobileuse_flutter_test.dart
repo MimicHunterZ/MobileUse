@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobileuse_flutter/mobileuse_flutter.dart';
+import 'package:mobileuse_flutter/src/eval_bridge.dart';
+import 'package:mobileuse_flutter/src/generated_protocol.dart' as wire;
 
 const _channelName = 'io.github.mimichunterz.mobileuse/tree';
 const _codec = StandardMethodCodec();
@@ -528,7 +531,6 @@ void main() {
         expect(nested, hasLength(1));
         expect(flat.length, greaterThan(1));
 
-        // Verify required RawNode fields on nested tree and collect preorder IDs.
         final preorder = <Map<String, dynamic>>[];
         final parents = <int, int>{};
         _walkNested(nested, (node) {
@@ -593,7 +595,6 @@ void main() {
           }
         }
 
-        // Verify widget semantics, text/value/hint, and visibility in both modes.
         for (final mode in [
           (nodes: nested, flat: false),
           (nodes: flat, flat: true),
@@ -675,7 +676,6 @@ void main() {
           );
         }
 
-        // Verify usePoints coordinate scaling vs devicePixelRatio (2.0).
         final pxBounds =
             _findByTestId(nested, 'enabled_btn', flat: false)['bounds']
                 as Map<String, dynamic>;
@@ -687,7 +687,6 @@ void main() {
           expect(pxBounds[key], ptBounds[key] * dpr);
         }
 
-        // Verify focused state updates when tapping the editable TextField.
         await tester.tap(find.byKey(const ValueKey<String>('editable_field')));
         await tester.pump();
         final focusedSnapshot = await _snapshot(
@@ -706,4 +705,705 @@ void main() {
       }
     },
   );
+
+  testWidgets('handles evalResolve and evalRelease over the method channel', (
+    tester,
+  ) async {
+    final resolveReply = await tester.runAsync(
+      () => _sendPlatformMethodCall(
+        tester,
+        'evalResolve',
+        jsonEncode({
+          'target': {'kind': 'unbound'},
+          'session': 1,
+        }),
+      ),
+    );
+    expect(resolveReply, isNotNull);
+    try {
+      final resolvedPayload = _codec.decodeEnvelope(resolveReply!) as String;
+      final resolved = jsonDecode(resolvedPayload) as Map<String, dynamic>;
+      expect(resolved['vmServiceUri'], matches(RegExp(r'^ws://')));
+      expect(resolved['isolateId'], isA<String>());
+      expect((resolved['isolateId'] as String).isNotEmpty, isTrue);
+      expect(resolved.containsKey('pinId'), isFalse);
+    } on PlatformException catch (error) {
+      // Headless `flutter test` isolates run without a VM Service web server.
+      expect(error.code, 'UNSUPPORTED');
+    }
+
+    final resolvedWithUri = await MobileUseEvalBridge.resolve(
+      wire.FlutterEvalResolveParams(target: wire.EvalUnbound(), session: 1),
+      resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/token=/ws',
+    );
+    expect(resolvedWithUri.vmServiceUri, 'ws://127.0.0.1:8181/token=/ws');
+    expect(resolvedWithUri.isolateId, isNotEmpty);
+    expect(resolvedWithUri.pinId, isNull);
+
+    final releaseReply = await tester.runAsync(
+      () => _sendPlatformMethodCall(
+        tester,
+        'evalRelease',
+        jsonEncode({'pinId': 'pin_missing'}),
+      ),
+    );
+    expect(releaseReply, isNotNull);
+    final released =
+        jsonDecode(_codec.decodeEnvelope(releaseReply!) as String)
+            as Map<String, dynamic>;
+    expect(released, {'released': false});
+  });
+
+  test('rejects incomplete or invalid eval structures before returning JSON', () {
+    String encode(void Function(wire.EvalDataWriter) write) {
+      return wire.encodeEvalValue(null, (out, _) => write(out));
+    }
+
+    expect(() => encode((out) => out.beginArray()), throwsStateError);
+    expect(() => encode((out) => out.writeKey('k')), throwsStateError);
+    expect(
+      () => encode((out) => out
+        ..beginObject()
+        ..writeKey('k')
+        ..endContainer()),
+      throwsStateError,
+    );
+    expect(
+      () => encode((out) => out
+        ..writeNull()
+        ..writeBool(true)),
+      throwsStateError,
+    );
+  });
+
+  test('reports only handles emitted for actual objects and cycles', () {
+    final runtime = MobileUseEvalBridge.runtime;
+    final box = _TestBox('owned');
+    final cycle = <Object?>[];
+    cycle.add(cycle);
+    final plain = {
+      'handle': 'obj_00000000000000000000000000000000',
+      'type': '_TestBox',
+    };
+    final result = jsonDecode(runtime.encode({
+      'plain': plain,
+      'nested': [box, box],
+      'cycle': cycle,
+      'record': (42, 'pair'),
+    })) as Map<String, dynamic>;
+    final handles = (result['handles'] as List).cast<String>();
+    expect(handles, hasLength(2));
+    expect(MobileUseEvalBridge.getSessionObject(handles[0]), same(box));
+    expect(MobileUseEvalBridge.getSessionObject(handles[1]), same(cycle));
+    final value = result['value'] as Map<String, dynamic>;
+    expect(value['plain'], plain);
+    expect(value['nested'][0]['handle'], handles[0]);
+    expect(value['nested'][1]['handle'], handles[0]);
+    expect(value['cycle'][0]['handle'], handles[1]);
+    expect(value['record']['description'], '(42, pair)');
+    expect(jsonDecode(runtime.encode(plain)), {'value': plain, 'handles': []});
+    expect(jsonDecode(runtime.encode(box))['handles'], [handles.first]);
+  });
+
+  test('encodes scalars, special numbers, collections, cycles, deep nesting, and handles', () {
+    MobileUseEvalBridge.ensureInitialized();
+    final runtime = MobileUseEvalBridge.runtime;
+
+    Object? decode(Object? value) =>
+        (jsonDecode(runtime.encode(value)) as Map<String, dynamic>)['value'];
+
+    expect(decode(null), isNull);
+    expect(decode(true), isTrue);
+    expect(decode('hello'), 'hello');
+    expect(decode(42), 42);
+    expect(decode(9007199254740991), 9007199254740991);
+    expect(decode(-9007199254740991), -9007199254740991);
+    expect(decode(9007199254740992), '9007199254740992');
+    expect(decode(-9007199254740992), '-9007199254740992');
+    expect(decode(double.nan), 'NaN');
+    expect(decode(double.infinity), 'Infinity');
+    expect(decode(double.negativeInfinity), '-Infinity');
+    expect(decode(1.5), 1.5);
+    expect(decode([1, 'a', false]), [1, 'a', false]);
+    expect(decode({'a': 1, 'b': 'two'}), {'a': 1, 'b': 'two'});
+    expect(decode({1: 'one', 2: 'two'}), [
+      [1, 'one'],
+      [2, 'two'],
+    ]);
+
+    final obj = _TestBox('v1');
+    final first = decode(obj) as Map<String, dynamic>;
+    final second = decode(obj) as Map<String, dynamic>;
+    expect(first['handle'], matches(RegExp(r'^obj_[a-f0-9]{32}$')));
+    expect(first['type'], '_TestBox');
+    expect(second['handle'], first['handle']);
+
+    final cyclic = <Object?>[];
+    cyclic.add(cyclic);
+    final cyclicEncoded = decode(cyclic) as List<dynamic>;
+    expect(cyclicEncoded, hasLength(1));
+    expect(
+      (cyclicEncoded.single as Map<String, dynamic>)['handle'],
+      matches(RegExp(r'^obj_[a-f0-9]{32}$')),
+    );
+
+    Object? deep = 7;
+    for (var i = 0; i < 5000; i++) {
+      deep = <Object?>[deep];
+    }
+    final deepJson = runtime.encode(deep);
+    expect(deepJson, '{"value":${'[' * 5000}7${']' * 5000},"handles":[]}');
+
+    Object? deepMap = 'leaf';
+    for (var i = 0; i < 5000; i++) {
+      deepMap = <String, Object?>{'n': deepMap};
+    }
+    final deepMapJson = runtime.encode(deepMap);
+    expect(deepMapJson.startsWith('{"value":{"n":{"n":'), isTrue);
+    expect(deepMapJson.endsWith('"leaf"${'}' * 5000},"handles":[]}'), isTrue);
+
+    final shared = <Object?>[1, 2];
+    expect(decode([shared, shared]), [
+      [1, 2],
+      [1, 2],
+    ]);
+
+    final cyclicMap = <Object?, Object?>{};
+    cyclicMap['self'] = cyclicMap;
+    final cyclicMapEncoded = decode(cyclicMap) as Map<String, dynamic>;
+    expect(
+      (cyclicMapEncoded['self'] as Map<String, dynamic>)['handle'],
+      matches(RegExp(r'^obj_[a-f0-9]{32}$')),
+    );
+
+    final cyclicKeyMap = <Object?, Object?>{};
+    cyclicKeyMap[cyclicKeyMap] = 'v';
+    final cyclicKeyEncoded = decode(cyclicKeyMap) as List<dynamic>;
+    expect(cyclicKeyEncoded, hasLength(1));
+    final cyclicKeyPair = cyclicKeyEncoded.single as List<dynamic>;
+    expect(
+      (cyclicKeyPair[0] as Map<String, dynamic>)['handle'],
+      matches(RegExp(r'^obj_[a-f0-9]{32}$')),
+    );
+    expect(cyclicKeyPair[1], 'v');
+
+    final keyA = _SameToStringKey('dup');
+    final keyB = _SameToStringKey('dup');
+    final sameToStringEncoded = decode({keyA: 10, keyB: 20}) as List<dynamic>;
+    expect(sameToStringEncoded, hasLength(2));
+    final firstPair = sameToStringEncoded[0] as List<dynamic>;
+    final secondPair = sameToStringEncoded[1] as List<dynamic>;
+    expect((firstPair[0] as Map<String, dynamic>)['type'], '_SameToStringKey');
+    expect((secondPair[0] as Map<String, dynamic>)['type'], '_SameToStringKey');
+    expect(
+      (firstPair[0] as Map<String, dynamic>)['handle'],
+      isNot((secondPair[0] as Map<String, dynamic>)['handle']),
+    );
+    expect(firstPair[1], 10);
+    expect(secondPair[1], 20);
+
+    expect(decode(<Object?, Object?>{}), <String, dynamic>{});
+    expect(decode({'a': 1, 2: 'b'}), [
+      ['a', 1],
+      [2, 'b'],
+    ]);
+
+    final hostile = _ThrowingEqBox();
+    final hostileFirst = decode([hostile, hostile]) as List<dynamic>;
+    expect(
+      (hostileFirst[0] as Map<String, dynamic>)['handle'],
+      (hostileFirst[1] as Map<String, dynamic>)['handle'],
+    );
+
+    final rec = (42, 'pair');
+    final recEncoded = decode(rec) as Map<String, dynamic>;
+    expect(recEncoded['type'], isNotEmpty);
+    expect(recEncoded['description'], '(42, pair)');
+    expect(recEncoded.containsKey('handle'), isFalse);
+
+    void doSideEffect() {}
+    final dynamic voidFn = () => (doSideEffect());
+    expect(decode(voidFn()), isNull);
+
+    expect(decode('quote"slash\\ctrl\n\r\t\b\f\u0000\u001f'), 'quote"slash\\ctrl\n\r\t\b\f\u0000\u001f');
+  });
+
+  testWidgets('rejects a node resolve resumed after a session change', (
+    tester,
+  ) async {
+    const key = ValueKey<String>('eval_counter');
+    await tester.pumpWidget(
+      const MaterialApp(home: _EvalCounterWidget(key: key)),
+    );
+    final element = tester.element(find.byKey(key));
+    final captured = await _captureElements(tester);
+    final id = captured.byId.entries
+        .singleWhere((entry) => entry.value['testId'] == key.value)
+        .key;
+    final node = wire.EvalNode(localId: id);
+    Future<wire.FlutterEvalResolveResult> resolve(
+      int session,
+      Future<String> uri,
+    ) => MobileUseEvalBridge.resolve(
+      wire.FlutterEvalResolveParams(target: node, session: session),
+      lookupElement: (localId) => localId == id ? element : null,
+      resolveVmServiceUri: () => uri,
+    );
+
+    final pendingUri = Completer<String>();
+    final previous = resolve(2, pendingUri.future);
+    final current = await resolve(
+      3,
+      Future.value('ws://127.0.0.1:8181/tok=/ws'),
+    );
+    pendingUri.complete(current.vmServiceUri);
+    await expectLater(
+      previous,
+      throwsA(
+        isA<PlatformException>().having(
+          (e) => e.code,
+          'code',
+          wire.ErrorCode.staleRef.wireValue,
+        ),
+      ),
+    );
+    MobileUseEvalBridge.runtime.consumePin(current.pinId!);
+    expect(MobileUseEvalBridge.debugPendingPinCount, 0);
+  });
+
+  testWidgets(
+    'resolves Stateful/Stateless elements, distinguishes NOT_HITTABLE vs STALE_REF, consumes/expires pins, and isolates sessions',
+    (tester) async {
+      final showCounter = ValueNotifier<bool>(true);
+      addTearDown(showCounter.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ValueListenableBuilder<bool>(
+            valueListenable: showCounter,
+            builder: (_, visible, _) => visible
+                ? const Column(
+                    children: [
+                      _EvalCounterWidget(key: ValueKey<String>('eval_counter')),
+                      _EvalStatelessWidget(
+                        key: ValueKey<String>('eval_stateless'),
+                      ),
+                    ],
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ),
+      );
+
+      final captured = await _captureElements(tester);
+      final counterEntry = captured.byId.entries.singleWhere(
+        (e) => e.value['testId'] == 'eval_counter',
+      );
+      final statelessEntry = captured.byId.entries.singleWhere(
+        (e) => e.value['testId'] == 'eval_stateless',
+      );
+
+      final counterElement = tester.element(
+        find.byKey(const ValueKey<String>('eval_counter')),
+      );
+
+      final resolvedStateful = await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(
+          target: wire.EvalNode(localId: counterEntry.key),
+          session: 10,
+        ),
+        lookupElement: (id) => id == counterEntry.key ? counterElement : null,
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      expect(resolvedStateful.pinId, isNotNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 1);
+      final statefulPin = MobileUseEvalBridge.debugPeekPin(
+        resolvedStateful.pinId!,
+      );
+      expect(statefulPin, isNotNull);
+      expect(statefulPin!.self, same(counterElement));
+      expect(statefulPin.state, isNotNull);
+      expect(statefulPin.widget, same(counterElement.widget));
+      expect(statefulPin.renderObject, isNotNull);
+
+      MobileUseEvalBridge.runtime.consumePin(resolvedStateful.pinId!);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
+      expect(
+        MobileUseEvalBridge.debugPeekPin(resolvedStateful.pinId!),
+        isNull,
+      );
+      expect(
+        () => MobileUseEvalBridge.runtime.consumePin(resolvedStateful.pinId!),
+        throwsStateError,
+      );
+      expect(
+        MobileUseEvalBridge.release(
+          wire.EvalReleaseParams(pinId: resolvedStateful.pinId!),
+        ).released,
+        isFalse,
+      );
+
+      final statelessElement = tester.element(
+        find.byKey(const ValueKey<String>('eval_stateless')),
+      );
+      final resolvedStateless = await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(
+          target: wire.EvalNode(localId: statelessEntry.key),
+          session: 10,
+        ),
+        lookupElement: (id) =>
+            id == statelessEntry.key ? statelessElement : null,
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      final statelessPin = MobileUseEvalBridge.debugPeekPin(
+        resolvedStateless.pinId!,
+      );
+      expect(statelessPin, isNotNull);
+      expect(statelessPin!.state, isNull);
+      expect(statelessPin.widget, same(statelessElement.widget));
+      expect(
+        MobileUseEvalBridge.release(
+          wire.EvalReleaseParams(pinId: resolvedStateless.pinId!),
+        ).released,
+        isTrue,
+      );
+
+      final box = _TestBox('held');
+      final encodedBox =
+          (jsonDecode(MobileUseEvalBridge.runtime.encode(box))
+                  as Map<String, dynamic>)['value']
+              as Map<String, dynamic>;
+      final handle = encodedBox['handle'] as String;
+      final resolvedObj = await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(
+          target: wire.EvalObject(handle: handle),
+          session: 10,
+        ),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      expect(resolvedObj.pinId, isNotNull);
+      final objPin = MobileUseEvalBridge.debugPeekPin(resolvedObj.pinId!);
+      expect(objPin!.self, same(box));
+      expect(objPin.state, isNull);
+      expect(objPin.widget, isNull);
+      expect(objPin.renderObject, isNull);
+
+      showCounter.value = false;
+      await tester.pump();
+      expect(counterElement.mounted, isFalse);
+      await expectLater(
+        () => MobileUseEvalBridge.resolve(
+          wire.FlutterEvalResolveParams(
+            target: wire.EvalNode(localId: counterEntry.key),
+            session: 10,
+          ),
+          lookupElement: (id) => id == counterEntry.key ? counterElement : null,
+          resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+        ),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            wire.ErrorCode.notHittable.wireValue,
+          ),
+        ),
+      );
+
+      await expectLater(
+        () => MobileUseEvalBridge.resolve(
+          wire.FlutterEvalResolveParams(
+            target: wire.EvalNode(localId: 999999),
+            session: 10,
+          ),
+          lookupElement: (_) => null,
+          resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+        ),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            wire.ErrorCode.staleRef.wireValue,
+          ),
+        ),
+      );
+
+      await expectLater(
+        () => MobileUseEvalBridge.resolve(
+          wire.FlutterEvalResolveParams(
+            target: wire.EvalObject(handle: handle),
+            session: 11,
+          ),
+          resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+        ),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            wire.ErrorCode.staleRef.wireValue,
+          ),
+        ),
+      );
+      expect(MobileUseEvalBridge.debugPeekPin(resolvedObj.pinId!), isNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
+
+      final handle2 =
+          ((jsonDecode(MobileUseEvalBridge.runtime.encode(box))
+                      as Map<String, dynamic>)['value']
+                  as Map<String, dynamic>)['handle']
+              as String;
+      final expiring = await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(
+          target: wire.EvalObject(handle: handle2),
+          session: 11,
+          pinTtlMs: 50,
+        ),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      expect(MobileUseEvalBridge.debugPeekPin(expiring.pinId!), isNotNull);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(MobileUseEvalBridge.debugPeekPin(expiring.pinId!), isNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
+
+      final extended = await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(
+          target: wire.EvalObject(handle: handle2),
+          session: 11,
+          pinTtlMs: 200,
+        ),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(MobileUseEvalBridge.debugPeekPin(extended.pinId!), isNotNull);
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(MobileUseEvalBridge.debugPeekPin(extended.pinId!), isNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
+    },
+  );
+
+  test(
+    'registers 300+ session objects with exponential prune threshold and session reset',
+    () async {
+      await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(target: wire.EvalUnbound(), session: 101),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      expect(MobileUseEvalBridge.debugSessionObjectCount, 0);
+      expect(MobileUseEvalBridge.debugNextPruneAt, 64);
+
+      const count = 320;
+      final objects = List<_TestBox>.generate(count, (i) => _TestBox('o_$i'));
+      final handles = <String>[];
+      for (var i = 0; i < count; i++) {
+        final handle = MobileUseEvalBridge.registerSessionObject(objects[i]);
+        expect(handle, isNotNull);
+        handles.add(handle!);
+        if (i == 63) {
+          expect(MobileUseEvalBridge.debugNextPruneAt, 64);
+        } else if (i == 64) {
+          expect(MobileUseEvalBridge.debugNextPruneAt, 128);
+        } else if (i == 128) {
+          expect(MobileUseEvalBridge.debugNextPruneAt, 256);
+        } else if (i == 256) {
+          expect(MobileUseEvalBridge.debugNextPruneAt, 512);
+        }
+      }
+
+      expect(handles.toSet(), hasLength(count));
+      expect(MobileUseEvalBridge.debugSessionObjectCount, count);
+      expect(MobileUseEvalBridge.debugNextPruneAt, 512);
+
+      for (var i = 0; i < count; i++) {
+        expect(MobileUseEvalBridge.getSessionObject(handles[i]), same(objects[i]));
+        expect(MobileUseEvalBridge.registerSessionObject(objects[i]), handles[i]);
+      }
+      expect(MobileUseEvalBridge.debugSessionObjectCount, count);
+      expect(MobileUseEvalBridge.debugNextPruneAt, 512);
+
+      await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(target: wire.EvalUnbound(), session: 102),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      expect(MobileUseEvalBridge.debugSessionObjectCount, 0);
+      expect(MobileUseEvalBridge.debugNextPruneAt, 64);
+      for (final handle in handles) {
+        expect(MobileUseEvalBridge.getSessionObject(handle), isNull);
+      }
+    },
+  );
+
+  test(
+    'encodes List and non-List Iterables consistently, handles duplicate string keys, and survives 5000+ nested Lists',
+    () {
+      MobileUseEvalBridge.ensureInitialized();
+      final runtime = MobileUseEvalBridge.runtime;
+
+      final listValue = <Object?>[1, 'two', true, null];
+      final setValue = <Object?>{1, 'two', true, null};
+      final iterableValue = Iterable<Object?>.generate(
+        listValue.length,
+        (i) => listValue[i],
+      );
+      final listJson = runtime.encode(listValue);
+      expect(runtime.encode(setValue), listJson);
+      expect(runtime.encode(iterableValue), listJson);
+      expect(
+        (jsonDecode(listJson) as Map<String, dynamic>)['value'],
+        [1, 'two', true, null],
+      );
+
+      final cyclicSet = <Object?>{};
+      cyclicSet.add(cyclicSet);
+      final cyclicSetDecoded =
+          (jsonDecode(runtime.encode(cyclicSet))
+                  as Map<String, dynamic>)['value']
+              as List<dynamic>;
+      expect(cyclicSetDecoded, hasLength(1));
+      expect(
+        (cyclicSetDecoded.single as Map<String, dynamic>)['handle'],
+        matches(RegExp(r'^obj_[a-f0-9]{32}$')),
+      );
+
+      final dupKeyA = String.fromCharCodes('dup_key_1'.codeUnits);
+      final dupKeyB = String.fromCharCodes('dup_key_1'.codeUnits);
+      expect(identical(dupKeyA, dupKeyB), isFalse);
+      final conflictMap = LinkedHashMap<Object?, Object?>(
+        equals: identical,
+        hashCode: identityHashCode,
+      )
+        ..[dupKeyA] = 1
+        ..[dupKeyB] = 2;
+      expect(
+        (jsonDecode(runtime.encode(conflictMap))
+            as Map<String, dynamic>)['value'],
+        [
+          ['dup_key_1', 1],
+          ['dup_key_1', 2],
+        ],
+      );
+
+      const depth = 5050;
+      Object? deep = 9;
+      for (var i = 0; i < depth; i++) {
+        deep = <Object?>[deep];
+      }
+      final deepJson = runtime.encode(deep);
+      expect(deepJson, '{"value":${'[' * depth}9${']' * depth},"handles":[]}');
+    },
+  );
+
+  testWidgets(
+    'enforces one-shot consumePin, throws StateError on replay or timer expiry, and rejects non-positive pinTtlMs',
+    (tester) async {
+      await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(target: wire.EvalUnbound(), session: 201),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      final box = _TestBox('pin_target');
+      final handle = MobileUseEvalBridge.registerSessionObject(box)!;
+
+      final first = await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(
+          target: wire.EvalObject(handle: handle),
+          session: 201,
+          pinTtlMs: 500,
+        ),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      expect(first.pinId, isNotNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 1);
+
+      MobileUseEvalBridge.runtime.consumePin(first.pinId!);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
+      expect(MobileUseEvalBridge.debugPeekPin(first.pinId!), isNull);
+      expect(
+        () => MobileUseEvalBridge.runtime.consumePin(first.pinId!),
+        throwsStateError,
+      );
+      expect(
+        MobileUseEvalBridge.release(
+          wire.EvalReleaseParams(pinId: first.pinId!),
+        ).released,
+        isFalse,
+      );
+
+      final second = await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(
+          target: wire.EvalObject(handle: handle),
+          session: 201,
+          pinTtlMs: 80,
+        ),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      expect(MobileUseEvalBridge.debugPendingPinCount, 1);
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(MobileUseEvalBridge.debugPeekPin(second.pinId!), isNotNull);
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(MobileUseEvalBridge.debugPeekPin(second.pinId!), isNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
+      expect(
+        () => MobileUseEvalBridge.runtime.consumePin(second.pinId!),
+        throwsStateError,
+      );
+      expect(
+        MobileUseEvalBridge.release(
+          wire.EvalReleaseParams(pinId: second.pinId!),
+        ).released,
+        isFalse,
+      );
+
+      await expectLater(
+        () => MobileUseEvalBridge.resolve(
+          wire.FlutterEvalResolveParams(
+            target: wire.EvalUnbound(),
+            session: 201,
+            pinTtlMs: 0,
+          ),
+          resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+        ),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            wire.ErrorCode.invalidArgs.wireValue,
+          ),
+        ),
+      );
+    },
+  );
+}
+
+final class _TestBox {
+  _TestBox(this.label);
+  final String label;
+}
+
+final class _SameToStringKey {
+  _SameToStringKey(this.text);
+  final String text;
+  @override
+  String toString() => text;
+}
+
+final class _ThrowingEqBox {
+  @override
+  bool operator ==(Object other) => throw StateError('operator == must not be called');
+  @override
+  int get hashCode => throw StateError('hashCode must not be called');
+}
+
+class _EvalCounterWidget extends StatefulWidget {
+  const _EvalCounterWidget({super.key});
+  @override
+  State<_EvalCounterWidget> createState() => _EvalCounterWidgetState();
+}
+
+class _EvalCounterWidgetState extends State<_EvalCounterWidget> {
+  @override
+  Widget build(BuildContext context) => const Text('counter');
+}
+
+class _EvalStatelessWidget extends StatelessWidget {
+  const _EvalStatelessWidget({super.key});
+  @override
+  Widget build(BuildContext context) => const Text('stateless');
 }

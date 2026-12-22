@@ -5,10 +5,15 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   typescript:
     name: TypeScript & Codegen
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -20,6 +25,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
@@ -31,6 +37,7 @@ jobs:
   android:
     name: Android / Kotlin SDK
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -56,6 +63,7 @@ jobs:
   ios:
     name: iOS / Swift SDK
     runs-on: macos-15
+    timeout-minutes: 15
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
     steps:
@@ -73,7 +81,7 @@ jobs:
   ios-input:
     name: iOS Simulator / installed npm packages
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
     steps:
@@ -87,6 +95,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
@@ -104,27 +113,80 @@ jobs:
           }
           boot_device() {
             local udid="$1"
-            for attempt in 1 2; do
-              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=180, check=True)' "$udid"; then
+            for attempt in 1 2 3; do
+              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=True)' "$udid"; then
                 return 0
               fi
-              echo "Simulator $udid boot attempt $attempt failed or timed out; retrying after shutdown..." >&2
+              echo "Simulator $udid boot attempt $attempt failed or timed out; resetting..." >&2
               xcrun simctl shutdown "$udid" || true
+              xcrun simctl erase "$udid" || true
+              killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
               sleep 5
             done
             return 1
           }
           older=$(device_id 18-5 "iPhone 16 Pro")
           newer=$(device_id 26-0 "iPhone 17 Pro")
+          # Run one simulator at a time so macos-15 never runs two booted simulators concurrently.
           boot_device "$older"
+          pnpm e2e ios --suite package --device "$older"
+          xcrun simctl shutdown "$older" || true
           boot_device "$newer"
-          pnpm e2e ios --suite package --device "$older" --second-device "$newer"
-          pnpm e2e ios --suite locate --device "$older"
-          pnpm e2e ios --suite locate --device "$newer"
+          pnpm e2e ios --suite package --device "$newer"
+          xcrun simctl shutdown "$newer" || true
+
+  ios-locate:
+    name: iOS Simulator / locate (${{ matrix.label }})
+    runs-on: macos-15
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: "18-5"
+            device: "iPhone 16 Pro"
+            label: "iOS 18.5"
+          - runtime: "26-0"
+            device: "iPhone 17 Pro"
+            label: "iOS 26.0"
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Test iOS locate on ${{ matrix.label }}
+        run: |
+          xcodebuild -version
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/Info.plist
+          devices=$(xcrun simctl list devices available --json)
+          udid=$(jq -er --arg runtime "com.apple.CoreSimulator.SimRuntime.iOS-${{ matrix.runtime }}" --arg name "${{ matrix.device }}" \
+            '.devices[$runtime][] | select(.name == $name) | .udid' <<<"$devices")
+          boot_device() {
+            local id="$1"
+            for attempt in 1 2 3; do
+              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=True)' "$id"; then
+                return 0
+              fi
+              echo "Simulator $id boot attempt $attempt failed or timed out; resetting..." >&2
+              xcrun simctl shutdown "$id" || true
+              xcrun simctl erase "$id" || true
+              killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
+              sleep 5
+            done
+            return 1
+          }
+          boot_device "$udid"
+          pnpm e2e ios --suite locate --device "$udid"
 
   flutter:
     name: Flutter SDK & Android Bridge
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2

@@ -495,6 +495,8 @@ export const FlutterChannel = {
   channel: "io.github.mimichunterz.mobileuse/tree",
   snapshot: "snapshot",
   ready: "ready",
+  evalResolve: "evalResolve",
+  evalRelease: "evalRelease",
   iosArguments: { unit: "pt", flat: true },
 } as const;
 

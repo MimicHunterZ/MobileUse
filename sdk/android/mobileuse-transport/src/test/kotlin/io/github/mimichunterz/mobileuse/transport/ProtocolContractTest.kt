@@ -129,10 +129,11 @@ class ProtocolContractTest {
                     "summaryVal" to EvalData.Summary(summary),
                 ),
             ),
+            handles = listOf(handle.handle),
         )
 
         val expectedWire =
-            """{"value":{"nullVal":null,"boolVal":true,"intVal":-9007199254740991,"doubleVal":2.25,"strVal":"ok","arrVal":[1,{"handle":"obj_0123456789abcdef0123456789abcdef","type":"android.widget.TextView"}],"summaryVal":{"type":"CustomStruct","description":"CustomStruct(x: 1)"}}}"""
+            """{"value":{"nullVal":null,"boolVal":true,"intVal":-9007199254740991,"doubleVal":2.25,"strVal":"ok","arrVal":[1,{"handle":"obj_0123456789abcdef0123456789abcdef","type":"android.widget.TextView"}],"summaryVal":{"type":"CustomStruct","description":"CustomStruct(x: 1)"}},"handles":["obj_0123456789abcdef0123456789abcdef"]}"""
 
         val fromEncode = JsonCodec.stringify(GeneratedWireCodec.encodeEvalValue(eval))
         assertEquals(expectedWire, fromEncode)
@@ -155,7 +156,7 @@ class ProtocolContractTest {
         repeat(1500) {
             current = EvalData.Array(listOf(current))
         }
-        val eval = EvalValue(current)
+        val eval = EvalValue(current, emptyList())
         val fromEncode = JsonCodec.stringify(GeneratedWireCodec.encodeEvalValue(eval))
         val writer = JsonStreamWriter(64, null)
         GeneratedWireCodec.writeEvalValue(eval, writer)

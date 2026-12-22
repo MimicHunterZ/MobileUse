@@ -3,9 +3,12 @@ import {
   AndroidEvalParamsSchema,
   EvalErrorDataSchema,
   EvalExecutionSchema,
+  EvalReleaseParamsSchema,
+  EvalReleaseResultSchema,
   EvalValueSchema,
-  IosEvalReleaseParamsSchema,
-  IosEvalReleaseResultSchema,
+  FlutterEvalResolveParamsSchema,
+  FlutterEvalResolveResultSchema,
+  FlutterEvalResolveRpcParamsSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
 } from "./eval.ts";
@@ -16,8 +19,28 @@ import {
   UiLocateResultSchema,
 } from "./ui.ts";
 
+export const FLUTTER_EVAL_OPERATIONS = {
+  Release: {
+    channelKey: "evalRelease",
+    params: EvalReleaseParamsSchema,
+    result: EvalReleaseResultSchema,
+  },
+  Resolve: {
+    channelKey: "evalResolve",
+    params: FlutterEvalResolveParamsSchema,
+    result: FlutterEvalResolveResultSchema,
+  },
+} as const;
+
 export const SdkModule = {
-  RUNTIME: { NAME: "runtime", EVAL: "eval", RESOLVE: "resolve", RELEASE: "release" },
+  RUNTIME: {
+    NAME: "runtime",
+    EVAL: "eval",
+    RESOLVE: "resolve",
+    RELEASE: "release",
+    FLUTTER_RESOLVE: "flutterResolve",
+    FLUTTER_RELEASE: "flutterRelease",
+  },
   UI: { NAME: "ui", GET_TREE: "getTree", LOCATE: "locate" },
 } as const;
 
@@ -36,6 +59,8 @@ export const SdkMethod = {
   RUNTIME_EVAL: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.EVAL}`,
   RUNTIME_RESOLVE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.RESOLVE}`,
   RUNTIME_RELEASE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.RELEASE}`,
+  RUNTIME_FLUTTER_RESOLVE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.FLUTTER_RESOLVE}`,
+  RUNTIME_FLUTTER_RELEASE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.FLUTTER_RELEASE}`,
   UI_LOCATE: `${SdkModule.UI.NAME}.${SdkModule.UI.LOCATE}`,
   UI_GET_TREE: `${SdkModule.UI.NAME}.${SdkModule.UI.GET_TREE}`,
 } as const;
@@ -58,6 +83,8 @@ export interface SdkMethodSpec {
   readonly platforms: readonly SdkPlatform[];
   readonly streaming: boolean;
   readonly androidHandler?: string;
+  readonly androidDispatch?: "prepared" | "callerActive";
+  readonly service?: Readonly<Partial<Record<SdkPlatform, SdkPlatformModuleSpec>>>;
   readonly invalidArgsMessage: string;
   readonly invalidArgsErrorData?: SdkErrorDataSpec;
 }
@@ -76,6 +103,25 @@ export interface SdkModuleSpec {
   readonly platforms: Readonly<Partial<Record<SdkPlatform, SdkPlatformModuleSpec>>>;
   readonly methods: readonly SdkMethodSpec[];
 }
+
+const evalNotStartedErrorData: SdkErrorDataSpec = {
+  schema: EvalErrorDataSchema,
+  fields: {
+    execution: { enumSchema: EvalExecutionSchema, value: "not_started" },
+  },
+};
+
+const flutterEvalService: Readonly<Partial<Record<SdkPlatform, SdkPlatformModuleSpec>>> = {
+  android: {
+    optional: true,
+    serviceName: "flutterEvalService",
+    serviceType: "FlutterEvalService",
+  },
+  ios: {
+    optional: true,
+    serviceName: "flutterEvalService",
+  },
+};
 
 export const SDK_MODULES: readonly SdkModuleSpec[] = [
   {
@@ -141,12 +187,7 @@ export const SDK_MODULES: readonly SdkModuleSpec[] = [
         streaming: false,
         androidHandler: "evaluate",
         invalidArgsMessage: "Invalid eval request",
-        invalidArgsErrorData: {
-          schema: EvalErrorDataSchema,
-          fields: {
-            execution: { enumSchema: EvalExecutionSchema, value: "not_started" },
-          },
-        },
+        invalidArgsErrorData: evalNotStartedErrorData,
       },
       {
         key: "RESOLVE",
@@ -160,11 +201,34 @@ export const SDK_MODULES: readonly SdkModuleSpec[] = [
       {
         key: "RELEASE",
         name: SdkModule.RUNTIME.RELEASE,
-        params: IosEvalReleaseParamsSchema,
-        result: IosEvalReleaseResultSchema,
+        params: EvalReleaseParamsSchema,
+        result: EvalReleaseResultSchema,
         platforms: ["ios"],
         streaming: false,
         invalidArgsMessage: "Invalid eval release request",
+      },
+      {
+        key: "FLUTTER_RESOLVE",
+        name: SdkModule.RUNTIME.FLUTTER_RESOLVE,
+        params: FlutterEvalResolveRpcParamsSchema,
+        result: FlutterEvalResolveResultSchema,
+        platforms: ["android", "ios"],
+        streaming: false,
+        service: flutterEvalService,
+        androidDispatch: "prepared",
+        androidHandler: "resolveFlutter",
+        invalidArgsMessage: "Invalid Flutter eval resolve request",
+      },
+      {
+        key: "FLUTTER_RELEASE",
+        name: SdkModule.RUNTIME.FLUTTER_RELEASE,
+        params: EvalReleaseParamsSchema,
+        result: EvalReleaseResultSchema,
+        platforms: ["android", "ios"],
+        streaming: false,
+        service: flutterEvalService,
+        androidDispatch: "callerActive",
+        invalidArgsMessage: "Invalid Flutter eval release request",
       },
     ],
   },

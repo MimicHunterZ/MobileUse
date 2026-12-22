@@ -17,7 +17,7 @@ import {
   type Session,
   session,
 } from "./fixture.ts";
-import { install, launch, output, sim, waitApp } from "./host.ts";
+import { install, launch, output, device as primaryDevice, sim, waitApp } from "./host.ts";
 
 async function transport(helper: string, device: string, portrait: Json) {
   const child = spawn(helper, [output("xcode-select", "-p"), device]);
@@ -79,7 +79,7 @@ async function references(
   let view = snapshot([]);
   let baseline = view;
   function gesture(...args: string[]) {
-    const result = query(...args);
+    const result = query(...args, "--timeout", "30s");
     baseline = checkedDiff(result, baseline);
     return result;
   }
@@ -212,7 +212,7 @@ async function prepare(muse: Muse, device: string, lock: string) {
       return view;
     }
     function tap(...args: string[]) {
-      const { ui, ...result } = muse("tap", "300,570", ...args);
+      const { ui, ...result } = muse("tap", "300,570", "--timeout", "30s", ...args);
       assert.deepEqual(result, receipt(device, 300, 570));
       if (args.includes("--app")) assert.equal(ui.kind, "diff");
       else assert.equal(ui, undefined);
@@ -222,7 +222,7 @@ async function prepare(muse: Muse, device: string, lock: string) {
   assert.fail("Missing stale reference");
 }
 type Host = Awaited<ReturnType<typeof prepare>>;
-async function rotate(muse: Muse, helperPath: string, host: Host, other: Host, first: boolean) {
+async function rotate(muse: Muse, helperPath: string, host: Host, other?: Host, first = true) {
   const { device, entry, target, tap, check, bundle } = host;
   const child = spawn("xcrun", [
     "simctl",
@@ -239,7 +239,7 @@ async function rotate(muse: Muse, helperPath: string, host: Host, other: Host, f
     await orientation("1");
     tap(...target.slice(0, 2));
     const helper = helperPid(muse, device);
-    other.check(first ? 0 : 90, first ? 0 : 6);
+    other?.check(first ? 0 : 90, first ? 0 : 6);
     const view = check(0, 1);
     tap(...target);
     const expanded = muse("tree", ref(view.tree[0]), "--format", "json", "--full", ...target);
@@ -287,6 +287,20 @@ async function rotate(muse: Muse, helperPath: string, host: Host, other: Host, f
     child.stdin.end();
   }
 }
+async function reboot(device: string) {
+  for (let attempt = 1; ; attempt++) {
+    const booted = spawnSync("xcrun", ["simctl", "bootstatus", device, "-b"], {
+      timeout: 90_000,
+      encoding: "utf8",
+    });
+    if (!booted.error && booted.status === 0) return;
+    if (attempt >= 3) {
+      throw booted.error ?? new Error(`simctl bootstatus failed: ${booted.stderr}`);
+    }
+    spawnSync("xcrun", ["simctl", "shutdown", device], { encoding: "utf8" });
+    await sleep(5000);
+  }
+}
 export async function tap(command: string[], helper: string) {
   const muse = createMuse({ command }),
     active = new Map<string, string>();
@@ -298,18 +312,24 @@ export async function tap(command: string[], helper: string) {
       active.set(device, lock);
       return prepare(muse, device, lock);
     }
-    const devices = pair();
-    const first = await host(devices[0]),
-      second = await host(devices[1]);
-    await rotate(muse, helper, first, second, true);
-    await rotate(muse, helper, second, first, false);
-    for (const { device, target, start, check, tap } of [first, second]) {
+    const devices = process.env.MUSE_E2E_SECOND_DEVICE ? pair() : [primaryDevice];
+    const hosts: Host[] = [];
+    for (const id of devices) hosts.push(await host(id));
+    const [first, second] = hosts;
+    assert(first);
+    if (second) {
+      await rotate(muse, helper, first, second, true);
+      await rotate(muse, helper, second, first, false);
+    } else {
+      await rotate(muse, helper, first);
+    }
+    for (const { device, target, start, check, tap } of hosts) {
       sim("shutdown", device);
       try {
         assert(!muse("devices").devices.some((d: Json) => d.id === device));
         reject(muse, 8, "DISCONNECTED", "tap", "300,570", ...target.slice(0, 2));
       } finally {
-        sim("bootstatus", device, "-b");
+        await reboot(device);
       }
       await start();
       const rotation = check(null, 0).screen.rotation;

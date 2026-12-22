@@ -643,7 +643,6 @@ internal enum GeneratedWireCodec {
         return decoded
     }
 
-    private static let keysPoint: Set<String> = ["x", "y"]
     internal static func encodePoint(_ value: Point) -> JsonValue {
         .object([
             "x": .double(value.x),
@@ -659,6 +658,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysPoint: Set<String> = ["x", "y"]
     internal static func decodePoint(_ value: JsonValue) throws -> Point {
         let obj = try asObject(value, "Point")
         guard keysPoint.isSuperset(of: obj.keys) else {
@@ -670,7 +670,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysRect: Set<String> = ["x", "y", "width", "height"]
     internal static func encodeRect(_ value: Rect) -> JsonValue {
         .object([
             "x": .double(value.x),
@@ -692,6 +691,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysRect: Set<String> = ["x", "y", "width", "height"]
     internal static func decodeRect(_ value: JsonValue) throws -> Rect {
         let obj = try asObject(value, "Rect")
         guard keysRect.isSuperset(of: obj.keys) else {
@@ -705,7 +705,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysScreenInfo: Set<String> = ["width", "height", "unit", "scale", "rotation", "windowOrigin", "hasWindowFocus"]
     internal static func encodeScreenInfo(_ value: ScreenInfo) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["width"] = .int(Int64(value.width))
@@ -740,6 +739,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysScreenInfo: Set<String> = ["width", "height", "unit", "scale", "rotation", "windowOrigin", "hasWindowFocus"]
     internal static func decodeScreenInfo(_ value: JsonValue) throws -> ScreenInfo {
         let obj = try asObject(value, "ScreenInfo")
         guard keysScreenInfo.isSuperset(of: obj.keys) else {
@@ -756,7 +756,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysRpcError: Set<String> = ["code", "message", "data"]
     internal static func encodeRpcError(_ value: RpcError) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["code"] = encodeErrorCode(value.code)
@@ -765,6 +764,7 @@ internal enum GeneratedWireCodec {
         return .object(fields)
     }
 
+    private static let keysRpcError: Set<String> = ["code", "message", "data"]
     internal static func decodeRpcError(_ value: JsonValue) throws -> RpcError {
         let obj = try asObject(value, "RpcError")
         guard keysRpcError.isSuperset(of: obj.keys) else {
@@ -777,7 +777,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysRpcRequest: Set<String> = ["id", "method", "params", "timeoutMs"]
     internal static func encodeRpcRequest(_ value: RpcRequest) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["id"] = .string(value.id)
@@ -787,6 +786,7 @@ internal enum GeneratedWireCodec {
         return .object(fields)
     }
 
+    private static let keysRpcRequest: Set<String> = ["id", "method", "params", "timeoutMs"]
     internal static func decodeRpcRequest(_ value: JsonValue) throws -> RpcRequest {
         let obj = try asObject(value, "RpcRequest")
         guard keysRpcRequest.isSuperset(of: obj.keys) else {
@@ -800,7 +800,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysRpcSuccessResponse: Set<String> = ["id", "result"]
     internal static func encodeRpcSuccessResponse(_ value: RpcSuccessResponse) -> JsonValue {
         .object([
             "id": .string(value.id),
@@ -808,6 +807,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysRpcSuccessResponse: Set<String> = ["id", "result"]
     internal static func decodeRpcSuccessResponse(_ value: JsonValue) throws -> RpcSuccessResponse {
         let obj = try asObject(value, "RpcSuccessResponse")
         guard keysRpcSuccessResponse.isSuperset(of: obj.keys) else {
@@ -819,7 +819,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysRpcErrorResponse: Set<String> = ["id", "error"]
     internal static func encodeRpcErrorResponse(_ value: RpcErrorResponse) -> JsonValue {
         .object([
             "id": .string(value.id),
@@ -827,6 +826,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysRpcErrorResponse: Set<String> = ["id", "error"]
     internal static func decodeRpcErrorResponse(_ value: JsonValue) throws -> RpcErrorResponse {
         let obj = try asObject(value, "RpcErrorResponse")
         guard keysRpcErrorResponse.isSuperset(of: obj.keys) else {
@@ -859,13 +859,13 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    private static let keysRpcCancel: Set<String> = ["id"]
     internal static func encodeRpcCancel(_ value: RpcCancel) -> JsonValue {
         .object([
             "id": .string(value.id),
         ])
     }
 
+    private static let keysRpcCancel: Set<String> = ["id"]
     internal static func decodeRpcCancel(_ value: JsonValue) throws -> RpcCancel {
         let obj = try asObject(value, "RpcCancel")
         guard keysRpcCancel.isSuperset(of: obj.keys) else {
@@ -876,7 +876,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysRpcEvent: Set<String> = ["method", "params"]
     internal static func encodeRpcEvent(_ value: RpcEvent) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["method"] = .string(value.method)
@@ -884,6 +883,7 @@ internal enum GeneratedWireCodec {
         return .object(fields)
     }
 
+    private static let keysRpcEvent: Set<String> = ["method", "params"]
     internal static func decodeRpcEvent(_ value: JsonValue) throws -> RpcEvent {
         let obj = try asObject(value, "RpcEvent")
         guard keysRpcEvent.isSuperset(of: obj.keys) else {
@@ -928,7 +928,6 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    private static let keysSdkInfo: Set<String> = ["version", "platform"]
     internal static func encodeSdkInfo(_ value: SdkInfo) -> JsonValue {
         .object([
             "version": .string(value.version),
@@ -936,6 +935,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysSdkInfo: Set<String> = ["version", "platform"]
     internal static func decodeSdkInfo(_ value: JsonValue) throws -> SdkInfo {
         let obj = try asObject(value, "SdkInfo")
         guard keysSdkInfo.isSuperset(of: obj.keys) else {
@@ -947,7 +947,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysAppInfo: Set<String> = ["id", "name", "version", "pid"]
     internal static func encodeAppInfo(_ value: AppInfo) -> JsonValue {
         .object([
             "id": .string(value.id),
@@ -957,6 +956,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysAppInfo: Set<String> = ["id", "name", "version", "pid"]
     internal static func decodeAppInfo(_ value: JsonValue) throws -> AppInfo {
         let obj = try asObject(value, "AppInfo")
         guard keysAppInfo.isSuperset(of: obj.keys) else {
@@ -970,7 +970,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysDeviceInfo: Set<String> = ["osVersion", "model", "simulatorUdid"]
     internal static func encodeDeviceInfo(_ value: DeviceInfo) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["osVersion"] = .string(value.osVersion)
@@ -979,6 +978,7 @@ internal enum GeneratedWireCodec {
         return .object(fields)
     }
 
+    private static let keysDeviceInfo: Set<String> = ["osVersion", "model", "simulatorUdid"]
     internal static func decodeDeviceInfo(_ value: JsonValue) throws -> DeviceInfo {
         let obj = try asObject(value, "DeviceInfo")
         guard keysDeviceInfo.isSuperset(of: obj.keys) else {
@@ -991,7 +991,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysModuleDescriptor: Set<String> = ["name", "version", "methods"]
     internal static func encodeModuleDescriptor(_ value: ModuleDescriptor) -> JsonValue {
         .object([
             "name": .string(value.name),
@@ -1000,6 +999,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysModuleDescriptor: Set<String> = ["name", "version", "methods"]
     internal static func decodeModuleDescriptor(_ value: JsonValue) throws -> ModuleDescriptor {
         let obj = try asObject(value, "ModuleDescriptor")
         guard keysModuleDescriptor.isSuperset(of: obj.keys) else {
@@ -1012,13 +1012,13 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysSessionForegroundParams: Set<String> = ["foreground"]
     internal static func encodeSessionForegroundParams(_ value: SessionForegroundParams) -> JsonValue {
         .object([
             "foreground": .bool(value.foreground),
         ])
     }
 
+    private static let keysSessionForegroundParams: Set<String> = ["foreground"]
     internal static func decodeSessionForegroundParams(_ value: JsonValue) throws -> SessionForegroundParams {
         let obj = try asObject(value, "SessionForegroundParams")
         guard keysSessionForegroundParams.isSuperset(of: obj.keys) else {
@@ -1029,7 +1029,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysSessionHelloParams: Set<String> = ["protocol", "sdk", "app", "device", "screen", "modules", "foreground"]
     internal static func encodeSessionHelloParams(_ value: SessionHelloParams) -> JsonValue {
         .object([
             "protocol": .int(Int64(value.`protocol`)),
@@ -1042,6 +1041,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysSessionHelloParams: Set<String> = ["protocol", "sdk", "app", "device", "screen", "modules", "foreground"]
     internal static func decodeSessionHelloParams(_ value: JsonValue) throws -> SessionHelloParams {
         let obj = try asObject(value, "SessionHelloParams")
         guard keysSessionHelloParams.isSuperset(of: obj.keys) else {
@@ -1058,7 +1058,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysSessionKeyboardParams: Set<String> = ["screen", "frame"]
     internal static func encodeSessionKeyboardParams(_ value: SessionKeyboardParams) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["screen"] = encodeScreenInfo(value.screen)
@@ -1066,6 +1065,7 @@ internal enum GeneratedWireCodec {
         return .object(fields)
     }
 
+    private static let keysSessionKeyboardParams: Set<String> = ["screen", "frame"]
     internal static func decodeSessionKeyboardParams(_ value: JsonValue) throws -> SessionKeyboardParams {
         let obj = try asObject(value, "SessionKeyboardParams")
         guard keysSessionKeyboardParams.isSuperset(of: obj.keys) else {
@@ -1077,7 +1077,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysSessionWelcomeParams: Set<String> = ["protocol", "daemonVersion", "sessionId"]
     internal static func encodeSessionWelcomeParams(_ value: SessionWelcomeParams) -> JsonValue {
         .object([
             "protocol": .int(Int64(value.`protocol`)),
@@ -1086,6 +1085,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysSessionWelcomeParams: Set<String> = ["protocol", "daemonVersion", "sessionId"]
     internal static func decodeSessionWelcomeParams(_ value: JsonValue) throws -> SessionWelcomeParams {
         let obj = try asObject(value, "SessionWelcomeParams")
         guard keysSessionWelcomeParams.isSuperset(of: obj.keys) else {
@@ -1098,7 +1098,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysSessionRejectParams: Set<String> = ["code", "message", "expectedProtocol"]
     internal static func encodeSessionRejectParams(_ value: SessionRejectParams) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["code"] = encodeErrorCode(value.code)
@@ -1107,6 +1106,7 @@ internal enum GeneratedWireCodec {
         return .object(fields)
     }
 
+    private static let keysSessionRejectParams: Set<String> = ["code", "message", "expectedProtocol"]
     internal static func decodeSessionRejectParams(_ value: JsonValue) throws -> SessionRejectParams {
         let obj = try asObject(value, "SessionRejectParams")
         guard keysSessionRejectParams.isSuperset(of: obj.keys) else {
@@ -1119,13 +1119,13 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysPingParams: Set<String> = ["ts"]
     internal static func encodePingParams(_ value: PingParams) -> JsonValue {
         .object([
             "ts": .int(value.ts),
         ])
     }
 
+    private static let keysPingParams: Set<String> = ["ts"]
     internal static func decodePingParams(_ value: JsonValue) throws -> PingParams {
         let obj = try asObject(value, "PingParams")
         guard keysPingParams.isSuperset(of: obj.keys) else {
@@ -1136,13 +1136,13 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysPongParams: Set<String> = ["ts"]
     internal static func encodePongParams(_ value: PongParams) -> JsonValue {
         .object([
             "ts": .int(value.ts),
         ])
     }
 
+    private static let keysPongParams: Set<String> = ["ts"]
     internal static func decodePongParams(_ value: JsonValue) throws -> PongParams {
         let obj = try asObject(value, "PongParams")
         guard keysPongParams.isSuperset(of: obj.keys) else {
@@ -1163,13 +1163,13 @@ internal enum GeneratedWireCodec {
         return decoded
     }
 
-    private static let keysEvalUnbound: Set<String> = ["kind"]
     internal static func encodeEvalUnbound(_ _: EvalUnbound) -> JsonValue {
         .object([
             "kind": .string("unbound"),
         ])
     }
 
+    private static let keysEvalUnbound: Set<String> = ["kind"]
     internal static func decodeEvalUnbound(_ value: JsonValue) throws -> EvalUnbound {
         let obj = try asObject(value, "EvalUnbound")
         guard keysEvalUnbound.isSuperset(of: obj.keys) else {
@@ -1182,7 +1182,6 @@ internal enum GeneratedWireCodec {
         return EvalUnbound()
     }
 
-    private static let keysEvalNode: Set<String> = ["kind", "localId"]
     internal static func encodeEvalNode(_ value: EvalNode) -> JsonValue {
         .object([
             "kind": .string("node"),
@@ -1190,6 +1189,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysEvalNode: Set<String> = ["kind", "localId"]
     internal static func decodeEvalNode(_ value: JsonValue) throws -> EvalNode {
         let obj = try asObject(value, "EvalNode")
         guard keysEvalNode.isSuperset(of: obj.keys) else {
@@ -1204,7 +1204,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysEvalObject: Set<String> = ["kind", "handle"]
     internal static func encodeEvalObject(_ value: EvalObject) -> JsonValue {
         .object([
             "kind": .string("object"),
@@ -1212,6 +1211,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysEvalObject: Set<String> = ["kind", "handle"]
     internal static func decodeEvalObject(_ value: JsonValue) throws -> EvalObject {
         let obj = try asObject(value, "EvalObject")
         guard keysEvalObject.isSuperset(of: obj.keys) else {
@@ -1252,7 +1252,6 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    private static let keysAndroidEvalParams: Set<String> = ["dex", "target", "thread"]
     internal static func encodeAndroidEvalParams(_ value: AndroidEvalParams) -> JsonValue {
         .object([
             "dex": .array(value.dex.map { item in .string(item) }),
@@ -1261,6 +1260,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysAndroidEvalParams: Set<String> = ["dex", "target", "thread"]
     internal static func decodeAndroidEvalParams(_ value: JsonValue) throws -> AndroidEvalParams {
         let obj = try asObject(value, "AndroidEvalParams")
         guard keysAndroidEvalParams.isSuperset(of: obj.keys) else {
@@ -1273,13 +1273,13 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysIosEvalResolveParams: Set<String> = ["target"]
     internal static func encodeIosEvalResolveParams(_ value: IosEvalResolveParams) -> JsonValue {
         .object([
             "target": encodeEvalTarget(value.target),
         ])
     }
 
+    private static let keysIosEvalResolveParams: Set<String> = ["target"]
     internal static func decodeIosEvalResolveParams(_ value: JsonValue) throws -> IosEvalResolveParams {
         let obj = try asObject(value, "IosEvalResolveParams")
         guard keysIosEvalResolveParams.isSuperset(of: obj.keys) else {
@@ -1290,7 +1290,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysIosEvalResolveResult: Set<String> = ["session", "bridgeModule", "pinId", "address"]
     internal static func encodeIosEvalResolveResult(_ value: IosEvalResolveResult) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["session"] = .int(Int64(value.session))
@@ -1300,6 +1299,7 @@ internal enum GeneratedWireCodec {
         return .object(fields)
     }
 
+    private static let keysIosEvalResolveResult: Set<String> = ["session", "bridgeModule", "pinId", "address"]
     internal static func decodeIosEvalResolveResult(_ value: JsonValue) throws -> IosEvalResolveResult {
         let obj = try asObject(value, "IosEvalResolveResult")
         guard keysIosEvalResolveResult.isSuperset(of: obj.keys) else {
@@ -1313,41 +1313,101 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysIosEvalReleaseParams: Set<String> = ["pinId"]
-    internal static func encodeIosEvalReleaseParams(_ value: IosEvalReleaseParams) -> JsonValue {
+    internal static func encodeFlutterEvalResolveRpcParams(_ value: FlutterEvalResolveRpcParams) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["target"] = encodeEvalTarget(value.target)
+        if let fieldValue = value.pinTtlMs { fields["pinTtlMs"] = .int(Int64(fieldValue)) }
+        return .object(fields)
+    }
+
+    private static let keysFlutterEvalResolveRpcParams: Set<String> = ["target", "pinTtlMs"]
+    internal static func decodeFlutterEvalResolveRpcParams(_ value: JsonValue) throws -> FlutterEvalResolveRpcParams {
+        let obj = try asObject(value, "FlutterEvalResolveRpcParams")
+        guard keysFlutterEvalResolveRpcParams.isSuperset(of: obj.keys) else {
+            throw ProtocolDecodeError("Unexpected field in FlutterEvalResolveRpcParams")
+        }
+        return FlutterEvalResolveRpcParams(
+            target: try decodeEvalTarget(try require("target", in: obj, owner: "FlutterEvalResolveRpcParams")),
+            pinTtlMs: try optional("pinTtlMs", in: obj) { raw in try asInt(raw, "FlutterEvalResolveRpcParams.pinTtlMs") }
+        )
+    }
+
+    internal static func encodeEvalReleaseParams(_ value: EvalReleaseParams) -> JsonValue {
         .object([
             "pinId": .string(value.pinId),
         ])
     }
 
-    internal static func decodeIosEvalReleaseParams(_ value: JsonValue) throws -> IosEvalReleaseParams {
-        let obj = try asObject(value, "IosEvalReleaseParams")
-        guard keysIosEvalReleaseParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in IosEvalReleaseParams")
+    private static let keysEvalReleaseParams: Set<String> = ["pinId"]
+    internal static func decodeEvalReleaseParams(_ value: JsonValue) throws -> EvalReleaseParams {
+        let obj = try asObject(value, "EvalReleaseParams")
+        guard keysEvalReleaseParams.isSuperset(of: obj.keys) else {
+            throw ProtocolDecodeError("Unexpected field in EvalReleaseParams")
         }
-        return IosEvalReleaseParams(
-            pinId: try asString(try require("pinId", in: obj, owner: "IosEvalReleaseParams"), "IosEvalReleaseParams.pinId")
+        return EvalReleaseParams(
+            pinId: try asString(try require("pinId", in: obj, owner: "EvalReleaseParams"), "EvalReleaseParams.pinId")
         )
     }
 
-    private static let keysIosEvalReleaseResult: Set<String> = ["released"]
-    internal static func encodeIosEvalReleaseResult(_ value: IosEvalReleaseResult) -> JsonValue {
+    internal static func encodeEvalReleaseResult(_ value: EvalReleaseResult) -> JsonValue {
         .object([
             "released": .bool(value.released),
         ])
     }
 
-    internal static func decodeIosEvalReleaseResult(_ value: JsonValue) throws -> IosEvalReleaseResult {
-        let obj = try asObject(value, "IosEvalReleaseResult")
-        guard keysIosEvalReleaseResult.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in IosEvalReleaseResult")
+    private static let keysEvalReleaseResult: Set<String> = ["released"]
+    internal static func decodeEvalReleaseResult(_ value: JsonValue) throws -> EvalReleaseResult {
+        let obj = try asObject(value, "EvalReleaseResult")
+        guard keysEvalReleaseResult.isSuperset(of: obj.keys) else {
+            throw ProtocolDecodeError("Unexpected field in EvalReleaseResult")
         }
-        return IosEvalReleaseResult(
-            released: try asBool(try require("released", in: obj, owner: "IosEvalReleaseResult"), "IosEvalReleaseResult.released")
+        return EvalReleaseResult(
+            released: try asBool(try require("released", in: obj, owner: "EvalReleaseResult"), "EvalReleaseResult.released")
         )
     }
 
-    private static let keysEvalHandle: Set<String> = ["handle", "type"]
+    internal static func encodeFlutterEvalResolveParams(_ value: FlutterEvalResolveParams) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["target"] = encodeEvalTarget(value.target)
+        fields["session"] = .int(Int64(value.session))
+        if let fieldValue = value.pinTtlMs { fields["pinTtlMs"] = .int(Int64(fieldValue)) }
+        return .object(fields)
+    }
+
+    private static let keysFlutterEvalResolveParams: Set<String> = ["target", "session", "pinTtlMs"]
+    internal static func decodeFlutterEvalResolveParams(_ value: JsonValue) throws -> FlutterEvalResolveParams {
+        let obj = try asObject(value, "FlutterEvalResolveParams")
+        guard keysFlutterEvalResolveParams.isSuperset(of: obj.keys) else {
+            throw ProtocolDecodeError("Unexpected field in FlutterEvalResolveParams")
+        }
+        return FlutterEvalResolveParams(
+            target: try decodeEvalTarget(try require("target", in: obj, owner: "FlutterEvalResolveParams")),
+            session: try asInt(try require("session", in: obj, owner: "FlutterEvalResolveParams"), "FlutterEvalResolveParams.session"),
+            pinTtlMs: try optional("pinTtlMs", in: obj) { raw in try asInt(raw, "FlutterEvalResolveParams.pinTtlMs") }
+        )
+    }
+
+    internal static func encodeFlutterEvalResolveResult(_ value: FlutterEvalResolveResult) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["vmServiceUri"] = .string(value.vmServiceUri)
+        fields["isolateId"] = .string(value.isolateId)
+        if let fieldValue = value.pinId { fields["pinId"] = .string(fieldValue) }
+        return .object(fields)
+    }
+
+    private static let keysFlutterEvalResolveResult: Set<String> = ["vmServiceUri", "isolateId", "pinId"]
+    internal static func decodeFlutterEvalResolveResult(_ value: JsonValue) throws -> FlutterEvalResolveResult {
+        let obj = try asObject(value, "FlutterEvalResolveResult")
+        guard keysFlutterEvalResolveResult.isSuperset(of: obj.keys) else {
+            throw ProtocolDecodeError("Unexpected field in FlutterEvalResolveResult")
+        }
+        return FlutterEvalResolveResult(
+            vmServiceUri: try asString(try require("vmServiceUri", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
+            isolateId: try asString(try require("isolateId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
+            pinId: try optional("pinId", in: obj) { raw in try asString(raw, "FlutterEvalResolveResult.pinId") }
+        )
+    }
+
     internal static func encodeEvalHandle(_ value: EvalHandle) -> JsonValue {
         .object([
             "handle": .string(value.handle),
@@ -1363,6 +1423,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysEvalHandle: Set<String> = ["handle", "type"]
     internal static func decodeEvalHandle(_ value: JsonValue) throws -> EvalHandle {
         let obj = try asObject(value, "EvalHandle")
         guard keysEvalHandle.isSuperset(of: obj.keys) else {
@@ -1374,7 +1435,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysEvalValueSummary: Set<String> = ["type", "description"]
     internal static func encodeEvalValueSummary(_ value: EvalValueSummary) -> JsonValue {
         .object([
             "type": .string(value.type),
@@ -1390,6 +1450,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysEvalValueSummary: Set<String> = ["type", "description"]
     internal static func decodeEvalValueSummary(_ value: JsonValue) throws -> EvalValueSummary {
         let obj = try asObject(value, "EvalValueSummary")
         guard keysEvalValueSummary.isSuperset(of: obj.keys) else {
@@ -1401,26 +1462,35 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysEvalValue: Set<String> = ["value"]
     internal static func encodeEvalValue(_ value: EvalValue) -> JsonValue {
         .object([
             "value": encodeEvalData(value.value),
+            "handles": .array(value.handles.map { item in .string(item) }),
         ])
     }
 
     internal static func writeEvalValue(_ value: EvalValue, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"value":"#)
         try writeEvalData(value.value, to: &writer)
+        writer.raw(#","handles":"#)
+        writer.byte(0x5B)
+        for (i, item) in value.handles.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            writer.string(item)
+        }
+        writer.byte(0x5D)
         writer.byte(0x7D)
     }
 
+    private static let keysEvalValue: Set<String> = ["value", "handles"]
     internal static func decodeEvalValue(_ value: JsonValue) throws -> EvalValue {
         let obj = try asObject(value, "EvalValue")
         guard keysEvalValue.isSuperset(of: obj.keys) else {
             throw ProtocolDecodeError("Unexpected field in EvalValue")
         }
         return EvalValue(
-            value: try decodeEvalData(try require("value", in: obj, owner: "EvalValue"))
+            value: try decodeEvalData(try require("value", in: obj, owner: "EvalValue")),
+            handles: try asArray(try require("handles", in: obj, owner: "EvalValue"), "EvalValue.handles").map { item in try asString(item, "EvalValue.handles[]") }
         )
     }
 
@@ -1434,13 +1504,13 @@ internal enum GeneratedWireCodec {
         return decoded
     }
 
-    private static let keysEvalErrorData: Set<String> = ["execution"]
     internal static func encodeEvalErrorData(_ value: EvalErrorData) -> JsonValue {
         .object([
             "execution": encodeEvalExecution(value.execution),
         ])
     }
 
+    private static let keysEvalErrorData: Set<String> = ["execution"]
     internal static func decodeEvalErrorData(_ value: JsonValue) throws -> EvalErrorData {
         let obj = try asObject(value, "EvalErrorData")
         guard keysEvalErrorData.isSuperset(of: obj.keys) else {
@@ -1451,7 +1521,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysComposeCallSite: Set<String> = ["file", "packageHash", "line", "offset", "length", "call"]
     internal static func encodeComposeCallSite(_ value: ComposeCallSite) -> JsonValue {
         .object([
             "file": .string(value.file),
@@ -1463,6 +1532,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysComposeCallSite: Set<String> = ["file", "packageHash", "line", "offset", "length", "call"]
     internal static func decodeComposeCallSite(_ value: JsonValue) throws -> ComposeCallSite {
         let obj = try asObject(value, "ComposeCallSite")
         guard keysComposeCallSite.isSuperset(of: obj.keys) else {
@@ -1478,7 +1548,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysFlutterCallSite: Set<String> = ["file", "line", "column", "call", "local", "depth"]
     internal static func encodeFlutterCallSite(_ value: FlutterCallSite) -> JsonValue {
         .object([
             "file": .string(value.file),
@@ -1490,6 +1559,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysFlutterCallSite: Set<String> = ["file", "line", "column", "call", "local", "depth"]
     internal static func decodeFlutterCallSite(_ value: JsonValue) throws -> FlutterCallSite {
         let obj = try asObject(value, "FlutterCallSite")
         guard keysFlutterCallSite.isSuperset(of: obj.keys) else {
@@ -1505,7 +1575,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysFlutterElementTable: Set<String> = ["isolateId", "viewId", "byNode", "retained"]
     internal static func encodeFlutterElementTable(_ value: FlutterElementTable) -> JsonValue {
         .object([
             "isolateId": .string(value.isolateId),
@@ -1515,6 +1584,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysFlutterElementTable: Set<String> = ["isolateId", "viewId", "byNode", "retained"]
     internal static func decodeFlutterElementTable(_ value: JsonValue) throws -> FlutterElementTable {
         let obj = try asObject(value, "FlutterElementTable")
         guard keysFlutterElementTable.isSuperset(of: obj.keys) else {
@@ -1528,7 +1598,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysFlutterSourceSite: Set<String> = ["fileIndex", "line", "column", "call", "local"]
     internal static func encodeFlutterSourceSite(_ value: FlutterSourceSite) -> JsonValue {
         .object([
             "fileIndex": .int(Int64(value.fileIndex)),
@@ -1539,6 +1608,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysFlutterSourceSite: Set<String> = ["fileIndex", "line", "column", "call", "local"]
     internal static func decodeFlutterSourceSite(_ value: JsonValue) throws -> FlutterSourceSite {
         let obj = try asObject(value, "FlutterSourceSite")
         guard keysFlutterSourceSite.isSuperset(of: obj.keys) else {
@@ -1553,7 +1623,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysFlutterSourceTable: Set<String> = ["files", "sites", "byNode"]
     internal static func encodeFlutterSourceTable(_ value: FlutterSourceTable) -> JsonValue {
         .object([
             "files": .array(value.files.map { item in .string(item) }),
@@ -1562,6 +1631,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysFlutterSourceTable: Set<String> = ["files", "sites", "byNode"]
     internal static func decodeFlutterSourceTable(_ value: JsonValue) throws -> FlutterSourceTable {
         let obj = try asObject(value, "FlutterSourceTable")
         guard keysFlutterSourceTable.isSuperset(of: obj.keys) else {
@@ -1574,7 +1644,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysSwiftUICallSite: Set<String> = ["file", "line", "column", "call"]
     internal static func encodeSwiftUICallSite(_ value: SwiftUICallSite) -> JsonValue {
         .object([
             "file": .string(value.file),
@@ -1584,6 +1653,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysSwiftUICallSite: Set<String> = ["file", "line", "column", "call"]
     internal static func decodeSwiftUICallSite(_ value: JsonValue) throws -> SwiftUICallSite {
         let obj = try asObject(value, "SwiftUICallSite")
         guard keysSwiftUICallSite.isSuperset(of: obj.keys) else {
@@ -1597,13 +1667,13 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysUiLocateParams: Set<String> = ["localId"]
     internal static func encodeUiLocateParams(_ value: UiLocateParams) -> JsonValue {
         .object([
             "localId": .int(Int64(value.localId)),
         ])
     }
 
+    private static let keysUiLocateParams: Set<String> = ["localId"]
     internal static func decodeUiLocateParams(_ value: JsonValue) throws -> UiLocateParams {
         let obj = try asObject(value, "UiLocateParams")
         guard keysUiLocateParams.isSuperset(of: obj.keys) else {
@@ -1624,7 +1694,6 @@ internal enum GeneratedWireCodec {
         return decoded
     }
 
-    private static let keysComposeLocation: Set<String> = ["kind", "resolution", "calls"]
     internal static func encodeComposeLocation(_ value: ComposeLocation) -> JsonValue {
         .object([
             "kind": .string("compose"),
@@ -1633,6 +1702,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysComposeLocation: Set<String> = ["kind", "resolution", "calls"]
     internal static func decodeComposeLocation(_ value: JsonValue) throws -> ComposeLocation {
         let obj = try asObject(value, "ComposeLocation")
         guard keysComposeLocation.isSuperset(of: obj.keys) else {
@@ -1651,7 +1721,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysXmlLocation: Set<String> = ["kind", "resolution", "resource", "apkPath", "candidateLine"]
     internal static func encodeXmlLocation(_ value: XmlLocation) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["kind"] = .string("xml")
@@ -1662,6 +1731,7 @@ internal enum GeneratedWireCodec {
         return .object(fields)
     }
 
+    private static let keysXmlLocation: Set<String> = ["kind", "resolution", "resource", "apkPath", "candidateLine"]
     internal static func decodeXmlLocation(_ value: JsonValue) throws -> XmlLocation {
         let obj = try asObject(value, "XmlLocation")
         guard keysXmlLocation.isSuperset(of: obj.keys) else {
@@ -1682,7 +1752,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysXmlSourceLocation: Set<String> = ["kind", "resolution", "resource", "origin", "owner", "sourcePath", "line"]
     internal static func encodeXmlSourceLocation(_ value: XmlSourceLocation) -> JsonValue {
         .object([
             "kind": .string("xmlSource"),
@@ -1695,6 +1764,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysXmlSourceLocation: Set<String> = ["kind", "resolution", "resource", "origin", "owner", "sourcePath", "line"]
     internal static func decodeXmlSourceLocation(_ value: JsonValue) throws -> XmlSourceLocation {
         let obj = try asObject(value, "XmlSourceLocation")
         guard keysXmlSourceLocation.isSuperset(of: obj.keys) else {
@@ -1717,7 +1787,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysSwiftUILocation: Set<String> = ["kind", "resolution", "calls"]
     internal static func encodeSwiftUILocation(_ value: SwiftUILocation) -> JsonValue {
         .object([
             "kind": .string("swiftUI"),
@@ -1726,6 +1795,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysSwiftUILocation: Set<String> = ["kind", "resolution", "calls"]
     internal static func decodeSwiftUILocation(_ value: JsonValue) throws -> SwiftUILocation {
         let obj = try asObject(value, "SwiftUILocation")
         guard keysSwiftUILocation.isSuperset(of: obj.keys) else {
@@ -1744,7 +1814,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysFlutterLocation: Set<String> = ["kind", "resolution", "calls"]
     internal static func encodeFlutterLocation(_ value: FlutterLocation) -> JsonValue {
         .object([
             "kind": .string("flutter"),
@@ -1753,6 +1822,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysFlutterLocation: Set<String> = ["kind", "resolution", "calls"]
     internal static func decodeFlutterLocation(_ value: JsonValue) throws -> FlutterLocation {
         let obj = try asObject(value, "FlutterLocation")
         guard keysFlutterLocation.isSuperset(of: obj.keys) else {
@@ -1771,7 +1841,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysInterfaceBuilderLocation: Set<String> = ["kind", "resolution", "sourcePath", "line", "objectId"]
     internal static func encodeInterfaceBuilderLocation(_ value: InterfaceBuilderLocation) -> JsonValue {
         .object([
             "kind": .string("interfaceBuilder"),
@@ -1782,6 +1851,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysInterfaceBuilderLocation: Set<String> = ["kind", "resolution", "sourcePath", "line", "objectId"]
     internal static func decodeInterfaceBuilderLocation(_ value: JsonValue) throws -> InterfaceBuilderLocation {
         let obj = try asObject(value, "InterfaceBuilderLocation")
         guard keysInterfaceBuilderLocation.isSuperset(of: obj.keys) else {
@@ -1802,7 +1872,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysLocationUnavailable: Set<String> = ["kind", "reason"]
     internal static func encodeLocationUnavailable(_ value: LocationUnavailable) -> JsonValue {
         .object([
             "kind": .string("unavailable"),
@@ -1810,6 +1879,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysLocationUnavailable: Set<String> = ["kind", "reason"]
     internal static func decodeLocationUnavailable(_ value: JsonValue) throws -> LocationUnavailable {
         let obj = try asObject(value, "LocationUnavailable")
         guard keysLocationUnavailable.isSuperset(of: obj.keys) else {
@@ -1824,7 +1894,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysUIKitCreationStack: Set<String> = ["kind", "resolution", "addresses"]
     internal static func encodeUIKitCreationStack(_ value: UIKitCreationStack) -> JsonValue {
         .object([
             "kind": .string("uiKitStack"),
@@ -1833,6 +1902,7 @@ internal enum GeneratedWireCodec {
         ])
     }
 
+    private static let keysUIKitCreationStack: Set<String> = ["kind", "resolution", "addresses"]
     internal static func decodeUIKitCreationStack(_ value: JsonValue) throws -> UIKitCreationStack {
         let obj = try asObject(value, "UIKitCreationStack")
         guard keysUIKitCreationStack.isSuperset(of: obj.keys) else {
@@ -1937,7 +2007,6 @@ internal enum GeneratedWireCodec {
         return decoded
     }
 
-    private static let keysLongClickActionParams: Set<String> = ["minimumDurationMs"]
     internal static func encodeLongClickActionParams(_ value: LongClickActionParams) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         if let fieldValue = value.minimumDurationMs { fields["minimumDurationMs"] = .double(fieldValue) }
@@ -1953,6 +2022,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysLongClickActionParams: Set<String> = ["minimumDurationMs"]
     internal static func decodeLongClickActionParams(_ value: JsonValue) throws -> LongClickActionParams {
         let obj = try asObject(value, "LongClickActionParams")
         guard keysLongClickActionParams.isSuperset(of: obj.keys) else {
@@ -1963,7 +2033,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysDragActionParams: Set<String> = ["axis", "minimumDistance"]
     internal static func encodeDragActionParams(_ value: DragActionParams) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         if let fieldValue = value.axis { fields["axis"] = encodeDragAxis(fieldValue) }
@@ -1987,6 +2056,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysDragActionParams: Set<String> = ["axis", "minimumDistance"]
     internal static func decodeDragActionParams(_ value: JsonValue) throws -> DragActionParams {
         let obj = try asObject(value, "DragActionParams")
         guard keysDragActionParams.isSuperset(of: obj.keys) else {
@@ -1998,7 +2068,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysLongPressDragActionParams: Set<String> = ["minimumDurationMs", "minimumDistance"]
     internal static func encodeLongPressDragActionParams(_ value: LongPressDragActionParams) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         if let fieldValue = value.minimumDurationMs { fields["minimumDurationMs"] = .double(fieldValue) }
@@ -2022,6 +2091,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysLongPressDragActionParams: Set<String> = ["minimumDurationMs", "minimumDistance"]
     internal static func decodeLongPressDragActionParams(_ value: JsonValue) throws -> LongPressDragActionParams {
         let obj = try asObject(value, "LongPressDragActionParams")
         guard keysLongPressDragActionParams.isSuperset(of: obj.keys) else {
@@ -2033,7 +2103,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysSwipeActionParams: Set<String> = ["direction"]
     internal static func encodeSwipeActionParams(_ value: SwipeActionParams) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         if let fieldValue = value.direction { fields["direction"] = encodeSwipeDirection(fieldValue) }
@@ -2049,6 +2118,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysSwipeActionParams: Set<String> = ["direction"]
     internal static func decodeSwipeActionParams(_ value: JsonValue) throws -> SwipeActionParams {
         let obj = try asObject(value, "SwipeActionParams")
         guard keysSwipeActionParams.isSuperset(of: obj.keys) else {
@@ -2059,7 +2129,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysActionParams: Set<String> = ["longClick", "drag", "longPressDrag", "swipe"]
     internal static func encodeActionParams(_ value: ActionParams) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         if let fieldValue = value.longClick { fields["longClick"] = encodeLongClickActionParams(fieldValue) }
@@ -2097,6 +2166,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysActionParams: Set<String> = ["longClick", "drag", "longPressDrag", "swipe"]
     internal static func decodeActionParams(_ value: JsonValue) throws -> ActionParams {
         let obj = try asObject(value, "ActionParams")
         guard keysActionParams.isSuperset(of: obj.keys) else {
@@ -2110,7 +2180,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysNodeState: Set<String> = ["enabled", "checked", "selected", "focused", "scrollable"]
     internal static func encodeNodeState(_ value: NodeState) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["enabled"] = .bool(value.enabled)
@@ -2143,6 +2212,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysNodeState: Set<String> = ["enabled", "checked", "selected", "focused", "scrollable"]
     internal static func decodeNodeState(_ value: JsonValue) throws -> NodeState {
         let obj = try asObject(value, "NodeState")
         guard keysNodeState.isSuperset(of: obj.keys) else {
@@ -2157,7 +2227,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysNodeVisibilityHidden: Set<String> = ["kind"]
     internal static func encodeNodeVisibilityHidden(_ _: NodeVisibilityHidden) -> JsonValue {
         .object([
             "kind": .string("hidden"),
@@ -2169,6 +2238,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysNodeVisibilityHidden: Set<String> = ["kind"]
     internal static func decodeNodeVisibilityHidden(_ value: JsonValue) throws -> NodeVisibilityHidden {
         let obj = try asObject(value, "NodeVisibilityHidden")
         guard keysNodeVisibilityHidden.isSuperset(of: obj.keys) else {
@@ -2181,7 +2251,6 @@ internal enum GeneratedWireCodec {
         return NodeVisibilityHidden()
     }
 
-    private static let keysNodeVisibilityOffscreen: Set<String> = ["kind", "direction"]
     internal static func encodeNodeVisibilityOffscreen(_ value: NodeVisibilityOffscreen) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["kind"] = .string("offscreen")
@@ -2198,6 +2267,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysNodeVisibilityOffscreen: Set<String> = ["kind", "direction"]
     internal static func decodeNodeVisibilityOffscreen(_ value: JsonValue) throws -> NodeVisibilityOffscreen {
         let obj = try asObject(value, "NodeVisibilityOffscreen")
         guard keysNodeVisibilityOffscreen.isSuperset(of: obj.keys) else {
@@ -2212,7 +2282,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysNodeVisibilityBlocked: Set<String> = ["kind", "byId", "byName", "inferred"]
     internal static func encodeNodeVisibilityBlocked(_ value: NodeVisibilityBlocked) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["kind"] = .string("blocked")
@@ -2235,6 +2304,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysNodeVisibilityBlocked: Set<String> = ["kind", "byId", "byName", "inferred"]
     internal static func decodeNodeVisibilityBlocked(_ value: JsonValue) throws -> NodeVisibilityBlocked {
         let obj = try asObject(value, "NodeVisibilityBlocked")
         guard keysNodeVisibilityBlocked.isSuperset(of: obj.keys) else {
@@ -2519,7 +2589,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysTouchGeometry: Set<String> = ["clip", "blockerIds", "clipsChildren"]
     internal static func encodeTouchGeometry(_ value: TouchGeometry) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         if let fieldValue = value.clip { fields["clip"] = encodeRect(fieldValue) }
@@ -2555,6 +2624,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysTouchGeometry: Set<String> = ["clip", "blockerIds", "clipsChildren"]
     internal static func decodeTouchGeometry(_ value: JsonValue) throws -> TouchGeometry {
         let obj = try asObject(value, "TouchGeometry")
         guard keysTouchGeometry.isSuperset(of: obj.keys) else {
@@ -2567,7 +2637,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysTouchWindow: Set<String> = ["displayId", "touchable"]
     internal static func encodeTouchWindow(_ value: TouchWindow) -> JsonValue {
         .object([
             "displayId": .int(Int64(value.displayId)),
@@ -2583,6 +2652,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysTouchWindow: Set<String> = ["displayId", "touchable"]
     internal static func decodeTouchWindow(_ value: JsonValue) throws -> TouchWindow {
         let obj = try asObject(value, "TouchWindow")
         guard keysTouchWindow.isSuperset(of: obj.keys) else {
@@ -2594,7 +2664,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysFlutterNodeInfo: Set<String> = ["local", "platformViewId", "noBox", "clipRect"]
     internal static func encodeFlutterNodeInfo(_ value: FlutterNodeInfo) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         if let fieldValue = value.local { fields["local"] = .bool(fieldValue) }
@@ -2632,6 +2701,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysFlutterNodeInfo: Set<String> = ["local", "platformViewId", "noBox", "clipRect"]
     internal static func decodeFlutterNodeInfo(_ value: JsonValue) throws -> FlutterNodeInfo {
         let obj = try asObject(value, "FlutterNodeInfo")
         guard keysFlutterNodeInfo.isSuperset(of: obj.keys) else {
@@ -2645,7 +2715,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysIosNodeInfo: Set<String> = ["windowLevel", "sceneId", "geometry", "enabledSource", "actionSource", "textSource", "mountCandidates", "mountSource", "stackIndex", "zIndex", "paintOrder", "allowsHitTesting", "placeholder"]
     internal static func encodeIosNodeInfo(_ value: IosNodeInfo) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         if let fieldValue = value.windowLevel { fields["windowLevel"] = .double(fieldValue) }
@@ -2746,6 +2815,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysIosNodeInfo: Set<String> = ["windowLevel", "sceneId", "geometry", "enabledSource", "actionSource", "textSource", "mountCandidates", "mountSource", "stackIndex", "zIndex", "paintOrder", "allowsHitTesting", "placeholder"]
     internal static func decodeIosNodeInfo(_ value: JsonValue) throws -> IosNodeInfo {
         let obj = try asObject(value, "IosNodeInfo")
         guard keysIosNodeInfo.isSuperset(of: obj.keys) else {
@@ -3248,7 +3318,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysRawNode: Set<String> = ["id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "source", "ios", "flutter", "touch", "window", "occlusion", "hitPath", "gesture", "actionParams", "ext", "children"]
     internal static func encodeRawNode(_ value: RawNode) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["id"] = .int(Int64(value.id))
@@ -3369,6 +3438,7 @@ internal enum GeneratedWireCodec {
         }
     }
 
+    private static let keysRawNode: Set<String> = ["id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "source", "ios", "flutter", "touch", "window", "occlusion", "hitPath", "gesture", "actionParams", "ext", "children"]
     internal static func decodeRawNode(_ value: JsonValue) throws -> RawNode {
         let obj = try asObject(value, "RawNode")
         guard keysRawNode.isSuperset(of: obj.keys) else {
@@ -3403,7 +3473,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysPageNode: Set<String> = ["id", "className", "simpleName", "rootId", "isContainer", "isPresented", "children"]
     internal static func encodePageNode(_ value: PageNode) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["id"] = .int(Int64(value.id))
@@ -3437,6 +3506,7 @@ internal enum GeneratedWireCodec {
         }
     }
 
+    private static let keysPageNode: Set<String> = ["id", "className", "simpleName", "rootId", "isContainer", "isPresented", "children"]
     internal static func decodePageNode(_ value: JsonValue) throws -> PageNode {
         let obj = try asObject(value, "PageNode")
         guard keysPageNode.isSuperset(of: obj.keys) else {
@@ -3453,7 +3523,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysUiGetTreeParams: Set<String> = ["includeHidden", "afterInput", "targetIds"]
     internal static func encodeUiGetTreeParams(_ value: UiGetTreeParams) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         if let fieldValue = value.includeHidden { fields["includeHidden"] = .bool(fieldValue) }
@@ -3462,6 +3531,7 @@ internal enum GeneratedWireCodec {
         return .object(fields)
     }
 
+    private static let keysUiGetTreeParams: Set<String> = ["includeHidden", "afterInput", "targetIds"]
     internal static func decodeUiGetTreeParams(_ value: JsonValue) throws -> UiGetTreeParams {
         let obj = try asObject(value, "UiGetTreeParams")
         guard keysUiGetTreeParams.isSuperset(of: obj.keys) else {
@@ -3474,7 +3544,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    private static let keysUiGetTreeResult: Set<String> = ["screen", "maxLocalId", "roots", "pages", "truncated"]
     internal static func encodeUiGetTreeResult(_ value: UiGetTreeResult) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["screen"] = encodeScreenInfo(value.screen)
@@ -3509,6 +3578,7 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
+    private static let keysUiGetTreeResult: Set<String> = ["screen", "maxLocalId", "roots", "pages", "truncated"]
     internal static func decodeUiGetTreeResult(_ value: JsonValue) throws -> UiGetTreeResult {
         let obj = try asObject(value, "UiGetTreeResult")
         guard keysUiGetTreeResult.isSuperset(of: obj.keys) else {
@@ -3539,8 +3609,12 @@ internal enum GeneratedWireCodec {
         RpcSuccessResponse(id: id, result: encodeIosEvalResolveResult(value))
     }
 
-    internal static func asResponse(_ value: IosEvalReleaseResult, id: String) -> RpcSuccessResponse {
-        RpcSuccessResponse(id: id, result: encodeIosEvalReleaseResult(value))
+    internal static func asResponse(_ value: EvalReleaseResult, id: String) -> RpcSuccessResponse {
+        RpcSuccessResponse(id: id, result: encodeEvalReleaseResult(value))
+    }
+
+    internal static func asResponse(_ value: FlutterEvalResolveResult, id: String) -> RpcSuccessResponse {
+        RpcSuccessResponse(id: id, result: encodeFlutterEvalResolveResult(value))
     }
 
     internal static func asEvent(_ value: SessionHelloParams) -> RpcEvent {
@@ -3600,16 +3674,30 @@ internal protocol GeneratedRpcHandler {
     func handleUiGetTree(id: String, params: UiGetTreeParams) throws -> GeneratedRpcOutcome<UiGetTreeResult, Deferred>
     func handleUiLocate(id: String, params: UiLocateParams) throws -> GeneratedRpcOutcome<UiLocateResult, Deferred>
     func handleRuntimeResolve(id: String, params: IosEvalResolveParams) throws -> GeneratedRpcOutcome<IosEvalResolveResult, Deferred>
-    func handleRuntimeRelease(id: String, params: IosEvalReleaseParams) throws -> GeneratedRpcOutcome<IosEvalReleaseResult, Deferred>
+    func handleRuntimeRelease(id: String, params: EvalReleaseParams) throws -> GeneratedRpcOutcome<EvalReleaseResult, Deferred>
+    func handleRuntimeFlutterResolve(id: String, params: FlutterEvalResolveRpcParams) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, Deferred>
+    func handleRuntimeFlutterRelease(id: String, params: EvalReleaseParams) throws -> GeneratedRpcOutcome<EvalReleaseResult, Deferred>
 }
 
 internal enum GeneratedDispatcher {
-    internal static func descriptors(hasUiService: Bool) -> [ModuleDescriptor] {
+    internal static func descriptors(hasUiService: Bool, hasFlutterEvalService: Bool) -> [ModuleDescriptor] {
         var list: [ModuleDescriptor] = []
+        var uiMethods: [String] = []
         if hasUiService {
-            list.append(ModuleDescriptor(name: ProtocolMethods.uiModule, version: 1, methods: [ProtocolMethods.uiGetTreeMethod, ProtocolMethods.uiLocateMethod]))
+            uiMethods.append(ProtocolMethods.uiGetTreeMethod)
+            uiMethods.append(ProtocolMethods.uiLocateMethod)
         }
-        list.append(ModuleDescriptor(name: ProtocolMethods.runtimeModule, version: 1, methods: [ProtocolMethods.runtimeResolveMethod, ProtocolMethods.runtimeReleaseMethod]))
+        if !uiMethods.isEmpty {
+            list.append(ModuleDescriptor(name: ProtocolMethods.uiModule, version: 1, methods: uiMethods))
+        }
+        var runtimeMethods: [String] = []
+        runtimeMethods.append(ProtocolMethods.runtimeResolveMethod)
+        runtimeMethods.append(ProtocolMethods.runtimeReleaseMethod)
+        if hasFlutterEvalService {
+            runtimeMethods.append(ProtocolMethods.runtimeFlutterResolveMethod)
+            runtimeMethods.append(ProtocolMethods.runtimeFlutterReleaseMethod)
+        }
+        list.append(ModuleDescriptor(name: ProtocolMethods.runtimeModule, version: 1, methods: runtimeMethods))
         return list
     }
 
@@ -3649,12 +3737,32 @@ internal enum GeneratedDispatcher {
                 return .deferred(deferred)
             }
         case ProtocolMethods.runtimeRelease:
-            guard let params = try? GeneratedWireCodec.decodeIosEvalReleaseParams(.object(request.params ?? [:])) else {
+            guard let params = try? GeneratedWireCodec.decodeEvalReleaseParams(.object(request.params ?? [:])) else {
                 throw CaptureError(.invalidArgs, "Invalid eval release request")
             }
             switch try handler.handleRuntimeRelease(id: request.id, params: params) {
             case .immediate(let result):
-                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeIosEvalReleaseResult(result)))
+                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeEvalReleaseResult(result)))
+            case .deferred(let deferred):
+                return .deferred(deferred)
+            }
+        case ProtocolMethods.runtimeFlutterResolve:
+            guard let params = try? GeneratedWireCodec.decodeFlutterEvalResolveRpcParams(.object(request.params ?? [:])) else {
+                throw CaptureError(.invalidArgs, "Invalid Flutter eval resolve request")
+            }
+            switch try handler.handleRuntimeFlutterResolve(id: request.id, params: params) {
+            case .immediate(let result):
+                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeFlutterEvalResolveResult(result)))
+            case .deferred(let deferred):
+                return .deferred(deferred)
+            }
+        case ProtocolMethods.runtimeFlutterRelease:
+            guard let params = try? GeneratedWireCodec.decodeEvalReleaseParams(.object(request.params ?? [:])) else {
+                throw CaptureError(.invalidArgs, "Invalid Flutter eval release request")
+            }
+            switch try handler.handleRuntimeFlutterRelease(id: request.id, params: params) {
+            case .immediate(let result):
+                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeEvalReleaseResult(result)))
             case .deferred(let deferred):
                 return .deferred(deferred)
             }
