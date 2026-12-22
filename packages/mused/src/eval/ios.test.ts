@@ -269,7 +269,7 @@ let seq = 1;
 const memoryPayload = Buffer.from(
   mode === "err"
     ? "CustomError(reason: \\"校验失败\\")"
-    : JSON.stringify({ value: { greeting: "你好", worker: mode === "worker" } }),
+    : JSON.stringify({ value: { greeting: "你好", worker: mode === "worker" }, handles: [] }),
   "utf8",
 );
 

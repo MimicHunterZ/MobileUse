@@ -1,8 +1,6 @@
 import { extname } from "node:path";
 import {
-  checkSchema,
   type EvalErrorData,
-  EvalHandleSchema,
   type EvalParams,
   type EvalResult,
   type EvalRuntime,
@@ -31,29 +29,15 @@ const sessionHandleRuntimes = new WeakMap<RpcConnection, Map<string, EvalRuntime
 function recordEvalHandles(
   connection: RpcConnection,
   runtime: EvalRuntime,
-  root: EvalValue["value"],
+  handles: EvalValue["handles"],
 ): void {
+  if (handles.length === 0) return;
   let table = sessionHandleRuntimes.get(connection);
-  const stack: EvalValue["value"][] = [root];
-  while (stack.length > 0) {
-    const current = stack.pop();
-    if (!current || typeof current !== "object") continue;
-    if (Array.isArray(current)) {
-      for (const item of current) stack.push(item);
-      continue;
-    }
-    if (checkSchema<{ handle: string; type: string }>(EvalHandleSchema, current)) {
-      if (!table) {
-        table = new Map<string, EvalRuntime>();
-        sessionHandleRuntimes.set(connection, table);
-      }
-      table.set(current.handle, runtime);
-      continue;
-    }
-    for (const value of Object.values(current)) {
-      if (value !== undefined) stack.push(value);
-    }
+  if (!table) {
+    table = new Map();
+    sessionHandleRuntimes.set(connection, table);
   }
+  for (const handle of handles) table.set(handle, runtime);
 }
 
 function buildEvalTarget(
@@ -76,7 +60,6 @@ function buildEvalTarget(
 }
 
 type EvalPlatform = ConnectedApp["hello"]["sdk"]["platform"];
-type EvalBackendKey = `${EvalRuntime}:${EvalPlatform}`;
 
 interface EvalBackendContext {
   app: ConnectedApp;
@@ -91,46 +74,31 @@ interface EvalBackendContext {
 interface EvalBackend {
   requiredMethods: readonly string[];
   unsupportedMessage: string;
-  requireForeground: boolean;
   execute: (ctx: EvalBackendContext) => Promise<EvalValue>;
 }
-
-const FLUTTER_RUNTIME_METHODS = [
-  SdkModule.RUNTIME.FLUTTER_RESOLVE,
-  SdkModule.RUNTIME.FLUTTER_RELEASE,
-] as const;
 
 const NATIVE_SOURCE_PLATFORMS = new Map<string, { platform: EvalPlatform; language: string }>([
   [".kt", { platform: "android", language: "Kotlin" }],
   [".swift", { platform: "ios", language: "Swift" }],
 ]);
 
-const runFlutterBackend = (ctx: EvalBackendContext): Promise<EvalValue> =>
-  executeFlutterEval(
-    ctx.app,
-    ctx.evalTarget,
-    { code: ctx.params.code, library: ctx.params.library },
-    ctx.control,
-    ctx.options?.flutter,
-  );
+const FLUTTER_BACKEND: EvalBackend = {
+  requiredMethods: [SdkModule.RUNTIME.FLUTTER_RESOLVE, SdkModule.RUNTIME.FLUTTER_RELEASE],
+  unsupportedMessage: "Flutter Debug SDK (mobileuse_flutter) with eval support required",
+  execute: (ctx) =>
+    executeFlutterEval(
+      ctx.app,
+      ctx.evalTarget,
+      { code: ctx.params.code, library: ctx.params.library },
+      ctx.control,
+      ctx.options?.flutter,
+    ),
+};
 
-const EVAL_BACKENDS: Record<EvalBackendKey, EvalBackend> = {
-  "flutter:android": {
-    requiredMethods: FLUTTER_RUNTIME_METHODS,
-    unsupportedMessage: "Flutter Debug SDK (mobileuse_flutter) with eval support required",
-    requireForeground: false,
-    execute: runFlutterBackend,
-  },
-  "flutter:ios": {
-    requiredMethods: FLUTTER_RUNTIME_METHODS,
-    unsupportedMessage: "Flutter Debug SDK (mobileuse_flutter) with eval support required",
-    requireForeground: true,
-    execute: runFlutterBackend,
-  },
-  "native:ios": {
+const NATIVE_BACKENDS: Record<EvalPlatform, EvalBackend> = {
+  ios: {
     requiredMethods: [SdkModule.RUNTIME.RESOLVE, SdkModule.RUNTIME.RELEASE],
     unsupportedMessage: "iOS Debug SDK with eval support required",
-    requireForeground: true,
     execute: (ctx) =>
       executeIosEval(
         ctx.app,
@@ -143,10 +111,9 @@ const EVAL_BACKENDS: Record<EvalBackendKey, EvalBackend> = {
         },
       ),
   },
-  "native:android": {
+  android: {
     requiredMethods: [SdkModule.RUNTIME.EVAL],
     unsupportedMessage: "Android Debug SDK with eval support required",
-    requireForeground: false,
     execute: (ctx) =>
       executeAndroidEval(
         ctx.app,
@@ -157,7 +124,7 @@ const EVAL_BACKENDS: Record<EvalBackendKey, EvalBackend> = {
   },
 };
 
-function hasRuntimeMethods(app: ConnectedApp, ...methods: string[]): boolean {
+function hasRuntimeMethods(app: ConnectedApp, methods: readonly string[]): boolean {
   return app.hello.modules.some(
     (m) =>
       m.name === SdkModule.RUNTIME.NAME && methods.every((method) => m.methods.includes(method)),
@@ -186,7 +153,7 @@ function resolveRuntimeAndThread(
   registry: Registry,
   app: ConnectedApp,
   params: EvalParams,
-): { evalTarget: EvalTarget; runtime: EvalRuntime; thread: EvalThread } {
+): { evalTarget: EvalTarget; runtime: EvalRuntime; thread: EvalThread; backend: EvalBackend } {
   const platform = app.hello.sdk.platform;
   const fromFile = inferRuntimeFromFile(params.file, platform);
   if (params.runtime && fromFile && params.runtime !== fromFile) {
@@ -210,16 +177,13 @@ function resolveRuntimeAndThread(
     );
   }
 
-  const flutterSupported = hasRuntimeMethods(app, ...FLUTTER_RUNTIME_METHODS);
+  const flutterSupported = hasRuntimeMethods(app, FLUTTER_BACKEND.requiredMethods);
   const runtime: EvalRuntime =
     params.runtime ?? targetRuntime ?? fromFile ?? (flutterSupported ? "flutter" : "native");
 
   if (runtime === "flutter") {
     if (!flutterSupported) {
-      throw new RpcProtocolError(
-        "UNSUPPORTED",
-        "Flutter Debug SDK (mobileuse_flutter) with eval support required",
-      );
+      throw new RpcProtocolError("UNSUPPORTED", FLUTTER_BACKEND.unsupportedMessage);
     }
     if (params.thread === "worker") {
       throw new RpcProtocolError(
@@ -227,7 +191,7 @@ function resolveRuntimeAndThread(
         "Flutter eval runs on the target UI Isolate and does not support --thread worker",
       );
     }
-    return { evalTarget, runtime, thread: "main" };
+    return { evalTarget, runtime, thread: "main", backend: FLUTTER_BACKEND };
   }
 
   if (params.library !== undefined) {
@@ -237,9 +201,14 @@ function resolveRuntimeAndThread(
     );
   }
 
+  const backend = NATIVE_BACKENDS[platform];
+  if (!hasRuntimeMethods(app, backend.requiredMethods)) {
+    throw new RpcProtocolError("UNSUPPORTED", backend.unsupportedMessage);
+  }
   return {
     evalTarget,
     runtime,
+    backend,
     thread: params.thread ?? (params.target ? "main" : "worker"),
   };
 }
@@ -292,14 +261,12 @@ export async function executeEval(
         sent = true;
       };
 
-      const { evalTarget, runtime, thread } = resolveRuntimeAndThread(registry, app, params);
-      const backend = EVAL_BACKENDS[`${runtime}:${app.hello.sdk.platform}`];
-      if (!hasRuntimeMethods(app, ...backend.requiredMethods)) {
-        throw new RpcProtocolError("UNSUPPORTED", backend.unsupportedMessage);
-      }
-      if (backend.requireForeground) {
-        requireForeground(app);
-      }
+      const { evalTarget, runtime, thread, backend } = resolveRuntimeAndThread(
+        registry,
+        app,
+        params,
+      );
+      if (app.hello.sdk.platform === "ios") requireForeground(app);
       const control: EvalControl = {
         deadline,
         signal: active,
@@ -316,7 +283,7 @@ export async function executeEval(
         link,
         options,
       });
-      recordEvalHandles(app.connection, runtime, response.value);
+      recordEvalHandles(app.connection, runtime, response.handles);
       return { ...(target && { target }), thread, value: response.value };
     });
     job.catch(() => {});

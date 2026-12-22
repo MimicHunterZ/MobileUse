@@ -1,13 +1,12 @@
-import { randomInt } from "node:crypto";
 import {
   type EvalTarget,
   type EvalValue,
-  type FlutterEvalResolveParams,
   type FlutterEvalResolveResult,
+  type FlutterEvalResolveRpcParams,
   isFlutterEvalResolveResult,
   SdkMethod,
 } from "@mimichunterz/mobileuse-protocol";
-import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { TcpForwardHandle } from "../discovery/adb-forwards.ts";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
 import {
@@ -20,11 +19,13 @@ import {
   throwIfEvalSessionClosed,
 } from "./control.ts";
 import { formatDartSnippet, parseDartSnippet } from "./dart.ts";
-import type { FrontendServerPool } from "./flutter-frontend.ts";
+import { resolveBridgeContext } from "./flutter-bridge.ts";
+import type { FrontendLease, FrontendServerPool } from "./flutter-frontend.ts";
 import {
   type AdbExecutor,
   extractAndroidKernelBlob,
   type IosAppContainerResolver,
+  pruneKernelCache,
   resolveIosKernelBlob,
 } from "./flutter-kernel.ts";
 import { discoverFlutterSdk, parseVmDartVersion } from "./flutter-toolchain.ts";
@@ -33,8 +34,6 @@ import {
   parseVmServiceUrl,
   probeVmServiceWsUri,
   readFullVmString,
-  resolveBridgeContext,
-  resolveTargetLibrary,
   subscribeServiceRegistrations,
   type VmInstanceRef,
   type VmIsolate,
@@ -54,19 +53,6 @@ export interface FlutterEvalHost {
   getIosAppContainer?: IosAppContainerResolver;
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
-}
-
-const connectionSessions = new WeakMap<RpcConnection, number>();
-let nextSessionId = randomInt(1, MAX_INT32);
-
-export function sessionIdFor(connection: RpcConnection): number {
-  let id = connectionSessions.get(connection);
-  if (id === undefined) {
-    id = nextSessionId;
-    nextSessionId = (nextSessionId % MAX_INT32) + 1;
-    connectionSessions.set(connection, id);
-  }
-  return id;
 }
 
 export function mapVmEvaluateError(err: unknown): never {
@@ -160,19 +146,13 @@ async function resolveVmWsEndpoint(
   throw new RpcProtocolError("UNSUPPORTED", `Unsupported Flutter eval host platform: ${platform}`);
 }
 
-async function ensureExpressionCompiler(
+async function acquireExpressionCompiler(
   app: ConnectedApp,
   client: VmServiceClient,
-  isolate: VmIsolate,
   host: FlutterEvalHost,
   deadline: number,
   signal: AbortSignal,
-): Promise<void> {
-  const rootLibUri = isolate.rootLib?.uri;
-  if (!rootLibUri) {
-    throw new RpcProtocolError("INTERNAL", "Target Flutter isolate has no root library");
-  }
-
+): Promise<FrontendLease> {
   const vm = await client.call<{ version?: string }>("getVM", {}, signal);
   const vmVersion = vm.version ?? "";
   const dartVer = parseVmDartVersion(vmVersion);
@@ -213,23 +193,14 @@ async function ensureExpressionCompiler(
     });
   }
 
+  signal.throwIfAborted();
+  pruneKernelCache(kernel, (path) => host.frontendPool.retireIdle(path));
   const sdk = discoverFlutterSdk(
     { vmVersion, kernelFormat: kernel.formatVersion },
     { env: host.env, homeDir: host.homeDir },
   );
 
-  const poolKey = `${app.appId}:${kernel.fingerprint}:${sdk.sdkDir}`;
-  const frontend = host.frontendPool.acquire(
-    poolKey,
-    sdk,
-    kernel.kernelBlobPath,
-    kernel.packageConfigPath,
-  );
-  await frontend.ensureInitialized(rootLibUri, signal);
-  await client.registerCompileExpression(
-    (compileParams) => frontend.compileExpression(compileParams, signal),
-    signal,
-  );
+  return host.frontendPool.acquire(sdk, kernel);
 }
 
 async function evaluateFlutterExpression(
@@ -318,14 +289,10 @@ export async function executeFlutterEval(
   const sessionSignal = AbortSignal.any([control.signal, app.connection.closedSignal]);
 
   const parsedSnippet = parseDartSnippet(code);
-  if (app.hello.sdk.platform === "ios") {
-    requireForeground(app);
-  }
   if (!host) {
     throw new RpcProtocolError("INTERNAL", "Flutter eval host is not configured");
   }
 
-  const session = sessionIdFor(app.connection);
   const resolved = await resolvePinnedTarget<FlutterEvalResolveResult>({
     app,
     method: SdkMethod.RUNTIME_FLUTTER_RESOLVE,
@@ -335,9 +302,8 @@ export async function executeFlutterEval(
         : undefined;
       return {
         target,
-        session,
         ...(pinTtlMs !== undefined ? { pinTtlMs } : {}),
-      } satisfies FlutterEvalResolveParams;
+      } satisfies FlutterEvalResolveRpcParams;
     },
     bound,
     control,
@@ -349,6 +315,7 @@ export async function executeFlutterEval(
 
   let forward: TcpForwardHandle | undefined;
   let client: VmServiceClient | undefined;
+  let frontend: FrontendLease | undefined;
   let pinConsumed = false;
 
   try {
@@ -376,17 +343,32 @@ export async function executeFlutterEval(
     );
     const bridgeCtx = await resolveBridgeContext(
       client,
-      resolved.isolateId,
       isolate,
       resolved.pinId,
-      target.kind === "node",
-      !library,
+      target.kind,
+      library,
       sessionSignal,
     );
-    const targetLib = resolveTargetLibrary(isolate, library, bridgeCtx.defaultLibraryUri);
 
     if (!services.hasService("compileExpression")) {
-      await ensureExpressionCompiler(app, client, isolate, host, control.deadline, sessionSignal);
+      const rootLibUri = isolate.rootLib?.uri;
+      if (!rootLibUri) {
+        throw new RpcProtocolError("INTERNAL", "Target Flutter isolate has no root library");
+      }
+      const compilerSignal = AbortSignal.any([sessionSignal, client.closedSignal]);
+      frontend = await acquireExpressionCompiler(
+        app,
+        client,
+        host,
+        control.deadline,
+        compilerSignal,
+      );
+      const { proc } = frontend;
+      await proc.ensureInitialized(rootLibUri, compilerSignal);
+      await client.registerCompileExpression(
+        (params) => proc.compileExpression(params, compilerSignal),
+        compilerSignal,
+      );
     }
 
     const expression = formatDartSnippet(parsedSnippet, {
@@ -406,7 +388,7 @@ export async function executeFlutterEval(
       app,
       client,
       resolved.isolateId,
-      targetLib.id,
+      bridgeCtx.targetLibId,
       expression,
       bridgeCtx.scope,
       control,
@@ -419,6 +401,7 @@ export async function executeFlutterEval(
     if (client) {
       await client.close();
     }
+    frontend?.release();
     if (forward) {
       await forward.close();
     }

@@ -4,9 +4,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import type { CachedKernelArtifact } from "./flutter-kernel.ts";
 import type { FlutterSdkInfo } from "./flutter-toolchain.ts";
-
-const FRONTEND_IDLE_TTL_MS = 120_000;
 
 export interface CompileExpressionParams {
   expression?: string;
@@ -300,46 +299,77 @@ export class FrontendServerProcess {
   }
 }
 
-export class FrontendServerPool {
-  private readonly entries = new Map<
-    string,
-    { proc: FrontendServerProcess; timer?: ReturnType<typeof setTimeout> }
-  >();
+export interface FrontendLease {
+  proc: FrontendServerProcess;
+  release(): void;
+}
 
-  constructor(private readonly idleTtlMs = FRONTEND_IDLE_TTL_MS) {}
+interface PoolEntry {
+  proc: FrontendServerProcess;
+  packageConfigPath: string;
+  users: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+export class FrontendServerPool {
+  private readonly entries = new Map<string, PoolEntry>();
+
+  constructor(private readonly idleTtlMs: number) {}
 
   public acquire(
-    key: string,
     sdk: FlutterSdkInfo,
-    kernelBlobPath: string,
-    packageConfigPath: string,
-  ): FrontendServerProcess {
+    {
+      kernelBlobPath,
+      packageConfigPath,
+    }: Pick<CachedKernelArtifact, "kernelBlobPath" | "packageConfigPath">,
+  ): FrontendLease {
+    const key = JSON.stringify([packageConfigPath, sdk.sdkDir]);
     let entry = this.entries.get(key);
-    if (entry && !entry.proc.isAlive()) {
-      this.evict(key);
-      entry = undefined;
-    }
     if (!entry) {
-      entry = { proc: new FrontendServerProcess(sdk, kernelBlobPath, packageConfigPath) };
+      entry = {
+        proc: new FrontendServerProcess(sdk, kernelBlobPath, packageConfigPath),
+        packageConfigPath,
+        users: 0,
+      };
       this.entries.set(key, entry);
     }
-    if (entry.timer) clearTimeout(entry.timer);
-    entry.timer = setTimeout(() => this.evict(key), this.idleTtlMs);
-    entry.timer.unref();
-    return entry.proc;
+    clearTimeout(entry.timer);
+    entry.users++;
+    let released = false;
+    return {
+      proc: entry.proc,
+      release: () => {
+        if (released || this.entries.get(key) !== entry) return;
+        released = true;
+        if (--entry.users !== 0) return;
+        if (!entry.proc.isAlive()) {
+          this.evict(key);
+          return;
+        }
+        entry.timer = setTimeout(() => this.evict(key), this.idleTtlMs);
+        entry.timer.unref();
+      },
+    };
   }
 
-  public evict(key: string): void {
+  public retireIdle(packageConfigPath: string): boolean {
+    for (const [key, entry] of this.entries) {
+      if (entry.packageConfigPath !== packageConfigPath) continue;
+      if (entry.users > 0) return false;
+      this.evict(key);
+    }
+    return true;
+  }
+
+  private evict(key: string): void {
     const entry = this.entries.get(key);
     if (!entry) return;
-    if (entry.timer) clearTimeout(entry.timer);
+    clearTimeout(entry.timer);
     this.entries.delete(key);
     entry.proc.stop();
   }
 
   public dispose(): void {
-    for (const key of [...this.entries.keys()]) {
-      this.evict(key);
-    }
+    for (const key of this.entries.keys()) this.evict(key);
   }
 }

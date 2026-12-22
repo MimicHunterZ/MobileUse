@@ -4,15 +4,17 @@ import {
   closeSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   readSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
@@ -220,8 +222,35 @@ export function synthesizePackageConfig(
   return { path: outPath, packageCount: packages.length };
 }
 
-function sanitizeKey(value: string): string {
-  return value.replace(/[^a-zA-Z0-9._-]/g, "_");
+function cacheScope(platform: "android" | "ios", deviceId: string, appId: string): string {
+  return createHash("sha256")
+    .update(JSON.stringify([platform, deviceId, appId]))
+    .digest("hex");
+}
+
+export function pruneKernelCache(
+  current: CachedKernelArtifact,
+  retireIdle: (packageConfigPath: string) => boolean,
+): void {
+  const scopeDir = dirname(dirname(current.packageConfigPath));
+  for (const entry of readdirSync(scopeDir, { withFileTypes: true })) {
+    if (
+      !entry.isDirectory() ||
+      !/^[0-9a-f]{24}$/.test(entry.name) ||
+      entry.name === current.fingerprint
+    )
+      continue;
+    const dir = join(scopeDir, entry.name);
+    const config = join(dir, "package_config.json");
+    if (!retireIdle(config)) continue;
+    try {
+      rmSync(config, { force: true });
+      rmSync(join(dir, "kernel_blob.bin"), { force: true });
+      rmdirSync(dir);
+    } catch {
+      // Keep unrelated files and retry stale cache cleanup on the next lookup.
+    }
+  }
 }
 
 function fileSize(path: string): number {
@@ -308,7 +337,7 @@ export async function extractAndroidKernelBlob(options: {
   }
   const fingerprint = createHash("sha256").update(statLines.join("\n")).digest("hex").slice(0, 24);
 
-  const entryDir = join(cacheRoot, sanitizeKey(appId), fingerprint);
+  const entryDir = join(cacheRoot, cacheScope("android", deviceId, appId), fingerprint);
   const kernelBlobPath = join(entryDir, "kernel_blob.bin");
   const packageConfigPath = join(entryDir, "package_config.json");
 
@@ -415,7 +444,7 @@ export async function resolveIosKernelBlob(options: {
     .update(`${kernelBlobPath}|${st.size}:${Math.trunc(st.mtimeMs)}`)
     .digest("hex")
     .slice(0, 24);
-  const entryDir = join(cacheRoot, sanitizeKey(appId), fingerprint);
+  const entryDir = join(cacheRoot, cacheScope("ios", deviceId, appId), fingerprint);
   mkdirSync(entryDir, { recursive: true, mode: 0o700 });
   return finalizeCachedArtifact(
     kernelBlobPath,

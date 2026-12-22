@@ -38,6 +38,7 @@ import { SnapshotQuery } from "./snapshot/snapshot-query.ts";
 
 const daemonMethods = Object.values(DaemonMethod);
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
+const FRONTEND_IDLE_TTL_MS = 120_000;
 
 type DaemonHandlers = {
   [M in DaemonMethodName]: (
@@ -102,7 +103,7 @@ export class MusedServer {
     );
     this.flutterEvalHost = {
       cacheDir: join(this.paths.homeDir, "cache", "flutter"),
-      frontendPool: new FrontendServerPool(),
+      frontendPool: new FrontendServerPool(FRONTEND_IDLE_TTL_MS),
       openAndroidTcpForward: backend.openTcpForward?.bind(backend),
       runAdb: backend.runAdb?.bind(backend),
       getIosAppContainer: simulators?.getAppContainer.bind(simulators),
