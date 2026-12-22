@@ -59,6 +59,72 @@ function buildKernelComponent(opts: {
   return Buffer.concat([header, libHeader, payload, trailer]);
 }
 
+function encodeUtf8String(value: string): Buffer {
+  const bytes = Buffer.from(value, "utf8");
+  return Buffer.concat([encodeU30(bytes.length), bytes]);
+}
+
+function buildKernelComponentWithSourceTable(opts: {
+  formatVersion: number;
+  languageMajor: number;
+  languageMinor: number;
+  sources: Array<{ fileUri: string; importUri: string }>;
+}): Buffer {
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(0x90abcdef, 0);
+  header.writeUInt32BE(opts.formatVersion, 4);
+
+  const libStart = header.length;
+  const libBody = Buffer.concat([
+    Buffer.from([0]),
+    encodeU30(opts.languageMajor),
+    encodeU30(opts.languageMinor),
+  ]);
+  const srcTableRel = libStart + libBody.length;
+
+  const entryBuffers: Buffer[] = [];
+  const entryOffsets: number[] = [];
+  let cursor = srcTableRel + 4;
+  for (const src of opts.sources) {
+    entryOffsets.push(cursor);
+    const entry = Buffer.concat([
+      encodeUtf8String(src.fileUri),
+      encodeU30(0),
+      encodeU30(0),
+      encodeUtf8String(src.importUri),
+      encodeU30(0),
+    ]);
+    entryBuffers.push(entry);
+    cursor += entry.length;
+  }
+
+  const countBuf = Buffer.alloc(4);
+  countBuf.writeUInt32BE(opts.sources.length, 0);
+  const indexBuf = Buffer.alloc(opts.sources.length * 4);
+  for (const [i, off] of entryOffsets.entries()) {
+    indexBuf.writeUInt32BE(off, i * 4);
+  }
+  const sourceTable = Buffer.concat([countBuf, ...entryBuffers, indexBuf]);
+  const constTableRel = srcTableRel + sourceTable.length;
+
+  const componentIndex = Buffer.alloc(36 + 16);
+  componentIndex.writeUInt32BE(srcTableRel, 0);
+  componentIndex.writeUInt32BE(constTableRel, 4);
+  componentIndex.writeUInt32BE(constTableRel, 8);
+  componentIndex.writeUInt32BE(constTableRel, 12);
+  componentIndex.writeUInt32BE(constTableRel, 16);
+  componentIndex.writeUInt32BE(constTableRel, 20);
+  componentIndex.writeUInt32BE(constTableRel, 24);
+  componentIndex.writeUInt32BE(constTableRel, 28);
+  componentIndex.writeUInt32BE(0, 32);
+  componentIndex.writeUInt32BE(libStart, 36);
+  componentIndex.writeUInt32BE(srcTableRel, 40);
+  componentIndex.writeUInt32BE(1, 44);
+  componentIndex.writeUInt32BE(constTableRel + componentIndex.length, 48);
+
+  return Buffer.concat([header, libBody, sourceTable, componentIndex]);
+}
+
 function createFakeFlutterSdk(
   rootDir: string,
   opts: { dartVersion: string; kernelFormat: number },
@@ -179,6 +245,128 @@ describe("flutter-kernel readKernelHeader and synthesizePackageConfig", () => {
         rootUri: "file:///workspace/beta/src/",
         packageUri: "",
         languageVersion: "3.9",
+      },
+    ]);
+  });
+
+  it("maps federated plugins with colliding relative subpaths to distinct rootUris via SourceTable and fallback", () => {
+    const dir = makeTempDir("muse-kernel-federated-");
+
+    // 1. Real SourceTable layout (including a part file whose importUri points to the parent library)
+    const sourceTableBlob = join(dir, "source_table_kernel_blob.bin");
+    const sourceTableOut = join(dir, "source_table_package_config.json");
+    writeFileSync(
+      sourceTableBlob,
+      buildKernelComponentWithSourceTable({
+        formatVersion: 138,
+        languageMajor: 3,
+        languageMinor: 11,
+        sources: [
+          {
+            fileUri:
+              "file:///pub-cache/flutter_inappwebview-6.1.5/lib/src/types/web_view_settings.dart",
+            importUri: "package:flutter_inappwebview/src/types/web_view_settings.dart",
+          },
+          {
+            fileUri:
+              "file:///pub-cache/flutter_inappwebview_platform_interface-1.3.0+1/lib/src/types/web_view_settings.part.dart",
+            importUri:
+              "package:flutter_inappwebview_platform_interface/src/types/web_view_settings.dart",
+          },
+          {
+            fileUri:
+              "file:///pub-cache/flutter_inappwebview_platform_interface-1.3.0+1/lib/src/types/web_view_settings.dart",
+            importUri:
+              "package:flutter_inappwebview_platform_interface/src/types/web_view_settings.dart",
+          },
+          {
+            fileUri: "file:///pub-cache/url_launcher-6.3.2/lib/src/types/link_options.dart",
+            importUri: "package:url_launcher/src/types/link_options.dart",
+          },
+          {
+            fileUri:
+              "file:///pub-cache/url_launcher_platform_interface-2.3.2/lib/src/types/link_options.dart",
+            importUri: "package:url_launcher_platform_interface/src/types/link_options.dart",
+          },
+          {
+            fileUri: "org-dartlang-sdk:///sdk/lib/core/core.dart",
+            importUri: "dart:core",
+          },
+        ],
+      }),
+    );
+
+    const exactResult = synthesizePackageConfig(sourceTableBlob, sourceTableOut, "3.0");
+    expect(exactResult.packageCount).toBe(4);
+    const exactParsed = JSON.parse(readFileSync(sourceTableOut, "utf8")) as {
+      packages: Array<{ name: string; rootUri: string; packageUri: string }>;
+    };
+    expect(exactParsed.packages).toEqual([
+      {
+        name: "flutter_inappwebview",
+        rootUri: "file:///pub-cache/flutter_inappwebview-6.1.5",
+        packageUri: "lib/",
+        languageVersion: "3.11",
+      },
+      {
+        name: "flutter_inappwebview_platform_interface",
+        rootUri: "file:///pub-cache/flutter_inappwebview_platform_interface-1.3.0+1",
+        packageUri: "lib/",
+        languageVersion: "3.11",
+      },
+      {
+        name: "url_launcher",
+        rootUri: "file:///pub-cache/url_launcher-6.3.2",
+        packageUri: "lib/",
+        languageVersion: "3.11",
+      },
+      {
+        name: "url_launcher_platform_interface",
+        rootUri: "file:///pub-cache/url_launcher_platform_interface-2.3.2",
+        packageUri: "lib/",
+        languageVersion: "3.11",
+      },
+    ]);
+
+    // 2. Fallback path without SourceTable: main plugin fileUri appears first with identical longest subpath
+    const fallbackBlob = join(dir, "fallback_kernel_blob.bin");
+    const fallbackOut = join(dir, "fallback_package_config.json");
+    writeFileSync(
+      fallbackBlob,
+      buildKernelComponent({
+        formatVersion: 138,
+        languageMajor: 3,
+        languageMinor: 11,
+        strings: [
+          "file:///pub-cache/url_launcher-6.3.2/lib/src/types/very_long_shared_subpath.dart",
+          "file:///pub-cache/url_launcher-6.3.2/lib/url_launcher.dart",
+          "file:///pub-cache/url_launcher_platform_interface-2.3.2/lib/src/types/very_long_shared_subpath.dart",
+          "file:///pub-cache/url_launcher_platform_interface-2.3.2/lib/url_launcher_platform_interface.dart",
+          "package:url_launcher/src/types/very_long_shared_subpath.dart",
+          "package:url_launcher/url_launcher.dart",
+          "package:url_launcher_platform_interface/src/types/very_long_shared_subpath.dart",
+          "package:url_launcher_platform_interface/url_launcher_platform_interface.dart",
+        ],
+      }),
+    );
+
+    const fallbackResult = synthesizePackageConfig(fallbackBlob, fallbackOut, "3.0");
+    expect(fallbackResult.packageCount).toBe(2);
+    const fallbackParsed = JSON.parse(readFileSync(fallbackOut, "utf8")) as {
+      packages: Array<{ name: string; rootUri: string; packageUri: string }>;
+    };
+    expect(fallbackParsed.packages).toEqual([
+      {
+        name: "url_launcher",
+        rootUri: "file:///pub-cache/url_launcher-6.3.2",
+        packageUri: "lib/",
+        languageVersion: "3.11",
+      },
+      {
+        name: "url_launcher_platform_interface",
+        rootUri: "file:///pub-cache/url_launcher_platform_interface-2.3.2",
+        packageUri: "lib/",
+        languageVersion: "3.11",
       },
     ]);
   });

@@ -139,6 +139,234 @@ function splitKernelComponents(raw: Buffer): Array<[number, number]> {
   return components;
 }
 
+function readU30Checked(buf: Buffer, pos: number, limit: number): [number, number] {
+  if (pos >= limit) return [0, -1];
+  const b = buf.readUInt8(pos);
+  if ((b & 0x80) === 0) return [b, pos + 1];
+  if ((b & 0x40) === 0) {
+    if (pos + 1 >= limit) return [0, -1];
+    return [((b & 0x3f) << 8) | buf.readUInt8(pos + 1), pos + 2];
+  }
+  if (pos + 3 >= limit) return [0, -1];
+  return [
+    (((b & 0x3f) << 24) |
+      (buf.readUInt8(pos + 1) << 16) |
+      (buf.readUInt8(pos + 2) << 8) |
+      buf.readUInt8(pos + 3)) >>>
+      0,
+    pos + 4,
+  ];
+}
+
+interface PackageConfigEntry {
+  name: string;
+  rootUri: string;
+  packageUri: string;
+  languageVersion: string;
+}
+
+function parsePackageUri(importUri: string): { name: string; sub: string } | null {
+  if (!importUri.startsWith("package:")) return null;
+  const rest = importUri.slice("package:".length);
+  const slash = rest.indexOf("/");
+  if (slash <= 0 || slash === rest.length - 1) return null;
+  return { name: rest.slice(0, slash), sub: rest.slice(slash + 1) };
+}
+
+function prefixToRootUri(prefix: string): { rootUri: string; packageUri: string } {
+  const hasLib = prefix.endsWith("/lib/");
+  return {
+    rootUri: hasLib ? prefix.slice(0, -"/lib/".length) : prefix,
+    packageUri: hasLib ? "lib/" : "",
+  };
+}
+
+function matchesSegmentName(segment: string, pkgName: string): boolean {
+  return segment === pkgName || segment.startsWith(`${pkgName}-`);
+}
+
+function scoreRootDirMatch(rootUri: string, hasLib: boolean, pkgName: string): number {
+  const trimmed = rootUri.endsWith("/") ? rootUri.slice(0, -1) : rootUri;
+  const lastSlash = trimmed.lastIndexOf("/");
+  if (lastSlash < 0) return 0;
+  if (matchesSegmentName(trimmed.slice(lastSlash + 1), pkgName)) return 2;
+  if (hasLib) return 0;
+  const parentSlash = trimmed.lastIndexOf("/", lastSlash - 1);
+  if (parentSlash < 0) return 0;
+  return matchesSegmentName(trimmed.slice(parentSlash + 1, lastSlash), pkgName) ? 1 : 0;
+}
+
+// Parse Dart Kernel Component SourceTable for exact (importUri, fileUri) pairs.
+// Returns null for minimal synthetic buffers or unrecognized ComponentIndex layouts.
+function extractSourceTablePairs(
+  raw: Buffer,
+  start: number,
+  libOffsStart: number,
+  libCount: number,
+): Array<{ importUri: string; fileUri: string }> | null {
+  const indexFixedBytes = 36;
+  if (libOffsStart < start + indexFixedBytes) return null;
+
+  const srcTableRel = raw.readUInt32BE(libOffsStart - indexFixedBytes);
+  const constTableRel = raw.readUInt32BE(libOffsStart - indexFixedBytes + 4);
+  const lastLibEnd = raw.readUInt32BE(libOffsStart + libCount * 4);
+  const indexStartRel = libOffsStart - indexFixedBytes - start;
+
+  if (
+    srcTableRel !== lastLibEnd ||
+    srcTableRel + 4 > constTableRel ||
+    constTableRel > indexStartRel
+  ) {
+    return null;
+  }
+
+  const srcTableAbs = start + srcTableRel;
+  const constTableAbs = start + constTableRel;
+  const count = raw.readUInt32BE(srcTableAbs);
+  const sourceIndexAbs = constTableAbs - count * 4;
+  if (sourceIndexAbs < srcTableAbs + 4) return null;
+
+  if (count === 0) {
+    return sourceIndexAbs === srcTableAbs + 4 ? [] : null;
+  }
+  if (raw.readUInt32BE(sourceIndexAbs) !== srcTableRel + 4) return null;
+
+  const pairs: Array<{ importUri: string; fileUri: string }> = [];
+  for (let i = 0; i < count; i++) {
+    const entryRel = raw.readUInt32BE(sourceIndexAbs + i * 4);
+    let pos = start + entryRel;
+    if (pos < srcTableAbs + 4 || pos >= sourceIndexAbs) return null;
+
+    const [uriLen, p1] = readU30Checked(raw, pos, sourceIndexAbs);
+    if (p1 < 0 || p1 + uriLen > sourceIndexAbs) return null;
+    const fileUri = raw.subarray(p1, p1 + uriLen).toString("utf8");
+    pos = p1 + uriLen;
+
+    const [srcLen, p2] = readU30Checked(raw, pos, sourceIndexAbs);
+    if (p2 < 0 || p2 + srcLen > sourceIndexAbs) return null;
+    pos = p2 + srcLen;
+
+    const [lineCount, p3] = readU30Checked(raw, pos, sourceIndexAbs);
+    if (p3 < 0) return null;
+    pos = p3;
+    for (let j = 0; j < lineCount; j++) {
+      const [, next] = readU30Checked(raw, pos, sourceIndexAbs);
+      if (next < 0) return null;
+      pos = next;
+    }
+
+    const [importUriLen, p4] = readU30Checked(raw, pos, sourceIndexAbs);
+    if (p4 < 0 || p4 + importUriLen > sourceIndexAbs) return null;
+    const importUri = raw.subarray(p4, p4 + importUriLen).toString("utf8");
+
+    if (importUri.startsWith("package:") && fileUri.startsWith("file:///")) {
+      pairs.push({ importUri, fileUri });
+    }
+  }
+
+  return pairs;
+}
+
+function collectPackagesFromRegexFallback(
+  raw: Buffer,
+  start: number,
+  end: number,
+  compLang: string,
+  pkgInfo: Map<string, PackageConfigEntry>,
+  usedRootUris: Set<string>,
+): void {
+  const sliceStr = raw.subarray(start, end).toString("latin1");
+  const fileUrisByBase = new Map<string, string[]>();
+  for (const fu of new Set(sliceStr.match(FILE_DART_URI_RE) ?? [])) {
+    const base = fu.slice(fu.lastIndexOf("/") + 1);
+    const list = fileUrisByBase.get(base);
+    if (list) list.push(fu);
+    else fileUrisByBase.set(base, [fu]);
+  }
+  const pkgUris = new Set(sliceStr.match(PKG_DART_URI_RE) ?? []);
+
+  const byPkg = new Map<string, string[]>();
+  for (const pu of pkgUris) {
+    const parsed = parsePackageUri(pu);
+    if (!parsed) continue;
+    const list = byPkg.get(parsed.name);
+    if (list) list.push(parsed.sub);
+    else byPkg.set(parsed.name, [parsed.sub]);
+  }
+
+  for (const [name, subs] of byPkg.entries()) {
+    if (pkgInfo.has(name)) continue;
+
+    const candidates = new Map<
+      string,
+      {
+        rootUri: string;
+        packageUri: string;
+        matchedCount: number;
+        maxSubLen: number;
+        dirScore: number;
+      }
+    >();
+
+    for (const sub of subs) {
+      const suffix = `/${sub}`;
+      const matches = fileUrisByBase.get(sub.slice(sub.lastIndexOf("/") + 1));
+      if (!matches) continue;
+      for (const fu of matches) {
+        if (!fu.endsWith(suffix)) continue;
+        const prefix = fu.slice(0, fu.length - sub.length);
+        const existing = candidates.get(prefix);
+        if (existing) {
+          existing.matchedCount += 1;
+          if (sub.length > existing.maxSubLen) existing.maxSubLen = sub.length;
+        } else {
+          const { rootUri, packageUri } = prefixToRootUri(prefix);
+          candidates.set(prefix, {
+            rootUri,
+            packageUri,
+            matchedCount: 1,
+            maxSubLen: sub.length,
+            dirScore: scoreRootDirMatch(rootUri, packageUri === "lib/", name),
+          });
+        }
+      }
+    }
+
+    let best: {
+      rootUri: string;
+      packageUri: string;
+      matchedCount: number;
+      maxSubLen: number;
+      dirScore: number;
+      unclaimed: number;
+    } | null = null;
+
+    for (const cand of candidates.values()) {
+      const unclaimed = usedRootUris.has(cand.rootUri) ? 0 : 1;
+      if (
+        !best ||
+        unclaimed > best.unclaimed ||
+        (unclaimed === best.unclaimed &&
+          (cand.matchedCount > best.matchedCount ||
+            (cand.matchedCount === best.matchedCount &&
+              (cand.dirScore > best.dirScore ||
+                (cand.dirScore === best.dirScore && cand.maxSubLen > best.maxSubLen)))))
+      ) {
+        best = { ...cand, unclaimed };
+      }
+    }
+
+    if (!best) continue;
+    pkgInfo.set(name, {
+      name,
+      rootUri: best.rootUri,
+      packageUri: best.packageUri,
+      languageVersion: compLang,
+    });
+    usedRootUris.add(best.rootUri);
+  }
+}
+
 export function synthesizePackageConfig(
   kernelBlobPath: string,
   outPath: string,
@@ -147,10 +375,8 @@ export function synthesizePackageConfig(
   const raw = readFileSync(kernelBlobPath);
   const components = splitKernelComponents(raw);
 
-  const pkgInfo = new Map<
-    string,
-    { name: string; rootUri: string; packageUri: string; languageVersion: string }
-  >();
+  const pkgInfo = new Map<string, PackageConfigEntry>();
+  const usedRootUris = new Set<string>();
 
   for (const [start, end] of components) {
     const libCount = raw.readUInt32BE(end - 8);
@@ -168,53 +394,26 @@ export function synthesizePackageConfig(
       }
     }
 
-    const sliceStr = raw.subarray(start, end).toString("latin1");
-    const fileUrisByBase = new Map<string, string[]>();
-    for (const fu of new Set(sliceStr.match(FILE_DART_URI_RE) ?? [])) {
-      const base = fu.slice(fu.lastIndexOf("/") + 1);
-      const list = fileUrisByBase.get(base);
-      if (list) list.push(fu);
-      else fileUrisByBase.set(base, [fu]);
-    }
-    const pkgUris = new Set(sliceStr.match(PKG_DART_URI_RE) ?? []);
-
-    const byPkg = new Map<string, string[]>();
-    for (const pu of pkgUris) {
-      const rest = pu.slice("package:".length);
-      const slash = rest.indexOf("/");
-      if (slash <= 0) continue;
-      const name = rest.slice(0, slash);
-      const sub = rest.slice(slash + 1);
-      const list = byPkg.get(name);
-      if (list) list.push(sub);
-      else byPkg.set(name, [sub]);
-    }
-
-    for (const [name, subs] of byPkg.entries()) {
-      if (pkgInfo.has(name)) continue;
-      subs.sort((a, b) => b.length - a.length);
-      let prefix: string | null = null;
-      for (const sub of subs) {
-        const suffix = `/${sub}`;
-        const candidates = fileUrisByBase.get(sub.slice(sub.lastIndexOf("/") + 1));
-        if (!candidates) continue;
-        for (const fu of candidates) {
-          if (fu.endsWith(suffix)) {
-            prefix = fu.slice(0, fu.length - sub.length);
-            break;
-          }
-        }
-        if (prefix) break;
+    const sourcePairs = extractSourceTablePairs(raw, start, libOffsStart, libCount);
+    if (sourcePairs !== null) {
+      for (const { importUri, fileUri } of sourcePairs) {
+        const parsed = parsePackageUri(importUri);
+        if (!parsed || pkgInfo.has(parsed.name)) continue;
+        if (!fileUri.endsWith(`/${parsed.sub}`)) continue;
+        const prefix = fileUri.slice(0, fileUri.length - parsed.sub.length);
+        const { rootUri, packageUri } = prefixToRootUri(prefix);
+        pkgInfo.set(parsed.name, {
+          name: parsed.name,
+          rootUri,
+          packageUri,
+          languageVersion: compLang,
+        });
+        usedRootUris.add(rootUri);
       }
-      if (!prefix) continue;
-      const hasLib = prefix.endsWith("/lib/");
-      pkgInfo.set(name, {
-        name,
-        rootUri: hasLib ? prefix.slice(0, -"/lib/".length) : prefix,
-        packageUri: hasLib ? "lib/" : "",
-        languageVersion: compLang,
-      });
+      continue;
     }
+
+    collectPackagesFromRegexFallback(raw, start, end, compLang, pkgInfo, usedRootUris);
   }
 
   const packages = [...pkgInfo.values()];
