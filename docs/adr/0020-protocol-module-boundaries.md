@@ -24,7 +24,8 @@
    - Android `mobileuse-flutter` 与 iOS `mobileuse_flutter` 各自持有独立生成的 `internal` `GeneratedFlutterBridge` 解码器与通道常量，不依赖 `transport` 模块，主协议层不再暴露 `FlutterSnapshotPayload`。
 3. **显式收口两处动态数据**：
    - 宿主扩展 `RawNode.ext` 改为不可变容器 `HostExtensions`（值类型为封闭代数类型 `ExtValue`），`NodeMetadataBuilder` 提供类型化 `putExt` 接口，适配器匹配与合并收敛到 `core` 的 `NodeAdapterRunner`（详见 [ADR 0019](0019-node-metadata.md)）。
-   - `EvalValue.value` 改为封闭代数类型 `EvalData`（包含显式 `Handle(EvalHandle)` 与 `Summary(EvalValueSummary)` 分支）。Android `EvalEncoder` 留在 `mobileuse-sdk` 只产出 `EvalValue(EvalData)`；iOS `EvalEncoder` 随 `SessionObjects` 与 `MobileUseEvalBridge` 迁入 `MobileUseTransport`，以便在进程内直接调用 `internal` 流式编码器写出 UTF-8 内存缓冲区供 `lldb-dap` 读取。
+   - `EvalValue.value` 改为封闭代数类型 `EvalData`（包含显式 `Handle(EvalHandle)` 与 `Summary(EvalValueSummary)` 分支）。Android `EvalEncoder` 留在 `mobileuse-sdk` 产出强类型 `EvalValue`；iOS `EvalEncoder` 随 `SessionObjects` 与 `MobileUseEvalBridge` 迁入 `MobileUseTransport`，以便在进程内直接调用 `internal` 流式编码器写出 UTF-8 内存缓冲区供 `lldb-dap` 读取。
+   - Dart 求值通过生成的 `EvalDataWriter` 接收类型化的值和容器操作。生成代码独占缓冲区、JSON 结构校验和最终结果封装。手写遍历逻辑只负责对象分类、循环检测与句柄签发，避免为深层返回值再构造完整的中间树。
 4. **验证收口**：
    - 删除协议序列化黑名单检查与字符串键扫描器；保留 `codegen:check`（生成产物漂移检查与 RPC 方法名硬编码检查）、`check:layers`（跨端模块依赖白名单、禁止 `api` 传递 `mobileuse-transport`、Flutter Android 外部依赖镜像校验与 iOS `MOBILEUSE_SINGLE_MODULE` 导入守卫）以及三端多模块构建与协议契约测试。
 

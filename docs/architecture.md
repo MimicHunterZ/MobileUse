@@ -61,6 +61,8 @@ flowchart TB
 - **iOS 模拟器**：遵循 [ADR 0009](adr/0009-mused-managed-native-debugging.md) 采用三段式短调试会话（实验依据见 [iOS 对象探针实验](research/ios-runtime-probe.md)）。附着前，`mused` 核对应用处于前台，通过 [`swift.ts`](../packages/mused/src/eval/swift.ts) 解析片段并通过 `runtime.resolve` 对节点引用在主线程校验、对对象句柄在会话对象锁下校验，同时临时强引用钉住目标实例并取得内存地址；附着期间，[`ios.ts`](../packages/mused/src/eval/ios.ts) 暂停该连接的心跳计时，通过 [`lldb-dap.ts`](../packages/mused/src/eval/lldb-dap.ts) 调用 `xcrun lldb-dap` 附着目标进程，选取宿主主线程 Swift 栈帧或 SDK 常驻工作线程栈帧求值，由 [MobileUseEvalBridge](../sdk/ios/Sources/MobileUseTransport/MobileUseEvalBridge.swift) 在进程内经 `EvalEncoder` 生成 `EvalData` 并由 `MobileUseTransport` 内部编码器写入 UTF-8 JSON 缓冲区，再经 DAP `readMemory` 直读字节；`finally` 中调用不终止目标进程的 `disconnect`、恢复心跳，并通过 `runtime.release` 释放钉住引用。
 - **Flutter（Android 与 iOS 模拟器双宿主）**：作为可插拔辅助运行时接入，Android 与 iOS 核心 SDK 仅定义零 Flutter 依赖的 `FlutterEvalService` SPI，仅当宿主注册 `mobileuse_flutter` 时才在 `session.hello` 的 `runtime` 模块中动态宣告 `flutterResolve` 与 `flutterRelease`（实现细节见 [Flutter Dart 代码执行](architecture/flutter.md#6-dart-代码执行eval)，实验依据见 [Flutter 对象探针实验](research/flutter-runtime-probe.md)）。[`execute.ts`](../packages/mused/src/eval/execute.ts) 按显式 `--runtime`、目标归属（Flutter `@ref` / 会话签发 `obj_…`）、源文件后缀与能力面路由；[`flutter.ts`](../packages/mused/src/eval/flutter.ts) 通过短连接 Dart VM Service 执行（不暂停 `AppLink` 心跳），建连前探测 HTTP `302` 跟随 DDS，建连后订阅 `Service` 流判定协同复用外部 `flutter run` / `flutter attach` 或独立启动匹配版本的本机 `frontend_server`（基于已安装包的 `kernel_blob.bin` 与合成 `package_config.json`，无需宿主源码）。iOS 模拟器在发起解析与端口访问前强校验前台状态，Android 支持后台求值并通过 `AdbForwards` 管理临时 TCP 转发。
 
+三个运行时的编码器在写出对象句柄时同步登记本次返回的句柄，包括复用的句柄。`mused` 只依据 SDK 随结果提供的句柄列表记录当前连接内的运行时归属。普通映射即使包含同名的 `handle` 和 `type` 字段也不参与路由。该列表仅在内部传输，CLI 输出保留原求值内容。
+
 取消会中止编译、附着或等待；求值请求发出后无法确认结果时，调用方收到执行状态未知的回执。各层均不自动重发。
 
 ## 2. 模块边界与工作区

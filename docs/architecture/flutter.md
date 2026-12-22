@@ -32,7 +32,7 @@ sequenceDiagram
     D-->>P: 当前引擎的节点与创建位置表
 ```
 
-[原生插件](../../sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt) 在解绑时移除处理器并重置 `ready`。Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 等待 `BindingBase.debugBindingType()` 非空，检查间隔从 16 ms 逐次翻倍至 1024 ms，之后保持该间隔。慢启动不会因固定的等待上限漏注册。
+Flutter 工具从 `src/main` 发现 [Android 插件入口](../../sdk/flutter/mobileuse_flutter/android/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt)。Debug 变体委托给 [MobileUseBridge](../../sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt)，Release 和 Profile 变体使用空实现。Debug 桥接在解绑时移除处理器并重置 `ready`。Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 等待 `BindingBase.debugBindingType()` 非空，检查间隔从 16 ms 逐次翻倍至 1024 ms，之后保持该间隔。慢启动不会因固定的等待上限漏注册。
 
 | 场景 | 行为 |
 |---|---|
@@ -108,7 +108,7 @@ Flutter Dart 求值以零依赖 SPI 挂接在原生核心 SDK 之上，由 `muse
 
 ### 零依赖扩展与动态能力宣告
 
-- **Android**：`mobileuse-core` 定义仅引用 `mobileuse-protocol` 的 `FlutterEvalService`，`MobileUseInitializer` 在 `FLAG_DEBUGGABLE` 下通过 `ServiceLoader` 加载 `mobileuse-flutter` 提供的 [AndroidFlutterEvalService](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/AndroidFlutterEvalService.kt)。[MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt) 维护进程内活跃引擎注册表，支持无快照求值与多引擎检测。
+- **Android**：`mobileuse-core` 定义仅引用 `mobileuse-protocol` 的 `FlutterEvalService`，`MobileUseInitializer` 在 `FLAG_DEBUGGABLE` 下通过 `ServiceLoader` 加载 `mobileuse-flutter` 提供的 [AndroidFlutterEvalService](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/AndroidFlutterEvalService.kt)。[MobileUseBridge](../../sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt) 维护进程内活跃引擎注册表，支持无快照求值与多引擎检测。
 - **iOS 模拟器**：`MobileUseCore` 定义 `FlutterEvalService`，[MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift) 注册 [FlutterEvalBridge](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterEvalBridge.swift) 至 `MobileUseSDK`。`SimulatorServer` 在每次新连接构造 `session.hello` 时动态生成 `modules`，避免 ObjC `+load` 与插件注册先后顺序导致能力漏宣告。
 - **方法级宣告**：仅当宿主注册了 `FlutterEvalService` 时，`runtime` 模块才宣告 `runtime.flutterResolve` 与 `runtime.flutterRelease`，纯原生应用的能力面保持不变。
 
@@ -116,8 +116,9 @@ Flutter Dart 求值以零依赖 SPI 挂接在原生核心 SDK 之上，由 `muse
 
 复用现有通道 `io.github.mimichunterz.mobileuse/tree` 并经代码生成扩展 `evalResolve` 与 `evalRelease`：
 
-- **节点与引擎校验**：两端 `NodeRegistry` 为 Flutter 虚拟节点保留轻量弱引用句柄（含引擎挂载标记与 Dart `elementId`）。解析 `@ref` 时先在原生主线程校验宿主挂载与引擎代次有效，再向所属引擎转发（Android 后台无需重采整树）；无绑定且存在多个活跃引擎时返回 `AMBIGUOUS` 并列出候选 Isolate。
-- **Dart 桥接（[eval_bridge.dart](../../sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart)）**：通过 `Service.getInfo()` 获取 `serverWebSocketUri`（为空时按需启用内建 Web 服务），显式预热 `MobileUseEvalBridge.runtime` 与 `_pendingPins` 静态字段避免 VM Service 读到 `@Sentinel`。节点目标校验 `element.mounted` 区分 `NOT_HITTABLE` 与 `STALE_REF`，将 `self`（`Element`）、`state`、`widget`、`renderObject` 存入 `_pendingPins[pinId]` 并挂短 TTL 定时器；对象句柄目标按当前 SDK 连接代次检索弱引用 `SessionObjects` 表（会话更换自动清空）。
+- **会话隔离**：原生 SDK 为每个连接分配会话编号，向 Dart 转发解析请求时附上该编号。Dart 发现编号变化后清除上一会话的对象表和待消费的 pin。会话编号与[节点引用的内外编号](live-node-queries.md)相互独立。
+- **节点与引擎校验**：原生 SDK 仅向求值插件提供按编号查询句柄的只读接口。两端 `NodeRegistry` 为 Flutter 虚拟节点保留轻量弱引用句柄（含引擎挂载标记与 Dart `elementId`）。解析 `@ref` 时先在原生主线程校验宿主挂载与引擎代次有效，再向所属引擎转发（Android 后台无需重采整树）；无绑定且存在多个活跃引擎时返回 `AMBIGUOUS` 并列出候选 Isolate。
+- **Dart 桥接（[eval_bridge.dart](../../sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart)）**：通过 `Service.getInfo()` 获取 `serverWebSocketUri`（为空时按需启用内建 Web 服务），显式预热 `MobileUseEvalBridge.runtime` 与 `_pendingPins` 静态字段避免 VM Service 读到 `@Sentinel`。节点目标校验 `element.mounted` 区分 `NOT_HITTABLE` 与 `STALE_REF`，将 `self`（`Element`）、`state`、`widget`、`renderObject` 存入 `_pendingPins[pinId]` 并挂短 TTL 定时器；对象句柄目标按当前 SDK 连接代次检索弱引用 `SessionObjects` 表。
 - **编码与消费**：进程内编码器以显式栈遍历任意深度结构，规则与 Android / iOS 对齐（超安全整数与非有限浮点转字符串、循环引用与非基本类型签发 `obj_<32hex>`）。正常路径在求值包装闭包入口第一时间调用 `muBridge.consumePin(pinId)` 释放钉住，免除成功路径的 `release` 往返；仅当未进入执行或结果未知时由 `mused` 的 `finally` 调 `runtime.flutterRelease`。
 
 ### `mused` 短连接双模式执行
@@ -147,7 +148,7 @@ sequenceDiagram
 ```
 
 - **双宿主传输与前台约束**：Dart VM Service 不挂起目标进程，执行期间无需暂停 `AppLink` 心跳。Android 经 `AdbForwards` 开闭临时 `tcp:0 -> tcp:<devicePort>` 转发，后台可用；iOS 模拟器直连 `127.0.0.1:<port>` 并原地读取 `App.framework/flutter_assets/kernel_blob.bin`，但必须在触发任何解析与端口探测前通过 `requireForeground` 校验前台，后台直接返回 `APP_NOT_FOREGROUND` 保护挂起进程的 `vm-service` 隔离体。
-- **多版本 SDK 自动匹配**：独立模式通过 `getVM().version` 与 `kernel_blob.bin` 头部格式版本号扫描 `MUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 与 FVM/版本管理器目录，纯文件匹配对应 `frontend_server_aot.dart.snapshot` 并按 `(appId, kernelFingerprint, sdkDir)` 池化复用与空闲回收。
+- **多版本 SDK 自动匹配**：独立模式通过 `getVM().version` 与 `kernel_blob.bin` 头部格式版本号扫描 `MUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 与 FVM/版本管理器目录，纯文件匹配对应 `frontend_server_aot.dart.snapshot`。同一设备和应用按安装指纹与工具链复用编译进程。VM 短连接关闭时取消未完成的编译回调，最后一个使用者释放进程后才开始空闲计时。重新安装后，只回收该设备和应用下已失效且无进程使用的缓存。
 
 ## 7. 验收
 
