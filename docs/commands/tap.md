@@ -58,27 +58,7 @@ Flutter 按原 Element 读取当前绘制对象、坐标、裁剪和遮挡。引
 
 ## 结果
 
-| 字段 | 含义 |
-|---|---|
-| `data.delivery=sent` | 设备后端完成发送。`deviceId` 和 `point` 给出设备和当前方向的全屏 px 坐标。Android 返回 `via=adb`，iOS 模拟器返回 `via=indigo`。 |
-| `error.data.delivery=not_sent` | 在提交前停止，未发送输入。 |
-| `error.data.delivery=unknown` | 无法确定是否送达。例如提交后超时或 RPC 回执丢失。先检查界面，避免重复点击。 |
-
-引用点击还返回 `target`（例如 `@12`）。设备回执确认发送状态。应用是否接收手势和完成业务操作，需要检查回调或状态。
-
-## 操作后的界面
-
-通过引用或显式应用参数绑定到可采集的应用时，输入完成后 SDK 等待界面处理帧，再采集一次。`data.ui` 与发送回执一起返回。未绑定应用的坐标、滑动和按键仅返回设备回执。
-
-| `ui.kind` | 内容 |
-|---|---|
-| `full` | 当前连接尚无基线，`text` 返回全局紧凑树 |
-| `diff` | 相对 `baseSnapshotId` 的变化。`added` 和 `changed` 按 `@ref` 索引。`removed` 列出消失的编号，屏幕信息变化时附带 `screen` |
-| `unavailable` | `code` 和 `message` 说明未取得界面的原因，保留原基线和输入回执，避免重发 |
-
-`full` 和 `diff` 的 `snapshotId`、`snapshotPath` 对应操作后保存的完整树。比较覆盖节点、页面、属性和顺序。`parent` 表示父引用，根为 `null`，`index` 从 0 开始。`changed` 只列有变化的顶层字段，移除字段时值为 `null`。节点本次消失后，原对象重新挂载仍可沿用原编号。
-
-基线取同一连接上次成功返回的无引用 `tree` 或操作后界面。`tree @ref` 和 `find` 保留原基线。差异包括两次观察之间的异步变化，仍在执行的动画或网络请求可能在采集后才更新。
+[UI 操作回执与界面变化](input-result.md)规定默认文本、JSON 和采集失败时的行为。点击的 JSON 回执中，`data.point` 为当前屏幕方向下的全屏 px 落点。引用点击另带 `data.target`（例如 `@12`）。
 
 ## 验证
 

@@ -37,7 +37,7 @@ import {
 describe("@mimichunterz/mobileuse-protocol", () => {
   it("matches an input observation to the requested app, references and diff fields", () => {
     const point = { x: 12, y: 34 };
-    const tap = { action: "tap", target: point, deadlineMs: 1000 } as const;
+    const tap = { action: "tap", format: "json", target: point, deadlineMs: 1000 } as const;
     const bound = { ...tap, target: { ref: 4 } };
     const sent = { deviceId: "device", delivery: "sent", via: "adb", point };
     const target = { ...sent, target: "@4" };
@@ -56,6 +56,23 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     expect(matchesDaemonResult(method, { ...tap, app: "demo" }, { ...sent, ui })).toBe(true);
     expect(matchesDaemonResult(method, bound, target)).toBe(false);
     expect(matchesDaemonResult(method, bound, { ...target, ui })).toBe(true);
+    const text = { ...bound, format: "text" } as const;
+    const compact = {
+      ...target,
+      ui: {
+        kind: "diff",
+        baseSnapshotId: "snap_01",
+        snapshotId: "snap_02",
+        snapshotPath: "current.json",
+        text: "diff: none\n",
+      },
+    };
+    expect(matchesDaemonResult(method, text, compact)).toBe(true);
+    expect(matchesDaemonResult(method, text, { ...target, ui })).toBe(false);
+    expect(matchesDaemonResult(method, bound, compact)).toBe(false);
+    expect(
+      matchesDaemonResult(method, text, { ...target, ui: { ...ui, text: "diff: none" } }),
+    ).toBe(false);
     let tree: JsonValue = { kind: "tap", count: 1 };
     for (let depth = 0; depth < 6000; depth++)
       tree = { kind: "sequence", children: [{ kind: "unknown" }, tree] };

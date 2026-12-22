@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import { afterAll, beforeAll, expect } from "vitest";
-import { createMuse, type Muse, parseMuseJson, ROOT } from "../shared/cli.ts";
+import { createMuse, jsonInputArgs, type Muse, parseMuseJson, ROOT } from "../shared/cli.ts";
 import { oncePerRun } from "../shared/run.ts";
 import { adb, device, startActivity } from "./device.ts";
 
@@ -26,7 +26,7 @@ export function muse(...args: string[]) {
   return cli.raw(...args);
 }
 export function museJson(...args: string[]) {
-  const res = muse(...args);
+  const res = muse(...jsonInputArgs(args));
   if (!res.stdout) throw new Error(`muse ${args.join(" ")} exited ${res.code}: ${res.stderr}`);
   return { code: res.code, ...parseMuseJson(res.stdout, args) };
 }

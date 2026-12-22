@@ -1,12 +1,14 @@
 import {
   checkSchema,
   DaemonMethod,
+  DEFAULT_INPUT_FORMAT,
   type DeviceKey,
   DeviceKeySchema,
   GestureDelaySchema,
   GestureDurationSchema,
   type InputErrorData,
   type InputParams,
+  type InputResult,
   matchesInputError,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
@@ -120,6 +122,7 @@ export function parseInput(
         "lock",
         "timeout",
         "pretty",
+        "format",
         "duration",
         "interval",
         "distance",
@@ -131,13 +134,31 @@ export function parseInput(
       throw new RpcProtocolError("INVALID_ARGS", `Invalid ${action} option --${flag}`);
     }
   }
+  const format = getStringFlag(flags, "format") ?? DEFAULT_INPUT_FORMAT;
+  if (format !== "text" && format !== "json")
+    throw new RpcProtocolError("INVALID_ARGS", "Expected --format text or json");
   return {
     ...inputParsers[action](args),
+    format,
     deadlineMs: startedAt + timeoutMs,
     ...(lock !== undefined && { lock }),
     ...(device !== undefined && { device }),
     ...(app !== undefined && { app }),
   };
+}
+
+export function inputText(input: InputParams, result: InputResult): string {
+  const target = (point: { ref: number } | { x: number; y: number } | "center") =>
+    point === "center" ? "" : "ref" in point ? `@${point.ref}` : `${point.x},${point.y}`;
+  const start = input.action === "key" ? input.key : target(input.target);
+  const end = "direction" in input ? input.direction : "end" in input ? target(input.end) : "";
+  const receipt = `${[input.action, start, end, result.delivery].filter(Boolean).join(" ")}\n`;
+  const { ui } = result;
+  if (!ui) return receipt;
+  if (ui.kind === "unavailable")
+    return `${receipt}ui: unavailable ${ui.code} ${JSON.stringify(ui.message)}\n`;
+  if ("text" in ui) return receipt + ui.text;
+  throw new RpcProtocolError("PROTOCOL_MISMATCH", "Expected text input observation");
 }
 
 export class InputRequest {

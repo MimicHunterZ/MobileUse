@@ -373,7 +373,9 @@ const selector = Type.Optional(Type.String({ minLength: 1 }));
 
 // Android input swipe and the simulator's poll timeout both take signed 32-bit milliseconds.
 export const GestureDurationSchema = Type.Integer({ minimum: 1, maximum: 0x7fffffff });
+export const DEFAULT_INPUT_FORMAT = "text";
 const input = {
+  format: Type.Optional(Type.Union([Type.Literal("text"), Type.Literal("json")])),
   lock: selector,
   device: selector,
   app: selector,
@@ -489,13 +491,13 @@ const changedRow = Type.Partial(
   { minProperties: 1, ...strict },
 );
 type DiffFields = TUnsafe<Record<string, JsonValue>>;
+const diff = { kind: Type.Literal("diff"), ...observation, baseSnapshotId: snapshotId };
 export const InputUiSchema = Type.Union([
+  Type.Object({ ...diff, text: Type.String({ minLength: 1 }) }, strict),
   Type.Object({ kind: Type.Literal("full"), ...observation, text: Type.String() }, strict),
   Type.Object(
     {
-      kind: Type.Literal("diff"),
-      ...observation,
-      baseSnapshotId: snapshotId,
+      ...diff,
       added: Type.Record(reference, addedRow as DiffFields, strict),
       changed: Type.Record(reference, changedRow as DiffFields, strict),
       removed: Type.Array(reference),

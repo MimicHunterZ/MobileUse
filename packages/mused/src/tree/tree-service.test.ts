@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import type { FrozenTree, GlobalRef } from "../snapshot/ref-space.ts";
 import { subtree } from "../snapshot/snapshot-nodes.ts";
+import { diffLines } from "./tree-diff.ts";
 import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "./tree-service.ts";
 import { normalizeTreeToPixels, type PixelTree } from "./tree-units.ts";
 
@@ -1072,5 +1073,174 @@ Root @1
   Compose.Button @8 value="on"
   Item @9 role=group "same"
 `);
+  });
+});
+
+describe("compact input diff", () => {
+  const tree = (...roots: RawNode[]): PixelTree => ({ screen: baseScreen, roots });
+  const text = (id: number, text: string) => makeNode({ id, simpleName: "Text", text });
+  const group = (id: number, ...children: RawNode[]) =>
+    makeNode({ id, simpleName: "Row", role: "group", children });
+  const list = (...children: RawNode[]) =>
+    makeNode({
+      id: 50,
+      simpleName: "List",
+      testId: "cart",
+      state: { enabled: true, scrollable: true },
+      children,
+    });
+
+  it("marks only the root of a new branch and omits unchanged siblings", () => {
+    const old = tree(group(1, text(2, "untouched")));
+    const current = tree(group(1, text(2, "untouched"), group(3, text(4, "a\nb"), text(5, "ok"))));
+    expect(diffLines(old, current)).toEqual([
+      "Row @1",
+      "  + Row @3 role=group",
+      '    Text @4 "a\\nb"',
+      '    Text @5 "ok"',
+    ]);
+    expect(diffLines(current, old)).toEqual(["- @3"]);
+  });
+
+  it("keeps added siblings under their parent across an unrelated nested update", () => {
+    const old = tree(group(1, group(2, text(3, "old"))));
+    const current = tree(group(1, text(4, "first"), group(2, text(3, "updated")), text(5, "last")));
+    expect(diffLines(old, current)).toEqual([
+      "Row @1",
+      '  + Text @4 "first"',
+      '  + Text @5 "last"',
+      '~ Text @3 "updated"',
+    ]);
+  });
+
+  it("groups changes, including removals, by list and item without repeating other content", () => {
+    const old = tree(list(group(62, text(64, "1"), text(65, "same")), group(71, text(72, "gone"))));
+    const current = tree(list(group(62, text(64, "2"), text(65, "same"), text(66, "new"))));
+    expect(diffLines(old, current)).toEqual([
+      "List @50 id=cart",
+      "  - @71",
+      "  Row @62",
+      '    ~ Text @64 "2"',
+      '    + Text @66 "new"',
+    ]);
+    expect(diffLines(current, old)).toEqual([
+      "List @50 id=cart",
+      "  Row @62",
+      "    - @66",
+      '    ~ Text @64 "1"',
+      "  + Row @71 role=group",
+      '    Text @72 "gone"',
+    ]);
+  });
+
+  it("uses display membership and relative order, ignoring geometry and raw index shifts", () => {
+    const first = text(1, "A");
+    const second = text(2, "B");
+    const third = text(3, "C");
+    const initial = tree(list(first, second, third));
+    const moved = { ...second, bounds: { ...second.bounds, y: 20 } };
+    expect(diffLines(initial, tree(list(first, moved, third)))).toEqual([]);
+    const off = {
+      ...first,
+      visibility: { kind: "offscreen" as const, direction: "above" as const },
+    };
+    expect(diffLines(initial, tree(list(off, moved, third, text(4, "D"))))).toEqual([
+      "~ List @50 id=cart +1 above",
+      "  - @1",
+      '  + Text @4 "D"',
+    ]);
+    expect(diffLines(initial, tree(list(second, first, third)))).toEqual([
+      "List @50 id=cart",
+      "  ~ Text @2 index=0",
+      "  ~ Text @1 index=1",
+    ]);
+  });
+
+  it("reports clipping changes but ignores movement within the screen", () => {
+    const button = (y: number) =>
+      makeNode({
+        id: 1,
+        simpleName: "Button",
+        actions: ["click"],
+        bounds: { x: 0, y, width: 100, height: 100 },
+      });
+    const visible = tree(button(2300));
+    const clipped = tree(button(2350));
+    expect(diffLines(visible, clipped)).toEqual(["~ Button @1 clipped=bottom:50%"]);
+    expect(diffLines(clipped, tree(button(2375)))).toEqual(["~ Button @1 clipped=bottom:25%"]);
+    expect(diffLines(clipped, visible)).toEqual(["~ Button @1 clipped=null"]);
+    expect(diffLines(visible, tree(button(2200)))).toEqual([]);
+  });
+
+  it("reports current offscreen totals and resets without listing offscreen children", () => {
+    const below = (id: number): RawNode => ({
+      ...text(id, "offscreen"),
+      visibility: { kind: "offscreen", direction: "below" },
+    });
+    const empty = tree(list());
+    const one = tree(list(below(1)));
+    const two = tree(list(below(1), below(2)));
+    expect(diffLines(empty, one)).toEqual(["~ List @50 id=cart +1 below"]);
+    expect(diffLines(one, two)).toEqual(["~ List @50 id=cart +2 below"]);
+    expect(diffLines(two, empty)).toEqual(["~ List @50 id=cart below=0"]);
+  });
+
+  it("keeps removed children under the original list when their item moves", () => {
+    const other = (...children: RawNode[]) => ({ ...list(...children), id: 60, testId: "saved" });
+    const old = tree(list(group(3, text(4, "A"), text(5, "B"))), other());
+    const current = tree(list(), other(group(3)));
+    expect(diffLines(old, current)).toEqual([
+      "List @50 id=cart",
+      "  Row @3",
+      "    - @4",
+      "    - @5",
+      "List @60 id=saved",
+      "  ~ Row @3 parent=@60 index=0",
+    ]);
+  });
+
+  it("compares window origins by coordinate and reports removal", () => {
+    const origin = (windowOrigin: { x: number; y: number }) => ({
+      ...tree(),
+      screen: { ...baseScreen, windowOrigin },
+    });
+    const old = origin({ x: 3, y: 5 });
+    expect(diffLines(old, origin({ y: 5, x: 3 }))).toEqual([]);
+    expect(diffLines(old, origin({ x: 3, y: 6 }))).toEqual(["~ screen windowOrigin=3,6"]);
+    expect(diffLines(old, tree())).toEqual(["~ screen windowOrigin=null"]);
+  });
+
+  it("prints only changed properties and preserves cleared fields and negative state changes", () => {
+    const control = makeNode({
+      id: 12,
+      simpleName: "Switch",
+      testId: "notify",
+      actions: ["click"],
+      state: { enabled: true, checked: false },
+    });
+    const checked = { ...control, state: { enabled: true, checked: true } };
+    expect(diffLines(tree(group(1, control)), tree(group(1, checked)))).toEqual([
+      "~ Switch @12 id=notify checked",
+    ]);
+    const focused = { ...checked, text: "old", state: { ...checked.state, focused: true } };
+    expect(diffLines(tree(focused), tree(control))).toEqual([
+      "~ Switch @12 id=notify unchecked focused=false text=null",
+    ]);
+  });
+
+  it("distinguishes page, screen, reparenting and visibility changes", () => {
+    const label = text(4, "same");
+    const old = tree(group(1, label), group(2));
+    const current = tree(
+      group(1),
+      group(2, { ...label, visibility: { kind: "blocked", byId: 1, byName: "Row" } }),
+    );
+    current.pages = [{ id: 7, simpleName: "Sheet", className: "Sheet", rootId: 2 }];
+    current.screen = { ...baseScreen, hasWindowFocus: false };
+    expect(diffLines(old, current)).toEqual([
+      "~ screen hasWindowFocus=false",
+      "+ page Sheet @7 root=@2",
+      "~ Text @4 blocked by @1 parent=@2 index=0",
+    ]);
   });
 });

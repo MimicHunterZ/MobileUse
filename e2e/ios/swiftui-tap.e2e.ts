@@ -18,6 +18,28 @@ import {
 import { device, sim, waitApp } from "./host.ts";
 import { swiftuiClickTargets } from "./interactions.ts";
 
+test("compact input diff and JSON share the last observed baseline", () =>
+  run("Demo", ["-scenario", "state"], ({ capture, muse, query, target }) => {
+    const id = ref(one(capture(true).nodes.filter((n) => n.text === "切换节点")));
+    const result = muse.raw("tap", id, ...target);
+    assert.equal(result.code, 0, result.stdout);
+    assert(result.stdout.startsWith(`tap ${id} sent\nsnapshotId: `), result.stdout);
+    const snapshotId = result.stdout.match(/^snapshotId: (.+)$/m)?.[1];
+    assert(snapshotId);
+    assert.match(result.stdout, /^diff:$/m);
+    assert.match(result.stdout, /当前值：1/);
+    const snapshotPath = result.stdout.match(/^snapshotPath: (.+)$/m)?.[1];
+    assert(snapshotPath);
+    const nodes = walk(saved({ snapshotId, snapshotPath }).tree);
+    assert(nodes.some((n) => n.text === "当前值：1"));
+    const next = query("key", "ENTER", "--format", "json");
+    assert.equal(next.ui.baseSnapshotId, snapshotId);
+    assert(walk(saved(next.ui).tree).some((n) => n.text === "当前值：1"));
+    const text = query("key", "ENTER", "--format", "text");
+    assert.match(text, /^key ENTER sent\nsnapshotId: /);
+    assert.match(text, /^diff:/m);
+  }));
+
 test("transform gestures", () =>
   run("Demo", ["-scenario", "transforms"], ({ capture }) => {
     const { nodes, yaml } = capture(true);

@@ -11,11 +11,11 @@
 
 ## 结果与错误
 
-成功回执包含 `deviceId`、`key`、`via`（`adb` 或 `indigo`）和 `delivery=sent`。`delivery=sent` 表示设备后端已完成发送。要核对效果，可检查页面、焦点或文本变化。
+[JSON 回执](input-result.md#发送回执)中的 `data.key` 记录发送的按键。要核对效果，可检查页面、焦点或文本变化。
 
 只接受上表中的单个大写键名。未知键、额外目标、搜索条件和手势参数返回 `INVALID_ARGS`。无锁或锁过期返回 `LOCK_REQUIRED`。指定应用未连接时返回 `NOT_FOUND`，匹配多个进程时返回 `AMBIGUOUS`，目标在后台或 Android 焦点窗口属于其他应用时返回 `APP_NOT_FOREGROUND`。已知键在当前平台或[输入后端](../architecture/ui-input.md#设备按键)不可用时返回 `UNSUPPORTED`。提交前失败返回 `delivery=not_sent`。提交后超时或断连导致结果未知时返回 `delivery=unknown`，先核对设备状态再决定下一步。
 
-指定的应用支持采集时，`data.ui` 返回[操作后的界面](tap.md#操作后的界面)。HOME 可能使应用进入后台，此时采集失败会返回 `ui.kind=unavailable` 并保留发送回执。回到前台后原连接中的存活控件可继续使用。按键不会自动重放。
+指定的应用支持采集时，JSON 中的 `data.ui` 返回[操作后的界面](input-result.md#操作后的界面)。HOME 可能使应用进入后台，此时采集失败会返回 `ui.kind=unavailable` 并保留发送回执。回到前台后原连接中的存活控件可继续使用。按键不会自动重放。
 
 ## 验证
 

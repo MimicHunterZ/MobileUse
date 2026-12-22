@@ -32,7 +32,7 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 - 查询及操作后采集的完整记录位于 `$MUSE_HOME/artifacts/<设备目录>/<应用目录>/tree-<毫秒时间戳>-<UUID>.json`。`MUSE_HOME` 默认为 `~/.mobileuse`。目录名可能经过编码，请按响应中的 `snapshotPath` 读取文件。
 - 每台设备上的每个应用独立保留最近 20 份快照，同一应用的多个进程共享目录。每次成功落盘时只清理该目录，跳过响应尚未写完的文件和各会话的差异基线。解除保护后，文件在该应用下次落盘时参与清理。
 
-无引用的 `tree` 返回后更新[操作后界面差异](tap.md#操作后的界面)的基线。`tree @ref` 和 `find` 只展示局部结果，保留原基线。
+无引用的 `tree` 返回后更新[操作后界面差异](input-result.md#操作后的界面)的基线。`tree @ref` 和 `find` 只展示局部结果，保留原基线。
 
 ## 3. 压缩与深度
 

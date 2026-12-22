@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { resolveMusePaths } from "@mimichunterz/mobileuse-mused/client";
-import type { InputUi } from "@mimichunterz/mobileuse-protocol";
+import { InputParamsSchema, type InputUi } from "@mimichunterz/mobileuse-protocol";
 import { checkSnapshot } from "@mimichunterz/mobileuse-snapshot-test";
 import { parse } from "yaml";
 
@@ -30,9 +30,22 @@ export function parseMuseJson(stdout: string, args: string[]) {
   return { body, snapshot: checkSnapshot(ui, args) };
 }
 
-function treeFormat(args: string[]) {
+const inputActions = new Set<string>(
+  InputParamsSchema.anyOf.map(({ properties }) => properties.action.const),
+);
+
+function isInput(args: string[]) {
+  return inputActions.has(args[0] ?? "");
+}
+
+export function jsonInputArgs(args: string[]) {
+  if (!isInput(args) || outputFormat(args) !== undefined) return args;
+  return [...args, "--format", "json"];
+}
+
+function outputFormat(args: string[]) {
   const index = args.indexOf("--format");
-  if (index >= 0) return args[index + 1];
+  if (index >= 0) return args[index + 1] ?? "";
   return args.find((arg) => arg.startsWith("--format="))?.slice("--format=".length);
 }
 
@@ -87,13 +100,15 @@ export function createMuse({
     return { code: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
   }
   function invoke(code: number, args: string[]) {
-    const result = raw(...args);
+    const result = raw(...jsonInputArgs(args));
     if (result.code !== code)
       throw new Error(
         `muse ${args.join(" ")} exited ${result.code}, expected ${code}\n${result.stderr}\n${result.stdout}`,
       );
-    if (code === 0 && args[0] === "tree" && treeFormat(args) !== "json") {
-      if (treeFormat(args) === "yaml") checkSnapshot(parse(result.stdout), args);
+    const format = outputFormat(args);
+    if (code === 0 && isInput(args) && format === "text") return result.stdout;
+    if (code === 0 && args[0] === "tree" && format !== "json") {
+      if (format === "yaml") checkSnapshot(parse(result.stdout), args);
       return result.stdout;
     }
     const { body } = parseMuseJson(result.stdout, args);
@@ -107,7 +122,7 @@ export function createMuse({
     env,
     error: (code: number, ...args: string[]) => invoke(code, args),
     start: (...args: string[]) =>
-      spawn(executable, [...prefix, ...args], {
+      spawn(executable, [...prefix, ...jsonInputArgs(args)], {
         env,
         stdio: ["ignore", "pipe", "pipe"],
       }),

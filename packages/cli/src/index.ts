@@ -7,6 +7,7 @@ import { EvalRequest, evalUsage, parseEval } from "./commands/eval.ts";
 import { find } from "./commands/find.ts";
 import {
   InputRequest,
+  inputText,
   inputUsage,
   isInputAction,
   parseInput,
@@ -39,7 +40,7 @@ const commands = [
   "tree [@ref] [--full] [--depth N] [--format yaml|json|text]",
   "locate @ref",
   evalUsage,
-  ...inputUsage,
+  ...inputUsage.map((usage) => `${usage} [--format text|json]`),
   "find [text] [--class C] [--id ID] [--exact]",
 ];
 
@@ -93,7 +94,11 @@ export async function runCli(
     try {
       if (daemon) return success(await client.call(daemon.method, {}, args.timeoutMs));
       if (evaluation) return success(await evalRequest.send(client.call, evaluation));
-      if (input) return success(await inputRequest.send(client.call, input));
+      if (input) {
+        const data = await inputRequest.send(client.call, input);
+        if (input.format === "json") return success(data);
+        return { exitCode: 0, stdout: inputText(input, data) };
+      }
       switch (cmd) {
         case "devices":
           return success(await listDevices(client.call, args));

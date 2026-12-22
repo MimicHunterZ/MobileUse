@@ -94,7 +94,7 @@ Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`�
 
 **连续操作**复用仍存活的目标引用。`tree @ref` 和 `find` 每次重读界面。查询和设备输入之间仍有时间差，同一控件也可能已显示其他业务内容。断连和重启规则见[引用与文件](commands/tree.md#2-引用与文件)。
 
-**返回结果**包含实际输入后端 `via`、发送状态和目标。已确定目标应用且有采集能力时，成功后附带[界面差异或全局树](commands/tap.md#操作后的界面)。采集失败不改变发送结果。超时或取消后若输入可能生效，禁止自动重放。
+**返回结果**默认采用紧凑文本，脚本用 `--format json` 获取完整回执。六个命令共用[发送回执和操作后的界面变化规则](commands/input-result.md)。
 
 | 接收证据 | 结果含义 |
 |---|---|
@@ -117,7 +117,7 @@ Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`�
 | 观察 | `muse inspect <@ref\|handle>` | 按节点引用或对象句柄检查实时属性、类型和成员。按节点补充 [View](https://github.com/MimicHunterZ/MobileUse/issues/6) 和 [Compose](https://github.com/MimicHunterZ/MobileUse/issues/7) 等框架信息。当前节点的几何与状态也可用 `tree @ref --full --depth 1 --format json` 查看 |
 | 观察 | `muse screenshot [-o file]` | 全屏截图并返回文件路径。默认写入 `$MUSE_HOME/artifacts/`，由 `mused` 滚动清理。Android `FLAG_SECURE` 页面返回明确错误 |
 | 校验 | `muse assert <@ref\|--find T> [--exists\|--gone] [--text T] [--enabled] [--checked] [--visible] [--wait 5s]` | 多条件 AND 断言；`--gone` 以目标不存在通过；`--wait` 轮询直到成立 |
-| 校验 | `muse diff` | 独立的界面比较命令待设计。现有输入回执已支持[操作后比较](commands/tap.md#操作后的界面) |
+| 校验 | `muse diff` | 独立的界面比较命令待设计。现有输入回执已支持[操作后比较](commands/input-result.md#操作后的界面) |
 | 交互 | `muse type <text> [@ref] [--append] [--submit]` | 后续单独设计 SDK 语义输入，默认替换，支持追加和提交。指定节点时先聚焦，省略目标时使用当前焦点。 |
 | 深入 | `locate` 后续范围 | 页面归属、Android 代码创建点及可选的历史修改调用栈（[#35](https://github.com/MimicHunterZ/MobileUse/issues/35)） |
 | 深入 | 动态日志断点（命令待定） | `mused` 托管自动放行断点（[ADR 0009](adr/0009-mused-managed-native-debugging.md)、[#36](https://github.com/MimicHunterZ/MobileUse/issues/36)） |
@@ -129,7 +129,7 @@ Android 与 iOS 模拟器已实现 `tap`、`doubletap`、`longpress`、`swipe`�
 
 ## 5. 输出与退出码
 
-常规命令成功及所有命令失败均返回 `{ok, command, data|error, meta}` JSON 信封；`muse tree` 默认输出紧凑文本，`--format yaml` 返回裸 YAML，`--format json` 返回 JSON 信封（示例与差异见 [tree 命令契约](commands/tree.md#4-输出格式)）。
+`tree` 和 [UI 输入命令](commands/input-result.md)成功时默认输出紧凑文本，指定 `--format json` 可读取 JSON 信封。其他命令成功及所有命令失败均返回 `{ok, command, data|error, meta}` JSON 信封。`muse tree --format yaml` 返回裸 YAML（示例与差异见 [tree 命令契约](commands/tree.md#4-输出格式)）。
 
 以下 `muse find --class EditText` 响应来自 [Android 设备报告 B09](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#B09)，快照路径按当前目录结构展示。命中节点的父节点 `@1035` 在压缩树中已折叠，可用 `muse tree @1035 --full` 展开。
 

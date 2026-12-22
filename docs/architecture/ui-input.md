@@ -109,7 +109,7 @@ sequenceDiagram
 
 [会话绑定](ui-snapshot.md#6-引用与快照生命周期)限定设备、进程、连接和原目标。SDK 检查指定编号是否唯一、挂载和可用。`mused` 还核对手势所依赖的窗口根、祖先、遮挡者和独立子动作。证据冲突只影响相关操作。失败状态见[引用检查](../commands/tap.md#实时定位)。
 
-[操作后采集](../../packages/mused/src/input/observe.ts)与定位查询分开。前者写入完整文件，再用[界面比较](../../packages/mused/src/snapshot/changes.ts)按引用对照两次完整记录。节点重新挂载或换父时保留可确认的原编号。整体返回规则见[界面变化](../commands/tap.md#操作后的界面)。采集时刻和点击回调可能分属不同帧，差异可包含其他异步更新。
+[操作后采集](../../packages/mused/src/input/observe.ts)与定位查询分开。前者写入完整文件，再用[界面比较](../../packages/mused/src/snapshot/changes.ts)按引用对照两次完整记录。节点重新挂载或换父时保留可确认的原编号。整体返回规则见[界面变化](../commands/input-result.md#操作后的界面)。采集时刻和点击回调可能分属不同帧，差异可包含其他异步更新。
 
 ### 快照几何证据
 

@@ -235,4 +235,4 @@ DecorView @6440 +1 hidden
 4. **核对回归案例**。Signal 的图片引用和投票选项保持独立，表情与数量归属正确。Wikipedia 保留两张外层卡片，重合的底栏视图不重复展开。IceCubes 列表项保持分组。SwiftUI 的 `layers` 在两个系统版本都恢复三组叠放按钮。Flutter 商品卡片不重复补入行列，Android B05 不恢复六层纯包装。样本编号和实验口径见[分组实验](../research/tree-output.md#重复分组离线实验)。
 5. **核对接口**。[CLI](../../packages/cli/src/commands/tree.ts) 参数与[守护进程协议](../../protocol/schema/daemon.ts#L170-L245)一致。CLI 和 `tree.get` 共用协议中的 `DEFAULT_TREE_FORMAT`，缺省为 `text`。紧凑文本通过 `TreeGetTextResult.text` 返回。[CLI 验收](../../packages/cli/src/e2e.test.ts#L413-L445)核对每次在线查询都返回新的 `snapshotId` 和 `snapshotPath`，同一控件沿用原引用，先前保存的文件内容不变。
 
-[操作后的界面差异](../commands/tap.md#操作后的界面)基于两份完整树计算，不受展示压缩影响。独立的布局路径入口及仅有标识时是否进一步保留节点仍待确认。
+[操作后的界面差异](../commands/input-result.md#操作后的界面)默认比较两份压缩后的展示树。`--format json` 比较两份完整树。独立的布局路径入口及仅有标识时是否进一步保留节点仍待确认。

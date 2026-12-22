@@ -8,6 +8,7 @@ import {
   flatten,
   fullSnapshot,
   launch,
+  muse,
   museJson,
   requireNode,
   setupDemo,
@@ -167,6 +168,27 @@ it("delivers tap and doubletap and reads live counter updates through the same r
   });
   await launch();
   expect(museJson("tree", ref).body.error?.code).toBe("STALE_REF");
+});
+
+it("compact input diff and JSON share the last observed baseline", async () => {
+  await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
+  const nodes = flatten(fullSnapshot().tree);
+  const increment = requireNode(
+    nodes.find((node) => node.testId === "state-counter-increment"),
+    "increment",
+  );
+  const target = `@${increment.id}`;
+  const result = muse("tap", target);
+  expect(result.code, result.stdout).toBe(0);
+  expect(result.stdout).toContain(`tap ${target} sent\n`);
+  expect(result.stdout).toMatch(/^diff:$/m);
+  expect(result.stdout).toContain("当前值：1");
+  const snapshotId = result.stdout.match(/^snapshotId: (.+)$/m)?.[1];
+  assert.isDefined(snapshotId);
+  const next = museJson("tap", target, "--format", "json");
+  expect(next.body.data.ui).toMatchObject({ kind: "diff", baseSnapshotId: snapshotId });
+  assert.isDefined(next.snapshot);
+  expect(flatten(next.snapshot.tree).some((node) => node.text === "当前值：2")).toBe(true);
 });
 
 it("returns the full UI on the first action after find and a diff on the next action", async () => {

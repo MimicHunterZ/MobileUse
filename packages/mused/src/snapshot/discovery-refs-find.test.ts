@@ -1515,6 +1515,7 @@ esac
         cli.request(DaemonMethod.INPUT, {
           lock,
           action: "tap",
+          format: "json",
           target: { ref: 2 },
           deadlineMs: Date.now() + 10000,
         });
@@ -1552,6 +1553,7 @@ esac
           lock,
           app: "com.example.a",
           action: "tap",
+          format: "json",
           target: { x: 21, y: 32 },
           deadlineMs: Date.now() + 10000,
         });
@@ -1666,7 +1668,7 @@ esac
           kind: "diff",
           baseSnapshotId: "snap_01",
           snapshotId: "snap_02",
-          added: { "@2": { text: "next" } },
+          text: expect.stringContaining('diff:\n  + View @2 "next"'),
         },
       });
       expect(submittedCommands()).toEqual(["input tap 21 32", "input tap 21 32"]);

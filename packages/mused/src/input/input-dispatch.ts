@@ -1,4 +1,8 @@
-import type { InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
+import {
+  DEFAULT_INPUT_FORMAT,
+  type InputParams,
+  type InputResult,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { LockManager } from "../lock-manager.ts";
@@ -22,7 +26,14 @@ export function bindDeviceInput(
   ): Promise<InputResult> => {
     const { lock, device, deadlineMs } = params;
     return executeInput(locks, { lock, device, deadlineMs }, timeoutMs, signal, (context) =>
-      prepareDevice(router.route(params, context), context, backends, registry, reply),
+      prepareDevice(
+        router.route(params, context),
+        context,
+        backends,
+        registry,
+        reply,
+        params.format ?? DEFAULT_INPUT_FORMAT,
+      ),
     );
   };
 }
@@ -33,6 +44,7 @@ async function prepareDevice(
   backends: (InputBackend | undefined)[],
   registry: Registry,
   reply: RpcReplyOptions,
+  format: NonNullable<InputParams["format"]>,
 ): Promise<PreparedInput<InputResult>> {
   const { signal } = context;
   const backend = backends.find((candidate) => candidate?.platform === device.platform);
@@ -43,7 +55,9 @@ async function prepareDevice(
   });
   const submission = await prepareSubmission(backend, device, signal, input);
   const { app } = input;
-  if (app) submission.afterSend = (receipt) => observeInput(registry, app, context, reply, receipt);
+  if (app)
+    submission.afterSend = (receipt) =>
+      observeInput(registry, app, context, reply, receipt, format);
   return submission;
 }
 

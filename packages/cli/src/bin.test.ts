@@ -210,6 +210,8 @@ it.each(["tap", "longpress"])(
       ["1,2", "--class", "Button"],
       ["1,2", "--exact"],
       ["1,2", "--full"],
+      ["1,2", "--format", "yaml"],
+      ["1,2", "--format=text", "--format=json"],
       ["1,2", "--app="],
       ["1,2", "--device", "a", "-d", "b"],
     ]) {
@@ -382,13 +384,14 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
     req.method === DaemonMethod.CLI_HELLO ? hello : data,
   );
 
-  const result = await runCli([...args, "--app", "demo"], {
+  const result = await runCli([...args, "--app", "demo", "--format", "json"], {
     paths,
     env: { MUSE_DEVICE: "dev", MUSE_LOCK: "lock_demo" },
   });
   expect(requests.map((req) => req.method)).toEqual([DaemonMethod.CLI_HELLO, DaemonMethod.INPUT]);
   expect(requests[1]?.params).toEqual({
     ...params,
+    format: "json",
     device: "dev",
     lock: "lock_demo",
     app: "demo",

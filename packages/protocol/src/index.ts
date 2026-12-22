@@ -5,6 +5,7 @@ import {
   type DaemonMethodName,
   type DaemonParams,
   type DaemonResult,
+  DEFAULT_INPUT_FORMAT,
   DEFAULT_TREE_FORMAT,
   daemonContracts,
   type ErrorCode,
@@ -239,8 +240,11 @@ function matchesReceipt(input: InputParams, data: InputResult): boolean {
   if (referenced && !data.ui) return false;
   if (!referenced && input.app === undefined && data.ui) return false;
   if (data.ui?.kind === "diff") {
-    const { added, changed, removed, baseSnapshotId, snapshotId } = data.ui;
-    if (baseSnapshotId === snapshotId) return false;
+    if (data.ui.baseSnapshotId === data.ui.snapshotId) return false;
+    if ("text" in data.ui !== ((input.format ?? DEFAULT_INPUT_FORMAT) === "text")) return false;
+  }
+  if (data.ui?.kind === "diff" && "added" in data.ui) {
+    const { added, changed, removed } = data.ui;
     const refs = [...Object.keys(added), ...Object.keys(changed), ...removed];
     if (new Set(refs).size !== refs.length) return false;
     const deleted = new Set(removed);

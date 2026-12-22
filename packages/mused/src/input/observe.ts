@@ -1,4 +1,9 @@
-import { type InputResult, type InputUi, SdkModule } from "@mimichunterz/mobileuse-protocol";
+import {
+  type InputParams,
+  type InputResult,
+  type InputUi,
+  SdkModule,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
 import {
   type ConnectedApp,
@@ -15,6 +20,7 @@ export async function observeInput(
   { signal, remaining }: InputExecutionContext,
   reply: RpcReplyOptions,
   receipt: InputResult,
+  format: NonNullable<InputParams["format"]>,
 ): Promise<InputResult> {
   if (!hasUiMethod(app, SdkModule.UI.GET_TREE)) return receipt;
   reply.onFrameTooLarge = () => ({
@@ -34,7 +40,7 @@ export async function observeInput(
       kind: "afterInput",
       reply,
       observe(current) {
-        ui = describeChanges(store.baseline(connection), current);
+        ui = describeChanges(store.baseline(connection), current, format);
         signal.throwIfAborted();
         remaining();
       },

@@ -135,6 +135,7 @@ jobs:
           xcrun simctl shutdown "$older" || true
           boot_device "$newer"
           pnpm e2e ios --suite package --device "$newer"
+          pnpm e2e ios --suite swiftui-tap --device "$newer" --test 'compact input diff'
           xcrun simctl shutdown "$newer" || true
 
   ios-locate:

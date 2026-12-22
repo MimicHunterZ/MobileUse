@@ -589,7 +589,7 @@ it("documents the four device keys and rejects invalid arguments before dispatch
   const help = await runCli(["key", "--help"], { env: {} });
   const commands: string[] = JSON.parse(help.stdout).data.commands;
   expect(commands.filter((line) => line.startsWith("key "))).toEqual([
-    "key <HOME|BACK|ENTER|DELETE> (BACK Android only, DELETE is backspace; iOS simulator requires Indigo)",
+    "key <HOME|BACK|ENTER|DELETE> (BACK Android only, DELETE is backspace; iOS simulator requires Indigo) [--format text|json]",
   ]);
   for (const args of [
     [],

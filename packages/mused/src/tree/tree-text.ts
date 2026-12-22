@@ -5,13 +5,13 @@ import { buildDisplay, type DisplayNode, type TreeOptions } from "./tree-compres
 import type { PixelTree } from "./tree-units.ts";
 import { walkTree } from "./tree-walk.ts";
 
-function identifier(value: string): string {
+export function identifier(value: string): string {
   return /^[\w.-]+$/.test(value) ? value : JSON.stringify(value);
 }
 
 type Attributes = Record<"id" | "label" | "hint" | "actions", string>;
 
-function attributes(node: RawNode): Attributes {
+export function attributes(node: RawNode): Attributes {
   return {
     id: node.testId ? `id=${identifier(node.testId)}` : "",
     label: node.label ? `label=${JSON.stringify(node.label)}` : "",
@@ -78,7 +78,29 @@ function analyze(roots: DisplayNode[]) {
   return { common, declarations, sharedBlocker: blocked > 1 && blocker !== undefined };
 }
 
-function nodeLine(
+export function appendCounters(
+  parts: string[],
+  counters: DisplayNode["counters"],
+  previous: DisplayNode["counters"] | undefined,
+) {
+  for (const key of [
+    "hidden",
+    "below",
+    "above",
+    "left",
+    "right",
+    "offscreen",
+    "deeper",
+    "collapsedNodes",
+  ] as const) {
+    const count = counters[key];
+    if (count === (previous?.[key] ?? 0)) continue;
+    const name = key === "collapsedNodes" ? "nodes" : key;
+    parts.push(count ? `+${count} ${name}` : `${name}=0`);
+  }
+}
+
+export function nodeLine(
   display: DisplayNode,
   common: Attributes | undefined,
   sharedBlocker: boolean,
@@ -113,22 +135,19 @@ function nodeLine(
   } else if (visibility?.kind === "hidden") parts.push("hidden");
   else if (visibility?.kind === "offscreen")
     parts.push(visibility.direction ? `offscreen ${visibility.direction}` : "offscreen");
-  for (const key of [
-    "hidden",
-    "below",
-    "above",
-    "left",
-    "right",
-    "offscreen",
-    "deeper",
-    "collapsedNodes",
-  ] as const) {
-    const count = counters[key];
-    if (count > 0) parts.push(`+${count} ${key === "collapsedNodes" ? "nodes" : key}`);
-  }
+  appendCounters(parts, counters, undefined);
   if (node.value && node.value !== node.text) parts.push(`value=${JSON.stringify(node.value)}`);
   if (node.text) parts.push(`${children.length ? "text=" : ""}${JSON.stringify(node.text)}`);
   return parts.filter(Boolean).join(" ");
+}
+
+export function snapshotLines(snapshotId: string, snapshotPath: string | undefined) {
+  const lines = [`snapshotId: ${identifier(snapshotId)}`];
+  if (snapshotPath)
+    lines.push(
+      `snapshotPath: ${/[\r\n]/.test(snapshotPath) ? JSON.stringify(snapshotPath) : snapshotPath}`,
+    );
+  return lines;
 }
 
 export function serializeTreeText(
@@ -138,11 +157,7 @@ export function serializeTreeText(
 ): string {
   const { roots, pages } = buildDisplay(raw, options);
   const { common, declarations, sharedBlocker } = analyze(roots);
-  const lines = [`snapshotId: ${identifier(snapshotId)}`];
-  if (options.snapshotPath)
-    lines.push(
-      `snapshotPath: ${/[\r\n]/.test(options.snapshotPath) ? JSON.stringify(options.snapshotPath) : options.snapshotPath}`,
-    );
+  const lines = snapshotLines(snapshotId, options.snapshotPath);
   if (raw.screen.hasWindowFocus === false) lines.push("hasWindowFocus: false");
   if (pages) {
     lines.push("pages:");

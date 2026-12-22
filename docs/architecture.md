@@ -39,7 +39,7 @@ flowchart TB
     end
 ```
 
-- **`muse`**：每次调用启动短进程，解析命令并输出结果。常规命令使用 JSON 信封，`tree` 默认输出紧凑文本。
+- **`muse`**：每次调用启动短进程，解析命令并输出结果。常规命令使用 JSON 信封，`tree` 和 [UI 输入命令](commands/input-result.md)成功时默认输出紧凑文本。
 - **`mused`** 跨命令维护连接、设备锁、引用映射与差异基线，处理通用树查询、压缩、落盘与搜索。框架差异留在 SDK。
 - **App SDK**：随 Debug 构建接入，在应用进程内读取窗口、视图与框架子树并返回单次 `ui.getTree` 结果。Android 在采集时返回裁剪、覆盖和变换证据。接入边界见 [ADR 0004](adr/0004-build-only-integration.md)，控件能力推导见 [ADR 0006](adr/0006-control-capabilities.md)。
 
@@ -49,7 +49,7 @@ flowchart TB
 
 [UI 操作架构](architecture/ui-input.md)沿用设备锁和应用连接。[点击](commands/tap.md)、[双击](commands/doubletap.md)、[长按](commands/longpress.md)、[滑动](commands/swipe.md)、[拖动](commands/drag.md)和[设备按键](commands/key.md)由 `mused` 按设备平台交给 adb 或 iOS 模拟器 Indigo HID 辅助程序发送。[ADR 0012](adr/0012-reference-tap-occlusion.md) 规定普通控件遮挡只影响落点偏好。
 
-`InputRouter` 通过 [LiveResolver](../packages/mused/src/input/live-resolver.ts) 一次查询手势目标的实时几何，结合设备约束统一选点。显式坐标绕过引用解析。输入完成后，有目标应用且可采集时再读一次完整界面，返回[变化或全局树](commands/tap.md#操作后的界面)。
+`InputRouter` 通过 [LiveResolver](../packages/mused/src/input/live-resolver.ts) 一次查询手势目标的实时几何，结合设备约束统一选点。显式坐标绕过引用解析。输入完成后，有目标应用且可采集时再读一次完整界面，返回[变化或全局树](commands/input-result.md#操作后的界面)。
 
 操作不依赖业务调试会话。对象查改见 [ADR 0008](adr/0008-drop-embedded-js-engine.md)，[源码定位](commands/locate.md)的证据来源与引用有效期见 [ADR 0017](adr/0017-session-node-references.md)，分级策略和运行态事件流见 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35)，自动放行断点见 [ADR 0009](adr/0009-mused-managed-native-debugging.md)。[UI 预览](adr/0010-native-hot-execution-over-script-preview.md)仍为提案。
 
