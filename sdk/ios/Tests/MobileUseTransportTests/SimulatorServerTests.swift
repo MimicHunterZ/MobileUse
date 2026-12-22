@@ -46,7 +46,7 @@ func simulatorSession() async throws {
 
     let client = try SimulatorTestClient(port: port)
     defer { client.close() }
-    let message = try client.readMessage()
+    let message = try await client.readMessage()
     guard case .event(let event) = message else {
         Issue.record("Expected session hello")
         return
@@ -62,8 +62,8 @@ func simulatorSession() async throws {
     try client.send(welcome.prefix(2))
     try client.send(welcome.dropFirst(2).prefix(5))
     try client.send(welcome.dropFirst(7) + ping + request)
-    func expectForeground(_ expected: Bool) throws {
-        guard case .event(let event) = try client.readMessage() else {
+    func expectForeground(_ expected: Bool) async throws {
+        guard case .event(let event) = try await client.readMessage() else {
             Issue.record("Expected a foreground event")
             return
         }
@@ -71,9 +71,9 @@ func simulatorSession() async throws {
         let fg = try GeneratedWireCodec.decodeSessionForegroundParams(.object(event.params ?? [:]))
         #expect(fg.foreground == expected)
     }
-    try expectForeground(false)
-    #expect(try client.readMessage() == .event(RpcEvent(method: "pong", params: ["ts": .int(1733760000000)])))
-    guard case .errorResponse(let response) = try client.readMessage() else {
+    try await expectForeground(false)
+    #expect(try await client.readMessage() == .event(RpcEvent(method: "pong", params: ["ts": .int(1733760000000)])))
+    guard case .errorResponse(let response) = try await client.readMessage() else {
         Issue.record("Expected error response")
         return
     }
@@ -83,7 +83,7 @@ func simulatorSession() async throws {
     server.start(sdk: hello.sdk, app: hello.app, device: hello.device, screen: hello.screen) { _ in
         Issue.record("Resuming must reuse the listener")
     }
-    try expectForeground(true)
+    try await expectForeground(true)
 
     for invalid in [
         SimulatorTestClient.frame(#"{"method":"session.reject","params":{"code":"PROTOCOL_MISMATCH","message":"unsupported"}}"#),
@@ -92,11 +92,11 @@ func simulatorSession() async throws {
     ] {
         let next = try SimulatorTestClient(port: port)
         defer { next.close() }
-        #expect(try next.readMessage() == message)
+        #expect(try await next.readMessage() == message)
         try next.send(invalid)
-        next.expectDisconnect()
+        await next.expectDisconnect()
     }
-    client.expectDisconnect()
+    await client.expectDisconnect()
 }
 
 @MainActor
@@ -160,7 +160,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
 
     let client = try SimulatorTestClient(port: port)
     defer { client.close() }
-    guard case .event(let event) = try client.readMessage() else {
+    guard case .event(let event) = try await client.readMessage() else {
         Issue.record("Expected session hello")
         return
     }
@@ -186,7 +186,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
         ("badTimeout", #"{"id":"badTimeout","method":"ui.getTree","timeoutMs":0}"#),
     ] {
         try client.send(SimulatorTestClient.frame(json))
-        guard case .errorResponse(let response) = try client.readMessage() else {
+        guard case .errorResponse(let response) = try await client.readMessage() else {
             Issue.record("Expected invalidArgs error for \(id)")
             return
         }
@@ -195,7 +195,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     }
 
     try client.send(SimulatorTestClient.frame(#"{"id":"bad","method":"ui.unregistered"}"#))
-    guard case .errorResponse(let rejected) = try client.readMessage() else {
+    guard case .errorResponse(let rejected) = try await client.readMessage() else {
         Issue.record("Expected unsupported method")
         return
     }
@@ -209,7 +209,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     try #require(cancelled == "cancelled")
 
     try client.send(SimulatorTestClient.frame(#"{"id":"ok","method":"\#(method)","params":{"includeHidden":false}}"#))
-    guard case .successResponse(let response) = try client.readMessage() else {
+    guard case .successResponse(let response) = try await client.readMessage() else {
         Issue.record("Expected success response")
         return
     }
@@ -226,28 +226,28 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     let completed = await iterator.next()
     try #require(completed == "late")
 
-    func locate(_ localId: Int64) throws -> RpcMessage {
+    func locate(_ localId: Int64) async throws -> RpcMessage {
         try client.send(.request(.init(id: "lookup", method: ProtocolMethods.uiLocate,
                                        params: ["localId": .int(localId)], timeoutMs: nil)))
-        return try client.readMessage()
+        return try await client.readMessage()
     }
-    func query(_ ids: [Int64]) throws -> RpcMessage {
+    func query(_ ids: [Int64]) async throws -> RpcMessage {
         try client.send(.request(.init(id: "tree", method: method,
                                        params: ["targetIds": .array(ids.map(JsonValue.int))], timeoutMs: nil)))
-        return try client.readMessage()
+        return try await client.readMessage()
     }
     for ids: [Int64] in [[], [0], [1, -1], [Int64(Int32.max) + 1]] {
-        guard case .errorResponse(let invalid) = try query(ids) else {
+        guard case .errorResponse(let invalid) = try await query(ids) else {
             Issue.record("Expected an invalid target error")
             return
         }
         #expect(invalid.error.code == .invalidArgs)
     }
     await scene.update()
-    guard case .errorResponse(let bad) = try locate(0),
-          case .errorResponse(let old) = try locate(3),
-          case .successResponse(let found) = try locate(2),
-          case .successResponse = try query([1, 2]) else {
+    guard case .errorResponse(let bad) = try await locate(0),
+          case .errorResponse(let old) = try await locate(3),
+          case .successResponse(let found) = try await locate(2),
+          case .successResponse = try await query([1, 2]) else {
         Issue.record("Unexpected session query result")
         return
     }
@@ -256,9 +256,9 @@ func simulatorSessionGetTreeParamsValidation() async throws {
     let location = try GeneratedWireCodec.decodeUiLocateResult(found.result)
     #expect(location == .swiftUI(.init(calls: [.init(file: "Screen.swift", line: 12, column: 7, call: "Text")])))
     await scene.replaceView()
-    guard case .errorResponse(let released) = try locate(2),
-          case .errorResponse(let removed) = try query([2]),
-          case .successResponse(let next) = try query([1]),
+    guard case .errorResponse(let released) = try await locate(2),
+          case .errorResponse(let removed) = try await query([2]),
+          case .successResponse(let next) = try await query([1]),
           case .object(let updated) = next.result else {
         Issue.record("Expected released node rejection and preserved page binding")
         return
@@ -317,7 +317,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
 
     let beforeClient = try SimulatorTestClient(port: port)
     defer { beforeClient.close() }
-    guard case .event(let beforeEvent) = try beforeClient.readMessage() else {
+    guard case .event(let beforeEvent) = try await beforeClient.readMessage() else {
         Issue.record("Expected initial session hello")
         return
     }
@@ -336,7 +336,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
             timeoutMs: nil
         ))
     )
-    guard case .errorResponse(let unregErr) = try beforeClient.readMessage() else {
+    guard case .errorResponse(let unregErr) = try await beforeClient.readMessage() else {
         Issue.record("Expected unsupported error before Flutter registration")
         return
     }
@@ -353,7 +353,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
             timeoutMs: nil
         ))
     )
-    guard case .errorResponse(let unregRelErr) = try beforeClient.readMessage() else {
+    guard case .errorResponse(let unregRelErr) = try await beforeClient.readMessage() else {
         Issue.record("Expected unsupported error for flutterRelease before Flutter registration")
         return
     }
@@ -392,11 +392,11 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
 
     // First registration after server.start closes the pre-registration session so the daemon reconnects with updated modules.
     server.registerFlutterEvalService(flutterService)
-    beforeClient.expectDisconnect()
+    await beforeClient.expectDisconnect()
 
     let afterClient = try SimulatorTestClient(port: port)
     defer { afterClient.close() }
-    guard case .event(let afterEvent) = try afterClient.readMessage() else {
+    guard case .event(let afterEvent) = try await afterClient.readMessage() else {
         Issue.record("Expected updated session hello")
         return
     }
@@ -421,7 +421,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
             timeoutMs: nil
         ))
     )
-    guard case .successResponse(let res1) = try afterClient.readMessage() else {
+    guard case .successResponse(let res1) = try await afterClient.readMessage() else {
         Issue.record("Expected flutterResolve success")
         return
     }
@@ -438,7 +438,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
             timeoutMs: nil
         ))
     )
-    guard case .errorResponse(let badSession) = try afterClient.readMessage() else {
+    guard case .errorResponse(let badSession) = try await afterClient.readMessage() else {
         Issue.record("Expected invalidArgs for caller-supplied session")
         return
     }
@@ -450,7 +450,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
         try afterClient.send(.request(.init(
             id: "ttl_\(ttl)", method: ProtocolMethods.runtimeFlutterResolve, params: params, timeoutMs: nil
         )))
-        guard case .errorResponse(let invalid) = try afterClient.readMessage() else {
+        guard case .errorResponse(let invalid) = try await afterClient.readMessage() else {
             Issue.record("Expected invalidArgs for invalid pin TTL")
             return
         }
@@ -465,7 +465,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
             timeoutMs: nil
         ))
     )
-    guard case .errorResponse(let emptyRelErr) = try afterClient.readMessage() else {
+    guard case .errorResponse(let emptyRelErr) = try await afterClient.readMessage() else {
         Issue.record("Expected invalidArgs for empty flutterRelease pinId")
         return
     }
@@ -482,7 +482,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
             timeoutMs: nil
         ))
     )
-    guard case .successResponse(let relRes) = try afterClient.readMessage() else {
+    guard case .successResponse(let relRes) = try await afterClient.readMessage() else {
         Issue.record("Expected flutterRelease success")
         return
     }
@@ -500,7 +500,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
             timeoutMs: nil
         ))
     )
-    guard case .successResponse(let missRelRes) = try afterClient.readMessage() else {
+    guard case .successResponse(let missRelRes) = try await afterClient.readMessage() else {
         Issue.record("Expected flutterRelease false success")
         return
     }
@@ -509,7 +509,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
 
     let reconnectClient = try SimulatorTestClient(port: port)
     defer { reconnectClient.close() }
-    guard case .event = try reconnectClient.readMessage() else {
+    guard case .event = try await reconnectClient.readMessage() else {
         Issue.record("Expected session hello on reconnect")
         return
     }
@@ -522,7 +522,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
             timeoutMs: nil
         ))
     )
-    guard case .successResponse = try reconnectClient.readMessage() else {
+    guard case .successResponse = try await reconnectClient.readMessage() else {
         Issue.record("Expected flutterResolve success on reconnect")
         return
     }

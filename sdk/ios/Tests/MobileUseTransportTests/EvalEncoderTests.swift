@@ -424,18 +424,18 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     let client = try SimulatorTestClient(port: port)
     defer { client.close() }
 
-    _ = try client.readMessage()
+    _ = try await client.readMessage()
     try client.send(try SimulatorTestClient.welcomeFrame())
 
-    func callResolve(_ id: String, _ target: EvalTarget) throws -> RpcMessage {
+    func callResolve(_ id: String, _ target: EvalTarget) async throws -> RpcMessage {
         guard case .object(let params) = GeneratedWireCodec.encodeIosEvalResolveParams(IosEvalResolveParams(target: target)) else {
             throw ProtocolDecodeError("Expected object")
         }
         try client.send(.request(RpcRequest(id: id, method: ProtocolMethods.runtimeResolve, params: params, timeoutMs: nil)))
-        return try client.readMessage()
+        return try await client.readMessage()
     }
 
-    guard case .successResponse(let unboundResp) = try callResolve("r1", .unbound(EvalUnbound())) else {
+    guard case .successResponse(let unboundResp) = try await callResolve("r1", .unbound(EvalUnbound())) else {
         Issue.record("Expected unbound resolve success")
         return
     }
@@ -445,12 +445,12 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     #expect(unbound.pinId == nil && unbound.address == nil)
 
     try client.send(.request(RpcRequest(id: "t1", method: ProtocolMethods.uiGetTree, params: [:], timeoutMs: nil)))
-    guard case .successResponse = try client.readMessage() else {
+    guard case .successResponse = try await client.readMessage() else {
         Issue.record("Expected initial tree")
         return
     }
 
-    guard case .successResponse(let viewResp) = try callResolve("r2", .node(EvalNode(localId: 1))) else {
+    guard case .successResponse(let viewResp) = try await callResolve("r2", .node(EvalNode(localId: 1))) else {
         Issue.record("Expected view node resolve success")
         return
     }
@@ -464,7 +464,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         throw ProtocolDecodeError("Expected object")
     }
     try client.send(.request(RpcRequest(id: "rel0", method: ProtocolMethods.runtimeRelease, params: emptyReleaseParams, timeoutMs: nil)))
-    guard case .errorResponse(let emptyReleaseErr) = try client.readMessage() else {
+    guard case .errorResponse(let emptyReleaseErr) = try await client.readMessage() else {
         Issue.record("Expected invalidArgs for empty pinId")
         return
     }
@@ -474,20 +474,20 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         throw ProtocolDecodeError("Expected object")
     }
     try client.send(.request(RpcRequest(id: "rel1", method: ProtocolMethods.runtimeRelease, params: releaseParams, timeoutMs: nil)))
-    guard case .successResponse(let relResp) = try client.readMessage() else {
+    guard case .successResponse(let relResp) = try await client.readMessage() else {
         Issue.record("Expected release success")
         return
     }
     let released = try GeneratedWireCodec.decodeEvalReleaseResult(relResp.result)
     #expect(released.released)
 
-    guard case .errorResponse(let virtErr) = try callResolve("r3", .node(EvalNode(localId: 2))) else {
+    guard case .errorResponse(let virtErr) = try await callResolve("r3", .node(EvalNode(localId: 2))) else {
         Issue.record("Expected virtual node UNSUPPORTED")
         return
     }
     #expect(virtErr.error.code == .unsupported)
 
-    guard case .successResponse(let childResp) = try callResolve("r4", .node(EvalNode(localId: 3))) else {
+    guard case .successResponse(let childResp) = try await callResolve("r4", .node(EvalNode(localId: 3))) else {
         Issue.record("Expected adapter child resolve success")
         return
     }
@@ -497,7 +497,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     let liveChildId = ObjectIdentifier(liveChild)
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: childAddr)) == liveChildId)
 
-    guard case .successResponse(let grandChildResp) = try callResolve("r4b", .node(EvalNode(localId: 4))) else {
+    guard case .successResponse(let grandChildResp) = try await callResolve("r4b", .node(EvalNode(localId: 4))) else {
         Issue.record("Expected nested adapter grandchild resolve success")
         return
     }
@@ -507,7 +507,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: grandChildAddr)) == liveGrandChildId)
 
     await MainActor.run { fixture.parentHandleAlive = false }
-    guard case .errorResponse(let detachedParentErr) = try callResolve("r4c", .node(EvalNode(localId: 4))) else {
+    guard case .errorResponse(let detachedParentErr) = try await callResolve("r4c", .node(EvalNode(localId: 4))) else {
         Issue.record("Expected detached intermediate parent to invalidate nested grandchild")
         return
     }
@@ -517,7 +517,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         fixture.parentHandleAlive = true
         fixture.adapterMounted = false
     }
-    guard case .errorResponse(let unmountedErr) = try callResolve("r5", .node(EvalNode(localId: 3))) else {
+    guard case .errorResponse(let unmountedErr) = try await callResolve("r5", .node(EvalNode(localId: 3))) else {
         Issue.record("Expected removed adapter child NOT_HITTABLE")
         return
     }
@@ -533,7 +533,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         Issue.record("Expected minted object handle")
         return
     }
-    guard case .successResponse(let objResp) = try callResolve("r6", .object(EvalObject(handle: mintedHandle))) else {
+    guard case .successResponse(let objResp) = try await callResolve("r6", .object(EvalObject(handle: mintedHandle))) else {
         Issue.record("Expected object handle resolve success")
         return
     }
@@ -541,7 +541,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     let objAddr = try parseAddress(resolvedObj.address)
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: objAddr)) == liveChildId)
 
-    guard case .errorResponse(let staleObjErr) = try callResolve(
+    guard case .errorResponse(let staleObjErr) = try await callResolve(
         "r7", .object(EvalObject(handle: "obj_00000000000000000000000000000000"))
     ) else {
         Issue.record("Expected unknown handle STALE_REF")

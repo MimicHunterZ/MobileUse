@@ -647,13 +647,22 @@ function setupIosHarness(options?: {
 
 describe("executeEval on iOS via lldb-dap", () => {
   it("runs 3-phase resolve/evaluate/readMemory/release, selects named main/worker threads and host frames, and suspends heartbeats", async () => {
-    const harness = setupIosHarness({ heartbeatMs: 40 });
+    let freezeOnAttach = false;
+    const harness = setupIosHarness({
+      heartbeatMs: 80,
+      onResolve: () => {
+        if (freezeOnAttach) harness.state.freezePings = true;
+      },
+      onRelease: () => {
+        harness.state.freezePings = false;
+      },
+    });
     const dap = createDapAdapterScript(harness.dir);
     onTestFinished(() => harness.cleanup());
 
-    // Freeze pong responses during attach (> 2x 40ms heartbeat timeout) to verify heartbeat suspension.
+    // Freeze pong responses only while debugger is attached (> 2x 80ms heartbeat timeout) to verify heartbeat suspension.
     dap.setMode("slow");
-    harness.state.freezePings = true;
+    freezeOnAttach = true;
     const handle = "obj_0123456789abcdef0123456789abcdef";
     const mainRes = await executeEval(
       harness.locks,
@@ -672,6 +681,7 @@ describe("executeEval on iOS via lldb-dap", () => {
       new AbortController().signal,
       { lldbDapPath: dap.scriptPath },
     );
+    freezeOnAttach = false;
     harness.state.freezePings = false;
 
     expect(harness.daemonRpc.isClosed).toBe(false);
@@ -723,7 +733,7 @@ describe("executeEval on iOS via lldb-dap", () => {
     expect(dap.readLog().find((e) => e.command === "evaluate")?.arguments.frameId).toBe(91);
 
     // Verify heartbeat was restored after detach and connection stays healthy when answering pings.
-    await sleep(120);
+    await sleep(200);
     expect(harness.daemonRpc.isClosed).toBe(false);
   });
 
