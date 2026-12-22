@@ -25,6 +25,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
@@ -80,7 +81,7 @@ jobs:
   ios-input:
     name: iOS Simulator / installed npm packages
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
     steps:
@@ -94,6 +95,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
@@ -113,7 +115,7 @@ jobs:
             local udid="$1"
             local reset_service="${2:-false}"
             for attempt in 1 2 3; do
-              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=True)' "$udid"; then
+              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=90, check=True)' "$udid"; then
                 return 0
               fi
               echo "Simulator $udid boot attempt $attempt failed or timed out; resetting..." >&2
@@ -167,7 +169,7 @@ jobs:
           boot_device() {
             local id="$1"
             for attempt in 1 2 3; do
-              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=True)' "$id"; then
+              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=90, check=True)' "$id"; then
                 return 0
               fi
               echo "Simulator $id boot attempt $attempt failed or timed out; resetting..." >&2

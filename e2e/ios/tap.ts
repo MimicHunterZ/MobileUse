@@ -287,6 +287,20 @@ async function rotate(muse: Muse, helperPath: string, host: Host, other: Host, f
     child.stdin.end();
   }
 }
+async function reboot(device: string) {
+  for (let attempt = 1; ; attempt++) {
+    const booted = spawnSync("xcrun", ["simctl", "bootstatus", device, "-b"], {
+      timeout: 90_000,
+      encoding: "utf8",
+    });
+    if (!booted.error && booted.status === 0) return;
+    if (attempt >= 3) {
+      throw booted.error ?? new Error(`simctl bootstatus failed: ${booted.stderr}`);
+    }
+    spawnSync("xcrun", ["simctl", "shutdown", device], { encoding: "utf8" });
+    await sleep(5000);
+  }
+}
 export async function tap(command: string[], helper: string) {
   const muse = createMuse({ command }),
     active = new Map<string, string>();
@@ -309,7 +323,7 @@ export async function tap(command: string[], helper: string) {
         assert(!muse("devices").devices.some((d: Json) => d.id === device));
         reject(muse, 8, "DISCONNECTED", "tap", "300,570", ...target.slice(0, 2));
       } finally {
-        sim("bootstatus", device, "-b");
+        await reboot(device);
       }
       await start();
       const rotation = check(null, 0).screen.rotation;
