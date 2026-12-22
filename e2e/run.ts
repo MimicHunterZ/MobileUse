@@ -135,20 +135,21 @@ async function main() {
     selected.length && selected.every((name) => allSuites.includes(name)),
     `Available suites: ${allSuites.join(", ")}`,
   );
-  const needsPair = selected.some((name) => special.includes(name));
+  const acceptsPair = selected.some((name) => special.includes(name));
+  const requiresPair = selected.some((name) => name === "multi" || name === "isolation");
   const isolation = selected.includes("isolation");
   assert(
-    !values["second-device"] || needsPair,
+    !values["second-device"] || acceptsPair,
     "--second-device requires multi, package or isolation",
   );
   assert(!values["android-device"] || isolation, "--android-device requires isolation");
-  const second = needsPair
+  const second = acceptsPair
     ? (values["second-device"] ?? process.env.MUSE_E2E_SECOND_DEVICE)
     : undefined;
   const android = isolation
     ? (values["android-device"] ?? process.env.MUSE_E2E_ANDROID_DEVICE)
     : undefined;
-  if (needsPair) assert(second, "Specify --second-device UDID");
+  if (requiresPair) assert(second, "Specify --second-device UDID");
   if (isolation) assert(android, "Specify --android-device SERIAL for isolation");
   const offline = selected.every((name) => name === "release" || name === "locate-apk");
   const online = offline ? [] : devices(platform);

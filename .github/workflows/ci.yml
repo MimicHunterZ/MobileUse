@@ -113,7 +113,6 @@ jobs:
           }
           boot_device() {
             local udid="$1"
-            local reset_service="${2:-false}"
             for attempt in 1 2 3; do
               if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=True)' "$udid"; then
                 return 0
@@ -121,19 +120,20 @@ jobs:
               echo "Simulator $udid boot attempt $attempt failed or timed out; resetting..." >&2
               xcrun simctl shutdown "$udid" || true
               xcrun simctl erase "$udid" || true
-              if [ "$reset_service" = "true" ]; then
-                killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
-              fi
+              killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
               sleep 5
             done
             return 1
           }
           older=$(device_id 18-5 "iPhone 16 Pro")
           newer=$(device_id 26-0 "iPhone 17 Pro")
-          # Boot the heavier iOS 26.0 runtime first while full runner memory is available.
-          boot_device "$newer" true
-          boot_device "$older" false
-          pnpm e2e ios --suite package --device "$older" --second-device "$newer"
+          # Run one simulator at a time so macos-15 never runs two booted simulators concurrently.
+          boot_device "$older"
+          pnpm e2e ios --suite package --device "$older"
+          xcrun simctl shutdown "$older" || true
+          boot_device "$newer"
+          pnpm e2e ios --suite package --device "$newer"
+          xcrun simctl shutdown "$newer" || true
 
   ios-locate:
     name: iOS Simulator / locate (${{ matrix.label }})
