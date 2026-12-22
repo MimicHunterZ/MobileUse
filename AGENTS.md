@@ -22,10 +22,10 @@
 | 搜索和引用输入使用本次查询的完整像素树，按编号定位前核对会话归属 | `RefSpace.freeze`、`requireRef`、`FrozenTree`、`GlobalRef`（`pnpm run typecheck`） |
 | 采集文件名沿用请求 UUID，全局响应写出后推进差异基线 | `SnapshotStore.refresh`、`RpcConnection.startRequest`、`discovery-refs-find.test.ts`（`pnpm run check`） |
 | Android / Kotlin SDK 编译与单测 | `(cd sdk/android && ./gradlew :mobileuse-protocol:test testDebugUnitTest)` |
-| iOS / Swift SDK 编译与单测 | `swift test` |
+| iOS / Swift SDK 编译与单测、Flutter Eval 编译边界 | `swift test && python3 scripts/protocol-compile-probes/check.py swift` |
 | Flutter Android 桥接编译与单测 | `bash scripts/check-flutter-bridge.sh android`（从 Flutter SDK 读取 `flutterEngineVersion`） |
 | Flutter iOS 单模块编译检查 | `flutter precache --ios && bash scripts/check-flutter-bridge.sh ios` |
-| Flutter Dart 分析与测试 | `(cd sdk/flutter/mobileuse_flutter && dart analyze --fatal-infos && flutter test)` |
+| Flutter Dart 包分析、单测、协议编译边界 | `(cd sdk/flutter/mobileuse_flutter && dart analyze --fatal-infos && flutter test) && python3 scripts/protocol-compile-probes/check.py dart` |
 
 ## 发布前约定
 

@@ -9,6 +9,7 @@ case "${1:-}" in
     test -n "$engine"
     cd sdk/android
     ./gradlew -PflutterEngineVersion="$engine" :mobileuse-flutter:testDebugUnitTest :mobileuse-flutter:assembleDebug
+    FLUTTER_ENGINE_VERSION="$engine" python3 ../../scripts/protocol-compile-probes/check.py kotlin
     ;;
   ios)
     sources=sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources

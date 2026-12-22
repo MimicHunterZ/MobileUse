@@ -11,6 +11,11 @@ android {
         "../../flutter/mobileuse_flutter/android/src/debug/kotlin",
     )
 
+    // Compile-only probes exercise the same visibility as a bridge caller.
+    providers.gradleProperty("protocolProbeDir").orNull?.let { probe ->
+        sourceSets.getByName("test").java.srcDir(probe)
+    }
+
     defaultConfig {
         minSdk = 24
     }

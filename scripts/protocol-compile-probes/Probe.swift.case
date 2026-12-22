@@ -1,0 +1,9 @@
+import MobileUseProtocol
+
+@MainActor func probe(_ channel: FlutterEvalChannel) async throws {
+    let _: EvalReleaseResult = try await channel.send(.release(.init(pinId: "pin")))
+    let _: EvalReleaseResult = try await channel.send("{}") // error: cannot convert value of type 'String' to expected argument type 'FlutterEvalCall
+    _ = FlutterEvalCall<EvalReleaseResult>(method: "evalRelease", payload: "{}", decode: { _ in .init(released: true) }) // error: initializer is inaccessible due to 'private' protection level
+    let _: EvalReleaseResult = try await channel.send(.release("{}")) // error: cannot convert value of type 'String' to expected argument type 'EvalReleaseParams'
+    channel.invoke("evalRelease", "{}") { _ in } // error: 'invoke' is inaccessible due to 'private' protection level
+}

@@ -1,0 +1,11 @@
+import 'package:mobileuse_flutter/src/generated_protocol.dart';
+
+Future<String> raw(EvalReleaseParams params) async => '{}';
+
+void probe(Future<FlutterSnapshot> Function(bool, bool) capture) {
+  FlutterEvalBridgeRuntime(writeValue: (out, _) => out.writeString('value'), consumePin: (_) {}).encode(null);
+  bindSnapshotChannel(capture, evalRelease: (params) async => EvalReleaseResult(released: params.pinId.isNotEmpty));
+  bindSnapshotChannel(capture, evalRelease: raw); // error: ARGUMENT_TYPE_NOT_ASSIGNABLE
+  EvalDataWriter._(); // error: NEW_WITH_UNDEFINED_CONSTRUCTOR
+  EvalDataWriter(); // error: NEW_WITH_UNDEFINED_CONSTRUCTOR_DEFAULT
+}

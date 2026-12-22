@@ -1,0 +1,12 @@
+package io.github.mimichunterz.mobileuse.flutter
+
+import io.flutter.plugin.common.MethodChannel
+import io.github.mimichunterz.mobileuse.protocol.EvalReleaseParams
+
+internal fun probe(channel: FlutterEvalChannel, reply: MethodChannel.Result) {
+    channel.invoke(FlutterEvalCall.release(EvalReleaseParams("pin")), reply)
+    channel.invoke("evalRelease", "{}", reply) // error: Argument type mismatch:.*String.*FlutterEvalCall
+    channel.invoke(FlutterEvalCall("evalRelease", "{}") { true }, reply) // error: Cannot access.*constructor.*private
+    FlutterEvalCall.release("{}") // error: Argument type mismatch:.*String.*EvalReleaseParams
+    FlutterJsonCodec.parse("{}") // error: Cannot access.*FlutterJsonCodec.*private
+}

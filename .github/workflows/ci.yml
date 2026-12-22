@@ -70,6 +70,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and test SwiftPM targets
         run: swift test
+      - name: Check Swift protocol compile-time boundaries
+        run: python3 scripts/protocol-compile-probes/check.py swift
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.47.6"
@@ -202,5 +204,7 @@ jobs:
       - name: Analyze and test Flutter Dart package
         working-directory: sdk/flutter/mobileuse_flutter
         run: flutter pub get && dart analyze --fatal-infos && flutter test
-      - name: Test and compile Android Flutter bridge
+      - name: Check Dart protocol compile-time boundaries
+        run: python3 scripts/protocol-compile-probes/check.py dart
+      - name: Test and compile Android Flutter bridge and check Kotlin protocol boundaries
         run: bash scripts/check-flutter-bridge.sh android
