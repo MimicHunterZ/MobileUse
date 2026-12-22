@@ -169,20 +169,42 @@ export async function waitApp(
   foreground = true,
 ) {
   for (const deadline = Date.now() + 30000; ; ) {
-    const apps = muse("apps", "-d", device).apps.filter(
-      (a: { appId: string }) => a.appId === bundle,
-    );
-    if (pid === null && !apps.length) return;
-    if (pid !== null && apps.length) {
-      assert.equal(apps.length, 1);
-      const app = apps[0];
-      assert.equal(app.pid, pid);
-      assert.equal(app.deviceId, device);
-      assert.equal(app.platform, "ios");
-      assert.equal(app.target, `${device}/${bundle}`);
-      if (app.foreground === foreground) return app;
+    const result = muse.raw("apps", "-d", device);
+    let apps: {
+      appId: string;
+      pid: number;
+      deviceId: string;
+      platform: string;
+      target: string;
+      foreground: boolean;
+    }[] = [];
+    if (result.code === 0) {
+      const body = JSON.parse(result.stdout);
+      assert.equal(body.ok, true, result.stdout);
+      apps = body.data.apps.filter((a: { appId: string }) => a.appId === bundle);
+      if (pid === null && !apps.length) return;
+      if (pid !== null && apps.length) {
+        assert.equal(apps.length, 1);
+        const [app] = apps;
+        assert(app);
+        assert.equal(app.pid, pid);
+        assert.equal(app.deviceId, device);
+        assert.equal(app.platform, "ios");
+        assert.equal(app.target, `${device}/${bundle}`);
+        if (app.foreground === foreground) return app;
+      }
+    } else {
+      const body = result.code === 7 ? JSON.parse(result.stdout) : null;
+      if (body?.error?.code !== "TIMEOUT") {
+        throw new Error(
+          `muse apps -d ${device} exited ${result.code}, expected 0\n${result.stderr}\n${result.stdout}`,
+        );
+      }
     }
-    assert(Date.now() < deadline, JSON.stringify({ device, bundle, pid, foreground, apps }));
+    assert(
+      Date.now() < deadline,
+      JSON.stringify({ device, bundle, pid, foreground, apps, code: result.code }),
+    );
     await sleep(250);
   }
 }
