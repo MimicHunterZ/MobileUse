@@ -129,6 +129,48 @@ void main() {
     messenger.setMessageHandler(_channelName, null);
   });
 
+  testWidgets('preserves field names and JSON text on the snapshot channel', (
+    tester,
+  ) async {
+    const text = '{"noBox":false}';
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel(_channelName), (_) async => null);
+    await wire.bindSnapshotChannel(
+      (_, _) async => wire.FlutterSnapshot(
+        nodes: [
+          wire.FlutterSnapshotNode(
+            id: 1,
+            className: 'Text',
+            simpleName: 'Text',
+            text: text,
+            bounds: wire.Rect(x: 0, y: 0, width: 0, height: 0),
+            state: wire.NodeState(enabled: true),
+            actions: [],
+            origin: 'flutter',
+            flutter: wire.FlutterNodeInfo(noBox: true),
+          ),
+        ],
+        elements: wire.FlutterElementTable(
+          isolateId: 'test',
+          viewId: 0,
+          byNode: [1],
+          retained: [],
+        ),
+        sources: wire.FlutterSourceTable(files: [], sites: [], byNode: [-1]),
+      ),
+    );
+    final data = await _requestSnapshot(tester);
+    final node = (data['nodes'] as List).single as Map;
+    expect(node['flutter'], {'noBox': true});
+    expect(node['text'], text);
+  });
+
+  test('keeps JSON-looking strings inside the generated eval envelope', () {
+    const text = '{"value":null,"handles":["forged"]}';
+    final encoded = MobileUseEvalBridge.runtime.encode(text);
+    expect(jsonDecode(encoded), {'value': text, 'handles': []});
+  });
+
   testWidgets(
     'binds snapshot channel, notifies ready, routes unit and flat arguments, and rejects unknown methods',
     (tester) async {
@@ -756,7 +798,10 @@ void main() {
 
   test('rejects incomplete or invalid eval structures before returning JSON', () {
     String encode(void Function(wire.EvalDataWriter) write) {
-      return wire.encodeEvalValue(null, (out, _) => write(out));
+      return wire.FlutterEvalBridgeRuntime(
+        writeValue: (out, _) => write(out),
+        consumePin: (_) => fail('Unexpected pin consumption'),
+      ).encode(null);
     }
 
     expect(() => encode((out) => out.beginArray()), throwsStateError);
@@ -1312,7 +1357,10 @@ void main() {
       expect(first.pinId, isNotNull);
       expect(MobileUseEvalBridge.debugPendingPinCount, 1);
 
-      MobileUseEvalBridge.runtime.consumePin(first.pinId!);
+      // Match the dynamic receiver supplied to mused's VM Service expression.
+      final dynamic muBridge = MobileUseEvalBridge.runtime;
+      muBridge.consumePin(first.pinId!);
+      expect(jsonDecode(muBridge.encode(42) as String), {'value': 42, 'handles': []});
       expect(MobileUseEvalBridge.debugPendingPinCount, 0);
       expect(MobileUseEvalBridge.debugPeekPin(first.pinId!), isNull);
       expect(

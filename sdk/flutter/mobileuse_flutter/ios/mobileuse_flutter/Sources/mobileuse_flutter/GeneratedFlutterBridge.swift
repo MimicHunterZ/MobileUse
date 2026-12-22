@@ -254,24 +254,27 @@ internal struct FlutterSnapshotPayload: Sendable {
     }
 }
 
-internal enum FlutterEvalPayload {
-    internal static let evalRelease = "evalRelease"
-    internal static let evalResolve = "evalResolve"
+internal struct FlutterEvalCall<Result> {
+    let method: String
+    let payload: String
+    let decode: (String) throws -> Result
 
-    internal static func encodeReleaseParams(_ value: EvalReleaseParams) -> String {
-        encodeEvalReleaseParams(value)
+    private init(method: String, payload: String, decode: @escaping (String) throws -> Result) {
+        self.method = method
+        self.payload = payload
+        self.decode = decode
     }
 
-    internal static func decodeReleaseResult(_ json: String) throws -> EvalReleaseResult {
-        try decodeEvalReleaseResult(try FlutterJsonCodec.parse(json))
+    static func release(_ value: EvalReleaseParams) -> Self where Result == EvalReleaseResult {
+        Self(method: "evalRelease", payload: encodeEvalReleaseParams(value)) { json in
+            try FlutterEvalDecoder.decodeEvalReleaseResult(try FlutterJsonCodec.parse(json))
+        }
     }
 
-    internal static func encodeResolveParams(_ value: FlutterEvalResolveParams) -> String {
-        encodeFlutterEvalResolveParams(value)
-    }
-
-    internal static func decodeResolveResult(_ json: String) throws -> FlutterEvalResolveResult {
-        try decodeFlutterEvalResolveResult(try FlutterJsonCodec.parse(json))
+    static func resolve(_ value: FlutterEvalResolveParams) -> Self where Result == FlutterEvalResolveResult {
+        Self(method: "evalResolve", payload: encodeFlutterEvalResolveParams(value)) { json in
+            try FlutterEvalDecoder.decodeFlutterEvalResolveResult(try FlutterJsonCodec.parse(json))
+        }
     }
 
     private static func encodeEvalUnbound(_ _: EvalUnbound) -> String {
@@ -318,9 +321,12 @@ internal enum FlutterEvalPayload {
         if let fieldValue = value.pinTtlMs { parts.append("\"pinTtlMs\":" + String(fieldValue)) }
         return "{" + parts.joined(separator: ",") + "}"
     }
+}
+
+private enum FlutterEvalDecoder {
 
     private static let keysEvalReleaseResult: Set<String> = ["released"]
-    private static func decodeEvalReleaseResult(_ value: FlutterJsonValue) throws -> EvalReleaseResult {
+    fileprivate static func decodeEvalReleaseResult(_ value: FlutterJsonValue) throws -> EvalReleaseResult {
         let obj = try FlutterJsonCodec.asObject(value, "EvalReleaseResult")
         guard keysEvalReleaseResult.isSuperset(of: obj.keys) else {
             throw FlutterDecodeError("Unexpected field in EvalReleaseResult")
@@ -331,7 +337,7 @@ internal enum FlutterEvalPayload {
     }
 
     private static let keysFlutterEvalResolveResult: Set<String> = ["vmServiceUri", "isolateId", "pinId"]
-    private static func decodeFlutterEvalResolveResult(_ value: FlutterJsonValue) throws -> FlutterEvalResolveResult {
+    fileprivate static func decodeFlutterEvalResolveResult(_ value: FlutterJsonValue) throws -> FlutterEvalResolveResult {
         let obj = try FlutterJsonCodec.asObject(value, "FlutterEvalResolveResult")
         guard keysFlutterEvalResolveResult.isSuperset(of: obj.keys) else {
             throw FlutterDecodeError("Unexpected field in FlutterEvalResolveResult")

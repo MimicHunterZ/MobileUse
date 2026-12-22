@@ -7,6 +7,7 @@ import type {
   PlanType,
   ProtocolConstants,
 } from "./plan.ts";
+import { dartTemplates } from "./templates.ts";
 
 function toDartEnumCase(value: string): string {
   if (/^[a-z][A-Za-z0-9]*$/.test(value)) return value;
@@ -118,75 +119,7 @@ function emitDartEvalStreamWriters(
   handleDef: ObjectPlan | undefined,
   summaryDef: ObjectPlan | undefined,
 ): string[] {
-  const lines = [
-    "",
-    `String encode${evalData.ownerType}(Object? value, void Function(EvalDataWriter, Object?) writeValue) {`,
-    "  final writer = EvalDataWriter._();",
-    "  writeValue(writer, value);",
-    "  return writer._finish();",
-    "}",
-    "",
-    "enum _Scope { root, done, emptyArray, array, emptyObject, object, afterKey }",
-    "",
-    "final class EvalDataWriter {",
-    "  EvalDataWriter._();",
-    "",
-    `  final _out = StringBuffer('{"${evalData.valueField}":');`,
-    "  final _handles = <String>{};",
-    "  final _scopes = <_Scope>[_Scope.root];",
-    "",
-    "  void _beforeValue() {",
-    "    switch (_scopes.last) {",
-    "      case _Scope.root: _scopes.last = _Scope.done;",
-    "      case _Scope.emptyArray: _scopes.last = _Scope.array;",
-    "      case _Scope.array: _out.write(',');",
-    "      case _Scope.afterKey: _scopes.last = _Scope.object;",
-    "      default: throw StateError('Unexpected eval value');",
-    "    }",
-    "  }",
-    "",
-    "  void _write(Object? value) {",
-    "    _beforeValue();",
-    "    _out.write(jsonEncode(value));",
-    "  }",
-    "",
-    "  void writeNull() => _write(null);",
-    "  void writeBool(bool value) => _write(value);",
-    "  void writeNumber(num value) => _write(value);",
-    "  void writeString(String value) => _write(value);",
-    "",
-    "  void beginArray() {",
-    "    _beforeValue();",
-    "    _out.write('[');",
-    "    _scopes.add(_Scope.emptyArray);",
-    "  }",
-    "",
-    "  void beginObject() {",
-    "    _beforeValue();",
-    "    _out.write('{');",
-    "    _scopes.add(_Scope.emptyObject);",
-    "  }",
-    "",
-    "  void writeKey(String key) {",
-    "    if (_scopes.last == _Scope.object) {",
-    "      _out.write(',');",
-    "    } else if (_scopes.last != _Scope.emptyObject) {",
-    "      throw StateError('Unexpected eval key');",
-    "    }",
-    "    _out.write(jsonEncode(key));",
-    "    _out.write(':');",
-    "    _scopes.last = _Scope.afterKey;",
-    "  }",
-    "",
-    "  void endContainer() {",
-    "    _out.write(switch (_scopes.last) {",
-    "      _Scope.emptyArray || _Scope.array => ']',",
-    "      _Scope.emptyObject || _Scope.object => '}',",
-    "      _ => throw StateError('Unexpected end of eval container'),",
-    "    });",
-    "    _scopes.removeLast();",
-    "  }",
-  ];
+  const lines: string[] = [];
   for (const def of [handleDef, summaryDef]) {
     if (!def) continue;
     const params = def.nonLiteralFields.map((f) => `required ${dartType(f.type)} ${f.name}`);
@@ -201,18 +134,11 @@ function emitDartEvalStreamWriters(
     if (def === handleDef) lines.push("    _handles.add(handle);");
     lines.push("  }");
   }
-  lines.push(
-    "",
-    "  String _finish() {",
-    "    if (_scopes.last != _Scope.done) throw StateError('Incomplete eval value');",
-    `    _out.write(',"${evalData.handlesField}":');`,
-    "    _out.write(jsonEncode(_handles.toList(growable: false)));",
-    "    _out.write('}');",
-    "    return _out.toString();",
-    "  }",
-    "}",
-  );
-  return lines;
+  return dartTemplates.evalRuntime({
+    "value buffer": [`  final _out = StringBuffer('{"${evalData.valueField}":');`],
+    "value writers": lines,
+    "handles key": [`    _out.write(',"${evalData.handlesField}":');`],
+  });
 }
 
 export function emitDart(
@@ -299,32 +225,11 @@ export function emitDart(
   }
 
   if (evalData) {
-    lines.push(...emitDartEvalStreamWriters(evalData, evalHandleDef, evalSummaryDef));
+    lines.push("", ...emitDartEvalStreamWriters(evalData, evalHandleDef, evalSummaryDef));
   }
 
   if (flutterEval) {
-    lines.push(
-      "",
-      "Map<String, Object?> _asMap(Object? value, String label) {",
-      "  if (value is Map<String, Object?>) return value;",
-      "  throw FormatException('Expected object for $label');",
-      "}",
-      "",
-      "Object? _require(Map<String, Object?> map, String key, String owner) {",
-      "  if (!map.containsKey(key)) throw FormatException('Missing $key in $owner');",
-      "  return map[key];",
-      "}",
-      "",
-      "String _asString(Object? value, String label) {",
-      "  if (value is String) return value;",
-      "  throw FormatException('Expected string for $label');",
-      "}",
-      "",
-      "int _asInt(Object? value, String label) {",
-      "  if (value is int) return value;",
-      "  throw FormatException('Expected int for $label');",
-      "}",
-    );
+    lines.push("", ...dartTemplates.decodeHelpers);
     for (const def of flutterEval.paramsTypes) {
       lines.push("", ...emitDartDecoder(def));
     }

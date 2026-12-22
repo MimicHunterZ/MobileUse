@@ -43,7 +43,7 @@ internal fun sendTreeRequest(
 
 internal interface FlutterEvalChannel {
     val ready: Boolean
-    fun invoke(method: String, arguments: Any?, result: MethodChannel.Result)
+    fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result)
 }
 
 internal fun mapFlutterChannelError(code: String, message: String?): MobileUseException {
@@ -60,11 +60,24 @@ internal fun mapFlutterChannelError(code: String, message: String?): MobileUseEx
 internal fun evalNotStarted(code: ErrorCode, message: String): MobileUseException =
     MobileUseException(code, message, EvalErrorData(execution = EvalExecution.NOT_STARTED))
 
-internal suspend fun invokeEvalMethod(
-    channel: FlutterEvalChannel,
-    method: String,
-    payload: String,
-): String {
+internal class FlutterEvalClient(
+    private val runOnMain: suspend (suspend () -> String) -> String,
+) {
+    suspend fun <T> send(call: FlutterEvalCall<T>, resolveChannel: () -> FlutterEvalChannel?): T {
+        val response = runOnMain {
+            val channel = resolveChannel()
+                ?: throw evalNotStarted(ErrorCode.STALE_REF, "Flutter host or engine is no longer current")
+            invokeEvalMethod(channel, call)
+        }
+        return try {
+            call.decode(response)
+        } catch (e: FlutterDecodeException) {
+            throw evalNotStarted(ErrorCode.PROTOCOL_MISMATCH, e.message ?: "Invalid Flutter ${call.method} response")
+        }
+    }
+}
+
+private suspend fun invokeEvalMethod(channel: FlutterEvalChannel, call: FlutterEvalCall<*>): String {
     if (!channel.ready) {
         throw evalNotStarted(ErrorCode.NOT_FOUND, "Flutter bridge channel is not ready yet")
     }
@@ -76,7 +89,7 @@ internal suspend fun invokeEvalMethod(
                     cont.resume(result)
                 } else {
                     cont.resumeWithException(
-                        evalNotStarted(ErrorCode.PROTOCOL_MISMATCH, "Invalid Flutter $method payload"),
+                        evalNotStarted(ErrorCode.PROTOCOL_MISMATCH, "Invalid Flutter ${call.method} payload"),
                     )
                 }
             }
@@ -89,11 +102,11 @@ internal suspend fun invokeEvalMethod(
             override fun notImplemented() {
                 if (!cont.isActive) return
                 cont.resumeWithException(
-                    evalNotStarted(ErrorCode.UNSUPPORTED, "Flutter $method channel is unavailable"),
+                    evalNotStarted(ErrorCode.UNSUPPORTED, "Flutter ${call.method} channel is unavailable"),
                 )
             }
         }
-        channel.invoke(method, payload, callback)
+        channel.invoke(call, callback)
     }
 }
 

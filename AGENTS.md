@@ -8,7 +8,7 @@
 |---|---|
 | 先改 `protocol/schema/` 再生成三端，禁手拼 JSON 或硬编码 RPC 名 | `pnpm run codegen:check` 检查生成物同步和 RPC 方法名，`pnpm run codegen` 同步生成物。JSON 写入边界由生成接口、编译和协议契约测试检查 |
 | SDK 协议模型（`protocol`）与传输编解码（`transport`）物理分层，编解码与 RPC 分发收口为 `transport` 内部实现；宿主 `ext` 经 `HostExtensions` 传递，原生求值返回经 `EvalData` 表达，Dart 求值经生成的 `EvalDataWriter` 写入（[ADR 0020](docs/adr/0020-protocol-module-boundaries.md)） | 三端多模块编译器可见性、`pnpm run check:layers`、`pnpm run codegen:check` |
-| Kotlin 与 Swift 生成器只从 `plan.ts` 导入类型，共享决策由 `buildGenerationPlan` 负责 | `pnpm run check:layers`、`check-layers.test.ts` |
+| Kotlin、Swift、Dart 生成器只引用同语言渲染模块、本语言模板和 `plan.ts` 的类型，共享决策由 `buildGenerationPlan` 负责 | `pnpm run check:layers`、`check-layers.test.ts` |
 | TS / Gradle / SwiftPM 仅沿声明依赖的公开入口引用 | `pnpm run check:layers` |
 | 能力按通用语义推导，禁按类名分支（[ADR 0006](docs/adr/0006-control-capabilities.md)） | `pnpm run check:capabilities` |
 | TypeScript 检查、构建、类型与单测全量通过 | `pnpm run check` |

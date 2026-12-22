@@ -394,10 +394,20 @@ final class FlutterEvalResolveResult implements _WireValue {
   };
 }
 
-String encodeEvalValue(Object? value, void Function(EvalDataWriter, Object?) writeValue) {
-  final writer = EvalDataWriter._();
-  writeValue(writer, value);
-  return writer._finish();
+final class FlutterEvalBridgeRuntime {
+  FlutterEvalBridgeRuntime({
+    required void Function(EvalDataWriter, Object?) writeValue,
+    required this.consumePin,
+  }) : _writeValue = writeValue;
+
+  final void Function(EvalDataWriter, Object?) _writeValue;
+  final void Function(String) consumePin;
+
+  String encode(Object? value) {
+    final writer = EvalDataWriter._();
+    _writeValue(writer, value);
+    return writer._finish();
+  }
 }
 
 enum _Scope { root, done, emptyArray, array, emptyObject, object, afterKey }

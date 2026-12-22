@@ -114,12 +114,12 @@ Flutter Dart 求值以零依赖 SPI 挂接在原生核心 SDK 之上，由 `muse
 
 ### 进程内解析、4 变量钉住与统一编码
 
-复用现有通道 `io.github.mimichunterz.mobileuse/tree` 并经代码生成扩展 `evalResolve` 与 `evalRelease`：
+`evalResolve` 与 `evalRelease` 复用 `io.github.mimichunterz.mobileuse/tree` 通道。原生服务传入强类型参数，生成的调用对象绑定方法名、请求编码和结果解码。
 
 - **会话隔离**：原生 SDK 为每个连接分配会话编号，向 Dart 转发解析请求时附上该编号。Dart 发现编号变化后清除上一会话的对象表和待消费的 pin。会话编号与[节点引用的内外编号](live-node-queries.md)相互独立。
 - **节点与引擎校验**：原生 SDK 仅向求值插件提供按编号查询句柄的只读接口。两端 `NodeRegistry` 为 Flutter 虚拟节点保留轻量弱引用句柄（含引擎挂载标记与 Dart `elementId`）。解析 `@ref` 时先在原生主线程校验宿主挂载与引擎代次有效，再向所属引擎转发（Android 后台无需重采整树）；无绑定且存在多个活跃引擎时返回 `AMBIGUOUS` 并列出候选 Isolate。
 - **Dart 桥接（[eval_bridge.dart](../../sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart)）**：通过 `Service.getInfo()` 获取 `serverWebSocketUri`（为空时按需启用内建 Web 服务），显式预热 `MobileUseEvalBridge.runtime` 与 `_pendingPins` 静态字段避免 VM Service 读到 `@Sentinel`。节点目标校验 `element.mounted` 区分 `NOT_HITTABLE` 与 `STALE_REF`，将 `self`（`Element`）、`state`、`widget`、`renderObject` 存入 `_pendingPins[pinId]` 并挂短 TTL 定时器；对象句柄目标按当前 SDK 连接代次检索弱引用 `SessionObjects` 表。
-- **编码与消费**：进程内编码器以显式栈遍历任意深度结构，规则与 Android / iOS 对齐（超安全整数与非有限浮点转字符串、循环引用与非基本类型签发 `obj_<32hex>`）。正常路径在求值包装闭包入口第一时间调用 `muBridge.consumePin(pinId)` 释放钉住，免除成功路径的 `release` 往返；仅当未进入执行或结果未知时由 `mused` 的 `finally` 调 `runtime.flutterRelease`。
+- **编码与消费**：生成的 `muBridge.encode` 负责封装求值结果和句柄列表。Dart 遍历回调通过 `EvalDataWriter` 写入值，使用显式栈处理深层结构，规则与 Android / iOS 对齐（超安全整数与非有限浮点转字符串、循环引用与非基本类型签发 `obj_<32hex>`）。正常路径在求值包装闭包入口第一时间调用 `muBridge.consumePin(pinId)` 释放钉住，免除成功路径的 `release` 往返；仅当未进入执行或结果未知时由 `mused` 的 `finally` 调 `runtime.flutterRelease`。
 
 ### `mused` 短连接双模式执行
 

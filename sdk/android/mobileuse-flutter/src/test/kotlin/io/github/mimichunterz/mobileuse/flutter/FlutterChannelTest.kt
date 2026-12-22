@@ -229,6 +229,9 @@ class FlutterChannelTest {
         """.trimIndent()
         val rootJson = encodeJson(nodeMap(root)).dropLast(1) + ""","children":[$childJson]}"""
         val json = """{"nodes":[$rootJson],"sources":{"files":[],"sites":[],"byNode":[]},"elements":{"isolateId":"isolates/1","viewId":0,"byNode":[9,5],"retained":[]}}"""
+        assertFailsWith<FlutterDecodeException> {
+            decodeTree(json.replace("\"noBox\"", "\"no_box\"")) {}
+        }
         val snapshot = decodeTree(json) {}
         val expected = root.copy(
             children = listOf(
@@ -291,12 +294,12 @@ class FlutterChannelTest {
         val unbound = FlutterEvalResolveParams(target = EvalUnbound, session = 3)
         assertEquals(
             """{"target":{"kind":"unbound"},"session":3}""",
-            FlutterEvalPayload.encodeResolveParams(unbound),
+            FlutterEvalCall.resolve(unbound).payload,
         )
         val node = FlutterEvalResolveParams(target = EvalNode(localId = 7), session = 4, pinTtlMs = 35_000)
         assertEquals(
             """{"target":{"kind":"node","localId":7},"session":4,"pinTtlMs":35000}""",
-            FlutterEvalPayload.encodeResolveParams(node),
+            FlutterEvalCall.resolve(node).payload,
         )
         val obj = FlutterEvalResolveParams(
             target = EvalObject(handle = "obj_0123456789abcdef0123456789abcdef"),
@@ -304,26 +307,26 @@ class FlutterChannelTest {
         )
         assertEquals(
             """{"target":{"kind":"object","handle":"obj_0123456789abcdef0123456789abcdef"},"session":5}""",
-            FlutterEvalPayload.encodeResolveParams(obj),
+            FlutterEvalCall.resolve(obj).payload,
         )
         assertEquals(
             FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/a=/ws", isolateId = "isolates/1"),
-            FlutterEvalPayload.decodeResolveResult("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1"}"""),
+            FlutterEvalCall.resolve(unbound).decode("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1"}"""),
         )
         assertEquals(
             FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/a=/ws", isolateId = "isolates/1", pinId = "pin_1"),
-            FlutterEvalPayload.decodeResolveResult("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1","pinId":"pin_1"}"""),
+            FlutterEvalCall.resolve(unbound).decode("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1","pinId":"pin_1"}"""),
         )
         assertEquals(
             """{"pinId":"pin_1"}""",
-            FlutterEvalPayload.encodeReleaseParams(EvalReleaseParams(pinId = "pin_1")),
+            FlutterEvalCall.release(EvalReleaseParams(pinId = "pin_1")).payload,
         )
         assertEquals(
             EvalReleaseResult(released = true),
-            FlutterEvalPayload.decodeReleaseResult("""{"released":true}"""),
+            FlutterEvalCall.release(EvalReleaseParams(pinId = "pin_1")).decode("""{"released":true}"""),
         )
         assertFailsWith<FlutterDecodeException> {
-            FlutterEvalPayload.decodeResolveResult("""{"vmServiceUri":"ws://127.0.0.1:1/ws","isolateId":"isolates/1","extra":1}""")
+            FlutterEvalCall.resolve(unbound).decode("""{"vmServiceUri":"ws://127.0.0.1:1/ws","isolateId":"isolates/1","extra":1}""")
         }
     }
 
@@ -357,11 +360,12 @@ class FlutterChannelTest {
             val objects: Set<String> = emptySet(),
         ) : FlutterEvalChannel {
             val receivedPayloads = mutableListOf<Pair<String, String>>()
-            override fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
-                val payload = arguments as String
+            override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result) {
+                val method = call.method
+                val payload = call.payload
                 receivedPayloads.add(method to payload)
                 when (method) {
-                    FlutterEvalPayload.EVAL_RESOLVE -> {
+                    "evalResolve" -> {
                         if (payload.contains("\"kind\":\"object\"")) {
                             val hit = objects.any { payload.contains(it) }
                             if (!hit) {
@@ -375,7 +379,7 @@ class FlutterChannelTest {
                             result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"$isolateId"}""")
                         }
                     }
-                    FlutterEvalPayload.EVAL_RELEASE -> result.success("""{"released":true}""")
+                    "evalRelease" -> result.success("""{"released":true}""")
                     else -> result.notImplemented()
                 }
             }
@@ -428,7 +432,7 @@ class FlutterChannelTest {
         assertEquals("isolates/202", nodeResolved.isolateId)
         assertEquals("pin_node", nodeResolved.pinId)
         assertEquals(
-            FlutterEvalPayload.EVAL_RESOLVE to """{"target":{"kind":"node","localId":77},"session":99,"pinTtlMs":35000}""",
+            "evalResolve" to """{"target":{"kind":"node","localId":77},"session":99,"pinTtlMs":35000}""",
             engineB.receivedPayloads.last(),
         )
 
@@ -439,6 +443,10 @@ class FlutterChannelTest {
         )
         assertEquals("isolates/202", objResolved.isolateId)
         assertEquals("pin_obj", objResolved.pinId)
+
+        val released = service.flutterRelease(EvalReleaseParams(pinId = "pin_\\\"1"), { true })
+        assertTrue(released.released)
+        assertEquals("evalRelease" to """{"pinId":"pin_\\\"1"}""", engineA.receivedPayloads.last())
 
         val deadError = assertFailsWith<MobileUseException> {
             service.flutterResolve(FlutterEvalResolveParams(target = EvalNode(localId = deadId), session = 2), { true }, bindings::evalHandle)
@@ -463,7 +471,7 @@ class FlutterChannelTest {
     fun `sendEval maps decode failures to PROTOCOL_MISMATCH for resolve and release`() = runBlocking {
         val malformedChannel = object : FlutterEvalChannel {
             override val ready: Boolean = true
-            override fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
+            override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result) {
                 result.success("""{"unexpected":true}""")
             }
         }
@@ -506,10 +514,10 @@ class FlutterChannelTest {
 
         val channel = object : FlutterEvalChannel {
             override val ready: Boolean = true
-            override fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
+            override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result) {
                 invokedInsideMainDispatch = insideMainDispatch
-                assertEquals(FlutterEvalPayload.EVAL_RESOLVE, method)
-                assertEquals("""{"target":{"kind":"node","localId":42},"session":7}""", arguments)
+                assertEquals("evalResolve", call.method)
+                assertEquals("""{"target":{"kind":"node","localId":42},"session":7}""", call.payload)
                 result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1","pinId":"pin_single"}""")
             }
         }

@@ -1,9 +1,13 @@
 import { FLUTTER_CHANNEL_SCHEMAS } from "../schema/index.ts";
 import { emitDart } from "./emit-dart.ts";
-import { emitKotlinFlutterBridge, emitKotlinProtocol, emitKotlinTransport } from "./emit-kotlin.ts";
-import { emitSwiftFlutterBridge, emitSwiftProtocol, emitSwiftTransport } from "./emit-swift.ts";
 import { buildIR } from "./ir.ts";
+import { emitKotlinFlutterBridge } from "./kotlin/flutter.ts";
+import { emitKotlinProtocol } from "./kotlin/model.ts";
+import { emitKotlinTransport } from "./kotlin/transport.ts";
 import { buildGenerationPlan, type GenerationPlan, type ProtocolConstants } from "./plan.ts";
+import { emitSwiftFlutterBridge } from "./swift/flutter.ts";
+import { emitSwiftProtocol } from "./swift/model.ts";
+import { emitSwiftTransport } from "./swift/transport.ts";
 
 export const PROTOCOL_TARGETS = [
   {

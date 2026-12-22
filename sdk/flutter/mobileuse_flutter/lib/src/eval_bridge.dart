@@ -134,20 +134,15 @@ final class _ExitContainerStep extends _EncodeStep {
   final Object container;
 }
 
-final class FlutterEvalBridgeRuntime {
-  FlutterEvalBridgeRuntime._();
-
-  String encode(Object? value) => wire.encodeEvalValue(value, _writeEvalData);
-
-  void consumePin(String pinId) {
-    if (!MobileUseEvalBridge._releasePin(pinId)) {
-      throw StateError('Pin not found or expired: $pinId');
-    }
-  }
-}
-
 abstract final class MobileUseEvalBridge {
-  static final runtime = FlutterEvalBridgeRuntime._();
+  static final wire.FlutterEvalBridgeRuntime runtime = wire.FlutterEvalBridgeRuntime(
+    writeValue: _writeEvalData,
+    consumePin: (pinId) {
+      if (!_releasePin(pinId)) {
+        throw StateError('Pin not found or expired: $pinId');
+      }
+    },
+  );
 
   static final Map<String, MobileUsePinEntry> _pendingPins =
       <String, MobileUsePinEntry>{};

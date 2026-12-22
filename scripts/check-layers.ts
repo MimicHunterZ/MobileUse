@@ -127,8 +127,40 @@ export function checkSource(file: string, source: string): string[] {
   const errors: string[] = [];
   const result = parseSync(file, source);
   if (result.errors.length) throw new Error(`${file}: ${result.errors[0]?.message}`);
-  const emitter = /^protocol\/codegen\/emit-[^/]+\.ts$/.test(file);
-  function check(node: ESTree.Node | null | undefined, typeOnly: boolean) {
+  const emitter =
+    /^protocol\/codegen\/emit-([^/]+)\.ts$/.exec(file)?.[1] ??
+    /^protocol\/codegen\/(kotlin|swift|dart)\//.exec(file)?.[1];
+  function allowedEmitterImport(
+    value: unknown,
+    typeOnly: boolean,
+    declaration?: ESTree.ImportDeclaration | ESTree.ExportNamedDeclaration,
+  ) {
+    if (
+      typeof value !== "string" ||
+      !/^\.{1,2}\/[a-zA-Z0-9_./-]+\.ts$/.test(value) ||
+      value.endsWith(".test.ts")
+    )
+      return false;
+    const target = join(dirname(file), value);
+    if (target === "protocol/codegen/plan.ts") return typeOnly;
+    if (!declaration) return false;
+    if (target === "protocol/codegen/templates.ts") {
+      if (declaration.type !== "ImportDeclaration" || declaration.specifiers.length !== 1)
+        return false;
+      const spec = declaration.specifiers[0];
+      return (
+        spec?.type === "ImportSpecifier" &&
+        spec.imported.type === "Identifier" &&
+        spec.imported.name === `${emitter}Templates`
+      );
+    }
+    return target.startsWith(`protocol/codegen/${emitter}/`);
+  }
+  function check(
+    node: ESTree.Node | null | undefined,
+    typeOnly: boolean,
+    declaration?: ESTree.ImportDeclaration | ESTree.ExportNamedDeclaration,
+  ) {
     if (!node) return;
     const value =
       node.type === "Literal"
@@ -137,9 +169,16 @@ export function checkSource(file: string, source: string): string[] {
           ? node.quasis[0]?.value.cooked
           : null;
     const line = source.slice(0, node.start).split("\n").length;
-    if (emitter && (!typeOnly || value !== "./plan.ts")) {
+    if (
+      file === "protocol/codegen/templates.ts" &&
+      (declaration?.type !== "ImportDeclaration" || value !== "node:fs")
+    ) {
+      errors.push(`${file}:${line}: template loading may only import node:fs.`);
+      return;
+    }
+    if (emitter && !allowedEmitterImport(value, typeOnly, declaration)) {
       errors.push(
-        `${file}:${line}: emitters may only import types from ./plan.ts. Put shared decisions in buildGenerationPlan and pass GenerationPlan to the emitter.`,
+        `${file}:${line}: emitters may only use local ${emitter} helpers, their own templates and plan.ts types. Put shared decisions in buildGenerationPlan.`,
       );
       return;
     }
@@ -152,8 +191,10 @@ export function checkSource(file: string, source: string): string[] {
         n.importKind === "type" ||
           (n.specifiers.length > 0 &&
             n.specifiers.every((s) => s.type === "ImportSpecifier" && s.importKind === "type")),
+        n,
       ),
-    ExportNamedDeclaration: (n) => check(n.source, false),
+    ExportNamedDeclaration: (n) => check(n.source, false, n),
+    TSExternalModuleReference: (n) => check(n.expression, false),
     ExportAllDeclaration: (n) => check(n.source, false),
     ImportExpression: (n) => check(n.source, false),
     TSImportType: (n) => check(n.source, true),

@@ -12,22 +12,67 @@ import { createParser } from "./native-parser.ts";
 describe("workspace layers", () => {
   const cli = "@mimichunterz/mobileuse";
   const rpc = "packages/rpc/src/connection.ts";
-  it.each(["kotlin", "swift"])(
-    "keeps %s emission downstream of the shared generation plan",
-    (lang) => {
-      const file = `protocol/codegen/emit-${lang}.ts`;
-      for (const source of [
-        'import { buildStreamContext, isFieldAlwaysPresent, type StreamContext } from "./stream.ts"',
-        'import type { ObjectDef } from "./ir.ts"',
-        'import { buildGenerationPlan } from "./plan.ts"',
-        'const plan = import("./plan.ts")',
-      ]) {
-        expect(checkSource(file, source)[0]).toContain("buildGenerationPlan");
-      }
-      expect(checkSource(file, 'import type { GenerationPlan } from "./plan.ts"')).toEqual([]);
-      expect(checkSource(file, 'import { type FieldType } from "./plan.ts"')).toEqual([]);
-    },
-  );
+  it.each([
+    ["kotlin/transport.ts", ".."],
+    ["swift/transport.ts", ".."],
+    ["emit-dart.ts", "."],
+  ])("keeps %s downstream of the shared generation plan", (entry, shared) => {
+    const file = `protocol/codegen/${entry}`;
+    for (const source of [
+      `import { buildStreamContext, isFieldAlwaysPresent, type StreamContext } from "${shared}/stream.ts"`,
+      `import type { ObjectDef } from "${shared}/ir.ts"`,
+      `import { buildGenerationPlan } from "${shared}/plan.ts"`,
+      `const plan = import("${shared}/plan.ts")`,
+    ]) {
+      expect(checkSource(file, source)[0]).toContain("buildGenerationPlan");
+    }
+    expect(checkSource(file, `import type { GenerationPlan } from "${shared}/plan.ts"`)).toEqual(
+      [],
+    );
+    expect(checkSource(file, `import { type FieldType } from "${shared}/plan.ts"`)).toEqual([]);
+  });
+  it.each(["kotlin", "swift"])("allows %s transport to import its own codec", (lang) => {
+    expect(
+      checkSource(
+        `protocol/codegen/${lang}/transport.ts`,
+        'import { emitWireObjectCodec } from "./codec.ts"',
+      ),
+    ).toEqual([]);
+  });
+  it.each(["kotlin", "swift", "dart"])("checks nested %s renderer imports", (lang) => {
+    const file = `protocol/codegen/${lang}/helpers/fields.ts`;
+    const other = lang === "swift" ? "kotlin" : "swift";
+    for (const source of [
+      'import type { FieldPlan } from "../../plan.ts"',
+      'import { render } from "../codec.ts"',
+      `import { ${lang}Templates } from "../../templates.ts"`,
+    ])
+      expect(checkSource(file, source)).toEqual([]);
+    for (const source of [
+      'import { Type } from "../../../schema/index.ts"',
+      'import { buildGenerationPlan } from "../../plan.ts"',
+      'export { buildIR } from "../../ir.ts"',
+      'export * from "../../templates.ts"',
+      'export { kotlinTemplates } from "../../templates.ts"',
+      'import * as templates from "../../templates.ts"',
+      `import { ${other}Templates as ${lang}Templates } from "../../templates.ts"`,
+      `import { render } from "../../${other}/codec.ts"`,
+      `import { emit } from "../../emit-${lang}.ts"`,
+      'import "./helper.test.ts"',
+      'const helper = import("../codec.ts")',
+      "const helper = import(name)",
+      'const helper = require("../codec.ts")',
+      'import helper = require("../codec.ts")',
+    ])
+      expect(checkSource(file, source), source).toHaveLength(1);
+  });
+  it("limits the template loader to static filesystem imports", () => {
+    const file = "protocol/codegen/templates.ts";
+    expect(checkSource(file, 'import { readFileSync } from "node:fs"')).toEqual([]);
+    expect(checkSource(file, 'import { buildIR } from "./ir.ts"')).toHaveLength(1);
+    expect(checkSource(file, 'export * from "node:fs"')).toHaveLength(1);
+    expect(checkSource(file, 'import("node:fs")')).toHaveLength(1);
+  });
   it("keeps device submission out of input planning", () => {
     const dir = "packages/mused/src/input/";
     for (const source of [

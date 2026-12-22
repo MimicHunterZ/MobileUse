@@ -9,11 +9,15 @@ import {
   SDK_MODULES,
 } from "../schema/index.ts";
 import { emitDart } from "./emit-dart.ts";
-import { emitKotlinFlutterBridge, emitKotlinProtocol, emitKotlinTransport } from "./emit-kotlin.ts";
-import { emitSwiftFlutterBridge, emitSwiftProtocol, emitSwiftTransport } from "./emit-swift.ts";
 import { buildIR, type TypeDef } from "./ir.ts";
+import { emitKotlinFlutterBridge } from "./kotlin/flutter.ts";
+import { emitKotlinProtocol } from "./kotlin/model.ts";
+import { emitKotlinTransport } from "./kotlin/transport.ts";
 import { buildGenerationPlan, type RpcModuleInput } from "./plan.ts";
 import { buildStreamContext } from "./stream.ts";
+import { emitSwiftFlutterBridge } from "./swift/flutter.ts";
+import { emitSwiftProtocol } from "./swift/model.ts";
+import { emitSwiftTransport } from "./swift/transport.ts";
 
 const sample = Type.Object(
   {
@@ -34,6 +38,28 @@ const constants = {
   responses: [],
   flutter: FlutterChannel,
 };
+
+it("propagates renamed fields to all three wire formats", () => {
+  for (const [field, absent] of [
+    ["noBox", "missingBox"],
+    ["missingBox", "noBox"],
+  ] as const) {
+    const schema = Type.Object(
+      { [field]: Type.Optional(Type.Boolean()) },
+      { $id: "FlutterNodeInfo" },
+    );
+    const plan = buildGenerationPlan(buildIR([schema]), ["FlutterNodeInfo"]);
+    const kotlin = emitKotlinTransport(plan, constants);
+    const swift = emitSwiftTransport(plan, constants);
+    const dart = emitDart(plan, constants);
+    for (const source of [kotlin, swift, dart]) expect(source).not.toContain(absent);
+    expect(kotlin).toContain(`map["${field}"]`);
+    expect(kotlin).toContain(`obj.entries["${field}"]`);
+    expect(swift).toContain(`fields["${field}"]`);
+    expect(swift).toContain(`optional("${field}", in: obj)`);
+    expect(dart).toContain(`if (${field} != null) '${field}': ${field}`);
+  }
+});
 
 it("writes the first comma only if the nullable leading field was emitted", () => {
   const plan = buildGenerationPlan(buildIR([sample]), ["Sample"]);
@@ -332,11 +358,10 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
   expect(dart).toContain("return _encodeWire(await evalRelease(params));");
   expect(dart).toContain("enum ErrorCode implements _WireValue {");
   expect(dart).toContain("staleRef('STALE_REF'),");
-  expect(dart).not.toContain("FlutterEvalBridgeRuntime");
-  expect(dart).not.toContain("consumePin");
-  expect(dart).toContain(
-    "String encodeEvalValue(Object? value, void Function(EvalDataWriter, Object?) writeValue)",
-  );
+  expect(dart).toContain("final class FlutterEvalBridgeRuntime {");
+  expect(dart).toContain("final void Function(String) consumePin;");
+  expect(dart).toContain("String encode(Object? value) {");
+  expect(dart).not.toContain("String encodeEvalValue(");
   expect(dart).toContain("return writer._finish();");
   expect(dart).toContain("final class EvalDataWriter {");
   expect(dart).toContain("EvalDataWriter._();");
@@ -602,37 +627,31 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     expect(swiftTransport).toContain("if hasFlutterEvalService {");
     expect(swiftTransport).toContain("ProtocolMethods.runtimeFlutterResolveMethod");
     expect(swiftTransport).toContain("ProtocolMethods.runtimeFlutterReleaseMethod");
-    expect(kotlinFlutter).toContain("internal object FlutterEvalPayload");
+    expect(kotlinFlutter).toContain("internal class FlutterEvalCall<T> private constructor(");
     expect(kotlinFlutter).toContain(
-      `const val EVAL_RESOLVE: String = "${FlutterChannel.evalResolve}"`,
-    );
-    expect(kotlinFlutter).toContain(
-      `const val EVAL_RELEASE: String = "${FlutterChannel.evalRelease}"`,
+      `FlutterEvalCall("${FlutterChannel.evalResolve}", encodeFlutterEvalResolveParams(value))`,
     );
     expect(kotlinFlutter).toContain(
-      "internal fun encodeReleaseParams(value: EvalReleaseParams): String =",
+      `FlutterEvalCall("${FlutterChannel.evalRelease}", encodeEvalReleaseParams(value))`,
     );
     expect(kotlinFlutter).toContain(
-      "internal fun decodeReleaseResult(json: String): EvalReleaseResult =",
+      "internal fun release(value: EvalReleaseParams): FlutterEvalCall<EvalReleaseResult>",
     );
-    expect(swiftFlutter).toContain("internal enum FlutterEvalPayload");
+    expect(kotlinFlutter).not.toContain("internal fun encodeReleaseParams");
+    expect(kotlinFlutter).not.toContain("internal fun decodeReleaseResult");
+    expect(swiftFlutter).toContain("internal struct FlutterEvalCall<Result>");
+    expect(swiftFlutter).toContain("private init(method: String, payload: String, decode:");
     expect(swiftFlutter).toContain(
-      `internal static let evalResolve = "${FlutterChannel.evalResolve}"`,
-    );
-    expect(swiftFlutter).toContain(
-      `internal static let evalRelease = "${FlutterChannel.evalRelease}"`,
-    );
-    expect(swiftFlutter).toContain(
-      "internal static func encodeResolveParams(_ value: FlutterEvalResolveParams) -> String",
+      "static func resolve(_ value: FlutterEvalResolveParams) -> Self where Result == FlutterEvalResolveResult",
     );
     expect(swiftFlutter).toContain(
-      "internal static func decodeResolveResult(_ json: String) throws -> FlutterEvalResolveResult",
+      `Self(method: "${FlutterChannel.evalResolve}", payload: encodeFlutterEvalResolveParams(value))`,
     );
     expect(swiftFlutter).toContain(
-      "internal static func encodeReleaseParams(_ value: EvalReleaseParams) -> String",
+      "static func release(_ value: EvalReleaseParams) -> Self where Result == EvalReleaseResult",
     );
     expect(swiftFlutter).toContain(
-      "internal static func decodeReleaseResult(_ json: String) throws -> EvalReleaseResult",
+      `Self(method: "${FlutterChannel.evalRelease}", payload: encodeEvalReleaseParams(value))`,
     );
   });
 

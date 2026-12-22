@@ -40,9 +40,9 @@ private final class FlutterAttachment {
         return engine
     }
 
-    func resolveChannel() throws -> (any FlutterEvalChannel)? {
+    func resolveChannel() throws -> FlutterEvalChannel? {
         let engine = try requireMountedEngine()
-        return engine.valuePublished(byPlugin: MobileUsePlugin.pluginKey) as? MobileUsePlugin
+        return (engine.valuePublished(byPlugin: MobileUsePlugin.pluginKey) as? MobileUsePlugin)?.evalChannel
     }
 }
 
@@ -64,7 +64,7 @@ private final class FlutterEvalHandle: FlutterEvalTarget {
         attachment.host
     }
 
-    func resolveChannel() throws -> (any FlutterEvalChannel)? {
+    func resolveChannel() throws -> FlutterEvalChannel? {
         try attachment.resolveChannel()
     }
 }
@@ -118,14 +118,7 @@ final class FlutterProvider: NodeProvider {
         }
         let engine = controller.engine
         let attachment = FlutterAttachment(host: host, controller: controller, engine: engine)
-        let plugin = engine.valuePublished(byPlugin: MobileUsePlugin.pluginKey) as? MobileUsePlugin
-        if let plugin, !plugin.ready {
-            throw CaptureError(.notFound, "Flutter snapshot channel not ready")
-        }
-        let channel = plugin?.channel ?? FlutterMethodChannel(
-            name: FlutterSnapshotPayload.channel,
-            binaryMessenger: engine.binaryMessenger
-        )
+        let requestSnapshot = try MobileUsePlugin.snapshotRequest(on: engine)
         let screenSpace = MobileUseUIKit.screenCoordinateSpace(in: ctx)
         let hostFrame = traversal.mountedFrame ?? host.convert(host.bounds, to: screenSpace)
         let hostHidden = traversal.parentHidden || host.isHidden || host.alpha == 0
@@ -133,8 +126,8 @@ final class FlutterProvider: NodeProvider {
         let hostId = ctx.registry.idFor(host)
         let includeHidden = ctx.includeHidden
         ctx.deferReply({ complete in
-            channel.invokeMethod(FlutterSnapshotPayload.method, arguments: FlutterSnapshotPayload.arguments) { reply in
-                switch FlutterChannelReply(rawReply: reply) {
+            requestSnapshot { reply in
+                switch reply {
                 case .string(let payload):
                     complete(.success(payload))
                 case .error(let code, let message):

@@ -25,9 +25,9 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
     private static var registeredBridge = false
 
     @MainActor
-    static func activePlugins() -> [any FlutterEvalChannel] {
+    private static func activeEvalChannels() -> [FlutterEvalChannel] {
         activeBoxes.removeAll { $0.value == nil || $0.value?.channel == nil }
-        return activeBoxes.compactMap(\.value)
+        return activeBoxes.compactMap { $0.value?.evalChannel }
     }
 
     @MainActor
@@ -44,8 +44,8 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
         }
     }
 
-    private(set) var channel: FlutterMethodChannel?
-    private(set) var ready = false
+    private var channel: FlutterMethodChannel?
+    private var ready = false
 
     public static func register(with registrar: FlutterPluginRegistrar) {
         MobileUseFlutterInstallPlatformViewTracking()
@@ -59,7 +59,7 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
             if !registeredBridge {
                 registeredBridge = true
                 MobileUseUIKit.registerProvider(FlutterProvider.shared)
-                MobileUseSDK.registerFlutterEvalService(IosFlutterEvalService { activePlugins() })
+                MobileUseSDK.registerFlutterEvalService(IosFlutterEvalService { activeEvalChannels() })
             }
             MobileUseSDK.ensureStarted()
         }
@@ -97,19 +97,34 @@ extension FlutterChannelReply {
     }
 }
 
-extension MobileUsePlugin: FlutterEvalChannel {
+extension MobileUsePlugin {
     @MainActor
-    func invoke(
-        _ method: String,
-        arguments: String,
-        completion: @escaping @Sendable (FlutterChannelReply) -> Void
-    ) {
-        guard let channel else {
-            completion(.error(code: ErrorCode.notFound.rawValue, message: "Flutter plugin channel is detached"))
-            return
+    var evalChannel: FlutterEvalChannel {
+        FlutterEvalChannel(ready: { self.ready }) { method, arguments, completion in
+            guard let channel = self.channel else {
+                completion(.error(code: ErrorCode.notFound.rawValue, message: "Flutter plugin channel is detached"))
+                return
+            }
+            channel.invokeMethod(method, arguments: arguments) { reply in
+                completion(FlutterChannelReply(rawReply: reply))
+            }
         }
-        channel.invokeMethod(method, arguments: arguments) { reply in
-            completion(FlutterChannelReply(rawReply: reply))
+    }
+
+    @MainActor
+    static func snapshotRequest(on engine: FlutterEngine) throws -> (@escaping FlutterChannelReply.Completion) -> Void {
+        let plugin = engine.valuePublished(byPlugin: pluginKey) as? MobileUsePlugin
+        if let plugin, !plugin.ready {
+            throw CaptureError(.notFound, "Flutter snapshot channel not ready")
+        }
+        let channel = plugin?.channel ?? FlutterMethodChannel(
+            name: FlutterSnapshotPayload.channel,
+            binaryMessenger: engine.binaryMessenger
+        )
+        return { completion in
+            channel.invokeMethod(FlutterSnapshotPayload.method, arguments: FlutterSnapshotPayload.arguments) { reply in
+                completion(FlutterChannelReply(rawReply: reply))
+            }
         }
     }
 }

@@ -1,0 +1,5 @@
+# These fragments are analyzed together in the generated Flutter library.
+analyzer:
+  exclude:
+    - decode_helpers.dart
+    - eval_runtime.dart

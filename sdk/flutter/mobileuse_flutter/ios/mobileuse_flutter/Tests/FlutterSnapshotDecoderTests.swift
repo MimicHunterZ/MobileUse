@@ -202,35 +202,52 @@ private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
     }
 }
 
-@Test func snapshotExposesElementIdsAndEvalPayloadRoundTrips() throws {
+@Test func snapshotRequiresExactFlutterNodeInfoKeysAndTypes() throws {
+    var node = row(1, parent: nil)
+    node["flutter"] = ["noBox": true]
+    let decoded = try FlutterSnapshotDecoder.decode(from: payload([node], disabled, elements(11)), includeHidden: true)
+    #expect(decoded.roots.first?.flutter?.noBox == true)
+
+    for info: [String: Any] in [["no_box": true], ["noBox": "true"]] {
+        node["flutter"] = info
+        let malformed = try payload([node], disabled, elements(11))
+        #expect(throws: CaptureError.self) {
+            try FlutterSnapshotDecoder.decode(from: malformed, includeHidden: true)
+        }
+    }
+}
+
+@Test func snapshotExposesElementIdsAndEvalCallContracts() throws {
     let nodes = [row(1, parent: nil), row(2, parent: 1)]
     let snapshot = try FlutterSnapshotDecoder.decode(from: payload(nodes, disabled, elements(11, 22)), includeHidden: true)
     #expect(snapshot.elementIds == [11, 22])
 
-    let unboundJson = FlutterEvalPayload.encodeResolveParams(FlutterEvalResolveParams(target: .unbound(.init()), session: 3))
-    #expect(unboundJson == #"{"target":{"kind":"unbound"},"session":3}"#)
-    let nodeJson = FlutterEvalPayload.encodeResolveParams(FlutterEvalResolveParams(target: .node(.init(localId: 42)), session: 4, pinTtlMs: 35_000))
-    #expect(nodeJson == #"{"target":{"kind":"node","localId":42},"session":4,"pinTtlMs":35000}"#)
-    let objJson = FlutterEvalPayload.encodeResolveParams(
+    let unbound = FlutterEvalCall.resolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 3))
+    #expect(unbound.method == "evalResolve")
+    #expect(unbound.payload == #"{"target":{"kind":"unbound"},"session":3}"#)
+    let node = FlutterEvalCall.resolve(FlutterEvalResolveParams(target: .node(.init(localId: 42)), session: 4, pinTtlMs: 35_000))
+    #expect(node.payload == #"{"target":{"kind":"node","localId":42},"session":4,"pinTtlMs":35000}"#)
+    let obj = FlutterEvalCall.resolve(
         FlutterEvalResolveParams(target: .object(.init(handle: "obj_0123456789abcdef0123456789abcdef")), session: 5)
     )
-    #expect(objJson == #"{"target":{"kind":"object","handle":"obj_0123456789abcdef0123456789abcdef"},"session":5}"#)
+    #expect(obj.payload == #"{"target":{"kind":"object","handle":"obj_0123456789abcdef0123456789abcdef"},"session":5}"#)
 
-    let resolved = try FlutterEvalPayload.decodeResolveResult(
+    let resolved = try unbound.decode(
         #"{"vmServiceUri":"ws://127.0.0.1:41234/tok=/ws","isolateId":"isolates/7","pinId":"pin_1"}"#
     )
     #expect(resolved == FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:41234/tok=/ws", isolateId: "isolates/7", pinId: "pin_1"))
 
-    let relJson = FlutterEvalPayload.encodeReleaseParams(EvalReleaseParams(pinId: "pin_1"))
-    #expect(relJson == #"{"pinId":"pin_1"}"#)
-    #expect(try FlutterEvalPayload.decodeReleaseResult(#"{"released":true}"#) == EvalReleaseResult(released: true))
+    let release = FlutterEvalCall.release(EvalReleaseParams(pinId: "pin_1"))
+    #expect(release.method == "evalRelease")
+    #expect(release.payload == #"{"pinId":"pin_1"}"#)
+    #expect(try release.decode(#"{"released":true}"#) == EvalReleaseResult(released: true))
     #expect(throws: FlutterDecodeError.self) {
-        _ = try FlutterEvalPayload.decodeReleaseResult(#"{"released":true,"extra":1}"#)
+        _ = try release.decode(#"{"released":true,"extra":1}"#)
     }
 }
 
 @MainActor
-private final class FakeFlutterChannel: FlutterEvalChannel {
+private final class FakeFlutterChannel {
     var ready: Bool
     let handler: (String, String) -> FlutterChannelReply
     var received: [(String, String)] = []
@@ -240,9 +257,11 @@ private final class FakeFlutterChannel: FlutterEvalChannel {
         self.handler = handler
     }
 
-    func invoke(_ method: String, arguments: String, completion: @escaping @Sendable (FlutterChannelReply) -> Void) {
-        received.append((method, arguments))
-        completion(handler(method, arguments))
+    var client: FlutterEvalChannel {
+        FlutterEvalChannel(ready: { self.ready }) { method, arguments, completion in
+            self.received.append((method, arguments))
+            completion(self.handler(method, arguments))
+        }
     }
 }
 
@@ -250,9 +269,9 @@ private final class FakeFlutterChannel: FlutterEvalChannel {
 private final class FakeFlutterEvalTarget: FlutterEvalTarget {
     private weak var host: AnyObject?
     let elementId: Int
-    var channel: (any FlutterEvalChannel)?
+    var channel: FakeFlutterChannel?
 
-    init(host: AnyObject, elementId: Int, channel: (any FlutterEvalChannel)?) {
+    init(host: AnyObject, elementId: Int, channel: FakeFlutterChannel?) {
         self.host = host
         self.elementId = elementId
         self.channel = channel
@@ -260,7 +279,7 @@ private final class FakeFlutterEvalTarget: FlutterEvalTarget {
 
     var isAlive: Bool { host != nil && channel != nil }
     var target: AnyObject? { host }
-    func resolveChannel() -> (any FlutterEvalChannel)? { host != nil ? channel : nil }
+    func resolveChannel() -> FlutterEvalChannel? { host != nil ? channel?.client : nil }
 }
 
 @MainActor
@@ -273,10 +292,11 @@ private final class ChannelRegistryBox {
 func cancelledFlutterEvalDropsQueuedOrLateReply(replyQueued: Bool) async throws {
     let (callbacks, sent) = AsyncStream<@Sendable (FlutterChannelReply) -> Void>.makeStream()
     let request = Task {
-        try await IosFlutterEvalService.invokeEvalMethod(FlutterEvalPayload.evalResolve) { complete in
+        let channel = FlutterEvalChannel(ready: { true }) { _, _, complete in
             sent.yield(complete)
             sent.finish()
         }
+        return try await channel.send(.resolve(.init(target: .unbound(.init()), session: 1)))
     }
     var iterator = callbacks.makeAsyncIterator()
     let complete = try #require(await iterator.next())
@@ -320,9 +340,9 @@ func iosFlutterEvalServiceDistinguishesStaleObjectsFromUnboundRequestsWithoutEng
 @MainActor
 func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async throws {
     let box = ChannelRegistryBox()
-    let service = IosFlutterEvalService { box.channels }
+    let service = IosFlutterEvalService { box.channels.map(\.client) }
     let ch1 = FakeFlutterChannel { method, args in
-        if method == FlutterEvalPayload.evalResolve {
+        if method == "evalResolve" {
             if args.contains("obj_00000000000000000000000000000002") {
                 return .error(code: "STALE_REF", message: "not in engine 1")
             }
@@ -334,7 +354,7 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
         return .string(#"{"released":false}"#)
     }
     let ch2 = FakeFlutterChannel { method, args in
-        if method == FlutterEvalPayload.evalResolve {
+        if method == "evalResolve" {
             if args.contains("obj_00000000000000000000000000000002") {
                 return .string(#"{"vmServiceUri":"ws://127.0.0.1:41002/b=/ws","isolateId":"isolates/202","pinId":"p2"}"#)
             }
@@ -451,10 +471,10 @@ private struct FakeFlutterChannelError: FlutterChannelError {
 @MainActor
 func iosFlutterEvalServiceMapsSendEvalDecodeAndChannelErrors() async throws {
     let box = ChannelRegistryBox()
-    let service = IosFlutterEvalService { box.channels }
+    let service = IosFlutterEvalService { box.channels.map(\.client) }
 
     let malformed = FakeFlutterChannel { method, _ in
-        if method == FlutterEvalPayload.evalResolve {
+        if method == "evalResolve" {
             return .string(#"{"vmServiceUri":"ws://127.0.0.1:41001/a=/ws"}"#)
         }
         return .string(#"{"released":true,"extra":1}"#)
