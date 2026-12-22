@@ -3,10 +3,6 @@ import {
   type EvalThread,
   type EvalValue,
   IOS_EVAL_WORKER_THREAD_NAME,
-  type IosEvalResolveParams,
-  type IosEvalResolveResult,
-  isIosEvalResolveResult,
-  SdkMethod,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
@@ -14,7 +10,6 @@ import {
   checkPreSendAbort,
   type EvalControl,
   parseEvalValueJson,
-  releasePinnedTarget,
   resolvePinnedTarget,
   sessionClosedError,
   throwIfEvalSessionClosed,
@@ -342,17 +337,7 @@ export async function executeIosEval(
 
   // Parse once upfront so syntax errors fail before touching the target process.
   const parsedSnippet = parseSwiftSnippet(params.code);
-  const resolved = await resolvePinnedTarget<IosEvalResolveResult>({
-    app,
-    method: SdkMethod.RUNTIME_RESOLVE,
-    params: { target } satisfies IosEvalResolveParams,
-    bound,
-    control,
-    sessionSignal,
-    guard: isIosEvalResolveResult,
-    closedMessage: "Session closed during target resolution",
-    invalidMessage: "Invalid SDK eval resolve result",
-  });
+  const resolved = await resolvePinnedTarget("ios", { app, target, control, sessionSignal });
 
   let restoreHeartbeat: (() => void) | undefined;
   let dap: LldbDapClient | undefined;
@@ -388,6 +373,6 @@ export async function executeIosEval(
       await dap.detachAndClose(attachRequested);
     }
     restoreHeartbeat?.();
-    await releasePinnedTarget(app, SdkMethod.RUNTIME_RELEASE, resolved.pinId);
+    await resolved.release();
   }
 }

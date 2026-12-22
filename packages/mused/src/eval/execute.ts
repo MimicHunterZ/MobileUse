@@ -177,9 +177,16 @@ function resolveRuntimeAndThread(
     );
   }
 
+  const selected = params.runtime ?? targetRuntime ?? fromFile;
+  if (!selected && evalTarget.kind === "object") {
+    throw new RpcProtocolError(
+      "STALE_REF",
+      `${evalTarget.handle} does not belong to this SDK session`,
+    );
+  }
+
   const flutterSupported = hasRuntimeMethods(app, FLUTTER_BACKEND.requiredMethods);
-  const runtime: EvalRuntime =
-    params.runtime ?? targetRuntime ?? fromFile ?? (flutterSupported ? "flutter" : "native");
+  const runtime = selected ?? (flutterSupported ? "flutter" : "native");
 
   if (runtime === "flutter") {
     if (!flutterSupported) {

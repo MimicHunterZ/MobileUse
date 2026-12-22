@@ -222,6 +222,9 @@ export class AdbBackend implements DeviceDiscoveryBackend {
       timeout: timeoutMs,
       signal,
       maxBuffer: 16 * 1024 * 1024,
+    }).catch((error) => {
+      signal?.throwIfAborted();
+      throw error;
     });
   }
 

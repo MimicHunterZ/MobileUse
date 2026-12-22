@@ -14,11 +14,12 @@ import {
 } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
-import { createServer as createNetServer } from "node:net";
+import { createConnection, createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { duplexPair } from "node:stream";
 import {
+  DaemonMethod,
   type JsonValue,
   PROTOCOL_VERSION,
   SdkMethod,
@@ -27,12 +28,14 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { describe, expect, it, onTestFinished } from "vitest";
-import type { DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
+import { AdbBackend, type DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
 import { AdbForwards } from "../discovery/adb-forwards.ts";
 import { LockManager } from "../lock-manager.ts";
+import { resolveMusePaths } from "../paths.ts";
+import { MusedServer } from "../server.ts";
 import { AppLink } from "../session/app-link.ts";
 import { Registry } from "../session/registry.ts";
-import { prepareDartSnippet } from "./dart.ts";
+import { formatDartSnippet, type PrepareDartOptions, parseDartSnippet } from "./dart.ts";
 import { executeEval } from "./execute.ts";
 import { mapVmEvaluateError } from "./flutter.ts";
 import { FrontendServerPool, FrontendServerProcess } from "./flutter-frontend.ts";
@@ -42,6 +45,7 @@ import {
   readKernelHeader,
   resolveIosKernelBlob,
   synthesizePackageConfig,
+  unzipKernelBlob,
 } from "./flutter-kernel.ts";
 import { discoverFlutterSdk, parseVmDartVersion } from "./flutter-toolchain.ts";
 import { VmRpcError } from "./flutter-vm.ts";
@@ -276,6 +280,33 @@ describe("flutter-kernel component parsing and package_config synthesis", () => 
     writeFileSync(badPath, Buffer.from("not-a-kernel"));
     expect(() => readKernelHeader(badPath)).toThrow(RpcProtocolError);
   });
+  it("distinguishes missing entries, corrupt APKs and cancelled child processes", async () => {
+    const dir = makeTempDir("muse-kernel-split-");
+    const apk = join(dir, "split.apk");
+    writeFileSync(join(dir, "classes.dex"), "classes");
+    expect(spawnSync("zip", [apk, "classes.dex"], { cwd: dir }).status).toBe(0);
+    const controller = new AbortController();
+    const { signal } = controller;
+    await expect(unzipKernelBlob(apk, dir, 5000, signal)).resolves.toBeUndefined();
+
+    const reason = new RpcProtocolError("DISCONNECTED", "VM connection closed");
+    const adb = new AdbBackend(process.execPath, dir);
+    const command = adb.runAdb(["-e", "setInterval(() => {}, 1000)"], 5000, signal);
+    const extracting = unzipKernelBlob(apk, dir, 5000, signal);
+    controller.abort(reason);
+    await Promise.all([
+      expect(command).rejects.toBe(reason),
+      expect(extracting).rejects.toBe(reason),
+    ]);
+
+    writeFileSync(apk, "corrupt");
+    await expect(
+      unzipKernelBlob(apk, dir, 5000, new AbortController().signal),
+    ).rejects.toMatchObject({
+      code: "INTERNAL",
+    });
+  });
+
   it("extracts Android kernel_blob.bin on the same filesystem, propagates abort during stat, and rejects failed fingerprints", async () => {
     const dir = makeTempDir("muse-android-kernel-s6-");
     const apkSrc = join(dir, "apk-src");
@@ -421,7 +452,6 @@ describe("flutter-toolchain discovery and version matching", () => {
       },
     );
     expect(exact.sdkDir).toBe(sdkExact);
-    expect(exact.matchKind).toBe("exact");
 
     const compat = discoverFlutterSdk(
       { vmVersion: "3.13.5 (stable)", kernelFormat: 127 },
@@ -431,7 +461,6 @@ describe("flutter-toolchain discovery and version matching", () => {
       },
     );
     expect(compat.sdkDir).toBe(sdkCompat);
-    expect(compat.matchKind).toBe("compatible");
 
     const pinned = discoverFlutterSdk(
       { vmVersion: "3.10.2 (stable)", kernelFormat: 122 },
@@ -487,25 +516,27 @@ describe("flutter-toolchain discovery and version matching", () => {
     );
     expect(exactPre.sdkDir).toBe(sdkPrerelease);
     expect(exactPre.dartVersion).toBe("3.13.0-12.0.dev");
-    expect(exactPre.matchKind).toBe("exact");
 
     const baseFallback = discoverFlutterSdk(
       { vmVersion: "3.13.0-99.0.beta (beta)", kernelFormat: 128 },
       { env: { FVM_CACHE_PATH: fvmCache, PATH: "" }, homeDir: dir },
     );
     expect(baseFallback.sdkDir).toBe(sdkBase);
-    expect(baseFallback.matchKind).toBe("compatible");
 
     const minorFallback = discoverFlutterSdk(
       { vmVersion: "3.13.9 (stable)", kernelFormat: 128 },
       { env: { FVM_CACHE_PATH: fvmCache, PATH: "" }, homeDir: dir },
     );
     expect(minorFallback.sdkDir).toBe(sdkMinor);
-    expect(minorFallback.matchKind).toBe("compatible");
   });
 });
 
-describe("prepareDartSnippet single-line folding, wrapping, and import guard", () => {
+function prepareDartSnippet(code: string, options?: PrepareDartOptions) {
+  const parsed = parseDartSnippet(code);
+  return { ...parsed, expression: formatDartSnippet(parsed, options) };
+}
+
+describe("Dart single-line folding, wrapping, and import guard", () => {
   it("wraps single expressions and multi-statement blocks into single-line muBridge closures", () => {
     const expr = prepareDartSnippet("1 + 2");
     expect(expr.isStatements).toBe(false);
@@ -1202,10 +1233,66 @@ function setupEvalHarness(opts: {
     sdkRpc.close();
   });
 
-  return { dir, deviceId, lockId, locks, registry, link, daemonRpc };
+  return { dir, deviceId, lockId, locks, registry, link, daemonRpc, backend };
 }
 
 describe("executeEval multi-runtime routing and Android Flutter vertical slice", () => {
+  it("waits for an in-flight TCP forward to close before the daemon stops", async () => {
+    const harness = setupEvalHarness({
+      platform: "android",
+      hasFlutterModule: true,
+      onRequest: () => ({ vmServiceUri: "ws://127.0.0.1:9876/ws", isolateId: "isolates/1" }),
+    });
+    const listener = createNetServer();
+    let finishOpening!: () => void;
+    const opening = new Promise<void>((resolve) => {
+      finishOpening = resolve;
+    });
+    const daemon = new MusedServer({
+      paths: resolveMusePaths(harness.dir),
+      backend: {
+        ...harness.backend,
+        watchDevices(onDevices) {
+          onDevices(harness.registry.listDevices());
+          return { close() {} };
+        },
+        async openTcpForward() {
+          const host = "127.0.0.1";
+          await new Promise<void>((resolve) => listener.listen(0, host, resolve));
+          const { port } = listener.address() as AddressInfo;
+          await opening;
+          return {
+            host,
+            port,
+            close: () => new Promise<void>((resolve) => listener.close(() => resolve())),
+          };
+        },
+      },
+    });
+    onTestFinished(async () => {
+      finishOpening();
+      await daemon.stop();
+      if (listener.listening) listener.close();
+    });
+    await daemon.start();
+    daemon.registry.registerApp(harness.registry.resolveApp(harness.deviceId));
+    const cli = new RpcConnection(createConnection(daemon.paths.socketPath));
+    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const disconnected = expect(
+      cli.request(DaemonMethod.EVAL, {
+        lock,
+        code: "1 + 2",
+        deadlineMs: Date.now() + 10_000,
+      }),
+    ).rejects.toMatchObject({ code: "DISCONNECTED" });
+    await expect.poll(() => listener.listening).toBe(true);
+    const stopping = daemon.stop();
+    await disconnected;
+    finishOpening();
+    await stopping;
+    expect(listener.listening).toBe(false);
+  });
+
   it("enforces deterministic routing, conflict errors, capability errors, and worker thread rejection", async () => {
     const pureAndroid = setupEvalHarness({
       platform: "android",
@@ -1313,6 +1400,24 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
         new AbortController().signal,
       ),
     ).rejects.toMatchObject({ code: "UNSUPPORTED", data: { execution: "not_started" } });
+
+    await expect(
+      executeEval(
+        flutterAndroid.locks,
+        flutterAndroid.registry,
+        flutterAndroid.link,
+        {
+          lock: flutterAndroid.lockId,
+          device: flutterAndroid.deviceId,
+          target: "obj_0123456789abcdef0123456789abcdef",
+          thread: "worker",
+          code: "self.toString()",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ code: "STALE_REF", data: { execution: "not_started" } });
 
     const dummyPool = new FrontendServerPool(1000);
     onTestFinished(() => dummyPool.dispose());

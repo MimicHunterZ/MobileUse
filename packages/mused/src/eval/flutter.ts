@@ -1,11 +1,4 @@
-import {
-  type EvalTarget,
-  type EvalValue,
-  type FlutterEvalResolveResult,
-  type FlutterEvalResolveRpcParams,
-  isFlutterEvalResolveResult,
-  SdkMethod,
-} from "@mimichunterz/mobileuse-protocol";
+import type { EvalTarget, EvalValue } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { TcpForwardHandle } from "../discovery/adb-forwards.ts";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
@@ -13,7 +6,6 @@ import {
   checkPreSendAbort,
   type EvalControl,
   parseEvalValueJson,
-  releasePinnedTarget,
   resolvePinnedTarget,
   sessionClosedError,
   throwIfEvalSessionClosed,
@@ -40,10 +32,6 @@ import {
   VmRpcError,
   VmServiceClient,
 } from "./flutter-vm.ts";
-
-const MIN_PIN_TTL_MS = 15_000;
-const PIN_TTL_GRACE_MS = 5_000;
-const MAX_INT32 = 0x7fffffff;
 
 export interface FlutterEvalHost {
   cacheDir: string;
@@ -293,25 +281,7 @@ export async function executeFlutterEval(
     throw new RpcProtocolError("INTERNAL", "Flutter eval host is not configured");
   }
 
-  const resolved = await resolvePinnedTarget<FlutterEvalResolveResult>({
-    app,
-    method: SdkMethod.RUNTIME_FLUTTER_RESOLVE,
-    params: (remaining) => {
-      const pinTtlMs = bound
-        ? Math.min(MAX_INT32, Math.max(MIN_PIN_TTL_MS, Math.ceil(remaining) + PIN_TTL_GRACE_MS))
-        : undefined;
-      return {
-        target,
-        ...(pinTtlMs !== undefined ? { pinTtlMs } : {}),
-      } satisfies FlutterEvalResolveRpcParams;
-    },
-    bound,
-    control,
-    sessionSignal,
-    guard: isFlutterEvalResolveResult,
-    closedMessage: "Session closed during Flutter target resolution",
-    invalidMessage: "Invalid SDK Flutter eval resolve result",
-  });
+  const resolved = await resolvePinnedTarget("flutter", { app, target, control, sessionSignal });
 
   let forward: TcpForwardHandle | undefined;
   let client: VmServiceClient | undefined;
@@ -405,10 +375,8 @@ export async function executeFlutterEval(
     if (forward) {
       await forward.close();
     }
-    if (resolved.pinId && !pinConsumed) {
-      await releasePinnedTarget(app, SdkMethod.RUNTIME_FLUTTER_RELEASE, resolved.pinId, {
-        skip: app.hello.sdk.platform === "ios" && !app.foreground,
-      });
+    if (!pinConsumed && (app.hello.sdk.platform !== "ios" || app.foreground)) {
+      await resolved.release();
     }
   }
 }

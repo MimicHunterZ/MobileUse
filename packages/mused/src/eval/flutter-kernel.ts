@@ -283,6 +283,29 @@ function finalizeCachedArtifact(
   return { kernelBlobPath, packageConfigPath, fingerprint, formatVersion };
 }
 
+export async function unzipKernelBlob(
+  apk: string,
+  workDir: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  try {
+    await execFileAsync("unzip", ["-o", "-j", apk, KERNEL_BLOB_APK_ENTRY, "-d", workDir], {
+      timeout: timeoutMs,
+      signal,
+    });
+  } catch (error) {
+    signal.throwIfAborted();
+    // Info-ZIP exits with 11 if this split contains no matching entry.
+    if (error instanceof Error && "code" in error && error.code === 11) return undefined;
+    throw new RpcProtocolError("INTERNAL", `Cannot extract ${KERNEL_BLOB_APK_ENTRY}: ${error}`);
+  }
+  const path = join(workDir, "kernel_blob.bin");
+  if (!fileSize(path))
+    throw new RpcProtocolError("INTERNAL", `Empty ${KERNEL_BLOB_APK_ENTRY} in ${apk}`);
+  return path;
+}
+
 export async function extractAndroidKernelBlob(options: {
   adb: AdbExecutor;
   deviceId: string;
@@ -356,23 +379,14 @@ export async function extractAndroidKernelBlob(options: {
   // Keep workDir inside entryDir so renameSync stays on the same filesystem without EXDEV.
   const workDir = await mkdtemp(join(entryDir, ".extract-"));
   try {
-    let extractedPath: string | null = null;
+    let extractedPath: string | undefined;
     for (const [i, apkPath] of apkPaths.entries()) {
       signal.throwIfAborted();
       const localApk = join(workDir, `apk_${i}.apk`);
       await adb(["-s", deviceId, "pull", apkPath, localApk], timeoutMs, signal);
       try {
-        await execFileAsync("unzip", ["-o", "-j", localApk, KERNEL_BLOB_APK_ENTRY, "-d", workDir], {
-          timeout: timeoutMs,
-          signal,
-        });
-        const candidate = join(workDir, "kernel_blob.bin");
-        if (fileSize(candidate) > 0) {
-          extractedPath = candidate;
-          break;
-        }
-      } catch {
-        // Split APK may not hold assets; continue scanning remaining splits.
+        extractedPath = await unzipKernelBlob(localApk, workDir, timeoutMs, signal);
+        if (extractedPath) break;
       } finally {
         rmSync(localApk, { force: true });
       }

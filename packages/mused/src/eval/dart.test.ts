@@ -1,6 +1,6 @@
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { describe, expect, it } from "vitest";
-import { formatDartSnippet, parseDartSnippet, prepareDartSnippet } from "./dart.ts";
+import { formatDartSnippet, parseDartSnippet } from "./dart.ts";
 
 function expectProtocolError(fn: () => unknown, code: string, messageSubstring?: string): void {
   let caught: unknown;
@@ -17,7 +17,7 @@ function expectProtocolError(fn: () => unknown, code: string, messageSubstring?:
   }
 }
 
-describe("parseDartSnippet, formatDartSnippet, and prepareDartSnippet", () => {
+describe("parseDartSnippet and formatDartSnippet", () => {
   it("parses expressions vs statements and formats pinId and nullBindings", () => {
     const parsedExpr = parseDartSnippet("1 + 2");
     expect(parsedExpr).toEqual({ folded: "1 + 2", isStatements: false });
@@ -38,17 +38,21 @@ describe("parseDartSnippet, formatDartSnippet, and prepareDartSnippet", () => {
     expect(formatDartSnippet(parsedStmt)).toBe(
       "(() { final dynamic muFn = () { final x = 1; return x + 1; }; return muBridge.encode(muFn()); })()",
     );
+  });
 
-    const prepared = prepareDartSnippet("state.setState(() { state._count++; })", {
-      pinId: "pin_abc",
-      nullBindings: ["renderObject"],
-    });
-    expect(prepared).toEqual({
-      folded: "state.setState(() { state._count++; })",
-      isStatements: false,
-      expression:
-        '(() { muBridge.consumePin("pin_abc"); final dynamic renderObject = null; final dynamic muFn = () => (state.setState(() { state._count++; })); return muBridge.encode(muFn()); })()',
-    });
+  it("wraps braced statement blocks without changing map or set expressions", () => {
+    const parsed = parseDartSnippet("/* block */ { final n = 41; return n + 1; }");
+    expect(formatDartSnippet(parsed)).toContain("() { { final n = 41; return n + 1; } }");
+    expect(parseDartSnippet("{ print(1); }").isStatements).toBe(true);
+    for (const expr of [
+      "{}",
+      "{1, 2}",
+      "{'key': ';'}",
+      "{'f': () { return 42; }}",
+      "{() { return 1; }}",
+    ]) {
+      expect(parseDartSnippet(expr).isStatements).toBe(false);
+    }
   });
 
   it("classifies block statement keywords while keeping expressions as expressions", () => {

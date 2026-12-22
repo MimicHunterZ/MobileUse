@@ -79,6 +79,7 @@ export class MusedServer {
   private readonly onStopRequested?: () => void;
   private server?: Server;
   private stopping?: Promise<void>;
+  private readonly evaluations = new Set<ReturnType<typeof executeEval>>();
   private readonly cliConnections = new Set<RpcConnection>();
   private startedAt = 0;
 
@@ -166,6 +167,7 @@ export class MusedServer {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
 
+    await Promise.allSettled(this.evaluations);
     await this.appLink.stop();
     this.flutterEvalHost.frontendPool.dispose();
 
@@ -323,10 +325,25 @@ export class MusedServer {
       }
     },
 
-    [DaemonMethod.EVAL]: (params, timeoutMs, signal) =>
-      executeEval(this.locks, this.registry, this.appLink, params, timeoutMs, signal, {
-        flutter: this.flutterEvalHost,
-      }),
+    [DaemonMethod.EVAL]: async (params, timeoutMs, signal) => {
+      const evaluation = executeEval(
+        this.locks,
+        this.registry,
+        this.appLink,
+        params,
+        timeoutMs,
+        signal,
+        {
+          flutter: this.flutterEvalHost,
+        },
+      );
+      this.evaluations.add(evaluation);
+      try {
+        return await evaluation;
+      } finally {
+        this.evaluations.delete(evaluation);
+      }
+    },
     [DaemonMethod.LOCATE]: (params, timeoutMs, signal) =>
       this.snapshotQuery.locate(params, timeoutMs, signal),
     [DaemonMethod.FIND]: (params, timeoutMs, signal, reply) =>

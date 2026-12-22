@@ -13,10 +13,6 @@ export interface FlutterSdkInfo {
   patchedSdkRoot: string;
 }
 
-export interface MatchedFlutterSdk extends FlutterSdkInfo {
-  matchKind: "exact" | "compatible";
-}
-
 export interface DiscoverFlutterSdkTarget {
   vmVersion: string;
   kernelFormat: number;
@@ -143,7 +139,7 @@ function inspectFlutterSdk(sdkDir: string): FlutterSdkInfo | null {
 export function discoverFlutterSdk(
   target: DiscoverFlutterSdkTarget,
   options?: DiscoverFlutterSdkOptions,
-): MatchedFlutterSdk {
+): FlutterSdkInfo {
   const env = options?.env ?? process.env;
   const home = options?.homeDir ?? homedir();
   const targetSemver = parseDartSemver(target.vmVersion);
@@ -157,17 +153,17 @@ export function discoverFlutterSdk(
   const formatMatched = candidates.filter((c) => c.platformFormat === target.kernelFormat);
   if (targetSemver) {
     const exact = formatMatched.find((c) => c.dartVersion === targetSemver.full);
-    if (exact) return { ...exact, matchKind: "exact" };
+    if (exact) return exact;
 
     const sameBase = formatMatched.find(
       (c) => parseDartSemver(c.dartVersion)?.base === targetSemver.base,
     );
-    if (sameBase) return { ...sameBase, matchKind: "compatible" };
+    if (sameBase) return sameBase;
 
     const sameMinor = formatMatched.find(
       (c) => parseDartSemver(c.dartVersion)?.majorMinor === targetSemver.majorMinor,
     );
-    if (sameMinor) return { ...sameMinor, matchKind: "compatible" };
+    if (sameMinor) return sameMinor;
   }
 
   const foundSummary =

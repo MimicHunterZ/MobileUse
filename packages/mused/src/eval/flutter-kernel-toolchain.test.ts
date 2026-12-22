@@ -236,21 +236,18 @@ describe("flutter-toolchain semver parsing and multi-SDK priority", () => {
       },
     );
     expect(exact.sdkDir).toBe(sdkExact);
-    expect(exact.matchKind).toBe("exact");
 
     const base = discoverFlutterSdk(
       { vmVersion: "3.13.0-99.0.dev (dev)", kernelFormat: 127 },
       { env: { FVM_CACHE_PATH: fvmCache, PATH: "" }, homeDir: dir },
     );
     expect(base.sdkDir).toBe(sdkBase);
-    expect(base.matchKind).toBe("compatible");
 
     const minor = discoverFlutterSdk(
       { vmVersion: "3.13.2 (stable)", kernelFormat: 127 },
       { env: { FVM_CACHE_PATH: fvmCache, PATH: "" }, homeDir: dir },
     );
     expect(minor.sdkDir).toBe(sdkMinor);
-    expect(minor.matchKind).toBe("compatible");
 
     expect(() =>
       discoverFlutterSdk(

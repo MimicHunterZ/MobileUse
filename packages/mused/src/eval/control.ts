@@ -1,9 +1,16 @@
 import {
   type EvalReleaseParams,
+  type EvalTarget,
   type EvalValue,
+  type FlutterEvalResolveResult,
+  type FlutterEvalResolveRpcParams,
+  type IosEvalResolveParams,
+  type IosEvalResolveResult,
   isEvalReleaseResult,
   isEvalValue,
-  type JsonValue,
+  isFlutterEvalResolveResult,
+  isIosEvalResolveResult,
+  SdkMethod,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import type { ConnectedApp } from "../session/registry.ts";
@@ -45,37 +52,62 @@ export function checkPreSendAbort(
   }
 }
 
-export interface ResolvePinnedTargetOptions<T> {
+interface PinContext {
   app: ConnectedApp;
-  method: string;
-  params: Record<string, JsonValue> | ((remainingMs: number) => Record<string, JsonValue>);
-  bound: boolean;
+  target: EvalTarget;
   control: EvalControl;
   sessionSignal: AbortSignal;
-  guard: (bound: boolean, raw: unknown) => raw is T;
-  closedMessage: string;
-  invalidMessage: string;
 }
 
-export async function resolvePinnedTarget<T>(options: ResolvePinnedTargetOptions<T>): Promise<T> {
-  const {
-    app,
-    method,
-    params,
-    bound,
-    control,
-    sessionSignal,
-    guard,
-    closedMessage,
-    invalidMessage,
-  } = options;
+const MIN_PIN_TTL_MS = 15_000;
+const PIN_TTL_GRACE_MS = 5_000;
+const MAX_INT32 = 0x7fffffff;
+
+const pinProtocols = {
+  flutter: {
+    method: SdkMethod.RUNTIME_FLUTTER_RESOLVE,
+    release: SdkMethod.RUNTIME_FLUTTER_RELEASE,
+    guard: isFlutterEvalResolveResult,
+    params(target: EvalTarget, remaining: number): FlutterEvalResolveRpcParams {
+      if (target.kind === "unbound") return { target };
+      const pinTtlMs = Math.min(
+        MAX_INT32,
+        Math.max(MIN_PIN_TTL_MS, Math.ceil(remaining) + PIN_TTL_GRACE_MS),
+      );
+      return { target, pinTtlMs };
+    },
+  },
+  ios: {
+    method: SdkMethod.RUNTIME_RESOLVE,
+    release: SdkMethod.RUNTIME_RELEASE,
+    guard: isIosEvalResolveResult,
+    params: (target: EvalTarget): IosEvalResolveParams => ({ target }),
+  },
+} as const;
+
+type PinProtocol = keyof typeof pinProtocols;
+type Pinned<T> = T & { release(): Promise<void> };
+
+export function resolvePinnedTarget(
+  runtime: "flutter",
+  ctx: PinContext,
+): Promise<Pinned<FlutterEvalResolveResult>>;
+export function resolvePinnedTarget(
+  runtime: "ios",
+  ctx: PinContext,
+): Promise<Pinned<IosEvalResolveResult>>;
+export async function resolvePinnedTarget(
+  runtime: PinProtocol,
+  { app, target, control, sessionSignal }: PinContext,
+) {
+  const { method, release, params, guard } = pinProtocols[runtime];
+  const bound = target.kind !== "unbound";
   const remaining = control.deadline - Date.now();
   if (remaining <= 0) throw control.timeoutError;
 
   let raw: unknown;
   try {
-    const requestParams = typeof params === "function" ? params(remaining) : params;
-    raw = await app.connection.request(method, requestParams, {
+    raw = await app.connection.request(method, params(target, remaining), {
       timeoutMs: remaining,
       signal: sessionSignal,
     });
@@ -87,7 +119,7 @@ export async function resolvePinnedTarget<T>(options: ResolvePinnedTargetOptions
     }
     control.signal.throwIfAborted();
     if (wasClosed) {
-      throw sessionClosedError(bound, closedMessage);
+      throw sessionClosedError(bound, `Session closed during ${method}`);
     }
     throw err;
   }
@@ -96,18 +128,17 @@ export async function resolvePinnedTarget<T>(options: ResolvePinnedTargetOptions
     if (bound && !app.connection.isClosed) {
       app.connection.close();
     }
-    throw new RpcProtocolError("PROTOCOL_MISMATCH", invalidMessage);
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid SDK ${method} result`);
   }
-  return raw;
+  return { ...raw, release: () => releasePinnedTarget(app, release, raw.pinId) };
 }
 
-export async function releasePinnedTarget(
+async function releasePinnedTarget(
   app: ConnectedApp,
-  method: string,
+  method: (typeof pinProtocols)[PinProtocol]["release"],
   pinId: string | undefined,
-  options?: { skip?: boolean },
 ): Promise<void> {
-  if (!pinId || app.connection.isClosed || options?.skip) return;
+  if (!pinId || app.connection.isClosed) return;
   try {
     const res = await app.connection.request(method, { pinId } satisfies EvalReleaseParams, {
       timeoutMs: RELEASE_TIMEOUT_MS,

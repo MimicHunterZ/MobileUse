@@ -6,10 +6,6 @@ export interface ParsedDartSnippet {
   readonly isStatements: boolean;
 }
 
-export interface PreparedDartSnippet extends ParsedDartSnippet {
-  readonly expression: string;
-}
-
 export interface PrepareDartOptions {
   readonly pinId?: string;
   readonly nullBindings?: readonly string[];
@@ -131,12 +127,13 @@ function foldSegment(
   code: string,
   start: number,
   stopOnCloseBrace: boolean,
-): { text: string; next: number; hasTopLevelSemicolon: boolean } {
+): { text: string; next: number; hasStatementSemicolon: boolean } {
   let out = "";
   let i = start;
   let braceDepth = stopOnCloseBrace ? 1 : 0;
   let parenBracketDepth = 0;
-  let hasTopLevelSemicolon = false;
+  let outerBlock: boolean | undefined;
+  let hasStatementSemicolon = false;
 
   while (i < code.length) {
     const afterComment = skipCommentAt(code, i, "Dart");
@@ -155,22 +152,28 @@ function foldSegment(
 
     const ch = code.charAt(i);
     if (ch === "{") {
+      outerBlock ??= !stopOnCloseBrace && out.trim().length === 0;
       braceDepth += 1;
     } else if (ch === "}") {
       if (stopOnCloseBrace) {
         braceDepth -= 1;
         if (braceDepth === 0) {
-          return { text: out, next: i + 1, hasTopLevelSemicolon };
+          return { text: out, next: i + 1, hasStatementSemicolon };
         }
       } else if (braceDepth > 0) {
         braceDepth -= 1;
+        if (braceDepth === 0) outerBlock = false;
       }
     } else if (ch === "(" || ch === "[") {
       parenBracketDepth += 1;
     } else if (ch === ")" || ch === "]") {
       if (parenBracketDepth > 0) parenBracketDepth -= 1;
-    } else if (ch === ";" && !stopOnCloseBrace && braceDepth === 0 && parenBracketDepth === 0) {
-      hasTopLevelSemicolon = true;
+    } else if (
+      ch === ";" &&
+      parenBracketDepth === 0 &&
+      (braceDepth === 0 || (braceDepth === 1 && outerBlock))
+    ) {
+      hasStatementSemicolon = true;
     } else if (ch === "\r" || ch === "\n") {
       out += " ";
       i += 1;
@@ -184,7 +187,7 @@ function foldSegment(
   if (stopOnCloseBrace) {
     throw new RpcProtocolError("COMPILE_ERROR", "Unterminated Dart string interpolation");
   }
-  return { text: out, next: i, hasTopLevelSemicolon };
+  return { text: out, next: i, hasStatementSemicolon };
 }
 
 function isSwitchStatement(folded: string): boolean {
@@ -265,7 +268,7 @@ function isSwitchStatement(folded: string): boolean {
 }
 
 export function parseDartSnippet(code: string): ParsedDartSnippet {
-  const { text, hasTopLevelSemicolon } = foldSegment(code, 0, false);
+  const { text, hasStatementSemicolon } = foldSegment(code, 0, false);
   const folded = text.trim();
   if (!folded) {
     throw new RpcProtocolError("INVALID_ARGS", "Expected a Dart snippet");
@@ -277,7 +280,7 @@ export function parseDartSnippet(code: string): ParsedDartSnippet {
     );
   }
   const isStatements =
-    hasTopLevelSemicolon || BLOCK_STATEMENT_START_RE.test(folded) || isSwitchStatement(folded);
+    hasStatementSemicolon || BLOCK_STATEMENT_START_RE.test(folded) || isSwitchStatement(folded);
   return { folded, isStatements };
 }
 
@@ -293,12 +296,4 @@ export function formatDartSnippet(parsed: ParsedDartSnippet, options?: PrepareDa
     ? `final dynamic muFn = () { ${parsed.folded} }; return muBridge.encode(muFn());`
     : `final dynamic muFn = () => (${parsed.folded}); return muBridge.encode(muFn());`;
   return `(() { ${consumePart}${nullPart}${body} })()`;
-}
-
-export function prepareDartSnippet(
-  code: string,
-  options?: PrepareDartOptions,
-): PreparedDartSnippet {
-  const parsed = parseDartSnippet(code);
-  return { ...parsed, expression: formatDartSnippet(parsed, options) };
 }
