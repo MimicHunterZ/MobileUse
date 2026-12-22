@@ -27,130 +27,80 @@ final class MobileUsePinEntry {
   final Timer timer;
 }
 
-final class FlutterEvalBridgeRuntime {
-  FlutterEvalBridgeRuntime._();
+void _writeEvalData(wire.EvalDataWriter out, Object? root) {
+  final steps = <_EncodeStep>[_EnterStep(root)];
+  final ancestors = Set<Object>.identity();
 
-  void consumePin(String pinId) {
-    MobileUseEvalBridge.consumePin(pinId);
-  }
-
-  String encode(Object? value) {
-    final buffer = StringBuffer();
-    wire.writeEvalValue(buffer, (out) => _writeJsonValue(out, value));
-    return buffer.toString();
-  }
-
-  static void _writeJsonValue(StringBuffer out, Object? root) {
-    final steps = <_EncodeStep>[_EnterStep(root)];
-    final ancestors = Set<Object>.identity();
-
-    while (steps.isNotEmpty) {
-      final step = steps.removeLast();
-      switch (step) {
-        case _TokenStep(:final token):
-          out.write(token);
-        case _KeyStep(:final key):
-          wire.writeJsonString(out, key);
-          out.write(':');
-        case _ExitContainerStep(:final container, :final closing):
-          ancestors.remove(container);
-          out.write(closing);
-        case _EnterStep(:final value):
-          if (value == null) {
-            out.write('null');
-            continue;
-          }
-          if (value is bool) {
-            out.write(value ? 'true' : 'false');
-            continue;
-          }
-          if (value is String) {
-            wire.writeJsonString(out, value);
-            continue;
-          }
-          if (value is int) {
-            if (value > _maxSafeJsInt || value < _minSafeJsInt) {
-              wire.writeJsonString(out, value.toString());
-            } else {
-              out.write(value);
-            }
-            continue;
-          }
-          if (value is double) {
-            if (value.isNaN || value.isInfinite) {
-              wire.writeJsonString(out, value.toString());
-            } else {
-              out.write(value);
-            }
-            continue;
-          }
-          if (value is! Iterable<Object?> && value is! Map<Object?, Object?>) {
-            _writeHandle(out, value);
-            continue;
-          }
-          if (!ancestors.add(value)) {
-            _writeHandle(out, value);
-            continue;
-          }
-          if (value is Iterable<Object?>) {
+  while (steps.isNotEmpty) {
+    switch (steps.removeLast()) {
+      case _KeyStep(:final key):
+        out.writeKey(key);
+      case _ExitContainerStep(:final container):
+        ancestors.remove(container);
+        out.endContainer();
+      case _EnterStep(:final value):
+        switch (value) {
+          case null:
+            out.writeNull();
+          case bool():
+            out.writeBool(value);
+          case String():
+            out.writeString(value);
+          case int() when value > _maxSafeJsInt || value < _minSafeJsInt:
+          case double() when !value.isFinite:
+            out.writeString(value.toString());
+          case num():
+            out.writeNumber(value);
+          case Iterable<Object?>() when ancestors.add(value):
+            out.beginArray();
+            steps.add(_ExitContainerStep(value));
             final items = value is List<Object?>
                 ? value
                 : value.toList(growable: false);
-            out.write('[');
-            steps.add(_ExitContainerStep(value, ']'));
             for (var i = items.length - 1; i >= 0; i--) {
               steps.add(_EnterStep(items[i]));
-              if (i > 0) steps.add(const _TokenStep(','));
             }
-          } else if (value is Map<Object?, Object?>) {
+          case Map<Object?, Object?>() when ancestors.add(value):
             final entries = value.entries.toList(growable: false);
-            if (_hasUniqueStringKeys(entries)) {
-              out.write('{');
-              steps.add(_ExitContainerStep(value, '}'));
-              for (var i = entries.length - 1; i >= 0; i--) {
-                steps.add(_EnterStep(entries[i].value));
-                steps.add(_KeyStep(entries[i].key as String));
-                if (i > 0) steps.add(const _TokenStep(','));
-              }
+            final asObject = _hasUniqueStringKeys(entries);
+            if (asObject) {
+              out.beginObject();
             } else {
-              out.write('[');
-              steps.add(_ExitContainerStep(value, ']'));
-              for (var i = entries.length - 1; i >= 0; i--) {
-                steps.add(const _TokenStep(']'));
-                steps.add(_EnterStep(entries[i].value));
-                steps.add(const _TokenStep(','));
-                steps.add(_EnterStep(entries[i].key));
-                steps.add(const _TokenStep('['));
-                if (i > 0) steps.add(const _TokenStep(','));
+              out.beginArray();
+            }
+            steps.add(_ExitContainerStep(value));
+            for (final entry in entries.reversed) {
+              if (asObject) {
+                steps.add(_EnterStep(entry.value));
+                steps.add(_KeyStep(entry.key as String));
+              } else {
+                steps.add(_EnterStep([entry.key, entry.value]));
               }
             }
-          }
-      }
+          default:
+            _writeHandle(out, value);
+        }
     }
   }
+}
 
-  static void _writeHandle(StringBuffer out, Object value) {
-    final handle = MobileUseEvalBridge.registerSessionObject(value);
-    final typeName = value.runtimeType.toString();
-    if (handle == null) {
-      wire.writeEvalValueSummary(
-        out,
-        type: typeName,
-        description: value.toString(),
-      );
-      return;
-    }
-    wire.writeEvalHandle(out, handle: handle, type: typeName);
+void _writeHandle(wire.EvalDataWriter out, Object value) {
+  final handle = MobileUseEvalBridge.registerSessionObject(value);
+  final type = value.runtimeType.toString();
+  if (handle == null) {
+    out.writeEvalValueSummary(type: type, description: value.toString());
+    return;
   }
+  out.writeEvalHandle(handle: handle, type: type);
+}
 
-  static bool _hasUniqueStringKeys(List<MapEntry<Object?, Object?>> entries) {
-    final seen = <String>{};
-    for (final entry in entries) {
-      final key = entry.key;
-      if (key is! String || !seen.add(key)) return false;
-    }
-    return true;
+bool _hasUniqueStringKeys(List<MapEntry<Object?, Object?>> entries) {
+  final seen = <String>{};
+  for (final entry in entries) {
+    final key = entry.key;
+    if (key is! String || !seen.add(key)) return false;
   }
+  return true;
 }
 
 sealed class _EncodeStep {
@@ -162,24 +112,21 @@ final class _EnterStep extends _EncodeStep {
   final Object? value;
 }
 
-final class _TokenStep extends _EncodeStep {
-  const _TokenStep(this.token);
-  final String token;
-}
-
 final class _KeyStep extends _EncodeStep {
   const _KeyStep(this.key);
   final String key;
 }
 
 final class _ExitContainerStep extends _EncodeStep {
-  const _ExitContainerStep(this.container, this.closing);
+  const _ExitContainerStep(this.container);
   final Object container;
-  final String closing;
 }
 
 abstract final class MobileUseEvalBridge {
-  static final FlutterEvalBridgeRuntime runtime = FlutterEvalBridgeRuntime._();
+  static final runtime = wire.FlutterEvalBridgeRuntime(
+    consumePin: consumePin,
+    writeValue: _writeEvalData,
+  );
 
   static final Map<String, MobileUsePinEntry> _pendingPins =
       <String, MobileUsePinEntry>{};
@@ -194,8 +141,7 @@ abstract final class MobileUseEvalBridge {
   static final Random _random = Random.secure();
   static int? _currentSession;
 
-  @visibleForTesting
-  static Duration pinTtl = const Duration(seconds: 15);
+  static const _defaultPinTtl = Duration(seconds: 15);
 
   @visibleForTesting
   static MobileUsePinEntry? debugPeekPin(String pinId) => _pendingPins[pinId];
@@ -234,7 +180,7 @@ abstract final class MobileUseEvalBridge {
     }
     final requestedPinTtl = requestedPinTtlMs != null
         ? Duration(milliseconds: requestedPinTtlMs)
-        : null;
+        : _defaultPinTtl;
     _syncSession(params.session);
     final vmServiceUri = await (resolveVmServiceUri ?? _ensureVmServiceUri)();
     final isolateId = developer.Service.getIsolateId(Isolate.current);
@@ -269,7 +215,7 @@ abstract final class MobileUseEvalBridge {
     );
   }
 
-  static String _pinElement(int localId, Element? element, Duration? ttl) {
+  static String _pinElement(int localId, Element? element, Duration ttl) {
     if (element == null) {
       _fail(wire.ErrorCode.staleRef, 'Element disposed or unknown: $localId');
     }
@@ -340,30 +286,21 @@ abstract final class MobileUseEvalBridge {
   }
 
   static String? registerSessionObject(Object obj) {
-    _pruneDeadSessionObjects();
-    try {
-      final existing = _objectToId[obj];
-      if (existing != null && identical(_sessionObjects[existing]?.target, obj)) {
-        return existing;
-      }
-    } on ArgumentError {
-      for (final entry in _sessionObjects.entries) {
-        if (identical(entry.value.target, obj)) return entry.key;
-      }
-    }
     final WeakReference<Object> weakRef;
     try {
+      final existing = _objectToId[obj];
+      if (existing != null &&
+          identical(_sessionObjects[existing]?.target, obj)) {
+        return existing;
+      }
       weakRef = WeakReference<Object>(obj);
     } on ArgumentError {
       return null;
     }
+    _pruneDeadSessionObjects();
     final id = 'obj_${_randomHex(16)}';
+    _objectToId[obj] = id;
     _sessionObjects[id] = weakRef;
-    try {
-      _objectToId[obj] = id;
-    } on ArgumentError {
-      // Non-Expando weak-referenceable types fall back to identical scan.
-    }
     return id;
   }
 
@@ -386,10 +323,10 @@ abstract final class MobileUseEvalBridge {
     State? state,
     Widget? widget,
     RenderObject? renderObject,
-    Duration? ttl,
+    required Duration ttl,
   }) {
     final pinId = 'pin_${_randomHex(8)}';
-    final timer = Timer(ttl ?? pinTtl, () {
+    final timer = Timer(ttl, () {
       _pendingPins.remove(pinId);
     });
     _pendingPins[pinId] = MobileUsePinEntry(

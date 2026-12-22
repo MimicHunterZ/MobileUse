@@ -754,6 +754,60 @@ void main() {
     expect(released, {'released': false});
   });
 
+  test('rejects incomplete or invalid eval structures before returning JSON', () {
+    String encode(void Function(wire.EvalDataWriter) write) {
+      return wire.FlutterEvalBridgeRuntime(
+        consumePin: MobileUseEvalBridge.consumePin,
+        writeValue: (out, _) => write(out),
+      ).encode(null);
+    }
+
+    expect(() => encode((out) => out.beginArray()), throwsStateError);
+    expect(() => encode((out) => out.writeKey('k')), throwsStateError);
+    expect(
+      () => encode((out) => out
+        ..beginObject()
+        ..writeKey('k')
+        ..endContainer()),
+      throwsStateError,
+    );
+    expect(
+      () => encode((out) => out
+        ..writeNull()
+        ..writeBool(true)),
+      throwsStateError,
+    );
+  });
+
+  test('reports only handles emitted for actual objects and cycles', () {
+    final wire.FlutterEvalBridgeRuntime runtime = MobileUseEvalBridge.runtime;
+    final box = _TestBox('owned');
+    final cycle = <Object?>[];
+    cycle.add(cycle);
+    final plain = {
+      'handle': 'obj_00000000000000000000000000000000',
+      'type': '_TestBox',
+    };
+    final result = jsonDecode(runtime.encode({
+      'plain': plain,
+      'nested': [box, box],
+      'cycle': cycle,
+      'record': (42, 'pair'),
+    })) as Map<String, dynamic>;
+    final handles = (result['handles'] as List).cast<String>();
+    expect(handles, hasLength(2));
+    expect(MobileUseEvalBridge.getSessionObject(handles[0]), same(box));
+    expect(MobileUseEvalBridge.getSessionObject(handles[1]), same(cycle));
+    final value = result['value'] as Map<String, dynamic>;
+    expect(value['plain'], plain);
+    expect(value['nested'][0]['handle'], handles[0]);
+    expect(value['nested'][1]['handle'], handles[0]);
+    expect(value['cycle'][0]['handle'], handles[1]);
+    expect(value['record']['description'], '(42, pair)');
+    expect(jsonDecode(runtime.encode(plain)), {'value': plain, 'handles': []});
+    expect(jsonDecode(runtime.encode(box))['handles'], [handles.first]);
+  });
+
   test('encodes scalars, special numbers, collections, cycles, deep nesting, and handles', () {
     MobileUseEvalBridge.ensureInitialized();
     final runtime = MobileUseEvalBridge.runtime;
@@ -801,7 +855,7 @@ void main() {
       deep = <Object?>[deep];
     }
     final deepJson = runtime.encode(deep);
-    expect(deepJson.startsWith('{"value":${'[' * 5000}7${']' * 5000}}'), isTrue);
+    expect(deepJson, '{"value":${'[' * 5000}7${']' * 5000},"handles":[]}');
 
     Object? deepMap = 'leaf';
     for (var i = 0; i < 5000; i++) {
@@ -809,7 +863,7 @@ void main() {
     }
     final deepMapJson = runtime.encode(deepMap);
     expect(deepMapJson.startsWith('{"value":{"n":{"n":'), isTrue);
-    expect(deepMapJson.endsWith('"leaf"${'}' * 5001}'), isTrue);
+    expect(deepMapJson.endsWith('"leaf"${'}' * 5000},"handles":[]}'), isTrue);
 
     final shared = <Object?>[1, 2];
     expect(decode([shared, shared]), [
@@ -1052,9 +1106,6 @@ void main() {
       expect(MobileUseEvalBridge.debugPeekPin(resolvedObj.pinId!), isNull);
       expect(MobileUseEvalBridge.debugPendingPinCount, 0);
 
-      final prevTtl = MobileUseEvalBridge.pinTtl;
-      MobileUseEvalBridge.pinTtl = const Duration(milliseconds: 50);
-      addTearDown(() => MobileUseEvalBridge.pinTtl = prevTtl);
       final handle2 =
           ((jsonDecode(MobileUseEvalBridge.runtime.encode(box))
                       as Map<String, dynamic>)['value']
@@ -1064,6 +1115,7 @@ void main() {
         wire.FlutterEvalResolveParams(
           target: wire.EvalObject(handle: handle2),
           session: 11,
+          pinTtlMs: 50,
         ),
         resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
       );
@@ -1195,7 +1247,7 @@ void main() {
         deep = <Object?>[deep];
       }
       final deepJson = runtime.encode(deep);
-      expect(deepJson, '{"value":${'[' * depth}9${']' * depth}}');
+      expect(deepJson, '{"value":${'[' * depth}9${']' * depth},"handles":[]}');
     },
   );
 
