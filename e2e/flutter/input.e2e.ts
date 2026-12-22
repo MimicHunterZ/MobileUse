@@ -169,7 +169,13 @@ testScene("remount", async (entry) => {
     code: "TIMEOUT",
     message: expect.stringContaining("host changed"),
   });
+  const evalArgs = ["eval", "--timeout", "30s", ...target, ref(node), "self.mounted"];
+  expect(muse.error(3, ...evalArgs)).toMatchObject({
+    code: "NOT_HITTABLE",
+    data: { execution: "not_started" },
+  });
   expect((await refresh()).text("Remount").id).toBe(node.id);
+  expect(muse(...evalArgs)).toEqual({ target: ref(node), thread: "main", value: true });
 });
 testScene("rotate", async (entry) => {
   let view = await open(entry);
@@ -253,6 +259,10 @@ testScene("dual", async (entry) => {
   view.tap(a);
   const c = requireNode(current[1]?.marker, "C");
   expect(c.id).not.toBe(b.id);
+  expect(muse.error(3, "eval", ...target, ref(b), "self.mounted")).toMatchObject({
+    code: "STALE_REF",
+    data: { execution: "not_started" },
+  });
   expect(muse.error(3, "tap", ref(b), ...target)).toMatchObject({
     code: expect.toBeOneOf(["STALE_REF", "NOT_HITTABLE"]),
     data: { delivery: "not_sent" },
