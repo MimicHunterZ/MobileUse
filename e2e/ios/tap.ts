@@ -79,7 +79,7 @@ async function references(
   let view = snapshot([]);
   let baseline = view;
   function gesture(...args: string[]) {
-    const result = query(...args);
+    const result = query(...args, "--timeout", "30s");
     baseline = checkedDiff(result, baseline);
     return result;
   }
@@ -212,7 +212,7 @@ async function prepare(muse: Muse, device: string, lock: string) {
       return view;
     }
     function tap(...args: string[]) {
-      const { ui, ...result } = muse("tap", "300,570", ...args);
+      const { ui, ...result } = muse("tap", "300,570", "--timeout", "30s", ...args);
       assert.deepEqual(result, receipt(device, 300, 570));
       if (args.includes("--app")) assert.equal(ui.kind, "diff");
       else assert.equal(ui, undefined);
