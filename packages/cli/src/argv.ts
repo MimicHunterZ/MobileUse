@@ -14,6 +14,9 @@ export interface CommandArgs extends ParsedArgs {
   timeoutMs: number;
 }
 
+export const EVAL_VALUE_FLAGS = ["file", "thread", "runtime", "library"] as const;
+const evalOptions = EVAL_VALUE_FLAGS.map((key) => `--${key}`);
+
 const VALUE_FLAGS = new Set([
   "-d",
   "--device",
@@ -31,10 +34,7 @@ const VALUE_FLAGS = new Set([
   "--note",
   "--depth",
   "--format",
-  "--file",
-  "--thread",
-  "--runtime",
-  "--library",
+  ...evalOptions,
   "--class",
   "--id",
 ]);
@@ -90,13 +90,10 @@ export function parseArgv(argv: readonly string[], positionals: string[]): Parse
 
     positionals.push(token);
   }
-  if (
-    positionals[0] !== "eval" &&
-    (flags.has("file") || flags.has("thread") || flags.has("runtime") || flags.has("library"))
-  ) {
+  if (positionals[0] !== "eval" && EVAL_VALUE_FLAGS.some((key) => flags.has(key))) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
-      "--file, --thread, --runtime, and --library require eval",
+      `${new Intl.ListFormat("en-US").format(evalOptions)} require eval`,
     );
   }
   return { flags, positionals, repeated };

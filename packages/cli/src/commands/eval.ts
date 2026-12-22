@@ -6,20 +6,26 @@ import {
   checkSchema,
   DaemonMethod,
   type EvalParams,
-  type EvalRuntime,
-  type EvalThread,
+  EvalRuntimeSchema,
+  EvalThreadSchema,
   matchesEvalError,
   ObjectHandleSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
-import { type CommandArgs, getStringFlag, parseNodeRef, snapshotTarget } from "../argv.ts";
+import {
+  type CommandArgs,
+  EVAL_VALUE_FLAGS,
+  getStringFlag,
+  parseNodeRef,
+  snapshotTarget,
+} from "../argv.ts";
 import type { CallDaemon } from "../call-daemon.ts";
 
-export const evalUsage =
-  "eval [@ref|obj_…] <code|--file path> [--runtime native|flutter] [--library <uri-or-suffix>] [--thread main|worker]";
+const EVAL_FLAGS = new Set(["device", "app", "lock", "timeout", "pretty", ...EVAL_VALUE_FLAGS]);
+const EVAL_RUNTIMES = EvalRuntimeSchema.anyOf.map((option) => option.const);
+const EVAL_THREADS = EvalThreadSchema.anyOf.map((option) => option.const);
 
-const EVAL_RUNTIMES = ["native", "flutter"] as const satisfies readonly EvalRuntime[];
-const EVAL_THREADS = ["main", "worker"] as const satisfies readonly EvalThread[];
+export const evalUsage = `eval [@ref|obj_…] <code|--file path> [--runtime ${EVAL_RUNTIMES.join("|")}] [--library <uri-or-suffix>] [--thread ${EVAL_THREADS.join("|")}]`;
 
 function parseEnumFlag<T extends string>(
   flags: CommandArgs["flags"],
@@ -59,20 +65,7 @@ export async function parseEval(args: CommandArgs, startedAt: number): Promise<E
   const { flags, positionals, repeated } = args;
   if (repeated) throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
   for (const [key, value] of flags) {
-    if (
-      ![
-        "device",
-        "app",
-        "lock",
-        "timeout",
-        "pretty",
-        "file",
-        "thread",
-        "runtime",
-        "library",
-      ].includes(key) ||
-      value === ""
-    )
+    if (!EVAL_FLAGS.has(key) || value === "")
       throw new RpcProtocolError("INVALID_ARGS", `Invalid eval option --${key}`);
   }
   const file = getStringFlag(flags, "file");
