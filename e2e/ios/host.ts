@@ -194,8 +194,8 @@ export async function waitApp(
   pid: number | null,
   foreground = true,
 ): Promise<AppEntry | undefined> {
-  for (const deadline = Date.now() + 30000; ; ) {
-    const result = muse.raw("apps", "-d", device);
+  for (const deadline = Date.now() + 60000; ; ) {
+    const result = muse.raw("apps", "-d", device, "--timeout", "30s");
     let apps: AppEntry[] = [];
     if (result.code === 0) {
       const body = JSON.parse(result.stdout) as { ok: boolean; data: { apps: AppEntry[] } };
