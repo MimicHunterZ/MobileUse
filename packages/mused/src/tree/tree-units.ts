@@ -10,6 +10,10 @@ import { mapTree } from "./tree-walk.ts";
 
 export type PixelTree = UiGetTreeResult & { screen: { unit: "px" } };
 
+export function sameRect(a: Rect, b: Rect): boolean {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 function scaleRect(rect: Rect, scale: number): Rect {
   const x = Math.ceil(rect.x * scale);
   const y = Math.ceil(rect.y * scale);

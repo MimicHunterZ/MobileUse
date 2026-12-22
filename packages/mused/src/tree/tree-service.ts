@@ -7,6 +7,7 @@ import type {
 } from "@mimichunterz/mobileuse-protocol";
 import { Document, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import { actionTokens } from "./tree-actions.ts";
+import { clipToken } from "./tree-clip.ts";
 import {
   buildDisplay,
   type DisplayNode,
@@ -63,7 +64,12 @@ export function formatVisibilityMeta(
   }
 }
 
-function formatNodeKey(display: DisplayNode, full: boolean, hasChildren: boolean): string {
+function formatNodeKey(
+  display: DisplayNode,
+  full: boolean,
+  hasChildren: boolean,
+  clipped?: string,
+): string {
   const { node, counters, collapsedBlocked } = display;
   const meta: string[] = [];
 
@@ -104,6 +110,8 @@ function formatNodeKey(display: DisplayNode, full: boolean, hasChildren: boolean
     if (vis) meta.push(vis);
   }
 
+  if (clipped) meta.push(clipped);
+
   // 7. actions
   for (const action of actionTokens(node)) {
     meta.push(action);
@@ -135,15 +143,15 @@ const yamlOptions = { lineWidth: 0, doubleQuotedAsJSON: true };
 function serializeYamlRows<T extends { children?: T[] }>(
   field: "tree" | "pages",
   roots: T[],
-  format: (node: T, hasChildren: boolean) => { key: string; text?: string },
+  format: (node: T, hasChildren: boolean, parent?: T) => { key: string; text?: string },
 ): string {
   if (!roots.length) return `${field}: []\n`;
   const lines = [`${field}:\n`];
   // Serialize one row at a time so YAML recursion does not grow with hierarchy depth.
-  for (const { node, depth } of walkTree(roots)) {
+  for (const { node, depth, parent } of walkTree(roots)) {
     const indent = " ".repeat(2 + depth * 4);
     const hasChildren = Boolean(node.children?.length);
-    const { key, text } = format(node, hasChildren);
+    const { key, text } = format(node, hasChildren, parent);
     const row = new YAMLSeq();
     if (hasChildren || text !== undefined) {
       const value = new Scalar(text === undefined ? null : truncateText(text));
@@ -191,8 +199,13 @@ export function serializeTreeYaml(
   if (raw.truncated) yaml += "truncated: true\n";
   return (
     yaml +
-    serializeYamlRows("tree", displayRoots, (display, hasChildren) => ({
-      key: formatNodeKey(display, full, hasChildren),
+    serializeYamlRows("tree", displayRoots, (display, hasChildren, parent) => ({
+      key: formatNodeKey(
+        display,
+        full,
+        hasChildren,
+        clipToken(display.node, raw.screen, parent?.node),
+      ),
       text: hasChildren || display.collapsedBlocked ? undefined : getDisplayText(display.node),
     }))
   );

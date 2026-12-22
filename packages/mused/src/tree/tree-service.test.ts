@@ -31,6 +31,74 @@ function makeNode(overrides: Partial<RawNode> & { id: number; simpleName: string
 }
 
 describe("TreeService compression and YAML 1.2 serialization", () => {
+  it("reports screen clipping once per identical frame and recalculates it for a subtree", () => {
+    const bounds = { x: 48, y: 2555, width: 1110, height: 157 };
+    const raw: PixelTree = {
+      screen: { ...baseScreen, width: 1206, height: 2622 },
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "Row",
+          bounds,
+          children: [
+            makeNode({ id: 2, simpleName: "Action", bounds, actions: ["click"] }),
+            makeNode({
+              id: 3,
+              simpleName: "Text",
+              text: "部分遮挡与孔洞",
+              bounds: { x: 96, y: 2603, width: 354, height: 61 },
+            }),
+          ],
+        }),
+      ],
+    };
+    expect(serializeTreeText("s", raw)).toContain(
+      'Row @1 clipped=bottom:43%\n  Action @2 click\n  Text @3 clipped=bottom:31% "部分遮挡与孔洞"',
+    );
+    const yaml = serializeTreeYaml("s", raw);
+    expect(yaml.match(/clipped=bottom:\d+%/g)).toEqual([
+      "clipped=bottom:43%",
+      "clipped=bottom:31%",
+    ]);
+    expect(parseYaml(yaml).tree).toHaveLength(1);
+    expect(serializeTreeText("s", selectSubtree(raw, 2), { explicitRoot: true })).toContain(
+      "clipped=bottom:43%",
+    );
+  });
+
+  it("ignores internal clips and uses only the intersection with the screen", () => {
+    const raw: PixelTree = {
+      screen: baseScreen,
+      roots: [
+        makeNode({
+          id: 1,
+          simpleName: "TextView",
+          text: "部分裁剪的原生文本",
+          bounds: { x: 42, y: 448, width: 683, height: 184 },
+          touch: { clip: { x: 42, y: 448, width: 683, height: 105 } },
+        }),
+        makeNode({
+          id: 2,
+          simpleName: "Text",
+          bounds: { x: 1030, y: -25, width: 100, height: 50 },
+        }),
+        makeNode({ id: 3, simpleName: "Icon", bounds: { x: -10, y: 0, width: 40, height: 50 } }),
+        makeNode({
+          id: 4,
+          simpleName: "Outside",
+          bounds: { x: 1080, y: 0, width: 20, height: 50 },
+        }),
+      ],
+    };
+    for (const serialize of [serializeTreeText, serializeTreeYaml]) {
+      expect(serialize("s", raw, { full: true }).match(/clipped=[a-z+]+:\d+%/g)).toEqual([
+        "clipped=top+right:25%",
+        "clipped=left:75%",
+      ]);
+    }
+    expect(serializeTreeJson("s", raw).tree).toEqual(raw.roots);
+  });
+
   it("produces valid YAML 1.2 without coordinates or app header and preserves hierarchy (no single-text hoisting)", () => {
     const raw: PixelTree = {
       screen: baseScreen,

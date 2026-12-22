@@ -1,5 +1,6 @@
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import type { DisplayNode } from "./tree-compression.ts";
+import { sameRect } from "./tree-units.ts";
 import { walkTree } from "./tree-walk.ts";
 
 interface Branch {
@@ -70,15 +71,7 @@ function matchSiblings(branches: Branch[], groups: Set<number>): void {
 function lift(branch: Branch, parent: RawNode): void {
   if (!branch.liftable) return;
   const child = branch.representative;
-  const a = child.bounds;
-  const b = parent.bounds;
-  if (
-    parent.origin === child.origin &&
-    a.x === b.x &&
-    a.y === b.y &&
-    a.width === b.width &&
-    a.height === b.height
-  ) {
+  if (parent.origin === child.origin && sameRect(child.bounds, parent.bounds)) {
     branch.representative = parent;
   } else {
     branch.liftable = false;

@@ -65,6 +65,12 @@ DecorView @337 +1 hidden
 
 需机器解析 YAML 时须显式传入 `--format yaml`，返回裸 YAML 1.2：顶层含 `snapshotId`、`snapshotPath`、`tree` 及可选 `hasWindowFocus`、`pages`、`truncated`；键名与顺序见[现有 YAML 和 JSON](../architecture/tree-compression.md#现有-yaml-和-json)。
 
+### 部分裁剪
+
+紧凑文本和 YAML 只标记跨过屏幕边缘的节点。`clipped=bottom:43%` 表示节点下缘超出屏幕，布局矩形有 43% 的面积在屏幕内。多边裁剪按上、右、下、左排列，如 `clipped=top+right:25%`。比例四舍五入到整数，部分可见时限制在 1% 至 99%。展示树中父子布局矩形相同时只在父节点标记，单独查询子树会重新标记根。
+
+比例不计屏幕内部的容器裁剪和其他控件的覆盖，也不表示文字可读程度或可点击面积。JSON 保留原始的 `bounds` 和 `screen`。
+
 ### 页面和操作
 
 默认 `pages` 省略隐藏根，折叠没有独立内容且只包含一个可定位子页的框架容器。业务控制器、独立导航操作、分栏和模态入口保留。完整 JSON 中 `isContainer` 标记框架容器，`isPresented` 标记直接呈现的模态页。省略页面入口不注销原引用，仍可按页查询当前子树。

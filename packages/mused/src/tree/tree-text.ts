@@ -1,5 +1,6 @@
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import { actionTokens } from "./tree-actions.ts";
+import { clipToken } from "./tree-clip.ts";
 import { buildDisplay, type DisplayNode, type TreeOptions } from "./tree-compression.ts";
 import type { PixelTree } from "./tree-units.ts";
 import { walkTree } from "./tree-walk.ts";
@@ -81,6 +82,7 @@ function nodeLine(
   display: DisplayNode,
   common: Attributes | undefined,
   sharedBlocker: boolean,
+  clipped?: string,
 ): string {
   const { node, children, counters } = display;
   const { simpleName, role, state, visibility } = node;
@@ -104,6 +106,7 @@ function nodeLine(
   if (state.selected) parts.push("selected");
   if (state.focused) parts.push("focused");
   if (state.scrollable) parts.push("scrollable");
+  if (clipped) parts.push(clipped);
   if (visibility?.kind === "blocked") {
     parts.push(visibility.inferred ? "blocked?" : "blocked");
     if (!sharedBlocker) parts.push(`by @${visibility.byId}`);
@@ -150,9 +153,15 @@ export function serializeTreeText(
   }
   if (raw.truncated) lines.push("truncated: true");
   lines.push(...declarations, roots.length ? "tree:" : "tree: []");
-  for (const { node: display, depth } of walkTree(roots)) {
+  for (const { node: display, depth, parent } of walkTree(roots)) {
     lines.push(
-      "  ".repeat(depth) + nodeLine(display, common.get(display.node.simpleName), sharedBlocker),
+      "  ".repeat(depth) +
+        nodeLine(
+          display,
+          common.get(display.node.simpleName),
+          sharedBlocker,
+          clipToken(display.node, raw.screen, parent?.node),
+        ),
     );
   }
   return `${lines.join("\n")}\n`;
