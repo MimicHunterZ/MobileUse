@@ -32,7 +32,7 @@ sequenceDiagram
     D-->>P: 当前引擎的节点与创建位置表
 ```
 
-[原生插件](../../sdk/flutter/mobileuse_flutter/android/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt) 在解绑时移除处理器并重置 `ready`。Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 等待 `BindingBase.debugBindingType()` 非空，检查间隔从 16 ms 逐次翻倍至 1024 ms，之后保持该间隔。慢启动不会因固定的等待上限漏注册。
+[原生插件](../../sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt) 在解绑时移除处理器并重置 `ready`。Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 等待 `BindingBase.debugBindingType()` 非空，检查间隔从 16 ms 逐次翻倍至 1024 ms，之后保持该间隔。慢启动不会因固定的等待上限漏注册。
 
 | 场景 | 行为 |
 |---|---|
@@ -108,7 +108,7 @@ Flutter Dart 求值以零依赖 SPI 挂接在原生核心 SDK 之上，由 `muse
 
 ### 零依赖扩展与动态能力宣告
 
-- **Android**：`mobileuse-core` 定义仅引用 `mobileuse-protocol` 的 `FlutterEvalService`，`MobileUseInitializer` 在 `FLAG_DEBUGGABLE` 下通过 `ServiceLoader` 加载 `mobileuse-flutter` 提供的 [AndroidFlutterEvalService](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/AndroidFlutterEvalService.kt)。[MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/android/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt) 维护进程内活跃引擎注册表，支持无快照求值与多引擎检测。
+- **Android**：`mobileuse-core` 定义仅引用 `mobileuse-protocol` 的 `FlutterEvalService`，`MobileUseInitializer` 在 `FLAG_DEBUGGABLE` 下通过 `ServiceLoader` 加载 `mobileuse-flutter` 提供的 [AndroidFlutterEvalService](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/AndroidFlutterEvalService.kt)。[MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt) 维护进程内活跃引擎注册表，支持无快照求值与多引擎检测。
 - **iOS 模拟器**：`MobileUseCore` 定义 `FlutterEvalService`，[MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift) 注册 [FlutterEvalBridge](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterEvalBridge.swift) 至 `MobileUseSDK`。`SimulatorServer` 在每次新连接构造 `session.hello` 时动态生成 `modules`，避免 ObjC `+load` 与插件注册先后顺序导致能力漏宣告。
 - **方法级宣告**：仅当宿主注册了 `FlutterEvalService` 时，`runtime` 模块才宣告 `runtime.flutterResolve` 与 `runtime.flutterRelease`，纯原生应用的能力面保持不变。
 

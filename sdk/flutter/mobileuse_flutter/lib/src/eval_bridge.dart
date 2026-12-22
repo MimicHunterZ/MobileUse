@@ -13,22 +13,18 @@ const int _minSafeJsInt = -9007199254740991;
 
 final class MobileUsePinEntry {
   MobileUsePinEntry({
-    required this.pinId,
     required this.self,
     required this.timer,
-    required this.expiresAt,
     this.state,
     this.widget,
     this.renderObject,
   });
 
-  final String pinId;
   final Object self;
   final State? state;
   final Widget? widget;
   final RenderObject? renderObject;
   final Timer timer;
-  final DateTime expiresAt;
 }
 
 final class FlutterEvalBridgeRuntime {
@@ -88,29 +84,32 @@ final class FlutterEvalBridgeRuntime {
             }
             continue;
           }
+          if (value is! Iterable<Object?> && value is! Map<Object?, Object?>) {
+            _writeHandle(out, value);
+            continue;
+          }
           if (!ancestors.add(value)) {
             _writeHandle(out, value);
             continue;
           }
           if (value is Iterable<Object?>) {
-            final items = value.toList(growable: false);
+            final items = value is List<Object?>
+                ? value
+                : value.toList(growable: false);
             out.write('[');
             steps.add(_ExitContainerStep(value, ']'));
             for (var i = items.length - 1; i >= 0; i--) {
               steps.add(_EnterStep(items[i]));
               if (i > 0) steps.add(const _TokenStep(','));
             }
-            continue;
-          }
-          if (value is Map<Object?, Object?>) {
+          } else if (value is Map<Object?, Object?>) {
             final entries = value.entries.toList(growable: false);
-            final stringKeys = _uniqueStringKeys(entries);
-            if (stringKeys != null) {
+            if (_hasUniqueStringKeys(entries)) {
               out.write('{');
               steps.add(_ExitContainerStep(value, '}'));
               for (var i = entries.length - 1; i >= 0; i--) {
                 steps.add(_EnterStep(entries[i].value));
-                steps.add(_KeyStep(stringKeys[i]));
+                steps.add(_KeyStep(entries[i].key as String));
                 if (i > 0) steps.add(const _TokenStep(','));
               }
             } else {
@@ -125,10 +124,7 @@ final class FlutterEvalBridgeRuntime {
                 if (i > 0) steps.add(const _TokenStep(','));
               }
             }
-            continue;
           }
-          ancestors.remove(value);
-          _writeHandle(out, value);
       }
     }
   }
@@ -147,17 +143,13 @@ final class FlutterEvalBridgeRuntime {
     wire.writeEvalHandle(out, handle: handle, type: typeName);
   }
 
-  static List<String>? _uniqueStringKeys(
-    List<MapEntry<Object?, Object?>> entries,
-  ) {
+  static bool _hasUniqueStringKeys(List<MapEntry<Object?, Object?>> entries) {
     final seen = <String>{};
-    final keys = <String>[];
     for (final entry in entries) {
       final key = entry.key;
-      if (key is! String || !seen.add(key)) return null;
-      keys.add(key);
+      if (key is! String || !seen.add(key)) return false;
     }
-    return keys;
+    return true;
   }
 }
 
@@ -197,6 +189,8 @@ abstract final class MobileUseEvalBridge {
   );
   static final Map<String, WeakReference<Object>> _sessionObjects =
       <String, WeakReference<Object>>{};
+  static const int _initialPruneThreshold = 64;
+  static int _nextPruneAt = _initialPruneThreshold;
   static final Random _random = Random.secure();
   static int? _currentSession;
 
@@ -209,12 +203,21 @@ abstract final class MobileUseEvalBridge {
   @visibleForTesting
   static int get debugPendingPinCount => _pendingPins.length;
 
+  @visibleForTesting
+  static int get debugSessionObjectCount => _sessionObjects.length;
+
+  @visibleForTesting
+  static int get debugNextPruneAt => _nextPruneAt;
+
   static void ensureInitialized() {
     // Eagerly evaluate static finals so VM Service getObject never sees @Sentinel NotInitialized.
     runtime.hashCode;
     _pendingPins.isEmpty;
     _sessionObjects.isEmpty;
   }
+
+  static Never _fail(wire.ErrorCode code, String message) =>
+      throw PlatformException(code: code.wireValue, message: message);
 
   static Future<wire.FlutterEvalResolveResult> resolve(
     wire.FlutterEvalResolveParams params, {
@@ -224,80 +227,70 @@ abstract final class MobileUseEvalBridge {
     ensureInitialized();
     final requestedPinTtlMs = params.pinTtlMs;
     if (requestedPinTtlMs != null && requestedPinTtlMs <= 0) {
-      throw PlatformException(
-        code: wire.ErrorCode.invalidArgs.wireValue,
-        message: 'Invalid Flutter eval pin TTL: $requestedPinTtlMs',
+      _fail(
+        wire.ErrorCode.invalidArgs,
+        'Invalid Flutter eval pin TTL: $requestedPinTtlMs',
       );
     }
     final requestedPinTtl = requestedPinTtlMs != null
         ? Duration(milliseconds: requestedPinTtlMs)
         : null;
     _syncSession(params.session);
-    _pruneExpiredPins();
     final vmServiceUri = await (resolveVmServiceUri ?? _ensureVmServiceUri)();
     final isolateId = developer.Service.getIsolateId(Isolate.current);
     if (isolateId == null || isolateId.isEmpty) {
-      throw PlatformException(
-        code: wire.ErrorCode.unsupported.wireValue,
-        message: 'Dart isolate service ID is unavailable',
+      _fail(
+        wire.ErrorCode.unsupported,
+        'Dart isolate service ID is unavailable',
       );
     }
 
-    switch (params.target) {
-      case wire.EvalUnbound():
-        return wire.FlutterEvalResolveResult(
-          vmServiceUri: vmServiceUri,
-          isolateId: isolateId,
-        );
-      case wire.EvalObject(:final handle):
-        final obj = getSessionObject(handle);
-        if (obj == null) {
-          throw PlatformException(
-            code: wire.ErrorCode.staleRef.wireValue,
-            message: 'Object collected or session changed',
-          );
-        }
-        final pinId = _pinTarget(self: obj, ttl: requestedPinTtl);
-        return wire.FlutterEvalResolveResult(
-          vmServiceUri: vmServiceUri,
-          isolateId: isolateId,
-          pinId: pinId,
-        );
-      case wire.EvalNode(:final localId):
-        final element = lookupElement?.call(localId);
-        if (element == null) {
-          throw PlatformException(
-            code: wire.ErrorCode.staleRef.wireValue,
-            message: 'Element disposed or unknown: $localId',
-          );
-        }
-        if (!element.mounted) {
-          throw PlatformException(
-            code: wire.ErrorCode.notHittable.wireValue,
-            message: 'Element is no longer mounted: $localId',
-          );
-        }
-        final state = element is StatefulElement ? element.state : null;
-        final pinId = _pinTarget(
-          self: element,
-          state: state,
-          widget: element.widget,
-          renderObject: element.findRenderObject(),
-          ttl: requestedPinTtl,
-        );
-        return wire.FlutterEvalResolveResult(
-          vmServiceUri: vmServiceUri,
-          isolateId: isolateId,
-          pinId: pinId,
-        );
-    }
+    final pinId = switch (params.target) {
+      wire.EvalUnbound() => null,
+      wire.EvalObject(:final handle) => _pinTarget(
+        self:
+            getSessionObject(handle) ??
+            _fail(
+              wire.ErrorCode.staleRef,
+              'Object collected or session changed',
+            ),
+        ttl: requestedPinTtl,
+      ),
+      wire.EvalNode(:final localId) => _pinElement(
+        localId,
+        lookupElement?.call(localId),
+        requestedPinTtl,
+      ),
+    };
+    return wire.FlutterEvalResolveResult(
+      vmServiceUri: vmServiceUri,
+      isolateId: isolateId,
+      pinId: pinId,
+    );
   }
 
-  static wire.FlutterEvalReleaseResult release(
-    wire.FlutterEvalReleaseParams params,
-  ) {
+  static String _pinElement(int localId, Element? element, Duration? ttl) {
+    if (element == null) {
+      _fail(wire.ErrorCode.staleRef, 'Element disposed or unknown: $localId');
+    }
+    if (!element.mounted) {
+      _fail(
+        wire.ErrorCode.notHittable,
+        'Element is no longer mounted: $localId',
+      );
+    }
+    return _pinTarget(
+      self: element,
+      state: element is StatefulElement ? element.state : null,
+      widget: element.widget,
+      renderObject: element.findRenderObject(),
+      ttl: ttl,
+    );
+  }
+
+  static wire.EvalReleaseResult release(wire.EvalReleaseParams params) {
     ensureInitialized();
-    return wire.FlutterEvalReleaseResult(released: releasePin(params.pinId));
+    return wire.EvalReleaseResult(released: releasePin(params.pinId));
   }
 
   static void _syncSession(int session) {
@@ -308,18 +301,7 @@ abstract final class MobileUseEvalBridge {
     }
     _pendingPins.clear();
     _sessionObjects.clear();
-  }
-
-  static void _pruneExpiredPins() {
-    if (_pendingPins.isEmpty) return;
-    final now = DateTime.now();
-    final expired = <String>[];
-    _pendingPins.forEach((id, entry) {
-      if (!entry.expiresAt.isAfter(now)) expired.add(id);
-    });
-    for (final id in expired) {
-      _pendingPins.remove(id)?.timer.cancel();
-    }
+    _nextPruneAt = _initialPruneThreshold;
   }
 
   static Future<String> _ensureVmServiceUri() async {
@@ -332,9 +314,9 @@ abstract final class MobileUseEvalBridge {
     }
     final wsUri = info.serverWebSocketUri ?? _toWebSocketUri(info.serverUri);
     if (wsUri == null) {
-      throw PlatformException(
-        code: wire.ErrorCode.unsupported.wireValue,
-        message: 'Dart VM Service is unavailable in this Flutter runtime',
+      _fail(
+        wire.ErrorCode.unsupported,
+        'Dart VM Service is unavailable in this Flutter runtime',
       );
     }
     return wsUri.toString();
@@ -394,7 +376,9 @@ abstract final class MobileUseEvalBridge {
   }
 
   static void _pruneDeadSessionObjects() {
+    if (_sessionObjects.length < _nextPruneAt) return;
     _sessionObjects.removeWhere((_, ref) => ref.target == null);
+    _nextPruneAt = max(_initialPruneThreshold, _sessionObjects.length * 2);
   }
 
   static String _pinTarget({
@@ -405,29 +389,23 @@ abstract final class MobileUseEvalBridge {
     Duration? ttl,
   }) {
     final pinId = 'pin_${_randomHex(8)}';
-    final effectiveTtl = ttl ?? pinTtl;
-    final timer = Timer(effectiveTtl, () {
+    final timer = Timer(ttl ?? pinTtl, () {
       _pendingPins.remove(pinId);
     });
     _pendingPins[pinId] = MobileUsePinEntry(
-      pinId: pinId,
       self: self,
       state: state,
       widget: widget,
       renderObject: renderObject,
       timer: timer,
-      expiresAt: DateTime.now().add(effectiveTtl),
     );
     return pinId;
   }
 
-  static Object consumePin(String pinId) {
-    final entry = _pendingPins.remove(pinId);
-    if (entry == null) {
+  static void consumePin(String pinId) {
+    if (!releasePin(pinId)) {
       throw StateError('Pin not found or expired: $pinId');
     }
-    entry.timer.cancel();
-    return entry.self;
   }
 
   static bool releasePin(String pinId) {

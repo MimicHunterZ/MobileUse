@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -943,7 +944,7 @@ void main() {
       );
       expect(
         MobileUseEvalBridge.release(
-          wire.FlutterEvalReleaseParams(pinId: resolvedStateful.pinId!),
+          wire.EvalReleaseParams(pinId: resolvedStateful.pinId!),
         ).released,
         isFalse,
       );
@@ -968,7 +969,7 @@ void main() {
       expect(statelessPin.widget, same(statelessElement.widget));
       expect(
         MobileUseEvalBridge.release(
-          wire.FlutterEvalReleaseParams(pinId: resolvedStateless.pinId!),
+          wire.EvalReleaseParams(pinId: resolvedStateless.pinId!),
         ).released,
         isTrue,
       );
@@ -1084,6 +1085,197 @@ void main() {
       await tester.pump(const Duration(milliseconds: 140));
       expect(MobileUseEvalBridge.debugPeekPin(extended.pinId!), isNull);
       expect(MobileUseEvalBridge.debugPendingPinCount, 0);
+    },
+  );
+
+  test(
+    'registers 300+ session objects with exponential prune threshold and session reset',
+    () async {
+      await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(target: wire.EvalUnbound(), session: 101),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      expect(MobileUseEvalBridge.debugSessionObjectCount, 0);
+      expect(MobileUseEvalBridge.debugNextPruneAt, 64);
+
+      const count = 320;
+      final objects = List<_TestBox>.generate(count, (i) => _TestBox('o_$i'));
+      final handles = <String>[];
+      for (var i = 0; i < count; i++) {
+        final handle = MobileUseEvalBridge.registerSessionObject(objects[i]);
+        expect(handle, isNotNull);
+        handles.add(handle!);
+        if (i == 63) {
+          expect(MobileUseEvalBridge.debugNextPruneAt, 64);
+        } else if (i == 64) {
+          expect(MobileUseEvalBridge.debugNextPruneAt, 128);
+        } else if (i == 128) {
+          expect(MobileUseEvalBridge.debugNextPruneAt, 256);
+        } else if (i == 256) {
+          expect(MobileUseEvalBridge.debugNextPruneAt, 512);
+        }
+      }
+
+      expect(handles.toSet(), hasLength(count));
+      expect(MobileUseEvalBridge.debugSessionObjectCount, count);
+      expect(MobileUseEvalBridge.debugNextPruneAt, 512);
+
+      for (var i = 0; i < count; i++) {
+        expect(MobileUseEvalBridge.getSessionObject(handles[i]), same(objects[i]));
+        expect(MobileUseEvalBridge.registerSessionObject(objects[i]), handles[i]);
+      }
+      expect(MobileUseEvalBridge.debugSessionObjectCount, count);
+      expect(MobileUseEvalBridge.debugNextPruneAt, 512);
+
+      await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(target: wire.EvalUnbound(), session: 102),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      expect(MobileUseEvalBridge.debugSessionObjectCount, 0);
+      expect(MobileUseEvalBridge.debugNextPruneAt, 64);
+      for (final handle in handles) {
+        expect(MobileUseEvalBridge.getSessionObject(handle), isNull);
+      }
+    },
+  );
+
+  test(
+    'encodes List and non-List Iterables consistently, handles duplicate string keys, and survives 5000+ nested Lists',
+    () {
+      MobileUseEvalBridge.ensureInitialized();
+      final runtime = MobileUseEvalBridge.runtime;
+
+      final listValue = <Object?>[1, 'two', true, null];
+      final setValue = <Object?>{1, 'two', true, null};
+      final iterableValue = Iterable<Object?>.generate(
+        listValue.length,
+        (i) => listValue[i],
+      );
+      final listJson = runtime.encode(listValue);
+      expect(runtime.encode(setValue), listJson);
+      expect(runtime.encode(iterableValue), listJson);
+      expect(
+        (jsonDecode(listJson) as Map<String, dynamic>)['value'],
+        [1, 'two', true, null],
+      );
+
+      final cyclicSet = <Object?>{};
+      cyclicSet.add(cyclicSet);
+      final cyclicSetDecoded =
+          (jsonDecode(runtime.encode(cyclicSet))
+                  as Map<String, dynamic>)['value']
+              as List<dynamic>;
+      expect(cyclicSetDecoded, hasLength(1));
+      expect(
+        (cyclicSetDecoded.single as Map<String, dynamic>)['handle'],
+        matches(RegExp(r'^obj_[a-f0-9]{32}$')),
+      );
+
+      final dupKeyA = String.fromCharCodes('dup_key_1'.codeUnits);
+      final dupKeyB = String.fromCharCodes('dup_key_1'.codeUnits);
+      expect(identical(dupKeyA, dupKeyB), isFalse);
+      final conflictMap = LinkedHashMap<Object?, Object?>(
+        equals: identical,
+        hashCode: identityHashCode,
+      )
+        ..[dupKeyA] = 1
+        ..[dupKeyB] = 2;
+      expect(
+        (jsonDecode(runtime.encode(conflictMap))
+            as Map<String, dynamic>)['value'],
+        [
+          ['dup_key_1', 1],
+          ['dup_key_1', 2],
+        ],
+      );
+
+      const depth = 5050;
+      Object? deep = 9;
+      for (var i = 0; i < depth; i++) {
+        deep = <Object?>[deep];
+      }
+      final deepJson = runtime.encode(deep);
+      expect(deepJson, '{"value":${'[' * depth}9${']' * depth}}');
+    },
+  );
+
+  testWidgets(
+    'enforces one-shot consumePin, throws StateError on replay or timer expiry, and rejects non-positive pinTtlMs',
+    (tester) async {
+      await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(target: wire.EvalUnbound(), session: 201),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      final box = _TestBox('pin_target');
+      final handle = MobileUseEvalBridge.registerSessionObject(box)!;
+
+      final first = await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(
+          target: wire.EvalObject(handle: handle),
+          session: 201,
+          pinTtlMs: 500,
+        ),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      expect(first.pinId, isNotNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 1);
+
+      MobileUseEvalBridge.consumePin(first.pinId!);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
+      expect(MobileUseEvalBridge.debugPeekPin(first.pinId!), isNull);
+      expect(
+        () => MobileUseEvalBridge.consumePin(first.pinId!),
+        throwsStateError,
+      );
+      expect(
+        MobileUseEvalBridge.release(
+          wire.EvalReleaseParams(pinId: first.pinId!),
+        ).released,
+        isFalse,
+      );
+
+      final second = await MobileUseEvalBridge.resolve(
+        wire.FlutterEvalResolveParams(
+          target: wire.EvalObject(handle: handle),
+          session: 201,
+          pinTtlMs: 80,
+        ),
+        resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+      );
+      expect(MobileUseEvalBridge.debugPendingPinCount, 1);
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(MobileUseEvalBridge.debugPeekPin(second.pinId!), isNotNull);
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(MobileUseEvalBridge.debugPeekPin(second.pinId!), isNull);
+      expect(MobileUseEvalBridge.debugPendingPinCount, 0);
+      expect(
+        () => MobileUseEvalBridge.runtime.consumePin(second.pinId!),
+        throwsStateError,
+      );
+      expect(
+        MobileUseEvalBridge.release(
+          wire.EvalReleaseParams(pinId: second.pinId!),
+        ).released,
+        isFalse,
+      );
+
+      await expectLater(
+        () => MobileUseEvalBridge.resolve(
+          wire.FlutterEvalResolveParams(
+            target: wire.EvalUnbound(),
+            session: 201,
+            pinTtlMs: 0,
+          ),
+          resolveVmServiceUri: () async => 'ws://127.0.0.1:8181/tok=/ws',
+        ),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            wire.ErrorCode.invalidArgs.wireValue,
+          ),
+        ),
+      );
     },
   );
 }

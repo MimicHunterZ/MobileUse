@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
-  existsSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -20,6 +19,9 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 const execFileAsync = promisify(execFile);
 
 const KERNEL_MAGIC = 0x90abcdef;
+const DART_URI_CHARS = "[!#$%&()*+,\\-./0-9:;=?@A-Z[\\]^_`a-z{|}~]";
+const FILE_DART_URI_RE = new RegExp(`file:///${DART_URI_CHARS}+?\\.dart`, "g");
+const PKG_DART_URI_RE = new RegExp(`package:[a-zA-Z0-9_]+/${DART_URI_CHARS}+?\\.dart`, "g");
 const KERNEL_BLOB_APK_ENTRY = "assets/flutter_assets/kernel_blob.bin";
 const KERNEL_BLOB_IOS_RELATIVE = join(
   "Frameworks",
@@ -29,8 +31,7 @@ const KERNEL_BLOB_IOS_RELATIVE = join(
 );
 
 export interface KernelHeader {
-  magic: number;
-  formatVersion: number;
+  readonly formatVersion: number;
 }
 
 export interface SynthesizedPackageConfig {
@@ -77,7 +78,7 @@ export function readKernelHeader(filePath: string): KernelHeader {
         `Invalid Dart kernel magic 0x${magic.toString(16)} in ${filePath}`,
       );
     }
-    return { magic, formatVersion: header.readUInt32BE(4) };
+    return { formatVersion: header.readUInt32BE(4) };
   } finally {
     closeSync(fd);
   }
@@ -166,13 +167,14 @@ export function synthesizePackageConfig(
     }
 
     const sliceStr = raw.subarray(start, end).toString("latin1");
-    const fileUris = new Set(
-      sliceStr.match(/file:\/\/\/[!#$%&()*+,\-./0-9:;=?@A-Z[\]^_`a-z{|}~]+?\.dart/g) ?? [],
-    );
-    const pkgUris = new Set(
-      sliceStr.match(/package:[a-zA-Z0-9_]+\/[!#$%&()*+,\-./0-9:;=?@A-Z[\]^_`a-z{|}~]+?\.dart/g) ??
-        [],
-    );
+    const fileUrisByBase = new Map<string, string[]>();
+    for (const fu of new Set(sliceStr.match(FILE_DART_URI_RE) ?? [])) {
+      const base = fu.slice(fu.lastIndexOf("/") + 1);
+      const list = fileUrisByBase.get(base);
+      if (list) list.push(fu);
+      else fileUrisByBase.set(base, [fu]);
+    }
+    const pkgUris = new Set(sliceStr.match(PKG_DART_URI_RE) ?? []);
 
     const byPkg = new Map<string, string[]>();
     for (const pu of pkgUris) {
@@ -192,7 +194,9 @@ export function synthesizePackageConfig(
       let prefix: string | null = null;
       for (const sub of subs) {
         const suffix = `/${sub}`;
-        for (const fu of fileUris) {
+        const candidates = fileUrisByBase.get(sub.slice(sub.lastIndexOf("/") + 1));
+        if (!candidates) continue;
+        for (const fu of candidates) {
           if (fu.endsWith(suffix)) {
             prefix = fu.slice(0, fu.length - sub.length);
             break;
@@ -201,21 +205,13 @@ export function synthesizePackageConfig(
         if (prefix) break;
       }
       if (!prefix) continue;
-      if (prefix.endsWith("/lib/")) {
-        pkgInfo.set(name, {
-          name,
-          rootUri: prefix.slice(0, -"/lib/".length),
-          packageUri: "lib/",
-          languageVersion: compLang,
-        });
-      } else {
-        pkgInfo.set(name, {
-          name,
-          rootUri: prefix,
-          packageUri: "",
-          languageVersion: compLang,
-        });
-      }
+      const hasLib = prefix.endsWith("/lib/");
+      pkgInfo.set(name, {
+        name,
+        rootUri: hasLib ? prefix.slice(0, -"/lib/".length) : prefix,
+        packageUri: hasLib ? "lib/" : "",
+        languageVersion: compLang,
+      });
     }
   }
 
@@ -228,12 +224,16 @@ function sanitizeKey(value: string): string {
   return value.replace(/[^a-zA-Z0-9._-]/g, "_");
 }
 
+function fileSize(path: string): number {
+  return statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+}
+
 function ensurePackageConfig(
   kernelBlobPath: string,
   packageConfigPath: string,
   fallbackMajorMinor: string,
 ): void {
-  if (existsSync(packageConfigPath) && statSync(packageConfigPath).size > 0) return;
+  if (fileSize(packageConfigPath) > 0) return;
   const tmpOut = `${packageConfigPath}.${process.pid}.${Date.now()}.tmp`;
   try {
     synthesizePackageConfig(kernelBlobPath, tmpOut, fallbackMajorMinor);
@@ -241,6 +241,17 @@ function ensurePackageConfig(
   } finally {
     rmSync(tmpOut, { force: true });
   }
+}
+
+function finalizeCachedArtifact(
+  kernelBlobPath: string,
+  packageConfigPath: string,
+  fingerprint: string,
+  formatVersion: number,
+  fallbackMajorMinor: string,
+): CachedKernelArtifact {
+  ensurePackageConfig(kernelBlobPath, packageConfigPath, fallbackMajorMinor);
+  return { kernelBlobPath, packageConfigPath, fingerprint, formatVersion };
 }
 
 export async function extractAndroidKernelBlob(options: {
@@ -301,15 +312,15 @@ export async function extractAndroidKernelBlob(options: {
   const kernelBlobPath = join(entryDir, "kernel_blob.bin");
   const packageConfigPath = join(entryDir, "package_config.json");
 
-  if (existsSync(kernelBlobPath) && statSync(kernelBlobPath).size > 0) {
+  if (fileSize(kernelBlobPath) > 0) {
     const header = readKernelHeader(kernelBlobPath);
-    ensurePackageConfig(kernelBlobPath, packageConfigPath, fallbackMajorMinor);
-    return {
+    return finalizeCachedArtifact(
       kernelBlobPath,
       packageConfigPath,
       fingerprint,
-      formatVersion: header.formatVersion,
-    };
+      header.formatVersion,
+      fallbackMajorMinor,
+    );
   }
 
   mkdirSync(entryDir, { recursive: true, mode: 0o700 });
@@ -317,9 +328,7 @@ export async function extractAndroidKernelBlob(options: {
   const workDir = await mkdtemp(join(entryDir, ".extract-"));
   try {
     let extractedPath: string | null = null;
-    for (let i = 0; i < apkPaths.length; i++) {
-      const apkPath = apkPaths[i];
-      if (!apkPath) continue;
+    for (const [i, apkPath] of apkPaths.entries()) {
       signal.throwIfAborted();
       const localApk = join(workDir, `apk_${i}.apk`);
       await adb(["-s", deviceId, "pull", apkPath, localApk], timeoutMs, signal);
@@ -329,7 +338,7 @@ export async function extractAndroidKernelBlob(options: {
           signal,
         });
         const candidate = join(workDir, "kernel_blob.bin");
-        if (existsSync(candidate) && statSync(candidate).size > 0) {
+        if (fileSize(candidate) > 0) {
           extractedPath = candidate;
           break;
         }
@@ -347,13 +356,13 @@ export async function extractAndroidKernelBlob(options: {
     }
     const header = readKernelHeader(extractedPath);
     renameSync(extractedPath, kernelBlobPath);
-    ensurePackageConfig(kernelBlobPath, packageConfigPath, fallbackMajorMinor);
-    return {
+    return finalizeCachedArtifact(
       kernelBlobPath,
       packageConfigPath,
       fingerprint,
-      formatVersion: header.formatVersion,
-    };
+      header.formatVersion,
+      fallbackMajorMinor,
+    );
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
@@ -387,13 +396,13 @@ export async function resolveIosKernelBlob(options: {
   }
 
   const kernelBlobPath = join(appContainer, KERNEL_BLOB_IOS_RELATIVE);
-  if (!existsSync(kernelBlobPath)) {
+  const st = statSync(kernelBlobPath, { throwIfNoEntry: false });
+  if (!st) {
     throw new RpcProtocolError(
       "UNSUPPORTED",
       `Installed iOS app ${appId} does not contain ${KERNEL_BLOB_IOS_RELATIVE} (Debug build required)`,
     );
   }
-  const st = statSync(kernelBlobPath);
   if (st.size <= 0) {
     throw new RpcProtocolError(
       "UNSUPPORTED",
@@ -408,12 +417,11 @@ export async function resolveIosKernelBlob(options: {
     .slice(0, 24);
   const entryDir = join(cacheRoot, sanitizeKey(appId), fingerprint);
   mkdirSync(entryDir, { recursive: true, mode: 0o700 });
-  const packageConfigPath = join(entryDir, "package_config.json");
-  ensurePackageConfig(kernelBlobPath, packageConfigPath, fallbackMajorMinor);
-  return {
+  return finalizeCachedArtifact(
     kernelBlobPath,
-    packageConfigPath,
+    join(entryDir, "package_config.json"),
     fingerprint,
-    formatVersion: header.formatVersion,
-  };
+    header.formatVersion,
+    fallbackMajorMinor,
+  );
 }

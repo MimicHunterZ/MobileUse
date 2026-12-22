@@ -6,7 +6,7 @@ plugins {
 android {
     namespace = "io.github.mimichunterz.mobileuse.flutter"
     compileSdk = 35
-    sourceSets.getByName("main").java.srcDir("../../flutter/mobileuse_flutter/android/src/main/kotlin")
+    sourceSets.getByName("main").java.srcDir("../../flutter/mobileuse_flutter/android/src/debug/kotlin")
 
     defaultConfig {
         minSdk = 26

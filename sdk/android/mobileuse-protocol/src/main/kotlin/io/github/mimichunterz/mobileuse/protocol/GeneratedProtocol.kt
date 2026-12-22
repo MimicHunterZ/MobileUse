@@ -283,11 +283,11 @@ public data class IosEvalResolveResult(
     public val address: String? = null
 )
 
-public data class IosEvalReleaseParams(
+public data class EvalReleaseParams(
     public val pinId: String
 )
 
-public data class IosEvalReleaseResult(
+public data class EvalReleaseResult(
     public val released: Boolean
 )
 
@@ -301,14 +301,6 @@ public data class FlutterEvalResolveResult(
     public val vmServiceUri: String,
     public val isolateId: String,
     public val pinId: String? = null
-)
-
-public data class FlutterEvalReleaseParams(
-    public val pinId: String
-)
-
-public data class FlutterEvalReleaseResult(
-    public val released: Boolean
 )
 
 public data class EvalHandle(

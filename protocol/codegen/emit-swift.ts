@@ -150,7 +150,7 @@ function pascalCase(name: string): string {
 
 function swiftRawStringLiteral(text: string): string {
   let hashes = "#";
-  while (text.includes(`"${hashes}`)) {
+  while (text.includes(`"${hashes}`) || text.includes(`\\${hashes}`)) {
     hashes += "#";
   }
   return `${hashes}"${text}"${hashes}`;
@@ -425,42 +425,188 @@ function wireEncodeExpr(expr: string, type: FieldType, depth = 0): string {
   }
 }
 
-function wireDecodeExpr(expr: string, type: FieldType, fieldLabel: string, depth = 0): string {
+interface SwiftDecoderConfig {
+  visibility: "internal" | "private";
+  valueType: "JsonValue" | "FlutterJsonValue";
+  errorType: "ProtocolDecodeError" | "FlutterDecodeError";
+  helperPrefix: "" | "FlutterJsonCodec.";
+  allowWireTypes: boolean;
+}
+
+const WIRE_DECODER: SwiftDecoderConfig = {
+  visibility: "internal",
+  valueType: "JsonValue",
+  errorType: "ProtocolDecodeError",
+  helperPrefix: "",
+  allowWireTypes: true,
+};
+
+const FLUTTER_DECODER: SwiftDecoderConfig = {
+  visibility: "private",
+  valueType: "FlutterJsonValue",
+  errorType: "FlutterDecodeError",
+  helperPrefix: "FlutterJsonCodec.",
+  allowWireTypes: false,
+};
+
+function swiftDecodeExpr(
+  expr: string,
+  type: FieldType,
+  fieldLabel: string,
+  cfg: SwiftDecoderConfig,
+  depth = 0,
+): string {
+  const h = cfg.helperPrefix;
   switch (type.kind) {
     case "string":
-      return `try asString(${expr}, "${fieldLabel}")`;
+      return `try ${h}asString(${expr}, "${fieldLabel}")`;
     case "boolean":
-      return `try asBool(${expr}, "${fieldLabel}")`;
+      return `try ${h}asBool(${expr}, "${fieldLabel}")`;
     case "int":
-      return `try asInt(${expr}, "${fieldLabel}")`;
+      return `try ${h}asInt(${expr}, "${fieldLabel}")`;
     case "int64":
-      return `try asInt64(${expr}, "${fieldLabel}")`;
+      return `try ${h}asInt64(${expr}, "${fieldLabel}")`;
     case "double":
-      return `try asDouble(${expr}, "${fieldLabel}")`;
-    case "jsonValue":
-      return expr;
-    case "jsonObject":
-      return `try asObject(${expr}, "${fieldLabel}")`;
-    case "hostExtensions":
-      return `try decodeHostExtensions(${expr})`;
-    case "evalData":
-      return `try decodeEvalData(${expr})`;
+      return `try ${h}asDouble(${expr}, "${fieldLabel}")`;
     case "ref":
       return `try decode${type.name}(${expr})`;
     case "array": {
       const itemVar = depth === 0 ? "item" : `item${depth}`;
-      return `try asArray(${expr}, "${fieldLabel}").map { ${itemVar} in ${wireDecodeExpr(itemVar, type.item, `${fieldLabel}[]`, depth + 1)} }`;
+      return `try ${h}asArray(${expr}, "${fieldLabel}").map { ${itemVar} in ${swiftDecodeExpr(itemVar, type.item, `${fieldLabel}[]`, cfg, depth + 1)} }`;
     }
+    case "jsonValue":
+    case "jsonObject":
+    case "hostExtensions":
+    case "evalData":
+      if (!cfg.allowWireTypes) {
+        throw new Error(`Unsupported Flutter bridge field type: ${type.kind}`);
+      }
+      if (type.kind === "jsonValue") return expr;
+      if (type.kind === "jsonObject") return `try ${h}asObject(${expr}, "${fieldLabel}")`;
+      return type.kind === "hostExtensions"
+        ? `try decodeHostExtensions(${expr})`
+        : `try decodeEvalData(${expr})`;
   }
 }
 
-function emitWireFieldDecode(owner: string, f: FieldPlan): string {
+function emitSwiftFieldDecode(owner: string, f: FieldPlan, cfg: SwiftDecoderConfig): string {
+  const h = cfg.helperPrefix;
   const label = `${owner}.${f.name}`;
   if (f.optional) {
     const helper = f.nullable ? "optionalNullable" : "optional";
-    return `try ${helper}("${f.name}", in: obj) { raw in ${wireDecodeExpr("raw", f.type, label)} }`;
+    return `try ${h}${helper}("${f.name}", in: obj) { raw in ${swiftDecodeExpr("raw", f.type, label, cfg)} }`;
   }
-  return wireDecodeExpr(`try require("${f.name}", in: obj, owner: "${owner}")`, f.type, label);
+  return swiftDecodeExpr(
+    `try ${h}require("${f.name}", in: obj, owner: "${owner}")`,
+    f.type,
+    label,
+    cfg,
+  );
+}
+
+function emitSwiftTypeDecoder(def: PlanType, cfg: SwiftDecoderConfig): string[] {
+  const h = cfg.helperPrefix;
+  switch (def.kind) {
+    case "stringEnum":
+      return [
+        `    ${cfg.visibility} static func decode${def.name}(_ value: ${cfg.valueType}) throws -> ${def.name} {`,
+        `        let raw = try ${h}asString(value, "${def.name}")`,
+        `        guard let decoded = ${def.name}(rawValue: raw) else {`,
+        `            throw ${cfg.errorType}("Unknown ${def.name}: \\(raw)")`,
+        "        }",
+        "        return decoded",
+        "    }",
+      ];
+    case "discriminatedUnion": {
+      const lines = [
+        `    ${cfg.visibility} static func decode${def.name}(_ value: ${cfg.valueType}) throws -> ${def.name} {`,
+        `        let obj = try ${h}asObject(value, "${def.name}")`,
+        `        let tag = try ${h}asString(try ${h}require("${def.discriminator}", in: obj, owner: "${def.name}"), "${def.name}.${def.discriminator}")`,
+        "        switch tag {",
+      ];
+      for (const v of def.variants) {
+        const caseName = toSwiftEnumCase(v.tagValue);
+        lines.push(
+          `        case "${v.tagValue}":`,
+          `            return .${caseName}(try decode${v.memberName}(.object(obj)))`,
+        );
+      }
+      lines.push(
+        "        default:",
+        `            throw ${cfg.errorType}("Unknown ${def.name}.${def.discriminator}: \\(tag)")`,
+        "        }",
+        "    }",
+      );
+      return lines;
+    }
+    case "object": {
+      const lines: string[] = [];
+      if (def.strictKeys) {
+        lines.push(
+          `    private static let keys${def.name}: Set<String> = [${def.fields.map((f) => JSON.stringify(f.name)).join(", ")}]`,
+        );
+      }
+      lines.push(
+        `    ${cfg.visibility} static func decode${def.name}(_ value: ${cfg.valueType}) throws -> ${def.name} {`,
+        `        let obj = try ${h}asObject(value, "${def.name}")`,
+      );
+      if (def.strictKeys) {
+        lines.push(
+          `        guard keys${def.name}.isSuperset(of: obj.keys) else {`,
+          `            throw ${cfg.errorType}("Unexpected field in ${def.name}")`,
+          "        }",
+        );
+      }
+      for (const lf of def.literalFields) {
+        lines.push(
+          `        let decoded_${lf.name} = try ${h}asString(try ${h}require("${lf.name}", in: obj, owner: "${def.name}"), "${def.name}.${lf.name}")`,
+          `        guard decoded_${lf.name} == "${lf.literalString}" else {`,
+          `            throw ${cfg.errorType}("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '\\(decoded_${lf.name})'")`,
+          "        }",
+        );
+      }
+      if (def.nonLiteralFields.length === 0) {
+        lines.push(`        return ${def.name}()`);
+      } else {
+        lines.push(`        return ${def.name}(`);
+        def.nonLiteralFields.forEach((f, idx) => {
+          const comma = idx === def.nonLiteralFields.length - 1 ? "" : ",";
+          lines.push(`            ${f.name}: ${emitSwiftFieldDecode(def.name, f, cfg)}${comma}`);
+        });
+        lines.push("        )");
+      }
+      lines.push("    }");
+      return lines;
+    }
+    case "shapeUnion": {
+      if (!cfg.allowWireTypes) {
+        throw new Error(`Unsupported shapeUnion in Flutter bridge: ${def.name}`);
+      }
+      const lines = [
+        `    ${cfg.visibility} static func decode${def.name}(_ value: ${cfg.valueType}) throws -> ${def.name} {`,
+        `        let obj = try ${h}asObject(value, "${def.name}")`,
+        "        let keys = Set(obj.keys)",
+      ];
+      def.variants.forEach((v, idx) => {
+        const caseName = toSwiftCaseFromMember(def.name, v.memberName);
+        const checks = v.checks.map(
+          ({ key, present }) => `${present ? "" : "!"}keys.contains("${key}")`,
+        );
+        const prefix = idx === 0 ? "if" : "} else if";
+        lines.push(
+          `        ${prefix} ${checks.join(" && ")} {`,
+          `            return .${caseName}(try decode${v.memberName}(.object(obj)))`,
+        );
+      });
+      lines.push(
+        "        } else {",
+        `            throw ${cfg.errorType}("Cannot match ${def.name} for keys: \\(keys.sorted())")`,
+        "        }",
+        "    }",
+      );
+      return lines;
+    }
+  }
 }
 
 export function emitSwiftTransport(
@@ -523,7 +669,7 @@ export function emitSwiftTransport(
   }
 
   if (evalData) {
-    lines.push("", ...emitTransportEvalDataCodec(evalData, streamable.has("EvalValue")));
+    lines.push("", ...emitTransportEvalDataCodec(evalData, streamable.has(evalData.ownerType)));
   }
 
   for (const def of defs) {
@@ -568,12 +714,13 @@ export function emitSwiftTransport(
     }
   }
 
-  if (streamable.has("EvalValue")) {
+  if (evalData && streamable.has(evalData.ownerType)) {
+    const owner = evalData.ownerType;
     lines.push(
       "",
-      "    internal static func encodeEvalValueBytes(_ value: EvalValue, capacity: Int) throws -> [UInt8] {",
+      `    internal static func encode${owner}Bytes(_ value: ${owner}, capacity: Int) throws -> [UInt8] {`,
       "        var writer = JsonStreamWriter(capacity: capacity)",
-      "        try writeEvalValue(value, to: &writer)",
+      `        try write${owner}(value, to: &writer)`,
       "        return writer.bytes",
       "    }",
     );
@@ -609,6 +756,100 @@ export function emitSwiftTransport(
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
+function emitSwiftJsonPrimitives({
+  modifier,
+  valueType,
+  errorType,
+}: {
+  modifier: string;
+  valueType: string;
+  errorType: string;
+}): string[] {
+  return [
+    `    ${modifier} func asObject(_ value: ${valueType}, _ label: String) throws -> [String: ${valueType}] {`,
+    "        guard case .object(let fields) = value else {",
+    `            throw ${errorType}("Expected object for \\(label)")`,
+    "        }",
+    "        return fields",
+    "    }",
+    "",
+    `    ${modifier} func asArray(_ value: ${valueType}, _ label: String) throws -> [${valueType}] {`,
+    "        guard case .array(let items) = value else {",
+    `            throw ${errorType}("Expected array for \\(label)")`,
+    "        }",
+    "        return items",
+    "    }",
+    "",
+    `    ${modifier} func asString(_ value: ${valueType}, _ label: String) throws -> String {`,
+    "        guard case .string(let text) = value else {",
+    `            throw ${errorType}("Expected string for \\(label)")`,
+    "        }",
+    "        return text",
+    "    }",
+    "",
+    `    ${modifier} func asBool(_ value: ${valueType}, _ label: String) throws -> Bool {`,
+    "        guard case .bool(let flag) = value else {",
+    `            throw ${errorType}("Expected boolean for \\(label)")`,
+    "        }",
+    "        return flag",
+    "    }",
+    "",
+    `    ${modifier} func asInt(_ value: ${valueType}, _ label: String) throws -> Int {`,
+    "        guard case .int(let number) = value, let exact = Int(exactly: number) else {",
+    `            throw ${errorType}("Expected integer for \\(label)")`,
+    "        }",
+    "        return exact",
+    "    }",
+    "",
+    `    ${modifier} func asInt64(_ value: ${valueType}, _ label: String) throws -> Int64 {`,
+    "        guard case .int(let number) = value else {",
+    `            throw ${errorType}("Expected int64 for \\(label)")`,
+    "        }",
+    "        return number",
+    "    }",
+    "",
+    `    ${modifier} func asDouble(_ value: ${valueType}, _ label: String) throws -> Double {`,
+    "        switch value {",
+    "        case .double(let number):",
+    "            guard number.isFinite else {",
+    `                throw ${errorType}("Non-finite number for \\(label)")`,
+    "            }",
+    "            return number",
+    "        case .int(let number):",
+    "            return Double(number)",
+    "        default:",
+    `            throw ${errorType}("Expected number for \\(label)")`,
+    "        }",
+    "    }",
+    "",
+    `    ${modifier} func require(_ key: String, in obj: [String: ${valueType}], owner: String) throws -> ${valueType} {`,
+    "        guard let value = obj[key] else {",
+    `            throw ${errorType}("Missing required field '\\(key)' in \\(owner)")`,
+    "        }",
+    "        return value",
+    "    }",
+    "",
+    `    ${modifier} func optional<T>(`,
+    "        _ key: String,",
+    `        in obj: [String: ${valueType}],`,
+    `        _ decode: (${valueType}) throws -> T`,
+    "    ) throws -> T? {",
+    "        guard let raw = obj[key] else { return nil }",
+    "        return try decode(raw)",
+    "    }",
+    "",
+    `    ${modifier} func optionalNullable<T>(`,
+    "        _ key: String,",
+    `        in obj: [String: ${valueType}],`,
+    `        _ decode: (${valueType}) throws -> T`,
+    "    ) throws -> T? {",
+    "        guard let raw = obj[key] else { return nil }",
+    "        if case .null = raw { return nil }",
+    "        return try decode(raw)",
+    "    }",
+  ];
+}
+
 function emitWirePrimitives(hasRpcMessage: boolean): string[] {
   const lines: string[] = [
     "    internal static func parseJson(_ data: Data) throws -> JsonValue {",
@@ -639,87 +880,11 @@ function emitWirePrimitives(hasRpcMessage: boolean): string[] {
   }
   lines.push(
     "",
-    "    private static func asObject(_ value: JsonValue, _ label: String) throws -> [String: JsonValue] {",
-    "        guard case .object(let fields) = value else {",
-    '            throw ProtocolDecodeError("Expected object for \\(label)")',
-    "        }",
-    "        return fields",
-    "    }",
-    "",
-    "    private static func asArray(_ value: JsonValue, _ label: String) throws -> [JsonValue] {",
-    "        guard case .array(let items) = value else {",
-    '            throw ProtocolDecodeError("Expected array for \\(label)")',
-    "        }",
-    "        return items",
-    "    }",
-    "",
-    "    private static func asString(_ value: JsonValue, _ label: String) throws -> String {",
-    "        guard case .string(let text) = value else {",
-    '            throw ProtocolDecodeError("Expected string for \\(label)")',
-    "        }",
-    "        return text",
-    "    }",
-    "",
-    "    private static func asBool(_ value: JsonValue, _ label: String) throws -> Bool {",
-    "        guard case .bool(let flag) = value else {",
-    '            throw ProtocolDecodeError("Expected boolean for \\(label)")',
-    "        }",
-    "        return flag",
-    "    }",
-    "",
-    "    private static func asInt(_ value: JsonValue, _ label: String) throws -> Int {",
-    "        guard case .int(let number) = value, let exact = Int(exactly: number) else {",
-    '            throw ProtocolDecodeError("Expected integer for \\(label)")',
-    "        }",
-    "        return exact",
-    "    }",
-    "",
-    "    private static func asInt64(_ value: JsonValue, _ label: String) throws -> Int64 {",
-    "        guard case .int(let number) = value else {",
-    '            throw ProtocolDecodeError("Expected int64 for \\(label)")',
-    "        }",
-    "        return number",
-    "    }",
-    "",
-    "    private static func asDouble(_ value: JsonValue, _ label: String) throws -> Double {",
-    "        switch value {",
-    "        case .double(let number):",
-    "            guard number.isFinite else {",
-    '                throw ProtocolDecodeError("Non-finite number for \\(label)")',
-    "            }",
-    "            return number",
-    "        case .int(let number):",
-    "            return Double(number)",
-    "        default:",
-    '            throw ProtocolDecodeError("Expected number for \\(label)")',
-    "        }",
-    "    }",
-    "",
-    "    private static func require(_ key: String, in obj: [String: JsonValue], owner: String) throws -> JsonValue {",
-    "        guard let value = obj[key] else {",
-    "            throw ProtocolDecodeError(\"Missing required field '\\(key)' in \\(owner)\")",
-    "        }",
-    "        return value",
-    "    }",
-    "",
-    "    private static func optional<T>(",
-    "        _ key: String,",
-    "        in obj: [String: JsonValue],",
-    "        _ decode: (JsonValue) throws -> T",
-    "    ) throws -> T? {",
-    "        guard let raw = obj[key] else { return nil }",
-    "        return try decode(raw)",
-    "    }",
-    "",
-    "    private static func optionalNullable<T>(",
-    "        _ key: String,",
-    "        in obj: [String: JsonValue],",
-    "        _ decode: (JsonValue) throws -> T",
-    "    ) throws -> T? {",
-    "        guard let raw = obj[key] else { return nil }",
-    "        if case .null = raw { return nil }",
-    "        return try decode(raw)",
-    "    }",
+    ...emitSwiftJsonPrimitives({
+      modifier: "private static",
+      valueType: "JsonValue",
+      errorType: "ProtocolDecodeError",
+    }),
   );
   return lines;
 }
@@ -989,25 +1154,14 @@ function emitWireStringEnumCodec(def: StringEnumDef): string[] {
   return [
     `    internal static func encode${def.name}(_ value: ${def.name}) -> JsonValue { .string(value.rawValue) }`,
     "",
-    `    internal static func decode${def.name}(_ value: JsonValue) throws -> ${def.name} {`,
-    `        let raw = try asString(value, "${def.name}")`,
-    `        guard let decoded = ${def.name}(rawValue: raw) else {`,
-    `            throw ProtocolDecodeError("Unknown ${def.name}: \\(raw)")`,
-    "        }",
-    "        return decoded",
-    "    }",
+    ...emitSwiftTypeDecoder(def, WIRE_DECODER),
   ];
 }
 
 function emitWireObjectCodec(def: ObjectPlan): string[] {
   const fieldByName = new Map(def.fields.map((f) => [f.name, f]));
-  const { nonLiteralFields, literalFields } = def;
+  const { nonLiteralFields } = def;
   const lines: string[] = [];
-
-  if (def.strictKeys) {
-    const keyLiterals = def.fields.map((f) => JSON.stringify(f.name)).join(", ");
-    lines.push(`    private static let keys${def.name}: Set<String> = [${keyLiterals}]`);
-  }
 
   // Encode
   if (def.fields.length === 0) {
@@ -1051,38 +1205,7 @@ function emitWireObjectCodec(def: ObjectPlan): string[] {
     lines.push(...emitWireStreamWrite(def.name, def.stream, fieldByName));
   }
 
-  // Decode
-  lines.push("");
-  lines.push(
-    `    internal static func decode${def.name}(_ value: JsonValue) throws -> ${def.name} {`,
-  );
-  lines.push(`        let obj = try asObject(value, "${def.name}")`);
-  if (def.strictKeys) {
-    lines.push(`        guard keys${def.name}.isSuperset(of: obj.keys) else {`);
-    lines.push(`            throw ProtocolDecodeError("Unexpected field in ${def.name}")`);
-    lines.push("        }");
-  }
-  for (const lf of literalFields) {
-    lines.push(
-      `        let decoded_${lf.name} = try asString(try require("${lf.name}", in: obj, owner: "${def.name}"), "${def.name}.${lf.name}")`,
-    );
-    lines.push(`        guard decoded_${lf.name} == "${lf.literalString}" else {`);
-    lines.push(
-      `            throw ProtocolDecodeError("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '\\(decoded_${lf.name})'")`,
-    );
-    lines.push("        }");
-  }
-  if (nonLiteralFields.length === 0) {
-    lines.push(`        return ${def.name}()`);
-  } else {
-    lines.push(`        return ${def.name}(`);
-    nonLiteralFields.forEach((f, idx) => {
-      const comma = idx === nonLiteralFields.length - 1 ? "" : ",";
-      lines.push(`            ${f.name}: ${emitWireFieldDecode(def.name, f)}${comma}`);
-    });
-    lines.push("        )");
-  }
-  lines.push("    }");
+  lines.push("", ...emitSwiftTypeDecoder(def, WIRE_DECODER));
   return lines;
 }
 
@@ -1201,28 +1324,7 @@ function emitWireDiscriminatedUnionCodec(
       `            return encode${v.memberName}(member)`,
     );
   }
-  lines.push(
-    "        }",
-    "    }",
-    "",
-    `    internal static func decode${def.name}(_ value: JsonValue) throws -> ${def.name} {`,
-    `        let obj = try asObject(value, "${def.name}")`,
-    `        let tag = try asString(try require("${def.discriminator}", in: obj, owner: "${def.name}"), "${def.name}.${def.discriminator}")`,
-    "        switch tag {",
-  );
-  for (const v of def.variants) {
-    const caseName = toSwiftEnumCase(v.tagValue);
-    lines.push(
-      `        case "${v.tagValue}":`,
-      `            return .${caseName}(try decode${v.memberName}(.object(obj)))`,
-    );
-  }
-  lines.push(
-    "        default:",
-    `            throw ProtocolDecodeError("Unknown ${def.name}.${def.discriminator}: \\(tag)")`,
-    "        }",
-    "    }",
-  );
+  lines.push("        }", "    }", "", ...emitSwiftTypeDecoder(def, WIRE_DECODER));
   if (isStreamable) {
     lines.push(
       "",
@@ -1253,31 +1355,7 @@ function emitWireShapeUnionCodec(def: ShapeUnionPlan): string[] {
       `            return encode${v.memberName}(member)`,
     );
   }
-  lines.push(
-    "        }",
-    "    }",
-    "",
-    `    internal static func decode${def.name}(_ value: JsonValue) throws -> ${def.name} {`,
-    `        let obj = try asObject(value, "${def.name}")`,
-    "        let keys = Set(obj.keys)",
-  );
-  def.variants.forEach((v, idx) => {
-    const caseName = toSwiftCaseFromMember(def.name, v.memberName);
-    const checks = v.checks.map(
-      ({ key, present }) => `${present ? "" : "!"}keys.contains("${key}")`,
-    );
-    const prefix = idx === 0 ? "if" : "} else if";
-    lines.push(
-      `        ${prefix} ${checks.join(" && ")} {`,
-      `            return .${caseName}(try decode${v.memberName}(.object(obj)))`,
-    );
-  });
-  lines.push(
-    "        } else {",
-    `            throw ProtocolDecodeError("Cannot match ${def.name} for keys: \\(keys.sorted())")`,
-    "        }",
-    "    }",
-  );
+  lines.push("        }", "    }", "", ...emitSwiftTypeDecoder(def, WIRE_DECODER));
   return lines;
 }
 
@@ -1340,27 +1418,21 @@ function emitSwiftDispatcher(
     const methodsVar = `${mod.name}Methods`;
     lines.push(`        var ${methodsVar}: [String] = []`);
     for (const group of mod.serviceGroups) {
-      if (group.optional) {
-        lines.push(`        if ${flagName(group.serviceName)} {`);
-        for (const m of group.methods) {
-          lines.push(
-            `            ${methodsVar}.append(ProtocolMethods.${screamingToCamel(m.shortConst)})`,
-          );
-        }
-        lines.push("        }");
-      } else {
-        for (const m of group.methods) {
-          lines.push(
-            `        ${methodsVar}.append(ProtocolMethods.${screamingToCamel(m.shortConst)})`,
-          );
-        }
+      const indent = group.optional ? "            " : "        ";
+      if (group.optional) lines.push(`        if ${flagName(group.serviceName)} {`);
+      for (const m of group.methods) {
+        lines.push(
+          `${indent}${methodsVar}.append(ProtocolMethods.${screamingToCamel(m.shortConst)})`,
+        );
       }
+      if (group.optional) lines.push("        }");
     }
-    lines.push(
-      `        if !${methodsVar}.isEmpty {`,
-      `            list.append(ModuleDescriptor(name: ProtocolMethods.${screamingToCamel(mod.moduleConst)}, version: ${mod.version}, methods: ${methodsVar}))`,
-      "        }",
-    );
+    const appendStmt = `list.append(ModuleDescriptor(name: ProtocolMethods.${screamingToCamel(mod.moduleConst)}, version: ${mod.version}, methods: ${methodsVar}))`;
+    if (mod.alwaysPresent) {
+      lines.push(`        ${appendStmt}`);
+    } else {
+      lines.push(`        if !${methodsVar}.isEmpty {`, `            ${appendStmt}`, "        }");
+    }
   }
   lines.push(
     "        return list",
@@ -1397,42 +1469,6 @@ function emitSwiftDispatcher(
     "#endif",
   );
   return lines;
-}
-
-function flutterDecodeExpr(expr: string, type: FieldType, fieldLabel: string, depth = 0): string {
-  switch (type.kind) {
-    case "string":
-      return `try FlutterJsonCodec.asString(${expr}, "${fieldLabel}")`;
-    case "boolean":
-      return `try FlutterJsonCodec.asBool(${expr}, "${fieldLabel}")`;
-    case "int":
-      return `try FlutterJsonCodec.asInt(${expr}, "${fieldLabel}")`;
-    case "int64":
-      return `try FlutterJsonCodec.asInt64(${expr}, "${fieldLabel}")`;
-    case "double":
-      return `try FlutterJsonCodec.asDouble(${expr}, "${fieldLabel}")`;
-    case "ref":
-      return `try decode${type.name}(${expr})`;
-    case "array": {
-      const itemVar = depth === 0 ? "item" : `item${depth}`;
-      return `try FlutterJsonCodec.asArray(${expr}, "${fieldLabel}").map { ${itemVar} in ${flutterDecodeExpr(itemVar, type.item, `${fieldLabel}[]`, depth + 1)} }`;
-    }
-    default:
-      throw new Error(`Unsupported Flutter bridge field type: ${type.kind}`);
-  }
-}
-
-function emitFlutterFieldDecode(owner: string, f: FieldPlan): string {
-  const label = `${owner}.${f.name}`;
-  if (f.optional) {
-    const helper = f.nullable ? "optionalNullable" : "optional";
-    return `try FlutterJsonCodec.${helper}("${f.name}", in: obj) { raw in ${flutterDecodeExpr("raw", f.type, label)} }`;
-  }
-  return flutterDecodeExpr(
-    `try FlutterJsonCodec.require("${f.name}", in: obj, owner: "${owner}")`,
-    f.type,
-    label,
-  );
 }
 
 export function emitSwiftFlutterBridge(
@@ -1511,7 +1547,7 @@ function emitSwiftFlutterBridgeSource(
       if (f.name === "nodes") {
         return '        let nodes = try FlutterJsonCodec.asArray(try FlutterJsonCodec.require("nodes", in: obj, owner: "FlutterSnapshot"), "FlutterSnapshot.nodes").map(decodeRow)';
       }
-      return `        let ${f.name} = ${emitFlutterFieldDecode("FlutterSnapshot", f)}`;
+      return `        let ${f.name} = ${emitSwiftFieldDecode("FlutterSnapshot", f, FLUTTER_DECODER)}`;
     }),
     `        return Self(${fields.map((f) => `${f.name}: ${f.name}`).join(", ")})`,
     "    }",
@@ -1531,7 +1567,7 @@ function emitSwiftFlutterBridgeSource(
     "        let node = RawNode(",
     ...rawNodeOrderedFields.map((f, idx) => {
       const comma = idx === rawNodeOrderedFields.length - 1 ? "" : ",";
-      return `            ${f.name}: ${emitFlutterFieldDecode("FlutterSnapshotNode", f)}${comma}`;
+      return `            ${f.name}: ${emitSwiftFieldDecode("FlutterSnapshotNode", f, FLUTTER_DECODER)}${comma}`;
     }),
     "        )",
     "        guard node.flutter != nil, parentId >= 0, parentId < node.id else {",
@@ -1542,7 +1578,7 @@ function emitSwiftFlutterBridgeSource(
   ];
 
   for (const def of types) {
-    lines.push("", ...emitSwiftFlutterTypeDecoder(def));
+    lines.push("", ...emitSwiftTypeDecoder(def, FLUTTER_DECODER));
   }
 
   lines.push("}");
@@ -1606,7 +1642,7 @@ function emitSwiftFlutterEvalEncoder(def: PlanType): string[] {
       for (const f of def.fields) {
         if (f.literalString !== undefined) {
           lines.push(
-            `        parts.append(${JSON.stringify(`"${f.name}":`)} + FlutterJsonCodec.quote(${JSON.stringify(f.literalString)}))`,
+            `        parts.append(${swiftRawStringLiteral(`${JSON.stringify(f.name)}:${JSON.stringify(f.literalString)}`)})`,
           );
         } else if (f.optional) {
           lines.push(
@@ -1632,111 +1668,30 @@ function emitSwiftFlutterEvalPayload(
 ): string[] {
   const lines: string[] = [
     "internal enum FlutterEvalPayload {",
-    `    internal static let evalResolve = "${constants.flutter.evalResolve}"`,
-    `    internal static let evalRelease = "${constants.flutter.evalRelease}"`,
-    "",
-    "    internal static func encodeResolveParams(_ value: FlutterEvalResolveParams) -> String {",
-    "        encodeFlutterEvalResolveParams(value)",
-    "    }",
-    "",
-    "    internal static func decodeResolveResult(_ json: String) throws -> FlutterEvalResolveResult {",
-    "        try decodeFlutterEvalResolveResult(try FlutterJsonCodec.parse(json))",
-    "    }",
-    "",
-    "    internal static func encodeReleaseParams(_ value: FlutterEvalReleaseParams) -> String {",
-    "        encodeFlutterEvalReleaseParams(value)",
-    "    }",
-    "",
-    "    internal static func decodeReleaseResult(_ json: String) throws -> FlutterEvalReleaseResult {",
-    "        try decodeFlutterEvalReleaseResult(try FlutterJsonCodec.parse(json))",
-    "    }",
+    ...flutterEval.operations.map(
+      (op) => `    internal static let ${op.channelKey} = "${constants.flutter[op.channelKey]}"`,
+    ),
   ];
+  for (const op of flutterEval.operations) {
+    lines.push(
+      "",
+      `    internal static func encode${op.name}Params(_ value: ${op.paramsType}) -> String {`,
+      `        encode${op.paramsType}(value)`,
+      "    }",
+      "",
+      `    internal static func decode${op.name}Result(_ json: String) throws -> ${op.resultType} {`,
+      `        try decode${op.resultType}(try FlutterJsonCodec.parse(json))`,
+      "    }",
+    );
+  }
   for (const def of flutterEval.paramsTypes) {
     lines.push("", ...emitSwiftFlutterEvalEncoder(def));
   }
   for (const def of flutterEval.resultTypes) {
-    lines.push("", ...emitSwiftFlutterTypeDecoder(def));
+    lines.push("", ...emitSwiftTypeDecoder(def, FLUTTER_DECODER));
   }
   lines.push("}");
   return lines;
-}
-
-function emitSwiftFlutterTypeDecoder(def: PlanType): string[] {
-  switch (def.kind) {
-    case "stringEnum":
-      return [
-        `    private static func decode${def.name}(_ value: FlutterJsonValue) throws -> ${def.name} {`,
-        `        let raw = try FlutterJsonCodec.asString(value, "${def.name}")`,
-        `        guard let decoded = ${def.name}(rawValue: raw) else {`,
-        `            throw FlutterDecodeError("Unknown ${def.name}: \\(raw)")`,
-        "        }",
-        "        return decoded",
-        "    }",
-      ];
-    case "discriminatedUnion": {
-      const lines = [
-        `    private static func decode${def.name}(_ value: FlutterJsonValue) throws -> ${def.name} {`,
-        `        let obj = try FlutterJsonCodec.asObject(value, "${def.name}")`,
-        `        let tag = try FlutterJsonCodec.asString(try FlutterJsonCodec.require("${def.discriminator}", in: obj, owner: "${def.name}"), "${def.name}.${def.discriminator}")`,
-        "        switch tag {",
-      ];
-      for (const v of def.variants) {
-        const caseName = toSwiftEnumCase(v.tagValue);
-        lines.push(
-          `        case "${v.tagValue}":`,
-          `            return .${caseName}(try decode${v.memberName}(.object(obj)))`,
-        );
-      }
-      lines.push(
-        "        default:",
-        `            throw FlutterDecodeError("Unknown ${def.name}.${def.discriminator}: \\(tag)")`,
-        "        }",
-        "    }",
-      );
-      return lines;
-    }
-    case "object": {
-      const lines: string[] = [];
-      if (def.strictKeys) {
-        lines.push(
-          `    private static let keys${def.name}: Set<String> = [${def.fields.map((f) => JSON.stringify(f.name)).join(", ")}]`,
-        );
-      }
-      lines.push(
-        `    private static func decode${def.name}(_ value: FlutterJsonValue) throws -> ${def.name} {`,
-        `        let obj = try FlutterJsonCodec.asObject(value, "${def.name}")`,
-      );
-      if (def.strictKeys) {
-        lines.push(
-          `        guard keys${def.name}.isSuperset(of: obj.keys) else {`,
-          `            throw FlutterDecodeError("Unexpected field in ${def.name}")`,
-          "        }",
-        );
-      }
-      for (const lf of def.literalFields) {
-        lines.push(
-          `        let decoded_${lf.name} = try FlutterJsonCodec.asString(try FlutterJsonCodec.require("${lf.name}", in: obj, owner: "${def.name}"), "${def.name}.${lf.name}")`,
-          `        guard decoded_${lf.name} == "${lf.literalString}" else {`,
-          `            throw FlutterDecodeError("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '\\(decoded_${lf.name})'")`,
-          "        }",
-        );
-      }
-      if (def.nonLiteralFields.length === 0) {
-        lines.push(`        return ${def.name}()`);
-      } else {
-        lines.push(`        return ${def.name}(`);
-        def.nonLiteralFields.forEach((f, idx) => {
-          const comma = idx === def.nonLiteralFields.length - 1 ? "" : ",";
-          lines.push(`            ${f.name}: ${emitFlutterFieldDecode(def.name, f)}${comma}`);
-        });
-        lines.push("        )");
-      }
-      lines.push("    }");
-      return lines;
-    }
-    case "shapeUnion":
-      throw new Error(`Unsupported shapeUnion in Flutter bridge: ${def.name}`);
-  }
 }
 
 function emitPrivateSwiftFlutterJsonCodec(): string[] {
@@ -1813,87 +1768,11 @@ function emitPrivateSwiftFlutterJsonCodec(): string[] {
     "        return out",
     "    }",
     "",
-    "    static func asObject(_ value: FlutterJsonValue, _ label: String) throws -> [String: FlutterJsonValue] {",
-    "        guard case .object(let fields) = value else {",
-    '            throw FlutterDecodeError("Expected object for \\(label)")',
-    "        }",
-    "        return fields",
-    "    }",
-    "",
-    "    static func asArray(_ value: FlutterJsonValue, _ label: String) throws -> [FlutterJsonValue] {",
-    "        guard case .array(let items) = value else {",
-    '            throw FlutterDecodeError("Expected array for \\(label)")',
-    "        }",
-    "        return items",
-    "    }",
-    "",
-    "    static func asString(_ value: FlutterJsonValue, _ label: String) throws -> String {",
-    "        guard case .string(let text) = value else {",
-    '            throw FlutterDecodeError("Expected string for \\(label)")',
-    "        }",
-    "        return text",
-    "    }",
-    "",
-    "    static func asBool(_ value: FlutterJsonValue, _ label: String) throws -> Bool {",
-    "        guard case .bool(let flag) = value else {",
-    '            throw FlutterDecodeError("Expected boolean for \\(label)")',
-    "        }",
-    "        return flag",
-    "    }",
-    "",
-    "    static func asInt(_ value: FlutterJsonValue, _ label: String) throws -> Int {",
-    "        guard case .int(let number) = value, let exact = Int(exactly: number) else {",
-    '            throw FlutterDecodeError("Expected integer for \\(label)")',
-    "        }",
-    "        return exact",
-    "    }",
-    "",
-    "    static func asInt64(_ value: FlutterJsonValue, _ label: String) throws -> Int64 {",
-    "        guard case .int(let number) = value else {",
-    '            throw FlutterDecodeError("Expected int64 for \\(label)")',
-    "        }",
-    "        return number",
-    "    }",
-    "",
-    "    static func asDouble(_ value: FlutterJsonValue, _ label: String) throws -> Double {",
-    "        switch value {",
-    "        case .double(let number):",
-    "            guard number.isFinite else {",
-    '                throw FlutterDecodeError("Non-finite number for \\(label)")',
-    "            }",
-    "            return number",
-    "        case .int(let number):",
-    "            return Double(number)",
-    "        default:",
-    '            throw FlutterDecodeError("Expected number for \\(label)")',
-    "        }",
-    "    }",
-    "",
-    "    static func require(_ key: String, in obj: [String: FlutterJsonValue], owner: String) throws -> FlutterJsonValue {",
-    "        guard let value = obj[key] else {",
-    "            throw FlutterDecodeError(\"Missing required field '\\(key)' in \\(owner)\")",
-    "        }",
-    "        return value",
-    "    }",
-    "",
-    "    static func optional<T>(",
-    "        _ key: String,",
-    "        in obj: [String: FlutterJsonValue],",
-    "        _ decode: (FlutterJsonValue) throws -> T",
-    "    ) throws -> T? {",
-    "        guard let raw = obj[key] else { return nil }",
-    "        return try decode(raw)",
-    "    }",
-    "",
-    "    static func optionalNullable<T>(",
-    "        _ key: String,",
-    "        in obj: [String: FlutterJsonValue],",
-    "        _ decode: (FlutterJsonValue) throws -> T",
-    "    ) throws -> T? {",
-    "        guard let raw = obj[key] else { return nil }",
-    "        if case .null = raw { return nil }",
-    "        return try decode(raw)",
-    "    }",
+    ...emitSwiftJsonPrimitives({
+      modifier: "static",
+      valueType: "FlutterJsonValue",
+      errorType: "FlutterDecodeError",
+    }),
     "}",
   ];
 }

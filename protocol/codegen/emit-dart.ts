@@ -1,4 +1,5 @@
 import type {
+  EvalDataPlan,
   FieldPlan,
   FieldType,
   GenerationPlan,
@@ -39,17 +40,11 @@ function dartDecodeExpr(expr: string, type: FieldType, label: string): string {
   switch (type.kind) {
     case "string":
       return `_asString(${expr}, '${label}')`;
-    case "boolean":
-      return `_asBool(${expr}, '${label}')`;
     case "int":
     case "int64":
       return `_asInt(${expr}, '${label}')`;
-    case "double":
-      return `_asDouble(${expr}, '${label}')`;
     case "ref":
       return `_decode${type.name}(${expr})`;
-    case "array":
-      return `_asList(${expr}, '${label}').map((item) => ${dartDecodeExpr("item", type.item, `${label}[]`)}).toList()`;
     default:
       throw new Error(`Unsupported Flutter channel decode field: ${type.kind}`);
   }
@@ -69,7 +64,7 @@ function emitDartDecoder(def: PlanType): string[] {
       return [
         `${def.name} _decode${def.name}(Object? value) {`,
         `  final raw = _asString(value, '${def.name}');`,
-        `  return ${def.name}.values.firstWhere((e) => e.name == raw, orElse: () => throw FormatException('Unknown ${def.name}: $raw'));`,
+        `  return ${def.name}.values.firstWhere((e) => e.wireValue == raw, orElse: () => throw FormatException('Unknown ${def.name}: $raw'));`,
         "}",
       ];
     case "discriminatedUnion":
@@ -119,49 +114,16 @@ function emitDartDecoder(def: PlanType): string[] {
 }
 
 function emitDartEvalStreamWriters(
-  evalValueDef: ObjectPlan,
+  evalData: EvalDataPlan,
   handleDef: ObjectPlan | undefined,
   summaryDef: ObjectPlan | undefined,
 ): string[] {
-  const valueField = evalValueDef.fields.find((f) => f.type.kind === "evalData");
-  if (!valueField) {
-    throw new Error(`Expected evalData field on ${evalValueDef.name}`);
-  }
   const lines = [
     "",
-    "void writeJsonString(StringBuffer out, String value) {",
-    "  out.write('\"');",
-    "  var chunkStart = 0;",
-    "  final len = value.length;",
-    "  for (var i = 0; i < len; i++) {",
-    "    final code = value.codeUnitAt(i);",
-    "    String? escaped;",
-    "    if (code == 0x22) {",
-    String.raw`      escaped = r'\"';`,
-    "    } else if (code == 0x5c) {",
-    String.raw`      escaped = r'\\';`,
-    "    } else if (code < 0x20) {",
-    "      escaped = switch (code) {",
-    String.raw`        0x08 => r'\b',`,
-    String.raw`        0x09 => r'\t',`,
-    String.raw`        0x0a => r'\n',`,
-    String.raw`        0x0c => r'\f',`,
-    String.raw`        0x0d => r'\r',`,
-    `        _ => '\\\\u\${code.toRadixString(16).padLeft(4, '0')}',`,
-    "      };",
-    "    }",
-    "    if (escaped != null) {",
-    "      if (i > chunkStart) out.write(value.substring(chunkStart, i));",
-    "      out.write(escaped);",
-    "      chunkStart = i + 1;",
-    "    }",
-    "  }",
-    "  if (chunkStart < len) out.write(value.substring(chunkStart));",
-    "  out.write('\"');",
-    "}",
+    "void writeJsonString(StringBuffer out, String value) => out.write(jsonEncode(value));",
     "",
-    `void write${evalValueDef.name}(StringBuffer out, void Function(StringBuffer out) writeValue) {`,
-    `  out.write('{"${valueField.name}":');`,
+    `void write${evalData.ownerType}(StringBuffer out, void Function(StringBuffer out) writeValue) {`,
+    `  out.write('{"${evalData.valueField}":');`,
     "  writeValue(out);",
     "  out.write('}');",
     "}",
@@ -200,9 +162,6 @@ export function emitDart(
     "}",
   ];
   const byName = new Map(types.map((t) => [t.name, t]));
-  const evalValueDef = types.find(
-    (t): t is ObjectPlan => t.kind === "object" && t.fields.some((f) => f.type.kind === "evalData"),
-  );
   const evalHandleDef = evalData?.handleType
     ? (byName.get(evalData.handleType) as ObjectPlan | undefined)
     : undefined;
@@ -210,7 +169,7 @@ export function emitDart(
     ? (byName.get(evalData.summaryType) as ObjectPlan | undefined)
     : undefined;
   const streamOnlyNames = new Set(
-    [evalValueDef?.name, evalHandleDef?.name, evalSummaryDef?.name].filter(
+    [evalData?.ownerType, evalHandleDef?.name, evalSummaryDef?.name].filter(
       (n): n is string => n !== undefined,
     ),
   );
@@ -243,8 +202,9 @@ export function emitDart(
         lines.push(
           `enum ${name} implements _WireValue {`,
           `  ${type.values.join(", ")};`,
+          "  String get wireValue => name;",
           "  @override",
-          "  String _encode() => name;",
+          "  String _encode() => wireValue;",
           "}",
         );
       }
@@ -271,11 +231,9 @@ export function emitDart(
     lines.push("  };", "}");
   }
 
-  if (evalValueDef) {
-    lines.push(...emitDartEvalStreamWriters(evalValueDef, evalHandleDef, evalSummaryDef));
+  if (evalData) {
+    lines.push(...emitDartEvalStreamWriters(evalData, evalHandleDef, evalSummaryDef));
   }
-
-  const hasEvalChannel = flutterEval !== undefined;
 
   if (flutterEval) {
     lines.push(
@@ -304,9 +262,6 @@ export function emitDart(
       "  if (value is int) return value;",
       "  throw FormatException('Expected int for $label');",
       "}",
-      "",
-      "String _encodeWire(_WireValue value) =>",
-      "    jsonEncode(value, toEncodable: (item) => (item as _WireValue)._encode());",
     );
     for (const def of flutterEval.paramsTypes) {
       lines.push("", ...emitDartDecoder(def));
@@ -317,16 +272,15 @@ export function emitDart(
     "",
     `const _channel = OptionalMethodChannel('${flutter.channel}');`,
     "",
-    "String _encodeSnapshot(FlutterSnapshot snapshot) =>",
-    "    jsonEncode(snapshot, toEncodable: (value) => (value as _WireValue)._encode());",
+    "String _encodeWire(_WireValue value) =>",
+    "    jsonEncode(value, toEncodable: (item) => (item as _WireValue)._encode());",
     "",
     "Future<void> bindSnapshotChannel(",
     "  Future<FlutterSnapshot> Function(bool usePoints, bool flat) capture, {",
-    ...(hasEvalChannel
-      ? [
-          "  Future<FlutterEvalResolveResult> Function(FlutterEvalResolveParams params)? evalResolve,",
-          "  Future<FlutterEvalReleaseResult> Function(FlutterEvalReleaseParams params)? evalRelease,",
-        ]
+    ...(flutterEval
+      ? flutterEval.operations.map(
+          (op) => `  Future<${op.resultType}> Function(${op.paramsType} params)? ${op.channelKey},`,
+        )
       : []),
     "}) async {",
     "  _channel.setMethodCallHandler((call) async {",
@@ -334,19 +288,15 @@ export function emitDart(
     "      final args = call.arguments;",
     `      final usePoints = args is Map && args['unit'] == '${flutter.iosArguments.unit}';`,
     "      final flat = args is Map && args['flat'] == true;",
-    "      return _encodeSnapshot(await capture(usePoints, flat));",
+    "      return _encodeWire(await capture(usePoints, flat));",
     "    }",
-    ...(hasEvalChannel
-      ? [
-          `    if (call.method == '${flutter.evalResolve}' && evalResolve != null) {`,
-          "      final params = _decodeFlutterEvalResolveParams(_decodeJsonObject(call.arguments));",
-          "      return _encodeWire(await evalResolve(params));",
+    ...(flutterEval
+      ? flutterEval.operations.flatMap((op) => [
+          `    if (call.method == '${flutter[op.channelKey]}' && ${op.channelKey} != null) {`,
+          `      final params = _decode${op.paramsType}(_decodeJsonObject(call.arguments));`,
+          `      return _encodeWire(await ${op.channelKey}(params));`,
           "    }",
-          `    if (call.method == '${flutter.evalRelease}' && evalRelease != null) {`,
-          "      final params = _decodeFlutterEvalReleaseParams(_decodeJsonObject(call.arguments));",
-          "      return _encodeWire(await evalRelease(params));",
-          "    }",
-        ]
+        ])
       : []),
     "    throw MissingPluginException();",
     "  });",

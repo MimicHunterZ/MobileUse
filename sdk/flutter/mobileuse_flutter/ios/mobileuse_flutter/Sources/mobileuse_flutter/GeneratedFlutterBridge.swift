@@ -266,30 +266,30 @@ internal enum FlutterEvalPayload {
         try decodeFlutterEvalResolveResult(try FlutterJsonCodec.parse(json))
     }
 
-    internal static func encodeReleaseParams(_ value: FlutterEvalReleaseParams) -> String {
-        encodeFlutterEvalReleaseParams(value)
+    internal static func encodeReleaseParams(_ value: EvalReleaseParams) -> String {
+        encodeEvalReleaseParams(value)
     }
 
-    internal static func decodeReleaseResult(_ json: String) throws -> FlutterEvalReleaseResult {
-        try decodeFlutterEvalReleaseResult(try FlutterJsonCodec.parse(json))
+    internal static func decodeReleaseResult(_ json: String) throws -> EvalReleaseResult {
+        try decodeEvalReleaseResult(try FlutterJsonCodec.parse(json))
     }
 
     private static func encodeEvalUnbound(_ _: EvalUnbound) -> String {
         var parts: [String] = []
-        parts.append("\"kind\":" + FlutterJsonCodec.quote("unbound"))
+        parts.append(#""kind":"unbound""#)
         return "{" + parts.joined(separator: ",") + "}"
     }
 
     private static func encodeEvalNode(_ value: EvalNode) -> String {
         var parts: [String] = []
-        parts.append("\"kind\":" + FlutterJsonCodec.quote("node"))
+        parts.append(#""kind":"node""#)
         parts.append("\"localId\":" + String(value.localId))
         return "{" + parts.joined(separator: ",") + "}"
     }
 
     private static func encodeEvalObject(_ value: EvalObject) -> String {
         var parts: [String] = []
-        parts.append("\"kind\":" + FlutterJsonCodec.quote("object"))
+        parts.append(#""kind":"object""#)
         parts.append("\"handle\":" + FlutterJsonCodec.quote(value.handle))
         return "{" + parts.joined(separator: ",") + "}"
     }
@@ -305,6 +305,12 @@ internal enum FlutterEvalPayload {
         }
     }
 
+    private static func encodeEvalReleaseParams(_ value: EvalReleaseParams) -> String {
+        var parts: [String] = []
+        parts.append("\"pinId\":" + FlutterJsonCodec.quote(value.pinId))
+        return "{" + parts.joined(separator: ",") + "}"
+    }
+
     private static func encodeFlutterEvalResolveParams(_ value: FlutterEvalResolveParams) -> String {
         var parts: [String] = []
         parts.append("\"target\":" + encodeEvalTarget(value.target))
@@ -313,10 +319,15 @@ internal enum FlutterEvalPayload {
         return "{" + parts.joined(separator: ",") + "}"
     }
 
-    private static func encodeFlutterEvalReleaseParams(_ value: FlutterEvalReleaseParams) -> String {
-        var parts: [String] = []
-        parts.append("\"pinId\":" + FlutterJsonCodec.quote(value.pinId))
-        return "{" + parts.joined(separator: ",") + "}"
+    private static let keysEvalReleaseResult: Set<String> = ["released"]
+    private static func decodeEvalReleaseResult(_ value: FlutterJsonValue) throws -> EvalReleaseResult {
+        let obj = try FlutterJsonCodec.asObject(value, "EvalReleaseResult")
+        guard keysEvalReleaseResult.isSuperset(of: obj.keys) else {
+            throw FlutterDecodeError("Unexpected field in EvalReleaseResult")
+        }
+        return EvalReleaseResult(
+            released: try FlutterJsonCodec.asBool(try FlutterJsonCodec.require("released", in: obj, owner: "EvalReleaseResult"), "EvalReleaseResult.released")
+        )
     }
 
     private static let keysFlutterEvalResolveResult: Set<String> = ["vmServiceUri", "isolateId", "pinId"]
@@ -329,17 +340,6 @@ internal enum FlutterEvalPayload {
             vmServiceUri: try FlutterJsonCodec.asString(try FlutterJsonCodec.require("vmServiceUri", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
             isolateId: try FlutterJsonCodec.asString(try FlutterJsonCodec.require("isolateId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
             pinId: try FlutterJsonCodec.optional("pinId", in: obj) { raw in try FlutterJsonCodec.asString(raw, "FlutterEvalResolveResult.pinId") }
-        )
-    }
-
-    private static let keysFlutterEvalReleaseResult: Set<String> = ["released"]
-    private static func decodeFlutterEvalReleaseResult(_ value: FlutterJsonValue) throws -> FlutterEvalReleaseResult {
-        let obj = try FlutterJsonCodec.asObject(value, "FlutterEvalReleaseResult")
-        guard keysFlutterEvalReleaseResult.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in FlutterEvalReleaseResult")
-        }
-        return FlutterEvalReleaseResult(
-            released: try FlutterJsonCodec.asBool(try FlutterJsonCodec.require("released", in: obj, owner: "FlutterEvalReleaseResult"), "FlutterEvalReleaseResult.released")
         )
     }
 }

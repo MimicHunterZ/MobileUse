@@ -4,6 +4,8 @@ import { request as httpsRequest } from "node:https";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { CompileExpressionParams } from "./flutter-frontend.ts";
 
+// Read truncated Dart VM Service strings in 32 KiB char slices to stay below
+// Dart's 64 KiB response/truncation limit while keeping getObject round-trips low.
 const STRING_CHUNK_CHARS = 32_768;
 
 export class VmRpcError extends Error {
@@ -26,19 +28,43 @@ export type VmWsProbeResult =
   | { readonly kind: "redirect"; readonly wsUri: string }
   | { readonly kind: "unreachable" };
 
+function tryParseUrl(raw: string, base?: URL): URL | null {
+  try {
+    return base ? new URL(raw, base) : new URL(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function parseVmServiceUrl(rawUri: string): { url: URL; port: number } {
+  const parsed = tryParseUrl(rawUri);
+  if (!parsed) {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid Flutter VM Service URI: ${rawUri}`);
+  }
+  const port = Number.parseInt(parsed.port, 10);
+  if (!Number.isSafeInteger(port) || port <= 0 || port > 65535) {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", `Missing port in VM Service URI: ${rawUri}`);
+  }
+  return { url: parsed, port };
+}
+
+export function formatVmServiceWsUri(url: URL, host: string, port: number): string {
+  const rewritten = new URL(url.toString());
+  rewritten.hostname = host;
+  rewritten.port = String(port);
+  return rewritten.toString();
+}
+
 function normalizeRedirectWsUri(
   location: string,
   baseWsUri: string,
   isSecure: boolean,
 ): string | null {
-  let target: URL;
-  try {
-    const baseUrl = new URL(baseWsUri);
-    baseUrl.protocol = isSecure ? "https:" : "http:";
-    target = new URL(location, baseUrl);
-  } catch {
-    return null;
-  }
+  const baseUrl = tryParseUrl(baseWsUri);
+  if (!baseUrl) return null;
+  baseUrl.protocol = isSecure ? "https:" : "http:";
+  const target = tryParseUrl(location, baseUrl);
+  if (!target) return null;
   if (target.protocol === "http:") {
     target.protocol = "ws:";
   } else if (target.protocol === "https:") {
@@ -59,10 +85,8 @@ export async function probeVmServiceWsUri(
   signal: AbortSignal,
 ): Promise<VmWsProbeResult> {
   signal.throwIfAborted();
-  let probeUrl: URL;
-  try {
-    probeUrl = new URL(wsUri);
-  } catch {
+  const probeUrl = tryParseUrl(wsUri);
+  if (!probeUrl) {
     return { kind: "unreachable" };
   }
   const isSecure = probeUrl.protocol === "wss:";
@@ -139,6 +163,7 @@ export async function probeVmServiceWsUri(
 export class VmServiceClient {
   private ws: WebSocket | null = null;
   private nextId = 1;
+  private compileHandler: ((params: CompileExpressionParams) => Promise<string>) | null = null;
   private readonly streamListeners = new Map<
     string,
     Set<(event: Record<string, unknown>) => void>
@@ -148,10 +173,24 @@ export class VmServiceClient {
     { resolve: (value: unknown) => void; reject: (error: unknown) => void; cleanup: () => void }
   >();
 
-  constructor(
-    private readonly wsUrl: string,
-    private readonly compileHandler?: (params: CompileExpressionParams) => Promise<string>,
-  ) {}
+  constructor(private readonly wsUrl: string) {}
+
+  public async registerCompileExpression(
+    handler: (params: CompileExpressionParams) => Promise<string>,
+    signal: AbortSignal,
+  ): Promise<void> {
+    this.compileHandler = handler;
+    try {
+      await this.call(
+        "registerService",
+        { service: "compileExpression", alias: "mobileuse" },
+        signal,
+      );
+    } catch (err) {
+      this.compileHandler = null;
+      throw err;
+    }
+  }
 
   public onStreamNotify(
     streamId: string,
@@ -214,55 +253,11 @@ export class VmServiceClient {
         }
         this.pending.clear();
       });
-      ws.addEventListener("message", (event) => {
-        const text =
-          typeof event.data === "string"
-            ? event.data
-            : Buffer.from(event.data as ArrayBuffer).toString("utf8");
-        let msg: Record<string, unknown>;
-        try {
-          msg = JSON.parse(text) as Record<string, unknown>;
-        } catch {
-          return;
-        }
-        if (typeof msg.method === "string" && msg.id !== undefined) {
-          void this.handleIncoming(msg);
-          return;
-        }
-        if (msg.method === "streamNotify" && msg.id === undefined) {
-          const params = msg.params as
-            | { streamId?: unknown; event?: Record<string, unknown> }
-            | undefined;
-          if (typeof params?.streamId === "string" && params.event) {
-            const listeners = this.streamListeners.get(params.streamId);
-            if (listeners) {
-              for (const listener of listeners) {
-                listener(params.event);
-              }
-            }
-          }
-          return;
-        }
-        if (msg.id !== undefined) {
-          const id = String(msg.id);
-          const entry = this.pending.get(id);
-          if (!entry) return;
-          this.pending.delete(id);
-          entry.cleanup();
-          const err = msg.error as { code?: number; message?: string; data?: unknown } | undefined;
-          if (err) {
-            entry.reject(
-              new VmRpcError(err.code ?? -1, err.message ?? "VM Service error", err.data),
-            );
-          } else {
-            entry.resolve(msg.result);
-          }
-        }
-      });
+      ws.addEventListener("message", (event) => this.handleMessage(event.data));
     });
   }
 
-  public call<T = Record<string, unknown>>(
+  public async call<T = Record<string, unknown>>(
     method: string,
     params: Record<string, unknown>,
     signal: AbortSignal,
@@ -271,11 +266,9 @@ export class VmServiceClient {
     signal.throwIfAborted();
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-      return Promise.reject(
-        new RpcProtocolError("DISCONNECTED", "Dart VM Service is not connected"),
-      );
+      throw new RpcProtocolError("DISCONNECTED", "Dart VM Service is not connected");
     }
-    return new Promise<T>((resolve, reject) => {
+    return await new Promise<T>((resolve, reject) => {
       const id = String(this.nextId++);
       const onAbort = () => {
         this.pending.delete(id);
@@ -302,6 +295,8 @@ export class VmServiceClient {
   public close(): Promise<void> {
     const ws = this.ws;
     this.ws = null;
+    this.compileHandler = null;
+    this.streamListeners.clear();
     if (!ws || ws.readyState === WebSocket.CLOSED) return Promise.resolve();
     return new Promise<void>((resolve) => {
       const done = () => {
@@ -319,50 +314,90 @@ export class VmServiceClient {
     });
   }
 
-  private async handleIncoming(msg: Record<string, unknown>): Promise<void> {
+  private handleMessage(data: unknown): void {
+    const text =
+      typeof data === "string" ? data : Buffer.from(data as ArrayBuffer).toString("utf8");
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    if (typeof msg.method === "string" && msg.id !== undefined) {
+      void this.handleIncoming(msg);
+      return;
+    }
+    if (msg.method === "streamNotify" && msg.id === undefined) {
+      const params = msg.params as
+        | { streamId?: unknown; event?: Record<string, unknown> }
+        | undefined;
+      if (typeof params?.streamId === "string" && params.event) {
+        const listeners = this.streamListeners.get(params.streamId);
+        if (listeners) {
+          for (const listener of listeners) {
+            listener(params.event);
+          }
+        }
+      }
+      return;
+    }
+    if (msg.id !== undefined) {
+      const id = String(msg.id);
+      const entry = this.pending.get(id);
+      if (!entry) return;
+      this.pending.delete(id);
+      entry.cleanup();
+      const err = msg.error as { code?: number; message?: string; data?: unknown } | undefined;
+      if (err) {
+        entry.reject(new VmRpcError(err.code ?? -1, err.message ?? "VM Service error", err.data));
+      } else {
+        entry.resolve(msg.result);
+      }
+    }
+  }
+
+  private sendJson(payload: Record<string, unknown>): void {
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify(payload));
+  }
+
+  private async handleIncoming(msg: Record<string, unknown>): Promise<void> {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     if (msg.method === "compileExpression" && this.compileHandler) {
       try {
         const kernelBytes = await this.compileHandler(
           (msg.params ?? {}) as CompileExpressionParams,
         );
-        ws.send(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: msg.id,
-            result: { type: "Success", kernelBytes },
-          }),
-        );
+        this.sendJson({
+          jsonrpc: "2.0",
+          id: msg.id,
+          result: { type: "Success", kernelBytes },
+        });
       } catch (err) {
         const details = err instanceof Error ? err.message : String(err);
-        ws.send(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: msg.id,
-            error: {
-              code: 113,
-              message: "Expression compilation error",
-              data: { details },
-            },
-          }),
-        );
+        this.sendJson({
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: {
+            code: 113,
+            message: "Expression compilation error",
+            data: { details },
+          },
+        });
       }
       return;
     }
-    ws.send(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        id: msg.id,
-        error: { code: -32601, message: `Method not found: ${String(msg.method)}` },
-      }),
-    );
+    this.sendJson({
+      jsonrpc: "2.0",
+      id: msg.id,
+      error: { code: -32601, message: `Method not found: ${String(msg.method)}` },
+    });
   }
 }
 
 export interface ServiceRegistrations {
   hasService(service: string): boolean;
-  dispose(): void;
 }
 
 export async function subscribeServiceRegistrations(
@@ -408,7 +443,6 @@ export async function subscribeServiceRegistrations(
 
   return {
     hasService: (service: string) => (registered.get(service)?.size ?? 0) > 0,
-    dispose: unsubscribe,
   };
 }
 
@@ -423,11 +457,14 @@ export interface VmIsolate {
   libraries?: VmLibraryRef[];
 }
 
-interface VmInstanceRef {
+export interface VmInstanceRef {
   type?: string;
   kind?: string;
   id?: string;
+  length?: number;
+  message?: string;
   valueAsString?: string;
+  valueAsStringIsTruncated?: boolean;
   class?: { id?: string; name?: string };
 }
 
@@ -443,6 +480,7 @@ export async function resolveBridgeContext(
   isolate: VmIsolate,
   pinId: string | undefined,
   isNodeTarget: boolean,
+  needDefaultLibrary: boolean,
   signal: AbortSignal,
 ): Promise<ResolvedBridgeContext> {
   const libs = isolate.libraries ?? [];
@@ -472,42 +510,39 @@ export async function resolveBridgeContext(
     { isolateId, objectId: bridgeClassRef.id },
     signal,
   );
-  const runtimeFieldRef = bridgeClass.fields?.find((f) => f.name === "runtime");
-  if (!runtimeFieldRef) {
-    throw new RpcProtocolError("UNSUPPORTED", "MobileUseEvalBridge.runtime field not found");
-  }
-  const runtimeField = await client.call<{ staticValue?: VmInstanceRef }>(
-    "getObject",
-    { isolateId, objectId: runtimeFieldRef.id },
-    signal,
-  );
-  const staticVal = runtimeField.staticValue;
-  if (!staticVal?.id || staticVal.type === "@Sentinel") {
-    throw new RpcProtocolError(
-      "INTERNAL",
-      `MobileUseEvalBridge.runtime is not initialized (${staticVal?.valueAsString ?? staticVal?.type ?? "missing"})`,
+
+  const readStaticField = async (name: string): Promise<string> => {
+    const fieldRef = bridgeClass.fields?.find((f) => f.name === name);
+    if (!fieldRef) {
+      throw new RpcProtocolError("UNSUPPORTED", `MobileUseEvalBridge.${name} field not found`);
+    }
+    const field = await client.call<{ staticValue?: VmInstanceRef }>(
+      "getObject",
+      { isolateId, objectId: fieldRef.id },
+      signal,
     );
-  }
+    const val = field.staticValue;
+    if (!val?.id || val.type === "@Sentinel") {
+      throw new RpcProtocolError(
+        "INTERNAL",
+        `MobileUseEvalBridge.${name} is not initialized (${val?.valueAsString ?? val?.type ?? "missing"})`,
+      );
+    }
+    return val.id;
+  };
 
-  const scope: Record<string, string> = { muBridge: staticVal.id };
-  const nullBindings: string[] = [];
   if (!pinId) {
-    return { scope, nullBindings };
+    const runtimeId = await readStaticField("runtime");
+    return { scope: { muBridge: runtimeId }, nullBindings: [] };
   }
 
-  const pinsFieldRef = bridgeClass.fields?.find((f) => f.name === "_pendingPins");
-  if (!pinsFieldRef) {
-    throw new RpcProtocolError("UNSUPPORTED", "MobileUseEvalBridge._pendingPins field not found");
-  }
-  const pinsField = await client.call<{ staticValue?: VmInstanceRef }>(
-    "getObject",
-    { isolateId, objectId: pinsFieldRef.id },
-    signal,
-  );
-  const pinsMapId = pinsField.staticValue?.id;
-  if (!pinsMapId || pinsField.staticValue?.type === "@Sentinel") {
-    throw new RpcProtocolError("INTERNAL", "MobileUseEvalBridge._pendingPins is not initialized");
-  }
+  const [runtimeId, pinsMapId] = await Promise.all([
+    readStaticField("runtime"),
+    readStaticField("_pendingPins"),
+  ]);
+  const scope: Record<string, string> = { muBridge: runtimeId };
+  const nullBindings: string[] = [];
+
   const pinsMap = await client.call<{
     associations?: Array<{ key?: VmInstanceRef; value?: VmInstanceRef }>;
   }>("getObject", { isolateId, objectId: pinsMapId }, signal);
@@ -542,18 +577,20 @@ export async function resolveBridgeContext(
     }
   }
 
-  const primary =
-    pickNonNull(fieldByName.get("state")) ??
-    pickNonNull(fieldByName.get("widget")) ??
-    pickNonNull(fieldByName.get("self"));
   let defaultLibraryUri: string | undefined;
-  if (primary?.class?.id) {
-    const clsObj = await client.call<{ library?: { uri?: string } }>(
-      "getObject",
-      { isolateId, objectId: primary.class.id },
-      signal,
-    );
-    defaultLibraryUri = clsObj.library?.uri;
+  if (needDefaultLibrary) {
+    const primary =
+      pickNonNull(fieldByName.get("state")) ??
+      pickNonNull(fieldByName.get("widget")) ??
+      pickNonNull(fieldByName.get("self"));
+    if (primary?.class?.id) {
+      const clsObj = await client.call<{ library?: { uri?: string } }>(
+        "getObject",
+        { isolateId, objectId: primary.class.id },
+        signal,
+      );
+      defaultLibraryUri = clsObj.library?.uri;
+    }
   }
 
   return { scope, nullBindings, defaultLibraryUri };
@@ -608,12 +645,7 @@ export function resolveTargetLibrary(
 export async function readFullVmString(
   client: VmServiceClient,
   isolateId: string,
-  instanceRef: {
-    id?: string;
-    length?: number;
-    valueAsString?: string;
-    valueAsStringIsTruncated?: boolean;
-  },
+  instanceRef: VmInstanceRef,
   signal: AbortSignal,
 ): Promise<string> {
   if (!instanceRef.valueAsStringIsTruncated) {

@@ -221,9 +221,9 @@ private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
     )
     #expect(resolved == FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:41234/tok=/ws", isolateId: "isolates/7", pinId: "pin_1"))
 
-    let relJson = FlutterEvalPayload.encodeReleaseParams(FlutterEvalReleaseParams(pinId: "pin_1"))
+    let relJson = FlutterEvalPayload.encodeReleaseParams(EvalReleaseParams(pinId: "pin_1"))
     #expect(relJson == #"{"pinId":"pin_1"}"#)
-    #expect(try FlutterEvalPayload.decodeReleaseResult(#"{"released":true}"#) == FlutterEvalReleaseResult(released: true))
+    #expect(try FlutterEvalPayload.decodeReleaseResult(#"{"released":true}"#) == EvalReleaseResult(released: true))
     #expect(throws: FlutterDecodeError.self) {
         _ = try FlutterEvalPayload.decodeReleaseResult(#"{"released":true,"extra":1}"#)
     }
@@ -380,7 +380,73 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
         #expect(error.code == .staleRef)
     }
 
-    let released = try await service.flutterRelease(FlutterEvalReleaseParams(pinId: "p2"))
-    #expect(released == FlutterEvalReleaseResult(released: true))
+    let released = try await service.flutterRelease(EvalReleaseParams(pinId: "p2"))
+    #expect(released == EvalReleaseResult(released: true))
+}
+
+private struct FakeFlutterChannelError: FlutterChannelError {
+    let code: String
+    let message: String?
+}
+
+@Test func flutterChannelReplyClassifiesRawReplies() {
+    #expect(FlutterChannelReply(rawReply: "payload") == .string("payload"))
+    #expect(
+        FlutterChannelReply(rawReply: FakeFlutterChannelError(code: "NOT_FOUND", message: "detached"))
+            == .error(code: "NOT_FOUND", message: "detached")
+    )
+    #expect(
+        FlutterChannelReply(rawReply: FakeFlutterChannelError(code: "INTERNAL", message: nil))
+            == .error(code: "INTERNAL", message: nil)
+    )
+    #expect(FlutterChannelReply(rawReply: nil) == .invalid)
+    #expect(FlutterChannelReply(rawReply: 42) == .invalid)
+    #expect(FlutterChannelReply(rawReply: NSNull()) == .invalid)
+
+    let sentinel = NSObject()
+    #expect(FlutterChannelReply(rawReply: sentinel, notImplementedSentinel: sentinel) == .notImplemented)
+    #expect(FlutterChannelReply(rawReply: NSObject(), notImplementedSentinel: sentinel) == .invalid)
+}
+
+@Test
+@MainActor
+func iosFlutterEvalServiceMapsSendEvalDecodeAndChannelErrors() async throws {
+    let box = ChannelRegistryBox()
+    let service = IosFlutterEvalService { box.channels }
+
+    let malformed = FakeFlutterChannel { method, _ in
+        if method == FlutterEvalPayload.evalResolve {
+            return .string(#"{"vmServiceUri":"ws://127.0.0.1:41001/a=/ws"}"#)
+        }
+        return .string(#"{"released":true,"extra":1}"#)
+    }
+    box.channels = [malformed]
+
+    do {
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), registry: nil)
+        Issue.record("Expected protocolMismatch on malformed evalResolve payload")
+    } catch let error as CaptureError {
+        #expect(error.code == .protocolMismatch)
+    }
+
+    do {
+        _ = try await service.flutterRelease(EvalReleaseParams(pinId: "p1"))
+        Issue.record("Expected protocolMismatch on malformed evalRelease payload")
+    } catch let error as CaptureError {
+        #expect(error.code == .protocolMismatch)
+    }
+
+    let detached = FakeFlutterChannel { _, _ in
+        .error(code: ErrorCode.notFound.rawValue, message: "Flutter plugin channel is detached")
+    }
+    box.channels = [detached]
+
+    do {
+        _ = try await service.flutterResolve(FlutterEvalResolveParams(target: .unbound(.init()), session: 1), registry: nil)
+        Issue.record("Expected notFound when plugin channel is detached")
+    } catch let error as CaptureError {
+        #expect(error.code == .notFound)
+        #expect(error.message == "Flutter plugin channel is detached")
+    }
 }
 #endif

@@ -270,7 +270,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
 
 private struct ClosureFlutterEvalService: FlutterEvalService {
     let onResolve: @MainActor @Sendable (FlutterEvalResolveParams, NodeRegistry?) async throws -> FlutterEvalResolveResult
-    let onRelease: @MainActor @Sendable (FlutterEvalReleaseParams) async throws -> FlutterEvalReleaseResult
+    let onRelease: @MainActor @Sendable (EvalReleaseParams) async throws -> EvalReleaseResult
 
     @MainActor
     func flutterResolve(
@@ -281,7 +281,7 @@ private struct ClosureFlutterEvalService: FlutterEvalService {
     }
 
     @MainActor
-    func flutterRelease(_ params: FlutterEvalReleaseParams) async throws -> FlutterEvalReleaseResult {
+    func flutterRelease(_ params: EvalReleaseParams) async throws -> EvalReleaseResult {
         try await onRelease(params)
     }
 }
@@ -327,11 +327,12 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
     #expect(!beforeMethods.contains(ProtocolMethods.runtimeFlutterRelease))
 
     try beforeClient.send(try SimulatorTestClient.welcomeFrame())
+    // UNSUPPORTED must take precedence over INVALID_ARGS before Flutter eval service registration.
     try beforeClient.send(
         .request(.init(
             id: "unreg",
             method: ProtocolMethods.runtimeFlutterResolve,
-            params: ["target": .object(["kind": .string("unbound")]), "session": .int(1)],
+            params: ["target": .object(["kind": .string("unbound")]), "session": .int(0)],
             timeoutMs: nil
         ))
     )
@@ -340,6 +341,23 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
         return
     }
     #expect(unregErr.error.code == .unsupported)
+
+    guard case .object(let emptyReleaseParams) = GeneratedWireCodec.encodeEvalReleaseParams(EvalReleaseParams(pinId: "")) else {
+        throw ProtocolDecodeError("Expected object")
+    }
+    try beforeClient.send(
+        .request(.init(
+            id: "unreg_rel",
+            method: ProtocolMethods.runtimeFlutterRelease,
+            params: emptyReleaseParams,
+            timeoutMs: nil
+        ))
+    )
+    guard case .errorResponse(let unregRelErr) = try beforeClient.readMessage() else {
+        Issue.record("Expected unsupported error for flutterRelease before Flutter registration")
+        return
+    }
+    #expect(unregRelErr.error.code == .unsupported)
 
     @MainActor final class SessionLog {
         var sessions: [Int] = []
@@ -368,7 +386,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
             }
         },
         onRelease: { params in
-            FlutterEvalReleaseResult(released: params.pinId == "pin_ok")
+            EvalReleaseResult(released: params.pinId == "pin_ok")
         }
     )
 
@@ -423,9 +441,26 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
 
     try afterClient.send(
         .request(.init(
+            id: "f_rel_empty",
+            method: ProtocolMethods.runtimeFlutterRelease,
+            params: emptyReleaseParams,
+            timeoutMs: nil
+        ))
+    )
+    guard case .errorResponse(let emptyRelErr) = try afterClient.readMessage() else {
+        Issue.record("Expected invalidArgs for empty flutterRelease pinId")
+        return
+    }
+    #expect(emptyRelErr.error.code == .invalidArgs)
+
+    guard case .object(let okReleaseParams) = GeneratedWireCodec.encodeEvalReleaseParams(EvalReleaseParams(pinId: "pin_ok")) else {
+        throw ProtocolDecodeError("Expected object")
+    }
+    try afterClient.send(
+        .request(.init(
             id: "f_rel",
             method: ProtocolMethods.runtimeFlutterRelease,
-            params: ["pinId": .string("pin_ok")],
+            params: okReleaseParams,
             timeoutMs: nil
         ))
     )
@@ -433,8 +468,26 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
         Issue.record("Expected flutterRelease success")
         return
     }
-    let decodedRel = try GeneratedWireCodec.decodeFlutterEvalReleaseResult(relRes.result)
-    #expect(decodedRel == FlutterEvalReleaseResult(released: true))
+    let decodedRel = try GeneratedWireCodec.decodeEvalReleaseResult(relRes.result)
+    #expect(decodedRel == EvalReleaseResult(released: true))
+
+    guard case .object(let missReleaseParams) = GeneratedWireCodec.encodeEvalReleaseParams(EvalReleaseParams(pinId: "pin_missing")) else {
+        throw ProtocolDecodeError("Expected object")
+    }
+    try afterClient.send(
+        .request(.init(
+            id: "f_rel_miss",
+            method: ProtocolMethods.runtimeFlutterRelease,
+            params: missReleaseParams,
+            timeoutMs: nil
+        ))
+    )
+    guard case .successResponse(let missRelRes) = try afterClient.readMessage() else {
+        Issue.record("Expected flutterRelease false success")
+        return
+    }
+    let decodedMissRel = try GeneratedWireCodec.decodeEvalReleaseResult(missRelRes.result)
+    #expect(decodedMissRel == EvalReleaseResult(released: false))
 
     let reconnectClient = try SimulatorTestClient(port: port)
     defer { reconnectClient.close() }
@@ -459,5 +512,38 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
     #expect(recordedSessions.count == 2)
     #expect(recordedSessions[0] > 0)
     #expect(recordedSessions[1] > recordedSessions[0])
+}
+
+private final class WeakServerBox: @unchecked Sendable {
+    weak var value: SimulatorServer?
+
+    init(_ server: SimulatorServer) {
+        self.value = server
+    }
+}
+
+@Test(.timeLimit(.minutes(1)))
+func simulatorServerReleasesWithoutRetainCycleAfterStart() async throws {
+    let hello = SessionHelloParams(
+        protocol: ProtocolConstants.protocolVersion,
+        sdk: SdkInfo(version: "1", platform: .ios),
+        app: AppInfo(id: "test", name: "Test", version: "1", pid: Int(getpid())),
+        device: DeviceInfo(osVersion: "16", model: "Simulator", simulatorUdid: UUID().uuidString),
+        screen: ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0),
+        modules: [],
+        foreground: true
+    )
+
+    func startEphemeralServer() async throws -> WeakServerBox {
+        let server = SimulatorServer(ports: 49152...65535, uiService: nil)
+        _ = try await SimulatorTestClient.startServer(server, hello: hello)
+        return WeakServerBox(server)
+    }
+
+    let box = try await startEphemeralServer()
+    for _ in 0..<50 where box.value != nil {
+        try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(box.value == nil)
 }
 #endif

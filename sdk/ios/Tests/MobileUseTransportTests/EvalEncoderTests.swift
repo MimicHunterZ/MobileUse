@@ -429,7 +429,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     let liveViewId = await MainActor.run { fixture.mountedView.map(ObjectIdentifier.init) }
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: viewAddr)) == liveViewId)
 
-    guard case .object(let emptyReleaseParams) = GeneratedWireCodec.encodeIosEvalReleaseParams(IosEvalReleaseParams(pinId: "")) else {
+    guard case .object(let emptyReleaseParams) = GeneratedWireCodec.encodeEvalReleaseParams(EvalReleaseParams(pinId: "")) else {
         throw ProtocolDecodeError("Expected object")
     }
     try client.send(.request(RpcRequest(id: "rel0", method: ProtocolMethods.runtimeRelease, params: emptyReleaseParams, timeoutMs: nil)))
@@ -439,7 +439,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     }
     #expect(emptyReleaseErr.error.code == .invalidArgs)
 
-    guard case .object(let releaseParams) = GeneratedWireCodec.encodeIosEvalReleaseParams(IosEvalReleaseParams(pinId: viewPin)) else {
+    guard case .object(let releaseParams) = GeneratedWireCodec.encodeEvalReleaseParams(EvalReleaseParams(pinId: viewPin)) else {
         throw ProtocolDecodeError("Expected object")
     }
     try client.send(.request(RpcRequest(id: "rel1", method: ProtocolMethods.runtimeRelease, params: releaseParams, timeoutMs: nil)))
@@ -447,7 +447,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         Issue.record("Expected release success")
         return
     }
-    let released = try GeneratedWireCodec.decodeIosEvalReleaseResult(relResp.result)
+    let released = try GeneratedWireCodec.decodeEvalReleaseResult(relResp.result)
     #expect(released.released)
 
     guard case .errorResponse(let virtErr) = try callResolve("r3", .node(EvalNode(localId: 2))) else {

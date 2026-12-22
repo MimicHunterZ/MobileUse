@@ -9,11 +9,11 @@ import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalExecution
 import io.github.mimichunterz.mobileuse.protocol.EvalNode
 import io.github.mimichunterz.mobileuse.protocol.EvalObject
+import io.github.mimichunterz.mobileuse.protocol.EvalReleaseParams
+import io.github.mimichunterz.mobileuse.protocol.EvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
 import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
 import io.github.mimichunterz.mobileuse.protocol.FlutterElementTable
-import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseParams
-import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
@@ -287,12 +287,6 @@ class FlutterChannelTest {
     }
 
     @Test
-    fun `plugin channel constants match generated protocol constants`() {
-        assertEquals(FlutterSnapshotPayload.CHANNEL, MobileUsePlugin.CHANNEL)
-        assertEquals(FlutterSnapshotPayload.READY, MobileUsePlugin.READY)
-    }
-
-    @Test
     fun `eval bridge payload encodes and decodes resolve and release contracts`() {
         val unbound = FlutterEvalResolveParams(target = EvalUnbound, session = 3)
         assertEquals(
@@ -322,10 +316,10 @@ class FlutterChannelTest {
         )
         assertEquals(
             """{"pinId":"pin_1"}""",
-            FlutterEvalPayload.encodeReleaseParams(FlutterEvalReleaseParams(pinId = "pin_1")),
+            FlutterEvalPayload.encodeReleaseParams(EvalReleaseParams(pinId = "pin_1")),
         )
         assertEquals(
-            FlutterEvalReleaseResult(released = true),
+            EvalReleaseResult(released = true),
             FlutterEvalPayload.decodeReleaseResult("""{"released":true}"""),
         )
         assertFailsWith<FlutterDecodeException> {
@@ -460,5 +454,103 @@ class FlutterChannelTest {
         }
         assertEquals(ErrorCode.INVALID_ARGS, nativeError.code)
         assertEquals(EvalExecution.NOT_STARTED, nativeError.data?.execution)
+    }
+
+    @Test
+    fun `sendEval maps decode failures to PROTOCOL_MISMATCH for resolve and release`() = runBlocking {
+        val malformedChannel = object : FlutterEvalChannel {
+            override val ready: Boolean = true
+            override fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
+                result.success("""{"unexpected":true}""")
+            }
+        }
+
+        val resolveError = assertFailsWith<MobileUseException> {
+            sendEvalResolve(malformedChannel, FlutterEvalResolveParams(target = EvalUnbound, session = 1))
+        }
+        assertEquals(ErrorCode.PROTOCOL_MISMATCH, resolveError.code)
+        assertEquals(EvalExecution.NOT_STARTED, resolveError.data?.execution)
+
+        val releaseError = assertFailsWith<MobileUseException> {
+            sendEvalRelease(malformedChannel, EvalReleaseParams(pinId = "pin_1"))
+        }
+        assertEquals(ErrorCode.PROTOCOL_MISMATCH, releaseError.code)
+        assertEquals(EvalExecution.NOT_STARTED, releaseError.data?.execution)
+    }
+
+    @Test
+    fun `resolveNode resolves channel and invokes method in a single main-thread dispatch`() = runBlocking {
+        var mainDispatches = 0
+        var insideMainDispatch = false
+        var invokedInsideMainDispatch = false
+
+        val channel = object : FlutterEvalChannel {
+            override val ready: Boolean = true
+            override fun invoke(method: String, arguments: Any?, result: MethodChannel.Result) {
+                invokedInsideMainDispatch = insideMainDispatch
+                assertEquals(FlutterEvalPayload.EVAL_RESOLVE, method)
+                assertEquals("""{"target":{"kind":"node","localId":42},"session":7}""", arguments)
+                result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1","pinId":"pin_single"}""")
+            }
+        }
+        val handle = object : FlutterEvalTarget {
+            override val elementId: Int = 42
+            override val target: Any = channel
+            override fun isAlive(): Boolean = true
+            override fun resolveChannel(): FlutterEvalChannel? {
+                assertTrue(insideMainDispatch)
+                return channel
+            }
+        }
+        val host = Any()
+        val capture = NodeRegistry()
+        val nodeId = capture.idForVirtual("flutter", host, "isolates/1:0:42", handle) {
+            object : NodeHandle {
+                override val target: Any = host
+                override fun isAlive(): Boolean = true
+            }
+        }
+        val service = AndroidFlutterEvalService(
+            activeChannels = { listOf(channel) },
+            runOnMain = { block ->
+                mainDispatches++
+                insideMainDispatch = true
+                try {
+                    block()
+                } finally {
+                    insideMainDispatch = false
+                }
+            },
+        )
+        val result = service.flutterResolve(
+            FlutterEvalResolveParams(target = EvalNode(localId = nodeId), session = 7),
+            RequestContext(NodeRegistry(capture.bindings()), isActive = { true }),
+        )
+        assertEquals("pin_single", result.pinId)
+        assertEquals(1, mainDispatches)
+        assertTrue(invokedInsideMainDispatch)
+    }
+
+    @Test
+    fun `requireActiveChannels rejects empty engines for unbound and object targets while release returns false`() = runBlocking {
+        val service = AndroidFlutterEvalService(
+            activeChannels = { emptyList() },
+            runOnMain = { block -> block() },
+        )
+        val ctx = RequestContext(NodeRegistry(), isActive = { true })
+
+        for (target in listOf(EvalUnbound, EvalObject("obj_0123456789abcdef0123456789abcdef"))) {
+            val error = assertFailsWith<MobileUseException> {
+                service.flutterResolve(FlutterEvalResolveParams(target = target, session = 1), ctx)
+            }
+            assertEquals(ErrorCode.NOT_FOUND, error.code)
+            assertEquals(EvalExecution.NOT_STARTED, error.data?.execution)
+            assertTrue(error.message.contains("--runtime native"))
+        }
+
+        assertEquals(
+            EvalReleaseResult(released = false),
+            service.flutterRelease(EvalReleaseParams(pinId = "pin_1"), ctx),
+        )
     }
 }

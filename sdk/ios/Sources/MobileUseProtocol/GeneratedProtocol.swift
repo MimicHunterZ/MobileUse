@@ -494,7 +494,7 @@ public struct IosEvalResolveResult: Equatable, Sendable {
     }
 }
 
-public struct IosEvalReleaseParams: Equatable, Sendable {
+public struct EvalReleaseParams: Equatable, Sendable {
     public let pinId: String
 
     public init(
@@ -504,7 +504,7 @@ public struct IosEvalReleaseParams: Equatable, Sendable {
     }
 }
 
-public struct IosEvalReleaseResult: Equatable, Sendable {
+public struct EvalReleaseResult: Equatable, Sendable {
     public let released: Bool
 
     public init(
@@ -543,26 +543,6 @@ public struct FlutterEvalResolveResult: Equatable, Sendable {
         self.vmServiceUri = vmServiceUri
         self.isolateId = isolateId
         self.pinId = pinId
-    }
-}
-
-public struct FlutterEvalReleaseParams: Equatable, Sendable {
-    public let pinId: String
-
-    public init(
-        pinId: String
-    ) {
-        self.pinId = pinId
-    }
-}
-
-public struct FlutterEvalReleaseResult: Equatable, Sendable {
-    public let released: Bool
-
-    public init(
-        released: Bool
-    ) {
-        self.released = released
     }
 }
 

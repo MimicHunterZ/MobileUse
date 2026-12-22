@@ -150,6 +150,45 @@ it("forwards eval runtime, source file path, and omits unspecified thread", asyn
   });
 });
 
+it("validates allowed and disallowed --runtime and --thread eval flags", async () => {
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO
+      ? hello
+      : {
+          thread: (req.params as { thread?: "main" | "worker" } | undefined)?.thread ?? "main",
+          value: 1,
+        },
+  );
+
+  for (const [args, expected] of [
+    [["--runtime", "native", "--thread", "main", "1"], { runtime: "native", thread: "main" }],
+    [["--runtime", "flutter", "--thread", "worker", "1"], { runtime: "flutter", thread: "worker" }],
+  ] as const) {
+    const result = await runCli(["eval", ...args], { paths, env: {} });
+    expect(result.exitCode).toBe(0);
+    expect(requests.at(-1)?.params).toMatchObject(expected);
+  }
+
+  const sentCount = requests.length;
+  for (const [args, expectedMessage] of [
+    [["--runtime", "dart", "1"], "Expected --runtime native|flutter"],
+    [["--runtime", "FLUTTER", "1"], "Expected --runtime native|flutter"],
+    [["--runtime", "", "1"], "Invalid eval option --runtime"],
+    [["--thread", "background", "1"], "Expected --thread main|worker"],
+    [["--thread", "MAIN", "1"], "Expected --thread main|worker"],
+    [["--thread", "", "1"], "Invalid eval option --thread"],
+  ] as const) {
+    const result = await runCli(["eval", ...args], { paths, env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: "INVALID_ARGS",
+      message: expectedMessage,
+      data: { execution: "not_started" },
+    });
+  }
+  expect(requests).toHaveLength(sentCount);
+});
+
 it.each(["tap", "longpress"])(
   "rejects invalid %s targets and options before submitting input",
   async (command) => {

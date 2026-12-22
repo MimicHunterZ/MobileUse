@@ -9,9 +9,9 @@ import io.github.mimichunterz.mobileuse.core.UiService
 import io.github.mimichunterz.mobileuse.protocol.AndroidEvalParams
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalData
+import io.github.mimichunterz.mobileuse.protocol.EvalReleaseParams
+import io.github.mimichunterz.mobileuse.protocol.EvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
-import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseParams
-import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
@@ -81,9 +81,9 @@ class RpcRouterTest {
         ): FlutterEvalResolveResult = onResolve(params, context)
 
         override suspend fun flutterRelease(
-            params: FlutterEvalReleaseParams,
+            params: EvalReleaseParams,
             context: RequestContext,
-        ): FlutterEvalReleaseResult = FlutterEvalReleaseResult(released = params.pinId == "pin_1")
+        ): EvalReleaseResult = EvalReleaseResult(released = params.pinId == "pin_1")
     }
 
     private fun decodeRequest(
@@ -202,8 +202,8 @@ class RpcRouterTest {
             ),
         )
         assertEquals(
-            FlutterEvalReleaseResult(released = true),
-            GeneratedWireCodec.decodeFlutterEvalReleaseResult(flutterReleaseOk.result),
+            EvalReleaseResult(released = true),
+            GeneratedWireCodec.decodeEvalReleaseResult(flutterReleaseOk.result),
         )
 
         val observedSessionIds = mutableListOf<Int>()

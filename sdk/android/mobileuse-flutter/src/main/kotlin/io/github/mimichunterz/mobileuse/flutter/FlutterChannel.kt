@@ -8,9 +8,9 @@ import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalErrorData
 import io.github.mimichunterz.mobileuse.protocol.EvalExecution
+import io.github.mimichunterz.mobileuse.protocol.EvalReleaseParams
+import io.github.mimichunterz.mobileuse.protocol.EvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterCallSite
-import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseParams
-import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterLocation
@@ -61,17 +61,16 @@ internal fun mapFlutterChannelError(code: String, message: String?): MobileUseEx
     return MobileUseException(parsed, text, data)
 }
 
+internal fun evalNotStarted(code: ErrorCode, message: String): MobileUseException =
+    MobileUseException(code, message, EvalErrorData(execution = EvalExecution.NOT_STARTED))
+
 private suspend fun invokeEvalMethod(
     channel: FlutterEvalChannel,
     method: String,
     payload: String,
 ): String {
     if (!channel.ready) {
-        throw MobileUseException(
-            ErrorCode.NOT_FOUND,
-            "Flutter bridge channel is not ready yet",
-            EvalErrorData(execution = EvalExecution.NOT_STARTED),
-        )
+        throw evalNotStarted(ErrorCode.NOT_FOUND, "Flutter bridge channel is not ready yet")
     }
     return suspendCancellableCoroutine { cont ->
         val callback = object : MethodChannel.Result {
@@ -81,11 +80,7 @@ private suspend fun invokeEvalMethod(
                     cont.resume(result)
                 } else {
                     cont.resumeWithException(
-                        MobileUseException(
-                            ErrorCode.PROTOCOL_MISMATCH,
-                            "Invalid Flutter $method payload",
-                            EvalErrorData(execution = EvalExecution.NOT_STARTED),
-                        ),
+                        evalNotStarted(ErrorCode.PROTOCOL_MISMATCH, "Invalid Flutter $method payload"),
                     )
                 }
             }
@@ -98,11 +93,7 @@ private suspend fun invokeEvalMethod(
             override fun notImplemented() {
                 if (!cont.isActive) return
                 cont.resumeWithException(
-                    MobileUseException(
-                        ErrorCode.UNSUPPORTED,
-                        "Flutter $method channel is unavailable",
-                        EvalErrorData(execution = EvalExecution.NOT_STARTED),
-                    ),
+                    evalNotStarted(ErrorCode.UNSUPPORTED, "Flutter $method channel is unavailable"),
                 )
             }
         }
@@ -121,45 +112,57 @@ private suspend fun invokeEvalMethod(
     }
 }
 
+private suspend fun <T> sendEval(
+    method: String,
+    payload: String,
+    fallbackMessage: String,
+    decode: (String) -> T,
+    invoke: suspend (String, String) -> String,
+): T = try {
+    decode(invoke(method, payload))
+} catch (e: FlutterDecodeException) {
+    throw evalNotStarted(ErrorCode.PROTOCOL_MISMATCH, e.message ?: fallbackMessage)
+}
+
 internal suspend fun sendEvalResolve(
     channel: FlutterEvalChannel,
     params: FlutterEvalResolveParams,
-): FlutterEvalResolveResult {
-    val raw = invokeEvalMethod(
-        channel = channel,
-        method = FlutterEvalPayload.EVAL_RESOLVE,
-        payload = FlutterEvalPayload.encodeResolveParams(params),
-    )
-    return try {
-        FlutterEvalPayload.decodeResolveResult(raw)
-    } catch (e: FlutterDecodeException) {
-        throw MobileUseException(
-            ErrorCode.PROTOCOL_MISMATCH,
-            e.message ?: "Invalid Flutter eval resolve response",
-            EvalErrorData(execution = EvalExecution.NOT_STARTED),
-        )
+): FlutterEvalResolveResult = sendEvalResolve(params) { method, payload ->
+    invokeEvalMethod(channel, method, payload)
+}
+
+internal suspend fun sendEvalResolve(
+    params: FlutterEvalResolveParams,
+    runOnMain: suspend (suspend () -> String) -> String,
+    resolveChannel: () -> FlutterEvalChannel?,
+): FlutterEvalResolveResult = sendEvalResolve(params) { method, payload ->
+    runOnMain {
+        val channel = resolveChannel()
+            ?: throw evalNotStarted(ErrorCode.STALE_REF, "Flutter host or engine is no longer current")
+        invokeEvalMethod(channel, method, payload)
     }
 }
 
+private suspend fun sendEvalResolve(
+    params: FlutterEvalResolveParams,
+    invoke: suspend (String, String) -> String,
+): FlutterEvalResolveResult = sendEval(
+    method = FlutterEvalPayload.EVAL_RESOLVE,
+    payload = FlutterEvalPayload.encodeResolveParams(params),
+    fallbackMessage = "Invalid Flutter eval resolve response",
+    decode = FlutterEvalPayload::decodeResolveResult,
+    invoke = invoke,
+)
+
 internal suspend fun sendEvalRelease(
     channel: FlutterEvalChannel,
-    params: FlutterEvalReleaseParams,
-): FlutterEvalReleaseResult {
-    val raw = invokeEvalMethod(
-        channel = channel,
-        method = FlutterEvalPayload.EVAL_RELEASE,
-        payload = FlutterEvalPayload.encodeReleaseParams(params),
-    )
-    return try {
-        FlutterEvalPayload.decodeReleaseResult(raw)
-    } catch (e: FlutterDecodeException) {
-        throw MobileUseException(
-            ErrorCode.PROTOCOL_MISMATCH,
-            e.message ?: "Invalid Flutter eval release response",
-            EvalErrorData(execution = EvalExecution.NOT_STARTED),
-        )
-    }
-}
+    params: EvalReleaseParams,
+): EvalReleaseResult = sendEval(
+    method = FlutterEvalPayload.EVAL_RELEASE,
+    payload = FlutterEvalPayload.encodeReleaseParams(params),
+    fallbackMessage = "Invalid Flutter eval release response",
+    decode = FlutterEvalPayload::decodeReleaseResult,
+) { method, payload -> invokeEvalMethod(channel, method, payload) }
 
 internal class FlutterSources(
     private val table: FlutterSourceTable,

@@ -88,7 +88,7 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     private readonly adbPath: string,
     home: string,
   ) {
-    this.forwards = new AdbForwards(home, this.execAdb.bind(this));
+    this.forwards = new AdbForwards(home, this.runAdb.bind(this));
     this.input = new AdbInput(adbPath);
   }
 
@@ -170,7 +170,7 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     const cached = this.osVersionCache.get(deviceId);
     if (cached !== undefined) return cached;
     try {
-      const prop = await this.execAdb(
+      const prop = await this.runAdb(
         ["-s", deviceId, "shell", "getprop", "ro.build.version.release"],
         3000,
       );
@@ -184,7 +184,7 @@ export class AdbBackend implements DeviceDiscoveryBackend {
 
   public async listAppSockets(deviceId: string): Promise<DiscoveredSocket[]> {
     try {
-      const { stdout } = await this.execAdb(
+      const { stdout } = await this.runAdb(
         ["-s", deviceId, "shell", "cat", "/proc/net/unix"],
         4000,
       );
@@ -227,12 +227,5 @@ export class AdbBackend implements DeviceDiscoveryBackend {
 
   public drainForwards(): Promise<void> {
     return this.forwards.drain();
-  }
-
-  private execAdb(args: string[], timeoutMs: number): Promise<{ stdout: string; stderr: string }> {
-    return execFileAsync(this.adbPath, args, {
-      timeout: timeoutMs,
-      maxBuffer: 4 * 1024 * 1024,
-    });
   }
 }

@@ -21,6 +21,8 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
 
     @MainActor
     private static var activeBoxes: [WeakPluginBox] = []
+    @MainActor
+    private static var registeredBridge = false
 
     @MainActor
     static func activePlugins() -> [any FlutterEvalChannel] {
@@ -54,8 +56,11 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
         registrar.publish(instance)
         MainActor.assumeIsolated {
             registerActive(instance)
-            MobileUseUIKit.registerProvider(FlutterProvider.shared)
-            MobileUseSDK.registerFlutterEvalService(IosFlutterEvalService { activePlugins() })
+            if !registeredBridge {
+                registeredBridge = true
+                MobileUseUIKit.registerProvider(FlutterProvider.shared)
+                MobileUseSDK.registerFlutterEvalService(IosFlutterEvalService { activePlugins() })
+            }
             MobileUseSDK.ensureStarted()
         }
     }
@@ -84,6 +89,14 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
 }
 
 #if DEBUG && os(iOS) && targetEnvironment(simulator)
+extension FlutterError: FlutterChannelError {}
+
+extension FlutterChannelReply {
+    init(rawReply: Any?) {
+        self.init(rawReply: rawReply, notImplementedSentinel: FlutterMethodNotImplemented as AnyObject)
+    }
+}
+
 extension MobileUsePlugin: FlutterEvalChannel {
     @MainActor
     func invoke(
@@ -92,19 +105,11 @@ extension MobileUsePlugin: FlutterEvalChannel {
         completion: @escaping @Sendable (FlutterChannelReply) -> Void
     ) {
         guard let channel else {
-            completion(.notImplemented)
+            completion(.error(code: ErrorCode.notFound.rawValue, message: "Flutter plugin channel is detached"))
             return
         }
         channel.invokeMethod(method, arguments: arguments) { reply in
-            if let payload = reply as? String {
-                completion(.string(payload))
-            } else if let error = reply as? FlutterError {
-                completion(.error(code: error.code, message: error.message))
-            } else if let object = reply as? NSObject, object === (FlutterMethodNotImplemented as AnyObject) {
-                completion(.notImplemented)
-            } else {
-                completion(.invalid)
-            }
+            completion(FlutterChannelReply(rawReply: reply))
         }
     }
 }

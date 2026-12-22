@@ -21,6 +21,12 @@ android {
                 resources.srcDir(src.resolve("resources"))
             }
         }
+        getByName("release") {
+            java.srcDir("src/noop/kotlin")
+        }
+        matching { it.name == "profile" }.configureEach {
+            java.srcDir("src/noop/kotlin")
+        }
     }
 }
 

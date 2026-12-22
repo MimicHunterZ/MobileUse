@@ -387,42 +387,186 @@ function wireEncodeExpr(expr: string, type: FieldType): string {
   }
 }
 
-function wireDecodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
+interface KotlinDecodeTarget {
+  codec: string;
+  valueType: string;
+  nullType: string;
+  errorType: string;
+  visibility: "internal" | "private";
+  indent: string;
+  isTransport: boolean;
+}
+
+const TRANSPORT_DECODE_TARGET: KotlinDecodeTarget = {
+  codec: "JsonCodec",
+  valueType: "JsonValue",
+  nullType: "JsonNull",
+  errorType: "ProtocolDecodeException",
+  visibility: "internal",
+  indent: "    ",
+  isTransport: true,
+};
+
+const FLUTTER_SNAPSHOT_DECODE_TARGET: KotlinDecodeTarget = {
+  codec: "FlutterJsonCodec",
+  valueType: "FlutterJsonValue",
+  nullType: "FlutterJsonNull",
+  errorType: "FlutterDecodeException",
+  visibility: "private",
+  indent: "        ",
+  isTransport: false,
+};
+
+const FLUTTER_EVAL_DECODE_TARGET: KotlinDecodeTarget = {
+  ...FLUTTER_SNAPSHOT_DECODE_TARGET,
+  indent: "    ",
+};
+
+function kotlinDecodeExpr(
+  expr: string,
+  type: FieldType,
+  fieldLabel: string,
+  target: KotlinDecodeTarget,
+): string {
   switch (type.kind) {
     case "string":
-      return `JsonCodec.asString(${expr}, "${fieldLabel}")`;
+      return `${target.codec}.asString(${expr}, "${fieldLabel}")`;
     case "boolean":
-      return `JsonCodec.asBoolean(${expr}, "${fieldLabel}")`;
+      return `${target.codec}.asBoolean(${expr}, "${fieldLabel}")`;
     case "int":
-      return `JsonCodec.asInt(${expr}, "${fieldLabel}")`;
+      return `${target.codec}.asInt(${expr}, "${fieldLabel}")`;
     case "int64":
-      return `JsonCodec.asLong(${expr}, "${fieldLabel}")`;
+      return `${target.codec}.asLong(${expr}, "${fieldLabel}")`;
     case "double":
-      return `JsonCodec.asDouble(${expr}, "${fieldLabel}")`;
-    case "jsonValue":
-      return expr;
-    case "jsonObject":
-      return `JsonCodec.asObject(${expr}, "${fieldLabel}").entries`;
-    case "hostExtensions":
-      return `decodeHostExtensions(${expr})`;
-    case "evalData":
-      return `decodeEvalData(${expr})`;
+      return `${target.codec}.asDouble(${expr}, "${fieldLabel}")`;
     case "ref":
       return `decode${type.name}(${expr})`;
     case "array":
-      return `JsonCodec.asArray(${expr}, "${fieldLabel}").items.map { item -> ${wireDecodeExpr("item", type.item, `${fieldLabel}[]`)} }`;
+      return `${target.codec}.asArray(${expr}, "${fieldLabel}").items.map { item -> ${kotlinDecodeExpr("item", type.item, `${fieldLabel}[]`, target)} }`;
+    case "jsonValue":
+      if (target.isTransport) return expr;
+      throw new Error(`Unsupported Flutter bridge field type: ${type.kind}`);
+    case "jsonObject":
+      if (target.isTransport) return `${target.codec}.asObject(${expr}, "${fieldLabel}").entries`;
+      throw new Error(`Unsupported Flutter bridge field type: ${type.kind}`);
+    case "hostExtensions":
+      if (target.isTransport) return `decodeHostExtensions(${expr})`;
+      throw new Error(`Unsupported Flutter bridge field type: ${type.kind}`);
+    case "evalData":
+      if (target.isTransport) return `decodeEvalData(${expr})`;
+      throw new Error(`Unsupported Flutter bridge field type: ${type.kind}`);
   }
 }
 
-function emitWireFieldDecode(owner: string, f: FieldPlan): string {
+function emitKotlinFieldDecode(
+  owner: string,
+  f: FieldPlan,
+  target: KotlinDecodeTarget,
+  nodeDecoder?: string,
+): string {
   const label = `${owner}.${f.name}`;
-  if (f.optional) {
-    if (f.nullable) {
-      return `obj.entries["${f.name}"]?.takeUnless { it is JsonNull }?.let { ${wireDecodeExpr("it", f.type, label)} }`;
-    }
-    return `obj.entries["${f.name}"]?.let { ${wireDecodeExpr("it", f.type, label)} }`;
+  if (
+    nodeDecoder &&
+    f.type.kind === "array" &&
+    f.type.item.kind === "ref" &&
+    f.type.item.name === "FlutterSnapshotNode"
+  ) {
+    const decode = (expr: string) =>
+      `${target.codec}.asArray(${expr}, "${label}").items.map(::${nodeDecoder})`;
+    return f.optional
+      ? `obj.entries["${f.name}"]?.takeUnless { it is ${target.nullType} }?.let { ${decode("it")} }`
+      : decode(`obj.require("${f.name}", "${owner}")`);
   }
-  return wireDecodeExpr(`obj.require("${f.name}", "${owner}")`, f.type, label);
+  if (f.optional) {
+    return f.nullable
+      ? `obj.entries["${f.name}"]?.takeUnless { it is ${target.nullType} }?.let { ${kotlinDecodeExpr("it", f.type, label, target)} }`
+      : `obj.entries["${f.name}"]?.let { ${kotlinDecodeExpr("it", f.type, label, target)} }`;
+  }
+  return kotlinDecodeExpr(`obj.require("${f.name}", "${owner}")`, f.type, label, target);
+}
+
+function emitKotlinTypeDecoder(def: PlanType, target: KotlinDecodeTarget): string[] {
+  const i = target.indent;
+  switch (def.kind) {
+    case "stringEnum":
+      return [
+        `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
+        `${i}    val raw = ${target.codec}.asString(value, "${def.name}")`,
+        `${i}    return ${def.name}.entries.firstOrNull { it.wireValue == raw }`,
+        `${i}        ?: throw ${target.errorType}("Unknown ${def.name}: $raw")`,
+        `${i}}`,
+      ];
+    case "discriminatedUnion":
+      return [
+        `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
+        `${i}    val obj = ${target.codec}.asObject(value, "${def.name}")`,
+        `${i}    return when (val tag = ${target.codec}.asString(obj.require("${def.discriminator}", "${def.name}"), "${def.name}.${def.discriminator}")) {`,
+        ...def.variants.map((v) => `${i}        "${v.tagValue}" -> decode${v.memberName}(obj)`),
+        `${i}        else -> throw ${target.errorType}("Unknown ${def.name}.${def.discriminator}: $tag")`,
+        `${i}    }`,
+        `${i}}`,
+      ];
+    case "shapeUnion":
+      if (!target.isTransport) {
+        throw new Error(`Unsupported shapeUnion in Flutter bridge: ${def.name}`);
+      }
+      return [
+        `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
+        `${i}    val obj = ${target.codec}.asObject(value, "${def.name}")`,
+        `${i}    val keys = obj.entries.keys`,
+        `${i}    return when {`,
+        ...def.variants.map((v) => {
+          const checks = v.checks.map(
+            ({ key, present }) => `"${key}" ${present ? "in" : "!in"} keys`,
+          );
+          return `${i}        ${checks.join(" && ")} -> decode${v.memberName}(obj)`;
+        }),
+        `${i}        else -> throw ${target.errorType}("Cannot match ${def.name} for keys: $keys")`,
+        `${i}    }`,
+        `${i}}`,
+      ];
+    case "object": {
+      const lines: string[] = [];
+      if (def.strictKeys) {
+        const keyLiterals = def.fields.map((f) => JSON.stringify(f.name)).join(", ");
+        lines.push(`${i}private val keys${def.name} = setOf(${keyLiterals})`);
+      }
+      lines.push(
+        `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
+      );
+      lines.push(`${i}    val obj = ${target.codec}.asObject(value, "${def.name}")`);
+      if (def.strictKeys) {
+        lines.push(`${i}    if (!keys${def.name}.containsAll(obj.entries.keys)) {`);
+        lines.push(`${i}        throw ${target.errorType}("Unexpected field in ${def.name}")`);
+        lines.push(`${i}    }`);
+      }
+      for (const lf of def.literalFields) {
+        const actual = `actual${pascalCase(lf.name)}`;
+        lines.push(
+          `${i}    val ${actual} = ${target.codec}.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
+        );
+        lines.push(`${i}    if (${actual} != "${lf.literalString}") {`);
+        lines.push(
+          `${i}        throw ${target.errorType}("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$${actual}'")`,
+        );
+        lines.push(`${i}    }`);
+      }
+      if (def.nonLiteralFields.length === 0) {
+        lines.push(`${i}    return ${def.name}`);
+      } else {
+        lines.push(`${i}    return ${def.name}(`);
+        def.nonLiteralFields.forEach((f, idx) => {
+          const comma = idx === def.nonLiteralFields.length - 1 ? "" : ",";
+          lines.push(
+            `${i}        ${kotlinIdent(f.name)} = ${emitKotlinFieldDecode(def.name, f, target)}${comma}`,
+          );
+        });
+        lines.push(`${i}    )`);
+      }
+      lines.push(`${i}}`);
+      return lines;
+    }
+  }
 }
 
 export function emitKotlinTransport(
@@ -477,7 +621,7 @@ export function emitKotlinTransport(
   }
 
   if (evalData) {
-    lines.push(...emitTransportEvalDataCodec(evalData, streamable.has("EvalValue")), "");
+    lines.push(...emitTransportEvalDataCodec(evalData, streamable.has(evalData.ownerType)), "");
   }
 
   for (const def of defs) {
@@ -787,11 +931,7 @@ function emitWireStringEnumCodec(def: StringEnumDef): string[] {
   return [
     `    internal fun encode${def.name}(value: ${def.name}): JsonValue = JsonString(value.wireValue)`,
     "",
-    `    internal fun decode${def.name}(value: JsonValue): ${def.name} {`,
-    `        val raw = JsonCodec.asString(value, "${def.name}")`,
-    `        return ${def.name}.entries.firstOrNull { it.wireValue == raw }`,
-    `            ?: throw ProtocolDecodeException("Unknown ${def.name}: $raw")`,
-    "    }",
+    ...emitKotlinTypeDecoder(def, TRANSPORT_DECODE_TARGET),
   ];
 }
 
@@ -799,11 +939,6 @@ function emitWireObjectCodec(def: ObjectPlan): string[] {
   const fieldByName = new Map(def.fields.map((f) => [f.name, f]));
   const { nonLiteralFields, literalFields } = def;
   const lines: string[] = [];
-
-  if (def.strictKeys) {
-    const keyLiterals = def.fields.map((f) => JSON.stringify(f.name)).join(", ");
-    lines.push(`    private val keys${def.name} = setOf(${keyLiterals})`);
-  }
 
   if (nonLiteralFields.length === 0) {
     lines.push(
@@ -813,81 +948,31 @@ function emitWireObjectCodec(def: ObjectPlan): string[] {
       lines.push(`        "${lf.name}" to JsonString("${lf.literalString}"),`);
     }
     lines.push("    ))");
-    if (def.stream) {
-      lines.push(...emitStreamFn(def.name, def.stream, fieldByName));
+  } else {
+    lines.push(`    internal fun encode${def.name}(value: ${def.name}): JsonObject {`);
+    lines.push("        val map = LinkedHashMap<String, JsonValue>()");
+    for (const f of def.fields) {
+      if (f.literalString !== undefined) {
+        lines.push(`        map["${f.name}"] = JsonString("${f.literalString}")`);
+      } else if (f.optional) {
+        lines.push(
+          `        value.${kotlinIdent(f.name)}?.let { map["${f.name}"] = ${wireEncodeExpr("it", f.type)} }`,
+        );
+      } else {
+        lines.push(
+          `        map["${f.name}"] = ${wireEncodeExpr(`value.${kotlinIdent(f.name)}`, f.type)}`,
+        );
+      }
     }
-    lines.push("");
-    lines.push(`    internal fun decode${def.name}(value: JsonValue): ${def.name} {`);
-    lines.push(`        val obj = JsonCodec.asObject(value, "${def.name}")`);
-    if (def.strictKeys) {
-      lines.push(`        if (!keys${def.name}.containsAll(obj.entries.keys)) {`);
-      lines.push(`            throw ProtocolDecodeException("Unexpected field in ${def.name}")`);
-      lines.push("        }");
-    }
-    for (const lf of literalFields) {
-      const actual = `actual${lf.name.charAt(0).toUpperCase()}${lf.name.slice(1)}`;
-      lines.push(
-        `        val ${actual} = JsonCodec.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
-      );
-      lines.push(`        if (${actual} != "${lf.literalString}") {`);
-      lines.push(
-        `            throw ProtocolDecodeException("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$${actual}'")`,
-      );
-      lines.push("        }");
-    }
-    lines.push(`        return ${def.name}`);
+    lines.push("        return JsonObject(map)");
     lines.push("    }");
-    return lines;
   }
-
-  lines.push(`    internal fun encode${def.name}(value: ${def.name}): JsonObject {`);
-  lines.push("        val map = LinkedHashMap<String, JsonValue>()");
-  for (const f of def.fields) {
-    if (f.literalString !== undefined) {
-      lines.push(`        map["${f.name}"] = JsonString("${f.literalString}")`);
-    } else if (f.optional) {
-      lines.push(
-        `        value.${kotlinIdent(f.name)}?.let { map["${f.name}"] = ${wireEncodeExpr("it", f.type)} }`,
-      );
-    } else {
-      lines.push(
-        `        map["${f.name}"] = ${wireEncodeExpr(`value.${kotlinIdent(f.name)}`, f.type)}`,
-      );
-    }
-  }
-  lines.push("        return JsonObject(map)");
-  lines.push("    }");
 
   if (def.stream) {
     lines.push(...emitStreamFn(def.name, def.stream, fieldByName));
   }
 
-  lines.push("");
-  lines.push(`    internal fun decode${def.name}(value: JsonValue): ${def.name} {`);
-  lines.push(`        val obj = JsonCodec.asObject(value, "${def.name}")`);
-  if (def.strictKeys) {
-    lines.push(`        if (!keys${def.name}.containsAll(obj.entries.keys)) {`);
-    lines.push(`            throw ProtocolDecodeException("Unexpected field in ${def.name}")`);
-    lines.push("        }");
-  }
-  for (const lf of literalFields) {
-    const actual = `actual${lf.name.charAt(0).toUpperCase()}${lf.name.slice(1)}`;
-    lines.push(
-      `        val ${actual} = JsonCodec.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
-    );
-    lines.push(`        if (${actual} != "${lf.literalString}") {`);
-    lines.push(
-      `            throw ProtocolDecodeException("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$${actual}'")`,
-    );
-    lines.push("        }");
-  }
-  lines.push(`        return ${def.name}(`);
-  nonLiteralFields.forEach((f, idx) => {
-    const comma = idx === nonLiteralFields.length - 1 ? "" : ",";
-    lines.push(`            ${kotlinIdent(f.name)} = ${emitWireFieldDecode(def.name, f)}${comma}`);
-  });
-  lines.push("        )");
-  lines.push("    }");
+  lines.push("", ...emitKotlinTypeDecoder(def, TRANSPORT_DECODE_TARGET));
   return lines;
 }
 
@@ -1012,13 +1097,7 @@ function emitWireDiscriminatedUnionCodec(
     ...def.variants.map((v) => `        is ${v.memberName} -> encode${v.memberName}(value)`),
     "    }",
     "",
-    `    internal fun decode${def.name}(value: JsonValue): ${def.name} {`,
-    `        val obj = JsonCodec.asObject(value, "${def.name}")`,
-    `        return when (val tag = JsonCodec.asString(obj.require("${def.discriminator}", "${def.name}"), "${def.name}.${def.discriminator}")) {`,
-    ...def.variants.map((v) => `            "${v.tagValue}" -> decode${v.memberName}(obj)`),
-    `            else -> throw ProtocolDecodeException("Unknown ${def.name}.${def.discriminator}: $tag")`,
-    "        }",
-    "    }",
+    ...emitKotlinTypeDecoder(def, TRANSPORT_DECODE_TARGET),
   ];
   if (isStreamable) {
     lines.push(
@@ -1041,17 +1120,7 @@ function emitWireShapeUnionCodec(def: ShapeUnionPlan): string[] {
     ...def.variants.map((v) => `        is ${v.memberName} -> encode${v.memberName}(value)`),
     "    }",
     "",
-    `    internal fun decode${def.name}(value: JsonValue): ${def.name} {`,
-    `        val obj = JsonCodec.asObject(value, "${def.name}")`,
-    "        val keys = obj.entries.keys",
-    "        return when {",
-    ...def.variants.map((v) => {
-      const checks = v.checks.map(({ key, present }) => `"${key}" ${present ? "in" : "!in"} keys`);
-      return `            ${checks.join(" && ")} -> decode${v.memberName}(obj)`;
-    }),
-    `            else -> throw ProtocolDecodeException("Cannot match ${def.name} for keys: $keys")`,
-    "        }",
-    "    }",
+    ...emitKotlinTypeDecoder(def, TRANSPORT_DECODE_TARGET),
   ];
 }
 
@@ -1095,22 +1164,24 @@ function emitKotlinDispatcher(
     const methodsVar = `${mod.name}Methods`;
     lines.push(`        val ${methodsVar} = buildList {`);
     for (const group of mod.serviceGroups) {
-      if (group.optional) {
-        lines.push(`            if (${flagName(group.serviceName)}) {`);
-        for (const m of group.methods)
-          lines.push(`                add(ProtocolMethods.${m.shortConst})`);
-        lines.push("            }");
-      } else {
-        for (const m of group.methods)
-          lines.push(`            add(ProtocolMethods.${m.shortConst})`);
+      const indent = group.optional ? "                " : "            ";
+      if (group.optional) lines.push(`            if (${flagName(group.serviceName)}) {`);
+      for (const m of group.methods) {
+        lines.push(`${indent}add(ProtocolMethods.${m.shortConst})`);
       }
+      if (group.optional) lines.push("            }");
     }
-    lines.push(
-      "        }",
-      `        if (${methodsVar}.isNotEmpty()) {`,
-      `            add(ModuleDescriptor(name = ProtocolMethods.${mod.moduleConst}, version = ${mod.version}, methods = ${methodsVar}))`,
-      "        }",
-    );
+    lines.push("        }");
+    const addStmt = `add(ModuleDescriptor(name = ProtocolMethods.${mod.moduleConst}, version = ${mod.version}, methods = ${methodsVar}))`;
+    if (mod.alwaysPresent) {
+      lines.push(`        ${addStmt}`);
+    } else {
+      lines.push(
+        `        if (${methodsVar}.isNotEmpty()) {`,
+        `            ${addStmt}`,
+        "        }",
+      );
+    }
   }
   lines.push(
     "    }",
@@ -1262,49 +1333,6 @@ function emitKotlinDispatcher(
   return lines;
 }
 
-function flutterDecodeExpr(expr: string, type: FieldType, fieldLabel: string): string {
-  switch (type.kind) {
-    case "string":
-      return `FlutterJsonCodec.asString(${expr}, "${fieldLabel}")`;
-    case "boolean":
-      return `FlutterJsonCodec.asBoolean(${expr}, "${fieldLabel}")`;
-    case "int":
-      return `FlutterJsonCodec.asInt(${expr}, "${fieldLabel}")`;
-    case "int64":
-      return `FlutterJsonCodec.asLong(${expr}, "${fieldLabel}")`;
-    case "double":
-      return `FlutterJsonCodec.asDouble(${expr}, "${fieldLabel}")`;
-    case "ref":
-      return `decode${type.name}(${expr})`;
-    case "array":
-      return `FlutterJsonCodec.asArray(${expr}, "${fieldLabel}").items.map { item -> ${flutterDecodeExpr("item", type.item, `${fieldLabel}[]`)} }`;
-    default:
-      throw new Error(`Unsupported Flutter bridge field type: ${type.kind}`);
-  }
-}
-
-function emitFlutterFieldDecode(owner: string, f: FieldPlan, nodeDecoder?: string): string {
-  const label = `${owner}.${f.name}`;
-  if (
-    nodeDecoder &&
-    f.type.kind === "array" &&
-    f.type.item.kind === "ref" &&
-    f.type.item.name === "FlutterSnapshotNode"
-  ) {
-    const decode = (expr: string) =>
-      `FlutterJsonCodec.asArray(${expr}, "${label}").items.map(::${nodeDecoder})`;
-    return f.optional
-      ? `obj.entries["${f.name}"]?.takeUnless { it is FlutterJsonNull }?.let { ${decode("it")} }`
-      : decode(`obj.require("${f.name}", "${owner}")`);
-  }
-  if (f.optional) {
-    return f.nullable
-      ? `obj.entries["${f.name}"]?.takeUnless { it is FlutterJsonNull }?.let { ${flutterDecodeExpr("it", f.type, label)} }`
-      : `obj.entries["${f.name}"]?.let { ${flutterDecodeExpr("it", f.type, label)} }`;
-  }
-  return flutterDecodeExpr(`obj.require("${f.name}", "${owner}")`, f.type, label);
-}
-
 export function emitKotlinFlutterBridge(
   { flutterPayload, flutterEval }: GenerationPlan,
   constants: ProtocolConstants,
@@ -1358,7 +1386,7 @@ function emitFlutterBridgeSource(
     '            val obj = FlutterJsonCodec.asObject(FlutterJsonCodec.parse(json), "FlutterSnapshot")',
     ...fields.flatMap((f) => [
       "            checkActive()",
-      `            val ${f.name} = ${emitFlutterFieldDecode("FlutterSnapshot", f, "decodeNode")}`,
+      `            val ${f.name} = ${emitKotlinFieldDecode("FlutterSnapshot", f, FLUTTER_SNAPSHOT_DECODE_TARGET, "decodeNode")}`,
     ]),
     `            return FlutterSnapshotPayload(${fields.map((f) => f.name).join(", ")})`,
     "        }",
@@ -1369,14 +1397,14 @@ function emitFlutterBridgeSource(
     "            return RawNode(",
     ...nested.map(
       (f) =>
-        `                ${f.name} = ${emitFlutterFieldDecode("FlutterSnapshotNode", f, "decodeNode")},`,
+        `                ${f.name} = ${emitKotlinFieldDecode("FlutterSnapshotNode", f, FLUTTER_SNAPSHOT_DECODE_TARGET, "decodeNode")},`,
     ),
     "            )",
     "        }",
   ];
 
   for (const def of types) {
-    lines.push("", ...emitFlutterTypeDecoder(def));
+    lines.push("", ...emitKotlinTypeDecoder(def, FLUTTER_SNAPSHOT_DECODE_TARGET));
   }
 
   lines.push("    }", "}");
@@ -1430,7 +1458,7 @@ function emitKotlinFlutterEvalEncoder(def: PlanType): string[] {
       for (const f of def.fields) {
         if (f.literalString !== undefined) {
           lines.push(
-            `        parts.add(${JSON.stringify(`"${f.name}":`)} + FlutterJsonCodec.quote(${JSON.stringify(f.literalString)}))`,
+            `        parts.add(${kotlinStringLiteral(`${JSON.stringify(f.name)}:${JSON.stringify(f.literalString)}`)})`,
           );
         } else if (f.optional) {
           lines.push(
@@ -1456,96 +1484,27 @@ function emitKotlinFlutterEvalPayload(
 ): string[] {
   const lines: string[] = [
     "internal object FlutterEvalPayload {",
-    `    internal const val EVAL_RESOLVE: String = "${constants.flutter.evalResolve}"`,
-    `    internal const val EVAL_RELEASE: String = "${constants.flutter.evalRelease}"`,
-    "",
-    "    internal fun encodeResolveParams(value: FlutterEvalResolveParams): String =",
-    "        encodeFlutterEvalResolveParams(value)",
-    "",
-    "    internal fun decodeResolveResult(json: String): FlutterEvalResolveResult =",
-    "        decodeFlutterEvalResolveResult(FlutterJsonCodec.parse(json))",
-    "",
-    "    internal fun encodeReleaseParams(value: FlutterEvalReleaseParams): String =",
-    "        encodeFlutterEvalReleaseParams(value)",
-    "",
-    "    internal fun decodeReleaseResult(json: String): FlutterEvalReleaseResult =",
-    "        decodeFlutterEvalReleaseResult(FlutterJsonCodec.parse(json))",
+    ...flutterEval.operations.map(
+      (op) =>
+        `    internal const val ${toEnumIdentifier(op.channelKey)}: String = "${constants.flutter[op.channelKey]}"`,
+    ),
+    ...flutterEval.operations.flatMap((op) => [
+      "",
+      `    internal fun encode${op.name}Params(value: ${op.paramsType}): String =`,
+      `        encode${op.paramsType}(value)`,
+      "",
+      `    internal fun decode${op.name}Result(json: String): ${op.resultType} =`,
+      `        decode${op.resultType}(FlutterJsonCodec.parse(json))`,
+    ]),
   ];
   for (const def of flutterEval.paramsTypes) {
     lines.push("", ...emitKotlinFlutterEvalEncoder(def));
   }
   for (const def of flutterEval.resultTypes) {
-    lines.push("", ...emitFlutterTypeDecoder(def).map((line) => line.replace(/^ {8}/, "    ")));
+    lines.push("", ...emitKotlinTypeDecoder(def, FLUTTER_EVAL_DECODE_TARGET));
   }
   lines.push("}");
   return lines;
-}
-
-function emitFlutterTypeDecoder(def: PlanType): string[] {
-  switch (def.kind) {
-    case "stringEnum":
-      return [
-        `        private fun decode${def.name}(value: FlutterJsonValue): ${def.name} {`,
-        `            val raw = FlutterJsonCodec.asString(value, "${def.name}")`,
-        `            return ${def.name}.entries.firstOrNull { it.wireValue == raw }`,
-        `                ?: throw FlutterDecodeException("Unknown ${def.name}: $raw")`,
-        "        }",
-      ];
-    case "discriminatedUnion":
-      return [
-        `        private fun decode${def.name}(value: FlutterJsonValue): ${def.name} {`,
-        `            val obj = FlutterJsonCodec.asObject(value, "${def.name}")`,
-        `            return when (val tag = FlutterJsonCodec.asString(obj.require("${def.discriminator}", "${def.name}"), "${def.name}.${def.discriminator}")) {`,
-        ...def.variants.map((v) => `                "${v.tagValue}" -> decode${v.memberName}(obj)`),
-        `                else -> throw FlutterDecodeException("Unknown ${def.name}.${def.discriminator}: $tag")`,
-        "            }",
-        "        }",
-      ];
-    case "object": {
-      const lines: string[] = [];
-      if (def.strictKeys) {
-        lines.push(
-          `        private val keys${def.name} = setOf(${def.fields.map((f) => JSON.stringify(f.name)).join(", ")})`,
-        );
-      }
-      lines.push(`        private fun decode${def.name}(value: FlutterJsonValue): ${def.name} {`);
-      lines.push(`            val obj = FlutterJsonCodec.asObject(value, "${def.name}")`);
-      if (def.strictKeys) {
-        lines.push(`            if (!keys${def.name}.containsAll(obj.entries.keys)) {`);
-        lines.push(
-          `                throw FlutterDecodeException("Unexpected field in ${def.name}")`,
-        );
-        lines.push("            }");
-      }
-      for (const lf of def.literalFields) {
-        const actual = `actual${lf.name.charAt(0).toUpperCase()}${lf.name.slice(1)}`;
-        lines.push(
-          `            val ${actual} = FlutterJsonCodec.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
-        );
-        lines.push(`            if (${actual} != "${lf.literalString}") {`);
-        lines.push(
-          `                throw FlutterDecodeException("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$${actual}'")`,
-        );
-        lines.push("            }");
-      }
-      if (def.nonLiteralFields.length === 0) {
-        lines.push(`            return ${def.name}`);
-      } else {
-        lines.push(`            return ${def.name}(`);
-        def.nonLiteralFields.forEach((f, idx) => {
-          const comma = idx === def.nonLiteralFields.length - 1 ? "" : ",";
-          lines.push(
-            `                ${kotlinIdent(f.name)} = ${emitFlutterFieldDecode(def.name, f)}${comma}`,
-          );
-        });
-        lines.push("            )");
-      }
-      lines.push("        }");
-      return lines;
-    }
-    case "shapeUnion":
-      throw new Error(`Unsupported shapeUnion in Flutter bridge: ${def.name}`);
-  }
 }
 
 function emitPrivateFlutterJsonParser(): string[] {

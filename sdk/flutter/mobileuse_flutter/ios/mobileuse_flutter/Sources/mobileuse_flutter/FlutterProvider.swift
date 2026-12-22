@@ -125,13 +125,14 @@ final class FlutterProvider: NodeProvider {
         let includeHidden = ctx.includeHidden
         ctx.deferReply({ complete in
             channel.invokeMethod(FlutterSnapshotPayload.method, arguments: FlutterSnapshotPayload.arguments) { reply in
-                if let payload = reply as? String {
+                switch FlutterChannelReply(rawReply: reply) {
+                case .string(let payload):
                     complete(.success(payload))
-                } else if let error = reply as? FlutterError {
-                    complete(.failure(CaptureError(.internal, "Flutter \(error.code): \(error.message ?? "")")))
-                } else if reply is NSObject && (reply as AnyObject) === (FlutterMethodNotImplemented as AnyObject) {
+                case .error(let code, let message):
+                    complete(.failure(CaptureError(.internal, "Flutter \(code): \(message ?? "")")))
+                case .notImplemented:
                     complete(.failure(CaptureError(.notFound, "Flutter snapshot channel unavailable")))
-                } else {
+                case .invalid:
                     complete(.failure(CaptureError(.internal, "Invalid Flutter snapshot")))
                 }
             }

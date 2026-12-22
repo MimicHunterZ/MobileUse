@@ -10,18 +10,16 @@ import {
   type ErrorCode,
   type EvalErrorData,
   EvalErrorDataSchema,
+  type EvalReleaseResult,
+  EvalReleaseResultSchema,
   type EvalValue,
   EvalValueSchema,
-  type FlutterEvalReleaseResult,
-  FlutterEvalReleaseResultSchema,
   type FlutterEvalResolveResult,
   FlutterEvalResolveResultSchema,
   type InputErrorData,
   InputErrorDataSchema,
   type InputParams,
   type InputResult,
-  type IosEvalReleaseResult,
-  IosEvalReleaseResultSchema,
   type IosEvalResolveResult,
   IosEvalResolveResultSchema,
   type JsonValue,
@@ -135,8 +133,8 @@ export function isIosEvalResolveResult(
     : value.pinId === undefined && value.address === undefined;
 }
 
-export function isIosEvalReleaseResult(value: unknown): value is IosEvalReleaseResult {
-  return checkSchema<IosEvalReleaseResult>(IosEvalReleaseResultSchema, value);
+export function isEvalReleaseResult(value: unknown): value is EvalReleaseResult {
+  return checkSchema<EvalReleaseResult>(EvalReleaseResultSchema, value);
 }
 
 export function isFlutterEvalResolveResult(
@@ -145,10 +143,6 @@ export function isFlutterEvalResolveResult(
 ): value is FlutterEvalResolveResult {
   if (!checkSchema<FlutterEvalResolveResult>(FlutterEvalResolveResultSchema, value)) return false;
   return bound ? value.pinId !== undefined : value.pinId === undefined;
-}
-
-export function isFlutterEvalReleaseResult(value: unknown): value is FlutterEvalReleaseResult {
-  return checkSchema<FlutterEvalReleaseResult>(FlutterEvalReleaseResultSchema, value);
 }
 
 export function matchesEvalError(code: ErrorCode, data: unknown): data is EvalErrorData {

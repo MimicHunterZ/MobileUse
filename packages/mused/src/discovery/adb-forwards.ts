@@ -95,9 +95,8 @@ export class AdbForwards {
     const id = randomUUID();
     const lease: UnixLease = { id, kind: "unix", deviceId, socketName, pid: process.pid };
     const { dir, path, local } = endpoint(id);
-    mkdirSync(this.records, { recursive: true, mode: 0o700 });
     // Record the unique endpoint before adb can create a listener, even if mused is killed mid-command.
-    writeFileSync(join(this.records, id), JSON.stringify(lease), { flag: "wx", mode: 0o600 });
+    this.writeLeaseRecord(lease);
     try {
       mkdirSync(dir, { mode: 0o700 });
     } catch (error) {
@@ -113,8 +112,7 @@ export class AdbForwards {
       await this.release(lease);
       throw error;
     }
-    let closing: Promise<void> | undefined;
-    return { path, close: () => (closing ??= this.release(lease)) };
+    return { path, close: this.onceRelease(lease) };
   }
 
   public async openTcp(deviceId: string, remotePort: number): Promise<TcpForwardHandle> {
@@ -139,24 +137,33 @@ export class AdbForwards {
       pid: process.pid,
     };
     try {
-      mkdirSync(this.records, { recursive: true, mode: 0o700 });
-      writeFileSync(join(this.records, id), JSON.stringify(lease), { flag: "wx", mode: 0o600 });
+      this.writeLeaseRecord(lease);
     } catch (error) {
-      await this.adb(["-s", deviceId, "forward", "--remove", `tcp:${localPort}`], 3000).catch(
-        () => {},
-      );
+      await this.removeForward(deviceId, `tcp:${localPort}`).catch(() => {});
       throw error;
     }
-    let closing: Promise<void> | undefined;
-    return {
-      host: "127.0.0.1",
-      port: localPort,
-      close: () => (closing ??= this.release(lease)),
-    };
+    return { host: "127.0.0.1", port: localPort, close: this.onceRelease(lease) };
   }
 
   public async drain(): Promise<void> {
     await Promise.all(this.pending);
+  }
+
+  private writeLeaseRecord(lease: Lease): void {
+    mkdirSync(this.records, { recursive: true, mode: 0o700 });
+    writeFileSync(join(this.records, lease.id), JSON.stringify(lease), {
+      flag: "wx",
+      mode: 0o600,
+    });
+  }
+
+  private onceRelease(lease: Lease): () => Promise<void> {
+    let closing: Promise<void> | undefined;
+    return () => (closing ??= this.release(lease));
+  }
+
+  private removeForward(deviceId: string, local: string): Promise<{ stdout: string }> {
+    return this.adb(["-s", deviceId, "forward", "--remove", local], 3000);
   }
 
   private release(lease: Lease): Promise<void> {
@@ -189,7 +196,7 @@ export class AdbForwards {
       const local = `tcp:${lease.localPort}`;
       const row = rows.get(local);
       if (row === `${lease.deviceId} ${local} tcp:${lease.remotePort}`) {
-        await this.adb(["-s", lease.deviceId, "forward", "--remove", local], 3000);
+        await this.removeForward(lease.deviceId, local);
       }
       unlinkSync(record);
       return;
@@ -204,7 +211,7 @@ export class AdbForwards {
       unlinkSync(record);
       return;
     }
-    if (row) await this.adb(["-s", deviceId, "forward", "--remove", local], 3000);
+    if (row) await this.removeForward(deviceId, local);
     if (info) {
       if (lstatSync(path, { throwIfNoEntry: false })?.isSocket()) unlinkSync(path);
       rmdirSync(dir);

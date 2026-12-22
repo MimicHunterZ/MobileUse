@@ -10,7 +10,7 @@ const repoRoot = resolve(import.meta.dirname, "..");
 const sources = {
   kotlin: [
     "sdk/android/mobileuse-*/src/main/**/*.kt",
-    "sdk/flutter/mobileuse_flutter/android/src/main/kotlin/**/*.kt",
+    "sdk/flutter/mobileuse_flutter/android/src/*/kotlin/**/*.kt",
   ],
   swift: [
     "sdk/ios/Sources/{MobileUse,MobileUseUIKit,MobileUseCore}/**/*.swift",

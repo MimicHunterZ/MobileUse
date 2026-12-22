@@ -3,13 +3,11 @@ import {
   AndroidEvalParamsSchema,
   EvalErrorDataSchema,
   EvalExecutionSchema,
+  EvalReleaseParamsSchema,
+  EvalReleaseResultSchema,
   EvalValueSchema,
-  FlutterEvalReleaseParamsSchema,
-  FlutterEvalReleaseResultSchema,
   FlutterEvalResolveParamsSchema,
   FlutterEvalResolveResultSchema,
-  IosEvalReleaseParamsSchema,
-  IosEvalReleaseResultSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
 } from "./eval.ts";
@@ -91,6 +89,26 @@ export interface SdkModuleSpec {
   readonly methods: readonly SdkMethodSpec[];
 }
 
+const evalNotStartedErrorData: SdkErrorDataSpec = {
+  schema: EvalErrorDataSchema,
+  fields: {
+    execution: { enumSchema: EvalExecutionSchema, value: "not_started" },
+  },
+};
+
+const flutterEvalService: Readonly<Partial<Record<SdkPlatform, SdkPlatformModuleSpec>>> = {
+  android: {
+    optional: true,
+    serviceName: "flutterEvalService",
+    serviceType: "FlutterEvalService",
+    contextKind: "request",
+  },
+  ios: {
+    optional: true,
+    serviceName: "flutterEvalService",
+  },
+};
+
 export const SDK_MODULES: readonly SdkModuleSpec[] = [
   {
     key: "UI",
@@ -155,12 +173,7 @@ export const SDK_MODULES: readonly SdkModuleSpec[] = [
         streaming: false,
         androidHandler: "evaluate",
         invalidArgsMessage: "Invalid eval request",
-        invalidArgsErrorData: {
-          schema: EvalErrorDataSchema,
-          fields: {
-            execution: { enumSchema: EvalExecutionSchema, value: "not_started" },
-          },
-        },
+        invalidArgsErrorData: evalNotStartedErrorData,
       },
       {
         key: "RESOLVE",
@@ -174,8 +187,8 @@ export const SDK_MODULES: readonly SdkModuleSpec[] = [
       {
         key: "RELEASE",
         name: SdkModule.RUNTIME.RELEASE,
-        params: IosEvalReleaseParamsSchema,
-        result: IosEvalReleaseResultSchema,
+        params: EvalReleaseParamsSchema,
+        result: EvalReleaseResultSchema,
         platforms: ["ios"],
         streaming: false,
         invalidArgsMessage: "Invalid eval release request",
@@ -187,45 +200,18 @@ export const SDK_MODULES: readonly SdkModuleSpec[] = [
         result: FlutterEvalResolveResultSchema,
         platforms: ["android", "ios"],
         streaming: false,
-        service: {
-          android: {
-            optional: true,
-            serviceName: "flutterEvalService",
-            serviceType: "FlutterEvalService",
-            contextKind: "request",
-          },
-          ios: {
-            optional: true,
-            serviceName: "flutterEvalService",
-          },
-        },
+        service: flutterEvalService,
         invalidArgsMessage: "Invalid Flutter eval resolve request",
-        invalidArgsErrorData: {
-          schema: EvalErrorDataSchema,
-          fields: {
-            execution: { enumSchema: EvalExecutionSchema, value: "not_started" },
-          },
-        },
+        invalidArgsErrorData: evalNotStartedErrorData,
       },
       {
         key: "FLUTTER_RELEASE",
         name: SdkModule.RUNTIME.FLUTTER_RELEASE,
-        params: FlutterEvalReleaseParamsSchema,
-        result: FlutterEvalReleaseResultSchema,
+        params: EvalReleaseParamsSchema,
+        result: EvalReleaseResultSchema,
         platforms: ["android", "ios"],
         streaming: false,
-        service: {
-          android: {
-            optional: true,
-            serviceName: "flutterEvalService",
-            serviceType: "FlutterEvalService",
-            contextKind: "request",
-          },
-          ios: {
-            optional: true,
-            serviceName: "flutterEvalService",
-          },
-        },
+        service: flutterEvalService,
         invalidArgsMessage: "Invalid Flutter eval release request",
       },
     ],

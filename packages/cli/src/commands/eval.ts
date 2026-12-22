@@ -18,6 +18,23 @@ import type { CallDaemon } from "../call-daemon.ts";
 export const evalUsage =
   "eval [@ref|obj_…] <code|--file path> [--runtime native|flutter] [--library <uri-or-suffix>] [--thread main|worker]";
 
+const EVAL_RUNTIMES = ["native", "flutter"] as const satisfies readonly EvalRuntime[];
+const EVAL_THREADS = ["main", "worker"] as const satisfies readonly EvalThread[];
+
+function parseEnumFlag<T extends string>(
+  flags: CommandArgs["flags"],
+  key: string,
+  allowed: readonly T[],
+): T | undefined {
+  const raw = getStringFlag(flags, key);
+  if (raw === undefined) return undefined;
+  const matched = allowed.find((value) => value === raw);
+  if (matched === undefined) {
+    throw new RpcProtocolError("INVALID_ARGS", `Expected --${key} ${allowed.join("|")}`);
+  }
+  return matched;
+}
+
 function remainingTime(deadlineMs: number) {
   const remaining = deadlineMs - Date.now();
   if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Eval deadline exceeded");
@@ -72,27 +89,13 @@ export async function parseEval(args: CommandArgs, startedAt: number): Promise<E
   if (target?.startsWith("@")) target = `@${parseNodeRef(target)}`;
   else if (target && !checkSchema(ObjectHandleSchema, target))
     throw new RpcProtocolError("INVALID_ARGS", "Expected @ref or object handle");
-  const rawRuntime = getStringFlag(flags, "runtime");
-  let runtime: EvalRuntime | undefined;
-  if (rawRuntime !== undefined) {
-    if (rawRuntime !== "native" && rawRuntime !== "flutter") {
-      throw new RpcProtocolError("INVALID_ARGS", "Expected --runtime native|flutter");
-    }
-    runtime = rawRuntime;
-  }
+  const runtime = parseEnumFlag(flags, "runtime", EVAL_RUNTIMES);
   const rawLibrary = getStringFlag(flags, "library");
   if (rawLibrary !== undefined && !rawLibrary.trim()) {
     throw new RpcProtocolError("INVALID_ARGS", "Invalid eval option --library");
   }
   const library = rawLibrary?.trim();
-  const rawThread = getStringFlag(flags, "thread");
-  let thread: EvalThread | undefined;
-  if (rawThread !== undefined) {
-    if (rawThread !== "main" && rawThread !== "worker") {
-      throw new RpcProtocolError("INVALID_ARGS", "Expected --thread main|worker");
-    }
-    thread = rawThread;
-  }
+  const thread = parseEnumFlag(flags, "thread", EVAL_THREADS);
   const deadlineMs = startedAt + args.timeoutMs;
   if (file) {
     const signal = AbortSignal.timeout(remainingTime(deadlineMs));

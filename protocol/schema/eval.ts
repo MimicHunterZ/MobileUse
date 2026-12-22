@@ -59,20 +59,20 @@ export const IosEvalResolveResultSchema = Type.Object(
   { $id: "IosEvalResolveResult", ...strict },
 );
 export type IosEvalResolveResult = Static<typeof IosEvalResolveResultSchema>;
-export const IosEvalReleaseParamsSchema = Type.Object(
+export const EvalReleaseParamsSchema = Type.Object(
   {
     pinId: name,
   },
-  { $id: "IosEvalReleaseParams", ...strict },
+  { $id: "EvalReleaseParams", ...strict },
 );
-export type IosEvalReleaseParams = Static<typeof IosEvalReleaseParamsSchema>;
-export const IosEvalReleaseResultSchema = Type.Object(
+export type EvalReleaseParams = Static<typeof EvalReleaseParamsSchema>;
+export const EvalReleaseResultSchema = Type.Object(
   {
     released: Type.Boolean(),
   },
-  { $id: "IosEvalReleaseResult", ...strict },
+  { $id: "EvalReleaseResult", ...strict },
 );
-export type IosEvalReleaseResult = Static<typeof IosEvalReleaseResultSchema>;
+export type EvalReleaseResult = Static<typeof EvalReleaseResultSchema>;
 export const FlutterEvalResolveParamsSchema = Type.Object(
   {
     target: EvalTargetSchema,
@@ -91,20 +91,6 @@ export const FlutterEvalResolveResultSchema = Type.Object(
   { $id: "FlutterEvalResolveResult", ...strict },
 );
 export type FlutterEvalResolveResult = Static<typeof FlutterEvalResolveResultSchema>;
-export const FlutterEvalReleaseParamsSchema = Type.Object(
-  {
-    pinId: name,
-  },
-  { $id: "FlutterEvalReleaseParams", ...strict },
-);
-export type FlutterEvalReleaseParams = Static<typeof FlutterEvalReleaseParamsSchema>;
-export const FlutterEvalReleaseResultSchema = Type.Object(
-  {
-    released: Type.Boolean(),
-  },
-  { $id: "FlutterEvalReleaseResult", ...strict },
-);
-export type FlutterEvalReleaseResult = Static<typeof FlutterEvalReleaseResultSchema>;
 export const EvalHandleSchema = Type.Object(
   {
     handle: ObjectHandleSchema,

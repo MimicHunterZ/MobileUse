@@ -122,6 +122,23 @@ class NodeRegistryTest {
     }
 
     @Test
+    fun idForVirtualDefaultEvalHandleDefaultsNewToNullAndPreservesExisting() {
+        val host = Node("host")
+        val first = NodeRegistry()
+        val defaultId = first.idForVirtual("flutter", host, "iso:0:1") { Handle(host) }
+        val explicitEval = WeakHandle(host, "explicit")
+        val explicitId = first.idForVirtual("flutter", host, "iso:0:2", explicitEval) { Handle(host) }
+
+        val second = NodeRegistry(first.bindings())
+        assertNull(second.evalHandle(defaultId))
+        assertSame(explicitEval, second.evalHandle(explicitId))
+
+        assertEquals(explicitId, second.idForVirtual("flutter", host, "iso:0:2") { Handle(host) })
+        val third = NodeRegistry(second.bindings())
+        assertSame(explicitEval, third.evalHandle(explicitId))
+    }
+
+    @Test
     fun refusesToWrapPositiveIds() {
         val registry = NodeRegistry(NodeBindings(emptyMap(), Int.MAX_VALUE - 1))
         val last = Any()

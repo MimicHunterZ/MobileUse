@@ -73,19 +73,18 @@ class NodeRegistry(previous: NodeBindings = NodeBindings.EMPTY) {
         return currentRoots.getOrPut(host) { assign(NodeKey(host, null, null, null)) }
     }
 
-    fun idForVirtual(provider: String, host: Any, localKey: String, handleFactory: () -> NodeHandle): Int =
-        register(NodeKey(IdentityKey(host), provider, null, localKey), handleFactory)
-
     fun idForVirtual(
         provider: String,
         host: Any,
         localKey: String,
-        evalHandle: WeakEvalHandle,
+        evalHandle: WeakEvalHandle? = null,
         handleFactory: () -> NodeHandle,
     ): Int {
         val id = register(NodeKey(IdentityKey(host), provider, null, localKey), handleFactory)
-        val entry = keys.getValue(id)
-        entry.evalHandle = evalHandle
+        if (evalHandle != null) {
+            val entry = keys.getValue(id)
+            entry.evalHandle = evalHandle
+        }
         return id
     }
 

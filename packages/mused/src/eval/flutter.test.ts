@@ -34,7 +34,7 @@ import { AppLink } from "../session/app-link.ts";
 import { Registry } from "../session/registry.ts";
 import { prepareDartSnippet } from "./dart.ts";
 import { executeEval } from "./execute.ts";
-import { mapVmEvaluateError } from "./flutter.ts";
+import { mapVmEvaluateError, sessionIdFor } from "./flutter.ts";
 import { FrontendServerPool, FrontendServerProcess } from "./flutter-frontend.ts";
 import {
   extractAndroidKernelBlob,
@@ -663,9 +663,11 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
   let closedConnections = 0;
   let redirectedUpgradeCount = 0;
   let nonUpgradeWsRequests = 0;
+  let getVmCalls = 0;
   const wsPaths: string[] = [];
   const registeredServices: string[] = [];
   const listenedStreams: string[] = [];
+  const requestedObjectIds: string[] = [];
 
   const server = createServer((req, res) => {
     if (opts.redirectTo) {
@@ -752,6 +754,7 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
         sendWsText(socket, JSON.stringify({ jsonrpc: "2.0", id, error: { code, message, data } }));
 
       if (method === "getVM") {
+        getVmCalls += 1;
         reply({
           type: "VM",
           version: opts.vmVersion,
@@ -815,6 +818,7 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
       }
       if (method === "getObject") {
         const objectId = String(params.objectId ?? "");
+        requestedObjectIds.push(objectId);
         if (objectId === "libraries/bridge") {
           reply({
             type: "Library",
@@ -1033,9 +1037,11 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
       closedConnections,
       redirectedUpgradeCount,
       nonUpgradeWsRequests,
+      getVmCalls,
       wsPaths,
       registeredServices,
       listenedStreams,
+      requestedObjectIds,
     }),
   };
 }
@@ -1297,6 +1303,8 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
       ),
     ).rejects.toMatchObject({ code: "UNSUPPORTED", data: { execution: "not_started" } });
 
+    const dummyPool = new FrontendServerPool(1000);
+    onTestFinished(() => dummyPool.dispose());
     await expect(
       executeEval(
         flutterAndroid.locks,
@@ -1310,6 +1318,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
         },
         5000,
         new AbortController().signal,
+        { flutter: { cacheDir: tmpdir(), frontendPool: dummyPool } },
       ),
     ).rejects.toMatchObject({ code: "NOT_FOUND", data: { execution: "not_started" } });
 
@@ -2348,7 +2357,7 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
         },
         5000,
         new AbortController().signal,
-        { flutter: flutterHost },
+        { flutter: flutterHost, lldbDapPath: join(dir, "unused-lldb-dap") },
       ),
     ).rejects.toMatchObject({ code: "UNSUPPORTED", message: "stop-at-native-resolve" });
     expect(nativeResolveCalls).toBe(1);
@@ -3099,5 +3108,269 @@ rl.on('line', (line) => {
       data: { execution: "not_started" },
     });
     expect(tcpConnections).toBe(1);
+  });
+
+  it("clears FrontendServerProcess stderr across compiles and wakes in-flight compile immediately on evict/stop", async () => {
+    const dir = makeTempDir("muse-fs-stderr-evict-");
+    const sdkDir = createFakeFlutterSdk(join(dir, "sdk"), {
+      dartVersion: "3.13.5",
+      kernelFormat: 127,
+    });
+    const runtimePath = join(sdkDir, "bin", "cache", "dart-sdk", "bin", "dartaotruntime");
+    const script = `#!/usr/bin/env node
+const readline = require('node:readline');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+const lines = [];
+let idx = 0;
+let waiting = null;
+let seq = 0;
+function nextLine() {
+  if (idx < lines.length) return Promise.resolve(lines[idx++]);
+  return new Promise((r) => { waiting = r; });
+}
+rl.on('line', (line) => {
+  if (waiting) { const w = waiting; waiting = null; w(line); }
+  else lines.push(line);
+});
+(async () => {
+  while (true) {
+    const cmd = await nextLine();
+    if (cmd === 'quit') process.exit(0);
+    if (cmd === 'accept') continue;
+    if (cmd.startsWith('compile ')) {
+      const k = 'init-key';
+      process.stdout.write('result ' + k + '\\n' + k + '\\n' + k + ' /tmp/init.dill 0\\n');
+      continue;
+    }
+    if (cmd.startsWith('compile-expression ')) {
+      const inputKey = cmd.slice('compile-expression '.length);
+      const outKey = 'out-' + (++seq);
+      const expr = await nextLine();
+      for (let section = 0; section < 5; section++) {
+        while ((await nextLine()) !== inputKey) {}
+      }
+      await nextLine();
+      await nextLine();
+      await nextLine();
+      await nextLine();
+      if (expr.includes('FAIL_WITH_STDERR')) {
+        process.stderr.write('STALE_STDERR_MARKER\\n');
+        setTimeout(() => {
+          process.stdout.write('result ' + outKey + '\\n' + outKey + ' 1\\n');
+        }, 20);
+        continue;
+      }
+      if (expr.includes('FAIL_SILENT')) {
+        process.stdout.write('result ' + outKey + '\\n' + outKey + ' 1\\n');
+        continue;
+      }
+      if (expr.includes('HANG_FOREVER')) {
+        // Deliberately do not reply; evict()/stop() must wake the caller immediately.
+        await new Promise(() => {});
+      }
+    }
+  }
+})();
+`;
+    writeFileSync(runtimePath, script);
+    chmodSync(runtimePath, 0o755);
+
+    const kernelBlobPath = join(dir, "kernel_blob.bin");
+    const pkgConfigPath = join(dir, "package_config.json");
+    writeFileSync(kernelBlobPath, Buffer.from("kernel"));
+    writeFileSync(pkgConfigPath, JSON.stringify({ configVersion: 2, packages: [] }));
+    const sdkInfo = discoverFlutterSdk(
+      { vmVersion: "3.13.5 (stable)", kernelFormat: 127 },
+      { env: { MUSE_FLUTTER_ROOT: sdkDir, PATH: "" }, homeDir: dir },
+    );
+
+    const pool = new FrontendServerPool(60_000);
+    onTestFinished(() => pool.dispose());
+
+    const proc = pool.acquire("stderr-key", sdkInfo, kernelBlobPath, pkgConfigPath);
+    await proc.ensureInitialized("package:demo/main.dart", new AbortController().signal);
+
+    await expect(
+      proc.compileExpression(
+        { expression: "FAIL_WITH_STDERR", libraryUri: "package:demo/main.dart" },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({
+      code: "COMPILE_ERROR",
+      message: expect.stringContaining("STALE_STDERR_MARKER"),
+    });
+
+    let secondErr: unknown;
+    try {
+      await proc.compileExpression(
+        { expression: "FAIL_SILENT", libraryUri: "package:demo/main.dart" },
+        new AbortController().signal,
+      );
+    } catch (err) {
+      secondErr = err;
+    }
+    expect(secondErr).toBeInstanceOf(RpcProtocolError);
+    expect((secondErr as RpcProtocolError).code).toBe("COMPILE_ERROR");
+    expect((secondErr as RpcProtocolError).message).not.toContain("STALE_STDERR_MARKER");
+
+    const startedAt = Date.now();
+    const hanging = proc.compileExpression(
+      { expression: "HANG_FOREVER", libraryUri: "package:demo/main.dart" },
+      AbortSignal.timeout(10_000),
+    );
+    setTimeout(() => pool.evict("stderr-key"), 40);
+    await expect(hanging).rejects.toMatchObject({ code: "INTERNAL" });
+    expect(Date.now() - startedAt).toBeLessThan(2000);
+    expect(proc.isAlive()).toBe(false);
+  });
+
+  it("skips getVM in DDS mode and skips primary.class.id lookup when --library is explicitly provided", async () => {
+    const dir = makeTempDir("muse-dds-skip-rtts-");
+    const pendingPins = new Map<string, FakePinEntry>([
+      [
+        "pin_lib",
+        {
+          self: {
+            id: "objects/btn",
+            classId: "classes/custom/btn",
+            libraryUri: "package:demo_app/button.dart",
+          },
+        },
+      ],
+    ]);
+    const vmServer = await startLocalVmServiceServer({
+      vmVersion: "3.13.5 (stable)",
+      pendingPins,
+      libraries: [
+        { id: "libraries/explicit", uri: "package:demo_app/explicit.dart" },
+        { id: "libraries/button", uri: "package:demo_app/button.dart" },
+      ],
+      initialServices: [{ service: "compileExpression", alias: "Flutter Tools" }],
+      onEvaluate: async (params) => ({
+        type: "@Instance",
+        kind: "String",
+        valueAsString: JSON.stringify({ value: String(params.targetId) }),
+      }),
+    });
+
+    const harness = setupEvalHarness({
+      platform: "android",
+      hasFlutterModule: true,
+      onRequest: (method): JsonValue => {
+        if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
+          return {
+            vmServiceUri: `ws://127.0.0.1:${vmServer.port}/tok=/ws`,
+            isolateId: "isolates/1",
+            pinId: "pin_lib",
+          };
+        }
+        throw new Error(`Unexpected SDK method: ${method}`);
+      },
+    });
+
+    const pool = new FrontendServerPool(60_000);
+    onTestFinished(() => pool.dispose());
+
+    const result = await executeEval(
+      harness.locks,
+      harness.registry,
+      harness.link,
+      {
+        lock: harness.lockId,
+        device: harness.deviceId,
+        target: "obj_11111111111111111111111111111111",
+        runtime: "flutter",
+        library: "explicit.dart",
+        code: "self",
+        deadlineMs: Date.now() + 10_000,
+      },
+      10_000,
+      new AbortController().signal,
+      {
+        flutter: {
+          cacheDir: join(dir, "cache"),
+          frontendPool: pool,
+          openAndroidTcpForward: async (_dev: string, port: number) => ({
+            host: "127.0.0.1",
+            port,
+            close: async () => {},
+          }),
+          env: { PATH: "" },
+          homeDir: dir,
+        },
+      },
+    );
+
+    expect(result).toEqual({
+      target: "obj_11111111111111111111111111111111",
+      thread: "main",
+      value: "libraries/explicit",
+    });
+    expect(vmServer.getStats().getVmCalls).toBe(0);
+    expect(vmServer.getStats().requestedObjectIds).not.toContain("classes/custom/btn");
+  });
+
+  it("fails immediately without sending RUNTIME_FLUTTER_RESOLVE when Flutter eval host is unconfigured", async () => {
+    let resolveCalls = 0;
+    const harness = setupEvalHarness({
+      platform: "android",
+      hasFlutterModule: true,
+      onRequest: (method): JsonValue => {
+        if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
+          resolveCalls += 1;
+        }
+        throw new Error(`Unexpected SDK method: ${method}`);
+      },
+    });
+
+    await expect(
+      executeEval(
+        harness.locks,
+        harness.registry,
+        harness.link,
+        {
+          lock: harness.lockId,
+          device: harness.deviceId,
+          code: "1 + 1",
+          deadlineMs: Date.now() + 5000,
+        },
+        5000,
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({
+      code: "INTERNAL",
+      message: "Flutter eval host is not configured",
+      data: { execution: "not_started" },
+    });
+    expect(resolveCalls).toBe(0);
+  });
+
+  it("allocates monotonically incrementing unique positive int32 session IDs per connection", () => {
+    const connections: RpcConnection[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const [a, b] = duplexPair();
+      const conn = new RpcConnection(a);
+      connections.push(conn);
+      onTestFinished(() => {
+        conn.close();
+        b.destroy();
+      });
+    }
+
+    const ids = connections.map((conn) => sessionIdFor(conn));
+    expect(new Set(ids).size).toBe(connections.length);
+    for (const id of ids) {
+      expect(Number.isSafeInteger(id)).toBe(true);
+      expect(id).toBeGreaterThanOrEqual(1);
+      expect(id).toBeLessThanOrEqual(0x7fffffff);
+    }
+    for (let i = 1; i < ids.length; i += 1) {
+      const prev = ids[i - 1] as number;
+      const expected = (prev % 0x7fffffff) + 1;
+      expect(ids[i]).toBe(expected);
+    }
+    for (let i = 0; i < connections.length; i += 1) {
+      expect(sessionIdFor(connections[i] as RpcConnection)).toBe(ids[i]);
+    }
   });
 });

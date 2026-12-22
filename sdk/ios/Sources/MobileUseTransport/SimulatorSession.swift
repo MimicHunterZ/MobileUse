@@ -34,8 +34,8 @@ internal final class SimulatorSession: @unchecked Sendable {
 
     private enum DeferredAction: Sendable {
         case capture(UiGetTreeParams, CaptureMode)
-        case flutterResolve(FlutterEvalResolveParams)
-        case flutterRelease(FlutterEvalReleaseParams)
+        case flutterResolve(FlutterEvalResolveParams, any FlutterEvalService)
+        case flutterRelease(EvalReleaseParams, any FlutterEvalService)
     }
 
     private struct SessionRequestHandler: GeneratedRpcHandler {
@@ -96,19 +96,19 @@ internal final class SimulatorSession: @unchecked Sendable {
 
         func handleRuntimeRelease(
             id _: String,
-            params: IosEvalReleaseParams
-        ) throws -> GeneratedRpcOutcome<IosEvalReleaseResult, DeferredAction> {
+            params: EvalReleaseParams
+        ) throws -> GeneratedRpcOutcome<EvalReleaseResult, DeferredAction> {
             guard !params.pinId.isEmpty else {
                 throw CaptureError(.invalidArgs, "Invalid eval release request")
             }
-            return .immediate(IosEvalReleaseResult(released: session.objects.release(pinId: params.pinId)))
+            return .immediate(EvalReleaseResult(released: session.objects.release(pinId: params.pinId)))
         }
 
         func handleRuntimeFlutterResolve(
             id _: String,
             params: FlutterEvalResolveParams
         ) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, DeferredAction> {
-            guard session.flutterEvalService != nil else {
+            guard let flutterEvalService = session.flutterEvalService else {
                 throw CaptureError(.unsupported, "Flutter eval service is not registered")
             }
             guard params.session > 0 else {
@@ -129,20 +129,20 @@ internal final class SimulatorSession: @unchecked Sendable {
                     throw CaptureError(.invalidArgs, "Invalid object handle")
                 }
             }
-            return .deferred(.flutterResolve(params))
+            return .deferred(.flutterResolve(params, flutterEvalService))
         }
 
         func handleRuntimeFlutterRelease(
             id _: String,
-            params: FlutterEvalReleaseParams
-        ) throws -> GeneratedRpcOutcome<FlutterEvalReleaseResult, DeferredAction> {
-            guard session.flutterEvalService != nil else {
+            params: EvalReleaseParams
+        ) throws -> GeneratedRpcOutcome<EvalReleaseResult, DeferredAction> {
+            guard let flutterEvalService = session.flutterEvalService else {
                 throw CaptureError(.unsupported, "Flutter eval service is not registered")
             }
             guard !params.pinId.isEmpty else {
                 throw CaptureError(.invalidArgs, "Invalid Flutter eval release request")
             }
-            return .deferred(.flutterRelease(params))
+            return .deferred(.flutterRelease(params, flutterEvalService))
         }
     }
 
@@ -350,10 +350,7 @@ internal final class SimulatorSession: @unchecked Sendable {
                 return try reject(.unsupported, "UI unavailable")
             }
             work = { try await Self.capture(id, options, mode, base, uiService) }
-        case .flutterResolve(let params):
-            guard let flutterEvalService else {
-                return try reject(.unsupported, "Flutter eval service is not registered")
-            }
+        case .flutterResolve(let params, let flutterEvalService):
             let sessionParams = FlutterEvalResolveParams(
                 target: params.target,
                 session: evalSessionId,
@@ -361,27 +358,12 @@ internal final class SimulatorSession: @unchecked Sendable {
             )
             work = {
                 let result = try await flutterEvalService.flutterResolve(sessionParams, registry: base)
-                let response = GeneratedWireCodec.asResponse(result, id: id)
-                return Reply(
-                    payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))),
-                    base: base,
-                    updated: nil,
-                    checkBase: false
-                )
+                return try Self.encodedReply(GeneratedWireCodec.asResponse(result, id: id), base: base)
             }
-        case .flutterRelease(let params):
-            guard let flutterEvalService else {
-                return try reject(.unsupported, "Flutter eval service is not registered")
-            }
+        case .flutterRelease(let params, let flutterEvalService):
             work = {
                 let result = try await flutterEvalService.flutterRelease(params)
-                let response = GeneratedWireCodec.asResponse(result, id: id)
-                return Reply(
-                    payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))),
-                    base: base,
-                    updated: nil,
-                    checkBase: false
-                )
+                return try Self.encodedReply(GeneratedWireCodec.asResponse(result, id: id), base: base)
             }
         }
         let task = Task { [weak self, queue] in
@@ -469,13 +451,7 @@ internal final class SimulatorSession: @unchecked Sendable {
         case .evalTarget(let evalObject):
             return Reply(payload: .evalTarget(evalObject), base: base, updated: nil, checkBase: true)
         case .locate(let location):
-            let response = GeneratedWireCodec.asResponse(location, id: id)
-            return Reply(
-                payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))),
-                base: base,
-                updated: nil,
-                checkBase: true
-            )
+            return try encodedReply(GeneratedWireCodec.asResponse(location, id: id), base: base, checkBase: true)
         case .tree(let tree, let registry, let count):
             #if MOBILEUSE_PERFORMANCE
             let started = DispatchTime.now().uptimeNanoseconds
@@ -493,6 +469,20 @@ internal final class SimulatorSession: @unchecked Sendable {
             }
             return Reply(payload: .encoded(payload), base: base, updated: registry, checkBase: true)
         }
+    }
+
+    private static func encodedReply(
+        _ response: RpcSuccessResponse,
+        base: NodeRegistry? = nil,
+        updated: NodeRegistry? = nil,
+        checkBase: Bool = false
+    ) throws -> Reply {
+        Reply(
+            payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))),
+            base: base,
+            updated: updated,
+            checkBase: checkBase
+        )
     }
 
     private func resolveResult(pinning target: AnyObject?) -> IosEvalResolveResult {

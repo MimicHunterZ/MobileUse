@@ -55,8 +55,9 @@ final class Rect implements _WireValue {
 
 enum NodeActionKind implements _WireValue {
   click, doubleClick, longClick, drag, longPressDrag, swipe, pinch, rotate, scroll, setText, setProgress, expand, collapse, dismiss;
+  String get wireValue => name;
   @override
-  String _encode() => name;
+  String _encode() => wireValue;
 }
 
 final class NodeState implements _WireValue {
@@ -84,8 +85,9 @@ final class NodeState implements _WireValue {
 
 enum OffscreenDirection implements _WireValue {
   above, below, left, right;
+  String get wireValue => name;
   @override
-  String _encode() => name;
+  String _encode() => wireValue;
 }
 
 final class NodeVisibilityHidden implements NodeVisibility {
@@ -370,9 +372,9 @@ final class FlutterEvalResolveResult implements _WireValue {
   };
 }
 
-final class FlutterEvalReleaseParams implements _WireValue {
+final class EvalReleaseParams implements _WireValue {
   String pinId;
-  FlutterEvalReleaseParams({
+  EvalReleaseParams({
     required this.pinId,
   });
   @override
@@ -381,9 +383,9 @@ final class FlutterEvalReleaseParams implements _WireValue {
   };
 }
 
-final class FlutterEvalReleaseResult implements _WireValue {
+final class EvalReleaseResult implements _WireValue {
   bool released;
-  FlutterEvalReleaseResult({
+  EvalReleaseResult({
     required this.released,
   });
   @override
@@ -392,36 +394,7 @@ final class FlutterEvalReleaseResult implements _WireValue {
   };
 }
 
-void writeJsonString(StringBuffer out, String value) {
-  out.write('"');
-  var chunkStart = 0;
-  final len = value.length;
-  for (var i = 0; i < len; i++) {
-    final code = value.codeUnitAt(i);
-    String? escaped;
-    if (code == 0x22) {
-      escaped = r'\"';
-    } else if (code == 0x5c) {
-      escaped = r'\\';
-    } else if (code < 0x20) {
-      escaped = switch (code) {
-        0x08 => r'\b',
-        0x09 => r'\t',
-        0x0a => r'\n',
-        0x0c => r'\f',
-        0x0d => r'\r',
-        _ => '\\u${code.toRadixString(16).padLeft(4, '0')}',
-      };
-    }
-    if (escaped != null) {
-      if (i > chunkStart) out.write(value.substring(chunkStart, i));
-      out.write(escaped);
-      chunkStart = i + 1;
-    }
-  }
-  if (chunkStart < len) out.write(value.substring(chunkStart));
-  out.write('"');
-}
+void writeJsonString(StringBuffer out, String value) => out.write(jsonEncode(value));
 
 void writeEvalValue(StringBuffer out, void Function(StringBuffer out) writeValue) {
   out.write('{"value":');
@@ -469,9 +442,6 @@ int _asInt(Object? value, String label) {
   if (value is int) return value;
   throw FormatException('Expected int for $label');
 }
-
-String _encodeWire(_WireValue value) =>
-    jsonEncode(value, toEncodable: (item) => (item as _WireValue)._encode());
 
 EvalUnbound _decodeEvalUnbound(Object? value) {
   final map = _asMap(value, 'EvalUnbound');
@@ -529,38 +499,38 @@ FlutterEvalResolveParams _decodeFlutterEvalResolveParams(Object? value) {
   );
 }
 
-FlutterEvalReleaseParams _decodeFlutterEvalReleaseParams(Object? value) {
-  final map = _asMap(value, 'FlutterEvalReleaseParams');
+EvalReleaseParams _decodeEvalReleaseParams(Object? value) {
+  final map = _asMap(value, 'EvalReleaseParams');
   const allowed = {'pinId'};
-  if (!map.keys.every(allowed.contains)) throw const FormatException('Unexpected field in FlutterEvalReleaseParams');
-  return FlutterEvalReleaseParams(
-    pinId: _asString(_require(map, 'pinId', 'FlutterEvalReleaseParams'), 'FlutterEvalReleaseParams.pinId'),
+  if (!map.keys.every(allowed.contains)) throw const FormatException('Unexpected field in EvalReleaseParams');
+  return EvalReleaseParams(
+    pinId: _asString(_require(map, 'pinId', 'EvalReleaseParams'), 'EvalReleaseParams.pinId'),
   );
 }
 
 const _channel = OptionalMethodChannel('io.github.mimichunterz.mobileuse/tree');
 
-String _encodeSnapshot(FlutterSnapshot snapshot) =>
-    jsonEncode(snapshot, toEncodable: (value) => (value as _WireValue)._encode());
+String _encodeWire(_WireValue value) =>
+    jsonEncode(value, toEncodable: (item) => (item as _WireValue)._encode());
 
 Future<void> bindSnapshotChannel(
   Future<FlutterSnapshot> Function(bool usePoints, bool flat) capture, {
   Future<FlutterEvalResolveResult> Function(FlutterEvalResolveParams params)? evalResolve,
-  Future<FlutterEvalReleaseResult> Function(FlutterEvalReleaseParams params)? evalRelease,
+  Future<EvalReleaseResult> Function(EvalReleaseParams params)? evalRelease,
 }) async {
   _channel.setMethodCallHandler((call) async {
     if (call.method == 'snapshot') {
       final args = call.arguments;
       final usePoints = args is Map && args['unit'] == 'pt';
       final flat = args is Map && args['flat'] == true;
-      return _encodeSnapshot(await capture(usePoints, flat));
+      return _encodeWire(await capture(usePoints, flat));
     }
     if (call.method == 'evalResolve' && evalResolve != null) {
       final params = _decodeFlutterEvalResolveParams(_decodeJsonObject(call.arguments));
       return _encodeWire(await evalResolve(params));
     }
     if (call.method == 'evalRelease' && evalRelease != null) {
-      final params = _decodeFlutterEvalReleaseParams(_decodeJsonObject(call.arguments));
+      final params = _decodeEvalReleaseParams(_decodeJsonObject(call.arguments));
       return _encodeWire(await evalRelease(params));
     }
     throw MissingPluginException();

@@ -5,11 +5,11 @@ package io.github.mimichunterz.mobileuse.flutter
 
 import io.github.mimichunterz.mobileuse.protocol.EvalNode
 import io.github.mimichunterz.mobileuse.protocol.EvalObject
+import io.github.mimichunterz.mobileuse.protocol.EvalReleaseParams
+import io.github.mimichunterz.mobileuse.protocol.EvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.EvalTarget
 import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
 import io.github.mimichunterz.mobileuse.protocol.FlutterElementTable
-import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseParams
-import io.github.mimichunterz.mobileuse.protocol.FlutterEvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterNodeInfo
@@ -254,28 +254,28 @@ internal object FlutterEvalPayload {
     internal fun decodeResolveResult(json: String): FlutterEvalResolveResult =
         decodeFlutterEvalResolveResult(FlutterJsonCodec.parse(json))
 
-    internal fun encodeReleaseParams(value: FlutterEvalReleaseParams): String =
-        encodeFlutterEvalReleaseParams(value)
+    internal fun encodeReleaseParams(value: EvalReleaseParams): String =
+        encodeEvalReleaseParams(value)
 
-    internal fun decodeReleaseResult(json: String): FlutterEvalReleaseResult =
-        decodeFlutterEvalReleaseResult(FlutterJsonCodec.parse(json))
+    internal fun decodeReleaseResult(json: String): EvalReleaseResult =
+        decodeEvalReleaseResult(FlutterJsonCodec.parse(json))
 
     private fun encodeEvalUnbound(@Suppress("UNUSED_PARAMETER") value: EvalUnbound): String {
         val parts = ArrayList<String>()
-        parts.add("\"kind\":" + FlutterJsonCodec.quote("unbound"))
+        parts.add("\"kind\":\"unbound\"")
         return parts.joinToString(",", "{", "}")
     }
 
     private fun encodeEvalNode(value: EvalNode): String {
         val parts = ArrayList<String>()
-        parts.add("\"kind\":" + FlutterJsonCodec.quote("node"))
+        parts.add("\"kind\":\"node\"")
         parts.add("\"localId\":" + value.localId.toString())
         return parts.joinToString(",", "{", "}")
     }
 
     private fun encodeEvalObject(value: EvalObject): String {
         val parts = ArrayList<String>()
-        parts.add("\"kind\":" + FlutterJsonCodec.quote("object"))
+        parts.add("\"kind\":\"object\"")
         parts.add("\"handle\":" + FlutterJsonCodec.quote(value.handle))
         return parts.joinToString(",", "{", "}")
     }
@@ -286,6 +286,12 @@ internal object FlutterEvalPayload {
         is EvalObject -> encodeEvalObject(value)
     }
 
+    private fun encodeEvalReleaseParams(value: EvalReleaseParams): String {
+        val parts = ArrayList<String>()
+        parts.add("\"pinId\":" + FlutterJsonCodec.quote(value.pinId))
+        return parts.joinToString(",", "{", "}")
+    }
+
     private fun encodeFlutterEvalResolveParams(value: FlutterEvalResolveParams): String {
         val parts = ArrayList<String>()
         parts.add("\"target\":" + encodeEvalTarget(value.target))
@@ -294,10 +300,15 @@ internal object FlutterEvalPayload {
         return parts.joinToString(",", "{", "}")
     }
 
-    private fun encodeFlutterEvalReleaseParams(value: FlutterEvalReleaseParams): String {
-        val parts = ArrayList<String>()
-        parts.add("\"pinId\":" + FlutterJsonCodec.quote(value.pinId))
-        return parts.joinToString(",", "{", "}")
+    private val keysEvalReleaseResult = setOf("released")
+    private fun decodeEvalReleaseResult(value: FlutterJsonValue): EvalReleaseResult {
+        val obj = FlutterJsonCodec.asObject(value, "EvalReleaseResult")
+        if (!keysEvalReleaseResult.containsAll(obj.entries.keys)) {
+            throw FlutterDecodeException("Unexpected field in EvalReleaseResult")
+        }
+        return EvalReleaseResult(
+            released = FlutterJsonCodec.asBoolean(obj.require("released", "EvalReleaseResult"), "EvalReleaseResult.released")
+        )
     }
 
     private val keysFlutterEvalResolveResult = setOf("vmServiceUri", "isolateId", "pinId")
@@ -310,17 +321,6 @@ internal object FlutterEvalPayload {
             vmServiceUri = FlutterJsonCodec.asString(obj.require("vmServiceUri", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
             isolateId = FlutterJsonCodec.asString(obj.require("isolateId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
             pinId = obj.entries["pinId"]?.let { FlutterJsonCodec.asString(it, "FlutterEvalResolveResult.pinId") }
-        )
-    }
-
-    private val keysFlutterEvalReleaseResult = setOf("released")
-    private fun decodeFlutterEvalReleaseResult(value: FlutterJsonValue): FlutterEvalReleaseResult {
-        val obj = FlutterJsonCodec.asObject(value, "FlutterEvalReleaseResult")
-        if (!keysFlutterEvalReleaseResult.containsAll(obj.entries.keys)) {
-            throw FlutterDecodeException("Unexpected field in FlutterEvalReleaseResult")
-        }
-        return FlutterEvalReleaseResult(
-            released = FlutterJsonCodec.asBoolean(obj.require("released", "FlutterEvalReleaseResult"), "FlutterEvalReleaseResult.released")
         )
     }
 }

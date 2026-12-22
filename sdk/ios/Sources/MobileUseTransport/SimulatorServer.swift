@@ -27,6 +27,15 @@ public final class SimulatorServer: @unchecked Sendable {
         self.ports = ports
     }
 
+    deinit {
+        let listener = self.listener
+        let session = self.session
+        queue.async {
+            listener?.cancel()
+            session?.close()
+        }
+    }
+
     public func registerFlutterEvalService(_ service: any FlutterEvalService) {
         queue.async {
             let wasRegistered = self.flutterEvalService != nil
@@ -43,6 +52,7 @@ public final class SimulatorServer: @unchecked Sendable {
         sdk: SdkInfo, app: AppInfo, device: DeviceInfo, screen: ScreenInfo,
         onReady: @Sendable @escaping (UInt16) -> Void
     ) {
+        let hasUiService = self.uiService != nil
         queue.async {
             if !self.foreground {
                 self.foreground = true
@@ -52,7 +62,7 @@ public final class SimulatorServer: @unchecked Sendable {
             MobileUseEvalBridge.ensureWorkerStarted()
             self.listen(self.ports.lowerBound, hello: { foreground, hasFlutterEvalService in
                 let modules = GeneratedDispatcher.descriptors(
-                    hasUiService: self.uiService != nil,
+                    hasUiService: hasUiService,
                     hasFlutterEvalService: hasFlutterEvalService
                 )
                 return SessionHelloParams(

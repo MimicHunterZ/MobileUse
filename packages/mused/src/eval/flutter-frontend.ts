@@ -24,7 +24,6 @@ export interface CompileExpressionParams {
 export class FrontendServerProcess {
   private proc: ChildProcess | null = null;
   private workDir: string | null = null;
-  private outputDillPath = "";
   private buf = "";
   private readonly lines: string[] = [];
   private waiter: (() => void) | null = null;
@@ -102,6 +101,7 @@ export class FrontendServerProcess {
       ].join("\n");
       let res: { outputFile: string | null; errorCount: number; diags: string[] };
       try {
+        this.stderrChunks.length = 0;
         stdin.write(payload);
         res = await this.readResult(false, signal);
       } catch (err) {
@@ -122,9 +122,12 @@ export class FrontendServerProcess {
 
   public stop(): void {
     const proc = this.proc;
+    const wasRunning = proc !== null && !this.exited;
     this.proc = null;
     this.initializedRoot = null;
-    if (proc && !this.exited) {
+    this.exited = true;
+    this.wake();
+    if (wasRunning) {
       try {
         proc.stdin?.write("quit\n");
       } catch {
@@ -145,6 +148,14 @@ export class FrontendServerProcess {
     }
   }
 
+  private wake(): void {
+    const w = this.waiter;
+    if (w) {
+      this.waiter = null;
+      w();
+    }
+  }
+
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
     const next = this.queue.then(task, task);
     this.queue = next.then(
@@ -162,7 +173,7 @@ export class FrontendServerProcess {
     this.exitCode = null;
     this.spawnError = null;
     this.workDir = mkdtempSync(join(tmpdir(), "muse-flutter-fs-"));
-    this.outputDillPath = join(this.workDir, "expr_out.dill");
+    const outputDillPath = join(this.workDir, "expr_out.dill");
     const sdkRoot = this.sdk.patchedSdkRoot.endsWith("/")
       ? this.sdk.patchedSdkRoot
       : `${this.sdk.patchedSdkRoot}/`;
@@ -180,34 +191,25 @@ export class FrontendServerProcess {
       this.kernelBlobPath,
       "--assume-initialize-from-dill-up-to-date",
       "--output-dill",
-      this.outputDillPath,
+      outputDillPath,
     ];
     const proc = spawn(this.sdk.dartaotruntime, args, {
       cwd: this.workDir,
       stdio: ["pipe", "pipe", "pipe"],
     });
     this.proc = proc;
-    const wake = () => {
-      const w = this.waiter;
-      if (w) {
-        this.waiter = null;
-        w();
-      }
-    };
     proc.stdin.on("error", () => {
       // Ignore EPIPE when the process fails to start or exits before stdin drains.
     });
     proc.stdout.on("data", (chunk: Buffer) => {
       if (this.proc !== proc) return;
-      this.buf += chunk.toString("utf8");
-      let idx = this.buf.indexOf("\n");
-      while (idx >= 0) {
-        const line = this.buf.slice(0, idx).replace(/\r$/, "");
-        this.buf = this.buf.slice(idx + 1);
-        this.lines.push(line);
-        wake();
-        idx = this.buf.indexOf("\n");
+      const parts = (this.buf + chunk.toString("utf8")).split("\n");
+      this.buf = parts.pop() ?? "";
+      if (parts.length === 0) return;
+      for (const part of parts) {
+        this.lines.push(part.endsWith("\r") ? part.slice(0, -1) : part);
       }
+      this.wake();
     });
     proc.stderr.on("data", (chunk: Buffer) => {
       if (this.proc !== proc) return;
@@ -218,13 +220,13 @@ export class FrontendServerProcess {
       if (this.proc !== proc) return;
       this.exited = true;
       this.spawnError = err;
-      wake();
+      this.wake();
     });
     proc.on("exit", (code) => {
       if (this.proc !== proc) return;
       this.exited = true;
       this.exitCode = code;
-      wake();
+      this.wake();
     });
   }
 

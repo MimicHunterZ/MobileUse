@@ -5,11 +5,36 @@ import MobileUse
 import MobileUseProtocol
 #endif
 
-internal enum FlutterChannelReply: Sendable {
+internal protocol FlutterChannelError {
+    var code: String { get }
+    var message: String? { get }
+}
+
+internal enum FlutterChannelReply: Equatable, Sendable {
     case string(String)
     case error(code: String, message: String?)
     case notImplemented
     case invalid
+
+    internal init(rawReply: Any?, notImplementedSentinel: AnyObject?) {
+        if let payload = rawReply as? String {
+            self = .string(payload)
+        } else if let error = rawReply as? any FlutterChannelError {
+            self = .error(code: error.code, message: error.message)
+        } else if let sentinel = notImplementedSentinel,
+                  let object = rawReply as? NSObject,
+                  object === sentinel {
+            self = .notImplemented
+        } else {
+            self = .invalid
+        }
+    }
+
+    #if !os(iOS)
+    internal init(rawReply: Any?) {
+        self.init(rawReply: rawReply, notImplementedSentinel: nil)
+    }
+    #endif
 }
 
 @MainActor
@@ -85,21 +110,26 @@ internal struct IosFlutterEvalService: FlutterEvalService {
     }
 
     @MainActor
-    internal func flutterRelease(_ params: FlutterEvalReleaseParams) async throws -> FlutterEvalReleaseResult {
+    internal func flutterRelease(_ params: EvalReleaseParams) async throws -> EvalReleaseResult {
         try Task.checkCancellation()
         guard !params.pinId.isEmpty else {
             throw CaptureError(.invalidArgs, "Invalid Flutter eval release request")
         }
         for channel in activeChannels() where channel.ready {
             try Task.checkCancellation()
-            let result = try await sendEvalRelease(channel: channel, params: params)
+            let result = try await sendEval(
+                channel: channel,
+                method: FlutterEvalPayload.evalRelease,
+                payload: FlutterEvalPayload.encodeReleaseParams(params),
+                decode: FlutterEvalPayload.decodeReleaseResult
+            )
             if result.released { return result }
         }
-        return FlutterEvalReleaseResult(released: false)
+        return EvalReleaseResult(released: false)
     }
 
     @MainActor
-    private func resolveUnbound(_ params: FlutterEvalResolveParams) async throws -> FlutterEvalResolveResult {
+    private func requireActiveChannels() throws -> [any FlutterEvalChannel] {
         let channels = activeChannels()
         guard !channels.isEmpty else {
             throw CaptureError(
@@ -107,6 +137,12 @@ internal struct IosFlutterEvalService: FlutterEvalService {
                 "No active Flutter engine attached. Use --runtime native to evaluate in the native runtime."
             )
         }
+        return channels
+    }
+
+    @MainActor
+    private func resolveUnbound(_ params: FlutterEvalResolveParams) async throws -> FlutterEvalResolveResult {
+        let channels = try requireActiveChannels()
         if channels.count > 1 {
             var candidates: [String] = []
             for (index, channel) in channels.enumerated() {
@@ -131,13 +167,7 @@ internal struct IosFlutterEvalService: FlutterEvalService {
 
     @MainActor
     private func resolveObject(_ params: FlutterEvalResolveParams) async throws -> FlutterEvalResolveResult {
-        let channels = activeChannels()
-        guard !channels.isEmpty else {
-            throw CaptureError(
-                .notFound,
-                "No active Flutter engine attached. Use --runtime native to evaluate in the native runtime."
-            )
-        }
+        let channels = try requireActiveChannels()
         let readyChannels = channels.filter(\.ready)
         guard !readyChannels.isEmpty else {
             throw CaptureError(.notFound, "Flutter bridge channel is not ready yet")
@@ -187,30 +217,24 @@ internal struct IosFlutterEvalService: FlutterEvalService {
         channel: any FlutterEvalChannel,
         params: FlutterEvalResolveParams
     ) async throws -> FlutterEvalResolveResult {
-        let raw = try await invokeEvalMethod(
+        try await sendEval(
             channel: channel,
             method: FlutterEvalPayload.evalResolve,
-            payload: FlutterEvalPayload.encodeResolveParams(params)
+            payload: FlutterEvalPayload.encodeResolveParams(params),
+            decode: FlutterEvalPayload.decodeResolveResult
         )
-        do {
-            return try FlutterEvalPayload.decodeResolveResult(raw)
-        } catch let error as FlutterDecodeError {
-            throw CaptureError(.protocolMismatch, error.message)
-        }
     }
 
     @MainActor
-    private func sendEvalRelease(
+    private func sendEval<Result>(
         channel: any FlutterEvalChannel,
-        params: FlutterEvalReleaseParams
-    ) async throws -> FlutterEvalReleaseResult {
-        let raw = try await invokeEvalMethod(
-            channel: channel,
-            method: FlutterEvalPayload.evalRelease,
-            payload: FlutterEvalPayload.encodeReleaseParams(params)
-        )
+        method: String,
+        payload: String,
+        decode: (String) throws -> Result
+    ) async throws -> Result {
+        let raw = try await invokeEvalMethod(channel: channel, method: method, payload: payload)
         do {
-            return try FlutterEvalPayload.decodeReleaseResult(raw)
+            return try decode(raw)
         } catch let error as FlutterDecodeError {
             throw CaptureError(.protocolMismatch, error.message)
         }

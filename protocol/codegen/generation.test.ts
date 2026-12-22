@@ -147,6 +147,8 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
 
   expect(plan.hostExtensions).toBe(true);
   expect(plan.evalData).toEqual({
+    ownerType: "EvalValue",
+    valueField: "value",
     handleType: "EvalHandle",
     summaryType: "EvalValueSummary",
   });
@@ -319,8 +321,13 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
 
   const dart = emitDart(buildGenerationPlan(buildIR(FLUTTER_CHANNEL_SCHEMAS), []), constants);
   expect(dart).toContain(`const _channel = OptionalMethodChannel('${FlutterChannel.channel}');`);
-  expect(dart).toContain("String _encodeSnapshot(FlutterSnapshot snapshot) =>");
-  expect(dart).toContain("return _encodeSnapshot(await capture(usePoints, flat));");
+  expect(dart).toContain("String _encodeWire(_WireValue value) =>");
+  expect(dart).toContain("return _encodeWire(await capture(usePoints, flat));");
+  expect(dart).toContain("return _encodeWire(await evalResolve(params));");
+  expect(dart).toContain("return _encodeWire(await evalRelease(params));");
+  expect(dart).toContain(
+    "void writeJsonString(StringBuffer out, String value) => out.write(jsonEncode(value));",
+  );
   expect(dart).toContain("enum ErrorCode implements _WireValue {");
   expect(dart).toContain("staleRef('STALE_REF'),");
   expect(dart).toContain(
@@ -334,11 +341,15 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
   );
   expect(dart).toContain("int? pinTtlMs;");
   expect(dart).toContain(
+    "Future<EvalReleaseResult> Function(EvalReleaseParams params)? evalRelease,",
+  );
+  expect(dart).toContain(
     `if (call.method == '${FlutterChannel.evalResolve}' && evalResolve != null)`,
   );
   expect(dart).toContain(
     `if (call.method == '${FlutterChannel.evalRelease}' && evalRelease != null)`,
   );
+  expect(dart).not.toContain("_encodeSnapshot");
   expect(dart).not.toMatch(/\bencodeSnapshot\b/);
   expect(dart).not.toContain("MethodChannel channel,");
   expect(dart).not.toContain("@visibleForTesting");
@@ -538,12 +549,12 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       "EvalNode",
       "EvalObject",
       "EvalTarget",
+      "EvalReleaseParams",
       "FlutterEvalResolveParams",
-      "FlutterEvalReleaseParams",
     ]);
     expect(plan.flutterEval?.resultTypes.map((t) => t.name)).toEqual([
+      "EvalReleaseResult",
       "FlutterEvalResolveResult",
-      "FlutterEvalReleaseResult",
     ]);
     expect(
       plan.rpcModules
@@ -574,6 +585,12 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     expect(kotlinFlutter).toContain(
       `const val EVAL_RELEASE: String = "${FlutterChannel.evalRelease}"`,
     );
+    expect(kotlinFlutter).toContain(
+      "internal fun encodeReleaseParams(value: EvalReleaseParams): String =",
+    );
+    expect(kotlinFlutter).toContain(
+      "internal fun decodeReleaseResult(json: String): EvalReleaseResult =",
+    );
     expect(swiftFlutter).toContain("internal enum FlutterEvalPayload");
     expect(swiftFlutter).toContain(
       `internal static let evalResolve = "${FlutterChannel.evalResolve}"`,
@@ -588,10 +605,294 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       "internal static func decodeResolveResult(_ json: String) throws -> FlutterEvalResolveResult",
     );
     expect(swiftFlutter).toContain(
-      "internal static func encodeReleaseParams(_ value: FlutterEvalReleaseParams) -> String",
+      "internal static func encodeReleaseParams(_ value: EvalReleaseParams) -> String",
     );
     expect(swiftFlutter).toContain(
-      "internal static func decodeReleaseResult(_ json: String) throws -> FlutterEvalReleaseResult",
+      "internal static func decodeReleaseResult(_ json: String) throws -> EvalReleaseResult",
     );
+  });
+
+  it("aggregates interleaved service declarations into unique serviceGroups without duplicate branches", () => {
+    const p = Type.Object(
+      { x: Type.String() },
+      { $id: "InterleavedParams", additionalProperties: false },
+    );
+    const r = Type.Object(
+      { ok: Type.Boolean() },
+      { $id: "InterleavedResult", additionalProperties: false },
+    );
+    const alpha = {
+      android: {
+        optional: true,
+        serviceName: "alphaService",
+        serviceType: "AlphaService",
+        contextKind: "request" as const,
+      },
+      ios: { optional: true, serviceName: "alphaService" },
+    };
+    const beta = {
+      android: {
+        optional: true,
+        serviceName: "betaService",
+        serviceType: "BetaService",
+        contextKind: "request" as const,
+      },
+      ios: { optional: true, serviceName: "betaService" },
+    };
+    const modules: RpcModuleInput[] = [
+      {
+        key: "MULTI",
+        name: "multi",
+        version: 1,
+        platforms: alpha,
+        methods: [
+          {
+            key: "A1",
+            name: "a1",
+            params: p,
+            result: r,
+            platforms: ["android", "ios"],
+            streaming: false,
+            service: alpha,
+            invalidArgsMessage: "bad a1",
+          },
+          {
+            key: "B1",
+            name: "b1",
+            params: p,
+            result: r,
+            platforms: ["android", "ios"],
+            streaming: false,
+            service: beta,
+            invalidArgsMessage: "bad b1",
+          },
+          {
+            key: "A2",
+            name: "a2",
+            params: p,
+            result: r,
+            platforms: ["android", "ios"],
+            streaming: false,
+            service: alpha,
+            invalidArgsMessage: "bad a2",
+          },
+          {
+            key: "B2",
+            name: "b2",
+            params: p,
+            result: r,
+            platforms: ["android", "ios"],
+            streaming: false,
+            service: beta,
+            invalidArgsMessage: "bad b2",
+          },
+        ],
+      },
+    ];
+    const plan = buildGenerationPlan(buildIR([p, r]), [], modules);
+    const expectedGroups = [
+      { serviceName: "alphaService", optional: true, methods: ["a1", "a2"] },
+      { serviceName: "betaService", optional: true, methods: ["b1", "b2"] },
+    ];
+    for (const mod of [plan.rpcModules[0], plan.iosRpcModules[0]]) {
+      expect(
+        mod?.serviceGroups.map((g) => ({
+          serviceName: g.serviceName,
+          optional: g.optional,
+          methods: g.methods.map((m) => m.name),
+        })),
+      ).toEqual(expectedGroups);
+    }
+    const kotlinTransport = emitKotlinTransport(plan, constants);
+    expect(kotlinTransport.match(/if \(hasAlphaService\) \{/g)).toHaveLength(1);
+    expect(kotlinTransport.match(/if \(hasBetaService\) \{/g)).toHaveLength(1);
+
+    const swiftTransport = emitSwiftTransport(plan, constants);
+    expect(swiftTransport.match(/if hasAlphaService \{/g)).toHaveLength(1);
+    expect(swiftTransport.match(/if hasBetaService \{/g)).toHaveLength(1);
+  });
+
+  it("omits tautological emptiness checks in descriptors when alwaysPresent is true and keeps them when all services are optional", () => {
+    const p = Type.Object({ x: Type.String() }, { $id: "DescParams", additionalProperties: false });
+    const r = Type.Object(
+      { ok: Type.Boolean() },
+      { $id: "DescResult", additionalProperties: false },
+    );
+    const requiredSvc = {
+      android: {
+        optional: false,
+        serviceName: "coreService",
+        serviceType: "CoreService",
+        contextKind: "request" as const,
+      },
+      ios: { optional: false, serviceName: "coreService" },
+    };
+    const optA = {
+      android: {
+        optional: true,
+        serviceName: "optAService",
+        serviceType: "OptAService",
+        contextKind: "request" as const,
+      },
+      ios: { optional: true, serviceName: "optAService" },
+    };
+    const optB = {
+      android: {
+        optional: true,
+        serviceName: "optBService",
+        serviceType: "OptBService",
+        contextKind: "request" as const,
+      },
+      ios: { optional: true, serviceName: "optBService" },
+    };
+    const modules: RpcModuleInput[] = [
+      {
+        key: "MIXED",
+        name: "mixed",
+        version: 1,
+        platforms: requiredSvc,
+        methods: [
+          {
+            key: "CORE",
+            name: "core",
+            params: p,
+            result: r,
+            platforms: ["android", "ios"],
+            streaming: false,
+            invalidArgsMessage: "bad core",
+          },
+          {
+            key: "EXTRA",
+            name: "extra",
+            params: p,
+            result: r,
+            platforms: ["android", "ios"],
+            streaming: false,
+            service: optA,
+            invalidArgsMessage: "bad extra",
+          },
+        ],
+      },
+      {
+        key: "OPTIONAL",
+        name: "optional",
+        version: 1,
+        platforms: optA,
+        methods: [
+          {
+            key: "ONE",
+            name: "one",
+            params: p,
+            result: r,
+            platforms: ["android", "ios"],
+            streaming: false,
+            service: optA,
+            invalidArgsMessage: "bad one",
+          },
+          {
+            key: "TWO",
+            name: "two",
+            params: p,
+            result: r,
+            platforms: ["android", "ios"],
+            streaming: false,
+            service: optB,
+            invalidArgsMessage: "bad two",
+          },
+        ],
+      },
+    ];
+    const plan = buildGenerationPlan(buildIR([p, r]), [], modules);
+    expect(plan.rpcModules.find((m) => m.name === "mixed")?.alwaysPresent).toBe(true);
+    expect(plan.rpcModules.find((m) => m.name === "optional")?.alwaysPresent).toBe(false);
+    expect(plan.iosRpcModules.find((m) => m.name === "mixed")?.alwaysPresent).toBe(true);
+    expect(plan.iosRpcModules.find((m) => m.name === "optional")?.alwaysPresent).toBe(false);
+
+    const kotlinTransport = emitKotlinTransport(plan, constants);
+    expect(kotlinTransport).not.toContain("mixedMethods.isNotEmpty()");
+    expect(kotlinTransport).toContain(
+      "add(ModuleDescriptor(name = ProtocolMethods.MIXED_MODULE, version = 1, methods = mixedMethods))",
+    );
+    expect(kotlinTransport).toContain("if (optionalMethods.isNotEmpty()) {");
+
+    const swiftTransport = emitSwiftTransport(plan, constants);
+    expect(swiftTransport).not.toContain("!mixedMethods.isEmpty");
+    expect(swiftTransport).toContain(
+      "list.append(ModuleDescriptor(name: ProtocolMethods.mixedModule, version: 1, methods: mixedMethods))",
+    );
+    expect(swiftTransport).toContain("if !optionalMethods.isEmpty {");
+  });
+
+  it("emits compile-time constant strings for literalString fields in Kotlin and Swift Flutter eval encoders", () => {
+    const ir = buildIR([...PROTOCOL_SCHEMAS, FlutterSnapshotNodeSchema, FlutterSnapshotSchema]);
+    const plan = buildGenerationPlan(ir, ["UiGetTreeResult", "EvalValue"], SDK_MODULES);
+    const kotlinFlutter = emitKotlinFlutterBridge(plan, constants);
+    const swiftFlutter = emitSwiftFlutterBridge(plan, constants);
+
+    for (const tag of ["unbound", "node", "object"]) {
+      expect(kotlinFlutter).toContain(`parts.add(${JSON.stringify(`"kind":"${tag}"`)})`);
+      expect(kotlinFlutter).not.toContain(`FlutterJsonCodec.quote("${tag}")`);
+      expect(swiftFlutter).toContain(`parts.append(#""kind":"${tag}""#)`);
+      expect(swiftFlutter).not.toContain(`FlutterJsonCodec.quote("${tag}")`);
+    }
+    expect(kotlinFlutter).toContain("FlutterJsonCodec.quote(value.handle)");
+    expect(swiftFlutter).toContain("FlutterJsonCodec.quote(value.handle)");
+  });
+});
+
+describe("emitDart decoder generation", () => {
+  const releaseParams = Type.Object(
+    { pinId: Type.String() },
+    { $id: "EvalReleaseParams", additionalProperties: false },
+  );
+  const releaseResult = Type.Object(
+    { released: Type.Boolean() },
+    { $id: "EvalReleaseResult", additionalProperties: false },
+  );
+  const resolveResult = Type.Object(
+    { vmServiceUri: Type.String() },
+    { $id: "FlutterEvalResolveResult", additionalProperties: false },
+  );
+
+  it("throws on unsupported Dart decode field types", () => {
+    const cases = [
+      { kind: "boolean", schema: Type.Boolean() },
+      { kind: "double", schema: Type.Number() },
+      { kind: "array", schema: Type.Array(Type.String()) },
+    ];
+    for (const { kind, schema } of cases) {
+      const resolveParams = Type.Object(
+        { unsupported: schema },
+        { $id: "FlutterEvalResolveParams", additionalProperties: false },
+      );
+      const plan = buildGenerationPlan(
+        buildIR([resolveParams, resolveResult, releaseParams, releaseResult]),
+        [],
+      );
+      expect(() => emitDart(plan, constants)).toThrow(
+        `Unsupported Flutter channel decode field: ${kind}`,
+      );
+    }
+  });
+
+  it("decodes stringEnum fields by wireValue instead of enum name", () => {
+    const stageEnum = Type.Union([Type.Literal("NOT_STARTED"), Type.Literal("IN_PROGRESS")], {
+      $id: "EvalStage",
+    });
+    const resolveParams = Type.Object(
+      { stage: stageEnum },
+      { $id: "FlutterEvalResolveParams", additionalProperties: false },
+    );
+    const plan = buildGenerationPlan(
+      buildIR([stageEnum, resolveParams, resolveResult, releaseParams, releaseResult]),
+      [],
+    );
+    const dart = emitDart(plan, constants);
+    expect(dart).toContain("enum EvalStage implements _WireValue {");
+    expect(dart).toContain("notStarted('NOT_STARTED'),");
+    expect(dart).toContain("inProgress('IN_PROGRESS');");
+    expect(dart).toContain("EvalStage _decodeEvalStage(Object? value) {");
+    expect(dart).toContain("EvalStage.values.firstWhere((e) => e.wireValue == raw,");
+    expect(dart).not.toContain("e.name == raw");
   });
 });

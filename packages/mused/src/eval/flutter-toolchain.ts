@@ -27,27 +27,25 @@ export interface DiscoverFlutterSdkOptions {
   homeDir?: string;
 }
 
+interface DartSemver {
+  readonly full: string;
+  readonly base: string;
+  readonly majorMinor: string;
+}
+
+function parseDartSemver(raw: string): DartSemver | null {
+  const match = /^((\d+\.\d+)\.\d+)(?:-[0-9A-Za-z.-]+)?/.exec(raw.trim());
+  if (!match?.[1] || !match[2]) return null;
+  return { full: match[0], base: match[1], majorMinor: match[2] };
+}
+
 export function parseVmDartVersion(vmVersion: string): string | null {
-  const match = /^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(vmVersion.trim());
-  return match?.[1] ?? null;
-}
-
-function baseSemver(version: string | null): string | null {
-  if (!version) return null;
-  const match = /^(\d+\.\d+\.\d+)/.exec(version);
-  return match?.[1] ?? null;
-}
-
-function majorMinor(version: string | null): string | null {
-  if (!version) return null;
-  const match = /^(\d+\.\d+)\./.exec(version);
-  return match?.[1] ?? null;
+  return parseDartSemver(vmVersion)?.full ?? null;
 }
 
 function addCandidate(out: Set<string>, dir: string | undefined): void {
   if (!dir) return;
   try {
-    if (!existsSync(dir)) return;
     out.add(realpathSync(dir));
   } catch {
     // Ignore unreadable candidate directories.
@@ -56,7 +54,6 @@ function addCandidate(out: Set<string>, dir: string | undefined): void {
 
 function addSubdirs(out: Set<string>, parentDir: string, suffix = ""): void {
   try {
-    if (!existsSync(parentDir)) return;
     for (const entry of readdirSync(parentDir, { withFileTypes: true })) {
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
       addCandidate(out, suffix ? join(parentDir, entry.name, suffix) : join(parentDir, entry.name));
@@ -149,9 +146,7 @@ export function discoverFlutterSdk(
 ): MatchedFlutterSdk {
   const env = options?.env ?? process.env;
   const home = options?.homeDir ?? homedir();
-  const targetDart = parseVmDartVersion(target.vmVersion);
-  const targetBase = baseSemver(targetDart);
-  const targetMajorMinor = majorMinor(targetDart);
+  const targetSemver = parseDartSemver(target.vmVersion);
 
   const candidates: FlutterSdkInfo[] = [];
   for (const dir of collectCandidateSdkDirs(env, home)) {
@@ -159,26 +154,20 @@ export function discoverFlutterSdk(
     if (info) candidates.push(info);
   }
 
-  if (targetDart) {
-    const exact = candidates.find(
-      (c) => c.platformFormat === target.kernelFormat && c.dartVersion === targetDart,
-    );
+  const formatMatched = candidates.filter((c) => c.platformFormat === target.kernelFormat);
+  if (targetSemver) {
+    const exact = formatMatched.find((c) => c.dartVersion === targetSemver.full);
     if (exact) return { ...exact, matchKind: "exact" };
-  }
 
-  if (targetBase) {
-    const sameBase = candidates.find(
-      (c) => c.platformFormat === target.kernelFormat && baseSemver(c.dartVersion) === targetBase,
+    const sameBase = formatMatched.find(
+      (c) => parseDartSemver(c.dartVersion)?.base === targetSemver.base,
     );
     if (sameBase) return { ...sameBase, matchKind: "compatible" };
-  }
 
-  if (targetMajorMinor) {
-    const compatible = candidates.find(
-      (c) =>
-        c.platformFormat === target.kernelFormat && majorMinor(c.dartVersion) === targetMajorMinor,
+    const sameMinor = formatMatched.find(
+      (c) => parseDartSemver(c.dartVersion)?.majorMinor === targetSemver.majorMinor,
     );
-    if (compatible) return { ...compatible, matchKind: "compatible" };
+    if (sameMinor) return { ...sameMinor, matchKind: "compatible" };
   }
 
   const foundSummary =
@@ -189,6 +178,6 @@ export function discoverFlutterSdk(
       : "none";
   throw new RpcProtocolError(
     "UNSUPPORTED",
-    `No compatible Flutter SDK found for target Dart ${targetDart ?? target.vmVersion} (kernel format v${target.kernelFormat}). Scanned candidates: ${foundSummary}. Set MUSE_FLUTTER_ROOT / FLUTTER_ROOT to a matching Flutter SDK or attach a flutter run / flutter attach session.`,
+    `No compatible Flutter SDK found for target Dart ${targetSemver?.full ?? target.vmVersion} (kernel format v${target.kernelFormat}). Scanned candidates: ${foundSummary}. Set MUSE_FLUTTER_ROOT / FLUTTER_ROOT to a matching Flutter SDK or attach a flutter run / flutter attach session.`,
   );
 }
