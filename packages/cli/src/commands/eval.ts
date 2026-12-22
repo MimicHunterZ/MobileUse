@@ -6,8 +6,8 @@ import {
   checkSchema,
   DaemonMethod,
   type EvalParams,
-  EvalRuntimeSchema,
-  EvalThreadSchema,
+  EvalRuntimes,
+  EvalThreads,
   matchesEvalError,
   ObjectHandleSchema,
 } from "@mimichunterz/mobileuse-protocol";
@@ -22,10 +22,8 @@ import {
 import type { CallDaemon } from "../call-daemon.ts";
 
 const EVAL_FLAGS = new Set(["device", "app", "lock", "timeout", "pretty", ...EVAL_VALUE_FLAGS]);
-const EVAL_RUNTIMES = EvalRuntimeSchema.anyOf.map((option) => option.const);
-const EVAL_THREADS = EvalThreadSchema.anyOf.map((option) => option.const);
 
-export const evalUsage = `eval [@ref|obj_…] <code|--file path> [--runtime ${EVAL_RUNTIMES.join("|")}] [--library <uri-or-suffix>] [--thread ${EVAL_THREADS.join("|")}]`;
+export const evalUsage = `eval [@ref|obj_…] <code|--file path> [--runtime ${EvalRuntimes.join("|")}] [--library <uri-or-suffix>] [--thread ${EvalThreads.join("|")}]`;
 
 function parseEnumFlag<T extends string>(
   flags: CommandArgs["flags"],
@@ -82,13 +80,13 @@ export async function parseEval(args: CommandArgs, startedAt: number): Promise<E
   if (target?.startsWith("@")) target = `@${parseNodeRef(target)}`;
   else if (target && !checkSchema(ObjectHandleSchema, target))
     throw new RpcProtocolError("INVALID_ARGS", "Expected @ref or object handle");
-  const runtime = parseEnumFlag(flags, "runtime", EVAL_RUNTIMES);
+  const runtime = parseEnumFlag(flags, "runtime", EvalRuntimes);
   const rawLibrary = getStringFlag(flags, "library");
   if (rawLibrary !== undefined && !rawLibrary.trim()) {
     throw new RpcProtocolError("INVALID_ARGS", "Invalid eval option --library");
   }
   const library = rawLibrary?.trim();
-  const thread = parseEnumFlag(flags, "thread", EVAL_THREADS);
+  const thread = parseEnumFlag(flags, "thread", EvalThreads);
   const deadlineMs = startedAt + args.timeoutMs;
   if (file) {
     const signal = AbortSignal.timeout(remainingTime(deadlineMs));
