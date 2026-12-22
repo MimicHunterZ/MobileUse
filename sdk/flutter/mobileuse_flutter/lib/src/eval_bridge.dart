@@ -32,9 +32,23 @@ void _writeEvalData(wire.EvalDataWriter out, Object? root) {
   final ancestors = Set<Object>.identity();
 
   while (steps.isNotEmpty) {
-    switch (steps.removeLast()) {
-      case _KeyStep(:final key):
-        out.writeKey(key);
+    final step = steps.removeLast();
+    switch (step) {
+      case _MapEntriesStep(:final entries, :final asObject):
+        if (!entries.moveNext()) continue;
+        final entry = entries.current;
+        steps.add(step);
+        if (asObject) {
+          out.writeKey(entry.key as String);
+          steps.add(_EnterStep(entry.value));
+        } else {
+          out.beginArray();
+          steps.add(const _EndPairStep());
+          steps.add(_EnterStep(entry.value));
+          steps.add(_EnterStep(entry.key));
+        }
+      case _EndPairStep():
+        out.endContainer();
       case _ExitContainerStep(:final container):
         ancestors.remove(container);
         out.endContainer();
@@ -69,14 +83,7 @@ void _writeEvalData(wire.EvalDataWriter out, Object? root) {
               out.beginArray();
             }
             steps.add(_ExitContainerStep(value));
-            for (final entry in entries.reversed) {
-              if (asObject) {
-                steps.add(_EnterStep(entry.value));
-                steps.add(_KeyStep(entry.key as String));
-              } else {
-                steps.add(_EnterStep([entry.key, entry.value]));
-              }
-            }
+            steps.add(_MapEntriesStep(entries.iterator, asObject));
           default:
             _writeHandle(out, value);
         }
@@ -112,9 +119,14 @@ final class _EnterStep extends _EncodeStep {
   final Object? value;
 }
 
-final class _KeyStep extends _EncodeStep {
-  const _KeyStep(this.key);
-  final String key;
+final class _MapEntriesStep extends _EncodeStep {
+  const _MapEntriesStep(this.entries, this.asObject);
+  final Iterator<MapEntry<Object?, Object?>> entries;
+  final bool asObject;
+}
+
+final class _EndPairStep extends _EncodeStep {
+  const _EndPairStep();
 }
 
 final class _ExitContainerStep extends _EncodeStep {
@@ -122,11 +134,20 @@ final class _ExitContainerStep extends _EncodeStep {
   final Object container;
 }
 
+final class FlutterEvalBridgeRuntime {
+  FlutterEvalBridgeRuntime._();
+
+  String encode(Object? value) => wire.encodeEvalValue(value, _writeEvalData);
+
+  void consumePin(String pinId) {
+    if (!MobileUseEvalBridge._releasePin(pinId)) {
+      throw StateError('Pin not found or expired: $pinId');
+    }
+  }
+}
+
 abstract final class MobileUseEvalBridge {
-  static final runtime = wire.FlutterEvalBridgeRuntime(
-    consumePin: consumePin,
-    writeValue: _writeEvalData,
-  );
+  static final runtime = FlutterEvalBridgeRuntime._();
 
   static final Map<String, MobileUsePinEntry> _pendingPins =
       <String, MobileUsePinEntry>{};
@@ -183,6 +204,9 @@ abstract final class MobileUseEvalBridge {
         : _defaultPinTtl;
     _syncSession(params.session);
     final vmServiceUri = await (resolveVmServiceUri ?? _ensureVmServiceUri)();
+    if (_currentSession != params.session) {
+      _fail(wire.ErrorCode.staleRef, 'Flutter eval session changed');
+    }
     final isolateId = developer.Service.getIsolateId(Isolate.current);
     if (isolateId == null || isolateId.isEmpty) {
       _fail(
@@ -236,7 +260,7 @@ abstract final class MobileUseEvalBridge {
 
   static wire.EvalReleaseResult release(wire.EvalReleaseParams params) {
     ensureInitialized();
-    return wire.EvalReleaseResult(released: releasePin(params.pinId));
+    return wire.EvalReleaseResult(released: _releasePin(params.pinId));
   }
 
   static void _syncSession(int session) {
@@ -251,14 +275,13 @@ abstract final class MobileUseEvalBridge {
   }
 
   static Future<String> _ensureVmServiceUri() async {
-    var info = await developer.Service.getInfo();
-    if (info.serverWebSocketUri == null && info.serverUri == null) {
-      info = await developer.Service.controlWebServer(
-        enable: true,
-        silenceOutput: true,
-      );
-    }
-    final wsUri = info.serverWebSocketUri ?? _toWebSocketUri(info.serverUri);
+    final info = await developer.Service.getInfo();
+    final wsUri =
+        info.serverWebSocketUri ??
+        (await developer.Service.controlWebServer(
+          enable: true,
+          silenceOutput: true,
+        )).serverWebSocketUri;
     if (wsUri == null) {
       _fail(
         wire.ErrorCode.unsupported,
@@ -266,15 +289,6 @@ abstract final class MobileUseEvalBridge {
       );
     }
     return wsUri.toString();
-  }
-
-  static Uri? _toWebSocketUri(Uri? httpUri) {
-    if (httpUri == null) return null;
-    final scheme = httpUri.scheme == 'https' ? 'wss' : 'ws';
-    final path = httpUri.path.endsWith('/')
-        ? '${httpUri.path}ws'
-        : '${httpUri.path}/ws';
-    return httpUri.replace(scheme: scheme, path: path);
   }
 
   static String _randomHex(int byteLength) {
@@ -339,13 +353,7 @@ abstract final class MobileUseEvalBridge {
     return pinId;
   }
 
-  static void consumePin(String pinId) {
-    if (!releasePin(pinId)) {
-      throw StateError('Pin not found or expired: $pinId');
-    }
-  }
-
-  static bool releasePin(String pinId) {
+  static bool _releasePin(String pinId) {
     final entry = _pendingPins.remove(pinId);
     if (entry == null) return false;
     entry.timer.cancel();

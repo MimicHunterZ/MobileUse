@@ -756,10 +756,7 @@ void main() {
 
   test('rejects incomplete or invalid eval structures before returning JSON', () {
     String encode(void Function(wire.EvalDataWriter) write) {
-      return wire.FlutterEvalBridgeRuntime(
-        consumePin: MobileUseEvalBridge.consumePin,
-        writeValue: (out, _) => write(out),
-      ).encode(null);
+      return wire.encodeEvalValue(null, (out, _) => write(out));
     }
 
     expect(() => encode((out) => out.beginArray()), throwsStateError);
@@ -780,7 +777,7 @@ void main() {
   });
 
   test('reports only handles emitted for actual objects and cycles', () {
-    final wire.FlutterEvalBridgeRuntime runtime = MobileUseEvalBridge.runtime;
+    final runtime = MobileUseEvalBridge.runtime;
     final box = _TestBox('owned');
     final cycle = <Object?>[];
     cycle.add(cycle);
@@ -929,6 +926,49 @@ void main() {
     expect(decode(voidFn()), isNull);
 
     expect(decode('quote"slash\\ctrl\n\r\t\b\f\u0000\u001f'), 'quote"slash\\ctrl\n\r\t\b\f\u0000\u001f');
+  });
+
+  testWidgets('rejects a node resolve resumed after a session change', (
+    tester,
+  ) async {
+    const key = ValueKey<String>('eval_counter');
+    await tester.pumpWidget(
+      const MaterialApp(home: _EvalCounterWidget(key: key)),
+    );
+    final element = tester.element(find.byKey(key));
+    final captured = await _captureElements(tester);
+    final id = captured.byId.entries
+        .singleWhere((entry) => entry.value['testId'] == key.value)
+        .key;
+    final node = wire.EvalNode(localId: id);
+    Future<wire.FlutterEvalResolveResult> resolve(
+      int session,
+      Future<String> uri,
+    ) => MobileUseEvalBridge.resolve(
+      wire.FlutterEvalResolveParams(target: node, session: session),
+      lookupElement: (localId) => localId == id ? element : null,
+      resolveVmServiceUri: () => uri,
+    );
+
+    final pendingUri = Completer<String>();
+    final previous = resolve(2, pendingUri.future);
+    final current = await resolve(
+      3,
+      Future.value('ws://127.0.0.1:8181/tok=/ws'),
+    );
+    pendingUri.complete(current.vmServiceUri);
+    await expectLater(
+      previous,
+      throwsA(
+        isA<PlatformException>().having(
+          (e) => e.code,
+          'code',
+          wire.ErrorCode.staleRef.wireValue,
+        ),
+      ),
+    );
+    MobileUseEvalBridge.runtime.consumePin(current.pinId!);
+    expect(MobileUseEvalBridge.debugPendingPinCount, 0);
   });
 
   testWidgets(
@@ -1272,11 +1312,11 @@ void main() {
       expect(first.pinId, isNotNull);
       expect(MobileUseEvalBridge.debugPendingPinCount, 1);
 
-      MobileUseEvalBridge.consumePin(first.pinId!);
+      MobileUseEvalBridge.runtime.consumePin(first.pinId!);
       expect(MobileUseEvalBridge.debugPendingPinCount, 0);
       expect(MobileUseEvalBridge.debugPeekPin(first.pinId!), isNull);
       expect(
-        () => MobileUseEvalBridge.consumePin(first.pinId!),
+        () => MobileUseEvalBridge.runtime.consumePin(first.pinId!),
         throwsStateError,
       );
       expect(
