@@ -1174,22 +1174,6 @@ function emitKotlinDispatcher(
     `    internal fun descriptors(${flagParams}): List<ModuleDescriptor> = buildList {`,
   ];
   for (const mod of modules) {
-    if (mod.serviceGroups.length === 1) {
-      const only = mod.serviceGroups[0];
-      if (!only) continue;
-      const methodsExpr = only.methods.map((m) => `ProtocolMethods.${m.shortConst}`).join(", ");
-      const addStmt = `add(ModuleDescriptor(name = ProtocolMethods.${mod.moduleConst}, version = ${mod.version}, methods = listOf(${methodsExpr})))`;
-      if (only.optional) {
-        lines.push(
-          `        if (${flagName(only.serviceName)}) {`,
-          `            ${addStmt}`,
-          "        }",
-        );
-      } else {
-        lines.push(`        ${addStmt}`);
-      }
-      continue;
-    }
     const methodsVar = `${mod.name}Methods`;
     lines.push(`        val ${methodsVar} = buildList {`);
     for (const group of mod.serviceGroups) {

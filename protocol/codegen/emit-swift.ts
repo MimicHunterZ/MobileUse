@@ -1397,24 +1397,6 @@ function emitSwiftDispatcher(
     "        var list: [ModuleDescriptor] = []",
   );
   for (const mod of modules) {
-    if (mod.serviceGroups.length === 1) {
-      const only = mod.serviceGroups[0];
-      if (!only) continue;
-      const methodsExpr = only.methods
-        .map((m) => `ProtocolMethods.${screamingToCamel(m.shortConst)}`)
-        .join(", ");
-      const appendStmt = `list.append(ModuleDescriptor(name: ProtocolMethods.${screamingToCamel(mod.moduleConst)}, version: ${mod.version}, methods: [${methodsExpr}]))`;
-      if (only.optional) {
-        lines.push(
-          `        if ${flagName(only.serviceName)} {`,
-          `            ${appendStmt}`,
-          "        }",
-        );
-      } else {
-        lines.push(`        ${appendStmt}`);
-      }
-      continue;
-    }
     const methodsVar = `${mod.name}Methods`;
     lines.push(`        var ${methodsVar}: [String] = []`);
     for (const group of mod.serviceGroups) {

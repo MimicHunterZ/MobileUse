@@ -332,8 +332,12 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
   expect(dart).toContain("return _encodeWire(await evalRelease(params));");
   expect(dart).toContain("enum ErrorCode implements _WireValue {");
   expect(dart).toContain("staleRef('STALE_REF'),");
-  expect(dart).toContain("final class FlutterEvalBridgeRuntime {");
-  expect(dart).toContain("required void Function(EvalDataWriter, Object?) writeValue,");
+  expect(dart).not.toContain("FlutterEvalBridgeRuntime");
+  expect(dart).not.toContain("consumePin");
+  expect(dart).toContain(
+    "String encodeEvalValue(Object? value, void Function(EvalDataWriter, Object?) writeValue)",
+  );
+  expect(dart).toContain("return writer._finish();");
   expect(dart).toContain("final class EvalDataWriter {");
   expect(dart).toContain("EvalDataWriter._();");
   expect(dart).not.toContain("StringBuffer out");

@@ -120,22 +120,10 @@ function emitDartEvalStreamWriters(
 ): string[] {
   const lines = [
     "",
-    "final class FlutterEvalBridgeRuntime {",
-    "  FlutterEvalBridgeRuntime({",
-    "    required void Function(String) consumePin,",
-    "    required void Function(EvalDataWriter, Object?) writeValue,",
-    "  }) : _consumePin = consumePin, _writeValue = writeValue;",
-    "",
-    "  final void Function(String) _consumePin;",
-    "  final void Function(EvalDataWriter, Object?) _writeValue;",
-    "",
-    "  void consumePin(String pinId) => _consumePin(pinId);",
-    "",
-    "  String encode(Object? value) {",
-    "    final writer = EvalDataWriter._();",
-    "    _writeValue(writer, value);",
-    "    return writer._finish();",
-    "  }",
+    `String encode${evalData.ownerType}(Object? value, void Function(EvalDataWriter, Object?) writeValue) {`,
+    "  final writer = EvalDataWriter._();",
+    "  writeValue(writer, value);",
+    "  return writer._finish();",
     "}",
     "",
     "enum _Scope { root, done, emptyArray, array, emptyObject, object, afterKey }",
@@ -317,14 +305,9 @@ export function emitDart(
   if (flutterEval) {
     lines.push(
       "",
-      "Map<String, Object?> _decodeJsonObject(Object? raw) {",
-      "  final decoded = raw is String ? jsonDecode(raw) : raw;",
-      "  return _asMap(decoded, 'arguments');",
-      "}",
-      "",
       "Map<String, Object?> _asMap(Object? value, String label) {",
-      "  if (value is! Map) throw FormatException('Expected object for $label');",
-      "  return {for (final entry in value.entries) entry.key.toString(): entry.value};",
+      "  if (value is Map<String, Object?>) return value;",
+      "  throw FormatException('Expected object for $label');",
       "}",
       "",
       "Object? _require(Map<String, Object?> map, String key, String owner) {",
@@ -372,7 +355,8 @@ export function emitDart(
     ...(flutterEval
       ? flutterEval.operations.flatMap((op) => [
           `    if (call.method == '${flutter[op.channelKey]}' && ${op.channelKey} != null) {`,
-          `      final params = _decode${op.paramsType}(_decodeJsonObject(call.arguments));`,
+          "      final args = jsonDecode(_asString(call.arguments, 'arguments'));",
+          `      final params = _decode${op.paramsType}(args);`,
           `      return _encodeWire(await ${op.channelKey}(params));`,
           "    }",
         ])

@@ -394,22 +394,10 @@ final class FlutterEvalResolveResult implements _WireValue {
   };
 }
 
-final class FlutterEvalBridgeRuntime {
-  FlutterEvalBridgeRuntime({
-    required void Function(String) consumePin,
-    required void Function(EvalDataWriter, Object?) writeValue,
-  }) : _consumePin = consumePin, _writeValue = writeValue;
-
-  final void Function(String) _consumePin;
-  final void Function(EvalDataWriter, Object?) _writeValue;
-
-  void consumePin(String pinId) => _consumePin(pinId);
-
-  String encode(Object? value) {
-    final writer = EvalDataWriter._();
-    _writeValue(writer, value);
-    return writer._finish();
-  }
+String encodeEvalValue(Object? value, void Function(EvalDataWriter, Object?) writeValue) {
+  final writer = EvalDataWriter._();
+  writeValue(writer, value);
+  return writer._finish();
 }
 
 enum _Scope { root, done, emptyArray, array, emptyObject, object, afterKey }
@@ -491,14 +479,9 @@ final class EvalDataWriter {
   }
 }
 
-Map<String, Object?> _decodeJsonObject(Object? raw) {
-  final decoded = raw is String ? jsonDecode(raw) : raw;
-  return _asMap(decoded, 'arguments');
-}
-
 Map<String, Object?> _asMap(Object? value, String label) {
-  if (value is! Map) throw FormatException('Expected object for $label');
-  return {for (final entry in value.entries) entry.key.toString(): entry.value};
+  if (value is Map<String, Object?>) return value;
+  throw FormatException('Expected object for $label');
 }
 
 Object? _require(Map<String, Object?> map, String key, String owner) {
@@ -599,11 +582,13 @@ Future<void> bindSnapshotChannel(
       return _encodeWire(await capture(usePoints, flat));
     }
     if (call.method == 'evalRelease' && evalRelease != null) {
-      final params = _decodeEvalReleaseParams(_decodeJsonObject(call.arguments));
+      final args = jsonDecode(_asString(call.arguments, 'arguments'));
+      final params = _decodeEvalReleaseParams(args);
       return _encodeWire(await evalRelease(params));
     }
     if (call.method == 'evalResolve' && evalResolve != null) {
-      final params = _decodeFlutterEvalResolveParams(_decodeJsonObject(call.arguments));
+      final args = jsonDecode(_asString(call.arguments, 'arguments'));
+      final params = _decodeFlutterEvalResolveParams(args);
       return _encodeWire(await evalResolve(params));
     }
     throw MissingPluginException();

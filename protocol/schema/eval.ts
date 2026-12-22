@@ -8,10 +8,12 @@ export const EvalThreadSchema = Type.Union([Type.Literal("main"), Type.Literal("
   $id: "EvalThread",
 });
 export type EvalThread = Static<typeof EvalThreadSchema>;
+export const EvalThreads = Object.freeze(EvalThreadSchema.anyOf.map((option) => option.const));
 export const EvalRuntimeSchema = Type.Union([Type.Literal("native"), Type.Literal("flutter")], {
   $id: "EvalRuntime",
 });
 export type EvalRuntime = Static<typeof EvalRuntimeSchema>;
+export const EvalRuntimes = Object.freeze(EvalRuntimeSchema.anyOf.map((option) => option.const));
 export const EvalTargetSchema = Type.Union(
   [
     Type.Object({ kind: Type.Literal("unbound") }, { $id: "EvalUnbound", ...strict }),

@@ -3682,8 +3682,13 @@ internal protocol GeneratedRpcHandler {
 internal enum GeneratedDispatcher {
     internal static func descriptors(hasUiService: Bool, hasFlutterEvalService: Bool) -> [ModuleDescriptor] {
         var list: [ModuleDescriptor] = []
+        var uiMethods: [String] = []
         if hasUiService {
-            list.append(ModuleDescriptor(name: ProtocolMethods.uiModule, version: 1, methods: [ProtocolMethods.uiGetTreeMethod, ProtocolMethods.uiLocateMethod]))
+            uiMethods.append(ProtocolMethods.uiGetTreeMethod)
+            uiMethods.append(ProtocolMethods.uiLocateMethod)
+        }
+        if !uiMethods.isEmpty {
+            list.append(ModuleDescriptor(name: ProtocolMethods.uiModule, version: 1, methods: uiMethods))
         }
         var runtimeMethods: [String] = []
         runtimeMethods.append(ProtocolMethods.runtimeResolveMethod)

@@ -3143,7 +3143,11 @@ internal object GeneratedWireCodec {
 
 internal object GeneratedDispatcher {
     internal fun descriptors(hasEvalService: Boolean, hasFlutterEvalService: Boolean): List<ModuleDescriptor> = buildList {
-        add(ModuleDescriptor(name = ProtocolMethods.UI_MODULE, version = 1, methods = listOf(ProtocolMethods.UI_GET_TREE_METHOD, ProtocolMethods.UI_LOCATE_METHOD)))
+        val uiMethods = buildList {
+            add(ProtocolMethods.UI_GET_TREE_METHOD)
+            add(ProtocolMethods.UI_LOCATE_METHOD)
+        }
+        add(ModuleDescriptor(name = ProtocolMethods.UI_MODULE, version = 1, methods = uiMethods))
         val runtimeMethods = buildList {
             if (hasEvalService) {
                 add(ProtocolMethods.RUNTIME_EVAL_METHOD)
