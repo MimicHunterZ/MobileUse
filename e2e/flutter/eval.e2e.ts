@@ -345,6 +345,20 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
     expect(typeof nativeEval.value).toBe("string");
   }
 
+  const nativeHandle = muse(...evalArgs, nativeRef, "self").value.handle as string;
+  expect(nativeHandle).toMatch(/^obj_[a-f0-9]{32}$/);
+  expect(
+    muse(...evalArgs, "--runtime", "flutter", `{'handle':'${nativeHandle}','type':'View'}`),
+  ).toEqual({
+    thread: "main",
+    value: { handle: nativeHandle, type: "View" },
+  });
+  expect(muse(...evalArgs, nativeHandle, ios ? "self != nil" : "self != null")).toEqual({
+    target: nativeHandle,
+    thread: "main",
+    value: true,
+  });
+
   const dartFile = join(muse.home, "probe.dart");
   const swiftFile = join(muse.home, "probe.swift");
   const ktFile = join(muse.home, "probe.kt");
