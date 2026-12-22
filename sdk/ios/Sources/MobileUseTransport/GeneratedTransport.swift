@@ -1313,6 +1313,25 @@ internal enum GeneratedWireCodec {
         )
     }
 
+    internal static func encodeFlutterEvalResolveRpcParams(_ value: FlutterEvalResolveRpcParams) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["target"] = encodeEvalTarget(value.target)
+        if let fieldValue = value.pinTtlMs { fields["pinTtlMs"] = .int(Int64(fieldValue)) }
+        return .object(fields)
+    }
+
+    private static let keysFlutterEvalResolveRpcParams: Set<String> = ["target", "pinTtlMs"]
+    internal static func decodeFlutterEvalResolveRpcParams(_ value: JsonValue) throws -> FlutterEvalResolveRpcParams {
+        let obj = try asObject(value, "FlutterEvalResolveRpcParams")
+        guard keysFlutterEvalResolveRpcParams.isSuperset(of: obj.keys) else {
+            throw ProtocolDecodeError("Unexpected field in FlutterEvalResolveRpcParams")
+        }
+        return FlutterEvalResolveRpcParams(
+            target: try decodeEvalTarget(try require("target", in: obj, owner: "FlutterEvalResolveRpcParams")),
+            pinTtlMs: try optional("pinTtlMs", in: obj) { raw in try asInt(raw, "FlutterEvalResolveRpcParams.pinTtlMs") }
+        )
+    }
+
     internal static func encodeEvalReleaseParams(_ value: EvalReleaseParams) -> JsonValue {
         .object([
             "pinId": .string(value.pinId),
@@ -1446,23 +1465,32 @@ internal enum GeneratedWireCodec {
     internal static func encodeEvalValue(_ value: EvalValue) -> JsonValue {
         .object([
             "value": encodeEvalData(value.value),
+            "handles": .array(value.handles.map { item in .string(item) }),
         ])
     }
 
     internal static func writeEvalValue(_ value: EvalValue, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"value":"#)
         try writeEvalData(value.value, to: &writer)
+        writer.raw(#","handles":"#)
+        writer.byte(0x5B)
+        for (i, item) in value.handles.enumerated() {
+            if i > 0 { writer.byte(0x2C) }
+            writer.string(item)
+        }
+        writer.byte(0x5D)
         writer.byte(0x7D)
     }
 
-    private static let keysEvalValue: Set<String> = ["value"]
+    private static let keysEvalValue: Set<String> = ["value", "handles"]
     internal static func decodeEvalValue(_ value: JsonValue) throws -> EvalValue {
         let obj = try asObject(value, "EvalValue")
         guard keysEvalValue.isSuperset(of: obj.keys) else {
             throw ProtocolDecodeError("Unexpected field in EvalValue")
         }
         return EvalValue(
-            value: try decodeEvalData(try require("value", in: obj, owner: "EvalValue"))
+            value: try decodeEvalData(try require("value", in: obj, owner: "EvalValue")),
+            handles: try asArray(try require("handles", in: obj, owner: "EvalValue"), "EvalValue.handles").map { item in try asString(item, "EvalValue.handles[]") }
         )
     }
 
@@ -3647,7 +3675,7 @@ internal protocol GeneratedRpcHandler {
     func handleUiLocate(id: String, params: UiLocateParams) throws -> GeneratedRpcOutcome<UiLocateResult, Deferred>
     func handleRuntimeResolve(id: String, params: IosEvalResolveParams) throws -> GeneratedRpcOutcome<IosEvalResolveResult, Deferred>
     func handleRuntimeRelease(id: String, params: EvalReleaseParams) throws -> GeneratedRpcOutcome<EvalReleaseResult, Deferred>
-    func handleRuntimeFlutterResolve(id: String, params: FlutterEvalResolveParams) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, Deferred>
+    func handleRuntimeFlutterResolve(id: String, params: FlutterEvalResolveRpcParams) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, Deferred>
     func handleRuntimeFlutterRelease(id: String, params: EvalReleaseParams) throws -> GeneratedRpcOutcome<EvalReleaseResult, Deferred>
 }
 
@@ -3714,7 +3742,7 @@ internal enum GeneratedDispatcher {
                 return .deferred(deferred)
             }
         case ProtocolMethods.runtimeFlutterResolve:
-            guard let params = try? GeneratedWireCodec.decodeFlutterEvalResolveParams(.object(request.params ?? [:])) else {
+            guard let params = try? GeneratedWireCodec.decodeFlutterEvalResolveRpcParams(.object(request.params ?? [:])) else {
                 throw CaptureError(.invalidArgs, "Invalid Flutter eval resolve request")
             }
             switch try handler.handleRuntimeFlutterResolve(id: request.id, params: params) {

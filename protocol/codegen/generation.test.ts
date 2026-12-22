@@ -149,6 +149,7 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(plan.evalData).toEqual({
     ownerType: "EvalValue",
     valueField: "value",
+    handlesField: "handles",
     handleType: "EvalHandle",
     summaryType: "EvalValueSummary",
   });
@@ -251,7 +252,9 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(swiftProto).toContain("case handle(EvalHandle)");
   expect(swiftProto).toContain("case summary(EvalValueSummary)");
   expect(swiftProto).toContain("public let value: EvalData");
-  expect(swiftProto).toContain("public init(\n        value: EvalData\n    )");
+  expect(swiftProto).toContain(
+    "public init(\n        value: EvalData,\n        handles: [String]\n    )",
+  );
   for (const forbidden of [
     "RpcMessage",
     "RpcRequest",
@@ -313,7 +316,9 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
   const swiftTransport = emitSwiftTransport(fullPlan, constants);
 
   expect(swiftProto).toContain("public struct EvalValue: Equatable, Sendable {");
-  expect(swiftProto).toContain("public init(\n        value: EvalData\n    )");
+  expect(swiftProto).toContain(
+    "public init(\n        value: EvalData,\n        handles: [String]\n    )",
+  );
   expect(swiftTransport).toContain("internal let params: [String: JsonValue]?");
   expect(swiftTransport).toContain(
     "internal init(\n        code: ErrorCode,\n        message: String,\n        data: [String: JsonValue]?\n    )",
@@ -325,19 +330,16 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
   expect(dart).toContain("return _encodeWire(await capture(usePoints, flat));");
   expect(dart).toContain("return _encodeWire(await evalResolve(params));");
   expect(dart).toContain("return _encodeWire(await evalRelease(params));");
-  expect(dart).toContain(
-    "void writeJsonString(StringBuffer out, String value) => out.write(jsonEncode(value));",
-  );
   expect(dart).toContain("enum ErrorCode implements _WireValue {");
   expect(dart).toContain("staleRef('STALE_REF'),");
+  expect(dart).toContain("final class FlutterEvalBridgeRuntime {");
+  expect(dart).toContain("required void Function(EvalDataWriter, Object?) writeValue,");
+  expect(dart).toContain("final class EvalDataWriter {");
+  expect(dart).toContain("EvalDataWriter._();");
+  expect(dart).not.toContain("StringBuffer out");
+  expect(dart).toContain("void writeEvalHandle({required String handle, required String type})");
   expect(dart).toContain(
-    "void writeEvalValue(StringBuffer out, void Function(StringBuffer out) writeValue)",
-  );
-  expect(dart).toContain(
-    "void writeEvalHandle(StringBuffer out, {required String handle, required String type})",
-  );
-  expect(dart).toContain(
-    "void writeEvalValueSummary(StringBuffer out, {required String type, required String description})",
+    "void writeEvalValueSummary({required String type, required String description})",
   );
   expect(dart).toContain("int? pinTtlMs;");
   expect(dart).toContain(
@@ -536,6 +538,15 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     );
   });
 
+  it("reports an incomplete Flutter bridge contract at generation time", () => {
+    const schemas = FLUTTER_CHANNEL_SCHEMAS.filter(
+      (schema) => schema.$id !== "FlutterEvalResolveParams",
+    );
+    expect(() => buildGenerationPlan(buildIR(schemas), [])).toThrow(
+      'Flutter evalResolve references unknown schema "FlutterEvalResolveParams"',
+    );
+  });
+
   it("declares optional Flutter eval methods only when flutterEvalService is present", () => {
     const ir = buildIR([...PROTOCOL_SCHEMAS, FlutterSnapshotNodeSchema, FlutterSnapshotSchema]);
     const plan = buildGenerationPlan(ir, ["UiGetTreeResult", "EvalValue"], SDK_MODULES);
@@ -572,6 +583,15 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
         methods: ["flutterResolve", "flutterRelease"],
       },
     ]);
+    expect(kotlinTransport).toContain(
+      "GeneratedWireCodec.decodeFlutterEvalResolveRpcParams(request.params)",
+    );
+    expect(kotlinTransport).toContain("prepared.resolveFlutter(service, params, callerActive)");
+    expect(kotlinTransport).toContain("service.flutterRelease(params, callerActive)");
+    expect(kotlinTransport).not.toContain("prepared.sessionId");
+    expect(swiftTransport).toContain(
+      "func handleRuntimeFlutterResolve(id: String, params: FlutterEvalResolveRpcParams)",
+    );
     expect(kotlinTransport).toContain("if (hasFlutterEvalService) {");
     expect(kotlinTransport).toContain("ProtocolMethods.RUNTIME_FLUTTER_RESOLVE_METHOD");
     expect(kotlinTransport).toContain("ProtocolMethods.RUNTIME_FLUTTER_RELEASE_METHOD");

@@ -283,6 +283,11 @@ public data class IosEvalResolveResult(
     public val address: String? = null
 )
 
+public data class FlutterEvalResolveRpcParams(
+    public val target: EvalTarget,
+    public val pinTtlMs: Int? = null
+)
+
 public data class EvalReleaseParams(
     public val pinId: String
 )
@@ -314,7 +319,8 @@ public data class EvalValueSummary(
 )
 
 public data class EvalValue(
-    public val value: EvalData
+    public val value: EvalData,
+    public val handles: List<String>
 )
 
 public enum class EvalExecution(public val wireValue: String) {

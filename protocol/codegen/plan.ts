@@ -1,5 +1,10 @@
 import type { TSchema } from "@sinclair/typebox";
-import type { SdkErrorDataSpec, SdkModuleSpec, SdkPlatform } from "../schema/methods.ts";
+import {
+  FLUTTER_EVAL_OPERATIONS,
+  type SdkErrorDataSpec,
+  type SdkModuleSpec,
+  type SdkPlatform,
+} from "../schema/methods.ts";
 import type {
   DiscriminatedUnionDef,
   FieldDef,
@@ -23,6 +28,7 @@ export type FieldType =
 export interface EvalDataPlan {
   ownerType: string;
   valueField: string;
+  handlesField: string;
   handleType?: string;
   summaryType?: string;
 }
@@ -106,7 +112,7 @@ export interface FlutterPayloadPlan {
 
 export interface FlutterEvalOperationPlan {
   name: string;
-  channelKey: "evalResolve" | "evalRelease";
+  channelKey: (typeof FLUTTER_EVAL_OPERATIONS)[keyof typeof FLUTTER_EVAL_OPERATIONS]["channelKey"];
   paramsType: string;
   resultType: string;
 }
@@ -126,7 +132,6 @@ export interface RpcServicePlan {
   serviceName: string;
   serviceType?: string;
   optional: boolean;
-  contextKind?: "request" | "eval";
 }
 
 export interface RpcMethodPlan {
@@ -140,7 +145,7 @@ export interface RpcMethodPlan {
   serviceName: string;
   serviceType?: string;
   serviceOptional: boolean;
-  contextKind?: "request" | "eval";
+  dispatchKind: "request" | "eval" | "prepared" | "callerActive";
   invalidArgsMessage: string;
   invalidArgsErrorData?: RpcErrorDataPlan;
 }
@@ -339,21 +344,6 @@ function collectReachableTypes(
   return reachable;
 }
 
-const FLUTTER_EVAL_OPERATIONS: readonly FlutterEvalOperationPlan[] = [
-  {
-    name: "Resolve",
-    channelKey: "evalResolve",
-    paramsType: "FlutterEvalResolveParams",
-    resultType: "FlutterEvalResolveResult",
-  },
-  {
-    name: "Release",
-    channelKey: "evalRelease",
-    paramsType: "EvalReleaseParams",
-    resultType: "EvalReleaseResult",
-  },
-];
-
 function planFlutterPayload(
   context: StreamContext,
   plannedTypes: readonly PlanType[],
@@ -394,13 +384,25 @@ function planFlutterEval(
   plannedTypes: readonly PlanType[],
   plannedByName: ReadonlyMap<string, PlanType>,
 ): FlutterEvalPlan | undefined {
-  const paramsRoots = FLUTTER_EVAL_OPERATIONS.map((op) => op.paramsType);
-  const resultRoots = FLUTTER_EVAL_OPERATIONS.map((op) => op.resultType);
-  if (![...paramsRoots, ...resultRoots].every((name) => plannedByName.has(name))) return undefined;
+  const operations = Object.entries(FLUTTER_EVAL_OPERATIONS).map(([name, op]) => ({
+    name,
+    channelKey: op.channelKey,
+    paramsType: schemaId(op.params, `Flutter ${op.channelKey} params`),
+    resultType: schemaId(op.result, `Flutter ${op.channelKey} result`),
+  }));
+  const paramsRoots = operations.map((op) => op.paramsType);
+  const resultRoots = operations.map((op) => op.resultType);
+  if (![...paramsRoots, ...resultRoots].some((name) => plannedByName.has(name))) return undefined;
+  for (const op of operations) {
+    for (const name of [op.paramsType, op.resultType]) {
+      if (!plannedByName.has(name))
+        throw new Error(`Flutter ${op.channelKey} references unknown schema "${name}"`);
+    }
+  }
   const paramsReachable = collectReachableTypes(plannedByName, paramsRoots);
   const resultReachable = collectReachableTypes(plannedByName, resultRoots);
   return {
-    operations: [...FLUTTER_EVAL_OPERATIONS],
+    operations,
     paramsTypes: plannedTypes.filter((t) => paramsReachable.has(t.name)),
     resultTypes: plannedTypes.filter((t) => resultReachable.has(t.name)),
   };
@@ -480,7 +482,10 @@ function planPlatformRpcModules(
         serviceName: serviceSpec.serviceName,
         serviceType: serviceSpec.serviceType,
         serviceOptional: serviceSpec.optional,
-        contextKind: serviceSpec.contextKind,
+        dispatchKind:
+          (platform === "android" && method.androidDispatch) ||
+          serviceSpec.contextKind ||
+          "request",
         invalidArgsMessage: method.invalidArgsMessage,
         invalidArgsErrorData: method.invalidArgsErrorData
           ? planErrorData(method.invalidArgsErrorData, byName, `${mod.name}.${method.name}`)
@@ -523,11 +528,29 @@ function collectPlatformServices(modules: readonly RpcModulePlan[]): RpcServiceP
         serviceName: m.serviceName,
         serviceType: m.serviceType,
         optional: m.serviceOptional,
-        contextKind: m.contextKind,
       });
     }
   }
   return [...byName.values()];
+}
+
+function planEvalData(byName: ReadonlyMap<string, PlanType>): EvalDataPlan | undefined {
+  const owner = byName.get("EvalValue");
+  if (!owner) return undefined;
+  if (owner.kind !== "object") throw new Error("EvalValue must be an object");
+  const value = owner.fields.find((field) => field.type.kind === "evalData");
+  const handles = owner.fields.find((field) => field.name === "handles");
+  if (!value || value.optional) throw new Error("EvalValue.value must be required");
+  if (handles?.type.kind !== "array" || handles.type.item.kind !== "string" || handles.optional) {
+    throw new Error("EvalValue.handles must be a required string array");
+  }
+  return {
+    ownerType: owner.name,
+    valueField: value.name,
+    handlesField: handles.name,
+    handleType: byName.has("EvalHandle") ? "EvalHandle" : undefined,
+    summaryType: byName.has("EvalValueSummary") ? "EvalValueSummary" : undefined,
+  };
 }
 
 export function buildGenerationPlan(
@@ -568,22 +591,6 @@ export function buildGenerationPlan(
     (def) =>
       def.kind === "object" && def.fields.some((field) => field.type.kind === "hostExtensions"),
   );
-  let evalDataOwner: { ownerType: string; valueField: string } | undefined;
-  for (const def of types) {
-    if (def.kind !== "object") continue;
-    const field = def.fields.find((entry) => entry.type.kind === "evalData");
-    if (field) {
-      evalDataOwner = { ownerType: def.name, valueField: field.name };
-      break;
-    }
-  }
-  const evalData: EvalDataPlan | undefined = evalDataOwner
-    ? {
-        ...evalDataOwner,
-        handleType: context.byName.has("EvalHandle") ? "EvalHandle" : undefined,
-        summaryType: context.byName.has("EvalValueSummary") ? "EvalValueSummary" : undefined,
-      }
-    : undefined;
   return {
     streamable: context.streamable,
     rpcEnvelopeTypes,
@@ -595,7 +602,7 @@ export function buildGenerationPlan(
     iosRpcModules,
     iosRpcServices,
     hostExtensions,
-    evalData,
+    evalData: planEvalData(plannedByName),
     types,
   };
 }

@@ -494,6 +494,19 @@ public struct IosEvalResolveResult: Equatable, Sendable {
     }
 }
 
+public struct FlutterEvalResolveRpcParams: Equatable, Sendable {
+    public let target: EvalTarget
+    public let pinTtlMs: Int?
+
+    public init(
+        target: EvalTarget,
+        pinTtlMs: Int? = nil
+    ) {
+        self.target = target
+        self.pinTtlMs = pinTtlMs
+    }
+}
+
 public struct EvalReleaseParams: Equatable, Sendable {
     public let pinId: String
 
@@ -574,11 +587,14 @@ public struct EvalValueSummary: Equatable, Sendable {
 
 public struct EvalValue: Equatable, Sendable {
     public let value: EvalData
+    public let handles: [String]
 
     public init(
-        value: EvalData
+        value: EvalData,
+        handles: [String]
     ) {
         self.value = value
+        self.handles = handles
     }
 }
 

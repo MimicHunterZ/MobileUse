@@ -73,11 +73,17 @@ export const EvalReleaseResultSchema = Type.Object(
   { $id: "EvalReleaseResult", ...strict },
 );
 export type EvalReleaseResult = Static<typeof EvalReleaseResultSchema>;
+const pinTtlMs = Type.Optional(Type.Integer({ minimum: 1, maximum: 0x7fffffff }));
+export const FlutterEvalResolveRpcParamsSchema = Type.Object(
+  { target: EvalTargetSchema, pinTtlMs },
+  { $id: "FlutterEvalResolveRpcParams", ...strict },
+);
+export type FlutterEvalResolveRpcParams = Static<typeof FlutterEvalResolveRpcParamsSchema>;
 export const FlutterEvalResolveParamsSchema = Type.Object(
   {
     target: EvalTargetSchema,
     session: Type.Integer({ minimum: 1, maximum: 0x7fffffff }),
-    pinTtlMs: Type.Optional(Type.Integer({ minimum: 1, maximum: 0x7fffffff })),
+    pinTtlMs,
   },
   { $id: "FlutterEvalResolveParams", ...strict },
 );
@@ -108,6 +114,7 @@ export const EvalValueSummarySchema = Type.Object(
 export const EvalValueSchema = Type.Object(
   {
     value: JsonValueSchema as TUnsafe<JsonValue>,
+    handles: Type.Array(ObjectHandleSchema),
   },
   { $id: "EvalValue", ...strict },
 );

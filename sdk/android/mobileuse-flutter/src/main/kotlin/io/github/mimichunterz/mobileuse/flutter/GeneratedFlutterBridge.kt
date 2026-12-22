@@ -245,20 +245,20 @@ internal class FlutterSnapshotPayload private constructor(
 }
 
 internal object FlutterEvalPayload {
-    internal const val EVAL_RESOLVE: String = "evalResolve"
     internal const val EVAL_RELEASE: String = "evalRelease"
-
-    internal fun encodeResolveParams(value: FlutterEvalResolveParams): String =
-        encodeFlutterEvalResolveParams(value)
-
-    internal fun decodeResolveResult(json: String): FlutterEvalResolveResult =
-        decodeFlutterEvalResolveResult(FlutterJsonCodec.parse(json))
+    internal const val EVAL_RESOLVE: String = "evalResolve"
 
     internal fun encodeReleaseParams(value: EvalReleaseParams): String =
         encodeEvalReleaseParams(value)
 
     internal fun decodeReleaseResult(json: String): EvalReleaseResult =
         decodeEvalReleaseResult(FlutterJsonCodec.parse(json))
+
+    internal fun encodeResolveParams(value: FlutterEvalResolveParams): String =
+        encodeFlutterEvalResolveParams(value)
+
+    internal fun decodeResolveResult(json: String): FlutterEvalResolveResult =
+        decodeFlutterEvalResolveResult(FlutterJsonCodec.parse(json))
 
     private fun encodeEvalUnbound(@Suppress("UNUSED_PARAMETER") value: EvalUnbound): String {
         val parts = ArrayList<String>()

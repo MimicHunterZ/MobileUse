@@ -255,16 +255,8 @@ internal struct FlutterSnapshotPayload: Sendable {
 }
 
 internal enum FlutterEvalPayload {
-    internal static let evalResolve = "evalResolve"
     internal static let evalRelease = "evalRelease"
-
-    internal static func encodeResolveParams(_ value: FlutterEvalResolveParams) -> String {
-        encodeFlutterEvalResolveParams(value)
-    }
-
-    internal static func decodeResolveResult(_ json: String) throws -> FlutterEvalResolveResult {
-        try decodeFlutterEvalResolveResult(try FlutterJsonCodec.parse(json))
-    }
+    internal static let evalResolve = "evalResolve"
 
     internal static func encodeReleaseParams(_ value: EvalReleaseParams) -> String {
         encodeEvalReleaseParams(value)
@@ -272,6 +264,14 @@ internal enum FlutterEvalPayload {
 
     internal static func decodeReleaseResult(_ json: String) throws -> EvalReleaseResult {
         try decodeEvalReleaseResult(try FlutterJsonCodec.parse(json))
+    }
+
+    internal static func encodeResolveParams(_ value: FlutterEvalResolveParams) -> String {
+        encodeFlutterEvalResolveParams(value)
+    }
+
+    internal static func decodeResolveResult(_ json: String) throws -> FlutterEvalResolveResult {
+        try decodeFlutterEvalResolveResult(try FlutterJsonCodec.parse(json))
     }
 
     private static func encodeEvalUnbound(_ _: EvalUnbound) -> String {

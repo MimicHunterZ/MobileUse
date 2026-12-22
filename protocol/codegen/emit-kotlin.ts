@@ -10,6 +10,7 @@ import type {
   PlanType,
   ProtocolConstants,
   RpcErrorDataPlan,
+  RpcMethodPlan,
   RpcModulePlan,
   RpcServicePlan,
   ShapeUnionPlan,
@@ -602,7 +603,12 @@ export function emitKotlinTransport(
     ]);
     for (const svc of rpcServices) {
       if (svc.serviceType) coreImports.add(svc.serviceType);
-      coreImports.add(svc.contextKind === "eval" ? "EvalRequestContext" : "RequestContext");
+    }
+    for (const mod of rpcModules) {
+      for (const method of mod.methods) {
+        if (method.dispatchKind === "eval") coreImports.add("EvalRequestContext");
+        if (method.dispatchKind === "request") coreImports.add("RequestContext");
+      }
     }
     for (const name of [...coreImports].sort()) {
       lines.push(`import io.github.mimichunterz.mobileuse.core.${name}`);
@@ -1124,6 +1130,29 @@ function emitWireShapeUnionCodec(def: ShapeUnionPlan): string[] {
   ];
 }
 
+function emitKotlinServiceCall(m: RpcMethodPlan, target: string): string[] {
+  const result = `            val result: ${m.resultType} =`;
+  const nodes =
+    '            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")';
+  switch (m.dispatchKind) {
+    case "prepared":
+      return [`${result} prepared.${m.serviceHandler}(${target}, params, callerActive)`];
+    case "callerActive":
+      return [`${result} ${target}.${m.serviceHandler}(params, callerActive)`];
+    case "request":
+      return [
+        nodes,
+        `${result} ${target}.${m.serviceHandler}(params, RequestContext(nodes.registry, callerActive, perfCtx))`,
+      ];
+    case "eval":
+      return [
+        nodes,
+        '            val objects = prepared.objects ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
+        `${result} ${target}.${m.serviceHandler}(params, EvalRequestContext(nodes.registry, objects, callerActive, perfCtx))`,
+      ];
+  }
+}
+
 function emitKotlinDispatcher(
   modules: readonly RpcModulePlan[],
   services: readonly RpcServicePlan[],
@@ -1219,7 +1248,7 @@ function emitKotlinDispatcher(
         "        val capture = prepared.nodes",
         `        val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
         '        if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
-        `        val result: ${m.resultType} = ${m.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx, prepared.sessionId))`,
+        `        val result: ${m.resultType} = ${m.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
         "        return capture to result",
         "    }",
         "",
@@ -1262,19 +1291,7 @@ function emitKotlinDispatcher(
           "            } catch (_: ProtocolDecodeException) {",
           `                throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)}${errorDataArg})`,
           "            }",
-          '            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
-        );
-        if (m.contextKind === "eval") {
-          lines.push(
-            '            val objects = prepared.objects ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
-            `            val result: ${m.resultType} = ${target}.${m.serviceHandler}(params, EvalRequestContext(nodes.registry, objects, callerActive, perfCtx))`,
-          );
-        } else {
-          lines.push(
-            `            val result: ${m.resultType} = ${target}.${m.serviceHandler}(params, RequestContext(nodes.registry, callerActive, perfCtx, prepared.sessionId))`,
-          );
-        }
-        lines.push(
+          ...emitKotlinServiceCall(m, target),
           `            RpcSuccessResponse(request.id, GeneratedWireCodec.encode${m.resultType}(result))`,
         );
       }

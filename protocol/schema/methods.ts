@@ -8,6 +8,7 @@ import {
   EvalValueSchema,
   FlutterEvalResolveParamsSchema,
   FlutterEvalResolveResultSchema,
+  FlutterEvalResolveRpcParamsSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
 } from "./eval.ts";
@@ -17,6 +18,19 @@ import {
   UiLocateParamsSchema,
   UiLocateResultSchema,
 } from "./ui.ts";
+
+export const FLUTTER_EVAL_OPERATIONS = {
+  Release: {
+    channelKey: "evalRelease",
+    params: EvalReleaseParamsSchema,
+    result: EvalReleaseResultSchema,
+  },
+  Resolve: {
+    channelKey: "evalResolve",
+    params: FlutterEvalResolveParamsSchema,
+    result: FlutterEvalResolveResultSchema,
+  },
+} as const;
 
 export const SdkModule = {
   RUNTIME: {
@@ -69,6 +83,7 @@ export interface SdkMethodSpec {
   readonly platforms: readonly SdkPlatform[];
   readonly streaming: boolean;
   readonly androidHandler?: string;
+  readonly androidDispatch?: "prepared" | "callerActive";
   readonly service?: Readonly<Partial<Record<SdkPlatform, SdkPlatformModuleSpec>>>;
   readonly invalidArgsMessage: string;
   readonly invalidArgsErrorData?: SdkErrorDataSpec;
@@ -101,7 +116,6 @@ const flutterEvalService: Readonly<Partial<Record<SdkPlatform, SdkPlatformModule
     optional: true,
     serviceName: "flutterEvalService",
     serviceType: "FlutterEvalService",
-    contextKind: "request",
   },
   ios: {
     optional: true,
@@ -196,13 +210,14 @@ export const SDK_MODULES: readonly SdkModuleSpec[] = [
       {
         key: "FLUTTER_RESOLVE",
         name: SdkModule.RUNTIME.FLUTTER_RESOLVE,
-        params: FlutterEvalResolveParamsSchema,
+        params: FlutterEvalResolveRpcParamsSchema,
         result: FlutterEvalResolveResultSchema,
         platforms: ["android", "ios"],
         streaming: false,
         service: flutterEvalService,
+        androidDispatch: "prepared",
+        androidHandler: "resolveFlutter",
         invalidArgsMessage: "Invalid Flutter eval resolve request",
-        invalidArgsErrorData: evalNotStartedErrorData,
       },
       {
         key: "FLUTTER_RELEASE",
@@ -212,6 +227,7 @@ export const SDK_MODULES: readonly SdkModuleSpec[] = [
         platforms: ["android", "ios"],
         streaming: false,
         service: flutterEvalService,
+        androidDispatch: "callerActive",
         invalidArgsMessage: "Invalid Flutter eval release request",
       },
     ],

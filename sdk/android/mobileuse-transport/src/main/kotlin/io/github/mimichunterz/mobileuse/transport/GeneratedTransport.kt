@@ -871,6 +871,25 @@ internal object GeneratedWireCodec {
         )
     }
 
+    internal fun encodeFlutterEvalResolveRpcParams(value: FlutterEvalResolveRpcParams): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["target"] = encodeEvalTarget(value.target)
+        value.pinTtlMs?.let { map["pinTtlMs"] = JsonNumber.of(it) }
+        return JsonObject(map)
+    }
+
+    private val keysFlutterEvalResolveRpcParams = setOf("target", "pinTtlMs")
+    internal fun decodeFlutterEvalResolveRpcParams(value: JsonValue): FlutterEvalResolveRpcParams {
+        val obj = JsonCodec.asObject(value, "FlutterEvalResolveRpcParams")
+        if (!keysFlutterEvalResolveRpcParams.containsAll(obj.entries.keys)) {
+            throw ProtocolDecodeException("Unexpected field in FlutterEvalResolveRpcParams")
+        }
+        return FlutterEvalResolveRpcParams(
+            target = decodeEvalTarget(obj.require("target", "FlutterEvalResolveRpcParams")),
+            pinTtlMs = obj.entries["pinTtlMs"]?.let { JsonCodec.asInt(it, "FlutterEvalResolveRpcParams.pinTtlMs") }
+        )
+    }
+
     internal fun encodeEvalReleaseParams(value: EvalReleaseParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["pinId"] = JsonString(value.pinId)
@@ -1004,23 +1023,32 @@ internal object GeneratedWireCodec {
     internal fun encodeEvalValue(value: EvalValue): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["value"] = encodeEvalData(value.value)
+        map["handles"] = JsonArray(value.handles.map { item -> JsonString(item) })
         return JsonObject(map)
     }
 
     internal fun writeEvalValue(value: EvalValue, writer: JsonStreamWriter) {
         writer.raw("{\"value\":")
         writeEvalData(value.value, writer)
+        writer.raw(",\"handles\":")
+        writer.byte(0x5B)
+        for (i in value.handles.indices) {
+            if (i > 0) writer.byte(0x2C)
+            writer.string(value.handles[i])
+        }
+        writer.byte(0x5D)
         writer.byte(0x7D)
     }
 
-    private val keysEvalValue = setOf("value")
+    private val keysEvalValue = setOf("value", "handles")
     internal fun decodeEvalValue(value: JsonValue): EvalValue {
         val obj = JsonCodec.asObject(value, "EvalValue")
         if (!keysEvalValue.containsAll(obj.entries.keys)) {
             throw ProtocolDecodeException("Unexpected field in EvalValue")
         }
         return EvalValue(
-            value = decodeEvalData(obj.require("value", "EvalValue"))
+            value = decodeEvalData(obj.require("value", "EvalValue")),
+            handles = JsonCodec.asArray(obj.require("handles", "EvalValue"), "EvalValue.handles").items.map { item -> JsonCodec.asString(item, "EvalValue.handles[]") }
         )
     }
 
@@ -3060,8 +3088,8 @@ internal object GeneratedWireCodec {
         return query
     }
 
-    internal fun decodeFlutterEvalResolveParams(params: Map<String, JsonValue>?): FlutterEvalResolveParams =
-        decodeFlutterEvalResolveParams(JsonObject(params.orEmpty()))
+    internal fun decodeFlutterEvalResolveRpcParams(params: Map<String, JsonValue>?): FlutterEvalResolveRpcParams =
+        decodeFlutterEvalResolveRpcParams(JsonObject(params.orEmpty()))
 
     internal fun decodeEvalReleaseParams(params: Map<String, JsonValue>?): EvalReleaseParams =
         decodeEvalReleaseParams(JsonObject(params.orEmpty()))
@@ -3155,7 +3183,7 @@ internal object GeneratedDispatcher {
         val capture = prepared.nodes
         val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
         if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
-        val result: UiGetTreeResult = uiService.getTree(params, RequestContext(capture.registry, callerActive, perfCtx, prepared.sessionId))
+        val result: UiGetTreeResult = uiService.getTree(params, RequestContext(capture.registry, callerActive, perfCtx))
         return capture to result
     }
 
@@ -3179,7 +3207,7 @@ internal object GeneratedDispatcher {
                 throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid locate request")
             }
             val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result: UiLocateResult = uiService.locate(params, RequestContext(nodes.registry, callerActive, perfCtx, prepared.sessionId))
+            val result: UiLocateResult = uiService.locate(params, RequestContext(nodes.registry, callerActive, perfCtx))
             RpcSuccessResponse(request.id, GeneratedWireCodec.encodeUiLocateResult(result))
         }
         ProtocolMethods.RUNTIME_EVAL -> {
@@ -3197,12 +3225,11 @@ internal object GeneratedDispatcher {
         ProtocolMethods.RUNTIME_FLUTTER_RESOLVE -> {
             val service = flutterEvalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
             val params = try {
-                GeneratedWireCodec.decodeFlutterEvalResolveParams(request.params)
+                GeneratedWireCodec.decodeFlutterEvalResolveRpcParams(request.params)
             } catch (_: ProtocolDecodeException) {
-                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval resolve request", EvalErrorData(execution = EvalExecution.NOT_STARTED))
+                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval resolve request")
             }
-            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result: FlutterEvalResolveResult = service.flutterResolve(params, RequestContext(nodes.registry, callerActive, perfCtx, prepared.sessionId))
+            val result: FlutterEvalResolveResult = prepared.resolveFlutter(service, params, callerActive)
             RpcSuccessResponse(request.id, GeneratedWireCodec.encodeFlutterEvalResolveResult(result))
         }
         ProtocolMethods.RUNTIME_FLUTTER_RELEASE -> {
@@ -3212,8 +3239,7 @@ internal object GeneratedDispatcher {
             } catch (_: ProtocolDecodeException) {
                 throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval release request")
             }
-            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result: EvalReleaseResult = service.flutterRelease(params, RequestContext(nodes.registry, callerActive, perfCtx, prepared.sessionId))
+            val result: EvalReleaseResult = service.flutterRelease(params, callerActive)
             RpcSuccessResponse(request.id, GeneratedWireCodec.encodeEvalReleaseResult(result))
         }
         else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: ${request.method}")

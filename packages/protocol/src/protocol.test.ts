@@ -9,6 +9,7 @@ import {
   EvalValueSchema,
   FlutterEvalResolveParamsSchema,
   FlutterEvalResolveResultSchema,
+  FlutterEvalResolveRpcParamsSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
   isEvalReleaseResult,
@@ -100,8 +101,8 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     let value: JsonValue = 42;
     for (let i = 0; i < 5000; i++) value = [{ child: value }];
     const result = { thread: "worker", target: "@1", value };
-    expect(isEvalValue({ value })).toBe(true);
-    expect(isEvalValue({ value: [Number.NaN] })).toBe(false);
+    expect(isEvalValue({ value, handles: [] })).toBe(true);
+    expect(isEvalValue({ value: [Number.NaN], handles: [] })).toBe(false);
     expect(matchesDaemonResult(DaemonMethod.EVAL, params, result)).toBe(true);
     expect(matchesDaemonResult(DaemonMethod.EVAL, params, { ...result, target: "@2" })).toBe(false);
     expect(matchesDaemonResult(DaemonMethod.EVAL, params, { ...result, thread: "main" })).toBe(
@@ -119,6 +120,15 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     expect(
       matchesDaemonResult(DaemonMethod.EVAL, implicitThreadParams, { thread: "worker", value: 3 }),
     ).toBe(true);
+  });
+
+  it("requires SDK-issued handles separately from the eval value", () => {
+    const handle = "obj_0123456789abcdef0123456789abcdef";
+    const value = { handle, type: "example" };
+    expect(isEvalValue({ value, handles: [handle] })).toBe(true);
+    expect(isEvalValue({ value, handles: [] })).toBe(true);
+    expect(isEvalValue({ value })).toBe(false);
+    expect(isEvalValue({ value, handles: ["invalid"] })).toBe(false);
   });
 
   it("requires consistent eval error codes and execution states", () => {
@@ -327,7 +337,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
         result: EvalReleaseResultSchema,
       },
       [SdkMethod.RUNTIME_FLUTTER_RESOLVE]: {
-        params: FlutterEvalResolveParamsSchema,
+        params: FlutterEvalResolveRpcParamsSchema,
         result: FlutterEvalResolveResultSchema,
       },
       [SdkMethod.RUNTIME_FLUTTER_RELEASE]: {
@@ -480,6 +490,16 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       ok: false,
       message: expect.stringContaining("node 42 hitPath.elements[1].coords: Expected"),
     });
+  });
+
+  it("accepts the SDK session only on the Flutter bridge", () => {
+    const rpc = { target: { kind: "node", localId: 42 }, pinTtlMs: 1500 };
+    const bridge = { ...rpc, session: 7 };
+    expect(checkSchema(FlutterEvalResolveRpcParamsSchema, rpc)).toBe(true);
+    expect(checkSchema(FlutterEvalResolveRpcParamsSchema, bridge)).toBe(false);
+    expect(checkSchema(FlutterEvalResolveParamsSchema, rpc)).toBe(false);
+    expect(checkSchema(FlutterEvalResolveParamsSchema, bridge)).toBe(true);
+    expect(checkSchema(FlutterEvalResolveParamsSchema, { ...rpc, session: 0 })).toBe(false);
   });
 
   it("validates shared eval release params and results", () => {
