@@ -494,8 +494,7 @@ describe("TreeService compression and YAML 1.2 serialization", () => {
       ],
     };
     const yaml = serializeTreeYaml("snap_07", raw);
-    const parsed = parseYaml(yaml) as Record<string, unknown>;
-    expect(parsed.snapshotId).toBe("snap_07");
+    expect(parseYaml(yaml)).toMatchObject({ snapshotId: "snap_07" });
     expect(yaml).toContain("MainActivity @10 [root=@1]:");
     expect(yaml).toContain("HomeFragment @11 [root=@2]");
     // FrameLayout @2 is referenced by HomeFragment.rootId, so it must NOT be folded away

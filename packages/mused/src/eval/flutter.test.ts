@@ -19,7 +19,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { duplexPair } from "node:stream";
 import {
+  checkSchema,
   DaemonMethod,
+  type EvalReleaseParams,
+  EvalReleaseParamsSchema,
+  type FlutterEvalResolveRpcParams,
+  FlutterEvalResolveRpcParamsSchema,
   type JsonValue,
   PROTOCOL_VERSION,
   SdkMethod,
@@ -27,7 +32,7 @@ import {
   type SessionHelloParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AdbBackend, type DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
 import { AdbForwards } from "../discovery/adb-forwards.ts";
 import { LockManager } from "../lock-manager.ts";
@@ -48,7 +53,7 @@ import {
   unzipKernelBlob,
 } from "./flutter-kernel.ts";
 import { discoverFlutterSdk, parseVmDartVersion } from "./flutter-toolchain.ts";
-import { VmRpcError } from "./flutter-vm.ts";
+import { VmRpcError, VmServiceClient } from "./flutter-vm.ts";
 
 function makeTempDir(prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
@@ -655,6 +660,13 @@ interface FakePinEntry {
   renderObject?: { id: string; classId: string; libraryUri: string } | null;
 }
 
+interface EvaluateRequest {
+  isolateId: string;
+  targetId: string;
+  expression: string;
+  scope: object;
+}
+
 interface LocalVmServerOptions {
   vmVersion: string;
   libraries?: Array<{ id: string; uri: string }>;
@@ -662,11 +674,13 @@ interface LocalVmServerOptions {
   redirectTo?: string;
   initialServices?: Array<{ service: string; alias: string; method?: string }>;
   onEvaluate: (
-    params: Record<string, unknown>,
+    params: EvaluateRequest,
     compiledKernelBase64: string | null,
     compileError: { code: number; message: string; data?: unknown } | null,
     socket: Socket,
+    id: string | number,
   ) => Promise<Record<string, unknown> | null> | Record<string, unknown> | null;
+  compileRequest?: () => unknown;
   fullStringByObjectId?: Map<string, string>;
 }
 
@@ -753,9 +767,9 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
     activeConnections += 1;
     totalConnections += 1;
     let buf = Buffer.alloc(0);
-    let nextCallId = 1;
+    let nextCallId = 0;
     const pendingClientCalls = new Map<
-      string,
+      string | number,
       {
         resolve: (value: { kernelBytes?: string }) => void;
         reject: (err: { code: number; message: string; data?: unknown }) => void;
@@ -768,21 +782,27 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
       closedConnections += 1;
     });
 
-    const handleMessage = async (msg: Record<string, unknown>) => {
-      if (msg.id !== undefined && !msg.method) {
-        const entry = pendingClientCalls.get(String(msg.id));
+    const handleMessage = async ({
+      id,
+      method,
+      error,
+      result,
+      params = {},
+    }: {
+      id: string | number;
+      method?: string;
+      error?: { code: number; message: string; data?: unknown };
+      result?: { kernelBytes?: string };
+      params?: Record<string, unknown>;
+    }) => {
+      if (!method) {
+        const entry = pendingClientCalls.get(id);
         if (!entry) return;
-        pendingClientCalls.delete(String(msg.id));
-        if (msg.error) {
-          entry.reject(msg.error as { code: number; message: string; data?: unknown });
-        } else {
-          entry.resolve((msg.result ?? {}) as { kernelBytes?: string });
-        }
+        pendingClientCalls.delete(id);
+        if (error) entry.reject(error);
+        else entry.resolve(result ?? {});
         return;
       }
-      const id = msg.id;
-      const method = String(msg.method ?? "");
-      const params = (msg.params ?? {}) as Record<string, unknown>;
       const reply = (result: unknown) =>
         sendWsText(socket, JSON.stringify({ jsonrpc: "2.0", id, result }));
       const replyError = (code: number, message: string, data?: unknown) =>
@@ -820,7 +840,8 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
         return;
       }
       if (method === "streamListen") {
-        const streamId = String(params.streamId ?? "");
+        const { streamId } = params;
+        assert(typeof streamId === "string");
         listenedStreams.push(streamId);
         if (streamId === "Service") {
           for (const [idx, svc] of (opts.initialServices ?? []).entries()) {
@@ -847,12 +868,15 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
         return;
       }
       if (method === "registerService") {
-        registeredServices.push(String(params.service ?? ""));
+        const { service } = params;
+        assert(typeof service === "string");
+        registeredServices.push(service);
         reply({ type: "Success" });
         return;
       }
       if (method === "getObject") {
-        const objectId = String(params.objectId ?? "");
+        const { objectId } = params;
+        assert(typeof objectId === "string");
         requestedObjectIds.push(objectId);
         if (objectId === "libraries/bridge") {
           reply({
@@ -956,8 +980,8 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
         }
         const full = opts.fullStringByObjectId?.get(objectId);
         if (full !== undefined) {
-          const offset = Number(params.offset ?? 0);
-          const count = Number(params.count ?? full.length);
+          const { offset = 0, count = full.length } = params;
+          assert(typeof offset === "number" && typeof count === "number");
           reply({
             type: "Instance",
             kind: "String",
@@ -971,10 +995,17 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
         return;
       }
       if (method === "evaluate") {
+        const { isolateId, targetId, expression, scope } = params;
+        assert(
+          typeof isolateId === "string" &&
+            typeof targetId === "string" &&
+            typeof expression === "string",
+        );
+        assert(scope && typeof scope === "object" && !Array.isArray(scope));
         let compiled: string | null = null;
         let compileError: { code: number; message: string; data?: unknown } | null = null;
         if (registeredServices.includes("compileExpression")) {
-          const callId = `srv_${nextCallId++}`;
+          const callId = opts.compileRequest ? nextCallId++ : `srv_${nextCallId++}`;
           const compilePromise = new Promise<{ kernelBytes?: string }>((resolve, reject) => {
             pendingClientCalls.set(callId, { resolve, reject });
           });
@@ -984,17 +1015,19 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
               jsonrpc: "2.0",
               id: callId,
               method: "compileExpression",
-              params: {
-                isolateId: params.isolateId,
-                expression: params.expression,
-                definitions: Object.keys((params.scope ?? {}) as Record<string, unknown>),
-                definitionTypes: [],
-                typeDefinitions: [],
-                typeBounds: [],
-                typeDefaults: [],
-                libraryUri: "package:demo_app/main.dart",
-                isStatic: true,
-              },
+              params: opts.compileRequest
+                ? opts.compileRequest()
+                : {
+                    isolateId,
+                    expression,
+                    definitions: Object.keys(scope),
+                    definitionTypes: [],
+                    typeDefinitions: [],
+                    typeBounds: [],
+                    typeDefaults: [],
+                    libraryUri: "package:demo_app/main.dart",
+                    isStatic: true,
+                  },
             }),
           );
           try {
@@ -1008,7 +1041,13 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
           replyError(compileError.code, compileError.message, compileError.data);
           return;
         }
-        const evalReply = await opts.onEvaluate(params, compiled, compileError, socket);
+        const evalReply = await opts.onEvaluate(
+          { isolateId, targetId, expression, scope },
+          compiled,
+          compileError,
+          socket,
+          id,
+        );
         if (evalReply !== null) {
           reply(evalReply);
         }
@@ -1055,7 +1094,7 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
           continue;
         }
         if (opcode === 0x1) {
-          void handleMessage(JSON.parse(payload.toString("utf8")) as Record<string, unknown>);
+          void handleMessage(JSON.parse(payload.toString("utf8")));
         }
       }
     });
@@ -1083,6 +1122,113 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
     }),
   };
 }
+
+const evaluateParams = { isolateId: "i", targetId: "t", expression: "3", scope: {} };
+
+it("ignores malformed VM messages before the matching evaluation response", async () => {
+  const server = await startLocalVmServiceServer({
+    vmVersion: "3.13.5",
+    onEvaluate: (_params, _compiled, _error, socket, id) => {
+      const error = { code: 113, message: "compilation failed" };
+      // A binary WebSocket frame is not a VM JSON response.
+      socket.write(Buffer.from([0x82, 0x01, 0xff]));
+      sendWsText(socket, "null");
+      for (const invalid of [
+        { id: [id], result: {} },
+        { id: Number(id), result: {} },
+        { id },
+        { id, error: null },
+        { id, error: false },
+        { id, error: [] },
+        { id, error: { code: 113 } },
+        { id, error: { code: 1.5, message: "invalid" } },
+        { id, error, result: {} },
+        { id, result: null },
+        { id, result: [] },
+        { id, result: {}, jsonrpc: "1.0" },
+      ])
+        sendWsText(socket, JSON.stringify({ jsonrpc: "2.0", ...invalid }));
+      return { ok: true };
+    },
+  });
+  const client = new VmServiceClient(`ws://127.0.0.1:${server.port}/ws`);
+  const signal = AbortSignal.timeout(5000);
+  try {
+    await client.connect(signal);
+    await expect(client.call("evaluate", evaluateParams, signal)).resolves.toEqual({ ok: true });
+  } finally {
+    await client.close();
+  }
+});
+
+it("checks VM compileExpression params before invoking the frontend and accepts the next callback", async () => {
+  const valid = {
+    isolateId: "isolates/1",
+    expression: "4",
+    libraryUri: "package:demo_app/main.dart",
+    definitions: ["a"],
+    definitionTypes: [],
+    typeDefinitions: [],
+    typeBounds: [],
+    typeDefaults: [],
+    klass: null,
+    method: null,
+    isStatic: null,
+  };
+  let params: unknown = valid;
+  const server = await startLocalVmServiceServer({
+    vmVersion: "3.13.5",
+    compileRequest: () => params,
+    onEvaluate: (_request, compiled) => ({ compiled }),
+  });
+  const client = new VmServiceClient(`ws://127.0.0.1:${server.port}/ws`);
+  const signal = AbortSignal.timeout(5000);
+  try {
+    await client.connect(signal);
+    const compile = vi.fn(async () => "kernel");
+    await client.registerCompileExpression(compile, signal);
+    for (params of [
+      undefined,
+      null,
+      {},
+      { libraryUri: "x" },
+      { ...valid, isolateId: "" },
+      { ...valid, expression: null },
+      { ...valid, expression: "" },
+      { ...valid, libraryUri: undefined },
+      { ...valid, definitions: [1] },
+      { ...valid, definitionTypes: undefined },
+      { ...valid, typeDefinitions: null },
+      { ...valid, typeBounds: false },
+      { ...valid, typeDefaults: undefined },
+      { ...valid, isStatic: "true" },
+      { ...valid, klass: 1 },
+      { ...valid, method: [] },
+    ]) {
+      await expect(client.call("evaluate", evaluateParams, signal)).rejects.toMatchObject({
+        code: -32602,
+      });
+    }
+    expect(compile).not.toHaveBeenCalled();
+    params = valid;
+    await expect(client.call("evaluate", evaluateParams, signal)).resolves.toEqual({
+      compiled: "kernel",
+    });
+    expect(compile).toHaveBeenCalledOnce();
+    expect(compile).toHaveBeenCalledWith({
+      expression: "4",
+      libraryUri: "package:demo_app/main.dart",
+      definitions: ["a"],
+      definitionTypes: [],
+      typeDefinitions: [],
+      typeBounds: [],
+      typeDefaults: [],
+      isStatic: false,
+    });
+  } finally {
+    await client.close();
+  }
+});
 
 function createFakeFrontendServerSdk(
   rootDir: string,
@@ -1158,9 +1304,7 @@ function setupEvalHarness(opts: {
   const [daemonStream, sdkStream] = duplexPair();
   const daemonRpc = new RpcConnection(daemonStream);
   const sdkRpc = new RpcConnection(sdkStream);
-  sdkRpc.onRequest((req) =>
-    opts.onRequest(req.method, (req.params ?? {}) as Record<string, unknown>),
-  );
+  sdkRpc.onRequest((req) => opts.onRequest(req.method, req.params ?? {}));
 
   const registry = new Registry(join(dir, "artifacts"));
   const locks = new LockManager();
@@ -1758,7 +1902,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
       ],
     ]);
 
-    const observedEvals: Array<Record<string, unknown>> = [];
+    const observedEvals: EvaluateRequest[] = [];
     let evalBehavior: "normal" | "handle" | "runtime_err" | "hang" | "disconnect" = "normal";
     const mintedHandle = "obj_0123456789abcdef0123456789abcdef";
 
@@ -1774,10 +1918,19 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
         { id: "libraries/dup_b", uri: "package:demo_app/b/shared.dart" },
       ],
       pendingPins,
-      onEvaluate: async (params, _compiled, _compileError, socket) => {
+      onEvaluate: async (params, _compiled, _compileError, socket, id) => {
         observedEvals.push(params);
         if (evalBehavior === "hang") {
-          await new Promise(() => {});
+          // An ambiguous reply cannot establish that a submitted expression never ran.
+          sendWsText(
+            socket,
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id,
+              error: { code: 113, message: "invalid" },
+              result: {},
+            }),
+          );
           return null;
         }
         if (evalBehavior === "disconnect") {
@@ -1858,7 +2011,10 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
           };
         }
         if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
-          const target = params.target as { kind: string; localId?: number; handle?: string };
+          assert(
+            checkSchema<FlutterEvalResolveRpcParams>(FlutterEvalResolveRpcParamsSchema, params),
+          );
+          const { target } = params;
           if (target.kind === "node" && target.localId === 2) {
             return {
               vmServiceUri: "ws://127.0.0.1:45678/auth=/ws",
@@ -1886,7 +2042,8 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
           };
         }
         if (method === SdkMethod.RUNTIME_FLUTTER_RELEASE) {
-          releasedPins.push(String(params.pinId ?? ""));
+          assert(checkSchema<EvalReleaseParams>(EvalReleaseParamsSchema, params));
+          releasedPins.push(params.pinId);
           return { released: true };
         }
         throw new Error(`Unexpected SDK method: ${method}`);
@@ -3108,15 +3265,16 @@ rl.on('line', (line) => {
       }),
     });
 
-    const recordedParams: Record<string, unknown>[] = [];
+    const recordedParams: FlutterEvalResolveRpcParams[] = [];
 
     const handleSdkRequest = (method: string, params: Record<string, unknown>): JsonValue => {
       if (method === SdkMethod.RUNTIME_FLUTTER_RELEASE) return { released: true };
       if (method !== SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
         throw new Error(`Unexpected SDK method: ${method}`);
       }
+      assert(checkSchema<FlutterEvalResolveRpcParams>(FlutterEvalResolveRpcParamsSchema, params));
       recordedParams.push(params);
-      const target = params.target as { kind: string };
+      const { target } = params;
       return {
         vmServiceUri: `ws://127.0.0.1:${vmServer.port}/tok=/ws`,
         isolateId: "isolates/1",

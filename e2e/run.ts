@@ -12,6 +12,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { locateToolchain } from "./android/build-locate.ts";
 import { buildCli } from "./shared/build.ts";
+import { type RunEnvironment, runEnv } from "./shared/run.ts";
 import { loadScenarios } from "./shared/scenarios.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -144,10 +145,10 @@ async function main() {
   );
   assert(!values["android-device"] || isolation, "--android-device requires isolation");
   const second = acceptsPair
-    ? (values["second-device"] ?? process.env.MUSE_E2E_SECOND_DEVICE)
+    ? (values["second-device"] ?? runEnv.MUSE_E2E_SECOND_DEVICE)
     : undefined;
   const android = isolation
-    ? (values["android-device"] ?? process.env.MUSE_E2E_ANDROID_DEVICE)
+    ? (values["android-device"] ?? runEnv.MUSE_E2E_ANDROID_DEVICE)
     : undefined;
   if (requiresPair) assert(second, "Specify --second-device UDID");
   if (isolation) assert(android, "Specify --android-device SERIAL for isolation");
@@ -155,9 +156,7 @@ async function main() {
   const online = offline ? [] : devices(platform);
   const device = offline
     ? undefined
-    : (values.device ??
-      process.env.MUSE_E2E_DEVICE ??
-      (online.length === 1 ? online[0] : undefined));
+    : (values.device ?? runEnv.MUSE_E2E_DEVICE ?? (online.length === 1 ? online[0] : undefined));
   if (!offline)
     assert(
       device && online.includes(device),
@@ -180,7 +179,7 @@ async function main() {
     MUSE_E2E_CASE: values.case,
     MUSE_E2E_RUN_DIR: dir,
     MUSE_E2E_REVIEW: report,
-  };
+  } satisfies RunEnvironment;
   writeFileSync(
     join(dir, "run.json"),
     JSON.stringify(

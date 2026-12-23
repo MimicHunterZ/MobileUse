@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { text } from "node:stream/consumers";
 import { type Muse, parseMuseJson } from "../shared/cli.ts";
+import { runEnv } from "../shared/run.ts";
 import { device, sim } from "./host.ts";
 export function pair(): [string, string] {
-  const second = process.env.MUSE_E2E_SECOND_DEVICE;
+  const second = runEnv.MUSE_E2E_SECOND_DEVICE;
   assert(second && device && device !== second, "Two different iOS simulators required");
   return [device, second];
 }

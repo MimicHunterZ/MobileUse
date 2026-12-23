@@ -350,9 +350,9 @@ child.on("exit", (code) => process.exit(code ?? 1));
     expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["tap 12 34", "tap 12 34"]);
 
     writeFileSync(log, "");
-    process.env.FAKE_READ_MODE = "cancel";
+    vi.stubEnv("FAKE_READ_MODE", "cancel");
     onTestFinished(() => {
-      delete process.env.FAKE_READ_MODE;
+      vi.unstubAllEnvs();
     });
     const controller = new AbortController();
     const cancelError = new RpcProtocolError("LOCK_REQUIRED", "Lock lost");

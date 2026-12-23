@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import type { OffscreenDirection } from "@mimichunterz/mobileuse-protocol";
 import { test } from "vitest";
 import { type Json, one, type Rect, ref, refreshed, run, walk } from "./fixture.ts";
 import { device, output, sim } from "./host.ts";
@@ -76,7 +77,8 @@ test("screen coordinates, clipping and cell reuse", () =>
         assert.deepEqual(tag(name).visibility, { kind: "hidden" });
         assert(!displayed(name).length);
       }
-      const directions: Record<string, string> = {
+      const directions: Record<string, OffscreenDirection> = {
+        ...(!scrolled && { below: "below" }),
         above: "above",
         left: "left",
         right: "right",
@@ -85,7 +87,6 @@ test("screen coordinates, clipping and cell reuse", () =>
         innerClip: "above",
       };
       if (scrolled) assert(displayed("below").length && !tag("below").visibility);
-      else directions.below = "below";
       for (const [name, direction] of Object.entries(directions)) {
         assert.deepEqual(tag(name).visibility, { kind: "offscreen", direction });
         assert(!displayed(name).length);

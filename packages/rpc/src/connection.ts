@@ -430,8 +430,8 @@ export class RpcConnection {
 
   private handleEvent(event: RpcEvent): void {
     if (event.method === SdkMethod.PING) {
-      const ts = typeof event.params?.ts === "number" ? event.params.ts : Date.now();
-      this.sendEvent(SdkMethod.PONG, { ts });
+      const { ts } = event.params ?? {};
+      this.sendEvent(SdkMethod.PONG, { ts: typeof ts === "number" ? ts : Date.now() });
       return;
     }
     if (event.method === SdkMethod.PONG) {

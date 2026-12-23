@@ -5,6 +5,7 @@ import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import { checkJson } from "@mimichunterz/mobileuse-snapshot-test";
 import { afterAll, beforeAll, expect } from "vitest";
 import { type ReviewSample, writeReview } from "../review.ts";
+import { runEnv } from "../shared/run.ts";
 import {
   api,
   app,
@@ -31,7 +32,7 @@ import { verifyPixels } from "./pixels.ts";
 
 import { verifyRpc } from "./rpc.ts";
 
-const report = process.env.MUSE_E2E_REVIEW;
+const report = runEnv.MUSE_E2E_REVIEW;
 const platform = ios ? "ios" : "android";
 type Sample = ReviewSample & { label?: string; evidence?: unknown; measurements?: unknown };
 const samples = new Map<string, Sample[]>();
@@ -46,7 +47,7 @@ async function snapshot(
   const { yaml, full } = view;
   const measure = ["hybrid", "dual", "rebuilt"].includes(key);
   if (report || measure) {
-    const image = `${process.env.MUSE_E2E_RUN_DIR ?? muse.home}/${key}.png`;
+    const image = `${runEnv.MUSE_E2E_RUN_DIR ?? muse.home}/${key}.png`;
     if (ios) output("xcrun", "simctl", "io", device, "screenshot", image);
     else
       writeFileSync(

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { writeReview } from "../review.ts";
 import { createMuse, type Muse } from "../shared/cli.ts";
-import { runDirectory } from "../shared/run.ts";
+import { runDirectory, runEnv } from "../shared/run.ts";
 import { catalog, type State, screenshotPath } from "./catalog.ts";
 import { type Item, one, ref, refreshed, type Session, session } from "./fixture.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
@@ -34,8 +34,8 @@ const transitions: Record<string, string> = {
   sheet: "打开弹窗",
   focus: "alice",
 };
-const report = process.env.MUSE_E2E_REVIEW;
-const requested = process.env.MUSE_E2E_CASE;
+const report = runEnv.MUSE_E2E_REVIEW;
+const requested = runEnv.MUSE_E2E_CASE;
 const selected = catalog.filter(({ id }) => requested === undefined || id === requested);
 assert(
   selected.length,

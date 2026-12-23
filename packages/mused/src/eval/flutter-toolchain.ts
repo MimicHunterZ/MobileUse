@@ -59,14 +59,17 @@ function addSubdirs(out: Set<string>, parentDir: string, suffix = ""): void {
   }
 }
 
-function collectCandidateSdkDirs(env: NodeJS.ProcessEnv, home: string): string[] {
+function collectCandidateSdkDirs(
+  { MUSE_FLUTTER_ROOT, FLUTTER_ROOT, PATH, FVM_CACHE_PATH }: NodeJS.ProcessEnv,
+  home: string,
+): string[] {
   const dirs = new Set<string>();
 
-  addCandidate(dirs, env.MUSE_FLUTTER_ROOT);
-  addCandidate(dirs, env.FLUTTER_ROOT);
+  addCandidate(dirs, MUSE_FLUTTER_ROOT);
+  addCandidate(dirs, FLUTTER_ROOT);
 
   const launcherName = process.platform === "win32" ? "flutter.bat" : "flutter";
-  for (const dir of env.PATH?.split(delimiter) ?? []) {
+  for (const dir of PATH?.split(delimiter) ?? []) {
     if (!isAbsolute(dir)) continue;
     const launcher = join(dir, launcherName);
     if (!existsSync(launcher)) continue;
@@ -78,7 +81,7 @@ function collectCandidateSdkDirs(env: NodeJS.ProcessEnv, home: string): string[]
     }
   }
 
-  const fvmCache = env.FVM_CACHE_PATH || join(home, "fvm");
+  const fvmCache = FVM_CACHE_PATH || join(home, "fvm");
   addSubdirs(dirs, join(fvmCache, "versions"));
   addSubdirs(dirs, join(home, ".asdf", "installs", "flutter"));
   addSubdirs(dirs, join(home, ".local", "share", "mise", "installs", "flutter"));

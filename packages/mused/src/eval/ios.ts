@@ -14,7 +14,14 @@ import {
   sessionClosedError,
   throwIfEvalSessionClosed,
 } from "./control.ts";
-import { DapFailureError, type DapStackFrame, LldbDapClient, resolveLldbDap } from "./lldb-dap.ts";
+import {
+  DapFailureError,
+  type DapStackFrame,
+  isDapEntry,
+  isDapStackFrame,
+  LldbDapClient,
+  resolveLldbDap,
+} from "./lldb-dap.ts";
 import { formatSwiftSnippet, parseSwiftSnippet } from "./swift.ts";
 
 const MEMORY_CHUNK_BYTES = 256 * 1024;
@@ -139,8 +146,12 @@ async function readAllMemory(
   let offset = 0;
   while (offset < byteCount) {
     const want = Math.min(MEMORY_CHUNK_BYTES, byteCount - offset);
-    const body = await dap.request("readMemory", { memoryReference, offset, count: want }, signal);
-    const b64 = typeof body.data === "string" ? body.data : "";
+    const { data } = await dap.request(
+      "readMemory",
+      { memoryReference, offset, count: want },
+      signal,
+    );
+    const b64 = typeof data === "string" ? data : "";
     const chunk = Buffer.from(b64, "base64");
     if (chunk.length === 0) {
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Empty memory read from target process", {
@@ -233,10 +244,9 @@ async function selectThreadAndFrame(
 ): Promise<DapStackFrame> {
   const { app, bound, control, sessionSignal } = ctx;
   try {
-    const threadsBody = await client.request("threads", {}, sessionSignal);
-    const threads = Array.isArray(threadsBody.threads)
-      ? (threadsBody.threads as Array<{ id: number; name?: string }>)
-      : [];
+    const { threads } = await client.request("threads", {}, sessionSignal);
+    if (!Array.isArray(threads) || !threads.every(isDapEntry))
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid thread from lldb-dap");
     const targetThread =
       thread === "worker"
         ? threads.find((t) => t.name === IOS_EVAL_WORKER_THREAD_NAME)
@@ -248,15 +258,14 @@ async function selectThreadAndFrame(
         thread === "worker" ? "Eval worker thread unavailable" : "Main thread unavailable",
       );
     }
-    const stackBody = await client.request(
+    const { stackFrames } = await client.request(
       "stackTrace",
       { threadId: targetThread.id, startFrame: 0 },
       sessionSignal,
     );
-    const frames = Array.isArray(stackBody.stackFrames)
-      ? (stackBody.stackFrames as DapStackFrame[])
-      : [];
-    return selectTargetFrame(frames, thread);
+    if (!Array.isArray(stackFrames) || !stackFrames.every(isDapStackFrame))
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid stack frame from lldb-dap");
+    return selectTargetFrame(stackFrames, thread);
   } catch (err) {
     checkPreSendAbort(app, control.signal, bound, "Session closed before evaluation started");
     throw err;
@@ -271,20 +280,20 @@ async function evaluateAndReadResult(
 ): Promise<EvalValue> {
   const { app, sessionSignal } = ctx;
   const { signal, onSent } = ctx.control;
-  let evalBody: Record<string, unknown>;
+  let result: unknown;
   try {
-    evalBody = await client.request(
+    ({ result } = await client.request(
       "evaluate",
       { expression, frameId, context: "watch" },
       sessionSignal,
       onSent,
-    );
+    ));
   } catch (err) {
     throwIfEvalSessionClosed(app, signal, "Session closed during evaluation");
     mapEvaluateFailure(err);
   }
 
-  const summary = typeof evalBody.result === "string" ? evalBody.result : "";
+  const summary = typeof result === "string" ? result : "";
   const descriptor = parseEvalDescriptor(summary);
 
   let rawBytes: Buffer;

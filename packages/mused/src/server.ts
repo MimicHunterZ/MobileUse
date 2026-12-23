@@ -15,6 +15,7 @@ import {
   type DaemonResult,
   daemonContracts,
   type JsonValue,
+  matchesInputError,
   PROTOCOL_VERSION,
   type RpcRequest,
   validateSchema,
@@ -322,7 +323,8 @@ export class MusedServer {
         if (
           signal.aborted &&
           error instanceof RpcProtocolError &&
-          error.data?.release === "unknown"
+          matchesInputError(params.action, error.data) &&
+          error.data.release === "unknown"
         ) {
           appendFileSync(
             join(this.paths.homeDir, "input-errors.log"),

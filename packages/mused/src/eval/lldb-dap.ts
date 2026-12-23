@@ -56,23 +56,82 @@ export async function resolveLldbDap(
   return waitWithAbort(cachedLldbDap, signal);
 }
 
-interface DapMessage {
-  type: "request" | "response" | "event";
-  seq: number;
-  request_seq?: number;
-  command?: string;
-  event?: string;
-  success?: boolean;
-  message?: string;
-  body?: Record<string, unknown>;
+type DapMessage =
+  | { type: "request"; command: string }
+  | { type: "event"; event: string; body?: Record<string, unknown> }
+  | {
+      type: "response";
+      request_seq: number;
+      command: string;
+      success: boolean;
+      message?: string;
+      body?: Record<string, unknown>;
+    };
+
+function isDapObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-export interface DapStackFrame {
+function isDapMessage(value: unknown): value is DapMessage {
+  if (!isDapObject(value)) return false;
+  const { type, seq, command, event, body, request_seq, success, message } = value;
+  // lldb-dap emits seq 0. Responses correlate through the client's request_seq.
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) return false;
+  if (type === "request") return typeof command === "string" && command.length > 0;
+  if (body !== undefined && !isDapObject(body)) return false;
+  if (type === "event") return typeof event === "string" && event.length > 0;
+  if (body && (success ? "error" in body : "result" in body)) return false;
+  return (
+    type === "response" &&
+    typeof command === "string" &&
+    command.length > 0 &&
+    typeof request_seq === "number" &&
+    Number.isSafeInteger(request_seq) &&
+    request_seq > 0 &&
+    typeof success === "boolean" &&
+    (message === undefined || typeof message === "string")
+  );
+}
+
+interface DapEntry {
   id: number;
   name?: string;
+}
+
+export interface DapStackFrame extends DapEntry {
   line?: number;
   moduleId?: string | number;
   source?: { name?: string; path?: string };
+}
+
+export function isDapEntry(value: unknown): value is DapEntry {
+  return (
+    !!value &&
+    typeof value === "object" &&
+    "id" in value &&
+    Number.isSafeInteger(value.id) &&
+    (!("name" in value) || typeof value.name === "string")
+  );
+}
+
+export function isDapStackFrame(value: unknown): value is DapStackFrame {
+  if (!isDapEntry(value)) return false;
+  if ("line" in value && !Number.isSafeInteger(value.line)) return false;
+  if (
+    "moduleId" in value &&
+    typeof value.moduleId !== "string" &&
+    !Number.isSafeInteger(value.moduleId)
+  )
+    return false;
+  if (!("source" in value)) return true;
+  const { source } = value;
+  return (
+    !!source &&
+    typeof source === "object" &&
+    !Array.isArray(source) &&
+    (!("path" in source) || typeof source.path === "string") &&
+    (!("name" in source) || typeof source.name === "string")
+  );
 }
 
 export class DapFailureError extends Error {
@@ -182,12 +241,18 @@ export class LldbDapClient {
       const raw = this.buffer.subarray(bodyStart, bodyEnd).toString("utf8");
       this.buffer = this.buffer.subarray(bodyEnd);
 
-      let msg: DapMessage;
+      let msg: unknown;
       try {
-        msg = JSON.parse(raw) as DapMessage;
+        msg = JSON.parse(raw);
       } catch {
         this.abortProtocol(
           new RpcProtocolError("PROTOCOL_MISMATCH", "Malformed DAP JSON from lldb-dap"),
+        );
+        return;
+      }
+      if (!isDapMessage(msg)) {
+        this.abortProtocol(
+          new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid DAP message from lldb-dap"),
         );
         return;
       }
@@ -205,21 +270,34 @@ export class LldbDapClient {
   }
 
   private handleMessage(msg: DapMessage): void {
-    if (msg.type === "response" && msg.request_seq !== undefined) {
+    if (msg.type === "response") {
       const entry = this.pending.get(msg.request_seq);
-      if (!entry) return;
+      if (!entry) return; // A cancelled request can still receive a response.
+      if (entry.command !== msg.command) {
+        this.abortProtocol(
+          new RpcProtocolError("PROTOCOL_MISMATCH", "Mismatched DAP response command"),
+        );
+        return;
+      }
       this.pending.delete(msg.request_seq);
       if (msg.success) {
         entry.resolve(msg.body ?? {});
       } else {
-        const errBody = msg.body?.error as { format?: string } | undefined;
-        const detail = msg.message || errBody?.format || `${entry.command} failed`;
+        const { error } = msg.body ?? {};
+        const format =
+          error &&
+          typeof error === "object" &&
+          "format" in error &&
+          typeof error.format === "string"
+            ? error.format
+            : undefined;
+        const detail = msg.message || format || `${entry.command} failed`;
         entry.reject(new DapFailureError(entry.command, detail));
       }
       return;
     }
 
-    if (msg.type === "event" && msg.event) {
+    if (msg.type === "event") {
       const body = msg.body ?? {};
       const waiters = this.eventWaiters.get(msg.event);
       if (waiters) {

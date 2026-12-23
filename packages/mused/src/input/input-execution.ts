@@ -114,7 +114,8 @@ export async function executeInput<T>(
       error instanceof RpcProtocolError
         ? error
         : new RpcProtocolError("INTERNAL", error instanceof Error ? error.message : String(error));
-    if (!submitted || (!progress && cause.data?.delivery === "not_sent")) {
+    const { delivery } = cause.data ?? {};
+    if (!submitted || (!progress && delivery === "not_sent")) {
       throw new RpcProtocolError(cause.code, cause.message, {
         ...cause.data,
         delivery: "not_sent",

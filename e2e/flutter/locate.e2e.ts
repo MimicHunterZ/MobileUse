@@ -1,4 +1,10 @@
-import { SdkMethod, validateCompleteTree } from "@mimichunterz/mobileuse-protocol";
+import {
+  checkSchema,
+  SdkMethod,
+  type SessionForegroundParams,
+  SessionForegroundParamsSchema,
+  validateCompleteTree,
+} from "@mimichunterz/mobileuse-protocol";
 import type { RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import { afterAll, expect, it } from "vitest";
 import { parseMuseJson } from "../shared/cli.ts";
@@ -127,7 +133,12 @@ it("isolates locate across SDK connections and distinguishes malformed parameter
     const resumed = await capture(rpc);
     let active = true;
     const stop = rpc.onEvent(({ method, params }) => {
-      if (method === SdkMethod.SESSION_FOREGROUND) active = params?.foreground === true;
+      if (
+        method === SdkMethod.SESSION_FOREGROUND &&
+        checkSchema<SessionForegroundParams>(SessionForegroundParamsSchema, params)
+      ) {
+        active = params.foreground;
+      }
     });
     try {
       shell("input", "keyevent", "KEYCODE_HOME");

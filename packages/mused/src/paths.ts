@@ -11,7 +11,8 @@ export interface MusePaths {
 }
 
 export function resolveMusePaths(overrideHome?: string): MusePaths {
-  const homeDir = overrideHome ?? process.env.MUSE_HOME ?? join(homedir(), ".mobileuse");
+  const { MUSE_HOME } = process.env;
+  const homeDir = overrideHome ?? MUSE_HOME ?? join(homedir(), ".mobileuse");
   return {
     homeDir,
     socketPath: join(homeDir, "mused.sock"),

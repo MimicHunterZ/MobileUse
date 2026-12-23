@@ -1,4 +1,4 @@
-import { CloneType, Kind, type TSchema, Type, TypeRegistry } from "@sinclair/typebox";
+import { CloneType, Kind, KindGuard, type TSchema, Type, TypeRegistry } from "@sinclair/typebox";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
 import {
   GestureBindingSchema,
@@ -10,13 +10,12 @@ import {
 function compile<T extends TSchema>(schema: T) {
   const copy = CloneType(schema);
   function replace(item: TSchema) {
-    if (item[Kind] === "This" && item.$ref === copy.$id) {
+    if (KindGuard.IsThis(item) && item.$ref === copy.$id) {
       Object.assign(item, Type.Unknown());
       return;
     }
     if (item !== copy && item.$id && checks.has(item.$id)) {
       item[Kind] = "MobileUse.Iterative";
-      item.check = checks.get(item.$id);
       return;
     }
     for (const child of Object.values(item)) {
@@ -28,7 +27,10 @@ function compile<T extends TSchema>(schema: T) {
 }
 
 const checks = new Map<string, (value: unknown) => boolean>();
-TypeRegistry.Set<TSchema>("MobileUse.Iterative", (schema, value) => schema.check(value));
+TypeRegistry.Set<TSchema>(
+  "MobileUse.Iterative",
+  (schema, value) => schema.$id !== undefined && (checks.get(schema.$id)?.(value) ?? false),
+);
 
 // Compile one level of each recursive schema, then validate every descendant with the same check.
 function register(schema: TSchema, children: (node: object) => unknown[]) {

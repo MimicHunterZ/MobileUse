@@ -160,13 +160,70 @@ export async function probeVmServiceWsUri(
   });
 }
 
+function isVmObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+// The VM callback has required fields even though the frontend can compile standalone snippets.
+type VmCompileParams = Required<Omit<CompileExpressionParams, "klass" | "method">> &
+  Pick<CompileExpressionParams, "klass" | "method">;
+
+function compileParams(value: unknown): VmCompileParams | undefined {
+  if (!isVmObject(value)) return;
+  const {
+    isolateId,
+    expression,
+    libraryUri,
+    definitions,
+    definitionTypes,
+    typeDefinitions,
+    typeBounds,
+    typeDefaults,
+    klass,
+    method,
+    isStatic,
+  } = value;
+  if (
+    typeof isolateId !== "string" ||
+    !isolateId ||
+    typeof expression !== "string" ||
+    !expression ||
+    typeof libraryUri !== "string" ||
+    !isStringList(definitions) ||
+    !isStringList(definitionTypes) ||
+    !isStringList(typeDefinitions) ||
+    !isStringList(typeBounds) ||
+    !isStringList(typeDefaults) ||
+    (klass != null && typeof klass !== "string") ||
+    (method != null && typeof method !== "string") ||
+    (isStatic != null && typeof isStatic !== "boolean")
+  )
+    return;
+  return {
+    expression,
+    libraryUri,
+    definitions,
+    definitionTypes,
+    typeDefinitions,
+    typeBounds,
+    typeDefaults,
+    ...(klass != null && { klass }),
+    ...(method != null && { method }),
+    isStatic: isStatic ?? false,
+  };
+}
+
 export class VmServiceClient {
   private ws: WebSocket | null = null;
   private nextId = 1;
   private readonly disconnected = new AbortController();
   private readonly incoming = new Set<Promise<void>>();
   public readonly closedSignal: AbortSignal = this.disconnected.signal;
-  private compileHandler: ((params: CompileExpressionParams) => Promise<string>) | null = null;
+  private compileHandler: ((params: VmCompileParams) => Promise<string>) | null = null;
   private readonly streamListeners = new Map<
     string,
     Set<(event: Record<string, unknown>) => void>
@@ -179,7 +236,7 @@ export class VmServiceClient {
   constructor(private readonly wsUrl: string) {}
 
   public async registerCompileExpression(
-    handler: (params: CompileExpressionParams) => Promise<string>,
+    handler: (params: VmCompileParams) => Promise<string>,
     signal: AbortSignal,
   ): Promise<void> {
     this.compileHandler = handler;
@@ -322,17 +379,28 @@ export class VmServiceClient {
     });
   }
 
-  private handleMessage(data: unknown): void {
-    const text =
-      typeof data === "string" ? data : Buffer.from(data as ArrayBuffer).toString("utf8");
-    let msg: Record<string, unknown>;
+  private handleMessage(text: unknown): void {
+    if (typeof text !== "string") return;
+    let msg: unknown;
     try {
-      msg = JSON.parse(text) as Record<string, unknown>;
+      msg = JSON.parse(text);
     } catch {
       return;
     }
-    if (typeof msg.method === "string" && msg.id !== undefined) {
-      const task = this.handleIncoming(msg);
+    if (!isVmObject(msg)) return;
+    const { jsonrpc, id, method, params, error, result } = msg;
+    if (jsonrpc !== "2.0") return;
+    if (typeof method === "string") {
+      if ("result" in msg || "error" in msg) return;
+      if (id === undefined) {
+        if (method !== "streamNotify" || !isVmObject(params)) return;
+        const { streamId, event } = params;
+        if (typeof streamId !== "string" || !isVmObject(event)) return;
+        for (const listener of this.streamListeners.get(streamId) ?? []) listener(event);
+        return;
+      }
+      if (typeof id !== "string" && !(typeof id === "number" && Number.isSafeInteger(id))) return;
+      const task = this.handleIncoming(id, method, params);
       this.incoming.add(task);
       void task.then(
         () => this.incoming.delete(task),
@@ -340,33 +408,23 @@ export class VmServiceClient {
       );
       return;
     }
-    if (msg.method === "streamNotify" && msg.id === undefined) {
-      const params = msg.params as
-        | { streamId?: unknown; event?: Record<string, unknown> }
-        | undefined;
-      if (typeof params?.streamId === "string" && params.event) {
-        const listeners = this.streamListeners.get(params.streamId);
-        if (listeners) {
-          for (const listener of listeners) {
-            listener(params.event);
-          }
-        }
-      }
-      return;
-    }
-    if (msg.id !== undefined) {
-      const id = String(msg.id);
-      const entry = this.pending.get(id);
-      if (!entry) return;
-      this.pending.delete(id);
-      entry.cleanup();
-      const err = msg.error as { code?: number; message?: string; data?: unknown } | undefined;
-      if (err) {
-        entry.reject(new VmRpcError(err.code ?? -1, err.message ?? "VM Service error", err.data));
-      } else {
-        entry.resolve(msg.result);
-      }
-    }
+    // Only a valid response can consume a pending request. A malformed frame may precede it.
+    if (typeof id !== "string" || method !== undefined) return;
+    const entry = this.pending.get(id);
+    if (!entry) return;
+    let failure: VmRpcError | undefined;
+    if ("error" in msg) {
+      if ("result" in msg || !isVmObject(error)) return;
+      const { code, message, data } = error;
+      if (typeof code !== "number" || !Number.isSafeInteger(code) || typeof message !== "string")
+        return;
+      failure = new VmRpcError(code, message, data);
+    } else if (!isVmObject(result)) return;
+
+    this.pending.delete(id);
+    entry.cleanup();
+    if (failure) entry.reject(failure);
+    else entry.resolve(result);
   }
 
   private sendJson(payload: Record<string, unknown>): void {
@@ -375,23 +433,34 @@ export class VmServiceClient {
     ws.send(JSON.stringify(payload));
   }
 
-  private async handleIncoming(msg: Record<string, unknown>): Promise<void> {
+  private async handleIncoming(
+    id: string | number,
+    method: string,
+    params: unknown,
+  ): Promise<void> {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    if (msg.method === "compileExpression" && this.compileHandler) {
-      try {
-        const kernelBytes = await this.compileHandler(
-          (msg.params ?? {}) as CompileExpressionParams,
-        );
+    if (method === "compileExpression" && this.compileHandler) {
+      const request = compileParams(params);
+      if (!request) {
         this.sendJson({
           jsonrpc: "2.0",
-          id: msg.id,
+          id,
+          error: { code: -32602, message: "Invalid compileExpression params" },
+        });
+        return;
+      }
+      try {
+        const kernelBytes = await this.compileHandler(request);
+        this.sendJson({
+          jsonrpc: "2.0",
+          id,
           result: { type: "Success", kernelBytes },
         });
       } catch (err) {
         const details = err instanceof Error ? err.message : String(err);
         this.sendJson({
           jsonrpc: "2.0",
-          id: msg.id,
+          id,
           error: {
             code: 113,
             message: "Expression compilation error",
@@ -403,8 +472,8 @@ export class VmServiceClient {
     }
     this.sendJson({
       jsonrpc: "2.0",
-      id: msg.id,
-      error: { code: -32601, message: `Method not found: ${String(msg.method)}` },
+      id,
+      error: { code: -32601, message: `Method not found: ${method}` },
     });
   }
 }
@@ -418,16 +487,9 @@ export async function subscribeServiceRegistrations(
   signal: AbortSignal,
 ): Promise<ServiceRegistrations> {
   const registered = new Map<string, Set<string>>();
-  const unsubscribe = client.onStreamNotify("Service", (event) => {
-    const kind = typeof event.kind === "string" ? event.kind : "";
-    const service = typeof event.service === "string" ? event.service : "";
-    if (!service) return;
-    const key =
-      typeof event.method === "string"
-        ? event.method
-        : typeof event.alias === "string"
-          ? event.alias
-          : "";
+  const unsubscribe = client.onStreamNotify("Service", ({ kind, service, method, alias }) => {
+    if (typeof service !== "string" || !service) return;
+    const key = typeof method === "string" ? method : typeof alias === "string" ? alias : "";
     if (kind === "ServiceRegistered") {
       let providers = registered.get(service);
       if (!providers) {

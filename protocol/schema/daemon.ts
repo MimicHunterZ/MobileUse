@@ -1,4 +1,5 @@
 import {
+  KindGuard,
   OptionalKind,
   type Static,
   type TNever,
@@ -465,7 +466,8 @@ const position = {
   index: Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
 };
 function flatFields(schema: TSchema) {
-  const { id: _id, children: _children, ...fields } = schema.properties as Record<string, TSchema>;
+  if (!KindGuard.IsObject(schema)) throw new Error(`Expected object schema for ${schema.$id}`);
+  const { id: _id, children: _children, ...fields } = schema.properties;
   return fields;
 }
 const nodeFields = flatFields(RawNodeSchema);
@@ -490,7 +492,7 @@ const changedRow = Type.Partial(
   }),
   { minProperties: 1, ...strict },
 );
-type DiffFields = TUnsafe<Record<string, JsonValue>>;
+type DiffFields = TUnsafe<Record<string, JsonValue> & Static<typeof changedRow>>;
 const diff = { kind: Type.Literal("diff"), ...observation, baseSnapshotId: snapshotId };
 export const InputUiSchema = Type.Union([
   Type.Object({ ...diff, text: Type.String({ minLength: 1 }) }, strict),

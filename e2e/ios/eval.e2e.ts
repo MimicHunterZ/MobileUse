@@ -104,8 +104,12 @@ async function attachExternalDebugger(pid: number) {
     initialized.then(() => send("configurationDone", {})),
     stopped,
   ]);
-  const threadsBody = await send("threads", {});
-  const firstThreadId = (threadsBody.threads as Array<{ id: number }> | undefined)?.[0]?.id ?? 1;
+  const { threads } = await send("threads", {});
+  const first: unknown = Array.isArray(threads) ? threads[0] : undefined;
+  const firstThreadId =
+    first && typeof first === "object" && "id" in first && typeof first.id === "number"
+      ? first.id
+      : 1;
   await send("continue", { threadId: firstThreadId });
 
   return async () => {

@@ -183,11 +183,15 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
     );
   }
   const device = "device" in params ? params.device : undefined;
-  if (device !== undefined && "deviceId" in value && value.deviceId !== device) return false;
   if (method === DaemonMethod.INPUT) {
-    return inputResult.Check(value) && matchesReceipt(params as InputParams, value);
+    return (
+      inputResult.Check(value) &&
+      (device === undefined || value.deviceId === device) &&
+      matchesReceipt(params as InputParams, value)
+    );
   }
   if (!Value.Check(daemonContracts[method].result, value)) return false;
+  if (device !== undefined && "deviceId" in value && value.deviceId !== device) return false;
   switch (method) {
     case DaemonMethod.CLI_HELLO:
       return "protocol" in params && "protocol" in value && value.protocol === params.protocol;

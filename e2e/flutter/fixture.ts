@@ -8,11 +8,13 @@ import { afterEach, beforeAll, expect, it } from "vitest";
 import { parse } from "yaml";
 import { createMuse } from "../shared/cli.ts";
 import { flatten, requireNode } from "../shared/nodes.ts";
+import { runEnv, selectedDevice } from "../shared/run.ts";
 import { loadScenarios } from "../shared/scenarios.ts";
-import { app, device, install, ios, shell, simctl, via } from "./build.ts";
+import { app, install, ios, shell, simctl, via } from "./build.ts";
 import { captureFlutterTree } from "./wait.ts";
 
-export { api, app, device, ios, linkage, output, pm, via } from "./build.ts";
+export { api, app, ios, linkage, output, pm, via } from "./build.ts";
+export const device = selectedDevice();
 export let muse: ReturnType<typeof createMuse>;
 export const target = ["--app", app];
 let pid: number;
@@ -43,7 +45,7 @@ export function testScene(id: string, check: (scene: Scenario) => Promise<void>)
 }
 
 export function runScenes(suite: "catalog" | "input") {
-  const requested = process.env.MUSE_E2E_CASE;
+  const requested = runEnv.MUSE_E2E_CASE;
   const selected = catalog.filter((scene) => {
     if (suite === "input") return !scene.report || checks.has(scene.id);
     return scene.report && (!requested || requested === scene.id);

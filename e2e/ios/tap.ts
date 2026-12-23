@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createMuse, type Muse } from "../shared/cli.ts";
+import { runEnv } from "../shared/run.ts";
 import { pair } from "./dual.ts";
 import {
   checkedDiff,
@@ -312,7 +313,7 @@ export async function tap(command: string[], helper: string) {
       active.set(device, lock);
       return prepare(muse, device, lock);
     }
-    const devices = process.env.MUSE_E2E_SECOND_DEVICE ? pair() : [primaryDevice];
+    const devices = runEnv.MUSE_E2E_SECOND_DEVICE ? pair() : [primaryDevice];
     const hosts: Host[] = [];
     for (const id of devices) hosts.push(await host(id));
     const [first, second] = hosts;

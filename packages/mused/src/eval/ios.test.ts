@@ -248,6 +248,16 @@ interface FakeDapConfig {
     | "slow"
     | "terminated_on_attach"
     | "exit_on_attach"
+    | "invalid_thread"
+    | "invalid_frame"
+    | "null_message"
+    | "invalid_event"
+    | "mismatched_command"
+    | "missing_threads"
+    | "invalid_frames"
+    | "conflicting_response"
+    | "false_failure"
+    | "invalid_evaluate_response"
     | "malformed_header"
     | "slow_read_memory";
 }
@@ -265,7 +275,7 @@ const logPath = ${JSON.stringify(logPath)};
 const workerThreadName = ${JSON.stringify(workerThreadName)};
 const { mode } = JSON.parse(readFileSync(configPath, "utf8"));
 let buf = Buffer.alloc(0);
-let seq = 1;
+let seq = 0;
 const memoryPayload = Buffer.from(
   mode === "err"
     ? "CustomError(reason: \\"校验失败\\")"
@@ -278,7 +288,7 @@ function record(entry) {
 }
 
 function send(msg) {
-  const raw = JSON.stringify({ seq: seq++, ...msg });
+  const raw = JSON.stringify(msg === null ? null : { seq: seq++, ...msg });
   const packet = Buffer.from(\`Content-Length: \${Buffer.byteLength(raw, "utf8")}\\r\\n\\r\\n\${raw}\`, "utf8");
   // Split across two writes to verify byte-framed Content-Length reassembly.
   const mid = Math.max(1, Math.floor(packet.length / 2));
@@ -311,6 +321,11 @@ async function handle(req) {
       send({ type: "response", request_seq: req.seq, command: req.command, success: true, body: {} });
       return;
     case "attach":
+      if (mode === "null_message") send(null);
+      if (mode === "invalid_event") send({ type: "event", event: 123 });
+      if (mode === "mismatched_command") {
+        send({ type: "response", request_seq: req.seq, command: "threads", success: true });
+      }
       if (mode === "busy") {
         send({
           type: "response",
@@ -353,9 +368,9 @@ async function handle(req) {
         command: req.command,
         success: true,
         body: {
-          threads: [
+          threads: mode === "missing_threads" ? undefined : [
             { id: 7, name: "com.apple.uikit.eventfetch-thread" },
-            { id: 2, name: "com.apple.main-thread" },
+            { id: mode === "invalid_thread" ? "2" : 2, name: "com.apple.main-thread" },
             { id: 9, name: workerThreadName },
           ],
         },
@@ -368,7 +383,7 @@ async function handle(req) {
         command: req.command,
         success: true,
         body: {
-          stackFrames:
+          stackFrames: mode === "invalid_frames" ? {} :
             req.arguments.threadId === 9
               ? [
                   { id: 90, name: "mach_msg2_trap", line: 0 },
@@ -394,7 +409,7 @@ async function handle(req) {
                     source: { path: "/Pods/mobileuse_flutter/MobileUseSources/MobileUse.swift" },
                   },
                   {
-                    id: 13,
+                    id: mode === "invalid_frame" ? null : 13,
                     name: "static Demo.$main()",
                     line: 14,
                     source: { path: "/app/Sources/Host/Demo.swift" },
@@ -404,6 +419,20 @@ async function handle(req) {
       });
       return;
     case "evaluate":
+      if (["invalid_evaluate_response", "conflicting_response", "false_failure"].includes(mode)) {
+        send({
+          type: "response",
+          request_seq: req.seq,
+          command: req.command,
+          success: mode === "invalid_evaluate_response" ? "false" : mode !== "false_failure",
+          message: mode === "false_failure" ? "error: <EXPR>:8:5: cannot find 'bad' in scope" : undefined,
+          body: {
+            result: "OK:4398046511104:1",
+            error: mode === "conflicting_response" ? { id: 1, format: "error" } : undefined,
+          },
+        });
+        return;
+      }
       if (mode === "compile_error" || mode === "compile_error_slow_disconnect") {
         send({
           type: "response",
@@ -555,10 +584,11 @@ function setupIosHarness(options?: {
   let resolveCount = 0;
 
   sdkRpc.onEvent((ev) => {
-    if (ev.method === SdkMethod.PING && ev.params && typeof ev.params.ts === "number") {
+    const { ts } = ev.params ?? {};
+    if (ev.method === SdkMethod.PING && typeof ts === "number") {
       // Simulate process frozen while attached if freezePings is enabled.
       if (!state.freezePings) {
-        sdkRpc.sendEvent(SdkMethod.PONG, { ts: ev.params.ts });
+        sdkRpc.sendEvent(SdkMethod.PONG, { ts });
       }
     }
   });
@@ -694,19 +724,16 @@ describe("executeEval on iOS via lldb-dap", () => {
 
     const mainLog = dap.readLog();
     // Must pick com.apple.main-thread (id 2) even when another thread appears first in threads[].
-    expect(mainLog.find((entry) => entry.command === "stackTrace")?.arguments.threadId).toBe(2);
+    expect(mainLog.find((entry) => entry.command === "stackTrace")?.arguments).toMatchObject({
+      threadId: 2,
+    });
     const evalCmd = mainLog.find((entry) => entry.command === "evaluate");
     // Must skip line 0 thunk (11) and MobileUseSources SDK frame (12), selecting Demo.swift (13).
-    expect(evalCmd?.arguments.frameId).toBe(13);
-    expect(evalCmd?.arguments.context).toBe("watch");
-    expect(
-      mainLog.some(
-        (entry) =>
-          entry.command === "disconnect" &&
-          entry.arguments.terminateDebuggee === false &&
-          entry.arguments.suspendDebuggee === false,
-      ),
-    ).toBe(true);
+    expect(evalCmd?.arguments).toMatchObject({ frameId: 13, context: "watch" });
+    expect(mainLog.find((entry) => entry.command === "disconnect")?.arguments).toMatchObject({
+      terminateDebuggee: false,
+      suspendDebuggee: false,
+    });
 
     // Verify worker thread frame selection (id 91).
     dap.clearLog();
@@ -730,7 +757,9 @@ describe("executeEval on iOS via lldb-dap", () => {
       thread: "worker",
       value: { greeting: "你好", worker: true },
     });
-    expect(dap.readLog().find((e) => e.command === "evaluate")?.arguments.frameId).toBe(91);
+    expect(dap.readLog().find((e) => e.command === "evaluate")?.arguments).toMatchObject({
+      frameId: 91,
+    });
 
     // Verify heartbeat was restored after detach and connection stays healthy when answering pings.
     await sleep(200);
@@ -799,7 +828,7 @@ describe("executeEval on iOS via lldb-dap", () => {
     expect(dap.readLog()).toEqual([]);
   });
 
-  it("fails immediately with DISCONNECTED when lldb-dap emits terminated or exits during attach", async () => {
+  it("stops before evaluation on debugger disconnect or malformed DAP replies", async () => {
     const harness = setupIosHarness();
     const dap = createDapAdapterScript(harness.dir);
     onTestFinished(() => harness.cleanup());
@@ -830,6 +859,38 @@ describe("executeEval on iOS via lldb-dap", () => {
         data: { execution: "not_started" },
       });
       expect(Date.now() - startedAt).toBeLessThan(2000);
+    }
+
+    for (const mode of [
+      "null_message",
+      "invalid_event",
+      "mismatched_command",
+      "missing_threads",
+      "invalid_frames",
+      "invalid_thread",
+      "invalid_frame",
+    ] as const) {
+      dap.clearLog();
+      dap.setMode(mode);
+      await expect(run()).rejects.toMatchObject({
+        code: "PROTOCOL_MISMATCH",
+        data: { execution: "not_started" },
+      });
+      expect(dap.readLog().some((entry) => entry.command === "evaluate")).toBe(false);
+    }
+
+    for (const mode of [
+      "invalid_evaluate_response",
+      "conflicting_response",
+      "false_failure",
+    ] as const) {
+      dap.clearLog();
+      dap.setMode(mode);
+      await expect(run()).rejects.toMatchObject({
+        code: "PROTOCOL_MISMATCH",
+        data: { execution: "unknown" },
+      });
+      expect(dap.readLog().some((entry) => entry.command === "readMemory")).toBe(false);
     }
 
     dap.clearLog();

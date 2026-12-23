@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { NodeState } from "@mimichunterz/mobileuse-protocol";
 import { test } from "vitest";
 import { node, one, ref, refreshed, run, walk } from "./fixture.ts";
 
@@ -6,10 +7,10 @@ test("UIKit actions, states, accessibility and lazy rows", () =>
   run("Demo", ["-scenario", "controls"], ({ capture, query, expand, tree }) => {
     const { yaml, full, view, tag, scale, nodes } = capture(true);
     assert(!(JSON.stringify(full) + yaml).includes("HiddenPhrase"));
-    function check(name: string, actions: string[], states: Record<string, boolean> = {}) {
+    function check(name: string, actions: string[], states: Partial<NodeState> = {}) {
       const item = tag(name);
       assert.deepEqual(item.actions, actions);
-      for (const [key, value] of Object.entries(states)) assert.equal(item.state[key], value);
+      assert.partialDeepStrictEqual(item.state, states);
       if (["passive", "wrapper"].includes(name)) return;
       const row = one(yaml.split("\n").filter((line) => line.includes(` ${ref(item)} [`)));
       const flags = row.slice(row.indexOf("[") + 1, row.indexOf("]")).split(", ");

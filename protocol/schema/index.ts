@@ -1,4 +1,4 @@
-import type { TSchema } from "@sinclair/typebox";
+import { KindGuard, type TSchema } from "@sinclair/typebox";
 import {
   ErrorCodeSchema,
   PlatformSchema,
@@ -101,6 +101,8 @@ const flutterEvalSchemas = Object.values(FLUTTER_EVAL_OPERATIONS).flatMap(({ par
   params,
   result,
 ]);
+
+if (!KindGuard.IsUnion(GestureTreeSchema)) throw new Error("Expected GestureTree to be a union");
 
 /**
  * Ordered list of all protocol schemas exported to codegen.

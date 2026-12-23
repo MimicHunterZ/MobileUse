@@ -51,7 +51,20 @@ function outputFormat(args: string[]) {
 
 type AndroidTarget = { device: string; app: string };
 
-function scopeAdb(env: NodeJS.ProcessEnv, home: string, target?: AndroidTarget) {
+const targetKeys = ["MUSE_DEVICE", "MUSE_APP", "MUSE_LOCK"] as const;
+type MuseEnvironment = { MUSE_HOME: string } & Partial<
+  Record<
+    | (typeof targetKeys)[number]
+    | "PATH"
+    | "TMPDIR"
+    | "FLUTTER_ROOT"
+    | "MUSE_FLUTTER_ROOT"
+    | "FVM_CACHE_PATH",
+    string
+  >
+>;
+
+function scopeAdb(env: MuseEnvironment, home: string, target?: AndroidTarget) {
   const which = spawnSync("which", ["adb"], { encoding: "utf8" });
   if (which.status === 1 && !target) return;
   assert(which.status === 0, "adb is required for Android tests");
@@ -80,8 +93,8 @@ export function createMuse({
   assert(executable, "Missing muse executable");
   // Keep the daemon's Unix socket path short even when the checkout is deeply nested.
   const home = mkdtempSync("/tmp/muse-e2e-");
-  const env: NodeJS.ProcessEnv = { ...process.env, MUSE_HOME: home };
-  for (const key of ["MUSE_DEVICE", "MUSE_APP", "MUSE_LOCK"]) delete env[key];
+  const env: MuseEnvironment = { ...process.env, MUSE_HOME: home };
+  for (const key of targetKeys) delete env[key];
 
   try {
     scopeAdb(env, home, android);

@@ -65,7 +65,8 @@ test("page roots, window order and presentation", () =>
     const restored = snapshot().page("OtherPage");
     assert.equal(restored.testId, "other");
     assert.equal(ref(restored), ref(old));
-    if (process.env.MUSE_IOS_MULTISCENE === "1") {
+    const { MUSE_IOS_MULTISCENE } = process.env;
+    if (MUSE_IOS_MULTISCENE === "1") {
       await advance(2500);
       assert.equal(error(2), "AMBIGUOUS");
     }

@@ -4,12 +4,13 @@ import { symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "vitest";
 import { createMuse } from "../shared/cli.ts";
+import { runEnv } from "../shared/run.ts";
 import { closeApps, concurrent, pair } from "./dual.ts";
 import { type Item, type Json, one, ref, refreshed, saved, walk } from "./fixture.ts";
 import { build, launch, output, sim, waitApp } from "./host.ts";
 
 function product(host: string) {
-  const folder = process.env.MUSE_IOS_APPS;
+  const { MUSE_IOS_APPS: folder } = process.env;
   if (!folder) return build(host);
   const app = join(folder, `${host}.app`);
   return {
@@ -47,7 +48,7 @@ function connection(pid: number) {
 }
 test("device discovery, queue and snapshot isolation across iOS and Android", async () => {
   const [first, second] = pair(),
-    android = process.env.MUSE_E2E_ANDROID_DEVICE;
+    android = runEnv.MUSE_E2E_ANDROID_DEVICE;
   assert(android);
   const { app, bundle } = product("UIKit"),
     replacement = product("SwiftUI");

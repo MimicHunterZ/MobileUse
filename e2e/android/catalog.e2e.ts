@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, expect, it } from "vitest";
 import { parse } from "yaml";
 import { type ReviewSample, writeReview } from "../review.ts";
+import { runEnv } from "../shared/run.ts";
 import { loadScenarios } from "../shared/scenarios.ts";
 import {
   adb,
@@ -68,10 +69,10 @@ const markers: Record<string, string[]> = {
 };
 const catalog = loadScenarios("android", "android").filter((item) => item.report);
 expect(catalog.map((item) => item.id).sort()).toEqual(Object.keys(markers).sort());
-const selected = process.env.MUSE_E2E_CASE;
+const selected = runEnv.MUSE_E2E_CASE;
 const cases = catalog.filter((item) => !selected || item.id === selected);
 if (!cases.length) throw new Error(`Unknown Android scene: ${selected}`);
-const output = process.env.MUSE_E2E_REVIEW;
+const output = runEnv.MUSE_E2E_REVIEW;
 const captured: { id: string; states: (ReviewSample & { label: string; expected: string })[] }[] =
   [];
 it.each(cases)("$id", async (item) => {

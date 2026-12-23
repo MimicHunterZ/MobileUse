@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import type { NodeState } from "@mimichunterz/mobileuse-protocol";
 import { parse } from "yaml";
 import { createMuse, type Muse } from "../shared/cli.ts";
 import { runDirectory } from "../shared/run.ts";
@@ -18,7 +19,7 @@ export interface Item {
   value: string;
   hint: string;
   actions: string[];
-  state: Record<string, boolean>;
+  state: NodeState;
   bounds: Rect;
   origin: string;
   source: string;

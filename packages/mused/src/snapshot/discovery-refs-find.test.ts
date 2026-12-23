@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { duplexPair } from "node:stream";
 import {
+  checkSchema,
   DaemonMethod,
   type JsonValue,
   MAX_FRAME_BYTES,
@@ -26,7 +27,11 @@ import {
   SdkMethod,
   SdkModule,
   type SessionHelloParams,
+  type UiGetTreeParams,
+  UiGetTreeParamsSchema,
   type UiGetTreeResult,
+  type UiLocateParams,
+  UiLocateParamsSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import {
   FrameTooLargeError,
@@ -828,13 +833,19 @@ async function startFakeSdk(
       if (req.method === backgroundOn)
         rpc.sendEvent(SdkMethod.SESSION_FOREGROUND, { foreground: false });
       if (req.method === SdkMethod.UI_LOCATE) {
-        if (req.params?.localId !== 2 || "generation" in req.params)
+        if (
+          !checkSchema<UiLocateParams>(UiLocateParamsSchema, req.params) ||
+          req.params.localId !== 2
+        )
           throw new RpcProtocolError("STALE_REF", "Unexpected session id");
         return { kind: "xml", resolution: "live", resource: "test:layout/demo" };
       }
       if (req.method === SdkMethod.UI_GET_TREE) {
         captures++;
-        queries.push(req.params?.targetIds ?? req.params?.afterInput ?? null);
+        const params = req.params ?? {};
+        if (!checkSchema<UiGetTreeParams>(UiGetTreeParamsSchema, params))
+          throw new RpcProtocolError("INVALID_ARGS", "Unexpected tree parameters");
+        queries.push(params.targetIds ?? params.afterInput ?? null);
         if (visible instanceof RpcProtocolError) throw visible;
         if (visible) return visible as unknown as JsonValue;
         return {

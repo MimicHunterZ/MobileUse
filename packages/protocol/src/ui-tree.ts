@@ -1,4 +1,4 @@
-import type { TSchema } from "@sinclair/typebox";
+import { KindGuard, type TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import {
   NodeMetadataSchema,
@@ -44,7 +44,12 @@ function describeError(prefix: string, schema: TSchema, value: unknown): string 
 function describeVariant(path: string, schema: TSchema, value: unknown, key: string): string {
   if (!value || typeof value !== "object") return `${path}: expected object`;
   const tag = Reflect.get(value, key);
-  const variant = schema.anyOf.find((member: TSchema) => Value.Check(member.properties[key], tag));
+  if (!KindGuard.IsUnion(schema)) return `${path}: expected union`;
+  const variant = schema.anyOf.find((member) => {
+    if (!KindGuard.IsObject(member)) return false;
+    const discriminator = member.properties[key];
+    return discriminator !== undefined && Value.Check(discriminator, tag);
+  });
   return variant ? describeError(path, variant, value) : `${path}.${key}: invalid discriminator`;
 }
 

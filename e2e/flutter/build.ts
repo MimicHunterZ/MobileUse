@@ -3,12 +3,11 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { ROOT } from "../shared/cli.ts";
-import { oncePerRun } from "../shared/run.ts";
-export const ios = process.env.MUSE_E2E_PLATFORM === "ios";
+import { oncePerRun, runEnv, selectedDevice } from "../shared/run.ts";
+export const ios = runEnv.MUSE_E2E_PLATFORM === "ios";
 export const via = ios ? "indigo" : "adb";
-export const device = process.env.MUSE_E2E_DEVICE as string;
-export const pm = process.env.MUSE_IOS_FLUTTER_PM ?? "spm";
-export const linkage = process.env.MUSE_IOS_COCOAPODS_LINKAGE ?? "dynamic";
+export const { MUSE_IOS_FLUTTER_PM: pm = "spm", MUSE_IOS_COCOAPODS_LINKAGE: linkage = "dynamic" } =
+  process.env;
 const pods = pm === "cocoapods";
 export const app = ios
   ? `dev.mobileuse.iosSnapshotDemo${pods ? "Cocoapods" : ""}`
@@ -22,7 +21,7 @@ const binary = ios
   : join(projectDir, "build/app/outputs/flutter-apk/app-debug.apk");
 export const output = (cmd: string, ...args: string[]) =>
   execFileSync(cmd, args, { encoding: "utf8", maxBuffer: Infinity }).trim();
-export const shell = (...args: string[]) => output("adb", "-s", device, "shell", ...args);
+export const shell = (...args: string[]) => output("adb", "-s", selectedDevice(), "shell", ...args);
 export const api = () => Number(shell("getprop", "ro.build.version.sdk"));
 export const simctl = (...args: string[]) => output("xcrun", "simctl", ...args);
 function checkPods() {
@@ -47,7 +46,8 @@ function checkPods() {
 
 export function build() {
   oncePerRun("flutter-built", () => {
-    if (!(ios && process.env.MUSE_SKIP_FLUTTER_IOS_BUILD === "1" && existsSync(binary)))
+    const { MUSE_SKIP_FLUTTER_IOS_BUILD } = process.env;
+    if (!(ios && MUSE_SKIP_FLUTTER_IOS_BUILD === "1" && existsSync(binary)))
       execFileSync("bash", [join(ROOT, "demos/flutter", ios ? "build-ios.sh" : "build.sh")], {
         stdio: "inherit",
       });
@@ -57,6 +57,7 @@ export function build() {
 
 export function install() {
   oncePerRun("flutter-installed", () => {
+    const device = selectedDevice();
     build();
     if (ios) simctl("install", device, binary);
     else output("adb", "-s", device, "install", "-r", binary);

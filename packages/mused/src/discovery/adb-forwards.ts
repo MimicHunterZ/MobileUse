@@ -48,16 +48,22 @@ function isProcessDead(pid: unknown): pid is number {
 
 function abandoned(value: unknown): value is Omit<UnixLease, "id"> | Omit<TcpLease, "id"> {
   if (!value || typeof value !== "object") return false;
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.deviceId !== "string" || !/^\S+$/.test(raw.deviceId)) return false;
-  if (!isProcessDead(raw.pid)) return false;
-  if (raw.kind === "tcp") {
-    return isValidPort(raw.localPort) && isValidPort(raw.remotePort);
+  if (!("deviceId" in value) || typeof value.deviceId !== "string" || !/^\S+$/.test(value.deviceId))
+    return false;
+  if (!("pid" in value) || !isProcessDead(value.pid) || !("kind" in value)) return false;
+  if (value.kind === "tcp") {
+    return (
+      "localPort" in value &&
+      isValidPort(value.localPort) &&
+      "remotePort" in value &&
+      isValidPort(value.remotePort)
+    );
   }
   return (
-    raw.kind === "unix" &&
-    typeof raw.socketName === "string" &&
-    /^mobileuse_\d+$/.test(raw.socketName)
+    value.kind === "unix" &&
+    "socketName" in value &&
+    typeof value.socketName === "string" &&
+    /^mobileuse_\d+$/.test(value.socketName)
   );
 }
 

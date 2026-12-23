@@ -19,7 +19,7 @@ export const locateDirectory = () => join(runDirectory(), "xml-locate");
 export const apk = (kind: string) => join(locateDirectory(), `${kind}.apk`);
 
 export function locateToolchain() {
-  const gradle = process.env.MUSE_E2E_GRADLE_9;
+  const { MUSE_E2E_GRADLE_9: gradle } = process.env;
   return gradle ? { gradle, agp: "9.4.0" } : { gradle: join(sdk, "gradlew"), agp: "8.11.1" };
 }
 

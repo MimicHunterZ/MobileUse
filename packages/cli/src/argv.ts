@@ -101,7 +101,7 @@ export function parseArgv(argv: readonly string[], positionals: string[]): Parse
 
 export function commandArgs(
   args: ParsedArgs,
-  env: Record<string, string | undefined>,
+  env: Partial<Record<"MUSE_DEVICE" | "MUSE_APP" | "MUSE_LOCK", string | undefined>>,
 ): CommandArgs {
   const { flags } = args;
   const device = getStringFlag(flags, "device") ?? env.MUSE_DEVICE;

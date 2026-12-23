@@ -8,9 +8,8 @@ import { adb, device, startActivity } from "./device.ts";
 
 export { adb, device, flatten, requireNode, sleep } from "./device.ts";
 
-const APK =
-  process.env.MUSE_E2E_APK ??
-  join(ROOT, "demos/android/build/outputs/apk/debug/demo-app-debug.apk");
+const { MUSE_E2E_APK } = process.env;
+const APK = MUSE_E2E_APK ?? join(ROOT, "demos/android/build/outputs/apk/debug/demo-app-debug.apk");
 export const APP_ID = "io.github.mimichunterz.mobileuse.demo";
 export function tapNode(node: RawNode): void {
   const x = Math.round(node.bounds.x + node.bounds.width / 2);
@@ -58,7 +57,7 @@ export function openScene(id: string) {
 }
 export function installDemo() {
   oncePerRun("android-installed", () => {
-    if (!process.env.MUSE_E2E_APK)
+    if (!MUSE_E2E_APK)
       execFileSync("./gradlew", [":demo-app:assembleDebug"], {
         cwd: join(ROOT, "sdk/android"),
         stdio: "inherit",

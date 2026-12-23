@@ -5,7 +5,7 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
 function kotlinHomes(): string[] {
-  const { KOTLIN_HOME, PATH } = process.env;
+  const { KOTLIN_HOME, PATH, ProgramFiles } = process.env;
   if (KOTLIN_HOME) return [KOTLIN_HOME];
   const homes: string[] = [];
   for (const dir of PATH?.split(delimiter) ?? []) {
@@ -19,18 +19,19 @@ function kotlinHomes(): string[] {
     process.platform === "darwin"
       ? "/Applications/Android Studio.app/Contents"
       : process.platform === "win32"
-        ? join(process.env.ProgramFiles ?? "C:\\Program Files", "Android", "Android Studio")
+        ? join(ProgramFiles ?? "C:\\Program Files", "Android", "Android Studio")
         : "/opt/android-studio";
   homes.push(join(studio, "plugins", "Kotlin", "kotlinc"));
   return homes;
 }
 
 function sdkHome() {
-  const sdk = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+  const { ANDROID_HOME, ANDROID_SDK_ROOT, LOCALAPPDATA } = process.env;
+  const sdk = ANDROID_HOME || ANDROID_SDK_ROOT;
   if (sdk) return sdk;
   if (process.platform === "darwin") return join(homedir(), "Library", "Android", "sdk");
   if (process.platform === "win32")
-    return join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Android", "Sdk");
+    return join(LOCALAPPDATA ?? join(homedir(), "AppData", "Local"), "Android", "Sdk");
   return join(homedir(), "Android", "Sdk");
 }
 
