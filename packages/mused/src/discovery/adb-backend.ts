@@ -3,18 +3,27 @@ import { extname } from "node:path";
 import { promisify } from "node:util";
 import { AdbInput } from "../input/adb-input.ts";
 import type { InputBackend } from "../input/input-backend.ts";
-import { AdbForwards, type TcpForwardHandle } from "./adb-forwards.ts";
-import type { AndroidDevice, DeviceWatch, DiscoveredSocket, ForwardHandle } from "./device.ts";
+import { AdbForwards } from "./adb-forwards.ts";
+import {
+  type AndroidDevice,
+  type DeviceWatch,
+  type DiscoveredSocket,
+  type ForwardHandle,
+  parseSocketPid,
+  type TcpForwardHandle,
+} from "./device.ts";
 
 const execFileAsync = promisify(execFile);
+type DeviceListener = (devices: AndroidDevice[]) => undefined;
+type VersionCache = Map<string, Pick<AndroidDevice, "transportId" | "osVersion">>;
 
 export interface DeviceDiscoveryBackend {
   readonly input?: InputBackend<AndroidDevice>;
   /**
    * Streams the complete device list on every change (connect, disconnect, state change).
-   * The first callback carries the initial list.
+   * Publish synchronously in frame order, starting with the initial list.
    */
-  watchDevices(onDevices: (devices: AndroidDevice[]) => void): DeviceWatch;
+  watchDevices(onDevices: DeviceListener): DeviceWatch;
   listAppSockets(deviceId: string): Promise<DiscoveredSocket[]>;
   openForward(deviceId: string, socketName: string): Promise<ForwardHandle>;
   openTcpForward?(deviceId: string, remotePort: number): Promise<TcpForwardHandle>;
@@ -26,7 +35,8 @@ export interface DeviceDiscoveryBackend {
   drainForwards(): Promise<void>;
 }
 
-const MOBILEUSE_SOCKET_RE = /@(mobileuse_(\d+))\b/g;
+// /proc/net/unix has seven columns before the optional path, which may itself contain spaces.
+const ABSTRACT_SOCKET_RE = /^(?:\S+[ \t]+){7}@(\S+)$/gm;
 const TRACK_RESTART_MIN_MS = 500;
 const TRACK_RESTART_MAX_MS = 5000;
 
@@ -89,8 +99,6 @@ export class AdbBackend implements DeviceDiscoveryBackend {
   public readonly input: AdbInput;
   private readonly adbPath: string;
   private readonly forwards: AdbForwards;
-  /** `ro.build.version.release` never changes while a device stays connected. */
-  private readonly osVersionCache = new Map<string, string>();
 
   constructor(adbPath: string, home: string) {
     this.adbPath = adbPath;
@@ -99,8 +107,9 @@ export class AdbBackend implements DeviceDiscoveryBackend {
   }
 
   /** Runs `adb track-devices -l` for the daemon's lifetime, restarting it with backoff if it exits. */
-  public watchDevices(onDevices: (devices: AndroidDevice[]) => void): DeviceWatch {
+  public watchDevices(onDevices: DeviceListener): DeviceWatch {
     this.forwards.recover();
+    const versions: VersionCache = new Map();
     let closed = false;
     let child: ChildProcess | undefined;
     let restartTimer: ReturnType<typeof setTimeout> | undefined;
@@ -111,10 +120,14 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     const emit = (payload: string) => {
       chain = chain
         .then(async () => {
-          const devices = await this.withOsVersions(parseDeviceLines(payload));
-          if (!closed) onDevices(devices);
+          if (closed) return;
+          const devices = await this.withOsVersions(parseDeviceLines(payload), versions);
+          if (!closed) return onDevices(devices);
         })
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          process.stderr.write(`mused failed to publish Android devices: ${message}\n`);
+        });
     };
 
     const launch = () => {
@@ -155,30 +168,36 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     };
   }
 
-  private async withOsVersions(list: Omit<AndroidDevice, "osVersion">[]): Promise<AndroidDevice[]> {
+  private async withOsVersions(
+    list: Omit<AndroidDevice, "osVersion">[],
+    versions: VersionCache,
+  ): Promise<AndroidDevice[]> {
     const devices: AndroidDevice[] = [];
     for (const dev of list) {
-      const osVersion = dev.state === "online" ? await this.readOsVersion(dev.id) : "";
+      const cached = versions.get(dev.id);
+      let osVersion = "";
+      if (dev.state === "online") {
+        osVersion =
+          cached?.transportId === dev.transportId
+            ? cached.osVersion
+            : await this.readOsVersion(dev.transportId);
+      }
       devices.push({ ...dev, osVersion });
     }
-    const seenIds = new Set(list.map((d) => d.id));
-    for (const cachedId of this.osVersionCache.keys()) {
-      if (!seenIds.has(cachedId)) this.osVersionCache.delete(cachedId);
+    versions.clear();
+    for (const { id, transportId, osVersion } of devices) {
+      if (osVersion) versions.set(id, { transportId, osVersion });
     }
     return devices;
   }
 
-  private async readOsVersion(deviceId: string): Promise<string> {
-    const cached = this.osVersionCache.get(deviceId);
-    if (cached !== undefined) return cached;
+  private async readOsVersion(transportId: string): Promise<string> {
     try {
       const prop = await this.runAdb(
-        ["-s", deviceId, "shell", "getprop", "ro.build.version.release"],
+        ["-t", transportId, "shell", "getprop", "ro.build.version.release"],
         3000,
       );
-      const version = prop.stdout.trim();
-      this.osVersionCache.set(deviceId, version);
-      return version;
+      return prop.stdout.trim();
     } catch {
       return "";
     }
@@ -191,15 +210,11 @@ export class AdbBackend implements DeviceDiscoveryBackend {
         4000,
       );
       const seen = new Map<string, DiscoveredSocket>();
-      for (const match of stdout.matchAll(MOBILEUSE_SOCKET_RE)) {
+      for (const match of stdout.matchAll(ABSTRACT_SOCKET_RE)) {
         const socketName = match[1];
-        const pidStr = match[2];
-        if (!socketName || !pidStr) continue;
-        const pid = Number.parseInt(pidStr, 10);
-        if (!Number.isFinite(pid)) continue;
-        if (!seen.has(socketName)) {
-          seen.set(socketName, { deviceId, socketName, pid });
-        }
+        if (!socketName || seen.has(socketName)) continue;
+        const pid = parseSocketPid(socketName);
+        if (pid !== undefined) seen.set(socketName, { deviceId, socketName, pid });
       }
       return [...seen.values()];
     } catch {

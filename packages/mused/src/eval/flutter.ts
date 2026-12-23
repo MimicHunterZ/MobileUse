@@ -1,6 +1,6 @@
 import type { EvalTarget, EvalValue } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { TcpForwardHandle } from "../discovery/adb-forwards.ts";
+import type { TcpForwardHandle } from "../discovery/device.ts";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
 import {
   checkPreSendAbort,

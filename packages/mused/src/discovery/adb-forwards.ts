@@ -10,21 +10,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import type { ForwardHandle } from "./device.ts";
+import { parseSocketPid, type TcpForwardHandle, type UnixForwardHandle } from "./device.ts";
 
 type RunAdb = (args: string[], timeout: number) => Promise<{ stdout: string }>;
-type UnixLease = { id: string; kind: "unix"; deviceId: string; socketName: string; pid: number };
-type TcpLease = {
+type Lease = {
   id: string;
-  kind: "tcp";
   deviceId: string;
-  localPort: number;
-  remotePort: number;
   pid: number;
-};
-type Lease = UnixLease | TcpLease;
-
-export type TcpForwardHandle = { host: string; port: number; close(): Promise<void> };
+} & ({ kind: "unix"; socketName: string } | { kind: "tcp"; localPort: number; remotePort: number });
 
 function endpoint(id: string) {
   const dir = `/tmp/muse-adb-${id}`;
@@ -32,45 +25,51 @@ function endpoint(id: string) {
   return { dir, path, local: `localfilesystem:${path}` };
 }
 
-function isValidPort(port: unknown): port is number {
-  return typeof port === "number" && Number.isSafeInteger(port) && port >= 1 && port <= 65535;
+function readPort(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= 65535
+    ? value
+    : undefined;
 }
 
-function isProcessDead(pid: unknown): pid is number {
-  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return false;
+function isProcessDead(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return false;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ESRCH";
+    return error instanceof Error && "code" in error && error.code === "ESRCH";
   }
 }
 
-function abandoned(value: unknown): value is Omit<UnixLease, "id"> | Omit<TcpLease, "id"> {
-  if (!value || typeof value !== "object") return false;
-  if (!("deviceId" in value) || typeof value.deviceId !== "string" || !/^\S+$/.test(value.deviceId))
-    return false;
-  if (!("pid" in value) || !isProcessDead(value.pid) || !("kind" in value)) return false;
-  if (value.kind === "tcp") {
-    return (
-      "localPort" in value &&
-      isValidPort(value.localPort) &&
-      "remotePort" in value &&
-      isValidPort(value.remotePort)
-    );
+function readLease(id: string, value: unknown): Lease | undefined {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("deviceId" in value) ||
+    !("pid" in value) ||
+    !("kind" in value)
+  )
+    return;
+  const { deviceId, pid, kind } = value;
+  if (typeof deviceId !== "string" || !/^\S+$/.test(deviceId)) return;
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) return;
+  if (kind === "tcp" && "localPort" in value && "remotePort" in value) {
+    const localPort = readPort(value.localPort);
+    const remotePort = readPort(value.remotePort);
+    if (localPort === undefined || remotePort === undefined) return;
+    return { id, kind, deviceId, pid, localPort, remotePort };
   }
-  return (
-    value.kind === "unix" &&
-    "socketName" in value &&
-    typeof value.socketName === "string" &&
-    /^mobileuse_\d+$/.test(value.socketName)
-  );
+  if (kind === "unix" && "socketName" in value) {
+    const { socketName } = value;
+    if (typeof socketName !== "string" || parseSocketPid(socketName) === undefined) return;
+    return { id, kind, deviceId, pid, socketName };
+  }
+  return undefined;
 }
 
 export class AdbForwards {
   private readonly records: string;
   private readonly adb: RunAdb;
-  private listing: Promise<Map<string, string>> | undefined;
+  private listing: Promise<ReadonlyMap<string, string>> | undefined;
   private readonly pending = new Set<Promise<void>>();
 
   constructor(home: string, adb: RunAdb) {
@@ -89,16 +88,19 @@ export class AdbForwards {
       if (!/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id)) continue;
       try {
         const data: unknown = JSON.parse(readFileSync(join(this.records, id), "utf8"));
-        if (abandoned(data)) void this.release({ ...data, id });
+        const lease = readLease(id, data);
+        if (lease && isProcessDead(lease.pid)) void this.release(lease);
       } catch {
         // An unreadable record cannot authorize removal.
       }
     }
   }
 
-  public async open(deviceId: string, socketName: string): Promise<ForwardHandle> {
+  public async open(deviceId: string, socketName: string): Promise<UnixForwardHandle> {
+    if (parseSocketPid(socketName) === undefined)
+      throw new Error(`Invalid socket name: ${socketName}`);
     const id = randomUUID();
-    const lease: UnixLease = { id, kind: "unix", deviceId, socketName, pid: process.pid };
+    const lease: Lease = { id, kind: "unix", deviceId, socketName, pid: process.pid };
     const { dir, path, local } = endpoint(id);
     // Record the unique endpoint before adb can create a listener, even if mused is killed mid-command.
     this.writeLeaseRecord(lease);
@@ -121,19 +123,20 @@ export class AdbForwards {
   }
 
   public async openTcp(deviceId: string, remotePort: number): Promise<TcpForwardHandle> {
-    if (!isValidPort(remotePort)) {
+    if (readPort(remotePort) === undefined) {
       throw new Error(`Invalid remote TCP port: ${remotePort}`);
     }
     const { stdout } = await this.adb(
       ["-s", deviceId, "forward", "tcp:0", `tcp:${remotePort}`],
       5000,
     );
-    const localPort = Number.parseInt(stdout.trim(), 10);
-    if (!isValidPort(localPort)) {
-      throw new Error(`Unexpected adb forward port: ${stdout.trim()}`);
+    const text = stdout.trim();
+    const localPort = /^\d{1,5}$/.test(text) ? readPort(Number(text)) : undefined;
+    if (localPort === undefined) {
+      throw new Error(`Unexpected adb forward port: ${text}`);
     }
     const id = randomUUID();
-    const lease: TcpLease = {
+    const lease: Lease = {
       id,
       kind: "tcp",
       deviceId,
@@ -144,7 +147,12 @@ export class AdbForwards {
     try {
       this.writeLeaseRecord(lease);
     } catch (error) {
-      await this.removeForward(deviceId, `tcp:${localPort}`).catch(() => {});
+      // A failed exclusive write does not confer ownership of the record.
+      await this.listForwards()
+        .then((rows) => this.removeOwnedTcp(lease, rows))
+        .catch(() => {
+          // Keep the original registration error if rollback also fails.
+        });
       throw error;
     }
     return { host: "127.0.0.1", port: localPort, close: this.onceRelease(lease) };
@@ -171,7 +179,7 @@ export class AdbForwards {
     return this.adb(["-s", deviceId, "forward", "--remove", local], 3000);
   }
 
-  private release(lease: Lease): Promise<void> {
+  private listForwards(): Promise<ReadonlyMap<string, string>> {
     // Coalesce synchronous disconnects, but never reuse a list after its request starts.
     this.listing ??= Promise.resolve().then(async () => {
       this.listing = undefined;
@@ -183,7 +191,11 @@ export class AdbForwards {
       }
       return rows;
     });
-    const task = this.listing
+    return this.listing;
+  }
+
+  private release(lease: Lease): Promise<void> {
+    const task = this.listForwards()
       .then((rows) => this.remove(lease, rows))
       .catch(() => {
         /* Keep the record for recovery when adb or the filesystem is unavailable. */
@@ -195,14 +207,20 @@ export class AdbForwards {
     return task;
   }
 
-  private async remove(lease: Lease, rows: Map<string, string>) {
+  private async removeOwnedTcp(
+    lease: Extract<Lease, { kind: "tcp" }>,
+    rows: ReadonlyMap<string, string>,
+  ) {
+    const local = `tcp:${lease.localPort}`;
+    if (rows.get(local) === `${lease.deviceId} ${local} tcp:${lease.remotePort}`) {
+      await this.removeForward(lease.deviceId, local);
+    }
+  }
+
+  private async remove(lease: Lease, rows: ReadonlyMap<string, string>) {
     const record = join(this.records, lease.id);
     if (lease.kind === "tcp") {
-      const local = `tcp:${lease.localPort}`;
-      const row = rows.get(local);
-      if (row === `${lease.deviceId} ${local} tcp:${lease.remotePort}`) {
-        await this.removeForward(lease.deviceId, local);
-      }
+      await this.removeOwnedTcp(lease, rows);
       unlinkSync(record);
       return;
     }

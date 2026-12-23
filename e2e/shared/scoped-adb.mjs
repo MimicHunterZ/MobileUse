@@ -10,6 +10,8 @@ const {
 assert(executable, "Incomplete scoped adb settings");
 const args = process.argv.slice(2);
 const adb = (...argv) => execFileSync(executable, argv, { encoding: "utf8" });
+const readVersion =
+  args[0] === "-t" && args.slice(2).join(" ") === "shell getprop ro.build.version.release";
 
 function targetSocket() {
   try {
@@ -26,13 +28,16 @@ if (args.join(" ") === "track-devices -l" || args.join(" ") === "forward --list"
 } else if (!serial || !app) {
   // iOS-only sessions may discover devices but never open or sweep Android forwards.
   const command = args.slice(2).join(" ");
-  if (command === "shell getprop ro.build.version.release") {
+  if (readVersion) {
     process.execve(executable, [executable, ...args], process.env);
   }
   assert(command === "shell cat /proc/net/unix", "Android command in iOS-only session");
-} else if (args[2] === "shell" && args[3] === "-T") {
+} else if (readVersion || (args[2] === "shell" && args[3] === "-T")) {
   const selected = args[0] === "-t" ? adb("-t", args[1], "get-serialno").trim() : args[1];
-  assert((args[0] === "-s" || args[0] === "-t") && selected === serial, "Unexpected input device");
+  assert(
+    (args[0] === "-s" || args[0] === "-t") && selected === serial,
+    "Unexpected Android device",
+  );
   // Preserve the bidirectional pipes and cancellation of the real input process.
   process.execve(executable, [executable, ...args], process.env);
 } else {
@@ -41,9 +46,7 @@ if (args.join(" ") === "track-devices -l" || args.join(" ") === "forward --list"
     "Refusing adb outside the selected fixture device",
   );
   const command = args.slice(2);
-  if (command.join(" ") === "shell getprop ro.build.version.release") {
-    process.stdout.write(adb(...args));
-  } else if (command.join(" ") === "shell cat /proc/net/unix") {
+  if (command.join(" ") === "shell cat /proc/net/unix") {
     const socket = targetSocket();
     if (socket) {
       const rows = adb(...args)

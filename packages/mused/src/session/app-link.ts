@@ -22,12 +22,23 @@ import type {
   DiscoveredSocket,
   ForwardHandle,
   IosDevice,
+  TcpEndpoint,
 } from "../discovery/device.ts";
 import type { SimctlBackend } from "../discovery/simctl-backend.ts";
 import type { ConnectedApp, Registry } from "./registry.ts";
 
 const SIMULATOR_HOST = "127.0.0.1";
 const HELLO_TIMEOUT_MS = 5000;
+
+class SimulatorQueryError extends Error {
+  readonly udid: string;
+
+  constructor(udid: string, cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(`Cannot verify app ownership on simulator ${udid}: ${detail}`, { cause });
+    this.udid = udid;
+  }
+}
 
 // A cancelled command must leave the scan running for other callers.
 async function waitForDiscovery(signal: AbortSignal, scan: () => Promise<void>): Promise<void> {
@@ -101,7 +112,7 @@ export class AppLink {
   private bootedSimulators: IosDevice[] = [];
   private inflightDevices: Promise<void> | undefined;
   private readonly inflightAndroid = new Map<string, Promise<void>>();
-  private inflightSimulators: Promise<void> | undefined;
+  private inflightSimulators: Promise<SimulatorQueryError[]> | undefined;
   private stopped = false;
 
   constructor(backend: DeviceDiscoveryBackend, registry: Registry, options: AppLinkOptions) {
@@ -205,7 +216,7 @@ export class AppLink {
       }
     }
     if (this.simulators && this.bootedSimulators.length && (!deviceId || platform === "ios")) {
-      scans.push(this.scanSimulatorPorts(this.simulators));
+      scans.push(this.scanSimulatorPorts(this.simulators, deviceId));
     }
     await Promise.all(scans);
   }
@@ -216,15 +227,18 @@ export class AppLink {
       return this.discoverApps(deviceId);
     }
     // The HID backend checks the locked simulator's boot state before sending.
-    await this.scanSimulatorPorts(this.simulators);
+    await this.scanSimulatorPorts(this.simulators, deviceId);
     if (!this.registry.listApps(deviceId).length) await this.refreshDevices();
   }
 
-  private scanSimulatorPorts(simulators: SimctlBackend): Promise<void> {
+  private async scanSimulatorPorts(simulators: SimctlBackend, deviceId?: string): Promise<void> {
     this.inflightSimulators ??= this.scanSimulators(simulators).finally(() => {
       this.inflightSimulators = undefined;
     });
-    return this.inflightSimulators;
+    // Ports are shared across simulators. Only the caller knows which failures affect its result.
+    const failures = await this.inflightSimulators;
+    const failure = failures.find((error) => !deviceId || error.udid === deviceId);
+    if (failure) throw failure;
   }
 
   private scanAndroid(deviceId: string): Promise<void> {
@@ -255,20 +269,27 @@ export class AppLink {
     await Promise.all(connections.values());
   }
 
-  private async scanSimulators(simulators: SimctlBackend): Promise<void> {
+  private async scanSimulators(simulators: SimctlBackend): Promise<SimulatorQueryError[]> {
     const connections: Promise<void>[] = [];
     for (let port = IOS_SIMULATOR_PORT_START; port <= IOS_SIMULATOR_PORT_END; port++) {
       const key = `${SIMULATOR_HOST}:${port}`;
       if (this.registry.hasSocketKey(key)) continue;
       connections.push(this.connect(key, simulators, { host: SIMULATOR_HOST, port }));
     }
-    await Promise.allSettled(connections);
+    // Closed ports and invalid handshakes are expected. Keep successful sessions even if a
+    // different port required a simulator query that failed.
+    const results = await Promise.allSettled(connections);
+    return results.flatMap((result) =>
+      result.status === "rejected" && result.reason instanceof SimulatorQueryError
+        ? [result.reason]
+        : [],
+    );
   }
 
   private async connect(
     socketKey: string,
     source: DiscoveredSocket | SimctlBackend,
-    endpoint: { host: string; port: number } | ForwardHandle,
+    endpoint: TcpEndpoint | ForwardHandle,
   ): Promise<void> {
     const forward = "close" in endpoint ? endpoint : undefined;
     let rpc: RpcConnection | undefined;
@@ -276,7 +297,7 @@ export class AppLink {
     try {
       if (this.stopped) return;
       const socket =
-        "path" in endpoint
+        endpoint.path !== undefined
           ? createConnection(endpoint.path)
           : createConnection({ host: endpoint.host, port: endpoint.port });
       const heartbeat = {
@@ -292,11 +313,7 @@ export class AppLink {
       });
       this.pending.add(rpc);
       const hello = await this.waitForHello(rpc, socket, HELLO_TIMEOUT_MS);
-      const udid = hello.device.simulatorUdid;
-      if (source === this.simulators && udid && !this.registry.getDevice(udid)) {
-        await this.refreshDevices();
-      }
-      const deviceId = await resolveSession(hello, source, this.registry);
+      const deviceId = await this.resolveHello(hello, source);
       if (this.stopped || rpc.isClosed) return;
       if (typeof deviceId !== "string") {
         rpc.sendEvent(SdkMethod.SESSION_REJECT, deviceId);
@@ -348,6 +365,27 @@ export class AppLink {
         rpc?.close();
         await forward?.close();
       }
+    }
+  }
+
+  private async resolveHello(
+    hello: SessionHelloParams,
+    source: DiscoveredSocket | SimctlBackend,
+  ): Promise<string | SessionRejectParams> {
+    const udid = hello.device.simulatorUdid;
+    if (
+      source !== this.simulators ||
+      hello.protocol !== PROTOCOL_VERSION ||
+      hello.sdk.platform !== "ios" ||
+      !udid
+    ) {
+      return resolveSession(hello, source, this.registry);
+    }
+    try {
+      if (!this.registry.getDevice(udid)) await this.refreshDevices();
+      return await resolveSession(hello, source, this.registry);
+    } catch (cause) {
+      throw new SimulatorQueryError(udid, cause);
     }
   }
 

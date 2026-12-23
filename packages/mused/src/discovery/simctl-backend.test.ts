@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -6,12 +7,103 @@ import {
   PROTOCOL_VERSION,
   type SessionHelloParams,
 } from "@mimichunterz/mobileuse-protocol";
-import { expect, it } from "vitest";
+import { expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 import { MUSED_VERSION } from "../client.ts";
 import { AppLink, resolveSession } from "../session/app-link.ts";
 import { Registry } from "../session/registry.ts";
 import { AdbBackend } from "./adb-backend.ts";
 import { parseRunningApps, parseSimulators, SimctlBackend } from "./simctl-backend.ts";
+
+function stubXcrun() {
+  const dir = mkdtempSync(join(tmpdir(), "muse-xcrun-"));
+  vi.stubEnv("PATH", dir);
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return (script: string) =>
+    writeFileSync(join(dir, "xcrun"), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+}
+
+const runtime = { identifier: "iOS", platform: "iOS", version: "16.0" };
+const booted = { name: "Sim", state: "Booted", udid: "A", deviceTypeIdentifier: "unknown" };
+const listing = { devicetypes: [], runtimes: [runtime], devices: { iOS: [booted] } };
+
+it("allows absent runtime groups and falls back to the name for unknown device types", () => {
+  expect(parseSimulators(JSON.stringify({ ...listing, devices: {} }))).toEqual([]);
+  expect(parseSimulators(JSON.stringify(listing))).toMatchObject([{ id: "A", model: "Sim" }]);
+});
+
+it.each([
+  { devices: { iOS: null } },
+  { devices: { iOS: [null] } },
+  { devices: { iOS: [{ ...booted, udid: " " }] } },
+  { devices: { iOS: [{ ...booted, state: null }] } },
+  { devices: { iOS: [{ ...booted, name: 123 }] } },
+  { runtimes: [{ ...runtime, version: 16 }] },
+  { runtimes: [{ ...runtime, platform: null }] },
+  { devicetypes: [{ identifier: "unknown", name: 123 }] },
+])("rejects malformed simctl fields %j", (fields) => {
+  expect(() => parseSimulators(JSON.stringify({ ...listing, ...fields }))).toThrow(/simctl/);
+});
+
+it.skipIf(process.platform === "win32")(
+  "publishes devices and retains input clients only after a complete scan, including tool loss",
+  async () => {
+    const xcrun = stubXcrun();
+    const registry = new Registry();
+    const simulators = new SimctlBackend();
+    const retain = vi.spyOn(simulators.input, "retainDevices");
+    const link = new AppLink(new AdbBackend("adb", join(tmpdir(), randomUUID())), registry, {
+      daemonVersion: MUSED_VERSION,
+      simulators,
+    });
+    onTestFinished(() => link.stop());
+    xcrun(`echo '${JSON.stringify(listing)}'`);
+    await link.refreshDevices();
+    const original = registry.listDevices();
+    expect(original).toMatchObject([{ id: "A" }]);
+    expect(retain).toHaveBeenCalledWith(original);
+
+    const devices = {
+      iOS: [
+        { ...booted, udid: "B" },
+        { ...booted, udid: undefined },
+      ],
+    };
+    xcrun(`echo '${JSON.stringify({ ...listing, devices })}'`);
+    await expect(link.refreshDevices()).rejects.toThrow(/udid/);
+    expect(registry.listDevices()).toEqual(original);
+    expect(retain).toHaveBeenCalledTimes(1);
+
+    xcrun("exit 72");
+    await link.refreshDevices();
+    expect(registry.listDevices()).toEqual([]);
+    expect(retain).toHaveBeenLastCalledWith([]);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "shares only pending process queries per simulator and retries after failure",
+  async () => {
+    const xcrun = stubXcrun();
+    const backend = new SimctlBackend();
+    xcrun("exit 1");
+    const first = backend.listRunningApps("A");
+    expectTypeOf(first).toEqualTypeOf<Promise<ReadonlyMap<number, string>>>();
+    expect(backend.listRunningApps("A")).toBe(first);
+    await expect(first).rejects.toMatchObject({ code: 1 });
+
+    xcrun(`echo "123 0 UIKitApplication:com.app.$3[5006]"`);
+    const a = backend.listRunningApps("A");
+    const b = backend.listRunningApps("B");
+    expect(backend.listRunningApps("A")).toBe(a);
+    expect((await a).get(123)).toBe("com.app.A");
+    expect((await b).get(123)).toBe("com.app.B");
+    xcrun("echo '456 0 UIKitApplication:com.app.new[5006]'");
+    expect((await backend.listRunningApps("A")).get(456)).toBe("com.app.new");
+  },
+);
 
 it("lists booted iOS devices by UDID, runtime version and model, independent of custom names", () => {
   const device = {
