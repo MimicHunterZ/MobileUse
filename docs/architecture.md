@@ -81,7 +81,7 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 
 ### 会话、能力与取消
 
-- **握手与能力检查**：SDK 发起 [`session.hello`](../protocol/schema/session.ts)，兼容时 `mused` 回复 `session.welcome`，否则回复 `session.reject` 并关闭会话。调用前检查 `modules`，缺少目标能力时返回 `UNSUPPORTED`。握手 `screen` 仅为初始值，每次 `ui.getTree` 都会重读实时屏幕参数。
+- **握手与能力检查**：SDK 发起 [`session.hello`](../protocol/schema/session.ts)。`mused` 核对版本与归属，通过后先发送 `session.welcome`，再为前台会话启动心跳。核验不通过时回复 `session.reject` 并关闭会话。Android 和 iOS SDK 等待握手时只接受版本匹配的 `session.welcome` 或拒绝连接的 `session.reject`。提前到达的心跳、请求、取消消息和握手后的重复握手都会导致断连。调用前检查 `modules`，缺少目标能力时返回 `UNSUPPORTED`。握手 `screen` 仅为初始值，每次 `ui.getTree` 都会重读实时屏幕参数。
 - **前台状态**　握手携带 `foreground`，之后由 SDK 通过 `session.foreground` 更新。Android 根据已启动且未停止的 Activity 数量判断，iOS 模拟器根据应用激活与失活通知判断。两端共用 [`mused` 的前台检查](../packages/mused/src/session/registry.ts)。所有树查询、源码定位、限定应用的输入以及 iOS 原生和 Flutter `eval` 要求前台。
 - **窗口焦点**　Android 每次采集都返回 `screen.hasWindowFocus`，iOS 省略该字段。Android 发送限定应用的输入前还核对焦点窗口。
 - **心跳与会话抢占**　前台时 `mused` 定期发送 `ping`，SDK 回复 `pong`。后台进程或正处于 `lldb-dap` 短会话挂起期的 iOS 进程无法回复 `ping`，`mused` 暂停心跳并取消已发心跳的超时计时，回到前台或断开调试会话后恢复计时。连接关闭事件始终生效。SDK 仅维持单个活跃会话，新连接会替换旧会话；心跳超时或断连时，`mused` 清理注册信息与对应的 adb 转发并释放对应会话的引用、对象句柄和基线，下次访问时重新发现应用。
@@ -91,9 +91,9 @@ CLI 与 SDK 分别通过 [RPC](../protocol/schema/rpc.ts) 连接 `mused`，共�
 
 [设备锁](../GLOSSARY.md#设备与命令)绑定整台设备，应用由[命令参数或环境变量](cli.md#2-全局参数与环境变量)选择。[LockManager](../packages/mused/src/lock-manager.ts) 按设备串行调度快照查询、原生代码执行与输入，不同设备可并行。设备发现、应用发现与锁管理命令可以独立执行。申请已被占用的设备锁时返回 `DEVICE_BUSY` 并附带持有者信息。解锁不撤销 `tree` 和 `find` 已发给 SDK 的采集请求。
 
-按 [ADR 0014](adr/0014-device-lock-and-command-execution.md)，`lock` 只发现设备，授予锁前检查取消状态。受锁保护的命令入队时校验并续期，出队时复核原锁，不重复续期。锁自然到期不打断已开始的命令。主动解锁会取消原锁下的应用发现等待、源码定位、原生代码执行等待和输入，包括手势定位和操作后采集。已提交的输入须等后端清理结束，下一条命令才能执行。
+按 [ADR 0014](adr/0014-device-lock-and-command-execution.md)，`lock` 只发现设备，授予锁前检查取消状态。受锁保护的命令入队时校验并续期，出队时复核原锁，不重复续期。锁自然到期不打断已开始的命令。主动解锁会取消原锁下的应用发现等待、源码定位、原生代码执行等待和输入，包括手势定位和操作后采集。已提交的输入须等后端清理结束，下一条命令才能执行。未指定设备的 `unlock --force` 先刷新设备列表。等待期间请求被取消，刷新返回后也不会解锁。
 
-[AppLink](../packages/mused/src/session/app-link.ts) 共享正在进行的扫描。[快照查询](../packages/mused/src/snapshot/snapshot-query.ts) 找不到目标时才扫描，[输入](../packages/mused/src/input/input-router.ts) 在指定应用或使用引用时主动扫描。命令取消时独立退出等待，让出设备队列，扫描继续供其他请求使用。
+[AppLink](../packages/mused/src/session/app-link.ts) 共享正在进行的扫描。[快照查询](../packages/mused/src/snapshot/snapshot-query.ts) 找不到目标时才扫描，[输入](../packages/mused/src/input/input-router.ts) 在指定应用或使用引用时主动扫描。命令取消时独立退出等待，让出设备队列，扫描继续供其他请求使用。在 iOS 模拟器上，设备刷新、端口扫描和同一 UDID 的进程查询分别共享。最后一个等待者退出时取消对应任务，下次调用可重新发起。已建立的会话保留，过期结果不能更新设备列表或注册会话。
 
 ## 5. Android SDK
 

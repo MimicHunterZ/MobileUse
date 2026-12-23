@@ -254,19 +254,36 @@ internal final class SimulatorSession: @unchecked Sendable {
             do {
                 try handle(GeneratedWireCodec.decodeMessage(data))
                 if !complete { receiveHeader() } else { connection.cancel() }
+            } catch let rejection as SessionRejected {
+                NSLog("MobileUse: session rejected by mused: %@", rejection.reason.code.rawValue)
+                connection.cancel()
             } catch {
                 connection.cancel()
             }
         }
     }
 
-    private func handle(_ message: RpcMessage) throws {
-        if !welcomed {
-            guard case .event(let event) = message, event.method == ProtocolMethods.sessionWelcome else {
-                throw InvalidMessage()
-            }
+    struct SessionRejected: Error {
+        let reason: SessionRejectParams
+    }
+
+    static func validateHandshake(_ message: RpcMessage) throws {
+        guard case .event(let event) = message else { throw InvalidMessage() }
+        switch event.method {
+        case ProtocolMethods.sessionReject:
+            let reason = try GeneratedWireCodec.decodeSessionRejectParams(.object(event.params ?? [:]))
+            throw SessionRejected(reason: reason)
+        case ProtocolMethods.sessionWelcome:
             let welcome = try GeneratedWireCodec.decodeSessionWelcomeParams(.object(event.params ?? [:]))
             guard welcome.protocol == ProtocolConstants.protocolVersion else { throw InvalidMessage() }
+        default:
+            throw InvalidMessage()
+        }
+    }
+
+    private func handle(_ message: RpcMessage) throws {
+        if !welcomed {
+            try Self.validateHandshake(message)
             welcomed = true
             if let pendingForeground {
                 self.pendingForeground = nil

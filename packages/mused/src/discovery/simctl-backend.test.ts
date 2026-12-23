@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,8 +21,11 @@ function stubXcrun() {
     vi.unstubAllEnvs();
     rmSync(dir, { recursive: true, force: true });
   });
-  return (script: string) =>
-    writeFileSync(join(dir, "xcrun"), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+  return {
+    dir,
+    write: (script: string) =>
+      writeFileSync(join(dir, "xcrun"), `#!/bin/sh\n${script}\n`, { mode: 0o700 }),
+  };
 }
 
 const runtime = { identifier: "iOS", platform: "iOS", version: "16.0" };
@@ -50,7 +53,8 @@ it.each([
 it.skipIf(process.platform === "win32")(
   "publishes devices and retains input clients only after a complete scan, including tool loss",
   async () => {
-    const xcrun = stubXcrun();
+    const { write: xcrun } = stubXcrun();
+    const { signal } = new AbortController();
     const registry = new Registry();
     const simulators = new SimctlBackend();
     const retain = vi.spyOn(simulators.input, "retainDevices");
@@ -60,7 +64,7 @@ it.skipIf(process.platform === "win32")(
     });
     onTestFinished(() => link.stop());
     xcrun(`echo '${JSON.stringify(listing)}'`);
-    await link.refreshDevices();
+    await link.refreshDevices(undefined, signal);
     const original = registry.listDevices();
     expect(original).toMatchObject([{ id: "A" }]);
     expect(retain).toHaveBeenCalledWith(original);
@@ -72,12 +76,12 @@ it.skipIf(process.platform === "win32")(
       ],
     };
     xcrun(`echo '${JSON.stringify({ ...listing, devices })}'`);
-    await expect(link.refreshDevices()).rejects.toThrow(/udid/);
+    await expect(link.refreshDevices(undefined, signal)).rejects.toThrow(/udid/);
     expect(registry.listDevices()).toEqual(original);
     expect(retain).toHaveBeenCalledTimes(1);
 
     xcrun("exit 72");
-    await link.refreshDevices();
+    await link.refreshDevices(undefined, signal);
     expect(registry.listDevices()).toEqual([]);
     expect(retain).toHaveBeenLastCalledWith([]);
   },
@@ -86,22 +90,89 @@ it.skipIf(process.platform === "win32")(
 it.skipIf(process.platform === "win32")(
   "shares only pending process queries per simulator and retries after failure",
   async () => {
-    const xcrun = stubXcrun();
+    const { write: xcrun } = stubXcrun();
+    const { signal } = new AbortController();
     const backend = new SimctlBackend();
     xcrun("exit 1");
-    const first = backend.listRunningApps("A");
+    const first = backend.listRunningApps("A", signal);
     expectTypeOf(first).toEqualTypeOf<Promise<ReadonlyMap<number, string>>>();
-    expect(backend.listRunningApps("A")).toBe(first);
-    await expect(first).rejects.toMatchObject({ code: 1 });
+    await Promise.all(
+      [first, backend.listRunningApps("A", signal)].map((request) =>
+        expect(request).rejects.toMatchObject({ code: 1 }),
+      ),
+    );
 
     xcrun(`echo "123 0 UIKitApplication:com.app.$3[5006]"`);
-    const a = backend.listRunningApps("A");
-    const b = backend.listRunningApps("B");
-    expect(backend.listRunningApps("A")).toBe(a);
-    expect((await a).get(123)).toBe("com.app.A");
-    expect((await b).get(123)).toBe("com.app.B");
+    const a = backend.listRunningApps("A", signal);
+    const b = backend.listRunningApps("B", signal);
+    const [firstA, firstB, sharedA] = await Promise.all([
+      a,
+      b,
+      backend.listRunningApps("A", signal),
+    ]);
+    expect(firstA).toBe(sharedA);
+    expect(firstA.get(123)).toBe("com.app.A");
+    expect(firstB.get(123)).toBe("com.app.B");
     xcrun("echo '456 0 UIKitApplication:com.app.new[5006]'");
-    expect((await backend.listRunningApps("A")).get(456)).toBe("com.app.new");
+    expect((await backend.listRunningApps("A", signal)).get(456)).toBe("com.app.new");
+  },
+);
+
+// The child publishes its PID only after installing the signal handler.
+function waitForChild(dir: string, key: string) {
+  const marker = join(dir, `xcrun.${key}`);
+  const ready = Promise.withResolvers<number>();
+  const watcher = watch(dir, () => {
+    if (!existsSync(marker)) return;
+    watcher.close();
+    ready.resolve(Number(readFileSync(marker, "utf8")));
+  });
+  onTestFinished(() => watcher.close());
+  return ready.promise;
+}
+
+it.skipIf(process.platform === "win32")(
+  "retries after the last waiter leaves and reaps cancelled and active scans on stop",
+  async () => {
+    const { dir, write } = stubXcrun();
+    const backend = new SimctlBackend();
+    onTestFinished(() => backend.stop());
+    write(`key="$2"
+if [ "$2" = spawn ]; then key="$3"; fi
+if [ -f "$0.$key" ]; then
+  echo '123 0 UIKitApplication:com.app.retry[5006]'
+  exit 0
+fi
+trap '' TERM
+echo "$$" > "$0.$key.tmp"
+/bin/mv "$0.$key.tmp" "$0.$key"
+exec /bin/sleep 30`);
+    const one = new AbortController();
+    const two = new AbortController();
+    const { signal } = new AbortController();
+    const started = waitForChild(dir, "A");
+    const first = backend.listRunningApps("A", one.signal);
+    const second = backend.listRunningApps("A", two.signal);
+    const pid = await started;
+    one.abort();
+    await expect(first).rejects.toBe(one.signal.reason);
+    expect(process.kill(pid, 0)).toBe(true);
+    two.abort();
+    const retry = backend.listRunningApps("A", signal);
+    await expect(second).rejects.toBe(two.signal.reason);
+    expect((await retry).get(123)).toBe("com.app.retry");
+
+    const children = Promise.all([waitForChild(dir, "B"), waitForChild(dir, "list")]);
+    const scans = Promise.allSettled([
+      backend.listRunningApps("B", signal),
+      backend.listDevices(signal),
+    ]);
+    const active = await children;
+    await backend.stop();
+    expect((await scans).map((result) => result.status)).toEqual(["rejected", "rejected"]);
+    for (const child of [pid, ...active]) {
+      expect(() => process.kill(child, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+    }
   },
 );
 
@@ -134,6 +205,7 @@ it("lists booted iOS devices by UDID, runtime version and model, independent of 
 });
 
 it("preserves simulator discovery when adb is not installed", async ({ onTestFinished }) => {
+  const { signal } = new AbortController();
   const registry = new Registry();
   const simulators = new SimctlBackend();
   const link = new AppLink(
@@ -146,8 +218,11 @@ it("preserves simulator discovery when adb is not installed", async ({ onTestFin
   );
   onTestFinished(() => link.stop());
   await link.start();
-  const devices = await simulators.listDevices();
-  await Promise.all([link.refreshDevices(), link.refreshDevices()]);
+  const devices = await simulators.listDevices(signal);
+  await Promise.all([
+    link.refreshDevices(undefined, signal),
+    link.refreshDevices(undefined, signal),
+  ]);
   expect(registry.listDevices()).toEqual(devices);
 });
 
@@ -164,6 +239,7 @@ it("recognizes the running bundle and PID in simulator launch services", () => {
 });
 
 it("checks protocol and device ownership before accepting an SDK session", async () => {
+  const { signal } = new AbortController();
   const registry = new Registry();
   const simulators = new SimctlBackend();
   const hello: SessionHelloParams = {
@@ -187,15 +263,15 @@ it("checks protocol and device ownership before accepting an SDK session", async
   expect(isSessionHelloParams(hello)).toBe(true);
   const incompatible = { ...hello, protocol: PROTOCOL_VERSION + 1 };
   expect(isSessionHelloParams(incompatible)).toBe(true);
-  await expect(resolveSession(incompatible, simulators, registry)).resolves.toMatchObject({
+  await expect(resolveSession(incompatible, simulators, registry, signal)).resolves.toMatchObject({
     code: "PROTOCOL_MISMATCH",
     expectedProtocol: PROTOCOL_VERSION,
   });
-  await expect(resolveSession(hello, simulators, registry)).resolves.toMatchObject({
+  await expect(resolveSession(hello, simulators, registry, signal)).resolves.toMatchObject({
     code: "NOT_FOUND",
   });
   const socket = { deviceId: "emulator-5554", socketName: "mobileuse_56272", pid: 56272 };
-  await expect(resolveSession(hello, socket, registry)).resolves.toMatchObject({
+  await expect(resolveSession(hello, socket, registry, signal)).resolves.toMatchObject({
     code: "INVALID_ARGS",
   });
   const android: SessionHelloParams = {
@@ -203,8 +279,8 @@ it("checks protocol and device ownership before accepting an SDK session", async
     sdk: { ...hello.sdk, platform: "android" },
     device: { model: "Pixel 8", osVersion: "15" },
   };
-  await expect(resolveSession(android, socket, registry)).resolves.toBe(socket.deviceId);
-  await expect(resolveSession(android, simulators, registry)).resolves.toMatchObject({
+  await expect(resolveSession(android, socket, registry, signal)).resolves.toBe(socket.deviceId);
+  await expect(resolveSession(android, simulators, registry, signal)).resolves.toMatchObject({
     code: "NOT_FOUND",
   });
 });

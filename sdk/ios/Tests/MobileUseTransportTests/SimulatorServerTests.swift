@@ -85,18 +85,42 @@ func simulatorSession() async throws {
     }
     try await expectForeground(true)
 
-    for invalid in [
-        SimulatorTestClient.frame(#"{"method":"session.reject","params":{"code":"PROTOCOL_MISMATCH","message":"unsupported"}}"#),
+    let reject = SimulatorTestClient.frame(#"{"method":"session.reject","params":{"code":"PROTOCOL_MISMATCH","message":"unsupported"}}"#)
+    let cancel = SimulatorTestClient.frame(#"{"id":"1"}"#)
+    for terminalFrames in [
+        reject,
+        ping,
+        request,
+        cancel,
+        welcome + welcome,
+        welcome + reject,
+        SimulatorTestClient.frame(#"{"method":"session.welcome","params":{"protocol":\#(ProtocolConstants.protocolVersion),"daemonVersion":"1"}}"#),
         SimulatorTestClient.frame(#"{"method":"session.welcome","params":{"protocol":0,"daemonVersion":"1","sessionId":"s"}}"#),
         Data([1, 0, 0, 1]),
     ] {
         let next = try SimulatorTestClient(port: port)
         defer { next.close() }
         #expect(try await next.readMessage() == message)
-        try next.send(invalid)
+        try next.send(terminalFrames)
         await next.expectDisconnect()
     }
     await client.expectDisconnect()
+}
+
+@Test func distinguishesSessionRejectionFromMalformedHandshake() throws {
+    let reason = SessionRejectParams(
+        code: .protocolMismatch, message: "unsupported", expectedProtocol: ProtocolConstants.protocolVersion + 1
+    )
+    guard case .object(let params) = GeneratedWireCodec.encodeSessionRejectParams(reason) else {
+        throw ProtocolDecodeError("Expected object")
+    }
+    let rejection = #expect(throws: SimulatorSession.SessionRejected.self) {
+        try SimulatorSession.validateHandshake(.event(.init(method: ProtocolMethods.sessionReject, params: params)))
+    }
+    #expect(rejection?.reason == reason)
+    #expect(throws: ProtocolDecodeError.self) {
+        try SimulatorSession.validateHandshake(.event(.init(method: ProtocolMethods.sessionReject, params: [:])))
+    }
 }
 
 @MainActor

@@ -12,6 +12,7 @@ import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.SessionForegroundParams
 import io.github.mimichunterz.mobileuse.protocol.SessionHelloParams
+import io.github.mimichunterz.mobileuse.protocol.SessionRejectParams
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -105,8 +106,6 @@ internal class LocalSocketTransport(
         private val writeLock = Any()
         private val session = RpcSession(router)
         private var out: DataOutputStream? = null
-        private var announcedForeground: Boolean? = null
-        private var welcomed = false
 
         fun runLoop() {
             try {
@@ -115,17 +114,23 @@ internal class LocalSocketTransport(
                 out = output
 
                 val hello = helloSupplier(foreground.value)
-                announcedForeground = hello.foreground
                 sendMessage(GeneratedWireCodec.asEvent(hello))
 
+                val rejection = readHandshake(input)
+                if (rejection != null) {
+                    Log.e(TAG, "Session rejected by mused: ${rejection.code.wireValue}")
+                    return
+                }
+                var announcedForeground = hello.foreground
+                session.observeForeground(foreground) { active ->
+                    if (active == announcedForeground) return@observeForeground
+                    sendMessage(GeneratedWireCodec.asEvent(SessionForegroundParams(active)))
+                    announcedForeground = active
+                }
+                Log.i(TAG, "Session established with mused")
+
                 while (!closed.get() && running.get()) {
-                    val length = input.readInt()
-                    if (length < 0 || length > ProtocolConstants.MAX_FRAME_BYTES) {
-                        Log.w(TAG, "Closing session: invalid frame length $length")
-                        break
-                    }
-                    val payload = ByteArray(length)
-                    input.readFully(payload)
+                    val payload = readFrame(input)
                     val perfEnabled = performanceEnabled()
                     val receivedAtNs = if (perfEnabled) System.nanoTime() else 0L
                     val message = GeneratedWireCodec.decodeMessage(payload)
@@ -166,31 +171,8 @@ internal class LocalSocketTransport(
                 is RpcCancel -> {
                     session.cancel(message.id)
                 }
-                is RpcEvent -> {
-                    when (message.method) {
-                        // Heartbeat is one-way: mused pings, the SDK only answers.
-                        ProtocolMethods.PING -> {
-                            val ping = GeneratedWireCodec.decodePingParams(message)
-                            sendMessage(GeneratedWireCodec.asEvent(PongParams(ts = ping.ts)))
-                        }
-                        ProtocolMethods.SESSION_WELCOME -> {
-                            if (welcomed) return
-                            welcomed = true
-                            session.observeForeground(foreground) { active ->
-                                if (active == announcedForeground) return@observeForeground
-                                sendMessage(GeneratedWireCodec.asEvent(SessionForegroundParams(active)))
-                                announcedForeground = active
-                            }
-                            Log.i(TAG, "Session established with mused")
-                        }
-                        ProtocolMethods.SESSION_REJECT -> {
-                            val reject = GeneratedWireCodec.decodeSessionRejectParams(message)
-                            Log.e(TAG, "Session rejected by mused: ${reject.code.wireValue} ${reject.message}")
-                            close()
-                        }
-                    }
-                }
-                else -> Unit
+                is RpcEvent -> sendMessage(heartbeatReply(message))
+                is RpcResponse -> throw ProtocolDecodeException("Unexpected RPC response")
             }
         }
 
@@ -279,4 +261,27 @@ internal class LocalSocketTransport(
         private const val UID_ROOT = 0
         private const val UID_SHELL = 2000
     }
+}
+
+private fun readFrame(input: DataInputStream): ByteArray {
+    val length = input.readInt()
+    if (length !in 1..ProtocolConstants.MAX_FRAME_BYTES) throw ProtocolDecodeException("Invalid frame length $length")
+    return ByteArray(length).also(input::readFully)
+}
+
+// The first frame is consumed before the request loop can dispatch any work.
+internal fun readHandshake(input: DataInputStream): SessionRejectParams? {
+    val event = GeneratedWireCodec.decodeMessage(readFrame(input)) as? RpcEvent
+        ?: throw ProtocolDecodeException("Expected handshake event")
+    if (event.method == ProtocolMethods.SESSION_REJECT) return GeneratedWireCodec.decodeSessionRejectParams(event)
+    if (event.method != ProtocolMethods.SESSION_WELCOME) throw ProtocolDecodeException("Unexpected handshake event")
+    val welcome = GeneratedWireCodec.decodeSessionWelcomeParams(JsonObject(event.params.orEmpty()))
+    if (welcome.protocol != ProtocolConstants.PROTOCOL_VERSION) throw ProtocolDecodeException("Incompatible protocol")
+    return null
+}
+
+internal fun heartbeatReply(event: RpcEvent): RpcEvent {
+    if (event.method != ProtocolMethods.PING) throw ProtocolDecodeException("Unexpected session event")
+    val ping = GeneratedWireCodec.decodePingParams(event)
+    return GeneratedWireCodec.asEvent(PongParams(ts = ping.ts))
 }

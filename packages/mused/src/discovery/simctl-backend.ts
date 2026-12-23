@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
+import { addAbortListener } from "node:events";
 import { promisify } from "node:util";
 import { SimulatorInput } from "../input/simulator-input.ts";
 import type { IosDevice } from "./device.ts";
+import { SharedTasks } from "./shared-task.ts";
 
 const execFileAsync = promisify(execFile);
 const XCRUN_TOOL_UNAVAILABLE = 72;
-const SCAN_OPTIONS = { maxBuffer: Number.POSITIVE_INFINITY };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -71,20 +72,44 @@ export function parseRunningApps(listing: string): RunningApps {
 
 export class SimctlBackend {
   readonly input = new SimulatorInput();
-  private readonly runningApps = new Map<string, Promise<RunningApps>>();
+  private readonly runningApps = new SharedTasks<string, RunningApps>();
+  private readonly shutdown = new AbortController();
+  private readonly children = new Set<Promise<void>>();
 
-  public listRunningApps(udid: string): Promise<RunningApps> {
-    const current = this.runningApps.get(udid);
-    if (current) return current;
-    const pending = execFileAsync(
-      "xcrun",
-      ["simctl", "spawn", udid, "launchctl", "list"],
-      SCAN_OPTIONS,
-    )
-      .then(({ stdout }) => parseRunningApps(stdout))
-      .finally(() => this.runningApps.delete(udid));
-    this.runningApps.set(udid, pending);
-    return pending;
+  public listRunningApps(udid: string, signal: AbortSignal): Promise<RunningApps> {
+    return this.runningApps.run(udid, signal, async (active) => {
+      const stdout = await this.scan(["simctl", "spawn", udid, "launchctl", "list"], active);
+      return parseRunningApps(stdout);
+    });
+  }
+
+  public async stop(): Promise<void> {
+    this.shutdown.abort();
+    await this.runningApps.stop();
+    await Promise.all(this.children);
+  }
+
+  private async scan(args: string[], signal: AbortSignal): Promise<string> {
+    const active = AbortSignal.any([signal, this.shutdown.signal]);
+    active.throwIfAborted();
+    const command = execFileAsync("xcrun", args, { maxBuffer: Number.POSITIVE_INFINITY });
+    // execFile's signal can reject before exit and leave a tool that ignores SIGTERM alive.
+    using _cancel = addAbortListener(active, () => command.child.kill("SIGKILL"));
+    const closed = new Promise<void>((resolve) => {
+      command.child.once("close", () => {
+        this.children.delete(closed);
+        resolve();
+      });
+    });
+    this.children.add(closed);
+    try {
+      const { stdout } = await command;
+      active.throwIfAborted();
+      return stdout;
+    } catch (error) {
+      active.throwIfAborted();
+      throw error;
+    }
   }
 
   public async getAppContainer(
@@ -100,21 +125,18 @@ export class SimctlBackend {
     return stdout.trim();
   }
 
-  public async listDevices(): Promise<IosDevice[]> {
-    const result = await execFileAsync("xcrun", ["simctl", "list", "--json"], SCAN_OPTIONS).catch(
-      (error: unknown) => {
-        if (
-          error instanceof Error &&
-          "code" in error &&
-          (error.code === "ENOENT" || error.code === XCRUN_TOOL_UNAVAILABLE)
-        ) {
-          return undefined;
-        }
-        throw error;
-      },
-    );
-    const devices = result ? parseSimulators(result.stdout) : [];
-    this.input.retainDevices(devices);
-    return devices;
+  public async listDevices(signal: AbortSignal): Promise<IosDevice[]> {
+    const stdout = await this.scan(["simctl", "list", "--json"], signal).catch((error: unknown) => {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        (error.code === "ENOENT" || error.code === XCRUN_TOOL_UNAVAILABLE)
+      ) {
+        return undefined;
+      }
+      throw error;
+    });
+    signal.throwIfAborted();
+    return stdout === undefined ? [] : parseSimulators(stdout);
   }
 }

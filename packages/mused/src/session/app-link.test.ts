@@ -1,12 +1,13 @@
 import { once } from "node:events";
-import { createServer } from "node:net";
+import { createServer, type Socket } from "node:net";
+import { setImmediate } from "node:timers/promises";
 import {
   IOS_SIMULATOR_PORT_START,
   PROTOCOL_VERSION,
   SdkMethod,
   type SessionHelloParams,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
+import { encodeFrame, FrameDecoder, RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { AdbBackend } from "../discovery/adb-backend.ts";
 import type { IosDevice } from "../discovery/device.ts";
@@ -42,16 +43,18 @@ function hello(udid: string, pid = 42): SessionHelloParams {
   };
 }
 
-async function listen(params: SessionHelloParams | null) {
-  const clients = new Set<RpcConnection>();
+function listen(params: SessionHelloParams | null) {
+  return listenRaw((socket) => {
+    new RpcConnection(socket).sendEvent(SdkMethod.SESSION_HELLO, params ?? {});
+  });
+}
+
+async function listenRaw(accept: (socket: Socket) => void) {
+  const clients = new Set<Socket>();
   const server = createServer((socket) => {
-    const rpc = new RpcConnection(socket, {
-      onClose: () => {
-        clients.delete(rpc);
-      },
-    });
-    clients.add(rpc);
-    rpc.sendEvent(SdkMethod.SESSION_HELLO, params ?? {});
+    clients.add(socket);
+    socket.once("close", () => clients.delete(socket));
+    accept(socket);
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -61,8 +64,15 @@ async function listen(params: SessionHelloParams | null) {
   ports.set(port, address.port);
   onTestFinished(async () => {
     ports.delete(port);
-    for (const client of clients) client.close();
+    for (const client of clients) client.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+}
+
+function waitForAbort(signal: AbortSignal): Promise<never> {
+  return new Promise((_, reject) => {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
   });
 }
 
@@ -86,7 +96,7 @@ function fixture() {
   });
   onTestFinished(() => link.stop());
   const { signal } = new AbortController();
-  return { registry, link, list, running, signal, devices };
+  return { registry, link, list, running, signal, devices, simulators };
 }
 
 it("ignores unused ports, malformed or incompatible hellos and rejected process identities", async () => {
@@ -96,7 +106,7 @@ it("ignores unused ports, malformed or incompatible hellos and rejected process 
   await listen(hello("A", 43));
   await link.scanApps(undefined, signal);
   expect(list).toHaveBeenCalledTimes(1);
-  expect(running).toHaveBeenCalledExactlyOnceWith("A");
+  expect(running).toHaveBeenCalledExactlyOnceWith("A", expect.any(AbortSignal));
   expect(registry.listApps()).toEqual([]);
 });
 
@@ -169,4 +179,188 @@ it("cancels one waiter without interrupting the shared ownership query", async (
   await other;
   expect(running).toHaveBeenCalledTimes(1);
   expect(registry.resolveApp("A").appId).toBe("demo");
+});
+
+it("sends welcome as the first frame even when ownership takes longer than the heartbeat interval", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, running, signal } = fixture();
+  const query = Promise.withResolvers<ReadonlyMap<number, string>>();
+  const started = Promise.withResolvers<void>();
+  running.mockImplementation(() => {
+    started.resolve();
+    return query.promise;
+  });
+  // RpcConnection would consume and answer a premature ping even before welcome.
+  const frames: unknown[] = [];
+  const received = Promise.withResolvers<void>();
+  await listenRaw((socket) => {
+    const decoder = new FrameDecoder();
+    socket.on("data", (chunk: Buffer) => {
+      for (const frame of decoder.push(chunk)) frames.push(JSON.parse(frame.toString()));
+      if (frames.length >= 2) received.resolve();
+    });
+    socket.write(
+      encodeFrame(JSON.stringify({ method: SdkMethod.SESSION_HELLO, params: hello("A") })),
+    );
+  });
+  const scan = link.scanApps("A", signal);
+  await started.promise;
+  vi.advanceTimersByTime(5001);
+  query.resolve(new Map([[42, "demo"]]));
+  await scan;
+  vi.advanceTimersByTime(5001);
+  await received.promise;
+  expect(frames).toMatchObject([{ method: SdkMethod.SESSION_WELCOME }, { method: SdkMethod.PING }]);
+});
+
+it("drops an abandoned device refresh before retry and prevents its late result from publishing or scanning", async () => {
+  const { link, registry, list, running, simulators, signal, devices } = fixture();
+  const retain = vi.spyOn(simulators.input, "retainDevices");
+  await listen(hello("A"));
+  const stale = Promise.withResolvers<IosDevice[]>();
+  onTestFinished(() => stale.resolve([]));
+  const started = Promise.withResolvers<AbortSignal>();
+  list.mockImplementationOnce((active) => {
+    started.resolve(active);
+    return stale.promise;
+  });
+  const request = new AbortController();
+  const scan = link.scanApps("A", request.signal);
+  const active = await started.promise;
+  request.abort();
+  await expect(scan).rejects.toBe(request.signal.reason);
+  expect(active.aborted).toBe(true);
+  await link.refreshDevices(undefined, signal);
+  stale.resolve([]);
+  await setImmediate();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(registry.listDevices()).toEqual(devices);
+  expect(retain).toHaveBeenCalledExactlyOnceWith(devices);
+  expect(running).not.toHaveBeenCalled();
+});
+
+it("stops a cancelled caller before the port scan even when another caller needs its refresh", async () => {
+  const { link, registry, running, list, signal, devices } = fixture();
+  await listen(hello("A"));
+  const query = Promise.withResolvers<IosDevice[]>();
+  onTestFinished(() => query.resolve(devices));
+  const started = Promise.withResolvers<AbortSignal>();
+  list.mockImplementation((active) => {
+    started.resolve(active);
+    return query.promise;
+  });
+  const controller = new AbortController();
+  const scan = link.scanApps("A", controller.signal);
+  const refresh = link.refreshDevices(undefined, signal);
+  const active = await started.promise;
+  controller.abort();
+  await expect(scan).rejects.toBe(controller.signal.reason);
+  expect(active.aborted).toBe(false);
+  query.resolve(devices);
+  await refresh;
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(registry.listDevices()).toEqual(devices);
+  expect(running).not.toHaveBeenCalled();
+});
+
+it("closes only unregistered sockets when the last scan waiter leaves and retries immediately", async () => {
+  const { link, registry, running, signal } = fixture();
+  const welcomed = Promise.withResolvers<void>();
+  await listenRaw((socket) => {
+    const rpc = new RpcConnection(socket);
+    rpc.onEvent(({ method }) => {
+      if (method === SdkMethod.SESSION_WELCOME) welcomed.resolve();
+    });
+    rpc.sendEvent(SdkMethod.SESSION_HELLO, hello("A"));
+  });
+  await listen(hello("B"));
+  const started = Promise.withResolvers<AbortSignal>();
+  const stale = Promise.withResolvers<ReadonlyMap<number, string>>();
+  onTestFinished(() => stale.resolve(new Map()));
+  running.mockImplementation(async (id, active) => {
+    if (id === "A") return new Map([[42, "demo"]]);
+    started.resolve(active);
+    return stale.promise;
+  });
+  const request = new AbortController();
+  const scan = link.scanApps(undefined, request.signal);
+  const [active] = await Promise.all([started.promise, welcomed.promise]);
+  const app = registry.resolveApp("A");
+  request.abort();
+  await expect(scan).rejects.toBe(request.signal.reason);
+  expect(active.aborted).toBe(true);
+  running.mockResolvedValue(new Map([[42, "demo"]]));
+  await link.scanInputApps("B", signal);
+  const second = registry.resolveApp("B");
+  stale.resolve(new Map([[42, "demo"]]));
+  await setImmediate();
+  expect(registry.resolveApp("A")).toBe(app);
+  expect(registry.resolveApp("B")).toBe(second);
+  expect(running).toHaveBeenCalledTimes(3);
+});
+
+it("leaves an ownership query when its SDK disconnects without failing discovery", async () => {
+  const { link, registry, running, signal } = fixture();
+  const peer = Promise.withResolvers<Socket>();
+  await listenRaw((socket) => {
+    peer.resolve(socket);
+    new RpcConnection(socket).sendEvent(SdkMethod.SESSION_HELLO, hello("A"));
+  });
+  const started = Promise.withResolvers<AbortSignal>();
+  running.mockImplementation((_id, active) => {
+    started.resolve(active);
+    return waitForAbort(active);
+  });
+  const scan = link.scanApps("A", signal);
+  const active = await started.promise;
+  (await peer.promise).destroy();
+  await scan;
+  expect(active.aborted).toBe(true);
+  expect(registry.listApps()).toEqual([]);
+});
+
+it("stops a pending port handshake without waiting for the hello timeout", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, registry } = fixture();
+  const accepted = Promise.withResolvers<Socket>();
+  await listenRaw((socket) => accepted.resolve(socket));
+  const controller = new AbortController();
+  const scan = link.scanApps("A", controller.signal);
+  const socket = await accepted.promise;
+  const closed = once(socket, "close");
+  controller.abort();
+  await expect(scan).rejects.toBe(controller.signal.reason);
+  await closed;
+  expect(registry.listApps()).toEqual([]);
+});
+
+it("aborts outstanding refresh and port queries when AppLink stops", async () => {
+  const { link, registry, running, list, signal } = fixture();
+  await listen(hello("A"));
+  const query = Promise.withResolvers<AbortSignal>();
+  running.mockImplementation((_id, active) => {
+    query.resolve(active);
+    return waitForAbort(active);
+  });
+  const scan = link.scanApps("A", signal);
+  const ownership = await query.promise;
+  const started = Promise.withResolvers<AbortSignal>();
+  list.mockImplementation((active) => {
+    started.resolve(active);
+    return waitForAbort(active);
+  });
+  const refresh = link.refreshDevices(undefined, signal);
+  const devices = await started.promise;
+  const done = Promise.allSettled([scan, refresh]);
+  await link.stop();
+  expect((await done).map((r) => r.status)).toEqual(["rejected", "rejected"]);
+  expect(ownership.aborted).toBe(true);
+  expect(devices.aborted).toBe(true);
+  expect(registry.listApps()).toEqual([]);
 });

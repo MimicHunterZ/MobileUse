@@ -241,8 +241,8 @@ export class MusedServer {
       return { protocol: PROTOCOL_VERSION, daemonVersion: MUSED_VERSION };
     },
 
-    [DaemonMethod.DAEMON_STATUS]: async () => {
-      await this.appLink.refreshDevices();
+    [DaemonMethod.DAEMON_STATUS]: async (_params, _timeoutMs, signal) => {
+      await this.appLink.refreshDevices(undefined, signal);
       return {
         running: true,
         version: MUSED_VERSION,
@@ -265,8 +265,8 @@ export class MusedServer {
       return { stopping: true };
     },
 
-    [DaemonMethod.DEVICES_LIST]: async () => {
-      await this.appLink.refreshDevices();
+    [DaemonMethod.DEVICES_LIST]: async (_params, _timeoutMs, signal) => {
+      await this.appLink.refreshDevices(undefined, signal);
       const devices = this.registry.listDevices().map((d) => ({
         id: d.id,
         platform: d.platform,
@@ -284,7 +284,7 @@ export class MusedServer {
     },
 
     [DaemonMethod.LOCK_ACQUIRE]: async (params, _timeoutMs, signal) => {
-      await this.appLink.refreshDevices(params.device);
+      await this.appLink.refreshDevices(params.device, signal);
       signal.throwIfAborted();
       const dev = this.registry.resolveSingleDevice(params.device);
       const ttlMs = params.ttl !== undefined ? parseDurationMs(params.ttl, "ttl") : undefined;
@@ -294,11 +294,12 @@ export class MusedServer {
       });
     },
 
-    [DaemonMethod.LOCK_RELEASE]: async (params) => {
+    [DaemonMethod.LOCK_RELEASE]: async (params, _timeoutMs, signal) => {
       const force = params.force === true;
       let deviceId = params.device;
       if (force && !deviceId) {
-        await this.appLink.refreshDevices();
+        await this.appLink.refreshDevices(undefined, signal);
+        signal.throwIfAborted();
         deviceId = this.registry.resolveSingleDevice().id;
       }
       return this.locks.release({

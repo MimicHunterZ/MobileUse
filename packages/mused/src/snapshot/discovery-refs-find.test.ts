@@ -2046,6 +2046,39 @@ esac
     },
   );
 
+  it.each(["emulator-5554", "other-device"])(
+    "never releases a new lock on %s when a cancelled force unlock resumes",
+    async (device) => {
+      const { daemon, cli } = await startDiscovery();
+      const { lockId } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
+      const started = Promise.withResolvers<AbortSignal>();
+      const refresh = Promise.withResolvers<void>();
+      // A shared refresh may still complete after this request loses its right to unlock.
+      daemon.appLink.refreshDevices = (_deviceId, signal) => {
+        started.resolve(signal);
+        return refresh.promise;
+      };
+      const controller = new AbortController();
+      const pending = cli.request(
+        DaemonMethod.LOCK_RELEASE,
+        { force: true },
+        { signal: controller.signal },
+      );
+      const signal = await started.promise;
+      controller.abort();
+      await expect(pending).rejects.toThrow(/cancelled/);
+      // The next request on this connection is processed after the cancellation frame.
+      await requestDaemon(cli, DaemonMethod.LOCK_RELEASE, { lock: lockId });
+      expect(signal.aborted).toBe(true);
+      const original = daemon.registry.resolveSingleDevice();
+      daemon.registry.updateDevices([{ ...original, id: device }]);
+      const replacement = daemon.locks.acquire(device);
+      refresh.resolve();
+      const { locks } = await requestDaemon(cli, DaemonMethod.LOCK_LIST, {});
+      expect(locks).toMatchObject([{ deviceId: device, lockId: replacement.lockId }]);
+    },
+  );
+
   it("finishes discovery after TTL expiry even if the next owner unlocks", async () => {
     const { cli, sdkA, daemon } = await startDiscovery();
     const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {
