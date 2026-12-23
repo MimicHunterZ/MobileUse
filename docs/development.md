@@ -1,0 +1,64 @@
+# 本地开发与示例验证
+
+本页供在 MobileUse 仓库中构建和验证工具的开发者使用。接入自己的 Debug 应用时，按宿主选择 [Android](../sdk/android/README.md)、[iOS](../sdk/ios/README.md) 或 [Flutter](../sdk/flutter/README.md)。
+
+查询应用界面和按引用操作需要接入 SDK。未指定应用时，按全屏像素坐标操作或发送按键只需连接设备。iOS 输入取决于[模拟器的 HID 支持](architecture/ui-input.md#4-设备后端与框架扩展)。
+
+## 从源码运行
+
+在仓库根目录使用 Node.js 24+ 和 [仓库指定的 pnpm](../package.json)。构建包含 Android 拖动辅助程序，需要 JDK 17+、Android SDK Platform 和 Build Tools，非默认安装路径设置 `ANDROID_HOME`。macOS 构建还需要 Xcode 和 iOS Simulator SDK。以下示例使用 Bash 或 Zsh 和 `jq`。
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run build
+muse() { node packages/cli/dist/bin.mjs "$@"; }
+muse --version
+muse devices
+```
+
+`muse` 会按需启动守护进程。Android 设备需能通过 `adb` 访问，iOS 模拟器需已启动。升级已有工作区时先看[版本与连接](cli.md#版本与连接)。
+
+## 读取界面并点击一次
+
+在同一终端将 `MUSE_DEVICE` 设为 `devices` 返回的设备 `id`。已有 Debug 应用时，启动应用并保持前台。也可以按[设备验收](../e2e/README.md)安装 Demo。退出已运行的 Demo，再选择下方对应平台的命令启动示例。
+
+```sh
+export MUSE_DEVICE='<设备 id>'
+```
+
+- Android 计数器使用 `state-counter-increment`，点击后当前值加一。
+  ```sh
+  adb -s "$MUSE_DEVICE" shell am start -W -n io.github.mimichunterz.mobileuse.demo/.debug.CaseCatalogActivity --es scene state/counter
+  ```
+- iOS 模拟器的重叠按钮场景使用 `overlay-over`，点击后“等待操作”变为“上层按钮”。
+  ```sh
+  xcrun simctl launch "$MUSE_DEVICE" io.github.mimichunterz.mobileuse.demo -scenario overlay
+  ```
+
+等界面出现后执行 `muse apps`，用 `data.apps` 中前台进程的 `target` 设置 `MUSE_APP`。将 `button_id` 换成页面上的标识。以下命令只在唯一匹配时点击，子 Shell 退出时释放设备锁。
+
+```sh
+export MUSE_APP='<应用 target>'
+button_id='overlay-over'
+(
+  set -e
+  MUSE_LOCK=$(muse lock | jq -er '.data.lockId')
+  export MUSE_LOCK
+  trap 'muse unlock' EXIT
+  muse tree
+  ref=$(muse find --id "$button_id" | jq -er '.data.matches | select(length == 1) | .[0].ref')
+  muse tap "$ref"
+)
+```
+
+iOS 示例的一次实际输出如下，省略快照路径和其他节点。引用编号以当次查询为准。
+
+```text
+tap @822 sent
+snapshotId: snap_15
+diff:
+  ~ Text @924 "上层按钮"
+  ~ AccessibilityNode @930 label="上层按钮" value="开始、上层按钮"
+```
+
+`sent` 表示设备后端已发送输入。核对 `diff` 中的新增、移除和修改，确认应用效果。`find` 保留上次全局 `tree` 的比较基线。若回执显示 `ui: unavailable`，先重新读取界面，避免重复点击。脚本需要[完整回执](commands/input-result.md)时，在上面的点击命令中加上 `--format json`。

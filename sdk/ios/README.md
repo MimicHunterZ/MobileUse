@@ -6,7 +6,7 @@
 
 ## 1. 构建本地静态库和 CLI
 
-在 MobileUse 仓库根目录执行。Xcode 从[根 Swift 包](../../Package.swift)构建 `MobileUse` 产品，`libtool` 将它和依赖模块的目标文件合为一个静态库。
+先按[从源码运行](../../docs/development.md#从源码运行)准备开发机并构建 CLI。在 MobileUse 仓库根目录执行以下命令。Xcode 从[根 Swift 包](../../Package.swift)构建 `MobileUse` 产品，`libtool` 将它和依赖模块的目标文件合为一个静态库。
 
 ```sh
 out="$PWD/.build/ios-sim"
@@ -15,9 +15,6 @@ xcodebuild -scheme MobileUse -configuration Debug \
   -derivedDataPath "$out" ARCHS=arm64 build &&
 xcrun libtool -static -o "$out/libMobileUse.a" \
   "$out"/Build/Products/Debug-iphonesimulator/MobileUse*.o
-
-pnpm install --frozen-lockfile
-pnpm run build
 ```
 
 切换 SDK 版本或 Xcode 后重新构建静态库。其他开发机和 CI 如需构建同一 Debug 模拟器配置，也要先生成该文件。

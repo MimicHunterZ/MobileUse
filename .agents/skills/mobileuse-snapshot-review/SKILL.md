@@ -9,14 +9,7 @@ description: 生成、刷新或核对 MobileUse 的 Android View、Compose、原
 
 ## 采集与重建
 
-```sh
-pnpm review android --device "$SERIAL"
-pnpm review android --device "$SERIAL" --case windows/compose-modal
-pnpm review ios --device "$UDID"
-pnpm review flutter --platform android --device "$SERIAL"
-pnpm review flutter --platform ios --device "$UDID"
-pnpm review --from "artifacts/$RUN/review.html"
-```
+按[报告命令](../../../e2e/README.md#报告与失败排查)选择平台、场景或已有报告。
 
 变更 SDK、操作或场景后，在目标设备重新采集。生成器使用该次快照的完整 JSON 与截图，核对压缩 YAML，生成对应的紧凑文本。iOS 原生报告使用真实 muse 输入和控件回调，Flutter 报告只需对应平台的 Flutter 示例。局部报告保存在独立运行目录。
 

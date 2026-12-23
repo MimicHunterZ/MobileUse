@@ -1,15 +1,14 @@
 # Flutter UI 快照与运行时架构
 
-Android Debug 与 iOS 模拟器 Debug 均使用 `mobileuse_flutter` 接入。即使页面全部由 Flutter 绘制，快照采集入口仍是原生窗口：`FlutterProvider` 负责宿主与引擎，Dart 负责已挂载的 Element，原生 SDK 在 App 内合并后返回一次 `ui.getTree` 响应。同一开发依赖同时为 Android 与 iOS 模拟器提供 Flutter（Dart）运行态代码执行能力，纯原生 Android / iOS SDK 保持零 Flutter 依赖。
+Flutter 页面从原生窗口开始采集。`FlutterProvider` 找到挂载的引擎，Dart 遍历已挂载的 Element，原生 SDK 回填子树并返回一次 `ui.getTree` 响应。执行 Dart 片段时，原生插件复核引擎和实例，开发机通过 [Dart VM Service](#6-dart-代码执行eval) 求值。
 
 ## 1. 构建与注册
 
-宿主只需在 `dev_dependencies` 中声明本地插件（Android 最低 API 24；iOS 面向 iOS 16+ 模拟器，支持 SwiftPM 与 CocoaPods）。应用自行创建 Binding、选择 Zone 并调用 `runApp`。具体命令见 [SDK 接入说明](../../sdk/flutter/README.md)。
+[开发依赖](../../sdk/flutter/README.md)同时提供原生与 Dart 插件。原生插件按引擎创建实例，Dart 在每个根 isolate 注册一次。应用仍自行创建 Binding、选择 Zone 并调用 `runApp`。
 
-- **Android**：[插件构建脚本](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts) 在 Debug 源集编译仓库里的 protocol、core、transport、sdk、flutter 源码，复用初始化清单和 ServiceLoader 注册文件。AndroidX Startup 启动进程级 SDK，独立 Gradle 模块 `mobileuse-flutter` 使用 `compileOnly` 编译对应版本的 embedding。Release 构建通过开发依赖隔离原生 SDK，Dart 的 `kDebugMode` 分支使采集器可被裁剪。已验证的依赖图和产物边界见 [实验记录](../research/flutter.md#7-单插件接入验证)。
-- **iOS**：同时提供 [SwiftPM 插件清单](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Package.swift) 与 [CocoaPods podspec](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter.podspec)，共享同一份桥接源码（`MobileUsePlugin.swift`、`FlutterProvider.swift`、`FlutterEvalBridge.swift`、`FlutterSnapshotDecoder.swift`、`GeneratedFlutterBridge.swift`、`MobileUseFlutterObjC.m`），且不向纯原生 iOS SDK 引入 `Flutter.framework` 依赖。Flutter 启用 SwiftPM 时走 `Package.swift`（通过 `#filePath` 解析软链接定位仓库根 [Package.swift](../../Package.swift) 并跳过 Pod）；禁用 SwiftPM 或 Add-to-App Flutter Module 时走 `mobileuse_flutter.podspec`，在 `pod install` 解析阶段将仓库 `sdk/ios/Sources` 以相对文件软链接增量镜像至 git 忽略目录 `ios/MobileUseSources/`，通过 `MOBILEUSE_SINGLE_MODULE` 条件导入宏与 `-package-name MobileUse` 在单 Pod target 内复用源码，兼容动态框架（`use_frameworks!`）、静态框架（`use_frameworks! :linkage => :static`）与 `use_modular_headers!`。[MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift) 在 Debug 模拟器下注册 `FlutterProvider` 与 `FlutterEvalService` 并调用 `MobileUseSDK.ensureStarted()`（同时强引用 `MobileUseCore.runtimeVersion` 以保留 `MobileUseRuntime` 的 ObjC `+load`）；在非 Debug 或非模拟器目标下编译为空壳入口，保证真机与 Release 编译通过。Flutter 3.47.6 尚未在 iOS 上过滤 `dev_dependencies`（`flutter/flutter#163874`）。
-- Flutter 工具按 [pubspec.yaml](../../sdk/flutter/mobileuse_flutter/pubspec.yaml) 分别生成原生和 Dart 插件注册入口。原生插件每个引擎一个实例，Dart 在每个根 isolate 注册一次。切换构建模式需要重新生成注册文件。
-- iOS 使用 `flutter run` 时默认开启 `TRACK_WIDGET_CREATION=true`；使用离线命令 `flutter build ios --simulator --debug` 时，Flutter 工具默认写入 `TRACK_WIDGET_CREATION=false`，需在构建配置中设为 `true` 才能保留本地 Widget 创建位置（`flutter.local`）、业务分组与外层控件动作归属。
+- **Android** 的[构建脚本](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts)将原生 SDK 和桥接源码编入 Debug 源集，复用 AndroidX Startup 和 ServiceLoader。Release 隔离方式见[单插件接入验证](../research/flutter.md#7-单插件接入验证)。
+- **iOS** 的 [SwiftPM 插件](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Package.swift)通过软链接解析仓库根包。[CocoaPods](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter.podspec) 在安装阶段将 SDK 源文件以软链接引入同一 Pod target，使用 `MOBILEUSE_SINGLE_MODULE` 区分导入方式。两种构建共用桥接实现。Flutter 3.47.6 在 iOS 上仍会注册开发依赖，插件仅在 Debug 模拟器启用采集和求值。
+- 切换构建模式时需重新生成注册文件。iOS 离线构建还需注意 [Widget 创建位置配置](../../sdk/flutter/README.md#应用接入)，它会影响业务分组和外层控件的动作归属。
 
 ## 2. 引擎生命周期与通道
 
@@ -104,22 +103,21 @@ Dart 端按 Element 身份分配编号，仅弱引用原对象。通道响应包
 
 ## 6. Dart 代码执行（eval）
 
-Flutter Dart 求值以零依赖 SPI 挂接在原生核心 SDK 之上，由 `mused` 经短连接 Dart VM Service 驱动执行（命令契约见 [eval 命令](../commands/eval.md)，实验依据与底层约束见 [Flutter 对象探针实验](../research/flutter-runtime-probe.md)）。
+### 插件能力与连接
 
-### 零依赖扩展与动态能力宣告
+原生 SDK 定义 `FlutterEvalService`，应用注册实现后才在握手中声明 `runtime.flutterResolve` 与 `runtime.flutterRelease`。命令参数见 [eval](../commands/eval.md)，实验依据见 [Flutter 对象探针](../research/flutter-runtime-probe.md)。
 
-- **Android**：`mobileuse-core` 定义仅引用 `mobileuse-protocol` 的 `FlutterEvalService`，`MobileUseInitializer` 在 `FLAG_DEBUGGABLE` 下通过 `ServiceLoader` 加载 `mobileuse-flutter` 提供的 [AndroidFlutterEvalService](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/AndroidFlutterEvalService.kt)。[MobileUseBridge](../../sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt) 维护进程内活跃引擎注册表，支持无快照求值与多引擎检测。
-- **iOS 模拟器**：`MobileUseCore` 定义 `FlutterEvalService`，[MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift) 注册 [FlutterEvalBridge](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterEvalBridge.swift) 至 `MobileUseSDK`。`SimulatorServer` 在每次新连接构造 `session.hello` 时动态生成 `modules`，避免 ObjC `+load` 与插件注册先后顺序导致能力漏宣告。
-- **方法级宣告**：仅当宿主注册了 `FlutterEvalService` 时，`runtime` 模块才宣告 `runtime.flutterResolve` 与 `runtime.flutterRelease`，纯原生应用的能力面保持不变。
+- Android 通过 `ServiceLoader` 加载 [AndroidFlutterEvalService](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/AndroidFlutterEvalService.kt)。[MobileUseBridge](../../sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt) 维护进程内活跃引擎，供无绑定求值和多引擎检测使用。
+- iOS 的 [MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift) 注册 [FlutterEvalBridge](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterEvalBridge.swift)。若首次注册晚于连接建立，[SimulatorServer](../../sdk/ios/Sources/MobileUseTransport/SimulatorServer.swift) 会关闭原会话，重连时重新声明能力。此时需要重新查询节点引用。
 
-### 进程内解析、4 变量钉住与统一编码
+### 目标复核与临时引用
 
 `evalResolve` 与 `evalRelease` 复用 `io.github.mimichunterz.mobileuse/tree` 通道。原生服务传入强类型参数，生成的调用对象绑定方法名、请求编码和结果解码。
 
 - **会话隔离**：原生 SDK 为每个连接分配会话编号，向 Dart 转发解析请求时附上该编号。Dart 发现编号变化后清除上一会话的对象表和待消费的 pin。会话编号与[节点引用的内外编号](live-node-queries.md)相互独立。
 - **节点与引擎校验**：原生 SDK 仅向求值插件提供按编号查询句柄的只读接口。两端 `NodeRegistry` 为 Flutter 虚拟节点保留轻量弱引用句柄（含引擎挂载标记与 Dart `elementId`）。解析 `@ref` 时先在原生主线程校验宿主挂载与引擎代次有效，再向所属引擎转发（Android 后台无需重采整树）；无绑定且存在多个活跃引擎时返回 `AMBIGUOUS` 并列出候选 Isolate。
 - **Dart 桥接（[eval_bridge.dart](../../sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart)）**：通过 `Service.getInfo()` 获取 `serverWebSocketUri`（为空时按需启用内建 Web 服务），显式预热 `MobileUseEvalBridge.runtime` 与 `_pendingPins` 静态字段避免 VM Service 读到 `@Sentinel`。节点目标校验 `element.mounted` 区分 `NOT_HITTABLE` 与 `STALE_REF`，将 `self`（`Element`）、`state`、`widget`、`renderObject` 存入 `_pendingPins[pinId]` 并挂短 TTL 定时器；对象句柄目标按当前 SDK 连接代次检索弱引用 `SessionObjects` 表。
-- **编码与消费**：生成的 `muBridge.encode` 负责封装求值结果和句柄列表。Dart 遍历回调通过 `EvalDataWriter` 写入值，使用显式栈处理深层结构，规则与 Android / iOS 对齐（超安全整数与非有限浮点转字符串、循环引用与非基本类型签发 `obj_<32hex>`）。正常路径在求值包装闭包入口第一时间调用 `muBridge.consumePin(pinId)` 释放钉住，免除成功路径的 `release` 往返；仅当未进入执行或结果未知时由 `mused` 的 `finally` 调 `runtime.flutterRelease`。
+- **编码与消费**：生成的 `muBridge.encode` 负责封装求值结果和句柄列表。Dart 遍历回调通过 `EvalDataWriter` 写入值，使用显式栈处理深层结构，规则与 Android / iOS 对齐（超安全整数与非有限浮点转字符串、循环引用与非基本类型签发 `obj_<32hex>`）。正常路径在求值包装闭包入口第一时间调用 `muBridge.consumePin(pinId)` 释放临时强引用，省去成功路径的 `release` 往返；仅当未进入执行或结果未知时由 `mused` 的 `finally` 调 `runtime.flutterRelease`。
 
 ### `mused` 短连接双模式执行
 

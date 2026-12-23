@@ -4,6 +4,8 @@ Android 和 iOS SDK 在 App 进程内组装已构建的界面树。`mused` 负�
 
 ## 1. 采集与查询
 
+下图以 Android 混排页面为例。iOS 的窗口选择、并发回填和主线程合并见 [UIKit](#uikit)。各框架的采集细节见 [View](#view-与虚拟节点)、[Compose](#compose)、[SwiftUI](#swiftui) 和 [Flutter](flutter.md)。
+
 ```mermaid
 sequenceDiagram
     participant CLI as muse
@@ -44,16 +46,13 @@ sequenceDiagram
 
 ## 2. 采集内核
 
-[AndroidX Startup 初始化器](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/MobileUseInitializer.kt) 在主进程启动 SDK，直接注册内置 `UiModule`（以及 Debug 应用的 `EvalModule`），并通过 `ServiceLoader` 发现外部 `NodeProvider` 与 `NodeAdapter`。`UiModule` 注册 `ui.getTree`，创建内置 `ViewProvider` 并传入按优先级降序排列的外部 Provider。iOS 端在 `MobileUseCore`（[NodeSpi.swift](../../sdk/ios/Sources/MobileUseCore/NodeSpi.swift)、[NodeRegistry.swift](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift)）实现了对称的核心 SPI 与注册表，供 `SwiftUIProvider`、自定义 `UIView` 适配器及后续 iOS Flutter 接入复用。
+[AndroidX Startup](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/MobileUseInitializer.kt) 在主进程启动 SDK，通过 `ServiceLoader` 发现扩展。iOS 通过 [MobileUseCore](../../sdk/ios/Sources/MobileUseCore/NodeSpi.swift) 注册扩展，内置 SwiftUI 采集器和 [Flutter 插件](flutter.md#5-ios-回填)共用同一套挂载机制。
 
-| 对象 | 职责与作用范围 |
-|---|---|
-| [UiModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/UiModule.kt) | 实现 `UiService`，管理单次请求的截止时间、窗口遍历、等待与回填（流式线格式编码由 `mobileuse-transport` 完成） |
-| [SnapshotContext](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeSpi.kt) | 整次采集共用注册表、取消状态和待回填任务 |
-| [TraversalContext](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/TraversalContext.kt) | 每条遍历路径携带屏幕、裁剪区、最近滚动区域、累计透明度、模态与局部遮挡者、`snapshotChild` |
-| [NodeRegistry](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeRegistry.kt) | 主线程分配本地编号，维护对象身份与虚拟节点句柄 |
-| `NodeProvider` | `claims(host)` 认领框架挂载点，`snapshot(mount, ctx, traversal)` 返回节点或跳过该子树 |
-| `NodeAdapter` / `NodeAdapterRunner` | `NodeAdapter` 按 `targetType` 描述一类组件并通过 `NodeMetadataBuilder` 写入描述字段与 `HostExtensions`；`NodeAdapterRunner` 统一执行类型匹配与元数据合并 |
+| 扩展需求 | 负责对象 | 示例 |
+|---|---|---|
+| 接管框架子树 | `NodeProvider` | Compose 或 Flutter 识别宿主后遍历框架节点，遇到内嵌原生视图时交回原生采集器 |
+| 补充控件信息 | `NodeAdapter` | 为已有控件补充[元数据和宿主扩展](../adr/0019-node-metadata.md)，保留通用采集结果和子树 |
+| 跨帧合并 | `SnapshotContext` | 同一次采集共享取消状态、待回填任务与会话注册表。单条遍历路径另外携带裁剪、透明度和遮挡上下文 |
 
 ### 分发与回交
 
@@ -153,7 +152,7 @@ Android 与 iOS 端的 `FlutterProvider` 均保留原生 `FlutterView`，向所�
 
 ### UIKit
 
-iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift) 收到 `ui.getTree` 后，在主线程执行 [UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)。[SnapshotContext.captureRoots](../../sdk/ios/Sources/MobileUseCore/NodeSpi.swift) 管理初始遍历、分批回填与子树拼接。回填结束后统一收集页面、计算遮挡，再在后台编码并传输结果。
+iOS 模拟器的采集结果省略窗口焦点。[会话](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift) 收到 `ui.getTree` 后，在主线程执行 [UIKit 采集](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)。[SnapshotContext.captureRoots](../../sdk/ios/Sources/MobileUseCore/NodeSpi.swift) 管理初始遍历、分批回填与子树拼接。回填结束后统一收集页面、计算遮挡，再在后台编码并传输结果。
 
 异步 Provider 通过 `defer` 登记操作与合并闭包。使用回调的 Provider 可通过 `deferReply` 在遍历时立即发出请求。每批操作在同一 `withThrowingTaskGroup` 中并发等待和解码。整批成功后，主线程按登记顺序合并，合并时新登记的操作进入下一批。任一操作抛错时，任务组取消同批剩余子任务，当前批次不执行合并。
 
@@ -173,7 +172,7 @@ iOS 模拟器上的 SDK 声明 `ui` v1，省略窗口焦点。[会话](../../sdk
 
 [SwiftUIProvider](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 作为内置 `NodeProvider` 接入 `UIKitSnapshot`，从已挂载的 `_UIHostingView` 读取调试记录，内部拆分为解析器（`SwiftUIParser` 产出只读 `ParsedSwiftUINode`）、外部挂载表（`SwiftUIMounts`）与冻结器（`SwiftUIFreezer`），按原有层级生成 `origin=swiftui` 的子树，与 UIKit 共用 `NodeRegistry` 编号和屏幕坐标。文字和无障碍标签保留在 `Text` 节点上，标识写入 `testId`。同名文字各自拥有独立引用。
 
-SwiftUI 默认启用调试掩码 `511`，宿主已有设置优先。[采集器](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIAttributeGraph.swift)在主线程持有宿主的 `ViewGraph` 和根子图，按子元素迭代顺序读取 AttributeGraph。每条记录的元类型、主值、附加属性和弱属性均取自同一树元素。无独立调试记录的元素只提升其子节点，顺序不变。动态值在本次读取内复制。缺少必要接口、根子图或解析所需的属性时，整次采集失败，保留上次有效绑定。
+[MobileUseRuntime](../../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 通过 ObjC `+load` 在应用入口前启用 SwiftUI 调试记录，宿主已有设置优先。[采集器](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIAttributeGraph.swift)在主线程持有宿主的 `ViewGraph` 和根子图，按子元素迭代顺序读取 AttributeGraph。每条记录的元类型、主值、附加属性和弱属性均取自同一树元素。无独立调试记录的元素只提升其子节点，顺序不变。动态值在本次读取内复制。缺少必要接口、根子图或解析所需的属性时，整次采集失败，保留上次有效绑定。
 
 [身份核对](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIIdentity.swift)使用实际输出记录的完整弱属性和精确元类型，保留泛型实参。动作归属到外层按钮时，按钮仍用自身记录的身份。每个宿主独立统计候选次数，复核弱属性指向本次主属性且候选唯一后才登记可复用编号。缺证据和同键冲突都保留完整节点，分别分配临时编号。引用的失效与恢复见[实时节点查询](live-node-queries.md#2-让手势读取当前几何)。
 
@@ -223,13 +222,7 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 ## 6. 引用与快照生命周期
 
-[Registry](../../packages/mused/src/session/registry.ts) 按设备和应用管理 [SnapshotStore](../../packages/mused/src/snapshot/snapshot-store.ts)。[RefSpace](../../packages/mused/src/snapshot/ref-space.ts) 在应用内递增发号，按 SDK 连接分别维护双向映射。页面、`rootId`、遮挡编号和节点共用这一映射。只有实际返回的节点与页面可用于查询。会话断开后释放映射，保留发号进度。
-
-[SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 出队时复核[设备锁](../architecture.md#4-设备锁与命令调度)，等待应用发现时响应主动解锁和请求取消。采集要求前台和 `ui.getTree` 能力。`tree @ref` 按原节点或页面的 `rootId` 展开，局部结果省略 `pages`，压缩时仍保留页面根。`find` 搜索压缩前的完整树。
-
-完整记录先校验响应，将坐标、路径和区域统一为屏幕 px，再按请求 UUID 写入 JSON。复核取消状态、连接和请求归属后才发布新增编号。失败不占用对外编号。文件保留规则见[命令契约](../commands/tree.md#2-引用与文件)。
-
-[输入定位](ui-input.md#快照几何证据)按手势重新读取当前树，临时建立[节点索引](../../packages/mused/src/snapshot/snapshot-nodes.ts)，记录父节点、窗口根、页面和编号冲突。此次查询只供选点，操作后另采集一次，用于[差异比较](live-node-queries.md)。
+SDK 用会话内编号描述节点、页面根和遮挡关系。`mused` 只发布本次实际采集到的节点和页面，展示压缩不影响绑定。手势定位使用临时[节点索引](../../packages/mused/src/snapshot/snapshot-nodes.ts)，保留祖先和窗口证据。各类查询的文件写入、编号发布、断连与差异基线见[实时节点查询](live-node-queries.md#1-引用文件与基线)。
 
 ## 7. 设备验收
 
