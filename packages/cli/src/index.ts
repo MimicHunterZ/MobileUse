@@ -82,10 +82,11 @@ export async function runCli(
     const input = isInputAction(cmd) ? parseInput(cmd, args, startedAt) : undefined;
     const evaluation = cmd === "eval" ? await parseEval(args, startedAt) : undefined;
     const success = (data: CliData) => jsonSuccess(commandName, data, startedAt, pretty);
+    const { paths, daemonBinPath } = options;
     const client = await connectToDaemon({
-      paths: options.paths,
+      ...(paths && { paths }),
       autoStart: !daemon,
-      daemonBinPath: options.daemonBinPath,
+      ...(daemonBinPath !== undefined && { daemonBinPath }),
     });
     if (!client) {
       if (daemon) return success(daemon.offline);

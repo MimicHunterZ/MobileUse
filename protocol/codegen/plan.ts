@@ -4,6 +4,7 @@ import {
   type SdkErrorDataSpec,
   type SdkModuleSpec,
   type SdkPlatform,
+  type SdkServices,
 } from "../schema/methods.ts";
 import type {
   DiscriminatedUnionDef,
@@ -29,8 +30,8 @@ export interface EvalDataPlan {
   ownerType: string;
   valueField: string;
   handlesField: string;
-  handleType?: string;
-  summaryType?: string;
+  handleType: string | undefined;
+  summaryType: string | undefined;
 }
 
 export interface ProtocolConstants {
@@ -57,7 +58,7 @@ export interface FieldPlan {
   type: FieldType;
   optional: boolean;
   nullable: boolean;
-  literalString?: string;
+  literalString: string | undefined;
 }
 
 export type StreamValue =
@@ -84,11 +85,11 @@ export interface ObjectPlan {
   kind: "object";
   name: string;
   fields: FieldPlan[];
-  mutable?: boolean;
+  mutable: boolean;
   strictKeys: boolean;
   literalFields: FieldPlan[];
   nonLiteralFields: FieldPlan[];
-  stream?: StreamPlan;
+  stream: StreamPlan | undefined;
 }
 
 export interface ShapeUnionPlan {
@@ -128,13 +129,9 @@ export interface RpcErrorDataPlan {
   fields: { name: string; enumType: string; wireValue: string }[];
 }
 
-export interface RpcServicePlan {
-  serviceName: string;
-  serviceType?: string;
-  optional: boolean;
-}
+export type RpcServicePlan<P extends SdkPlatform> = NonNullable<SdkServices[P]>;
 
-export interface RpcMethodPlan {
+export interface RpcMethodPlan<P extends SdkPlatform> {
   name: string;
   methodConst: string;
   shortConst: string;
@@ -142,42 +139,40 @@ export interface RpcMethodPlan {
   resultType: string;
   streaming: boolean;
   serviceHandler: string;
-  serviceName: string;
-  serviceType?: string;
-  serviceOptional: boolean;
+  service: RpcServicePlan<P>;
   dispatchKind: "request" | "eval" | "prepared" | "callerActive";
   invalidArgsMessage: string;
-  invalidArgsErrorData?: RpcErrorDataPlan;
+  invalidArgsErrorData: RpcErrorDataPlan | undefined;
 }
 
-export interface RpcModuleServiceGroup {
+export interface RpcModuleServiceGroup<P extends SdkPlatform> {
   serviceName: string;
   optional: boolean;
-  methods: RpcMethodPlan[];
+  methods: RpcMethodPlan<P>[];
 }
 
-export interface RpcModulePlan {
+export interface RpcModulePlan<P extends SdkPlatform> {
   name: string;
   moduleConst: string;
   version: number;
   alwaysPresent: boolean;
-  methods: RpcMethodPlan[];
-  serviceGroups: RpcModuleServiceGroup[];
+  methods: RpcMethodPlan<P>[];
+  serviceGroups: RpcModuleServiceGroup<P>[];
 }
 
 export interface GenerationPlan {
   types: PlanType[];
   rpcEnvelopeTypes: ReadonlySet<string>;
   streamable: ReadonlySet<string>;
-  rpcSuccessEnvelope?: RpcSuccessEnvelopePlan;
-  flutterPayload?: FlutterPayloadPlan;
-  flutterEval?: FlutterEvalPlan;
-  rpcModules: RpcModulePlan[];
-  rpcServices: RpcServicePlan[];
-  iosRpcModules: RpcModulePlan[];
-  iosRpcServices: RpcServicePlan[];
+  rpcSuccessEnvelope: RpcSuccessEnvelopePlan | undefined;
+  flutterPayload: FlutterPayloadPlan | undefined;
+  flutterEval: FlutterEvalPlan | undefined;
+  rpcModules: RpcModulePlan<"android">[];
+  rpcServices: RpcServicePlan<"android">[];
+  iosRpcModules: RpcModulePlan<"ios">[];
+  iosRpcServices: RpcServicePlan<"ios">[];
   hostExtensions: boolean;
-  evalData?: EvalDataPlan;
+  evalData: EvalDataPlan | undefined;
 }
 
 const RPC_ENVELOPE_ROOTS = ["RpcMessage", "RpcResponse", "RpcError"] as const;
@@ -283,7 +278,7 @@ function planObject(def: ObjectDef, context: StreamContext): ObjectPlan {
   return {
     kind: def.kind,
     name: def.name,
-    mutable: def.mutable,
+    mutable: def.mutable === true,
     strictKeys: def.strictKeys === true,
     fields,
     literalFields: fields.filter((f) => f.literalString !== undefined),
@@ -447,16 +442,23 @@ function planErrorData(
   return { typeName, fields };
 }
 
-function planPlatformRpcModules(
+function validateAndroidService(spec: SdkServices["android"], label: string): void {
+  if (spec && (typeof spec.serviceType !== "string" || !spec.serviceType.trim())) {
+    throw new Error(`Android serviceType is required for ${label}`);
+  }
+}
+
+function planPlatformRpcModules<P extends SdkPlatform>(
   byName: ReadonlyMap<string, TypeDef>,
   sdkModules: readonly SdkModuleSpec[],
-  platform: SdkPlatform,
-): RpcModulePlan[] {
-  const modules: RpcModulePlan[] = [];
+  platform: P,
+): RpcModulePlan<P>[] {
+  const modules: RpcModulePlan<P>[] = [];
   for (const mod of sdkModules) {
     const platformSpec = mod.platforms[platform];
     if (!platformSpec) continue;
-    const methods: RpcMethodPlan[] = [];
+    if (platform === "android") validateAndroidService(mod.platforms.android, mod.name);
+    const methods: RpcMethodPlan<P>[] = [];
     for (const method of mod.methods) {
       if (!method.platforms.includes(platform)) continue;
       const paramsType = schemaId(method.params, `${mod.name}.${method.name} params`);
@@ -466,7 +468,9 @@ function planPlatformRpcModules(
           `RPC method "${mod.name}.${method.name}" references unknown schema (${paramsType} -> ${resultType})`,
         );
       }
-      const serviceSpec = method.service?.[platform] ?? platformSpec;
+      if (platform === "android")
+        validateAndroidService(method.service?.android, `${mod.name}.${method.name}`);
+      const service = method.service?.[platform] ?? platformSpec;
       const serviceHandler =
         platform === "android"
           ? (method.androidHandler ?? method.name)
@@ -479,13 +483,9 @@ function planPlatformRpcModules(
         resultType,
         streaming: method.streaming,
         serviceHandler,
-        serviceName: serviceSpec.serviceName,
-        serviceType: serviceSpec.serviceType,
-        serviceOptional: serviceSpec.optional,
+        service: { ...service },
         dispatchKind:
-          (platform === "android" && method.androidDispatch) ||
-          serviceSpec.contextKind ||
-          "request",
+          (platform === "android" && method.androidDispatch) || service.contextKind || "request",
         invalidArgsMessage: method.invalidArgsMessage,
         invalidArgsErrorData: method.invalidArgsErrorData
           ? planErrorData(method.invalidArgsErrorData, byName, `${mod.name}.${method.name}`)
@@ -493,17 +493,14 @@ function planPlatformRpcModules(
       });
     }
     if (methods.length === 0) continue;
-    const serviceGroupMap = new Map<string, RpcModuleServiceGroup>();
+    const serviceGroupMap = new Map<string, RpcModuleServiceGroup<P>>();
     for (const m of methods) {
-      const existing = serviceGroupMap.get(m.serviceName);
+      const { serviceName, optional } = m.service;
+      const existing = serviceGroupMap.get(serviceName);
       if (existing) {
         existing.methods.push(m);
       } else {
-        serviceGroupMap.set(m.serviceName, {
-          serviceName: m.serviceName,
-          optional: m.serviceOptional,
-          methods: [m],
-        });
+        serviceGroupMap.set(serviceName, { serviceName, optional, methods: [m] });
       }
     }
     const serviceGroups = [...serviceGroupMap.values()];
@@ -519,16 +516,20 @@ function planPlatformRpcModules(
   return modules;
 }
 
-function collectPlatformServices(modules: readonly RpcModulePlan[]): RpcServicePlan[] {
-  const byName = new Map<string, RpcServicePlan>();
+function collectPlatformServices<P extends SdkPlatform>(
+  modules: readonly RpcModulePlan<P>[],
+): RpcServicePlan<P>[] {
+  const byName = new Map<string, RpcServicePlan<P>>();
   for (const mod of modules) {
-    for (const m of mod.methods) {
-      if (byName.has(m.serviceName)) continue;
-      byName.set(m.serviceName, {
-        serviceName: m.serviceName,
-        serviceType: m.serviceType,
-        optional: m.serviceOptional,
-      });
+    for (const { service } of mod.methods) {
+      const existing = byName.get(service.serviceName);
+      if (
+        existing &&
+        (existing.optional !== service.optional || existing.serviceType !== service.serviceType)
+      ) {
+        throw new Error(`Conflicting RPC service declarations for ${service.serviceName}`);
+      }
+      byName.set(service.serviceName, service);
     }
   }
   return [...byName.values()];

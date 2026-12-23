@@ -67,7 +67,7 @@ export async function verifyRpc(pid: number) {
       );
       if (!checked.ok) throw new Error(checked.message);
       const { roots, pages } = checked.value;
-      const { nodes } = assertSnapshotIntegrity({ tree: roots, pages });
+      const { nodes } = assertSnapshotIntegrity({ tree: roots, ...(pages && { pages }) });
       const flutter = Array.from(nodes.values()).filter((n) => n.origin === "flutter");
       expect(flutter.filter((n) => n.simpleName === "Builder").length).toBeGreaterThanOrEqual(300);
       function button(name: string, label: string) {

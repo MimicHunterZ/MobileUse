@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { DeviceKey, Point } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { DiscoveredDevice } from "../discovery/device.ts";
+import type { IosDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 import { DoubleTap } from "./doubletap.ts";
 import {
@@ -45,13 +45,15 @@ async function indigoLauncher(signal: AbortSignal) {
 // Input execution serializes requests for a UDID, including preparation and submission.
 class Indigo {
   private readonly child: ChildProcessWithoutNullStreams;
-  private pending?: {
-    exchange?: InputExchange;
-    resolve: (line: string) => void;
-    reject: (error: unknown) => void;
-  };
+  private pending:
+    | {
+        exchange?: InputExchange;
+        resolve: (line: string) => void;
+        reject: (error: unknown) => void;
+      }
+    | undefined;
   private closed = false;
-  contact?: string;
+  contact: string | undefined;
   readonly close: () => void;
 
   constructor(child: ChildProcessWithoutNullStreams, remove: () => void) {
@@ -111,7 +113,7 @@ class Indigo {
         this.child.stdin.write(`${command}\n`);
         if (submission) {
           const active = submission.onSubmit();
-          this.pending.exchange = submission.start?.(active);
+          if (submission.start) this.pending.exchange = submission.start(active);
         }
       });
       if (line.startsWith("unavailable ")) {
@@ -127,13 +129,13 @@ class Indigo {
   }
 }
 
-export class SimulatorInput implements InputBackend {
+export class SimulatorInput implements InputBackend<IosDevice> {
   readonly platform = "ios";
   private readonly clients = new Map<string, Indigo>();
 
   constructor(private readonly getLauncher: typeof indigoLauncher = indigoLauncher) {}
 
-  retainDevices(devices: DiscoveredDevice[]) {
+  retainDevices(devices: IosDevice[]) {
     const live = new Set(devices.map((device) => device.id));
     for (const [id, client] of this.clients) {
       if (!live.has(id)) client.close();
@@ -144,7 +146,7 @@ export class SimulatorInput implements InputBackend {
     return point;
   }
 
-  private async prepare(device: DiscoveredDevice, command: string, signal: AbortSignal) {
+  private async prepare(device: IosDevice, command: string, signal: AbortSignal) {
     let client = this.clients.get(device.id);
     try {
       if (!client) {
@@ -164,7 +166,7 @@ export class SimulatorInput implements InputBackend {
   }
 
   async prepareKey(
-    device: DiscoveredDevice,
+    device: IosDevice,
     key: DeviceKey,
     _app: ConnectedApp | undefined,
     signal: AbortSignal,
@@ -185,7 +187,7 @@ export class SimulatorInput implements InputBackend {
   }
 
   async screen(
-    device: DiscoveredDevice,
+    device: IosDevice,
     app: ConnectedApp | undefined,
     signal: AbortSignal,
     readRegions: boolean,
@@ -223,14 +225,14 @@ export class SimulatorInput implements InputBackend {
     };
   }
 
-  private async releaseContact(device: DiscoveredDevice, contact: string, signal: AbortSignal) {
+  private async releaseContact(device: IosDevice, contact: string, signal: AbortSignal) {
     await this.screen(device, undefined, signal, false);
     const replacement = this.clients.get(device.id);
     return (await replacement?.request(`release ${contact}`, signal)) === "released";
   }
 
   async sendGesture(
-    device: DiscoveredDevice,
+    device: IosDevice,
     gesture: PreparedGesture,
     { width, height, rotation }: InputScreen,
     options: InputSubmission,
@@ -261,7 +263,10 @@ export class SimulatorInput implements InputBackend {
     if (!client) throw unavailable();
     let line: string;
     try {
-      line = await client.request(command, signal, { onSubmit, start: exchange });
+      line = await client.request(command, signal, {
+        onSubmit,
+        ...(exchange && { start: exchange }),
+      });
     } catch (error) {
       // A killed helper cannot send UP. Never replay DOWN or resume the swipe.
       if (

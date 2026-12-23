@@ -4,7 +4,7 @@ import {
   type InputResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
-import type { DiscoveredDevice } from "../discovery/device.ts";
+import type { AndroidDevice, DiscoveredDevice, IosDevice } from "../discovery/device.ts";
 import type { LockManager } from "../lock-manager.ts";
 import type { Registry } from "../session/registry.ts";
 import type { InputBackend } from "./input-backend.ts";
@@ -16,7 +16,8 @@ export function bindDeviceInput(
   locks: LockManager,
   router: Pick<InputRouter, "route">,
   registry: Registry,
-  ...backends: (InputBackend | undefined)[]
+  android: InputBackend<AndroidDevice> | undefined,
+  ios: InputBackend<IosDevice> | undefined,
 ) {
   return (
     params: InputParams,
@@ -24,31 +25,28 @@ export function bindDeviceInput(
     signal: AbortSignal,
     reply: RpcReplyOptions,
   ): Promise<InputResult> => {
-    const { lock, device, deadlineMs } = params;
-    return executeInput(locks, { lock, device, deadlineMs }, timeoutMs, signal, (context) =>
-      prepareDevice(
-        router.route(params, context),
-        context,
-        backends,
-        registry,
-        reply,
-        params.format ?? DEFAULT_INPUT_FORMAT,
-      ),
-    );
+    return executeInput(locks, params, timeoutMs, signal, (context) => {
+      const { device, plan } = router.route(params, context);
+      const format = params.format ?? DEFAULT_INPUT_FORMAT;
+      return device.platform === "android"
+        ? prepareDevice(device, android, plan, context, registry, reply, format)
+        : prepareDevice(device, ios, plan, context, registry, reply, format);
+    });
   };
 }
 
-async function prepareDevice(
-  { device, plan }: InputRoute,
+async function prepareDevice<D extends DiscoveredDevice>(
+  device: D,
+  backend: InputBackend<NoInfer<D>> | undefined,
+  plan: InputRoute["plan"],
   context: InputExecutionContext,
-  backends: (InputBackend | undefined)[],
   registry: Registry,
   reply: RpcReplyOptions,
   format: NonNullable<InputParams["format"]>,
 ): Promise<PreparedInput<InputResult>> {
   const { signal } = context;
-  const backend = backends.find((candidate) => candidate?.platform === device.platform);
-  if (!backend) throw new RpcProtocolError("UNSUPPORTED", `No input backend for ${device.id}`);
+  if (!backend || backend.platform !== device.platform)
+    throw new RpcProtocolError("UNSUPPORTED", `No input backend for ${device.id}`);
   const input = await plan({
     quantize: (point) => backend.quantize(point),
     screen: (app, readRegions, action) => backend.screen(device, app, signal, readRegions, action),
@@ -61,9 +59,9 @@ async function prepareDevice(
   return submission;
 }
 
-async function prepareSubmission(
-  backend: InputBackend,
-  device: DiscoveredDevice,
+async function prepareSubmission<D extends DiscoveredDevice>(
+  backend: InputBackend<D>,
+  device: D,
   signal: AbortSignal,
   input: InputPlan,
 ): Promise<PreparedInput<InputResult>> {
@@ -81,9 +79,9 @@ async function prepareSubmission(
       },
     };
   }
-  const { gesture, screen, revalidate, checkBeforeSend, sessionSignal, refs } = input;
+  const { gesture, screen, revalidate, checkBeforeSend, app, refs } = input;
   return {
-    sessionSignal,
+    ...(app && { sessionSignal: app.connection.closedSignal }),
     checkBeforeSend,
     async send(submission) {
       const { point, end } = gesture;

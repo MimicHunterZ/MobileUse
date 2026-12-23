@@ -38,7 +38,7 @@ export function subtree(raw: FrozenTree, ref: GlobalRef): PixelTree {
 export interface SnapshotEntry {
   node: RawNode;
   root: RawNode;
-  parent?: RawNode;
+  parent: RawNode | undefined;
 }
 
 export interface ResolvedNode {

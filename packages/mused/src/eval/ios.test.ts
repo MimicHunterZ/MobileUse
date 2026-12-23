@@ -546,10 +546,10 @@ function setupIosHarness(options?: {
   const { lockId } = locks.acquire(deviceId);
 
   const [daemonSide, sdkSide] = duplexPair();
-  const daemonRpc = new RpcConnection(daemonSide, {
-    heartbeat:
-      (options?.foreground ?? true) ? { intervalMs: hbMs, timeoutMs: hbMs * 2 } : undefined,
-  });
+  const daemonRpc = new RpcConnection(
+    daemonSide,
+    (options?.foreground ?? true) ? { heartbeat: { intervalMs: hbMs, timeoutMs: hbMs * 2 } } : {},
+  );
   const sdkRpc = new RpcConnection(sdkSide);
   const releasedPins: string[] = [];
   let resolveCount = 0;

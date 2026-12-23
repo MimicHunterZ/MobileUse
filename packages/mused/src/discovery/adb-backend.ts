@@ -4,17 +4,17 @@ import { promisify } from "node:util";
 import { AdbInput } from "../input/adb-input.ts";
 import type { InputBackend } from "../input/input-backend.ts";
 import { AdbForwards, type TcpForwardHandle } from "./adb-forwards.ts";
-import type { DeviceWatch, DiscoveredDevice, DiscoveredSocket, ForwardHandle } from "./device.ts";
+import type { AndroidDevice, DeviceWatch, DiscoveredSocket, ForwardHandle } from "./device.ts";
 
 const execFileAsync = promisify(execFile);
 
 export interface DeviceDiscoveryBackend {
-  readonly input?: InputBackend;
+  readonly input?: InputBackend<AndroidDevice>;
   /**
    * Streams the complete device list on every change (connect, disconnect, state change).
    * The first callback carries the initial list.
    */
-  watchDevices(onDevices: (devices: DiscoveredDevice[]) => void): DeviceWatch;
+  watchDevices(onDevices: (devices: AndroidDevice[]) => void): DeviceWatch;
   listAppSockets(deviceId: string): Promise<DiscoveredSocket[]>;
   openForward(deviceId: string, socketName: string): Promise<ForwardHandle>;
   openTcpForward?(deviceId: string, remotePort: number): Promise<TcpForwardHandle>;
@@ -31,8 +31,8 @@ const TRACK_RESTART_MIN_MS = 500;
 const TRACK_RESTART_MAX_MS = 5000;
 
 /** Parses one `adb devices -l` style listing (also the payload of a track-devices frame). */
-export function parseDeviceLines(text: string): Omit<DiscoveredDevice, "osVersion">[] {
-  const devices: Omit<DiscoveredDevice, "osVersion">[] = [];
+export function parseDeviceLines(text: string): Omit<AndroidDevice, "osVersion">[] {
+  const devices: Omit<AndroidDevice, "osVersion">[] = [];
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("List of devices") || line.startsWith("*")) continue;
@@ -40,12 +40,14 @@ export function parseDeviceLines(text: string): Omit<DiscoveredDevice, "osVersio
     const id = parts[0];
     const rawState = parts[1];
     if (!id || !rawState) continue;
-    const state: DiscoveredDevice["state"] =
+    // ADB appends the connection ID last. Omit malformed rows from this full listing
+    // so a previous transport for the same serial cannot remain online.
+    const transportId = /^transport_id:([1-9]\d{0,19})$/.exec(parts.at(-1) ?? "")?.[1];
+    if (!transportId || parts.length < 3 || BigInt(transportId) > 0xffff_ffff_ffff_ffffn) continue;
+    const state: AndroidDevice["state"] =
       rawState === "device" ? "online" : rawState === "unauthorized" ? "unauthorized" : "offline";
     let model = id;
-    let transportId: string | undefined;
-    for (const token of parts.slice(2)) {
-      if (/^transport_id:\d+$/.test(token)) transportId = token.slice("transport_id:".length);
+    for (const token of parts.slice(2, -1)) {
       if (token.startsWith("model:")) model = token.slice("model:".length).replaceAll("_", " ");
     }
     devices.push({ id, platform: "android", model, state, transportId });
@@ -65,11 +67,13 @@ export class TrackDevicesParser {
   public push(chunk: Buffer): void {
     this.buffer = Buffer.concat([this.buffer, chunk]);
     while (this.buffer.length >= 4) {
-      const length = Number.parseInt(this.buffer.subarray(0, 4).toString("ascii"), 16);
-      if (!Number.isFinite(length) || length < 0) {
+      const header = this.buffer.toString("latin1", 0, 4);
+      if (!/^[0-9a-fA-F]{4}$/.test(header)) {
         this.buffer = Buffer.alloc(0);
+        this.onPayload("");
         return;
       }
+      const length = Number.parseInt(header, 16);
       if (this.buffer.length < 4 + length) return;
       const payload = this.buffer.subarray(4, 4 + length).toString("utf8");
       this.buffer = this.buffer.subarray(4 + length);
@@ -93,7 +97,7 @@ export class AdbBackend implements DeviceDiscoveryBackend {
   }
 
   /** Runs `adb track-devices -l` for the daemon's lifetime, restarting it with backoff if it exits. */
-  public watchDevices(onDevices: (devices: DiscoveredDevice[]) => void): DeviceWatch {
+  public watchDevices(onDevices: (devices: AndroidDevice[]) => void): DeviceWatch {
     this.forwards.recover();
     let closed = false;
     let child: ChildProcess | undefined;
@@ -130,12 +134,10 @@ export class AdbBackend implements DeviceDiscoveryBackend {
         ended = true;
         if (child === proc) child = undefined;
         if (closed) return;
+        emit("");
         restartTimer = setTimeout(launch, backoffMs);
         backoffMs = Math.min(backoffMs * 2, TRACK_RESTART_MAX_MS);
       };
-      proc.once("message", (code) => {
-        if (code === "ENOENT") emit("");
-      });
       proc.once("error", onEnd);
       proc.once("close", onEnd);
     };
@@ -151,10 +153,8 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     };
   }
 
-  private async withOsVersions(
-    list: Omit<DiscoveredDevice, "osVersion">[],
-  ): Promise<DiscoveredDevice[]> {
-    const devices: DiscoveredDevice[] = [];
+  private async withOsVersions(list: Omit<AndroidDevice, "osVersion">[]): Promise<AndroidDevice[]> {
+    const devices: AndroidDevice[] = [];
     for (const dev of list) {
       const osVersion = dev.state === "online" ? await this.readOsVersion(dev.id) : "";
       devices.push({ ...dev, osVersion });

@@ -18,7 +18,6 @@ export type InputPlan = { checkBeforeSend(): void } & (
       key?: never;
       gesture: PreparedGesture;
       screen: InputScreen;
-      sessionSignal?: AbortSignal;
       revalidate(): Promise<void>;
       app?: ConnectedApp;
       refs: { target?: string; endTarget?: string };
@@ -71,7 +70,15 @@ export class InputRouter {
     const app = await this.bind(params.app, hasReference, deviceId, signal, check);
     const targets =
       app && hasReference
-        ? await this.resolver.resolve(app, { ref, endRef }, signal, remaining())
+        ? await this.resolver.resolve(
+            app,
+            {
+              ...(ref !== undefined && { ref }),
+              ...(endRef !== undefined && { endRef }),
+            },
+            signal,
+            remaining(),
+          )
         : undefined;
     check();
     const checkBeforeSend = () => {
@@ -88,7 +95,7 @@ export class InputRouter {
       if (app) requireForeground(app);
     };
     if (params.action === "key") {
-      return { checkBeforeSend, key: params.key, app };
+      return { checkBeforeSend, key: params.key, ...(app && { app }) };
     }
     const initial = await display.screen(app, hasReference);
     check();
@@ -104,9 +111,8 @@ export class InputRouter {
     const current = await verifyScreen();
     return {
       gesture,
-      app,
       screen: current,
-      sessionSignal: app?.connection.closedSignal,
+      ...(app && { app }),
       checkBeforeSend,
       async revalidate() {
         await verifyScreen();

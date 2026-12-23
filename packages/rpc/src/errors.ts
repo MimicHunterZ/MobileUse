@@ -14,7 +14,7 @@ export class FrameTooLargeError extends Error {
 
 export class RpcProtocolError extends Error {
   public readonly code: ErrorCode;
-  public readonly data?: Record<string, JsonValue>;
+  public readonly data: Record<string, JsonValue> | undefined;
 
   constructor(code: ErrorCode, message: string, data?: Record<string, JsonValue>) {
     super(message);

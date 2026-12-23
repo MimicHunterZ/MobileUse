@@ -146,6 +146,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
             {
               id: "emulator-5554",
               platform: "android",
+              transportId: "1",
               model: "Pixel 8",
               osVersion: "15",
               state: "online",

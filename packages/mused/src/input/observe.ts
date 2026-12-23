@@ -1,9 +1,4 @@
-import {
-  type InputParams,
-  type InputResult,
-  type InputUi,
-  SdkModule,
-} from "@mimichunterz/mobileuse-protocol";
+import { type InputParams, type InputResult, SdkModule } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
 import {
   type ConnectedApp,
@@ -35,18 +30,18 @@ export async function observeInput(
     requireForeground(app);
     const store = registry.snapshotStore(app);
     const { connection } = app;
-    let ui: InputUi | undefined;
+    let result = receipt;
     await store.refresh(connection, signal, remaining(), {
       kind: "afterInput",
       reply,
       observe(current) {
-        ui = describeChanges(store.baseline(connection), current, format);
+        result = { ...receipt, ui: describeChanges(store.baseline(connection), current, format) };
         signal.throwIfAborted();
         remaining();
       },
       checkForeground: () => requireForeground(app),
     });
-    return { ...receipt, ui };
+    return result;
   } catch (error) {
     const reason = signal.aborted ? signal.reason : error;
     return {

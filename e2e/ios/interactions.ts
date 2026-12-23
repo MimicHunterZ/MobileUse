@@ -306,7 +306,7 @@ export async function observe(s: Session, scene: string, roots: Item[], scale: n
     const actual = callbacks.join("+") || "无回调";
     if (p.operation === "vertical") assert(["纵拖", "滚动", "纵拖+滚动"].includes(actual), actual);
     else assert.equal(actual, expected, JSON.stringify(p));
-    rows.push({ ...p, actual, scroll });
+    rows.push({ ...p, actual, ...(scroll && { scroll }) });
   }
   assert.deepEqual(read(), events);
   return rows;

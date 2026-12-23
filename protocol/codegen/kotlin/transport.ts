@@ -42,7 +42,7 @@ export function emitKotlinTransport(
       "ensureRequestActive",
     ]);
     for (const svc of rpcServices) {
-      if (svc.serviceType) coreImports.add(svc.serviceType);
+      coreImports.add(svc.serviceType);
     }
     for (const mod of rpcModules) {
       for (const method of mod.methods) {

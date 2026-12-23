@@ -143,7 +143,7 @@ const yamlOptions = { lineWidth: 0, doubleQuotedAsJSON: true };
 function serializeYamlRows<T extends { children?: T[] }>(
   field: "tree" | "pages",
   roots: T[],
-  format: (node: T, hasChildren: boolean, parent?: T) => { key: string; text?: string },
+  format: (node: T, hasChildren: boolean, parent?: T) => { key: string; text: string | undefined },
 ): string {
   if (!roots.length) return `${field}: []\n`;
   const lines = [`${field}:\n`];
@@ -190,6 +190,7 @@ export function serializeTreeYaml(
   let yaml = new Document(rootMap).toString(yamlOptions);
   if (pages) {
     yaml += serializeYamlRows("pages", pages, (page) => ({
+      text: undefined,
       key:
         page.rootId === undefined
           ? `${page.simpleName} @${page.id}`

@@ -26,8 +26,8 @@ export class LiveResolver implements TargetResolver {
       .readTargets(app.connection, ids, signal, timeoutMs);
     return {
       screen: live.screen,
-      start: ref === undefined ? undefined : targetGeometry(live.resolve(ref)),
-      end: endRef === undefined ? undefined : targetGeometry(live.resolve(endRef)),
+      ...(ref !== undefined && { start: targetGeometry(live.resolve(ref)) }),
+      ...(endRef !== undefined && { end: targetGeometry(live.resolve(endRef)) }),
     };
   }
 }
@@ -50,7 +50,8 @@ export function targetGeometry({ entry, related }: ResolvedNode): TargetGeometry
         paths.push(parent.hitPath);
       }
     }
-    return { bounds: node.bounds, clip: node.touch?.clip, paths };
+    const clip = node.touch?.clip;
+    return { bounds: node.bounds, ...(clip && { clip }), paths };
   }
 
   const { node, root } = entry;

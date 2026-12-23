@@ -6,10 +6,12 @@ export {
   TrackDevicesParser,
 } from "./discovery/adb-backend.ts";
 export type {
+  AndroidDevice,
   DeviceWatch,
   DiscoveredDevice,
   DiscoveredSocket,
   ForwardHandle,
+  IosDevice,
 } from "./discovery/device.ts";
 export { SimctlBackend } from "./discovery/simctl-backend.ts";
 export { formatRemainingDuration, parseDurationMs } from "./duration.ts";

@@ -7,10 +7,9 @@ if (!adb || !process.connected) throw new Error("Expected mused IPC and adb exec
 const tracker = spawn(adb, ["track-devices", "-l"], { stdio: ["ignore", "inherit", "ignore"] });
 const stop = () => tracker.kill();
 process.once("disconnect", stop);
-tracker.once("error", (error: NodeJS.ErrnoException) => {
-  if (process.connected) process.send?.(error.code);
-});
-tracker.once("close", () => {
+tracker.once("error", stopTracking);
+tracker.once("close", stopTracking);
+function stopTracking() {
   process.off("disconnect", stop);
   if (process.connected) process.disconnect?.();
-});
+}

@@ -24,7 +24,7 @@ const android = {
   osVersion: "",
   model: "",
 } as const;
-const ios = { ...android, id: "udid", platform: "ios" } as const;
+const ios = { id: "udid", platform: "ios", model: "", osVersion: "", state: "online" } as const;
 const point = { x: 12, y: 34 };
 const end = { x: 80, y: 150 };
 const tap = { action: "tap", point } as const;

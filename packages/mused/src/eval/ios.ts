@@ -344,11 +344,7 @@ export async function executeIosEval(
   let attachRequested = false;
 
   try {
-    const expression = formatSwiftSnippet(parsedSnippet, {
-      session: resolved.session,
-      bridgeModule: resolved.bridgeModule,
-      address: resolved.address,
-    });
+    const expression = formatSwiftSnippet(parsedSnippet, resolved);
 
     if (!isCurrentApp() || app.connection.isClosed) {
       throw sessionClosedError(bound, "App changed before debugger attach");

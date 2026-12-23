@@ -63,7 +63,7 @@ function abandoned(value: unknown): value is Omit<UnixLease, "id"> | Omit<TcpLea
 
 export class AdbForwards {
   private readonly records: string;
-  private listing?: Promise<Map<string, string>>;
+  private listing: Promise<Map<string, string>> | undefined;
   private readonly pending = new Set<Promise<void>>();
 
   constructor(

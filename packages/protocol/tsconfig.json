@@ -4,5 +4,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*.ts", "../../protocol/schema/**/*.ts"]
+  "include": ["src/**/*.ts", "../../protocol/schema/**/*.ts", "tsdown.config.ts"]
 }

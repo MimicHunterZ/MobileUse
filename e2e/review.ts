@@ -37,7 +37,12 @@ export async function writeReview(output: string, report: Report) {
       state.filename = basename(snapshotPath);
       const { snapshotId, screen, tree: roots, pages, truncated } = full;
       assert.equal(screen.unit, "px");
-      const raw = { screen: { ...screen, unit: "px" as const }, roots, pages, truncated };
+      const raw = {
+        screen: { ...screen, unit: "px" as const },
+        roots,
+        ...(pages && { pages }),
+        ...(truncated !== undefined && { truncated }),
+      };
       const options = { snapshotPath: state.filename };
       state.text = serializeTreeText(snapshotId, raw, options);
       state.yaml = serializeTreeYaml(snapshotId, raw, options);

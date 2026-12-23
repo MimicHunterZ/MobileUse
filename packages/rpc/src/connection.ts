@@ -68,8 +68,8 @@ export class RpcConnection {
   private readonly decoder: FrameDecoder;
   private readonly maxFrameBytes: number;
   private readonly defaultTimeoutMs: number;
-  private readonly onProtocolError?: (error: Error) => void;
-  private readonly onClose?: (reason?: Error) => void;
+  private readonly onProtocolError: RpcConnectionOptions["onProtocolError"];
+  private readonly onClose: RpcConnectionOptions["onClose"];
 
   private readonly pendingOutbound = new Map<string, PendingOutbound>();
   private readonly activeInbound = new Map<string, AbortController>();
@@ -78,8 +78,8 @@ export class RpcConnection {
 
   private readonly disconnect = new AbortController();
   public readonly closedSignal: AbortSignal = this.disconnect.signal;
-  private heartbeatInterval?: ReturnType<typeof setInterval>;
-  private heartbeatTimeout?: ReturnType<typeof setTimeout>;
+  private heartbeatInterval: ReturnType<typeof setInterval> | undefined;
+  private heartbeatTimeout: ReturnType<typeof setTimeout> | undefined;
 
   constructor(stream: Duplex, options: RpcConnectionOptions = {}) {
     this.stream = stream;

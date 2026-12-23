@@ -17,7 +17,7 @@ export function bindDaemon(rpc: RpcConnection) {
   ): Promise<DaemonResult<M>> {
     const result = await rpc.request(method, params, {
       timeoutMs,
-      onSent,
+      ...(onSent && { onSent }),
     });
     if (!matchesDaemonResult(method, params, result)) {
       throw new RpcProtocolError("PROTOCOL_MISMATCH", `Unexpected mused response for ${method}`);

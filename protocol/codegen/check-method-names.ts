@@ -274,6 +274,7 @@ function property(node: ESTree.Node): string | undefined {
   if (node.type === "MemberExpression" && node.property.type === "Identifier") {
     return node.property.name;
   }
+  return undefined;
 }
 
 function isModuleQuery(callee: ESTree.Node): boolean {

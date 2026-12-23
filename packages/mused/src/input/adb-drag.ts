@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { DiscoveredDevice } from "../discovery/device.ts";
+import type { AndroidDevice } from "../discovery/device.ts";
 import { adbError, adbShell } from "./adb-shell.ts";
 import type { GestureSubmission } from "./input-backend.ts";
 import type { ActiveInput } from "./input-execution.ts";
@@ -11,7 +11,7 @@ const helper = new URL("./muse-drag.jar", import.meta.url);
 
 export async function sendDrag(
   adbPath: string,
-  device: DiscoveredDevice,
+  device: AndroidDevice,
   gesture: Extract<PreparedGesture, { action: "drag" }>,
   { signal, revalidate, onSubmit }: GestureSubmission,
 ): Promise<"adb"> {

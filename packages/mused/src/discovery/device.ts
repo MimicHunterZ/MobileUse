@@ -1,13 +1,21 @@
-import type { Platform } from "@mimichunterz/mobileuse-protocol";
-
-export interface DiscoveredDevice {
+interface DeviceInfo {
   id: string;
-  platform: Platform;
-  transportId?: string;
   model: string;
   osVersion: string;
   state: "online" | "offline" | "unauthorized";
 }
+
+export interface AndroidDevice extends DeviceInfo {
+  platform: "android";
+  transportId: string;
+}
+
+export interface IosDevice extends DeviceInfo {
+  platform: "ios";
+  transportId?: never;
+}
+
+export type DiscoveredDevice = AndroidDevice | IosDevice;
 
 export interface DiscoveredSocket {
   deviceId: string;

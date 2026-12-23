@@ -76,8 +76,8 @@ export class MusedServer {
   private readonly snapshotQuery: SnapshotQuery;
   private readonly input: ReturnType<typeof bindDeviceInput>;
   private readonly flutterEvalHost: FlutterEvalHost;
-  private readonly onStopRequested?: () => void;
-  private server?: Server;
+  private readonly onStopRequested: MusedServerOptions["onStopRequested"];
+  private server: Server | undefined;
   private stopping?: Promise<void>;
   private readonly evaluations = new Set<ReturnType<typeof executeEval>>();
   private readonly cliConnections = new Set<RpcConnection>();
@@ -92,7 +92,7 @@ export class MusedServer {
       !options.backend && process.platform === "darwin" ? new SimctlBackend() : undefined;
     this.appLink = new AppLink(backend, this.registry, {
       daemonVersion: MUSED_VERSION,
-      simulators,
+      ...(simulators && { simulators }),
     });
     this.snapshotQuery = new SnapshotQuery(this.locks, this.registry, this.appLink);
     this.input = bindDeviceInput(
@@ -105,9 +105,11 @@ export class MusedServer {
     this.flutterEvalHost = {
       cacheDir: join(this.paths.homeDir, "cache", "flutter"),
       frontendPool: new FrontendServerPool(FRONTEND_IDLE_TTL_MS),
-      openAndroidTcpForward: backend.openTcpForward?.bind(backend),
-      runAdb: backend.runAdb?.bind(backend),
-      getIosAppContainer: simulators?.getAppContainer.bind(simulators),
+      ...(backend.openTcpForward && {
+        openAndroidTcpForward: backend.openTcpForward.bind(backend),
+      }),
+      ...(backend.runAdb && { runAdb: backend.runAdb.bind(backend) }),
+      ...(simulators && { getIosAppContainer: simulators.getAppContainer.bind(simulators) }),
     };
     this.onStopRequested = options.onStopRequested;
   }
@@ -285,7 +287,10 @@ export class MusedServer {
       signal.throwIfAborted();
       const dev = this.registry.resolveSingleDevice(params.device);
       const ttlMs = params.ttl !== undefined ? parseDurationMs(params.ttl, "ttl") : undefined;
-      return this.locks.acquire(dev.id, { ttlMs, note: params.note });
+      return this.locks.acquire(dev.id, {
+        ...(ttlMs !== undefined && { ttlMs }),
+        ...(params.note !== undefined && { note: params.note }),
+      });
     },
 
     [DaemonMethod.LOCK_RELEASE]: async (params) => {
@@ -295,7 +300,11 @@ export class MusedServer {
         await this.appLink.refreshDevices();
         deviceId = this.registry.resolveSingleDevice().id;
       }
-      return this.locks.release({ lockId: params.lock, deviceId, force });
+      return this.locks.release({
+        ...(params.lock !== undefined && { lockId: params.lock }),
+        ...(deviceId !== undefined && { deviceId }),
+        force,
+      });
     },
 
     [DaemonMethod.LOCK_LIST]: async () => {

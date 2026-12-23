@@ -35,13 +35,13 @@ import {
   type RpcReplyOptions,
 } from "@mimichunterz/mobileuse-rpc";
 import { assertSnapshotIntegrity, checkSnapshotView } from "@mimichunterz/mobileuse-snapshot-test";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, expectTypeOf, it, onTestFinished } from "vitest";
 import {
   type DeviceDiscoveryBackend,
   parseDeviceLines,
   TrackDevicesParser,
 } from "../discovery/adb-backend.ts";
-import type { DiscoveredSocket } from "../discovery/device.ts";
+import type { DiscoveredDevice, DiscoveredSocket } from "../discovery/device.ts";
 import { AdbInput, keyboardRegions, supportsMotionEvents } from "../input/adb-input.ts";
 import { LiveResolver, targetGeometry } from "../input/live-resolver.ts";
 import { selectTapPoint } from "../input/tap-point.ts";
@@ -543,6 +543,7 @@ describe("RefSpace", () => {
     const pages = [{ id: 2, className: "Page", simpleName: "Page", rootId: 6 }];
     assertSnapshotIntegrity({ tree: roots, pages });
     const global = publish(space, { screen, roots, pages });
+    expect.assert(global.pages);
     const refs = assertSnapshotIntegrity({ tree: global.roots, pages: global.pages });
     expect(refs.pages.get(7)?.rootId).toBe(6);
     expect(refs.nodes.get(4)?.visibility).toMatchObject({ byId: 5 });
@@ -733,25 +734,61 @@ describe("Android touch windows", () => {
 });
 
 describe("adb track-devices parsing", () => {
+  it("requires a transport only on Android", () => {
+    type Device = { id: string; state: "online"; model: string; osVersion: string };
+    expectTypeOf<Device & { platform: "android" }>().not.toExtend<DiscoveredDevice>();
+    expectTypeOf<
+      Device & { platform: "ios"; transportId: string }
+    >().not.toExtend<DiscoveredDevice>();
+  });
+
   it("splits length-prefixed frames across chunk boundaries", () => {
     const payloads: string[] = [];
     const parser = new TrackDevicesParser((p) => payloads.push(p));
-    const body = "emulator-5554\tdevice product:sdk model:Pixel_8 device:emu\n";
+    const body = "emulator-5554\tdevice product:sdk model:Pixel_8 device:emu transport_id:1\n";
     const frame = `${Buffer.byteLength(body).toString(16).padStart(4, "0")}${body}`;
     parser.push(Buffer.from(frame.slice(0, 7)));
     parser.push(Buffer.from(`${frame.slice(7)}0000`));
     expect(payloads).toEqual([body, ""]);
     expect(parseDeviceLines(payloads[0] ?? "")).toEqual([
-      { id: "emulator-5554", platform: "android", model: "Pixel 8", state: "online" },
+      {
+        id: "emulator-5554",
+        platform: "android",
+        model: "Pixel 8",
+        state: "online",
+        transportId: "1",
+      },
     ]);
     expect(parseDeviceLines("")).toEqual([]);
   });
 
-  it("maps device states", () => {
-    expect(parseDeviceLines("a\tunauthorized\nb\toffline\n").map((d) => d.state)).toEqual([
-      "unauthorized",
-      "offline",
+  it("accepts only a valid terminal transport ID and preserves other devices", () => {
+    const rows = [
+      "missing device",
+      "zero device transport_id:0",
+      "negative device transport_id:-1",
+      "malformed device transport_id:23x",
+      "overflow device transport_id:18446744073709551616",
+      "notLast device transport_id:8 model:Foo",
+      "good device transport_id:3 transport_id:18446744073709551615",
+    ];
+    expect(parseDeviceLines(rows.join("\n"))).toStrictEqual([
+      {
+        id: "good",
+        platform: "android",
+        model: "good",
+        state: "online",
+        transportId: "18446744073709551615",
+      },
     ]);
+  });
+
+  it("maps device states", () => {
+    expect(
+      parseDeviceLines("a\tunauthorized transport_id:8\nb\toffline transport_id:9\n").map(
+        (d) => d.state,
+      ),
+    ).toEqual(["unauthorized", "offline"]);
   });
 });
 
@@ -1021,8 +1058,9 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       watchDevices(onDevices) {
         queueMicrotask(() =>
           onDevices(
-            devices.map((id) => ({
+            devices.map((id, index) => ({
               id,
+              transportId: String(index + 1),
               platform: "android",
               model: "Pixel 8",
               osVersion: "15",
@@ -1342,15 +1380,18 @@ focus_window() {
 }
 for command do :; done
 case "$command" in
+  "dumpsys window") focus_window 1001;;
   *"dumpsys display"*)
     if [ -f "$dir/first-read" ]; then pause_at verify; else : > "$dir/first-read"; fi
     echo "DisplayViewport{valid=true, displayId=0, orientation=0, logicalFrame=Rect(0, 0 - 1080, 2400)}"
     case "$command" in *"dumpsys window"*) focus_window 1001;; esac
     case "$command" in *"input help"*) if ${motionEvents}; then echo '  event <DOWN|UP|MOVE> <x> <y>'; fi;; esac;;
   *)
+    printf '%s %s\\n' "$1" "$2" >> "$dir/transports"
     printf '%s\\0' "$command" >> "$dir/submissions"
     case "$command" in
       "input swipe "*) pause_at swipe;;
+      "input keyevent "*) pause_at key;;
       *"echo ready"*)
         echo 'tap 1'
         case "$command" in *"dumpsys window |"*) focus_window ${secondTapPid} | sed 's/^/focus /';; esac
@@ -1368,7 +1409,7 @@ esac
     const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
     const submittedCommands = () =>
       readFileSync(submissionsFile, "utf8").split("\0").filter(Boolean);
-    function pauseAt(stage: "swipe" | "verify") {
+    function pauseAt(stage: "swipe" | "verify" | "key") {
       const file = join(home, stage);
       writeFileSync(file, "");
       const ready = new Promise<void>((resolve) => {
@@ -1384,6 +1425,80 @@ esac
     }
     return { cli, lock, submittedCommands, sdk: sdkA, daemon, pauseAt };
   }
+
+  it.skipIf(process.platform === "win32")(
+    "drops invalid and disconnected transports, blocks a stale plan and recovers on the new transport",
+    async () => {
+      const { cli, daemon, lock, submittedCommands, pauseAt } = await startAdbInput();
+      const parser = new TrackDevicesParser((payload) =>
+        daemon.registry.updateDevices(
+          parseDeviceLines(payload).map((device) => ({ ...device, osVersion: "15" })),
+        ),
+      );
+      const publish = (body: string) =>
+        parser.push(Buffer.from(Buffer.byteLength(body).toString(16).padStart(4, "0") + body));
+      const tap = () =>
+        cli.request(DaemonMethod.INPUT, {
+          lock,
+          action: "tap",
+          target: { x: 12, y: 34 },
+          deadlineMs: Date.now() + 10000,
+        });
+      const disconnected = { code: "DISCONNECTED", data: { delivery: "not_sent" } };
+      publish("emulator-5554 device transport_id:oops\nother device transport_id:2\n");
+      expect(daemon.registry.listDevices().map((d) => d.id)).toEqual(["other"]);
+      await expect(tap()).rejects.toMatchObject(disconnected);
+      publish("emulator-5554 device transport_id:7\n");
+      parser.push(Buffer.from("01zz"));
+      await expect(tap()).rejects.toMatchObject(disconnected);
+      publish("emulator-5554 device transport_id:7\n");
+      const gate = pauseAt("verify");
+      const pending = tap();
+      await gate.entered(pending);
+      publish("");
+      expect(daemon.registry.listDevices()).toEqual([]);
+      publish("emulator-5554 device transport_id:8\n");
+      gate.resume();
+      await expect(pending).rejects.toMatchObject(disconnected);
+      expect(submittedCommands()).toEqual([]);
+      await expect(tap()).resolves.toMatchObject({ delivery: "sent" });
+      expect(submittedCommands()).toEqual(["input tap 12 34"]);
+      expect(readFileSync(join(daemon.paths.homeDir, "transports"), "utf8")).toBe("-t 8\n");
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each(["swipe", "key"] as const)(
+    "handles SDK disconnection after submitting a bound %s",
+    async (action) => {
+      const { cli, daemon, lock, submittedCommands, pauseAt } = await startAdbInput();
+      const gate = pauseAt(action);
+      const pending = cli.request(DaemonMethod.INPUT, {
+        lock,
+        app: "com.example.a",
+        action,
+        deadlineMs: Date.now() + 10000,
+        ...(action === "key"
+          ? { key: "HOME" }
+          : {
+              target: { x: 20, y: 80 },
+              end: { x: 20, y: 10 },
+              durationMs: 300,
+            }),
+      });
+      await gate.entered(pending);
+      daemon.registry.resolveApp("emulator-5554").connection.close();
+      gate.resume();
+      if (action === "key") {
+        await expect(pending).resolves.toMatchObject({ key: "HOME", delivery: "sent" });
+      } else {
+        await expect(pending).rejects.toMatchObject({
+          code: "DISCONNECTED",
+          data: { delivery: "unknown" },
+        });
+      }
+      expect(submittedCommands()).toHaveLength(1);
+    },
+  );
 
   it.skipIf(process.platform === "win32")(
     "keeps the device queue occupied until a submitted swipe finishes after unlock",

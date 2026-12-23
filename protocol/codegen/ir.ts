@@ -169,13 +169,10 @@ export function buildIR(schemas: readonly TSchema[]): TypeDef[] {
     if (s.type === "object" && s.properties) {
       const requiredSet = new Set(s.required ?? []);
       const fields: FieldDef[] = Object.entries(s.properties).map(([fieldName, fieldSchema]) => {
-        const parsed = parseFieldType(fieldSchema, name);
         return {
           name: fieldName,
-          type: parsed.type,
           required: requiredSet.has(fieldName),
-          nullable: parsed.nullable,
-          literalString: parsed.literalString,
+          ...parseFieldType(fieldSchema, name),
         };
       });
       defs.push({

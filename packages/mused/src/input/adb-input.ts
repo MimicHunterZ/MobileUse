@@ -2,7 +2,7 @@ import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import type { DeviceKey, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { DiscoveredDevice } from "../discovery/device.ts";
+import type { AndroidDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 import { sendDrag } from "./adb-drag.ts";
 import { adbError, adbShell } from "./adb-shell.ts";
@@ -204,12 +204,12 @@ function longpressCommand(point: string, durationMs: number, screen: AdbScreen):
           if [ "$status" -le 128 ]; then echo interrupted; fi`;
 }
 
-export class AdbInput implements InputBackend {
+export class AdbInput implements InputBackend<AndroidDevice> {
   public readonly platform = "android";
 
   constructor(private readonly adbPath: string) {}
 
-  private async query(device: DiscoveredDevice, command: string, signal: AbortSignal) {
+  private async query(device: AndroidDevice, command: string, signal: AbortSignal) {
     const { stdout } = await adbShell(this.adbPath, device, command, {
       signal,
       maxBuffer: Infinity,
@@ -221,7 +221,7 @@ export class AdbInput implements InputBackend {
   }
 
   public async prepareKey(
-    device: DiscoveredDevice,
+    device: AndroidDevice,
     key: DeviceKey,
     app: ConnectedApp | undefined,
     signal: AbortSignal,
@@ -232,7 +232,7 @@ export class AdbInput implements InputBackend {
   }
 
   public async screen(
-    device: DiscoveredDevice,
+    device: AndroidDevice,
     app: ConnectedApp | undefined,
     signal: AbortSignal,
     readRegions: boolean,
@@ -265,7 +265,7 @@ export class AdbInput implements InputBackend {
   }
 
   public async sendGesture(
-    device: DiscoveredDevice,
+    device: AndroidDevice,
     gesture: PreparedGesture,
     screen: AdbScreen,
     options: GestureSubmission,
@@ -301,7 +301,7 @@ export class AdbInput implements InputBackend {
   }
 
   private async send(
-    device: DiscoveredDevice,
+    device: AndroidDevice,
     command: string,
     durationMs: number,
     { deadlineMs, signal, onSubmit }: InputSubmission,

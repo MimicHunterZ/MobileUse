@@ -78,6 +78,7 @@ function metadataError(value: unknown): string | undefined {
       for (const child of node.children.toReversed()) pending.push(child);
     }
   }
+  return undefined;
 }
 
 export function isUiGetTreeResult(value: unknown): value is UiGetTreeResult {

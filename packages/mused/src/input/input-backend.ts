@@ -1,4 +1,4 @@
-import type { DeviceKey, InputResult, Platform, Point } from "@mimichunterz/mobileuse-protocol";
+import type { DeviceKey, InputResult, Point } from "@mimichunterz/mobileuse-protocol";
 import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 import type { InputScreen } from "./input-display.ts";
@@ -27,17 +27,17 @@ export function receiveInputLine(
   return reply === "terminal";
 }
 
-export interface InputBackend {
-  readonly platform: Platform;
+export interface InputBackend<D extends DiscoveredDevice> {
+  readonly platform: D["platform"];
   prepareKey?(
-    device: DiscoveredDevice,
+    device: D,
     key: DeviceKey,
     app: ConnectedApp | undefined,
     signal: AbortSignal,
   ): Promise<SendKey>;
   quantize(point: Point): Point;
   screen(
-    device: DiscoveredDevice,
+    device: D,
     app: ConnectedApp | undefined,
     signal: AbortSignal,
     readRegions: boolean,
@@ -45,7 +45,7 @@ export interface InputBackend {
   ): Promise<InputScreen>;
   /** Resolve on completed sending and release; report the transport actually used. */
   sendGesture(
-    device: DiscoveredDevice,
+    device: D,
     gesture: PreparedGesture,
     screen: InputScreen,
     options: GestureSubmission,

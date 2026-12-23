@@ -4,13 +4,13 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 export interface ParsedArgs {
   positionals: string[];
   flags: Map<string, string | boolean>;
-  repeated?: string;
+  repeated: string | undefined;
 }
 
 export interface CommandArgs extends ParsedArgs {
-  device?: string;
-  app?: string;
-  lock?: string;
+  device: string | undefined;
+  app: string | undefined;
+  lock: string | undefined;
   timeoutMs: number;
 }
 

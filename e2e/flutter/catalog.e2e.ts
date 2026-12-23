@@ -58,7 +58,7 @@ async function snapshot(
       const states = samples.get(entry.id) ?? [];
       states.push({
         key,
-        label,
+        ...(label !== undefined && { label }),
         yaml,
         full,
         png: readFileSync(image, "base64"),

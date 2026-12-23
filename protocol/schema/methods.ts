@@ -84,7 +84,7 @@ export interface SdkMethodSpec {
   readonly streaming: boolean;
   readonly androidHandler?: string;
   readonly androidDispatch?: "prepared" | "callerActive";
-  readonly service?: Readonly<Partial<Record<SdkPlatform, SdkPlatformModuleSpec>>>;
+  readonly service?: SdkServices;
   readonly invalidArgsMessage: string;
   readonly invalidArgsErrorData?: SdkErrorDataSpec;
 }
@@ -92,15 +92,19 @@ export interface SdkMethodSpec {
 export interface SdkPlatformModuleSpec {
   readonly optional: boolean;
   readonly serviceName: string;
-  readonly serviceType?: string;
   readonly contextKind?: "request" | "eval";
+}
+
+export interface SdkServices {
+  readonly android?: SdkPlatformModuleSpec & { readonly serviceType: string };
+  readonly ios?: SdkPlatformModuleSpec & { readonly serviceType?: never };
 }
 
 export interface SdkModuleSpec {
   readonly key: string;
   readonly name: string;
   readonly version: number;
-  readonly platforms: Readonly<Partial<Record<SdkPlatform, SdkPlatformModuleSpec>>>;
+  readonly platforms: SdkServices;
   readonly methods: readonly SdkMethodSpec[];
 }
 
@@ -111,7 +115,7 @@ const evalNotStartedErrorData: SdkErrorDataSpec = {
   },
 };
 
-const flutterEvalService: Readonly<Partial<Record<SdkPlatform, SdkPlatformModuleSpec>>> = {
+const flutterEvalService: SdkServices = {
   android: {
     optional: true,
     serviceName: "flutterEvalService",

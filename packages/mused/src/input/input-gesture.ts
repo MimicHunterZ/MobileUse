@@ -44,7 +44,7 @@ export function prepareGesture(
     const path =
       "end" in params
         ? { target: start, end: locate(params.end, geometry.end) }
-        : { target: start, direction: params.direction, distance: params.distance };
+        : { ...params, target: start };
     return {
       action: params.action,
       holdMs,

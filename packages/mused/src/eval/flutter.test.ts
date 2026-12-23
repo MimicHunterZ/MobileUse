@@ -1168,8 +1168,9 @@ function setupEvalHarness(opts: {
   registry.updateDevices([
     {
       id: deviceId,
-      platform: opts.platform,
-      model: opts.platform === "android" ? "Pixel" : "iPhone",
+      ...(opts.platform === "android"
+        ? { platform: opts.platform, model: "Pixel", transportId: "1" }
+        : { platform: opts.platform, model: "iPhone" }),
       osVersion: "15",
       state: "online",
     },
@@ -1253,7 +1254,9 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
       backend: {
         ...harness.backend,
         watchDevices(onDevices) {
-          onDevices(harness.registry.listDevices());
+          onDevices(
+            harness.registry.listDevices().filter((device) => device.platform === "android"),
+          );
           return { close() {} };
         },
         async openTcpForward() {

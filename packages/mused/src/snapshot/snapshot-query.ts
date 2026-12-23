@@ -50,9 +50,17 @@ export class SnapshotQuery {
     return this.withApp(params, signal, async (app) => {
       const store = this.registry.snapshotStore(app);
       const root = rootId === undefined ? undefined : store.requireRef(app.connection, rootId);
-      const snapshot = await this.capture(app, timeoutMs, signal, reply, { kind: "tree", root });
+      const snapshot = await this.capture(app, timeoutMs, signal, reply, {
+        kind: "tree",
+        ...(root !== undefined && { root }),
+      });
       const { view: tree, snapshotId, snapshotPath } = snapshot;
-      const options = { full, depth, explicitRoot: rootId !== undefined, snapshotPath };
+      const options = {
+        full,
+        ...(depth !== undefined && { depth }),
+        explicitRoot: rootId !== undefined,
+        snapshotPath,
+      };
       if (format === "json")
         return { ...serializeTreeJson(snapshotId, tree, options), snapshotPath };
       return {

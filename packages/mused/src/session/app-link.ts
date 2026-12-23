@@ -19,10 +19,11 @@ import {
 import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import type { DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
 import type {
+  AndroidDevice,
   DeviceWatch,
-  DiscoveredDevice,
   DiscoveredSocket,
   ForwardHandle,
+  IosDevice,
 } from "../discovery/device.ts";
 import type { SimctlBackend } from "../discovery/simctl-backend.ts";
 import type { ConnectedApp, Registry } from "./registry.ts";
@@ -88,7 +89,7 @@ export interface AppLinkOptions {
 
 export class AppLink {
   private readonly backend: DeviceDiscoveryBackend;
-  private readonly simulators?: SimctlBackend;
+  private readonly simulators: SimctlBackend | undefined;
   private readonly registry: Registry;
   private readonly daemonVersion: string;
   private readonly heartbeatIntervalMs: number;
@@ -97,12 +98,12 @@ export class AppLink {
 
   private readonly pending = new Set<RpcConnection>();
   private readonly heartbeatSuspensions = new Map<RpcConnection, number>();
-  private deviceWatch?: DeviceWatch;
-  private watchedDevices: DiscoveredDevice[] = [];
-  private bootedSimulators: DiscoveredDevice[] = [];
-  private inflightDevices?: Promise<void>;
+  private deviceWatch: DeviceWatch | undefined;
+  private watchedDevices: AndroidDevice[] = [];
+  private bootedSimulators: IosDevice[] = [];
+  private inflightDevices: Promise<void> | undefined;
   private readonly inflightAndroid = new Map<string, Promise<void>>();
-  private inflightSimulators?: Promise<void>;
+  private inflightSimulators: Promise<void> | undefined;
   private stopped = false;
 
   constructor(backend: DeviceDiscoveryBackend, registry: Registry, options: AppLinkOptions) {
@@ -317,7 +318,7 @@ export class AppLink {
         hello,
         foreground: hello.foreground,
         connection: rpc,
-        forward,
+        ...(forward && { forward }),
       };
       if (!app.foreground) rpc.setHeartbeat(undefined);
       rpc.onEvent(({ method, params }) => {
@@ -328,7 +329,7 @@ export class AppLink {
           }
           if (app.foreground === params.foreground) return;
           app.foreground = params.foreground;
-          if (!app.foreground) app.keyboard = undefined;
+          if (!app.foreground) delete app.keyboard;
           // Suspended apps cannot answer pings. Transport closure still ends the session.
           const paused = (this.heartbeatSuspensions.get(app.connection) ?? 0) > 0;
           app.connection.setHeartbeat(!paused && app.foreground ? heartbeat : undefined);

@@ -1,18 +1,17 @@
 import { type ExecFileOptions, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { DiscoveredDevice } from "../discovery/device.ts";
+import type { AndroidDevice } from "../discovery/device.ts";
 
 const exec = promisify(execFile);
 
 export function adbShell(
   adbPath: string,
-  device: DiscoveredDevice,
+  device: AndroidDevice,
   command: string,
   options: Pick<ExecFileOptions, "signal" | "maxBuffer" | "timeout">,
 ) {
-  const selector = device.transportId ? ["-t", device.transportId] : ["-s", device.id];
-  return exec(adbPath, [...selector, "shell", "-T", command], options);
+  return exec(adbPath, ["-t", device.transportId, "shell", "-T", command], options);
 }
 
 export function adbError(err: NodeJS.ErrnoException): RpcProtocolError {

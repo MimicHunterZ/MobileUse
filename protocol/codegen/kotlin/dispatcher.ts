@@ -8,7 +8,7 @@ function formatKotlinErrorData(data: RpcErrorDataPlan): string {
   return `${data.typeName}(${args})`;
 }
 
-function emitKotlinServiceCall(m: RpcMethodPlan, target: string): string[] {
+function emitKotlinServiceCall(m: RpcMethodPlan<"android">, target: string): string[] {
   const result = `            val result: ${m.resultType} =`;
   const nodes =
     '            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")';
@@ -32,8 +32,8 @@ function emitKotlinServiceCall(m: RpcMethodPlan, target: string): string[] {
 }
 
 export function emitKotlinDispatcher(
-  modules: readonly RpcModulePlan[],
-  services: readonly RpcServicePlan[],
+  modules: readonly RpcModulePlan<"android">[],
+  services: readonly RpcServicePlan<"android">[],
 ): string[] {
   const optionalServices = services.filter((s) => s.optional);
   const flagName = (serviceName: string) => `has${pascalCase(serviceName)}`;
@@ -42,8 +42,7 @@ export function emitKotlinDispatcher(
     .join(", ");
   const flagArgs = optionalServices.map((svc) => flagName(svc.serviceName)).join(", ");
   const serviceParams = services.map(
-    (svc) =>
-      `        ${svc.serviceName}: ${svc.serviceType ?? `${pascalCase(svc.serviceName)}`}${svc.optional ? "?" : ""},`,
+    (svc) => `        ${svc.serviceName}: ${svc.serviceType}${svc.optional ? "?" : ""},`,
   );
   const serviceArgs = services.map((svc) => svc.serviceName).join(", ");
 
@@ -97,20 +96,19 @@ export function emitKotlinDispatcher(
   for (const mod of modules) {
     for (const m of mod.methods) {
       if (!m.streaming) continue;
-      const serviceType = m.serviceType ?? `${pascalCase(mod.name)}Service`;
       const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
       lines.push(
         `    private suspend fun ${helperName}(`,
         "        prepared: PreparedCall,",
         "        callerActive: () -> Boolean,",
         "        perfCtx: PerformanceContext?,",
-        `        ${m.serviceName}: ${serviceType},`,
+        `        ${m.service.serviceName}: ${m.service.serviceType},`,
         `    ): Pair<SessionNodes, ${m.resultType}> {`,
         "        ensureRequestActive(callerActive)",
         "        val capture = prepared.nodes",
         `        val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
         '        if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
-        `        val result: ${m.resultType} = ${m.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
+        `        val result: ${m.resultType} = ${m.service.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
         "        return capture to result",
         "    }",
         "",
@@ -134,17 +132,17 @@ export function emitKotlinDispatcher(
       if (m.streaming) {
         const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
         lines.push(
-          `            val (_, result) = ${helperName}(prepared, callerActive, perfCtx, ${m.serviceName})`,
+          `            val (_, result) = ${helperName}(prepared, callerActive, perfCtx, ${m.service.serviceName})`,
           `            RpcSuccessResponse(request.id, GeneratedWireCodec.encode${m.resultType}(result))`,
         );
       } else {
         const errorDataArg = m.invalidArgsErrorData
           ? `, ${formatKotlinErrorData(m.invalidArgsErrorData)}`
           : "";
-        const target = m.serviceOptional ? "service" : m.serviceName;
-        if (m.serviceOptional) {
+        const target = m.service.optional ? "service" : m.service.serviceName;
+        if (m.service.optional) {
           lines.push(
-            `            val service = ${m.serviceName} ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module '${mod.name}' is not registered")`,
+            `            val service = ${m.service.serviceName} ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module '${mod.name}' is not registered")`,
           );
         }
         lines.push(
@@ -179,7 +177,7 @@ export function emitKotlinDispatcher(
       const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
       lines.push(
         `        if (request.method == ProtocolMethods.${m.methodConst}) {`,
-        `            val (capture, tree) = ${helperName}(prepared, callerActive, perfCtx, ${m.serviceName})`,
+        `            val (capture, tree) = ${helperName}(prepared, callerActive, perfCtx, ${m.service.serviceName})`,
         "            val estimated = capture.registry.currentSize.toLong() * 280L",
         "            val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()",
         "            val encodeStart = if (perfCtx != null) System.nanoTime() else 0L",

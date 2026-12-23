@@ -183,10 +183,7 @@ async function acquireExpressionCompiler(
 
   signal.throwIfAborted();
   pruneKernelCache(kernel, (path) => host.frontendPool.retireIdle(path));
-  const sdk = discoverFlutterSdk(
-    { vmVersion, kernelFormat: kernel.formatVersion },
-    { env: host.env, homeDir: host.homeDir },
-  );
+  const sdk = discoverFlutterSdk({ vmVersion, kernelFormat: kernel.formatVersion }, host);
 
   return host.frontendPool.acquire(sdk, kernel);
 }
@@ -342,7 +339,7 @@ export async function executeFlutterEval(
     }
 
     const expression = formatDartSnippet(parsedSnippet, {
-      pinId: resolved.pinId,
+      ...(resolved.pinId !== undefined && { pinId: resolved.pinId }),
       nullBindings: bridgeCtx.nullBindings,
     });
 

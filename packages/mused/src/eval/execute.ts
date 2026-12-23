@@ -44,8 +44,8 @@ function buildEvalTarget(
   registry: Registry,
   app: ConnectedApp,
   target: string | undefined,
-): { evalTarget: EvalTarget; targetRuntime?: EvalRuntime } {
-  if (!target) return { evalTarget: { kind: "unbound" } };
+): { evalTarget: EvalTarget; targetRuntime: EvalRuntime | undefined } {
+  if (!target) return { evalTarget: { kind: "unbound" }, targetRuntime: undefined };
   if (target.startsWith("@")) {
     const node = registry.snapshotStore(app).locateTarget(app.connection, Number(target.slice(1)));
     return {
@@ -86,13 +86,7 @@ const FLUTTER_BACKEND: EvalBackend = {
   requiredMethods: [SdkModule.RUNTIME.FLUTTER_RESOLVE, SdkModule.RUNTIME.FLUTTER_RELEASE],
   unsupportedMessage: "Flutter Debug SDK (mobileuse_flutter) with eval support required",
   execute: (ctx) =>
-    executeFlutterEval(
-      ctx.app,
-      ctx.evalTarget,
-      { code: ctx.params.code, library: ctx.params.library },
-      ctx.control,
-      ctx.options?.flutter,
-    ),
+    executeFlutterEval(ctx.app, ctx.evalTarget, ctx.params, ctx.control, ctx.options?.flutter),
 };
 
 const NATIVE_BACKENDS: Record<EvalPlatform, EvalBackend> = {
@@ -107,7 +101,7 @@ const NATIVE_BACKENDS: Record<EvalPlatform, EvalBackend> = {
         ctx.control,
         {
           suspendHeartbeat: () => ctx.link.suspendHeartbeat(ctx.app),
-          lldbDapPath: ctx.options?.lldbDapPath,
+          ...(ctx.options?.lldbDapPath !== undefined && { lldbDapPath: ctx.options.lldbDapPath }),
         },
       ),
   },

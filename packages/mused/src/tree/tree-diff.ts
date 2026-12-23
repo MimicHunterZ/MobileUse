@@ -8,11 +8,10 @@ import { walkTree } from "./tree-walk.ts";
 interface Row {
   node: RawNode | PageNode;
   display?: DisplayNode;
-  parent?: Row;
-  list?: Row;
-  item?: Row;
+  parent: Row | undefined;
+  listContext?: { list: Row; item: Row };
   index: number;
-  clipped?: string;
+  clipped: string | undefined;
 }
 
 interface DiffLine {
@@ -39,13 +38,11 @@ function indexTree(raw: PixelTree) {
               index,
               clipped: clipToken(node.node, raw.screen, parent?.display?.node),
             }
-          : { node, parent, index };
+          : { node, parent, index, clipped: undefined };
       if (parent?.display?.node.state.scrollable) {
-        row.list = parent;
-        row.item = row;
-      } else if (parent?.list) {
-        row.list = parent.list;
-        row.item = parent.item;
+        row.listContext = { list: parent, item: row };
+      } else if (parent?.listContext) {
+        row.listContext = parent.listContext;
       }
       rows.set(row.node.id, row);
       path[depth] = row;
@@ -141,11 +138,11 @@ export function diffLines(previous: PixelTree, current: PixelTree): string[] {
     return line;
   }
 
-  function removalGroup({ list, item }: Row): DiffLine[] {
-    if (!list) return roots;
+  function removalGroup({ listContext }: Row): DiffLine[] {
+    if (!listContext) return roots;
+    const { list, item } = listContext;
     const currentList = after.get(list.node.id);
     const group = currentList ? context(currentList) : context(list, roots);
-    if (!item) return group.children;
     const currentItem = after.get(item.node.id);
     if (!currentItem) return group.children;
 
@@ -176,8 +173,10 @@ export function diffLines(previous: PixelTree, current: PixelTree): string[] {
       if (!fields.length && name === identity(old)) continue;
       context(row).text = ["~", name, ...fields].join(" ");
     }
-    if (row.list) context(row.list);
-    if (row.item) context(row.item);
+    if (row.listContext) {
+      context(row.listContext.list);
+      context(row.listContext.item);
+    }
   }
   const lines: string[] = [];
   const screen: string[] = [];
@@ -193,8 +192,13 @@ export function diffLines(previous: PixelTree, current: PixelTree): string[] {
   for (const row of after.values()) {
     const line = output.get(row);
     if (!line) continue;
+    const { listContext, parent: directParent } = row;
     const owner =
-      row.parent && output.has(row.parent) ? row.parent : row.item !== row ? row.item : row.list;
+      directParent && output.has(directParent)
+        ? directParent
+        : listContext?.item === row
+          ? listContext.list
+          : listContext?.item;
     const parent = owner && output.get(owner);
     (parent?.children ?? roots).push(line);
   }

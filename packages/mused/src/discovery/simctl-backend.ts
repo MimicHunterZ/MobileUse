@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { SimulatorInput } from "../input/simulator-input.ts";
-import type { DiscoveredDevice } from "./device.ts";
+import type { IosDevice } from "./device.ts";
 
 const execFileAsync = promisify(execFile);
 const XCRUN_TOOL_UNAVAILABLE = 72;
@@ -15,10 +15,10 @@ interface SimctlList {
   >;
 }
 
-export function parseSimulators(json: string): DiscoveredDevice[] {
+export function parseSimulators(json: string): IosDevice[] {
   const { devicetypes, runtimes, devices }: SimctlList = JSON.parse(json);
   const models = new Map(devicetypes.map((type) => [type.identifier, type.name]));
-  const result: DiscoveredDevice[] = [];
+  const result: IosDevice[] = [];
   for (const runtime of runtimes) {
     if (runtime.platform !== "iOS") continue;
     for (const device of devices[runtime.identifier] ?? []) {
@@ -73,7 +73,7 @@ export class SimctlBackend {
     return stdout.trim();
   }
 
-  public async listDevices(): Promise<DiscoveredDevice[]> {
+  public async listDevices(): Promise<IosDevice[]> {
     try {
       const { stdout } = await execFileAsync("xcrun", ["simctl", "list", "--json"], {
         maxBuffer: Number.POSITIVE_INFINITY,

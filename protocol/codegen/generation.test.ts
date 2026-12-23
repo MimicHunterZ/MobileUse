@@ -1,5 +1,5 @@
 import { Type } from "@sinclair/typebox";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   FLUTTER_CHANNEL_SCHEMAS,
   FlutterChannel,
@@ -450,6 +450,51 @@ describe("buildStreamContext", () => {
 });
 
 describe("schema-driven RPC module planning and dispatcher emission", () => {
+  it("requires serviceType on Android module and method service declarations", () => {
+    type Untyped = { android: { serviceName: string; optional: boolean } };
+    expectTypeOf<Untyped>().not.toExtend<RpcModuleInput["platforms"]>();
+    expectTypeOf<Untyped>().not.toExtend<RpcModuleInput["methods"][number]["service"]>();
+  });
+
+  it.each(["module", "method"])("requires a concrete Android serviceType on each %s", (source) => {
+    const ir = buildIR(PROTOCOL_SCHEMAS);
+    const ui = SDK_MODULES.find((mod) => mod.key === "UI");
+    expect.assert(ui);
+    const service = { optional: false, serviceName: "customReader", serviceType: "TreeReader" };
+    const modules: RpcModuleInput[] = [
+      {
+        ...ui,
+        platforms: source === "module" ? { android: service } : ui.platforms,
+        methods: ui.methods.map((method) =>
+          source === "method" ? { ...method, service: { android: service } } : method,
+        ),
+      },
+    ];
+    const generate = () => buildGenerationPlan(ir, ["UiGetTreeResult"], modules);
+    const kotlin = emitKotlinTransport(generate(), constants);
+    expect(kotlin).toContain("import io.github.mimichunterz.mobileuse.core.TreeReader");
+    expect(kotlin.match(/customReader: TreeReader,/g)).toHaveLength(3);
+    for (const invalid of ["", "   "]) {
+      service.serviceType = invalid;
+      expect(generate).toThrow(/Android serviceType is required for ui/);
+    }
+    // The generator also runs directly under Node, without a type-checking step.
+    Reflect.deleteProperty(service, "serviceType");
+    expect(generate).toThrow(/Android serviceType is required for ui/);
+  });
+
+  it("rejects conflicting Android types for a shared service name", () => {
+    const ui = SDK_MODULES.find((mod) => mod.key === "UI");
+    expect.assert(ui?.platforms.android);
+    const android = { ...ui.platforms.android, serviceType: "OtherService" };
+    const methods = ui.methods.map((method) =>
+      method.streaming ? { ...method, service: { android } } : method,
+    );
+    expect(() => buildGenerationPlan(buildIR(PROTOCOL_SCHEMAS), [], [{ ...ui, methods }])).toThrow(
+      /Conflicting RPC service declarations for uiService/,
+    );
+  });
+
   it("derives Android and iOS RPC modules, structured errorData, and typed dispatchers from schema definitions", () => {
     const customParams = Type.Object(
       { target: Type.String() },

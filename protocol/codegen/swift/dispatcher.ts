@@ -2,8 +2,8 @@ import type { RpcModulePlan, RpcServicePlan } from "../plan.ts";
 import { pascalCase, screamingToCamel } from "./types.ts";
 
 export function emitSwiftDispatcher(
-  modules: readonly RpcModulePlan[],
-  services: readonly RpcServicePlan[],
+  modules: readonly RpcModulePlan<"ios">[],
+  services: readonly RpcServicePlan<"ios">[],
 ): string[] {
   const optionalServices = services.filter((s) => s.optional);
   const flagName = (serviceName: string) => `has${pascalCase(serviceName)}`;
