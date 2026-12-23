@@ -32,6 +32,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
+import { requestDaemon } from "../../test/request-daemon.ts";
 import { AdbBackend, type DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
 import { AdbForwards } from "../discovery/adb-forwards.ts";
 import { LockManager } from "../lock-manager.ts";
@@ -1423,7 +1424,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     await daemon.start();
     daemon.registry.registerApp(harness.registry.resolveApp(harness.deviceId));
     const cli = new RpcConnection(createConnection(daemon.paths.socketPath));
-    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
     const disconnected = expect(
       cli.request(DaemonMethod.EVAL, {
         lock,

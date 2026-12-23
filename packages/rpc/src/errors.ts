@@ -1,5 +1,10 @@
 import type { ErrorCode, JsonValue } from "@mimichunterz/mobileuse-protocol";
 
+export function asError(cause: unknown): Error {
+  if (cause instanceof Error) return cause;
+  return new Error(typeof cause === "string" ? cause : "Unexpected RPC failure", { cause });
+}
+
 export class FrameTooLargeError extends Error {
   public readonly frameLength: number;
   public readonly maxFrameBytes: number;
@@ -12,12 +17,49 @@ export class FrameTooLargeError extends Error {
   }
 }
 
+export class FrameDecoderFailedError extends Error {
+  override name = "FrameDecoderFailedError";
+
+  constructor(cause: Error) {
+    super("FrameDecoder is in a failed state after a framing error", { cause });
+  }
+}
+
+export class InvalidUtf8FrameError extends Error {
+  override name = "InvalidUtf8FrameError";
+
+  constructor(cause: unknown) {
+    super("Invalid UTF-8 frame", { cause });
+  }
+}
+
+export class InvalidJsonFrameError extends SyntaxError {
+  override name = "InvalidJsonFrameError";
+
+  constructor(cause: SyntaxError) {
+    super(`Invalid JSON frame: ${cause.message}`, { cause });
+  }
+}
+
+export class InvalidRpcMessageError extends Error {
+  override name = "InvalidRpcMessageError";
+
+  constructor() {
+    super("Received frame does not match RpcMessage schema");
+  }
+}
+
 export class RpcProtocolError extends Error {
   public readonly code: ErrorCode;
   public readonly data: Record<string, JsonValue> | undefined;
 
-  constructor(code: ErrorCode, message: string, data?: Record<string, JsonValue>) {
-    super(message);
+  constructor(
+    code: ErrorCode,
+    message: string,
+    data?: Record<string, JsonValue>,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
     this.name = "RpcProtocolError";
     this.code = code;
     this.data = data;

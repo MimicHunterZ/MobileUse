@@ -20,7 +20,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { checkSnapshot } from "@mimichunterz/mobileuse-snapshot-test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { runCli } from "./index.ts";
 
@@ -188,11 +188,11 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     const cli = new RpcConnection(createConnection(daemon.paths.socketPath));
     const checked = new Set<DaemonMethodName>();
     type Schema = Parameters<typeof protocol.checkSchema>[0];
-    async function request(
+    async function request<S extends Schema>(
       method: DaemonMethodName,
       paramsSchema: Schema,
       params: Record<string, JsonValue>,
-      resultSchema: Schema,
+      resultSchema: S,
     ) {
       const invalid = { ...params, unexpected: true };
       expect(protocol.checkSchema(paramsSchema, invalid), method).toBe(false);
@@ -200,8 +200,8 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         code: "INVALID_ARGS",
       });
       expect(protocol.checkSchema(paramsSchema, params), method).toBe(true);
-      const result = await cli.request(method, params);
-      expect(protocol.validateSchema(resultSchema, result), method).toMatchObject({ ok: true });
+      const result: unknown = await cli.request(method, params);
+      assert(protocol.checkSchema(resultSchema, result), method);
       checked.add(method);
       return result;
     }
@@ -229,7 +229,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         { device, ttl: "1m", note: "contract" },
         protocol.LockViewSchema,
       );
-      const lock = (lease as protocol.LockView).lockId;
+      const lock = lease.lockId;
       await request(DaemonMethod.LOCK_LIST, empty, {}, protocol.LockListResultSchema);
       await request(
         DaemonMethod.TREE_GET,
@@ -249,21 +249,19 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         { lock, format: "json" },
         protocol.TreeGetJsonResultSchema,
       );
-      const result = await cli.request<{ matches: { ref: string }[] }>(DaemonMethod.FIND, {
-        lock,
-        text: "alice",
-      });
-      await request(
-        DaemonMethod.LOCATE,
-        protocol.LocateParamsSchema,
-        { lock, ref: Number(result.matches[0]?.ref.slice(1)) },
-        protocol.LocateResultSchema,
-      );
-      await request(
+      const result = await request(
         DaemonMethod.FIND,
         protocol.FindParamsSchema,
         { lock, text: "alice" },
         protocol.FindResultSchema,
+      );
+      const match = result.matches[0];
+      assert(match);
+      await request(
+        DaemonMethod.LOCATE,
+        protocol.LocateParamsSchema,
+        { lock, ref: Number(match.ref.slice(1)) },
+        protocol.LocateResultSchema,
       );
       const tap = { lock, action: "tap", target: { x: 10, y: 20 }, deadlineMs: Date.now() + 10000 };
       const key = { lock, action: "key", key: "HOME", deadlineMs: tap.deadlineMs };

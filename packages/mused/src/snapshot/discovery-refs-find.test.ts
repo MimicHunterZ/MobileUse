@@ -39,6 +39,7 @@ import {
 } from "@mimichunterz/mobileuse-rpc";
 import { assertSnapshotIntegrity, checkSnapshotView } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, expectTypeOf, it, onTestFinished } from "vitest";
+import { requestDaemon } from "../../test/request-daemon.ts";
 import {
   type DeviceDiscoveryBackend,
   parseDeviceLines,
@@ -1111,7 +1112,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
 
   it("rejects missing and ambiguous page roots before publishing any new bindings", async () => {
     const { cli, sdkA } = await startDiscovery();
-    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
     const page = { id: 2, className: "Page", simpleName: "Page" };
     const tree = (rootId?: number) =>
       cli.request(DaemonMethod.TREE_GET, { lock, format: "json", ...(rootId && { rootId }) });
@@ -1144,10 +1145,10 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     const { cli, daemon } = await startDiscovery(...others);
     const dirs = new Set<string>();
     for (const device of ["emulator-5554", ...others]) {
-      const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE, {
+      const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {
         device,
       });
-      const { snapshotPath } = await cli.request<{ snapshotPath: string }>(DaemonMethod.FIND, {
+      const { snapshotPath } = await requestDaemon(cli, DaemonMethod.FIND, {
         lock,
         text: "com.example.a",
       });
@@ -1160,11 +1161,10 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
 
   it("retains the last 20 snapshots per app across sequential queries on one device", async () => {
     const { cli, activeSockets, daemon } = await startDiscovery();
-    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
     const deviceId = "emulator-5554";
     activeSockets.push({ deviceId, socketName: "mobileuse_1002", pid: 1002 });
-    const find = (app: string) =>
-      cli.request<{ snapshotPath: string }>(DaemonMethod.FIND, { lock, app, text: app });
+    const find = (app: string) => requestDaemon(cli, DaemonMethod.FIND, { lock, app, text: app });
     const a = "com.example.a";
     const b = "com.example.b";
     const first = await find(a);
@@ -1191,13 +1191,14 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     "protects %s files until RPC write completion",
     async (command) => {
       const { cli, cliSocket, sdkA, daemon } = await startDiscovery();
-      const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+      const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
       const other = new RpcConnection(createConnection(daemon.paths.socketPath));
       onTestFinished(() => other.close());
       await cli.request(DaemonMethod.FIND, { lock, className: "DecorView" });
       sdkA.show({ screen, roots: [node(1, { text: "x".repeat(2 * 1024 * 1024) })] });
       cliSocket.pause();
-      const pending = cli.request<{ snapshotId: string; snapshotPath: string }>(
+      const pending = requestDaemon(
+        cli,
         command === "find" ? DaemonMethod.FIND : DaemonMethod.TREE_GET,
         command === "find"
           ? { lock, className: "View" }
@@ -1207,8 +1208,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
       const app = daemon.registry.resolveApp("emulator-5554");
       const store = daemon.registry.snapshotStore(app);
       sdkA.show(sampleTree());
-      const find = () =>
-        other.request<{ snapshotPath: string }>(DaemonMethod.FIND, { lock, text: "OK" });
+      const find = () => requestDaemon(other, DaemonMethod.FIND, { lock, text: "OK" });
       const local = await find();
       await expect.poll(() => Date.now()).toBeGreaterThan(Date.now());
       for (let i = 0; i < 20; i++) await find();
@@ -1233,8 +1233,8 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     "releases a failed reply's file and retains the previous baseline on %s",
     async (failure) => {
       const { cli, cliSocket, sdkA, daemon } = await startDiscovery();
-      const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
-      const first = await cli.request<{ snapshotPath: string }>(DaemonMethod.TREE_GET, { lock });
+      const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
+      const first = await requestDaemon(cli, DaemonMethod.TREE_GET, { lock });
       const dir = dirname(first.snapshotPath);
       const other = new RpcConnection(createConnection(daemon.paths.socketPath));
       onTestFinished(() => other.close());
@@ -1281,7 +1281,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
     "rejects %s with STALE_REF when the SDK disconnects during target lookup",
     async (command) => {
       const { cli, sdkA } = await startDiscovery();
-      const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+      const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
       let socket!: Socket;
       sdkA.server.once("connection", (connection) => {
         socket = connection;
@@ -1311,7 +1311,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
 
   it("returns LOCK_REQUIRED when unlocked during the SDK locate request", async () => {
     const { cli, sdkA } = await startDiscovery();
-    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
     let socket!: Socket;
     sdkA.server.once("connection", (connection) => {
       socket = connection;
@@ -1328,7 +1328,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
 
   it("locates the same session target after refresh", async () => {
     const { cli, sdkA } = await startDiscovery();
-    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
     const locate = (ref: number) => cli.request(DaemonMethod.LOCATE, { lock, ref });
     await expect(locate(2)).rejects.toMatchObject({ code: "STALE_REF" });
     expect(sdkA.captures).toBe(0);
@@ -1343,7 +1343,7 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
 
   it("rejects a locate reply when the app leaves the foreground during lookup", async () => {
     const { cli, sdkA } = await startDiscovery();
-    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
     await cli.request(DaemonMethod.TREE_GET, { lock });
     sdkA.backgroundOn(SdkMethod.UI_LOCATE);
     await expect(cli.request(DaemonMethod.LOCATE, { lock, ref: 2 })).rejects.toMatchObject({
@@ -1353,8 +1353,8 @@ describe("Registry.unregisterApp and MusedServer multi-app discovery", () => {
 
   it("keeps the last binding and baseline if the app backgrounds during capture", async () => {
     const { cli, sdkA, daemon } = await startDiscovery();
-    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
-    const first = await cli.request<{ snapshotId: string }>(DaemonMethod.TREE_GET, { lock });
+    const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
+    const first = await requestDaemon(cli, DaemonMethod.TREE_GET, { lock });
     const app = daemon.registry.resolveApp("emulator-5554");
     const store = daemon.registry.snapshotStore(app);
     sdkA.show({ screen, roots: [node(10)] });
@@ -1412,7 +1412,7 @@ esac
 `,
       { mode: 0o700 },
     );
-    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
     const submittedCommands = () =>
       readFileSync(submissionsFile, "utf8").split("\0").filter(Boolean);
     function pauseAt(stage: "swipe" | "verify" | "key") {
@@ -1522,7 +1522,7 @@ esac
       });
       await gate.entered(swipe);
       await cli.request(DaemonMethod.LOCK_RELEASE, { lock });
-      const next = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+      const next = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
       const tap = cli.request(DaemonMethod.INPUT, {
         lock: next.lockId,
         action: "tap",
@@ -1713,7 +1713,7 @@ esac
       sdk.server.once("connection", (connection) => {
         socket = connection;
       });
-      const first = await cli.request<{ snapshotId: string }>(DaemonMethod.TREE_GET, { lock });
+      const first = await requestDaemon(cli, DaemonMethod.TREE_GET, { lock });
       const tap = (lock: string) =>
         cli.request(DaemonMethod.INPUT, {
           lock,
@@ -1731,7 +1731,7 @@ esac
         delivery: "sent",
         ui: { kind: "unavailable", code: "LOCK_REQUIRED" },
       });
-      const next = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+      const next = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
       await expect(tap(next.lockId)).resolves.toMatchObject({
         delivery: "sent",
         ui: { kind: "diff", baseSnapshotId: first.snapshotId },
@@ -1799,7 +1799,7 @@ esac
   it("resolves both drag endpoints from a single SDK response", async () => {
     const { cli, daemon, sdkA } = await startDiscovery();
     sdkA.show({ screen, roots: [node(80), node(21)] });
-    const { lockId } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const { lockId } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
     await cli.request(DaemonMethod.TREE_GET, { lock: lockId });
     const app = daemon.registry.resolveApp("emulator-5554");
     const bounds = { x: 22, y: 90, width: 40, height: 44 };
@@ -1922,10 +1922,10 @@ esac
     async (mode) => {
       const { daemon, cli, sdkA } = await startDiscovery();
       const device = "emulator-5554";
-      const { lockId } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE, {
+      const { lockId } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {
         ttl: mode === "expiry" ? "250ms" : "1m",
       });
-      const first = await cli.request<{ snapshotId: string }>(DaemonMethod.TREE_GET, {
+      const first = await requestDaemon(cli, DaemonMethod.TREE_GET, {
         lock: lockId,
       });
       const { queued, next } = await daemon.locks.enqueueLocked(
@@ -1942,7 +1942,7 @@ esac
               mode === "force" ? { device, force: true } : { lock: lockId },
             );
           }
-          const next = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+          const next = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
           return { queued, next };
         },
       );
@@ -1980,7 +1980,7 @@ esac
     "releases the queue during %s on %s without stopping shared discovery",
     async (method, mode) => {
       const { cli, sdkA, sdkB, activeSockets } = await startDiscovery();
-      const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+      const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
       const app = "com.example.a";
       await cli.request(DaemonMethod.TREE_GET, { lock, app });
       activeSockets.push({ deviceId: "emulator-5554", socketName: "mobileuse_1002", pid: 1002 });
@@ -2016,7 +2016,7 @@ esac
           });
           if (mode === "unlock") {
             await cli.request(DaemonMethod.LOCK_RELEASE, { lock });
-            nextLock = (await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE)).lockId;
+            nextLock = (await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {})).lockId;
           }
           await rejected;
         }
@@ -2039,14 +2039,14 @@ esac
 
   it("finishes discovery after TTL expiry even if the next owner unlocks", async () => {
     const { cli, sdkA, daemon } = await startDiscovery();
-    const { lockId: lock } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE, {
+    const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {
       ttl: "250ms",
     });
     const held = holdHandshake(sdkA.server);
     const pending = cli.request(DaemonMethod.TREE_GET, { lock });
     const socket = await held;
     await expect.poll(() => daemon.locks.list()).toEqual([]);
-    const next = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const next = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
     await cli.request(DaemonMethod.LOCK_RELEASE, { lock: next.lockId });
     socket.uncork();
     await expect(pending).resolves.toMatchObject({ snapshotId: "snap_01" });
@@ -2055,7 +2055,7 @@ esac
   it("stops discovery for the current query on explicit unlock", async () => {
     const { daemon, cli, sdkB, activeSockets } = await startDiscovery();
     const deviceId = "emulator-5554";
-    const { lockId } = await cli.request<{ lockId: string }>(DaemonMethod.LOCK_ACQUIRE);
+    const { lockId } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
     activeSockets.push({ deviceId, socketName: "mobileuse_1002", pid: 1002 });
     sdkB.server.once("connection", () => {
       daemon.locks.release({ lockId });
@@ -2078,13 +2078,13 @@ esac
     await expect(cli.request("test.unhandled", {})).rejects.toMatchObject({
       code: "UNSUPPORTED",
     });
-    const lock = (await cli.request(DaemonMethod.LOCK_ACQUIRE, {})) as { lockId: string };
+    const lock = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
 
-    const treeA = (await cli.request(DaemonMethod.TREE_GET, {
+    const treeA = await requestDaemon(cli, DaemonMethod.TREE_GET, {
       lock: lock.lockId,
       app: "com.example.a",
-    })) as { text: string };
-    expect(treeA.text).toContain('"com.example.a"');
+    });
+    expect(treeA).toMatchObject({ text: expect.stringContaining('"com.example.a"') });
 
     await daemon.locks.enqueueLocked(
       { lock: lock.lockId },
@@ -2108,12 +2108,12 @@ esac
     // Launch App B while App A is already connected on the same device.
     activeSockets.push({ deviceId: "emulator-5554", socketName: "mobileuse_1002", pid: 1002 });
     const scansBeforeB = scans();
-    const treeB = (await cli.request(DaemonMethod.TREE_GET, {
+    const treeB = await requestDaemon(cli, DaemonMethod.TREE_GET, {
       lock: lock.lockId,
       app: "com.example.b",
-    })) as { text: string };
+    });
     expect(scans()).toBe(scansBeforeB + 1);
-    expect(treeB.text).toContain('"com.example.b"');
+    expect(treeB).toMatchObject({ text: expect.stringContaining('"com.example.b"') });
 
     // AMBIGUOUS must propagate directly without triggering another scanApps().
     const scansBeforeAmbiguous = scans();
