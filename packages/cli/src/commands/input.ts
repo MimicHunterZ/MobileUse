@@ -19,7 +19,7 @@ import {
   type ParsedFlags,
   parseNodeRef,
 } from "../argv.ts";
-import type { CallDaemon } from "../call-daemon.ts";
+import { type CallDaemon, receiptTimeoutMs } from "../call-daemon.ts";
 
 const INPUT_FLAGS: ReadonlySet<FlagName> = new Set<FlagName>([
   "device",
@@ -175,8 +175,7 @@ export class InputRequest {
   async send(callDaemon: CallDaemon, input: InputParams) {
     const remaining = input.deadlineMs - Date.now();
     if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
-    // Allow the daemon's timeout receipt to arrive after the input deadline.
-    return callDaemon(DaemonMethod.INPUT, input, remaining + 200, () => {
+    return callDaemon(DaemonMethod.INPUT, input, receiptTimeoutMs(remaining), () => {
       this.written = true;
     });
   }

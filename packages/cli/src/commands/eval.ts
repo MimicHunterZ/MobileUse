@@ -22,7 +22,7 @@ import {
   snapshotTarget,
   type ValueFlagName,
 } from "../argv.ts";
-import type { CallDaemon } from "../call-daemon.ts";
+import { type CallDaemon, receiptTimeoutMs } from "../call-daemon.ts";
 
 const EVAL_FLAGS: ReadonlySet<FlagName> = new Set<FlagName>([
   "device",
@@ -133,7 +133,7 @@ export class EvalRequest {
 
   send(call: CallDaemon, params: EvalParams) {
     const remaining = remainingTime(params.deadlineMs);
-    return call(DaemonMethod.EVAL, params, remaining + 200, () => {
+    return call(DaemonMethod.EVAL, params, receiptTimeoutMs(remaining), () => {
       this.written = true;
     });
   }

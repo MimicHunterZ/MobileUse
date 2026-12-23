@@ -23,7 +23,7 @@ import {
   type RpcRequest,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { runCli } from "./index.ts";
 
 const hello = { protocol: PROTOCOL_VERSION, daemonVersion: "0.1.0" };
@@ -540,6 +540,31 @@ it.each<[string, Reply, string, number, object]>([
   expect(body.error.data).toEqual(data);
 });
 
+it.each<[string[], number, number, JsonValue]>([
+  [["devices"], 2147483647, 2147483647, { devices: [] }],
+  [
+    ["tap", "12,34"],
+    2147483647,
+    2147483647,
+    { deviceId: "dev", via: "adb", delivery: "sent", point: { x: 12, y: 34 } },
+  ],
+  [["eval", "1"], 2147483647, 2147483647, { thread: "main", value: 1 }],
+  [["eval", "1"], 1000, 1200, { thread: "main", value: 1 }],
+])("bounds the RPC wait for %j with --timeout %ims", async (args, timeout, expected, reply) => {
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO ? hello : reply,
+  );
+  const startedAt = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(startedAt);
+  onTestFinished(() => clock.mockRestore());
+  const result = await runCli([...args, "--timeout", `${timeout}ms`], { paths, env: {} });
+  expect(result.exitCode).toBe(0);
+  expect(requests[1]?.timeoutMs).toBe(expected);
+  if (args[0] !== "devices") {
+    expect(requests[1]?.params).toMatchObject({ deadlineMs: startedAt + timeout });
+  }
+});
+
 it("rejects empty --timeout and empty tree target instead of falling back to defaults", async () => {
   const { paths, requests } = await listen(() => hello);
 
@@ -577,6 +602,9 @@ it("rejects unknown commands and invalid args before connecting or auto-starting
     [["unknown-command"], "unknown-command"],
     [["locate"], "locate"],
     [["devices", "--timeout="], "devices"],
+    [["devices", "--timeout", "2147483648ms"], "devices"],
+    [["tap", "12,34", "--timeout", "597h"], "tap"],
+    [["eval", "1", "--timeout", "2147483648ms"], "eval"],
     [["tree", ""], "tree"],
   ] as const) {
     const result = await runCli(args, { paths, daemonBinPath: fakeDaemon, env: {} });

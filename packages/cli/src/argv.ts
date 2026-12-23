@@ -1,5 +1,5 @@
 import { parseDurationMs } from "@mimichunterz/mobileuse-mused/client";
-import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
 export const EVAL_VALUE_FLAGS = ["file", "thread", "runtime", "library"] as const;
 
@@ -165,6 +165,9 @@ export function commandArgs(
   const lock = flags.values.lock ?? nonEmptyEnv(env.MUSE_LOCK);
   const timeoutRaw = flags.values.timeout;
   const timeoutMs = timeoutRaw !== undefined ? parseDurationMs(timeoutRaw, "timeout") : 10_000;
+  if (timeoutMs > MAX_RPC_TIMEOUT_MS) {
+    throw new RpcProtocolError("INVALID_ARGS", `--timeout must not exceed ${MAX_RPC_TIMEOUT_MS}ms`);
+  }
   return { ...args, device, app, lock, timeoutMs };
 }
 

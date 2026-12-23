@@ -4,9 +4,18 @@ import {
   type DaemonResult,
   matchesDaemonResult,
 } from "@mimichunterz/mobileuse-protocol";
-import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import {
+  MAX_RPC_TIMEOUT_MS,
+  type RpcConnection,
+  RpcProtocolError,
+} from "@mimichunterz/mobileuse-rpc";
 
 export type CallDaemon = ReturnType<typeof bindDaemon>;
+
+// Allow a timeout receipt to arrive after the command deadline, within the RPC timer limit.
+export function receiptTimeoutMs(remainingMs: number): number {
+  return Math.min(remainingMs + 200, MAX_RPC_TIMEOUT_MS);
+}
 
 export function bindDaemon(rpc: RpcConnection) {
   return async function callDaemon<M extends DaemonMethodName>(
