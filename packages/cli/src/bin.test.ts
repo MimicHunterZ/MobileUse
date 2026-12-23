@@ -1,7 +1,16 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, constants, openSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -529,4 +538,90 @@ it.each<[string, Reply, string, number, object]>([
   const body = JSON.parse(result.stdout);
   expect(body).toMatchObject({ ok: false, command: "swipe", error: { code } });
   expect(body.error.data).toEqual(data);
+});
+
+it("rejects empty --timeout and empty tree target instead of falling back to defaults", async () => {
+  const { paths, requests } = await listen(() => hello);
+
+  const timeoutResult = await runCli(["devices", "--timeout="], { paths, env: {} });
+  expect(timeoutResult.exitCode).toBe(2);
+  expect(JSON.parse(timeoutResult.stdout)).toMatchObject({
+    ok: false,
+    command: "devices",
+    error: { code: "INVALID_ARGS" },
+  });
+
+  const treeResult = await runCli(["tree", ""], { paths, env: {} });
+  expect(treeResult.exitCode).toBe(2);
+  expect(JSON.parse(treeResult.stdout)).toMatchObject({
+    ok: false,
+    command: "tree",
+    error: { code: "INVALID_ARGS" },
+  });
+
+  expect(requests).toHaveLength(0);
+});
+
+it("rejects unknown commands and invalid args before connecting or auto-starting mused", async () => {
+  const tmpHome = mkdtempSync(join(tmpdir(), "muse-no-autostart-"));
+  onTestFinished(() => rmSync(tmpHome, { recursive: true, force: true }));
+  const paths = resolveMusePaths(tmpHome);
+  const marker = join(tmpHome, "daemon-spawned");
+  const fakeDaemon = join(tmpHome, "fake-daemon.mjs");
+  writeFileSync(
+    fakeDaemon,
+    `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "1");\n`,
+  );
+
+  for (const [args, command] of [
+    [["unknown-command"], "unknown-command"],
+    [["locate"], "locate"],
+    [["devices", "--timeout="], "devices"],
+    [["tree", ""], "tree"],
+  ] as const) {
+    const result = await runCli(args, { paths, daemonBinPath: fakeDaemon, env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      command,
+      error: { code: "INVALID_ARGS" },
+    });
+  }
+  expect(existsSync(marker)).toBe(false);
+  expect(existsSync(paths.startLockPath)).toBe(false);
+
+  let connections = 0;
+  const server = createServer((socket) => {
+    connections++;
+    socket.destroy();
+  });
+  server.listen(paths.socketPath);
+  await once(server, "listening");
+  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  for (const args of [["unknown-command"], ["locate"]]) {
+    const result = await runCli(args, { paths, env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout).error.code).toBe("INVALID_ARGS");
+  }
+  expect(connections).toBe(0);
+});
+
+it("preserves eval and input error receipts when parseArgv fails", async () => {
+  const evalResult = await runCli(["--pretty", "eval", "--unknown"], { env: {} });
+  expect(evalResult.exitCode).toBe(2);
+  expect(evalResult.stdout).toContain("\n  ");
+  expect(JSON.parse(evalResult.stdout)).toMatchObject({
+    ok: false,
+    command: "eval",
+    error: { code: "INVALID_ARGS", data: { execution: "not_started" } },
+  });
+
+  const tapResult = await runCli(["tap", "--unknown"], { env: {} });
+  expect(tapResult.exitCode).toBe(2);
+  expect(JSON.parse(tapResult.stdout)).toMatchObject({
+    ok: false,
+    command: "tap",
+    error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
+  });
 });

@@ -132,8 +132,11 @@ class Indigo {
 export class SimulatorInput implements InputBackend<IosDevice> {
   readonly platform = "ios";
   private readonly clients = new Map<string, Indigo>();
+  private readonly getLauncher: typeof indigoLauncher;
 
-  constructor(private readonly getLauncher: typeof indigoLauncher = indigoLauncher) {}
+  constructor(getLauncher: typeof indigoLauncher = indigoLauncher) {
+    this.getLauncher = getLauncher;
+  }
 
   retainDevices(devices: IosDevice[]) {
     const live = new Set(devices.map((device) => device.id));

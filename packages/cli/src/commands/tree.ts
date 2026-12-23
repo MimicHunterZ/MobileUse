@@ -2,32 +2,29 @@ import {
   DaemonMethod,
   DEFAULT_TREE_FORMAT,
   type TreeGetJsonResult,
+  type TreeGetParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { type CommandArgs, getStringFlag, parseNodeRef, snapshotTarget } from "../argv.ts";
+import { type CommandArgs, parseNodeRef, snapshotTarget } from "../argv.ts";
 import type { CallDaemon } from "../call-daemon.ts";
 import type { CliRunResult } from "../output.ts";
 
-export async function tree(
-  callDaemon: CallDaemon,
-  args: CommandArgs,
-  success: (data: TreeGetJsonResult) => CliRunResult,
-): Promise<CliRunResult> {
-  const { positionals, flags, timeoutMs } = args;
+export function parseTree(args: CommandArgs): TreeGetParams {
+  const { positionals, flags } = args;
   const refArg = positionals[1];
   if (positionals.length > 2) {
     throw new RpcProtocolError("INVALID_ARGS", `Unexpected argument: ${positionals[2]}`);
   }
-  const rootId = refArg ? parseNodeRef(refArg) : undefined;
-  const full = flags.get("full") === true;
-  const formatRaw = getStringFlag(flags, "format") ?? DEFAULT_TREE_FORMAT;
+  const rootId = refArg !== undefined ? parseNodeRef(refArg) : undefined;
+  const full = flags.booleans.has("full");
+  const formatRaw = flags.values.format ?? DEFAULT_TREE_FORMAT;
   if (formatRaw !== "yaml" && formatRaw !== "json" && formatRaw !== "text") {
     throw new RpcProtocolError(
       "INVALID_ARGS",
       `Invalid --format "${formatRaw}": expected yaml, json or text`,
     );
   }
-  const depthRaw = getStringFlag(flags, "depth");
+  const depthRaw = flags.values.depth;
   let depth: number | undefined;
   if (depthRaw !== undefined) {
     if (!/^\d+$/.test(depthRaw)) {
@@ -42,18 +39,22 @@ export async function tree(
     }
   }
 
-  const data = await callDaemon(
-    DaemonMethod.TREE_GET,
-    {
-      ...snapshotTarget(args),
-      ...(rootId !== undefined ? { rootId } : {}),
-      ...(full ? { full: true } : {}),
-      ...(depth !== undefined ? { depth } : {}),
-      format: formatRaw,
-    },
-    timeoutMs,
-  );
+  return {
+    ...snapshotTarget(args),
+    ...(rootId !== undefined ? { rootId } : {}),
+    ...(full ? { full: true } : {}),
+    ...(depth !== undefined ? { depth } : {}),
+    format: formatRaw,
+  };
+}
 
+export async function tree(
+  callDaemon: CallDaemon,
+  params: TreeGetParams,
+  timeoutMs: number,
+  success: (data: TreeGetJsonResult) => CliRunResult,
+): Promise<CliRunResult> {
+  const data = await callDaemon(DaemonMethod.TREE_GET, params, timeoutMs);
   if ("text" in data) return { exitCode: 0, stdout: data.text };
   if ("yaml" in data) return { exitCode: 0, stdout: data.yaml };
   return success(data);

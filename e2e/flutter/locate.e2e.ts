@@ -1,7 +1,6 @@
 import {
   checkSchema,
   SdkMethod,
-  type SessionForegroundParams,
   SessionForegroundParamsSchema,
   validateCompleteTree,
 } from "@mimichunterz/mobileuse-protocol";
@@ -135,7 +134,7 @@ it("isolates locate across SDK connections and distinguishes malformed parameter
     const stop = rpc.onEvent(({ method, params }) => {
       if (
         method === SdkMethod.SESSION_FOREGROUND &&
-        checkSchema<SessionForegroundParams>(SessionForegroundParamsSchema, params)
+        checkSchema(SessionForegroundParamsSchema, params)
       ) {
         active = params.foreground;
       }

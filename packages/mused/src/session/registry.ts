@@ -49,8 +49,11 @@ export class Registry {
   private readonly devices = new Map<string, DiscoveredDevice>();
   private readonly appsBySocketKey = new Map<string, ConnectedApp>();
   private readonly stores = new Map<string, SnapshotStore>();
+  private readonly artifactsDir: string;
 
-  constructor(private readonly artifactsDir = resolveMusePaths().artifactsDir) {}
+  constructor(artifactsDir = resolveMusePaths().artifactsDir) {
+    this.artifactsDir = artifactsDir;
+  }
 
   public updateDevices(list: DiscoveredDevice[]): void {
     const nextIds = new Set(list.map((d) => d.id));

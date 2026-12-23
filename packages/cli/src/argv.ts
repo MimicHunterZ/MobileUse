@@ -1,57 +1,87 @@
 import { parseDurationMs } from "@mimichunterz/mobileuse-mused/client";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
+export const EVAL_VALUE_FLAGS = ["file", "thread", "runtime", "library"] as const;
+
+export const VALUE_FLAG_NAMES = [
+  "device",
+  "app",
+  "lock",
+  "timeout",
+  "duration",
+  "interval",
+  "hold",
+  "pause",
+  "distance",
+  "ttl",
+  "note",
+  "depth",
+  "format",
+  ...EVAL_VALUE_FLAGS,
+  "class",
+  "id",
+] as const;
+export type ValueFlagName = (typeof VALUE_FLAG_NAMES)[number];
+
+export const BOOL_FLAG_NAMES = ["pretty", "full", "force", "exact", "version", "help"] as const;
+export type BoolFlagName = (typeof BOOL_FLAG_NAMES)[number];
+
+export type FlagName = ValueFlagName | BoolFlagName;
+
+export const SHORT_FLAG_ALIASES = {
+  "-d": "device",
+  "-a": "app",
+  "-l": "lock",
+  "-v": "version",
+  "-h": "help",
+} as const satisfies Record<string, FlagName>;
+
+export interface ParsedFlags {
+  readonly values: Partial<Record<ValueFlagName, string>>;
+  readonly booleans: ReadonlySet<BoolFlagName>;
+}
+
 export interface ParsedArgs {
-  positionals: string[];
-  flags: Map<string, string | boolean>;
-  repeated: string | undefined;
+  readonly positionals: readonly string[];
+  readonly flags: ParsedFlags;
+  readonly repeated: string | undefined;
 }
 
 export interface CommandArgs extends ParsedArgs {
-  device: string | undefined;
-  app: string | undefined;
-  lock: string | undefined;
-  timeoutMs: number;
+  readonly device: string | undefined;
+  readonly app: string | undefined;
+  readonly lock: string | undefined;
+  readonly timeoutMs: number;
 }
 
-export const EVAL_VALUE_FLAGS = ["file", "thread", "runtime", "library"] as const;
+export class ParseArgvError extends RpcProtocolError {
+  readonly command: string | undefined;
+
+  constructor(message: string, command: string | undefined) {
+    super("INVALID_ARGS", message);
+    this.command = command;
+  }
+}
+
 const evalOptions = EVAL_VALUE_FLAGS.map((key) => `--${key}`);
 
-const VALUE_FLAGS = new Set([
-  "-d",
-  "--device",
-  "-a",
-  "--app",
-  "-l",
-  "--lock",
-  "--timeout",
-  "--duration",
-  "--interval",
-  "--hold",
-  "--pause",
-  "--distance",
-  "--ttl",
-  "--note",
-  "--depth",
-  "--format",
-  ...evalOptions,
-  "--class",
-  "--id",
-]);
+const VALUE_FLAG_BY_TOKEN = new Map<string, ValueFlagName>(
+  VALUE_FLAG_NAMES.map((name) => [`--${name}`, name]),
+);
+const BOOL_FLAG_BY_TOKEN = new Map<string, BoolFlagName>(
+  BOOL_FLAG_NAMES.map((name) => [`--${name}`, name]),
+);
+for (const [alias, target] of Object.entries(SHORT_FLAG_ALIASES)) {
+  const valueTarget = VALUE_FLAG_BY_TOKEN.get(`--${target}`);
+  if (valueTarget !== undefined) VALUE_FLAG_BY_TOKEN.set(alias, valueTarget);
+  const boolTarget = BOOL_FLAG_BY_TOKEN.get(`--${target}`);
+  if (boolTarget !== undefined) BOOL_FLAG_BY_TOKEN.set(alias, boolTarget);
+}
 
-const BOOL_FLAGS = new Set([
-  "--pretty",
-  "--full",
-  "--force",
-  "--exact",
-  "--version",
-  "-v",
-  "--help",
-  "-h",
-]);
-
-export function parseArgv(argv: readonly string[], positionals: string[]): ParsedArgs {
-  const flags = new Map<string, string | boolean>();
+export function parseArgv(argv: readonly string[]): ParsedArgs {
+  const positionals: string[] = [];
+  const values: Partial<Record<ValueFlagName, string>> = {};
+  const booleans = new Set<BoolFlagName>();
   let repeated: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
@@ -67,36 +97,62 @@ export function parseArgv(argv: readonly string[], positionals: string[]): Parse
       const name = eqIdx >= 0 ? token.slice(0, eqIdx) : token;
       const inlineVal = eqIdx >= 0 ? token.slice(eqIdx + 1) : undefined;
 
-      if (flags.has(normalizeFlag(name))) repeated = name;
-      if (VALUE_FLAGS.has(name)) {
+      const valueFlag = VALUE_FLAG_BY_TOKEN.get(name);
+      if (valueFlag !== undefined) {
+        if (values[valueFlag] !== undefined) repeated = name;
         const val = inlineVal ?? argv[++i];
         if (val === undefined) {
-          throw new RpcProtocolError("INVALID_ARGS", `Missing value for option ${name}`);
+          throw new ParseArgvError(`Missing value for option ${name}`, positionals[0]);
         }
-        flags.set(normalizeFlag(name), val);
+        values[valueFlag] = val;
         continue;
       }
 
-      if (BOOL_FLAGS.has(name)) {
+      const boolFlag = BOOL_FLAG_BY_TOKEN.get(name);
+      if (boolFlag !== undefined) {
+        if (booleans.has(boolFlag)) repeated = name;
         if (inlineVal !== undefined) {
-          throw new RpcProtocolError("INVALID_ARGS", `Flag ${name} does not accept a value`);
+          throw new ParseArgvError(`Flag ${name} does not accept a value`, positionals[0]);
         }
-        flags.set(normalizeFlag(name), true);
+        booleans.add(boolFlag);
         continue;
       }
 
-      throw new RpcProtocolError("INVALID_ARGS", `Unknown option: ${name}`);
+      throw new ParseArgvError(`Unknown option: ${name}`, positionals[0]);
     }
 
     positionals.push(token);
   }
-  if (positionals[0] !== "eval" && EVAL_VALUE_FLAGS.some((key) => flags.has(key))) {
-    throw new RpcProtocolError(
-      "INVALID_ARGS",
+  if (positionals[0] !== "eval" && EVAL_VALUE_FLAGS.some((key) => values[key] !== undefined)) {
+    throw new ParseArgvError(
       `${new Intl.ListFormat("en-US").format(evalOptions)} require eval`,
+      positionals[0],
     );
   }
-  return { flags, positionals, repeated };
+  return { flags: { values, booleans }, positionals, repeated };
+}
+
+export function assertAllowedFlags(
+  flags: ParsedFlags,
+  allowed: ReadonlySet<FlagName>,
+  commandLabel: string,
+): void {
+  for (const key of VALUE_FLAG_NAMES) {
+    const value = flags.values[key];
+    if (value === undefined) continue;
+    if (!allowed.has(key) || value === "") {
+      throw new RpcProtocolError("INVALID_ARGS", `Invalid ${commandLabel} option --${key}`);
+    }
+  }
+  for (const key of flags.booleans) {
+    if (!allowed.has(key)) {
+      throw new RpcProtocolError("INVALID_ARGS", `Invalid ${commandLabel} option --${key}`);
+    }
+  }
+}
+
+function nonEmptyEnv(value: string | undefined): string | undefined {
+  return value !== undefined && value !== "" ? value : undefined;
 }
 
 export function commandArgs(
@@ -104,45 +160,20 @@ export function commandArgs(
   env: Partial<Record<"MUSE_DEVICE" | "MUSE_APP" | "MUSE_LOCK", string | undefined>>,
 ): CommandArgs {
   const { flags } = args;
-  const device = getStringFlag(flags, "device") ?? env.MUSE_DEVICE;
-  const app = getStringFlag(flags, "app") ?? env.MUSE_APP;
-  const lock = getStringFlag(flags, "lock") ?? env.MUSE_LOCK;
-  const timeoutRaw = getStringFlag(flags, "timeout");
-  const timeoutMs = timeoutRaw ? parseDurationMs(timeoutRaw, "timeout") : 10_000;
+  const device = flags.values.device ?? nonEmptyEnv(env.MUSE_DEVICE);
+  const app = flags.values.app ?? nonEmptyEnv(env.MUSE_APP);
+  const lock = flags.values.lock ?? nonEmptyEnv(env.MUSE_LOCK);
+  const timeoutRaw = flags.values.timeout;
+  const timeoutMs = timeoutRaw !== undefined ? parseDurationMs(timeoutRaw, "timeout") : 10_000;
   return { ...args, device, app, lock, timeoutMs };
 }
 
 export function snapshotTarget({ lock, device, app }: CommandArgs) {
   return {
-    ...(lock ? { lock } : {}),
-    ...(device ? { device } : {}),
-    ...(app ? { app } : {}),
+    ...(lock !== undefined ? { lock } : {}),
+    ...(device !== undefined ? { device } : {}),
+    ...(app !== undefined ? { app } : {}),
   };
-}
-
-function normalizeFlag(flag: string): string {
-  switch (flag) {
-    case "-d":
-      return "device";
-    case "-a":
-      return "app";
-    case "-l":
-      return "lock";
-    case "-v":
-      return "version";
-    case "-h":
-      return "help";
-    default:
-      return flag.replace(/^--/, "");
-  }
-}
-
-export function getStringFlag(
-  flags: Map<string, string | boolean>,
-  key: string,
-): string | undefined {
-  const v = flags.get(key);
-  return typeof v === "string" ? v : undefined;
 }
 
 export function parseNodeRef(raw: string): number {

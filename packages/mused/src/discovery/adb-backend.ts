@@ -61,8 +61,11 @@ export function parseDeviceLines(text: string): Omit<AndroidDevice, "osVersion">
  */
 export class TrackDevicesParser {
   private buffer = Buffer.alloc(0);
+  private readonly onPayload: (payload: string) => void;
 
-  constructor(private readonly onPayload: (payload: string) => void) {}
+  constructor(onPayload: (payload: string) => void) {
+    this.onPayload = onPayload;
+  }
 
   public push(chunk: Buffer): void {
     this.buffer = Buffer.concat([this.buffer, chunk]);
@@ -84,14 +87,13 @@ export class TrackDevicesParser {
 
 export class AdbBackend implements DeviceDiscoveryBackend {
   public readonly input: AdbInput;
+  private readonly adbPath: string;
   private readonly forwards: AdbForwards;
   /** `ro.build.version.release` never changes while a device stays connected. */
   private readonly osVersionCache = new Map<string, string>();
 
-  constructor(
-    private readonly adbPath: string,
-    home: string,
-  ) {
+  constructor(adbPath: string, home: string) {
+    this.adbPath = adbPath;
     this.forwards = new AdbForwards(home, this.runAdb.bind(this));
     this.input = new AdbInput(adbPath);
   }

@@ -69,14 +69,13 @@ function abandoned(value: unknown): value is Omit<UnixLease, "id"> | Omit<TcpLea
 
 export class AdbForwards {
   private readonly records: string;
+  private readonly adb: RunAdb;
   private listing: Promise<Map<string, string>> | undefined;
   private readonly pending = new Set<Promise<void>>();
 
-  constructor(
-    home: string,
-    private readonly adb: RunAdb,
-  ) {
+  constructor(home: string, adb: RunAdb) {
     this.records = join(home, "forwards");
+    this.adb = adb;
   }
 
   public recover(): void {

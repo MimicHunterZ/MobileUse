@@ -1,37 +1,38 @@
-import { DaemonMethod } from "@mimichunterz/mobileuse-protocol";
-import { type CommandArgs, getStringFlag } from "../argv.ts";
+import {
+  DaemonMethod,
+  type LockAcquireParams,
+  type LockReleaseParams,
+} from "@mimichunterz/mobileuse-protocol";
+import type { CommandArgs } from "../argv.ts";
 import type { CallDaemon } from "../call-daemon.ts";
 
-export function acquireLock(callDaemon: CallDaemon, { flags, device, timeoutMs }: CommandArgs) {
-  const ttl = getStringFlag(flags, "ttl");
-  const note = getStringFlag(flags, "note");
-  return callDaemon(
-    DaemonMethod.LOCK_ACQUIRE,
-    {
-      ...(device ? { device } : {}),
-      ...(ttl ? { ttl } : {}),
-      ...(note ? { note } : {}),
-    },
-    timeoutMs,
-  );
+export function parseAcquireLock({ flags, device }: CommandArgs): LockAcquireParams {
+  const ttl = flags.values.ttl;
+  const note = flags.values.note;
+  return {
+    ...(device !== undefined ? { device } : {}),
+    ...(ttl !== undefined ? { ttl } : {}),
+    ...(note !== undefined ? { note } : {}),
+  };
 }
 
-export function releaseLock(
-  callDaemon: CallDaemon,
-  { flags, lock, device, timeoutMs }: CommandArgs,
-) {
-  const force = flags.get("force") === true;
-  return callDaemon(
-    DaemonMethod.LOCK_RELEASE,
-    {
-      ...(lock ? { lock } : {}),
-      ...(device ? { device } : {}),
-      ...(force ? { force: true } : {}),
-    },
-    timeoutMs,
-  );
+export function parseReleaseLock({ flags, lock, device }: CommandArgs): LockReleaseParams {
+  const force = flags.booleans.has("force");
+  return {
+    ...(lock !== undefined ? { lock } : {}),
+    ...(device !== undefined ? { device } : {}),
+    ...(force ? { force: true } : {}),
+  };
 }
 
-export function listLocks(callDaemon: CallDaemon, { timeoutMs }: CommandArgs) {
+export function acquireLock(callDaemon: CallDaemon, params: LockAcquireParams, timeoutMs: number) {
+  return callDaemon(DaemonMethod.LOCK_ACQUIRE, params, timeoutMs);
+}
+
+export function releaseLock(callDaemon: CallDaemon, params: LockReleaseParams, timeoutMs: number) {
+  return callDaemon(DaemonMethod.LOCK_RELEASE, params, timeoutMs);
+}
+
+export function listLocks(callDaemon: CallDaemon, timeoutMs: number) {
   return callDaemon(DaemonMethod.LOCK_LIST, {}, timeoutMs);
 }

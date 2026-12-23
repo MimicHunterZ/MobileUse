@@ -12,7 +12,11 @@ import type {
 } from "./target-resolver.ts";
 
 export class LiveResolver implements TargetResolver {
-  constructor(private readonly registry: Registry) {}
+  private readonly registry: Registry;
+
+  constructor(registry: Registry) {
+    this.registry = registry;
+  }
 
   public async resolve(
     app: ConnectedApp,

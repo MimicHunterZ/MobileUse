@@ -1,4 +1,4 @@
-import { type TSchema, Type } from "@sinclair/typebox";
+import { type Static, type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import {
   DaemonMethod,
@@ -75,12 +75,12 @@ export function classifyRpcMessage(message: RpcMessage): RpcMessageKind {
   return { kind: "cancel", value: message as RpcCancel };
 }
 
-export function checkSchema<T>(schema: TSchema, value: unknown): value is T {
+export function checkSchema<T extends TSchema>(schema: T, value: unknown): value is Static<T> {
   return Value.Check(schema, value);
 }
 
 export function isUiLocateResult(value: unknown): value is UiLocateResult {
-  if (!checkSchema<UiLocateResult>(UiLocateResultSchema, value)) return false;
+  if (!checkSchema(UiLocateResultSchema, value)) return false;
   if (value.kind === "flutter") {
     let previous = -1;
     for (const site of value.calls) {
@@ -128,26 +128,26 @@ export function isIosEvalResolveResult(
   bound: boolean,
   value: unknown,
 ): value is IosEvalResolveResult {
-  if (!checkSchema<IosEvalResolveResult>(IosEvalResolveResultSchema, value)) return false;
+  if (!checkSchema(IosEvalResolveResultSchema, value)) return false;
   return bound
     ? value.pinId !== undefined && value.address !== undefined
     : value.pinId === undefined && value.address === undefined;
 }
 
 export function isEvalReleaseResult(value: unknown): value is EvalReleaseResult {
-  return checkSchema<EvalReleaseResult>(EvalReleaseResultSchema, value);
+  return checkSchema(EvalReleaseResultSchema, value);
 }
 
 export function isFlutterEvalResolveResult(
   bound: boolean,
   value: unknown,
 ): value is FlutterEvalResolveResult {
-  if (!checkSchema<FlutterEvalResolveResult>(FlutterEvalResolveResultSchema, value)) return false;
+  if (!checkSchema(FlutterEvalResolveResultSchema, value)) return false;
   return bound ? value.pinId !== undefined : value.pinId === undefined;
 }
 
 export function matchesEvalError(code: ErrorCode, data: unknown): data is EvalErrorData {
-  if (!checkSchema<EvalErrorData>(EvalErrorDataSchema, data)) return false;
+  if (!checkSchema(EvalErrorDataSchema, data)) return false;
   if (code === "EVAL_FAILED") return data.execution === "failed";
   if (data.execution === "failed") return false;
   if (data.execution === "unknown")
@@ -224,7 +224,7 @@ export function matchesInputError(
   data: unknown,
 ): data is InputErrorData {
   return (
-    checkSchema<InputErrorData>(InputErrorDataSchema, data) &&
+    checkSchema(InputErrorDataSchema, data) &&
     (data.completedTaps === undefined || action === "doubletap")
   );
 }

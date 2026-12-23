@@ -35,12 +35,20 @@ function resolveDaemonBinPath(): string {
   return fileURLToPath(url);
 }
 
+export interface DaemonClient {
+  call: CallDaemon;
+  close(): void;
+}
+
+function hasErrorCode(err: unknown, code: string): boolean {
+  return typeof err === "object" && err !== null && "code" in err && err.code === code;
+}
+
 function tryAcquireStartLock(lockPath: string): number | null {
   try {
     return openSync(lockPath, "wx", 0o600);
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code !== "EEXIST") {
+    if (!hasErrorCode(err, "EEXIST")) {
       throw err;
     }
     // Check if an older crashed starter left a stale lockfile
@@ -74,21 +82,38 @@ async function waitForSocket(socketPath: string, timeoutMs: number): Promise<Soc
   );
 }
 
-export async function connectToDaemon(options: {
-  paths?: MusePaths;
-  autoStart: boolean;
-  daemonBinPath?: string;
-}): Promise<{ call: CallDaemon; close(): void } | null> {
+async function handshake(socket: Socket): Promise<DaemonClient> {
+  const rpc = new RpcConnection(socket);
+  const call = bindDaemon(rpc);
+  try {
+    await call(DaemonMethod.CLI_HELLO, { protocol: PROTOCOL_VERSION }, 3000);
+  } catch (err) {
+    rpc.close();
+    throw err;
+  }
+  return { call, close: () => rpc.close() };
+}
+
+export async function connectExistingDaemon(paths?: MusePaths): Promise<DaemonClient | null> {
+  const resolved = paths ?? resolveMusePaths();
+  let socket: Socket;
+  try {
+    socket = await connectUnixSocket(resolved.socketPath);
+  } catch {
+    return null;
+  }
+  return handshake(socket);
+}
+
+export async function connectOrStartDaemon(
+  options: { paths?: MusePaths; daemonBinPath?: string } = {},
+): Promise<DaemonClient> {
   const paths = options.paths ?? resolveMusePaths();
-  let socket: Socket | null = null;
+  let socket: Socket;
 
   try {
     socket = await connectUnixSocket(paths.socketPath);
   } catch {
-    if (!options.autoStart) {
-      return null;
-    }
-
     ensureMuseHome(paths);
     const lockFd = tryAcquireStartLock(paths.startLockPath);
     if (lockFd !== null) {
@@ -126,13 +151,5 @@ export async function connectToDaemon(options: {
     }
   }
 
-  const rpc = new RpcConnection(socket);
-  const call = bindDaemon(rpc);
-  try {
-    await call(DaemonMethod.CLI_HELLO, { protocol: PROTOCOL_VERSION }, 3000);
-  } catch (err) {
-    rpc.close();
-    throw err;
-  }
-  return { call, close: () => rpc.close() };
+  return handshake(socket);
 }

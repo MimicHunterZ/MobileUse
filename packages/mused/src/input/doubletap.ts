@@ -3,8 +3,11 @@ import type { ActiveInput } from "./input-execution.ts";
 
 export class DoubleTap {
   private phase: "first" | "interval" | "second" | "complete" = "first";
+  private readonly input: ActiveInput;
 
-  constructor(private readonly input: ActiveInput) {}
+  constructor(input: ActiveInput) {
+    this.input = input;
+  }
 
   receive(line: string): "progress" | "continue" | "terminal" {
     switch (line) {

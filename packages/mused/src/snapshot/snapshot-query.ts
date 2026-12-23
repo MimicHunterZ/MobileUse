@@ -31,11 +31,15 @@ import type { SnapshotRead } from "./snapshot-store.ts";
 const SDK_TIMEOUT_MARGIN_MS = 200;
 
 export class SnapshotQuery {
-  constructor(
-    private readonly locks: LockManager,
-    private readonly registry: Registry,
-    private readonly appLink: AppLink,
-  ) {}
+  private readonly locks: LockManager;
+  private readonly registry: Registry;
+  private readonly appLink: AppLink;
+
+  constructor(locks: LockManager, registry: Registry, appLink: AppLink) {
+    this.locks = locks;
+    this.registry = registry;
+    this.appLink = appLink;
+  }
 
   public async tree(
     params: TreeGetParams,

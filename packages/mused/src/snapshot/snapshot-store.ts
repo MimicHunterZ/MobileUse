@@ -37,9 +37,12 @@ export class SnapshotStore {
   private sequence = 0;
   private readonly baselines = new Map<RpcConnection, TreeSnapshot>();
   private readonly pendingPaths = new Set<string>();
+  private readonly dir: string;
   private captureId?: string;
 
-  constructor(private readonly dir: string) {}
+  constructor(dir: string) {
+    this.dir = dir;
+  }
 
   public baseline(connection: RpcConnection) {
     return this.baselines.get(connection);

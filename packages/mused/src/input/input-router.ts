@@ -30,11 +30,19 @@ export interface InputRoute {
 }
 
 export class InputRouter {
+  private readonly registry: Pick<Registry, "getDevice" | "resolveApp">;
+  private readonly appLink: Pick<AppLink, "scanInputApps">;
+  private readonly resolver: TargetResolver;
+
   constructor(
-    private readonly registry: Pick<Registry, "getDevice" | "resolveApp">,
-    private readonly appLink: Pick<AppLink, "scanInputApps">,
-    private readonly resolver: TargetResolver,
-  ) {}
+    registry: Pick<Registry, "getDevice" | "resolveApp">,
+    appLink: Pick<AppLink, "scanInputApps">,
+    resolver: TargetResolver,
+  ) {
+    this.registry = registry;
+    this.appLink = appLink;
+    this.resolver = resolver;
+  }
 
   public route(params: InputParams, context: InputExecutionContext): InputRoute {
     const device = this.registry.getDevice(context.deviceId);

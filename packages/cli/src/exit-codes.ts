@@ -1,33 +1,27 @@
 import type { ErrorCode } from "@mimichunterz/mobileuse-protocol";
 
-export function exitCodeForError(code: ErrorCode | string): number {
-  switch (code) {
-    case "COMPILE_ERROR":
-    case "INVALID_ARGS":
-    case "AMBIGUOUS":
-      return 2;
-    case "NOT_FOUND":
-    case "STALE_REF":
-    case "OFFSCREEN":
-    case "NOT_HITTABLE":
-      return 3;
-    case "LOCK_REQUIRED":
-    case "DEVICE_BUSY":
-      return 4;
-    case "ASSERTION_FAILED":
-      return 5;
-    case "UNSUPPORTED":
-    case "PROTOCOL_MISMATCH":
-      return 6;
-    case "TIMEOUT":
-      return 7;
-    case "APP_NOT_FOREGROUND":
-    case "DISCONNECTED":
-      return 8;
-    case "TAP_MISSED":
-    case "NOT_DELIVERED":
-      return 9;
-    default:
-      return 1;
-  }
+const ERROR_EXIT_CODES = {
+  EVAL_FAILED: 1,
+  INTERNAL: 1,
+  COMPILE_ERROR: 2,
+  INVALID_ARGS: 2,
+  AMBIGUOUS: 2,
+  NOT_FOUND: 3,
+  STALE_REF: 3,
+  OFFSCREEN: 3,
+  NOT_HITTABLE: 3,
+  LOCK_REQUIRED: 4,
+  DEVICE_BUSY: 4,
+  ASSERTION_FAILED: 5,
+  UNSUPPORTED: 6,
+  PROTOCOL_MISMATCH: 6,
+  TIMEOUT: 7,
+  APP_NOT_FOREGROUND: 8,
+  DISCONNECTED: 8,
+  TAP_MISSED: 9,
+  NOT_DELIVERED: 9,
+} as const satisfies Record<ErrorCode, number>;
+
+export function exitCodeForError(code: ErrorCode): number {
+  return ERROR_EXIT_CODES[code];
 }

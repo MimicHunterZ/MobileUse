@@ -21,7 +21,6 @@ import { duplexPair } from "node:stream";
 import {
   checkSchema,
   DaemonMethod,
-  type EvalReleaseParams,
   EvalReleaseParamsSchema,
   type FlutterEvalResolveRpcParams,
   FlutterEvalResolveRpcParamsSchema,
@@ -2011,9 +2010,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
           };
         }
         if (method === SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
-          assert(
-            checkSchema<FlutterEvalResolveRpcParams>(FlutterEvalResolveRpcParamsSchema, params),
-          );
+          assert(checkSchema(FlutterEvalResolveRpcParamsSchema, params));
           const { target } = params;
           if (target.kind === "node" && target.localId === 2) {
             return {
@@ -2042,7 +2039,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
           };
         }
         if (method === SdkMethod.RUNTIME_FLUTTER_RELEASE) {
-          assert(checkSchema<EvalReleaseParams>(EvalReleaseParamsSchema, params));
+          assert(checkSchema(EvalReleaseParamsSchema, params));
           releasedPins.push(params.pinId);
           return { released: true };
         }
@@ -3272,7 +3269,7 @@ rl.on('line', (line) => {
       if (method !== SdkMethod.RUNTIME_FLUTTER_RESOLVE) {
         throw new Error(`Unexpected SDK method: ${method}`);
       }
-      assert(checkSchema<FlutterEvalResolveRpcParams>(FlutterEvalResolveRpcParamsSchema, params));
+      assert(checkSchema(FlutterEvalResolveRpcParamsSchema, params));
       recordedParams.push(params);
       const { target } = params;
       return {

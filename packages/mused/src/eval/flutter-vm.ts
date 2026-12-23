@@ -232,8 +232,11 @@ export class VmServiceClient {
     string,
     { resolve: (value: unknown) => void; reject: (error: unknown) => void; cleanup: () => void }
   >();
+  private readonly wsUrl: string;
 
-  constructor(private readonly wsUrl: string) {}
+  constructor(wsUrl: string) {
+    this.wsUrl = wsUrl;
+  }
 
   public async registerCompileExpression(
     handler: (params: VmCompileParams) => Promise<string>,

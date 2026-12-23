@@ -2,7 +2,6 @@ import {
   checkSchema,
   DaemonMethod,
   DEFAULT_INPUT_FORMAT,
-  type DeviceKey,
   DeviceKeySchema,
   GestureDelaySchema,
   GestureDurationSchema,
@@ -12,8 +11,29 @@ import {
   matchesInputError,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
-import { type CommandArgs, getStringFlag, type ParsedArgs, parseNodeRef } from "../argv.ts";
+import {
+  assertAllowedFlags,
+  type CommandArgs,
+  type FlagName,
+  type ParsedArgs,
+  type ParsedFlags,
+  parseNodeRef,
+} from "../argv.ts";
 import type { CallDaemon } from "../call-daemon.ts";
+
+const INPUT_FLAGS: ReadonlySet<FlagName> = new Set<FlagName>([
+  "device",
+  "app",
+  "lock",
+  "timeout",
+  "pretty",
+  "format",
+  "duration",
+  "interval",
+  "distance",
+  "hold",
+  "pause",
+]);
 
 function parseTarget(raw: string) {
   if (raw.startsWith("@")) return { ref: parseNodeRef(raw) };
@@ -43,7 +63,7 @@ export const inputUsage = [
 const inputParsers = {
   key: ({ positionals }: ParsedArgs) => {
     const key = positionals[1];
-    if (positionals.length !== 2 || !checkSchema<DeviceKey>(DeviceKeySchema, key)) {
+    if (positionals.length !== 2 || !checkSchema(DeviceKeySchema, key)) {
       throw new RpcProtocolError("INVALID_ARGS", `Expected ${keyUsage}`);
     }
     return { action: "key", key };
@@ -65,7 +85,7 @@ const inputParsers = {
   swipe: ({ positionals, flags }: ParsedArgs) => swipeArgs(positionals, flags),
   drag: ({ positionals, flags }: ParsedArgs) => {
     const [, from, to] = positionals;
-    if (positionals.length !== 3 || !from || !to)
+    if (positionals.length !== 3 || from === undefined || to === undefined)
       throw new RpcProtocolError("INVALID_ARGS", "Expected drag <@ref|x,y> <@ref|x,y|direction>");
     const target = parseTarget(from);
     const common = {
@@ -93,17 +113,20 @@ export function isInputAction(action: string | undefined): action is keyof typeo
 }
 
 export function validateInputFlags({ flags, positionals, repeated }: ParsedArgs): void {
-  if (flags.has("interval") && positionals[0] !== "doubletap") {
+  if (flags.values.interval !== undefined && positionals[0] !== "doubletap") {
     throw new RpcProtocolError("INVALID_ARGS", "--interval requires doubletap");
   }
   const moving = positionals[0] === "swipe" || positionals[0] === "drag";
-  if (flags.has("duration") && positionals[0] !== "longpress" && !moving)
+  if (flags.values.duration !== undefined && positionals[0] !== "longpress" && !moving)
     throw new RpcProtocolError("INVALID_ARGS", "--duration requires longpress, swipe or drag");
-  if (flags.has("distance") && !moving)
+  if (flags.values.distance !== undefined && !moving)
     throw new RpcProtocolError("INVALID_ARGS", "--distance requires swipe or drag");
-  if ((flags.has("hold") || flags.has("pause")) && positionals[0] !== "drag")
+  if (
+    (flags.values.hold !== undefined || flags.values.pause !== undefined) &&
+    positionals[0] !== "drag"
+  )
     throw new RpcProtocolError("INVALID_ARGS", "--hold and --pause require drag");
-  if (isInputAction(positionals[0]) && repeated) {
+  if (isInputAction(positionals[0]) && repeated !== undefined) {
     throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
   }
 }
@@ -114,27 +137,8 @@ export function parseInput(
   startedAt: number,
 ): InputParams {
   const { flags, lock, device, app, timeoutMs } = args;
-  for (const [flag, value] of flags) {
-    if (
-      ![
-        "device",
-        "app",
-        "lock",
-        "timeout",
-        "pretty",
-        "format",
-        "duration",
-        "interval",
-        "distance",
-        "hold",
-        "pause",
-      ].includes(flag) ||
-      value === ""
-    ) {
-      throw new RpcProtocolError("INVALID_ARGS", `Invalid ${action} option --${flag}`);
-    }
-  }
-  const format = getStringFlag(flags, "format") ?? DEFAULT_INPUT_FORMAT;
+  assertAllowedFlags(flags, INPUT_FLAGS, action);
+  const format = flags.values.format ?? DEFAULT_INPUT_FORMAT;
   if (format !== "text" && format !== "json")
     throw new RpcProtocolError("INVALID_ARGS", "Expected --format text or json");
   return {
@@ -161,6 +165,10 @@ export function inputText(input: InputParams, result: InputResult): string {
   throw new RpcProtocolError("PROTOCOL_MISMATCH", "Expected text input observation");
 }
 
+export function inputNotSentFailure(error: RpcProtocolError): RpcProtocolError {
+  return new RpcProtocolError(error.code, error.message, { delivery: "not_sent" });
+}
+
 export class InputRequest {
   private written = false;
 
@@ -174,9 +182,7 @@ export class InputRequest {
   }
 
   failure(error: RpcProtocolError, action: InputParams["action"]): RpcProtocolError {
-    if (!this.written) {
-      return new RpcProtocolError(error.code, error.message, { delivery: "not_sent" });
-    }
+    if (!this.written) return inputNotSentFailure(error);
     const unknown = { delivery: "unknown", release: "unknown" } satisfies InputErrorData;
     if (!(error instanceof RpcRemoteError)) {
       return new RpcProtocolError(error.code, error.message, unknown);
@@ -186,25 +192,26 @@ export class InputRequest {
   }
 }
 
-function pressTarget(action: string, positionals: string[]) {
-  if (positionals.length !== 2 || !positionals[1]) {
+function pressTarget(action: string, positionals: readonly string[]) {
+  const raw = positionals[1];
+  if (positionals.length !== 2 || raw === undefined) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
       `Expected exactly one ${action} target: @ref or x,y`,
     );
   }
-  return parseTarget(positionals[1]);
+  return parseTarget(raw);
 }
 
 function milliseconds(
-  flags: ParsedArgs["flags"],
+  flags: ParsedFlags,
   flag: "duration" | "interval" | "hold" | "pause",
   fallback: string,
 ) {
-  const raw = getStringFlag(flags, flag) ?? fallback;
+  const raw = flags.values[flag] ?? fallback;
   const durationMs = Number(raw);
   const schema = flag === "hold" || flag === "pause" ? GestureDelaySchema : GestureDurationSchema;
-  if (!/^\d+$/.test(raw) || !checkSchema<number>(schema, durationMs)) {
+  if (!/^\d+$/.test(raw) || !checkSchema(schema, durationMs)) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
       `Expected --${flag} in integer milliseconds (${schema.minimum}–${schema.maximum})`,
@@ -213,9 +220,9 @@ function milliseconds(
   return durationMs;
 }
 
-function swipeArgs(args: string[], flags: ParsedArgs["flags"]) {
+function swipeArgs(args: readonly string[], flags: ParsedFlags) {
   const last = args.at(-1);
-  if (!last || args.length < 2 || args.length > 3)
+  if (last === undefined || args.length < 2 || args.length > 3)
     throw new RpcProtocolError(
       "INVALID_ARGS",
       "Expected swipe [@ref|x,y] direction or swipe x,y x,y",
@@ -238,8 +245,8 @@ function swipeArgs(args: string[], flags: ParsedArgs["flags"]) {
   return { ...common, target, end };
 }
 
-function displacement(direction: string, flags: ParsedArgs["flags"]) {
-  const raw = getStringFlag(flags, "distance");
+function displacement(direction: string, flags: ParsedFlags) {
+  const raw = flags.values.distance;
   if (direction !== "up" && direction !== "down" && direction !== "left" && direction !== "right") {
     if (raw !== undefined)
       throw new RpcProtocolError("INVALID_ARGS", "--distance requires a direction");

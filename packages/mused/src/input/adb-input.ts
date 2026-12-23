@@ -206,8 +206,11 @@ function longpressCommand(point: string, durationMs: number, screen: AdbScreen):
 
 export class AdbInput implements InputBackend<AndroidDevice> {
   public readonly platform = "android";
+  private readonly adbPath: string;
 
-  constructor(private readonly adbPath: string) {}
+  constructor(adbPath: string) {
+    this.adbPath = adbPath;
+  }
 
   private async query(device: AndroidDevice, command: string, signal: AbortSignal) {
     const { stdout } = await adbShell(this.adbPath, device, command, {

@@ -1,10 +1,12 @@
 import { DaemonMethod, type JsonValue } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
-export function daemonRequest(sub: string | undefined): {
+export interface DaemonCommandRequest {
   method: typeof DaemonMethod.DAEMON_STATUS | typeof DaemonMethod.DAEMON_STOP;
   offline: JsonValue;
-} {
+}
+
+export function parseDaemon(sub: string | undefined): DaemonCommandRequest {
   if (sub === "status") {
     return { method: DaemonMethod.DAEMON_STATUS, offline: { running: false } };
   }

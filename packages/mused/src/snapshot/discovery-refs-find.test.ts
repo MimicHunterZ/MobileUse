@@ -27,10 +27,8 @@ import {
   SdkMethod,
   SdkModule,
   type SessionHelloParams,
-  type UiGetTreeParams,
   UiGetTreeParamsSchema,
   type UiGetTreeResult,
-  type UiLocateParams,
   UiLocateParamsSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import {
@@ -833,17 +831,14 @@ async function startFakeSdk(
       if (req.method === backgroundOn)
         rpc.sendEvent(SdkMethod.SESSION_FOREGROUND, { foreground: false });
       if (req.method === SdkMethod.UI_LOCATE) {
-        if (
-          !checkSchema<UiLocateParams>(UiLocateParamsSchema, req.params) ||
-          req.params.localId !== 2
-        )
+        if (!checkSchema(UiLocateParamsSchema, req.params) || req.params.localId !== 2)
           throw new RpcProtocolError("STALE_REF", "Unexpected session id");
         return { kind: "xml", resolution: "live", resource: "test:layout/demo" };
       }
       if (req.method === SdkMethod.UI_GET_TREE) {
         captures++;
         const params = req.params ?? {};
-        if (!checkSchema<UiGetTreeParams>(UiGetTreeParamsSchema, params))
+        if (!checkSchema(UiGetTreeParamsSchema, params))
           throw new RpcProtocolError("INVALID_ARGS", "Unexpected tree parameters");
         queries.push(params.targetIds ?? params.afterInput ?? null);
         if (visible instanceof RpcProtocolError) throw visible;

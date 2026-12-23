@@ -8,10 +8,8 @@ import {
   isSessionHelloParams,
   PROTOCOL_VERSION,
   SdkMethod,
-  type SessionForegroundParams,
   SessionForegroundParamsSchema,
   type SessionHelloParams,
-  type SessionKeyboardParams,
   SessionKeyboardParamsSchema,
   type SessionRejectParams,
   type SessionWelcomeParams,
@@ -323,7 +321,7 @@ export class AppLink {
       if (!app.foreground) rpc.setHeartbeat(undefined);
       rpc.onEvent(({ method, params }) => {
         if (method === SdkMethod.SESSION_FOREGROUND) {
-          if (!checkSchema<SessionForegroundParams>(SessionForegroundParamsSchema, params)) {
+          if (!checkSchema(SessionForegroundParamsSchema, params)) {
             app.connection.close();
             return;
           }
@@ -336,7 +334,7 @@ export class AppLink {
           return;
         }
         if (method !== SdkMethod.SESSION_KEYBOARD) return;
-        if (!checkSchema<SessionKeyboardParams>(SessionKeyboardParamsSchema, params)) {
+        if (!checkSchema(SessionKeyboardParamsSchema, params)) {
           app.connection.close();
           return;
         }

@@ -135,12 +135,12 @@ export function isDapStackFrame(value: unknown): value is DapStackFrame {
 }
 
 export class DapFailureError extends Error {
-  constructor(
-    public readonly command: string,
-    message: string,
-  ) {
+  public readonly command: string;
+
+  constructor(command: string, message: string) {
     super(message);
     this.name = "DapFailureError";
+    this.command = command;
   }
 }
 

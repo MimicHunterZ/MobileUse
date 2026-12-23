@@ -32,12 +32,15 @@ export class FrontendServerProcess {
   private spawnError: Error | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private initializedRoot: string | null = null;
+  private readonly sdk: FlutterSdkInfo;
+  private readonly kernelBlobPath: string;
+  private readonly packageConfigPath: string;
 
-  constructor(
-    private readonly sdk: FlutterSdkInfo,
-    private readonly kernelBlobPath: string,
-    private readonly packageConfigPath: string,
-  ) {}
+  constructor(sdk: FlutterSdkInfo, kernelBlobPath: string, packageConfigPath: string) {
+    this.sdk = sdk;
+    this.kernelBlobPath = kernelBlobPath;
+    this.packageConfigPath = packageConfigPath;
+  }
 
   public isAlive(): boolean {
     return this.proc !== null && !this.exited;
@@ -313,8 +316,11 @@ interface PoolEntry {
 
 export class FrontendServerPool {
   private readonly entries = new Map<string, PoolEntry>();
+  private readonly idleTtlMs: number;
 
-  constructor(private readonly idleTtlMs: number) {}
+  constructor(idleTtlMs: number) {
+    this.idleTtlMs = idleTtlMs;
+  }
 
   public acquire(
     sdk: FlutterSdkInfo,

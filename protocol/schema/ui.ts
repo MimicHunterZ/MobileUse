@@ -317,7 +317,7 @@ export const NodeMetadataSchema = Type.Object({
   actionParams: Type.Optional(ActionParamsSchema),
 });
 
-export interface RawNode extends Static<typeof NodeMetadataSchema> {
+export type RawNode = Static<typeof NodeMetadataSchema> & {
   id: number;
   className: string;
   simpleName: string;
@@ -336,7 +336,7 @@ export interface RawNode extends Static<typeof NodeMetadataSchema> {
   source?: string;
   ext?: Record<string, JsonValue>;
   children?: RawNode[];
-}
+};
 
 const nodeFields = {
   id: Type.Integer(),
@@ -370,7 +370,7 @@ export const RawNodeSchema: TSchema = Type.Recursive(
   { $id: "RawNode", readOnly: false },
 );
 
-export interface PageNode {
+export type PageNode = {
   id: number;
   className: string;
   simpleName: string;
@@ -379,7 +379,7 @@ export interface PageNode {
   isContainer?: boolean;
   isPresented?: boolean;
   children?: PageNode[];
-}
+};
 
 export const PageNodeSchema: TSchema = Type.Recursive(
   (Self) =>

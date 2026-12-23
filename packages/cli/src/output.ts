@@ -1,8 +1,4 @@
-import {
-  type JsonValue,
-  stringifyJson,
-  type TreeGetJsonResult,
-} from "@mimichunterz/mobileuse-protocol";
+import { type JsonValue, stringifyJson } from "@mimichunterz/mobileuse-protocol";
 import type { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { exitCodeForError } from "./exit-codes.ts";
 
@@ -15,11 +11,9 @@ function formatJson(value: unknown, pretty: boolean): string {
   return `${stringifyJson(value, pretty)}\n`;
 }
 
-export type CliData = JsonValue | TreeGetJsonResult;
-
 export function jsonSuccess(
   command: string,
-  data: CliData,
+  data: JsonValue,
   startedAt: number,
   pretty: boolean,
 ): CliRunResult {
@@ -45,7 +39,7 @@ export function jsonFailure(
       {
         ok: false,
         command,
-        error: { code, message, ...(data && { data }) },
+        error: { code, message, ...(data !== undefined && { data }) },
         meta: { schema: "muse.v1", ms: Date.now() - startedAt },
       },
       pretty,
