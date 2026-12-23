@@ -816,12 +816,14 @@ async function startFakeSdk(
   server: Server;
   readonly captures: number;
   readonly queries: JsonValue[];
+  readonly firstObservation: Promise<void>;
   show(tree: UiGetTreeResult | RpcProtocolError): void;
   backgroundOn(method: string): void;
   close(): Promise<void>;
 }> {
   const connections: RpcConnection[] = [];
   const queries: JsonValue[] = [];
+  const firstObservation = Promise.withResolvers<void>();
   let visible: UiGetTreeResult | RpcProtocolError | undefined;
   let captures = 0;
   let backgroundOn: string | undefined;
@@ -842,6 +844,7 @@ async function startFakeSdk(
         if (!checkSchema(UiGetTreeParamsSchema, params))
           throw new RpcProtocolError("INVALID_ARGS", "Unexpected tree parameters");
         queries.push(params.targetIds ?? params.afterInput ?? null);
+        if (params.afterInput) firstObservation.resolve();
         if (visible instanceof RpcProtocolError) throw visible;
         if (visible) return visible as unknown as JsonValue;
         return {
@@ -872,6 +875,7 @@ async function startFakeSdk(
       backgroundOn = method;
     },
     queries,
+    firstObservation: firstObservation.promise,
     show(tree) {
       visible = tree;
     },
@@ -1724,9 +1728,14 @@ esac
         });
       socket.cork();
       const pending = tap(lock);
-      await expect.poll(() => sdk.queries).toEqual([null, true]);
-      await cli.request(DaemonMethod.LOCK_RELEASE, { lock });
-      socket.uncork();
+      try {
+        // Keep the reply blocked until unlock, but surface a failed tap immediately.
+        await Promise.race([sdk.firstObservation, pending]);
+        expect(sdk.queries).toEqual([null, true]);
+        await cli.request(DaemonMethod.LOCK_RELEASE, { lock });
+      } finally {
+        socket.uncork();
+      }
       await expect(pending).resolves.toMatchObject({
         delivery: "sent",
         ui: { kind: "unavailable", code: "LOCK_REQUIRED" },

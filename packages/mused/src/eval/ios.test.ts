@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { duplexPair } from "node:stream";
@@ -259,16 +259,17 @@ interface FakeDapConfig {
     | "false_failure"
     | "invalid_evaluate_response"
     | "malformed_header"
-    | "slow_read_memory";
+    | "hold_read_memory";
 }
 
 function createDapAdapterScript(dir: string) {
   const scriptPath = join(dir, "fake-lldb-dap.mjs");
   const logPath = join(dir, "dap-events.jsonl");
+  const readingPath = join(dir, "reading-memory");
   const configPath = join(dir, "dap-config.json");
   const workerThreadName = IOS_EVAL_WORKER_THREAD_NAME;
   const source = `#!/usr/bin/env node
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 const configPath = ${JSON.stringify(configPath)};
 const logPath = ${JSON.stringify(logPath)};
@@ -311,7 +312,7 @@ process.stdin.on("data", (chunk) => {
 });
 
 async function handle(req) {
-  record({ command: req.command, arguments: req.arguments });
+  record({ command: req.command, arguments: req.arguments, receivedAt: Date.now() });
   switch (req.command) {
     case "initialize":
       if (mode === "malformed_header") {
@@ -498,8 +499,9 @@ async function handle(req) {
       });
       return;
     case "readMemory": {
-      if (mode === "slow_read_memory") {
-        await new Promise((r) => setTimeout(r, 300));
+      if (mode === "hold_read_memory") {
+        writeFileSync(${JSON.stringify(readingPath)}, "ready");
+        return;
       }
       const offset = Number(req.arguments.offset ?? 0);
       const step = Math.max(1, Math.ceil(memoryPayload.length / 2));
@@ -528,6 +530,11 @@ async function handle(req) {
   writeFileSync(logPath, "", "utf8");
   return {
     scriptPath,
+    onReadMemory(listener: () => void) {
+      writeFileSync(readingPath, "");
+      const watcher = watch(readingPath).once("change", listener);
+      onTestFinished(() => watcher.close());
+    },
     setMode: (mode: FakeDapConfig["mode"]) =>
       writeFileSync(configPath, JSON.stringify({ mode } satisfies FakeDapConfig), "utf8"),
     readLog: () => {
@@ -536,7 +543,14 @@ async function handle(req) {
       return content
         .split("\n")
         .filter(Boolean)
-        .map((line) => JSON.parse(line) as { command: string; arguments: Record<string, unknown> });
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              command: string;
+              arguments: Record<string, unknown>;
+              receivedAt: number;
+            },
+        );
     },
     clearLog: () => writeFileSync(logPath, "", "utf8"),
   };
@@ -828,7 +842,7 @@ describe("executeEval on iOS via lldb-dap", () => {
     expect(dap.readLog()).toEqual([]);
   });
 
-  it("stops before evaluation on debugger disconnect or malformed DAP replies", async () => {
+  function debuggerEval() {
     const harness = setupIosHarness();
     const dap = createDapAdapterScript(harness.dir);
     onTestFinished(() => harness.cleanup());
@@ -850,16 +864,30 @@ describe("executeEval on iOS via lldb-dap", () => {
         { lldbDapPath: dap.scriptPath },
       );
 
-    for (const mode of ["terminated_on_attach", "exit_on_attach"] as const) {
-      dap.clearLog();
-      dap.setMode(mode);
-      const startedAt = Date.now();
-      await expect(run()).rejects.toMatchObject({
-        code: "DISCONNECTED",
-        data: { execution: "not_started" },
-      });
-      expect(Date.now() - startedAt).toBeLessThan(2000);
-    }
+    return { harness, dap, run };
+  }
+
+  it.each([
+    ["terminated_on_attach", "configurationDone"],
+    ["exit_on_attach", "attach"],
+  ] as const)("responds promptly to debugger disconnect on %s", async (mode, trigger) => {
+    const { dap, run } = debuggerEval();
+    dap.setMode(mode);
+    await expect(run()).rejects.toMatchObject({
+      code: "DISCONNECTED",
+      data: { execution: "not_started" },
+    });
+    // Measure from the request that triggers disconnection, excluding adapter startup.
+    const finishedAt = Date.now();
+    const log = dap.readLog();
+    const request = log.find((entry) => entry.command === trigger);
+    if (!request) throw new Error(`Missing DAP request: ${trigger}`);
+    expect(finishedAt - request.receivedAt).toBeLessThan(2000);
+    expect(log.some((entry) => entry.command === "evaluate")).toBe(false);
+  });
+
+  it("stops on malformed DAP replies", async () => {
+    const { dap, run } = debuggerEval();
 
     for (const mode of [
       "null_message",
@@ -903,36 +931,19 @@ describe("executeEval on iOS via lldb-dap", () => {
   });
 
   it("maps SDK disconnect during readMemory to DISCONNECTED rather than INTERNAL", async () => {
-    const harness = setupIosHarness();
-    const dap = createDapAdapterScript(harness.dir);
-    dap.setMode("slow_read_memory");
-    onTestFinished(() => harness.cleanup());
-
-    const evalPromise = executeEval(
-      harness.locks,
-      harness.registry,
-      harness.link,
-      {
-        lock: harness.lockId,
-        device: harness.deviceId,
-        thread: "main",
-        code: "1 + 1",
-        deadlineMs: Date.now() + 5000,
-      },
-      5000,
-      new AbortController().signal,
-      { lldbDapPath: dap.scriptPath },
-    );
-
-    await expect
-      .poll(() => dap.readLog().some((entry) => entry.command === "readMemory"))
-      .toBe(true);
-    harness.sdkRpc.close();
-
-    await expect(evalPromise).rejects.toMatchObject({
+    const { harness, dap, run } = debuggerEval();
+    dap.setMode("hold_read_memory");
+    dap.onReadMemory(() => harness.sdkRpc.close());
+    await expect(run()).rejects.toMatchObject({
       code: "DISCONNECTED",
       data: { execution: "unknown" },
     });
+    expect(
+      dap
+        .readLog()
+        .map((entry) => entry.command)
+        .slice(-2),
+    ).toEqual(["readMemory", "disconnect"]);
   });
 
   it("closes the SDK connection when runtime.release fails or returns an invalid payload", async () => {
