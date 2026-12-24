@@ -1,0 +1,90 @@
+import { setImmediate } from "node:timers/promises";
+import type { InputParams } from "@mimichunterz/mobileuse-protocol";
+import { scriptArgs } from "../argv.ts";
+import {
+  beforeSendFailure,
+  type CommandResult,
+  CommandSession,
+  type RemotePath,
+  toProtocolError,
+} from "../execute.ts";
+import type { Progress, ScriptRequest } from "./runner.ts";
+
+type Action = InputParams["action"];
+type CommandData<P extends RemotePath> = Extract<
+  CommandResult,
+  { path: P extends Action ? Action : P }
+>["data"];
+
+export class Execution {
+  private readonly pending = new Set<Promise<void>>();
+  private readonly session: CommandSession;
+  private readonly defaults: ScriptRequest["defaults"];
+  private nextIndex = 0;
+
+  constructor({ connection, defaults }: ScriptRequest) {
+    this.session = new CommandSession(connection);
+    this.defaults = defaults;
+  }
+
+  async call<P extends RemotePath>(
+    path: P,
+    operands: readonly string[],
+    options: Record<string, unknown>,
+  ) {
+    const startedAt = Date.now();
+    const index = this.nextIndex++;
+    const report = (record: Progress["record"]) =>
+      process.send?.({ index, record } satisfies Progress);
+    report({ command: path, status: "pending" });
+    const site = new Error();
+    const done = Promise.withResolvers<void>();
+    this.pending.add(done.promise);
+    try {
+      const args = this.parse(path, operands, options);
+      const result = await this.session.execute(args, startedAt);
+      report({
+        command: path,
+        status: "succeeded",
+        ...((result.path === "lock" || result.path === "unlock") && { data: result.data }),
+      });
+      return result.data as CommandData<P>;
+    } catch (cause) {
+      const error = toProtocolError(cause);
+      if (site.stack)
+        error.stack = site.stack.replace(/^Error/, () => `${error.name}: ${error.message}`);
+      report({
+        command: path,
+        status: "failed",
+        code: error.code,
+        ...(error.data && { data: error.data }),
+      });
+      throw error;
+    } finally {
+      this.pending.delete(done.promise);
+      done.resolve();
+    }
+  }
+
+  private parse(path: RemotePath, operands: readonly string[], options: Record<string, unknown>) {
+    try {
+      const args = scriptArgs(path, operands, options, this.defaults);
+      if (args.path !== path) throw new Error("Unexpected command path");
+      return args;
+    } catch (cause) {
+      throw beforeSendFailure(path, cause);
+    }
+  }
+
+  async drain() {
+    do {
+      await Promise.all(this.pending);
+      // Allow promise continuations and Node's unhandledRejection event to run.
+      await setImmediate();
+    } while (this.pending.size);
+  }
+
+  close() {
+    this.session.close();
+  }
+}

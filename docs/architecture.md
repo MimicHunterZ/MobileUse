@@ -16,7 +16,7 @@ flowchart TB
     D -->|"保存完整界面"| P["开发机快照文件"]
 ```
 
-[`muse run`](../.agents/skills/mobileuse/references/run.md) 在独立的 Node.js 子进程中执行开发机脚本，纯计算无需启动 `mused`。子进程通过 IPC 返回脚本结果或错误，父进程负责回收子进程、报告异常退出并输出单个 JSON 信封。
+[`muse run`](../.agents/skills/mobileuse/references/run.md) 在独立的 Node.js 子进程中执行开发机脚本，纯计算无需启动 `mused`。子进程按需建立并复用一条守护进程连接。脚本函数与普通命令共用参数校验、[命令执行](../packages/cli/src/execute.ts)和响应校验，每次请求单独计时。子进程通过 IPC 报告每次调用的开始、完成状态和脚本结果，父进程负责回收子进程，在异常退出时保留已知进度，并输出单个 JSON 信封。
 
 以 `tree → find → tap @ref` 为例，三次调用共用设备锁和应用连接。首次查询后，`find` 会读取最新的完整树。按钮在搜索后移动时，点击前还要复核原实例并重新选点。发送完成后，`mused` 尝试采集界面，与首次 `tree` 的记录比较。中间的搜索只展示局部，保留原基线。
 

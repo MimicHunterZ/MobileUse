@@ -240,3 +240,34 @@ export function snapshotTarget({
     ...(app !== undefined ? { app } : {}),
   };
 }
+
+export function scriptArgs(
+  path: Path,
+  operands: readonly string[],
+  options: Record<string, unknown>,
+  defaults: CommandArgs<"run">["values"],
+) {
+  if (typeof options !== "object" || options === null || Array.isArray(options))
+    throw new RpcProtocolError("INVALID_ARGS", `Expected ${path} options object`);
+  const values: ParsedFlags["values"] = { timeout: defaults.timeout };
+  const booleans = new Set<BoolFlagName>();
+  for (const [name, value] of Object.entries(options)) {
+    if (value === undefined) continue;
+    const option = shapes.get(path)?.options.find((item) => item.name === name);
+    if (option?.kind === "value" && typeof value === "string") {
+      values[option.name] = value;
+    } else if (option?.kind === "flag" && typeof value === "boolean") {
+      if (value) booleans.add(option.name);
+    } else {
+      throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option ${name}`);
+    }
+  }
+  return commandArgs(
+    { path, flags: { values, booleans }, positionals: [path, ...operands] },
+    {
+      MUSE_DEVICE: defaults.device,
+      MUSE_APP: defaults.app,
+      MUSE_LOCK: defaults.lock,
+    },
+  );
+}

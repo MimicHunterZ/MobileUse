@@ -536,6 +536,173 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     ).toThrow("Unknown node");
   });
 
+  it("discovers devices and apps and releases a script lock in finally", async () => {
+    const paths = daemon.paths;
+    const script = `
+      const { devices } = await muse.devices()
+      const { lockId } = await muse.lock({ device: devices[0].id, ttl: "1h", note: "test" })
+      try {
+        const { apps } = await muse.apps({ device: devices[0].id })
+        const { locks } = await muse.locks()
+        return { app: apps[0].appId, lease: locks.find(item => item.lockId === lockId) }
+      } finally {
+        await muse.unlock({ lock: lockId })
+      }
+    `;
+    const result = await runCli(["run", script], { paths, env: {} });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: true,
+      data: { app: "com.example.demo", lease: { deviceId: "emulator-5554", note: "test" } },
+    });
+    const after = await runCli(["locks"], { paths, env: {} });
+    expect(JSON.parse(after.stdout).data.locks).toEqual([]);
+  });
+
+  it("applies script, run and environment targets per command and keeps caught error data", async () => {
+    const paths = daemon.paths;
+    const env = { MUSE_DEVICE: "env", MUSE_LOCK: "old", MUSE_APP: "other" };
+    const script = `
+      const {lockId} = await muse.lock({ device: "emulator-5554", note: "held" })
+      const errors = []
+      try {
+        await muse.lock({ device: "emulator-5554" })
+      } catch (error) {
+        errors.push({ code: error.code, message: error.message, data: error.data })
+      }
+      try {
+        await muse.unlock({ lock: lockId })
+      } catch (error) {
+        errors.push({ code: error.code, message: error.message })
+      }
+      const result = await muse.unlock({ lock: lockId, device: "emulator-5554" })
+      return { errors, result }
+    `;
+    const result = await runCli(["run", "--device", "global", "--app", "missing", script], {
+      paths,
+      env,
+    });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: true,
+      data: {
+        errors: [
+          {
+            code: "DEVICE_BUSY",
+            message: expect.stringContaining("already locked"),
+            data: { note: "held" },
+          },
+          { code: "INVALID_ARGS", message: expect.stringContaining("--device global conflicts") },
+        ],
+        result: { released: true, deviceId: "emulator-5554" },
+      },
+    });
+    const lock = await runCli(["run", "return await muse.lock()"], {
+      paths,
+      env: { ...env, MUSE_DEVICE: "emulator-5554" },
+    });
+    const lockId = JSON.parse(lock.stdout).data.lockId;
+    const unlocked = await runCli(
+      ["run", "-d", "emulator-5554", "-l", lockId, "return await muse.unlock()"],
+      { paths, env },
+    );
+    expect(JSON.parse(unlocked.stdout)).toMatchObject({
+      ok: true,
+      data: { released: true, lockId },
+    });
+  });
+
+  it("waits for an unawaited script command before reporting success", async () => {
+    const options = { paths: daemon.paths, env: {} };
+    const result = await runCli(["run", 'muse.lock({note: "pending"}); return 7'], options);
+    expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, data: 7 });
+    const after = await runCli(["locks"], options);
+    expect(JSON.parse(after.stdout).data.locks).toMatchObject([{ note: "pending" }]);
+  });
+
+  it("reports an unhandled script rejection with its original location, code and progress", async () => {
+    const script = 'await muse.lock({note: "first"})\nmuse.lock()\nreturn 9';
+    const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+    expect(result.exitCode).toBe(4);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      error: {
+        code: "DEVICE_BUSY",
+        data: {
+          source: "<inline>",
+          line: 2,
+          note: "first",
+          commands: [
+            {
+              command: "lock",
+              status: "succeeded",
+              data: { lockId: expect.stringMatching(/^lock_/) },
+            },
+            { command: "lock", status: "failed", code: "DEVICE_BUSY", data: { note: "first" } },
+          ],
+        },
+      },
+    });
+  });
+
+  it("retains completed and pending script commands across an abrupt worker exit", async () => {
+    const options = { paths: daemon.paths, env: {} };
+    const script = "await muse.lock(); muse.apps(); process.exit(1)";
+    const result = await runCli(["run", script], options);
+    const held = JSON.parse((await runCli(["locks"], options)).stdout).data.locks;
+    expect(held).toHaveLength(1);
+    expect(JSON.parse(result.stdout).error.data).toMatchObject({
+      exitCode: 1,
+      commands: [
+        { command: "lock", status: "succeeded", data: { lockId: held[0].lockId } },
+        { command: "apps", status: "pending" },
+      ],
+    });
+  });
+
+  it("waits for a script command started in a previous command's promise continuation", async () => {
+    const result = await runCli(
+      [
+        "run",
+        `
+      muse.devices().then(async () => {
+        await Promise.resolve()
+        await muse.unlock()
+      })
+      return true
+    `,
+      ],
+      { paths: daemon.paths, env: {} },
+    );
+    expect(result.exitCode).toBe(4);
+    expect(JSON.parse(result.stdout).error.data.commands).toEqual([
+      { command: "devices", status: "succeeded" },
+      { command: "unlock", status: "failed", code: "LOCK_REQUIRED" },
+    ]);
+  });
+
+  it("rejects invalid script lock options before a lock can be granted", async () => {
+    const result = await runCli(
+      [
+        "run",
+        `
+      const errors = []
+      for (const options of [false, null, [], {ttl: "0s"}, {device: 12}, {app: "other"}]) {
+        try {
+          await muse.lock(options)
+        } catch (error) {
+          errors.push(error.code)
+        }
+      }
+      return { errors, ...await muse.locks() }
+    `,
+      ],
+      { paths: daemon.paths, env: {} },
+    );
+    expect(JSON.parse(result.stdout).data).toEqual({
+      errors: Array(6).fill("INVALID_ARGS"),
+      locks: [],
+    });
+  });
+
   it("scopes device locks independently of the application and overrides environment targets", async () => {
     const paths = resolveMusePaths(tmpHome);
     const env = { MUSE_APP: "other.app", MUSE_LOCK: "old", MUSE_DEVICE: "other-device" };

@@ -31,4 +31,27 @@ return basename(path)
 
 语法错误、未捕获异常、未处理的 Promise 拒绝和子进程异常退出都会返回失败信封与非零退出码。按 `error.message` 和 `error.data.source` 确认来源。Node.js 提供错误位置时，查看 `error.data.line`、`error.data.column` 和 `error.data.stack`。子进程提前退出时检查 `error.data.exitCode` 和 `error.data.signal`。
 
-脚本不会自动补写 `await`。有依赖的操作逐条等待，独立任务可用 `await Promise.all(...)`。脚本返回后，普通定时器和监听器不会延长运行时间。
+脚本不会自动补写 `await`。有依赖的操作逐条等待，独立任务可用 `await Promise.all(...)`。脚本正常返回前等待已发起的 MobileUse 命令完成。普通定时器和监听器不会延长运行时间。
+
+命令失败会抛出带有 `code`、`message` 和可选 `data` 的异常。脚本可捕获异常并继续。运行失败时，`error.data.commands` 按调用顺序列出命令名和已知状态。检查 `succeeded` 的锁回执、`failed` 的错误码与数据。子进程退出时仍为 `pending` 的命令可能已经执行，先用 `muse locks` 核对锁状态。
+
+## 设备与锁
+
+调用 `muse.devices()` 查看设备，`muse.apps({ device })` 扫描指定设备的应用，`muse.locks()` 查看有效锁。各函数直接返回对应命令的 `data`。适用的目标逐项按函数参数、`muse run` 的 `--device`、`--app`、`--lock` 选项和同名 `MUSE_*` 环境变量的顺序选择。申请锁只按设备选择，解锁时指定的设备须与锁一致。
+
+```sh
+muse run 'return await muse.devices()'
+```
+
+选定在线设备并设置 `MUSE_DEVICE` 后，可在脚本内申请锁。设备锁独立于脚本进程，退出不会自动解锁。在 `try` 中使用 `return await`，确保操作完成后才进入 `finally` 释放本次申请的锁。
+
+```sh
+muse run <<'TS'
+const { lockId } = await muse.lock({ ttl: "5m", note: "检查设备" })
+try {
+  return await muse.locks()
+} finally {
+  await muse.unlock({ lock: lockId })
+}
+TS
+```

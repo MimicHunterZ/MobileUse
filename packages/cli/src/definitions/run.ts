@@ -1,9 +1,9 @@
-import { commonOptions, fileOption } from "./options.ts";
+import { fileOption, targetOptions } from "./options.ts";
 import type { CommandSpec } from "./types.ts";
 
 export const runCommand = {
   summary: "在开发机执行 TypeScript 脚本，返回脚本选取的 JSON 数据。",
-  options: commonOptions,
+  options: targetOptions,
   usages: [
     {
       args: [
