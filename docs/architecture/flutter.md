@@ -105,7 +105,7 @@ Dart 端按 Element 身份分配编号，仅弱引用原对象。通道响应包
 
 ### 插件能力与连接
 
-原生 SDK 定义 `FlutterEvalService`，应用注册实现后才在握手中声明 `runtime.flutterResolve` 与 `runtime.flutterRelease`。命令参数见 [eval](../commands/eval.md)，实验依据见 [Flutter 对象探针](../research/flutter-runtime-probe.md)。
+原生 SDK 定义 `FlutterEvalService`，应用注册实现后才在握手中声明 `runtime.flutterResolve` 与 `runtime.flutterRelease`。命令参数见 [eval](../../.agents/skills/mobileuse/references/eval.md)，实验依据见 [Flutter 对象探针](../research/flutter-runtime-probe.md)。
 
 - Android 通过 `ServiceLoader` 加载 [AndroidFlutterEvalService](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/AndroidFlutterEvalService.kt)。[MobileUseBridge](../../sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt) 维护进程内活跃引擎，供无绑定求值和多引擎检测使用。
 - iOS 的 [MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift) 注册 [FlutterEvalBridge](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterEvalBridge.swift)。若首次注册晚于连接建立，[SimulatorServer](../../sdk/ios/Sources/MobileUseTransport/SimulatorServer.swift) 会关闭原会话，重连时重新声明能力。此时需要重新查询节点引用。

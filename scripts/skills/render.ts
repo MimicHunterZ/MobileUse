@@ -11,7 +11,7 @@ import { ERROR_EXIT_CODES, SUCCESS_EXIT_CODE } from "../../packages/cli/src/exit
 import { optionUsage, renderUsages } from "../../packages/cli/src/help.ts";
 import { DEFAULT_LOCK_TTL_MS, DURATION_UNITS } from "../../packages/mused/src/duration-units.ts";
 import { MAX_RPC_TIMEOUT_MS } from "../../packages/rpc/src/limits.ts";
-import * as protocol from "../../protocol/schema/daemon.ts";
+import * as protocol from "../../protocol/schema/index.ts";
 
 const commands = createCommands(protocol);
 
@@ -122,6 +122,7 @@ const results = {
   "daemon status": protocol.DaemonStatusResultSchema,
   "daemon stop": protocol.DaemonStopResultSchema,
   find: protocol.FindResultSchema,
+  eval: protocol.EvalResultSchema,
   tree: protocol.TreeGetJsonResultSchema,
   locate: protocol.LocateResultSchema,
 } satisfies Record<JsonOutput["result"], Schema>;
@@ -193,6 +194,12 @@ function outputFields(output: JsonOutput) {
     }
   }
   visit(results[result], "");
+  if (result === "eval") {
+    const states = protocol.EvalErrorDataSchema.properties.execution.anyOf.map(
+      (item) => item.const,
+    );
+    rows.push([code("error.data.execution"), code(states.join(" | ")), "失败时", "片段执行状态"]);
+  }
   if (offline) {
     for (const [key, value] of Object.entries(offline)) {
       if (Object.hasOwn(results[result].properties, key)) continue;
@@ -235,16 +242,18 @@ function reference(path: string, spec: CommandSpec, source: string) {
     ...Array.from(args, (arg) => [
       arg.label ? `${arg.label} ${code(arg.syntax)}` : code(arg.syntax),
       arg.description,
-      arg.optional
-        ? "可省略"
-        : spec.usages.every((usage) => usage.args.includes(arg))
-          ? "必填"
-          : "对应形式必填",
+      arg.alternative
+        ? "二选一"
+        : arg.optional
+          ? "可省略"
+          : spec.usages.every((usage) => usage.args.includes(arg))
+            ? "必填"
+            : "对应形式必填",
     ]),
     ...local.map((option) => [
       optionLabel(option),
       optionDescription(option),
-      optionDefault(option),
+      [...args].some((arg) => arg.alternative === option) ? "二选一" : optionDefault(option),
     ]),
   ];
   return `${[

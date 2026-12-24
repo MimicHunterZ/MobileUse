@@ -44,7 +44,7 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 - **独立零源码模式**：直接启动的 Debug 包无需开启 `flutter run` / `flutter attach`，开发机按目标应用的 Dart 版本与 `kernel_blob.bin` 格式号在 `MUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 及 FVM/版本管理器目录自动匹配本机 Flutter SDK。
 - **外部调试协同模式**：正在使用 `flutter run` / `flutter attach` 调试时，`muse eval` 自动跟随 DDS 重定向并复用外部编译服务（支持热重载后的最新代码），单次短连接结束即关闭，不干扰热重载与后续附着。
-- **平台与参数契约**：Android 支持后台执行，iOS 模拟器要求应用处于前台；4 变量绑定（`self`、`state`、`widget`、`renderObject`）、`--library` 跨库匹配、多引擎消歧与错误码语义见 [eval 命令契约](../../docs/commands/eval.md)。
+- **平台与参数契约**：Android 支持后台执行，iOS 模拟器要求应用处于前台；4 变量绑定（`self`、`state`、`widget`、`renderObject`）、`--library` 跨库匹配、多引擎消歧与错误码语义见 [eval 命令契约](../../.agents/skills/mobileuse/references/eval.md)。
 
 ## 设备验收
 

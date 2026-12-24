@@ -2,7 +2,7 @@
 
 在 API 26 和 37 的 arm64 模拟器上，已启动的 Debug 应用可以直接执行独立编译的 Kotlin 片段。第一次查询时没有快照，也没有传对象。两端都能从进程取得业务单例、筛选数据，再通过节点引用修改同一进程的界面。主要耗时在开发机编译。强类型调用还需要核对本地产物和已安装应用的版本。
 
-这是 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34) 的隔离原型。真实 CLI 负责获取锁、采集树和查找节点。片段传输、对象绑定和结果回读由实验宿主完成，实验时尚未接入正式命令。后续实现见 [eval 命令契约](../commands/eval.md)。决策见 [ADR 0008](../adr/0008-drop-embedded-js-engine.md)。
+这是 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34) 的隔离原型。真实 CLI 负责获取锁、采集树和查找节点。片段传输、对象绑定和结果回读由实验宿主完成，实验时尚未接入正式命令。后续实现见 [eval 命令契约](../../.agents/skills/mobileuse/references/eval.md)。决策见 [ADR 0008](../adr/0008-drop-embedded-js-engine.md)。
 
 ## 环境和方法
 

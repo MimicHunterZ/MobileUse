@@ -4,7 +4,7 @@
 
 > [ADR 0017](0017-session-node-references.md) 将节点引用的有效期从单次采集改为原实例在 SDK 会话中的生命周期。独立对象句柄的规则保持不变。
 
-Agent 需要在一次查询中访问业务单例、过滤集合、关联多个对象，或直接检查界面节点。逐字段往返会传输大量无关数据，几次读取之间应用状态也可能改变。我们保留 SDK 不内嵌 JavaScript 引擎的决定，将原先单独规划的原生代码执行纳入[运行态对象探针](../../GLOSSARY.md#运行态对象探针)。Android 已提供 [eval](../commands/eval.md)，只读检查与其他平台进度见 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34)。
+Agent 需要在一次查询中访问业务单例、过滤集合、关联多个对象，或直接检查界面节点。逐字段往返会传输大量无关数据，几次读取之间应用状态也可能改变。我们保留 SDK 不内嵌 JavaScript 引擎的决定，将原先单独规划的原生代码执行纳入[运行态对象探针](../../GLOSSARY.md#运行态对象探针)。Android 已提供 [eval](../../.agents/skills/mobileuse/references/eval.md)，只读检查与其他平台进度见 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34)。
 
 ## 决定
 

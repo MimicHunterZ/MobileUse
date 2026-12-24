@@ -1,7 +1,7 @@
 ---
 
 name: mobileuse
-description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器和 Flutter 应用。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键并核对操作结果。
+description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器和 Flutter 应用。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、执行应用内代码并核对操作结果。
 ---
 
 # MobileUse

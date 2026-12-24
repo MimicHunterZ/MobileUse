@@ -18,7 +18,7 @@ export type Option = {
 );
 
 export interface Usage {
-  args: readonly (ValueType & { optional?: boolean })[];
+  args: readonly (ValueType & { optional?: boolean; alternative?: Option })[];
   options: readonly Option[];
 }
 
@@ -42,6 +42,7 @@ export interface CommandSpec {
           | "devices"
           | "apps"
           | "find"
+          | "eval"
           | "locate"
           | "daemon status"
           | "daemon stop";

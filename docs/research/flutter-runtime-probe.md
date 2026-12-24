@@ -2,7 +2,7 @@
 
 在 Android API 37 与 iOS 26.5 的 arm64 模拟器上，无需运行 `flutter run` 或 `flutter attach`，也无需保留宿主工程源码，`mused` 即可通过 Dart VM Service 短连接在已接入 `mobileuse_flutter` 的 Debug 应用内执行强类型 Dart 片段。绑定 Flutter 虚拟节点（`@ref`）时自动注入精确运行时类型的 `self`、`state`、`widget` 与 `renderObject`，默认切入 `state` 声明库并支持直接读写私有字段与触发 `state.setState(...)`；开发者启动外部 `flutter attach`（含 DDS 接管与热重载）时，`mused` 自动跟随 HTTP `302` 重定向并经 `Service` 流探测已有 `compileExpression`，跳过本地编译器直接协同求值。
 
-这是 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34) 与 [#71](https://github.com/MimicHunterZ/MobileUse/issues/71) 的双宿主隔离原型，验证 [ADR 0004](../adr/0004-build-only-integration.md)、[ADR 0008](../adr/0008-drop-embedded-js-engine.md) 与 [ADR 0009](../adr/0009-mused-managed-native-debugging.md) 下的辅助运行时接入路线。正式实现见 [Flutter 架构](../architecture/flutter.md#6-dart-代码执行eval) 与 [eval 命令契约](../commands/eval.md)。
+这是 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34) 与 [#71](https://github.com/MimicHunterZ/MobileUse/issues/71) 的双宿主隔离原型，验证 [ADR 0004](../adr/0004-build-only-integration.md)、[ADR 0008](../adr/0008-drop-embedded-js-engine.md) 与 [ADR 0009](../adr/0009-mused-managed-native-debugging.md) 下的辅助运行时接入路线。正式实现见 [Flutter 架构](../architecture/flutter.md#6-dart-代码执行eval) 与 [eval 命令契约](../../.agents/skills/mobileuse/references/eval.md)。
 
 ## 环境和方法
 

@@ -14,7 +14,7 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { commandArgs, ParseArgvError, parseArgv } from "./argv.ts";
 import { type DaemonCommandRequest, parseDaemon } from "./commands/daemon.ts";
 import { listApps, listDevices, parseApps } from "./commands/devices.ts";
-import { EvalRequest, evalNotStartedFailure, evalUsage, parseEval } from "./commands/eval.ts";
+import { EvalRequest, evalNotStartedFailure, parseEval } from "./commands/eval.ts";
 import { find, parseFind } from "./commands/find.ts";
 import {
   InputRequest,
@@ -49,7 +49,6 @@ export interface CliRunOptions {
 }
 
 const helpCommands = [
-  evalUsage,
   ...inputUsage.map((usage) => `${usage} [--format text|json]`),
   ...Object.entries(commands).flatMap(([path, spec]) => renderUsages(path, spec)),
 ];

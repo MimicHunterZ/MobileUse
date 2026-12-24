@@ -50,7 +50,7 @@ node "$cli" find "<页面上的文字>" --lock "$lock" -a "$app"
 node "$cli" unlock --lock "$lock"
 ```
 
-`apps` 应列出目标的 Bundle ID、PID 以及 `ui`、`runtime` 模块。`tree` 输出页面树、`snapshotId` 和完整 JSON 的 `snapshotPath`。`find` 和 `tree @ref` 都查询当前界面。同一控件跨查询复用编号。更多示例见 [tree 命令](../../.agents/skills/mobileuse/references/tree.md)与 [eval 命令](../../docs/commands/eval.md)。
+`apps` 应列出目标的 Bundle ID、PID 以及 `ui`、`runtime` 模块。`tree` 输出页面树、`snapshotId` 和完整 JSON 的 `snapshotPath`。`find` 和 `tree @ref` 都查询当前界面。同一控件跨查询复用编号。更多示例见 [tree 命令](../../.agents/skills/mobileuse/references/tree.md)与 [eval 命令](../../.agents/skills/mobileuse/references/eval.md)。
 
 ## 源码定位
 

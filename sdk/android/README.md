@@ -45,7 +45,7 @@ AAPT2 链接时附加 Debug overlay。宿主实际已有其他链接参数时传
 
 ## Kotlin 片段编译
 
-Java 和 Kotlin 应用只需通过 `debugImplementation` 接入支持 [`muse eval`](../../docs/commands/eval.md) 的 MobileUse SDK。运行时模块在可调试应用中自动注册。无需接入额外的构建插件、导出类文件或提供 APK。修改业务代码后按原流程构建和安装应用即可。
+Java 和 Kotlin 应用只需通过 `debugImplementation` 接入支持 [`muse eval`](../../.agents/skills/mobileuse/references/eval.md) 的 MobileUse SDK。运行时模块在可调试应用中自动注册。无需接入额外的构建插件、导出类文件或提供 APK。修改业务代码后按原流程构建和安装应用即可。
 
 开发机需要可在 `PATH` 中执行的 `java`、Kotlin 编译器及 Android SDK。`mused` 使用启动时的环境查找工具，编译过程不访问宿主工程，也不下载依赖。
 

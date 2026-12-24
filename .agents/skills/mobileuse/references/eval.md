@@ -1,0 +1,164 @@
+# eval
+
+在已连接的应用中执行 Kotlin、Swift 或 Dart，检查或修改运行中的对象。
+
+## 用法
+
+```text
+muse eval [@ref|obj_…] <code|--file path> [--runtime native|flutter] [--library <uri-or-suffix>] [--thread main|worker]
+```
+
+## 参数
+
+| 参数 | 含义 | 默认值 |
+| --- | --- | --- |
+| `@ref\|obj_…` | 当前 SDK 会话中的节点引用，@ 后接 1 至 9007199254740991 的十进制整数，或同一会话内求值返回的对象句柄 | 可省略 |
+| `code` | 作为一个参数传入的内联代码 | 二选一 |
+| `--file path` | 从文件读取代码（开发机上的 UTF-8 文件路径） | 二选一 |
+| `--runtime native\|flutter` | 指定运行时（native 执行 Kotlin 或 Swift，flutter 执行 Dart） | — |
+| `--library <uri-or-suffix>` | 仅限 Dart，切换求值作用域（完整库 URI 或唯一匹配的路径后缀） | — |
+| `--thread main\|worker` | 指定执行线程（原生访问 UI 选 main，耗时计算选 worker） | — |
+
+## 使用条件与约束
+
+持有设备锁，选定唯一的已连接 Debug 应用。Android 允许后台求值。iOS 模拟器需在 macOS 上运行，原生与 Flutter 求值都要求应用在前台。
+
+内联代码和 `--file` 必须二选一，代码不能为空或全为空白。代码以减号开头时，先写完选项，再加 `--` 结束选项解析。
+
+指定的运行时、目标归属、文件后缀与宿主平台须一致。Flutter 仅支持 main。原生绑定目标时默认 main，省略目标时默认 worker。
+
+读取文件、排队、编译、调试器附着和执行共用 `--timeout` 的时间。
+
+## 输出
+
+成功时返回 JSON。
+
+| 字段 | 类型 | 出现条件 | 含义 |
+| --- | --- | --- | --- |
+| `data.target` | `string` | 可选 | 绑定目标时返回原节点引用或对象句柄 |
+| `data.thread` | `main \| worker` | 必有 | 实际执行线程，Flutter 的 main 指目标 UI Isolate |
+| `data.value` | `string \| number \| boolean \| null \| array \| object` | 必有 | 片段返回值，空值或无返回值时为 null |
+| `error.data.execution` | `not_started \| failed \| unknown` | 失败时 | 片段执行状态 |
+
+## 选择运行时
+
+按[选择设备与应用](../SKILL.md#选择设备与应用)和[设备锁](../SKILL.md#设备锁)确认进程并持锁。先用只读表达式确认运行时和业务对象。无目标时可直接求值，无需采集界面。
+
+`mused` 依次根据以下信息选择运行时。出现冲突时返回 `INVALID_ARGS`，片段未执行。
+
+1. 显式指定的 `--runtime`。在 Flutter 宿主内检查原生状态时指定 `--runtime native`。
+2. 目标归属。Flutter 虚拟节点使用 Dart，原生节点使用宿主语言。对象句柄沿用签发时的运行时。
+3. 文件后缀。`.kt` 适用于 Android，`.swift` 适用于 iOS 模拟器，`.dart` 适用于 Flutter。
+4. 应用能力。接入 Flutter 求值的应用默认执行 Dart，其余应用默认执行原生代码。纯原生应用请求 Flutter 会返回 `UNSUPPORTED`。
+
+## 对象与线程
+
+将示例中的 `@12` 换成 `muse tree` 或 `muse find` 返回并核对过的引用。列表滚动或刷新后，先核对当前业务内容。需要检查先前返回的同一实例时，将回执中该对象的 `handle` 原样保存到变量 `handle`，后续用 `"$handle"` 作为目标。
+
+句柄是弱引用。重新采集界面、重连 Dart VM Service 短连接后仍可访问存活的实例。对象回收、引擎重建或 SDK 会话结束后返回 `STALE_REF`，需重新查询节点或获取对象。原控件或 Flutter Element 存活但暂时脱离界面时返回 `NOT_HITTABLE`，恢复挂载后再核对。绑定失败时片段未执行。
+
+### Android 原生
+
+开发机需有 Java、Kotlin 编译器和 Android SDK，非标准安装位置可在启动守护进程前设置 `KOTLIN_HOME` 和 `ANDROID_HOME`。Kotlin 片段可在开头逐行 `import` 平台类型，返回最后一个表达式或显式 `return` 的值。
+
+`app` 是进程的 `Application`。`self` 的类型为 `Any?`，省略目标时为 `null`。可绑定仍挂载的 View、Compose LayoutInfo、适配器子对象和存活的 Activity 或 Fragment。访问界面用主线程，切换到工作线程后界面可能变化。
+
+```sh
+muse eval --runtime native 'app.packageName'
+muse eval --runtime native -- '-1 - 2'
+muse eval @12 '(self as android.widget.TextView).text.toString()'
+```
+
+编译时仅提供 Android 平台 API 和 Kotlin 标准库。业务类或第三方类型需通过反射访问。以下 `query.kt` 以示例应用的 `CaseScenarioActivity` 为例，按实际应用替换类名、方法和参数。
+
+```kotlin
+import android.content.Context
+import android.content.Intent
+
+val type = app.classLoader.loadClass("io.github.mimichunterz.mobileuse.demo.debug.CaseScenarioActivity")
+val companion = type.getField("Companion").get(null)!!
+val method = companion.javaClass.getMethod("intent", Context::class.java, String::class.java)
+val ids = listOf("state/counter", "scroll/lazy", "scroll/list")
+ids.filter { it.startsWith("scroll/") }.associateWith { id ->
+    (method.invoke(companion, app, id) as Intent).getStringExtra("scene")
+}
+```
+
+执行 `muse eval --file query.kt`，核对 `data.value` 中的两个滚动场景。若已有带 `label` 字段的业务对象句柄，可直接读取该字段。
+
+```sh
+muse eval "$handle" 'val tag = requireNotNull(self)
+tag.javaClass.getDeclaredField("label").apply { isAccessible = true }.get(tag)'
+```
+
+### iOS 模拟器原生
+
+开发机需有 Xcode 的 `lldb-dap`。若已有调试器附着，返回 `DEVICE_BUSY`，待该会话结束再求值。`app` 是 `UIApplication.shared`。`self` 的类型为 `AnyObject?`，省略目标时为 `nil`。可绑定仍挂载的 UIView、UIWindow、适配器子对象、无障碍元素和存活的 UIViewController。没有原生实例的 SwiftUI 虚拟节点返回 `UNSUPPORTED`，改选有实例的目标。
+
+```sh
+muse eval --runtime native 'Bundle.main.bundleIdentifier'
+muse eval --runtime native --thread main 'Thread.isMainThread'
+muse eval @12 '(self as? UILabel)?.text'
+```
+
+工作线程在 SDK 栈帧内求值，可用 UIKit 和 Foundation。主线程在宿主模块的 Swift 栈帧内求值，可直接访问 `internal` 声明与同一编译单元内的 `private` 属性。独立框架可在开头逐行 `import`，支持 `@testable` 和 `@preconcurrency`。单表达式直接返回，多语句片段用 `return` 返回值。
+
+例如应用包含 `EvalInbox.shared` 单例时，把以下查询保存为 `query.swift`。
+
+```swift
+let inbox = EvalInbox.shared
+return inbox.messages.filter(\.failed).map(\.id)
+```
+
+```sh
+muse eval --thread main --file query.swift
+muse eval --runtime native --thread main 'EvalInbox.shared'
+```
+
+第一条返回失败消息的 ID 列表。将第二条返回的 `data.value.handle` 保存为 `handle`，执行 `muse eval "$handle" 'String(reflecting: type(of: self!))'` 核对对象类型。
+
+### Flutter
+
+宿主需接入 `mobileuse_flutter`。有外部 `flutter run` 或 `flutter attach` 时复用编译服务。独立执行时需本机存在匹配的 Flutter SDK，版本不匹配返回 `UNSUPPORTED`，检查 `MUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 或 FVM 安装。无活跃引擎时返回 `NOT_FOUND`，等待引擎就绪。只需检查宿主时可显式选择 `--runtime native`。多个引擎返回 `AMBIGUOUS` 时，绑定目标引擎的节点或句柄。`--thread worker` 返回 `UNSUPPORTED`。
+
+| 目标    | 注入变量与默认作用域                                                                                                                                                        |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 无      | 使用目标 UI Isolate 的根库 `rootLib`                                                                                                                                        |
+| `@ref`  | `self` 是当前 Element（BuildContext），同时注入 `state`、`widget` 和 `renderObject`。仅 StatefulElement 有非空 `state`。依次按 `state`、`widget`、`self` 的声明库确定作用域 |
+| `obj_…` | `self` 是原 Dart 实例，使用实例声明库                                                                                                                                       |
+
+变量按实际运行时类型注入。Dart 片段开头写顶层 `import` 会返回 `INVALID_ARGS`。用 `--library` 切换到目标库，可访问根库未导入的业务类与库私有成员。`NOT_FOUND` 时核对库路径，`AMBIGUOUS` 时从候选中选完整 URI。
+
+```sh
+muse eval --runtime flutter '1 + 2'
+muse eval --file query.dart
+muse eval --library eval_repo.dart 'EvalRepo.instance'
+```
+
+`query.dart` 可写单个表达式 `1 + 2`，多语句时显式 `return`。第三条适用于存在 `eval_repo.dart` 和 `EvalRepo.instance` 的应用。将其返回的 `data.value.handle` 保存为 `handle`。下例先读取计数，确认本次任务需要修改后再增加 5，并读回同一实例的字段核对增量。
+
+```sh
+muse eval "$handle" 'self._secretCount'
+muse eval "$handle" 'self.bump(5)'
+muse eval "$handle" 'self._secretCount'
+```
+
+若要验证界面更新，选择对应的 StatefulElement，先读 `muse eval @12 'state._counter'`。执行一次 `muse eval @12 'state.setState(() { state._counter += 1; })'` 后，用 `muse tree @12` 或 `muse find` 核对新计数。历史快照文件保留原值。
+
+## 读取返回值
+
+布尔、字符、字符串和常规数值直接返回，含 Objective-C 的 CFBoolean。超出 ±9007199254740991 的整数和非有限浮点数以字符串保留。数组与集合返回数组。映射的键为互不重复的字符串时返回对象，否则返回 `[key, value]` 键值对数组。
+
+引用实例和循环引用返回 `handle` 与 `type`，嵌套结果同样适用。无对象身份的 Swift 值类型（如结构体、枚举、非空元组、闭包）和无法弱引用的 Dart 值返回 `type` 与 `description`，无法作为后续句柄。
+
+## 失败与取消
+
+| `error.data.execution` | 含义与处理                                                                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `not_started`          | 片段尚未调用。按错误码检查参数、文件、设备锁和目标。`APP_NOT_FOREGROUND` 时先切回前台。`COMPILE_ERROR` 时检查代码、工具链和作用域。 |
+| `failed`               | 片段执行或结果转换失败，返回 `EVAL_FAILED`，包括 Dart 动态调用触发的 `NoSuchMethodError`。异常前的写入可能保留，先核对业务状态。    |
+| `unknown`              | 求值请求发出后超时、解锁或断连，缺少可靠回执。通过只读查询、界面或应用记录确认是否已写入，结果仍未知时停止重试。                    |
+
+超时或主动解锁会取消等待。读文件等执行前阶段超时返回 `not_started`。Android 已启动的同步片段可能继续执行。命令不会回滚写入或自动重试。遇到 Swift 不可恢复的运行时陷阱（如强制解包 `nil`）时，调试器断开后目标进程可能终止，需重新连接并核对业务状态。
+
+<!-- Generated by MobileUse: 405ce34fd5c48c6f31cdf59176c5479f1d63479db12e3addde7231ff197f7bf2 -->

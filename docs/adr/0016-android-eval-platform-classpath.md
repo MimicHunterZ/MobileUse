@@ -2,7 +2,7 @@
 
 **Status: accepted**
 
-[运行态对象探针](0008-drop-embedded-js-engine.md)需要在已连接的应用里查询和修改业务数据。Android [eval](../commands/eval.md) 只用 Android 平台 API 和 Kotlin 标准库编译片段。Java 和 Kotlin 宿主按 [Debug SDK 接入约定](0004-build-only-integration.md) 集成，无需额外的 Gradle 插件、类路径导出或 APK 校验。
+[运行态对象探针](0008-drop-embedded-js-engine.md)需要在已连接的应用里查询和修改业务数据。Android [eval](../../.agents/skills/mobileuse/references/eval.md) 只用 Android 平台 API 和 Kotlin 标准库编译片段。Java 和 Kotlin 宿主按 [Debug SDK 接入约定](0004-build-only-integration.md) 集成，无需额外的 Gradle 插件、类路径导出或 APK 校验。
 
 ## 依据
 

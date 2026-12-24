@@ -98,6 +98,9 @@ it("rejects ambiguous eval source and target arguments before sending", async ()
   for (const args of [
     [],
     ["@12"],
+    ["   "],
+    [`obj_${"a".repeat(32)}`],
+    ["@12", "self", "extra"],
     ["not-a-handle", "app"],
     ["@9007199254740992", "app"],
     ["@2", "app", "--file", "other.kt"],
@@ -113,6 +116,22 @@ it("rejects ambiguous eval source and target arguments before sending", async ()
     ["app", "--force"],
   ]) {
     const result = await runCli(["eval", ...args], { paths, env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: "INVALID_ARGS",
+      data: { execution: "not_started" },
+    });
+  }
+  expect(requests).toHaveLength(0);
+});
+
+it("rejects invalid UTF-8 and blank eval files before connecting", async () => {
+  const { paths, requests } = await listen(() => null);
+  const file = join(tmpdir(), `muse-cli-${randomUUID()}.dart`);
+  onTestFinished(() => unlinkSync(file));
+  for (const contents of [Buffer.from([0xff]), " \n\t"]) {
+    writeFileSync(file, contents);
+    const result = await runCli(["eval", "@12", "--file", file], { paths, env: {} });
     expect(result.exitCode).toBe(2);
     expect(JSON.parse(result.stdout).error).toMatchObject({
       code: "INVALID_ARGS",
@@ -157,6 +176,17 @@ it("forwards eval runtime, source file path, and omits unspecified thread", asyn
     code: "1 + 2\n",
     deadlineMs: expect.any(Number),
   });
+});
+
+it("binds eval handles and passes code after -- verbatim", async () => {
+  const handle = `obj_${"a".repeat(32)}`;
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO ? hello : { target: handle, thread: "main", value: -3 },
+  );
+  const result = await runCli(["eval", handle, "--", "-1 - 2"], { paths, env: {} });
+  expect(result.exitCode).toBe(0);
+  expect(requests[1]?.params).toMatchObject({ target: handle, code: "-1 - 2" });
+  expect(JSON.parse(result.stdout).data).toEqual({ target: handle, thread: "main", value: -3 });
 });
 
 it("validates allowed and disallowed --runtime and --thread eval flags", async () => {
@@ -722,6 +752,10 @@ it("preserves eval and input error receipts when parseArgv fails", async () => {
 it("validates option ownership, repetition and extra arguments before help or version", async () => {
   for (const [args, receipt] of [
     [["eval", "-d", "A", "-d", "B", "--help"], { execution: "not_started" }],
+    [["eval", "--file", "a.kt", "--file=b.kt", "--help"], { execution: "not_started" }],
+    [["eval", "--file", "--help"], { execution: "not_started" }],
+    [["eval", "--format", "json", "--help"], { execution: "not_started" }],
+    [["eval", "@12", "app", "extra", "--help"], { execution: "not_started" }],
     [["tap", "-d", "A", "--device=B", "--help"], { delivery: "not_sent" }],
     [["locate", "@1", "@2", "--help"], undefined],
     [["tree", "--id", "login", "--help"], undefined],
@@ -746,6 +780,8 @@ it("validates option ownership, repetition and extra arguments before help or ve
     ["locate", "--help"],
     ["tree", "--depth", "bad", "--help"],
     ["eval", "--file", "missing.kt", "--help"],
+    ["eval", "--runtime", "invalid", "--thread", "bad", "--help"],
+    ["eval", "@12", "app", "--file", "missing.kt", "--help"],
     ["find", "--exact", "--help"],
   ]) {
     const result = await runCli(args, { env: {} });

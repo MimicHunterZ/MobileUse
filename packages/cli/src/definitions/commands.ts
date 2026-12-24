@@ -1,5 +1,6 @@
 import type { FindMatch, FindResult, LocateResult } from "@mimichunterz/mobileuse-protocol";
 import { environmentCommands } from "./environment.ts";
+import { type EvalProtocol, evalCommand } from "./eval.ts";
 import { gestureCommands } from "./gestures.ts";
 import { type InputProtocol, inputConditions, inputFormatOption, pressFields } from "./input.ts";
 import { targetOptions } from "./options.ts";
@@ -84,12 +85,13 @@ const queryCommands = {
   },
 } as const satisfies Record<string, CommandSpec>;
 
-export function createCommands(protocol: InputProtocol & TreeProtocol) {
+export function createCommands(protocol: InputProtocol & TreeProtocol & EvalProtocol) {
   const inputOptions = [...targetOptions, inputFormatOption(protocol)] as const;
   return {
     ...environmentCommands,
     tree: treeCommand(protocol),
     ...queryCommands,
+    eval: evalCommand(protocol),
     ...gestureCommands(protocol),
     tap: {
       summary: "按控件引用或全屏坐标点击一次。",
