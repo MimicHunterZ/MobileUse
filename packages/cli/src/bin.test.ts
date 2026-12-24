@@ -684,6 +684,9 @@ it("rejects unknown commands and invalid args before connecting or auto-starting
 
   for (const [args, command] of [
     [["unknown-command"], "unknown-command"],
+    [["", "extra"], ""],
+    [["daemon"], "daemon"],
+    [["daemon", "status", "extra"], "daemon status"],
     [["locate"], "locate"],
     [["devices", "--timeout="], "devices"],
     [["devices", "--timeout", "2147483648ms"], "devices"],
@@ -781,9 +784,10 @@ it("validates option ownership, repetition and extra arguments before help or ve
     });
   }
 
+  const globalHelp = JSON.parse((await runCli(["--help"], { env: {} })).stdout);
   for (const args of [
     [],
-    ["--help"],
+    ["daemon", "--help"],
     ["key", "-h"],
     ["locate", "--help"],
     ["tree", "--depth", "bad", "--help"],
@@ -796,7 +800,7 @@ it("validates option ownership, repetition and extra arguments before help or ve
     expect(result.exitCode).toBe(0);
     const { command, data } = JSON.parse(result.stdout);
     expect(command).toBe("help");
-    expect(data.commands).toHaveLength(19);
+    expect(data.commands).toEqual(globalHelp.data.commands);
     expect(data.commands).toContain("find [text] [--class C] [--id ID] [--exact]");
   }
   const version = await runCli(["--help", "-v"], { env: {} });

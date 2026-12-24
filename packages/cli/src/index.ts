@@ -11,7 +11,7 @@ import type {
   TreeGetParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { commandArgs, ParseArgvError, parseArgv } from "./argv.ts";
+import { commandArgs, ParseArgvError, type ParsedArgs, parseArgv } from "./argv.ts";
 import { type DaemonCommandRequest, parseDaemon } from "./commands/daemon.ts";
 import { listApps, listDevices, parseApps } from "./commands/devices.ts";
 import { EvalRequest, evalNotStartedFailure, parseEval } from "./commands/eval.ts";
@@ -62,16 +62,15 @@ type RemoteCommand =
   | { kind: "find"; commandName: "find"; params: FindParams; timeoutMs: number };
 
 type ParsedCommand =
-  | { kind: "version"; pretty: boolean }
-  | { kind: "help"; pretty: boolean }
+  | { kind: "version" }
+  | { kind: "help" }
   | {
       kind: "daemon";
       commandName: string;
       request: DaemonCommandRequest;
       timeoutMs: number;
-      pretty: boolean;
     }
-  | (RemoteCommand & { pretty: boolean });
+  | RemoteCommand;
 
 function toProtocolError(err: unknown): RpcProtocolError {
   return err instanceof RpcProtocolError
@@ -80,107 +79,44 @@ function toProtocolError(err: unknown): RpcProtocolError {
 }
 
 async function parseCommand(
-  argv: readonly string[],
+  parsed: ParsedArgs,
   env: Record<string, string | undefined>,
   startedAt: number,
-  onContext: (ctx: { action?: string; commandName?: string; pretty?: boolean }) => void,
 ): Promise<ParsedCommand> {
-  const parsed = parseArgv(argv);
-  const { flags, positionals } = parsed;
-  const action = positionals[0];
-  const pretty = flags.booleans.has("pretty");
-  onContext({ ...(action !== undefined && { action }), pretty });
-  if (flags.booleans.has("version")) {
-    return { kind: "version", pretty };
-  }
-  if (!action || flags.booleans.has("help")) {
-    return { kind: "help", pretty };
-  }
+  const { flags, path } = parsed;
+  if (flags.booleans.has("version")) return { kind: "version" };
+  if (path === undefined || flags.booleans.has("help")) return { kind: "help" };
+  if (path === "daemon") throw new RpcProtocolError("INVALID_ARGS", "Expected a daemon subcommand");
 
-  const commandName = action === "daemon" && positionals[1] ? `daemon ${positionals[1]}` : action;
-  onContext({ commandName });
   const args = commandArgs(parsed, env);
-
-  if (action === "daemon") {
-    return {
-      kind: "daemon",
-      commandName,
-      request: parseDaemon(positionals[1]),
-      timeoutMs: args.timeoutMs,
-      pretty,
-    };
+  const { timeoutMs } = args;
+  if (isInputAction(path)) {
+    return { kind: "input", commandName: path, params: parseInput(path, args, startedAt) };
   }
-  if (action === "eval") {
-    return {
-      kind: "eval",
-      commandName: "eval",
-      params: await parseEval(args, startedAt),
-      pretty,
-    };
-  }
-  if (isInputAction(action)) {
-    return {
-      kind: "input",
-      commandName: action,
-      params: parseInput(action, args, startedAt),
-      pretty,
-    };
-  }
-  switch (action) {
+  switch (path) {
+    case "daemon status":
+    case "daemon stop":
+      return { kind: "daemon", commandName: path, request: parseDaemon(path), timeoutMs };
+    case "eval":
+      return { kind: path, commandName: path, params: await parseEval(args, startedAt) };
     case "devices":
-      return { kind: "devices", commandName: "devices", timeoutMs: args.timeoutMs, pretty };
-    case "apps":
-      return {
-        kind: "apps",
-        commandName: "apps",
-        params: parseApps(args),
-        timeoutMs: args.timeoutMs,
-        pretty,
-      };
-    case "lock":
-      return {
-        kind: "lock",
-        commandName: "lock",
-        params: parseAcquireLock(args),
-        timeoutMs: args.timeoutMs,
-        pretty,
-      };
-    case "unlock":
-      return {
-        kind: "unlock",
-        commandName: "unlock",
-        params: parseReleaseLock(args),
-        timeoutMs: args.timeoutMs,
-        pretty,
-      };
+      return { kind: path, commandName: path, timeoutMs };
     case "locks":
-      return { kind: "locks", commandName: "locks", timeoutMs: args.timeoutMs, pretty };
+      return { kind: path, commandName: path, timeoutMs };
+    case "apps":
+      return { kind: path, commandName: path, params: parseApps(args), timeoutMs };
+    case "lock":
+      return { kind: path, commandName: path, params: parseAcquireLock(args), timeoutMs };
+    case "unlock":
+      return { kind: path, commandName: path, params: parseReleaseLock(args), timeoutMs };
     case "tree":
-      return {
-        kind: "tree",
-        commandName: "tree",
-        params: parseTree(args),
-        timeoutMs: args.timeoutMs,
-        pretty,
-      };
+      return { kind: path, commandName: path, params: parseTree(args), timeoutMs };
     case "locate":
-      return {
-        kind: "locate",
-        commandName: "locate",
-        params: parseLocate(args),
-        timeoutMs: args.timeoutMs,
-        pretty,
-      };
+      return { kind: path, commandName: path, params: parseLocate(args), timeoutMs };
     case "find":
-      return {
-        kind: "find",
-        commandName: "find",
-        params: parseFind(args),
-        timeoutMs: args.timeoutMs,
-        pretty,
-      };
+      return { kind: path, commandName: path, params: parseFind(args), timeoutMs };
     default:
-      throw new RpcProtocolError("INVALID_ARGS", `Unknown command: ${action}`);
+      throw new RpcProtocolError("INVALID_ARGS", `Unknown command: ${path satisfies never}`);
   }
 }
 
@@ -190,16 +126,14 @@ export async function runCli(
 ): Promise<CliRunResult> {
   const startedAt = Date.now();
   const env = options.env ?? process.env;
-  let action: string | undefined;
   let commandName = "muse";
   let pretty = argv.includes("--pretty");
 
   try {
-    const command = await parseCommand(argv, env, startedAt, (ctx) => {
-      if (ctx.action !== undefined) action = ctx.action;
-      if (ctx.commandName !== undefined) commandName = ctx.commandName;
-      if (ctx.pretty !== undefined) pretty = ctx.pretty;
-    });
+    const parsed = parseArgv(argv);
+    commandName = parsed.path ?? commandName;
+    pretty = parsed.flags.booleans.has("pretty");
+    const command = await parseCommand(parsed, env, startedAt);
 
     if (command.kind === "version") {
       const daemon = getDaemonMetadata();
@@ -207,15 +141,14 @@ export async function runCli(
         "version",
         { cli: CLI_VERSION, daemon: daemon.version, protocol: daemon.protocol },
         startedAt,
-        command.pretty,
+        pretty,
       );
     }
     if (command.kind === "help") {
-      return jsonSuccess("help", { commands: helpCommands }, startedAt, command.pretty);
+      return jsonSuccess("help", { commands: helpCommands }, startedAt, pretty);
     }
 
-    const success = (data: JsonValue) =>
-      jsonSuccess(command.commandName, data, startedAt, command.pretty);
+    const success = (data: JsonValue) => jsonSuccess(command.commandName, data, startedAt, pretty);
 
     if (command.kind === "daemon") {
       const client = await connectExistingDaemon(options.paths);
@@ -243,7 +176,7 @@ export async function runCli(
               command.commandName,
               evalRequest.failure(toProtocolError(err)),
               startedAt,
-              command.pretty,
+              pretty,
             );
           }
         }
@@ -258,7 +191,7 @@ export async function runCli(
               command.commandName,
               inputRequest.failure(toProtocolError(err), command.commandName),
               startedAt,
-              command.pretty,
+              pretty,
             );
           }
         }
@@ -284,18 +217,13 @@ export async function runCli(
     }
   } catch (err) {
     const error = toProtocolError(err);
-    const failedAction = err instanceof ParseArgvError ? err.command : action;
-    if (failedAction === "eval") {
-      return jsonFailure(failedAction, evalNotStartedFailure(error), startedAt, pretty);
+    if (err instanceof ParseArgvError && err.command !== undefined) commandName = err.command;
+    if (commandName === "eval") {
+      return jsonFailure(commandName, evalNotStartedFailure(error), startedAt, pretty);
     }
-    if (isInputAction(failedAction)) {
-      return jsonFailure(failedAction, inputNotSentFailure(error), startedAt, pretty);
+    if (isInputAction(commandName)) {
+      return jsonFailure(commandName, inputNotSentFailure(error), startedAt, pretty);
     }
-    return jsonFailure(
-      err instanceof ParseArgvError ? (err.command ?? commandName) : commandName,
-      error,
-      startedAt,
-      pretty,
-    );
+    return jsonFailure(commandName, error, startedAt, pretty);
   }
 }

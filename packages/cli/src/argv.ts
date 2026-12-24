@@ -19,6 +19,7 @@ export interface ParsedFlags {
 }
 
 export interface ParsedArgs {
+  readonly path: keyof typeof commands | "daemon" | undefined;
   readonly positionals: readonly string[];
   readonly flags: ParsedFlags;
 }
@@ -69,6 +70,10 @@ function commandPath(positionals: readonly string[]) {
   return positionals[0] === "daemon" ? positionals.slice(0, 2).join(" ") : positionals[0];
 }
 
+function isCommandPath(path: string): path is keyof typeof commands {
+  return shapes.has(path);
+}
+
 export function parseArgv(argv: readonly string[]): ParsedArgs {
   const positionals: string[] = [];
   const values: ParsedFlags["values"] = {};
@@ -108,9 +113,9 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
 
   const path = commandPath(positionals);
   if (repeated) throw new ParseArgvError(`Repeated option: ${repeated}`, path);
-  const shape = path ? shapes.get(path) : undefined;
-  if (path && !shape && path !== "daemon")
+  if (path !== undefined && path !== "daemon" && !isCommandPath(path))
     throw new ParseArgvError(`Unknown command: ${path}`, path);
+  const shape = path ? shapes.get(path) : undefined;
   const allowed = [...queryOptions, ...(shape?.options ?? [prettyOption])];
   for (const name of explicit) {
     if (!allowed.some((option) => option.name === name))
@@ -120,7 +125,7 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     const extra = positionals[(positionals[0] === "daemon" ? 2 : 1) + shape.maxArgs];
     if (extra !== undefined) throw new ParseArgvError(`Unexpected argument: ${extra}`, path);
   }
-  return { flags: { values, booleans }, positionals };
+  return { path, flags: { values, booleans }, positionals };
 }
 
 function matchesUsage(args: Usage["args"], operands: readonly string[]) {
@@ -142,7 +147,7 @@ export function commandArgs(
   env: Record<string, string | undefined>,
 ): CommandArgs {
   const values = { ...args.flags.values };
-  const path = commandPath(args.positionals);
+  const { path } = args;
   const shape = shapes.get(path ?? "");
   if (!shape || !path) throw new RpcProtocolError("INVALID_ARGS", "Expected a command path");
   const operands = args.positionals.slice(path.split(" ").length);
