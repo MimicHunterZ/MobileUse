@@ -2,6 +2,8 @@
 
 同一份完整快照可以生成紧凑文本、YAML 和 JSON。三种格式共用[展示树](../../packages/mused/src/tree/tree-compression.ts)。压缩只影响展示，SDK 传输量、原始节点和引用保持不变。`find` 搜索完整树，离线报告直接复用冻结数据。见 [ADR 0003](../adr/0003-preserve-ui-node-structure.md)、[tree 命令](../../.agents/skills/mobileuse/references/tree.md)与[压缩实验](../research/tree-output.md)。
 
+[Android 设备报告 B09](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#B09) 记录了 `muse find --class EditText` 的结果。三个输入框的父节点 `@1035` 在压缩树中已折叠，仍可从搜索结果的 `parent` 字段定位。
+
 ## 处理顺序
 
 1. **选根**。整树保持窗口顺序。指定节点取其原始子树，指定页面通过 `rootId` 取根。保留页面根索引用于判断子树内的页面边界，局部结果不输出整份 `pages`。

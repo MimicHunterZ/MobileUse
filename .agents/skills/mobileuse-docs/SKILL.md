@@ -1,6 +1,6 @@
 ---
 name: mobileuse-docs
-description: 维护 MobileUse 的领域术语、架构决策和项目文档。用于讨论并确定概念边界、记录 ADR、整理原型与调研、同步代码变更后的架构和命令契约，以及检查文档与实现的偏差。
+description: 维护 MobileUse 的领域术语、架构决策和项目文档。用于讨论并确定概念边界、记录 ADR、整理原型与调研、同步代码变更后的架构和命令契约、维护并生成 mobileuse Skill，以及检查文档与实现的偏差。
 ---
 
 # MobileUse 文档维护
@@ -19,7 +19,9 @@ description: 维护 MobileUse 的领域术语、架构决策和项目文档。�
 | 重要取舍       | `docs/adr/NNNN-slug.md`                                           | 背景、决定、选择理由及必要代价                                    |
 | 系统边界       | `docs/architecture.md`                                            | 进程与模块边界、关键运行时不变量和专题入口                        |
 | 运行机制       | `docs/architecture/<主题>.md`                                     | 现行数据流、状态、失败路径和扩展边界                              |
-| 命令行为       | `docs/cli.md`、`docs/commands/<命令>.md`                          | `cli.md` 维护全局契约与命令总览；命令页维护参数、输出、错误与示例 |
+| 命令契约 | [命令定义](../../../packages/cli/src/definitions/) | 用法、选项、默认值、约束、结果字段与出现条件 |
+| 操作指导 | [手册源文](../../../packages/cli/skill/) | 入口维护跨命令流程，参考页维护具体场景、示例、结果判断与错误恢复 |
+| 命令导航 | [CLI](../../../docs/cli.md) | 链接生成的[命令手册](../mobileuse/SKILL.md#命令索引)与对应参考页 |
 | 宿主接入       | `sdk/<平台>/README.md`                                            | 依赖、构建注意事项、迁移和可复现的验收命令                        |
 | 调研与原型     | `docs/research/<主题>.md`                                         | 环境、源码依据、对照方案、实验结果、限制与提交                    |
 | 进度与待决问题 | [GitHub Issues](https://github.com/MimicHunterZ/MobileUse/issues) | 主规格、子任务依赖、验收条件与讨论草案                            |
@@ -32,6 +34,13 @@ description: 维护 MobileUse 的领域术语、架构决策和项目文档。�
 - **ADR**：仅当决定同时满足**逆转成本高、缺少背景难以理解、存在真实替代方案**时新增；沿用四位编号，替代旧决策时在旧记录标明替代关系。
 - **随实现维护**：原型落地后把正式机制迁入架构/命令页，未采用方案留在调研记录；只更新受影响的章节。
 - **表达格式**：简体中文结论，保留实际类名与字段名；跨进程/线程顺序用时序图，映射用表格；合并重复描述，保留边界条件与可复现细节。
+
+## 同步命令手册
+
+1. 按 [ADR 0021](../../../docs/adr/0021-cli-skill-generation.md) 对照解析、帮助、协议与实际回执更新定义。跨参数校验保留在 [commands](../../../packages/cli/src/commands/)，同步更新约束说明和合法、非法调用用例。
+2. 复核 [入口源文](../../../packages/cli/skill/SKILL.md)和 [references](../../../packages/cli/skill/references/) 中的目标选择、操作顺序、示例、失败状态和重试条件。命令路径中的空格映射为文件名中的连字符。增删或改名时同步处理分派、源文和项目文档链接。实现机制与设备验收分别留在架构和 E2E 文档。
+3. 运行 `pnpm run skills:generate`，检查 [分发目录](../mobileuse/) 中的索引、用法、字段和包内链接。生成器报告人工编辑或未知文件时先核对内容，将需保留的改动移回源文件。仅分发完整的 `mobileuse/`，随定义、源文一起提交生成结果。
+4. 运行 `pnpm run skills:check` 和 `pnpm run check`。涉及协议时用 `pnpm run codegen` 同步生成协议与手册。另将分发目录单独复制到仓库外，按实际 CLI 验证示例和操作判断。开发环境已安装 `skill-creator` 时，对副本运行其 `scripts/quick_validate.py`。
 
 ## 验证
 

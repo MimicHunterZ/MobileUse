@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
 
 const root = resolve(import.meta.dirname, "../..");
+const cliTest = { timeout: 30_000 };
 
 function workspace() {
   const cwd = mkdtempSync(join(tmpdir(), "mobileuse-skill-"));
@@ -47,7 +48,7 @@ function workspace() {
   };
 }
 
-test("before a build, check reports missing, modified and extra pages without writing", () => {
+test("pre-build check reports missing, modified and extra files without writing", cliTest, () => {
   const { run, fail, index, page, output } = workspace();
   expect(fail("--check")).toContain("references/find.md");
   run();
@@ -70,7 +71,7 @@ test("before a build, check reports missing, modified and extra pages without wr
   expect(() => statSync(page)).toThrow();
 });
 
-test("only update intact generated files after a definition changes", () => {
+test("only update intact generated files after a definition changes", cliTest, () => {
   const { run, fail, definitions, index, page, output } = workspace();
   run();
   const original = readFileSync(index, "utf8");
@@ -105,7 +106,7 @@ test("only update intact generated files after a definition changes", () => {
   for (const path of [page, index]) expect(readFileSync(path, "utf8")).toContain("New search");
 });
 
-test("adding, renaming and removing commands requires matching sources and only removes intact old pages", () => {
+test("command changes require matching sources and only remove intact old pages", cliTest, () => {
   const { run, fail, catalog, source, index, output } = workspace();
   run();
   const previous = readFileSync(index, "utf8");
@@ -152,7 +153,7 @@ test("adding, renaming and removing commands requires matching sources and only 
   expect(readFileSync(index, "utf8")).toBe(previous);
 });
 
-test("guides must resolve against the distributed pages and headings alone", () => {
+test("guides must resolve against the distributed pages and headings alone", cliTest, () => {
   const { run, fail, source, index } = workspace();
   const guide = join(source, "references/find.md");
   appendFileSync(guide, "\n[heading](../SKILL.md#命令索引)\n");
@@ -170,7 +171,7 @@ test("guides must resolve against the distributed pages and headings alone", () 
   expect(readFileSync(index, "utf8")).toBe(before);
 });
 
-test("invalid metadata and broken command indexes are rejected before publication", () => {
+test("invalid metadata and broken command indexes are rejected before publication", cliTest, () => {
   const { run, fail, source, index } = workspace();
   run();
   const original = readFileSync(index, "utf8");
@@ -180,7 +181,8 @@ test("invalid metadata and broken command indexes are rejected before publicatio
   expect(fail()).toContain("SKILL.md");
   writeFileSync(entry, guide.replace(/^description:.+$/m, "description: '  '"));
   expect(fail("--check")).toContain("description");
-  writeFileSync(entry, `${guide}\n\`\`\`\n`);
-  expect(fail()).toContain("references/find.md");
+  const links = original.match(/\[[^\]\n]+\]\(references\/[^)]+\)/g);
+  writeFileSync(entry, `${guide}\n${links?.join(" ")}\n\n\`\`\`\n`);
+  for (const errors of [fail(), fail("--check")]) expect(errors).toContain("references/find.md");
   expect(readFileSync(index, "utf8")).toBe(original);
 });

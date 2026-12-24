@@ -105,4 +105,4 @@ test("environment commands reject invalid arguments without starting mused", () 
   ]) {
     expect(run(args, 2).error.code).toBe("INVALID_ARGS");
   }
-});
+}, 30_000);

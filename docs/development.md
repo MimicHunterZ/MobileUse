@@ -16,7 +16,7 @@ muse --version
 muse devices
 ```
 
-`muse` 会按需启动守护进程。Android 设备需能通过 `adb` 访问，iOS 模拟器需已启动。升级已有工作区时先看[版本与连接](cli.md#版本与连接)。
+`muse` 会按需启动守护进程。Android 设备需能通过 `adb` 访问，iOS 模拟器需已启动。升级已有工作区时先看[版本与连接](../.agents/skills/mobileuse/SKILL.md#版本与连接)。
 
 ## 读取界面并点击一次
 

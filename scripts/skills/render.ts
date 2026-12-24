@@ -12,7 +12,7 @@ import { DEFAULT_LOCK_TTL_MS, DURATION_UNITS } from "../../packages/mused/src/du
 import { MAX_RPC_TIMEOUT_MS } from "../../packages/rpc/src/limits.ts";
 import * as protocol from "../../protocol/schema/index.ts";
 
-const commands = createCommands(protocol);
+export const commands = createCommands(protocol);
 
 function code(value: string) {
   return `\`${value}\``;
