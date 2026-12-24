@@ -98,7 +98,7 @@ export class SnapshotQuery {
       const { raw, snapshotId, snapshotPath } = await this.capture(app, timeoutMs, signal, reply, {
         kind: "find",
       });
-      return { snapshotId, snapshotPath, matches: findNodes(raw, params) };
+      return { snapshotId, snapshotPath, matches: findNodes(raw.roots, params) };
     });
   }
 

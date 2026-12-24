@@ -469,6 +469,92 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(await matches("alice", "--class", "TextView")).toEqual([]);
   });
 
+  describe("script snapshot", () => {
+    it("searches folded, hidden and offscreen nodes synchronously in a single capture", async () => {
+      snapshot = structuredClone(SAMPLE_TREE);
+      const children = snapshot.roots[0]?.children?.[0]?.children;
+      const field = children?.[0];
+      const label = children?.[1]?.children?.[0];
+      assert(field && label);
+      field.visibility = { kind: "hidden" };
+      field.value = "Login account";
+      label.visibility = { kind: "offscreen", direction: "below" };
+      label.label = "Login button";
+      const script = `
+        const { lockId: lock } = await muse.lock()
+        const s = await muse.tree({ lock })
+        const folded = s.find({ className: "FrameLayout" })
+        const hidden = s.find({ className: "android.widget.EditText", testId: "input_user", text: "用户名", exact: true })
+        const both = s.find({ text: "LOGIN" })
+        return { s, folded, hidden, both }
+      `;
+      const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+      expect(result.exitCode, result.stdout).toBe(0);
+      const { s, folded, hidden, both } = JSON.parse(result.stdout).data;
+      expect(s.snapshotId).toBe("snap_01");
+      checkSnapshot(s, ["tree", "--full", "--format", "json"]);
+      expect(folded).toMatchObject([{ ref: "@2", parent: "@1" }]);
+      expect(hidden).toMatchObject([
+        { ref: "@3", parent: "@2", text: "alice", visibility: "hidden" },
+      ]);
+      expect(both).toMatchObject([
+        hidden[0],
+        { ref: "@5", parent: "@4", visibility: "offscreen(below)" },
+      ]);
+      expect(captures).toBe(1);
+    });
+
+    it("resolves CLI references in the same session and scopes searches to the requested subtree", async () => {
+      const paths = daemon.paths;
+      const lease = await runCli(["lock"], { paths, env: {} });
+      const env = { MUSE_LOCK: JSON.parse(lease.stdout).data.lockId };
+      const group = await runCli(["find", "--class", "LinearLayout"], { paths, env });
+      const [{ ref }] = JSON.parse(group.stdout).data.matches;
+      const script = `
+        const s = await muse.tree({ref:"${ref}"})
+        const missing = await muse.tree({ref:"@999"}).catch(e => e.code)
+        return { s, missing, text: s.find({text:"登录"}), outside: s.find({testId:"input_user"}) }
+      `;
+      const result = await runCli(["run", script], { paths, env });
+      expect(result.exitCode, result.stdout).toBe(0);
+      const { s, missing, text, outside } = JSON.parse(result.stdout).data;
+      checkSnapshot(s, ["tree", ref, "--full", "--format", "json"]);
+      expect(missing).toBe("NOT_FOUND");
+      expect(outside).toEqual([]);
+      expect(text).toMatchObject([{ ref: "@5", parent: ref }]);
+      const located = await runCli(["locate", text[0].ref], { paths, env });
+      expect(JSON.parse(located.stdout).data.location).toMatchObject({
+        kind: "xml",
+        resource: "layout/login",
+      });
+      expect(captures).toBe(2);
+    });
+
+    it("rejects partial display options and invalid local filters without another capture", async () => {
+      const script = `
+        const { lockId: lock } = await muse.lock()
+        const s = await muse.tree({ lock })
+        for (const options of [{ depth: "1" }, { full: false }, { format: "yaml" }, { ref: "3" }]) {
+          const code = await muse.tree({ ...options, lock }).catch(e => e.code)
+          if (code !== "INVALID_ARGS") return options
+        }
+        for (const query of [{}, { text: "" }, { exact: 1 }, { lock, text: "alice" }]) {
+          try {
+            s.find(query)
+            return query
+          } catch (e) {
+            if (e.code !== "INVALID_ARGS") throw e
+          }
+        }
+        return s.find({ text: "Alice", exact: true })
+      `;
+      const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+      expect(result.exitCode, result.stdout).toBe(0);
+      expect(JSON.parse(result.stdout).data).toEqual([]);
+      expect(captures).toBe(1);
+    });
+  });
+
   describe("script queries", () => {
     it("searches a fresh full snapshot on every call with the CLI filters", async () => {
       snapshot = structuredClone(SAMPLE_TREE);

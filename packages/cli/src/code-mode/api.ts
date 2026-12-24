@@ -8,6 +8,7 @@ import type {
   LockReleaseParams,
 } from "@mimichunterz/mobileuse-protocol";
 import type { Execution } from "./execution.ts";
+import { snapshot, type TreeOptions } from "./snapshot.ts";
 
 type EvalOptions = Omit<EvalParams, "code" | "file" | "deadlineMs"> & { timeout?: string } & (
     | { code: string; file?: never }
@@ -26,6 +27,7 @@ function inputOperand(target: InputTarget) {
 
 export function createMuse(execution: Execution) {
   return {
+    tree: (options: TreeOptions = {}) => snapshot(execution, options),
     find: (criteria: FindParams) => execution.call("find", [], criteria),
     locate: (ref: string, options: Omit<LocateParams, "ref"> = {}) =>
       execution.call("locate", [ref], options),

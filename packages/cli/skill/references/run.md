@@ -80,6 +80,31 @@ try {
 TS
 ```
 
+## 一次采集，多次本地查询
+
+用 `const snapshot = await muse.tree()` 取得完整界面。`snapshot.tree` 是根节点数组，可沿 `children` 遍历，包括隐藏、视口外和压缩展示时折叠的节点。`snapshot.snapshotId` 和 `snapshot.snapshotPath` 标识这次采集及其完整文件。传入 `muse.tree({ ref, device, app, lock })` 时各项可选，指定 `ref` 后仅返回原节点或页面的当前子树。
+
+`snapshot.find({ text, className, testId, exact })` 按 [find](find.md) 的规则同步返回匹配数组，仅搜索已取得的节点，无需连接设备。页面变化后，旧快照仍保留原值。需要观察变化时用 `await muse.find(...)` 重新采集，读取结果的 `matches`。
+
+已持锁并选定 Android Demo 计数器页面时，以下脚本在同一快照上搜索三次，只在唯一匹配递增按钮时点击一次。
+
+```sh
+muse run <<'TS'
+const snapshot = await muse.tree()
+const buttons = snapshot.find({ testId: "state-counter-increment" })
+const counter = { testId: "state-counter-current-value" }
+const before = snapshot.find(counter)
+const labels = snapshot.find({ text: "递增", exact: true })
+const [button] = buttons
+if (buttons.length !== 1 || !button) return { buttons, before, labels }
+await muse.input.tap(button.ref)
+const after = await muse.find(counter)
+return { before: before[0]?.text, after: after.matches[0]?.text }
+TS
+```
+
+界面刷新可能晚于点击回执。若计数尚未变化，重新查询并核对应用状态，避免重复点击。即使脚本只返回数量，成功取得的全局树也会更新下一次输入的差异基线。`muse.tree({ ref })`、`muse.find()` 和本地搜索均保留原基线。
+
 ## 实时查询与源码定位
 
 `muse.find({ text, className, testId, exact })` 每次采集完整界面，返回 `matches`、`snapshotId` 和 `snapshotPath`。前三个条件至少提供一个，多个条件须同时满足。`exact` 只影响文本匹配。未命中时 `matches` 为空数组。匹配规则和可见性见 [find](find.md)。

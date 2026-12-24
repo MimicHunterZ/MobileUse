@@ -25,7 +25,7 @@ export { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
 export { MusedServer, type MusedServerOptions } from "./server.ts";
 export { AppLink, type AppLinkOptions } from "./session/app-link.ts";
 export { type AppSummaryView, type ConnectedApp, Registry } from "./session/registry.ts";
-export { findNodes } from "./snapshot/find.ts";
+export { type FindCriteria, findNodes } from "./snapshot/find.ts";
 export { RefSpace } from "./snapshot/ref-space.ts";
 export type { TreeSnapshot } from "./snapshot/snapshot-nodes.ts";
 export {

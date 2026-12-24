@@ -1,6 +1,6 @@
 import { parseDurationMs } from "@mimichunterz/mobileuse-mused/client";
 import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { prettyOption, queryOptions, timeoutOption } from "./definitions/options.ts";
+import { prettyOption, queryOptions, targetOptions, timeoutOption } from "./definitions/options.ts";
 import { commands } from "./definitions/runtime.ts";
 import { commandOptions, type Usage, type ValueType } from "./definitions/types.ts";
 
@@ -245,7 +245,7 @@ export function scriptArgs(
   path: Path,
   operands: readonly string[],
   options: Record<string, unknown>,
-  defaults: CommandArgs<"run">["values"],
+  defaults: CommandArgs<"run">["values"] | undefined,
 ) {
   if (typeof options !== "object" || options === null || Array.isArray(options))
     throw new RpcProtocolError("INVALID_ARGS", `Expected ${path} options object`);
@@ -268,15 +268,23 @@ export function scriptArgs(
     operands = args;
     options = flags;
   }
-  const values: ParsedFlags["values"] = { timeout: defaults.timeout };
+  const values: ParsedFlags["values"] = defaults ? { timeout: defaults.timeout } : {};
   const booleans = new Set<BoolFlagName>();
   const positionals = [path, ...operands];
-  if (commands[path].output.format === "input") values.format = "json";
+  if (path === "tree" || commands[path].output.format === "input") values.format = "json";
+  if (path === "tree") booleans.add("full");
   for (const [name, value] of Object.entries(options)) {
     if (value === undefined) continue;
+    if (!defaults && targetOptions.some((option) => option.name === name))
+      throw new RpcProtocolError("INVALID_ARGS", `Unexpected local search option ${name}`);
+    if (path === "tree" && (name === "depth" || name === "full" || name === "pretty"))
+      throw new RpcProtocolError("INVALID_ARGS", `Unexpected tree option ${name}`);
     if (name === "format" && values.format)
       throw new RpcProtocolError("INVALID_ARGS", "Unexpected format option");
-    if (path === "find" && name === "text" && typeof value === "string") {
+    if (
+      ((path === "find" && name === "text") || (path === "tree" && name === "ref")) &&
+      typeof value === "string"
+    ) {
       positionals.push(value);
       continue;
     }
@@ -296,9 +304,9 @@ export function scriptArgs(
   return commandArgs(
     { path, flags: { values, booleans }, positionals },
     {
-      MUSE_DEVICE: defaults.device,
-      MUSE_APP: defaults.app,
-      MUSE_LOCK: defaults.lock,
+      MUSE_DEVICE: defaults?.device,
+      MUSE_APP: defaults?.app,
+      MUSE_LOCK: defaults?.lock,
     },
   );
 }
