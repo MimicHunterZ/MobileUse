@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DaemonMethod, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
 import { test } from "vitest";
+import { deleteAndSubmit } from "../input.ts";
 import { type Json, node, one, ref, refreshed, run, saved, walk } from "./fixture.ts";
 import { device, launch, sim, waitApp } from "./host.ts";
 import { wire } from "./wire.ts";
@@ -130,4 +131,22 @@ test("live queries keep references through cancellation and background until res
     assert.equal(field(fresh).text, "Draft");
     const issued = (view: Json) => walk([...view.tree, ...view.pages]).map((n) => n.id);
     assert(Math.min(...issued(fresh)) > Math.max(...issued(resumed)));
+  }));
+
+test("script rejects BACK and submits edited text with DELETE and ENTER", () =>
+  run("Lifecycle", [], ({ muse, pid, tree, query, target }) => {
+    process.kill(pid, "SIGUSR1");
+    const field = node(tree(), "field");
+    assert(field.state.focused && field.text === "Edited");
+    const error = muse.error(6, "run", 'await muse.input.key("BACK")', ...target);
+    assert.equal(error.code, "UNSUPPORTED");
+    assert.equal(error.data.delivery, "not_sent");
+    const keys = query("run", deleteAndSubmit);
+    assert.deepEqual(keys, [
+      { key: "DELETE", delivery: "sent", via: "indigo", ui: "diff" },
+      { key: "ENTER", delivery: "sent", via: "indigo", ui: "diff" },
+    ]);
+    const view = tree();
+    assert.equal(node(view, "field").text, "Edite");
+    assert.equal(node(view, "marker").text, "Submitted Edite");
   }));

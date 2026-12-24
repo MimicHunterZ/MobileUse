@@ -282,27 +282,29 @@ function reference(path: string, spec: CommandSpec, source: string) {
     ...spec.conditions,
     ...spec.constraints,
     "## 输出",
-    ...(spec.output.format === "input"
-      ? [
-          "成功时按 `--format` 输出。使用 `--format json` 时返回以下字段。",
-          inputOutput(spec.output),
-          ...(spec.output.result === "doubletap"
-            ? [
-                "双击失败时，按发送和释放状态核对已完成的点击次数。",
-                inputFailures(["delivery", "release", "completedTaps"]),
-              ]
-            : []),
-        ]
-      : [
-          spec.output.format === "tree"
-            ? "成功时按 `--format` 输出。以下为 `--format json` 的字段，所有格式失败时均返回错误 JSON。"
-            : "成功时返回 JSON。",
-          ...(spec.output.format === "json" && spec.output.offline
-            ? [`未连接时 ${code("data")} 为 ${code(JSON.stringify(spec.output.offline))}。`]
-            : []),
-          outputFields(spec.output),
-          ...(spec.output.result === "locate" ? [locationFields()] : []),
-        ]),
+    ...(spec.output.format === "dynamic"
+      ? [spec.output.description]
+      : spec.output.format === "input"
+        ? [
+            "成功时按 `--format` 输出。使用 `--format json` 时返回以下字段。",
+            inputOutput(spec.output),
+            ...(spec.output.result === "doubletap"
+              ? [
+                  "双击失败时，按发送和释放状态核对已完成的点击次数。",
+                  inputFailures(["delivery", "release", "completedTaps"]),
+                ]
+              : []),
+          ]
+        : [
+            spec.output.format === "tree"
+              ? "成功时按 `--format` 输出。以下为 `--format json` 的字段，所有格式失败时均返回错误 JSON。"
+              : "成功时返回 JSON。",
+            ...(spec.output.format === "json" && spec.output.offline
+              ? [`未连接时 ${code("data")} 为 ${code(JSON.stringify(spec.output.offline))}。`]
+              : []),
+            outputFields(spec.output),
+            ...(spec.output.result === "locate" ? [locationFields()] : []),
+          ]),
     source.trimEnd(),
   ].join("\n\n")}\n`;
 }

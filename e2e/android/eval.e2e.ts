@@ -556,3 +556,43 @@ it("rejects old handles on a new connection to the same process and never replay
   expect(adb(device, "shell", "pidof", APP_ID)).toBe(pid);
   expect(receipt.count()).toBe(1);
 });
+
+it("muse run reports a Kotlin write still in flight when its worker exits", async () => {
+  const cli = await launch(".MainActivity");
+  const target = cli("find", "帮助", "--exact").matches[0].ref;
+  const receipt = trace();
+  const marker = join(cli.home, "exit");
+  const child = cli.start(
+    "run",
+    "--timeout",
+    "30s",
+    `
+    import { existsSync } from "node:fs"
+    import { setTimeout } from "node:timers/promises"
+    await muse.eval({ target: "${target}", code: '(self as android.widget.TextView).text = "Updated"' })
+    muse.eval({ code: ${JSON.stringify(`${receipt.write}\nThread.sleep(5000)`)} })
+    while (!existsSync("${marker}")) await setTimeout(20)
+    process.exit(1)
+  `,
+  );
+  const closed = once(child, "close");
+  let output = "";
+  child.stdout.on("data", (data) => {
+    output += data;
+  });
+  try {
+    await expect.poll(receipt.count, { timeout: 60000 }).toBe(1);
+  } finally {
+    writeFileSync(marker, "");
+  }
+  expect((await closed)[0]).toBe(1);
+  expect(JSON.parse(output).error.data).toMatchObject({
+    exitCode: 1,
+    commands: [
+      { command: "eval", status: "succeeded", data: { target, thread: "main" } },
+      { command: "eval", status: "pending", data: { execution: "unknown" } },
+    ],
+  });
+  expect(cli("find", "Updated", "--exact").matches).toMatchObject([{ ref: target }]);
+  expect(receipt.count()).toBe(1);
+}, 90000);

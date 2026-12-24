@@ -1,9 +1,8 @@
 import type { FindMatch, FindParams, RawNode } from "@mimichunterz/mobileuse-protocol";
 import { formatVisibilityMeta } from "../tree/tree-service.ts";
 import { walkTree } from "../tree/tree-walk.ts";
-import type { FrozenTree } from "./ref-space.ts";
 
-type FindCriteria = Pick<FindParams, "text" | "className" | "testId" | "exact">;
+export type FindCriteria = Pick<FindParams, "text" | "className" | "testId" | "exact">;
 
 function matchesText(node: RawNode, query: string, exact: boolean): boolean {
   const needle = exact ? query : query.toLowerCase();
@@ -49,9 +48,9 @@ function toMatch(node: RawNode, parent: RawNode | undefined): FindMatch {
  * label or value (equality with `exact`); `className` equals the simple or full class name;
  * `testId` matches exactly.
  */
-export function findNodes(tree: FrozenTree, criteria: FindCriteria): FindMatch[] {
+export function findNodes(roots: readonly RawNode[], criteria: FindCriteria): FindMatch[] {
   const out: FindMatch[] = [];
-  for (const { node, parent } of walkTree(tree.roots)) {
+  for (const { node, parent } of walkTree(roots)) {
     if (matches(node, criteria)) out.push(toMatch(node, parent));
   }
   return out;

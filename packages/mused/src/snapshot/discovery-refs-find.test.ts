@@ -180,7 +180,7 @@ describe("RefSpace", () => {
       ],
       pages: [4, 8].map((id) => ({ id, className: "Page", simpleName: "Page" })),
     });
-    expect(findNodes(tree, { text: "隐藏文案" })[0]?.ref).toBe("@5");
+    expect(findNodes(tree.roots, { text: "隐藏文案" })[0]?.ref).toBe("@5");
     expect(space.requireRef(owner, 5)).toBe(5);
     const geometry = geometryFor(tree, space);
     for (const ref of [5, 7, 8, 11, 12, 13, 15, 17]) {
@@ -673,8 +673,8 @@ describe("findNodes", () => {
   });
 
   it("matches text across text/hint/label/value case-insensitively and reports fields", () => {
-    expect(findNodes(tree, { text: "search" }).map((m) => m.ref)).toEqual(["@3", "@4"]);
-    expect(findNodes(tree, { text: "返回" })).toEqual([
+    expect(findNodes(tree.roots, { text: "search" }).map((m) => m.ref)).toEqual(["@3", "@4"]);
+    expect(findNodes(tree.roots, { text: "返回" })).toEqual([
       {
         ref: "@2",
         className: "ImageButton",
@@ -684,22 +684,24 @@ describe("findNodes", () => {
         parent: "@1",
       },
     ]);
-    const offscreen = findNodes(tree, { text: "results" })[0];
+    const offscreen = findNodes(tree.roots, { text: "results" })[0];
     expect(offscreen?.disabled).toBe(true);
     expect(offscreen?.visibility).toBe("offscreen(below)");
   });
 
   it("supports --exact, --class (simple or full name) and --id with AND semantics", () => {
-    expect(findNodes(tree, { text: "search", exact: true })).toEqual([]);
-    expect(findNodes(tree, { text: "Search", exact: true }).map((m) => m.ref)).toEqual(["@3"]);
-    expect(findNodes(tree, { className: "android.widget.EditText" }).map((m) => m.ref)).toEqual([
+    expect(findNodes(tree.roots, { text: "search", exact: true })).toEqual([]);
+    expect(findNodes(tree.roots, { text: "Search", exact: true }).map((m) => m.ref)).toEqual([
       "@3",
     ]);
-    expect(findNodes(tree, { className: "TextView", text: "search" }).map((m) => m.ref)).toEqual([
-      "@4",
-    ]);
-    expect(findNodes(tree, { testId: "back_btn" }).map((m) => m.ref)).toEqual(["@2"]);
-    expect(findNodes(tree, { testId: "back" })).toEqual([]);
+    expect(
+      findNodes(tree.roots, { className: "android.widget.EditText" }).map((m) => m.ref),
+    ).toEqual(["@3"]);
+    expect(
+      findNodes(tree.roots, { className: "TextView", text: "search" }).map((m) => m.ref),
+    ).toEqual(["@4"]);
+    expect(findNodes(tree.roots, { testId: "back_btn" }).map((m) => m.ref)).toEqual(["@2"]);
+    expect(findNodes(tree.roots, { testId: "back" })).toEqual([]);
   });
 });
 

@@ -1,0 +1,121 @@
+import { setImmediate } from "node:timers/promises";
+import {
+  type EvalResult,
+  type InputParams,
+  type InputResult,
+  stringifyJson,
+} from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
+import { type ScriptOptions, scriptArgs, scriptOptions } from "../argv.ts";
+import { scriptEvalArgs } from "../commands/eval.ts";
+import {
+  beforeSendFailure,
+  type CommandResult,
+  CommandSession,
+  type RemotePath,
+  toProtocolError,
+} from "../execute.ts";
+import { type Progress, type ScriptRequest, sendToRunner } from "./runner.ts";
+
+type Action = InputParams["action"];
+type GestureResult = Extract<InputResult, { point: unknown }>;
+type InputData<A extends Action> = A extends "key"
+  ? Extract<InputResult, { key: string }>
+  : A extends "swipe" | "drag"
+    ? GestureResult & Required<Pick<GestureResult, "end">>
+    : GestureResult & { end?: never };
+type CommandData<P extends RemotePath> = P extends Action
+  ? InputData<P>
+  : Extract<CommandResult, { path: P }>["data"];
+
+function evalReceipt({ thread, target }: EvalResult) {
+  return target === undefined ? { thread } : { thread, target };
+}
+
+function inputReceipt({ ui, ...receipt }: InputResult) {
+  if (!ui) return receipt;
+  if (ui.kind === "unavailable") return { ...receipt, ui };
+  return { ...receipt, ui: { kind: ui.kind, snapshotId: ui.snapshotId } };
+}
+
+export class Execution {
+  private readonly pending = new Set<Promise<void>>();
+  private readonly session: CommandSession;
+  private readonly defaults: ScriptRequest["defaults"];
+  private nextIndex = 0;
+
+  constructor({ connection, defaults }: ScriptRequest) {
+    this.session = new CommandSession(connection);
+    this.defaults = defaults;
+  }
+
+  async call<P extends RemotePath>(path: P, operands: readonly string[], options: ScriptOptions) {
+    this.session.assertOpen(path);
+    const startedAt = Date.now();
+    const index = this.nextIndex++;
+    const report = (record: Progress["record"]) => sendToRunner({ index, record });
+    report({ command: path, status: "pending" });
+    const site = new Error();
+    const done = Promise.withResolvers<void>();
+    this.pending.add(done.promise);
+    try {
+      const args = this.parse(path, operands, options);
+      const result = await this.session.execute(args, startedAt, (data) =>
+        report({ command: path, status: "pending", data }),
+      );
+      report({
+        command: path,
+        status: "succeeded",
+        ...(result.path === "eval" && { data: evalReceipt(result.data) }),
+        ...(result.params && { data: inputReceipt(result.data) }),
+        ...((result.path === "lock" || result.path === "unlock") && { data: result.data }),
+      });
+      return result.data as CommandData<P>;
+    } catch (cause) {
+      // A failed handshake or disconnect can reject several calls with the same error.
+      const { code, message, data } = toProtocolError(cause);
+      const Failure = cause instanceof RpcRemoteError ? RpcRemoteError : RpcProtocolError;
+      // Error data is JSON and can be deeper than structuredClone supports.
+      const details: typeof data = data && JSON.parse(stringifyJson(data, false));
+      const error = new Failure(code, message, details, { cause });
+      if (site.stack)
+        error.stack = site.stack.replace(/^Error/, () => `${error.name}: ${error.message}`);
+      report({
+        command: path,
+        status: "failed",
+        code: error.code,
+        ...(error.data && { data: error.data }),
+      });
+      throw error;
+    } finally {
+      this.pending.delete(done.promise);
+      done.resolve();
+    }
+  }
+
+  private parse(path: RemotePath, operands: readonly string[], options: ScriptOptions) {
+    try {
+      const flags = scriptOptions(path, options);
+      const args =
+        path === "eval"
+          ? scriptEvalArgs(flags, this.defaults)
+          : scriptArgs(path, operands, flags, this.defaults);
+      if (args.path !== path) throw new Error("Unexpected command path");
+      return args;
+    } catch (cause) {
+      throw beforeSendFailure(path, cause);
+    }
+  }
+
+  async drain() {
+    do {
+      await Promise.all(this.pending);
+      // Allow promise continuations and Node's unhandledRejection event to run.
+      await setImmediate();
+    } while (this.pending.size);
+  }
+
+  close() {
+    this.session.close();
+  }
+}

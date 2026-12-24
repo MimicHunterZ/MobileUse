@@ -1,5 +1,5 @@
 import type { EvalResult } from "@mimichunterz/mobileuse-protocol";
-import { targetOptions } from "./options.ts";
+import { fileOption, targetOptions } from "./options.ts";
 import { nodeRef } from "./targets.ts";
 import { type CommandSpec, choice, type Option } from "./types.ts";
 
@@ -7,13 +7,6 @@ export type EvalProtocol = Pick<
   typeof import("@mimichunterz/mobileuse-protocol"),
   "EvalRuntimes" | "EvalThreads"
 >;
-
-const file = {
-  name: "file",
-  kind: "value",
-  value: { syntax: "path", description: "开发机上的 UTF-8 文件路径" },
-  description: "从文件读取代码",
-} as const satisfies Option;
 
 function evalOptions(protocol: EvalProtocol) {
   return {
@@ -38,7 +31,7 @@ export function evalCommand(protocol: EvalProtocol) {
     summary: "在已连接的应用中执行 Kotlin、Swift 或 Dart，检查或修改运行中的对象。",
     options: [
       ...targetOptions,
-      file,
+      fileOption,
       runtime,
       {
         name: "library",
@@ -59,7 +52,7 @@ export function evalCommand(protocol: EvalProtocol) {
           {
             syntax: "code",
             optional: true,
-            alternative: file,
+            alternative: fileOption,
             description: "作为一个参数传入的内联代码",
           },
         ],

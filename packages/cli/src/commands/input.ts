@@ -8,7 +8,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, snapshotTarget } from "../argv.ts";
-import { type CallDaemon, receiptTimeoutMs } from "../call-daemon.ts";
+import { type CallDaemon, RequestWrite, receiptTimeoutMs } from "../call-daemon.ts";
 
 import { commands } from "../definitions/runtime.ts";
 
@@ -101,23 +101,34 @@ export function inputNotSentFailure(error: RpcProtocolError): RpcProtocolError {
 }
 
 export class InputRequest {
-  private written = false;
+  private readonly write = new RequestWrite();
+  private readonly unknown = { delivery: "unknown", release: "unknown" } satisfies InputErrorData;
 
-  async send(callDaemon: CallDaemon, input: InputParams) {
+  async send(
+    callDaemon: CallDaemon,
+    input: InputParams,
+    onSent?: (receipt: InputErrorData) => void,
+  ) {
     const remaining = input.deadlineMs - Date.now();
     if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
-    return callDaemon(DaemonMethod.INPUT, input, receiptTimeoutMs(remaining), () => {
-      this.written = true;
-    });
+    return callDaemon(
+      DaemonMethod.INPUT,
+      input,
+      receiptTimeoutMs(remaining),
+      this.write.track(this.unknown, onSent),
+    );
   }
 
   failure(error: RpcProtocolError, action: InputParams["action"]): RpcProtocolError {
-    if (!this.written) return inputNotSentFailure(error);
-    const unknown = { delivery: "unknown", release: "unknown" } satisfies InputErrorData;
+    if (!this.write.written) return inputNotSentFailure(error);
     if (!(error instanceof RpcRemoteError)) {
-      return new RpcProtocolError(error.code, error.message, unknown);
+      return new RpcProtocolError(error.code, error.message, this.unknown);
     }
     if (matchesInputError(action, error.data)) return error;
-    return new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid mused input error receipt", unknown);
+    return new RpcProtocolError(
+      "PROTOCOL_MISMATCH",
+      "Invalid mused input error receipt",
+      this.unknown,
+    );
   }
 }

@@ -65,10 +65,11 @@ function tryAcquireStartLock(lockPath: string): number | null {
   }
 }
 
-async function waitForSocket(socketPath: string, timeoutMs: number): Promise<Socket> {
-  const deadline = Date.now() + timeoutMs;
+async function waitForSocket(socketPath: string, assertOpen: () => void): Promise<Socket> {
+  const deadline = Date.now() + START_WAIT_TIMEOUT_MS;
   let lastError: unknown;
   while (Date.now() < deadline) {
+    assertOpen();
     try {
       return await connectUnixSocket(socketPath);
     } catch (err) {
@@ -82,10 +83,11 @@ async function waitForSocket(socketPath: string, timeoutMs: number): Promise<Soc
   );
 }
 
-async function handshake(socket: Socket): Promise<DaemonClient> {
+async function handshake(socket: Socket, assertOpen?: () => void): Promise<DaemonClient> {
   const rpc = new RpcConnection(socket);
   const call = bindDaemon(rpc);
   try {
+    assertOpen?.();
     await call(DaemonMethod.CLI_HELLO, { protocol: PROTOCOL_VERSION }, 3000);
   } catch (err) {
     rpc.close();
@@ -106,7 +108,8 @@ export async function connectExistingDaemon(paths?: MusePaths): Promise<DaemonCl
 }
 
 export async function connectOrStartDaemon(
-  options: { paths?: MusePaths; daemonBinPath?: string } = {},
+  options: { paths?: MusePaths; daemonBinPath?: string },
+  assertOpen: () => void,
 ): Promise<DaemonClient> {
   const paths = options.paths ?? resolveMusePaths();
   let socket: Socket;
@@ -114,6 +117,7 @@ export async function connectOrStartDaemon(
   try {
     socket = await connectUnixSocket(paths.socketPath);
   } catch {
+    assertOpen();
     ensureMuseHome(paths);
     const lockFd = tryAcquireStartLock(paths.startLockPath);
     if (lockFd !== null) {
@@ -122,6 +126,7 @@ export async function connectOrStartDaemon(
         try {
           socket = await connectUnixSocket(paths.socketPath);
         } catch {
+          assertOpen();
           const binPath = options.daemonBinPath ?? resolveDaemonBinPath();
           const child = spawn(process.execPath, [binPath], {
             detached: true,
@@ -132,7 +137,7 @@ export async function connectOrStartDaemon(
             },
           });
           child.unref();
-          socket = await waitForSocket(paths.socketPath, START_WAIT_TIMEOUT_MS);
+          socket = await waitForSocket(paths.socketPath, assertOpen);
         }
       } finally {
         try {
@@ -147,9 +152,9 @@ export async function connectOrStartDaemon(
         }
       }
     } else {
-      socket = await waitForSocket(paths.socketPath, START_WAIT_TIMEOUT_MS);
+      socket = await waitForSocket(paths.socketPath, assertOpen);
     }
   }
 
-  return handshake(socket);
+  return handshake(socket, assertOpen);
 }

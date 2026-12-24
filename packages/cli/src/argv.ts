@@ -1,6 +1,7 @@
+import { isProxy } from "node:util/types";
 import { parseDurationMs } from "@mimichunterz/mobileuse-mused/client";
 import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { prettyOption, queryOptions, timeoutOption } from "./definitions/options.ts";
+import { prettyOption, queryOptions, targetOptions, timeoutOption } from "./definitions/options.ts";
 import { commands } from "./definitions/runtime.ts";
 import { commandOptions, type Usage, type ValueType } from "./definitions/types.ts";
 
@@ -177,7 +178,7 @@ function matchUsage(
         continue;
       }
       const raw = operands[index++];
-      if (raw === undefined) break;
+      if (typeof raw !== "string") break;
       const value = parseValue(arg, raw);
       if (value === undefined) break;
       parsed.push(value);
@@ -239,4 +240,77 @@ export function snapshotTarget({
     ...(device !== undefined ? { device } : {}),
     ...(app !== undefined ? { app } : {}),
   };
+}
+
+export type ScriptOptions = readonly (Record<string, unknown> | undefined)[];
+
+export function scriptOptions(path: Path, parameters: ScriptOptions) {
+  if (parameters.length > 1)
+    throw new RpcProtocolError("INVALID_ARGS", `Unexpected argument for ${path}`);
+  const [options = {}] = parameters;
+  if (typeof options !== "object" || options === null || isProxy(options) || Array.isArray(options))
+    throw new RpcProtocolError("INVALID_ARGS", `Expected ${path} options object`);
+  const prototype = Object.getPrototypeOf(options);
+  if ((prototype !== Object.prototype && prototype !== null) || "then" in options)
+    throw new RpcProtocolError("INVALID_ARGS", `Expected plain ${path} options object`);
+  // Copy own options once so eval's object rest also includes non-enumerable targets.
+  return Object.fromEntries(
+    Object.getOwnPropertyNames(options).map((name) => [name, options[name]]),
+  );
+}
+
+export function scriptArgs(
+  path: Path,
+  operands: readonly string[],
+  options: Record<string, unknown>,
+  scope: CommandArgs<"run">["values"] | "local",
+) {
+  const defaults = scope === "local" ? undefined : scope;
+  const values: ParsedFlags["values"] = defaults ? { timeout: defaults.timeout } : {};
+  const booleans = new Set<BoolFlagName>();
+  const positionals = [path, ...operands];
+  if (path === "tree" || commands[path].output.format === "input") values.format = "json";
+  if (path === "tree") booleans.add("full");
+  for (const [name, value] of Object.entries(options)) {
+    if (value === undefined && !(path === "tree" && name === "ref")) continue;
+    if (scope === "local" && targetOptions.some((option) => option.name === name))
+      throw new RpcProtocolError("INVALID_ARGS", `Unexpected local search option ${name}`);
+    if (path === "tree" && (name === "depth" || name === "full" || name === "pretty"))
+      throw new RpcProtocolError("INVALID_ARGS", `Unexpected tree option ${name}`);
+    if (name === "format" && values.format)
+      throw new RpcProtocolError("INVALID_ARGS", "Unexpected format option");
+    if (
+      ((path === "find" && name === "text") || (path === "tree" && name === "ref")) &&
+      typeof value === "string"
+    ) {
+      positionals.push(value);
+      continue;
+    }
+    const option = shapes.get(path)?.options.find((item) => {
+      if (path === "find" && item.name === "class") return name === "className";
+      if (path === "find" && item.name === "id") return name === "testId";
+      return item.name === name;
+    });
+    if (option?.kind === "value" && typeof value === "string") {
+      values[option.name] = value;
+    } else if (
+      option?.kind === "value" &&
+      typeof value === "number" &&
+      ("unit" in option.value || option.name === "distance")
+    ) {
+      values[option.name] = String(value);
+    } else if (option?.kind === "flag" && typeof value === "boolean") {
+      if (value) booleans.add(option.name);
+    } else {
+      throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option ${name}`);
+    }
+  }
+  return commandArgs(
+    { path, flags: { values, booleans }, positionals },
+    {
+      MUSE_DEVICE: defaults?.device,
+      MUSE_APP: defaults?.app,
+      MUSE_LOCK: defaults?.lock,
+    },
+  );
 }

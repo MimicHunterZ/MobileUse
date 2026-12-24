@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { assert, expect, it } from "vitest";
+import { deleteAndSubmit } from "../input.ts";
 import {
   APP_ID,
   adb,
@@ -69,6 +70,23 @@ it("dismisses the foreground dialog with BACK", async () => {
   });
   await expect.poll(texts).not.toContain("确认操作");
   expect(texts()).toContain("alice");
+});
+
+it("refreshes script queries after an ordinary CLI tap without changing the saved snapshot", async () => {
+  await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
+  const counter = () =>
+    museJson("run", 'return await muse.find({ testId: "state-counter-current-value" })').body.data;
+  const first = counter();
+  expect(first.matches).toMatchObject([{ text: "当前值：0" }]);
+  const saved = readFileSync(first.snapshotPath, "utf8");
+  const increment = museJson("find", "--id", "state-counter-increment").body.data.matches;
+  expect(increment).toHaveLength(1);
+  expect(museJson("tap", increment[0].ref).body.data.delivery).toBe("sent");
+  await expect.poll(counter).toMatchObject({
+    snapshotId: expect.not.stringMatching(new RegExp(`^${first.snapshotId}$`)),
+    matches: [{ ref: first.matches[0].ref, text: "当前值：1" }],
+  });
+  expect(readFileSync(first.snapshotPath, "utf8")).toBe(saved);
 });
 
 it("delivers tap and doubletap and reads live counter updates through the same reference", async () => {
@@ -357,4 +375,18 @@ it("follows the moved button and refuses to retarget a same-label replacement", 
   await launch([], ".debug.ReferenceTapActivity");
   reject(next, "STALE_REF");
   expect(flatten(fullSnapshot().tree).map((node) => node.text)).toContain("Calls");
+});
+
+it("runs a script that deletes one character before submitting the focused field", async () => {
+  await launch(["--es", "scene", "keys"], ".debug.TapAreaActivity");
+  expect(flatten(fullSnapshot().tree)).toContainEqual(
+    expect.objectContaining({ text: "Draft", state: expect.objectContaining({ focused: true }) }),
+  );
+  expect(museJson("run", deleteAndSubmit, "--app", APP_ID).body.data).toEqual([
+    { key: "DELETE", delivery: "sent", via: "adb", ui: "diff" },
+    { key: "ENTER", delivery: "sent", via: "adb", ui: "diff" },
+  ]);
+  await expect
+    .poll(() => flatten(fullSnapshot().tree).map((n) => n.text))
+    .toEqual(expect.arrayContaining(["Draf", "Calls submit:Draf"]));
 });

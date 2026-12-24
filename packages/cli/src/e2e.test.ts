@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { type AddressInfo, createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   type DeviceDiscoveryBackend,
   MusedServer,
@@ -95,37 +96,40 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   let captures = 0;
   let snapshot: UiGetTreeResult;
   let tmpHome: string;
-  let fakeSdkServer: Server;
-  let fakeSdkPort: number;
+  let publishDevices: (...ids: string[]) => void;
+  let beforeReply: ((rpc: RpcConnection, method: string) => Promise<void>) | undefined;
+  const sdkServers = new Map<number, Server>();
   let daemon: MusedServer;
   let stopped: Promise<void>;
   const sdkConnections: RpcConnection[] = [];
 
-  beforeEach(async () => {
-    captures = 0;
-    snapshot = SAMPLE_TREE;
-    tmpHome = mkdtempSync(join(tmpdir(), "muse-e2e-"));
-
-    // Start a fake SDK TCP server speaking the exact MobileUse wire protocol
-    fakeSdkServer = createServer((socket) => {
+  async function startSdk(pid: number) {
+    const server = createServer((socket) => {
       const rpc = new RpcConnection(socket);
       sdkConnections.push(rpc);
 
       rpc.onRequest(async (req) => {
+        await beforeReply?.(rpc, req.method);
         if (req.method === SdkMethod.UI_GET_TREE) {
           expect(req.params).toMatchObject({ includeHidden: true });
           captures++;
           return snapshot as unknown as JsonValue;
         }
-        if (req.method === SdkMethod.UI_LOCATE)
+        if (req.method === SdkMethod.UI_LOCATE) {
+          if (
+            protocol.checkSchema(protocol.UiLocateParamsSchema, req.params) &&
+            req.params.localId === 6
+          )
+            return { kind: "xml", resolution: "live", resource: "layout/login" };
           return { kind: "unavailable", reason: "No source metadata" };
+        }
         throw new RpcProtocolError("UNSUPPORTED", `Unsupported method ${req.method}`);
       });
 
       rpc.sendEvent(SdkMethod.SESSION_HELLO, {
         protocol: PROTOCOL_VERSION,
         sdk: { version: "0.1.0", platform: "android" },
-        app: { id: "com.example.demo", name: "Demo", version: "1.0.0", pid: 4242 },
+        app: { id: "com.example.demo", name: "Demo", version: "1.0.0", pid },
         device: { osVersion: "15", model: "Pixel 8", simulatorUdid: null },
         screen: SAMPLE_TREE.screen,
         foreground: true,
@@ -134,35 +138,47 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     });
 
     await new Promise<void>((resolve) => {
-      fakeSdkServer.listen(0, "127.0.0.1", () => {
-        fakeSdkPort = (fakeSdkServer.address() as AddressInfo).port;
-        resolve();
-      });
+      server.listen(0, "127.0.0.1", resolve);
     });
+    sdkServers.set(pid, server);
+  }
 
+  beforeEach(async () => {
+    captures = 0;
+    snapshot = SAMPLE_TREE;
+    tmpHome = mkdtempSync(join(tmpdir(), "muse-e2e-"));
+
+    beforeReply = undefined;
+    await startSdk(4242);
     const fakeBackend: DeviceDiscoveryBackend = {
       watchDevices(onDevices) {
-        queueMicrotask(() =>
-          onDevices([
-            {
-              id: "emulator-5554",
+        publishDevices = (...ids) =>
+          onDevices(
+            ids.map((id, i) => ({
+              id,
               platform: "android",
-              transportId: "1",
+              transportId: String(i + 1),
               model: "Pixel 8",
               osVersion: "15",
               state: "online",
-            },
-          ]),
-        );
+            })),
+          );
+        queueMicrotask(() => publishDevices("emulator-5554"));
         return { close() {} };
       },
       async listAppSockets(deviceId) {
-        return [{ deviceId, socketName: "mobileuse_4242", pid: 4242 }];
+        return Array.from(sdkServers.keys(), (pid) => ({
+          deviceId,
+          socketName: `mobileuse_${pid}`,
+          pid,
+        }));
       },
-      async openForward() {
+      async openForward(_, socketName) {
+        const server = sdkServers.get(Number(socketName.slice("mobileuse_".length)));
+        assert(server);
         return {
           host: "127.0.0.1",
-          port: fakeSdkPort,
+          port: (server.address() as AddressInfo).port,
           async close() {},
         };
       },
@@ -181,7 +197,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       c.close();
     }
     await daemon.stop();
-    await new Promise<void>((resolve) => fakeSdkServer.close(() => resolve()));
+    for (const server of sdkServers.values())
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    sdkServers.clear();
     rmSync(tmpHome, { recursive: true, force: true });
   });
 
@@ -451,6 +469,290 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(await matches("alice", "--class", "TextView")).toEqual([]);
   });
 
+  describe("script snapshot", () => {
+    it("searches folded, hidden and offscreen nodes synchronously in a single capture", async () => {
+      snapshot = structuredClone(SAMPLE_TREE);
+      const children = snapshot.roots[0]?.children?.[0]?.children;
+      const field = children?.[0];
+      const label = children?.[1]?.children?.[0];
+      assert(field && label);
+      field.visibility = { kind: "hidden" };
+      field.value = "Login account";
+      label.visibility = { kind: "offscreen", direction: "below" };
+      label.label = "Login button";
+      const script = `
+        const { lockId: lock } = await muse.lock()
+        const s = await muse.tree({ lock })
+        const folded = s.find({ className: "FrameLayout" })
+        const hidden = s.find({ className: "android.widget.EditText", testId: "input_user", text: "用户名", exact: true })
+        const both = s.find({ text: "LOGIN" })
+        return { s, folded, hidden, both }
+      `;
+      const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+      expect(result.exitCode, result.stdout).toBe(0);
+      const { s, folded, hidden, both } = JSON.parse(result.stdout).data;
+      expect(s.snapshotId).toBe("snap_01");
+      checkSnapshot(s, ["tree", "--full", "--format", "json"]);
+      expect(folded).toMatchObject([{ ref: "@2", parent: "@1" }]);
+      expect(hidden).toMatchObject([
+        { ref: "@3", parent: "@2", text: "alice", visibility: "hidden" },
+      ]);
+      expect(both).toMatchObject([
+        hidden[0],
+        { ref: "@5", parent: "@4", visibility: "offscreen(below)" },
+      ]);
+      expect(captures).toBe(1);
+    });
+
+    it("resolves CLI references in the same session and scopes searches to the requested subtree", async () => {
+      const paths = daemon.paths;
+      const lease = await runCli(["lock"], { paths, env: {} });
+      const env = { MUSE_LOCK: JSON.parse(lease.stdout).data.lockId };
+      const group = await runCli(["find", "--class", "LinearLayout"], { paths, env });
+      const [{ ref }] = JSON.parse(group.stdout).data.matches;
+      const script = `
+        const s = await muse.tree({ref:"${ref}"})
+        const missing = await muse.tree({ref:"@999"}).catch(e => e.code)
+        return { s, missing, text: s.find({text:"登录"}), outside: s.find({testId:"input_user"}) }
+      `;
+      const result = await runCli(["run", script], { paths, env });
+      expect(result.exitCode, result.stdout).toBe(0);
+      const { s, missing, text, outside } = JSON.parse(result.stdout).data;
+      checkSnapshot(s, ["tree", ref, "--full", "--format", "json"]);
+      expect(missing).toBe("NOT_FOUND");
+      expect(outside).toEqual([]);
+      expect(text).toMatchObject([{ ref: "@5", parent: ref }]);
+      const located = await runCli(["locate", text[0].ref], { paths, env });
+      expect(JSON.parse(located.stdout).data.location).toMatchObject({
+        kind: "xml",
+        resource: "layout/login",
+      });
+      expect(captures).toBe(2);
+    });
+
+    it("rejects partial display options and invalid local filters without another capture", async () => {
+      const script = `
+        const { lockId: lock } = await muse.lock()
+        const s = await muse.tree({ lock })
+        for (const options of [{ depth: "1" }, { full: false }, { format: "yaml" }, { ref: "3" }]) {
+          const code = await muse.tree({ ...options, lock }).catch(e => e.code)
+          if (code !== "INVALID_ARGS") return options
+        }
+        for (const query of [{}, { text: "" }, { exact: 1 }, { lock, text: "alice" }]) {
+          try {
+            s.find(query)
+            return query
+          } catch (e) {
+            if (e.code !== "INVALID_ARGS") throw e
+          }
+        }
+        try {
+          return s.find({ text: "alice" }, { lock })
+        } catch (e) {
+          if (e.code !== "INVALID_ARGS") throw e
+        }
+        return s.find({ text: "Alice", exact: true })
+      `;
+      const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+      expect(result.exitCode, result.stdout).toBe(0);
+      expect(JSON.parse(result.stdout).data).toEqual([]);
+      expect(captures).toBe(1);
+    });
+  });
+
+  describe("script queries", () => {
+    it("searches a fresh full snapshot on every call with the CLI filters", async () => {
+      snapshot = structuredClone(SAMPLE_TREE);
+      const field = snapshot.roots[0]?.children?.[0]?.children?.[0];
+      assert(field);
+      field.visibility = { kind: "hidden" };
+      const script = `
+        const { lockId: lock } = await muse.lock()
+        const criteria = { lock, className: "EditText", testId: "input_user", exact: true }
+        const user = await muse.find({ ...criteria, text: "用户名" })
+        const missing = await muse.find({ ...criteria, text: "Alice" })
+        return { user, missing }
+      `;
+      const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+      expect(result.exitCode, result.stdout).toBe(0);
+      const { user, missing } = JSON.parse(result.stdout).data;
+      expect(user).toMatchObject({
+        snapshotId: "snap_01",
+        matches: [{ ref: "@3", parent: "@2", visibility: "hidden", text: "alice" }],
+      });
+      expect(missing).toMatchObject({ snapshotId: "snap_02", matches: [] });
+      checkSnapshot(user, [
+        "find",
+        "用户名",
+        "--class",
+        "EditText",
+        "--id",
+        "input_user",
+        "--exact",
+      ]);
+      expect(captures).toBe(2);
+    });
+
+    it("rejects invalid and conflicting search filters before capture", async () => {
+      const script = `
+        const { lockId: lock } = await muse.lock()
+        const codes = []
+        for (const criteria of [
+          { exact: true }, { text: "" }, { className: "" }, { testId: "" },
+          { text: 1 }, { className: "EditText", exact: "true" },
+          { testId: "other", id: "input_user" }, { className: "TextView", class: "EditText" }
+        ]) {
+          try {
+            await muse.find({ ...criteria, lock })
+          } catch (error) {
+            codes.push(error.code)
+          }
+        }
+        return codes
+      `;
+      const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+      expect(JSON.parse(result.stdout).data).toEqual(Array(8).fill("INVALID_ARGS"));
+      expect(captures).toBe(0);
+    });
+
+    it("locates the original match and reports unavailable evidence without a new capture", async () => {
+      const script = `
+        const { lockId: lock } = await muse.lock()
+        const { matches: [label] } = await muse.find({ text: "登录", lock })
+        const { matches: [user] } = await muse.find({ testId: "input_user", lock })
+        return [
+          await muse.locate(label.ref, { lock }),
+          await muse.locate(user.ref, { lock })
+        ]
+      `;
+      const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+      expect(result.exitCode, result.stdout).toBe(0);
+      expect(JSON.parse(result.stdout).data).toEqual([
+        { ref: "@5", location: { kind: "xml", resolution: "live", resource: "layout/login" } },
+        { ref: "@3", location: { kind: "unavailable", reason: "No source metadata" } },
+      ]);
+      expect(captures).toBe(2);
+    });
+
+    it("requires locate to receive one reference string", async () => {
+      const script = `
+        const { lockId: lock } = await muse.lock()
+        const { matches: [{ ref }] } = await muse.find({ text: "登录", lock })
+        for (const invalid of [null, [ref], "@0", "@9007199254740992"]) {
+          try {
+            await muse.locate(invalid, { lock })
+            throw new Error("Unexpected success")
+          } catch (error) {
+            if (error.code !== "INVALID_ARGS") throw error
+          }
+        }
+        return ref
+      `;
+      const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+      expect(result.exitCode, result.stdout).toBe(0);
+    });
+
+    it("honours target precedence and can recover from conflicts and stale process refs", async () => {
+      await startSdk(4243);
+      const paths = daemon.paths;
+      const lock = await runCli(["lock"], { paths, env: {} });
+      const lockId = JSON.parse(lock.stdout).data.lockId;
+      const env = { MUSE_DEVICE: "other", MUSE_APP: "other", MUSE_LOCK: "other" };
+      const script = `
+        const target = { device: "emulator-5554", app: "com.example.demo:4242", lock: "${lockId}" }
+        const { matches: [{ ref }] } = await muse.find({ ...target, text: "登录" })
+        const conflict = await muse.find({ text: "登录", lock: target.lock }).catch(e => e.code)
+        const ambiguous = await muse.find({ ...target, app: "com.example.demo", text: "登录" }).catch(e => e.code)
+        const stale = await muse.locate(ref, { ...target, app: "com.example.demo:4243" })
+          .catch(e => [e.code, e.data.ref])
+        const located = await muse.locate(ref, target)
+        return { conflict, ambiguous, stale, located }
+      `;
+      const result = await runCli(["run", "-d", "wrong", "-a", "wrong", "-l", "wrong", script], {
+        paths,
+        env,
+      });
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        ok: true,
+        data: {
+          conflict: "INVALID_ARGS",
+          ambiguous: "AMBIGUOUS",
+          stale: ["STALE_REF", "@5"],
+          located: { ref: "@5", location: { kind: "xml" } },
+        },
+      });
+      const inherited = await runCli(
+        [
+          "run",
+          "-d",
+          "emulator-5554",
+          "-a",
+          "com.example.demo:4242",
+          "-l",
+          lockId,
+          'return await muse.find({ text: "登录" })',
+        ],
+        { paths, env },
+      );
+      expect(JSON.parse(inherited.stdout).data).toMatchObject({
+        snapshotId: "snap_02",
+        matches: [{ ref: "@5" }],
+      });
+    });
+
+    it("serializes find and locate on one device while another lock can query concurrently", async () => {
+      publishDevices("emulator-5554", "emulator-5556");
+      const options = { paths: daemon.paths, env: {} };
+      const locked = await runCli(["lock", "-d", "emulator-5554"], options);
+      const lock = JSON.parse(locked.stdout).data.lockId;
+      const found = await runCli(["find", "-l", lock, "登录"], options);
+      const [{ ref }] = JSON.parse(found.stdout).data.matches;
+      const first = sdkConnections[0];
+      const events: string[] = [];
+      const both = Promise.withResolvers<void>();
+      beforeReply = async (rpc, method) => {
+        const device = rpc === first ? "first" : "second";
+        if (method === SdkMethod.UI_LOCATE) {
+          events.push(`${device} locate`);
+          return;
+        }
+        events.push(`${device} start`);
+        if (events.includes("first start") && events.includes("second start")) both.resolve();
+        await both.promise;
+        events.push(`${device} end`);
+      };
+      const script = `
+        const { lockId: second } = await muse.lock({ device: "emulator-5556" })
+        return await Promise.all([
+          muse.find({ lock: "${lock}", text: "登录" }),
+          muse.locate("${ref}", { lock: "${lock}" }),
+          muse.find({ lock: second, text: "登录" })
+        ])
+      `;
+      const result = await runCli(["run", "--timeout", "2s", script], options);
+      expect(result.exitCode, result.stdout).toBe(0);
+      expect(events.slice(0, 2).sort()).toEqual(["first start", "second start"]);
+      expect(events.slice(2, 4).sort()).toEqual(["first end", "second end"]);
+      expect(events[4]).toBe("first locate");
+    });
+
+    it("starts a new timeout for each query even when their total exceeds --timeout", async () => {
+      beforeReply = () => delay(400);
+      const script = `
+        const { lockId: lock } = await muse.lock()
+        const { matches: [{ ref }] } = await muse.find({ lock, text: "登录" })
+        await muse.locate(ref, { lock })
+        return (await muse.find({ lock, text: "登录" })).snapshotId
+      `;
+      const result = await runCli(["run", "--timeout", "1s", script], {
+        paths: daemon.paths,
+        env: {},
+      });
+      expect(result.exitCode, result.stdout).toBe(0);
+      expect(JSON.parse(result.stdout)).toMatchObject({ data: "snap_02" });
+    });
+  });
+
   it("locates the original reference without publishing another snapshot", async () => {
     const paths = resolveMusePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });
@@ -534,6 +836,193 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(() =>
       checkSnapshot({ ...limited, tree: [{ ...group, children: [sibling] }] }, ["tree", "@4"]),
     ).toThrow("Unknown node");
+  });
+
+  it("discovers devices and apps and releases a script lock in finally", async () => {
+    const paths = daemon.paths;
+    const script = `
+      const { devices } = await muse.devices()
+      const { lockId } = await muse.lock({ device: devices[0].id, ttl: "1h", note: "test" })
+      try {
+        const { apps } = await muse.apps({ device: devices[0].id })
+        const { locks } = await muse.locks()
+        return { app: apps[0].appId, lease: locks.find(item => item.lockId === lockId) }
+      } finally {
+        await muse.unlock({ lock: lockId })
+      }
+    `;
+    const result = await runCli(["run", script], { paths, env: {} });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: true,
+      data: { app: "com.example.demo", lease: { deviceId: "emulator-5554", note: "test" } },
+    });
+    const after = await runCli(["locks"], { paths, env: {} });
+    expect(JSON.parse(after.stdout).data.locks).toEqual([]);
+  });
+
+  it("applies script, run and environment targets per command and keeps caught error data", async () => {
+    const paths = daemon.paths;
+    const env = { MUSE_DEVICE: "env", MUSE_LOCK: "old", MUSE_APP: "other" };
+    const script = `
+      const {lockId} = await muse.lock({ device: "emulator-5554", note: "held" })
+      const errors = []
+      try {
+        await muse.lock({ device: "emulator-5554" })
+      } catch (error) {
+        errors.push({ code: error.code, message: error.message, data: error.data })
+      }
+      try {
+        await muse.unlock({ lock: lockId })
+      } catch (error) {
+        errors.push({ code: error.code, message: error.message })
+      }
+      const result = await muse.unlock({ lock: lockId, device: "emulator-5554" })
+      return { errors, result }
+    `;
+    const result = await runCli(["run", "--device", "global", "--app", "missing", script], {
+      paths,
+      env,
+    });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: true,
+      data: {
+        errors: [
+          {
+            code: "DEVICE_BUSY",
+            message: expect.stringContaining("already locked"),
+            data: { note: "held" },
+          },
+          { code: "INVALID_ARGS", message: expect.stringContaining("--device global conflicts") },
+        ],
+        result: { released: true, deviceId: "emulator-5554" },
+      },
+    });
+    const lock = await runCli(["run", "return await muse.lock()"], {
+      paths,
+      env: { ...env, MUSE_DEVICE: "emulator-5554" },
+    });
+    const lockId = JSON.parse(lock.stdout).data.lockId;
+    const unlocked = await runCli(
+      ["run", "-d", "emulator-5554", "-l", lockId, "return await muse.unlock()"],
+      { paths, env },
+    );
+    expect(JSON.parse(unlocked.stdout)).toMatchObject({
+      ok: true,
+      data: { released: true, lockId },
+    });
+  });
+
+  it("waits for an unawaited script command before reporting success", async () => {
+    const options = { paths: daemon.paths, env: {} };
+    const result = await runCli(["run", 'muse.lock({note: "pending"}); return 7'], options);
+    expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, data: 7 });
+    const after = await runCli(["locks"], options);
+    expect(JSON.parse(after.stdout).data.locks).toMatchObject([{ note: "pending" }]);
+  });
+
+  it("reports an unhandled script rejection with its original location, code and progress", async () => {
+    const script = 'await muse.lock({note: "first"})\nmuse.lock()\nreturn 9';
+    const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+    expect(result.exitCode).toBe(4);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      error: {
+        code: "DEVICE_BUSY",
+        data: {
+          source: "<inline>",
+          line: 2,
+          note: "first",
+          commands: [
+            {
+              command: "lock",
+              status: "succeeded",
+              data: { lockId: expect.stringMatching(/^lock_/) },
+            },
+            { command: "lock", status: "failed", code: "DEVICE_BUSY", data: { note: "first" } },
+          ],
+        },
+      },
+    });
+  });
+
+  it("retains completed and pending script commands across an abrupt worker exit", async () => {
+    const options = { paths: daemon.paths, env: {} };
+    const script = "await muse.lock(); muse.apps(); process.exit(1)";
+    const result = await runCli(["run", script], options);
+    const held = JSON.parse((await runCli(["locks"], options)).stdout).data.locks;
+    expect(held).toHaveLength(1);
+    expect(JSON.parse(result.stdout).error.data).toMatchObject({
+      exitCode: 1,
+      commands: [
+        { command: "lock", status: "succeeded", data: { lockId: held[0].lockId } },
+        { command: "apps", status: "pending" },
+      ],
+    });
+  });
+
+  it("reports a written tap as unknown when the worker exits before the reply", async () => {
+    const script = `
+      await muse.locks()
+      muse.input.tap("@1")
+      process.nextTick(() => process.exit(1))
+    `;
+    const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+    expect(JSON.parse(result.stdout).error.data).toMatchObject({
+      exitCode: 1,
+      commands: [
+        { command: "locks", status: "succeeded" },
+        {
+          command: "tap",
+          status: "pending",
+          data: { delivery: "unknown", release: "unknown" },
+        },
+      ],
+    });
+  });
+
+  it("waits for a script command started in a previous command's promise continuation", async () => {
+    const result = await runCli(
+      [
+        "run",
+        `
+      muse.devices().then(async () => {
+        await Promise.resolve()
+        await muse.unlock()
+      })
+      return true
+    `,
+      ],
+      { paths: daemon.paths, env: {} },
+    );
+    expect(result.exitCode).toBe(4);
+    expect(JSON.parse(result.stdout).error.data.commands).toEqual([
+      { command: "devices", status: "succeeded" },
+      { command: "unlock", status: "failed", code: "LOCK_REQUIRED" },
+    ]);
+  });
+
+  it("rejects invalid script lock options before a lock can be granted", async () => {
+    const result = await runCli(
+      [
+        "run",
+        `
+      const errors = []
+      for (const options of [false, null, [], {ttl: "0s"}, {device: 12}, {app: "other"}]) {
+        try {
+          await muse.lock(options)
+        } catch (error) {
+          errors.push(error.code)
+        }
+      }
+      return { errors, ...await muse.locks() }
+    `,
+      ],
+      { paths: daemon.paths, env: {} },
+    );
+    expect(JSON.parse(result.stdout).data).toEqual({
+      errors: Array(6).fill("INVALID_ARGS"),
+      locks: [],
+    });
   });
 
   it("scopes device locks independently of the application and overrides environment targets", async () => {
