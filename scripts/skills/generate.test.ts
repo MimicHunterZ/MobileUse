@@ -156,16 +156,40 @@ test("command changes require matching sources and only remove intact old pages"
 test("guides must resolve against the distributed pages and headings alone", cliTest, () => {
   const { run, fail, source, index } = workspace();
   const guide = join(source, "references/find.md");
-  appendFileSync(guide, "\n[heading](../SKILL.md#命令索引)\n");
+  appendFileSync(
+    guide,
+    `
+[heading](../SKILL.md#命令索引)
+<a href="../SKILL.md#命令索引">入口</a>
+
+\`<img src="example.png">\`
+
+<!-- <img src="draft.png"> -->
+`,
+  );
   run();
   const before = readFileSync(index, "utf8");
   appendFileSync(
     guide,
-    "\n[missing](#removed)\n\n[repo][external]\n\n[external]: ../../../../package.json\n",
+    `
+[missing](#removed)
+[heading](../SKILL.md#命令索引#missing)
+
+<a href="../../../../docs/cli.md">导航</a>
+
+<div><IMG SRC='outside&#46;png'></div>
+
+[repo][external]
+
+[external]: ../../../../package.json
+`,
   );
   for (const errors of [fail("--check"), fail()]) {
     expect(errors).toContain("references/find.md");
     expect(errors).toContain("#removed");
+    expect(errors).toContain("#命令索引#missing");
+    expect(errors).toContain("../../../../docs/cli.md");
+    expect(errors).toContain("outside.png");
     expect(errors).toContain("../../../../package.json");
   }
   expect(readFileSync(index, "utf8")).toBe(before);

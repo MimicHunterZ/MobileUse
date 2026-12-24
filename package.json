@@ -34,6 +34,7 @@
     "@mimichunterz/mobileuse-snapshot-test": "workspace:*",
     "@types/node": "^24.0.0",
     "marked": "^18.4.4",
+    "parse5": "^8.1.1",
     "rolldown": "1.4.0",
     "tsdown": "^0.23.9",
     "typescript": "^7.0.2",
