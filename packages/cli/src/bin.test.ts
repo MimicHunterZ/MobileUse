@@ -673,7 +673,26 @@ it("rejects unknown commands and invalid args before connecting or auto-starting
   await once(server, "listening");
   onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
-  for (const args of [["unknown-command"], ["locate"], ["find", ""], ["find", "--exact"]]) {
+  for (const args of [
+    ["unknown-command"],
+    ["locate"],
+    ["locate", "@0"],
+    ["locate", "@1", "@2"],
+    ["locate", "@1", "--id", "login"],
+    ["locate", "@1", "--full"],
+    ["find", ""],
+    ["find", "--exact"],
+    ["tree", "--depth", "2", "--depth", "5"],
+    ["tree", "-d", "A", "--device", "B"],
+    ["tree", "--full", "--full"],
+    ["tree", "--id", "login"],
+    ["tree", "@1", "@2"],
+    ["tree", "@0"],
+    ["tree", "--format", "xml"],
+    ["tree", "--depth", "0"],
+    ["tree", "--depth", "1.5"],
+    ["tree", "--depth", "9".repeat(310)],
+  ]) {
     const result = await runCli(args, { paths, env: {} });
     expect(result.exitCode).toBe(2);
     expect(JSON.parse(result.stdout).error.code).toBe("INVALID_ARGS");
@@ -704,6 +723,7 @@ it("validates option ownership, repetition and extra arguments before help or ve
   for (const [args, receipt] of [
     [["eval", "-d", "A", "-d", "B", "--help"], { execution: "not_started" }],
     [["tap", "-d", "A", "--device=B", "--help"], { delivery: "not_sent" }],
+    [["locate", "@1", "@2", "--help"], undefined],
     [["tree", "--id", "login", "--help"], undefined],
     [["find", "--exact", "--exact", "--version"], undefined],
     [["find", "one", "two", "--help"], undefined],
@@ -723,6 +743,7 @@ it("validates option ownership, repetition and extra arguments before help or ve
     [],
     ["--help"],
     ["key", "-h"],
+    ["locate", "--help"],
     ["tree", "--depth", "bad", "--help"],
     ["eval", "--file", "missing.kt", "--help"],
     ["find", "--exact", "--help"],

@@ -5,6 +5,6 @@ MobileUse 让 AI Agent 通过 `muse` 查询运行中 App 的 UI 快照，在 And
 [会话引用](docs/adr/0017-session-node-references.md)使用 [RPC 协议 v2](protocol/schema/common.ts#L3)。从 v1 升级时，先用原版 `muse daemon stop` 停止旧守护进程，再同步更新 `muse`、`mused` 和应用内 SDK，重新构建并启动 Debug 应用。可用 `muse --version` 查看工具包的 `data.protocol`。CLI 输出的 `meta.schema` 仍为 `muse.v1`。
 
 - [系统架构](docs/architecture.md) · [UI 快照](docs/architecture/ui-snapshot.md) · [Flutter 采集](docs/architecture/flutter.md)
-- [CLI](docs/cli.md) · [tree 命令](docs/commands/tree.md) · [iOS 接入与验收](sdk/ios/README.md) · [Flutter 接入与验收](sdk/flutter/README.md)
+- [CLI](docs/cli.md) · [tree 命令](.agents/skills/mobileuse/references/tree.md) · [iOS 接入与验收](sdk/ios/README.md) · [Flutter 接入与验收](sdk/flutter/README.md)
 - [UI 操作设计](docs/architecture/ui-input.md) · [会话引用与实时定位](docs/adr/0017-session-node-references.md) · [操作调研](docs/research/ui-input.md) · [Flutter 调研](docs/research/flutter.md) · [GitHub Issues](https://github.com/MimicHunterZ/MobileUse/issues)
 - [Demo、设备回归与离线报告](e2e/README.md)

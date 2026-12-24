@@ -12,8 +12,8 @@
 |---|---|---|
 | 查看环境 | [devices](../.agents/skills/mobileuse/references/devices.md)、[apps](../.agents/skills/mobileuse/references/apps.md)、[locks](../.agents/skills/mobileuse/references/locks.md) | 分别查看设备、应用进程和设备锁 |
 | 独占设备 | [lock](../.agents/skills/mobileuse/references/lock.md)、[unlock](../.agents/skills/mobileuse/references/unlock.md) | 申请或释放设备锁 |
-| 读取当前界面 | [tree](commands/tree.md)、[find](../.agents/skills/mobileuse/references/find.md) | 持锁并选定前台应用。每次查询都重新采集 |
-| 定位或调试 | [locate](commands/locate.md)、[eval](commands/eval.md) | 持锁并选定应用。定位要求前台，求值的前台和线程要求见[对象与线程](commands/eval.md#对象与线程) |
+| 读取当前界面 | [tree](../.agents/skills/mobileuse/references/tree.md)、[find](../.agents/skills/mobileuse/references/find.md) | 持锁并选定前台应用。每次查询都重新采集 |
+| 定位或调试 | [locate](../.agents/skills/mobileuse/references/locate.md)、[eval](commands/eval.md) | 持锁并选定应用。定位要求前台，求值的前台和线程要求见[对象与线程](commands/eval.md#对象与线程) |
 | 发送输入 | [tap](../.agents/skills/mobileuse/references/tap.md)、[doubletap](commands/doubletap.md)、[longpress](commands/longpress.md)、[swipe](../.agents/skills/mobileuse/references/swipe.md)、[drag](../.agents/skills/mobileuse/references/drag.md)、[key](commands/key.md) | 必须持锁。使用引用或限定应用时检查目标进程和前台状态 |
 | 管理守护进程 | [daemon status](../.agents/skills/mobileuse/references/daemon-status.md)、[daemon stop](../.agents/skills/mobileuse/references/daemon-stop.md) | 仅连接已有进程 |
 
@@ -30,7 +30,7 @@
 | 查询定位 | 在 `find` 中组合文本、类名和标识，选择结果里的引用 | `muse find 登录 --exact` |
 | 手势时长与双击间隔 | `--duration`、`--interval` 使用正整数毫秒，不带后缀 | `--duration 800`、`--interval 100` |
 
-节点生命周期、快照文件保留和 `tree` 输出格式详见 [tree 命令契约](commands/tree.md)；文本展示与字段来源见[节点文本与元数据](architecture/tree-compression.md#现有-yaml-和-json)和[字段来源](architecture/ui-snapshot.md#字段来源)。
+节点生命周期与快照文件保留见[实时节点查询](architecture/live-node-queries.md#1-引用文件与基线)。文本展示与字段来源见[节点文本与元数据](architecture/tree-compression.md#现有-yaml-和-json)和[字段来源](architecture/ui-snapshot.md#字段来源)。
 
 ## 4. 查询与输入
 
@@ -38,7 +38,7 @@
 
 ## 5. 输出与退出码
 
-`tree` 和 [UI 输入命令](../.agents/skills/mobileuse/SKILL.md#判断输入结果)成功时默认输出紧凑文本，指定 `--format json` 可读取 JSON 信封。其他命令成功及所有命令失败均返回 `{ok, command, data|error, meta}` JSON 信封。`muse tree --format yaml` 返回裸 YAML（示例与差异见 [tree 命令契约](commands/tree.md#4-输出格式)）。
+`tree` 和 [UI 输入命令](../.agents/skills/mobileuse/SKILL.md#判断输入结果)成功时默认输出紧凑文本，指定 `--format json` 可读取 JSON 信封。其他命令成功及所有命令失败均返回 `{ok, command, data|error, meta}` JSON 信封。`muse tree --format yaml` 返回裸 YAML。格式与示例见 [tree](../.agents/skills/mobileuse/references/tree.md#输出)。
 
 [JSON 信封与退出码](../.agents/skills/mobileuse/SKILL.md#输出与退出码)由 CLI 输出契约生成。搜索结果的字段、筛选条件和示例见 [find](../.agents/skills/mobileuse/references/find.md)。
 

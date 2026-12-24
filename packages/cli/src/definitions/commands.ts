@@ -1,9 +1,10 @@
-import type { FindMatch, FindResult } from "@mimichunterz/mobileuse-protocol";
+import type { FindMatch, FindResult, LocateResult } from "@mimichunterz/mobileuse-protocol";
 import { environmentCommands } from "./environment.ts";
 import { gestureCommands } from "./gestures.ts";
 import { type InputProtocol, inputConditions, inputFormatOption, pressFields } from "./input.ts";
 import { targetOptions } from "./options.ts";
-import { inputTarget } from "./targets.ts";
+import { inputTarget, nodeRef } from "./targets.ts";
+import { captureConditions, type TreeProtocol, treeCommand } from "./tree.ts";
 import type { CommandSpec } from "./types.ts";
 
 const queryCommands = {
@@ -38,7 +39,7 @@ const queryCommands = {
         options: [],
       },
     ],
-    conditions: ["持有设备锁，选定已连接的前台应用。应用需支持界面采集。"],
+    conditions: captureConditions,
     output: {
       format: "json",
       result: "find",
@@ -64,12 +65,30 @@ const queryCommands = {
       "--exact 只改变文本匹配方式，单独使用无法构成搜索条件。",
     ],
   },
+  locate: {
+    summary: "按引用查询控件的创建调用、资源声明或创建栈。",
+    options: targetOptions,
+    usages: [{ args: [nodeRef], options: [] }],
+    conditions: ["持有设备锁，选定已连接的前台应用。应用需支持源码定位。"],
+    constraints: [
+      "指定一个来自当前 SDK 会话的引用。查询时复核原目标，不发布新快照或更新差异基线。",
+    ],
+    output: {
+      format: "json",
+      result: "locate",
+      fields: {
+        ref: "本次查询的节点引用",
+        location: "按 kind 区分来源。缺少证据时返回 unavailable 和原因",
+      } satisfies Record<keyof LocateResult, string>,
+    },
+  },
 } as const satisfies Record<string, CommandSpec>;
 
-export function createCommands(protocol: InputProtocol) {
+export function createCommands(protocol: InputProtocol & TreeProtocol) {
   const inputOptions = [...targetOptions, inputFormatOption(protocol)] as const;
   return {
     ...environmentCommands,
+    tree: treeCommand(protocol),
     ...queryCommands,
     ...gestureCommands(protocol),
     tap: {

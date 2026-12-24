@@ -451,6 +451,28 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(await matches("alice", "--class", "TextView")).toEqual([]);
   });
 
+  it("locates the original reference without publishing another snapshot", async () => {
+    const paths = resolveMusePaths(tmpHome);
+    const lock = await runCli(["lock"], { paths, env: {} });
+    const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId, MUSE_APP: "other" };
+    const run = (...args: string[]) =>
+      runCli([...args, "-a", "com.example.demo:4242"], { paths, env });
+    const found = await run("find", "--id", "input_user");
+    const [{ ref }] = JSON.parse(found.stdout).data.matches;
+    const result = await run("locate", ref);
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: true,
+      command: "locate",
+      data: { ref, location: { kind: "unavailable", reason: "No source metadata" } },
+    });
+    const missing = await run("locate", "@999");
+    expect(missing.exitCode).toBe(3);
+    expect(JSON.parse(missing.stdout).error.code).toBe("NOT_FOUND");
+    const snapshot = await run("tree", "--format", "json");
+    expect(JSON.parse(snapshot.stdout).data.snapshotId).toBe("snap_02");
+  });
+
   it("refreshes searches and folded subtrees without rewriting earlier full snapshots", async () => {
     const paths = resolveMusePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });

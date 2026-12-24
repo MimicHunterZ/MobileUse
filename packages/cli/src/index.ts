@@ -49,8 +49,6 @@ export interface CliRunOptions {
 }
 
 const helpCommands = [
-  "tree [@ref] [--full] [--depth N] [--format yaml|json|text]",
-  "locate @ref",
   evalUsage,
   ...inputUsage.map((usage) => `${usage} [--format text|json]`),
   ...Object.entries(commands).flatMap(([path, spec]) => renderUsages(path, spec)),

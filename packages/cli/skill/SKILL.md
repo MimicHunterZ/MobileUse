@@ -1,7 +1,7 @@
 ---
 
 name: mobileuse
-description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器和 Flutter 应用。适用于检查运行中的界面、按文本或标识定位控件、发送触摸或按键并核对操作结果。
+description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器和 Flutter 应用。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键并核对操作结果。
 ---
 
 # MobileUse
@@ -26,7 +26,9 @@ description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器�
 
 ## 查询控件
 
-用 `muse tree` 查看页面层级，用 `muse find` 按条件搜索。先确认控件所属区域和业务对象，再使用返回的节点引用。列表滚动或内容刷新后重新确认目标，应用重连后重新查询引用。
+用 `muse tree` 查看页面层级，用 `tree @ref` 展开当前子树，用 `muse find` 按条件搜索。三者都会重新采集。核对同一次采集的完整界面时，读取该次的 `snapshotPath`。
+
+节点引用 `@ref` 绑定同一设备、应用进程及 SDK 连接中的原控件或页面。重新采集、界面重排、退到后台或换锁均保留仍存活的绑定。原实例销毁、SDK 重连或守护进程重启后，重新查询引用。列表可能用同一控件展示另一条记录，滚动或刷新后先复查文本、相邻内容和所属区域，再操作目标。用 `muse locate` 查询当前控件的创建位置。
 
 ## 调用与结果
 

@@ -1,6 +1,6 @@
 # 单次 UI 快照的展示压缩
 
-同一份完整快照可以生成紧凑文本、YAML 和 JSON。三种格式共用[展示树](../../packages/mused/src/tree/tree-compression.ts)。压缩只影响展示，SDK 传输量、原始节点和引用保持不变。`find` 搜索完整树，离线报告直接复用冻结数据。见 [ADR 0003](../adr/0003-preserve-ui-node-structure.md)、[tree 命令](../commands/tree.md)与[压缩实验](../research/tree-output.md)。
+同一份完整快照可以生成紧凑文本、YAML 和 JSON。三种格式共用[展示树](../../packages/mused/src/tree/tree-compression.ts)。压缩只影响展示，SDK 传输量、原始节点和引用保持不变。`find` 搜索完整树，离线报告直接复用冻结数据。见 [ADR 0003](../adr/0003-preserve-ui-node-structure.md)、[tree 命令](../../.agents/skills/mobileuse/references/tree.md)与[压缩实验](../research/tree-output.md)。
 
 ## 处理顺序
 
@@ -31,9 +31,15 @@
 | 纯布局折叠 | 每个被折叠的包装节点贡献一次 `folded`，计数传给最近保留祖先。它表示折叠节点数，不表示开发者手写的布局深度。 |
 | `--depth N` | N 为正整数，窗口根或显式根为第 1 层。达到上限时省略展示后代，用 `+M deeper` 统计被限深的展示节点数。已折叠的原始包装不再次计入。全量模式也遵守限深。 |
 
-`mused` 在分组恢复后按[部分裁剪规则](../commands/tree.md#部分裁剪)标注。只计算像素坐标下 `bounds` 与屏幕的交集，不读取触摸范围，也不改变保留决策。隐藏、视口外或没有有效面积的节点不标注。
+`mused` 在分组恢复后按[部分裁剪规则](#部分裁剪)标注。只计算像素坐标下 `bounds` 与屏幕的交集，不读取触摸范围，也不改变保留决策。隐藏、视口外或没有有效面积的节点不标注。
 
 计数只输出正值。JSON 在 `counters["@编号"]` 下记录，内部 `collapsedNodes` 对外为 `nodes`。保留祖先发生变化时，计数跟随原始分支重新归属，不在新旧祖先上重复计算。没有保留祖先的窗口不产生虚拟父节点。参见 [ADR 0002](../adr/0002-tree-output-and-offscreen-nodes.md)。
+
+### 部分裁剪
+
+紧凑文本和 YAML 只标记跨过屏幕边缘的节点。`clipped=bottom:43%` 表示节点下缘超出屏幕，布局矩形有 43% 的面积在屏幕内。多边裁剪按上、右、下、左排列，如 `clipped=top+right:25%`。比例四舍五入到整数，部分可见时限制在 1% 至 99%。展示树中父子布局矩形相同时只在父节点标记，单独查询子树会重新标记根。
+
+比例不计屏幕内部的容器裁剪和其他控件的覆盖，也不表示文字可读程度或可点击面积。JSON 保留原始的 `bounds` 和 `screen`。
 
 ## 节点分类与折叠策略
 
@@ -144,7 +150,38 @@ Stack @4745
 
 [YAML 序列化](../../packages/mused/src/tree/tree-service.ts)取首个非空 `text` 或 `value`。有子节点时用 `text="…"`，普通叶节点用冒号后的双引号字符串，无文字时只列节点。整层遮挡折叠时不输出叶节点标量。标识、描述和提示不充当正文。现有 YAML 单个文本字段超过 160 个 Unicode 码点时在前 160 个后追加 `…(len=N)`，全文见完整 JSON。
 
-JSON 保持结构化字段和计数。紧凑文本的公共属性、遮挡简写及标点规则不改变 YAML 语法、JSON 字段或完整文件。格式入口和示例见[命令输出](../commands/tree.md#4-输出格式)。
+JSON 保持结构化字段和计数。紧凑文本的公共属性、遮挡简写及标点规则不改变 YAML 语法、JSON 字段或完整文件。格式入口和示例见[命令输出](../../.agents/skills/mobileuse/references/tree.md#输出)。
+
+### 透明遮挡示例
+
+以下为 [Flutter 设备报告透明遮挡场景](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#stack) 的 YAML 与按引用新采集的 JSON 节选（`data.tree[0]`）。
+
+```yaml
+snapshotId: snap_10
+snapshotPath: /Users/demo/.mobileuse/artifacts/emulator-5554/dev.mobileuse.snapshot_demo/tree-1797132783492-f9718124-46f1-4a0e-9cf2-419f6bbbfbe3.json
+pages:
+  - MainActivity @4576 [root=@4571]
+tree:
+  - DecorView @4571 [+3 folded, +1 hidden]:
+      - RootWidget @4577 [+208 folded, +1 hidden]:
+          - ElevatedButton @4746 [click, blocked by @4787 (FilledButton), +37 folded]:
+              - Text @4784 [+1 folded]: "底层按钮"
+          - Text @4859 [+1 folded]: "Snapshot / stack"
+```
+
+```json
+{
+  "id": 4787,
+  "className": "flutter.FilledButton",
+  "simpleName": "FilledButton",
+  "bounds": { "x": 403, "y": 1242, "width": 274, "height": 126 },
+  "state": { "enabled": true },
+  "visibility": { "kind": "hidden" },
+  "actions": [],
+  "origin": "flutter",
+  "flutter": { "local": true }
+}
+```
 
 ### 紧凑文本
 
@@ -153,6 +190,23 @@ JSON 保持结构化字段和计数。紧凑文本的公共属性、遮挡简写
 - 每个节点一行，保留 `类名 @编号`，每层两个空格。不使用列表短横线、属性方括号及属性间逗号。只含 ASCII 字母、数字、下划线、点和连字符的非空标识符可省略引号，其他标识符及字符串按 JSON 双引号规则转义。
 - 节点上依次展示未提取的标识、标签、提示和动作，再列角色、状态、遮挡、计数及自身内容。去除 `folded` 字样，保留其他非零计数。原有 `role` 与类名相同或可由 Compose 的 `Compose.<role>` 精确还原时省略。保留 `role=group` 和其他提供额外信息的角色。
 - 叶节点正文放在行尾，容器自身正文显式写作 `text="…"`。不将子节点文字提升到父控件，不跨节点合并同名内容。字符串按采集值输出，不应用 YAML 的长度限制。差异见[完整性检查](#完整性检查)。
+
+以下为 [自绘图表的历史快照](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#A20) 的默认输出示例，路径按当前目录结构展示。
+
+```text
+snapshotId: snap_20
+snapshotPath: /Users/demo/.mobileuse/artifacts/emulator-5554/io.github.mimichunterz.mobileuse.demo/tree-1797133100988-c939dc90-52a7-4de3-b16a-ee5012237503.json
+pages:
+  CaseScenarioActivity @351 root=@337
+tree:
+DecorView @337 +1 hidden
+  Button @342 click "返回目录"
+  TextView @343 "A20  自绘 View 与虚拟子节点"
+  ScrollView @344 scrollable
+    ChartBar @347 click value="40/100" "一季度"
+    ChartBar @348 click value="85/100" "二季度"
+  TextView @349 "预期：AccessibilityNodeProvider 的图表虚拟子节点可见。"
+```
 
 ### 公共属性 common
 
@@ -234,7 +288,7 @@ diff:
 
 普通属性修改省略祖先。列表内的增删改保留最近的可滚动容器和对应列表项（展示树中的直接子节点），删除时按原归属展示。列表项跨列表移动并移除子节点时，原列表下显示该项及删除记录，新列表下显示该项的新位置。省略无关兄弟节点。节点滚出屏幕也会显示为移除，再次进入时仍可能沿用原引用。
 
-[屏幕裁剪标记](../commands/tree.md#4-输出格式)变化时显示新值，标记消失时显示 `clipped=null`。展示计数变化时显示当前总数，如 `+3 below`，归零时显示 `below=0`。节点增删和计数变化同时发生时，两者都显示。
+[屏幕裁剪标记](#部分裁剪)变化时显示新值，标记消失时显示 `clipped=null`。展示计数变化时显示当前总数，如 `+3 below`，归零时显示 `below=0`。节点增删和计数变化同时发生时，两者都显示。
 
 文本关注内容、状态、操作能力、遮挡、页面与屏幕变化。换父节点或同级相对顺序改变时显示新位置，单纯插入或移除引起的后续索引偏移不逐项列出。原始坐标、内部包装层和隐藏节点等细节可通过 JSON 查看。
 

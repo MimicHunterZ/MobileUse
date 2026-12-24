@@ -77,7 +77,7 @@ pnpm e2e ios --device "$UDID" --suite layout
 pnpm e2e ios --device "$UDID" --suite occlusion
 ```
 
-脚本普通启动带偏移窗口的混排应用，分别采集初始、显示模态窗口、恢复页面三个状态，完整 JSON 保存在 `artifacts/<run>/occlusion/`。每次采集后按引用查询目标和遮挡者，核对 [JSON 遮挡证据](../commands/tree.md#ios-遮挡证据)、引用归属与像素换算。覆盖透明视图、ZStack 声明顺序与层级反转、穿透、输入框提示、滚动裁剪、局部和联合覆盖、孔洞与窄边。此脚本只读取快照。
+脚本普通启动带偏移窗口的混排应用，分别采集初始、显示模态窗口、恢复页面三个状态，完整 JSON 保存在 `artifacts/<run>/occlusion/`。每次采集后按引用查询目标和遮挡者，核对 [JSON 遮挡证据](../architecture/ui-snapshot.md#ios-遮挡证据)、引用归属与像素换算。覆盖透明视图、ZStack 声明顺序与层级反转、穿透、输入框提示、滚动裁剪、局部和联合覆盖、孔洞与窄边。此脚本只读取快照。
 
 ## 路径和手势验收
 

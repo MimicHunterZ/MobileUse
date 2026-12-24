@@ -1,6 +1,6 @@
 # UI 快照架构
 
-Android 和 iOS SDK 在 App 进程内组装已构建的界面树。`mused` 负责发布冻结快照、换算引用、保存 JSON 并生成展示结果。Agent 通过 [`muse tree`](../commands/tree.md) 查看和展开，通过 `find` 搜索。
+Android 和 iOS SDK 在 App 进程内组装已构建的界面树。`mused` 负责发布冻结快照、换算引用、保存 JSON 并生成展示结果。Agent 通过 [`muse tree`](../../.agents/skills/mobileuse/references/tree.md) 查看和展开，通过 `find` 搜索。
 
 ## 1. 采集与查询
 
@@ -99,6 +99,22 @@ DecorView                                  ViewProvider
 
 文字保留在提供它的节点上。View 与 Compose 省略和 `text` 相同的 `label`。子节点文字不会提升到按钮上。
 
+### 页面和操作
+
+默认 `pages` 省略隐藏根，折叠没有独立内容且只包含一个可定位子页的框架容器。业务控制器、独立导航操作、分栏和模态入口保留。完整 JSON 中 `isContainer` 标记框架容器，`isPresented` 标记直接呈现的模态页。省略页面入口不注销原引用，仍可按页查询当前子树。
+
+`actions` 描述已识别的操作。紧凑文本与 YAML 直接列出动作和可用参数，JSON 在 `actionParams` 中按动作名组织参数。选择目标时还要检查启用、可见性与遮挡。
+
+| 操作 | 参数及含义 |
+|---|---|
+| `click`、`doubleClick`、`longClick` | 单击、双击、长按。长按可附 `minimumDurationMs` |
+| `drag`、`longPressDrag` | 拖动、长按后拖动。可附 `minimumDistance`（px），单轴拖动可附 `axis`，先长按时可附 `minimumDurationMs` |
+| `swipe`、`pinch`、`rotate` | 滑动、双指缩放、旋转。已知单一滑动方向时附 `direction` |
+| `scroll`、`setText`、`setProgress` | 滚动、输入、设置进度。可设置进度时不据此推断拖动或滚动 |
+| `expand`、`collapse`、`dismiss` | 展开、收起、关闭。按框架实际声明输出 |
+
+iOS 无障碍节点的 `ios.geometry=unavailable` 表示没有有效屏幕矩形，零矩形只用于表示空区域，不能据此选取触摸点。
+
 ## 4. Android 窗口、坐标与可见性
 
 [WindowRoots](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/WindowRoots.kt) 通过 `WindowManagerGlobal.mViews` 获取 Activity、Dialog、BottomSheetDialog、PopupWindow 等根视图，筛选已挂载、可见、宽高为正的窗口。按 `LayoutParams.type` 稳定升序排列，同类型沿用列表顺序。反射失败或无可用根时回退到生命周期跟踪的 Activity 窗口，可能缺失弹窗。
@@ -142,9 +158,17 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 
 - 状态来自 `SemanticsProperties`。点击、长按、输入、滚动、调值、展开、收起和关闭取自可用的语义回调。
 - [修饰符采集](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ModifierActions.kt)按布局身份关联未合并语义，保留声明双击、拖动、`pointerInput` 或持有 AndroidView 的无语义布局。仅有指针处理器时只记录潜在触摸区域，不执行处理函数或推断具体手势。仅对具有手势声明字段的候选读取检查属性。同一布局以内层 combinedClickable 的双击回调为准。变换回调未说明实际消费的分量，不据此声明缩放和旋转。布局访问依赖 Compose 内部的 getZSortedChildren、getModifier 及修饰符字段，升级时需复验。
-- 几何以宿主窗口根的屏幕原点为基准。`boundsInWindow` 提供裁剪后区域，未裁剪矩形用 `localToWindow` 映射四角。旋转后的四角按边界顺序写入 `hitPath`，避免把外接框角落视为控件内部。矩形裁剪与覆盖证据见 [Android 触摸区域](../commands/tree.md#android-触摸区域)。
+- 几何以宿主窗口根的屏幕原点为基准。`boundsInWindow` 提供裁剪后区域，未裁剪矩形用 `localToWindow` 映射四角。旋转后的四角按边界顺序写入 `hitPath`，避免把外接框角落视为控件内部。矩形裁剪与覆盖证据见 [Android 触摸区域](#android-触摸区域)。
 - 可见区域继续与外层裁剪区相交。零尺寸节点标记隐藏。无障碍隐藏标志与视觉隐藏分开处理，单独的 `Modifier.alpha(0f)` 可能无法从语义树识别。滚动轴语义或滚动动作提供滚动范围。按布局绘制顺序组织子节点，逆序判断遮挡。与空编辑框共用布局父节点、紧邻其下且完全位于框内的无动作文本叶节点，视为占位提示，保留其他遮挡判断。跳过 `layoutInfo.isPlaced == false` 的子树，已放置但处于视口外的节点仍按裁剪范围标记。
 - 内嵌原生 View 优先通过宿主的 `getLayoutNode` 关联本次采集的布局对象。同框的多个 AndroidView 可分别回挂。宿主布局的四个屏幕角点用于还原局部到屏幕的变换，原生子树沿用同一裁剪区和上层覆盖关系。原生触摸区域在处理下层 Compose 兄弟节点前发布。无法读取宿主布局时沿用矩形匹配，四边容差各 2 px，仅双方唯一时回挂，歧义或未匹配的 View 挂到 Compose 根。
+
+### Android 触摸区域
+
+View、Compose 和 UIKit 在完整 JSON 中通过 `touch` 按需记录裁剪后的矩形 `clip`、覆盖或独立子动作的编号 `blockerIds`。View 和 UIKit 窗口根通过 `window` 记录显示屏 `displayId` 和触摸能力 `touchable`。UIKit 窗口另有场景标识 `ios.sceneId` 和层级 `ios.windowLevel`。旋转变换使用屏幕坐标的 `hitPath`，`clipsChildren` 表示该路径同时裁剪子节点。编号与节点使用同一份快照的全局编号。单独展开目标时，相关控件可能在子树外。
+
+Compose 中已放置的布局保留原始 `bounds`，部分露出时另记录裁剪区域。仅声明 `pointerInput` 的布局可作为遮挡者出现在完整树中，其编号可以在 `blocked` 或 `blockerIds` 中找到。触摸处理器本身不产生 `click` 声明。
+
+`visibility.blocked` 保留原有提示语义。普通控件的覆盖只影响[落点选择](ui-input.md#实时定位)。仅有中心遮挡提示时，其他覆盖区域可能缺失。
 
 ### Flutter
 
@@ -201,7 +225,7 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 | `mount` | 已关联的原生视图在屏幕上的边界 |
 | `drawing` | 单子节点链的布局范围内，绘制层尺寸与文字排版缓存相符，各候选矩形一致。尺寸与边界允许一个显示像素的对齐差 |
 | `children` | 已换算到屏幕坐标的子节点边界并集，排除 `shared` 与 `none` |
-| `shared` | 单子节点链共享的布局范围。带动作的节点可保留外层范围，单靠该范围不能推断独立点击区域。手势绑定处另有布局时，通过 [touch.clip](../commands/tree.md#swiftui-路径和手势) 提供实际候选范围 |
+| `shared` | 单子节点链共享的布局范围。带动作的节点可保留外层范围，单靠该范围不能推断独立点击区域。手势绑定处另有布局时，通过 [touch.clip](#swiftui-路径和手势) 提供实际候选范围 |
 | `none` | 未参与布局且不在单子节点链上的节点，记为空矩形并标记 `hidden`，不参与遮挡注册 |
 
 解析 SwiftUI 调试记录时，遇到带有 `transform`（如 `.glassEffect`、`.geometryGroup`、`.drawingGroup`、`.scaleEffect`、`.rotationEffect` 引入的局部坐标空间）的节点，采集器按当前宿主或滚动容器的基准节点组合 `ViewTransform` 链表与待应用平移，将子树局部布局换算回所属宿主或滚动内容坐标系。文字绘制层在宿主或已匹配的滚动视图内按该坐标系查找。SDK 通过对应视图一次换算到屏幕坐标，保留变换后的轴对齐外接矩形。滚动视图启用裁剪时，子节点按滚动视口与祖先裁剪区的交集判断可见性，部分可见节点保留完整边界。标记为隐藏复用的分支和布局为空的文字保留在完整树中，标记为 `hidden`。
@@ -212,13 +236,37 @@ SwiftUI 标识在仅关联一个输入框、开关或滚动容器且接收者没
 
 ### iOS 遮挡判断
 
-[遮挡采集器](../../sdk/ios/Sources/MobileUseUIKit/Occlusion.swift)按裁剪后的矩形计算覆盖范围。触摸命中、动作声明和启用状态分别记录，透明背景的原生视图也可能拦截触摸。结果为快照时的推断，字段见 [tree 命令契约](../commands/tree.md#ios-遮挡证据)。
+[遮挡采集器](../../sdk/ios/Sources/MobileUseUIKit/Occlusion.swift)按裁剪后的矩形计算覆盖范围。触摸命中、动作声明和启用状态分别记录，透明背景的原生视图也可能拦截触摸。结果为快照时的推断，字段见 [iOS 遮挡证据](#ios-遮挡证据)。
 
 - UIKit 对照同一窗口各级祖先上方的兄弟分支和更高层级的可见窗口。先沿相交视图的边界切分目标，再将每块中心转换为各窗口局部坐标，按窗口层级从高到低执行 `hitTest`。应用覆写命中方法时，若分区中心与水平或垂直方向的边缘命中结果不同，沿该方向二分查找变化位置，再用窗口核对各分区中心。矩形遮挡仅扣除完整落在命中视图局部边界内的分区。非轴对齐视图保留命中分区及路径，由选点器求交。同级窗口的枚举次序仅用于展示，同一上层级有多个窗口命中时不选定遮挡者。自定义命中逻辑可能在同一矩形内部产生差异。
 - SwiftUI 在同一宿主内读取 ZStack 声明元组，通过修饰器存储对象、唯一文字或唯一剩余分支一一关联。先按 `zIndex` 排序，同值按声明顺序排列，分支记录 `ios.zIndex` 与 `ios.stackIndex`。异步挂载点保留所属分支和绘制顺序，待子树回填后再确定参与遮挡判断的目标。关联不唯一时标记 `ios.paintOrder=ambiguous`，保留原树。参与推断的层级标记 `zIndex+tuple`。排除 `allowsHitTesting(false)` 分支。空输入框（`text` 为空或缺失）正下层仅有一条条件文字且完全位于框内时，标记 `ios.placeholder=true`，仅排除该输入框对提示文字的遮挡。
 - 按钮优先采用手势绑定处的布局，缺少独立手势布局时回退到节点已解析布局；非按钮内部的独立 SwiftUI 手势节点（带 `gesture`）同样作为交互节点参与遮挡目标检测与上层遮挡扣除；独立文字采用自身布局或绘制范围。按钮外层宽度和文字宽度都可能与手势区域不同。依次减去各遮挡者实际贡献的矩形，保留孔洞和窄边。多个矩形联合覆盖时，标准引用指向首个贡献者。
 - [SwiftUI 命中路径](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIInteractions.swift)取自非矩形 `contentShape`。采集时调用形状的 `path(in:)`，传入局部布局大小，按当前宿主或滚动内容坐标系将端点和控制点变换到屏幕。保留填充规则、所有子路径和独立的裁剪范围。沿单子节点链关联到所属按钮，独立内层按钮的路径留在内层。矩形扣除后，若目标或相交的遮挡者有路径，则保留候选矩形并标记 `coverage=path`。通过 `byId` 读取上层路径，按点核对。该证据描述声明的命中范围，绘制填充和实际触摸分发另行判断。
-- [手势声明](../commands/tree.md#swiftui-路径和手势)保留绑定节点和父子关系。iOS 16.0 从不同的手势修饰器读取优先级，26.5 从修饰器的组合器读取。两版都按手势本身的属性读取掩码和参数，按声明顺序解析组合分支。采集器不调用手势回调。独立交互对照见 [iOS 验收](../research/ios-validation.md#路径和手势验收)。
+- [手势声明](#swiftui-路径和手势)保留绑定节点和父子关系。iOS 16.0 从不同的手势修饰器读取优先级，26.5 从修饰器的组合器读取。两版都按手势本身的属性读取掩码和参数，按声明顺序解析组合分支。采集器不调用手势回调。独立交互对照见 [iOS 验收](../research/ios-validation.md#路径和手势验收)。
+
+### iOS 遮挡证据
+
+仅在裁剪后的目标区域被完全覆盖时标记遮挡，局部覆盖保留原有可见状态。`click` 仅表示控件具备点击能力，实际响应取决于运行时命中与手势竞争。仅存在遮挡证据时提供 `occlusion`。
+
+| 字段 | 含义 |
+|---|---|
+| `coverage` | `partial`（局部矩形覆盖）、`full`（完整覆盖）或 `path`（需进一步检查路径） |
+| `tested` | 本次判断使用的裁剪后矩形，可能小于节点 `bounds` |
+| `remaining` | 扣除矩形遮挡后剩余的几何候选矩形（完整覆盖时为空数组） |
+| `blockers` | 遮挡者的 `byId`、`byName`、`inferred` 和 `source`（`windowHitTest` 或 `swiftuiStack`），引用可在同份完整树中解析 |
+| `blockers[].cells` | UIKit 命中该遮挡者的候选分区，单位为全屏 px。旋转控件还需与其路径求交 |
+
+候选区域只描述几何范围，真实触发需交互验证（见[双版本独立对照](../research/ios-validation.md#双版本快照报告)）。
+
+### SwiftUI 路径和手势
+
+SwiftUI 的 `bounds` 保留布局来源。按钮有手势绑定处的布局时，`touch.clip` 保存其与视口的交集。`geometry=shared` 时仅在取得该独立范围后才提供此字段。
+
+完整 JSON 保留手势修饰器与路径几何，几何与距离单位均为 px。
+
+- **`hitPath`**：`clip` 为裁剪矩形，`evenOdd=true` 使用奇偶填充，否则为非零环绕规则；`elements` 按顺序保存指令 `verb` 与绝对坐标数组 `coords`（`x, y` 成对：`M` 起点、`L` 直线、`Q`/`C` 控制点与终点、`Z` 闭合且空坐标；曲线保留小数）。路径声明本身不产生 `click`。
+- **`coverage=path`**：先检查点是否在 `remaining` 与目标裁剪/填充区域内，再按 `blockers[].byId` 排除落入上层路径裁剪与填充区域内的点。
+- **`gesture`**：`priority` 为 `high`、`default`、`simultaneous` 或 `unknown`，可读掩码时附 `mask`；`tree.kind` 为 `tap` 时含 `count`，`longPress` 含 `seconds` 与 `maximumDistance`，`drag` 含 `minimumDistance`。`pinch` 和 `rotate` 分别记录最小缩放变化与角度变化（弧度），`physicalButtonPress` 保留内部按键诊断。组合手势 `exclusive`、`sequence`、`simultaneous` 的 `children` 按声明顺序保留两分支，未识别手势记为 `unknown`。回调顺序与实际接收者由运行时决定。
 
 ## 6. 引用与快照生命周期
 

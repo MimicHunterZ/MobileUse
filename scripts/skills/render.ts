@@ -103,6 +103,7 @@ function commonOutput() {
 }
 
 interface Schema {
+  $id?: string;
   type?: string;
   const?: unknown;
   properties?: Record<string, Schema>;
@@ -111,7 +112,7 @@ interface Schema {
   anyOf?: readonly Schema[];
 }
 
-type JsonOutput = Extract<CommandSpec["output"], { format: "json" }>;
+type JsonOutput = Extract<CommandSpec["output"], { format: "json" | "tree" }>;
 const results = {
   lock: protocol.LockViewSchema,
   locks: protocol.LockListResultSchema,
@@ -121,9 +122,45 @@ const results = {
   "daemon status": protocol.DaemonStatusResultSchema,
   "daemon stop": protocol.DaemonStopResultSchema,
   find: protocol.FindResultSchema,
+  tree: protocol.TreeGetJsonResultSchema,
+  locate: protocol.LocateResultSchema,
 } satisfies Record<JsonOutput["result"], Schema>;
 
-function outputFields({ result, fields, offline }: JsonOutput) {
+function locationFields() {
+  function describe(schema: Schema): string {
+    if (schema.items) return `${describe(schema.items)}[]`;
+    if (schema.anyOf) return schema.anyOf.map(describe).join(" | ");
+    if (schema.properties) {
+      return `{ ${Object.entries(schema.properties)
+        .map(([key, field]) => `${key}: ${describe(field)}`)
+        .join(", ")} }`;
+    }
+    if (schema.const !== undefined) return String(schema.const);
+    if (!schema.type) throw new Error("Missing source location field type");
+    return schema.type;
+  }
+
+  const rows = protocol.LocateResultSchema.properties.location.anyOf.map((branch) => {
+    const { properties } = branch;
+    const required: readonly string[] = branch.required ?? [];
+    const fields = Object.entries(properties)
+      .filter(([name]) => name !== "kind" && name !== "resolution")
+      .map(([name, field]) => {
+        const optional = required.includes(name) ? "" : "?";
+        return code(`${name}${optional}: ${describe(field)}`);
+      });
+    return [
+      code(properties.kind.const),
+      "resolution" in properties ? code(properties.resolution.const) : "—",
+      fields.join("、"),
+    ];
+  });
+  return table(["location.kind", "resolution", "其他字段（? 表示可选）"], rows);
+}
+
+function outputFields(output: JsonOutput) {
+  const { result, fields } = output;
+  const offline = output.format === "json" ? output.offline : undefined;
   const rows: string[][] = [];
   function visit(schema: Schema, prefix: string, condition?: string) {
     for (const [key, field] of Object.entries(schema.properties ?? {})) {
@@ -131,9 +168,11 @@ function outputFields({ result, fields, offline }: JsonOutput) {
       const description = fields[path];
       if (!description) throw new Error(`Missing output description for ${result}: ${path}`);
       const item = field.items ?? field;
-      const type =
-        item.anyOf?.map((variant) => variant.const ?? variant.type).join(" | ") ??
-        (item.const === undefined ? item.type : typeof item.const);
+      const type = item.anyOf
+        ? [...new Set(item.anyOf.map((variant) => variant.const ?? variant.type))].join(" | ")
+        : item.const === undefined
+          ? item.type
+          : typeof item.const;
       if (!type) throw new Error(`Missing output type for ${result}: ${path}`);
       rows.push([
         code(`data.${path}`),
@@ -145,6 +184,7 @@ function outputFields({ result, fields, offline }: JsonOutput) {
             : "可选",
         description,
       ]);
+      if (result === "tree" || result === "locate") continue;
       if (field.items?.properties) visit(field.items, `${path}[].`);
       if (field.properties) visit(field, `${path}.`);
       for (const variant of field.anyOf ?? []) {
@@ -223,11 +263,14 @@ function reference(path: string, spec: CommandSpec, source: string) {
           inputOutput(spec.output),
         ]
       : [
-          `成功时返回 ${spec.output.format.toUpperCase()}。`,
-          ...(spec.output.offline
+          spec.output.format === "tree"
+            ? "成功时按 `--format` 输出。以下为 `--format json` 的字段，所有格式失败时均返回错误 JSON。"
+            : "成功时返回 JSON。",
+          ...(spec.output.format === "json" && spec.output.offline
             ? [`未连接时 ${code("data")} 为 ${code(JSON.stringify(spec.output.offline))}。`]
             : []),
           outputFields(spec.output),
+          ...(spec.output.result === "locate" ? [locationFields()] : []),
         ]),
     source.trimEnd(),
   ].join("\n\n")}\n`;

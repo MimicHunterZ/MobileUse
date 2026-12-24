@@ -29,6 +29,11 @@ export interface CommandSpec {
   conditions: readonly string[];
   output:
     | {
+        format: "tree";
+        result: "tree";
+        fields: Readonly<Record<string, string>>;
+      }
+    | {
         format: "json";
         result:
           | "locks"
@@ -37,6 +42,7 @@ export interface CommandSpec {
           | "devices"
           | "apps"
           | "find"
+          | "locate"
           | "daemon status"
           | "daemon stop";
         offline?: Readonly<Record<string, boolean>>;
