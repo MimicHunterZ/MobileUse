@@ -1,9 +1,10 @@
 import { pathToFileURL } from "node:url";
+import { stringifyJsonIterative } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { createMuse } from "./api.ts";
 import { Execution } from "./execution.ts";
 import { loadScript, scriptLocation } from "./load.ts";
-import type { ScriptRequest, ScriptResult } from "./runner.ts";
+import { type ScriptRequest, type ScriptResult, sendToRunner } from "./runner.ts";
 
 function flush(stream: NodeJS.WriteStream) {
   if (!stream.writableLength) return;
@@ -19,7 +20,7 @@ process.once("message", async (script: ScriptRequest) => {
   function finish(result: ScriptResult) {
     if (sent) return;
     execution.close();
-    process.send?.(result, async () => {
+    sendToRunner(result, async () => {
       await Promise.all([flush(process.stdout), flush(process.stderr)]);
       process.exit();
     });
@@ -41,7 +42,11 @@ process.once("message", async (script: ScriptRequest) => {
     const main = await loadScript(url, code);
     const data = await main(createMuse(execution));
     await execution.drain();
-    finish({ ok: true, data: data ?? null });
+    if (sent) return;
+    // Reading result properties can start more commands. Never retry user getters.
+    const json = stringifyJsonIterative(data ?? null, undefined);
+    await execution.drain();
+    finish({ ok: true, json });
   } catch (error) {
     fail(error);
   }

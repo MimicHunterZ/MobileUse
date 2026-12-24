@@ -11,8 +11,8 @@ import {
   ObjectHandleSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
-import { type CommandArgs, snapshotTarget } from "../argv.ts";
-import { type CallDaemon, receiptTimeoutMs } from "../call-daemon.ts";
+import { type CommandArgs, scriptArgs, snapshotTarget } from "../argv.ts";
+import { type CallDaemon, RequestWrite, receiptTimeoutMs } from "../call-daemon.ts";
 
 import { commands } from "../definitions/runtime.ts";
 import { nodeRef } from "../definitions/targets.ts";
@@ -38,16 +38,42 @@ async function readSource(file: string, signal: AbortSignal) {
   }
 }
 
+function checkSource(code: unknown, file: unknown) {
+  if ((code === undefined) === (file === undefined))
+    throw new RpcProtocolError(
+      "INVALID_ARGS",
+      `Expected ${renderUsages("eval", commands.eval)[0]}`,
+    );
+}
+
+export function scriptEvalArgs(
+  options: Record<string, unknown>,
+  defaults: CommandArgs<"run">["values"],
+) {
+  const { target, code, ...flags } = options;
+  const { file } = flags;
+  checkSource(code, file);
+  const operands: string[] = [];
+  if ("target" in options) {
+    if (typeof target !== "string")
+      throw new RpcProtocolError("INVALID_ARGS", "Expected @ref or object handle");
+    operands.push(target);
+  }
+  if (code !== undefined) {
+    if (typeof code !== "string")
+      throw new RpcProtocolError("INVALID_ARGS", "Expected eval code as a string");
+    operands.push(code);
+  }
+  return scriptArgs("eval", operands, flags, defaults);
+}
+
 export async function parseEval(args: CommandArgs<"eval">, startedAt: number): Promise<EvalParams> {
   const { file, runtime, library: rawLibrary, thread } = args.values;
   const [first, second] = args.operands;
-  let code = file === undefined ? (second ?? first) : undefined;
+  let code = second ?? (file === undefined ? first : undefined);
   let target = file !== undefined || second !== undefined ? first : undefined;
-  if (
-    (file !== undefined && second !== undefined) ||
-    (file === undefined &&
-      (code === undefined || /^@\d+$/.test(code) || checkSchema(ObjectHandleSchema, code)))
-  ) {
+  checkSource(code, file);
+  if (code !== undefined && (/^@\d+$/.test(code) || checkSchema(ObjectHandleSchema, code))) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
       `Expected ${renderUsages("eval", commands.eval)[0]}`,
@@ -93,19 +119,21 @@ export function evalNotStartedFailure(error: RpcProtocolError): RpcProtocolError
 }
 
 export class EvalRequest {
-  private written = false;
+  private readonly write = new RequestWrite();
   private readonly unknown = { execution: "unknown" } satisfies EvalErrorData;
 
   send(call: CallDaemon, params: EvalParams, onSent?: (receipt: EvalErrorData) => void) {
     const remaining = remainingTime(params.deadlineMs);
-    return call(DaemonMethod.EVAL, params, receiptTimeoutMs(remaining), () => {
-      this.written = true;
-      onSent?.(this.unknown);
-    });
+    return call(
+      DaemonMethod.EVAL,
+      params,
+      receiptTimeoutMs(remaining),
+      this.write.track(this.unknown, onSent),
+    );
   }
 
   failure(error: RpcProtocolError) {
-    if (!this.written) return evalNotStartedFailure(error);
+    if (!this.write.written) return evalNotStartedFailure(error);
     if (!(error instanceof RpcRemoteError)) {
       return new RpcProtocolError(error.code, error.message, this.unknown);
     }

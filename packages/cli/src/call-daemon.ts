@@ -12,6 +12,17 @@ import {
 
 export type CallDaemon = ReturnType<typeof bindDaemon>;
 
+export class RequestWrite {
+  written = false;
+
+  track<T>(receipt: T, onSent: ((receipt: T) => void) | undefined) {
+    return () => {
+      this.written = true;
+      onSent?.(receipt);
+    };
+  }
+}
+
 // Allow a timeout receipt to arrive after the command deadline, within the RPC timer limit.
 export function receiptTimeoutMs(remainingMs: number): number {
   return Math.min(remainingMs + 200, MAX_RPC_TIMEOUT_MS);

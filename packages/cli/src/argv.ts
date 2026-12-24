@@ -241,33 +241,24 @@ export function snapshotTarget({
   };
 }
 
+export type ScriptOptions = readonly (Record<string, unknown> | undefined)[];
+
+export function scriptOptions(path: Path, parameters: ScriptOptions) {
+  if (parameters.length > 1)
+    throw new RpcProtocolError("INVALID_ARGS", `Unexpected argument for ${path}`);
+  const [options = {}] = parameters;
+  if (typeof options !== "object" || options === null || Array.isArray(options))
+    throw new RpcProtocolError("INVALID_ARGS", `Expected ${path} options object`);
+  return options;
+}
+
 export function scriptArgs(
   path: Path,
   operands: readonly string[],
   options: Record<string, unknown>,
-  defaults: CommandArgs<"run">["values"] | undefined,
+  scope: CommandArgs<"run">["values"] | "local",
 ) {
-  if (typeof options !== "object" || options === null || Array.isArray(options))
-    throw new RpcProtocolError("INVALID_ARGS", `Expected ${path} options object`);
-  if (path === "eval") {
-    const { target, code, ...flags } = options;
-    const { file } = flags;
-    if ((code === undefined) === (file === undefined))
-      throw new RpcProtocolError("INVALID_ARGS", "Expected exactly one of code or file for eval");
-    const args: string[] = [];
-    if ("target" in options) {
-      if (typeof target !== "string")
-        throw new RpcProtocolError("INVALID_ARGS", "Expected @ref or object handle");
-      args.push(target);
-    }
-    if (code !== undefined) {
-      if (typeof code !== "string")
-        throw new RpcProtocolError("INVALID_ARGS", "Expected eval code as a string");
-      args.push(code);
-    }
-    operands = args;
-    options = flags;
-  }
+  const defaults = scope === "local" ? undefined : scope;
   const values: ParsedFlags["values"] = defaults ? { timeout: defaults.timeout } : {};
   const booleans = new Set<BoolFlagName>();
   const positionals = [path, ...operands];
@@ -275,7 +266,7 @@ export function scriptArgs(
   if (path === "tree") booleans.add("full");
   for (const [name, value] of Object.entries(options)) {
     if (value === undefined) continue;
-    if (!defaults && targetOptions.some((option) => option.name === name))
+    if (scope === "local" && targetOptions.some((option) => option.name === name))
       throw new RpcProtocolError("INVALID_ARGS", `Unexpected local search option ${name}`);
     if (path === "tree" && (name === "depth" || name === "full" || name === "pretty"))
       throw new RpcProtocolError("INVALID_ARGS", `Unexpected tree option ${name}`);

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { assert, expect, it } from "vitest";
+import { deleteAndSubmit } from "../input.ts";
 import {
   APP_ID,
   adb,
@@ -381,15 +382,7 @@ it("runs a script that deletes one character before submitting the focused field
   expect(flatten(fullSnapshot().tree)).toContainEqual(
     expect.objectContaining({ text: "Draft", state: expect.objectContaining({ focused: true }) }),
   );
-  const script = `
-    const receipts = []
-    for (const name of ["DELETE", "ENTER"]) {
-      const { key, delivery, via, ui } = await muse.input.key(name)
-      receipts.push({ key, delivery, via, ui: ui?.kind })
-    }
-    return receipts
-  `;
-  expect(museJson("run", script, "--app", APP_ID).body.data).toEqual([
+  expect(museJson("run", deleteAndSubmit, "--app", APP_ID).body.data).toEqual([
     { key: "DELETE", delivery: "sent", via: "adb", ui: "diff" },
     { key: "ENTER", delivery: "sent", via: "adb", ui: "diff" },
   ]);

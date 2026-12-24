@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DaemonMethod, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
 import { test } from "vitest";
+import { deleteAndSubmit } from "../input.ts";
 import { type Json, node, one, ref, refreshed, run, saved, walk } from "./fixture.ts";
 import { device, launch, sim, waitApp } from "./host.ts";
 import { wire } from "./wire.ts";
@@ -140,15 +141,7 @@ test("script rejects BACK and submits edited text with DELETE and ENTER", () =>
     const error = muse.error(6, "run", 'await muse.input.key("BACK")', ...target);
     assert.equal(error.code, "UNSUPPORTED");
     assert.equal(error.data.delivery, "not_sent");
-    const keys = query(
-      "run",
-      `const results = []
-      for (const name of ["DELETE", "ENTER"]) {
-        const { key, delivery, via, ui } = await muse.input.key(name)
-        results.push({ key, delivery, via, ui: ui?.kind })
-      }
-      return results`,
-    );
+    const keys = query("run", deleteAndSubmit);
     assert.deepEqual(keys, [
       { key: "DELETE", delivery: "sent", via: "indigo", ui: "diff" },
       { key: "ENTER", delivery: "sent", via: "indigo", ui: "diff" },

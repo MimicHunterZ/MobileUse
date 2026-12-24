@@ -74,7 +74,7 @@ muse run 'return await muse.input.drag("@12", "down", { distance: 0.25 })'
 muse run 'return await muse.input.key("DELETE")'
 ```
 
-[双击](doubletap.md)默认间隔 100 毫秒，[长按](longpress.md)默认持续 1000 毫秒。[滑动](swipe.md)和[拖动](drag.md)默认移动 300 毫秒。拖动前后的停留时间 `hold`、`pause` 默认为 0。只给滑动方向时从屏幕中心开始。按方向移动时，`distance` 用正整数表示像素，用 0 到 1 之间的小数表示比例。指定终点时再传 `distance` 会得到 `INVALID_ARGS` 和 `delivery=not_sent`。滑动的两个端点都要用坐标，拖动可混用引用和坐标。
+手势默认时长见[双击](doubletap.md)、[长按](longpress.md)、[滑动](swipe.md)和[拖动](drag.md)。只给滑动方向时从屏幕中心开始。按方向移动时，`distance` 用正整数表示像素，用 0 到 1 之间的小数表示比例。指定终点时再传 `distance` 会得到 `INVALID_ARGS` 和 `delivery=not_sent`。滑动的两个端点都要用坐标，拖动可混用引用和坐标。
 
 [按键](key.md)作用于当前焦点，`BACK` 仅支持 Android。确认输入框已聚焦后，依次退格、提交，再查询提交结果。
 

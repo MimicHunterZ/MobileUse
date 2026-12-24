@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import type { EvalResult, InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
-import { scriptArgs } from "../argv.ts";
+import { type ScriptOptions, scriptArgs, scriptOptions } from "../argv.ts";
+import { scriptEvalArgs } from "../commands/eval.ts";
 import {
   beforeSendFailure,
   type CommandResult,
@@ -8,13 +9,18 @@ import {
   type RemotePath,
   toProtocolError,
 } from "../execute.ts";
-import type { Progress, ScriptRequest } from "./runner.ts";
+import { type Progress, type ScriptRequest, sendToRunner } from "./runner.ts";
 
 type Action = InputParams["action"];
-type CommandData<P extends RemotePath> = Extract<
-  CommandResult,
-  { path: P extends Action ? Action : P }
->["data"];
+type GestureResult = Extract<InputResult, { point: unknown }>;
+type InputData<A extends Action> = A extends "key"
+  ? Extract<InputResult, { key: string }>
+  : A extends "swipe" | "drag"
+    ? GestureResult & Required<Pick<GestureResult, "end">>
+    : GestureResult & { end?: never };
+type CommandData<P extends RemotePath> = P extends Action
+  ? InputData<P>
+  : Extract<CommandResult, { path: P }>["data"];
 
 function evalReceipt({ thread, target }: EvalResult) {
   return target === undefined ? { thread } : { thread, target };
@@ -37,15 +43,10 @@ export class Execution {
     this.defaults = defaults;
   }
 
-  async call<P extends RemotePath>(
-    path: P,
-    operands: readonly string[],
-    options: Record<string, unknown>,
-  ) {
+  async call<P extends RemotePath>(path: P, operands: readonly string[], options: ScriptOptions) {
     const startedAt = Date.now();
     const index = this.nextIndex++;
-    const report = (record: Progress["record"]) =>
-      process.send?.({ index, record } satisfies Progress);
+    const report = (record: Progress["record"]) => sendToRunner({ index, record });
     report({ command: path, status: "pending" });
     const site = new Error();
     const done = Promise.withResolvers<void>();
@@ -80,9 +81,13 @@ export class Execution {
     }
   }
 
-  private parse(path: RemotePath, operands: readonly string[], options: Record<string, unknown>) {
+  private parse(path: RemotePath, operands: readonly string[], options: ScriptOptions) {
     try {
-      const args = scriptArgs(path, operands, options, this.defaults);
+      const flags = scriptOptions(path, options);
+      const args =
+        path === "eval"
+          ? scriptEvalArgs(flags, this.defaults)
+          : scriptArgs(path, operands, flags, this.defaults);
       if (args.path !== path) throw new Error("Unexpected command path");
       return args;
     } catch (cause) {

@@ -546,6 +546,11 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
             if (e.code !== "INVALID_ARGS") throw e
           }
         }
+        try {
+          return s.find({ text: "alice" }, { lock })
+        } catch (e) {
+          if (e.code !== "INVALID_ARGS") throw e
+        }
         return s.find({ text: "Alice", exact: true })
       `;
       const result = await runCli(["run", script], { paths: daemon.paths, env: {} });

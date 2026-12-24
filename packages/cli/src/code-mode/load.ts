@@ -35,28 +35,40 @@ async function wrapScript(url: string, code: string) {
 
 export async function loadScript(url: string, code: string) {
   const { source, imports } = await wrapScript(url, code);
+  const resolved = new Map<string, string>();
+  function locateImport(error: unknown, specifier: string | undefined) {
+    if (!(error instanceof Error) || !specifier) return;
+    const matches = imports.filter(({ n }) => n === specifier);
+    const statement = matches.find(
+      ({ ss, se }) => matches.length === 1 || stripTypeScriptTypes(code.slice(ss, se)).trim(),
+    );
+    if (!statement) return;
+    const prefix = code.slice(0, statement.ss).split(newline);
+    const column = (prefix.at(-1)?.length ?? 0) + 1;
+    error.stack += `\n    at ${url}:${prefix.length + 1}:${column}`;
+  }
   const hooks = registerHooks({
     resolve(specifier, context, next) {
       if (specifier === url) return { url, shortCircuit: true };
+      if (context.parentURL !== url) return next(specifier, context);
       try {
-        return next(specifier, context);
+        const result = next(specifier, context);
+        resolved.set(result.url, specifier);
+        return result;
       } catch (error) {
-        if (context.parentURL !== url || !(error instanceof Error)) throw error;
-        // Node reports no user frame when static resolution fails.
-        const matches = imports.filter(({ n }) => n === specifier);
-        const statement = matches.find(
-          ({ ss, se }) => matches.length === 1 || stripTypeScriptTypes(code.slice(ss, se)).trim(),
-        );
-        if (statement) {
-          const prefix = code.slice(0, statement.ss).split(newline);
-          const column = (prefix.at(-1)?.length ?? 0) + 1;
-          error.stack += `\n    at ${url}:${prefix.length + 1}:${column}`;
-        }
+        locateImport(error, specifier);
         throw error;
       }
     },
     load(specifier, context, next) {
-      if (specifier !== url) return next(specifier, context);
+      if (specifier !== url) {
+        try {
+          return next(specifier, context);
+        } catch (error) {
+          locateImport(error, resolved.get(specifier));
+          throw error;
+        }
+      }
       return {
         shortCircuit: true,
         format: "module-typescript",
@@ -67,6 +79,15 @@ export async function loadScript(url: string, code: string) {
   try {
     const script: { default: (muse: Muse) => Promise<JsonValue | undefined> } = await import(url);
     return script.default;
+  } catch (error) {
+    // Node links builtins after the load hook has returned.
+    if (error instanceof Error && "code" in error && error.code === "ERR_UNKNOWN_BUILTIN_MODULE") {
+      for (const [module, specifier] of resolved) {
+        if (module.startsWith("node:") && error.message.endsWith(`: ${module}`))
+          locateImport(error, specifier);
+      }
+    }
+    throw error;
   } finally {
     hooks.deregister();
   }

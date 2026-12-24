@@ -4,7 +4,8 @@ import { once } from "node:events";
 import { existsSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, expectTypeOf, it, onTestFinished } from "vitest";
+import type { Muse } from "./code-mode/api.ts";
 
 const bin = join(import.meta.dirname, "bin.ts");
 
@@ -90,6 +91,57 @@ it.each([
     });
   },
 );
+
+it("keeps the worker result separate from application IPC messages", () => {
+  const { status, envelope } = run([
+    'process.send("ready"); process.send({ record: {}, index: 0 }); return 42',
+  ]);
+  expect(status).toBe(0);
+  expect(envelope).toMatchObject({ ok: true, data: 42 });
+});
+
+it("serializes a deeply nested script value once with JSON property and array semantics", () => {
+  const { status, envelope } = run([
+    `
+    let calls = 0
+    const boxed = new Number(5)
+    boxed.toJSON = function() { if (++calls !== 1) throw Error("repeated toJSON"); return this }
+    let tree = { leaf: 7, find() {}, date: new Date(0), items: [, undefined, () => 1] }
+    for (let i = 0; i < 6000; i++) tree = { children: [tree] }
+    return {
+      boxed,
+      get tree() { if (++calls !== 2) throw Error("repeated getter"); return tree },
+      value: { toJSON(key) { return key } },
+      get calls() { return calls }
+    }
+  `,
+  ]);
+  expect(status).toBe(0);
+  expect(envelope.data.boxed).toBe(5);
+  expect(envelope.data.calls).toBe(2);
+  expect(envelope.data.value).toBe("value");
+  let node = envelope.data.tree;
+  for (let i = 0; i < 6000; i++) node = node.children[0];
+  expect(node).toEqual({ leaf: 7, date: "1970-01-01T00:00:00.000Z", items: [null, null, null] });
+});
+
+it("rejects a method returned without calling it", () => {
+  const { status, envelope } = run(["return muse.devices"]);
+  expect(status).toBe(1);
+  expect(envelope).toMatchObject({ ok: false, error: { data: { name: "TypeError" } } });
+});
+
+it("reports a rejected command started by a result getter", () => {
+  const { status, envelope } = run(['return { get count() { muse.input.tap("@0"); return 1 } }']);
+  expect(status).toBe(2);
+  expect(envelope.error).toMatchObject({
+    code: "INVALID_ARGS",
+    data: {
+      delivery: "not_sent",
+      commands: [{ command: "tap", status: "failed", data: { delivery: "not_sent" } }],
+    },
+  });
+});
 
 it("reports a script that exits before posting a result", () => {
   const { envelope, status } = run(["process.exit(1)"]);
@@ -211,6 +263,24 @@ it("locates a missing module at its value import, skipping an erased type import
   });
 });
 
+it.each(['import "node:missing"', 'import data from "./package.json"'])(
+  "locates a static load or link error for %s",
+  (statement) => {
+    const result = run(
+      [`import "node:path"\n  ${statement}`],
+      undefined,
+      join(import.meta.dirname, ".."),
+    );
+    expect(result.status).toBe(1);
+    expect(result.envelope.error.data).toMatchObject({
+      source: "<inline>",
+      line: 2,
+      column: 3,
+      stack: expect.stringContaining("<inline>:2:3"),
+    });
+  },
+);
+
 it("reports malformed TypeScript after imports at its original location", () => {
   const result = run(['import "node:path"\nconst = (']);
   expect(result.envelope.error).toMatchObject({
@@ -228,6 +298,42 @@ it("keeps the original column after a same-line import in a file with a numeric 
     column: 27,
     stack: expect.stringContaining(`${file}:1:27`),
   });
+});
+
+it("exposes the validated receipt fields for each input action", () => {
+  type Input = Muse["input"];
+  type Receipt<A extends keyof Input> = Awaited<ReturnType<Input[A]>>;
+  type Point = { x: number; y: number };
+  expectTypeOf<Receipt<"key">>().toExtend<{ key: string }>();
+  expectTypeOf<Receipt<"tap" | "doubletap" | "longpress">>().toExtend<{ point: Point }>();
+  expectTypeOf<Receipt<"swipe" | "drag">>().toExtend<{ point: Point; end: Point }>();
+});
+
+it("rejects extra script arguments before using an unintended target", () => {
+  const script = `
+    const { tap, doubletap, longpress, swipe, drag, key } = muse.input
+    const other = { device: "elsewhere" }
+    const failures = []
+    for (const invoke of [
+      () => muse.devices(other), () => muse.locks(other),
+      () => muse.apps({}, other), () => muse.lock({}, other), () => muse.unlock({}, other),
+      () => muse.tree({}, other), () => muse.find({ text: "ok" }, other),
+      () => muse.locate("@1", {}, other), () => muse.eval({ code: "1" }, other),
+      () => tap("@1", {}, other), () => doubletap("@1", {}, other),
+      () => longpress("@1", {}, other), () => swipe("up", {}, other),
+      () => swipe("@1", "up", {}, other), () => drag("@1", "@2", {}, other),
+      () => key("ENTER", {}, other),
+    ]) {
+      try { await invoke() }
+      catch (error) { failures.push({ code: error.code, ...error.data }) }
+    }
+    return failures
+  `;
+  expect(run([script]).envelope.data).toEqual([
+    ...Array(8).fill({ code: "INVALID_ARGS" }),
+    { code: "INVALID_ARGS", execution: "not_started" },
+    ...Array(7).fill({ code: "INVALID_ARGS", delivery: "not_sent" }),
+  ]);
 });
 
 it("rejects invalid tap targets before sending any input", () => {

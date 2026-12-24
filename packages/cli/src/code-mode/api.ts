@@ -25,6 +25,7 @@ type EvalOptions = Omit<EvalParams, "code" | "file" | "deadlineMs"> & { timeout?
     | { file: string; code?: never }
   );
 
+type Options<T> = [options?: T | undefined];
 type InputTarget = string | { x: number; y: number };
 type InputOptions = Pick<InputParams, "device" | "app" | "lock"> & { timeout?: string };
 
@@ -44,33 +45,33 @@ function inputOperand(target: InputTarget) {
 
 export function createMuse(execution: Execution) {
   return {
-    tree: (options: TreeOptions = {}) => snapshot(execution, options),
-    find: (criteria: FindParams) => execution.call("find", [], criteria),
-    locate: (ref: string, options: Omit<LocateParams, "ref"> = {}) =>
-      execution.call("locate", [ref], options),
-    eval: (options: EvalOptions) => execution.call("eval", [], options),
+    tree: (...args: Options<TreeOptions>) => snapshot(execution, args),
+    find: (...args: [criteria: FindParams]) => execution.call("find", [], args),
+    locate: (ref: string, ...args: Options<Omit<LocateParams, "ref">>) =>
+      execution.call("locate", [ref], args),
+    eval: (...args: [options: EvalOptions]) => execution.call("eval", [], args),
     input: {
-      tap: (target: InputTarget, options: InputOptions = {}) =>
-        execution.call("tap", [inputOperand(target)], options),
-      doubletap: (target: InputTarget, options: InputOptions & { interval?: number } = {}) =>
-        execution.call("doubletap", [inputOperand(target)], options),
-      longpress: (target: InputTarget, options: InputOptions & { duration?: number } = {}) =>
-        execution.call("longpress", [inputOperand(target)], options),
+      tap: (target: InputTarget, ...args: Options<InputOptions>) =>
+        execution.call("tap", [inputOperand(target)], args),
+      doubletap: (target: InputTarget, ...args: Options<InputOptions & { interval?: number }>) =>
+        execution.call("doubletap", [inputOperand(target)], args),
+      longpress: (target: InputTarget, ...args: Options<InputOptions & { duration?: number }>) =>
+        execution.call("longpress", [inputOperand(target)], args),
       swipe: (...args: SwipeArgs) => {
-        const [start, end = {}, options = {}] = args;
+        const [start, end, ...options] = args;
         if (typeof end === "string" || (end && typeof end === "object" && "x" in end))
           return execution.call("swipe", [inputOperand(start), inputOperand(end)], options);
-        return execution.call("swipe", args.length <= 2 ? [inputOperand(start)] : [], end);
+        return execution.call("swipe", [inputOperand(start)], [end, ...options]);
       },
-      drag: (start: InputTarget, end: InputTarget, options: DragOptions = {}) =>
-        execution.call("drag", [inputOperand(start), inputOperand(end)], options),
-      key: (key: DeviceKey, options: InputOptions = {}) => execution.call("key", [key], options),
+      drag: (start: InputTarget, end: InputTarget, ...args: Options<DragOptions>) =>
+        execution.call("drag", [inputOperand(start), inputOperand(end)], args),
+      key: (key: DeviceKey, ...args: Options<InputOptions>) => execution.call("key", [key], args),
     },
-    devices: () => execution.call("devices", [], {}),
-    apps: (options: AppsListParams = {}) => execution.call("apps", [], options),
-    lock: (options: LockAcquireParams = {}) => execution.call("lock", [], options),
-    locks: () => execution.call("locks", [], {}),
-    unlock: (options: LockReleaseParams = {}) => execution.call("unlock", [], options),
+    devices: (...args: []) => execution.call("devices", args, []),
+    apps: (...args: Options<AppsListParams>) => execution.call("apps", [], args),
+    lock: (...args: Options<LockAcquireParams>) => execution.call("lock", [], args),
+    locks: (...args: []) => execution.call("locks", args, []),
+    unlock: (...args: Options<LockReleaseParams>) => execution.call("unlock", [], args),
   } satisfies ScriptApi;
 }
 
