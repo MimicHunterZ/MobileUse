@@ -9,8 +9,16 @@ import type {
   LockAcquireParams,
   LockReleaseParams,
 } from "@mimichunterz/mobileuse-protocol";
+import type { commands } from "../definitions/runtime.ts";
+import type { RemotePath } from "../execute.ts";
 import type { Execution } from "./execution.ts";
 import { snapshot, type TreeOptions } from "./snapshot.ts";
+
+type InputPath = Extract<(typeof commands)[RemotePath]["output"], { format: "input" }>["result"];
+type ScriptCommand = (...args: never) => Promise<unknown>;
+type ScriptApi = Record<Exclude<RemotePath, InputPath>, ScriptCommand> & {
+  input: Record<InputPath, ScriptCommand>;
+};
 
 type EvalOptions = Omit<EvalParams, "code" | "file" | "deadlineMs"> & { timeout?: string } & (
     | { code: string; file?: never }
@@ -63,7 +71,7 @@ export function createMuse(execution: Execution) {
     lock: (options: LockAcquireParams = {}) => execution.call("lock", [], options),
     locks: () => execution.call("locks", [], {}),
     unlock: (options: LockReleaseParams = {}) => execution.call("unlock", [], options),
-  };
+  } satisfies ScriptApi;
 }
 
 export type Muse = ReturnType<typeof createMuse>;
