@@ -252,8 +252,10 @@ export function scriptArgs(
   const values: ParsedFlags["values"] = { timeout: defaults.timeout };
   const booleans = new Set<BoolFlagName>();
   const positionals = [path, ...operands];
+  if (commands[path].output.format === "input") values.format = "json";
   for (const [name, value] of Object.entries(options)) {
     if (value === undefined) continue;
+    if (name === "format") throw new RpcProtocolError("INVALID_ARGS", "Unexpected format option");
     if (path === "find" && name === "text" && typeof value === "string") {
       positionals.push(value);
       continue;
