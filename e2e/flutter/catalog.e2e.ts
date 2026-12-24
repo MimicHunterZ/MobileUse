@@ -145,7 +145,7 @@ const demoLines = readFileSync(
 function checkUiLibrary(file: string, name: string) {
   const { MUSE_FLUTTER_UI_PACKAGES } = process.env;
   if (MUSE_FLUTTER_UI_PACKAGES !== "1") return;
-  const config = join(projectDir, ".dart_tool/package_config.json");
+  const config = join(projectDir(), ".dart_tool/package_config.json");
   const { packages }: { packages: { name: string; rootUri: string }[] } = JSON.parse(
     readFileSync(config, "utf8"),
   );

@@ -14,16 +14,24 @@ export const app = ios
   ? `dev.mobileuse.iosSnapshotDemo${pods ? "Cocoapods" : ""}`
   : "dev.mobileuse.snapshot_demo";
 const buildDir = join(import.meta.dirname, "build");
-export const projectDir = ios ? iosProject() : join(buildDir, "snapshot_demo");
-const binary = ios
-  ? join(projectDir, "build/ios/iphonesimulator/Runner.app")
-  : join(projectDir, "build/app/outputs/flutter-apk/app-debug.apk");
+let resolvedProjectDir: string | undefined;
+export function projectDir() {
+  // Test collection must not require the Flutter SDK.
+  resolvedProjectDir ??= ios ? iosProject() : join(buildDir, "snapshot_demo");
+  return resolvedProjectDir;
+}
+function binaryPath() {
+  return join(
+    projectDir(),
+    ios ? "build/ios/iphonesimulator/Runner.app" : "build/app/outputs/flutter-apk/app-debug.apk",
+  );
+}
 export const output = (cmd: string, ...args: string[]) =>
   execFileSync(cmd, args, { encoding: "utf8", maxBuffer: Infinity }).trim();
 export const shell = (...args: string[]) => output("adb", "-s", selectedDevice(), "shell", ...args);
 export const api = () => Number(shell("getprop", "ro.build.version.sdk"));
 export const simctl = (...args: string[]) => output("xcrun", "simctl", ...args);
-function checkPods() {
+function checkPods(binary: string) {
   const binaries = [join(binary, "Runner"), join(binary, "Runner.debug.dylib")].filter((f) =>
     existsSync(f),
   );
@@ -45,12 +53,13 @@ function checkPods() {
 
 export function build() {
   oncePerRun("flutter-built", () => {
+    const binary = binaryPath();
     const { MUSE_SKIP_FLUTTER_IOS_BUILD } = process.env;
     if (!(ios && MUSE_SKIP_FLUTTER_IOS_BUILD === "1" && existsSync(binary)))
       execFileSync("bash", [join(ROOT, "demos/flutter", ios ? "build-ios.sh" : "build.sh")], {
         stdio: "inherit",
       });
-    if (ios && pods) checkPods();
+    if (ios && pods) checkPods(binary);
   });
 }
 
@@ -58,6 +67,7 @@ export function install() {
   oncePerRun("flutter-installed", () => {
     const device = selectedDevice();
     build();
+    const binary = binaryPath();
     if (ios) simctl("install", device, binary);
     else output("adb", "-s", device, "install", "-r", binary);
   });

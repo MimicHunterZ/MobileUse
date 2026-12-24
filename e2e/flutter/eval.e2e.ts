@@ -474,7 +474,7 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
     .toBe(true);
 
   const attachProc = spawn("flutter", ["attach", `--debug-uri=${debugUri}`, "-d", device], {
-    cwd: projectDir,
+    cwd: projectDir(),
     stdio: ["pipe", "pipe", "pipe"],
   });
   let attachStdout = "";
@@ -556,8 +556,8 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
 it("evaluates in standalone mode from kernel_blob.bin without local Dart sources", async () => {
   await launch(evalScene);
 
-  const libDir = join(projectDir, "lib");
-  const hiddenLibDir = join(projectDir, "lib.e2e-hidden");
+  const libDir = join(projectDir(), "lib");
+  const hiddenLibDir = join(projectDir(), "lib.e2e-hidden");
   expect(existsSync(libDir)).toBe(true);
   renameSync(libDir, hiddenLibDir);
   try {
