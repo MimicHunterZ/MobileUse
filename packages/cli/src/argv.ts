@@ -41,14 +41,17 @@ export class ParseArgvError extends RpcProtocolError {
 }
 
 interface CommandShape {
+  words: string[];
   maxArgs: number;
   options: readonly Token[];
   usages: readonly { args: Usage["args"]; options: readonly Token[] }[];
 }
 
-const shapes = new Map<string, CommandShape>();
-for (const [path, spec] of Object.entries(commands)) {
+const shapes = new Map<keyof typeof commands, CommandShape>();
+for (const path of Object.keys(commands) as (keyof typeof commands)[]) {
+  const spec = commands[path];
   shapes.set(path, {
+    words: path.split(" "),
     maxArgs: Math.max(...spec.usages.map((usage) => usage.args.length)),
     options: commandOptions(spec),
     usages: spec.usages.map(({ args, options }) => ({
@@ -67,11 +70,16 @@ for (const option of queryOptions) register(option);
 for (const shape of shapes.values()) for (const option of shape.options) register(option);
 
 function commandPath(positionals: readonly string[]) {
-  return positionals[0] === "daemon" ? positionals.slice(0, 2).join(" ") : positionals[0];
+  for (const [path, shape] of shapes) {
+    if (shape.words.every((word, index) => positionals[index] === word)) return path;
+  }
+  if (positionals.length === 1 && positionals[0] === "daemon") return "daemon";
+  return undefined;
 }
 
-function isCommandPath(path: string): path is keyof typeof commands {
-  return shapes.has(path);
+function optionName(token: string) {
+  const eq = token.indexOf("=");
+  return eq < 0 ? token : token.slice(0, eq);
 }
 
 export function parseArgv(argv: readonly string[]): ParsedArgs {
@@ -92,20 +100,23 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
       positionals.push(token);
       continue;
     }
-    const eq = token.indexOf("=");
-    const name = eq < 0 ? token : token.slice(0, eq);
+    const name = optionName(token);
+    const inline = name.length !== token.length;
     const option = tokens.get(name);
     if (!option) throw new ParseArgvError(`Unknown option: ${name}`, commandPath(positionals));
     if (explicit.has(option.name)) repeated = name;
     explicit.add(option.name);
     if (option.kind === "flag") {
-      if (eq >= 0)
+      if (inline)
         throw new ParseArgvError(`Flag ${name} does not accept a value`, commandPath(positionals));
       booleans.add(option.name);
       continue;
     }
-    const value = eq < 0 ? argv[++i] : token.slice(eq + 1);
-    if (value === undefined || (eq < 0 && (value.startsWith("--") || tokens.has(value)))) {
+    const value = inline ? token.slice(name.length + 1) : argv[++i];
+    if (
+      value === undefined ||
+      (!inline && (value.startsWith("--") || tokens.has(optionName(value))))
+    ) {
       throw new ParseArgvError(`Missing value for option ${name}`, commandPath(positionals));
     }
     values[option.name] = value;
@@ -113,16 +124,16 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
 
   const path = commandPath(positionals);
   if (repeated) throw new ParseArgvError(`Repeated option: ${repeated}`, path);
-  if (path !== undefined && path !== "daemon" && !isCommandPath(path))
-    throw new ParseArgvError(`Unknown command: ${path}`, path);
-  const shape = path ? shapes.get(path) : undefined;
+  if (!path && positionals[0] !== undefined)
+    throw new ParseArgvError(`Unknown command: ${positionals[0]}`, positionals[0]);
+  const shape = path && path !== "daemon" ? shapes.get(path) : undefined;
   const allowed = [...queryOptions, ...(shape?.options ?? [prettyOption])];
   for (const name of explicit) {
     if (!allowed.some((option) => option.name === name))
       throw new ParseArgvError(`Invalid ${path ?? "global"} option --${name}`, path);
   }
   if (shape) {
-    const extra = positionals[(positionals[0] === "daemon" ? 2 : 1) + shape.maxArgs];
+    const extra = positionals[shape.words.length + shape.maxArgs];
     if (extra !== undefined) throw new ParseArgvError(`Unexpected argument: ${extra}`, path);
   }
   return { path, flags: { values, booleans }, positionals };
@@ -148,9 +159,9 @@ export function commandArgs(
 ): CommandArgs {
   const values = { ...args.flags.values };
   const { path } = args;
-  const shape = shapes.get(path ?? "");
+  const shape = path && path !== "daemon" ? shapes.get(path) : undefined;
   if (!shape || !path) throw new RpcProtocolError("INVALID_ARGS", "Expected a command path");
-  const operands = args.positionals.slice(path.split(" ").length);
+  const operands = args.positionals.slice(shape.words.length);
   const usage = shape.usages.find((usage) => matchesUsage(usage.args, operands));
   if (!usage) throw new RpcProtocolError("INVALID_ARGS", `Invalid arguments for ${path}`);
   const { options } = usage;

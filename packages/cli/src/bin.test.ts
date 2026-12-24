@@ -806,3 +806,39 @@ it("validates option ownership, repetition and extra arguments before help or ve
   const version = await runCli(["--help", "-v"], { env: {} });
   expect(JSON.parse(version.stdout)).toMatchObject({ ok: true, command: "version" });
 });
+
+it("does not consume short aliases with equals as values before help or execution", async () => {
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO
+      ? hello
+      : { lockId: "lock", deviceId: "C", note: "-d=A", since: "", expiresIn: "5m" },
+  );
+  const options = { paths, env: { MUSE_DEVICE: "B" } };
+  for (const args of [
+    ["unlock", "--force", "--lock", "-d=A"],
+    ["find", "--id", "-d=A", "--device", "B", "--help"],
+    ["eval", "--file", "-a=app", "--version"],
+    ["tap", "@2", "-d=A", "--device", "B", "--help"],
+  ]) {
+    const result = await runCli(args, options);
+    expect(result.exitCode, args.join(" ")).toBe(2);
+    expect(JSON.parse(result.stdout).error.code).toBe("INVALID_ARGS");
+  }
+  expect(requests).toHaveLength(0);
+  expect((await runCli(["lock", "--note=-d=A", "-d=C"], options)).exitCode).toBe(0);
+  expect(requests.at(-1)?.params).toEqual({ note: "-d=A", device: "C" });
+});
+
+it("requires separate command words before dispatching a daemon request", async () => {
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO ? hello : { stopping: true },
+  );
+  for (const args of [["daemon stop"], ["daemon status"], ["daemon", "stop", "extra"]]) {
+    const result = await runCli(args, { paths, env: {} });
+    expect(result.exitCode, args.join(" ")).toBe(2);
+    expect(JSON.parse(result.stdout).error.code).toBe("INVALID_ARGS");
+  }
+  expect(requests).toHaveLength(0);
+  expect((await runCli(["daemon", "stop"], { paths, env: {} })).exitCode).toBe(0);
+  expect(requests.at(-1)?.method).toBe(DaemonMethod.DAEMON_STOP);
+});
