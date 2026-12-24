@@ -60,8 +60,7 @@ if (args.join(" ") === "track-devices -l" || args.join(" ") === "forward --list"
       command[1] === "pm" &&
       command[2] === "path" &&
       command[3] === app) ||
-    (command[0] === "shell" && command[1] === "stat") ||
-    command[0] === "pull"
+    (command[0] === "shell" && command[1] === "stat")
   ) {
     process.execve(executable, [executable, ...args], process.env);
   } else {

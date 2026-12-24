@@ -1,5 +1,6 @@
 import type { EvalTarget, EvalValue } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import type { AdbExecutor } from "../discovery/adb-backend.ts";
 import type { TcpForwardHandle } from "../discovery/device.ts";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
 import {
@@ -14,7 +15,6 @@ import { formatDartSnippet, parseDartSnippet } from "./dart.ts";
 import { resolveBridgeContext } from "./flutter-bridge.ts";
 import type { FrontendLease, FrontendServerPool } from "./flutter-frontend.ts";
 import {
-  type AdbExecutor,
   extractAndroidKernelBlob,
   type IosAppContainerResolver,
   pruneKernelCache,

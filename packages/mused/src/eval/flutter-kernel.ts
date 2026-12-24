@@ -17,6 +17,7 @@ import { mkdtemp } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import type { AdbExecutor } from "../discovery/adb-backend.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -44,12 +45,6 @@ export interface CachedKernelArtifact {
   fingerprint: string;
   formatVersion: number;
 }
-
-export type AdbExecutor = (
-  args: string[],
-  timeoutMs: number,
-  signal?: AbortSignal,
-) => Promise<{ stdout: string; stderr: string }>;
 
 export type IosAppContainerResolver = (
   udid: string,
@@ -349,6 +344,9 @@ export async function extractAndroidKernelBlob(options: {
   signal: AbortSignal;
 }): Promise<CachedKernelArtifact> {
   const { adb, deviceId, appId, cacheRoot, timeoutMs, signal } = options;
+  // adb shell passes the arguments to a remote shell even when spawned without a local shell.
+  if (!/^[A-Za-z0-9_.]+$/.test(appId))
+    throw new RpcProtocolError("INVALID_ARGS", "Invalid Android package name");
   const { stdout: pmOut } = await adb(
     ["-s", deviceId, "shell", "pm", "path", appId],
     timeoutMs,
@@ -364,31 +362,29 @@ export async function extractAndroidKernelBlob(options: {
     throw new RpcProtocolError("NOT_FOUND", `Cannot locate installed APK for ${appId}`);
   }
 
+  const apks: { path: string; bytes: number }[] = [];
   const statLines: string[] = [];
   for (const apkPath of apkPaths) {
     signal.throwIfAborted();
-    let statOut: string;
-    try {
-      statOut = (
-        await adb(["-s", deviceId, "shell", "stat", "-c", "%s:%Y", apkPath], timeoutMs, signal)
-      ).stdout.trim();
-    } catch (statErr) {
-      if (signal.aborted) throw statErr;
-      try {
-        statOut = (
-          await adb(["-s", deviceId, "shell", "ls", "-l", apkPath], timeoutMs, signal)
-        ).stdout.trim();
-      } catch (lsErr) {
-        if (signal.aborted) throw lsErr;
-        throw new RpcProtocolError(
-          "INTERNAL",
-          `Failed to fingerprint installed APK ${apkPath} for ${appId}: ${lsErr instanceof Error ? lsErr.message : String(lsErr)}`,
-        );
-      }
+    if (!/^\/[A-Za-z0-9_./+=~-]+\.apk$/.test(apkPath) || apkPath.split("/").includes("..")) {
+      throw new RpcProtocolError("INTERNAL", "Unexpected APK path from Android package manager");
     }
-    if (!statOut) {
-      throw new RpcProtocolError("INTERNAL", `Empty APK stat output for ${apkPath} (${appId})`);
+    const stat = await adb(
+      ["-s", deviceId, "shell", "stat", "-c", "%s:%Y", apkPath],
+      timeoutMs,
+      signal,
+    ).catch((cause) => {
+      signal.throwIfAborted();
+      throw new RpcProtocolError("INTERNAL", `Cannot stat installed APK ${apkPath}`, undefined, {
+        cause,
+      });
+    });
+    const statOut = stat.stdout.trim();
+    const bytes = Number(/^(\d+):-?\d+$/.exec(statOut)?.[1]);
+    if (!Number.isSafeInteger(bytes) || bytes <= 0) {
+      throw new RpcProtocolError("INTERNAL", `Invalid APK stat output for ${apkPath}`);
     }
+    apks.push({ path: apkPath, bytes });
     statLines.push(`${apkPath}|${statOut}`);
   }
   const fingerprint = kernelFingerprint(statLines.join("\n"));
@@ -412,10 +408,14 @@ export async function extractAndroidKernelBlob(options: {
   const workDir = await mkdtemp(join(entryDir, ".extract-"));
   try {
     let extractedPath: string | undefined;
-    for (const [i, apkPath] of apkPaths.entries()) {
+    for (const [i, apk] of apks.entries()) {
       signal.throwIfAborted();
       const localApk = join(workDir, `apk_${i}.apk`);
-      await adb(["-s", deviceId, "pull", apkPath, localApk], timeoutMs, signal);
+      // On Android 7, adbd's sync service can reject APKs readable by the shell user.
+      await adb(["-s", deviceId, "shell", "-T", "cat", apk.path], timeoutMs, signal, {
+        path: localApk,
+        bytes: apk.bytes,
+      });
       try {
         extractedPath = await unzipKernelBlob(localApk, workDir, timeoutMs, signal);
         if (extractedPath) break;

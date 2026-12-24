@@ -35,7 +35,11 @@ import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 import { buildKernelComponent } from "../../test/flutter-kernel.ts";
 import { requestDaemon } from "../../test/request-daemon.ts";
-import { AdbBackend, type DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
+import {
+  AdbBackend,
+  type AdbExecutor,
+  type DeviceDiscoveryBackend,
+} from "../discovery/adb-backend.ts";
 import { AdbForwards } from "../discovery/adb-forwards.ts";
 import { LockManager } from "../lock-manager.ts";
 import { resolveMusePaths } from "../paths.ts";
@@ -61,6 +65,30 @@ function makeTempDir(prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+function fakeApkAdb(
+  apkPath: string,
+  onCopy?: (destination: string) => void,
+  timestamp = () => 1700000001,
+): AdbExecutor {
+  const remote = "/data/app/base.apk";
+  return async (args, _timeout, _signal, output) => {
+    const command = args.slice(2);
+    if (command[0] === "shell" && command[1] === "pm" && command[2] === "path") {
+      return { stdout: `package:${remote}\n`, stderr: "" };
+    }
+    if (command[1] === "stat") {
+      expect(command).toEqual(["shell", "stat", "-c", "%s:%Y", remote]);
+      return { stdout: `${statSync(apkPath).size}:${timestamp()}\n`, stderr: "" };
+    }
+    expect(command).toEqual(["shell", "-T", "cat", remote]);
+    assert(output, "Expected binary APK transfer");
+    expect(output.bytes).toBe(statSync(apkPath).size);
+    writeFileSync(output.path, readFileSync(apkPath));
+    onCopy?.(output.path);
+    return { stdout: "", stderr: "" };
+  };
 }
 
 function seedOldKernelCache(cacheRoot: string, app: string[], identity: string) {
@@ -291,6 +319,24 @@ describe("flutter-kernel component parsing and package_config synthesis", () => 
     });
   });
 
+  it.each(["/data/app/a;evil.apk", "/data/app/../other.apk", "/data/app/a$(id).apk"])(
+    "rejects unsafe remote APK paths before Android shell access (%s)",
+    async (apk) => {
+      const adb = vi.fn(async () => ({ stdout: `package:${apk}\n`, stderr: "" }));
+      await expect(
+        extractAndroidKernelBlob({
+          adb,
+          deviceId: "emulator-5554",
+          appId: "com.demo.s6",
+          cacheRoot: makeTempDir("muse-apk-test-"),
+          timeoutMs: 5000,
+          signal: new AbortController().signal,
+        }),
+      ).rejects.toMatchObject({ code: "INTERNAL" });
+      expect(adb).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("extracts Android kernel_blob.bin on the same filesystem, propagates abort during stat, and rejects failed fingerprints", async () => {
     const dir = makeTempDir("muse-android-kernel-s6-");
     const apkSrc = join(dir, "apk-src");
@@ -316,26 +362,11 @@ describe("flutter-kernel component parsing and package_config synthesis", () => 
     const oldKey = seedOldKernelCache(
       cacheRoot,
       ["android", "emulator-5554", "com.demo.s6"],
-      `/data/app/base.apk|4096:1700000001`,
+      `/data/app/base.apk|${statSync(apkPath).size}:1700000001`,
     );
-    const pullDestinations: string[] = [];
+    const destinations: string[] = [];
     const artifact = await extractAndroidKernelBlob({
-      adb: async (args) => {
-        if (args.includes("pm") && args.includes("path")) {
-          return { stdout: "package:/data/app/base.apk\n", stderr: "" };
-        }
-        if (args.includes("stat")) {
-          return { stdout: "4096:1700000001\n", stderr: "" };
-        }
-        if (args.includes("pull")) {
-          const dst = args.at(-1);
-          if (!dst) throw new Error("Missing pull destination");
-          pullDestinations.push(dst);
-          writeFileSync(dst, readFileSync(apkPath));
-          return { stdout: "", stderr: "" };
-        }
-        throw new Error(`Unexpected adb args: ${args.join(" ")}`);
-      },
+      adb: fakeApkAdb(apkPath, (dst) => destinations.push(dst)),
       deviceId: "emulator-5554",
       appId: "com.demo.s6",
       cacheRoot,
@@ -347,8 +378,8 @@ describe("flutter-kernel component parsing and package_config synthesis", () => 
     expect(existsSync(artifact.kernelBlobPath)).toBe(true);
     expect(existsSync(artifact.packageConfigPath)).toBe(true);
     const entryDir = dirname(artifact.kernelBlobPath);
-    expect(pullDestinations).toHaveLength(1);
-    expect(pullDestinations[0]?.startsWith(join(entryDir, ".extract-"))).toBe(true);
+    expect(destinations).toHaveLength(1);
+    expect(destinations[0]?.startsWith(join(entryDir, ".extract-"))).toBe(true);
     expect(readdirSync(entryDir).filter((name) => name.startsWith(".extract-"))).toEqual([]);
 
     const abortController = new AbortController();
@@ -374,7 +405,7 @@ describe("flutter-kernel component parsing and package_config synthesis", () => 
         signal: abortController.signal,
       }),
     ).rejects.toMatchObject({ code: "TIMEOUT" });
-    expect(abortCalls.some((c) => c.includes("ls -l"))).toBe(false);
+    expect(abortCalls).toHaveLength(2);
 
     await expect(
       extractAndroidKernelBlob({
@@ -1690,22 +1721,13 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
           },
         };
       },
-      runAdb: async (args: string[]) => {
-        if (args.includes("pm") && args.includes("path")) {
-          return { stdout: `package:/data/app/base.apk\n`, stderr: "" };
-        }
-        if (args.includes("stat")) {
-          return { stdout: `12345:${apkTimestamp}\n`, stderr: "" };
-        }
-        if (args.includes("pull")) {
-          const dst = args.at(-1);
-          if (!dst) throw new Error("Missing pull destination");
+      runAdb: fakeApkAdb(
+        apkPath,
+        (dst) => {
           cachedKernel = join(dirname(dirname(dst)), "kernel_blob.bin");
-          writeFileSync(dst, readFileSync(apkPath));
-          return { stdout: "", stderr: "" };
-        }
-        throw new Error(`Unexpected adb command: ${args.join(" ")}`);
-      },
+        },
+        () => apkTimestamp,
+      ),
     };
 
     const okRes = await executeEval(
@@ -2071,19 +2093,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
         port: vmServer.port,
         close: async () => {},
       }),
-      runAdb: async (args: string[]) => {
-        if (args.includes("pm") && args.includes("path")) {
-          return { stdout: "package:/data/app/base.apk\n", stderr: "" };
-        }
-        if (args.includes("stat")) return { stdout: "123:1700\n", stderr: "" };
-        if (args.includes("pull")) {
-          const dst = args.at(-1);
-          if (!dst) throw new Error("Missing pull destination");
-          writeFileSync(dst, readFileSync(apkPath));
-          return { stdout: "", stderr: "" };
-        }
-        throw new Error(`Unexpected adb command: ${args.join(" ")}`);
-      },
+      runAdb: fakeApkAdb(apkPath),
     };
 
     for (const conflict of [

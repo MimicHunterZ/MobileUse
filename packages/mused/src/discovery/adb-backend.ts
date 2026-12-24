@@ -3,6 +3,7 @@ import { extname } from "node:path";
 import { promisify } from "node:util";
 import { AdbInput } from "../input/adb-input.ts";
 import type { InputBackend } from "../input/input-backend.ts";
+import { type AdbFileOutput, streamAdbFile } from "./adb-file.ts";
 import { AdbForwards } from "./adb-forwards.ts";
 import {
   type AndroidDevice,
@@ -17,6 +18,13 @@ const execFileAsync = promisify(execFile);
 type DeviceListener = (devices: AndroidDevice[]) => undefined;
 type VersionCache = Map<string, Pick<AndroidDevice, "transportId" | "osVersion">>;
 
+export type AdbExecutor = (
+  args: string[],
+  timeoutMs: number,
+  signal?: AbortSignal,
+  output?: AdbFileOutput,
+) => Promise<{ stdout: string; stderr: string }>;
+
 export interface DeviceDiscoveryBackend {
   readonly input?: InputBackend<AndroidDevice>;
   /**
@@ -27,11 +35,7 @@ export interface DeviceDiscoveryBackend {
   listAppSockets(deviceId: string): Promise<DiscoveredSocket[]>;
   openForward(deviceId: string, socketName: string): Promise<ForwardHandle>;
   openTcpForward?(deviceId: string, remotePort: number): Promise<TcpForwardHandle>;
-  runAdb?(
-    args: string[],
-    timeoutMs: number,
-    signal?: AbortSignal,
-  ): Promise<{ stdout: string; stderr: string }>;
+  runAdb?: AdbExecutor;
   drainForwards(): Promise<void>;
 }
 
@@ -234,7 +238,9 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     args: string[],
     timeoutMs: number,
     signal?: AbortSignal,
+    output?: AdbFileOutput,
   ): Promise<{ stdout: string; stderr: string }> {
+    if (output) return streamAdbFile(this.adbPath, args, timeoutMs, signal, output);
     return execFileAsync(this.adbPath, args, {
       timeout: timeoutMs,
       signal,
