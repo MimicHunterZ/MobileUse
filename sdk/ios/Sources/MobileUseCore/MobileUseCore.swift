@@ -1,3 +1,4 @@
+#if !os(iOS) || (DEBUG && targetEnvironment(simulator))
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseProtocol
 import MobileUseRuntime
@@ -55,4 +56,5 @@ public struct CaptureError: Error, Equatable, Sendable {
         self.message = message
     }
 }
+#endif
 #endif

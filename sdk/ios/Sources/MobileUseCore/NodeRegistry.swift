@@ -1,3 +1,4 @@
+#if !os(iOS) || (DEBUG && targetEnvironment(simulator))
 import Foundation
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseProtocol
@@ -293,3 +294,4 @@ public final class NodeRegistry {
     }
     #endif
 }
+#endif

@@ -1,9 +1,10 @@
 #import "MobileUseRuntime.h"
 
+#if !TARGET_OS_IOS || (DEBUG && TARGET_OS_SIMULATOR)
 NSString *const MobileUseRuntimeVersion = @"0.1.0";
+#endif
 
-#if DEBUG && TARGET_OS_IOS
-#if TARGET_OS_SIMULATOR
+#if DEBUG && TARGET_OS_IOS && TARGET_OS_SIMULATOR
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
@@ -38,7 +39,6 @@ NSArray<NSString *> *MobileUseCreationStack(id view) {
 
 // The standalone Core product does not link the application entry point.
 extern void MobileUseSetForeground(int active) __attribute__((weak_import));
-#endif
 
 @interface MobileUseBootstrap : NSObject
 @end
@@ -47,7 +47,6 @@ extern void MobileUseSetForeground(int active) __attribute__((weak_import));
 + (void)load {
     // SwiftUI reads the recording mask before the first view is built.
     setenv("SWIFTUI_VIEW_DEBUG", "511", 0);
-#if TARGET_OS_SIMULATOR
     if (!MobileUseSetForeground) return;
     const char *record = getenv("MOBILEUSE_RECORD_CREATION");
     if (record && strcmp(record, "1") == 0) {
@@ -59,7 +58,6 @@ extern void MobileUseSetForeground(int active) __attribute__((weak_import));
                    usingBlock:^(NSNotification *note) { MobileUseSetForeground(1); }];
     [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue
                    usingBlock:^(NSNotification *note) { MobileUseSetForeground(0); }];
-#endif
 }
 @end
 #endif

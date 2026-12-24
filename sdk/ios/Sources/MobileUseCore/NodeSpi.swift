@@ -1,3 +1,4 @@
+#if !os(iOS) || (DEBUG && targetEnvironment(simulator))
 import CoreGraphics
 import Foundation
 #if !MOBILEUSE_SINGLE_MODULE
@@ -419,3 +420,4 @@ public extension RawNode {
         return copy
     }
 }
+#endif

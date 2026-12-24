@@ -1,3 +1,4 @@
+#if !os(iOS) || (DEBUG && targetEnvironment(simulator))
 import Foundation
 
 internal enum JsonValue: Equatable, Sendable, Codable {
@@ -53,3 +54,4 @@ internal enum JsonValue: Equatable, Sendable, Codable {
         }
     }
 }
+#endif

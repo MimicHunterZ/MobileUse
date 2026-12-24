@@ -1,3 +1,4 @@
+#if !os(iOS) || (DEBUG && targetEnvironment(simulator))
 #if !MOBILEUSE_SINGLE_MODULE
 @_exported import MobileUseCore
 @_exported import MobileUseUIKit
@@ -114,4 +115,5 @@ func setForeground(_ active: Int32) {
         NSLog("MobileUse: listening on 127.0.0.1:%d", port)
     }
 }
+#endif
 #endif

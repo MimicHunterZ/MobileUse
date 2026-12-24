@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG && (!os(iOS) || targetEnvironment(simulator))
 import Foundation
 
 internal final class SessionObjects: @unchecked Sendable {

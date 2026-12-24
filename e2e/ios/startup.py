@@ -1,5 +1,6 @@
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -43,15 +44,25 @@ def build(host, variant, *, check_startup):
         info["UIApplicationSceneManifest"] = {"UIApplicationSupportsMultipleScenes": False}
     (app / "Info.plist").write_bytes(plistlib.dumps(info))
     subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
+    check_binary(executable, linked=linked)
+    return app, bundle
+
+
+def check_binary(executable, *, linked, simulator=True):
     build_info = output("xcrun", "vtool", "-show-build", executable)
-    assert "platform IOSSIMULATOR" in build_info and "minos 15.0" in build_info, build_info
+    platform = "IOSSIMULATOR" if simulator else "IOS"
+    assert f"platform {platform}\n" in build_info and "minos 15.0" in build_info, build_info
     symbols = output("xcrun", "nm", executable)
     assert "checkStartup" not in symbols and "recordedRoots" not in symbols
+    data = executable.read_bytes()
     if linked:
-        assert "+[MobileUseBootstrap load]" in symbols
+        assert "+[MobileUseBootstrap load]" in symbols and "_MobileUseSetForeground" in symbols
+        assert b"SWIFTUI_VIEW_DEBUG" in data
     else:
-        assert "MobileUse" not in symbols
-        assert b"SWIFTUI_VIEW_DEBUG" not in executable.read_bytes()
+        # Even an empty SwiftPM module emits a compatibility-library reference on iOS 15.
+        marker = re.compile(r"__swift_FORCE_LOAD_\$_swiftCompatibility\d+_\$_MobileUse(?:Core|Protocol|Transport|UIKit)?$")
+        unexpected = [line for line in symbols.splitlines() if "MobileUse" in line and not marker.search(line)]
+        assert not unexpected, (executable, unexpected[:5])
+        assert b"SWIFTUI_VIEW_DEBUG" not in data and b"MOBILEUSE_RECORD_CREATION" not in data, executable
         libraries = output("xcrun", "otool", "-L", executable).splitlines()[1:]
-        assert all("MobileUse" not in line for line in libraries)
-    return app, bundle
+        assert all("MobileUse" not in line for line in libraries), libraries

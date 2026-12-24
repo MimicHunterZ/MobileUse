@@ -1,0 +1,69 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    objectVersion = 56;
+    objects = {
+        PROJECT = {
+            isa = PBXProject;
+            buildConfigurationList = PROJECT_CONFIG;
+            compatibilityVersion = "Xcode 14.0";
+            mainGroup = ROOT;
+            targets = (HOST);
+            packageReferences = (PACKAGE);
+        };
+        ROOT = {isa = PBXGroup; children = (SOURCE, APP); sourceTree = "<group>";};
+        SOURCE = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Host.swift; sourceTree = "<group>";};
+        APP = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Host.app; sourceTree = BUILT_PRODUCTS_DIR;};
+        HOST = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = HOST_CONFIG;
+            name = Host;
+            productName = Host;
+            productReference = APP;
+            productType = "com.apple.product-type.application";
+            packageProductDependencies = (SDK);
+            buildPhases = (SOURCES, FRAMEWORKS);
+        };
+        SOURCES = {isa = PBXSourcesBuildPhase; files = (COMPILE);};
+        COMPILE = {isa = PBXBuildFile; fileRef = SOURCE;};
+        FRAMEWORKS = {isa = PBXFrameworksBuildPhase; files = (LINK);};
+        LINK = {isa = PBXBuildFile; productRef = SDK;};
+        SDK = {isa = XCSwiftPackageProductDependency; package = PACKAGE; productName = MobileUse;};
+        PACKAGE = {
+            isa = XCRemoteSwiftPackageReference;
+            repositoryURL = "@URL@";
+            requirement = {kind = exactVersion; version = "@VERSION@";};
+        };
+        PROJECT_CONFIG = {isa = XCConfigurationList; buildConfigurations = (DEBUG_PROJECT, RELEASE_PROJECT); defaultConfigurationName = Release;};
+        HOST_CONFIG = {isa = XCConfigurationList; buildConfigurations = (DEBUG_HOST, RELEASE_HOST); defaultConfigurationName = Release;};
+        DEBUG_PROJECT = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+            SDKROOT = iphoneos;
+            IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+            SWIFT_VERSION = 5.0;
+            SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+        };};
+        RELEASE_PROJECT = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+            SDKROOT = iphoneos;
+            IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+            SWIFT_VERSION = 5.0;
+        };};
+        DEBUG_HOST = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+            PRODUCT_NAME = Host;
+            ALWAYS_SEARCH_USER_PATHS = NO;
+            PRODUCT_BUNDLE_IDENTIFIER = "@BUNDLE@";
+            GENERATE_INFOPLIST_FILE = YES;
+            INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(HOST_KIND)";
+            "OTHER_LDFLAGS[sdk=iphonesimulator*]" = "$(inherited) -ObjC";
+        };};
+        RELEASE_HOST = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+            PRODUCT_NAME = Host;
+            ALWAYS_SEARCH_USER_PATHS = NO;
+            PRODUCT_BUNDLE_IDENTIFIER = "@BUNDLE@";
+            GENERATE_INFOPLIST_FILE = YES;
+            INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+        };};
+    };
+    rootObject = PROJECT;
+}

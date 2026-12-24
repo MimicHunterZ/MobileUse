@@ -1,3 +1,4 @@
+#if !os(iOS) || (DEBUG && targetEnvironment(simulator))
 import Foundation
 
 struct JsonStreamWriter {
@@ -206,3 +207,4 @@ struct JsonStreamWriter {
         }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if !os(iOS) || (DEBUG && targetEnvironment(simulator))
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 #endif
@@ -44,3 +45,4 @@ public enum MobileUseUIKit {
     }
     #endif
 }
+#endif

@@ -1,4 +1,4 @@
-#if DEBUG && os(iOS)
+#if DEBUG && os(iOS) && targetEnvironment(simulator)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseProtocol

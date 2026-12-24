@@ -1,4 +1,4 @@
-#if DEBUG && os(iOS) && MOBILEUSE_PERFORMANCE
+#if DEBUG && os(iOS) && targetEnvironment(simulator) && MOBILEUSE_PERFORMANCE
 import Foundation
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
