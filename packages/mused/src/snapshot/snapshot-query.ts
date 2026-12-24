@@ -158,9 +158,9 @@ export class SnapshotQuery {
       } catch (err) {
         if (!(err instanceof RpcProtocolError) || err.code !== "NOT_FOUND") throw err;
         const waiting = AbortSignal.any([signal, unlocked]);
-        await this.appLink.scanApps(deviceId, waiting);
+        const mismatches = await this.appLink.scanApps(deviceId, waiting);
         waiting.throwIfAborted();
-        app = this.registry.resolveApp(deviceId, params.app);
+        app = this.registry.resolveApp(deviceId, params.app, mismatches);
       }
       if (!hasUiMethod(app, SdkModule.UI.GET_TREE)) {
         throw new RpcProtocolError(

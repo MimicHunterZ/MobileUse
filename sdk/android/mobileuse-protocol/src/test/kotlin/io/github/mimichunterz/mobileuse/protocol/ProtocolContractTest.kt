@@ -7,6 +7,11 @@ import kotlin.test.assertNull
 
 class ProtocolContractTest {
     @Test
+    fun `RPC protocol version matches the current contract`() {
+        assertEquals(1, ProtocolConstants.PROTOCOL_VERSION)
+    }
+
+    @Test
     fun `HostExtensions is immutable and validates finite doubles`() {
         val sourceList = mutableListOf<ExtValue>(ExtValue.Int(1), ExtValue.String("a"))
         val ext = HostExtensions.build {

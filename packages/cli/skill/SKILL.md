@@ -2,6 +2,7 @@
 
 name: mobileuse
 description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器和 Flutter 应用。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、执行应用内代码并核对操作结果。
+metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}" }
 ---
 
 # MobileUse
@@ -24,7 +25,9 @@ description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器�
 
 ## 版本与连接
 
-`muse --version` 查看本地工具与协议版本，`muse daemon status` 查询已运行的守护进程。升级协议前按 [daemon stop](references/daemon-stop.md) 停止旧版本。重启后重新选择应用、申请设备锁并查询节点引用。
+用 `muse --version` 核对本地 CLI，用 `muse daemon status` 核对运行中的守护进程，用 `muse apps` 检查应用内 SDK。
+
+CLI、`mused` 和目标应用的 SDK 必须使用相同的协议版本。发现不一致时，按[升级步骤](references/daemon-stop.md)只更新落后的一端，再扫描确认。其他应用的版本冲突不影响已连接的目标。
 
 ## 查询控件
 

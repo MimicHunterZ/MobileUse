@@ -8,6 +8,7 @@ import {
 } from "../../packages/cli/src/definitions/types.ts";
 import { ERROR_EXIT_CODES, SUCCESS_EXIT_CODE } from "../../packages/cli/src/exit-codes.ts";
 import { optionUsage, renderUsages } from "../../packages/cli/src/help.ts";
+import { CLI_VERSION } from "../../packages/cli/src/version.ts";
 import { DEFAULT_LOCK_TTL_MS, DURATION_UNITS } from "../../packages/mused/src/duration-units.ts";
 import { MAX_RPC_TIMEOUT_MS } from "../../packages/rpc/src/limits.ts";
 import * as protocol from "../../protocol/schema/index.ts";
@@ -324,7 +325,10 @@ export function renderSkill(read: (path: string) => string) {
   files.set(
     "SKILL.md",
     `${[
-      read("SKILL.md").trimEnd(),
+      read("SKILL.md")
+        .replace("{{CLI_VERSION}}", CLI_VERSION)
+        .replace("{{PROTOCOL_VERSION}}", String(protocol.PROTOCOL_VERSION))
+        .trimEnd(),
       "## 全局参数与环境变量",
       globals(),
       "## 输出与退出码",

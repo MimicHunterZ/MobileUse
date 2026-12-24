@@ -1439,6 +1439,25 @@ esac
   }
 
   it.skipIf(process.platform === "win32")(
+    "rejects a device-only app selector without submitting a tap to the sole app",
+    async () => {
+      const { cli, lock, submittedCommands } = await startAdbInput();
+      const tap = cli.request(DaemonMethod.INPUT, {
+        lock,
+        app: "emulator-5554/",
+        action: "tap",
+        target: { x: 21, y: 32 },
+        deadlineMs: Date.now() + 10000,
+      });
+      await expect(tap).rejects.toMatchObject({
+        code: "NOT_FOUND",
+        data: { delivery: "not_sent" },
+      });
+      expect(submittedCommands()).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
     "drops invalid and disconnected transports, blocks a stale plan and recovers on the new transport",
     async () => {
       const { cli, daemon, lock, submittedCommands, pauseAt } = await startAdbInput();

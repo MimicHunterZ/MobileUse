@@ -1,5 +1,16 @@
 import { expect, test } from "vitest";
+import { parse } from "yaml";
 import { install } from "./install.ts";
+
+test("installed skill metadata matches the CLI and protocol versions", () => {
+  const { run, index } = install();
+  const { cli, protocol } = run(["--version"], 0).data;
+  const [header] = index.split("\n---", 1);
+  expect(parse(header ?? "").metadata).toMatchObject({
+    version: cli,
+    "protocol-version": String(protocol),
+  });
+});
 
 function environment() {
   const { run, reference } = install();

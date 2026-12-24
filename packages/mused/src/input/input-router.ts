@@ -142,9 +142,9 @@ export class InputRouter {
     check: () => void,
   ) {
     if (selector === undefined && !hasReference) return;
-    await this.appLink.scanInputApps(deviceId, signal);
+    const mismatches = await this.appLink.scanInputApps(deviceId, signal);
     check();
-    const app = this.registry.resolveApp(deviceId, selector);
+    const app = this.registry.resolveApp(deviceId, selector, mismatches);
     requireForeground(app);
     return app;
   }

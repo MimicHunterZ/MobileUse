@@ -110,6 +110,38 @@ it("ignores unused ports, malformed or incompatible hellos and rejected process 
   expect(registry.listApps()).toEqual([]);
 });
 
+it("reports only verified incompatible processes on the requested simulator", async () => {
+  const { link, signal, registry } = fixture();
+  const protocol = PROTOCOL_VERSION + 1;
+  const reply = Promise.withResolvers<unknown>();
+  await listenRaw((socket) => {
+    const rpc = new RpcConnection(socket);
+    rpc.onEvent(reply.resolve);
+    rpc.sendEvent(SdkMethod.SESSION_HELLO, {
+      ...hello("A"),
+      protocol,
+      futureField: true,
+    });
+  });
+  await listen({ ...hello("B", 43), protocol });
+  const [a, b] = await Promise.all([link.scanApps("A", signal), link.scanApps("B", signal)]);
+  await expect(reply.promise).resolves.toMatchObject({
+    method: SdkMethod.SESSION_REJECT,
+    params: { code: "PROTOCOL_MISMATCH", expectedProtocol: PROTOCOL_VERSION },
+  });
+  expect(a).toMatchObject([
+    {
+      deviceId: "A",
+      appId: "demo",
+      pid: 42,
+      sdkProtocol: protocol,
+      musedProtocol: PROTOCOL_VERSION,
+    },
+  ]);
+  expect(b).toEqual([]);
+  expect(registry.listApps()).toEqual([]);
+});
+
 it("scopes shared scan failures per caller, retains verified sessions and retries failed ports", async () => {
   const { link, registry, running, signal } = fixture();
   await listen(hello("A"));

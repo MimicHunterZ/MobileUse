@@ -246,10 +246,10 @@ export async function executeEval(
       started = true;
       cancelQueued?.();
       active = AbortSignal.any([active, unlocked]);
-      await link.scanApps(deviceId, active);
+      const mismatches = await link.scanApps(deviceId, active);
       active.throwIfAborted();
 
-      const app = registry.resolveApp(deviceId, params.app);
+      const app = registry.resolveApp(deviceId, params.app, mismatches);
       const { target } = params;
       const isCurrentApp = () => {
         try {

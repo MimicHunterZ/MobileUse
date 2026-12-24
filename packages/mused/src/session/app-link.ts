@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { addAbortListener } from "node:events";
 import { createConnection, type Socket } from "node:net";
 import {
+  type AppProtocolMismatch,
   checkSchema,
   IOS_SIMULATOR_PORT_END,
   IOS_SIMULATOR_PORT_START,
@@ -9,7 +10,8 @@ import {
   PROTOCOL_VERSION,
   SdkMethod,
   SessionForegroundParamsSchema,
-  type SessionHelloParams,
+  type SessionIdentity,
+  SessionIdentitySchema,
   SessionKeyboardParamsSchema,
   type SessionRejectParams,
   type SessionWelcomeParams,
@@ -42,25 +44,29 @@ class SimulatorQueryError extends Error {
 }
 
 // Android scans have bounded ADB operations and keep their existing per-device lifetime.
-async function waitForAndroid(signal: AbortSignal, scans: Promise<void>[]): Promise<void> {
+async function waitForAndroid(
+  signal: AbortSignal,
+  scans: Promise<AppProtocolMismatch[]>[],
+): Promise<AppProtocolMismatch[]> {
   const cancelled = Promise.withResolvers<never>();
   using _listener = addAbortListener(signal, () => cancelled.reject(signal.reason));
-  await Promise.race([Promise.all(scans), cancelled.promise]);
+  return (await Promise.race([Promise.all(scans), cancelled.promise])).flat();
 }
 
-export async function resolveSession(
-  hello: SessionHelloParams,
+function protocolMismatch(sdkProtocol: number): SessionRejectParams {
+  return {
+    code: "PROTOCOL_MISMATCH",
+    message: `SDK protocol ${sdkProtocol} is incompatible with mused protocol ${PROTOCOL_VERSION}. If the SDK is outdated, upgrade it and rebuild and relaunch the Debug app. If mused is outdated, restart it with the matching CLI.`,
+    expectedProtocol: PROTOCOL_VERSION,
+  };
+}
+
+export async function verifyOwner(
+  hello: SessionIdentity,
   source: DiscoveredSocket | SimctlBackend,
   registry: Registry,
   signal: AbortSignal,
 ): Promise<string | SessionRejectParams> {
-  if (hello.protocol !== PROTOCOL_VERSION) {
-    return {
-      code: "PROTOCOL_MISMATCH",
-      message: `Protocol version ${hello.protocol} is incompatible with mused protocol ${PROTOCOL_VERSION}`,
-      expectedProtocol: PROTOCOL_VERSION,
-    };
-  }
   if ("deviceId" in source) {
     if (hello.sdk.platform !== "android" || hello.app.pid !== source.pid) {
       return { code: "INVALID_ARGS", message: "SDK does not match the forwarded Android socket" };
@@ -109,8 +115,11 @@ export class AppLink {
   private watchedDevices: AndroidDevice[] = [];
   private bootedSimulators: IosDevice[] = [];
   private readonly inflightDevices = new SharedTasks<void, void>();
-  private readonly inflightAndroid = new Map<string, Promise<void>>();
-  private readonly inflightSimulators = new SharedTasks<void, SimulatorQueryError[]>();
+  private readonly inflightAndroid = new Map<string, Promise<AppProtocolMismatch[]>>();
+  private readonly inflightSimulators = new SharedTasks<
+    void,
+    { failures: SimulatorQueryError[]; mismatches: AppProtocolMismatch[] }
+  >();
   private stopped = false;
 
   constructor(backend: DeviceDiscoveryBackend, registry: Registry, options: AppLinkOptions) {
@@ -196,14 +205,17 @@ export class AppLink {
     };
   }
 
-  public async scanApps(deviceId: string | undefined, signal: AbortSignal): Promise<void> {
+  public async scanApps(
+    deviceId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<AppProtocolMismatch[]> {
     await this.refreshDevices(deviceId, signal);
     signal.throwIfAborted();
-    if (this.stopped) return;
+    if (this.stopped) return [];
     const platform = deviceId ? this.registry.getDevice(deviceId)?.platform : undefined;
-    const scans: Promise<void>[] = [];
+    const scans: Promise<AppProtocolMismatch[]>[] = [];
     if (!deviceId || platform === "android") {
-      const android: Promise<void>[] = [];
+      const android: Promise<AppProtocolMismatch[]>[] = [];
       for (const dev of this.watchedDevices) {
         if (dev.state === "online" && (!deviceId || dev.id === deviceId)) {
           android.push(this.scanAndroid(dev.id));
@@ -214,34 +226,41 @@ export class AppLink {
     if (this.simulators && this.bootedSimulators.length && (!deviceId || platform === "ios")) {
       scans.push(this.scanSimulatorPorts(this.simulators, deviceId, signal));
     }
-    await Promise.all(scans);
+    return (await Promise.all(scans)).flat();
   }
 
-  public async scanInputApps(deviceId: string, signal: AbortSignal): Promise<void> {
+  public async scanInputApps(
+    deviceId: string,
+    signal: AbortSignal,
+  ): Promise<AppProtocolMismatch[]> {
     signal.throwIfAborted();
-    if (this.stopped) return;
+    if (this.stopped) return [];
     if (!this.simulators || this.registry.getDevice(deviceId)?.platform !== "ios") {
       return this.scanApps(deviceId, signal);
     }
     // The HID backend checks the locked simulator's boot state before sending.
-    await this.scanSimulatorPorts(this.simulators, deviceId, signal);
+    const mismatches = await this.scanSimulatorPorts(this.simulators, deviceId, signal);
     if (!this.registry.listApps(deviceId).length) await this.refreshDevices(undefined, signal);
+    return mismatches;
   }
 
   private async scanSimulatorPorts(
     simulators: SimctlBackend,
     deviceId: string | undefined,
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<AppProtocolMismatch[]> {
     // Ports are shared across simulators. Only the caller knows which failures affect its result.
-    const failures = await this.inflightSimulators.run(undefined, signal, (active) =>
-      this.scanSimulators(simulators, active),
+    const { failures, mismatches } = await this.inflightSimulators.run(
+      undefined,
+      signal,
+      (active) => this.scanSimulators(simulators, active),
     );
     const failure = failures.find((error) => !deviceId || error.udid === deviceId);
     if (failure) throw failure;
+    return mismatches.filter((m) => !deviceId || m.deviceId === deviceId);
   }
 
-  private scanAndroid(deviceId: string): Promise<void> {
+  private scanAndroid(deviceId: string): Promise<AppProtocolMismatch[]> {
     const current = this.inflightAndroid.get(deviceId);
     if (current) return current;
     const scan = this.connectAndroidApps(deviceId).finally(() => {
@@ -251,48 +270,52 @@ export class AppLink {
     return scan;
   }
 
-  private async connectAndroidApps(deviceId: string): Promise<void> {
+  private async connectAndroidApps(deviceId: string): Promise<AppProtocolMismatch[]> {
     const sockets = await this.backend.listAppSockets(deviceId);
-    if (this.stopped) return;
+    if (this.stopped) return [];
+    const mismatches: AppProtocolMismatch[] = [];
     const connections = new Map<string, Promise<void>>();
     for (const sock of sockets) {
       const key = `${sock.deviceId}:${sock.socketName}`;
       if (this.registry.hasSocketKey(key) || connections.has(key)) continue;
       const pending = this.backend
         .openForward(sock.deviceId, sock.socketName)
-        .then((forward) => this.connect(key, sock, forward))
+        .then((forward) => this.connect(key, sock, forward, mismatches))
         .catch(() => {
           // A device can disappear during discovery.
         });
       connections.set(key, pending);
     }
     await Promise.all(connections.values());
+    return mismatches;
   }
 
-  private async scanSimulators(
-    simulators: SimctlBackend,
-    signal: AbortSignal,
-  ): Promise<SimulatorQueryError[]> {
+  private async scanSimulators(simulators: SimctlBackend, signal: AbortSignal) {
+    const mismatches: AppProtocolMismatch[] = [];
     const connections: Promise<void>[] = [];
     for (let port = IOS_SIMULATOR_PORT_START; port <= IOS_SIMULATOR_PORT_END; port++) {
       const key = `${SIMULATOR_HOST}:${port}`;
       if (this.registry.hasSocketKey(key)) continue;
-      connections.push(this.connect(key, simulators, { host: SIMULATOR_HOST, port }, signal));
+      connections.push(
+        this.connect(key, simulators, { host: SIMULATOR_HOST, port }, mismatches, signal),
+      );
     }
     // Closed ports and invalid handshakes are expected. Keep successful sessions even if a
     // different port required a simulator query that failed.
     const results = await Promise.allSettled(connections);
-    return results.flatMap((result) =>
+    const failures = results.flatMap((result) =>
       result.status === "rejected" && result.reason instanceof SimulatorQueryError
         ? [result.reason]
         : [],
     );
+    return { failures, mismatches };
   }
 
   private async connect(
     socketKey: string,
     source: DiscoveredSocket | SimctlBackend,
     endpoint: TcpEndpoint | ForwardHandle,
+    mismatches: AppProtocolMismatch[],
     scan?: AbortSignal,
   ): Promise<void> {
     const forward = "close" in endpoint ? endpoint : undefined;
@@ -320,6 +343,25 @@ export class AppLink {
       using _close = addAbortListener(active, () => rpc?.close());
       const hello = await this.waitForHello(rpc, socket, HELLO_TIMEOUT_MS);
       active.throwIfAborted();
+      if (!checkSchema(SessionIdentitySchema, hello)) return;
+      if (hello.protocol !== PROTOCOL_VERSION) {
+        const rejection = protocolMismatch(hello.protocol);
+        rpc.sendEvent(SdkMethod.SESSION_REJECT, rejection);
+        // An SDK may disconnect immediately after rejection. Verification belongs to the scan.
+        const owner = await this.resolveHello(hello, source, scan ?? active);
+        if (typeof owner === "string") {
+          mismatches.push({
+            deviceId: owner,
+            appId: hello.app.id,
+            pid: hello.app.pid,
+            sdkProtocol: hello.protocol,
+            musedProtocol: PROTOCOL_VERSION,
+            message: rejection.message,
+          });
+        }
+        return;
+      }
+      if (!isSessionHelloParams(hello)) return;
       const deviceId = await this.resolveHello(hello, source, active);
       if (this.stopped || active.aborted) return;
       if (typeof deviceId !== "string") {
@@ -376,34 +418,27 @@ export class AppLink {
   }
 
   private async resolveHello(
-    hello: SessionHelloParams,
+    hello: SessionIdentity,
     source: DiscoveredSocket | SimctlBackend,
     signal: AbortSignal,
   ): Promise<string | SessionRejectParams> {
     const udid = hello.device.simulatorUdid;
-    if (
-      source !== this.simulators ||
-      hello.protocol !== PROTOCOL_VERSION ||
-      hello.sdk.platform !== "ios" ||
-      !udid
-    ) {
-      return resolveSession(hello, source, this.registry, signal);
+    if (source !== this.simulators || hello.sdk.platform !== "ios" || !udid) {
+      return verifyOwner(hello, source, this.registry, signal);
     }
     try {
-      if (!this.registry.getDevice(udid)) await this.refreshDevices(undefined, signal);
+      if (hello.protocol === PROTOCOL_VERSION && !this.registry.getDevice(udid)) {
+        await this.refreshDevices(undefined, signal);
+      }
       signal.throwIfAborted();
-      return await resolveSession(hello, source, this.registry, signal);
+      return await verifyOwner(hello, source, this.registry, signal);
     } catch (cause) {
       signal.throwIfAborted();
       throw new SimulatorQueryError(udid, cause);
     }
   }
 
-  private waitForHello(
-    rpc: RpcConnection,
-    socket: Socket,
-    timeoutMs: number,
-  ): Promise<SessionHelloParams> {
+  private waitForHello(rpc: RpcConnection, socket: Socket, timeoutMs: number): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         clearTimeout(timer);
@@ -422,10 +457,6 @@ export class AppLink {
       const off = rpc.onEvent((event) => {
         if (event.method !== SdkMethod.SESSION_HELLO) return;
         cleanup();
-        if (!isSessionHelloParams(event.params)) {
-          reject(new Error("Invalid session.hello payload"));
-          return;
-        }
         resolve(event.params);
       });
     });

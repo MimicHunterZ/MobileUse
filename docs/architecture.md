@@ -62,6 +62,8 @@ CLI 和应用分别与 `mused` 建立连接。两条链路共用 [RPC](../protoc
 
 ### 建立与断开
 
+[协议版本](../protocol/schema/common.ts)使用独立于软件发布版本的整数，发生不兼容变更时递增。两条链路握手都要求版本相等。应用扫描只向当前请求报告已核实归属的协议冲突，不将被拒绝的进程登记为会话。CLI 的处理方式见 [apps](../.agents/skills/mobileuse/references/apps.md)。
+
 SDK 在 [`session.hello`](../protocol/schema/session.ts) 中报告应用、前台状态和模块能力。`mused` 核对版本与归属，通过后先发送 `session.welcome`，再为前台会话启动心跳。Android 和 iOS SDK 等待握手时只接受版本匹配的 `session.welcome` 或拒绝连接的 `session.reject`。提前到达的心跳、请求、取消消息和握手后的重复握手都会导致断连。命令所需能力缺失时返回 `UNSUPPORTED`。握手中的屏幕参数只用于初始化，采集时重新读取。
 
 Android 依据已启动且未停止的 Activity 判断前台，iOS 依据应用激活与失活通知更新。界面查询、源码定位和限定应用的输入要求前台。Android 输入还要核对焦点窗口，例如系统权限框出现时，应用可以仍在前台但已失去焦点。

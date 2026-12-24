@@ -61,6 +61,6 @@ import Testing
     )
     #expect(node.id == 7)
     #expect(node.ext?["tag"] == .string("vip"))
-    #expect(ProtocolConstants.protocolVersion == 3)
+    #expect(ProtocolConstants.protocolVersion == 1)
     #expect(ProtocolMethods.uiGetTree == "ui.getTree")
 }

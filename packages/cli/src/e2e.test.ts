@@ -103,6 +103,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   let stopped: Promise<void>;
   const sdkConnections: RpcConnection[] = [];
 
+  let sdkProtocol: number;
   async function startSdk(pid: number) {
     const server = createServer((socket) => {
       const rpc = new RpcConnection(socket);
@@ -127,7 +128,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       });
 
       rpc.sendEvent(SdkMethod.SESSION_HELLO, {
-        protocol: PROTOCOL_VERSION,
+        protocol: pid === 4242 ? sdkProtocol : PROTOCOL_VERSION,
         sdk: { version: "0.1.0", platform: "android" },
         app: { id: "com.example.demo", name: "Demo", version: "1.0.0", pid },
         device: { osVersion: "15", model: "Pixel 8", simulatorUdid: null },
@@ -149,6 +150,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     tmpHome = mkdtempSync(join(tmpdir(), "muse-e2e-"));
 
     beforeReply = undefined;
+    sdkProtocol = PROTOCOL_VERSION;
     await startSdk(4242);
     const fakeBackend: DeviceDiscoveryBackend = {
       watchDevices(onDevices) {
@@ -201,6 +203,76 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     sdkServers.clear();
     rmSync(tmpHome, { recursive: true, force: true });
+  });
+
+  it.each([PROTOCOL_VERSION, PROTOCOL_VERSION + 1])(
+    "rejects a device-only app selector with SDK protocol %i",
+    async (version) => {
+      sdkProtocol = version;
+      const paths = resolveMusePaths(tmpHome);
+      const lock = await runCli(["lock"], { paths, env: {} });
+      const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
+      const requests: string[] = [];
+      beforeReply = async (_, method) => {
+        requests.push(method);
+      };
+      for (const command of [
+        ["tree", "--format", "json"],
+        ["eval", "1"],
+      ]) {
+        const result = await runCli([...command, "-a", "emulator-5554/"], { paths, env });
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          ok: false,
+          error: { code: "NOT_FOUND" },
+        });
+      }
+      const fromEnv = await runCli(["tree", "--format", "json"], {
+        paths,
+        env: { ...env, MUSE_APP: "emulator-5554/" },
+      });
+      expect(JSON.parse(fromEnv.stdout).error.code).toBe("NOT_FOUND");
+      expect(requests).toEqual([]);
+    },
+  );
+
+  it("reports incompatible SDKs per scan and keeps compatible targets usable", async () => {
+    const paths = resolveMusePaths(tmpHome);
+    const lock = await runCli(["lock"], { paths, env: {} });
+    const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
+    const run = (...args: string[]) => runCli(args, { paths, env });
+    sdkProtocol = PROTOCOL_VERSION + 1;
+    const mismatch = {
+      appId: "com.example.demo",
+      pid: 4242,
+      deviceId: "emulator-5554",
+      sdkProtocol,
+      musedProtocol: PROTOCOL_VERSION,
+      message: expect.stringContaining(
+        `SDK protocol ${sdkProtocol} is incompatible with mused protocol ${PROTOCOL_VERSION}`,
+      ),
+    };
+    for (const cmd of ["apps", "tree"]) {
+      const result = await run(cmd);
+      expect(result.exitCode).toBe(6);
+      expect(JSON.parse(result.stdout).error).toMatchObject({
+        code: "PROTOCOL_MISMATCH",
+        message: expect.stringMatching(/SDK is outdated.*rebuild.*mused is outdated.*restart/),
+        data: { protocolMismatches: [mismatch] },
+      });
+    }
+    await startSdk(4243);
+    expect(JSON.parse((await run("apps")).stdout).data).toMatchObject({
+      apps: [{ pid: 4243 }],
+      protocolMismatches: [mismatch],
+    });
+    const tree = (target: string) => run("tree", "-a", target);
+    expect((await tree("emulator-5554/com.example.demo:4242")).exitCode).toBe(6);
+    expect(JSON.parse((await tree("other")).stdout).error.code).toBe("NOT_FOUND");
+    expect((await tree("com.example.demo:4243")).exitCode).toBe(0);
+    sdkProtocol = PROTOCOL_VERSION;
+    const recovered = JSON.parse((await run("apps")).stdout).data;
+    expect(recovered.apps).toHaveLength(2);
+    expect(recovered.protocolMismatches).toBeUndefined();
   });
 
   it("dispatches every daemon method with its parameter and result schemas", async () => {

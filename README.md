@@ -2,7 +2,7 @@
 
 MobileUse 让 AI Agent 通过 `muse` 查询运行中 App 的 UI 快照，在 Android 和 iOS 模拟器上按节点引用或全屏坐标[点击](.agents/skills/mobileuse/references/tap.md)、[双击](.agents/skills/mobileuse/references/doubletap.md)、[长按](.agents/skills/mobileuse/references/longpress.md)、[滑动](.agents/skills/mobileuse/references/swipe.md)和[拖动](.agents/skills/mobileuse/references/drag.md)，也可直接[发送设备按键](.agents/skills/mobileuse/references/key.md)。Android 与 iOS 模拟器上的 Debug 应用还可直接[执行原生代码片段](.agents/skills/mobileuse/references/eval.md)。Debug 快照支持 Android View、Compose、iOS UIKit、SwiftUI 和两端的 Flutter 混排。
 
-用 `muse --version` [核对协议版本](.agents/skills/mobileuse/references/daemon-status.md#结果判断与异常处理)。升级前按[停止与重启步骤](.agents/skills/mobileuse/references/daemon-stop.md)同步更新工具和应用内 SDK。
+用 `muse --version` [核对协议版本](.agents/skills/mobileuse/references/daemon-status.md#结果判断与异常处理)。协议不一致时按[升级步骤](.agents/skills/mobileuse/references/daemon-stop.md)更新落后的一端。
 
 - [系统架构](docs/architecture.md) · [UI 快照](docs/architecture/ui-snapshot.md) · [Flutter 采集](docs/architecture/flutter.md)
 - [CLI 与 Skill 安装](docs/cli.md) · [命令手册](.agents/skills/mobileuse/SKILL.md) · [iOS 接入与验收](sdk/ios/README.md) · [Flutter 接入与验收](sdk/flutter/README.md)

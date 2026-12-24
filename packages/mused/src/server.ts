@@ -34,7 +34,7 @@ import { LiveResolver } from "./input/live-resolver.ts";
 import { LockManager } from "./lock-manager.ts";
 import { ensureMuseHome, type MusePaths, resolveMusePaths } from "./paths.ts";
 import { AppLink } from "./session/app-link.ts";
-import { Registry } from "./session/registry.ts";
+import { Registry, rejectIncompatibleApps } from "./session/registry.ts";
 import { SnapshotQuery } from "./snapshot/snapshot-query.ts";
 
 const daemonMethods = Object.values(DaemonMethod);
@@ -234,7 +234,7 @@ export class MusedServer {
       if (params.protocol !== PROTOCOL_VERSION) {
         throw new RpcProtocolError(
           "PROTOCOL_MISMATCH",
-          `CLI protocol ${params.protocol} is incompatible with mused protocol ${PROTOCOL_VERSION}`,
+          `CLI protocol ${params.protocol} is incompatible with mused protocol ${PROTOCOL_VERSION}. Upgrade the CLI if outdated, or restart an outdated mused with the matching CLI.`,
           { expectedProtocol: PROTOCOL_VERSION },
         );
       }
@@ -279,8 +279,10 @@ export class MusedServer {
     },
 
     [DaemonMethod.APPS_LIST]: async (params, _timeoutMs, signal) => {
-      await this.appLink.scanApps(params.device, signal);
-      return { apps: this.registry.listApps(params.device) };
+      const protocolMismatches = await this.appLink.scanApps(params.device, signal);
+      const apps = this.registry.listApps(params.device);
+      if (!apps.length) rejectIncompatibleApps(protocolMismatches);
+      return protocolMismatches.length ? { apps, protocolMismatches } : { apps };
     },
 
     [DaemonMethod.LOCK_ACQUIRE]: async (params, _timeoutMs, signal) => {

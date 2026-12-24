@@ -1,6 +1,7 @@
 import { hash } from "node:crypto";
 import { join } from "node:path";
 import {
+  type AppProtocolMismatch,
   type AppView,
   SdkModule,
   type SessionHelloParams,
@@ -43,6 +44,14 @@ function snapshotSegment(id: string): string {
   const name = id.replace(/[A-Z]+/g, "~$&~");
   if (/^[\w-][\w.-]*$/.test(id) && !id.endsWith(".") && name.length <= 255) return name;
   return `@${hash("sha256", Buffer.from(id, "utf16le"))}`;
+}
+
+export function rejectIncompatibleApps(protocolMismatches: AppProtocolMismatch[]): void {
+  if (!protocolMismatches.length) return;
+  const message = protocolMismatches
+    .map((m) => `${m.deviceId}/${m.appId}:${m.pid} — ${m.message}`)
+    .join("\n");
+  throw new RpcProtocolError("PROTOCOL_MISMATCH", message, { protocolMismatches });
 }
 
 export class Registry {
@@ -161,37 +170,29 @@ export class Registry {
     });
   }
 
-  public resolveApp(deviceId: string, explicitApp?: string): ConnectedApp {
+  public resolveApp(
+    deviceId: string,
+    explicitApp?: string,
+    mismatches: readonly AppProtocolMismatch[] = [],
+  ): ConnectedApp {
     const candidates = [...this.appsBySocketKey.values()].filter((a) => a.deviceId === deviceId);
-    if (candidates.length === 0) {
-      throw new RpcProtocolError(
-        "NOT_FOUND",
-        `No MobileUse-enabled app connected on device ${deviceId}`,
-        { kind: "app", deviceId },
-      );
-    }
-
-    if (!explicitApp) {
-      if (candidates.length === 1 && candidates[0]) {
-        return candidates[0];
-      }
-      throw new RpcProtocolError(
-        "AMBIGUOUS",
-        `Multiple apps connected on ${deviceId}; specify -a/--app`,
-        {
-          apps: candidates.map((a) => `${a.appId}:${a.pid}`),
-        },
-      );
-    }
-
-    // Match `<appId>`, `<appId>:<pid>`, or `<deviceId>/<appId>[:<pid>]`
-    const normalized = explicitApp.startsWith(`${deviceId}/`)
+    const normalized = explicitApp?.startsWith(`${deviceId}/`)
       ? explicitApp.slice(deviceId.length + 1)
       : explicitApp;
-    const matched = candidates.filter(
-      (a) => a.appId === normalized || `${a.appId}:${a.pid}` === normalized,
-    );
-    if (matched.length === 0) {
+    const matches = ({ appId, pid }: Pick<ConnectedApp, "appId" | "pid">) =>
+      normalized === undefined ||
+      (normalized !== "" && (appId === normalized || `${appId}:${pid}` === normalized));
+    const matched = candidates.filter(matches);
+    const [single] = matched;
+    if (!single) {
+      rejectIncompatibleApps(mismatches.filter((m) => m.deviceId === deviceId && matches(m)));
+      if (explicitApp === undefined || candidates.length === 0) {
+        throw new RpcProtocolError(
+          "NOT_FOUND",
+          `No MobileUse-enabled app connected on device ${deviceId}`,
+          { kind: "app", deviceId },
+        );
+      }
       throw new RpcProtocolError(
         "NOT_FOUND",
         `App "${explicitApp}" not connected on device ${deviceId}`,
@@ -201,15 +202,11 @@ export class Registry {
     if (matched.length > 1) {
       throw new RpcProtocolError(
         "AMBIGUOUS",
-        `Multiple processes match "${explicitApp}"; specify <appId>:<pid>`,
-        {
-          apps: matched.map((a) => `${a.appId}:${a.pid}`),
-        },
+        explicitApp === undefined
+          ? `Multiple apps connected on ${deviceId}; specify -a/--app`
+          : `Multiple processes match "${explicitApp}"; specify <appId>:<pid>`,
+        { apps: matched.map((a) => `${a.appId}:${a.pid}`) },
       );
-    }
-    const single = matched[0];
-    if (!single) {
-      throw new RpcProtocolError("NOT_FOUND", `App "${explicitApp}" not found`, { kind: "app" });
     }
     return single;
   }

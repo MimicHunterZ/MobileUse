@@ -41,6 +41,15 @@ export const ModuleDescriptorSchema = Type.Object(
 );
 export type ModuleDescriptor = Static<typeof ModuleDescriptorSchema>;
 
+// Only for diagnosing rejected peers. Session admission requires the complete hello.
+export const SessionIdentitySchema = Type.Object({
+  protocol: Type.Integer(),
+  sdk: Type.Object({ platform: PlatformSchema }),
+  app: Type.Object({ id: Type.String(), pid: Type.Integer() }),
+  device: Type.Object({ simulatorUdid: DeviceInfoSchema.properties.simulatorUdid }),
+});
+export type SessionIdentity = Static<typeof SessionIdentitySchema>;
+
 export const SessionHelloParamsSchema = Type.Object(
   {
     protocol: Type.Integer(),

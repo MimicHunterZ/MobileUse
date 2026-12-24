@@ -1,4 +1,5 @@
 import type {
+  AppProtocolMismatch,
   AppsListResult,
   AppView,
   DaemonStatusResult,
@@ -64,6 +65,13 @@ export const environmentCommands = {
       result: "apps",
       fields: {
         apps: "已连接的应用进程，含后台进程",
+        protocolMismatches: "同时发现的协议不兼容进程",
+        "protocolMismatches[].deviceId": "所属设备",
+        "protocolMismatches[].appId": "应用标识",
+        "protocolMismatches[].pid": "进程号",
+        "protocolMismatches[].sdkProtocol": "应用内 SDK 的协议版本",
+        "protocolMismatches[].musedProtocol": "运行中 mused 的协议版本",
+        "protocolMismatches[].message": "版本冲突和升级建议",
         "apps[].target": "完整目标，可传给 --app。同一设备上的同一应用有多个进程时含 PID",
         "apps[].deviceId": "所属设备",
         "apps[].appId": "应用标识",
@@ -73,7 +81,12 @@ export const environmentCommands = {
         "apps[].platform": "应用平台",
         "apps[].modules": "SDK 声明的模块名",
         "apps[].foreground": "应用报告的前台状态",
-      } satisfies Record<keyof AppsListResult | `apps[].${keyof AppView}`, string>,
+      } satisfies Record<
+        | keyof AppsListResult
+        | `protocolMismatches[].${keyof AppProtocolMismatch}`
+        | `apps[].${keyof AppView}`,
+        string
+      >,
     },
   },
   lock: {

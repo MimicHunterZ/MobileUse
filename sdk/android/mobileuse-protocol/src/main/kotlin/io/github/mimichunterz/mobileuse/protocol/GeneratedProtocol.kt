@@ -4,7 +4,7 @@
 package io.github.mimichunterz.mobileuse.protocol
 
 public object ProtocolConstants {
-    public const val PROTOCOL_VERSION: Int = 3
+    public const val PROTOCOL_VERSION: Int = 1
     public const val MAX_FRAME_BYTES: Int = 16777216
     public const val IOS_SIMULATOR_PORT_START: Int = 27100
     public const val IOS_SIMULATOR_PORT_END: Int = 27119

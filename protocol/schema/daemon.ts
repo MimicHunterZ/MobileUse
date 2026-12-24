@@ -142,8 +142,24 @@ export const AppViewSchema = Type.Object(
 );
 export type AppView = Static<typeof AppViewSchema>;
 
+const AppProtocolMismatchSchema = Type.Object(
+  {
+    deviceId: Type.String(),
+    appId: Type.String(),
+    pid: Type.Integer(),
+    sdkProtocol: Type.Integer(),
+    musedProtocol: Type.Integer(),
+    message: Type.String(),
+  },
+  strict,
+);
+export type AppProtocolMismatch = Static<typeof AppProtocolMismatchSchema>;
+
 export const AppsListResultSchema = Type.Object(
-  { apps: Type.Array(AppViewSchema) },
+  {
+    apps: Type.Array(AppViewSchema),
+    protocolMismatches: Type.Optional(Type.Array(AppProtocolMismatchSchema)),
+  },
   { $id: "AppsListResult", ...strict },
 );
 export type AppsListResult = Static<typeof AppsListResultSchema>;

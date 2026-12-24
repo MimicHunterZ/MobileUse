@@ -9,7 +9,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { expect, expectTypeOf, it, onTestFinished, vi } from "vitest";
 import { MUSED_VERSION } from "../client.ts";
-import { AppLink, resolveSession } from "../session/app-link.ts";
+import { AppLink, verifyOwner } from "../session/app-link.ts";
 import { Registry } from "../session/registry.ts";
 import { AdbBackend } from "./adb-backend.ts";
 import { parseRunningApps, parseSimulators, SimctlBackend } from "./simctl-backend.ts";
@@ -263,15 +263,11 @@ it("checks protocol and device ownership before accepting an SDK session", async
   expect(isSessionHelloParams(hello)).toBe(true);
   const incompatible = { ...hello, protocol: PROTOCOL_VERSION + 1 };
   expect(isSessionHelloParams(incompatible)).toBe(true);
-  await expect(resolveSession(incompatible, simulators, registry, signal)).resolves.toMatchObject({
-    code: "PROTOCOL_MISMATCH",
-    expectedProtocol: PROTOCOL_VERSION,
-  });
-  await expect(resolveSession(hello, simulators, registry, signal)).resolves.toMatchObject({
+  await expect(verifyOwner(hello, simulators, registry, signal)).resolves.toMatchObject({
     code: "NOT_FOUND",
   });
   const socket = { deviceId: "emulator-5554", socketName: "mobileuse_56272", pid: 56272 };
-  await expect(resolveSession(hello, socket, registry, signal)).resolves.toMatchObject({
+  await expect(verifyOwner(hello, socket, registry, signal)).resolves.toMatchObject({
     code: "INVALID_ARGS",
   });
   const android: SessionHelloParams = {
@@ -279,8 +275,8 @@ it("checks protocol and device ownership before accepting an SDK session", async
     sdk: { ...hello.sdk, platform: "android" },
     device: { model: "Pixel 8", osVersion: "15" },
   };
-  await expect(resolveSession(android, socket, registry, signal)).resolves.toBe(socket.deviceId);
-  await expect(resolveSession(android, simulators, registry, signal)).resolves.toMatchObject({
+  await expect(verifyOwner(android, socket, registry, signal)).resolves.toBe(socket.deviceId);
+  await expect(verifyOwner(android, simulators, registry, signal)).resolves.toMatchObject({
     code: "NOT_FOUND",
   });
 });

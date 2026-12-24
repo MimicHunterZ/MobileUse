@@ -11,10 +11,10 @@ import { commands } from "./definitions/runtime.ts";
 import { beforeSendFailure, CommandSession, toProtocolError } from "./execute.ts";
 import { renderUsages } from "./help.ts";
 import { type CliRunResult, jsonFailure, jsonSuccess, scriptSuccess } from "./output.ts";
+import { CLI_VERSION } from "./version.ts";
 
 export type { CliRunResult } from "./output.ts";
-
-export const CLI_VERSION = "0.1.0";
+export { CLI_VERSION };
 
 export interface CliRunOptions {
   paths?: MusePaths;
