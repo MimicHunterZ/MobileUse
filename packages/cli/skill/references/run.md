@@ -33,7 +33,11 @@ return basename(path)
 
 脚本不会自动补写 `await`。有依赖的操作逐条等待，独立任务可用 `await Promise.all(...)`。脚本正常返回前等待已发起的 MobileUse 命令完成。普通定时器和监听器不会延长运行时间。
 
-命令失败会抛出带有 `code`、`message` 和可选 `data` 的异常。脚本可捕获异常并继续。运行失败时，`error.data.commands` 按调用顺序列出命令名和已知状态。检查 `succeeded` 的锁回执、`failed` 的错误码与数据。子进程退出时仍为 `pending` 的命令可能已经执行，先用 `muse locks` 核对锁状态。
+选项请传普通对象。异步获取目标时先等待结果，例如 `await muse.input.key("ENTER", await getTarget())`。直接传 Promise、thenable、Map 或 Proxy 会在发送前报 `INVALID_ARGS`。接受选项的远端命令都可单独指定超时，例如 `await muse.find({ text: "登录", timeout: "30s" })`。
+
+命令失败会抛出带有 `code`、`message` 和可选 `data` 的异常。脚本可捕获异常并继续。脚本主体运行时抛出的 `SyntaxError`（如解析无效 JSON）记为 `INTERNAL`。`muse.eval()` 保留远端错误码，收到 `COMPILE_ERROR` 时也要检查此前输入的回执。
+
+运行失败时，`error.data.commands` 按调用顺序列出命令名和已知状态。检查 `succeeded` 的锁回执、`failed` 的错误码与数据。子进程退出时仍为 `pending` 的命令可能已经执行，先用 `muse locks` 核对锁状态。
 
 ## 点击
 
@@ -115,7 +119,7 @@ TS
 
 ## 一次采集，多次本地查询
 
-用 `const snapshot = await muse.tree()` 取得完整界面。`snapshot.tree` 是根节点数组，可沿 `children` 遍历，包括隐藏、视口外和压缩展示时折叠的节点。`snapshot.snapshotId` 和 `snapshot.snapshotPath` 标识这次采集及其完整文件。传入 `muse.tree({ ref, device, app, lock })` 时各项可选，指定 `ref` 后仅返回原节点或页面的当前子树。
+用 `const snapshot = await muse.tree()` 取得完整界面。`snapshot.tree` 是根节点数组，可沿 `children` 遍历，包括隐藏、视口外和压缩展示时折叠的节点。`snapshot.snapshotId` 和 `snapshot.snapshotPath` 标识这次采集及其完整文件。传入 `muse.tree({ ref, device, app, lock })` 时各项可选，指定 `ref` 后仅返回原节点或页面的当前子树。查询全局树时省略 `ref`，显式传入 `ref: undefined` 会报 `INVALID_ARGS`。
 
 `snapshot.find({ text, className, testId, exact })` 按 [find](find.md) 的规则同步返回匹配数组，仅搜索已取得的节点，无需连接设备。页面变化后，旧快照仍保留原值。需要观察变化时用 `await muse.find(...)` 重新采集，读取结果的 `matches`。
 

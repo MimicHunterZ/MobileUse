@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, fork, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -24,6 +24,9 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { commandArgs, parseArgv } from "./argv.ts";
+import type { ScriptRequest } from "./code-mode/runner.ts";
+import { CommandSession } from "./execute.ts";
 import { runCli } from "./index.ts";
 
 const hello = { protocol: PROTOCOL_VERSION, daemonVersion: "0.1.0" };
@@ -176,6 +179,62 @@ it("forwards eval runtime, source file path, and omits unspecified thread", asyn
     code: "1 + 2\n",
     deadlineMs: expect.any(Number),
   });
+});
+
+it("rejects proxy options without invoking traps or inheriting the default lock", async () => {
+  const { paths, requests } = await listen(() => hello);
+  const script = `
+    const traps = []
+    const options = new Proxy({}, {
+      get(_, key) {
+        traps.push(key)
+        if (key === "then") return resolve => resolve({ lock: "other" })
+      },
+      has(_, key) { traps.push(key); return false }
+    })
+    const target = await options
+    traps.length = 0
+    const errors = []
+    for (const call of [
+      () => muse.input.key("ENTER", options),
+      () => muse.input.swipe("up", options),
+    ]) {
+      try { await call() }
+      catch (error) { errors.push({ code: error.code, ...error.data }) }
+    }
+    return { target, traps, errors }
+  `;
+  const result = await runCli(["run", script], { paths, env: { MUSE_LOCK: "default" } });
+  expect(requests).toEqual([]);
+  expect(JSON.parse(result.stdout).data).toEqual({
+    target: { lock: "other" },
+    traps: [],
+    errors: Array(2).fill({ code: "INVALID_ARGS", delivery: "not_sent" }),
+  });
+});
+
+it("honors non-enumerable script eval options and reads getters once", async () => {
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO ? hello : { thread: "main", value: 1 },
+  );
+  const script = `
+    let reads = 0
+    await muse.eval(Object.defineProperties({ code: "1" }, {
+      lock: { get() { reads++; return "other" } },
+      app: { value: "com.example.other" },
+      timeout: { value: "30s" },
+    }))
+    await muse.eval({ code: "1", lock: undefined, app: undefined })
+    return reads
+  `;
+  const result = await runCli(["run", "--timeout", "5s", script], {
+    paths,
+    env: { MUSE_LOCK: "default", MUSE_APP: "com.example.default" },
+  });
+  expect(requests[1]?.params).toMatchObject({ lock: "other", app: "com.example.other" });
+  expect(requests[1]?.timeoutMs).toBeGreaterThan(25000);
+  expect(requests[2]?.params).toMatchObject({ lock: "default", app: "com.example.default" });
+  expect(JSON.parse(result.stdout).data).toBe(1);
 });
 
 it("binds eval handles and passes code after -- verbatim", async () => {
@@ -517,6 +576,189 @@ it.each<[string[], JsonValue]>([
 
 const unknown = { delivery: "unknown", release: "unknown" };
 const notSent = { delivery: "not_sent" };
+
+it("rejects new script commands while flushing logs after the result", async () => {
+  const { paths, requests } = await listen(() => hello);
+  const worker = fork(join(import.meta.dirname, "code-mode/worker.ts"), { silent: true });
+  onTestFinished(() => {
+    if (worker.exitCode === null) worker.kill();
+  });
+  const messages: unknown[] = [];
+  worker.on("message", (message) => {
+    messages.push(message);
+    if (messages.length === 1) worker.send("after-result");
+    if (Array.isArray(message)) worker.stderr?.resume();
+  });
+  const closed = once(worker, "close");
+  const args = commandArgs(parseArgv(["run"]), {});
+  if (args.path !== "run") throw new Error("Expected run");
+  worker.send({
+    source: "<inline>",
+    pretty: false,
+    defaults: args.values,
+    connection: { paths },
+    code: `
+      // Keep the worker alive in flush() until the parent receives our probe.
+      process.stderr.write("x".repeat(2 * 1024 * 1024))
+      process.once("message", async () => {
+        const results = await Promise.allSettled([
+          muse.lock(), muse.input.key("ENTER"), muse.eval({code: "1"})
+        ])
+        process.send(results.map(r => r.reason))
+      })
+      return 7
+    `,
+  } satisfies ScriptRequest);
+  expect(await closed).toEqual([0, null]);
+  expect(requests).toEqual([]);
+  expect(messages).toMatchObject([
+    { type: "muse.run", payload: { ok: true } },
+    [
+      { code: "DISCONNECTED" },
+      { code: "DISCONNECTED", data: notSent },
+      { code: "DISCONNECTED", data: { execution: "not_started" } },
+    ],
+  ]);
+});
+
+it("cannot start a connection when a session closes during eval preparation", async () => {
+  const { paths, requests } = await listen(() => null);
+  const args = commandArgs(parseArgv(["eval", "1"]), {});
+  if (args.path !== "eval") throw new Error("Expected eval");
+  const session = new CommandSession({ paths });
+  const pending = session.execute(args, Date.now());
+  session.close();
+  await expect(pending).rejects.toMatchObject({
+    code: "DISCONNECTED",
+    data: { execution: "not_started" },
+  });
+  expect(requests).toEqual([]);
+});
+
+it("does not start a daemon if the session closes during the first socket attempt", async () => {
+  const home = mkdtempSync(join(tmpdir(), "muse-close-"));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  const paths = resolveMusePaths(home);
+  const marker = join(home, "spawned");
+  const daemonBinPath = join(home, "fake-daemon.mjs");
+  writeFileSync(
+    daemonBinPath,
+    `
+      import { writeFileSync } from "node:fs"
+      import { createServer } from "node:net"
+      writeFileSync(${JSON.stringify(marker)}, "1")
+      const server = createServer(socket => { socket.destroy(); server.close() })
+      server.listen(${JSON.stringify(paths.socketPath)})
+      setTimeout(() => process.exit(1), 3000).unref()
+    `,
+  );
+  const session = new CommandSession({ paths, daemonBinPath });
+  const args = commandArgs(parseArgv(["key", "ENTER"]), {});
+  if (args.path !== "key") throw new Error("Expected key");
+  const pending = session.execute(args, Date.now());
+  session.close();
+  await expect(pending).rejects.toMatchObject({ code: "DISCONNECTED", data: notSent });
+  expect(existsSync(marker)).toBe(false);
+  expect(existsSync(paths.startLockPath)).toBe(false);
+});
+
+it("does not send hello if the session closes while connecting to an existing daemon", async () => {
+  const { paths, requests } = await listen(() => hello);
+  const session = new CommandSession({ paths });
+  const args = commandArgs(parseArgv(["devices"]), {});
+  if (args.path !== "devices") throw new Error("Expected devices");
+  const pending = session.execute(args, Date.now());
+  session.close();
+  await expect(pending).rejects.toMatchObject({ code: "DISCONNECTED" });
+  expect(requests).toEqual([]);
+});
+
+it("closes a handshake in flight without writing the input request", async () => {
+  const { paths, requests } = await listen(() => {
+    session.close();
+    return hello;
+  });
+  const session = new CommandSession({ paths });
+  const args = commandArgs(parseArgv(["key", "ENTER"]), {});
+  if (args.path !== "key") throw new Error("Expected key");
+  await expect(session.execute(args, Date.now())).rejects.toMatchObject({
+    code: "DISCONNECTED",
+    data: notSent,
+  });
+  expect(requests.map((request) => request.method)).toEqual([DaemonMethod.CLI_HELLO]);
+});
+
+it.each(["handshake", "disconnect"])(
+  "isolates script call stacks on shared %s failure",
+  async (failure) => {
+    let calls = 0;
+    const { paths, requests } = await listen(async (rpc, request) => {
+      if (failure === "handshake")
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Wrong protocol", { expectedProtocol: 2 });
+      if (request.method === DaemonMethod.CLI_HELLO) return hello;
+      if (++calls === 2) rpc.close();
+      else await once(rpc.closedSignal, "abort");
+      return null;
+    });
+    const code = `
+      function first() { return muse.devices() }
+      function second() { return muse.locks() }
+      const [a, b] = (await Promise.allSettled([first(), second()])).map(r => r.reason)
+      return {
+        same: a === b,
+        errors: [a, b].map(e => ({
+          code: e.code, message: e.message, data: e.data, stack: e.stack, cause: e.cause?.code
+        }))
+      }
+    `;
+    const result = await runCli(["run", code], { paths, env: {} });
+    const handshake = failure === "handshake";
+    expect(requests).toHaveLength(handshake ? 1 : 3);
+    const error = handshake
+      ? { code: "PROTOCOL_MISMATCH", message: "Wrong protocol", data: { expectedProtocol: 2 } }
+      : { code: "DISCONNECTED", message: "RPC connection closed" };
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: true,
+      data: {
+        same: false,
+        errors: ["first", "second"].map((name) => ({
+          ...error,
+          stack: expect.stringContaining(`at ${name} (`),
+          cause: error.code,
+        })),
+      },
+    });
+  },
+);
+
+it("isolates nested error data across concurrent and later calls after a failed handshake", async () => {
+  let details: JsonValue = { version: 3 };
+  for (let i = 0; i < 2500; i++) details = [details];
+  const { paths, requests } = await listen(() => {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Wrong protocol", {
+      expectedProtocol: 2,
+      details,
+    });
+  });
+  const code = `
+    function leaf({ details }) {
+      while (Array.isArray(details)) details = details[0]
+      return details
+    }
+    const [a, b] = (await Promise.allSettled([muse.devices(), muse.locks()])).map(r => r.reason)
+    a.data.expectedProtocol = 99
+    leaf(a.data).version = 88
+    const c = await muse.devices().catch(e => e)
+    return [b, c, a.cause].map(e => [e.name, e.data.expectedProtocol, leaf(e.data).version])
+  `;
+  const result = await runCli(["run", code], { paths, env: {} });
+  expect(requests.map((request) => request.method)).toEqual([DaemonMethod.CLI_HELLO]);
+  const original = ["RpcRemoteError", 2, 3];
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    ok: true,
+    data: [original, original, original],
+  });
+});
 
 it("reports no input sent when the handshake fails", async () => {
   const { paths, requests } = await listen(() => {

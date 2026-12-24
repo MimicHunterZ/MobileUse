@@ -34,21 +34,34 @@ export function beforeSendFailure(path: string, err: unknown) {
 export class CommandSession {
   private readonly options: ConnectionOptions;
   private connection?: Promise<DaemonClient>;
+  private client?: DaemonClient;
+  private closed = false;
 
   constructor(options: ConnectionOptions) {
     this.options = options;
   }
 
+  assertOpen(path?: RemotePath) {
+    if (!this.closed) return;
+    const error = new RpcProtocolError("DISCONNECTED", "Command session is closed");
+    throw path ? beforeSendFailure(path, error) : error;
+  }
+
   private async connect() {
-    this.connection ??= connectOrStartDaemon(this.options);
-    return (await this.connection).call;
+    this.assertOpen();
+    this.connection ??= connectOrStartDaemon(this.options, () => this.assertOpen());
+    const client = await this.connection;
+    if (this.closed) {
+      client.close();
+      throw new RpcProtocolError("DISCONNECTED", "Command session closed during connection");
+    }
+    this.client = client;
+    return client.call;
   }
 
   close() {
-    void this.connection?.then(
-      (client) => client.close(),
-      () => {},
-    );
+    this.closed = true;
+    this.client?.close();
   }
 
   async execute(

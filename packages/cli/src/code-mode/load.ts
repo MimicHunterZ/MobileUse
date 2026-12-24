@@ -5,6 +5,33 @@ import type { Muse } from "./api.ts";
 
 const newline = /\r\n|[\n\r\u2028\u2029]/;
 
+export function isCompileError(error: unknown) {
+  if (!(error instanceof SyntaxError)) return false;
+  if (
+    "code" in error &&
+    (error.code === "ERR_INVALID_TYPESCRIPT_SYNTAX" ||
+      error.code === "ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX")
+  )
+    return true;
+
+  // import() also evaluates dependencies. Inspect only the throw site, and for
+  // the shared JSON parser its direct caller, never a loader further down the stack.
+  const stack = error.stack;
+  if (typeof stack !== "string") return false;
+  const header = `${error.name}: ${error.message}\n`;
+  const start = stack.indexOf(header);
+  if (start < 0) return false;
+  const frames = stack.slice(start + header.length).trimStart();
+  return (
+    frames.startsWith("at compileSourceTextModule (node:internal/modules/esm/") ||
+    frames.startsWith("at wrapSafe (node:internal/modules/cjs/") ||
+    frames.startsWith(
+      "at parse (<anonymous>)\n    at ModuleLoader.jsonStrategy (node:internal/modules/esm/translators:",
+    ) ||
+    /^at \S*[iI]nstantiate \(node:internal\/modules\/esm\/module_job:/.test(frames)
+  );
+}
+
 function staticImports(url: string, code: string) {
   try {
     return parse(code)[0].filter(({ d, ss }) => d === -1 && code.startsWith("import", ss));
@@ -99,7 +126,7 @@ export function scriptLocation(url: string, source: string, code: string, error:
       source,
       name: error.name,
     };
-  if (!error.stack) return location;
+  if (typeof error.stack !== "string") return location;
   const marker = error.stack.match(/^([ \t]*)\^+$/m);
   const lines = code.split(newline);
   location.stack = error.stack.replace(

@@ -1,3 +1,4 @@
+import { isProxy } from "node:util/types";
 import { parseDurationMs } from "@mimichunterz/mobileuse-mused/client";
 import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { prettyOption, queryOptions, targetOptions, timeoutOption } from "./definitions/options.ts";
@@ -247,9 +248,15 @@ export function scriptOptions(path: Path, parameters: ScriptOptions) {
   if (parameters.length > 1)
     throw new RpcProtocolError("INVALID_ARGS", `Unexpected argument for ${path}`);
   const [options = {}] = parameters;
-  if (typeof options !== "object" || options === null || Array.isArray(options))
+  if (typeof options !== "object" || options === null || isProxy(options) || Array.isArray(options))
     throw new RpcProtocolError("INVALID_ARGS", `Expected ${path} options object`);
-  return options;
+  const prototype = Object.getPrototypeOf(options);
+  if ((prototype !== Object.prototype && prototype !== null) || "then" in options)
+    throw new RpcProtocolError("INVALID_ARGS", `Expected plain ${path} options object`);
+  // Copy own options once so eval's object rest also includes non-enumerable targets.
+  return Object.fromEntries(
+    Object.getOwnPropertyNames(options).map((name) => [name, options[name]]),
+  );
 }
 
 export function scriptArgs(
@@ -265,7 +272,7 @@ export function scriptArgs(
   if (path === "tree" || commands[path].output.format === "input") values.format = "json";
   if (path === "tree") booleans.add("full");
   for (const [name, value] of Object.entries(options)) {
-    if (value === undefined) continue;
+    if (value === undefined && !(path === "tree" && name === "ref")) continue;
     if (scope === "local" && targetOptions.some((option) => option.name === name))
       throw new RpcProtocolError("INVALID_ARGS", `Unexpected local search option ${name}`);
     if (path === "tree" && (name === "depth" || name === "full" || name === "pretty"))

@@ -1,5 +1,11 @@
 import { setImmediate } from "node:timers/promises";
-import type { EvalResult, InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
+import {
+  type EvalResult,
+  type InputParams,
+  type InputResult,
+  stringifyJson,
+} from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type ScriptOptions, scriptArgs, scriptOptions } from "../argv.ts";
 import { scriptEvalArgs } from "../commands/eval.ts";
 import {
@@ -44,6 +50,7 @@ export class Execution {
   }
 
   async call<P extends RemotePath>(path: P, operands: readonly string[], options: ScriptOptions) {
+    this.session.assertOpen(path);
     const startedAt = Date.now();
     const index = this.nextIndex++;
     const report = (record: Progress["record"]) => sendToRunner({ index, record });
@@ -65,7 +72,12 @@ export class Execution {
       });
       return result.data as CommandData<P>;
     } catch (cause) {
-      const error = toProtocolError(cause);
+      // A failed handshake or disconnect can reject several calls with the same error.
+      const { code, message, data } = toProtocolError(cause);
+      const Failure = cause instanceof RpcRemoteError ? RpcRemoteError : RpcProtocolError;
+      // Error data is JSON and can be deeper than structuredClone supports.
+      const details: typeof data = data && JSON.parse(stringifyJson(data, false));
+      const error = new Failure(code, message, details, { cause });
       if (site.stack)
         error.stack = site.stack.replace(/^Error/, () => `${error.name}: ${error.message}`);
       report({

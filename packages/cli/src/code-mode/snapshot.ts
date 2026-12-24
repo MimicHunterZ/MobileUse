@@ -1,15 +1,9 @@
 import { type FindCriteria, findNodes } from "@mimichunterz/mobileuse-mused";
-import type { TreeGetParams } from "@mimichunterz/mobileuse-protocol";
-import { scriptArgs, scriptOptions } from "../argv.ts";
+import { type ScriptOptions, scriptArgs, scriptOptions } from "../argv.ts";
 import { parseFind } from "../commands/find.ts";
 import type { Execution } from "./execution.ts";
 
-export type TreeOptions = Pick<TreeGetParams, "device" | "app" | "lock"> & {
-  ref?: string;
-  timeout?: string;
-};
-
-export async function snapshot(execution: Execution, options: [options?: TreeOptions | undefined]) {
+export async function snapshot(execution: Execution, options: ScriptOptions) {
   const data = await execution.call("tree", [], options);
   if (!("tree" in data)) throw new Error("Expected a JSON tree");
   return {

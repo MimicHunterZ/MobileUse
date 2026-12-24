@@ -22,7 +22,7 @@ function run(args: string[], input?: string, cwd?: string) {
   expect(existsSync(home)).toBe(false);
   const envelope = JSON.parse(result.stdout);
   expect(envelope).toMatchObject({ command: "run", meta: { schema: "muse.v1" } });
-  return { envelope, status: result.status, stderr: result.stderr };
+  return { envelope, status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
 it("executes typed inline code in a fresh process with the CLI as parent", () => {
@@ -92,6 +92,20 @@ it.each([
   },
 );
 
+it.each([
+  'return JSON.parse("invalid json")',
+  'return { get value() { throw new SyntaxError("getter") } }',
+  'Promise.reject(new SyntaxError("late"))',
+])("reports a runtime SyntaxError as a script exception for %s", (body) => {
+  const result = run([`console.log("running")\n${body}`]);
+  expect(result.stderr).toBe("running\n");
+  expect(result.status).toBe(1);
+  expect(result.envelope.error).toMatchObject({
+    code: "INTERNAL",
+    data: { name: "SyntaxError", line: 2 },
+  });
+});
+
 it("keeps the worker result separate from application IPC messages", () => {
   const { status, envelope } = run([
     'process.send("ready"); process.send({ record: {}, index: 0 }); return 42',
@@ -100,13 +114,46 @@ it("keeps the worker result separate from application IPC messages", () => {
   expect(envelope).toMatchObject({ ok: true, data: 42 });
 });
 
-it("serializes a deeply nested script value once with JSON property and array semantics", () => {
+it("rejects IPC results containing more than one JSON value", () => {
   const { status, envelope } = run([
+    `const payload = { ok: true, json: 'null, "ok": false' }
+    await new Promise(resolve => process.send({ type: "muse.run", payload }, resolve))
+    process.exit(0)`,
+  ]);
+  expect(status).toBe(1);
+  expect(envelope.error).toMatchObject({ code: "INTERNAL", message: "Invalid script JSON result" });
+});
+
+it.each([false, true])("preserves raw JSON numbers with pretty=%s", (pretty) => {
+  const code = `return { ids: [JSON.rawJSON("9007199254740993"), JSON.rawJSON("1e400")], text: "$&" }`;
+  const { status, stdout, envelope } = run(pretty ? [code, "--pretty"] : [code]);
+  expect(status).toBe(0);
+  expect(envelope.data.text).toBe("$&");
+  expect(stdout).toContain(
+    pretty
+      ? '    "ids": [\n      9007199254740993,\n      1e400\n    ]'
+      : '"ids":[9007199254740993,1e400]',
+  );
+});
+
+it("preserves lone UTF-16 surrogates in raw JSON strings on UTF-8 stdout", () => {
+  const code = String.raw`return JSON.rawJSON('"\uD800😀\uDFFF"')`;
+  const { status, stdout, envelope } = run([code]);
+  expect(status).toBe(0);
+  expect(envelope.data.charCodeAt(0)).toBe(0xd800);
+  expect(envelope.data.charCodeAt(3)).toBe(0xdfff);
+  expect(stdout).toContain("😀");
+});
+
+it("serializes a deeply nested script value once with JSON property and array semantics", () => {
+  const { status, envelope, stdout } = run([
     `
     let calls = 0
     const boxed = new Number(5)
     boxed.toJSON = function() { if (++calls !== 1) throw Error("repeated toJSON"); return this }
-    let tree = { leaf: 7, find() {}, date: new Date(0), items: [, undefined, () => 1] }
+    let tree = {
+      leaf: JSON.rawJSON("9007199254740993"), find() {}, date: new Date(0), items: [, undefined, () => 1]
+    }
     for (let i = 0; i < 6000; i++) tree = { children: [tree] }
     return {
       boxed,
@@ -122,7 +169,12 @@ it("serializes a deeply nested script value once with JSON property and array se
   expect(envelope.data.value).toBe("value");
   let node = envelope.data.tree;
   for (let i = 0; i < 6000; i++) node = node.children[0];
-  expect(node).toEqual({ leaf: 7, date: "1970-01-01T00:00:00.000Z", items: [null, null, null] });
+  expect(stdout).toContain('"leaf":9007199254740993');
+  expect(node).toEqual({
+    leaf: expect.any(Number),
+    date: "1970-01-01T00:00:00.000Z",
+    items: [null, null, null],
+  });
 });
 
 it("rejects a method returned without calling it", () => {
@@ -240,9 +292,64 @@ return [basename("/a/b"), next(), data.answer]`;
   }
 });
 
+function runWithImport(name: string, code: string) {
+  const dir = mkdtempSync(join(tmpdir(), "muse-import-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const main = join(dir, "main.ts");
+  const attributes = name.endsWith(".json") ? ' with { type: "json" }' : "";
+  writeFileSync(main, `import "./${name}"${attributes}`);
+  writeFileSync(join(dir, name), code);
+  return run(["--file", main]);
+}
+
+it.each([
+  ["init.mjs", 'await Promise.resolve(); JSON.parse("invalid")'],
+  ["parse.mjs", 'const { parse } = JSON; parse("invalid")'],
+  ["init.ts", 'throw new SyntaxError("invalid")'],
+  ["init.cjs", 'JSON.parse("invalid")'],
+  [
+    "message.cjs",
+    String.raw`throw new SyntaxError("invalid\n    at wrapSafe (node:internal/modules/cjs/loader:1:2)")`,
+  ],
+  ["nostack.cjs", 'throw Object.assign(new SyntaxError("invalid"), { stack: undefined })'],
+])("reports a SyntaxError during initialization of %s as a runtime failure", (name, body) => {
+  const result = runWithImport(name, `console.log("init ran"); ${body}`);
+  expect(result.stderr).toBe("init ran\n");
+  expect(result.status).toBe(1);
+  expect(result.envelope.error).toMatchObject({ code: "INTERNAL", data: { name: "SyntaxError" } });
+});
+
+it.each(["bad.ts", "bad.mjs", "bad.cjs"])("reports syntax errors compiling %s", (name) => {
+  const result = runWithImport(name, "const invalid = ;");
+  expect(result.status).toBe(2);
+  expect(result.envelope.error.code).toBe("COMPILE_ERROR");
+});
+
+it("reports malformed JSON in a static import as a compile error", () => {
+  const result = runWithImport("bad.json", "{x:1}");
+  expect(result.status).toBe(2);
+  expect(result.envelope.error.code).toBe("COMPILE_ERROR");
+});
+
+it("reports non-erasable TypeScript as a compile error in strip-only mode", () => {
+  const result = run(["enum X { A, B }", "--pretty"]);
+  expect(result.status).toBe(2);
+  expect(result.envelope.error).toMatchObject({
+    code: "COMPILE_ERROR",
+    data: { source: "<inline>", name: "SyntaxError", line: 1, column: 1, commands: [] },
+  });
+});
+
+it("reports a duplicate declaration during module compilation", () => {
+  const result = run(["const x = 1; const x = 2"]);
+  expect(result.status).toBe(2);
+  expect(result.envelope.error.code).toBe("COMPILE_ERROR");
+});
+
 it("locates a missing named export in its original multiline declaration", () => {
   const file = scriptFile('import {\n  missing\n} from "node:path"\nreturn missing');
   const result = run(["--file", file]);
+  expect(result.envelope.error.code).toBe("COMPILE_ERROR");
   expect(result.envelope.error.data).toMatchObject({
     source: file,
     line: 2,
@@ -307,6 +414,44 @@ it("exposes the validated receipt fields for each input action", () => {
   expectTypeOf<Receipt<"key">>().toExtend<{ key: string }>();
   expectTypeOf<Receipt<"tap" | "doubletap" | "longpress">>().toExtend<{ point: Point }>();
   expectTypeOf<Receipt<"swipe" | "drag">>().toExtend<{ point: Point; end: Point }>();
+});
+
+it("accepts per-command timeouts in script options", () => {
+  type Options =
+    | Parameters<Muse["find" | "apps" | "lock" | "unlock"]>[0]
+    | Parameters<Muse["locate"]>[1];
+  expectTypeOf<NonNullable<Options>["timeout"]>().toEqualTypeOf<string | undefined>();
+});
+
+it("rejects non-record options before inheriting a default input target", () => {
+  const script = `
+    async function target() { return { lock: "other", app: "com.example.other" } }
+    const failures = []
+    for (const options of [
+      target(),
+      new Map(Object.entries(await target())),
+      Object.defineProperty({}, "then", { value() {} }),
+      new (class Options {})(),
+    ]) {
+      try { await muse.input.key("ENTER", options) }
+      catch (error) { failures.push({ code: error.code, ...error.data }) }
+    }
+    return failures
+  `;
+  expect(run(["--lock", "default", script]).envelope.data).toEqual(
+    Array(4).fill({ code: "INVALID_ARGS", delivery: "not_sent" }),
+  );
+});
+
+it("rejects an explicit undefined subtree reference before requesting a global tree", () => {
+  const { envelope, status } = run([
+    "const matches = []; return await muse.tree({ ref: matches[0]?.ref })",
+  ]);
+  expect(status).toBe(2);
+  expect(envelope.error).toMatchObject({
+    code: "INVALID_ARGS",
+    data: { commands: [{ command: "tree", status: "failed", code: "INVALID_ARGS" }] },
+  });
 });
 
 it("rejects extra script arguments before using an unintended target", () => {

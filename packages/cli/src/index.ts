@@ -10,7 +10,7 @@ import { connectExistingDaemon } from "./daemon-client.ts";
 import { commands } from "./definitions/runtime.ts";
 import { beforeSendFailure, CommandSession, toProtocolError } from "./execute.ts";
 import { renderUsages } from "./help.ts";
-import { type CliRunResult, jsonFailure, jsonSuccess } from "./output.ts";
+import { type CliRunResult, jsonFailure, jsonSuccess, scriptSuccess } from "./output.ts";
 
 export type { CliRunResult } from "./output.ts";
 
@@ -73,9 +73,13 @@ export async function runCli(
       ...(daemonBinPath !== undefined && { daemonBinPath }),
     };
     if (args.path === "run") {
-      return success(
-        await runScript({ ...(await parseRun(args)), defaults: args.values, connection }),
-      );
+      const json = await runScript({
+        ...(await parseRun(args)),
+        defaults: args.values,
+        connection,
+        pretty,
+      });
+      return scriptSuccess(json, startedAt, pretty);
     }
 
     const session = new CommandSession(connection);

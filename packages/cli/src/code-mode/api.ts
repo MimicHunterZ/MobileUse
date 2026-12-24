@@ -1,3 +1,4 @@
+import { isProxy } from "node:util/types";
 import type {
   AppsListParams,
   DeviceKey,
@@ -8,11 +9,12 @@ import type {
   LocateParams,
   LockAcquireParams,
   LockReleaseParams,
+  TreeGetParams,
 } from "@mimichunterz/mobileuse-protocol";
 import type { commands } from "../definitions/runtime.ts";
 import type { RemotePath } from "../execute.ts";
 import type { Execution } from "./execution.ts";
-import { snapshot, type TreeOptions } from "./snapshot.ts";
+import { snapshot } from "./snapshot.ts";
 
 type InputPath = Extract<(typeof commands)[RemotePath]["output"], { format: "input" }>["result"];
 type ScriptCommand = (...args: never) => Promise<unknown>;
@@ -20,21 +22,21 @@ type ScriptApi = Record<Exclude<RemotePath, InputPath>, ScriptCommand> & {
   input: Record<InputPath, ScriptCommand>;
 };
 
-type EvalOptions = Omit<EvalParams, "code" | "file" | "deadlineMs"> & { timeout?: string } & (
-    | { code: string; file?: never }
-    | { file: string; code?: never }
-  );
+type WithTimeout<T> = T & { timeout?: string };
+type Options<T> = [options?: WithTimeout<T> | undefined];
+type TreeOptions = Pick<TreeGetParams, "device" | "app" | "lock"> & { ref?: string };
+type EvalOptions = WithTimeout<Omit<EvalParams, "code" | "file" | "deadlineMs">> &
+  ({ code: string; file?: never } | { file: string; code?: never });
 
-type Options<T> = [options?: T | undefined];
 type InputTarget = string | { x: number; y: number };
-type InputOptions = Pick<InputParams, "device" | "app" | "lock"> & { timeout?: string };
+type InputOptions = Pick<InputParams, "device" | "app" | "lock">;
 
 type Direction = (typeof GestureDirections)[number];
 type MoveOptions = InputOptions & { duration?: number; distance?: number };
 type DragOptions = MoveOptions & { hold?: number; pause?: number };
 type SwipeArgs =
-  | [direction: Direction, options?: MoveOptions]
-  | [start: InputTarget, end: InputTarget, options?: MoveOptions];
+  | [direction: Direction, ...Options<MoveOptions>]
+  | [start: InputTarget, end: InputTarget, ...Options<MoveOptions>];
 
 function inputOperand(target: InputTarget) {
   if (typeof target === "string") return target;
@@ -46,7 +48,7 @@ function inputOperand(target: InputTarget) {
 export function createMuse(execution: Execution) {
   return {
     tree: (...args: Options<TreeOptions>) => snapshot(execution, args),
-    find: (...args: [criteria: FindParams]) => execution.call("find", [], args),
+    find: (...args: [criteria: WithTimeout<FindParams>]) => execution.call("find", [], args),
     locate: (ref: string, ...args: Options<Omit<LocateParams, "ref">>) =>
       execution.call("locate", [ref], args),
     eval: (...args: [options: EvalOptions]) => execution.call("eval", [], args),
@@ -59,7 +61,10 @@ export function createMuse(execution: Execution) {
         execution.call("longpress", [inputOperand(target)], args),
       swipe: (...args: SwipeArgs) => {
         const [start, end, ...options] = args;
-        if (typeof end === "string" || (end && typeof end === "object" && "x" in end))
+        if (
+          typeof end === "string" ||
+          (end && typeof end === "object" && !isProxy(end) && "x" in end)
+        )
           return execution.call("swipe", [inputOperand(start), inputOperand(end)], options);
         return execution.call("swipe", [inputOperand(start)], [end, ...options]);
       },

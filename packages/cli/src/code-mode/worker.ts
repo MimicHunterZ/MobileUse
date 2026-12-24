@@ -3,7 +3,7 @@ import { stringifyJsonIterative } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { createMuse } from "./api.ts";
 import { Execution } from "./execution.ts";
-import { loadScript, scriptLocation } from "./load.ts";
+import { isCompileError, loadScript, scriptLocation } from "./load.ts";
 import { type ScriptRequest, type ScriptResult, sendToRunner } from "./runner.ts";
 
 function flush(stream: NodeJS.WriteStream) {
@@ -26,25 +26,34 @@ process.once("message", async (script: ScriptRequest) => {
     });
     sent = true;
   }
-  function fail(reason: unknown) {
+  function fail(reason: unknown, fallback: "COMPILE_ERROR" | "INTERNAL" = "INTERNAL") {
     const error = reason instanceof Error ? reason : new Error(String(reason));
     const rpc = error instanceof RpcProtocolError ? error : undefined;
     finish({
       ok: false,
-      code: rpc?.code ?? (error instanceof SyntaxError ? "COMPILE_ERROR" : "INTERNAL"),
+      code: rpc?.code ?? fallback,
       message: error.message,
       data: { ...rpc?.data, ...scriptLocation(url, source, code, error) },
     });
   }
-  process.on("uncaughtException", fail);
-  process.on("unhandledRejection", fail);
+  process.on("uncaughtException", (error) => fail(error));
+  process.on("unhandledRejection", (error) => fail(error));
+  let main: Awaited<ReturnType<typeof loadScript>>;
   try {
-    const main = await loadScript(url, code);
+    main = await loadScript(url, code);
+  } catch (error) {
+    return fail(error, isCompileError(error) ? "COMPILE_ERROR" : "INTERNAL");
+  }
+  try {
     const data = await main(createMuse(execution));
     await execution.drain();
     if (sent) return;
     // Reading result properties can start more commands. Never retry user getters.
-    const json = stringifyJsonIterative(data ?? null, undefined);
+    // The parent embeds this value one level inside the success envelope.
+    const json = stringifyJsonIterative(
+      data ?? null,
+      script.pretty ? (depth) => `\n${"  ".repeat(depth + 1)}` : undefined,
+    );
     await execution.drain();
     finish({ ok: true, json });
   } catch (error) {

@@ -14,6 +14,7 @@ import { commands as definitions } from "../definitions/runtime.ts";
 import type { ConnectionOptions, RemotePath } from "../execute.ts";
 
 export interface ScriptRequest extends Script {
+  pretty: boolean;
   defaults: CommandArgs<"run">["values"];
   connection: ConnectionOptions;
 }
@@ -69,7 +70,7 @@ function isPayload(value: unknown): value is Progress | ScriptResult {
   );
 }
 
-export async function runScript(script: ScriptRequest): Promise<JsonValue> {
+export async function runScript(script: ScriptRequest): Promise<string> {
   const url = new URL(`./worker${extname(import.meta.filename)}`, import.meta.url);
   const child = fork(url, { stdio: ["ignore", 2, 2, "ipc"] });
   let result: ScriptResult | undefined;
@@ -125,7 +126,9 @@ export async function runScript(script: ScriptRequest): Promise<JsonValue> {
   if (!result.ok)
     throw new RpcProtocolError(result.code, result.message, { ...result.data, commands });
   try {
-    return JSON.parse(result.json);
+    // Validate exactly one JSON value. Re-encoding the parsed value would round raw numbers.
+    JSON.parse(result.json);
+    return result.json;
   } catch {
     throw new RpcProtocolError("INTERNAL", "Invalid script JSON result", {
       source: script.source,
