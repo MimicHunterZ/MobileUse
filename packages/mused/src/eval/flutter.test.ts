@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -32,6 +33,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
+import { buildKernelComponent } from "../../test/flutter-kernel.ts";
 import { requestDaemon } from "../../test/request-daemon.ts";
 import { AdbBackend, type DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
 import { AdbForwards } from "../discovery/adb-forwards.ts";
@@ -61,51 +63,19 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
+function seedOldKernelCache(cacheRoot: string, app: string[], identity: string) {
+  const scope = createHash("sha256").update(JSON.stringify(app)).digest("hex");
+  const key = createHash("sha256").update(identity).digest("hex").slice(0, 24);
+  const dir = join(cacheRoot, scope, key);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package_config.json"), '{"stale":true}');
+  return key;
+}
+
 function deadPid(): number {
   const result = spawnSync(process.execPath, ["-e", "process.exit(0)"]);
   if (!result.pid) throw new Error("Failed to obtain exited process PID");
   return result.pid;
-}
-
-function encodeU30(value: number): Buffer {
-  if (value < 0x80) return Buffer.from([value]);
-  if (value < 0x4000) return Buffer.from([(value >> 8) | 0x80, value & 0xff]);
-  return Buffer.from([
-    ((value >> 24) & 0x3f) | 0xc0,
-    (value >> 16) & 0xff,
-    (value >> 8) & 0xff,
-    value & 0xff,
-  ]);
-}
-
-function buildKernelComponent(opts: {
-  formatVersion: number;
-  languageMajor: number;
-  languageMinor: number;
-  strings: string[];
-}): Buffer {
-  const header = Buffer.alloc(8);
-  header.writeUInt32BE(0x90abcdef, 0);
-  header.writeUInt32BE(opts.formatVersion, 4);
-
-  const libStart = header.length;
-  const libHeader = Buffer.concat([
-    Buffer.from([0]),
-    encodeU30(opts.languageMajor),
-    encodeU30(opts.languageMinor),
-  ]);
-  const payload = Buffer.from(opts.strings.join("\0"), "latin1");
-  const libEnd = libStart + libHeader.length + payload.length;
-
-  const trailer = Buffer.alloc(16);
-  // libOffsets[0] = libStart, libOffsets[1] = libEnd, libCount = 1, componentFileSizeInBytes
-  trailer.writeUInt32BE(libStart, 0);
-  trailer.writeUInt32BE(libEnd, 4);
-  trailer.writeUInt32BE(1, 8);
-  const totalSize = libEnd + trailer.length;
-  trailer.writeUInt32BE(totalSize, 12);
-
-  return Buffer.concat([header, libHeader, payload, trailer]);
 }
 
 function createFakeFlutterSdk(
@@ -239,25 +209,34 @@ describe("flutter-kernel component parsing and package_config synthesis", () => 
       formatVersion: 127,
       languageMajor: 3,
       languageMinor: 11,
-      strings: [
-        "package:demo_app/main.dart",
-        "file:///Users/dev/demo_app/lib/main.dart",
-        "package:demo_app/features/counter.dart",
-        "file:///Users/dev/demo_app/lib/features/counter.dart",
+      sources: [
+        {
+          importUri: "package:demo_app/main.dart",
+          fileUri: "file:///Users/dev/demo_app/lib/main.dart",
+        },
+        {
+          importUri: "package:demo_app/features/counter.dart",
+          fileUri: "file:///Users/dev/demo_app/lib/features/counter.dart",
+        },
       ],
     });
     const compB = buildKernelComponent({
       formatVersion: 127,
       languageMajor: 3,
       languageMinor: 8,
-      strings: ["package:custom_root/entry.dart", "file:///Users/dev/custom_root/src/entry.dart"],
+      sources: [
+        {
+          importUri: "package:custom_root/entry.dart",
+          fileUri: "file:///Users/dev/custom_root/src/entry.dart",
+        },
+      ],
     });
     writeFileSync(blobPath, Buffer.concat([compA, compB]));
 
     const header = readKernelHeader(blobPath);
     expect(header.formatVersion).toBe(127);
 
-    const synth = synthesizePackageConfig(blobPath, outPath, "3.13");
+    const synth = synthesizePackageConfig(blobPath, outPath);
     expect(synth.packageCount).toBe(2);
     const parsed = JSON.parse(readFileSync(outPath, "utf8"));
     expect(parsed.configVersion).toBe(2);
@@ -322,13 +301,23 @@ describe("flutter-kernel component parsing and package_config synthesis", () => 
         formatVersion: 127,
         languageMajor: 3,
         languageMinor: 11,
-        strings: ["package:demo_app/main.dart", "file:///src/demo_app/lib/main.dart"],
+        sources: [
+          {
+            importUri: "package:demo_app/main.dart",
+            fileUri: "file:///src/demo_app/lib/main.dart",
+          },
+        ],
       }),
     );
     const apkPath = join(dir, "base.apk");
     expect(spawnSync("zip", ["-r", apkPath, "assets"], { cwd: apkSrc }).status).toBe(0);
 
     const cacheRoot = join(dir, "cache");
+    const oldKey = seedOldKernelCache(
+      cacheRoot,
+      ["android", "emulator-5554", "com.demo.s6"],
+      `/data/app/base.apk|4096:1700000001`,
+    );
     const pullDestinations: string[] = [];
     const artifact = await extractAndroidKernelBlob({
       adb: async (args) => {
@@ -350,11 +339,11 @@ describe("flutter-kernel component parsing and package_config synthesis", () => 
       deviceId: "emulator-5554",
       appId: "com.demo.s6",
       cacheRoot,
-      fallbackMajorMinor: "3.11",
       timeoutMs: 5_000,
       signal: new AbortController().signal,
     });
 
+    expect(artifact.fingerprint).not.toBe(oldKey);
     expect(existsSync(artifact.kernelBlobPath)).toBe(true);
     expect(existsSync(artifact.packageConfigPath)).toBe(true);
     const entryDir = dirname(artifact.kernelBlobPath);
@@ -381,7 +370,6 @@ describe("flutter-kernel component parsing and package_config synthesis", () => 
         deviceId: "emulator-5554",
         appId: "com.demo.s6",
         cacheRoot,
-        fallbackMajorMinor: "3.11",
         timeoutMs: 5_000,
         signal: abortController.signal,
       }),
@@ -399,7 +387,6 @@ describe("flutter-kernel component parsing and package_config synthesis", () => 
         deviceId: "emulator-5554",
         appId: "com.demo.s6",
         cacheRoot,
-        fallbackMajorMinor: "3.11",
         timeoutMs: 5_000,
         signal: new AbortController().signal,
       }),
@@ -419,7 +406,6 @@ describe("flutter-kernel component parsing and package_config synthesis", () => 
         deviceId: "emulator-5554",
         appId: "com.demo.s6",
         cacheRoot,
-        fallbackMajorMinor: "3.11",
         timeoutMs: 5_000,
         signal: new AbortController().signal,
       }),
@@ -1616,7 +1602,12 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
         formatVersion: 127,
         languageMajor: 3,
         languageMinor: 11,
-        strings: ["package:demo_app/main.dart", "file:///nonexistent/demo_app/lib/main.dart"],
+        sources: [
+          {
+            importUri: "package:demo_app/main.dart",
+            fileUri: "file:///nonexistent/demo_app/lib/main.dart",
+          },
+        ],
       }),
     );
     const apkPath = join(dir, "demo.apk");
@@ -1841,7 +1832,12 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
         formatVersion: 127,
         languageMajor: 3,
         languageMinor: 11,
-        strings: ["package:demo_app/main.dart", "file:///nonexistent/demo_app/lib/main.dart"],
+        sources: [
+          {
+            importUri: "package:demo_app/main.dart",
+            fileUri: "file:///nonexistent/demo_app/lib/main.dart",
+          },
+        ],
       }),
     );
     const apkPath = join(dir, "demo.apk");
@@ -2396,19 +2392,27 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
       formatVersion: 127,
       languageMajor: 3,
       languageMinor: 11,
-      strings: ["package:ios_demo/main.dart", "file:///src/ios_demo/lib/main.dart"],
+      sources: [
+        { importUri: "package:ios_demo/main.dart", fileUri: "file:///src/ios_demo/lib/main.dart" },
+      ],
     });
     writeFileSync(inPlaceBlob, comp);
 
     const cacheRoot = join(dir, "cache");
+    const { size, mtimeMs } = statSync(inPlaceBlob);
+    const oldKey = seedOldKernelCache(
+      cacheRoot,
+      ["ios", "SIM-UDID-1", "dev.mobileuse.iosDemo"],
+      `${inPlaceBlob}|${size}:${Math.trunc(mtimeMs)}`,
+    );
     const resolved = await resolveIosKernelBlob({
       getAppContainer: async () => appBundle,
       deviceId: "SIM-UDID-1",
       appId: "dev.mobileuse.iosDemo",
       cacheRoot,
-      fallbackMajorMinor: "3.0",
       signal: new AbortController().signal,
     });
+    expect(resolved.fingerprint).not.toBe(oldKey);
     expect(resolved.kernelBlobPath).toBe(inPlaceBlob);
     expect(resolved.formatVersion).toBe(127);
     expect(existsSync(resolved.packageConfigPath)).toBe(true);
@@ -2429,7 +2433,6 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
         deviceId: "SIM-UDID-1",
         appId: "dev.mobileuse.iosRelease",
         cacheRoot,
-        fallbackMajorMinor: "3.0",
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({ code: "UNSUPPORTED" });
@@ -2442,7 +2445,6 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
         deviceId: "SIM-UDID-1",
         appId: "dev.mobileuse.missing",
         cacheRoot,
-        fallbackMajorMinor: "3.0",
         signal: new AbortController().signal,
       }),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
@@ -2468,7 +2470,7 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
           formatVersion: 127,
           languageMajor: 3,
           languageMinor: 11,
-          strings: [],
+          sources: [],
         }),
       );
       return resolveIosKernelBlob({
@@ -2476,7 +2478,6 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
         appId,
         getAppContainer: async () => container,
         cacheRoot: join(dir, "cache"),
-        fallbackMajorMinor: "3.11",
         signal: new AbortController().signal,
       });
     };
@@ -2518,7 +2519,12 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
         formatVersion: 127,
         languageMajor: 3,
         languageMinor: 11,
-        strings: ["package:demo_app/main.dart", "file:///app/demo_app/lib/main.dart"],
+        sources: [
+          {
+            importUri: "package:demo_app/main.dart",
+            fileUri: "file:///app/demo_app/lib/main.dart",
+          },
+        ],
       }),
     );
 
@@ -2865,7 +2871,12 @@ describe("DDS HTTP 302 redirect and ServiceRegistered collaborative compiler det
         formatVersion: 127,
         languageMajor: 3,
         languageMinor: 11,
-        strings: ["package:demo_app/main.dart", "file:///app/demo_app/lib/main.dart"],
+        sources: [
+          {
+            importUri: "package:demo_app/main.dart",
+            fileUri: "file:///app/demo_app/lib/main.dart",
+          },
+        ],
       }),
     );
 

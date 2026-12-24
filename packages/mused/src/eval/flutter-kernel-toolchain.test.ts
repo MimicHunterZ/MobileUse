@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { buildKernelComponent } from "../../test/flutter-kernel.ts";
 import { readKernelHeader, synthesizePackageConfig } from "./flutter-kernel.ts";
 import { discoverFlutterSdk, parseVmDartVersion } from "./flutter-toolchain.ts";
 
@@ -18,111 +19,6 @@ function makeTempDir(prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
-}
-
-function encodeU30(value: number): Buffer {
-  if (value < 0x80) return Buffer.from([value]);
-  if (value < 0x4000) return Buffer.from([(value >> 8) | 0x80, value & 0xff]);
-  return Buffer.from([
-    ((value >> 24) & 0x3f) | 0xc0,
-    (value >> 16) & 0xff,
-    (value >> 8) & 0xff,
-    value & 0xff,
-  ]);
-}
-
-function buildKernelComponent(opts: {
-  formatVersion: number;
-  languageMajor: number;
-  languageMinor: number;
-  strings: string[];
-}): Buffer {
-  const header = Buffer.alloc(8);
-  header.writeUInt32BE(0x90abcdef, 0);
-  header.writeUInt32BE(opts.formatVersion, 4);
-
-  const libStart = header.length;
-  const libHeader = Buffer.concat([
-    Buffer.from([0]),
-    encodeU30(opts.languageMajor),
-    encodeU30(opts.languageMinor),
-  ]);
-  const payload = Buffer.from(opts.strings.join("\0"), "latin1");
-  const libEnd = libStart + libHeader.length + payload.length;
-
-  const trailer = Buffer.alloc(16);
-  trailer.writeUInt32BE(libStart, 0);
-  trailer.writeUInt32BE(libEnd, 4);
-  trailer.writeUInt32BE(1, 8);
-  trailer.writeUInt32BE(libEnd + trailer.length, 12);
-
-  return Buffer.concat([header, libHeader, payload, trailer]);
-}
-
-function encodeUtf8String(value: string): Buffer {
-  const bytes = Buffer.from(value, "utf8");
-  return Buffer.concat([encodeU30(bytes.length), bytes]);
-}
-
-function buildKernelComponentWithSourceTable(opts: {
-  formatVersion: number;
-  languageMajor: number;
-  languageMinor: number;
-  sources: Array<{ fileUri: string; importUri: string }>;
-}): Buffer {
-  const header = Buffer.alloc(8);
-  header.writeUInt32BE(0x90abcdef, 0);
-  header.writeUInt32BE(opts.formatVersion, 4);
-
-  const libStart = header.length;
-  const libBody = Buffer.concat([
-    Buffer.from([0]),
-    encodeU30(opts.languageMajor),
-    encodeU30(opts.languageMinor),
-  ]);
-  const srcTableRel = libStart + libBody.length;
-
-  const entryBuffers: Buffer[] = [];
-  const entryOffsets: number[] = [];
-  let cursor = srcTableRel + 4;
-  for (const src of opts.sources) {
-    entryOffsets.push(cursor);
-    const entry = Buffer.concat([
-      encodeUtf8String(src.fileUri),
-      encodeU30(0),
-      encodeU30(0),
-      encodeUtf8String(src.importUri),
-      encodeU30(0),
-    ]);
-    entryBuffers.push(entry);
-    cursor += entry.length;
-  }
-
-  const countBuf = Buffer.alloc(4);
-  countBuf.writeUInt32BE(opts.sources.length, 0);
-  const indexBuf = Buffer.alloc(opts.sources.length * 4);
-  for (const [i, off] of entryOffsets.entries()) {
-    indexBuf.writeUInt32BE(off, i * 4);
-  }
-  const sourceTable = Buffer.concat([countBuf, ...entryBuffers, indexBuf]);
-  const constTableRel = srcTableRel + sourceTable.length;
-
-  const componentIndex = Buffer.alloc(36 + 16);
-  componentIndex.writeUInt32BE(srcTableRel, 0);
-  componentIndex.writeUInt32BE(constTableRel, 4);
-  componentIndex.writeUInt32BE(constTableRel, 8);
-  componentIndex.writeUInt32BE(constTableRel, 12);
-  componentIndex.writeUInt32BE(constTableRel, 16);
-  componentIndex.writeUInt32BE(constTableRel, 20);
-  componentIndex.writeUInt32BE(constTableRel, 24);
-  componentIndex.writeUInt32BE(constTableRel, 28);
-  componentIndex.writeUInt32BE(0, 32);
-  componentIndex.writeUInt32BE(libStart, 36);
-  componentIndex.writeUInt32BE(srcTableRel, 40);
-  componentIndex.writeUInt32BE(1, 44);
-  componentIndex.writeUInt32BE(constTableRel + componentIndex.length, 48);
-
-  return Buffer.concat([header, libBody, sourceTable, componentIndex]);
 }
 
 function createFakeFlutterSdk(
@@ -168,7 +64,7 @@ describe("flutter-kernel readKernelHeader and synthesizePackageConfig", () => {
         formatVersion: 129,
         languageMajor: 3,
         languageMinor: 11,
-        strings: [],
+        sources: [],
       }),
     );
 
@@ -190,37 +86,39 @@ describe("flutter-kernel readKernelHeader and synthesizePackageConfig", () => {
     expect(() => readKernelHeader(join(dir, "does-not-exist.dill"))).toThrow(RpcProtocolError);
   });
 
-  it("matches exact directory suffixes via basename index across many fileUris with colliding basenames", () => {
+  it("matches exact directory suffixes with multi-byte source indices and colliding basenames", () => {
     const dir = makeTempDir("muse-kernel-index-");
     const blobPath = join(dir, "kernel_blob.bin");
     const outPath = join(dir, "package_config.json");
 
-    const strings: string[] = [];
-    for (let i = 0; i < 200; i++) {
-      strings.push(`file:///workspace/noise/pkg_${i}/lib/shared.dart`);
-      strings.push(`file:///workspace/noise/pkg_${i}/lib/nested/index.dart`);
-    }
-    strings.push(
-      "file:///workspace/alpha/lib/shared.dart",
-      "file:///workspace/alpha/lib/features/auth/index.dart",
-      "package:alpha/shared.dart",
-      "package:alpha/features/auth/index.dart",
-      "file:///workspace/beta/src/features/billing/index.dart",
-      "package:beta/features/billing/index.dart",
-      "package:orphan/missing.dart",
+    const sources = Array.from({ length: 200 }, (_, i) => ({
+      fileUri: `file:///workspace/noise/pkg_${i}/lib/shared.dart`,
+      importUri: `dart:noise${i}`,
+    }));
+    sources.push(
+      {
+        fileUri: "file:///workspace/alpha/lib/shared.dart",
+        importUri: "package:alpha/shared.dart",
+      },
+      {
+        fileUri: "file:///workspace/alpha/lib/features/auth/index.dart",
+        importUri: "package:alpha/features/auth/index.dart",
+      },
+      {
+        fileUri: "file:///workspace/beta/src/features/billing/index.dart",
+        importUri: "package:beta/features/billing/index.dart",
+      },
+      {
+        fileUri: "file:///workspace/orphan/src/other.dart",
+        importUri: "package:orphan/missing.dart",
+      },
     );
-
     writeFileSync(
       blobPath,
-      buildKernelComponent({
-        formatVersion: 127,
-        languageMajor: 3,
-        languageMinor: 9,
-        strings,
-      }),
+      buildKernelComponent({ formatVersion: 127, languageMajor: 3, languageMinor: 9, sources }),
     );
 
-    const result = synthesizePackageConfig(blobPath, outPath, "3.0");
+    const result = synthesizePackageConfig(blobPath, outPath);
     expect(result.packageCount).toBe(2);
 
     const parsed = JSON.parse(readFileSync(outPath, "utf8")) as {
@@ -249,15 +147,78 @@ describe("flutter-kernel readKernelHeader and synthesizePackageConfig", () => {
     ]);
   });
 
-  it("maps federated plugins with colliding relative subpaths to distinct rootUris via SourceTable and fallback", () => {
+  it("joins each library's language version to its source index across packages and parts", () => {
+    const dir = makeTempDir("muse-kernel-versions-");
+    const blob = join(dir, "kernel_blob.bin");
+    const out = join(dir, "package_config.json");
+    const component = buildKernelComponent({
+      formatVersion: 141,
+      languageMajor: 3,
+      languageMinor: 13,
+      sources: [
+        { fileUri: "file:///src/b/lib/part.dart", importUri: "package:b/b.dart" },
+        { fileUri: "file:///src/b/lib/b.dart", importUri: "package:b/b.dart" },
+        { fileUri: "file:///src/a/lib/a.dart", importUri: "package:a/a.dart" },
+      ],
+      libraries: [
+        { source: 2, minor: 13 },
+        { source: 1, minor: 10 },
+      ],
+    });
+    writeFileSync(blob, component);
+    synthesizePackageConfig(blob, out);
+    expect(JSON.parse(readFileSync(out, "utf8")).packages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "a", languageVersion: "3.13" }),
+        expect.objectContaining({ name: "b", languageVersion: "3.10" }),
+      ]),
+    );
+    // Corrupt the second library's source index, then truncate its U30 at the source table.
+    for (const invalid of [3, 0x80]) {
+      component[component.readUInt32BE(component.length - 12) - 1] = invalid;
+      writeFileSync(blob, component);
+      expect(() => synthesizePackageConfig(blob, out)).toThrow(RpcProtocolError);
+    }
+  });
+
+  it("rejects malformed component indices before writing a partial package config", () => {
+    const dir = makeTempDir("muse-kernel-index-");
+    const blob = join(dir, "kernel_blob.bin");
+    const out = join(dir, "package_config.json");
+    const valid = buildKernelComponent({
+      formatVersion: 125,
+      languageMajor: 3,
+      languageMinor: 9,
+      sources: [{ fileUri: "file:///src/demo/lib/main.dart", importUri: "package:demo/main.dart" }],
+    });
+    writeFileSync(out, "unchanged");
+    writeFileSync(blob, Buffer.alloc(0));
+    expect(() => synthesizePackageConfig(blob, out)).toThrow(RpcProtocolError);
+    // Offsets from the component end: library count, first library, source and constant tables.
+    for (const [back, value] of [
+      [8, 0xffffffff],
+      [8, 0],
+      [16, 1],
+      [52, 0],
+      [48, valid.length],
+    ] as const) {
+      const corrupt = Buffer.from(valid);
+      corrupt.writeUInt32BE(value, corrupt.length - back);
+      writeFileSync(blob, Buffer.concat([valid, corrupt]));
+      expect(() => synthesizePackageConfig(blob, out)).toThrow(RpcProtocolError);
+      expect(readFileSync(out, "utf8")).toBe("unchanged");
+    }
+  });
+
+  it("maps federated plugins with colliding relative subpaths to distinct rootUris via SourceTable", () => {
     const dir = makeTempDir("muse-kernel-federated-");
 
-    // 1. Real SourceTable layout (including a part file whose importUri points to the parent library)
+    // SourceTable layout (including a part file whose importUri points to the parent library)
     const sourceTableBlob = join(dir, "source_table_kernel_blob.bin");
     const sourceTableOut = join(dir, "source_table_package_config.json");
     writeFileSync(
       sourceTableBlob,
-      buildKernelComponentWithSourceTable({
+      buildKernelComponent({
         formatVersion: 138,
         languageMajor: 3,
         languageMinor: 11,
@@ -296,7 +257,7 @@ describe("flutter-kernel readKernelHeader and synthesizePackageConfig", () => {
       }),
     );
 
-    const exactResult = synthesizePackageConfig(sourceTableBlob, sourceTableOut, "3.0");
+    const exactResult = synthesizePackageConfig(sourceTableBlob, sourceTableOut);
     expect(exactResult.packageCount).toBe(4);
     const exactParsed = JSON.parse(readFileSync(sourceTableOut, "utf8")) as {
       packages: Array<{ name: string; rootUri: string; packageUri: string }>;
@@ -314,48 +275,6 @@ describe("flutter-kernel readKernelHeader and synthesizePackageConfig", () => {
         packageUri: "lib/",
         languageVersion: "3.11",
       },
-      {
-        name: "url_launcher",
-        rootUri: "file:///pub-cache/url_launcher-6.3.2",
-        packageUri: "lib/",
-        languageVersion: "3.11",
-      },
-      {
-        name: "url_launcher_platform_interface",
-        rootUri: "file:///pub-cache/url_launcher_platform_interface-2.3.2",
-        packageUri: "lib/",
-        languageVersion: "3.11",
-      },
-    ]);
-
-    // 2. Fallback path without SourceTable: main plugin fileUri appears first with identical longest subpath
-    const fallbackBlob = join(dir, "fallback_kernel_blob.bin");
-    const fallbackOut = join(dir, "fallback_package_config.json");
-    writeFileSync(
-      fallbackBlob,
-      buildKernelComponent({
-        formatVersion: 138,
-        languageMajor: 3,
-        languageMinor: 11,
-        strings: [
-          "file:///pub-cache/url_launcher-6.3.2/lib/src/types/very_long_shared_subpath.dart",
-          "file:///pub-cache/url_launcher-6.3.2/lib/url_launcher.dart",
-          "file:///pub-cache/url_launcher_platform_interface-2.3.2/lib/src/types/very_long_shared_subpath.dart",
-          "file:///pub-cache/url_launcher_platform_interface-2.3.2/lib/url_launcher_platform_interface.dart",
-          "package:url_launcher/src/types/very_long_shared_subpath.dart",
-          "package:url_launcher/url_launcher.dart",
-          "package:url_launcher_platform_interface/src/types/very_long_shared_subpath.dart",
-          "package:url_launcher_platform_interface/url_launcher_platform_interface.dart",
-        ],
-      }),
-    );
-
-    const fallbackResult = synthesizePackageConfig(fallbackBlob, fallbackOut, "3.0");
-    expect(fallbackResult.packageCount).toBe(2);
-    const fallbackParsed = JSON.parse(readFileSync(fallbackOut, "utf8")) as {
-      packages: Array<{ name: string; rootUri: string; packageUri: string }>;
-    };
-    expect(fallbackParsed.packages).toEqual([
       {
         name: "url_launcher",
         rootUri: "file:///pub-cache/url_launcher-6.3.2",

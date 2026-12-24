@@ -20,7 +20,7 @@ import {
   pruneKernelCache,
   resolveIosKernelBlob,
 } from "./flutter-kernel.ts";
-import { discoverFlutterSdk, parseVmDartVersion } from "./flutter-toolchain.ts";
+import { discoverFlutterSdk } from "./flutter-toolchain.ts";
 import {
   formatVmServiceWsUri,
   parseVmServiceUrl,
@@ -143,8 +143,6 @@ async function acquireExpressionCompiler(
 ): Promise<FrontendLease> {
   const vm = await client.call<{ version?: string }>("getVM", {}, signal);
   const vmVersion = vm.version ?? "";
-  const dartVer = parseVmDartVersion(vmVersion);
-  const fallbackMajorMinor = dartVer ? dartVer.split(".").slice(0, 2).join(".") : "3.0";
 
   const remainingForKernel = Math.max(1000, deadline - Date.now());
   let kernel: Awaited<ReturnType<typeof extractAndroidKernelBlob>>;
@@ -160,7 +158,6 @@ async function acquireExpressionCompiler(
       deviceId: app.deviceId,
       appId: app.appId,
       cacheRoot: host.cacheDir,
-      fallbackMajorMinor,
       timeoutMs: remainingForKernel,
       signal,
     });
@@ -176,7 +173,6 @@ async function acquireExpressionCompiler(
       deviceId: app.deviceId,
       appId: app.appId,
       cacheRoot: host.cacheDir,
-      fallbackMajorMinor,
       signal,
     });
   }

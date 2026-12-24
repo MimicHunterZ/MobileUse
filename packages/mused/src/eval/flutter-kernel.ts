@@ -21,9 +21,6 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 const execFileAsync = promisify(execFile);
 
 const KERNEL_MAGIC = 0x90abcdef;
-const DART_URI_CHARS = "[!#$%&()*+,\\-./0-9:;=?@A-Z[\\]^_`a-z{|}~]";
-const FILE_DART_URI_RE = new RegExp(`file:///${DART_URI_CHARS}+?\\.dart`, "g");
-const PKG_DART_URI_RE = new RegExp(`package:[a-zA-Z0-9_]+/${DART_URI_CHARS}+?\\.dart`, "g");
 const KERNEL_BLOB_APK_ENTRY = "assets/flutter_assets/kernel_blob.bin";
 const KERNEL_BLOB_IOS_RELATIVE = join(
   "Frameworks",
@@ -86,32 +83,20 @@ export function readKernelHeader(filePath: string): KernelHeader {
   }
 }
 
-function readU30(buf: Buffer, pos: number): [number, number] {
-  if (pos >= buf.length) {
-    throw new RpcProtocolError("INTERNAL", "Unexpected EOF while decoding Dart Kernel U30");
-  }
-  const b = buf.readUInt8(pos);
-  if ((b & 0x80) === 0) return [b, pos + 1];
-  if ((b & 0x40) === 0) {
-    if (pos + 1 >= buf.length) {
-      throw new RpcProtocolError("INTERNAL", "Truncated 2-byte Dart Kernel U30");
-    }
-    return [((b & 0x3f) << 8) | buf.readUInt8(pos + 1), pos + 2];
-  }
-  if (pos + 3 >= buf.length) {
-    throw new RpcProtocolError("INTERNAL", "Truncated 4-byte Dart Kernel U30");
-  }
+function readU30(buf: Buffer, pos: number, limit: number): [number, number] {
+  if (pos >= limit) throw new RpcProtocolError("INTERNAL", "Missing Dart Kernel U30");
+  const first = buf.readUInt8(pos);
+  if (first < 0x80) return [first, pos + 1];
+  const size = first < 0xc0 ? 2 : 4;
+  if (pos + size > limit) throw new RpcProtocolError("INTERNAL", "Truncated Dart Kernel U30");
   return [
-    (((b & 0x3f) << 24) |
-      (buf.readUInt8(pos + 1) << 16) |
-      (buf.readUInt8(pos + 2) << 8) |
-      buf.readUInt8(pos + 3)) >>>
-      0,
-    pos + 4,
+    size === 2 ? buf.readUInt16BE(pos) & 0x3fff : buf.readUInt32BE(pos) & 0x3fffffff,
+    pos + size,
   ];
 }
 
 function splitKernelComponents(raw: Buffer): Array<[number, number]> {
+  if (!raw.length) throw new RpcProtocolError("INTERNAL", "Empty Dart kernel blob");
   const components: Array<[number, number]> = [];
   let pos = raw.length;
   while (pos > 0) {
@@ -139,25 +124,6 @@ function splitKernelComponents(raw: Buffer): Array<[number, number]> {
   return components;
 }
 
-function readU30Checked(buf: Buffer, pos: number, limit: number): [number, number] {
-  if (pos >= limit) return [0, -1];
-  const b = buf.readUInt8(pos);
-  if ((b & 0x80) === 0) return [b, pos + 1];
-  if ((b & 0x40) === 0) {
-    if (pos + 1 >= limit) return [0, -1];
-    return [((b & 0x3f) << 8) | buf.readUInt8(pos + 1), pos + 2];
-  }
-  if (pos + 3 >= limit) return [0, -1];
-  return [
-    (((b & 0x3f) << 24) |
-      (buf.readUInt8(pos + 1) << 16) |
-      (buf.readUInt8(pos + 2) << 8) |
-      buf.readUInt8(pos + 3)) >>>
-      0,
-    pos + 4,
-  ];
-}
-
 interface PackageConfigEntry {
   name: string;
   rootUri: string;
@@ -181,31 +147,16 @@ function prefixToRootUri(prefix: string): { rootUri: string; packageUri: string 
   };
 }
 
-function matchesSegmentName(segment: string, pkgName: string): boolean {
-  return segment === pkgName || segment.startsWith(`${pkgName}-`);
-}
-
-function scoreRootDirMatch(rootUri: string, hasLib: boolean, pkgName: string): number {
-  const trimmed = rootUri.endsWith("/") ? rootUri.slice(0, -1) : rootUri;
-  const lastSlash = trimmed.lastIndexOf("/");
-  if (lastSlash < 0) return 0;
-  if (matchesSegmentName(trimmed.slice(lastSlash + 1), pkgName)) return 2;
-  if (hasLib) return 0;
-  const parentSlash = trimmed.lastIndexOf("/", lastSlash - 1);
-  if (parentSlash < 0) return 0;
-  return matchesSegmentName(trimmed.slice(parentSlash + 1, lastSlash), pkgName) ? 1 : 0;
-}
-
-// Parse Dart Kernel Component SourceTable for exact (importUri, fileUri) pairs.
-// Returns null for minimal synthetic buffers or unrecognized ComponentIndex layouts.
 function extractSourceTablePairs(
   raw: Buffer,
   start: number,
   libOffsStart: number,
   libCount: number,
-): Array<{ importUri: string; fileUri: string }> | null {
+): Array<{ importUri: string; fileUri: string; languageVersion: string }> {
   const indexFixedBytes = 36;
-  if (libOffsStart < start + indexFixedBytes) return null;
+  if (libOffsStart < start + 8 + indexFixedBytes) {
+    throw new RpcProtocolError("INTERNAL", "Truncated Dart Kernel component index");
+  }
 
   const srcTableRel = raw.readUInt32BE(libOffsStart - indexFixedBytes);
   const constTableRel = raw.readUInt32BE(libOffsStart - indexFixedBytes + 4);
@@ -213,212 +164,101 @@ function extractSourceTablePairs(
   const indexStartRel = libOffsStart - indexFixedBytes - start;
 
   if (
+    srcTableRel < 8 ||
     srcTableRel !== lastLibEnd ||
     srcTableRel + 4 > constTableRel ||
     constTableRel > indexStartRel
   ) {
-    return null;
+    throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel source table");
   }
 
   const srcTableAbs = start + srcTableRel;
   const constTableAbs = start + constTableRel;
   const count = raw.readUInt32BE(srcTableAbs);
   const sourceIndexAbs = constTableAbs - count * 4;
-  if (sourceIndexAbs < srcTableAbs + 4) return null;
-
-  if (count === 0) {
-    return sourceIndexAbs === srcTableAbs + 4 ? [] : null;
+  if (
+    (count === 0 && (libCount !== 0 || sourceIndexAbs !== srcTableAbs + 4)) ||
+    sourceIndexAbs < srcTableAbs + 4 ||
+    (count > 0 && raw.readUInt32BE(sourceIndexAbs) !== srcTableRel + 4)
+  ) {
+    throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel source index");
   }
-  if (raw.readUInt32BE(sourceIndexAbs) !== srcTableRel + 4) return null;
 
-  const pairs: Array<{ importUri: string; fileUri: string }> = [];
-  for (let i = 0; i < count; i++) {
-    const entryRel = raw.readUInt32BE(sourceIndexAbs + i * 4);
-    let pos = start + entryRel;
-    if (pos < srcTableAbs + 4 || pos >= sourceIndexAbs) return null;
-
-    const [uriLen, p1] = readU30Checked(raw, pos, sourceIndexAbs);
-    if (p1 < 0 || p1 + uriLen > sourceIndexAbs) return null;
-    const fileUri = raw.subarray(p1, p1 + uriLen).toString("utf8");
-    pos = p1 + uriLen;
-
-    const [srcLen, p2] = readU30Checked(raw, pos, sourceIndexAbs);
-    if (p2 < 0 || p2 + srcLen > sourceIndexAbs) return null;
-    pos = p2 + srcLen;
-
-    const [lineCount, p3] = readU30Checked(raw, pos, sourceIndexAbs);
-    if (p3 < 0) return null;
-    pos = p3;
-    for (let j = 0; j < lineCount; j++) {
-      const [, next] = readU30Checked(raw, pos, sourceIndexAbs);
-      if (next < 0) return null;
-      pos = next;
+  // Library.fileUri indexes UriSource, which also contains parts and non-package sources.
+  // A single component can contain libraries from packages with different Dart versions.
+  const pairs: Array<{ importUri: string; fileUri: string; languageVersion: string }> = [];
+  for (let i = 0; i < libCount; i++) {
+    const offset = start + raw.readUInt32BE(libOffsStart + i * 4);
+    const end = start + raw.readUInt32BE(libOffsStart + (i + 1) * 4);
+    if (offset < start + 8 || end > srcTableAbs || offset >= end) {
+      throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel library offset");
     }
+    const [major, minorPos] = readU30(raw, offset + 1, end); // Skip flags.
+    const [minor, canonicalNamePos] = readU30(raw, minorPos, end);
+    const [, namePos] = readU30(raw, canonicalNamePos, end);
+    const [, fileUriPos] = readU30(raw, namePos, end);
+    const [source] = readU30(raw, fileUriPos, end);
+    if (source >= count)
+      throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel fileUri index");
 
-    const [importUriLen, p4] = readU30Checked(raw, pos, sourceIndexAbs);
-    if (p4 < 0 || p4 + importUriLen > sourceIndexAbs) return null;
-    const importUri = raw.subarray(p4, p4 + importUriLen).toString("utf8");
-
+    const index = sourceIndexAbs + source * 4;
+    const pos = start + raw.readUInt32BE(index);
+    const limit = source + 1 === count ? sourceIndexAbs : start + raw.readUInt32BE(index + 4);
+    if (pos < srcTableAbs + 4 || pos >= limit || limit > sourceIndexAbs) {
+      throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel source offset");
+    }
+    const [uriLen, uriPos] = readU30(raw, pos, limit);
+    const [srcLen, srcPos] = readU30(raw, uriPos + uriLen, limit);
+    const [lineCount, linesPos] = readU30(raw, srcPos + srcLen, limit);
+    let cursor = linesPos;
+    for (let j = 0; j < lineCount; j++) [, cursor] = readU30(raw, cursor, limit);
+    const [importLen, importPos] = readU30(raw, cursor, limit);
+    if (importPos + importLen > limit)
+      throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel import URI");
+    const importUri = raw.toString("utf8", importPos, importPos + importLen);
+    const fileUri = raw.toString("utf8", uriPos, uriPos + uriLen);
     if (importUri.startsWith("package:") && fileUri.startsWith("file:///")) {
-      pairs.push({ importUri, fileUri });
+      pairs.push({ importUri, fileUri, languageVersion: `${major}.${minor}` });
     }
   }
 
   return pairs;
 }
 
-function collectPackagesFromRegexFallback(
-  raw: Buffer,
-  start: number,
-  end: number,
-  compLang: string,
-  pkgInfo: Map<string, PackageConfigEntry>,
-  usedRootUris: Set<string>,
-): void {
-  const sliceStr = raw.subarray(start, end).toString("latin1");
-  const fileUrisByBase = new Map<string, string[]>();
-  for (const fu of new Set(sliceStr.match(FILE_DART_URI_RE) ?? [])) {
-    const base = fu.slice(fu.lastIndexOf("/") + 1);
-    const list = fileUrisByBase.get(base);
-    if (list) list.push(fu);
-    else fileUrisByBase.set(base, [fu]);
-  }
-  const pkgUris = new Set(sliceStr.match(PKG_DART_URI_RE) ?? []);
-
-  const byPkg = new Map<string, string[]>();
-  for (const pu of pkgUris) {
-    const parsed = parsePackageUri(pu);
-    if (!parsed) continue;
-    const list = byPkg.get(parsed.name);
-    if (list) list.push(parsed.sub);
-    else byPkg.set(parsed.name, [parsed.sub]);
-  }
-
-  for (const [name, subs] of byPkg.entries()) {
-    if (pkgInfo.has(name)) continue;
-
-    const candidates = new Map<
-      string,
-      {
-        rootUri: string;
-        packageUri: string;
-        matchedCount: number;
-        maxSubLen: number;
-        dirScore: number;
-      }
-    >();
-
-    for (const sub of subs) {
-      const suffix = `/${sub}`;
-      const matches = fileUrisByBase.get(sub.slice(sub.lastIndexOf("/") + 1));
-      if (!matches) continue;
-      for (const fu of matches) {
-        if (!fu.endsWith(suffix)) continue;
-        const prefix = fu.slice(0, fu.length - sub.length);
-        const existing = candidates.get(prefix);
-        if (existing) {
-          existing.matchedCount += 1;
-          if (sub.length > existing.maxSubLen) existing.maxSubLen = sub.length;
-        } else {
-          const { rootUri, packageUri } = prefixToRootUri(prefix);
-          candidates.set(prefix, {
-            rootUri,
-            packageUri,
-            matchedCount: 1,
-            maxSubLen: sub.length,
-            dirScore: scoreRootDirMatch(rootUri, packageUri === "lib/", name),
-          });
-        }
-      }
-    }
-
-    let best: {
-      rootUri: string;
-      packageUri: string;
-      matchedCount: number;
-      maxSubLen: number;
-      dirScore: number;
-      unclaimed: number;
-    } | null = null;
-
-    for (const cand of candidates.values()) {
-      const unclaimed = usedRootUris.has(cand.rootUri) ? 0 : 1;
-      if (
-        !best ||
-        unclaimed > best.unclaimed ||
-        (unclaimed === best.unclaimed &&
-          (cand.matchedCount > best.matchedCount ||
-            (cand.matchedCount === best.matchedCount &&
-              (cand.dirScore > best.dirScore ||
-                (cand.dirScore === best.dirScore && cand.maxSubLen > best.maxSubLen)))))
-      ) {
-        best = { ...cand, unclaimed };
-      }
-    }
-
-    if (!best) continue;
-    pkgInfo.set(name, {
-      name,
-      rootUri: best.rootUri,
-      packageUri: best.packageUri,
-      languageVersion: compLang,
-    });
-    usedRootUris.add(best.rootUri);
-  }
-}
-
 export function synthesizePackageConfig(
   kernelBlobPath: string,
   outPath: string,
-  fallbackMajorMinor: string,
 ): SynthesizedPackageConfig {
   const raw = readFileSync(kernelBlobPath);
   const components = splitKernelComponents(raw);
 
   const pkgInfo = new Map<string, PackageConfigEntry>();
-  const usedRootUris = new Set<string>();
 
   for (const [start, end] of components) {
     const libCount = raw.readUInt32BE(end - 8);
-    if (libCount === 0) continue;
     const libOffsStart = end - 8 - (libCount + 1) * 4;
-    if (libOffsStart < start) continue;
-
-    let compLang = fallbackMajorMinor;
-    const l0 = start + raw.readUInt32BE(libOffsStart);
-    if (l0 + 1 < end) {
-      const [maj, p1] = readU30(raw, l0 + 1);
-      const [min] = readU30(raw, p1);
-      if (maj > 0 && maj < 100 && min < 100) {
-        compLang = `${maj}.${min}`;
-      }
+    const sources = extractSourceTablePairs(raw, start, libOffsStart, libCount);
+    for (const { importUri, fileUri, languageVersion } of sources) {
+      const parsed = parsePackageUri(importUri);
+      if (!parsed || pkgInfo.has(parsed.name)) continue;
+      if (!fileUri.endsWith(`/${parsed.sub}`)) continue;
+      const prefix = fileUri.slice(0, fileUri.length - parsed.sub.length);
+      pkgInfo.set(parsed.name, { name: parsed.name, ...prefixToRootUri(prefix), languageVersion });
     }
-
-    const sourcePairs = extractSourceTablePairs(raw, start, libOffsStart, libCount);
-    if (sourcePairs !== null) {
-      for (const { importUri, fileUri } of sourcePairs) {
-        const parsed = parsePackageUri(importUri);
-        if (!parsed || pkgInfo.has(parsed.name)) continue;
-        if (!fileUri.endsWith(`/${parsed.sub}`)) continue;
-        const prefix = fileUri.slice(0, fileUri.length - parsed.sub.length);
-        const { rootUri, packageUri } = prefixToRootUri(prefix);
-        pkgInfo.set(parsed.name, {
-          name: parsed.name,
-          rootUri,
-          packageUri,
-          languageVersion: compLang,
-        });
-        usedRootUris.add(rootUri);
-      }
-      continue;
-    }
-
-    collectPackagesFromRegexFallback(raw, start, end, compLang, pkgInfo, usedRootUris);
   }
 
   const packages = [...pkgInfo.values()];
   writeFileSync(outPath, JSON.stringify({ configVersion: 2, packages }, null, 2));
   return { path: outPath, packageCount: packages.length };
+}
+
+// Invalidate synthesized package_config.json when the extraction algorithm changes.
+function kernelFingerprint(identity: string): string {
+  return createHash("sha256")
+    .update("package-config-v2\0")
+    .update(identity)
+    .digest("hex")
+    .slice(0, 24);
 }
 
 function cacheScope(platform: "android" | "ios", deviceId: string, appId: string): string {
@@ -456,15 +296,11 @@ function fileSize(path: string): number {
   return statSync(path, { throwIfNoEntry: false })?.size ?? 0;
 }
 
-function ensurePackageConfig(
-  kernelBlobPath: string,
-  packageConfigPath: string,
-  fallbackMajorMinor: string,
-): void {
+function ensurePackageConfig(kernelBlobPath: string, packageConfigPath: string): void {
   if (fileSize(packageConfigPath) > 0) return;
   const tmpOut = `${packageConfigPath}.${process.pid}.${Date.now()}.tmp`;
   try {
-    synthesizePackageConfig(kernelBlobPath, tmpOut, fallbackMajorMinor);
+    synthesizePackageConfig(kernelBlobPath, tmpOut);
     renameSync(tmpOut, packageConfigPath);
   } finally {
     rmSync(tmpOut, { force: true });
@@ -476,9 +312,8 @@ function finalizeCachedArtifact(
   packageConfigPath: string,
   fingerprint: string,
   formatVersion: number,
-  fallbackMajorMinor: string,
 ): CachedKernelArtifact {
-  ensurePackageConfig(kernelBlobPath, packageConfigPath, fallbackMajorMinor);
+  ensurePackageConfig(kernelBlobPath, packageConfigPath);
   return { kernelBlobPath, packageConfigPath, fingerprint, formatVersion };
 }
 
@@ -510,11 +345,10 @@ export async function extractAndroidKernelBlob(options: {
   deviceId: string;
   appId: string;
   cacheRoot: string;
-  fallbackMajorMinor: string;
   timeoutMs: number;
   signal: AbortSignal;
 }): Promise<CachedKernelArtifact> {
-  const { adb, deviceId, appId, cacheRoot, fallbackMajorMinor, timeoutMs, signal } = options;
+  const { adb, deviceId, appId, cacheRoot, timeoutMs, signal } = options;
   const { stdout: pmOut } = await adb(
     ["-s", deviceId, "shell", "pm", "path", appId],
     timeoutMs,
@@ -557,7 +391,7 @@ export async function extractAndroidKernelBlob(options: {
     }
     statLines.push(`${apkPath}|${statOut}`);
   }
-  const fingerprint = createHash("sha256").update(statLines.join("\n")).digest("hex").slice(0, 24);
+  const fingerprint = kernelFingerprint(statLines.join("\n"));
 
   const entryDir = join(cacheRoot, cacheScope("android", deviceId, appId), fingerprint);
   const kernelBlobPath = join(entryDir, "kernel_blob.bin");
@@ -570,7 +404,6 @@ export async function extractAndroidKernelBlob(options: {
       packageConfigPath,
       fingerprint,
       header.formatVersion,
-      fallbackMajorMinor,
     );
   }
 
@@ -603,7 +436,6 @@ export async function extractAndroidKernelBlob(options: {
       packageConfigPath,
       fingerprint,
       header.formatVersion,
-      fallbackMajorMinor,
     );
   } finally {
     rmSync(workDir, { recursive: true, force: true });
@@ -615,10 +447,9 @@ export async function resolveIosKernelBlob(options: {
   deviceId: string;
   appId: string;
   cacheRoot: string;
-  fallbackMajorMinor: string;
   signal: AbortSignal;
 }): Promise<CachedKernelArtifact> {
-  const { getAppContainer, deviceId, appId, cacheRoot, fallbackMajorMinor, signal } = options;
+  const { getAppContainer, deviceId, appId, cacheRoot, signal } = options;
   signal.throwIfAborted();
   let appContainer: string;
   try {
@@ -653,10 +484,7 @@ export async function resolveIosKernelBlob(options: {
   }
 
   const header = readKernelHeader(kernelBlobPath);
-  const fingerprint = createHash("sha256")
-    .update(`${kernelBlobPath}|${st.size}:${Math.trunc(st.mtimeMs)}`)
-    .digest("hex")
-    .slice(0, 24);
+  const fingerprint = kernelFingerprint(`${kernelBlobPath}|${st.size}:${Math.trunc(st.mtimeMs)}`);
   const entryDir = join(cacheRoot, cacheScope("ios", deviceId, appId), fingerprint);
   mkdirSync(entryDir, { recursive: true, mode: 0o700 });
   return finalizeCachedArtifact(
@@ -664,6 +492,5 @@ export async function resolveIosKernelBlob(options: {
     join(entryDir, "package_config.json"),
     fingerprint,
     header.formatVersion,
-    fallbackMajorMinor,
   );
 }
