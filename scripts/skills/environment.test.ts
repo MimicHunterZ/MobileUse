@@ -1,44 +1,19 @@
-import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { expect, onTestFinished, test } from "vitest";
+import { expect, test } from "vitest";
+import { install } from "./install.ts";
 
-const root = resolve(import.meta.dirname, "../..");
-const bin = join(root, "packages/cli/src/bin.ts");
-
-function install() {
-  const cwd = mkdtempSync(join(tmpdir(), "muse-cli-"));
-  onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
-  const home = join(cwd, "home");
-  const skill = join(cwd, "mobileuse");
-  cpSync(join(root, ".agents/skills/mobileuse"), skill, { recursive: true });
-  const index = readFileSync(join(skill, "SKILL.md"), "utf8");
-  function run(args: string[], exit: number) {
-    const result = spawnSync(process.execPath, [bin, ...args], {
-      cwd,
-      env: { MUSE_HOME: home },
-      encoding: "utf8",
-    });
-    expect(result.status, args.join(" ")).toBe(exit);
-    expect(existsSync(home)).toBe(false);
-    return JSON.parse(result.stdout);
-  }
-  const help: string[] = run(["--help"], 0).data.commands;
+function environment() {
+  const { run, reference } = install();
+  const help = run(["--help"], 0);
   function checkPage(command: string, fields: string[]) {
-    const path = `references/${command.replaceAll(" ", "-")}.md`;
-    expect(index).toContain(`[${command}](${path})`);
-    const page = readFileSync(join(skill, path), "utf8");
-    const usages = help.filter((line) => line === command || line.startsWith(`${command} `));
+    const { page, usages } = reference(command, help.data.commands);
     expect(usages).toHaveLength(1);
-    expect(page).toContain(`muse ${usages[0]}\n`);
     for (const field of fields) expect(page).toContain(`\`data.${field}\``);
   }
   return { run, checkPage };
 }
 
 test("daemon queries return the documented offline receipts without starting mused", () => {
-  const { run, checkPage } = install();
+  const { run, checkPage } = environment();
   for (const [sub, offline, online] of [
     [
       "status",
@@ -56,7 +31,7 @@ test("daemon queries return the documented offline receipts without starting mus
 });
 
 test("device and app references expose the fields needed to select a process", () => {
-  const { checkPage } = install();
+  const { checkPage } = environment();
   checkPage("devices", [
     "devices[].id",
     "devices[].state",
@@ -82,7 +57,7 @@ test("lock TTL is checked before connecting but ignored for help", () => {
 });
 
 test("lock references cover acquisition, inspection and release", () => {
-  const { checkPage } = install();
+  const { checkPage } = environment();
   const fields = ["lockId", "deviceId", "note", "since", "expiresIn"];
   checkPage("lock", fields);
   checkPage(
