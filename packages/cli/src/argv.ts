@@ -2,34 +2,52 @@ import { parseDurationMs } from "@mimichunterz/mobileuse-mused/client";
 import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { prettyOption, queryOptions, timeoutOption } from "./definitions/options.ts";
 import { commands } from "./definitions/runtime.ts";
-import { nodeRef } from "./definitions/targets.ts";
-import { commandOptions, type Usage } from "./definitions/types.ts";
+import { commandOptions, type Usage, type ValueType } from "./definitions/types.ts";
 
-type Spec = (typeof commands)[keyof typeof commands];
+type Path = keyof typeof commands;
+type Spec = (typeof commands)[Path];
 type Token =
   | (typeof queryOptions)[number]
   | Spec["options"][number]
   | Spec["usages"][number]["options"][number];
-export type ValueFlagName = Extract<Token, { kind: "value" }>["name"];
+type ValueFlagName = Extract<Token, { kind: "value" }>["name"];
 type BoolFlagName = Extract<Token, { kind: "flag" }>["name"];
 
-export interface ParsedFlags {
+interface ParsedFlags {
   readonly values: Partial<Record<ValueFlagName, string>>;
   readonly booleans: ReadonlySet<BoolFlagName>;
 }
 
 export interface ParsedArgs {
-  readonly path: keyof typeof commands | "daemon" | undefined;
+  readonly path: Path | "daemon" | undefined;
   readonly positionals: readonly string[];
   readonly flags: ParsedFlags;
 }
 
-export interface CommandArgs extends ParsedArgs {
-  readonly device: string | undefined;
-  readonly app: string | undefined;
-  readonly lock: string | undefined;
-  readonly timeoutMs: number;
-}
+type ParsedValue<T> = T extends { parse(raw: string): infer V } ? Exclude<V, undefined> : string;
+type Operands<A extends Usage["args"]> = {
+  [I in keyof A]: A[I] extends { optional: true }
+    ? ParsedValue<A[I]> | undefined
+    : ParsedValue<A[I]>;
+};
+type Values<S extends Spec> = {
+  [O in Extract<
+    S["options"][number] | S["usages"][number]["options"][number],
+    { kind: "value" }
+  > as O["name"]]: O extends { default: string }
+    ? ParsedValue<O["value"]>
+    : ParsedValue<O["value"]> | undefined;
+};
+
+export type CommandArgs<P extends Path = Path> = {
+  [K in P]: {
+    readonly path: K;
+    readonly operands: Operands<(typeof commands)[K]["usages"][number]["args"]>;
+    readonly values: Values<(typeof commands)[K]>;
+    readonly booleans: ParsedFlags["booleans"];
+    readonly timeoutMs: number;
+  };
+}[P];
 
 export class ParseArgvError extends RpcProtocolError {
   readonly command: string | undefined;
@@ -47,8 +65,8 @@ interface CommandShape {
   usages: readonly { args: Usage["args"]; options: readonly Token[] }[];
 }
 
-const shapes = new Map<keyof typeof commands, CommandShape>();
-for (const path of Object.keys(commands) as (keyof typeof commands)[]) {
+const shapes = new Map<Path, CommandShape>();
+for (const path of Object.keys(commands) as Path[]) {
   const spec = commands[path];
   shapes.set(path, {
     words: path.split(" "),
@@ -139,82 +157,86 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
   return { path, flags: { values, booleans }, positionals };
 }
 
-function matchesUsage(args: Usage["args"], operands: readonly string[]) {
-  if (operands.length > args.length) return false;
-  let required = args.filter((arg) => !arg.optional).length;
-  let index = 0;
-  for (const arg of args) {
-    if (arg.optional && operands.length - index === required) continue;
-    const raw = operands[index++];
-    if (raw === undefined || raw.length < (arg.minLength ?? 1)) return false;
-    if (arg.parse && arg.parse(raw) === undefined) return false;
-    if (!arg.optional) required--;
+function parseValue(type: ValueType, raw: string) {
+  if (raw.length < (type.minLength ?? 1)) return undefined;
+  return type.parse ? type.parse(raw) : raw;
+}
+
+function matchUsage(
+  shape: CommandShape,
+  operands: readonly string[],
+): { operands: readonly unknown[]; options: readonly Token[] } | undefined {
+  for (const { args, options } of shape.usages) {
+    if (operands.length > args.length) continue;
+    const parsed: unknown[] = [];
+    let required = args.filter((arg) => !arg.optional).length;
+    let index = 0;
+    for (const arg of args) {
+      if (arg.optional && operands.length - index === required) {
+        parsed.push(undefined);
+        continue;
+      }
+      const raw = operands[index++];
+      if (raw === undefined) break;
+      const value = parseValue(arg, raw);
+      if (value === undefined) break;
+      parsed.push(value);
+      if (!arg.optional) required--;
+    }
+    if (parsed.length === args.length) return { operands: parsed, options };
   }
-  return index === operands.length;
+  return undefined;
 }
 
 export function commandArgs(
   args: ParsedArgs,
   env: Record<string, string | undefined>,
 ): CommandArgs {
-  const values = { ...args.flags.values };
-  const { path } = args;
+  const { path, flags } = args;
   const shape = path && path !== "daemon" ? shapes.get(path) : undefined;
-  if (!shape || !path) throw new RpcProtocolError("INVALID_ARGS", "Expected a command path");
-  const operands = args.positionals.slice(shape.words.length);
-  const usage = shape.usages.find((usage) => matchesUsage(usage.args, operands));
+  if (!shape) throw new RpcProtocolError("INVALID_ARGS", "Expected a command path");
+  const usage = matchUsage(shape, args.positionals.slice(shape.words.length));
   if (!usage) throw new RpcProtocolError("INVALID_ARGS", `Invalid arguments for ${path}`);
-  const { options } = usage;
-  for (const name of [...Object.keys(values), ...args.flags.booleans]) {
+  const { options, operands } = usage;
+  for (const name of [...Object.keys(flags.values), ...flags.booleans]) {
     if (!options.some((option) => option.name === name))
       throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option --${name}`);
   }
+  const values: Partial<Record<ValueFlagName, unknown>> = {};
   for (const option of options) {
     if (option.kind !== "value") continue;
-    const explicit = values[option.name];
-    if (explicit !== undefined) {
-      if ("duration" in option.value && option.value.duration === "ttl") {
-        parseDurationMs(explicit, option.name);
-      }
-      const minLength = "minLength" in option.value ? option.value.minLength : 1;
-      if (explicit.length < minLength)
-        throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option --${option.name}`);
-      continue;
-    }
     const inherited = "env" in option ? env[option.env] : undefined;
-    if (inherited) values[option.name] = inherited;
-    else if ("default" in option) values[option.name] = option.default;
+    const raw =
+      flags.values[option.name] ??
+      (inherited || ("default" in option ? option.default : undefined));
+    if (raw === undefined) continue;
+    const value = parseValue(option.value, raw);
+    if (value === undefined)
+      throw new RpcProtocolError(
+        "INVALID_ARGS",
+        raw.length === 0
+          ? `Invalid ${path} option --${option.name}`
+          : `Expected --${option.name} ${option.value.syntax}`,
+      );
+    if ("duration" in option.value && option.value.duration === "ttl")
+      parseDurationMs(raw, option.name);
+    values[option.name] = value;
   }
-  const timeoutMs = parseDurationMs(values.timeout ?? timeoutOption.default, timeoutOption.name);
+  if (typeof values.timeout !== "string") throw new Error("Missing timeout option");
+  const timeoutMs = parseDurationMs(values.timeout, timeoutOption.name);
   if (timeoutMs > MAX_RPC_TIMEOUT_MS)
     throw new RpcProtocolError("INVALID_ARGS", `--timeout must not exceed ${MAX_RPC_TIMEOUT_MS}ms`);
-  return {
-    ...args,
-    flags: { ...args.flags, values },
-    device: values.device,
-    app: values.app,
-    lock: values.lock,
-    timeoutMs,
-  };
+  return { path, operands, values, booleans: flags.booleans, timeoutMs } as CommandArgs;
 }
 
-export function snapshotTarget({ lock, device, app }: CommandArgs) {
+export function snapshotTarget({
+  values: { lock, device, app },
+}: {
+  values: Record<"lock" | "device" | "app", string | undefined>;
+}) {
   return {
     ...(lock !== undefined ? { lock } : {}),
     ...(device !== undefined ? { device } : {}),
     ...(app !== undefined ? { app } : {}),
   };
-}
-
-export function parseValue<T>(
-  type: { syntax: string; parse: (raw: string) => T | undefined },
-  raw: string | undefined,
-): T {
-  const value = raw === undefined ? undefined : type.parse(raw);
-  if (value === undefined) throw new RpcProtocolError("INVALID_ARGS", `Expected ${type.syntax}`);
-  return value;
-}
-
-export function parseNodeRef(raw: string): number {
-  return parseValue(nodeRef, raw);
 }

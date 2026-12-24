@@ -1,7 +1,7 @@
 import type { EvalResult } from "@mimichunterz/mobileuse-protocol";
 import { targetOptions } from "./options.ts";
 import { nodeRef } from "./targets.ts";
-import type { CommandSpec, Option } from "./types.ts";
+import { type CommandSpec, choice, type Option } from "./types.ts";
 
 export type EvalProtocol = Pick<
   typeof import("@mimichunterz/mobileuse-protocol"),
@@ -15,15 +15,7 @@ const file = {
   description: "从文件读取代码",
 } as const satisfies Option;
 
-function choice<T extends string>(values: readonly T[], description: string) {
-  return {
-    syntax: values.join("|"),
-    description,
-    parse: (raw: string) => values.find((value) => raw === value),
-  };
-}
-
-export function evalOptions(protocol: EvalProtocol) {
+function evalOptions(protocol: EvalProtocol) {
   return {
     runtime: {
       name: "runtime",

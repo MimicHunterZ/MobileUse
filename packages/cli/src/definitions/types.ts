@@ -65,3 +65,11 @@ export function commandOptions<S extends CommandSpec>(
 ): (S["options"][number] | S["usages"][number]["options"][number])[] {
   return [...spec.options, ...spec.usages.flatMap((usage) => usage.options)];
 }
+
+export function choice<T extends string>(values: readonly T[], description: string) {
+  return {
+    syntax: values.join("|"),
+    description,
+    parse: (raw: string) => values.find((value) => raw === value),
+  };
+}

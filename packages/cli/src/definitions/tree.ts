@@ -1,7 +1,7 @@
 import type { TreeFormat, TreeGetJsonResult } from "@mimichunterz/mobileuse-protocol";
 import { targetOptions } from "./options.ts";
 import { nodeRef } from "./targets.ts";
-import type { CommandSpec, Option } from "./types.ts";
+import { type CommandSpec, choice, type Option } from "./types.ts";
 
 export interface TreeProtocol {
   DEFAULT_TREE_FORMAT: TreeFormat;
@@ -29,11 +29,7 @@ export function treeFormatOption(protocol: TreeProtocol) {
     kind: "value",
     default: protocol.DEFAULT_TREE_FORMAT,
     description: "选择成功时的输出格式",
-    value: {
-      syntax: formats.join("|"),
-      description: "text 显示紧凑文本，yaml 输出裸 YAML 1.2，json 返回 JSON 信封",
-      parse: (raw: string) => formats.find((format) => format === raw),
-    },
+    value: choice(formats, "text 显示紧凑文本，yaml 输出裸 YAML 1.2，json 返回 JSON 信封"),
   } as const satisfies Option;
 }
 

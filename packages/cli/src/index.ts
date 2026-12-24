@@ -83,16 +83,14 @@ async function parseCommand(
   env: Record<string, string | undefined>,
   startedAt: number,
 ): Promise<ParsedCommand> {
-  const { flags, path } = parsed;
+  const { flags } = parsed;
   if (flags.booleans.has("version")) return { kind: "version" };
-  if (path === undefined || flags.booleans.has("help")) return { kind: "help" };
-  if (path === "daemon") throw new RpcProtocolError("INVALID_ARGS", "Expected a daemon subcommand");
+  if (parsed.path === undefined || flags.booleans.has("help")) return { kind: "help" };
+  if (parsed.path === "daemon")
+    throw new RpcProtocolError("INVALID_ARGS", "Expected a daemon subcommand");
 
   const args = commandArgs(parsed, env);
-  const { timeoutMs } = args;
-  if (isInputAction(path)) {
-    return { kind: "input", commandName: path, params: parseInput(path, args, startedAt) };
-  }
+  const { timeoutMs, path } = args;
   switch (path) {
     case "daemon status":
     case "daemon stop":
@@ -116,7 +114,7 @@ async function parseCommand(
     case "find":
       return { kind: path, commandName: path, params: parseFind(args), timeoutMs };
     default:
-      throw new RpcProtocolError("INVALID_ARGS", `Unknown command: ${path satisfies never}`);
+      return { kind: "input", commandName: path, params: parseInput(args, startedAt) };
   }
 }
 

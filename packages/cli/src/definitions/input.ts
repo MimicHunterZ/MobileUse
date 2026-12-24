@@ -1,5 +1,5 @@
 import type { DeviceKey, InputResult } from "@mimichunterz/mobileuse-protocol";
-import type { Option } from "./types.ts";
+import { choice, type Option } from "./types.ts";
 
 type MillisecondRange = { minimum?: number; maximum?: number };
 
@@ -39,11 +39,8 @@ export function millisecondsOption<const Name extends string>(
 
 export function deviceKey(protocol: InputProtocol) {
   const keys = protocol.DeviceKeySchema.anyOf.map((item) => item.const);
-  return {
-    syntax: `<${keys.join("|")}>`,
-    description: "单个大写键名",
-    parse: (raw: string) => keys.find((key) => key === raw),
-  };
+  const key = choice(keys, "单个大写键名");
+  return { ...key, syntax: `<${key.syntax}>` };
 }
 
 export function inputFormatOption(protocol: InputProtocol) {
@@ -52,11 +49,7 @@ export function inputFormatOption(protocol: InputProtocol) {
     name: "format",
     kind: "value",
     default: protocol.DEFAULT_INPUT_FORMAT,
-    value: {
-      syntax: formats.join("|"),
-      description: "text 显示紧凑文本，json 返回完整回执",
-      parse: (raw: string) => formats.find((format) => format === raw),
-    },
+    value: choice(formats, "text 显示紧凑文本，json 返回完整回执"),
     description: "选择成功时的输出格式",
   } as const satisfies Option;
 }

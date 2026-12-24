@@ -6,9 +6,9 @@ import {
 import type { CommandArgs } from "../argv.ts";
 import type { CallDaemon } from "../call-daemon.ts";
 
-export function parseAcquireLock({ flags, device }: CommandArgs): LockAcquireParams {
-  const ttl = flags.values.ttl;
-  const note = flags.values.note;
+export function parseAcquireLock({
+  values: { ttl, note, device },
+}: CommandArgs<"lock">): LockAcquireParams {
   return {
     ...(device !== undefined ? { device } : {}),
     ...(ttl !== undefined ? { ttl } : {}),
@@ -16,8 +16,11 @@ export function parseAcquireLock({ flags, device }: CommandArgs): LockAcquirePar
   };
 }
 
-export function parseReleaseLock({ flags, lock, device }: CommandArgs): LockReleaseParams {
-  const force = flags.booleans.has("force");
+export function parseReleaseLock({
+  booleans,
+  values: { lock, device },
+}: CommandArgs<"unlock">): LockReleaseParams {
+  const force = booleans.has("force");
   return {
     ...(lock !== undefined ? { lock } : {}),
     ...(device !== undefined ? { device } : {}),

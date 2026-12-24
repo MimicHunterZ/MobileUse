@@ -8,7 +8,7 @@ import {
 } from "./input.ts";
 import { targetOptions } from "./options.ts";
 import { coordinate, inputTarget } from "./targets.ts";
-import type { CommandSpec, Option } from "./types.ts";
+import { type CommandSpec, choice, type Option } from "./types.ts";
 
 export const distanceOption = {
   name: "distance",
@@ -44,12 +44,8 @@ const dragFields = {
   readonly [string, string]
 >;
 
-export function gestureDirection(protocol: InputProtocol) {
-  return {
-    syntax: protocol.GestureDirections.join("|"),
-    description: "手指移动方向，仅在按方向移动时指定",
-    parse: (raw: string) => protocol.GestureDirections.find((value) => value === raw),
-  };
+function gestureDirection(protocol: InputProtocol) {
+  return choice(protocol.GestureDirections, "手指移动方向，仅在按方向移动时指定");
 }
 
 export function gestureCommands(protocol: InputProtocol) {
