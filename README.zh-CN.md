@@ -53,13 +53,17 @@ npm 包内包含 CLI、守护进程及同版本的 Agent Skill。守护进程按
 ```text
 在当前项目中接入 MobileUse。
 
+确认 Node.js 24+ 可用，然后安装 CLI 和配套 Skill：
+  npm install -g @mimichunterz/mobileuse@0.1.1
+  muse skill install
+  muse --version
+
 识别现有框架和构建配置，阅读匹配的接入指南：
 Android: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/android/README.md
 iOS: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/ios/README.md
 Flutter: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/flutter/README.md
 
-沿用项目约定并保留现有改动，安装匹配版本的 CLI 和 Skill，仅在
-Debug 构建接入。使用已有测试设备或模拟器，实际构建运行应用，
+沿用项目约定并保留现有改动，仅在 Debug 构建接入同版本 SDK。使用已有测试设备或模拟器，实际构建运行应用，
 验证 MobileUse 能读取真实界面，并确认生产构建不包含调试实现。
 释放本次设备锁，报告实际验收结果及未验证项。
 ```

@@ -53,14 +53,19 @@ Copy this prompt to your coding agent in the target application's workspace:
 ```text
 Set up MobileUse in this project.
 
+With Node.js 24+ installed, install the CLI and its matching Skill:
+  npm install -g @mimichunterz/mobileuse@0.1.1
+  muse skill install
+  muse --version
+
 Inspect the existing framework and build configuration and follow the
 matching integration guide:
 Android: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/android/README.md
 iOS: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/ios/README.md
 Flutter: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/flutter/README.md
 
-Follow the project's conventions, preserve existing changes, install the
-matching CLI and Skill if needed, and integrate only into Debug builds.
+Follow the project's conventions, preserve existing changes, and
+integrate the matching SDK only into Debug builds.
 Use existing test devices or simulators. Build and run the app, verify
 that MobileUse reads its live UI, and confirm production-build isolation.
 Release your device lock and report actual results and unverified items.
