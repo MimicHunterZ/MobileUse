@@ -1,3 +1,4 @@
+import type { EvalErrorData, InputErrorData } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { CommandArgs } from "./argv.ts";
 import { listApps, listDevices, parseApps } from "./commands/devices.ts";
@@ -50,7 +51,11 @@ export class CommandSession {
     );
   }
 
-  async execute(args: CommandArgs<RemotePath>, startedAt: number) {
+  async execute(
+    args: CommandArgs<RemotePath>,
+    startedAt: number,
+    onSent?: (receipt: InputErrorData | EvalErrorData) => void,
+  ) {
     const { path, timeoutMs } = args;
     switch (path) {
       case "devices":
@@ -81,7 +86,7 @@ export class CommandSession {
         const request = new EvalRequest();
         try {
           const params = await parseEval(args, startedAt);
-          return { path, data: await request.send(await this.connect(), params) };
+          return { path, data: await request.send(await this.connect(), params, onSent) };
         } catch (err) {
           throw request.failure(toProtocolError(err));
         }
@@ -90,7 +95,7 @@ export class CommandSession {
         const request = new InputRequest();
         try {
           const params = parseInput(args, startedAt);
-          return { path, params, data: await request.send(await this.connect(), params) };
+          return { path, params, data: await request.send(await this.connect(), params, onSent) };
         } catch (err) {
           throw request.failure(toProtocolError(err), path);
         }

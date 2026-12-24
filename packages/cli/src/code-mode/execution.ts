@@ -42,7 +42,9 @@ export class Execution {
     this.pending.add(done.promise);
     try {
       const args = this.parse(path, operands, options);
-      const result = await this.session.execute(args, startedAt);
+      const result = await this.session.execute(args, startedAt, (data) =>
+        report({ command: path, status: "pending", data }),
+      );
       report({
         command: path,
         status: "succeeded",

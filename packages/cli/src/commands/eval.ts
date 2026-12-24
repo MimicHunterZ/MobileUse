@@ -94,21 +94,26 @@ export function evalNotStartedFailure(error: RpcProtocolError): RpcProtocolError
 
 export class EvalRequest {
   private written = false;
+  private readonly unknown = { execution: "unknown" } satisfies EvalErrorData;
 
-  send(call: CallDaemon, params: EvalParams) {
+  send(call: CallDaemon, params: EvalParams, onSent?: (receipt: EvalErrorData) => void) {
     const remaining = remainingTime(params.deadlineMs);
     return call(DaemonMethod.EVAL, params, receiptTimeoutMs(remaining), () => {
       this.written = true;
+      onSent?.(this.unknown);
     });
   }
 
   failure(error: RpcProtocolError) {
     if (!this.written) return evalNotStartedFailure(error);
-    const unknown = { execution: "unknown" } satisfies EvalErrorData;
     if (!(error instanceof RpcRemoteError)) {
-      return new RpcProtocolError(error.code, error.message, unknown);
+      return new RpcProtocolError(error.code, error.message, this.unknown);
     }
     if (matchesEvalError(error.code, error.data)) return error;
-    return new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid mused eval error receipt", unknown);
+    return new RpcProtocolError(
+      "PROTOCOL_MISMATCH",
+      "Invalid mused eval error receipt",
+      this.unknown,
+    );
   }
 }

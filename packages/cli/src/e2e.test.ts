@@ -869,6 +869,26 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     });
   });
 
+  it("reports a written tap as unknown when the worker exits before the reply", async () => {
+    const script = `
+      await muse.locks()
+      muse.input.tap("@1")
+      process.nextTick(() => process.exit(1))
+    `;
+    const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
+    expect(JSON.parse(result.stdout).error.data).toMatchObject({
+      exitCode: 1,
+      commands: [
+        { command: "locks", status: "succeeded" },
+        {
+          command: "tap",
+          status: "pending",
+          data: { delivery: "unknown", release: "unknown" },
+        },
+      ],
+    });
+  });
+
   it("waits for a script command started in a previous command's promise continuation", async () => {
     const result = await runCli(
       [
