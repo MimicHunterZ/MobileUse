@@ -12,3 +12,8 @@ gradlePlugin {
         }
     }
 }
+
+// Composite builds also run from standalone fixture copies without the release files.
+if (providers.gradleProperty('xmlLocateStaging').isPresent()) {
+    apply from: 'central.gradle'
+}

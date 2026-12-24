@@ -66,13 +66,13 @@ def artifacts(repo):
             yield path
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(select=artifacts, description=__doc__):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("repository", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--key", required=True, help="GPG signing key fingerprint")
     args = parser.parse_args()
-    paths = list(artifacts(args.repository))
+    paths = list(select(args.repository))
     # Only create a deliverable once every signature and checksum has passed.
     output = io.BytesIO()
     with tempfile.TemporaryDirectory() as temp, ZipFile(output, "w", ZIP_DEFLATED) as bundle:

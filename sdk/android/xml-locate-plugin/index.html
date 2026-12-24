@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>MobileUse Android XML Locate Gradle Plugin ${version}</title>
+<h1>MobileUse Android XML Locate ${version}</h1>
+<p>Resolve the plugin from Maven Central in settings.gradle.kts.</p>
+<pre>pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}</pre>
+<p>In the Android application module's build.gradle.kts, use your existing Android plugin version.</p>
+<pre>plugins {
+    id("com.android.application")
+    id("io.github.mimichunterz.mobileuse.xml-locate") version "${version}"
+}
+dependencies {
+    debugImplementation("io.github.mimichunterz:mobileuse-sdk:${version}")
+}</pre>
+<p>The plugin adds source locations to supported XML layouts in the debug build type.
+It leaves release resources unchanged. Verified Android Gradle Plugin versions are 8.11.1 and 9.4.0.
+Other versions, Data Binding and dynamic features skip tagging.</p>
+</html>

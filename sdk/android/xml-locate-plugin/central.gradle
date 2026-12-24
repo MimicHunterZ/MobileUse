@@ -1,0 +1,52 @@
+apply plugin: 'maven-publish'
+
+version = file('../../../VERSION').text.trim()
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+    withSourcesJar()
+}
+
+def guide = tasks.register('centralGuide', Jar) {
+    archiveClassifier = 'javadoc'
+    inputs.property('version', project.version)
+    from('index.html') { expand(version: project.version) }
+}
+tasks.withType(Jar).configureEach {
+    from('../../../LICENSE')
+}
+
+publishing {
+    repositories {
+        maven {
+            name = 'staging'
+            url = file(providers.gradleProperty('xmlLocateStaging').get()).toURI()
+        }
+    }
+    publications.withType(MavenPublication).configureEach {
+        if (name == 'pluginMaven') artifact(guide)
+        pom {
+            name = 'MobileUse Android XML Locate Gradle Plugin'
+            description = 'Adds XML source locations to Android debug layouts for MobileUse.'
+            url = 'https://github.com/MimicHunterZ/MobileUse'
+            licenses {
+                license {
+                    name = 'Apache License, Version 2.0'
+                    url = 'https://www.apache.org/licenses/LICENSE-2.0.txt'
+                }
+            }
+            developers {
+                developer {
+                    id = 'MimicHunterZ'
+                    name = 'MimicHunterZ'
+                    url = 'https://github.com/MimicHunterZ'
+                }
+            }
+            scm {
+                connection = 'scm:git:https://github.com/MimicHunterZ/MobileUse.git'
+                developerConnection = 'scm:git:ssh://git@github.com/MimicHunterZ/MobileUse.git'
+                url = 'https://github.com/MimicHunterZ/MobileUse'
+            }
+        }
+    }
+}
