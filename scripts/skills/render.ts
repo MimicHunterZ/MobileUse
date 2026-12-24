@@ -228,8 +228,12 @@ function reference(path: string, spec: CommandSpec, source: string) {
 export function renderSkill(read: (path: string) => string) {
   const files = new Map<string, string>();
   const index = [];
+  const owners = new Map<string, string>();
   for (const [path, spec] of Object.entries(commands)) {
     const page = `references/${path.replaceAll(" ", "-")}.md`;
+    const owner = owners.get(page);
+    if (owner) throw new Error(`${page}: conflicting commands "${owner}" and "${path}"`);
+    owners.set(page, path);
     index.push(`- [${path}](${page}) ${spec.summary}`);
     files.set(page, reference(path, spec, read(page)));
   }
