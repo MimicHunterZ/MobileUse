@@ -1,5 +1,6 @@
 import type {
   AppsListParams,
+  EvalParams,
   FindParams,
   InputParams,
   LocateParams,
@@ -7,6 +8,11 @@ import type {
   LockReleaseParams,
 } from "@mimichunterz/mobileuse-protocol";
 import type { Execution } from "./execution.ts";
+
+type EvalOptions = Omit<EvalParams, "code" | "file" | "deadlineMs"> & { timeout?: string } & (
+    | { code: string; file?: never }
+    | { file: string; code?: never }
+  );
 
 type InputTarget = string | { x: number; y: number };
 type InputOptions = Pick<InputParams, "device" | "app" | "lock"> & { timeout?: string };
@@ -23,6 +29,7 @@ export function createMuse(execution: Execution) {
     find: (criteria: FindParams) => execution.call("find", [], criteria),
     locate: (ref: string, options: Omit<LocateParams, "ref"> = {}) =>
       execution.call("locate", [ref], options),
+    eval: (options: EvalOptions) => execution.call("eval", [], options),
     input: {
       tap: (target: InputTarget, options: InputOptions = {}) =>
         execution.call("tap", [inputOperand(target)], options),

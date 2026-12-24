@@ -434,3 +434,25 @@ it("rejects compile errors, backgrounded apps, and concurrent debuggers without 
     "Pending",
   );
 });
+
+it("muse run binds Swift files to CLI references and reuses a script's object handle", async () => {
+  const { cli, bundle } = await startEvalSession();
+  cli.env.MUSE_APP = bundle;
+  const target = cli("find", "Pending", "--exact").matches[0].ref;
+  const file = join(cli.home, "update.swift");
+  writeFileSync(file, '(self as! UILabel).text = "Updated"\nreturn EvalInbox.shared');
+  const result = cli(
+    "run",
+    "--timeout",
+    "30s",
+    `
+    const inbox = await muse.eval(${JSON.stringify({ target, file })})
+    return await muse.eval({
+      runtime: "native", target: inbox.value.handle, thread: "main",
+      code: "(self as? EvalInbox)?.currentRetries()"
+    })
+  `,
+  );
+  expect(result).toEqual({ target: expect.stringMatching(/^obj_/), thread: "main", value: 2 });
+  expect(cli("find", "Updated", "--exact").matches).toMatchObject([{ ref: target }]);
+}, 120000);

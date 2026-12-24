@@ -1,5 +1,5 @@
 import { setImmediate } from "node:timers/promises";
-import type { InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
+import type { EvalResult, InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
 import { scriptArgs } from "../argv.ts";
 import {
   beforeSendFailure,
@@ -15,6 +15,10 @@ type CommandData<P extends RemotePath> = Extract<
   CommandResult,
   { path: P extends Action ? Action : P }
 >["data"];
+
+function evalReceipt({ thread, target }: EvalResult) {
+  return target === undefined ? { thread } : { thread, target };
+}
 
 function inputReceipt({ ui, ...receipt }: InputResult) {
   if (!ui) return receipt;
@@ -54,6 +58,7 @@ export class Execution {
       report({
         command: path,
         status: "succeeded",
+        ...(result.path === "eval" && { data: evalReceipt(result.data) }),
         ...(result.params && { data: inputReceipt(result.data) }),
         ...((result.path === "lock" || result.path === "unlock") && { data: result.data }),
       });

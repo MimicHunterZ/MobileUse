@@ -111,3 +111,22 @@ return await Promise.all(locks.map(async lock => {
 }))
 TS
 ```
+
+## 应用内求值
+
+TypeScript 在开发机上运行。`muse.eval({ code })` 将 Kotlin、Swift 或 Dart 片段发给目标应用，也可以用 `file` 代替 `code`，相对路径从当前工作目录解析。用 `target` 传入普通 CLI 或脚本取得的 `@ref` 或对象句柄。可指定 `device`、`app`、`lock`、`timeout`、`runtime`、`thread` 和 `library`，选择规则见 [eval](eval.md#选择运行时)。
+
+在 Flutter Demo 的 eval 页面持锁并选定应用后，以下脚本读取同一个 Dart 对象两次。仅在初值为 7 时增加 5，最后一次读取应得到 12。
+
+```sh
+muse run --timeout 30s <<'TS'
+const repo = await muse.eval({ library: "eval_repo.dart", code: "EvalRepo.instance" })
+const target = repo.value.handle
+const read = async () => (await muse.eval({ target, code: "self._secretCount" })).value
+const before = await read()
+if (before === 7) await muse.eval({ target, code: "self.bump(5)" })
+return { before, after: await read() }
+TS
+```
+
+捕获异常后检查 `error.data.execution`。未捕获时还可从 `error.data.commands` 查看此前各次求值的状态、成功时的线程和绑定目标。`not_started` 时按错误码修正参数、代码或绑定。`failed` 时异常之前的写入可能保留，`unknown` 时请求已写出且缺少确定回执。后两种情况都先用只读表达式或界面核对业务值，避免重复写入。句柄失效时重新获取对象并检查身份，保留目标绑定。

@@ -580,3 +580,50 @@ it("evaluates in standalone mode from kernel_blob.bin without local Dart sources
     }
   }
 }, 120000);
+
+it("muse run records Dart writes and caught compile errors before an uncaught failure", async () => {
+  const panel = (await open(evalScene)).tagged("eval-panel");
+  const ref = `@${panel.id}`;
+  const run = ["run", "--timeout", "30s", ...target];
+  const handle = muse(
+    ...run,
+    `
+    const repo = await muse.eval({ library: "eval_repo.dart", code: "EvalRepo.instance" })
+    return repo.value.handle
+  `,
+  );
+  const error = muse.error(
+    1,
+    ...run,
+    `
+    const target = "${ref}"
+    try { await muse.eval({ target, code: "noSuchCompileSymbol + 1" }) }
+    catch (error) { if (error.code !== "COMPILE_ERROR") throw error }
+    await muse.eval({ target, code: 'state.setState(() { state._counter = 42; state._label = "count=42"; })' })
+    await muse.eval({ target: "${handle}", code: "self.bump(5); throw StateError('after-write');" })
+  `,
+  );
+  expect(error).toMatchObject({
+    code: "EVAL_FAILED",
+    data: {
+      execution: "failed",
+      line: 6,
+      commands: [
+        {
+          command: "eval",
+          status: "failed",
+          code: "COMPILE_ERROR",
+          data: { execution: "not_started" },
+        },
+        { command: "eval", status: "succeeded", data: { target: ref, thread: "main" } },
+        { command: "eval", status: "failed", code: "EVAL_FAILED", data: { execution: "failed" } },
+      ],
+    },
+  });
+  expect((await refresh()).tagged("eval-label").text).toBe("count=42");
+  expect(muse(...evalArgs, handle, "self._secretCount").value).toBe(12);
+  await launch(evalScene);
+  expect(
+    muse.error(3, ...run, `return await muse.eval({target: "${handle}", code: "1 + 1"})`),
+  ).toMatchObject({ code: "STALE_REF", data: { execution: "not_started" } });
+}, 120000);

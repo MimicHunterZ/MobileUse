@@ -248,3 +248,27 @@ it("rejects invalid tap targets before sending any input", () => {
     Array(7).fill({ code: "INVALID_ARGS", delivery: "not_sent" }),
   );
 });
+
+it("rejects ambiguous eval sources and missing bindings before connecting", () => {
+  const { envelope, status } = run([
+    `
+    const errors = []
+    for (const options of [
+      { target: undefined, code: "1 + 1" },
+      { target: "1 + 1" },
+      { target: "@0", code: "1 + 1" },
+      { code: "@2", file: "missing.kt" },
+      { code: 1 },
+      { code: "1", thread: "invalid" }
+    ]) {
+      try { await muse.eval(options) }
+      catch (error) { errors.push({ code: error.code, data: error.data }) }
+    }
+    return errors
+  `,
+  ]);
+  expect(status).toBe(0);
+  expect(envelope.data).toEqual(
+    Array(6).fill({ code: "INVALID_ARGS", data: { execution: "not_started" } }),
+  );
+});

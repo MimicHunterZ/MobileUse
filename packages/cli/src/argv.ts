@@ -249,6 +249,25 @@ export function scriptArgs(
 ) {
   if (typeof options !== "object" || options === null || Array.isArray(options))
     throw new RpcProtocolError("INVALID_ARGS", `Expected ${path} options object`);
+  if (path === "eval") {
+    const { target, code, ...flags } = options;
+    const { file } = flags;
+    if ((code === undefined) === (file === undefined))
+      throw new RpcProtocolError("INVALID_ARGS", "Expected exactly one of code or file for eval");
+    const args: string[] = [];
+    if ("target" in options) {
+      if (typeof target !== "string")
+        throw new RpcProtocolError("INVALID_ARGS", "Expected @ref or object handle");
+      args.push(target);
+    }
+    if (code !== undefined) {
+      if (typeof code !== "string")
+        throw new RpcProtocolError("INVALID_ARGS", "Expected eval code as a string");
+      args.push(code);
+    }
+    operands = args;
+    options = flags;
+  }
   const values: ParsedFlags["values"] = { timeout: defaults.timeout };
   const booleans = new Set<BoolFlagName>();
   const positionals = [path, ...operands];
