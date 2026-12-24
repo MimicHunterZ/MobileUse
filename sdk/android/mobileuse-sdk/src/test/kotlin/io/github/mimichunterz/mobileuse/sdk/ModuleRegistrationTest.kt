@@ -1,6 +1,7 @@
 package io.github.mimichunterz.mobileuse.sdk
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
 import io.github.mimichunterz.mobileuse.core.EvalRequestContext
 import io.github.mimichunterz.mobileuse.core.ForegroundTracker
 import io.github.mimichunterz.mobileuse.core.MobileUseContext
@@ -21,6 +22,20 @@ import kotlin.test.assertFailsWith
 import kotlinx.coroutines.runBlocking
 
 class ModuleRegistrationTest {
+    @Test
+    fun nonDebuggableHostSkipsInitializationBeforeForegroundTracking() {
+        val app = object : Application() {
+            override fun getApplicationInfo() = ApplicationInfo().apply {
+                flags = ApplicationInfo.FLAG_HAS_CODE
+            }
+
+            override fun registerActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks) {
+                error("A non-debuggable host must not install the UI tracker")
+            }
+        }
+        MobileUseSdk.init(app)
+    }
+
     @Test
     fun typedUiAndEvalServicesValidateActiveCallerAndNodeIdsWithoutMainThread() = runBlocking {
         val ctx = MobileUseContext(

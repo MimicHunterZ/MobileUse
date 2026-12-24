@@ -1,0 +1,22 @@
+pluginManagement {
+    includeBuild('../xml-locate-plugin')
+    repositories { google(); gradlePluginPortal(); mavenCentral() }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        exclusiveContent {
+            forRepository {
+                maven {
+                    url = uri(providers.gradleProperty('repository').get())
+                    metadataSources { mavenPom(); ignoreGradleMetadataRedirection() }
+                }
+            }
+            filter { includeGroup('io.github.mimichunterz') }
+        }
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'maven-hosts'
+include ':view', ':compose'

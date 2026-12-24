@@ -1,0 +1,11 @@
+plugins { id 'io.github.mimichunterz.mobileuse.xml-locate' }
+
+// Deliberately misconfigured non-debuggable variant, separate from the clean release.
+android.buildTypes {
+    misuse {
+        debuggable false
+        signingConfig android.signingConfigs.debug
+        applicationIdSuffix '.misuse'
+    }
+}
+dependencies { misuseImplementation "io.github.mimichunterz:mobileuse-sdk:$sdkVersion" }

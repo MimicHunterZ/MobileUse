@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>MobileUse Android SDK</title>
+<h1>Android integration</h1>
+<p>Use Maven Central and add the following dependency to the application module (API 24+).
+AndroidX Startup initializes MobileUse in the debuggable main process.
+The SDK pulls in core, transport and protocol transitively.</p>
+<pre>debugImplementation("io.github.mimichunterz:mobileuse-sdk:VERSION")</pre>
+<p>Compose apps also add the following, matching tooling data to the host Compose UI version.</p>
+<pre>debugImplementation("io.github.mimichunterz:mobileuse-compose:VERSION")
+debugImplementation("androidx.compose.ui:ui-tooling-data:1.7.8")</pre>
+<p>For XML line numbers, include the optional <code>sdk/android/xml-locate-plugin</code>
+source build in pluginManagement and apply <code>io.github.mimichunterz.mobileuse.xml-locate</code>
+to the application. It processes eligible debug layouts only and is distributed separately from these artifacts.</p>
+<a href="https://github.com/MimicHunterZ/MobileUse/tree/main/sdk/android">Source and integration guide</a>
+</html>

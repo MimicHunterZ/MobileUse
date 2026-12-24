@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application' version '8.11.1' apply false
+    id 'org.jetbrains.kotlin.android' version '2.1.20' apply false
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.1.20' apply false
+}
+
+subprojects {
+    apply plugin: 'com.android.application'
+    android {
+        namespace 'fixture'
+        compileSdk 35
+        compileOptions {
+            sourceCompatibility JavaVersion.VERSION_17
+            targetCompatibility JavaVersion.VERSION_17
+        }
+        defaultConfig {
+            applicationId "fixture.${project.name}host"
+            minSdk 24
+            targetSdk 35
+        }
+    }
+    dependencies {
+        debugImplementation "io.github.mimichunterz:mobileuse-sdk:$sdkVersion"
+    }
+    tasks.register('checkGraphs') {
+        doLast {
+            assert configurations.releaseCompileClasspath.resolvedConfiguration.resolvedArtifacts.every {
+                it.moduleVersion.id.group != 'io.github.mimichunterz'
+            }
+            ['debug', 'release'].each { type ->
+                def artifacts = configurations["${type}RuntimeClasspath"].resolvedConfiguration.resolvedArtifacts
+                def found = artifacts.findAll { it.moduleVersion.id.group == 'io.github.mimichunterz' }
+                def expected = type == 'debug' ? ['sdk', 'core', 'transport', 'protocol'] : []
+                if (type == 'debug' && project.name == 'compose') expected.add('compose')
+                assert found.collect { it.name }.sort() == expected.collect { "mobileuse-$it".toString() }.sort()
+                assert found.every { it.moduleVersion.id.version == sdkVersion }
+                println "${project.name} $type MobileUse: ${found*.name}"
+            }
+        }
+    }
+}

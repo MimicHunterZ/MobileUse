@@ -44,6 +44,7 @@ object MobileUseSdk {
         }
 
     fun init(application: Application) {
+        if (application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         if (!started.compareAndSet(false, true)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching {
@@ -61,12 +62,9 @@ object MobileUseSdk {
         )
         val capture = UiCapture(ctx)
         val uiService = UiModule(capture)
-        val debuggable = application.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-        if (debuggable) EvalModule.clearCache(application)
-        val evalService = if (debuggable) EvalModule(ctx, capture) else null
-        val flutterEvalService = if (debuggable) {
-            loadServices(FlutterEvalService::class.java).firstOrNull()
-        } else null
+        EvalModule.clearCache(application)
+        val evalService = EvalModule(ctx, capture)
+        val flutterEvalService = loadServices(FlutterEvalService::class.java).firstOrNull()
 
         val transportHandle = MobileUseTransport.start(
             foregroundTracker = foregroundTracker,

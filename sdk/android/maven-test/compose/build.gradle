@@ -1,0 +1,12 @@
+plugins {
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+android.buildFeatures.compose = true
+dependencies {
+    implementation 'androidx.activity:activity-compose:1.8.2'
+    implementation 'androidx.compose.material:material:1.7.8'
+    debugImplementation 'androidx.compose.ui:ui-tooling-data:1.7.8'
+    debugImplementation "io.github.mimichunterz:mobileuse-compose:$sdkVersion"
+}
+android.kotlinOptions.jvmTarget = '17'

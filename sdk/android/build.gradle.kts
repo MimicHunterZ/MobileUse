@@ -1,4 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.dsl.LibraryExtension
 import com.android.build.api.variant.LibraryAndroidComponentsExtension
 import org.gradle.jvm.tasks.Jar
 
@@ -34,4 +35,75 @@ if (providers.gradleProperty("mobileuseLocateFixture").isPresent) {
     protocol.plugins.withId("org.jetbrains.kotlin.jvm") {
         archives.from(protocol.tasks.named<Jar>("jar").flatMap { it.archiveFile })
     }
+}
+
+// Only stage to disk. The portal bundle is signed separately, outside Gradle.
+val staging = providers.gradleProperty("centralStaging").map { file(it) }
+    .orElse(layout.buildDirectory.dir("central").map { it.asFile })
+val stageCentral by tasks.registering {
+    group = "publishing"
+}
+configure(listOf("sdk", "core", "transport", "compose", "protocol").map { project(":mobileuse-$it") }) {
+    apply(plugin = "maven-publish")
+    val protocol = name == "mobileuse-protocol"
+    if (protocol) {
+        plugins.withId("org.jetbrains.kotlin.jvm") {
+            extensions.configure<JavaPluginExtension> {
+                withSourcesJar()
+            }
+        }
+    } else {
+        plugins.withId("com.android.library") {
+            extensions.configure<LibraryExtension> {
+                publishing.singleVariant("release") {
+                    withSourcesJar()
+                }
+            }
+        }
+    }
+    // Kotlin-only modules have no Java sources for the JDK doclet.
+    val guide = tasks.register<Jar>("centralGuide") {
+        archiveClassifier.set("javadoc")
+        from(rootProject.file("central/index.html")) { filter { it.replace("VERSION", project.version.toString()) } }
+        from(rootProject.file("../../LICENSE"))
+    }
+    extensions.configure<PublishingExtension> {
+        repositories.maven {
+            name = "staging"
+            url = staging.get().toURI()
+        }
+        publications.create<MavenPublication>("central") {
+            artifact(guide)
+            val module = project.name
+            val publication = this
+            project.components.all {
+                if (name == (if (protocol) "java" else "release")) publication.from(this)
+            }
+            pom {
+                name.set(module)
+                description.set("MobileUse Android debug tooling ($module)")
+                url.set("https://github.com/MimicHunterZ/MobileUse")
+                licenses {
+                    license {
+                        name.set("Apache License, Version 2.0")
+                        url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
+                    }
+                }
+                developers {
+                    developer {
+                        id.set("MimicHunterZ")
+                        name.set("MimicHunterZ")
+                        url.set("https://github.com/MimicHunterZ")
+                    }
+                }
+                scm {
+                    connection.set("scm:git:https://github.com/MimicHunterZ/MobileUse.git")
+                    developerConnection.set("scm:git:ssh://git@github.com/MimicHunterZ/MobileUse.git")
+                    url.set("https://github.com/MimicHunterZ/MobileUse")
+                }
+            }
+        }
+    }
+    val publishPath = "$path:publishCentralPublicationToStagingRepository"
+    stageCentral.configure { dependsOn(publishPath) }
 }
