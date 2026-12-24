@@ -1,5 +1,5 @@
 import { setImmediate } from "node:timers/promises";
-import type { InputParams } from "@mimichunterz/mobileuse-protocol";
+import type { InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
 import { scriptArgs } from "../argv.ts";
 import {
   beforeSendFailure,
@@ -15,6 +15,12 @@ type CommandData<P extends RemotePath> = Extract<
   CommandResult,
   { path: P extends Action ? Action : P }
 >["data"];
+
+function inputReceipt({ ui, ...receipt }: InputResult) {
+  if (!ui) return receipt;
+  if (ui.kind === "unavailable") return { ...receipt, ui };
+  return { ...receipt, ui: { kind: ui.kind, snapshotId: ui.snapshotId } };
+}
 
 export class Execution {
   private readonly pending = new Set<Promise<void>>();
@@ -48,6 +54,7 @@ export class Execution {
       report({
         command: path,
         status: "succeeded",
+        ...(result.params && { data: inputReceipt(result.data) }),
         ...((result.path === "lock" || result.path === "unlock") && { data: result.data }),
       });
       return result.data as CommandData<P>;

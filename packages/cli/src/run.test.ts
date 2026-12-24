@@ -229,3 +229,22 @@ it("keeps the original column after a same-line import in a file with a numeric 
     stack: expect.stringContaining(`${file}:1:27`),
   });
 });
+
+it("rejects invalid tap targets before sending any input", () => {
+  const script = `
+    const failures = []
+    for (const target of [
+      null, "@0", {ref: "@1"}, {ref: "@1", x: 10, y: 20}, {x: 1}, {x: "10", y: 5}, {x: -1, y: 10},
+    ]) {
+      try {
+        await muse.input.tap(target)
+      } catch (error) {
+        failures.push({code: error.code, ...error.data})
+      }
+    }
+    return failures
+  `;
+  expect(run([script]).envelope.data).toEqual(
+    Array(7).fill({ code: "INVALID_ARGS", delivery: "not_sent" }),
+  );
+});

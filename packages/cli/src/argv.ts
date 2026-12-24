@@ -255,7 +255,8 @@ export function scriptArgs(
   if (commands[path].output.format === "input") values.format = "json";
   for (const [name, value] of Object.entries(options)) {
     if (value === undefined) continue;
-    if (name === "format") throw new RpcProtocolError("INVALID_ARGS", "Unexpected format option");
+    if (name === "format" && values.format)
+      throw new RpcProtocolError("INVALID_ARGS", "Unexpected format option");
     if (path === "find" && name === "text" && typeof value === "string") {
       positionals.push(value);
       continue;
