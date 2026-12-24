@@ -711,9 +711,10 @@ for (const { id } of catalog.filter((scene) => scene.page === "timeout"))
     );
     // An app-scoped click would wait for its own post-input capture before the timeout probe.
     expect(muse("tap", center(pause))).not.toHaveProperty("ui");
+    await expect.poll(read, { interval: 30 }).toEqual(["paused"]);
     const failed = muse.error(7, "tree", "--app", app, "--timeout", budget, "--format", "json");
     expect(failed?.code).toBe("TIMEOUT");
-    await sleep(3200);
+    await expect.poll(read, { timeout: 5000 }).toEqual(["paused", "resumed"]);
     expect(expand(pause.id).text).toBe("暂停");
     const next = await snapshot(entry, `recovered-${budget}`, "恢复后", failed);
     await sleep(350);

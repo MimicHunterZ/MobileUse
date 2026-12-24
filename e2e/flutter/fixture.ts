@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { InputResult, RawNode } from "@mimichunterz/mobileuse-protocol";
@@ -78,25 +78,17 @@ export async function launch(entry: Scenario) {
     shell("am", "start", "-S", "-W", "--es", "scene", scene, "-n", `${app}/.MainActivity`);
     pid = Number(shell("pidof", app));
     file = `code_cache/taps-${pid}`;
-    if (
-      scene.startsWith("mixed-") ||
-      scene === "longpress" ||
-      scene === "drag" ||
-      scene === "doubletap"
-    )
-      shell("run-as", app, "touch", file);
   }
+  // PIDs can be reused across launches. Only this process's callbacks count.
+  if (ios) writeFileSync(file, "");
+  else shell("run-as", app, "truncate", "-s", "0", file);
   await expect
     .poll(() => muse("apps", "-d", device).apps, { timeout: 30000, interval: 200 })
     .toContainEqual(expect.objectContaining({ appId: app, pid }));
   return pid;
 }
 export function read() {
-  const data = ios
-    ? existsSync(file)
-      ? readFileSync(file, "utf8").trim()
-      : ""
-    : shell("run-as", app, "cat", file);
+  const data = ios ? readFileSync(file, "utf8").trim() : shell("run-as", app, "cat", file);
   return data ? data.split("\n") : [];
 }
 export { flatten, requireNode };

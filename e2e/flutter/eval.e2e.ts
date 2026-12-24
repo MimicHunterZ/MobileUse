@@ -13,6 +13,7 @@ import {
   launch,
   muse,
   open,
+  read,
   refresh,
   type Scenario,
   target,
@@ -272,20 +273,25 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   });
   expect(muse(...evalArgs, repoHandle, "self._secretCount").value).toBe(15);
 
+  // Budget for compilation and dispatch, then block the isolate beyond the deadline.
   expect(
     muse.error(
       7,
       "eval",
       "--timeout",
-      "400ms",
+      "2s",
       ...target,
+      "--library",
+      "main.dart",
       panelRef,
-      "final end = DateTime.now().add(const Duration(milliseconds: 1200)); while (DateTime.now().isBefore(end)) {}",
+      'record("eval-started"); sleep(const Duration(seconds: 3)); record("eval-finished");',
     ),
   ).toMatchObject({
     code: "TIMEOUT",
     data: { execution: "unknown" },
   });
+  await expect.poll(read, { timeout: 5000 }).toEqual(["eval-started", "eval-finished"]);
+  expect(muse(...evalArgs, panelRef, "self.mounted").value).toBe(true);
 
   await launch(evalScene);
   expect(muse.error(3, ...evalArgs, panelRef, "self.mounted")).toMatchObject({

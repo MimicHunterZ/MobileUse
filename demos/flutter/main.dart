@@ -420,7 +420,12 @@ Widget page(String scene) {
     case 'timeout':
       return Center(
         child: ElevatedButton(
-          onPressed: () => sleep(const Duration(seconds: 3)),
+          // Let synchronous Android touch dispatch return before blocking the UI.
+          onPressed: () => Timer.run(() {
+            record('paused');
+            sleep(const Duration(seconds: 3));
+            record('resumed');
+          }),
           child: const Text('暂停'),
         ),
       );
