@@ -2,6 +2,12 @@ plugins {
     id("com.android.library")
 }
 
+if (androidComponents.pluginVersion.major < 9 ||
+    providers.gradleProperty("android.builtInKotlin").orNull?.toBoolean() == false
+) {
+    apply(plugin = "org.jetbrains.kotlin.android")
+}
+
 val sdk = file("../../../android")
 
 android {
@@ -17,23 +23,21 @@ android {
             manifest.srcFile(sdk.resolve("mobileuse-sdk/src/main/AndroidManifest.xml"))
             for (module in listOf("protocol", "core", "transport", "sdk", "flutter")) {
                 val src = sdk.resolve("mobileuse-$module/src/main")
-                java.srcDir(src.resolve("kotlin"))
+                kotlin.srcDir(src.resolve("kotlin"))
                 resources.srcDir(src.resolve("resources"))
             }
         }
         getByName("release") {
-            java.srcDir("src/noop/kotlin")
+            kotlin.srcDir("src/noop/kotlin")
         }
         matching { it.name == "profile" }.configureEach {
-            java.srcDir("src/noop/kotlin")
+            kotlin.srcDir("src/noop/kotlin")
         }
     }
 }
 
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-    }
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile>().configureEach {
+    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 }
 
 dependencies {

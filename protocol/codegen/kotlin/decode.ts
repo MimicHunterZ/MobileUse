@@ -103,10 +103,12 @@ export function emitKotlinTypeDecoder(def: PlanType, target: KotlinDecodeTarget)
   const i = target.indent;
   switch (def.kind) {
     case "stringEnum":
+      // Kotlin 1.8 lacks Enum.entries. Copy values once per decoder.
       return [
+        `${i}private val all${def.name} = ${def.name}.values()`,
         `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
         `${i}    val raw = ${target.codec}.asString(value, "${def.name}")`,
-        `${i}    return ${def.name}.entries.firstOrNull { it.wireValue == raw }`,
+        `${i}    return all${def.name}.firstOrNull { it.wireValue == raw }`,
         `${i}        ?: throw ${target.errorType}("Unknown ${def.name}: $raw")`,
         `${i}}`,
       ];

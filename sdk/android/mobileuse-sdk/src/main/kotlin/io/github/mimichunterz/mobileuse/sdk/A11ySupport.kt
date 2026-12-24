@@ -237,7 +237,7 @@ internal object A11ySupport {
         val visited = HashSet<Int>()
         val result = ArrayList<RawNode>(childIds.size)
         val pending = ArrayDeque<Pending>()
-        for (id in childIds.asReversed()) pending.addLast(Pending(id, result))
+        for (id in childIds.asReversed()) pending.add(Pending(id, result))
         while (pending.isNotEmpty()) {
             ctx.checkActive()
             val (virtualId, destination) = pending.removeLast()
@@ -256,7 +256,7 @@ internal object A11ySupport {
                 val className = info.className?.toString()?.takeIf { it.isNotEmpty() } ?: "android.view.View"
                 val children = if (fields.childIds.isNotEmpty() && visibility !is NodeVisibilityHidden) {
                     val nodes = ArrayList<RawNode>(fields.childIds.size)
-                    for (id in fields.childIds.asReversed()) pending.addLast(Pending(id, nodes))
+                    for (id in fields.childIds.asReversed()) pending.add(Pending(id, nodes))
                     nodes
                 } else null
                 val touch = traversal.touchBounds(bounds.intersect(traversal.clipRect))

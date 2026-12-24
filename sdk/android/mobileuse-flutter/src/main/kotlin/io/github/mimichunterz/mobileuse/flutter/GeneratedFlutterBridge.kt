@@ -133,15 +133,17 @@ internal class FlutterSnapshotPayload private constructor(
             )
         }
 
+        private val allNodeActionKind = NodeActionKind.values()
         private fun decodeNodeActionKind(value: FlutterJsonValue): NodeActionKind {
             val raw = FlutterJsonCodec.asString(value, "NodeActionKind")
-            return NodeActionKind.entries.firstOrNull { it.wireValue == raw }
+            return allNodeActionKind.firstOrNull { it.wireValue == raw }
                 ?: throw FlutterDecodeException("Unknown NodeActionKind: $raw")
         }
 
+        private val allOffscreenDirection = OffscreenDirection.values()
         private fun decodeOffscreenDirection(value: FlutterJsonValue): OffscreenDirection {
             val raw = FlutterJsonCodec.asString(value, "OffscreenDirection")
-            return OffscreenDirection.entries.firstOrNull { it.wireValue == raw }
+            return allOffscreenDirection.firstOrNull { it.wireValue == raw }
                 ?: throw FlutterDecodeException("Unknown OffscreenDirection: $raw")
         }
 
@@ -327,7 +329,9 @@ internal class FlutterEvalCall<T> private constructor(
 }
 
 private sealed interface FlutterJsonValue
-private data object FlutterJsonNull : FlutterJsonValue
+private object FlutterJsonNull : FlutterJsonValue {
+    override fun toString(): String = "FlutterJsonNull"
+}
 private data class FlutterJsonBool(val value: Boolean) : FlutterJsonValue
 private class FlutterJsonNumber(val raw: String, private val numericValue: BigDecimal) : FlutterJsonValue {
     fun toInt(): Int = numericValue.intValueExact()

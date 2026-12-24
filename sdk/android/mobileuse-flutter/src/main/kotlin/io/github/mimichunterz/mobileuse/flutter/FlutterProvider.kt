@@ -225,7 +225,11 @@ public class FlutterProvider : NodeProvider {
             val nested = node.children.orEmpty().mapTo(mutableListOf(), ::convert)
             val platformId = node.flutter?.platformViewId?.let(Math::toIntExact)
             if (platformId != null) {
-                val native = checkNotNull(engine.platformViewsControllerDelegator.getPlatformViewById(platformId))
+                // Match Flutter's delegator order using APIs shared with Flutter 3.35.
+                val native = checkNotNull(
+                    engine.platformViewsController2.getPlatformViewById(platformId)
+                        ?: engine.platformViewsController.getPlatformViewById(platformId)
+                )
                 if (mounted.add(native)) {
                     val overlays = node.touch?.blockerIds
                         .orEmpty().map { id ->

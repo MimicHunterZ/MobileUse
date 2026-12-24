@@ -92,7 +92,9 @@ export function emitKotlinProtocol(
 function emitPureEvalData(plan: EvalDataPlan): string[] {
   const lines: string[] = [
     "public sealed interface EvalData {",
-    "    public data object Null : EvalData",
+    "    public object Null : EvalData {",
+    '        override fun toString(): kotlin.String = "Null"',
+    "    }",
     "    public data class Bool(public val value: Boolean) : EvalData",
     "    public data class Int(public val value: Long) : EvalData",
     "    public data class Double(public val value: kotlin.Double) : EvalData {",
@@ -136,7 +138,10 @@ export function emitKotlinModelDef(
     case "object": {
       const { nonLiteralFields, literalFields } = def;
       if (nonLiteralFields.length === 0) {
-        const lines = [`${vis} data object ${def.name}${superClause} {`];
+        const lines = [
+          `${vis} object ${def.name}${superClause} {`,
+          `    override fun toString(): String = "${def.name}"`,
+        ];
         for (const lf of literalFields) {
           lines.push(`    ${vis} val ${lf.name}: String get() = "${lf.literalString}"`);
         }

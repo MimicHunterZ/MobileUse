@@ -46,8 +46,10 @@ internal interface FlutterEvalChannel {
     fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result)
 }
 
+private val errorCodes = ErrorCode.values()
+
 internal fun mapFlutterChannelError(code: String, message: String?): MobileUseException {
-    val parsed = ErrorCode.entries.firstOrNull { it.wireValue == code } ?: ErrorCode.INTERNAL
+    val parsed = errorCodes.firstOrNull { it.wireValue == code } ?: ErrorCode.INTERNAL
     val text = message?.takeIf { it.isNotEmpty() } ?: "Flutter channel error: $code"
     val data = if (parsed == ErrorCode.EVAL_FAILED) {
         EvalErrorData(execution = EvalExecution.FAILED)

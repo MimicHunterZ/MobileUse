@@ -211,25 +211,28 @@ internal object GeneratedWireCodec {
 
     internal fun encodeErrorCode(value: ErrorCode): JsonValue = JsonString(value.wireValue)
 
+    private val allErrorCode = ErrorCode.values()
     internal fun decodeErrorCode(value: JsonValue): ErrorCode {
         val raw = JsonCodec.asString(value, "ErrorCode")
-        return ErrorCode.entries.firstOrNull { it.wireValue == raw }
+        return allErrorCode.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown ErrorCode: $raw")
     }
 
     internal fun encodePlatform(value: Platform): JsonValue = JsonString(value.wireValue)
 
+    private val allPlatform = Platform.values()
     internal fun decodePlatform(value: JsonValue): Platform {
         val raw = JsonCodec.asString(value, "Platform")
-        return Platform.entries.firstOrNull { it.wireValue == raw }
+        return allPlatform.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown Platform: $raw")
     }
 
     internal fun encodeScreenUnit(value: ScreenUnit): JsonValue = JsonString(value.wireValue)
 
+    private val allScreenUnit = ScreenUnit.values()
     internal fun decodeScreenUnit(value: JsonValue): ScreenUnit {
         val raw = JsonCodec.asString(value, "ScreenUnit")
-        return ScreenUnit.entries.firstOrNull { it.wireValue == raw }
+        return allScreenUnit.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown ScreenUnit: $raw")
     }
 
@@ -727,9 +730,10 @@ internal object GeneratedWireCodec {
 
     internal fun encodeEvalThread(value: EvalThread): JsonValue = JsonString(value.wireValue)
 
+    private val allEvalThread = EvalThread.values()
     internal fun decodeEvalThread(value: JsonValue): EvalThread {
         val raw = JsonCodec.asString(value, "EvalThread")
-        return EvalThread.entries.firstOrNull { it.wireValue == raw }
+        return allEvalThread.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown EvalThread: $raw")
     }
 
@@ -1054,9 +1058,10 @@ internal object GeneratedWireCodec {
 
     internal fun encodeEvalExecution(value: EvalExecution): JsonValue = JsonString(value.wireValue)
 
+    private val allEvalExecution = EvalExecution.values()
     internal fun decodeEvalExecution(value: JsonValue): EvalExecution {
         val raw = JsonCodec.asString(value, "EvalExecution")
-        return EvalExecution.entries.firstOrNull { it.wireValue == raw }
+        return allEvalExecution.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown EvalExecution: $raw")
     }
 
@@ -1242,9 +1247,10 @@ internal object GeneratedWireCodec {
 
     internal fun encodeXmlSourceOrigin(value: XmlSourceOrigin): JsonValue = JsonString(value.wireValue)
 
+    private val allXmlSourceOrigin = XmlSourceOrigin.values()
     internal fun decodeXmlSourceOrigin(value: JsonValue): XmlSourceOrigin {
         val raw = JsonCodec.asString(value, "XmlSourceOrigin")
-        return XmlSourceOrigin.entries.firstOrNull { it.wireValue == raw }
+        return allXmlSourceOrigin.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown XmlSourceOrigin: $raw")
     }
 
@@ -1503,33 +1509,37 @@ internal object GeneratedWireCodec {
 
     internal fun encodeNodeActionKind(value: NodeActionKind): JsonValue = JsonString(value.wireValue)
 
+    private val allNodeActionKind = NodeActionKind.values()
     internal fun decodeNodeActionKind(value: JsonValue): NodeActionKind {
         val raw = JsonCodec.asString(value, "NodeActionKind")
-        return NodeActionKind.entries.firstOrNull { it.wireValue == raw }
+        return allNodeActionKind.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown NodeActionKind: $raw")
     }
 
     internal fun encodeOffscreenDirection(value: OffscreenDirection): JsonValue = JsonString(value.wireValue)
 
+    private val allOffscreenDirection = OffscreenDirection.values()
     internal fun decodeOffscreenDirection(value: JsonValue): OffscreenDirection {
         val raw = JsonCodec.asString(value, "OffscreenDirection")
-        return OffscreenDirection.entries.firstOrNull { it.wireValue == raw }
+        return allOffscreenDirection.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown OffscreenDirection: $raw")
     }
 
     internal fun encodeSwipeDirection(value: SwipeDirection): JsonValue = JsonString(value.wireValue)
 
+    private val allSwipeDirection = SwipeDirection.values()
     internal fun decodeSwipeDirection(value: JsonValue): SwipeDirection {
         val raw = JsonCodec.asString(value, "SwipeDirection")
-        return SwipeDirection.entries.firstOrNull { it.wireValue == raw }
+        return allSwipeDirection.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown SwipeDirection: $raw")
     }
 
     internal fun encodeDragAxis(value: DragAxis): JsonValue = JsonString(value.wireValue)
 
+    private val allDragAxis = DragAxis.values()
     internal fun decodeDragAxis(value: JsonValue): DragAxis {
         val raw = JsonCodec.asString(value, "DragAxis")
-        return DragAxis.entries.firstOrNull { it.wireValue == raw }
+        return allDragAxis.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown DragAxis: $raw")
     }
 
@@ -2632,9 +2642,10 @@ internal object GeneratedWireCodec {
 
     internal fun encodeGesturePriority(value: GesturePriority): JsonValue = JsonString(value.wireValue)
 
+    private val allGesturePriority = GesturePriority.values()
     internal fun decodeGesturePriority(value: JsonValue): GesturePriority {
         val raw = JsonCodec.asString(value, "GesturePriority")
-        return GesturePriority.entries.firstOrNull { it.wireValue == raw }
+        return allGesturePriority.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown GesturePriority: $raw")
     }
 
@@ -2669,17 +2680,19 @@ internal object GeneratedWireCodec {
 
     internal fun encodeOcclusionCoverage(value: OcclusionCoverage): JsonValue = JsonString(value.wireValue)
 
+    private val allOcclusionCoverage = OcclusionCoverage.values()
     internal fun decodeOcclusionCoverage(value: JsonValue): OcclusionCoverage {
         val raw = JsonCodec.asString(value, "OcclusionCoverage")
-        return OcclusionCoverage.entries.firstOrNull { it.wireValue == raw }
+        return allOcclusionCoverage.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown OcclusionCoverage: $raw")
     }
 
     internal fun encodeOcclusionSource(value: OcclusionSource): JsonValue = JsonString(value.wireValue)
 
+    private val allOcclusionSource = OcclusionSource.values()
     internal fun decodeOcclusionSource(value: JsonValue): OcclusionSource {
         val raw = JsonCodec.asString(value, "OcclusionSource")
-        return OcclusionSource.entries.firstOrNull { it.wireValue == raw }
+        return allOcclusionSource.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown OcclusionSource: $raw")
     }
 

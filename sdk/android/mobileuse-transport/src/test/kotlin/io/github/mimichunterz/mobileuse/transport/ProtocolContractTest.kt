@@ -3,6 +3,7 @@ package io.github.mimichunterz.mobileuse.transport
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalData
 import io.github.mimichunterz.mobileuse.protocol.EvalHandle
+import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
 import io.github.mimichunterz.mobileuse.protocol.EvalValueSummary
 import io.github.mimichunterz.mobileuse.protocol.ExtValue
@@ -15,9 +16,26 @@ import java.nio.charset.StandardCharsets
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ProtocolContractTest {
+    @Test
+    fun `Kotlin singletons retain diagnostic names and wire identities`() {
+        assertEquals("Null", ExtValue.Null.toString())
+        assertEquals("Null", EvalData.Null.toString())
+        assertEquals("EvalUnbound", EvalUnbound.toString())
+        assertSame(ExtValue.Null, GeneratedWireCodec.decodeExtValue(JsonNull))
+        assertSame(EvalData.Null, GeneratedWireCodec.decodeEvalData(JsonNull))
+        val target = GeneratedWireCodec.encodeEvalTarget(EvalUnbound)
+        assertEquals("""{"kind":"unbound"}""", JsonCodec.stringify(target))
+        assertSame(EvalUnbound, GeneratedWireCodec.decodeEvalTarget(target))
+        for (code in ErrorCode.values()) {
+            assertSame(code, GeneratedWireCodec.decodeErrorCode(JsonString(code.wireValue)))
+        }
+        assertFailsWith<ProtocolDecodeException> { GeneratedWireCodec.decodeErrorCode(JsonString("invalid")) }
+    }
+
     @Test
     fun `wire round trip distinguishes null results from cancellation and requests from events`() {
         val messages = listOf(

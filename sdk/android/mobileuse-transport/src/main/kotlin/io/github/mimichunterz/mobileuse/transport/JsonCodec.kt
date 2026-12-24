@@ -5,7 +5,9 @@ import java.math.BigDecimal
 // Zero-dependency JSON AST and RFC 8259 codec to avoid third-party JSON library conflicts in host apps.
 internal sealed interface JsonValue
 
-internal data object JsonNull : JsonValue
+internal object JsonNull : JsonValue {
+    override fun toString(): String = "JsonNull"
+}
 
 internal data class JsonBool(val value: Boolean) : JsonValue
 

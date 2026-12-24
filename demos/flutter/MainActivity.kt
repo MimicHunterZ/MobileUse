@@ -68,7 +68,7 @@ class MainActivity : FlutterActivity() {
     private fun attachExtra(page: String) {
         val engine = FlutterEngine(this)
         register(engine, page)
-        engine.platformViewsControllerDelegator.attach(this, engine.renderer, engine.dartExecutor)
+        engine.activityControlSurface.attachToActivity(exclusiveAppComponent, lifecycle)
         val view = FlutterView(this)
         extraView = view
         content.addView(view, FrameLayout.LayoutParams(-1, -1).apply {
@@ -85,8 +85,7 @@ class MainActivity : FlutterActivity() {
         val engine = view.attachedFlutterEngine
         content.removeView(view)
         view.detachFromFlutterEngine()
-        engine?.platformViewsController?.detach()
-        engine?.platformViewsController2?.detach()
+        engine?.activityControlSurface?.detachFromActivity()
         engine?.destroy()
     }
 

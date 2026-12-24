@@ -56,7 +56,7 @@ internal class ViewProvider(
         fun enter(parent: Any) {
             if (children.containsKey(parent)) return
             if (adapters.find(parent) == null) return
-            path.addLast(parent)
+            path.add(parent)
             children[parent] = adapters.children(parent).iterator()
         }
         enter(host)

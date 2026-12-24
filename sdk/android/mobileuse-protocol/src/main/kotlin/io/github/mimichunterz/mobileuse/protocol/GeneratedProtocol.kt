@@ -38,7 +38,9 @@ public object ProtocolMethods {
 }
 
 public sealed interface ExtValue {
-    public data object Null : ExtValue
+    public object Null : ExtValue {
+        override fun toString(): kotlin.String = "Null"
+    }
     public data class Bool(public val value: Boolean) : ExtValue
     public data class Int(public val value: Long) : ExtValue
     public data class Double(public val value: kotlin.Double) : ExtValue {
@@ -111,7 +113,9 @@ public class HostExtensions private constructor(
 }
 
 public sealed interface EvalData {
-    public data object Null : EvalData
+    public object Null : EvalData {
+        override fun toString(): kotlin.String = "Null"
+    }
     public data class Bool(public val value: Boolean) : EvalData
     public data class Int(public val value: Long) : EvalData
     public data class Double(public val value: kotlin.Double) : EvalData {
@@ -248,7 +252,8 @@ public enum class EvalThread(public val wireValue: String) {
     WORKER("worker");
 }
 
-public data object EvalUnbound : EvalTarget {
+public object EvalUnbound : EvalTarget {
+    override fun toString(): String = "EvalUnbound"
     public val kind: String get() = "unbound"
 }
 
@@ -522,7 +527,8 @@ public data class NodeState(
     public val scrollable: Boolean? = null
 )
 
-public data object NodeVisibilityHidden : NodeVisibility {
+public object NodeVisibilityHidden : NodeVisibility {
+    override fun toString(): String = "NodeVisibilityHidden"
     public val kind: String get() = "hidden"
 }
 
@@ -663,11 +669,13 @@ public data class GestureRotate(
     public val kind: String = "rotate"
 }
 
-public data object GesturePhysicalButtonPress : GestureTree {
+public object GesturePhysicalButtonPress : GestureTree {
+    override fun toString(): String = "GesturePhysicalButtonPress"
     public val kind: String get() = "physicalButtonPress"
 }
 
-public data object GestureUnknown : GestureTree {
+public object GestureUnknown : GestureTree {
+    override fun toString(): String = "GestureUnknown"
     public val kind: String get() = "unknown"
 }
 

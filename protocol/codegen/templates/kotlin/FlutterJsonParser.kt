@@ -1,5 +1,7 @@
 private sealed interface FlutterJsonValue
-private data object FlutterJsonNull : FlutterJsonValue
+private object FlutterJsonNull : FlutterJsonValue {
+    override fun toString(): String = "FlutterJsonNull"
+}
 private data class FlutterJsonBool(val value: Boolean) : FlutterJsonValue
 private class FlutterJsonNumber(val raw: String, private val numericValue: BigDecimal) : FlutterJsonValue {
     fun toInt(): Int = numericValue.intValueExact()

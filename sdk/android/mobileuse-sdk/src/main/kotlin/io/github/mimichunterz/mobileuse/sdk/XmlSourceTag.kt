@@ -9,6 +9,7 @@ import io.github.mimichunterz.mobileuse.protocol.XmlSourceLocation
 import io.github.mimichunterz.mobileuse.protocol.XmlSourceOrigin
 import java.util.zip.CRC32
 
+private val origins = XmlSourceOrigin.values()
 private const val TAG_ID = "mobileuse_locate_xml_source"
 private val apkLayout = Regex("res/layout(?:-[a-zA-Z0-9+_-]+)?/[a-z][a-z0-9_]*\\.xml")
 private val ownerProject = Regex(":(?:[a-zA-Z0-9_.-]+(?::[a-zA-Z0-9_.-]+)*)?")
@@ -23,7 +24,7 @@ internal data class XmlSourceTag(val origin: XmlSourceOrigin, val owner: String,
             val payload = value.substringBeforeLast('|')
             val checksum = CRC32().apply { update(payload.encodeToByteArray()) }.value
             if (fields[6] != checksum.toString()) return null
-            val origin = XmlSourceOrigin.entries.firstOrNull { it.wireValue == fields[1] } ?: return null
+            val origin = origins.firstOrNull { it.wireValue == fields[1] } ?: return null
             fun decode(encoded: String): String? = try {
                 decodeBase64Url(encoded)?.decodeToString(throwOnInvalidSequence = true)
             } catch (_: java.nio.charset.CharacterCodingException) { null }

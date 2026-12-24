@@ -1,5 +1,7 @@
 public sealed interface ExtValue {
-    public data object Null : ExtValue
+    public object Null : ExtValue {
+        override fun toString(): kotlin.String = "Null"
+    }
     public data class Bool(public val value: Boolean) : ExtValue
     public data class Int(public val value: Long) : ExtValue
     public data class Double(public val value: kotlin.Double) : ExtValue {
