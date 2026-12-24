@@ -1,0 +1,1 @@
+../../../../../ios/Sources/MobileUseProtocol/GeneratedProtocol.swift

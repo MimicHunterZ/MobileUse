@@ -123,10 +123,7 @@ static NSObject<FlutterPlatformView> * _Nullable MobileUseLookupPlatformView(id 
 
 @end
 
-#endif
-
 void MobileUseFlutterInstallPlatformViewTracking(void) {
-#if DEBUG && TARGET_OS_IOS && TARGET_OS_SIMULATOR
     static BOOL installed = NO;
     @synchronized([_MobileUsePlatformViewTracker class]) {
         if (installed) return;
@@ -197,11 +194,9 @@ void MobileUseFlutterInstallPlatformViewTracking(void) {
 
         installed = YES;
     }
-#endif
 }
 
 NSObject *MobileUseFlutterMountToken(UIView *host, FlutterEngine *engine) {
-#if DEBUG && TARGET_OS_IOS && TARGET_OS_SIMULATOR
     NSCAssert([NSThread isMainThread], @"Flutter capture must run on the main thread");
     if (host.class != UIView.class) trackAttachment(host.class, @selector(willMoveToWindow:));
     trackAttachment(FlutterEngine.class, @selector(setViewController:));
@@ -211,13 +206,9 @@ NSObject *MobileUseFlutterMountToken(UIView *host, FlutterEngine *engine) {
     objc_setAssociatedObject(host, &mountKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(engine, &mountKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return token;
-#else
-    return [NSObject new];
-#endif
 }
 
 UIView * _Nullable MobileUseFlutterPlatformViewForId(FlutterEngine *engine, int64_t viewId) {
-#if DEBUG && TARGET_OS_IOS && TARGET_OS_SIMULATOR
     MobileUseFlutterInstallPlatformViewTracking();
     SEL controllerSel = NSSelectorFromString(@"platformViewsController");
     if (![engine respondsToSelector:controllerSel]) return nil;
@@ -227,7 +218,5 @@ UIView * _Nullable MobileUseFlutterPlatformViewForId(FlutterEngine *engine, int6
     if (platformView == nil) return nil;
     UIView *view = [platformView view];
     return [view isKindOfClass:[UIView class]] ? view : nil;
-#else
-    return nil;
-#endif
 }
+#endif

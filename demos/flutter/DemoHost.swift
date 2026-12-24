@@ -246,6 +246,7 @@ private final class DemoHostViewController: UIViewController {
                 demo.modalPresentationStyle = .fullScreen
                 self?.present(demo, animated: true)
                 result(nil)
+            #if DEBUG && targetEnvironment(simulator)
             case "missingView":
                 guard let self else { return result(false) }
                 result(MobileUseFlutterPlatformViewForId(self.primaryEngine, 42) != nil &&
@@ -254,6 +255,7 @@ private final class DemoHostViewController: UIViewController {
                 guard let self else { return result(false) }
                 result(MobileUseFlutterPlatformViewForId(self.primaryEngine, 42) == nil &&
                        MobileUseFlutterPlatformViewForId(self.primaryEngine, 43) == nil)
+            #endif
             case "remount":
                 guard let self, let host = self.primaryVC.view else { return result(false) }
                 host.removeFromSuperview()
