@@ -12,7 +12,7 @@ import {
   type SessionHelloParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
 import { LockManager } from "../lock-manager.ts";
 import { AppLink } from "../session/app-link.ts";
@@ -239,7 +239,6 @@ interface FakeDapConfig {
     | "err"
     | "compile_error"
     | "compile_error_with_exc_echo"
-    | "compile_error_slow_disconnect"
     | "lldb_error_prefix"
     | "dap_internal_error"
     | "trap"
@@ -434,7 +433,7 @@ async function handle(req) {
         });
         return;
       }
-      if (mode === "compile_error" || mode === "compile_error_slow_disconnect") {
+      if (mode === "compile_error") {
         send({
           type: "response",
           request_seq: req.seq,
@@ -516,9 +515,6 @@ async function handle(req) {
       return;
     }
     case "disconnect":
-      if (mode === "compile_error_slow_disconnect") {
-        await new Promise((r) => setTimeout(r, 220));
-      }
       send({ type: "response", request_seq: req.seq, command: req.command, success: true, body: {} });
       process.exit(0);
   }
@@ -1031,12 +1027,6 @@ describe("executeEval on iOS via lldb-dap", () => {
       message: expect.stringContaining("Invalid frameId 999"),
     });
 
-    dap.setMode("compile_error_slow_disconnect");
-    await expect(run(120)).rejects.toMatchObject({
-      code: "COMPILE_ERROR",
-      data: { execution: "not_started" },
-    });
-
     dap.setMode("err");
     await expect(run()).rejects.toMatchObject({
       code: "EVAL_FAILED",
@@ -1057,9 +1047,40 @@ describe("executeEval on iOS via lldb-dap", () => {
       data: { execution: "not_started" },
     });
 
+    // Keep adapter startup off the Eval clock. Expire the real deadline timer after
+    // the selected request is written, before the child can deliver its response.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const timeoutMs = 120;
+    const request = LldbDapClient.prototype.request;
+    let expireOn: "disconnect" | "evaluate" = "disconnect";
+    const spy = vi.spyOn(LldbDapClient.prototype, "request").mockImplementation(function (
+      this: LldbDapClient,
+      command,
+      args,
+      signal,
+      onWrite,
+    ) {
+      const response = request.call(this, command, args, signal, onWrite);
+      if (command === expireOn) vi.advanceTimersByTime(timeoutMs);
+      return response;
+    });
+    onTestFinished(() => spy.mockRestore());
+
+    dap.setMode("compile_error");
+    await expect(run(timeoutMs)).rejects.toMatchObject({
+      code: "COMPILE_ERROR",
+      data: { execution: "not_started" },
+    });
+    const evaluation = spy.mock.calls.find(([command]) => command === "evaluate");
+    expect(evaluation?.[2].reason).toMatchObject({ code: "TIMEOUT" });
+
     dap.clearLog();
+    expireOn = "evaluate";
     dap.setMode("slow");
-    await expect(run(120)).rejects.toMatchObject({
+    await expect(run(timeoutMs)).rejects.toMatchObject({
       code: "TIMEOUT",
       data: { execution: "unknown" },
     });
