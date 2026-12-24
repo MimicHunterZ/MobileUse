@@ -1,6 +1,5 @@
 export {
   type HeartbeatOptions,
-  MAX_RPC_TIMEOUT_MS,
   RpcConnection,
   type RpcConnectionOptions,
   type RpcEventListener,
@@ -19,3 +18,4 @@ export {
   RpcRemoteError,
 } from "./errors.ts";
 export { encodeFrame, FrameDecoder } from "./framing.ts";
+export { MAX_RPC_TIMEOUT_MS } from "./limits.ts";

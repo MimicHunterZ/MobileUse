@@ -41,11 +41,11 @@ dependencies {
 
 宿主布局按 variant 源目录优先级选择。仓库 AAR 的坐标、归档路径和声明行来自原始依赖，打标使用 AGP 处理后的布局，保留 Jetifier 的 AndroidX 类名替换。插件按组件关联原始归档和 `android-exploded-aar`，无法唯一关联或开标签行发生变化时保留 AGP 的布局。插件逐文件扫描资源声明，不按 XML 文件大小排除布局或变体。
 
-AAPT2 链接时附加 Debug overlay。宿主实际已有其他链接参数时传空 overlay，不改变这些参数或原资源。用于增量链接的摘要是合并 Manifest 的 XML 注释，安装 APK 不改变 Manifest 字段。构建插件与 SDK 需同步更新。SDK 使用 CRC32 检查标记内容，标记缺失、校验失败或与资源配置不符时按系统路径查询。输出精度见[源码定位](../../docs/commands/locate.md)。
+AAPT2 链接时附加 Debug overlay。宿主实际已有其他链接参数时传空 overlay，不改变这些参数或原资源。用于增量链接的摘要是合并 Manifest 的 XML 注释，安装 APK 不改变 Manifest 字段。构建插件与 SDK 需同步更新。SDK 使用 CRC32 检查标记内容，标记缺失、校验失败或与资源配置不符时按系统路径查询。输出精度见[源码定位](../../docs/architecture/runtime.md#android)。
 
 ## Kotlin 片段编译
 
-Java 和 Kotlin 应用只需通过 `debugImplementation` 接入支持 [`muse eval`](../../docs/commands/eval.md) 的 MobileUse SDK。运行时模块在可调试应用中自动注册。无需接入额外的构建插件、导出类文件或提供 APK。修改业务代码后按原流程构建和安装应用即可。
+Java 和 Kotlin 应用只需通过 `debugImplementation` 接入支持 [`muse eval`](../../.agents/skills/mobileuse/references/eval.md) 的 MobileUse SDK。运行时模块在可调试应用中自动注册。无需接入额外的构建插件、导出类文件或提供 APK。修改业务代码后按原流程构建和安装应用即可。
 
 开发机需要可在 `PATH` 中执行的 `java`、Kotlin 编译器及 Android SDK。`mused` 使用启动时的环境查找工具，编译过程不访问宿主工程，也不下载依赖。
 

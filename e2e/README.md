@@ -63,6 +63,63 @@ MUSE_E2E_GRADLE_9=/path/to/gradle-9.6.0/bin/gradle pnpm e2e android --suite loca
 
 `pnpm e2e flutter --platform android --device "$SERIAL" --suite locate` 通过两次独立的 SDK 连接验证会话隔离、非法参数与错误后的有效查询。iOS 模拟器使用 `--platform ios --device "$UDID"`。目录场景 `groups` 核对自身和本地创建祖先的行列，`rebuild` 分别核对各引擎的独立调用位置，以及引擎销毁后的引用隔离和刷新保号。
 
+## 点击验收
+
+[iOS 坐标与引用点击验收](ios/tap.ts)需要两台已启动的 3 倍屏测试模拟器。脚本安装 Geometry 示例，通过控件回调验证部分遮挡、透明拦截、穿透、裁剪、变换、虚拟控件、键盘和模态窗口。另验证引用复用、超时恢复、旧引用失效、窗口偏移、旋转和进程隔离，随后分别重启这两台模拟器验证恢复。
+
+```bash
+pnpm e2e ios --suite package --device "$IOS16_UDID" --second-device "$IOS26_UDID"
+```
+
+发布前应在 Apple Silicon Mac 上构建并打包。Linux 构建不生成 `muse-indigo`。[安装验收](ios/package.e2e.ts)将四个 npm 包安装到独立临时目录，检查可执行权限和最低部署版本，用安装后的 `muse` 和辅助程序运行上述测试。验证工作区构建时改用 `--suite multi`。
+
+[遮挡示例](../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。窗口切换场景用 Activity 按下记录和 Dialog、PopupWindow 的触摸记录确认点击由当时的上层窗口接收。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[快照定位验证](../docs/research/ui-input.md#android-快照定位与选点验证)。
+
+[Compose 示例](../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ComposeTapActivity.kt)用独立回调验证重组、滚动、透明导航层、手势、AndroidView 变换和双向遮挡。两个版本的测试条件见[混排验证](../docs/research/ui-input.md#compose-与-androidview-引用点击验证)。
+
+运行[端到端测试](android/input.e2e.ts)。`state/counter` 用按下坐标和应用计数核对单击与双击。[引用示例](../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/ReferenceTapActivity.kt)核对原控件移动后按新位置点击、同名替换拒绝旧引用，以及每次手势的 SDK 请求次数。
+
+```bash
+pnpm e2e android --device emulator-5554
+```
+
+## 双击、长按与按键验收
+
+[Flutter 双端用例](flutter/input.e2e.ts)通过应用回调区分双击和两次单击。长按用例对照同一控件的按下、抬起时间和互斥回调，另用相邻按钮验证中断后的队列顺序和引用复用。四个环境的实测时长见[长按时序与中断](../docs/research/ui-input.md#长按时序与中断)。
+
+```bash
+pnpm e2e flutter --platform android --device emulator-5554 --suite input --test doubletap
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test doubletap
+pnpm e2e flutter --platform android --device emulator-5554 --suite input --test longpress
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test longpress
+```
+
+[Android 按键用例](android/input.e2e.ts)用预置文本、提交回调、弹窗和前台窗口验证四个键。
+
+```bash
+pnpm e2e android --device emulator-5554 --suite input
+```
+
+[iOS 按键用例](ios/multi.e2e.ts)向两台模拟器并发发送不同的按键，验证焦点、文本、回调、锁过期、设备隔离及 HOME 后的会话生命周期。运行方式见[专项验收](#专项验收)的 `multi` 套件。
+
+## 滑动与拖动验收
+
+滑动用例通过应用的子项取消记录、手势回调和滚动位移核对实际效果。iOS 的 `multi` 套件还验证旋转前的旧引用、横屏斜线终点和重启恢复，会重启两台测试模拟器。
+
+```bash
+pnpm e2e android --device emulator-5554 --suite touch
+pnpm e2e ios --device "$UDID" --suite swipe
+pnpm e2e flutter --platform android --device emulator-5554 --suite input --test swipe
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test swipe
+```
+
+[双端拖动用例](flutter/input.e2e.ts)用应用收到的单指事件、时间戳和手势回调核对起止位置、各阶段时序、中断与引用有效期。[四个环境的时序与中断实测](../docs/research/ui-input.md#拖动时序与中断)记录了回调和设备队列顺序。
+
+```bash
+pnpm e2e flutter --platform android --device emulator-5554 --suite input --test drag
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test drag
+```
+
 ## 专项验收
 
 iOS 日常回归只安装一个原生 Demo，覆盖会话、控件、混排、布局、手势和目录场景。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。

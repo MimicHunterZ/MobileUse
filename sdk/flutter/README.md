@@ -30,13 +30,13 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 取得设备锁后运行 `muse tree --format yaml`，读取 YAML 中的 `snapshotId` 和 `snapshotPath`。压缩树保留业务分组、独立动作和禁用控件。`+N folded` 表示已折叠的节点数。使用 `muse find --class InkWell` 搜索内部节点，将结果里的引用传给 `muse tree @ref --full`。三次查询分别采集，存活的同一 Element 复用编号。
 
-采集取消或超时保留原引用。断连或 Element 销毁后，从 `tree` 或 `find` 取得新引用，详见[引用与文件](../../docs/commands/tree.md#2-引用与文件)。
+采集取消或超时保留原引用。断连或 Element 销毁后，从 `tree` 或 `find` 取得新引用，详见[引用与恢复](../../.agents/skills/mobileuse/references/tree.md#引用与恢复)。
 
 引擎启动时若收到 `NOT_FOUND: Flutter snapshot channel not ready`，待首帧显示后重新采集。采集超时返回 `TIMEOUT`。同一次采集允许不同框架之间存在帧差。输入、焦点和滚动能力的判断见 [Flutter 采集规则](../../docs/architecture/flutter.md#3-dart-子树)。
 
 ## 源码定位
 
-在同一设备锁和前台应用下执行 `muse tree`，再用 `muse locate @12` 查询当前引用。Android 和 iOS 模拟器都需要启用 Widget 创建追踪。关闭追踪时仍可采集树，定位返回 `unavailable`。位置取自构建时的 Dart 文件，宿主无需连接 VM Service。创建层级、框架内部控件和引擎重建行为见[源码定位](../../docs/commands/locate.md#flutter)。
+在同一设备锁和前台应用下执行 `muse tree`，再用 `muse locate @12` 查询当前引用。Android 和 iOS 模拟器都需要启用 Widget 创建追踪。关闭追踪时仍可采集树，定位返回 `unavailable`。位置取自构建时的 Dart 文件，宿主无需连接 VM Service。创建层级、框架内部控件和引擎重建行为见[源码定位](../../docs/architecture/runtime.md#flutter)。
 
 ## 运行态代码执行（eval）
 
@@ -44,7 +44,7 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 - **独立零源码模式**：直接启动的 Debug 包无需开启 `flutter run` / `flutter attach`，开发机按目标应用的 Dart 版本与 `kernel_blob.bin` 格式号在 `MUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 及 FVM/版本管理器目录自动匹配本机 Flutter SDK。
 - **外部调试协同模式**：正在使用 `flutter run` / `flutter attach` 调试时，`muse eval` 自动跟随 DDS 重定向并复用外部编译服务（支持热重载后的最新代码），单次短连接结束即关闭，不干扰热重载与后续附着。
-- **平台与参数契约**：Android 支持后台执行，iOS 模拟器要求应用处于前台；4 变量绑定（`self`、`state`、`widget`、`renderObject`）、`--library` 跨库匹配、多引擎消歧与错误码语义见 [eval 命令契约](../../docs/commands/eval.md)。
+- **平台与参数契约**：Android 支持后台执行，iOS 模拟器要求应用处于前台；4 变量绑定（`self`、`state`、`widget`、`renderObject`）、`--library` 跨库匹配、多引擎消歧与错误码语义见 [eval 命令契约](../../.agents/skills/mobileuse/references/eval.md)。
 
 ## 设备验收
 

@@ -2,7 +2,7 @@ import { type AppsListParams, DaemonMethod } from "@mimichunterz/mobileuse-proto
 import type { CommandArgs } from "../argv.ts";
 import type { CallDaemon } from "../call-daemon.ts";
 
-export function parseApps({ device }: CommandArgs): AppsListParams {
+export function parseApps({ values: { device } }: CommandArgs<"apps">): AppsListParams {
   return { ...(device !== undefined ? { device } : {}) };
 }
 

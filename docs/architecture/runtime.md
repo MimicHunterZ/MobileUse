@@ -1,17 +1,48 @@
 # 源码定位与代码求值
 
-同一个按钮可以有三种关联信息。节点引用指向 SDK 会话中的控件，源码位置解释控件从何处创建，对象句柄指向一次求值返回的实例。列表项复用时，控件和创建位置都可能保持不变，绑定的数据已经更换。
+同一个按钮可以有三种关联信息。节点引用指向 SDK 会话中的控件，源码位置解释控件从何处创建，对象句柄指向一次求值返回的实例。列表项复用时，控件和创建位置都可能保持不变，绑定的数据已经更换，见 [#55](https://github.com/MimicHunterZ/MobileUse/issues/55)。
 
 ## 目标与证据
 
 | 入口 | `mused` 如何确定目标 | SDK 或运行时如何复核 |
 |---|---|---|
-| [`locate @ref`](../commands/locate.md) | [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 核对前台和会话，将外部编号换成该连接的 `localId` | 先确认原节点，再读取当前采集的标记或查询原对象。UIKit 创建栈中的应用地址交回开发机符号化 |
-| [`eval @ref`](../commands/eval.md#对象与线程) | [执行入口](../../packages/mused/src/eval/execute.ts) 从同一份绑定取得 `localId` 和运行时归属 | 在宿主界面线程核对挂载与实例。没有独立原生实例的 SwiftUI 节点无法直接绑定到 Swift 对象 |
+| [`locate @ref`](../../.agents/skills/mobileuse/references/locate.md) | [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 核对前台和会话，将外部编号换成该连接的 `localId` | 先确认原节点，再读取当前采集的标记或查询原对象。UIKit 创建栈中的应用地址交回开发机符号化 |
+| [`eval @ref`](../../.agents/skills/mobileuse/references/eval.md#对象与线程) | [执行入口](../../packages/mused/src/eval/execute.ts) 从同一份绑定取得 `localId` 和运行时归属 | 在宿主界面线程核对挂载与实例。没有独立原生实例的 SwiftUI 节点无法直接绑定到 Swift 对象 |
 | `eval obj_…` | 查当前连接内登记的运行时 | 按对象身份查弱引用。原实例被回收后句柄失效 |
-| 无目标的 `eval` | 按[运行时选择规则](../commands/eval.md#多运行时路由)检查参数、源码和应用能力，无需先采集 | 多个 Flutter 引擎同时活跃时需用节点或句柄确定引擎 |
+| 无目标的 `eval` | 按[运行时选择规则](../../.agents/skills/mobileuse/references/eval.md#选择运行时)检查参数、源码和应用能力，无需先采集 | 多个 Flutter 引擎同时活跃时需用节点或句柄确定引擎 |
+
+[CLI](../../packages/cli/src/commands/eval.ts) 将内联或文件源码连同文件路径（如有）和绝对截止时间发给 `mused`。守护进程据此检查后缀、目标和运行时，按剩余时间调度。Android 原生结果受 [RPC 帧大小](../../protocol/schema/common.ts) 约束。
 
 运行时编码器随结果单独报告本次签发或复用的句柄。`mused` 只登记这份列表，业务对象返回的同名 `handle`、`type` 字段不会改变后续路由。源码标记和对象身份分别取证，缺少标记可返回 `unavailable`，原目标失效时不能改查同一行创建的另一实例。见 [ADR 0015](../adr/0015-source-location-evidence.md) 和 [ADR 0017](../adr/0017-session-node-references.md)。
+
+## 源码定位的证据来源
+
+[`ui.locate`](../../protocol/schema/ui.ts) 使用原连接的本地编号，SDK 复核原目标后按框架需要重读界面。SwiftUI、Flutter 从本次复核时取得的标记读取位置（`snapshot`）。Compose、View 和 UIKit 按原对象取证（`live`）。`mused` 在请求前后检查应用前台状态，返回前复核会话和取消状态。定位不发布新快照或差异基线。对外字段和异常处理见 [locate](../../.agents/skills/mobileuse/references/locate.md)。
+
+### Flutter
+
+Android 和 iOS 模拟器共用 [Flutter Debug 插件](../../sdk/flutter/README.md)。启用 Widget 创建追踪后，`kind: flutter` 按 Element 层级由内向外列出目标自身和所有具有创建位置的本地祖先。每项保留 Flutter 报告的文件 URI、列号 `column`、本地创建标记 `local` 以及与目标相隔的层数 `depth`。只有 `depth: 0` 表示目标自身。目标的位置缺失时可以直接从祖先开始，重复调用保留各自的层数。
+
+例如查询按钮内的 `InkWell` 可以同时获得框架创建该节点的位置、外层按钮和商品卡片的应用调用位置。查询嵌入的原生子控件时使用其平台的定位规则。未开启创建追踪或没有可用位置时返回 `unavailable`。
+
+### iOS 模拟器
+
+按[接入说明](../../sdk/ios/README.md#源码定位)选择需要的位置来源。
+
+| `location.kind` | 证据与含义 |
+|---|---|
+| `swiftUI` | `calls` 包含最近一次带标记的 SwiftUI 调用。文件名相对于打标时的源码根，`column` 为 UTF-8 字节列。框架内部节点可能继承外层调用，循环创建的多个实例也可共享同一行 |
+| `interfaceBuilder` | `sourcePath` 为原始 Storyboard 或 XIB 的相对路径，`line` 为开标签起始行，`objectId` 为文档内对象 ID。同一个 XIB 的多次实例化指向同一声明 |
+| `uiKit` | `calls` 按从内到外的顺序列出创建时可解析的应用调用帧，每帧包含构建时路径、行号和符号。可能包含工厂、框架和初始化调用。组件复用后仍指向首次构造，属性写入另行追踪 |
+
+UIKit 按原对象查询自身证据，外层 SwiftUI 声明需要对应的 SwiftUI 引用。
+
+### Android
+
+- **Compose**：在 Debug 宿主按 Compose 版本添加 `debugImplementation("androidx.compose.ui:ui-tooling-data:<版本>")` 并重新启动。SDK 在首次组合前启用检查信息。查询时在宿主的检查表中找同一布局对象，从内向外收集有编译位置的具名调用。优先显示包哈希匹配宿主应用或 Activity 包的候选，其他库与业务包仍会列出。返回文件名、包哈希、行与源码偏移，指的是**调用处**。多个节点可能源自同一行。APK 的编译位置未经本机源码或构建变体验证。
+- **XML 源码**：安装使用 [Debug 构建插件](../../sdk/android/README.md#debug-xml-源码位置) 构建的 App 时，SDK 优先读取 View 的有效来源标记，API 24 起可用。返回 APK 资源名、拥有者（宿主 Gradle 模块或 AAR 坐标）、相对于该拥有者的 XML 路径，以及开标签的原始行。独立生成布局指向生成后的 XML。
+- **XML 系统反查**：没有可信标记时，Android 10 / API 29 起查 View 的膨胀布局。当前资源配置可解析时附 APK 路径。仅当 ID 在该布局有唯一合适的控件声明时才附候选行。业务标签 `<tag>` 的键不参与控件匹配。包内编译行号可能与源码开标签不同，缺少 AAR 归属。API 24–28 在无可信标记时返回不可用。
+- 动态创建且没有 XML 来源的 View、没有采集表的 Compose 或不支持的节点返回 `kind: unavailable` 并说明原因。不要求开启系统无障碍或连接源码调试器。
 
 ## 运行时与资源释放
 
@@ -41,7 +72,7 @@ sequenceDiagram
 
 **Flutter。** 原生插件负责定位引擎和实例，`mused` 通过短连接 Dart VM Service 执行，期间保持 SDK 心跳。外部调试器已提供编译服务时复用该服务，否则由开发机启动匹配版本的编译器。临时引用的消费与释放见 [Dart 执行流程](flutter.md#6-dart-代码执行eval)。
 
-所有后端共享[设备队列](../architecture.md#4-设备锁与命令调度)。Android 支持后台求值，iOS 模拟器在访问原生调试器或 Dart VM Service 前均要求应用位于前台。取消等待后，同步代码仍可能继续执行。请求发出后无法确认结果时，按[执行状态](../commands/eval.md#失败与取消)核实副作用，避免重复执行。
+所有后端共享[设备队列](../architecture.md#4-设备锁与命令调度)。Android 支持后台求值，iOS 模拟器在访问原生调试器或 Dart VM Service 前均要求应用位于前台。取消等待后，同步代码仍可能继续执行。请求发出后无法确认结果时，按[执行状态](../../.agents/skills/mobileuse/references/eval.md#失败与取消)核实副作用，避免重复执行。
 
 ## 实验依据
 

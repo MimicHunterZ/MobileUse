@@ -5,49 +5,18 @@ import { buffer } from "node:stream/consumers";
 import {
   checkSchema,
   DaemonMethod,
+  type EvalErrorData,
   type EvalParams,
-  EvalRuntimes,
-  EvalThreads,
   matchesEvalError,
   ObjectHandleSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
-import {
-  assertAllowedFlags,
-  type CommandArgs,
-  EVAL_VALUE_FLAGS,
-  type FlagName,
-  type ParsedFlags,
-  parseNodeRef,
-  snapshotTarget,
-  type ValueFlagName,
-} from "../argv.ts";
+import { type CommandArgs, snapshotTarget } from "../argv.ts";
 import { type CallDaemon, receiptTimeoutMs } from "../call-daemon.ts";
 
-const EVAL_FLAGS: ReadonlySet<FlagName> = new Set<FlagName>([
-  "device",
-  "app",
-  "lock",
-  "timeout",
-  "pretty",
-  ...EVAL_VALUE_FLAGS,
-]);
-
-export const evalUsage = `eval [@ref|obj_…] <code|--file path> [--runtime ${EvalRuntimes.join("|")}] [--library <uri-or-suffix>] [--thread ${EvalThreads.join("|")}]`;
-
-function parseEnumFlag<T extends string>(
-  flags: ParsedFlags,
-  key: ValueFlagName,
-  allowed: readonly T[],
-): T | undefined {
-  const raw = flags.values[key];
-  if (raw === undefined) return undefined;
-  const matched = allowed.find((value) => value === raw);
-  if (matched === undefined) {
-    throw new RpcProtocolError("INVALID_ARGS", `Expected --${key} ${allowed.join("|")}`);
-  }
-  return matched;
-}
+import { commands } from "../definitions/runtime.ts";
+import { nodeRef } from "../definitions/targets.ts";
+import { renderUsages } from "../help.ts";
 
 function remainingTime(deadlineMs: number) {
   const remaining = deadlineMs - Date.now();
@@ -69,36 +38,31 @@ async function readSource(file: string, signal: AbortSignal) {
   }
 }
 
-export async function parseEval(args: CommandArgs, startedAt: number): Promise<EvalParams> {
-  const { flags, positionals, repeated } = args;
-  if (repeated !== undefined)
-    throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
-  assertAllowedFlags(flags, EVAL_FLAGS, "eval");
-  const file = flags.values.file;
-  const operands = positionals.slice(1);
-  let code = file !== undefined ? undefined : operands.pop();
-  let target = operands[0];
+export async function parseEval(args: CommandArgs<"eval">, startedAt: number): Promise<EvalParams> {
+  const { file, runtime, library: rawLibrary, thread } = args.values;
+  const [first, second] = args.operands;
+  let code = file === undefined ? (second ?? first) : undefined;
+  let target = file !== undefined || second !== undefined ? first : undefined;
   if (
-    operands.length > 1 ||
-    target === "" ||
+    (file !== undefined && second !== undefined) ||
     (file === undefined &&
-      (code === undefined ||
-        code === "" ||
-        /^@\d+$/.test(code) ||
-        checkSchema(ObjectHandleSchema, code)))
+      (code === undefined || /^@\d+$/.test(code) || checkSchema(ObjectHandleSchema, code)))
   ) {
-    throw new RpcProtocolError("INVALID_ARGS", `Expected ${evalUsage}`);
+    throw new RpcProtocolError(
+      "INVALID_ARGS",
+      `Expected ${renderUsages("eval", commands.eval)[0]}`,
+    );
   }
-  if (target?.startsWith("@")) target = `@${parseNodeRef(target)}`;
-  else if (target !== undefined && !checkSchema(ObjectHandleSchema, target))
-    throw new RpcProtocolError("INVALID_ARGS", "Expected @ref or object handle");
-  const runtime = parseEnumFlag(flags, "runtime", EvalRuntimes);
-  const rawLibrary = flags.values.library;
+  if (target !== undefined && !checkSchema(ObjectHandleSchema, target)) {
+    const ref = nodeRef.parse(target);
+    if (ref === undefined)
+      throw new RpcProtocolError("INVALID_ARGS", "Expected @ref or object handle");
+    target = `@${ref}`;
+  }
   if (rawLibrary !== undefined && !rawLibrary.trim()) {
     throw new RpcProtocolError("INVALID_ARGS", "Invalid eval option --library");
   }
   const library = rawLibrary?.trim();
-  const thread = parseEnumFlag(flags, "thread", EvalThreads);
   const deadlineMs = startedAt + args.timeoutMs;
   if (file !== undefined) {
     const signal = AbortSignal.timeout(remainingTime(deadlineMs));
@@ -140,12 +104,11 @@ export class EvalRequest {
 
   failure(error: RpcProtocolError) {
     if (!this.written) return evalNotStartedFailure(error);
-    if (error instanceof RpcRemoteError) {
-      if (matchesEvalError(error.code, error.data)) return error;
-      return new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid mused eval error receipt", {
-        execution: "unknown",
-      });
+    const unknown = { execution: "unknown" } satisfies EvalErrorData;
+    if (!(error instanceof RpcRemoteError)) {
+      return new RpcProtocolError(error.code, error.message, unknown);
     }
-    return new RpcProtocolError(error.code, error.message, { execution: "unknown" });
+    if (matchesEvalError(error.code, error.data)) return error;
+    return new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid mused eval error receipt", unknown);
   }
 }

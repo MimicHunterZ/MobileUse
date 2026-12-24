@@ -15,8 +15,8 @@ export type {
 } from "./discovery/device.ts";
 export { SimctlBackend } from "./discovery/simctl-backend.ts";
 export { formatRemainingDuration, parseDurationMs } from "./duration.ts";
+export { DEFAULT_LOCK_TTL_MS } from "./duration-units.ts";
 export {
-  DEFAULT_LOCK_TTL_MS,
   type DeviceLockRecord,
   type DeviceLockView,
   LockManager,

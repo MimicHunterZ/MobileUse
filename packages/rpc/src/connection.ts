@@ -24,13 +24,11 @@ import {
   RpcRemoteError,
 } from "./errors.ts";
 import { decodeFrameText, encodeFrame, FrameDecoder } from "./framing.ts";
+import { MAX_RPC_TIMEOUT_MS } from "./limits.ts";
 
 function reportObserverError(error: unknown): void {
   console.error("RPC observer failed", error);
 }
-
-// Node timers above the signed 32-bit limit fire after 1 ms.
-export const MAX_RPC_TIMEOUT_MS = 0x7fff_ffff;
 
 function validateTimeoutMs(value: number): void {
   if (!Number.isInteger(value) || value < 0 || value > MAX_RPC_TIMEOUT_MS) {

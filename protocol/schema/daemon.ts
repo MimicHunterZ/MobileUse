@@ -374,9 +374,11 @@ const selector = Type.Optional(Type.String({ minLength: 1 }));
 
 // Android input swipe and the simulator's poll timeout both take signed 32-bit milliseconds.
 export const GestureDurationSchema = Type.Integer({ minimum: 1, maximum: 0x7fffffff });
-export const DEFAULT_INPUT_FORMAT = "text";
+const inputFormat = Type.Union([Type.Literal("text"), Type.Literal("json")]);
+export const InputFormats = Object.freeze(inputFormat.anyOf.map((option) => option.const));
+export const DEFAULT_INPUT_FORMAT = "text" satisfies Static<typeof inputFormat>;
 const input = {
-  format: Type.Optional(Type.Union([Type.Literal("text"), Type.Literal("json")])),
+  format: Type.Optional(inputFormat),
   lock: selector,
   device: selector,
   app: selector,
@@ -411,6 +413,9 @@ const displacement = {
     ]),
   ),
 };
+export const GestureDirections = Object.freeze(
+  displacement.direction.anyOf.map((option) => option.const),
+);
 export const GestureDelaySchema = Type.Integer({ minimum: 0, maximum: 0x7fffffff });
 const drag = {
   ...press,

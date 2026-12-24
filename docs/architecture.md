@@ -22,10 +22,10 @@ flowchart TB
 |---|---|---|
 | 不同窗口和框架的节点如何合并，坐标如何换算 | [UI 快照](architecture/ui-snapshot.md) | [Android](../sdk/android/README.md) · [iOS](../sdk/ios/README.md) |
 | 多引擎、混排与原生视图回挂 | [Flutter 引擎与通道](architecture/flutter.md) | [Flutter 接入](../sdk/flutter/README.md) |
-| 完整文件里的节点为何没有显示在终端 | [展示压缩](architecture/tree-compression.md) | [tree](commands/tree.md) |
-| 哪些查询复用引用、写入文件或推进基线 | [实时节点查询](architecture/live-node-queries.md) | [操作回执与差异](commands/input-result.md) |
-| 从引用到落点，手势中断后如何释放 | [UI 操作](architecture/ui-input.md) | [输入失败回执](cli.md#输入失败回执) |
-| 如何复核源码位置、绑定对象和选择运行时 | [源码定位与代码求值](architecture/runtime.md) | [locate](commands/locate.md) · [eval](commands/eval.md) |
+| 完整文件里的节点为何没有显示在终端 | [展示压缩](architecture/tree-compression.md) | [tree](../.agents/skills/mobileuse/references/tree.md) |
+| 哪些查询复用引用、写入文件或推进基线 | [实时节点查询](architecture/live-node-queries.md) | [操作回执与差异](../.agents/skills/mobileuse/SKILL.md#判断输入结果) |
+| 从引用到落点，手势中断后如何释放 | [UI 操作](architecture/ui-input.md) | [输入失败回执](architecture/ui-input.md#输入失败回执) |
+| 如何复核源码位置、绑定对象和选择运行时 | [源码定位与代码求值](architecture/runtime.md) | [locate](../.agents/skills/mobileuse/references/locate.md) · [eval](../.agents/skills/mobileuse/references/eval.md) |
 
 ## 2. 状态归属
 
@@ -39,7 +39,7 @@ flowchart TB
 
 ### 协议与扩展边界
 
-CLI 和应用分别与 `mused` 建立连接。两条链路共用 [RPC](../protocol/schema/rpc.ts)，面向不同调用方。[守护进程契约](../protocol/schema/daemon.ts)处理设备选择、锁、展示和回执。SDK 接收原连接内的目标，返回框架证据。协议升级步骤见 [CLI](cli.md#版本与连接)。
+CLI 和应用分别与 `mused` 建立连接。两条链路共用 [RPC](../protocol/schema/rpc.ts)，面向不同调用方。[守护进程契约](../protocol/schema/daemon.ts)处理设备选择、锁、展示和回执。SDK 接收原连接内的目标，返回框架证据。协议升级步骤见 [协议升级与重启](../.agents/skills/mobileuse/references/daemon-stop.md)。
 
 - **跨端协议**由 [schema](../protocol/schema/) 定义，TypeScript 直接使用。原生协议模型供服务和采集器共享，传输层负责帧、编解码、分发和取消。Flutter 插件在桥接层转换 Dart 数据。设计依据见 [ADR 0020](adr/0020-protocol-module-boundaries.md)。
 - **[框架接入](adr/0004-build-only-integration.md)** 由 `NodeProvider` 接管子树，`NodeAdapter` 补充现有节点。[通用能力](adr/0006-control-capabilities.md)依据控件语义判断，通用字段与宿主扩展的分界见 [ADR 0019](adr/0019-node-metadata.md)。例如新增混排框架时，宿主 SDK 负责挂载位置和坐标，`mused` 沿用统一选点和展示逻辑。
@@ -66,7 +66,7 @@ Android 依据已启动且未停止的 Activity 判断前台，iOS 依据应用�
 
 ## 4. 设备锁与命令调度
 
-同一设备的 `tree`、`find`、`locate`、`eval` 与输入共用串行队列。不同设备可并行。设备与应用发现、锁管理可独立执行。目标选择见 [CLI 参数](cli.md#2-全局参数与环境变量)，调度取舍见 [ADR 0014](adr/0014-device-lock-and-command-execution.md)。
+同一设备的 `tree`、`find`、`locate`、`eval` 与输入共用串行队列。不同设备可并行。设备与应用发现、锁管理可独立执行。目标选择见 [CLI 参数](../.agents/skills/mobileuse/SKILL.md#全局参数与环境变量)，调度取舍见 [ADR 0014](adr/0014-device-lock-and-command-execution.md)。
 
 | 时机 | 对命令的影响 |
 |---|---|

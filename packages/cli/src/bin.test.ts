@@ -98,6 +98,9 @@ it("rejects ambiguous eval source and target arguments before sending", async ()
   for (const args of [
     [],
     ["@12"],
+    ["   "],
+    [`obj_${"a".repeat(32)}`],
+    ["@12", "self", "extra"],
     ["not-a-handle", "app"],
     ["@9007199254740992", "app"],
     ["@2", "app", "--file", "other.kt"],
@@ -113,6 +116,22 @@ it("rejects ambiguous eval source and target arguments before sending", async ()
     ["app", "--force"],
   ]) {
     const result = await runCli(["eval", ...args], { paths, env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: "INVALID_ARGS",
+      data: { execution: "not_started" },
+    });
+  }
+  expect(requests).toHaveLength(0);
+});
+
+it("rejects invalid UTF-8 and blank eval files before connecting", async () => {
+  const { paths, requests } = await listen(() => null);
+  const file = join(tmpdir(), `muse-cli-${randomUUID()}.dart`);
+  onTestFinished(() => unlinkSync(file));
+  for (const contents of [Buffer.from([0xff]), " \n\t"]) {
+    writeFileSync(file, contents);
+    const result = await runCli(["eval", "@12", "--file", file], { paths, env: {} });
     expect(result.exitCode).toBe(2);
     expect(JSON.parse(result.stdout).error).toMatchObject({
       code: "INVALID_ARGS",
@@ -157,6 +176,17 @@ it("forwards eval runtime, source file path, and omits unspecified thread", asyn
     code: "1 + 2\n",
     deadlineMs: expect.any(Number),
   });
+});
+
+it("binds eval handles and passes code after -- verbatim", async () => {
+  const handle = `obj_${"a".repeat(32)}`;
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO ? hello : { target: handle, thread: "main", value: -3 },
+  );
+  const result = await runCli(["eval", handle, "--", "-1 - 2"], { paths, env: {} });
+  expect(result.exitCode).toBe(0);
+  expect(requests[1]?.params).toMatchObject({ target: handle, code: "-1 - 2" });
+  expect(JSON.parse(result.stdout).data).toEqual({ target: handle, thread: "main", value: -3 });
 });
 
 it("validates allowed and disallowed --runtime and --thread eval flags", async () => {
@@ -241,6 +271,9 @@ it("rejects invalid or inapplicable press durations before connecting", async ()
   for (const args of [
     ["tap", "@1", "--duration", "800"],
     ["longpress", "@1", "--duration"],
+    ["longpress", "@1", "--interval", "100"],
+    ["longpress", "@1", "--timeout", "5000"],
+    ["doubletap", "@1", "--timeout", "5000"],
     ["longpress", "@1", "--duration=800", "--duration", "600"],
     ...[
       "",
@@ -277,6 +310,9 @@ it("rejects conflicting drag endpoints, invalid timing and misplaced options bef
     ["drag", "1,2", "1.0,2"],
     ["drag", "@1", "@2", "--distance", "1"],
     ["drag", "@1", "up", "--distance", "0"],
+    ["drag", "@1", "up", "--distance", "0.5", "--distance=2"],
+    ["drag", "@1", "right", "--duration", "1s"],
+    ["drag", "1,2", "3,4", "--distance=1"],
     ["drag", "@1", "@2", "--duration", "0"],
     ["drag", "@1", "@2", "--hold", "-1"],
     ["drag", "@1", "@2", "--pause", "2147483648"],
@@ -286,6 +322,7 @@ it("rejects conflicting drag endpoints, invalid timing and misplaced options bef
     ["tap", "@1", "--pause", "10"],
   ]) {
     const result = await runCli(args, { paths, env: {} });
+    expect(result.exitCode).toBe(2);
     expect(JSON.parse(result.stdout)).toMatchObject({
       error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
     });
@@ -314,6 +351,7 @@ it("rejects ambiguous swipe paths and invalid units before connecting", async ()
     ]),
   ]) {
     const result = await runCli(["swipe", ...args], { paths, env: {} });
+    expect(result.exitCode).toBe(2);
     expect(JSON.parse(result.stdout)).toMatchObject({
       command: "swipe",
       error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
@@ -332,6 +370,52 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
     args: ["longpress", "@42"],
     params: { action: "longpress", target: { ref: 42 }, durationMs: 1000 },
     receipt: { target: "@42" },
+  },
+  {
+    args: ["longpress", "12,34", "--duration", "800", "--timeout", "5s"],
+    params: { action: "longpress", target: { x: 12, y: 34 }, durationMs: 800 },
+    receipt: {},
+  },
+  ...["swipe", "drag"].flatMap((action) => {
+    const point = { x: 100, y: 50 };
+    const params = {
+      action,
+      target: point,
+      direction: "right",
+      durationMs: 300,
+      ...(action === "drag" && { holdMs: 0, pauseMs: 0 }),
+    };
+    return [
+      { args: [action, "100,50", "right"], params, receipt: { point, end: { x: 199, y: 50 } } },
+      {
+        args: [action, "100,50", "right", "--distance", "0.5"],
+        params: { ...params, distance: 0.5 },
+        receipt: { point, end: { x: 250, y: 50 } },
+      },
+    ];
+  }),
+  {
+    args: ["drag", "12,34", "80,40"],
+    params: {
+      action: "drag",
+      target: { x: 12, y: 34 },
+      end: { x: 80, y: 40 },
+      holdMs: 0,
+      durationMs: 300,
+      pauseMs: 0,
+    },
+    receipt: { end: { x: 80, y: 40 } },
+  },
+  {
+    args: ["swipe", "@12", "right", "--distance", "25"],
+    params: {
+      action: "swipe",
+      target: { ref: 12 },
+      direction: "right",
+      distance: 25,
+      durationMs: 300,
+    },
+    receipt: { target: "@12", end: { x: 37, y: 34 } },
   },
   {
     args: ["drag", "@12", "@25"],
@@ -600,6 +684,9 @@ it("rejects unknown commands and invalid args before connecting or auto-starting
 
   for (const [args, command] of [
     [["unknown-command"], "unknown-command"],
+    [["", "extra"], ""],
+    [["daemon"], "daemon"],
+    [["daemon", "status", "extra"], "daemon status"],
     [["locate"], "locate"],
     [["devices", "--timeout="], "devices"],
     [["devices", "--timeout", "2147483648ms"], "devices"],
@@ -627,7 +714,26 @@ it("rejects unknown commands and invalid args before connecting or auto-starting
   await once(server, "listening");
   onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
-  for (const args of [["unknown-command"], ["locate"]]) {
+  for (const args of [
+    ["unknown-command"],
+    ["locate"],
+    ["locate", "@0"],
+    ["locate", "@1", "@2"],
+    ["locate", "@1", "--id", "login"],
+    ["locate", "@1", "--full"],
+    ["find", ""],
+    ["find", "--exact"],
+    ["tree", "--depth", "2", "--depth", "5"],
+    ["tree", "-d", "A", "--device", "B"],
+    ["tree", "--full", "--full"],
+    ["tree", "--id", "login"],
+    ["tree", "@1", "@2"],
+    ["tree", "@0"],
+    ["tree", "--format", "xml"],
+    ["tree", "--depth", "0"],
+    ["tree", "--depth", "1.5"],
+    ["tree", "--depth", "9".repeat(310)],
+  ]) {
     const result = await runCli(args, { paths, env: {} });
     expect(result.exitCode).toBe(2);
     expect(JSON.parse(result.stdout).error.code).toBe("INVALID_ARGS");
@@ -652,4 +758,87 @@ it("preserves eval and input error receipts when parseArgv fails", async () => {
     command: "tap",
     error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
   });
+});
+
+it("validates option ownership, repetition and extra arguments before help or version", async () => {
+  for (const [args, receipt] of [
+    [["eval", "-d", "A", "-d", "B", "--help"], { execution: "not_started" }],
+    [["eval", "--file", "a.kt", "--file=b.kt", "--help"], { execution: "not_started" }],
+    [["eval", "--file", "--help"], { execution: "not_started" }],
+    [["eval", "--format", "json", "--help"], { execution: "not_started" }],
+    [["eval", "@12", "app", "extra", "--help"], { execution: "not_started" }],
+    [["tap", "-d", "A", "--device=B", "--help"], { delivery: "not_sent" }],
+    [["locate", "@1", "@2", "--help"], undefined],
+    [["tree", "--id", "login", "--help"], undefined],
+    [["find", "--exact", "--exact", "--version"], undefined],
+    [["find", "one", "two", "--help"], undefined],
+    [["find", "--help", "--class"], undefined],
+    [["find", "--help", "--full"], undefined],
+    [["find", "--id", "a", "--id=b", "--help"], undefined],
+  ] as const) {
+    const result = await runCli(args, { env: {} });
+    expect(result.exitCode, args.join(" ")).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_ARGS", ...(receipt && { data: receipt }) },
+    });
+  }
+
+  const globalHelp = JSON.parse((await runCli(["--help"], { env: {} })).stdout);
+  for (const args of [
+    [],
+    ["daemon", "--help"],
+    ["key", "-h"],
+    ["locate", "--help"],
+    ["tree", "--depth", "bad", "--help"],
+    ["eval", "--file", "missing.kt", "--help"],
+    ["eval", "--runtime", "invalid", "--thread", "bad", "--help"],
+    ["eval", "@12", "app", "--file", "missing.kt", "--help"],
+    ["find", "--exact", "--help"],
+  ]) {
+    const result = await runCli(args, { env: {} });
+    expect(result.exitCode).toBe(0);
+    const { command, data } = JSON.parse(result.stdout);
+    expect(command).toBe("help");
+    expect(data.commands).toEqual(globalHelp.data.commands);
+    expect(data.commands).toContain("find [text] [--class C] [--id ID] [--exact]");
+  }
+  const version = await runCli(["--help", "-v"], { env: {} });
+  expect(JSON.parse(version.stdout)).toMatchObject({ ok: true, command: "version" });
+});
+
+it("does not consume short aliases with equals as values before help or execution", async () => {
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO
+      ? hello
+      : { lockId: "lock", deviceId: "C", note: "-d=A", since: "", expiresIn: "5m" },
+  );
+  const options = { paths, env: { MUSE_DEVICE: "B" } };
+  for (const args of [
+    ["unlock", "--force", "--lock", "-d=A"],
+    ["find", "--id", "-d=A", "--device", "B", "--help"],
+    ["eval", "--file", "-a=app", "--version"],
+    ["tap", "@2", "-d=A", "--device", "B", "--help"],
+  ]) {
+    const result = await runCli(args, options);
+    expect(result.exitCode, args.join(" ")).toBe(2);
+    expect(JSON.parse(result.stdout).error.code).toBe("INVALID_ARGS");
+  }
+  expect(requests).toHaveLength(0);
+  expect((await runCli(["lock", "--note=-d=A", "-d=C"], options)).exitCode).toBe(0);
+  expect(requests.at(-1)?.params).toEqual({ note: "-d=A", device: "C" });
+});
+
+it("requires separate command words before dispatching a daemon request", async () => {
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO ? hello : { stopping: true },
+  );
+  for (const args of [["daemon stop"], ["daemon status"], ["daemon", "stop", "extra"]]) {
+    const result = await runCli(args, { paths, env: {} });
+    expect(result.exitCode, args.join(" ")).toBe(2);
+    expect(JSON.parse(result.stdout).error.code).toBe("INVALID_ARGS");
+  }
+  expect(requests).toHaveLength(0);
+  expect((await runCli(["daemon", "stop"], { paths, env: {} })).exitCode).toBe(0);
+  expect(requests.at(-1)?.method).toBe(DaemonMethod.DAEMON_STOP);
 });

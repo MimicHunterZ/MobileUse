@@ -56,6 +56,7 @@ const SAMPLE_TREE: UiGetTreeResult = {
               className: "android.widget.EditText",
               simpleName: "EditText",
               text: "alice",
+              testId: "input_user",
               hint: "用户名",
               bounds: { x: 40, y: 200, width: 1000, height: 120 },
               state: { enabled: true, focused: true },
@@ -409,6 +410,69 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     checkReport(text.stdout, yaml.stdout, 5);
   });
 
+  it("combines find filters and uses explicit targets before environment defaults", async () => {
+    const paths = resolveMusePaths(tmpHome);
+    const lock = await runCli(["lock"], { paths, env: {} });
+    const lockId: string = JSON.parse(lock.stdout).data.lockId;
+    const env = { MUSE_DEVICE: "other", MUSE_APP: "other", MUSE_LOCK: "other" };
+    const run = (...args: string[]) =>
+      runCli(
+        ["find", "-d", "emulator-5554", "-a", "com.example.demo:4242", "--lock", lockId, ...args],
+        { paths, env },
+      );
+    for (const args of [
+      ["--exact"],
+      [""],
+      ["--class="],
+      ["--id", ""],
+      ["--id", "A", "--id", "B"],
+      ["--full"],
+      ["a", "b"],
+    ]) {
+      const result = await run(...args);
+      expect(result.exitCode, args.join(" ")).toBe(2);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        command: "find",
+        error: { code: "INVALID_ARGS" },
+      });
+    }
+    const matches = async (...args: string[]) => {
+      const result = await run(...args);
+      expect(result.exitCode, result.stdout).toBe(0);
+      return JSON.parse(result.stdout).data.matches;
+    };
+    const filters = ["--id", "input_user", "--class", "android.widget.EditText"];
+    const user = [{ ref: "@3", testId: "input_user", text: "alice" }];
+    expect(await matches("--id", "input_user")).toMatchObject(user);
+    expect(await matches("LIC", ...filters)).toMatchObject(user);
+    expect(await matches("Alice", "--exact", ...filters)).toEqual([]);
+    expect(await matches("alice", "--exact", ...filters)).toMatchObject(user);
+    expect(await matches("alice", "--id", "different")).toEqual([]);
+    expect(await matches("alice", "--class", "TextView")).toEqual([]);
+  });
+
+  it("locates the original reference without publishing another snapshot", async () => {
+    const paths = resolveMusePaths(tmpHome);
+    const lock = await runCli(["lock"], { paths, env: {} });
+    const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId, MUSE_APP: "other" };
+    const run = (...args: string[]) =>
+      runCli([...args, "-a", "com.example.demo:4242"], { paths, env });
+    const found = await run("find", "--id", "input_user");
+    const [{ ref }] = JSON.parse(found.stdout).data.matches;
+    const result = await run("locate", ref);
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: true,
+      command: "locate",
+      data: { ref, location: { kind: "unavailable", reason: "No source metadata" } },
+    });
+    const missing = await run("locate", "@999");
+    expect(missing.exitCode).toBe(3);
+    expect(JSON.parse(missing.stdout).error.code).toBe("NOT_FOUND");
+    const snapshot = await run("tree", "--format", "json");
+    expect(JSON.parse(snapshot.stdout).data.snapshotId).toBe("snap_02");
+  });
+
   it("refreshes searches and folded subtrees without rewriting earlier full snapshots", async () => {
     const paths = resolveMusePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });
@@ -470,6 +534,45 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(() =>
       checkSnapshot({ ...limited, tree: [{ ...group, children: [sibling] }] }, ["tree", "@4"]),
     ).toThrow("Unknown node");
+  });
+
+  it("scopes device locks independently of the application and overrides environment targets", async () => {
+    const paths = resolveMusePaths(tmpHome);
+    const env = { MUSE_APP: "other.app", MUSE_LOCK: "old", MUSE_DEVICE: "other-device" };
+    const run = (args: string[]) => runCli(args, { paths, env });
+    const device = "emulator-5554";
+    const apps = await run(["apps", "-d", device]);
+    expect(JSON.parse(apps.stdout).data.apps).toMatchObject([
+      { deviceId: device, pid: 4242, foreground: true },
+    ]);
+
+    const acquisition = await run(["lock", "-d", device]);
+    const lease = JSON.parse(acquisition.stdout).data;
+    expect(lease).toMatchObject({ deviceId: device, note: "", expiresIn: "10m" });
+    const held = JSON.parse((await run(["devices"])).stdout).data.devices[0].lock;
+    expect(held.lockId).toBe(lease.lockId);
+    expect((await run(["unlock", "--lock", lease.lockId])).exitCode).toBe(2);
+    expect((await run(["unlock", "-d", device])).exitCode).toBe(4);
+    const release = await run(["unlock", "--lock", lease.lockId, "-d", device]);
+    expect(JSON.parse(release.stdout).data).toEqual({
+      released: true,
+      lockId: lease.lockId,
+      deviceId: device,
+    });
+
+    const second = await run(["lock", "-d", device, "--note", "demo", "--ttl", "1h"]);
+    const next = JSON.parse(second.stdout).data;
+    expect(next).toMatchObject({ note: "demo", expiresIn: "1h" });
+    const force = await runCli(["unlock", "--force"], {
+      paths,
+      env: { MUSE_LOCK: "old", MUSE_APP: "other.app" },
+    });
+    expect(JSON.parse(force.stdout).data).toEqual({
+      released: true,
+      deviceId: device,
+      lockId: next.lockId,
+    });
+    expect(JSON.parse((await run(["locks"])).stdout).data.locks).toEqual([]);
   });
 
   it("executes devices -> lock -> apps -> tree (yaml/json/subtree) -> unlock", async () => {
@@ -586,6 +689,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
 it("documents the four device keys and rejects invalid arguments before dispatch", async () => {
   const help = await runCli(["key", "--help"], { env: {} });
+  expect(help.exitCode).toBe(0);
   const commands: string[] = JSON.parse(help.stdout).data.commands;
   expect(commands.filter((line) => line.startsWith("key "))).toEqual([
     "key <HOME|BACK|ENTER|DELETE> (BACK Android only, DELETE is backspace; iOS simulator requires Indigo) [--format text|json]",
@@ -598,6 +702,8 @@ it("documents the four device keys and rejects invalid arguments before dispatch
     ["HOME", "1,2"],
     ["BACK", "HOME"],
     ["DELETE", "--duration", "1"],
+    ["DELETE", "--interval", "1"],
+    ["ENTER", "--app", "demo", "-a", "other"],
     ["HOME", "--id", "a"],
   ]) {
     const result = await runCli(["key", ...args], { env: {} });

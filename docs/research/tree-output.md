@@ -18,7 +18,7 @@ ChartBar@347 click value="40/100": "一季度"
 ChartBar@348 click value="85/100": "二季度"
 ```
 
-[展示实现](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/packages/mused/src/tree-service.ts#L97)按 text、value 顺序只取首个非空字段，并对长文本取前 160 个码点、标出原长度。滚动属性参与节点保留，[元数据输出](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/packages/mused/src/tree-service.ts#L355)未单列 scrollable。本轮实验基线中，单独的 selected、checked、focused、testId 或 ext.gesture 也不构成独立保留条件。应逐项核对这些信息在归约前后是否仍能定位。下文的可逆性以当时的 YAML 为基准，完整数据以 [snapshotPath](../commands/tree.md) 为准。
+[展示实现](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/packages/mused/src/tree-service.ts#L97)按 text、value 顺序只取首个非空字段，并对长文本取前 160 个码点、标出原长度。滚动属性参与节点保留，[元数据输出](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/packages/mused/src/tree-service.ts#L355)未单列 scrollable。本轮实验基线中，单独的 selected、checked、focused、testId 或 ext.gesture 也不构成独立保留条件。应逐项核对这些信息在归约前后是否仍能定位。下文的可逆性以当时的 YAML 为基准，完整数据以 [snapshotPath](../../.agents/skills/mobileuse/references/tree.md) 为准。
 
 ## 与 Codex Computer Use 对照
 
@@ -302,7 +302,7 @@ View 另用 `adb shell input draganddrop 200 300 200 1000 1200` 执行真实拖�
 
 ## 统一动作与页面摘要验收
 
-2026-12-16，比较 `b546f38` 和本次工作树。正式规则见[操作与参数](../commands/tree.md#页面和操作)、[页面摘要](../architecture/tree-compression.md#页面摘要)。Android 直连 SDK 获取主线程计时，另用同一版 CLI 核对新旧 SDK 的快照。iOS 两版使用同一 CLI。以下 P50 / P95 单位为毫秒，Android 计 SDK 主线程，iOS 真实应用计一次 CLI 子进程的墙钟时间。
+2026-12-16，比较 `b546f38` 和本次工作树。正式规则见[操作与参数](../architecture/ui-snapshot.md#页面和操作)、[页面摘要](../architecture/tree-compression.md#页面摘要)。Android 直连 SDK 获取主线程计时，另用同一版 CLI 核对新旧 SDK 的快照。iOS 两版使用同一 CLI。以下 P50 / P95 单位为毫秒，Android 计 SDK 主线程，iOS 真实应用计一次 CLI 子进程的墙钟时间。
 
 | 应用与场景 | 基线 | 本次 | 完整节点数 |
 |---|---:|---:|---:|

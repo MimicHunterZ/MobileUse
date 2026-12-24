@@ -49,7 +49,7 @@ Android 和 Compose 已在采集时计算部分裁剪与上层覆盖，输出的
 
 Android 原生按钮中心 y=75 px 被状态栏占用。根据可见窗口上边界 128 px 裁剪后，(450,139) 命中上层，扣除已知单个矩形后 (765,139) 命中底层。Compose 在 (433,942) 命中前景，(735,942) 命中后方。滚动后重读 View 与 Compose 的位置，按更新后的位置分别触发 row2 和 item1。键盘弹出时窗口可见下边界从 2337 px 缩至 1517 px，LazyColumn 的 row115 仍报告 y=1512–1643 px。在仅露出的 5 px 内点击 y=1514 触发该行。
 
-iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftUI 手势，均收到对应的按下、抬起。使用 [occlusion.remaining](../commands/tree.md#ios-遮挡证据) 中面积最大的候选矩形中心，中央遮挡、边缘遮挡、内部孔洞、窄条四组均触发预期底层回执。联合覆盖的剩余矩形为空，按节点实验未注入，另用左右两个独立对照点命中各自的上层按钮。圆形遮挡使用预先指定的对照点。参照[原有独立输入](ios-validation.md#双版本快照报告)，iOS 16 上两侧各露出 6 pt 的窄条曾无回调，本次直接 HID 两侧都能命中。
+iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftUI 手势，均收到对应的按下、抬起。使用 [occlusion.remaining](../architecture/ui-snapshot.md#ios-遮挡证据) 中面积最大的候选矩形中心，中央遮挡、边缘遮挡、内部孔洞、窄条四组均触发预期底层回执。联合覆盖的剩余矩形为空，按节点实验未注入，另用左右两个独立对照点命中各自的上层按钮。圆形遮挡使用预先指定的对照点。参照[原有独立输入](ios-validation.md#双版本快照报告)，iOS 16 上两侧各露出 6 pt 的窄条曾无回调，本次直接 HID 两侧都能命中。
 
 **原型建议仅在可靠约束排除全部有效位置时返回 `NOT_HITTABLE`。** 普通控件遮挡的选点偏好以 ADR 0012 为准。 已有快照遮挡、单点命中测试、候选点全部落空、固定宽度或事件没有触发回调都不能单独作此判定。原型的已知覆盖样本验证了选点策略，任意形状、透明拦截、自定义命中与外部窗口的完备识别仍待验证。实际命令不应通过多次真实注入尝试候选点。
 
@@ -68,13 +68,13 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 独立辅助程序通过 Xcode 本机的 SimulatorKit 构造输入，未链接 idb、Python 客户端或 gRPC 服务。参阅 [Indigo 传输](https://github.com/meta/idb/blob/main/FBSimulatorControl/HID/SimulatorIndigoHIDClient.swift) 和 [事件构造](https://github.com/meta/idb/blob/main/FBSimulatorControl/HID/SimulatorIndigoHID.swift)。本机调用 SimulatorKit 原生构造函数即可发送单指事件。14 组区域点击指定持续 50 ms，常驻进程写入到收齐回执的中位数约为 53 ms 和 52 ms，含手势时长，未包含 CLI 启动、SDK 查找和业务完成时间。
 
-两个系统横屏 rotation=90 时，显示坐标 (300,570) px 在 3 倍屏上都命中 UIKit (100,190) pt。屏幕方向转换需要独立于比例换算。当时的 SDK 在 HOME 后主动结束会话。按住期间约 160 ms 发送 SIGTERM，辅助程序补发抬起，两端均触发按钮点击，后续触摸正常。**第一次按下可能送达后，取消只停止后续工作，无法撤销已触发的操作。** [基础操作 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 禁止此时自动重放。当时操作本身保留快照，SDK 断连后清理。现行规则见[引用与文件](../commands/tree.md#2-引用与文件)。
+两个系统横屏 rotation=90 时，显示坐标 (300,570) px 在 3 倍屏上都命中 UIKit (100,190) pt。屏幕方向转换需要独立于比例换算。当时的 SDK 在 HOME 后主动结束会话。按住期间约 160 ms 发送 SIGTERM，辅助程序补发抬起，两端均触发按钮点击，后续触摸正常。**第一次按下可能送达后，取消只停止后续工作，无法撤销已触发的操作。** [基础操作 #39](https://github.com/MimicHunterZ/MobileUse/issues/39) 禁止此时自动重放。当时操作本身保留快照，SDK 断连后清理。现行规则见[引用与恢复](../../.agents/skills/mobileuse/references/tree.md#引用与恢复)。
 
 本轮仅验证单指及 HOME，未覆盖 Xcode 27 DTUHID、iOS 真机、多指、强制终止恢复和端到端时延。Android 首次冷启动出现系统服务和弹窗干扰，恢复后使用完整序列重新验收。现有观测尚未形成 SDK 的通用实时绑定和监控接口。
 
 ## Android 坐标点击接入验证
 
-2026-12-16，在基线 `68634e8` 上接入 [#40](https://github.com/MimicHunterZ/MobileUse/issues/40)。从[正式 CLI](../commands/tap.md) 进入，Android API 26 和 37 分别运行 [A15 回归](../../e2e/android/)。每台设备连续执行一次限定 App 的点击和一次仅限定设备的点击，窗口收到两次指定位置的按下。原引用仍显示计数 0，主动重采后为 2。
+2026-12-16，在基线 `68634e8` 上接入 [#40](https://github.com/MimicHunterZ/MobileUse/issues/40)。从[正式 CLI](../../.agents/skills/mobileuse/references/tap.md) 进入，Android API 26 和 37 分别运行 [A15 回归](../../e2e/android/)。每台设备连续执行一次限定 App 的点击和一次仅限定设备的点击，窗口收到两次指定位置的按下。原引用仍显示计数 0，主动重采后为 2。
 
 以下用例为独立手工验证，使用隔离的 `MUSE_HOME` 和两台模拟器。
 
@@ -134,7 +134,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 ## Android 快照定位与选点验证
 
-2026-12-16，按 [ADR 0013](../adr/0013-snapshot-target-resolution.md) 迁移 [#41](https://github.com/MimicHunterZ/MobileUse/issues/41) 和 [#42](https://github.com/MimicHunterZ/MobileUse/issues/42)。使用 API 26 和 37 模拟器，以真实 [CLI](../commands/tap.md#验证) 调用和示例回调核对结果。
+2026-12-16，按 [ADR 0013](../adr/0013-snapshot-target-resolution.md) 迁移 [#41](https://github.com/MimicHunterZ/MobileUse/issues/41) 和 [#42](https://github.com/MimicHunterZ/MobileUse/issues/42)。使用 API 26 和 37 模拟器，以真实 [CLI](../../e2e/README.md#点击验收) 调用和示例回调核对结果。
 
 - 从限深快照依次点击 First、Second、First。开启 `debug.mobileuse.perf=1`，SDK 的请求日志在三次点击及展开旧引用期间保持一条。快照文件逐字节不变。完整重采后日志增加一条，页面记录 `Calls First Second First`。仅声明读树的 `68634e8` 示例在 API 26 使用 A15，点击 (126,472) 后旧计数为 0，重采为 1。
 - 点击 Move、Remove 后再次使用原 Remove 和 Move 的引用，落点分别与首次相同。回调为 `move remove replacement behind`。完整重采后旧引用均为 `STALE_REF`，用 Moved 的新引用点击右侧露出的区域，新增一次 `move`。旋转屏幕后在两端分别从 1080 × 1920、1080 × 2400 变为横屏，点击旧引用返回 `INVALID_ARGS`、`not_sent`，原竖屏记录仍可展开。
@@ -176,7 +176,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 - 未放置的文字未进入树。Item1 高 300 px，初始露出 50 px，落点 y=725。滚动 300 px 后，同一引用仍点 y=725，触发 Item2。原先视口外的 Item2 引用仍返回 `OFFSCREEN`。重采后原引用为 `STALE_REF`，Item1 的新引用命中 y=550。
 - API 37 的导航栏上沿为 2337 px，键盘上沿为 1517 px。示例用系统报告的键盘上沿布置列表后重采，row115 的 y 范围为 1512–1643 px。露出的 5 px 内，y=1514 触发 row115。API 26 的键盘上沿为 1019 px，命中 y=1016。两端完全位于键盘下的 row116 都返回 `NOT_HITTABLE`，无新增按下事件。
 
-默认版本按[点击验收](../commands/tap.md#验证)运行。1.12.1 需要 API 37 编译平台和 AGP 9.1 以上。以下命令使用独立的 Gradle 9.3.1、已配置的 `ANDROID_HOME` 及同签名 Debug APK。隔离宿主与默认示例共用包名，测试会替换模拟器上的示例应用。
+默认版本按[点击验收](../../e2e/README.md#点击验收)运行。1.12.1 需要 API 37 编译平台和 AGP 9.1 以上。以下命令使用独立的 Gradle 9.3.1、已配置的 `ANDROID_HOME` 及同签名 Debug APK。隔离宿主与默认示例共用包名，测试会替换模拟器上的示例应用。
 
 ```bash
 pnpm run build
@@ -277,7 +277,7 @@ Android 宿主横向放大两倍时，局部物理区间 [40.1,40.9) 过早取�
 
 ## 长按时序与中断
 
-2026-12-17，按 [#50](https://github.com/MimicHunterZ/MobileUse/issues/50) 从 [CLI](../commands/longpress.md) 进入。Flutter 3.47.6 [双端示例](../../e2e/flutter/input.e2e.ts)用指针事件时间戳计算按下至抬起的间隔，独立记录同一点的点击与长按回调。下表取一次完整验收的样本，单位为毫秒。普通点击只触发点击，800 毫秒和默认时长均只触发一次长按。
+2026-12-17，按 [#50](https://github.com/MimicHunterZ/MobileUse/issues/50) 从 [CLI](../../.agents/skills/mobileuse/references/longpress.md) 进入。Flutter 3.47.6 [双端示例](../../e2e/flutter/input.e2e.ts)用指针事件时间戳计算按下至抬起的间隔，独立记录同一点的点击与长按回调。下表取一次完整验收的样本，单位为毫秒。普通点击只触发点击，800 毫秒和默认时长均只触发一次长按。
 
 | 环境 | 引用长按 800 | 坐标长按默认时长 | 记录按下后等待 160 再终止 CLI | 按住 3000，命令超时 1500 |
 |---|---:|---:|---|---|
@@ -332,7 +332,7 @@ Android 宿主横向放大两倍时，局部物理区间 [40.1,40.9) 过早取�
 
 ## 设备按键与快照隔离
 
-> 现行[按键命令](../commands/key.md)在指定的应用支持采集时返回操作后的界面。应用退到后台时，[在线查询](../commands/tree.md#2-引用与文件)返回 `APP_NOT_FOREGROUND`。应用恢复前台后，同一连接可继续查询存活控件。见 [iOS 会话验收](ios-validation.md#设备隔离生命周期与-uikit-验收)。
+> 现行[按键命令](../../.agents/skills/mobileuse/references/key.md)在指定的应用支持采集时返回操作后的界面。应用退到后台时，[在线查询](../../.agents/skills/mobileuse/references/tree.md#引用与恢复)返回 `APP_NOT_FOREGROUND`。应用恢复前台后，同一连接可继续查询存活控件。见 [iOS 会话验收](ios-validation.md#设备隔离生命周期与-uikit-验收)。
 
 以下为 2026-12-18 的历史结果，按键由 CLI 发送，用前台窗口、重新采集的文本和提交回调核对。当时 `find` 和 `tree @ref` 可读取已有快照。
 

@@ -1,0 +1,14 @@
+## 示例
+
+在新启动应用或切换进程后重新扫描。以下示例假定已选设备，按实际输出替换应用标识和 PID。
+
+```bash
+muse apps -d "$MUSE_DEVICE"
+export MUSE_APP=com.example.demo:4242
+```
+
+## 结果判断与异常处理
+
+检查 `target` 所属设备与锁绑定的设备一致。出现 `AMBIGUOUS` 时从候选进程中确认 PID，使用完整目标或 `<appId>:<pid>`。若出现 `APP_NOT_FOREGROUND`，将目标切到前台再查询。前台应用仍可能被系统弹窗遮挡。
+
+找不到进程或返回 `NOT_FOUND` 时核对设备、Debug 应用和 SDK 连接。应用重启后 PID 可能变化，重新扫描后更新目标并重新查询节点引用。

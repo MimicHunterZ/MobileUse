@@ -1,7 +1,10 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, relative, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { expect, test } from "vitest";
+
+import { linkErrors, markdownPage } from "./markdown.ts";
+import { skillErrors } from "./skills/validate.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "-z"], {
@@ -18,59 +21,33 @@ for (const file of files) {
 const pages = new Map(
   files
     .filter((file) => file.endsWith(".md"))
-    .map((file) => {
-      const text = readFileSync(resolve(root, file), "utf8").replace(
-        /^ {0,3}```[^\n]*\n[\s\S]*?^ {0,3}```[ \t]*$/gm,
-        "",
-      );
-      const anchors = new Set<string>();
-      for (const [, title] of text.matchAll(/^#{1,6} +(.+)$/gm)) {
-        if (!title) continue;
-        const slug = title
-          .trim()
-          .toLowerCase()
-          .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, "")
-          .replaceAll(" ", "-");
-        let id = slug;
-        for (let i = 1; anchors.has(id); i++) id = `${slug}-${i}`;
-        anchors.add(id);
-      }
-      const links = new Map<string, string>();
-      for (const [, href] of text.matchAll(/\]\(([^\s)]+)\)/g)) {
-        if (!href || /^[a-z][\w+.-]*:/i.test(href)) continue;
-        const [path] = href.split("#");
-        const target = path
-          ? relative(root, resolve(root, dirname(file), decodeURIComponent(path)))
-          : file;
-        links.set(href, target);
-      }
-      return [file, { links, anchors }] as const;
-    }),
+    .map((file) => [file, markdownPage(file, readFileSync(resolve(root, file), "utf8"))] as const),
 );
 
 test("relative Markdown links resolve to repository files and headings", () => {
-  const errors: string[] = [];
-  for (const [file, { links }] of pages) {
-    for (const [href, target] of links) {
-      const anchor = href.split("#")[1];
-      if (!paths.has(target)) errors.push(`${file}: replace missing or ignored path ${href}`);
-      else if (
-        anchor &&
-        pages.has(target) &&
-        !pages.get(target)?.anchors.has(decodeURIComponent(anchor))
-      ) {
-        errors.push(`${file}: update heading link ${href}`);
-      }
-    }
-  }
-  expect(errors).toEqual([]);
+  expect(linkErrors(pages, paths)).toEqual([]);
 });
 
-test.each(["architecture", "commands"])("docs/%s topics are listed in their overview", (dir) => {
-  const index = dir === "architecture" ? "docs/architecture.md" : "docs/cli.md";
+test.each([
+  ["docs/architecture", "docs/architecture.md"],
+  [".agents/skills/mobileuse/references", "docs/cli.md"],
+])("%s topics are listed in their overview", (dir, index) => {
   const listed = new Set(pages.get(index)?.links.values());
   for (const file of pages.keys()) {
-    if (dirname(file) !== `docs/${dir}`) continue;
+    if (dirname(file) !== dir) continue;
     expect(listed.has(file), `Link ${file} from ${index}`).toBe(true);
   }
+});
+
+test("the CLI overview leads to the complete standalone command index", () => {
+  const skill = ".agents/skills/mobileuse/";
+  const files = new Map<string, string>();
+  for (const file of pages.keys()) {
+    if (file.startsWith(skill))
+      files.set(file.slice(skill.length), readFileSync(resolve(root, file), "utf8"));
+  }
+  expect(skillErrors(files)).toEqual([]);
+  expect(pages.get("docs/cli.md")?.links.get(`../${skill}SKILL.md#命令索引`)).toBe(
+    `${skill}SKILL.md`,
+  );
 });

@@ -1,6 +1,6 @@
 # UI 操作架构
 
-按引用操作时，SDK 在手势开始前复核原控件，`mused` 读取当前几何并计算轨迹，设备后端提交输入。按下后不追踪新目标。发送结果与操作后的界面变化分别报告，见[命令契约](../commands/input-result.md)。
+按引用操作时，SDK 在手势开始前复核原控件，`mused` 读取当前几何并计算轨迹，设备后端提交输入。按下后不追踪新目标。发送结果与操作后的界面变化分别报告，见[命令契约](../../.agents/skills/mobileuse/SKILL.md#判断输入结果)。
 
 ## 1. 进程与职责
 
@@ -76,9 +76,53 @@ sequenceDiagram
 
 ## 3. 会话引用与操作后比较
 
-[会话绑定](ui-snapshot.md#6-引用与快照生命周期)限定设备、进程、连接和原目标。SDK 检查指定编号是否唯一、挂载和可用。`mused` 还核对手势所依赖的窗口根、祖先、遮挡者和独立子动作。证据冲突只影响相关操作。失败状态见[引用检查](../commands/tap.md#实时定位)。
+[会话绑定](ui-snapshot.md#6-引用与快照生命周期)限定设备、进程、连接和原目标。SDK 检查指定编号是否唯一、挂载和可用。`mused` 还核对手势所依赖的窗口根、祖先、遮挡者和独立子动作。证据冲突只影响相关操作。失败状态见[引用检查](#实时定位)。
 
-[操作后采集](../../packages/mused/src/input/observe.ts)与定位查询分开。前者写入完整文件，再用[界面比较](../../packages/mused/src/snapshot/changes.ts)按引用对照两次完整记录。节点重新挂载或换父时保留可确认的原编号。整体返回规则见[界面变化](../commands/input-result.md#操作后的界面)。采集时刻和点击回调可能分属不同帧，差异可包含其他异步更新。
+[操作后采集](../../packages/mused/src/input/observe.ts)与定位查询分开。前者写入完整文件，再用[界面比较](../../packages/mused/src/snapshot/changes.ts)按引用对照两次完整记录。节点重新挂载或换父时保留可确认的原编号。整体返回规则见[界面变化](../../.agents/skills/mobileuse/SKILL.md#操作后的界面)。采集时刻和点击回调可能分属不同帧，差异可包含其他异步更新。
+
+### 实时定位
+
+按 [ADR 0017](../adr/0017-session-node-references.md)，SDK 重新查询原控件的边界、裁剪、变换和遮挡。`mused` 结合当前屏幕、系统栏和键盘区域确定位置。其他窗口的覆盖和模态窗口不影响选点，点击由当时的上层窗口接收，见[讨论草案 #58](https://github.com/MimicHunterZ/MobileUse/issues/58)。
+
+同一引用可以跨多次移动或滚动使用。旧控件销毁时不会自动改点同名控件。原对象被列表复用时，操作作用于它当前展示的内容。读取位置到实际按下之间，页面仍可能变化。
+
+落点规则见[选点和坐标](#选点和坐标)。始终只发送一次。显式坐标不参与选点。
+
+Compose 通过宿主和布局实例确认当前节点。重组后重新读取语义和位置。仅有 `pointerInput` 的节点即使没有 `click` 声明，也可以按有效引用操作。
+
+SwiftUI 在原宿主内按[弱属性和精确元类型](ui-snapshot.md#swiftui)复核目标。仅重建内部文字时，仍可按原按钮引用点击。按钮本身重建或候选冲突时拒绝发送。能确认身份但只有共享布局且缺少独立手势区域时返回 `UNSUPPORTED`。重叠控件可能对应相同位置，父子手势也可能同时触发。
+
+Flutter 按原 Element 读取当前绘制对象、坐标、裁剪和遮挡。引擎替换后从 `find` 或 `tree` 取得新引用，另一引擎中仍存活的控件可以继续使用。
+
+例如，点击导航项文字的引用，透明兄弟层可能收到点击并触发导航。加载遮罩也可能接走输入，禁用控件可能不触发回调。快照的 `blocked` 提示仍然保留。需要确认业务效果时检查页面变化。取舍见 [ADR 0012](../adr/0012-reference-tap-occlusion.md)，列表复用后的身份判定见 [#55](https://github.com/MimicHunterZ/MobileUse/issues/55)。
+
+| 引用检查 | 错误 |
+|---|---|
+| 原目标已销毁、无所属会话或连接已更换 | `STALE_REF` |
+| 原对象暂时脱离层级或无法确认原目标 | `NOT_HITTABLE` |
+| 有多个候选目标 | `AMBIGUOUS` |
+| 未分配的编号 | `NOT_FOUND` |
+| 使用页面编号 | `INVALID_ARGS` |
+| 窗口根或依赖编号冲突，或关联证据不一致 | `PROTOCOL_MISMATCH` |
+| 边界为空、隐藏、几何不足、仅有共享位置或不在默认屏 | `UNSUPPORTED` |
+| 目标在屏幕或祖先视口外 | `OFFSCREEN` |
+| 确认没有可用触摸位置，例如窗口不可触摸、系统栏或键盘完整覆盖 | `NOT_HITTABLE`，退出码 3，`error.message` 给出依据 |
+| 准备期间键盘或系统栏区域变化 | `UNSUPPORTED`，退出码 6 |
+
+iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。[当前 CoreSimulator 和 Indigo 服务](#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
+
+### 输入失败回执
+
+`tap`、`doubletap`、`longpress`、`swipe`、`drag` 和 `key` 失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../../GLOSSARY.md#ui-操作)。输入请求写入连接后，设备仍可能尚未收到输入。
+
+| 失败时机 | 错误码 | 回执 |
+|---|---|---|
+| 写入输入请求前，包括参数、握手或编码失败 | 保留原错误码 | `delivery=not_sent` |
+| 写入后在本地超时或断连 | `TIMEOUT` 或 `DISCONNECTED` | `delivery=unknown`、`release=unknown` |
+| 收到 `mused` 的有效输入错误回执 | 保留远端错误码 | 原样保留回执及附加信息 |
+| 输入错误响应缺少回执、回执字段冲突或成功响应与请求不匹配 | `PROTOCOL_MISMATCH` | `delivery=unknown`、`release=unknown` |
+
+若 CLI 取消请求或断开连接后无法接收失败回执，且释放状态仍为 `unknown`，`mused` 会将时间、动作、错误码和未知状态写入 `$MUSE_HOME/input-errors.log`。
 
 ### 快照几何证据
 
@@ -89,7 +133,7 @@ sequenceDiagram
 | `bounds`、`screen`、完整树层级 | 给出采集时的范围和坐标系。矩形可能是未裁剪边界或变换后的外接框。父子关系不自动表示裁剪，树顺序也不必然等于触摸顺序。 |
 | `visibility`、`actions`、`state` | 识别隐藏、视口外、中心遮挡提示和独立子动作。单个 `blocked.byId` 无法恢复全部遮挡区域，未声明点击不排除纯手势。 |
 | `occlusion`、`hitPath` | 复用已验证的裁剪、剩余矩形、路径与填充规则。区分普通覆盖与系统限制。剩余矩形为空时须结合原因判断。 |
-| [`touch`、`window`](../commands/tree.md#android-触摸区域) | Android View 与 Compose 在采集时保留矩形裁剪和相关遮挡编号，View 还提供路径裁剪标志，窗口根另记录窗口约束。额外的关联编号与 `blocked.byId` 一同解析，保留透明监听器和禁用控件。窗口根缺少 `window` 时按默认屏、可触摸处理。 |
+| [`touch`、`window`](ui-snapshot.md#android-触摸区域) | Android View 与 Compose 在采集时保留矩形裁剪和相关遮挡编号，View 还提供路径裁剪标志，窗口根另记录窗口约束。额外的关联编号与 `blocked.byId` 一同解析，保留透明监听器和禁用控件。窗口根缺少 `window` 时按默认屏、可触摸处理。 |
 
 缺少可选扩展时按已有可信信息判断。普通独立矩形可以直接参与计算。空框、共享宿主、纯绘制占位或无法复核的裁剪不能仅靠外接框强行选点。
 
@@ -121,7 +165,7 @@ SwiftUI 在当前宿主采集期间解析[挂载与布局](ui-snapshot.md#swiftu
 
 ### 设备按键
 
-[`key`](../commands/key.md) 复用设备队列和截止时间，跳过引用解析、屏幕方向查询和选点。指定应用时，两端共用前台检查，Android 另核对默认屏焦点窗口的包名和 PID。指定应用时，发送后尝试采集。HOME 使应用退到后台时，采集失败仍保留设备回执。
+[`key`](../../.agents/skills/mobileuse/references/key.md) 复用设备队列和截止时间，跳过引用解析、屏幕方向查询和选点。指定应用时，两端共用前台检查，Android 另核对默认屏焦点窗口的包名和 PID。指定应用时，发送后尝试采集。HOME 使应用退到后台时，采集失败仍保留设备回执。
 
 Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 模拟器辅助程序在当前启动周期内按 SimulatorKit 可用的构造函数声明 HOME 和键盘能力，发送前复核启动时间。ENTER 和 DELETE 使用 Return 和 Backspace 的 HID usage。按下确认丢失时仍尝试抬起，禁止补发按下。
 
@@ -139,7 +183,7 @@ Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 
 
 第二次按下前，Android 对限定应用复核焦点窗口的包名和 PID，iOS 模拟器核对启动时间与屏幕参数。后端通过原连接请求继续，`mused` 复核取消状态、设备、应用会话、前台、引用和截止时间。复核通过后才允许第二次按下。
 
-两端在每次确认按下和抬起后立即报告一次点击。[双击状态机](../../packages/mused/src/input/doubletap.ts)校验两次确认与继续请求的顺序，允许第二次按下后将释放状态改为未知，收到第二次确认后恢复为已释放。后端单独报告命令的最终结果。中断或进程异常退出时，通用执行模块在[失败回执](../commands/doubletap.md)中保留已确认的进度。
+两端在每次确认按下和抬起后立即报告一次点击。[双击状态机](../../packages/mused/src/input/doubletap.ts)校验两次确认与继续请求的顺序，允许第二次按下后将释放状态改为未知，收到第二次确认后恢复为已释放。后端单独报告命令的最终结果。中断或进程异常退出时，通用执行模块在[失败回执](../../.agents/skills/mobileuse/references/doubletap.md#中断后核对进度)中保留已确认的进度。
 
 ### 滑动轨迹
 
@@ -151,7 +195,7 @@ Android 一次提交整条 `input swipe`，中断后等待设备完成抬起。i
 
 ### 拖动
 
-`InputRouter` 在按下前从同一次实时查询解析两端引用，提交前复核两端的有效性。引用按点击规则选点，再按屏幕坐标计算[直线轨迹](../commands/drag.md#目标与轨迹)。设备后端在同一次触摸内控制起点等待、移动和终点停留。
+`InputRouter` 在按下前从同一次实时查询解析两端引用，提交前复核两端的有效性。引用按点击规则选点，再按屏幕坐标计算[直线轨迹](../../.agents/skills/mobileuse/references/drag.md#选择目标和时序)。设备后端在同一次触摸内控制起点等待、移动和终点停留。
 
 Android 的 `input swipe` 无法独立控制两端等待。[adb 后端](../../packages/mused/src/input/adb-drag.ts)通过同一条 shell 连接传输并启动[短时辅助程序](../../packages/mused/native/MuseDrag.java)，收到就绪通知后复核屏幕、焦点、系统占用区、会话和引用，通过后才发送继续指令。辅助程序通过系统输入服务发送同一按下时间的触摸事件，标准输入关闭时停止等待并尝试抬起，shell 退出时清理临时文件。构建 `mused` 需要 JDK 17 以上和 Android SDK 平台、Build Tools（`ANDROID_HOME`）。发布包内含编译产物，使用时只需 adb。
 
@@ -159,12 +203,12 @@ iOS 模拟器复用滑动的中断和释放流程。拖动的最后一次移动�
 
 ### 长按与中断
 
-点击、双击、长按、滑动和拖动共用设备队列、引用校验、选点和提交前检查。长按时长从设备按下开始计算。客户端取消、主动解锁、命令超时或绑定的 SDK 连接关闭时，尚未提交的请求停止发送。已提交的请求进入清理，设备队列等到后端结束才处理下一项。调用方可能先收到[释放状态未知的回执](../commands/longpress.md)。
+点击、双击、长按、滑动和拖动共用设备队列、引用校验、选点和提交前检查。长按时长从设备按下开始计算。客户端取消、主动解锁、命令超时或绑定的 SDK 连接关闭时，尚未提交的请求停止发送。已提交的请求进入清理，设备队列等到后端结束才处理下一项。调用方可能先收到[释放状态未知的回执](../../.agents/skills/mobileuse/references/longpress.md#中断后检查释放状态)。
 
-Android 在最后一次屏幕检查中通过 `input help` 查询独立按下和抬起能力，完成后再复核取消状态、连接和截止时间。Android 10 的帮助将 `motionevent` 显示为 `event`，因此按支持的动作识别。支持时用 `input motionevent` 按下，等待读取超时或标准输入关闭后抬起。缺少该能力时由 `input swipe` 在同一位置完成整段按压，提前终止本机 adb 进程无法可靠释放设备上的触点。iOS 模拟器辅助程序在按下后同时等待持续时间、剩余预算和管道关闭，按下后中断仍发送一次抬起并等待传输确认。等待方向查询时关闭管道也会结束等待。抬起不改变原有超时或断连结论。
+AOSP 从 Android 10（API 29）开始支持独立按下和抬起，运行时按设备能力判断。Android 在最后一次屏幕检查中通过 `input help` 查询独立按下和抬起能力，完成后再复核取消状态、连接和截止时间。Android 10 的帮助将 `motionevent` 显示为 `event`，因此按支持的动作识别。支持时用 `input motionevent` 按下，等待读取超时或标准输入关闭后抬起。缺少该能力时由 `input swipe` 在同一位置完成整段按压，提前终止本机 adb 进程无法可靠释放设备上的触点。iOS 模拟器辅助程序在按下后同时等待持续时间、剩余预算和管道关闭，按下后中断仍发送一次抬起并等待传输确认。等待方向查询时关闭管道也会结束等待。抬起不改变原有超时或断连结论。
 
 ## 5. 发送与接收证据
 
 设备后端确认按下、抬起或按键发送后，系统仍可能将事件交给其他窗口、遮罩或父控件。操作后界面也可能包含异步更新。验收时分别核对位置、触摸接收者和业务回调，见[三端实验](../research/ui-input.md#可达区域与实际命中)。
 
-当前[回执](../commands/input-result.md)报告发送状态和可取得的界面变化。按手势关联接收事件的方案见[观测调研](../research/ui-input.md#观察能确认的内容)与 [#53](https://github.com/MimicHunterZ/MobileUse/issues/53)。
+点击验证见[设备验收](../../e2e/README.md#点击验收)。当前[回执](../../.agents/skills/mobileuse/SKILL.md#判断输入结果)报告发送状态和可取得的界面变化。按手势关联接收事件的方案见[观测调研](../research/ui-input.md#观察能确认的内容)与 [#53](https://github.com/MimicHunterZ/MobileUse/issues/53)。

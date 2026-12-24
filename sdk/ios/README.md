@@ -50,11 +50,11 @@ node "$cli" find "<页面上的文字>" --lock "$lock" -a "$app"
 node "$cli" unlock --lock "$lock"
 ```
 
-`apps` 应列出目标的 Bundle ID、PID 以及 `ui`、`runtime` 模块。`tree` 输出页面树、`snapshotId` 和完整 JSON 的 `snapshotPath`。`find` 和 `tree @ref` 都查询当前界面。同一控件跨查询复用编号。更多示例见 [tree 命令](../../docs/commands/tree.md)与 [eval 命令](../../docs/commands/eval.md)。
+`apps` 应列出目标的 Bundle ID、PID 以及 `ui`、`runtime` 模块。`tree` 输出页面树、`snapshotId` 和完整 JSON 的 `snapshotPath`。`find` 和 `tree @ref` 都查询当前界面。同一控件跨查询复用编号。更多示例见 [tree 命令](../../.agents/skills/mobileuse/references/tree.md)与 [eval 命令](../../.agents/skills/mobileuse/references/eval.md)。
 
 ## 源码定位
 
-在 Debug 模拟器构建中按需启用下面的来源。重新安装并启动 App，执行 `muse tree`，再持有效设备锁对同一应用执行 `muse locate @12`。编号取自当前树，字段含义见[命令契约](../../docs/commands/locate.md#ios-模拟器)。
+在 Debug 模拟器构建中按需启用下面的来源。重新安装并启动 App，执行 `muse tree`，再持有效设备锁对同一应用执行 `muse locate @12`。编号取自当前树，字段含义见[命令契约](../../docs/architecture/runtime.md#ios-模拟器)。
 
 ### UIKit 代码创建
 
