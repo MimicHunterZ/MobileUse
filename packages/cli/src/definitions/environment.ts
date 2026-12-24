@@ -10,7 +10,7 @@ import type {
   LockReleaseResult,
   LockView,
 } from "@mimichunterz/mobileuse-protocol";
-import { commonOptions, deviceOption, lockOption, timeoutOption } from "./options.ts";
+import { commonOptions, deviceOption, lockOption, prettyOption, timeoutOption } from "./options.ts";
 import type { CommandSpec } from "./types.ts";
 
 const noOperands = [{ args: [], options: [] }] as const;
@@ -150,6 +150,27 @@ export const environmentCommands = {
         deviceId: "解除锁定的设备",
         lockId: "实际释放的设备锁",
       } satisfies Record<keyof LockReleaseResult, string>,
+    },
+  },
+  "skill install": {
+    summary: "安装或更新当前 CLI 随附的 mobileuse Skill。",
+    options: [
+      prettyOption,
+      {
+        name: "dir",
+        kind: "value",
+        value: { syntax: "path", description: "Skill 父目录" },
+        runtimeDefault: "~/.agents/skills",
+        description: "在指定目录下安装 mobileuse",
+      },
+    ],
+    usages: noOperands,
+    conditions: ["仅写入开发机，无需设备、守护进程或网络。"],
+    constraints: ["已有目录仅在全部文件均为完整的 MobileUse 生成文件时才可更新。"],
+    output: {
+      format: "dynamic",
+      result: "skill install",
+      description: "成功时 `data.path` 为安装目录的绝对路径，`data.version` 为随包 Skill 版本。",
     },
   },
   "daemon status": {

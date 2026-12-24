@@ -1,9 +1,16 @@
 # `muse` 命令导航
 
-[MobileUse 命令手册](../.agents/skills/mobileuse/SKILL.md)包含操作流程和[命令索引](../.agents/skills/mobileuse/SKILL.md#命令索引)。在业务项目中使用时，安装 `muse` 并将 [.agents/skills/mobileuse/](../.agents/skills/mobileuse/) 整个目录复制到 Agent 的 Skills 目录。手册可独立使用，保留 `SKILL.md` 与 `references/` 的相对位置。
+[MobileUse 命令手册](../.agents/skills/mobileuse/SKILL.md)包含操作流程和[命令索引](../.agents/skills/mobileuse/SKILL.md#命令索引)。安装或升级 `@mimichunterz/mobileuse` 后执行 `muse skill install`，将同版本的手册写入 `~/.agents/skills/mobileuse`。项目级安装可用 `muse skill install --dir .agents/skills`。
+
+也可从 GitHub 单独安装手册，例如在项目中为 Codex 执行以下命令。仓库默认分支可能领先于已安装的 CLI，请核对 `SKILL.md` 中的版本与 `muse --version` 的 `data.cli`。
+
+```bash
+npx skills add https://github.com/MimicHunterZ/MobileUse --skill mobileuse --agent codex
+```
 
 | 任务 | 参考页 |
 |---|---|
+| 安装或更新手册 | [skill install](../.agents/skills/mobileuse/references/skill-install.md) |
 | 选择设备和应用 | [devices](../.agents/skills/mobileuse/references/devices.md)、[apps](../.agents/skills/mobileuse/references/apps.md)、[全局参数与环境变量](../.agents/skills/mobileuse/SKILL.md#全局参数与环境变量) |
 | 管理设备锁 | [lock](../.agents/skills/mobileuse/references/lock.md)、[locks](../.agents/skills/mobileuse/references/locks.md)、[unlock](../.agents/skills/mobileuse/references/unlock.md) |
 | 查看界面与搜索控件 | [tree](../.agents/skills/mobileuse/references/tree.md)、[find](../.agents/skills/mobileuse/references/find.md) |

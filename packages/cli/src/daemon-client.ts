@@ -31,8 +31,7 @@ function connectUnixSocket(socketPath: string): Promise<Socket> {
 }
 
 function resolveDaemonBinPath(): string {
-  const url = import.meta.resolve("@mimichunterz/mobileuse-mused/daemon-bin");
-  return fileURLToPath(url);
+  return fileURLToPath(new URL("../dist/daemon-bin.mjs", import.meta.url));
 }
 
 export interface DaemonClient {

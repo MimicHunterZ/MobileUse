@@ -2,6 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "noEmit": true,
+    "declarationMap": false,
     "allowImportingTsExtensions": true
   },
   "include": ["src/**/*.ts", "tsdown.config.ts"]

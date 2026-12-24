@@ -1,6 +1,8 @@
 {
   "name": "@mimichunterz/mobileuse",
   "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
   "type": "module",
   "bin": {
     "muse": "./dist/bin.mjs"
@@ -16,6 +18,7 @@
   ],
   "scripts": {
     "build": "tsdown",
+    "pack:local": "node ../../scripts/npm-pack.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

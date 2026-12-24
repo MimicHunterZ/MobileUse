@@ -20,7 +20,7 @@ interface ParsedFlags {
 }
 
 export interface ParsedArgs {
-  readonly path: Path | "daemon" | undefined;
+  readonly path: Path | "daemon" | "skill" | undefined;
   readonly positionals: readonly string[];
   readonly flags: ParsedFlags;
 }
@@ -92,7 +92,8 @@ function commandPath(positionals: readonly string[]) {
   for (const [path, shape] of shapes) {
     if (shape.words.every((word, index) => positionals[index] === word)) return path;
   }
-  if (positionals.length === 1 && positionals[0] === "daemon") return "daemon";
+  if (positionals.length === 1 && (positionals[0] === "daemon" || positionals[0] === "skill"))
+    return positionals[0];
   return undefined;
 }
 
@@ -157,7 +158,7 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     }
     throw new ParseArgvError(`Unknown command: ${command}`, command);
   }
-  const shape = path && path !== "daemon" ? shapes.get(path) : undefined;
+  const shape = path && path !== "daemon" && path !== "skill" ? shapes.get(path) : undefined;
   const allowed = [...queryOptions, ...(shape?.options ?? [prettyOption])];
   for (const name of explicit) {
     if (!allowed.some((option) => option.name === name))
@@ -206,7 +207,7 @@ export function commandArgs(
   env: Record<string, string | undefined>,
 ): CommandArgs {
   const { path, flags } = args;
-  const shape = path && path !== "daemon" ? shapes.get(path) : undefined;
+  const shape = path && path !== "daemon" && path !== "skill" ? shapes.get(path) : undefined;
   if (!shape) throw new RpcProtocolError("INVALID_ARGS", "Expected a command path");
   const usage = matchUsage(shape, args.positionals.slice(shape.words.length));
   if (!usage) throw new RpcProtocolError("INVALID_ARGS", `Invalid arguments for ${path}`);
@@ -235,8 +236,10 @@ export function commandArgs(
       parseDurationMs(raw, option.name);
     values[option.name] = value;
   }
-  if (typeof values.timeout !== "string") throw new Error("Missing timeout option");
-  const timeoutMs = parseDurationMs(values.timeout, timeoutOption.name);
+  const timeoutMs = parseDurationMs(
+    typeof values.timeout === "string" ? values.timeout : timeoutOption.default,
+    timeoutOption.name,
+  );
   if (timeoutMs > MAX_RPC_TIMEOUT_MS)
     throw new RpcProtocolError("INVALID_ARGS", `--timeout must not exceed ${MAX_RPC_TIMEOUT_MS}ms`);
   return { path, operands, values, booleans: flags.booleans, timeoutMs } as CommandArgs;

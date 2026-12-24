@@ -16,7 +16,10 @@ import {
 import { parseTree, tree } from "./commands/tree.ts";
 import { connectOrStartDaemon, type DaemonClient } from "./daemon-client.ts";
 
-export type RemotePath = Exclude<CommandArgs["path"], "daemon status" | "daemon stop" | "run">;
+export type RemotePath = Exclude<
+  CommandArgs["path"],
+  "daemon status" | "daemon stop" | "skill install" | "run"
+>;
 export type ConnectionOptions = NonNullable<Parameters<typeof connectOrStartDaemon>[0]>;
 
 export function toProtocolError(err: unknown): RpcProtocolError {

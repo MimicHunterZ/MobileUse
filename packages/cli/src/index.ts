@@ -11,6 +11,7 @@ import { commands } from "./definitions/runtime.ts";
 import { beforeSendFailure, CommandSession, toProtocolError } from "./execute.ts";
 import { renderUsages } from "./help.ts";
 import { type CliRunResult, jsonFailure, jsonSuccess, scriptSuccess } from "./output.ts";
+import { installSkill } from "./skill.ts";
 import { CLI_VERSION } from "./version.ts";
 
 export type { CliRunResult } from "./output.ts";
@@ -51,11 +52,12 @@ export async function runCli(
       return jsonSuccess("help", { commands: helpCommands }, startedAt, pretty);
     }
 
-    if (parsed.path === "daemon")
-      throw new RpcProtocolError("INVALID_ARGS", "Expected a daemon subcommand");
+    if (parsed.path === "daemon" || parsed.path === "skill")
+      throw new RpcProtocolError("INVALID_ARGS", `Expected a ${parsed.path} subcommand`);
 
     const args = commandArgs(parsed, env);
     const success = (data: JsonValue) => jsonSuccess(args.path, data, startedAt, pretty);
+    if (args.path === "skill install") return success(installSkill(args.values.dir));
     if (args.path === "daemon status" || args.path === "daemon stop") {
       const request = parseDaemon(args.path);
       const client = await connectExistingDaemon(options.paths);

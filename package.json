@@ -1,6 +1,8 @@
 {
   "name": "mobileuse-workspace",
+  "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=24.0.0",
@@ -8,6 +10,8 @@
   },
   "packageManager": "pnpm@12.11.2",
   "scripts": {
+    "version:sync": "node scripts/version.ts --sync && node --run skills:generate",
+    "version:check": "node scripts/version.ts --check",
     "skills:generate": "node scripts/skills/generate.ts",
     "skills:check": "node scripts/skills/generate.ts --check",
     "codegen": "pnpm --filter @mimichunterz/mobileuse-protocol-source run codegen && pnpm run skills:generate",
@@ -17,7 +21,7 @@
     "test": "vitest run && node --test e2e/android-performance.test.mjs",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "check": "pnpm run lint && pnpm run codegen:check && pnpm run check:layers && pnpm run check:capabilities && pnpm run build && pnpm run typecheck && pnpm run test",
+    "check": "pnpm run version:check && pnpm run lint && pnpm run codegen:check && pnpm run check:layers && pnpm run check:capabilities && pnpm run build && pnpm run typecheck && pnpm run test",
     "check:layers": "node scripts/check-layers.ts",
     "check:capabilities": "node scripts/check-capabilities.ts",
     "e2e": "sh e2e/launch.sh test",

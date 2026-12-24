@@ -31,7 +31,7 @@ export interface CommandSpec {
   usages: readonly [Usage, ...Usage[]];
   conditions: readonly string[];
   output:
-    | { format: "dynamic"; result: "run"; description: string }
+    | { format: "dynamic"; result: "run" | "skill install"; description: string }
     | {
         format: "tree";
         result: "tree";
