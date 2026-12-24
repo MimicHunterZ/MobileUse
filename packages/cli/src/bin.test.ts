@@ -1071,6 +1071,19 @@ it("does not consume short aliases with equals as values before help or executio
   expect(requests.at(-1)?.params).toEqual({ note: "-d=A", device: "C" });
 });
 
+it("reports the unknown daemon subcommand and lists the available alternatives", async () => {
+  const result = await runCli(["daemon", "restart"], { env: {} });
+  expect(result.exitCode).toBe(2);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    ok: false,
+    command: "daemon restart",
+    error: {
+      code: "INVALID_ARGS",
+      message: 'Unknown daemon subcommand "restart": expected status or stop',
+    },
+  });
+});
+
 it("requires separate command words before dispatching a daemon request", async () => {
   const { paths, requests } = await listen((_, req) =>
     req.method === DaemonMethod.CLI_HELLO ? hello : { stopping: true },

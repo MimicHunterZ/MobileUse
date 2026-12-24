@@ -143,8 +143,20 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
 
   const path = commandPath(positionals);
   if (repeated) throw new ParseArgvError(`Repeated option: ${repeated}`, path);
-  if (!path && positionals[0] !== undefined)
-    throw new ParseArgvError(`Unknown command: ${positionals[0]}`, positionals[0]);
+  if (!path && positionals[0] !== undefined) {
+    const command = positionals[0];
+    const subcommand = positionals[1];
+    const choices = [...shapes.values()]
+      .filter(({ words }) => words[0] === command && words.length === 2)
+      .map(({ words }) => words[1]);
+    if (subcommand !== undefined && choices.length > 0) {
+      throw new ParseArgvError(
+        `Unknown ${command} subcommand "${subcommand}": expected ${choices.join(" or ")}`,
+        subcommand ? `${command} ${subcommand}` : command,
+      );
+    }
+    throw new ParseArgvError(`Unknown command: ${command}`, command);
+  }
   const shape = path && path !== "daemon" ? shapes.get(path) : undefined;
   const allowed = [...queryOptions, ...(shape?.options ?? [prettyOption])];
   for (const name of explicit) {
