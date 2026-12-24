@@ -20,7 +20,6 @@ import {
   InputRequest,
   inputNotSentFailure,
   inputText,
-  inputUsage,
   isInputAction,
   parseInput,
 } from "./commands/input.ts";
@@ -48,10 +47,7 @@ export interface CliRunOptions {
   daemonBinPath?: string;
 }
 
-const helpCommands = [
-  ...inputUsage.map((usage) => `${usage} [--format text|json]`),
-  ...Object.entries(commands).flatMap(([path, spec]) => renderUsages(path, spec)),
-];
+const helpCommands = Object.entries(commands).flatMap(([path, spec]) => renderUsages(path, spec));
 
 type RemoteCommand =
   | { kind: "eval"; commandName: "eval"; params: EvalParams }

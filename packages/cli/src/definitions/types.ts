@@ -1,3 +1,5 @@
+import type { InputParams } from "@mimichunterz/mobileuse-protocol";
+
 export interface ValueType {
   syntax: string;
   unit?: "ms";
@@ -18,6 +20,7 @@ export type Option = {
 );
 
 export interface Usage {
+  note?: string;
   args: readonly (ValueType & { optional?: boolean; alternative?: Option })[];
   options: readonly Option[];
 }
@@ -51,7 +54,7 @@ export interface CommandSpec {
       }
     | {
         format: "input";
-        result: "tap" | "swipe" | "drag";
+        result: InputParams["action"];
         fields: Readonly<Record<string, readonly [string, string]>>;
       };
   constraints: readonly string[];

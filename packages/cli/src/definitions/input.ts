@@ -1,4 +1,4 @@
-import type { InputResult } from "@mimichunterz/mobileuse-protocol";
+import type { DeviceKey, InputResult } from "@mimichunterz/mobileuse-protocol";
 import type { Option } from "./types.ts";
 
 type MillisecondRange = { minimum?: number; maximum?: number };
@@ -7,6 +7,7 @@ export type InputProtocol = Pick<
   typeof import("@mimichunterz/mobileuse-protocol"),
   "DEFAULT_INPUT_FORMAT" | "InputFormats" | "GestureDirections"
 > & {
+  DeviceKeySchema: { anyOf: readonly { const: DeviceKey }[] };
   GestureDurationSchema: MillisecondRange;
   GestureDelaySchema: MillisecondRange;
 };
@@ -34,6 +35,15 @@ export function millisecondsOption<const Name extends string>(
       },
     },
   } as const satisfies Option;
+}
+
+export function deviceKey(protocol: InputProtocol) {
+  const keys = protocol.DeviceKeySchema.anyOf.map((item) => item.const);
+  return {
+    syntax: `<${keys.join("|")}>`,
+    description: "单个大写键名",
+    parse: (raw: string) => keys.find((key) => key === raw),
+  };
 }
 
 export function inputFormatOption(protocol: InputProtocol) {
@@ -69,5 +79,13 @@ export const pressFields = {
   target: ["按引用操作时", "目标控件的节点引用"],
 } as const satisfies Record<
   Exclude<keyof Extract<InputResult, { target: string }>, "end">,
+  readonly [string, string]
+>;
+
+export const keyFields = {
+  ...inputFields,
+  key: ["必有", "已发送的按键"],
+} as const satisfies Record<
+  keyof Extract<InputResult, { key: DeviceKey }>,
   readonly [string, string]
 >;

@@ -271,6 +271,9 @@ it("rejects invalid or inapplicable press durations before connecting", async ()
   for (const args of [
     ["tap", "@1", "--duration", "800"],
     ["longpress", "@1", "--duration"],
+    ["longpress", "@1", "--interval", "100"],
+    ["longpress", "@1", "--timeout", "5000"],
+    ["doubletap", "@1", "--timeout", "5000"],
     ["longpress", "@1", "--duration=800", "--duration", "600"],
     ...[
       "",
@@ -367,6 +370,11 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
     args: ["longpress", "@42"],
     params: { action: "longpress", target: { ref: 42 }, durationMs: 1000 },
     receipt: { target: "@42" },
+  },
+  {
+    args: ["longpress", "12,34", "--duration", "800", "--timeout", "5s"],
+    params: { action: "longpress", target: { x: 12, y: 34 }, durationMs: 800 },
+    receipt: {},
   },
   ...["swipe", "drag"].flatMap((action) => {
     const point = { x: 100, y: 50 };

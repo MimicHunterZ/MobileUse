@@ -14,7 +14,7 @@
 | 独占设备 | [lock](../.agents/skills/mobileuse/references/lock.md)、[unlock](../.agents/skills/mobileuse/references/unlock.md) | 申请或释放设备锁 |
 | 读取当前界面 | [tree](../.agents/skills/mobileuse/references/tree.md)、[find](../.agents/skills/mobileuse/references/find.md) | 持锁并选定前台应用。每次查询都重新采集 |
 | 定位或调试 | [locate](../.agents/skills/mobileuse/references/locate.md)、[eval](../.agents/skills/mobileuse/references/eval.md) | 持锁并选定应用。定位要求前台，求值的前台和线程要求见[对象与线程](../.agents/skills/mobileuse/references/eval.md#对象与线程) |
-| 发送输入 | [tap](../.agents/skills/mobileuse/references/tap.md)、[doubletap](commands/doubletap.md)、[longpress](commands/longpress.md)、[swipe](../.agents/skills/mobileuse/references/swipe.md)、[drag](../.agents/skills/mobileuse/references/drag.md)、[key](commands/key.md) | 必须持锁。使用引用或限定应用时检查目标进程和前台状态 |
+| 发送输入 | [tap](../.agents/skills/mobileuse/references/tap.md)、[doubletap](../.agents/skills/mobileuse/references/doubletap.md)、[longpress](../.agents/skills/mobileuse/references/longpress.md)、[swipe](../.agents/skills/mobileuse/references/swipe.md)、[drag](../.agents/skills/mobileuse/references/drag.md)、[key](../.agents/skills/mobileuse/references/key.md) | 必须持锁。使用引用或限定应用时检查目标进程和前台状态 |
 | 管理守护进程 | [daemon status](../.agents/skills/mobileuse/references/daemon-status.md)、[daemon stop](../.agents/skills/mobileuse/references/daemon-stop.md) | 仅连接已有进程 |
 
 ## 2. 全局参数与环境变量

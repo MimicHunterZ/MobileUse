@@ -6,7 +6,7 @@ export function optionUsage(option: Option) {
 }
 
 export function renderUsages(path: string, spec: CommandSpec): string[] {
-  return spec.usages.map(({ args, options }) => {
+  return spec.usages.map(({ args, options, note }) => {
     const local = [...options, ...spec.options].filter(
       (option) =>
         !args.some((arg) => arg.alternative === option) &&
@@ -23,6 +23,7 @@ export function renderUsages(path: string, spec: CommandSpec): string[] {
         if (arg.alternative) return `<${arg.syntax}|${optionUsage(arg.alternative)}>`;
         return arg.optional ? `[${arg.syntax}]` : arg.syntax;
       }),
+      ...(note ? [`(${note})`] : []),
       ...local.map((option) => `[${optionUsage(option)}]`),
       ...(times.length ? [`(default${times.length === 1 ? "" : "s"} ${times.join(", ")} ms)`] : []),
     ].join(" ");

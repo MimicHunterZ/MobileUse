@@ -1,6 +1,5 @@
 import { createCommands } from "../../packages/cli/src/definitions/commands.ts";
 import { failureEnvelope, successEnvelope } from "../../packages/cli/src/definitions/envelope.ts";
-import { legacy } from "../../packages/cli/src/definitions/legacy.ts";
 import { globalOptions, queryOptions } from "../../packages/cli/src/definitions/options.ts";
 import {
   type CommandSpec,
@@ -48,10 +47,10 @@ function optionDefault(option: Option) {
 }
 
 function globals() {
-  const owners = [
-    ...Object.entries(legacy).map(([path, spec]) => ({ path, options: spec.options })),
-    ...Object.entries(commands).map(([path, spec]) => ({ path, options: commandOptions(spec) })),
-  ];
+  const owners = Object.entries(commands).map(([path, spec]) => ({
+    path,
+    options: commandOptions(spec),
+  }));
   return table(
     ["参数", "环境变量", "默认值", "适用命令", "说明"],
     globalOptions.map((option) => {

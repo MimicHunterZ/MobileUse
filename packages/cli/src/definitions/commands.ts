@@ -2,7 +2,15 @@ import type { FindMatch, FindResult, LocateResult } from "@mimichunterz/mobileus
 import { environmentCommands } from "./environment.ts";
 import { type EvalProtocol, evalCommand } from "./eval.ts";
 import { gestureCommands } from "./gestures.ts";
-import { type InputProtocol, inputConditions, inputFormatOption, pressFields } from "./input.ts";
+import {
+  deviceKey,
+  type InputProtocol,
+  inputConditions,
+  inputFormatOption,
+  keyFields,
+  millisecondsOption,
+  pressFields,
+} from "./input.ts";
 import { targetOptions } from "./options.ts";
 import { inputTarget, nodeRef } from "./targets.ts";
 import { captureConditions, type TreeProtocol, treeCommand } from "./tree.ts";
@@ -87,6 +95,11 @@ const queryCommands = {
 
 export function createCommands(protocol: InputProtocol & TreeProtocol & EvalProtocol) {
   const inputOptions = [...targetOptions, inputFormatOption(protocol)] as const;
+  const press = {
+    usages: [{ args: [inputTarget], options: [] }],
+    conditions: inputConditions,
+    constraints: ["只接受一个目标。按引用操作时须使用控件引用，页面引用不可用。"],
+  } as const;
   return {
     ...environmentCommands,
     tree: treeCommand(protocol),
@@ -96,10 +109,55 @@ export function createCommands(protocol: InputProtocol & TreeProtocol & EvalProt
     tap: {
       summary: "按控件引用或全屏坐标点击一次。",
       options: inputOptions,
-      usages: [{ args: [inputTarget], options: [] }],
-      conditions: inputConditions,
-      constraints: ["只接受一个目标。按引用点击时须使用控件引用，页面引用不可点击。"],
+      ...press,
       output: { format: "input", result: "tap", fields: pressFields },
     },
-  } as const satisfies Record<string, CommandSpec>;
+    doubletap: {
+      summary: "在同一位置连续点击两次。",
+      ...press,
+      options: [
+        millisecondsOption(
+          "interval",
+          protocol.GestureDurationSchema,
+          100,
+          "第一次抬起到第二次按下的目标间隔",
+        ),
+        ...inputOptions,
+      ],
+      output: { format: "input", result: "doubletap", fields: pressFields },
+    },
+    longpress: {
+      summary: "按住控件或全屏坐标，在原处抬起。",
+      ...press,
+      options: [
+        millisecondsOption(
+          "duration",
+          protocol.GestureDurationSchema,
+          1000,
+          "从按下开始的按压时长",
+        ),
+        ...inputOptions,
+      ],
+      output: { format: "input", result: "longpress", fields: pressFields },
+    },
+    key: {
+      summary: "向设备发送一次按键，系统按当前焦点分发。",
+      options: inputOptions,
+      usages: [
+        {
+          args: [deviceKey(protocol)],
+          note: "BACK Android only, DELETE is backspace; iOS simulator requires Indigo",
+          options: [],
+        },
+      ],
+      conditions: [
+        "必须持有设备锁。通过 --app 或 MUSE_APP 限定应用时，需唯一匹配已连接的前台应用。Android 还会检查焦点窗口归属。",
+        "未限定应用时直接操作设备，无需 SDK，只返回设备回执。",
+      ],
+      constraints: ["只接受一个键名，不接受节点引用、坐标或手势参数。"],
+      output: { format: "input", result: "key", fields: keyFields },
+    },
+  } as const satisfies {
+    [Path in CommandSpec["output"]["result"]]: CommandSpec & { output: { result: Path } };
+  };
 }

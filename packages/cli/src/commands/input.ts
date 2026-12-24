@@ -1,8 +1,5 @@
 import {
-  checkSchema,
   DaemonMethod,
-  DeviceKeySchema,
-  GestureDurationSchema,
   type InputErrorData,
   type InputParams,
   type InputResult,
@@ -13,43 +10,27 @@ import { type CommandArgs, type ParsedArgs, type ParsedFlags, parseValue } from 
 import { type CallDaemon, receiptTimeoutMs } from "../call-daemon.ts";
 
 import { distanceOption } from "../definitions/gestures.ts";
-import { commands, direction, inputFormat } from "../definitions/runtime.ts";
+import { commands, direction, inputFormat, key } from "../definitions/runtime.ts";
 import { coordinate, inputTarget } from "../definitions/targets.ts";
 
-function parseTarget(raw: string) {
-  return parseValue(inputTarget, raw);
-}
-
-const keyUsage =
-  "key <HOME|BACK|ENTER|DELETE> (BACK Android only, DELETE is backspace; iOS simulator requires Indigo)";
-
-export const inputUsage = [
-  keyUsage,
-  "doubletap <@ref|x,y> [--interval N] (screen px, positive integer ms, default 100)",
-  "longpress <@ref|x,y> [--duration N] (screen px, positive integer ms, default 1000)",
-];
-
 const inputParsers = {
-  key: ({ positionals }: ParsedArgs) => {
-    const key = positionals[1];
-    if (positionals.length !== 2 || !checkSchema(DeviceKeySchema, key)) {
-      throw new RpcProtocolError("INVALID_ARGS", `Expected ${keyUsage}`);
-    }
-    return { action: "key", key };
-  },
+  key: ({ positionals }: ParsedArgs) => ({
+    action: "key",
+    key: parseValue(key, positionals[1]),
+  }),
   tap: ({ positionals }: ParsedArgs) => ({
     action: "tap",
-    target: parseValue(commands.tap.usages[0].args[0], positionals[1]),
+    target: parseValue(inputTarget, positionals[1]),
   }),
   doubletap: ({ positionals, flags }: ParsedArgs) => ({
     action: "doubletap",
-    target: pressTarget("doubletap", positionals),
-    intervalMs: milliseconds(flags, "interval", "100"),
+    target: parseValue(inputTarget, positionals[1]),
+    intervalMs: gestureTime(commands.doubletap, flags, "interval"),
   }),
   longpress: ({ positionals, flags }: ParsedArgs) => ({
     action: "longpress",
-    target: pressTarget("longpress", positionals),
-    durationMs: milliseconds(flags, "duration", "1000"),
+    target: parseValue(inputTarget, positionals[1]),
+    durationMs: gestureTime(commands.longpress, flags, "duration"),
   }),
   swipe: ({ positionals, flags }: ParsedArgs) => swipeArgs(positionals, flags),
   drag: ({ positionals, flags }: ParsedArgs) => {
@@ -85,7 +66,7 @@ export function parseInput(
   startedAt: number,
 ): InputParams {
   const { flags, lock, device, app, timeoutMs } = args;
-  const format = parseValue(inputFormat.value, flags.values.format ?? inputFormat.default);
+  const format = parseValue(inputFormat.value, flags.values.format);
   return {
     ...inputParsers[action](args),
     format,
@@ -136,34 +117,10 @@ export class InputRequest {
   }
 }
 
-function pressTarget(action: string, positionals: readonly string[]) {
-  const raw = positionals[1];
-  if (positionals.length !== 2 || raw === undefined) {
-    throw new RpcProtocolError(
-      "INVALID_ARGS",
-      `Expected exactly one ${action} target: @ref or x,y`,
-    );
-  }
-  return parseTarget(raw);
-}
-
-function milliseconds(flags: ParsedFlags, flag: "duration" | "interval", fallback: string) {
-  const raw = flags.values[flag] ?? fallback;
-  const durationMs = Number(raw);
-  const schema = GestureDurationSchema;
-  if (!/^\d+$/.test(raw) || !checkSchema(schema, durationMs)) {
-    throw new RpcProtocolError(
-      "INVALID_ARGS",
-      `Expected --${flag} in integer milliseconds (${schema.minimum}–${schema.maximum})`,
-    );
-  }
-  return durationMs;
-}
-
 function gestureTime(
-  command: typeof commands.drag | typeof commands.swipe,
+  command: (typeof commands)["drag" | "swipe" | "doubletap" | "longpress"],
   flags: ParsedFlags,
-  name: "duration" | "hold" | "pause",
+  name: "duration" | "hold" | "pause" | "interval",
 ) {
   for (const option of command.options) {
     if (option.name === name) return parseValue(option.value, flags.values[name]);

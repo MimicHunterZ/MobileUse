@@ -689,6 +689,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
 it("documents the four device keys and rejects invalid arguments before dispatch", async () => {
   const help = await runCli(["key", "--help"], { env: {} });
+  expect(help.exitCode).toBe(0);
   const commands: string[] = JSON.parse(help.stdout).data.commands;
   expect(commands.filter((line) => line.startsWith("key "))).toEqual([
     "key <HOME|BACK|ENTER|DELETE> (BACK Android only, DELETE is backspace; iOS simulator requires Indigo) [--format text|json]",
@@ -701,6 +702,8 @@ it("documents the four device keys and rejects invalid arguments before dispatch
     ["HOME", "1,2"],
     ["BACK", "HOME"],
     ["DELETE", "--duration", "1"],
+    ["DELETE", "--interval", "1"],
+    ["ENTER", "--app", "demo", "-a", "other"],
     ["HOME", "--id", "a"],
   ]) {
     const result = await runCli(["key", ...args], { env: {} });

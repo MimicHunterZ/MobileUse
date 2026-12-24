@@ -277,7 +277,7 @@ Android 宿主横向放大两倍时，局部物理区间 [40.1,40.9) 过早取�
 
 ## 长按时序与中断
 
-2026-12-17，按 [#50](https://github.com/MimicHunterZ/MobileUse/issues/50) 从 [CLI](../commands/longpress.md) 进入。Flutter 3.47.6 [双端示例](../../e2e/flutter/input.e2e.ts)用指针事件时间戳计算按下至抬起的间隔，独立记录同一点的点击与长按回调。下表取一次完整验收的样本，单位为毫秒。普通点击只触发点击，800 毫秒和默认时长均只触发一次长按。
+2026-12-17，按 [#50](https://github.com/MimicHunterZ/MobileUse/issues/50) 从 [CLI](../../.agents/skills/mobileuse/references/longpress.md) 进入。Flutter 3.47.6 [双端示例](../../e2e/flutter/input.e2e.ts)用指针事件时间戳计算按下至抬起的间隔，独立记录同一点的点击与长按回调。下表取一次完整验收的样本，单位为毫秒。普通点击只触发点击，800 毫秒和默认时长均只触发一次长按。
 
 | 环境 | 引用长按 800 | 坐标长按默认时长 | 记录按下后等待 160 再终止 CLI | 按住 3000，命令超时 1500 |
 |---|---:|---:|---|---|
@@ -332,7 +332,7 @@ Android 宿主横向放大两倍时，局部物理区间 [40.1,40.9) 过早取�
 
 ## 设备按键与快照隔离
 
-> 现行[按键命令](../commands/key.md)在指定的应用支持采集时返回操作后的界面。应用退到后台时，[在线查询](../../.agents/skills/mobileuse/references/tree.md#引用与恢复)返回 `APP_NOT_FOREGROUND`。应用恢复前台后，同一连接可继续查询存活控件。见 [iOS 会话验收](ios-validation.md#设备隔离生命周期与-uikit-验收)。
+> 现行[按键命令](../../.agents/skills/mobileuse/references/key.md)在指定的应用支持采集时返回操作后的界面。应用退到后台时，[在线查询](../../.agents/skills/mobileuse/references/tree.md#引用与恢复)返回 `APP_NOT_FOREGROUND`。应用恢复前台后，同一连接可继续查询存活控件。见 [iOS 会话验收](ios-validation.md#设备隔离生命周期与-uikit-验收)。
 
 以下为 2026-12-18 的历史结果，按键由 CLI 发送，用前台窗口、重新采集的文本和提交回调核对。当时 `find` 和 `tree @ref` 可读取已有快照。
 

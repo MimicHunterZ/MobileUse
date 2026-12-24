@@ -83,6 +83,25 @@ pnpm e2e ios --suite package --device "$IOS16_UDID" --second-device "$IOS26_UDID
 pnpm e2e android --device emulator-5554
 ```
 
+## 双击、长按与按键验收
+
+[Flutter 双端用例](flutter/input.e2e.ts)通过应用回调区分双击和两次单击。长按用例对照同一控件的按下、抬起时间和互斥回调，另用相邻按钮验证中断后的队列顺序和引用复用。四个环境的实测时长见[长按时序与中断](../docs/research/ui-input.md#长按时序与中断)。
+
+```bash
+pnpm e2e flutter --platform android --device emulator-5554 --suite input --test doubletap
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test doubletap
+pnpm e2e flutter --platform android --device emulator-5554 --suite input --test longpress
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test longpress
+```
+
+[Android 按键用例](android/input.e2e.ts)用预置文本、提交回调、弹窗和前台窗口验证四个键。
+
+```bash
+pnpm e2e android --device emulator-5554 --suite input
+```
+
+[iOS 按键用例](ios/multi.e2e.ts)向两台模拟器并发发送不同的按键，验证焦点、文本、回调、锁过期、设备隔离及 HOME 后的会话生命周期。运行方式见[专项验收](#专项验收)的 `multi` 套件。
+
 ## 滑动与拖动验收
 
 滑动用例通过应用的子项取消记录、手势回调和滚动位移核对实际效果。iOS 的 `multi` 套件还验证旋转前的旧引用、横屏斜线终点和重启恢复，会重启两台测试模拟器。
