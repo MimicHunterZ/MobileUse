@@ -16,7 +16,7 @@
 | 独占设备 | `lock [--ttl 10m] [--note <text>]`、`unlock` | 保存 `data.lockId`。普通解锁传入原锁，`unlock --force` 按设备强制解锁，会中断持有者的操作 |
 | 读取当前界面 | [tree](commands/tree.md)、[find](../.agents/skills/mobileuse/references/find.md) | 持锁并选定前台应用。每次查询都重新采集 |
 | 定位或调试 | [locate](commands/locate.md)、[eval](commands/eval.md) | 持锁并选定应用。定位要求前台，求值的前台和线程要求见[对象与线程](commands/eval.md#对象与线程) |
-| 发送输入 | [tap](commands/tap.md)、[doubletap](commands/doubletap.md)、[longpress](commands/longpress.md)、[swipe](commands/swipe.md)、[drag](commands/drag.md)、[key](commands/key.md) | 必须持锁。使用引用或限定应用时检查目标进程和前台状态 |
+| 发送输入 | [tap](../.agents/skills/mobileuse/references/tap.md)、[doubletap](commands/doubletap.md)、[longpress](commands/longpress.md)、[swipe](commands/swipe.md)、[drag](commands/drag.md)、[key](commands/key.md) | 必须持锁。使用引用或限定应用时检查目标进程和前台状态 |
 | 管理守护进程 | `daemon status`、`daemon stop` | 未运行时状态为 `running: false`，后续设备命令按需启动 |
 
 ## 2. 全局参数与环境变量
@@ -47,24 +47,11 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 
 ## 4. 查询与输入
 
-### 输入结果
-
-默认文本显示发送结果，已绑定应用且支持采集时还会报告界面变化。脚本使用 `--format json` 读取[输入回执和界面差异](commands/input-result.md)。`sent` 后观察失败时先核对界面，避免重发。
-
-### 输入失败回执
-
-`tap`、`doubletap`、`longpress`、`swipe`、`drag` 和 `key` 失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../GLOSSARY.md#ui-操作)。输入请求写入连接后，设备仍可能尚未收到输入。
-
-| 失败时机 | 错误码 | 回执 |
-|---|---|---|
-| 写入输入请求前，包括参数、握手或编码失败 | 保留原错误码 | `delivery=not_sent` |
-| 写入后在本地超时或断连 | `TIMEOUT` 或 `DISCONNECTED` | `delivery=unknown`、`release=unknown` |
-| 收到 `mused` 的有效输入错误回执 | 保留远端错误码 | 原样保留回执及附加信息 |
-| 输入错误响应缺少回执、回执字段冲突或成功响应与请求不匹配 | `PROTOCOL_MISMATCH` | `delivery=unknown`、`release=unknown` |
+[点击目标与示例](../.agents/skills/mobileuse/references/tap.md)和[输入结果](../.agents/skills/mobileuse/SKILL.md#判断输入结果)见命令手册。开发验证见[实时定位](architecture/ui-input.md#实时定位)、[输入失败回执](architecture/ui-input.md#输入失败回执)和[点击验收](../e2e/README.md#点击验收)。
 
 ## 5. 输出与退出码
 
-`tree` 和 [UI 输入命令](commands/input-result.md)成功时默认输出紧凑文本，指定 `--format json` 可读取 JSON 信封。其他命令成功及所有命令失败均返回 `{ok, command, data|error, meta}` JSON 信封。`muse tree --format yaml` 返回裸 YAML（示例与差异见 [tree 命令契约](commands/tree.md#4-输出格式)）。
+`tree` 和 [UI 输入命令](../.agents/skills/mobileuse/SKILL.md#判断输入结果)成功时默认输出紧凑文本，指定 `--format json` 可读取 JSON 信封。其他命令成功及所有命令失败均返回 `{ok, command, data|error, meta}` JSON 信封。`muse tree --format yaml` 返回裸 YAML（示例与差异见 [tree 命令契约](commands/tree.md#4-输出格式)）。
 
 [JSON 信封与退出码](../.agents/skills/mobileuse/SKILL.md#输出与退出码)由 CLI 输出契约生成。搜索结果的字段、筛选条件和示例见 [find](../.agents/skills/mobileuse/references/find.md)。
 

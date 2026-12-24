@@ -32,7 +32,7 @@ muse tree [@ref] [--full] [--depth N] [--format yaml|json|text]
 - 查询及操作后采集的完整记录位于 `$MUSE_HOME/artifacts/<设备目录>/<应用目录>/tree-<毫秒时间戳>-<UUID>.json`。`MUSE_HOME` 默认为 `~/.mobileuse`。目录名可能经过编码，请按响应中的 `snapshotPath` 读取文件。
 - 每台设备上的每个应用独立保留最近 20 份快照，同一应用的多个进程共享目录。每次成功落盘时只清理该目录，跳过响应尚未写完的文件和各会话的差异基线。解除保护后，文件在该应用下次落盘时参与清理。
 
-无引用的 `tree` 返回后更新[操作后界面差异](input-result.md#操作后的界面)的基线。`tree @ref` 和 `find` 只展示局部结果，保留原基线。
+无引用的 `tree` 返回后更新[操作后界面差异](../../.agents/skills/mobileuse/SKILL.md#操作后的界面)的基线。`tree @ref` 和 `find` 只展示局部结果，保留原基线。
 
 ## 3. 压缩与深度
 
@@ -93,7 +93,7 @@ View、Compose 和 UIKit 在完整 JSON 中通过 `touch` 按需记录裁剪后�
 
 Compose 中已放置的布局保留原始 `bounds`，部分露出时另记录裁剪区域。仅声明 `pointerInput` 的布局可作为遮挡者出现在完整树中，其编号可以在 `blocked` 或 `blockerIds` 中找到。触摸处理器本身不产生 `click` 声明。
 
-`visibility.blocked` 保留原有提示语义。普通控件的覆盖只影响[落点选择](tap.md#实时定位)。仅有中心遮挡提示时，其他覆盖区域可能缺失。
+`visibility.blocked` 保留原有提示语义。普通控件的覆盖只影响[落点选择](../architecture/ui-input.md#实时定位)。仅有中心遮挡提示时，其他覆盖区域可能缺失。
 
 ### iOS 遮挡证据
 

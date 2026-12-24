@@ -23,8 +23,8 @@ flowchart TB
 | 不同窗口和框架的节点如何合并，坐标如何换算 | [UI 快照](architecture/ui-snapshot.md) | [Android](../sdk/android/README.md) · [iOS](../sdk/ios/README.md) |
 | 多引擎、混排与原生视图回挂 | [Flutter 引擎与通道](architecture/flutter.md) | [Flutter 接入](../sdk/flutter/README.md) |
 | 完整文件里的节点为何没有显示在终端 | [展示压缩](architecture/tree-compression.md) | [tree](commands/tree.md) |
-| 哪些查询复用引用、写入文件或推进基线 | [实时节点查询](architecture/live-node-queries.md) | [操作回执与差异](commands/input-result.md) |
-| 从引用到落点，手势中断后如何释放 | [UI 操作](architecture/ui-input.md) | [输入失败回执](cli.md#输入失败回执) |
+| 哪些查询复用引用、写入文件或推进基线 | [实时节点查询](architecture/live-node-queries.md) | [操作回执与差异](../.agents/skills/mobileuse/SKILL.md#判断输入结果) |
+| 从引用到落点，手势中断后如何释放 | [UI 操作](architecture/ui-input.md) | [输入失败回执](architecture/ui-input.md#输入失败回执) |
 | 如何复核源码位置、绑定对象和选择运行时 | [源码定位与代码求值](architecture/runtime.md) | [locate](commands/locate.md) · [eval](commands/eval.md) |
 
 ## 2. 状态归属

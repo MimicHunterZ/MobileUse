@@ -1,6 +1,6 @@
 # `muse longpress`
 
-持有设备锁后，在 Android 或 iOS 模拟器上按住一个节点或全屏坐标，再于同一位置抬起。目标、应用限定、[实时选点和错误](tap.md#目标与参数)与 `tap` 相同。只指定坐标和设备锁时无需 SDK。
+持有设备锁后，在 Android 或 iOS 模拟器上按住一个节点或全屏坐标，再于同一位置抬起。目标、应用限定、[实时选点和错误](../../.agents/skills/mobileuse/references/tap.md)与 `tap` 相同。只指定坐标和设备锁时无需 SDK。
 
 ```bash
 muse longpress @12
@@ -11,7 +11,7 @@ muse longpress 540,1200 --duration 800 --timeout 5s
 
 ## 结果与取消
 
-[JSON 回执](input-result.md#发送回执)保留设备、后端和实际落点，按引用操作另带 `target`。应用按自己的时长阈值和手势竞争规则处理，短时按压可能触发点击。可通过[操作后的界面](input-result.md#操作后的界面)或业务状态确认效果。
+[JSON 回执](../../.agents/skills/mobileuse/SKILL.md#判断输入结果)保留设备、后端和实际落点，按引用操作另带 `target`。应用按自己的时长阈值和手势竞争规则处理，短时按压可能触发点击。可通过[操作后的界面](../../.agents/skills/mobileuse/SKILL.md#操作后的界面)或业务状态确认效果。
 
 按下后取消、超时或断连可能已经触发业务回调。支持中断的后端会尝试提前抬起，抬起本身也可能触发点击。AOSP 从 Android 10（API 29）开始支持独立按下和抬起，实际按[设备命令能力](../architecture/ui-input.md#长按与中断)判断。仅支持整段手势的 Android 设备（如 API 24–28）会继续按住到指定时长，后续设备操作排队等待。不要自动重试。
 

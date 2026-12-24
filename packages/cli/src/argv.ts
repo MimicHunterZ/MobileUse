@@ -1,8 +1,9 @@
 import { parseDurationMs } from "@mimichunterz/mobileuse-mused/client";
 import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { commands } from "./definitions/commands.ts";
 import { legacy } from "./definitions/legacy.ts";
 import { prettyOption, queryOptions, timeoutOption } from "./definitions/options.ts";
+import { commands } from "./definitions/runtime.ts";
+import { nodeRef } from "./definitions/targets.ts";
 import { commandOptions, type Usage } from "./definitions/types.ts";
 
 type Spec = (typeof commands)[keyof typeof commands];
@@ -176,14 +177,15 @@ export function snapshotTarget({ lock, device, app }: CommandArgs) {
   };
 }
 
+export function parseValue<T>(
+  type: { syntax: string; parse: (raw: string) => T | undefined },
+  raw: string | undefined,
+): T {
+  const value = raw === undefined ? undefined : type.parse(raw);
+  if (value === undefined) throw new RpcProtocolError("INVALID_ARGS", `Expected ${type.syntax}`);
+  return value;
+}
+
 export function parseNodeRef(raw: string): number {
-  const match = /^@(\d+)$/.exec(raw);
-  if (!match?.[1]) {
-    throw new RpcProtocolError("INVALID_ARGS", `Invalid node reference "${raw}": expected @<id>`);
-  }
-  const id = Number.parseInt(match[1], 10);
-  if (!Number.isSafeInteger(id) || id <= 0) {
-    throw new RpcProtocolError("INVALID_ARGS", `Invalid node reference "${raw}": id must be > 0`);
-  }
-  return id;
+  return parseValue(nodeRef, raw);
 }

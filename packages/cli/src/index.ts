@@ -34,7 +34,7 @@ import {
 } from "./commands/locks.ts";
 import { parseTree, tree } from "./commands/tree.ts";
 import { connectExistingDaemon, connectOrStartDaemon } from "./daemon-client.ts";
-import { commands } from "./definitions/commands.ts";
+import { commands } from "./definitions/runtime.ts";
 import { renderUsages } from "./help.ts";
 import { type CliRunResult, jsonFailure, jsonSuccess } from "./output.ts";
 

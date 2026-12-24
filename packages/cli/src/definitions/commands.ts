@@ -1,8 +1,10 @@
 import type { FindMatch, FindResult } from "@mimichunterz/mobileuse-protocol";
+import { type InputProtocol, inputConditions, inputFormatOption, pressFields } from "./input.ts";
 import { targetOptions } from "./options.ts";
+import { inputTarget } from "./targets.ts";
 import type { CommandSpec } from "./types.ts";
 
-export const commands = {
+const queryCommands = {
   find: {
     summary: "在当前界面的完整树中搜索控件。",
     options: [
@@ -61,3 +63,18 @@ export const commands = {
     ],
   },
 } as const satisfies Record<string, CommandSpec>;
+
+export function createCommands(protocol: InputProtocol) {
+  const inputOptions = [...targetOptions, inputFormatOption(protocol)] as const;
+  return {
+    ...queryCommands,
+    tap: {
+      summary: "按控件引用或全屏坐标点击一次。",
+      options: inputOptions,
+      usages: [{ args: [inputTarget], options: [] }],
+      conditions: inputConditions,
+      constraints: ["只接受一个目标。按引用点击时须使用控件引用，页面引用不可点击。"],
+      output: { format: "input", result: "tap", fields: pressFields },
+    },
+  } as const satisfies Record<string, CommandSpec>;
+}

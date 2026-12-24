@@ -1,6 +1,6 @@
 # UI 操作架构
 
-按引用操作时，SDK 在手势开始前复核原控件，`mused` 读取当前几何并计算轨迹，设备后端提交输入。按下后不追踪新目标。发送结果与操作后的界面变化分别报告，见[命令契约](../commands/input-result.md)。
+按引用操作时，SDK 在手势开始前复核原控件，`mused` 读取当前几何并计算轨迹，设备后端提交输入。按下后不追踪新目标。发送结果与操作后的界面变化分别报告，见[命令契约](../../.agents/skills/mobileuse/SKILL.md#判断输入结果)。
 
 ## 1. 进程与职责
 
@@ -76,9 +76,51 @@ sequenceDiagram
 
 ## 3. 会话引用与操作后比较
 
-[会话绑定](ui-snapshot.md#6-引用与快照生命周期)限定设备、进程、连接和原目标。SDK 检查指定编号是否唯一、挂载和可用。`mused` 还核对手势所依赖的窗口根、祖先、遮挡者和独立子动作。证据冲突只影响相关操作。失败状态见[引用检查](../commands/tap.md#实时定位)。
+[会话绑定](ui-snapshot.md#6-引用与快照生命周期)限定设备、进程、连接和原目标。SDK 检查指定编号是否唯一、挂载和可用。`mused` 还核对手势所依赖的窗口根、祖先、遮挡者和独立子动作。证据冲突只影响相关操作。失败状态见[引用检查](#实时定位)。
 
-[操作后采集](../../packages/mused/src/input/observe.ts)与定位查询分开。前者写入完整文件，再用[界面比较](../../packages/mused/src/snapshot/changes.ts)按引用对照两次完整记录。节点重新挂载或换父时保留可确认的原编号。整体返回规则见[界面变化](../commands/input-result.md#操作后的界面)。采集时刻和点击回调可能分属不同帧，差异可包含其他异步更新。
+[操作后采集](../../packages/mused/src/input/observe.ts)与定位查询分开。前者写入完整文件，再用[界面比较](../../packages/mused/src/snapshot/changes.ts)按引用对照两次完整记录。节点重新挂载或换父时保留可确认的原编号。整体返回规则见[界面变化](../../.agents/skills/mobileuse/SKILL.md#操作后的界面)。采集时刻和点击回调可能分属不同帧，差异可包含其他异步更新。
+
+### 实时定位
+
+按 [ADR 0017](../adr/0017-session-node-references.md)，SDK 重新查询原控件的边界、裁剪、变换和遮挡。`mused` 结合当前屏幕、系统栏和键盘区域确定位置。其他窗口的覆盖和模态窗口不影响选点，点击由当时的上层窗口接收，见[讨论草案 #58](https://github.com/MimicHunterZ/MobileUse/issues/58)。
+
+同一引用可以跨多次移动或滚动使用。旧控件销毁时不会自动改点同名控件。原对象被列表复用时，操作作用于它当前展示的内容。读取位置到实际按下之间，页面仍可能变化。
+
+落点规则见[选点和坐标](#选点和坐标)。始终只发送一次。显式坐标不参与选点。
+
+Compose 通过宿主和布局实例确认当前节点。重组后重新读取语义和位置。仅有 `pointerInput` 的节点即使没有 `click` 声明，也可以按有效引用操作。
+
+SwiftUI 在原宿主内按[弱属性和精确元类型](ui-snapshot.md#swiftui)复核目标。仅重建内部文字时，仍可按原按钮引用点击。按钮本身重建或候选冲突时拒绝发送。能确认身份但只有共享布局且缺少独立手势区域时返回 `UNSUPPORTED`。重叠控件可能对应相同位置，父子手势也可能同时触发。
+
+Flutter 按原 Element 读取当前绘制对象、坐标、裁剪和遮挡。引擎替换后从 `find` 或 `tree` 取得新引用，另一引擎中仍存活的控件可以继续使用。
+
+例如，点击导航项文字的引用，透明兄弟层可能收到点击并触发导航。加载遮罩也可能接走输入，禁用控件可能不触发回调。快照的 `blocked` 提示仍然保留。需要确认业务效果时检查页面变化。取舍见 [ADR 0012](../adr/0012-reference-tap-occlusion.md)，列表复用后的身份判定见 [#55](https://github.com/MimicHunterZ/MobileUse/issues/55)。
+
+| 引用检查 | 错误 |
+|---|---|
+| 原目标已销毁、无所属会话或连接已更换 | `STALE_REF` |
+| 原对象暂时脱离层级或无法确认原目标 | `NOT_HITTABLE` |
+| 有多个候选目标 | `AMBIGUOUS` |
+| 未分配的编号 | `NOT_FOUND` |
+| 使用页面编号 | `INVALID_ARGS` |
+| 窗口根或依赖编号冲突，或关联证据不一致 | `PROTOCOL_MISMATCH` |
+| 边界为空、隐藏、几何不足、仅有共享位置或不在默认屏 | `UNSUPPORTED` |
+| 目标在屏幕或祖先视口外 | `OFFSCREEN` |
+| 确认没有可用触摸位置，例如窗口不可触摸、系统栏或键盘完整覆盖 | `NOT_HITTABLE`，退出码 3，`error.message` 给出依据 |
+| 准备期间键盘或系统栏区域变化 | `UNSUPPORTED`，退出码 6 |
+
+iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。[当前 CoreSimulator 和 Indigo 服务](#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
+
+### 输入失败回执
+
+`tap`、`doubletap`、`longpress`、`swipe`、`drag` 和 `key` 失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../../GLOSSARY.md#ui-操作)。输入请求写入连接后，设备仍可能尚未收到输入。
+
+| 失败时机 | 错误码 | 回执 |
+|---|---|---|
+| 写入输入请求前，包括参数、握手或编码失败 | 保留原错误码 | `delivery=not_sent` |
+| 写入后在本地超时或断连 | `TIMEOUT` 或 `DISCONNECTED` | `delivery=unknown`、`release=unknown` |
+| 收到 `mused` 的有效输入错误回执 | 保留远端错误码 | 原样保留回执及附加信息 |
+| 输入错误响应缺少回执、回执字段冲突或成功响应与请求不匹配 | `PROTOCOL_MISMATCH` | `delivery=unknown`、`release=unknown` |
 
 ### 快照几何证据
 
@@ -167,4 +209,4 @@ Android 在最后一次屏幕检查中通过 `input help` 查询独立按下和�
 
 设备后端确认按下、抬起或按键发送后，系统仍可能将事件交给其他窗口、遮罩或父控件。操作后界面也可能包含异步更新。验收时分别核对位置、触摸接收者和业务回调，见[三端实验](../research/ui-input.md#可达区域与实际命中)。
 
-当前[回执](../commands/input-result.md)报告发送状态和可取得的界面变化。按手势关联接收事件的方案见[观测调研](../research/ui-input.md#观察能确认的内容)与 [#53](https://github.com/MimicHunterZ/MobileUse/issues/53)。
+点击验证见[设备验收](../../e2e/README.md#点击验收)。当前[回执](../../.agents/skills/mobileuse/SKILL.md#判断输入结果)报告发送状态和可取得的界面变化。按手势关联接收事件的方案见[观测调研](../research/ui-input.md#观察能确认的内容)与 [#53](https://github.com/MimicHunterZ/MobileUse/issues/53)。

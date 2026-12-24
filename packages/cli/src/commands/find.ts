@@ -2,7 +2,7 @@ import { DaemonMethod, type FindParams } from "@mimichunterz/mobileuse-protocol"
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, snapshotTarget } from "../argv.ts";
 import type { CallDaemon } from "../call-daemon.ts";
-import { commands } from "../definitions/commands.ts";
+import { commands } from "../definitions/runtime.ts";
 
 export function parseFind(args: CommandArgs): FindParams {
   const { positionals, flags } = args;

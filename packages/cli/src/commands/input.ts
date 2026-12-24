@@ -1,7 +1,6 @@
 import {
   checkSchema,
   DaemonMethod,
-  DEFAULT_INPUT_FORMAT,
   DeviceKeySchema,
   GestureDelaySchema,
   GestureDurationSchema,
@@ -11,18 +10,14 @@ import {
   matchesInputError,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
-import { type CommandArgs, type ParsedArgs, type ParsedFlags, parseNodeRef } from "../argv.ts";
+import { type CommandArgs, type ParsedArgs, type ParsedFlags, parseValue } from "../argv.ts";
 import { type CallDaemon, receiptTimeoutMs } from "../call-daemon.ts";
 
+import { commands, inputFormat } from "../definitions/runtime.ts";
+import { inputTarget } from "../definitions/targets.ts";
+
 function parseTarget(raw: string) {
-  if (raw.startsWith("@")) return { ref: parseNodeRef(raw) };
-  const match = /^(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/.exec(raw);
-  const x = Number(match?.[1]);
-  const y = Number(match?.[2]);
-  if (!Number.isFinite(x) || !Number.isFinite(y)) {
-    throw new RpcProtocolError("INVALID_ARGS", "Expected screen coordinates x,y in px");
-  }
-  return { x, y };
+  return parseValue(inputTarget, raw);
 }
 
 const keyUsage =
@@ -30,7 +25,6 @@ const keyUsage =
 
 export const inputUsage = [
   keyUsage,
-  "tap <@ref|x,y> (screen px)",
   "doubletap <@ref|x,y> [--interval N] (screen px, positive integer ms, default 100)",
   "swipe [@ref|x,y] up|down|left|right [--distance fraction|px] [--duration MS] (defaults 0.5, 300 ms)",
   "swipe x,y x,y [--duration MS]",
@@ -49,7 +43,7 @@ const inputParsers = {
   },
   tap: ({ positionals }: ParsedArgs) => ({
     action: "tap",
-    target: pressTarget("tap", positionals),
+    target: parseValue(commands.tap.usages[0].args[0], positionals[1]),
   }),
   doubletap: ({ positionals, flags }: ParsedArgs) => ({
     action: "doubletap",
@@ -97,9 +91,7 @@ export function parseInput(
   startedAt: number,
 ): InputParams {
   const { flags, lock, device, app, timeoutMs } = args;
-  const format = flags.values.format ?? DEFAULT_INPUT_FORMAT;
-  if (format !== "text" && format !== "json")
-    throw new RpcProtocolError("INVALID_ARGS", "Expected --format text or json");
+  const format = parseValue(inputFormat.value, flags.values.format ?? inputFormat.default);
   return {
     ...inputParsers[action](args),
     format,

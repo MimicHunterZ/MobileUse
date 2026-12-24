@@ -74,7 +74,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 ## Android 坐标点击接入验证
 
-2026-12-16，在基线 `68634e8` 上接入 [#40](https://github.com/MimicHunterZ/MobileUse/issues/40)。从[正式 CLI](../commands/tap.md) 进入，Android API 26 和 37 分别运行 [A15 回归](../../e2e/android/)。每台设备连续执行一次限定 App 的点击和一次仅限定设备的点击，窗口收到两次指定位置的按下。原引用仍显示计数 0，主动重采后为 2。
+2026-12-16，在基线 `68634e8` 上接入 [#40](https://github.com/MimicHunterZ/MobileUse/issues/40)。从[正式 CLI](../../.agents/skills/mobileuse/references/tap.md) 进入，Android API 26 和 37 分别运行 [A15 回归](../../e2e/android/)。每台设备连续执行一次限定 App 的点击和一次仅限定设备的点击，窗口收到两次指定位置的按下。原引用仍显示计数 0，主动重采后为 2。
 
 以下用例为独立手工验证，使用隔离的 `MUSE_HOME` 和两台模拟器。
 
@@ -134,7 +134,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 ## Android 快照定位与选点验证
 
-2026-12-16，按 [ADR 0013](../adr/0013-snapshot-target-resolution.md) 迁移 [#41](https://github.com/MimicHunterZ/MobileUse/issues/41) 和 [#42](https://github.com/MimicHunterZ/MobileUse/issues/42)。使用 API 26 和 37 模拟器，以真实 [CLI](../commands/tap.md#验证) 调用和示例回调核对结果。
+2026-12-16，按 [ADR 0013](../adr/0013-snapshot-target-resolution.md) 迁移 [#41](https://github.com/MimicHunterZ/MobileUse/issues/41) 和 [#42](https://github.com/MimicHunterZ/MobileUse/issues/42)。使用 API 26 和 37 模拟器，以真实 [CLI](../../e2e/README.md#点击验收) 调用和示例回调核对结果。
 
 - 从限深快照依次点击 First、Second、First。开启 `debug.mobileuse.perf=1`，SDK 的请求日志在三次点击及展开旧引用期间保持一条。快照文件逐字节不变。完整重采后日志增加一条，页面记录 `Calls First Second First`。仅声明读树的 `68634e8` 示例在 API 26 使用 A15，点击 (126,472) 后旧计数为 0，重采为 1。
 - 点击 Move、Remove 后再次使用原 Remove 和 Move 的引用，落点分别与首次相同。回调为 `move remove replacement behind`。完整重采后旧引用均为 `STALE_REF`，用 Moved 的新引用点击右侧露出的区域，新增一次 `move`。旋转屏幕后在两端分别从 1080 × 1920、1080 × 2400 变为横屏，点击旧引用返回 `INVALID_ARGS`、`not_sent`，原竖屏记录仍可展开。
@@ -176,7 +176,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 - 未放置的文字未进入树。Item1 高 300 px，初始露出 50 px，落点 y=725。滚动 300 px 后，同一引用仍点 y=725，触发 Item2。原先视口外的 Item2 引用仍返回 `OFFSCREEN`。重采后原引用为 `STALE_REF`，Item1 的新引用命中 y=550。
 - API 37 的导航栏上沿为 2337 px，键盘上沿为 1517 px。示例用系统报告的键盘上沿布置列表后重采，row115 的 y 范围为 1512–1643 px。露出的 5 px 内，y=1514 触发 row115。API 26 的键盘上沿为 1019 px，命中 y=1016。两端完全位于键盘下的 row116 都返回 `NOT_HITTABLE`，无新增按下事件。
 
-默认版本按[点击验收](../commands/tap.md#验证)运行。1.12.1 需要 API 37 编译平台和 AGP 9.1 以上。以下命令使用独立的 Gradle 9.3.1、已配置的 `ANDROID_HOME` 及同签名 Debug APK。隔离宿主与默认示例共用包名，测试会替换模拟器上的示例应用。
+默认版本按[点击验收](../../e2e/README.md#点击验收)运行。1.12.1 需要 API 37 编译平台和 AGP 9.1 以上。以下命令使用独立的 Gradle 9.3.1、已配置的 `ANDROID_HOME` 及同签名 Debug APK。隔离宿主与默认示例共用包名，测试会替换模拟器上的示例应用。
 
 ```bash
 pnpm run build

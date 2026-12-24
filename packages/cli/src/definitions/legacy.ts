@@ -36,7 +36,6 @@ export const legacy = {
     options: [...targetOptions, value("file"), value("thread"), value("runtime"), value("library")],
   },
   key: { maxArgs: 1, options: input },
-  tap: { maxArgs: 1, options: input },
   doubletap: { maxArgs: 1, options: [...input, value("interval")] },
   longpress: { maxArgs: 1, options: [...input, value("duration")] },
   swipe: { maxArgs: 2, options: [...input, value("distance"), value("duration")] },

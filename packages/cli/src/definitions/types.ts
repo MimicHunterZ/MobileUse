@@ -1,6 +1,7 @@
 export interface ValueType {
   syntax: string;
   minLength?: number;
+  parse?: (raw: string) => unknown;
   duration?: "timeout";
   description: string;
 }
@@ -21,7 +22,13 @@ export interface CommandSpec {
   options: readonly Option[];
   usages: readonly [Usage, ...Usage[]];
   conditions: readonly string[];
-  output: { format: "json"; result: "find"; fields: Readonly<Record<string, string>> };
+  output:
+    | { format: "json"; result: "find"; fields: Readonly<Record<string, string>> }
+    | {
+        format: "input";
+        result: "tap";
+        fields: Readonly<Record<string, readonly [string, string]>>;
+      };
   constraints: readonly string[];
 }
 

@@ -1,4 +1,4 @@
-import { commands } from "../../packages/cli/src/definitions/commands.ts";
+import { createCommands } from "../../packages/cli/src/definitions/commands.ts";
 import { failureEnvelope, successEnvelope } from "../../packages/cli/src/definitions/envelope.ts";
 import { legacy } from "../../packages/cli/src/definitions/legacy.ts";
 import { globalOptions, queryOptions } from "../../packages/cli/src/definitions/options.ts";
@@ -11,7 +11,9 @@ import { ERROR_EXIT_CODES, SUCCESS_EXIT_CODE } from "../../packages/cli/src/exit
 import { optionUsage, renderUsages } from "../../packages/cli/src/help.ts";
 import { DURATION_UNITS } from "../../packages/mused/src/duration-units.ts";
 import { MAX_RPC_TIMEOUT_MS } from "../../packages/rpc/src/limits.ts";
-import { FindResultSchema } from "../../protocol/schema/daemon.ts";
+import * as protocol from "../../protocol/schema/daemon.ts";
+
+const commands = createCommands(protocol);
 
 function code(value: string) {
   return `\`${value}\``;
@@ -105,12 +107,10 @@ interface Schema {
   items?: Schema;
 }
 
-const results = { find: FindResultSchema } satisfies Record<
-  CommandSpec["output"]["result"],
-  Schema
->;
+type JsonOutput = Extract<CommandSpec["output"], { format: "json" }>;
+const results = { find: protocol.FindResultSchema } satisfies Record<JsonOutput["result"], Schema>;
 
-function outputFields({ result, fields }: CommandSpec["output"]) {
+function outputFields({ result, fields }: JsonOutput) {
   const rows: string[][] = [];
   function visit(schema: Schema, prefix: string) {
     for (const [key, field] of Object.entries(schema.properties ?? {})) {
@@ -132,6 +132,28 @@ function outputFields({ result, fields }: CommandSpec["output"]) {
   }
   visit(results[result], "");
   return table(["字段", "类型", "出现条件", "含义"], rows);
+}
+
+function inputOutput({ result, fields }: Extract<CommandSpec["output"], { format: "input" }>) {
+  const schemas = new Map<string, Schema & { anyOf?: readonly Schema[] }>();
+  for (const branch of protocol.InputResultSchema.anyOf) {
+    for (const [name, field] of Object.entries(branch.properties)) schemas.set(name, field);
+  }
+  const rows = Object.entries(fields).map(([name, [condition, description]]) => {
+    const field = schemas.get(name);
+    if (!field) throw new Error(`Missing input result field for ${result}: ${name}`);
+    const type = field.anyOf
+      ? [...new Set(field.anyOf.map((item) => item.const ?? item.type))].join(" | ")
+      : field.properties
+        ? `{ ${Object.entries(field.properties)
+            .map(([key, value]) => `${key}: ${value.type}`)
+            .join(", ")} }`
+        : (field.const ?? field.type);
+    if (typeof type !== "string" || !type)
+      throw new Error(`Missing input result type for ${result}: ${name}`);
+    return [code(`data.${name}`), code(type), condition, description];
+  });
+  return table(["字段", "类型或取值", "出现条件", "含义"], rows);
 }
 
 function reference(path: string, spec: CommandSpec, source: string) {
@@ -157,8 +179,12 @@ function reference(path: string, spec: CommandSpec, source: string) {
     ...spec.conditions,
     ...spec.constraints,
     "## 输出",
-    `成功时返回 ${spec.output.format.toUpperCase()}。`,
-    outputFields(spec.output),
+    ...(spec.output.format === "input"
+      ? [
+          "成功时按 `--format` 输出。使用 `--format json` 时返回以下字段。",
+          inputOutput(spec.output),
+        ]
+      : [`成功时返回 ${spec.output.format.toUpperCase()}。`, outputFields(spec.output)]),
     source.trimEnd(),
   ].join("\n\n")}\n`;
 }
