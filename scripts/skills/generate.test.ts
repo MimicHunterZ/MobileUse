@@ -20,10 +20,16 @@ const cliTest = { timeout: 30_000 };
 function workspace() {
   const cwd = mkdtempSync(join(tmpdir(), "mobileuse-skill-"));
   onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
-  for (const path of ["package.json", "scripts", "packages/cli/src", "packages/cli/skill"]) {
+  for (const path of [
+    "package.json",
+    "scripts",
+    "packages/cli/src",
+    "packages/cli/skill",
+    "protocol/schema",
+  ]) {
     cpSync(join(root, path), join(cwd, path), { recursive: true });
   }
-  for (const path of ["node_modules", "protocol", "packages/mused", "packages/rpc"]) {
+  for (const path of ["node_modules", "protocol/node_modules", "packages/mused", "packages/rpc"]) {
     symlinkSync(join(root, path), join(cwd, path), "dir");
   }
   const generate = (expected: number, args: string[]) => {
@@ -40,6 +46,7 @@ function workspace() {
     run: (...args: string[]) => generate(0, args),
     fail: (...args: string[]) => generate(1, args),
     definitions: join(cwd, "packages/cli/src/definitions/commands.ts"),
+    protocol: join(cwd, "protocol/schema/daemon.ts"),
     catalog: join(cwd, "scripts/skills/render.ts"),
     source: join(cwd, "packages/cli/skill"),
     output,
@@ -209,4 +216,29 @@ test("invalid metadata and broken command indexes are rejected before publicatio
   writeFileSync(entry, `${guide}\n${links?.join(" ")}\n\n\`\`\`\n`);
   for (const errors of [fail(), fail("--check")]) expect(errors).toContain("references/find.md");
   expect(readFileSync(index, "utf8")).toBe(original);
+});
+
+test("input failures follow the protocol and only doubletap exposes progress", cliTest, () => {
+  const { run, fail, protocol, index, output } = workspace();
+  run();
+  const read = (action: string) => readFileSync(join(output, "references", `${action}.md`), "utf8");
+  const schema = readFileSync(protocol, "utf8");
+  writeFileSync(
+    protocol,
+    schema
+      .replace('release: Type.Literal("confirmed")', 'release: Type.Literal("released")')
+      .replace(
+        "completedTaps: Type.Optional(Type.Literal(1))",
+        "completedTaps: Type.Optional(Type.Literal(3))",
+      ),
+  );
+  const errors = fail("--check");
+  expect(errors).toContain("SKILL.md");
+  expect(errors).toContain("references/doubletap.md");
+  run();
+  expect(readFileSync(index, "utf8")).toContain("`released`");
+  expect(read("doubletap")).toContain("`3`");
+  for (const action of ["tap", "key", "longpress", "drag", "swipe"]) {
+    expect(read(action)).not.toContain("completedTaps");
+  }
 });

@@ -232,6 +232,23 @@ function inputOutput({ result, fields }: Extract<CommandSpec["output"], { format
   return table(["字段", "类型或取值", "出现条件", "含义"], rows);
 }
 
+function inputFailures(fields: (keyof protocol.InputErrorData)[]) {
+  const rows = protocol.InputErrorDataSchema.anyOf.map(({ properties, required }) =>
+    fields.map((name) => {
+      const field = properties[name];
+      if ("not" in field) return "不返回";
+      const variants: readonly Schema[] = "anyOf" in field ? field.anyOf : [field];
+      const requiredFields: readonly string[] = required ?? [];
+      const values = variants.map((variant) => code(String(variant.const))).join(" 或 ");
+      return requiredFields.includes(name) ? values : `可选，${values}`;
+    }),
+  );
+  return table(
+    fields.map((name) => code(`error.data.${name}`)),
+    rows,
+  );
+}
+
 function reference(path: string, spec: CommandSpec, source: string) {
   const args = new Set(spec.usages.flatMap((usage) => usage.args));
   const local = commandOptions(spec).filter(
@@ -269,6 +286,12 @@ function reference(path: string, spec: CommandSpec, source: string) {
       ? [
           "成功时按 `--format` 输出。使用 `--format json` 时返回以下字段。",
           inputOutput(spec.output),
+          ...(spec.output.result === "doubletap"
+            ? [
+                "双击失败时，按发送和释放状态核对已完成的点击次数。",
+                inputFailures(["delivery", "release", "completedTaps"]),
+              ]
+            : []),
         ]
       : [
           spec.output.format === "tree"
@@ -304,6 +327,8 @@ export function renderSkill(read: (path: string) => string) {
       globals(),
       "## 输出与退出码",
       commonOutput(),
+      "### 输入失败回执",
+      inputFailures(["delivery", "release"]),
       "## 命令索引",
       index.join("\n"),
     ].join("\n\n")}\n`,

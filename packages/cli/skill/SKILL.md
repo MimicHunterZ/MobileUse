@@ -42,6 +42,12 @@ description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器�
 
 `tree` 和输入命令成功时默认输出紧凑文本，可用 `--format json` 获取 JSON 信封。`tree --format yaml` 输出裸 YAML。其他命令成功时返回 JSON。退出码 5 和 9 为预留映射。
 
+## iOS 模拟器输入条件
+
+触摸和按键使用的主机辅助程序以 macOS 15.6 为最低部署目标，开发机还需满足所选 Xcode 的系统要求。遇到 `UNSUPPORTED` 时，先检查系统共享的 CoreSimulator 版本是否低于 1155.4，再确认当前 Xcode 的 SimulatorKit 提供所需的 Indigo HID 服务。
+
+触摸还要确认屏幕方向。CoreSimulator 无法报告方向时，需在 Apple Silicon 的 iOS 15.0 或更高版本模拟器中运行随包提供的方向查询程序。方向仍未知时停止发送。
+
 ## 判断输入结果
 
 `tap`、`doubletap`、`longpress`、`swipe`、`drag` 和 `key` 都需持锁。操作前确定要核实的页面变化或应用回调。脚本用 `--format json` 读取回执，`--pretty` 只缩进 JSON，单独使用仍按默认格式输出。

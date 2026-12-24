@@ -16,7 +16,14 @@
   : "${MUSE_DEVICE:?请先选择设备}" "${MUSE_APP:?请先选择前台应用}"
   lock_id=$(muse lock | jq -er '.data.lockId | select(length > 0)')
   export MUSE_LOCK="$lock_id"
-  trap 'muse unlock --lock "$lock_id" || { echo "释放设备锁失败" >&2; exit 1; }' EXIT
+  cleanup() {
+    local status=$?
+    if ! muse unlock --lock "$lock_id"; then
+      echo "释放设备锁失败" >&2
+      exit "$((status ? status : 1))"
+    fi
+  }
+  trap cleanup EXIT
 
   read_counter() {
     muse find --id state-counter-current-value |
@@ -31,21 +38,21 @@
 
   tap_status=0
   muse tap "$ref" --format json || tap_status=$?
-  after=$(read_counter)
-  if (( after != before + 1 )); then
-    echo "尚未观察到计数加一，复查界面，避免重复点击" >&2
-    exit 1
+  if after=$(read_counter) && (( after == before + 1 )); then
+    printf '计数从 %s 变为 %s\n' "$before" "$after"
+  else
+    echo "无法确认计数加一，复查界面，避免重复点击" >&2
+    exit "$((tap_status ? tap_status : 1))"
   fi
-  printf '计数从 %s 变为 %s\n' "$before" "$after"
   exit "$tap_status"
 )
 ```
 
-示例只点击一次，即使点击返回错误也会独立读取计数，保留原始回执。计数加一才确认本例达到预期。查询失败或计数尚未更新时先复查页面，避免重复点击。
+示例只点击一次，即使点击返回错误也会独立读取计数，保留原始回执和点击的非零退出码。计数加一才确认本例达到预期。查询失败或计数尚未更新时先复查页面，避免重复点击。
 
 ## 结果判断与异常处理
 
-实际落点用于核对选点。透明拦截层、加载遮罩、系统弹窗或其他窗口可能收到触摸，禁用控件可能不执行回调。结合 `blocked` 提示检查遮挡，核对应用状态并按[输入结果](../SKILL.md#判断输入结果)决定下一步。
+实际落点用于核对选点。透明拦截层、加载遮罩、系统弹窗或其他窗口可能收到触摸，禁用控件可能不执行回调。结合 `blocked` 提示检查遮挡，核对应用状态并按[输入结果](../SKILL.md#判断输入结果)决定下一步。iOS 模拟器返回 `UNSUPPORTED` 时，先核对[模拟器输入条件](../SKILL.md#ios-模拟器输入条件)。
 
 | 错误                     | 处理                                                                         |
 | ------------------------ | ---------------------------------------------------------------------------- |
