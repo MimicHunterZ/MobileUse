@@ -14,6 +14,16 @@ let repoRoot = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent() // MobileUse
     .path
 
+// The Flutter 3.35 toolchain supplies Flutter through Xcode build settings.
+// Check the injected sibling package before resolving the plugin symlink.
+let frameworkManifest = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
+    .appendingPathComponent("FlutterFramework/Package.swift")
+let hasFrameworkPackage = FileManager.default.fileExists(atPath: frameworkManifest.path)
+let frameworkPackages: [Package.Dependency] = hasFrameworkPackage
+    ? [.package(name: "FlutterFramework", path: "../FlutterFramework")] : []
+
 let package = Package(
     name: "mobileuse_flutter",
     platforms: [
@@ -22,26 +32,24 @@ let package = Package(
     products: [
         .library(name: "mobileuse-flutter", targets: ["mobileuse_flutter"]),
     ],
-    dependencies: [
-        .package(name: "FlutterFramework", path: "../FlutterFramework"),
+    dependencies: frameworkPackages + [
         .package(name: "MobileUse", path: repoRoot),
     ],
     targets: [
         .target(
             name: "MobileUseFlutterObjC",
-            dependencies: [
-                .product(name: "FlutterFramework", package: "FlutterFramework"),
-            ],
+            dependencies: hasFrameworkPackage
+                ? [.product(name: "FlutterFramework", package: "FlutterFramework")] : [],
             publicHeadersPath: "include"
         ),
         .target(
             name: "mobileuse_flutter",
             dependencies: [
-                .product(name: "FlutterFramework", package: "FlutterFramework"),
                 .product(name: "MobileUse", package: "MobileUse"),
                 .product(name: "MobileUseProtocol", package: "MobileUse"),
                 "MobileUseFlutterObjC",
-            ]
+            ] + (hasFrameworkPackage
+                ? [.product(name: "FlutterFramework", package: "FlutterFramework")] : [])
         ),
     ]
 )

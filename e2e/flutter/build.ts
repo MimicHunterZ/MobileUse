@@ -4,18 +4,17 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { ROOT } from "../shared/cli.ts";
 import { oncePerRun, runEnv, selectedDevice } from "../shared/run.ts";
+import { iosProject, linkage, pm } from "./ios-project.ts";
 export const ios = runEnv.MUSE_E2E_PLATFORM === "ios";
 export const via = ios ? "indigo" : "adb";
-export const { MUSE_IOS_FLUTTER_PM: pm = "spm", MUSE_IOS_COCOAPODS_LINKAGE: linkage = "dynamic" } =
-  process.env;
+export { linkage, pm };
+
 const pods = pm === "cocoapods";
 export const app = ios
   ? `dev.mobileuse.iosSnapshotDemo${pods ? "Cocoapods" : ""}`
   : "dev.mobileuse.snapshot_demo";
 const buildDir = join(import.meta.dirname, "build");
-export const projectDir = ios
-  ? join(buildDir, pods ? `${linkage}/ios_snapshot_demo_cocoapods` : "ios_snapshot_demo")
-  : join(buildDir, "snapshot_demo");
+export const projectDir = ios ? iosProject() : join(buildDir, "snapshot_demo");
 const binary = ios
   ? join(projectDir, "build/ios/iphonesimulator/Runner.app")
   : join(projectDir, "build/app/outputs/flutter-apk/app-debug.apk");

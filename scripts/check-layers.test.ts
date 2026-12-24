@@ -278,6 +278,23 @@ describe("native dependencies", async () => {
       "Allowed dependencies for MobileUseFlutterObjC: FlutterFramework.",
     );
   });
+  it("checks both branches of conditional SwiftPM dependencies and rejects unresolved operands", () => {
+    const check = (deps: string) =>
+      spm(`.target(name: "MobileUseFlutterObjC", dependencies: ${deps})`);
+    expect(
+      check(
+        '[] + (enabled ? [.product(name: "FlutterFramework", package: "FlutterFramework")] : [])',
+      ),
+    ).toEqual([]);
+    for (const deps of [
+      'enabled ? ["MobileUse"] : []',
+      '[] + (enabled ? [] : ["MobileUse"])',
+      '["MobileUse"] + []',
+    ])
+      expect(check(deps)[0]).toContain("Allowed dependencies for MobileUseFlutterObjC");
+    for (const deps of ["[] + other", "enabled ? other : []", "enabled ? [] : other"])
+      expect(check(deps)[0]).toContain("unresolved Swift target dependencies");
+  });
   it("checks Flutter Android plugin dependency sync against SDK Gradle modules", () => {
     const coreFile = "sdk/android/mobileuse-core/build.gradle.kts";
     const flutterFile = "sdk/flutter/mobileuse_flutter/android/build.gradle.kts";

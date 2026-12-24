@@ -225,6 +225,23 @@ function swiftName(value: Node | undefined | null) {
     : null;
 }
 
+// Inspect every branch independently. A dynamic operand makes the whole list unresolved.
+function swiftDependencyLists(node: Node | null): Node[] | null {
+  if (!node) return null;
+  if (node.type === "array_literal") return [node];
+  if (node.type === "tuple_expression" && node.namedChildCount === 1)
+    return swiftDependencyLists(node.childForFieldName("value"));
+  const ternary = node.type === "ternary_expression";
+  if (
+    !ternary &&
+    !(node.type === "additive_expression" && node.children.some((c) => c?.type === "+"))
+  )
+    return null;
+  const left = swiftDependencyLists(node.childForFieldName(ternary ? "if_true" : "lhs"));
+  const right = swiftDependencyLists(node.childForFieldName(ternary ? "if_false" : "rhs"));
+  return left && right ? [...left, ...right] : null;
+}
+
 function productionDependencyConfig(project: Node): string | null {
   for (let node = project.parent; node; node = node.parent) {
     if (node.type !== "call_expression") continue;
@@ -287,11 +304,12 @@ export function checkNative(parser: Parser, file: string, source: string): strin
       const deps = swiftArgument(call, "dependencies");
       if (!deps) continue;
       const from = swiftName(swiftArgument(call, "name"));
-      if (!from || deps.type !== "array_literal") {
+      const lists = swiftDependencyLists(deps);
+      if (!from || !lists) {
         errors.push(`${where}: unresolved Swift target dependencies`);
         continue;
       }
-      for (const dep of deps.childrenForFieldName("element")) {
+      for (const dep of lists.flatMap((list) => list.childrenForFieldName("element"))) {
         if (!dep) continue;
         const target = swiftName(dep) ?? swiftName(swiftArgument(dep, "name"));
         if (!target) errors.push(`${where}: unresolved Swift dependency`);
