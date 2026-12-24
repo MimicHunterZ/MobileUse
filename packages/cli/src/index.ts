@@ -12,6 +12,7 @@ import type {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { commandArgs, ParseArgvError, type ParsedArgs, parseArgv } from "./argv.ts";
+import { runScript, type Script } from "./code-mode/runner.ts";
 import { type DaemonCommandRequest, parseDaemon } from "./commands/daemon.ts";
 import { listApps, listDevices, parseApps } from "./commands/devices.ts";
 import { EvalRequest, evalNotStartedFailure, parseEval } from "./commands/eval.ts";
@@ -31,6 +32,7 @@ import {
   parseReleaseLock,
   releaseLock,
 } from "./commands/locks.ts";
+import { parseRun } from "./commands/run.ts";
 import { parseTree, tree } from "./commands/tree.ts";
 import { connectExistingDaemon, connectOrStartDaemon } from "./daemon-client.ts";
 import { commands } from "./definitions/runtime.ts";
@@ -64,6 +66,7 @@ type RemoteCommand =
 type ParsedCommand =
   | { kind: "version" }
   | { kind: "help" }
+  | { kind: "run"; commandName: "run"; script: Script }
   | {
       kind: "daemon";
       commandName: string;
@@ -95,6 +98,8 @@ async function parseCommand(
     case "daemon status":
     case "daemon stop":
       return { kind: "daemon", commandName: path, request: parseDaemon(path), timeoutMs };
+    case "run":
+      return { kind: path, commandName: path, script: await parseRun(args) };
     case "eval":
       return { kind: path, commandName: path, params: await parseEval(args, startedAt) };
     case "devices":
@@ -148,6 +153,7 @@ export async function runCli(
 
     const success = (data: JsonValue) => jsonSuccess(command.commandName, data, startedAt, pretty);
 
+    if (command.kind === "run") return success(await runScript(command.script));
     if (command.kind === "daemon") {
       const client = await connectExistingDaemon(options.paths);
       if (!client) return success(command.request.offline);

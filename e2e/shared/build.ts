@@ -27,6 +27,7 @@ export function buildCli(root: string) {
   const key = hash.digest("hex");
   const outputs = [
     "cli/dist/bin.mjs",
+    "cli/dist/worker.mjs",
     "protocol/dist/index.mjs",
     "rpc/dist/index.mjs",
     "snapshot-test/dist/index.mjs",

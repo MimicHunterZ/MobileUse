@@ -34,6 +34,8 @@ description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器�
 
 用 `muse locate` 查询控件的创建位置。需检查运行时对象或执行代码时，按 [eval 参考页](references/eval.md)选择运行时与目标。求值失败时检查 `error.data.execution`，写入状态不明时先核实业务结果。
 
+在开发机执行 TypeScript 脚本时使用 [run](references/run.md)，通过 `return` 选择需要保留的 JSON 数据。
+
 ## 调用与结果
 
 用 `muse --help` 查看已安装版本的全部用法。命令后加 `--help` 也会返回 `data.commands`，无需补齐目标或读取求值文件。

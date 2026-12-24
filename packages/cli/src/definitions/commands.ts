@@ -12,6 +12,7 @@ import {
   pressFields,
 } from "./input.ts";
 import { targetOptions } from "./options.ts";
+import { runCommand } from "./run.ts";
 import { inputTarget, nodeRef } from "./targets.ts";
 import { captureConditions, type TreeProtocol, treeCommand } from "./tree.ts";
 import type { CommandSpec } from "./types.ts";
@@ -105,6 +106,7 @@ export function createCommands(protocol: InputProtocol & TreeProtocol & EvalProt
     tree: treeCommand(protocol),
     ...queryCommands,
     eval: evalCommand(protocol),
+    run: runCommand,
     ...gestureCommands(protocol),
     tap: {
       summary: "按控件引用或全屏坐标点击一次。",
