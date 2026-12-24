@@ -1,11 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import { checkJson } from "@mimichunterz/mobileuse-snapshot-test";
 import { afterAll, beforeAll, expect } from "vitest";
 import { type ReviewSample, writeReview } from "../review.ts";
 import { runEnv } from "../shared/run.ts";
+import { projectDir } from "./build.ts";
 import {
   api,
   app,
@@ -138,6 +141,20 @@ const demoLines = readFileSync(
   "utf8",
 ).split("\n");
 
+// Verify the installed host uses the selected packages, including renamed path dependencies.
+function checkUiLibrary(file: string, name: string) {
+  const { MUSE_FLUTTER_UI_PACKAGES } = process.env;
+  if (MUSE_FLUTTER_UI_PACKAGES !== "1") return;
+  const config = join(projectDir, ".dart_tool/package_config.json");
+  const { packages }: { packages: { name: string; rootUri: string }[] } = JSON.parse(
+    readFileSync(config, "utf8"),
+  );
+  const pkg = packages.find((p) => p.name === name);
+  if (!pkg) throw new Error(`Missing Flutter package ${name}`);
+  const root = new URL(pkg.rootUri, pathToFileURL(config)).href.replace(/\/$/, "");
+  expect(file.startsWith(`${root}/`), file).toBe(true);
+}
+
 function callSite(call: string, snippet: string) {
   const lines = demoLines.filter((line) => line.includes(snippet));
   const [line] = lines;
@@ -166,6 +183,7 @@ testScene("groups", async (entry) => {
       ref: `@${ink.id}`,
       location: expect.objectContaining({ kind: "flutter", resolution: "snapshot" }),
     });
+    checkUiLibrary(result.location.calls[0].file, "material_ui");
     expect(result.location.calls.slice(0, 4)).toEqual([
       expect.objectContaining({ call: "InkWell", depth: 0, local: false }),
       callSite(
@@ -223,11 +241,20 @@ testScene("form", async (entry) => {
   const { yaml, byClass } = initial;
   const checkFields = (view: { yaml: string; full: { tree: RawNode[] } }, focused?: string) => {
     const fields = flatten(view.full.tree).filter((n) => n.simpleName === "TextField");
-    expect(fields.map((n) => n.hint)).toEqual(["邮箱", "姓名", "只读", "停用"]);
+    expect(fields.map((n) => n.hint)).toEqual(["邮箱", "姓名", "密码", "只读", "停用"]);
+    expect(view.yaml).not.toContain("hidden-password-42");
+    expect(JSON.stringify(view.full)).not.toContain("hidden-password-42");
     for (const field of fields) {
-      const editable = field.hint === "邮箱" || field.hint === "姓名";
+      const editable = field.hint === "邮箱" || field.hint === "姓名" || field.hint === "密码";
       const disabled = field.hint === "停用";
       const line = view.yaml.split("\n").find((l) => l.includes(`TextField @${field.id} `));
+      if (field.hint === "邮箱") {
+        expect(field.value).toBe("contact@example.test");
+        expect(line).toContain('text="contact@example.test"');
+      } else if (field.hint === "密码") {
+        expect(field).not.toHaveProperty("value");
+        expect(line).not.toMatch(/(text|value)=/);
+      }
       expect(field.state.enabled).toBe(!disabled);
       expect(field.state.focused).toBe(field.hint === focused);
       expect(field.actions.includes("setText")).toBe(editable);
@@ -275,42 +302,77 @@ testScene("form", async (entry) => {
 });
 
 testScene("capabilities", async (entry) => {
-  const { byClass, yaml, nodes, expand } = await capture(entry);
+  const { byClass, yaml, nodes } = await capture(entry);
+  const rows = yaml.split("\n");
+  function checkOwner(
+    node: RawNode,
+    actions: RawNode["actions"],
+    checked?: boolean,
+    enabled = true,
+  ) {
+    const ref = `${node.simpleName} @${node.id}`;
+    expect(node.actions, ref).toEqual(actions);
+    expect(node.state.checked, ref).toBe(checked);
+    expect(node.state.enabled, ref).toBe(enabled);
+    expect(
+      flatten([node]).flatMap((child) => child.actions),
+      ref,
+    ).toEqual(actions);
+
+    const row = rows.find((line) => line.includes(`${ref} `));
+    const flags: string[] = [...actions];
+    if (checked !== undefined) flags.push(checked ? "checked" : "unchecked");
+    if (!enabled) flags.push("disabled");
+    expect(
+      row?.match(/\b(?:click|longClick|setText|checked|unchecked|disabled)\b/g)?.sort(),
+      ref,
+    ).toEqual(flags.sort());
+    return row;
+  }
   for (const name of ["FilledButton", "CupertinoButton"]) {
-    const button = requireNode(byClass(name)[0], name);
-    expect(button.actions).toEqual(["click"]);
-    expect(yaml).toContain(`${name} @${button.id} [click`);
+    checkOwner(oneNode(byClass(name), name), ["click"]);
   }
-  const custom = oneNode(
-    nodes.filter((n) => n.label === "自绘"),
-    "painted control",
+  const painted = oneNode(byClass("PaintedAction"), "painted control");
+  const button = oneNode(
+    flatten([painted]).filter((n) => n.simpleName === "Semantics" && n.label === "自绘"),
+    "painted button semantics",
   );
-  expect(custom.actions).toEqual(["click", "longClick"]);
-  expect(yaml).toContain(`@${custom.id} [label="自绘", click, longClick`);
+  expect(painted.actions).toEqual([]);
+  expect(checkOwner(button, ["click", "longClick"])).toContain("自绘");
   for (const name of ["Switch", "CupertinoSwitch"]) {
-    const toggle = requireNode(byClass(name)[0], name);
-    expect(toggle.state.checked).toBe(false);
-    expect(toggle.actions).toEqual(["click"]);
-    expect(yaml).toContain(`@${toggle.id} [unchecked, click`);
+    checkOwner(oneNode(byClass(name), name), ["click"], false);
   }
-  expect(
-    nodes.filter((n) => n.state.checked === false && n.actions.includes("click")),
-  ).toHaveLength(4);
+  const toggle = oneNode(
+    byClass("Semantics").filter((n) => n.children?.some((child) => child.text === "自定义开关")),
+    "custom switch semantics",
+  );
+  checkOwner(toggle, ["click"], false);
   const editor = requireNode(byClass("CupertinoTextField")[0], "Cupertino editor");
   expect(editor.actions).toContain("setText");
   expect(editor.state.focused).toBe(false);
+  checkOwner(editor, editor.actions);
+  const inner = oneNode(
+    flatten([editor]).filter((n) => n.simpleName === "EditableText"),
+    "Cupertino EditableText",
+  );
+  const { calls } = muse("locate", `@${inner.id}`, ...target).location;
+  checkUiLibrary(calls[0].file, "cupertino_ui");
+  expect(calls.slice(0, 2)).toEqual([
+    expect.objectContaining({ call: "EditableText", depth: 0, local: false }),
+    callSite("CupertinoTextField", "CupertinoTextField(placeholder: '地址')"),
+  ]);
   const checks = byClass("Checkbox");
-  expect(checks[0]?.state.checked).toBe(false);
-  expect(checks[1]?.state.checked).toBeUndefined();
-  expect(checks[2]?.state).toMatchObject({ enabled: false, checked: true });
-  expect(checks[2]?.actions).toEqual([]);
+  checkOwner(requireNode(checks[0], "unchecked checkbox"), ["click"], false);
+  checkOwner(requireNode(checks[1], "mixed checkbox"), ["click"]);
+  checkOwner(requireNode(checks[2], "disabled checkbox"), [], true, false);
   expect(byClass("Slider")[0]?.value).toMatch(/50/);
-  const merged = requireNode(
-    byClass("MergeSemantics").find((n) => n.state.checked === true),
+  const merged = oneNode(
+    byClass("MergeSemantics").filter((n) =>
+      flatten([n]).some((child) => child.testId === "merged"),
+    ),
     "merged control",
   );
-  expect(merged.actions).toEqual(["click"]);
-  expect(flatten([expand(merged.id)]).flatMap((n) => n.actions)).toEqual(["click"]);
+  checkOwner(merged, ["click"], true);
   const excluded = requireNode(
     byClass("ExcludeSemantics").find((n) => flatten([n]).some((c) => c.text === "排除语义")),
     "excluded control",

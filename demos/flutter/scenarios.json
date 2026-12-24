@@ -10,7 +10,7 @@
     "id": "form",
     "title": "表单与焦点",
     "group": "节点与内容",
-    "description": "邮箱与姓名始终标记 setText。焦点从邮箱切换到姓名时，focused 随之移动。只读和停用输入框无 setText。",
+    "description": "关闭自动填充后，邮箱显示值，密码隐藏值。焦点从邮箱切换到姓名时，focused 随之移动。只读和停用输入框无 setText。",
     "report": true
   },
   {

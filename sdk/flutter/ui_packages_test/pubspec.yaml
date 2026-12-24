@@ -1,0 +1,13 @@
+name: mobileuse_ui_packages_test
+publish_to: none
+environment:
+  sdk: ^3.13.0
+dev_dependencies:
+  flutter:
+    sdk: flutter
+  flutter_test:
+    sdk: flutter
+  material_ui: ^1.1.0
+  cupertino_ui: ^1.0.0
+  mobileuse_flutter:
+    path: ../mobileuse_flutter

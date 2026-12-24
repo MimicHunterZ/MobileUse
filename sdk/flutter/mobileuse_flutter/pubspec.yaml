@@ -2,10 +2,14 @@ name: mobileuse_flutter
 version: 0.1.0
 publish_to: none
 environment:
-  sdk: ^3.10.0
+  sdk: ^3.9.0
+  flutter: ">=3.35.0"
 dependencies:
   flutter:
     sdk: flutter
+  # Both 0.0.1 releases re-export the SDK widgets on Flutter 3.35.
+  cupertino_ui: ">=0.0.1 <2.0.0"
+  material_ui: ">=0.0.1 <2.0.0"
 dev_dependencies:
   flutter_test:
     sdk: flutter

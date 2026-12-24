@@ -14,6 +14,8 @@ import 'eval_scene.dart';
 
 const channel = MethodChannel('probe');
 final nav = GlobalKey<NavigatorState>();
+final email = TextEditingController(text: 'contact@example.test');
+final password = TextEditingController(text: 'hidden-password-42');
 final defaultFocus = FocusNode();
 final explicitFocus = FocusNode();
 
@@ -717,12 +719,20 @@ Widget page(String scene) {
         child: Column(
           children: [
             TextField(
+              controller: email,
+              autofillHints: null,
               focusNode: defaultFocus,
               decoration: const InputDecoration(hintText: '邮箱'),
             ),
             TextField(
               focusNode: explicitFocus,
               decoration: const InputDecoration(hintText: '姓名'),
+            ),
+            TextField(
+              controller: password,
+              autofillHints: null,
+              obscureText: true,
+              decoration: const InputDecoration(hintText: '密码'),
             ),
             const TextField(
               readOnly: true,

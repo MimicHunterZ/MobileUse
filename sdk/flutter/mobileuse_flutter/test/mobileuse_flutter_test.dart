@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 
+// Exercise apps that still use the SDK widgets after the UI package split.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,46 +11,8 @@ import 'package:mobileuse_flutter/mobileuse_flutter.dart';
 import 'package:mobileuse_flutter/src/eval_bridge.dart';
 import 'package:mobileuse_flutter/src/generated_protocol.dart' as wire;
 
-const _channelName = 'io.github.mimichunterz.mobileuse/tree';
-const _codec = StandardMethodCodec();
-
-Future<ByteData?> _sendPlatformMethodCall(
-  WidgetTester tester,
-  String method, [
-  Object? arguments,
-]) async {
-  final messenger =
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  final completer = Completer<ByteData?>();
-  final delivery = messenger.handlePlatformMessage(
-    _channelName,
-    _codec.encodeMethodCall(MethodCall(method, arguments)),
-    completer.complete,
-  );
-  while (!completer.isCompleted && tester.binding.hasScheduledFrame) {
-    await tester.pump();
-  }
-  await delivery;
-  return completer.future;
-}
-
-Future<Map<String, dynamic>> _requestSnapshot(
-  WidgetTester tester, [
-  Object? arguments,
-]) async {
-  final reply = await _sendPlatformMethodCall(tester, 'snapshot', arguments);
-  expect(reply, isNotNull);
-  final payload = _codec.decodeEnvelope(reply!) as String;
-  final data = jsonDecode(payload) as Map<String, dynamic>;
-  data['nodes'] = (data['nodes'] as List).cast<Map<String, dynamic>>();
-  return data;
-}
-
-Future<Map<String, dynamic>> _snapshot(
-  WidgetTester tester, {
-  required bool usePoints,
-  required bool flat,
-}) => _requestSnapshot(tester, {'unit': usePoints ? 'pt' : 'px', 'flat': flat});
+import 'lib/material_ui/lib/app.dart';
+import 'snapshot_channel.dart';
 
 const _requiredKeys = <String>[
   'id',
@@ -99,7 +63,7 @@ class _EmptyClip extends CustomClipper<Rect> {
 
 Future<({Map<int, Map<String, dynamic>> byId, List<int> retained})>
 _captureElements(WidgetTester tester) async {
-  final data = await _snapshot(tester, usePoints: true, flat: true);
+  final data = await readSnapshot(tester, usePoints: true, flat: true);
   final nodes = data['nodes'] as List<Map<String, dynamic>>;
   final elements = data['elements'] as Map;
   final ids = (elements['byNode'] as List).cast<int>();
@@ -125,8 +89,83 @@ void main() {
   tearDown(() {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(const MethodChannel(_channelName), null);
-    messenger.setMessageHandler(_channelName, null);
+    messenger.setMockMethodCallHandler(const MethodChannel(snapshotChannelName), null);
+    messenger.setMessageHandler(snapshotChannelName, null);
+  });
+
+  testWidgets('a nested material_ui/lib in an app keeps its creation site', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      Directionality(textDirection: TextDirection.ltr, child: applicationLabel()),
+    );
+    final snapshot = await readSnapshot(tester, usePoints: true, flat: true);
+    final nodes = snapshot['nodes'] as List<Map<String, dynamic>>;
+    final label = nodes.singleWhere((node) => node['text'] == 'Local');
+    final sources = snapshot['sources'] as Map;
+    if (!WidgetInspectorService.instance.isWidgetCreationTracked()) {
+      expect(label['testId'], isNull);
+      expect(sources['byNode'], isEmpty);
+      return;
+    }
+    expect(label['testId'], 'local');
+    expect(label['flutter']['local'], true);
+    final index = sources['byNode'][label['id'] - 1] as int;
+    final site = sources['sites'][index - 1];
+    expect(site['local'], true);
+    expect(sources['files'][site['fileIndex']], endsWith('/material_ui/lib/app.dart'));
+  });
+
+  testWidgets('preserves omitted, mixed, false, true and disabled flags', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              Checkbox(
+                key: const ValueKey('mixed'),
+                value: null,
+                tristate: true,
+                onChanged: (_) {},
+              ),
+              const Checkbox(
+                key: ValueKey('disabled'),
+                value: true,
+                onChanged: null,
+              ),
+              Switch(
+                key: const ValueKey('off'),
+                value: false,
+                onChanged: (_) {},
+              ),
+              Switch(key: const ValueKey('on'), value: true, onChanged: (_) {}),
+              IconButton(
+                key: const ValueKey('selected'),
+                isSelected: true,
+                onPressed: () {},
+                icon: const Icon(Icons.home),
+              ),
+              const Text('label', key: ValueKey('plain')),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final data = await readSnapshot(tester, usePoints: true, flat: true);
+    final nodes = data['nodes'] as List<Map<String, dynamic>>;
+    Map<String, dynamic> node(String id) =>
+        _findByTestId(nodes, id, flat: true);
+    expect(node('mixed')['state'].containsKey('checked'), false);
+    expect(node('disabled')['state']['checked'], true);
+    expect(node('disabled')['state']['enabled'], false);
+    expect(node('disabled')['actions'], isEmpty);
+    expect(node('off')['state']['checked'], false);
+    expect(node('on')['state']['checked'], true);
+    expect(node('selected')['state']['selected'], true);
+    expect(node('plain')['state'].containsKey('checked'), false);
   });
 
   testWidgets('preserves field names and JSON text on the snapshot channel', (
@@ -134,7 +173,7 @@ void main() {
   ) async {
     const text = '{"noBox":false}';
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel(_channelName), (_) async => null);
+        .setMockMethodCallHandler(const MethodChannel(snapshotChannelName), (_) async => null);
     await wire.bindSnapshotChannel(
       (_, _) async => wire.FlutterSnapshot(
         nodes: [
@@ -159,7 +198,7 @@ void main() {
         sources: wire.FlutterSourceTable(files: [], sites: [], byNode: [-1]),
       ),
     );
-    final data = await _requestSnapshot(tester);
+    final data = await requestSnapshot(tester);
     final node = (data['nodes'] as List).single as Map;
     expect(node['flutter'], {'noBox': true});
     expect(node['text'], text);
@@ -176,7 +215,7 @@ void main() {
     (tester) async {
       final hostCalls = <MethodCall>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(const MethodChannel(_channelName), (
+          .setMockMethodCallHandler(const MethodChannel(snapshotChannelName), (
             call,
           ) async {
             hostCalls.add(call);
@@ -210,7 +249,7 @@ void main() {
         const {'unit': 'px', 'flat': false},
         const {'unit': 'invalid', 'flat': 'true'},
       ]) {
-        final data = await _requestSnapshot(tester, args);
+        final data = await requestSnapshot(tester, args);
         final nodes = data['nodes'] as List<Map<String, dynamic>>;
         expect(nodes, hasLength(1));
         expect(nodes.single.containsKey('children'), isTrue);
@@ -220,7 +259,7 @@ void main() {
         expect(box['bounds']['height'], 100.0);
       }
 
-      final ptNested = await _requestSnapshot(tester, const {
+      final ptNested = await requestSnapshot(tester, const {
         'unit': 'pt',
         'flat': false,
       });
@@ -230,7 +269,7 @@ void main() {
       expect(ptNestedBox['bounds']['width'], 100.0);
       expect(ptNestedBox['bounds']['height'], 50.0);
 
-      final pxFlat = await _requestSnapshot(tester, const {
+      final pxFlat = await requestSnapshot(tester, const {
         'unit': 'px',
         'flat': true,
       });
@@ -242,7 +281,7 @@ void main() {
       expect(pxFlatBox['bounds']['width'], 200.0);
       expect(pxFlatBox['bounds']['height'], 100.0);
 
-      final ptFlat = await _requestSnapshot(tester, const {
+      final ptFlat = await requestSnapshot(tester, const {
         'unit': 'pt',
         'flat': true,
       });
@@ -251,7 +290,7 @@ void main() {
       expect(ptFlatBox['bounds']['width'], 100.0);
       expect(ptFlatBox['bounds']['height'], 50.0);
 
-      expect(await _sendPlatformMethodCall(tester, 'unknown'), isNull);
+      expect(await sendPlatformMethodCall(tester, 'unknown'), isNull);
     },
   );
   testWidgets(
@@ -410,7 +449,7 @@ void main() {
         ),
       ),
     );
-    final data = await _snapshot(tester, usePoints: true, flat: true);
+    final data = await readSnapshot(tester, usePoints: true, flat: true);
     final nodes = data['nodes'] as List<Map<String, dynamic>>;
     final sources = data['sources'] as Map<String, dynamic>;
     final ids = (sources['byNode'] as List).cast<int>();
@@ -452,7 +491,7 @@ void main() {
       ),
     );
     final nodes =
-        (await _snapshot(tester, usePoints: true, flat: true))['nodes']
+        (await readSnapshot(tester, usePoints: true, flat: true))['nodes']
             as List<Map<String, dynamic>>;
     final node = _findByTestId(nodes, 'empty', flat: true);
     expect(node['visibility']['kind'], 'offscreen');
@@ -563,8 +602,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final android = await _snapshot(tester, usePoints: false, flat: false);
-        final ios = await _snapshot(tester, usePoints: true, flat: true);
+        final android = await readSnapshot(tester, usePoints: false, flat: false);
+        final ios = await readSnapshot(tester, usePoints: true, flat: true);
         final nested = android['nodes'] as List<Map<String, dynamic>>;
         final flat = ios['nodes'] as List<Map<String, dynamic>>;
         expect(ios['sources'], android['sources']);
@@ -731,7 +770,7 @@ void main() {
 
         await tester.tap(find.byKey(const ValueKey<String>('editable_field')));
         await tester.pump();
-        final focusedSnapshot = await _snapshot(
+        final focusedSnapshot = await readSnapshot(
           tester,
           usePoints: false,
           flat: false,
@@ -752,7 +791,7 @@ void main() {
     tester,
   ) async {
     final resolveReply = await tester.runAsync(
-      () => _sendPlatformMethodCall(
+      () => sendPlatformMethodCall(
         tester,
         'evalResolve',
         jsonEncode({
@@ -763,7 +802,7 @@ void main() {
     );
     expect(resolveReply, isNotNull);
     try {
-      final resolvedPayload = _codec.decodeEnvelope(resolveReply!) as String;
+      final resolvedPayload = snapshotCodec.decodeEnvelope(resolveReply!) as String;
       final resolved = jsonDecode(resolvedPayload) as Map<String, dynamic>;
       expect(resolved['vmServiceUri'], matches(RegExp(r'^ws://')));
       expect(resolved['isolateId'], isA<String>());
@@ -783,7 +822,7 @@ void main() {
     expect(resolvedWithUri.pinId, isNull);
 
     final releaseReply = await tester.runAsync(
-      () => _sendPlatformMethodCall(
+      () => sendPlatformMethodCall(
         tester,
         'evalRelease',
         jsonEncode({'pinId': 'pin_missing'}),
@@ -791,7 +830,7 @@ void main() {
     );
     expect(releaseReply, isNotNull);
     final released =
-        jsonDecode(_codec.decodeEnvelope(releaseReply!) as String)
+        jsonDecode(snapshotCodec.decodeEnvelope(releaseReply!) as String)
             as Map<String, dynamic>;
     expect(released, {'released': false});
   });

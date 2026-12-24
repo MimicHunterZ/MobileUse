@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:developer' show Service;
 import 'dart:isolate' show Isolate;
-import 'dart:ui' show CheckedState;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+// Apps can still use the SDK TextField even when material_ui is installed.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' as sdk show TextField;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart' show RootIsolateToken;
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' as material show TextField;
 
 import 'src/eval_bridge.dart';
 import 'src/generated_protocol.dart' as wire;
@@ -55,6 +58,25 @@ abstract final class MobileUseFlutter {
 
 typedef _Node = wire.FlutterSnapshotNode;
 
+(String?, String?) _fieldData(Widget widget) {
+  String? visibleText(bool obscure, TextEditingController? controller) =>
+      obscure ? null : controller?.text;
+
+  if (widget is sdk.TextField) {
+    return (
+      visibleText(widget.obscureText, widget.controller),
+      widget.decoration?.hintText,
+    );
+  }
+  if (widget is material.TextField) {
+    return (
+      visibleText(widget.obscureText, widget.controller),
+      widget.decoration?.hintText,
+    );
+  }
+  return (null, null);
+}
+
 final _elementIds = Expando<int>();
 final _elements = <int, WeakReference<Element>>{};
 int _nextElementId = 1;
@@ -65,18 +87,39 @@ int _register(Element element) {
   return id;
 }
 
+// Flutter 3.35 exposes separate presence and value booleans. Later SDKs
+// use enums. Both encode the same information in the public flag mask.
+extension type _ControlFlags._(int _bits) {
+  // ignore: deprecated_member_use
+  _ControlFlags(SemanticsData data) : this._(data.flags);
+
+  bool _has(SemanticsFlag flag) => _bits & flag.index != 0;
+  bool? _read(SemanticsFlag present, SemanticsFlag value) =>
+      _has(present) ? _has(value) : null;
+
+  bool get checkable =>
+      _has(SemanticsFlag.hasCheckedState) ||
+      _has(SemanticsFlag.hasToggledState);
+  bool? get enabled =>
+      _read(SemanticsFlag.hasEnabledState, SemanticsFlag.isEnabled);
+  bool? get checked => _has(SemanticsFlag.isCheckStateMixed)
+      ? null
+      : _read(SemanticsFlag.hasCheckedState, SemanticsFlag.isChecked) ??
+            _read(SemanticsFlag.hasToggledState, SemanticsFlag.isToggled);
+  bool? get selected =>
+      _read(SemanticsFlag.hasSelectedState, SemanticsFlag.isSelected);
+  bool? get focused =>
+      _read(SemanticsFlag.isFocusable, SemanticsFlag.isFocused);
+}
+
 void _readSemantics(_Node node, SemanticsData data) {
   final state = node.state;
   final flags = data.flagsCollection;
-  final enabled = flags.isEnabled.toBoolOrNull();
-  final checked = switch (flags.isChecked) {
-    CheckedState.isTrue => true,
-    CheckedState.isFalse => false,
-    CheckedState.none => flags.isToggled.toBoolOrNull(),
-    CheckedState.mixed => null,
-  };
-  final selected = flags.isSelected.toBoolOrNull();
-  final focused = flags.isFocused.toBoolOrNull();
+  final control = _ControlFlags(data);
+  final enabled = control.enabled;
+  final checked = control.checked;
+  final selected = control.selected;
+  final focused = control.focused;
   if (enabled != null) state.enabled = enabled;
   if (checked != null) state.checked = checked;
   if (selected != null) state.selected = selected;
@@ -169,11 +212,11 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
           )
         : Rect.zero;
     final rect = transformed.isFinite ? transformed : Rect.zero;
-    final local = debugIsWidgetLocalCreation(w);
     final visible = rect.intersect(clip);
     final name = w.runtimeType.toString();
-    widgetSources.add(w, name, local);
+    final local = widgetSources.add(w, name);
     final platformViewId = _platformViewId(r);
+    final (value, hint) = _fieldData(w);
     final node = _Node(
       id: visibleById.length,
       simpleName: name,
@@ -182,9 +225,9 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
       testId: w.key is ValueKey<String> && local
           ? (w.key as ValueKey<String>).value
           : null,
-      value: w is TextField && !w.obscureText ? w.controller?.text : null,
+      value: value,
       text: w is Text ? w.data ?? w.textSpan?.toPlainText() : null,
-      hint: w is TextField ? w.decoration?.hintText : null,
+      hint: hint,
       flutter: wire.FlutterNodeInfo(
         local: local ? true : null,
         platformViewId: platformViewId,
@@ -241,8 +284,7 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
             data.hasAction(SemanticsAction.setText) ||
             data.scrollPosition != null ||
             data.flagsCollection.isTextField ||
-            data.flagsCollection.isChecked != CheckedState.none ||
-            data.flagsCollection.isToggled.toBoolOrNull() != null)) {
+            _ControlFlags(data).checkable)) {
       // Independent boundaries can share a single local wrapper.
       control = node;
     }
@@ -325,13 +367,16 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
     return local;
   }
 
-  visit(
-    binding.rootElement!,
-    null,
-    Offset.zero & (view.physicalSize / scale),
-    false,
-    null,
-  );
+  final sourceTable = widgetSources.collect(() {
+    visit(
+      binding.rootElement!,
+      null,
+      Offset.zero & (view.physicalSize / scale),
+      false,
+      null,
+    );
+    return elementIds.length;
+  });
   (_Node, bool)? blockerAt(RenderBox box, Offset point, HitTestResult hit) {
     if (hit.path.any((entry) => entry.target == box)) return null;
     final ancestors = <RenderObject>{};
@@ -443,6 +488,6 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
       byNode: elementIds.toList(),
       retained: _elements.keys.where((id) => !elementIds.contains(id)).toList(),
     ),
-    sources: widgetSources.collect(),
+    sources: sourceTable,
   );
 }
