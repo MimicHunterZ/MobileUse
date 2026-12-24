@@ -193,7 +193,7 @@ Android 一次提交整条 `input swipe`，中断后等待设备完成抬起。i
 
 ### 拖动
 
-`InputRouter` 在按下前从同一次实时查询解析两端引用，提交前复核两端的有效性。引用按点击规则选点，再按屏幕坐标计算[直线轨迹](../commands/drag.md#目标与轨迹)。设备后端在同一次触摸内控制起点等待、移动和终点停留。
+`InputRouter` 在按下前从同一次实时查询解析两端引用，提交前复核两端的有效性。引用按点击规则选点，再按屏幕坐标计算[直线轨迹](../../.agents/skills/mobileuse/references/drag.md#选择目标和时序)。设备后端在同一次触摸内控制起点等待、移动和终点停留。
 
 Android 的 `input swipe` 无法独立控制两端等待。[adb 后端](../../packages/mused/src/input/adb-drag.ts)通过同一条 shell 连接传输并启动[短时辅助程序](../../packages/mused/native/MuseDrag.java)，收到就绪通知后复核屏幕、焦点、系统占用区、会话和引用，通过后才发送继续指令。辅助程序通过系统输入服务发送同一按下时间的触摸事件，标准输入关闭时停止等待并尝试抬起，shell 退出时清理临时文件。构建 `mused` 需要 JDK 17 以上和 Android SDK 平台、Build Tools（`ANDROID_HOME`）。发布包内含编译产物，使用时只需 adb。
 

@@ -44,7 +44,7 @@ function optionDefault(option: Option) {
   if (option.kind === "flag") return "关闭";
   if (option.value.duration === "ttl")
     return `由 mused 决定，当前为 ${code(`${DEFAULT_LOCK_TTL_MS / 60_000}m`)}`;
-  return option.default === undefined ? "—" : code(option.default);
+  return option.default === undefined ? (option.runtimeDefault ?? "—") : code(option.default);
 }
 
 function globals() {
@@ -187,12 +187,20 @@ function inputOutput({ result, fields }: Extract<CommandSpec["output"], { format
 }
 
 function reference(path: string, spec: CommandSpec, source: string) {
-  const args = spec.usages.flatMap((usage) => usage.args);
+  const args = new Set(spec.usages.flatMap((usage) => usage.args));
   const local = commandOptions(spec).filter(
     (option) => !globalOptions.some(({ name }) => name === option.name),
   );
   const parameters = [
-    ...args.map((arg) => [code(arg.syntax), arg.description, arg.optional ? "可省略" : "必填"]),
+    ...Array.from(args, (arg) => [
+      arg.label ? `${arg.label} ${code(arg.syntax)}` : code(arg.syntax),
+      arg.description,
+      arg.optional
+        ? "可省略"
+        : spec.usages.every((usage) => usage.args.includes(arg))
+          ? "必填"
+          : "对应形式必填",
+    ]),
     ...local.map((option) => [
       optionLabel(option),
       optionDescription(option),

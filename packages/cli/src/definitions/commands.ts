@@ -1,5 +1,6 @@
 import type { FindMatch, FindResult } from "@mimichunterz/mobileuse-protocol";
 import { environmentCommands } from "./environment.ts";
+import { gestureCommands } from "./gestures.ts";
 import { type InputProtocol, inputConditions, inputFormatOption, pressFields } from "./input.ts";
 import { targetOptions } from "./options.ts";
 import { inputTarget } from "./targets.ts";
@@ -70,6 +71,7 @@ export function createCommands(protocol: InputProtocol) {
   return {
     ...environmentCommands,
     ...queryCommands,
+    ...gestureCommands(protocol),
     tap: {
       summary: "按控件引用或全屏坐标点击一次。",
       options: inputOptions,

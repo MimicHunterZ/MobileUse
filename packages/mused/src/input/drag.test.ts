@@ -20,6 +20,26 @@ const drag = {
 } as const;
 const { quantize } = new AdbInput("adb");
 
+it.each(["swipe", "drag"] as const)(
+  "keeps an omitted %s distance on screen and rejects explicit overflow",
+  (action) => {
+    const path = {
+      target: { x: 100, y: 50 },
+      direction: "right",
+      durationMs: 300,
+      deadlineMs: 1000,
+    } as const;
+    const input = action === "drag" ? { ...drag, ...path } : { ...path, action };
+    expect(prepareGesture(input, screen, {}, quantize)).toMatchObject({
+      point: path.target,
+      end: { x: 199, y: 50 },
+    });
+    expect(() => prepareGesture({ ...input, distance: 0.5 }, screen, {}, quantize)).toThrow(
+      expect.objectContaining({ code: "INVALID_ARGS" }),
+    );
+  },
+);
+
 it("moves from a tap point beyond the source by a fraction of the screen", () => {
   const gesture = prepareGesture(
     { ...drag, direction: "down", distance: 0.25 },

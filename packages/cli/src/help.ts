@@ -6,13 +6,20 @@ export function optionUsage(option: Option) {
 }
 
 export function renderUsages(path: string, spec: CommandSpec): string[] {
-  return spec.usages.map(({ args, options }) =>
-    [
+  return spec.usages.map(({ args, options }) => {
+    const local = [...options, ...spec.options].filter(
+      (option) => !globalOptions.some((shared) => option.name === shared.name),
+    );
+    const times = local.flatMap((option) =>
+      option.kind === "value" && option.value.unit === "ms" && option.default !== undefined
+        ? [option.default]
+        : [],
+    );
+    return [
       path,
       ...args.map((arg) => (arg.optional ? `[${arg.syntax}]` : arg.syntax)),
-      ...[...spec.options, ...options]
-        .filter((option) => !globalOptions.some((shared) => option.name === shared.name))
-        .map((option) => `[${optionUsage(option)}]`),
-    ].join(" "),
-  );
+      ...local.map((option) => `[${optionUsage(option)}]`),
+      ...(times.length ? [`(default${times.length === 1 ? "" : "s"} ${times.join(", ")} ms)`] : []),
+    ].join(" ");
+  });
 }

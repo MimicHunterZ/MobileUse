@@ -2,7 +2,6 @@ import {
   checkSchema,
   DaemonMethod,
   DeviceKeySchema,
-  GestureDelaySchema,
   GestureDurationSchema,
   type InputErrorData,
   type InputParams,
@@ -13,8 +12,9 @@ import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, type ParsedArgs, type ParsedFlags, parseValue } from "../argv.ts";
 import { type CallDaemon, receiptTimeoutMs } from "../call-daemon.ts";
 
-import { commands, inputFormat } from "../definitions/runtime.ts";
-import { inputTarget } from "../definitions/targets.ts";
+import { distanceOption } from "../definitions/gestures.ts";
+import { commands, direction, inputFormat } from "../definitions/runtime.ts";
+import { coordinate, inputTarget } from "../definitions/targets.ts";
 
 function parseTarget(raw: string) {
   return parseValue(inputTarget, raw);
@@ -26,10 +26,6 @@ const keyUsage =
 export const inputUsage = [
   keyUsage,
   "doubletap <@ref|x,y> [--interval N] (screen px, positive integer ms, default 100)",
-  "swipe [@ref|x,y] up|down|left|right [--distance fraction|px] [--duration MS] (defaults 0.5, 300 ms)",
-  "swipe x,y x,y [--duration MS]",
-  "drag <@ref|x,y> <@ref|x,y> [--hold MS] [--duration MS] [--pause MS] (defaults 0, 300, 0 ms)",
-  "drag <@ref|x,y> up|down|left|right [--distance fraction|px] [--hold MS] [--duration MS] [--pause MS]",
   "longpress <@ref|x,y> [--duration N] (screen px, positive integer ms, default 1000)",
 ];
 
@@ -58,19 +54,17 @@ const inputParsers = {
   swipe: ({ positionals, flags }: ParsedArgs) => swipeArgs(positionals, flags),
   drag: ({ positionals, flags }: ParsedArgs) => {
     const [, from, to] = positionals;
-    if (positionals.length !== 3 || from === undefined || to === undefined)
-      throw new RpcProtocolError("INVALID_ARGS", "Expected drag <@ref|x,y> <@ref|x,y|direction>");
-    const target = parseTarget(from);
+    const target = parseValue(inputTarget, from);
     const common = {
       action: "drag",
       target,
-      holdMs: milliseconds(flags, "hold", "0"),
-      durationMs: milliseconds(flags, "duration", "300"),
-      pauseMs: milliseconds(flags, "pause", "0"),
+      holdMs: gestureTime(commands.drag, flags, "hold"),
+      durationMs: gestureTime(commands.drag, flags, "duration"),
+      pauseMs: gestureTime(commands.drag, flags, "pause"),
     } as const;
     const path = displacement(to, flags);
     if (path) return { ...common, ...path };
-    const end = parseTarget(to);
+    const end = parseValue(inputTarget, to);
     if (
       "ref" in target
         ? "ref" in end && target.ref === end.ref
@@ -153,14 +147,10 @@ function pressTarget(action: string, positionals: readonly string[]) {
   return parseTarget(raw);
 }
 
-function milliseconds(
-  flags: ParsedFlags,
-  flag: "duration" | "interval" | "hold" | "pause",
-  fallback: string,
-) {
+function milliseconds(flags: ParsedFlags, flag: "duration" | "interval", fallback: string) {
   const raw = flags.values[flag] ?? fallback;
   const durationMs = Number(raw);
-  const schema = flag === "hold" || flag === "pause" ? GestureDelaySchema : GestureDurationSchema;
+  const schema = GestureDurationSchema;
   if (!/^\d+$/.test(raw) || !checkSchema(schema, durationMs)) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
@@ -170,49 +160,41 @@ function milliseconds(
   return durationMs;
 }
 
+function gestureTime(
+  command: typeof commands.drag | typeof commands.swipe,
+  flags: ParsedFlags,
+  name: "duration" | "hold" | "pause",
+) {
+  for (const option of command.options) {
+    if (option.name === name) return parseValue(option.value, flags.values[name]);
+  }
+  throw new Error(`Missing gesture option --${name}`);
+}
+
 function swipeArgs(args: readonly string[], flags: ParsedFlags) {
-  const last = args.at(-1);
-  if (last === undefined || args.length < 2 || args.length > 3)
-    throw new RpcProtocolError(
-      "INVALID_ARGS",
-      "Expected swipe [@ref|x,y] direction or swipe x,y x,y",
-    );
-  const target = args.length === 3 ? parseTarget(args[1] ?? "") : "center";
-  const common = { action: "swipe", durationMs: milliseconds(flags, "duration", "300") } as const;
-  const path = displacement(last, flags);
-  if (path) return { ...common, target, ...path } as const;
-  const end = parseTarget(last);
-  if (
-    target === "center" ||
-    "ref" in target ||
-    "ref" in end ||
-    (target.x === end.x && target.y === end.y)
-  )
-    throw new RpcProtocolError(
-      "INVALID_ARGS",
-      "Explicit swipe needs two distinct coordinates and no --distance",
-    );
+  const common = {
+    action: "swipe",
+    durationMs: gestureTime(commands.swipe, flags, "duration"),
+  } as const;
+  const path = displacement(args.at(-1), flags);
+  if (path) {
+    const target = args.length === 3 ? parseValue(inputTarget, args[1]) : "center";
+    return { ...common, target, ...path } as const;
+  }
+  const target = parseValue(coordinate, args[1]);
+  const end = parseValue(coordinate, args[2]);
+  if (target.x === end.x && target.y === end.y)
+    throw new RpcProtocolError("INVALID_ARGS", "Swipe endpoints must be distinct");
   return { ...common, target, end };
 }
 
-function displacement(direction: string, flags: ParsedFlags) {
-  const raw = flags.values.distance;
-  if (direction !== "up" && direction !== "down" && direction !== "left" && direction !== "right") {
-    if (raw !== undefined)
-      throw new RpcProtocolError("INVALID_ARGS", "--distance requires a direction");
-    return undefined;
-  }
-  if (raw === undefined) return { direction } as const;
-  const distance = Number(raw);
-  if (
-    !(
-      (/^\d+$/.test(raw) && Number.isSafeInteger(distance) && distance > 0) ||
-      (/^0?\.\d+$/.test(raw) && distance > 0 && distance < 1)
-    )
-  )
-    throw new RpcProtocolError(
-      "INVALID_ARGS",
-      "Expected --distance as a fraction (0,1) or positive integer px",
-    );
-  return { direction, distance } as const;
+function displacement(raw: string | undefined, flags: ParsedFlags) {
+  if (raw === undefined) return undefined;
+  const value = direction.parse(raw);
+  if (value === undefined) return undefined;
+  const distance = flags.values.distance;
+  return {
+    direction: value,
+    ...(distance !== undefined && { distance: parseValue(distanceOption.value, distance) }),
+  };
 }

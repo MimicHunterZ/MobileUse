@@ -44,7 +44,7 @@ export class ParseArgvError extends RpcProtocolError {
 interface CommandShape {
   maxArgs: number;
   options: readonly Token[];
-  usages?: readonly Usage[];
+  usages?: readonly { args: Usage["args"]; options: readonly Token[] }[];
 }
 
 const shapes = new Map<string, CommandShape>(Object.entries(legacy));
@@ -52,7 +52,10 @@ for (const [path, spec] of Object.entries(commands)) {
   shapes.set(path, {
     maxArgs: Math.max(...spec.usages.map((usage) => usage.args.length)),
     options: commandOptions(spec),
-    usages: spec.usages,
+    usages: spec.usages.map(({ args, options }) => ({
+      args,
+      options: [...spec.options, ...options],
+    })),
   });
 }
 
@@ -122,6 +125,20 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
   return { flags: { values, booleans }, positionals };
 }
 
+function matchesUsage(args: Usage["args"], operands: readonly string[]) {
+  if (operands.length > args.length) return false;
+  let required = args.filter((arg) => !arg.optional).length;
+  let index = 0;
+  for (const arg of args) {
+    if (arg.optional && operands.length - index === required) continue;
+    const raw = operands[index++];
+    if (raw === undefined || raw.length < (arg.minLength ?? 1)) return false;
+    if (arg.parse && arg.parse(raw) === undefined) return false;
+    if (!arg.optional) required--;
+  }
+  return index === operands.length;
+}
+
 export function commandArgs(
   args: ParsedArgs,
   env: Record<string, string | undefined>,
@@ -130,7 +147,18 @@ export function commandArgs(
   const path = commandPath(args.positionals);
   const shape = shapes.get(path ?? "");
   if (!shape) throw new RpcProtocolError("INVALID_ARGS", "Expected a command path");
-  for (const option of shape.options) {
+  let options = shape.options;
+  if (shape.usages) {
+    const operands = args.positionals.slice(path?.split(" ").length);
+    const usage = shape.usages.find((usage) => matchesUsage(usage.args, operands));
+    if (!usage) throw new RpcProtocolError("INVALID_ARGS", `Invalid arguments for ${path}`);
+    options = usage.options;
+    for (const name of [...Object.keys(values), ...args.flags.booleans]) {
+      if (!options.some((option) => option.name === name))
+        throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option --${name}`);
+    }
+  }
+  for (const option of options) {
     if (option.kind !== "value") continue;
     const explicit = values[option.name];
     if (explicit !== undefined) {
@@ -146,18 +174,6 @@ export function commandArgs(
     const inherited = "env" in option ? env[option.env] : undefined;
     if (inherited) values[option.name] = inherited;
     else if ("default" in option) values[option.name] = option.default;
-  }
-  if (shape.usages) {
-    const operands = args.positionals.slice(path?.split(" ").length);
-    const matches = shape.usages.some(
-      ({ args }) =>
-        operands.length <= args.length &&
-        args.every((arg, i) => {
-          const raw = operands[i];
-          return raw === undefined ? arg.optional : raw.length >= (arg.minLength ?? 1);
-        }),
-    );
-    if (!matches) throw new RpcProtocolError("INVALID_ARGS", `Invalid arguments for ${path}`);
   }
   const timeoutMs = parseDurationMs(values.timeout ?? timeoutOption.default, timeoutOption.name);
   if (timeoutMs > MAX_RPC_TIMEOUT_MS)

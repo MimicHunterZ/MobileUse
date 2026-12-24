@@ -1,10 +1,40 @@
 import type { InputResult } from "@mimichunterz/mobileuse-protocol";
 import type { Option } from "./types.ts";
 
+type MillisecondRange = { minimum?: number; maximum?: number };
+
 export type InputProtocol = Pick<
   typeof import("@mimichunterz/mobileuse-protocol"),
-  "DEFAULT_INPUT_FORMAT" | "InputFormats"
->;
+  "DEFAULT_INPUT_FORMAT" | "InputFormats" | "GestureDirections"
+> & {
+  GestureDurationSchema: MillisecondRange;
+  GestureDelaySchema: MillisecondRange;
+};
+
+export function millisecondsOption<const Name extends string>(
+  name: Name,
+  { minimum, maximum }: MillisecondRange,
+  defaultValue: number,
+  description: string,
+) {
+  if (minimum === undefined || maximum === undefined)
+    throw new Error(`Missing range for --${name}`);
+  return {
+    name,
+    kind: "value",
+    default: String(defaultValue),
+    description,
+    value: {
+      syntax: "MS",
+      unit: "ms",
+      description: `${minimum} 至 ${maximum} 毫秒，无单位后缀的十进制整数`,
+      parse(raw: string) {
+        const value = Number(raw);
+        return /^\d+$/.test(raw) && value >= minimum && value <= maximum ? value : undefined;
+      },
+    },
+  } as const satisfies Option;
+}
 
 export function inputFormatOption(protocol: InputProtocol) {
   const formats = protocol.InputFormats;

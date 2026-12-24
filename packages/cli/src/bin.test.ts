@@ -277,6 +277,9 @@ it("rejects conflicting drag endpoints, invalid timing and misplaced options bef
     ["drag", "1,2", "1.0,2"],
     ["drag", "@1", "@2", "--distance", "1"],
     ["drag", "@1", "up", "--distance", "0"],
+    ["drag", "@1", "up", "--distance", "0.5", "--distance=2"],
+    ["drag", "@1", "right", "--duration", "1s"],
+    ["drag", "1,2", "3,4", "--distance=1"],
     ["drag", "@1", "@2", "--duration", "0"],
     ["drag", "@1", "@2", "--hold", "-1"],
     ["drag", "@1", "@2", "--pause", "2147483648"],
@@ -286,6 +289,7 @@ it("rejects conflicting drag endpoints, invalid timing and misplaced options bef
     ["tap", "@1", "--pause", "10"],
   ]) {
     const result = await runCli(args, { paths, env: {} });
+    expect(result.exitCode).toBe(2);
     expect(JSON.parse(result.stdout)).toMatchObject({
       error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
     });
@@ -314,6 +318,7 @@ it("rejects ambiguous swipe paths and invalid units before connecting", async ()
     ]),
   ]) {
     const result = await runCli(["swipe", ...args], { paths, env: {} });
+    expect(result.exitCode).toBe(2);
     expect(JSON.parse(result.stdout)).toMatchObject({
       command: "swipe",
       error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
@@ -332,6 +337,47 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
     args: ["longpress", "@42"],
     params: { action: "longpress", target: { ref: 42 }, durationMs: 1000 },
     receipt: { target: "@42" },
+  },
+  ...["swipe", "drag"].flatMap((action) => {
+    const point = { x: 100, y: 50 };
+    const params = {
+      action,
+      target: point,
+      direction: "right",
+      durationMs: 300,
+      ...(action === "drag" && { holdMs: 0, pauseMs: 0 }),
+    };
+    return [
+      { args: [action, "100,50", "right"], params, receipt: { point, end: { x: 199, y: 50 } } },
+      {
+        args: [action, "100,50", "right", "--distance", "0.5"],
+        params: { ...params, distance: 0.5 },
+        receipt: { point, end: { x: 250, y: 50 } },
+      },
+    ];
+  }),
+  {
+    args: ["drag", "12,34", "80,40"],
+    params: {
+      action: "drag",
+      target: { x: 12, y: 34 },
+      end: { x: 80, y: 40 },
+      holdMs: 0,
+      durationMs: 300,
+      pauseMs: 0,
+    },
+    receipt: { end: { x: 80, y: 40 } },
+  },
+  {
+    args: ["swipe", "@12", "right", "--distance", "25"],
+    params: {
+      action: "swipe",
+      target: { ref: 12 },
+      direction: "right",
+      distance: 25,
+      durationMs: 300,
+    },
+    receipt: { target: "@12", end: { x: 37, y: 34 } },
   },
   {
     args: ["drag", "@12", "@25"],

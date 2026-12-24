@@ -413,6 +413,9 @@ const displacement = {
     ]),
   ),
 };
+export const GestureDirections = Object.freeze(
+  displacement.direction.anyOf.map((option) => option.const),
+);
 export const GestureDelaySchema = Type.Integer({ minimum: 0, maximum: 0x7fffffff });
 const drag = {
   ...press,

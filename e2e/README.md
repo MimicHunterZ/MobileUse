@@ -83,6 +83,24 @@ pnpm e2e ios --suite package --device "$IOS16_UDID" --second-device "$IOS26_UDID
 pnpm e2e android --device emulator-5554
 ```
 
+## 滑动与拖动验收
+
+滑动用例通过应用的子项取消记录、手势回调和滚动位移核对实际效果。iOS 的 `multi` 套件还验证旋转前的旧引用、横屏斜线终点和重启恢复，会重启两台测试模拟器。
+
+```bash
+pnpm e2e android --device emulator-5554 --suite touch
+pnpm e2e ios --device "$UDID" --suite swipe
+pnpm e2e flutter --platform android --device emulator-5554 --suite input --test swipe
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test swipe
+```
+
+[双端拖动用例](flutter/input.e2e.ts)用应用收到的单指事件、时间戳和手势回调核对起止位置、各阶段时序、中断与引用有效期。[四个环境的时序与中断实测](../docs/research/ui-input.md#拖动时序与中断)记录了回调和设备队列顺序。
+
+```bash
+pnpm e2e flutter --platform android --device emulator-5554 --suite input --test drag
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test drag
+```
+
 ## 专项验收
 
 iOS 日常回归只安装一个原生 Demo，覆盖会话、控件、混排、布局、手势和目录场景。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。

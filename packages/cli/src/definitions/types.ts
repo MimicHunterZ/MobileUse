@@ -1,5 +1,7 @@
 export interface ValueType {
   syntax: string;
+  unit?: "ms";
+  label?: string;
   minLength?: number;
   parse?: (raw: string) => unknown;
   duration?: "timeout" | "ttl";
@@ -10,7 +12,10 @@ export type Option = {
   name: string;
   alias?: string;
   description: string;
-} & ({ kind: "flag" } | { kind: "value"; value: ValueType; env?: string; default?: string });
+} & (
+  | { kind: "flag" }
+  | { kind: "value"; value: ValueType; env?: string; default?: string; runtimeDefault?: string }
+);
 
 export interface Usage {
   args: readonly (ValueType & { optional?: boolean })[];
@@ -39,7 +44,7 @@ export interface CommandSpec {
       }
     | {
         format: "input";
-        result: "tap";
+        result: "tap" | "swipe" | "drag";
         fields: Readonly<Record<string, readonly [string, string]>>;
       };
   constraints: readonly string[];
