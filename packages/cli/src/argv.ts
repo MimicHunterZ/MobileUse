@@ -177,7 +177,7 @@ function matchUsage(
         continue;
       }
       const raw = operands[index++];
-      if (raw === undefined) break;
+      if (typeof raw !== "string") break;
       const value = parseValue(arg, raw);
       if (value === undefined) break;
       parsed.push(value);
@@ -251,9 +251,18 @@ export function scriptArgs(
     throw new RpcProtocolError("INVALID_ARGS", `Expected ${path} options object`);
   const values: ParsedFlags["values"] = { timeout: defaults.timeout };
   const booleans = new Set<BoolFlagName>();
+  const positionals = [path, ...operands];
   for (const [name, value] of Object.entries(options)) {
     if (value === undefined) continue;
-    const option = shapes.get(path)?.options.find((item) => item.name === name);
+    if (path === "find" && name === "text" && typeof value === "string") {
+      positionals.push(value);
+      continue;
+    }
+    const option = shapes.get(path)?.options.find((item) => {
+      if (path === "find" && item.name === "class") return name === "className";
+      if (path === "find" && item.name === "id") return name === "testId";
+      return item.name === name;
+    });
     if (option?.kind === "value" && typeof value === "string") {
       values[option.name] = value;
     } else if (option?.kind === "flag" && typeof value === "boolean") {
@@ -263,7 +272,7 @@ export function scriptArgs(
     }
   }
   return commandArgs(
-    { path, flags: { values, booleans }, positionals: [path, ...operands] },
+    { path, flags: { values, booleans }, positionals },
     {
       MUSE_DEVICE: defaults.device,
       MUSE_APP: defaults.app,

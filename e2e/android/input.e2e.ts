@@ -71,6 +71,23 @@ it("dismisses the foreground dialog with BACK", async () => {
   expect(texts()).toContain("alice");
 });
 
+it("refreshes script queries after an ordinary CLI tap without changing the saved snapshot", async () => {
+  await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
+  const counter = () =>
+    museJson("run", 'return await muse.find({ testId: "state-counter-current-value" })').body.data;
+  const first = counter();
+  expect(first.matches).toMatchObject([{ text: "当前值：0" }]);
+  const saved = readFileSync(first.snapshotPath, "utf8");
+  const increment = museJson("find", "--id", "state-counter-increment").body.data.matches;
+  expect(increment).toHaveLength(1);
+  expect(museJson("tap", increment[0].ref).body.data.delivery).toBe("sent");
+  await expect.poll(counter).toMatchObject({
+    snapshotId: expect.not.stringMatching(new RegExp(`^${first.snapshotId}$`)),
+    matches: [{ ref: first.matches[0].ref, text: "当前值：1" }],
+  });
+  expect(readFileSync(first.snapshotPath, "utf8")).toBe(saved);
+});
+
 it("delivers tap and doubletap and reads live counter updates through the same reference", async () => {
   await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
   const { pid, target } = demoApp();

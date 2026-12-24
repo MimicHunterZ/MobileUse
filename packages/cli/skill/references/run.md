@@ -55,3 +55,35 @@ try {
 }
 TS
 ```
+
+## 实时查询与源码定位
+
+`muse.find({ text, className, testId, exact })` 每次采集完整界面，返回 `matches`、`snapshotId` 和 `snapshotPath`。前三个条件至少提供一个，多个条件须同时满足。`exact` 只影响文本匹配。未命中时 `matches` 为空数组。匹配规则和可见性见 [find](find.md)。
+
+已持锁并选定前台应用时，以下示例在 Android Demo 计数器页面查找递增按钮。只有唯一匹配时才定位源码。
+
+```sh
+muse run <<'TS'
+const { matches } = await muse.find({ testId: "state-counter-increment" })
+const [button] = matches
+if (matches.length !== 1 || !button) return matches
+return await muse.locate(button.ref)
+TS
+```
+
+`muse.locate(ref, { device, app, lock })` 的第二个参数可省略。它复核原节点，返回 `ref` 和 `location`，不发布新快照。遇到 `STALE_REF` 时重新搜索并确认目标。`location.kind` 为 `unavailable` 时查看 `reason`，其他来源见 [locate](locate.md)。
+
+## 跨设备查询
+
+同一设备的查询和定位串行执行。不同设备可用 `Promise.all` 并行查询。将已取得的两把锁分别导出为 `FIRST_LOCK` 和 `SECOND_LOCK`。示例由锁确定设备，要求各设备能唯一选定应用，并且未设置 `MUSE_DEVICE`。
+
+```sh
+muse run <<'TS'
+const locks = [process.env.FIRST_LOCK, process.env.SECOND_LOCK]
+return await Promise.all(locks.map(async lock => {
+  if (!lock) throw new Error("缺少设备锁")
+  const { matches } = await muse.find({ lock, text: "登录", exact: true })
+  return matches.length
+}))
+TS
+```
