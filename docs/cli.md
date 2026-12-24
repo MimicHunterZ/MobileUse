@@ -1,16 +1,10 @@
 # `muse` 命令导航
 
-[MobileUse 命令手册](../.agents/skills/mobileuse/SKILL.md)包含操作流程和[命令索引](../.agents/skills/mobileuse/SKILL.md#命令索引)。安装或升级 `@mimichunterz/mobileuse` 后执行 `muse skill install`，将同版本的手册写入 `~/.agents/skills/mobileuse`。项目级安装可用 `muse skill install --dir .agents/skills`。
-
-也可从 GitHub 单独安装手册，例如在项目中为 Codex 执行以下命令。仓库默认分支可能领先于已安装的 CLI，请核对 `SKILL.md` 中的版本与 `muse --version` 的 `data.cli`。
-
-```bash
-npx skills add https://github.com/MimicHunterZ/MobileUse --skill mobileuse --agent codex
-```
+本页是 CLI 开发与命令维护索引。发布版的安装与上手流程见[项目首页](../README.md)，使用方法由随包生成的 [MobileUse 命令手册](../.agents/skills/mobileuse/SKILL.md)及其[命令索引](../.agents/skills/mobileuse/SKILL.md#命令索引)统一维护。
 
 | 任务 | 参考页 |
 |---|---|
-| 复制接入提示词给 Coding Agent | [Android](../sdk/android/README.md) · [iOS](../sdk/ios/README.md) · [Flutter](../sdk/flutter/README.md) |
+| 宿主 SDK 接入 | [Android](../sdk/android/README.md) · [iOS](../sdk/ios/README.md) · [Flutter](../sdk/flutter/README.md) |
 | 安装或更新手册 | [skill install](../.agents/skills/mobileuse/references/skill-install.md) |
 | 选择设备和应用 | [devices](../.agents/skills/mobileuse/references/devices.md)、[apps](../.agents/skills/mobileuse/references/apps.md)、[全局参数与环境变量](../.agents/skills/mobileuse/SKILL.md#全局参数与环境变量) |
 | 管理设备锁 | [lock](../.agents/skills/mobileuse/references/lock.md)、[locks](../.agents/skills/mobileuse/references/locks.md)、[unlock](../.agents/skills/mobileuse/references/unlock.md) |

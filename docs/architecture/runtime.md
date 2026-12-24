@@ -44,9 +44,15 @@ UIKit 按原对象查询自身证据，外层 SwiftUI 声明需要对应的 Swif
 - **XML 系统反查**：没有可信标记时，Android 10 / API 29 起查 View 的膨胀布局。当前资源配置可解析时附 APK 路径。仅当 ID 在该布局有唯一合适的控件声明时才附候选行。业务标签 `<tag>` 的键不参与控件匹配。包内编译行号可能与源码开标签不同，缺少 AAR 归属。API 24–28 在无可信标记时返回不可用。
 - 动态创建且没有 XML 来源的 View、没有采集表的 Compose 或不支持的节点返回 `kind: unavailable` 并说明原因。不要求开启系统无障碍或连接源码调试器。
 
+### Android XML 构建标记实现
+
+宿主布局按 variant 源目录优先级选择。仓库 AAR 的坐标、归档路径和声明行来自原始依赖，打标使用 AGP 处理后的布局，保留 Jetifier 的 AndroidX 类名替换。插件按组件关联原始归档和 `android-exploded-aar`，无法唯一关联或开标签行发生变化时保留 AGP 的布局。插件逐文件扫描资源声明，不按 XML 文件大小排除布局或变体。
+
+AAPT2 链接时附加 Debug overlay。宿主实际已有其他链接参数时传空 overlay，不改变这些参数或原资源。用于增量链接的摘要是合并 Manifest 的 XML 注释，安装 APK 不改变 Manifest 字段。构建插件与 SDK 需同步更新。SDK 使用 CRC32 检查标记内容，标记缺失、校验失败或与资源配置不符时按系统路径查询。
+
 ## 运行时与资源释放
 
-**Android 原生。** 开发机用 [Kotlin 编译器和 D8](../../sdk/android/README.md#kotlin-片段编译) 编译片段。编译类路径只有 Android 平台 API 与 Kotlin 标准库，访问业务类型需反射，见 [ADR 0016](../adr/0016-android-eval-platform-classpath.md)。[EvalModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 在可调试进程内为每次执行创建独立的类加载器，父加载器来自应用。API 24–25 通过应用私有缓存加载 DEX，API 26 起支持内存加载。节点在主线程解析，切换到工作线程执行时，界面可能已变化。
+**Android 原生。** 开发机用 [Kotlin 编译器和 D8](../../sdk/android/README.md#kotlin-片段编译) 编译片段。编译类路径只有 Android 平台 API 与 Kotlin 标准库，访问业务类型需反射，见 [ADR 0016](../adr/0016-android-eval-platform-classpath.md)。[EvalModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 在可调试进程内为每次执行创建独立的类加载器，父加载器来自应用。API 24–25 通过应用私有缓存加载 DEX；API 26 支持单个内存 DEX 缓冲区，多个内存 DEX 缓冲区需 API 27+。节点在主线程解析，切换到工作线程执行时，界面可能已变化。
 
 **iOS 模拟器原生。** 以下以绑定目标的求值为例。调试器附着后会暂停应用，SDK 此时无法正常响应 RPC。[短调试会话](../../packages/mused/src/eval/ios.ts)将需要 SDK 配合的步骤安排在附着前后。
 

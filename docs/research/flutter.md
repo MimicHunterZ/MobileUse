@@ -175,7 +175,7 @@ await prober.tap(computedFinder);
 2. **启动与多引擎**。Flutter 3.47.6 在用户 `main()` 前调用 `dartPluginClass.registerWith()`。每个根 isolate 只注册一次，等待宿主创建 Binding，检查间隔从 16 ms 递增至 1024 ms。开启语义并等首帧渲染后，向所属引擎报告就绪。替换第二个引擎时，示例延迟 11 秒再在自定义 Zone 内创建 Binding，超过原型的 10 秒上限。CLI 在等待期间返回 `NOT_FOUND`，随后自动恢复，两个 ID 为 0 的 PlatformView 分别挂回对应引擎。
 3. **Release 隔离**。同一工程通过 [产物检查](../../e2e/flutter/release.e2e.ts)。Release 依赖图、合并清单、DEX 和 R8 映射均无 SDK，Dart AOT 编译记录无采集器。Flutter 自动生成的异常提示仍含插件名 `mobileuse_flutter`。切换构建模式需让 Flutter 重新生成原生注册文件，见[接入说明](../../sdk/flutter/README.md#应用接入)。
 
-复现入口为 `codex/flutter-connect-probe:e2e/flutter-connect-probe/README.md`。正式验收沿用[设备测试](../../sdk/flutter/README.md#设备验收)，核对同一冻结快照的 YAML、完整 JSON、`find`、局部展开和截图。
+复现入口为 `codex/flutter-connect-probe:e2e/flutter-connect-probe/README.md`。正式验收沿用[设备测试](../../e2e/README.md#flutter-双端设备与发布验收)，核对同一冻结快照的 YAML、完整 JSON、`find`、局部展开和截图。
 
 ## 8. 早期接口与正式实现的差异
 

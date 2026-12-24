@@ -144,7 +144,34 @@ pnpm e2e ios --full --device "$IOS16_UDID" --second-device "$IOS26_UDID" --andro
 pnpm e2e flutter --platform android --suite release
 ```
 
-iOS 的 `multi` 和 `package` 需要两台已启动的 3 倍屏模拟器，测试会重启模拟器。`package` 从临时安装的 npm 包运行 CLI。`isolation` 另需一台已安装 Android 原生示例的设备。`--full` 在日常回归之外加入当前平台的这些专项套件。Compose 版本对照见[兼容性验证](../docs/research/ui-input.md#compose-与-androidview-引用点击验证)，Flutter 链接方式见[设备验收](../sdk/flutter/README.md#设备验收)。
+iOS 的 `multi` 和 `package` 需要两台已启动的 3 倍屏模拟器，测试会重启模拟器。`package` 从临时安装的 npm 包运行 CLI。`isolation` 另需一台已安装 Android 原生示例的设备。`--full` 在日常回归之外加入当前平台的这些专项套件。Compose 版本对照见[兼容性验证](../docs/research/ui-input.md#compose-与-androidview-引用点击验证)，Flutter 链接方式见[设备验收](#flutter-双端设备与发布验收)。
+
+## Flutter 双端设备与发布验收
+
+从仓库根目录运行以下测试。测试会构建并安装所选平台的 [Flutter 示例](../demos/flutter/)。使用 Node.js 24、ImageMagick 7。Android 需要 arm64 设备、JDK 21 和 Android SDK，Release 检查另需 `apkanalyzer` 和 `unzip`。Flutter 版本矩阵见 [CI](../.github/workflows/ci.yml)，其中[独立 UI 包用例](../sdk/flutter/ui_packages_test/test/snapshot_test.dart)验证应用控件的字段和动作归属。
+
+```sh
+pnpm e2e flutter --platform android --device "$SERIAL"
+pnpm e2e flutter --platform android --device "$SERIAL" --suite eval
+pnpm e2e flutter --platform android --suite release
+pnpm review flutter --platform android --device "$SERIAL"
+```
+
+[输入用例](flutter/input.e2e.ts)在两个宿主复用相同的 CLI 操作，核对部分裁剪、透明覆盖、同位置子树替换、双引擎重建和触摸回调，iOS 另测旋转。[快照用例](flutter/catalog.e2e.ts)覆盖分组与搜索、焦点、Material 和 Cupertino 语义、滚动边界、弹层与遮挡、原生混排、引擎替换、切页和超时恢复。[求值用例](flutter/eval.e2e.ts)在 Android 与 iOS 模拟器双端覆盖 4 变量绑定、冻结快照不变性、`--library` 跨库、跨短连接句柄、`>64 KB` 分片直读、全边界编码、错误分类、原生/Flutter 路由与多引擎消歧、平台前后台行为，以及真实 `flutter attach`（DDS 302）协同共存与热重载。使用 `--suite input`、`--suite catalog` 或 `--suite eval` 单独执行。[像素校验](flutter/pixels.ts)测量截图中的原生控件与缩放色块，坐标和尺寸允许误差 2 px。
+
+### Flutter iOS 模拟器验收
+
+在 Apple Silicon Mac 上启动 iOS 16 或更高版本模拟器。[示例脚本](../demos/flutter/build-ios.sh)默认选择 SwiftPM，按 Flutter revision 和链接方式隔离构建目录，避免切换 SDK 时复用旧的 Xcode 预编译模块。已验证 Xcode 26.6、CocoaPods 1.17 和 iOS 16.0、26.5。
+
+```sh
+pnpm e2e flutter --platform ios --device "$UDID"
+pnpm e2e flutter --platform ios --device "$UDID" --suite eval
+MUSE_IOS_FLUTTER_PM=cocoapods pnpm e2e flutter --platform ios --device "$UDID"
+MUSE_IOS_FLUTTER_PM=cocoapods MUSE_IOS_COCOAPODS_LINKAGE=static pnpm e2e flutter --platform ios --device "$UDID"
+pnpm review flutter --platform ios --device "$UDID"
+```
+
+CocoaPods 安装前用 `otool -L` 和内嵌框架核对链接方式，用 `nm` 检查插件类与 `PodsDummy_mobileuse_flutter` 符号。iOS 还会验证缺失的原生视图 ID 后续可以创建、300 层 Flutter 组件采集及 `includeHidden` 对遮挡引用的影响。报告写入本次运行的 `artifacts/<run>/review.html`。
 
 ## 报告与失败排查
 

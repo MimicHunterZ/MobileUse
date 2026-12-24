@@ -260,7 +260,7 @@ MUSE_E2E_DEVICE=emulator-5554 MUSE_E2E_APK=e2e/compose/build/outputs/apk/debug/c
 
 ## Flutter 双宿主引用点击
 
-2026-12-17，Flutter 3.47.6、Android API 37、Xcode 26.6、iOS 16.0 和 26.5。按[设备验收](../../sdk/flutter/README.md#设备验收)运行 [Flutter 输入验收](../../e2e/flutter/input.e2e.ts)，Android 通过 adb 发送，iOS 模拟器通过 Indigo HID 发送。Flutter 应用自行记录业务回调，双引擎场景另记录按下事件的视图、指针和局部坐标。测试专用 Binding 在一次采集中触发宿主重新挂载，产品无需替换 Binding。
+2026-12-17，Flutter 3.47.6、Android API 37、Xcode 26.6、iOS 16.0 和 26.5。按[设备验收](../../e2e/README.md#flutter-双端设备与发布验收)运行 [Flutter 输入验收](../../e2e/flutter/input.e2e.ts)，Android 通过 adb 发送，iOS 模拟器通过 Indigo HID 发送。Flutter 应用自行记录业务回调，双引擎场景另记录按下事件的视图、指针和局部坐标。测试专用 Binding 在一次采集中触发宿主重新挂载，产品无需替换 Binding。
 
 | 场景 | Android API 37 | iOS 16.0 | iOS 26.5 |
 |---|---|---|---|

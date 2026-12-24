@@ -277,7 +277,7 @@ SDK 用会话内编号描述节点、页面根和遮挡关系。`mused` 只发�
 [端到端测试](../../e2e/README.md) 通过真实 CLI 验证结构、局部展开、搜索、跨刷新复用与断连失效、混排坐标与超时恢复。[共享断言](../../packages/snapshot-test/src/index.ts) 读取 `snapshotPath` 的完整 JSON，校验节点和页面编号唯一、页面根和遮挡者引用可解析。压缩 YAML 只核对结构中的引用，正文可包含 `@数字`。搜索和按引用展开各自使用本次采集的完整快照，折叠与限深不改写完整文件。离线报告可点击编号对照截图，查看同一快照的压缩 YAML 与完整 JSON。
 
 - [Android View 与 Compose](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html) 覆盖混排、裁剪、重叠、窗口、适配器和虚拟节点。
-- [Flutter](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../sdk/flutter/README.md#设备验收)。
+- [Flutter](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../e2e/README.md#flutter-双端设备与发布验收)。
 - [iOS 模拟器](../research/ios-validation.md#双版本快照报告)覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树、双向混排及搜索。[性能验收](../research/ios-performance.md)分别测量主线程采集、后台编码与完整响应帧大小。按引用展开和搜索均重新采集。
 
 [Android](../../e2e/android-performance.mjs) 和 [iOS](../../e2e/ios/performance.py) 性能脚本从 `snapshotPath` 的文件名 `tree-<时间戳>-<UUID>.json` 提取 `ui.getTree` 请求编号，只关联该编号的采集、分项计时、编码和 RPC 日志。并发请求与重连后的采集各有独立编号。

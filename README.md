@@ -1,10 +1,191 @@
+<div align="center">
+
 # MobileUse
 
-MobileUse 让 AI Agent 通过 `muse` 查询运行中 App 的 UI 快照，在 Android 和 iOS 模拟器上按节点引用或全屏坐标[点击](.agents/skills/mobileuse/references/tap.md)、[双击](.agents/skills/mobileuse/references/doubletap.md)、[长按](.agents/skills/mobileuse/references/longpress.md)、[滑动](.agents/skills/mobileuse/references/swipe.md)和[拖动](.agents/skills/mobileuse/references/drag.md)，也可直接[发送设备按键](.agents/skills/mobileuse/references/key.md)。Android 与 iOS 模拟器上的 Debug 应用还可直接[执行原生代码片段](.agents/skills/mobileuse/references/eval.md)。Debug 快照支持 Android View、Compose、iOS UIKit、SwiftUI 和两端的 Flutter 混排。
+**Runtime debugging for mobile apps, built for coding agents.**
 
-用 `muse --version` [核对协议版本](.agents/skills/mobileuse/references/daemon-status.md#结果判断与异常处理)。协议不一致时按[升级步骤](.agents/skills/mobileuse/references/daemon-stop.md)更新落后的一端。
+Inspect the interface. Find the source. Evaluate live state. Verify the result.
 
-- [系统架构](docs/architecture.md) · [UI 快照](docs/architecture/ui-snapshot.md) · [Flutter 采集](docs/architecture/flutter.md)
-- [CLI 与 Skill 安装](docs/cli.md) · [命令手册](.agents/skills/mobileuse/SKILL.md) · [iOS 接入与验收](sdk/ios/README.md) · [Flutter 接入与验收](sdk/flutter/README.md)
-- [UI 操作设计](docs/architecture/ui-input.md) · [会话引用与实时定位](docs/adr/0017-session-node-references.md) · [操作调研](docs/research/ui-input.md) · [Flutter 调研](docs/research/flutter.md) · [GitHub Issues](https://github.com/MimicHunterZ/MobileUse/issues)
-- [Demo、设备回归与离线报告](e2e/README.md)
+[![CLI on npm](https://img.shields.io/badge/npm-v0.1.1-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@mimichunterz/mobileuse)
+![Android API 24+](https://img.shields.io/badge/Android-API%2024%2B-34A853?style=flat-square&logo=android&logoColor=white)
+![iOS simulator](https://img.shields.io/badge/iOS-Simulator-27272A?style=flat-square&logo=apple&logoColor=white)
+![Flutter 3.35+](https://img.shields.io/badge/Flutter-3.35%2B-027DFD?style=flat-square&logo=flutter&logoColor=white)
+[![Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-64748B?style=flat-square)](LICENSE)
+
+**English** · [简体中文](README.zh-CN.md)
+
+</div>
+
+MobileUse gives coding agents access to the runtime of the mobile apps they develop. A debug SDK exposes the live component hierarchy and runtime objects; the `muse` CLI and its agent skill provide a consistent interface across Android, iOS and Flutter.
+
+Instead of guessing which component is on screen or repeatedly adding logs and rebuilding the app, an agent can inspect the running UI, trace its creation site, execute a language-native query, interact with it, and observe the result.
+
+## ✨ Capabilities
+
+| | Capability | What the agent can do |
+| :---: | --- | --- |
+| 🔍 | **UI Inspection** | Read the actual component hierarchy, find controls by text, class or ID, and inspect visibility, actions and geometry. |
+| 📍 | **Source Location** | Trace a UI node back to a creation call, resource declaration or creation stack. |
+| ⚡ | **Runtime Evaluation** | Execute Kotlin, Swift or Dart in the running debug app; inspect live objects and modify state. |
+| 🎯 | **UI Interaction** | Target controls by reference or coordinates, perform gestures and keys, and observe post-input UI changes. |
+| ⌘ | **Code Mode** | Orchestrate multiple commands in TypeScript, query a frozen snapshot locally, and return selected data. |
+
+The SDK supports Android View and Compose, UIKit and SwiftUI, and native–Flutter mixed hierarchies.
+
+## 🚀 Getting started
+
+### Install
+
+Requires Node.js 24 or later.
+
+```bash
+npm install -g @mimichunterz/mobileuse@0.1.1
+muse skill install
+muse --version
+```
+
+The npm package contains the CLI, the daemon and the matching agent skill. The daemon starts on demand. No separate MCP server is needed.
+
+### Connect your app
+
+Copy this prompt to your coding agent in the target application's workspace:
+
+```text
+Set up MobileUse in this project.
+
+Inspect the existing framework and build configuration and follow the
+matching integration guide:
+Android: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/android/README.md
+iOS: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/ios/README.md
+Flutter: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/flutter/README.md
+
+Follow the project's conventions, preserve existing changes, install the
+matching CLI and Skill if needed, and integrate only into Debug builds.
+Use existing test devices or simulators. Build and run the app, verify
+that MobileUse reads its live UI, and confirm production-build isolation.
+Release your device lock and report actual results and unverified items.
+```
+
+## 🖥️ Using MobileUse
+
+### Inspect the live UI
+
+Select the device and the connected app, then acquire a device lock.
+
+```bash
+muse devices
+muse apps -d '<device-id>'
+
+export MUSE_DEVICE='<device-id>'
+export MUSE_APP='<app-target>'
+
+# Replace the placeholders with values returned by the commands above.
+MUSE_LOCK=$(muse lock | jq -er '.data.lockId') && export MUSE_LOCK
+# Continue only after the lock is acquired successfully.
+
+muse tree
+muse find 'Login'
+```
+
+The examples below use this device, app and lock. Run them in the same shell and finish with `muse unlock`. The lock assignment example uses `jq`.
+
+The compact tree is designed for reading in an agent's context; complete JSON snapshots are retained as files for detailed inspection. Search also covers hidden, offscreen and collapsed nodes that are present in the collected hierarchy.
+
+### Trace a control to source
+
+```bash
+muse find 'Login'
+muse locate @12
+```
+
+Here and below, use the reference from your actual query after confirming it identifies the intended control.
+
+Source locations include Compose call sites, Android XML layouts, UIKit creation stacks, SwiftUI creation markers, Storyboard/XIB declarations and Flutter widget creation sites. Precision depends on the framework's debug metadata and the configured source-marking options.
+
+### Evaluate code in the running app
+
+```bash
+# Android
+muse eval --runtime native 'app.packageName'
+
+# iOS simulator
+muse eval --runtime native 'Bundle.main.bundleIdentifier'
+
+# Flutter
+muse eval --runtime flutter '1 + 2'
+```
+
+Use a control reference or an object handle to evaluate against a specific runtime instance. More complex snippets can be supplied with `--file`. The target language is selected through the runtime or the app's capabilities.
+
+### Interact and observe changes
+
+```bash
+muse tree
+muse tap @12
+muse doubletap @12
+muse longpress @12
+muse swipe up
+muse drag @12 @25
+muse key ENTER
+```
+
+Each example is a separate operation; choose targets appropriate to the current UI.
+
+A real response from the iOS demo after tapping the upper button:
+
+```text
+tap @822 sent
+snapshotId: snap_15
+diff:
+  ~ Text @924 "上层按钮"
+  ~ AccessibilityNode @930 label="上层按钮" value="开始、上层按钮"
+```
+
+Input delivery and business outcomes are separate: the agent can inspect the diff or query runtime state to check whether the expected effect occurred, rather than automatically repeating the input.
+
+### Code Mode
+
+Run TypeScript on the development machine. Collect a snapshot once, search it locally, and return only the required result.
+
+```bash
+muse run <<'TS'
+const snapshot = await muse.tree()
+const buttons = snapshot.find({ text: "Login", exact: true })
+const [button] = buttons
+
+if (buttons.length !== 1 || !button) {
+  return { matches: buttons.length }
+}
+
+return await muse.locate(button.ref)
+TS
+```
+
+Code Mode supports local modules, installed npm packages, control flow, asynchronous operations and structured results. Combine UI queries, interactions and application-native eval in one script.
+
+When finished, release the lock acquired for the task:
+
+```bash
+muse unlock
+unset MUSE_LOCK
+```
+
+## 📱 Platform support
+
+| Framework | Supported runtime | App integration | Source location |
+| --- | --- | --- | --- |
+| **Android View** | Android 7.0 / API 24+ | Debug Maven dependency | XML / resource evidence |
+| **Jetpack Compose** | Android API 24+ | Debug Compose extension | Composable call sites |
+| **UIKit** | iOS 15+ simulator | SwiftPM or Git CocoaPods | Creation stacks, Storyboard/XIB |
+| **SwiftUI** | iOS 16+ simulator | SwiftPM or Git CocoaPods | Debug source markers |
+| **Flutter** | Flutter 3.35+, Dart 3.9+; Android API 24+ / iOS 16+ simulator | Pinned Git dev dependency | Widget creation locations |
+
+Android supports both physical devices and emulators through ADB. iOS debugging and input are simulator-only and require a compatible macOS/Xcode environment. iOS native evaluation uses LLDB-DAP, and an existing debugger attachment must be detached before evaluation.
+
+**Debug-only by design.** When integrated as documented, production builds exclude the debugging implementation and its initialization side effects.
+
+Source location is evidence-based, not guaranteed for every node. Optional source-marking configurations and framework metadata determine the available precision. Flutter is not yet distributed through pub.dev. MobileUse is an early 0.x project; use matching CLI, SDK and skill versions.
+
+## License
+
+[Apache License 2.0](LICENSE).
