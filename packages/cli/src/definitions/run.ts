@@ -1,4 +1,4 @@
-import { commonOptions } from "./options.ts";
+import { commonOptions, fileOption } from "./options.ts";
 import type { CommandSpec } from "./types.ts";
 
 export const runCommand = {
@@ -6,12 +6,19 @@ export const runCommand = {
   options: commonOptions,
   usages: [
     {
-      args: [{ syntax: "code", optional: true, description: "内联代码，省略时从标准输入读取" }],
-      options: [],
+      args: [
+        {
+          syntax: "code",
+          optional: true,
+          description: "内联代码，未指定代码和文件时从标准输入读取",
+        },
+      ],
+      options: [fileOption],
     },
   ],
   conditions: ["需要 Node.js 24 或更高版本。每次调用在独立子进程中以调用方权限运行。"],
   constraints: [
+    "内联代码和 `--file` 互斥。",
     "支持可擦除的 TypeScript 类型、顶层 await 和 return。运行前不做类型检查。",
     "--timeout 用于单条命令，脚本总时长由调用方控制。",
   ],

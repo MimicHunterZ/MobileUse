@@ -21,7 +21,8 @@
   "dependencies": {
     "@mimichunterz/mobileuse-mused": "workspace:*",
     "@mimichunterz/mobileuse-protocol": "workspace:*",
-    "@mimichunterz/mobileuse-rpc": "workspace:*"
+    "@mimichunterz/mobileuse-rpc": "workspace:*",
+    "es-module-lexer": "2.3.2"
   },
   "devDependencies": {
     "@mimichunterz/mobileuse-snapshot-test": "workspace:*",

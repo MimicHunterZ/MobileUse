@@ -1,17 +1,18 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
 const bin = join(import.meta.dirname, "bin.ts");
 
-function run(args: string[], input?: string) {
+function run(args: string[], input?: string, cwd?: string) {
   const home = join(tmpdir(), randomUUID());
   const result = spawnSync(process.execPath, [bin, "run", ...args], {
     input,
+    cwd,
     env: { ...process.env, MUSE_HOME: home },
     encoding: "utf8",
     timeout: 5000,
@@ -126,4 +127,105 @@ it("drains script logs to stderr before releasing a worker with an active timer"
   expect(result.status).toBe(0);
   expect(result.stderr.length).toBe(512 * 1024);
   expect(result.envelope.data).toBeNull();
+});
+
+function scriptFile(code: string) {
+  const file = join(
+    tmpdir(),
+    `muse ${randomUUID()}${process.platform === "win32" ? "" : ":94"}.ts`,
+  );
+  writeFileSync(file, code);
+  onTestFinished(() => unlinkSync(file));
+  return file;
+}
+
+it("executes typed code from --file with top-level await and return", () => {
+  const file = scriptFile("const n: number = await Promise.resolve(17)\nreturn n");
+  const result = run(["--file", file], "throw new Error('unexpected stdin')");
+  expect(result.envelope).toMatchObject({ ok: true, data: 17 });
+  expect(result.status).toBe(0);
+});
+
+it("rejects conflicting sources before executing either script", () => {
+  const result = run(["return 1", "--file", scriptFile("return 2")]);
+  expect(result.status).toBe(2);
+  expect(result.envelope).toMatchObject({ ok: false, error: { code: "INVALID_ARGS" } });
+});
+
+it("identifies an unreadable script before launching the worker", () => {
+  const file = join(tmpdir(), randomUUID());
+  const result = run(["--file", file]);
+  expect(result.envelope).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_ARGS", data: { source: file } },
+  });
+  expect(result.status).toBe(2);
+});
+
+it("resolves static imports from cwd for inline and stdin, and the script directory for files", () => {
+  const dir = mkdtempSync(join(tmpdir(), "muse scripts "));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  symlinkSync(join(import.meta.dirname, "../node_modules"), join(dir, "node_modules"), "junction");
+  writeFileSync(join(dir, "helper.ts"), "let n: number = 0; export const next = () => ++n");
+  const script = `import { basename } from "node:path"
+import type { Missing } from "./types.ts"
+import {
+  next
+} from "./helper.ts"
+import { parse } from "yaml"
+const data: Missing = await Promise.resolve(parse("answer: 42"))
+return [basename("/a/b"), next(), data.answer]`;
+  const file = join(dir, "task.ts");
+  writeFileSync(file, script);
+  for (const result of [
+    run([script], undefined, dir),
+    run([], script, dir),
+    run(["--file", file], undefined, tmpdir()),
+    run(["--file", file], undefined, tmpdir()),
+  ]) {
+    expect(result.envelope).toMatchObject({ ok: true, data: ["b", 1, 42] });
+    expect(result.status).toBe(0);
+  }
+});
+
+it("locates a missing named export in its original multiline declaration", () => {
+  const file = scriptFile('import {\n  missing\n} from "node:path"\nreturn missing');
+  const result = run(["--file", file]);
+  expect(result.envelope.error.data).toMatchObject({
+    source: file,
+    line: 2,
+    column: 3,
+    stack: expect.stringContaining(`${file}:2`),
+  });
+});
+
+it("locates a missing module at its value import, skipping an erased type import", () => {
+  const result = run(
+    [],
+    'import type { T } from "./missing.ts"\n  import "./missing.ts"\nreturn 42',
+  );
+  expect(result.status).toBe(1);
+  expect(result.envelope.error).toMatchObject({
+    message: expect.stringContaining("missing.ts"),
+    data: { source: "<stdin>", line: 2, column: 3, stack: expect.stringContaining("<stdin>:2:3") },
+  });
+});
+
+it("reports malformed TypeScript after imports at its original location", () => {
+  const result = run(['import "node:path"\nconst = (']);
+  expect(result.envelope.error).toMatchObject({
+    code: "COMPILE_ERROR",
+    data: { source: "<inline>", line: 2, column: 7 },
+  });
+});
+
+it("keeps the original column after a same-line import in a file with a numeric suffix", () => {
+  const file = scriptFile('import "node:path"; throw new TypeError("bad task")');
+  const result = run(["--file", file]);
+  expect(result.envelope.error.data).toMatchObject({
+    source: file,
+    line: 1,
+    column: 27,
+    stack: expect.stringContaining(`${file}:1:27`),
+  });
 });

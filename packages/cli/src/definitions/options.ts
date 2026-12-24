@@ -37,6 +37,13 @@ export const lockOption = {
   description: "复用本次任务持有的设备锁",
 } as const satisfies Option;
 
+export const fileOption = {
+  name: "file",
+  kind: "value",
+  value: { syntax: "path", description: "开发机上的 UTF-8 文件路径" },
+  description: "从文件读取代码",
+} as const satisfies Option;
+
 export const timeoutOption = {
   name: "timeout",
   kind: "value",
