@@ -1,0 +1,23 @@
+platform :ios, '15.0'
+install! 'cocoapods', :deterministic_uuids => false
+
+# Generate an independent app with no SDK calls or manual linker flags.
+host = Xcodeproj::Project.new('Host.xcodeproj')
+app = host.new_target(:application, 'Host', :ios, '15.0')
+app.add_file_references([host.main_group.new_file('Host.swift')])
+app.build_configurations.each do |config|
+  config.build_settings.merge!(
+    'PRODUCT_BUNDLE_IDENTIFIER' => ENV.fetch('HOST_BUNDLE'),
+    'GENERATE_INFOPLIST_FILE' => 'YES',
+    'INFOPLIST_KEY_UILaunchScreen_Generation' => 'YES',
+    'SWIFT_VERSION' => '5.0',
+    'SWIFT_ACTIVE_COMPILATION_CONDITIONS' => '$(inherited) MIXED',
+  )
+end
+host.save
+
+target 'Host' do
+  use_frameworks! if ENV['FRAMEWORKS'] == '1'
+  pod 'MobileUse', :git => ENV.fetch('SDK_URL'), :commit => ENV.fetch('SDK_COMMIT'),
+                   :configurations => ['Debug']
+end

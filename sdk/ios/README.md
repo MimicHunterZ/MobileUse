@@ -1,60 +1,65 @@
 # 在 Xcode 中接入 MobileUse
 
-在已有 App 的 **Debug 模拟器**构建中链接 MobileUse，即可用 `muse` 读取 UIKit、SwiftUI 和混排页面。无需修改 App 入口、生命周期或视图代码。真机构建和 Release 构建保持原样。
+将下面整段复制给能操作宿主工程和模拟器的 Coding Agent。只读取页面时无须改业务代码或 App 入口。源码定位按目标页面选配。
 
-以下步骤适用于 Apple Silicon Mac、Xcode 和部署目标为 iOS 15.0 或更高的 Swift App。SwiftUI 采集面向 iOS 16.0 及以上模拟器，运行验证覆盖 iOS 16.0 和 26.5。使用包含 iOS SDK 的本地 MobileUse 源码、Node.js 24+ 和仓库 [package.json](../../package.json) 指定的 pnpm 版本。
+```text
+请在当前 iOS 工程实际接入 MobileUse，构建、运行并验收。先查看工程指引、Git 状态、生成工程的源配置、workspace/project、scheme、App target、构建配置和锁文件，识别 UIKit、SwiftUI、Flutter 及现有依赖管理方式。保留用户改动和既有参数，只改所需目标。若多个 App 无法区分，先问我。
 
-## 1. 构建本地静态库和 CLI
+检查 Xcode（Swift 6）、iOS 部署目标 ≥ 15、已安装的模拟器（SwiftUI / Flutter 选 iOS 16+）及 muse --version。CLI 只在开发机验收时需要，切勿把 npm、pnpm 或 CLI 构建加入宿主。缺少 CLI 时说明如何补齐，继续可做的构建检查。不要自行下载模拟器或抬高部署目标。
 
-先按[从源码运行](../../docs/development.md#从源码运行)准备开发机并构建 CLI。在 MobileUse 仓库根目录执行以下命令。Xcode 从[根 Swift 包](../../Package.swift)构建 `MobileUse` 产品，`libtool` 将它和依赖模块的目标文件合为一个静态库。
+仓库 URL 为 https://github.com/MimicHunterZ/MobileUse.git。按现有工程只选一条路径，已有接入先核对，避免重复链接。
+- Flutter 工程优先走插件。在 pubspec.yaml 的 dev_dependencies 下加入 mobileuse_flutter，git 的 url 用上述地址，ref 用 v0.1.0，path 用 sdk/flutter/mobileuse_flutter。运行 flutter pub get，检查 pubspec.lock，通过 Flutter 正常构建和注册。不要再加原生包。
+- 原生默认用 SwiftPM。给 App target 添加上述仓库的精确版本 0.1.0 和产品 MobileUse。仅在 App 的 Debug 模拟器链接参数中追加 -ObjC，保留 $(inherited) 和已有值，检查最终链接命令。
+- 原生 CocoaPods 工程已有含 MobileUse.podspec 的本地仓库时，用 pod 'MobileUse', :path => '实际仓库根路径', :configurations => ['Debug']。远端用 :git => '上述 URL', :commit => '已核实含根 podspec 的完整提交 SHA' 替换 :path。v0.1.0 没有根 podspec，不能作为原生 Pod 来源。沿用工程的 pod install 方式，核对 Podfile.lock，构建 .xcworkspace，保留 Pods 继承的链接参数和 -ObjC。没有可用的 Pod 来源时选 SwiftPM。
 
-```sh
-out="$PWD/.build/ios-sim"
-xcodebuild -scheme MobileUse -configuration Debug \
-  -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath "$out" ARCHS=arm64 build &&
-xcrun libtool -static -o "$out/libMobileUse.a" \
-  "$out"/Build/Products/Debug-iphonesimulator/MobileUse*.o
+只在 Debug 模拟器启用调试实现。按目标控件选择定位方式。UIKit 代码创建的视图用 SIMCTL_CHILD_MOBILEUSE_RECORD_CREATION=1 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" 冷启动并保留调试信息。Flutter 用 flutter run 的 Widget 创建追踪。SwiftUI 或 Storyboard/XIB 需要精确位置时，从已解析的 MobileUse 仓库或 Pods/MobileUse 下复制 sdk/ios/locate 到临时目录，避免写入依赖缓存。用 python3 "$WORK/locate/prepare.py" --root "$ROOT" --output "$OUT" "$SOURCE" 生成副本。仅给 Debug 模拟器的对应 Swift target 追加 -vfsoverlay "<本次输出路径>/overlay.json"，若 /tmp 与 /private/tmp 等路径别名不一致，把临时 overlay 中 roots[].name 对齐实际编译输入。IB 仅编译对应资源副本一次。不要改原始文件，重新构建安装后重新取树和引用。
+
+用已安装的模拟器运行 Debug，保持页面在前台。执行 muse devices、muse apps -d "$UDID"，核对 appId、PID 和 foreground。执行 muse lock -d "$UDID"，取 data.lockId 为 LOCK。运行 muse tree --lock "$LOCK" -a "$BUNDLE_ID"，核对业务控件。完整快照的节点 id 前加 @ 即为引用。用当前树中的真实编号执行 muse locate @编号 --lock "$LOCK" -a "$BUNDLE_ID"，核对 data.location 与源码。unavailable 时报告原因，不算定位成功。在 finally 中执行 muse unlock --lock "$LOCK"，只释放自己取得的锁。
+
+检查 Release 模拟器和 Debug 真机 SDK 构建。用 nm 和 strings 检查主程序、调试 dylib 与嵌入框架没有 MobileUseBootstrap、MobileUseSetForeground 或 SWIFTUI_VIEW_DEBUG，确认资源仍用原件，Release 无监听或定位标记。不要向真机安装。汇报改动、依赖版本或提交、可复现命令、目标设备和应用、树和定位证据、隔离检查及未验证项。清理临时产物，避免留下依赖临时路径的持久配置。
 ```
 
-切换 SDK 版本或 Xcode 后重新构建静态库。其他开发机和 CI 如需构建同一 Debug 模拟器配置，也要先生成该文件。
+## 原生依赖
 
-## 2. 配置 App target
+[SwiftPM 产品](../../Package.swift)和[原生 Pod](../../MobileUse.podspec)均使用 Swift 6，支持 iOS 15 起的 App。SwiftUI 采集需要 iOS 16 及以上模拟器。Flutter 宿主单独使用 [Flutter 插件](../flutter/README.md)。开发机可用已安装的 `muse`，也可[从源码运行 CLI](../../docs/development.md#从源码运行)。
 
-示例假设 App 的 `$(SRCROOT)` 和 `MobileUse` 仓库是同级目录。按实际位置调整路径。只需链接上一步的静态库，直接在 App target 的 **Link Binary With Libraries** 添加 Swift 包产品会同时影响 Release。
-
-在 App target 使用的 `.xcconfig` 中加入以下一行。没有配置文件时，在 Xcode 新建 **Configuration Settings File**，在项目 **Info → Configurations → Debug** 展开后为 App target 选择该文件。
+SwiftPM 在 Xcode 中选择 **Add Package Dependencies**，按上面的版本添加 `MobileUse`。在 App target 的 Debug 配置下为 **Any iOS Simulator SDK** 追加以下链接参数，保留已有值。静态链接需要 `-ObjC` 保留自动启动入口。
 
 ```xcconfig
-OTHER_LDFLAGS[config=Debug][sdk=iphonesimulator*] = $(inherited) -ObjC "$(SRCROOT)/../MobileUse/.build/ios-sim/libMobileUse.a"
+OTHER_LDFLAGS[config=Debug][sdk=iphonesimulator*] = $(inherited) -ObjC
 ```
 
-已有链接参数时保留原值。在 App target 的 **Build Settings → Other Linker Flags** 检查最终生效的参数。Debug 的 **Any iOS Simulator SDK** 应包含库路径和 `-ObjC`，后者保留自动初始化入口。Release 和真机配置应没有该库路径。
+CocoaPods 在已有的 App target 中加入下列一行。示例路径相对 Podfile，指向含根 podspec 的源码目录。Git 方式通过外部来源解析，无需把 MobileUse 发布到 trunk。
 
-选择 iPhone 模拟器，用 Debug 配置重新构建并启动 App，保持目标页面在前台。
+```ruby
+pod 'MobileUse', :path => '../MobileUse', :configurations => ['Debug']
+# 或将 SHA 替换成包含根 podspec 的实际提交，仅保留一个声明
+# pod 'MobileUse', :git => 'https://github.com/MimicHunterZ/MobileUse.git', :commit => '<SHA>', :configurations => ['Debug']
+```
 
-## 3. 用 muse 读取页面
+使用自定义配置名时匹配实际 Debug 配置，核对 Swift 和 Objective-C 的 `DEBUG` 条件。SwiftPM 可能在其他配置构建空模块，动态 Pod 也可能在 Debug 真机产物中保留空框架。检查应用主程序、调试 dylib 和嵌入框架中的 `MobileUseBootstrap`、`MobileUseSetForeground`、`SWIFTUI_VIEW_DEBUG`，以及资源中的 `mobileUseInterfaceBuilderSource`。仅 Debug 模拟器应有调试实现。自动启动和页面查询无需显式调用 SDK。
 
-在 MobileUse 仓库根目录的同一个终端依次执行，按输出替换尖括号中的值。`node "$cli"` 调用本地构建的 `muse`。
+## 用 muse 读取页面
+
+运行 Debug 模拟器 App，按实际输出替换尖括号中的值。
 
 ```sh
-cli=packages/cli/dist/bin.mjs
-node "$cli" devices
+muse devices
 device="<iOS 模拟器的 id>"
-node "$cli" apps -d "$device"
+muse apps -d "$device"
 app="<目标 App 的 appId>"
-node "$cli" lock -d "$device"
+muse lock -d "$device"
 lock="<上一步返回的 data.lockId>"
-node "$cli" tree --lock "$lock" -a "$app"
-node "$cli" find "<页面上的文字>" --lock "$lock" -a "$app"
-node "$cli" unlock --lock "$lock"
+muse tree --lock "$lock" -a "$app"
+muse find "<页面上的文字>" --lock "$lock" -a "$app"
+muse unlock --lock "$lock"
 ```
 
 `apps` 应列出目标的 Bundle ID、PID 以及 `ui`、`runtime` 模块。`tree` 输出页面树、`snapshotId` 和完整 JSON 的 `snapshotPath`。`find` 和 `tree @ref` 都查询当前界面。同一控件跨查询复用编号。更多示例见 [tree 命令](../../.agents/skills/mobileuse/references/tree.md)与 [eval 命令](../../.agents/skills/mobileuse/references/eval.md)。
 
 ## 源码定位
 
-在 Debug 模拟器构建中按需启用下面的来源。重新安装并启动 App，执行 `muse tree`，再持有效设备锁对同一应用执行 `muse locate @12`。编号取自当前树，字段含义见[命令契约](../../docs/architecture/runtime.md#ios-模拟器)。
+在 Debug 模拟器构建中按需启用下面的来源。重新安装并启动 App，执行 `muse tree`，再持有效设备锁对同一应用执行 `muse locate @12 --lock "$lock" -a "$app"`。编号取自当前树，字段含义见[命令契约](../../docs/architecture/runtime.md#ios-模拟器)。
 
 ### UIKit 代码创建
 
@@ -62,25 +67,26 @@ node "$cli" unlock --lock "$lock"
 
 ### SwiftUI 与 Interface Builder
 
-在构建前运行 [prepare.py](locate/prepare.py)，显式传入目标文件。使用 Python 3、Xcode 自带的 SwiftSyntax 和 SwiftParser。下面的命令从 MobileUse 仓库根执行，示例文件换成实际 App 文件。源码根决定返回的相对路径。
+在构建前运行 [prepare.py](locate/prepare.py)，显式传入目标文件。使用 Python 3、Xcode 自带的 SwiftSyntax 和 SwiftParser。将 `repo` 设为 Xcode 解析出的 SwiftPM checkout 根目录、`Pods/MobileUse` 或本地仓库根。复制工具到临时目录，避免 SwiftPM 在依赖目录写入 `.build`。示例从 App 源码根执行，按实际情况只列出需要定位的文件。
 
 ```sh
-root="$PWD/demos/ios"
-marks=$(python3 sdk/ios/locate/prepare.py --root "$root" --output "$PWD/.build/ios-marks" \
+root="$(pwd -P)"
+work="$(mktemp -d)"
+cp -R "$repo/sdk/ios/locate" "$work/locate"
+marks=$(python3 "$work/locate/prepare.py" --root "$root" --output "$work/marks" \
   "$root/Sources/Host/SwiftUISample.swift" \
   "$root/Locate/Main.storyboard" "$root/Locate/Card.xib")
 ```
 
 脚本输出生成目录，原始文件不变。每次构建前重新生成并使用当次目录。路径包含生成内容摘要，副本变化时编译参数随之变化。只在 Debug 模拟器配置传入这些输入，Release 和真机使用原始文件。
 
-**SwiftUI** 在 Xcode 的 App target 保留第 2 步静态库链接设置。向 Debug 模拟器的 Swift 编译参数添加以下配置。`MUSE_BUILD` 是第 1 步的 `out`，`MUSE_MARKS` 是本次生成目录，可在调用 `xcodebuild` 时传入 `MUSE_BUILD="$out" MUSE_MARKS="$marks"`。
+**SwiftUI** 需要编译目标能 `import MobileUse`。在该目标的 Debug 模拟器配置中追加以下参数，构建时向 `xcodebuild` 传入 `MUSE_MARKS="$marks"`。仅在已生成副本时启用这条配置，构建完成后清理临时目录。
 
 ```xcconfig
-SWIFT_INCLUDE_PATHS[config=Debug][sdk=iphonesimulator*] = $(inherited) "$(MUSE_BUILD)/Build/Products/Debug-iphonesimulator"
-OTHER_SWIFT_FLAGS[config=Debug][sdk=iphonesimulator*] = $(inherited) -Xcc "-fmodule-map-file=$(MUSE_BUILD)/Build/Intermediates.noindex/MobileUse.build/Debug-iphonesimulator/MobileUseRuntime.build/MobileUseRuntime.modulemap" -vfsoverlay "$(MUSE_MARKS)/overlay.json"
+OTHER_SWIFT_FLAGS[config=Debug][sdk=iphonesimulator*] = $(inherited) -vfsoverlay "$(MUSE_MARKS)/overlay.json"
 ```
 
-SwiftPM 宿主已链接 MobileUse 时，向 `swift build` 追加 `-Xswiftc -vfsoverlay -Xswiftc "$marks/overlay.json"`。编译器通过 VFS overlay 读取副本。工具在 `body` 和显式 `@ViewBuilder` 声明中识别独立的、大写名称开头的构造表达式及其修饰链。源码坐标取自原文件，标记通过独立环境值传递。变量引用、任意工厂函数及要求具体返回类型的表达式可能没有独立标记。若使用自定义构建步骤，确保编译器输入路径与 overlay 中的真实路径一致。
+路径必须与 Swift 编译命令中的输入一致。脚本会解析符号链接，例如将 `/tmp` 解析为 `/private/tmp`。从真实路径打开工程，或将临时 `overlay.json` 的 `roots[].name` 改成编译命令中的路径，保持 `external-contents` 不变。编译器通过 VFS overlay 读取副本。工具在 `body` 和显式 `@ViewBuilder` 声明中识别独立的、大写名称开头的构造表达式及其修饰链。源码坐标取自原文件，标记通过独立环境值传递。变量引用、任意工厂函数及要求具体返回类型的表达式可能没有独立标记。
 
 **Storyboard 和 XIB** 使用生成目录下的同名文件作为 Debug 资源编译输入，保留宿主已有的目标平台、设备、本地化及模块参数。示例在签名前将编译结果放入模拟器 App 包。每个资源只编译一份，避免原件与副本互相覆盖。
 
@@ -97,9 +103,8 @@ xcrun ibtool --target-device iphone --minimum-deployment-target 15.0 \
 
 | 现象 | 检查方法 |
 |---|---|
-| 链接时找不到 `libMobileUse.a` | 确认第 1 步生成了 `.build/ios-sim/libMobileUse.a`，并按 Xcode 构建日志核对展开后的路径。 |
 | `devices` 没有目标设备 | 用 `xcrun simctl list devices booted` 确认模拟器已启动。当前仅支持模拟器发现。 |
-| `apps` 没有目标 App | 核对 Run 使用 Debug、App 在前台，检查链接命令是否包含静态库和 `-ObjC`。应用激活后开始监听，退到后台时保留已有连接，退出后断连。 |
+| `apps` 没有目标 App | 核对 Run 使用 Debug、App 在前台，核对 App target 的 SDK 链接，静态链接时检查 `-ObjC`。应用激活后开始监听，退到后台时保留已有连接，退出后断连。 |
 | `apps` 显示 `foreground: false` | 切回前台再执行 `tree`、`find`、`locate`、`eval` 或限定应用的输入。历史快照可直接读取文件。 |
 | `eval` 返回 `DEVICE_BUSY` | 目标进程一次只能由一个调试器附着。若当前通过 Xcode 调试运行应用，先在 Xcode 执行 **Debug → Detach**，或改用不附着调试器的方式启动后再运行 `muse eval`。 |
 | SwiftUI 页面提示缺少调试记录 | SDK 在首次构建界面前启用记录，并保留已有的 `SWIFTUI_VIEW_DEBUG` 值。检查 Scheme 的环境变量，移除预设的 `0` 等覆盖值后冷启动。 |

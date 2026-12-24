@@ -10,6 +10,7 @@ npx skills add https://github.com/MimicHunterZ/MobileUse --skill mobileuse --age
 
 | 任务 | 参考页 |
 |---|---|
+| 接入 iOS 模拟器 | [复制给 Coding Agent 的接入与验收提示词](../sdk/ios/README.md) |
 | 安装或更新手册 | [skill install](../.agents/skills/mobileuse/references/skill-install.md) |
 | 选择设备和应用 | [devices](../.agents/skills/mobileuse/references/devices.md)、[apps](../.agents/skills/mobileuse/references/apps.md)、[全局参数与环境变量](../.agents/skills/mobileuse/SKILL.md#全局参数与环境变量) |
 | 管理设备锁 | [lock](../.agents/skills/mobileuse/references/lock.md)、[locks](../.agents/skills/mobileuse/references/locks.md)、[unlock](../.agents/skills/mobileuse/references/unlock.md) |

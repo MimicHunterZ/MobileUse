@@ -18,6 +18,7 @@ export function releaseVersions(root: string, mode: "--check" | "--sync") {
     "sdk/android/build.gradle.kts": /^ +version = "([^"]*)"/dgm,
     "sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/MobileUseInitializer.kt":
       /^ +const val SDK_VERSION: String = "([^"]*)"/dgm,
+    "MobileUse.podspec": /^ +s\.version += '([^']*)'/dgm,
     "sdk/ios/Sources/MobileUse/MobileUse.swift": /^ +public static let version = "([^"]*)"/dgm,
     "sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m":
       /^NSString \*const MobileUseRuntimeVersion = @"([^"]*)";/dgm,

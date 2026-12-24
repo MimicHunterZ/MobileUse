@@ -26,6 +26,7 @@ const files = [
   "packages/mused/src/client.ts",
   "sdk/android/build.gradle.kts",
   "sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/MobileUseInitializer.kt",
+  "MobileUse.podspec",
   "sdk/ios/Sources/MobileUse/MobileUse.swift",
   "sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m",
   "sdk/flutter/mobileuse_flutter/pubspec.yaml",
