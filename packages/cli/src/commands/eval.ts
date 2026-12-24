@@ -13,25 +13,13 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import {
-  assertAllowedFlags,
   type CommandArgs,
-  EVAL_VALUE_FLAGS,
-  type FlagName,
   type ParsedFlags,
   parseNodeRef,
   snapshotTarget,
   type ValueFlagName,
 } from "../argv.ts";
 import { type CallDaemon, receiptTimeoutMs } from "../call-daemon.ts";
-
-const EVAL_FLAGS: ReadonlySet<FlagName> = new Set<FlagName>([
-  "device",
-  "app",
-  "lock",
-  "timeout",
-  "pretty",
-  ...EVAL_VALUE_FLAGS,
-]);
 
 export const evalUsage = `eval [@ref|obj_…] <code|--file path> [--runtime ${EvalRuntimes.join("|")}] [--library <uri-or-suffix>] [--thread ${EvalThreads.join("|")}]`;
 
@@ -70,10 +58,7 @@ async function readSource(file: string, signal: AbortSignal) {
 }
 
 export async function parseEval(args: CommandArgs, startedAt: number): Promise<EvalParams> {
-  const { flags, positionals, repeated } = args;
-  if (repeated !== undefined)
-    throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
-  assertAllowedFlags(flags, EVAL_FLAGS, "eval");
+  const { flags, positionals } = args;
   const file = flags.values.file;
   const operands = positionals.slice(1);
   let code = file !== undefined ? undefined : operands.pop();

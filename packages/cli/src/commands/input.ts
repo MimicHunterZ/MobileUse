@@ -11,29 +11,8 @@ import {
   matchesInputError,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
-import {
-  assertAllowedFlags,
-  type CommandArgs,
-  type FlagName,
-  type ParsedArgs,
-  type ParsedFlags,
-  parseNodeRef,
-} from "../argv.ts";
+import { type CommandArgs, type ParsedArgs, type ParsedFlags, parseNodeRef } from "../argv.ts";
 import { type CallDaemon, receiptTimeoutMs } from "../call-daemon.ts";
-
-const INPUT_FLAGS: ReadonlySet<FlagName> = new Set<FlagName>([
-  "device",
-  "app",
-  "lock",
-  "timeout",
-  "pretty",
-  "format",
-  "duration",
-  "interval",
-  "distance",
-  "hold",
-  "pause",
-]);
 
 function parseTarget(raw: string) {
   if (raw.startsWith("@")) return { ref: parseNodeRef(raw) };
@@ -112,32 +91,12 @@ export function isInputAction(action: string | undefined): action is keyof typeo
   return action !== undefined && Object.hasOwn(inputParsers, action);
 }
 
-export function validateInputFlags({ flags, positionals, repeated }: ParsedArgs): void {
-  if (flags.values.interval !== undefined && positionals[0] !== "doubletap") {
-    throw new RpcProtocolError("INVALID_ARGS", "--interval requires doubletap");
-  }
-  const moving = positionals[0] === "swipe" || positionals[0] === "drag";
-  if (flags.values.duration !== undefined && positionals[0] !== "longpress" && !moving)
-    throw new RpcProtocolError("INVALID_ARGS", "--duration requires longpress, swipe or drag");
-  if (flags.values.distance !== undefined && !moving)
-    throw new RpcProtocolError("INVALID_ARGS", "--distance requires swipe or drag");
-  if (
-    (flags.values.hold !== undefined || flags.values.pause !== undefined) &&
-    positionals[0] !== "drag"
-  )
-    throw new RpcProtocolError("INVALID_ARGS", "--hold and --pause require drag");
-  if (isInputAction(positionals[0]) && repeated !== undefined) {
-    throw new RpcProtocolError("INVALID_ARGS", `Repeated option: ${repeated}`);
-  }
-}
-
 export function parseInput(
   action: keyof typeof inputParsers,
   args: CommandArgs,
   startedAt: number,
 ): InputParams {
   const { flags, lock, device, app, timeoutMs } = args;
-  assertAllowedFlags(flags, INPUT_FLAGS, action);
   const format = flags.values.format ?? DEFAULT_INPUT_FORMAT;
   if (format !== "text" && format !== "json")
     throw new RpcProtocolError("INVALID_ARGS", "Expected --format text or json");

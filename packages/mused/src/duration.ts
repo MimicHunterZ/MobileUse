@@ -1,6 +1,8 @@
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { DURATION_UNITS } from "./duration-units.ts";
 
-const DURATION_RE = /^(\d+)(ms|s|m|h)$/;
+const units = [...DURATION_UNITS.keys()].join("|");
+const DURATION_RE = new RegExp(`^(\\d+)(${units})$`);
 
 /**
  * Parses durations like "500ms", "5s", "10m", "1h" into milliseconds.
@@ -10,7 +12,7 @@ export function parseDurationMs(raw: string, fieldName = "duration"): number {
   if (!match) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
-      `Invalid ${fieldName} "${raw}": expected <number><ms|s|m|h> (e.g. 500ms, 5s, 10m)`,
+      `Invalid ${fieldName} "${raw}": expected <number><${units}> (e.g. 500ms, 5s, 10m)`,
     );
   }
   const amount = Number(match[1]);
@@ -18,18 +20,9 @@ export function parseDurationMs(raw: string, fieldName = "duration"): number {
   if (!Number.isFinite(amount) || amount <= 0) {
     throw new RpcProtocolError("INVALID_ARGS", `${fieldName} must be positive: "${raw}"`);
   }
-  switch (unit) {
-    case "ms":
-      return amount;
-    case "s":
-      return amount * 1000;
-    case "m":
-      return amount * 60_000;
-    case "h":
-      return amount * 3_600_000;
-    default:
-      throw new RpcProtocolError("INVALID_ARGS", `Unsupported duration unit in "${raw}"`);
-  }
+  const factor = unit && DURATION_UNITS.get(unit);
+  if (!factor) throw new RpcProtocolError("INVALID_ARGS", `Unsupported duration unit in "${raw}"`);
+  return amount * factor;
 }
 
 export function formatRemainingDuration(ms: number): string {

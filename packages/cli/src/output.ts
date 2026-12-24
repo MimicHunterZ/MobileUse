@@ -1,6 +1,7 @@
 import { type JsonValue, stringifyJson } from "@mimichunterz/mobileuse-protocol";
 import type { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { exitCodeForError } from "./exit-codes.ts";
+import { failureEnvelope, successEnvelope } from "./definitions/envelope.ts";
+import { exitCodeForError, SUCCESS_EXIT_CODE } from "./exit-codes.ts";
 
 export interface CliRunResult {
   exitCode: number;
@@ -18,11 +19,8 @@ export function jsonSuccess(
   pretty: boolean,
 ): CliRunResult {
   return {
-    exitCode: 0,
-    stdout: formatJson(
-      { ok: true, command, data, meta: { schema: "muse.v1", ms: Date.now() - startedAt } },
-      pretty,
-    ),
+    exitCode: SUCCESS_EXIT_CODE,
+    stdout: formatJson(successEnvelope(command, data, Date.now() - startedAt), pretty),
   };
 }
 
@@ -32,17 +30,8 @@ export function jsonFailure(
   startedAt: number,
   pretty: boolean,
 ): CliRunResult {
-  const { code, message, data } = error;
   return {
-    exitCode: exitCodeForError(code),
-    stdout: formatJson(
-      {
-        ok: false,
-        command,
-        error: { code, message, ...(data !== undefined && { data }) },
-        meta: { schema: "muse.v1", ms: Date.now() - startedAt },
-      },
-      pretty,
-    ),
+    exitCode: exitCodeForError(error.code),
+    stdout: formatJson(failureEnvelope(command, error, Date.now() - startedAt), pretty),
   };
 }

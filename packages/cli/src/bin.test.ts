@@ -627,7 +627,7 @@ it("rejects unknown commands and invalid args before connecting or auto-starting
   await once(server, "listening");
   onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
-  for (const args of [["unknown-command"], ["locate"]]) {
+  for (const args of [["unknown-command"], ["locate"], ["find", ""], ["find", "--exact"]]) {
     const result = await runCli(args, { paths, env: {} });
     expect(result.exitCode).toBe(2);
     expect(JSON.parse(result.stdout).error.code).toBe("INVALID_ARGS");
@@ -652,4 +652,42 @@ it("preserves eval and input error receipts when parseArgv fails", async () => {
     command: "tap",
     error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
   });
+});
+
+it("validates option ownership, repetition and extra arguments before help or version", async () => {
+  for (const [args, receipt] of [
+    [["eval", "-d", "A", "-d", "B", "--help"], { execution: "not_started" }],
+    [["tap", "-d", "A", "--device=B", "--help"], { delivery: "not_sent" }],
+    [["tree", "--id", "login", "--help"], undefined],
+    [["find", "--exact", "--exact", "--version"], undefined],
+    [["find", "one", "two", "--help"], undefined],
+    [["find", "--help", "--class"], undefined],
+    [["find", "--help", "--full"], undefined],
+    [["find", "--id", "a", "--id=b", "--help"], undefined],
+  ] as const) {
+    const result = await runCli(args, { env: {} });
+    expect(result.exitCode, args.join(" ")).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_ARGS", ...(receipt && { data: receipt }) },
+    });
+  }
+
+  for (const args of [
+    [],
+    ["--help"],
+    ["key", "-h"],
+    ["tree", "--depth", "bad", "--help"],
+    ["eval", "--file", "missing.kt", "--help"],
+    ["find", "--exact", "--help"],
+  ]) {
+    const result = await runCli(args, { env: {} });
+    expect(result.exitCode).toBe(0);
+    const { command, data } = JSON.parse(result.stdout);
+    expect(command).toBe("help");
+    expect(data.commands).toHaveLength(19);
+    expect(data.commands).toContain("find [text] [--class C] [--id ID] [--exact]");
+  }
+  const version = await runCli(["--help", "-v"], { env: {} });
+  expect(JSON.parse(version.stdout)).toMatchObject({ ok: true, command: "version" });
 });

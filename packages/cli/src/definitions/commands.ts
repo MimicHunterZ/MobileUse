@@ -1,0 +1,63 @@
+import type { FindMatch, FindResult } from "@mimichunterz/mobileuse-protocol";
+import { targetOptions } from "./options.ts";
+import type { CommandSpec } from "./types.ts";
+
+export const commands = {
+  find: {
+    summary: "在当前界面的完整树中搜索控件。",
+    options: [
+      ...targetOptions,
+      {
+        name: "class",
+        kind: "value",
+        value: { syntax: "C", minLength: 1, description: "简短或完整类名" },
+        description: "类名全等",
+      },
+      {
+        name: "id",
+        kind: "value",
+        value: { syntax: "ID", minLength: 1, description: "控件标识" },
+        description: "与 testId 全等",
+      },
+      { name: "exact", kind: "flag", description: "文本改为区分大小写的全等匹配" },
+    ],
+    usages: [
+      {
+        args: [
+          {
+            syntax: "text",
+            minLength: 1,
+            optional: true,
+            description: "默认在 text、hint、label、value 任一字段中匹配子串，忽略大小写",
+          },
+        ],
+        options: [],
+      },
+    ],
+    conditions: ["持有设备锁，选定已连接的前台应用。应用需支持界面采集。"],
+    output: {
+      format: "json",
+      result: "find",
+      fields: {
+        snapshotPath: "本次冻结快照的完整 JSON 文件路径",
+        snapshotId: "本次采集的快照标识",
+        matches: "全部匹配，未命中时为空数组",
+        "matches[].ref": "当前 SDK 会话中的节点引用",
+        "matches[].className": "简短类名",
+        "matches[].text": "控件文本",
+        "matches[].hint": "提示文本",
+        "matches[].label": "辅助功能标签",
+        "matches[].value": "控件值",
+        "matches[].testId": "控件标识",
+        "matches[].disabled": "仅禁用时返回 true",
+        "matches[].actions": "控件声明的动作",
+        "matches[].visibility": "正常可见时省略，例如视口下方标记为 offscreen(below)",
+        "matches[].parent": "存在父节点时返回其引用",
+      } satisfies Record<keyof FindResult | `matches[].${keyof FindMatch}`, string>,
+    },
+    constraints: [
+      "文本、--class 和 --id 至少提供一项，多个条件须同时满足。",
+      "--exact 只改变文本匹配方式，单独使用无法构成搜索条件。",
+    ],
+  },
+} as const satisfies Record<string, CommandSpec>;

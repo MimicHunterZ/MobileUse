@@ -56,6 +56,7 @@ const SAMPLE_TREE: UiGetTreeResult = {
               className: "android.widget.EditText",
               simpleName: "EditText",
               text: "alice",
+              testId: "input_user",
               hint: "用户名",
               bounds: { x: 40, y: 200, width: 1000, height: 120 },
               state: { enabled: true, focused: true },
@@ -407,6 +408,47 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(yaml.exitCode, yaml.stdout).toBe(0);
     expect(captures).toBe(2);
     checkReport(text.stdout, yaml.stdout, 5);
+  });
+
+  it("combines find filters and uses explicit targets before environment defaults", async () => {
+    const paths = resolveMusePaths(tmpHome);
+    const lock = await runCli(["lock"], { paths, env: {} });
+    const lockId: string = JSON.parse(lock.stdout).data.lockId;
+    const env = { MUSE_DEVICE: "other", MUSE_APP: "other", MUSE_LOCK: "other" };
+    const run = (...args: string[]) =>
+      runCli(
+        ["find", "-d", "emulator-5554", "-a", "com.example.demo:4242", "--lock", lockId, ...args],
+        { paths, env },
+      );
+    for (const args of [
+      ["--exact"],
+      [""],
+      ["--class="],
+      ["--id", ""],
+      ["--id", "A", "--id", "B"],
+      ["--full"],
+      ["a", "b"],
+    ]) {
+      const result = await run(...args);
+      expect(result.exitCode, args.join(" ")).toBe(2);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        command: "find",
+        error: { code: "INVALID_ARGS" },
+      });
+    }
+    const matches = async (...args: string[]) => {
+      const result = await run(...args);
+      expect(result.exitCode, result.stdout).toBe(0);
+      return JSON.parse(result.stdout).data.matches;
+    };
+    const filters = ["--id", "input_user", "--class", "android.widget.EditText"];
+    const user = [{ ref: "@3", testId: "input_user", text: "alice" }];
+    expect(await matches("--id", "input_user")).toMatchObject(user);
+    expect(await matches("LIC", ...filters)).toMatchObject(user);
+    expect(await matches("Alice", "--exact", ...filters)).toEqual([]);
+    expect(await matches("alice", "--exact", ...filters)).toMatchObject(user);
+    expect(await matches("alice", "--id", "different")).toEqual([]);
+    expect(await matches("alice", "--class", "TextView")).toEqual([]);
   });
 
   it("refreshes searches and folded subtrees without rewriting earlier full snapshots", async () => {

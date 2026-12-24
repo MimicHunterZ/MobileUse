@@ -1,40 +1,18 @@
 import { parseDurationMs } from "@mimichunterz/mobileuse-mused/client";
 import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { commands } from "./definitions/commands.ts";
+import { legacy } from "./definitions/legacy.ts";
+import { prettyOption, queryOptions, timeoutOption } from "./definitions/options.ts";
+import { commandOptions, type Usage } from "./definitions/types.ts";
 
-export const EVAL_VALUE_FLAGS = ["file", "thread", "runtime", "library"] as const;
-
-export const VALUE_FLAG_NAMES = [
-  "device",
-  "app",
-  "lock",
-  "timeout",
-  "duration",
-  "interval",
-  "hold",
-  "pause",
-  "distance",
-  "ttl",
-  "note",
-  "depth",
-  "format",
-  ...EVAL_VALUE_FLAGS,
-  "class",
-  "id",
-] as const;
-export type ValueFlagName = (typeof VALUE_FLAG_NAMES)[number];
-
-export const BOOL_FLAG_NAMES = ["pretty", "full", "force", "exact", "version", "help"] as const;
-export type BoolFlagName = (typeof BOOL_FLAG_NAMES)[number];
-
-export type FlagName = ValueFlagName | BoolFlagName;
-
-export const SHORT_FLAG_ALIASES = {
-  "-d": "device",
-  "-a": "app",
-  "-l": "lock",
-  "-v": "version",
-  "-h": "help",
-} as const satisfies Record<string, FlagName>;
+type Spec = (typeof commands)[keyof typeof commands];
+type Token =
+  | (typeof queryOptions)[number]
+  | (typeof legacy)[keyof typeof legacy]["options"][number]
+  | Spec["options"][number]
+  | Spec["usages"][number]["options"][number];
+export type ValueFlagName = Extract<Token, { kind: "value" }>["name"];
+type BoolFlagName = Extract<Token, { kind: "flag" }>["name"];
 
 export interface ParsedFlags {
   readonly values: Partial<Record<ValueFlagName, string>>;
@@ -44,7 +22,6 @@ export interface ParsedFlags {
 export interface ParsedArgs {
   readonly positionals: readonly string[];
   readonly flags: ParsedFlags;
-  readonly repeated: string | undefined;
 }
 
 export interface CommandArgs extends ParsedArgs {
@@ -63,112 +40,132 @@ export class ParseArgvError extends RpcProtocolError {
   }
 }
 
-const evalOptions = EVAL_VALUE_FLAGS.map((key) => `--${key}`);
+interface CommandShape {
+  maxArgs: number;
+  options: readonly Token[];
+  usages?: readonly Usage[];
+}
 
-const VALUE_FLAG_BY_TOKEN = new Map<string, ValueFlagName>(
-  VALUE_FLAG_NAMES.map((name) => [`--${name}`, name]),
-);
-const BOOL_FLAG_BY_TOKEN = new Map<string, BoolFlagName>(
-  BOOL_FLAG_NAMES.map((name) => [`--${name}`, name]),
-);
-for (const [alias, target] of Object.entries(SHORT_FLAG_ALIASES)) {
-  const valueTarget = VALUE_FLAG_BY_TOKEN.get(`--${target}`);
-  if (valueTarget !== undefined) VALUE_FLAG_BY_TOKEN.set(alias, valueTarget);
-  const boolTarget = BOOL_FLAG_BY_TOKEN.get(`--${target}`);
-  if (boolTarget !== undefined) BOOL_FLAG_BY_TOKEN.set(alias, boolTarget);
+const shapes = new Map<string, CommandShape>(Object.entries(legacy));
+for (const [path, spec] of Object.entries(commands)) {
+  shapes.set(path, {
+    maxArgs: Math.max(...spec.usages.map((usage) => usage.args.length)),
+    options: commandOptions(spec),
+    usages: spec.usages,
+  });
+}
+
+const tokens = new Map<string, Token>();
+function register(option: Token) {
+  tokens.set(`--${option.name}`, option);
+  if ("alias" in option) tokens.set(option.alias, option);
+}
+for (const option of queryOptions) register(option);
+for (const shape of shapes.values()) for (const option of shape.options) register(option);
+
+function commandPath(positionals: readonly string[]) {
+  return positionals[0] === "daemon" ? positionals.slice(0, 2).join(" ") : positionals[0];
 }
 
 export function parseArgv(argv: readonly string[]): ParsedArgs {
   const positionals: string[] = [];
-  const values: Partial<Record<ValueFlagName, string>> = {};
+  const values: ParsedFlags["values"] = {};
   const booleans = new Set<BoolFlagName>();
+  const explicit = new Set<string>();
   let repeated: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (token === undefined) continue;
-
     if (token === "--" && positionals[0] === "eval") {
       positionals.push(...argv.slice(i + 1));
       break;
     }
-    if (token.startsWith("-") && token !== "-") {
-      const eqIdx = token.indexOf("=");
-      const name = eqIdx >= 0 ? token.slice(0, eqIdx) : token;
-      const inlineVal = eqIdx >= 0 ? token.slice(eqIdx + 1) : undefined;
-
-      const valueFlag = VALUE_FLAG_BY_TOKEN.get(name);
-      if (valueFlag !== undefined) {
-        if (values[valueFlag] !== undefined) repeated = name;
-        const val = inlineVal ?? argv[++i];
-        if (val === undefined) {
-          throw new ParseArgvError(`Missing value for option ${name}`, positionals[0]);
-        }
-        values[valueFlag] = val;
-        continue;
-      }
-
-      const boolFlag = BOOL_FLAG_BY_TOKEN.get(name);
-      if (boolFlag !== undefined) {
-        if (booleans.has(boolFlag)) repeated = name;
-        if (inlineVal !== undefined) {
-          throw new ParseArgvError(`Flag ${name} does not accept a value`, positionals[0]);
-        }
-        booleans.add(boolFlag);
-        continue;
-      }
-
-      throw new ParseArgvError(`Unknown option: ${name}`, positionals[0]);
+    if (!token.startsWith("-") || token === "-") {
+      positionals.push(token);
+      continue;
     }
-
-    positionals.push(token);
-  }
-  if (positionals[0] !== "eval" && EVAL_VALUE_FLAGS.some((key) => values[key] !== undefined)) {
-    throw new ParseArgvError(
-      `${new Intl.ListFormat("en-US").format(evalOptions)} require eval`,
-      positionals[0],
-    );
-  }
-  return { flags: { values, booleans }, positionals, repeated };
-}
-
-export function assertAllowedFlags(
-  flags: ParsedFlags,
-  allowed: ReadonlySet<FlagName>,
-  commandLabel: string,
-): void {
-  for (const key of VALUE_FLAG_NAMES) {
-    const value = flags.values[key];
-    if (value === undefined) continue;
-    if (!allowed.has(key) || value === "") {
-      throw new RpcProtocolError("INVALID_ARGS", `Invalid ${commandLabel} option --${key}`);
+    const eq = token.indexOf("=");
+    const name = eq < 0 ? token : token.slice(0, eq);
+    const option = tokens.get(name);
+    if (!option) throw new ParseArgvError(`Unknown option: ${name}`, commandPath(positionals));
+    if (explicit.has(option.name)) repeated = name;
+    explicit.add(option.name);
+    if (option.kind === "flag") {
+      if (eq >= 0)
+        throw new ParseArgvError(`Flag ${name} does not accept a value`, commandPath(positionals));
+      booleans.add(option.name);
+      continue;
     }
-  }
-  for (const key of flags.booleans) {
-    if (!allowed.has(key)) {
-      throw new RpcProtocolError("INVALID_ARGS", `Invalid ${commandLabel} option --${key}`);
+    const value = eq < 0 ? argv[++i] : token.slice(eq + 1);
+    if (value === undefined || (eq < 0 && (value.startsWith("--") || tokens.has(value)))) {
+      throw new ParseArgvError(`Missing value for option ${name}`, commandPath(positionals));
     }
+    values[option.name] = value;
   }
-}
 
-function nonEmptyEnv(value: string | undefined): string | undefined {
-  return value !== undefined && value !== "" ? value : undefined;
+  const path = commandPath(positionals);
+  if (repeated) throw new ParseArgvError(`Repeated option: ${repeated}`, path);
+  const shape = path ? shapes.get(path) : undefined;
+  if (path && !shape && path !== "daemon")
+    throw new ParseArgvError(`Unknown command: ${path}`, path);
+  const allowed = [...queryOptions, ...(shape?.options ?? [prettyOption])];
+  for (const name of explicit) {
+    if (!allowed.some((option) => option.name === name))
+      throw new ParseArgvError(`Invalid ${path ?? "global"} option --${name}`, path);
+  }
+  if (shape) {
+    const extra = positionals[(positionals[0] === "daemon" ? 2 : 1) + shape.maxArgs];
+    if (extra !== undefined) throw new ParseArgvError(`Unexpected argument: ${extra}`, path);
+  }
+  return { flags: { values, booleans }, positionals };
 }
 
 export function commandArgs(
   args: ParsedArgs,
-  env: Partial<Record<"MUSE_DEVICE" | "MUSE_APP" | "MUSE_LOCK", string | undefined>>,
+  env: Record<string, string | undefined>,
 ): CommandArgs {
-  const { flags } = args;
-  const device = flags.values.device ?? nonEmptyEnv(env.MUSE_DEVICE);
-  const app = flags.values.app ?? nonEmptyEnv(env.MUSE_APP);
-  const lock = flags.values.lock ?? nonEmptyEnv(env.MUSE_LOCK);
-  const timeoutRaw = flags.values.timeout;
-  const timeoutMs = timeoutRaw !== undefined ? parseDurationMs(timeoutRaw, "timeout") : 10_000;
-  if (timeoutMs > MAX_RPC_TIMEOUT_MS) {
-    throw new RpcProtocolError("INVALID_ARGS", `--timeout must not exceed ${MAX_RPC_TIMEOUT_MS}ms`);
+  const values = { ...args.flags.values };
+  const path = commandPath(args.positionals);
+  const shape = shapes.get(path ?? "");
+  if (!shape) throw new RpcProtocolError("INVALID_ARGS", "Expected a command path");
+  for (const option of shape.options) {
+    if (option.kind !== "value") continue;
+    const explicit = values[option.name];
+    if (explicit !== undefined) {
+      const minLength =
+        "value" in option && "minLength" in option.value ? option.value.minLength : 1;
+      if (explicit.length < minLength)
+        throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option --${option.name}`);
+      continue;
+    }
+    const inherited = "env" in option ? env[option.env] : undefined;
+    if (inherited) values[option.name] = inherited;
+    else if ("default" in option) values[option.name] = option.default;
   }
-  return { ...args, device, app, lock, timeoutMs };
+  if (shape.usages) {
+    const operands = args.positionals.slice(path?.split(" ").length);
+    const matches = shape.usages.some(
+      ({ args }) =>
+        operands.length <= args.length &&
+        args.every((arg, i) => {
+          const raw = operands[i];
+          return raw === undefined ? arg.optional : raw.length >= (arg.minLength ?? 1);
+        }),
+    );
+    if (!matches) throw new RpcProtocolError("INVALID_ARGS", `Invalid arguments for ${path}`);
+  }
+  const timeoutMs = parseDurationMs(values.timeout ?? timeoutOption.default, timeoutOption.name);
+  if (timeoutMs > MAX_RPC_TIMEOUT_MS)
+    throw new RpcProtocolError("INVALID_ARGS", `--timeout must not exceed ${MAX_RPC_TIMEOUT_MS}ms`);
+  return {
+    ...args,
+    flags: { ...args.flags, values },
+    device: values.device,
+    app: values.app,
+    lock: values.lock,
+    timeoutMs,
+  };
 }
 
 export function snapshotTarget({ lock, device, app }: CommandArgs) {

@@ -23,7 +23,6 @@ import {
   inputUsage,
   isInputAction,
   parseInput,
-  validateInputFlags,
 } from "./commands/input.ts";
 import { locate, parseLocate } from "./commands/locate.ts";
 import {
@@ -35,6 +34,8 @@ import {
 } from "./commands/locks.ts";
 import { parseTree, tree } from "./commands/tree.ts";
 import { connectExistingDaemon, connectOrStartDaemon } from "./daemon-client.ts";
+import { commands } from "./definitions/commands.ts";
+import { renderUsages } from "./help.ts";
 import { type CliRunResult, jsonFailure, jsonSuccess } from "./output.ts";
 
 export type { CliRunResult } from "./output.ts";
@@ -47,7 +48,7 @@ export interface CliRunOptions {
   daemonBinPath?: string;
 }
 
-const commands = [
+const helpCommands = [
   "daemon status",
   "daemon stop",
   "devices",
@@ -59,7 +60,7 @@ const commands = [
   "locate @ref",
   evalUsage,
   ...inputUsage.map((usage) => `${usage} [--format text|json]`),
-  "find [text] [--class C] [--id ID] [--exact]",
+  ...Object.entries(commands).flatMap(([path, spec]) => renderUsages(path, spec)),
 ];
 
 type RemoteCommand =
@@ -103,7 +104,6 @@ async function parseCommand(
   const action = positionals[0];
   const pretty = flags.booleans.has("pretty");
   onContext({ ...(action !== undefined && { action }), pretty });
-  validateInputFlags(parsed);
   if (flags.booleans.has("version")) {
     return { kind: "version", pretty };
   }
@@ -225,7 +225,7 @@ export async function runCli(
       );
     }
     if (command.kind === "help") {
-      return jsonSuccess("help", { commands }, startedAt, command.pretty);
+      return jsonSuccess("help", { commands: helpCommands }, startedAt, command.pretty);
     }
 
     const success = (data: JsonValue) =>
@@ -305,6 +305,11 @@ export async function runCli(
     if (isInputAction(failedAction)) {
       return jsonFailure(failedAction, inputNotSentFailure(error), startedAt, pretty);
     }
-    return jsonFailure(commandName, error, startedAt, pretty);
+    return jsonFailure(
+      err instanceof ParseArgvError ? (err.command ?? commandName) : commandName,
+      error,
+      startedAt,
+      pretty,
+    );
   }
 }

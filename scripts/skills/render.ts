@@ -1,0 +1,187 @@
+import { commands } from "../../packages/cli/src/definitions/commands.ts";
+import { failureEnvelope, successEnvelope } from "../../packages/cli/src/definitions/envelope.ts";
+import { legacy } from "../../packages/cli/src/definitions/legacy.ts";
+import { globalOptions, queryOptions } from "../../packages/cli/src/definitions/options.ts";
+import {
+  type CommandSpec,
+  commandOptions,
+  type Option,
+} from "../../packages/cli/src/definitions/types.ts";
+import { ERROR_EXIT_CODES, SUCCESS_EXIT_CODE } from "../../packages/cli/src/exit-codes.ts";
+import { optionUsage, renderUsages } from "../../packages/cli/src/help.ts";
+import { DURATION_UNITS } from "../../packages/mused/src/duration-units.ts";
+import { MAX_RPC_TIMEOUT_MS } from "../../packages/rpc/src/limits.ts";
+import { FindResultSchema } from "../../protocol/schema/daemon.ts";
+
+function code(value: string) {
+  return `\`${value}\``;
+}
+
+function table(headers: string[], rows: string[][]) {
+  const row = (cells: string[]) =>
+    `| ${cells.map((cell) => cell.replaceAll("|", "\\|")).join(" | ")} |`;
+  return [row(headers), row(headers.map(() => "---")), ...rows.map(row)].join("\n");
+}
+
+function optionLabel(option: Option) {
+  return code([option.alias, optionUsage(option)].filter(Boolean).join(", "));
+}
+
+function optionDescription(option: Option) {
+  if (option.kind === "flag") return option.description;
+  const { value } = option;
+  if (value.duration === "timeout") {
+    const units = [...DURATION_UNITS.keys()].map(code).join("、");
+    return `${option.description}（${value.description} ${units}，最多 ${code(`${MAX_RPC_TIMEOUT_MS}ms`)}）`;
+  }
+  return `${option.description}（${value.description}）`;
+}
+
+function optionDefault(option: Option) {
+  if (option.kind === "flag") return "关闭";
+  return option.default === undefined ? "—" : code(option.default);
+}
+
+function globals() {
+  const owners = [
+    ...Object.entries(legacy).map(([path, spec]) => ({ path, options: spec.options })),
+    ...Object.entries(commands).map(([path, spec]) => ({ path, options: commandOptions(spec) })),
+  ];
+  return table(
+    ["参数", "环境变量", "默认值", "适用命令", "说明"],
+    globalOptions.map((option) => {
+      const paths = owners.filter(({ options }) =>
+        options.some(({ name }) => name === option.name),
+      );
+      const scope =
+        queryOptions.some(({ name }) => name === option.name) || paths.length === owners.length
+          ? "全部"
+          : paths.map(({ path }) => code(path)).join("、");
+      return [
+        optionLabel(option),
+        "env" in option ? code(option.env) : "—",
+        optionDefault(option),
+        scope,
+        optionDescription(option),
+      ];
+    }),
+  );
+}
+
+function commonOutput() {
+  const success = successEnvelope("help", {}, 0);
+  const failure = failureEnvelope(
+    "find",
+    { code: "INVALID_ARGS", message: "", data: undefined },
+    0,
+  );
+  const fields = (object: object) => Object.keys(object).map(code).join("、");
+  const errors = Object.entries(ERROR_EXIT_CODES);
+  const exits = [...new Set(errors.map(([, exit]) => exit))].sort((a, b) => a - b);
+  return [
+    `成功的 JSON 信封包含 ${fields(success)}。所有命令失败时均返回 JSON，包含 ${fields(failure)}。`,
+    `错误对象含 ${fields(failure.error)}，可选的 \`error.data\` 提供额外信息。\`meta.schema\` 为 ${code(success.meta.schema)}，\`meta.ms\` 为本次调用耗时（毫秒）。`,
+    table(
+      ["退出码", "错误码"],
+      [
+        [String(SUCCESS_EXIT_CODE), "成功"],
+        ...exits.map((exit) => [
+          String(exit),
+          errors
+            .filter(([, n]) => n === exit)
+            .map(([name]) => code(name))
+            .join("、"),
+        ]),
+      ],
+    ),
+  ].join("\n\n");
+}
+
+interface Schema {
+  type?: string;
+  const?: unknown;
+  properties?: Record<string, Schema>;
+  required?: readonly string[];
+  items?: Schema;
+}
+
+const results = { find: FindResultSchema } satisfies Record<
+  CommandSpec["output"]["result"],
+  Schema
+>;
+
+function outputFields({ result, fields }: CommandSpec["output"]) {
+  const rows: string[][] = [];
+  function visit(schema: Schema, prefix: string) {
+    for (const [key, field] of Object.entries(schema.properties ?? {})) {
+      const path = prefix + key;
+      const description = fields[path];
+      if (!description) throw new Error(`Missing output description for ${result}: ${path}`);
+      const item = field.items ?? field;
+      const type = item.const === undefined ? item.type : typeof item.const;
+      if (!type) throw new Error(`Missing output type for ${result}: ${path}`);
+      rows.push([
+        code(`data.${path}`),
+        code(field.items ? `${type}[]` : type),
+        schema.required?.includes(key) ? "必有" : "可选",
+        description,
+      ]);
+      if (field.items?.properties) visit(field.items, `${path}[].`);
+      if (field.properties) visit(field, `${path}.`);
+    }
+  }
+  visit(results[result], "");
+  return table(["字段", "类型", "出现条件", "含义"], rows);
+}
+
+function reference(path: string, spec: CommandSpec, source: string) {
+  const args = spec.usages.flatMap((usage) => usage.args);
+  const local = commandOptions(spec).filter(
+    (option) => !globalOptions.some(({ name }) => name === option.name),
+  );
+  const parameters = [
+    ...args.map((arg) => [code(arg.syntax), arg.description, arg.optional ? "可省略" : "必填"]),
+    ...local.map((option) => [
+      optionLabel(option),
+      optionDescription(option),
+      optionDefault(option),
+    ]),
+  ];
+  return `${[
+    `# ${path}`,
+    spec.summary,
+    "## 用法",
+    ["```text", ...renderUsages(path, spec).map((usage) => `muse ${usage}`), "```"].join("\n"),
+    ...(parameters.length ? ["## 参数", table(["参数", "含义", "默认值"], parameters)] : []),
+    "## 使用条件与约束",
+    ...spec.conditions,
+    ...spec.constraints,
+    "## 输出",
+    `成功时返回 ${spec.output.format.toUpperCase()}。`,
+    outputFields(spec.output),
+    source.trimEnd(),
+  ].join("\n\n")}\n`;
+}
+
+export function renderSkill(read: (path: string) => string) {
+  const files = new Map<string, string>();
+  const index = [];
+  for (const [path, spec] of Object.entries(commands)) {
+    const page = `references/${path.replaceAll(" ", "-")}.md`;
+    index.push(`- [${path}](${page}) ${spec.summary}`);
+    files.set(page, reference(path, spec, read(page)));
+  }
+  files.set(
+    "SKILL.md",
+    `${[
+      read("SKILL.md").trimEnd(),
+      "## 全局参数与环境变量",
+      globals(),
+      "## 输出与退出码",
+      commonOutput(),
+      "## 命令索引",
+      index.join("\n"),
+    ].join("\n\n")}\n`,
+  );
+  return files;
+}

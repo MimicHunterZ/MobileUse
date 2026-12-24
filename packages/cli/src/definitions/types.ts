@@ -1,0 +1,32 @@
+export interface ValueType {
+  syntax: string;
+  minLength?: number;
+  duration?: "timeout";
+  description: string;
+}
+
+export type Option = {
+  name: string;
+  alias?: string;
+  description: string;
+} & ({ kind: "flag" } | { kind: "value"; value: ValueType; env?: string; default?: string });
+
+export interface Usage {
+  args: readonly (ValueType & { optional?: boolean })[];
+  options: readonly Option[];
+}
+
+export interface CommandSpec {
+  summary: string;
+  options: readonly Option[];
+  usages: readonly [Usage, ...Usage[]];
+  conditions: readonly string[];
+  output: { format: "json"; result: "find"; fields: Readonly<Record<string, string>> };
+  constraints: readonly string[];
+}
+
+export function commandOptions<S extends CommandSpec>(
+  spec: S,
+): (S["options"][number] | S["usages"][number]["options"][number])[] {
+  return [...spec.options, ...spec.usages.flatMap((usage) => usage.options)];
+}

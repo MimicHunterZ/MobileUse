@@ -1,6 +1,7 @@
 import type { ErrorCode } from "@mimichunterz/mobileuse-protocol";
 
-const ERROR_EXIT_CODES = {
+export const SUCCESS_EXIT_CODE = 0;
+export const ERROR_EXIT_CODES = {
   EVAL_FAILED: 1,
   INTERNAL: 1,
   COMPILE_ERROR: 2,
