@@ -32,6 +32,13 @@ class ReleaseTest(unittest.TestCase):
         self.digest = r.stage(self.directory, self.sha, tgz)
         self.data = tgz.read_bytes()
 
+    def test_sdk_only_repository_cannot_pass_inventory(self):
+        repo = self.directory / "central"
+        repo.mkdir()
+        with patch.object(r.bundle, "sdk_artifacts", return_value=[]):
+            with self.assertRaisesRegex(FileNotFoundError, "mobileuse-xml-locate"):
+                r.inventory(self.directory, self.sha)
+
     @patch.object(r.subprocess, "run")
     @patch.object(r.subprocess, "check_output")
     def test_commit_gate(self, output, run):

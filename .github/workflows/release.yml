@@ -12,7 +12,7 @@ on:
         description: Full main commit SHA
         required: true
       channel:
-        description: Choose central with publish to upload Android SDKs to Maven Central
+        description: Choose central with publish to upload Android SDKs and the XML Locate plugin to Maven Central
         type: choice
         options: [npm, central, tag]
       candidate_run:
@@ -64,6 +64,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm run version:check
           python3 -B scripts/release_test.py
+          python3 -B e2e/distribution/evidence_test.py
           python3 -B scripts/release.py candidate --commit "$COMMIT"
           shasum -a 256 artifacts/candidate/manifest.json >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
@@ -92,12 +93,13 @@ jobs:
           path: artifacts/candidate
       - name: Install Flutter probe dependencies and populate the offline Android host cache
         run: |
+          pod --version
           pnpm install --frozen-lockfile
           node --input-type=module -e 'import {parse} from "yaml"; parse("probe: true")'
           sdk/android/gradlew -p sdk/android/maven-test --max-workers=3 \
             -Prepository="$PWD/artifacts/candidate/central" -PsdkVersion="$(cat VERSION)" \
             :view:checkGraphs :view:assembleDebug :view:assembleRelease
-      - name: Exercise four hosts on dedicated devices
+      - name: Exercise five hosts on dedicated devices
         shell: bash
         env:
           ANDROID_SERIAL: ${{ vars.P5_ANDROID_SERIAL }}

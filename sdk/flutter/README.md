@@ -2,9 +2,30 @@
 
 接入后，`muse tree` 在同一份快照中展示原生宿主（Android View / iOS UIKit）、Flutter 内容及内嵌的原生视图（`AndroidView` / `UiKitView`），`muse eval` 可在 Android 与 iOS 模拟器 Debug 应用内直接执行 Dart 片段或按需切换到宿主原生运行时。纯原生应用继续使用原有构建命令。引擎生命周期、采集、回填与 Dart 求值机制见 [Flutter 架构](../../docs/architecture/flutter.md)。
 
+## 复制给 Coding Agent
+
+```text
+请给当前 Flutter 应用接入 MobileUse，先读工程指引和 Git 状态，识别应用所在的 pubspec.yaml、Flutter 版本、目标平台和依赖来源，保留用户改动。最低 Flutter 3.35、Dart 3.9。不要自行升级工具链或下载模拟器。开发机检查 muse --version；若缺少，使用 Node.js 24+ 安装 @mimichunterz/mobileuse 并执行 muse skill install。不要让宿主构建依赖 CLI。
+
+在 dev_dependencies 下添加 mobileuse_flutter。git.url 为 https://github.com/MimicHunterZ/MobileUse.git，git.path 为 sdk/flutter/mobileuse_flutter，git.ref 用已发布的 v<CLI 版本>（例如 v0.1.1）。运行 flutter pub get，核对 pubspec.lock 的来源和提交。保留现有 SwiftPM 或 CocoaPods 配置，不额外链接原生 MobileUse，不改业务入口。依赖来源冲突时核对 material_ui 和 cupertino_ui 的原有来源，避免覆盖无关依赖。
+
+在已有 Android 测试设备或 iOS 模拟器运行 Debug。用 muse devices 和 muse apps -d "$DEVICE" 核对前台应用，muse lock -d "$DEVICE" 获取 data.lockId。运行 muse tree --lock "$LOCK" -a "$APP_ID" 检查 Flutter 业务控件；用真实引用执行 muse locate @编号 --lock "$LOCK" -a "$APP_ID" 核对 Dart 源码。最后执行 muse unlock --lock "$LOCK" 释放自己的锁。切换构建模式时允许 Flutter 更新插件注册，核对 Release 无调试实现和初始化副作用，汇报变更、设备、实际证据和未验项。
+```
+
 ## 应用接入
 
-最低版本为 Flutter 3.35.0、Dart 3.9.0，见[插件依赖](mobileuse_flutter/pubspec.yaml)。使用 Flutter 内置控件或从默认 hosted 源安装 `material_ui`、`cupertino_ui` 的应用，只需在宿主工程中添加一个开发依赖，路径指向完整仓库中的插件目录。
+最低版本为 Flutter 3.35.0、Dart 3.9.0，见[插件依赖](mobileuse_flutter/pubspec.yaml)。使用 Flutter 内置控件或从默认 hosted 源安装 `material_ui`、`cupertino_ui` 的应用可在宿主的 `pubspec.yaml` 中添加 Git 开发依赖，按项目锁定已发布的版本。以下以 `v0.1.1` 为例。
+
+```yaml
+dev_dependencies:
+  mobileuse_flutter:
+    git:
+      url: https://github.com/MimicHunterZ/MobileUse.git
+      ref: v0.1.1
+      path: sdk/flutter/mobileuse_flutter
+```
+
+执行 `flutter pub get`，核对 `pubspec.lock` 中的提交。仅在本地开发插件时改用下面的路径依赖。
 
 ```sh
 flutter pub add --dev mobileuse_flutter --path=/path/to/MobileUse/sdk/flutter/mobileuse_flutter
@@ -44,7 +65,7 @@ AGP 8 或关闭内置 Kotlin 的 AGP 9 工程需在宿主提供 `org.jetbrains.k
 - 禁用 SwiftPM 或使用 Add-to-App Flutter Module 时，Flutter 自动加载 [mobileuse_flutter.podspec](mobileuse_flutter/ios/mobileuse_flutter.podspec)，在 `pod install` 阶段复用仓库 iOS SDK 源码，兼容 `use_frameworks!`、`use_frameworks! :linkage => :static` 与 `use_modular_headers!`。
 - 两种方式均在插件注册时自动挂接 `FlutterProvider` 并启动模拟器监听；真机和 Release 构建下编译为空壳入口、不启动服务。
 - 使用 `flutter run` 启动 iOS 模拟器时，`TRACK_WIDGET_CREATION` 默认为 `true`。若使用离线命令 `flutter build ios --simulator --debug`，Flutter 工具默认写入 `TRACK_WIDGET_CREATION=false`，需在 `ios/Flutter/Debug.xcconfig` 或 Xcode 构建参数中设置 `TRACK_WIDGET_CREATION=true`，否则本地创建位置与外层控件动作归属不会生效。
-- 当前版本面向 Debug iOS 模拟器；iOS Release 依赖过滤与插件对外发布改造待后续补齐。
+- SwiftPM 和 CocoaPods 的 Release 产物可能保留注册空壳或兼容符号。检查标准为没有采集、求值或监听实现，参见[版本接入验收](../../e2e/flutter/git-release.ts)。插件通过 Git 子目录分发。
 
 ## 查询
 

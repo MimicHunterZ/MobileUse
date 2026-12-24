@@ -12,8 +12,7 @@ from startup import HERE, check_binary
 from swiftpm import probe
 
 
-def verify(root, url, commit, device, frameworks):
-    bundle = f"org.example.p{uuid.uuid4().hex}"
+def install(root, url, commit, bundle, frameworks):
     shutil.copyfile(HERE / "CocoaPods/Podfile", root / "Podfile")
     shutil.copyfile(HERE / "SwiftPM/Host.swift", root / "Host.swift")
     env = dict(os.environ, HOST_BUNDLE=bundle, SDK_URL=url, SDK_COMMIT=commit,
@@ -26,6 +25,10 @@ def verify(root, url, commit, device, frameworks):
     for path in ("prepare.py", "Package.swift", "Sources/MarkViews/main.swift"):
         assert (tools / path).is_file(), path
 
+
+def verify(root, url, commit, device, frameworks):
+    bundle = f"org.example.p{uuid.uuid4().hex}"
+    install(root, url, commit, bundle, frameworks)
     for config, simulator in [("Debug", True), ("Release", True), ("Debug", False)]:
         platform = "iOS Simulator" if simulator else "iOS"
         sdk = "iphonesimulator" if simulator else "iphoneos"

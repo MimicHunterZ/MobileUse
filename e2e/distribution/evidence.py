@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 
-HOSTS = ("android", "flutter-android", "ios", "flutter-ios")
+HOSTS = ("android", "flutter-android", "ios", "cocoapods-ios", "flutter-ios")
 CHECKS = "build isolation skill devices apps lock tree find locate eval tap callback unlock uninstall".split()
 
 
@@ -19,7 +19,7 @@ def digest_path(path):
 
 def header(manifest, digest):
     version = manifest["version"]
-    return dict(schema=1, commit=manifest["commit"], version=version, manifestSha256=digest,
+    return dict(schema=2, commit=manifest["commit"], version=version, manifestSha256=digest,
                 tarballSha256=manifest["sha256"][f"mimichunterz-mobileuse-{version}.tgz"])
 
 

@@ -13,14 +13,23 @@ class EvidenceTest(unittest.TestCase):
     def setUp(self):
         self.sha = "a" * 40
         self.digest = "b" * 64
-        self.manifest = dict(commit=self.sha, version="0.1.0",
-                             sha256={"mimichunterz-mobileuse-0.1.0.tgz": "c" * 64, "central/test": "d" * 64})
+        self.manifest = dict(commit=self.sha, version=accept.release.VERSION,
+                             sha256={accept.release.TARBALL: "c" * 64, "central/test": "d" * 64})
         self.record = evidence.header(self.manifest, self.digest)
         self.record["hosts"] = {
             name: dict(revision=self.sha, debugSha256="1" * 64, releaseSha256="2" * 64,
                        lockSha256="3" * 64, checks=dict.fromkeys(evidence.CHECKS, True))
             for name in evidence.HOSTS
         }
+
+    def test_native_pods_is_required_separately_from_swiftpm(self):
+        self.assertIn("ios", self.record["hosts"])
+        self.assertIn("cocoapods-ios", self.record["hosts"])
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            evidence.validate({**self.record, "schema": 1}, self.manifest, self.digest)
+        del self.record["hosts"]["cocoapods-ios"]
+        with self.assertRaisesRegex(ValueError, "Missing"):
+            evidence.validate(self.record, self.manifest, self.digest)
 
     def test_mismatch(self):
         evidence.validate(self.record, self.manifest, self.digest)

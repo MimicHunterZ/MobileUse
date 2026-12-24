@@ -1,14 +1,16 @@
 # 发布 SDK 与 CLI
 
-[Release packages](../.github/workflows/release.yml) 只接受手动触发。默认生成候选包，不上传到公开渠道。首发分别选择 npm、Maven Central 和 Git 标签。SwiftPM 和 Flutter 共用 `v<VERSION>` Git 标签。GitHub Release 正文另行审批。
+[Release packages](../.github/workflows/release.yml) 只接受手动触发。默认生成候选包，不上传到公开渠道。首发分别选择 npm、Maven Central 和 Git 标签。SwiftPM、原生 CocoaPods 和 Flutter 共用 `v<VERSION>` Git 标签。GitHub Release 正文另行审批。
 
 ## 固定候选
 
 在 main 上指定已审核的完整提交 SHA，选择 `candidate`。macOS runner 使用 Node 24、pnpm、Xcode、JDK 21 和 Android SDK 构建 CLI 内置工具。候选始终包含 Android 宿主验收用的本地 Maven 仓库，构建和验收无需 Central 凭据。
 
-同一运行的 acceptance 作业在带 `mobileuse-p5` 标签的隔离 Apple Silicon runner 上执行 P5 验收。仅允许可信 main 工作流使用该 runner，将 acceptance 环境限制到 main。预装 Python 3.11+、Node 24、Flutter、Xcode、JDK 和 Android SDK，在环境变量配置中指定已启动的专用测试设备 `P5_ANDROID_SERIAL`、`P5_IOS_UDID`。该作业独立安装 pnpm 依赖，检查 Flutter 探针所需的 yaml 模块，并用 Android 验收工程预热 Gradle 缓存，再执行离线宿主构建。未配置 runner 时可在本机完成整套流程。
+同一运行的 acceptance 作业在带 `mobileuse-p5` 标签的隔离 Apple Silicon runner 上执行 P5 验收。仅允许可信 main 工作流使用该 runner，将 acceptance 环境限制到 main。预装 Python 3.11+、Node 24、Flutter、Xcode、CocoaPods、JDK 和 Android SDK，在环境变量配置中指定已启动的专用测试设备 `P5_ANDROID_SERIAL`、`P5_IOS_UDID`。该作业独立安装 pnpm 依赖，检查 Flutter 探针所需的 yaml 模块，并用 Android 验收工程预热 Gradle 缓存，再执行离线宿主构建。未配置 runner 时可在本机完成整套流程。
 
-保存成功运行的 ID、提交、VERSION 和摘要中的两项 SHA-256（manifest.json 和 acceptance.json）。工作流单独保存验收程序输出的摘要。发布只从该运行下载 candidate、acceptance 和 acceptance-digest 三份 artifact，按 [P5 校验器](../e2e/distribution/evidence.py) 核对提交、版本、清单、CLI tarball 和四个宿主的构建摘要、依赖锁摘要及检查结果。缺失或失败时停止。
+Android 原生宿主只从候选 Maven 仓库解析 SDK、插件实现和 Marker，检查 Debug XML 标记及 Release 隔离。iOS 原生宿主分别用 SwiftPM 和 CocoaPods 锁定同一提交，再加上 Flutter 两端，共五个宿主。旧版四宿主记录不能用于新候选。
+
+保存成功运行的 ID、提交、VERSION 和摘要中的两项 SHA-256（manifest.json 和 acceptance.json）。工作流单独保存验收程序输出的摘要。发布只从该运行下载 candidate、acceptance 和 acceptance-digest 三份 artifact，按 [P5 校验器](../e2e/distribution/evidence.py) 核对提交、版本、清单、CLI tarball 和五个宿主的构建摘要、依赖锁摘要及检查结果。缺失或失败时停止。
 
 后续 Actions 操作填写同一 `commit`、`candidate_run`、`digest`，每次选一个 `channel`。工作流要求该 SHA 仍是 dispatch 时的 main。若 main 已前进，在干净的原提交工作区使用留存的候选和摘要，避免重建。
 
@@ -85,9 +87,9 @@ macOS 本机可直接使用受口令保护的私钥。以下示例中，`KEYCHAI
 )
 ```
 
-[打包脚本](../sdk/android/central/bundle.py) 逐项签名并校验五个模块的 25 个文件。签名失败时尚未上传。发布脚本在上传前独占创建以 VERSION 命名的状态文件，再以 AUTOMATIC 上传，Portal 校验通过即公开。收到响应后记录 deployment ID。超时、响应丢失或仅部分文件可见时保留状态文件，查询 Portal，仅在确认部署失败且无在途请求后人工归档该文件再试。
+[打包脚本](../sdk/android/central/bundle.py) 逐项签名并校验五个 SDK 模块、XML Locate 插件及其 Gradle Marker 的 31 个文件。签名失败时尚未上传。发布脚本在上传前独占创建以 VERSION 命名的状态文件，再以 AUTOMATIC 上传，Portal 校验通过即公开。收到响应后记录 deployment ID。超时、响应丢失或仅部分文件可见时保留状态文件，查询 Portal，仅在确认部署失败且无在途请求后人工归档该文件再试。
 
-使用 `python3 -B scripts/release.py verify --commit "$SHA" --digest "$DIGEST" --channel central` 独立复验，无需凭据。脚本从 repo.maven.apache.org 下载全部 25 个文件并逐字节核对。文件部分可见时，上传后的轮询会继续等待，独立检查会报错。只有全部一致才记录为发布成功。
+使用 `python3 -B scripts/release.py verify --commit "$SHA" --digest "$DIGEST" --channel central` 独立复验，无需凭据。脚本从 repo.maven.apache.org 下载全部 31 个文件并逐字节核对。文件部分可见时，上传后的轮询会继续等待，独立检查会报错。只有全部一致才记录为发布成功。
 
 ## 正文草稿
 

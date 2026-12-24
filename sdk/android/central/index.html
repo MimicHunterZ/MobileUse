@@ -8,8 +8,8 @@ The SDK pulls in core, transport and protocol transitively.</p>
 <p>Compose apps also add the following, matching tooling data to the host Compose UI version.</p>
 <pre>debugImplementation("io.github.mimichunterz:mobileuse-compose:VERSION")
 debugImplementation("androidx.compose.ui:ui-tooling-data:1.7.8")</pre>
-<p>For XML line numbers, include the optional <code>sdk/android/xml-locate-plugin</code>
-source build in pluginManagement and apply <code>io.github.mimichunterz.mobileuse.xml-locate</code>
-to the application. It processes eligible debug layouts only and is distributed separately from these artifacts.</p>
+<p>For XML line numbers, enable Maven Central in pluginManagement.repositories
+and apply this optional plugin in the application module for eligible Debug layouts.</p>
+<pre>plugins { id("io.github.mimichunterz.mobileuse.xml-locate") version "VERSION" }</pre>
 <a href="https://github.com/MimicHunterZ/MobileUse/tree/main/sdk/android">Source and integration guide</a>
 </html>

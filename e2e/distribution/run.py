@@ -33,7 +33,7 @@ def run_host(host, device, tarball, repo, url, revision):
             release = (debug.with_name("app-release.apk") if platform == "android"
                        else debug.parents[1] / "iphoneos/Runner.app")
         else:
-            product = debug = ios.build(root, url, revision, locks)
+            product = debug = ios.build(root, url, revision, locks, pods=host == "cocoapods-ios")
             release = debug.parents[1] / "Release-iphonesimulator/Host.app"
         lock, = locks.iterdir()
         record = dict(revision=revision, debugSha256=digest_path(debug), releaseSha256=digest_path(release),

@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import time
 
 from probe import check
@@ -8,8 +9,10 @@ from probe import check
 
 def build(root, source, repo, version, evidence):
     host = root / "maven-test"
-    for name in ("maven-test", "xml-locate-plugin"):
-        shutil.copytree(source / name, root / name, ignore=shutil.ignore_patterns("build", ".gradle", ".kotlin"))
+    sys.path.insert(0, str(source / "central"))
+    from check_xml_locate import inspect as inspect_xml
+
+    shutil.copytree(source / "maven-test", host, ignore=shutil.ignore_patterns("build", ".gradle", ".kotlin"))
     shutil.copytree(repo, root / "maven")
     main = host / "view/src/main/java/fixture/MainActivity.java"
     main.write_text(main.read_text().replace("setContentView(R.layout.screen);", """
@@ -43,6 +46,8 @@ tasks.named("checkGraphs") {
                     f"-Prepository={root / 'maven'}", f"-PsdkVersion={version}",
                     ":view:checkGraphs", ":view:assembleDebug", ":view:assembleRelease"],
                    cwd=host, env=env, check=True)
+    for mode in ("debug", "release"):
+        inspect_xml(host / "view", mode)
     shutil.copy(host / "view/gradle.lockfile", evidence)
     return host / "view/build/outputs/apk"
 

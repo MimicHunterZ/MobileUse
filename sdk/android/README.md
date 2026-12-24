@@ -1,14 +1,20 @@
 # Android SDK 接入
 
+## 复制给 Coding Agent
+
+```text
+请为当前 Android 工程接入 MobileUse，实际构建并验证。先读工程指引和 Git 状态，识别 App 模块、构建变体、版本目录和 Gradle DSL，保留用户改动。仅支持 API 24+，不要自行提高 minSdk 或下载模拟器。Flutter 宿主改用 https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/flutter/README.md 的开发依赖，不要重复添加原生 SDK。
+
+检查 muse --version，用 data.cli 对应的已发布版本 V。缺 CLI 时在开发机用 Node.js 24+ 安装 @mimichunterz/mobileuse 和执行 muse skill install，不把 Node.js 加入宿主构建。检查仓库中有 mavenCentral()，在 App 中用 debugImplementation 引用 io.github.mimichunterz:mobileuse-sdk:V。Compose 另加同版 mobileuse-compose、与宿主 Compose UI 对齐的 androidx.compose.ui:ui-tooling-data，合并 META-INF/services/io.github.mimichunterz.mobileuse.core.NodeProvider。需要 XML 精确行号时在 pluginManagement.repositories 启用 mavenCentral()，在应用模块应用 io.github.mimichunterz.mobileuse.xml-locate 版本 V，仅对支持的布局验证。
+
+运行 Debug 到空闲测试设备。用 muse devices、muse apps -d "$SERIAL" 确认前台应用。用 muse lock -d "$SERIAL" 取得 data.lockId，执行 muse tree --lock "$LOCK" -a "$APP_ID" 核对真实控件。需要定位时用本次树的引用执行 muse locate @编号 --lock "$LOCK" -a "$APP_ID"，对照源文件与行号。最后用 muse unlock --lock "$LOCK" 释放自己的锁。检查 Release 依赖图和 APK 无 SDK、初始化器和 XML 标记，报告变更、验证证据和未验证项。
+```
+
 ## 接入 Debug 构建
 
-Android 设备和模拟器最低支持 API 24。原生宿主通过 Gradle 组合构建引用本地 SDK，AndroidX Startup 在应用主进程自动初始化。[Flutter 宿主](../flutter/README.md)使用开发依赖即可。
+Android 设备和模拟器最低支持 API 24。AndroidX Startup 在应用主进程自动初始化。[Flutter 宿主](../flutter/README.md)使用开发依赖即可。
 
-在宿主 `settings.gradle.kts` 的顶层加入本地构建，路径指向完整仓库里的 Android 工程。
-
-```kotlin
-includeBuild("/path/to/MobileUse/sdk/android")
-```
+确保依赖仓库包含 `mavenCentral()`。以下以 `0.1.1` 为例，升级时将 SDK、Compose 扩展和插件一并换成目标版本。
 
 在应用模块的 `build.gradle.kts` 中添加 Debug 依赖。以下示例使用 Compose。仅使用 View 时保留 `mobileuse-sdk` 即可。
 
@@ -18,22 +24,25 @@ android {
 }
 
 dependencies {
-    debugImplementation("io.github.mimichunterz:mobileuse-sdk:0.1.0")
-    debugImplementation("io.github.mimichunterz:mobileuse-compose:0.1.0")
+    debugImplementation("io.github.mimichunterz:mobileuse-sdk:0.1.1")
+    debugImplementation("io.github.mimichunterz:mobileuse-compose:0.1.1")
     debugImplementation("androidx.compose.ui:ui-tooling-data:1.7.8")
 }
 ```
 
-组合构建按模块坐标选择本地项目。Compose 宿主沿用自己的 UI 依赖，`ui-tooling-data` 用于源码定位，版本与宿主 Compose UI 对齐。存在多个 Provider 时合并服务注册文件，避免丢失采集器。仓库内的 [Android Demo](../../demos/android/build.gradle.kts) 与 SDK 同属一个构建，直接使用 `project(...)`。
+本地开发 SDK 时才在宿主 `settings.gradle.kts` 顶层添加 `includeBuild("/path/to/MobileUse/sdk/android")`，替换 Maven 坐标。Compose 宿主沿用自己的 UI 依赖，`ui-tooling-data` 用于源码定位，版本与宿主 Compose UI 对齐。存在多个 Provider 时合并服务注册文件，避免丢失采集器。仓库内的 [Android Demo](../../demos/android/build.gradle.kts) 与 SDK 同属一个构建，直接使用 `project(...)`。
 
 构建并启动 Debug 应用，在前台执行 [首次查询](../../docs/development.md#读取界面并点击一次)。`muse apps` 应列出该应用的 `ui` 模块，`muse tree` 可读取 View 和 Compose 节点。需要 XML 行号或 Kotlin 求值时，再按下面的说明准备环境。
 
 ## Debug XML 源码位置
 
-需要精确 XML 位置时，保留 Debug SDK 依赖并加载本地构建插件。
+需要 XML 精确行号时，保留 Debug SDK 依赖，在 `settings.gradle.kts` 的 `pluginManagement.repositories` 中加入 `mavenCentral()`。在应用模块已有的 `plugins` 块中添加以下声明。
 
-1. 在宿主 `settings.gradle.kts` 的 `pluginManagement` 中加入 `includeBuild("/path/to/MobileUse/sdk/android/xml-locate-plugin")`。
-2. 在应用模块的 `plugins` 中应用 `id("io.github.mimichunterz.mobileuse.xml-locate")`。重新构建并安装 Debug 变体，通过 `muse tree` 获取引用，再执行 `muse locate`。
+```kotlin
+id("io.github.mimichunterz.mobileuse.xml-locate") version "0.1.1"
+```
+
+本地调试插件时可在 `pluginManagement` 中使用 `includeBuild("/path/to/MobileUse/sdk/android/xml-locate-plugin")`，此时省略插件版本。重新构建并安装 Debug 变体，通过 `muse tree` 获取引用，再执行 `muse locate`。
 
 构建插件只负责产生 XML 来源证据，SDK 不运行任何构建代码。仅支持已验的 AGP 8.11.1、9.4.0 及 SDK Build Tools 35.0.0 或 36.0.0。宿主只使用 SDK、没有接插件也能使用系统路径。无需改独立资源生成器；Release 不接入。
 

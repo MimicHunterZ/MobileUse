@@ -25,6 +25,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile, ZIP_DEFLATED
 
+import xml_locate
+
 GROUP = "io.github.mimichunterz"
 VERSION = (Path(__file__).resolve().parents[3] / "VERSION").read_text().strip()
 DEPS = {
@@ -37,6 +39,11 @@ DEPS = {
 
 
 def artifacts(repo):
+    yield from sdk_artifacts(repo)
+    yield from xml_locate.artifacts(repo, VERSION)
+
+
+def sdk_artifacts(repo):
     for module, edges in DEPS.items():
         name = f"mobileuse-{module}"
         directory = repo / GROUP.replace(".", "/") / name / VERSION
@@ -66,13 +73,13 @@ def artifacts(repo):
             yield path
 
 
-def main(select=artifacts, description=__doc__):
-    parser = argparse.ArgumentParser(description=description)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repository", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--key", required=True, help="GPG signing key fingerprint")
     args = parser.parse_args()
-    paths = list(select(args.repository))
+    paths = list(artifacts(args.repository))
     # Only create a deliverable once every signature and checksum has passed.
     output = io.BytesIO()
     with tempfile.TemporaryDirectory() as temp, ZipFile(output, "w", ZIP_DEFLATED) as bundle:

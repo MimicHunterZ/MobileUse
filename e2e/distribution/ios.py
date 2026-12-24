@@ -1,24 +1,32 @@
 import json
 import os
 import shutil
-import sys
 import subprocess
+import sys
 from pathlib import Path
 
 from probe import ROOT, check
 
 
-def build(root, url, revision, evidence):
+def build(root, url, revision, evidence, *, pods=False):
     sys.path.insert(0, str(ROOT / "e2e/ios"))
     from startup import check_binary
 
     fixture = ROOT / "e2e/ios/SwiftPM"
-    project = root / "Host.xcodeproj"
-    project.mkdir()
-    template = (fixture / "project.pbxproj.in").read_text()
-    (project / "project.pbxproj").write_text(
-        template.replace("@URL@", url).replace("@BUNDLE@", "org.example.p5native")
-        .replace('kind = exactVersion; version = "@VERSION@"', f'kind = revision; revision = "{revision}"'))
+    if pods:
+        from cocoapods import install
+        install(root, url, revision, "org.example.p5native", frameworks=False)
+        target = ["-workspace", root / "Host.xcworkspace"]
+        lock = root / "Podfile.lock"
+    else:
+        project = root / "Host.xcodeproj"
+        project.mkdir()
+        template = (fixture / "project.pbxproj.in").read_text()
+        (project / "project.pbxproj").write_text(
+            template.replace("@URL@", url).replace("@BUNDLE@", "org.example.p5native")
+            .replace('kind = exactVersion; version = "@VERSION@"', f'kind = revision; revision = "{revision}"'))
+        target = ["-project", project]
+        lock = project / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
     source = (fixture / "Host.swift").read_text()
     (root / "Host.swift").write_text(source.replace("root.view.addSubview(button)", """
         button.addAction(UIAction { _ in
@@ -29,16 +37,16 @@ def build(root, url, revision, evidence):
         root.view.addSubview(button)"""))
     build = root / "DD"
     for mode in ("Release", "Debug"):
-        subprocess.run(["xcodebuild", "-jobs", "2", "-project", project, "-scheme", "Host",
+        subprocess.run(["xcodebuild", "-jobs", "2", *target, "-scheme", "Host",
                         "-derivedDataPath", build, "-configuration", mode, "-destination",
                         "generic/platform=iOS Simulator", "ARCHS=arm64", "CODE_SIGNING_ALLOWED=NO",
                         "HOST_KIND=UIKIT", "build"], cwd=root, check=True,
                        env=dict(os.environ, PATH="/usr/bin:/bin:/usr/sbin:/sbin"))
-        lock = project / "project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-        pin, = json.loads(lock.read_text())["pins"]
-        assert pin["state"]["revision"] == revision and pin["kind"] == "remoteSourceControl"
-        checkout, = (build / "SourcePackages/checkouts").iterdir()
-        assert subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout, text=True).strip() == revision
+        if not pods:
+            pin, = json.loads(lock.read_text())["pins"]
+            assert pin["state"]["revision"] == revision and pin["kind"] == "remoteSourceControl"
+            checkout, = (build / "SourcePackages/checkouts").iterdir()
+            assert subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout, text=True).strip() == revision
         shutil.copy(lock, evidence)
         app = build / "Build/Products" / f"{mode}-iphonesimulator/Host.app"
         for binary in (app / "Host", *app.glob("*.dylib")):

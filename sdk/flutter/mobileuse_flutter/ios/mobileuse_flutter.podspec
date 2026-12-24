@@ -2,7 +2,7 @@
 # concurrent installs never generate, replace or delete files in Pub's Git cache.
 Pod::Spec.new do |s|
   s.name             = 'mobileuse_flutter'
-  s.version          = '0.1.0'
+  s.version          = '0.1.1'
   s.summary          = 'MobileUse Flutter UI snapshot bridge for iOS simulators.'
   s.description      = 'Integrates Flutter read-only UI snapshots into MobileUse iOS SDK on Debug simulators.'
   s.homepage         = 'https://github.com/MimicHunterZ/MobileUse'

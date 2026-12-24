@@ -13,7 +13,7 @@ plugins {
 
 subprojects {
     group = "io.github.mimichunterz"
-    version = "0.1.0"
+    version = "0.1.1"
 }
 
 // Exercise explicit AAR/JAR consumption. Using project() would deliberately skip the marker.
@@ -40,7 +40,13 @@ if (providers.gradleProperty("mobileuseLocateFixture").isPresent) {
 // Only stage to disk. The portal bundle is signed separately, outside Gradle.
 val staging = providers.gradleProperty("centralStaging").map { file(it) }
     .orElse(layout.buildDirectory.dir("central").map { it.asFile })
+val stageXmlLocate by tasks.registering(GradleBuild::class) {
+    dir = file("xml-locate-plugin")
+    startParameter.projectProperties = mapOf("xmlLocateStaging" to staging.get().absolutePath)
+    tasks = listOf("test", "validatePlugins", "publishAllPublicationsToStagingRepository")
+}
 val stageCentral by tasks.registering {
+    dependsOn(stageXmlLocate)
     group = "publishing"
 }
 configure(listOf("sdk", "core", "transport", "compose", "protocol").map { project(":mobileuse-$it") }) {

@@ -1,16 +1,18 @@
 # 在 Xcode 中接入 MobileUse
 
+## 复制给 Coding Agent
+
 将下面整段复制给能操作宿主工程和模拟器的 Coding Agent。只读取页面时无须改业务代码或 App 入口。源码定位按目标页面选配。
 
 ```text
 请在当前 iOS 工程实际接入 MobileUse，构建、运行并验收。先查看工程指引、Git 状态、生成工程的源配置、workspace/project、scheme、App target、构建配置和锁文件，识别 UIKit、SwiftUI、Flutter 及现有依赖管理方式。保留用户改动和既有参数，只改所需目标。若多个 App 无法区分，先问我。
 
-检查 Xcode（Swift 6）、iOS 部署目标 ≥ 15、已安装的模拟器（SwiftUI / Flutter 选 iOS 16+）及 muse --version。CLI 只在开发机验收时需要，切勿把 npm、pnpm 或 CLI 构建加入宿主。缺少 CLI 时说明如何补齐，继续可做的构建检查。不要自行下载模拟器或抬高部署目标。
+检查 Xcode（Swift 6）、iOS 部署目标 ≥ 15、已安装的模拟器（SwiftUI / Flutter 选 iOS 16+）及 muse --version。CLI 只在开发机验收时需要，切勿把 npm、pnpm 或 CLI 构建加入宿主。缺少 CLI 时在开发机用 Node.js 24+ 安装 @mimichunterz/mobileuse，执行 muse skill install。按已发布的 CLI 版本 V 核对 Git 标签 v<V>。不要自行下载模拟器或抬高部署目标。
 
 仓库 URL 为 https://github.com/MimicHunterZ/MobileUse.git。按现有工程只选一条路径，已有接入先核对，避免重复链接。
-- Flutter 工程优先走插件。在 pubspec.yaml 的 dev_dependencies 下加入 mobileuse_flutter，git 的 url 用上述地址，ref 用 v0.1.0，path 用 sdk/flutter/mobileuse_flutter。运行 flutter pub get，检查 pubspec.lock，通过 Flutter 正常构建和注册。不要再加原生包。
-- 原生默认用 SwiftPM。给 App target 添加上述仓库的精确版本 0.1.0 和产品 MobileUse。仅在 App 的 Debug 模拟器链接参数中追加 -ObjC，保留 $(inherited) 和已有值，检查最终链接命令。
-- 原生 CocoaPods 工程已有含 MobileUse.podspec 的本地仓库时，用 pod 'MobileUse', :path => '实际仓库根路径', :configurations => ['Debug']。远端用 :git => '上述 URL', :commit => '已核实含根 podspec 的完整提交 SHA' 替换 :path。v0.1.0 没有根 podspec，不能作为原生 Pod 来源。沿用工程的 pod install 方式，核对 Podfile.lock，构建 .xcworkspace，保留 Pods 继承的链接参数和 -ObjC。没有可用的 Pod 来源时选 SwiftPM。
+- Flutter 工程优先走插件。在 pubspec.yaml 的 dev_dependencies 下加入 mobileuse_flutter，git 的 url 用上述地址，ref 用 v<V>（例如 v0.1.1），path 用 sdk/flutter/mobileuse_flutter。运行 flutter pub get，检查 pubspec.lock，通过 Flutter 正常构建和注册。不要再加原生包。
+- 原生默认用 SwiftPM。给 App target 添加上述仓库的精确版本 V（例如 0.1.1）和产品 MobileUse。仅在 App 的 Debug 模拟器链接参数中追加 -ObjC，保留 $(inherited) 和已有值，检查最终链接命令。
+- 原生 CocoaPods 工程在 App target 中加入 pod 'MobileUse', :git => 'https://github.com/MimicHunterZ/MobileUse.git', :configurations => ['Debug'], :tag => 'v<V>'。从 v0.1.1 起提供根 MobileUse.podspec。沿用工程的 pod install 方式，核对 Podfile.lock，构建 .xcworkspace，保留 Pods 继承的链接参数和 -ObjC。没有可用的 Pod 来源时选 SwiftPM。
 
 只在 Debug 模拟器启用调试实现。按目标控件选择定位方式。UIKit 代码创建的视图用 SIMCTL_CHILD_MOBILEUSE_RECORD_CREATION=1 xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE_ID" 冷启动并保留调试信息。Flutter 用 flutter run 的 Widget 创建追踪。SwiftUI 或 Storyboard/XIB 需要精确位置时，从已解析的 MobileUse 仓库或 Pods/MobileUse 下复制 sdk/ios/locate 到临时目录，避免写入依赖缓存。用 python3 "$WORK/locate/prepare.py" --root "$ROOT" --output "$OUT" "$SOURCE" 生成副本。仅给 Debug 模拟器的对应 Swift target 追加 -vfsoverlay "<本次输出路径>/overlay.json"，若 /tmp 与 /private/tmp 等路径别名不一致，把临时 overlay 中 roots[].name 对齐实际编译输入。IB 仅编译对应资源副本一次。不要改原始文件，重新构建安装后重新取树和引用。
 
@@ -29,15 +31,14 @@ SwiftPM 在 Xcode 中选择 **Add Package Dependencies**，按上面的版本添
 OTHER_LDFLAGS[config=Debug][sdk=iphonesimulator*] = $(inherited) -ObjC
 ```
 
-CocoaPods 在已有的 App target 中加入下列一行。示例路径相对 Podfile，指向含根 podspec 的源码目录。Git 方式通过外部来源解析，无需把 MobileUse 发布到 trunk。
+CocoaPods 在已有的 App target 中加入以下 Git 依赖，执行 `pod install` 并打开生成的 `.xcworkspace`。首个包含原生 Podspec 的标签为 `v0.1.1`。
 
 ```ruby
-pod 'MobileUse', :path => '../MobileUse', :configurations => ['Debug']
-# 或将 SHA 替换成包含根 podspec 的实际提交，仅保留一个声明
-# pod 'MobileUse', :git => 'https://github.com/MimicHunterZ/MobileUse.git', :commit => '<SHA>', :configurations => ['Debug']
+pod 'MobileUse', :git => 'https://github.com/MimicHunterZ/MobileUse.git',
+    :tag => 'v0.1.1', :configurations => ['Debug']
 ```
 
-使用自定义配置名时匹配实际 Debug 配置，核对 Swift 和 Objective-C 的 `DEBUG` 条件。SwiftPM 可能在其他配置构建空模块，动态 Pod 也可能在 Debug 真机产物中保留空框架。检查应用主程序、调试 dylib 和嵌入框架中的 `MobileUseBootstrap`、`MobileUseSetForeground`、`SWIFTUI_VIEW_DEBUG`，以及资源中的 `mobileUseInterfaceBuilderSource`。仅 Debug 模拟器应有调试实现。自动启动和页面查询无需显式调用 SDK。
+本地开发可用 `:path => '../MobileUse'` 替换 Git 地址与标签，路径相对 Podfile。使用自定义配置名时匹配实际 Debug 配置，核对 Swift 和 Objective-C 的 `DEBUG` 条件。SwiftPM 可能在其他配置构建空模块，动态 Pod 也可能在 Debug 真机产物中保留空框架。检查应用主程序、调试 dylib 和嵌入框架中的 `MobileUseBootstrap`、`MobileUseSetForeground`、`SWIFTUI_VIEW_DEBUG`，以及资源中的 `mobileUseInterfaceBuilderSource`。仅 Debug 模拟器应有调试实现。自动启动和页面查询无需显式调用 SDK。
 
 ## 用 muse 读取页面
 
