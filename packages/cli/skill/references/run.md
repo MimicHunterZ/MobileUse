@@ -59,6 +59,39 @@ TS
 
 `delivery=sent` 且 `ui.kind=unavailable` 表示输入已发送、观察失败。先查询应用状态，避免重复点击。成功取得全局界面时，即使脚本只返回发送状态，也会更新同一会话的差异基线。脚本失败后，按 `error.data.commands` 中的 `data.delivery` 和 `data.release` [判断输入结果](../SKILL.md#判断输入结果)。写出后尚未收到确定回执的输入记为 `pending` 和 `delivery=unknown`。
 
+## 手势与按键
+
+以下每行独立执行。先设置 `MUSE_LOCK` 和 `MUSE_APP`，把引用和坐标换成当前页面的目标。可在各函数末尾的选项对象中指定 `device`、`app`、`lock` 和 `timeout`。手势时间用整数毫秒，`timeout` 需要单位。
+
+```sh
+muse run 'return await muse.input.doubletap("@12", { interval: 100 })'
+muse run 'return await muse.input.longpress("@12", { duration: 800, timeout: "5s" })'
+muse run 'return await muse.input.swipe("up", { distance: 120 })'
+muse run 'return await muse.input.swipe("@12", "up")'
+muse run 'return await muse.input.swipe({ x: 300, y: 900 }, { x: 600, y: 900 })'
+muse run 'return await muse.input.drag("@12", "@25", { hold: 800, duration: 400, pause: 300 })'
+muse run 'return await muse.input.drag("@12", "down", { distance: 0.25 })'
+muse run 'return await muse.input.key("DELETE")'
+```
+
+[双击](doubletap.md)默认间隔 100 毫秒，[长按](longpress.md)默认持续 1000 毫秒。[滑动](swipe.md)和[拖动](drag.md)默认移动 300 毫秒。拖动前后的停留时间 `hold`、`pause` 默认为 0。只给滑动方向时从屏幕中心开始。按方向移动时，`distance` 用正整数表示像素，用 0 到 1 之间的小数表示比例。指定终点时再传 `distance` 会得到 `INVALID_ARGS` 和 `delivery=not_sent`。滑动的两个端点都要用坐标，拖动可混用引用和坐标。
+
+[按键](key.md)作用于当前焦点，`BACK` 仅支持 Android。确认输入框已聚焦后，依次退格、提交，再查询提交结果。
+
+```sh
+muse run <<'TS'
+const results = []
+for (const name of ["DELETE", "ENTER"]) {
+  const { key, delivery, ui } = await muse.input.key(name)
+  results.push({ key, delivery, ui: ui?.kind })
+  if (ui?.kind === "unavailable") break
+}
+return results
+TS
+```
+
+输入失败时检查异常的 `data.delivery` 和 `data.release`。双击中断时再检查 `data.completedTaps`。值为 1 时先核对单击效果，字段缺失时次数未知。保留回执，避免自动补点或重放。
+
 ## 设备与锁
 
 调用 `muse.devices()` 查看设备，`muse.apps({ device })` 扫描指定设备的应用，`muse.locks()` 查看有效锁。各函数直接返回对应命令的 `data`。适用的目标逐项按函数参数、`muse run` 的 `--device`、`--app`、`--lock` 选项和同名 `MUSE_*` 环境变量的顺序选择。申请锁只按设备选择，解锁时指定的设备须与锁一致。

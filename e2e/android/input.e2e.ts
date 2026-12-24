@@ -375,3 +375,25 @@ it("follows the moved button and refuses to retarget a same-label replacement", 
   reject(next, "STALE_REF");
   expect(flatten(fullSnapshot().tree).map((node) => node.text)).toContain("Calls");
 });
+
+it("runs a script that deletes one character before submitting the focused field", async () => {
+  await launch(["--es", "scene", "keys"], ".debug.TapAreaActivity");
+  expect(flatten(fullSnapshot().tree)).toContainEqual(
+    expect.objectContaining({ text: "Draft", state: expect.objectContaining({ focused: true }) }),
+  );
+  const script = `
+    const receipts = []
+    for (const name of ["DELETE", "ENTER"]) {
+      const { key, delivery, via, ui } = await muse.input.key(name)
+      receipts.push({ key, delivery, via, ui: ui?.kind })
+    }
+    return receipts
+  `;
+  expect(museJson("run", script, "--app", APP_ID).body.data).toEqual([
+    { key: "DELETE", delivery: "sent", via: "adb", ui: "diff" },
+    { key: "ENTER", delivery: "sent", via: "adb", ui: "diff" },
+  ]);
+  await expect
+    .poll(() => flatten(fullSnapshot().tree).map((n) => n.text))
+    .toEqual(expect.arrayContaining(["Draf", "Calls submit:Draf"]));
+});

@@ -272,3 +272,53 @@ it("rejects ambiguous eval sources and missing bindings before connecting", () =
     Array(6).fill({ code: "INVALID_ARGS", data: { execution: "not_started" } }),
   );
 });
+
+it("rejects invalid doubletap intervals before connecting", () => {
+  const script = `
+    const failures = []
+    for (const interval of [0, -1, 1.5, "100ms", 2147483648]) {
+      try {
+        await muse.input.doubletap("@1", { interval })
+      } catch (error) {
+        failures.push({ code: error.code, ...error.data })
+      }
+    }
+    return failures
+  `;
+  expect(run([script]).envelope.data).toEqual(
+    Array(5).fill({ code: "INVALID_ARGS", delivery: "not_sent" }),
+  );
+});
+
+it("reports invalid gesture combinations and keys as not sent before connecting", () => {
+  const script = `
+    const { longpress, swipe, drag, key } = muse.input
+    const point = { x: 20, y: 30 }
+    const failures = []
+    for (const invoke of [
+      () => longpress("@1", { duration: 0 }),
+      () => swipe("up", 5),
+      () => swipe("@1", point),
+      () => swipe(point, "20,30"),
+      () => swipe(point, "30,40", { distance: 0.25 }),
+      () => swipe("@1", "down", { distance: 1.5 }),
+      () => drag("@1", "@1"),
+      () => drag(point, "20,30"),
+      () => drag(point, "@2", { distance: 100 }),
+      () => drag("@1", "up", { hold: -1 }),
+      () => drag("@1", "@2", { pause: 0.5 }),
+      () => key("delete"),
+      () => key("ENTER", { duration: 100 }),
+    ]) {
+      try {
+        await invoke()
+      } catch (error) {
+        failures.push({ code: error.code, ...error.data })
+      }
+    }
+    return failures
+  `;
+  expect(run([script]).envelope.data).toEqual(
+    Array(13).fill({ code: "INVALID_ARGS", delivery: "not_sent" }),
+  );
+});

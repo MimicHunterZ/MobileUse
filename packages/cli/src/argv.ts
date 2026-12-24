@@ -295,6 +295,12 @@ export function scriptArgs(
     });
     if (option?.kind === "value" && typeof value === "string") {
       values[option.name] = value;
+    } else if (
+      option?.kind === "value" &&
+      typeof value === "number" &&
+      ("unit" in option.value || option.name === "distance")
+    ) {
+      values[option.name] = String(value);
     } else if (option?.kind === "flag" && typeof value === "boolean") {
       if (value) booleans.add(option.name);
     } else {

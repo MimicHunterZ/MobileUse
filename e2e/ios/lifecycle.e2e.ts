@@ -131,3 +131,29 @@ test("live queries keep references through cancellation and background until res
     const issued = (view: Json) => walk([...view.tree, ...view.pages]).map((n) => n.id);
     assert(Math.min(...issued(fresh)) > Math.max(...issued(resumed)));
   }));
+
+test("script rejects BACK and submits edited text with DELETE and ENTER", () =>
+  run("Lifecycle", [], ({ muse, pid, tree, query, target }) => {
+    process.kill(pid, "SIGUSR1");
+    const field = node(tree(), "field");
+    assert(field.state.focused && field.text === "Edited");
+    const error = muse.error(6, "run", 'await muse.input.key("BACK")', ...target);
+    assert.equal(error.code, "UNSUPPORTED");
+    assert.equal(error.data.delivery, "not_sent");
+    const keys = query(
+      "run",
+      `const results = []
+      for (const name of ["DELETE", "ENTER"]) {
+        const { key, delivery, via, ui } = await muse.input.key(name)
+        results.push({ key, delivery, via, ui: ui?.kind })
+      }
+      return results`,
+    );
+    assert.deepEqual(keys, [
+      { key: "DELETE", delivery: "sent", via: "indigo", ui: "diff" },
+      { key: "ENTER", delivery: "sent", via: "indigo", ui: "diff" },
+    ]);
+    const view = tree();
+    assert.equal(node(view, "field").text, "Edite");
+    assert.equal(node(view, "marker").text, "Submitted Edite");
+  }));
