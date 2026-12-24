@@ -4,23 +4,43 @@
 
 ## 应用接入
 
-在宿主工程中添加一个开发依赖，路径指向完整仓库中的插件目录。
+最低版本为 Flutter 3.35.0、Dart 3.9.0，见[插件依赖](mobileuse_flutter/pubspec.yaml)。使用 Flutter 内置控件或从默认 hosted 源安装 `material_ui`、`cupertino_ui` 的应用，只需在宿主工程中添加一个开发依赖，路径指向完整仓库中的插件目录。
 
 ```sh
 flutter pub add --dev mobileuse_flutter --path=/path/to/MobileUse/sdk/flutter/mobileuse_flutter
 ```
 
+无需迁移业务代码或手动注册插件。
+
+### 使用本地或 Git 版 UI 包
+
+插件从 hosted 源声明两个 UI 包。若宿主通过 `path` 或 `git` 引用同名包，Pub 会因来源冲突而拒绝解析。请在添加插件前，将每个非默认来源的依赖声明复制到宿主根目录 `pubspec.yaml` 的 `dependency_overrides` 下。仅本地调试时可写入同目录的 `pubspec_overrides.yaml`。
+
+例如，宿主已通过 `../theme` 引用本地 `material_ui` 时，可使用以下配置。
+
+```yaml
+dependency_overrides:
+  material_ui:
+    path: ../theme
+```
+
+Git 依赖保留原声明的 `git` 块，包括 URL、固定版本的 `ref` 和仓库内的 `path`（如有）。覆盖会影响整棵依赖树，请核对实际包版本满足宿主和插件的约束，运行 `flutter pub get` 并检查 `pubspec.lock` 中的来源与版本。验证步骤见[独立 UI 包验收](../../e2e/README.md#flutter-独立-ui-包)。
+
 ### Android（API 24+）
 
 Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启动 SDK，ServiceLoader 加载 FlutterProvider。Flutter 自动注册每个引擎的采集通道，应用自行初始化 Binding。旧版接入需移除手动配置的 AAR、JAR、Dart 导入与 `installMobileUse()`，执行 `flutter clean` 后重新构建。
+
+[插件构建脚本](mobileuse_flutter/android/build.gradle.kts)以 JVM 17 为目标，需安装 Android SDK Platform 35。宿主的 JDK 还需满足其 Gradle 和 Android Gradle Plugin（AGP）要求。
+
+AGP 8 或关闭内置 Kotlin 的 AGP 9 工程需在宿主提供 `org.jetbrains.kotlin.android`，标准 Flutter 模板已配置。Flutter 3.35.0 支持最低 Kotlin Gradle Plugin 1.8.10，已有 1.8.22 或 1.9.x 工程无需为接入 MobileUse 升级 Kotlin。使用较新 Flutter 时遵循对应工具链的版本要求。启用 AGP 9 内置 Kotlin 时无需额外应用 Kotlin 插件。
 
 保留 `--dev`，让 Flutter 从 Release 依赖图中排除插件。切换构建模式时使用 `flutter build apk --debug` 或 `flutter build apk --release`。在 Flutter 3.47.6 中，`--no-pub` 会复用上次的原生注册文件，可能导致 Release 编译失败或 Debug 缺少插件注册。
 
 ### iOS 模拟器（iOS 16+，SwiftPM / CocoaPods）
 
-在标准 Flutter 工程（SwiftPM 或 CocoaPods）以及 Add-to-App Flutter Module 中，添加上述开发依赖即可，宿主无需修改业务代码、`Podfile` 或 `-ObjC`：
+宿主的 iOS Deployment Target 至少为 15.0。Flutter 3.35 默认使用 CocoaPods，3.47.6 和 3.50.3 默认使用 SwiftPM。插件跟随宿主的构建方式。
 
-- 启用 SwiftPM（Flutter 3.47.6 默认开启）时，`mobileuse_flutter` 通过 [Package.swift](mobileuse_flutter/ios/mobileuse_flutter/Package.swift) 直接依赖仓库根 [Package.swift](../../Package.swift)。
+- 启用 SwiftPM 时，`mobileuse_flutter` 通过 [Package.swift](mobileuse_flutter/ios/mobileuse_flutter/Package.swift) 直接依赖仓库根 [Package.swift](../../Package.swift)。
 - 禁用 SwiftPM 或使用 Add-to-App Flutter Module 时，Flutter 自动加载 [mobileuse_flutter.podspec](mobileuse_flutter/ios/mobileuse_flutter.podspec)，在 `pod install` 阶段复用仓库 iOS SDK 源码，兼容 `use_frameworks!`、`use_frameworks! :linkage => :static` 与 `use_modular_headers!`。
 - 两种方式均在插件注册时自动挂接 `FlutterProvider` 并启动模拟器监听；真机和 Release 构建下编译为空壳入口、不启动服务。
 - 使用 `flutter run` 启动 iOS 模拟器时，`TRACK_WIDGET_CREATION` 默认为 `true`。若使用离线命令 `flutter build ios --simulator --debug`，Flutter 工具默认写入 `TRACK_WIDGET_CREATION=false`，需在 `ios/Flutter/Debug.xcconfig` 或 Xcode 构建参数中设置 `TRACK_WIDGET_CREATION=true`，否则本地创建位置与外层控件动作归属不会生效。
@@ -48,7 +68,7 @@ Debug 构建直接编译仓库内的 Android SDK 源码。AndroidX Startup 启�
 
 ## 设备验收
 
-从仓库根目录运行[设备测试](../../e2e/README.md)。测试会构建并安装所选平台的 [Flutter 示例](../../demos/flutter/)。已验证 Flutter 3.47.6、Node.js 24、ImageMagick 7。Android 需要 arm64 设备、JDK 21 和 Android SDK，Release 检查另需 `apkanalyzer` 和 `unzip`。
+从仓库根目录运行[设备测试](../../e2e/README.md)。测试会构建并安装所选平台的 [Flutter 示例](../../demos/flutter/)。使用 Node.js 24、ImageMagick 7。Android 需要 arm64 设备、JDK 21 和 Android SDK，Release 检查另需 `apkanalyzer` 和 `unzip`。Flutter 版本矩阵见 [CI](../../.github/workflows/ci.yml)，其中[独立 UI 包用例](ui_packages_test/test/snapshot_test.dart)验证应用控件的字段和动作归属。
 
 ```sh
 pnpm e2e flutter --platform android --device "$SERIAL"
@@ -61,7 +81,7 @@ pnpm review flutter --platform android --device "$SERIAL"
 
 ### iOS 模拟器验收
 
-在 Apple Silicon Mac 上启动 iOS 16 或更高版本模拟器。默认 SwiftPM，CocoaPods 动态框架与静态链接分别构建到独立目录。已验证 Xcode 26.6、CocoaPods 1.17 和 iOS 16.0、26.5。
+在 Apple Silicon Mac 上启动 iOS 16 或更高版本模拟器。[示例脚本](../../demos/flutter/build-ios.sh)默认选择 SwiftPM，按 Flutter revision 和链接方式隔离构建目录，避免切换 SDK 时复用旧的 Xcode 预编译模块。已验证 Xcode 26.6、CocoaPods 1.17 和 iOS 16.0、26.5。
 
 ```sh
 pnpm e2e flutter --platform ios --device "$UDID"

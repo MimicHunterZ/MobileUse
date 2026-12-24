@@ -49,14 +49,14 @@ Flutter 工具从 `src/main` 发现 [Android 插件入口](../../sdk/flutter/mob
 
 | 数据 | 采集方式 |
 |---|---|
-| 结构与身份 | `widget.runtimeType` 生成 `simpleName` 和 `flutter.<类型>`。`debugIsWidgetLocalCreation` 标记 `flutter.local`，本地 Widget 的 `ValueKey<String>` 对应 `testId` |
+| 结构与身份 | `widget.runtimeType` 生成 `simpleName` 和 `flutter.<类型>`。[位置采集器](../../sdk/flutter/mobileuse_flutter/lib/src/widget_sources.dart)结合 `debugIsWidgetLocalCreation` 和创建文件判定 `flutter.local`，本地 Widget 的 `ValueKey<String>` 对应 `testId` |
 | 几何 | `findRenderObject()` 取得已布局的 RenderBox，用 `getTransformTo(null)` 映射布局矩形。Android 不传参数时乘 `devicePixelRatio` 后传递保留小数的局部 px，宿主变换完成后才分别向上取整四边，保留左闭右开区间内的整数像素；iOS 传入 `unit: "pt"` 直接输出局部逻辑点（`pt`）。未布局时标记 `flutter.noBox` |
 | 可见性 | `Offstage` 和透明度为零的 `Opacity` 向后代传播隐藏状态。视口和 `ClipRect` 参与裁剪，完全移出裁剪区时记录方向 |
-| 文字与状态 | 文字来自 Text，输入提示和显式控制器内容来自 TextField。状态优先取自语义标志，输入框结合 RenderEditable 的只读和焦点状态。字段对应关系见 [统一节点模型](ui-snapshot.md#3-节点与页面) |
+| 文字与状态 | 文字来自 Text。Flutter 内置和独立 Material 包各自定义 TextField，均读取输入提示和显式控制器内容，`obscureText` 为真时省略值。状态优先取自语义标志，输入框结合 RenderEditable 的只读和焦点状态。字段对应关系见 [统一节点模型](ui-snapshot.md#3-节点与页面) |
 | 语义与动作 | 读取 `RenderObject.debugSemantics` 中的点击、长按、输入和四向滚动及偏移滚动动作。勾选与开关状态共用 `checked`，混合状态省略该字段。禁用控件保留状态并清空动作 |
 | 原生挂载点 | `RenderAndroidView.controller.viewId` 与 `RenderUiKitView.viewController.id` 写入 `flutter.platformViewId`。Dart 通过通道内的 `flutter.clipRect` 传递各级视口和 `ClipRect`（含自定义矩形）相交后的裁剪区域（单位同 `bounds`），同时对可见的平台视图节点执行 `hitTestInView` 以识别 Flutter 弹层遮挡 |
 
-**动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
+**动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。应用创建的控件保留本地标记，`material_ui` 和 `cupertino_ui` 包内部创建的实现节点从本地范围排除。源码位置表、业务分组和动作归属共用同一判定。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
 
 **输入能力与焦点。** 已启用且可编辑的输入框在聚焦前后都提供 `setText`，只读或禁用的输入框不提供该动作。`state.focused` 单独记录焦点状态。在[已验证的 Flutter 3.47.6 中](../research/flutter.md#9-控件能力动作归属与触摸命中)，`RenderEditable` 仅在已聚焦且非只读时注册 `onSetText`。采集器结合输入框语义、启用状态和 `RenderEditable.readOnly` 判断编辑能力，通过 `hasFocus` 读取焦点，采集时不改变焦点或唤起键盘。见[表单与焦点验收](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#form)。
 
@@ -76,6 +76,8 @@ Android 和 iOS 统一保留完整的 `bounds`。普通节点部分露出时，D
 
 [位置采集器](../../sdk/flutter/mobileuse_flutter/lib/src/widget_sources.dart)在同一次同步采集内通过 Inspector 的诊断序列化委托批量读取创建位置。未启用创建追踪时位置表为空。每个引擎单独对文件和调用位置去重，节点按前序编号关联位置，位置编号 0 表示该节点自身缺少位置。Android 的嵌套节点和 iOS 的扁平节点共用这一规则。
 
+采集器从 `TextButton.icon` 和 `CupertinoSearchTextField` 在库内创建的子控件读取源码目录，每个 isolate 只缓存目录 URI。拿不到某个库的创建位置时，该库沿用 Inspector 的本地判定。
+
 两端解码时校验表内索引及节点对应关系，重编号前记录父子关系。虚拟句柄共享本次采集的位置表，沿父链组装[调用位置](runtime.md#flutter)。查询时重新核对原 Element 身份，读取当前 Widget 及祖先的标记。位置表只用于 SDK 取证，普通树和落盘文件不包含此表。
 
 ## 4. Android 回填
@@ -86,7 +88,7 @@ Android 和 iOS 统一保留完整的 `bounds`。普通节点部分露出时，D
 2. 回到主线程，检查采集仍有效、宿主仍挂载且引擎对象未更换。先为所有 Dart 节点分配 SDK 本地编号，再改写节点编号和 `visibility.byId`，允许遮挡者位于遍历顺序的后方。
 3. `ViewGeometry.map` 将局部物理像素映射到屏幕。保留 Dart 的隐藏状态，其他有效矩形优先应用宿主裁剪、透明度和遮挡关系。
 4. 将 Dart 节点的裁剪区域映射到屏幕，与 Android 宿主裁剪区取交集。用这个交集判断原生后代移出视口的方向，再与挂载点布局矩形相交，得到原生子树的有效裁剪区。回填写入完整布局坐标，移除通道内部的 `flutter.clipRect`。
-5. 用所属引擎的 `platformViewsControllerDelegator.getPlatformViewById` 找到原生视图。`ViewGeometry.mount` 按目标矩形和实际尺寸定位、缩放原生子树，交回 `snapshotChild`。每个挂载点内按 View 去重。两个引擎都使用 ID 0 时，查找范围仍各自独立。
+5. 先在所属引擎的 `platformViewsController2` 上调用 `getPlatformViewById`，未找到时再查询同一引擎的 `platformViewsController`。`ViewGeometry.mount` 按目标矩形和实际尺寸定位、缩放原生子树，交回 `snapshotChild`。每个挂载点内按 View 去重。两个引擎都使用 ID 0 时，查找范围仍各自独立。
 
 Dart 端按 Element 身份分配编号，仅弱引用原对象。通道响应包含 isolate、视图、采集序号与 Element 编号的对应关系，并列出仍挂载的对象。原生端按宿主和稳定标识复用引用，核对引擎与挂载关系，按仍存活的标识清理失效映射。每次重读当前绘制对象、裁剪和遮挡。当前不采集 Navigator Route 层级，也不按路由版本重试。
 
@@ -146,7 +148,8 @@ sequenceDiagram
 ```
 
 - **双宿主传输与前台约束**：Dart VM Service 不挂起目标进程，执行期间无需暂停 `AppLink` 心跳。Android 经 `AdbForwards` 开闭临时 `tcp:0 -> tcp:<devicePort>` 转发，后台可用；iOS 模拟器直连 `127.0.0.1:<port>` 并原地读取 `App.framework/flutter_assets/kernel_blob.bin`，但必须在触发任何解析与端口探测前通过 `requireForeground` 校验前台，后台直接返回 `APP_NOT_FOREGROUND` 保护挂起进程的 `vm-service` 隔离体。
-- **多版本 SDK 自动匹配**：独立模式通过 `getVM().version` 与 `kernel_blob.bin` 头部格式版本号扫描 `MUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 与 FVM/版本管理器目录，纯文件匹配对应 `frontend_server_aot.dart.snapshot`。同一设备和应用按安装指纹与工具链复用编译进程。VM 短连接关闭时取消未完成的编译回调，最后一个使用者释放进程后才开始空闲计时。重新安装后，只回收该设备和应用下已失效且无进程使用的缓存。
+- **独立模式取包。** Android 以安装路径、文件大小和修改时间识别 APK。为兼容 API 24，缓存未命中时通过 `adb shell -T cat` 读取安装包，核对字节数后再提取 Kernel。[Kernel 解析器](../../packages/mused/src/eval/flutter-kernel.ts)按每个库的 `fileUri` 索引读取源码路径，结合包导入 URI 和库语言版本重建 `package_config.json`，无需本地应用源码。
+- **多版本 SDK 自动匹配。** 独立模式通过 `getVM().version` 与 `kernel_blob.bin` 头部格式版本号扫描 `MUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 与 FVM/版本管理器目录，纯文件匹配对应 `frontend_server_aot.dart.snapshot`。同一设备和应用按安装指纹与工具链复用编译进程。VM 短连接关闭时取消未完成的编译回调，最后一个使用者释放进程后才开始空闲计时。重新安装后，只回收该设备和应用下已失效且无进程使用的缓存。
 
 ## 7. 验收
 

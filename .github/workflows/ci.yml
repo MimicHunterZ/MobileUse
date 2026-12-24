@@ -183,14 +183,18 @@ jobs:
           pnpm e2e ios --suite locate --device "$udid"
 
   flutter:
-    name: Flutter SDK & Android Bridge
+    name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        flutter: ["3.35.0", "3.47.6", "3.50.3"]
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.47.6"
+          flutter-version: ${{ matrix.flutter }}
           channel: stable
           cache: true
       - uses: actions/setup-java@v4
@@ -201,7 +205,14 @@ jobs:
       - name: Analyze and test Flutter Dart package
         working-directory: sdk/flutter/mobileuse_flutter
         run: flutter pub get && dart analyze --fatal-infos && flutter test
+      - name: Test apps using standalone Material and Cupertino packages
+        if: matrix.flutter != '3.35.0'
+        working-directory: sdk/flutter/ui_packages_test
+        run: flutter pub get && dart analyze --fatal-infos && flutter test
       - name: Check Dart protocol compile-time boundaries
         run: python3 scripts/protocol-compile-probes/check.py dart
       - name: Test and compile Android Flutter bridge and check Kotlin protocol boundaries
         run: bash scripts/check-flutter-bridge.sh android
+      - name: Build a Flutter host with the minimum Kotlin Gradle plugin
+        if: matrix.flutter == '3.35.0'
+        run: bash scripts/check-flutter-bridge.sh android-host

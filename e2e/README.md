@@ -6,7 +6,7 @@
 |---|---|---|
 | Android | JDK 21、Android SDK 35、API 24+ | `pnpm e2e android --device "$SERIAL"` |
 | iOS | Apple Silicon、Xcode、已启动的 iPhone 模拟器、ImageMagick 7 | `pnpm e2e ios --device "$UDID"` |
-| Flutter | 对应原生工具链、Flutter、ImageMagick 7，Android 需 arm64 | `pnpm e2e flutter --platform android --device "$SERIAL"` 或 `pnpm e2e flutter --platform ios --device "$UDID"` |
+| Flutter | 对应原生工具链、[Flutter SDK](../sdk/flutter/README.md#应用接入)、ImageMagick 7，Android 需 arm64 | `pnpm e2e flutter --platform android --device "$SERIAL"` 或 `pnpm e2e flutter --platform ios --device "$UDID"` |
 
 首次执行构建 CLI 和所选示例，安装到指定设备。每轮使用隔离的守护进程目录，串行运行套件。Android 验收只发现指定设备上的测试应用，转发的创建与回收使用真实 adb。`forwards` 套件验证多个守护进程之间的隔离、异常退出后的回收及转发改绑。两个进程同时构建会相互覆盖 CLI，多个守护进程扫描 iOS 模拟器也会争用 SDK 连接，因此同一工作区的验收入口按顺序运行。请使用空闲测试设备。
 
@@ -62,6 +62,19 @@ MUSE_E2E_GRADLE_9=/path/to/gradle-9.6.0/bin/gradle pnpm e2e android --suite loca
 ## Flutter 源码定位
 
 `pnpm e2e flutter --platform android --device "$SERIAL" --suite locate` 通过两次独立的 SDK 连接验证会话隔离、非法参数与错误后的有效查询。iOS 模拟器使用 `--platform ios --device "$UDID"`。目录场景 `groups` 核对自身和本地创建祖先的行列，`rebuild` 分别核对各引擎的独立调用位置，以及引擎销毁后的引用隔离和刷新保号。
+
+## Flutter 独立 UI 包
+
+使用 Flutter 3.50.3 时，设置 `MUSE_FLUTTER_UI_PACKAGES=1` 可让[生成脚本](../demos/flutter/prepare.sh)仅在生成的 Demo 中改用 `material_ui` 和 `cupertino_ui`。省略该变量时仍使用 Flutter SDK 内置控件。切换模式时需重新构建。
+
+```sh
+MUSE_FLUTTER_UI_PACKAGES=1 pnpm e2e flutter --platform android --device "$SERIAL" --suite catalog --test 'groups|form|capabilities'
+MUSE_FLUTTER_UI_PACKAGES=1 pnpm e2e flutter --platform ios --device "$UDID" --suite catalog --test 'groups|form|capabilities'
+```
+
+[目录用例](flutter/catalog.e2e.ts)按 [ADR 0006](../docs/adr/0006-control-capabilities.md) 对照同一快照的压缩 YAML 与完整 JSON，核对按钮、开关和输入框的动作归属与内部去重。表单关闭邮箱和密码的自动填充，检查邮箱值、密码遮蔽与焦点切换。`locate` 从内部 `InkWell` 和 `EditableText` 追溯到应用创建控件的行列。
+
+**验证非默认依赖来源。** 在临时目录并排复制 [ui_packages_test](../sdk/flutter/ui_packages_test/) 和 [mobileuse_flutter](../sdk/flutter/mobileuse_flutter/)，将 `material_ui` 1.14.0 源码放在同级的 `theme/`。把测试宿主 `pubspec.yaml` 中的 `material_ui: ^1.1.0` 改为 `material_ui: {path: ../theme}`，在宿主目录运行 `flutter pub get` 应报告 hosted 与 path 冲突。按[接入说明](../sdk/flutter/README.md#使用本地或-git-版-ui-包)统一来源后，运行 `flutter pub get && flutter test`，确认解析到 `../theme` 且快照断言通过。Git 依赖可用同样步骤核对锁定的提交。
 
 ## 点击验收
 
