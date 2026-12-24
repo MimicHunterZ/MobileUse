@@ -49,13 +49,6 @@ export interface CliRunOptions {
 }
 
 const helpCommands = [
-  "daemon status",
-  "daemon stop",
-  "devices",
-  "apps",
-  "lock [--ttl 10m] [--note <text>]",
-  "unlock [--force]",
-  "locks",
   "tree [@ref] [--full] [--depth N] [--format yaml|json|text]",
   "locate @ref",
   evalUsage,

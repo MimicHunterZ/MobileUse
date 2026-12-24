@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { formatRemainingDuration } from "./duration.ts";
+import { DEFAULT_LOCK_TTL_MS } from "./duration-units.ts";
 
 export interface DeviceLockRecord {
   lockId: string;
@@ -20,8 +21,6 @@ export interface DeviceLockView {
   since: string;
   expiresIn: string;
 }
-
-export const DEFAULT_LOCK_TTL_MS = 10 * 60_000; // 10m
 
 export class LockManager {
   private readonly locksByDevice = new Map<string, ActiveLock>();

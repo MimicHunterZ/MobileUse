@@ -9,7 +9,7 @@ import {
 } from "../../packages/cli/src/definitions/types.ts";
 import { ERROR_EXIT_CODES, SUCCESS_EXIT_CODE } from "../../packages/cli/src/exit-codes.ts";
 import { optionUsage, renderUsages } from "../../packages/cli/src/help.ts";
-import { DURATION_UNITS } from "../../packages/mused/src/duration-units.ts";
+import { DEFAULT_LOCK_TTL_MS, DURATION_UNITS } from "../../packages/mused/src/duration-units.ts";
 import { MAX_RPC_TIMEOUT_MS } from "../../packages/rpc/src/limits.ts";
 import * as protocol from "../../protocol/schema/daemon.ts";
 
@@ -32,15 +32,18 @@ function optionLabel(option: Option) {
 function optionDescription(option: Option) {
   if (option.kind === "flag") return option.description;
   const { value } = option;
-  if (value.duration === "timeout") {
+  if (value.duration) {
     const units = [...DURATION_UNITS.keys()].map(code).join("、");
-    return `${option.description}（${value.description} ${units}，最多 ${code(`${MAX_RPC_TIMEOUT_MS}ms`)}）`;
+    const limit = value.duration === "timeout" ? `，最多 ${code(`${MAX_RPC_TIMEOUT_MS}ms`)}` : "";
+    return `${option.description}（${value.description} ${units}${limit}）`;
   }
   return `${option.description}（${value.description}）`;
 }
 
 function optionDefault(option: Option) {
   if (option.kind === "flag") return "关闭";
+  if (option.value.duration === "ttl")
+    return `由 mused 决定，当前为 ${code(`${DEFAULT_LOCK_TTL_MS / 60_000}m`)}`;
   return option.default === undefined ? "—" : code(option.default);
 }
 
@@ -105,37 +108,64 @@ interface Schema {
   properties?: Record<string, Schema>;
   required?: readonly string[];
   items?: Schema;
+  anyOf?: readonly Schema[];
 }
 
 type JsonOutput = Extract<CommandSpec["output"], { format: "json" }>;
-const results = { find: protocol.FindResultSchema } satisfies Record<JsonOutput["result"], Schema>;
+const results = {
+  lock: protocol.LockViewSchema,
+  locks: protocol.LockListResultSchema,
+  unlock: protocol.LockReleaseResultSchema,
+  devices: protocol.DevicesListResultSchema,
+  apps: protocol.AppsListResultSchema,
+  "daemon status": protocol.DaemonStatusResultSchema,
+  "daemon stop": protocol.DaemonStopResultSchema,
+  find: protocol.FindResultSchema,
+} satisfies Record<JsonOutput["result"], Schema>;
 
-function outputFields({ result, fields }: JsonOutput) {
+function outputFields({ result, fields, offline }: JsonOutput) {
   const rows: string[][] = [];
-  function visit(schema: Schema, prefix: string) {
+  function visit(schema: Schema, prefix: string, condition?: string) {
     for (const [key, field] of Object.entries(schema.properties ?? {})) {
       const path = prefix + key;
       const description = fields[path];
       if (!description) throw new Error(`Missing output description for ${result}: ${path}`);
       const item = field.items ?? field;
-      const type = item.const === undefined ? item.type : typeof item.const;
+      const type =
+        item.anyOf?.map((variant) => variant.const ?? variant.type).join(" | ") ??
+        (item.const === undefined ? item.type : typeof item.const);
       if (!type) throw new Error(`Missing output type for ${result}: ${path}`);
       rows.push([
         code(`data.${path}`),
         code(field.items ? `${type}[]` : type),
-        schema.required?.includes(key) ? "必有" : "可选",
+        offline && !(key in offline)
+          ? "已连接"
+          : schema.required?.includes(key)
+            ? (condition ?? "必有")
+            : "可选",
         description,
       ]);
       if (field.items?.properties) visit(field.items, `${path}[].`);
       if (field.properties) visit(field, `${path}.`);
+      for (const variant of field.anyOf ?? []) {
+        if (variant.properties) visit(variant, `${path}.`, `${code(key)} 非空`);
+      }
     }
   }
   visit(results[result], "");
+  if (offline) {
+    for (const [key, value] of Object.entries(offline)) {
+      if (Object.hasOwn(results[result].properties, key)) continue;
+      const description = fields[key];
+      if (!description) throw new Error(`Missing output description for ${result}: ${key}`);
+      rows.push([code(`data.${key}`), code(typeof value), "未连接", description]);
+    }
+  }
   return table(["字段", "类型", "出现条件", "含义"], rows);
 }
 
 function inputOutput({ result, fields }: Extract<CommandSpec["output"], { format: "input" }>) {
-  const schemas = new Map<string, Schema & { anyOf?: readonly Schema[] }>();
+  const schemas = new Map<string, Schema>();
   for (const branch of protocol.InputResultSchema.anyOf) {
     for (const [name, field] of Object.entries(branch.properties)) schemas.set(name, field);
   }
@@ -184,7 +214,13 @@ function reference(path: string, spec: CommandSpec, source: string) {
           "成功时按 `--format` 输出。使用 `--format json` 时返回以下字段。",
           inputOutput(spec.output),
         ]
-      : [`成功时返回 ${spec.output.format.toUpperCase()}。`, outputFields(spec.output)]),
+      : [
+          `成功时返回 ${spec.output.format.toUpperCase()}。`,
+          ...(spec.output.offline
+            ? [`未连接时 ${code("data")} 为 ${code(JSON.stringify(spec.output.offline))}。`]
+            : []),
+          outputFields(spec.output),
+        ]),
     source.trimEnd(),
   ].join("\n\n")}\n`;
 }

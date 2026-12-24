@@ -2,7 +2,7 @@ export interface ValueType {
   syntax: string;
   minLength?: number;
   parse?: (raw: string) => unknown;
-  duration?: "timeout";
+  duration?: "timeout" | "ttl";
   description: string;
 }
 
@@ -23,7 +23,20 @@ export interface CommandSpec {
   usages: readonly [Usage, ...Usage[]];
   conditions: readonly string[];
   output:
-    | { format: "json"; result: "find"; fields: Readonly<Record<string, string>> }
+    | {
+        format: "json";
+        result:
+          | "locks"
+          | "unlock"
+          | "lock"
+          | "devices"
+          | "apps"
+          | "find"
+          | "daemon status"
+          | "daemon stop";
+        offline?: Readonly<Record<string, boolean>>;
+        fields: Readonly<Record<string, string>>;
+      }
     | {
         format: "input";
         result: "tap";

@@ -134,6 +134,9 @@ export function commandArgs(
     if (option.kind !== "value") continue;
     const explicit = values[option.name];
     if (explicit !== undefined) {
+      if ("value" in option && "duration" in option.value && option.value.duration === "ttl") {
+        parseDurationMs(explicit, option.name);
+      }
       const minLength =
         "value" in option && "minLength" in option.value ? option.value.minLength : 1;
       if (explicit.length < minLength)

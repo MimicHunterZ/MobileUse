@@ -8,9 +8,21 @@ description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器�
 
 ## 选择设备与应用
 
-用 `muse devices` 查在线设备，`muse apps` 查已连接应用。选定设备和应用后设置 `MUSE_DEVICE` 和 `MUSE_APP`。多个进程匹配时指定应用标识和 PID，单独核对目标是否在前台。
+用 `muse devices` 查看设备和锁状态，选定在线设备后将 `id` 设为 `MUSE_DEVICE`。用 `muse apps` 扫描已连接的应用进程。设备在线时，目标应用仍可能未连接或在后台。
 
-复用当前任务的设备锁。若需新锁，执行 `muse lock`，成功后将 `data.lockId` 设为 `MUSE_LOCK`，任务结束时用 `muse unlock` 释放本次申请的锁。
+`tree`、`find`、`locate`、`eval` 和按引用输入需要唯一匹配的已连接进程。只有一个进程时可省略应用。多个应用时用 `--app` 或 `MUSE_APP` 指定应用标识，同一应用多个进程时指定 `<appId>:<pid>`，也可直接使用 `apps` 返回的 `target`。后台进程同样参与匹配，前台状态单独检查。未限定应用的坐标输入、从屏幕中心开始的滑动和按键直接操作设备。
+
+## 设备锁
+
+`tree`、`find`、`locate`、`eval` 和全部输入命令都需要设备锁。同一把锁可跨调用、跨应用复用，持锁命令从锁确定设备。指定的设备与锁冲突时返回 `INVALID_ARGS`。
+
+已有任务锁时沿用原锁和释放约定。需要新锁时执行 `muse lock`，成功后将 `data.lockId` 设为 `MUSE_LOCK`。持锁操作入队时续期，锁自然到期后已开始的操作继续执行，尚未开始或后续操作需重新申请锁。
+
+任务结束后用 `muse unlock` 释放本次申请的锁。归属不明时先用 `muse locks` 核对，避免用 `unlock --force` 中断其他持有者的操作。
+
+## 版本与连接
+
+`muse --version` 查看本地工具与协议版本，`muse daemon status` 查询已运行的守护进程。升级协议前按 [daemon stop](references/daemon-stop.md) 停止旧版本。重启后重新选择应用、申请设备锁并查询节点引用。
 
 ## 查询控件
 
@@ -54,9 +66,9 @@ JSON 比较完整树。按引用查看 `added` 和 `changed`，用 `removed` 查
 
 | 参数 | 环境变量 | 默认值 | 适用命令 | 说明 |
 | --- | --- | --- | --- | --- |
-| `-d, --device <id>` | `MUSE_DEVICE` | — | `apps`、`lock`、`unlock`、`tree`、`locate`、`eval`、`key`、`doubletap`、`longpress`、`swipe`、`drag`、`find`、`tap` | 选择设备，持锁时须与锁绑定的设备一致（设备标识） |
+| `-d, --device <id>` | `MUSE_DEVICE` | — | `tree`、`locate`、`eval`、`key`、`doubletap`、`longpress`、`swipe`、`drag`、`apps`、`lock`、`unlock`、`find`、`tap` | 选择设备，持锁时须与锁绑定的设备一致（设备标识） |
 | `-a, --app <appId>[:<pid>]` | `MUSE_APP` | — | `tree`、`locate`、`eval`、`key`、`doubletap`、`longpress`、`swipe`、`drag`、`find`、`tap` | 选择应用，多进程时指定 PID。也可使用 muse apps 返回的完整目标（应用标识和可选的进程号） |
-| `-l, --lock <lockId>` | `MUSE_LOCK` | — | `unlock`、`tree`、`locate`、`eval`、`key`、`doubletap`、`longpress`、`swipe`、`drag`、`find`、`tap` | 复用本次任务持有的设备锁（设备锁标识） |
+| `-l, --lock <lockId>` | `MUSE_LOCK` | — | `tree`、`locate`、`eval`、`key`、`doubletap`、`longpress`、`swipe`、`drag`、`unlock`、`find`、`tap` | 复用本次任务持有的设备锁（设备锁标识） |
 | `--timeout <duration>` | — | `10s` | 全部 | 单次调用超时（正整数，后接单位 `ms`、`s`、`m`、`h`，最多 `2147483647ms`） |
 | `--pretty` | — | 关闭 | 全部 | 缩进 JSON，保留原输出格式 |
 | `-h, --help` | — | 关闭 | 全部 | 查看全部命令用法，无需补齐执行参数 |
@@ -83,5 +95,12 @@ JSON 比较完整树。按引用查看 `added` 和 `changed`，用 `removed` 查
 
 ## 命令索引
 
+- [devices](references/devices.md) 列出已发现的设备及各自的锁状态。
+- [apps](references/apps.md) 扫描并列出与守护进程建立 SDK 会话的应用进程。
+- [lock](references/lock.md) 为本次任务申请整台设备的独占锁。
+- [locks](references/locks.md) 查看全部有效设备锁的备注和剩余时间。
+- [unlock](references/unlock.md) 释放本次任务持有的锁，或按设备强制解锁。
+- [daemon status](references/daemon-status.md) 查看守护进程的运行状态、版本和连接统计。
+- [daemon stop](references/daemon-stop.md) 请求停止守护进程，断开应用会话并释放设备锁。
 - [find](references/find.md) 在当前界面的完整树中搜索控件。
 - [tap](references/tap.md) 按控件引用或全屏坐标点击一次。

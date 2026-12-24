@@ -8,9 +8,21 @@ description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器�
 
 ## 选择设备与应用
 
-用 `muse devices` 查在线设备，`muse apps` 查已连接应用。选定设备和应用后设置 `MUSE_DEVICE` 和 `MUSE_APP`。多个进程匹配时指定应用标识和 PID，单独核对目标是否在前台。
+用 `muse devices` 查看设备和锁状态，选定在线设备后将 `id` 设为 `MUSE_DEVICE`。用 `muse apps` 扫描已连接的应用进程。设备在线时，目标应用仍可能未连接或在后台。
 
-复用当前任务的设备锁。若需新锁，执行 `muse lock`，成功后将 `data.lockId` 设为 `MUSE_LOCK`，任务结束时用 `muse unlock` 释放本次申请的锁。
+`tree`、`find`、`locate`、`eval` 和按引用输入需要唯一匹配的已连接进程。只有一个进程时可省略应用。多个应用时用 `--app` 或 `MUSE_APP` 指定应用标识，同一应用多个进程时指定 `<appId>:<pid>`，也可直接使用 `apps` 返回的 `target`。后台进程同样参与匹配，前台状态单独检查。未限定应用的坐标输入、从屏幕中心开始的滑动和按键直接操作设备。
+
+## 设备锁
+
+`tree`、`find`、`locate`、`eval` 和全部输入命令都需要设备锁。同一把锁可跨调用、跨应用复用，持锁命令从锁确定设备。指定的设备与锁冲突时返回 `INVALID_ARGS`。
+
+已有任务锁时沿用原锁和释放约定。需要新锁时执行 `muse lock`，成功后将 `data.lockId` 设为 `MUSE_LOCK`。持锁操作入队时续期，锁自然到期后已开始的操作继续执行，尚未开始或后续操作需重新申请锁。
+
+任务结束后用 `muse unlock` 释放本次申请的锁。归属不明时先用 `muse locks` 核对，避免用 `unlock --force` 中断其他持有者的操作。
+
+## 版本与连接
+
+`muse --version` 查看本地工具与协议版本，`muse daemon status` 查询已运行的守护进程。升级协议前按 [daemon stop](references/daemon-stop.md) 停止旧版本。重启后重新选择应用、申请设备锁并查询节点引用。
 
 ## 查询控件
 

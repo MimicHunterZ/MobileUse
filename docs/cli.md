@@ -4,34 +4,22 @@
 
 ## 版本与连接
 
-`muse --version` 的 `data.protocol` 是工具包使用的 RPC 版本。`muse daemon status` 显示正在运行的守护进程信息。`meta.schema` 标识 CLI 输出格式，两者独立演进。
-
-更新协议前，用原版 `muse daemon stop` 停止旧守护进程。同步更新 CLI、守护进程和应用内 SDK，重新构建并启动 Debug 应用。版本不一致会导致 `PROTOCOL_MISMATCH` 或 SDK 握手被拒绝。重启后重新获取设备锁和引用。
+[版本与连接](../.agents/skills/mobileuse/SKILL.md#版本与连接)说明如何核对本地工具和守护进程版本。[协议升级与重启](../.agents/skills/mobileuse/references/daemon-stop.md)说明停止旧进程和恢复会话的步骤。
 
 ## 1. 选择命令
 
 | 目标 | 命令 | 使用条件 |
 |---|---|---|
-| 查看环境 | `devices`、`apps`、`locks` | `devices` 列设备和锁状态，`apps` 扫描 SDK 进程，`locks` 查看持有者备注和剩余时间 |
-| 独占设备 | `lock [--ttl 10m] [--note <text>]`、`unlock` | 保存 `data.lockId`。普通解锁传入原锁，`unlock --force` 按设备强制解锁，会中断持有者的操作 |
+| 查看环境 | [devices](../.agents/skills/mobileuse/references/devices.md)、[apps](../.agents/skills/mobileuse/references/apps.md)、[locks](../.agents/skills/mobileuse/references/locks.md) | 分别查看设备、应用进程和设备锁 |
+| 独占设备 | [lock](../.agents/skills/mobileuse/references/lock.md)、[unlock](../.agents/skills/mobileuse/references/unlock.md) | 申请或释放设备锁 |
 | 读取当前界面 | [tree](commands/tree.md)、[find](../.agents/skills/mobileuse/references/find.md) | 持锁并选定前台应用。每次查询都重新采集 |
 | 定位或调试 | [locate](commands/locate.md)、[eval](commands/eval.md) | 持锁并选定应用。定位要求前台，求值的前台和线程要求见[对象与线程](commands/eval.md#对象与线程) |
 | 发送输入 | [tap](../.agents/skills/mobileuse/references/tap.md)、[doubletap](commands/doubletap.md)、[longpress](commands/longpress.md)、[swipe](commands/swipe.md)、[drag](commands/drag.md)、[key](commands/key.md) | 必须持锁。使用引用或限定应用时检查目标进程和前台状态 |
-| 管理守护进程 | `daemon status`、`daemon stop` | 未运行时状态为 `running: false`，后续设备命令按需启动 |
+| 管理守护进程 | [daemon status](../.agents/skills/mobileuse/references/daemon-status.md)、[daemon stop](../.agents/skills/mobileuse/references/daemon-stop.md) | 仅连接已有进程 |
 
 ## 2. 全局参数与环境变量
 
-| 参数 | 环境变量 | 说明 |
-|---|---|---|
-| `-d, --device <id>` | `MUSE_DEVICE` | `apps` 省略时扫描所有设备。申请锁时若仅一台在线可省略。持锁命令从锁确定设备，显式指定且冲突时返回 `INVALID_ARGS` |
-| `-a, --app <appId>[:<pid>]` | `MUSE_APP` | 指定目标应用进程，命令行参数优先。也可使用 `muse apps` 列出的完整目标 |
-| `-l, --lock <lockId>` | `MUSE_LOCK` | `tree`、`find`、`locate`、`eval`、所有输入命令及普通 `unlock` 必填。锁绑定整台设备 |
-| `--timeout <dur>` | | 单条命令超时；默认 `10s` |
-| `--pretty` | | JSON 缩进输出 |
-
-Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用。[设备锁与命令调度](architecture.md#4-设备锁与命令调度)说明续期和取消规则。锁自然到期不打断已开始的命令，后续命令需重新获取锁。
-
-`tree`、`find`、`locate`、`eval` 和按引用输入要求目标设备上有唯一匹配的[已连接应用](../GLOSSARY.md#应用会话)。只有一个已连接进程时可省略应用。多个已连接进程时须通过 `--app` 或 `MUSE_APP` 选择应用，同一应用有多个已连接进程时使用 `<appId>:<pid>`。多个匹配返回 `AMBIGUOUS`，找不到目标返回 `NOT_FOUND`。前台状态单独检查，不用于消除歧义。未指定应用的坐标输入、从屏幕中心开始的滑动和按键直接操作设备。
+[全局参数与环境变量](../.agents/skills/mobileuse/SKILL.md#全局参数与环境变量)列出各选项的适用命令。多设备、多进程与跨命令操作见[选择设备与应用](../.agents/skills/mobileuse/SKILL.md#选择设备与应用)和[设备锁](../.agents/skills/mobileuse/SKILL.md#设备锁)。续期和取消机制见[设备锁与命令调度](architecture.md#4-设备锁与命令调度)。
 
 ## 3. 统一格式
 
@@ -40,7 +28,6 @@ Agent 可在 `lock` 后执行 `export MUSE_LOCK=<id>`，后续命令自动沿用
 | 节点引用 | `@<ref>`：SDK 连接内指向原控件或页面的编号 | `@12` |
 | 坐标 | `x,y`（全屏截图物理像素，以当前屏幕左上角为原点） | `540,1200` |
 | 查询定位 | 在 `find` 中组合文本、类名和标识，选择结果里的引用 | `muse find 登录 --exact` |
-| 超时与锁期限 | `--timeout`、`--ttl` 使用带单位的时长 | `500ms`、`5s`、`10m` |
 | 手势时长与双击间隔 | `--duration`、`--interval` 使用正整数毫秒，不带后缀 | `--duration 800`、`--interval 100` |
 
 节点生命周期、快照文件保留和 `tree` 输出格式详见 [tree 命令契约](commands/tree.md)；文本展示与字段来源见[节点文本与元数据](architecture/tree-compression.md#现有-yaml-和-json)和[字段来源](architecture/ui-snapshot.md#字段来源)。

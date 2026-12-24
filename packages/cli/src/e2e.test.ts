@@ -514,6 +514,45 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     ).toThrow("Unknown node");
   });
 
+  it("scopes device locks independently of the application and overrides environment targets", async () => {
+    const paths = resolveMusePaths(tmpHome);
+    const env = { MUSE_APP: "other.app", MUSE_LOCK: "old", MUSE_DEVICE: "other-device" };
+    const run = (args: string[]) => runCli(args, { paths, env });
+    const device = "emulator-5554";
+    const apps = await run(["apps", "-d", device]);
+    expect(JSON.parse(apps.stdout).data.apps).toMatchObject([
+      { deviceId: device, pid: 4242, foreground: true },
+    ]);
+
+    const acquisition = await run(["lock", "-d", device]);
+    const lease = JSON.parse(acquisition.stdout).data;
+    expect(lease).toMatchObject({ deviceId: device, note: "", expiresIn: "10m" });
+    const held = JSON.parse((await run(["devices"])).stdout).data.devices[0].lock;
+    expect(held.lockId).toBe(lease.lockId);
+    expect((await run(["unlock", "--lock", lease.lockId])).exitCode).toBe(2);
+    expect((await run(["unlock", "-d", device])).exitCode).toBe(4);
+    const release = await run(["unlock", "--lock", lease.lockId, "-d", device]);
+    expect(JSON.parse(release.stdout).data).toEqual({
+      released: true,
+      lockId: lease.lockId,
+      deviceId: device,
+    });
+
+    const second = await run(["lock", "-d", device, "--note", "demo", "--ttl", "1h"]);
+    const next = JSON.parse(second.stdout).data;
+    expect(next).toMatchObject({ note: "demo", expiresIn: "1h" });
+    const force = await runCli(["unlock", "--force"], {
+      paths,
+      env: { MUSE_LOCK: "old", MUSE_APP: "other.app" },
+    });
+    expect(JSON.parse(force.stdout).data).toEqual({
+      released: true,
+      deviceId: device,
+      lockId: next.lockId,
+    });
+    expect(JSON.parse((await run(["locks"])).stdout).data.locks).toEqual([]);
+  });
+
   it("executes devices -> lock -> apps -> tree (yaml/json/subtree) -> unlock", async () => {
     const paths = resolveMusePaths(tmpHome);
     const run = (args: string[], env: Record<string, string | undefined> = {}) =>

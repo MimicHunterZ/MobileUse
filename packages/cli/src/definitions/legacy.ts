@@ -1,31 +1,12 @@
-import { commonOptions, deviceOption, lockOption, targetOptions } from "./options.ts";
+import { targetOptions } from "./options.ts";
 
 function value<const Name extends string>(name: Name) {
   return { name, kind: "value" } as const;
 }
 
 const input = [...targetOptions, value("format")] as const;
-const base = { maxArgs: 0, options: commonOptions } as const;
 
 export const legacy = {
-  "daemon status": base,
-  "daemon stop": base,
-  devices: base,
-  apps: { maxArgs: 0, options: [...commonOptions, deviceOption] },
-  lock: {
-    maxArgs: 0,
-    options: [
-      ...commonOptions,
-      deviceOption,
-      value("ttl"),
-      { ...value("note"), value: { minLength: 0 } },
-    ],
-  },
-  unlock: {
-    maxArgs: 0,
-    options: [...commonOptions, deviceOption, lockOption, { name: "force", kind: "flag" }],
-  },
-  locks: base,
   tree: {
     maxArgs: 1,
     options: [...targetOptions, { name: "full", kind: "flag" }, value("depth"), value("format")],
