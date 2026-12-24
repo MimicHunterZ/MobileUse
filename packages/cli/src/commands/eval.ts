@@ -5,6 +5,7 @@ import { buffer } from "node:stream/consumers";
 import {
   checkSchema,
   DaemonMethod,
+  type EvalErrorData,
   type EvalParams,
   matchesEvalError,
   ObjectHandleSchema,
@@ -103,12 +104,11 @@ export class EvalRequest {
 
   failure(error: RpcProtocolError) {
     if (!this.written) return evalNotStartedFailure(error);
-    if (error instanceof RpcRemoteError) {
-      if (matchesEvalError(error.code, error.data)) return error;
-      return new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid mused eval error receipt", {
-        execution: "unknown",
-      });
+    const unknown = { execution: "unknown" } satisfies EvalErrorData;
+    if (!(error instanceof RpcRemoteError)) {
+      return new RpcProtocolError(error.code, error.message, unknown);
     }
-    return new RpcProtocolError(error.code, error.message, { execution: "unknown" });
+    if (matchesEvalError(error.code, error.data)) return error;
+    return new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid mused eval error receipt", unknown);
   }
 }
