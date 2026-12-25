@@ -14,7 +14,7 @@ dev_dependencies:
   mobileuse_flutter:
     git:
       url: https://github.com/MimicHunterZ/MobileUse.git
-      ref: v0.1.1
+      ref: v0.1.2
       path: sdk/flutter/mobileuse_flutter
 ```
 

@@ -13,7 +13,7 @@ plugins {
 
 subprojects {
     group = "io.github.mimichunterz"
-    version = "0.1.1"
+    version = "0.1.2"
 }
 
 // Exercise explicit AAR/JAR consumption. Using project() would deliberately skip the marker.

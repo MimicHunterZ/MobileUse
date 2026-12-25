@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 object MobileUseSdk {
-    const val SDK_VERSION: String = "0.1.1"
+    const val SDK_VERSION: String = "0.1.2"
     const val PROTOCOL_VERSION: Int = ProtocolConstants.PROTOCOL_VERSION
 
     private val started = AtomicBoolean(false)

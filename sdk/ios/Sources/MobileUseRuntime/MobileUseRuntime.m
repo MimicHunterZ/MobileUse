@@ -1,7 +1,7 @@
 #import "MobileUseRuntime.h"
 
 #if !TARGET_OS_IOS || (DEBUG && TARGET_OS_SIMULATOR)
-NSString *const MobileUseRuntimeVersion = @"0.1.1";
+NSString *const MobileUseRuntimeVersion = @"0.1.2";
 #endif
 
 #if DEBUG && TARGET_OS_IOS && TARGET_OS_SIMULATOR

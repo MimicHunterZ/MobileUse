@@ -6,7 +6,7 @@
 
 观察界面 · 定位源码 · 检查状态 · 验证结果
 
-[![CLI on npm](https://img.shields.io/badge/npm-v0.1.1-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@mimichunterz/mobileuse)
+[![CLI on npm](https://img.shields.io/badge/npm-v0.1.2-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@mimichunterz/mobileuse)
 ![Android API 24+](https://img.shields.io/badge/Android-API%2024%2B-34A853?style=flat-square&logo=android&logoColor=white)
 ![iOS simulator](https://img.shields.io/badge/iOS-Simulator-27272A?style=flat-square&logo=apple&logoColor=white)
 ![Flutter 3.35+](https://img.shields.io/badge/Flutter-3.35%2B-027DFD?style=flat-square&logo=flutter&logoColor=white)
@@ -39,7 +39,7 @@ SDK 支持 Android View 与 Compose、UIKit 与 SwiftUI，以及 Flutter 和原�
 需要 Node.js 24 或更高版本。
 
 ```bash
-npm install -g @mimichunterz/mobileuse@0.1.1
+npm install -g @mimichunterz/mobileuse@0.1.2
 mobileuse skill install
 mobileuse --version
 ```
@@ -54,7 +54,7 @@ npm 包内包含 CLI、守护进程及同版本的 Agent Skill。守护进程按
 在当前项目中接入 MobileUse。
 
 确认 Node.js 24+ 可用，然后安装 CLI 和配套 Skill：
-  npm install -g @mimichunterz/mobileuse@0.1.1
+  npm install -g @mimichunterz/mobileuse@0.1.2
   mobileuse skill install
   mobileuse --version
 

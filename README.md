@@ -6,7 +6,7 @@
 
 Inspect the interface. Find the source. Evaluate live state. Verify the result.
 
-[![CLI on npm](https://img.shields.io/badge/npm-v0.1.1-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@mimichunterz/mobileuse)
+[![CLI on npm](https://img.shields.io/badge/npm-v0.1.2-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@mimichunterz/mobileuse)
 ![Android API 24+](https://img.shields.io/badge/Android-API%2024%2B-34A853?style=flat-square&logo=android&logoColor=white)
 ![iOS simulator](https://img.shields.io/badge/iOS-Simulator-27272A?style=flat-square&logo=apple&logoColor=white)
 ![Flutter 3.35+](https://img.shields.io/badge/Flutter-3.35%2B-027DFD?style=flat-square&logo=flutter&logoColor=white)
@@ -39,7 +39,7 @@ The SDK supports Android View and Compose, UIKit and SwiftUI, and native–Flutt
 Requires Node.js 24 or later.
 
 ```bash
-npm install -g @mimichunterz/mobileuse@0.1.1
+npm install -g @mimichunterz/mobileuse@0.1.2
 mobileuse skill install
 mobileuse --version
 ```
@@ -54,7 +54,7 @@ Copy this prompt to your coding agent in the target application's workspace:
 Set up MobileUse in this project.
 
 With Node.js 24+ installed, install the CLI and its matching Skill:
-  npm install -g @mimichunterz/mobileuse@0.1.1
+  npm install -g @mimichunterz/mobileuse@0.1.2
   mobileuse skill install
   mobileuse --version
 

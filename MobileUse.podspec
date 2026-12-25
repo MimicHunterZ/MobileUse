@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'MobileUse'
-  s.version          = '0.1.1'
+  s.version          = '0.1.2'
   s.summary          = 'MobileUse UI inspection and interaction for Debug iOS simulators.'
   s.homepage         = 'https://github.com/MimicHunterZ/MobileUse'
   s.license          = { :type => 'Apache-2.0', :file => 'LICENSE' }

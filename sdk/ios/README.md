@@ -9,7 +9,7 @@
 ### SwiftPM
 
 1. Xcode → **Add Package Dependencies**，输入 `https://github.com/MimicHunterZ/MobileUse.git`。
-2. 依赖规则选择 **Exact Version 0.1.1**，将产品 `MobileUse` 添加到目标 App，核对 `Package.resolved`。
+2. 依赖规则选择 **Exact Version 0.1.2**，将产品 `MobileUse` 添加到目标 App，核对 `Package.resolved`。
 3. 在该 target 的 Debug 配置、**Any iOS Simulator SDK** 下追加 `-ObjC`，保留原值和 `$(inherited)`。
 
 ```xcconfig
@@ -22,7 +22,7 @@ OTHER_LDFLAGS[config=Debug][sdk=iphonesimulator*] = $(inherited) -ObjC
 
 ```ruby
 pod 'MobileUse', :git => 'https://github.com/MimicHunterZ/MobileUse.git',
-    :tag => 'v0.1.1', :configurations => ['Debug']
+    :tag => 'v0.1.2', :configurations => ['Debug']
 ```
 
 按工程既有方式运行 `pod install`，检查 `Podfile.lock` 并打开 `.xcworkspace` 构建。保留继承的链接参数及 `-ObjC`。自定义 Debug 配置须与 Swift 和 Objective-C 的 `DEBUG` 条件一致。
