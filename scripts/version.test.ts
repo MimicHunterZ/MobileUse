@@ -18,6 +18,13 @@ import { releaseVersions } from "./version.ts";
 const root = resolve(import.meta.dirname, "..");
 const schema = "protocol/schema/common.ts";
 const podspec = "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter.podspec";
+const guides = [
+  "README.md",
+  "README.zh-CN.md",
+  "sdk/android/README.md",
+  "sdk/ios/README.md",
+  "sdk/flutter/README.md",
+];
 const files = [
   "package.json",
   "protocol/package.json",
@@ -36,14 +43,16 @@ const files = [
 function workspace() {
   const cwd = mkdtempSync(resolve(tmpdir(), "mobileuse-version-"));
   onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
-  for (const path of [...files, schema, "VERSION"]) {
+  for (const path of [...files, ...guides, schema, "VERSION"]) {
     mkdirSync(dirname(resolve(cwd, path)), { recursive: true });
     copyFileSync(resolve(root, path), resolve(cwd, path));
   }
   return cwd;
 }
 
-test("version:sync refreshes generated Skill metadata and checksum", { timeout: 30_000 }, () => {
+test("version:set and version:sync refresh the release and generated Skill", {
+  timeout: 30_000,
+}, () => {
   const cwd = workspace();
   for (const path of [
     "scripts",
@@ -59,13 +68,65 @@ test("version:sync refreshes generated Skill metadata and checksum", { timeout: 
   for (const path of ["node_modules", "protocol/node_modules"]) {
     symlinkSync(resolve(root, path), resolve(cwd, path), "dir");
   }
-  writeFileSync(resolve(cwd, "VERSION"), "31.2.3-rc.2\n");
-  for (const script of ["version:sync", "skills:check"]) {
-    execFileSync(process.execPath, ["--run", script], { cwd, stdio: "pipe" });
+  const run = (...args: string[]) =>
+    execFileSync(process.execPath, ["--run", ...args], { cwd, stdio: "pipe" });
+  const read = (path: string) => readFileSync(resolve(cwd, path), "utf8");
+  const original = read("VERSION");
+  for (const args of [[], ["v31.2.3"], ["31.2.3", "extra"]]) {
+    expect(() => run("version:set", "--", ...args)).toThrow();
+    expect(read("VERSION")).toBe(original);
   }
-  expect(readFileSync(resolve(cwd, ".agents/skills/mobileuse/SKILL.md"), "utf8")).toContain(
-    'version: "31.2.3-rc.2"',
-  );
+  run("version:set", "--", "31.2.3-rc.2");
+  expect(read("VERSION")).toBe("31.2.3-rc.2\n");
+  expect(read(".agents/skills/mobileuse/SKILL.md")).toContain('version: "31.2.3-rc.2"');
+  expect(read("README.md")).toContain("npm-v31.2.3--rc.2-CB3837");
+  expect(read("sdk/flutter/README.md")).toContain("ref: v31.2.3-rc.2");
+  run("version:check");
+  writeFileSync(resolve(cwd, "VERSION"), "31.2.3\n");
+  run("version:sync");
+  run("skills:check");
+  expect(read(".agents/skills/mobileuse/SKILL.md")).toContain('version: "31.2.3"');
+  expect(read("README.md")).toContain("npm-v31.2.3-CB3837");
+});
+
+test("sync updates every install example and preserves unrelated versions", () => {
+  const cwd = workspace();
+  const read = (path: string) => readFileSync(resolve(cwd, path), "utf8");
+  const previous = read("VERSION").trim();
+  const note = `\nHistory: ${previous}. Third-party dependency: ${previous}.\n`;
+  const before = new Map(guides.map((path) => [path, read(path)]));
+  for (const path of guides) writeFileSync(resolve(cwd, path), read(path) + note);
+  releaseVersions(cwd, "--sync", "31.2.3");
+  for (const [path, source] of before) {
+    const expected = source
+      .replaceAll(previous, "31.2.3")
+      .replace(`npm-v${previous.replace("-", "--")}-CB3837`, "npm-v31.2.3-CB3837");
+    expect(read(path)).toBe(expected + note);
+  }
+  expect(releaseVersions(cwd, "--check")).toEqual([]);
+});
+
+test("detects a stale prompt and rejects missing or duplicate examples before writing", () => {
+  const cwd = workspace();
+  const path = resolve(cwd, "README.zh-CN.md");
+  const read = (name: string) => readFileSync(resolve(cwd, name), "utf8");
+  const version = read("VERSION");
+  const original = read(path);
+  const prompt = `  npm install -g @mimichunterz/mobileuse@${version.trim()}`;
+  const stale = original.replace(prompt, "  npm install -g @mimichunterz/mobileuse@9.8.7");
+  writeFileSync(path, stale);
+  const line = original.slice(0, original.indexOf(prompt)).split("\n").length;
+  expect(releaseVersions(cwd, "--check")).toEqual([
+    `README.zh-CN.md:${line}: 9.8.7 -> ${version.trim()}`,
+  ]);
+  expect(read(path)).toBe(stale);
+  const pkg = read("package.json");
+  for (const replacement of ["", `${prompt}\n${prompt}`]) {
+    writeFileSync(path, original.replace(prompt, replacement));
+    expect(() => releaseVersions(cwd, "--sync", "31.2.3")).toThrow("README.zh-CN.md");
+    expect(read("VERSION")).toBe(version);
+    expect(read("package.json")).toBe(pkg);
+  }
 });
 
 test("release bumps locate all drift without changing the protocol integer", () => {

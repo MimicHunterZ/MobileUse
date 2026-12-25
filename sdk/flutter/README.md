@@ -7,7 +7,7 @@
 - Flutter 3.35+、Dart 3.9+。
 - Android API 24+ 真机或模拟器；iOS 16+ 模拟器（宿主 deployment target ≥ 15）。
 
-在 App 或 Module 的 `pubspec.yaml` 中添加 Git 开发依赖（示例为 0.1.1，目前不通过 pub.dev 分发）。
+在 App 或 Module 的 `pubspec.yaml` 中添加 Git 开发依赖。插件目前不通过 pub.dev 分发。
 
 ```yaml
 dev_dependencies:

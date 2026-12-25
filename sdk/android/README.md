@@ -11,7 +11,7 @@
 
 ### View
 
-确保工程实际生效的依赖仓库包含 `mavenCentral()`。在目标 App 模块添加 Debug 依赖，按现有的 Gradle DSL 或版本目录声明。以下使用 Kotlin DSL 和版本 `0.1.1`：
+确保工程实际生效的依赖仓库包含 `mavenCentral()`。在目标 App 模块添加 Debug 依赖，沿用工程的 Gradle DSL 或版本目录。以下示例使用 Kotlin DSL。
 
 ```kotlin
 dependencies {

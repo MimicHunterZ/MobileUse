@@ -4,7 +4,7 @@
 
 ## 原生依赖
 
-沿用宿主的依赖管理方式，锁定 SDK 的已发布版本（下文以 0.1.1 为例），不要同时接入 SwiftPM 和 CocoaPods。
+沿用宿主的依赖管理方式，锁定 SDK 的已发布版本，不要同时接入 SwiftPM 和 CocoaPods。
 
 ### SwiftPM
 
@@ -18,7 +18,7 @@ OTHER_LDFLAGS[config=Debug][sdk=iphonesimulator*] = $(inherited) -ObjC
 
 ### CocoaPods
 
-原生 CocoaPods 工程在目标 App 的 Podfile 中添加（0.1.1 起支持）：
+在 Podfile 中找到目标 App 的 `target`，添加以下依赖。
 
 ```ruby
 pod 'MobileUse', :git => 'https://github.com/MimicHunterZ/MobileUse.git',
@@ -46,7 +46,7 @@ pod 'MobileUse', :git => 'https://github.com/MimicHunterZ/MobileUse.git',
 <details>
 <summary>配置 SwiftUI、Storyboard 和 XIB 精确源码定位</summary>
 
-**无需另外下载 MobileUse 源码。** `v0.1.1` 的 Git 依赖包含完整的定位工具（`prepare.py`、`Package.swift` 和 `Sources/MarkViews`）。安装 SDK 后，根据依赖管理方式找到工具目录：
+**无需另外下载 MobileUse 源码。** SDK 的 Git 依赖包含完整的定位工具（`prepare.py`、`Package.swift` 和 `Sources/MarkViews`）。安装 SDK 后，根据依赖管理方式找到工具目录：
 
 - SwiftPM：Xcode 解析包依赖后，在当前工程实际使用的 `SourcePackages/checkouts` 下找到 MobileUse 的 checkout，使用其中的 `sdk/ios/locate`。
 - CocoaPods：执行 `pod install` 后，使用 Podfile 所在目录下的 `Pods/MobileUse/sdk/ios/locate`。

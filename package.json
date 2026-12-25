@@ -10,7 +10,8 @@
   },
   "packageManager": "pnpm@12.11.2",
   "scripts": {
-    "version:sync": "node scripts/version.ts --sync && node --run skills:generate",
+    "version:set": "node scripts/version.ts --set",
+    "version:sync": "node scripts/version.ts --sync",
     "version:check": "node scripts/version.ts --check",
     "skills:generate": "node scripts/skills/generate.ts",
     "skills:check": "node scripts/skills/generate.ts --check",
