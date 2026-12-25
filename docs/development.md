@@ -11,43 +11,43 @@
 ```sh
 pnpm install --frozen-lockfile
 pnpm run build
-muse() { node packages/cli/dist/bin.mjs "$@"; }
-muse --version
-muse devices
+mobileuse() { node packages/cli/dist/bin.mjs "$@"; }
+mobileuse --version
+mobileuse devices
 ```
 
-`muse` 会按需启动守护进程。Android 设备需能通过 `adb` 访问，iOS 模拟器需已启动。升级已有工作区时先看[版本与连接](../.agents/skills/mobileuse/SKILL.md#版本与连接)。
+`mobileuse` 会按需启动守护进程。Android 设备需能通过 `adb` 访问，iOS 模拟器需已启动。升级已有工作区时先看[版本与连接](../.agents/skills/mobileuse/SKILL.md#版本与连接)。
 
 ## 读取界面并点击一次
 
-在同一终端将 `MUSE_DEVICE` 设为 `devices` 返回的设备 `id`。已有 Debug 应用时，启动应用并保持前台。也可以按[设备验收](../e2e/README.md)安装 Demo。退出已运行的 Demo，再选择下方对应平台的命令启动示例。
+在同一终端将 `MOBILEUSE_DEVICE` 设为 `devices` 返回的设备 `id`。已有 Debug 应用时，启动应用并保持前台。也可以按[设备验收](../e2e/README.md)安装 Demo。退出已运行的 Demo，再选择下方对应平台的命令启动示例。
 
 ```sh
-export MUSE_DEVICE='<设备 id>'
+export MOBILEUSE_DEVICE='<设备 id>'
 ```
 
 - Android 计数器使用 `state-counter-increment`，点击后当前值加一。
   ```sh
-  adb -s "$MUSE_DEVICE" shell am start -W -n io.github.mimichunterz.mobileuse.demo/.debug.CaseCatalogActivity --es scene state/counter
+  adb -s "$MOBILEUSE_DEVICE" shell am start -W -n io.github.mimichunterz.mobileuse.demo/.debug.CaseCatalogActivity --es scene state/counter
   ```
 - iOS 模拟器的重叠按钮场景使用 `overlay-over`，点击后“等待操作”变为“上层按钮”。
   ```sh
-  xcrun simctl launch "$MUSE_DEVICE" io.github.mimichunterz.mobileuse.demo -scenario overlay
+  xcrun simctl launch "$MOBILEUSE_DEVICE" io.github.mimichunterz.mobileuse.demo -scenario overlay
   ```
 
-等界面出现后执行 `muse apps`，用 `data.apps` 中前台进程的 `target` 设置 `MUSE_APP`。将 `button_id` 换成页面上的标识。以下命令只在唯一匹配时点击，子 Shell 退出时释放设备锁。
+等界面出现后执行 `mobileuse apps`，用 `data.apps` 中前台进程的 `target` 设置 `MOBILEUSE_APP`。将 `button_id` 换成页面上的标识。以下命令只在唯一匹配时点击，子 Shell 退出时释放设备锁。
 
 ```sh
-export MUSE_APP='<应用 target>'
+export MOBILEUSE_APP='<应用 target>'
 button_id='overlay-over'
 (
   set -e
-  MUSE_LOCK=$(muse lock | jq -er '.data.lockId')
-  export MUSE_LOCK
-  trap 'muse unlock' EXIT
-  muse tree
-  ref=$(muse find --id "$button_id" | jq -er '.data.matches | select(length == 1) | .[0].ref')
-  muse tap "$ref"
+  MOBILEUSE_LOCK=$(mobileuse lock | jq -er '.data.lockId')
+  export MOBILEUSE_LOCK
+  trap 'mobileuse unlock' EXIT
+  mobileuse tree
+  ref=$(mobileuse find --id "$button_id" | jq -er '.data.matches | select(length == 1) | .[0].ref')
+  mobileuse tap "$ref"
 )
 ```
 

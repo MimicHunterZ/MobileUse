@@ -31,14 +31,17 @@ export function buildCli(root: string) {
     "protocol/dist/index.mjs",
     "rpc/dist/index.mjs",
     "snapshot-test/dist/index.mjs",
-    "mused/dist/index.mjs",
-    "mused/dist/client.mjs",
-    "mused/dist/daemon-bin.mjs",
-    "mused/dist/adb-watch.mjs",
-    "mused/dist/muse-drag.jar",
+    "mobileuse-daemon/dist/index.mjs",
+    "mobileuse-daemon/dist/client.mjs",
+    "mobileuse-daemon/dist/daemon-bin.mjs",
+    "mobileuse-daemon/dist/adb-watch.mjs",
+    "mobileuse-daemon/dist/mobileuse-drag.jar",
   ];
   if (process.platform === "darwin")
-    outputs.push("mused/dist/muse-indigo", "mused/dist/muse-orientation");
+    outputs.push(
+      "mobileuse-daemon/dist/mobileuse-indigo",
+      "mobileuse-daemon/dist/mobileuse-orientation",
+    );
   if (
     existsSync(stamp) &&
     readFileSync(stamp, "utf8") === key &&

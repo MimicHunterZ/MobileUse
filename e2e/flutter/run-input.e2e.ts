@@ -1,7 +1,7 @@
 import { afterAll, expect, it } from "vitest";
-import { catalog, checkDiff, muse, open, read, target, via } from "./fixture.ts";
+import { catalog, checkDiff, mobileuse, open, read, target, via } from "./fixture.ts";
 
-afterAll(() => muse?.close());
+afterAll(() => mobileuse?.close());
 
 function scene(id: string) {
   const entry = catalog.find((item) => item.id === id);
@@ -12,20 +12,20 @@ function scene(id: string) {
 it("doubletap distinguishes a double click from two singles and reports interrupted progress", async () => {
   const { tagged } = await scene("doubletap");
   const ref = `@${tagged("double").id}`;
-  const [first, second] = muse(
+  const [first, second] = mobileuse(
     "run",
-    `const first = await muse.input.doubletap("${ref}")
-    return [first, await muse.input.doubletap(first.point, { interval: 600 })]`,
+    `const first = await mobileuse.input.doubletap("${ref}")
+    return [first, await mobileuse.input.doubletap(first.point, { interval: 600 })]`,
     ...target,
   );
   expect(checkDiff(first)).toMatchObject({ target: ref, delivery: "sent", via });
   expect(checkDiff(second)).toMatchObject({ point: first.point, delivery: "sent", via });
   await expect.poll(read).toEqual(["double", "single", "single"]);
 
-  const error = muse.error(
+  const error = mobileuse.error(
     7,
     "run",
-    `await muse.input.doubletap("${ref}", { interval: 3000, timeout: "1500ms" })`,
+    `await mobileuse.input.doubletap("${ref}", { interval: 3000, timeout: "1500ms" })`,
     ...target,
   );
   expect(error.data.commands).toEqual([
@@ -42,10 +42,10 @@ it("doubletap distinguishes a double click from two singles and reports interrup
 it("longpress uses milliseconds for the default duration and an explicit duration", async () => {
   const { tagged } = await scene("longpress");
   const ref = `@${tagged("press").id}`;
-  const [first, second] = muse(
+  const [first, second] = mobileuse(
     "run",
-    `const first = await muse.input.longpress("${ref}")
-    return [first, await muse.input.longpress(first.point, { duration: 800 })]`,
+    `const first = await mobileuse.input.longpress("${ref}")
+    return [first, await mobileuse.input.longpress(first.point, { duration: 800 })]`,
     ...target,
   );
   expect(checkDiff(first)).toMatchObject({ target: ref, delivery: "sent", via });
@@ -71,12 +71,12 @@ function time(lines: string[], event: string) {
 it("swipe supports directions from coordinates, references and the center, and explicit endpoints", async () => {
   const { tagged } = await scene("swipe");
   const ref = `@${tagged("item-1").id}`;
-  const [horizontal, reverse, vertical] = muse(
+  const [horizontal, reverse, vertical] = mobileuse(
     "run",
-    `const { point } = await muse.input.tap("${ref}")
-    const horizontal = await muse.input.swipe(point, "right", { distance: 0.25 })
-    const reverse = await muse.input.swipe(horizontal.end, point, { duration: 400 })
-    const vertical = await muse.input.swipe("${ref}", "up")
+    `const { point } = await mobileuse.input.tap("${ref}")
+    const horizontal = await mobileuse.input.swipe(point, "right", { distance: 0.25 })
+    const reverse = await mobileuse.input.swipe(horizontal.end, point, { duration: 400 })
+    const vertical = await mobileuse.input.swipe("${ref}", "up")
     return [horizontal, reverse, vertical]`,
     ...target,
   );
@@ -92,7 +92,11 @@ it("swipe supports directions from coordinates, references and the center, and e
   const first = Number(read()[3]?.split(" ")[1]);
   expect(first).toBeGreaterThan(0);
 
-  const center = muse("run", 'return await muse.input.swipe("up", { distance: 120 })', ...target);
+  const center = mobileuse(
+    "run",
+    'return await mobileuse.input.swipe("up", { distance: 120 })',
+    ...target,
+  );
   expect(checkDiff(center)).toMatchObject({ delivery: "sent", via });
   expect(center.point.y - center.end.y).toBe(120);
   await expect.poll(read, { timeout: 5000 }).toEqual([...horizontalEvents, offset, offset]);
@@ -103,11 +107,11 @@ it("drag reports both targets and distinguishes a held drag from an ordinary dra
   const { tagged, text } = await scene("drag");
   const start = `@${tagged("source").id}`;
   const end = `@${text("Destination").id}`;
-  const [held, normal, directional] = muse(
+  const [held, normal, directional] = mobileuse(
     "run",
-    `const held = await muse.input.drag("${start}", "${end}", { hold: 800, duration: 400, pause: 300 })
-    const normal = await muse.input.drag(held.point, "${end}")
-    const directional = await muse.input.drag("${start}", "down", { distance: 120 })
+    `const held = await mobileuse.input.drag("${start}", "${end}", { hold: 800, duration: 400, pause: 300 })
+    const normal = await mobileuse.input.drag(held.point, "${end}")
+    const directional = await mobileuse.input.drag("${start}", "down", { distance: 120 })
     return [held, normal, directional]`,
     ...target,
   );

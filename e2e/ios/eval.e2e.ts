@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { createMuse, type Muse } from "../shared/cli.ts";
+import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { dataFile, one, ref, walk } from "./fixture.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
 
@@ -12,9 +12,9 @@ const evalArgs = ["eval", "--timeout", "30s"];
 async function startEvalSession() {
   const { bundle } = install(device, "Demo");
   const pid = launch(device, bundle, ["-scenario", "eval"]);
-  const cli = createMuse();
+  const cli = createMobileUse();
   const lockId = cli("lock", "-d", device).lockId;
-  cli.env.MUSE_LOCK = lockId;
+  cli.env.MOBILEUSE_LOCK = lockId;
   let closed = false;
   onTestFinished(() => {
     if (closed) return;
@@ -417,7 +417,7 @@ it("rejects compile errors, backgrounded apps, and concurrent debuggers without 
   );
 
   expect(cli("key", "HOME", "-d", device).delivery).toBe("sent");
-  await waitApp(cli as Muse, device, bundle, pid, false);
+  await waitApp(cli as MobileUse, device, bundle, pid, false);
 
   const bgTrace = makeTrace(bundle);
   expect(
@@ -429,15 +429,15 @@ it("rejects compile errors, backgrounded apps, and concurrent debuggers without 
   expect(bgTrace.count()).toBe(0);
 
   sim("launch", device, bundle);
-  await waitApp(cli as Muse, device, bundle, pid, true);
+  await waitApp(cli as MobileUse, device, bundle, pid, true);
   expect(cli(...evalArgs, ...targetFlags, labelRef, "(self as! UILabel).text").value).toBe(
     "Pending",
   );
 });
 
-it("muse run binds Swift files to CLI references and reuses a script's object handle", async () => {
+it("mobileuse run binds Swift files to CLI references and reuses a script's object handle", async () => {
   const { cli, bundle } = await startEvalSession();
-  cli.env.MUSE_APP = bundle;
+  cli.env.MOBILEUSE_APP = bundle;
   const target = cli("find", "Pending", "--exact").matches[0].ref;
   const file = join(cli.home, "update.swift");
   writeFileSync(file, '(self as! UILabel).text = "Updated"\nreturn EvalInbox.shared');
@@ -446,8 +446,8 @@ it("muse run binds Swift files to CLI references and reuses a script's object ha
     "--timeout",
     "30s",
     `
-    const inbox = await muse.eval(${JSON.stringify({ target, file })})
-    return await muse.eval({
+    const inbox = await mobileuse.eval(${JSON.stringify({ target, file })})
+    return await mobileuse.eval({
       runtime: "native", target: inbox.value.handle, thread: "main",
       code: "(self as? EvalInbox)?.currentRetries()"
     })

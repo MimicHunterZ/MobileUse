@@ -7,10 +7,10 @@
 以下命令各执行一次滑动，按目的选择一条。先确认当前引用或屏幕尺寸。
 
 ```bash
-muse swipe up
-muse swipe @12 left --distance 0.3
-muse swipe 540,1200 down --distance 240 --duration 450
-muse swipe 240,900 660,300
+mobileuse swipe up
+mobileuse swipe @12 left --distance 0.3
+mobileuse swipe 540,1200 down --distance 240 --duration 450
+mobileuse swipe 240,900 660,300
 ```
 
 例如屏幕宽 200 像素，从横坐标 100 向右滑动，省略距离会停在 199。显式指定 `--distance 0.5` 会要求到达 200，超出屏幕范围。

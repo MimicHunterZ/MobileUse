@@ -1,4 +1,4 @@
-# `muse` 命令导航
+# `mobileuse` 命令导航
 
 本页是 CLI 开发与命令维护索引。发布版的安装与上手流程见[项目首页](../README.md)，使用方法由随包生成的 [MobileUse 命令手册](../.agents/skills/mobileuse/SKILL.md)及其[命令索引](../.agents/skills/mobileuse/SKILL.md#命令索引)统一维护。
 

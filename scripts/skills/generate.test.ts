@@ -29,7 +29,12 @@ function workspace() {
   ]) {
     cpSync(join(root, path), join(cwd, path), { recursive: true });
   }
-  for (const path of ["node_modules", "protocol/node_modules", "packages/mused", "packages/rpc"]) {
+  for (const path of [
+    "node_modules",
+    "protocol/node_modules",
+    "packages/mobileuse-daemon",
+    "packages/rpc",
+  ]) {
     symlinkSync(join(root, path), join(cwd, path), "dir");
   }
   const generate = (expected: number, args: string[]) => {

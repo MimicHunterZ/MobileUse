@@ -6,15 +6,15 @@ Agent 查找控件、判断匹配结果、发送输入并验证界面变化时�
 
 ## 命令编排与应用内求值
 
-新增 `muse run`，接受内联代码、标准输入或 `--file` 指定的脚本。Android、iOS 和 Flutter 共用一套 TypeScript 函数接口，便于跨端复用脚本，避免为三种语言分别维护命令绑定。应用内对象访问和 Kotlin、Swift、Dart 求值继续交给 [`eval`](0008-drop-embedded-js-engine.md)。
+新增 `mobileuse run`，接受内联代码、标准输入或 `--file` 指定的脚本。Android、iOS 和 Flutter 共用一套 TypeScript 函数接口，便于跨端复用脚本，避免为三种语言分别维护命令绑定。应用内对象访问和 Kotlin、Swift、Dart 求值继续交给 [`eval`](0008-drop-embedded-js-engine.md)。
 
-脚本与 CLI 共享命令执行逻辑、参数校验和错误回执。脚本直接取得结构化数据，省去逐条启动 CLI、建立连接和解析终端输出的开销。设备、应用和锁按函数参数、CLI 全局参数、环境变量的顺序确定。输入操作由 `muse.input` 提供，按节点操作时显式传入 `.ref`。
+脚本与 CLI 共享命令执行逻辑、参数校验和错误回执。脚本直接取得结构化数据，省去逐条启动 CLI、建立连接和解析终端输出的开销。设备、应用和锁按函数参数、CLI 全局参数、环境变量的顺序确定。输入操作由 `mobileuse.input` 提供，按节点操作时显式传入 `.ref`。
 
 项目编译时从 [CLI 命令定义](0021-cli-skill-generation.md)推导脚本接口应覆盖的业务命令。新增业务命令时，若脚本接口缺少对应函数，项目类型检查失败。
 
 ## 执行环境与生命周期
 
-每次调用启动独立的 Node.js 子进程执行脚本，直接连接 `mused`。CLI 父进程负责报告子进程异常退出并统一输出结果。用户代码在独立进程中运行，避免修改 CLI 或常驻守护进程的全局状态。
+每次调用启动独立的 Node.js 子进程执行脚本，直接连接 `mobileuse-daemon`。CLI 父进程负责报告子进程异常退出并统一输出结果。用户代码在独立进程中运行，避免修改 CLI 或常驻守护进程的全局状态。
 
 脚本可使用完整的 Node.js 能力，实际权限由调用方提供的执行环境决定。支持内置模块、本地模块和已安装的第三方依赖。内联代码和标准输入从当前工作目录解析模块，文件脚本从脚本所在目录解析。
 
@@ -30,10 +30,10 @@ Agent 查找控件、判断匹配结果、发送输入并验证界面变化时�
 
 ## 实时查询与本地查询
 
-`muse.find()` 每次重新采集完整界面。`muse.tree()` 返回持有完整界面数据的冻结快照，`snapshot.find()` 在本地同步搜索，沿用实时查询的匹配规则。以下脚本只采集一次界面就能检查三个控件。
+`mobileuse.find()` 每次重新采集完整界面。`mobileuse.tree()` 返回持有完整界面数据的冻结快照，`snapshot.find()` 在本地同步搜索，沿用实时查询的匹配规则。以下脚本只采集一次界面就能检查三个控件。
 
 ```ts
-const snapshot = await muse.tree()
+const snapshot = await mobileuse.tree()
 const login = snapshot.find({ text: "登录" })
 const register = snapshot.find({ text: "注册" })
 const forgot = snapshot.find({ text: "忘记密码" })
@@ -43,13 +43,13 @@ if (!button || login.length !== 1) {
   return { login, register, forgot }
 }
 
-await muse.input.tap(button.ref)
-return await muse.find({ text: "首页" })
+await mobileuse.input.tap(button.ref)
+return await mobileuse.find({ text: "首页" })
 ```
 
-点击前仍会实时复核原控件与落点。点击后的 `muse.find()` 再次采集界面。
+点击前仍会实时复核原控件与落点。点击后的 `mobileuse.find()` 再次采集界面。
 
-差异基线沿用 [ADR 0017](0017-session-node-references.md#操作后的界面差异)。`mused` 向脚本成功返回无引用的 `tree` 或操作后的全局界面结果时推进基线。即使脚本最终只返回匹配数量，下一次输入仍与该基线比较。`muse.find()`、局部 `tree @ref` 和本地节点查询均保留原基线。
+差异基线沿用 [ADR 0017](0017-session-node-references.md#操作后的界面差异)。`mobileuse-daemon` 向脚本成功返回无引用的 `tree` 或操作后的全局界面结果时推进基线。即使脚本最终只返回匹配数量，下一次输入仍与该基线比较。`mobileuse.find()`、局部 `tree @ref` 和本地节点查询均保留原基线。
 
 ## 结果与失败处理
 
@@ -59,6 +59,6 @@ return await muse.find({ text: "首页" })
 
 ## 脚本静态检查的取舍
 
-`muse run` 使用 Node.js 原生类型擦除执行 TypeScript 脚本，执行前不做类型检查或 Promise 静态检查。这样无需为 CLI 引入额外的编译器和 Lint 运行时依赖，也避免维护复杂的异步分析规则。代价是方法名拼写错误等问题可能在前面的输入已经发送后才暴露。
+`mobileuse run` 使用 Node.js 原生类型擦除执行 TypeScript 脚本，执行前不做类型检查或 Promise 静态检查。这样无需为 CLI 引入额外的编译器和 Lint 运行时依赖，也避免维护复杂的异步分析规则。代价是方法名拼写错误等问题可能在前面的输入已经发送后才暴露。
 
 在 Apple M5、Node.js 24.21.0、TypeScript 7.0.2 上，用包含 `find`、条件判断和 `input.tap` 的短脚本加载 MobileUse 协议与 Node.js 类型声明。每组独立启动进程 30 次，加载脚本并运行 CLI 帮助的中位耗时为 55 ms，先通过 Node.js 启动 `tsc --noEmit` 检查后为 99 ms，增加约 44 ms。该测量用于估算启动开销，未执行设备命令。

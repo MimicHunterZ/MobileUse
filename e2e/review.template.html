@@ -373,12 +373,12 @@ function render() {
   }
   if (current.cli) {
     const {query, match, expanded} = current.cli;
-    $('extra').append(`muse find ${query.join(' ')} →`);
+    $('extra').append(`mobileuse find ${query.join(' ')} →`);
     for (const reference of expanded) {
       const button = document.createElement('button');
       button.dataset.ref = reference.slice(1);
       button.textContent = reference;
-      button.title = `muse tree ${reference} --full --format json`;
+      button.title = `mobileuse tree ${reference} --full --format json`;
       if (reference === match.ref) button.title += `\n${JSON.stringify(match,null,2)}`;
       else if (reference === expanded[1]) $('extra').append('页面展开');
       $('extra').append(button);

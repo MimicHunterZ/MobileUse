@@ -11,14 +11,14 @@ CLI = HERE.parents[1] / "packages/cli/dist/bin.mjs"
 
 
 @contextmanager
-def muse_cli(*, verify_snapshots):
+def mobileuse_cli(*, verify_snapshots):
     assert not verify_snapshots
-    with tempfile.TemporaryDirectory(prefix="muse-ios-", dir="/tmp") as home:
-        env = dict(os.environ, MUSE_HOME=home)
-        for key in ("MUSE_DEVICE", "MUSE_APP", "MUSE_LOCK"):
+    with tempfile.TemporaryDirectory(prefix="mobileuse-ios-", dir="/tmp") as home:
+        env = dict(os.environ, MOBILEUSE_HOME=home)
+        for key in ("MOBILEUSE_DEVICE", "MOBILEUSE_APP", "MOBILEUSE_LOCK"):
             env.pop(key, None)
 
-        def muse(*args):
+        def mobileuse(*args):
             result = subprocess.run(["node", CLI, *args], env=env, stdout=subprocess.PIPE,
                                     text=True, check=True)
             body = json.loads(result.stdout)
@@ -26,15 +26,15 @@ def muse_cli(*, verify_snapshots):
             return body["data"]
 
         try:
-            yield muse
+            yield mobileuse
         finally:
-            muse("daemon", "stop")
+            mobileuse("daemon", "stop")
 
 
-def wait_app(muse, device, bundle, pid):
+def wait_app(mobileuse, device, bundle, pid):
     deadline = time.monotonic() + 30
     while True:
-        apps = muse("apps", "-d", device)["apps"]
+        apps = mobileuse("apps", "-d", device)["apps"]
         entries = [app for app in apps if app["appId"] == bundle]
         if entries:
             assert len(entries) == 1, entries

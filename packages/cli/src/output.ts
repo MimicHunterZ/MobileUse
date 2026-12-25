@@ -30,7 +30,7 @@ export function scriptSuccess(json: string, startedAt: number, pretty: boolean):
     json = json.replace(/[\uD800-\uDFFF]/gu, (unit) => `\\u${unit.charCodeAt(0).toString(16)}`);
   }
   // Only the CLI controls the envelope. Insert the validated worker JSON verbatim.
-  const slot = "__muse_script_result__";
+  const slot = "__mobileuse_script_result__";
   const result = jsonSuccess("run", slot, startedAt, pretty);
   return { ...result, stdout: result.stdout.replace(JSON.stringify(slot), () => json) };
 }

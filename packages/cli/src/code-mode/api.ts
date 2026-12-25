@@ -45,7 +45,7 @@ function inputOperand(target: InputTarget) {
   return `${target.x},${target.y}`;
 }
 
-export function createMuse(execution: Execution) {
+export function createMobileUse(execution: Execution) {
   return {
     tree: (...args: Options<TreeOptions>) => snapshot(execution, args),
     find: (...args: [criteria: WithTimeout<FindParams>]) => execution.call("find", [], args),
@@ -80,4 +80,4 @@ export function createMuse(execution: Execution) {
   } satisfies ScriptApi;
 }
 
-export type Muse = ReturnType<typeof createMuse>;
+export type MobileUse = ReturnType<typeof createMobileUse>;

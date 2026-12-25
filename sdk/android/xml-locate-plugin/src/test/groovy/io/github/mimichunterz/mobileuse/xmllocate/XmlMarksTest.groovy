@@ -17,7 +17,7 @@ class XmlMarksTest {
         assertTrue(result.contains('android:tag="keep original"'))
         assertTrue(result.contains('android:text="keep text"'))
         assertTrue(result.contains('|2|'))
-        def unmarked = result.replaceAll(/<tag android:id="@id\/mobileuse_locate_xml_source" android:value="MUSE_XML_2[^"]*"\/>/, '')
+        def unmarked = result.replaceAll(/<tag android:id="@id\/mobileuse_locate_xml_source" android:value="MOBILEUSE_XML_2[^"]*"\/>/, '')
             .replace('></Button>', '/>')
         assertEquals(layout, unmarked)
     }

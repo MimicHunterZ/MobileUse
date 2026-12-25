@@ -29,7 +29,7 @@ pnpm e2e ios --device "$UDID" --suite startup
 
 ## 应用会话与快照验收
 
-执行[会话脚本](../../e2e/ios/session.e2e.ts)。脚本使用独立的 `MUSE_HOME`，在指定模拟器安装并依次启动 UIKit 和 SwiftUI 宿主，核对应用与进程归属、重复发现、心跳、端口冲突及退出后的会话清理。宿主不链接自动初始化验收的观察代码。
+执行[会话脚本](../../e2e/ios/session.e2e.ts)。脚本使用独立的 `MOBILEUSE_HOME`，在指定模拟器安装并依次启动 UIKit 和 SwiftUI 宿主，核对应用与进程归属、重复发现、心跳、端口冲突及退出后的会话清理。宿主不链接自动初始化验收的观察代码。
 
 - UIKit 页面加锁后依次执行 `tree`、`find --id save`，再分别按按钮和页面引用执行 `tree @ref`。四次查询各有独立的 `snapshotId` 和 `snapshotPath`。同一按钮沿用原引用，首次采集的文件内容不变。
 - SwiftUI 页面冷启动后，`find Save --exact` 重新采集，核对所有精确匹配的引用，包括两个同名文字节点和无障碍标签为 `Save` 的节点。再用 `find --id save` 定位禁用按钮，执行 `tree @ref --full --format json`，将返回的子树与这次 `tree @ref` 保存的完整 JSON [逐项比对](../../e2e/ios/fixture.ts#L91-L98)。
@@ -81,7 +81,7 @@ pnpm e2e ios --device "$UDID" --suite occlusion
 
 ## 路径和手势验收
 
-在 iOS 16.0 和 26.5 上分别运行。目录验收使用同一份 [Demo](../../demos/ios/Sources/Host/Demo.swift) 的启动参数选择场景。通过实际 `muse` 输入，读取控件回调与列表位移。形状还会由 [Core Graphics 校验程序](../../e2e/ios/PathCheck.swift) 验证路径、填充规则和滚动视口裁剪。
+在 iOS 16.0 和 26.5 上分别运行。目录验收使用同一份 [Demo](../../demos/ios/Sources/Host/Demo.swift) 的启动参数选择场景。通过实际 `mobileuse` 输入，读取控件回调与列表位移。形状还会由 [Core Graphics 校验程序](../../e2e/ios/PathCheck.swift) 验证路径、填充规则和滚动视口裁剪。
 
 ```sh
 pnpm e2e ios --device "$UDID" --suite swiftui-tap
@@ -113,7 +113,7 @@ pnpm review ios --device "$UDID"
 
 - [设备隔离](../../e2e/ios/isolation.e2e.ts) 需要两台已启动的 iOS 模拟器和一台已安装 Android Debug demo 的设备。验证缺少 adb、同一应用跨设备运行、同机切换应用、锁冲突、命令队列、重复发现和连接断开后的引用归属。
 - [引用生命周期](../../e2e/ios/lifecycle.e2e.ts) 先用 `find` 取得输入框引用，再执行 `tree`。切换文字、焦点、开关和滚动位置后，用原引用读到的文字从 `Draft` 变为 `Edited`。排队取消、采集中取消和超时均保留原绑定。应用退到后台并挂起 16 秒后，`tree`、`tree @ref` 和 `find` 均返回 `APP_NOT_FOREGROUND`，限定应用的输入未发送。恢复前台后可继续使用原引用，重启应用后旧引用返回 `STALE_REF`。
-- [窗口与页面](../../e2e/ios/pages.e2e.ts) 覆盖窗口原点和层级、同级窗口切换、导航与标签页、模态弹窗和无可见窗口。应用仍处于前台但所有窗口隐藏时，`tree` 和 `tree @ref` 均返回 `APP_NOT_FOREGROUND`。窗口重新显示后，同一页面保留原引用。支持分屏的 iPad 可额外设置 `MUSE_IOS_MULTISCENE=1`，验证同时存在两个前台场景时返回 `AMBIGUOUS`。
+- [窗口与页面](../../e2e/ios/pages.e2e.ts) 覆盖窗口原点和层级、同级窗口切换、导航与标签页、模态弹窗和无可见窗口。应用仍处于前台但所有窗口隐藏时，`tree` 和 `tree @ref` 均返回 `APP_NOT_FOREGROUND`。窗口重新显示后，同一页面保留原引用。支持分屏的 iPad 可额外设置 `MOBILEUSE_IOS_MULTISCENE=1`，验证同时存在两个前台场景时返回 `AMBIGUOUS`。
 - [控件与虚拟节点](../../e2e/ios/controls.e2e.ts) 核对文字与无障碍属性、密码隐藏、状态与动作归属、嵌套虚拟节点的去重和引用展开，并检查采集未触发整表加载。
 - [几何与裁剪](../../e2e/ios/geometry.e2e.ts) 需要 ImageMagick 的 `magick` 命令。脚本在初始、滚动后和横屏三个状态下对照模拟器截图，核对像素坐标、嵌套裁剪、视口外方向、压缩计数和列表复用。
 
@@ -123,7 +123,7 @@ pnpm e2e ios --device "$UDID" --suite lifecycle
 pnpm e2e ios --device "$UDID" --suite pages
 pnpm e2e ios --device "$UDID" --suite controls
 pnpm e2e ios --device "$UDID" --suite geometry
-MUSE_IOS_MULTISCENE=1 pnpm e2e ios --device "$IPAD_UDID" --suite pages
+MOBILEUSE_IOS_MULTISCENE=1 pnpm e2e ios --device "$IPAD_UDID" --suite pages
 ```
 
 ## 性能与交付验收
@@ -131,7 +131,7 @@ MUSE_IOS_MULTISCENE=1 pnpm e2e ios --device "$IPAD_UDID" --suite pages
 先运行 `pnpm run check` 构建 CLI、检查生成协议和 TypeScript。在同一台 Mac 上依次选择 iOS 16.0 和 26.5 的 iPhone 模拟器，运行[性能脚本](../../e2e/ios/performance.py)。脚本用 `lsof` 核对宿主进程的 TCP 监听状态，执行期间不要切换前台应用。
 
 ```sh
-MUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/performance.py
+MOBILEUSE_IOS_SIMULATOR="<UDID>" python3 -B e2e/ios/performance.py
 ```
 
-[性能宿主](../../demos/ios/Sources/Host/Performance.swift)单独启用 `MOBILEUSE_PERFORMANCE`，通过标准输出记录采集、编码和内存数据。快照仍由 `muse tree --format json` 经正式 RPC 取得。脚本按设备将逐次记录写入 `e2e/ios/.build/performance/<UDID>/results.json`。包体对照使用未加计时的 UIKit、SwiftUI 和混排宿主。最低版本编译、各版本运行覆盖、测量口径和原始数据见[交付记录](../research/ios-performance.md)。
+[性能宿主](../../demos/ios/Sources/Host/Performance.swift)单独启用 `MOBILEUSE_PERFORMANCE`，通过标准输出记录采集、编码和内存数据。快照仍由 `mobileuse tree --format json` 经正式 RPC 取得。脚本按设备将逐次记录写入 `e2e/ios/.build/performance/<UDID>/results.json`。包体对照使用未加计时的 UIKit、SwiftUI 和混排宿主。最低版本编译、各版本运行覆盖、测量口径和原始数据见[交付记录](../research/ios-performance.md)。

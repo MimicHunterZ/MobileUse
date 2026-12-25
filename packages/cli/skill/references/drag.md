@@ -11,12 +11,12 @@
 已持锁并确认目标后，按任务选择一条。第一条长按后拖至另一控件并停留，第二条向右拖动屏幕宽度的三成。
 
 ```bash
-muse drag @12 @25 --hold 800 --duration 400 --pause 300
-muse drag @12 right --distance 0.3
-muse drag @12 800,600
-muse drag 200,300 @25
-muse drag 200,300 800,900
-muse drag @12 right --distance 240
+mobileuse drag @12 @25 --hold 800 --duration 400 --pause 300
+mobileuse drag @12 right --distance 0.3
+mobileuse drag @12 800,600
+mobileuse drag 200,300 @25
+mobileuse drag 200,300 800,900
+mobileuse drag @12 right --distance 240
 ```
 
 ## 结果与中断

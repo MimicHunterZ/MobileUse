@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, expect, it, onTestFinished } from "vitest";
-import { createMuse } from "../shared/cli.ts";
+import { createMobileUse } from "../shared/cli.ts";
 import { APP_ID, installDemo } from "./demo.ts";
 import { adb, device, flatten, requireNode, startActivity } from "./device.ts";
 
@@ -14,10 +14,10 @@ const companion = `app.classLoader.loadClass("${activity}").getField("Companion"
 beforeAll(installDemo);
 
 function session() {
-  const cli = createMuse({ android: { device, app: APP_ID } });
+  const cli = createMobileUse({ android: { device, app: APP_ID } });
   cli.env.TMPDIR = cli.home;
   onTestFinished(() => cli.close());
-  cli.env.MUSE_LOCK = cli("lock", "-d", device).lockId;
+  cli.env.MOBILEUSE_LOCK = cli("lock", "-d", device).lockId;
   return cli;
 }
 
@@ -39,9 +39,9 @@ async function background(cli: ReturnType<typeof session>) {
 function trace() {
   const id = randomUUID();
   return {
-    write: `android.util.Log.i("MuseEvalTest", "${id}")`,
+    write: `android.util.Log.i("MobileUseEvalTest", "${id}")`,
     count: () =>
-      adb(device, "logcat", "-d", "-v", "raw", "-s", "MuseEvalTest:I")
+      adb(device, "logcat", "-d", "-v", "raw", "-s", "MobileUseEvalTest:I")
         .split(/\r?\n/)
         .filter((line) => line === id).length,
   };
@@ -337,7 +337,7 @@ it("stops converting a main-thread collection after unlock", async () => {
     code: "LOCK_REQUIRED",
     data: { execution: "unknown" },
   });
-  cli.env.MUSE_LOCK = cli("lock", "-d", device).lockId;
+  cli.env.MOBILEUSE_LOCK = cli("lock", "-d", device).lockId;
   expect(cli(...evalArgs, "--thread", "main", "app.packageName").value).toBe(APP_ID);
   expect(continued.count()).toBe(0);
 });
@@ -517,7 +517,7 @@ it("rejects a stale binding before submission if its SDK disconnects during comp
     output += chunk;
   });
   await expect
-    .poll(() => readdirSync(cli.home).some((name) => name.startsWith("muse-eval-")), {
+    .poll(() => readdirSync(cli.home).some((name) => name.startsWith("mobileuse-eval-")), {
       timeout: 10000,
     })
     .toBe(true);
@@ -557,7 +557,7 @@ it("rejects old handles on a new connection to the same process and never replay
   expect(receipt.count()).toBe(1);
 });
 
-it("muse run reports a Kotlin write still in flight when its worker exits", async () => {
+it("mobileuse run reports a Kotlin write still in flight when its worker exits", async () => {
   const cli = await launch(".MainActivity");
   const target = cli("find", "帮助", "--exact").matches[0].ref;
   const receipt = trace();
@@ -569,8 +569,8 @@ it("muse run reports a Kotlin write still in flight when its worker exits", asyn
     `
     import { existsSync } from "node:fs"
     import { setTimeout } from "node:timers/promises"
-    await muse.eval({ target: "${target}", code: '(self as android.widget.TextView).text = "Updated"' })
-    muse.eval({ code: ${JSON.stringify(`${receipt.write}\nThread.sleep(5000)`)} })
+    await mobileuse.eval({ target: "${target}", code: '(self as android.widget.TextView).text = "Updated"' })
+    mobileuse.eval({ code: ${JSON.stringify(`${receipt.write}\nThread.sleep(5000)`)} })
     while (!existsSync("${marker}")) await setTimeout(20)
     process.exit(1)
   `,

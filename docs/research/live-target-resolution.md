@@ -8,7 +8,7 @@
 
 ## 编号与目标
 
-`d6abfcb` 的 `RefSpace` 先检查连接和本次采集的编号范围，再按 `localId = ref - base + 1` 还原 SDK 局部编号。当时 `SnapshotStore.locateTarget` 向 `locate` 和 `eval` 提供 `generation + localId` 和提交前的有效性检查。完整采集开始后原引用整体过期，单个控件消失时仍可查阅原树。现行 [RefSpace](../../packages/mused/src/snapshot/ref-space.ts) 按 SDK 会话维护双向映射。
+`d6abfcb` 的 `RefSpace` 先检查连接和本次采集的编号范围，再按 `localId = ref - base + 1` 还原 SDK 局部编号。当时 `SnapshotStore.locateTarget` 向 `locate` 和 `eval` 提供 `generation + localId` 和提交前的有效性检查。完整采集开始后原引用整体过期，单个控件消失时仍可查阅原树。现行 [RefSpace](../../packages/mobileuse-daemon/src/snapshot/ref-space.ts) 按 SDK 会话维护双向映射。
 
 [Android 注册表](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeRegistry.kt) 按实例身份比较弱引用，[iOS 注册表](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift) 用 `ObjectIdentifier` 索引并复核原对象。两端也能登记虚拟节点句柄。把地址或哈希暴露给 CLI 仍需保留会话、对象存活和挂载检查。重建和换绑时的引用规则已由 [ADR 0017](../adr/0017-session-node-references.md#引用与身份) 确定。
 
@@ -40,7 +40,7 @@
 
 ### 真实引用和触摸回调
 
-每台模拟器独立运行 `muse`，连续完整采集两次，让对外引用与局部编号不同。第二轮采集后，查询第一轮的原首行引用返回 `STALE_REF`。用第二次采集的 `Move` 引用触发重排。实验应用在重排后另取一份进程内临时树，脚本通过 `muse locate` 读取第二次采集的标记，再在临时树中按标记和角色查找唯一按钮。先用现有 `muse tap @ref` 作对照，再用 `muse tap x,y --app …` 点击新位置，核对应用记录的回调。两次点击都走 Indigo，列表行的回调只记录结果。
+每台模拟器独立运行 `mobileuse`，连续完整采集两次，让对外引用与局部编号不同。第二轮采集后，查询第一轮的原首行引用返回 `STALE_REF`。用第二次采集的 `Move` 引用触发重排。实验应用在重排后另取一份进程内临时树，脚本通过 `mobileuse locate` 读取第二次采集的标记，再在临时树中按标记和角色查找唯一按钮。先用现有 `mobileuse tap @ref` 作对照，再用 `mobileuse tap x,y --app …` 点击新位置，核对应用记录的回调。两次点击都走 Indigo，列表行的回调只记录结果。
 
 | 系统 | 重排前第一行的引用 | 冻结坐标与回调 | 按标记重读的坐标与回调 |
 |---|---|---|---|
@@ -91,7 +91,7 @@ MobileUse `d6abfcb`，Flutter 3.47.6（`5fc346839b5`），Dart 3.13.5。临时�
 以下为仅替换手势定位来源的方案。后续讨论扩大到实时搜索、实时子树和会话引用，放弃了下述继续从快照搜索和在控件销毁后查询来源的做法。
 
 1. **让引用的含义保持一致。** `tree @ref` 与已有快照上的 `find` 查阅这次记录。`locate` 每次已通过 SDK 查询，保留原调用位置或按原对象取证，来源只描述证据。按当时的方案，SwiftUI 切换分支后仍可查原行，Flutter 引擎重建后仍可查先前的 Widget。`eval @ref` 需要原实例。
-2. **所有引用手势共用一个定位入口。** 每个手势在按下前集中请求涉及的目标，拖动同时解析两端。SDK 复核身份并返回当前几何，`mused` 继续[统一选点](../architecture/ui-input.md)和发送。显式坐标保持原样。实时查询无法确认原控件时建议停止发送并说明原因，禁止按旧坐标、文字或相似节点自动重试。原快照与其他目标仍可使用。
+2. **所有引用手势共用一个定位入口。** 每个手势在按下前集中请求涉及的目标，拖动同时解析两端。SDK 复核身份并返回当前几何，`mobileuse-daemon` 继续[统一选点](../architecture/ui-input.md)和发送。显式坐标保持原样。实时查询无法确认原控件时建议停止发送并说明原因，禁止按旧坐标、文字或相似节点自动重试。原快照与其他目标仍可使用。
 3. **先验证可操作范围。** 以现有可点击节点为基线，优先检查无标记 SwiftUI、嵌套手势、懒加载与 Flutter 混排。比较实际命中、误点、原本可点而被拒绝的数量、每次操作耗时及减少的完整采集次数。查询完成到按下仍有时间差。当前实验支持跟踪部分控件的生命周期，涉及特定业务数据时仍需单独核对绑定。
 
 若默认接入下仍有节点无法找回，需要在增加 Debug 构建标记、缩小可操作范围与保留现行行为之间做取舍。验证完成前建议维持 [ADR 0013](../adr/0013-snapshot-target-resolution.md) 的现行行为。
@@ -117,7 +117,7 @@ MobileUse `d6abfcb`，Flutter 3.47.6（`5fc346839b5`），Dart 3.13.5。临时�
 | 511，`layoutComputer.box` | 仅根记录有 `engine` | 24 / 24 |
 
 - 默认组按绘制对象找回移动 100 pt 的按钮及按数据 ID 重排的 [`ForEach`](https://developer.apple.com/documentation/swiftui/foreach) 行。改标题后绘制对象变化，本例仍可按环境对象找到按钮。改前景色时两类对象都变化。[原生挂载](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIMounts.swift)的 `UITextField` 移动后复用，换 `.id` 后更换。VoiceOver 关闭时遍历全部 UIKit 视图的[无障碍容器](https://developer.apple.com/documentation/uikit/uiaccessibilitycontainer)及可用的 `automationElements`，两版均未返回独立按钮对象。
-- 对照组分别按绘制项编号和布局对象识别。两组均拒绝同位置同名分支替换、`.id` 改变又恢复、删除一帧后以同一数据 ID 重插的旧目标。4 次运行共 80 帧、78 次 Indigo 点击，其中 30 次由旧目标匹配当前节点后按新坐标点击，回调全部符合预期，其余为独立对照。使用 `muse tap x,y` 核验回调，未修改引用命令。
+- 对照组分别按绘制项编号和布局对象识别。两组均拒绝同位置同名分支替换、`.id` 改变又恢复、删除一帧后以同一数据 ID 重插的旧目标。4 次运行共 80 帧、78 次 Indigo 点击，其中 30 次由旧目标匹配当前节点后按新坐标点击，回调全部符合预期，其余为独立对照。使用 `mobileuse tap x,y` 核验回调，未修改引用命令。
 - **绘制与控件生命周期有差异。** 仅改变按钮内部文字的 `.id`，外层按钮仍在，两版 511 组的候选集合均改变。连续两个 `.onTapGesture` 和点击加 [`.simultaneousGesture`](https://developer.apple.com/documentation/swiftui/view/simultaneousgesture%28_%3Aincluding%3A%29) 各有两个动作节点共享同一组标识。后者点击一次触发两个回调。首屏全部 SwiftUI 记录按类型简名和五种可用字段的集合一并比较，511 组单帧具有非空且唯一组合的仅 252/293、280/453。该数只衡量单帧区分能力。
 
 ### 源码调用行与实例身份
@@ -177,7 +177,7 @@ SDK 计时从请求解码到写完响应。CLI 的计时已包含两次 SDK 请�
 
 保留 [ADR 0017](../adr/0017-session-node-references.md#引用与身份) 的身份规则，不因异常注入新增运行时全树校验。同一 SDK 会话内，可确认的同一实例跨采集复用编号。单份完整快照中，节点和页面的 `id` 共用编号空间，每个编号只定义一次。`rootId`、遮挡者等可以多次引用同一编号。
 
-**异常注入**　在 RPC 回包中人为给两个节点指定相同的 `localId`。全局 `tree` 或首次操作后的 `full` 写出后，后续正常采集在[比较旧基线](../../packages/mused/src/snapshot/changes.ts)时持续返回 `ui.kind=unavailable`、`ui.code=AMBIGUOUS`，直至有效的全局 `tree` 替换基线。实验绕过了 SDK 的对象识别和编号分配。
+**异常注入**　在 RPC 回包中人为给两个节点指定相同的 `localId`。全局 `tree` 或首次操作后的 `full` 写出后，后续正常采集在[比较旧基线](../../packages/mobileuse-daemon/src/snapshot/changes.ts)时持续返回 `ui.kind=unavailable`、`ui.code=AMBIGUOUS`，直至有效的全局 `tree` 替换基线。实验绕过了 SDK 的对象识别和编号分配。
 
 **设备验证**　2026-12-20 在 `d280c1d` 上使用未修改的 Demo。Android API 37 覆盖 46 个目录场景，iOS 16.0 覆盖 21 个原生场景和 6 个 Flutter 场景（使用本地已有的 Flutter 构建）。另测 Android 适配器和计数器各一次，共 73 个场景、75 组操作。
 

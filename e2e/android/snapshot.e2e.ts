@@ -10,8 +10,8 @@ import {
   flatten,
   fullSnapshot,
   launch,
-  muse,
-  museJson,
+  mobileuse,
+  mobileuseJson,
   requireNode,
   setupDemo,
   sleep,
@@ -30,12 +30,12 @@ const refRange = (yaml: string) => {
 };
 it("keeps the original find reference across background rejection and resume", async () => {
   const { pid } = demoApp();
-  const first = museJson("find", "--id", "input_user").body.data;
+  const first = mobileuseJson("find", "--id", "input_user").body.data;
   const ref = first.matches[0].ref;
   const initial = parseYaml(tree(ref));
   expect(initial.snapshotPath).not.toBe(first.snapshotPath);
   const file = readFileSync(first.snapshotPath, "utf8");
-  expect(museJson("key", "HOME", "--app", APP_ID).body.data).toMatchObject({
+  expect(mobileuseJson("key", "HOME", "--app", APP_ID).body.data).toMatchObject({
     deviceId: device,
     via: "adb",
     delivery: "sent",
@@ -46,17 +46,19 @@ it("keeps the original find reference across background rejection and resume", a
     await expect
       .poll(() => adb(device, "shell", "dumpsys", "window").match(/mCurrentFocus=.*/)?.[0])
       .not.toContain(APP_ID);
-    expect(museJson("find", "--id", "input_user").body.error?.code).toBe("APP_NOT_FOREGROUND");
-    expect(museJson("tap", ref).body.error).toMatchObject({
+    expect(mobileuseJson("find", "--id", "input_user").body.error?.code).toBe("APP_NOT_FOREGROUND");
+    expect(mobileuseJson("tap", ref).body.error).toMatchObject({
       code: "APP_NOT_FOREGROUND",
       data: { delivery: "not_sent" },
     });
-    expect(museJson("key", "ENTER", "--app", APP_ID).body.error).toMatchObject({
+    expect(mobileuseJson("key", "ENTER", "--app", APP_ID).body.error).toMatchObject({
       code: "APP_NOT_FOREGROUND",
       data: { delivery: "not_sent" },
     });
-    expect(museJson("tree", ref, "--format", "json").body.error?.code).toBe("APP_NOT_FOREGROUND");
-    expect(museJson("tree", "--format", "json").body.error?.code).toBe("APP_NOT_FOREGROUND");
+    expect(mobileuseJson("tree", ref, "--format", "json").body.error?.code).toBe(
+      "APP_NOT_FOREGROUND",
+    );
+    expect(mobileuseJson("tree", "--format", "json").body.error?.code).toBe("APP_NOT_FOREGROUND");
     expect(readFileSync(first.snapshotPath, "utf8")).toBe(file);
     adb(
       device,
@@ -69,7 +71,7 @@ it("keeps the original find reference across background rejection and resume", a
       `${APP_ID}/.MainActivity`,
     );
     await expect.poll(demoApp, { timeout: 10_000 }).toMatchObject({ pid, foreground: true });
-    const resumed = museJson("find", "--id", "input_user").body.data;
+    const resumed = mobileuseJson("find", "--id", "input_user").body.data;
     expect(resumed.matches).toEqual(first.matches);
     expect(resumed.snapshotId).not.toBe(initial.snapshotId);
     expect(fullSnapshot().snapshotId).not.toBe(resumed.snapshotId);
@@ -80,7 +82,7 @@ it("keeps the original find reference across background rejection and resume", a
 });
 
 it("defaults to compact text and resolves the same page as text, YAML and JSON", () => {
-  const current = muse("tree");
+  const current = mobileuse("tree");
   expect(current.code, current.stdout).toBe(0);
   expect(current.stdout).toMatch(/\ntree:\nDecorView @\d+/);
   expect(current.stdout).not.toContain(" folded");
@@ -88,13 +90,13 @@ it("defaults to compact text and resolves the same page as text, YAML and JSON",
   if (!match?.[1]) throw new Error(current.stdout);
   const page = match[1];
   const yaml = parseYaml(tree(page));
-  const text = muse("tree", page);
-  const explicit = muse("tree", page, "--format", "text");
+  const text = mobileuse("tree", page);
+  const explicit = mobileuse("tree", page, "--format", "text");
   expect(text.code, text.stdout).toBe(0);
   expect(explicit.code, explicit.stdout).toBe(0);
   expect(text.stdout.split("\ntree:\n")[1]).toBe(explicit.stdout.split("\ntree:\n")[1]);
   expect(text.stdout).toContain(`DecorView @${match[2]}`);
-  const json = museJson("tree", page, "--format", "json").body.data;
+  const json = mobileuseJson("tree", page, "--format", "json").body.data;
   expect(json.tree[0].id).toBe(Number(match[2]));
   const ids = [yaml.snapshotId, json.snapshotId];
   for (const view of [current, text, explicit]) {
@@ -126,9 +128,9 @@ it("writes a fresh complete file for each depth, page and search view", () => {
   expect(full.snapshotId).toBe(view.snapshotId);
   expect(full.tree[0].children.length).toBeGreaterThan(0);
   const page = full.pages[0];
-  const sub = museJson("tree", `@${page.id}`, "--format", "json").body.data;
+  const sub = mobileuseJson("tree", `@${page.id}`, "--format", "json").body.data;
   expect(sub.tree[0].id).toBe(page.rootId);
-  const found = museJson("find", "--id", "input_user").body.data;
+  const found = mobileuseJson("find", "--id", "input_user").body.data;
   const views = [view, sub, found, parseYaml(tree())];
   expect(new Set(views.map((data) => data.snapshotPath)).size).toBe(views.length);
   expect(new Set(views.map((data) => data.snapshotId)).size).toBe(views.length);
@@ -143,7 +145,7 @@ it("writes a fresh complete file for each depth, page and search view", () => {
 });
 
 it("routes adapter, provider and accessibility nodes into the same snapshot", () => {
-  const data = museJson("tree", "--full", "--format", "json").body.data;
+  const data = mobileuseJson("tree", "--full", "--format", "json").body.data;
   const nodes = flatten(data.tree);
   expect(nodes.find((n) => n.text === "会员专属")).toMatchObject({
     origin: "view",
@@ -176,12 +178,12 @@ it("keeps the same page, control and virtual child numbers across full and parti
     );
     const ref = `@${control.id}`;
     expect(flatten(second.tree).find((node) => node.testId === id)?.id).toBe(control.id);
-    expect(museJson("find", "--id", id).body.data.matches[0].ref).toBe(ref);
-    const sub = museJson("tree", ref, "--full", "--format", "json").body.data;
+    expect(mobileuseJson("find", "--id", id).body.data.matches[0].ref).toBe(ref);
+    const sub = mobileuseJson("tree", ref, "--full", "--format", "json").body.data;
     expect(sub.tree[0]).toMatchObject({ id: control.id, testId: id });
   }
   const secondRange = refRange(tree());
-  const beyond = museJson("tree", `@${secondRange.max + 10_000}`);
+  const beyond = mobileuseJson("tree", `@${secondRange.max + 10_000}`);
   expect(beyond.code).toBe(3);
   expect(beyond.body.error?.code).toBe("NOT_FOUND");
 });
@@ -190,7 +192,7 @@ it("find: text / --id / --class, compressed and offscreen nodes included", () =>
   const yaml = tree();
   const backRef = /ImageButton @(\d+)/.exec(yaml)?.[1];
 
-  const byText = museJson("find", "返回").body;
+  const byText = mobileuseJson("find", "返回").body;
   expect(byText.ok).toBe(true);
   expect(byText.data.matches).toContainEqual(
     expect.objectContaining({
@@ -201,24 +203,24 @@ it("find: text / --id / --class, compressed and offscreen nodes included", () =>
     }),
   );
 
-  const byId = museJson("find", "--id", "input_user").body.data.matches;
+  const byId = mobileuseJson("find", "--id", "input_user").body.data.matches;
   expect(byId).toHaveLength(1);
   expect(byId[0]).toMatchObject({ className: "EditText", text: "alice", hint: "用户名" });
 
-  const offscreen = museJson("find", "列表项 #20", "--exact").body.data.matches;
+  const offscreen = mobileuseJson("find", "列表项 #20", "--exact").body.data.matches;
   expect(offscreen).toHaveLength(1);
   expect(offscreen[0].visibility).toMatch(/^offscreen/);
 
-  const frames = museJson("find", "--class", "FrameLayout").body.data.matches;
+  const frames = mobileuseJson("find", "--class", "FrameLayout").body.data.matches;
   expect(frames.length).toBeGreaterThanOrEqual(6);
 
-  expect(museJson("find").code).toBe(2);
+  expect(mobileuseJson("find").code).toBe(2);
 });
 
 it("App restart: old refs are STALE_REF and numbering keeps increasing", async () => {
   const before = refRange(tree());
   await launch();
-  const stale = museJson("tree", `@${before.min}`);
+  const stale = mobileuseJson("tree", `@${before.min}`);
   expect(stale.code).toBe(3);
   expect(stale.body.error?.code).toBe("STALE_REF");
   const after = refRange(tree());
@@ -236,7 +238,7 @@ it("reports loss of window focus without hiding the application tree", async () 
 
 it("applies ancestor transforms, ignores focus-only overlays and scopes virtual IDs", async () => {
   await launch(["--ez", "geometry", "true"]);
-  const nodes = flatten(museJson("tree", "--full", "--format", "json").body.data.tree);
+  const nodes = flatten(mobileuseJson("tree", "--full", "--format", "json").body.data.tree);
   const target = nodes.find((n) => n.text === "覆盖目标");
   expect(target?.bounds).toMatchObject({ width: 120, height: 90 });
   const blocker = target?.visibility;
@@ -285,7 +287,7 @@ it.each([false, true])(
       expect(native?.visibility).toBeUndefined();
     }
     const mount = requireNode(byTag("interop")?.children?.[0], "embedded View");
-    const embedded = museJson("tap", `@${mount.id}`);
+    const embedded = mobileuseJson("tap", `@${mount.id}`);
     expect(embedded.body, JSON.stringify(embedded.body.error)).toMatchObject({
       ok: true,
       data: {
@@ -310,7 +312,7 @@ it.each([false, true])(
       expect(nodes.filter((n) => n.text === text)).toHaveLength(1);
       expect(byTag(`overlap${index}`)?.children?.[0]).toMatchObject({ origin: "view", text });
     }
-    const find = museJson("find", "--id", "submit").body.data;
+    const find = mobileuseJson("find", "--id", "submit").body.data;
     expect(find.snapshotId).not.toBe(embedded.body.data.ui.snapshotId);
     expect(find.matches[0].ref).toBe(`@${button?.id}`);
     const sub = tree(find.matches[0].ref, "--full");
@@ -333,12 +335,12 @@ it("ScrollView omits offscreen rows in compact output and marks captured rows in
   expect(compact).not.toContain("原生列表项 30");
   expect(compact).toMatch(/\+\d+ below/);
 
-  const full = museJson("tree", "--full", "--format", "json").body.data;
+  const full = mobileuseJson("tree", "--full", "--format", "json").body.data;
   const row = flatten(full.tree).find((node) => node.text === "原生列表项 30");
   expect(row?.visibility).toEqual({ kind: "offscreen", direction: "below" });
 
   await launch(["--es", "scene", "scroll/lazy"], ".debug.CaseScenarioActivity");
-  const lazy = museJson("tree", "--full", "--format", "json").body.data;
+  const lazy = mobileuseJson("tree", "--full", "--format", "json").body.data;
   expect(flatten(lazy.tree).some((node) => node.testId === "scroll-lazy-item-50")).toBe(false);
 });
 
@@ -396,10 +398,11 @@ it("native capabilities retain deep virtual descendants and terminate back edges
   const leaf = named("末级目录");
   expect(leaf.actions).toEqual(["click"]);
   expect(yaml).toContain(`@${leaf.id} [click`);
-  const found = museJson("find", "末级目录", "--exact").body.data;
+  const found = mobileuseJson("find", "末级目录", "--exact").body.data;
   expect(found.snapshotId).not.toBe(snapshotId);
   expect(found.matches.map((m: { ref: string }) => m.ref)).toEqual([`@${leaf.id}`]);
-  const expanded = museJson("tree", `@${branch[0]?.id}`, "--full", "--format", "json").body.data;
+  const expanded = mobileuseJson("tree", `@${branch[0]?.id}`, "--full", "--format", "json").body
+    .data;
   expect(expanded.snapshotId).not.toBe(found.snapshotId);
   expect(flatten(expanded.tree).at(-1)?.id).toBe(leaf.id);
 });
@@ -446,7 +449,7 @@ it("native capabilities keep transparent listeners and disabled controls as touc
 
 it("prints unchecked after toggling a Compose checkbox", async () => {
   await launch(["--es", "scene", "state/controls"], ".debug.CaseScenarioActivity");
-  const initial = museJson("tree", "--full", "--format", "json").body.data;
+  const initial = mobileuseJson("tree", "--full", "--format", "json").body.data;
   const checkbox = requireNode(
     flatten(initial.tree).find((node) => node.testId === "state-controls-checked"),
     "state-controls-checked",
@@ -455,7 +458,7 @@ it("prints unchecked after toggling a Compose checkbox", async () => {
   tapNode(checkbox);
   await sleep(250);
 
-  const unchecked = museJson("tree", "--full", "--format", "json").body.data;
+  const unchecked = mobileuseJson("tree", "--full", "--format", "json").body.data;
   const uncheckedNode = requireNode(
     flatten(unchecked.tree).find((node) => node.testId === "state-controls-checked"),
     "state-controls-checked",
@@ -465,7 +468,7 @@ it("prints unchecked after toggling a Compose checkbox", async () => {
 
   tapNode(uncheckedNode);
   await sleep(250);
-  const checked = museJson("tree", "--full", "--format", "json").body.data;
+  const checked = mobileuseJson("tree", "--full", "--format", "json").body.data;
   expect(
     flatten(checked.tree).find((node) => node.testId === "state-controls-checked")?.state.checked,
   ).toBe(true);

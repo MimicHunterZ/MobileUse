@@ -3,7 +3,7 @@ import { test } from "vitest";
 import { one, ref, run, saved, walk } from "./fixture.ts";
 
 test("page roots, window order and presentation", () =>
-  run("Pages", [], async ({ tree, advance, expand, muse, target }) => {
+  run("Pages", [], async ({ tree, advance, expand, mobileuse, target }) => {
     function snapshot() {
       const view = tree(),
         full = saved(view),
@@ -58,15 +58,15 @@ test("page roots, window order and presentation", () =>
     await advance(500);
     const old = other.page("OtherPage");
     const error = (code: number, ...args: string[]) =>
-      muse.error(code, "tree", ...args, "--format", "json", ...target).code;
+      mobileuse.error(code, "tree", ...args, "--format", "json", ...target).code;
     assert.equal(error(8), "APP_NOT_FOREGROUND");
     assert.equal(error(8, ref(old)), "APP_NOT_FOREGROUND");
     await advance(500);
     const restored = snapshot().page("OtherPage");
     assert.equal(restored.testId, "other");
     assert.equal(ref(restored), ref(old));
-    const { MUSE_IOS_MULTISCENE } = process.env;
-    if (MUSE_IOS_MULTISCENE === "1") {
+    const { MOBILEUSE_IOS_MULTISCENE } = process.env;
+    if (MOBILEUSE_IOS_MULTISCENE === "1") {
       await advance(2500);
       assert.equal(error(2), "AMBIGUOUS");
     }

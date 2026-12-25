@@ -5,7 +5,7 @@ import { existsSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createMuse, type Muse } from "../shared/cli.ts";
+import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { runEnv } from "../shared/run.ts";
 import { pair } from "./dual.ts";
 import {
@@ -42,14 +42,14 @@ async function transport(helper: string, device: string, portrait: Json) {
 function receipt(device: string, x: number, y: number) {
   return { deviceId: device, via: "indigo", delivery: "sent", point: { x, y } };
 }
-function reject(muse: Muse, status: number, code: string, ...args: string[]) {
-  const error = muse.error(status, ...args);
+function reject(mobileuse: MobileUse, status: number, code: string, ...args: string[]) {
+  const error = mobileuse.error(status, ...args);
   assert.equal(error.code, code);
   assert.equal(error.data.delivery, "not_sent");
 }
 async function references(
   device: string,
-  { bundle, pid, muse, query, target, tree, expand }: Session,
+  { bundle, pid, mobileuse, query, target, tree, expand }: Session,
   legacy: boolean,
 ) {
   const path = dataFile(device, bundle, `keyboard-${pid}`);
@@ -95,7 +95,7 @@ async function references(
   async function editor() {
     click("editor", 250, 125);
     await keyboard("shown");
-    reject(muse, 3, "NOT_HITTABLE", "tap", reference("behindKeyboard"), ...target);
+    reject(mobileuse, 3, "NOT_HITTABLE", "tap", reference("behindKeyboard"), ...target);
     click("dismiss", 35, 285);
     await keyboard("hidden");
     click("behindKeyboard", 100, 765);
@@ -109,13 +109,16 @@ async function references(
   assert.equal(item("under").visibility.byId, item("transparent").id);
   assert("hitPath" in item("rotated"));
   assert.equal(item("virtual").origin, "a11y");
-  reject(muse, 6, "UNSUPPORTED", "tap", reference("missing"), ...target);
+  reject(mobileuse, 6, "UNSUPPORTED", "tap", reference("missing"), ...target);
   gesture("tap", "570,570");
   click("item-A", 100, 190);
-  const helper = helperPid(muse, device);
+  const helper = helperPid(mobileuse, device);
   process.kill(helper, "SIGSTOP");
   try {
-    assert.equal(muse.error(7, "tap", original, "--timeout", "300ms", ...target).code, "TIMEOUT");
+    assert.equal(
+      mobileuse.error(7, "tap", original, "--timeout", "300ms", ...target).code,
+      "TIMEOUT",
+    );
   } finally {
     try {
       process.kill(helper, "SIGCONT");
@@ -183,26 +186,30 @@ async function references(
   view = snapshot(expected);
   return reference("item-A");
 }
-async function prepare(muse: Muse, device: string, lock: string) {
+async function prepare(mobileuse: MobileUse, device: string, lock: string) {
   for (const host of ["LegacyGeometry", "Geometry"]) {
     const { bundle } = install(device, host);
     const pid = launch(device, bundle, ["-referenceTaps", "YES"]);
     let stale: string | undefined;
     try {
-      await waitApp(muse, device, bundle, pid);
-      stale = await references(device, session(muse, pid, bundle, lock), host === "LegacyGeometry");
+      await waitApp(mobileuse, device, bundle, pid);
+      stale = await references(
+        device,
+        session(mobileuse, pid, bundle, lock),
+        host === "LegacyGeometry",
+      );
     } finally {
       sim("terminate", device, bundle);
     }
-    await waitApp(muse, device, bundle, null);
+    await waitApp(mobileuse, device, bundle, null);
     if (!stale) continue;
     const start = () =>
-      waitApp(muse, device, bundle, launch(device, bundle, ["-recordTaps", "YES"]));
+      waitApp(mobileuse, device, bundle, launch(device, bundle, ["-recordTaps", "YES"]));
     const entry = await start(),
       target = ["--lock", lock, "--app", bundle];
-    assert.equal(muse.error(3, "tap", stale, ...target).code, "STALE_REF");
+    assert.equal(mobileuse.error(3, "tap", stale, ...target).code, "STALE_REF");
     function check(rotation: number | null, count: number) {
-      const view = muse("tree", "--format", "json", "--full", ...target),
+      const view = mobileuse("tree", "--format", "json", "--full", ...target),
         screen = view.screen;
       assert(screen.scale === 3 && [0, 90].includes(screen.rotation) && screen.windowOrigin.x > 0);
       if (rotation !== null) assert.equal(screen.rotation, rotation);
@@ -213,7 +220,7 @@ async function prepare(muse: Muse, device: string, lock: string) {
       return view;
     }
     function tap(...args: string[]) {
-      const { ui, ...result } = muse("tap", "300,570", "--timeout", "30s", ...args);
+      const { ui, ...result } = mobileuse("tap", "300,570", "--timeout", "30s", ...args);
       assert.deepEqual(result, receipt(device, 300, 570));
       if (args.includes("--app")) assert.equal(ui.kind, "diff");
       else assert.equal(ui, undefined);
@@ -223,13 +230,19 @@ async function prepare(muse: Muse, device: string, lock: string) {
   assert.fail("Missing stale reference");
 }
 type Host = Awaited<ReturnType<typeof prepare>>;
-async function rotate(muse: Muse, helperPath: string, host: Host, other?: Host, first = true) {
+async function rotate(
+  mobileuse: MobileUse,
+  helperPath: string,
+  host: Host,
+  other?: Host,
+  first = true,
+) {
   const { device, entry, target, tap, check, bundle } = host;
   const child = spawn("xcrun", [
     "simctl",
     "spawn",
     device,
-    join(dirname(helperPath), "muse-orientation"),
+    join(dirname(helperPath), "mobileuse-orientation"),
   ]);
   async function orientation(expected: string) {
     child.stdin.write("?");
@@ -239,16 +252,16 @@ async function rotate(muse: Muse, helperPath: string, host: Host, other?: Host, 
   try {
     await orientation("1");
     tap(...target.slice(0, 2));
-    const helper = helperPid(muse, device);
+    const helper = helperPid(mobileuse, device);
     other?.check(first ? 0 : 90, first ? 0 : 6);
     const view = check(0, 1);
     tap(...target);
-    const expanded = muse("tree", ref(view.tree[0]), "--format", "json", "--full", ...target);
+    const expanded = mobileuse("tree", ref(view.tree[0]), "--format", "json", "--full", ...target);
     assert.notEqual(expanded.snapshotId, view.snapshotId);
     assert.equal(expanded.tree[0].id, view.tree[0].id);
-    reject(muse, 2, "INVALID_ARGS", "tap", `${view.screen.width},0`, ...target);
+    reject(mobileuse, 2, "INVALID_ARGS", "tap", `${view.screen.width},0`, ...target);
     reject(
-      muse,
+      mobileuse,
       3,
       "NOT_FOUND",
       "tap",
@@ -257,13 +270,20 @@ async function rotate(muse: Muse, helperPath: string, host: Host, other?: Host, 
       "--app",
       `${bundle}:${entry.pid + 1}`,
     );
-    reject(muse, 3, "STALE_REF", "tap", "@1", ...target);
+    reject(mobileuse, 3, "STALE_REF", "tap", "@1", ...target);
     const portrait = check(0, 2);
     for (let i = 0; i < 2; i++) {
       process.kill(entry.pid, "SIGUSR1");
       await sleep(1000);
     }
-    const rotated = muse("tree", ref(portrait.tree[0]), "--format", "json", "--full", ...target);
+    const rotated = mobileuse(
+      "tree",
+      ref(portrait.tree[0]),
+      "--format",
+      "json",
+      "--full",
+      ...target,
+    );
     assert.equal(rotated.screen.rotation, 90);
     assert.equal(rotated.tree[0].id, portrait.tree[0].id);
     check(90, 2);
@@ -272,18 +292,18 @@ async function rotate(muse: Muse, helperPath: string, host: Host, other?: Host, 
     assert.equal((await once(child, "close"))[0], 0);
     tap(...target);
     check(90, 3);
-    assert.equal(helperPid(muse, device), helper);
+    assert.equal(helperPid(mobileuse, device), helper);
     process.kill(helper, "SIGKILL");
     tap(...target);
-    assert.notEqual(helperPid(muse, device), helper);
+    assert.notEqual(helperPid(mobileuse, device), helper);
     check(90, 4);
     await transport(helperPath, device, view.screen);
     check(90, 5);
-    const diagonal = muse("swipe", "450,420", "300,570", ...target);
+    const diagonal = mobileuse("swipe", "450,420", "300,570", ...target);
     assert.deepEqual(diagonal.point, { x: 450, y: 420 });
     assert.deepEqual(diagonal.end, { x: 300, y: 570 });
     check(90, 6);
-    assert.deepEqual(await waitApp(muse, device, bundle, entry.pid), entry);
+    assert.deepEqual(await waitApp(mobileuse, device, bundle, entry.pid), entry);
   } finally {
     child.stdin.end();
   }
@@ -303,32 +323,33 @@ async function reboot(device: string) {
   }
 }
 export async function tap(command: string[], helper: string) {
-  const muse = createMuse({ command }),
+  const mobileuse = createMobileUse({ command }),
     active = new Map<string, string>();
   try {
-    for (const name of ["node", "xcrun"]) symlinkSync(output("which", name), join(muse.home, name));
-    muse.env.PATH = muse.home;
+    for (const name of ["node", "xcrun"])
+      symlinkSync(output("which", name), join(mobileuse.home, name));
+    mobileuse.env.PATH = mobileuse.home;
     async function host(device: string) {
-      const lock = muse("lock", "-d", device).lockId;
+      const lock = mobileuse("lock", "-d", device).lockId;
       active.set(device, lock);
-      return prepare(muse, device, lock);
+      return prepare(mobileuse, device, lock);
     }
-    const devices = runEnv.MUSE_E2E_SECOND_DEVICE ? pair() : [primaryDevice];
+    const devices = runEnv.MOBILEUSE_E2E_SECOND_DEVICE ? pair() : [primaryDevice];
     const hosts: Host[] = [];
     for (const id of devices) hosts.push(await host(id));
     const [first, second] = hosts;
     assert(first);
     if (second) {
-      await rotate(muse, helper, first, second, true);
-      await rotate(muse, helper, second, first, false);
+      await rotate(mobileuse, helper, first, second, true);
+      await rotate(mobileuse, helper, second, first, false);
     } else {
-      await rotate(muse, helper, first);
+      await rotate(mobileuse, helper, first);
     }
     for (const { device, target, start, check, tap } of hosts) {
       sim("shutdown", device);
       try {
-        assert(!muse("devices").devices.some((d: Json) => d.id === device));
-        reject(muse, 8, "DISCONNECTED", "tap", "300,570", ...target.slice(0, 2));
+        assert(!mobileuse("devices").devices.some((d: Json) => d.id === device));
+        reject(mobileuse, 8, "DISCONNECTED", "tap", "300,570", ...target.slice(0, 2));
       } finally {
         await reboot(device);
       }
@@ -337,7 +358,7 @@ export async function tap(command: string[], helper: string) {
       tap(...target);
       check(rotation, 1);
       const before = performance.now();
-      const { ui, ...result } = muse("longpress", "300,570", "--duration", "800", ...target);
+      const { ui, ...result } = mobileuse("longpress", "300,570", "--duration", "800", ...target);
       assert.deepEqual(result, receipt(device, 300, 570));
       assert.equal(ui.kind, "diff");
       assert(performance.now() - before >= 800);
@@ -352,10 +373,10 @@ export async function tap(command: string[], helper: string) {
           device,
           "io.github.mimichunterz.mobileuse.geometry",
         ]);
-        muse("unlock", "--lock", lock);
+        mobileuse("unlock", "--lock", lock);
       }
     } finally {
-      muse.close();
+      mobileuse.close();
     }
   }
 }

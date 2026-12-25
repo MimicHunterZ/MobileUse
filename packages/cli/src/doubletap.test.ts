@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveMusePaths } from "@mimichunterz/mobileuse-mused/client";
+import { resolveMobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
 import { DaemonMethod, type JsonValue, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished } from "vitest";
@@ -11,7 +11,7 @@ import { runCli } from "./index.ts";
 
 async function request(args: string[], receipt: Record<string, JsonValue>) {
   const paths = {
-    ...resolveMusePaths(tmpdir()),
+    ...resolveMobileUsePaths(tmpdir()),
     socketPath: join(tmpdir(), `doubletap-${randomUUID().slice(0, 12)}.sock`),
   };
   const requests: unknown[] = [];

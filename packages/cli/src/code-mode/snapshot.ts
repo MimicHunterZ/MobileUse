@@ -1,4 +1,4 @@
-import { type FindCriteria, findNodes } from "@mimichunterz/mobileuse-mused";
+import { type FindCriteria, findNodes } from "@mimichunterz/mobileuse-daemon";
 import { type ScriptOptions, scriptArgs, scriptOptions } from "../argv.ts";
 import { parseFind } from "../commands/find.ts";
 import type { Execution } from "./execution.ts";

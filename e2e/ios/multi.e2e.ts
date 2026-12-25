@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "vitest";
-import { CLI, createMuse, ROOT } from "../shared/cli.ts";
+import { CLI, createMobileUse, ROOT } from "../shared/cli.ts";
 import { closeApps, concurrent, pair } from "./dual.ts";
 import { checkedDiff, node, ref, session } from "./fixture.ts";
 import { install, launch, sim, waitApp } from "./host.ts";
 import { tap } from "./tap.ts";
 
 test("key isolation and focus", async () => {
-  const muse = createMuse(),
+  const mobileuse = createMobileUse(),
     devices = pair();
   const active = new Map<string, string>();
   function reject(status: number, code: string, ...args: string[]) {
-    const error = muse.error(status, "key", ...args);
+    const error = mobileuse.error(status, "key", ...args);
     assert.equal(error.code, code);
     assert.equal(error.data.delivery, "not_sent");
   }
@@ -20,14 +20,14 @@ test("key isolation and focus", async () => {
     const { bundle } = install(device, "Lifecycle"),
       pid = launch(device, bundle, []);
     active.set(device, bundle);
-    await waitApp(muse, device, bundle, pid);
+    await waitApp(mobileuse, device, bundle, pid);
     process.kill(pid, "SIGUSR1");
     reject(4, "LOCK_REQUIRED", "DELETE", "-d", device);
-    const expired = muse("lock", "-d", device, "--ttl", "50ms").lockId;
+    const expired = mobileuse("lock", "-d", device, "--ttl", "50ms").lockId;
     await sleep(80);
     reject(4, "LOCK_REQUIRED", "DELETE", "--lock", expired);
-    const lock = muse("lock", "-d", device).lockId;
-    const s = session(muse, pid, `${bundle}:${pid}`, lock);
+    const lock = mobileuse("lock", "-d", device).lockId;
+    const s = session(mobileuse, pid, `${bundle}:${pid}`, lock);
     reject(3, "NOT_FOUND", "DELETE", "--lock", lock, "--app", `${bundle}:0`);
     reject(6, "UNSUPPORTED", "BACK", ...s.target);
     let view = s.tree();
@@ -36,7 +36,7 @@ test("key isolation and focus", async () => {
     assert.equal(node(view, "marker").text, "Item");
     async function key(name: string) {
       const result = await concurrent(
-        muse,
+        mobileuse,
         "key",
         name,
         ...(name === "DELETE" ? ["--lock", lock] : s.target),
@@ -62,18 +62,18 @@ test("key isolation and focus", async () => {
     }
     async function home(other?: () => void) {
       await key("HOME");
-      await waitApp(muse, device, bundle, pid, false);
+      await waitApp(mobileuse, device, bundle, pid, false);
       assert.equal(
-        muse.error(8, "tree", ref(field), "--format", "json", ...s.target).code,
+        mobileuse.error(8, "tree", ref(field), "--format", "json", ...s.target).code,
         "APP_NOT_FOREGROUND",
       );
       reject(8, "APP_NOT_FOREGROUND", "DELETE", ...s.target);
       other?.();
       sim("launch", device, bundle);
-      await waitApp(muse, device, bundle, pid);
+      await waitApp(mobileuse, device, bundle, pid);
       assert.equal(currentField().text, "Edite");
       assert.equal(node(s.tree(), "field").text, "Edite");
-      muse("unlock", "--lock", lock);
+      mobileuse("unlock", "--lock", lock);
     }
     return {
       key,
@@ -103,11 +103,11 @@ test("key isolation and focus", async () => {
     await first.home(() => assert.equal(second.currentField().text, "Edite"));
     await second.home();
   } finally {
-    closeApps(muse, active);
+    closeApps(mobileuse, active);
   }
 }, 600000);
 test(
   "reference taps, rotation and reconnect",
-  () => tap([process.execPath, CLI], `${ROOT}/packages/mused/dist/muse-indigo`),
+  () => tap([process.execPath, CLI], `${ROOT}/packages/mobileuse-daemon/dist/mobileuse-indigo`),
   600000,
 );

@@ -6,7 +6,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import type { RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import { afterAll, expect, it } from "vitest";
-import { parseMuseJson } from "../shared/cli.ts";
+import { parseMobileUseJson } from "../shared/cli.ts";
 import { shell } from "./build.ts";
 import {
   app,
@@ -15,7 +15,7 @@ import {
   flatten,
   ios,
   launch,
-  muse,
+  mobileuse,
   oneNode,
   open,
   read,
@@ -24,7 +24,7 @@ import {
 import { withSdk } from "./rpc.ts";
 import { captureFlutterTree } from "./wait.ts";
 
-afterAll(() => muse?.close());
+afterAll(() => mobileuse?.close());
 
 it("uses references from find before a global tree and preserves the last displayed baseline", async () => {
   const scene = catalog.find((entry) => entry.id === "doubletap");
@@ -32,26 +32,26 @@ it("uses references from find before a global tree and preserves the last displa
   await launch(scene);
   const args = ["find", "--id", "double", "--exact", ...target];
   const result = await captureFlutterTree((timeout) =>
-    muse.raw(...args, "--timeout", `${timeout}ms`),
+    mobileuse.raw(...args, "--timeout", `${timeout}ms`),
   );
-  const found = parseMuseJson(result, args).body.data;
+  const found = parseMobileUseJson(result, args).body.data;
   expect(found.matches).toHaveLength(1);
   const ref = found.matches[0].ref;
-  const subtree = muse("tree", ref, "--format", "json", ...target);
+  const subtree = mobileuse("tree", ref, "--format", "json", ...target);
   expect(subtree.snapshotId).not.toBe(found.snapshotId);
   expect(subtree.tree[0].id).toBe(Number(ref.slice(1)));
-  expect(muse("locate", ref, ...target).location.kind).toBe("flutter");
-  const initial = muse("doubletap", ref, ...target);
+  expect(mobileuse("locate", ref, ...target).location.kind).toBe("flutter");
+  const initial = mobileuse("doubletap", ref, ...target);
   expect(initial).toMatchObject({
     target: ref,
     delivery: "sent",
     ui: { kind: "full", text: expect.stringContaining(ref) },
   });
   expect(initial.ui.snapshotId).not.toBe(subtree.snapshotId);
-  const later = muse(...args);
+  const later = mobileuse(...args);
   expect(later.matches).toMatchObject([{ ref }]);
   expect(later.snapshotId).not.toBe(initial.ui.snapshotId);
-  const next = muse("doubletap", ref, ...target);
+  const next = mobileuse("doubletap", ref, ...target);
   checkDiff(next);
   expect(next.ui.baseSnapshotId).toBe(initial.ui.snapshotId);
   await expect.poll(read).toEqual(["double", "double"]);
@@ -79,7 +79,7 @@ it("isolates locate across SDK connections and distinguishes malformed parameter
   const scene = catalog.find((entry) => entry.id === "groups");
   if (!scene) throw new Error("Missing groups scene");
   const { pid } = await open(scene);
-  muse("daemon", "stop");
+  mobileuse("daemon", "stop");
   const previous = await withSdk(pid, capture);
   await withSdk(pid, async (rpc) => {
     await expect

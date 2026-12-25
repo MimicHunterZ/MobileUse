@@ -136,7 +136,7 @@ final class XmlMarks {
             def actualName = token.substring(1).takeWhile { !(it in [' ', '\r', '\n', '\t', '/', '>']) }
             if (actualName != el.tagName) return null
             if (DIRECTIVES.contains(el.tagName)) continue
-            String payload = "MUSE_XML_2|${origin}|${apkPath}|${packed}|${tags.line}"
+            String payload = "MOBILEUSE_XML_2|${origin}|${apkPath}|${packed}|${tags.line}"
             def crc = new CRC32()
             crc.update(payload.getBytes(StandardCharsets.UTF_8))
             String tag = "<tag android:id=\"@id/${ID}\" android:value=\"${payload}|${crc.value}\"/>"

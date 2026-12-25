@@ -65,10 +65,10 @@ marks=$(python3 "$work/locate/prepare.py" --root "$root" --output "$work/marks" 
 
 用工程里实际存在、需要定位的 Swift、Storyboard 或 XIB 文件替换示例参数。原文件不变，每次构建前重新生成并使用当次输出。
 
-**SwiftUI：** 对能 `import MobileUse` 的目标，仅在 Debug 模拟器配置中追加下面的编译参数，并在构建时传入 `MUSE_MARKS="$marks"`：
+**SwiftUI：** 对能 `import MobileUse` 的目标，仅在 Debug 模拟器配置中追加下面的编译参数，并在构建时传入 `MOBILEUSE_MARKS="$marks"`：
 
 ```xcconfig
-OTHER_SWIFT_FLAGS[config=Debug][sdk=iphonesimulator*] = $(inherited) -vfsoverlay "$(MUSE_MARKS)/overlay.json"
+OTHER_SWIFT_FLAGS[config=Debug][sdk=iphonesimulator*] = $(inherited) -vfsoverlay "$(MOBILEUSE_MARKS)/overlay.json"
 ```
 
 overlay 的 `roots[].name` 必须与实际 Swift 编译输入路径一致；若存在 `/tmp` 与 `/private/tmp` 等符号链接别名，调整生成的 overlay 路径而不改原始文件及 `external-contents`。工具只对受支持的 `body` / `@ViewBuilder` 内独立的大写构造表达式及修饰链提供标记，不保证变量引用和任意工厂函数具有独立位置。

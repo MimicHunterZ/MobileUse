@@ -1,6 +1,6 @@
 """在仓库外用 Xcode 按 VERSION 解析 Git 依赖。需要已构建的 CLI 和已启动的模拟器。
 
-MUSE_IOS_SIMULATOR=<UDID> python3 -B e2e/ios/swiftpm.py [--url <Git 远端>]
+MOBILEUSE_IOS_SIMULATOR=<UDID> python3 -B e2e/ios/swiftpm.py [--url <Git 远端>]
 
 App target 无条件链接 MobileUse，只有 Debug 模拟器应包含 SDK 代码。
 Xcode 仍会构建空模块。宿主如需调用 SDK API，须使用同样的编译条件。
@@ -16,7 +16,7 @@ import time
 import uuid
 from pathlib import Path
 
-from session import muse_cli, wait_app, walk
+from session import mobileuse_cli, wait_app, walk
 from startup import HERE, check_binary, output
 
 FIXTURE = HERE / "SwiftPM"
@@ -40,11 +40,11 @@ def probe(device, app, bundle, host):
                                       capture_output=True)
             assert listener.returncode == 1 and not listener.stderr, listener
             return
-        with muse_cli(verify_snapshots=False) as muse:
-            wait_app(muse, device, bundle, pid)
-            lock = muse("lock", "-d", device)["lockId"]
+        with mobileuse_cli(verify_snapshots=False) as mobileuse:
+            wait_app(mobileuse, device, bundle, pid)
+            lock = mobileuse("lock", "-d", device)["lockId"]
             try:
-                result = muse("tree", "--format", "json", "--lock", lock, "--app", bundle)
+                result = mobileuse("tree", "--format", "json", "--lock", lock, "--app", bundle)
                 nodes = walk(json.loads(Path(result["snapshotPath"]).read_text())["tree"])
                 ids = {(n.get("origin"), n.get("testId")) for n in nodes}
                 if host != "SwiftUI":
@@ -53,7 +53,7 @@ def probe(device, app, bundle, host):
                     assert ("swiftui", "declarative") in ids, ids
                 print(host, pid, ids, flush=True)
             finally:
-                muse("unlock", "--lock", lock)
+                mobileuse("unlock", "--lock", lock)
     finally:
         sim("uninstall", device, bundle)
 
@@ -128,5 +128,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="https://github.com/MimicHunterZ/MobileUse.git")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="muse-swiftpm-", dir="/tmp") as directory:
-        verify(Path(directory), args.url, os.environ["MUSE_IOS_SIMULATOR"])
+    with tempfile.TemporaryDirectory(prefix="mobileuse-swiftpm-", dir="/tmp") as directory:
+        verify(Path(directory), args.url, os.environ["MOBILEUSE_IOS_SIMULATOR"])

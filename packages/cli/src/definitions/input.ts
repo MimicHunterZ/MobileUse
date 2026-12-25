@@ -55,7 +55,7 @@ export function inputFormatOption(protocol: InputProtocol) {
 }
 
 export const inputConditions = [
-  "必须持有设备锁。按引用操作或通过 --app、MUSE_APP 限定应用时，需唯一匹配已连接的前台应用。Android 还会检查焦点窗口归属。",
+  "必须持有设备锁。按引用操作或通过 --app、MOBILEUSE_APP 限定应用时，需唯一匹配已连接的前台应用。Android 还会检查焦点窗口归属。",
   "仅用坐标且未限定应用时直接操作设备，无需 SDK 连接或快照。",
 ] as const;
 

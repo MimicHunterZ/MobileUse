@@ -3,10 +3,10 @@ import { closeSync, openSync, statSync, unlinkSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import {
-  ensureMuseHome,
-  type MusePaths,
-  resolveMusePaths,
-} from "@mimichunterz/mobileuse-mused/client";
+  ensureMobileUseHome,
+  type MobileUsePaths,
+  resolveMobileUsePaths,
+} from "@mimichunterz/mobileuse-daemon/client";
 import { DaemonMethod, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { bindDaemon, type CallDaemon } from "./call-daemon.ts";
@@ -78,7 +78,7 @@ async function waitForSocket(socketPath: string, assertOpen: () => void): Promis
   }
   throw new RpcProtocolError(
     "DISCONNECTED",
-    `Failed to connect to mused at ${socketPath}: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+    `Failed to connect to mobileuse-daemon at ${socketPath}: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
   );
 }
 
@@ -95,8 +95,8 @@ async function handshake(socket: Socket, assertOpen?: () => void): Promise<Daemo
   return { call, close: () => rpc.close() };
 }
 
-export async function connectExistingDaemon(paths?: MusePaths): Promise<DaemonClient | null> {
-  const resolved = paths ?? resolveMusePaths();
+export async function connectExistingDaemon(paths?: MobileUsePaths): Promise<DaemonClient | null> {
+  const resolved = paths ?? resolveMobileUsePaths();
   let socket: Socket;
   try {
     socket = await connectUnixSocket(resolved.socketPath);
@@ -107,17 +107,17 @@ export async function connectExistingDaemon(paths?: MusePaths): Promise<DaemonCl
 }
 
 export async function connectOrStartDaemon(
-  options: { paths?: MusePaths; daemonBinPath?: string },
+  options: { paths?: MobileUsePaths; daemonBinPath?: string },
   assertOpen: () => void,
 ): Promise<DaemonClient> {
-  const paths = options.paths ?? resolveMusePaths();
+  const paths = options.paths ?? resolveMobileUsePaths();
   let socket: Socket;
 
   try {
     socket = await connectUnixSocket(paths.socketPath);
   } catch {
     assertOpen();
-    ensureMuseHome(paths);
+    ensureMobileUseHome(paths);
     const lockFd = tryAcquireStartLock(paths.startLockPath);
     if (lockFd !== null) {
       try {
@@ -132,7 +132,7 @@ export async function connectOrStartDaemon(
             stdio: "ignore",
             env: {
               ...process.env,
-              MUSE_HOME: paths.homeDir,
+              MOBILEUSE_HOME: paths.homeDir,
             },
           });
           child.unref();

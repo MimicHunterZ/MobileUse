@@ -1,4 +1,4 @@
-"""MUSE_IOS_SIMULATOR=<UDID> python3 -B e2e/ios/cocoapods.py <Git URL> <full SHA> [--frameworks]"""
+"""MOBILEUSE_IOS_SIMULATOR=<UDID> python3 -B e2e/ios/cocoapods.py <Git URL> <full SHA> [--frameworks]"""
 
 import argparse
 import os
@@ -73,5 +73,5 @@ if __name__ == "__main__":
     parser.add_argument("commit")
     parser.add_argument("--frameworks", action="store_true")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="muse-pods-", dir="/tmp") as directory:
-        verify(Path(directory), args.url, args.commit, os.environ["MUSE_IOS_SIMULATOR"], args.frameworks)
+    with tempfile.TemporaryDirectory(prefix="mobileuse-pods-", dir="/tmp") as directory:
+        verify(Path(directory), args.url, args.commit, os.environ["MOBILEUSE_IOS_SIMULATOR"], args.frameworks)

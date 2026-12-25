@@ -7,8 +7,8 @@ export default defineConfig({
     index: "src/index.ts",
     bin: "src/bin.ts",
     worker: "src/code-mode/worker.ts",
-    "daemon-bin": "../mused/dist/daemon-bin.mjs",
-    "adb-watch": "../mused/dist/adb-watch.mjs",
+    "daemon-bin": "../mobileuse-daemon/dist/daemon-bin.mjs",
+    "adb-watch": "../mobileuse-daemon/dist/adb-watch.mjs",
   },
   format: ["esm"],
   deps: {
@@ -19,5 +19,8 @@ export default defineConfig({
   dts: true,
   clean: true,
   sourcemap: false,
-  copy: ["../mused/dist/muse-*", { from: "../../.agents/skills/mobileuse", to: "dist/skills" }],
+  copy: [
+    "../mobileuse-daemon/dist/mobileuse-*",
+    { from: "../../.agents/skills/mobileuse", to: "dist/skills" },
+  ],
 });

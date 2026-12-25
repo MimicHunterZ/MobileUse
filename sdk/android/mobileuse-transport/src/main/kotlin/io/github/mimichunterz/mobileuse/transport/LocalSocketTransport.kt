@@ -118,7 +118,7 @@ internal class LocalSocketTransport(
 
                 val rejection = readHandshake(input)
                 if (rejection != null) {
-                    Log.e(TAG, "Session rejected by mused: ${rejection.code.wireValue}")
+                    Log.e(TAG, "Session rejected by mobileuse-daemon: ${rejection.code.wireValue}")
                     return
                 }
                 var announcedForeground = hello.foreground
@@ -127,7 +127,7 @@ internal class LocalSocketTransport(
                     sendMessage(GeneratedWireCodec.asEvent(SessionForegroundParams(active)))
                     announcedForeground = active
                 }
-                Log.i(TAG, "Session established with mused")
+                Log.i(TAG, "Session established with mobileuse-daemon")
 
                 while (!closed.get() && running.get()) {
                     val payload = readFrame(input)
@@ -176,7 +176,7 @@ internal class LocalSocketTransport(
             }
         }
 
-        // Oversized responses are replaced by an INTERNAL error so mused never waits for a dropped frame.
+        // Oversized responses are replaced by an INTERNAL error so mobileuse-daemon never waits for a dropped frame.
         private fun sendResponseBytes(
             requestId: String,
             bytes: ByteArray,

@@ -2,14 +2,21 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import { afterAll, beforeAll, expect } from "vitest";
-import { createMuse, jsonInputArgs, type Muse, parseMuseJson, ROOT } from "../shared/cli.ts";
+import {
+  createMobileUse,
+  jsonInputArgs,
+  type MobileUse,
+  parseMobileUseJson,
+  ROOT,
+} from "../shared/cli.ts";
 import { oncePerRun } from "../shared/run.ts";
 import { adb, device, startActivity } from "./device.ts";
 
 export { adb, device, flatten, requireNode, sleep } from "./device.ts";
 
-const { MUSE_E2E_APK } = process.env;
-const APK = MUSE_E2E_APK ?? join(ROOT, "demos/android/build/outputs/apk/debug/demo-app-debug.apk");
+const { MOBILEUSE_E2E_APK } = process.env;
+const APK =
+  MOBILEUSE_E2E_APK ?? join(ROOT, "demos/android/build/outputs/apk/debug/demo-app-debug.apk");
 export const APP_ID = "io.github.mimichunterz.mobileuse.demo";
 export function tapNode(node: RawNode): void {
   const x = Math.round(node.bounds.x + node.bounds.width / 2);
@@ -20,17 +27,17 @@ export function tapNode(node: RawNode): void {
   });
 }
 
-let cli: Muse;
-export function muse(...args: string[]) {
+let cli: MobileUse;
+export function mobileuse(...args: string[]) {
   return cli.raw(...args);
 }
-export function museJson(...args: string[]) {
-  const res = muse(...jsonInputArgs(args));
-  if (!res.stdout) throw new Error(`muse ${args.join(" ")} exited ${res.code}: ${res.stderr}`);
-  return { code: res.code, ...parseMuseJson(res.stdout, args) };
+export function mobileuseJson(...args: string[]) {
+  const res = mobileuse(...jsonInputArgs(args));
+  if (!res.stdout) throw new Error(`mobileuse ${args.join(" ")} exited ${res.code}: ${res.stderr}`);
+  return { code: res.code, ...parseMobileUseJson(res.stdout, args) };
 }
 export function demoApp() {
-  return museJson("apps", "-d", device).body.data.apps.find(
+  return mobileuseJson("apps", "-d", device).body.data.apps.find(
     (app: { appId: string }) => app.appId === APP_ID,
   );
 }
@@ -57,7 +64,7 @@ export function openScene(id: string) {
 }
 export function installDemo() {
   oncePerRun("android-installed", () => {
-    if (!MUSE_E2E_APK)
+    if (!MOBILEUSE_E2E_APK)
       execFileSync("./gradlew", [":demo-app:assembleDebug"], {
         cwd: join(ROOT, "sdk/android"),
         stdio: "inherit",
@@ -70,13 +77,13 @@ export function installDemo() {
 export function setupDemo() {
   beforeAll(() => {
     installDemo();
-    cli = createMuse({ android: { device, app: APP_ID } });
-    cli.env.MUSE_LOCK = cli("lock", "-d", device, "--note", "android e2e").lockId;
+    cli = createMobileUse({ android: { device, app: APP_ID } });
+    cli.env.MOBILEUSE_LOCK = cli("lock", "-d", device, "--note", "android e2e").lockId;
   }, 600_000);
   afterAll(() => {
     if (!cli) return;
     try {
-      if (cli.env.MUSE_LOCK) cli("unlock");
+      if (cli.env.MOBILEUSE_LOCK) cli("unlock");
     } finally {
       cli.close();
     }

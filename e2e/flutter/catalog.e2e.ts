@@ -18,7 +18,7 @@ import {
   flatten,
   ios,
   linkage,
-  muse,
+  mobileuse,
   oneNode,
   open,
   output,
@@ -35,7 +35,7 @@ import { verifyPixels } from "./pixels.ts";
 
 import { verifyRpc } from "./rpc.ts";
 
-const report = runEnv.MUSE_E2E_REVIEW;
+const report = runEnv.MOBILEUSE_E2E_REVIEW;
 const platform = ios ? "ios" : "android";
 type Sample = ReviewSample & { label?: string; evidence?: unknown; measurements?: unknown };
 const samples = new Map<string, Sample[]>();
@@ -50,7 +50,7 @@ async function snapshot(
   const { yaml, full } = view;
   const measure = ["hybrid", "dual", "rebuilt"].includes(key);
   if (report || measure) {
-    const image = `${runEnv.MUSE_E2E_RUN_DIR ?? muse.home}/${key}.png`;
+    const image = `${runEnv.MOBILEUSE_E2E_RUN_DIR ?? mobileuse.home}/${key}.png`;
     if (ios) output("xcrun", "simctl", "io", device, "screenshot", image);
     else
       writeFileSync(
@@ -98,10 +98,11 @@ async function capture(entry: Scenario, label?: string) {
 }
 let current: { model: string; osVersion: string };
 beforeAll(() => {
-  if (ios && report) current = muse("devices").devices.find((d: { id: string }) => d.id === device);
+  if (ios && report)
+    current = mobileuse("devices").devices.find((d: { id: string }) => d.id === device);
 });
 afterAll(async () => {
-  muse?.close();
+  mobileuse?.close();
   if (!report || scenes.selected.length !== scenes.passed) return;
   const cases = scenes.selected.map(({ id, title, group, description }) => {
     const states = samples.get(id);
@@ -134,7 +135,7 @@ function center(node: RawNode) {
   return `${Math.round(x + width / 2)},${Math.round(y + height / 2)}`;
 }
 function tapNode(node: RawNode) {
-  return muse("tap", center(node), ...target);
+  return mobileuse("tap", center(node), ...target);
 }
 const demoLines = readFileSync(
   new URL("../../demos/flutter/main.dart", import.meta.url),
@@ -143,8 +144,8 @@ const demoLines = readFileSync(
 
 // Verify the installed host uses the selected packages, including renamed path dependencies.
 function checkUiLibrary(file: string, name: string) {
-  const { MUSE_FLUTTER_UI_PACKAGES } = process.env;
-  if (MUSE_FLUTTER_UI_PACKAGES !== "1") return;
+  const { MOBILEUSE_FLUTTER_UI_PACKAGES } = process.env;
+  if (MOBILEUSE_FLUTTER_UI_PACKAGES !== "1") return;
   const config = join(projectDir(), ".dart_tool/package_config.json");
   const { packages }: { packages: { name: string; rootUri: string }[] } = JSON.parse(
     readFileSync(config, "utf8"),
@@ -178,7 +179,7 @@ testScene("groups", async (entry) => {
       flatten([card]).find((n) => n.simpleName === "InkWell"),
       "button InkWell",
     );
-    const result = muse("locate", `@${ink.id}`, ...target);
+    const result = mobileuse("locate", `@${ink.id}`, ...target);
     expect(result).toEqual({
       ref: `@${ink.id}`,
       location: expect.objectContaining({ kind: "flutter", resolution: "snapshot" }),
@@ -197,7 +198,7 @@ testScene("groups", async (entry) => {
       flatten([card]).filter((n) => n.text === "加入购物车"),
       "cart label",
     );
-    expect(muse("locate", `@${label.id}`, ...target).location.calls[0]).toEqual(
+    expect(mobileuse("locate", `@${label.id}`, ...target).location.calls[0]).toEqual(
       callSite("Text", "Text('加入购物车')"),
     );
     const entries = flatten([card]);
@@ -222,12 +223,12 @@ testScene("groups", async (entry) => {
   ).toBe("hidden");
   expect(yaml).not.toContain("InkWell");
   const ink = requireNode(byClass("InkWell")[0], "InkWell");
-  const found = muse("find", "--class", "InkWell", "--app", app);
+  const found = mobileuse("find", "--class", "InkWell", "--app", app);
   expect(found.snapshotId).not.toBe(snapshotId);
   expect(found.snapshotPath).not.toBe(snapshotPath);
   expect(found.matches[0].ref).toBe(`@${ink.id}`);
   expect(expand(ink.id).simpleName).toBe("InkWell");
-  expect(muse("locate", found.matches[0].ref, ...target)).toMatchObject({
+  expect(mobileuse("locate", found.matches[0].ref, ...target)).toMatchObject({
     ref: found.matches[0].ref,
     location: { kind: "flutter", resolution: "snapshot" },
   });
@@ -273,7 +274,7 @@ testScene("form", async (entry) => {
     initial.nodes.filter((n) => n.origin === "flutter" && n.text === "提交"),
     "submit",
   );
-  expect(muse("find", "提交", "--exact", ...target).matches).toMatchObject([
+  expect(mobileuse("find", "提交", "--exact", ...target).matches).toMatchObject([
     { ref: `@${submit.id}` },
   ]);
   initial.current(submit);
@@ -355,7 +356,7 @@ testScene("capabilities", async (entry) => {
     flatten([editor]).filter((n) => n.simpleName === "EditableText"),
     "Cupertino EditableText",
   );
-  const { calls } = muse("locate", `@${inner.id}`, ...target).location;
+  const { calls } = mobileuse("locate", `@${inner.id}`, ...target).location;
   checkUiLibrary(calls[0].file, "cupertino_ui");
   expect(calls.slice(0, 2)).toEqual([
     expect.objectContaining({ call: "EditableText", depth: 0, local: false }),
@@ -456,7 +457,7 @@ testScene("touch", async (entry) => {
 testScene("stack", async (entry) => {
   const { yaml, byClass, expand } = await capture(entry);
   const blocker = requireNode(byClass("FilledButton")[0], "transparent button");
-  const text = muse.raw("tree", `@${byClass("RootWidget")[0]?.id}`, "--app", app);
+  const text = mobileuse.raw("tree", `@${byClass("RootWidget")[0]?.id}`, "--app", app);
   expect(text.code, text.stdout).toBe(0);
   expect(text.stdout).toContain(`blocked by @${blocker.id}`);
   expect(text.stdout).not.toContain("(FilledButton)");
@@ -539,7 +540,7 @@ testScene("native-clip", async (entry) => {
       "third stack",
     );
     expect(stack.visibility?.kind).toBe("offscreen");
-    expect(muse("locate", `@${stack.id}`, ...target)).toMatchObject({
+    expect(mobileuse("locate", `@${stack.id}`, ...target)).toMatchObject({
       ref: `@${stack.id}`,
       location: { kind: "unavailable" },
     });
@@ -586,7 +587,7 @@ testScene("native-clip", async (entry) => {
     text: clipped.text,
     visibility: clipped.visibility,
   });
-  const found = muse("find", "第二组 · 下", "--app", app);
+  const found = mobileuse("find", "第二组 · 下", "--app", app);
   expect(found.snapshotId).not.toBe(snapshotId);
   expect(found.snapshotPath).not.toBe(snapshotPath);
   expect(found.matches).toMatchObject([{ ref: `@${clipped.id}`, visibility: "offscreen(below)" }]);
@@ -629,7 +630,7 @@ testScene("rebuild", async (entry) => {
     "second engine",
   );
   function locate(node: RawNode, label: string) {
-    const result = muse("locate", `@${node.id}`, ...target);
+    const result = mobileuse("locate", `@${node.id}`, ...target);
     expect(result).toMatchObject({
       ref: `@${node.id}`,
       location: { kind: "flutter", resolution: "snapshot" },
@@ -643,7 +644,7 @@ testScene("rebuild", async (entry) => {
   const receipt = tapNode(primary);
   expect(receipt.delivery).toBe("sent");
   await expect.poll(read).toContain("restarted");
-  const refresh = () => JSON.parse(muse.raw("tree", "--format", "json", ...target).stdout);
+  const refresh = () => JSON.parse(mobileuse.raw("tree", "--format", "json", ...target).stdout);
   let pending: unknown;
   await expect
     .poll(() => (pending = refresh().error), { timeout: 5000 })
@@ -655,11 +656,11 @@ testScene("rebuild", async (entry) => {
   const next = await snapshot(entry, "rebuilt", "重建后", pending);
   expect(next.snapshotId).not.toBe(snapshotId);
   expect(locate(primary, "dual-A")).toEqual(first);
-  expect(muse.error(3, "locate", `@${secondary.id}`, ...target).code).toBeOneOf([
+  expect(mobileuse.error(3, "locate", `@${secondary.id}`, ...target).code).toBeOneOf([
     "STALE_REF",
     "NOT_HITTABLE",
   ]);
-  expect(muse("apps", "-d", device).apps).toContainEqual(
+  expect(mobileuse("apps", "-d", device).apps).toContainEqual(
     expect.objectContaining({ appId: app, pid: next.pid }),
   );
   const { full } = next;
@@ -694,11 +695,11 @@ testScene("transition", async (entry) => {
   );
   tapNode(old);
   await sleep(700);
-  expect(muse.error(3, "tree", `@${old.id}`, "--app", app).code).toBe("STALE_REF");
-  expect(muse.error(3, "locate", `@${old.id}`, ...target).code).toBe("STALE_REF");
+  expect(mobileuse.error(3, "tree", `@${old.id}`, "--app", app).code).toBe("STALE_REF");
+  expect(mobileuse.error(3, "locate", `@${old.id}`, ...target).code).toBe("STALE_REF");
   expect((await snapshot(entry, "navigated", "切页后")).yaml).toContain("新页面");
   checkJson(JSON.parse(readFileSync(snapshotPath, "utf8")), full);
-  expect(muse.error(3, "tree", `@${old.id}`, "--app", app).code).toBe("STALE_REF");
+  expect(mobileuse.error(3, "tree", `@${old.id}`, "--app", app).code).toBe("STALE_REF");
 });
 
 for (const { id } of catalog.filter((scene) => scene.page === "timeout"))
@@ -710,15 +711,24 @@ for (const { id } of catalog.filter((scene) => scene.page === "timeout"))
       "pause button",
     );
     // An app-scoped click would wait for its own post-input capture before the timeout probe.
-    expect(muse("tap", center(pause))).not.toHaveProperty("ui");
+    expect(mobileuse("tap", center(pause))).not.toHaveProperty("ui");
     await expect.poll(read, { interval: 30 }).toEqual(["paused"]);
-    const failed = muse.error(7, "tree", "--app", app, "--timeout", budget, "--format", "json");
+    const failed = mobileuse.error(
+      7,
+      "tree",
+      "--app",
+      app,
+      "--timeout",
+      budget,
+      "--format",
+      "json",
+    );
     expect(failed?.code).toBe("TIMEOUT");
     await expect.poll(read, { timeout: 5000 }).toEqual(["paused", "resumed"]);
     expect(expand(pause.id).text).toBe("暂停");
     const next = await snapshot(entry, `recovered-${budget}`, "恢复后", failed);
     await sleep(350);
-    const found = muse("find", "暂停", "--app", app);
+    const found = mobileuse("find", "暂停", "--app", app);
     expect(found.snapshotId).not.toBe(next.snapshotId);
     expect(found.matches).toMatchObject([{ ref: `@${pause.id}` }]);
   });
@@ -737,7 +747,7 @@ testScene("native-overlay", async (entry) => {
 });
 testScene("regression", async (entry) => {
   const { pid } = await capture(entry);
-  muse("daemon", "stop");
+  mobileuse("daemon", "stop");
   await verifyRpc(pid);
 });
 

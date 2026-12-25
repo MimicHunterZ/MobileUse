@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 it.skipIf(process.platform === "win32")(
   "allows the scoped transport to read its OS version without opening other shell commands",
   ({ onTestFinished }) => {
-    const home = mkdtempSync(join(tmpdir(), "muse-scoped-adb-"));
+    const home = mkdtempSync(join(tmpdir(), "mobileuse-scoped-adb-"));
     onTestFinished(() => rmSync(home, { recursive: true, force: true }));
     const adb = join(home, "adb");
     writeFileSync(
@@ -36,9 +36,9 @@ esac
           encoding: "utf8",
           env: {
             ...process.env,
-            MUSE_E2E_REAL_ADB: adb,
-            MUSE_E2E_SCOPED_DEVICE: "demo",
-            MUSE_E2E_SCOPED_APP: "com.example.demo",
+            MOBILEUSE_E2E_REAL_ADB: adb,
+            MOBILEUSE_E2E_SCOPED_DEVICE: "demo",
+            MOBILEUSE_E2E_SCOPED_APP: "com.example.demo",
           },
         },
       );

@@ -23,7 +23,7 @@ import {
 } from "./ui.ts";
 
 /**
- * CLI ↔ `mused` contract. Only TypeScript speaks it, so these schemas are not fed to codegen.
+ * CLI ↔ `mobileuse-daemon` contract. Only TypeScript speaks it, so these schemas are not fed to codegen.
  */
 export const DaemonMethod = {
   CLI_HELLO: "cli.hello",
@@ -148,7 +148,7 @@ const AppProtocolMismatchSchema = Type.Object(
     appId: Type.String(),
     pid: Type.Integer(),
     sdkProtocol: Type.Integer(),
-    musedProtocol: Type.Integer(),
+    mobileuseDaemonProtocol: Type.Integer(),
     message: Type.String(),
   },
   strict,

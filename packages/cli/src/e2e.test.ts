@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   type DeviceDiscoveryBackend,
-  MusedServer,
-  resolveMusePaths,
-} from "@mimichunterz/mobileuse-mused";
+  MobileUseDaemonServer,
+  resolveMobileUsePaths,
+} from "@mimichunterz/mobileuse-daemon";
 import * as protocol from "@mimichunterz/mobileuse-protocol";
 import {
   DaemonMethod,
@@ -92,14 +92,14 @@ const SAMPLE_TREE: UiGetTreeResult = {
   ],
 };
 
-describe("muse CLI + mused + fake Android SDK end-to-end", () => {
+describe("mobileuse CLI + mobileuse-daemon + fake Android SDK end-to-end", () => {
   let captures = 0;
   let snapshot: UiGetTreeResult;
   let tmpHome: string;
   let publishDevices: (...ids: string[]) => void;
   let beforeReply: ((rpc: RpcConnection, method: string) => Promise<void>) | undefined;
   const sdkServers = new Map<number, Server>();
-  let daemon: MusedServer;
+  let daemon: MobileUseDaemonServer;
   let stopped: Promise<void>;
   const sdkConnections: RpcConnection[] = [];
 
@@ -147,7 +147,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   beforeEach(async () => {
     captures = 0;
     snapshot = SAMPLE_TREE;
-    tmpHome = mkdtempSync(join(tmpdir(), "muse-e2e-"));
+    tmpHome = mkdtempSync(join(tmpdir(), "mobileuse-e2e-"));
 
     beforeReply = undefined;
     sdkProtocol = PROTOCOL_VERSION;
@@ -187,9 +187,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       async drainForwards() {},
     };
 
-    const paths = resolveMusePaths(tmpHome);
+    const paths = resolveMobileUsePaths(tmpHome);
     stopped = new Promise<void>((resolve) => {
-      daemon = new MusedServer({ paths, backend: fakeBackend, onStopRequested: resolve });
+      daemon = new MobileUseDaemonServer({ paths, backend: fakeBackend, onStopRequested: resolve });
     });
     await daemon.start();
   });
@@ -209,9 +209,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     "rejects a device-only app selector with SDK protocol %i",
     async (version) => {
       sdkProtocol = version;
-      const paths = resolveMusePaths(tmpHome);
+      const paths = resolveMobileUsePaths(tmpHome);
       const lock = await runCli(["lock"], { paths, env: {} });
-      const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
+      const env = { MOBILEUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
       const requests: string[] = [];
       beforeReply = async (_, method) => {
         requests.push(method);
@@ -228,7 +228,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       }
       const fromEnv = await runCli(["tree", "--format", "json"], {
         paths,
-        env: { ...env, MUSE_APP: "emulator-5554/" },
+        env: { ...env, MOBILEUSE_APP: "emulator-5554/" },
       });
       expect(JSON.parse(fromEnv.stdout).error.code).toBe("NOT_FOUND");
       expect(requests).toEqual([]);
@@ -236,9 +236,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   );
 
   it("reports incompatible SDKs per scan and keeps compatible targets usable", async () => {
-    const paths = resolveMusePaths(tmpHome);
+    const paths = resolveMobileUsePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });
-    const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
+    const env = { MOBILEUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
     const run = (...args: string[]) => runCli(args, { paths, env });
     sdkProtocol = PROTOCOL_VERSION + 1;
     const mismatch = {
@@ -246,9 +246,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       pid: 4242,
       deviceId: "emulator-5554",
       sdkProtocol,
-      musedProtocol: PROTOCOL_VERSION,
+      mobileuseDaemonProtocol: PROTOCOL_VERSION,
       message: expect.stringContaining(
-        `SDK protocol ${sdkProtocol} is incompatible with mused protocol ${PROTOCOL_VERSION}`,
+        `SDK protocol ${sdkProtocol} is incompatible with mobileuse-daemon protocol ${PROTOCOL_VERSION}`,
       ),
     };
     for (const cmd of ["apps", "tree"]) {
@@ -256,7 +256,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       expect(result.exitCode).toBe(6);
       expect(JSON.parse(result.stdout).error).toMatchObject({
         code: "PROTOCOL_MISMATCH",
-        message: expect.stringMatching(/SDK is outdated.*rebuild.*mused is outdated.*restart/),
+        message: expect.stringMatching(
+          /SDK is outdated.*rebuild.*mobileuse-daemon is outdated.*restart/,
+        ),
         data: { protocolMismatches: [mismatch] },
       });
     }
@@ -456,9 +458,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       };
     }
     snapshot = { screen: SAMPLE_TREE.screen, roots: [root] };
-    const paths = resolveMusePaths(tmpHome);
+    const paths = resolveMobileUsePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });
-    const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
+    const env = { MOBILEUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
     const run = async (...args: string[]) => {
       const result = await runCli(args, { paths, env });
       expect(result.exitCode, result.exitCode ? result.stdout : "").toBe(0);
@@ -487,9 +489,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   });
 
   it("renders one frozen CLI snapshot as compact text with matching TXT/YAML/JSON downloads", async () => {
-    const paths = resolveMusePaths(tmpHome);
+    const paths = resolveMobileUsePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });
-    const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
+    const env = { MOBILEUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
     const text = await runCli(["tree"], { paths, env });
     expect(text.exitCode, text.stdout).toBe(0);
     expect(text.stdout).toContain('LinearLayout @4 click\n    TextView @5 "登录"');
@@ -501,10 +503,10 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   });
 
   it("combines find filters and uses explicit targets before environment defaults", async () => {
-    const paths = resolveMusePaths(tmpHome);
+    const paths = resolveMobileUsePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });
     const lockId: string = JSON.parse(lock.stdout).data.lockId;
-    const env = { MUSE_DEVICE: "other", MUSE_APP: "other", MUSE_LOCK: "other" };
+    const env = { MOBILEUSE_DEVICE: "other", MOBILEUSE_APP: "other", MOBILEUSE_LOCK: "other" };
     const run = (...args: string[]) =>
       runCli(
         ["find", "-d", "emulator-5554", "-a", "com.example.demo:4242", "--lock", lockId, ...args],
@@ -553,8 +555,8 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       label.visibility = { kind: "offscreen", direction: "below" };
       label.label = "Login button";
       const script = `
-        const { lockId: lock } = await muse.lock()
-        const s = await muse.tree({ lock })
+        const { lockId: lock } = await mobileuse.lock()
+        const s = await mobileuse.tree({ lock })
         const folded = s.find({ className: "FrameLayout" })
         const hidden = s.find({ className: "android.widget.EditText", testId: "input_user", text: "用户名", exact: true })
         const both = s.find({ text: "LOGIN" })
@@ -579,12 +581,12 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     it("resolves CLI references in the same session and scopes searches to the requested subtree", async () => {
       const paths = daemon.paths;
       const lease = await runCli(["lock"], { paths, env: {} });
-      const env = { MUSE_LOCK: JSON.parse(lease.stdout).data.lockId };
+      const env = { MOBILEUSE_LOCK: JSON.parse(lease.stdout).data.lockId };
       const group = await runCli(["find", "--class", "LinearLayout"], { paths, env });
       const [{ ref }] = JSON.parse(group.stdout).data.matches;
       const script = `
-        const s = await muse.tree({ref:"${ref}"})
-        const missing = await muse.tree({ref:"@999"}).catch(e => e.code)
+        const s = await mobileuse.tree({ref:"${ref}"})
+        const missing = await mobileuse.tree({ref:"@999"}).catch(e => e.code)
         return { s, missing, text: s.find({text:"登录"}), outside: s.find({testId:"input_user"}) }
       `;
       const result = await runCli(["run", script], { paths, env });
@@ -604,10 +606,10 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
     it("rejects partial display options and invalid local filters without another capture", async () => {
       const script = `
-        const { lockId: lock } = await muse.lock()
-        const s = await muse.tree({ lock })
+        const { lockId: lock } = await mobileuse.lock()
+        const s = await mobileuse.tree({ lock })
         for (const options of [{ depth: "1" }, { full: false }, { format: "yaml" }, { ref: "3" }]) {
-          const code = await muse.tree({ ...options, lock }).catch(e => e.code)
+          const code = await mobileuse.tree({ ...options, lock }).catch(e => e.code)
           if (code !== "INVALID_ARGS") return options
         }
         for (const query of [{}, { text: "" }, { exact: 1 }, { lock, text: "alice" }]) {
@@ -639,10 +641,10 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       assert(field);
       field.visibility = { kind: "hidden" };
       const script = `
-        const { lockId: lock } = await muse.lock()
+        const { lockId: lock } = await mobileuse.lock()
         const criteria = { lock, className: "EditText", testId: "input_user", exact: true }
-        const user = await muse.find({ ...criteria, text: "用户名" })
-        const missing = await muse.find({ ...criteria, text: "Alice" })
+        const user = await mobileuse.find({ ...criteria, text: "用户名" })
+        const missing = await mobileuse.find({ ...criteria, text: "Alice" })
         return { user, missing }
       `;
       const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
@@ -667,7 +669,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
     it("rejects invalid and conflicting search filters before capture", async () => {
       const script = `
-        const { lockId: lock } = await muse.lock()
+        const { lockId: lock } = await mobileuse.lock()
         const codes = []
         for (const criteria of [
           { exact: true }, { text: "" }, { className: "" }, { testId: "" },
@@ -675,7 +677,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
           { testId: "other", id: "input_user" }, { className: "TextView", class: "EditText" }
         ]) {
           try {
-            await muse.find({ ...criteria, lock })
+            await mobileuse.find({ ...criteria, lock })
           } catch (error) {
             codes.push(error.code)
           }
@@ -689,12 +691,12 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
     it("locates the original match and reports unavailable evidence without a new capture", async () => {
       const script = `
-        const { lockId: lock } = await muse.lock()
-        const { matches: [label] } = await muse.find({ text: "登录", lock })
-        const { matches: [user] } = await muse.find({ testId: "input_user", lock })
+        const { lockId: lock } = await mobileuse.lock()
+        const { matches: [label] } = await mobileuse.find({ text: "登录", lock })
+        const { matches: [user] } = await mobileuse.find({ testId: "input_user", lock })
         return [
-          await muse.locate(label.ref, { lock }),
-          await muse.locate(user.ref, { lock })
+          await mobileuse.locate(label.ref, { lock }),
+          await mobileuse.locate(user.ref, { lock })
         ]
       `;
       const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
@@ -708,11 +710,11 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
     it("requires locate to receive one reference string", async () => {
       const script = `
-        const { lockId: lock } = await muse.lock()
-        const { matches: [{ ref }] } = await muse.find({ text: "登录", lock })
+        const { lockId: lock } = await mobileuse.lock()
+        const { matches: [{ ref }] } = await mobileuse.find({ text: "登录", lock })
         for (const invalid of [null, [ref], "@0", "@9007199254740992"]) {
           try {
-            await muse.locate(invalid, { lock })
+            await mobileuse.locate(invalid, { lock })
             throw new Error("Unexpected success")
           } catch (error) {
             if (error.code !== "INVALID_ARGS") throw error
@@ -729,15 +731,15 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       const paths = daemon.paths;
       const lock = await runCli(["lock"], { paths, env: {} });
       const lockId = JSON.parse(lock.stdout).data.lockId;
-      const env = { MUSE_DEVICE: "other", MUSE_APP: "other", MUSE_LOCK: "other" };
+      const env = { MOBILEUSE_DEVICE: "other", MOBILEUSE_APP: "other", MOBILEUSE_LOCK: "other" };
       const script = `
         const target = { device: "emulator-5554", app: "com.example.demo:4242", lock: "${lockId}" }
-        const { matches: [{ ref }] } = await muse.find({ ...target, text: "登录" })
-        const conflict = await muse.find({ text: "登录", lock: target.lock }).catch(e => e.code)
-        const ambiguous = await muse.find({ ...target, app: "com.example.demo", text: "登录" }).catch(e => e.code)
-        const stale = await muse.locate(ref, { ...target, app: "com.example.demo:4243" })
+        const { matches: [{ ref }] } = await mobileuse.find({ ...target, text: "登录" })
+        const conflict = await mobileuse.find({ text: "登录", lock: target.lock }).catch(e => e.code)
+        const ambiguous = await mobileuse.find({ ...target, app: "com.example.demo", text: "登录" }).catch(e => e.code)
+        const stale = await mobileuse.locate(ref, { ...target, app: "com.example.demo:4243" })
           .catch(e => [e.code, e.data.ref])
-        const located = await muse.locate(ref, target)
+        const located = await mobileuse.locate(ref, target)
         return { conflict, ambiguous, stale, located }
       `;
       const result = await runCli(["run", "-d", "wrong", "-a", "wrong", "-l", "wrong", script], {
@@ -762,7 +764,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
           "com.example.demo:4242",
           "-l",
           lockId,
-          'return await muse.find({ text: "登录" })',
+          'return await mobileuse.find({ text: "登录" })',
         ],
         { paths, env },
       );
@@ -794,11 +796,11 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         events.push(`${device} end`);
       };
       const script = `
-        const { lockId: second } = await muse.lock({ device: "emulator-5556" })
+        const { lockId: second } = await mobileuse.lock({ device: "emulator-5556" })
         return await Promise.all([
-          muse.find({ lock: "${lock}", text: "登录" }),
-          muse.locate("${ref}", { lock: "${lock}" }),
-          muse.find({ lock: second, text: "登录" })
+          mobileuse.find({ lock: "${lock}", text: "登录" }),
+          mobileuse.locate("${ref}", { lock: "${lock}" }),
+          mobileuse.find({ lock: second, text: "登录" })
         ])
       `;
       const result = await runCli(["run", "--timeout", "2s", script], options);
@@ -811,10 +813,10 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     it("starts a new timeout for each query even when their total exceeds --timeout", async () => {
       beforeReply = () => delay(400);
       const script = `
-        const { lockId: lock } = await muse.lock()
-        const { matches: [{ ref }] } = await muse.find({ lock, text: "登录" })
-        await muse.locate(ref, { lock })
-        return (await muse.find({ lock, text: "登录" })).snapshotId
+        const { lockId: lock } = await mobileuse.lock()
+        const { matches: [{ ref }] } = await mobileuse.find({ lock, text: "登录" })
+        await mobileuse.locate(ref, { lock })
+        return (await mobileuse.find({ lock, text: "登录" })).snapshotId
       `;
       const result = await runCli(["run", "--timeout", "1s", script], {
         paths: daemon.paths,
@@ -826,9 +828,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   });
 
   it("locates the original reference without publishing another snapshot", async () => {
-    const paths = resolveMusePaths(tmpHome);
+    const paths = resolveMobileUsePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });
-    const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId, MUSE_APP: "other" };
+    const env = { MOBILEUSE_LOCK: JSON.parse(lock.stdout).data.lockId, MOBILEUSE_APP: "other" };
     const run = (...args: string[]) =>
       runCli([...args, "-a", "com.example.demo:4242"], { paths, env });
     const found = await run("find", "--id", "input_user");
@@ -848,9 +850,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   });
 
   it("refreshes searches and folded subtrees without rewriting earlier full snapshots", async () => {
-    const paths = resolveMusePaths(tmpHome);
+    const paths = resolveMobileUsePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });
-    const env = { MUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
+    const env = { MOBILEUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
     const run = async (...args: string[]) => {
       const result = await runCli(args, { paths, env });
       expect(result.exitCode, result.stdout).toBe(0);
@@ -913,14 +915,14 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   it("discovers devices and apps and releases a script lock in finally", async () => {
     const paths = daemon.paths;
     const script = `
-      const { devices } = await muse.devices()
-      const { lockId } = await muse.lock({ device: devices[0].id, ttl: "1h", note: "test" })
+      const { devices } = await mobileuse.devices()
+      const { lockId } = await mobileuse.lock({ device: devices[0].id, ttl: "1h", note: "test" })
       try {
-        const { apps } = await muse.apps({ device: devices[0].id })
-        const { locks } = await muse.locks()
+        const { apps } = await mobileuse.apps({ device: devices[0].id })
+        const { locks } = await mobileuse.locks()
         return { app: apps[0].appId, lease: locks.find(item => item.lockId === lockId) }
       } finally {
-        await muse.unlock({ lock: lockId })
+        await mobileuse.unlock({ lock: lockId })
       }
     `;
     const result = await runCli(["run", script], { paths, env: {} });
@@ -934,21 +936,21 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
   it("applies script, run and environment targets per command and keeps caught error data", async () => {
     const paths = daemon.paths;
-    const env = { MUSE_DEVICE: "env", MUSE_LOCK: "old", MUSE_APP: "other" };
+    const env = { MOBILEUSE_DEVICE: "env", MOBILEUSE_LOCK: "old", MOBILEUSE_APP: "other" };
     const script = `
-      const {lockId} = await muse.lock({ device: "emulator-5554", note: "held" })
+      const {lockId} = await mobileuse.lock({ device: "emulator-5554", note: "held" })
       const errors = []
       try {
-        await muse.lock({ device: "emulator-5554" })
+        await mobileuse.lock({ device: "emulator-5554" })
       } catch (error) {
         errors.push({ code: error.code, message: error.message, data: error.data })
       }
       try {
-        await muse.unlock({ lock: lockId })
+        await mobileuse.unlock({ lock: lockId })
       } catch (error) {
         errors.push({ code: error.code, message: error.message })
       }
-      const result = await muse.unlock({ lock: lockId, device: "emulator-5554" })
+      const result = await mobileuse.unlock({ lock: lockId, device: "emulator-5554" })
       return { errors, result }
     `;
     const result = await runCli(["run", "--device", "global", "--app", "missing", script], {
@@ -969,13 +971,13 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
         result: { released: true, deviceId: "emulator-5554" },
       },
     });
-    const lock = await runCli(["run", "return await muse.lock()"], {
+    const lock = await runCli(["run", "return await mobileuse.lock()"], {
       paths,
-      env: { ...env, MUSE_DEVICE: "emulator-5554" },
+      env: { ...env, MOBILEUSE_DEVICE: "emulator-5554" },
     });
     const lockId = JSON.parse(lock.stdout).data.lockId;
     const unlocked = await runCli(
-      ["run", "-d", "emulator-5554", "-l", lockId, "return await muse.unlock()"],
+      ["run", "-d", "emulator-5554", "-l", lockId, "return await mobileuse.unlock()"],
       { paths, env },
     );
     expect(JSON.parse(unlocked.stdout)).toMatchObject({
@@ -986,14 +988,14 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
   it("waits for an unawaited script command before reporting success", async () => {
     const options = { paths: daemon.paths, env: {} };
-    const result = await runCli(["run", 'muse.lock({note: "pending"}); return 7'], options);
+    const result = await runCli(["run", 'mobileuse.lock({note: "pending"}); return 7'], options);
     expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, data: 7 });
     const after = await runCli(["locks"], options);
     expect(JSON.parse(after.stdout).data.locks).toMatchObject([{ note: "pending" }]);
   });
 
   it("reports an unhandled script rejection with its original location, code and progress", async () => {
-    const script = 'await muse.lock({note: "first"})\nmuse.lock()\nreturn 9';
+    const script = 'await mobileuse.lock({note: "first"})\nmobileuse.lock()\nreturn 9';
     const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
     expect(result.exitCode).toBe(4);
     expect(JSON.parse(result.stdout)).toMatchObject({
@@ -1019,7 +1021,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
   it("retains completed and pending script commands across an abrupt worker exit", async () => {
     const options = { paths: daemon.paths, env: {} };
-    const script = "await muse.lock(); muse.apps(); process.exit(1)";
+    const script = "await mobileuse.lock(); mobileuse.apps(); process.exit(1)";
     const result = await runCli(["run", script], options);
     const held = JSON.parse((await runCli(["locks"], options)).stdout).data.locks;
     expect(held).toHaveLength(1);
@@ -1034,8 +1036,8 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
 
   it("reports a written tap as unknown when the worker exits before the reply", async () => {
     const script = `
-      await muse.locks()
-      muse.input.tap("@1")
+      await mobileuse.locks()
+      mobileuse.input.tap("@1")
       process.nextTick(() => process.exit(1))
     `;
     const result = await runCli(["run", script], { paths: daemon.paths, env: {} });
@@ -1057,9 +1059,9 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       [
         "run",
         `
-      muse.devices().then(async () => {
+      mobileuse.devices().then(async () => {
         await Promise.resolve()
-        await muse.unlock()
+        await mobileuse.unlock()
       })
       return true
     `,
@@ -1081,12 +1083,12 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
       const errors = []
       for (const options of [false, null, [], {ttl: "0s"}, {device: 12}, {app: "other"}]) {
         try {
-          await muse.lock(options)
+          await mobileuse.lock(options)
         } catch (error) {
           errors.push(error.code)
         }
       }
-      return { errors, ...await muse.locks() }
+      return { errors, ...await mobileuse.locks() }
     `,
       ],
       { paths: daemon.paths, env: {} },
@@ -1098,8 +1100,12 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   });
 
   it("scopes device locks independently of the application and overrides environment targets", async () => {
-    const paths = resolveMusePaths(tmpHome);
-    const env = { MUSE_APP: "other.app", MUSE_LOCK: "old", MUSE_DEVICE: "other-device" };
+    const paths = resolveMobileUsePaths(tmpHome);
+    const env = {
+      MOBILEUSE_APP: "other.app",
+      MOBILEUSE_LOCK: "old",
+      MOBILEUSE_DEVICE: "other-device",
+    };
     const run = (args: string[]) => runCli(args, { paths, env });
     const device = "emulator-5554";
     const apps = await run(["apps", "-d", device]);
@@ -1126,7 +1132,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(next).toMatchObject({ note: "demo", expiresIn: "1h" });
     const force = await runCli(["unlock", "--force"], {
       paths,
-      env: { MUSE_LOCK: "old", MUSE_APP: "other.app" },
+      env: { MOBILEUSE_LOCK: "old", MOBILEUSE_APP: "other.app" },
     });
     expect(JSON.parse(force.stdout).data).toEqual({
       released: true,
@@ -1137,7 +1143,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
   });
 
   it("executes devices -> lock -> apps -> tree (yaml/json/subtree) -> unlock", async () => {
-    const paths = resolveMusePaths(tmpHome);
+    const paths = resolveMobileUsePaths(tmpHome);
     const run = (args: string[], env: Record<string, string | undefined> = {}) =>
       runCli(args, { paths, env });
 
@@ -1171,7 +1177,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(appsRes.exitCode).toBe(0);
     expect(JSON.parse(appsRes.stdout).data.apps[0].target).toBe("emulator-5554/com.example.demo");
 
-    const treeRes = await run(["tree", "--format", "yaml"], { MUSE_LOCK: lockId });
+    const treeRes = await run(["tree", "--format", "yaml"], { MOBILEUSE_LOCK: lockId });
     expect(treeRes.exitCode).toBe(0);
     const parsedYaml = parseYaml(treeRes.stdout) as { snapshotId: string; tree: unknown[] };
     expect(parsedYaml.snapshotId).toBe("snap_01");
@@ -1196,7 +1202,7 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(captures).toBe(4);
 
     // 8. --format json
-    const jsonRes = await run(["tree", "--format", "json"], { MUSE_LOCK: lockId });
+    const jsonRes = await run(["tree", "--format", "json"], { MOBILEUSE_LOCK: lockId });
     expect(jsonRes.exitCode).toBe(0);
     const treeJson = JSON.parse(jsonRes.stdout);
     expect(treeJson.ok).toBe(true);
@@ -1204,25 +1210,25 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(treeJson.data.snapshotId).toBe("snap_05");
     expect(treeJson.data.tree[0].bounds.width).toBe(1080);
     expect(treeJson.data.tree[0].id).toBe(1);
-    const refreshed = await run(["tree", "@4"], { MUSE_LOCK: lockId });
+    const refreshed = await run(["tree", "@4"], { MOBILEUSE_LOCK: lockId });
     expect(refreshed.exitCode).toBe(0);
     expect(refreshed.stdout).toContain("LinearLayout @4 click");
 
-    const findRes = await run(["find", "登录"], { MUSE_LOCK: lockId });
+    const findRes = await run(["find", "登录"], { MOBILEUSE_LOCK: lockId });
     expect(findRes.exitCode).toBe(0);
     expect(JSON.parse(findRes.stdout).data.matches).toEqual([
       { ref: "@5", className: "TextView", text: "登录", actions: [], parent: "@4" },
     ]);
     const byClass = JSON.parse(
-      (await run(["find", "--class", "EditText"], { MUSE_LOCK: lockId })).stdout,
+      (await run(["find", "--class", "EditText"], { MOBILEUSE_LOCK: lockId })).stdout,
     );
     expect(byClass.data.matches.map((m: { ref: string }) => m.ref)).toEqual(["@3"]);
-    expect((await run(["find"], { MUSE_LOCK: lockId })).exitCode).toBe(2);
+    expect((await run(["find"], { MOBILEUSE_LOCK: lockId })).exitCode).toBe(2);
 
     expect(captures).toBe(8);
 
-    // 9. Missing node -> NOT_FOUND (exit 3), and mused keeps serving afterwards
-    const missingRes = await run(["tree", "@999"], { MUSE_LOCK: lockId });
+    // 9. Missing node -> NOT_FOUND (exit 3), and mobileuse-daemon keeps serving afterwards
+    const missingRes = await run(["tree", "@999"], { MOBILEUSE_LOCK: lockId });
     expect(missingRes.exitCode).toBe(3);
     expect(JSON.parse(missingRes.stdout).error.code).toBe("NOT_FOUND");
     await new Promise((resolve) => setImmediate(resolve));
@@ -1234,16 +1240,16 @@ describe("muse CLI + mused + fake Android SDK end-to-end", () => {
     expect(JSON.parse(conflictRes.stdout).error.code).toBe("INVALID_ARGS");
 
     // 11. unlock
-    const unlockRes = await run(["unlock"], { MUSE_LOCK: lockId });
+    const unlockRes = await run(["unlock"], { MOBILEUSE_LOCK: lockId });
     expect(unlockRes.exitCode).toBe(0);
     const locksRes = await run(["locks"]);
     expect(JSON.parse(locksRes.stdout).data.locks).toEqual([]);
   });
 
-  it("refuses to start a second mused on a live socket", async () => {
-    const second = new MusedServer({ paths: resolveMusePaths(tmpHome) });
+  it("refuses to start a second mobileuse-daemon on a live socket", async () => {
+    const second = new MobileUseDaemonServer({ paths: resolveMobileUsePaths(tmpHome) });
     await expect(second.start()).rejects.toThrow(/already listening/);
-    const res = await runCli(["locks"], { paths: resolveMusePaths(tmpHome), env: {} });
+    const res = await runCli(["locks"], { paths: resolveMobileUsePaths(tmpHome), env: {} });
     expect(res.exitCode).toBe(0);
   });
 });
@@ -1278,8 +1284,8 @@ it("documents the four device keys and rejects invalid arguments before dispatch
 
 it("rejects replies that belong to a different request on the daemon socket", async () => {
   const paths = {
-    ...resolveMusePaths(tmpdir()),
-    socketPath: join(tmpdir(), `muse-${process.pid}.sock`),
+    ...resolveMobileUsePaths(tmpdir()),
+    socketPath: join(tmpdir(), `mobileuse-${process.pid}.sock`),
   };
   const snapshot = { snapshotId: "snap_01", snapshotPath: "tree.json" };
   const sent = { deviceId: "dev", via: "adb", delivery: "sent" };

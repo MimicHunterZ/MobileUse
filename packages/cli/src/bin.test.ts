@@ -14,7 +14,7 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveMusePaths } from "@mimichunterz/mobileuse-mused/client";
+import { resolveMobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
 import {
   DaemonMethod,
   type JsonValue,
@@ -34,8 +34,8 @@ type Reply = (rpc: RpcConnection, request: RpcRequest) => JsonValue | Promise<Js
 
 async function listen(reply: Reply) {
   const paths = {
-    ...resolveMusePaths(tmpdir()),
-    socketPath: join(tmpdir(), `muse-${randomUUID().slice(0, 12)}.sock`),
+    ...resolveMobileUsePaths(tmpdir()),
+    socketPath: join(tmpdir(), `mobileuse-${randomUUID().slice(0, 12)}.sock`),
   };
   const requests: RpcRequest[] = [];
   const server = createServer((socket) => {
@@ -130,7 +130,7 @@ it("rejects ambiguous eval source and target arguments before sending", async ()
 
 it("rejects invalid UTF-8 and blank eval files before connecting", async () => {
   const { paths, requests } = await listen(() => null);
-  const file = join(tmpdir(), `muse-cli-${randomUUID()}.dart`);
+  const file = join(tmpdir(), `mobileuse-cli-${randomUUID()}.dart`);
   onTestFinished(() => unlinkSync(file));
   for (const contents of [Buffer.from([0xff]), " \n\t"]) {
     writeFileSync(file, contents);
@@ -160,7 +160,7 @@ it("forwards eval runtime, source file path, and omits unspecified thread", asyn
     data: { thread: "main", value: 3 },
   });
 
-  const dartFile = join(tmpdir(), `muse-cli-${randomUUID().slice(0, 8)}.dart`);
+  const dartFile = join(tmpdir(), `mobileuse-cli-${randomUUID().slice(0, 8)}.dart`);
   writeFileSync(dartFile, "1 + 2\n");
   onTestFinished(() => unlinkSync(dartFile));
 
@@ -196,15 +196,15 @@ it("rejects proxy options without invoking traps or inheriting the default lock"
     traps.length = 0
     const errors = []
     for (const call of [
-      () => muse.input.key("ENTER", options),
-      () => muse.input.swipe("up", options),
+      () => mobileuse.input.key("ENTER", options),
+      () => mobileuse.input.swipe("up", options),
     ]) {
       try { await call() }
       catch (error) { errors.push({ code: error.code, ...error.data }) }
     }
     return { target, traps, errors }
   `;
-  const result = await runCli(["run", script], { paths, env: { MUSE_LOCK: "default" } });
+  const result = await runCli(["run", script], { paths, env: { MOBILEUSE_LOCK: "default" } });
   expect(requests).toEqual([]);
   expect(JSON.parse(result.stdout).data).toEqual({
     target: { lock: "other" },
@@ -219,17 +219,17 @@ it("honors non-enumerable script eval options and reads getters once", async () 
   );
   const script = `
     let reads = 0
-    await muse.eval(Object.defineProperties({ code: "1" }, {
+    await mobileuse.eval(Object.defineProperties({ code: "1" }, {
       lock: { get() { reads++; return "other" } },
       app: { value: "com.example.other" },
       timeout: { value: "30s" },
     }))
-    await muse.eval({ code: "1", lock: undefined, app: undefined })
+    await mobileuse.eval({ code: "1", lock: undefined, app: undefined })
     return reads
   `;
   const result = await runCli(["run", "--timeout", "5s", script], {
     paths,
-    env: { MUSE_LOCK: "default", MUSE_APP: "com.example.default" },
+    env: { MOBILEUSE_LOCK: "default", MOBILEUSE_APP: "com.example.default" },
   });
   expect(requests[1]?.params).toMatchObject({ lock: "other", app: "com.example.other" });
   expect(requests[1]?.timeoutMs).toBeGreaterThan(25000);
@@ -538,7 +538,7 @@ it.each<{ args: string[]; params: object; receipt: Record<string, JsonValue> }>(
 
   const result = await runCli([...args, "--app", "demo", "--format", "json"], {
     paths,
-    env: { MUSE_DEVICE: "dev", MUSE_LOCK: "lock_demo" },
+    env: { MOBILEUSE_DEVICE: "dev", MOBILEUSE_LOCK: "lock_demo" },
   });
   expect(requests.map((req) => req.method)).toEqual([DaemonMethod.CLI_HELLO, DaemonMethod.INPUT]);
   expect(requests[1]?.params).toEqual({
@@ -602,7 +602,7 @@ it("rejects new script commands while flushing logs after the result", async () 
       process.stderr.write("x".repeat(2 * 1024 * 1024))
       process.once("message", async () => {
         const results = await Promise.allSettled([
-          muse.lock(), muse.input.key("ENTER"), muse.eval({code: "1"})
+          mobileuse.lock(), mobileuse.input.key("ENTER"), mobileuse.eval({code: "1"})
         ])
         process.send(results.map(r => r.reason))
       })
@@ -612,7 +612,7 @@ it("rejects new script commands while flushing logs after the result", async () 
   expect(await closed).toEqual([0, null]);
   expect(requests).toEqual([]);
   expect(messages).toMatchObject([
-    { type: "muse.run", payload: { ok: true } },
+    { type: "mobileuse.run", payload: { ok: true } },
     [
       { code: "DISCONNECTED" },
       { code: "DISCONNECTED", data: notSent },
@@ -636,9 +636,9 @@ it("cannot start a connection when a session closes during eval preparation", as
 });
 
 it("does not start a daemon if the session closes during the first socket attempt", async () => {
-  const home = mkdtempSync(join(tmpdir(), "muse-close-"));
+  const home = mkdtempSync(join(tmpdir(), "mobileuse-close-"));
   onTestFinished(() => rmSync(home, { recursive: true, force: true }));
-  const paths = resolveMusePaths(home);
+  const paths = resolveMobileUsePaths(home);
   const marker = join(home, "spawned");
   const daemonBinPath = join(home, "fake-daemon.mjs");
   writeFileSync(
@@ -701,8 +701,8 @@ it.each(["handshake", "disconnect"])(
       return null;
     });
     const code = `
-      function first() { return muse.devices() }
-      function second() { return muse.locks() }
+      function first() { return mobileuse.devices() }
+      function second() { return mobileuse.locks() }
       const [a, b] = (await Promise.allSettled([first(), second()])).map(r => r.reason)
       return {
         same: a === b,
@@ -745,10 +745,10 @@ it("isolates nested error data across concurrent and later calls after a failed 
       while (Array.isArray(details)) details = details[0]
       return details
     }
-    const [a, b] = (await Promise.allSettled([muse.devices(), muse.locks()])).map(r => r.reason)
+    const [a, b] = (await Promise.allSettled([mobileuse.devices(), mobileuse.locks()])).map(r => r.reason)
     a.data.expectedProtocol = 99
     leaf(a.data).version = 88
-    const c = await muse.devices().catch(e => e)
+    const c = await mobileuse.devices().catch(e => e)
     return [b, c, a.cause].map(e => [e.name, e.data.expectedProtocol, leaf(e.data).version])
   `;
   const result = await runCli(["run", code], { paths, env: {} });
@@ -774,7 +774,7 @@ it("reports no input sent when encoding fails on a connected socket", async () =
   const { paths, requests } = await listen(() => hello);
   const result = await runCli(["key", "HOME"], {
     paths,
-    env: { MUSE_LOCK: "x".repeat(MAX_FRAME_BYTES) },
+    env: { MOBILEUSE_LOCK: "x".repeat(MAX_FRAME_BYTES) },
   });
   expect(requests.map((req) => req.method)).toEqual([DaemonMethod.CLI_HELLO]);
   expect(result.exitCode).toBe(1);
@@ -913,10 +913,10 @@ it("rejects empty --timeout and empty tree target instead of falling back to def
   expect(requests).toHaveLength(0);
 });
 
-it("rejects unknown commands and invalid args before connecting or auto-starting mused", async () => {
-  const tmpHome = mkdtempSync(join(tmpdir(), "muse-no-autostart-"));
+it("rejects unknown commands and invalid args before connecting or auto-starting mobileuse-daemon", async () => {
+  const tmpHome = mkdtempSync(join(tmpdir(), "mobileuse-no-autostart-"));
   onTestFinished(() => rmSync(tmpHome, { recursive: true, force: true }));
-  const paths = resolveMusePaths(tmpHome);
+  const paths = resolveMobileUsePaths(tmpHome);
   const marker = join(tmpHome, "daemon-spawned");
   const fakeDaemon = join(tmpHome, "fake-daemon.mjs");
   writeFileSync(
@@ -1055,7 +1055,7 @@ it("does not consume short aliases with equals as values before help or executio
       ? hello
       : { lockId: "lock", deviceId: "C", note: "-d=A", since: "", expiresIn: "5m" },
   );
-  const options = { paths, env: { MUSE_DEVICE: "B" } };
+  const options = { paths, env: { MOBILEUSE_DEVICE: "B" } };
   for (const args of [
     ["unlock", "--force", "--lock", "-d=A"],
     ["find", "--id", "-d=A", "--device", "B", "--help"],

@@ -16,7 +16,7 @@ Agent 需要在一次查询中访问业务单例、过滤集合、关联多个�
 ## 平台路线
 
 - **Android** 使用框架 API 和反射检查对象。开发机将 Kotlin 片段编译为 DEX，Debug 应用以宿主类加载器为父加载器在内存中加载。编译只依赖平台 API 和 Kotlin 标准库，业务类型通过反射访问。类路径取舍见 [ADR 0016](0016-android-eval-platform-classpath.md)。
-- **iOS** 由 SDK 提供轻量 UIKit 检查、KVC 和对象定位，纯 Swift 求值交给 [`mused` 托管的 LLDB](0009-mused-managed-native-debugging.md)。
+- **iOS** 由 SDK 提供轻量 UIKit 检查、KVC 和对象定位，纯 Swift 求值交给 [`mobileuse-daemon` 托管的 LLDB](0009-mobileuse-daemon-managed-native-debugging.md)。
 - **Flutter** 在目标 isolate 中通过 Dart VM Service 求值，由 Dart 侧关联运行时实例。需要有可用的[表达式编译服务和库上下文](../research/flutter.md)。
 
 ## 取舍

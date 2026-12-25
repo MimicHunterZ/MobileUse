@@ -145,10 +145,10 @@ async function main() {
   );
   assert(!values["android-device"] || isolation, "--android-device requires isolation");
   const second = acceptsPair
-    ? (values["second-device"] ?? runEnv.MUSE_E2E_SECOND_DEVICE)
+    ? (values["second-device"] ?? runEnv.MOBILEUSE_E2E_SECOND_DEVICE)
     : undefined;
   const android = isolation
-    ? (values["android-device"] ?? runEnv.MUSE_E2E_ANDROID_DEVICE)
+    ? (values["android-device"] ?? runEnv.MOBILEUSE_E2E_ANDROID_DEVICE)
     : undefined;
   if (requiresPair) assert(second, "Specify --second-device UDID");
   if (isolation) assert(android, "Specify --android-device SERIAL for isolation");
@@ -156,7 +156,9 @@ async function main() {
   const online = offline ? [] : devices(platform);
   const device = offline
     ? undefined
-    : (values.device ?? runEnv.MUSE_E2E_DEVICE ?? (online.length === 1 ? online[0] : undefined));
+    : (values.device ??
+      runEnv.MOBILEUSE_E2E_DEVICE ??
+      (online.length === 1 ? online[0] : undefined));
   if (!offline)
     assert(
       device && online.includes(device),
@@ -172,13 +174,13 @@ async function main() {
   const report = review ? join(dir, "review.html") : undefined;
   const env = {
     ...process.env,
-    MUSE_E2E_DEVICE: device,
-    MUSE_E2E_SECOND_DEVICE: second,
-    MUSE_E2E_ANDROID_DEVICE: android,
-    MUSE_E2E_PLATFORM: platform,
-    MUSE_E2E_CASE: values.case,
-    MUSE_E2E_RUN_DIR: dir,
-    MUSE_E2E_REVIEW: report,
+    MOBILEUSE_E2E_DEVICE: device,
+    MOBILEUSE_E2E_SECOND_DEVICE: second,
+    MOBILEUSE_E2E_ANDROID_DEVICE: android,
+    MOBILEUSE_E2E_PLATFORM: platform,
+    MOBILEUSE_E2E_CASE: values.case,
+    MOBILEUSE_E2E_RUN_DIR: dir,
+    MOBILEUSE_E2E_REVIEW: report,
   } satisfies RunEnvironment;
   writeFileSync(
     join(dir, "run.json"),

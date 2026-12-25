@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "vitest";
-import { parseMuseJson } from "../shared/cli.ts";
+import { parseMobileUseJson } from "../shared/cli.ts";
 import {
   checkedDiff,
   dataFile,
@@ -47,7 +47,7 @@ test("SwiftUI horizontal drag and vertical scroll", () =>
     rmSync(file);
   }));
 test("UIKit swipe interruption, lock expiry and recovery", () =>
-  run("Lifecycle", [], async ({ tree, muse, bundle, pid, query, target, expand }) => {
+  run("Lifecycle", [], async ({ tree, mobileuse, bundle, pid, query, target, expand }) => {
     const pan = dataFile(device, bundle, `pan-${pid}`);
     rmSync(pan, { force: true });
     let view = tree();
@@ -69,18 +69,18 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
     assert(node(view, "marker").bounds.y < marker.bounds.y);
     for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
       const lock = (...args: string[]) => {
-        target[target.length - 1] = muse("lock", "-d", device, ...args).lockId;
+        target[target.length - 1] = mobileuse("lock", "-d", device, ...args).lockId;
       };
       if (action === "expiry") {
-        muse("unlock", "--lock", String(target.at(-1)));
+        mobileuse("unlock", "--lock", String(target.at(-1)));
         lock("--ttl", "1500ms");
       }
-      const helper = action === "disconnect" ? helperPid(muse, device) : 0;
+      const helper = action === "disconnect" ? helperPid(mobileuse, device) : 0;
       rmSync(pan, { force: true });
       const args = ["swipe", scroll(), "up", "--distance", "0.8", "--duration", "3000", ...target];
       if (action === "timeout") args.push("--timeout", "1500ms");
       let baseline = view;
-      const proc = muse.start(...args);
+      const proc = mobileuse.start(...args);
       const stdout = text(proc.stdout);
       try {
         for (const end = Date.now() + 3000; !existsSync(pan); ) {
@@ -89,11 +89,11 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
         }
         if (action === "cancel") proc.kill();
         if (action === "unlock") {
-          muse("unlock", "-d", device, "--force");
+          mobileuse("unlock", "-d", device, "--force");
           lock();
         }
         if (action === "expiry") {
-          while (muse("locks").locks.some((item: Json) => item.lockId === target.at(-1))) {
+          while (mobileuse("locks").locks.some((item: Json) => item.lockId === target.at(-1))) {
             assert.equal(proc.exitCode, null);
             await sleep(50);
           }
@@ -103,7 +103,7 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
         if (action === "disconnect") process.kill(helper, "SIGKILL");
         const body = await stdout;
         if (action === "expiry") {
-          const { data } = parseMuseJson(body, args).body;
+          const { data } = parseMobileUseJson(body, args).body;
           assert(data.delivery === "sent" && data.target === scroll());
           baseline = checkedDiff(data, view);
         } else if (action !== "cancel") {
@@ -120,7 +120,7 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
       const toggle = node(view, "toggle");
       const delta = checkedDiff(query("tap", ref(toggle)), baseline);
       assert.notEqual(delta.changed[ref(toggle)].state.checked, toggle.state.checked);
-      if (action === "disconnect") assert.notEqual(helperPid(muse, device), helper);
+      if (action === "disconnect") assert.notEqual(helperPid(mobileuse, device), helper);
       view = tree();
       assert.notEqual(node(view, "toggle").state.checked, toggle.state.checked);
     }

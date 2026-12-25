@@ -3,9 +3,9 @@
 先用 [tree](tree.md) 查看目标所在页面，用 [find](find.md) 缩小范围。已持锁、选定前台应用时，以下 Bash 示例只在标识唯一匹配时执行定位。
 
 ```bash
-result=$(muse find --id input_user) &&
+result=$(mobileuse find --id input_user) &&
   ref=$(jq -er '.data.matches | select(length == 1) | .[0].ref' <<<"$result") &&
-  muse locate "$ref"
+  mobileuse locate "$ref"
 ```
 
 有多个匹配时，先读取搜索回执中 `data.snapshotPath` 指向的完整树，核对父节点、相邻文本和业务区域。列表复用可能保留原控件和创建位置，滚动或刷新后重新确认当前内容。多个控件也可来自同一行源码。

@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "bin": {
-    "muse": "./dist/bin.mjs"
+    "mobileuse": "./dist/bin.mjs"
   },
   "exports": {
     ".": {
@@ -22,7 +22,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@mimichunterz/mobileuse-mused": "workspace:*",
+    "@mimichunterz/mobileuse-daemon": "workspace:*",
     "@mimichunterz/mobileuse-protocol": "workspace:*",
     "@mimichunterz/mobileuse-rpc": "workspace:*",
     "es-module-lexer": "2.3.2"

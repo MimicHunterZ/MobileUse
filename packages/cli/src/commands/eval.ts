@@ -140,7 +140,7 @@ export class EvalRequest {
     if (matchesEvalError(error.code, error.data)) return error;
     return new RpcProtocolError(
       "PROTOCOL_MISMATCH",
-      "Invalid mused eval error receipt",
+      "Invalid mobileuse-daemon eval error receipt",
       this.unknown,
     );
   }

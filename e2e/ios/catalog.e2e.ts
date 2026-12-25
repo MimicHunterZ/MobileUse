@@ -3,7 +3,7 @@ import { copyFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { writeReview } from "../review.ts";
-import { createMuse, type Muse } from "../shared/cli.ts";
+import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { runDirectory, runEnv } from "../shared/run.ts";
 import { catalog, type State, screenshotPath } from "./catalog.ts";
 import { type Item, one, ref, refreshed, type Session, session } from "./fixture.ts";
@@ -34,27 +34,27 @@ const transitions: Record<string, string> = {
   sheet: "打开弹窗",
   focus: "alice",
 };
-const report = runEnv.MUSE_E2E_REVIEW;
-const requested = runEnv.MUSE_E2E_CASE;
+const report = runEnv.MOBILEUSE_E2E_REVIEW;
+const requested = runEnv.MOBILEUSE_E2E_CASE;
 const selected = catalog.filter(({ id }) => requested === undefined || id === requested);
 assert(
   selected.length,
   `Unknown scene ${requested}. Available: ${catalog.map((c) => c.id).join(", ")}`,
 );
 const cases: { id: string; title: string; group: string; states: State[] }[] = [];
-let muse: Muse, lock: string, bundle: string;
+let mobileuse: MobileUse, lock: string, bundle: string;
 let current: { model: string; osVersion: string };
 beforeAll(() => {
   bundle = install(device, "Demo").bundle;
-  muse = createMuse();
-  current = one(muse("devices").devices.filter((d: { id: string }) => d.id === device));
-  lock = muse("lock", "-d", device).lockId;
+  mobileuse = createMobileUse();
+  current = one(mobileuse("devices").devices.filter((d: { id: string }) => d.id === device));
+  lock = mobileuse("lock", "-d", device).lockId;
 });
 afterAll(async () => {
   try {
-    if (lock) muse("unlock", "--lock", lock);
+    if (lock) mobileuse("unlock", "--lock", lock);
   } finally {
-    muse?.close();
+    mobileuse?.close();
   }
   if (!report || cases.length !== selected.length) return;
   const states = cases.flatMap((c) => c.states);
@@ -158,8 +158,8 @@ for (const { id, title, group, description, samples, host } of selected) {
   test(id, async () => {
     const pid = launch(device, bundle, ["-scenario", id]);
     try {
-      await waitApp(muse, device, bundle, pid);
-      const s = session(muse, pid, bundle, lock);
+      await waitApp(mobileuse, device, bundle, pid);
+      const s = session(mobileuse, pid, bundle, lock);
       const states: State[] = [];
       let capture = s.capture(true);
       const dir = runDirectory();
@@ -210,6 +210,6 @@ for (const { id, title, group, description, samples, host } of selected) {
     } finally {
       sim("terminate", device, bundle);
     }
-    await waitApp(muse, device, bundle, null);
+    await waitApp(mobileuse, device, bundle, null);
   });
 }

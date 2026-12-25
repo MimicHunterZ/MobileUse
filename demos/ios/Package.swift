@@ -6,7 +6,7 @@ let environment = ProcessInfo.processInfo.environment
 let linkSDK = environment["LINK_MOBILEUSE"] == "1"
 let checkStartup = environment["CHECK_STARTUP"] == "1"
 var settings: [SwiftSetting] = []
-if let host = environment["MUSE_IOS_HOST"] {
+if let host = environment["MOBILEUSE_IOS_HOST"] {
     settings.append(.define(host))
 }
 var dependencies: [Target.Dependency] = []

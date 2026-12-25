@@ -12,8 +12,8 @@ const allowed: Record<string, string[]> = {
   "packages/protocol": ["protocol"],
   "packages/snapshot-test": ["packages/protocol"],
   "packages/rpc": ["packages/protocol"],
-  "packages/mused": ["packages/protocol", "packages/rpc"],
-  "packages/cli": ["packages/protocol", "packages/rpc", "packages/mused"],
+  "packages/mobileuse-daemon": ["packages/protocol", "packages/rpc"],
+  "packages/cli": ["packages/protocol", "packages/rpc", "packages/mobileuse-daemon"],
   "mobileuse-protocol": [],
   "mobileuse-core": ["mobileuse-protocol"],
   "mobileuse-transport": ["mobileuse-protocol", "mobileuse-core"],
@@ -51,7 +51,7 @@ const packages = [
   };
 });
 
-const inputDir = "packages/mused/src/input/";
+const inputDir = "packages/mobileuse-daemon/src/input/";
 const transportOwners = new Set([
   "adb-drag.ts",
   "adb-input.ts",
@@ -60,7 +60,7 @@ const transportOwners = new Set([
   "simulator-input.ts",
 ]);
 const inputTransport =
-  /^packages\/mused\/src\/(?:input\/(?:input-backend|input-dispatch|adb-[^/]+|simulator-input)|discovery\/(?:adb|simctl)-backend)(?:\.[jt]s)?$/;
+  /^packages\/mobileuse-daemon\/src\/(?:input\/(?:input-backend|input-dispatch|adb-[^/]+|simulator-input)|discovery\/(?:adb|simctl)-backend)(?:\.[jt]s)?$/;
 
 function checkInputTransport(file: string, target: string, where: string): string[] {
   if (
@@ -76,7 +76,7 @@ function checkInputTransport(file: string, target: string, where: string): strin
 }
 
 function checkInternalImport(file: string, target: string, where: string): string[] {
-  const tree = "packages/mused/src/tree/";
+  const tree = "packages/mobileuse-daemon/src/tree/";
   if (file.startsWith(tree) && !target.startsWith(tree)) {
     return [
       `${where}: offline tree rendering cannot import ${target}. Pass snapshot data to tree functions instead.`,
@@ -85,8 +85,8 @@ function checkInternalImport(file: string, target: string, where: string): strin
   if (
     (file.startsWith("packages/cli/src/commands/") &&
       /^packages\/cli\/src\/(bin|index)(?:\.[jt]s)?$/.test(target)) ||
-    (/^packages\/mused\/src\/[^/]+\//.test(file) &&
-      /^packages\/mused\/src\/(daemon-bin|index|server)(?:\.[jt]s)?$/.test(target))
+    (/^packages\/mobileuse-daemon\/src\/[^/]+\//.test(file) &&
+      /^packages\/mobileuse-daemon\/src\/(daemon-bin|index|server)(?:\.[jt]s)?$/.test(target))
   ) {
     return [
       `${where}: do not import the entry point ${target}. Import the owning module directly.`,

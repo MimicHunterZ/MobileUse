@@ -4,20 +4,20 @@
 
 ## 目标与证据
 
-| 入口 | `mused` 如何确定目标 | SDK 或运行时如何复核 |
+| 入口 | `mobileuse-daemon` 如何确定目标 | SDK 或运行时如何复核 |
 |---|---|---|
-| [`locate @ref`](../../.agents/skills/mobileuse/references/locate.md) | [SnapshotQuery](../../packages/mused/src/snapshot/snapshot-query.ts) 核对前台和会话，将外部编号换成该连接的 `localId` | 先确认原节点，再读取当前采集的标记或查询原对象。UIKit 创建栈中的应用地址交回开发机符号化 |
-| [`eval @ref`](../../.agents/skills/mobileuse/references/eval.md#对象与线程) | [执行入口](../../packages/mused/src/eval/execute.ts) 从同一份绑定取得 `localId` 和运行时归属 | 在宿主界面线程核对挂载与实例。没有独立原生实例的 SwiftUI 节点无法直接绑定到 Swift 对象 |
+| [`locate @ref`](../../.agents/skills/mobileuse/references/locate.md) | [SnapshotQuery](../../packages/mobileuse-daemon/src/snapshot/snapshot-query.ts) 核对前台和会话，将外部编号换成该连接的 `localId` | 先确认原节点，再读取当前采集的标记或查询原对象。UIKit 创建栈中的应用地址交回开发机符号化 |
+| [`eval @ref`](../../.agents/skills/mobileuse/references/eval.md#对象与线程) | [执行入口](../../packages/mobileuse-daemon/src/eval/execute.ts) 从同一份绑定取得 `localId` 和运行时归属 | 在宿主界面线程核对挂载与实例。没有独立原生实例的 SwiftUI 节点无法直接绑定到 Swift 对象 |
 | `eval obj_…` | 查当前连接内登记的运行时 | 按对象身份查弱引用。原实例被回收后句柄失效 |
 | 无目标的 `eval` | 按[运行时选择规则](../../.agents/skills/mobileuse/references/eval.md#选择运行时)检查参数、源码和应用能力，无需先采集 | 多个 Flutter 引擎同时活跃时需用节点或句柄确定引擎 |
 
-[CLI](../../packages/cli/src/commands/eval.ts) 将内联或文件源码连同文件路径（如有）和绝对截止时间发给 `mused`。守护进程据此检查后缀、目标和运行时，按剩余时间调度。Android 原生结果受 [RPC 帧大小](../../protocol/schema/common.ts) 约束。
+[CLI](../../packages/cli/src/commands/eval.ts) 将内联或文件源码连同文件路径（如有）和绝对截止时间发给 `mobileuse-daemon`。守护进程据此检查后缀、目标和运行时，按剩余时间调度。Android 原生结果受 [RPC 帧大小](../../protocol/schema/common.ts) 约束。
 
-运行时编码器随结果单独报告本次签发或复用的句柄。`mused` 只登记这份列表，业务对象返回的同名 `handle`、`type` 字段不会改变后续路由。源码标记和对象身份分别取证，缺少标记可返回 `unavailable`，原目标失效时不能改查同一行创建的另一实例。见 [ADR 0015](../adr/0015-source-location-evidence.md) 和 [ADR 0017](../adr/0017-session-node-references.md)。
+运行时编码器随结果单独报告本次签发或复用的句柄。`mobileuse-daemon` 只登记这份列表，业务对象返回的同名 `handle`、`type` 字段不会改变后续路由。源码标记和对象身份分别取证，缺少标记可返回 `unavailable`，原目标失效时不能改查同一行创建的另一实例。见 [ADR 0015](../adr/0015-source-location-evidence.md) 和 [ADR 0017](../adr/0017-session-node-references.md)。
 
 ## 源码定位的证据来源
 
-[`ui.locate`](../../protocol/schema/ui.ts) 使用原连接的本地编号，SDK 复核原目标后按框架需要重读界面。SwiftUI、Flutter 从本次复核时取得的标记读取位置（`snapshot`）。Compose、View 和 UIKit 按原对象取证（`live`）。`mused` 在请求前后检查应用前台状态，返回前复核会话和取消状态。定位不发布新快照或差异基线。对外字段和异常处理见 [locate](../../.agents/skills/mobileuse/references/locate.md)。
+[`ui.locate`](../../protocol/schema/ui.ts) 使用原连接的本地编号，SDK 复核原目标后按框架需要重读界面。SwiftUI、Flutter 从本次复核时取得的标记读取位置（`snapshot`）。Compose、View 和 UIKit 按原对象取证（`live`）。`mobileuse-daemon` 在请求前后检查应用前台状态，返回前复核会话和取消状态。定位不发布新快照或差异基线。对外字段和异常处理见 [locate](../../.agents/skills/mobileuse/references/locate.md)。
 
 ### Flutter
 
@@ -54,11 +54,11 @@ AAPT2 链接时附加 Debug overlay。宿主实际已有其他链接参数时传
 
 **Android 原生。** 开发机用 [Kotlin 编译器和 D8](../../sdk/android/README.md#kotlin-片段编译) 编译片段。编译类路径只有 Android 平台 API 与 Kotlin 标准库，访问业务类型需反射，见 [ADR 0016](../adr/0016-android-eval-platform-classpath.md)。[EvalModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 在可调试进程内为每次执行创建独立的类加载器，父加载器来自应用。API 24–25 通过应用私有缓存加载 DEX；API 26 支持单个内存 DEX 缓冲区，多个内存 DEX 缓冲区需 API 27+。节点在主线程解析，切换到工作线程执行时，界面可能已变化。
 
-**iOS 模拟器原生。** 以下以绑定目标的求值为例。调试器附着后会暂停应用，SDK 此时无法正常响应 RPC。[短调试会话](../../packages/mused/src/eval/ios.ts)将需要 SDK 配合的步骤安排在附着前后。
+**iOS 模拟器原生。** 以下以绑定目标的求值为例。调试器附着后会暂停应用，SDK 此时无法正常响应 RPC。[短调试会话](../../packages/mobileuse-daemon/src/eval/ios.ts)将需要 SDK 配合的步骤安排在附着前后。
 
 ```mermaid
 sequenceDiagram
-    participant D as mused
+    participant D as mobileuse-daemon
     participant S as 模拟器 SDK
     participant L as lldb-dap
     D->>D: 检查前台，解析 Swift 片段
@@ -74,9 +74,9 @@ sequenceDiagram
     D->>S: runtime.release
 ```
 
-[MobileUseEvalBridge](../../sdk/ios/Sources/MobileUseTransport/MobileUseEvalBridge.swift) 在进程内写出结果缓冲区。[DAP 客户端](../../packages/mused/src/eval/lldb-dap.ts) 直接读取字节，避免依赖调试器的文本摘要。异常退出求值流程时仍尝试断开调试器、恢复心跳并释放临时引用。设计依据见 [ADR 0009](../adr/0009-mused-managed-native-debugging.md)。
+[MobileUseEvalBridge](../../sdk/ios/Sources/MobileUseTransport/MobileUseEvalBridge.swift) 在进程内写出结果缓冲区。[DAP 客户端](../../packages/mobileuse-daemon/src/eval/lldb-dap.ts) 直接读取字节，避免依赖调试器的文本摘要。异常退出求值流程时仍尝试断开调试器、恢复心跳并释放临时引用。设计依据见 [ADR 0009](../adr/0009-mobileuse-daemon-managed-native-debugging.md)。
 
-**Flutter。** 原生插件负责定位引擎和实例，`mused` 通过短连接 Dart VM Service 执行，期间保持 SDK 心跳。外部调试器已提供编译服务时复用该服务，否则由开发机启动匹配版本的编译器。临时引用的消费与释放见 [Dart 执行流程](flutter.md#6-dart-代码执行eval)。
+**Flutter。** 原生插件负责定位引擎和实例，`mobileuse-daemon` 通过短连接 Dart VM Service 执行，期间保持 SDK 心跳。外部调试器已提供编译服务时复用该服务，否则由开发机启动匹配版本的编译器。临时引用的消费与释放见 [Dart 执行流程](flutter.md#6-dart-代码执行eval)。
 
 所有后端共享[设备队列](../architecture.md#4-设备锁与命令调度)。Android 支持后台求值，iOS 模拟器在访问原生调试器或 Dart VM Service 前均要求应用位于前台。取消等待后，同步代码仍可能继续执行。请求发出后无法确认结果时，按[执行状态](../../.agents/skills/mobileuse/references/eval.md#失败与取消)核实副作用，避免重复执行。
 

@@ -6,7 +6,7 @@ import type { InputResult, RawNode } from "@mimichunterz/mobileuse-protocol";
 import { checkJson, checkSnapshotView, type JsonView } from "@mimichunterz/mobileuse-snapshot-test";
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { parse } from "yaml";
-import { createMuse } from "../shared/cli.ts";
+import { createMobileUse } from "../shared/cli.ts";
 import { flatten, requireNode } from "../shared/nodes.ts";
 import { runEnv, selectedDevice } from "../shared/run.ts";
 import { loadScenarios } from "../shared/scenarios.ts";
@@ -15,22 +15,22 @@ import { captureFlutterTree } from "./wait.ts";
 
 export { api, app, ios, linkage, output, pm, via } from "./build.ts";
 export const device = selectedDevice();
-export let muse: ReturnType<typeof createMuse>;
+export let mobileuse: ReturnType<typeof createMobileUse>;
 export const target = ["--app", app];
 let pid: number;
 let file: string;
 
 beforeAll(() => {
   install();
-  muse = createMuse(ios ? {} : { android: { device, app } });
-  muse.env.MUSE_LOCK = muse("lock", "-d", device).lockId;
+  mobileuse = createMobileUse(ios ? {} : { android: { device, app } });
+  mobileuse.env.MOBILEUSE_LOCK = mobileuse("lock", "-d", device).lockId;
 }, 600000);
 afterEach(async () => {
   if (!pid) return;
   if (ios) {
     simctl("terminate", device, app);
     await expect
-      .poll(() => muse("apps", "-d", device).apps, { timeout: 30000, interval: 200 })
+      .poll(() => mobileuse("apps", "-d", device).apps, { timeout: 30000, interval: 200 })
       .not.toContainEqual(expect.objectContaining({ appId: app, pid }));
   } else shell("am", "force-stop", app);
   pid = 0;
@@ -45,7 +45,7 @@ export function testScene(id: string, check: (scene: Scenario) => Promise<void>)
 }
 
 export function runScenes(suite: "catalog" | "input") {
-  const requested = runEnv.MUSE_E2E_CASE;
+  const requested = runEnv.MOBILEUSE_E2E_CASE;
   const selected = catalog.filter((scene) => {
     if (suite === "input") return !scene.report || checks.has(scene.id);
     return scene.report && (!requested || requested === scene.id);
@@ -83,7 +83,7 @@ export async function launch(entry: Scenario) {
   if (ios) writeFileSync(file, "");
   else shell("run-as", app, "truncate", "-s", "0", file);
   await expect
-    .poll(() => muse("apps", "-d", device).apps, { timeout: 30000, interval: 200 })
+    .poll(() => mobileuse("apps", "-d", device).apps, { timeout: 30000, interval: 200 })
     .toContainEqual(expect.objectContaining({ appId: app, pid }));
   return pid;
 }
@@ -107,7 +107,7 @@ export async function refresh(mounts = 0) {
   const deadline = performance.now() + 25000;
   for (;;) {
     const yaml = await captureFlutterTree((timeout) =>
-      muse.raw("tree", "--format", "yaml", ...target, "--timeout", `${timeout}ms`),
+      mobileuse.raw("tree", "--format", "yaml", ...target, "--timeout", `${timeout}ms`),
     );
     const view = parse(yaml);
     const { snapshotId, snapshotPath } = view;
@@ -131,7 +131,7 @@ export async function refresh(mounts = 0) {
         key,
       );
     const expand = (id: number) => {
-      const data = muse("tree", `@${id}`, "--full", "--format", "json", ...target);
+      const data = mobileuse("tree", `@${id}`, "--full", "--format", "json", ...target);
       expect(data.snapshotId).not.toBe(snapshotId);
       expect(data.snapshotPath).not.toBe(snapshotPath);
       expect(data.tree[0].id).toBe(id);
@@ -145,7 +145,7 @@ export async function refresh(mounts = 0) {
     }
     function tap(node: RawNode) {
       const ref = `@${node.id}`;
-      const result = muse("tap", ref, ...target);
+      const result = mobileuse("tap", ref, ...target);
       expect(checkDiff(result)).toMatchObject({ target: ref, via, delivery: "sent" });
       return result.point;
     }

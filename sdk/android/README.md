@@ -42,7 +42,7 @@ android {
 
 ### Release 隔离
 
-构建宿主 Release 变体，核对实际 Release runtime classpath、合并 Manifest 和 APK。Release 中不应包含 MobileUse 调试 SDK、初始化器、Provider 服务声明或调试实现。如果启用了 XML 定位插件，还须确认 APK 内没有 `MUSE_XML_2|` 源码标记（包括 UTF-16LE 编码）。允许其他业务依赖使用 AndroidX Startup；不应删除宿主原本需要的初始化器。
+构建宿主 Release 变体，核对实际 Release runtime classpath、合并 Manifest 和 APK。Release 中不应包含 MobileUse 调试 SDK、初始化器、Provider 服务声明或调试实现。如果启用了 XML 定位插件，还须确认 APK 内没有 `MOBILEUSE_XML_2|` 源码标记（包括 UTF-16LE 编码）。允许其他业务依赖使用 AndroidX Startup；不应删除宿主原本需要的初始化器。
 
 可用 Gradle 的依赖报告和 APK Analyzer 查看 DEX、Manifest 及资源，在可用测试设备上按 Debug → Release → Debug 验证：Debug 能被发现，Release 不提供调试服务。
 
@@ -66,7 +66,7 @@ id("io.github.mimichunterz.mobileuse.xml-locate") version "0.1.1"
 
 Kotlin 运行态求值不需要额外的宿主依赖、构建插件或导出的类文件。修改业务代码后按原流程构建和安装应用即可。
 
-开发机需要可在 `PATH` 中执行的 `java`、Kotlin 编译器及 Android SDK。`mused` 使用启动时的环境查找工具，编译过程不访问宿主工程，也不下载依赖。
+开发机需要可在 `PATH` 中执行的 `java`、Kotlin 编译器及 Android SDK。`mobileuse-daemon` 使用启动时的环境查找工具，编译过程不访问宿主工程，也不下载依赖。
 
 | 工具 | 查找方式 |
 |---|---|

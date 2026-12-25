@@ -18,9 +18,9 @@ it.each([
   ["cocoapods", "dynamic", "dynamic/ios_snapshot_demo_cocoapods"],
   ["cocoapods", "static", "static/ios_snapshot_demo_cocoapods"],
 ])("resolves the %s %s iOS build directory only on demand", async (pm, linkage, name) => {
-  vi.stubEnv("MUSE_E2E_PLATFORM", "ios");
-  vi.stubEnv("MUSE_IOS_FLUTTER_PM", pm);
-  vi.stubEnv("MUSE_IOS_COCOAPODS_LINKAGE", linkage);
+  vi.stubEnv("MOBILEUSE_E2E_PLATFORM", "ios");
+  vi.stubEnv("MOBILEUSE_IOS_FLUTTER_PM", pm);
+  vi.stubEnv("MOBILEUSE_IOS_COCOAPODS_LINKAGE", linkage);
   const revision = "0123456789abcdef";
   vi.mocked(execFileSync).mockReturnValue(JSON.stringify({ frameworkRevision: revision }));
 
@@ -35,7 +35,7 @@ it.each([
 });
 
 it("resolves Android's build directory without invoking Flutter", async () => {
-  vi.stubEnv("MUSE_E2E_PLATFORM", "android");
+  vi.stubEnv("MOBILEUSE_E2E_PLATFORM", "android");
 
   const { projectDir } = await import("./build.ts");
   expect(projectDir()).toBe(join(import.meta.dirname, "build", "snapshot_demo"));

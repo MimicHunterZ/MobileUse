@@ -8,9 +8,9 @@ import { output } from "./host.ts";
 import { tap } from "./tap.ts";
 
 test("packed CLI and bundled Indigo helpers", async () => {
-  const root = mkdtempSync("/tmp/muse-pack-");
+  const root = mkdtempSync("/tmp/mobileuse-pack-");
   try {
-    for (const name of ["protocol", "rpc", "mused", "cli"])
+    for (const name of ["protocol", "rpc", "mobileuse-daemon", "cli"])
       execFileSync("pnpm", ["pack", "--pack-destination", root], {
         cwd: join(ROOT, "packages", name),
       });
@@ -28,10 +28,10 @@ test("packed CLI and bundled Indigo helpers", async () => {
       { cwd: root },
     );
     const modules = join(root, "node_modules"),
-      cli = join(modules, ".bin/muse"),
-      dist = join(modules, "@mimichunterz/mobileuse-mused/dist"),
-      helper = join(dist, "muse-indigo");
-    for (const file of [cli, helper, join(dist, "muse-orientation")]) {
+      cli = join(modules, ".bin/mobileuse"),
+      dist = join(modules, "@mimichunterz/mobileuse-daemon/dist"),
+      helper = join(dist, "mobileuse-indigo");
+    for (const file of [cli, helper, join(dist, "mobileuse-orientation")]) {
       assert(statSync(file).isFile());
       accessSync(file, constants.X_OK);
     }

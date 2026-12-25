@@ -14,7 +14,8 @@ export function releaseVersions(root: string, mode: "--check" | "--sync") {
       globSync("packages/*/package.json", { cwd: root }).map((path) => [path, manifest]),
     ),
     "packages/cli/src/version.ts": /^export const CLI_VERSION = "([^"]*)";/dgm,
-    "packages/mused/src/client.ts": /^export const MUSED_VERSION = "([^"]*)";/dgm,
+    "packages/mobileuse-daemon/src/client.ts":
+      /^export const MOBILEUSE_DAEMON_VERSION = "([^"]*)";/dgm,
     "sdk/android/build.gradle.kts": /^ +version = "([^"]*)"/dgm,
     "sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/MobileUseInitializer.kt":
       /^ +const val SDK_VERSION: String = "([^"]*)"/dgm,

@@ -68,7 +68,7 @@ iOS 27.0、27.1 真机 SDK 镜像的 [SwiftUI](https://github.com/xybp888/iOS-SD
 - iOS 16 首先保持原编号规则，只切换调试记录来源。24 对采集共 4,158 条 SwiftUI 记录、4,542 个 SDK 节点，完整 `UiGetTreeResult` 逐字段一致。再换成新身份键，两个页面每页采集 6 次，在第 2、4 次后点击。每次相邻比较，`swiftui` 的 12/72、`gestures` 的 20/197 个 SwiftUI 节点换号均降到 0。全树节点分别为 79 和 228。
 - 26.5 原解析器对照 4,321 条记录，类型、字段集合、文字、几何与动作归属一致。其中 192 条主值可直接比较，其余核对动态类型和解析字段。该样本未读到 displayList。
 
-将 16.0 两页两组共 24 份完整 SDK 响应交给基线版本的 [RefSpace](../../packages/mused/src/snapshot/ref-space.ts) 和 [describeChanges](../../packages/mused/src/snapshot/changes.ts) 离线回放。每行累计 5 轮，首帧不计新增。仅 `parent` 一列是 changed 的子集。
+将 16.0 两页两组共 24 份完整 SDK 响应交给基线版本的 [RefSpace](../../packages/mobileuse-daemon/src/snapshot/ref-space.ts) 和 [describeChanges](../../packages/mobileuse-daemon/src/snapshot/changes.ts) 离线回放。每行累计 5 轮，首帧不计新增。仅 `parent` 一列是 changed 的子集。
 
 | 页面 | 方案 | 新增映射 | added | removed | changed | 仅 parent |
 |---|---|---:|---:|---:|---:|---:|
@@ -98,7 +98,7 @@ iOS 27.0、27.1 真机 SDK 镜像的 [SwiftUI](https://github.com/xybp888/iOS-SD
 
 ## 性能与剩余冲突
 
-2026-12-20，SwiftPM Debug，原版和单遍版各独立启动 4 次，按 ABBA、BAAB 交替。每次预热 5 次，再测 25 次，每页每版 100 个正式样本。主线程计 `MobileUseUIKit.getTree`，总耗时从切换主线程前到完整响应编码结束，包括注册表与调度。单位 ms，表格为 P50 / P95。未测 RPC、CLI、写文件或 `mused` 内存。16.0 使用两份同配置构建，26.5 使用同一二进制切换模式。只在同一页面同一系统内比较。
+2026-12-20，SwiftPM Debug，原版和单遍版各独立启动 4 次，按 ABBA、BAAB 交替。每次预热 5 次，再测 25 次，每页每版 100 个正式样本。主线程计 `MobileUseUIKit.getTree`，总耗时从切换主线程前到完整响应编码结束，包括注册表与调度。单位 ms，表格为 P50 / P95。未测 RPC、CLI、写文件或 `mobileuse-daemon` 内存。16.0 使用两份同配置构建，26.5 使用同一二进制切换模式。只在同一页面同一系统内比较。
 
 | 模拟器与页面 | 全树节点 | 原主线程 | 单遍主线程 | 原总耗时 | 单遍总耗时 |
 |---|---:|---:|---:|---:|---:|

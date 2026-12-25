@@ -12,7 +12,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { CLI_VERSION, runCli } from "./index.ts";
 
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), "muse-skill-"));
+  const dir = mkdtempSync(join(tmpdir(), "mobileuse-skill-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "mobileuse");
   const install = () => runCli(["skill", "install", "--dir", dir]);

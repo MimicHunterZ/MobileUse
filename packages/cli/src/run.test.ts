@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, expectTypeOf, it, onTestFinished } from "vitest";
-import type { Muse } from "./code-mode/api.ts";
+import type { MobileUse } from "./code-mode/api.ts";
 
 const bin = join(import.meta.dirname, "bin.ts");
 
@@ -14,14 +14,14 @@ function run(args: string[], input?: string, cwd?: string) {
   const result = spawnSync(process.execPath, [bin, "run", ...args], {
     input,
     cwd,
-    env: { ...process.env, MUSE_HOME: home },
+    env: { ...process.env, MOBILEUSE_HOME: home },
     encoding: "utf8",
     timeout: 5000,
   });
   expect(result.error).toBeUndefined();
   expect(existsSync(home)).toBe(false);
   const envelope = JSON.parse(result.stdout);
-  expect(envelope).toMatchObject({ command: "run", meta: { schema: "muse.v1" } });
+  expect(envelope).toMatchObject({ command: "run", meta: { schema: "mobileuse.v1" } });
   return { envelope, status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -117,7 +117,7 @@ it("keeps the worker result separate from application IPC messages", () => {
 it("rejects IPC results containing more than one JSON value", () => {
   const { status, envelope } = run([
     `const payload = { ok: true, json: 'null, "ok": false' }
-    await new Promise(resolve => process.send({ type: "muse.run", payload }, resolve))
+    await new Promise(resolve => process.send({ type: "mobileuse.run", payload }, resolve))
     process.exit(0)`,
   ]);
   expect(status).toBe(1);
@@ -178,13 +178,15 @@ it("serializes a deeply nested script value once with JSON property and array se
 });
 
 it("rejects a method returned without calling it", () => {
-  const { status, envelope } = run(["return muse.devices"]);
+  const { status, envelope } = run(["return mobileuse.devices"]);
   expect(status).toBe(1);
   expect(envelope).toMatchObject({ ok: false, error: { data: { name: "TypeError" } } });
 });
 
 it("reports a rejected command started by a result getter", () => {
-  const { status, envelope } = run(['return { get count() { muse.input.tap("@0"); return 1 } }']);
+  const { status, envelope } = run([
+    'return { get count() { mobileuse.input.tap("@0"); return 1 } }',
+  ]);
   expect(status).toBe(2);
   expect(envelope.error).toMatchObject({
     code: "INVALID_ARGS",
@@ -236,7 +238,7 @@ it("drains script logs to stderr before releasing a worker with an active timer"
 function scriptFile(code: string) {
   const file = join(
     tmpdir(),
-    `muse ${randomUUID()}${process.platform === "win32" ? "" : ":94"}.ts`,
+    `mobileuse ${randomUUID()}${process.platform === "win32" ? "" : ":94"}.ts`,
   );
   writeFileSync(file, code);
   onTestFinished(() => unlinkSync(file));
@@ -267,7 +269,7 @@ it("identifies an unreadable script before launching the worker", () => {
 });
 
 it("resolves static imports from cwd for inline and stdin, and the script directory for files", () => {
-  const dir = mkdtempSync(join(tmpdir(), "muse scripts "));
+  const dir = mkdtempSync(join(tmpdir(), "mobileuse scripts "));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   symlinkSync(join(import.meta.dirname, "../node_modules"), join(dir, "node_modules"), "junction");
   writeFileSync(join(dir, "helper.ts"), "let n: number = 0; export const next = () => ++n");
@@ -293,7 +295,7 @@ return [basename("/a/b"), next(), data.answer]`;
 });
 
 function runWithImport(name: string, code: string) {
-  const dir = mkdtempSync(join(tmpdir(), "muse-import-"));
+  const dir = mkdtempSync(join(tmpdir(), "mobileuse-import-"));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const main = join(dir, "main.ts");
   const attributes = name.endsWith(".json") ? ' with { type: "json" }' : "";
@@ -408,7 +410,7 @@ it("keeps the original column after a same-line import in a file with a numeric 
 });
 
 it("exposes the validated receipt fields for each input action", () => {
-  type Input = Muse["input"];
+  type Input = MobileUse["input"];
   type Receipt<A extends keyof Input> = Awaited<ReturnType<Input[A]>>;
   type Point = { x: number; y: number };
   expectTypeOf<Receipt<"key">>().toExtend<{ key: string }>();
@@ -418,8 +420,8 @@ it("exposes the validated receipt fields for each input action", () => {
 
 it("accepts per-command timeouts in script options", () => {
   type Options =
-    | Parameters<Muse["find" | "apps" | "lock" | "unlock"]>[0]
-    | Parameters<Muse["locate"]>[1];
+    | Parameters<MobileUse["find" | "apps" | "lock" | "unlock"]>[0]
+    | Parameters<MobileUse["locate"]>[1];
   expectTypeOf<NonNullable<Options>["timeout"]>().toEqualTypeOf<string | undefined>();
 });
 
@@ -433,7 +435,7 @@ it("rejects non-record options before inheriting a default input target", () => 
       Object.defineProperty({}, "then", { value() {} }),
       new (class Options {})(),
     ]) {
-      try { await muse.input.key("ENTER", options) }
+      try { await mobileuse.input.key("ENTER", options) }
       catch (error) { failures.push({ code: error.code, ...error.data }) }
     }
     return failures
@@ -445,7 +447,7 @@ it("rejects non-record options before inheriting a default input target", () => 
 
 it("rejects an explicit undefined subtree reference before requesting a global tree", () => {
   const { envelope, status } = run([
-    "const matches = []; return await muse.tree({ ref: matches[0]?.ref })",
+    "const matches = []; return await mobileuse.tree({ ref: matches[0]?.ref })",
   ]);
   expect(status).toBe(2);
   expect(envelope.error).toMatchObject({
@@ -456,14 +458,14 @@ it("rejects an explicit undefined subtree reference before requesting a global t
 
 it("rejects extra script arguments before using an unintended target", () => {
   const script = `
-    const { tap, doubletap, longpress, swipe, drag, key } = muse.input
+    const { tap, doubletap, longpress, swipe, drag, key } = mobileuse.input
     const other = { device: "elsewhere" }
     const failures = []
     for (const invoke of [
-      () => muse.devices(other), () => muse.locks(other),
-      () => muse.apps({}, other), () => muse.lock({}, other), () => muse.unlock({}, other),
-      () => muse.tree({}, other), () => muse.find({ text: "ok" }, other),
-      () => muse.locate("@1", {}, other), () => muse.eval({ code: "1" }, other),
+      () => mobileuse.devices(other), () => mobileuse.locks(other),
+      () => mobileuse.apps({}, other), () => mobileuse.lock({}, other), () => mobileuse.unlock({}, other),
+      () => mobileuse.tree({}, other), () => mobileuse.find({ text: "ok" }, other),
+      () => mobileuse.locate("@1", {}, other), () => mobileuse.eval({ code: "1" }, other),
       () => tap("@1", {}, other), () => doubletap("@1", {}, other),
       () => longpress("@1", {}, other), () => swipe("up", {}, other),
       () => swipe("@1", "up", {}, other), () => drag("@1", "@2", {}, other),
@@ -488,7 +490,7 @@ it("rejects invalid tap targets before sending any input", () => {
       null, "@0", {ref: "@1"}, {ref: "@1", x: 10, y: 20}, {x: 1}, {x: "10", y: 5}, {x: -1, y: 10},
     ]) {
       try {
-        await muse.input.tap(target)
+        await mobileuse.input.tap(target)
       } catch (error) {
         failures.push({code: error.code, ...error.data})
       }
@@ -512,7 +514,7 @@ it("rejects ambiguous eval sources and missing bindings before connecting", () =
       { code: 1 },
       { code: "1", thread: "invalid" }
     ]) {
-      try { await muse.eval(options) }
+      try { await mobileuse.eval(options) }
       catch (error) { errors.push({ code: error.code, data: error.data }) }
     }
     return errors
@@ -529,7 +531,7 @@ it("rejects invalid doubletap intervals before connecting", () => {
     const failures = []
     for (const interval of [0, -1, 1.5, "100ms", 2147483648]) {
       try {
-        await muse.input.doubletap("@1", { interval })
+        await mobileuse.input.doubletap("@1", { interval })
       } catch (error) {
         failures.push({ code: error.code, ...error.data })
       }
@@ -543,7 +545,7 @@ it("rejects invalid doubletap intervals before connecting", () => {
 
 it("reports invalid gesture combinations and keys as not sent before connecting", () => {
   const script = `
-    const { longpress, swipe, drag, key } = muse.input
+    const { longpress, swipe, drag, key } = mobileuse.input
     const point = { x: 20, y: 30 }
     const failures = []
     for (const invoke of [

@@ -5,8 +5,8 @@
 以下示例任选其一。`--duration` 用毫秒数，`--timeout` 需要单位，覆盖排队、准备、按压和操作后采集。总超时应长于按压时长，给其他步骤留出时间。
 
 ```bash
-muse longpress @12
-muse longpress 540,1200 --duration 800 --timeout 5s
+mobileuse longpress @12
+mobileuse longpress 540,1200 --duration 800 --timeout 5s
 ```
 
 按应用的长按阈值选择时长。按压太短可能触发单击，其他手势也可能接收触摸。检查预期菜单、选中状态或应用回调。

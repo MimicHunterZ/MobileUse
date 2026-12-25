@@ -1,14 +1,17 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-export const { MUSE_IOS_FLUTTER_PM: pm = "spm", MUSE_IOS_COCOAPODS_LINKAGE: linkage = "dynamic" } =
-  process.env;
+export const {
+  MOBILEUSE_IOS_FLUTTER_PM: pm = "spm",
+  MOBILEUSE_IOS_COCOAPODS_LINKAGE: linkage = "dynamic",
+} = process.env;
 
 // Xcode caches precompiled Flutter headers by project path across builds.
 export function iosProject(): string {
-  if (pm !== "spm" && pm !== "cocoapods") throw new Error(`Invalid MUSE_IOS_FLUTTER_PM: ${pm}`);
+  if (pm !== "spm" && pm !== "cocoapods")
+    throw new Error(`Invalid MOBILEUSE_IOS_FLUTTER_PM: ${pm}`);
   if (pm === "cocoapods" && linkage !== "dynamic" && linkage !== "static")
-    throw new Error(`Invalid MUSE_IOS_COCOAPODS_LINKAGE: ${linkage}`);
+    throw new Error(`Invalid MOBILEUSE_IOS_COCOAPODS_LINKAGE: ${linkage}`);
   const { frameworkRevision } = JSON.parse(
     execFileSync("flutter", ["--version", "--machine"], { encoding: "utf8" }),
   );

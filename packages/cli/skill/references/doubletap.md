@@ -5,8 +5,8 @@
 以下示例任选其一。间隔用毫秒数，命令总超时 `--timeout` 需要单位，须给排队、选点、两次点击、间隔和界面采集留出时间。
 
 ```bash
-muse doubletap @12
-muse doubletap 540,1200 --interval 150 --timeout 5s --format json
+mobileuse doubletap @12
+mobileuse doubletap 540,1200 --interval 150 --timeout 5s --format json
 ```
 
 第二次按下前的检查、设备调度和传输可能延长间隔。`sent` 表示两次点击均已发送。满足[采集条件](../SKILL.md#操作后的界面)时，第二次点击后采集一次。核对预期的缩放、选中状态或应用回调。超过应用的双击阈值时可能触发两次单击。

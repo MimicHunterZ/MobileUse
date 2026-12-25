@@ -10,16 +10,16 @@ import {
   rmSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { resolveMusePaths } from "@mimichunterz/mobileuse-mused/client";
+import { resolveMobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
 import { InputParamsSchema, type InputUi } from "@mimichunterz/mobileuse-protocol";
 import { checkSnapshot } from "@mimichunterz/mobileuse-snapshot-test";
 import { parse } from "yaml";
 
 export const ROOT = resolve(import.meta.dirname, "../..");
 export const CLI = join(ROOT, "packages/cli/dist/bin.mjs");
-export type Muse = ReturnType<typeof createMuse>;
+export type MobileUse = ReturnType<typeof createMobileUse>;
 
-export function parseMuseJson(stdout: string, args: string[]) {
+export function parseMobileUseJson(stdout: string, args: string[]) {
   const body = JSON.parse(stdout);
   if (!body.ok) return { body };
   if (args[0] === "tree" || args[0] === "find") {
@@ -51,20 +51,20 @@ function outputFormat(args: string[]) {
 
 type AndroidTarget = { device: string; app: string };
 
-const targetKeys = ["MUSE_DEVICE", "MUSE_APP", "MUSE_LOCK"] as const;
-type MuseEnvironment = { MUSE_HOME: string } & Partial<
+const targetKeys = ["MOBILEUSE_DEVICE", "MOBILEUSE_APP", "MOBILEUSE_LOCK"] as const;
+type MobileUseEnvironment = { MOBILEUSE_HOME: string } & Partial<
   Record<
     | (typeof targetKeys)[number]
     | "PATH"
     | "TMPDIR"
     | "FLUTTER_ROOT"
-    | "MUSE_FLUTTER_ROOT"
+    | "MOBILEUSE_FLUTTER_ROOT"
     | "FVM_CACHE_PATH",
     string
   >
 >;
 
-function scopeAdb(env: MuseEnvironment, home: string, target?: AndroidTarget) {
+function scopeAdb(env: MobileUseEnvironment, home: string, target?: AndroidTarget) {
   const which = spawnSync("which", ["adb"], { encoding: "utf8" });
   if (which.status === 1 && !target) return;
   assert(which.status === 0, "adb is required for Android tests");
@@ -76,13 +76,13 @@ function scopeAdb(env: MuseEnvironment, home: string, target?: AndroidTarget) {
   chmodSync(script, 0o755);
   Object.assign(env, {
     PATH: `${shim}:${env.PATH}`,
-    MUSE_E2E_REAL_ADB: executable,
-    MUSE_E2E_SCOPED_DEVICE: target?.device,
-    MUSE_E2E_SCOPED_APP: target?.app,
+    MOBILEUSE_E2E_REAL_ADB: executable,
+    MOBILEUSE_E2E_SCOPED_DEVICE: target?.device,
+    MOBILEUSE_E2E_SCOPED_APP: target?.app,
   });
 }
 
-export function createMuse({
+export function createMobileUse({
   command = [process.execPath, CLI],
   android,
 }: {
@@ -90,10 +90,10 @@ export function createMuse({
   android?: AndroidTarget;
 } = {}) {
   const [executable, ...prefix] = command;
-  assert(executable, "Missing muse executable");
+  assert(executable, "Missing mobileuse executable");
   // Keep the daemon's Unix socket path short even when the checkout is deeply nested.
-  const home = mkdtempSync("/tmp/muse-e2e-");
-  const env: MuseEnvironment = { ...process.env, MUSE_HOME: home };
+  const home = mkdtempSync("/tmp/mobileuse-e2e-");
+  const env: MobileUseEnvironment = { ...process.env, MOBILEUSE_HOME: home };
   for (const key of targetKeys) delete env[key];
 
   try {
@@ -116,7 +116,7 @@ export function createMuse({
     const result = raw(...jsonInputArgs(args));
     if (result.code !== code)
       throw new Error(
-        `muse ${args.join(" ")} exited ${result.code}, expected ${code}\n${result.stderr}\n${result.stdout}`,
+        `mobileuse ${args.join(" ")} exited ${result.code}, expected ${code}\n${result.stderr}\n${result.stdout}`,
       );
     const format = outputFormat(args);
     if (code === 0 && isInput(args) && format === "text") return result.stdout;
@@ -124,7 +124,7 @@ export function createMuse({
       if (format === "yaml") checkSnapshot(parse(result.stdout), args);
       return result.stdout;
     }
-    const { body } = parseMuseJson(result.stdout, args);
+    const { body } = parseMobileUseJson(result.stdout, args);
     assert.equal(body.ok, code === 0, result.stdout);
     return body.ok ? body.data : body.error;
   }
@@ -143,7 +143,7 @@ export function createMuse({
       try {
         const { stopping } = invoke(0, ["daemon", "stop"]);
         // The daemon acknowledges stop before cleaning up its forwards and removing its PID file.
-        const { pidPath } = resolveMusePaths(home);
+        const { pidPath } = resolveMobileUsePaths(home);
         const deadline = performance.now() + 30000;
         const pause = new Int32Array(new SharedArrayBuffer(4));
         while (stopping && existsSync(pidPath)) {

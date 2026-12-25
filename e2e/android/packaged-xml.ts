@@ -7,7 +7,7 @@ import { beforeAll, expect, it } from "vitest";
 import { apk, buildLocate, locateDirectory } from "./build-locate.ts";
 
 const KEY = "mobileuse_locate_xml_source";
-const MARKER = "MUSE_XML_2|";
+const MARKER = "MOBILEUSE_XML_2|";
 const LAYOUT = /^res\/layout(?:-[^/]+)?\/[^/]+\.xml$/;
 
 function dump(aapt: string, kind: string, apk: string, file?: string): string {

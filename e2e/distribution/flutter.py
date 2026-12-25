@@ -13,8 +13,8 @@ def build(root, url, revision, evidence, platform):
     android = platform == "android"
     app = root / ("snapshot_demo" if android else "p5host")
     env = dict(os.environ, PUB_CACHE=str(root / "pub"))
-    env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if not shutil.which("muse", path=p))
-    assert not shutil.which("muse", path=env["PATH"])
+    env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if not shutil.which("mobileuse", path=p))
+    assert not shutil.which("mobileuse", path=env["PATH"])
 
     def flutter(*args):
         subprocess.run(["flutter", *args], env=env, cwd=app if app.exists() else root, check=True)

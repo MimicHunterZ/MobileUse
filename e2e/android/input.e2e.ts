@@ -9,8 +9,8 @@ import {
   flatten,
   fullSnapshot,
   launch,
-  muse,
-  museJson,
+  mobileuse,
+  mobileuseJson,
   requireNode,
   setupDemo,
 } from "./demo.ts";
@@ -31,22 +31,22 @@ it("reports changes since the last complete tree even after a field-only query",
     ["INVALID_ARGS", "@1"],
     ["LOCK_REQUIRED", "--lock", "invalid"],
   ]) {
-    expect(museJson("key", "DELETE", ...args).body.error).toMatchObject({
+    expect(mobileuseJson("key", "DELETE", ...args).body.error).toMatchObject({
       code,
       data: { delivery: "not_sent" },
     });
   }
-  expect(museJson("key", "DELETE").body.data).toEqual({
+  expect(mobileuseJson("key", "DELETE").body.data).toEqual({
     deviceId: device,
     key: "DELETE",
     via: "adb",
     delivery: "sent",
   });
   const ref = `@${field.id}`;
-  const current = museJson("tree", ref, "--full", "--format", "json").body.data;
+  const current = mobileuseJson("tree", ref, "--full", "--format", "json").body.data;
   expect(current.snapshotId).not.toBe(original.snapshotId);
   expect(current.tree).toMatchObject([{ id: field.id, text: "Draf" }]);
-  expect(museJson("key", "ENTER", "--app", APP_ID).body.data).toMatchObject({
+  expect(mobileuseJson("key", "ENTER", "--app", APP_ID).body.data).toMatchObject({
     deviceId: device,
     key: "ENTER",
     via: "adb",
@@ -61,7 +61,7 @@ it("dismisses the foreground dialog with BACK", async () => {
   await launch(["--ez", "show_dialog", "true"]);
   const texts = () => flatten(fullSnapshot().tree).map((n) => n.text);
   await expect.poll(texts).toContain("确认操作");
-  expect(museJson("key", "BACK", "--app", APP_ID).body.data).toMatchObject({
+  expect(mobileuseJson("key", "BACK", "--app", APP_ID).body.data).toMatchObject({
     ui: { kind: "diff" },
     deviceId: device,
     key: "BACK",
@@ -75,13 +75,14 @@ it("dismisses the foreground dialog with BACK", async () => {
 it("refreshes script queries after an ordinary CLI tap without changing the saved snapshot", async () => {
   await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
   const counter = () =>
-    museJson("run", 'return await muse.find({ testId: "state-counter-current-value" })').body.data;
+    mobileuseJson("run", 'return await mobileuse.find({ testId: "state-counter-current-value" })')
+      .body.data;
   const first = counter();
   expect(first.matches).toMatchObject([{ text: "当前值：0" }]);
   const saved = readFileSync(first.snapshotPath, "utf8");
-  const increment = museJson("find", "--id", "state-counter-increment").body.data.matches;
+  const increment = mobileuseJson("find", "--id", "state-counter-increment").body.data.matches;
   expect(increment).toHaveLength(1);
-  expect(museJson("tap", increment[0].ref).body.data.delivery).toBe("sent");
+  expect(mobileuseJson("tap", increment[0].ref).body.data.delivery).toBe("sent");
   await expect.poll(counter).toMatchObject({
     snapshotId: expect.not.stringMatching(new RegExp(`^${first.snapshotId}$`)),
     matches: [{ ref: first.matches[0].ref, text: "当前值：1" }],
@@ -98,11 +99,11 @@ it("delivers tap and doubletap and reads live counter updates through the same r
       .filter((line) => line.startsWith("down "));
   const original = fullSnapshot();
   const file = readFileSync(original.snapshotPath, "utf8");
-  const counter = () => museJson("find", "--id", "state-counter-current-value").body.data;
+  const counter = () => mobileuseJson("find", "--id", "state-counter-current-value").body.data;
   const first = counter();
   expect(first.matches[0].text).toBe("当前值：0");
   const ref = first.matches[0].ref;
-  const readCounter = () => museJson("tree", ref, "--format", "json").body.data;
+  const readCounter = () => mobileuseJson("tree", ref, "--format", "json").body.data;
   const view = readCounter();
   expect(view.snapshotId).not.toBe(first.snapshotId);
   expect(view.tree[0].text).toBe("当前值：0");
@@ -122,13 +123,13 @@ it("delivers tap and doubletap and reads live counter updates through the same r
     ["NOT_FOUND", point, "--app", `${APP_ID}:0`],
     ["TIMEOUT", point, "--timeout", "1ms"],
   ]) {
-    const result = museJson("tap", ...args);
+    const result = mobileuseJson("tap", ...args);
     expect(result.body.error).toMatchObject({ code, data: { delivery: "not_sent" } });
   }
   expect(downs()).toEqual(before);
   expect(counter().matches).toEqual(first.matches);
   for (const [index, args] of [["--app", `${target}:${pid}`], []].entries()) {
-    const tap = museJson("tap", point, ...args);
+    const tap = mobileuseJson("tap", point, ...args);
     expect(tap.body, tap.body.error?.message).toMatchObject({
       ok: true,
       command: "tap",
@@ -157,8 +158,9 @@ it("delivers tap and doubletap and reads live counter updates through the same r
   expect(refreshed.snapshotId).not.toBe(original.snapshotId);
   expect(counter().matches[0]).toMatchObject({ ref, text: "当前值：2" });
   expect(readCounter().tree[0].text).toBe("当前值：2");
-  const increment = museJson("find", "--id", "state-counter-increment").body.data.matches[0].ref;
-  const twice = museJson("doubletap", increment).body.data;
+  const increment = mobileuseJson("find", "--id", "state-counter-increment").body.data.matches[0]
+    .ref;
+  const twice = mobileuseJson("doubletap", increment).body.data;
   expect(twice).toMatchObject({
     delivery: "sent",
     target: increment,
@@ -171,21 +173,21 @@ it("delivers tap and doubletap and reads live counter updates through the same r
   expect(twice).not.toHaveProperty("snapshotId");
   expect(counter().matches[0]).toMatchObject({ ref, text: "当前值：4" });
   expect(downs()).toHaveLength(before.length + 2);
-  expect(museJson("key", "HOME").body.data.delivery).toBe("sent");
+  expect(mobileuseJson("key", "HOME").body.data.delivery).toBe("sent");
   await expect.poll(demoApp, { timeout: 10_000 }).toMatchObject({ pid, foreground: false });
   await expect
     .poll(() => adb(device, "shell", "dumpsys", "window").match(/mCurrentFocus=.*/)?.[0])
     .not.toContain(APP_ID);
-  expect(museJson("tap", point, "-a", APP_ID).body.error).toMatchObject({
+  expect(mobileuseJson("tap", point, "-a", APP_ID).body.error).toMatchObject({
     code: "APP_NOT_FOREGROUND",
     data: { delivery: "not_sent" },
   });
-  expect(museJson("find", "--id", "state-counter-current-value").body).toMatchObject({
+  expect(mobileuseJson("find", "--id", "state-counter-current-value").body).toMatchObject({
     ok: false,
     error: { code: "APP_NOT_FOREGROUND" },
   });
   await launch();
-  expect(museJson("tree", ref).body.error?.code).toBe("STALE_REF");
+  expect(mobileuseJson("tree", ref).body.error?.code).toBe("STALE_REF");
 });
 
 it("compact input diff and JSON share the last observed baseline", async () => {
@@ -196,14 +198,14 @@ it("compact input diff and JSON share the last observed baseline", async () => {
     "increment",
   );
   const target = `@${increment.id}`;
-  const result = muse("tap", target);
+  const result = mobileuse("tap", target);
   expect(result.code, result.stdout).toBe(0);
   expect(result.stdout).toContain(`tap ${target} sent\n`);
   expect(result.stdout).toMatch(/^diff:$/m);
   expect(result.stdout).toContain("当前值：1");
   const snapshotId = result.stdout.match(/^snapshotId: (.+)$/m)?.[1];
   assert.isDefined(snapshotId);
-  const next = museJson("tap", target, "--format", "json");
+  const next = mobileuseJson("tap", target, "--format", "json");
   expect(next.body.data.ui).toMatchObject({ kind: "diff", baseSnapshotId: snapshotId });
   assert.isDefined(next.snapshot);
   expect(flatten(next.snapshot.tree).some((node) => node.text === "当前值：2")).toBe(true);
@@ -211,9 +213,9 @@ it("compact input diff and JSON share the last observed baseline", async () => {
 
 it("returns the full UI on the first action after find and a diff on the next action", async () => {
   await launch([], ".debug.ReferenceTapActivity");
-  const first = museJson("find", "First", "--exact").body.data;
+  const first = mobileuseJson("find", "First", "--exact").body.data;
   const target = first.matches[0].ref;
-  const { body, snapshot } = museJson("tap", target);
+  const { body, snapshot } = mobileuseJson("tap", target);
   const initial = body.data;
   expect(initial).toMatchObject({
     delivery: "sent",
@@ -226,8 +228,8 @@ it("returns the full UI on the first action after find and a diff on the next ac
     flatten(snapshot.tree).find((node) => node.text === "Calls First"),
     "first call",
   );
-  const second = museJson("find", "Second", "--exact").body.data.matches[0].ref;
-  const next = museJson("tap", second);
+  const second = mobileuseJson("find", "Second", "--exact").body.data.matches[0].ref;
+  const next = mobileuseJson("tap", second);
   expect(next.body.data.ui).toMatchObject({
     kind: "diff",
     baseSnapshotId: initial.ui.snapshotId,
@@ -251,11 +253,11 @@ it("queries targets and captures the UI once each for every successful reference
       adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "MobileUsePerf:I")
         .split(/\r?\n/)
         .filter((line) => line.startsWith("rpc id="));
-    expect(museJson("tap", "@1").body.error).toMatchObject({
+    expect(mobileuseJson("tap", "@1").body.error).toMatchObject({
       code: "STALE_REF",
       data: { delivery: "not_sent" },
     });
-    const snapshot = museJson("tree", "--format", "json", "--depth", "1").body.data;
+    const snapshot = mobileuseJson("tree", "--format", "json", "--depth", "1").body.data;
     const file = readFileSync(snapshot.snapshotPath, "utf8");
     const nodes = flatten(JSON.parse(file).tree);
     const ref = (name: string) =>
@@ -267,11 +269,11 @@ it("queries targets and captures the UI once each for every successful reference
       }`;
     const first = ref("First");
     const second = ref("Second");
-    const view = () => museJson("tree", first, "--format", "json").body.data;
+    const view = () => mobileuseJson("tree", first, "--format", "json").body.data;
     const original = view();
     expect(original.snapshotId).not.toBe(snapshot.snapshotId);
     await expect.poll(requests).toHaveLength(2);
-    expect(museJson("tap", ref("Empty")).body.error).toMatchObject({
+    expect(mobileuseJson("tap", ref("Empty")).body.error).toMatchObject({
       code: "UNSUPPORTED",
       data: { delivery: "not_sent" },
     });
@@ -279,7 +281,7 @@ it("queries targets and captures the UI once each for every successful reference
     let baseline = snapshot.snapshotId;
     for (const target of [first, second, first]) {
       const before = requests().length;
-      const result = museJson("tap", target);
+      const result = mobileuseJson("tap", target);
       expect(result.body, JSON.stringify(result.body.error)).toMatchObject({
         ok: true,
         data: {
@@ -306,20 +308,20 @@ it("queries targets and captures the UI once each for every successful reference
 
 it("follows the moved button and refuses to retarget a same-label replacement", async () => {
   await launch([], ".debug.ReferenceTapActivity");
-  const compact = museJson("tree", "--format", "json", "--depth", "1").body.data;
+  const compact = mobileuseJson("tree", "--format", "json", "--depth", "1").body.data;
   const { snapshotId, snapshotPath } = compact;
   const file = readFileSync(snapshotPath, "utf8");
-  const find = (text: string) => museJson("find", text, "--exact").body.data;
+  const find = (text: string) => mobileuseJson("find", text, "--exact").body.data;
   const move = find("Move");
   const remove = find("Remove");
   const a = move.matches[0].ref;
   const b = remove.matches[0].ref;
   expect(flatten(compact.tree).some((node) => node.text === "Move")).toBe(false);
-  const subtree = (ref: string) => museJson("tree", ref, "--format", "json").body.data;
+  const subtree = (ref: string) => mobileuseJson("tree", ref, "--format", "json").body.data;
   const original = subtree(a).tree[0];
   let baseline = snapshotId;
   const tap = (target: string, ...args: string[]) => {
-    const result = museJson("tap", target, ...args);
+    const result = mobileuseJson("tap", target, ...args);
     expect(result.body, JSON.stringify(result.body.error)).toMatchObject({
       ok: true,
       data: {
@@ -334,7 +336,7 @@ it("follows the moved button and refuses to retarget a same-label replacement", 
     return result.body.data;
   };
   const reject = (target: string, code: string) => {
-    expect(museJson("tap", target).body.error).toMatchObject({
+    expect(mobileuseJson("tap", target).body.error).toMatchObject({
       code,
       data: { delivery: "not_sent" },
     });
@@ -353,12 +355,12 @@ it("follows the moved button and refuses to retarget a same-label replacement", 
   expect(next).not.toBe(b);
   expect(removed.ui.removed).toContain(b);
   expect(removed.ui.added[next]).toMatchObject({ text: "Remove" });
-  const rejected = museJson("tap", b);
+  const rejected = mobileuseJson("tap", b);
   expect(rejected.body.error).toMatchObject({
     code: expect.stringMatching(/^(NOT_HITTABLE|STALE_REF)$/),
     data: { delivery: "not_sent" },
   });
-  expect(museJson("tree", b, "--format", "json").body.error?.code).toMatch(
+  expect(mobileuseJson("tree", b, "--format", "json").body.error?.code).toMatch(
     /^(NOT_HITTABLE|STALE_REF)$/,
   );
   const second = tap(a);
@@ -382,7 +384,7 @@ it("runs a script that deletes one character before submitting the focused field
   expect(flatten(fullSnapshot().tree)).toContainEqual(
     expect.objectContaining({ text: "Draft", state: expect.objectContaining({ focused: true }) }),
   );
-  expect(museJson("run", deleteAndSubmit, "--app", APP_ID).body.data).toEqual([
+  expect(mobileuseJson("run", deleteAndSubmit, "--app", APP_ID).body.data).toEqual([
     { key: "DELETE", delivery: "sent", via: "adb", ui: "diff" },
     { key: "ENTER", delivery: "sent", via: "adb", ui: "diff" },
   ]);

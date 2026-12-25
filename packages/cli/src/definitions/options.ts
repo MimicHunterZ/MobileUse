@@ -14,7 +14,7 @@ export const deviceOption = {
   name: "device",
   alias: "-d",
   kind: "value",
-  env: "MUSE_DEVICE",
+  env: "MOBILEUSE_DEVICE",
   value: { syntax: "<id>", description: "设备标识" },
   description: "选择设备，持锁时须与锁绑定的设备一致",
 } as const satisfies Option;
@@ -23,16 +23,16 @@ export const appOption = {
   name: "app",
   alias: "-a",
   kind: "value",
-  env: "MUSE_APP",
+  env: "MOBILEUSE_APP",
   value: { syntax: "<appId>[:<pid>]", description: "应用标识和可选的进程号" },
-  description: "选择应用，多进程时指定 PID。也可使用 muse apps 返回的完整目标",
+  description: "选择应用，多进程时指定 PID。也可使用 mobileuse apps 返回的完整目标",
 } as const satisfies Option;
 
 export const lockOption = {
   name: "lock",
   alias: "-l",
   kind: "value",
-  env: "MUSE_LOCK",
+  env: "MOBILEUSE_LOCK",
   value: { syntax: "<lockId>", description: "设备锁标识" },
   description: "复用本次任务持有的设备锁",
 } as const satisfies Option;

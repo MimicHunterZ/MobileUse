@@ -2,7 +2,7 @@
 
 > 本文记录 `8210b65` 上的原型与接入建议。iOS 模拟器已支持[源码定位](../architecture/runtime.md#ios-模拟器)。按 [ADR 0017](../adr/0017-session-node-references.md)，SDK 通过[会话内的 `localId`](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift) 复核原目标，再查询来源。
 
-当时建议沿用 [`muse locate @ref`](../../.agents/skills/mobileuse/references/locate.md)，先返回快照中可核对的页面、组件和标识。有匹配的构建产物时，再给出自定义类型声明和方法定义。UIKit 的创建、属性写入和 SwiftUI 的控件调用各需独立证据，结果应写清行号指向什么。
+当时建议沿用 [`mobileuse locate @ref`](../../.agents/skills/mobileuse/references/locate.md)，先返回快照中可核对的页面、组件和标识。有匹配的构建产物时，再给出自定义类型声明和方法定义。UIKit 的创建、属性写入和 SwiftUI 的控件调用各需独立证据，结果应写清行号指向什么。
 
 这与 [#35](https://github.com/MimicHunterZ/MobileUse/issues/35) 优先提供结构信息、按需记录修改历史的取舍一致。以下为调研建议，沿用 [ADR 0004](../adr/0004-build-only-integration.md) 的接入边界，宿主业务代码无需手工添加标记。
 
@@ -46,7 +46,7 @@ xcrun atos -arch arm64 -o "$dsym/Contents/Resources/DWARF/Host" -fullPath \
 ```
 
 - 常规查询无需附加调试器。分配栈需在事发前启用，本次单次 `malloc_history` 查询约 10 秒，适合作为对照。若需要属性历史，可选在 Debug 启动时拦截初始化与指定 setter，在对象上分别保存创建栈和各属性最近一次写入栈。按钮还需区分状态。查询时才开记录无法还原此前的写入。
-- 采集时冻结对应记录，避免刷新、异步赋值或 Cell 复用后读到新内容的写入。只保留调用地址和镜像身份，按需交给 `mused` 符号化。要实测冷启动、滚动、持续更新的 CPU 与内存开销，再决定拦截范围。动态断点的用途见 [ADR 0009](../adr/0009-mused-managed-native-debugging.md)。
+- 采集时冻结对应记录，避免刷新、异步赋值或 Cell 复用后读到新内容的写入。只保留调用地址和镜像身份，按需交给 `mobileuse-daemon` 符号化。要实测冷启动、滚动、持续更新的 CPU 与内存开销，再决定拦截范围。动态断点的用途见 [ADR 0009](../adr/0009-mobileuse-daemon-managed-native-debugging.md)。
 - [符号化](https://developer.apple.com/documentation/xcode/adding-identifiable-symbol-names-to-a-crash-report)按每帧所属镜像、架构和地址计算。Debug 可使用保留调试信息的本机构建产物，有单独 dSYM 时[校验 UUID](https://developer.apple.com/documentation/xcode/building-your-app-to-include-debugging-information)。还需考虑 [`.debug.dylib`](https://developer.apple.com/documentation/xcode/understanding-build-product-layout-changes) 和业务 Framework。实测已安装的 Host UUID 以 `5FA715B9` 开头，另一份同名 Mixed 产物以 `04A8CF6F` 开头。即使 UUID 匹配，`atos -fullPath` 仍返回迁移前的 `e2e/ios/Sources/Host`。输出应区分构建时路径和已核对的当前工作区路径。
 
 ## SwiftUI 控件调用
@@ -71,7 +71,7 @@ xcrun swift-frontend -emit-silgen -Onone -g -emit-verbose-sil \
 |---|---|
 | [两个 Save 按钮](../../demos/ios/Sources/Host/SwiftUISample.swift#L10) | 禁用按钮和可用按钮分别得到 `10:13`、`13:13`。按这一顺序，16.0 对应 `@28`、`@54`，26.5 对应 `@57`、`@9`。实际遍历顺序不同 |
 | [混排与重复文字](../../demos/ios/Sources/Host/SwiftUILayout.swift#L56) | 按钮指向第 56 行，内部文字指向第 57 行。左右两个 Duplicate 分别指向第 60、61 行。原生 UILabel 的外层 Marker 指向第 63 行，原生对象自身未标记 |
-| 条件分支与重排 | `muse tap @ref` 点击 Flip 后重新采集。相同位置、相同文字的 Same 从第 11 行切换到第 9 行。两行列表视觉顺序互换，均指向第 14 行循环体 |
+| 条件分支与重排 | `mobileuse tap @ref` 点击 Flip 后重新采集。相同位置、相同文字的 Same 从第 11 行切换到第 9 行。两行列表视觉顺序互换，均指向第 14 行循环体 |
 | [延迟加载](../../demos/ios/Sources/Host/SwiftUILayout.swift#L83) | 触发示例的 `SIGUSR1` 后，`scrollTo(10)` 使可见行从 0–4 切换到 10–14。采集到的行均指向 `83:29` |
 | Storyboard | 两个无业务标识、同标题按钮分别指向第 12、19 行。首个按钮原有的 `tag=91` 与 `layer.cornerRadius=4` 均保留 |
 | XIB | 同一文件实例化两次，四个同名标签依次指向第 11、14、11、14 行。跨行开标签取起始行。页面中由代码创建的同名标签无 XML 标记 |
@@ -94,7 +94,7 @@ xcrun swift-frontend -emit-silgen -Onone -g -emit-verbose-sil \
 
 ## 原型阶段的接入建议
 
-1. 先在 [`SnapshotStore`](../../packages/mused/src/snapshot/snapshot-store.ts) 的完整快照上验证结构查询。按 [父节点索引](../../packages/mused/src/snapshot/snapshot-nodes.ts) 和页面 `rootId` 找最近页面，页面引用单独处理。自定义组件身份由 SDK 在解析时保留，避免守护进程猜测框架类名。Flutter 的 Widget 位置应由 [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)提供，当时只记录本地来源标志等信息。回挂的 UIKit 子树仍按原生节点处理。
-2. 正式接入时沿用 [`ui.locate`](../../protocol/schema/ui.ts) 的代次与本地编号，扩展结果类型，区分归属、定义、构造调用、写入和处理函数。保持 [现有前台、连接、引用和对象存活检查](../../.agents/skills/mobileuse/references/locate.md)。[`SnapshotQuery`](../../packages/mused/src/snapshot/snapshot-query.ts) 当时只支持 Android，iOS 的 [握手](../../sdk/ios/Sources/MobileUseTransport/SimulatorServer.swift)和[请求分发](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift)只支持采集。SDK 与守护进程的契约需一起更新。
+1. 先在 [`SnapshotStore`](../../packages/mobileuse-daemon/src/snapshot/snapshot-store.ts) 的完整快照上验证结构查询。按 [父节点索引](../../packages/mobileuse-daemon/src/snapshot/snapshot-nodes.ts) 和页面 `rootId` 找最近页面，页面引用单独处理。自定义组件身份由 SDK 在解析时保留，避免守护进程猜测框架类名。Flutter 的 Widget 位置应由 [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)提供，当时只记录本地来源标志等信息。回挂的 UIKit 子树仍按原生节点处理。
+2. 正式接入时沿用 [`ui.locate`](../../protocol/schema/ui.ts) 的代次与本地编号，扩展结果类型，区分归属、定义、构造调用、写入和处理函数。保持 [现有前台、连接、引用和对象存活检查](../../.agents/skills/mobileuse/references/locate.md)。[`SnapshotQuery`](../../packages/mobileuse-daemon/src/snapshot/snapshot-query.ts) 当时只支持 Android，iOS 的 [握手](../../sdk/ios/Sources/MobileUseTransport/SimulatorServer.swift)和[请求分发](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift)只支持采集。SDK 与守护进程的契约需一起更新。
 3. 每次采集新建 [`NodeRegistry`](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift)，首次 `beginSnapshot()` 后计数均为 1，当时的响应省略代次。建议用 `ui.getTree` 请求 UUID 标识该代，会话仅保留成功发布的一代、对象弱引用与按本地编号冻结的证据。新采集开始、断连时作废旧表，防止取消或迟到响应覆盖新表。`SwiftUINodeHandle` 只弱持有宿主，查询时不能按旧路径重找子视图。
 4. 将双版本样例接到正式命令，补测树刷新、断连、对象释放、Cell 复用及未插桩场景。涉及本机符号化时另验缺失产物、UUID 不匹配、旧路径和重复定义。UIKit 的属性修改历史可独立评估。

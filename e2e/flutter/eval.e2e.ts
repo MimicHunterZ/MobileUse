@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
-import { createMuse } from "../shared/cli.ts";
+import { createMobileUse } from "../shared/cli.ts";
 import { projectDir, shell, simctl } from "./build.ts";
 import {
   app,
@@ -11,7 +11,7 @@ import {
   flatten,
   ios,
   launch,
-  muse,
+  mobileuse,
   open,
   read,
   refresh,
@@ -28,12 +28,12 @@ const evalScene: Scenario = {
   report: false,
 };
 
-afterAll(() => muse?.close());
+afterAll(() => mobileuse?.close());
 
 async function sendToBackground(pid: number) {
-  expect(muse("key", "HOME", "-d", device).delivery).toBe("sent");
+  expect(mobileuse("key", "HOME", "-d", device).delivery).toBe("sent");
   await expect
-    .poll(() => muse("apps", "-d", device).apps, { timeout: 10000 })
+    .poll(() => mobileuse("apps", "-d", device).apps, { timeout: 10000 })
     .toContainEqual(expect.objectContaining({ appId: app, pid, foreground: false }));
 }
 
@@ -44,7 +44,7 @@ async function bringToForeground(pid: number) {
     shell("am", "start", "-W", "--activity-single-top", "-n", `${app}/.MainActivity`);
   }
   await expect
-    .poll(() => muse("apps", "-d", device).apps, { timeout: 10000 })
+    .poll(() => mobileuse("apps", "-d", device).apps, { timeout: 10000 })
     .toContainEqual(expect.objectContaining({ appId: app, pid, foreground: true }));
 }
 
@@ -60,7 +60,7 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
   const badgeRef = `@${badge.id}`;
   const transientRef = `@${transient.id}`;
 
-  const inspected = muse(
+  const inspected = mobileuse(
     ...evalArgs,
     panelRef,
     '{"count": state._counter, "widget": widget.runtimeType.toString(), "hasRenderObject": renderObject != null, "brightness": Theme.of(self).brightness.name}',
@@ -76,7 +76,7 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
     },
   });
 
-  const mutated = muse(
+  const mutated = mobileuse(
     ...evalArgs,
     panelRef,
     'state.setState(() { state._counter = 42; state._label = "count=42"; })',
@@ -87,7 +87,7 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
   const updated = await refresh();
   expect(updated.tagged("eval-label").text).toBe("count=42");
 
-  const pendingPinsAfterConsume = muse(
+  const pendingPinsAfterConsume = mobileuse(
     ...evalArgs,
     "--library",
     "mobileuse_flutter/src/eval_bridge.dart",
@@ -95,11 +95,11 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
   );
   expect(pendingPinsAfterConsume.value).toBe(0);
 
-  expect(muse.error(2, ...evalArgs, panelRef, "noSuchCompileSymbol + 1")).toMatchObject({
+  expect(mobileuse.error(2, ...evalArgs, panelRef, "noSuchCompileSymbol + 1")).toMatchObject({
     code: "COMPILE_ERROR",
     data: { execution: "not_started" },
   });
-  const pendingPinsAfterCompileError = muse(
+  const pendingPinsAfterCompileError = mobileuse(
     ...evalArgs,
     "--library",
     "mobileuse_flutter/src/eval_bridge.dart",
@@ -107,7 +107,7 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
   );
   expect(pendingPinsAfterCompileError.value).toBe(0);
 
-  const statelessRes = muse(
+  const statelessRes = mobileuse(
     ...evalArgs,
     badgeRef,
     '{"stateIsNull": state == null, "title": widget.title, "hasRenderObject": renderObject != null}',
@@ -120,24 +120,24 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
 
   await sendToBackground(pid);
   if (ios) {
-    expect(muse.error(8, ...evalArgs, "10 + 32")).toMatchObject({
+    expect(mobileuse.error(8, ...evalArgs, "10 + 32")).toMatchObject({
       code: "APP_NOT_FOREGROUND",
       data: { execution: "not_started" },
     });
-    expect(muse.error(8, ...evalArgs, panelRef, "state._counter")).toMatchObject({
+    expect(mobileuse.error(8, ...evalArgs, panelRef, "state._counter")).toMatchObject({
       code: "APP_NOT_FOREGROUND",
       data: { execution: "not_started" },
     });
     await bringToForeground(pid);
-    expect(muse(...evalArgs, "10 + 32")).toEqual({ thread: "main", value: 42 });
-    expect(muse(...evalArgs, panelRef, "state._counter")).toEqual({
+    expect(mobileuse(...evalArgs, "10 + 32")).toEqual({ thread: "main", value: 42 });
+    expect(mobileuse(...evalArgs, panelRef, "state._counter")).toEqual({
       target: panelRef,
       thread: "main",
       value: 42,
     });
   } else {
-    expect(muse(...evalArgs, "10 + 32")).toEqual({ thread: "main", value: 42 });
-    expect(muse(...evalArgs, panelRef, "state._counter")).toEqual({
+    expect(mobileuse(...evalArgs, "10 + 32")).toEqual({ thread: "main", value: 42 });
+    expect(mobileuse(...evalArgs, panelRef, "state._counter")).toEqual({
       target: panelRef,
       thread: "main",
       value: 42,
@@ -146,26 +146,26 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
   }
 
   // Hold a strong reference to the detached Element so GC cannot reclaim it before verifying NOT_HITTABLE.
-  muse(
+  mobileuse(
     ...evalArgs,
     transientRef,
     "self.findAncestorStateOfType<_EvalProbePanelState>()!.holdDetached(self)",
   );
-  muse(...evalArgs, panelRef, "state.setState(() { state._showTransient = false; })");
+  mobileuse(...evalArgs, panelRef, "state.setState(() { state._showTransient = false; })");
   await expect
-    .poll(() => muse.error(3, ...evalArgs, transientRef, "self.mounted").code, {
+    .poll(() => mobileuse.error(3, ...evalArgs, transientRef, "self.mounted").code, {
       timeout: 5000,
       interval: 100,
     })
     .toBe("NOT_HITTABLE");
-  expect(muse.error(3, ...evalArgs, transientRef, "self.mounted")).toMatchObject({
+  expect(mobileuse.error(3, ...evalArgs, transientRef, "self.mounted")).toMatchObject({
     code: "NOT_HITTABLE",
     data: { execution: "not_started" },
   });
 
-  muse(...evalArgs, panelRef, "state.clearDetached()");
+  mobileuse(...evalArgs, panelRef, "state.clearDetached()");
   await refresh();
-  expect(muse.error(3, ...evalArgs, transientRef, "self.mounted")).toMatchObject({
+  expect(mobileuse.error(3, ...evalArgs, transientRef, "self.mounted")).toMatchObject({
     code: "STALE_REF",
     data: { execution: "not_started" },
   });
@@ -176,45 +176,45 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   const snap = await refresh();
   const panelRef = `@${snap.tagged("eval-panel").id}`;
 
-  expect(muse.error(2, ...evalArgs, "EvalRepo.instance")).toMatchObject({
+  expect(mobileuse.error(2, ...evalArgs, "EvalRepo.instance")).toMatchObject({
     code: "COMPILE_ERROR",
     data: { execution: "not_started" },
   });
 
-  const repoHandleRes = muse(...evalArgs, "--library", "eval_repo.dart", "EvalRepo.instance");
+  const repoHandleRes = mobileuse(...evalArgs, "--library", "eval_repo.dart", "EvalRepo.instance");
   expect(repoHandleRes.value).toMatchObject({
     handle: expect.stringMatching(/^obj_[a-f0-9]{32}$/),
     type: "EvalRepo",
   });
   const repoHandle = repoHandleRes.value.handle as string;
 
-  expect(muse(...evalArgs, repoHandle, "self.bump(5)")).toEqual({
+  expect(mobileuse(...evalArgs, repoHandle, "self.bump(5)")).toEqual({
     target: repoHandle,
     thread: "main",
     value: 12,
   });
-  expect(muse(...evalArgs, repoHandle, "self._secretCount")).toEqual({
+  expect(mobileuse(...evalArgs, repoHandle, "self._secretCount")).toEqual({
     target: repoHandle,
     thread: "main",
     value: 12,
   });
 
-  expect(muse.error(3, ...evalArgs, "--library", "no_such_lib.dart", "1")).toMatchObject({
+  expect(mobileuse.error(3, ...evalArgs, "--library", "no_such_lib.dart", "1")).toMatchObject({
     code: "NOT_FOUND",
     data: { execution: "not_started" },
   });
-  expect(muse.error(2, ...evalArgs, "--library", "material.dart", "1")).toMatchObject({
+  expect(mobileuse.error(2, ...evalArgs, "--library", "material.dart", "1")).toMatchObject({
     code: "AMBIGUOUS",
     data: { execution: "not_started" },
   });
 
-  const largeRes = muse(...evalArgs, "'A' * 98304");
+  const largeRes = mobileuse(...evalArgs, "'A' * 98304");
   expect(typeof largeRes.value).toBe("string");
   expect((largeRes.value as string).length).toBe(98304);
   expect((largeRes.value as string).startsWith("AAAA")).toBe(true);
   expect((largeRes.value as string).endsWith("AAAA")).toBe(true);
 
-  const edgeRes = muse(
+  const edgeRes = mobileuse(
     ...evalArgs,
     `
       final cyclic = <Object?>[];
@@ -254,7 +254,7 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   const pairHandles = edgeRes.value.sameToStringMap as Array<[{ handle: string }, string]>;
   expect(pairHandles[0]?.[0].handle).not.toBe(pairHandles[1]?.[0].handle);
 
-  const deepRes = muse(
+  const deepRes = mobileuse(
     ...evalArgs,
     "Object? cur = 7; for (var i = 0; i < 5000; i++) { cur = <Object?>[cur]; } return cur;",
   );
@@ -266,16 +266,16 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   expect(node).toBe(7);
 
   expect(
-    muse.error(1, ...evalArgs, repoHandle, "self.bump(3); throw StateError('after-write');"),
+    mobileuse.error(1, ...evalArgs, repoHandle, "self.bump(3); throw StateError('after-write');"),
   ).toMatchObject({
     code: "EVAL_FAILED",
     data: { execution: "failed" },
   });
-  expect(muse(...evalArgs, repoHandle, "self._secretCount").value).toBe(15);
+  expect(mobileuse(...evalArgs, repoHandle, "self._secretCount").value).toBe(15);
 
   // Budget for compilation and dispatch, then block the isolate beyond the deadline.
   expect(
-    muse.error(
+    mobileuse.error(
       7,
       "eval",
       "--timeout",
@@ -291,14 +291,14 @@ it("supports --library cross-library access, obj_ handle chaining across short c
     data: { execution: "unknown" },
   });
   await expect.poll(read, { timeout: 5000 }).toEqual(["eval-started", "eval-finished"]);
-  expect(muse(...evalArgs, panelRef, "self.mounted").value).toBe(true);
+  expect(mobileuse(...evalArgs, panelRef, "self.mounted").value).toBe(true);
 
   await launch(evalScene);
-  expect(muse.error(3, ...evalArgs, panelRef, "self.mounted")).toMatchObject({
+  expect(mobileuse.error(3, ...evalArgs, panelRef, "self.mounted")).toMatchObject({
     code: "STALE_REF",
     data: { execution: "not_started" },
   });
-  expect(muse.error(3, ...evalArgs, repoHandle, "self.tag")).toMatchObject({
+  expect(mobileuse.error(3, ...evalArgs, repoHandle, "self.tag")).toMatchObject({
     code: "STALE_REF",
     data: { execution: "not_started" },
   });
@@ -321,10 +321,17 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
   const flutterRef = `@${flutterNode.id}`;
 
   expect(
-    muse.error(2, ...evalArgs, "--runtime", "flutter", nativeRef, "self.runtimeType.toString()"),
+    mobileuse.error(
+      2,
+      ...evalArgs,
+      "--runtime",
+      "flutter",
+      nativeRef,
+      "self.runtimeType.toString()",
+    ),
   ).toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
   expect(
-    muse.error(
+    mobileuse.error(
       2,
       ...evalArgs,
       "--runtime",
@@ -335,53 +342,53 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
   ).toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
 
   if (ios) {
-    expect(muse(...evalArgs, nativeRef, "(self as? UILabel)?.text")).toEqual({
+    expect(mobileuse(...evalArgs, nativeRef, "(self as? UILabel)?.text")).toEqual({
       target: nativeRef,
       thread: "main",
       value: "iOS / Native host",
     });
-    expect(muse(...evalArgs, "--runtime", "native", "Bundle.main.bundleIdentifier")).toEqual({
+    expect(mobileuse(...evalArgs, "--runtime", "native", "Bundle.main.bundleIdentifier")).toEqual({
       thread: "worker",
       value: app,
     });
   } else {
-    const nativeEval = muse(...evalArgs, nativeRef, "self?.javaClass?.simpleName");
+    const nativeEval = mobileuse(...evalArgs, nativeRef, "self?.javaClass?.simpleName");
     expect(nativeEval.target).toBe(nativeRef);
     expect(nativeEval.thread).toBe("main");
     expect(typeof nativeEval.value).toBe("string");
   }
 
-  const nativeHandle = muse(...evalArgs, nativeRef, "self").value.handle as string;
+  const nativeHandle = mobileuse(...evalArgs, nativeRef, "self").value.handle as string;
   expect(nativeHandle).toMatch(/^obj_[a-f0-9]{32}$/);
   expect(
-    muse(...evalArgs, "--runtime", "flutter", `{'handle':'${nativeHandle}','type':'View'}`),
+    mobileuse(...evalArgs, "--runtime", "flutter", `{'handle':'${nativeHandle}','type':'View'}`),
   ).toEqual({
     thread: "main",
     value: { handle: nativeHandle, type: "View" },
   });
-  expect(muse(...evalArgs, nativeHandle, ios ? "self != nil" : "self != null")).toEqual({
+  expect(mobileuse(...evalArgs, nativeHandle, ios ? "self != nil" : "self != null")).toEqual({
     target: nativeHandle,
     thread: "main",
     value: true,
   });
 
-  const dartFile = join(muse.home, "probe.dart");
-  const swiftFile = join(muse.home, "probe.swift");
-  const ktFile = join(muse.home, "probe.kt");
+  const dartFile = join(mobileuse.home, "probe.dart");
+  const swiftFile = join(mobileuse.home, "probe.swift");
+  const ktFile = join(mobileuse.home, "probe.kt");
   writeFileSync(dartFile, "1 + 2\n");
   writeFileSync(swiftFile, "Bundle.main.bundleIdentifier\n");
   writeFileSync(ktFile, "1 + 2\n");
 
-  expect(muse(...evalArgs, "--file", dartFile)).toEqual({ thread: "main", value: 3 });
+  expect(mobileuse(...evalArgs, "--file", dartFile)).toEqual({ thread: "main", value: 3 });
   if (ios) {
-    expect(muse(...evalArgs, "--file", swiftFile)).toEqual({ thread: "worker", value: app });
-    expect(muse.error(2, ...evalArgs, "--file", ktFile)).toMatchObject({
+    expect(mobileuse(...evalArgs, "--file", swiftFile)).toEqual({ thread: "worker", value: app });
+    expect(mobileuse.error(2, ...evalArgs, "--file", ktFile)).toMatchObject({
       code: "INVALID_ARGS",
       data: { execution: "not_started" },
     });
   } else {
-    expect(muse(...evalArgs, "--file", ktFile)).toEqual({ thread: "worker", value: 3 });
-    expect(muse.error(2, ...evalArgs, "--file", swiftFile)).toMatchObject({
+    expect(mobileuse(...evalArgs, "--file", ktFile)).toEqual({ thread: "worker", value: 3 });
+    expect(mobileuse.error(2, ...evalArgs, "--file", swiftFile)).toMatchObject({
       code: "INVALID_ARGS",
       data: { execution: "not_started" },
     });
@@ -391,14 +398,14 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
   const dualFlutterNode = dualSnap.nodes.find((n) => n.origin === "flutter" && n.text);
   if (!dualFlutterNode) throw new Error("Expected a Flutter text node in dual scene");
 
-  const ambiguous = muse.error(2, ...evalArgs, "1 + 1");
+  const ambiguous = mobileuse.error(2, ...evalArgs, "1 + 1");
   expect(ambiguous).toMatchObject({
     code: "AMBIGUOUS",
     data: { execution: "not_started" },
   });
   expect(ambiguous.message).toMatch(/isolates\//);
 
-  const disambiguated = muse(
+  const disambiguated = mobileuse(
     ...evalArgs,
     `@${dualFlutterNode.id}`,
     "widget.runtimeType.toString()",
@@ -449,9 +456,9 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
   const snap = await refresh();
   const panelRef = `@${snap.tagged("eval-panel").id}`;
 
-  const repoHandle = muse(...evalArgs, "--library", "eval_repo.dart", "EvalRepo.instance").value
-    .handle as string;
-  muse(
+  const repoHandle = mobileuse(...evalArgs, "--library", "eval_repo.dart", "EvalRepo.instance")
+    .value.handle as string;
+  mobileuse(
     ...evalArgs,
     "--library",
     "mobileuse_flutter/src/eval_bridge.dart",
@@ -462,7 +469,7 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
   await expect
     .poll(
       () => {
-        const value = muse(...evalArgs, repoHandle, "self.tag").value;
+        const value = mobileuse(...evalArgs, repoHandle, "self.tag").value;
         if (typeof value === "string" && value.startsWith("http://")) {
           debugUri = value;
           return true;
@@ -502,7 +509,7 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
       .toBe(true);
 
     expect(
-      muse(
+      mobileuse(
         ...evalArgs,
         panelRef,
         'state.setState(() { state._counter = 99; state._label = "attached=99"; })',
@@ -520,20 +527,20 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
       })
       .toBeGreaterThan(reloadCountBefore);
 
-    const collabMuse = createMuse(ios ? {} : { android: { device, app } });
+    const collabMobileUse = createMobileUse(ios ? {} : { android: { device, app } });
     try {
-      const emptyFvm = join(collabMuse.home, "empty-fvm");
+      const emptyFvm = join(collabMobileUse.home, "empty-fvm");
       mkdirSync(emptyFvm, { recursive: true });
-      delete collabMuse.env.FLUTTER_ROOT;
-      delete collabMuse.env.MUSE_FLUTTER_ROOT;
-      collabMuse.env.FVM_CACHE_PATH = emptyFvm;
-      collabMuse.env.PATH = stripFlutterFromPath(collabMuse.env.PATH);
-      collabMuse.env.MUSE_LOCK = collabMuse("lock", "-d", device).lockId;
+      delete collabMobileUse.env.FLUTTER_ROOT;
+      delete collabMobileUse.env.MOBILEUSE_FLUTTER_ROOT;
+      collabMobileUse.env.FVM_CACHE_PATH = emptyFvm;
+      collabMobileUse.env.PATH = stripFlutterFromPath(collabMobileUse.env.PATH);
+      collabMobileUse.env.MOBILEUSE_LOCK = collabMobileUse("lock", "-d", device).lockId;
 
-      expect(collabMuse(...evalArgs, "20 + 22")).toEqual({ thread: "main", value: 42 });
-      expect(existsSync(join(collabMuse.home, "cache", "flutter"))).toBe(false);
+      expect(collabMobileUse(...evalArgs, "20 + 22")).toEqual({ thread: "main", value: 42 });
+      expect(existsSync(join(collabMobileUse.home, "cache", "flutter"))).toBe(false);
     } finally {
-      collabMuse.close();
+      collabMobileUse.close();
     }
 
     expect(attachProc.exitCode).toBeNull();
@@ -544,7 +551,7 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
   await expect
     .poll(
       () => {
-        const res = muse.raw(...evalArgs, "30 + 12");
+        const res = mobileuse.raw(...evalArgs, "30 + 12");
         if (res.code !== 0) return null;
         return JSON.parse(res.stdout).data?.value ?? null;
       },
@@ -562,23 +569,28 @@ it("evaluates in standalone mode from kernel_blob.bin without local Dart sources
   renameSync(libDir, hiddenLibDir);
   try {
     expect(existsSync(libDir)).toBe(false);
-    const zeroSourceMuse = createMuse(ios ? {} : { android: { device, app } });
+    const zeroSourceMobileUse = createMobileUse(ios ? {} : { android: { device, app } });
     try {
-      zeroSourceMuse.env.MUSE_LOCK = zeroSourceMuse("lock", "-d", device).lockId;
-      expect(zeroSourceMuse(...evalArgs, "19 + 23")).toEqual({ thread: "main", value: 42 });
+      zeroSourceMobileUse.env.MOBILEUSE_LOCK = zeroSourceMobileUse("lock", "-d", device).lockId;
+      expect(zeroSourceMobileUse(...evalArgs, "19 + 23")).toEqual({ thread: "main", value: 42 });
       expect(
-        zeroSourceMuse(...evalArgs, "--library", "eval_repo.dart", "EvalRepo.instance.bump(1)"),
+        zeroSourceMobileUse(
+          ...evalArgs,
+          "--library",
+          "eval_repo.dart",
+          "EvalRepo.instance.bump(1)",
+        ),
       ).toEqual({ thread: "main", value: 8 });
-      const snapRes = zeroSourceMuse("tree", "--full", "--format", "json", ...target);
+      const snapRes = zeroSourceMobileUse("tree", "--full", "--format", "json", ...target);
       const panel = flatten(snapRes.tree).find((node) => node.testId === "eval-panel");
       expect(panel).toBeDefined();
-      expect(zeroSourceMuse(...evalArgs, `@${panel?.id}`, "state._counter")).toEqual({
+      expect(zeroSourceMobileUse(...evalArgs, `@${panel?.id}`, "state._counter")).toEqual({
         target: `@${panel?.id}`,
         thread: "main",
         value: 3,
       });
     } finally {
-      zeroSourceMuse.close();
+      zeroSourceMobileUse.close();
     }
   } finally {
     if (existsSync(hiddenLibDir)) {
@@ -587,26 +599,26 @@ it("evaluates in standalone mode from kernel_blob.bin without local Dart sources
   }
 }, 120000);
 
-it("muse run records Dart writes and caught compile errors before an uncaught failure", async () => {
+it("mobileuse run records Dart writes and caught compile errors before an uncaught failure", async () => {
   const panel = (await open(evalScene)).tagged("eval-panel");
   const ref = `@${panel.id}`;
   const run = ["run", "--timeout", "30s", ...target];
-  const handle = muse(
+  const handle = mobileuse(
     ...run,
     `
-    const repo = await muse.eval({ library: "eval_repo.dart", code: "EvalRepo.instance" })
+    const repo = await mobileuse.eval({ library: "eval_repo.dart", code: "EvalRepo.instance" })
     return repo.value.handle
   `,
   );
-  const error = muse.error(
+  const error = mobileuse.error(
     1,
     ...run,
     `
     const target = "${ref}"
-    try { await muse.eval({ target, code: "noSuchCompileSymbol + 1" }) }
+    try { await mobileuse.eval({ target, code: "noSuchCompileSymbol + 1" }) }
     catch (error) { if (error.code !== "COMPILE_ERROR") throw error }
-    await muse.eval({ target, code: 'state.setState(() { state._counter = 42; state._label = "count=42"; })' })
-    await muse.eval({ target: "${handle}", code: "self.bump(5); throw StateError('after-write');" })
+    await mobileuse.eval({ target, code: 'state.setState(() { state._counter = 42; state._label = "count=42"; })' })
+    await mobileuse.eval({ target: "${handle}", code: "self.bump(5); throw StateError('after-write');" })
   `,
   );
   expect(error).toMatchObject({
@@ -627,9 +639,9 @@ it("muse run records Dart writes and caught compile errors before an uncaught fa
     },
   });
   expect((await refresh()).tagged("eval-label").text).toBe("count=42");
-  expect(muse(...evalArgs, handle, "self._secretCount").value).toBe(12);
+  expect(mobileuse(...evalArgs, handle, "self._secretCount").value).toBe(12);
   await launch(evalScene);
   expect(
-    muse.error(3, ...run, `return await muse.eval({target: "${handle}", code: "1 + 1"})`),
+    mobileuse.error(3, ...run, `return await mobileuse.eval({target: "${handle}", code: "1 + 1"})`),
   ).toMatchObject({ code: "STALE_REF", data: { execution: "not_started" } });
 }, 120000);

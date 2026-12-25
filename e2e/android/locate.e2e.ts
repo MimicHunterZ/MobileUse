@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createMuse, type Muse, ROOT } from "../shared/cli.ts";
+import { createMobileUse, type MobileUse, ROOT } from "../shared/cli.ts";
 import { apk } from "./build-locate.ts";
-import { fullSnapshot, launch, museJson, openScene, setupDemo } from "./demo.ts";
+import { fullSnapshot, launch, mobileuseJson, openScene, setupDemo } from "./demo.ts";
 import { adb, device, flatten, forwardList, requireNode, startActivity } from "./device.ts";
 import { packagedXmlTests } from "./packaged-xml.ts";
 
@@ -21,7 +21,7 @@ beforeAll(() => {
 describe("Android XML locate", () => {
   const app = "io.github.mimichunterz.mobileuse.e2e.locate";
   packagedXmlTests();
-  let cli: Muse;
+  let cli: MobileUse;
   let installed: "baseline" | "tagged" | undefined;
   let api: number;
 
@@ -29,17 +29,17 @@ describe("Android XML locate", () => {
     const packages = adb(device, "shell", "pm", "list", "packages", app).split(/\r?\n/);
     expect(packages).not.toContain(`package:${app}`);
     api = Number(adb(device, "shell", "getprop", "ro.build.version.sdk").trim());
-    cli = createMuse({ android: { device, app } });
-    cli.env.MUSE_DEVICE = device;
-    cli.env.MUSE_APP = app;
-    cli.env.MUSE_LOCK = cli("lock", "-d", device, "--note", "android XML locate e2e").lockId;
+    cli = createMobileUse({ android: { device, app } });
+    cli.env.MOBILEUSE_DEVICE = device;
+    cli.env.MOBILEUSE_APP = app;
+    cli.env.MOBILEUSE_LOCK = cli("lock", "-d", device, "--note", "android XML locate e2e").lockId;
   });
 
   afterAll(() => {
     try {
       if (cli) {
         try {
-          if (cli.env.MUSE_LOCK) cli("unlock");
+          if (cli.env.MOBILEUSE_LOCK) cli("unlock");
         } finally {
           cli.close();
         }
@@ -118,11 +118,11 @@ describe("Android XML locate", () => {
     expectSystem(see("Included child"), "locate_included", 5);
     expectSystem(see("Merged child"), "locate_merged", 3);
     await checkClick();
-    const previousLock = cli.env.MUSE_LOCK;
+    const previousLock = cli.env.MOBILEUSE_LOCK;
     cli("unlock");
-    delete cli.env.MUSE_LOCK;
-    cli.env.MUSE_LOCK = cli("lock", "-d", device).lockId;
-    expect(cli.env.MUSE_LOCK).not.toBe(previousLock);
+    delete cli.env.MOBILEUSE_LOCK;
+    cli.env.MOBILEUSE_LOCK = cli("lock", "-d", device).lockId;
+    expect(cli.env.MOBILEUSE_LOCK).not.toBe(previousLock);
     expectSystem(see("XML declaration"), "locate_fixture", 4);
     const next = cli("tree", "--full", "--format", "json");
     expect(next.snapshotId).not.toBe(snap.snapshotId);
@@ -180,12 +180,12 @@ describe("Android virtual node locate", () => {
       "bar",
     );
     const ref = `@${node.id}`;
-    expect(museJson("locate", ref).body.data.location.kind).toBe("unavailable");
+    expect(mobileuseJson("locate", ref).body.data.location.kind).toBe("unavailable");
     await openScene("structure/native");
     await expect
-      .poll(() => museJson("locate", ref).body.error?.code)
+      .poll(() => mobileuseJson("locate", ref).body.error?.code)
       .toMatch(/^(NOT_HITTABLE|STALE_REF)$/);
-    const current = museJson("find", "一季度", "--exact").body.data;
+    const current = mobileuseJson("find", "一季度", "--exact").body.data;
     expect(current.snapshotId).not.toBe(snapshot.snapshotId);
     expect(current.matches).toEqual([]);
   });
@@ -208,7 +208,7 @@ describe("Android Compose locate", () => {
       "button",
     );
     const ref = `@${button.id}`;
-    const result = museJson("locate", ref).body;
+    const result = mobileuseJson("locate", ref).body;
     expect(result).toMatchObject({
       ok: true,
       data: {
@@ -232,7 +232,7 @@ describe("Android Compose locate", () => {
         flatten(snapshot.tree).find((n) => n.testId === id),
         id,
       );
-      const data = museJson("locate", `@${node.id}`).body.data;
+      const data = mobileuseJson("locate", `@${node.id}`).body.data;
       expect(data).toMatchObject({
         ref: `@${node.id}`,
         location: { kind: "compose", resolution: "live" },

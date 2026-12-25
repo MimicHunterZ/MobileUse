@@ -20,7 +20,7 @@ internal data class XmlSourceTag(val origin: XmlSourceOrigin, val owner: String,
         fun parse(value: Any?): XmlSourceTag? {
             if (value !is String || value.length > 8192) return null
             val fields = value.split('|', limit = 8)
-            if (fields.size != 7 || fields[0] != "MUSE_XML_2" || !apkLayout.matches(fields[2])) return null
+            if (fields.size != 7 || fields[0] != "MOBILEUSE_XML_2" || !apkLayout.matches(fields[2])) return null
             val payload = value.substringBeforeLast('|')
             val checksum = CRC32().apply { update(payload.encodeToByteArray()) }.value
             if (fields[6] != checksum.toString()) return null

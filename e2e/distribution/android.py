@@ -41,7 +41,7 @@ tasks.named("checkGraphs") {
 }
 """)
     env = dict(os.environ, PATH="/usr/bin:/bin:/usr/sbin:/sbin")
-    assert not shutil.which("muse", path=env["PATH"])
+    assert not shutil.which("mobileuse", path=env["PATH"])
     subprocess.run([source / "gradlew", "--offline", "--max-workers=3", "--write-locks",
                     f"-Prepository={root / 'maven'}", f"-PsdkVersion={version}",
                     ":view:checkGraphs", ":view:assembleDebug", ":view:assembleRelease"],
@@ -52,7 +52,7 @@ tasks.named("checkGraphs") {
     return host / "view/build/outputs/apk"
 
 
-def run(muse, device, apk, flutter=False):
+def run(mobileuse, device, apk, flutter=False):
     def adb(*args):
         return subprocess.check_output(["adb", "-s", device, *args], text=True, timeout=180).strip()
 
@@ -70,15 +70,15 @@ def run(muse, device, apk, flutter=False):
             pid = int(adb("shell", "pidof", app))
             if mode == "release":
                 assert f"@mobileuse_{pid}" not in adb("shell", "cat", "/proc/net/unix").split()
-                assert all(a["appId"] != app for a in muse("apps", "-d", device)["apps"])
+                assert all(a["appId"] != app for a in mobileuse("apps", "-d", device)["apps"])
             elif i == 0:
                 def callback():
                     logs = adb("logcat", "-d", f"--pid={pid}", "-s", "flutter:I" if flutter else "DistributionProbe:I")
                     print(logs)
                     assert "Confirmed" in logs
-                check(muse, device, app, pid, "View fixture", "flutter" if flutter else "xmlSource", callback)
+                check(mobileuse, device, app, pid, "View fixture", "flutter" if flutter else "xmlSource", callback)
             else:
-                assert any(a["pid"] == pid and a["appId"] == app for a in muse("apps", "-d", device)["apps"])
+                assert any(a["pid"] == pid and a["appId"] == app for a in mobileuse("apps", "-d", device)["apps"])
     finally:
         if f"package:{app}" in adb("shell", "pm", "list", "packages").splitlines():
             print(adb("uninstall", app))

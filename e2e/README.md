@@ -34,7 +34,7 @@ pnpm e2e flutter --platform android --case groups
 
 新增场景时在对应清单定义一次 ID、标题、分组和描述。菜单读取清单，`report: true` 的场景进入目录回归和报告。测试代码按 ID 绑定操作和独立断言。Flutter 的 `platform` 限定宿主，`page` 指定复用的页面，例如 `rebuild` 在 `dual` 上验证引擎重建，`menu: false` 避免同一页面在手动菜单重复出现。
 
-已安装示例后，可直接启动场景并保留界面进行交互。自动化用例用相同的启动参数直达页面，再通过真实 `muse` 命令操作，核对回调、状态、位移或截图。
+已安装示例后，可直接启动场景并保留界面进行交互。自动化用例用相同的启动参数直达页面，再通过真实 `mobileuse` 命令操作，核对回调、状态、位移或截图。
 
 ```sh
 adb -s "$SERIAL" shell am start -W -n io.github.mimichunterz.mobileuse.demo/.debug.CaseCatalogActivity --es scene state/counter
@@ -45,14 +45,14 @@ SIMCTL_CHILD_MOBILEUSE_SCENE=groups xcrun simctl launch --terminate-running-proc
 
 ## Android 源码定位
 
-`pnpm e2e android --suite locate --device "$SERIAL"` 同时跑 XML、虚拟节点和 Compose 回归。加 `--test 'Android XML locate'` 时只装独立 XML 验收包，不会构建、安装或启动普通 Demo。XML 套件直接消费当前 Gradle 构建产生的 SDK AAR 与协议 JAR，不需要预装 APK、本地 Maven 发布或旧验收产物。设备端核对工程与 AAR 原始行、解锁再加锁后的引用和行号损坏后的回退。基线包和打标包都用 `muse tap` 点击同一控件，从应用点击回调核对普通标签与带键标签。无有效标记时，API 24–28 返回不可用，API 29+ 返回 APK 候选。
+`pnpm e2e android --suite locate --device "$SERIAL"` 同时跑 XML、虚拟节点和 Compose 回归。加 `--test 'Android XML locate'` 时只装独立 XML 验收包，不会构建、安装或启动普通 Demo。XML 套件直接消费当前 Gradle 构建产生的 SDK AAR 与协议 JAR，不需要预装 APK、本地 Maven 发布或旧验收产物。设备端核对工程与 AAR 原始行、解锁再加锁后的引用和行号损坏后的回退。基线包和打标包都用 `mobileuse tap` 点击同一控件，从应用点击回调核对普通标签与带键标签。无有效标记时，API 24–28 返回不可用，API 29+ 返回 APK 候选。
 
 `pnpm e2e android --suite locate-apk` 无需设备，与上述套件共用 APK 检查。它对比打标前后的 Manifest 和全部布局，验证 Jetifier 转换、应用与生成布局的优先级、横屏和夜间资源、同名 AAR 布局、保留 ID 冲突、5 MiB 布局的增量重命名与删除，以及 Release 无标记。构建工具路径与 AGP 版本记录在 `run.json`。
 
 默认以 Gradle 8.14 和 AGP 8.11.1 构建验收包。验证 AGP 9.4.0 时，指定本机 Gradle 9.6.0 可执行文件。两组均使用同一套 SDK 和 CLI 断言。
 
 ```sh
-MUSE_E2E_GRADLE_9=/path/to/gradle-9.6.0/bin/gradle pnpm e2e android --suite locate --device "$SERIAL" --test 'Android XML locate'
+MOBILEUSE_E2E_GRADLE_9=/path/to/gradle-9.6.0/bin/gradle pnpm e2e android --suite locate --device "$SERIAL" --test 'Android XML locate'
 ```
 
 ## iOS 源码定位
@@ -65,11 +65,11 @@ MUSE_E2E_GRADLE_9=/path/to/gradle-9.6.0/bin/gradle pnpm e2e android --suite loca
 
 ## Flutter 独立 UI 包
 
-使用 Flutter 3.50.3 时，设置 `MUSE_FLUTTER_UI_PACKAGES=1` 可让[生成脚本](../demos/flutter/prepare.sh)仅在生成的 Demo 中改用 `material_ui` 和 `cupertino_ui`。省略该变量时仍使用 Flutter SDK 内置控件。切换模式时需重新构建。
+使用 Flutter 3.50.3 时，设置 `MOBILEUSE_FLUTTER_UI_PACKAGES=1` 可让[生成脚本](../demos/flutter/prepare.sh)仅在生成的 Demo 中改用 `material_ui` 和 `cupertino_ui`。省略该变量时仍使用 Flutter SDK 内置控件。切换模式时需重新构建。
 
 ```sh
-MUSE_FLUTTER_UI_PACKAGES=1 pnpm e2e flutter --platform android --device "$SERIAL" --suite catalog --test 'groups|form|capabilities'
-MUSE_FLUTTER_UI_PACKAGES=1 pnpm e2e flutter --platform ios --device "$UDID" --suite catalog --test 'groups|form|capabilities'
+MOBILEUSE_FLUTTER_UI_PACKAGES=1 pnpm e2e flutter --platform android --device "$SERIAL" --suite catalog --test 'groups|form|capabilities'
+MOBILEUSE_FLUTTER_UI_PACKAGES=1 pnpm e2e flutter --platform ios --device "$UDID" --suite catalog --test 'groups|form|capabilities'
 ```
 
 [目录用例](flutter/catalog.e2e.ts)按 [ADR 0006](../docs/adr/0006-control-capabilities.md) 对照同一快照的压缩 YAML 与完整 JSON，核对按钮、开关和输入框的动作归属与内部去重。表单关闭邮箱和密码的自动填充，检查邮箱值、密码遮蔽与焦点切换。`locate` 从内部 `InkWell` 和 `EditableText` 追溯到应用创建控件的行列。
@@ -84,7 +84,7 @@ MUSE_FLUTTER_UI_PACKAGES=1 pnpm e2e flutter --platform ios --device "$UDID" --su
 pnpm e2e ios --suite package --device "$IOS16_UDID" --second-device "$IOS26_UDID"
 ```
 
-发布前应在 Apple Silicon Mac 上构建并打包。Linux 构建不生成 `muse-indigo`。[安装验收](ios/package.e2e.ts)将四个 npm 包安装到独立临时目录，检查可执行权限和最低部署版本，用安装后的 `muse` 和辅助程序运行上述测试。验证工作区构建时改用 `--suite multi`。
+发布前应在 Apple Silicon Mac 上构建并打包。Linux 构建不生成 `mobileuse-indigo`。[安装验收](ios/package.e2e.ts)将四个 npm 包安装到独立临时目录，检查可执行权限和最低部署版本，用安装后的 `mobileuse` 和辅助程序运行上述测试。验证工作区构建时改用 `--suite multi`。
 
 [遮挡示例](../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。窗口切换场景用 Activity 按下记录和 Dialog、PopupWindow 的触摸记录确认点击由当时的上层窗口接收。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[快照定位验证](../docs/research/ui-input.md#android-快照定位与选点验证)。
 
@@ -166,8 +166,8 @@ pnpm review flutter --platform android --device "$SERIAL"
 ```sh
 pnpm e2e flutter --platform ios --device "$UDID"
 pnpm e2e flutter --platform ios --device "$UDID" --suite eval
-MUSE_IOS_FLUTTER_PM=cocoapods pnpm e2e flutter --platform ios --device "$UDID"
-MUSE_IOS_FLUTTER_PM=cocoapods MUSE_IOS_COCOAPODS_LINKAGE=static pnpm e2e flutter --platform ios --device "$UDID"
+MOBILEUSE_IOS_FLUTTER_PM=cocoapods pnpm e2e flutter --platform ios --device "$UDID"
+MOBILEUSE_IOS_FLUTTER_PM=cocoapods MOBILEUSE_IOS_COCOAPODS_LINKAGE=static pnpm e2e flutter --platform ios --device "$UDID"
 pnpm review flutter --platform ios --device "$UDID"
 ```
 

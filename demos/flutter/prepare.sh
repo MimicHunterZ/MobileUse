@@ -14,7 +14,7 @@ sed -i.bak '/^flutter:$/a\
 rm pubspec.yaml.bak
 
 # Opt in only for the generated host. Preserve Dart line numbers for locate assertions.
-if [ "${MUSE_FLUTTER_UI_PACKAGES:-0}" = 1 ]; then
+if [ "${MOBILEUSE_FLUTTER_UI_PACKAGES:-0}" = 1 ]; then
     sed -i.bak -e '/^  material_ui:/d' -e '/^  cupertino_ui:/d' -e '/^dependencies:$/a\
   material_ui: ^1.1.0\
   cupertino_ui: ^1.0.0

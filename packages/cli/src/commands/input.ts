@@ -127,7 +127,7 @@ export class InputRequest {
     if (matchesInputError(action, error.data)) return error;
     return new RpcProtocolError(
       "PROTOCOL_MISMATCH",
-      "Invalid mused input error receipt",
+      "Invalid mobileuse-daemon input error receipt",
       this.unknown,
     );
   }

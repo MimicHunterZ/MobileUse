@@ -1,7 +1,7 @@
 import { registerHooks, stripTypeScriptTypes } from "node:module";
 import type { JsonValue } from "@mimichunterz/mobileuse-protocol";
 import { init, parse } from "es-module-lexer";
-import type { Muse } from "./api.ts";
+import type { MobileUse } from "./api.ts";
 
 const newline = /\r\n|[\n\r\u2028\u2029]/;
 
@@ -56,7 +56,7 @@ async function wrapScript(url: string, code: string) {
     body += `${preceding};${statement.slice(1).replace(/./g, " ")}`;
     cursor = se;
   }
-  const source = `export default async function (muse) {\n${body}${code.slice(cursor)}\n}\n${declarations}`;
+  const source = `export default async function (mobileuse) {\n${body}${code.slice(cursor)}\n}\n${declarations}`;
   return { source, imports };
 }
 
@@ -104,7 +104,8 @@ export async function loadScript(url: string, code: string) {
     },
   });
   try {
-    const script: { default: (muse: Muse) => Promise<JsonValue | undefined> } = await import(url);
+    const script: { default: (mobileuse: MobileUse) => Promise<JsonValue | undefined> } =
+      await import(url);
     return script.default;
   } catch (error) {
     // Node links builtins after the load hook has returned.

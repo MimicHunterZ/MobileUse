@@ -8,7 +8,7 @@ const root = resolve(import.meta.dirname, "../..");
 const bin = join(root, "packages/cli/src/bin.ts");
 
 export function install() {
-  const cwd = mkdtempSync(join(tmpdir(), "muse-cli-"));
+  const cwd = mkdtempSync(join(tmpdir(), "mobileuse-cli-"));
   onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
   const home = join(cwd, "home");
   const skill = join(cwd, "mobileuse");
@@ -17,7 +17,7 @@ export function install() {
   function run(args: string[], exit: number) {
     const result = spawnSync(process.execPath, [bin, ...args], {
       cwd,
-      env: { MUSE_HOME: home },
+      env: { MOBILEUSE_HOME: home },
       encoding: "utf8",
     });
     expect(result.status, args.join(" ")).toBe(exit);
@@ -29,7 +29,7 @@ export function install() {
     expect(index).toContain(`[${command}](${path})`);
     const page = readFileSync(join(skill, path), "utf8");
     const usages = commands.filter((line) => line === command || line.startsWith(`${command} `));
-    for (const usage of usages) expect(page).toContain(`muse ${usage}\n`);
+    for (const usage of usages) expect(page).toContain(`mobileuse ${usage}\n`);
     return { page, usages };
   }
   return { run, reference, index };

@@ -4,21 +4,21 @@
 
 控件移动后按引用点击会重新定位。列表滚动或数据刷新可能让同一实例展示其他业务对象，先重新查询并核对内容。折叠或因展示深度省略的控件仍可按有效引用操作。
 
-需点击固定屏幕位置时，从当前方向的全屏原图取点，例如 `muse tap 540,1200`。保留系统栏偏移，无需换算密度。若只想操作设备，检查当前环境是否设置了 `MUSE_APP`。屏幕旋转或尺寸改变后重新确认坐标。`muse tap 登录` 和 `muse tap @12 540,1200` 均会在发送前返回 `INVALID_ARGS`。
+需点击固定屏幕位置时，从当前方向的全屏原图取点，例如 `mobileuse tap 540,1200`。保留系统栏偏移，无需换算密度。若只想操作设备，检查当前环境是否设置了 `MOBILEUSE_APP`。屏幕旋转或尺寸改变后重新确认坐标。`mobileuse tap 登录` 和 `mobileuse tap @12 540,1200` 均会在发送前返回 `INVALID_ARGS`。
 
 ## 示例
 
-以下 Bash 示例使用 `jq`。Android 示例应用已打开 `state/counter`，已用 `muse devices` 和 `muse apps` 选定设备与前台应用并设置 `MUSE_DEVICE` 和 `MUSE_APP`。本例申请新锁并在退出时释放。已持锁的任务直接复用自己的锁，省略申请和退出清理。
+以下 Bash 示例使用 `jq`。Android 示例应用已打开 `state/counter`，已用 `mobileuse devices` 和 `mobileuse apps` 选定设备与前台应用并设置 `MOBILEUSE_DEVICE` 和 `MOBILEUSE_APP`。本例申请新锁并在退出时释放。已持锁的任务直接复用自己的锁，省略申请和退出清理。
 
 ```bash
 (
   set -euo pipefail
-  : "${MUSE_DEVICE:?请先选择设备}" "${MUSE_APP:?请先选择前台应用}"
-  lock_id=$(muse lock | jq -er '.data.lockId | select(length > 0)')
-  export MUSE_LOCK="$lock_id"
+  : "${MOBILEUSE_DEVICE:?请先选择设备}" "${MOBILEUSE_APP:?请先选择前台应用}"
+  lock_id=$(mobileuse lock | jq -er '.data.lockId | select(length > 0)')
+  export MOBILEUSE_LOCK="$lock_id"
   cleanup() {
     local status=$?
-    if ! muse unlock --lock "$lock_id"; then
+    if ! mobileuse unlock --lock "$lock_id"; then
       echo "释放设备锁失败" >&2
       exit "$((status ? status : 1))"
     fi
@@ -26,18 +26,18 @@
   trap cleanup EXIT
 
   read_counter() {
-    muse find --id state-counter-current-value |
+    mobileuse find --id state-counter-current-value |
       jq -er '.data.matches | select(length == 1) | .[0].text
               | capture("^当前值：(?<n>[0-9]+)$").n | tonumber'
   }
 
-  muse tree
+  mobileuse tree
   before=$(read_counter)
-  ref=$(muse find --id state-counter-increment |
+  ref=$(mobileuse find --id state-counter-increment |
     jq -er '.data.matches | select(length == 1) | .[0].ref | select(type == "string")')
 
   tap_status=0
-  muse tap "$ref" --format json || tap_status=$?
+  mobileuse tap "$ref" --format json || tap_status=$?
   if after=$(read_counter) && (( after == before + 1 )); then
     printf '计数从 %s 变为 %s\n' "$before" "$after"
   else

@@ -9,7 +9,7 @@ import {
   flatten,
   fullSnapshot,
   launch,
-  museJson,
+  mobileuseJson,
   requireNode,
   setupDemo,
 } from "./demo.ts";
@@ -23,13 +23,19 @@ it("taps the counter once by reference and shares the resulting baseline with th
     adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "DemoTap:I")
       .split(/\r?\n/)
       .filter((line) => line.startsWith("down "));
-  const find = (id: string) => museJson("find", "--id", `state-counter-${id}`).body.data.matches[0];
+  const find = (id: string) =>
+    mobileuseJson("find", "--id", `state-counter-${id}`).body.data.matches[0];
   const original = fullSnapshot();
   const button = find("increment");
   const counter = find("current-value");
   expect(counter.text).toBe("当前值：0");
   const before = downs().length;
-  const result = museJson("run", `return await muse.input.tap("${button.ref}")`, "--app", APP_ID);
+  const result = mobileuseJson(
+    "run",
+    `return await mobileuse.input.tap("${button.ref}")`,
+    "--app",
+    APP_ID,
+  );
   expect(result.body).toMatchObject({
     ok: true,
     data: {
@@ -40,23 +46,23 @@ it("taps the counter once by reference and shares the resulting baseline with th
   });
   await expect.poll(() => find("current-value").text).toBe("当前值：1");
   expect(downs()).toHaveLength(before + 1);
-  expect(museJson("tap", counter.ref, "--app", APP_ID).body.data.ui).toMatchObject({
+  expect(mobileuseJson("tap", counter.ref, "--app", APP_ID).body.data.ui).toMatchObject({
     kind: "diff",
     baseSnapshotId: result.body.data.ui.snapshotId,
   });
 });
 
 it("stops at a destroyed reference and retains the first tap's receipt and the failing line", async () => {
-  const ref = (text: string) => museJson("find", text, "--exact").body.data.matches[0].ref;
+  const ref = (text: string) => mobileuseJson("find", text, "--exact").body.data.matches[0].ref;
   await launch([], ".debug.ReferenceTapActivity");
   const stale = ref("First");
   await launch([], ".debug.ReferenceTapActivity");
   const first = ref("First");
   const second = ref("Second");
   const script = [first, stale, second]
-    .map((target) => `await muse.input.tap("${target}")`)
+    .map((target) => `await mobileuse.input.tap("${target}")`)
     .join("\n");
-  const failure = museJson("run", script);
+  const failure = mobileuseJson("run", script);
   expect(failure.code).toBe(3);
   expect(failure.body.error).toMatchObject({
     code: "STALE_REF",
@@ -69,27 +75,27 @@ it("stops at a destroyed reference and retains the first tap's receipt and the f
       ],
     },
   });
-  const calls = () => museJson("find", "Calls").body.data.matches[0].text;
+  const calls = () => mobileuseJson("find", "Calls").body.data.matches[0].text;
   expect(calls()).toBe("Calls First");
-  const caught = museJson(
+  const caught = mobileuseJson(
     "run",
     `
     try {
-      await muse.input.tap("${stale}")
+      await mobileuse.input.tap("${stale}")
     } catch (error) {
       if (error.code !== "STALE_REF") throw error
     }
-    muse.input.tap("${second}")
+    mobileuse.input.tap("${second}")
     return true
   `,
   );
   expect(caught.body).toMatchObject({ ok: true, data: true });
   expect(calls()).toBe("Calls First Second");
-  const unhandled = museJson("run", `muse.input.tap("${stale}"); return 1`);
+  const unhandled = mobileuseJson("run", `mobileuse.input.tap("${stale}"); return 1`);
   expect(unhandled.body.error).toMatchObject({ code: "STALE_REF", data: { delivery: "not_sent" } });
-  const typo = museJson(
+  const typo = mobileuseJson(
     "run",
-    `await muse.input.tap("${first}")\nawait muse.input.tpa("${second}")`,
+    `await mobileuse.input.tap("${first}")\nawait mobileuse.input.tpa("${second}")`,
   );
   expect(typo.body.error.data).toMatchObject({
     line: 2,
@@ -112,9 +118,9 @@ it("keeps the old baseline when a sent coordinate tap cannot save its observatio
   const mode = statSync(directory).mode;
   try {
     chmodSync(directory, 0o500);
-    const result = museJson(
+    const result = mobileuseJson(
       "run",
-      `return await muse.input.tap(${JSON.stringify(point)})`,
+      `return await mobileuse.input.tap(${JSON.stringify(point)})`,
       "--app",
       APP_ID,
     );
@@ -125,8 +131,8 @@ it("keeps the old baseline when a sent coordinate tap cannot save its observatio
   } finally {
     chmodSync(directory, mode);
   }
-  expect(museJson("find", "Calls").body.data.matches[0].text).toBe("Calls First");
-  const next = museJson("tap", `@${button.id}`).body.data;
+  expect(mobileuseJson("find", "Calls").body.data.matches[0].text).toBe("Calls First");
+  const next = mobileuseJson("tap", `@${button.id}`).body.data;
   expect(next.ui).toMatchObject({ kind: "diff", baseSnapshotId: original.snapshotId });
-  expect(museJson("find", "Calls").body.data.matches[0].text).toBe("Calls First First");
+  expect(mobileuseJson("find", "Calls").body.data.matches[0].text).toBe("Calls First First");
 });

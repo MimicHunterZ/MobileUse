@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import type { Muse } from "../shared/cli.ts";
+import type { MobileUse } from "../shared/cli.ts";
 import { selectedDevice } from "../shared/run.ts";
 
 export const device = selectedDevice();
@@ -11,7 +11,12 @@ export function adb(serial: string, ...args: string[]): string {
 
 export { flatten, requireNode } from "../shared/nodes.ts";
 
-export async function startActivity(cli: Muse, app: string, activity: string, ...extras: string[]) {
+export async function startActivity(
+  cli: MobileUse,
+  app: string,
+  activity: string,
+  ...extras: string[]
+) {
   adb(
     device,
     "shell",

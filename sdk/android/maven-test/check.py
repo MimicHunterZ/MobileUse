@@ -29,7 +29,7 @@ def inspect(host, variant):
         if variant == "release":
             for name in archive.namelist():
                 data = archive.read(name)
-                for marker in ("mobileuse", "MobileUse", "MUSE_XML_2", "hiddenapibypass"):
+                for marker in ("mobileuse", "MobileUse", "MOBILEUSE_XML_2", "hiddenapibypass"):
                     assert marker not in name and not contains(data, marker), (apk, name, marker)
         else:
             assert contains(manifest, "io.github.mimichunterz.mobileuse.sdk.MobileUseInitializer")
@@ -38,7 +38,7 @@ def inspect(host, variant):
                 assert b"mobileuse.compose.ComposeProvider" in archive.read(PROVIDER)
             elif variant == "debug":
                 assert contains(archive.read("resources.arsc"), "mobileuse_locate_xml_source")
-                assert any(contains(archive.read(n), "MUSE_XML_2|") for n in archive.namelist()
+                assert any(contains(archive.read(n), "MOBILEUSE_XML_2|") for n in archive.namelist()
                            if n.startswith("res/") and n.endswith(".xml"))
     print(f"{host} {variant}: manifest, {len(dex)} DEX, services and resources OK", flush=True)
     return apk

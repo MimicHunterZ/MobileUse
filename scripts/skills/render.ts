@@ -9,7 +9,10 @@ import {
 import { ERROR_EXIT_CODES, SUCCESS_EXIT_CODE } from "../../packages/cli/src/exit-codes.ts";
 import { optionUsage, renderUsages } from "../../packages/cli/src/help.ts";
 import { CLI_VERSION } from "../../packages/cli/src/version.ts";
-import { DEFAULT_LOCK_TTL_MS, DURATION_UNITS } from "../../packages/mused/src/duration-units.ts";
+import {
+  DEFAULT_LOCK_TTL_MS,
+  DURATION_UNITS,
+} from "../../packages/mobileuse-daemon/src/duration-units.ts";
 import { MAX_RPC_TIMEOUT_MS } from "../../packages/rpc/src/limits.ts";
 import * as protocol from "../../protocol/schema/index.ts";
 
@@ -43,7 +46,7 @@ function optionDescription(option: Option) {
 function optionDefault(option: Option) {
   if (option.kind === "flag") return "关闭";
   if (option.value.duration === "ttl")
-    return `由 mused 决定，当前为 ${code(`${DEFAULT_LOCK_TTL_MS / 60_000}m`)}`;
+    return `由 mobileuse-daemon 决定，当前为 ${code(`${DEFAULT_LOCK_TTL_MS / 60_000}m`)}`;
   return option.default === undefined ? (option.runtimeDefault ?? "—") : code(option.default);
 }
 
@@ -277,7 +280,7 @@ function reference(path: string, spec: CommandSpec, source: string) {
     `# ${path}`,
     spec.summary,
     "## 用法",
-    ["```text", ...renderUsages(path, spec).map((usage) => `muse ${usage}`), "```"].join("\n"),
+    ["```text", ...renderUsages(path, spec).map((usage) => `mobileuse ${usage}`), "```"].join("\n"),
     ...(parameters.length ? ["## 参数", table(["参数", "含义", "默认值"], parameters)] : []),
     "## 使用条件与约束",
     ...spec.conditions,

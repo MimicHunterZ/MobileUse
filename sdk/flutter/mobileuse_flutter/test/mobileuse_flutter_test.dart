@@ -1396,7 +1396,7 @@ void main() {
       expect(first.pinId, isNotNull);
       expect(MobileUseEvalBridge.debugPendingPinCount, 1);
 
-      // Match the dynamic receiver supplied to mused's VM Service expression.
+      // Match the dynamic receiver supplied to mobileuse-daemon's VM Service expression.
       final dynamic muBridge = MobileUseEvalBridge.runtime;
       muBridge.consumePin(first.pinId!);
       expect(jsonDecode(muBridge.encode(42) as String), {'value': 42, 'handles': []});

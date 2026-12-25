@@ -28,9 +28,9 @@ test.each(["android", "ios"])(
           encoding: "utf8",
           env: {
             ...process.env,
-            MUSE_E2E_CASE: undefined,
-            MUSE_E2E_PLATFORM: platform,
-            MUSE_E2E_DEVICE: "collection-only",
+            MOBILEUSE_E2E_CASE: undefined,
+            MOBILEUSE_E2E_PLATFORM: platform,
+            MOBILEUSE_E2E_DEVICE: "collection-only",
           },
         },
       ),

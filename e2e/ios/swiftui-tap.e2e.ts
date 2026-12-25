@@ -19,9 +19,9 @@ import { device, sim, waitApp } from "./host.ts";
 import { swiftuiClickTargets } from "./interactions.ts";
 
 test("compact input diff and JSON share the last observed baseline", () =>
-  run("Demo", ["-scenario", "state"], ({ capture, muse, query, target }) => {
+  run("Demo", ["-scenario", "state"], ({ capture, mobileuse, query, target }) => {
     const id = ref(one(capture(true).nodes.filter((n) => n.text === "切换节点")));
-    const result = muse.raw("tap", id, ...target);
+    const result = mobileuse.raw("tap", id, ...target);
     assert.equal(result.code, 0, result.stdout);
     assert(result.stdout.startsWith(`tap ${id} sent\nsnapshotId: `), result.stdout);
     const snapshotId = result.stdout.match(/^snapshotId: (.+)$/m)?.[1];
@@ -88,7 +88,7 @@ const tapScenes = loadScenarios("ios", "ios").filter(
 );
 test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
   run("Demo", ["-scenario", scene], async (s) => {
-    const { capture, bundle, pid, muse, query, target, expand } = s;
+    const { capture, bundle, pid, mobileuse, query, target, expand } = s;
     const { view, full, nodes, tag } = capture(true);
     const file = dataFile(device, bundle, `callbacks-${pid}`);
     rmSync(file, { force: true });
@@ -137,7 +137,7 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
     if (scene === "layers") {
       const shared = nodes.find((n) => n.ios?.geometry === "shared" && !n.touch);
       assert(shared);
-      const rejected = muse.raw("tap", ref(shared), ...target);
+      const rejected = mobileuse.raw("tap", ref(shared), ...target);
       const error = JSON.parse(rejected.stdout).error;
       assert(
         (rejected.code === 6 && error.code === "UNSUPPORTED") ||
@@ -233,7 +233,7 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
       const outer = await tap(tag("outer"), legacy ? "outer、inner" : "inner");
       assert(inside("outer", outer) && !inside("inner", outer) && !inside("star", outer));
     }
-    await waitApp(muse, device, bundle, pid);
+    await waitApp(mobileuse, device, bundle, pid);
     assert.deepEqual(read(), events);
     rmSync(file);
   }),

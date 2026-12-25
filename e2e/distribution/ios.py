@@ -56,7 +56,7 @@ def build(root, url, revision, evidence, *, pods=False):
     return app
 
 
-def run(muse, device, product, flutter):
+def run(mobileuse, device, product, flutter):
     def sim(*args):
         return subprocess.check_output(["xcrun", "simctl", *args], text=True).strip()
 
@@ -75,7 +75,7 @@ def run(muse, device, product, flutter):
             print(path, path.read_text())
             assert path.read_text() == "Confirmed"
 
-        check(muse, device, app, pid, "View fixture" if flutter else "UIKit",
+        check(mobileuse, device, app, pid, "View fixture" if flutter else "UIKit",
               "flutter" if flutter else "uiKit", callback)
     finally:
         sim("uninstall", device, app)

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { NodeState } from "@mimichunterz/mobileuse-protocol";
 import { parse } from "yaml";
-import { createMuse, type Muse } from "../shared/cli.ts";
+import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { runDirectory } from "../shared/run.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
 export type Json = ReturnType<typeof JSON.parse>;
@@ -70,15 +70,15 @@ export function checkedDiff(receipt: Json, previous: Json) {
   refreshed(previous, ui);
   return ui;
 }
-export function helperPid(muse: Muse, device: string) {
+export function helperPid(mobileuse: MobileUse, device: string) {
   return Number(
     one(
       output(
         "pgrep",
         "-P",
-        String(muse("daemon", "status").pid),
+        String(mobileuse("daemon", "status").pid),
         "-f",
-        `muse-indigo .*${device}$`,
+        `mobileuse-indigo .*${device}$`,
       ).split(/\s+/),
     ),
   );
@@ -86,10 +86,10 @@ export function helperPid(muse: Muse, device: string) {
 export function dataFile(device: string, bundle: string, name: string) {
   return join(sim("get_app_container", device, bundle, "data"), "tmp", name);
 }
-export function session(muse: Muse, pid: number, bundle: string, lock: string) {
+export function session(mobileuse: MobileUse, pid: number, bundle: string, lock: string) {
   const target = ["--app", bundle, "--lock", lock];
   function query(...args: string[]) {
-    return muse(...args, ...target);
+    return mobileuse(...args, ...target);
   }
   function tree(...args: string[]) {
     return query("tree", ...args, "--full", "--format", "json");
@@ -132,7 +132,7 @@ export function session(muse: Muse, pid: number, bundle: string, lock: string) {
     process.kill(pid, "SIGUSR1");
     await sleep(ms);
   }
-  return { muse, pid, bundle, lock, target, query, tree, expand, capture, advance };
+  return { mobileuse, pid, bundle, lock, target, query, tree, expand, capture, advance };
 }
 export type Session = ReturnType<typeof session>;
 export async function run(
@@ -143,20 +143,20 @@ export async function run(
 ) {
   const { bundle } = install(device, host);
   const pid = launch(device, bundle, args, mask);
-  const muse = createMuse();
+  const mobileuse = createMobileUse();
   try {
-    await waitApp(muse, device, bundle, pid);
-    const s = session(muse, pid, bundle, muse("lock", "-d", device).lockId);
+    await waitApp(mobileuse, device, bundle, pid);
+    const s = session(mobileuse, pid, bundle, mobileuse("lock", "-d", device).lockId);
     try {
       await verify(s);
     } finally {
-      muse("unlock", "--lock", s.target.at(-1) as string);
+      mobileuse("unlock", "--lock", s.target.at(-1) as string);
     }
   } finally {
     try {
       sim("terminate", device, bundle);
     } finally {
-      muse.close();
+      mobileuse.close();
     }
   }
 }

@@ -5,7 +5,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from session import muse_cli, wait_app, walk
+from session import mobileuse_cli, wait_app, walk
 from startup import BUILD, TARGET, build, output
 
 
@@ -45,9 +45,9 @@ def wait_trace_record(trace, request_id, timeout=2.0):
         time.sleep(0.01)
 
 
-def measure_snapshot(muse, target, trace, frame):
+def measure_snapshot(mobileuse, target, trace, frame):
     start = time.monotonic_ns()
-    view = muse("tree", "--format", "json", *target)
+    view = mobileuse("tree", "--format", "json", *target)
     cli = time.monotonic_ns() - start
     full = json.loads(Path(view["snapshotPath"]).read_text())
     assert view["snapshotId"] == full["snapshotId"] and "truncated" not in full
@@ -153,16 +153,16 @@ def run(device, folder, bundle, mode, iteration):
         result = render(trace, started)
         assert result["frames"] == (0 if mode == "list" else 180)
         if mode in ("debug", "list") and iteration == 0:
-            with muse_cli(verify_snapshots=False) as muse:
-                wait_app(muse, device, bundle, pid)
-                lock = muse("lock", "-d", device)["lockId"]
+            with mobileuse_cli(verify_snapshots=False) as mobileuse:
+                wait_app(mobileuse, device, bundle, pid)
+                lock = mobileuse("lock", "-d", device)["lockId"]
                 target = ("--lock", lock, "--app", bundle)
                 try:
-                    series = [measure_snapshot(muse, target, trace, result["frames"]) for _ in range(11)]
+                    series = [measure_snapshot(mobileuse, target, trace, result["frames"]) for _ in range(11)]
                     assert len({item["snapshot"] for item in series}) == len(series)
                     result["captures"] = series
                 finally:
-                    muse("unlock", "--lock", lock)
+                    mobileuse("unlock", "--lock", lock)
         os.kill(pid, 0)
         listener = subprocess.run(["lsof", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN"],
                                   capture_output=True, text=True)
@@ -176,7 +176,7 @@ def run(device, folder, bundle, mode, iteration):
 
 
 def main():
-    device = os.environ["MUSE_IOS_SIMULATOR"]
+    device = os.environ["MOBILEUSE_IOS_SIMULATOR"]
     folder = BUILD / "performance" / device
     folder.mkdir(parents=True, exist_ok=True)
     devices = json.loads(output("xcrun", "simctl", "list", "devices", "booted", "-j"))["devices"]

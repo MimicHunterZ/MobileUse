@@ -24,11 +24,11 @@ const SUMMARY_METRIC_SELECTORS = [
   ["cli", (s) => s.cliNs],
 ];
 
-function cleanMuseEnv() {
+function cleanMobileUseEnv() {
   const env = { ...process.env };
-  delete env.MUSE_DEVICE;
-  delete env.MUSE_APP;
-  delete env.MUSE_LOCK;
+  delete env.MOBILEUSE_DEVICE;
+  delete env.MOBILEUSE_APP;
+  delete env.MOBILEUSE_LOCK;
   return env;
 }
 
@@ -49,11 +49,11 @@ export function unwrapCliResponse(stdout) {
   return body.data;
 }
 
-function muse(...args) {
+function mobileuse(...args) {
   const out = execFileSync(process.execPath, [CLI, ...args], {
     encoding: "utf8",
     cwd: ROOT,
-    env: cleanMuseEnv(),
+    env: cleanMobileUseEnv(),
     maxBuffer: EXEC_MAX_BUFFER,
   });
   return unwrapCliResponse(out);
@@ -61,7 +61,7 @@ function muse(...args) {
 
 function pickDevice(explicit) {
   if (explicit) return explicit;
-  if (process.env.MUSE_E2E_DEVICE) return process.env.MUSE_E2E_DEVICE;
+  if (process.env.MOBILEUSE_E2E_DEVICE) return process.env.MOBILEUSE_E2E_DEVICE;
   const online = execFileSync("adb", ["devices"], { encoding: "utf8" })
     .split("\n")
     .slice(1)
@@ -366,7 +366,7 @@ function main() {
   const sdk = adb(device, "shell", "getprop", "ro.build.version.sdk").trim();
 
   const series = [];
-  const lock = muse("lock", "-d", device).lockId;
+  const lock = mobileuse("lock", "-d", device).lockId;
   let previousProp;
   try {
     previousProp = adb(device, "shell", "getprop", PERF_PROP).replace(/\r?\n$/, "");
@@ -374,7 +374,7 @@ function main() {
     for (let i = 0; i < opts.runs; i += 1) {
       const since = adb(device, "shell", "date", "+%s.%N").trim();
       const started = process.hrtime.bigint();
-      const view = muse("tree", "--format", "json", "--lock", lock, "--app", opts.app);
+      const view = mobileuse("tree", "--format", "json", "--lock", lock, "--app", opts.app);
       const cliNs = Number(process.hrtime.bigint() - started);
       const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
       assert.equal(view.snapshotId, full.snapshotId);
@@ -398,7 +398,7 @@ function main() {
         adb(device, "shell", "setprop", PERF_PROP, quoted);
       }
     } finally {
-      muse("unlock", "--lock", lock);
+      mobileuse("unlock", "--lock", lock);
     }
   }
 

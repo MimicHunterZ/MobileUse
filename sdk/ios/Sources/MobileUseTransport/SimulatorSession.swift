@@ -255,7 +255,7 @@ internal final class SimulatorSession: @unchecked Sendable {
                 try handle(GeneratedWireCodec.decodeMessage(data))
                 if !complete { receiveHeader() } else { connection.cancel() }
             } catch let rejection as SessionRejected {
-                NSLog("MobileUse: session rejected by mused: %@", rejection.reason.code.rawValue)
+                NSLog("MobileUse: session rejected by mobileuse-daemon: %@", rejection.reason.code.rawValue)
                 connection.cancel()
             } catch {
                 connection.cancel()

@@ -10,7 +10,7 @@ import { device, launch, sim, waitApp } from "./host.ts";
 import { wire } from "./wire.ts";
 
 test("live queries keep references through cancellation and background until restart", () =>
-  run("Lifecycle", [], async ({ muse, pid, lock, bundle, tree, query, target }) => {
+  run("Lifecycle", [], async ({ mobileuse, pid, lock, bundle, tree, query, target }) => {
     const files = new Map<string, Json>();
     const field = (view: Json) => node(view, "field");
     const find = () => query("find", "--id", "field");
@@ -37,7 +37,7 @@ test("live queries keep references through cancellation and background until res
       return { ...full, snapshotPath: path };
     }
     function error(status: number, ...args: string[]) {
-      return muse.error(status, "tree", ...args, "--format", "json", "--full", ...target).code;
+      return mobileuse.error(status, "tree", ...args, "--format", "json", "--full", ...target).code;
     }
     function resume(previous: Json) {
       paths(previous.snapshotPath);
@@ -49,7 +49,7 @@ test("live queries keep references through cancellation and background until res
       return current;
     }
     async function cancel(...apps: string[]) {
-      await wire({ path: join(muse.home, "mused.sock") }, async (send, read) => {
+      await wire({ path: join(mobileuse.home, "daemon.sock") }, async (send, read) => {
         async function sync(id: string, method: string, params: object) {
           send({ id, method, params });
           const response = await read();
@@ -102,18 +102,21 @@ test("live queries keep references through cancellation and background until res
     await paused(async () => assert.equal(error(7, "--timeout", "500ms"), "TIMEOUT"));
     const current = resume(recovered);
     sim("launch", device, "com.apple.Preferences");
-    await waitApp(muse, device, bundle, pid, false);
+    await waitApp(mobileuse, device, bundle, pid, false);
     await paused(async () => {
       await sleep(16000);
       assert.equal(error(8, ref(field(current))), "APP_NOT_FOREGROUND");
-      assert.equal(muse.error(8, "find", "--id", "field", ...target).code, "APP_NOT_FOREGROUND");
+      assert.equal(
+        mobileuse.error(8, "find", "--id", "field", ...target).code,
+        "APP_NOT_FOREGROUND",
+      );
       for (const args of [
         ["tap", ref(field(current))],
         ["tap", "100,100"],
         ["swipe", "up"],
         ["key", "HOME"],
       ]) {
-        const result = muse.error(8, ...args, ...target);
+        const result = mobileuse.error(8, ...args, ...target);
         assert(result.code === "APP_NOT_FOREGROUND" && result.data.delivery === "not_sent");
       }
       assert.equal(error(8), "APP_NOT_FOREGROUND");
@@ -121,11 +124,11 @@ test("live queries keep references through cancellation and background until res
       assert.deepEqual(saved(current), files.get(current.snapshotPath));
     });
     sim("launch", device, bundle);
-    await waitApp(muse, device, bundle, pid);
+    await waitApp(mobileuse, device, bundle, pid);
     const resumed = resume(current);
     const restarted = launch(device, bundle, []);
     assert.notEqual(restarted, pid);
-    await waitApp(muse, device, bundle, restarted);
+    await waitApp(mobileuse, device, bundle, restarted);
     assert.equal(error(3, ref(field(resumed))), "STALE_REF");
     const fresh = published(find());
     assert.equal(field(fresh).text, "Draft");
@@ -134,11 +137,11 @@ test("live queries keep references through cancellation and background until res
   }));
 
 test("script rejects BACK and submits edited text with DELETE and ENTER", () =>
-  run("Lifecycle", [], ({ muse, pid, tree, query, target }) => {
+  run("Lifecycle", [], ({ mobileuse, pid, tree, query, target }) => {
     process.kill(pid, "SIGUSR1");
     const field = node(tree(), "field");
     assert(field.state.focused && field.text === "Edited");
-    const error = muse.error(6, "run", 'await muse.input.key("BACK")', ...target);
+    const error = mobileuse.error(6, "run", 'await mobileuse.input.key("BACK")', ...target);
     assert.equal(error.code, "UNSUPPORTED");
     assert.equal(error.data.delivery, "not_sent");
     const keys = query("run", deleteAndSubmit);

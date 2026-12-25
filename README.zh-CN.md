@@ -16,7 +16,7 @@
 
 </div>
 
-MobileUse 让 Coding Agent 可以直接访问自己开发的移动应用的运行态。Debug SDK 提供真实组件树与运行时对象，`muse` CLI 和配套 Agent Skill 为 Android、iOS 和 Flutter 提供统一的使用方式。
+MobileUse 让 Coding Agent 可以直接访问自己开发的移动应用的运行态。Debug SDK 提供真实组件树与运行时对象，`mobileuse` CLI 和配套 Agent Skill 为 Android、iOS 和 Flutter 提供统一的使用方式。
 
 Agent 不必仅凭截图猜测控件来自哪里，也不必为了每次检查反复修改日志、重新编译应用。它可以直接读取正在运行的界面，追踪创建位置，执行原生语言代码，操作控件并观察结果。
 
@@ -40,8 +40,8 @@ SDK 支持 Android View 与 Compose、UIKit 与 SwiftUI，以及 Flutter 和原�
 
 ```bash
 npm install -g @mimichunterz/mobileuse@0.1.1
-muse skill install
-muse --version
+mobileuse skill install
+mobileuse --version
 ```
 
 npm 包内包含 CLI、守护进程及同版本的 Agent Skill。守护进程按需启动，无需另行配置 MCP Server。
@@ -55,8 +55,8 @@ npm 包内包含 CLI、守护进程及同版本的 Agent Skill。守护进程按
 
 确认 Node.js 24+ 可用，然后安装 CLI 和配套 Skill：
   npm install -g @mimichunterz/mobileuse@0.1.1
-  muse skill install
-  muse --version
+  mobileuse skill install
+  mobileuse --version
 
 识别现有框架和构建配置，阅读匹配的接入指南：
 Android: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/android/README.md
@@ -75,29 +75,29 @@ Flutter: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/flutter/README.
 选择设备和已连接的目标应用，再申请设备锁。
 
 ```bash
-muse devices
-muse apps -d '<设备-id>'
+mobileuse devices
+mobileuse apps -d '<设备-id>'
 
-export MUSE_DEVICE='<设备-id>'
-export MUSE_APP='<应用-target>'
+export MOBILEUSE_DEVICE='<设备-id>'
+export MOBILEUSE_APP='<应用-target>'
 
 # 根据上方命令的返回结果替换占位值
-MUSE_LOCK=$(muse lock | jq -er '.data.lockId') && export MUSE_LOCK
+MOBILEUSE_LOCK=$(mobileuse lock | jq -er '.data.lockId') && export MOBILEUSE_LOCK
 # 确认申请成功后再继续
 
-muse tree
-muse find '登录'
+mobileuse tree
+mobileuse find '登录'
 ```
 
-下面的示例复用当前 Shell 中的设备、应用和锁。结束后执行 `muse unlock`。上述锁获取命令需要 `jq`。
+下面的示例复用当前 Shell 中的设备、应用和锁。结束后执行 `mobileuse unlock`。上述锁获取命令需要 `jq`。
 
 紧凑树便于 Agent 阅读，完整 JSON 快照保存为文件，可进一步检查被折叠、隐藏和位于视口外的已采集节点。
 
 ### 从控件追踪到源码
 
 ```bash
-muse find '登录'
-muse locate @12
+mobileuse find '登录'
+mobileuse locate @12
 ```
 
 本例及后续示例中的引用，请替换为实际查询返回并确认过的控件引用。
@@ -108,13 +108,13 @@ muse locate @12
 
 ```bash
 # Android
-muse eval --runtime native 'app.packageName'
+mobileuse eval --runtime native 'app.packageName'
 
 # iOS 模拟器
-muse eval --runtime native 'Bundle.main.bundleIdentifier'
+mobileuse eval --runtime native 'Bundle.main.bundleIdentifier'
 
 # Flutter
-muse eval --runtime flutter '1 + 2'
+mobileuse eval --runtime flutter '1 + 2'
 ```
 
 绑定控件引用或对象句柄，可以直接检查具体运行时实例。复杂代码片段可使用 `--file` 传入。目标语言由运行时参数或应用所提供的能力决定。
@@ -122,13 +122,13 @@ muse eval --runtime flutter '1 + 2'
 ### 操作界面并观察变化
 
 ```bash
-muse tree
-muse tap @12
-muse doubletap @12
-muse longpress @12
-muse swipe up
-muse drag @12 @25
-muse key ENTER
+mobileuse tree
+mobileuse tap @12
+mobileuse doubletap @12
+mobileuse longpress @12
+mobileuse swipe up
+mobileuse drag @12 @25
+mobileuse key ENTER
 ```
 
 各命令是独立的操作示例，执行前根据当前界面选择正确目标。
@@ -150,8 +150,8 @@ diff:
 TypeScript 在开发机上执行。一次采集快照、本地完成搜索，只向 Agent 返回所需结果。
 
 ```bash
-muse run <<'TS'
-const snapshot = await muse.tree()
+mobileuse run <<'TS'
+const snapshot = await mobileuse.tree()
 const buttons = snapshot.find({ text: "登录", exact: true })
 const [button] = buttons
 
@@ -159,7 +159,7 @@ if (buttons.length !== 1 || !button) {
   return { matches: buttons.length }
 }
 
-return await muse.locate(button.ref)
+return await mobileuse.locate(button.ref)
 TS
 ```
 
@@ -168,8 +168,8 @@ Code Mode 支持本地模块、已安装的 npm 包、控制流、异步操作�
 完成操作后，释放本次任务申请的锁：
 
 ```bash
-muse unlock
-unset MUSE_LOCK
+mobileuse unlock
+unset MOBILEUSE_LOCK
 ```
 
 ## 📱 平台支持

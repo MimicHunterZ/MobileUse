@@ -74,7 +74,7 @@ describe("workspace layers", () => {
     expect(checkSource(file, 'import("node:fs")')).toHaveLength(1);
   });
   it("keeps device submission out of input planning", () => {
-    const dir = "packages/mused/src/input/";
+    const dir = "packages/mobileuse-daemon/src/input/";
     for (const source of [
       'import type { InputBackend } from "./input-backend.ts"',
       'export { AdbInput } from "../input/adb-input.js"',
@@ -99,7 +99,7 @@ describe("workspace layers", () => {
     ).toEqual([]);
   });
   it("keeps the doubletap state machine independent of device submission", () => {
-    const file = "packages/mused/src/input/doubletap.ts";
+    const file = "packages/mobileuse-daemon/src/input/doubletap.ts";
     for (const [source, target] of [
       ['import { adbShell } from "./adb-shell.ts"', "adb-shell.ts"],
       ['import { spawn } from "node:child_process"', "node:child_process"],
@@ -119,7 +119,7 @@ describe("workspace layers", () => {
   });
   it("keeps command and daemon implementations independent of their entry points", () => {
     const command = "packages/cli/src/commands/tree.ts";
-    const query = "packages/mused/src/snapshot/snapshot-query.ts";
+    const query = "packages/mobileuse-daemon/src/snapshot/snapshot-query.ts";
     expect(checkSource(command, 'import type { CliRunResult } from "../index.ts"')).toHaveLength(1);
     expect(checkSource(command, 'import "../index.js"')).toHaveLength(1);
     expect(checkSource(command, 'import "../bin"')).toHaveLength(1);
@@ -129,29 +129,29 @@ describe("workspace layers", () => {
     expect(checkSource(query, 'import "../tree/tree-service.ts"')).toEqual([]);
   });
   it("keeps offline tree rendering independent of daemon state", () => {
-    const tree = "packages/mused/src/tree/tree-service.ts";
+    const tree = "packages/mobileuse-daemon/src/tree/tree-service.ts";
     expect(checkSource(tree, 'import "../session/registry.ts"')).toHaveLength(1);
     expect(checkSource(tree, 'export * from "./tree-text.ts"')).toEqual([]);
   });
   it("checks manifest dependencies as well as source imports", () => {
     expect(checkImport("packages/protocol/package.json", `${cli}-rpc`, 1)).toHaveLength(1);
-    expect(checkImport("packages/mused/package.json", `${cli}-rpc`, 1)).toEqual([]);
+    expect(checkImport("packages/mobileuse-daemon/package.json", `${cli}-rpc`, 1)).toEqual([]);
   });
   it.each([
     `import type {X} from "${cli}"`,
-    `export {X} from "${cli}-mused"`,
+    `export {X} from "${cli}-daemon"`,
     `export * from "${cli}-protocol/src/index"`,
-    `const mod = import("${cli}-mused")`,
+    `const mod = import("${cli}-daemon")`,
     'import "../../../protocol/schema/index.ts"',
     'import "../../protocol/src/index.ts"',
     `type X=import("${cli}").X`,
-    `import.meta.resolve("${cli}-mused/daemon-bin")`,
+    `import.meta.resolve("${cli}-daemon/daemon-bin")`,
   ])("rejects %s", (source) => expect(checkSource(rpc, source)).toHaveLength(1));
   it("allows declared public entries and the protocol schema bridge", () => {
     expect(
       checkSource(
         "packages/cli/src/daemon-client.ts",
-        `import.meta.resolve("${cli}-mused/daemon-bin")`,
+        `import.meta.resolve("${cli}-daemon/daemon-bin")`,
       ),
     ).toEqual([]);
     expect(

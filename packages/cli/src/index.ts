@@ -1,4 +1,4 @@
-import { getDaemonMetadata, type MusePaths } from "@mimichunterz/mobileuse-mused/client";
+import { getDaemonMetadata, type MobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
 import type { JsonValue } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { commandArgs, ParseArgvError, parseArgv } from "./argv.ts";
@@ -18,7 +18,7 @@ export type { CliRunResult } from "./output.ts";
 export { CLI_VERSION };
 
 export interface CliRunOptions {
-  paths?: MusePaths;
+  paths?: MobileUsePaths;
   env?: Record<string, string | undefined>;
   daemonBinPath?: string;
 }
@@ -31,7 +31,7 @@ export async function runCli(
 ): Promise<CliRunResult> {
   const startedAt = Date.now();
   const env = options.env ?? process.env;
-  let commandName = "muse";
+  let commandName = "mobileuse";
   let pretty = argv.includes("--pretty");
 
   try {

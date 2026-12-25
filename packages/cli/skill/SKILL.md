@@ -1,7 +1,7 @@
 ---
 
 name: mobileuse
-description: 使用 muse 调试已接入 MobileUse 的 Android、iOS 模拟器和 Flutter 应用。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、执行应用内代码并核对操作结果。
+description: 使用 mobileuse 调试已接入 MobileUse 的 Android、iOS 模拟器和 Flutter 应用。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、执行应用内代码并核对操作结果。
 metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}" }
 ---
 
@@ -11,37 +11,37 @@ metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}"
 
 ## 选择设备与应用
 
-用 `muse devices` 查看设备和锁状态，选定在线设备后将 `id` 设为 `MUSE_DEVICE`。用 `muse apps` 扫描已连接的应用进程。设备在线时，目标应用仍可能未连接或在后台。
+用 `mobileuse devices` 查看设备和锁状态，选定在线设备后将 `id` 设为 `MOBILEUSE_DEVICE`。用 `mobileuse apps` 扫描已连接的应用进程。设备在线时，目标应用仍可能未连接或在后台。
 
-`tree`、`find`、`locate`、`eval` 和按引用输入需要唯一匹配的已连接进程。只有一个进程时可省略应用。多个应用时用 `--app` 或 `MUSE_APP` 指定应用标识，同一应用多个进程时指定 `<appId>:<pid>`，也可直接使用 `apps` 返回的 `target`。后台进程同样参与匹配，前台状态单独检查。未限定应用的坐标输入、从屏幕中心开始的滑动和按键直接操作设备。
+`tree`、`find`、`locate`、`eval` 和按引用输入需要唯一匹配的已连接进程。只有一个进程时可省略应用。多个应用时用 `--app` 或 `MOBILEUSE_APP` 指定应用标识，同一应用多个进程时指定 `<appId>:<pid>`，也可直接使用 `apps` 返回的 `target`。后台进程同样参与匹配，前台状态单独检查。未限定应用的坐标输入、从屏幕中心开始的滑动和按键直接操作设备。
 
 ## 设备锁
 
 `tree`、`find`、`locate`、`eval` 和全部输入命令都需要设备锁。同一把锁可跨调用、跨应用复用，持锁命令从锁确定设备。指定的设备与锁冲突时返回 `INVALID_ARGS`。
 
-已有任务锁时沿用原锁和释放约定。需要新锁时执行 `muse lock`，成功后将 `data.lockId` 设为 `MUSE_LOCK`。持锁操作入队时续期，锁自然到期后已开始的操作继续执行，尚未开始或后续操作需重新申请锁。
+已有任务锁时沿用原锁和释放约定。需要新锁时执行 `mobileuse lock`，成功后将 `data.lockId` 设为 `MOBILEUSE_LOCK`。持锁操作入队时续期，锁自然到期后已开始的操作继续执行，尚未开始或后续操作需重新申请锁。
 
-任务结束后用 `muse unlock` 释放本次申请的锁。归属不明时先用 `muse locks` 核对，避免用 `unlock --force` 中断其他持有者的操作。
+任务结束后用 `mobileuse unlock` 释放本次申请的锁。归属不明时先用 `mobileuse locks` 核对，避免用 `unlock --force` 中断其他持有者的操作。
 
 ## 版本与连接
 
-用 `muse --version` 核对本地 CLI，用 `muse daemon status` 核对运行中的守护进程，用 `muse apps` 检查应用内 SDK。
+用 `mobileuse --version` 核对本地 CLI，用 `mobileuse daemon status` 核对运行中的守护进程，用 `mobileuse apps` 检查应用内 SDK。
 
-CLI、`mused` 和目标应用的 SDK 必须使用相同的协议版本。发现不一致时，按[升级步骤](references/daemon-stop.md)只更新落后的一端，再扫描确认。其他应用的版本冲突不影响已连接的目标。
+CLI、`mobileuse-daemon` 和目标应用的 SDK 必须使用相同的协议版本。发现不一致时，按[升级步骤](references/daemon-stop.md)只更新落后的一端，再扫描确认。其他应用的版本冲突不影响已连接的目标。
 
 ## 查询控件
 
-用 `muse tree` 查看页面层级，用 `tree @ref` 展开当前子树，用 `muse find` 按条件搜索。三者都会重新采集。核对同一次采集的完整界面时，读取该次的 `snapshotPath`。
+用 `mobileuse tree` 查看页面层级，用 `tree @ref` 展开当前子树，用 `mobileuse find` 按条件搜索。三者都会重新采集。核对同一次采集的完整界面时，读取该次的 `snapshotPath`。
 
 节点引用 `@ref` 绑定同一设备、应用进程及 SDK 连接中的原控件或页面。重新采集、界面重排、退到后台或换锁均保留仍存活的绑定。原实例销毁、SDK 重连或守护进程重启后，重新查询引用。列表可能用同一控件展示另一条记录，滚动或刷新后先复查文本、相邻内容和所属区域，再操作目标。遇到 `STALE_REF` 时重新查询，遇到 `OFFSCREEN` 时先滚动至可见区域再确认。多个同名控件需结合父节点、相邻文本和业务区域消除歧义，无法确认时停止操作。
 
-用 `muse locate` 查询控件的创建位置。需检查运行时对象或执行代码时，按 [eval 参考页](references/eval.md)选择运行时与目标。求值失败时检查 `error.data.execution`，写入状态不明时先核实业务结果。
+用 `mobileuse locate` 查询控件的创建位置。需检查运行时对象或执行代码时，按 [eval 参考页](references/eval.md)选择运行时与目标。求值失败时检查 `error.data.execution`，写入状态不明时先核实业务结果。
 
 在开发机执行 TypeScript 脚本时使用 [run](references/run.md)，通过 `return` 选择需要保留的 JSON 数据。
 
 ## 调用与结果
 
-用 `muse --help` 查看已安装版本的全部用法。命令后加 `--help` 也会返回 `data.commands`，无需补齐目标或读取求值文件。
+用 `mobileuse --help` 查看已安装版本的全部用法。命令后加 `--help` 也会返回 `data.commands`，无需补齐目标或读取求值文件。
 
 显式选项优先于环境变量。重复选项（包括长短别名并用）、不适用的选项和多余的位置参数会触发 `INVALID_ARGS`。值与选项名冲突时可写成 `--id=--help`。
 
@@ -67,7 +67,7 @@ CLI、`mused` 和目标应用的 SDK 必须使用相同的协议版本。发现�
 
 ### 操作后的界面
 
-通过引用、`--app` 或 `MUSE_APP` 绑定应用且应用支持采集时，发送完成后会等待界面刷新并采集一次。未绑定应用或应用不支持采集时只有发送回执，JSON 省略 `data.ui`，需另行观察。
+通过引用、`--app` 或 `MOBILEUSE_APP` 绑定应用且应用支持采集时，发送完成后会等待界面刷新并采集一次。未绑定应用或应用不支持采集时只有发送回执，JSON 省略 `data.ui`，需另行观察。
 
 差异基线取同一 SDK 连接上次成功返回的全局 `tree` 或操作后界面。切换输出格式共用基线。`tree @ref` 与 `find` 保留原基线，重新连接后重新建立基线。
 

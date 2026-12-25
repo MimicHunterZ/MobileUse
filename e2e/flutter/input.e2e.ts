@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import { afterAll, expect } from "vitest";
-import { parseMuseJson } from "../shared/cli.ts";
+import { parseMobileUseJson } from "../shared/cli.ts";
 import {
   api,
   catalog,
@@ -11,7 +11,7 @@ import {
   flatten,
   ios,
   launch,
-  muse,
+  mobileuse,
   oneNode,
   open,
   read,
@@ -23,7 +23,7 @@ import {
   via,
 } from "./fixture.ts";
 
-afterAll(() => muse?.close());
+afterAll(() => mobileuse?.close());
 
 type Point = { x: number; y: number };
 const xy = ({ x, y }: Point) => `${x},${y}`;
@@ -31,7 +31,10 @@ const ref = ({ id }: RawNode) => `@${id}`;
 const received = (expected: string[]) =>
   expect.poll(read, { timeout: 5000, interval: 50 }).toEqual(expected);
 const pointTap = (point: Point) =>
-  expect(checkDiff(muse("tap", xy(point), ...target))).toMatchObject({ point, delivery: "sent" });
+  expect(checkDiff(mobileuse("tap", xy(point), ...target))).toMatchObject({
+    point,
+    delivery: "sent",
+  });
 
 for (const { id: scene } of catalog.filter((item) => item.id.startsWith("mixed-"))) {
   testScene(scene, async (entry) => {
@@ -109,7 +112,7 @@ testScene("tap", async (entry) => {
   for (const key of ["quarter", "under-partial", "under-navigation", "under-loading", "clipped"])
     tap(tagged(key));
   const old = tagged("row-0");
-  const changed = muse("tap", ref(old), ...target);
+  const changed = mobileuse("tap", ref(old), ...target);
   expect(checkDiff(changed)).toMatchObject({ target: ref(old), delivery: "sent" });
   const events = read();
   expect(events).toEqual([
@@ -126,7 +129,7 @@ testScene("tap", async (entry) => {
   expect(replacement.id).not.toBe(old.id);
   expect(changed.ui.removed).toContain(ref(old));
   expect(changed.ui.added[ref(replacement)]).toMatchObject({ testId: "row-1" });
-  expect(muse.error(3, "tap", ref(old), ...target)).toMatchObject({
+  expect(mobileuse.error(3, "tap", ref(old), ...target)).toMatchObject({
     code: "STALE_REF",
     data: { delivery: "not_sent" },
   });
@@ -135,7 +138,7 @@ testScene("tap", async (entry) => {
 testScene("doubletap", async (entry) => {
   const view = await open(entry);
   const node = view.tagged("double");
-  const result = muse("doubletap", ref(node), ...target);
+  const result = mobileuse("doubletap", ref(node), ...target);
   expect(checkDiff(result)).toMatchObject({
     target: ref(node),
     delivery: "sent",
@@ -143,7 +146,7 @@ testScene("doubletap", async (entry) => {
   });
   expect(result.ui.baseSnapshotId).toBe(view.snapshotId);
   await received(["double"]);
-  const singles = muse("doubletap", xy(result.point), "--interval", "600", ...target);
+  const singles = mobileuse("doubletap", xy(result.point), "--interval", "600", ...target);
   checkDiff(singles);
   expect(singles.ui.baseSnapshotId).toBe(result.ui.snapshotId);
   await received(["double", "single", "single"]);
@@ -159,23 +162,23 @@ testScene("capabilities", async (entry) => {
 testScene("remount", async (entry) => {
   const view = await open(entry);
   const node = view.text("Remount");
-  const receipt = muse("tap", ref(node), ...target);
+  const receipt = mobileuse("tap", ref(node), ...target);
   expect(receipt).toMatchObject({ delivery: "sent", target: ref(node) });
   const failed =
     receipt.ui.kind === "unavailable"
       ? receipt.ui
-      : muse.error(7, "tree", "--format", "json", ...target);
+      : mobileuse.error(7, "tree", "--format", "json", ...target);
   expect(failed).toMatchObject({
     code: "TIMEOUT",
     message: expect.stringContaining("host changed"),
   });
   const evalArgs = ["eval", "--timeout", "30s", ...target, ref(node), "self.mounted"];
-  expect(muse.error(3, ...evalArgs)).toMatchObject({
+  expect(mobileuse.error(3, ...evalArgs)).toMatchObject({
     code: "NOT_HITTABLE",
     data: { execution: "not_started" },
   });
   expect((await refresh()).text("Remount").id).toBe(node.id);
-  expect(muse(...evalArgs)).toEqual({ target: ref(node), thread: "main", value: true });
+  expect(mobileuse(...evalArgs)).toEqual({ target: ref(node), thread: "main", value: true });
 });
 testScene("rotate", async (entry) => {
   let view = await open(entry);
@@ -245,7 +248,7 @@ testScene("dual", async (entry) => {
   const x = ios ? Math.round(100 * scale) : 260;
   const y = ios ? Math.round(105 * scale) : 280;
   for (const { host } of hosts) pointTap({ x: x + host.bounds.x, y: y + host.bounds.y });
-  const restart = muse("tap", ref(view.text("dual-A")), ...target);
+  const restart = mobileuse("tap", ref(view.text("dual-A")), ...target);
   expect(restart.delivery).toBe("sent");
   if (restart.ui.kind === "unavailable") expect(restart.ui.code).toBe("NOT_FOUND");
   await expect.poll(read).toContain("restarted");
@@ -259,11 +262,11 @@ testScene("dual", async (entry) => {
   view.tap(a);
   const c = requireNode(current[1]?.marker, "C");
   expect(c.id).not.toBe(b.id);
-  expect(muse.error(3, "eval", ...target, ref(b), "self.mounted")).toMatchObject({
+  expect(mobileuse.error(3, "eval", ...target, ref(b), "self.mounted")).toMatchObject({
     code: "STALE_REF",
     data: { execution: "not_started" },
   });
-  expect(muse.error(3, "tap", ref(b), ...target)).toMatchObject({
+  expect(mobileuse.error(3, "tap", ref(b), ...target)).toMatchObject({
     code: expect.toBeOneOf(["STALE_REF", "NOT_HITTABLE"]),
     data: { delivery: "not_sent" },
   });
@@ -289,17 +292,17 @@ testScene("swipe", async (entry) => {
   const view = await open(entry);
   const row = view.tagged("item-1");
   const id = ref(row);
-  const receipt = muse("tap", id, ...target);
+  const receipt = mobileuse("tap", id, ...target);
   const point = receipt.point;
-  expect(checkDiff(muse("longpress", id, "--duration", "800", ...target))).toEqual(
+  expect(checkDiff(mobileuse("longpress", id, "--duration", "800", ...target))).toEqual(
     checkDiff(receipt),
   );
-  const horizontal = muse("swipe", xy(point), "right", "--distance", "0.25", ...target);
+  const horizontal = mobileuse("swipe", xy(point), "right", "--distance", "0.25", ...target);
   expect(checkDiff(horizontal)).toMatchObject({ point, end: { y: point.y } });
   expect(horizontal.end.x).toBeGreaterThan(point.x);
   const expected = ["tap 1", "long 1", "horizontal 1"];
   await received(expected);
-  const vertical = muse("swipe", id, "up", ...target);
+  const vertical = mobileuse("swipe", id, "up", ...target);
   expect(checkDiff(vertical)).toMatchObject({
     target: id,
     delivery: "sent",
@@ -330,7 +333,7 @@ testScene("swipe", async (entry) => {
 });
 
 function background(...args: string[]) {
-  const child = muse.start(...args, ...target);
+  const child = mobileuse.start(...args, ...target);
   let stdout = "";
   child.stdout.on("data", (chunk) => {
     stdout += chunk;
@@ -343,7 +346,7 @@ function background(...args: string[]) {
     },
     async result() {
       await done;
-      return parseMuseJson(stdout, args).body;
+      return parseMobileUseJson(stdout, args).body;
     },
   };
 }
@@ -387,14 +390,19 @@ testScene("longpress", async (entry) => {
   }
   const waitDown = async () => expect((await wait((rows) => rows.length > 0))[0]).toMatch(/^down /);
   const tapNext = () =>
-    expect(checkDiff(muse("tap", next, ...target))).toMatchObject({ target: next });
-  const receipt = muse("tap", id, ...target);
+    expect(checkDiff(mobileuse("tap", next, ...target))).toMatchObject({ target: next });
+  const receipt = mobileuse("tap", id, ...target);
   await gesture("tap");
   const point = receipt.point;
   const sent = checkDiff(receipt);
-  expect(checkDiff(muse("longpress", id, "--duration", "800", ...target))).toEqual(sent);
+  expect(checkDiff(mobileuse("longpress", id, "--duration", "800", ...target))).toEqual(sent);
   await gesture("long", 800);
-  expect(muse("longpress", xy(point))).toEqual({ deviceId: device, via, point, delivery: "sent" });
+  expect(mobileuse("longpress", xy(point))).toEqual({
+    deviceId: device,
+    via,
+    point,
+    delivery: "sent",
+  });
   await gesture("long", 1000);
   view.current(button);
   const first = background("longpress", id, "--duration", "1300");
@@ -402,7 +410,7 @@ testScene("longpress", async (entry) => {
   const queued = background("longpress", id);
   await sleep(150);
   await queued.stop();
-  const timeout = muse.error(7, "longpress", id, "--timeout", "100ms", ...target);
+  const timeout = mobileuse.error(7, "longpress", id, "--timeout", "100ms", ...target);
   expect(timeout.code).toBe("TIMEOUT");
   expect(timeout.data).toEqual({ delivery: "not_sent" });
   tapNext();
@@ -417,7 +425,7 @@ testScene("longpress", async (entry) => {
   if (interruptible) expect(elapsed).toBeLessThan(500);
   else expect(elapsed).toBeGreaterThanOrEqual(1180);
   view.current(button);
-  const error = muse.error(
+  const error = mobileuse.error(
     7,
     "longpress",
     id,
@@ -445,7 +453,7 @@ testScene("longpress", async (entry) => {
   const disconnected = (await holding.result()).error;
   expect(disconnected).toMatchObject({ code: "DISCONNECTED", data: { delivery: "unknown" } });
   expect(["confirmed", "unknown"]).toContain(disconnected.data.release);
-  expect(muse.error(3, "longpress", old, ...target)).toMatchObject({
+  expect(mobileuse.error(3, "longpress", old, ...target)).toMatchObject({
     code: "STALE_REF",
     data: { delivery: "not_sent" },
   });
@@ -497,7 +505,7 @@ testScene("drag", async (entry) => {
     near(frames.at(-1), result.end);
     return frames;
   }
-  const result = muse(
+  const result = mobileuse(
     "drag",
     start,
     end,
@@ -537,7 +545,7 @@ testScene("drag", async (entry) => {
     [from, to],
   ] as const) {
     const coordinatesOnly = a === from && b === to;
-    const receipt = muse("drag", a, b, ...(coordinatesOnly ? [] : target));
+    const receipt = mobileuse("drag", a, b, ...(coordinatesOnly ? [] : target));
     expect(coordinatesOnly ? receipt : checkDiff(receipt)).toEqual({
       deviceId: device,
       via,
@@ -549,11 +557,11 @@ testScene("drag", async (entry) => {
     });
     await check(receipt, "dragged");
   }
-  const short = muse("drag", from, to, "--duration", "1", ...target);
+  const short = mobileuse("drag", from, to, "--duration", "1", ...target);
   const fast = await trace();
   expect(fast.length).toBeGreaterThanOrEqual(3);
   near(fast.at(-2), short.end);
-  const relative = muse("drag", start, "down", "--distance", "500", ...target);
+  const relative = mobileuse("drag", start, "down", "--distance", "500", ...target);
   await check(relative, "dragged");
   expect(relative.end).toEqual({ x: result.point.x, y: result.point.y + 500 });
   const invalid = [
@@ -569,7 +577,7 @@ testScene("drag", async (entry) => {
       }
     }
   for (const args of invalid) {
-    const error = muse.error(2, "drag", ...args, ...target);
+    const error = mobileuse.error(2, "drag", ...args, ...target);
     expect(error.code).toBe("INVALID_ARGS");
     expect(error.data).toEqual({ delivery: "not_sent" });
   }
@@ -587,22 +595,32 @@ testScene("drag", async (entry) => {
   const moved = await trace();
   expect(moved.at(-1).y).toBeGreaterThan(result.point.y);
   expect(moved.at(-1).y).toBeLessThan(result.end.y);
-  const error = muse.error(7, "drag", start, end, "--pause", "4000", "--timeout", "2s", ...target);
+  const error = mobileuse.error(
+    7,
+    "drag",
+    start,
+    end,
+    "--pause",
+    "4000",
+    "--timeout",
+    "2s",
+    ...target,
+  );
   expect(error).toMatchObject({ code: "TIMEOUT", data: { delivery: "unknown" } });
   expect(["confirmed", "unknown"]).toContain(error.data.release);
   const timeout = await trace();
   near(timeout.at(-1), result.end);
   expect(timeout.at(-1).t - timeout.at(0).t).toBeLessThan(2500);
-  await check(muse("drag", start, end, ...target), "dragged");
+  await check(mobileuse("drag", start, end, ...target), "dragged");
   view.current(source);
   const fresh = await refresh();
   expect(fresh.snapshotId).not.toBe(view.snapshotId);
   expect(fresh.tagged("source").id).toBe(source.id);
   expect(fresh.text("Destination").id).toBe(destination.id);
-  await check(muse("drag", start, end, ...target), "dragged");
+  await check(mobileuse("drag", start, end, ...target), "dragged");
   expect(read()).toEqual(events);
   await launch(entry);
-  const stale = muse.error(3, "drag", from, end, ...target);
+  const stale = mobileuse.error(3, "drag", from, end, ...target);
   expect(stale.code).toBe("STALE_REF");
   expect(stale.data).toEqual({ delivery: "not_sent", ref: end });
   expect(read()).toEqual([]);

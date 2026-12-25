@@ -40,11 +40,11 @@ def run_host(host, device, tarball, repo, url, revision):
                       lockSha256=digest_path(lock), checks=checks)
         print(host, record)
         checks.update(build=True, isolation=True)
-        with installed(root, locks, tarball, checks, flutter_root) as muse:
-            selected, = [d for d in muse("devices")["devices"] if d["id"] == device]
+        with installed(root, locks, tarball, checks, flutter_root) as mobileuse:
+            selected, = [d for d in mobileuse("devices")["devices"] if d["id"] == device]
             assert selected["state"] == "online" and selected["platform"] == platform
             driver = android if platform == "android" else ios
-            driver.run(muse, device, product, dart)
+            driver.run(mobileuse, device, product, dart)
         checks["uninstall"] = True
         for path in locks.iterdir():
             (output / path.name).write_bytes(path.read_bytes())

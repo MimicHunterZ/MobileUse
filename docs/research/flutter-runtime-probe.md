@@ -1,8 +1,8 @@
 # Flutter 运行态对象探针实验
 
-在 Android API 37 与 iOS 26.5 的 arm64 模拟器上，无需运行 `flutter run` 或 `flutter attach`，也无需保留宿主工程源码，`mused` 即可通过 Dart VM Service 短连接在已接入 `mobileuse_flutter` 的 Debug 应用内执行强类型 Dart 片段。绑定 Flutter 虚拟节点（`@ref`）时自动注入精确运行时类型的 `self`、`state`、`widget` 与 `renderObject`，默认切入 `state` 声明库并支持直接读写私有字段与触发 `state.setState(...)`；开发者启动外部 `flutter attach`（含 DDS 接管与热重载）时，`mused` 自动跟随 HTTP `302` 重定向并经 `Service` 流探测已有 `compileExpression`，跳过本地编译器直接协同求值。
+在 Android API 37 与 iOS 26.5 的 arm64 模拟器上，无需运行 `flutter run` 或 `flutter attach`，也无需保留宿主工程源码，`mobileuse-daemon` 即可通过 Dart VM Service 短连接在已接入 `mobileuse_flutter` 的 Debug 应用内执行强类型 Dart 片段。绑定 Flutter 虚拟节点（`@ref`）时自动注入精确运行时类型的 `self`、`state`、`widget` 与 `renderObject`，默认切入 `state` 声明库并支持直接读写私有字段与触发 `state.setState(...)`；开发者启动外部 `flutter attach`（含 DDS 接管与热重载）时，`mobileuse-daemon` 自动跟随 HTTP `302` 重定向并经 `Service` 流探测已有 `compileExpression`，跳过本地编译器直接协同求值。
 
-这是 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34) 与 [#71](https://github.com/MimicHunterZ/MobileUse/issues/71) 的双宿主隔离原型，验证 [ADR 0004](../adr/0004-build-only-integration.md)、[ADR 0008](../adr/0008-drop-embedded-js-engine.md) 与 [ADR 0009](../adr/0009-mused-managed-native-debugging.md) 下的辅助运行时接入路线。正式实现见 [Flutter 架构](../architecture/flutter.md#6-dart-代码执行eval) 与 [eval 命令契约](../../.agents/skills/mobileuse/references/eval.md)。
+这是 [#34](https://github.com/MimicHunterZ/MobileUse/issues/34) 与 [#71](https://github.com/MimicHunterZ/MobileUse/issues/71) 的双宿主隔离原型，验证 [ADR 0004](../adr/0004-build-only-integration.md)、[ADR 0008](../adr/0008-drop-embedded-js-engine.md) 与 [ADR 0009](../adr/0009-mobileuse-daemon-managed-native-debugging.md) 下的辅助运行时接入路线。正式实现见 [Flutter 架构](../architecture/flutter.md#6-dart-代码执行eval) 与 [eval 命令契约](../../.agents/skills/mobileuse/references/eval.md)。
 
 ## 环境和方法
 
@@ -25,7 +25,7 @@
 | 模式 | 触发条件 | 编译器来源 | 工程源码与 `kernel_blob.bin` | 适用场景 |
 |---|---|---|---|---|
 | 协同模式 | 跟随 302（如有）建连后，`Service` 流已存在 `ServiceRegistered(compileExpression)` | 外部 `flutter run` / `flutter attach` 进程 | 均不需要，支持热重载后的最新代码 | 开发者正在调试或开启热重载的会话 |
-| 独立模式 | `Service` 流不存在外部 `compileExpression` | `mused` 池化托管匹配版本的本机 `frontend_server` | 无需工程源码；按包提取或原地读取 `kernel_blob.bin` 并合成临时 `package_config.json` | 直接冷启动的独立 Debug 安装包 |
+| 独立模式 | `Service` 流不存在外部 `compileExpression` | `mobileuse-daemon` 池化托管匹配版本的本机 `frontend_server` | 无需工程源码；按包提取或原地读取 `kernel_blob.bin` 并合成临时 `package_config.json` | 直接冷启动的独立 Debug 安装包 |
 
 ## 双端实验结果
 
@@ -56,9 +56,9 @@
 ## 原型暴露的底层约束与正式实现收敛
 
 1. **零源码必须提供合成 `package_config.json`**：向 `frontend_server` 传入 `--initialize-from-dill <kernel_blob.bin>` 且省略 `--packages` 时，CFE 无法从 `package:*` 入口反推包映射，初始化与表达式编译均失败。正式实现从 `kernel_blob.bin` 尾部按每段末尾 4 字节大端 `componentFileSizeInBytes` 反向切分串联 Component，读取首库 U30 语言版本 `(major, minor)` 并匹配段内 `package:` 与 `file:` URI 合成 `configVersion: 2` 的临时配置。
-2. **多版本 Flutter / FVM 须同时校验 Dart 版本与 Kernel 格式号**：Kernel 格式随引擎演进变更（如 Dart `3.11.5` 为 `v127`，`3.13.5` 为 `v138`），仅靠 `PATH` 默认 `flutter` 会因格式不兼容初始化失败。正式实现扫描 `MUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH`、`$FVM_CACHE_PATH/versions/*` 及常见版本管理器目录，纯文件读取各 SDK 的 Dart 版本与 `platform_strong.dill` 字节 4–7 格式版本号；优先精确双匹配，其次同格式号且同主次版本，无匹配时返回 `UNSUPPORTED` 并列出目标版本与候选清单。
+2. **多版本 Flutter / FVM 须同时校验 Dart 版本与 Kernel 格式号**：Kernel 格式随引擎演进变更（如 Dart `3.11.5` 为 `v127`，`3.13.5` 为 `v138`），仅靠 `PATH` 默认 `flutter` 会因格式不兼容初始化失败。正式实现扫描 `MOBILEUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH`、`$FVM_CACHE_PATH/versions/*` 及常见版本管理器目录，纯文件读取各 SDK 的 Dart 版本与 `platform_strong.dill` 字节 4–7 格式版本号；优先精确双匹配，其次同格式号且同主次版本，无匹配时返回 `UNSUPPORTED` 并列出目标版本与候选清单。
 3. **Dart 静态字段预热、禁用双下划线作用域键与单行输入折叠**：Dart `static final` 惰性初始化在首次访问前经 VM Service `getObject` 读取返回 `@Sentinel (NotInitialized)`，因此插件初始化与 `evalResolve` 阶段必须显式触发桥接运行时与 `_pendingPins` 求值。Dart VM 拒绝 `evaluate.scope` 中含 `__` 的键名，桥接变量采用公有驼峰名 `muBridge`。`frontend_server` 的 `compile-expression` 按单行读取表达式，发送前须剥离单行与嵌套块注释并将多行片段折叠为单行，同时拦截顶层 `import` 语句提示改用 `--library`。
-4. **经 `getObject` 解析运行时声明库与一次性 `consumePin`**：Flutter 无 `dart:mirrors`，且在 DDS 协同模式下 VM Service `InstanceRef.id` 与当前客户端隔离空间绑定，因此 `runtime.flutterResolve` 仅返回 `vmServiceUri`、`isolateId` 与可选 `pinId`，由 `mused` 建连后经 `getObject` 读取 `_pendingPins[pinId]` 提取精确类型对象引用并沿 `class.id` 解析默认声明库（优先级 `state > widget > self`）。正常执行路径在包装闭包入口第一时间调用 `muBridge.consumePin(pinId)` 释放钉住，免除成功路径的 `release` 往返；编译失败、建连失败、超时或断连时由 `mused` 的 `finally` 调 `runtime.flutterRelease` 并辅以 Dart 侧短 TTL 定时器兜底。
+4. **经 `getObject` 解析运行时声明库与一次性 `consumePin`**：Flutter 无 `dart:mirrors`，且在 DDS 协同模式下 VM Service `InstanceRef.id` 与当前客户端隔离空间绑定，因此 `runtime.flutterResolve` 仅返回 `vmServiceUri`、`isolateId` 与可选 `pinId`，由 `mobileuse-daemon` 建连后经 `getObject` 读取 `_pendingPins[pinId]` 提取精确类型对象引用并沿 `class.id` 解析默认声明库（优先级 `state > widget > self`）。正常执行路径在包装闭包入口第一时间调用 `muBridge.consumePin(pinId)` 释放钉住，免除成功路径的 `release` 往返；编译失败、建连失败、超时或断连时由 `mobileuse-daemon` 的 `finally` 调 `runtime.flutterRelease` 并辅以 Dart 侧短 TTL 定时器兜底。
 5. **DDS HTTP `302` 跟随（RFC 6455 Upgrade 握手探测）、Android 宿主机 DDS 地址与 `ServiceRegistered` 探测**：外部 `flutter attach` 启用 DDS 后会调用 `_yieldControlToDDS` 接管原 VM Service 端口：原 `/ws` 端点返回 HTTP `302` 指向宿主机 DDS 地址，且进程内 `Service.getInfo()` 会随之更新为宿主机 DDS URI（Android 上该端口位于宿主机而非设备端）。此外，未启用 DDS 时若向原生 Dart `vm-service` 的 `/ws` 发送不带 `Upgrade: websocket` 头的普通 HTTP GET，服务端 `WebSocketTransformer.upgrade` 会抛出未捕获的 `WebSocketException` 导致整个 `vm-service` 隔离体崩溃。同时，在 DDS 上重复调用 `registerService("compileExpression", ...)` 会按客户端独立命名空间返回 `Success`，无法像裸 VM Service 那样通过错误码 `111` 判断冲突。正式实现在建连前使用标准 RFC 6455 `Upgrade: websocket` 握手头探测 `/ws`（收到 `101` 时正常发 Close 帧关闭，收到 `302` 时解析 `Location` 转为 `ws://.../ws`；Android 端转发目标不可达时自动回落校验宿主机 `127.0.0.1` 对应端口并释放多余转发），建连后立即 `streamListen("Service")` 并通过 `ServiceRegistered` 重放事件判定是否进入协同模式；单次求值结束即在 `finally` 关闭短连接，确保随时允许外部 `flutter attach` 附着。
 6. **iOS 模拟器后台 `vm-service` 隔离体保护**：在 S9 前后台实验中，iOS 模拟器应用退到后台被 RunningBoard 挂起后，若继续对 VM Service 端口发起连接并超时关闭，应用恢复前台时其内部 `vm-service` 隔离体可能进入不可恢复的断连状态。正式实现在 iOS 平台上将 `requireForeground(app)` 前置到 `runtime.flutterResolve` 之前，并在触发端口探测前二次复核，后台直接返回 `APP_NOT_FOREGROUND`（`execution: "not_started"`）且不触碰端口、不重试；Android 后台进程不被内核冻结，继续允许后台求值。
 

@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { stringifyJsonIterative } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { createMuse } from "./api.ts";
+import { createMobileUse } from "./api.ts";
 import { Execution } from "./execution.ts";
 import { isCompileError, loadScript, scriptLocation } from "./load.ts";
 import { type ScriptRequest, type ScriptResult, sendToRunner } from "./runner.ts";
@@ -45,7 +45,7 @@ process.once("message", async (script: ScriptRequest) => {
     return fail(error, isCompileError(error) ? "COMPILE_ERROR" : "INTERNAL");
   }
   try {
-    const data = await main(createMuse(execution));
+    const data = await main(createMobileUse(execution));
     await execution.drain();
     if (sent) return;
     // Reading result properties can start more commands. Never retry user getters.

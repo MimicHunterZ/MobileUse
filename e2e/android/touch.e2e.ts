@@ -6,7 +6,7 @@ import {
   flatten,
   fullSnapshot,
   launch,
-  museJson,
+  mobileuseJson,
   requireNode,
   setupDemo,
   sleep,
@@ -49,7 +49,7 @@ describe("Android tap regions", () => {
     const ref = (name: string) => `@${view(name).id}`;
     const tap = (name: string) => {
       const target = name.includes(",") ? name : ref(name);
-      const result = museJson("tap", target);
+      const result = mobileuseJson("tap", target);
       expect(result.code, JSON.stringify(result.body)).toBe(0);
       if (name.includes(",")) {
         const [x, y] = name.split(",").map(Number);
@@ -63,13 +63,13 @@ describe("Android tap regions", () => {
     const reject = (name: string, code: string) => {
       const target = ref(name);
       const before = events();
-      const result = museJson("tap", target);
+      const result = mobileuseJson("tap", target);
       expect(result.body.error, JSON.stringify(result.body)).toMatchObject({
         code,
         data: { delivery: "not_sent" },
       });
       expect(result.code).toBe(code === "UNSUPPORTED" ? 6 : 3);
-      const current = museJson("tree", target, "--format", "json").body.data;
+      const current = mobileuseJson("tree", target, "--format", "json").body.data;
       expect(current.snapshotId).not.toBe(snapshot.snapshotId);
       expect(current.snapshotPath).not.toBe(snapshot.snapshotPath);
       expect(current.tree[0].id).toBe(view(name).id);
@@ -120,7 +120,7 @@ describe("Android tap regions", () => {
         adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "MobileUsePerf:I")
           .split(/\r?\n/)
           .filter((line) => line.startsWith("rpc id=")).length;
-      const original = museJson("find", "Press 0", "--exact").body.data;
+      const original = mobileuseJson("find", "Press 0", "--exact").body.data;
       expect(original.matches[0].ref).toBe(ref("Press 0"));
       expect(view("button").actions).toContain("click");
       expect(view("Press 0").actions).not.toContain("click");
@@ -139,8 +139,8 @@ describe("Android tap regions", () => {
         .toEqual(["button", "custom", "button", "gesture", "card", "favorite", "nav"]);
       expect(events().filter((line) => line.startsWith("down "))).toHaveLength(7);
       await expect.poll(rpcCount).toBe(16);
-      expect(museJson("find", "Press 0", "--exact").body.data.matches).toEqual([]);
-      const current = museJson("find", "Press 2", "--exact").body.data;
+      expect(mobileuseJson("find", "Press 0", "--exact").body.data.matches).toEqual([]);
+      const current = mobileuseJson("find", "Press 2", "--exact").body.data;
       expect(current.matches[0].ref).toBe(original.matches[0].ref);
       expect(current.snapshotId).not.toBe(original.snapshotId);
       refresh();
@@ -215,7 +215,7 @@ describe("Android tap regions", () => {
     const { events, screen } = await open("swipe", false);
     const x = Math.floor(screen.width / 2);
     const y = Math.floor(screen.height / 2);
-    const result = museJson("swipe", "up", "--distance", "120");
+    const result = mobileuseJson("swipe", "up", "--distance", "120");
     expect(result.body, JSON.stringify(result.body)).toMatchObject({
       ok: true,
       data: { deviceId: device, point: { x, y }, end: { x, y: y - 120 }, delivery: "sent" },
@@ -234,14 +234,14 @@ describe("Android tap regions", () => {
       const old = ref("Row1");
       expect(view("Row1").bounds.y).toBe(700);
       const target = ref("SwipeList");
-      const result = museJson("swipe", target, "up");
+      const result = mobileuseJson("swipe", target, "up");
       expect(result.code, JSON.stringify(result.body)).toBe(0);
       const { point, end, ui } = result.body.data;
       expect(ui.kind).toBe("diff");
       expect(end).toEqual({ x: point.x, y: point.y - 450 });
       await expect.poll(calls).toEqual([`cancel${Math.floor((point.y - 400) / 300)}`]);
       expect(events().filter((line) => line.startsWith("down "))).toHaveLength(1);
-      const moved = () => museJson("tree", old, "--format", "json").body.data;
+      const moved = () => mobileuseJson("tree", old, "--format", "json").body.data;
       await expect.poll(() => moved().tree[0].bounds.y).toBe(400);
       expect(moved().snapshotId).not.toBe(ui.snapshotId);
       expect(tap("Row1")).toEqual({ x: 500, y: 550 });
@@ -259,14 +259,14 @@ describe("Android tap regions", () => {
   it("Compose drag leaves the starting row and preserves its live reference", async () => {
     const { calls, ref } = await open("swipe", true);
     const row = ref("Row1");
-    const result = museJson("drag", row, "950,850", "--pause", "100");
+    const result = mobileuseJson("drag", row, "950,850", "--pause", "100");
     expect(result.body).toMatchObject({
       ok: true,
       data: { delivery: "sent", point: { x: 500, y: 850 }, end: { x: 950, y: 850 } },
     });
     await expect.poll(calls).toEqual(["cancel1", "drag1"]);
     expect(result.body.data.ui.kind).toBe("diff");
-    const current = museJson("tree", row, "--format", "json").body.data;
+    const current = mobileuseJson("tree", row, "--format", "json").body.data;
     expect(current.snapshotId).not.toBe(result.body.data.ui.snapshotId);
     expect(current.tree[0]).toMatchObject({ id: Number(row.slice(1)), text: "Row1" });
   });
@@ -275,9 +275,9 @@ describe("Android tap regions", () => {
     const start = "500,850";
     tap(start);
     await expect.poll(calls).toEqual(["tap1"]);
-    expect(museJson("longpress", start).code).toBe(0);
+    expect(mobileuseJson("longpress", start).code).toBe(0);
     await expect.poll(calls).toEqual(["tap1", "long1"]);
-    expect(museJson("swipe", start, "800,850").code).toBe(0);
+    expect(mobileuseJson("swipe", start, "800,850").code).toBe(0);
     await expect.poll(calls).toEqual(["tap1", "long1", "cancel1", "drag1"]);
     refresh();
     expect(view("Row1").bounds.y).toBe(700);
@@ -335,7 +335,7 @@ describe("Android tap regions", () => {
 
   it("dispatches through a transparent navigation layer without changing the requested ref", async () => {
     const { tap, events, calls, view } = await open("navigation", false);
-    const original = museJson("find", "首页", "--exact").body.data;
+    const original = mobileuseJson("find", "首页", "--exact").body.data;
     expect(original.matches[0].ref).toBe(`@${view("首页").id}`);
     expect(tap("首页")).toEqual({ x: 160, y: 420 });
     expect(tap("homeIcon")).toEqual({ x: 160, y: 340 });
@@ -348,7 +348,7 @@ describe("Android tap regions", () => {
     expect(tap("clipped")).toEqual({ x: 450, y: Math.floor((bar + 150) / 2) });
     await expect.poll(calls).toEqual(["home", "home", "parent", "cover"]);
     expect(events().filter((line) => line.startsWith("down "))).toHaveLength(4);
-    const current = museJson("find", "首页", "--exact").body.data;
+    const current = mobileuseJson("find", "首页", "--exact").body.data;
     expect(current.matches).toEqual(original.matches);
     expect(current.snapshotId).not.toBe(original.snapshotId);
   });

@@ -1,8 +1,8 @@
 # 单次 UI 快照的展示压缩
 
-同一份完整快照可以生成紧凑文本、YAML 和 JSON。三种格式共用[展示树](../../packages/mused/src/tree/tree-compression.ts)。压缩只影响展示，SDK 传输量、原始节点和引用保持不变。`find` 搜索完整树，离线报告直接复用冻结数据。见 [ADR 0003](../adr/0003-preserve-ui-node-structure.md)、[tree 命令](../../.agents/skills/mobileuse/references/tree.md)与[压缩实验](../research/tree-output.md)。
+同一份完整快照可以生成紧凑文本、YAML 和 JSON。三种格式共用[展示树](../../packages/mobileuse-daemon/src/tree/tree-compression.ts)。压缩只影响展示，SDK 传输量、原始节点和引用保持不变。`find` 搜索完整树，离线报告直接复用冻结数据。见 [ADR 0003](../adr/0003-preserve-ui-node-structure.md)、[tree 命令](../../.agents/skills/mobileuse/references/tree.md)与[压缩实验](../research/tree-output.md)。
 
-[Android 设备报告 B09](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#B09) 记录了 `muse find --class EditText` 的结果。三个输入框的父节点 `@1035` 在压缩树中已折叠，仍可从搜索结果的 `parent` 字段定位。
+[Android 设备报告 B09](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#B09) 记录了 `mobileuse find --class EditText` 的结果。三个输入框的父节点 `@1035` 在压缩树中已折叠，仍可从搜索结果的 `parent` 字段定位。
 
 ## 处理顺序
 
@@ -16,7 +16,7 @@
 
 ### 页面摘要
 
-[页面摘要](../../packages/mused/src/tree/tree-pages.ts)在分组后、限深前生成。完整页面树仍提供全部 UI 锚点。隐藏根退出摘要时，独立子页提升到最近保留的上级。被遮挡或隐藏的祖先可能使归约提前结束，未找齐锚点时再检查跳过的分支。
+[页面摘要](../../packages/mobileuse-daemon/src/tree/tree-pages.ts)在分组后、限深前生成。完整页面树仍提供全部 UI 锚点。隐藏根退出摘要时，独立子页提升到最近保留的上级。被遮挡或隐藏的祖先可能使归约提前结束，未找齐锚点时再检查跳过的分支。
 
 仅在框架容器只有一个直接子页、双方都未标记模态且两个根都可定位时，才比较展示树的遍历区间。子区间必须嵌套在父区间内，且两者的内容节点计数相同。动作、文本、标识、角色、状态、手势和遮挡等信息会阻止错误折叠。没有容器标记的旧快照保留原有名称。`--full` 使用原始页面树。
 
@@ -33,7 +33,7 @@
 | 纯布局折叠 | 每个被折叠的包装节点贡献一次 `folded`，计数传给最近保留祖先。它表示折叠节点数，不表示开发者手写的布局深度。 |
 | `--depth N` | N 为正整数，窗口根或显式根为第 1 层。达到上限时省略展示后代，用 `+M deeper` 统计被限深的展示节点数。已折叠的原始包装不再次计入。全量模式也遵守限深。 |
 
-`mused` 在分组恢复后按[部分裁剪规则](#部分裁剪)标注。只计算像素坐标下 `bounds` 与屏幕的交集，不读取触摸范围，也不改变保留决策。隐藏、视口外或没有有效面积的节点不标注。
+`mobileuse-daemon` 在分组恢复后按[部分裁剪规则](#部分裁剪)标注。只计算像素坐标下 `bounds` 与屏幕的交集，不读取触摸范围，也不改变保留决策。隐藏、视口外或没有有效面积的节点不标注。
 
 计数只输出正值。JSON 在 `counters["@编号"]` 下记录，内部 `collapsedNodes` 对外为 `nodes`。保留祖先发生变化时，计数跟随原始分支重新归属，不在新旧祖先上重复计算。没有保留祖先的窗口不产生虚拟父节点。参见 [ADR 0002](../adr/0002-tree-output-and-offscreen-nodes.md)。
 
@@ -55,7 +55,7 @@
 
 ### 业务与语义节点
 
-[现行保留条件](../../packages/mused/src/tree/tree-compression.ts)满足任一即可。判断发生在可见性处理之后。
+[现行保留条件](../../packages/mobileuse-daemon/src/tree/tree-compression.ts)满足任一即可。判断发生在可见性处理之后。
 
 - 节点有动作，或有非空 `text`、`value`、`label`、`hint`。无文字的图标可以由动作或无障碍描述保留。
 - 节点具有独立状态（显式 `checked`、已选中或已聚焦），或 `gesture` 为独立手势绑定。内部 `physicalButtonPress` 不单独保留节点。
@@ -94,7 +94,7 @@
 
 ## 重复分组
 
-[重复分组检测](../../packages/mused/src/tree/tree-groups.ts)只补回因折叠而丢失的分组。先确定不可折叠的节点，再在完整树上计算候选。比较期间保持初始保留集合不变，避免遍历顺序影响匹配。
+[重复分组检测](../../packages/mobileuse-daemon/src/tree/tree-groups.ts)只补回因折叠而丢失的分组。先确定不可折叠的节点，再在完整树上计算候选。比较期间保持初始保留集合不变，避免遍历顺序影响匹配。
 
 1. **计算有效分支**。一条原始子分支只要含一个已保留节点就有效。自底向上跳过空分支和未保留的单分支包装，视口外节点只传递仍展示的后代。原有保留节点始终构成边界。其余有至少两条有效分支的节点作为分叉候选。
 2. **确定同级范围**。在上一步的树中，同一个直接父节点下的候选才互相比较。父节点可以是保留节点或另一处分叉。不得跨页面、窗口或既有业务组匹配。
@@ -121,7 +121,7 @@ ReactionsConversationView @269733 id=reactions_view click +2 hidden
 
 ## 按引用渐进式展开
 
-`muse tree @N` 只展开目标及其后代。检查遮挡者时需要同时查看祖先或兄弟。例如下面的 Flutter 按钮被隐藏节点遮挡，默认展示只保留遮挡者编号。
+`mobileuse tree @N` 只展开目标及其后代。检查遮挡者时需要同时查看祖先或兄弟。例如下面的 Flutter 按钮被隐藏节点遮挡，默认展示只保留遮挡者编号。
 
 ```text
 ElevatedButton @4746 click blocked by @4787
@@ -138,7 +138,7 @@ Stack @4745
     FilledButton @4787 hidden
 ```
 
-若要检查该分支的当前内容，可在原会话中执行 `muse tree @4745 --full --format json`。这会发起一次新采集。
+若要检查该分支的当前内容，可在原会话中执行 `mobileuse tree @4745 --full --format json`。这会发起一次新采集。
 
 ## 展示格式与去重
 
@@ -150,7 +150,7 @@ Stack @4745
 2. `disabled`、`checked` 或 `unchecked`、`selected`、`focused`。全量视图还显示 `hidden`、`offscreen` 及方向。
 3. SDK 动作序列、遮挡关系和计数。计数顺序为 `folded`、`hidden`、`below`、`above`、`left`、`right`、`offscreen`、`deeper`、`nodes`。
 
-[YAML 序列化](../../packages/mused/src/tree/tree-service.ts)取首个非空 `text` 或 `value`。有子节点时用 `text="…"`，普通叶节点用冒号后的双引号字符串，无文字时只列节点。整层遮挡折叠时不输出叶节点标量。标识、描述和提示不充当正文。现有 YAML 单个文本字段超过 160 个 Unicode 码点时在前 160 个后追加 `…(len=N)`，全文见完整 JSON。
+[YAML 序列化](../../packages/mobileuse-daemon/src/tree/tree-service.ts)取首个非空 `text` 或 `value`。有子节点时用 `text="…"`，普通叶节点用冒号后的双引号字符串，无文字时只列节点。整层遮挡折叠时不输出叶节点标量。标识、描述和提示不充当正文。现有 YAML 单个文本字段超过 160 个 Unicode 码点时在前 160 个后追加 `…(len=N)`，全文见完整 JSON。
 
 JSON 保持结构化字段和计数。紧凑文本的公共属性、遮挡简写及标点规则不改变 YAML 语法、JSON 字段或完整文件。格式入口和示例见[命令输出](../../.agents/skills/mobileuse/references/tree.md#输出)。
 
@@ -187,7 +187,7 @@ tree:
 
 ### 紧凑文本
 
-`muse tree` 或显式 `muse tree --format text` 从最终展示树直接生成文本，不解析或替换已输出的 YAML。顶层沿用快照 ID、文件路径、焦点、页面及采集截断信息，按需附加 `common` 和 `blocker`，最后输出 `tree`。正文中的 `@数字`、换行和类似字段名的内容均作为字符串处理。
+`mobileuse tree` 或显式 `mobileuse tree --format text` 从最终展示树直接生成文本，不解析或替换已输出的 YAML。顶层沿用快照 ID、文件路径、焦点、页面及采集截断信息，按需附加 `common` 和 `blocker`，最后输出 `tree`。正文中的 `@数字`、换行和类似字段名的内容均作为字符串处理。
 
 - 每个节点一行，保留 `类名 @编号`，每层两个空格。不使用列表短横线、属性方括号及属性间逗号。只含 ASCII 字母、数字、下划线、点和连字符的非空标识符可省略引号，其他标识符及字符串按 JSON 双引号规则转义。
 - 节点上依次展示未提取的标识、标签、提示和动作，再列角色、状态、遮挡、计数及自身内容。去除 `folded` 字样，保留其他非零计数。原有 `role` 与类名相同或可由 Compose 的 `Compose.<role>` 精确还原时省略。保留 `role=group` 和其他提供额外信息的角色。
@@ -296,7 +296,7 @@ diff:
 
 ## 实现与验收
 
-1. **离线对照**。用同一份完整 JSON 对照[树服务测试](../../packages/mused/src/tree/tree-service.test.ts)和[设备验收样本](ui-snapshot.md#7-设备验收)。覆盖显式隐藏根、视口外后代提升、禁用链、跨框架挂载、页面根、遮挡整层、局部查询和限深。核对各格式使用相同的快照编号和引用，原始文件内容不变。
+1. **离线对照**。用同一份完整 JSON 对照[树服务测试](../../packages/mobileuse-daemon/src/tree/tree-service.test.ts)和[设备验收样本](ui-snapshot.md#7-设备验收)。覆盖显式隐藏根、视口外后代提升、禁用链、跨框架挂载、页面根、遮挡整层、局部查询和限深。核对各格式使用相同的快照编号和引用，原始文件内容不变。
 2. **验证结构**。先在不限深视图移除新增分组并按序提升子节点，逐项核对原节点编号、父子关系、兄弟顺序、独立动作、文本来源与遮挡关系。检查非 `folded` 计数总量及其新归属。再按新层级验证 `deeper`。不能用限深后行数相等代替结构验证。
 3. **验证序列化**。从紧凑文本反向展开公共属性和遮挡编号，与同次逐行结果逐字段比较。覆盖同名异来源、同类缺字段、动作顺序不同、单实例、局部查询、同一遮挡者的不同推断标记、正文中的特殊字符和长文本。用同一批样本分别统计结构变化和排版变化。
 4. **核对回归案例**。Signal 的图片引用和投票选项保持独立，表情与数量归属正确。Wikipedia 保留两张外层卡片，重合的底栏视图不重复展开。IceCubes 列表项保持分组。SwiftUI 的 `layers` 在两个系统版本都恢复三组叠放按钮。Flutter 商品卡片不重复补入行列，Android B05 不恢复六层纯包装。样本编号和实验口径见[分组实验](../research/tree-output.md#重复分组离线实验)。

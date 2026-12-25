@@ -3,9 +3,9 @@
 短脚本可直接传入参数。多行脚本可用带引号的 heredoc，避免 Shell 展开脚本中的变量。
 
 ```sh
-muse run 'return await Promise.resolve({ count: 3 })'
+mobileuse run 'return await Promise.resolve({ count: 3 })'
 
-muse run <<'TS'
+mobileuse run <<'TS'
 const values: number[] = await Promise.resolve([2, 4, 6])
 console.log("样本数", values.length)
 return values.filter(value => value > 2)
@@ -16,7 +16,7 @@ TS
 
 ## 脚本文件与导入
 
-把下面的代码保存为 `task.ts`，运行 `muse run --file task.ts`，返回的 `data` 为 `"task.ts"`。
+把下面的代码保存为 `task.ts`，运行 `mobileuse run --file task.ts`，返回的 `data` 为 `"task.ts"`。
 
 ```ts
 import { basename } from "node:path"
@@ -25,7 +25,7 @@ const path: string = import.meta.filename
 return basename(path)
 ```
 
-三种入口都支持静态导入 Node.js 内置模块、本地 TypeScript 模块和已安装的 npm 包。相对路径和 npm 包按 Node.js 的模块规则解析。内联代码和标准输入以当前工作目录为起点，文件脚本以脚本所在目录为起点。例如，`muse run --file scripts/task.ts` 中的 `import { next } from "./helper.ts"` 加载 `scripts/helper.ts`。每次运行都会重新加载模块，无需安装 TypeScript 或创建 `tsconfig.json`。
+三种入口都支持静态导入 Node.js 内置模块、本地 TypeScript 模块和已安装的 npm 包。相对路径和 npm 包按 Node.js 的模块规则解析。内联代码和标准输入以当前工作目录为起点，文件脚本以脚本所在目录为起点。例如，`mobileuse run --file scripts/task.ts` 中的 `import { next } from "./helper.ts"` 加载 `scripts/helper.ts`。每次运行都会重新加载模块，无需安装 TypeScript 或创建 `tsconfig.json`。
 
 ## 失败处理
 
@@ -33,25 +33,25 @@ return basename(path)
 
 脚本不会自动补写 `await`。有依赖的操作逐条等待，独立任务可用 `await Promise.all(...)`。脚本正常返回前等待已发起的 MobileUse 命令完成。普通定时器和监听器不会延长运行时间。
 
-选项请传普通对象。异步获取目标时先等待结果，例如 `await muse.input.key("ENTER", await getTarget())`。直接传 Promise、thenable、Map 或 Proxy 会在发送前报 `INVALID_ARGS`。接受选项的远端命令都可单独指定超时，例如 `await muse.find({ text: "登录", timeout: "30s" })`。
+选项请传普通对象。异步获取目标时先等待结果，例如 `await mobileuse.input.key("ENTER", await getTarget())`。直接传 Promise、thenable、Map 或 Proxy 会在发送前报 `INVALID_ARGS`。接受选项的远端命令都可单独指定超时，例如 `await mobileuse.find({ text: "登录", timeout: "30s" })`。
 
-命令失败会抛出带有 `code`、`message` 和可选 `data` 的异常。脚本可捕获异常并继续。脚本主体运行时抛出的 `SyntaxError`（如解析无效 JSON）记为 `INTERNAL`。`muse.eval()` 保留远端错误码，收到 `COMPILE_ERROR` 时也要检查此前输入的回执。
+命令失败会抛出带有 `code`、`message` 和可选 `data` 的异常。脚本可捕获异常并继续。脚本主体运行时抛出的 `SyntaxError`（如解析无效 JSON）记为 `INTERNAL`。`mobileuse.eval()` 保留远端错误码，收到 `COMPILE_ERROR` 时也要检查此前输入的回执。
 
-运行失败时，`error.data.commands` 按调用顺序列出命令名和已知状态。检查 `succeeded` 的锁回执、`failed` 的错误码与数据。子进程退出时仍为 `pending` 的命令可能已经执行，先用 `muse locks` 核对锁状态。
+运行失败时，`error.data.commands` 按调用顺序列出命令名和已知状态。检查 `succeeded` 的锁回执、`failed` 的错误码与数据。子进程退出时仍为 `pending` 的命令可能已经执行，先用 `mobileuse locks` 核对锁状态。
 
 ## 点击
 
-`await muse.input.tap(button.ref)` 会在发送前复核原控件和可点击位置。按全屏物理像素点击时传 `{ x: 120, y: 360 }` 或 `"120,360"`。第二个参数可指定 `device`、`app`、`lock` 和 `timeout`。脚本直接取得完整 JSON 回执。
+`await mobileuse.input.tap(button.ref)` 会在发送前复核原控件和可点击位置。按全屏物理像素点击时传 `{ x: 120, y: 360 }` 或 `"120,360"`。第二个参数可指定 `device`、`app`、`lock` 和 `timeout`。脚本直接取得完整 JSON 回执。
 
-批量点击用 `for...of` 逐条等待。下面的示例复用 `MUSE_LOCK` 和 `MUSE_APP`，假设已把两个可依次点击的控件引用分别设为环境变量 `FIRST_REF` 和 `SECOND_REF`。
+批量点击用 `for...of` 逐条等待。下面的示例复用 `MOBILEUSE_LOCK` 和 `MOBILEUSE_APP`，假设已把两个可依次点击的控件引用分别设为环境变量 `FIRST_REF` 和 `SECOND_REF`。
 
 ```sh
-muse run <<'TS'
+mobileuse run <<'TS'
 const { FIRST_REF, SECOND_REF } = process.env
 if (!FIRST_REF || !SECOND_REF) throw new Error("缺少节点引用")
 const results = []
 for (const ref of [FIRST_REF, SECOND_REF]) {
-  const { delivery, ui } = await muse.input.tap(ref)
+  const { delivery, ui } = await mobileuse.input.tap(ref)
   results.push({ ref, delivery, ui: ui?.kind })
   if (ui?.kind === "unavailable") break
 }
@@ -65,17 +65,17 @@ TS
 
 ## 手势与按键
 
-以下每行独立执行。先设置 `MUSE_LOCK` 和 `MUSE_APP`，把引用和坐标换成当前页面的目标。可在各函数末尾的选项对象中指定 `device`、`app`、`lock` 和 `timeout`。手势时间用整数毫秒，`timeout` 需要单位。
+以下每行独立执行。先设置 `MOBILEUSE_LOCK` 和 `MOBILEUSE_APP`，把引用和坐标换成当前页面的目标。可在各函数末尾的选项对象中指定 `device`、`app`、`lock` 和 `timeout`。手势时间用整数毫秒，`timeout` 需要单位。
 
 ```sh
-muse run 'return await muse.input.doubletap("@12", { interval: 100 })'
-muse run 'return await muse.input.longpress("@12", { duration: 800, timeout: "5s" })'
-muse run 'return await muse.input.swipe("up", { distance: 120 })'
-muse run 'return await muse.input.swipe("@12", "up")'
-muse run 'return await muse.input.swipe({ x: 300, y: 900 }, { x: 600, y: 900 })'
-muse run 'return await muse.input.drag("@12", "@25", { hold: 800, duration: 400, pause: 300 })'
-muse run 'return await muse.input.drag("@12", "down", { distance: 0.25 })'
-muse run 'return await muse.input.key("DELETE")'
+mobileuse run 'return await mobileuse.input.doubletap("@12", { interval: 100 })'
+mobileuse run 'return await mobileuse.input.longpress("@12", { duration: 800, timeout: "5s" })'
+mobileuse run 'return await mobileuse.input.swipe("up", { distance: 120 })'
+mobileuse run 'return await mobileuse.input.swipe("@12", "up")'
+mobileuse run 'return await mobileuse.input.swipe({ x: 300, y: 900 }, { x: 600, y: 900 })'
+mobileuse run 'return await mobileuse.input.drag("@12", "@25", { hold: 800, duration: 400, pause: 300 })'
+mobileuse run 'return await mobileuse.input.drag("@12", "down", { distance: 0.25 })'
+mobileuse run 'return await mobileuse.input.key("DELETE")'
 ```
 
 手势默认时长见[双击](doubletap.md)、[长按](longpress.md)、[滑动](swipe.md)和[拖动](drag.md)。只给滑动方向时从屏幕中心开始。按方向移动时，`distance` 用正整数表示像素，用 0 到 1 之间的小数表示比例。指定终点时再传 `distance` 会得到 `INVALID_ARGS` 和 `delivery=not_sent`。滑动的两个端点都要用坐标，拖动可混用引用和坐标。
@@ -83,10 +83,10 @@ muse run 'return await muse.input.key("DELETE")'
 [按键](key.md)作用于当前焦点，`BACK` 仅支持 Android。确认输入框已聚焦后，依次退格、提交，再查询提交结果。
 
 ```sh
-muse run <<'TS'
+mobileuse run <<'TS'
 const results = []
 for (const name of ["DELETE", "ENTER"]) {
-  const { key, delivery, ui } = await muse.input.key(name)
+  const { key, delivery, ui } = await mobileuse.input.key(name)
   results.push({ key, delivery, ui: ui?.kind })
   if (ui?.kind === "unavailable") break
 }
@@ -98,77 +98,77 @@ TS
 
 ## 设备与锁
 
-调用 `muse.devices()` 查看设备，`muse.apps({ device })` 扫描指定设备的应用，`muse.locks()` 查看有效锁。各函数直接返回对应命令的 `data`。适用的目标逐项按函数参数、`muse run` 的 `--device`、`--app`、`--lock` 选项和同名 `MUSE_*` 环境变量的顺序选择。申请锁只按设备选择，解锁时指定的设备须与锁一致。
+调用 `mobileuse.devices()` 查看设备，`mobileuse.apps({ device })` 扫描指定设备的应用，`mobileuse.locks()` 查看有效锁。各函数直接返回对应命令的 `data`。适用的目标逐项按函数参数、`mobileuse run` 的 `--device`、`--app`、`--lock` 选项和同名 `MOBILEUSE_*` 环境变量的顺序选择。申请锁只按设备选择，解锁时指定的设备须与锁一致。
 
 ```sh
-muse run 'return await muse.devices()'
+mobileuse run 'return await mobileuse.devices()'
 ```
 
-选定在线设备并设置 `MUSE_DEVICE` 后，可在脚本内申请锁。设备锁独立于脚本进程，退出不会自动解锁。在 `try` 中使用 `return await`，确保操作完成后才进入 `finally` 释放本次申请的锁。
+选定在线设备并设置 `MOBILEUSE_DEVICE` 后，可在脚本内申请锁。设备锁独立于脚本进程，退出不会自动解锁。在 `try` 中使用 `return await`，确保操作完成后才进入 `finally` 释放本次申请的锁。
 
 ```sh
-muse run <<'TS'
-const { lockId } = await muse.lock({ ttl: "5m", note: "检查设备" })
+mobileuse run <<'TS'
+const { lockId } = await mobileuse.lock({ ttl: "5m", note: "检查设备" })
 try {
-  return await muse.locks()
+  return await mobileuse.locks()
 } finally {
-  await muse.unlock({ lock: lockId })
+  await mobileuse.unlock({ lock: lockId })
 }
 TS
 ```
 
 ## 一次采集，多次本地查询
 
-用 `const snapshot = await muse.tree()` 取得完整界面。`snapshot.tree` 是根节点数组，可沿 `children` 遍历，包括隐藏、视口外和压缩展示时折叠的节点。`snapshot.snapshotId` 和 `snapshot.snapshotPath` 标识这次采集及其完整文件。传入 `muse.tree({ ref, device, app, lock })` 时各项可选，指定 `ref` 后仅返回原节点或页面的当前子树。查询全局树时省略 `ref`，显式传入 `ref: undefined` 会报 `INVALID_ARGS`。
+用 `const snapshot = await mobileuse.tree()` 取得完整界面。`snapshot.tree` 是根节点数组，可沿 `children` 遍历，包括隐藏、视口外和压缩展示时折叠的节点。`snapshot.snapshotId` 和 `snapshot.snapshotPath` 标识这次采集及其完整文件。传入 `mobileuse.tree({ ref, device, app, lock })` 时各项可选，指定 `ref` 后仅返回原节点或页面的当前子树。查询全局树时省略 `ref`，显式传入 `ref: undefined` 会报 `INVALID_ARGS`。
 
-`snapshot.find({ text, className, testId, exact })` 按 [find](find.md) 的规则同步返回匹配数组，仅搜索已取得的节点，无需连接设备。页面变化后，旧快照仍保留原值。需要观察变化时用 `await muse.find(...)` 重新采集，读取结果的 `matches`。
+`snapshot.find({ text, className, testId, exact })` 按 [find](find.md) 的规则同步返回匹配数组，仅搜索已取得的节点，无需连接设备。页面变化后，旧快照仍保留原值。需要观察变化时用 `await mobileuse.find(...)` 重新采集，读取结果的 `matches`。
 
 已持锁并选定 Android Demo 计数器页面时，以下脚本在同一快照上搜索三次，只在唯一匹配递增按钮时点击一次。
 
 ```sh
-muse run <<'TS'
-const snapshot = await muse.tree()
+mobileuse run <<'TS'
+const snapshot = await mobileuse.tree()
 const buttons = snapshot.find({ testId: "state-counter-increment" })
 const counter = { testId: "state-counter-current-value" }
 const before = snapshot.find(counter)
 const labels = snapshot.find({ text: "递增", exact: true })
 const [button] = buttons
 if (buttons.length !== 1 || !button) return { buttons, before, labels }
-await muse.input.tap(button.ref)
-const after = await muse.find(counter)
+await mobileuse.input.tap(button.ref)
+const after = await mobileuse.find(counter)
 return { before: before[0]?.text, after: after.matches[0]?.text }
 TS
 ```
 
-界面刷新可能晚于点击回执。若计数尚未变化，重新查询并核对应用状态，避免重复点击。即使脚本只返回数量，成功取得的全局树也会更新下一次输入的差异基线。`muse.tree({ ref })`、`muse.find()` 和本地搜索均保留原基线。
+界面刷新可能晚于点击回执。若计数尚未变化，重新查询并核对应用状态，避免重复点击。即使脚本只返回数量，成功取得的全局树也会更新下一次输入的差异基线。`mobileuse.tree({ ref })`、`mobileuse.find()` 和本地搜索均保留原基线。
 
 ## 实时查询与源码定位
 
-`muse.find({ text, className, testId, exact })` 每次采集完整界面，返回 `matches`、`snapshotId` 和 `snapshotPath`。前三个条件至少提供一个，多个条件须同时满足。`exact` 只影响文本匹配。未命中时 `matches` 为空数组。匹配规则和可见性见 [find](find.md)。
+`mobileuse.find({ text, className, testId, exact })` 每次采集完整界面，返回 `matches`、`snapshotId` 和 `snapshotPath`。前三个条件至少提供一个，多个条件须同时满足。`exact` 只影响文本匹配。未命中时 `matches` 为空数组。匹配规则和可见性见 [find](find.md)。
 
 已持锁并选定前台应用时，以下示例在 Android Demo 计数器页面查找递增按钮。只有唯一匹配时才定位源码。
 
 ```sh
-muse run <<'TS'
-const { matches } = await muse.find({ testId: "state-counter-increment" })
+mobileuse run <<'TS'
+const { matches } = await mobileuse.find({ testId: "state-counter-increment" })
 const [button] = matches
 if (matches.length !== 1 || !button) return matches
-return await muse.locate(button.ref)
+return await mobileuse.locate(button.ref)
 TS
 ```
 
-`muse.locate(ref, { device, app, lock })` 的第二个参数可省略。它复核原节点，返回 `ref` 和 `location`，不发布新快照。遇到 `STALE_REF` 时重新搜索并确认目标。`location.kind` 为 `unavailable` 时查看 `reason`，其他来源见 [locate](locate.md)。
+`mobileuse.locate(ref, { device, app, lock })` 的第二个参数可省略。它复核原节点，返回 `ref` 和 `location`，不发布新快照。遇到 `STALE_REF` 时重新搜索并确认目标。`location.kind` 为 `unavailable` 时查看 `reason`，其他来源见 [locate](locate.md)。
 
 ## 跨设备查询
 
-同一设备的查询和定位串行执行。不同设备可用 `Promise.all` 并行查询。将已取得的两把锁分别导出为 `FIRST_LOCK` 和 `SECOND_LOCK`。示例由锁确定设备，要求各设备能唯一选定应用，并且未设置 `MUSE_DEVICE`。
+同一设备的查询和定位串行执行。不同设备可用 `Promise.all` 并行查询。将已取得的两把锁分别导出为 `FIRST_LOCK` 和 `SECOND_LOCK`。示例由锁确定设备，要求各设备能唯一选定应用，并且未设置 `MOBILEUSE_DEVICE`。
 
 ```sh
-muse run <<'TS'
+mobileuse run <<'TS'
 const locks = [process.env.FIRST_LOCK, process.env.SECOND_LOCK]
 return await Promise.all(locks.map(async lock => {
   if (!lock) throw new Error("缺少设备锁")
-  const { matches } = await muse.find({ lock, text: "登录", exact: true })
+  const { matches } = await mobileuse.find({ lock, text: "登录", exact: true })
   return matches.length
 }))
 TS
@@ -176,17 +176,17 @@ TS
 
 ## 应用内求值
 
-TypeScript 在开发机上运行。`muse.eval({ code })` 将 Kotlin、Swift 或 Dart 片段发给目标应用，也可以用 `file` 代替 `code`，相对路径从当前工作目录解析。用 `target` 传入普通 CLI 或脚本取得的 `@ref` 或对象句柄。可指定 `device`、`app`、`lock`、`timeout`、`runtime`、`thread` 和 `library`，选择规则见 [eval](eval.md#选择运行时)。
+TypeScript 在开发机上运行。`mobileuse.eval({ code })` 将 Kotlin、Swift 或 Dart 片段发给目标应用，也可以用 `file` 代替 `code`，相对路径从当前工作目录解析。用 `target` 传入普通 CLI 或脚本取得的 `@ref` 或对象句柄。可指定 `device`、`app`、`lock`、`timeout`、`runtime`、`thread` 和 `library`，选择规则见 [eval](eval.md#选择运行时)。
 
 在 Flutter Demo 的 eval 页面持锁并选定应用后，以下脚本读取同一个 Dart 对象两次。仅在初值为 7 时增加 5，最后一次读取应得到 12。
 
 ```sh
-muse run --timeout 30s <<'TS'
-const repo = await muse.eval({ library: "eval_repo.dart", code: "EvalRepo.instance" })
+mobileuse run --timeout 30s <<'TS'
+const repo = await mobileuse.eval({ library: "eval_repo.dart", code: "EvalRepo.instance" })
 const target = repo.value.handle
-const read = async () => (await muse.eval({ target, code: "self._secretCount" })).value
+const read = async () => (await mobileuse.eval({ target, code: "self._secretCount" })).value
 const before = await read()
-if (before === 7) await muse.eval({ target, code: "self.bump(5)" })
+if (before === 7) await mobileuse.eval({ target, code: "self.bump(5)" })
 return { before, after: await read() }
 TS
 ```

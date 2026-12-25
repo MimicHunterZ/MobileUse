@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Muse } from "../shared/cli.ts";
+import type { MobileUse } from "../shared/cli.ts";
 
 import { oncePerRun, selectedDevice } from "../shared/run.ts";
 export const device = selectedDevice();
@@ -71,7 +71,7 @@ export function build(host: string, variant = "debug", startup = false) {
         cwd: demoRoot,
         env: {
           ...process.env,
-          MUSE_IOS_HOST: host.toUpperCase(),
+          MOBILEUSE_IOS_HOST: host.toUpperCase(),
           LINK_MOBILEUSE: String(+linked),
           CHECK_STARTUP: String(+startup),
         },
@@ -174,28 +174,28 @@ export interface AppEntry {
 }
 
 export async function waitApp(
-  muse: Muse,
+  mobileuse: MobileUse,
   device: string,
   bundle: string,
   pid: number,
   foreground?: boolean,
 ): Promise<AppEntry>;
 export async function waitApp(
-  muse: Muse,
+  mobileuse: MobileUse,
   device: string,
   bundle: string,
   pid: null,
   foreground?: boolean,
 ): Promise<undefined>;
 export async function waitApp(
-  muse: Muse,
+  mobileuse: MobileUse,
   device: string,
   bundle: string,
   pid: number | null,
   foreground = true,
 ): Promise<AppEntry | undefined> {
   for (const deadline = Date.now() + 60000; ; ) {
-    const result = muse.raw("apps", "-d", device, "--timeout", "30s");
+    const result = mobileuse.raw("apps", "-d", device, "--timeout", "30s");
     let apps: AppEntry[] = [];
     if (result.code === 0) {
       const body = JSON.parse(result.stdout) as { ok: boolean; data: { apps: AppEntry[] } };
@@ -219,7 +219,7 @@ export async function waitApp(
           : undefined;
       if (body?.error?.code !== "TIMEOUT") {
         throw new Error(
-          `muse apps -d ${device} exited ${result.code}, expected 0\n${result.stderr}\n${result.stdout}`,
+          `mobileuse apps -d ${device} exited ${result.code}, expected 0\n${result.stderr}\n${result.stdout}`,
         );
       }
     }

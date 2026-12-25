@@ -70,7 +70,7 @@ Flutter 工具从 `src/main` 发现 [Android 插件入口](../../sdk/flutter/mob
 
 **原生子控件的遮挡。** 挂载点中心的 `blocked` 仅描述该点。采集时，Dart 在挂载点与 Flutter 候选遮挡区域的交集中心检查命中路径，同一快照内复用同坐标的结果。若上层只覆盖候选区域的一部分，继续检查剩余矩形，避免遗漏中心重合的下层遮挡者。命中路径仍包含挂载点时，该点可穿透。对加入路径的 `translucent` 监听器，采集时按局部命中测试的返回值排除只观察事件的监听器。宿主在所属引擎内解析遮挡者编号，用裁剪后的屏幕范围与具体原生后代求交，写入 `touch.blockerIds`。该过程复用原有快照回包，无需向 Dart 查询每个原生后代。点击时沿用[统一选点规则](ui-input.md)。
 
-Android 和 iOS 统一保留完整的 `bounds`。普通节点部分露出时，Dart 也通过 `flutter.clipRect` 传递裁剪。宿主将其映射到屏幕，与原生视口及节点边界求交，把有效范围写入 `touch.clip`。合并后移除局部裁剪，`mused` 只对 pt 记录换算一次。引用点击直接复用[统一选点](ui-input.md#选点和坐标)及宿主输入后端。
+Android 和 iOS 统一保留完整的 `bounds`。普通节点部分露出时，Dart 也通过 `flutter.clipRect` 传递裁剪。宿主将其映射到屏幕，与原生视口及节点边界求交，把有效范围写入 `touch.clip`。合并后移除局部裁剪，`mobileuse-daemon` 只对 pt 记录换算一次。引用点击直接复用[统一选点](ui-input.md#选点和坐标)及宿主输入后端。
 
 ### Widget 创建位置
 
@@ -119,13 +119,13 @@ Dart 端按 Element 身份分配编号，仅弱引用原对象。通道响应包
 - **会话隔离**：原生 SDK 为每个连接分配会话编号，向 Dart 转发解析请求时附上该编号。Dart 发现编号变化后清除上一会话的对象表和待消费的 pin。会话编号与[节点引用的内外编号](live-node-queries.md)相互独立。
 - **节点与引擎校验**：原生 SDK 仅向求值插件提供按编号查询句柄的只读接口。两端 `NodeRegistry` 为 Flutter 虚拟节点保留轻量弱引用句柄（含引擎挂载标记与 Dart `elementId`）。解析 `@ref` 时先在原生主线程校验宿主挂载与引擎代次有效，再向所属引擎转发（Android 后台无需重采整树）；无绑定且存在多个活跃引擎时返回 `AMBIGUOUS` 并列出候选 Isolate。
 - **Dart 桥接（[eval_bridge.dart](../../sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart)）**：通过 `Service.getInfo()` 获取 `serverWebSocketUri`（为空时按需启用内建 Web 服务），显式预热 `MobileUseEvalBridge.runtime` 与 `_pendingPins` 静态字段避免 VM Service 读到 `@Sentinel`。节点目标校验 `element.mounted` 区分 `NOT_HITTABLE` 与 `STALE_REF`，将 `self`（`Element`）、`state`、`widget`、`renderObject` 存入 `_pendingPins[pinId]` 并挂短 TTL 定时器；对象句柄目标按当前 SDK 连接代次检索弱引用 `SessionObjects` 表。
-- **编码与消费**：生成的 `muBridge.encode` 负责封装求值结果和句柄列表。Dart 遍历回调通过 `EvalDataWriter` 写入值，使用显式栈处理深层结构，规则与 Android / iOS 对齐（超安全整数与非有限浮点转字符串、循环引用与非基本类型签发 `obj_<32hex>`）。正常路径在求值包装闭包入口第一时间调用 `muBridge.consumePin(pinId)` 释放临时强引用，省去成功路径的 `release` 往返；仅当未进入执行或结果未知时由 `mused` 的 `finally` 调 `runtime.flutterRelease`。
+- **编码与消费**：生成的 `muBridge.encode` 负责封装求值结果和句柄列表。Dart 遍历回调通过 `EvalDataWriter` 写入值，使用显式栈处理深层结构，规则与 Android / iOS 对齐（超安全整数与非有限浮点转字符串、循环引用与非基本类型签发 `obj_<32hex>`）。正常路径在求值包装闭包入口第一时间调用 `muBridge.consumePin(pinId)` 释放临时强引用，省去成功路径的 `release` 往返；仅当未进入执行或结果未知时由 `mobileuse-daemon` 的 `finally` 调 `runtime.flutterRelease`。
 
-### `mused` 短连接双模式执行
+### `mobileuse-daemon` 短连接双模式执行
 
 ```mermaid
 sequenceDiagram
-    participant M as mused
+    participant M as mobileuse-daemon
     participant SDK as 原生 SDK + Dart 桥接
     participant VM as Dart VM Service / DDS
     participant FS as 本地 frontend_server
@@ -148,8 +148,8 @@ sequenceDiagram
 ```
 
 - **双宿主传输与前台约束**：Dart VM Service 不挂起目标进程，执行期间无需暂停 `AppLink` 心跳。Android 经 `AdbForwards` 开闭临时 `tcp:0 -> tcp:<devicePort>` 转发，后台可用；iOS 模拟器直连 `127.0.0.1:<port>` 并原地读取 `App.framework/flutter_assets/kernel_blob.bin`，但必须在触发任何解析与端口探测前通过 `requireForeground` 校验前台，后台直接返回 `APP_NOT_FOREGROUND` 保护挂起进程的 `vm-service` 隔离体。
-- **独立模式取包。** Android 以安装路径、文件大小和修改时间识别 APK。为兼容 API 24，缓存未命中时通过 `adb shell -T cat` 读取安装包，核对字节数后再提取 Kernel。[Kernel 解析器](../../packages/mused/src/eval/flutter-kernel.ts)按每个库的 `fileUri` 索引读取源码路径，结合包导入 URI 和库语言版本重建 `package_config.json`，无需本地应用源码。
-- **多版本 SDK 自动匹配。** 独立模式通过 `getVM().version` 与 `kernel_blob.bin` 头部格式版本号扫描 `MUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 与 FVM/版本管理器目录，纯文件匹配对应 `frontend_server_aot.dart.snapshot`。同一设备和应用按安装指纹与工具链复用编译进程。VM 短连接关闭时取消未完成的编译回调，最后一个使用者释放进程后才开始空闲计时。重新安装后，只回收该设备和应用下已失效且无进程使用的缓存。
+- **独立模式取包。** Android 以安装路径、文件大小和修改时间识别 APK。为兼容 API 24，缓存未命中时通过 `adb shell -T cat` 读取安装包，核对字节数后再提取 Kernel。[Kernel 解析器](../../packages/mobileuse-daemon/src/eval/flutter-kernel.ts)按每个库的 `fileUri` 索引读取源码路径，结合包导入 URI 和库语言版本重建 `package_config.json`，无需本地应用源码。
+- **多版本 SDK 自动匹配。** 独立模式通过 `getVM().version` 与 `kernel_blob.bin` 头部格式版本号扫描 `MOBILEUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 与 FVM/版本管理器目录，纯文件匹配对应 `frontend_server_aot.dart.snapshot`。同一设备和应用按安装指纹与工具链复用编译进程。VM 短连接关闭时取消未完成的编译回调，最后一个使用者释放进程后才开始空闲计时。重新安装后，只回收该设备和应用下已失效且无进程使用的缓存。
 
 ## 7. 验收
 

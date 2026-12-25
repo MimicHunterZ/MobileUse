@@ -1,7 +1,7 @@
 ## 示例
 
 ```bash
-muse locks --pretty
+mobileuse locks --pretty
 ```
 
 ## 结果判断与异常处理

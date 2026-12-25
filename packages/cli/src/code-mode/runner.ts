@@ -38,7 +38,7 @@ export type ScriptResult =
   | { ok: false; code: ErrorCode; message: string; data: Record<string, JsonValue> };
 
 export function sendToRunner(payload: Progress | ScriptResult, callback?: () => void) {
-  process.send?.({ type: "muse.run", payload }, undefined, undefined, callback);
+  process.send?.({ type: "mobileuse.run", payload }, undefined, undefined, callback);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -79,7 +79,7 @@ export async function runScript(script: ScriptRequest): Promise<string> {
   child.on("message", (message: unknown) => {
     if (!isObject(message)) return;
     const { type, payload } = message;
-    if (type !== "muse.run") return;
+    if (type !== "mobileuse.run") return;
     if (!isPayload(payload)) {
       invalid = true;
       return;

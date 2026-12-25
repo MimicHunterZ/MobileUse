@@ -19,7 +19,7 @@ type Report = {
 };
 
 export async function writeReview(output: string, report: Report) {
-  const { serializeTreeText, serializeTreeYaml } = await import("@mimichunterz/mobileuse-mused");
+  const { serializeTreeText, serializeTreeYaml } = await import("@mimichunterz/mobileuse-daemon");
   const keys = new Set();
   assert(report.cases.length > 0, "Empty report");
   for (const item of report.cases) {

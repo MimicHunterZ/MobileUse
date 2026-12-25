@@ -15,7 +15,7 @@ import type { CommandSpec } from "./types.ts";
 
 const noOperands = [{ args: [], options: [] }] as const;
 const daemonConditions = [
-  "仅连接当前 MUSE_HOME 下已有的守护进程。未连接时由 CLI 返回本地结果，退出码为 0。",
+  "仅连接当前 MOBILEUSE_HOME 下已有的守护进程。未连接时由 CLI 返回本地结果，退出码为 0。",
 ];
 
 const lockFields = {
@@ -59,7 +59,7 @@ export const environmentCommands = {
     options: [...commonOptions, deviceOption],
     usages: noOperands,
     conditions: ["无需设备锁。"],
-    constraints: ["用 --device 或 MUSE_DEVICE 限定设备，省略时扫描全部设备。"],
+    constraints: ["用 --device 或 MOBILEUSE_DEVICE 限定设备，省略时扫描全部设备。"],
     output: {
       format: "json",
       result: "apps",
@@ -70,7 +70,7 @@ export const environmentCommands = {
         "protocolMismatches[].appId": "应用标识",
         "protocolMismatches[].pid": "进程号",
         "protocolMismatches[].sdkProtocol": "应用内 SDK 的协议版本",
-        "protocolMismatches[].musedProtocol": "运行中 mused 的协议版本",
+        "protocolMismatches[].mobileuseDaemonProtocol": "运行中 mobileuse-daemon 的协议版本",
         "protocolMismatches[].message": "版本冲突和升级建议",
         "apps[].target": "完整目标，可传给 --app。同一设备上的同一应用有多个进程时含 PID",
         "apps[].deviceId": "所属设备",
@@ -108,7 +108,9 @@ export const environmentCommands = {
       },
     ],
     usages: noOperands,
-    conditions: ["无需连接应用。用 --device 或 MUSE_DEVICE 指定设备，省略时须恰有一台在线设备。"],
+    conditions: [
+      "无需连接应用。用 --device 或 MOBILEUSE_DEVICE 指定设备，省略时须恰有一台在线设备。",
+    ],
     constraints: [],
     output: {
       format: "json",
@@ -140,8 +142,10 @@ export const environmentCommands = {
       { name: "force", kind: "flag", description: "按设备强制解锁，忽略锁标识" },
     ],
     usages: noOperands,
-    conditions: ["普通解锁需要 --lock 或 MUSE_LOCK。若指定设备，必须与锁绑定的设备一致。"],
-    constraints: ["--force 按 --device 或 MUSE_DEVICE 选设备，两者都省略时须恰有一台在线设备。"],
+    conditions: ["普通解锁需要 --lock 或 MOBILEUSE_LOCK。若指定设备，必须与锁绑定的设备一致。"],
+    constraints: [
+      "--force 按 --device 或 MOBILEUSE_DEVICE 选设备，两者都省略时须恰有一台在线设备。",
+    ],
     output: {
       format: "json",
       result: "unlock",
@@ -185,7 +189,7 @@ export const environmentCommands = {
       offline: { running: false },
       fields: {
         running: "是否已连接运行中的守护进程",
-        version: "正在运行的 mused 版本",
+        version: "正在运行的 mobileuse-daemon 版本",
         protocol: "RPC 协议版本",
         pid: "守护进程的进程号",
         uptimeMs: "运行时长（毫秒）",

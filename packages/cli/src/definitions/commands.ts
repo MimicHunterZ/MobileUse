@@ -153,7 +153,7 @@ export function createCommands(protocol: InputProtocol & TreeProtocol & EvalProt
         },
       ],
       conditions: [
-        "必须持有设备锁。通过 --app 或 MUSE_APP 限定应用时，需唯一匹配已连接的前台应用。Android 还会检查焦点窗口归属。",
+        "必须持有设备锁。通过 --app 或 MOBILEUSE_APP 限定应用时，需唯一匹配已连接的前台应用。Android 还会检查焦点窗口归属。",
         "未限定应用时直接操作设备，无需 SDK，只返回设备回执。",
       ],
       constraints: ["只接受一个键名，不接受节点引用、坐标或手势参数。"],

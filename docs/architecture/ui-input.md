@@ -1,6 +1,6 @@
 # UI 操作架构
 
-按引用操作时，SDK 在手势开始前复核原控件，`mused` 读取当前几何并计算轨迹，设备后端提交输入。按下后不追踪新目标。发送结果与操作后的界面变化分别报告，见[命令契约](../../.agents/skills/mobileuse/SKILL.md#判断输入结果)。
+按引用操作时，SDK 在手势开始前复核原控件，`mobileuse-daemon` 读取当前几何并计算轨迹，设备后端提交输入。按下后不追踪新目标。发送结果与操作后的界面变化分别报告，见[命令契约](../../.agents/skills/mobileuse/SKILL.md#判断输入结果)。
 
 ## 1. 进程与职责
 
@@ -8,8 +8,8 @@
 flowchart TB
     P["各框架 Provider"] -->|"采集时提供几何事实"| SDK["宿主 SDK 合并子树"]
     SDK -->|"完整采集"| S
-    C["muse CLI"] --> Q
-    subgraph D["开发机 · mused"]
+    C["mobileuse CLI"] --> Q
+    subgraph D["开发机 · mobileuse-daemon"]
         S["SnapshotStore 与 RefSpace"] --> R["LiveResolver"]
         Q["输入执行与动作路由"] -->|"按引用"| T["TargetResolver"]
         T -->|"当前实现"| R
@@ -24,9 +24,9 @@ flowchart TB
     A -.->|"操作后刷新"| SDK
 ```
 
-[InputRouter](../../packages/mused/src/input/input-router.ts) 使用 [LiveResolver](../../packages/mused/src/input/live-resolver.ts) 一次查询手势的全部目标，结合设备约束生成操作计划。显式坐标绕过引用解析。[调度模块](../../packages/mused/src/input/input-dispatch.ts) 提交计划并组装回执，设备后端只接收量化后的动作。
+[InputRouter](../../packages/mobileuse-daemon/src/input/input-router.ts) 使用 [LiveResolver](../../packages/mobileuse-daemon/src/input/live-resolver.ts) 一次查询手势的全部目标，结合设备约束生成操作计划。显式坐标绕过引用解析。[调度模块](../../packages/mobileuse-daemon/src/input/input-dispatch.ts) 提交计划并组装回执，设备后端只接收量化后的动作。
 
-[输入执行模块](../../packages/mused/src/input/input-execution.ts) 负责设备队列、取消与发送状态。CLI 从命令开始计算截止时间。排队、发现、定位和发送共用预算，超时后只给 RPC 留出回传错误的时间。新增手势可复用定位和执行路径，后端无法执行时在提交前拒绝。
+[输入执行模块](../../packages/mobileuse-daemon/src/input/input-execution.ts) 负责设备队列、取消与发送状态。CLI 从命令开始计算截止时间。排队、发现、定位和发送共用预算，超时后只给 RPC 留出回传错误的时间。新增手势可复用定位和执行路径，后端无法执行时在提交前拒绝。
 
 ## 2. 一次按引用操作
 
@@ -34,8 +34,8 @@ flowchart TB
 
 ```mermaid
 sequenceDiagram
-    participant C as muse
-    participant D as mused
+    participant C as mobileuse
+    participant D as mobileuse-daemon
     participant R as TargetResolver
     participant S as SnapshotStore
     participant B as 设备后端
@@ -76,13 +76,13 @@ sequenceDiagram
 
 ## 3. 会话引用与操作后比较
 
-[会话绑定](ui-snapshot.md#6-引用与快照生命周期)限定设备、进程、连接和原目标。SDK 检查指定编号是否唯一、挂载和可用。`mused` 还核对手势所依赖的窗口根、祖先、遮挡者和独立子动作。证据冲突只影响相关操作。失败状态见[引用检查](#实时定位)。
+[会话绑定](ui-snapshot.md#6-引用与快照生命周期)限定设备、进程、连接和原目标。SDK 检查指定编号是否唯一、挂载和可用。`mobileuse-daemon` 还核对手势所依赖的窗口根、祖先、遮挡者和独立子动作。证据冲突只影响相关操作。失败状态见[引用检查](#实时定位)。
 
-[操作后采集](../../packages/mused/src/input/observe.ts)与定位查询分开。前者写入完整文件，再用[界面比较](../../packages/mused/src/snapshot/changes.ts)按引用对照两次完整记录。节点重新挂载或换父时保留可确认的原编号。整体返回规则见[界面变化](../../.agents/skills/mobileuse/SKILL.md#操作后的界面)。采集时刻和点击回调可能分属不同帧，差异可包含其他异步更新。
+[操作后采集](../../packages/mobileuse-daemon/src/input/observe.ts)与定位查询分开。前者写入完整文件，再用[界面比较](../../packages/mobileuse-daemon/src/snapshot/changes.ts)按引用对照两次完整记录。节点重新挂载或换父时保留可确认的原编号。整体返回规则见[界面变化](../../.agents/skills/mobileuse/SKILL.md#操作后的界面)。采集时刻和点击回调可能分属不同帧，差异可包含其他异步更新。
 
 ### 实时定位
 
-按 [ADR 0017](../adr/0017-session-node-references.md)，SDK 重新查询原控件的边界、裁剪、变换和遮挡。`mused` 结合当前屏幕、系统栏和键盘区域确定位置。其他窗口的覆盖和模态窗口不影响选点，点击由当时的上层窗口接收，见[讨论草案 #58](https://github.com/MimicHunterZ/MobileUse/issues/58)。
+按 [ADR 0017](../adr/0017-session-node-references.md)，SDK 重新查询原控件的边界、裁剪、变换和遮挡。`mobileuse-daemon` 结合当前屏幕、系统栏和键盘区域确定位置。其他窗口的覆盖和模态窗口不影响选点，点击由当时的上层窗口接收，见[讨论草案 #58](https://github.com/MimicHunterZ/MobileUse/issues/58)。
 
 同一引用可以跨多次移动或滚动使用。旧控件销毁时不会自动改点同名控件。原对象被列表复用时，操作作用于它当前展示的内容。读取位置到实际按下之间，页面仍可能变化。
 
@@ -109,7 +109,7 @@ Flutter 按原 Element 读取当前绘制对象、坐标、裁剪和遮挡。引
 | 确认没有可用触摸位置，例如窗口不可触摸、系统栏或键盘完整覆盖 | `NOT_HITTABLE`，退出码 3，`error.message` 给出依据 |
 | 准备期间键盘或系统栏区域变化 | `UNSUPPORTED`，退出码 6 |
 
-iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。[当前 CoreSimulator 和 Indigo 服务](#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
+iOS 模拟器点击使用随 `mobileuse-daemon` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。[当前 CoreSimulator 和 Indigo 服务](#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
 
 ### 输入失败回执
 
@@ -119,10 +119,10 @@ iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标
 |---|---|---|
 | 写入输入请求前，包括参数、握手或编码失败 | 保留原错误码 | `delivery=not_sent` |
 | 写入后在本地超时或断连 | `TIMEOUT` 或 `DISCONNECTED` | `delivery=unknown`、`release=unknown` |
-| 收到 `mused` 的有效输入错误回执 | 保留远端错误码 | 原样保留回执及附加信息 |
+| 收到 `mobileuse-daemon` 的有效输入错误回执 | 保留远端错误码 | 原样保留回执及附加信息 |
 | 输入错误响应缺少回执、回执字段冲突或成功响应与请求不匹配 | `PROTOCOL_MISMATCH` | `delivery=unknown`、`release=unknown` |
 
-若 CLI 取消请求或断开连接后无法接收失败回执，且释放状态仍为 `unknown`，`mused` 会将时间、动作、错误码和未知状态写入 `$MUSE_HOME/input-errors.log`。
+若 CLI 取消请求或断开连接后无法接收失败回执，且释放状态仍为 `unknown`，`mobileuse-daemon` 会将时间、动作、错误码和未知状态写入 `$MOBILEUSE_HOME/input-errors.log`。
 
 ### 快照几何证据
 
@@ -139,19 +139,19 @@ iOS 模拟器点击使用随 `mused` 分发的 macOS 辅助程序，部署目标
 
 ## 4. 设备后端与框架扩展
 
-Android 复用 adb。iOS 模拟器输入由 [SimulatorInput](../../packages/mused/src/input/simulator-input.ts) 按 UDID 启动并复用[原生辅助程序](../../packages/mused/native/indigo.m)。模拟器从设备列表消失或守护进程停止时关闭对应进程。连接中断后，下一条命令重新建立连接。运行时无需 idb、其伴随服务或 Python。
+Android 复用 adb。iOS 模拟器输入由 [SimulatorInput](../../packages/mobileuse-daemon/src/input/simulator-input.ts) 按 UDID 启动并复用[原生辅助程序](../../packages/mobileuse-daemon/native/indigo.m)。模拟器从设备列表消失或守护进程停止时关闭对应进程。连接中断后，下一条命令重新建立连接。运行时无需 idb、其伴随服务或 Python。
 
 CoreSimulator 是多套 Xcode 共享的系统组件。辅助程序从进程中提供 `SimDevice` 的框架读取 `CFBundleVersion`，按数字比较版本。根据 [idb 的传输选择依据](https://github.com/facebook/idb/blob/main/FBSimulatorControl/HID/SimulatorHIDTransportSelection.swift)，从 1155.4 起 Indigo 可能确认发送却丢弃触摸。仅当版本低于 1155.4 且当前 Xcode 的 SimulatorKit 提供所需的 Indigo 服务时才启用输入。版本缺失、达到该阈值或服务不可用时，在发送前返回 `UNSUPPORTED`。[DTUHID 接入与跨版本验证](https://github.com/MimicHunterZ/MobileUse/issues/59)单独跟踪。
 
-坐标点击从主屏读取物理尺寸和当前界面方向，无需 SDK。CoreSimulator 的 `uiOrientation` 为 0 表示方向未知。此时辅助程序按需通过 `simctl spawn` 在指定模拟器中启动[方向查询程序](../../packages/mused/native/orientation.c)，通过管道复用同一进程。每次请求都重新读取 SpringBoard 的活动界面方向并转换为主屏的方向枚举。管道关闭后查询进程退出。若无法确认方向，停止发送。
+坐标点击从主屏读取物理尺寸和当前界面方向，无需 SDK。CoreSimulator 的 `uiOrientation` 为 0 表示方向未知。此时辅助程序按需通过 `simctl spawn` 在指定模拟器中启动[方向查询程序](../../packages/mobileuse-daemon/native/orientation.c)，通过管道复用同一进程。每次请求都重新读取 SpringBoard 的活动界面方向并转换为主屏的方向枚举。管道关闭后查询进程退出。若无法确认方向，停止发送。
 
 指定 App 时仍扫描模拟器的 SDK 端口，按 UDID、包名和 PID 确认新会话归属，提交前复核连接。锁定设备上的连续输入无需逐次调用 `simctl list`。发现未登记的模拟器或目标设备没有应用连接时刷新设备列表。辅助程序在按下前检查启动时间、屏幕参数和截止时间，再将当前方向的全屏 px 转换为固定方向的归一化 HID 坐标。窗口偏移已包含在屏幕坐标内。辅助程序收到按下和抬起两次传输确认后才返回成功。可能已按下时不重试。
 
 ### Android 连接与选点
 
-[AdbInput](../../packages/mused/src/input/adb-input.ts) 通过 `adb -t` 指定[发现时的连接](../architecture.md#3-发现与会话)。即使序列号相同，连接编号变化后也会停止本次发送。准备前后读取默认显示屏当前方向的视口。指定应用时只扫描此设备，按已连接应用解析唯一目标，核对焦点窗口的显示屏、包名和进程。提交前检查连接与屏幕是否变化，并对 adb 实际使用的单精度坐标检查边界。未绑定应用时无需 `ui.getTree`。
+[AdbInput](../../packages/mobileuse-daemon/src/input/adb-input.ts) 通过 `adb -t` 指定[发现时的连接](../architecture.md#3-发现与会话)。即使序列号相同，连接编号变化后也会停止本次发送。准备前后读取默认显示屏当前方向的视口。指定应用时只扫描此设备，按已连接应用解析唯一目标，核对焦点窗口的显示屏、包名和进程。提交前检查连接与屏幕是否变化，并对 adb 实际使用的单精度坐标检查边界。未绑定应用时无需 `ui.getTree`。
 
-[选点逻辑](../../packages/mused/src/input/tap-point.ts) 按[选点和坐标](#选点和坐标)计算候选区域。矩形采用左闭右开的整数像素范围，直线和二次、三次贝塞尔曲线按扫描线计算内部区间，保留奇偶或非零填充规则。后端先量化坐标，选点逻辑复核量化后的点仍在区域内。曲线按纵坐标极值拆分为单调段，各段按下端点包含、上端点排除的数值区间计算交点。只剩单行区间时，优先选择能容纳较大正方形的内部点，避免最长单行贴近曲线边界。
+[选点逻辑](../../packages/mobileuse-daemon/src/input/tap-point.ts) 按[选点和坐标](#选点和坐标)计算候选区域。矩形采用左闭右开的整数像素范围，直线和二次、三次贝塞尔曲线按扫描线计算内部区间，保留奇偶或非零填充规则。后端先量化坐标，选点逻辑复核量化后的点仍在区域内。曲线按纵坐标极值拆分为单调段，各段按下端点包含、上端点排除的数值区间计算交点。只剩单行区间时，优先选择能容纳较大正方形的内部点，避免最长单行贴近曲线边界。
 
 设备后端从 `dumpsys window -a` 读取焦点和键盘触摸区域，从 `dumpsys input` 读取默认屏的系统栏触摸区域。准备期间键盘或系统栏区域变化时停止发送。选点不关联目标进程的实时输入窗口，也不使用快照中其他窗口的遮挡编号。其他窗口的覆盖不参与扣除和避让，上层模态窗口也不阻断发送，点击由发送时实际位于上层的窗口接收。跨窗口遮挡与模态识别暂不处理，候选方案见[讨论草案 #58](https://github.com/MimicHunterZ/MobileUse/issues/58)。窗口内的布局使用本次手势查询的记录。
 
@@ -171,7 +171,7 @@ Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 
 
 ### 选点和坐标
 
-1. SDK 将框架局部几何转换到屏幕空间，`mused` 在发布时[归一到截图 px](../../packages/mused/src/tree/tree-units.ts)，包括裁剪、剩余矩形和路径。偏移、方向和比例只换算一次，新增关联编号与节点一起全局化。
+1. SDK 将框架局部几何转换到屏幕空间，`mobileuse-daemon` 在发布时[归一到截图 px](../../packages/mobileuse-daemon/src/tree/tree-units.ts)，包括裁剪、剩余矩形和路径。偏移、方向和比例只换算一次，新增关联编号与节点一起全局化。
 2. 比较目标查询结果与当前屏幕方向、尺寸等定位依据，变化导致坐标失效时停止发送。把目标几何与快照中的裁剪、窗口限制及设备可核实的系统栏、键盘区域结合。操作期间这些约束变化时复核。应用内新弹窗和布局移动不从设备状态识别。
 3. 保留 [ADR 0012](../adr/0012-reference-tap-occlusion.md) 的点击规则。扣除系统和窗口限制后，优先避开普通遮挡和[独立子动作](../adr/0006-control-capabilities.md)，按矩形短边、面积选择内部点。只有 1 px 露出也保留。同窗口普通控件全部覆盖时，在扣除普通覆盖前的有效区域取中心或合法内部点，不越过键盘或系统栏。保留孔洞、分离区域与路径，复核设备量化后的落点。滑动另查起止点与轨迹。
 4. 混排按具体后代计算。例如 Flutter 只遮住原生挂载点中间的按钮时，分别用三个按钮的区域与遮挡证据求交。挂载点中心的 `blocked` 不能推及整棵子树。反向覆盖同理。
@@ -181,23 +181,23 @@ Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 
 
 `InputRouter` 只选点一次，将 `doubletap` 和间隔作为一个手势交给设备后端。Android 在同一次 adb shell 会话中执行两次 `input tap`，iOS 模拟器由 Indigo 辅助程序处理一条双击请求。两端从第一次抬起确认后开始计时，关闭标准输入可中断等待。
 
-第二次按下前，Android 对限定应用复核焦点窗口的包名和 PID，iOS 模拟器核对启动时间与屏幕参数。后端通过原连接请求继续，`mused` 复核取消状态、设备、应用会话、前台、引用和截止时间。复核通过后才允许第二次按下。
+第二次按下前，Android 对限定应用复核焦点窗口的包名和 PID，iOS 模拟器核对启动时间与屏幕参数。后端通过原连接请求继续，`mobileuse-daemon` 复核取消状态、设备、应用会话、前台、引用和截止时间。复核通过后才允许第二次按下。
 
-两端在每次确认按下和抬起后立即报告一次点击。[双击状态机](../../packages/mused/src/input/doubletap.ts)校验两次确认与继续请求的顺序，允许第二次按下后将释放状态改为未知，收到第二次确认后恢复为已释放。后端单独报告命令的最终结果。中断或进程异常退出时，通用执行模块在[失败回执](../../.agents/skills/mobileuse/references/doubletap.md#中断后核对进度)中保留已确认的进度。
+两端在每次确认按下和抬起后立即报告一次点击。[双击状态机](../../packages/mobileuse-daemon/src/input/doubletap.ts)校验两次确认与继续请求的顺序，允许第二次按下后将释放状态改为未知，收到第二次确认后恢复为已释放。后端单独报告命令的最终结果。中断或进程异常退出时，通用执行模块在[失败回执](../../.agents/skills/mobileuse/references/doubletap.md#中断后核对进度)中保留已确认的进度。
 
 ### 滑动轨迹
 
-[轨迹选择](../../packages/mused/src/input/swipe.ts)沿滑动方向合并相邻像素区间，在扣除窗口裁剪、系统栏和键盘后的连续区间内安排整段直线。比例按最长连续区间计算。普通遮挡和有独立动作的子项只影响起点偏好。按下后由系统分派整段手势，途中跨过其他子项也不再解析引用。
+[轨迹选择](../../packages/mobileuse-daemon/src/input/swipe.ts)沿滑动方向合并相邻像素区间，在扣除窗口裁剪、系统栏和键盘后的连续区间内安排整段直线。比例按最长连续区间计算。普通遮挡和有独立动作的子项只影响起点偏好。按下后由系统分派整段手势，途中跨过其他子项也不再解析引用。
 
 Android 一次提交整条 `input swipe`，中断后等待设备完成抬起。iOS 模拟器辅助程序按单调时钟计算直线插值，将每个位置按当前方向变换到 HID 坐标，中断时在最后发送的位置抬起。
 
-滑动期间，辅助程序向 `mused` 报告已确认的触点和模拟器启动时间。若辅助程序意外退出且请求仍有预算，新进程核对启动时间后尝试在最后确认的 HID 坐标单独抬起。原请求仍返回 `DISCONNECTED` 和 `delivery=unknown`，只有收到抬起确认后才标记 `release=confirmed`。
+滑动期间，辅助程序向 `mobileuse-daemon` 报告已确认的触点和模拟器启动时间。若辅助程序意外退出且请求仍有预算，新进程核对启动时间后尝试在最后确认的 HID 坐标单独抬起。原请求仍返回 `DISCONNECTED` 和 `delivery=unknown`，只有收到抬起确认后才标记 `release=confirmed`。
 
 ### 拖动
 
 `InputRouter` 在按下前从同一次实时查询解析两端引用，提交前复核两端的有效性。引用按点击规则选点，再按屏幕坐标计算[直线轨迹](../../.agents/skills/mobileuse/references/drag.md#选择目标和时序)。设备后端在同一次触摸内控制起点等待、移动和终点停留。
 
-Android 的 `input swipe` 无法独立控制两端等待。[adb 后端](../../packages/mused/src/input/adb-drag.ts)通过同一条 shell 连接传输并启动[短时辅助程序](../../packages/mused/native/MuseDrag.java)，收到就绪通知后复核屏幕、焦点、系统占用区、会话和引用，通过后才发送继续指令。辅助程序通过系统输入服务发送同一按下时间的触摸事件，标准输入关闭时停止等待并尝试抬起，shell 退出时清理临时文件。构建 `mused` 需要 JDK 17 以上和 Android SDK 平台、Build Tools（`ANDROID_HOME`）。发布包内含编译产物，使用时只需 adb。
+Android 的 `input swipe` 无法独立控制两端等待。[adb 后端](../../packages/mobileuse-daemon/src/input/adb-drag.ts)通过同一条 shell 连接传输并启动[短时辅助程序](../../packages/mobileuse-daemon/native/MobileUseDrag.java)，收到就绪通知后复核屏幕、焦点、系统占用区、会话和引用，通过后才发送继续指令。辅助程序通过系统输入服务发送同一按下时间的触摸事件，标准输入关闭时停止等待并尝试抬起，shell 退出时清理临时文件。构建 `mobileuse-daemon` 需要 JDK 17 以上和 Android SDK 平台、Build Tools（`ANDROID_HOME`）。发布包内含编译产物，使用时只需 adb。
 
 iOS 模拟器复用滑动的中断和释放流程。拖动的最后一次移动按完整帧间隔发送，避免 SimulatorKit 合并相邻移动事件。终点确认后才开始计时。
 

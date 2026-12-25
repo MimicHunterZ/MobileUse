@@ -23,7 +23,7 @@ function environment() {
   return { run, checkPage };
 }
 
-test("daemon queries return the documented offline receipts without starting mused", () => {
+test("daemon queries return the documented offline receipts without starting mobileuse-daemon", () => {
   const { run, checkPage } = environment();
   for (const [sub, offline, online] of [
     [
@@ -78,7 +78,7 @@ test("lock references cover acquisition, inspection and release", () => {
   checkPage("unlock", ["released", "deviceId", "lockId"]);
 });
 
-test("environment commands reject invalid arguments without starting mused", () => {
+test("environment commands reject invalid arguments without starting mobileuse-daemon", () => {
   const { run } = install();
   for (const args of [
     ["daemon", "status", "--full"],

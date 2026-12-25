@@ -2,7 +2,7 @@
 
 **Status: accepted**
 
-> [ADR 0013](0013-snapshot-target-resolution.md) 曾将实时对象定位改为读取冻结快照。[ADR 0017](0017-session-node-references.md) 改为操作前由 SDK 查询原控件的当前几何，保留 `mused` 统一选点、普通遮挡优先避让和单次发送规则。
+> [ADR 0013](0013-snapshot-target-resolution.md) 曾将实时对象定位改为读取冻结快照。[ADR 0017](0017-session-node-references.md) 改为操作前由 SDK 查询原控件的当前几何，保留 `mobileuse-daemon` 统一选点、普通遮挡优先避让和单次发送规则。
 
 导航项的文字和图标可能由父容器处理点击，也可能由覆盖两者的透明兄弟控件处理。加载遮罩可以呈现相同的几何关系。仅凭层级、透明度和命中路径，无法可靠区分业务动作。始终点击中心又会漏掉局部遮挡时仍能触摸的部分。
 

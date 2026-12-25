@@ -16,7 +16,7 @@ def inspect(host, variant):
     with ZipFile(apk) as archive:
         def tagged(name):
             data = archive.read(name)
-            return b"MUSE_XML_2|" in data or "MUSE_XML_2|".encode("utf-16le") in data
+            return b"MOBILEUSE_XML_2|" in data or "MOBILEUSE_XML_2|".encode("utf-16le") in data
 
         marked = [name for name in archive.namelist() if tagged(name)]
         if variant == "debug":

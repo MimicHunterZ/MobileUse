@@ -45,7 +45,7 @@ export const SdkModule = {
 } as const;
 
 /**
- * Wire method names between `mused` and the App-side SDK.
+ * Wire method names between `mobileuse-daemon` and the App-side SDK.
  * Codegen emits these as `ProtocolMethods` constants for Kotlin and Swift.
  */
 export const SdkMethod = {

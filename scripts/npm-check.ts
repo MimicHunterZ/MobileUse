@@ -20,12 +20,12 @@ const version = readFileSync(join(root, "VERSION"), "utf8").trim();
 const tarball = resolve(
   process.argv[2] ?? join(root, "artifacts/npm", `mimichunterz-mobileuse-${version}.tgz`),
 );
-const cwd = mkdtempSync(join(tmpdir(), "muse-npm-"));
+const cwd = mkdtempSync(join(tmpdir(), "mobileuse-npm-"));
 const pkg = join(cwd, "node_modules/@mimichunterz/mobileuse");
-const bin = join(cwd, "node_modules/.bin/muse");
+const bin = join(cwd, "node_modules/.bin/mobileuse");
 // Limit discovery to a fake adb and keep the daemon socket and Skill outside the user's home.
-const env = { HOME: cwd, MUSE_HOME: join(cwd, "home"), PATH: cwd };
-function muse(...args: string[]) {
+const env = { HOME: cwd, MOBILEUSE_HOME: join(cwd, "home"), PATH: cwd };
+function mobileuse(...args: string[]) {
   const result = JSON.parse(
     execFileSync(bin, args, { cwd, env, encoding: "utf8", timeout: 15000 }),
   );
@@ -46,9 +46,9 @@ try {
     Object.keys(JSON.parse(readFileSync(join(cwd, "package-lock.json"), "utf8")).packages),
     ["", "node_modules/@mimichunterz/mobileuse"],
   );
-  for (const name of ["bin.mjs", "daemon-bin.mjs", "muse-indigo", "muse-orientation"])
+  for (const name of ["bin.mjs", "daemon-bin.mjs", "mobileuse-indigo", "mobileuse-orientation"])
     accessSync(join(pkg, "dist", name), constants.X_OK);
-  for (const name of ["adb-watch.mjs", "worker.mjs", "muse-drag.jar", "index.d.mts"])
+  for (const name of ["adb-watch.mjs", "worker.mjs", "mobileuse-drag.jar", "index.d.mts"])
     accessSync(join(pkg, "dist", name), constants.R_OK);
   // Compile against the installed declaration with no workspace path aliases or ambient types.
   writeFileSync(
@@ -72,14 +72,14 @@ try {
     '#!/bin/sh\necho "$@" >> "$HOME/adb.log"\nif [ "$1" = track-devices ]; then exec /bin/sleep 30; fi\n',
     { mode: 0o755 },
   );
-  const versions = muse("--version");
+  const versions = mobileuse("--version");
   assert.equal(versions.cli, version);
   assert.equal(versions.daemon, version);
-  assert(muse("--help").commands.includes("skill install [--dir path]"));
-  assert.equal(muse("run", "const x: number = 42; return x"), 42);
-  assert.equal(muse("daemon", "status").running, false);
+  assert(mobileuse("--help").commands.includes("skill install [--dir path]"));
+  assert.equal(mobileuse("run", "const x: number = 42; return x"), 42);
+  assert.equal(mobileuse("daemon", "status").running, false);
   const skill = join(cwd, ".agents/skills/mobileuse");
-  assert.deepEqual(muse("skill", "install"), { path: skill, version });
+  assert.deepEqual(mobileuse("skill", "install"), { path: skill, version });
   assert.deepEqual(readdirSync(join(pkg, "dist/skills")), ["mobileuse"]);
   const source = join(root, ".agents/skills/mobileuse");
   for (const file of readdirSync(source, { recursive: true, encoding: "utf8" })) {
@@ -89,19 +89,22 @@ try {
   // Simulate an older installation missing one of this release's pages.
   const page = join(skill, "references/skill-install.md");
   rmSync(page);
-  muse("skill", "install");
+  mobileuse("skill", "install");
   assert(existsSync(page));
   try {
-    assert.deepEqual(muse("run", "return await muse.locks()"), { locks: [] });
-    assert.equal(muse("daemon", "status").version, version);
+    assert.deepEqual(mobileuse("run", "return await mobileuse.locks()"), { locks: [] });
+    assert.equal(mobileuse("daemon", "status").version, version);
     assert.match(readFileSync(join(cwd, "adb.log"), "utf8"), /^track-devices -l$/m);
   } finally {
-    muse("daemon", "stop");
-    for (let i = 0; i < 50 && existsSync(join(env.MUSE_HOME, "mused.sock")); i++)
+    mobileuse("daemon", "stop");
+    for (let i = 0; i < 50 && existsSync(join(env.MOBILEUSE_HOME, "daemon.sock")); i++)
       await setTimeout(100);
-    assert.equal(muse("daemon", "status").running, false);
+    assert.equal(mobileuse("daemon", "status").running, false);
   }
-  console.log("Verified offline installation, CLI, worker, mused, adb watcher and Skill", versions);
+  console.log(
+    "Verified offline installation, CLI, worker, mobileuse-daemon, adb watcher and Skill",
+    versions,
+  );
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }

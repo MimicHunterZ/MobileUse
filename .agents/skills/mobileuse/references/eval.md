@@ -5,7 +5,7 @@
 ## 用法
 
 ```text
-muse eval [@ref|obj_…] <code|--file path> [--runtime native|flutter] [--library <uri-or-suffix>] [--thread main|worker]
+mobileuse eval [@ref|obj_…] <code|--file path> [--runtime native|flutter] [--library <uri-or-suffix>] [--thread main|worker]
 ```
 
 ## 参数
@@ -44,7 +44,7 @@ muse eval [@ref|obj_…] <code|--file path> [--runtime native|flutter] [--librar
 
 按[选择设备与应用](../SKILL.md#选择设备与应用)和[设备锁](../SKILL.md#设备锁)确认进程并持锁。先用只读表达式确认运行时和业务对象。无目标时可直接求值，无需采集界面。
 
-`mused` 依次根据以下信息选择运行时。出现冲突时返回 `INVALID_ARGS`，片段未执行。
+`mobileuse-daemon` 依次根据以下信息选择运行时。出现冲突时返回 `INVALID_ARGS`，片段未执行。
 
 1. 显式指定的 `--runtime`。在 Flutter 宿主内检查原生状态时指定 `--runtime native`。
 2. 目标归属。Flutter 虚拟节点使用 Dart，原生节点使用宿主语言。对象句柄沿用签发时的运行时。
@@ -53,7 +53,7 @@ muse eval [@ref|obj_…] <code|--file path> [--runtime native|flutter] [--librar
 
 ## 对象与线程
 
-将示例中的 `@12` 换成 `muse tree` 或 `muse find` 返回并核对过的引用。列表滚动或刷新后，先核对当前业务内容。需要检查先前返回的同一实例时，将回执中该对象的 `handle` 原样保存到变量 `handle`，后续用 `"$handle"` 作为目标。
+将示例中的 `@12` 换成 `mobileuse tree` 或 `mobileuse find` 返回并核对过的引用。列表滚动或刷新后，先核对当前业务内容。需要检查先前返回的同一实例时，将回执中该对象的 `handle` 原样保存到变量 `handle`，后续用 `"$handle"` 作为目标。
 
 句柄是弱引用。重新采集界面、重连 Dart VM Service 短连接后仍可访问存活的实例。对象回收、引擎重建或 SDK 会话结束后返回 `STALE_REF`，需重新查询节点或获取对象。原控件或 Flutter Element 存活但暂时脱离界面时返回 `NOT_HITTABLE`，恢复挂载后再核对。绑定失败时片段未执行。
 
@@ -64,9 +64,9 @@ muse eval [@ref|obj_…] <code|--file path> [--runtime native|flutter] [--librar
 `app` 是进程的 `Application`。`self` 的类型为 `Any?`，省略目标时为 `null`。可绑定仍挂载的 View、Compose LayoutInfo、适配器子对象和存活的 Activity 或 Fragment。访问界面用主线程，切换到工作线程后界面可能变化。
 
 ```sh
-muse eval --runtime native 'app.packageName'
-muse eval --runtime native -- '-1 - 2'
-muse eval @12 '(self as android.widget.TextView).text.toString()'
+mobileuse eval --runtime native 'app.packageName'
+mobileuse eval --runtime native -- '-1 - 2'
+mobileuse eval @12 '(self as android.widget.TextView).text.toString()'
 ```
 
 编译时仅提供 Android 平台 API 和 Kotlin 标准库。业务类或第三方类型需通过反射访问。以下 `query.kt` 以示例应用的 `CaseScenarioActivity` 为例，按实际应用替换类名、方法和参数。
@@ -84,10 +84,10 @@ ids.filter { it.startsWith("scroll/") }.associateWith { id ->
 }
 ```
 
-执行 `muse eval --file query.kt`，核对 `data.value` 中的两个滚动场景。若已有带 `label` 字段的业务对象句柄，可直接读取该字段。
+执行 `mobileuse eval --file query.kt`，核对 `data.value` 中的两个滚动场景。若已有带 `label` 字段的业务对象句柄，可直接读取该字段。
 
 ```sh
-muse eval "$handle" 'val tag = requireNotNull(self)
+mobileuse eval "$handle" 'val tag = requireNotNull(self)
 tag.javaClass.getDeclaredField("label").apply { isAccessible = true }.get(tag)'
 ```
 
@@ -96,9 +96,9 @@ tag.javaClass.getDeclaredField("label").apply { isAccessible = true }.get(tag)'
 开发机需有 Xcode 的 `lldb-dap`。若已有调试器附着，返回 `DEVICE_BUSY`，待该会话结束再求值。`app` 是 `UIApplication.shared`。`self` 的类型为 `AnyObject?`，省略目标时为 `nil`。可绑定仍挂载的 UIView、UIWindow、适配器子对象、无障碍元素和存活的 UIViewController。没有原生实例的 SwiftUI 虚拟节点返回 `UNSUPPORTED`，改选有实例的目标。
 
 ```sh
-muse eval --runtime native 'Bundle.main.bundleIdentifier'
-muse eval --runtime native --thread main 'Thread.isMainThread'
-muse eval @12 '(self as? UILabel)?.text'
+mobileuse eval --runtime native 'Bundle.main.bundleIdentifier'
+mobileuse eval --runtime native --thread main 'Thread.isMainThread'
+mobileuse eval @12 '(self as? UILabel)?.text'
 ```
 
 工作线程在 SDK 栈帧内求值，可用 UIKit 和 Foundation。主线程在宿主模块的 Swift 栈帧内求值，可直接访问 `internal` 声明与同一编译单元内的 `private` 属性。独立框架可在开头逐行 `import`，支持 `@testable` 和 `@preconcurrency`。单表达式直接返回，多语句片段用 `return` 返回值。
@@ -111,15 +111,15 @@ return inbox.messages.filter(\.failed).map(\.id)
 ```
 
 ```sh
-muse eval --thread main --file query.swift
-muse eval --runtime native --thread main 'EvalInbox.shared'
+mobileuse eval --thread main --file query.swift
+mobileuse eval --runtime native --thread main 'EvalInbox.shared'
 ```
 
-第一条返回失败消息的 ID 列表。将第二条返回的 `data.value.handle` 保存为 `handle`，执行 `muse eval "$handle" 'String(reflecting: type(of: self!))'` 核对对象类型。
+第一条返回失败消息的 ID 列表。将第二条返回的 `data.value.handle` 保存为 `handle`，执行 `mobileuse eval "$handle" 'String(reflecting: type(of: self!))'` 核对对象类型。
 
 ### Flutter
 
-宿主需接入 `mobileuse_flutter`。有外部 `flutter run` 或 `flutter attach` 时复用编译服务。独立执行时需本机存在匹配的 Flutter SDK，版本不匹配返回 `UNSUPPORTED`，检查 `MUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 或 FVM 安装。无活跃引擎时返回 `NOT_FOUND`，等待引擎就绪。只需检查宿主时可显式选择 `--runtime native`。多个引擎返回 `AMBIGUOUS` 时，绑定目标引擎的节点或句柄。`--thread worker` 返回 `UNSUPPORTED`。
+宿主需接入 `mobileuse_flutter`。有外部 `flutter run` 或 `flutter attach` 时复用编译服务。独立执行时需本机存在匹配的 Flutter SDK，版本不匹配返回 `UNSUPPORTED`，检查 `MOBILEUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 或 FVM 安装。无活跃引擎时返回 `NOT_FOUND`，等待引擎就绪。只需检查宿主时可显式选择 `--runtime native`。多个引擎返回 `AMBIGUOUS` 时，绑定目标引擎的节点或句柄。`--thread worker` 返回 `UNSUPPORTED`。
 
 | 目标    | 注入变量与默认作用域                                                                                                                                                        |
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -130,20 +130,20 @@ muse eval --runtime native --thread main 'EvalInbox.shared'
 变量按实际运行时类型注入。Dart 片段开头写顶层 `import` 会返回 `INVALID_ARGS`。用 `--library` 切换到目标库，可访问根库未导入的业务类与库私有成员。`NOT_FOUND` 时核对库路径，`AMBIGUOUS` 时从候选中选完整 URI。
 
 ```sh
-muse eval --runtime flutter '1 + 2'
-muse eval --file query.dart
-muse eval --library eval_repo.dart 'EvalRepo.instance'
+mobileuse eval --runtime flutter '1 + 2'
+mobileuse eval --file query.dart
+mobileuse eval --library eval_repo.dart 'EvalRepo.instance'
 ```
 
 `query.dart` 可写单个表达式 `1 + 2`，多语句时显式 `return`。第三条适用于存在 `eval_repo.dart` 和 `EvalRepo.instance` 的应用。将其返回的 `data.value.handle` 保存为 `handle`。下例先读取计数，确认本次任务需要修改后再增加 5，并读回同一实例的字段核对增量。
 
 ```sh
-muse eval "$handle" 'self._secretCount'
-muse eval "$handle" 'self.bump(5)'
-muse eval "$handle" 'self._secretCount'
+mobileuse eval "$handle" 'self._secretCount'
+mobileuse eval "$handle" 'self.bump(5)'
+mobileuse eval "$handle" 'self._secretCount'
 ```
 
-若要验证界面更新，选择对应的 StatefulElement，先读 `muse eval @12 'state._counter'`。执行一次 `muse eval @12 'state.setState(() { state._counter += 1; })'` 后，用 `muse tree @12` 或 `muse find` 核对新计数。历史快照文件保留原值。
+若要验证界面更新，选择对应的 StatefulElement，先读 `mobileuse eval @12 'state._counter'`。执行一次 `mobileuse eval @12 'state.setState(() { state._counter += 1; })'` 后，用 `mobileuse tree @12` 或 `mobileuse find` 核对新计数。历史快照文件保留原值。
 
 ## 读取返回值
 
@@ -161,4 +161,4 @@ muse eval "$handle" 'self._secretCount'
 
 超时或主动解锁会取消等待。读文件等执行前阶段超时返回 `not_started`。Android 已启动的同步片段可能继续执行。命令不会回滚写入或自动重试。遇到 Swift 不可恢复的运行时陷阱（如强制解包 `nil`）时，调试器断开后目标进程可能终止，需重新连接并核对业务状态。
 
-<!-- Generated by MobileUse: 405ce34fd5c48c6f31cdf59176c5479f1d63479db12e3addde7231ff197f7bf2 -->
+<!-- Generated by MobileUse: e6524f744c6c58d34585f7c17991ad0e843f6a71700bd6438b658cfb713f92bb -->

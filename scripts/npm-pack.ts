@@ -30,14 +30,20 @@ for (const args of [
 }
 
 // Only the staged manifest is publishable. Keep workspace dependencies in the build graph.
-const cwd = mkdtempSync(join(tmpdir(), "muse-pack-"));
+const cwd = mkdtempSync(join(tmpdir(), "mobileuse-pack-"));
 try {
   const dist = join(cwd, "dist");
   cpSync(join(cli, "dist"), dist, { recursive: true, filter: (file) => !file.endsWith(".map") });
-  for (const file of ["bin.mjs", "daemon-bin.mjs", "muse-indigo", "muse-orientation"]) {
+  for (const file of ["bin.mjs", "daemon-bin.mjs", "mobileuse-indigo", "mobileuse-orientation"]) {
     accessSync(join(dist, file), constants.X_OK);
   }
-  for (const file of ["index.mjs", "index.d.mts", "worker.mjs", "adb-watch.mjs", "muse-drag.jar"]) {
+  for (const file of [
+    "index.mjs",
+    "index.d.mts",
+    "worker.mjs",
+    "adb-watch.mjs",
+    "mobileuse-drag.jar",
+  ]) {
     accessSync(join(dist, file), constants.R_OK);
   }
   const skill = readFileSync(join(dist, "skills/mobileuse/SKILL.md"), "utf8");
@@ -45,7 +51,7 @@ try {
   copyFileSync(join(root, "LICENSE"), join(cwd, "LICENSE"));
   const notices = [
     "cli/node_modules/es-module-lexer/LICENSE",
-    "mused/node_modules/yaml/LICENSE",
+    "mobileuse-daemon/node_modules/yaml/LICENSE",
     "protocol/node_modules/@sinclair/typebox/license",
   ].map(
     (path) =>

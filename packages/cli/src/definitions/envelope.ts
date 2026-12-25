@@ -1,7 +1,7 @@
 import type { JsonValue } from "@mimichunterz/mobileuse-protocol";
 import type { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
-const schema = "muse.v1";
+const schema = "mobileuse.v1";
 
 export function successEnvelope(command: string, data: JsonValue, ms: number) {
   return { ok: true, command, data, meta: { schema, ms } };

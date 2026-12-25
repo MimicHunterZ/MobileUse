@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
 const {
-  MUSE_E2E_REAL_ADB: executable,
-  MUSE_E2E_SCOPED_DEVICE: serial,
-  MUSE_E2E_SCOPED_APP: app,
+  MOBILEUSE_E2E_REAL_ADB: executable,
+  MOBILEUSE_E2E_SCOPED_DEVICE: serial,
+  MOBILEUSE_E2E_SCOPED_APP: app,
 } = process.env;
 assert(executable, "Incomplete scoped adb settings");
 const args = process.argv.slice(2);

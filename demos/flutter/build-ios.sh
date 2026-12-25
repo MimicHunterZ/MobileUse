@@ -3,8 +3,8 @@ set -eu
 cd "$(dirname "$0")"
 src="$PWD"
 sdk="$(cd ../../sdk && pwd)"
-pm="${MUSE_IOS_FLUTTER_PM:-spm}"
-linkage="${MUSE_IOS_COCOAPODS_LINKAGE:-dynamic}"
+pm="${MOBILEUSE_IOS_FLUTTER_PM:-spm}"
+linkage="${MOBILEUSE_IOS_COCOAPODS_LINKAGE:-dynamic}"
 
 app=$(node ../../e2e/flutter/ios-project.ts)
 

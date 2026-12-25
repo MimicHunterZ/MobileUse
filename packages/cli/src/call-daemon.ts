@@ -40,7 +40,10 @@ export function bindDaemon(rpc: RpcConnection) {
       ...(onSent && { onSent }),
     });
     if (!matchesDaemonResult(method, params, result)) {
-      throw new RpcProtocolError("PROTOCOL_MISMATCH", `Unexpected mused response for ${method}`);
+      throw new RpcProtocolError(
+        "PROTOCOL_MISMATCH",
+        `Unexpected mobileuse-daemon response for ${method}`,
+      );
     }
     return result;
   };

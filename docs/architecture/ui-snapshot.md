@@ -1,6 +1,6 @@
 # UI 快照架构
 
-Android 和 iOS SDK 在 App 进程内组装已构建的界面树。`mused` 负责发布冻结快照、换算引用、保存 JSON 并生成展示结果。Agent 通过 [`muse tree`](../../.agents/skills/mobileuse/references/tree.md) 查看和展开，通过 `find` 搜索。
+Android 和 iOS SDK 在 App 进程内组装已构建的界面树。`mobileuse-daemon` 负责发布冻结快照、换算引用、保存 JSON 并生成展示结果。Agent 通过 [`mobileuse tree`](../../.agents/skills/mobileuse/references/tree.md) 查看和展开，通过 `find` 搜索。
 
 ## 1. 采集与查询
 
@@ -8,8 +8,8 @@ Android 和 iOS SDK 在 App 进程内组装已构建的界面树。`mused` 负�
 
 ```mermaid
 sequenceDiagram
-    participant CLI as muse
-    participant D as mused
+    participant CLI as mobileuse
+    participant D as mobileuse-daemon
     participant W as UiModule 工作线程
     participant M as Android 主线程
     participant F as Flutter 根 isolate
@@ -76,11 +76,11 @@ DecorView                                  ViewProvider
 3. 本批结果全部就绪后回主线程按登记顺序合并。回挂原生视图时可能发现新的异步挂载点，继续分批处理。每轮读取 `maxIssuedId`，最终上报涵盖窗口、页面、遮挡引用与全部回填节点的 `maxLocalId`。
 4. SDK 按请求的 `timeoutMs` 计时（省略时默认 **10 秒**），主线程任务和所有批次共享剩余预算，与 iOS 保持一致。`isActive()` 检查本次请求是否仍有效。取消是协作式的，已开始的同步工作或 Dart 遍历可能继续执行，迟到回包在解码前丢弃且不会发布。见 [ADR 0007](../adr/0007-android-coroutines-rpc-lifecycle.md)。
 
-任一挂载点失败，整次请求失败。`mused` 也拒绝 `truncated: true` 的 SDK 结果。取舍见 [ADR 0005](../adr/0005-sdk-subtree-assembly.md)。
+任一挂载点失败，整次请求失败。`mobileuse-daemon` 也拒绝 `truncated: true` 的 SDK 结果。取舍见 [ADR 0005](../adr/0005-sdk-subtree-assembly.md)。
 
 ## 3. 节点与页面
 
-[SDK 协议](../../protocol/schema/ui.ts) 定义 `UiGetTreeParams`、`UiGetTreeResult`、`RawNode` 和 `PageNode`。[守护进程协议](../../protocol/schema/daemon.ts) 定义 CLI 的参数和输出。SDK 只接收采集参数，子树范围、深度、格式和压缩都由 `mused` 处理。
+[SDK 协议](../../protocol/schema/ui.ts) 定义 `UiGetTreeParams`、`UiGetTreeResult`、`RawNode` 和 `PageNode`。[守护进程协议](../../protocol/schema/daemon.ts) 定义 CLI 的参数和输出。SDK 只接收采集参数，子树范围、深度、格式和压缩都由 `mobileuse-daemon` 处理。
 
 - `screen` 记录尺寸、单位、缩放、旋转和可选窗口偏移。`roots` 按窗口从低到高排列。`bounds` 表示屏幕坐标系中的布局矩形，Android 使用物理像素。
 - `RawNode` 包含编号、类名、语义字段、`state`、`actions`、可见性和子节点。`role` 可表示显式语义角色或 Flutter 推断的业务分组。交互标记描述控件能力，启用状态另见 `state.enabled`。
@@ -190,7 +190,7 @@ iOS 模拟器的采集结果省略窗口焦点。[会话](../../sdk/ios/Sources/
 
 [无障碍容器](../../sdk/ios/Sources/MobileUseUIKit/AccessibilityElements.swift) 优先读取非空的 `accessibilityElements`，否则按索引读取。虚拟节点标记 `origin=a11y`，`source` 记录读取方式。容器转换和屏幕坐标均不可用时，保留节点及子树，以空矩形和 `ios.geometry=unavailable` 标记位置缺失。采集器按对象身份去重，跳过已由视图树负责的 `UIView`。
 
-采集器按当前屏幕方向将视图边界转换为屏幕坐标，包含窗口偏移、滚动和变换。首个窗口的非零原点写入 `screen.windowOrigin`。原始单位为 pt，`mused` 将完整 JSON 换算为 px。隐藏或完全透明的视图及其后代标记 `hidden`。屏幕、窗口和启用 `clipsToBounds` 的祖先共同限定裁剪区。非空矩形完全在裁剪区外时标记 `offscreen`，部分可见时保留原始边界。未裁剪的父视图即使在视口外，后代也可能可见，展示规则见 [可见性、计数与深度](tree-compression.md#可见性计数与深度)。
+采集器按当前屏幕方向将视图边界转换为屏幕坐标，包含窗口偏移、滚动和变换。首个窗口的非零原点写入 `screen.windowOrigin`。原始单位为 pt，`mobileuse-daemon` 将完整 JSON 换算为 px。隐藏或完全透明的视图及其后代标记 `hidden`。屏幕、窗口和启用 `clipsToBounds` 的祖先共同限定裁剪区。非空矩形完全在裁剪区外时标记 `offscreen`，部分可见时保留原始边界。未裁剪的父视图即使在视口外，后代也可能可见，展示规则见 [可见性、计数与深度](tree-compression.md#可见性计数与深度)。
 
 ### SwiftUI
 
@@ -270,7 +270,7 @@ SwiftUI 的 `bounds` 保留布局来源。按钮有手势绑定处的布局时�
 
 ## 6. 引用与快照生命周期
 
-SDK 用会话内编号描述节点、页面根和遮挡关系。`mused` 只发布本次实际采集到的节点和页面，展示压缩不影响绑定。手势定位使用临时[节点索引](../../packages/mused/src/snapshot/snapshot-nodes.ts)，保留祖先和窗口证据。各类查询的文件写入、编号发布、断连与差异基线见[实时节点查询](live-node-queries.md#1-引用文件与基线)。
+SDK 用会话内编号描述节点、页面根和遮挡关系。`mobileuse-daemon` 只发布本次实际采集到的节点和页面，展示压缩不影响绑定。手势定位使用临时[节点索引](../../packages/mobileuse-daemon/src/snapshot/snapshot-nodes.ts)，保留祖先和窗口证据。各类查询的文件写入、编号发布、断连与差异基线见[实时节点查询](live-node-queries.md#1-引用文件与基线)。
 
 ## 7. 设备验收
 
@@ -284,7 +284,7 @@ SDK 用会话内编号描述节点、页面根和遮挡关系。`mused` 只发�
 
 ### Android 快照计时
 
-在目标 Debug 应用前台运行 `node e2e/android-performance.mjs --device <serial> --app <appId> --out results.json`。[采集脚本](../../e2e/android-performance.mjs) 取得设备锁后保存并开启 `debug.mobileuse.perf`，释放锁前恢复原值。`--keep-prop` 会保留开启状态。更新脚本后需同步构建并重启本机 `mused`。默认采集 11 次，汇总首轮和后 10 轮的中位数，单位为毫秒。逐次报告以纳秒记录耗时，必填字段缺失或格式错误时终止采集。
+在目标 Debug 应用前台运行 `node e2e/android-performance.mjs --device <serial> --app <appId> --out results.json`。[采集脚本](../../e2e/android-performance.mjs) 取得设备锁后保存并开启 `debug.mobileuse.perf`，释放锁前恢复原值。`--keep-prop` 会保留开启状态。更新脚本后需同步构建并重启本机 `mobileuse-daemon`。默认采集 11 次，汇总首轮和后 10 轮的中位数，单位为毫秒。逐次报告以纳秒记录耗时，必填字段缺失或格式错误时终止采集。
 
 | 字段 | 统计范围 |
 |---|---|

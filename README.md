@@ -16,7 +16,7 @@ Inspect the interface. Find the source. Evaluate live state. Verify the result.
 
 </div>
 
-MobileUse gives coding agents access to the runtime of the mobile apps they develop. A debug SDK exposes the live component hierarchy and runtime objects; the `muse` CLI and its agent skill provide a consistent interface across Android, iOS and Flutter.
+MobileUse gives coding agents access to the runtime of the mobile apps they develop. A debug SDK exposes the live component hierarchy and runtime objects; the `mobileuse` CLI and its agent skill provide a consistent interface across Android, iOS and Flutter.
 
 Instead of guessing which component is on screen or repeatedly adding logs and rebuilding the app, an agent can inspect the running UI, trace its creation site, execute a language-native query, interact with it, and observe the result.
 
@@ -40,8 +40,8 @@ Requires Node.js 24 or later.
 
 ```bash
 npm install -g @mimichunterz/mobileuse@0.1.1
-muse skill install
-muse --version
+mobileuse skill install
+mobileuse --version
 ```
 
 The npm package contains the CLI, the daemon and the matching agent skill. The daemon starts on demand. No separate MCP server is needed.
@@ -55,8 +55,8 @@ Set up MobileUse in this project.
 
 With Node.js 24+ installed, install the CLI and its matching Skill:
   npm install -g @mimichunterz/mobileuse@0.1.1
-  muse skill install
-  muse --version
+  mobileuse skill install
+  mobileuse --version
 
 Inspect the existing framework and build configuration and follow the
 matching integration guide:
@@ -78,29 +78,29 @@ Release your device lock and report actual results and unverified items.
 Select the device and the connected app, then acquire a device lock.
 
 ```bash
-muse devices
-muse apps -d '<device-id>'
+mobileuse devices
+mobileuse apps -d '<device-id>'
 
-export MUSE_DEVICE='<device-id>'
-export MUSE_APP='<app-target>'
+export MOBILEUSE_DEVICE='<device-id>'
+export MOBILEUSE_APP='<app-target>'
 
 # Replace the placeholders with values returned by the commands above.
-MUSE_LOCK=$(muse lock | jq -er '.data.lockId') && export MUSE_LOCK
+MOBILEUSE_LOCK=$(mobileuse lock | jq -er '.data.lockId') && export MOBILEUSE_LOCK
 # Continue only after the lock is acquired successfully.
 
-muse tree
-muse find 'Login'
+mobileuse tree
+mobileuse find 'Login'
 ```
 
-The examples below use this device, app and lock. Run them in the same shell and finish with `muse unlock`. The lock assignment example uses `jq`.
+The examples below use this device, app and lock. Run them in the same shell and finish with `mobileuse unlock`. The lock assignment example uses `jq`.
 
 The compact tree is designed for reading in an agent's context; complete JSON snapshots are retained as files for detailed inspection. Search also covers hidden, offscreen and collapsed nodes that are present in the collected hierarchy.
 
 ### Trace a control to source
 
 ```bash
-muse find 'Login'
-muse locate @12
+mobileuse find 'Login'
+mobileuse locate @12
 ```
 
 Here and below, use the reference from your actual query after confirming it identifies the intended control.
@@ -111,13 +111,13 @@ Source locations include Compose call sites, Android XML layouts, UIKit creation
 
 ```bash
 # Android
-muse eval --runtime native 'app.packageName'
+mobileuse eval --runtime native 'app.packageName'
 
 # iOS simulator
-muse eval --runtime native 'Bundle.main.bundleIdentifier'
+mobileuse eval --runtime native 'Bundle.main.bundleIdentifier'
 
 # Flutter
-muse eval --runtime flutter '1 + 2'
+mobileuse eval --runtime flutter '1 + 2'
 ```
 
 Use a control reference or an object handle to evaluate against a specific runtime instance. More complex snippets can be supplied with `--file`. The target language is selected through the runtime or the app's capabilities.
@@ -125,13 +125,13 @@ Use a control reference or an object handle to evaluate against a specific runti
 ### Interact and observe changes
 
 ```bash
-muse tree
-muse tap @12
-muse doubletap @12
-muse longpress @12
-muse swipe up
-muse drag @12 @25
-muse key ENTER
+mobileuse tree
+mobileuse tap @12
+mobileuse doubletap @12
+mobileuse longpress @12
+mobileuse swipe up
+mobileuse drag @12 @25
+mobileuse key ENTER
 ```
 
 Each example is a separate operation; choose targets appropriate to the current UI.
@@ -153,8 +153,8 @@ Input delivery and business outcomes are separate: the agent can inspect the dif
 Run TypeScript on the development machine. Collect a snapshot once, search it locally, and return only the required result.
 
 ```bash
-muse run <<'TS'
-const snapshot = await muse.tree()
+mobileuse run <<'TS'
+const snapshot = await mobileuse.tree()
 const buttons = snapshot.find({ text: "Login", exact: true })
 const [button] = buttons
 
@@ -162,7 +162,7 @@ if (buttons.length !== 1 || !button) {
   return { matches: buttons.length }
 }
 
-return await muse.locate(button.ref)
+return await mobileuse.locate(button.ref)
 TS
 ```
 
@@ -171,8 +171,8 @@ Code Mode supports local modules, installed npm packages, control flow, asynchro
 When finished, release the lock acquired for the task:
 
 ```bash
-muse unlock
-unset MUSE_LOCK
+mobileuse unlock
+unset MOBILEUSE_LOCK
 ```
 
 ## 📱 Platform support

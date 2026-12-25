@@ -1,5 +1,5 @@
 import { isProxy } from "node:util/types";
-import { parseDurationMs } from "@mimichunterz/mobileuse-mused/client";
+import { parseDurationMs } from "@mimichunterz/mobileuse-daemon/client";
 import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { prettyOption, queryOptions, targetOptions, timeoutOption } from "./definitions/options.ts";
 import { commands } from "./definitions/runtime.ts";
@@ -323,9 +323,9 @@ export function scriptArgs(
   return commandArgs(
     { path, flags: { values, booleans }, positionals },
     {
-      MUSE_DEVICE: defaults?.device,
-      MUSE_APP: defaults?.app,
-      MUSE_LOCK: defaults?.lock,
+      MOBILEUSE_DEVICE: defaults?.device,
+      MOBILEUSE_APP: defaults?.app,
+      MOBILEUSE_LOCK: defaults?.lock,
     },
   );
 }

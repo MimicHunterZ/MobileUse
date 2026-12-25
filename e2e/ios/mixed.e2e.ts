@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { SdkMethod } from "@mimichunterz/mobileuse-protocol";
 import { test } from "vitest";
-import { createMuse } from "../shared/cli.ts";
+import { createMobileUse } from "../shared/cli.ts";
 import {
   type Item,
   type Json,
@@ -117,17 +117,17 @@ test("mixed host ownership and local IDs", async () => {
   const { bundle } = install(device, "Demo"),
     pid = launch(device, bundle, ["-scenario", "mixed-hosts"]);
   try {
-    const muse = createMuse();
+    const mobileuse = createMobileUse();
     try {
-      await waitApp(muse, device, bundle, pid);
-      const lock = muse("lock", "-d", device).lockId;
+      await waitApp(mobileuse, device, bundle, pid);
+      const lock = mobileuse("lock", "-d", device).lockId;
       try {
-        verify(session(muse, pid, bundle, lock));
+        verify(session(mobileuse, pid, bundle, lock));
       } finally {
-        muse("unlock", "--lock", lock);
+        mobileuse("unlock", "--lock", lock);
       }
     } finally {
-      muse.close();
+      mobileuse.close();
     }
     const listeners = output(
       "lsof",
@@ -189,9 +189,9 @@ test("a missing environment on the main SwiftUI tree still rejects capture", () 
   run(
     "Demo",
     ["-scenario", "mixed"],
-    ({ muse, target }) => {
+    ({ mobileuse, target }) => {
       for (const args of [["tree"], ["find", "--id", "submit"]]) {
-        const error = muse.error(6, ...args, ...target);
+        const error = mobileuse.error(6, ...args, ...target);
         assert.equal(error.code, "UNSUPPORTED");
         assert.match(error.message, /SwiftUI debug environment unavailable/);
       }
@@ -202,12 +202,12 @@ test("unavailable SwiftUI data rejects partial snapshots", () =>
   run(
     "Demo",
     ["-scenario", "mixed-hosts"],
-    ({ muse, target }) => {
+    ({ mobileuse, target }) => {
       for (const args of [
         ["tree", "--format", "json"],
         ["find", "--id", "save"],
       ]) {
-        const error = muse.error(6, ...args, ...target);
+        const error = mobileuse.error(6, ...args, ...target);
         assert(
           error.code === "UNSUPPORTED" &&
             error.message.includes("SwiftUI debug records unavailable"),

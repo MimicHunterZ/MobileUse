@@ -5,7 +5,7 @@ import { expect } from "vitest";
 import { ROOT } from "../shared/cli.ts";
 import { oncePerRun, runEnv, selectedDevice } from "../shared/run.ts";
 import { iosProject, linkage, pm } from "./ios-project.ts";
-export const ios = runEnv.MUSE_E2E_PLATFORM === "ios";
+export const ios = runEnv.MOBILEUSE_E2E_PLATFORM === "ios";
 export const via = ios ? "indigo" : "adb";
 export { linkage, pm };
 
@@ -54,8 +54,8 @@ function checkPods(binary: string) {
 export function build() {
   oncePerRun("flutter-built", () => {
     const binary = binaryPath();
-    const { MUSE_SKIP_FLUTTER_IOS_BUILD } = process.env;
-    if (!(ios && MUSE_SKIP_FLUTTER_IOS_BUILD === "1" && existsSync(binary)))
+    const { MOBILEUSE_SKIP_FLUTTER_IOS_BUILD } = process.env;
+    if (!(ios && MOBILEUSE_SKIP_FLUTTER_IOS_BUILD === "1" && existsSync(binary)))
       execFileSync("bash", [join(ROOT, "demos/flutter", ios ? "build-ios.sh" : "build.sh")], {
         stdio: "inherit",
       });

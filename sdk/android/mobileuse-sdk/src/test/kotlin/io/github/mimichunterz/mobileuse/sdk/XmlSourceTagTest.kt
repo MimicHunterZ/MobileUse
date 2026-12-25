@@ -11,13 +11,13 @@ class XmlSourceTagTest {
     private val apk = "res/layout-land/example.xml"
     private fun encode(value: String) = Base64.getUrlEncoder().withoutPadding().encodeToString(value.encodeToByteArray())
     private fun marker(origin: String, owner: String, path: String, line: String = "17"): String {
-        val payload = "MUSE_XML_2|$origin|$apk|${encode(owner)}|${encode(path)}|$line"
+        val payload = "MOBILEUSE_XML_2|$origin|$apk|${encode(owner)}|${encode(path)}|$line"
         val checksum = CRC32().apply { update(payload.encodeToByteArray()) }.value
         return "$payload|$checksum"
     }
 
     @Test fun changingOnlyTheLineInvalidatesAnActualPluginTag() {
-        val tag = "MUSE_XML_2|aar|res/layout/legacy.xml|ZGV2LmxvY2F0ZTpsZWdhY3k6MS4w|cmVzL2xheW91dC9sZWdhY3kueG1s|2|1378326824"
+        val tag = "MOBILEUSE_XML_2|aar|res/layout/legacy.xml|ZGV2LmxvY2F0ZTpsZWdhY3k6MS4w|cmVzL2xheW91dC9sZWdhY3kueG1s|2|3588086801"
         assertEquals(2, XmlSourceTag.parse(tag)?.line)
         assertNull(XmlSourceTag.parse(tag.replace("|2|", "|2000|")))
     }
@@ -31,7 +31,7 @@ class XmlSourceTagTest {
     }
 
     @Test fun absentAndUntrustedMarkersAreIgnored() {
-        listOf(null, 23, "MUSE_XML_1|project", "MUSE_XML_1|project|$apk|!|!|17", "x".repeat(8193),
+        listOf(null, 23, "MOBILEUSE_XML_1|project", "MOBILEUSE_XML_1|project|$apk|!|!|17", "x".repeat(8193),
             marker("project", ":app", "../res/layout-land/example.xml"),
             marker("project", ":app", "/res/layout-land/example.xml"),
             marker("project", ":app", "res/layout-land/other.xml"),

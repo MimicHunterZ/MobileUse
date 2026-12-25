@@ -84,12 +84,12 @@ test("rejects a replaced SwiftUI branch and preserves the identities of reordere
     const first = one(before.nodes.filter((n) => n.text === "Row 1"));
     checkedDiff(s.query("tap", ref(button)), before.view);
     await sleep(500);
-    assert.equal(s.muse.error(3, "locate", ref(title), ...s.target).code, "NOT_HITTABLE");
+    assert.equal(s.mobileuse.error(3, "locate", ref(title), ...s.target).code, "NOT_HITTABLE");
     assert.equal(
-      s.muse.error(3, "tree", ref(title), "--format", "json", ...s.target).code,
+      s.mobileuse.error(3, "tree", ref(title), "--format", "json", ...s.target).code,
       "NOT_HITTABLE",
     );
-    const failure = s.muse.error(3, "tap", ref(title), ...s.target);
+    const failure = s.mobileuse.error(3, "tap", ref(title), ...s.target);
     assert.equal(failure.code, "NOT_HITTABLE");
     assert.equal(failure.data.delivery, "not_sent");
     const after = s.capture(false);
@@ -136,7 +136,7 @@ test("distinguishes nested expressions, duplicate text and lazy rows", async () 
       assert(!after.nodes.some((n) => n.id === first.id));
       expected = [3, "NOT_HITTABLE"];
     }
-    const rejected = s.muse.error(expected[0], "tap", ref(first), ...s.target);
+    const rejected = s.mobileuse.error(expected[0], "tap", ref(first), ...s.target);
     assert.equal(rejected.code, expected[1]);
     assert.equal(rejected.data.delivery, "not_sent");
     assert.deepEqual(
@@ -208,7 +208,7 @@ test("tracks the owning button through label updates and rejects rebuilt control
       one(frame.nodes.filter((n) => n.text?.startsWith(`${name}:`))).text.slice(name.length + 1);
     const label = (button: Item) => one(walk([button]).filter((n) => n.text === "Same"));
     const reject = (item: Item) => {
-      const error = s.muse.error(3, "tap", ref(item), ...s.target);
+      const error = s.mobileuse.error(3, "tap", ref(item), ...s.target);
       assert.equal(error.code, "NOT_HITTABLE");
       assert.equal(error.data.delivery, "not_sent");
     };
@@ -267,9 +267,9 @@ test("rejects ambiguous records in a static SwiftUI host without sending input",
       const texts = walk([candidate]).flatMap((n) => (n.text ? [n.text] : []));
       titles.add(one([...new Set(texts)]));
       assert.deepEqual(candidate.actions, []);
-      const lookup = s.muse.error(2, "tree", ref(candidate), "--format", "json", ...s.target);
+      const lookup = s.mobileuse.error(2, "tree", ref(candidate), "--format", "json", ...s.target);
       assert.equal(lookup.code, "AMBIGUOUS");
-      const error = s.muse.error(2, "tap", ref(candidate), ...s.target);
+      const error = s.mobileuse.error(2, "tap", ref(candidate), ...s.target);
       assert.equal(error.code, "AMBIGUOUS");
       assert.equal(error.data.delivery, "not_sent");
     }

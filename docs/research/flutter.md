@@ -7,7 +7,7 @@
 | # | 结论 |
 |---|---|
 | F1 | 自研 `FlutterProvider`，拆成两半：Kotlin 半边在 SDK 内，认领 `FlutterView`；Dart 半边是 App 内的 pub 包 `mobileuse_flutter`，负责遍历 Flutter 的树。两半经 MethodChannel 通信。 |
-| F2 | Flutter 子树在 **SDK 内**通过两阶段采集拼进原生树，不在 `mused` 做多源合并。`mused`、协议沿用现有结构。压缩问题见 §6.1。 |
+| F2 | Flutter 子树在 **SDK 内**通过两阶段采集拼进原生树，不在 `mobileuse-daemon` 做多源合并。`mobileuse-daemon`、协议沿用现有结构。压缩问题见 §6.1。 |
 | F3 | 数据源与 Flutter 官方调试工具相同（Element 树 + RenderObject + 语义），但在进程内直接调用，不经 VM Service：直接遍历 Element，Inspector 摘要树作对照，几何与遮挡用坐标变换和命中测试，语义字段与动作读语义节点。 |
 | F4 | Flutter 引擎的无障碍桥（`AccessibilityBridge`）只作兜底，不作主数据源。 |
 | F5 | 在 Debug 构建中验证创建位置与 Widget 类型。正式插件依赖见 §7。 |
@@ -30,9 +30,9 @@ DecorView
 
 | | 两阶段采集（首选） | 多源合并（否决） |
 |---|---|---|
-| 拼接位置 | 手机上的 SDK | 电脑上的 `mused` |
-| 过程 | SDK 同步遍历原生树，在 `FlutterView` 处留空位 → 释放主线程 → 经 MethodChannel 向 Dart 要子树 → 回填空位 → 交出完整树 | SDK 交出带空位的原生树；`mused` 另经 VM Service 向 Dart 要子树并填入 |
-| 代价 | SDK 内部要有异步采集流程 | `mused` 要感知挂载点上下文（裁剪、遮挡、坐标），`NodeHandle` 一分为二；仅 debug 可用，且依赖 VM Service 连接 |
+| 拼接位置 | 手机上的 SDK | 电脑上的 `mobileuse-daemon` |
+| 过程 | SDK 同步遍历原生树，在 `FlutterView` 处留空位 → 释放主线程 → 经 MethodChannel 向 Dart 要子树 → 回填空位 → 交出完整树 | SDK 交出带空位的原生树；`mobileuse-daemon` 另经 VM Service 向 Dart 要子树并填入 |
+| 代价 | SDK 内部要有异步采集流程 | `mobileuse-daemon` 要感知挂载点上下文（裁剪、遮挡、坐标），`NodeHandle` 一分为二；仅 debug 可用，且依赖 VM Service 连接 |
 
 ## 4. 调研依据
 
@@ -73,7 +73,7 @@ Demo：`Scaffold` 中有一个 5 项 `ListView`（每项 `Card > ListTile > Text
 | `visibility.blocked` | **无** | `AlertDialog` 与 `Home` 同级，`Home` 内 5 个“编辑”按钮看起来可点，实际被弹窗遮罩挡住 |
 | `visibility.offscreen` | **无** | 只能看到已构建的 5 项，得不出 `+N below` |
 
-对 `mused` 的影响：[压缩规则](../architecture/tree-compression.md#业务与语义节点)中，节点保留依赖 `actions`，缺失时 `ElevatedButton`（无动作、自身无文字）会被当作纯布局折叠，只剩子节点 `Text "编辑"`，按钮语义丢失。实测中“合并同构兄弟节点（`×N`）”的有损压缩违背“每个节点都有 `@ref`”，不采用。
+对 `mobileuse-daemon` 的影响：[压缩规则](../architecture/tree-compression.md#业务与语义节点)中，节点保留依赖 `actions`，缺失时 `ElevatedButton`（无动作、自身无文字）会被当作纯布局折叠，只剩子节点 `Text "编辑"`，按钮语义丢失。实测中“合并同构兄弟节点（`×N`）”的有损压缩违背“每个节点都有 `@ref`”，不采用。
 
 ### 4.4 flutter_driver 的点击实现：证明几何与遮挡可得
 
@@ -105,9 +105,9 @@ await prober.tap(computedFinder);
 | 方案 | 结论 | 原因 |
 |---|---|---|
 | 直接以 Inspector 摘要树作为 Flutter 子树 | 否决 | 缺 `bounds` / `state` / `actions` / `visibility`，压缩规则失效，遮挡场景会误导 Agent（§4.3） |
-| `mused` 经 VM Service 拉树并做多源合并 | 否决 | 见 §3；仅 debug 可用，且要把挂载点上下文暴露给 `mused` |
+| `mobileuse-daemon` 经 VM Service 拉树并做多源合并 | 否决 | 见 §3；仅 debug 可用，且要把挂载点上下文暴露给 `mobileuse-daemon` |
 | VM Service `evaluate` 读取 Flutter 子树 | 调试备选（§6.3） | 依赖 flutter tool 编译服务、本地源码和表达式所在库的导入环境 |
-| 只做 Dart 版 SDK 直连 `mused` | 否决 | 传输、RPC、`NodeRegistry` 要再写一套；看不到原生部分（`PlatformView`、`pages` 中的 Activity）；混合 App 仍需回到原生入口 |
+| 只做 Dart 版 SDK 直连 `mobileuse-daemon` | 否决 | 传输、RPC、`NodeRegistry` 要再写一套；看不到原生部分（`PlatformView`、`pages` 中的 Activity）；混合 App 仍需回到原生入口 |
 | 原生侧读 Flutter `AccessibilityBridge` | 降级为兜底 | 不需要 Dart 依赖且可同步读取，但默认在系统无障碍关闭时不暴露；语义已被框架合并（违反“不做文本上提”），无 Widget 类型名，被弹窗挡住的下层语义直接消失而非标记 `blocked` |
 | VM Service 补充信息（类型名、源码位置） | 保留为可选增强 | 进程内已能拿到，暂不需要；若后续 release 包需要，再评估 |
 
@@ -132,7 +132,7 @@ await prober.tap(computedFinder);
 1. 调 `getRootWidgetSummaryTree(group)` 得到结构、类型名、文字。
 2. 对每个 `valueId` 调 `toObject` 拿到 `Element`，向下找到首个 `RenderBox`。
 3. 补字段：`bounds`（`getTransformTo(null)` 映射 `paintBounds`）；`blocked`（中心点 `hitTestInView`）；`actions` / `state` / `label`（语义节点）。
-4. 输出 JSON，喂给 `mused` 现有压缩逻辑，检查 YAML。
+4. 输出 JSON，喂给 `mobileuse-daemon` 现有压缩逻辑，检查 YAML。
 
 验收：
 - 5 个“编辑”按钮与 FAB 标记为 `blocked by @<弹窗遮罩或弹窗节点>`，`inferred: false`。
@@ -156,7 +156,7 @@ await prober.tap(computedFinder);
 本地分支 `codex/flutter-connect-probe`（`1c70bda`、`2798496`）。Flutter 3.47.6、Android arm64、单引擎静态示例，宿主自行初始化 Binding 和 Zone。
 
 - 未集成 SDK 的 Debug App 在 `flutter run` 下可通过 VM Service 读取 Flutter 子树。工具退出后 Inspector 仍可读，`evaluate` 缺少编译服务。用匹配源码执行 `flutter attach` 后，同一进程恢复采集。此路径未合并原生树。
-- 临时工程副本添加 Dart 插件和 Android Debug 依赖，`dartPluginClass` 注册后等待宿主初始化 Binding。原工程文件哈希不变，重建安装后 `muse tree`、`find` 可用。忽略节点编号，两条路径的 262 个 Flutter 节点逐项一致。
+- 临时工程副本添加 Dart 插件和 Android Debug 依赖，`dartPluginClass` 注册后等待宿主初始化 Binding。原工程文件哈希不变，重建安装后 `mobileuse tree`、`find` 可用。忽略节点编号，两条路径的 262 个 Flutter 节点逐项一致。
 - 按 [ADR 0004](../adr/0004-build-only-integration.md)，采用单插件接入，临时构建保留为可选方案。单插件验证见 §7。
 
 ### 6.4 已集成 Android SDK，免 Dart 包
@@ -183,7 +183,7 @@ await prober.tap(computedFinder);
 
 ### 8.1 异步挂载点（WebView / Flutter）
 
-- **适用范围**：子树数据不在 Android 主线程 / JVM 内、只能发消息后等待回复的框架——Flutter（UI 树在 Dart isolate，经 MethodChannel 获取）、WebView（DOM 在渲染进程，经 `evaluateJavascript` 获取）。Compose 与 View 同处主线程，仍走同步 `snapshot`，不受影响。拼接发生在 **SDK 内**（不在 `mused` 做多源合并），`mused`、协议、压缩与 YAML 均不感知。
+- **适用范围**：子树数据不在 Android 主线程 / JVM 内、只能发消息后等待回复的框架——Flutter（UI 树在 Dart isolate，经 MethodChannel 获取）、WebView（DOM 在渲染进程，经 `evaluateJavascript` 获取）。Compose 与 View 同处主线程，仍走同步 `snapshot`，不受影响。拼接发生在 **SDK 内**（不在 `mobileuse-daemon` 做多源合并），`mobileuse-daemon`、协议、压缩与 YAML 均不感知。
 - **SPI**：异步 Provider 在同步 SPI 之上追加一个方法，`snapshot()` 只产出挂载点占位：
   ```kotlin
   interface AsyncNodeProvider : NodeProvider {
@@ -202,7 +202,7 @@ await prober.tap(computedFinder);
   5. 全部完成后才合并 `pages` 贡献并读取 `NodeRegistry.maxIssuedId` 写入 `maxLocalId`。
 - **超时与取消（候选）**：任一挂载点超时，整份快照返回 `TIMEOUT`，不返回残缺树；RPC 取消或 `SnapshotContext.isActive() == false` 时放弃所有未完成的 `snapshotAsync`。
 - **已知边界**：原生树与异步子树的采集时刻可能不同。原型需测量时间差，并检查等待期间页面切换的影响。
-- 不改动 `ViewProvider`、`ComposeProvider`、`mused` 与协议。
+- 不改动 `ViewProvider`、`ComposeProvider`、`mobileuse-daemon` 与协议。
 
 ### 8.2 FlutterProvider
 
@@ -249,7 +249,7 @@ await prober.tap(computedFinder);
 
 ### 9.1 采集耗时对照
 
-Android API 37 arm64 模拟器，Debug 构建。原生场景每个版本连续执行 25 次 `muse tree --full --format json`，前 5 次预热。下表为后 20 次的中位数，单位为毫秒。主线程从同步采集开始计至页面收集结束，SDK 从请求处理开始计至结果转为 JSON，CLI 包含进程启动和结果解析。
+Android API 37 arm64 模拟器，Debug 构建。原生场景每个版本连续执行 25 次 `mobileuse tree --full --format json`，前 5 次预热。下表为后 20 次的中位数，单位为毫秒。主线程从同步采集开始计至页面收集结束，SDK 从请求处理开始计至结果转为 JSON，CLI 包含进程启动和结果解析。
 
 | 原生场景 | 主线程改前 → 改后 | SDK 改前 → 改后 | CLI 改前 → 改后 |
 |---|---|---|---|
@@ -259,7 +259,7 @@ Android API 37 arm64 模拟器，Debug 构建。原生场景每个版本连续�
 
 逐个读取 View 的无障碍信息后，表单与图表主线程中位数分别增加 0.649 和 0.723 毫秒，主线程 P95 分别从 0.907、1.359 增至 6.012、8.446 毫秒。三场景 SDK 最大耗时从 36.603 变为 35.182 毫秒。这轮对照在补充 API 36 三态勾选读取前完成。
 
-Flutter 3.47.6 的商品卡片和长列表在首次采集后各执行 10 次压缩 `muse tree`。Dart UI isolate 计时包含 Element 遍历、命中测试和 JSON 编码，CLI 计时包含拉起进程及压缩输出。单位为毫秒。
+Flutter 3.47.6 的商品卡片和长列表在首次采集后各执行 10 次压缩 `mobileuse tree`。Dart UI isolate 计时包含 Element 遍历、命中测试和 JSON 编码，CLI 计时包含拉起进程及压缩输出。单位为毫秒。
 
 | Flutter 场景 | Dart 中位数改前 → 改后 | CLI 中位数改前 → 改后 |
 |---|---|---|
@@ -270,7 +270,7 @@ Flutter 3.47.6 的商品卡片和长列表在首次采集后各执行 10 次压�
 
 ### 9.2 Android View 按需读取无障碍信息
 
-本轮比较 `88b5dbb` 与按需读取版本。使用同一台 API 37 arm64 模拟器和 Debug 应用，每个场景每版连续执行 25 次 `muse tree --full --format json`，前 5 次预热。计时从同步任务确认前台状态后开始，至页面收集结束。调用次数只统计 SDK 对宿主 View 的 `createAccessibilityNodeInfo()` 调用，虚拟子节点仍逐个读取。
+本轮比较 `88b5dbb` 与按需读取版本。使用同一台 API 37 arm64 模拟器和 Debug 应用，每个场景每版连续执行 25 次 `mobileuse tree --full --format json`，前 5 次预热。计时从同步任务确认前台状态后开始，至页面收集结束。调用次数只统计 SDK 对宿主 View 的 `createAccessibilityNodeInfo()` 调用，虚拟子节点仍逐个读取。
 
 | 场景 | 每份快照调用次数 | 主线程中位数（毫秒） | 主线程 P95（毫秒） |
 |---|---|---|---|

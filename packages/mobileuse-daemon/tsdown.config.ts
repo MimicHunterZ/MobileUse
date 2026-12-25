@@ -1,0 +1,21 @@
+import { defineConfig } from "tsdown";
+
+export default defineConfig({
+  entry: {
+    index: "src/index.ts",
+    client: "src/client.ts",
+    "daemon-bin": "src/daemon-bin.ts",
+    "adb-watch": "src/discovery/adb-watch.ts",
+  },
+  format: ["esm"],
+  dts: true,
+  clean: true,
+  onSuccess:
+    process.platform === "darwin"
+      ? [
+          "bash native/build-drag.sh",
+          "xcrun --sdk macosx clang -mmacosx-version-min=15.6 -fobjc-arc -Wall -Wextra -Werror -framework Foundation native/indigo.m -o dist/mobileuse-indigo",
+          "xcrun --sdk iphonesimulator clang -target arm64-apple-ios15.0-simulator -Wall -Wextra -Werror native/orientation.c -o dist/mobileuse-orientation",
+        ].join(" && ")
+      : "bash native/build-drag.sh",
+});
