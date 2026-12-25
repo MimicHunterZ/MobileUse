@@ -237,6 +237,17 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Untrusted"):
             r.npm_exists(self.directory, self.sha)
 
+    def test_npm_processing_can_outlast_the_first_minute(self):
+        with (
+            patch.object(r, "npm_exists", side_effect=[False] * 15 + [True]),
+            patch.object(r, "central_exists", return_value=True),
+            patch.object(r, "tag_exists", return_value=True),
+            patch.object(r, "publish_npm") as publish,
+            patch.object(r.time, "sleep"),
+        ):
+            r.run_channel("npm", self.directory, self.sha, "publish")
+            publish.assert_called_once_with(self.directory, self.sha)
+
     def test_joint_preflight(self):
         from itertools import permutations
         for channel, other, third in permutations(["npm", "tag", "central"]):

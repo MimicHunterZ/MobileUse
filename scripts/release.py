@@ -309,8 +309,10 @@ def run_channel(channel, directory, sha, mode):
                 central_state()
             print(name, "verified" if present else "absent")
     publish(directory, sha)
-    for _ in range(20 if channel == "central" else 6):
-        time.sleep(60 if channel == "central" else 5)
+    # npm can accept a package several minutes before its public metadata appears.
+    attempts, interval = {"central": (20, 60), "npm": (40, 15), "tag": (6, 5)}[channel]
+    for _ in range(attempts):
+        time.sleep(interval)
         try:
             visible = exists(directory, sha)
         except PartialPublication as pending:
