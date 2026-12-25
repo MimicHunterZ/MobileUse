@@ -1,53 +1,39 @@
 name: Release packages
+
 on:
+  push:
+    tags: ["v*"]
+  # Manual runs only build and test the candidate.
   workflow_dispatch:
-    inputs:
-      operation:
-        description: Build a candidate, read public state, or publish one channel
-        type: choice
-        options: [candidate, inspect, verify, publish]
-        default: candidate
-        required: true
-      commit:
-        description: Full main commit SHA
-        required: true
-      channel:
-        description: Choose central with publish to upload Android SDKs and the XML Locate plugin to Maven Central
-        type: choice
-        options: [npm, central, tag]
-      candidate_run:
-        description: Successful candidate run ID (required after candidate)
-      digest:
-        description: Accepted manifest SHA-256 (required after candidate)
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: release-packages
   cancel-in-progress: false
 
-env:
-  COMMIT: ${{ inputs.commit }}
-  DIGEST: ${{ inputs.digest }}
-  CHANNEL: ${{ inputs.channel }}
-  OPERATION: ${{ inputs.operation }}
-  RUN_ID: ${{ inputs.candidate_run }}
-
 jobs:
   candidate:
-    if: inputs.operation == 'candidate'
     runs-on: macos-15
     timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - run: test "$GITHUB_REF" = refs/heads/main && test "$COMMIT" = "$GITHUB_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Validate release commit, versions and notes
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$GITHUB_REF" = "refs/tags/v$(cat VERSION)"
+          fi
+          node scripts/version.ts --check
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -59,76 +45,36 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
-      - shell: bash
+      - name: Test and stage all packages
+        id: build
+        shell: bash
         run: |
+          set -euo pipefail
+          python3 -B scripts/release.py notes
           pnpm install --frozen-lockfile
-          pnpm run version:check
+          pnpm run check
           python3 -B scripts/release_test.py
           python3 -B e2e/distribution/evidence_test.py
-          python3 -B scripts/release.py candidate --commit "$COMMIT"
-          shasum -a 256 artifacts/candidate/manifest.json >> "$GITHUB_STEP_SUMMARY"
+          python3 -B scripts/release.py candidate --commit "$GITHUB_SHA"
+          echo "digest=$(shasum -a 256 artifacts/candidate/manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: candidate
           path: artifacts/candidate/
           if-no-files-found: error
 
-  acceptance:
+  central:
+    if: github.event_name == 'push'
     needs: candidate
-    if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, macOS, ARM64, mobileuse-p5]
-    environment: acceptance
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: pnpm/action-setup@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: candidate
-          path: artifacts/candidate
-      - name: Install Flutter probe dependencies and populate the offline Android host cache
-        run: |
-          pod --version
-          pnpm install --frozen-lockfile
-          node --input-type=module -e 'import {parse} from "yaml"; parse("probe: true")'
-          sdk/android/gradlew -p sdk/android/maven-test --max-workers=3 \
-            -Prepository="$PWD/artifacts/candidate/central" -PsdkVersion="$(cat VERSION)" \
-            :view:checkGraphs :view:assembleDebug :view:assembleRelease
-      - name: Exercise five hosts on dedicated devices
-        shell: bash
-        env:
-          ANDROID_SERIAL: ${{ vars.P5_ANDROID_SERIAL }}
-          IOS_UDID: ${{ vars.P5_IOS_UDID }}
-        run: |
-          set -euo pipefail
-          digest=$(shasum -a 256 artifacts/candidate/manifest.json | cut -d' ' -f1)
-          python3 -B e2e/distribution/accept.py --commit "$COMMIT" --digest "$digest" \
-            --android "${ANDROID_SERIAL:?}" --ios "${IOS_UDID:?}" --url "https://github.com/$GITHUB_REPOSITORY.git" |
-            tee /dev/stderr | tail -1 | awk '{print $NF}' > "$RUNNER_TEMP/p5.sha256"
-          pinned=$(cat "$RUNNER_TEMP/p5.sha256")
-          [[ "$pinned" =~ ^[0-9a-f]{64}$ ]]
-          echo "$pinned  artifacts/distribution/acceptance.json" | shasum -a 256 -c -
-          echo "P5 SHA-256: $pinned" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: acceptance-digest
-          path: ${{ runner.temp }}/p5.sha256
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v4
-        with:
-          name: acceptance
-          path: artifacts/distribution/acceptance.json
-          if-no-files-found: error
-
-  inspect:
-    if: inputs.operation == 'inspect' || inputs.operation == 'verify'
     runs-on: ubuntu-latest
-    steps: &read
+    timeout-minutes: 45
+    environment: central
+    permissions:
+      contents: read
+      actions: read
+    env:
+      DIGEST: ${{ needs.candidate.outputs.digest }}
+    steps:
       - &checkout
         uses: actions/checkout@v4
         with:
@@ -137,84 +83,75 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 24
-      - &download
-        name: Check run provenance and download the original candidate
+      - &candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: candidate
+          path: artifacts/candidate
+      - name: Check public coordinates and prior uploads
+        id: preflight
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/main
-          test "$COMMIT" = "$GITHUB_SHA"
-          [[ "$RUN_ID" =~ ^[0-9]+$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
-            jq -e --arg commit "$COMMIT" '.head_sha == $commit and .head_branch == "main" and
-              .event == "workflow_dispatch" and .path == ".github/workflows/release.yml" and .conclusion == "success"'
-          gh run download "$RUN_ID" --name candidate --dir artifacts/candidate
-          if [[ "$OPERATION" == publish ]]; then
-            gh run download "$RUN_ID" --name acceptance --dir artifacts/distribution
-            gh run download "$RUN_ID" --name acceptance-digest --dir artifacts/p5
-            pinned=$(cat artifacts/p5/p5.sha256)
-            [[ "$pinned" =~ ^[0-9a-f]{64}$ ]]
-            echo "ACCEPTANCE_DIGEST=$pinned" >> "$GITHUB_ENV"
-          fi
-      - run: python3 -B scripts/release.py "$OPERATION" --commit "$COMMIT" --digest "$DIGEST" --acceptance-digest "$ACCEPTANCE_DIGEST" --channel "$CHANNEL"
-
-  central-preflight:
-    if: github.ref == 'refs/heads/main' && inputs.operation == 'publish' && inputs.channel != 'central'
-    runs-on: [self-hosted, mobileuse-central]
-    environment: central
-    steps:
-      - *checkout
-      - *node
-      - *download
-      - name: Check for a pending Central deployment on the shared volume
+          mkdir "$RUNNER_TEMP/central-state"
+          echo "CENTRAL_STATE_DIR=$RUNNER_TEMP/central-state" >> "$GITHUB_ENV"
+          python3 -B scripts/release.py preflight-tagged --channel central --commit "$GITHUB_SHA" --digest "$DIGEST"
+      - name: Record upload intent before contacting Central
+        if: steps.preflight.outputs.marker != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.preflight.outputs.marker }}
+          path: artifacts/candidate/manifest.json
+          if-no-files-found: error
+      - name: Sign, publish and verify Maven Central
+        if: steps.preflight.outputs.marker != ''
         env:
-          CENTRAL_STATE_DIR: ${{ vars.CENTRAL_STATE_DIR }}
-        run: |
-          test -d "${CENTRAL_STATE_DIR:?}"
-          python3 -B scripts/release.py inspect --commit "$COMMIT" --digest "$DIGEST" --channel central
-
-  npm:
-    needs: central-preflight
-    if: inputs.operation == 'publish' && inputs.channel == 'npm'
-    runs-on: ubuntu-latest
-    environment: npm
-    permissions:
-      actions: read
-      contents: read
-      id-token: write
-    steps: *read
-
-  tag:
-    needs: central-preflight
-    if: inputs.operation == 'publish' && inputs.channel == 'tag'
-    runs-on: ubuntu-latest
-    environment: tag
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - *checkout
-      - *node
-      - *download
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -B scripts/release.py publish --commit "$COMMIT" --digest "$DIGEST" --acceptance-digest "$ACCEPTANCE_DIGEST" --channel tag
-
-  central:
-    if: inputs.operation == 'publish' && inputs.channel == 'central'
-    runs-on: [self-hosted, mobileuse-central]
-    environment: central
-    timeout-minutes: 40
-    steps:
-      - *checkout
-      - *node
-      - *download
-      - name: Check Maven Central, sign and upload once, then verify public artifacts
-        env:
-          CENTRAL_STATE_DIR: ${{ vars.CENTRAL_STATE_DIR }}
           CENTRAL_TOKEN: ${{ secrets.CENTRAL_TOKEN }}
           SIGNING_FINGERPRINT: ${{ secrets.SIGNING_FINGERPRINT }}
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-        run: python3 -B scripts/release.py publish --commit "$COMMIT" --digest "$DIGEST" --acceptance-digest "$ACCEPTANCE_DIGEST" --channel central
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: python3 -B scripts/release.py publish-tagged --channel central --commit "$GITHUB_SHA" --digest "$DIGEST"
+
+  npm:
+    needs: [candidate, central]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - *checkout
+      - *node
+      - *candidate
+      - name: Publish via npm Trusted Publishing and verify
+        env:
+          DIGEST: ${{ needs.candidate.outputs.digest }}
+        run: |
+          npm --version
+          python3 -B scripts/release.py publish-tagged --channel npm --commit "$GITHUB_SHA" --digest "$DIGEST"
+
+  release:
+    needs: npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - name: Publish the changelog for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+          python3 -B scripts/release.py notes > "$RUNNER_TEMP/notes.md"
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft | grep -qx false; then
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "MobileUse $GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

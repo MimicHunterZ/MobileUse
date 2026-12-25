@@ -1,24 +1,35 @@
 # 发布 SDK 与 CLI
 
-[Release packages](../.github/workflows/release.yml) 只接受手动触发。默认生成候选包，不上传到公开渠道。首发分别选择 npm、Maven Central 和 Git 标签。SwiftPM、原生 CocoaPods 和 Flutter 共用 `v<VERSION>` Git 标签。GitHub Release 正文另行审批。
+## 准备版本
 
-## 固定候选
+在仓库根目录执行 `pnpm run version:set 0.2.0`（替换为目标版本）。命令更新 `VERSION`、各组件的版本声明、中英文 README 和三端接入示例，重新生成并校验 Agent Skill。Android XML 定位插件和 Gradle Marker 打包时直接读取 `VERSION`。协议版本独立维护。
 
-在 main 上指定已审核的完整提交 SHA，选择 `candidate`。macOS runner 使用 Node 24、pnpm、Xcode、JDK 21 和 Android SDK 构建 CLI 内置工具。候选始终包含 Android 宿主验收用的本地 Maven 仓库，构建和验收无需 Central 凭据。
+手动编辑 `VERSION` 后可用 `pnpm run version:sync` 同步。更新 `CHANGELOG.md`，运行 `pnpm run check`，将版本和文档改动一起提交。
 
-同一运行的 acceptance 作业在带 `mobileuse-p5` 标签的隔离 Apple Silicon runner 上执行 P5 验收。仅允许可信 main 工作流使用该 runner，将 acceptance 环境限制到 main。预装 Python 3.11+、Node 24、Flutter、Xcode、CocoaPods、JDK 和 Android SDK，在环境变量配置中指定已启动的专用测试设备 `P5_ANDROID_SERIAL`、`P5_IOS_UDID`。该作业独立安装 pnpm 依赖，检查 Flutter 探针所需的 yaml 模块，并用 Android 验收工程预热 Gradle 缓存，再执行离线宿主构建。未配置 runner 时可在本机完成整套流程。
+## GitHub Actions 自动发布
 
-Android 原生宿主只从候选 Maven 仓库解析 SDK、插件实现和 Marker，检查 Debug XML 标记及 Release 隔离。iOS 原生宿主分别用 SwiftPM 和 CocoaPods 锁定同一提交，再加上 Flutter 两端，共五个宿主。旧版四宿主记录不能用于新候选。
+将审核过的发布提交推送到 `main`，确认检查通过后，在该提交创建并推送版本标签。以下命令会正式发布。
 
-保存成功运行的 ID、提交、VERSION 和摘要中的两项 SHA-256（manifest.json 和 acceptance.json）。工作流单独保存验收程序输出的摘要。发布只从该运行下载 candidate、acceptance 和 acceptance-digest 三份 artifact，按 [P5 校验器](../e2e/distribution/evidence.py) 核对提交、版本、清单、CLI tarball 和五个宿主的构建摘要、依赖锁摘要及检查结果。缺失或失败时停止。
+```sh
+tag="v$(cat VERSION)"
+git tag "$tag"
+git push origin "refs/tags/$tag"
+```
 
-后续 Actions 操作填写同一 `commit`、`candidate_run`、`digest`，每次选一个 `channel`。工作流要求该 SHA 仍是 dispatch 时的 main。若 main 已前进，在干净的原提交工作区使用留存的候选和摘要，避免重建。
+[Release packages](../.github/workflows/release.yml) 使用 GitHub 托管 runner。手动运行只构建候选，不发布。推送 `v*` 标签时按以下顺序执行。
 
-| operation | 行为 |
-| --- | --- |
-| inspect | 只读预检。不存在时报告 absent，冲突或查询异常时失败 |
-| publish | 验收后才执行。内容一致时跳过，不存在时发布并轮询公开渠道 |
-| verify | 只读复验，渠道缺失或不一致均失败 |
+1. macOS 核对提交属于 `main`、标签等于 `v<VERSION>`，检查版本、CHANGELOG 和工作区，运行发布测试。生成并离线安装验证 npm 包，暂存 Maven 产物。上传 `candidate`，把清单摘要传给发布作业。
+2. `central` 环境核对清单、远端标签和两个注册表，记录上传意图后签名并上传。等待 31 个文件全部可见并逐字节验证。
+3. `npm` 环境复核同一候选和 Central 产物，通过 OIDC 发布并复验 tarball 和 dist-tag。
+4. 在现有标签上用 CHANGELOG 对应章节创建 GitHub Release。beta、rc 标为预发布。SwiftPM、CocoaPods 和 Flutter 共用该 Git 标签。
+
+两个环境均应限制到受信任的版本标签，控制标签创建权限。仅 `central` 需要签名和 Portal 凭据。为 npm 配置下文的 Trusted Publishing。发布前检查 CHANGELOG 正文和安装命令，已公开的标签和包不能通过重跑覆盖。
+
+失败时在原运行选择 **Re-run failed jobs**，保留原候选。内容一致的公开产物会跳过。Central 上传前保存 `central-upload-v<VERSION>` artifact，若已有记录但尚未公开，先查 Portal 和日志中的 deployment ID。仅在确认失败且无在途请求后，才可归档并移除对应上传记录，再重试。artifact 有保留期，过期后不能据其缺失推断从未上传。不要并发执行本机发布。
+
+## 独立设备验收
+
+五宿主验收可在配有 Android 设备和 iOS 模拟器的 Mac 上独立执行。准备 Python 3.11+、Node 24、pnpm、Flutter、Xcode、CocoaPods、JDK 和 Android SDK。Android 原生宿主从候选 Maven 仓库解析 SDK、插件实现和 Marker，检查 Debug XML 标记及 Release 隔离。iOS 原生宿主分别用 SwiftPM 和 CocoaPods 锁定同一提交，再加上 Flutter 两端。自动发布不依赖自建 runner，本机手动发布仍需完整的[验收记录](../e2e/distribution/evidence.py)。
 
 ## 本机演练与重试
 
@@ -49,7 +60,7 @@ python3 -B scripts/release.py inspect --commit "$SHA" --digest "$DIGEST" --chann
 python3 -B scripts/release.py inspect --commit "$SHA" --digest "$DIGEST" --channel central
 ```
 
-发布时先在临时私有目录复制候选和验收记录，再核验两项摘要，预检、上传和公开复验只使用该副本。每次写入前检查 npm、标签和 Central 三方。目标已一致时跳过，任一冲突、服务异常或发现 Central 在途记录时不写入。本机须提前导出下文的 `CENTRAL_STATE_DIR`。Actions 的 npm 和 tag 作业先由 `mobileuse-central` runner 只读检查共享状态。不要并发发布。网络中断后先复验，尚在同步时等待，确认没有在途请求后再重试原候选。禁止强推、移动标签或用另一份构建替换同版。记录每个渠道的结果和未发布项。
+发布时先在临时私有目录复制候选和验收记录，再核验两项摘要，预检、上传和公开复验只使用该副本。每次写入前检查 npm、标签和 Central 三方。目标已一致时跳过，任一冲突、服务异常或发现 Central 在途记录时不写入。本机须提前导出下文的 `CENTRAL_STATE_DIR`。不要并发发布。网络中断后先复验，尚在同步时等待，确认没有在途请求后再重试原候选。禁止强推、移动标签或用另一份构建替换同版。记录每个渠道的结果和未发布项。
 
 验收通过后，以下命令会正式发布所选渠道。将 CHANNEL 设为 npm 或 tag，Central 另见下文。
 
@@ -61,13 +72,11 @@ python3 -B scripts/release.py verify --commit "$SHA" --digest "$DIGEST" --channe
 
 - **npm** 首次可使用本机 npm 登录与交互式二次验证，确认有包的发布权限。Actions 使用 [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)，为包配置 MimicHunterZ/MobileUse、`release.yml`、环境 `npm` 和直接发布权限，要求 npm ≥ 11.5.1。无需 NPM_TOKEN。正式版使用 latest，预发布使用 beta 或 rc。强制默认与作用域注册表均为官方 npm，复验包名、版本、dist-tag、SHA-512 integrity 及官方 dist.tarball 下载内容。
 - **tag** 本机使用有写入权限的 gh 登录，Actions 使用 `contents: write`。只创建新引用，复验远端标签解析到的提交。发布后用真实 Git URL 重跑两个宿主的依赖解析。
-- **central** 仅在显式选择 `publish` 和 `central` 时签名上传。候选构建、P5 验收和其他渠道均无需 Portal 凭据。
+- **central** 通过版本标签自动签名上传，本机发布时显式选择 `publish` 和 `central`。候选构建、P5 验收和其他渠道均无需 Portal 凭据。
 
-建议将各发布环境限制到 main，并按需配置审批。任何渠道的操作均不会创建 GitHub Release。
+## Maven Central 凭据与本机发布
 
-## Maven Central 首发
-
-确认 [Central Portal](https://central.sonatype.org/publish/publish-portal-api/) 已验证命名空间、用户令牌有效、签名公钥可检索。本机需要 GnuPG、发布私钥及完整的 `SIGNING_FINGERPRINT`。所有发布入口将 `CENTRAL_STATE_DIR` 指向同一已挂载、可写、位于仓库外的持久化目录，保留历史记录。Actions 的 central 环境通过变量提供此路径，使用带 `mobileuse-central` 标签的受控 runner。仅 Actions 需要将可非交互签名的 ASCII 私钥作为 SIGNING_KEY 导入临时密钥环，并配置 SIGNING_FINGERPRINT 和 CENTRAL_TOKEN 两项 secret。
+确认 [Central Portal](https://central.sonatype.org/publish/publish-portal-api/) 已验证命名空间、用户令牌有效、签名公钥可检索。本机需要 GnuPG、发布私钥及完整的 `SIGNING_FINGERPRINT`。本机发布时将 `CENTRAL_STATE_DIR` 指向仓库外的持久化目录，保留历史记录。Actions 使用 `central` 环境的 `CENTRAL_TOKEN`、`SIGNING_FINGERPRINT`、`SIGNING_KEY`（ASCII 私钥）和 `SIGNING_PASSWORD`（私钥口令），只在临时密钥环中签名。两种入口的上传记录互相独立，切换前必须检查 Portal。
 
 macOS 本机可直接使用受口令保护的私钥。以下示例中，`KEYCHAIN_ACCOUNT`、`GPG_SERVICE` 和 `PORTAL_SERVICE` 指向已有钥匙串条目。Portal 条目存放 Bearer 后的编码值，不含前缀。使用同一个 GPG agent，先通过 stdin 预热签名缓存，再立即打包。口令不写入命令参数或环境变量。先按上文完成验收并核对 SHA、DIGEST 和预检结果。**以下命令会正式发布**。
 
@@ -91,6 +100,6 @@ macOS 本机可直接使用受口令保护的私钥。以下示例中，`KEYCHAI
 
 使用 `python3 -B scripts/release.py verify --commit "$SHA" --digest "$DIGEST" --channel central` 独立复验，无需凭据。脚本从 repo.maven.apache.org 下载全部 31 个文件并逐字节核对。文件部分可见时，上传后的轮询会继续等待，独立检查会报错。只有全部一致才记录为发布成功。
 
-## 正文草稿
+## 发布说明
 
-`python3 -B scripts/release.py notes` 只从 CHANGELOG.md 提取当前 VERSION 对应的唯一非空二级标题正文，支持 `## [0.1.0] - 日期` 或 `## v0.1.0`，输出到标准输出。按实际渠道状态核对全文，交负责人明确确认。正文有实质变更须重新确认。
+`python3 -B scripts/release.py notes` 只从 CHANGELOG.md 提取当前 VERSION 对应的唯一非空二级标题正文，支持 `## [0.1.0] - 日期` 或 `## v0.1.0`，输出到标准输出。推送标签前核对输出内容。

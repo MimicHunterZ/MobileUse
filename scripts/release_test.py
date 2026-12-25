@@ -154,6 +154,48 @@ class ReleaseTest(unittest.TestCase):
                 publish.assert_called_once()
                 self.assertFalse(publish.call_args.args[0].exists())
 
+    def test_tagged_release_gates(self):
+        output = self.root / "output"
+        env = dict(GITHUB_REPOSITORY=r.GITHUB, GITHUB_EVENT_NAME="push",
+                   GITHUB_REF=f"refs/tags/v{r.VERSION}", GITHUB_SHA=self.sha, GITHUB_OUTPUT=str(output))
+        args = ["release.py", "preflight-tagged", "--channel", "central",
+                "--commit", self.sha, "--digest", self.digest]
+        with (
+            patch.dict(os.environ, env), patch.object(r.sys, "argv", args),
+            patch.object(r, "check_commit"),
+            patch.object(r, "verify", return_value={"sha256": {"central/sdk": "digest"}}),
+            patch.object(r, "tag_exists", return_value=True) as tag,
+            patch.object(r, "central_exists", return_value=False) as central,
+            patch.object(r, "npm_exists", return_value=False),
+            patch.object(r.subprocess, "check_output", return_value="1") as records,
+            patch.object(r, "run_channel") as publish,
+        ):
+            for name in env.keys() - {"GITHUB_OUTPUT"}:
+                with patch.dict(os.environ, {name: "wrong"}), self.assertRaisesRegex(ValueError, "workflow"):
+                    r.main()
+            tag.return_value = False
+            with self.assertRaisesRegex(ValueError, "tag missing"):
+                r.main()
+            tag.return_value = True
+            with self.assertRaisesRegex(ValueError, "Previous upload"):
+                r.main()
+            self.assertFalse(output.exists())
+            records.return_value = "0"
+            r.main()
+            self.assertEqual(output.read_text(), f"marker=central-upload-v{r.VERSION}\n")
+            args[1] = "publish-tagged"
+            args[3] = "npm"
+            with self.assertRaisesRegex(ValueError, "Central must be public"):
+                r.main()
+            publish.assert_not_called()
+            args[3] = "central"
+            r.main()
+            publish.assert_called_once_with("central", r.CANDIDATE, self.sha, "publish")
+            central.return_value = True
+            args[3] = "npm"
+            r.main()
+            publish.assert_called_with("npm", r.CANDIDATE, self.sha, "publish")
+
     def test_versions(self):
         for version, tag in [("1.0.0", "latest"), ("0.1.0-beta.2", "beta"), ("0.1.0-rc.0", "rc")]:
             self.assertEqual(r.dist_tag(version), tag)

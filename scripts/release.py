@@ -248,12 +248,17 @@ def publish_central(directory, sha):
         env = dict(os.environ)
         env.pop("CENTRAL_TOKEN", None)
         private_key = env.pop("SIGNING_KEY", "")
+        password = env.pop("SIGNING_PASSWORD", "")
         if env.get("GITHUB_ACTIONS"):
             require(private_key, "Missing signing key")
             env["GNUPGHOME"] = tmp
             subprocess.run(["gpg", "--batch", "--quiet", "--import"], input=private_key,
                            text=True, env=env, check=True)
         try:
+            if env.get("GITHUB_ACTIONS") and password:
+                subprocess.run(["gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase-fd", "0",
+                                "--local-user", key, "--output", "-", "--detach-sign", directory / "manifest.json"],
+                               input=password.encode(), stdout=subprocess.DEVNULL, env=env, check=True)
             subprocess.run([sys.executable, "-B", bundle.__file__, directory / "central", target,
                             "--key", key], check=True, env=env)
         finally:
@@ -297,7 +302,7 @@ def run_channel(channel, directory, sha, mode):
     for name, (probe, _) in channels.items():
         if name != channel:
             present = probe(directory, sha)
-            # Hosted npm/tag jobs depend on the shared-volume preflight job.
+            # Local publishing checks the persistent upload record.
             if name == "central" and not present and (
                 os.environ.get("CENTRAL_STATE_DIR") or not os.environ.get("GITHUB_ACTIONS")
             ):
@@ -317,9 +322,36 @@ def run_channel(channel, directory, sha, mode):
     raise RuntimeError("Publication pending. Check the channel before retrying")
 
 
+def tagged_release(channel, sha, digest, *, preflight=False):
+    """GitHub-hosted tag releases consume the artifact from the build job of this run."""
+    require(os.environ.get("GITHUB_REPOSITORY") == GITHUB
+            and os.environ.get("GITHUB_EVENT_NAME") == "push"
+            and os.environ.get("GITHUB_REF") == f"refs/tags/v{VERSION}"
+            and os.environ.get("GITHUB_SHA") == sha, "Expected the release tag workflow")
+    require(channel in ("central", "npm"), "Expected central or npm")
+    manifest = verify(CANDIDATE, sha, digest)
+    require(any(name.startswith("central/") for name in manifest["sha256"]), "Missing Maven packages")
+    require(tag_exists(CANDIDATE, sha), "Release tag missing")
+    if preflight:
+        npm_exists(CANDIDATE, sha)
+        if not central_exists(CANDIDATE, sha):
+            name = f"central-upload-v{VERSION}"
+            count = subprocess.check_output(
+                ["gh", "api", f"repos/{GITHUB}/actions/artifacts?name={name}", "--jq", ".total_count"],
+                text=True).strip()
+            require(count == "0", "Previous upload recorded. Check Central Portal before retrying")
+            with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                print(f"marker={name}", file=output)
+        return
+    if channel == "npm":
+        require(central_exists(CANDIDATE, sha), "Maven Central must be public before npm")
+    run_channel(channel, CANDIDATE, sha, "publish")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["candidate", "inspect", "verify", "publish", "notes"])
+    parser.add_argument("mode", choices=["candidate", "inspect", "verify", "publish", "notes",
+                                        "preflight-tagged", "publish-tagged"])
     parser.add_argument("--commit", default="")
     parser.add_argument("--digest")
     parser.add_argument("--acceptance-digest")
@@ -335,6 +367,9 @@ def main():
         print("Manifest SHA-256:", build(args.commit))
         return
     require(args.channel, "Specify one channel")
+    if args.mode in ("preflight-tagged", "publish-tagged"):
+        tagged_release(args.channel, args.commit, args.digest, preflight=args.mode == "preflight-tagged")
+        return
     if args.mode == "publish":
         require(args.acceptance_digest, "Specify --acceptance-digest from P5")
         publish_snapshot(args)
