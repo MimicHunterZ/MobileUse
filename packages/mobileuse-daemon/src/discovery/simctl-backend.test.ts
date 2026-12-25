@@ -208,6 +208,7 @@ it("preserves simulator discovery when adb is not installed", async ({ onTestFin
   const { signal } = new AbortController();
   const registry = new Registry();
   const simulators = new SimctlBackend();
+  vi.spyOn(simulators, "listDevices").mockResolvedValue(parseSimulators(JSON.stringify(listing)));
   const link = new AppLink(
     new AdbBackend(join(tmpdir(), randomUUID()), join(tmpdir(), randomUUID())),
     registry,
@@ -218,12 +219,11 @@ it("preserves simulator discovery when adb is not installed", async ({ onTestFin
   );
   onTestFinished(() => link.stop());
   await link.start();
-  const devices = await simulators.listDevices(signal);
   await Promise.all([
     link.refreshDevices(undefined, signal),
     link.refreshDevices(undefined, signal),
   ]);
-  expect(registry.listDevices()).toEqual(devices);
+  expect(registry.listDevices()).toMatchObject([{ id: "A", platform: "ios", state: "online" }]);
 });
 
 it("recognizes the running bundle and PID in simulator launch services", () => {
