@@ -1,5 +1,7 @@
 # 设备验收
 
+验证发布包在五种宿主中的安装、运行和 Release 隔离，见[发布包验收](distribution/README.md)。日常示例回归按下文执行。
+
 在仓库根目录使用 Node 24 和仓库指定的 pnpm，先执行 `pnpm install --frozen-lockfile`。用 `adb devices` 或 `xcrun simctl list devices booted` 查看设备。目标平台只有一台在线设备时可省略 `--device`。
 
 | 目标 | 环境 | 日常回归 |

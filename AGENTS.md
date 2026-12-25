@@ -10,6 +10,7 @@
 
 ## 按任务查阅
 
+- 准备版本、发布 SDK 或 CLI、排查发布失败时，先阅读[发布指南](docs/release.md)。
 - 维护术语、架构、契约、调研或 ADR 时使用 [mobileuse-docs](.agents/skills/mobileuse-docs/SKILL.md)。现行系统边界以[系统架构](docs/architecture.md)为准。
 - 审查重复编号前先读[会话引用唯一性验证](docs/research/live-target-resolution.md#会话引用唯一性验证)。未满足复查条件时沿用结论，不重复提报或重跑。
 - 协议变更先改 [schema](protocol/schema/)，再运行 `pnpm run codegen`。工作区检查用 `pnpm run check`。各端构建与测试按 [CI](.github/workflows/ci.yml) 选择，设备场景见[验收入口](e2e/README.md)。
