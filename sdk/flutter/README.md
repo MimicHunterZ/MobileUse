@@ -48,4 +48,6 @@ Git 依赖应保留原 URL、固定 ref 和子目录 path。覆盖会影响整�
 
 在已有设备或模拟器运行 Debug 应用，确认能读取真实 Flutter 控件和原生混排结构；开启 Widget 创建追踪时核对源码位置。独立 Dart 求值需要开发机安装与 App 匹配的 Flutter SDK，不需要为求值增加宿主依赖。
 
+[日志查询](../../.agents/skills/mobileuse/references/logs.md)复用原生宿主。持锁执行 `mobileuse logs --mark --app <appId>`，再用宿主写入平台日志的消息验证。仅由 Dart VM Service 发出的事件不在采集范围内。
+
 切换 Debug → Release → Debug 时，不使用 `--no-pub` 复用旧注册文件。Android Release 的依赖图、DEX、Manifest 和 Dart AOT 中不应包含调试实现；iOS Release 与真机允许保留无功能注册空壳，但不得运行调试服务。再次运行 Debug 应用，确认 MobileUse 可正常发现和采集。

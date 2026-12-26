@@ -3,6 +3,7 @@
         <activity android:name="androidx.fragment.app.FragmentActivity" android:exported="true" />
         <activity android:name=".debug.ComposeTapActivity" android:exported="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:windowSoftInputMode="adjustNothing|stateAlwaysHidden" />
         <activity android:name=".debug.TapAreaActivity" android:exported="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:windowSoftInputMode="adjustNothing|stateAlwaysHidden" />
+        <activity android:name=".debug.SecondaryTapActivity" android:process=":logs" android:exported="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:windowSoftInputMode="adjustNothing|stateAlwaysHidden" />
         <activity android:name=".debug.ReferenceTapActivity" android:exported="true" />
         <activity android:name=".debug.ComposeActivity" android:exported="true" />
         <activity android:name=".debug.CaseCatalogActivity" android:exported="true">

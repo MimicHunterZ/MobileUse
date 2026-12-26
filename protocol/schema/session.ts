@@ -84,6 +84,17 @@ export const SessionRejectParamsSchema = Type.Object(
 );
 export type SessionRejectParams = Static<typeof SessionRejectParamsSchema>;
 
+export const LOGS_PROBE_TAG = "MobileUseProbe";
+export const LOGS_PROBE_SUBSYSTEM = "io.github.mimichunterz.mobileuse";
+export const LOGS_PROBE_ID_PATTERN =
+  "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
+
+export const LogsProbeParamsSchema = Type.Object(
+  { id: Type.String({ pattern: LOGS_PROBE_ID_PATTERN }) },
+  { $id: "LogsProbeParams", additionalProperties: false },
+);
+export type LogsProbeParams = Static<typeof LogsProbeParamsSchema>;
+
 export const PingParamsSchema = Type.Object(
   {
     ts: Type.Integer({ format: "int64" }),

@@ -21,6 +21,7 @@ test.each(["swipe", "drag"])(
       "deviceId",
       "end",
       ...(action === "drag" ? ["endTarget"] : []),
+      "logs",
       "point",
       "target",
       "ui",

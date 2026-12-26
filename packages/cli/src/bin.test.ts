@@ -15,41 +15,14 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveMobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
-import {
-  DaemonMethod,
-  type JsonValue,
-  MAX_FRAME_BYTES,
-  PROTOCOL_VERSION,
-  type RpcRequest,
-} from "@mimichunterz/mobileuse-protocol";
-import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { DaemonMethod, type JsonValue, MAX_FRAME_BYTES } from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { commandArgs, parseArgv } from "./argv.ts";
 import type { ScriptRequest } from "./code-mode/runner.ts";
 import { CommandSession } from "./execute.ts";
 import { runCli } from "./index.ts";
-
-const hello = { protocol: PROTOCOL_VERSION, daemonVersion: "0.1.0" };
-type Reply = (rpc: RpcConnection, request: RpcRequest) => JsonValue | Promise<JsonValue>;
-
-async function listen(reply: Reply) {
-  const paths = {
-    ...resolveMobileUsePaths(tmpdir()),
-    socketPath: join(tmpdir(), `mobileuse-${randomUUID().slice(0, 12)}.sock`),
-  };
-  const requests: RpcRequest[] = [];
-  const server = createServer((socket) => {
-    const rpc = new RpcConnection(socket);
-    rpc.onRequest((request) => {
-      requests.push(request);
-      return reply(rpc, request);
-    });
-  });
-  server.listen(paths.socketPath);
-  await once(server, "listening");
-  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
-  return { paths, requests };
-}
+import { hello, listen, type Reply } from "./rpc-fixture.ts";
 
 it("writes the entire JSON response to a pipe and preserves the exit code", () => {
   const option = `--${"x".repeat(96 * 1024)}`;
@@ -576,6 +549,22 @@ it.each<[string[], JsonValue]>([
 
 const unknown = { delivery: "unknown", release: "unknown" };
 const notSent = { delivery: "not_sent" };
+
+it.each(["skill install", "logs export"])(
+  "rejects CLI-only %s in script progress",
+  async (command) => {
+    const record = { command, status: "pending" };
+    const message = { type: "mobileuse.run", payload: { index: 0, record } };
+    const result = await runCli(["run", `process.send(${JSON.stringify(message)}); return 1`], {
+      env: {},
+    });
+    expect(JSON.parse(result.stdout).error).toMatchObject({
+      code: "INTERNAL",
+      message: "Invalid script IPC message",
+      data: { commands: [] },
+    });
+  },
+);
 
 it("rejects new script commands while flushing logs after the result", async () => {
   const { paths, requests } = await listen(() => hello);

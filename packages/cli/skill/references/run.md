@@ -96,9 +96,31 @@ TS
 
 输入失败时检查异常的 `data.delivery` 和 `data.release`。双击中断时再检查 `data.completedTaps`。值为 1 时先核对单击效果，字段缺失时次数未知。保留回执，避免自动补点或重放。
 
+## 应用与系统日志
+
+`mobileuse.logs()` 返回[日志查询](logs.md)的一页结果。选项使用 `mark`、`after`、`since`、`scope`、`level`、`tag`、`text`、`wait` 和 `clear`，筛选与互斥规则同 CLI。通过 `after` 续读时沿用游标的目标，传入 `app` 可切换应用。`after`、`scope: "system"`、`scope: "all"` 和 `clear: true` 都会忽略 `run --app` 和 `MOBILEUSE_APP` 的默认应用。持续跟随和导出文件使用 CLI。
+
+选定 Android Demo 的按键示例并确认输入框有焦点后，以下脚本先确认日志可读，再删除末字符、提交，并从提交前的位置等待业务回调。
+
+```sh
+mobileuse run --app io.github.mimichunterz.mobileuse.demo <<'TS'
+const ready = await mobileuse.logs({ mark: true })
+if (ready.state !== "active") return ready
+await mobileuse.input.key("DELETE")
+const receipt = await mobileuse.input.key("ENTER")
+if (!receipt.logs?.cursor) return { receipt }
+const page = await mobileuse.logs({
+  after: receipt.logs.cursor, tag: "TapCase", text: "call submit:", wait: "3s"
+})
+return { receipt, page }
+TS
+```
+
+从初值 `Draft` 开始，核对界面的 `Calls submit:Draf` 和 `page.entries` 中的 `call submit:Draf`。
+
 ## 设备与锁
 
-调用 `mobileuse.devices()` 查看设备，`mobileuse.apps({ device })` 扫描指定设备的应用，`mobileuse.locks()` 查看有效锁。各函数直接返回对应命令的 `data`。适用的目标逐项按函数参数、`mobileuse run` 的 `--device`、`--app`、`--lock` 选项和同名 `MOBILEUSE_*` 环境变量的顺序选择。申请锁只按设备选择，解锁时指定的设备须与锁一致。
+调用 `mobileuse.devices()` 查看设备，`mobileuse.apps({ device })` 扫描指定设备的应用，`mobileuse.locks()` 查看有效锁。各函数直接返回对应命令的 `data`。适用的目标逐项按函数参数、`mobileuse run` 的 `--device`、`--app`、`--lock` 选项和同名 `MOBILEUSE_*` 环境变量的顺序选择。申请锁只按设备选择，解锁时指定的设备须与锁一致。用 `mobileuse.lock({ logBuffer: "16MiB", systemLogBuffer: "4MiB" })` 设置日志容量，省略时沿用[锁的环境变量与默认值](lock.md)。
 
 ```sh
 mobileuse run 'return await mobileuse.devices()'

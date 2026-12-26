@@ -8,6 +8,9 @@ public enum ProtocolConstants {
     public static let iosSimulatorPortStart: Int = 27100
     public static let iosSimulatorPortEnd: Int = 27119
     public static let iosEvalWorkerThreadName: String = "io.github.mimichunterz.mobileuse.eval-worker"
+    public static let logsProbeTag: String = "MobileUseProbe"
+    public static let logsProbeSubsystem: String = "io.github.mimichunterz.mobileuse"
+    public static let logsProbeIdPattern: String = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 }
 
 public enum ProtocolMethods {
@@ -16,6 +19,7 @@ public enum ProtocolMethods {
     public static let sessionForeground = "session.foreground"
     public static let sessionKeyboard = "session.keyboard"
     public static let sessionReject = "session.reject"
+    public static let logsProbe = "logs.probe"
     public static let ping = "ping"
     public static let pong = "pong"
     public static let runtimeEval = "runtime.eval"
@@ -287,6 +291,16 @@ public struct DeviceInfo: Equatable, Sendable {
         self.osVersion = osVersion
         self.model = model
         self.simulatorUdid = simulatorUdid
+    }
+}
+
+public struct LogsProbeParams: Equatable, Sendable {
+    public let id: String
+
+    public init(
+        id: String
+    ) {
+        self.id = id
     }
 }
 

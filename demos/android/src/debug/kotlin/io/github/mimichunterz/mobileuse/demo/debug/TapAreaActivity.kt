@@ -18,8 +18,9 @@ import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import io.github.mimichunterz.mobileuse.demo.AccessibleChartView
+import io.github.mimichunterz.mobileuse.sdk.MobileUseSdk
 
-class TapAreaActivity : Activity() {
+open class TapAreaActivity : Activity() {
     private lateinit var content: FrameLayout
     private val calls by lazy { TextView(this).apply { text = "Calls" } }
 
@@ -240,5 +241,12 @@ class TapAreaActivity : Activity() {
 
     private companion object {
         const val TAG = "TapCase"
+    }
+}
+
+class SecondaryTapActivity : TapAreaActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        MobileUseSdk.init(application)
+        super.onCreate(savedInstanceState)
     }
 }

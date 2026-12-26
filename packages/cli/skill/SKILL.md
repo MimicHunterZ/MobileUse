@@ -1,7 +1,7 @@
 ---
 
 name: mobileuse
-description: 使用 mobileuse 调试已接入 MobileUse 的 Android、iOS 模拟器和 Flutter 应用。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、执行应用内代码并核对操作结果。
+description: 使用 mobileuse 调试已接入 MobileUse 的 Android、iOS 模拟器和 Flutter 应用。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、执行应用内代码、查询应用与系统日志并核对操作结果。
 metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}" }
 ---
 
@@ -17,11 +17,11 @@ metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}"
 
 ## 设备锁
 
-`tree`、`find`、`locate`、`eval` 和全部输入命令都需要设备锁。同一把锁可跨调用、跨应用复用，持锁命令从锁确定设备。指定的设备与锁冲突时返回 `INVALID_ARGS`。
+`tree`、`find`、`locate`、`eval`、`logs`、`logs export` 和全部输入命令都需要设备锁。同一把锁可跨调用、跨应用复用，持锁命令从锁确定设备。指定的设备与锁冲突时返回 `INVALID_ARGS`。
 
 已有任务锁时沿用原锁和释放约定。需要新锁时执行 `mobileuse lock`，成功后将 `data.lockId` 设为 `MOBILEUSE_LOCK`。持锁操作入队时续期，锁自然到期后已开始的操作继续执行，尚未开始或后续操作需重新申请锁。
 
-任务结束后用 `mobileuse unlock` 释放本次申请的锁。归属不明时先用 `mobileuse locks` 核对，避免用 `unlock --force` 中断其他持有者的操作。
+任务结束前按需[导出日志](references/logs-export.md)，再用 `mobileuse unlock` 释放本次申请的锁。归属不明时先用 `mobileuse locks` 核对，避免用 `unlock --force` 中断其他持有者的操作。
 
 ## 版本与连接
 
@@ -45,7 +45,7 @@ CLI、`mobileuse-daemon` 和目标应用的 SDK 必须使用相同的协议版�
 
 显式选项优先于环境变量。重复选项（包括长短别名并用）、不适用的选项和多余的位置参数会触发 `INVALID_ARGS`。值与选项名冲突时可写成 `--id=--help`。
 
-`tree` 和输入命令成功时默认输出紧凑文本，可用 `--format json` 获取 JSON 信封。`tree --format yaml` 输出裸 YAML。其他命令成功时返回 JSON。退出码 5 和 9 为预留映射。
+`tree` 和输入命令成功时默认输出紧凑文本，可用 `--format json` 获取 JSON 信封。`tree --format yaml` 输出裸 YAML。`logs --follow` 按页输出 JSON 信封。其他命令成功时返回 JSON。退出码 5 和 9 为预留映射。
 
 ## iOS 模拟器输入条件
 
@@ -65,9 +65,15 @@ CLI、`mobileuse-daemon` 和目标应用的 SDK 必须使用相同的协议版�
 
 发送未知时，`error.data.release=confirmed` 表示后端已确认触点抬起或按键释放，之前的按压和释放仍可能触发动作。`release=unknown` 时释放也未经确认，先检查设备状态。业务结果仍不明确时停止后续提交。
 
+### 操作日志
+
+需要核对应用回调时，先用 [logs --mark](references/logs.md) 确认目标通道。绑定应用的输入会在紧凑文本末尾附一行 `logs:`，JSON 使用 `data.logs`。发送状态未知时也可检查 `error.data.logs`。保存其中的 `cursor`，用 `mobileuse logs --after "$CURSOR"` 回查输入发送之前取得的位置。日志问题不改变发送状态，避免为补日志重发输入。
+
+`logs.state` 表示采集状态，`warnings` 和 `errors` 统计截至回执生成时已收到的目标应用警告与错误。覆盖不完整时改看 `reason`，缺少计数时按未知处理。迟到的日志可用原游标配合 `--wait` 查询。
+
 ### 操作后的界面
 
-通过引用、`--app` 或 `MOBILEUSE_APP` 绑定应用且应用支持采集时，发送完成后会等待界面刷新并采集一次。未绑定应用或应用不支持采集时只有发送回执，JSON 省略 `data.ui`，需另行观察。
+通过引用、`--app` 或 `MOBILEUSE_APP` 绑定应用且应用支持采集时，发送完成后会等待界面刷新并采集一次。未绑定应用或应用不支持采集时，JSON 省略 `data.ui`，需另行观察。
 
 差异基线取同一 SDK 连接上次成功返回的全局 `tree` 或操作后界面。切换输出格式共用基线。`tree @ref` 与 `find` 保留原基线，重新连接后重新建立基线。
 

@@ -116,6 +116,7 @@ async function main() {
     )
     .map((name) => name.slice(0, -".e2e.ts".length))
     .sort();
+  const explicitOnly = new Set(["locate-apk", "logs-crash"]);
   const special = ["multi", "isolation", "package"];
   const standalone = new Set([
     ...special,
@@ -131,7 +132,9 @@ async function main() {
   const selected =
     suite !== undefined
       ? [suite]
-      : allSuites.filter((name) => name !== "locate-apk" && (values.full || !standalone.has(name)));
+      : allSuites.filter(
+          (name) => !explicitOnly.has(name) && (values.full || !standalone.has(name)),
+        );
   assert(
     selected.length && selected.every((name) => allSuites.includes(name)),
     `Available suites: ${allSuites.join(", ")}`,

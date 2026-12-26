@@ -6,17 +6,29 @@ export interface ValueType {
   label?: string;
   minLength?: number;
   parse?: (raw: string) => unknown;
-  duration?: "timeout" | "ttl";
+  duration?: "timeout" | "ttl" | "interval";
   description: string;
 }
 
 export type Option = {
   name: string;
   alias?: string;
+  scriptName?: string | false;
   description: string;
 } & (
   | { kind: "flag" }
-  | { kind: "value"; value: ValueType; env?: string; default?: string; runtimeDefault?: string }
+  | {
+      kind: "value";
+      value: ValueType;
+      env?: string;
+      inheritEnv?: (flags: {
+        values: Readonly<Record<string, string | undefined>>;
+        booleans: ReadonlySet<string>;
+      }) => boolean;
+      default?: string;
+      runtimeDefault?: string;
+      required?: true;
+    }
 );
 
 export interface Usage {
@@ -31,7 +43,7 @@ export interface CommandSpec {
   usages: readonly [Usage, ...Usage[]];
   conditions: readonly string[];
   output:
-    | { format: "dynamic"; result: "run" | "skill install"; description: string }
+    | { format: "dynamic"; result: "run" | "skill install" | "logs export"; description: string }
     | {
         format: "tree";
         result: "tree";
@@ -40,6 +52,7 @@ export interface CommandSpec {
     | {
         format: "json";
         result:
+          | "logs"
           | "locks"
           | "unlock"
           | "lock"

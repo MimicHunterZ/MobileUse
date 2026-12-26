@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import { addAbortListener } from "node:events";
 import { promisify } from "node:util";
 import { SimulatorInput } from "../input/simulator-input.ts";
+import { openIosLogs } from "../logs/platform/ios.ts";
+import type { LogSink, LogStream } from "../logs/platform/types.ts";
 import type { IosDevice } from "./device.ts";
 import { SharedTasks } from "./shared-task.ts";
 
@@ -110,6 +112,10 @@ export class SimctlBackend {
       active.throwIfAborted();
       throw error;
     }
+  }
+
+  public openLogs(device: IosDevice, sink: LogSink): LogStream {
+    return openIosLogs(device, this.getAppContainer.bind(this), sink);
   }
 
   public async getAppContainer(

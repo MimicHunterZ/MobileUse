@@ -9,6 +9,8 @@ public object ProtocolConstants {
     public const val IOS_SIMULATOR_PORT_START: Int = 27100
     public const val IOS_SIMULATOR_PORT_END: Int = 27119
     public const val IOS_EVAL_WORKER_THREAD_NAME: String = "io.github.mimichunterz.mobileuse.eval-worker"
+    public const val LOGS_PROBE_TAG: String = "MobileUseProbe"
+    public const val LOGS_PROBE_ID_PATTERN: String = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 }
 
 public object ProtocolMethods {
@@ -17,6 +19,7 @@ public object ProtocolMethods {
     public const val SESSION_FOREGROUND: String = "session.foreground"
     public const val SESSION_KEYBOARD: String = "session.keyboard"
     public const val SESSION_REJECT: String = "session.reject"
+    public const val LOGS_PROBE: String = "logs.probe"
     public const val PING: String = "ping"
     public const val PONG: String = "pong"
     public const val RUNTIME_EVAL: String = "runtime.eval"
@@ -202,6 +205,10 @@ public data class DeviceInfo(
     public val osVersion: String,
     public val model: String,
     public val simulatorUdid: String? = null
+)
+
+public data class LogsProbeParams(
+    public val id: String
 )
 
 public data class ModuleDescriptor(

@@ -16,7 +16,7 @@ import {
   type SessionRejectParams,
   type SessionWelcomeParams,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
+import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
 import type {
   AndroidDevice,
@@ -205,6 +205,22 @@ export class AppLink {
     };
   }
 
+  public async resolveApp(
+    deviceId: string,
+    selector: string | undefined,
+    signal: AbortSignal,
+  ): Promise<ConnectedApp> {
+    signal.throwIfAborted();
+    try {
+      return this.registry.resolveApp(deviceId, selector);
+    } catch (error) {
+      if (!(error instanceof RpcProtocolError) || error.code !== "NOT_FOUND") throw error;
+    }
+    const mismatches = await this.scanApps(deviceId, signal);
+    signal.throwIfAborted();
+    return this.registry.resolveApp(deviceId, selector, mismatches);
+  }
+
   public async scanApps(
     deviceId: string | undefined,
     signal: AbortSignal,
@@ -376,6 +392,7 @@ export class AppLink {
       rpc.sendEvent(SdkMethod.SESSION_WELCOME, welcome);
       const app: ConnectedApp = {
         socketKey,
+        sessionId: welcome.sessionId,
         deviceId,
         appId: hello.app.id,
         pid: hello.app.pid,

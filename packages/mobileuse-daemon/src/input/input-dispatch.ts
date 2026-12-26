@@ -53,9 +53,11 @@ async function prepareDevice<D extends DiscoveredDevice>(
   });
   const submission = await prepareSubmission(backend, device, signal, input);
   const { app } = input;
-  if (app)
-    submission.afterSend = (receipt) =>
-      observeInput(registry, app, context, reply, receipt, format);
+  if (app) {
+    submission.checkpoint = () => context.logs?.checkpoint(app);
+    submission.afterSend = (receipt, summarize) =>
+      observeInput(registry, app, context, reply, receipt, format, summarize);
+  }
   return submission;
 }
 
@@ -83,7 +85,7 @@ async function prepareSubmission<D extends DiscoveredDevice>(
   return {
     ...(app && { sessionSignal: app.connection.closedSignal }),
     checkBeforeSend,
-    async send(submission) {
+    async send(submission, onRevalidated) {
       const { point, end } = gesture;
       if (point.x >= screen.width || point.y >= screen.height) {
         throw new RpcProtocolError(
@@ -91,7 +93,13 @@ async function prepareSubmission<D extends DiscoveredDevice>(
           `Point outside ${screen.width}x${screen.height} display`,
         );
       }
-      const via = await backend.sendGesture(device, gesture, screen, { ...submission, revalidate });
+      const via = await backend.sendGesture(device, gesture, screen, {
+        ...submission,
+        async revalidate() {
+          await revalidate();
+          onRevalidated();
+        },
+      });
       return { deviceId, via, delivery: "sent", point, ...(end && { end }), ...refs };
     },
   };

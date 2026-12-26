@@ -45,6 +45,7 @@ function optionDescription(option: Option) {
 
 function optionDefault(option: Option) {
   if (option.kind === "flag") return "关闭";
+  if (option.required) return "必填";
   if (option.value.duration === "ttl")
     return `由 mobileuse-daemon 决定，当前为 ${code(`${DEFAULT_LOCK_TTL_MS / 60_000}m`)}`;
   return option.default === undefined ? (option.runtimeDefault ?? "—") : code(option.default);
@@ -117,6 +118,7 @@ interface Schema {
 
 type JsonOutput = Extract<CommandSpec["output"], { format: "json" | "tree" }>;
 const results = {
+  logs: protocol.LogsResultSchema,
   lock: protocol.LockViewSchema,
   locks: protocol.LockListResultSchema,
   unlock: protocol.LockReleaseResultSchema,
@@ -272,7 +274,8 @@ function reference(path: string, spec: CommandSpec, source: string) {
     ]),
     ...local.map((option) => [
       optionLabel(option),
-      optionDescription(option),
+      optionDescription(option) +
+        ("env" in option && option.env ? `。环境变量 ${code(option.env)}` : ""),
       [...args].some((arg) => arg.alternative === option) ? "二选一" : optionDefault(option),
     ]),
   ];

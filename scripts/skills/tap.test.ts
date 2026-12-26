@@ -23,7 +23,7 @@ test.each([
   expect(fields.sort()).toEqual([
     "delivery",
     "deviceId",
-    ...(action === "key" ? ["key"] : ["point", "target"]),
+    ...(action === "key" ? ["key", "logs"] : ["logs", "point", "target"]),
     "ui",
     "via",
   ]);

@@ -41,6 +41,9 @@ export interface ProtocolConstants {
   iosSimulatorPortStart: number;
   iosSimulatorPortEnd: number;
   iosEvalWorkerThreadName: string;
+  logsProbeTag: string;
+  logsProbeSubsystem: string;
+  logsProbeIdPattern: string;
   methods: Record<string, string>;
   responses: string[];
   events: { method: string; params: string }[];

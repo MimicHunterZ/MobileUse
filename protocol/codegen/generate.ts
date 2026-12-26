@@ -8,6 +8,9 @@ import {
   IOS_EVAL_WORKER_THREAD_NAME,
   IOS_SIMULATOR_PORT_END,
   IOS_SIMULATOR_PORT_START,
+  LOGS_PROBE_ID_PATTERN,
+  LOGS_PROBE_SUBSYSTEM,
+  LOGS_PROBE_TAG,
   MAX_FRAME_BYTES,
   PROTOCOL_SCHEMAS,
   PROTOCOL_VERSION,
@@ -43,6 +46,9 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     iosSimulatorPortStart: IOS_SIMULATOR_PORT_START,
     iosSimulatorPortEnd: IOS_SIMULATOR_PORT_END,
     iosEvalWorkerThreadName: IOS_EVAL_WORKER_THREAD_NAME,
+    logsProbeTag: LOGS_PROBE_TAG,
+    logsProbeSubsystem: LOGS_PROBE_SUBSYSTEM,
+    logsProbeIdPattern: LOGS_PROBE_ID_PATTERN,
     methods: { ...SdkMethod, ...moduleConstants },
     responses: SDK_RESPONSE_SCHEMAS.map((schema) => {
       if (!schema.$id) throw new Error("Missing response type");

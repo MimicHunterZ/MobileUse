@@ -339,6 +339,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       SdkMethod.SESSION_FOREGROUND,
       SdkMethod.SESSION_KEYBOARD,
       SdkMethod.SESSION_REJECT,
+      SdkMethod.LOGS_PROBE,
       SdkMethod.PING,
       SdkMethod.PONG,
     ] as const;

@@ -14,6 +14,7 @@ import {
   EvalValueSchema,
   ObjectHandleSchema,
 } from "./eval.ts";
+import { InputLogsSchema, LogsParamsSchema, LogsResultSchema } from "./logs.ts";
 import {
   type PageNode,
   PageNodeSchema,
@@ -39,6 +40,7 @@ export const DaemonMethod = {
   LOCATE: "locate",
   INPUT: "input",
   EVAL: "eval",
+  LOGS: "logs",
 } as const;
 export type DaemonMethodName = (typeof DaemonMethod)[keyof typeof DaemonMethod];
 
@@ -168,6 +170,8 @@ export const LockAcquireParamsSchema = Type.Object(
   {
     device: Type.Optional(Type.String()),
     ttl: Type.Optional(Type.String()),
+    logBuffer: Type.Optional(Type.String()),
+    systemLogBuffer: Type.Optional(Type.String()),
     note: Type.Optional(Type.String()),
   },
   { $id: "LockAcquireParams", ...strict },
@@ -540,6 +544,7 @@ const receipt = {
   via: Type.Union([Type.Literal("adb"), Type.Literal("indigo")]),
   delivery: Type.Literal("sent"),
   ui: Type.Optional(InputUiSchema),
+  logs: Type.Optional(InputLogsSchema),
 };
 const gestureReceipt = {
   ...receipt,
@@ -575,16 +580,19 @@ export const InputErrorDataSchema = Type.Union(
   [
     Type.Object({
       delivery: Type.Literal("not_sent"),
+      logs: Type.Optional(Type.Never()),
       release: Type.Optional(Type.Never()),
       completedTaps: Type.Optional(Type.Never()),
     }),
     Type.Object({
       delivery: Type.Literal("unknown"),
+      logs: Type.Optional(InputLogsSchema),
       release: Type.Literal("unknown"),
       completedTaps: Type.Optional(Type.Literal(1)),
     }),
     Type.Object({
       delivery: Type.Literal("unknown"),
+      logs: Type.Optional(InputLogsSchema),
       release: Type.Literal("confirmed"),
       completedTaps: Type.Optional(Type.Union([Type.Literal(1), Type.Literal(2)])),
     }),
@@ -608,6 +616,7 @@ export const daemonContracts = {
   },
   [DaemonMethod.LOCATE]: { params: LocateParamsSchema, result: LocateResultSchema },
   [DaemonMethod.FIND]: { params: FindParamsSchema, result: FindResultSchema },
+  [DaemonMethod.LOGS]: { params: LogsParamsSchema, result: LogsResultSchema },
   [DaemonMethod.EVAL]: { params: EvalParamsSchema, result: EvalResultSchema },
   [DaemonMethod.INPUT]: { params: InputParamsSchema, result: InputResultSchema },
 } as const satisfies Record<DaemonMethodName, { params: TSchema; result: TSchema }>;

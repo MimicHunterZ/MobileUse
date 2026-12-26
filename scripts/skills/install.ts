@@ -28,7 +28,11 @@ export function install() {
     const path = `references/${command.replaceAll(" ", "-")}.md`;
     expect(index).toContain(`[${command}](${path})`);
     const page = readFileSync(join(skill, path), "utf8");
-    const usages = commands.filter((line) => line === command || line.startsWith(`${command} `));
+    const usages = commands.filter((line) => {
+      const [name, sub] = line.split(" ");
+      const nested = `${name} ${sub}`;
+      return (index.includes(`[${nested}](references/`) ? nested : name) === command;
+    });
     for (const usage of usages) expect(page).toContain(`mobileuse ${usage}\n`);
     return { page, usages };
   }

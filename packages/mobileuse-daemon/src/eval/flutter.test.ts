@@ -1371,6 +1371,7 @@ function setupEvalHarness(opts: {
     foreground: true,
   };
   registry.registerApp({
+    sessionId: "sess_flutter",
     socketKey: `${deviceId}:mobileuse_${hello.app.pid}`,
     deviceId,
     appId: hello.app.id,

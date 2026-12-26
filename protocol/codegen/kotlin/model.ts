@@ -64,6 +64,8 @@ export function emitKotlinProtocol(
     `    public const val IOS_SIMULATOR_PORT_START: Int = ${constants.iosSimulatorPortStart}`,
     `    public const val IOS_SIMULATOR_PORT_END: Int = ${constants.iosSimulatorPortEnd}`,
     `    public const val IOS_EVAL_WORKER_THREAD_NAME: String = ${JSON.stringify(constants.iosEvalWorkerThreadName)}`,
+    `    public const val LOGS_PROBE_TAG: String = ${JSON.stringify(constants.logsProbeTag)}`,
+    `    public const val LOGS_PROBE_ID_PATTERN: String = ${JSON.stringify(constants.logsProbeIdPattern)}`,
     "}",
     "",
     "public object ProtocolMethods {",

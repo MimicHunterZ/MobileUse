@@ -1,6 +1,6 @@
 # MobileUse 系统架构
 
-`mobileuse` 每次调用只执行一条命令。开发机上的 `mobileuse-daemon` 跨命令管理设备、应用连接和界面记录。Debug SDK 在应用内读取框架对象，实际触摸和按键通过设备系统发送。这个分工允许 Agent 根据应用内的语义选择控件，同时经过系统正常的输入分发路径。
+`mobileuse` 每次调用只执行一条命令。开发机上的 `mobileuse-daemon` 跨命令管理设备、应用连接、界面记录和设备锁内的日志。Debug SDK 在应用内读取框架对象，实际触摸和按键通过设备系统发送。这个分工允许 Agent 根据应用内的语义选择控件，同时经过系统正常的输入分发路径。
 
 ## 1. 进程与数据流
 
@@ -14,6 +14,8 @@ flowchart TB
     S <-->|"主线程采集"| A
     S <-->|"按引擎请求子树"| F["Flutter 插件与 Dart isolate"]
     D -->|"保存完整界面"| P["开发机快照文件"]
+    S -->|"按需写入探测标记"| L["平台日志"]
+    L -->|"已选应用与系统服务"| D
 ```
 
 [`mobileuse run`](../.agents/skills/mobileuse/references/run.md) 在独立的 Node.js 子进程中执行开发机脚本，纯计算无需启动 `mobileuse-daemon`。子进程按需建立并复用一条守护进程连接。脚本函数与普通命令共用参数校验、[命令执行](../packages/cli/src/execute.ts)和响应校验，每次请求单独计时。子进程通过 IPC 报告每次调用的开始、完成状态和脚本结果，父进程负责回收子进程，在异常退出时保留已知进度，并输出单个 JSON 信封。
@@ -29,6 +31,7 @@ flowchart TB
 | 完整文件里的节点为何没有显示在终端 | [展示压缩](architecture/tree-compression.md) | [tree](../.agents/skills/mobileuse/references/tree.md) |
 | 哪些查询复用引用、写入文件或推进基线 | [实时节点查询](architecture/live-node-queries.md) | [操作回执与差异](../.agents/skills/mobileuse/SKILL.md#判断输入结果) |
 | 从引用到落点，手势中断后如何释放 | [UI 操作](architecture/ui-input.md) | [输入失败回执](architecture/ui-input.md#输入失败回执) |
+| 怎样确认采集就绪、回查输入后或崩溃前的记录 | [应用和系统日志](architecture/device-logs.md) | [logs](../.agents/skills/mobileuse/references/logs.md) · [logs export](../.agents/skills/mobileuse/references/logs-export.md) |
 | 如何复核源码位置、绑定对象和选择运行时 | [源码定位与代码求值](architecture/runtime.md) | [locate](../.agents/skills/mobileuse/references/locate.md) · [eval](../.agents/skills/mobileuse/references/eval.md) |
 
 ## 2. 状态归属
@@ -37,6 +40,7 @@ flowchart TB
 |---|---|---|
 | 一次 CLI 调用 | [CLI 客户端](../packages/cli/src/daemon-client.ts) 与 [RPC 连接](../packages/rpc/src/connection.ts) | 每次 RPC 请求使用独立 UUID。超时后取消等待，迟到响应不会匹配下一次请求 |
 | 一台设备 | [LockManager](../packages/mobileuse-daemon/src/lock-manager.ts) | 锁决定命令能否开始，设备队列串行执行。换锁后队列继续存在 |
+| 一把设备锁 | [DeviceLogs](../packages/mobileuse-daemon/src/logs/device-logs.ts) | 订阅、已选来源、内存记录和等待读者随锁释放。应用断连后仍可用原游标回查 |
 | 一台设备上的一个应用 | [Registry](../packages/mobileuse-daemon/src/session/registry.ts) 与 [SnapshotStore](../packages/mobileuse-daemon/src/snapshot/snapshot-store.ts) | 同一应用的多个进程共享对外编号进度和快照目录。`mobileuse-daemon` 重启后重置内存计数，旧文件仍可离线查看 |
 | 一个应用进程的一次 SDK 连接 | [AppLink](../packages/mobileuse-daemon/src/session/app-link.ts)、SDK 注册表和 `mobileuse-daemon` | 会话持有能力声明、引用映射、对象句柄和差异基线。断连时释放，重连后重新建立 |
 | 一次采集 | [SDK 采集内核](architecture/ui-snapshot.md#2-采集内核) | 原生窗口与框架子树在应用内合并。不同框架可能在不同帧采样，合并完成后冻结记录 |
@@ -64,7 +68,7 @@ CLI 和应用分别与 `mobileuse-daemon` 建立连接。两条链路共用 [RPC
 
 [协议版本](../protocol/schema/common.ts)使用独立于软件发布版本的整数，发生不兼容变更时递增。两条链路握手都要求版本相等。应用扫描只向当前请求报告已核实归属的协议冲突，不将被拒绝的进程登记为会话。CLI 的处理方式见 [apps](../.agents/skills/mobileuse/references/apps.md)。
 
-SDK 在 [`session.hello`](../protocol/schema/session.ts) 中报告应用、前台状态和模块能力。`mobileuse-daemon` 核对版本与归属，通过后先发送 `session.welcome`，再为前台会话启动心跳。Android 和 iOS SDK 等待握手时只接受版本匹配的 `session.welcome` 或拒绝连接的 `session.reject`。提前到达的心跳、请求、取消消息和握手后的重复握手都会导致断连。命令所需能力缺失时返回 `UNSUPPORTED`。握手中的屏幕参数只用于初始化，采集时重新读取。
+SDK 在 [`session.hello`](../protocol/schema/session.ts) 中报告应用、前台状态和模块能力。`mobileuse-daemon` 核对版本与归属，通过后先发送 `session.welcome`，再为前台会话启动心跳。选择日志目标后可沿用该连接发送 [`logs.probe`](architecture/device-logs.md#采集和就绪)。Android 和 iOS SDK 等待握手时只接受版本匹配的 `session.welcome` 或拒绝连接的 `session.reject`。提前到达的心跳、请求、取消消息和握手后的重复握手都会导致断连。命令所需能力缺失时返回 `UNSUPPORTED`。握手中的屏幕参数只用于初始化，采集时重新读取。
 
 Android 依据已启动且未停止的 Activity 判断前台，iOS 依据应用激活与失活通知更新。界面查询、源码定位和限定应用的输入要求前台。Android 输入还要核对焦点窗口，例如系统权限框出现时，应用可以仍在前台但已失去焦点。
 
@@ -80,6 +84,7 @@ Android 依据已启动且未停止的 Activity 判断前台，iOS 依据应用�
 | 应用发现 | 查询找不到目标时扫描，限定应用或使用引用的输入主动扫描。取消一个调用不影响仍在等待的其他调用 |
 | 模拟器发现 | 设备刷新、端口扫描和同一 UDID 的进程查询分别共享。最后一个等待者退出时取消对应任务，下次调用可重新发起。已建立的会话保留，过期结果不能更新设备列表或注册会话 |
 | 强制解锁 | 未指定设备时先刷新设备列表。等待期间请求被取消，刷新返回后也不会解锁 |
+| 日志查询 | 队列外登记与等待。首次请求续期一次，采集进程和持续跟随不续锁 |
 | 执行中自然到期 | 已开始的命令继续执行。新持有者的命令排在其后 |
 | 主动解锁 | 取消原锁下的应用发现等待、源码定位、求值等待和输入。已发出的 `tree`、`find` 采集继续执行 |
 | 输入已提交 | 取消时后端尝试释放触点或按键。即使调用方已收到状态未知的回执，设备队列仍等待清理结束。避免自动重发 |

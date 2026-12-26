@@ -54,7 +54,7 @@ export class InputRouter {
 
   private async plan(
     params: InputParams,
-    { deviceId, signal, remaining }: InputExecutionContext,
+    { deviceId, signal, remaining, logs }: InputExecutionContext,
     device: DiscoveredDevice,
     display: InputDisplay,
   ): Promise<InputPlan> {
@@ -76,6 +76,7 @@ export class InputRouter {
     const { ref, endRef } = inputReferences(params);
     const hasReference = ref !== undefined || endRef !== undefined;
     const app = await this.bind(params.app, hasReference, deviceId, signal, check);
+    if (app) logs?.select(app);
     const targets =
       app && hasReference
         ? await this.resolver.resolve(

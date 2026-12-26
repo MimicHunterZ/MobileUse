@@ -40,6 +40,8 @@ android {
 
 构建并运行 Debug 变体，确认前台应用可被发现，能够读取真实业务控件；启用源码定位时，核对返回位置与实际源文件。
 
+持锁执行 `mobileuse logs --mark --app <applicationId>`。`data.state` 为 `active` 后，可按 `data.endCursor` 回查该进程写入 logcat 的业务日志。多进程应用分别在需要调试的进程初始化 SDK，再用 `<applicationId>:<pid>` 选择目标。详见[日志查询](../../.agents/skills/mobileuse/references/logs.md)。
+
 ### Release 隔离
 
 构建宿主 Release 变体，核对实际 Release runtime classpath、合并 Manifest 和 APK。Release 中不应包含 MobileUse 调试 SDK、初始化器、Provider 服务声明或调试实现。如果启用了 XML 定位插件，还须确认 APK 内没有 `MOBILEUSE_XML_2|` 源码标记（包括 UTF-16LE 编码）。允许其他业务依赖使用 AndroidX Startup；不应删除宿主原本需要的初始化器。

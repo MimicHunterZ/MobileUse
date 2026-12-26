@@ -9,13 +9,13 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
-import type { CommandArgs } from "../argv.ts";
-import { commands as definitions } from "../definitions/runtime.ts";
-import type { ConnectionOptions, RemotePath } from "../execute.ts";
+import type { ScriptDefaults } from "../argv.ts";
+import { isRemotePath, type RemotePath } from "../definitions/runtime.ts";
+import type { ConnectionOptions } from "../execute.ts";
 
 export interface ScriptRequest extends Script {
   pretty: boolean;
-  defaults: CommandArgs<"run">["values"];
+  defaults: ScriptDefaults;
   connection: ConnectionOptions;
 }
 
@@ -52,10 +52,7 @@ function isPayload(value: unknown): value is Progress | ScriptResult {
     if (!Number.isSafeInteger(index) || !isObject(record)) return false;
     const { command, status, code } = record;
     return (
-      typeof command === "string" &&
-      Object.hasOwn(definitions, command) &&
-      command !== "run" &&
-      !command.startsWith("daemon ") &&
+      isRemotePath(command) &&
       (status === "pending" ||
         status === "succeeded" ||
         (status === "failed" && checkSchema(ErrorCodeSchema, code)))

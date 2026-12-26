@@ -41,7 +41,8 @@ test("key isolation and focus", async () => {
         name,
         ...(name === "DELETE" ? ["--lock", lock] : s.target),
       );
-      const { ui, ...receipt } = result;
+      const { ui, logs, ...receipt } = result;
+      assert.equal(Boolean(logs?.cursor), name !== "DELETE");
       assert.deepEqual(receipt, { deviceId: device, key: name, via: "indigo", delivery: "sent" });
       if (name === "DELETE") assert.equal(ui, undefined);
       else if (name === "ENTER") checkedDiff(result, view);

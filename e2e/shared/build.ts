@@ -28,6 +28,7 @@ export function buildCli(root: string) {
   const outputs = [
     "cli/dist/bin.mjs",
     "cli/dist/worker.mjs",
+    "cli/dist/log-watch.mjs",
     "protocol/dist/index.mjs",
     "rpc/dist/index.mjs",
     "snapshot-test/dist/index.mjs",
@@ -35,6 +36,7 @@ export function buildCli(root: string) {
     "mobileuse-daemon/dist/client.mjs",
     "mobileuse-daemon/dist/daemon-bin.mjs",
     "mobileuse-daemon/dist/adb-watch.mjs",
+    "mobileuse-daemon/dist/log-watch.mjs",
     "mobileuse-daemon/dist/mobileuse-drag.jar",
   ];
   if (process.platform === "darwin")

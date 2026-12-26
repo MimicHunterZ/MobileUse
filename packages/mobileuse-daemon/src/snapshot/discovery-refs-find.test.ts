@@ -916,6 +916,7 @@ describe("Registry.unregisterApp and MobileUseDaemonServer multi-app discovery",
     }
     const { connection: conn1, sdk: sdk1, ids } = connect(4096);
     const app1 = {
+      sessionId: "sess_1",
       socketKey: "emu:mobileuse_1001",
       deviceId: "emu",
       appId: "com.example.a",
@@ -996,6 +997,7 @@ describe("Registry.unregisterApp and MobileUseDaemonServer multi-app discovery",
 
     const { connection: conn2, sdk: sdk2 } = connect(4096);
     const app2 = {
+      sessionId: "sess_2",
       socketKey: "emu:mobileuse_1002",
       deviceId: "emu",
       appId: "com.example.a",

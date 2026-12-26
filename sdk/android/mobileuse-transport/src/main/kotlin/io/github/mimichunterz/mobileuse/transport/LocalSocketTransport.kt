@@ -171,7 +171,10 @@ internal class LocalSocketTransport(
                 is RpcCancel -> {
                     session.cancel(message.id)
                 }
-                is RpcEvent -> sendMessage(heartbeatReply(message))
+                is RpcEvent -> {
+                    val reply = handleSessionEvent(message) { Log.i(ProtocolConstants.LOGS_PROBE_TAG, it) }
+                    if (reply != null) sendMessage(reply)
+                }
                 is RpcResponse -> throw ProtocolDecodeException("Unexpected RPC response")
             }
         }
@@ -280,8 +283,19 @@ internal fun readHandshake(input: DataInputStream): SessionRejectParams? {
     return null
 }
 
-internal fun heartbeatReply(event: RpcEvent): RpcEvent {
-    if (event.method != ProtocolMethods.PING) throw ProtocolDecodeException("Unexpected session event")
-    val ping = GeneratedWireCodec.decodePingParams(event)
-    return GeneratedWireCodec.asEvent(PongParams(ts = ping.ts))
-}
+private val probeIdPattern = Regex(ProtocolConstants.LOGS_PROBE_ID_PATTERN)
+
+internal fun handleSessionEvent(event: RpcEvent, writeProbe: (String) -> Unit): RpcEvent? =
+    when (event.method) {
+        ProtocolMethods.PING -> {
+            val ping = GeneratedWireCodec.decodePingParams(event)
+            GeneratedWireCodec.asEvent(PongParams(ts = ping.ts))
+        }
+        ProtocolMethods.LOGS_PROBE -> {
+            val id = GeneratedWireCodec.decodeLogsProbeParams(JsonObject(event.params.orEmpty())).id
+            if (!probeIdPattern.matches(id)) throw ProtocolDecodeException("Invalid log probe ID")
+            writeProbe(id)
+            null
+        }
+        else -> throw ProtocolDecodeException("Unexpected session event")
+    }

@@ -246,7 +246,7 @@ export async function executeEval(
       cancelQueued = () => active.removeEventListener("abort", onAbort);
     });
 
-    const job = locks.enqueueLocked(params, active, async (deviceId, unlocked) => {
+    const job = locks.enqueueLocked(params, active, async (deviceId, unlocked, logs) => {
       started = true;
       cancelQueued?.();
       active = AbortSignal.any([active, unlocked]);
@@ -254,6 +254,7 @@ export async function executeEval(
       active.throwIfAborted();
 
       const app = registry.resolveApp(deviceId, params.app, mismatches);
+      logs?.select(app);
       const { target } = params;
       const isCurrentApp = () => {
         try {

@@ -11,6 +11,7 @@ import {
   millisecondsOption,
   pressFields,
 } from "./input.ts";
+import { type LogProtocol, logBufferOptions, logCommands } from "./logs.ts";
 import { targetOptions } from "./options.ts";
 import { runCommand } from "./run.ts";
 import { inputTarget, nodeRef } from "./targets.ts";
@@ -94,7 +95,9 @@ const queryCommands = {
   },
 } as const satisfies Record<string, CommandSpec>;
 
-export function createCommands(protocol: InputProtocol & TreeProtocol & EvalProtocol) {
+export function createCommands(
+  protocol: InputProtocol & TreeProtocol & EvalProtocol & LogProtocol,
+) {
   const inputOptions = [...targetOptions, inputFormatOption(protocol)] as const;
   const press = {
     usages: [{ args: [inputTarget], options: [] }],
@@ -103,6 +106,11 @@ export function createCommands(protocol: InputProtocol & TreeProtocol & EvalProt
   } as const;
   return {
     ...environmentCommands,
+    lock: {
+      ...environmentCommands.lock,
+      options: [...environmentCommands.lock.options, ...logBufferOptions(protocol)],
+    },
+    ...logCommands(protocol),
     tree: treeCommand(protocol),
     ...queryCommands,
     eval: evalCommand(protocol),

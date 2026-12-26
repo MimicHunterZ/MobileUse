@@ -1,7 +1,8 @@
 import { addAbortListener } from "node:events";
-import type { InputErrorData } from "@mimichunterz/mobileuse-protocol";
+import type { InputErrorData, InputLogs } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
+import type { DeviceLogs } from "../logs/device-logs.ts";
 
 interface InputRequest {
   lock?: string;
@@ -10,6 +11,7 @@ interface InputRequest {
 }
 
 export interface InputExecutionContext {
+  logs?: DeviceLogs;
   deviceId: string;
   signal: AbortSignal;
   remaining(): number;
@@ -35,8 +37,9 @@ export interface PreparedInput<T> {
   sessionSignal?: AbortSignal;
   checkBeforeSend(): void;
   /** Resolve only after successful sending and release; never replay. */
-  send(options: InputSubmission): Promise<T>;
-  afterSend?(receipt: T): Promise<T>;
+  send(options: InputSubmission, onRevalidated: () => void): Promise<T>;
+  checkpoint?(): (() => InputLogs) | undefined;
+  afterSend?(receipt: T, summarize: (() => InputLogs) | undefined): Promise<T>;
 }
 
 /** The caller can stop waiting before the device queue is allowed to advance. */
@@ -50,6 +53,7 @@ export async function executeInput<T>(
   const deadline = Math.min(params.deadlineMs, Date.now() + timeoutMs);
   let submitted = false;
   let progress: InputProgress | undefined;
+  let summarize: (() => InputLogs) | undefined;
   const interrupted = new AbortController();
   const active = AbortSignal.any([signal, interrupted.signal]);
   const timeout = new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
@@ -74,9 +78,9 @@ export async function executeInput<T>(
     active.throwIfAborted();
     timer = setTimeout(() => interrupted.abort(timeout), remaining());
     active.addEventListener("abort", cancel, { once: true });
-    const task = locks.enqueueLocked(params, active, async (deviceId, unlocked) => {
+    const task = locks.enqueueLocked(params, active, async (deviceId, unlocked, logs) => {
       using _unlock = addAbortListener(unlocked, () => interrupted.abort(unlocked.reason));
-      const input = await prepare({ deviceId, signal: active, remaining });
+      const input = await prepare({ deviceId, signal: active, remaining, ...(logs && { logs }) });
       const checkBeforeSend = () => {
         active.throwIfAborted();
         input.checkBeforeSend();
@@ -87,26 +91,33 @@ export async function executeInput<T>(
       appSignal?.throwIfAborted();
       appSignal?.addEventListener("abort", disconnect, { once: true });
       active.throwIfAborted();
-      const result = await input.send({
-        deadlineMs: deadline,
-        signal: active,
-        onSubmit() {
-          submitted = true;
-          return {
-            checkBeforeSend,
-            report(value) {
-              progress = value;
-            },
-          };
+      const checkpoint = () => {
+        if (!submitted) summarize = input.checkpoint?.();
+      };
+      checkpoint();
+      const result = await input.send(
+        {
+          deadlineMs: deadline,
+          signal: active,
+          onSubmit() {
+            submitted = true;
+            return {
+              checkBeforeSend,
+              report(value) {
+                progress = value;
+              },
+            };
+          },
         },
-      });
+        checkpoint,
+      );
       if (active.aborted || Date.now() >= deadline) {
         const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
         throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
       }
       active.removeEventListener("abort", cancel);
       appSignal?.removeEventListener("abort", disconnect);
-      return input.afterSend ? await input.afterSend(result) : result;
+      return input.afterSend ? await input.afterSend(result, summarize) : result;
     });
     return await Promise.race([task, cancelled]);
   } catch (error) {
@@ -126,6 +137,7 @@ export async function executeInput<T>(
       ...progress,
       ...cause.data,
       delivery: "unknown",
+      ...(summarize && { logs: summarize() }),
     });
   } finally {
     clearTimeout(timer);

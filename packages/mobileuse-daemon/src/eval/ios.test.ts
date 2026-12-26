@@ -634,6 +634,7 @@ function setupIosHarness(options?: {
   };
 
   const app: ConnectedApp = {
+    sessionId: "sess_ios",
     socketKey: "127.0.0.1:27100",
     deviceId,
     appId,

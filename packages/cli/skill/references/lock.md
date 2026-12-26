@@ -7,6 +7,10 @@ lock_id=$(mobileuse lock --ttl 5m --note "检查登录流程" | jq -er '.data.lo
   export MOBILEUSE_LOCK="$lock_id"
 ```
 
+## 日志容量
+
+需要调整本次锁的[日志](logs.md)保留范围时，在申请时指定容量，例如 `mobileuse lock --log-buffer 32MiB --system-log-buffer 8MiB`。选项优先于对应环境变量。应用之间共享容量，超出时优先淘汰占用最多的应用的最早记录。系统记录单独计算。普通采集保存在内存中，解锁或到期后释放。
+
 ## 结果判断与异常处理
 
 确认申请成功后再执行持锁命令。遇到 `DEVICE_BUSY` 时从 `error.data` 核对设备、备注和剩余时间，等原持有者释放或到期。遇到 `AMBIGUOUS` 或 `NOT_FOUND` 时运行 `mobileuse devices`，重新确认设备。

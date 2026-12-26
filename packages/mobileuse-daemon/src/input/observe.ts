@@ -1,4 +1,9 @@
-import { type InputParams, type InputResult, SdkModule } from "@mimichunterz/mobileuse-protocol";
+import {
+  type InputLogs,
+  type InputParams,
+  type InputResult,
+  SdkModule,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
 import {
   type ConnectedApp,
@@ -16,10 +21,13 @@ export async function observeInput(
   reply: RpcReplyOptions,
   receipt: InputResult,
   format: NonNullable<InputParams["format"]>,
+  summarize: (() => InputLogs) | undefined,
 ): Promise<InputResult> {
-  if (!hasUiMethod(app, SdkModule.UI.GET_TREE)) return receipt;
+  const finish = (result: InputResult): InputResult =>
+    summarize ? { ...result, logs: summarize() } : result;
+  if (!hasUiMethod(app, SdkModule.UI.GET_TREE)) return finish(receipt);
   reply.onFrameTooLarge = () => ({
-    ...receipt,
+    ...finish(receipt),
     ui: {
       kind: "unavailable",
       code: "INTERNAL",
@@ -41,11 +49,11 @@ export async function observeInput(
       },
       checkForeground: () => requireForeground(app),
     });
-    return result;
+    return finish(result);
   } catch (error) {
     const reason = signal.aborted ? signal.reason : error;
     return {
-      ...receipt,
+      ...finish(receipt),
       ui: {
         kind: "unavailable",
         code: reason instanceof RpcProtocolError ? reason.code : "INTERNAL",

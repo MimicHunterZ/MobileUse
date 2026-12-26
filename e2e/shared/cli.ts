@@ -49,9 +49,15 @@ function outputFormat(args: string[]) {
   return args.find((arg) => arg.startsWith("--format="))?.slice("--format=".length);
 }
 
-type AndroidTarget = { device: string; app: string };
+type AndroidTarget = { device: string; app: string | readonly string[] };
 
-const targetKeys = ["MOBILEUSE_DEVICE", "MOBILEUSE_APP", "MOBILEUSE_LOCK"] as const;
+const targetKeys = [
+  "MOBILEUSE_DEVICE",
+  "MOBILEUSE_APP",
+  "MOBILEUSE_LOCK",
+  "MOBILEUSE_LOG_BUFFER",
+  "MOBILEUSE_SYSTEM_LOG_BUFFER",
+] as const;
 type MobileUseEnvironment = { MOBILEUSE_HOME: string } & Partial<
   Record<
     | (typeof targetKeys)[number]
@@ -78,7 +84,7 @@ function scopeAdb(env: MobileUseEnvironment, home: string, target?: AndroidTarge
     PATH: `${shim}:${env.PATH}`,
     MOBILEUSE_E2E_REAL_ADB: executable,
     MOBILEUSE_E2E_SCOPED_DEVICE: target?.device,
-    MOBILEUSE_E2E_SCOPED_APP: target?.app,
+    MOBILEUSE_E2E_SCOPED_APP: typeof target?.app === "string" ? target.app : target?.app.join(" "),
   });
 }
 

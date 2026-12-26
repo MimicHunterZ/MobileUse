@@ -24,7 +24,11 @@ export function renderUsages(path: string, spec: CommandSpec): string[] {
         return arg.optional ? `[${arg.syntax}]` : arg.syntax;
       }),
       ...(note ? [`(${note})`] : []),
-      ...local.map((option) => `[${optionUsage(option)}]`),
+      ...local.map((option) =>
+        option.kind === "value" && option.required
+          ? optionUsage(option)
+          : `[${optionUsage(option)}]`,
+      ),
       ...(times.length ? [`(default${times.length === 1 ? "" : "s"} ${times.join(", ")} ms)`] : []),
     ].join(" ");
   });

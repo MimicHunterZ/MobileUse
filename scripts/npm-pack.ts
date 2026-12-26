@@ -42,6 +42,7 @@ try {
     "index.d.mts",
     "worker.mjs",
     "adb-watch.mjs",
+    "log-watch.mjs",
     "mobileuse-drag.jar",
   ]) {
     accessSync(join(dist, file), constants.R_OK);

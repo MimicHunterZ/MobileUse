@@ -3,6 +3,8 @@ import { extname } from "node:path";
 import { promisify } from "node:util";
 import { AdbInput } from "../input/adb-input.ts";
 import type { InputBackend } from "../input/input-backend.ts";
+import { openAndroidLogs } from "../logs/platform/android.ts";
+import type { LogSink, LogStream } from "../logs/platform/types.ts";
 import { type AdbFileOutput, streamAdbFile } from "./adb-file.ts";
 import { AdbForwards } from "./adb-forwards.ts";
 import {
@@ -27,6 +29,7 @@ export type AdbExecutor = (
 
 export interface DeviceDiscoveryBackend {
   readonly input?: InputBackend<AndroidDevice>;
+  openLogs?(device: AndroidDevice, sink: LogSink): LogStream;
   /**
    * Streams the complete device list on every change (connect, disconnect, state change).
    * Publish synchronously in frame order, starting with the initial list.
@@ -232,6 +235,10 @@ export class AdbBackend implements DeviceDiscoveryBackend {
 
   public openTcpForward(deviceId: string, remotePort: number): Promise<TcpForwardHandle> {
     return this.forwards.openTcp(deviceId, remotePort);
+  }
+
+  public openLogs(device: AndroidDevice, sink: LogSink): LogStream {
+    return openAndroidLogs(device, this.adbPath, this.runAdb.bind(this), sink);
   }
 
   public runAdb(
