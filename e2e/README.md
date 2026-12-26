@@ -43,6 +43,23 @@ adb -s "$SERIAL" shell am start -S -W -n dev.mobileuse.snapshot_demo/.MainActivi
 SIMCTL_CHILD_MOBILEUSE_SCENE=groups xcrun simctl launch --terminate-running-process "$UDID" dev.mobileuse.iosSnapshotDemo
 ```
 
+## 应用内求值
+
+用同一检出的 CLI 和 Debug SDK 验证[同步与异步求值](../docs/architecture/runtime.md#运行时与资源释放)。运行时指定设备，四条命令分别验证原生和 Flutter 宿主。
+
+```sh
+pnpm e2e android --suite eval --device "$SERIAL"
+pnpm e2e ios --suite eval --device "$UDID"
+pnpm e2e flutter --platform android --suite eval --device "$SERIAL"
+pnpm e2e flutter --platform ios --suite eval --device "$UDID"
+```
+
+| 套件 | 异步行为与复核方式 |
+|---|---|
+| [Android](android/eval.e2e.ts) | 在主线程与工作线程间回调，复核恢复线程。通过内联片段、`.kt` 文件和代码模式执行挂起调用，用输入框值和应用日志核对写入、异常及取消。 |
+| [iOS 模拟器](ios/eval.e2e.ts) | 在同一片段连续等待，核对恢复线程、返回对象与标签文字。通过应用记录检查取消和编译失败时的执行次数。代码模式读取 `.swift` 文件后复用返回的对象句柄。 |
+| [Flutter 双宿主](flutter/eval.e2e.ts) | 在混排应用内按文件后缀执行 Dart 和原生异步片段，重新采集界面核对 `setState`。解锁或更换连接后，用文件信号让旧 Future 完成，在下次求值前通过应用日志确认旧结果没有触发惰性集合遍历。覆盖双引擎和 iOS 后台解锁。 |
+
 ## Android 源码定位
 
 `pnpm e2e android --suite locate --device "$SERIAL"` 同时跑 XML、虚拟节点和 Compose 回归。加 `--test 'Android XML locate'` 时只装独立 XML 验收包，不会构建、安装或启动普通 Demo。XML 套件直接消费当前 Gradle 构建产生的 SDK AAR 与协议 JAR，不需要预装 APK、本地 Maven 发布或旧验收产物。设备端核对工程与 AAR 原始行、解锁再加锁后的引用和行号损坏后的回退。基线包和打标包都用 `mobileuse tap` 点击同一控件，从应用点击回调核对普通标签与带键标签。无有效标记时，API 24–28 返回不可用，API 29+ 返回 APK 候选。
@@ -157,7 +174,7 @@ pnpm e2e flutter --platform android --suite release
 pnpm review flutter --platform android --device "$SERIAL"
 ```
 
-[输入用例](flutter/input.e2e.ts)在两个宿主复用相同的 CLI 操作，核对部分裁剪、透明覆盖、同位置子树替换、双引擎重建和触摸回调，iOS 另测旋转。[快照用例](flutter/catalog.e2e.ts)覆盖分组与搜索、焦点、Material 和 Cupertino 语义、滚动边界、弹层与遮挡、原生混排、引擎替换、切页和超时恢复。[求值用例](flutter/eval.e2e.ts)在 Android 与 iOS 模拟器双端覆盖 4 变量绑定、冻结快照不变性、`--library` 跨库、跨短连接句柄、`>64 KB` 分片直读、全边界编码、错误分类、原生/Flutter 路由与多引擎消歧、平台前后台行为，以及真实 `flutter attach`（DDS 302）协同共存与热重载。使用 `--suite input`、`--suite catalog` 或 `--suite eval` 单独执行。[像素校验](flutter/pixels.ts)测量截图中的原生控件与缩放色块，坐标和尺寸允许误差 2 px。
+[输入用例](flutter/input.e2e.ts)在两个宿主复用相同的 CLI 操作，核对部分裁剪、透明覆盖、同位置子树替换、双引擎重建和触摸回调，iOS 另测旋转。[快照用例](flutter/catalog.e2e.ts)覆盖分组与搜索、焦点、Material 和 Cupertino 语义、滚动边界、弹层与遮挡、原生混排、引擎替换、切页和超时恢复。[求值用例](flutter/eval.e2e.ts)覆盖[异步结果与取消](#应用内求值)、4 变量绑定、冻结快照不变性、`--library` 跨库、跨短连接句柄、超过 64 KB 的结果、边界值编码、错误分类、原生与 Flutter 路由、多引擎消歧、平台前后台行为，以及真实 `flutter attach`（DDS 302）协同与热重载。使用 `--suite input`、`--suite catalog` 或 `--suite eval` 单独执行。[像素校验](flutter/pixels.ts)测量截图中的原生控件与缩放色块，坐标和尺寸允许误差 2 px。
 
 ### Flutter iOS 模拟器验收
 

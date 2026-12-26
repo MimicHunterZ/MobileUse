@@ -11,7 +11,7 @@ interface ResolvedBridgeContext {
 export async function resolveBridgeContext(
   client: VmServiceClient,
   isolate: VmIsolate,
-  pinId: string | undefined,
+  pinId: string,
   targetKind: EvalTarget["kind"],
   library: string | undefined,
   signal: AbortSignal,
@@ -45,50 +45,36 @@ export async function resolveBridgeContext(
     signal,
   );
 
-  const readStaticField = async (name: string): Promise<string> => {
-    const fieldRef = bridgeClass.fields?.find((f) => f.name === name);
-    if (!fieldRef) {
-      throw new RpcProtocolError("UNSUPPORTED", `MobileUseEvalBridge.${name} field not found`);
-    }
-    const field = await client.call<{ staticValue?: VmInstanceRef }>(
-      "getObject",
-      { isolateId, objectId: fieldRef.id },
-      signal,
-    );
-    const val = field.staticValue;
-    if (!val?.id || val.type === "@Sentinel") {
-      throw new RpcProtocolError(
-        "INTERNAL",
-        `MobileUseEvalBridge.${name} is not initialized (${val?.valueAsString ?? val?.type ?? "missing"})`,
-      );
-    }
-    return val.id;
-  };
-
-  if (!pinId) {
-    const runtimeId = await readStaticField("runtime");
-    return {
-      scope: { muBridge: runtimeId },
-      nullBindings: [],
-      targetLibId: resolveTargetLibrary(isolate, library, undefined).id,
-    };
+  const pinsField = bridgeClass.fields?.find((field) => field.name === "_pendingPins");
+  if (!pinsField) {
+    throw new RpcProtocolError("UNSUPPORTED", "MobileUseEvalBridge._pendingPins field not found");
   }
-
-  const [runtimeId, pinsMapId] = await Promise.all([
-    readStaticField("runtime"),
-    readStaticField("_pendingPins"),
-  ]);
-  const scope: Record<string, string> = { muBridge: runtimeId };
-  const nullBindings: string[] = [];
-
+  const { staticValue } = await client.call<{ staticValue?: VmInstanceRef }>(
+    "getObject",
+    { isolateId, objectId: pinsField.id },
+    signal,
+  );
+  if (!staticValue?.id || staticValue.type === "@Sentinel") {
+    throw new RpcProtocolError("INTERNAL", "MobileUseEvalBridge._pendingPins is not initialized");
+  }
   const pinsMap = await client.call<{
     associations?: Array<{ key?: VmInstanceRef; value?: VmInstanceRef }>;
-  }>("getObject", { isolateId, objectId: pinsMapId }, signal);
+  }>("getObject", { isolateId, objectId: staticValue.id }, signal);
   const assoc = (pinsMap.associations ?? []).find((a) => a.key?.valueAsString === pinId);
   if (!assoc?.value?.id) {
     throw new RpcProtocolError("STALE_REF", `Flutter eval pin ${pinId} expired or missing`, {
       execution: "not_started",
     });
+  }
+
+  const scope: Record<string, string> = { muPin: assoc.value.id };
+  const nullBindings: string[] = [];
+  if (targetKind === "unbound") {
+    return {
+      scope,
+      nullBindings,
+      targetLibId: resolveTargetLibrary(isolate, library, undefined).id,
+    };
   }
 
   const pinEntry = await client.call<{

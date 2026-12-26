@@ -13,6 +13,7 @@ import io.github.mimichunterz.mobileuse.protocol.EvalData
 import io.github.mimichunterz.mobileuse.protocol.EvalReleaseParams
 import io.github.mimichunterz.mobileuse.protocol.EvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalCloseParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
@@ -73,6 +74,7 @@ class RpcRouterTest {
             FlutterEvalResolveResult(
                 vmServiceUri = "ws://127.0.0.1:8181/token=/ws",
                 isolateId = "isolates/1",
+                pinId = "pin_1",
             )
         },
     ) : FlutterEvalService {
@@ -86,6 +88,8 @@ class RpcRouterTest {
             params: EvalReleaseParams,
             isActive: () -> Boolean,
         ): EvalReleaseResult = EvalReleaseResult(released = params.pinId == "pin_1")
+
+        override fun flutterClose(params: FlutterEvalCloseParams) = Unit
     }
 
     private fun decodeRequest(
@@ -191,7 +195,7 @@ class RpcRouterTest {
             ),
         )
         assertEquals(
-            FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/token=/ws", isolateId = "isolates/1"),
+            FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/token=/ws", isolateId = "isolates/1", pinId = "pin_1"),
             GeneratedWireCodec.decodeFlutterEvalResolveResult(flutterResolveOk.result),
         )
         val callerSession = assertIs<RpcErrorResponse>(
@@ -225,7 +229,7 @@ class RpcRouterTest {
             StubFlutterEvalService(
                 onResolve = { params ->
                     observedSessionIds += params.session
-                    FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/token=/ws", isolateId = "isolates/1")
+                    FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/token=/ws", isolateId = "isolates/1", pinId = "pin_1")
                 },
             ),
         )

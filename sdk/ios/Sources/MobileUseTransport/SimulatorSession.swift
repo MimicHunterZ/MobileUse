@@ -37,6 +37,7 @@ internal final class SimulatorSession: @unchecked Sendable {
 
     private enum DeferredAction: Sendable {
         case capture(UiGetTreeParams, CaptureMode)
+        case execute(SessionObjects.Evaluation)
         case flutterResolve(FlutterEvalResolveRpcParams, any FlutterEvalService)
         case flutterRelease(EvalReleaseParams, any FlutterEvalService)
     }
@@ -97,6 +98,19 @@ internal final class SimulatorSession: @unchecked Sendable {
             }
         }
 
+        func handleRuntimeExecute(
+            id _: String,
+            params: IosEvalExecuteParams
+        ) throws -> GeneratedRpcOutcome<EvalValue, DeferredAction> {
+            guard !params.pinId.isEmpty else {
+                throw CaptureError(.invalidArgs, "Invalid eval execution request")
+            }
+            guard let evaluation = session.objects.takeEvaluation(pinId: params.pinId) else {
+                throw CaptureError(.staleRef, "No pending evaluation for this pin")
+            }
+            return .deferred(.execute(evaluation))
+        }
+
         func handleRuntimeRelease(
             id _: String,
             params: EvalReleaseParams
@@ -153,6 +167,7 @@ internal final class SimulatorSession: @unchecked Sendable {
     private struct PendingRequest {
         let token: UUID
         let task: Task<Void, Never>
+        let isEval: Bool
         #if MOBILEUSE_PERFORMANCE
         let receivedAt: UInt64
         let decodeNs: UInt64
@@ -163,6 +178,7 @@ internal final class SimulatorSession: @unchecked Sendable {
     private let queue: DispatchQueue
     private let uiService: (any UiService)?
     private let flutterEvalService: (any FlutterEvalService)?
+    private var usedFlutterEval = false
     private var requests: [String: PendingRequest] = [:]
     private var welcomed = false
     private var pendingForeground: Bool?
@@ -182,15 +198,22 @@ internal final class SimulatorSession: @unchecked Sendable {
     }
 
     deinit {
-        MobileUseEvalBridge.unregister(evalSessionId, objects)
-        for request in requests.values { request.task.cancel() }
+        endSession()
     }
 
     func close() {
+        endSession()
+        connection.cancel()
+    }
+
+    private func endSession() {
         for request in requests.values { request.task.cancel() }
         requests.removeAll()
         MobileUseEvalBridge.unregister(evalSessionId, objects)
-        connection.cancel()
+        guard usedFlutterEval, let flutterEvalService else { return }
+        usedFlutterEval = false
+        let params = FlutterEvalCloseParams(session: evalSessionId)
+        DispatchQueue.main.async { flutterEvalService.flutterClose(params) }
     }
 
     func start(hello: SessionHelloParams) {
@@ -319,6 +342,7 @@ internal final class SimulatorSession: @unchecked Sendable {
         let receivedAt = DispatchTime.now().uptimeNanoseconds
         #endif
         let id = request.id
+        let isEval = request.method == ProtocolMethods.runtimeExecute
         guard !id.isEmpty, requests[id] == nil else { throw InvalidMessage() }
         #if MOBILEUSE_PERFORMANCE
         let decodeStarted = DispatchTime.now().uptimeNanoseconds
@@ -328,7 +352,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             let duration = DispatchTime.now().uptimeNanoseconds - decodeStarted
             emitRpc(id: id, status: "error", decodeNs: duration, receivedAt: receivedAt)
             #endif
-            try sendError(id, RpcError(code: code, message: message, data: nil))
+            try sendError(id, code, message, execution: isEval ? .not_started : nil)
         }
         let timeoutMs = request.timeoutMs ?? Self.defaultTimeoutMs
         guard timeoutMs > 0 else {
@@ -367,7 +391,17 @@ internal final class SimulatorSession: @unchecked Sendable {
                 return try reject(.unsupported, "UI unavailable")
             }
             work = { try await Self.capture(id, options, mode, base, uiService) }
+        case .execute(let evaluation):
+            work = { [objects] in
+                do {
+                    let value = try await evaluation(objects)
+                    return try Self.encodedReply(GeneratedWireCodec.asResponse(value, id: id), capture: nil)
+                } catch {
+                    throw CaptureError(.evalFailed, MobileUseEvalBridge.failureMessage(error))
+                }
+            }
         case .flutterResolve(let params, let flutterEvalService):
+            usedFlutterEval = true
             let sessionParams = FlutterEvalResolveParams(
                 target: params.target,
                 session: evalSessionId,
@@ -393,15 +427,16 @@ internal final class SimulatorSession: @unchecked Sendable {
             } catch {
                 response = .failure(CaptureError(.internal, "Failed to process request"))
             }
-            guard !Task.isCancelled else { return }
+            // A snippet can cancel its own task. The request token in finish detects caller cancellation.
+            guard isEval || !Task.isCancelled else { return }
             queue.async { [weak self] in
                 self?.finish(id, token: token, response: response, deadline: deadline)
             }
         }
         #if MOBILEUSE_PERFORMANCE
-        requests[id] = PendingRequest(token: token, task: task, receivedAt: receivedAt, decodeNs: decodeNs)
+        requests[id] = PendingRequest(token: token, task: task, isEval: isEval, receivedAt: receivedAt, decodeNs: decodeNs)
         #else
-        requests[id] = PendingRequest(token: token, task: task)
+        requests[id] = PendingRequest(token: token, task: task, isEval: isEval)
         #endif
         queue.asyncAfter(deadline: deadline) { [weak self] in
             self?.finish(id, token: token, response: nil, deadline: deadline)
@@ -502,12 +537,12 @@ internal final class SimulatorSession: @unchecked Sendable {
     }
 
     private func resolveResult(pinning target: AnyObject?) -> IosEvalResolveResult {
-        let pinned = target.map(objects.pin)
+        let pinned = objects.pin(target)
         return IosEvalResolveResult(
             session: evalSessionId,
             bridgeModule: MobileUseEvalBridge.bridgeModuleName,
-            pinId: pinned?.pinId,
-            address: pinned?.address
+            pinId: pinned.pinId,
+            address: pinned.address
         )
     }
 
@@ -516,7 +551,7 @@ internal final class SimulatorSession: @unchecked Sendable {
         do {
             guard let response, .now() < deadline else {
                 request.task.cancel()
-                try sendError(id, RpcError(code: .timeout, message: "UI request timed out", data: nil))
+                try sendError(id, .timeout, "Request timed out", execution: request.isEval ? .unknown : nil)
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "timeout", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif
@@ -525,11 +560,15 @@ internal final class SimulatorSession: @unchecked Sendable {
             switch response {
             case .success(let reply):
                 if let capture = reply.capture, registry !== capture.base {
-                    try sendError(id, RpcError(code: .timeout, message: "UI capture superseded", data: nil))
+                    try sendError(id, .timeout, "UI capture superseded", execution: nil)
                     return
                 }
                 switch reply.payload {
                 case .encoded(let data):
+                    if request.isEval, data.count > ProtocolConstants.maxFrameBytes {
+                        try sendError(id, .evalFailed, "Eval result exceeds the RPC frame size", execution: .failed)
+                        return
+                    }
                     try send(data)
                 case .evalTarget(let target):
                     let resolved = resolveResult(pinning: target.value)
@@ -540,7 +579,7 @@ internal final class SimulatorSession: @unchecked Sendable {
                 emitRpc(id: id, status: "ok", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif
             case .failure(let error):
-                try sendError(id, RpcError(code: error.code, message: error.message, data: nil))
+                try sendError(id, error.code, error.message, execution: request.isEval ? .failed : nil)
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "error", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif
@@ -562,8 +601,20 @@ internal final class SimulatorSession: @unchecked Sendable {
     }
     #endif
 
-    private func sendError(_ id: String, _ error: RpcError) throws {
-        try send(.errorResponse(RpcErrorResponse(id: id, error: error)))
+    private func sendError(_ id: String, _ code: ErrorCode, _ message: String, execution: EvalExecution?) throws {
+        let data = try execution.map { state in
+            guard case .object(let fields) = GeneratedWireCodec.encodeEvalErrorData(.init(execution: state)) else {
+                throw InvalidMessage()
+            }
+            return fields
+        }
+        let error = RpcError(code: code, message: message, data: data)
+        let payload = try GeneratedWireCodec.encodeMessage(.errorResponse(RpcErrorResponse(id: id, error: error)))
+        if execution == .failed, payload.count > ProtocolConstants.maxFrameBytes {
+            let oversized = RpcError(code: code, message: "Eval error exceeds the RPC frame size", data: data)
+            return try send(.errorResponse(RpcErrorResponse(id: id, error: oversized)))
+        }
+        try send(payload)
     }
 
     private func send(_ message: RpcMessage) throws {

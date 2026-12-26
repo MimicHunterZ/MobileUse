@@ -7,6 +7,7 @@ import io.github.mimichunterz.mobileuse.protocol.EvalErrorData
 import io.github.mimichunterz.mobileuse.protocol.EvalReleaseParams
 import io.github.mimichunterz.mobileuse.protocol.EvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalCloseParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
@@ -74,4 +75,5 @@ interface FlutterEvalService {
         evalHandle: (Int) -> WeakEvalHandle?,
     ): FlutterEvalResolveResult
     suspend fun flutterRelease(params: EvalReleaseParams, isActive: () -> Boolean): EvalReleaseResult
+    fun flutterClose(params: FlutterEvalCloseParams)
 }

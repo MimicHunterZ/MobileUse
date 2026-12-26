@@ -4,7 +4,7 @@
 package io.github.mimichunterz.mobileuse.protocol
 
 public object ProtocolConstants {
-    public const val PROTOCOL_VERSION: Int = 1
+    public const val PROTOCOL_VERSION: Int = 2
     public const val MAX_FRAME_BYTES: Int = 16777216
     public const val IOS_SIMULATOR_PORT_START: Int = 27100
     public const val IOS_SIMULATOR_PORT_END: Int = 27119
@@ -21,6 +21,7 @@ public object ProtocolMethods {
     public const val PONG: String = "pong"
     public const val RUNTIME_EVAL: String = "runtime.eval"
     public const val RUNTIME_RESOLVE: String = "runtime.resolve"
+    public const val RUNTIME_EXECUTE: String = "runtime.execute"
     public const val RUNTIME_RELEASE: String = "runtime.release"
     public const val RUNTIME_FLUTTER_RESOLVE: String = "runtime.flutterResolve"
     public const val RUNTIME_FLUTTER_RELEASE: String = "runtime.flutterRelease"
@@ -29,6 +30,7 @@ public object ProtocolMethods {
     public const val RUNTIME_MODULE: String = "runtime"
     public const val RUNTIME_EVAL_METHOD: String = "eval"
     public const val RUNTIME_RESOLVE_METHOD: String = "resolve"
+    public const val RUNTIME_EXECUTE_METHOD: String = "execute"
     public const val RUNTIME_RELEASE_METHOD: String = "release"
     public const val RUNTIME_FLUTTER_RESOLVE_METHOD: String = "flutterResolve"
     public const val RUNTIME_FLUTTER_RELEASE_METHOD: String = "flutterRelease"
@@ -284,8 +286,12 @@ public data class IosEvalResolveParams(
 public data class IosEvalResolveResult(
     public val session: Int,
     public val bridgeModule: String,
-    public val pinId: String? = null,
+    public val pinId: String,
     public val address: String? = null
+)
+
+public data class IosEvalExecuteParams(
+    public val pinId: String
 )
 
 public data class FlutterEvalResolveRpcParams(
@@ -310,7 +316,11 @@ public data class FlutterEvalResolveParams(
 public data class FlutterEvalResolveResult(
     public val vmServiceUri: String,
     public val isolateId: String,
-    public val pinId: String? = null
+    public val pinId: String
+)
+
+public data class FlutterEvalCloseParams(
+    public val session: Int
 )
 
 public data class EvalHandle(

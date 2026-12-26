@@ -72,7 +72,7 @@ Android 依据已启动且未停止的 Activity 判断前台，iOS 依据应用�
 
 ## 4. 设备锁与命令调度
 
-同一设备的 `tree`、`find`、`locate`、`eval` 与输入共用串行队列。不同设备可并行。设备与应用发现、锁管理可独立执行。目标选择见 [CLI 参数](../.agents/skills/mobileuse/SKILL.md#全局参数与环境变量)，调度取舍见 [ADR 0014](adr/0014-device-lock-and-command-execution.md)。
+同一设备的 `tree`、`find`、`locate`、`eval` 与输入共用串行队列。[异步求值](architecture/runtime.md#运行时与资源释放)挂起时，应用可以继续处理事件，该设备的后续命令仍需等待。不同设备可并行。设备与应用发现、锁管理可独立执行。目标选择见 [CLI 参数](../.agents/skills/mobileuse/SKILL.md#全局参数与环境变量)，调度取舍见 [ADR 0014](adr/0014-device-lock-and-command-execution.md)。
 
 | 时机 | 对命令的影响 |
 |---|---|

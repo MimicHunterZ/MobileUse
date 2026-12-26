@@ -23,6 +23,13 @@ final class EvalInbox {
 
     func currentRetries() -> Int { retryCount }
 
+    @MainActor
+    func retry() async throws -> Int {
+        try await Task.sleep(nanoseconds: 10_000_000)
+        retryCount += 1
+        return retryCount
+    }
+
     func trace(_ marker: String) {
         let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("eval-trace.log")
         let line = Data((marker + "\n").utf8)

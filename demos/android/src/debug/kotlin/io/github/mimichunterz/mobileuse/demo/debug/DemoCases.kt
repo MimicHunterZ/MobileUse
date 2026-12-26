@@ -64,6 +64,7 @@ import io.github.mimichunterz.mobileuse.demo.MainActivity
 import io.github.mimichunterz.mobileuse.demo.MockCanvasHostView
 import io.github.mimichunterz.mobileuse.demo.MockCanvasWidget
 import io.github.mimichunterz.mobileuse.demo.VipBadgeView
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 
 private data class DemoCase(
@@ -163,6 +164,16 @@ class CaseScenarioActivity : ComponentActivity() {
     companion object {
         fun intent(context: Context, id: String) = Intent(context, CaseScenarioActivity::class.java)
             .putExtra("scene", id)
+    }
+
+    suspend fun userName(): String = findViewById<EditText>(io.github.mimichunterz.mobileuse.demo.R.id.input_user).text.toString()
+
+    suspend fun renameUser(name: String, delayMillis: Long): String {
+        require(delayMillis >= 0) { "Invalid delay" }
+        delay(delayMillis)
+        require(name.isNotBlank()) { "Missing user name" }
+        findViewById<EditText>(io.github.mimichunterz.mobileuse.demo.R.id.input_user).setText(name)
+        return userName()
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {

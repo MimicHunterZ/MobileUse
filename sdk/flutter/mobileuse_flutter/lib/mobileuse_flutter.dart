@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:developer' show Service;
+import 'dart:developer' show Service, registerExtension;
 import 'dart:isolate' show Isolate;
 
 import 'package:flutter/foundation.dart';
@@ -35,13 +35,13 @@ abstract final class MobileUseFlutter {
     binding.ensureSemantics();
     await binding.endOfFrame;
     await binding.waitUntilFirstFrameRasterized;
+    registerExtension(wire.flutterEvalExtension, MobileUseEvalBridge.evaluate);
     await bindSnapshotChannel();
   }
 
   @visibleForTesting
   static Future<void> bindSnapshotChannel() {
     final binding = WidgetsBinding.instance;
-    MobileUseEvalBridge.ensureInitialized();
     return wire.bindSnapshotChannel(
       (usePoints, flat) async {
         if (binding.hasScheduledFrame) await binding.endOfFrame;
@@ -52,6 +52,7 @@ abstract final class MobileUseFlutter {
         lookupElement: (id) => _elements[id]?.target,
       ),
       evalRelease: (params) async => MobileUseEvalBridge.release(params),
+      evalClose: (params) async => MobileUseEvalBridge.close(params),
     );
   }
 }

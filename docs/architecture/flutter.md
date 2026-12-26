@@ -114,12 +114,13 @@ Dart 端按 Element 身份分配编号，仅弱引用原对象。通道响应包
 
 ### 目标复核与临时引用
 
-`evalResolve` 与 `evalRelease` 复用 `io.github.mimichunterz.mobileuse/tree` 通道。原生服务传入强类型参数，生成的调用对象绑定方法名、请求编码和结果解码。
+`evalResolve`、`evalRelease` 和 `evalClose` 复用 `io.github.mimichunterz.mobileuse/tree` 通道。原生服务传入强类型参数，生成的调用对象绑定方法名、请求编码和结果解码。
 
-- **会话隔离**：原生 SDK 为每个连接分配会话编号，向 Dart 转发解析请求时附上该编号。Dart 发现编号变化后清除上一会话的对象表和待消费的 pin。会话编号与[节点引用的内外编号](live-node-queries.md)相互独立。
-- **节点与引擎校验**：原生 SDK 仅向求值插件提供按编号查询句柄的只读接口。两端 `NodeRegistry` 为 Flutter 虚拟节点保留轻量弱引用句柄（含引擎挂载标记与 Dart `elementId`）。解析 `@ref` 时先在原生主线程校验宿主挂载与引擎代次有效，再向所属引擎转发（Android 后台无需重采整树）；无绑定且存在多个活跃引擎时返回 `AMBIGUOUS` 并列出候选 Isolate。
-- **Dart 桥接（[eval_bridge.dart](../../sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart)）**：通过 `Service.getInfo()` 获取 `serverWebSocketUri`（为空时按需启用内建 Web 服务），显式预热 `MobileUseEvalBridge.runtime` 与 `_pendingPins` 静态字段避免 VM Service 读到 `@Sentinel`。节点目标校验 `element.mounted` 区分 `NOT_HITTABLE` 与 `STALE_REF`，将 `self`（`Element`）、`state`、`widget`、`renderObject` 存入 `_pendingPins[pinId]` 并挂短 TTL 定时器；对象句柄目标按当前 SDK 连接代次检索弱引用 `SessionObjects` 表。
-- **编码与消费**：生成的 `muBridge.encode` 负责封装求值结果和句柄列表。Dart 遍历回调通过 `EvalDataWriter` 写入值，使用显式栈处理深层结构，规则与 Android / iOS 对齐（超安全整数与非有限浮点转字符串、循环引用与非基本类型签发 `obj_<32hex>`）。正常路径在求值包装闭包入口第一时间调用 `muBridge.consumePin(pinId)` 释放临时强引用，省去成功路径的 `release` 往返；仅当未进入执行或结果未知时由 `mobileuse-daemon` 的 `finally` 调 `runtime.flutterRelease`。
+原生 SDK 在转发时附上会话编号。解析 `@ref` 时，由原生主线程复核宿主挂载状态与引擎代次，再向所属引擎传递 Dart `elementId`。无目标且存在多个活跃引擎时，原生服务释放探测用的临时引用，返回 `AMBIGUOUS` 并列出候选 Isolate。
+
+[Dart 桥接](../../sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart)对每次求值分配带有效期的 `pinId`。节点目标校验 `element.mounted`，保存 `self`、`state`、`widget` 和 `renderObject`。对象目标从当前会话的弱引用表取得实例。无目标时仅保留登记闭包所需的条目。
+
+使用过 Dart 求值的 SDK 连接关闭时，原生服务向各就绪引擎发送 `evalClose(session)`。Dart 仅在编号匹配时清除旧对象表、待执行闭包并结束等待。新会话先到达时也会完成清理，延迟到达的旧关闭通知不会影响新请求。
 
 ### `mobileuse-daemon` 短连接双模式执行
 
@@ -130,10 +131,10 @@ sequenceDiagram
     participant VM as Dart VM Service / DDS
     participant FS as 本地 frontend_server
     M->>SDK: runtime.flutterResolve（iOS 先校验前台）
-    SDK-->>M: vmServiceUri, isolateId, pinId?
+    SDK-->>M: vmServiceUri, isolateId, pinId
     M->>VM: HTTP Upgrade /ws（探测 302 跟随 DDS，无 302 时发 Close 帧）
     M->>VM: WebSocket 建连 + streamListen("Service")
-    M->>VM: getVM / getIsolate / getObject（解析 muBridge、4 变量与声明库）
+    M->>VM: getIsolate / getObject（解析临时引用、目标变量与声明库）
     alt 存在外部 ServiceRegistered(compileExpression)
         M->>VM: evaluate（协同复用外部编译器）
     else 无外部编译器（独立模式）
@@ -143,9 +144,17 @@ sequenceDiagram
         M->>FS: compile-expression（单行折叠）
         FS-->>M: 增量 Kernel 字节
     end
-    VM-->>M: 编码 JSON 字符串（超长按 32 KB 分片 getObject 直读）
-    M->>VM: finally 立即关闭短连接（不阻塞外部 flutter attach）
+    VM-->>M: 闭包登记结果
+    M->>VM: ext.mobileuse.eval(isolateId, pinId, timeoutMs)
+    VM->>SDK: 取出并执行异步闭包
+    SDK-->>VM: 等待完成并编码返回值及句柄
+    VM-->>M: EvalValue 或错误
+    M->>VM: 关闭短连接
 ```
+
+`evaluate` 在选定库中编译并登记闭包，保留对私有成员的访问。守护进程随后通过同一连接调用 Debug 插件注册的 [`ext.mobileuse.eval`](../../protocol/schema/eval.ts)。扩展只允许领取一次，在目标 UI Isolate 等待完成，通过生成的 `EvalDataWriter` 和现有显式栈编码完整结果。只有第二个请求发出后，片段才可能产生业务副作用。
+
+编译失败或执行中断时，守护进程通过 `runtime.flutterRelease` 释放待执行的闭包或结束等待。iOS 应用在后台时，守护进程等原连接报告回到前台再发送释放请求。若原连接先关闭，则由 `evalClose` 清理。临时引用过期和执行超时也会清理对应的状态。Dart 收到取消或达到截止时间后，迟到结果不再编码，原 Future 仍可能继续写入。
 
 - **双宿主传输与前台约束**：Dart VM Service 不挂起目标进程，执行期间无需暂停 `AppLink` 心跳。Android 经 `AdbForwards` 开闭临时 `tcp:0 -> tcp:<devicePort>` 转发，后台可用；iOS 模拟器直连 `127.0.0.1:<port>` 并原地读取 `App.framework/flutter_assets/kernel_blob.bin`，但必须在触发任何解析与端口探测前通过 `requireForeground` 校验前台，后台直接返回 `APP_NOT_FOREGROUND` 保护挂起进程的 `vm-service` 隔离体。
 - **独立模式取包。** Android 以安装路径、文件大小和修改时间识别 APK。为兼容 API 24，缓存未命中时通过 `adb shell -T cat` 读取安装包，核对字节数后再提取 Kernel。[Kernel 解析器](../../packages/mobileuse-daemon/src/eval/flutter-kernel.ts)按每个库的 `fileUri` 索引读取源码路径，结合包导入 URI 和库语言版本重建 `package_config.json`，无需本地应用源码。

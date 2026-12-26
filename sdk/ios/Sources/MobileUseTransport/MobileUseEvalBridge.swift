@@ -116,6 +116,46 @@ public enum MobileUseEvalBridge {
         evaluateAny(session: session, body)
     }
 
+    // LLDB drops actor isolation on async closure literals. A named function retains it.
+    public static func evaluate<T>(session _: Int, _ body: () async throws -> T) -> String {
+        T.self == Void.self ? "ASYNC_VOID" : "ASYNC_VALUE"
+    }
+
+    @_disfavoredOverload
+    public static func evaluate(session _: Int, _ body: () async throws -> Any?) -> String {
+        "ASYNC_VALUE"
+    }
+
+    public static func registerMain<T>(
+        session: Int, pinId: String, _ body: @escaping @MainActor () async throws -> T
+    ) -> String {
+        registerEvaluation(session, pinId) { @MainActor objects in
+            try Task.checkCancellation()
+            let result = try await body()
+            try Task.checkCancellation()
+            return EvalEncoder(objects: objects).encodeValue(result)
+        }
+    }
+
+    public static func registerWorker<T>(
+        session: Int, pinId: String, _ body: @escaping @Sendable () async throws -> T
+    ) -> String {
+        registerEvaluation(session, pinId) { objects in
+            try Task.checkCancellation()
+            let result = try await body()
+            try Task.checkCancellation()
+            return EvalEncoder(objects: objects).encodeValue(result)
+        }
+    }
+
+    private static func registerEvaluation(
+        _ session: Int, _ pinId: String, _ evaluation: @escaping SessionObjects.Evaluation
+    ) -> String {
+        let objects = lock.withLock { sessions[session]?.value }
+        guard objects?.register(evaluation, pinId: pinId) == true else { return "STALE" }
+        return "ASYNC"
+    }
+
     private static func evaluateAny(session: Int, _ body: () throws -> Any?) -> String {
         do {
             return encodeSuccess(try body(), session: session)
@@ -125,11 +165,7 @@ public enum MobileUseEvalBridge {
     }
 
     internal static func encodeSuccess(_ value: Any?, session: Int) -> String {
-        let objects: SessionObjects? = {
-            lock.lock()
-            defer { lock.unlock() }
-            return sessions[session]?.value
-        }()
+        let objects = lock.withLock { sessions[session]?.value }
         guard let objects else {
             return encodeFailure(InvalidSessionError(session: session))
         }
@@ -144,10 +180,13 @@ public enum MobileUseEvalBridge {
         }
     }
 
-    internal static func encodeFailure(_ error: any Error) -> String {
+    internal static func failureMessage(_ error: any Error) -> String {
         let description = String(reflecting: error)
-        let message = description.isEmpty ? "Evaluation failed" : description
-        return storeBuffer(tag: .err, bytes: Array(message.utf8))
+        return description.isEmpty ? "Evaluation failed" : description
+    }
+
+    internal static func encodeFailure(_ error: any Error) -> String {
+        storeBuffer(tag: .err, bytes: Array(failureMessage(error).utf8))
     }
 
     private static func storeBuffer(tag: ResultTag, bytes: [UInt8]) -> String {

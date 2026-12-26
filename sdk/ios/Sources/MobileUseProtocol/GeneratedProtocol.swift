@@ -3,7 +3,7 @@
 import Foundation
 
 public enum ProtocolConstants {
-    public static let protocolVersion: Int = 1
+    public static let protocolVersion: Int = 2
     public static let maxFrameBytes: Int = 16777216
     public static let iosSimulatorPortStart: Int = 27100
     public static let iosSimulatorPortEnd: Int = 27119
@@ -20,6 +20,7 @@ public enum ProtocolMethods {
     public static let pong = "pong"
     public static let runtimeEval = "runtime.eval"
     public static let runtimeResolve = "runtime.resolve"
+    public static let runtimeExecute = "runtime.execute"
     public static let runtimeRelease = "runtime.release"
     public static let runtimeFlutterResolve = "runtime.flutterResolve"
     public static let runtimeFlutterRelease = "runtime.flutterRelease"
@@ -28,6 +29,7 @@ public enum ProtocolMethods {
     public static let runtimeModule = "runtime"
     public static let runtimeEvalMethod = "eval"
     public static let runtimeResolveMethod = "resolve"
+    public static let runtimeExecuteMethod = "execute"
     public static let runtimeReleaseMethod = "release"
     public static let runtimeFlutterResolveMethod = "flutterResolve"
     public static let runtimeFlutterReleaseMethod = "flutterRelease"
@@ -479,19 +481,29 @@ public struct IosEvalResolveParams: Equatable, Sendable {
 public struct IosEvalResolveResult: Equatable, Sendable {
     public let session: Int
     public let bridgeModule: String
-    public let pinId: String?
+    public let pinId: String
     public let address: String?
 
     public init(
         session: Int,
         bridgeModule: String,
-        pinId: String? = nil,
+        pinId: String,
         address: String? = nil
     ) {
         self.session = session
         self.bridgeModule = bridgeModule
         self.pinId = pinId
         self.address = address
+    }
+}
+
+public struct IosEvalExecuteParams: Equatable, Sendable {
+    public let pinId: String
+
+    public init(
+        pinId: String
+    ) {
+        self.pinId = pinId
     }
 }
 
@@ -547,16 +559,26 @@ public struct FlutterEvalResolveParams: Equatable, Sendable {
 public struct FlutterEvalResolveResult: Equatable, Sendable {
     public let vmServiceUri: String
     public let isolateId: String
-    public let pinId: String?
+    public let pinId: String
 
     public init(
         vmServiceUri: String,
         isolateId: String,
-        pinId: String? = nil
+        pinId: String
     ) {
         self.vmServiceUri = vmServiceUri
         self.isolateId = isolateId
         self.pinId = pinId
+    }
+}
+
+public struct FlutterEvalCloseParams: Equatable, Sendable {
+    public let session: Int
+
+    public init(
+        session: Int
+    ) {
+        self.session = session
     }
 }
 

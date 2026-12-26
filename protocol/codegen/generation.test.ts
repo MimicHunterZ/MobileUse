@@ -2,7 +2,9 @@ import { Type } from "@sinclair/typebox";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   FLUTTER_CHANNEL_SCHEMAS,
+  FLUTTER_EVAL_EXTENSION,
   FlutterChannel,
+  FlutterEvalCloseParamsSchema,
   FlutterSnapshotNodeSchema,
   FlutterSnapshotSchema,
   PROTOCOL_SCHEMAS,
@@ -356,15 +358,17 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
   expect(dart).toContain("return _encodeWire(await capture(usePoints, flat));");
   expect(dart).toContain("return _encodeWire(await evalResolve(params));");
   expect(dart).toContain("return _encodeWire(await evalRelease(params));");
+  expect(dart).toContain("return _encodeWire(await evalClose(params));");
+  expect(dart).toContain(`const flutterEvalExtension = '${FLUTTER_EVAL_EXTENSION}';`);
+  expect(dart).toContain("FlutterEvalExtensionParams decodeFlutterEvalExtensionParams(");
+  expect(dart).toContain("String encodeFlutterEvalExtensionError(FlutterEvalExtensionError error)");
   expect(dart).toContain("enum ErrorCode implements _WireValue {");
   expect(dart).toContain("staleRef('STALE_REF'),");
-  expect(dart).toContain("final class FlutterEvalBridgeRuntime {");
-  expect(dart).toContain("final void Function(String) consumePin;");
-  expect(dart).toContain("String encode(Object? value) {");
-  expect(dart).not.toContain("String encodeEvalValue(");
-  expect(dart).toContain("return writer._finish();");
   expect(dart).toContain("final class EvalDataWriter {");
   expect(dart).toContain("EvalDataWriter._();");
+  expect(dart).toContain("static String encode(void Function(EvalDataWriter) write)");
+  expect(dart).toContain("return writer._finish();");
+  expect(dart).not.toContain("consumePin");
   expect(dart).not.toContain("StringBuffer out");
   expect(dart).toContain("void writeEvalHandle({required String handle, required String type})");
   expect(dart).toContain(
@@ -619,6 +623,12 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     expect(() => buildGenerationPlan(buildIR(schemas), [])).toThrow(
       'Flutter evalResolve references unknown schema "FlutterEvalResolveParams"',
     );
+    const missingError = FLUTTER_CHANNEL_SCHEMAS.filter(
+      (schema) => schema.$id !== "FlutterEvalExtensionError",
+    );
+    expect(() => buildGenerationPlan(buildIR(missingError), [])).toThrow(
+      "Incomplete Flutter eval extension contract",
+    );
   });
 
   it("declares optional Flutter eval methods only when flutterEvalService is present", () => {
@@ -636,6 +646,7 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       "EvalTarget",
       "EvalReleaseParams",
       "FlutterEvalResolveParams",
+      "FlutterEvalCloseParams",
     ]);
     expect(plan.flutterEval?.resultTypes.map((t) => t.name)).toEqual([
       "EvalReleaseResult",
@@ -954,7 +965,13 @@ describe("emitDart decoder generation", () => {
         { $id: "FlutterEvalResolveParams", additionalProperties: false },
       );
       const plan = buildGenerationPlan(
-        buildIR([resolveParams, resolveResult, releaseParams, releaseResult]),
+        buildIR([
+          resolveParams,
+          resolveResult,
+          releaseParams,
+          releaseResult,
+          FlutterEvalCloseParamsSchema,
+        ]),
         [],
       );
       expect(() => emitDart(plan, constants)).toThrow(
@@ -972,7 +989,14 @@ describe("emitDart decoder generation", () => {
       { $id: "FlutterEvalResolveParams", additionalProperties: false },
     );
     const plan = buildGenerationPlan(
-      buildIR([stageEnum, resolveParams, resolveResult, releaseParams, releaseResult]),
+      buildIR([
+        stageEnum,
+        resolveParams,
+        resolveResult,
+        releaseParams,
+        releaseResult,
+        FlutterEvalCloseParamsSchema,
+      ]),
       [],
     );
     const dart = emitDart(plan, constants);

@@ -11,7 +11,7 @@
 | `eval obj_…` | 查当前连接内登记的运行时 | 按对象身份查弱引用。原实例被回收后句柄失效 |
 | 无目标的 `eval` | 按[运行时选择规则](../../.agents/skills/mobileuse/references/eval.md#选择运行时)检查参数、源码和应用能力，无需先采集 | 多个 Flutter 引擎同时活跃时需用节点或句柄确定引擎 |
 
-[CLI](../../packages/cli/src/commands/eval.ts) 将内联或文件源码连同文件路径（如有）和绝对截止时间发给 `mobileuse-daemon`。守护进程据此检查后缀、目标和运行时，按剩余时间调度。Android 原生结果受 [RPC 帧大小](../../protocol/schema/common.ts) 约束。
+[CLI](../../packages/cli/src/commands/eval.ts) 将内联或文件源码连同文件路径（如有）和绝对截止时间发给 `mobileuse-daemon`。守护进程据此检查后缀、目标和运行时，按剩余时间调度。Android 原生和 iOS 异步求值通过 SDK 连接回传结果，受 [RPC 帧大小](../../protocol/schema/common.ts) 约束。
 
 运行时编码器随结果单独报告本次签发或复用的句柄。`mobileuse-daemon` 只登记这份列表，业务对象返回的同名 `handle`、`type` 字段不会改变后续路由。源码标记和对象身份分别取证，缺少标记可返回 `unavailable`，原目标失效时不能改查同一行创建的另一实例。见 [ADR 0015](../adr/0015-source-location-evidence.md) 和 [ADR 0017](../adr/0017-session-node-references.md)。
 
@@ -52,7 +52,11 @@ AAPT2 链接时附加 Debug overlay。宿主实际已有其他链接参数时传
 
 ## 运行时与资源释放
 
+三端都在片段完成后编码一次返回值。排队、编译、目标复核、执行和等待完成共用同一个截止时间。[ADR 0023](../adr/0023-async-eval.md) 记录了原生挂起函数、Swift 闭包重载与 Dart 异步闭包的选择依据。
+
 **Android 原生。** 开发机用 [Kotlin 编译器和 D8](../../sdk/android/README.md#kotlin-片段编译) 编译片段。编译类路径只有 Android 平台 API 与 Kotlin 标准库，访问业务类型需反射，见 [ADR 0016](../adr/0016-android-eval-platform-classpath.md)。[EvalModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 在可调试进程内为每次执行创建独立的类加载器，父加载器来自应用。API 24–25 通过应用私有缓存加载 DEX；API 26 支持单个内存 DEX 缓冲区，多个内存 DEX 缓冲区需 API 27+。节点在主线程解析，切换到工作线程执行时，界面可能已变化。
+
+[片段工厂](../../packages/mobileuse-daemon/src/eval/kotlin.ts)返回 `suspend () -> Any?`，SDK 在原请求协程内调用。主线程模式在复核节点后直接进入片段，挂起期间让出主线程。`callSuspend` 将当前 `Continuation` 作为反射调用的末尾参数，支持直接返回或挂起后恢复。请求取消会传给可取消的挂起点。
 
 **iOS 模拟器原生。** 以下以绑定目标的求值为例。调试器附着后会暂停应用，SDK 此时无法正常响应 RPC。[短调试会话](../../packages/mobileuse-daemon/src/eval/ios.ts)将需要 SDK 配合的步骤安排在附着前后。
 
@@ -63,22 +67,38 @@ sequenceDiagram
     participant L as lldb-dap
     D->>D: 检查前台，解析 Swift 片段
     D->>S: runtime.resolve
-    S-->>D: 复核目标，临时持有实例并返回地址
+    S-->>D: pinId 和目标地址
     D->>D: 暂停本连接心跳
     D->>L: 附着应用，选择主线程或工作线程栈帧
-    L->>S: 在目标进程求值并编码结果
-    D->>L: readMemory
-    L-->>D: 结果缓冲区字节
+    D->>L: evaluate，编译片段并选择闭包重载
+    alt 同步闭包
+        L-->>D: 执行并返回结果缓冲区描述符
+        D->>L: readMemory
+        L-->>D: 结果缓冲区字节
+    else 异步闭包
+        L-->>D: ASYNC_VOID 或 ASYNC_VALUE
+        D->>L: evaluate，在同一栈帧编译具名异步函数
+        L->>S: 按 pinId 登记函数
+        L-->>D: ASYNC
+    end
     D->>L: disconnect，保留目标进程
     D->>D: 恢复心跳
-    D->>S: runtime.release
+    opt 已登记异步函数
+        D->>S: runtime.execute(pinId)
+        S-->>D: 等待完成后返回求值结果或错误
+    end
+    D->>S: runtime.release(pinId)
 ```
 
-[MobileUseEvalBridge](../../sdk/ios/Sources/MobileUseTransport/MobileUseEvalBridge.swift) 在进程内写出结果缓冲区。[DAP 客户端](../../packages/mobileuse-daemon/src/eval/lldb-dap.ts) 直接读取字节，避免依赖调试器的文本摘要。异常退出求值流程时仍尝试断开调试器、恢复心跳并释放临时引用。设计依据见 [ADR 0009](../adr/0009-mobileuse-daemon-managed-native-debugging.md)。
+[MobileUseEvalBridge](../../sdk/ios/Sources/MobileUseTransport/MobileUseEvalBridge.swift) 的同步重载写出结果缓冲区，[DAP 客户端](../../packages/mobileuse-daemon/src/eval/lldb-dap.ts) 直接读取字节。异步重载只区分 `Void` 和有返回值的片段。[第二次求值](../../packages/mobileuse-daemon/src/eval/swift.ts) 将片段编译成 `@MainActor` 或 `@Sendable` 函数，登记到 [SessionObjects](../../sdk/ios/Sources/MobileUseTransport/SessionObjects.swift)。两次编译期间均不执行异步片段。
+
+即使无目标，`runtime.resolve` 也签发一次性 `pinId`，此时省略地址。`runtime.execute` 在原会话内取出函数后执行，重复领取会失败。主线程模式在 `MainActor` 上恢复，工作线程模式允许在不同工作线程间切换。
+
+登记成功后，守护进程先断开调试器、恢复心跳，再检查会话、前台状态和剩余时间。此时放弃执行可以确认片段未开始。若在收到重载选择结果前失去回执，同步代码可能已执行。清理时释放未领取的函数和目标引用，断连时清空会话。调试器的生命周期见 [ADR 0009](../adr/0009-mobileuse-daemon-managed-native-debugging.md)。
 
 **Flutter。** 原生插件负责定位引擎和实例，`mobileuse-daemon` 通过短连接 Dart VM Service 执行，期间保持 SDK 心跳。外部调试器已提供编译服务时复用该服务，否则由开发机启动匹配版本的编译器。临时引用的消费与释放见 [Dart 执行流程](flutter.md#6-dart-代码执行eval)。
 
-所有后端共享[设备队列](../architecture.md#4-设备锁与命令调度)。Android 支持后台求值，iOS 模拟器在访问原生调试器或 Dart VM Service 前均要求应用位于前台。取消等待后，同步代码仍可能继续执行。请求发出后无法确认结果时，按[执行状态](../../.agents/skills/mobileuse/references/eval.md#失败与取消)核实副作用，避免重复执行。
+所有后端共享[设备队列](../architecture.md#4-设备锁与命令调度)。Android 支持后台求值，iOS 模拟器在访问原生调试器或 Dart VM Service 前均要求应用位于前台。取消等待后，已发出的操作仍可能继续执行。请求发出后无法确认结果时，按[执行状态](../../.agents/skills/mobileuse/references/eval.md#失败与取消)核实副作用，避免重复执行。
 
 ## 实验依据
 

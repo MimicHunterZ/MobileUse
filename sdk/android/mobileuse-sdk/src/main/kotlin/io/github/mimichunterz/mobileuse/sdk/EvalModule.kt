@@ -31,6 +31,7 @@ internal class EvalModule(
     private val capture: UiCapture,
 ) : EvalService {
     override suspend fun evaluate(params: AndroidEvalParams, context: EvalRequestContext): EvalValue {
+        val checkCoroutine = currentRequestCheck()
         var started = false
         try {
             val objects = context.objects
@@ -38,7 +39,6 @@ internal class EvalModule(
             if (target is EvalNode && target.localId <= 0) {
                 throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval node")
             }
-            val checkCoroutine = currentRequestCheck()
             val checkActive: () -> Unit = {
                 checkCoroutine()
                 context.checkActive()
@@ -47,15 +47,21 @@ internal class EvalModule(
             val loader = loadDex(params.dex, ctx.application.classLoader)
             val entry = loader.loadClass("io.github.mimichunterz.mobileuse.eval.SnippetKt")
             check(entry.classLoader === loader) { "Host defines the eval entry point" }
-            val execute = entry.getMethod("execute", Application::class.java, Any::class.java)
+            val create = entry.getMethod("create", Application::class.java, Any::class.java)
             fun instance(node: Any): Any {
                 if (node !is NodeHandle) return node
                 return node.evalTarget ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "No Android instance for this virtual node")
             }
-            fun run(self: Any?): EvalValue {
+            suspend fun run(self: Any?): EvalValue {
+                @Suppress("UNCHECKED_CAST")
+                val execute = try {
+                    create.invoke(null, ctx.application, self) as (suspend () -> Any?)
+                } catch (failure: InvocationTargetException) {
+                    throw failure.targetException
+                }
                 checkActive()
                 started = true
-                val result = execute.invoke(null, ctx.application, self)
+                val result = execute()
                 checkActive()
                 return EvalEncoder(objects, checkActive).encodeValue(result)
             }
@@ -82,11 +88,11 @@ internal class EvalModule(
                 }
             }
             return when (params.thread) {
-                EvalThread.MAIN -> MainThread.run { run(self) }
+                EvalThread.MAIN -> MainThread.runSuspending { run(self) }
                 EvalThread.WORKER -> run(self)
             }
-        } catch (failure: Throwable) {
-            val cause = (failure as? InvocationTargetException)?.targetException ?: failure
+        } catch (cause: Throwable) {
+            checkCoroutine()
             val code = if (started) ErrorCode.EVAL_FAILED else (cause as? MobileUseException)?.code ?: ErrorCode.INTERNAL
             val execution = if (started) EvalExecution.FAILED else EvalExecution.NOT_STARTED
             val message = if (cause is MobileUseException && !started) cause.message else cause.toString()

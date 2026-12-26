@@ -380,40 +380,69 @@ final class FlutterEvalResolveParams implements _WireValue {
 final class FlutterEvalResolveResult implements _WireValue {
   String vmServiceUri;
   String isolateId;
-  String? pinId;
+  String pinId;
   FlutterEvalResolveResult({
     required this.vmServiceUri,
     required this.isolateId,
-    this.pinId,
+    required this.pinId,
   });
   @override
   Map<String, Object?> _encode() => {
     'vmServiceUri': vmServiceUri,
     'isolateId': isolateId,
-    if (pinId != null) 'pinId': pinId,
+    'pinId': pinId,
   };
 }
 
-final class FlutterEvalBridgeRuntime {
-  FlutterEvalBridgeRuntime({
-    required void Function(EvalDataWriter, Object?) writeValue,
-    required this.consumePin,
-  }) : _writeValue = writeValue;
+final class FlutterEvalCloseParams implements _WireValue {
+  int session;
+  FlutterEvalCloseParams({
+    required this.session,
+  });
+  @override
+  Map<String, Object?> _encode() => {
+    'session': session,
+  };
+}
 
-  final void Function(EvalDataWriter, Object?) _writeValue;
-  final void Function(String) consumePin;
+final class FlutterEvalExtensionParams implements _WireValue {
+  String pinId;
+  String timeoutMs;
+  FlutterEvalExtensionParams({
+    required this.pinId,
+    required this.timeoutMs,
+  });
+  @override
+  Map<String, Object?> _encode() => {
+    'pinId': pinId,
+    'timeoutMs': timeoutMs,
+  };
+}
 
-  String encode(Object? value) {
-    final writer = EvalDataWriter._();
-    _writeValue(writer, value);
-    return writer._finish();
-  }
+final class FlutterEvalExtensionError implements _WireValue {
+  ErrorCode code;
+  String message;
+  FlutterEvalExtensionError({
+    required this.code,
+    required this.message,
+  });
+  @override
+  Map<String, Object?> _encode() => {
+    'code': code,
+    'message': message,
+  };
 }
 
 enum _Scope { root, done, emptyArray, array, emptyObject, object, afterKey }
 
 final class EvalDataWriter {
   EvalDataWriter._();
+
+  static String encode(void Function(EvalDataWriter) write) {
+    final writer = EvalDataWriter._();
+    write(writer);
+    return writer._finish();
+  }
 
   final _out = StringBuffer('{"value":');
   final _handles = <String>{};
@@ -574,6 +603,28 @@ FlutterEvalResolveParams _decodeFlutterEvalResolveParams(Object? value) {
   );
 }
 
+FlutterEvalCloseParams _decodeFlutterEvalCloseParams(Object? value) {
+  final map = _asMap(value, 'FlutterEvalCloseParams');
+  const allowed = {'session'};
+  if (!map.keys.every(allowed.contains)) throw const FormatException('Unexpected field in FlutterEvalCloseParams');
+  return FlutterEvalCloseParams(
+    session: _asInt(_require(map, 'session', 'FlutterEvalCloseParams'), 'FlutterEvalCloseParams.session'),
+  );
+}
+
+FlutterEvalExtensionParams _decodeFlutterEvalExtensionParams(Object? value) {
+  final map = _asMap(value, 'FlutterEvalExtensionParams');
+  return FlutterEvalExtensionParams(
+    pinId: _asString(_require(map, 'pinId', 'FlutterEvalExtensionParams'), 'FlutterEvalExtensionParams.pinId'),
+    timeoutMs: _asString(_require(map, 'timeoutMs', 'FlutterEvalExtensionParams'), 'FlutterEvalExtensionParams.timeoutMs'),
+  );
+}
+
+const flutterEvalExtension = 'ext.mobileuse.eval';
+FlutterEvalExtensionParams decodeFlutterEvalExtensionParams(Map<String, String> params) =>
+    _decodeFlutterEvalExtensionParams(params);
+String encodeFlutterEvalExtensionError(FlutterEvalExtensionError error) => _encodeWire(error);
+
 const _channel = OptionalMethodChannel('io.github.mimichunterz.mobileuse/tree');
 
 String _encodeWire(_WireValue value) =>
@@ -583,6 +634,7 @@ Future<void> bindSnapshotChannel(
   Future<FlutterSnapshot> Function(bool usePoints, bool flat) capture, {
   Future<EvalReleaseResult> Function(EvalReleaseParams params)? evalRelease,
   Future<FlutterEvalResolveResult> Function(FlutterEvalResolveParams params)? evalResolve,
+  Future<EvalReleaseResult> Function(FlutterEvalCloseParams params)? evalClose,
 }) async {
   _channel.setMethodCallHandler((call) async {
     if (call.method == 'snapshot') {
@@ -600,6 +652,11 @@ Future<void> bindSnapshotChannel(
       final args = jsonDecode(_asString(call.arguments, 'arguments'));
       final params = _decodeFlutterEvalResolveParams(args);
       return _encodeWire(await evalResolve(params));
+    }
+    if (call.method == 'evalClose' && evalClose != null) {
+      final args = jsonDecode(_asString(call.arguments, 'arguments'));
+      final params = _decodeFlutterEvalCloseParams(args);
+      return _encodeWire(await evalClose(params));
     }
     throw MissingPluginException();
   });

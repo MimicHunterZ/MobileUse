@@ -10,7 +10,9 @@ import io.github.mimichunterz.mobileuse.core.PerformanceContext
 import io.github.mimichunterz.mobileuse.core.SessionObjects
 import io.github.mimichunterz.mobileuse.core.UiService
 import io.github.mimichunterz.mobileuse.core.currentPerformanceContext
+import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalCloseParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveRpcParams
@@ -41,11 +43,13 @@ internal class SessionNodes(
     val previous: NodeBindings,
     private val session: SessionState,
 ) {
-    val sessionId: Int get() = session.sessionId
     val registry by lazy { NodeRegistry(previous) }
     val active: Boolean get() = options == null || session.pending === this
 
     fun invalidate() = session.discard(this)
+
+    fun beginFlutterEval(service: FlutterEvalService, isActive: () -> Boolean): Int =
+        session.beginFlutterEval(service, isActive)
 
     suspend fun publish() {
         val bindings = registry.bindings()
@@ -64,8 +68,9 @@ internal class PreparedCall(
         callerActive: () -> Boolean,
     ): FlutterEvalResolveResult {
         val sessionNodes = nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
+        val sessionId = sessionNodes.beginFlutterEval(service, callerActive)
         return service.flutterResolve(
-            FlutterEvalResolveParams(params.target, sessionNodes.sessionId, params.pinTtlMs),
+            FlutterEvalResolveParams(params.target, sessionId, params.pinTtlMs),
             callerActive,
             sessionNodes.previous::evalHandle,
         )
@@ -77,7 +82,8 @@ internal class PreparedCall(
 }
 
 internal class SessionState {
-    val sessionId: Int = nextSessionId.incrementAndGet()
+    private val sessionId = nextSessionId.incrementAndGet()
+    private var flutter: FlutterEvalService? = null
     private var bindings = NodeBindings.EMPTY
     private var objects = SessionObjects()
 
@@ -107,10 +113,20 @@ internal class SessionState {
     }
 
     @Synchronized
+    fun beginFlutterEval(service: FlutterEvalService, isActive: () -> Boolean): Int {
+        ensureRequestActive(isActive)
+        flutter = service
+        return sessionId
+    }
+
     fun clear() {
-        pending = null
-        bindings = NodeBindings.EMPTY
-        objects = SessionObjects()
+        val closing = synchronized(this) {
+            pending = null
+            bindings = NodeBindings.EMPTY
+            objects = SessionObjects()
+            flutter.also { flutter = null }
+        }
+        closing?.flutterClose(FlutterEvalCloseParams(sessionId))
     }
 
     private fun beginCapture(request: RpcRequest, perfCtx: PerformanceContext?): SessionNodes? {

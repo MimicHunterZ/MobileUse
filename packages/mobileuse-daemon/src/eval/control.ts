@@ -1,9 +1,11 @@
 import {
+  type AndroidEvalParams,
   type EvalReleaseParams,
   type EvalTarget,
   type EvalValue,
   type FlutterEvalResolveResult,
   type FlutterEvalResolveRpcParams,
+  type IosEvalExecuteParams,
   type IosEvalResolveParams,
   type IosEvalResolveResult,
   isEvalReleaseResult,
@@ -13,7 +15,7 @@ import {
   SdkMethod,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
-import type { ConnectedApp } from "../session/registry.ts";
+import { type ConnectedApp, requireForeground } from "../session/registry.ts";
 
 const RELEASE_TIMEOUT_MS = 2000;
 
@@ -52,11 +54,73 @@ export function checkPreSendAbort(
   }
 }
 
-interface PinContext {
+export interface EvalSession {
   app: ConnectedApp;
   target: EvalTarget;
+  bound: boolean;
   control: EvalControl;
   sessionSignal: AbortSignal;
+}
+
+export function createEvalSession(
+  app: ConnectedApp,
+  target: EvalTarget,
+  control: EvalControl,
+): EvalSession {
+  return {
+    app,
+    target,
+    control,
+    bound: target.kind !== "unbound",
+    sessionSignal: AbortSignal.any([control.signal, app.connection.closedSignal]),
+  };
+}
+
+export function remainingEvalMs(control: EvalControl): number {
+  const remaining = control.deadline - Date.now();
+  if (remaining <= 0) throw control.timeoutError;
+  return remaining;
+}
+
+export function checkEvalStart({ app, bound, control }: EvalSession): number {
+  checkPreSendAbort(app, control.signal, bound, "Session closed before evaluation started");
+  if (!control.isCurrentApp())
+    throw sessionClosedError(bound, "App changed before evaluation started");
+  if (app.hello.sdk.platform === "ios") requireForeground(app);
+  return remainingEvalMs(control);
+}
+
+type NativeEvalRequest =
+  | { method: typeof SdkMethod.RUNTIME_EVAL; params: AndroidEvalParams }
+  | { method: typeof SdkMethod.RUNTIME_EXECUTE; params: IosEvalExecuteParams };
+
+export async function requestNativeEval(
+  session: EvalSession,
+  request: NativeEvalRequest,
+): Promise<EvalValue> {
+  const { app, control, sessionSignal } = session;
+  const timeoutMs = checkEvalStart(session);
+  let value: unknown;
+  try {
+    value = await app.connection.request(request.method, request.params, {
+      timeoutMs,
+      signal: sessionSignal,
+      onSent: control.onSent,
+    });
+  } catch (err) {
+    throwIfEvalSessionClosed(app, control.signal, "Session closed during evaluation");
+    throw err;
+  }
+  return checkedEvalValue(value);
+}
+
+export function checkedEvalValue(value: unknown): EvalValue {
+  if (!isEvalValue(value)) {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid eval result", {
+      execution: "unknown",
+    });
+  }
+  return value;
 }
 
 const MIN_PIN_TTL_MS = 15_000;
@@ -67,9 +131,8 @@ const pinProtocols = {
   flutter: {
     method: SdkMethod.RUNTIME_FLUTTER_RESOLVE,
     release: SdkMethod.RUNTIME_FLUTTER_RELEASE,
-    guard: isFlutterEvalResolveResult,
+    guard: (_bound: boolean, raw: unknown) => isFlutterEvalResolveResult(raw),
     params(target: EvalTarget, remaining: number): FlutterEvalResolveRpcParams {
-      if (target.kind === "unbound") return { target };
       const pinTtlMs = Math.min(
         MAX_INT32,
         Math.max(MIN_PIN_TTL_MS, Math.ceil(remaining) + PIN_TTL_GRACE_MS),
@@ -90,20 +153,19 @@ type Pinned<T> = T & { release(): Promise<void> };
 
 export function resolvePinnedTarget(
   runtime: "flutter",
-  ctx: PinContext,
+  ctx: EvalSession,
 ): Promise<Pinned<FlutterEvalResolveResult>>;
 export function resolvePinnedTarget(
   runtime: "ios",
-  ctx: PinContext,
+  ctx: EvalSession,
 ): Promise<Pinned<IosEvalResolveResult>>;
 export async function resolvePinnedTarget(
   runtime: PinProtocol,
-  { app, target, control, sessionSignal }: PinContext,
+  { app, target, control, sessionSignal, bound }: EvalSession,
 ) {
   const { method, release, params, guard } = pinProtocols[runtime];
-  const bound = target.kind !== "unbound";
-  const remaining = control.deadline - Date.now();
-  if (remaining <= 0) throw control.timeoutError;
+  const closeOnLostPin = runtime === "ios" || bound;
+  const remaining = remainingEvalMs(control);
 
   let raw: unknown;
   try {
@@ -113,8 +175,8 @@ export async function resolvePinnedTarget(
     });
   } catch (err) {
     const wasClosed = app.connection.isClosed;
-    if (bound && !(err instanceof RpcRemoteError) && !wasClosed) {
-      // Close the session if an in-flight resolve was aborted so any minted pin cannot leak.
+    if (closeOnLostPin && !(err instanceof RpcRemoteError) && !wasClosed) {
+      // Unbound Flutter pins expire without holding a target or registered code.
       app.connection.close();
     }
     control.signal.throwIfAborted();
@@ -125,7 +187,7 @@ export async function resolvePinnedTarget(
   }
 
   if (!guard(bound, raw)) {
-    if (bound && !app.connection.isClosed) {
+    if (closeOnLostPin && !app.connection.isClosed) {
       app.connection.close();
     }
     throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid SDK ${method} result`);
@@ -136,9 +198,9 @@ export async function resolvePinnedTarget(
 async function releasePinnedTarget(
   app: ConnectedApp,
   method: (typeof pinProtocols)[PinProtocol]["release"],
-  pinId: string | undefined,
+  pinId: string,
 ): Promise<void> {
-  if (!pinId || app.connection.isClosed) return;
+  if (app.connection.isClosed) return;
   try {
     const res = await app.connection.request(method, { pinId } satisfies EvalReleaseParams, {
       timeoutMs: RELEASE_TIMEOUT_MS,
@@ -150,21 +212,4 @@ async function releasePinnedTarget(
     // Close the session if pin release fails so strong references are not leaked.
     app.connection.close();
   }
-}
-
-export function parseEvalValueJson(
-  text: string,
-  malformedMessage: string,
-  invalidMessage: string,
-): EvalValue {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new RpcProtocolError("PROTOCOL_MISMATCH", malformedMessage, { execution: "unknown" });
-  }
-  if (!isEvalValue(parsed)) {
-    throw new RpcProtocolError("PROTOCOL_MISMATCH", invalidMessage, { execution: "unknown" });
-  }
-  return parsed;
 }

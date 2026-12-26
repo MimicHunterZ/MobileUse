@@ -1,5 +1,7 @@
 package io.github.mimichunterz.mobileuse.flutter
 
+import android.os.Handler
+import android.os.Looper
 import io.github.mimichunterz.mobileuse.core.FlutterEvalService
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.WeakEvalHandle
@@ -10,6 +12,7 @@ import io.github.mimichunterz.mobileuse.protocol.EvalObject
 import io.github.mimichunterz.mobileuse.protocol.EvalReleaseParams
 import io.github.mimichunterz.mobileuse.protocol.EvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalCloseParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import kotlinx.coroutines.Dispatchers
@@ -57,10 +60,21 @@ public class AndroidFlutterEvalService internal constructor(
         val channels = activeChannels().filter { it.ready }
         for (channel in channels) {
             ensureRequestActive(isActive)
-            val result = client.send(FlutterEvalCall.release(params)) { channel }
+            val result = client.send(FlutterEvalCall.release(params), isActive) { channel }
             if (result.released) return result
         }
         return EvalReleaseResult(released = false)
+    }
+
+    override fun flutterClose(params: FlutterEvalCloseParams) {
+        Handler(Looper.getMainLooper()).post {
+            val call = FlutterEvalCall.close(params)
+            for (channel in activeChannels()) {
+                if (!channel.ready) continue
+                // An engine may detach during shutdown. Other engines still own session state.
+                runCatching { channel.invoke(call, null) }
+            }
+        }
     }
 
     private suspend fun resolveUnbound(
@@ -81,8 +95,11 @@ public class AndroidFlutterEvalService internal constructor(
                     "engine#${index + 1} (not ready)"
                 } else {
                     try {
-                        client.send(FlutterEvalCall.resolve(params)) { channel }.isolateId
+                        val candidate = client.send(FlutterEvalCall.resolve(params), isActive) { channel }
+                        client.send(FlutterEvalCall.release(EvalReleaseParams(candidate.pinId)), isActive) { channel }
+                        candidate.isolateId
                     } catch (_: MobileUseException) {
+                        ensureRequestActive(isActive)
                         "engine#${index + 1}"
                     }
                 }
@@ -92,7 +109,7 @@ public class AndroidFlutterEvalService internal constructor(
                 "Multiple active Flutter engines attached (${channels.size}): ${candidates.joinToString(", ")}; bind a @ref or object handle.",
             )
         }
-        return client.send(FlutterEvalCall.resolve(params)) { channels.single() }
+        return client.send(FlutterEvalCall.resolve(params), isActive) { channels.single() }
     }
 
     private suspend fun resolveObject(
@@ -110,7 +127,7 @@ public class AndroidFlutterEvalService internal constructor(
         for (channel in readyChannels) {
             ensureRequestActive(isActive)
             try {
-                return client.send(FlutterEvalCall.resolve(params)) { channel }
+                return client.send(FlutterEvalCall.resolve(params), isActive) { channel }
             } catch (e: MobileUseException) {
                 if (e.code != ErrorCode.STALE_REF) throw e
             }
@@ -135,9 +152,6 @@ public class AndroidFlutterEvalService internal constructor(
         val flutterHandle = handle as? FlutterEvalTarget
             ?: throw evalNotStarted(ErrorCode.INVALID_ARGS, "Target @$localId is not a Flutter node")
         val request = params.copy(target = EvalNode(localId = flutterHandle.elementId))
-        return client.send(FlutterEvalCall.resolve(request)) {
-            ensureRequestActive(isActive)
-            flutterHandle.resolveChannel()
-        }
+        return client.send(FlutterEvalCall.resolve(request), isActive, flutterHandle::resolveChannel)
     }
 }

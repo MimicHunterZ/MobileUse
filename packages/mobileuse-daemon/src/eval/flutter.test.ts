@@ -23,6 +23,8 @@ import {
   checkSchema,
   DaemonMethod,
   EvalReleaseParamsSchema,
+  FLUTTER_EVAL_EXTENSION,
+  FlutterEvalExtensionParamsSchema,
   type FlutterEvalResolveRpcParams,
   FlutterEvalResolveRpcParamsSchema,
   type JsonValue,
@@ -46,7 +48,7 @@ import { resolveMobileUsePaths } from "../paths.ts";
 import { MobileUseDaemonServer } from "../server.ts";
 import { AppLink } from "../session/app-link.ts";
 import { Registry } from "../session/registry.ts";
-import { formatDartSnippet, type PrepareDartOptions, parseDartSnippet } from "./dart.ts";
+import { formatDartSnippet, parseDartSnippet } from "./dart.ts";
 import { executeEval } from "./execute.ts";
 import { mapVmEvaluateError } from "./flutter.ts";
 import { FrontendServerPool, FrontendServerProcess } from "./flutter-frontend.ts";
@@ -553,28 +555,25 @@ describe("flutter-toolchain discovery and version matching", () => {
   });
 });
 
-function prepareDartSnippet(code: string, options?: PrepareDartOptions) {
+function prepareDartSnippet(code: string) {
   const parsed = parseDartSnippet(code);
-  return { ...parsed, expression: formatDartSnippet(parsed, options) };
+  return { ...parsed, expression: formatDartSnippet(parsed, []) };
 }
 
 describe("Dart single-line folding, wrapping, and import guard", () => {
-  it("wraps single expressions and multi-statement blocks into single-line muBridge closures", () => {
+  it("wraps single expressions and multi-statement blocks into single-line async closures", () => {
     const expr = prepareDartSnippet("1 + 2");
     expect(expr.isStatements).toBe(false);
     expect(expr.expression).toBe(
-      "(() { final dynamic muFn = () => (1 + 2); return muBridge.encode(muFn()); })()",
+      "(() { final muFn = () async => (1 + 2); return muPin.prepare(muFn); })()",
     );
     expect(expr.expression).not.toContain("\n");
     expect(expr.expression).not.toContain("__");
 
-    const boundVoid = prepareDartSnippet("state.setState(() { state._count++; })", {
-      pinId: "pin_abc",
-      nullBindings: ["renderObject"],
-    });
+    const boundVoid = parseDartSnippet("state.setState(() { state._count++; })");
     expect(boundVoid.isStatements).toBe(false);
-    expect(boundVoid.expression).toBe(
-      '(() { muBridge.consumePin("pin_abc"); final dynamic renderObject = null; final dynamic muFn = () => (state.setState(() { state._count++; })); return muBridge.encode(muFn()); })()',
+    expect(formatDartSnippet(boundVoid, ["renderObject"])).toBe(
+      "(() { final dynamic renderObject = null; final muFn = () async => (state.setState(() { state._count++; })); return muPin.prepare(muFn); })()",
     );
 
     expect(prepareDartSnippet("const [1, 2]").isStatements).toBe(false);
@@ -591,8 +590,8 @@ describe("Dart single-line folding, wrapping, and import guard", () => {
     expect(stmts.expression).toContain('"hello // not a comment"');
     expect(stmts.expression).not.toContain("compute sum");
     expect(stmts.expression).not.toContain("nested");
-    expect(stmts.expression).toContain("final dynamic muFn = () {");
-    expect(stmts.expression).toContain("return muBridge.encode(muFn());");
+    expect(stmts.expression).toContain("final muFn = () async {");
+    expect(stmts.expression).toContain("return muPin.prepare(muFn);");
   });
 
   it("folds multiline triple-quoted strings safely without breaking single-line protocol", () => {
@@ -619,7 +618,7 @@ describe("Dart single-line folding, wrapping, and import guard", () => {
       "switch (x) {\n  case 1:\n    return 'a';\n  default:\n    return 'b';\n}",
     );
     expect(switchStmt.isStatements).toBe(true);
-    expect(switchStmt.expression).toContain("final dynamic muFn = () {");
+    expect(switchStmt.expression).toContain("final muFn = () async {");
     expect(switchStmt.expression).not.toContain("\n");
 
     const switchStmtWithGuard = prepareDartSnippet(
@@ -629,7 +628,7 @@ describe("Dart single-line folding, wrapping, and import guard", () => {
 
     const switchExpr = prepareDartSnippet("switch (x) { 1 => 'a', _ => 'b' }");
     expect(switchExpr.isStatements).toBe(false);
-    expect(switchExpr.expression).toContain("final dynamic muFn = () => (");
+    expect(switchExpr.expression).toContain("final muFn = () async => (");
 
     const switchExprWithNestedStmt = prepareDartSnippet(
       "switch (x) { 1 => () { switch (y) { case 0: return 'z'; } }, _ => () => 'w' }",
@@ -684,6 +683,14 @@ interface EvaluateRequest {
   scope: object;
 }
 
+type VmEvaluationReply = Record<string, unknown> | VmRpcError | null;
+
+function evalFailure(message: string): VmRpcError {
+  return new VmRpcError(-32000, "Server error", {
+    details: JSON.stringify({ code: "EVAL_FAILED", message }),
+  });
+}
+
 interface LocalVmServerOptions {
   vmVersion: string;
   libraries?: Array<{ id: string; uri: string }>;
@@ -696,9 +703,8 @@ interface LocalVmServerOptions {
     compileError: { code: number; message: string; data?: unknown } | null,
     socket: Socket,
     id: string | number,
-  ) => Promise<Record<string, unknown> | null> | Record<string, unknown> | null;
+  ) => Promise<VmEvaluationReply> | VmEvaluationReply;
   compileRequest?: () => unknown;
-  fullStringByObjectId?: Map<string, string>;
 }
 
 function sendWsText(socket: Socket, text: string): void {
@@ -785,6 +791,7 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
     totalConnections += 1;
     let buf = Buffer.alloc(0);
     let nextCallId = 0;
+    let prepared: { request: EvaluateRequest; compiled: string | null } | undefined;
     const pendingClientCalls = new Map<
       string | number,
       {
@@ -907,18 +914,7 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
           reply({
             type: "Class",
             id: objectId,
-            fields: [
-              { type: "@Field", id: "fields/runtime", name: "runtime" },
-              { type: "@Field", id: "fields/pendingPins", name: "_pendingPins" },
-            ],
-          });
-          return;
-        }
-        if (objectId === "fields/runtime") {
-          reply({
-            type: "Field",
-            id: objectId,
-            staticValue: { type: "@Instance", kind: "PlainInstance", id: "objects/mu-runtime" },
+            fields: [{ type: "@Field", id: "fields/pendingPins", name: "_pendingPins" }],
           });
           return;
         }
@@ -931,10 +927,12 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
           return;
         }
         if (objectId === "objects/pending-pins-map") {
-          const associations = [...(opts.pendingPins?.keys() ?? [])].map((pinId) => ({
-            key: { type: "@Instance", kind: "String", valueAsString: pinId },
-            value: { type: "@Instance", kind: "PlainInstance", id: `objects/pin-entry/${pinId}` },
-          }));
+          const associations = ["pin_unbound", ...(opts.pendingPins?.keys() ?? [])].map(
+            (pinId) => ({
+              key: { type: "@Instance", kind: "String", valueAsString: pinId },
+              value: { type: "@Instance", kind: "PlainInstance", id: `objects/pin-entry/${pinId}` },
+            }),
+          );
           reply({
             type: "Instance",
             kind: "Map",
@@ -995,20 +993,22 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
             }
           }
         }
-        const full = opts.fullStringByObjectId?.get(objectId);
-        if (full !== undefined) {
-          const { offset = 0, count = full.length } = params;
-          assert(typeof offset === "number" && typeof count === "number");
-          reply({
-            type: "Instance",
-            kind: "String",
-            id: objectId,
-            length: full.length,
-            valueAsString: full.slice(offset, offset + count),
-          });
-          return;
-        }
         replyError(100, `Unknown objectId ${objectId}`);
+        return;
+      }
+      if (method === FLUTTER_EVAL_EXTENSION) {
+        assert(prepared);
+        const { isolateId, ...extension } = params;
+        assert(checkSchema(FlutterEvalExtensionParamsSchema, extension));
+        const { pinId, timeoutMs } = extension;
+        expect(isolateId).toBe(prepared.request.isolateId);
+        expect(prepared.request.scope).toMatchObject({ muPin: `objects/pin-entry/${pinId}` });
+        expect(Number(timeoutMs)).toBeGreaterThan(0);
+        const { request, compiled } = prepared;
+        prepared = undefined;
+        const res = await opts.onEvaluate(request, compiled, null, socket, id);
+        if (res instanceof VmRpcError) replyError(res.code, res.rpcMessage, res.data);
+        else if (res !== null) reply(res);
         return;
       }
       if (method === "evaluate") {
@@ -1058,13 +1058,13 @@ async function startLocalVmServiceServer(opts: LocalVmServerOptions) {
           replyError(compileError.code, compileError.message, compileError.data);
           return;
         }
-        const evalReply = await opts.onEvaluate(
-          { isolateId, targetId, expression, scope },
-          compiled,
-          compileError,
-          socket,
-          id,
-        );
+        const request = { isolateId, targetId, expression, scope };
+        if ("muPin" in scope) {
+          prepared = { request, compiled };
+          reply({ type: "@Instance", kind: "Bool", valueAsString: "true" });
+          return;
+        }
+        const evalReply = await opts.onEvaluate(request, compiled, null, socket, id);
         if (evalReply !== null) {
           reply(evalReply);
         }
@@ -1347,6 +1347,7 @@ function setupEvalHarness(opts: {
         ]
       : [
           SdkModule.RUNTIME.RESOLVE,
+          SdkModule.RUNTIME.EXECUTE,
           SdkModule.RUNTIME.RELEASE,
           ...(opts.hasFlutterModule
             ? [SdkModule.RUNTIME.FLUTTER_RESOLVE, SdkModule.RUNTIME.FLUTTER_RELEASE]
@@ -1403,7 +1404,11 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     const harness = setupEvalHarness({
       platform: "android",
       hasFlutterModule: true,
-      onRequest: () => ({ vmServiceUri: "ws://127.0.0.1:9876/ws", isolateId: "isolates/1" }),
+      onRequest: () => ({
+        vmServiceUri: "ws://127.0.0.1:9876/ws",
+        isolateId: "isolates/1",
+        pinId: "pin_unbound",
+      }),
     });
     const listener = createNetServer();
     let finishOpening!: () => void;
@@ -1619,7 +1624,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     ).rejects.toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
   });
 
-  it("executes unbound Dart eval end-to-end with kernel extraction, chunked string read, error mapping, and TCP forward cleanup", async () => {
+  it("executes unbound Dart eval end-to-end with kernel extraction, large extension response, error mapping, and TCP forward cleanup", async () => {
     const dir = makeTempDir("mobileuse-flutter-e2e-");
     const sdkDir = createFakeFrontendServerSdk(join(dir, "flutter-sdk"), {
       dartVersion: "3.13.5",
@@ -1645,40 +1650,17 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     const zipRes = spawnSync("zip", ["-r", apkPath, "assets"], { cwd: kernelDir });
     expect(zipRes.status).toBe(0);
 
-    const largePayload = JSON.stringify({ value: "X".repeat(70_000), handles: [] });
-    const fullStrings = new Map<string, string>([["objects/large-str", largePayload]]);
     let mode: "ok" | "large" | "runtime_error" = "ok";
 
     const vmServer = await startLocalVmServiceServer({
       vmVersion: "3.13.5 (stable)",
-      fullStringByObjectId: fullStrings,
       onEvaluate: (params, compiled) => {
         expect(compiled).toBeTruthy();
-        expect(params.scope).toEqual({ muBridge: "objects/mu-runtime" });
+        expect(params.scope).toEqual({ muPin: "objects/pin-entry/pin_unbound" });
         if (mode === "runtime_error") {
-          return {
-            type: "@Error",
-            kind: "UnhandledException",
-            message: "RangeError (index): Invalid value: Valid value range is empty: 0",
-          };
+          return evalFailure("RangeError (index): Invalid value: Valid value range is empty: 0");
         }
-        if (mode === "large") {
-          return {
-            type: "@Instance",
-            kind: "String",
-            id: "objects/large-str",
-            length: largePayload.length,
-            valueAsString: largePayload.slice(0, 128),
-            valueAsStringIsTruncated: true,
-          };
-        }
-        return {
-          type: "@Instance",
-          kind: "String",
-          id: "objects/res-1",
-          valueAsString: JSON.stringify({ value: 3, handles: [] }),
-          valueAsStringIsTruncated: false,
-        };
+        return { value: mode === "large" ? "X".repeat(70_000) : 3, handles: [] };
       },
     });
 
@@ -1692,8 +1674,10 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
           return {
             vmServiceUri: "ws://127.0.0.1:45678/auth=/ws",
             isolateId: "isolates/1",
+            pinId: "pin_unbound",
           };
         }
+        if (method === SdkMethod.RUNTIME_FLUTTER_RELEASE) return { released: true };
         throw new Error(`Unexpected SDK call: ${method}`);
       },
     });
@@ -1745,7 +1729,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
       { flutter: flutterHost },
     );
     expect(okRes).toEqual({ thread: "main", value: 3 });
-    expect(resolveCalls).toEqual([{ target: { kind: "unbound" } }]);
+    expect(resolveCalls).toEqual([{ target: { kind: "unbound" }, pinTtlMs: 15_000 }]);
     expect(tcpForwardsOpened).toBe(1);
     expect(tcpForwardsClosed).toBe(1);
     await expect.poll(() => vmServer.getStats().activeConnections).toBe(0);
@@ -1768,7 +1752,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     );
     expect(largeRes.thread).toBe("main");
     expect((largeRes.value as string).length).toBe(70_000);
-    expect(resolveCalls[1]).toEqual({ target: { kind: "unbound" } });
+    expect(resolveCalls[1]).toEqual({ target: { kind: "unbound" }, pinTtlMs: 15_000 });
     expect(tcpForwardsOpened).toBe(2);
     expect(tcpForwardsClosed).toBe(2);
 
@@ -1828,7 +1812,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     vmServer.disconnect();
     await expect(interrupted).rejects.toMatchObject({
       code: "DISCONNECTED",
-      data: { execution: "unknown" },
+      data: { execution: "not_started" },
     });
     await expect(evaluate("1 + 2")).resolves.toEqual({ thread: "main", value: 3 });
     expect(tcpForwardsClosed).toBe(6);
@@ -1840,7 +1824,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     expect(existsSync(dirname(previousKernel))).toBe(false);
   });
 
-  it("binds @ref with 4-variable scope, resolves default/explicit --library, tracks obj_ handles, enforces routing conflicts, and releases pins only when unconsumed", async () => {
+  it("binds @ref with 4-variable scope, resolves default/explicit --library, tracks obj_ handles, enforces routing conflicts, and releases pins on preflight errors and interrupted waits", async () => {
     const dir = makeTempDir("mobileuse-flutter-73-");
     const sdkDir = createFakeFrontendServerSdk(join(dir, "flutter-sdk"), {
       dartVersion: "3.13.5",
@@ -1956,31 +1940,17 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
           return null;
         }
         if (evalBehavior === "runtime_err") {
-          return {
-            type: "@Error",
-            kind: "UnhandledException",
-            message: "NoSuchMethodError: Class '_CounterState' has no instance getter 'missing'",
-          };
+          return evalFailure(
+            "NoSuchMethodError: Class '_CounterState' has no instance getter 'missing'",
+          );
         }
         if (evalBehavior === "handle") {
           return {
-            type: "@Instance",
-            kind: "String",
-            id: "objects/handle-res",
-            valueAsString: JSON.stringify({
-              value: { nested: [{ handle: mintedHandle, type: "EvalRepo" }] },
-              handles: [mintedHandle],
-            }),
-            valueAsStringIsTruncated: false,
+            value: { nested: [{ handle: mintedHandle, type: "EvalRepo" }] },
+            handles: [mintedHandle],
           };
         }
-        return {
-          type: "@Instance",
-          kind: "String",
-          id: "objects/ok-res",
-          valueAsString: JSON.stringify({ value: "ok", handles: [] }),
-          valueAsStringIsTruncated: false,
-        };
+        return { value: "ok", handles: [] };
       },
     });
 
@@ -2055,6 +2025,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
           return {
             vmServiceUri: "ws://127.0.0.1:45678/auth=/ws",
             isolateId: "isolates/1",
+            pinId: "pin_unbound",
           };
         }
         if (method === SdkMethod.RUNTIME_FLUTTER_RELEASE) {
@@ -2140,16 +2111,14 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     expect(observedEvals.at(-1)).toMatchObject({
       targetId: "libraries/counter_page",
       scope: {
-        muBridge: "objects/mu-runtime",
+        muPin: "objects/pin-entry/pin_stateful",
         self: "objects/el-1",
         state: "objects/state-1",
         widget: "objects/widget-1",
         renderObject: "objects/ro-1",
       },
     });
-    expect(String(observedEvals.at(-1)?.expression)).toContain(
-      'muBridge.consumePin("pin_stateful")',
-    );
+    expect(String(observedEvals.at(-1)?.expression)).toContain("muPin.prepare(muFn)");
     expect(releasedPins).toEqual([]);
 
     await executeEval(
@@ -2170,7 +2139,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     expect(observedEvals.at(-1)).toMatchObject({
       targetId: "libraries/badge",
       scope: {
-        muBridge: "objects/mu-runtime",
+        muPin: "objects/pin-entry/pin_stateless",
         self: "objects/el-2",
         widget: "objects/widget-2",
       },
@@ -2238,7 +2207,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
     expect(observedEvals.at(-1)).toMatchObject({
       targetId: "libraries/eval_repo",
       scope: {
-        muBridge: "objects/mu-runtime",
+        muPin: "objects/pin-entry/pin_object",
         self: "objects/repo-1",
       },
     });
@@ -2284,6 +2253,7 @@ describe("executeEval multi-runtime routing and Android Flutter vertical slice",
       message: expect.stringMatching(/a\/shared\.dart.*b\/shared\.dart/),
     });
 
+    expect(releasedPins.splice(0)).toEqual(["pin_unbound", "pin_unbound"]);
     evalBehavior = "runtime_err";
     await expect(
       executeEval(
@@ -2541,11 +2511,7 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
     const plainMap = { handle: "obj_abcdefabcdefabcdefabcdefabcdefab", type: "Application" };
     const vm = await startLocalVmServiceServer({
       vmVersion: "3.13.5 (stable)",
-      onEvaluate: async () => ({
-        type: "@Instance",
-        kind: "String",
-        valueAsString: JSON.stringify({ value: plainMap, handles: [] }),
-      }),
+      onEvaluate: async () => ({ value: plainMap, handles: [] }),
     });
 
     let flutterResolveCalls = 0;
@@ -2570,6 +2536,7 @@ describe("iOS simulator Flutter eval: in-place kernel_blob, direct 127.0.0.1, fo
           return {
             vmServiceUri: `ws://127.0.0.1:${vm.port}/tok=/ws`,
             isolateId: "isolates/1",
+            pinId: "pin_unbound",
           };
         }
         if (method === SdkMethod.RUNTIME_FLUTTER_RELEASE) {
@@ -2788,11 +2755,7 @@ describe("DDS HTTP 302 redirect and ServiceRegistered collaborative compiler det
         { service: "reloadSources", alias: "Flutter Tools" },
         { service: "compileExpression", alias: "Flutter Tools" },
       ],
-      onEvaluate: async () => ({
-        type: "@Instance",
-        kind: "String",
-        valueAsString: JSON.stringify({ value: "dds-collab-ok", handles: [] }),
-      }),
+      onEvaluate: async () => ({ value: "dds-collab-ok", handles: [] }),
     });
     const rawVmServer = await startLocalVmServiceServer({
       vmVersion: "3.13.5 (stable)",
@@ -2812,6 +2775,7 @@ describe("DDS HTTP 302 redirect and ServiceRegistered collaborative compiler det
           return {
             vmServiceUri: `ws://127.0.0.1:40021/rawTok=/ws`,
             isolateId: "isolates/1",
+            pinId: "pin_unbound",
           };
         }
         throw new Error(`Unexpected SDK method: ${method}`);
@@ -2896,11 +2860,7 @@ describe("DDS HTTP 302 redirect and ServiceRegistered collaborative compiler det
       initialServices: [{ service: "reloadSources", alias: "Other Tool" }],
       onEvaluate: async (_params, compiled) => {
         observedCompiledKernel = compiled;
-        return {
-          type: "@Instance",
-          kind: "String",
-          valueAsString: JSON.stringify({ value: "standalone-after-302", handles: [] }),
-        };
+        return { value: "standalone-after-302", handles: [] };
       },
     });
     const rawVmServer = await startLocalVmServiceServer({
@@ -2919,6 +2879,7 @@ describe("DDS HTTP 302 redirect and ServiceRegistered collaborative compiler det
           return {
             vmServiceUri: `ws://127.0.0.1:${rawVmServer.port}/rawTok=/ws`,
             isolateId: "isolates/1",
+            pinId: "pin_unbound",
           };
         }
         throw new Error(`Unexpected SDK method: ${method}`);
@@ -2965,11 +2926,7 @@ describe("DDS HTTP 302 redirect and ServiceRegistered collaborative compiler det
     const directServer = await startLocalVmServiceServer({
       vmVersion: "3.13.5 (stable)",
       initialServices: [{ service: "compileExpression", alias: "External IDE" }],
-      onEvaluate: async () => ({
-        type: "@Instance",
-        kind: "String",
-        valueAsString: JSON.stringify({ value: "direct-collab-ok", handles: [] }),
-      }),
+      onEvaluate: async () => ({ value: "direct-collab-ok", handles: [] }),
     });
 
     const harness = setupEvalHarness({
@@ -2980,6 +2937,7 @@ describe("DDS HTTP 302 redirect and ServiceRegistered collaborative compiler det
           return {
             vmServiceUri: `ws://127.0.0.1:${directServer.port}/directTok=/ws`,
             isolateId: "isolates/1",
+            pinId: "pin_unbound",
           };
         }
         throw new Error(`Unexpected SDK method: ${method}`);
@@ -3026,11 +2984,7 @@ describe("DDS HTTP 302 redirect and ServiceRegistered collaborative compiler det
     const hostDdsServer = await startLocalVmServiceServer({
       vmVersion: "3.13.5 (stable)",
       initialServices: [{ service: "compileExpression", alias: "Flutter Tools" }],
-      onEvaluate: async () => ({
-        type: "@Instance",
-        kind: "String",
-        valueAsString: JSON.stringify({ value: "android-host-dds-ok", handles: [] }),
-      }),
+      onEvaluate: async () => ({ value: "android-host-dds-ok", handles: [] }),
     });
     // Simulate an ADB forward to a non-existent device port (immediately closes TCP sockets).
     const refusedForwardServer = createServer((_req, res) => {
@@ -3054,6 +3008,7 @@ describe("DDS HTTP 302 redirect and ServiceRegistered collaborative compiler det
           return {
             vmServiceUri: `ws://127.0.0.1:${hostDdsServer.port}/hostDdsTok=/ws`,
             isolateId: "isolates/1",
+            pinId: "pin_unbound",
           };
         }
         throw new Error(`Unexpected SDK method: ${method}`);
@@ -3275,12 +3230,8 @@ rl.on('line', (line) => {
       pendingPins,
       initialServices: [{ service: "compileExpression", alias: "Flutter Tools" }],
       onEvaluate: async () => ({
-        type: "@Instance",
-        kind: "String",
-        valueAsString: JSON.stringify({
-          value: { handle: "obj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", type: "Repo" },
-          handles: ["obj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
-        }),
+        value: { handle: "obj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", type: "Repo" },
+        handles: ["obj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
       }),
     });
 
@@ -3297,7 +3248,7 @@ rl.on('line', (line) => {
       return {
         vmServiceUri: `ws://127.0.0.1:${vmServer.port}/tok=/ws`,
         isolateId: "isolates/1",
-        ...(target.kind === "object" ? { pinId: "pin_obj" } : {}),
+        pinId: target.kind === "object" ? "pin_obj" : "pin_unbound",
       };
     };
 
@@ -3341,7 +3292,7 @@ rl.on('line', (line) => {
       thread: "main",
       value: { handle: "obj_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", type: "Repo" },
     });
-    expect(recordedParams[0]?.pinTtlMs).toBeUndefined();
+    expect(recordedParams[0]?.pinTtlMs).toBeGreaterThanOrEqual(30_000);
 
     await executeEval(
       h1.locks,
@@ -3380,9 +3331,9 @@ rl.on('line', (line) => {
   });
 
   it("S4: maps VmRpcError codes by execution stage instead of flattening to EVAL_FAILED", () => {
-    const capture = (err: unknown): unknown => {
+    const capture = (err: unknown, stage: "prepare" | "run"): unknown => {
       try {
-        mapVmEvaluateError(err);
+        mapVmEvaluateError(err, stage);
       } catch (caught) {
         return caught;
       }
@@ -3391,37 +3342,42 @@ rl.on('line', (line) => {
     expect(
       capture(
         new VmRpcError(113, "Expression compilation error", { details: "Undefined name foo" }),
+        "prepare",
       ),
     ).toMatchObject({
       code: "COMPILE_ERROR",
       message: "Undefined name foo",
       data: { execution: "not_started" },
     });
-    expect(capture(new VmRpcError(113, "Fallback compile msg"))).toMatchObject({
+    expect(capture(new VmRpcError(113, "Fallback compile msg"), "prepare")).toMatchObject({
       code: "COMPILE_ERROR",
       message: "Fallback compile msg",
       data: { execution: "not_started" },
     });
-    expect(capture(new VmRpcError(112, "Service disappeared"))).toMatchObject({
+    expect(capture(new VmRpcError(112, "Service disappeared"), "prepare")).toMatchObject({
+      code: "DISCONNECTED",
+      data: { execution: "not_started" },
+    });
+    expect(capture(new VmRpcError(112, "Service disappeared"), "run")).toMatchObject({
       code: "DISCONNECTED",
       data: { execution: "unknown" },
     });
-    expect(capture(new VmRpcError(-32601, "Method not found"))).toMatchObject({
+    expect(capture(new VmRpcError(-32601, "Method not found"), "prepare")).toMatchObject({
       code: "UNSUPPORTED",
       data: { execution: "not_started" },
     });
     for (const code of [105, -32602, -32600]) {
-      expect(capture(new VmRpcError(code, `precondition ${code}`))).toMatchObject({
+      expect(capture(new VmRpcError(code, `precondition ${code}`), "prepare")).toMatchObject({
         code: "INTERNAL",
         data: { execution: "not_started" },
       });
     }
-    expect(capture(new VmRpcError(199, "Other VM error"))).toMatchObject({
+    expect(capture(new VmRpcError(199, "Other VM error"), "run")).toMatchObject({
       code: "INTERNAL",
       data: { execution: "unknown" },
     });
     const existing = new RpcProtocolError("EVAL_FAILED", "user threw", { execution: "failed" });
-    expect(capture(existing)).toBe(existing);
+    expect(capture(existing, "run")).toBe(existing);
   });
 
   it("S8: iOS Flutter eval fails fast with DISCONNECTED on unreachable VM Service without opening a second connection", async () => {
@@ -3443,8 +3399,10 @@ rl.on('line', (line) => {
           return {
             vmServiceUri: `ws://127.0.0.1:${deadPort}/iosTok=/ws`,
             isolateId: "isolates/1",
+            pinId: "pin_unbound",
           };
         }
+        if (method === SdkMethod.RUNTIME_FLUTTER_RELEASE) return { released: true };
         throw new Error(`Unexpected SDK method: ${method}`);
       },
     });
@@ -3617,11 +3575,7 @@ rl.on('line', (line) => {
         { id: "libraries/button", uri: "package:demo_app/button.dart" },
       ],
       initialServices: [{ service: "compileExpression", alias: "Flutter Tools" }],
-      onEvaluate: async (params) => ({
-        type: "@Instance",
-        kind: "String",
-        valueAsString: JSON.stringify({ value: String(params.targetId), handles: [] }),
-      }),
+      onEvaluate: async (params) => ({ value: String(params.targetId), handles: [] }),
     });
 
     const harness = setupEvalHarness({

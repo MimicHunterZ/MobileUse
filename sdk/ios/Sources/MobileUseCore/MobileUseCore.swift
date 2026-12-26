@@ -45,6 +45,9 @@ public protocol FlutterEvalService: Sendable {
 
     @MainActor
     func flutterRelease(_ params: EvalReleaseParams) async throws -> EvalReleaseResult
+
+    @MainActor
+    func flutterClose(_ params: FlutterEvalCloseParams)
 }
 
 public struct CaptureError: Error, Equatable, Sendable {

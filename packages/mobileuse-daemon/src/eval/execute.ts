@@ -91,7 +91,11 @@ const FLUTTER_BACKEND: EvalBackend = {
 
 const NATIVE_BACKENDS: Record<EvalPlatform, EvalBackend> = {
   ios: {
-    requiredMethods: [SdkModule.RUNTIME.RESOLVE, SdkModule.RUNTIME.RELEASE],
+    requiredMethods: [
+      SdkModule.RUNTIME.RESOLVE,
+      SdkModule.RUNTIME.EXECUTE,
+      SdkModule.RUNTIME.RELEASE,
+    ],
     unsupportedMessage: "iOS Debug SDK with eval support required",
     execute: (ctx) =>
       executeIosEval(

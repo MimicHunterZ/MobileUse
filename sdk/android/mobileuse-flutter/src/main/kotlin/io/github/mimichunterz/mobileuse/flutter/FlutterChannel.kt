@@ -3,6 +3,7 @@ package io.github.mimichunterz.mobileuse.flutter
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.github.mimichunterz.mobileuse.core.MobileUseException
+import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalErrorData
 import io.github.mimichunterz.mobileuse.protocol.EvalExecution
@@ -43,7 +44,7 @@ internal fun sendTreeRequest(
 
 internal interface FlutterEvalChannel {
     val ready: Boolean
-    fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result)
+    fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result?)
 }
 
 private val errorCodes = ErrorCode.values()
@@ -65,8 +66,13 @@ internal fun evalNotStarted(code: ErrorCode, message: String): MobileUseExceptio
 internal class FlutterEvalClient(
     private val runOnMain: suspend (suspend () -> String) -> String,
 ) {
-    suspend fun <T> send(call: FlutterEvalCall<T>, resolveChannel: () -> FlutterEvalChannel?): T {
+    suspend fun <T> send(
+        call: FlutterEvalCall<T>,
+        isActive: () -> Boolean,
+        resolveChannel: () -> FlutterEvalChannel?,
+    ): T {
         val response = runOnMain {
+            ensureRequestActive(isActive)
             val channel = resolveChannel()
                 ?: throw evalNotStarted(ErrorCode.STALE_REF, "Flutter host or engine is no longer current")
             invokeEvalMethod(channel, call)
@@ -84,6 +90,7 @@ private suspend fun invokeEvalMethod(channel: FlutterEvalChannel, call: FlutterE
         throw evalNotStarted(ErrorCode.NOT_FOUND, "Flutter bridge channel is not ready yet")
     }
     return suspendCancellableCoroutine { cont ->
+        if (!cont.isActive) return@suspendCancellableCoroutine
         val callback = object : MethodChannel.Result {
             override fun success(result: Any?) {
                 if (!cont.isActive) return

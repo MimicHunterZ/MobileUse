@@ -6,12 +6,8 @@ export interface ParsedDartSnippet {
   readonly isStatements: boolean;
 }
 
-export interface PrepareDartOptions {
-  readonly pinId?: string;
-  readonly nullBindings?: readonly string[];
-}
-
-const BLOCK_STATEMENT_START_RE = /^(?:if|for|while|try)\b/;
+const LEADING_LABELS_RE = /^(?:[A-Za-z_$][\w$]*\s*:\s*)+/;
+const BLOCK_STATEMENT_START_RE = /^(?:if|(?:await\s+)?for|while|try)\b/;
 const TOP_LEVEL_IMPORT_RE = /^import(?=\s|['"])/;
 const RAW_ESCAPE_RE = /[\\"$\r\n]/g;
 const RAW_ESCAPE_MAP: Record<string, string> = {
@@ -279,21 +275,20 @@ export function parseDartSnippet(code: string): ParsedDartSnippet {
       "Top-level import statements are not supported in Dart eval; use --library <uri-or-suffix> instead.",
     );
   }
+  const unlabelled = folded.replace(LEADING_LABELS_RE, "");
   const isStatements =
-    hasStatementSemicolon || BLOCK_STATEMENT_START_RE.test(folded) || isSwitchStatement(folded);
+    hasStatementSemicolon ||
+    BLOCK_STATEMENT_START_RE.test(unlabelled) ||
+    isSwitchStatement(unlabelled);
   return { folded, isStatements };
 }
 
-export function formatDartSnippet(parsed: ParsedDartSnippet, options?: PrepareDartOptions): string {
-  const consumePart = options?.pinId
-    ? `muBridge.consumePin(${JSON.stringify(options.pinId)}); `
-    : "";
-  const nullPart = (options?.nullBindings ?? [])
-    .map((name) => `final dynamic ${name} = null; `)
-    .join("");
-  // Invoke through a dynamic closure so void expressions (e.g. setState) evaluate cleanly to null.
-  const body = parsed.isStatements
-    ? `final dynamic muFn = () { ${parsed.folded} }; return muBridge.encode(muFn());`
-    : `final dynamic muFn = () => (${parsed.folded}); return muBridge.encode(muFn());`;
-  return `(() { ${consumePart}${nullPart}${body} })()`;
+export function formatDartSnippet(
+  parsed: ParsedDartSnippet,
+  nullBindings: readonly string[],
+): string {
+  const nullPart = nullBindings.map((name) => `final dynamic ${name} = null; `).join("");
+  const body = parsed.isStatements ? `{ ${parsed.folded} }` : `=> (${parsed.folded})`;
+  // Let Dart infer Future<void> for void expressions before passing the closure to the bridge.
+  return `(() { ${nullPart}final muFn = () async ${body}; return muPin.prepare(muFn); })()`;
 }

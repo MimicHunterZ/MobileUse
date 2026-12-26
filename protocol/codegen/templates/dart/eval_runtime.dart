@@ -1,23 +1,13 @@
-final class FlutterEvalBridgeRuntime {
-  FlutterEvalBridgeRuntime({
-    required void Function(EvalDataWriter, Object?) writeValue,
-    required this.consumePin,
-  }) : _writeValue = writeValue;
-
-  final void Function(EvalDataWriter, Object?) _writeValue;
-  final void Function(String) consumePin;
-
-  String encode(Object? value) {
-    final writer = EvalDataWriter._();
-    _writeValue(writer, value);
-    return writer._finish();
-  }
-}
-
 enum _Scope { root, done, emptyArray, array, emptyObject, object, afterKey }
 
 final class EvalDataWriter {
   EvalDataWriter._();
+
+  static String encode(void Function(EvalDataWriter) write) {
+    final writer = EvalDataWriter._();
+    write(writer);
+    return writer._finish();
+  }
 
   // @generated value buffer
   final _handles = <String>{};

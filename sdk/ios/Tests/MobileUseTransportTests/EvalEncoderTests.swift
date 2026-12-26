@@ -442,7 +442,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
     let unbound = try GeneratedWireCodec.decodeIosEvalResolveResult(unboundResp.result)
     #expect(unbound.bridgeModule == "MobileUseTransport")
     #expect(unbound.bridgeModule == MobileUseEvalBridge.bridgeModuleName)
-    #expect(unbound.pinId == nil && unbound.address == nil)
+    #expect(!unbound.pinId.isEmpty && unbound.address == nil)
 
     try client.send(.request(RpcRequest(id: "t1", method: ProtocolMethods.uiGetTree, params: [:], timeoutMs: nil)))
     guard case .successResponse = try await client.readMessage() else {
@@ -455,7 +455,7 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         return
     }
     let resolvedView = try GeneratedWireCodec.decodeIosEvalResolveResult(viewResp.result)
-    let viewPin = try #require(resolvedView.pinId)
+    let viewPin = resolvedView.pinId
     let viewAddr = try parseAddress(resolvedView.address)
     let liveViewId = await MainActor.run { fixture.mountedView.map(ObjectIdentifier.init) }
     #expect(ObjectIdentifier(MobileUseEvalBridge.object(at: viewAddr)) == liveViewId)
@@ -548,5 +548,145 @@ func simulatorSessionResolvesAndReleasesEvalTargets() async throws {
         return
     }
     #expect(staleObjErr.error.code == .staleRef)
+}
+
+@Test
+func swiftOverloadsDetermineAsyncResultWithoutRunningTheBody() {
+    let entity = PureSwiftEntity(0)
+    let noResult = MobileUseEvalBridge.evaluate(session: 1) {
+        await Task.yield()
+        entity.count += 1
+    }
+    let value = MobileUseEvalBridge.evaluate(session: 1) {
+        await Task.yield()
+        return entity
+    }
+    let nilValue = MobileUseEvalBridge.evaluate(session: 1) {
+        await Task.yield()
+        return nil
+    }
+    #expect(noResult == "ASYNC_VOID")
+    #expect(value == "ASYNC_VALUE")
+    #expect(nilValue == "ASYNC_VALUE")
+    #expect(entity.count == 0)
+}
+
+@Test(.timeLimit(.minutes(1)))
+func simulatorSessionExecutesRegisteredClosuresOnceAndDiscardsCancelledResults() async throws {
+    let server = SimulatorServer(ports: 49152...65535, uiService: nil)
+    defer { server.stop() }
+    let port = try await SimulatorTestClient.startServer(
+        server,
+        sdk: SdkInfo(version: "1", platform: .ios),
+        app: AppInfo(id: "test", name: "Test", version: "1", pid: Int(getpid())),
+        device: DeviceInfo(osVersion: "16", model: "Simulator", simulatorUdid: UUID().uuidString),
+        screen: ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0)
+    )
+    let client = try SimulatorTestClient(port: port)
+    defer { client.close() }
+    _ = try await client.readMessage()
+    try client.send(try SimulatorTestClient.welcomeFrame())
+
+    func resolve() async throws -> IosEvalResolveResult {
+        try client.send(.request(.init(
+            id: "resolve", method: ProtocolMethods.runtimeResolve,
+            params: ["target": .object(["kind": .string("unbound")])], timeoutMs: nil
+        )))
+        guard case .successResponse(let response) = try await client.readMessage() else {
+            throw ProtocolDecodeError("Expected eval pin")
+        }
+        return try GeneratedWireCodec.decodeIosEvalResolveResult(response.result)
+    }
+
+    func execute(_ pin: IosEvalResolveResult, timeoutMs: Int?) throws {
+        try client.send(.request(.init(
+            id: "execute", method: ProtocolMethods.runtimeExecute,
+            params: ["pinId": .string(pin.pinId)], timeoutMs: timeoutMs
+        )))
+    }
+
+    func expectError(_ code: ErrorCode, _ execution: EvalExecution) async throws {
+        guard case .errorResponse(let response) = try await client.readMessage() else {
+            throw ProtocolDecodeError("Expected eval error")
+        }
+        #expect(response.error.code == code)
+        #expect(response.error.data == ["execution": .string(execution.rawValue)])
+    }
+
+    let released = try await resolve()
+    weak var retained: PureSwiftEntity?
+    do {
+        let entity = PureSwiftEntity(42)
+        retained = entity
+        let registration = MobileUseEvalBridge.registerMain(session: released.session, pinId: released.pinId) {
+            await Task.yield()
+            return entity
+        }
+        #expect(registration == "ASYNC")
+    }
+    #expect(retained != nil)
+    try client.send(.request(.init(
+        id: "release", method: ProtocolMethods.runtimeRelease,
+        params: ["pinId": .string(released.pinId)], timeoutMs: nil
+    )))
+    guard case .successResponse = try await client.readMessage() else { throw ProtocolDecodeError("Expected release") }
+    #expect(retained == nil)
+    try execute(released, timeoutMs: nil)
+    try await expectError(.staleRef, .not_started)
+
+    let timed = try await resolve()
+    let (events, progress) = AsyncStream<String>.makeStream()
+    var iterator = events.makeAsyncIterator()
+    let pending = MobileUseEvalBridge.registerWorker(session: timed.session, pinId: timed.pinId) {
+        progress.yield("started")
+        defer { progress.yield(Task.isCancelled ? "cancelled" : "completed") }
+        try await Task.sleep(nanoseconds: 10_000_000_000)
+    }
+    #expect(pending == "ASYNC")
+    try execute(timed, timeoutMs: 200)
+    #expect(await iterator.next() == "started")
+    try await expectError(.timeout, .unknown)
+    #expect(await iterator.next() == "cancelled")
+
+    let oversized = try await resolve()
+    let large = MobileUseEvalBridge.registerWorker(session: oversized.session, pinId: oversized.pinId) {
+        await Task.yield()
+        return String(repeating: "a", count: ProtocolConstants.maxFrameBytes)
+    }
+    #expect(large == "ASYNC")
+    try execute(oversized, timeoutMs: nil)
+    try await expectError(.evalFailed, .failed)
+
+    let pin = try await resolve()
+    let registration = MobileUseEvalBridge.registerMain(session: pin.session, pinId: pin.pinId) { () -> Any? in
+        await Task.yield()
+        MainActor.preconditionIsolated()
+        return nil
+    }
+    #expect(registration == "ASYNC")
+    let duplicate = MobileUseEvalBridge.registerWorker(session: pin.session, pinId: pin.pinId) { 42 }
+    #expect(duplicate == "STALE")
+    try execute(pin, timeoutMs: nil)
+    guard case .successResponse(let result) = try await client.readMessage() else {
+        throw ProtocolDecodeError("Expected async result")
+    }
+    #expect(try GeneratedWireCodec.decodeEvalValue(result.result) == EvalValue(value: .null, handles: []))
+    try execute(pin, timeoutMs: nil)
+    try await expectError(.staleRef, .not_started)
+
+    let abandoned = try await resolve()
+    do {
+        let entity = PureSwiftEntity(43)
+        retained = entity
+        let pending = MobileUseEvalBridge.registerWorker(session: abandoned.session, pinId: abandoned.pinId) { entity }
+        #expect(pending == "ASYNC")
+    }
+    #expect(retained != nil)
+    let replacement = try SimulatorTestClient(port: port)
+    defer { replacement.close() }
+    _ = try await replacement.readMessage()
+    #expect(retained == nil)
+    let stale = MobileUseEvalBridge.registerWorker(session: abandoned.session, pinId: abandoned.pinId) { 42 }
+    #expect(stale == "STALE")
 }
 #endif

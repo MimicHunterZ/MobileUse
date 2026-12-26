@@ -28,20 +28,47 @@ function bodyStart(code: string): number {
   return offset;
 }
 
+const snippetPackage = "io.github.mimichunterz.mobileuse.eval";
+
+// Snippet imports and aliases must not change the types used by the helpers.
+const suspendHelpers = `package ${snippetPackage}
+
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
+
+internal suspend fun callSuspend(receiver: Any, name: String): Any? =
+    callSuspend(receiver, receiver.javaClass.getMethod(name, Continuation::class.java))
+
+internal suspend fun callSuspend(receiver: Any?, method: Method, vararg args: Any?): Any? {
+    require(method.returnType == Any::class.java && method.parameterTypes.lastOrNull() == Continuation::class.java) {
+        "Expected a Kotlin suspend method: $method"
+    }
+    return suspendCoroutineUninterceptedOrReturn<Any?> { continuation ->
+        try {
+            method.invoke(receiver, *args, continuation)
+        } catch (failure: InvocationTargetException) {
+            throw failure.targetException
+        }
+    }
+}`;
+
 function wrapSnippet(code: string): string {
   const first = bodyStart(code);
   if (first === code.length)
     throw new RpcProtocolError("INVALID_ARGS", "Expected a Kotlin snippet");
-  return [
-    "package io.github.mimichunterz.mobileuse.eval",
-    code.slice(0, first),
-    "fun execute(app: android.app.Application, self: Any?): Any? {",
-    "val result = kotlin.run {",
-    code.slice(first),
-    "}",
-    "return result",
-    "}",
-  ].join("\n");
+  return `package ${snippetPackage}
+${code.slice(0, first)}
+fun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {
+    suspend fun execute(): kotlin.Any? {
+        val result = kotlin.run {
+${code.slice(first)}
+        }
+        return result
+    }
+    return ::execute
+}`;
 }
 
 async function java(args: string[], signal: AbortSignal) {
@@ -72,8 +99,10 @@ export async function compileKotlin(code: string, signal: AbortSignal) {
   try {
     const { compiler, stdlib, android, d8 } = await androidToolchain();
     const source = join(dir, "Snippet.kt");
+    const helpers = join(dir, "SuspendHelpers.kt");
     const jar = join(dir, "snippet.jar");
     await writeFile(source, wrapSnippet(code));
+    await writeFile(helpers, suspendHelpers);
     await java(
       [
         "-cp",
@@ -89,6 +118,7 @@ export async function compileKotlin(code: string, signal: AbortSignal) {
         "-d",
         jar,
         source,
+        helpers,
       ],
       signal,
     );

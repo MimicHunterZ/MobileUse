@@ -10,6 +10,7 @@ import {
   FlutterEvalResolveParamsSchema,
   FlutterEvalResolveResultSchema,
   FlutterEvalResolveRpcParamsSchema,
+  IosEvalExecuteParamsSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
   isEvalReleaseResult,
@@ -349,6 +350,7 @@ describe("@mimichunterz/mobileuse-protocol", () => {
         params: IosEvalResolveParamsSchema,
         result: IosEvalResolveResultSchema,
       },
+      [SdkMethod.RUNTIME_EXECUTE]: { params: IosEvalExecuteParamsSchema, result: EvalValueSchema },
       [SdkMethod.RUNTIME_RELEASE]: {
         params: EvalReleaseParamsSchema,
         result: EvalReleaseResultSchema,
@@ -365,8 +367,13 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       [SdkMethod.UI_GET_TREE]: { params: UiGetTreeParamsSchema, result: UiGetTreeResultSchema },
     } satisfies Record<RequestMethod, { params: Schema; result: Schema }>;
 
-    expect(isIosEvalResolveResult(false, { session: 1, bridgeModule: "MobileUseCore" })).toBe(true);
-    expect(isIosEvalResolveResult(true, { session: 1, bridgeModule: "MobileUseCore" })).toBe(false);
+    const iosSession = { session: 1, bridgeModule: "MobileUseCore" };
+    const unbound = { ...iosSession, pinId: "p1" };
+    expect(isIosEvalResolveResult(false, iosSession)).toBe(false);
+    expect(isIosEvalResolveResult(false, unbound)).toBe(true);
+    expect(isIosEvalResolveResult(false, { ...unbound, pinId: 'p"1' })).toBe(false);
+    expect(isIosEvalResolveResult(false, { ...unbound, address: "0x123" })).toBe(false);
+    expect(isIosEvalResolveResult(true, unbound)).toBe(false);
     expect(
       isIosEvalResolveResult(true, {
         session: 1,
@@ -385,19 +392,13 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     ).toBe(false);
     expect(isEvalReleaseResult({ released: true })).toBe(true);
     expect(
-      isFlutterEvalResolveResult(false, {
-        vmServiceUri: "ws://127.0.0.1:8181/abc=/ws",
-        isolateId: "isolates/123",
-      }),
-    ).toBe(true);
-    expect(
-      isFlutterEvalResolveResult(true, {
+      isFlutterEvalResolveResult({
         vmServiceUri: "ws://127.0.0.1:8181/abc=/ws",
         isolateId: "isolates/123",
       }),
     ).toBe(false);
     expect(
-      isFlutterEvalResolveResult(true, {
+      isFlutterEvalResolveResult({
         vmServiceUri: "ws://127.0.0.1:8181/abc=/ws",
         isolateId: "isolates/123",
         pinId: "pin_1",

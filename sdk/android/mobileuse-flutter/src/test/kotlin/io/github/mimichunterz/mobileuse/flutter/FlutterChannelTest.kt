@@ -309,10 +309,9 @@ class FlutterChannelTest {
             """{"target":{"kind":"object","handle":"obj_0123456789abcdef0123456789abcdef"},"session":5}""",
             FlutterEvalCall.resolve(obj).payload,
         )
-        assertEquals(
-            FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/a=/ws", isolateId = "isolates/1"),
-            FlutterEvalCall.resolve(unbound).decode("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1"}"""),
-        )
+        assertFailsWith<FlutterDecodeException> {
+            FlutterEvalCall.resolve(unbound).decode("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1"}""")
+        }
         assertEquals(
             FlutterEvalResolveResult(vmServiceUri = "ws://127.0.0.1:8181/a=/ws", isolateId = "isolates/1", pinId = "pin_1"),
             FlutterEvalCall.resolve(unbound).decode("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1","pinId":"pin_1"}"""),
@@ -326,7 +325,7 @@ class FlutterChannelTest {
             FlutterEvalCall.release(EvalReleaseParams(pinId = "pin_1")).decode("""{"released":true}"""),
         )
         assertFailsWith<FlutterDecodeException> {
-            FlutterEvalCall.resolve(unbound).decode("""{"vmServiceUri":"ws://127.0.0.1:1/ws","isolateId":"isolates/1","extra":1}""")
+            FlutterEvalCall.resolve(unbound).decode("""{"vmServiceUri":"ws://127.0.0.1:1/ws","isolateId":"isolates/1","pinId":"pin_1","extra":1}""")
         }
     }
 
@@ -360,7 +359,8 @@ class FlutterChannelTest {
             val objects: Set<String> = emptySet(),
         ) : FlutterEvalChannel {
             val receivedPayloads = mutableListOf<Pair<String, String>>()
-            override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result) {
+            override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result?) {
+                requireNotNull(result)
                 val method = call.method
                 val payload = call.payload
                 receivedPayloads.add(method to payload)
@@ -376,7 +376,7 @@ class FlutterChannelTest {
                         } else if (payload.contains("\"kind\":\"node\"")) {
                             result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"$isolateId","pinId":"pin_node"}""")
                         } else {
-                            result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"$isolateId"}""")
+                            result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"$isolateId","pinId":"pin_unbound"}""")
                         }
                     }
                     "evalRelease" -> result.success("""{"released":true}""")
@@ -471,8 +471,8 @@ class FlutterChannelTest {
     fun `sendEval maps decode failures to PROTOCOL_MISMATCH for resolve and release`() = runBlocking {
         val malformedChannel = object : FlutterEvalChannel {
             override val ready: Boolean = true
-            override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result) {
-                result.success("""{"unexpected":true}""")
+            override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result?) {
+                requireNotNull(result).success("""{"unexpected":true}""")
             }
         }
 
@@ -514,11 +514,11 @@ class FlutterChannelTest {
 
         val channel = object : FlutterEvalChannel {
             override val ready: Boolean = true
-            override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result) {
+            override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result?) {
                 invokedInsideMainDispatch = insideMainDispatch
                 assertEquals("evalResolve", call.method)
                 assertEquals("""{"target":{"kind":"node","localId":42},"session":7}""", call.payload)
-                result.success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1","pinId":"pin_single"}""")
+                requireNotNull(result).success("""{"vmServiceUri":"ws://127.0.0.1:8181/a=/ws","isolateId":"isolates/1","pinId":"pin_single"}""")
             }
         }
         val handle = object : FlutterEvalTarget {

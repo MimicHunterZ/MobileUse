@@ -65,15 +65,17 @@ export function evalCommand(protocol: EvalProtocol) {
     constraints: [
       "内联代码和 `--file` 必须二选一，代码不能为空或全为空白。代码以减号开头时，先写完选项，再加 `--` 结束选项解析。",
       "指定的运行时、目标归属、文件后缀与宿主平台须一致。Flutter 仅支持 main。原生绑定目标时默认 main，省略目标时默认 worker。",
-      "读取文件、排队、编译、调试器附着和执行共用 `--timeout` 的时间。",
+      "片段可直接调用 Kotlin 挂起函数或使用 Swift、Dart 的 `await`。Dart 返回 Future 时等待其完成。独立启动的任务需在片段内显式等待。",
+      "读取文件、排队、编译、调试器附着和等待片段完成共用 `--timeout`。超时后业务操作仍可能继续。",
     ],
     output: {
       format: "json",
       result: "eval",
       fields: {
         target: "绑定目标时返回原节点引用或对象句柄",
-        thread: "实际执行线程，Flutter 的 main 指目标 UI Isolate",
-        value: "片段返回值，空值或无返回值时为 null",
+        thread:
+          "片段的执行上下文，Flutter 的 main 指目标 UI Isolate，原生 worker 在挂起后可能更换线程",
+        value: "片段完成后的返回值，空值或无返回值时为 null",
       } satisfies Record<keyof EvalResult, string>,
     },
   } as const satisfies CommandSpec;

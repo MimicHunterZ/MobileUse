@@ -1,4 +1,5 @@
 import type { TSchema } from "@sinclair/typebox";
+import { FLUTTER_EVAL_EXTENSION } from "../schema/eval.ts";
 import {
   FLUTTER_EVAL_OPERATIONS,
   type SdkErrorDataSpec,
@@ -49,6 +50,7 @@ export interface ProtocolConstants {
     ready: string;
     evalResolve: string;
     evalRelease: string;
+    evalClose: string;
     iosArguments: { unit: string; flat: boolean };
   };
 }
@@ -122,6 +124,7 @@ export interface FlutterEvalPlan {
   operations: FlutterEvalOperationPlan[];
   paramsTypes: PlanType[];
   resultTypes: PlanType[];
+  extension: { method: string; params: PlanType; error: PlanType } | undefined;
 }
 
 export interface RpcErrorDataPlan {
@@ -396,10 +399,15 @@ function planFlutterEval(
   }
   const paramsReachable = collectReachableTypes(plannedByName, paramsRoots);
   const resultReachable = collectReachableTypes(plannedByName, resultRoots);
+  const params = plannedByName.get("FlutterEvalExtensionParams");
+  const error = plannedByName.get("FlutterEvalExtensionError");
+  if (Boolean(params) !== Boolean(error))
+    throw new Error("Incomplete Flutter eval extension contract");
   return {
     operations,
     paramsTypes: plannedTypes.filter((t) => paramsReachable.has(t.name)),
     resultTypes: plannedTypes.filter((t) => resultReachable.has(t.name)),
+    extension: params && error ? { method: FLUTTER_EVAL_EXTENSION, params, error } : undefined,
   };
 }
 

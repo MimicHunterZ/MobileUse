@@ -1295,7 +1295,7 @@ internal enum GeneratedWireCodec {
         var fields: [String: JsonValue] = [:]
         fields["session"] = .int(Int64(value.session))
         fields["bridgeModule"] = .string(value.bridgeModule)
-        if let fieldValue = value.pinId { fields["pinId"] = .string(fieldValue) }
+        fields["pinId"] = .string(value.pinId)
         if let fieldValue = value.address { fields["address"] = .string(fieldValue) }
         return .object(fields)
     }
@@ -1309,8 +1309,25 @@ internal enum GeneratedWireCodec {
         return IosEvalResolveResult(
             session: try asInt(try require("session", in: obj, owner: "IosEvalResolveResult"), "IosEvalResolveResult.session"),
             bridgeModule: try asString(try require("bridgeModule", in: obj, owner: "IosEvalResolveResult"), "IosEvalResolveResult.bridgeModule"),
-            pinId: try optional("pinId", in: obj) { raw in try asString(raw, "IosEvalResolveResult.pinId") },
+            pinId: try asString(try require("pinId", in: obj, owner: "IosEvalResolveResult"), "IosEvalResolveResult.pinId"),
             address: try optional("address", in: obj) { raw in try asString(raw, "IosEvalResolveResult.address") }
+        )
+    }
+
+    internal static func encodeIosEvalExecuteParams(_ value: IosEvalExecuteParams) -> JsonValue {
+        .object([
+            "pinId": .string(value.pinId),
+        ])
+    }
+
+    private static let keysIosEvalExecuteParams: Set<String> = ["pinId"]
+    internal static func decodeIosEvalExecuteParams(_ value: JsonValue) throws -> IosEvalExecuteParams {
+        let obj = try asObject(value, "IosEvalExecuteParams")
+        guard keysIosEvalExecuteParams.isSuperset(of: obj.keys) else {
+            throw ProtocolDecodeError("Unexpected field in IosEvalExecuteParams")
+        }
+        return IosEvalExecuteParams(
+            pinId: try asString(try require("pinId", in: obj, owner: "IosEvalExecuteParams"), "IosEvalExecuteParams.pinId")
         )
     }
 
@@ -1389,11 +1406,11 @@ internal enum GeneratedWireCodec {
     }
 
     internal static func encodeFlutterEvalResolveResult(_ value: FlutterEvalResolveResult) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["vmServiceUri"] = .string(value.vmServiceUri)
-        fields["isolateId"] = .string(value.isolateId)
-        if let fieldValue = value.pinId { fields["pinId"] = .string(fieldValue) }
-        return .object(fields)
+        .object([
+            "vmServiceUri": .string(value.vmServiceUri),
+            "isolateId": .string(value.isolateId),
+            "pinId": .string(value.pinId),
+        ])
     }
 
     private static let keysFlutterEvalResolveResult: Set<String> = ["vmServiceUri", "isolateId", "pinId"]
@@ -1405,7 +1422,24 @@ internal enum GeneratedWireCodec {
         return FlutterEvalResolveResult(
             vmServiceUri: try asString(try require("vmServiceUri", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
             isolateId: try asString(try require("isolateId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
-            pinId: try optional("pinId", in: obj) { raw in try asString(raw, "FlutterEvalResolveResult.pinId") }
+            pinId: try asString(try require("pinId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.pinId")
+        )
+    }
+
+    internal static func encodeFlutterEvalCloseParams(_ value: FlutterEvalCloseParams) -> JsonValue {
+        .object([
+            "session": .int(Int64(value.session)),
+        ])
+    }
+
+    private static let keysFlutterEvalCloseParams: Set<String> = ["session"]
+    internal static func decodeFlutterEvalCloseParams(_ value: JsonValue) throws -> FlutterEvalCloseParams {
+        let obj = try asObject(value, "FlutterEvalCloseParams")
+        guard keysFlutterEvalCloseParams.isSuperset(of: obj.keys) else {
+            throw ProtocolDecodeError("Unexpected field in FlutterEvalCloseParams")
+        }
+        return FlutterEvalCloseParams(
+            session: try asInt(try require("session", in: obj, owner: "FlutterEvalCloseParams"), "FlutterEvalCloseParams.session")
         )
     }
 
@@ -3675,6 +3709,7 @@ internal protocol GeneratedRpcHandler {
     func handleUiGetTree(id: String, params: UiGetTreeParams) throws -> GeneratedRpcOutcome<UiGetTreeResult, Deferred>
     func handleUiLocate(id: String, params: UiLocateParams) throws -> GeneratedRpcOutcome<UiLocateResult, Deferred>
     func handleRuntimeResolve(id: String, params: IosEvalResolveParams) throws -> GeneratedRpcOutcome<IosEvalResolveResult, Deferred>
+    func handleRuntimeExecute(id: String, params: IosEvalExecuteParams) throws -> GeneratedRpcOutcome<EvalValue, Deferred>
     func handleRuntimeRelease(id: String, params: EvalReleaseParams) throws -> GeneratedRpcOutcome<EvalReleaseResult, Deferred>
     func handleRuntimeFlutterResolve(id: String, params: FlutterEvalResolveRpcParams) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, Deferred>
     func handleRuntimeFlutterRelease(id: String, params: EvalReleaseParams) throws -> GeneratedRpcOutcome<EvalReleaseResult, Deferred>
@@ -3693,6 +3728,7 @@ internal enum GeneratedDispatcher {
         }
         var runtimeMethods: [String] = []
         runtimeMethods.append(ProtocolMethods.runtimeResolveMethod)
+        runtimeMethods.append(ProtocolMethods.runtimeExecuteMethod)
         runtimeMethods.append(ProtocolMethods.runtimeReleaseMethod)
         if hasFlutterEvalService {
             runtimeMethods.append(ProtocolMethods.runtimeFlutterResolveMethod)
@@ -3734,6 +3770,16 @@ internal enum GeneratedDispatcher {
             switch try handler.handleRuntimeResolve(id: request.id, params: params) {
             case .immediate(let result):
                 return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeIosEvalResolveResult(result)))
+            case .deferred(let deferred):
+                return .deferred(deferred)
+            }
+        case ProtocolMethods.runtimeExecute:
+            guard let params = try? GeneratedWireCodec.decodeIosEvalExecuteParams(.object(request.params ?? [:])) else {
+                throw CaptureError(.invalidArgs, "Invalid eval execution request")
+            }
+            switch try handler.handleRuntimeExecute(id: request.id, params: params) {
+            case .immediate(let result):
+                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeEvalValue(result)))
             case .deferred(let deferred):
                 return .deferred(deferred)
             }

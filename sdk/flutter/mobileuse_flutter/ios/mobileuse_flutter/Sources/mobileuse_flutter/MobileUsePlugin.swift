@@ -102,7 +102,11 @@ extension MobileUsePlugin {
     var evalChannel: FlutterEvalChannel {
         FlutterEvalChannel(ready: { self.ready }) { method, arguments, completion in
             guard let channel = self.channel else {
-                completion(.error(code: ErrorCode.notFound.rawValue, message: "Flutter plugin channel is detached"))
+                completion?(.error(code: ErrorCode.notFound.rawValue, message: "Flutter plugin channel is detached"))
+                return
+            }
+            guard let completion else {
+                channel.invokeMethod(method, arguments: arguments)
                 return
             }
             channel.invokeMethod(method, arguments: arguments) { reply in
