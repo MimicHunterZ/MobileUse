@@ -856,7 +856,7 @@ internal object GeneratedWireCodec {
         val map = LinkedHashMap<String, JsonValue>()
         map["session"] = JsonNumber.of(value.session)
         map["bridgeModule"] = JsonString(value.bridgeModule)
-        value.pinId?.let { map["pinId"] = JsonString(it) }
+        map["pinId"] = JsonString(value.pinId)
         value.address?.let { map["address"] = JsonString(it) }
         return JsonObject(map)
     }
@@ -870,8 +870,25 @@ internal object GeneratedWireCodec {
         return IosEvalResolveResult(
             session = JsonCodec.asInt(obj.require("session", "IosEvalResolveResult"), "IosEvalResolveResult.session"),
             bridgeModule = JsonCodec.asString(obj.require("bridgeModule", "IosEvalResolveResult"), "IosEvalResolveResult.bridgeModule"),
-            pinId = obj.entries["pinId"]?.let { JsonCodec.asString(it, "IosEvalResolveResult.pinId") },
+            pinId = JsonCodec.asString(obj.require("pinId", "IosEvalResolveResult"), "IosEvalResolveResult.pinId"),
             address = obj.entries["address"]?.let { JsonCodec.asString(it, "IosEvalResolveResult.address") }
+        )
+    }
+
+    internal fun encodeIosEvalExecuteParams(value: IosEvalExecuteParams): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["pinId"] = JsonString(value.pinId)
+        return JsonObject(map)
+    }
+
+    private val keysIosEvalExecuteParams = setOf("pinId")
+    internal fun decodeIosEvalExecuteParams(value: JsonValue): IosEvalExecuteParams {
+        val obj = JsonCodec.asObject(value, "IosEvalExecuteParams")
+        if (!keysIosEvalExecuteParams.containsAll(obj.entries.keys)) {
+            throw ProtocolDecodeException("Unexpected field in IosEvalExecuteParams")
+        }
+        return IosEvalExecuteParams(
+            pinId = JsonCodec.asString(obj.require("pinId", "IosEvalExecuteParams"), "IosEvalExecuteParams.pinId")
         )
     }
 
@@ -953,7 +970,7 @@ internal object GeneratedWireCodec {
         val map = LinkedHashMap<String, JsonValue>()
         map["vmServiceUri"] = JsonString(value.vmServiceUri)
         map["isolateId"] = JsonString(value.isolateId)
-        value.pinId?.let { map["pinId"] = JsonString(it) }
+        map["pinId"] = JsonString(value.pinId)
         return JsonObject(map)
     }
 
@@ -966,7 +983,24 @@ internal object GeneratedWireCodec {
         return FlutterEvalResolveResult(
             vmServiceUri = JsonCodec.asString(obj.require("vmServiceUri", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
             isolateId = JsonCodec.asString(obj.require("isolateId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
-            pinId = obj.entries["pinId"]?.let { JsonCodec.asString(it, "FlutterEvalResolveResult.pinId") }
+            pinId = JsonCodec.asString(obj.require("pinId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.pinId")
+        )
+    }
+
+    internal fun encodeFlutterEvalCloseParams(value: FlutterEvalCloseParams): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["session"] = JsonNumber.of(value.session)
+        return JsonObject(map)
+    }
+
+    private val keysFlutterEvalCloseParams = setOf("session")
+    internal fun decodeFlutterEvalCloseParams(value: JsonValue): FlutterEvalCloseParams {
+        val obj = JsonCodec.asObject(value, "FlutterEvalCloseParams")
+        if (!keysFlutterEvalCloseParams.containsAll(obj.entries.keys)) {
+            throw ProtocolDecodeException("Unexpected field in FlutterEvalCloseParams")
+        }
+        return FlutterEvalCloseParams(
+            session = JsonCodec.asInt(obj.require("session", "FlutterEvalCloseParams"), "FlutterEvalCloseParams.session")
         )
     }
 

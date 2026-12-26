@@ -178,11 +178,11 @@ TS
 
 TypeScript 在开发机上运行。`mobileuse.eval({ code })` 将 Kotlin、Swift 或 Dart 片段发给目标应用，也可以用 `file` 代替 `code`，相对路径从当前工作目录解析。用 `target` 传入普通 CLI 或脚本取得的 `@ref` 或对象句柄。可指定 `device`、`app`、`lock`、`timeout`、`runtime`、`thread` 和 `library`，选择规则见 [eval](eval.md#选择运行时)。
 
-在 Flutter Demo 的 eval 页面持锁并选定应用后，以下脚本读取同一个 Dart 对象两次。仅在初值为 7 时增加 5，最后一次读取应得到 12。
+外层 `await mobileuse.eval(...)` 等待命令回执。应用内的异步调用遵循[片段的等待规则](eval.md#等待异步结果)。在 Flutter Demo 的 eval 页面持锁并选定应用后，以下脚本先等待 Dart 的 Future 返回对象，再通过句柄读取计数。仅在初值为 7 时增加 5，最后一次读取应得到 12。
 
 ```sh
 mobileuse run --timeout 30s <<'TS'
-const repo = await mobileuse.eval({ library: "eval_repo.dart", code: "EvalRepo.instance" })
+const repo = await mobileuse.eval({ library: "eval_repo.dart", code: "Future.value(EvalRepo.instance)" })
 const target = repo.value.handle
 const read = async () => (await mobileuse.eval({ target, code: "self._secretCount" })).value
 const before = await read()

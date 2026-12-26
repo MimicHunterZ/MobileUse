@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
+import { observeSuspendedEval, relock } from "../shared/eval.ts";
 import { dataFile, one, ref, walk } from "./fixture.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
 
@@ -13,8 +14,6 @@ async function startEvalSession() {
   const { bundle } = install(device, "Demo");
   const pid = launch(device, bundle, ["-scenario", "eval"]);
   const cli = createMobileUse();
-  const lockId = cli("lock", "-d", device).lockId;
-  cli.env.MOBILEUSE_LOCK = lockId;
   let closed = false;
   onTestFinished(() => {
     if (closed) return;
@@ -24,6 +23,8 @@ async function startEvalSession() {
     } catch {}
     cli.close();
   });
+  const lockId = cli("lock", "-d", device).lockId;
+  cli.env.MOBILEUSE_LOCK = lockId;
   await waitApp(cli, device, bundle, pid);
   return { cli, bundle, pid, lockId };
 }
@@ -221,6 +222,142 @@ return [
     value: [true, 5, inboxHandle],
   });
 });
+
+it("awaits Swift methods on the main actor, preserves bindings, and runs async worker code", async () => {
+  const { cli, bundle } = await startEvalSession();
+  cli.env.MOBILEUSE_APP = bundle;
+  const label = one<{ ref: string }>(cli("find", "Pending", "--exact").matches).ref;
+  const write = makeTrace(bundle);
+  const result = cli(
+    ...evalArgs,
+    label,
+    `let inbox = EvalInbox.shared
+let label = self as! UILabel
+let before = Thread.isMainThread && label.text == "Pending"
+label.text = "Retrying"
+let first = try await inbox.retry()
+let second = try await inbox.retry()
+let after = Thread.isMainThread && label.text == "Retrying"
+label.text = "Retries \\(second)"
+${write.write}
+return [before, after, app.applicationState == .active, first, second, inbox] as [Any]`,
+  );
+  const handle = result.value[5];
+  expect(handle).toEqual({ type: "Host.EvalInbox", handle: expect.stringMatching(/^obj_/) });
+  expect(result).toEqual({
+    target: label,
+    thread: "main",
+    value: [true, true, true, 3, 4, handle],
+  });
+  expect(write.count()).toBe(1);
+  expect(cli("find", "Retries 4", "--exact").matches).toMatchObject([{ ref: label }]);
+  expect(cli(...evalArgs, handle.handle, "try await (self as! EvalInbox).retry()").value).toBe(5);
+  expect(
+    cli(...evalArgs, handle.handle, "--thread", "worker", "await Task.yield()\nreturn self"),
+  ).toEqual({ target: handle.handle, thread: "worker", value: handle });
+  expect(cli(...evalArgs, "await Task.yield()").value).toBeNull();
+  expect(cli(...evalArgs, "await Task.yield()\nreturn !Thread.isMainThread").value).toBe(true);
+  expect(cli(...evalArgs, "nil").value).toBeNull();
+  expect(cli(...evalArgs, '"await"').value).toBe("await");
+});
+
+it("preserves async Swift nil, explicit Void returns, generic values, and multiple return paths", async () => {
+  const { cli, bundle } = await startEvalSession();
+  cli.env.MOBILEUSE_APP = bundle;
+  const main = [...evalArgs, "--thread", "main"];
+  expect(cli(...main, "await Task.yield()\nreturn nil").value).toBeNull();
+  expect(cli(...main, "_ = try await EvalInbox.shared.retry()\nreturn").value).toBeNull();
+  const code = `func load<T>(_ items: [T]) async -> T {
+  await Task.yield()
+  return items[0]
+}
+let inbox = EvalInbox.shared
+if inbox.currentRetries() == 3 {
+  return await load(inbox.messages)
+}
+return inbox.messages[1]`;
+  expect(cli(...main, code).value).toEqual({
+    type: "Host.EvalMessage",
+    description: expect.stringContaining("Synced"),
+  });
+});
+
+it("reports async Swift errors after a write and leaves compile failures unexecuted", async () => {
+  const { cli, bundle } = await startEvalSession();
+  cli.env.MOBILEUSE_APP = bundle;
+  const write = makeTrace(bundle);
+  const main = [...evalArgs, "--thread", "main"];
+  expect(cli.error(2, ...main, `${write.write}\nawait missingFunctionCall()`)).toMatchObject({
+    code: "COMPILE_ERROR",
+    data: { execution: "not_started" },
+  });
+  expect(write.count()).toBe(0);
+  const code = `struct RetryError: Error { let detail = "post-retry" }
+_ = try await EvalInbox.shared.retry()
+${write.write}
+throw RetryError()`;
+  expect(cli.error(1, ...main, code)).toMatchObject({
+    code: "EVAL_FAILED",
+    data: { execution: "failed" },
+    message: expect.stringContaining("post-retry"),
+  });
+  expect(write.count()).toBe(1);
+  expect(cli(...main, "EvalInbox.shared.currentRetries()").value).toBe(3);
+});
+
+it("reports the original Swift error after task self-cancellation and accepts another eval", async () => {
+  const { cli, bundle } = await startEvalSession();
+  cli.env.MOBILEUSE_APP = bundle;
+  const marker = makeTrace(bundle);
+  const code = `struct RetryAborted: Error { let detail = "retry-aborted-after-cancel" }
+await Task.yield()
+${marker.write}
+withUnsafeCurrentTask { task in task?.cancel() }
+throw RetryAborted()`;
+  const result = cli.raw("eval", "--thread", "main", "--timeout", "15s", code);
+  expect(marker.count()).toBe(1);
+  expect(JSON.parse(result.stdout).error).toMatchObject({
+    code: "EVAL_FAILED",
+    data: { execution: "failed" },
+    message: expect.stringContaining("retry-aborted-after-cancel"),
+  });
+  expect(result.code).toBe(1);
+  expect(cli(...evalArgs, "--thread", "main", "try await EvalInbox.shared.retry()").value).toBe(3);
+});
+
+it.each(["TIMEOUT", "LOCK_REQUIRED", "DISCONNECTED"])(
+  "cancels a suspended Swift task on %s and accepts another eval",
+  async (reason) => {
+    const { cli, bundle } = await startEvalSession();
+    cli.env.MOBILEUSE_APP = bundle;
+    const started = makeTrace(bundle);
+    const cancelled = makeTrace(bundle);
+    const code = `${started.write}
+do {
+  try await Task.sleep(nanoseconds: 60_000_000_000)
+} catch is CancellationError {
+  ${cancelled.write}
+}`;
+    const timeout = reason === "TIMEOUT" ? "12s" : "30s";
+    const child = cli.start("eval", "--thread", "main", "--timeout", timeout, code);
+    const pending = await observeSuspendedEval(child, () => started.count() === 1);
+    let next = cli;
+    if (reason === "DISCONNECTED") {
+      next = createMobileUse();
+      onTestFinished(() => next.close());
+      next.env.MOBILEUSE_APP = bundle;
+      next.env.MOBILEUSE_LOCK = next("lock", "-d", device).lockId;
+      next("apps", "-d", device);
+    } else if (reason === "LOCK_REQUIRED") {
+      relock(cli, device);
+    }
+    await pending.expectInterrupted(reason);
+    await expect.poll(cancelled.count, { timeout: 5000 }).toBe(1);
+    expect(next(...evalArgs, "--thread", "main", "try await EvalInbox.shared.retry()").value).toBe(
+      3,
+    );
+  },
+);
 
 it("mutates a live UIView while keeping frozen snapshot files intact, preserves writes before thrown errors, and tracks detach/reattach", async () => {
   const { cli, bundle } = await startEvalSession();
@@ -440,7 +577,10 @@ it("mobileuse run binds Swift files to CLI references and reuses a script's obje
   cli.env.MOBILEUSE_APP = bundle;
   const target = cli("find", "Pending", "--exact").matches[0].ref;
   const file = join(cli.home, "update.swift");
-  writeFileSync(file, '(self as! UILabel).text = "Updated"\nreturn EvalInbox.shared');
+  writeFileSync(
+    file,
+    'await Task.yield()\n(self as! UILabel).text = "Updated"\nreturn EvalInbox.shared',
+  );
   const result = cli(
     "run",
     "--timeout",

@@ -4,12 +4,16 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, expect, it, onTestFinished } from "vitest";
 import { createMobileUse } from "../shared/cli.ts";
+import { observeSuspendedEval, relock } from "../shared/eval.ts";
 import { APP_ID, installDemo } from "./demo.ts";
 import { adb, device, flatten, requireNode, startActivity } from "./device.ts";
 
 const evalArgs = ["eval", "--timeout", "30s"];
 const activity = "io.github.mimichunterz.mobileuse.demo.debug.CaseScenarioActivity";
 const companion = `app.classLoader.loadClass("${activity}").getField("Companion").get(null)`;
+const userMethods = `import kotlin.coroutines.Continuation
+val page = requireNotNull(self)
+val rename = page.javaClass.getMethod("renameUser", String::class.java, Long::class.javaPrimitiveType, Continuation::class.java)`;
 
 beforeAll(installDemo);
 
@@ -26,6 +30,12 @@ async function launch(activity: string, ...extras: string[]) {
   adb(device, "shell", "am", "force-stop", APP_ID);
   await startActivity(cli, APP_ID, activity, ...extras);
   return cli;
+}
+
+async function userForm() {
+  const cli = await launch(".debug.CaseScenarioActivity", "--es", "scene", "structure/native");
+  const page = `@${cli("tree", "--full", "--format", "json").pages[0].id}`;
+  return { cli, page };
 }
 
 async function background(cli: ReturnType<typeof session>) {
@@ -54,8 +64,12 @@ it("queries the running host without a snapshot and binds a returned singleton a
     file,
     `/* File header /* nested */ */
 import /* platform */ android.os.Looper /* alias */ as Loop
+import kotlin.coroutines.*
+val upper = suspendCoroutine<Int> { pending ->
+    android.os.Handler(Loop.getMainLooper()).postDelayed({ pending.resume(6) }, 50L)
+}
 val numbers = mutableListOf<Int>()
-for (i in 1..6) if (i % 2 == 0) numbers.add(i)
+for (i in 1..upper) if (i % 2 == 0) numbers.add(i)
 mapOf("app" to app.packageName, "self" to self, "worker" to (Loop.myLooper() != Loop.getMainLooper()), "values" to numbers)
 `,
   );
@@ -82,6 +96,129 @@ mapOf("app" to app.packageName, "self" to self, "worker" to (Loop.myLooper() != 
     value: [true, true, value],
   });
 });
+
+it.each(["main", "worker"])("resumes a suspended View snippet on %s", async (thread) => {
+  const cli = await launch(".MainActivity");
+  const ref = cli("find", "帮助", "--exact").matches[0].ref;
+  const main = thread === "main";
+  const code = `import android.os.Looper
+import kotlin.coroutines.*
+fun onMain() = Looper.myLooper() == Looper.getMainLooper()
+val before = onMain()
+val callback = suspendCoroutine<Boolean> { pending ->
+    (self as android.view.View).postDelayed({
+        if (before) Thread { pending.resume(onMain()) }.start() else pending.resume(onMain())
+    }, 50L)
+}
+return listOf(before, callback, onMain())`;
+  expect(cli(...evalArgs, ref, "--thread", thread, code)).toEqual({
+    target: ref,
+    thread,
+    value: [main, !main, main],
+  });
+});
+
+it("awaits immediate and suspended business calls before returning the final expression", async () => {
+  const { cli, page } = await userForm();
+  const code = `${userMethods}
+val before = callSuspend(page, "userName")
+val start = android.os.SystemClock.elapsedRealtime()
+val after = callSuspend(page, rename, "bob", 200L)
+listOf(before, after, android.os.SystemClock.elapsedRealtime() - start, page)`;
+  const { value } = cli(...evalArgs, page, code);
+  expect(value.slice(0, 2)).toEqual(["alice", "bob"]);
+  expect(value[2]).toBeGreaterThanOrEqual(190);
+  expect(cli("find", "--id", "input_user").matches).toMatchObject([{ text: "bob" }]);
+  expect(cli(...evalArgs, value[3].handle, 'callSuspend(self!!, "userName")').value).toBe("bob");
+});
+
+it("isolates suspend helpers from imports and accepts erased generic and escaped member names", async () => {
+  const cli = await launch(".MainActivity");
+  const code = `import android.os.Build as String
+import kotlin.coroutines.Continuation
+class Box<T>(val value: T) {
+    suspend fun \`when\`(): T = value
+    suspend fun <R> \`is\`(\`object\`: R): R = \`object\`
+}
+val box = Box(String.VERSION.SDK_INT >= 24)
+val method = box.javaClass.getMethod("is", Any::class.java, Continuation::class.java)
+listOf(callSuspend(box, "when"), callSuspend(box, method, 42), callSuspend(box, method, null))`;
+  expect(cli(...evalArgs, code).value).toEqual([true, 42, null]);
+});
+
+it.each([
+  ['"bob", -1L', "Invalid delay"],
+  ['"", 100L', "Missing user name"],
+])("reports the original business exception for suspend arguments %s", async (args, reason) => {
+  const { cli, page } = await userForm();
+  const code = `${userMethods}
+callSuspend(page, rename, ${args})`;
+  expect(cli.error(1, ...evalArgs, page, code)).toMatchObject({
+    code: "EVAL_FAILED",
+    data: { execution: "failed" },
+    message: expect.stringContaining(`java.lang.IllegalArgumentException: ${reason}`),
+  });
+  expect(cli("find", "--id", "input_user").matches).toMatchObject([{ text: "alice" }]);
+});
+
+it("preserves an InvocationTargetException thrown by the snippet after suspension", async () => {
+  const { cli, page } = await userForm();
+  const code = `${userMethods}
+callSuspend(page, rename, "bob", 100L)
+throw java.lang.reflect.InvocationTargetException(IllegalStateException("inner"), "outer")`;
+  expect(cli.error(1, ...evalArgs, page, code)).toMatchObject({
+    code: "EVAL_FAILED",
+    data: { execution: "failed" },
+    message: "java.lang.reflect.InvocationTargetException: outer",
+  });
+  expect(cli("find", "--id", "input_user").matches).toMatchObject([{ text: "bob" }]);
+});
+
+it("returns Future and Deferred instances as handles without awaiting them", async () => {
+  const cli = await launch(".MainActivity");
+  const future = 'java.util.concurrent.CompletableFuture.completedFuture("ready")';
+  const deferred = `app.classLoader.loadClass("kotlinx.coroutines.CompletableDeferredKt")
+    .getMethod("CompletableDeferred", Any::class.java).invoke(null, "ready")`;
+  const handle = expect.stringMatching(/^obj_[a-f0-9]{32}$/);
+  expect(cli(...evalArgs, future).value).toEqual({
+    handle,
+    type: "java.util.concurrent.CompletableFuture",
+  });
+  expect(cli(...evalArgs, deferred).value).toEqual({
+    handle,
+    type: expect.stringContaining("Deferred"),
+  });
+});
+
+it.each(["TIMEOUT", "LOCK_REQUIRED", "DISCONNECTED"])(
+  "cancels a suspended business write on %s and accepts subsequent queries",
+  async (reason) => {
+    const { cli, page } = await userForm();
+    const started = trace();
+    const cancelled = trace();
+    const code = `${userMethods}
+try {
+    ${started.write}
+    callSuspend(page, rename, "late", 60000L)
+} catch (failure: java.util.concurrent.CancellationException) {
+    ${cancelled.write}
+    throw failure
+}`;
+    const child = cli.start("eval", page, "--timeout", reason === "TIMEOUT" ? "12s" : "30s", code);
+    const pending = await observeSuspendedEval(child, () => started.count() === 1);
+    let next = cli;
+    if (reason === "DISCONNECTED") {
+      next = session();
+      next("apps", "-d", device);
+    } else if (reason === "LOCK_REQUIRED") {
+      relock(cli, device);
+    }
+    await pending.expectInterrupted(reason);
+    await expect.poll(cancelled.count, { timeout: 5000 }).toBe(1);
+    expect(started.count()).toBe(1);
+    expect(next("find", "--id", "input_user").matches).toMatchObject([{ text: "alice" }]);
+  },
+);
 
 it("mutates a live View once across captures and leaves the saved file intact", async () => {
   const cli = await launch(".MainActivity");
@@ -562,6 +699,15 @@ it("mobileuse run reports a Kotlin write still in flight when its worker exits",
   const target = cli("find", "帮助", "--exact").matches[0].ref;
   const receipt = trace();
   const marker = join(cli.home, "exit");
+  const update = `import kotlin.coroutines.*
+val view = self as android.widget.TextView
+view.text = suspendCoroutine<String> { pending -> view.post { pending.resume("Updated") } }
+view.text.toString()`;
+  const pending = `import kotlin.coroutines.*
+suspendCoroutine<Unit> { reply ->
+    ${receipt.write}
+    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ reply.resume(Unit) }, 5000L)
+}`;
   const child = cli.start(
     "run",
     "--timeout",
@@ -569,8 +715,9 @@ it("mobileuse run reports a Kotlin write still in flight when its worker exits",
     `
     import { existsSync } from "node:fs"
     import { setTimeout } from "node:timers/promises"
-    await mobileuse.eval({ target: "${target}", code: '(self as android.widget.TextView).text = "Updated"' })
-    mobileuse.eval({ code: ${JSON.stringify(`${receipt.write}\nThread.sleep(5000)`)} })
+    const result = await mobileuse.eval({ target: "${target}", code: ${JSON.stringify(update)} })
+    if (result.value !== "Updated") throw new Error("Missing suspended write result")
+    mobileuse.eval({ code: ${JSON.stringify(pending)} })
     while (!existsSync("${marker}")) await setTimeout(20)
     process.exit(1)
   `,

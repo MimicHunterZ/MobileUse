@@ -10,6 +10,7 @@ import io.github.mimichunterz.mobileuse.protocol.EvalReleaseResult
 import io.github.mimichunterz.mobileuse.protocol.EvalTarget
 import io.github.mimichunterz.mobileuse.protocol.EvalUnbound
 import io.github.mimichunterz.mobileuse.protocol.FlutterElementTable
+import io.github.mimichunterz.mobileuse.protocol.FlutterEvalCloseParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
 import io.github.mimichunterz.mobileuse.protocol.FlutterNodeInfo
@@ -262,6 +263,11 @@ internal class FlutterEvalCall<T> private constructor(
                 decodeFlutterEvalResolveResult(FlutterJsonCodec.parse(json))
             }
 
+        internal fun close(value: FlutterEvalCloseParams): FlutterEvalCall<EvalReleaseResult> =
+            FlutterEvalCall("evalClose", encodeFlutterEvalCloseParams(value)) { json ->
+                decodeEvalReleaseResult(FlutterJsonCodec.parse(json))
+            }
+
         private fun encodeEvalUnbound(@Suppress("UNUSED_PARAMETER") value: EvalUnbound): String {
             val parts = ArrayList<String>()
             parts.add("\"kind\":\"unbound\"")
@@ -302,6 +308,12 @@ internal class FlutterEvalCall<T> private constructor(
             return parts.joinToString(",", "{", "}")
         }
 
+        private fun encodeFlutterEvalCloseParams(value: FlutterEvalCloseParams): String {
+            val parts = ArrayList<String>()
+            parts.add("\"session\":" + value.session.toString())
+            return parts.joinToString(",", "{", "}")
+        }
+
         private val keysEvalReleaseResult = setOf("released")
         private fun decodeEvalReleaseResult(value: FlutterJsonValue): EvalReleaseResult {
             val obj = FlutterJsonCodec.asObject(value, "EvalReleaseResult")
@@ -322,7 +334,7 @@ internal class FlutterEvalCall<T> private constructor(
             return FlutterEvalResolveResult(
                 vmServiceUri = FlutterJsonCodec.asString(obj.require("vmServiceUri", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
                 isolateId = FlutterJsonCodec.asString(obj.require("isolateId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
-                pinId = obj.entries["pinId"]?.let { FlutterJsonCodec.asString(it, "FlutterEvalResolveResult.pinId") }
+                pinId = FlutterJsonCodec.asString(obj.require("pinId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.pinId")
             )
         }
     }

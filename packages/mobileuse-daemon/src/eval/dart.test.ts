@@ -18,31 +18,28 @@ function expectProtocolError(fn: () => unknown, code: string, messageSubstring?:
 }
 
 describe("parseDartSnippet and formatDartSnippet", () => {
-  it("parses expressions vs statements and formats pinId and nullBindings", () => {
+  it("prepares async expressions and statements with nullable bindings", () => {
     const parsedExpr = parseDartSnippet("1 + 2");
     expect(parsedExpr).toEqual({ folded: "1 + 2", isStatements: false });
-    expect(formatDartSnippet(parsedExpr)).toBe(
-      "(() { final dynamic muFn = () => (1 + 2); return muBridge.encode(muFn()); })()",
+    expect(formatDartSnippet(parsedExpr, [])).toBe(
+      "(() { final muFn = () async => (1 + 2); return muPin.prepare(muFn); })()",
     );
 
-    const formattedWithOptions = formatDartSnippet(parsedExpr, {
-      pinId: 'pin_"1"',
-      nullBindings: ["state", "renderObject"],
-    });
+    const formattedWithOptions = formatDartSnippet(parsedExpr, ["state", "renderObject"]);
     expect(formattedWithOptions).toBe(
-      '(() { muBridge.consumePin("pin_\\"1\\""); final dynamic state = null; final dynamic renderObject = null; final dynamic muFn = () => (1 + 2); return muBridge.encode(muFn()); })()',
+      "(() { final dynamic state = null; final dynamic renderObject = null; final muFn = () async => (1 + 2); return muPin.prepare(muFn); })()",
     );
 
     const parsedStmt = parseDartSnippet("final x = 1;\nreturn x + 1;");
     expect(parsedStmt).toEqual({ folded: "final x = 1; return x + 1;", isStatements: true });
-    expect(formatDartSnippet(parsedStmt)).toBe(
-      "(() { final dynamic muFn = () { final x = 1; return x + 1; }; return muBridge.encode(muFn()); })()",
+    expect(formatDartSnippet(parsedStmt, [])).toBe(
+      "(() { final muFn = () async { final x = 1; return x + 1; }; return muPin.prepare(muFn); })()",
     );
   });
 
   it("wraps braced statement blocks without changing map or set expressions", () => {
     const parsed = parseDartSnippet("/* block */ { final n = 41; return n + 1; }");
-    expect(formatDartSnippet(parsed)).toContain("() { { final n = 41; return n + 1; } }");
+    expect(formatDartSnippet(parsed, [])).toContain("() async { { final n = 41; return n + 1; } }");
     expect(parseDartSnippet("{ print(1); }").isStatements).toBe(true);
     for (const expr of [
       "{}",
@@ -59,6 +56,9 @@ describe("parseDartSnippet and formatDartSnippet", () => {
     for (const stmt of [
       "if (ok) { return 1; }",
       "for (final x in xs) { print(x); }",
+      "await for (final x in stream) { return x; }",
+      "outer: await for (final x in stream) { if (x < 0) break outer; return x; }",
+      "outer: inner: await /* next */ for (final x in stream) { break outer; }",
       "while (flag) { step(); }",
       "try { work(); } catch (e) { return e; }",
     ]) {
@@ -70,6 +70,9 @@ describe("parseDartSnippet and formatDartSnippet", () => {
       "throw StateError('boom')",
       "items.map((e) { final v = e + 1; return v; }).toList()",
       "ifValue + 1",
+      "await fetchValue()",
+      "await formatValue()",
+      "(label: await fetchValue())",
     ]) {
       expect(parseDartSnippet(expr).isStatements).toBe(false);
     }
@@ -87,7 +90,7 @@ describe("Dart switch statement vs switch expression classification", () => {
     for (const snippet of cases) {
       const parsed = parseDartSnippet(snippet);
       expect(parsed.isStatements).toBe(true);
-      expect(formatDartSnippet(parsed)).toContain("final dynamic muFn = () {");
+      expect(formatDartSnippet(parsed, [])).toContain("final muFn = () async {");
     }
   });
 
@@ -104,7 +107,7 @@ describe("Dart switch statement vs switch expression classification", () => {
     for (const snippet of cases) {
       const parsed = parseDartSnippet(snippet);
       expect(parsed.isStatements).toBe(false);
-      expect(formatDartSnippet(parsed)).toContain("final dynamic muFn = () => (");
+      expect(formatDartSnippet(parsed, [])).toContain("final muFn = () async => (");
     }
   });
 });

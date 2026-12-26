@@ -236,6 +236,9 @@ private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
         #"{"vmServiceUri":"ws://127.0.0.1:41234/tok=/ws","isolateId":"isolates/7","pinId":"pin_1"}"#
     )
     #expect(resolved == FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:41234/tok=/ws", isolateId: "isolates/7", pinId: "pin_1"))
+    #expect(throws: FlutterDecodeError.self) {
+        _ = try unbound.decode(#"{"vmServiceUri":"ws://127.0.0.1:41234/tok=/ws","isolateId":"isolates/7"}"#)
+    }
 
     let release = FlutterEvalCall.release(EvalReleaseParams(pinId: "pin_1"))
     #expect(release.method == "evalRelease")
@@ -244,6 +247,10 @@ private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
     #expect(throws: FlutterDecodeError.self) {
         _ = try release.decode(#"{"released":true,"extra":1}"#)
     }
+
+    let close = FlutterEvalCall.close(FlutterEvalCloseParams(session: 37))
+    #expect(close.method == "evalClose")
+    #expect(close.payload == #"{"session":37}"#)
 }
 
 @MainActor
@@ -260,7 +267,7 @@ private final class FakeFlutterChannel {
     var client: FlutterEvalChannel {
         FlutterEvalChannel(ready: { self.ready }) { method, arguments, completion in
             self.received.append((method, arguments))
-            completion(self.handler(method, arguments))
+            completion?(self.handler(method, arguments))
         }
     }
 }
@@ -293,7 +300,7 @@ func cancelledFlutterEvalDropsQueuedOrLateReply(replyQueued: Bool) async throws 
     let (callbacks, sent) = AsyncStream<@Sendable (FlutterChannelReply) -> Void>.makeStream()
     let request = Task {
         let channel = FlutterEvalChannel(ready: { true }) { _, _, complete in
-            sent.yield(complete)
+            if let complete { sent.yield(complete) }
             sent.finish()
         }
         return try await channel.send(.resolve(.init(target: .unbound(.init()), session: 1)))
@@ -361,7 +368,7 @@ func iosFlutterEvalServiceRoutesUnboundMultiEngineObjectsNodesAndRelease() async
             if args.contains("obj_ffffffffffffffffffffffffffffffff") {
                 return .error(code: "STALE_REF", message: "missing")
             }
-            return .string(#"{"vmServiceUri":"ws://127.0.0.1:41002/b=/ws","isolateId":"isolates/202"}"#)
+            return .string(#"{"vmServiceUri":"ws://127.0.0.1:41002/b=/ws","isolateId":"isolates/202","pinId":"p2"}"#)
         }
         return .string(#"{"released":true}"#)
     }

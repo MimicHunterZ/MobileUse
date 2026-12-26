@@ -233,6 +233,18 @@ export function emitDart(
     for (const def of flutterEval.paramsTypes) {
       lines.push("", ...emitDartDecoder(def));
     }
+    if (flutterEval.extension) {
+      const { method, params, error } = flutterEval.extension;
+      lines.push(
+        "",
+        ...emitDartDecoder(params),
+        "",
+        `const flutterEvalExtension = '${method}';`,
+        `${params.name} decode${params.name}(Map<String, String> params) =>`,
+        `    _decode${params.name}(params);`,
+        `String encode${error.name}(${error.name} error) => _encodeWire(error);`,
+      );
+    }
   }
 
   lines.push(

@@ -1,12 +1,23 @@
-import type { EvalTarget, EvalValue } from "@mimichunterz/mobileuse-protocol";
+import {
+  checkSchema,
+  type EvalTarget,
+  type EvalValue,
+  FLUTTER_EVAL_EXTENSION,
+  FlutterEvalExtensionErrorSchema,
+  type FlutterEvalExtensionParams,
+  SdkMethod,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { AdbExecutor } from "../discovery/adb-backend.ts";
 import type { TcpForwardHandle } from "../discovery/device.ts";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
 import {
+  checkEvalStart,
+  checkedEvalValue,
   checkPreSendAbort,
+  createEvalSession,
   type EvalControl,
-  parseEvalValueJson,
+  remainingEvalMs,
   resolvePinnedTarget,
   sessionClosedError,
   throwIfEvalSessionClosed,
@@ -25,7 +36,6 @@ import {
   formatVmServiceWsUri,
   parseVmServiceUrl,
   probeVmServiceWsUri,
-  readFullVmString,
   subscribeServiceRegistrations,
   type VmInstanceRef,
   type VmIsolate,
@@ -43,32 +53,55 @@ export interface FlutterEvalHost {
   homeDir?: string;
 }
 
-export function mapVmEvaluateError(err: unknown): never {
-  if (err instanceof RpcProtocolError) throw err;
-  if (err instanceof VmRpcError) {
-    if (err.code === 113) {
-      const details =
-        typeof (err.data as { details?: unknown } | undefined)?.details === "string"
-          ? (err.data as { details: string }).details
-          : err.rpcMessage;
-      throw new RpcProtocolError("COMPILE_ERROR", details, { execution: "not_started" });
-    }
-    if (err.code === 112) {
-      throw new RpcProtocolError(
-        "DISCONNECTED",
-        err.rpcMessage || "Dart VM Service disappeared during evaluation",
-        { execution: "unknown" },
-      );
-    }
-    if (err.code === -32601) {
-      throw new RpcProtocolError("UNSUPPORTED", err.rpcMessage, { execution: "not_started" });
-    }
-    if (err.code === 105 || err.code === -32602 || err.code === -32600) {
-      throw new RpcProtocolError("INTERNAL", err.rpcMessage, { execution: "not_started" });
-    }
-    throw new RpcProtocolError("INTERNAL", err.rpcMessage, { execution: "unknown" });
+function extensionError(details: string): RpcProtocolError {
+  let failure: unknown;
+  try {
+    failure = JSON.parse(details);
+  } catch {
+    // Invalid extension errors cannot establish whether the snippet ran.
   }
-  throw err;
+  if (checkSchema(FlutterEvalExtensionErrorSchema, failure)) {
+    const { code, message } = failure;
+    switch (code) {
+      case "EVAL_FAILED":
+        return new RpcProtocolError(code, message, { execution: "failed" });
+      case "STALE_REF":
+      case "INVALID_ARGS":
+        return new RpcProtocolError(code, message, { execution: "not_started" });
+      case "TIMEOUT":
+      case "DISCONNECTED":
+        return new RpcProtocolError(code, message, { execution: "unknown" });
+    }
+  }
+  return new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid Flutter eval error", {
+    execution: "unknown",
+  });
+}
+
+export function mapVmEvaluateError(err: unknown, stage: "prepare" | "run"): never {
+  if (!(err instanceof VmRpcError)) throw err;
+  const details = (err.data as { details?: unknown } | undefined)?.details;
+  if (stage === "run" && err.code === -32000) {
+    throw extensionError(typeof details === "string" ? details : "");
+  }
+  if (stage === "prepare" && err.code === 113) {
+    throw new RpcProtocolError(
+      "COMPILE_ERROR",
+      typeof details === "string" ? details : err.rpcMessage,
+      {
+        execution: "not_started",
+      },
+    );
+  }
+  if (err.code === -32601) {
+    throw new RpcProtocolError("UNSUPPORTED", err.rpcMessage, { execution: "not_started" });
+  }
+  if (err.code === 105 || err.code === -32602 || err.code === -32600) {
+    throw new RpcProtocolError("INTERNAL", err.rpcMessage, { execution: "not_started" });
+  }
+  throw new RpcProtocolError(err.code === 112 ? "DISCONNECTED" : "INTERNAL", err.rpcMessage, {
+    execution: stage === "prepare" ? "not_started" : "unknown",
+  });
 }
 
 export interface FlutterEvalRequest {
@@ -138,13 +171,12 @@ async function acquireExpressionCompiler(
   app: ConnectedApp,
   client: VmServiceClient,
   host: FlutterEvalHost,
-  deadline: number,
+  control: EvalControl,
   signal: AbortSignal,
 ): Promise<FrontendLease> {
   const vm = await client.call<{ version?: string }>("getVM", {}, signal);
   const vmVersion = vm.version ?? "";
 
-  const remainingForKernel = Math.max(1000, deadline - Date.now());
   let kernel: Awaited<ReturnType<typeof extractAndroidKernelBlob>>;
   if (app.hello.sdk.platform === "android") {
     if (!host.runAdb) {
@@ -158,7 +190,7 @@ async function acquireExpressionCompiler(
       deviceId: app.deviceId,
       appId: app.appId,
       cacheRoot: host.cacheDir,
-      timeoutMs: remainingForKernel,
+      timeoutMs: remainingEvalMs(control),
       signal,
     });
   } else {
@@ -184,78 +216,35 @@ async function acquireExpressionCompiler(
   return host.frontendPool.acquire(sdk, kernel);
 }
 
-async function evaluateFlutterExpression(
-  app: ConnectedApp,
-  client: VmServiceClient,
-  isolateId: string,
-  targetLibId: string,
-  expression: string,
-  scope: Record<string, string>,
-  control: EvalControl,
-  sessionSignal: AbortSignal,
-  onPinConsumed: () => void,
-): Promise<EvalValue> {
-  let evalResult: VmInstanceRef;
-  try {
-    evalResult = await client.call<VmInstanceRef>(
-      "evaluate",
-      {
-        isolateId,
-        targetId: targetLibId,
-        expression,
-        scope,
-        disableBreakpoints: true,
-      },
-      sessionSignal,
-      control.onSent,
-    );
-  } catch (err) {
-    throwIfEvalSessionClosed(app, control.signal, "Session closed during Flutter evaluation");
-    mapVmEvaluateError(err);
-  }
-
-  if (evalResult.type === "@Error" || evalResult.type === "Error") {
-    if (evalResult.kind === "LanguageError") {
-      throw new RpcProtocolError(
-        "COMPILE_ERROR",
-        evalResult.message || "Dart expression compilation failed",
-        { execution: "not_started" },
-      );
-    }
-    // The wrapper consumes pinId before running user code, so runtime failures need no release RPC.
-    onPinConsumed();
+function checkPreparation(result: VmInstanceRef): void {
+  if (result.type === "@Error" || result.type === "Error") {
     throw new RpcProtocolError(
-      "EVAL_FAILED",
-      evalResult.message || `Dart evaluation failed (${evalResult.kind ?? "error"})`,
-      { execution: "failed" },
+      result.kind === "LanguageError" ? "COMPILE_ERROR" : "INTERNAL",
+      result.message || "Dart expression preparation failed",
+      { execution: "not_started" },
     );
   }
-  if (evalResult.kind !== "String") {
-    throw new RpcProtocolError(
-      "PROTOCOL_MISMATCH",
-      `Unexpected Flutter eval result kind: ${evalResult.kind ?? evalResult.type ?? "unknown"}`,
-      { execution: "unknown" },
-    );
+  if (result.kind !== "Bool" || !["true", "false"].includes(result.valueAsString ?? "")) {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid Flutter eval registration");
   }
+  if (result.valueAsString === "false") {
+    throw new RpcProtocolError("STALE_REF", "Flutter eval pin expired or already used");
+  }
+}
 
-  onPinConsumed();
-  let text: string;
-  try {
-    text = await readFullVmString(client, isolateId, evalResult, sessionSignal);
-  } catch (err) {
-    throwIfEvalSessionClosed(
-      app,
-      control.signal,
-      "Session closed while reading Flutter eval result",
-    );
-    throw err;
-  }
+function releaseFlutterPin(app: ConnectedApp, release: () => Promise<void>): Promise<void> | void {
+  const { connection } = app;
+  if (connection.isClosed) return;
+  if (app.hello.sdk.platform !== "ios" || app.foreground) return release();
 
-  return parseEvalValueJson(
-    text,
-    "Malformed JSON from Flutter eval encoder",
-    "Invalid Flutter eval value payload",
-  );
+  // A suspended iOS process cannot acknowledge release. Keep cleanup on the original connection.
+  const unsubscribe = connection.onEvent(({ method }) => {
+    if (method !== SdkMethod.SESSION_FOREGROUND || !app.foreground) return;
+    unsubscribe();
+    connection.closedSignal.removeEventListener("abort", unsubscribe);
+    void release();
+  });
+  connection.closedSignal.addEventListener("abort", unsubscribe, { once: true });
 }
 
 export async function executeFlutterEval(
@@ -266,20 +255,21 @@ export async function executeFlutterEval(
   host: FlutterEvalHost | undefined,
 ): Promise<EvalValue> {
   const { code, library } = request;
-  const bound = target.kind !== "unbound";
-  const sessionSignal = AbortSignal.any([control.signal, app.connection.closedSignal]);
+  const session = createEvalSession(app, target, control);
+  const { bound, sessionSignal } = session;
 
   const parsedSnippet = parseDartSnippet(code);
   if (!host) {
     throw new RpcProtocolError("INTERNAL", "Flutter eval host is not configured");
   }
 
-  const resolved = await resolvePinnedTarget("flutter", { app, target, control, sessionSignal });
+  const resolved = await resolvePinnedTarget("flutter", session);
 
   let forward: TcpForwardHandle | undefined;
   let client: VmServiceClient | undefined;
   let frontend: FrontendLease | undefined;
-  let pinConsumed = false;
+  let finished = false;
+  let value: unknown;
 
   try {
     checkPreSendAbort(
@@ -319,13 +309,7 @@ export async function executeFlutterEval(
         throw new RpcProtocolError("INTERNAL", "Target Flutter isolate has no root library");
       }
       const compilerSignal = AbortSignal.any([sessionSignal, client.closedSignal]);
-      frontend = await acquireExpressionCompiler(
-        app,
-        client,
-        host,
-        control.deadline,
-        compilerSignal,
-      );
+      frontend = await acquireExpressionCompiler(app, client, host, control, compilerSignal);
       const { proc } = frontend;
       await proc.ensureInitialized(rootLibUri, compilerSignal);
       await client.registerCompileExpression(
@@ -334,42 +318,50 @@ export async function executeFlutterEval(
       );
     }
 
-    const expression = formatDartSnippet(parsedSnippet, {
-      ...(resolved.pinId !== undefined && { pinId: resolved.pinId }),
-      nullBindings: bridgeCtx.nullBindings,
-    });
-
-    if (control.deadline - Date.now() <= 0) throw control.timeoutError;
-    checkPreSendAbort(
-      app,
-      control.signal,
-      bound,
-      "Session closed before Flutter evaluation started",
-    );
-
-    return await evaluateFlutterExpression(
-      app,
-      client,
-      resolved.isolateId,
-      bridgeCtx.targetLibId,
-      expression,
-      bridgeCtx.scope,
-      control,
-      sessionSignal,
-      () => {
-        pinConsumed = true;
-      },
-    );
+    const { isolateId, pinId } = resolved;
+    remainingEvalMs(control);
+    const prepared = await client
+      .call<VmInstanceRef>(
+        "evaluate",
+        {
+          isolateId,
+          targetId: bridgeCtx.targetLibId,
+          expression: formatDartSnippet(parsedSnippet, bridgeCtx.nullBindings),
+          scope: bridgeCtx.scope,
+          disableBreakpoints: true,
+        },
+        sessionSignal,
+      )
+      .catch((err: unknown) => {
+        checkPreSendAbort(app, control.signal, bound, "Session closed during Flutter compilation");
+        mapVmEvaluateError(err, "prepare");
+      });
+    checkPreparation(prepared);
+    const remaining = checkEvalStart(session);
+    const params: FlutterEvalExtensionParams = { pinId, timeoutMs: String(remaining) };
+    try {
+      value = await client.call(
+        FLUTTER_EVAL_EXTENSION,
+        { isolateId, ...params },
+        sessionSignal,
+        control.onSent,
+      );
+      finished = true;
+    } catch (err) {
+      throwIfEvalSessionClosed(app, control.signal, "Session closed during Flutter evaluation");
+      finished = err instanceof VmRpcError && err.code === -32000;
+      mapVmEvaluateError(err, "run");
+    }
   } finally {
-    if (client) {
-      await client.close();
-    }
+    if (!finished) await releaseFlutterPin(app, resolved.release);
+    await client?.close();
     frontend?.release();
-    if (forward) {
-      await forward.close();
-    }
-    if (!pinConsumed && (app.hello.sdk.platform !== "ios" || app.foreground)) {
-      await resolved.release();
-    }
+    await forward?.close();
   }
+  throwIfEvalSessionClosed(app, control.signal, "Session closed while reading Flutter eval result");
+  if (!control.isCurrentApp()) {
+    throw new RpcProtocolError("DISCONNECTED", "App changed while reading Flutter eval result");
+  }
+  remainingEvalMs(control);
+  return checkedEvalValue(value);
 }

@@ -9,6 +9,12 @@
 3. 文件后缀。`.kt` 适用于 Android，`.swift` 适用于 iOS 模拟器，`.dart` 适用于 Flutter。
 4. 应用能力。接入 Flutter 求值的应用默认执行 Dart，其余应用默认执行原生代码。纯原生应用请求 Flutter 会返回 `UNSUPPORTED`。
 
+## 等待异步结果
+
+直接在片段里等待需要的操作，命令只返回一次结果。后续读取依赖写入时，先等待写入完成。启动回调或独立任务后立即返回，命令可能在业务操作完成前结束。
+
+等待期间应用可以继续处理界面事件，同一设备的后续命令仍在排队。避免在片段里等待需要下一条 `mobileuse tap` 才能完成的操作。访问界面前重新检查目标是否仍挂载、是否仍代表原业务对象。
+
 ## 对象与线程
 
 将示例中的 `@12` 换成 `mobileuse tree` 或 `mobileuse find` 返回并核对过的引用。列表滚动或刷新后，先核对当前业务内容。需要检查先前返回的同一实例时，将回执中该对象的 `handle` 原样保存到变量 `handle`，后续用 `"$handle"` 作为目标。
@@ -49,6 +55,22 @@ mobileuse eval "$handle" 'val tag = requireNotNull(self)
 tag.javaClass.getDeclaredField("label").apply { isAccessible = true }.get(tag)'
 ```
 
+片段支持 `suspend` 调用。对宿主的无参公开挂起方法，使用 `callSuspend(receiver, "methodName")`。有参数或重载时传入反射取得的 `Method`。查找方法时在参数类型末尾写上 `Continuation`，调用时只传业务参数。静态方法的接收者传 `null`。
+
+例如在 Android Demo 的 `structure/native` 场景中，用 `mobileuse tree --full --format json` 取得 `CaseScenarioActivity` 的页面引用。先用 `mobileuse eval @12 'callSuspend(requireNotNull(self), "userName")'` 读取用户名。若要验证改名，将以下片段保存为 `rename.kt`，执行 `mobileuse eval @12 --file rename.kt`，再用 `mobileuse find --id input_user` 核对界面。
+
+```kotlin
+import kotlin.coroutines.Continuation
+
+val page = requireNotNull(self)
+val rename = page.javaClass.getMethod(
+    "renameUser", String::class.java, Long::class.javaPrimitiveType, Continuation::class.java
+)
+callSuspend(page, rename, "bob", 200L)
+```
+
+单次回调可以用标准库的 `suspendCoroutine` 等待。直接返回 Java `Future` 或 Kotlin `Deferred` 会得到对象句柄。避免在主线程调用阻塞式 `get()`。
+
 ### iOS 模拟器原生
 
 开发机需有 Xcode 的 `lldb-dap`。若已有调试器附着，返回 `DEVICE_BUSY`，待该会话结束再求值。`app` 是 `UIApplication.shared`。`self` 的类型为 `AnyObject?`，省略目标时为 `nil`。可绑定仍挂载的 UIView、UIWindow、适配器子对象、无障碍元素和存活的 UIViewController。没有原生实例的 SwiftUI 虚拟节点返回 `UNSUPPORTED`，改选有实例的目标。
@@ -74,6 +96,13 @@ mobileuse eval --runtime native --thread main 'EvalInbox.shared'
 ```
 
 第一条返回失败消息的 ID 列表。将第二条返回的 `data.value.handle` 保存为 `handle`，执行 `mobileuse eval "$handle" 'String(reflecting: type(of: self!))'` 核对对象类型。
+
+异步方法直接写 `await`，可能抛错时写 `try await`。例如用以下片段等待后再读取标签。访问 UI 选 `main`，异步片段在主执行器上运行。自行创建的 `Task` 需显式等待其 `value`。
+
+```sh
+mobileuse eval @12 --thread main 'try await Task.sleep(nanoseconds: 50_000_000)
+return (self as? UILabel)?.text'
+```
 
 ### Flutter
 
@@ -101,6 +130,13 @@ mobileuse eval "$handle" 'self.bump(5)'
 mobileuse eval "$handle" 'self._secretCount'
 ```
 
+直接返回 `Future` 时，`data.value` 是完成值。下面的第一条命令得到 `42`。第二条绑定 StatefulElement，等待一帧后检查组件是否仍挂载。集合里的 `Future` 需要在片段内自行等待，例如用 `Future.wait`。
+
+```sh
+mobileuse eval --runtime flutter 'Future.value(42)'
+mobileuse eval @12 'await WidgetsBinding.instance.endOfFrame; return state.mounted;'
+```
+
 若要验证界面更新，选择对应的 StatefulElement，先读 `mobileuse eval @12 'state._counter'`。执行一次 `mobileuse eval @12 'state.setState(() { state._counter += 1; })'` 后，用 `mobileuse tree @12` 或 `mobileuse find` 核对新计数。历史快照文件保留原值。
 
 ## 读取返回值
@@ -117,4 +153,4 @@ mobileuse eval "$handle" 'self._secretCount'
 | `failed`               | 片段执行或结果转换失败，返回 `EVAL_FAILED`，包括 Dart 动态调用触发的 `NoSuchMethodError`。异常前的写入可能保留，先核对业务状态。    |
 | `unknown`              | 求值请求发出后超时、解锁或断连，缺少可靠回执。通过只读查询、界面或应用记录确认是否已写入，结果仍未知时停止重试。                    |
 
-超时或主动解锁会取消等待。读文件等执行前阶段超时返回 `not_started`。Android 已启动的同步片段可能继续执行。命令不会回滚写入或自动重试。遇到 Swift 不可恢复的运行时陷阱（如强制解包 `nil`）时，调试器断开后目标进程可能终止，需重新连接并核对业务状态。
+超时或主动解锁会停止等待。原生任务按语言的协作式取消机制响应。Dart 的 `Future` 和已发出的业务请求仍可能在命令结束后写入。命令不会回滚写入或自动重试。片段自己抛出的超时异常按执行失败处理。遇到 Swift 不可恢复的运行时陷阱（如强制解包 `nil`）时，调试器断开后目标进程可能终止，需重新连接并核对业务状态。

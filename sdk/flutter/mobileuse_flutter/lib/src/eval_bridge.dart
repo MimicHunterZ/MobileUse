@@ -20,12 +20,27 @@ final class MobileUsePinEntry {
     this.renderObject,
   });
 
-  final Object self;
+  final Object? self;
   final State? state;
   final Widget? widget;
   final RenderObject? renderObject;
   final Timer timer;
+  Future<dynamic> Function()? _body;
+
+  bool prepare(Future<dynamic> Function() body) {
+    if (!timer.isActive || _body != null) return false;
+    _body = body;
+    return true;
+  }
+
+  void _dispose() {
+    timer.cancel();
+    _body = null;
+  }
 }
+
+String encodeEvalValue(Object? value) =>
+    wire.EvalDataWriter.encode((out) => _writeEvalData(out, value));
 
 void _writeEvalData(wire.EvalDataWriter out, Object? root) {
   final steps = <_EncodeStep>[_EnterStep(root)];
@@ -135,17 +150,9 @@ final class _ExitContainerStep extends _EncodeStep {
 }
 
 abstract final class MobileUseEvalBridge {
-  static final wire.FlutterEvalBridgeRuntime runtime = wire.FlutterEvalBridgeRuntime(
-    writeValue: _writeEvalData,
-    consumePin: (pinId) {
-      if (!_releasePin(pinId)) {
-        throw StateError('Pin not found or expired: $pinId');
-      }
-    },
-  );
-
   static final Map<String, MobileUsePinEntry> _pendingPins =
       <String, MobileUsePinEntry>{};
+  static final _running = <String, Completer<Object?>>{};
 
   static final Expando<String> _objectToId = Expando<String>(
     'mobileuse_session_obj',
@@ -171,13 +178,6 @@ abstract final class MobileUseEvalBridge {
   @visibleForTesting
   static int get debugNextPruneAt => _nextPruneAt;
 
-  static void ensureInitialized() {
-    // Eagerly evaluate static finals so VM Service getObject never sees @Sentinel NotInitialized.
-    runtime.hashCode;
-    _pendingPins.isEmpty;
-    _sessionObjects.isEmpty;
-  }
-
   static Never _fail(wire.ErrorCode code, String message) =>
       throw PlatformException(code: code.wireValue, message: message);
 
@@ -186,7 +186,6 @@ abstract final class MobileUseEvalBridge {
     Element? Function(int elementId)? lookupElement,
     Future<String> Function()? resolveVmServiceUri,
   }) async {
-    ensureInitialized();
     final requestedPinTtlMs = params.pinTtlMs;
     if (requestedPinTtlMs != null && requestedPinTtlMs <= 0) {
       _fail(
@@ -211,7 +210,7 @@ abstract final class MobileUseEvalBridge {
     }
 
     final pinId = switch (params.target) {
-      wire.EvalUnbound() => null,
+      wire.EvalUnbound() => _pinTarget(self: null, ttl: requestedPinTtl),
       wire.EvalObject(:final handle) => _pinTarget(
         self:
             getSessionObject(handle) ??
@@ -253,18 +252,100 @@ abstract final class MobileUseEvalBridge {
     );
   }
 
-  static wire.EvalReleaseResult release(wire.EvalReleaseParams params) {
-    ensureInitialized();
-    return wire.EvalReleaseResult(released: _releasePin(params.pinId));
+  static developer.ServiceExtensionResponse _error(
+    wire.ErrorCode code,
+    String message,
+  ) {
+    return developer.ServiceExtensionResponse.error(
+      developer.ServiceExtensionResponse.extensionError,
+      wire.encodeFlutterEvalExtensionError(
+        wire.FlutterEvalExtensionError(code: code, message: message),
+      ),
+    );
   }
 
-  static void _syncSession(int session) {
+  static Future<developer.ServiceExtensionResponse> evaluate(
+    String method,
+    Map<String, String> parameters,
+  ) async {
+    final wire.FlutterEvalExtensionParams params;
+    try {
+      params = wire.decodeFlutterEvalExtensionParams(parameters);
+    } on FormatException catch (error) {
+      return _error(wire.ErrorCode.invalidArgs, error.message);
+    }
+    final pinId = params.pinId;
+    final timeoutMs = int.tryParse(params.timeoutMs, radix: 10);
+    if (pinId.isEmpty ||
+        timeoutMs == null ||
+        timeoutMs <= 0 ||
+        timeoutMs.toString() != params.timeoutMs) {
+      return _error(wire.ErrorCode.invalidArgs, 'Invalid Flutter eval request');
+    }
+    final pin = _pendingPins.remove(pinId);
+    final body = pin?._body;
+    pin?._dispose();
+    if (body == null) {
+      return _error(
+        wire.ErrorCode.staleRef,
+        'Flutter eval pin expired or already used',
+      );
+    }
+    final cancelled = _running[pinId] = Completer<Object?>();
+    final timeout = Duration(milliseconds: timeoutMs);
+    final clock = Stopwatch()..start();
+    try {
+      final result = body();
+      final expired = Object();
+      final value = await Future.any<Object?>([
+        result,
+        cancelled.future,
+      ]).timeout(timeout - clock.elapsed, onTimeout: () => expired);
+      if (cancelled.isCompleted) {
+        return _error(wire.ErrorCode.disconnected, 'Flutter eval cancelled');
+      }
+      if (identical(value, expired) || clock.elapsed >= timeout) {
+        return _error(wire.ErrorCode.timeout, 'Flutter eval deadline exceeded');
+      }
+      return developer.ServiceExtensionResponse.result(encodeEvalValue(value));
+    } catch (error) {
+      String message;
+      try {
+        message = error.toString();
+      } catch (_) {
+        message = Error.safeToString(error);
+      }
+      return _error(wire.ErrorCode.evalFailed, message);
+    } finally {
+      _running.remove(pinId);
+    }
+  }
+
+  static wire.EvalReleaseResult release(wire.EvalReleaseParams params) {
+    final running = _running.remove(params.pinId);
+    running?.complete();
+    return wire.EvalReleaseResult(
+      released: running != null || _releasePin(params.pinId),
+    );
+  }
+
+  static wire.EvalReleaseResult close(wire.FlutterEvalCloseParams params) {
+    final active = _currentSession == params.session;
+    if (active) _syncSession(null);
+    return wire.EvalReleaseResult(released: active);
+  }
+
+  static void _syncSession(int? session) {
     if (_currentSession == session) return;
     _currentSession = session;
     for (final entry in _pendingPins.values) {
-      entry.timer.cancel();
+      entry._dispose();
     }
     _pendingPins.clear();
+    for (final pending in _running.values) {
+      pending.complete();
+    }
+    _running.clear();
     _sessionObjects.clear();
     _nextPruneAt = _initialPruneThreshold;
   }
@@ -328,16 +409,14 @@ abstract final class MobileUseEvalBridge {
   }
 
   static String _pinTarget({
-    required Object self,
+    required Object? self,
     State? state,
     Widget? widget,
     RenderObject? renderObject,
     required Duration ttl,
   }) {
     final pinId = 'pin_${_randomHex(8)}';
-    final timer = Timer(ttl, () {
-      _pendingPins.remove(pinId);
-    });
+    final timer = Timer(ttl, () => _releasePin(pinId));
     _pendingPins[pinId] = MobileUsePinEntry(
       self: self,
       state: state,
@@ -351,7 +430,7 @@ abstract final class MobileUseEvalBridge {
   static bool _releasePin(String pinId) {
     final entry = _pendingPins.remove(pinId);
     if (entry == null) return false;
-    entry.timer.cancel();
+    entry._dispose();
     return true;
   }
 }

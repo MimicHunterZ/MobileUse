@@ -277,6 +277,12 @@ internal struct FlutterEvalCall<Result> {
         }
     }
 
+    static func close(_ value: FlutterEvalCloseParams) -> Self where Result == EvalReleaseResult {
+        Self(method: "evalClose", payload: encodeFlutterEvalCloseParams(value)) { json in
+            try FlutterEvalDecoder.decodeEvalReleaseResult(try FlutterJsonCodec.parse(json))
+        }
+    }
+
     private static func encodeEvalUnbound(_ _: EvalUnbound) -> String {
         var parts: [String] = []
         parts.append(#""kind":"unbound""#)
@@ -321,6 +327,12 @@ internal struct FlutterEvalCall<Result> {
         if let fieldValue = value.pinTtlMs { parts.append("\"pinTtlMs\":" + String(fieldValue)) }
         return "{" + parts.joined(separator: ",") + "}"
     }
+
+    private static func encodeFlutterEvalCloseParams(_ value: FlutterEvalCloseParams) -> String {
+        var parts: [String] = []
+        parts.append("\"session\":" + String(value.session))
+        return "{" + parts.joined(separator: ",") + "}"
+    }
 }
 
 private enum FlutterEvalDecoder {
@@ -345,7 +357,7 @@ private enum FlutterEvalDecoder {
         return FlutterEvalResolveResult(
             vmServiceUri: try FlutterJsonCodec.asString(try FlutterJsonCodec.require("vmServiceUri", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
             isolateId: try FlutterJsonCodec.asString(try FlutterJsonCodec.require("isolateId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
-            pinId: try FlutterJsonCodec.optional("pinId", in: obj) { raw in try FlutterJsonCodec.asString(raw, "FlutterEvalResolveResult.pinId") }
+            pinId: try FlutterJsonCodec.asString(try FlutterJsonCodec.require("pinId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.pinId")
         )
     }
 }

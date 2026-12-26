@@ -6,9 +6,11 @@ import {
   EvalReleaseParamsSchema,
   EvalReleaseResultSchema,
   EvalValueSchema,
+  FlutterEvalCloseParamsSchema,
   FlutterEvalResolveParamsSchema,
   FlutterEvalResolveResultSchema,
   FlutterEvalResolveRpcParamsSchema,
+  IosEvalExecuteParamsSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
 } from "./eval.ts";
@@ -30,6 +32,11 @@ export const FLUTTER_EVAL_OPERATIONS = {
     params: FlutterEvalResolveParamsSchema,
     result: FlutterEvalResolveResultSchema,
   },
+  Close: {
+    channelKey: "evalClose",
+    params: FlutterEvalCloseParamsSchema,
+    result: EvalReleaseResultSchema,
+  },
 } as const;
 
 export const SdkModule = {
@@ -37,6 +44,7 @@ export const SdkModule = {
     NAME: "runtime",
     EVAL: "eval",
     RESOLVE: "resolve",
+    EXECUTE: "execute",
     RELEASE: "release",
     FLUTTER_RESOLVE: "flutterResolve",
     FLUTTER_RELEASE: "flutterRelease",
@@ -58,6 +66,7 @@ export const SdkMethod = {
   PONG: "pong",
   RUNTIME_EVAL: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.EVAL}`,
   RUNTIME_RESOLVE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.RESOLVE}`,
+  RUNTIME_EXECUTE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.EXECUTE}`,
   RUNTIME_RELEASE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.RELEASE}`,
   RUNTIME_FLUTTER_RESOLVE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.FLUTTER_RESOLVE}`,
   RUNTIME_FLUTTER_RELEASE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.FLUTTER_RELEASE}`,
@@ -201,6 +210,16 @@ export const SDK_MODULES: readonly SdkModuleSpec[] = [
         platforms: ["ios"],
         streaming: false,
         invalidArgsMessage: "Invalid eval resolve request",
+      },
+      {
+        key: "EXECUTE",
+        name: SdkModule.RUNTIME.EXECUTE,
+        params: IosEvalExecuteParamsSchema,
+        result: EvalValueSchema,
+        platforms: ["ios"],
+        streaming: false,
+        invalidArgsMessage: "Invalid eval execution request",
+        invalidArgsErrorData: evalNotStartedErrorData,
       },
       {
         key: "RELEASE",

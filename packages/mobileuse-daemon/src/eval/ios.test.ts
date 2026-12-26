@@ -23,7 +23,7 @@ import { LldbDapClient } from "./lldb-dap.ts";
 import { type FormatSwiftOptions, formatSwiftSnippet, parseSwiftSnippet } from "./swift.ts";
 
 function wrapSwiftSnippet(code: string, options: FormatSwiftOptions): string {
-  return formatSwiftSnippet(parseSwiftSnippet(code), options);
+  return formatSwiftSnippet(parseSwiftSnippet(code), options, undefined);
 }
 
 describe("parseSwiftSnippet and formatSwiftSnippet", () => {
@@ -37,6 +37,8 @@ let value = 21 * 2
 return value`;
     const wrapped = wrapSwiftSnippet(code, {
       session: 7,
+      thread: "main",
+      pinId: "pin-7",
       bridgeModule: "MobileUseCore",
       address: "0x600001234560",
     });
@@ -66,6 +68,8 @@ public func compute() -> Int { 42 }
 return compute()`;
     const wrapped = wrapSwiftSnippet(code, {
       session: 4,
+      thread: "worker",
+      pinId: "pin-4",
       bridgeModule: "MobileUseCore",
     });
     expect(wrapped).toContain(
@@ -93,6 +97,8 @@ return compute()`;
   it("keeps non-import leading attributes and access modifiers inside the snippet body", () => {
     const wrapped = wrapSwiftSnippet("@MainActor func helper() -> Int { 1 }\nreturn helper()", {
       session: 2,
+      thread: "main",
+      pinId: "pin-2",
       bridgeModule: "mobileuse_flutter",
     });
     expect(wrapped).toContain("let `self`: AnyObject? = nil");
@@ -102,6 +108,8 @@ return compute()`;
 
     const privateDecl = wrapSwiftSnippet("private let count = 3\nreturn count", {
       session: 2,
+      thread: "worker",
+      pinId: "pin-2",
       bridgeModule: "MobileUseCore",
     });
     expect(privateDecl).toContain(
@@ -113,6 +121,8 @@ return compute()`;
     expect(() =>
       wrapSwiftSnippet("/* only comment */\nimport Foundation\n// trailing", {
         session: 1,
+        thread: "worker",
+        pinId: "pin-1",
         bridgeModule: "MobileUse",
       }),
     ).toThrow(/Expected a Swift snippet/);
@@ -120,6 +130,8 @@ return compute()`;
     expect(() =>
       wrapSwiftSnippet("/* outer /* nested */ missing close", {
         session: 1,
+        thread: "worker",
+        pinId: "pin-1",
         bridgeModule: "MobileUse",
       }),
     ).toThrow(/Unterminated Swift comment/);
@@ -615,7 +627,7 @@ function setupIosHarness(options?: {
       {
         name: SdkModule.RUNTIME.NAME,
         version: 1,
-        methods: [SdkModule.RUNTIME.RESOLVE, SdkModule.RUNTIME.RELEASE],
+        methods: [SdkModule.RUNTIME.RESOLVE, SdkModule.RUNTIME.EXECUTE, SdkModule.RUNTIME.RELEASE],
       },
     ],
     foreground: options?.foreground ?? true,
@@ -637,14 +649,11 @@ function setupIosHarness(options?: {
       resolveCount += 1;
       await options?.onResolve?.(app);
       const target = (request.params as { target: { kind: string } }).target;
-      if (target.kind === "unbound") {
-        return { session: 3, bridgeModule: "MobileUseCore" };
-      }
       return {
         session: 3,
         bridgeModule: "MobileUseCore",
         pinId: "pin-1",
-        address: "0x600002c481c0",
+        ...(target.kind !== "unbound" && { address: "0x600002c481c0" }),
       };
     }
     if (request.method === SdkMethod.RUNTIME_RELEASE) {
@@ -767,6 +776,7 @@ describe("executeEval on iOS via lldb-dap", () => {
       thread: "worker",
       value: { greeting: "你好", worker: true },
     });
+    expect(harness.releasedPins).toEqual(["pin-1", "pin-1"]);
     expect(dap.readLog().find((e) => e.command === "evaluate")?.arguments).toMatchObject({
       frameId: 91,
     });

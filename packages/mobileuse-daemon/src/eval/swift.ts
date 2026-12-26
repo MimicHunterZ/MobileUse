@@ -1,3 +1,4 @@
+import type { EvalThread, IosEvalResolveResult } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { skipCommentAt } from "./comments.ts";
 
@@ -6,11 +7,11 @@ export interface ParsedSwiftSnippet {
   readonly body: string;
 }
 
-export interface FormatSwiftOptions {
-  session: number;
-  bridgeModule: string;
-  address?: string;
+export interface FormatSwiftOptions extends IosEvalResolveResult {
+  thread: EvalThread;
 }
+
+export type AsyncReturnType = "Void" | "Any?";
 
 const ATTR_RE =
   /(?:@(?:testable|preconcurrency|_exported|_implementationOnly|_spiOnly)|@_spi\s*\([^)\r\n]*\))(?=\s|\/\*)/y;
@@ -137,8 +138,14 @@ export function parseSwiftSnippet(code: string): ParsedSwiftSnippet {
 export function formatSwiftSnippet(
   parsed: ParsedSwiftSnippet,
   options: FormatSwiftOptions,
+  asyncReturnType: AsyncReturnType | undefined,
 ): string {
   const selfExpr = options.address ? `MobileUseEvalBridge.object(at: ${options.address})` : "nil";
+  const { thread, session, pinId } = options;
+  const main = thread === "main";
+  const declaration = asyncReturnType
+    ? `  ${main ? "@MainActor" : "@Sendable"} func __mobileuseBody() async throws -> ${asyncReturnType} {`
+    : `  return MobileUseEvalBridge.evaluate(session: ${session}) {`;
   return [
     "import UIKit",
     `import ${options.bridgeModule}`,
@@ -146,9 +153,14 @@ export function formatSwiftSnippet(
     "({ () -> String in",
     "  let app = UIApplication.shared",
     `  let \`self\`: AnyObject? = ${selfExpr}`,
-    `  return MobileUseEvalBridge.evaluate(session: ${options.session}) {`,
+    declaration,
     parsed.body,
     "  }",
+    ...(asyncReturnType
+      ? [
+          `  return MobileUseEvalBridge.register${main ? "Main" : "Worker"}(session: ${session}, pinId: "${pinId}", __mobileuseBody)`,
+        ]
+      : []),
     "}())",
   ].join("\n");
 }

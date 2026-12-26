@@ -1,5 +1,5 @@
 import { type Static, type TUnsafe, Type } from "@sinclair/typebox";
-import { type JsonValue, JsonValueSchema } from "./common.ts";
+import { ErrorCodeSchema, type JsonValue, JsonValueSchema } from "./common.ts";
 
 const strict = { additionalProperties: false } as const;
 const name = Type.String({ minLength: 1 });
@@ -51,16 +51,22 @@ export const IosEvalResolveParamsSchema = Type.Object(
   { $id: "IosEvalResolveParams", ...strict },
 );
 export type IosEvalResolveParams = Static<typeof IosEvalResolveParamsSchema>;
+const iosPinId = Type.String({ pattern: "^[A-Za-z0-9_-]+$" });
 export const IosEvalResolveResultSchema = Type.Object(
   {
     session: Type.Integer({ minimum: 1, maximum: 0x7fffffff }),
     bridgeModule: Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }),
-    pinId: Type.Optional(name),
+    pinId: iosPinId,
     address: Type.Optional(Type.String({ pattern: "^0x[1-9a-f][0-9a-f]*$" })),
   },
   { $id: "IosEvalResolveResult", ...strict },
 );
 export type IosEvalResolveResult = Static<typeof IosEvalResolveResultSchema>;
+export const IosEvalExecuteParamsSchema = Type.Object(
+  { pinId: iosPinId },
+  { $id: "IosEvalExecuteParams", ...strict },
+);
+export type IosEvalExecuteParams = Static<typeof IosEvalExecuteParamsSchema>;
 export const EvalReleaseParamsSchema = Type.Object(
   {
     pinId: name,
@@ -94,11 +100,28 @@ export const FlutterEvalResolveResultSchema = Type.Object(
   {
     vmServiceUri: name,
     isolateId: name,
-    pinId: Type.Optional(name),
+    pinId: name,
   },
   { $id: "FlutterEvalResolveResult", ...strict },
 );
 export type FlutterEvalResolveResult = Static<typeof FlutterEvalResolveResultSchema>;
+export const FlutterEvalCloseParamsSchema = Type.Object(
+  { session: FlutterEvalResolveParamsSchema.properties.session },
+  { $id: "FlutterEvalCloseParams", ...strict },
+);
+export type FlutterEvalCloseParams = Static<typeof FlutterEvalCloseParamsSchema>;
+
+// The VM Service adds routing fields and passes extension parameters as strings.
+export const FLUTTER_EVAL_EXTENSION = "ext.mobileuse.eval";
+export const FlutterEvalExtensionParamsSchema = Type.Object(
+  { pinId: name, timeoutMs: Type.String({ pattern: "^[1-9][0-9]*$" }) },
+  { $id: "FlutterEvalExtensionParams" },
+);
+export type FlutterEvalExtensionParams = Static<typeof FlutterEvalExtensionParamsSchema>;
+export const FlutterEvalExtensionErrorSchema = Type.Object(
+  { code: ErrorCodeSchema, message: Type.String() },
+  { $id: "FlutterEvalExtensionError", ...strict },
+);
 export const EvalHandleSchema = Type.Object(
   {
     handle: ObjectHandleSchema,

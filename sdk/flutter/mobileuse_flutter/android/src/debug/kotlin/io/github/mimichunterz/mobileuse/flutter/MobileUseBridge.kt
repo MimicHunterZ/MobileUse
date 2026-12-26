@@ -30,10 +30,10 @@ internal class MobileUseBridge : FlutterPlugin, FlutterEvalChannel {
         ready = false
     }
 
-    override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result) {
+    override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result?) {
         val current = channel
         if (current == null) {
-            result.error(ErrorCode.NOT_FOUND.wireValue, "Flutter plugin channel is detached", null)
+            result?.error(ErrorCode.NOT_FOUND.wireValue, "Flutter plugin channel is detached", null)
             return
         }
         current.invokeMethod(call.method, call.payload, result)

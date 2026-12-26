@@ -3,13 +3,18 @@ import {
   type EvalThread,
   type EvalValue,
   IOS_EVAL_WORKER_THREAD_NAME,
+  SdkMethod,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
 import {
+  checkedEvalValue,
   checkPreSendAbort,
+  createEvalSession,
   type EvalControl,
-  parseEvalValueJson,
+  type EvalSession,
+  remainingEvalMs,
+  requestNativeEval,
   resolvePinnedTarget,
   sessionClosedError,
   throwIfEvalSessionClosed,
@@ -22,7 +27,13 @@ import {
   LldbDapClient,
   resolveLldbDap,
 } from "./lldb-dap.ts";
-import { formatSwiftSnippet, parseSwiftSnippet } from "./swift.ts";
+import {
+  type AsyncReturnType,
+  type FormatSwiftOptions,
+  formatSwiftSnippet,
+  type ParsedSwiftSnippet,
+  parseSwiftSnippet,
+} from "./swift.ts";
 
 const MEMORY_CHUNK_BYTES = 256 * 1024;
 
@@ -31,6 +42,8 @@ const MOBILEUSE_SDK_SOURCE_RE =
 
 const SWIFT_EXPR_ERROR_RE =
   /(?:^|\n)\s*(?:<EXPR>:\d+:\d+:\s*error:|error:\s*<EXPR>:\d+:\d+:|error:\s*expression failed to parse\b)/i;
+
+const SWIFT_LINK_ERROR_RE = /^\s*error:\s*failed to load linked library [^\n]+ of module [^\n]+/i;
 
 const SWIFT_COMPILE_PHRASE_RE =
   /(?:^|\b)(?:cannot find|cannot convert|cannot assign|cannot call|unresolved|use of undeclared|expected\s|type of expression|no exact matches|value of type|missing argument|extra argument|no such module|ambiguous use of|invalid redeclaration|consecutive statements|unterminated string literal|expression failed to parse)/i;
@@ -108,15 +121,17 @@ function mapAttachFailure(err: unknown, bound: boolean): never {
   throw new RpcProtocolError("INTERNAL", `Failed to attach debugger: ${message}`);
 }
 
-function mapEvaluateFailure(err: unknown): never {
+function mapEvaluateFailure(err: unknown, mayHaveRun: boolean): never {
   if (err instanceof RpcProtocolError) throw err;
   if (err instanceof DapFailureError) {
     const msg = err.message;
+    const execution = mayHaveRun ? "unknown" : "not_started";
     // Match explicit compiler diagnostics before runtime patterns because LLDB echoes source lines.
-    if (SWIFT_EXPR_ERROR_RE.test(msg)) {
+    if (SWIFT_EXPR_ERROR_RE.test(msg) || SWIFT_LINK_ERROR_RE.test(msg)) {
       throw new RpcProtocolError("COMPILE_ERROR", msg, { execution: "not_started" });
     }
     if (
+      mayHaveRun &&
       /Expression execution was interrupted|Execution was interrupted|process exited|signal SIG|EXC_[A-Z_]+/i.test(
         msg,
       )
@@ -124,12 +139,12 @@ function mapEvaluateFailure(err: unknown): never {
       throw new RpcProtocolError("EVAL_FAILED", msg, { execution: "failed" });
     }
     if (/timed out/i.test(msg)) {
-      throw new RpcProtocolError("TIMEOUT", msg, { execution: "unknown" });
+      throw new RpcProtocolError("TIMEOUT", msg, { execution });
     }
     if (SWIFT_COMPILE_PHRASE_RE.test(msg)) {
       throw new RpcProtocolError("COMPILE_ERROR", msg, { execution: "not_started" });
     }
-    throw new RpcProtocolError("INTERNAL", msg, { execution: "unknown" });
+    throw new RpcProtocolError("INTERNAL", msg, { execution });
   }
   throw err;
 }
@@ -186,11 +201,9 @@ function parseEvalDescriptor(summary: string): EvalResultDescriptor {
   };
 }
 
-interface IosEvalContext {
-  app: ConnectedApp;
-  bound: boolean;
-  control: EvalControl;
-  sessionSignal: AbortSignal;
+interface IosEvalContext extends EvalSession {
+  snippet: ParsedSwiftSnippet;
+  options: FormatSwiftOptions;
 }
 
 async function attachDebugger(
@@ -275,25 +288,49 @@ async function selectThreadAndFrame(
 async function evaluateAndReadResult(
   ctx: IosEvalContext,
   client: LldbDapClient,
-  expression: string,
   frameId: number,
-): Promise<EvalValue> {
-  const { app, sessionSignal } = ctx;
+): Promise<EvalValue | undefined> {
+  const { app, sessionSignal, snippet, options } = ctx;
   const { signal, onSent } = ctx.control;
-  let result: unknown;
-  try {
-    ({ result } = await client.request(
-      "evaluate",
-      { expression, frameId, context: "watch" },
-      sessionSignal,
-      onSent,
-    ));
-  } catch (err) {
-    throwIfEvalSessionClosed(app, signal, "Session closed during evaluation");
-    mapEvaluateFailure(err);
+
+  async function evaluate(asyncReturnType: AsyncReturnType | undefined) {
+    const expression = formatSwiftSnippet(snippet, options, asyncReturnType);
+    let requested = false;
+    try {
+      const { result } = await client.request(
+        "evaluate",
+        { expression, frameId, context: "watch" },
+        sessionSignal,
+        () => {
+          requested = true;
+        },
+      );
+      return typeof result === "string" ? result.replace(/^"(.*)"$/, "$1") : "";
+    } catch (err) {
+      const mayHaveRun = requested && asyncReturnType === undefined;
+      if (mayHaveRun) {
+        onSent();
+        throwIfEvalSessionClosed(app, signal, "Session closed during evaluation");
+      } else {
+        checkPreSendAbort(app, signal, ctx.bound, "Session closed before evaluation started");
+      }
+      mapEvaluateFailure(err, mayHaveRun);
+    }
   }
 
-  const summary = typeof result === "string" ? result : "";
+  const summary = await evaluate(undefined);
+  if (summary === "ASYNC_VOID" || summary === "ASYNC_VALUE") {
+    remainingEvalMs(ctx.control);
+    const registered = await evaluate(summary === "ASYNC_VOID" ? "Void" : "Any?");
+    if (registered === "STALE") {
+      throw sessionClosedError(ctx.bound, "Evaluation pin is no longer available");
+    }
+    if (registered !== "ASYNC") {
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid Swift registration result");
+    }
+    return undefined;
+  }
+  onSent();
   const descriptor = parseEvalDescriptor(summary);
 
   let rawBytes: Buffer;
@@ -310,11 +347,39 @@ async function evaluateAndReadResult(
     });
   }
 
-  return parseEvalValueJson(
-    rawBytes.toString("utf8"),
-    "Malformed JSON in eval memory buffer",
-    "Invalid SDK eval value payload",
-  );
+  let value: unknown;
+  try {
+    value = JSON.parse(rawBytes.toString("utf8"));
+  } catch {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Malformed JSON in eval memory buffer", {
+      execution: "unknown",
+    });
+  }
+  return checkedEvalValue(value);
+}
+
+async function evaluateWithDebugger(
+  ctx: IosEvalContext,
+  host: IosDebuggerHost,
+  lldbDap: string,
+): Promise<EvalValue | undefined> {
+  const { app, bound, control } = ctx;
+  const restoreHeartbeat = host.suspendHeartbeat();
+  let client: LldbDapClient | undefined;
+  let attachRequested = false;
+  try {
+    client = new LldbDapClient(lldbDap);
+    await attachDebugger(ctx, client, () => {
+      attachRequested = true;
+    });
+    const frame = await selectThreadAndFrame(ctx, client, ctx.options.thread);
+    remainingEvalMs(control);
+    checkPreSendAbort(app, control.signal, bound, "Session closed before evaluation started");
+    return await evaluateAndReadResult(ctx, client, frame.id);
+  } finally {
+    await client?.detachAndClose(attachRequested);
+    restoreHeartbeat();
+  }
 }
 
 export async function executeIosEval(
@@ -324,20 +389,12 @@ export async function executeIosEval(
   control: EvalControl,
   host: IosDebuggerHost,
 ): Promise<EvalValue> {
-  const { deadline, signal, timeoutError, isCurrentApp } = control;
-  const { suspendHeartbeat, lldbDapPath } = host;
-  const bound = target.kind !== "unbound";
-  const sessionSignal = AbortSignal.any([signal, app.connection.closedSignal]);
-  const ctx: IosEvalContext = {
-    app,
-    bound,
-    control,
-    sessionSignal,
-  };
-
+  const { signal, isCurrentApp } = control;
+  const session = createEvalSession(app, target, control);
+  const { bound, sessionSignal } = session;
   let lldbDap: string;
   try {
-    lldbDap = await resolveLldbDap(lldbDapPath, sessionSignal);
+    lldbDap = await resolveLldbDap(host.lldbDapPath, sessionSignal);
   } catch (err) {
     checkPreSendAbort(app, signal, bound, "Session closed while resolving debugger");
     throw err;
@@ -346,38 +403,26 @@ export async function executeIosEval(
 
   // Parse once upfront so syntax errors fail before touching the target process.
   const parsedSnippet = parseSwiftSnippet(params.code);
-  const resolved = await resolvePinnedTarget("ios", { app, target, control, sessionSignal });
-
-  let restoreHeartbeat: (() => void) | undefined;
-  let dap: LldbDapClient | undefined;
-  let attachRequested = false;
+  const resolved = await resolvePinnedTarget("ios", session);
 
   try {
-    const expression = formatSwiftSnippet(parsedSnippet, resolved);
-
     if (!isCurrentApp() || app.connection.isClosed) {
       throw sessionClosedError(bound, "App changed before debugger attach");
     }
     requireForeground(app);
 
-    restoreHeartbeat = suspendHeartbeat();
-    const client = new LldbDapClient(lldbDap);
-    dap = client;
-
-    await attachDebugger(ctx, client, () => {
-      attachRequested = true;
+    const ctx: IosEvalContext = {
+      ...session,
+      snippet: parsedSnippet,
+      options: { ...resolved, thread: params.thread },
+    };
+    const result = await evaluateWithDebugger(ctx, host, lldbDap);
+    if (result) return result;
+    return await requestNativeEval(session, {
+      method: SdkMethod.RUNTIME_EXECUTE,
+      params: { pinId: resolved.pinId },
     });
-    const frame = await selectThreadAndFrame(ctx, client, params.thread);
-
-    if (deadline - Date.now() <= 0) throw timeoutError;
-    checkPreSendAbort(app, signal, bound, "Session closed before evaluation started");
-
-    return await evaluateAndReadResult(ctx, client, expression, frame.id);
   } finally {
-    if (dap) {
-      await dap.detachAndClose(attachRequested);
-    }
-    restoreHeartbeat?.();
     await resolved.release();
   }
 }

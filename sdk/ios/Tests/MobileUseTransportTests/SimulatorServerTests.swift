@@ -26,7 +26,7 @@ func simulatorSession() async throws {
     let runtimeModule = ModuleDescriptor(
         name: ProtocolMethods.runtimeModule,
         version: 1,
-        methods: [ProtocolMethods.runtimeResolveMethod, ProtocolMethods.runtimeReleaseMethod]
+        methods: [ProtocolMethods.runtimeResolveMethod, ProtocolMethods.runtimeExecuteMethod, ProtocolMethods.runtimeReleaseMethod]
     )
     let hello = SessionHelloParams(
         protocol: ProtocolConstants.protocolVersion,
@@ -197,6 +197,7 @@ func simulatorSessionGetTreeParamsValidation() async throws {
         ProtocolMethods.uiGetTree,
         ProtocolMethods.uiLocate,
         ProtocolMethods.runtimeResolve,
+        ProtocolMethods.runtimeExecute,
         ProtocolMethods.runtimeRelease,
     ])
     let method = try #require(methods.first)
@@ -308,6 +309,9 @@ private struct ClosureFlutterEvalService: FlutterEvalService {
     func flutterRelease(_ params: EvalReleaseParams) async throws -> EvalReleaseResult {
         try await onRelease(params)
     }
+
+    @MainActor
+    func flutterClose(_ _: FlutterEvalCloseParams) {}
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -392,7 +396,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
             sessionLog.sessions.append(params.session)
             switch params.target {
             case .unbound:
-                return FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:42000/tok=/ws", isolateId: "isolates/1")
+                return FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:42000/tok=/ws", isolateId: "isolates/1", pinId: "pin_ok")
             case .node(let node):
                 guard let nodes else { throw CaptureError(.staleRef, "No snapshot yet") }
                 _ = try nodes.evalHandle(node.localId)
@@ -450,7 +454,7 @@ func simulatorServerDynamicFlutterEvalRegistrationAndDispatch() async throws {
         return
     }
     let decoded1 = try GeneratedWireCodec.decodeFlutterEvalResolveResult(res1.result)
-    #expect(decoded1 == FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:42000/tok=/ws", isolateId: "isolates/1"))
+    #expect(decoded1 == FlutterEvalResolveResult(vmServiceUri: "ws://127.0.0.1:42000/tok=/ws", isolateId: "isolates/1", pinId: "pin_ok"))
 
     var suppliedSession = unbound
     suppliedSession["session"] = .int(1)

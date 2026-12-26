@@ -66,14 +66,14 @@ internal class UiCapture(private val ctx: MobileUseContext) {
         forEval: Boolean,
         registry: NodeRegistry,
         callerActive: () -> Boolean,
-        operation: (Any) -> T,
+        operation: suspend (Any) -> T,
     ): T {
         val virtual = registry.isVirtual(id)
         val backgroundEval = forEval && virtual && !ctx.foregroundTracker.isForeground
         if (virtual && !backgroundEval) {
             read(UiGetTreeParams(targetIds = listOf(id)), registry, callerActive, null)
         }
-        return MainThread.run {
+        return MainThread.runSuspending {
             ensureRequestActive(callerActive)
             if (!forEval) requireForeground()
             val target = requireAttached(registry, id, backgroundEval)

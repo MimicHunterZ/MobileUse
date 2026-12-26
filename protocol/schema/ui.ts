@@ -497,6 +497,7 @@ export const FlutterChannel = {
   ready: "ready",
   evalResolve: "evalResolve",
   evalRelease: "evalRelease",
+  evalClose: "evalClose",
   iosArguments: { unit: "pt", flat: true },
 } as const;
 

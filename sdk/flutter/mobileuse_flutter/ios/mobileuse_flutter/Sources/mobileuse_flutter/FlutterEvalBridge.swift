@@ -42,14 +42,19 @@ internal enum FlutterChannelReply: Equatable, Sendable {
 @MainActor
 internal struct FlutterEvalChannel {
     private let isReady: () -> Bool
-    private let invoke: (String, String, @escaping FlutterChannelReply.Completion) -> Void
+    private let invoke: (String, String, FlutterChannelReply.Completion?) -> Void
 
-    init(ready: @escaping () -> Bool, invoke: @escaping (String, String, @escaping FlutterChannelReply.Completion) -> Void) {
+    init(ready: @escaping () -> Bool, invoke: @escaping (String, String, FlutterChannelReply.Completion?) -> Void) {
         self.isReady = ready
         self.invoke = invoke
     }
 
     var ready: Bool { isReady() }
+
+    func close(_ params: FlutterEvalCloseParams) {
+        let call = FlutterEvalCall.close(params)
+        invoke(call.method, call.payload, nil)
+    }
 
     func send<Result>(_ call: FlutterEvalCall<Result>) async throws -> Result {
         guard ready else {
@@ -135,6 +140,13 @@ internal struct IosFlutterEvalService: FlutterEvalService {
     }
 
     @MainActor
+    internal func flutterClose(_ params: FlutterEvalCloseParams) {
+        for channel in activeChannels() where channel.ready {
+            channel.close(params)
+        }
+    }
+
+    @MainActor
     private func resolveUnbound(_ params: FlutterEvalResolveParams) async throws -> FlutterEvalResolveResult {
         let channels = activeChannels()
         guard !channels.isEmpty else {
@@ -152,7 +164,9 @@ internal struct IosFlutterEvalService: FlutterEvalService {
                     continue
                 }
                 do {
-                    candidates.append(try await channel.send(.resolve(params)).isolateId)
+                    let candidate = try await channel.send(.resolve(params))
+                    _ = try await channel.send(.release(EvalReleaseParams(pinId: candidate.pinId)))
+                    candidates.append(candidate.isolateId)
                 } catch is CaptureError {
                     candidates.append("engine#\(index + 1)")
                 }

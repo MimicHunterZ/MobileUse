@@ -4,10 +4,6 @@ import { request as httpsRequest } from "node:https";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { CompileExpressionParams } from "./flutter-frontend.ts";
 
-// Read truncated Dart VM Service strings in 32 KiB char slices to stay below
-// Dart's 64 KiB response/truncation limit while keeping getObject round-trips low.
-const STRING_CHUNK_CHARS = 32_768;
-
 export class VmRpcError extends Error {
   public readonly code: number;
   public readonly rpcMessage: string;
@@ -539,44 +535,7 @@ export interface VmInstanceRef {
   type?: string;
   kind?: string;
   id?: string;
-  length?: number;
   message?: string;
   valueAsString?: string;
-  valueAsStringIsTruncated?: boolean;
   class?: { id?: string; name?: string };
-}
-
-export async function readFullVmString(
-  client: VmServiceClient,
-  isolateId: string,
-  instanceRef: VmInstanceRef,
-  signal: AbortSignal,
-): Promise<string> {
-  if (!instanceRef.valueAsStringIsTruncated) {
-    return instanceRef.valueAsString ?? "";
-  }
-  const objectId = instanceRef.id;
-  const totalLen = instanceRef.length ?? 0;
-  if (!objectId || totalLen <= 0) {
-    return instanceRef.valueAsString ?? "";
-  }
-  let out = "";
-  let offset = 0;
-  while (offset < totalLen) {
-    const count = Math.min(STRING_CHUNK_CHARS, totalLen - offset);
-    const chunk = await client.call<{ valueAsString?: string }>(
-      "getObject",
-      { isolateId, objectId, offset, count },
-      signal,
-    );
-    const piece = chunk.valueAsString ?? "";
-    if (!piece.length) {
-      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Empty string chunk from Dart VM Service", {
-        execution: "unknown",
-      });
-    }
-    out += piece;
-    offset += piece.length;
-  }
-  return out;
 }

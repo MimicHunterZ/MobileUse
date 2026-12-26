@@ -7,7 +7,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 object MainThread {
-    suspend fun <T> run(block: () -> T): T =
+    suspend fun <T> run(block: () -> T): T = runSuspending { block() }
+
+    suspend fun <T> runSuspending(block: suspend () -> T): T =
         withContext(Dispatchers.Main.immediate) { block() }
 
     suspend fun awaitInputFrames(checkActive: () -> Unit) {

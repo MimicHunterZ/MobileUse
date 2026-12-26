@@ -16,7 +16,10 @@ import {
   EvalThreadSchema,
   EvalValueSchema,
   EvalValueSummarySchema,
+  FlutterEvalExtensionErrorSchema,
+  FlutterEvalExtensionParamsSchema,
   FlutterEvalResolveRpcParamsSchema,
+  IosEvalExecuteParamsSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
 } from "./eval.ts";
@@ -97,10 +100,9 @@ export * from "./rpc.ts";
 export * from "./session.ts";
 export * from "./ui.ts";
 
-const flutterEvalSchemas = Object.values(FLUTTER_EVAL_OPERATIONS).flatMap(({ params, result }) => [
-  params,
-  result,
-]);
+const flutterEvalSchemas = new Set(
+  Object.values(FLUTTER_EVAL_OPERATIONS).flatMap(({ params, result }) => [params, result]),
+);
 
 if (!KindGuard.IsUnion(GestureTreeSchema)) throw new Error("Expected GestureTree to be a union");
 
@@ -145,6 +147,7 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   AndroidEvalParamsSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
+  IosEvalExecuteParamsSchema,
   FlutterEvalResolveRpcParamsSchema,
   ...flutterEvalSchemas,
   EvalHandleSchema,
@@ -229,6 +232,8 @@ export const FLUTTER_CHANNEL_SCHEMAS = [
   ...EvalTargetSchema.anyOf,
   EvalTargetSchema,
   ...flutterEvalSchemas,
+  FlutterEvalExtensionParamsSchema,
+  FlutterEvalExtensionErrorSchema,
   EvalHandleSchema,
   EvalValueSummarySchema,
   EvalValueSchema,

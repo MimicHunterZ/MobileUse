@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { delimiter, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { createMobileUse } from "../shared/cli.ts";
+import { observeSuspendedEval, relock } from "../shared/eval.ts";
 import { projectDir, shell, simctl } from "./build.ts";
 import {
   app,
@@ -20,6 +21,7 @@ import {
 } from "./fixture.ts";
 
 const evalArgs = ["eval", "--timeout", "30s", ...target];
+const bridgeLibrary = ["--library", "mobileuse_flutter/src/eval_bridge.dart"];
 const evalScene: Scenario = {
   id: "eval",
   title: "Flutter eval",
@@ -30,11 +32,21 @@ const evalScene: Scenario = {
 
 afterAll(() => mobileuse?.close());
 
-async function sendToBackground(pid: number) {
-  expect(mobileuse("key", "HOME", "-d", device).delivery).toBe("sent");
+function scenario(id: string): Scenario {
+  const scene = catalog.find((entry) => entry.id === id);
+  if (!scene) throw new Error(`Missing Flutter scenario: ${id}`);
+  return scene;
+}
+
+async function waitForForeground(pid: number, foreground: boolean) {
   await expect
     .poll(() => mobileuse("apps", "-d", device).apps, { timeout: 10000 })
-    .toContainEqual(expect.objectContaining({ appId: app, pid, foreground: false }));
+    .toContainEqual(expect.objectContaining({ appId: app, pid, foreground }));
+}
+
+async function sendToBackground(pid: number) {
+  expect(mobileuse("key", "HOME", "-d", device).delivery).toBe("sent");
+  await waitForForeground(pid, false);
 }
 
 async function bringToForeground(pid: number) {
@@ -43,9 +55,7 @@ async function bringToForeground(pid: number) {
   } else {
     shell("am", "start", "-W", "--activity-single-top", "-n", `${app}/.MainActivity`);
   }
-  await expect
-    .poll(() => mobileuse("apps", "-d", device).apps, { timeout: 10000 })
-    .toContainEqual(expect.objectContaining({ appId: app, pid, foreground: true }));
+  await waitForForeground(pid, true);
 }
 
 it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving snapshot file, and enforces platform background semantics", async () => {
@@ -89,8 +99,7 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
 
   const pendingPinsAfterConsume = mobileuse(
     ...evalArgs,
-    "--library",
-    "mobileuse_flutter/src/eval_bridge.dart",
+    ...bridgeLibrary,
     "MobileUseEvalBridge.debugPendingPinCount",
   );
   expect(pendingPinsAfterConsume.value).toBe(0);
@@ -101,8 +110,7 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
   });
   const pendingPinsAfterCompileError = mobileuse(
     ...evalArgs,
-    "--library",
-    "mobileuse_flutter/src/eval_bridge.dart",
+    ...bridgeLibrary,
     "MobileUseEvalBridge.debugPendingPinCount",
   );
   expect(pendingPinsAfterCompileError.value).toBe(0);
@@ -171,7 +179,130 @@ it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving 
   });
 }, 120000);
 
-it("supports --library cross-library access, obj_ handle chaining across short connections, large chunked payloads, full edge encoding, and error classification", async () => {
+it("awaits Dart expressions and statements, preserves UI changes and recovers from failing or pending futures", async () => {
+  const panel = (await open(evalScene)).tagged("eval-panel");
+  const ref = `@${panel.id}`;
+  expect(mobileuse(...evalArgs, "Future.value(42)").value).toBe(42);
+  expect(
+    mobileuse(...evalArgs, "await for (final x in Stream<int>.value(42)) { return x; }").value,
+  ).toBe(42);
+  expect(
+    mobileuse(
+      ...evalArgs,
+      "outer: await for (final x in Stream<int>.value(42)) { if (x < 0) break outer; return x; }",
+    ).value,
+  ).toBe(42);
+  expect(mobileuse(...evalArgs, "await Future<void>.delayed(Duration.zero)").value).toBeNull();
+  const result = mobileuse(
+    ...evalArgs,
+    ref,
+    `
+    if (await Future.value(self.mounted)) {
+      final next = await Future<int>.delayed(Duration.zero, () => state._counter + 2);
+      state.setState(() { state._counter = next; state._label = "async=$next"; });
+      await WidgetsBinding.instance.endOfFrame;
+      return state._counter;
+    }
+  `,
+  );
+  expect(result).toEqual({ target: ref, thread: "main", value: 5 });
+  expect((await refresh()).tagged("eval-label").text).toBe("async=5");
+  for (const error of ["StateError('after-await')", "TimeoutException('after-await')"]) {
+    expect(
+      mobileuse.error(1, ...evalArgs, `await Future<void>.value(); throw ${error};`),
+    ).toMatchObject({
+      code: "EVAL_FAILED",
+      message: expect.stringContaining("after-await"),
+      data: { execution: "failed" },
+    });
+  }
+  expect(
+    mobileuse.error(7, "eval", "--timeout", "2s", ...target, "Completer<int>().future"),
+  ).toMatchObject({
+    code: "TIMEOUT",
+    data: { execution: "unknown" },
+  });
+  expect(mobileuse(...evalArgs, ref, "await Future.value(state._counter)").value).toBe(5);
+  expect(
+    mobileuse(...evalArgs, ...bridgeLibrary, "MobileUseEvalBridge.debugPendingPinCount").value,
+  ).toBe(0);
+}, 120000);
+
+it.each([
+  { reason: "LOCK_REQUIRED", state: "foreground" },
+  { reason: "DISCONNECTED", state: "foreground" },
+  { reason: "DISCONNECTED", state: "second engine" },
+  ...(ios ? [{ reason: "LOCK_REQUIRED", state: "background" }] : []),
+])(
+  "stops waiting on $reason in the $state and discards a late Dart result",
+  async ({ reason, state }) => {
+    const secondEngine = state === "second engine";
+    const scene = await open(secondEngine ? scenario("dual") : evalScene);
+    const panel = secondEngine ? scene.text("dual-B") : scene.tagged("eval-panel");
+    const signal = `resume-${scene.pid}`;
+    const child = mobileuse.start(
+      ...evalArgs,
+      "--library",
+      "main.dart",
+      `@${panel.id}`,
+      `
+      final resume = File(Directory.systemTemp.path + '/${signal}');
+      if (resume.existsSync()) resume.deleteSync();
+      record("started");
+      while (!resume.existsSync()) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      resume.deleteSync();
+      record("finished");
+      Timer.run(() => record("settled"));
+      return Iterable<Object>.generate(1, (_) {
+        record("encoded");
+        return Object();
+      });
+    `,
+    );
+    const pending = await observeSuspendedEval(child, () => read().includes("started"));
+    let next = mobileuse;
+    try {
+      if (state === "background") {
+        // Device input is queued behind the pending eval.
+        simctl("launch", device, "com.apple.Preferences");
+        await waitForForeground(scene.pid, false);
+      }
+      if (reason === "LOCK_REQUIRED") {
+        relock(mobileuse, device);
+      } else {
+        next = createMobileUse(ios ? {} : { android: { device, app } });
+        next.env.MOBILEUSE_LOCK = next("lock", "-d", device).lockId;
+        next("apps", "-d", device);
+      }
+      await pending.expectInterrupted(reason);
+      if (state === "background") await bringToForeground(scene.pid);
+      // A new eval would already reset the previous Dart session before the old body returns.
+      if (ios)
+        writeFileSync(join(simctl("get_app_container", device, app, "data"), "tmp", signal), "");
+      else shell("run-as", app, "touch", `code_cache/${signal}`);
+      await expect.poll(read, { timeout: 5000 }).toContain("settled");
+      expect(read()).toEqual(["started", "finished", "settled"]);
+      const binding = secondEngine
+        ? [next("find", "dual-B", "--exact", ...target).matches[0].ref]
+        : [];
+      expect(
+        next(
+          ...evalArgs,
+          ...bridgeLibrary,
+          ...binding,
+          "MobileUseEvalBridge.debugSessionObjectCount",
+        ).value,
+      ).toBe(0);
+    } finally {
+      if (next !== mobileuse) next.close();
+    }
+  },
+  120000,
+);
+
+it("supports --library cross-library access, obj_ handle chaining across short connections, large payloads, full edge encoding, and error classification", async () => {
   await launch(evalScene);
   const snap = await refresh();
   const panelRef = `@${snap.tagged("eval-panel").id}`;
@@ -181,7 +312,12 @@ it("supports --library cross-library access, obj_ handle chaining across short c
     data: { execution: "not_started" },
   });
 
-  const repoHandleRes = mobileuse(...evalArgs, "--library", "eval_repo.dart", "EvalRepo.instance");
+  const repoHandleRes = mobileuse(
+    ...evalArgs,
+    "--library",
+    "eval_repo.dart",
+    "Future.value(EvalRepo.instance)",
+  );
   expect(repoHandleRes.value).toMatchObject({
     handle: expect.stringMatching(/^obj_[a-f0-9]{32}$/),
     type: "EvalRepo",
@@ -193,7 +329,7 @@ it("supports --library cross-library access, obj_ handle chaining across short c
     thread: "main",
     value: 12,
   });
-  expect(mobileuse(...evalArgs, repoHandle, "self._secretCount")).toEqual({
+  expect(mobileuse(...evalArgs, repoHandle, "await Future.value(self._secretCount)")).toEqual({
     target: repoHandle,
     thread: "main",
     value: 12,
@@ -305,11 +441,7 @@ it("supports --library cross-library access, obj_ handle chaining across short c
 }, 120000);
 
 it("enforces native vs Flutter routing, cross-platform file suffixes, and disambiguates multiple Flutter engines", async () => {
-  const hybrid = catalog.find((entry) => entry.id === "hybrid");
-  const dual = catalog.find((entry) => entry.id === "dual");
-  if (!hybrid || !dual) throw new Error("Missing hybrid or dual scenario");
-
-  const hybridSnap = await open(hybrid);
+  const hybridSnap = await open(scenario("hybrid"));
   const nativeNode = ios
     ? hybridSnap.tagged("native-host-banner")
     : hybridSnap.nodes.find((n) => n.origin === "view");
@@ -375,9 +507,15 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
   const dartFile = join(mobileuse.home, "probe.dart");
   const swiftFile = join(mobileuse.home, "probe.swift");
   const ktFile = join(mobileuse.home, "probe.kt");
-  writeFileSync(dartFile, "1 + 2\n");
-  writeFileSync(swiftFile, "Bundle.main.bundleIdentifier\n");
-  writeFileSync(ktFile, "1 + 2\n");
+  writeFileSync(dartFile, "await Future.value(1 + 2)\n");
+  writeFileSync(swiftFile, "await Task.yield()\nreturn Bundle.main.bundleIdentifier\n");
+  writeFileSync(
+    ktFile,
+    `import kotlin.coroutines.*
+suspendCoroutine<Int> { reply ->
+    android.os.Handler(android.os.Looper.getMainLooper()).post { reply.resume(1 + 2) }
+}`,
+  );
 
   expect(mobileuse(...evalArgs, "--file", dartFile)).toEqual({ thread: "main", value: 3 });
   if (ios) {
@@ -394,7 +532,7 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
     });
   }
 
-  const dualSnap = await open(dual);
+  const dualSnap = await open(scenario("dual"));
   const dualFlutterNode = dualSnap.nodes.find((n) => n.origin === "flutter" && n.text);
   if (!dualFlutterNode) throw new Error("Expected a Flutter text node in dual scene");
 
@@ -404,6 +542,14 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
     data: { execution: "not_started" },
   });
   expect(ambiguous.message).toMatch(/isolates\//);
+
+  for (const label of ["dual-A", "dual-B"]) {
+    const ref = `@${dualSnap.text(label).id}`;
+    expect(
+      mobileuse(...evalArgs, ...bridgeLibrary, ref, "MobileUseEvalBridge.debugPendingPinCount")
+        .value,
+    ).toBe(0);
+  }
 
   const disambiguated = mobileuse(
     ...evalArgs,
@@ -456,29 +602,12 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
   const snap = await refresh();
   const panelRef = `@${snap.tagged("eval-panel").id}`;
 
-  const repoHandle = mobileuse(...evalArgs, "--library", "eval_repo.dart", "EvalRepo.instance")
-    .value.handle as string;
-  mobileuse(
+  const debugUri = mobileuse(
     ...evalArgs,
-    "--library",
-    "mobileuse_flutter/src/eval_bridge.dart",
-    repoHandle,
-    "developer.Service.getInfo().then((info) { self.tag = info.serverUri?.toString() ?? ''; });",
-  );
-  let debugUri = "";
-  await expect
-    .poll(
-      () => {
-        const value = mobileuse(...evalArgs, repoHandle, "self.tag").value;
-        if (typeof value === "string" && value.startsWith("http://")) {
-          debugUri = value;
-          return true;
-        }
-        return false;
-      },
-      { timeout: 10000, interval: 150 },
-    )
-    .toBe(true);
+    ...bridgeLibrary,
+    "(await developer.Service.getInfo()).serverUri.toString()",
+  ).value;
+  expect(debugUri).toMatch(/^http:\/\//);
 
   const attachProc = spawn("flutter", ["attach", `--debug-uri=${debugUri}`, "-d", device], {
     cwd: projectDir(),
@@ -512,7 +641,7 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
       mobileuse(
         ...evalArgs,
         panelRef,
-        'state.setState(() { state._counter = 99; state._label = "attached=99"; })',
+        'await Future<void>.delayed(Duration.zero); state.setState(() { state._counter = 99; state._label = "attached=99"; });',
       ),
     ).toEqual({ target: panelRef, thread: "main", value: null });
     const afterMutate = await refresh();
@@ -537,7 +666,10 @@ it("coexists with external flutter attach via DDS 302 without starting local fro
       collabMobileUse.env.PATH = stripFlutterFromPath(collabMobileUse.env.PATH);
       collabMobileUse.env.MOBILEUSE_LOCK = collabMobileUse("lock", "-d", device).lockId;
 
-      expect(collabMobileUse(...evalArgs, "20 + 22")).toEqual({ thread: "main", value: 42 });
+      expect(collabMobileUse(...evalArgs, "Future.value(20 + 22)")).toEqual({
+        thread: "main",
+        value: 42,
+      });
       expect(existsSync(join(collabMobileUse.home, "cache", "flutter"))).toBe(false);
     } finally {
       collabMobileUse.close();
@@ -572,7 +704,10 @@ it("evaluates in standalone mode from kernel_blob.bin without local Dart sources
     const zeroSourceMobileUse = createMobileUse(ios ? {} : { android: { device, app } });
     try {
       zeroSourceMobileUse.env.MOBILEUSE_LOCK = zeroSourceMobileUse("lock", "-d", device).lockId;
-      expect(zeroSourceMobileUse(...evalArgs, "19 + 23")).toEqual({ thread: "main", value: 42 });
+      expect(zeroSourceMobileUse(...evalArgs, "await Future.value(19 + 23)")).toEqual({
+        thread: "main",
+        value: 42,
+      });
       expect(
         zeroSourceMobileUse(
           ...evalArgs,
@@ -606,7 +741,7 @@ it("mobileuse run records Dart writes and caught compile errors before an uncaug
   const handle = mobileuse(
     ...run,
     `
-    const repo = await mobileuse.eval({ library: "eval_repo.dart", code: "EvalRepo.instance" })
+    const repo = await mobileuse.eval({ library: "eval_repo.dart", code: "Future.value(EvalRepo.instance)" })
     return repo.value.handle
   `,
   );
@@ -617,7 +752,7 @@ it("mobileuse run records Dart writes and caught compile errors before an uncaug
     const target = "${ref}"
     try { await mobileuse.eval({ target, code: "noSuchCompileSymbol + 1" }) }
     catch (error) { if (error.code !== "COMPILE_ERROR") throw error }
-    await mobileuse.eval({ target, code: 'state.setState(() { state._counter = 42; state._label = "count=42"; })' })
+    await mobileuse.eval({ target, code: 'await Future<void>.delayed(Duration.zero); state.setState(() { state._counter = 42; state._label = "count=42"; });' })
     await mobileuse.eval({ target: "${handle}", code: "self.bump(5); throw StateError('after-write');" })
   `,
   );

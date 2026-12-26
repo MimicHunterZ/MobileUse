@@ -128,22 +128,15 @@ export function isIosEvalResolveResult(
   bound: boolean,
   value: unknown,
 ): value is IosEvalResolveResult {
-  if (!checkSchema(IosEvalResolveResultSchema, value)) return false;
-  return bound
-    ? value.pinId !== undefined && value.address !== undefined
-    : value.pinId === undefined && value.address === undefined;
+  return checkSchema(IosEvalResolveResultSchema, value) && (value.address !== undefined) === bound;
 }
 
 export function isEvalReleaseResult(value: unknown): value is EvalReleaseResult {
   return checkSchema(EvalReleaseResultSchema, value);
 }
 
-export function isFlutterEvalResolveResult(
-  bound: boolean,
-  value: unknown,
-): value is FlutterEvalResolveResult {
-  if (!checkSchema(FlutterEvalResolveResultSchema, value)) return false;
-  return bound ? value.pinId !== undefined : value.pinId === undefined;
+export function isFlutterEvalResolveResult(value: unknown): value is FlutterEvalResolveResult {
+  return checkSchema(FlutterEvalResolveResultSchema, value);
 }
 
 export function matchesEvalError(code: ErrorCode, data: unknown): data is EvalErrorData {
