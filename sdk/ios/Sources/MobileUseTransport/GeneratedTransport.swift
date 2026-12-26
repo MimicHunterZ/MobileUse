@@ -992,6 +992,23 @@ internal enum GeneratedWireCodec {
         )
     }
 
+    internal static func encodeLogsProbeParams(_ value: LogsProbeParams) -> JsonValue {
+        .object([
+            "id": .string(value.id),
+        ])
+    }
+
+    private static let keysLogsProbeParams: Set<String> = ["id"]
+    internal static func decodeLogsProbeParams(_ value: JsonValue) throws -> LogsProbeParams {
+        let obj = try asObject(value, "LogsProbeParams")
+        guard keysLogsProbeParams.isSuperset(of: obj.keys) else {
+            throw ProtocolDecodeError("Unexpected field in LogsProbeParams")
+        }
+        return LogsProbeParams(
+            id: try asString(try require("id", in: obj, owner: "LogsProbeParams"), "LogsProbeParams.id")
+        )
+    }
+
     internal static func encodeModuleDescriptor(_ value: ModuleDescriptor) -> JsonValue {
         .object([
             "name": .string(value.name),

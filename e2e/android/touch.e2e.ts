@@ -259,12 +259,38 @@ describe("Android tap regions", () => {
   it("Compose drag leaves the starting row and preserves its live reference", async () => {
     const { calls, ref } = await open("swipe", true);
     const row = ref("Row1");
+    const mark = mobileuseJson("logs", "--mark", "--app", APP_ID);
+    expect(mark.body.data.state).toBe("active");
     const result = mobileuseJson("drag", row, "950,850", "--pause", "100");
     expect(result.body).toMatchObject({
       ok: true,
-      data: { delivery: "sent", point: { x: 500, y: 850 }, end: { x: 950, y: 850 } },
+      data: {
+        delivery: "sent",
+        point: { x: 500, y: 850 },
+        end: { x: 950, y: 850 },
+        logs: { state: "active", cursor: expect.any(String) },
+      },
     });
     await expect.poll(calls).toEqual(["cancel1", "drag1"]);
+    const recorded = mobileuseJson(
+      "logs",
+      "--after",
+      result.body.data.logs.cursor,
+      "--tag",
+      "ComposeTap",
+      "--text",
+      "call drag1",
+      "--wait",
+      "5s",
+    );
+    expect(recorded.body.data.entries).toMatchObject([
+      {
+        source: "app",
+        appId: APP_ID,
+        sessionId: mark.body.data.sources[0].sessionId,
+        message: "call drag1",
+      },
+    ]);
     expect(result.body.data.ui.kind).toBe("diff");
     const current = mobileuseJson("tree", row, "--format", "json").body.data;
     expect(current.snapshotId).not.toBe(result.body.data.ui.snapshotId);

@@ -151,24 +151,18 @@ export class SnapshotQuery {
     signal: AbortSignal,
     fn: (app: ConnectedApp, active: AbortSignal) => Promise<T>,
   ): Promise<T> {
-    return this.locks.enqueueLocked(params, signal, async (deviceId, unlocked) => {
-      let app: ConnectedApp;
-      try {
-        app = this.registry.resolveApp(deviceId, params.app);
-      } catch (err) {
-        if (!(err instanceof RpcProtocolError) || err.code !== "NOT_FOUND") throw err;
-        const waiting = AbortSignal.any([signal, unlocked]);
-        const mismatches = await this.appLink.scanApps(deviceId, waiting);
-        waiting.throwIfAborted();
-        app = this.registry.resolveApp(deviceId, params.app, mismatches);
-      }
+    return this.locks.enqueueLocked(params, signal, async (deviceId, unlocked, logs) => {
+      const active = AbortSignal.any([signal, unlocked]);
+      const app = await this.appLink.resolveApp(deviceId, params.app, active);
+      active.throwIfAborted();
+      logs?.select(app);
       if (!hasUiMethod(app, SdkModule.UI.GET_TREE)) {
         throw new RpcProtocolError(
           "UNSUPPORTED",
           `App ${app.appId} does not declare ${SdkMethod.UI_GET_TREE} capability`,
         );
       }
-      return fn(app, AbortSignal.any([signal, unlocked]));
+      return fn(app, active);
     });
   }
 

@@ -8,11 +8,11 @@ import {
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type ScriptOptions, scriptArgs, scriptOptions } from "../argv.ts";
 import { scriptEvalArgs } from "../commands/eval.ts";
+import type { RemotePath } from "../definitions/runtime.ts";
 import {
   beforeSendFailure,
   type CommandResult,
   CommandSession,
-  type RemotePath,
   toProtocolError,
 } from "../execute.ts";
 import { type Progress, type ScriptRequest, sendToRunner } from "./runner.ts";

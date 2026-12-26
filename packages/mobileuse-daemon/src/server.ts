@@ -32,6 +32,9 @@ import { bindDeviceInput } from "./input/input-dispatch.ts";
 import { InputRouter } from "./input/input-router.ts";
 import { LiveResolver } from "./input/live-resolver.ts";
 import { LockManager } from "./lock-manager.ts";
+import { logBudget } from "./logs/buffer.ts";
+import { DeviceLogs } from "./logs/device-logs.ts";
+import type { LogSink, LogStream } from "./logs/platform/types.ts";
 import { ensureMobileUseHome, type MobileUsePaths, resolveMobileUsePaths } from "./paths.ts";
 import { AppLink } from "./session/app-link.ts";
 import { Registry, rejectIncompatibleApps } from "./session/registry.ts";
@@ -47,6 +50,7 @@ type DaemonHandlers = {
     timeoutMs: number,
     signal: AbortSignal,
     reply: RpcReplyOptions,
+    requestId: string,
   ) => Promise<DaemonResult<M>>;
 };
 
@@ -75,6 +79,7 @@ export class MobileUseDaemonServer {
   public readonly appLink: AppLink;
 
   private readonly snapshotQuery: SnapshotQuery;
+  private readonly openLogs: (deviceId: string, sink: LogSink) => LogStream;
   private readonly input: ReturnType<typeof bindDeviceInput>;
   private readonly flutterEvalHost: FlutterEvalHost;
   private readonly onStopRequested: MobileUseDaemonServerOptions["onStopRequested"];
@@ -86,11 +91,21 @@ export class MobileUseDaemonServer {
 
   constructor(options: MobileUseDaemonServerOptions = {}) {
     this.paths = options.paths ?? resolveMobileUsePaths();
-    this.registry = new Registry(this.paths.artifactsDir);
     this.locks = new LockManager();
+    this.registry = new Registry(this.paths.artifactsDir, (id) =>
+      this.locks.deviceDisconnected(id),
+    );
     const backend = options.backend ?? new AdbBackend("adb", this.paths.homeDir);
     const simulators =
       !options.backend && process.platform === "darwin" ? new SimctlBackend() : undefined;
+    this.openLogs = (deviceId, sink) => {
+      const device = this.registry.getDevice(deviceId);
+      if (device?.state !== "online")
+        throw new RpcProtocolError("DISCONNECTED", "Log device offline");
+      if (device.platform === "android" && backend.openLogs) return backend.openLogs(device, sink);
+      if (device.platform === "ios" && simulators) return simulators.openLogs(device, sink);
+      throw new RpcProtocolError("UNSUPPORTED", "No platform log stream for this device");
+    };
     this.appLink = new AppLink(backend, this.registry, {
       daemonVersion: MOBILEUSE_DAEMON_VERSION,
       ...(simulators && { simulators }),
@@ -172,6 +187,7 @@ export class MobileUseDaemonServer {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
 
+    await this.locks.close();
     await Promise.allSettled(this.evaluations);
     await this.appLink.stop();
     this.flutterEvalHost.frontendPool.dispose();
@@ -228,6 +244,7 @@ export class MobileUseDaemonServer {
       req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
       signal,
       reply,
+      req.id,
     );
   }
 
@@ -293,6 +310,13 @@ export class MobileUseDaemonServer {
       const dev = this.registry.resolveSingleDevice(params.device);
       const ttlMs = params.ttl !== undefined ? parseDurationMs(params.ttl, "ttl") : undefined;
       return this.locks.acquire(dev.id, {
+        logs: new DeviceLogs(
+          dev.id,
+          dev.platform,
+          logBudget(params),
+          (sink) => this.openLogs(dev.id, sink),
+          DEFAULT_COMMAND_TIMEOUT_MS,
+        ),
         ...(ttlMs !== undefined && { ttlMs }),
         ...(params.note !== undefined && { note: params.note }),
       });
@@ -315,6 +339,18 @@ export class MobileUseDaemonServer {
 
     [DaemonMethod.LOCK_LIST]: async () => {
       return { locks: this.locks.list() };
+    },
+
+    [DaemonMethod.LOGS]: (params, timeoutMs, signal, reply, id) => {
+      const logs = this.locks.logs(params);
+      return logs.query(
+        params,
+        timeoutMs,
+        signal,
+        id,
+        (active) => this.appLink.resolveApp(logs.deviceId, params.app, active),
+        reply,
+      );
     },
 
     [DaemonMethod.TREE_GET]: (params, timeoutMs, signal, reply) =>

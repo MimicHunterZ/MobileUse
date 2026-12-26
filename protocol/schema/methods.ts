@@ -62,6 +62,7 @@ export const SdkMethod = {
   SESSION_FOREGROUND: "session.foreground",
   SESSION_KEYBOARD: "session.keyboard",
   SESSION_REJECT: "session.reject",
+  LOGS_PROBE: "logs.probe",
   PING: "ping",
   PONG: "pong",
   RUNTIME_EVAL: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.EVAL}`,

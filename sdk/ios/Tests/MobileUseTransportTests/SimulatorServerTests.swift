@@ -59,9 +59,14 @@ func simulatorSession() async throws {
     server.enterBackground()
     let ping = SimulatorTestClient.frame(#"{"method":"ping","params":{"ts":1733760000000}}"#)
     let request = SimulatorTestClient.frame(#"{"id":"1","method":"ui.getTree"}"#)
+    let probeId = "6af206b5-52d3-4503-880d-36cf61507916"
+    func probeFrame(_ params: [String: JsonValue]) throws -> Data {
+        try SimulatorTestClient.frame(.event(.init(method: ProtocolMethods.logsProbe, params: params)))
+    }
+    let probe = try probeFrame(["id": .string(probeId)])
     try client.send(welcome.prefix(2))
     try client.send(welcome.dropFirst(2).prefix(5))
-    try client.send(welcome.dropFirst(7) + ping + request)
+    try client.send(welcome.dropFirst(7) + probe + ping + request)
     func expectForeground(_ expected: Bool) async throws {
         guard case .event(let event) = try await client.readMessage() else {
             Issue.record("Expected a foreground event")
@@ -87,6 +92,16 @@ func simulatorSession() async throws {
 
     let reject = SimulatorTestClient.frame(#"{"method":"session.reject","params":{"code":"PROTOCOL_MISMATCH","message":"unsupported"}}"#)
     let cancel = SimulatorTestClient.frame(#"{"id":"1"}"#)
+    let invalidProbes: [[String: JsonValue]] = [
+        [:],
+        ["id": .string(probeId.uppercased())],
+        ["id": .string(probeId + "\n")],
+        ["id": .string(probeId), "extra": .string("unexpected")],
+    ]
+    let invalidFrames = try invalidProbes.map { params in
+        let frame = try probeFrame(params)
+        return welcome + frame + ping
+    }
     for terminalFrames in [
         reject,
         ping,
@@ -94,10 +109,11 @@ func simulatorSession() async throws {
         cancel,
         welcome + welcome,
         welcome + reject,
+        probe,
         SimulatorTestClient.frame(#"{"method":"session.welcome","params":{"protocol":\#(ProtocolConstants.protocolVersion),"daemonVersion":"1"}}"#),
         SimulatorTestClient.frame(#"{"method":"session.welcome","params":{"protocol":0,"daemonVersion":"1","sessionId":"s"}}"#),
         Data([1, 0, 0, 1]),
-    ] {
+    ] + invalidFrames {
         let next = try SimulatorTestClient(port: port)
         defer { next.close() }
         #expect(try await next.readMessage() == message)

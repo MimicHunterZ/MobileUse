@@ -7,11 +7,13 @@ import type { CommandArgs } from "../argv.ts";
 import type { CallDaemon } from "../call-daemon.ts";
 
 export function parseAcquireLock({
-  values: { ttl, note, device },
+  values: { ttl, note, device, "log-buffer": logBuffer, "system-log-buffer": systemLogBuffer },
 }: CommandArgs<"lock">): LockAcquireParams {
   return {
     ...(device !== undefined ? { device } : {}),
     ...(ttl !== undefined ? { ttl } : {}),
+    ...(logBuffer !== undefined && { logBuffer }),
+    ...(systemLogBuffer !== undefined && { systemLogBuffer }),
     ...(note !== undefined ? { note } : {}),
   };
 }

@@ -31,6 +31,8 @@ pod 'MobileUse', :git => 'https://github.com/MimicHunterZ/MobileUse.git',
 
 在现有 iOS 模拟器构建并运行 Debug App，保持前台。确认应用能够被发现并读取真实 UIKit 或 SwiftUI 控件。
 
+持锁执行 `mobileuse logs --mark --app <bundleId>`。`data.state` 为 `active` 后，可按 `data.endCursor` 回查该进程写入统一日志的消息。请用 `Logger` 或 `os_log` 验证，普通 Swift 标准输出需要单独查看。详见[日志查询](../../.agents/skills/mobileuse/references/logs.md)。
+
 核对生产构建隔离：Release 模拟器和 Debug 真机不包含调试实现，不启动服务、不设置 `SWIFTUI_VIEW_DEBUG`。检查主程序、调试 dylib 和嵌入框架，确认无 `MobileUseBootstrap`、`MobileUseSetForeground` 及源码标记；允许仅含兼容符号的空模块或空框架。真机仅需构建并核对产物，不需要安装。
 
 ## 源码定位

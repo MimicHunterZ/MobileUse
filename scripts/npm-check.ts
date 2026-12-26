@@ -48,7 +48,13 @@ try {
   );
   for (const name of ["bin.mjs", "daemon-bin.mjs", "mobileuse-indigo", "mobileuse-orientation"])
     accessSync(join(pkg, "dist", name), constants.X_OK);
-  for (const name of ["adb-watch.mjs", "worker.mjs", "mobileuse-drag.jar", "index.d.mts"])
+  for (const name of [
+    "adb-watch.mjs",
+    "log-watch.mjs",
+    "worker.mjs",
+    "mobileuse-drag.jar",
+    "index.d.mts",
+  ])
     accessSync(join(pkg, "dist", name), constants.R_OK);
   // Compile against the installed declaration with no workspace path aliases or ambient types.
   writeFileSync(

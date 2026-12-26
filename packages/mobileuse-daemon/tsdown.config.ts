@@ -6,6 +6,7 @@ export default defineConfig({
     client: "src/client.ts",
     "daemon-bin": "src/daemon-bin.ts",
     "adb-watch": "src/discovery/adb-watch.ts",
+    "log-watch": "src/logs/platform/log-watch.ts",
   },
   format: ["esm"],
   dts: true,

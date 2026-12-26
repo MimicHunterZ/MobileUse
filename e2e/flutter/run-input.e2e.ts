@@ -33,7 +33,12 @@ it("doubletap distinguishes a double click from two singles and reports interrup
       command: "doubletap",
       status: "failed",
       code: "TIMEOUT",
-      data: { delivery: "unknown", release: "confirmed", completedTaps: 1 },
+      data: {
+        delivery: "unknown",
+        release: "confirmed",
+        completedTaps: 1,
+        logs: expect.objectContaining({ cursor: expect.any(String) }),
+      },
     },
   ]);
   await expect.poll(read).toEqual(["double", "single", "single", "single"]);

@@ -6,6 +6,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import {
   MAX_RPC_TIMEOUT_MS,
+  RPC_RECEIPT_MARGIN_MS,
   type RpcConnection,
   RpcProtocolError,
 } from "@mimichunterz/mobileuse-rpc";
@@ -25,7 +26,7 @@ export class RequestWrite {
 
 // Allow a timeout receipt to arrive after the command deadline, within the RPC timer limit.
 export function receiptTimeoutMs(remainingMs: number): number {
-  return Math.min(remainingMs + 200, MAX_RPC_TIMEOUT_MS);
+  return Math.min(remainingMs + RPC_RECEIPT_MARGIN_MS, MAX_RPC_TIMEOUT_MS);
 }
 
 export function bindDaemon(rpc: RpcConnection) {

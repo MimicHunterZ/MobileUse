@@ -88,7 +88,8 @@ async function references(
     reference = (name: string) => ref(item(name));
   function click(name: string, x: number, y: number) {
     const target = reference(name);
-    const { ui, ...result } = gesture("tap", target);
+    const { ui, logs, ...result } = gesture("tap", target);
+    assert(logs.cursor);
     assert.deepEqual(result, { ...receipt(device, x * 3, y * 3), target }, name);
     return ui;
   }
@@ -220,7 +221,8 @@ async function prepare(mobileuse: MobileUse, device: string, lock: string) {
       return view;
     }
     function tap(...args: string[]) {
-      const { ui, ...result } = mobileuse("tap", "300,570", "--timeout", "30s", ...args);
+      const { ui, logs, ...result } = mobileuse("tap", "300,570", "--timeout", "30s", ...args);
+      assert.equal(Boolean(logs?.cursor), args.includes("--app"));
       assert.deepEqual(result, receipt(device, 300, 570));
       if (args.includes("--app")) assert.equal(ui.kind, "diff");
       else assert.equal(ui, undefined);
@@ -358,7 +360,14 @@ export async function tap(command: string[], helper: string) {
       tap(...target);
       check(rotation, 1);
       const before = performance.now();
-      const { ui, ...result } = mobileuse("longpress", "300,570", "--duration", "800", ...target);
+      const { ui, logs, ...result } = mobileuse(
+        "longpress",
+        "300,570",
+        "--duration",
+        "800",
+        ...target,
+      );
+      assert(logs.cursor);
       assert.deepEqual(result, receipt(device, 300, 570));
       assert.equal(ui.kind, "diff");
       assert(performance.now() - before >= 800);

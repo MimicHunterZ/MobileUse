@@ -13,10 +13,10 @@ const adb = (...argv) => execFileSync(executable, argv, { encoding: "utf8" });
 const readVersion =
   args[0] === "-t" && args.slice(2).join(" ") === "shell getprop ro.build.version.release";
 
-function targetSocket() {
+function targetSocket(app) {
   try {
     const pid = adb("-s", serial, "shell", "pidof", app).trim();
-    return /^\d+$/.test(pid) ? `mobileuse_${pid}` : undefined;
+    return /^\d+$/.test(pid) ? `@mobileuse_${pid}` : undefined;
   } catch (error) {
     if (error.status === 1) return undefined; // The fixture is not running.
     throw error;
@@ -46,12 +46,13 @@ if (args.join(" ") === "track-devices -l" || args.join(" ") === "forward --list"
     "Refusing adb outside the selected fixture device",
   );
   const command = args.slice(2);
+  const apps = app.split(" ");
   if (command.join(" ") === "shell cat /proc/net/unix") {
-    const socket = targetSocket();
-    if (socket) {
+    const sockets = new Set(apps.map(targetSocket).filter(Boolean));
+    if (sockets.size) {
       const rows = adb(...args)
         .split("\n")
-        .filter((line) => line.trim().split(/\s+/).at(-1) === `@${socket}`);
+        .filter((line) => sockets.has(line.trim().split(/\s+/).at(-1)));
       if (rows.length) process.stdout.write(`${rows.join("\n")}\n`);
     }
   } else if (
@@ -59,7 +60,7 @@ if (args.join(" ") === "track-devices -l" || args.join(" ") === "forward --list"
     (command[0] === "shell" &&
       command[1] === "pm" &&
       command[2] === "path" &&
-      command[3] === app) ||
+      apps.includes(command[3])) ||
     (command[0] === "shell" && command[1] === "stat")
   ) {
     process.execve(executable, [executable, ...args], process.env);

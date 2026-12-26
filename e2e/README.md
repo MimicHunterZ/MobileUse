@@ -45,6 +45,34 @@ adb -s "$SERIAL" shell am start -S -W -n dev.mobileuse.snapshot_demo/.MainActivi
 SIMCTL_CHILD_MOBILEUSE_SCENE=groups xcrun simctl launch --terminate-running-process "$UDID" dev.mobileuse.iosSnapshotDemo
 ```
 
+## 设备日志
+
+使用本地 Debug 示例和独立的设备锁，分别验证 [ADR 0024](../docs/adr/0024-device-logs.md) 的应用归属、查询和清理行为。逐条执行，记录设备系统版本。Android 原生回归覆盖 API 24 和 37，iOS 覆盖 16 和 26.5。
+
+```sh
+pnpm e2e android --suite logs --device "$SERIAL"
+pnpm e2e ios --suite logs --device "$UDID"
+pnpm e2e flutter --platform android --suite logs --device "$SERIAL"
+pnpm e2e flutter --platform ios --suite logs --device "$UDID"
+```
+
+- Android 在 Code Mode 中先发起日志等待，再提交输入。用界面和回调核对回执游标，验证重新筛选、导出、清空、换锁及小容量下的淘汰。用独立 logcat 核对探测标记是否复用。持续跟随期间，验证多轮回调、取消后正常输入和空闲锁到期。
+- Android Demo 的 Debug 入口 `SecondaryTapActivity` 在 `:logs` 子进程中调用 `MobileUseSdk.init(application)`。同一包名下同时保留主进程和子进程，用独立 logcat 复核未选子进程的输入回调。选定两个 PID 后，检查应用选择歧义、候选游标和合并查询。
+- iOS 安装 Demo 和 Mixed 两个可执行文件都名为 Host 的示例。根据回调文件核对统一日志，按 PID、路径和会话区分两个应用及重启前后的记录。
+- Flutter 通过宿主原生求值输出随机消息。Android 同时安装原生示例，先验证未选中的应用回调不会出现在查询中，再绑定该应用，核对合并查询与原游标的范围。
+
+### Android 崩溃记录
+
+常规回归用 `force-stop` 验证会话断开与重启。停止前单独取游标，按系统进程 PID、目标 PID 和包名查找 ActivityManager 终止进程的记录，与独立 logcat 的完整消息核对。
+
+[崩溃专项](android/logs-crash.e2e.ts) 只在显式指定 `--suite logs-crash` 时运行，常规回归和 `--full` 均不触发。请使用专用 API 37 测试模拟器。
+
+```sh
+pnpm e2e android --suite logs-crash --device "$SERIAL"
+```
+
+该用例通过 `am crash` 触发本仓库 Demo 的异常，按原会话游标读取多行异常栈，与 `logcat -b crash --pid` 输出逐条核对。另从崩溃前的游标核对 `system_server` 关于该 PID 和包名的进程死亡事件。进程断开后仍可用原游标查到崩溃前的业务回调。
+
 ## 应用内求值
 
 用同一检出的 CLI 和 Debug SDK 验证[同步与异步求值](../docs/architecture/runtime.md#运行时与资源释放)。运行时指定设备，四条命令分别验证原生和 Flutter 宿主。
@@ -154,7 +182,7 @@ pnpm e2e flutter --platform ios --device "$UDID" --suite input --test drag
 
 ## 专项验收
 
-iOS 日常回归只安装一个原生 Demo，覆盖会话、控件、混排、布局、手势和目录场景。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。
+iOS 日常回归以原生 Demo 覆盖会话、控件、混排、布局、手势和目录场景。日志用例另外安装 Mixed，验证两个同名进程的隔离。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。
 
 ```sh
 pnpm e2e ios --suite multi --device "$IOS16_UDID" --second-device "$IOS26_UDID"

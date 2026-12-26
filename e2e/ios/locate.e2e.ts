@@ -21,8 +21,8 @@ beforeAll(() => {
   install(device, "Locate");
 });
 
-function locate(s: Session, item: Item) {
-  const result = s.query("locate", ref(item));
+function locate(s: Session, item: Item, ...options: string[]) {
+  const result = s.query("locate", ref(item), ...options);
   assert.deepEqual(Object.keys(result).sort(), ["location", "ref"]);
   assert.equal(result.ref, ref(item));
   return result.location;
@@ -176,7 +176,7 @@ test("symbolicates the UIKit constructor, not the later title setter", async () 
   try {
     await run("Locate", ["-page", "creation"], (s) => {
       const { tag } = s.capture(false);
-      const site = locate(s, tag("save"));
+      const site = locate(s, tag("save"), "--timeout", "30s");
       assert.equal(site.kind, "uiKit", JSON.stringify(site));
       assert.equal(site.resolution, "live");
       assert(

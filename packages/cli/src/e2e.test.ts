@@ -277,6 +277,50 @@ describe("mobileuse CLI + mobileuse-daemon + fake Android SDK end-to-end", () =>
     expect(recovered.protocolMismatches).toBeUndefined();
   });
 
+  it("keeps log history independent of the default app and invalidates cursors on clear", async () => {
+    const paths = resolveMobileUsePaths(tmpHome);
+    const lock = await runCli(["lock"], { paths, env: {} });
+    const env = { MOBILEUSE_LOCK: JSON.parse(lock.stdout).data.lockId, MOBILEUSE_APP: "another" };
+    async function query(...args: string[]) {
+      const result = await runCli(args, { paths, env });
+      expect(result.exitCode, result.stdout).toBe(0);
+      return JSON.parse(result.stdout).data;
+    }
+    const system = await query("logs", "--scope", "system");
+    expect(system.sources).toEqual([{ source: "system", state: "idle", lastSequence: 0 }]);
+    const marked = await query("logs", "--mark", "--app", "com.example.demo");
+    expect(marked.state).toBe("unavailable");
+    const history = await query("logs", "--after", marked.endCursor);
+    expect(history.sources).toMatchObject([{ source: "app", appId: "com.example.demo" }]);
+    const all = await query("logs", "--scope", "all");
+    expect(all.sources).toHaveLength(2);
+    const script = await query(
+      "run",
+      'return await mobileuse.logs({ scope: "all" })',
+      "--app",
+      "other",
+    );
+    expect(script.sources).toEqual(all.sources);
+    const cleared = await query("run", "return await mobileuse.logs({ clear: true })");
+    expect(cleared.sources).toEqual(all.sources);
+    expect(cleared.gaps).toEqual([]);
+    const stale = await runCli(["logs", "--after", marked.endCursor], { paths, env });
+    expect(JSON.parse(stale.stdout).error).toMatchObject({
+      code: "STALE_REF",
+      data: { reason: "cleared" },
+    });
+    await query("unlock");
+    const replacement = await query("lock");
+    const changed = await runCli(
+      ["logs", "--lock", replacement.lockId, "--after", cleared.endCursor],
+      { paths, env },
+    );
+    expect(JSON.parse(changed.stdout).error).toMatchObject({
+      code: "STALE_REF",
+      data: { reason: "lock_changed" },
+    });
+  });
+
   it("dispatches every daemon method with its parameter and result schemas", async () => {
     const cli = new RpcConnection(createConnection(daemon.paths.socketPath));
     const checked = new Set<DaemonMethodName>();
@@ -324,6 +368,13 @@ describe("mobileuse CLI + mobileuse-daemon + fake Android SDK end-to-end", () =>
       );
       const lock = lease.lockId;
       await request(DaemonMethod.LOCK_LIST, empty, {}, protocol.LockListResultSchema);
+      const initial = await request(
+        DaemonMethod.LOGS,
+        protocol.LogsParamsSchema,
+        { lock, scope: "system" },
+        protocol.LogsResultSchema,
+      );
+      expect(initial).toMatchObject({ state: "idle", entries: [], hasMore: false });
       await request(
         DaemonMethod.TREE_GET,
         protocol.TreeGetParamsSchema,

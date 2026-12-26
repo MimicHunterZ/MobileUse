@@ -18,4 +18,4 @@ export {
   RpcRemoteError,
 } from "./errors.ts";
 export { encodeFrame, FrameDecoder } from "./framing.ts";
-export { MAX_RPC_TIMEOUT_MS } from "./limits.ts";
+export { MAX_RPC_TIMEOUT_MS, RPC_RECEIPT_MARGIN_MS } from "./limits.ts";

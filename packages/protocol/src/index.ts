@@ -24,6 +24,7 @@ import {
   type IosEvalResolveResult,
   IosEvalResolveResultSchema,
   type JsonValue,
+  type LogsParams,
   type RawNode,
   type RpcCancel,
   type RpcErrorResponse,
@@ -41,10 +42,12 @@ import {
   UiLocateResultSchema,
 } from "../../../protocol/schema/index.ts";
 
+import { matchesLogs } from "./logs.ts";
 import { compileMessage } from "./recursive-check.ts";
 import { validDiffFields } from "./ui-tree.ts";
 
 export * from "../../../protocol/schema/index.ts";
+export { formatLogCursor, parseLogCursor } from "./logs.ts";
 export { stringifyJson, stringifyJsonIterative } from "./stringify.ts";
 export { isUiGetTreeResult, validateCompleteTree } from "./ui-tree.ts";
 
@@ -167,6 +170,7 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
       Value.Check(treeMetadata, metadata)
     );
   }
+  if (method === DaemonMethod.LOGS) return matchesLogs(params as LogsParams, value);
   if (method === DaemonMethod.EVAL) {
     const evalParams = params as DaemonParams<typeof DaemonMethod.EVAL>;
     return (
@@ -235,7 +239,7 @@ function matchesReceipt(input: InputParams, data: InputResult): boolean {
   const { ref, endRef } = inputReferences(input);
   const referenced = ref !== undefined || endRef !== undefined;
   if (referenced && !data.ui) return false;
-  if (!referenced && input.app === undefined && data.ui) return false;
+  if (!referenced && input.app === undefined && (data.ui || data.logs)) return false;
   if (data.ui?.kind === "diff") {
     if (data.ui.baseSnapshotId === data.ui.snapshotId) return false;
     if ("text" in data.ui !== ((input.format ?? DEFAULT_INPUT_FORMAT) === "text")) return false;

@@ -1,7 +1,13 @@
 #if DEMO || MIXED
 import SwiftUI
+import os
+
+private let callbackLog = OSLog(subsystem: "io.github.mimichunterz.mobileuse.demo", category: "TapCase")
 
 func saveCallbacks(_ events: [String]) {
+    if let latest = events.last {
+        os_log("call %{public}@", log: callbackLog, type: .default, latest)
+    }
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("callbacks-\(getpid())")
     try! events.joined(separator: "、").write(to: file, atomically: true, encoding: .utf8)
 }

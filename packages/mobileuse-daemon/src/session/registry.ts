@@ -13,6 +13,7 @@ import { resolveMobileUsePaths } from "../paths.ts";
 import { SnapshotStore } from "../snapshot/snapshot-store.ts";
 
 export interface ConnectedApp {
+  sessionId: string;
   socketKey: string;
   deviceId: string;
   appId: string;
@@ -22,6 +23,15 @@ export interface ConnectedApp {
   keyboard?: SessionKeyboardParams;
   connection: RpcConnection;
   forward?: ForwardHandle;
+}
+
+export function matchesApp(deviceId: string, selector: string | undefined) {
+  const normalized = selector?.startsWith(`${deviceId}/`)
+    ? selector.slice(deviceId.length + 1)
+    : selector;
+  return ({ appId, pid }: Pick<ConnectedApp, "appId" | "pid">) =>
+    normalized === undefined ||
+    (normalized !== "" && (normalized === appId || normalized === `${appId}:${pid}`));
 }
 
 export function hasUiMethod(app: ConnectedApp, method: string): boolean {
@@ -59,25 +69,39 @@ export class Registry {
   private readonly appsBySocketKey = new Map<string, ConnectedApp>();
   private readonly stores = new Map<string, SnapshotStore>();
   private readonly artifactsDir: string;
+  private readonly onDeviceDisconnected: ((deviceId: string) => void) | undefined;
 
-  constructor(artifactsDir = resolveMobileUsePaths().artifactsDir) {
+  constructor(
+    artifactsDir = resolveMobileUsePaths().artifactsDir,
+    onDeviceDisconnected?: (deviceId: string) => void,
+  ) {
     this.artifactsDir = artifactsDir;
+    this.onDeviceDisconnected = onDeviceDisconnected;
   }
 
   public updateDevices(list: DiscoveredDevice[]): void {
-    const nextIds = new Set(list.map((d) => d.id));
-    for (const existingId of this.devices.keys()) {
-      if (!nextIds.has(existingId)) {
-        this.devices.delete(existingId);
-      }
-    }
-    for (const app of this.appsBySocketKey.values()) {
-      if (app.hello.sdk.platform === "ios" && !nextIds.has(app.deviceId)) {
-        this.unregisterApp(app.socketKey);
+    const next = new Map(list.map((device) => [device.id, device]));
+    const disconnected: string[] = [];
+    for (const [id, previous] of this.devices) {
+      const current = next.get(id);
+      if (!current) this.devices.delete(id);
+      if (previous.state !== "online") continue;
+      if (
+        current?.state !== "online" ||
+        current.platform !== previous.platform ||
+        current.transportId !== previous.transportId
+      ) {
+        disconnected.push(id);
       }
     }
     for (const dev of list) {
       this.devices.set(dev.id, dev);
+    }
+    for (const id of disconnected) this.onDeviceDisconnected?.(id);
+    for (const app of this.appsBySocketKey.values()) {
+      if (app.hello.sdk.platform === "ios" && !this.devices.has(app.deviceId)) {
+        this.unregisterApp(app.socketKey);
+      }
     }
   }
 
@@ -176,12 +200,7 @@ export class Registry {
     mismatches: readonly AppProtocolMismatch[] = [],
   ): ConnectedApp {
     const candidates = [...this.appsBySocketKey.values()].filter((a) => a.deviceId === deviceId);
-    const normalized = explicitApp?.startsWith(`${deviceId}/`)
-      ? explicitApp.slice(deviceId.length + 1)
-      : explicitApp;
-    const matches = ({ appId, pid }: Pick<ConnectedApp, "appId" | "pid">) =>
-      normalized === undefined ||
-      (normalized !== "" && (appId === normalized || `${appId}:${pid}` === normalized));
+    const matches = matchesApp(deviceId, explicitApp);
     const matched = candidates.filter(matches);
     const [single] = matched;
     if (!single) {

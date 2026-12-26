@@ -37,6 +37,7 @@ import {
 import {
   AppInfoSchema,
   DeviceInfoSchema,
+  LogsProbeParamsSchema,
   ModuleDescriptorSchema,
   PingParamsSchema,
   PongParamsSchema,
@@ -95,6 +96,7 @@ import {
 export * from "./common.ts";
 export * from "./daemon.ts";
 export * from "./eval.ts";
+export * from "./logs.ts";
 export * from "./methods.ts";
 export * from "./rpc.ts";
 export * from "./session.ts";
@@ -132,6 +134,7 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   SdkInfoSchema,
   AppInfoSchema,
   DeviceInfoSchema,
+  LogsProbeParamsSchema,
   ModuleDescriptorSchema,
   SessionForegroundParamsSchema,
   SessionHelloParamsSchema,

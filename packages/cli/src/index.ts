@@ -5,6 +5,7 @@ import { commandArgs, ParseArgvError, parseArgv } from "./argv.ts";
 import { runScript } from "./code-mode/runner.ts";
 import { parseDaemon } from "./commands/daemon.ts";
 import { inputText } from "./commands/input.ts";
+import { streamLogs } from "./commands/log-stream.ts";
 import { parseRun } from "./commands/run.ts";
 import { connectExistingDaemon } from "./daemon-client.ts";
 import { commands } from "./definitions/runtime.ts";
@@ -75,9 +76,10 @@ export async function runCli(
       ...(daemonBinPath !== undefined && { daemonBinPath }),
     };
     if (args.path === "run") {
+      const { MOBILEUSE_LOG_BUFFER: logBuffer, MOBILEUSE_SYSTEM_LOG_BUFFER: systemLogBuffer } = env;
       const json = await runScript({
         ...(await parseRun(args)),
-        defaults: args.values,
+        defaults: { ...args.values, logBuffer, systemLogBuffer },
         connection,
         pretty,
       });
@@ -86,6 +88,8 @@ export async function runCli(
 
     const session = new CommandSession(connection);
     try {
+      if (args.path === "logs export" || (args.path === "logs" && args.booleans.has("follow")))
+        return await streamLogs(args, session, success);
       const result = await session.execute(args, startedAt);
       if (result.path === "tree") {
         if ("text" in result.data) return { exitCode: 0, stdout: result.data.text };

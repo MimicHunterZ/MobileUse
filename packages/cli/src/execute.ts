@@ -13,13 +13,11 @@ import {
   parseReleaseLock,
   releaseLock,
 } from "./commands/locks.ts";
+import { type LogQuery, logs, parseLogs } from "./commands/logs.ts";
 import { parseTree, tree } from "./commands/tree.ts";
 import { connectOrStartDaemon, type DaemonClient } from "./daemon-client.ts";
+import type { RemotePath } from "./definitions/runtime.ts";
 
-export type RemotePath = Exclude<
-  CommandArgs["path"],
-  "daemon status" | "daemon stop" | "skill install" | "run"
->;
 export type ConnectionOptions = NonNullable<Parameters<typeof connectOrStartDaemon>[0]>;
 
 export function toProtocolError(err: unknown): RpcProtocolError {
@@ -67,6 +65,10 @@ export class CommandSession {
     this.client?.close();
   }
 
+  async readLogs(query: LogQuery) {
+    return logs(await this.connect(), query);
+  }
+
   async execute(
     args: CommandArgs<RemotePath>,
     startedAt: number,
@@ -94,6 +96,8 @@ export class CommandSession {
         return { path, data: await tree(await this.connect(), parseTree(args), timeoutMs) };
       case "locate":
         return { path, data: await locate(await this.connect(), parseLocate(args), timeoutMs) };
+      case "logs":
+        return { path, data: await this.readLogs(parseLogs(args)) };
       case "find": {
         const params = parseFind(args);
         return { path, data: await find(await this.connect(), params, timeoutMs) };

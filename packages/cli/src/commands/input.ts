@@ -88,11 +88,16 @@ export function inputText(input: InputParams, result: InputResult): string {
   const start = input.action === "key" ? input.key : target(input.target);
   const end = "direction" in input ? input.direction : "end" in input ? target(input.end) : "";
   const receipt = `${[input.action, start, end, result.delivery].filter(Boolean).join(" ")}\n`;
-  const { ui } = result;
-  if (!ui) return receipt;
+  const text = receipt + observationText(result.ui);
+  if (!result.logs) return text;
+  return `${text}${text.endsWith("\n") ? "" : "\n"}logs: ${JSON.stringify(result.logs)}\n`;
+}
+
+function observationText(ui: InputResult["ui"]): string {
+  if (!ui) return "";
   if (ui.kind === "unavailable")
-    return `${receipt}ui: unavailable ${ui.code} ${JSON.stringify(ui.message)}\n`;
-  if ("text" in ui) return receipt + ui.text;
+    return `ui: unavailable ${ui.code} ${JSON.stringify(ui.message)}\n`;
+  if ("text" in ui) return ui.text;
   throw new RpcProtocolError("PROTOCOL_MISMATCH", "Expected text input observation");
 }
 

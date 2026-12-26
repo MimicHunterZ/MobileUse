@@ -9,6 +9,7 @@ export default defineConfig({
     worker: "src/code-mode/worker.ts",
     "daemon-bin": "../mobileuse-daemon/dist/daemon-bin.mjs",
     "adb-watch": "../mobileuse-daemon/dist/adb-watch.mjs",
+    "log-watch": "../mobileuse-daemon/dist/log-watch.mjs",
   },
   format: ["esm"],
   deps: {

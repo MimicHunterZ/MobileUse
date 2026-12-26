@@ -9,10 +9,10 @@ import type {
   LocateParams,
   LockAcquireParams,
   LockReleaseParams,
+  LogsParams,
   TreeGetParams,
 } from "@mimichunterz/mobileuse-protocol";
-import type { commands } from "../definitions/runtime.ts";
-import type { RemotePath } from "../execute.ts";
+import type { commands, RemotePath } from "../definitions/runtime.ts";
 import type { Execution } from "./execution.ts";
 import { snapshot } from "./snapshot.ts";
 
@@ -48,6 +48,8 @@ function inputOperand(target: InputTarget) {
 export function createMobileUse(execution: Execution) {
   return {
     tree: (...args: Options<TreeOptions>) => snapshot(execution, args),
+    logs: (...args: Options<Omit<LogsParams, "continuation" | "until" | "export">>) =>
+      execution.call("logs", [], args),
     find: (...args: [criteria: WithTimeout<FindParams>]) => execution.call("find", [], args),
     locate: (ref: string, ...args: Options<Omit<LocateParams, "ref">>) =>
       execution.call("locate", [ref], args),

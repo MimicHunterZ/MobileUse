@@ -55,6 +55,7 @@ sequenceDiagram
     alt 解析或复核失败
         D-->>C: 未发送，清理本次准备
     else 允许发送
+        D->>D: 关联应用时记录日志游标
         D->>B: 提交一次输入
         par 设备回执
             B-->>D: 发送状态
@@ -66,7 +67,7 @@ sequenceDiagram
             A-->>D: 当前完整树或错误
             D->>D: 保存完整树并与差异基线比较
         end
-        D-->>C: 原目标、实际位置、发送状态与界面结果
+        D-->>C: 发送状态、实际位置、界面结果和可用的日志摘要
     end
 ```
 
@@ -121,6 +122,8 @@ iOS 模拟器点击使用随 `mobileuse-daemon` 分发的 macOS 辅助程序，�
 | 写入后在本地超时或断连 | `TIMEOUT` 或 `DISCONNECTED` | `delivery=unknown`、`release=unknown` |
 | 收到 `mobileuse-daemon` 的有效输入错误回执 | 保留远端错误码 | 原样保留回执及附加信息 |
 | 输入错误响应缺少回执、回执字段冲突或成功响应与请求不匹配 | `PROTOCOL_MISMATCH` | `delivery=unknown`、`release=unknown` |
+
+已提交的输入即使返回 `delivery=unknown`，守护进程仍会随可送达的错误回执保留取得的 [`logs.cursor`](device-logs.md#读取和回收)。日志采集失败不影响输入的发送与释放状态。
 
 若 CLI 取消请求或断开连接后无法接收失败回执，且释放状态仍为 `unknown`，`mobileuse-daemon` 会将时间、动作、错误码和未知状态写入 `$MOBILEUSE_HOME/input-errors.log`。
 
@@ -211,4 +214,4 @@ AOSP 从 Android 10（API 29）开始支持独立按下和抬起，运行时按�
 
 设备后端确认按下、抬起或按键发送后，系统仍可能将事件交给其他窗口、遮罩或父控件。操作后界面也可能包含异步更新。验收时分别核对位置、触摸接收者和业务回调，见[三端实验](../research/ui-input.md#可达区域与实际命中)。
 
-点击验证见[设备验收](../../e2e/README.md#点击验收)。当前[回执](../../.agents/skills/mobileuse/SKILL.md#判断输入结果)报告发送状态和可取得的界面变化。按手势关联接收事件的方案见[观测调研](../research/ui-input.md#观察能确认的内容)与 [#53](https://github.com/MimicHunterZ/MobileUse/issues/53)。
+点击验证见[设备验收](../../e2e/README.md#点击验收)。当前[回执](../../.agents/skills/mobileuse/SKILL.md#判断输入结果)报告发送状态、可取得的界面变化和[操作日志](device-logs.md)摘要。按手势关联接收事件的方案见[观测调研](../research/ui-input.md#观察能确认的内容)与 [#53](https://github.com/MimicHunterZ/MobileUse/issues/53)。

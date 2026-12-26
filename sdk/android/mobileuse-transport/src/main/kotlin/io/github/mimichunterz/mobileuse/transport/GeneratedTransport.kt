@@ -566,6 +566,23 @@ internal object GeneratedWireCodec {
         )
     }
 
+    internal fun encodeLogsProbeParams(value: LogsProbeParams): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["id"] = JsonString(value.id)
+        return JsonObject(map)
+    }
+
+    private val keysLogsProbeParams = setOf("id")
+    internal fun decodeLogsProbeParams(value: JsonValue): LogsProbeParams {
+        val obj = JsonCodec.asObject(value, "LogsProbeParams")
+        if (!keysLogsProbeParams.containsAll(obj.entries.keys)) {
+            throw ProtocolDecodeException("Unexpected field in LogsProbeParams")
+        }
+        return LogsProbeParams(
+            id = JsonCodec.asString(obj.require("id", "LogsProbeParams"), "LogsProbeParams.id")
+        )
+    }
+
     internal fun encodeModuleDescriptor(value: ModuleDescriptor): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["name"] = JsonString(value.name)

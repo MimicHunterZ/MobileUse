@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { formatRemainingDuration } from "./duration.ts";
 import { DEFAULT_LOCK_TTL_MS } from "./duration-units.ts";
+import type { DeviceLogs } from "./logs/device-logs.ts";
 
 export interface DeviceLockRecord {
   lockId: string;
@@ -12,7 +13,11 @@ export interface DeviceLockRecord {
   expiresAt: number;
 }
 
-type ActiveLock = DeviceLockRecord & { unlock: AbortController };
+type ActiveLock = DeviceLockRecord & {
+  unlock: AbortController;
+  timer?: NodeJS.Timeout;
+  logs?: DeviceLogs;
+};
 
 export interface DeviceLockView {
   lockId: string;
@@ -26,6 +31,7 @@ export class LockManager {
   private readonly locksByDevice = new Map<string, ActiveLock>();
   private readonly locksById = new Map<string, ActiveLock>();
   private readonly queues = new Map<string, Promise<void>>();
+  private readonly closing = new Set<Promise<void>>();
   private readonly nowFn: () => number;
 
   constructor(nowFn: () => number = () => Date.now()) {
@@ -34,7 +40,7 @@ export class LockManager {
 
   public acquire(
     deviceId: string,
-    options: { ttlMs?: number; note?: string } = {},
+    options: { ttlMs?: number; note?: string; logs?: DeviceLogs } = {},
   ): DeviceLockView {
     this.pruneExpired();
     const existing = this.locksByDevice.get(deviceId);
@@ -56,6 +62,7 @@ export class LockManager {
     const lockId = `lock_${randomBytes(6).toString("hex")}`;
     const record: ActiveLock = {
       unlock: new AbortController(),
+      ...(options.logs && { logs: options.logs }),
       lockId,
       deviceId,
       note: options.note ?? "",
@@ -65,6 +72,7 @@ export class LockManager {
     };
     this.locksByDevice.set(deviceId, record);
     this.locksById.set(lockId, record);
+    this.schedule(record);
     return this.toView(record, now);
   }
 
@@ -140,6 +148,13 @@ export class LockManager {
     return record;
   }
 
+  public deviceDisconnected(deviceId: string): void {
+    const record = this.locksByDevice.get(deviceId);
+    if (!record) return;
+    if (record.expiresAt <= this.nowFn()) this.deleteRecord(record);
+    else record.logs?.deviceDisconnected();
+  }
+
   public getLockForDevice(deviceId: string): DeviceLockView | null {
     this.pruneExpired();
     const record = this.locksByDevice.get(deviceId);
@@ -152,19 +167,35 @@ export class LockManager {
     return [...this.locksByDevice.values()].map((r) => this.toView(r, now));
   }
 
+  public logs({
+    lock,
+    device,
+    continuation,
+  }: {
+    lock?: string;
+    device?: string;
+    continuation?: boolean;
+  }): DeviceLogs {
+    const record = this.requireLock(lock, device);
+    if (!record.logs)
+      throw new RpcProtocolError("UNSUPPORTED", "Log collection unavailable on this device");
+    if (!continuation) this.renew(record);
+    return record.logs;
+  }
+
   public enqueueLocked<T>(
     { lock, device }: { lock?: string; device?: string },
     signal: AbortSignal,
-    task: (deviceId: string, unlocked: AbortSignal) => Promise<T>,
+    task: (deviceId: string, unlocked: AbortSignal, logs: DeviceLogs | undefined) => Promise<T>,
   ): Promise<T> {
     const record = this.requireLock(lock, device);
-    record.expiresAt = this.nowFn() + record.ttlMs;
+    this.renew(record);
     const { deviceId } = record;
     const previous = this.queues.get(deviceId) ?? Promise.resolve();
     const run = previous.then(() => {
       signal.throwIfAborted();
       this.requireLock(lock, deviceId);
-      return task(deviceId, record.unlock.signal);
+      return task(deviceId, record.unlock.signal, record.logs);
     });
     // `tail` only tracks queue position; the caller observes failures through `run`.
     const finish = () => {
@@ -173,6 +204,30 @@ export class LockManager {
     const tail = run.then(finish, finish);
     this.queues.set(deviceId, tail);
     return run;
+  }
+
+  private renew(record: ActiveLock) {
+    record.expiresAt = this.nowFn() + record.ttlMs;
+    this.schedule(record);
+  }
+
+  private schedule(record: ActiveLock) {
+    clearTimeout(record.timer);
+    const { expiresAt } = record;
+    record.timer = setTimeout(
+      () => {
+        if (this.locksByDevice.get(record.deviceId) !== record || expiresAt !== record.expiresAt)
+          return;
+        if (expiresAt <= this.nowFn()) this.deleteRecord(record);
+        else this.schedule(record);
+      },
+      Math.min(expiresAt - this.nowFn(), MAX_RPC_TIMEOUT_MS),
+    ).unref();
+  }
+
+  public async close() {
+    for (const record of this.locksByDevice.values()) this.unlock(record);
+    await Promise.all(this.closing);
   }
 
   private pruneExpired(): void {
@@ -184,9 +239,14 @@ export class LockManager {
     }
   }
 
-  private deleteRecord(record: DeviceLockRecord): void {
+  private deleteRecord(record: ActiveLock): void {
+    clearTimeout(record.timer);
     this.locksByDevice.delete(record.deviceId);
     this.locksById.delete(record.lockId);
+    if (record.logs) {
+      const closed = record.logs.close().finally(() => this.closing.delete(closed));
+      this.closing.add(closed);
+    }
   }
 
   private toView(record: DeviceLockRecord, now: number): DeviceLockView {

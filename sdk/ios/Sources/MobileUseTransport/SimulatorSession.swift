@@ -5,10 +5,12 @@ import MobileUseCore
 import MobileUseProtocol
 #endif
 import Network
+import os
 
 internal final class SimulatorSession: @unchecked Sendable {
     private static let defaultTimeoutMs = 10_000
     private static let validIds = 1...Int(Int32.max)
+    private static let probeLog = OSLog(subsystem: ProtocolConstants.logsProbeSubsystem, category: ProtocolConstants.logsProbeTag)
 
     private struct UncheckedObject: @unchecked Sendable {
         let value: AnyObject
@@ -323,6 +325,11 @@ internal final class SimulatorSession: @unchecked Sendable {
         case .event(let event) where event.method == ProtocolMethods.ping:
             let ping = try GeneratedWireCodec.decodePingParams(.object(event.params ?? [:]))
             try send(.event(GeneratedWireCodec.asEvent(PongParams(ts: ping.ts))))
+        case .event(let event) where event.method == ProtocolMethods.logsProbe:
+            let id = try GeneratedWireCodec.decodeLogsProbeParams(.object(event.params ?? [:])).id
+            let match = id.range(of: ProtocolConstants.logsProbeIdPattern, options: .regularExpression)
+            guard match == id.startIndex..<id.endIndex else { throw InvalidMessage() }
+            os_log("%{public}@", log: Self.probeLog, type: .default, id)
         case .request(let request):
             try startRequest(request)
         case .cancel(let cancel):

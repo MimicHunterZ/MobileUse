@@ -35,7 +35,7 @@ type Values<S extends Spec> = {
   [O in Extract<
     S["options"][number] | S["usages"][number]["options"][number],
     { kind: "value" }
-  > as O["name"]]: O extends { default: string }
+  > as O["name"]]: O extends { default: string } | { required: true }
     ? ParsedValue<O["value"]>
     : ParsedValue<O["value"]> | undefined;
 };
@@ -89,9 +89,12 @@ for (const option of queryOptions) register(option);
 for (const shape of shapes.values()) for (const option of shape.options) register(option);
 
 function commandPath(positionals: readonly string[]) {
+  let best: Path | undefined;
   for (const [path, shape] of shapes) {
-    if (shape.words.every((word, index) => positionals[index] === word)) return path;
+    if (!shape.words.every((word, index) => positionals[index] === word)) continue;
+    if (!best || path.length > best.length) best = path;
   }
+  if (best) return best;
   if (positionals.length === 1 && (positionals[0] === "daemon" || positionals[0] === "skill"))
     return positionals[0];
   return undefined;
@@ -219,11 +222,18 @@ export function commandArgs(
   const values: Partial<Record<ValueFlagName, unknown>> = {};
   for (const option of options) {
     if (option.kind !== "value") continue;
-    const inherited = "env" in option ? env[option.env] : undefined;
+    const inherited =
+      "env" in option && (!("inheritEnv" in option) || option.inheritEnv(flags))
+        ? env[option.env]
+        : undefined;
     const raw =
       flags.values[option.name] ??
       (inherited || ("default" in option ? option.default : undefined));
-    if (raw === undefined) continue;
+    if (raw === undefined) {
+      if ("required" in option && option.required)
+        throw new RpcProtocolError("INVALID_ARGS", `Missing required option --${option.name}`);
+      continue;
+    }
     const value = parseValue(option.value, raw);
     if (value === undefined)
       throw new RpcProtocolError(
@@ -232,8 +242,11 @@ export function commandArgs(
           ? `Invalid ${path} option --${option.name}`
           : `Expected --${option.name} ${option.value.syntax}`,
       );
-    if ("duration" in option.value && option.value.duration === "ttl")
-      parseDurationMs(raw, option.name);
+    if ("duration" in option.value && option.value.duration !== "timeout") {
+      const ms = parseDurationMs(raw, option.name);
+      if (option.value.duration === "interval" && !Number.isSafeInteger(ms))
+        throw new RpcProtocolError("INVALID_ARGS", `Invalid --${option.name} duration`);
+    }
     values[option.name] = value;
   }
   const timeoutMs = parseDurationMs(
@@ -257,6 +270,11 @@ export function snapshotTarget({
   };
 }
 
+export type ScriptDefaults = CommandArgs<"run">["values"] & {
+  logBuffer?: string | undefined;
+  systemLogBuffer?: string | undefined;
+};
+
 export type ScriptOptions = readonly (Record<string, unknown> | undefined)[];
 
 export function scriptOptions(path: Path, parameters: ScriptOptions) {
@@ -278,7 +296,7 @@ export function scriptArgs(
   path: Path,
   operands: readonly string[],
   options: Record<string, unknown>,
-  scope: CommandArgs<"run">["values"] | "local",
+  scope: ScriptDefaults | "local",
 ) {
   const defaults = scope === "local" ? undefined : scope;
   const values: ParsedFlags["values"] = defaults ? { timeout: defaults.timeout } : {};
@@ -304,6 +322,7 @@ export function scriptArgs(
     const option = shapes.get(path)?.options.find((item) => {
       if (path === "find" && item.name === "class") return name === "className";
       if (path === "find" && item.name === "id") return name === "testId";
+      if ("scriptName" in item) return name === item.scriptName;
       return item.name === name;
     });
     if (option?.kind === "value" && typeof value === "string") {
@@ -326,6 +345,8 @@ export function scriptArgs(
       MOBILEUSE_DEVICE: defaults?.device,
       MOBILEUSE_APP: defaults?.app,
       MOBILEUSE_LOCK: defaults?.lock,
+      MOBILEUSE_LOG_BUFFER: defaults?.logBuffer,
+      MOBILEUSE_SYSTEM_LOG_BUFFER: defaults?.systemLogBuffer,
     },
   );
 }
