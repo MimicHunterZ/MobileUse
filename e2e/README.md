@@ -59,8 +59,9 @@ pnpm e2e flutter --platform ios --suite logs --device "$UDID"
 - Android 用 `run-as` 启动独立的无 SDK 进程并写入日志，用设备 shell 写入系统记录。换锁后首次查询和首次导出都要能读到之前的输出。核对应用启动、包名、正则、大小写、项目范围和内部标记。清空后本锁不再返回旧日志。
 - Android 在 Code Mode 中先发起日志等待，再提交输入。用界面和回调核对回执游标，验证重新筛选、导出、清空、换锁及小容量下的淘汰。用独立 logcat 核对探测标记是否复用。清空后从当前游标执行 `logs --scope all --follow`，确认订阅已 `active` 后再取应用标记并发送输入，验证多轮回调、取消后正常输入和按游标继续跟随时的锁到期行为。
 - Android Demo 的 Debug 入口 `SecondaryTapActivity` 在 `:logs` 子进程中调用 `MobileUseSdk.init(application)`。同一包名下同时保留主进程和子进程，用独立 logcat 复核未选子进程的输入回调能在设备查询中按进程名找到，且不带 SDK 会话。选定两个 PID 后，检查应用选择歧义、候选游标和合并查询。
+- iOS 用未链接 SDK 的 Console 示例验证冷启动。按 PID、TID、库名、类型、子系统和类别筛选，并逐条核对标准流与 JSONL 导出。在准备控制台时从另一个进程先启动同一应用，核对 `DEVICE_BUSY` 和原 PID。用 UIKit 示例验证启动中锁到期的 PID 回执、并发清空前后的游标、长中文行、单路关闭、订阅恢复及解锁后继续写入。中断一路订阅后核对两个旧进程均已退出。解锁时检查转发管道关闭，应用退出后原生进程随之退出。
 - iOS 安装 Demo 和 Mixed 两个可执行文件都名为 Host 的示例。根据回调文件核对统一日志，按 PID、路径和会话区分两个应用及重启前后的记录。确认 Mixed 的回调仍可读后，让 Demo 连续写入超过共享应用容量的日志，核对 Mixed 的旧回调被淘汰及原游标返回的缺口。
-- Flutter 通过宿主原生求值输出随机消息。Android 同时安装原生示例，先验证未选中的应用回调只出现在合并查询中，再绑定该应用，核对合并查询与原游标的范围。
+- Flutter 通过宿主原生求值输出随机消息。iOS 显式启动宿主，另用 Dart 直接写 stdout 和 stderr。Android 同时安装原生示例，先验证未选中的应用回调只出现在合并查询中，再绑定该应用，核对合并查询与原游标的范围。
 
 ### Android 崩溃记录
 
@@ -134,7 +135,7 @@ MOBILEUSE_FLUTTER_UI_PACKAGES=1 pnpm e2e flutter --platform ios --device "$UDID"
 pnpm e2e ios --suite package --device "$IOS16_UDID" --second-device "$IOS26_UDID"
 ```
 
-发布前应在 Apple Silicon Mac 上构建并打包。Linux 构建不生成 `mobileuse-indigo`。[安装验收](ios/package.e2e.ts)将四个 npm 包安装到独立临时目录，检查可执行权限和最低部署版本，用安装后的 `mobileuse` 和辅助程序运行上述测试。验证工作区构建时改用 `--suite multi`。
+发布前应在 Apple Silicon Mac 上构建并打包。Linux 构建不生成模拟器辅助程序。[安装验收](ios/package.e2e.ts)将四个 npm 包安装到独立临时目录，检查可执行权限和最低部署版本，用安装后的 `mobileuse` 和辅助程序运行上述测试。验证工作区构建时改用 `--suite multi`。
 
 [遮挡示例](../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。窗口切换场景用 Activity 按下记录和 Dialog、PopupWindow 的触摸记录确认点击由当时的上层窗口接收。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[快照定位验证](../docs/research/ui-input.md#android-快照定位与选点验证)。
 

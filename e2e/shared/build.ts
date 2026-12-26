@@ -41,6 +41,7 @@ export function buildCli(root: string) {
   ];
   if (process.platform === "darwin")
     outputs.push(
+      "mobileuse-daemon/dist/mobileuse-console",
       "mobileuse-daemon/dist/mobileuse-indigo",
       "mobileuse-daemon/dist/mobileuse-orientation",
     );

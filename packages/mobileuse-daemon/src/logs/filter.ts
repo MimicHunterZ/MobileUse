@@ -1,4 +1,9 @@
-import { type LogEntry, LogLevels, type LogsParams } from "@mimichunterz/mobileuse-protocol";
+import {
+  type LogEntry,
+  LogLevels,
+  type LogsParams,
+  type Platform,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
 type Match = (entry: LogEntry) => boolean;
@@ -8,14 +13,14 @@ interface Term {
 }
 
 function invalid(message: string): never {
-  throw new RpcProtocolError("INVALID_ARGS", `Invalid Logcat filter: ${message}`);
+  throw new RpcProtocolError("INVALID_ARGS", `Invalid log filter: ${message}`);
 }
 
 function application(entry: LogEntry) {
   return (entry.source === "app" && entry.appId) || entry.process || "";
 }
 
-function line(entry: LogEntry) {
+function logcatLine(entry: LogEntry) {
   const date = new Date(Number(entry.deviceTime) * 1000);
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
   const time = local.toISOString().slice(0, 23).replace("T", " ");
@@ -23,13 +28,31 @@ function line(entry: LogEntry) {
   return `${time} ${entry.pid}-${entry.tid} ${entry.tag} ${application(entry)} ${priority}: ${entry.message}`;
 }
 
-const fields = new Map<string, (entry: LogEntry) => string>([
-  ["line", line],
+type Field = (entry: LogEntry) => string;
+const logcatFields = new Map<string, Field>([
+  ["line", logcatLine],
   ["tag", (entry) => entry.tag ?? ""],
   ["package", application],
   ["process", (entry) => entry.process ?? ""],
   ["message", (entry) => entry.message],
 ]);
+
+function textCondition(
+  field: Field,
+  op: string,
+  value: string,
+  matchCase: boolean | undefined,
+): Match {
+  if (op === "~") {
+    const pattern = new RegExp(value, matchCase ? "u" : "iu");
+    return (entry) => pattern.test(field(entry));
+  }
+  const expected = matchCase ? value : value.toLowerCase();
+  return (entry) => {
+    const actual = matchCase ? field(entry) : field(entry).toLowerCase();
+    return op === "=" ? actual === expected : actual.includes(expected);
+  };
+}
 
 const firebase =
   /^(AppInstallOperation|AppInvite(Activity|Agent|Analytics|Logger)|BackgroundTask|ClassMapper|Connection|DataOperation|EventRaiser|FA|Firebase(AppIndex|Database|InstanceId|Messaging|RemoteConfig)|NetworkRequest|Persistence|PersistentConnection|RepoOperation|RunLoop|StorageTask|SyncTree|Transaction|WebSocket)$/;
@@ -43,20 +66,10 @@ function projectFilter(params: LogsParams): Match {
       ids.some((id) => entry.message.includes(id)));
 }
 
-function condition(key: string, op: string, value: string, params: LogsParams): Match {
+function logcatCondition(key: string, op: string, value: string, params: LogsParams): Match {
   if (key === "name") return () => true;
-  const field = fields.get(key);
-  if (field) {
-    if (op === "~") {
-      const pattern = new RegExp(value, params.matchCase ? "u" : "iu");
-      return (entry) => pattern.test(field(entry));
-    }
-    const expected = params.matchCase ? value : value.toLowerCase();
-    return (entry) => {
-      const actual = params.matchCase ? field(entry) : field(entry).toLowerCase();
-      return op === "=" ? actual === expected : actual.includes(expected);
-    };
-  }
+  const field = logcatFields.get(key);
+  if (field) return textCondition(field, op, value, params.matchCase);
   if (key === "age" && !op) {
     const parts = /^(\d+)([smhd])$/.exec(value);
     const unit = parts?.[2];
@@ -86,7 +99,43 @@ function condition(key: string, op: string, value: string, params: LogsParams): 
   invalid(`unexpected ${key}${op}:${value}`);
 }
 
-function parse(query: string, params: LogsParams) {
+const xcodeFields = new Map<string, Field>([
+  ["message", (entry) => entry.message],
+  ["process", (entry) => entry.process ?? ""],
+  ["library", (entry) => entry.library ?? ""],
+  ["subsystem", (entry) => entry.subsystem ?? ""],
+  ["category", (entry) => entry.category ?? ""],
+]);
+
+function consoleType(entry: LogEntry) {
+  if (entry.stdio) return "stdio";
+  const native = entry.nativeLevel.toLowerCase();
+  return native === "default" || native === "release" ? "notice" : native;
+}
+
+function xcodeCondition(key: string, op: string, value: string, params: LogsParams): Match {
+  const field = xcodeFields.get(key);
+  if (field) return textCondition(field, op, value, params.matchCase);
+  if (op === "~") invalid(`${key} does not accept a regular expression`);
+  if (key === "pid" || key === "tid") {
+    if (!/^(?:\d+|0x[\da-f]+)$/i.test(value) || !Number.isSafeInteger(Number(value)))
+      invalid(`${key} expects a decimal or hexadecimal identifier`);
+    const id = Number(value);
+    return (entry) => entry[key] === id;
+  }
+  const type = value.toLowerCase();
+  if (!["debug", "info", "notice", "error", "fault", "stdio"].includes(type))
+    invalid(`unknown Xcode console type ${value}`);
+  return (entry) => consoleType(entry) === type;
+}
+
+const logcatPrefix = /^(-?)(tag|package|process|message|line|name|age|level|is)([~=]?):/;
+const xcodePrefix = /^(-?)(pid|tid|process|library|subsystem|category|message|type)([~=]?):/i;
+
+function parse(query: string, params: LogsParams, platform: Platform) {
+  const ios = platform === "ios";
+  const prefixPattern = ios ? xcodePrefix : logcatPrefix;
+  const condition = ios ? xcodeCondition : logcatCondition;
   const tokens = query.match(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[()&|]|[^\s()&|"']+|["']/g) ?? [];
   let index = 0;
 
@@ -98,10 +147,11 @@ function parse(query: string, params: LogsParams) {
       return term;
     }
     if (!token || /^[)&|]$/.test(token)) invalid("expected a search term");
-    const prefix = /^(-?)(tag|package|process|message|line|name|age|level|is)([~=]?):/.exec(token);
-    const key = prefix?.[2] ?? "line";
+    const prefix = prefixPattern.exec(token);
+    const key = prefix?.[2]?.toLowerCase() ?? (ios ? "message" : "line");
     const op = prefix?.[3] ?? "";
-    const raw = token.slice(prefix?.[0].length ?? 0) || tokens[index++];
+    const exclude = prefix ? Boolean(prefix[1]) : ios && token.startsWith("-");
+    const raw = token.slice(prefix?.[0].length ?? (exclude ? 1 : 0)) || tokens[index++];
     if (!raw || /^[()&|"']$/.test(raw)) invalid("missing or unterminated value");
     const value = /^['"]/.test(raw) ? raw.slice(1, -1).replace(/\\(["'])/g, "$1") : raw;
     if (prefix?.[0] === "package:" && value === "mine") return { matches: projectFilter(params) };
@@ -109,7 +159,7 @@ function parse(query: string, params: LogsParams) {
     const matches: Match = isFirebase
       ? ({ tag }) => firebase.test(tag ?? "")
       : condition(key, op, value, params);
-    if (prefix?.[1]) return { matches: (entry) => !matches(entry) };
+    if (exclude) return { matches: (entry) => !matches(entry) };
     if (!prefix) return { matches };
     if (isFirebase) return { key: "tag", matches };
     if (key === "is" && value !== "crash" && value !== "stacktrace")
@@ -152,13 +202,14 @@ function parse(query: string, params: LogsParams) {
   return matches;
 }
 
-export function logcatFilter(params: LogsParams): Match | undefined {
+export function logFilter(params: LogsParams, platform: Platform): Match | undefined {
+  if (platform === "ios" && params.projectApps) invalid("--project-apps requires Android");
   if (params.filter === undefined) {
     if (params.projectApps || params.matchCase) invalid("options require --filter");
     return;
   }
   try {
-    return parse(params.filter, params);
+    return parse(params.filter, params, platform);
   } catch (error) {
     if (error instanceof SyntaxError || error instanceof RangeError) invalid(error.message);
     throw error;

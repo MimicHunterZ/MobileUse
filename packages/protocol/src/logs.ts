@@ -58,7 +58,9 @@ export function matchesLogs(params: LogsParams, value: unknown): value is LogsRe
   if (end.sequence < (after?.sequence ?? 0) || end.sequence > limit.sequence) return false;
   const more = end.sequence < limit.sequence;
   if (hasMore !== more || (more && !entries.length)) return false;
-  if ((params.mark || params.clear) && entries.length) return false;
+  if ((params.mark || params.clear || params.launch) && entries.length) return false;
+  if (params.launch !== value.launched?.appId) return false;
+  if (params.launch && (end.sessionId || value.state !== "active")) return false;
   if (value.filteredThrough) {
     const through = Math.max(value.filteredThrough.app, value.filteredThrough.system);
     if (
@@ -70,7 +72,7 @@ export function matchesLogs(params: LogsParams, value: unknown): value is LogsRe
       return false;
   }
 
-  const scope = params.clear ? "all" : (params.scope ?? DEFAULT_LOG_SCOPE);
+  const scope = params.clear || params.launch ? "all" : (params.scope ?? DEFAULT_LOG_SCOPE);
   if (scope !== "all" && sources.length !== 1) return false;
   const apps = new Map<string, Extract<LogSource, { sessionId: string }>>();
   let system = false;
@@ -89,6 +91,7 @@ export function matchesLogs(params: LogsParams, value: unknown): value is LogsRe
     if (scope !== "all" && value.state !== source.state) return false;
   }
   if (scope !== "app" && !system) return false;
+  if (params.launch && !unbound) return false;
   if (scope === "app" && (!end.sessionId || !apps.has(end.sessionId))) return false;
   let previous = after?.sequence ?? 0;
   for (const entry of entries) {

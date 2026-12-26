@@ -77,6 +77,30 @@ function page(end: number, until: number, entries: LogEntry[]): LogsResult {
   };
 }
 
+it("uses the explicit launch target and reports its PID in CLI and Code Mode", async () => {
+  const launched = { appId: "org.example.launch", pid: 75 };
+  const { paths } = await listenLogs((params) => {
+    expect(params).toEqual({ lock: "held", launch: launched.appId });
+    return {
+      ...page(0, 0, []),
+      launched,
+      sources: [
+        { source: "system", state: "active", lastSequence: 0 },
+        { source: "app", state: "active", lastSequence: 0 },
+      ],
+      endCursor: unboundCursor(0),
+      until: unboundCursor(0),
+    };
+  });
+  for (const args of [
+    ["logs", "--launch", launched.appId],
+    ["run", "return await mobileuse.logs({launch:'org.example.launch'})"],
+  ]) {
+    const result = await runCli(args, { paths, env });
+    expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, data: { launched } });
+  }
+});
+
 it("gives device history the requested timeout in addition to the RPC receipt margin", () => {
   for (const options of [
     ["--scope", "all"],
@@ -103,6 +127,12 @@ it("rejects incompatible log selectors and invalid limits before opening a conne
     ["logs", "--level", "WARNING"],
     ["logs", "--text="],
     ["logs", "--filter="],
+    ["logs", "--launch", app.appId, "--mark"],
+    ["logs", "--launch", app.appId, "--clear"],
+    ["logs", "--launch", app.appId, "--scope", "all"],
+    ["logs", "--launch", app.appId, "--app", "other"],
+    ["logs", "--launch", app.appId, "--follow"],
+    ["logs", "export", "--launch", app.appId, "--output", "logs"],
     ["logs", "--match-case"],
     ["logs", "--project-apps", "demo"],
     ["logs", "--filter", "level:ERROR", "--mark"],

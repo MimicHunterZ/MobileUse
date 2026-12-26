@@ -7,6 +7,7 @@ import {
   type LogsParams,
   type LogsResult,
   MAX_FRAME_BYTES,
+  type Platform,
 } from "@mimichunterz/mobileuse-protocol";
 import {
   MAX_RPC_TIMEOUT_MS,
@@ -14,14 +15,27 @@ import {
   type RpcReplyOptions,
 } from "@mimichunterz/mobileuse-rpc";
 import { parseDurationMs } from "../duration.ts";
-import { logcatFilter } from "./logcat-filter.ts";
+import { logFilter } from "./filter.ts";
 import type { LogRange, LogWindow } from "./window.ts";
 
-export function validateLogQuery(params: LogsParams) {
-  const { after, app, clear, continuation, level, mark, scope, since, tag, text, until, wait } =
-    params;
+export function validateLogQuery(params: LogsParams, platform: Platform) {
+  const {
+    after,
+    app,
+    clear,
+    continuation,
+    launch,
+    level,
+    mark,
+    scope,
+    since,
+    tag,
+    text,
+    until,
+    wait,
+  } = params;
   if (
-    (clear || mark) &&
+    (clear || mark || launch) &&
     (after ||
       since ||
       tag ||
@@ -33,13 +47,16 @@ export function validateLogQuery(params: LogsParams) {
       continuation ||
       params.exportAt !== undefined ||
       until ||
+      (launch && (app || clear || mark)) ||
       (clear && (app || mark)))
   ) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
-      "Log mark and clear cannot be combined with filters or each other",
+      "Log launch, mark and clear cannot be combined with filters or each other",
     );
   }
+  if (launch && platform !== "ios")
+    throw new RpcProtocolError("UNSUPPORTED", "Launching with a console requires an iOS simulator");
   if (app && scope && scope !== "app")
     throw new RpcProtocolError("INVALID_ARGS", "An app selector requires app scope");
   if (
@@ -57,13 +74,13 @@ export function validateLogQuery(params: LogsParams) {
   if (!Number.isSafeInteger(sinceMs) || waitMs > MAX_RPC_TIMEOUT_MS) {
     throw new RpcProtocolError("INVALID_ARGS", "Log duration is out of range");
   }
-  const logcat = logcatFilter(params);
+  const filter = logFilter(params, platform);
   const threshold = level ? LogLevels.indexOf(level) : 0;
   const matches = (entry: LogEntry) =>
     LogLevels.indexOf(entry.level) >= threshold &&
     (!tag || entry.tag === tag || entry.category === tag) &&
     (!text || entry.message.includes(text)) &&
-    (!logcat || logcat(entry));
+    (!filter || filter(entry));
   return { waitMs, since: since ? (params.exportAt ?? Date.now()) - sinceMs : 0, matches };
 }
 

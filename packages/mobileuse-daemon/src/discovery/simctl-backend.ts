@@ -115,7 +115,7 @@ export class SimctlBackend {
   }
 
   public openLogs(device: IosDevice, sink: LogSink): LogStream {
-    return openIosLogs(device, this.getAppContainer.bind(this), sink);
+    return openIosLogs(device, this, sink);
   }
 
   public async getAppContainer(

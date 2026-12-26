@@ -38,6 +38,7 @@ export const LogsParamsSchema = Type.Object(
     projectApps: Type.Optional(nonempty),
     wait: Type.Optional(nonempty),
     mark: Type.Optional(Type.Boolean()),
+    launch: Type.Optional(nonempty),
     clear: Type.Optional(Type.Boolean()),
     continuation: Type.Optional(Type.Boolean()),
     exportAt: Type.Optional(count),
@@ -74,6 +75,8 @@ const record = {
   nativeLevel: nonempty,
   message: Type.String(),
   tag: Type.Optional(Type.String()),
+  library: Type.Optional(nonempty),
+  stdio: Type.Optional(Type.Union([Type.Literal("stdout"), Type.Literal("stderr")])),
   subsystem: Type.Optional(Type.String()),
   category: Type.Optional(Type.String()),
   process: Type.Optional(Type.String()),
@@ -119,6 +122,12 @@ export type LogGap = Static<typeof LogGapSchema>;
 export const LogsResultSchema = Type.Object(
   {
     deviceId: nonempty,
+    launched: Type.Optional(
+      Type.Object(
+        { appId: nonempty, pid: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }) },
+        strict,
+      ),
+    ),
     state,
     entries: Type.Array(LogEntrySchema),
     endCursor: nonempty,

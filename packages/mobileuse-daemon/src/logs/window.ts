@@ -46,7 +46,6 @@ export class LogWindow {
   unclassified = 0;
   private readonly windowId = randomBytes(12).toString("hex");
   private generation = 0;
-  private readable = false;
   private coverageReason: string | undefined;
   private sequence = 0;
   private readonly channels = new Map<ChannelId, Channel>();
@@ -59,6 +58,7 @@ export class LogWindow {
   constructor(deviceId: string, budget: LogBudget) {
     this.deviceId = deviceId;
     this.channels.set(undefined, new Channel({ source: "system", state: "idle", lastSequence: 0 }));
+    this.channels.set(unboundApp, new Channel({ source: "app", state: "idle", lastSequence: 0 }));
     this.buffer = new LogBuffer(budget, (session, at, received, read) => {
       const gap: Eviction = { source: session ? "app" : "system", at, received };
       this.evicted.set(gap.source, gap);
@@ -66,22 +66,20 @@ export class LogWindow {
     });
   }
 
-  includeDeviceApps() {
-    this.channels.set(unboundApp, new Channel({ source: "app", state: "idle", lastSequence: 0 }));
-  }
-
   get tail() {
     return this.sequence;
   }
   get streamState(): LogState {
-    return this.readable ? "active" : this.state(undefined);
+    return this.channel(unboundApp).source.state;
   }
 
-  confirm(sessionId: string) {
-    this.update(sessionId, "active");
-    if (this.readable || this.channels.has(unboundApp)) return;
-    this.readable = true;
-    this.gap(undefined, "unconfirmed");
+  confirmDeviceStream(start: number) {
+    const { source } = this.channel(unboundApp);
+    if (source.state !== "starting") return;
+    source.state = "active";
+    const system = this.channel(undefined).source;
+    if (system.lastSequence > start) system.state = "active";
+    this.notify();
   }
 
   private channel(sessionId: ChannelId): Channel {
@@ -113,15 +111,14 @@ export class LogWindow {
 
   update(sessionId: Session, state: LogState, reason?: string) {
     const channel = this.channel(sessionId);
-    if (!sessionId && state !== "active") this.readable = false;
     const previous = channel.source.state;
     const source = { ...channel.source, state };
     if (reason) source.reason = reason;
     else delete source.reason;
     channel.source = source;
     if (!sessionId) {
-      const apps = this.channels.get(unboundApp);
-      if (apps) apps.source = { ...source, source: "app", lastSequence: apps.source.lastSequence };
+      const apps = this.channel(unboundApp);
+      apps.source = { ...source, source: "app", lastSequence: apps.source.lastSequence };
     }
     if (state === "disconnected") this.gap(sessionId, "disconnected", reason);
     else if (state === "unavailable" || (sessionId && state === "active" && previous !== "active"))
@@ -154,12 +151,16 @@ export class LogWindow {
   append(sessionId: ChannelId, log: PlatformLog) {
     const channel = this.channel(sessionId);
     const { source } = channel;
-    if (source.source === "system" && this.readable && source.state === "starting") {
+    if (
+      source.source === "system" &&
+      source.state === "starting" &&
+      this.streamState === "active"
+    ) {
       source.state = "active";
     }
-    const replaying =
-      this.channels.has(unboundApp) && !("sessionId" in source) && source.state === "starting";
-    if (source.state !== "active" && !replaying) return;
+    const replaying = !("sessionId" in source) && source.state === "starting";
+    const consoleOnly = sessionId === unboundApp && log.stdio && source.state === "unavailable";
+    if (source.state !== "active" && !replaying && !consoleOnly) return;
     const received = Date.now();
     const metadata = {
       ...log,

@@ -43,9 +43,10 @@ export function logBufferOptions(protocol: LogProtocol) {
 export function logCommands(protocol: LogProtocol) {
   const logAppOption = {
     ...appOption,
-    inheritEnv: ({ values: { after, scope }, booleans }) =>
+    inheritEnv: ({ values: { after, launch, scope }, booleans }) =>
       !booleans.has("clear") &&
       after === undefined &&
+      launch === undefined &&
       (scope ?? protocol.DEFAULT_LOG_SCOPE) === "app",
   } as const satisfies Option;
   const duration = { ...timeoutOption.value, duration: "interval" } as const;
@@ -66,10 +67,7 @@ export function logCommands(protocol: LogProtocol) {
     {
       name: "scope",
       kind: "value",
-      value: choice(
-        protocol.LogScopes,
-        "目标会话、系统或全部记录。Android 的 all 包含未接入 SDK 的应用和设备历史",
-      ),
+      value: choice(protocol.LogScopes, "目标会话、系统或全部记录。all 包含未绑定会话的应用输出"),
       runtimeDefault: protocol.DEFAULT_LOG_SCOPE,
       description: "选择来源",
     },
@@ -94,8 +92,11 @@ export function logCommands(protocol: LogProtocol) {
     {
       name: "filter",
       kind: "value",
-      value: { syntax: "<query>", description: "Android Studio Logcat 表达式，默认忽略大小写" },
-      description: "在所选范围内按 Logcat 语法过滤 Android 日志",
+      value: {
+        syntax: "<query>",
+        description: "Android Studio Logcat 或 Xcode 控制台表达式，默认忽略大小写",
+      },
+      description: "按当前设备的控制台条件筛选记录",
     },
     {
       name: "match-case",
@@ -108,7 +109,7 @@ export function logCommands(protocol: LogProtocol) {
       scriptName: "projectApps",
       kind: "value",
       value: { syntax: "<ids>", description: "逗号分隔的项目应用 ID" },
-      description: "为 --filter 的 package:mine 提供项目应用列表",
+      description: "为 Android 的 package:mine 提供项目应用列表",
     },
   ] as const satisfies readonly Option[];
   const usages = [{ args: [], options: [] }] as const;
@@ -121,6 +122,12 @@ export function logCommands(protocol: LogProtocol) {
       options: [
         ...filters,
         { name: "mark", kind: "flag", description: "确认目标应用日志通道，返回当前位置" },
+        {
+          name: "launch",
+          kind: "value",
+          value: { syntax: "<bundle-id>", description: "已安装且尚未启动的 iOS 模拟器应用" },
+          description: "开启设备日志后启动应用，同时读取标准输出和标准错误",
+        },
         {
           name: "wait",
           kind: "value",
@@ -139,7 +146,7 @@ export function logCommands(protocol: LogProtocol) {
       conditions,
       constraints: [
         scope,
-        "--mark 和 --clear 互斥，两者均不能与筛选、--wait 或 --follow 同用。--mark 可选应用，--clear 不接受 --app。",
+        "--mark、--clear、--launch 互斥，均不能与筛选、--wait 或 --follow 同用。只有 --mark 可同时指定 --app。",
         "--wait 额外延长单次请求时限，与 --timeout 的和需在单次 RPC 超时范围内。--follow 只在首次请求时续锁，后续等待与分页均不续锁。",
       ],
       output: {
@@ -148,6 +155,9 @@ export function logCommands(protocol: LogProtocol) {
         fields: {
           deviceId: "设备标识",
           state: "所选来源的采集状态，scope all 返回整条采集流的状态",
+          launched: "仅 --launch 成功时返回，endCursor 位于启动前",
+          "launched.appId": "已启动的应用标识",
+          "launched.pid": "该次启动的进程号",
           entries: "按接收顺序排列的匹配记录，无匹配时为空",
           endCursor: "本页已扫描到的位置，传给 --after 续读。--mark 返回此处的游标",
           until: "本次读取的结束位置，导出时固定此位置",
@@ -155,7 +165,10 @@ export function logCommands(protocol: LogProtocol) {
           sources: "各来源的状态和原因",
           gaps: "采集缺口、缓冲区淘汰提示和对应的恢复位置",
           unclassified: "无法确认应用归属的记录数",
-        } satisfies Record<keyof LogQueryResult, string>,
+        } satisfies Record<
+          keyof LogQueryResult | `launched.${keyof NonNullable<LogQueryResult["launched"]>}`,
+          string
+        >,
       },
     },
     "logs export": {

@@ -342,15 +342,21 @@ export class MobileUseDaemonServer {
     },
 
     [DaemonMethod.LOGS]: (params, timeoutMs, signal, reply, id) => {
-      const logs = this.locks.logs(params);
-      return logs.query(
-        params,
-        timeoutMs,
-        signal,
-        id,
-        (active) => this.appLink.resolveApp(logs.deviceId, params.app, active),
-        reply,
-      );
+      const query = (logs: DeviceLogs, request: AbortSignal) =>
+        logs.query(
+          params,
+          timeoutMs,
+          request,
+          id,
+          (active) => this.appLink.resolveApp(logs.deviceId, params.app, active),
+          reply,
+        );
+      if (!params.launch && !params.clear) return query(this.locks.logs(params), signal);
+      return this.locks.enqueueLocked(params, signal, (_device, unlocked, logs) => {
+        if (!logs)
+          throw new RpcProtocolError("UNSUPPORTED", "Log collection unavailable on this device");
+        return query(logs, AbortSignal.any([signal, unlocked]));
+      });
     },
 
     [DaemonMethod.TREE_GET]: (params, timeoutMs, signal, reply) =>

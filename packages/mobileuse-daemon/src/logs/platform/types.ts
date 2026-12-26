@@ -19,10 +19,24 @@ export interface LogTarget {
   pid: number;
 }
 
+export interface ConsoleSink {
+  readonly maxBytes: number;
+  emit(record: PlatformLog): void;
+  loss(reason: string, pid: number): void;
+}
+
+export interface ConsoleSession {
+  readonly pid: number;
+  readonly closed: Promise<void>;
+  clear(): void;
+  close(): void;
+}
+
 export interface LogStream {
   readonly canProbe: Promise<void>;
   readonly closed: Promise<void>;
   retryHistory?(): Promise<void>;
+  launch?(appId: string, sink: ConsoleSink, signal: AbortSignal): Promise<ConsoleSession>;
   track(target: LogTarget, signal: AbortSignal): Promise<void>;
   close(): void;
 }

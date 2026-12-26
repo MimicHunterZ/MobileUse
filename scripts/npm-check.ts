@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
-  accessSync,
-  constants,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -14,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { checkDist } from "./npm-dist.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const version = readFileSync(join(root, "VERSION"), "utf8").trim();
@@ -46,16 +45,7 @@ try {
     Object.keys(JSON.parse(readFileSync(join(cwd, "package-lock.json"), "utf8")).packages),
     ["", "node_modules/@mimichunterz/mobileuse"],
   );
-  for (const name of ["bin.mjs", "daemon-bin.mjs", "mobileuse-indigo", "mobileuse-orientation"])
-    accessSync(join(pkg, "dist", name), constants.X_OK);
-  for (const name of [
-    "adb-watch.mjs",
-    "log-watch.mjs",
-    "worker.mjs",
-    "mobileuse-drag.jar",
-    "index.d.mts",
-  ])
-    accessSync(join(pkg, "dist", name), constants.R_OK);
+  checkDist(join(pkg, "dist"));
   // Compile against the installed declaration with no workspace path aliases or ambient types.
   writeFileSync(
     join(cwd, "consumer.mts"),

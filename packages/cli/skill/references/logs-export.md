@@ -12,6 +12,12 @@ Android 首次导出会先读设备仍保留的历史。所有页面使用同一
 mobileuse logs export --scope all --filter 'age:5m & (is:crash | is:stacktrace)' --output crash.jsonl
 ```
 
+iOS 使用相同的 [Xcode 控制台条件](logs.md#ios-模拟器与-xcode-控制台)。先用 `logs --launch` 启动需要读取标准流的应用，再用返回的游标和 PID 导出。
+
+```sh
+mobileuse logs export --scope all --after "$CURSOR" --filter "pid:$PID type:stdio" --output console.jsonl
+```
+
 每行对应 [logs](logs.md) 的一条 `entries` 记录。多行消息在 JSON 字符串中转义。命令成功后核对 `data.written` 和 `data.gaps`。`complete=true` 表示已写完首次扫描结束位置之前的可读记录。若开始时已有 `evicted`，对应缓冲区中更早的记录可能已丢失。执行期间新到达的记录可从 `data.endCursor` 另行导出。若只有新增记录被淘汰，本次导出仍会完成。
 
 ## 失败处理

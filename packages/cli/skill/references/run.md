@@ -98,7 +98,7 @@ TS
 
 ## 应用与系统日志
 
-`mobileuse.logs()` 返回[日志查询](logs.md)的一页结果。选项使用 `mark`、`after`、`since`、`scope`、`level`、`tag`、`text`、`wait` 和 `clear`，筛选与互斥规则同 CLI。通过 `after` 续读时沿用游标的目标，传入 `app` 可切换应用。`after`、`scope: "system"`、`scope: "all"` 和 `clear: true` 都会忽略 `run --app` 和 `MOBILEUSE_APP` 的默认应用。持续跟随和导出文件使用 CLI。
+`mobileuse.logs()` 返回[日志查询](logs.md)的一页结果。选项与 CLI 相同，`--match-case` 和 `--project-apps` 分别写成 `matchCase` 和 `projectApps`。`mobileuse.logs({ launch: "org.example.demo" })` 会在 iOS 模拟器启动应用并返回 `launched.pid` 和启动前的 `endCursor`。通过 `after` 续读时沿用游标的目标，传入 `app` 可切换应用。`after`、`scope: "system"`、`scope: "all"`、`launch` 和 `clear: true` 都会忽略 `run --app` 和 `MOBILEUSE_APP` 的默认应用。持续跟随和导出文件使用 CLI。
 
 选定 Android Demo 的按键示例并确认输入框有焦点后，以下脚本先确认日志可读，再删除末字符、提交，并从提交前的位置等待业务回调。
 

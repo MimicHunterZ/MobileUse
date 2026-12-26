@@ -25,6 +25,43 @@ mobileuse logs --scope all --project-apps com.example.app,com.example.test --fil
 
 `--filter` 仅在所选范围内生效，和 `--tag`、`--text`、`--level` 取交集。原有 `--tag` 为区分大小写的全等匹配，`--text` 为区分大小写的正文子串。表达式无效或 `package:mine` 缺少项目列表时返回 `INVALID_ARGS`。
 
+## iOS 模拟器与 Xcode 控制台
+
+持锁后用 `--scope all` 或 `--scope system` 开启实时统一日志。要查看启动过程，先确认 `data.state` 为 `active`，再从 Xcode 启动应用。可直接查看未接入 SDK 的应用。订阅不会补读历史，同名可执行文件用 PID 区分。
+
+```sh
+mobileuse logs --scope all --filter 'type:error type:fault'
+mobileuse logs --scope all --filter 'subsystem:com.example category:Network -cancelled'
+mobileuse logs --scope all --filter 'process=:Host library:Checkout message:"request failed"'
+```
+
+| 条件                                                                 | 选择的记录                                                                                   |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `type:debug`、`type:info`、`type:notice`、`type:error`、`type:fault` | 精确匹配控制台类型。`notice` 包括原生 `Default` 和 `Release`，`--level` 仍按跨平台级别设下限 |
+| `type:stdio`                                                         | 标准流。用 `category:stdout` 或 `category:stderr` 区分，返回值的 `stdio` 字段保留来源        |
+| `process:`、`library:`                                               | 分别匹配进程名和实际写日志的库名。动态库的输出仍归入主进程                                   |
+| `pid:1234`、`tid:0x2a`                                               | 按十进制或十六进制精确匹配进程或线程标识                                                     |
+| `subsystem:`、`category:`、`message:`                                | 按子系统、类别或正文筛选。无字段词只查正文，`--tag` 精确匹配类别                             |
+
+用 `--filter` 表达 Xcode 的显示与隐藏条件。文本默认按子串匹配，`--match-case` 区分大小写。用 `=:` 全等匹配、`~:` 搜索 JavaScript 正则，前缀 `-` 排除命中项。`-cancelled` 与 `-message:cancelled` 都排除正文包含 `cancelled` 的记录。同字段的普通正向条件取并集，其他条件取交集。可用 `&`、`|` 和括号明确组合关系。
+
+### 读取 Swift 标准输出和标准错误
+
+应用尚未运行时，执行以下命令。将 `BUNDLE_ID` 设为已安装应用的标识。命令会实际启动应用，返回启动前的位置和新 PID。即使尚未连接 SDK，也能按设备范围查询。
+
+```sh
+START=$(mobileuse logs --launch "$BUNDLE_ID")
+PID=$(printf '%s' "$START" | jq -r '.data.launched.pid')
+CURSOR=$(printf '%s' "$START" | jq -r '.data.endCursor')
+mobileuse logs --scope all --after "$CURSOR" --filter "pid:$PID type:stdio"
+```
+
+`--launch` 通过两个独立终端读取 `print`、`debugPrint`、`FileHandle` 和写入标准流的框架输出。标准流按换行分条，末尾片段在流关闭时提交。只有统一日志携带的库、线程和设备时间才可直接还原。终端记录使用开发机接收时间。同一条 `NSLog` 可能同时出现在统一日志和 stderr，使用 `-type:stdio` 可只保留统一日志。
+
+应用已运行或准备期间被其他工具先行启动时，`DEVICE_BUSY` 会给出实际 PID。可以继续查统一日志。若改从 Xcode 启动，支持标准流转发的运行环境可在 Run Scheme 设置 [`IDELogRedirectionPolicy=stdioToOSLog`](https://developer.apple.com/documentation/xcode-release-notes/xcode-15-release-notes)。配置在下次启动时生效，已输出的普通标准流无法回查。用已知打印内容检查 `type:stdio` 是否有结果。
+
+解锁会停采并清空本锁记录，应用继续运行。若锁在启动过程中自然到期，已开始的命令仍会返回 PID，原游标随旧锁失效。新锁可重新订阅统一日志。已运行应用的终端沿用启动时的绑定，不能在新锁中重新挂接。
+
 ## 从一次操作回查
 
 先把 `MOBILEUSE_LOCK` 设为本次任务的设备锁，按需设置 `MOBILEUSE_APP`。仅申请锁、执行 `apps` 或发送未绑定应用的设备输入都不会启动采集。首次选定应用执行界面查询、定位、求值或输入会异步启动采集。需要观察第一次操作时，先执行 `--mark`。
@@ -47,9 +84,9 @@ mobileuse logs --since 30s --level warn --scope all
 
 默认查看一个已确认的 SDK 会话。`--after` 优先沿用游标绑定的目标，原进程退出后仍可查。要查看另一进程在同一位置之后的记录，显式传 `--app`。省略游标时可用 `MOBILEUSE_APP` 选择已保留的应用。遇到 `AMBIGUOUS`，从候选中选取 `<appId>:<pid>`。同一 PID 重连出多个会话时，按 `sessionId` 选择 `error.data.apps` 中的 `after`，再用 `--after` 查询对应会话。
 
-`--scope system` 查看系统记录，`--scope all` 按接收顺序合并应用和系统记录。两种范围和 `--clear` 都忽略 `MOBILEUSE_APP`。Android 的 `source: "app"` 记录没有 `sessionId` 时表示未绑定 SDK 会话，包括探测前的启动记录。守护进程根据 PID、UID 和包名信息补充 `process` 和 `appId`。无法还原包名时仍可按标签或正文查询。用 `line:1234-` 搜索包含 PID 的整行，再核对结果的 `pid`。
+`--scope system` 查看系统记录，`--scope all` 按接收顺序合并应用和系统记录。两种范围、`--launch` 和 `--clear` 都忽略 `MOBILEUSE_APP`。`source: "app"` 记录没有 `sessionId` 时表示未绑定 SDK 会话，包括探测前的启动记录。Android 根据 PID、UID 和包名信息补充 `process` 和 `appId`。无法还原包名时仍可按标签或正文查询。用 `line:1234-` 搜索包含 PID 的整行，再核对结果的 `pid`。
 
-iOS 模拟器只收集已选应用和可识别的系统服务，可查看 `subsystem`、`category` 和 `path`。Flutter 沿用宿主的日志通道。应用私有文件、普通 Swift 标准输出和仅出现在 Dart VM Service 的事件需从对应渠道另查。
+Flutter 复用宿主通道。在 iOS 上用 `--launch` 启动时，还能查看 Dart 写入 stdout 和 stderr 的内容。应用私有文件和仅出现在 Dart VM Service 的事件需从对应渠道另查。
 
 ## 分页与持续读取
 
@@ -57,7 +94,7 @@ iOS 模拟器只收集已选应用和可识别的系统服务，可查看 `subsy
 
 单条记录超过 RPC 帧容量时会返回 `UNSUPPORTED`，并在 `error.data.sequence` 标明该条记录。确认可跳过这一条后，将 `error.data.resumeCursor` 传给 `--after` 继续查询。
 
-Android 可直接用 `--scope all --follow` 查看设备输出。iOS 模拟器上的 `--scope all` 和 `--scope system` 可以在 `idle` 状态等待，同一任务可在另一个终端用原锁执行 `--mark` 启动采集。
+Android 与 iOS 模拟器都可以用 `--scope all --follow` 持续查看设备输出。
 
 首次扫描没有匹配结果时，`--wait` 开始计时。到期仍无匹配时返回空页。`--follow` 在追到末尾后继续等待，每轮按 `--wait` 指定的时长等待，省略时采用 `--timeout` 的时长。默认每个 JSON 信封占一行。按 Ctrl-C 终止跟随。采集终止时会输出最后一页。锁到期时返回 `LOCK_REQUIRED`，重新申请锁并确认采集后再跟随。
 
@@ -71,7 +108,7 @@ mobileuse logs --after "$CURSOR" --follow --level warn
 
 `sources[].lastSequence` 记录该来源在本锁当前日志窗口内曾保留的最后一条记录序号。尚无记录时为 `0`，清空后重新计算。这个序号包含筛选范围以外的记录，续读时请使用 `endCursor`。
 
-`--mark` 返回 `active` 表示目标应用的探测标记已经到达。`--scope all` 的 `data.state` 表示整条订阅的状态。Android 的 `sources` 中没有 `sessionId` 的应用来源汇总未绑定会话的记录。iOS 模拟器需收到首条可识别的系统服务记录，系统来源才进入 `active`。
+`--mark` 返回 `active` 表示目标应用的探测标记已经到达。`--scope all` 的 `data.state` 表示整条订阅的状态。`sources` 中没有 `sessionId` 的应用来源汇总未绑定会话的记录。iOS 模拟器需收到首条可识别的系统服务记录，系统来源才进入 `active`。
 
 Android 设备查询返回 `starting` 和 `unconfirmed` 时，当前结果可能只含部分历史。核对设备是否允许 `MobileUseProbe` 输出 INFO，使用原锁重试。进程表查询失败时查看 `sources[].reason`，恢复前可先按标签或正文查找。
 

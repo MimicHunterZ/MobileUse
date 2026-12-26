@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
-  accessSync,
-  constants,
   copyFileSync,
   cpSync,
   mkdirSync,
@@ -13,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { checkDist } from "./npm-dist.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const dest = resolve(process.argv[2] ?? join(root, "artifacts/npm"));
@@ -34,19 +33,7 @@ const cwd = mkdtempSync(join(tmpdir(), "mobileuse-pack-"));
 try {
   const dist = join(cwd, "dist");
   cpSync(join(cli, "dist"), dist, { recursive: true, filter: (file) => !file.endsWith(".map") });
-  for (const file of ["bin.mjs", "daemon-bin.mjs", "mobileuse-indigo", "mobileuse-orientation"]) {
-    accessSync(join(dist, file), constants.X_OK);
-  }
-  for (const file of [
-    "index.mjs",
-    "index.d.mts",
-    "worker.mjs",
-    "adb-watch.mjs",
-    "log-watch.mjs",
-    "mobileuse-drag.jar",
-  ]) {
-    accessSync(join(dist, file), constants.R_OK);
-  }
+  checkDist(dist);
   const skill = readFileSync(join(dist, "skills/mobileuse/SKILL.md"), "utf8");
   assert(skill.includes(`version: "${version}"`));
   copyFileSync(join(root, "LICENSE"), join(cwd, "LICENSE"));

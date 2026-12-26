@@ -17,13 +17,18 @@ export function parseLogs(args: LogCommand): LogQuery {
   const projectApps = args.values["project-apps"];
   const matchCase = args.booleans.has("match-case");
   const wait = args.path === "logs" ? args.values.wait : undefined;
+  const launch = args.path === "logs" ? args.values.launch : undefined;
   const mark = args.booleans.has("mark");
   const clear = args.booleans.has("clear");
   if ((app && scope && scope !== "app") || (!filter && (projectApps || matchCase)))
     throw new RpcProtocolError("INVALID_ARGS", commands.logs.constraints[0]);
   const follow = args.booleans.has("follow");
   const filtered = scope || after || since || level || tag || text || filter || wait || follow;
-  if (((mark || clear) && filtered) || (clear && (mark || app)))
+  if (
+    ((mark || clear || launch) && filtered) ||
+    (clear && (mark || app)) ||
+    (launch && (mark || clear || app))
+  )
     throw new RpcProtocolError("INVALID_ARGS", commands.logs.constraints[1]);
 
   const timeoutMs = args.timeoutMs + (wait ? parseDurationMs(wait, "wait") : 0);
@@ -47,6 +52,7 @@ export function parseLogs(args: LogCommand): LogQuery {
       ...(matchCase && { matchCase }),
       ...(projectApps && { projectApps }),
       ...(wait && { wait }),
+      ...(launch && { launch }),
       ...(mark && { mark }),
       ...(clear && { clear }),
     },

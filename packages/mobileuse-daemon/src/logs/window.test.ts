@@ -40,7 +40,7 @@ function setup(budget: Parameters<typeof logBudget>[0]) {
     });
   }
   async function query(params: LogsParams, signal: AbortSignal) {
-    const { since, waitMs, matches } = validateLogQuery(params);
+    const { since, waitMs, matches } = validateLogQuery(params, "android");
     const pos = window.parse(params.after ?? cursor);
     const result = await readLogs(window, {
       matches,
@@ -92,7 +92,6 @@ it("keeps one receive order across selected apps, scopes and repeated filters", 
 
 it("matches the Android Studio device samples before selecting their process", async () => {
   const { window, read } = setup({});
-  window.includeDeviceApps();
   window.update(undefined, "starting");
   const deviceTime = String(Date.now() / 1000);
   const sample = [
@@ -164,7 +163,6 @@ it("matches the Android Studio device samples before selecting their process", a
 
 it("keeps historical crashes without a session and uses device time for age", async () => {
   const { window, read } = setup({});
-  window.includeDeviceApps();
   window.update(undefined, "active");
   const crash = {
     pid: 37,
@@ -204,7 +202,6 @@ it("keeps historical crashes without a session and uses device time for age", as
 
 it("reports application FIFO eviction and loss without an SDK session", async () => {
   const window = new LogWindow("device", logBudget({ logBuffer: "512B" }));
-  window.includeDeviceApps();
   window.update(undefined, "active");
   const record = {
     pid: 34,
@@ -216,7 +213,7 @@ it("reports application FIFO eviction and loss without an SDK session", async ()
   for (const length of [180, 180, 512])
     window.append(unboundApp, { ...record, message: "x".repeat(length) });
   const params = { scope: "all" } as const;
-  const { matches, since } = validateLogQuery(params);
+  const { matches, since } = validateLogQuery(params, "android");
   const page = await readLogs(window, {
     range: { scope: "all", sessionId: undefined, after: 0, since },
     params,
@@ -267,7 +264,10 @@ it("evicts the oldest app logs across sessions without evicting system logs", as
   expect(valid(params, { ...all, gaps: noisy.gaps })).toBe(false);
   expect(valid({ after: cursor }, { ...noisy, gaps: all.gaps })).toBe(false);
   expect(valid({ after: cursor }, { ...noisy, gaps: quiet.gaps })).toBe(false);
-  expect(valid(params, { ...all, gaps: [{ ...all.gaps[0], reason: "loss" }] })).toBe(false);
+  const loss = { ...all, gaps: [{ ...all.gaps[0], reason: "loss" }] };
+  expect(valid(params, loss)).toBe(true);
+  const bound = all.sources.filter((source) => source.source === "system" || "sessionId" in source);
+  expect(valid(params, { ...loss, sources: bound })).toBe(false);
   expect(await read({ scope: "system" })).toMatchObject({
     entries: [{ message: "service" }],
     gaps: [],
@@ -333,7 +333,6 @@ it("does not turn missing coverage, a clear or a disconnect into zero errors", a
 
 it("preserves Android identity failures across history completion and a new cursor", async () => {
   const { window, read } = setup({});
-  window.includeDeviceApps();
   window.update(undefined, "starting");
   const reason = "Android process names unavailable";
   window.systemCoverage(reason);
@@ -360,7 +359,7 @@ it("keeps incomplete system coverage visible after a mark until identity checks 
     state: "starting",
     gaps: [{ source: "system", reason: "loss", message: reason }],
   });
-  window.confirm(a.sessionId);
+  window.confirmDeviceStream(window.tail);
   const { endCursor: after } = window.position(a.sessionId);
   window.systemCoverage(reason);
   log(1, "verified service", "info");
@@ -775,7 +774,7 @@ it("waits for a full RPC write before preparing another large page and cancels q
   const client = new RpcConnection(stream);
   sender.onRequest((request, signal, reply) =>
     readLogs(window, {
-      matches: validateLogQuery({ after: cursor }).matches,
+      matches: validateLogQuery({ after: cursor }, "android").matches,
       signal,
       reply,
       params: { after: cursor },

@@ -103,7 +103,7 @@ export class LogProbe {
     if (this.pending?.id !== id || this.app.connection.isClosed || !this.tracking) return;
     const now = Date.now();
     if (now >= this.pending.expires || !this.hasReader(now)) return;
-    this.window.confirm(this.app.sessionId);
+    this.window.update(this.app.sessionId, "active");
     this.finish();
   }
 

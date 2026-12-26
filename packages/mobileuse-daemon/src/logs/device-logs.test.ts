@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter, on, once } from "node:events";
 import { createServer, Socket } from "node:net";
 import { duplexPair } from "node:stream";
-import { setTimeout as delay, setImmediate } from "node:timers/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   LOGS_PROBE_SUBSYSTEM,
   LOGS_PROBE_TAG,
@@ -70,8 +70,11 @@ function connectApp(registry: Registry, probes: EventEmitter, sessionId: string)
   registry.registerApp(app);
 }
 
-async function host(ttlMs: number) {
-  const listener = createServer((socket) => socket.write("Filtering the log data\n"));
+const header = "Filtering the log data\n";
+async function host(ttlMs: number, mode?: "split") {
+  const listener = createServer((socket) => {
+    if (!mode) socket.write(header);
+  });
   const connections = on(listener, "connection");
   listener.listen(0, "127.0.0.1");
   await once(listener, "listening");
@@ -84,6 +87,11 @@ async function host(ttlMs: number) {
   const connect = (sessionId: string) => connectApp(registry, probes, sessionId);
   connect("sess_host");
   const resolve = async () => registry.resolveApp(deviceId);
+  const command = {
+    platform: "ios" as const,
+    command: process.execPath,
+    args: ["-e", `require("node:net").connect(${address.port},"127.0.0.1").pipe(process.stdout)`],
+  };
   const logs = new DeviceLogs(
     deviceId,
     "ios",
@@ -91,12 +99,7 @@ async function host(ttlMs: number) {
     (sink) =>
       openLogStream(
         {
-          platform: "ios",
-          command: process.execPath,
-          args: [
-            "-e",
-            `require("node:net").connect(${address.port},"127.0.0.1").pipe(process.stdout)`,
-          ],
+          ...command,
           decode: decodeIos,
           async identify(target) {
             process.kill(target.pid, 0);
@@ -105,6 +108,7 @@ async function host(ttlMs: number) {
           systemProcess: (record) => iosSystemProcess(record.path),
         },
         sink,
+        ...(mode === "split" ? [command] : []),
       ),
     5000,
   );
@@ -132,6 +136,61 @@ async function host(ttlMs: number) {
   });
   return { connect, locks, lock, probe, read, query, registry, source };
 }
+
+it("filters the Xcode console by sender, process, native type and standard stream", async () => {
+  const { probe, read, source } = await host(15000);
+  const ready = read({ mark: true });
+  const pipe = await source();
+  pipe.write(line(await probe(), LOGS_PROBE_TAG, pid));
+  const { endCursor: after } = await ready;
+  const rows = [
+    ["Default", "Network", "Checkout", "Request started"],
+    ["Info", "Network", "Checkout", "retry 42"],
+    ["Error", "Storage", "Database", "retry 43"],
+    ["Fault", "Network", "Checkout", "Connection lost"],
+    ["Info", "stdout", "libLogRedirect.dylib", "print body"],
+    ["Debug", "stderr", "libLogRedirect.dylib", "stderr body"],
+    ["Debug", "stdout", "Checkout", "normal log"],
+  ] as const;
+  for (const [messageType, category, sender, message] of rows) {
+    pipe.write(
+      `${JSON.stringify({
+        ...JSON.parse(line(message, category, pid)),
+        subsystem: sender === "libLogRedirect.dylib" ? "com.apple.developer" : "com.example.app",
+        senderImagePath: `/path/to/${sender}`,
+        threadID: 42,
+        messageType,
+      })}\n`,
+    );
+  }
+  await read({ after, text: "normal log", wait: "2s" });
+  const filtered = async (filter: string, matchCase?: true) =>
+    (await read({ after, filter, ...(matchCase && { matchCase }) })).entries.map(
+      (entry) => entry.message,
+    );
+  expect(
+    await filtered("subsystem:com.example category: network library:checkout type:notice"),
+  ).toEqual(["Request started"]);
+  expect(await filtered(`process:node pid:${pid} tid:0x2a message:retry`)).toEqual([
+    "retry 42",
+    "retry 43",
+  ]);
+  expect(await filtered("type:error type:fault")).toEqual(["retry 43", "Connection lost"]);
+  expect(await filtered("-library:database message~:'retry [0-9]+'")).toEqual(["retry 42"]);
+  expect(await filtered('category=:Network "connection lost"')).toEqual(["Connection lost"]);
+  expect(await filtered("category:network", true)).toEqual([]);
+  expect(await filtered("type:stdio")).toEqual(["print body", "stderr body"]);
+  expect(await filtered("type:info")).toEqual(["retry 42"]);
+  expect(await filtered("type:debug")).toEqual(["normal log"]);
+  expect(await filtered("type:stdio -category:stdout")).toEqual(["stderr body"]);
+  expect(await filtered("type:stdio -print")).toEqual(["stderr body"]);
+  expect(await filtered('type:stdio -"stderr body"')).toEqual(["print body"]);
+  expect(await filtered("pid:0")).toEqual([]);
+  await expect(read({ after, filter: "type:bad" })).rejects.toMatchObject({ code: "INVALID_ARGS" });
+  await expect(read({ after, filter: "category:net", projectApps: "demo" })).rejects.toMatchObject({
+    code: "INVALID_ARGS",
+  });
+});
 
 it("confirms only the current process marker, shares attempts and isolates cancellation", async () => {
   const { probe, read, query, source } = await host(15000);
@@ -164,7 +223,10 @@ it("confirms only the current process marker, shares attempts and isolates cance
     entries: [{ tag: "Business", message: current }],
     gaps: [],
   });
-  expect((await read({ scope: "all" })).entries.map((entry) => entry.message)).toEqual([current]);
+  expect((await read({ scope: "all" })).entries.map((entry) => entry.message)).toEqual([
+    "replayed",
+    current,
+  ]);
 });
 
 it("keeps collecting for a selected app when the initial mark is cancelled", async () => {
@@ -183,18 +245,65 @@ it("keeps collecting for a selected app when the initial mark is cancelled", asy
   });
 });
 
-it("ends idle system and combined log waits when the device disconnects", async () => {
+it("waits for both simulator streams even when system events arrive immediately", async () => {
+  const { read, source } = await host(15000, "split");
+  const page = read({ scope: "all" });
+  const system = await source();
+  const app = await source();
+  system.write(
+    line("service", "Boot", pid + 1).replace(process.execPath, "/usr/libexec/runningboardd"),
+  );
+  const early = await Promise.race([page, delay(1200)]);
+  app.write(header);
+  expect(early).toBeUndefined();
+  expect(await page).toMatchObject({
+    state: "active",
+    sources: [
+      { source: "system", state: "active" },
+      { source: "app", state: "active" },
+    ],
+    entries: [{ source: "system", message: "service" }],
+  });
+});
+
+it("starts the iOS console before an app connects and keeps startup records outside its session", async () => {
+  const { read, probe, source } = await host(15000);
+  const first = read({ scope: "all", text: "startup", wait: "1s" });
+  const pipe = await source();
+  pipe.write(line("startup", "Boot", pid));
+  expect(await first).toMatchObject({
+    state: "active",
+    entries: [{ source: "app", pid, message: "startup" }],
+  });
+  const ready = read({ mark: true });
+  pipe.write(line(await probe(), LOGS_PROBE_TAG, pid) + line("selected", "Boot", pid));
+  await ready;
+  const app = await read({ tag: "Boot", wait: "1s" });
+  expect(app.entries).toMatchObject([{ message: "selected", sessionId: "sess_host" }]);
+  const combined = await read({ scope: "all", filter: "category:Boot" });
+  expect(combined.entries.map((entry) => entry.message)).toEqual(["startup", "selected"]);
+  expect(combined.entries[0]).not.toHaveProperty("sessionId");
+});
+
+it("ends system and combined log waits before the first device record when the device disconnects", async () => {
   const { connect, lock, locks, probe, read, registry, source } = await host(15000);
   const waiting = Promise.all([
     read({ scope: "all", wait: "2s" }),
     read({ scope: "system", wait: "2s" }),
   ]);
-  await setImmediate();
+  await source();
   registry.updateDevices([]);
-  for (const result of await waiting) {
+  const [device, system] = await waiting;
+  expect(device.sources).toHaveLength(2);
+  expect(system.sources).toHaveLength(1);
+  for (const result of [device, system]) {
+    expect(result.sources[0]).toMatchObject({
+      source: "system",
+      state: "disconnected",
+      reason: "Device disconnected",
+    });
     expect(result).toMatchObject({
       state: "disconnected",
-      sources: [{ source: "system", state: "disconnected", reason: "Device disconnected" }],
       gaps: [{ reason: "disconnected", message: "Device disconnected" }],
       entries: [],
     });
@@ -222,7 +331,7 @@ it("distinguishes the app marker from system evidence and preserves history acro
     messageType: "Info",
     eventMessage: "service",
   })}\n`;
-  pipe.write(system + line(marker, LOGS_PROBE_TAG, pid));
+  pipe.write(line(marker, LOGS_PROBE_TAG, pid));
   const { endCursor: after } = await waiting;
   expect(await read({ scope: "all" })).toMatchObject({
     state: "active",
@@ -230,6 +339,7 @@ it("distinguishes the app marker from system evidence and preserves history acro
     sources: [
       { source: "system", state: "starting" },
       { source: "app", state: "active" },
+      { source: "app", state: "active", sessionId: "sess_host" },
     ],
   });
   pipe.write(line("action", "Business", pid) + system);
@@ -245,10 +355,8 @@ it("distinguishes the app marker from system evidence and preserves history acro
     sources: [{ reason: "Device disconnected" }],
     gaps: [{ reason: "disconnected", message: "Device disconnected" }],
   });
-  expect((await read({ after, scope: "all" })).entries.map((row) => row.message)).toEqual([
-    "action",
-    "service",
-  ]);
+  const retained = await read({ after, scope: "all", continuation: true });
+  expect(retained.entries.map((row) => row.message)).toEqual(["action", "service"]);
 });
 
 it("reprobes after stream exit, ignores the old marker and reads either side of the interruption", async () => {

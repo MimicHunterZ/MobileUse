@@ -1,12 +1,13 @@
-import { constants } from "node:buffer";
 import { execFile } from "node:child_process";
 import { basename, dirname } from "node:path";
 import { promisify } from "node:util";
 import type { LogLevel } from "@mimichunterz/mobileuse-protocol";
 import type { IosDevice } from "../../discovery/device.ts";
 import type { SimctlBackend } from "../../discovery/simctl-backend.ts";
+import { consoleExecutable, launchConsole } from "./ios-console.ts";
+import { utf8Lines } from "./ios-lines.ts";
 import { openLogStream } from "./stream.ts";
-import type { LogAdapter, LogDecoder, LogSink, LogStream } from "./types.ts";
+import type { LogAdapter, LogCommand, LogSink, LogStream } from "./types.ts";
 
 const execute = promisify(execFile);
 const levels = new Map<string, LogLevel>([
@@ -40,6 +41,7 @@ export const decodeIos: LogAdapter["decode"] = (emit, loss) => {
     const {
       processID: pid,
       processImagePath: path,
+      senderImagePath: sender,
       timestamp: deviceTime,
       messageType: nativeLevel,
       eventMessage: message,
@@ -69,8 +71,12 @@ export const decodeIos: LogAdapter["decode"] = (emit, loss) => {
       loss("Invalid iOS log event", typeof path === "string" ? { pid, path } : { pid });
       return;
     }
+    const library = typeof sender === "string" && basename(sender);
+    const redirected = library === "libLogRedirect.dylib" && subsystem === "com.apple.developer";
     emit({
       pid,
+      ...(library && { library }),
+      ...(redirected && (category === "stdout" || category === "stderr") && { stdio: category }),
       deviceTime,
       nativeLevel,
       level,
@@ -84,112 +90,81 @@ export const decodeIos: LogAdapter["decode"] = (emit, loss) => {
     });
   }
 
-  return utf8Lines(read, loss);
+  return utf8Lines(read, loss, undefined);
 };
-
-function utf8Lines(read: (line: string) => void, loss: (reason: string) => void): LogDecoder {
-  let decoder = new TextDecoder("utf-8", { fatal: true });
-  let parts: string[] = [];
-  let length = 0;
-  let invalid = false;
-  function consume(bytes: Buffer, partial: boolean) {
-    if (invalid) {
-      invalid = partial;
-      return;
-    }
-    let text: string;
-    try {
-      text = decoder.decode(bytes, { stream: partial });
-      length += text.length;
-      if (length > constants.MAX_STRING_LENGTH) throw new RangeError();
-    } catch (error) {
-      loss(
-        error instanceof RangeError
-          ? "iOS log line exceeds the Node string limit"
-          : "Malformed UTF-8 in iOS log line",
-      );
-      decoder = new TextDecoder("utf-8", { fatal: true });
-      parts = [];
-      length = 0;
-      invalid = partial;
-      return;
-    }
-    if (partial) {
-      parts.push(text);
-      return;
-    }
-    if (parts.length) {
-      parts.push(text);
-      text = parts.join("");
-      parts = [];
-    }
-    length = 0;
-    read(text);
-  }
-  return {
-    push(chunk) {
-      let start = 0;
-      while (start < chunk.length) {
-        const end = chunk.indexOf(10, start);
-        if (end < 0) return consume(chunk.subarray(start), true);
-        consume(chunk.subarray(start, end), false);
-        start = end + 1;
-      }
-    },
-    finish() {
-      if (parts.length) consume(Buffer.alloc(0), false);
-    },
-  };
-}
 
 const runtimeRoot =
   /^\/(?:Library\/Developer\/CoreSimulator\/|Applications\/Xcode[^/]*\.app\/Contents\/Developer\/).*\.simruntime\/Contents\/Resources\/RuntimeRoot/;
+const bridgeRoot =
+  /^\/Library\/Developer\/PrivateFrameworks\/CoreSimulator\.framework\/Versions\/[^/]+\/Resources\/Platforms\/iphoneos(?=\/)/;
 const systemPath =
-  /^\/(?:usr\/(?:libexec|sbin)|System\/Library\/(?:CoreServices|PrivateFrameworks|Frameworks))\//;
+  /^\/(?:s?bin|usr\/(?:libexec|s?bin)|System\/Library\/(?:CoreServices|PrivateFrameworks|Frameworks))\//;
 
 export function iosSystemProcess(path: string | undefined): string | undefined {
   if (!path) return;
-  const executable = path.replace(runtimeRoot, "");
+  const executable = path.replace(runtimeRoot, "").replace(bridgeRoot, "");
   if (!systemPath.test(executable)) return;
   if (executable.includes(".app/") && !executable.endsWith("/SpringBoard.app/SpringBoard")) return;
   return basename(executable);
 }
 
-export function openIosLogs(
-  device: IosDevice,
-  getAppContainer: SimctlBackend["getAppContainer"],
-  sink: LogSink,
-): LogStream {
-  return openLogStream(
+export function openIosLogs(device: IosDevice, simulator: SimctlBackend, sink: LogSink): LogStream {
+  const bundles = new Map<string, string>();
+  // A busy simulator can drop app events in a device-wide stream before they reach the daemon.
+  const installed = 'processImagePath CONTAINS "/Containers/Bundle/Application/"';
+  const command = (predicate: string): LogCommand => ({
+    platform: "ios",
+    command: "xcrun",
+    args: [
+      "simctl",
+      "spawn",
+      device.id,
+      "log",
+      "stream",
+      "--style",
+      "ndjson",
+      "--level",
+      "debug",
+      "--predicate",
+      predicate,
+    ],
+  });
+  const stream = openLogStream(
     {
-      platform: "ios",
-      command: "xcrun",
-      args: [
-        "simctl",
-        "spawn",
-        device.id,
-        "log",
-        "stream",
-        "--style",
-        "ndjson",
-        "--level",
-        "debug",
-        "--predicate",
-        'type == "logEvent" OR type == "lossEvent"',
-      ],
-      decode: decodeIos,
+      ...command(`type == "logEvent" AND ${installed}`),
+      decode(emit, loss) {
+        return decodeIos((record) => {
+          const appId = record.path && bundles.get(record.path);
+          if (appId) record.appId = appId;
+          emit(record);
+        }, loss);
+      },
       async identify({ appId, pid }, signal) {
         const [container, { stdout }] = await Promise.all([
-          getAppContainer(device.id, appId, signal),
+          simulator.getAppContainer(device.id, appId, signal),
           execute("/bin/ps", ["-ww", "-p", String(pid), "-o", "comm="], { signal }),
         ]);
         const path = stdout.trim();
         if (!container || !path || dirname(path) !== container)
           throw new Error(`Cannot verify simulator executable for ${appId}:${pid}`);
+        bundles.set(path, appId);
         return (record) => record.path === path;
       },
       systemProcess: (record) => iosSystemProcess(record.path),
     },
     sink,
+    command(`type == "lossEvent" OR (type == "logEvent" AND NOT (${installed}))`),
   );
+  return {
+    ...stream,
+    async launch(appId, consoleSink, signal) {
+      const path = await consoleExecutable(device.id, appId, simulator, signal);
+      bundles.set(path, appId);
+      return launchConsole(
+        { device: device.id, appId, path, subscription: stream.signal },
+        consoleSink,
+        signal,
+      );
+    },
+  };
 }

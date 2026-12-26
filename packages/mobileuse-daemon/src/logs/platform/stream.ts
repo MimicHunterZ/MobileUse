@@ -9,6 +9,7 @@ import type {
   LogSink,
   LogStream,
   LogTarget,
+  PlatformLog,
 } from "./types.ts";
 
 interface Tracking {
@@ -25,31 +26,41 @@ export function logSource(
   return adapter.systemProcess(record);
 }
 
-export function openLogStream(adapter: LogAdapter, sink: LogSink) {
+export function openLogStream(adapter: LogAdapter, sink: LogSink, ...additional: LogCommand[]) {
   const targets = new Map<number, Tracking>();
   const identify = (record: LogIdentity) => logSource(adapter, record, targets.get(record.pid));
-  const decoder = adapter.decode(
-    (record) => {
-      const source = identify(record);
-      if (typeof source === "number") return sink.onRecord(record, "app");
-      if (source) return sink.onRecord({ ...record, process: source }, "system");
-      sink.onRecord(record, "unknown");
-    },
-    (reason, record) => {
-      if (!record) return sink.onLoss(reason);
-      const source = identify(record);
-      if (source !== undefined) sink.onLoss(reason, typeof source === "number" ? source : "system");
-      else if (adapter.platform === "android") sink.onLoss(reason, "unbound");
-    },
-  );
+  function emit(record: PlatformLog) {
+    const source = identify(record);
+    if (typeof source === "number") return sink.onRecord(record, "app");
+    if (source) return sink.onRecord({ ...record, process: source }, "system");
+    sink.onRecord(record, "unknown");
+  }
+  function loss(reason: string, record?: LogIdentity) {
+    if (!record) return sink.onLoss(reason);
+    const source = identify(record);
+    if (source !== undefined) sink.onLoss(reason, typeof source === "number" ? source : "system");
+    else sink.onLoss(reason, "unbound");
+  }
 
-  const channel = watchLogCommand(adapter, decoder);
+  const channels = [adapter, ...additional].map((command) =>
+    watchLogCommand(command, adapter.decode(emit, loss)),
+  );
+  const signal = AbortSignal.any(channels.map((channel) => channel.signal));
+  const canProbe = Promise.all(channels.map((channel) => channel.canProbe)).then(() => {});
+  const pending = channels.map((channel) => channel.closed);
+  function close() {
+    for (const channel of channels) channel.close();
+  }
+  const closed = Promise.race(pending).finally(async () => {
+    close();
+    await Promise.allSettled(pending);
+  });
   // A device-wide query can open the stream without starting an SDK probe.
-  void channel.canProbe.catch(() => {});
-  async function track(target: LogTarget, signal: AbortSignal) {
+  void canProbe.catch(() => {});
+  async function track(target: LogTarget, request: AbortSignal) {
     const { pid } = target;
     if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid log process ID");
-    const active = AbortSignal.any([signal, channel.signal]);
+    const active = AbortSignal.any([request, signal]);
     active.throwIfAborted();
     const slot: Tracking = {};
     const remove = () => {
@@ -69,7 +80,7 @@ export function openLogStream(adapter: LogAdapter, sink: LogSink) {
     }
   }
 
-  return { ...channel, track };
+  return { canProbe, closed, signal, close, track };
 }
 
 interface LogPipe extends Omit<LogStream, "track"> {
@@ -84,7 +95,7 @@ export function watchLogCommand(adapter: LogCommand, decoder: LogDecoder): LogPi
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
   const canProbe = Promise.withResolvers<void>();
-  let timer = setTimeout(canProbe.resolve, 1000);
+  let timer = adapter.platform === "android" ? setTimeout(canProbe.resolve, 1000) : undefined;
   let detail = "";
   child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
     detail = chunk.trim();

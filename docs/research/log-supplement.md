@@ -1,8 +1,49 @@
 # Swift 标准输出与 Dart 日志的采集边界
 
-**建议优先补充 Dart VM Service 的 `Logging` 流。** iOS 已接入应用优先让日志框架向系统统一日志输出。普通 Swift `print()` 需要另读标准输出，默认接管整个进程会改变业务打印行为。下文记录实验与候选方案，现行行为见 [ADR 0024](../adr/0024-device-logs.md) 和[日志架构](../architecture/device-logs.md#来源与覆盖)。
+**iOS 模拟器可以从显式启动时采集普通标准流，已运行应用沿用原控制台。** 本文保留原型实验，现行行为见 [ADR 0024](../adr/0024-device-logs.md) 和[日志架构](../architecture/device-logs.md#ios-控制台启动)。
 
-2026-12-26，基于 `0027bba` 及本地应用、系统双 FIFO 改动。设备为 Android API 37 和 iOS 26.5 模拟器，使用 Xcode 26.6、Swift 6.3.3、Flutter 3.47.6、Dart 3.13.5、DDS 5.4.0。测试使用 Debug 示例、独立临时应用和诊断脚本。表中 MobileUse 指原有 `mobileuse logs` 回执，其他列列出独立观察到的输出。没有把新通道接入正式实现。
+## iOS 控制台验收
+
+2026-12-27，基于 `b2e8bf5` 和本轮改动。使用 Xcode 26.6、iOS 16.0 与 26.5 模拟器。对照依据包括 [Apple 的结构化日志演示](https://developer.apple.com/videos/play/wwdc2023/10226/)、[Run Scheme 的标准流转发说明](https://developer.apple.com/documentation/xcode-release-notes/xcode-15-release-notes)、本机 IDEConsoleKit 的过滤字段和 `simctl help launch`。实测通过 CLI、模拟器和独立日志流完成，没有操作 Xcode 图形界面。
+
+### 统一日志和过滤
+
+显式启动前先订阅 `log stream --level debug --style ndjson`。Xcode 控制台的进程、PID、线程、库、子系统、类别、类型和消息都能用 [CLI 条件](../../.agents/skills/mobileuse/references/logs.md#ios-模拟器与-xcode-控制台) 表达。进程取 `processImagePath`，库取 `senderImagePath`，避免把调用库当成应用。系统里的 `Default` 在 Xcode 查询中对应 `notice`。
+
+- **订阅就绪。** 在两版模拟器上分别订阅不存在的进程和安装目录，静默时也能收到 `Filtering the log data` 提示。曾经只要系统订阅先返回一条日志就会报告 `active`，此时应用订阅可能仍在启动。现在等待两路均有输出且至少读到一条有效事件。测试通过独立子进程延后一路的输出，核对在旧的一秒等待时间后仍未放行。
+- **历史成本。** 用命令行输出逐行计数，不保存原始文件。iOS 26.5 的 `log show --last boot --info --debug` 输出 1,460,737 行、约 2.06 GB，耗时 38.39 秒。iOS 16 帮助未列出 `boot`，相同调用实际输出 765,010 行、约 1.02 GB，耗时 16.70 秒，不据此断言两版时间范围相同。独立 Swift 样本的 Debug 记录出现在实时流中，历史回查没有这条消息。因此采用实时订阅和启动前读取位置。
+- **安装期间的流量。** iOS 16 初版全设备查询 7 次启动有 3 次缺少两条 Logger 消息，同 PID、同子系统的独立订阅仍能读到。接着同时启动四个独立的 `log stream`，每轮重装未链接 SDK 的 Console 应用后冷启动，读取约 2 秒。下表列出四轮中该 PID 的记录数。单条设备订阅即使未报告丢失也会漏掉启动消息。
+
+| 原生订阅条件 | 第 1 轮 | 第 2 轮 | 第 3 轮 | 第 4 轮 |
+|---|---:|---:|---:|---:|
+| 所有进程 | 111 | 126 | 121 | 127 |
+| 路径含 `.app/` | 377 | 389 | 389 | 389 |
+| 进程名 Host | 389 | 389 | 389 | 389 |
+| 示例专用子系统 | 2 | 2 | 2 | 2 |
+
+按安装路径拆成两个互补的谓词后，6 次独立采样中应用订阅均收到 389 条，另一订阅中该 PID 的记录均为 0。再用正式 CLI 连续重装并启动 8 次，8/8 均收到与独立子系统流逐条相同的 Debug 和 Notice，以及 `print`、`debugPrint`、stderr 三条控制台消息。系统进程归类另按可执行路径验证。一次应用切换中，`CoreSimulatorBridge` 单独产生 3,862 条、约 2.07 MB 的记录，归入系统缓冲区后不再淘汰应用记录。
+
+### 标准流与生命周期
+
+用同一个临时应用比较 `--console`、`--console-pty` 和两个独立的 `--stdout`、`--stderr` 终端。第一种要等到显式刷新才能看到 Swift 打印，第二种合并两路输出，独立终端能及时收到带换行的 Swift 打印，也能区分 stderr。仅在普通 `simctl` 启动时设置 Xcode Scheme 的变量没有转换标准流。iOS 26.5 通过系统调试器的转发组件启动，实测收到 `com.apple.developer` 的 stdout、stderr 和原始统一日志。iOS 16 相同入口未转发标准流。正式实现不向应用加载调试器组件。
+
+| 实际操作 | 修复前 | 修复后 |
+|---|---|---|
+| 打印一行含 12,000 次“打印😀”的文本 | 一次输出拆成上百条 | 逐字核对完整单行，筛选可跨底层分块 |
+| 只关闭无换行尾行所在的 stderr | 等待 stdout 结束 | stderr 关闭即交付末行 |
+| 同锁启动期间清空 | 进程已启动，回执返回 `STALE_REF` | 先返回实际 PID，再清空，旧游标报告 `cleared`，新游标可用 |
+| 锁的 TTL 为 200 ms，出队后自然到期 | 启动被取消 | 独立查询先观察到锁已过期，再收到与 `launchctl list` 一致的 PID |
+| 查询应用路径期间，从另一终端先启动同一应用 | CLI 返回成功，两个标准流仍指向 `/dev/null` | `DEVICE_BUSY` 携带原 PID，应用继续运行 |
+| 中断统一日志进程后重新确认 | 后续 Swift 打印消失 | 同一 PID 的标准流仍可查 |
+| 解锁后应用继续写入 | `write` 返回 -1，errno 为 5，`FileHandle.write` 触发异常 | 回传管道关闭，`write` 完整写入 9 字节，FileHandle 可用，应用退出后终端进程结束 |
+
+两版模拟器上，`simctl launch --stdout=… --stderr=…` 都可能成功复用现有 PID，`lsof` 显示旧进程保留原文件描述符。并发用例在 `get_app_container` 运行期间暂停隔离的守护进程，先用 `simctl` 启动同一应用，再恢复守护进程。另一次在 iOS 26.5 准备启动时中断原日志订阅，CLI 返回 `DISCONNECTED`，`launchctl list` 中没有目标进程。
+
+复现入口见 [iOS 设备日志测试](../../e2e/ios/logs.e2e.ts) 和 [Flutter 宿主测试](../../e2e/flutter/logs.e2e.ts)。Flutter iOS 的 Dart `stdout.writeln` 和 `stderr.writeln` 与原生 `NSLog` 分通道核对。只在 VM Service 的 `Logging` 流出现的事件仍需独立订阅，见下文。
+
+## 早期原型对照
+
+2026-12-26，基于 `0027bba` 及本地应用、系统双 FIFO 改动。设备为 Android API 37 和 iOS 26.5 模拟器，使用 Xcode 26.6、Swift 6.3.3、Flutter 3.47.6、Dart 3.13.5、DDS 5.4.0。测试使用 Debug 示例、独立临时应用和诊断脚本。表中 MobileUse 指原有 `mobileuse logs` 回执，其他列列出独立观察到的输出。本节记录当时的实验结果。
 
 ## 自定义日志框架
 
@@ -85,7 +126,7 @@ Android 另用紧密循环突发写入带递增序号、中文与 emoji 的长�
 | `xcrun simctl launch --console-pty <udid> <bundle>` | 带换行的打印在刷新前已收到，stdout 与 stderr 合并。无换行的片段可能跟随后续输出一起出现 |
 | 普通启动，再对同一应用执行 `launch --console` | 复用原 PID。按钮在第二次命令后才点击，显式刷新后两个标准流均为空 |
 
-本机 `xcrun simctl help launch` 说明两个控制台选项均会转发信号。独立重试时只向 `simctl` 子进程发送 `SIGTERM`，两种方式下应用 PID 和 SDK 连接均消失。若将来支持由 MobileUse 启动应用，需要单独设计控制台和应用生命周期。不能直接随设备解锁终止该子进程。
+本机 `xcrun simctl help launch` 说明两个控制台选项均会转发信号。独立重试时只向 `simctl` 子进程发送 `SIGTERM`，两种方式下应用 PID 和 SDK 连接均消失。正式实现采用上文的独立终端，避开 simctl 的信号转发。
 
 ### 接管已运行进程的文件描述符
 

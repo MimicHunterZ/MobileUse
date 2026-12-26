@@ -16,6 +16,7 @@ export default defineConfig({
       ? [
           "bash native/build-drag.sh",
           "xcrun --sdk macosx clang -mmacosx-version-min=15.6 -fobjc-arc -Wall -Wextra -Werror -framework Foundation native/indigo.m -o dist/mobileuse-indigo",
+          "xcrun --sdk macosx clang -mmacosx-version-min=15.6 -Wall -Wextra -Werror native/console.c -o dist/mobileuse-console",
           "xcrun --sdk iphonesimulator clang -target arm64-apple-ios15.0-simulator -Wall -Wextra -Werror native/orientation.c -o dist/mobileuse-orientation",
         ].join(" && ")
       : "bash native/build-drag.sh",

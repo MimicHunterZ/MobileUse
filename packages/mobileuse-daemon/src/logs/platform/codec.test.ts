@@ -10,6 +10,7 @@ import {
   describeAndroidProcess,
 } from "./android.ts";
 import { decodeIos, iosSystemProcess } from "./ios.ts";
+import { utf8Lines } from "./ios-lines.ts";
 import { logSource } from "./stream.ts";
 import type { LogAdapter, LogIdentity, PlatformLog } from "./types.ts";
 
@@ -190,6 +191,25 @@ const logEvent = {
   threadID: 123,
 };
 
+it("assembles UTF-8 console lines across chunks, resets pending bytes and reports one oversized line", () => {
+  const messages: string[] = [];
+  const losses: string[] = [];
+  const decoder = utf8Lines(
+    (line) => messages.push(line),
+    (reason) => losses.push(reason),
+    10,
+  );
+  const send = (text: string) => {
+    for (const byte of Buffer.from(text)) decoder.push(Buffer.from([byte]));
+  };
+  send("打印😀\nold");
+  decoder.clear();
+  send("fresh\n打印😀xmore\nend");
+  decoder.finish();
+  expect(messages).toEqual(["打印😀", "fresh", "end"]);
+  expect(losses).toEqual(["Console line exceeds the configured app log buffer"]);
+});
+
 it("uses the iOS executable even for dynamic library events and preserves split UTF-8", () => {
   const content = Buffer.from(
     `Filtering the log data using "type == 1024 OR type == 1792"\n${JSON.stringify(logEvent)}\n{"count":1,"finished":1}\n`,
@@ -205,6 +225,7 @@ it("uses the iOS executable even for dynamic library events and preserves split 
       tid: 123,
       path: logEvent.processImagePath,
       process: "Host",
+      library: "Runtime",
       deviceTime: logEvent.timestamp,
       level: "fatal",
       nativeLevel: "Fault",
@@ -247,6 +268,11 @@ it("scopes simulator loss reports to a known executable while preserving unscope
 it("recognizes runtime services without treating other simulator apps as system processes", () => {
   const root =
     "/Library/Developer/CoreSimulator/Volumes/iOS_23F77/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.5.simruntime/Contents/Resources/RuntimeRoot";
+  const bridge =
+    "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/Platforms/iphoneos/usr/libexec/CoreSimulatorBridge";
+  expect(iosSystemProcess(bridge)).toBe("CoreSimulatorBridge");
+  expect(iosSystemProcess(`${root}/sbin/launchd_sim`)).toBe("launchd_sim");
+  expect(iosSystemProcess(`${root}/bin/launchctl`)).toBe("launchctl");
   expect(iosSystemProcess(`${root}/usr/libexec/locationd`)).toBe("locationd");
   expect(iosSystemProcess(`${root}/System/Library/CoreServices/SpringBoard.app/SpringBoard`)).toBe(
     "SpringBoard",

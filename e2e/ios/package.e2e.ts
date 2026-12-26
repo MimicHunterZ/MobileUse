@@ -7,7 +7,7 @@ import { ROOT } from "../shared/cli.ts";
 import { output } from "./host.ts";
 import { tap } from "./tap.ts";
 
-test("packed CLI and bundled Indigo helpers", async () => {
+test("packed CLI and bundled simulator helpers", async () => {
   const root = mkdtempSync("/tmp/mobileuse-pack-");
   try {
     for (const name of ["protocol", "rpc", "mobileuse-daemon", "cli"])
@@ -30,12 +30,14 @@ test("packed CLI and bundled Indigo helpers", async () => {
     const modules = join(root, "node_modules"),
       cli = join(modules, ".bin/mobileuse"),
       dist = join(modules, "@mimichunterz/mobileuse-daemon/dist"),
-      helper = join(dist, "mobileuse-indigo");
-    for (const file of [cli, helper, join(dist, "mobileuse-orientation")]) {
+      helper = join(dist, "mobileuse-indigo"),
+      consoleHelper = join(dist, "mobileuse-console");
+    for (const file of [cli, helper, join(dist, "mobileuse-orientation"), consoleHelper]) {
       assert(statSync(file).isFile());
       accessSync(file, constants.X_OK);
     }
-    assert.match(output("xcrun", "vtool", "-show-build", helper), /^\s*minos 15\.6$/m);
+    for (const program of [helper, consoleHelper])
+      assert.match(output("xcrun", "vtool", "-show-build", program), /^\s*minos 15\.6$/m);
     await tap([cli], helper);
   } finally {
     rmSync(root, { recursive: true, force: true });
