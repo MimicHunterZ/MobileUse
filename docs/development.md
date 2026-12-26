@@ -18,6 +18,14 @@ mobileuse devices
 
 `mobileuse` 会按需启动守护进程。Android 设备需能通过 `adb` 访问，iOS 模拟器需已启动。升级已有工作区时先看[版本与连接](../.agents/skills/mobileuse/SKILL.md#版本与连接)。
 
+## CI 检查范围
+
+[CI](../.github/workflows/ci.yml) 对 PR 比较分支共同祖先与 PR 最新提交，对 `main` 比较本次推送前后的提交。合并后仍独立检查 `main`。同一 PR 的新运行会取消旧运行，各次推送互不替换。
+
+[选择脚本](../scripts/ci-changes.ts) 合并所有变更文件涉及的检查，移动文件时同时考虑新旧路径。只改普通文档时，`Select checks` 在 Ubuntu 上校验版本、链接和索引。其他改动都执行 `pnpm run check`，再按依赖运行平台检查。例如 Compose 改动只加跑 Android，Android Core 改动还会验证 Flutter Android 桥接和最低版本宿主。CLI Skill 源文与生成文件随 CLI 检查。
+
+共享协议、`VERSION`、CI 配置、未识别路径及无法可靠比较的提交执行全量检查。需要主动跑全量时，在 Actions 选择 **CI → Run workflow**，或执行 `gh workflow run ci.yml --ref main`。这不会发布软件包。调整模块依赖时同步更新[分流用例](../scripts/ci-changes.test.ts)。
+
 ## 读取界面并点击一次
 
 在同一终端将 `MOBILEUSE_DEVICE` 设为 `devices` 返回的设备 `id`。已有 Debug 应用时，启动应用并保持前台。也可以按[设备验收](../e2e/README.md)安装 Demo。退出已运行的 Demo，再选择下方对应平台的命令启动示例。

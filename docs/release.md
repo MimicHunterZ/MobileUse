@@ -48,17 +48,27 @@ git push origin main
 
 ## 等待 CI 并正式发布
 
-按提交查找 [CI](../.github/workflows/ci.yml)。刚推送后若未查到运行，稍后重试查询。CI 失败时先排查，若修复产生新提交，重新记录 `sha` 并等待新提交的 CI。
+发布前需要目标提交的[全量 CI](development.md#ci-检查范围)。修改 `VERSION` 的推送会自动跑全量。若修复产生新提交，重新记录 `sha`。未改 `VERSION` 时，确认 `main` 仍指向该提交，再手动触发全量检查。
 
 ```bash
-ci_id=$(gh run list -w ci.yml --event push --branch main --commit "$sha" --json databaseId --jq '.[0].databaseId // empty')
+ci_event=push
+if git diff --quiet "$sha^" "$sha" -- VERSION; then
+  ci_event=workflow_dispatch
+  gh workflow run ci.yml --ref main
+fi
+```
+
+按事件和提交查找运行，若暂未查到，稍后只重试查询。CI 失败时先排查。
+
+```bash
+ci_id=$(gh run list -w ci.yml --event "$ci_event" --branch main --commit "$sha" --json databaseId --jq '.[0].databaseId // empty')
 test -n "$ci_id" && gh run watch "$ci_id" --exit-status
 ```
 
-**仅在确认该提交 CI 成功且要正式发布时执行下一段。** 标签固定在已检查的提交上。推送后 SwiftPM、CocoaPods 和 Flutter 即可通过该 Git 标签引用 SDK。
+**仅在确认该提交的运行摘要为 `Full CI`、检查成功且要正式发布时执行下一段。** 标签固定在已检查的提交上。推送后 SwiftPM、CocoaPods 和 Flutter 即可通过该 Git 标签引用 SDK。
 
 ```bash
-test "$(gh run view "$ci_id" --json conclusion --jq .conclusion)" = success &&
+test "$(gh run view "$ci_id" --json conclusion,headSha --jq 'select(.conclusion == "success") | .headSha')" = "$sha" &&
   test "v$(git show "$sha:VERSION")" = "$tag" &&
   git tag "$tag" "$sha" &&
   git push origin "refs/tags/$tag"

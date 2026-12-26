@@ -4,14 +4,52 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # PRs cover their entire diff. Independent pushes must not replace one another in the queue.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Select checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.select.outputs.docs_only }}
+      android: ${{ steps.select.outputs.android }}
+      ios: ${{ steps.select.outputs.ios }}
+      simulators: ${{ steps.select.outputs.simulators }}
+      dart: ${{ steps.select.outputs.dart }}
+      flutter_android: ${{ steps.select.outputs.flutter_android }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: select
+        run: node scripts/ci-changes.ts
+      - uses: pnpm/action-setup@v4
+        if: steps.select.outputs.docs_only == 'true'
+      - name: Check documentation and versions
+        if: steps.select.outputs.docs_only == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run version:check
+          pnpm exec vitest run scripts/docs.test.ts
+
   typescript:
     name: TypeScript & Codegen
+    needs: changes
+    if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -26,16 +64,20 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+        if: needs.changes.outputs.android == 'true'
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
       - name: Verify packaged Android XML layouts and Manifest
+        if: needs.changes.outputs.android == 'true'
         run: pnpm e2e android --suite locate-apk
 
   android:
     name: Android / Kotlin SDK
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -62,6 +104,8 @@ jobs:
 
   ios:
     name: iOS / Swift SDK
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
     runs-on: macos-15
     timeout-minutes: 15
     env:
@@ -82,6 +126,8 @@ jobs:
 
   ios-input:
     name: iOS Simulator / installed npm packages (${{ matrix.label }})
+    needs: changes
+    if: needs.changes.outputs.simulators == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     # Keep each runtime on a fresh runner instead of switching simulators after the reboot tests.
@@ -145,6 +191,8 @@ jobs:
 
   ios-locate:
     name: iOS Simulator / locate (${{ matrix.label }})
+    needs: changes
+    if: needs.changes.outputs.simulators == 'true'
     runs-on: macos-15
     timeout-minutes: 15
     strategy: *ios-simulators
@@ -184,6 +232,8 @@ jobs:
 
   flutter:
     name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
+    needs: changes
+    if: needs.changes.outputs.dart == 'true' || needs.changes.outputs.flutter_android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -198,21 +248,27 @@ jobs:
           channel: stable
           cache: true
       - uses: actions/setup-java@v4
+        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
         with:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
       - name: Analyze and test Flutter Dart package
+        if: needs.changes.outputs.dart == 'true'
         working-directory: sdk/flutter/mobileuse_flutter
         run: flutter pub get && dart analyze --fatal-infos && flutter test
       - name: Test apps using standalone Material and Cupertino packages
-        if: matrix.flutter != '3.35.0'
+        if: needs.changes.outputs.dart == 'true' && matrix.flutter != '3.35.0'
         working-directory: sdk/flutter/ui_packages_test
         run: flutter pub get && dart analyze --fatal-infos && flutter test
       - name: Check Dart protocol compile-time boundaries
+        if: needs.changes.outputs.dart == 'true'
         run: python3 scripts/protocol-compile-probes/check.py dart
       - name: Test and compile Android Flutter bridge and check Kotlin protocol boundaries
+        if: needs.changes.outputs.flutter_android == 'true'
         run: bash scripts/check-flutter-bridge.sh android
+      # The generated plugin registrant also calls the Dart entry point.
       - name: Build a Flutter host with the minimum Kotlin Gradle plugin
         if: matrix.flutter == '3.35.0'
         run: bash scripts/check-flutter-bridge.sh android-host

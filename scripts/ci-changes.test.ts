@@ -1,0 +1,157 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { expect, onTestFinished, test } from "vitest";
+import { selectChecks } from "./ci-changes.ts";
+
+const full = ["android", "ios", "simulators", "dart", "flutter_android"];
+
+function enabled(paths: string[]) {
+  return Object.entries(selectChecks(paths))
+    .filter(([, value]) => value)
+    .map(([key]) => key);
+}
+
+test("documentation stays on one Linux runner, including guides outside docs/", () => {
+  expect(
+    enabled([
+      "AGENTS.md",
+      "GLOSSARY.md",
+      "docs/release.md",
+      "docs/adr/example.md",
+      "README.md",
+      "README.zh-CN.md",
+      "sdk/flutter/README.md",
+      "e2e/README.md",
+      "e2e/distribution/README.md",
+    ]),
+  ).toEqual(["docs_only"]);
+});
+
+test.each<[string, string[]]>([
+  ["sdk/android/mobileuse-compose/src/ComposeProvider.kt", ["android"]],
+  ["sdk/android/xml-locate-plugin/build.gradle", ["android"]],
+  ["sdk/android/central/bundle.py", ["android"]],
+  ["demos/android/build.gradle.kts", ["android"]],
+  ["e2e/android/locate-apk.e2e.ts", ["android"]],
+  ["sdk/android/mobileuse-core/src/RpcRouter.kt", ["android", "flutter_android"]],
+  ["sdk/android/settings.gradle.kts", ["android", "flutter_android"]],
+  ["sdk/android/mobileuse-flutter/src/Bridge.kt", ["flutter_android"]],
+  ["sdk/flutter/mobileuse_flutter/android/build.gradle.kts", ["flutter_android"]],
+  ["sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart", ["dart"]],
+  ["sdk/flutter/ui_packages_test/test/snapshot_test.dart", ["dart"]],
+  ["sdk/flutter/mobileuse_flutter/ios/Native/MobileUse/MobileUse.swift", ["ios"]],
+  ["sdk/ios/Sources/MobileUseCore/NodeRegistry.swift", ["ios", "simulators"]],
+  ["sdk/ios/Tests/MobileUseCoreTests/Case.swift", ["ios"]],
+  ["Package.swift", ["ios", "simulators"]],
+  ["e2e/ios/package.e2e.ts", ["simulators"]],
+  ["packages/cli/src/bin.ts", ["android", "simulators"]],
+  ["packages/mobileuse-daemon/src/server.ts", ["android", "simulators"]],
+  ["packages/cli/skill/SKILL.md", ["android", "simulators"]],
+  [".agents/skills/mobileuse/references/eval.md", ["android", "simulators"]],
+])("selects affected checks for %s even alongside docs", (file, expected) => {
+  expect(enabled(["README.md", file])).toEqual(expected);
+});
+
+test("mixed changes take the union, unknown and release inputs keep all checks", () => {
+  const paths = ["sdk/android/mobileuse-core/src/File.kt", "sdk/ios/Sources/MobileUse/File.swift"];
+  expect(enabled(paths)).toEqual(["android", "ios", "simulators", "flutter_android"]);
+  expect(enabled([])).toEqual(full);
+  for (const file of [
+    "VERSION",
+    "CHANGELOG.md",
+    "protocol/schema/ui.ts",
+    "protocol/codegen/targets.ts",
+    "packages/protocol/src/index.ts",
+    "pnpm-lock.yaml",
+    ".github/workflows/ci.yml",
+    "scripts/ci-changes.ts",
+    "docs/build.sh",
+    "new/tool.md",
+  ]) {
+    expect(enabled(["docs/cli.md", file]), file).toEqual(full);
+  }
+});
+
+test("the Actions entry point compares complete pushes and PRs and keeps both sides of moves", () => {
+  const root = mkdtempSync(join(tmpdir(), "mobileuse-ci-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const cwd = join(root, "repo");
+  mkdirSync(cwd);
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  const commit = (path: string) => {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), path);
+    git("add", "-A");
+    git(
+      "-c",
+      "user.name=CI",
+      "-c",
+      "user.email=ci@example.org",
+      "commit",
+      "--no-gpg-sign",
+      "-qm",
+      "test",
+    );
+    return git("rev-parse", "HEAD");
+  };
+  function select(name: string, event: object) {
+    const file = join(root, "event.json");
+    const output = join(root, "output");
+    const summary = join(root, "summary");
+    writeFileSync(file, JSON.stringify(event));
+    writeFileSync(output, "");
+    writeFileSync(summary, "");
+    execFileSync(process.execPath, [join(import.meta.dirname, "ci-changes.ts")], {
+      cwd,
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: name,
+        GITHUB_EVENT_PATH: file,
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: summary,
+      },
+      stdio: "pipe",
+    });
+    const lines = readFileSync(output, "utf8").trim().split("\n");
+    const selected = lines
+      .filter((line) => line.endsWith("=true"))
+      .map((line) => line.split("=")[0]);
+    expect(lines).toEqual(["docs_only", ...full].map((key) => `${key}=${selected.includes(key)}`));
+    const scope = selected.includes("docs_only")
+      ? "Documentation only"
+      : selected.length === full.length
+        ? "Full CI"
+        : "Incremental CI";
+    expect(readFileSync(summary, "utf8")).toContain(scope);
+    return selected;
+  }
+
+  git("init", "-q", "-b", "main");
+  const before = commit("README.md");
+  git("switch", "-q", "-c", "topic");
+  const android = "sdk/android/mobileuse-compose/Node.kt";
+  const first = commit(android);
+  const head = commit("docs/guide.md");
+  expect(select("push", { before, after: head })).toEqual(["android"]);
+  expect(select("push", { before: first, after: head })).toEqual(["docs_only"]);
+
+  git("switch", "-q", "main");
+  const base = commit("sdk/ios/Tests/Case.swift");
+  expect(
+    select("pull_request", {
+      pull_request: { base: { sha: base }, head: { sha: head } },
+    }),
+  ).toEqual(["android"]);
+
+  git("switch", "-q", "topic");
+  renameSync(join(cwd, android), join(cwd, "docs/moved.md"));
+  const moved = commit("docs/another.md");
+  expect(select("push", { before: head, after: moved })).toEqual(["android"]);
+  expect(select("push", { before, after: head, forced: true })).toEqual(full);
+  expect(select("push", { before: "0".repeat(40), after: head })).toEqual(full);
+  expect(select("push", { before: "1".repeat(40), after: head })).toEqual(full);
+  expect(select("pull_request", {})).toEqual(full);
+  expect(select("workflow_dispatch", {})).toEqual(full);
+});
