@@ -23,7 +23,7 @@ it("reaps a streaming process and drains its pipes after an explicit IPC disconn
   const decoder = decodeIos(({ pid }) => started.resolve(pid), started.reject);
   const stream = watchLogCommand(writer, decoder);
   try {
-    const [pid] = await Promise.all([started.promise, stream.ready]);
+    const [pid] = await Promise.all([started.promise, stream.canProbe]);
     expect(process.kill(pid, 0)).toBe(true);
     stream.close();
     stream.close();
@@ -43,7 +43,7 @@ it("handles a stop request before simulator output arrives", async () => {
     ),
   );
   stream.close();
-  const [startup, closed] = await Promise.allSettled([stream.ready, stream.closed]);
+  const [startup, closed] = await Promise.allSettled([stream.canProbe, stream.closed]);
   expect(startup.status).toBe("rejected");
   expect(closed.status).toBe("fulfilled");
 });
@@ -56,7 +56,7 @@ it("reports failure to start a platform command", async () => {
       () => {},
     ),
   );
-  const [startup, closed] = await Promise.allSettled([stream.ready, stream.closed]);
+  const [startup, closed] = await Promise.allSettled([stream.canProbe, stream.closed]);
   expect(startup.status).toBe("rejected");
   expect(closed.status).toBe("rejected");
   if (closed.status === "rejected")

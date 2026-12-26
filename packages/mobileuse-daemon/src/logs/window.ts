@@ -17,7 +17,7 @@ import { LogGaps } from "./gaps.ts";
 import type { PlatformLog } from "./platform/types.ts";
 
 type Session = string | undefined;
-export type LogTarget = Pick<Extract<LogSource, { source: "app" }>, "appId" | "sessionId" | "pid">;
+type LogTarget = Pick<Extract<LogSource, { source: "app" }>, "appId" | "sessionId" | "pid">;
 
 class Channel {
   source: LogSource;
@@ -169,7 +169,7 @@ export class LogWindow {
       if (
         source.state !== "active" ||
         state !== "active" ||
-        this.gaps(channel, sequence, this.sequence, 0).length
+        !channel.gaps.between(sequence, this.sequence, 0).next().done
       ) {
         return { cursor, state, reason: reason ?? "Log coverage incomplete during input" };
       }
@@ -220,59 +220,67 @@ export class LogWindow {
     return { sequence, sessionId };
   }
 
-  private gaps(channel: Channel, after: number, until: number, since: number): LogGap[] {
-    const result: LogGap[] = [];
-    const { source } = channel;
-    const sessionId = source.source === "app" ? source.sessionId : undefined;
-    for (const { reason, at, message } of channel.gaps.between(after, until, since)) {
-      const gap = { reason, resumeCursor: this.cursor(at, sessionId), ...(message && { message }) };
-      result.push(sessionId ? { ...gap, source: "app", sessionId } : { ...gap, source: "system" });
-    }
-    return result;
-  }
-
-  private sessions({ scope, sessionId }: LogRange) {
-    return scope === "all"
-      ? new Set(this.channels.keys())
-      : new Set([scope === "app" ? sessionId : undefined]);
-  }
-
-  result(range: LogRange, end: number, until: number): LogsResult {
-    const sessions = this.sessions(range);
-    const sources: LogSource[] = [];
-    const gaps: LogGap[] = [];
-    for (const session of sessions) {
-      const channel = this.channel(session);
-      sources.push({ ...channel.source });
-      gaps.push(...this.gaps(channel, range.after, end, range.since));
-    }
-    const state =
-      range.scope === "all"
-        ? this.streamState
-        : this.state(range.scope === "app" ? range.sessionId : undefined);
-    return {
-      deviceId: this.deviceId,
-      state,
-      sources,
-      gaps,
-      entries: [],
-      hasMore: end < until,
-      unclassified: this.unclassified,
-      endCursor: this.cursor(end, range.sessionId),
-      until: this.cursor(until, range.sessionId),
+  position(sessionId: Session) {
+    const range: LogRange = {
+      scope: sessionId ? "app" : "all",
+      sessionId,
+      after: this.tail,
+      since: 0,
     };
+    return this.page(range, this.tail, false).result(this.tail);
   }
 
   get retainedBytes() {
     return this.buffer.bytes + this.buffer.size;
   }
 
-  rows(range: LogRange, until: number) {
-    return this.buffer.read(range.after, until, range.since, this.sessions(range));
+  page(range: LogRange, until: number, exporting: boolean) {
+    const { scope, sessionId, after, since } = range;
+    const target = scope === "app" ? sessionId : undefined;
+    const sessions = scope === "all" ? this.channels.keys() : [target];
+    const sources: LogSource[] = [];
+    const histories = new Map<Session, LogGaps>();
+    for (const session of sessions) {
+      const channel = this.channel(session);
+      sources.push({ ...channel.source });
+      histories.set(session, channel.gaps.snapshot());
+    }
+    const state = scope === "all" ? this.streamState : this.state(target);
+    const header = {
+      deviceId: this.deviceId,
+      state,
+      sources,
+      unclassified: this.unclassified,
+      until: this.cursor(until, sessionId),
+    };
+    const result = (end: number): LogsResult => {
+      const gaps: LogGap[] = [];
+      for (const [session, history] of histories) {
+        if (!exporting) history.refreshEviction(this.channel(session).gaps);
+        for (const { reason, at, message } of history.between(after, end, since)) {
+          const resumeCursor = this.cursor(at, session);
+          const gap = { reason, resumeCursor, ...(message && { message }) };
+          gaps.push(
+            session ? { ...gap, source: "app", sessionId: session } : { ...gap, source: "system" },
+          );
+        }
+      }
+      return {
+        ...header,
+        gaps,
+        entries: [],
+        hasMore: end < until,
+        endCursor: this.cursor(end, sessionId),
+      };
+    };
+    return {
+      result,
+      rows: (start: number) => this.buffer.read(start, until, since, histories),
+      progress: exporting ? this.watchExport(range, until, histories) : undefined,
+    };
   }
 
-  watchExport(range: LogRange, until: number) {
-    const sessions = this.sessions(range);
+  private watchExport(range: LogRange, until: number, histories: Map<Session, LogGaps>) {
     const progress = {
       scanned: range.after,
       missed: false,
@@ -281,14 +289,11 @@ export class LogWindow {
       },
     };
     const onEviction: Eviction = (session, sequence, received) => {
-      if (
-        sequence > progress.scanned &&
-        sequence <= until &&
-        received >= range.since &&
-        sessions.has(session)
-      ) {
-        progress.missed = true;
-      }
+      if (sequence <= progress.scanned || sequence > until || received < range.since) return;
+      const history = histories.get(session);
+      if (!history) return;
+      history.evict(sequence, received);
+      progress.missed = true;
     };
     this.evictions.add(onEviction);
     return progress;

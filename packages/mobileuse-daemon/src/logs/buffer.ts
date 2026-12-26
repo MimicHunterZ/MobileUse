@@ -1,21 +1,33 @@
-import type { LogEntry } from "@mimichunterz/mobileuse-protocol";
+import {
+  DEFAULT_LOG_BUFFER,
+  DEFAULT_SYSTEM_LOG_BUFFER,
+  type LockAcquireParams,
+  type LogEntry,
+  parseLogBytes,
+} from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
 export interface LogBudget {
   app: number;
   system: number;
 }
 
-interface Block {
-  data: Buffer;
-  offset: number;
-  live: number;
+export function logBudget(params: LockAcquireParams): LogBudget {
+  const app = parseLogBytes(params.logBuffer ?? DEFAULT_LOG_BUFFER);
+  const system = parseLogBytes(params.systemLogBuffer ?? DEFAULT_SYSTEM_LOG_BUFFER);
+  if (!app || !system)
+    throw new RpcProtocolError(
+      "INVALID_ARGS",
+      "Log buffers require a positive size in B, KiB or MiB",
+    );
+  return { app, system };
 }
 
 interface Row {
   sequence: number;
   sessionId: string | undefined;
   received: number;
-  block: Block;
+  block: Buffer;
   offset: number;
   size: number;
   next?: Row;
@@ -27,36 +39,34 @@ type ReportEviction = (sessionId: string | undefined, sequence: number, received
 
 class LogQueue {
   bytes = 0;
-  private block: Block | undefined;
   private spare: Buffer | undefined;
   private head: Row | undefined;
   private tail: Row | undefined;
 
   append(entry: LogEntry, received: number, json: string, size: number, capacity: number): Row {
-    let block = this.block;
-    if (!block || block.offset + size > block.data.length) {
+    const tail = this.tail;
+    let block = tail?.block;
+    let offset = tail ? tail.offset + tail.size : 0;
+    if (!block || offset + size > block.length) {
       const chunkSize = Math.min(capacity, BLOCK_BYTES);
-      const data =
+      block =
         size > chunkSize
           ? Buffer.allocUnsafeSlow(size)
           : (this.spare ?? Buffer.allocUnsafeSlow(chunkSize));
-      if (data === this.spare) this.spare = undefined;
-      block = { data, offset: 0, live: 0 };
-      this.block = block;
+      if (block === this.spare) this.spare = undefined;
+      offset = 0;
     }
     const row: Row = {
       sequence: entry.sequence,
       sessionId: entry.source === "app" ? entry.sessionId : undefined,
       received,
       block,
-      offset: block.offset,
+      offset,
       size,
     };
-    block.data.write(json, block.offset, size);
-    block.offset += size;
-    block.live++;
+    block.write(json, offset, size);
     this.bytes += size;
-    if (this.tail) this.tail.next = row;
+    if (tail) tail.next = row;
     else this.head = row;
     this.tail = row;
     return row;
@@ -69,10 +79,9 @@ class LogQueue {
     delete row.next;
     if (!this.head) this.tail = undefined;
     this.bytes -= row.size;
-    const { block } = row;
-    if (--block.live === 0) {
-      if (block === this.block) block.offset = 0;
-      else if (block.data.length === BLOCK_BYTES) this.spare = block.data;
+    // Rows from the same block are contiguous in this queue.
+    if (row.block.length === BLOCK_BYTES && row.block !== this.head?.block) {
+      this.spare = row.block;
     }
     return row;
   }
@@ -155,7 +164,12 @@ export class LogBuffer {
     yield* this.ordered.values();
   }
 
-  *read(after: number, until: number, since: number, sessions: ReadonlySet<string | undefined>) {
+  *read(
+    after: number,
+    until: number,
+    since: number,
+    sessions: Pick<ReadonlySet<string | undefined>, "has">,
+  ) {
     for (const row of this.candidates(after, until)) {
       if (row && row.sequence > until) break;
       if (!row || row.sequence <= after || row.received < since || !sessions.has(row.sessionId)) {
@@ -163,7 +177,7 @@ export class LogBuffer {
         continue;
       }
       const { block, offset, size } = row;
-      const entry: LogEntry = JSON.parse(block.data.toString("utf8", offset, offset + size));
+      const entry: LogEntry = JSON.parse(block.toString("utf8", offset, offset + size));
       yield { entry, size };
     }
   }

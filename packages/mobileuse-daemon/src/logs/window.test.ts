@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { duplexPair } from "node:stream";
-import { setTimeout as delay } from "node:timers/promises";
+import { setTimeout as delay, setImmediate as yieldToIO } from "node:timers/promises";
 import {
   DaemonMethod,
   type LogLevel,
@@ -10,7 +10,8 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import { expect, it } from "vitest";
-import { logBudget, readLogs, validateLogQuery } from "./query.ts";
+import { logBudget } from "./buffer.ts";
+import { readLogs, validateLogQuery } from "./query.ts";
 import { LogWindow } from "./window.ts";
 
 const a = { appId: "demo", pid: 20, sessionId: "sess_a" };
@@ -26,7 +27,7 @@ function setup(budget: Parameters<typeof logBudget>[0]) {
   window.update(undefined, "active");
   const cursor = window.cursor(window.tail, a.sessionId);
   function log(pid: number, message: string, level: LogLevel) {
-    const sessionId = [a, b].find((target) => target.pid === pid)?.sessionId;
+    const sessionId = window.targets().find((target) => target.pid === pid)?.sessionId;
     window.append(sessionId, {
       pid,
       level,
@@ -105,6 +106,35 @@ it("protects the quiet app and system buffers and reports only relevant eviction
     gaps: [{ reason: "loss" }],
   });
   expect((await read({ after: other })).gaps).toEqual([]);
+});
+
+it("preserves messages and session identities across repeated partial app evictions", async () => {
+  const { window, log, read } = setup({ logBuffer: "92KiB" });
+  const other = { ...a, pid: 22, sessionId: "sess_c" };
+  window.add(other);
+  window.update(other.sessionId, "active");
+  const after = window.cursor(window.tail, a.sessionId);
+  const quiet = { sessionId: b.sessionId, message: "quiet" };
+  log(b.pid, quiet.message, "info");
+  const sent = [];
+  const sizes = [12, 20, 28, 12, 20, 28, 12, 20, 28, 12, 20, 28];
+  for (const [index, size] of sizes.entries()) {
+    const target = index % 2 ? other : a;
+    const message = String(index) + "x".repeat(size * 1024);
+    log(target.pid, message, "info");
+    sent.push({ sessionId: target.sessionId, message });
+    const page = await read({ scope: "all", after });
+    expect(page.entries).toMatchObject([quiet, ...sent.slice(-4)]);
+  }
+  const large = { sessionId: a.sessionId, message: "大".repeat(24 * 1024) };
+  log(a.pid, large.message, "info");
+  log(other.pid, "after", "info");
+  const page = await read({ scope: "all", after });
+  expect(page.entries).toMatchObject([
+    quiet,
+    large,
+    { sessionId: other.sessionId, message: "after" },
+  ]);
 });
 
 it("does not turn missing coverage, a clear or a disconnect into zero errors", async () => {
@@ -186,6 +216,38 @@ it("paginates by serialized RPC size and freezes a multi-page export", async () 
   expect((await read({ after: next.endCursor })).entries.map((e) => e.message)).toEqual(["later"]);
 });
 
+it("excludes evictions from sessions added after an all-scope page starts", async () => {
+  const { window, read, log } = setup({ logBuffer: "1KiB" });
+  log(1, "before", "info");
+  const page = read({ scope: "all" });
+  const c = { appId: "new", pid: 22, sessionId: "sess_c" };
+  window.add(c);
+  window.update(c.sessionId, "active");
+  for (let i = 0; i < 2; i++) log(c.pid, "x".repeat(512), "info");
+  const { sources, gaps, endCursor } = await page;
+  expect(sources).not.toContainEqual(expect.objectContaining({ sessionId: c.sessionId }));
+  expect(gaps).toEqual([]);
+  const next = await read({ scope: "all", after: endCursor });
+  expect(next.gaps).toContainEqual(
+    expect.objectContaining({ sessionId: c.sessionId, reason: "evicted" }),
+  );
+});
+
+it("retains a page's original loss when later oversized entries arrive during the read", async () => {
+  const { window, read, log } = setup({ logBuffer: "1KiB" });
+  const oversized = "x".repeat(2048);
+  log(1, "before", "info");
+  log(a.pid, oversized, "warn");
+  log(a.pid, oversized, "warn");
+  const until = window.cursor(window.tail, a.sessionId);
+  const page = read({ scope: "all" });
+  for (let i = 0; i < 8; i++) log(a.pid, oversized, "warn");
+  expect(await page).toMatchObject({
+    endCursor: until,
+    gaps: [{ sessionId: a.sessionId, reason: "loss", resumeCursor: until }],
+  });
+});
+
 it("locates each page's own loss even after newer losses and a burst of oversized entries", async () => {
   const { cursor, read, log } = setup({ logBuffer: "1KiB", systemLogBuffer: "32MiB" });
   const oversized = "x".repeat(2048);
@@ -193,23 +255,51 @@ it("locates each page's own loss even after newer losses and a burst of oversize
   for (let i = 0; i < 100; i++) log(20, oversized, "warn");
   for (let i = 0; i < 18; i++) log(1, body, "info");
   log(20, oversized, "error");
-  const first = await read({ scope: "all", after: cursor });
+  const params = { scope: "all", after: cursor, export: true } as const;
+  const first = await read(params);
   expect(first.hasMore).toBe(true);
   expect(first.gaps).toMatchObject([{ reason: "loss", sessionId: a.sessionId }]);
+  for (let i = 0; i < 100; i++) log(20, oversized, "error");
   log(1, "outside", "info");
   log(20, oversized, "error");
   const next = await read({
-    scope: "all",
+    ...params,
     after: first.endCursor,
     until: first.until,
     continuation: true,
   });
-  expect(next.gaps).toMatchObject([{ reason: "loss", sessionId: a.sessionId }]);
+  expect(next.gaps).toMatchObject([
+    { reason: "loss", sessionId: a.sessionId, resumeCursor: first.until },
+  ]);
   expect(first.gaps).not.toEqual(next.gaps);
   expect(first.entries.length + next.entries.length).toBe(18);
   const newer = await read({ scope: "all", after: next.endCursor });
   expect(newer.gaps).toMatchObject([{ reason: "loss" }]);
   expect(newer.gaps).not.toEqual(next.gaps);
+});
+
+it("only rejects an export continuation if an evicted record was still unread", async () => {
+  const { cursor, read, log } = setup({ logBuffer: "32MiB", systemLogBuffer: "10KiB" });
+  const params = { scope: "all", after: cursor, export: true } as const;
+  log(a.pid, "x".repeat(MAX_FRAME_BYTES - 4096), "info");
+  log(1, "s".repeat(8192), "info");
+  log(a.pid, "\n".repeat(6 * 1024 * 1024), "info");
+  const { entries, endCursor, until } = await read(params);
+  expect(entries).toHaveLength(1);
+  const continuation = { ...params, after: endCursor, until, continuation: true };
+  const scanned = read(continuation);
+  const stillReading = await Promise.race([scanned.then(() => false), yieldToIO(true)]);
+  expect(stillReading).toBe(true);
+  const unread = read(continuation);
+  log(1, "t".repeat(8192), "info");
+  await expect(unread).rejects.toMatchObject({
+    code: "STALE_REF",
+    data: { gaps: [{ source: "system", reason: "evicted" }] },
+  });
+  const next = await scanned;
+  expect(next.entries.map((entry) => entry.pid)).toEqual([1, a.pid]);
+  expect(next.gaps).toEqual([]);
+  expect(next.endCursor).toBe(until);
 });
 
 it("reports unread evictions even during the initial export scan", async () => {

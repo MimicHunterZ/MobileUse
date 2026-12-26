@@ -9,23 +9,37 @@ interface Gap {
   message?: string;
 }
 
-// Gaps separated by a retained record can fall on opposite sides of a page.
+// A fixed export end can split a run between retained rows. Keep both endpoints.
 function compact(history: Gap[], buffer: LogBuffer) {
   const rows = buffer.sequences();
   let next = rows.next();
-  let written = 0;
-  let previous: number | undefined;
+  const compacted: Gap[] = [];
+  let start = 0;
   for (const gap of history) {
-    while (!next.done && next.value < gap.at) next = rows.next();
-    if (!written || previous !== next.value) written++;
-    previous = next.value;
-    history[written - 1] = gap;
+    while (!next.done && next.value < gap.at) {
+      next = rows.next();
+      start = compacted.length;
+    }
+    if (compacted.length === start + 2) compacted[start + 1] = gap;
+    else compacted.push(gap);
   }
-  history.length = written;
+  return compacted;
 }
 
 export class LogGaps {
   private readonly byReason = new Map<Reason, Gap[]>();
+
+  snapshot() {
+    const snapshot = new LogGaps();
+    // Active pages can share append-only histories until compaction replaces them.
+    for (const [reason, history] of this.byReason) snapshot.byReason.set(reason, history);
+    return snapshot;
+  }
+
+  refreshEviction(current: LogGaps) {
+    const eviction = current.byReason.get("evicted");
+    if (eviction) this.byReason.set("evicted", eviction);
+  }
 
   evict(at: number, received: number) {
     this.byReason.set("evicted", [{ at, received }]);
@@ -38,7 +52,8 @@ export class LogGaps {
       return;
     }
     history.push(gap);
-    if (history.length > 2 * (buffer.size + 1)) compact(history, buffer);
+    const maxCompacted = 2 * (buffer.size + 1);
+    if (history.length > 2 * maxCompacted) this.byReason.set(reason, compact(history, buffer));
   }
 
   *between(after: number, until: number, since: number) {

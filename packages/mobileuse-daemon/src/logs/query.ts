@@ -1,14 +1,10 @@
 import { setImmediate as yieldToIO } from "node:timers/promises";
 import {
-  DEFAULT_LOG_BUFFER,
-  DEFAULT_SYSTEM_LOG_BUFFER,
-  type LockAcquireParams,
   type LogEntry,
   LogLevels,
   type LogsParams,
   type LogsResult,
   MAX_FRAME_BYTES,
-  parseLogBytes,
 } from "@mimichunterz/mobileuse-protocol";
 import {
   MAX_RPC_TIMEOUT_MS,
@@ -16,19 +12,7 @@ import {
   type RpcReplyOptions,
 } from "@mimichunterz/mobileuse-rpc";
 import { parseDurationMs } from "../duration.ts";
-import type { LogBudget } from "./buffer.ts";
 import type { LogRange, LogWindow } from "./window.ts";
-
-export function logBudget(params: LockAcquireParams): LogBudget {
-  const app = parseLogBytes(params.logBuffer ?? DEFAULT_LOG_BUFFER);
-  const system = parseLogBytes(params.systemLogBuffer ?? DEFAULT_SYSTEM_LOG_BUFFER);
-  if (!app || !system)
-    throw new RpcProtocolError(
-      "INVALID_ARGS",
-      "Log buffers require a positive size in B, KiB or MiB",
-    );
-  return { app, system };
-}
 
 export function validateLogQuery(params: LogsParams) {
   const { after, app, clear, continuation, level, mark, scope, since, tag, text, until, wait } =
@@ -89,7 +73,7 @@ function requirePageProgress(
   });
 }
 
-export interface LogRead {
+interface LogRead {
   range: LogRange;
   params: LogsParams;
   requestId: string;
@@ -104,24 +88,18 @@ async function scanPage(window: LogWindow, read: LogRead, after: number, until: 
   const matches = filterFor(params);
   const frameBytes = (result: LogsResult) =>
     Buffer.byteLength(JSON.stringify({ id: requestId, result }));
-  const initial = window.result(range, until, until);
+  const page = window.page(range, until, params.export === true);
+  using progress = page.progress;
+  const initial = page.result(until);
   if (after === until) return initial;
   const header = frameBytes(initial);
   const available = MAX_FRAME_BYTES - header;
-  const page = (end: number) => {
-    const result = window.result(range, end, until);
-    result.sources = initial.sources;
-    result.state = initial.state;
-    result.unclassified = initial.unclassified;
-    return result;
-  };
   const entries: LogEntry[] = [];
-  using progress = params.export ? window.watchExport(range, until) : undefined;
   const check = () => {
     current();
     if (progress?.missed) {
       throw new RpcProtocolError("STALE_REF", "Logs were evicted during export", {
-        gaps: window.result(range, until, until).gaps,
+        gaps: page.result(until).gaps,
       });
     }
   };
@@ -130,26 +108,26 @@ async function scanPage(window: LogWindow, read: LogRead, after: number, until: 
   let end = until;
   let used = 0;
   let nextYield = performance.now() + 4;
-  for (const row of window.rows({ ...range, after }, until)) {
+  for (const row of page.rows(after)) {
+    if (row && matches(row.entry)) {
+      const { entry, size } = row;
+      const extra = size + (entries.length ? 1 : 0);
+      if (used + extra > available) {
+        requirePageProgress(entries, window, range.sessionId, entry);
+        end = entry.sequence - 1;
+        break;
+      }
+      entries.push(entry);
+      used += extra;
+    }
+    if (progress && row) progress.scanned = row.entry.sequence;
     if (performance.now() >= nextYield) {
       await yieldToIO();
       check();
       nextYield = performance.now() + 4;
     }
-    if (!row) continue;
-    const { entry, size } = row;
-    if (progress) progress.scanned = entry.sequence;
-    if (!matches(entry)) continue;
-    const extra = size + (entries.length ? 1 : 0);
-    if (used + extra > available) {
-      requirePageProgress(entries, window, range.sessionId, entry);
-      end = entry.sequence - 1;
-      break;
-    }
-    entries.push(entry);
-    used += extra;
   }
-  let result = page(end);
+  let result = page.result(end);
   // Concurrent evictions may add gap metadata during a long scan.
   while (frameBytes(result) + used > MAX_FRAME_BYTES) {
     const entry = entries.pop();
@@ -157,7 +135,7 @@ async function scanPage(window: LogWindow, read: LogRead, after: number, until: 
       throw new RpcProtocolError("UNSUPPORTED", "Log source metadata exceeds the RPC frame size");
     requirePageProgress(entries, window, range.sessionId, entry);
     used -= Buffer.byteLength(JSON.stringify(entry)) + 1;
-    result = page(entry.sequence - 1);
+    result = page.result(entry.sequence - 1);
   }
   result.entries = entries;
   if (read.reply && entries.length) reservation.send(read.reply);

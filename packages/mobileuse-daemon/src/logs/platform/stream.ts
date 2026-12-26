@@ -60,7 +60,7 @@ export function openLogStream(adapter: LogAdapter, sink: LogSink): LogStream {
     }
   }
 
-  return { ready: channel.ready, closed: channel.closed, track, close: channel.close };
+  return { canProbe: channel.canProbe, closed: channel.closed, track, close: channel.close };
 }
 
 interface LogPipe extends Omit<LogStream, "track"> {
@@ -74,8 +74,8 @@ export function watchLogCommand(adapter: LogCommand, decoder: LogDecoder): LogPi
     execArgv: [],
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
-  const ready = Promise.withResolvers<void>();
-  let timer = setTimeout(ready.resolve, 1000);
+  const canProbe = Promise.withResolvers<void>();
+  let timer = setTimeout(canProbe.resolve, 1000);
   let detail = "";
   child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
     detail = chunk.trim();
@@ -108,8 +108,8 @@ export function watchLogCommand(adapter: LogCommand, decoder: LogDecoder): LogPi
         if (first) {
           first = false;
           clearTimeout(timer);
-          if (adapter.platform === "ios") timer = setTimeout(ready.resolve, 10);
-          else ready.resolve();
+          if (adapter.platform === "ios") timer = setTimeout(canProbe.resolve, 10);
+          else canProbe.resolve();
         }
         decoder.push(chunk);
         await setImmediate();
@@ -120,10 +120,10 @@ export function watchLogCommand(adapter: LogCommand, decoder: LogDecoder): LogPi
       throw new Error(`${adapter.command} log stream ended (${detail})`);
     } finally {
       close();
-      ready.reject(new Error("Log stream stopped before startup"));
+      canProbe.reject(new Error("Log stream stopped before startup"));
       await exited;
     }
   }
 
-  return { ready: ready.promise, closed: consume(), signal: stopped.signal, close };
+  return { canProbe: canProbe.promise, closed: consume(), signal: stopped.signal, close };
 }

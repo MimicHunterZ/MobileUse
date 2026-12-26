@@ -1,12 +1,16 @@
 import { addAbortListener } from "node:events";
 import type { LogsParams, LogsResult, Platform } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
+import {
+  RPC_RECEIPT_MARGIN_MS,
+  RpcProtocolError,
+  type RpcReplyOptions,
+} from "@mimichunterz/mobileuse-rpc";
 import { type ConnectedApp, matchesApp } from "../session/registry.ts";
 import type { LogBudget } from "./buffer.ts";
 import type { LogSink, LogStream } from "./platform/types.ts";
 import { isProbe, LogProbe } from "./probe.ts";
 import { readLogs, validateLogQuery } from "./query.ts";
-import { type LogRange, LogWindow } from "./window.ts";
+import { LogWindow } from "./window.ts";
 
 interface Binding {
   app: ConnectedApp;
@@ -205,17 +209,6 @@ export class DeviceLogs {
     return targets[0]?.sessionId;
   }
 
-  private position(sessionId?: string) {
-    const { window } = this;
-    const range: LogRange = {
-      scope: sessionId ? "app" : "all",
-      sessionId,
-      after: window.tail,
-      since: 0,
-    };
-    return window.result(range, window.tail, window.tail);
-  }
-
   async query(
     params: LogsParams,
     timeoutMs: number,
@@ -230,9 +223,9 @@ export class DeviceLogs {
     const { since, waitMs } = validateLogQuery(params);
     if (params.clear) {
       window.clear();
-      return this.position();
+      return window.position(undefined);
     }
-    const deadline = Date.now() + Math.max(1, timeoutMs - 200);
+    const deadline = Date.now() + Math.max(1, timeoutMs - RPC_RECEIPT_MARGIN_MS);
     const current = window.guard(active);
     if (params.mark) {
       const app = await resolve(active);
@@ -242,7 +235,7 @@ export class DeviceLogs {
       if (probe) await probe.confirm(active, deadline);
       this.checkSystem();
       current();
-      const result = this.position(app.sessionId);
+      const result = window.position(app.sessionId);
       if (result.state === "starting") {
         result.state = "unavailable";
         result.sources = result.sources.map((source) => ({

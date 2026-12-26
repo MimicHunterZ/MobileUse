@@ -66,7 +66,7 @@ export class LogProbe {
 
   private async prepare(signal: AbortSignal) {
     try {
-      await Promise.all([this.stream.ready, this.stream.track(this.app, signal)]);
+      await Promise.all([this.stream.canProbe, this.stream.track(this.app, signal)]);
       if (!signal.aborted) this.send(50);
     } catch (error) {
       if (!signal.aborted) this.fail(error);

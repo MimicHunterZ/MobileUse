@@ -18,7 +18,7 @@ export interface LogTarget {
 }
 
 export interface LogStream {
-  readonly ready: Promise<void>;
+  readonly canProbe: Promise<void>;
   readonly closed: Promise<void>;
   track(target: LogTarget, signal: AbortSignal): Promise<void>;
   close(): void;

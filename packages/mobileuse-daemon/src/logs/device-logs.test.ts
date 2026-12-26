@@ -14,10 +14,10 @@ import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished } from "vitest";
 import { LockManager } from "../lock-manager.ts";
 import { type ConnectedApp, Registry } from "../session/registry.ts";
+import { logBudget } from "./buffer.ts";
 import { DeviceLogs } from "./device-logs.ts";
 import { decodeIos, iosSystemProcess } from "./platform/ios.ts";
 import { openLogStream } from "./platform/stream.ts";
-import { logBudget } from "./query.ts";
 
 const pid = process.pid;
 const deviceId = "host";
