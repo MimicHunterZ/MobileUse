@@ -1,8 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { type AddressInfo, createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   type DeviceDiscoveryBackend,
@@ -277,7 +279,31 @@ describe("mobileuse CLI + mobileuse-daemon + fake Android SDK end-to-end", () =>
     expect(recovered.protocolMismatches).toBeUndefined();
   });
 
-  it("keeps log history independent of the default app and invalidates cursors on clear", async () => {
+  it("returns promptly when the Android backend cannot open a device log stream", async () => {
+    const paths = resolveMobileUsePaths(tmpHome);
+    const lock = await runCli(["lock"], { paths, env: {} });
+    const env = { MOBILEUSE_LOCK: JSON.parse(lock.stdout).data.lockId, MOBILEUSE_HOME: tmpHome };
+    const result = await runCli(["logs", "--scope", "system", "--wait", "5s"], { paths, env });
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: true,
+      data: {
+        state: "unavailable",
+        sources: [{ reason: "No platform log stream for this device" }],
+      },
+    });
+    const child = spawn(
+      process.execPath,
+      [join(import.meta.dirname, "bin.ts"), "logs", "--scope", "all", "--follow"],
+      { env, timeout: 5000, killSignal: "SIGKILL" },
+    );
+    const closed = once(child, "close");
+    const pages = [];
+    for await (const line of createInterface({ input: child.stdout })) pages.push(JSON.parse(line));
+    expect((await closed)[0]).toBe(0);
+    expect(pages).toMatchObject([{ ok: true, data: { state: "unavailable", entries: [] } }]);
+  });
+
+  it("keeps existing log cursors valid when clearing cannot establish a history boundary", async () => {
     const paths = resolveMobileUsePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });
     const env = { MOBILEUSE_LOCK: JSON.parse(lock.stdout).data.lockId, MOBILEUSE_APP: "another" };
@@ -287,13 +313,19 @@ describe("mobileuse CLI + mobileuse-daemon + fake Android SDK end-to-end", () =>
       return JSON.parse(result.stdout).data;
     }
     const system = await query("logs", "--scope", "system");
-    expect(system.sources).toEqual([{ source: "system", state: "idle", lastSequence: 0 }]);
+    expect(system.sources).toMatchObject([
+      { source: "system", state: "unavailable", lastSequence: 0 },
+    ]);
     const marked = await query("logs", "--mark", "--app", "com.example.demo");
     expect(marked.state).toBe("unavailable");
     const history = await query("logs", "--after", marked.endCursor);
     expect(history.sources).toMatchObject([{ source: "app", appId: "com.example.demo" }]);
     const all = await query("logs", "--scope", "all");
-    expect(all.sources).toHaveLength(2);
+    expect(all.sources).toMatchObject([
+      { source: "system" },
+      { source: "app", state: "unavailable" },
+      { source: "app", appId: "com.example.demo" },
+    ]);
     const script = await query(
       "run",
       'return await mobileuse.logs({ scope: "all" })',
@@ -301,18 +333,14 @@ describe("mobileuse CLI + mobileuse-daemon + fake Android SDK end-to-end", () =>
       "other",
     );
     expect(script.sources).toEqual(all.sources);
-    const cleared = await query("run", "return await mobileuse.logs({ clear: true })");
-    expect(cleared.sources).toEqual(all.sources);
-    expect(cleared.gaps).toEqual([]);
-    const stale = await runCli(["logs", "--after", marked.endCursor], { paths, env });
-    expect(JSON.parse(stale.stdout).error).toMatchObject({
-      code: "STALE_REF",
-      data: { reason: "cleared" },
-    });
+    const failed = await runCli(["logs", "--clear"], { paths, env });
+    expect(JSON.parse(failed.stdout)).toMatchObject({ ok: false, error: { code: "UNSUPPORTED" } });
+    const preserved = await query("logs", "--after", marked.endCursor);
+    expect(preserved.sources).toEqual(history.sources);
     await query("unlock");
     const replacement = await query("lock");
     const changed = await runCli(
-      ["logs", "--lock", replacement.lockId, "--after", cleared.endCursor],
+      ["logs", "--lock", replacement.lockId, "--after", marked.endCursor],
       { paths, env },
     );
     expect(JSON.parse(changed.stdout).error).toMatchObject({
@@ -374,7 +402,7 @@ describe("mobileuse CLI + mobileuse-daemon + fake Android SDK end-to-end", () =>
         { lock, scope: "system" },
         protocol.LogsResultSchema,
       );
-      expect(initial).toMatchObject({ state: "idle", entries: [], hasMore: false });
+      expect(initial).toMatchObject({ state: "unavailable", entries: [], hasMore: false });
       await request(
         DaemonMethod.TREE_GET,
         protocol.TreeGetParamsSchema,

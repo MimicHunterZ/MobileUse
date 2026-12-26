@@ -56,10 +56,11 @@ pnpm e2e flutter --platform android --suite logs --device "$SERIAL"
 pnpm e2e flutter --platform ios --suite logs --device "$UDID"
 ```
 
-- Android 在 Code Mode 中先发起日志等待，再提交输入。用界面和回调核对回执游标，验证重新筛选、导出、清空、换锁及小容量下的淘汰。用独立 logcat 核对探测标记是否复用。持续跟随期间，验证多轮回调、取消后正常输入和空闲锁到期。
-- Android Demo 的 Debug 入口 `SecondaryTapActivity` 在 `:logs` 子进程中调用 `MobileUseSdk.init(application)`。同一包名下同时保留主进程和子进程，用独立 logcat 复核未选子进程的输入回调。选定两个 PID 后，检查应用选择歧义、候选游标和合并查询。
-- iOS 安装 Demo 和 Mixed 两个可执行文件都名为 Host 的示例。根据回调文件核对统一日志，按 PID、路径和会话区分两个应用及重启前后的记录。
-- Flutter 通过宿主原生求值输出随机消息。Android 同时安装原生示例，先验证未选中的应用回调不会出现在查询中，再绑定该应用，核对合并查询与原游标的范围。
+- Android 用 `run-as` 启动独立的无 SDK 进程并写入日志，用设备 shell 写入系统记录。换锁后首次查询和首次导出都要能读到之前的输出。核对应用启动、包名、正则、大小写、项目范围和内部标记。清空后本锁不再返回旧日志。
+- Android 在 Code Mode 中先发起日志等待，再提交输入。用界面和回调核对回执游标，验证重新筛选、导出、清空、换锁及小容量下的淘汰。用独立 logcat 核对探测标记是否复用。清空后从当前游标执行 `logs --scope all --follow`，确认订阅已 `active` 后再取应用标记并发送输入，验证多轮回调、取消后正常输入和按游标继续跟随时的锁到期行为。
+- Android Demo 的 Debug 入口 `SecondaryTapActivity` 在 `:logs` 子进程中调用 `MobileUseSdk.init(application)`。同一包名下同时保留主进程和子进程，用独立 logcat 复核未选子进程的输入回调能在设备查询中按进程名找到，且不带 SDK 会话。选定两个 PID 后，检查应用选择歧义、候选游标和合并查询。
+- iOS 安装 Demo 和 Mixed 两个可执行文件都名为 Host 的示例。根据回调文件核对统一日志，按 PID、路径和会话区分两个应用及重启前后的记录。确认 Mixed 的回调仍可读后，让 Demo 连续写入超过共享应用容量的日志，核对 Mixed 的旧回调被淘汰及原游标返回的缺口。
+- Flutter 通过宿主原生求值输出随机消息。Android 同时安装原生示例，先验证未选中的应用回调只出现在合并查询中，再绑定该应用，核对合并查询与原游标的范围。
 
 ### Android 崩溃记录
 
@@ -71,7 +72,9 @@ pnpm e2e flutter --platform ios --suite logs --device "$UDID"
 pnpm e2e android --suite logs-crash --device "$SERIAL"
 ```
 
-该用例通过 `am crash` 触发本仓库 Demo 的异常，按原会话游标读取多行异常栈，与 `logcat -b crash --pid` 输出逐条核对。另从崩溃前的游标核对 `system_server` 关于该 PID 和包名的进程死亡事件。进程断开后仍可用原游标查到崩溃前的业务回调。
+标记恢复用例只在专用模拟器中临时将 `log.tag.MobileUseProbe` 调整为 WARN。核对已有命中时不会额外等待到锁过期、清空失败后原游标有效、未确认期间启动的子进程能按名称查到第一批记录，以及恢复 INFO 后同锁重新确认。退出时还原原属性。
+
+崩溃用例通过 `am crash` 触发本仓库 Demo 的异常，按原会话游标读取多行异常栈，与 `logcat -b crash --pid` 输出逐条核对。另从崩溃前的游标核对 `system_server` 关于该 PID 和包名的进程死亡事件。进程断开后仍可用原游标查到崩溃前的业务回调。换锁后用 `is:crash`、`is:stacktrace` 和 `package:mine` 回查同一条设备异常，核对正文一致且没有绑定新会话。
 
 ## 应用内求值
 

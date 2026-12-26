@@ -6,7 +6,7 @@ import { closeApps } from "./dual.ts";
 import { checkedDiff, dataFile, node, ref, session } from "./fixture.ts";
 import { device, install, launch, sim, waitApp } from "./host.ts";
 
-test("attributes callbacks to same-named executables and preserves the original session after restart", async () => {
+test("separates same-named apps and restarted sessions while retaining one FIFO across apps", async () => {
   const demo = install(device, "Demo").bundle;
   const mixed = install(device, "Mixed").bundle;
   const running = new Set<string>();
@@ -17,7 +17,7 @@ test("attributes callbacks to same-named executables and preserves the original 
       Array.from(running, (bundle) => [device, bundle]),
     ),
   );
-  const lock = cli("lock", "-d", device).lockId;
+  const lock = cli("lock", "-d", device, "--log-buffer", "1MiB").lockId;
   cli.env.MOBILEUSE_LOCK = lock;
   const callbacks = ["--tag", "TapCase"];
   async function start(bundle: string) {
@@ -107,4 +107,27 @@ test("attributes callbacks to same-named executables and preserves the original 
     other.entry,
     current.entry,
   ]);
+
+  const quiet = ["logs", "--after", other.after, ...callbacks];
+  expect(cli(...quiet).entries).toEqual([other.entry]);
+  cli(
+    "eval",
+    "--app",
+    demo,
+    "--timeout",
+    "30s",
+    `let body = String(repeating: "x", count: 768)
+    for batch in 0..<24 {
+      for i in 0..<64 { NSLog("burst %d %@", batch * 64 + i, body) }
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    NSLog("burst complete")
+    return true`,
+  );
+  const latest = cli("logs", "--after", current.after, "--text", "burst complete", "--wait", "5s");
+  expect(latest.entries).toMatchObject([{ appId: demo, message: "burst complete" }]);
+  expect(cli(...quiet)).toMatchObject({
+    entries: [],
+    gaps: expect.arrayContaining([expect.objectContaining({ source: "app", reason: "evicted" })]),
+  });
 }, 600_000);

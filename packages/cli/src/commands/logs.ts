@@ -13,14 +13,16 @@ export interface LogQuery {
 }
 
 export function parseLogs(args: LogCommand): LogQuery {
-  const { app, scope, after, since, level, tag, text } = args.values;
+  const { app, scope, after, since, level, tag, text, filter } = args.values;
+  const projectApps = args.values["project-apps"];
+  const matchCase = args.booleans.has("match-case");
   const wait = args.path === "logs" ? args.values.wait : undefined;
   const mark = args.booleans.has("mark");
   const clear = args.booleans.has("clear");
-  if (app && scope && scope !== "app")
+  if ((app && scope && scope !== "app") || (!filter && (projectApps || matchCase)))
     throw new RpcProtocolError("INVALID_ARGS", commands.logs.constraints[0]);
   const follow = args.booleans.has("follow");
-  const filtered = scope || after || since || level || tag || text || wait || follow;
+  const filtered = scope || after || since || level || tag || text || filter || wait || follow;
   if (((mark || clear) && filtered) || (clear && (mark || app)))
     throw new RpcProtocolError("INVALID_ARGS", commands.logs.constraints[1]);
 
@@ -31,16 +33,19 @@ export function parseLogs(args: LogCommand): LogQuery {
       `--wait plus --timeout must not exceed ${MAX_RPC_TIMEOUT_MS}ms`,
     );
   return {
-    timeoutMs: mark || follow || wait ? receiptTimeoutMs(timeoutMs) : timeoutMs,
+    timeoutMs: receiptTimeoutMs(timeoutMs),
     params: {
       ...snapshotTarget(args),
-      ...(args.path === "logs export" && { export: true }),
+      ...(args.path === "logs export" && { exportAt: Date.now() }),
       ...(scope && { scope }),
       ...(after && { after }),
       ...(since && { since }),
       ...(level && { level }),
       ...(tag && { tag }),
       ...(text && { text }),
+      ...(filter && { filter }),
+      ...(matchCase && { matchCase }),
+      ...(projectApps && { projectApps }),
       ...(wait && { wait }),
       ...(mark && { mark }),
       ...(clear && { clear }),

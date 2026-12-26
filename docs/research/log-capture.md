@@ -90,7 +90,7 @@ Xcode 26.6，iPhone 17 Pro，iOS 26.5。通过 `xcrun simctl spawn <udid>` 在�
 
 用独立 Node.js 原型复用项目的 [LockManager](../../packages/mobileuse-daemon/src/lock-manager.ts)。先登记日志等待并退出设备队列，随后入队的操作能写入并唤醒读者，主动解锁可通知等待者。断言还覆盖多来源分页、原游标回读、空结果推进、按来源报缺口、清空后游标失效。原型未覆盖自然到期的主动回收。
 
-两种存储策略各在独立进程内连续处理 120 万条合成 NDJSON，每条含换行 1,024 B。每批 500 条，应用 A、B 和系统比例为 7∶1∶2，应用共享 16 MiB，系统独享 4 MiB。应用超额优先淘汰当前占用最多的应用的最旧记录。每 20 万条显式调用一次 GC，记录 `process.memoryUsage()`。下表单位 MiB。
+两种存储策略各在独立进程内连续处理 120 万条合成 NDJSON，每条含换行 1,024 B。每批 500 条，应用 A、B 和系统比例为 7∶1∶2，应用共享 16 MiB，系统独享 4 MiB。每 20 万条显式调用一次 GC，记录 `process.memoryUsage()`。下表仅记录旧原型的测量结果（单位 MiB）。原型在应用缓冲区超出容量时，从占用最多的应用中淘汰最旧记录。当前实现见[读取和回收](../architecture/device-logs.md#读取和回收)。
 
 | 存储 | 120 万条时正文 | 底层 ArrayBuffer | JS 已用堆 | 进程 RSS | 清空并两次 GC 后 ArrayBuffer / RSS |
 |---|---:|---:|---:|---:|---:|

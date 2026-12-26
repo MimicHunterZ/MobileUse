@@ -14,12 +14,18 @@ import type { LogWindow } from "./window.ts";
 
 const markerId = new RegExp(LOGS_PROBE_ID_PATTERN);
 
-export function isProbe(platform: Platform, record: PlatformLog) {
+export function probeId(platform: Platform, record: PlatformLog) {
   const dedicated =
     platform === "ios"
       ? record.subsystem === LOGS_PROBE_SUBSYSTEM && record.category === LOGS_PROBE_TAG
       : record.tag === LOGS_PROBE_TAG;
-  return dedicated && markerId.test(record.message);
+  if (!dedicated) return;
+  // Android 7's shell log command appends a space after the last argument.
+  const id =
+    platform === "android" && (record.uid === 2000 || record.uid === 0)
+      ? record.message.trimEnd()
+      : record.message;
+  return markerId.test(id) ? id : undefined;
 }
 
 export class LogProbe {

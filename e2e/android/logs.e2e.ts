@@ -14,6 +14,7 @@ import { APP_ID, adb, device, installDemo } from "./demo.ts";
 import {
   callbacks,
   launch,
+  launchSecondary,
   secondaryProcess,
   setup,
   stopDemoAndCheckSystem,
@@ -29,6 +30,89 @@ function probes(pid: number) {
     .split(/\r?\n/)
     .filter((line) => pattern.test(line));
 }
+
+it("loads pre-lock startup and non-SDK logs on the first device query and export", async () => {
+  const { cli, pid } = await setup();
+  const id = randomUUID();
+  const boot = `Listening on localabstract:mobileuse_${pid}`;
+  adb(device, "shell", "run-as", APP_ID, "log", "-p", "e", "-t", "NetworkSync", id);
+  adb(device, "shell", "log", "-p", "w", "-t", "SystemCase", id);
+  adb(device, "shell", "log", "-p", "i", "-t", LOGS_PROBE_TAG, `ordinary-${id}`);
+  const raw = adb(
+    device,
+    "logcat",
+    "-d",
+    "-v",
+    "raw",
+    "-s",
+    "NetworkSync:E",
+    "MobileUseTransport:I",
+    `${LOGS_PROBE_TAG}:I`,
+  );
+  expect(raw).toContain(boot);
+  expect(raw).toContain(id);
+  relock(cli, device);
+
+  const filter = `package=:${APP_ID} & (tag:Network | tag:Login) & level:ERROR & -message:cancelled & message:${id}`;
+  const all = ["--scope", "all"];
+  const result: LogsResult = cli("logs", ...all, "--filter", filter);
+  expect(result.state).toBe("active");
+  expect(result.entries).toMatchObject([
+    {
+      source: "app",
+      appId: APP_ID,
+      tag: "NetworkSync",
+      level: "error",
+      message: expect.stringContaining(id),
+    },
+  ]);
+  expect(result.entries[0]).not.toHaveProperty("sessionId");
+  expect(result.entries[0]?.pid).not.toBe(pid);
+  const startup: LogsResult = cli(
+    "logs",
+    ...all,
+    "--filter",
+    `process=:${APP_ID} message:"${boot}"`,
+  );
+  expect(startup.entries).toContainEqual(
+    expect.objectContaining({ pid, appId: APP_ID, message: boot }),
+  );
+  const options = {
+    scope: "all",
+    filter: `package:mine tag~:"^Network(Sync)?$" message:${id}`,
+    projectApps: `dev.other,${APP_ID}`,
+    matchCase: true,
+  };
+  const script = cli("run", `return await mobileuse.logs(${JSON.stringify(options)})`, ...target);
+  expect(script.entries).toEqual(result.entries);
+  expect(
+    cli("logs", ...all, "--filter", `tag:networksync message:${id}`, "--match-case").entries,
+  ).toEqual([]);
+  expect(
+    cli("logs", "--scope", "system", "--filter", `tag:SystemCase message:${id}`).entries,
+  ).toMatchObject([{ source: "system", tag: "SystemCase" }]);
+  expect(cli.error(2, "logs", ...all, "--filter", "package:mine").code).toBe("INVALID_ARGS");
+  expect(cli("logs", "--mark", ...target).state).toBe("active");
+  expect(cli("logs", "--text", id, ...target).entries).toEqual([]);
+  const probes: LogsResult = cli("logs", ...all, "--tag", LOGS_PROBE_TAG);
+  const marker = new RegExp(LOGS_PROBE_ID_PATTERN);
+  expect(probes.entries.some(({ message }) => marker.test(message.trimEnd()))).toBe(false);
+  const ordinary = raw.split(/\r?\n/).find((line) => line.startsWith(`ordinary-${id}`));
+  expect(ordinary).toBeDefined();
+  expect(probes.entries).toContainEqual(expect.objectContaining({ message: ordinary }));
+  cli("logs", "--clear");
+  expect(cli("logs", ...all, "--text", id).entries).toEqual([]);
+
+  relock(cli, device);
+  const file = join(cli.home, "startup.jsonl");
+  const exported = cli("logs", "export", ...all, "--filter", filter, "--output", file);
+  expect(exported).toMatchObject({ written: 1, complete: true });
+  expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({
+    tag: "NetworkSync",
+    appId: APP_ID,
+    message: result.entries[0]?.message,
+  });
+});
 
 it("waits before input, replays the receipt with new filters and rotates cursors on clear and relock", async () => {
   const { cli, pid } = await setup();
@@ -161,14 +245,12 @@ it("reports evictions under a small lock budget and keeps ordinary UUID messages
   expect(cli("logs", "--after", gap.resumeCursor, "--text", id).entries).toEqual(result.entries);
 });
 
-it("streams repeated callbacks, cancels one reader and lets an idle lock expire", async () => {
+it("follows the Android stream, cancels one reader and lets a lock expire", async () => {
   const { cli } = await setup();
   cli("unlock");
   cli.env.MOBILEUSE_LOCK = cli("lock", "-d", device, "--ttl", "6s").lockId;
-  const ready = cli("logs", "--mark", ...target);
-  expect(ready.state).toBe("active");
-  async function follow(cursor: string) {
-    const child = cli.start("logs", "--after", cursor, ...callbacks, "--follow", "--wait", "200ms");
+  function follow(...args: string[]) {
+    const child = cli.start("logs", ...args, ...callbacks, "--follow");
     const closed = once(child, "close");
     onTestFinished(async () => {
       if (child.exitCode === null) child.kill();
@@ -181,15 +263,25 @@ it("streams repeated callbacks, cancels one reader and lets an idle lock expire"
       await expect.poll(() => messages.length, { timeout: 12000 }).toBeGreaterThan(0);
       return JSON.parse(messages.shift() ?? "");
     }
-    expect(await next()).toMatchObject({ ok: true, data: { state: "active", entries: [] } });
     return { child, closed, next };
   }
 
-  const reader = await follow(ready.endCursor);
+  const cleared = cli("logs", "--clear");
+  const reader = follow(
+    "--scope",
+    "all",
+    "--after",
+    cleared.endCursor,
+    "--filter",
+    "tag:Tap -message:ignored",
+  );
+  expect(await reader.next()).toMatchObject({ ok: true, data: { state: "active", entries: [] } });
+  expect(cli("logs", "--mark", ...target).state).toBe("active");
   for (const value of ["Draft", "Draf"]) {
     if (value === "Draf") cli("key", "DELETE", ...target);
     cli("key", "ENTER", ...target);
-    const page = await reader.next();
+    let page = await reader.next();
+    if (page.data?.entries.length === 0 && page.data.gaps.length) page = await reader.next();
     expect(page.data.entries).toMatchObject([{ message: `call submit:${value}` }]);
   }
   reader.child.kill("SIGINT");
@@ -199,7 +291,8 @@ it("streams repeated callbacks, cancels one reader and lets an idle lock expire"
   const receipt = cli("key", "ENTER", ...target);
   const page = cli("logs", "--after", receipt.logs.cursor, ...callbacks, "--wait", "5s");
   expect(page.entries).toMatchObject([{ message: "call submit:Draf" }]);
-  const idle = await follow(page.endCursor);
+  const idle = follow("--after", page.endCursor, "--wait", "200ms");
+  expect(await idle.next()).toMatchObject({ ok: true, data: { state: "active", entries: [] } });
   expect((await idle.next()).error.code).toBe("LOCK_REQUIRED");
   expect((await idle.closed)[0]).toBe(4);
 }, 45_000);
@@ -209,19 +302,7 @@ it("keeps two processes of one application separate before and after selecting b
   const first = submitDraft(cli, pid);
   const { app: main, after } = first;
 
-  adb(
-    device,
-    "shell",
-    "am",
-    "start",
-    "-W",
-    "-n",
-    `${APP_ID}/.debug.SecondaryTapActivity`,
-    "--es",
-    "scene",
-    "keys",
-  );
-  const otherPid = Number(adb(device, "shell", "pidof", secondaryProcess));
+  const otherPid = launchSecondary();
   expect(otherPid).not.toBe(pid);
   const other = `${APP_ID}:${otherPid}`;
   await expect
@@ -241,7 +322,28 @@ it("keeps two processes of one application separate before and after selecting b
     .poll(() => adb(device, "logcat", "-d", "-v", "raw", `--pid=${otherPid}`, "-s", "TapCase:I"))
     .toContain("call submit:Draft");
   const all = () => cli("logs", ...after, ...callbacks, "--scope", "all").entries;
-  expect(all()).toEqual(first.entries);
+  const early = cli(
+    "logs",
+    ...after,
+    ...callbacks,
+    "--scope",
+    "all",
+    "--filter",
+    "process:logs",
+    "--wait",
+    "5s",
+  );
+  expect(early.entries).toMatchObject([
+    {
+      source: "app",
+      pid: otherPid,
+      process: secondaryProcess,
+      appId: APP_ID,
+      message: "call submit:Draft",
+    },
+  ]);
+  expect(early.entries[0]).not.toHaveProperty("sessionId");
+  expect(all()).toEqual([...first.entries, ...early.entries]);
 
   const next = cli("logs", "--mark", "--app", other);
   expect(next.state).toBe("active");
@@ -259,7 +361,7 @@ it("keeps two processes of one application separate before and after selecting b
   ]);
   expect(cli("logs", ...after, ...callbacks).entries).toEqual(first.entries);
   expect(cli("logs", ...after, ...callbacks, "--app", other).entries).toEqual(second.entries);
-  expect(all()).toEqual([...first.entries, ...second.entries]);
+  expect(all()).toEqual([...first.entries, ...early.entries, ...second.entries]);
   const error = cli.error(2, "logs", ...target, ...callbacks);
   expect(error.code).toBe("AMBIGUOUS");
   expect(error.data.apps).toMatchObject([

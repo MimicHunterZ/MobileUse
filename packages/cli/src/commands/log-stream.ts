@@ -3,20 +3,20 @@ import { type FileHandle, open } from "node:fs/promises";
 import { resolve } from "node:path";
 import { getDefaultHighWaterMark } from "node:stream";
 import {
+  canWaitForLogs,
   checkSchema,
   type JsonValue,
   type LogEntry,
   type LogGap,
   LogGapSchema,
-  type LogSource,
   type LogsParams,
   type LogsResult,
   parseLogCursor,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { CommandSession } from "../execute.ts";
-import { SUCCESS_EXIT_CODE } from "../exit-codes.ts";
-import type { CliRunResult } from "../output.ts";
+import { ERROR_EXIT_CODES, SUCCESS_EXIT_CODE } from "../exit-codes.ts";
+import { type CliRunResult, isClosedPipe } from "../output.ts";
 import { type LogCommand, parseLogs } from "./logs.ts";
 
 type ReadPage = (params: LogsParams) => Promise<LogsResult>;
@@ -36,11 +36,19 @@ async function followLogs(
   let page = await read(params);
   let previous: LogsResult["state"] | undefined;
   for (;;) {
-    const done = !page.hasMore && page.state !== "starting" && page.state !== "active";
-    if (done || page.entries.length || page.gaps.length || previous !== page.state) {
+    signal.throwIfAborted();
+    const done = !page.hasMore && !canWaitForLogs(page.state);
+    if (done) {
+      return new Promise<void>((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        process.stdout.write(format(page), (error) => {
+          if (!error) resolve();
+        });
+      });
+    }
+    if (page.entries.length || page.gaps.length || previous !== page.state) {
       if (!process.stdout.write(format(page))) await once(process.stdout, "drain", { signal });
     }
-    if (done) return;
     previous = page.state;
     page = await read({ ...resume(params, page), ...(!page.hasMore && { wait }) });
   }
@@ -77,10 +85,6 @@ async function writePage(
   }
 }
 
-function sourceSession(source: LogSource | LogGap) {
-  return source.source === "app" ? source.sessionId : undefined;
-}
-
 function cursorSequence(cursor: string) {
   const position = parseLogCursor(cursor);
   if (!position) throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid log export cursor");
@@ -88,17 +92,12 @@ function cursorSequence(cursor: string) {
 }
 
 function exportLimits(first: LogsResult, gaps: Map<string, LogGap>) {
-  const limits = new Map(
-    first.sources.map((source) => [sourceSession(source), source.lastSequence]),
-  );
+  const limits = { app: 0, system: 0 };
+  for (const { source, lastSequence } of first.sources)
+    limits[source] = Math.max(limits[source], lastSequence);
   for (const gap of first.gaps) {
-    if (gap.reason === "evicted") {
-      const session = sourceSession(gap);
-      const last = limits.get(session);
-      const through = cursorSequence(gap.resumeCursor);
-      if (last === undefined || through > last) continue;
-      if (through === last) limits.delete(session);
-    }
+    if (gap.reason === "evicted" && cursorSequence(gap.resumeCursor) >= limits[gap.source])
+      limits[gap.source] = 0;
     gaps.set(gap.resumeCursor, gap);
   }
   return limits;
@@ -111,19 +110,25 @@ async function exportLogs(params: LogsParams, read: ReadPage, output: string, si
     let page = await read(params);
     const { until, deviceId, sources, state, unclassified } = page;
     const limits = exportLimits(page, gaps);
+    const checked = { app: 0, system: 0 };
     signal.throwIfAborted();
     await using file = await open(output, "wx", 0o600);
     for (;;) {
       await writePage(file, page.entries, signal, progress);
       if (!page.hasMore) break;
       const through = cursorSequence(page.endCursor);
+      for (const source of ["app", "system"] as const)
+        checked[source] = Math.max(checked[source], through, page.filteredThrough?.[source] ?? 0);
       page = await read({ ...resume(params, page), until });
       let evicted = false;
       for (const gap of page.gaps) {
         if (gaps.has(gap.resumeCursor)) continue;
         if (gap.reason === "evicted") {
-          const last = limits.get(sourceSession(gap));
-          if (last === undefined || last <= through) continue;
+          if (
+            limits[gap.source] <= checked[gap.source] ||
+            cursorSequence(gap.resumeCursor) <= checked[gap.source]
+          )
+            continue;
           evicted = true;
         }
         gaps.set(gap.resumeCursor, gap);
@@ -170,18 +175,16 @@ export async function streamLogs(
   args: LogCommand,
   session: CommandSession,
   success: (data: JsonValue) => CliRunResult,
+  failure: (error: RpcProtocolError) => CliRunResult,
 ): Promise<CliRunResult> {
   const { params, timeoutMs } = parseLogs(args);
   const controller = new AbortController();
   const { signal } = controller;
-  const cancel = () => {
-    controller.abort(new RpcProtocolError("DISCONNECTED", "Log operation cancelled"));
+  const stop = (error: Error) => {
+    controller.abort(error);
     session.close();
   };
-  const onOutputError = (error: NodeJS.ErrnoException) => {
-    if (error.code !== "EPIPE") throw error;
-    cancel();
-  };
+  const cancel = () => stop(new RpcProtocolError("DISCONNECTED", "Log operation cancelled"));
   const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
   for (const name of signals) process.on(name, cancel);
   const read: ReadPage = async (params) => {
@@ -191,7 +194,7 @@ export async function streamLogs(
   try {
     if (args.path === "logs export")
       return success(await exportLogs(params, read, resolve(args.values.output), signal));
-    process.stdout.once("error", onOutputError);
+    process.stdout.once("error", stop);
     await followLogs(
       params,
       read,
@@ -201,10 +204,14 @@ export async function streamLogs(
     );
     return { exitCode: SUCCESS_EXIT_CODE, stdout: "" };
   } catch (error) {
-    if (args.path === "logs") signal.throwIfAborted();
-    throw error;
+    if (args.path !== "logs" || !signal.aborted) throw error;
+    const reason = signal.reason;
+    if (isClosedPipe(reason))
+      return { exitCode: ERROR_EXIT_CODES.DISCONNECTED, stdout: "", interrupted: true };
+    if (reason instanceof RpcProtocolError) return { ...failure(reason), interrupted: true };
+    throw reason;
   } finally {
-    process.stdout.off("error", onOutputError);
+    process.stdout.off("error", stop);
     for (const name of signals) process.off(name, cancel);
   }
 }

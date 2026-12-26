@@ -8,7 +8,9 @@ Agent 通常阻塞调用 CLI，但命令超时或 CLI 退出后，`mobileuse-dae
 
 ## 设备锁与执行顺序
 
-同一 `mobileuse-daemon` 在每台设备上最多保留一把有效锁。调用方凭 `lockId` 跨应用操作设备，锁的归属与 CLI 进程和 Agent 身份无关。同设备的 `tree`、`find`、`locate`、`eval` 和输入命令共用一条串行队列，即使请求携带相同的锁也要排队。不同设备可以并行。`devices`、`apps` 和锁管理命令不进入设备操作队列。
+同一台设备在同一时间只由一个 Agent 操作。同一 `mobileuse-daemon` 在每台设备上最多保留一把有效锁。一次任务可以跨多个 CLI 进程和应用，因此守护进程凭 `lockId` 校验操作权限，不绑定 CLI 进程或 Agent 身份。
+
+同一个 Agent 可以同时发起多个请求。同设备的 `tree`、`find`、`locate`、`eval` 和输入命令共用一条串行队列，不同设备可以并行。`devices`、`apps` 和锁管理命令不进入设备操作队列。[日志查询](0024-device-logs.md)在队列外等待，允许同一任务先监听日志，再发送触发日志的输入。
 
 | 时机 | 规则 |
 |---|---|

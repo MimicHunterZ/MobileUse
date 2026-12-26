@@ -11,7 +11,7 @@ import {
   ObjectHandleSchema,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
-import { type CommandArgs, scriptArgs, snapshotTarget } from "../argv.ts";
+import { type CommandArgs, type ScriptDefaults, scriptArgs, snapshotTarget } from "../argv.ts";
 import { type CallDaemon, RequestWrite, receiptTimeoutMs } from "../call-daemon.ts";
 
 import { commands } from "../definitions/runtime.ts";
@@ -46,10 +46,7 @@ function checkSource(code: unknown, file: unknown) {
     );
 }
 
-export function scriptEvalArgs(
-  options: Record<string, unknown>,
-  defaults: CommandArgs<"run">["values"],
-) {
+export function scriptEvalArgs(options: Record<string, unknown>, defaults: ScriptDefaults) {
   const { target, code, ...flags } = options;
   const { file } = flags;
   checkSource(code, file);

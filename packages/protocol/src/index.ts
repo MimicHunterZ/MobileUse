@@ -47,7 +47,7 @@ import { compileMessage } from "./recursive-check.ts";
 import { validDiffFields } from "./ui-tree.ts";
 
 export * from "../../../protocol/schema/index.ts";
-export { formatLogCursor, parseLogCursor } from "./logs.ts";
+export { canWaitForLogs, formatLogCursor, parseLogCursor } from "./logs.ts";
 export { stringifyJson, stringifyJsonIterative } from "./stringify.ts";
 export { isUiGetTreeResult, validateCompleteTree } from "./ui-tree.ts";
 

@@ -11,6 +11,7 @@ export type LogLevel = Static<typeof LogLevelSchema>;
 export const LogScopeSchema = Type.Union(LogScopes.map((scope) => Type.Literal(scope)));
 export type LogScope = Static<typeof LogScopeSchema>;
 
+export const DEFAULT_LOG_SCOPE = "app" satisfies LogScope;
 export const DEFAULT_LOG_BUFFER = "16MiB";
 export const DEFAULT_SYSTEM_LOG_BUFFER = "4MiB";
 
@@ -32,11 +33,14 @@ export const LogsParamsSchema = Type.Object(
     level: Type.Optional(LogLevelSchema),
     tag: Type.Optional(nonempty),
     text: Type.Optional(nonempty),
+    filter: Type.Optional(nonempty),
+    matchCase: Type.Optional(Type.Boolean()),
+    projectApps: Type.Optional(nonempty),
     wait: Type.Optional(nonempty),
     mark: Type.Optional(Type.Boolean()),
     clear: Type.Optional(Type.Boolean()),
     continuation: Type.Optional(Type.Boolean()),
-    export: Type.Optional(Type.Boolean()),
+    exportAt: Type.Optional(count),
     until: Type.Optional(nonempty),
   },
   { $id: "LogsParams", ...strict },
@@ -57,6 +61,7 @@ const system = { source: Type.Literal("system") };
 const status = { state, reason: Type.Optional(nonempty), lastSequence: count };
 export const LogSourceSchema = Type.Union([
   Type.Object({ ...app, ...status }, strict),
+  Type.Object({ source: app.source, ...status }, strict),
   Type.Object({ ...system, ...status }, strict),
 ]);
 export type LogSource = Static<typeof LogSourceSchema>;
@@ -79,6 +84,10 @@ const record = {
 };
 export const LogEntrySchema = Type.Union([
   Type.Object({ ...app, ...record }, strict),
+  Type.Object(
+    { source: app.source, pid: count, appId: Type.Optional(nonempty), ...record },
+    strict,
+  ),
   Type.Object({ ...system, pid: count, ...record }, strict),
 ]);
 export type LogEntry = Static<typeof LogEntrySchema>;
@@ -95,6 +104,14 @@ const gap = {
 };
 export const LogGapSchema = Type.Union([
   Type.Object({ source: app.source, sessionId: nonempty, ...gap }, strict),
+  Type.Object(
+    {
+      source: app.source,
+      ...gap,
+      reason: Type.Union([Type.Literal("evicted"), Type.Literal("loss")]),
+    },
+    strict,
+  ),
   Type.Object({ ...system, ...gap }, strict),
 ]);
 export type LogGap = Static<typeof LogGapSchema>;
@@ -110,10 +127,13 @@ export const LogsResultSchema = Type.Object(
     sources: Type.Array(LogSourceSchema),
     gaps: Type.Array(LogGapSchema),
     unclassified: count,
+    filteredThrough: Type.Optional(Type.Object({ app: count, system: count }, strict)),
   },
   { $id: "LogsResult", ...strict },
 );
 export type LogsResult = Static<typeof LogsResultSchema>;
+export const LogQueryResultSchema = Type.Omit(LogsResultSchema, ["filteredThrough"], strict);
+export type LogQueryResult = Static<typeof LogQueryResultSchema>;
 
 export const InputLogsSchema = Type.Union([
   Type.Object(

@@ -1,6 +1,8 @@
 import { setImmediate as yieldToIO } from "node:timers/promises";
 import {
+  canWaitForLogs,
   type LogEntry,
+  type LogGap,
   LogLevels,
   type LogsParams,
   type LogsResult,
@@ -12,6 +14,7 @@ import {
   type RpcReplyOptions,
 } from "@mimichunterz/mobileuse-rpc";
 import { parseDurationMs } from "../duration.ts";
+import { logcatFilter } from "./logcat-filter.ts";
 import type { LogRange, LogWindow } from "./window.ts";
 
 export function validateLogQuery(params: LogsParams) {
@@ -23,11 +26,12 @@ export function validateLogQuery(params: LogsParams) {
       since ||
       tag ||
       text ||
+      params.filter ||
       level ||
       wait ||
       scope ||
       continuation ||
-      params.export ||
+      params.exportAt !== undefined ||
       until ||
       (clear && (app || mark)))
   ) {
@@ -38,7 +42,11 @@ export function validateLogQuery(params: LogsParams) {
   }
   if (app && scope && scope !== "app")
     throw new RpcProtocolError("INVALID_ARGS", "An app selector requires app scope");
-  if ((continuation && !after) || (until && !continuation) || ((params.export || until) && wait)) {
+  if (
+    (continuation && !after) ||
+    (until && !continuation) ||
+    ((params.exportAt !== undefined || until) && wait)
+  ) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
       "Log continuation needs a cursor; a fixed end excludes waiting",
@@ -49,15 +57,14 @@ export function validateLogQuery(params: LogsParams) {
   if (!Number.isSafeInteger(sinceMs) || waitMs > MAX_RPC_TIMEOUT_MS) {
     throw new RpcProtocolError("INVALID_ARGS", "Log duration is out of range");
   }
-  return { waitMs, since: since ? Date.now() - sinceMs : 0 };
-}
-
-function filterFor({ level, tag, text }: LogsParams) {
+  const logcat = logcatFilter(params);
   const threshold = level ? LogLevels.indexOf(level) : 0;
-  return (entry: LogEntry) =>
+  const matches = (entry: LogEntry) =>
     LogLevels.indexOf(entry.level) >= threshold &&
     (!tag || entry.tag === tag || entry.category === tag) &&
-    (!text || entry.message.includes(text));
+    (!text || entry.message.includes(text)) &&
+    (!logcat || logcat(entry));
+  return { waitMs, since: since ? (params.exportAt ?? Date.now()) - sinceMs : 0, matches };
 }
 
 function requirePageProgress(
@@ -74,30 +81,36 @@ function requirePageProgress(
 }
 
 interface LogRead {
+  matches: (entry: LogEntry) => boolean;
   range: LogRange;
   params: LogsParams;
   requestId: string;
   deadline: number;
+  waitMs: number;
   signal: AbortSignal;
   reply?: RpcReplyOptions;
 }
 
-async function scanPage(window: LogWindow, read: LogRead, after: number, until: number) {
-  const { range, params, requestId, signal } = read;
+async function scanPage(window: LogWindow, read: LogRead, until: number, previous: LogGap[]) {
+  const { range, params, requestId, signal, matches } = read;
   const current = window.guard(signal);
-  const matches = filterFor(params);
   const frameBytes = (result: LogsResult) =>
     Buffer.byteLength(JSON.stringify({ id: requestId, result }));
-  const page = window.page(range, until, params.export === true);
+  const page = window.page(
+    range,
+    until,
+    previous,
+    params.exportAt !== undefined ? matches : undefined,
+  );
   using progress = page.progress;
   const initial = page.result(until);
-  if (after === until) return initial;
+  if (range.after === until) return initial;
   const header = frameBytes(initial);
   const available = MAX_FRAME_BYTES - header;
   const entries: LogEntry[] = [];
   const check = () => {
     current();
-    if (progress?.missed) {
+    if (progress.missed) {
       throw new RpcProtocolError("STALE_REF", "Logs were evicted during export", {
         gaps: page.result(until).gaps,
       });
@@ -108,7 +121,7 @@ async function scanPage(window: LogWindow, read: LogRead, after: number, until: 
   let end = until;
   let used = 0;
   let nextYield = performance.now() + 4;
-  for (const row of page.rows(after)) {
+  for (const row of page.rows) {
     if (row && matches(row.entry)) {
       const { entry, size } = row;
       const extra = size + (entries.length ? 1 : 0);
@@ -120,7 +133,7 @@ async function scanPage(window: LogWindow, read: LogRead, after: number, until: 
       entries.push(entry);
       used += extra;
     }
-    if (progress && row) progress.scanned = row.entry.sequence;
+    if (row) progress.scanned = row.entry.sequence;
     if (performance.now() >= nextYield) {
       await yieldToIO();
       check();
@@ -133,6 +146,8 @@ async function scanPage(window: LogWindow, read: LogRead, after: number, until: 
     const entry = entries.pop();
     if (!entry)
       throw new RpcProtocolError("UNSUPPORTED", "Log source metadata exceeds the RPC frame size");
+    progress.deferMatch(entry);
+    check();
     requirePageProgress(entries, window, range.sessionId, entry);
     used -= Buffer.byteLength(JSON.stringify(entry)) + 1;
     result = page.result(entry.sequence - 1);
@@ -143,7 +158,7 @@ async function scanPage(window: LogWindow, read: LogRead, after: number, until: 
 }
 
 export async function readLogs(window: LogWindow, read: LogRead): Promise<LogsResult> {
-  const { range, params, deadline, signal } = read;
+  const { range, params, deadline, waitMs, signal } = read;
   const current = window.guard(signal);
   const fixed = params.until ? window.parse(params.until) : undefined;
   if (fixed && (fixed.sequence < range.after || fixed.sessionId !== range.sessionId)) {
@@ -152,15 +167,21 @@ export async function readLogs(window: LogWindow, read: LogRead): Promise<LogsRe
       "Log end must follow the start cursor for the same target",
     );
   }
-  let after = range.after;
+  let scan = read;
+  let waitingUntil: number | undefined;
+  let previous: LogGap[] = [];
   for (;;) {
     current();
+    const finalScan = !waitMs || (waitingUntil !== undefined && Date.now() >= waitingUntil);
     const until = fixed?.sequence ?? window.tail;
-    const result = await scanPage(window, read, after, until);
+    const result = await scanPage(window, scan, until, previous);
     current();
-    if (result.entries.length || fixed || Date.now() >= deadline) return result;
-    if (result.state !== "active" && result.state !== "starting") return result;
-    after = until;
-    if (until === window.tail) await window.wait(signal, deadline);
+    if (result.entries.length || finalScan || !canWaitForLogs(result.state)) return result;
+    const now = Date.now();
+    waitingUntil ??= Math.min(deadline, now + waitMs);
+    if (now >= deadline || (now >= waitingUntil && until === window.tail)) return result;
+    scan = { ...read, range: { ...range, after: until } };
+    previous = result.gaps;
+    if (until === window.tail) await window.wait(signal, waitingUntil);
   }
 }

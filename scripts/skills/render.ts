@@ -118,7 +118,7 @@ interface Schema {
 
 type JsonOutput = Extract<CommandSpec["output"], { format: "json" | "tree" }>;
 const results = {
-  logs: protocol.LogsResultSchema,
+  logs: protocol.LogQueryResultSchema,
   lock: protocol.LockViewSchema,
   locks: protocol.LockListResultSchema,
   unlock: protocol.LockReleaseResultSchema,

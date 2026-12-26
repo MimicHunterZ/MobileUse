@@ -14,6 +14,22 @@ export async function launch(cli: MobileUse) {
   return Number(adb(device, "shell", "pidof", APP_ID));
 }
 
+export function launchSecondary() {
+  adb(
+    device,
+    "shell",
+    "am",
+    "start",
+    "-W",
+    "-n",
+    `${APP_ID}/.debug.SecondaryTapActivity`,
+    "--es",
+    "scene",
+    "keys",
+  );
+  return Number(adb(device, "shell", "pidof", secondaryProcess));
+}
+
 export async function setup(...options: string[]) {
   const cli = createMobileUse({ android: { device, app: [APP_ID, secondaryProcess] } });
   onTestFinished(() => cli.close());

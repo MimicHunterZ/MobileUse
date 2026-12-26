@@ -6,6 +6,11 @@ import { exitCodeForError, SUCCESS_EXIT_CODE } from "./exit-codes.ts";
 export interface CliRunResult {
   exitCode: number;
   stdout: string;
+  interrupted?: true;
+}
+
+export function isClosedPipe(error: NodeJS.ErrnoException) {
+  return error.code === "EPIPE" || error.code === "ENOTCONN" || error.code === "ECONNRESET";
 }
 
 function formatJson(value: unknown, pretty: boolean): string {

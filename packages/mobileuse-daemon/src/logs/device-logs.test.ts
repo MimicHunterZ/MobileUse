@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter, on, once } from "node:events";
 import { createServer, Socket } from "node:net";
 import { duplexPair } from "node:stream";
-import { setTimeout as delay } from "node:timers/promises";
+import { setTimeout as delay, setImmediate } from "node:timers/promises";
 import {
   LOGS_PROBE_SUBSYSTEM,
   LOGS_PROBE_TAG,
@@ -36,17 +36,10 @@ function line(message: string, category: string, processID: number) {
   })}\n`;
 }
 
-async function host(ttlMs: number) {
-  const listener = createServer((socket) => socket.write("Filtering the log data\n"));
-  const connections = on(listener, "connection");
-  listener.listen(0, "127.0.0.1");
-  await once(listener, "listening");
-  const address = listener.address();
-  if (!address || typeof address === "string") throw new Error("Expected a TCP port");
+function connectApp(registry: Registry, probes: EventEmitter, sessionId: string) {
   const [hostSide, appSide] = duplexPair();
   const sdk = new RpcConnection(appSide);
-  const probes = new EventEmitter();
-  const events = on(probes, "probe");
+  onTestFinished(() => sdk.close());
   sdk.onEvent(({ method, params }) => {
     if (method === SdkMethod.LOGS_PROBE && params) {
       const { id } = params;
@@ -58,7 +51,7 @@ async function host(ttlMs: number) {
     appId,
     pid,
     socketKey: "node",
-    sessionId: "sess_host",
+    sessionId,
     connection: new RpcConnection(hostSide),
     foreground: true,
     hello: {
@@ -71,12 +64,25 @@ async function host(ttlMs: number) {
       screen: { width: 375, height: 800, scale: 2, rotation: 0, unit: "pt" },
     },
   };
-  const locks = new LockManager();
-  const registry = new Registry(undefined, (id) => locks.deviceDisconnected(id));
   registry.updateDevices([
     { id: deviceId, platform: "ios", state: "online", model: "Node", osVersion: process.version },
   ]);
   registry.registerApp(app);
+}
+
+async function host(ttlMs: number) {
+  const listener = createServer((socket) => socket.write("Filtering the log data\n"));
+  const connections = on(listener, "connection");
+  listener.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  const address = listener.address();
+  if (!address || typeof address === "string") throw new Error("Expected a TCP port");
+  const locks = new LockManager();
+  const registry = new Registry(undefined, (id) => locks.deviceDisconnected(id));
+  const probes = new EventEmitter();
+  const events = on(probes, "probe");
+  const connect = (sessionId: string) => connectApp(registry, probes, sessionId);
+  connect("sess_host");
   const resolve = async () => registry.resolveApp(deviceId);
   const logs = new DeviceLogs(
     deviceId,
@@ -122,10 +128,9 @@ async function host(ttlMs: number) {
   onTestFinished(async () => {
     await locks.close();
     registry.closeAll();
-    sdk.close();
     await listener[Symbol.asyncDispose]();
   });
-  return { locks, lock, probe, read, query, registry, source };
+  return { connect, locks, lock, probe, read, query, registry, source };
 }
 
 it("confirms only the current process marker, shares attempts and isolates cancellation", async () => {
@@ -160,6 +165,48 @@ it("confirms only the current process marker, shares attempts and isolates cance
     gaps: [],
   });
   expect((await read({ scope: "all" })).entries.map((entry) => entry.message)).toEqual([current]);
+});
+
+it("keeps collecting for a selected app when the initial mark is cancelled", async () => {
+  const { lock, locks, probe, query, read, registry, source } = await host(15000);
+  const controller = new AbortController();
+  const mark = query({ mark: true }, controller.signal, 5000);
+  const pipe = await source();
+  const marker = await probe();
+  locks.logs({ lock }).select(registry.resolveApp(deviceId));
+  controller.abort(new Error("caller left"));
+  await expect(mark).rejects.toThrow("caller left");
+  pipe.write(line(marker, LOGS_PROBE_TAG, pid) + line("action", "Business", pid));
+  expect(await read({ wait: "2s" })).toMatchObject({
+    state: "active",
+    entries: [{ tag: "Business", message: "action" }],
+  });
+});
+
+it("ends idle system and combined log waits when the device disconnects", async () => {
+  const { connect, lock, locks, probe, read, registry, source } = await host(15000);
+  const waiting = Promise.all([
+    read({ scope: "all", wait: "2s" }),
+    read({ scope: "system", wait: "2s" }),
+  ]);
+  await setImmediate();
+  registry.updateDevices([]);
+  for (const result of await waiting) {
+    expect(result).toMatchObject({
+      state: "disconnected",
+      sources: [{ source: "system", state: "disconnected", reason: "Device disconnected" }],
+      gaps: [{ reason: "disconnected", message: "Device disconnected" }],
+      entries: [],
+    });
+  }
+  connect("sess_reconnected");
+  locks.logs({ lock }).select(registry.resolveApp(deviceId));
+  const pipe = await source();
+  pipe.write(line(await probe(), LOGS_PROBE_TAG, pid) + line("resumed", "Business", pid));
+  expect(await read({ scope: "all", wait: "2s" })).toMatchObject({
+    state: "active",
+    entries: [{ message: "resumed", sessionId: "sess_reconnected" }],
+  });
 });
 
 it("distinguishes the app marker from system evidence and preserves history across device loss", async () => {

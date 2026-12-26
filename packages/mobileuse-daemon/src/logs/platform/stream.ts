@@ -15,13 +15,19 @@ interface Tracking {
   matches?: (record: LogIdentity) => boolean;
 }
 
-export function openLogStream(adapter: LogAdapter, sink: LogSink): LogStream {
+export function logSource(
+  adapter: Pick<LogAdapter, "platform" | "systemProcess">,
+  record: LogIdentity,
+  target: Tracking | undefined,
+) {
+  if (target?.matches?.(record)) return record.pid;
+  if (target && adapter.platform !== "android") return;
+  return adapter.systemProcess(record);
+}
+
+export function openLogStream(adapter: LogAdapter, sink: LogSink) {
   const targets = new Map<number, Tracking>();
-  function identify(record: LogIdentity) {
-    const target = targets.get(record.pid);
-    if (target) return target.matches?.(record) ? record.pid : undefined;
-    return adapter.systemProcess(record);
-  }
+  const identify = (record: LogIdentity) => logSource(adapter, record, targets.get(record.pid));
   const decoder = adapter.decode(
     (record) => {
       const source = identify(record);
@@ -33,10 +39,13 @@ export function openLogStream(adapter: LogAdapter, sink: LogSink): LogStream {
       if (!record) return sink.onLoss(reason);
       const source = identify(record);
       if (source !== undefined) sink.onLoss(reason, typeof source === "number" ? source : "system");
+      else if (adapter.platform === "android") sink.onLoss(reason, "unbound");
     },
   );
 
   const channel = watchLogCommand(adapter, decoder);
+  // A device-wide query can open the stream without starting an SDK probe.
+  void channel.canProbe.catch(() => {});
   async function track(target: LogTarget, signal: AbortSignal) {
     const { pid } = target;
     if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error("Invalid log process ID");
@@ -60,7 +69,7 @@ export function openLogStream(adapter: LogAdapter, sink: LogSink): LogStream {
     }
   }
 
-  return { canProbe: channel.canProbe, closed: channel.closed, track, close: channel.close };
+  return { ...channel, track };
 }
 
 interface LogPipe extends Omit<LogStream, "track"> {
@@ -111,7 +120,7 @@ export function watchLogCommand(adapter: LogCommand, decoder: LogDecoder): LogPi
           if (adapter.platform === "ios") timer = setTimeout(canProbe.resolve, 10);
           else canProbe.resolve();
         }
-        decoder.push(chunk);
+        await decoder.push(chunk, stopped.signal);
         await setImmediate();
       }
       await exited;

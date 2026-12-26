@@ -3,13 +3,15 @@ import type { LogEntry } from "@mimichunterz/mobileuse-protocol";
 export type PlatformLog = Omit<
   LogEntry,
   "source" | "sequence" | "receivedAt" | "appId" | "sessionId"
->;
+> & { appId?: string };
 
-export type LogIdentity = Pick<PlatformLog, "pid" | "uid" | "path">;
+export type LogIdentity = Pick<PlatformLog, "pid" | "uid" | "path" | "process">;
 
 export interface LogSink {
+  readonly history?: { marker: string; after?: string; isReplaying(): boolean };
   onRecord(record: PlatformLog, owner: "app" | "system" | "unknown"): void;
-  onLoss(reason: string, source?: "system" | number): void;
+  onLoss(reason: string, source?: "system" | "unbound" | number): void;
+  onSystemCoverage(reason: string | undefined): void;
 }
 
 export interface LogTarget {
@@ -20,12 +22,13 @@ export interface LogTarget {
 export interface LogStream {
   readonly canProbe: Promise<void>;
   readonly closed: Promise<void>;
+  retryHistory?(): Promise<void>;
   track(target: LogTarget, signal: AbortSignal): Promise<void>;
   close(): void;
 }
 
 export interface LogDecoder {
-  push(chunk: Buffer): void;
+  push(chunk: Buffer, signal?: AbortSignal): void | Promise<void>;
   finish(): void;
 }
 

@@ -1,5 +1,7 @@
 import {
+  DEFAULT_LOG_SCOPE,
   type LogSource,
+  type LogState,
   type LogsParams,
   type LogsResult,
   LogsResultSchema,
@@ -7,6 +9,10 @@ import {
 import { compileMessage } from "./recursive-check.ts";
 
 const logsResult = compileMessage(LogsResultSchema);
+
+export function canWaitForLogs(state: LogState) {
+  return state === "idle" || state === "starting" || state === "active";
+}
 
 export function formatLogCursor(
   windowId: string,
@@ -53,15 +59,29 @@ export function matchesLogs(params: LogsParams, value: unknown): value is LogsRe
   const more = end.sequence < limit.sequence;
   if (hasMore !== more || (more && !entries.length)) return false;
   if ((params.mark || params.clear) && entries.length) return false;
+  if (value.filteredThrough) {
+    const through = Math.max(value.filteredThrough.app, value.filteredThrough.system);
+    if (
+      params.exportAt === undefined ||
+      !more ||
+      through <= end.sequence ||
+      through > limit.sequence
+    )
+      return false;
+  }
 
-  const scope = params.clear ? "all" : (params.scope ?? "app");
+  const scope = params.clear ? "all" : (params.scope ?? DEFAULT_LOG_SCOPE);
   if (scope !== "all" && sources.length !== 1) return false;
-  const apps = new Map<string, Extract<LogSource, { source: "app" }>>();
+  const apps = new Map<string, Extract<LogSource, { sessionId: string }>>();
   let system = false;
+  let unbound = false;
   for (const source of sources) {
-    if (source.source === "app") {
+    if ("sessionId" in source) {
       if (scope === "system" || apps.has(source.sessionId)) return false;
       apps.set(source.sessionId, source);
+    } else if (source.source === "app") {
+      if (scope !== "all" || unbound) return false;
+      unbound = true;
     } else {
       if (scope === "app" || system) return false;
       system = true;
@@ -74,18 +94,20 @@ export function matchesLogs(params: LogsParams, value: unknown): value is LogsRe
   for (const entry of entries) {
     if (entry.sequence <= previous || entry.sequence > end.sequence) return false;
     previous = entry.sequence;
-    if (entry.source === "app") {
+    if ("sessionId" in entry) {
       const source = apps.get(entry.sessionId);
       if (!source || entry.pid !== source.pid || entry.appId !== source.appId) return false;
-    } else if (!system) return false;
+    } else if (entry.source === "app" ? !unbound : !system) return false;
   }
   return value.gaps.every((gap) => {
     const resume = parseLogCursor(gap.resumeCursor);
     if (!resume || !compatibleCursor(resume, end) || resume.sequence <= (after?.sequence ?? 0))
       return false;
     if (resume.sequence > end.sequence && gap.reason !== "evicted") return false;
-    return gap.source === "app"
-      ? resume.sessionId === gap.sessionId && apps.has(gap.sessionId)
-      : !resume.sessionId && system;
+    if (gap.source === "system") return system && !resume.sessionId;
+    if (scope === "all" && gap.reason === "evicted")
+      return (apps.size > 0 || unbound) && !("sessionId" in gap) && !resume.sessionId;
+    if (!("sessionId" in gap)) return unbound && !resume.sessionId;
+    return resume.sessionId === gap.sessionId && apps.has(gap.sessionId);
   });
 }

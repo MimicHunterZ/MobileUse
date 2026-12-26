@@ -11,7 +11,7 @@ beforeAll(() => {
   if (!ios) installDemo();
 }, 600_000);
 
-it("reads Flutter host logs and isolates an unselected Android application", async () => {
+it("reads Flutter host logs and includes an unselected Android application only in device logs", async () => {
   const cli = createMobileUse(ios ? {} : { android: { device, app: [app, APP_ID] } });
   onTestFinished(() => cli.close());
   cli.env.MOBILEUSE_LOCK = cli("lock", "-d", device).lockId;
@@ -61,12 +61,35 @@ it("reads Flutter host logs and isolates an unselected Android application", asy
     .poll(() => adb(device, "logcat", "-d", "-v", "raw", `--pid=${otherPid}`, "-s", "TapCase:I"))
     .toContain("call submit:Draft");
   const callbacks = ["--tag", "TapCase", "--text", "call submit:"];
-  expect(cli("logs", ...after, ...callbacks, "--scope", "all").entries).toEqual([]);
+  const before = cli(
+    "logs",
+    ...after,
+    ...callbacks,
+    "--scope",
+    "all",
+    "--filter",
+    `package=:${APP_ID}`,
+    "--wait",
+    "5s",
+  );
+  expect(before.entries).toMatchObject([
+    { pid: Number(otherPid), appId: APP_ID, message: "call submit:Draft" },
+  ]);
+  expect(before.entries[0]).not.toHaveProperty("sessionId");
   const other = ["--app", APP_ID];
   expect(cli("logs", "--mark", ...other).state).toBe("active");
   cli("key", "DELETE", ...other);
   cli("key", "ENTER", ...other);
-  const all = cli("logs", ...after, ...callbacks, "--scope", "all", "--wait", "5s");
+  const all = cli(
+    "logs",
+    "--after",
+    before.endCursor,
+    ...callbacks,
+    "--scope",
+    "all",
+    "--wait",
+    "5s",
+  );
   expect(all.entries).toMatchObject([
     {
       source: "app",

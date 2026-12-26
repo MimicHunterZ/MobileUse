@@ -1,7 +1,7 @@
 import { getDaemonMetadata, type MobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
 import type { JsonValue } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { commandArgs, ParseArgvError, parseArgv } from "./argv.ts";
+import { commandArgs, ParseArgvError, parseArgv, scriptDefaults } from "./argv.ts";
 import { runScript } from "./code-mode/runner.ts";
 import { parseDaemon } from "./commands/daemon.ts";
 import { inputText } from "./commands/input.ts";
@@ -76,20 +76,21 @@ export async function runCli(
       ...(daemonBinPath !== undefined && { daemonBinPath }),
     };
     if (args.path === "run") {
-      const { MOBILEUSE_LOG_BUFFER: logBuffer, MOBILEUSE_SYSTEM_LOG_BUFFER: systemLogBuffer } = env;
       const json = await runScript({
         ...(await parseRun(args)),
-        defaults: { ...args.values, logBuffer, systemLogBuffer },
+        defaults: scriptDefaults(args.values, env),
         connection,
         pretty,
       });
       return scriptSuccess(json, startedAt, pretty);
     }
 
+    const failure = (error: unknown) =>
+      jsonFailure(commandName, toProtocolError(error), startedAt, pretty);
     const session = new CommandSession(connection);
     try {
       if (args.path === "logs export" || (args.path === "logs" && args.booleans.has("follow")))
-        return await streamLogs(args, session, success);
+        return await streamLogs(args, session, success, failure);
       const result = await session.execute(args, startedAt);
       if (result.path === "tree") {
         if ("text" in result.data) return { exitCode: 0, stdout: result.data.text };
@@ -100,7 +101,7 @@ export async function runCli(
       }
       return success(result.data);
     } catch (err) {
-      return jsonFailure(commandName, toProtocolError(err), startedAt, pretty);
+      return failure(err);
     } finally {
       session.close();
     }

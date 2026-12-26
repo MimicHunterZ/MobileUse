@@ -1,10 +1,14 @@
 #!/usr/bin/env node
-import { ERROR_EXIT_CODES } from "./exit-codes.ts";
 import { runCli } from "./index.ts";
+import { isClosedPipe } from "./output.ts";
 
 const result = await runCli(process.argv.slice(2));
-// After an interrupted follow, the consumer may never drain the pending page.
-if (result.exitCode === ERROR_EXIT_CODES.DISCONNECTED && process.stdout.writableNeedDrain)
-  process.exit(result.exitCode);
-process.stdout.write(result.stdout);
 process.exitCode = result.exitCode;
+if (result.exitCode && result.stdout) {
+  process.stdout.once("error", (error: NodeJS.ErrnoException) => {
+    if (!isClosedPipe(error)) process.stderr.write(`${error.message}\n`);
+  });
+}
+if (result.stdout) process.stdout.write(result.stdout);
+// The interrupt message itself can be the first write to a full pipe.
+if (result.interrupted && process.stdout.writableLength) process.exit(result.exitCode);

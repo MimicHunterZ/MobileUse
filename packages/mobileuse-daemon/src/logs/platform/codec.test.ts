@@ -1,6 +1,16 @@
+import { tmpdir } from "node:os";
 import { expect, it } from "vitest";
-import { androidProcess, decodeAndroid } from "./android.ts";
+import { AdbBackend } from "../../discovery/adb-backend.ts";
+import {
+  androidDecoder,
+  androidProcess,
+  androidProcesses,
+  androidSystemProcess,
+  decodeAndroid,
+  describeAndroidProcess,
+} from "./android.ts";
 import { decodeIos, iosSystemProcess } from "./ios.ts";
+import { logSource } from "./stream.ts";
 import type { LogAdapter, LogIdentity, PlatformLog } from "./types.ts";
 
 function collect(decode: LogAdapter["decode"], ...chunks: Buffer[]) {
@@ -82,6 +92,53 @@ it("keeps frame boundaries after malformed data and reports a partial final fram
   expect(() => collect(decodeAndroid, old)).toThrow("Unsupported logcat header");
 });
 
+it("preserves decode order and retries a failed process lookup on the next live batch", async () => {
+  const backend = new AdbBackend("mobileuse-missing-adb", tmpdir());
+  const attempts: (string | undefined)[] = [];
+  const events: string[] = [];
+  const decode = androidDecoder(
+    [],
+    backend.runAdb.bind(backend),
+    { onSystemCoverage: (reason) => attempts.push(reason) },
+    { marker: "unused", isReplaying: () => false },
+  );
+  const decoder = decode(
+    (entry) => events.push(entry.message),
+    (message) => events.push(message),
+  );
+  const malformed = Buffer.from(tapFrame);
+  malformed[37] = 0xff;
+  await decoder.push(Buffer.concat([tapFrame, malformed]));
+  const system = Buffer.from(tapFrame);
+  system.writeUInt32LE(1000, 24);
+  await decoder.push(Buffer.concat([system, tapFrame.subarray(0, 10)]));
+  decoder.finish();
+  expect(events).toEqual([
+    "call split",
+    expect.stringContaining("UTF-8"),
+    expect.stringContaining("�"),
+    "call split",
+    expect.stringContaining("Incomplete"),
+  ]);
+  expect(attempts).toEqual([
+    "Android process names unavailable",
+    "Android process names unavailable",
+  ]);
+});
+
+it("keeps historical system frames in the system FIFO even while the same PID is selected", () => {
+  const system = Buffer.from(tapFrame);
+  system.writeUInt32LE(0, 24);
+  const { records } = collect(decodeAndroid, system, tapFrame);
+  const adapter = { platform: "android", systemProcess: androidSystemProcess } as const;
+  const target = { matches: (record: LogIdentity) => record.uid === 10062 };
+  const owners = (binding: Parameters<typeof logSource>[2]) =>
+    records.map((record) => logSource(adapter, record, binding));
+  expect(owners(undefined)).toEqual(["pid-2257", undefined]);
+  expect(owners({})).toEqual(["pid-2257", undefined]);
+  expect(owners(target)).toEqual(["pid-2257", 2257]);
+});
+
 it("rejects Android PID reuse between process and UID reads", () => {
   const stat =
     "2257 (foo ) bar) S 1210 1210 0 0 -1 1077936448 5828 0 84 0 2 1 0 0 20 0 14 0 2593 1305018368";
@@ -91,6 +148,33 @@ it("rejects Android PID reuse between process and UID reads", () => {
   expect(androidProcess(snapshot(stat.replace("2593", "2594")))).toBeUndefined();
   expect(androidProcess(snapshot(stat.replace("2257", "2258")))).toBeUndefined();
   expect(androidProcess(snapshot(""))).toBeUndefined();
+});
+
+it("reads both Android package formats without guessing a shared UID", () => {
+  const snapshot = androidProcesses(
+    [
+      "  PID   UID NAME",
+      "  200  1000 system_server",
+      "  501  10002 app.b:worker",
+      "package:app.b uid:10002",
+      "package:app.a uid:10001",
+      "package:app.shared uid:10001",
+      "  Package [app.legacy] (90b4fb6):",
+      "    userId=10059",
+    ].join("\n"),
+  );
+  expect(snapshot.processes.get(501)).toEqual({ pid: 501, uid: 10002, name: "app.b:worker" });
+  expect(snapshot.packages.get(10059)).toBe("app.legacy");
+  expect(snapshot.packages.get(10002)).toBe("app.b");
+  expect(snapshot.packages.get(10001)).toBeNull();
+
+  const { records } = collect(decodeAndroid, tapFrame, tapFrame);
+  for (const record of records) {
+    record.uid = 10001;
+    describeAndroidProcess(record, snapshot, true);
+    expect(record.process).toBe("pid-2257");
+    expect(record).not.toHaveProperty("appId");
+  }
 });
 
 const logEvent = {

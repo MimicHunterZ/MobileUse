@@ -15,7 +15,7 @@ flowchart TB
     S <-->|"按引擎请求子树"| F["Flutter 插件与 Dart isolate"]
     D -->|"保存完整界面"| P["开发机快照文件"]
     S -->|"按需写入探测标记"| L["平台日志"]
-    L -->|"已选应用与系统服务"| D
+    L -->|"Android 设备日志 · iOS 已选应用与系统服务"| D
 ```
 
 [`mobileuse run`](../.agents/skills/mobileuse/references/run.md) 在独立的 Node.js 子进程中执行开发机脚本，纯计算无需启动 `mobileuse-daemon`。子进程按需建立并复用一条守护进程连接。脚本函数与普通命令共用参数校验、[命令执行](../packages/cli/src/execute.ts)和响应校验，每次请求单独计时。子进程通过 IPC 报告每次调用的开始、完成状态和脚本结果，父进程负责回收子进程，在异常退出时保留已知进度，并输出单个 JSON 信封。

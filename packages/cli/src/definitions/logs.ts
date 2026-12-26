@@ -1,10 +1,15 @@
-import type { LogsResult } from "@mimichunterz/mobileuse-protocol";
+import type { LogQueryResult } from "@mimichunterz/mobileuse-protocol";
 import { appOption, targetOptions, timeoutOption } from "./options.ts";
 import { type CommandSpec, choice, type Option } from "./types.ts";
 
 export type LogProtocol = Pick<
   typeof import("@mimichunterz/mobileuse-protocol"),
-  "LogLevels" | "LogScopes" | "DEFAULT_LOG_BUFFER" | "DEFAULT_SYSTEM_LOG_BUFFER" | "parseLogBytes"
+  | "LogLevels"
+  | "LogScopes"
+  | "DEFAULT_LOG_SCOPE"
+  | "DEFAULT_LOG_BUFFER"
+  | "DEFAULT_SYSTEM_LOG_BUFFER"
+  | "parseLogBytes"
 >;
 
 export function logBufferOptions(protocol: LogProtocol) {
@@ -21,7 +26,7 @@ export function logBufferOptions(protocol: LogProtocol) {
       value,
       env: "MOBILEUSE_LOG_BUFFER",
       runtimeDefault: protocol.DEFAULT_LOG_BUFFER,
-      description: "本锁所有已选应用共享的日志容量",
+      description: "本锁所有应用共享的日志容量",
     },
     {
       name: "system-log-buffer",
@@ -35,13 +40,14 @@ export function logBufferOptions(protocol: LogProtocol) {
   ] as const satisfies readonly Option[];
 }
 
-const logAppOption = {
-  ...appOption,
-  inheritEnv: ({ values: { after, scope }, booleans }) =>
-    !booleans.has("clear") && after === undefined && (scope === undefined || scope === "app"),
-} as const satisfies Option;
-
 export function logCommands(protocol: LogProtocol) {
+  const logAppOption = {
+    ...appOption,
+    inheritEnv: ({ values: { after, scope }, booleans }) =>
+      !booleans.has("clear") &&
+      after === undefined &&
+      (scope ?? protocol.DEFAULT_LOG_SCOPE) === "app",
+  } as const satisfies Option;
   const duration = { ...timeoutOption.value, duration: "interval" } as const;
   const filters = [
     ...targetOptions.map((option) => (option.name === "app" ? logAppOption : option)),
@@ -60,8 +66,11 @@ export function logCommands(protocol: LogProtocol) {
     {
       name: "scope",
       kind: "value",
-      value: choice(protocol.LogScopes, "指定应用、系统服务或本锁各已选应用与系统的合并记录"),
-      runtimeDefault: "app",
+      value: choice(
+        protocol.LogScopes,
+        "目标会话、系统或全部记录。Android 的 all 包含未接入 SDK 的应用和设备历史",
+      ),
+      runtimeDefault: protocol.DEFAULT_LOG_SCOPE,
       description: "选择来源",
     },
     {
@@ -82,13 +91,33 @@ export function logCommands(protocol: LogProtocol) {
       value: { syntax: "<text>", description: "区分大小写的子串" },
       description: "筛选日志正文",
     },
+    {
+      name: "filter",
+      kind: "value",
+      value: { syntax: "<query>", description: "Android Studio Logcat 表达式，默认忽略大小写" },
+      description: "在所选范围内按 Logcat 语法过滤 Android 日志",
+    },
+    {
+      name: "match-case",
+      scriptName: "matchCase",
+      kind: "flag",
+      description: "让 --filter 区分大小写",
+    },
+    {
+      name: "project-apps",
+      scriptName: "projectApps",
+      kind: "value",
+      value: { syntax: "<ids>", description: "逗号分隔的项目应用 ID" },
+      description: "为 --filter 的 package:mine 提供项目应用列表",
+    },
   ] as const satisfies readonly Option[];
   const usages = [{ args: [], options: [] }] as const;
   const conditions = ["持有设备锁。查询已保留的日志无需应用在线。"];
-  const scope = "指定多个筛选条件时取交集。--scope system 和 --scope all 不能与 --app 同用。";
+  const scope =
+    "多个筛选条件取交集。--scope system 和 --scope all 不能与 --app 同用。--match-case 和 --project-apps 需要 --filter。";
   return {
     logs: {
-      summary: "查询本锁的应用和系统日志，确认采集就绪或清空内存记录。",
+      summary: "查询应用和系统日志，确认采集就绪或清空本锁的内存记录。",
       options: [
         ...filters,
         { name: "mark", kind: "flag", description: "确认目标应用日志通道，返回当前位置" },
@@ -124,9 +153,9 @@ export function logCommands(protocol: LogProtocol) {
           until: "本次读取的结束位置，导出时固定此位置",
           hasMore: "该结束位置之前还有记录待扫描",
           sources: "各来源的状态和原因",
-          gaps: "读取范围内的已知缺口、受影响来源和恢复位置",
-          unclassified: "无法确认来源的记录数",
-        } satisfies Record<keyof LogsResult, string>,
+          gaps: "采集缺口、缓冲区淘汰提示和对应的恢复位置",
+          unclassified: "无法确认应用归属的记录数",
+        } satisfies Record<keyof LogQueryResult, string>,
       },
     },
     "logs export": {
@@ -148,7 +177,7 @@ export function logCommands(protocol: LogProtocol) {
         format: "dynamic",
         result: "logs export",
         description:
-          "成功时 `data.output` 为绝对路径，`written` 为已写入的完整记录数，`complete` 为 true，`endCursor` 为导出结束位置，`gaps` 列出导出范围内的已知缺口。`deviceId`、`state`、`sources` 和 `unclassified` 与首个查询响应一致。",
+          "成功时 `data.output` 为绝对路径，`written` 为已写入的完整记录数，`complete` 为 true，`endCursor` 为导出结束位置，`gaps` 列出采集缺口和缓冲区淘汰提示。`deviceId`、`state`、`sources` 和 `unclassified` 与首个查询响应一致。",
       },
     },
   } as const satisfies Record<string, CommandSpec>;

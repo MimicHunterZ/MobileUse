@@ -23,9 +23,12 @@ export function logBudget(params: LockAcquireParams): LogBudget {
   return { app, system };
 }
 
+export const unboundApp = Symbol("unbound app");
+export type ChannelId = string | typeof unboundApp | undefined;
+
 interface Row {
   sequence: number;
-  sessionId: string | undefined;
+  channel: ChannelId;
   received: number;
   block: Buffer;
   offset: number;
@@ -35,7 +38,16 @@ interface Row {
 
 const BLOCK_BYTES = 64 * 1024;
 
-type ReportEviction = (sessionId: string | undefined, sequence: number, received: number) => void;
+function decodeRow({ block, offset, size }: Row): LogEntry {
+  return JSON.parse(block.toString("utf8", offset, offset + size));
+}
+
+type ReportEviction = (
+  channel: ChannelId,
+  sequence: number,
+  received: number,
+  read: () => LogEntry,
+) => void;
 
 class LogQueue {
   bytes = 0;
@@ -58,7 +70,8 @@ class LogQueue {
     }
     const row: Row = {
       sequence: entry.sequence,
-      sessionId: entry.source === "app" ? entry.sessionId : undefined,
+      channel:
+        entry.source === "system" ? undefined : "sessionId" in entry ? entry.sessionId : unboundApp,
       received,
       block,
       offset,
@@ -90,9 +103,8 @@ class LogQueue {
 export class LogBuffer {
   private readonly budget: LogBudget;
   private readonly reportEviction: ReportEviction;
-  private readonly apps = new Map<string, LogQueue>();
+  private app = new LogQueue();
   private system = new LogQueue();
-  private appBytes = 0;
   private readonly ordered = new Map<number, Row>();
 
   constructor(budget: LogBudget, reportEviction: ReportEviction) {
@@ -106,45 +118,21 @@ export class LogBuffer {
     const capacity = this.budget[entry.source];
     if (size > capacity) return false;
 
-    if (entry.source === "system") {
-      const row = this.system.append(entry, received, json, size, capacity);
-      this.ordered.set(entry.sequence, row);
-      while (this.system.bytes > capacity) this.evict(this.system);
-      return true;
-    }
-
-    let queue = this.apps.get(entry.appId);
-    if (!queue) {
-      queue = new LogQueue();
-      this.apps.set(entry.appId, queue);
-    }
+    const queue = entry.source === "app" ? this.app : this.system;
     const row = queue.append(entry, received, json, size, capacity);
     this.ordered.set(entry.sequence, row);
-    this.appBytes += size;
-    while (this.appBytes > capacity) {
-      let largest = queue;
-      let appId = entry.appId;
-      for (const [id, candidate] of this.apps) {
-        if (candidate.bytes > largest.bytes) {
-          largest = candidate;
-          appId = id;
-        }
-      }
-      this.appBytes -= this.evict(largest);
-      if (!largest.bytes) this.apps.delete(appId);
+    while (queue.bytes > capacity) {
+      const evicted = queue.remove();
+      this.ordered.delete(evicted.sequence);
+      this.reportEviction(evicted.channel, evicted.sequence, evicted.received, () =>
+        decodeRow(evicted),
+      );
     }
     return true;
   }
 
-  private evict(queue: LogQueue) {
-    const row = queue.remove();
-    this.ordered.delete(row.sequence);
-    this.reportEviction(row.sessionId, row.sequence, row.received);
-    return row.size;
-  }
-
   get bytes() {
-    return this.appBytes + this.system.bytes;
+    return this.app.bytes + this.system.bytes;
   }
 
   get size() {
@@ -168,24 +156,21 @@ export class LogBuffer {
     after: number,
     until: number,
     since: number,
-    sessions: Pick<ReadonlySet<string | undefined>, "has">,
+    channels: Pick<ReadonlySet<ChannelId>, "has">,
   ) {
     for (const row of this.candidates(after, until)) {
       if (row && row.sequence > until) break;
-      if (!row || row.sequence <= after || row.received < since || !sessions.has(row.sessionId)) {
+      if (!row || row.sequence <= after || row.received < since || !channels.has(row.channel)) {
         yield undefined;
         continue;
       }
-      const { block, offset, size } = row;
-      const entry: LogEntry = JSON.parse(block.toString("utf8", offset, offset + size));
-      yield { entry, size };
+      yield { entry: decodeRow(row), size: row.size };
     }
   }
 
   clear() {
-    this.apps.clear();
     this.ordered.clear();
-    this.appBytes = 0;
+    this.app = new LogQueue();
     this.system = new LogQueue();
   }
 }

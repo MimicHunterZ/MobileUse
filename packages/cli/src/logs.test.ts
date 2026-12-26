@@ -1,25 +1,51 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import {
   checkSchema,
   DaemonMethod,
   formatLogCursor,
   type LogEntry,
+  type LogsParams,
   LogsParamsSchema,
   type LogsResult,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import {
+  RPC_RECEIPT_MARGIN_MS,
+  type RpcConnection,
+  RpcProtocolError,
+} from "@mimichunterz/mobileuse-rpc";
 import { expect, it } from "vitest";
+import { commandArgs, parseArgv } from "./argv.ts";
+import { parseLogs } from "./commands/logs.ts";
 import { runCli } from "./index.ts";
-import { hello, listen } from "./rpc-fixture.ts";
+import { hello, listen, type Reply } from "./rpc-fixture.ts";
 
 const app = { source: "app", appId: "demo", sessionId: "session", pid: 20 } as const;
 const env = { MOBILEUSE_LOCK: "held", MOBILEUSE_APP: app.appId };
 const windowId = "a".repeat(24);
 const cursor = (n: number) => formatLogCursor(windowId, 0, n, app.sessionId);
-const systemCursor = (n: number) => formatLogCursor(windowId, 0, n, undefined);
+const unboundCursor = (n: number) => formatLogCursor(windowId, 0, n, undefined);
+
+function listenLogs(reply: (params: LogsParams, rpc: RpcConnection) => ReturnType<Reply>) {
+  return listen((rpc, { method, params }) => {
+    if (method === DaemonMethod.CLI_HELLO) return hello;
+    if (method !== DaemonMethod.LOGS || !checkSchema(LogsParamsSchema, params))
+      throw new Error("Expected a valid log request");
+    return reply(params, rpc);
+  });
+}
 
 function record(sequence: number) {
   return {
@@ -51,6 +77,19 @@ function page(end: number, until: number, entries: LogEntry[]): LogsResult {
   };
 }
 
+it("gives device history the requested timeout in addition to the RPC receipt margin", () => {
+  for (const options of [
+    ["--scope", "all"],
+    ["--scope", "system"],
+    ["--clear"],
+    ["export", "--scope", "all", "--output", "events.jsonl"],
+  ]) {
+    const command = commandArgs(parseArgv(["logs", ...options, "--timeout", "200ms"]), {});
+    if (command.path !== "logs" && command.path !== "logs export") throw new Error("Expected logs");
+    expect(parseLogs(command).timeoutMs).toBe(200 + RPC_RECEIPT_MARGIN_MS);
+  }
+});
+
 it("rejects incompatible log selectors and invalid limits before opening a connection", async () => {
   const { paths, requests } = await listen(() => null);
   for (const args of [
@@ -63,6 +102,12 @@ it("rejects incompatible log selectors and invalid limits before opening a conne
     ["logs", "--export"],
     ["logs", "--level", "WARNING"],
     ["logs", "--text="],
+    ["logs", "--filter="],
+    ["logs", "--match-case"],
+    ["logs", "--project-apps", "demo"],
+    ["logs", "--filter", "level:ERROR", "--mark"],
+    ["logs", "--clear", "--filter", "tag:Boot"],
+    ["run", "return await mobileuse.logs({ matchCase: true })"],
     ["logs", "--since", "yesterday"],
     ["logs", "--wait", "0ms"],
     ["logs", "--wait", "2147483647ms"],
@@ -77,7 +122,7 @@ it("rejects incompatible log selectors and invalid limits before opening a conne
     ["logs", "export", "--since", "3s"],
     ["logs export", "--output", "logs"],
     ["run", "return await mobileuse.logs({ follow: true })"],
-    ["run", "return await mobileuse.logs({ export: true })"],
+    ["run", "return await mobileuse.logs({ exportAt: 1 })"],
     ["run", "return await mobileuse.logs({ until: 'private' })"],
     ["run", "return await mobileuse.logs({ app: '', scope: 'all' })"],
     ["run", "return await mobileuse.logs({ continuation: true })"],
@@ -101,17 +146,23 @@ it("passes lock budgets from the environment and explicit CLI or script options"
     env: { ...env, MOBILEUSE_LOG_BUFFER: "2MiB", MOBILEUSE_SYSTEM_LOG_BUFFER: "256KiB" },
   };
   expect((await runCli(["lock", "--log-buffer", "8MiB"], config)).exitCode).toBe(0);
-  expect(
-    (await runCli(["run", 'return await mobileuse.lock({ systemLogBuffer: "32KiB" })'], config))
-      .exitCode,
-  ).toBe(0);
+  const invalid = {
+    paths,
+    env: { ...config.env, MOBILEUSE_SYSTEM_LOG_BUFFER: "bad", MOBILEUSE_DEVICE: "other" },
+  };
+  expect((await runCli(["run", "return await mobileuse.lock()"], invalid)).exitCode).toBe(2);
+  const script = await runCli(
+    ["run", 'return await mobileuse.lock({ systemLogBuffer: "32KiB" })', "--device", "dev"],
+    invalid,
+  );
+  expect(script.exitCode, script.stdout).toBe(0);
   expect(
     requests
       .filter(({ method }) => method === DaemonMethod.LOCK_ACQUIRE)
       .map(({ params }) => params),
   ).toEqual([
     { logBuffer: "8MiB", systemLogBuffer: "256KiB" },
-    { logBuffer: "2MiB", systemLogBuffer: "32KiB" },
+    { device: "dev", logBuffer: "2MiB", systemLogBuffer: "32KiB" },
   ]);
 });
 
@@ -130,7 +181,8 @@ it("keeps operation cursors across compact input, JSON failures, Code Mode and f
       }
       return { deviceId: "dev", via: "adb", key: "ENTER", delivery: "sent", logs };
     }
-    if (!checkSchema(LogsParamsSchema, params)) throw new Error("Invalid log request");
+    if (method !== DaemonMethod.LOGS || !checkSchema(LogsParamsSchema, params))
+      throw new Error("Invalid log request");
     return params.mark ? page(1, 1, []) : page(2, 2, [entry(2)]);
   });
   const options = { paths, env };
@@ -180,30 +232,48 @@ it("writes a fixed log range once, with escaped newlines and known gaps across p
     reason: "loss",
     resumeCursor: cursor(1001),
   };
-  const { paths, requests } = await listen((_, { method, params }) => {
-    if (method === DaemonMethod.CLI_HELLO) return hello;
-    if (!checkSchema(LogsParamsSchema, params)) throw new Error("Invalid log request");
+  const { paths, requests } = await listenLogs((params) => {
     return params.continuation
       ? { ...page(1002, 1002, [entry(1002)]), gaps: [gap] }
       : page(1000, 1002, initial);
   });
   const output = join(paths.homeDir, "saved.jsonl");
-  const args = ["logs", "export", "--since", "5m", "--level", "warn", "--output", output];
+  const filters = { filter: "age:5m package:mine", projectApps: "demo", matchCase: true };
+  const args = [
+    "logs",
+    "export",
+    "--since",
+    "5m",
+    "--level",
+    "warn",
+    "--filter",
+    filters.filter,
+    "--project-apps",
+    filters.projectApps,
+    "--match-case",
+    "--output",
+    output,
+  ];
   const saved = await runCli(args, { paths, env });
   expect(JSON.parse(saved.stdout)).toMatchObject({
     ok: true,
     command: "logs export",
     data: { output, written: 1001, complete: true, endCursor: cursor(1002), gaps: [gap] },
   });
+  const initialRequest = requests[1]?.params;
+  if (!checkSchema(LogsParamsSchema, initialRequest)) throw new Error("Expected log export");
+  const { exportAt } = initialRequest;
+  expect(exportAt).toBeTypeOf("number");
   expect(requests.slice(1).map(({ params }) => params)).toEqual([
-    { lock: "held", app: "demo", level: "warn", since: "5m", export: true },
+    { ...filters, lock: "held", app: "demo", level: "warn", since: "5m", exportAt },
     {
       lock: "held",
+      ...filters,
       level: "warn",
       after: cursor(1000),
       until: cursor(1002),
       continuation: true,
-      export: true,
+      exportAt,
     },
   ]);
   const again = await runCli(args, { paths, env });
@@ -216,29 +286,35 @@ it("writes a fixed log range once, with escaped newlines and known gaps across p
   );
 });
 
-it.each([2, 4])(
-  "checks pending rows per source when system eviction passes the export end (last sequence %i)",
-  async (lastSequence) => {
-    const first: LogEntry[] = [entry(1), { source: "system", pid: 22, ...record(2) }];
-    const next = [entry(3), entry(6)];
-    const eviction = { source: "system", reason: "evicted", resumeCursor: systemCursor(7) };
-    const { paths } = await listen((_, { method, params }) => {
-      if (method === DaemonMethod.CLI_HELLO) return hello;
-      if (!checkSchema(LogsParamsSchema, params)) throw new Error("Invalid log request");
-      const end = params.continuation ? 6 : 2;
+it.each([
+  ["app", 2, undefined],
+  ["app", 5, undefined],
+  ["system", 3, undefined],
+  ["system", 5, undefined],
+  ["system", 5, 5],
+  ["system", 5, 4],
+] as const)(
+  "checks unread %s logs when eviction passes the export end (last %i, filtered through %s)",
+  async (source, last, excluded) => {
+    const system = (n: number): LogEntry => ({ source: "system", pid: 22, ...record(n) });
+    const first = [entry(2), system(3)];
+    const next = [4, 6].map(source === "app" ? system : entry);
+    const eviction = { source, reason: "evicted", resumeCursor: unboundCursor(7) };
+    const history = source === "app" ? [{ ...eviction, resumeCursor: unboundCursor(1) }] : [];
+    const sources = (latest: number) => [
+      { ...app, state: "active", lastSequence: source === "app" ? latest : 6 },
+      { ...app, sessionId: "prior", pid: 21, state: "active", lastSequence: 1 },
+      { source: "system", state: "active", lastSequence: source === "system" ? latest : 6 },
+    ];
+    const { paths } = await listenLogs(({ continuation }) => {
+      const end = continuation ? 6 : 3;
       return {
-        ...page(end, 6, params.continuation ? next : first),
-        endCursor: systemCursor(end),
-        until: systemCursor(6),
-        sources: [
-          { ...app, state: "active", lastSequence: 6 },
-          {
-            source: "system",
-            state: "active",
-            lastSequence: params.continuation ? 8 : lastSequence,
-          },
-        ],
-        gaps: params.continuation ? [eviction] : [],
+        ...page(end, 6, continuation ? next : first),
+        endCursor: unboundCursor(end),
+        until: unboundCursor(6),
+        sources: sources(continuation ? 8 : last),
+        ...(!continuation && excluded && { filteredThrough: { app: 0, system: excluded } }),
+        gaps: continuation ? [eviction] : history,
       };
     });
     const output = join(paths.homeDir, "merged.jsonl");
@@ -247,60 +323,24 @@ it.each([2, 4])(
       { paths, env },
     );
     const saved = JSON.parse(result.stdout);
-    if (lastSequence === 2) {
-      expect(saved).toMatchObject({ ok: true, data: { complete: true, gaps: [], written: 4 } });
-      expect(saved.data.sources[1].lastSequence).toBe(2);
+    const complete = last <= (excluded ?? 3);
+    if (complete) {
+      expect(saved).toMatchObject({
+        ok: true,
+        data: { complete: true, written: 4, gaps: history, sources: sources(last) },
+      });
     } else {
       expect(saved.error).toMatchObject({
         code: "STALE_REF",
-        data: { complete: false, gaps: [eviction], written: 2 },
+        data: { complete: false, written: 2, gaps: [...history, eviction] },
       });
     }
-    const expected = lastSequence === 2 ? [...first, ...next] : first;
+    const expected = complete ? [...first, ...next] : first;
     expect(readFileSync(output, "utf8")).toBe(
       expected.map((row) => `${JSON.stringify(row)}\n`).join(""),
     );
   },
 );
-
-it("retains a historical eviction without treating later rows from that session as pending", async () => {
-  const prior = { ...app, sessionId: "prior", pid: 21 };
-  const history = {
-    source: "app",
-    sessionId: prior.sessionId,
-    reason: "evicted",
-    resumeCursor: formatLogCursor(windowId, 0, 3, prior.sessionId),
-  };
-  const { paths } = await listen((_, { method, params }) => {
-    if (method === DaemonMethod.CLI_HELLO) return hello;
-    if (!checkSchema(LogsParamsSchema, params)) throw new Error("Invalid log request");
-    const end = params.continuation ? 4 : 1;
-    const result = page(end, 4, [entry(end)]);
-    const lastSequence = params.continuation ? 6 : 3;
-    return {
-      ...result,
-      endCursor: systemCursor(end),
-      until: systemCursor(4),
-      sources: [
-        ...result.sources,
-        { ...prior, state: "active", lastSequence },
-        { source: "system", state: "starting", lastSequence: 0 },
-      ],
-      gaps: [
-        { ...history, resumeCursor: formatLogCursor(windowId, 0, lastSequence, prior.sessionId) },
-      ],
-    };
-  });
-  const output = join(paths.homeDir, "sessions.jsonl");
-  const result = await runCli(["logs", "export", "--scope", "all", "--output", output], {
-    paths,
-    env,
-  });
-  expect(JSON.parse(result.stdout)).toMatchObject({
-    ok: true,
-    data: { complete: true, written: 2, gaps: [history] },
-  });
-});
 
 it("preserves first-page export eviction details without creating a file", async () => {
   const gap = {
@@ -309,8 +349,7 @@ it("preserves first-page export eviction details without creating a file", async
     reason: "evicted",
     resumeCursor: cursor(2),
   };
-  const { paths, requests } = await listen((_, { method }) => {
-    if (method === DaemonMethod.CLI_HELLO) return hello;
+  const { paths, requests } = await listenLogs(() => {
     throw new RpcProtocolError("STALE_REF", "Logs were evicted during export", {
       gaps: [gap, gap, { ...gap, reason: "invalid", resumeCursor: cursor(3) }],
     });
@@ -320,7 +359,11 @@ it("preserves first-page export eviction details without creating a file", async
     paths,
     env,
   });
-  expect(requests.at(-1)?.params).toEqual({ lock: "held", after: cursor(1), export: true });
+  expect(requests.at(-1)?.params).toEqual({
+    lock: "held",
+    after: cursor(1),
+    exportAt: expect.any(Number),
+  });
   expect(JSON.parse(result.stdout).error).toMatchObject({
     code: "STALE_REF",
     data: { complete: false, output, written: 0, gaps: [gap] },
@@ -338,9 +381,7 @@ it.each(["expired", "evicted between pages", "evicted during scan", "malformed"]
       resumeCursor: cursor(2),
     };
     const eviction = { ...history, reason: "evicted", resumeCursor: cursor(3) };
-    const { paths } = await listen((_, { method, params }) => {
-      if (method === DaemonMethod.CLI_HELLO) return hello;
-      if (!checkSchema(LogsParamsSchema, params)) throw new Error("Invalid log request");
+    const { paths } = await listenLogs((params) => {
       if (!params.continuation) return { ...page(2, 4, [entry(1)]), gaps: [history] };
       if (failure === "expired") throw new RpcProtocolError("LOCK_REQUIRED", "Expired");
       if (failure === "evicted during scan")
@@ -371,20 +412,20 @@ it.each(["expired", "evicted between pages", "evicted during scan", "malformed"]
   },
 );
 
+const logCommand = [join(import.meta.dirname, "bin.ts"), "logs"];
+
+function logOptions(home: string) {
+  return { env: { ...env, MOBILEUSE_HOME: home }, timeout: 5000, killSignal: "SIGKILL" } as const;
+}
+
 function launchLogs(home: string, ...args: string[]) {
-  return spawn(process.execPath, [join(import.meta.dirname, "bin.ts"), "logs", ...args], {
-    env: { ...env, MOBILEUSE_HOME: home },
-    timeout: 5000,
-    killSignal: "SIGKILL",
-  });
+  return spawn(process.execPath, [...logCommand, ...args], logOptions(home));
 }
 
 it("counts the complete JSONL lines on disk when an export is interrupted during writes", async () => {
   const message = "line\n".repeat(1024);
   const entries = Array.from({ length: 1000 }, (_, i) => ({ ...entry(i + 1), message }));
-  const { paths } = await listen(async (rpc, { method, params }) => {
-    if (method === DaemonMethod.CLI_HELLO) return hello;
-    if (!checkSchema(LogsParamsSchema, params)) throw new Error("Invalid log request");
+  const { paths } = await listenLogs(async (params, rpc) => {
     if (!params.continuation) return page(entries.length, entries.length + 1, entries);
     await once(rpc.closedSignal, "abort");
     return null;
@@ -414,14 +455,23 @@ it("counts the complete JSONL lines on disk when an export is interrupted during
   expect(lines).toEqual(entries.slice(0, lines.length).map((row) => JSON.stringify(row)));
 }, 10_000);
 
+async function followExit(child: ChildProcess) {
+  let stderr = "";
+  child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+  const [code, signal] = await once(child, "close");
+  expect(stderr).toBe("");
+  expect(signal).toBeNull();
+  return code;
+}
+
 it.each(["pipe closed", "pipe closed on last page", "SIGINT"])(
   "stops a blocked follow stream without reading another page on %s",
   async (mode) => {
     const first = { ...entry(1), message: "x".repeat(4 * 1024 * 1024) };
-    const { paths, requests } = await listen((_, { method, params }) => {
-      if (method === DaemonMethod.CLI_HELLO) return hello;
-      if (!checkSchema(LogsParamsSchema, params) || params.continuation)
-        throw new Error("Unexpected continuation");
+    const { paths, requests } = await listenLogs((params) => {
+      if (params.continuation) throw new Error("Unexpected continuation");
       const result = page(1, 1, [first]);
       if (mode === "pipe closed on last page") {
         result.state = "disconnected";
@@ -430,19 +480,127 @@ it.each(["pipe closed", "pipe closed on last page", "SIGINT"])(
       return result;
     });
     const child = launchLogs(paths.homeDir, "--follow");
-    const closed = once(child, "close");
-    let stderr = "";
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      stderr += chunk;
-    });
+    const closed = followExit(child);
     await once(child.stdout, "readable");
     if (mode === "SIGINT") child.kill("SIGINT");
     else child.stdout.destroy();
-    const [code, signal] = await closed;
-    expect(stderr).toBe("");
-    expect(signal).toBeNull();
-    expect(code).toBe(8);
+    expect(await closed).toBe(8);
     expect(requests.map((req) => req.method)).toEqual([DaemonMethod.CLI_HELLO, DaemonMethod.LOGS]);
+  },
+  10_000,
+);
+
+it.each([
+  ["last page", false, 0],
+  ["last page", true, 8],
+  ["lock expiration", false, 4],
+  ["lock expiration", true, 4],
+] as const)(
+  "finishes a filtered follow on %s with the pipe closed=%s",
+  async (ending, closePipe, expected) => {
+    const resume = Promise.withResolvers<void>();
+    const { paths, requests } = await listenLogs(async ({ continuation }) => {
+      if (continuation) {
+        await resume.promise;
+        if (ending === "lock expiration") throw new RpcProtocolError("LOCK_REQUIRED", "Expired");
+      }
+      const state = continuation ? "disconnected" : "active";
+      return {
+        ...page(0, 0, []),
+        state,
+        sources: [{ source: "system", state, lastSequence: 0 }],
+        endCursor: unboundCursor(0),
+        until: unboundCursor(0),
+      };
+    });
+    const child = launchLogs(paths.homeDir, "--scope", "all", "--follow", "--filter", "tag:Never");
+    const closed = followExit(child);
+    const lines = createInterface({ input: child.stdout });
+    const output: string[] = [];
+    lines.on("line", (line) => output.push(line));
+    await once(lines, "line");
+    if (closePipe) {
+      const closedPipe = once(child.stdout, "close");
+      child.stdout.destroy();
+      await closedPipe;
+    }
+    resume.resolve();
+    expect(await closed).toBe(expected);
+    const pages = output.map((line) => JSON.parse(line));
+    expect(pages).toHaveLength(closePipe ? 1 : 2);
+    expect(pages[0].data).toMatchObject({ state: "active", entries: [] });
+    if (!closePipe)
+      expect(pages[1]).toMatchObject(
+        ending === "lock expiration"
+          ? { error: { code: "LOCK_REQUIRED" } }
+          : { data: { state: "disconnected", entries: [] } },
+      );
+    expect(requests).toHaveLength(3);
+  },
+  10_000,
+);
+
+function parseLogOutput(output: string) {
+  return output
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
+
+it
+  .skipIf(process.platform === "win32")
+  .each(["SIGINT before output", "SIGINT after a small page", "RPC disconnect"])(
+  "handles %s with a full follow pipe",
+  async (event) => {
+    const pending = Promise.withResolvers<RpcConnection>();
+    const { paths } = await listenLogs(async ({ continuation }, rpc) => {
+      if (!continuation && event !== "SIGINT before output") return page(1, 1, [entry(1)]);
+      pending.resolve(rpc);
+      await once(rpc.closedSignal, "abort");
+      return null;
+    });
+    const fifo = join(paths.homeDir, "sink.fifo");
+    execFileSync("mkfifo", [fifo]);
+    const reader = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+    const writer = openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK);
+    try {
+      const padding = Buffer.alloc(64 * 1024);
+      let queued = 0;
+      expect(() => {
+        for (;;) queued += writeSync(writer, padding);
+      }).toThrow(expect.objectContaining({ code: "EAGAIN" }));
+      // Only release the pipe once the CLI has handled the RPC error and scheduled its output.
+      const afterCli = "await import(process.argv[1]); process.send('finished')";
+      const child = spawn(
+        process.execPath,
+        ["--input-type=module", "-e", afterCli, ...logCommand, "--follow", "--wait", "30s"],
+        {
+          ...logOptions(paths.homeDir),
+          stdio: ["ignore", writer, "pipe", "ipc"],
+        },
+      );
+      const closed = followExit(child);
+      const rpc = await pending.promise;
+      if (event !== "RPC disconnect") {
+        child.kill("SIGINT");
+        expect(await closed).toBe(8);
+        return;
+      }
+      const finished = once(child, "message");
+      rpc.close();
+      expect(await Promise.race([finished, closed])).toEqual(["finished", undefined]);
+      while (queued > 0)
+        queued -= readSync(reader, padding, 0, Math.min(queued, padding.length), null);
+      expect(await closed).toBe(8);
+      const output = padding.toString("utf8", 0, readSync(reader, padding));
+      expect(parseLogOutput(output)).toMatchObject([
+        { data: { entries: [entry(1)] } },
+        { error: { code: "DISCONNECTED" } },
+      ]);
+    } finally {
+      closeSync(writer);
+      closeSync(reader);
+    }
   },
   10_000,
 );
@@ -452,9 +610,7 @@ it.each(["follow", "export"])(
   async (mode) => {
     const pending = Promise.withResolvers<void>();
     const cancelled = Promise.withResolvers<void>();
-    const { paths, requests } = await listen(async (rpc, { method, params }) => {
-      if (method === DaemonMethod.CLI_HELLO) return hello;
-      if (!checkSchema(LogsParamsSchema, params)) throw new Error("Invalid log request");
+    const { paths, requests } = await listenLogs(async (params, rpc) => {
       if (!params.continuation) return page(1, mode === "follow" ? 1 : 2, [entry(1)]);
       pending.resolve();
       await once(rpc.closedSignal, "abort");
@@ -474,10 +630,7 @@ it.each(["follow", "export"])(
     const [code] = await closed;
     await cancelled.promise;
     expect(code).toBe(8);
-    const results = stdout
-      .trimEnd()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const results = parseLogOutput(stdout);
     expect(results.at(-1)?.error.code).toBe("DISCONNECTED");
     if (mode === "follow") {
       expect(results[0].data.entries).toEqual([entry(1)]);

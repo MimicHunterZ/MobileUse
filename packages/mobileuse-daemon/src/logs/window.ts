@@ -11,13 +11,13 @@ import type {
 } from "@mimichunterz/mobileuse-protocol";
 import { formatLogCursor, parseLogCursor } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { type LogBudget, LogBuffer } from "./buffer.ts";
+import { type ChannelId, type LogBudget, LogBuffer, unboundApp } from "./buffer.ts";
 import { LogDelivery } from "./delivery.ts";
-import { LogGaps } from "./gaps.ts";
+import { LogGaps, mergeGaps } from "./gaps.ts";
 import type { PlatformLog } from "./platform/types.ts";
 
 type Session = string | undefined;
-type LogTarget = Pick<Extract<LogSource, { source: "app" }>, "appId" | "sessionId" | "pid">;
+type LogTarget = Pick<Extract<LogSource, { sessionId: string }>, "appId" | "sessionId" | "pid">;
 
 class Channel {
   source: LogSource;
@@ -36,7 +36,9 @@ export interface LogRange {
   since: number;
 }
 
-type Eviction = (session: Session, sequence: number, received: number) => void;
+type PageHistory = ReturnType<LogGaps["snapshot"]>;
+type Eviction = { source: LogEntry["source"]; at: number; received: number };
+type OnEviction = (channel: ChannelId, gap: Eviction, read: () => LogEntry) => void;
 
 export class LogWindow {
   readonly deviceId: string;
@@ -45,20 +47,27 @@ export class LogWindow {
   private readonly windowId = randomBytes(12).toString("hex");
   private generation = 0;
   private readable = false;
+  private coverageReason: string | undefined;
   private sequence = 0;
-  private readonly channels = new Map<Session, Channel>();
+  private readonly channels = new Map<ChannelId, Channel>();
   private readonly readers = new Set<() => void>();
-  private readonly evictions = new Set<Eviction>();
+  private readonly evicted = new Map<LogEntry["source"], Eviction>();
+  private readonly readersInProgress = new Set<OnEviction>();
   private notifying = false;
   private readonly buffer: LogBuffer;
 
   constructor(deviceId: string, budget: LogBudget) {
     this.deviceId = deviceId;
     this.channels.set(undefined, new Channel({ source: "system", state: "idle", lastSequence: 0 }));
-    this.buffer = new LogBuffer(budget, (session, at, received) => {
-      this.channel(session).gaps.evict(at, received);
-      for (const notify of this.evictions) notify(session, at, received);
+    this.buffer = new LogBuffer(budget, (session, at, received, read) => {
+      const gap: Eviction = { source: session ? "app" : "system", at, received };
+      this.evicted.set(gap.source, gap);
+      for (const notify of this.readersInProgress) notify(session, gap, read);
     });
+  }
+
+  includeDeviceApps() {
+    this.channels.set(unboundApp, new Channel({ source: "app", state: "idle", lastSequence: 0 }));
   }
 
   get tail() {
@@ -70,12 +79,12 @@ export class LogWindow {
 
   confirm(sessionId: string) {
     this.update(sessionId, "active");
-    if (this.readable) return;
+    if (this.readable || this.channels.has(unboundApp)) return;
     this.readable = true;
     this.gap(undefined, "unconfirmed");
   }
 
-  private channel(sessionId: Session): Channel {
+  private channel(sessionId: ChannelId): Channel {
     const channel = this.channels.get(sessionId);
     if (!channel) throw new RpcProtocolError("STALE_REF", "Unknown log session");
     return channel;
@@ -84,7 +93,7 @@ export class LogWindow {
   targets(): LogTarget[] {
     const targets: LogTarget[] = [];
     for (const { source } of this.channels.values()) {
-      if (source.source === "app") targets.push(source);
+      if ("sessionId" in source) targets.push(source);
     }
     return targets;
   }
@@ -110,13 +119,26 @@ export class LogWindow {
     if (reason) source.reason = reason;
     else delete source.reason;
     channel.source = source;
+    if (!sessionId) {
+      const apps = this.channels.get(unboundApp);
+      if (apps) apps.source = { ...source, source: "app", lastSequence: apps.source.lastSequence };
+    }
     if (state === "disconnected") this.gap(sessionId, "disconnected", reason);
     else if (state === "unavailable" || (sessionId && state === "active" && previous !== "active"))
       this.gap(sessionId, "unconfirmed", reason);
     else this.notify();
   }
 
-  gap(sessionId: Session, reason: Exclude<LogGap["reason"], "evicted">, message?: string) {
+  systemCoverage(reason: string | undefined) {
+    const { source } = this.channel(undefined);
+    if (source.state !== "starting" && source.state !== "active") return;
+    if (reason === this.coverageReason) return;
+    const message = reason ?? this.coverageReason;
+    this.coverageReason = reason;
+    this.gap(undefined, "loss", message);
+  }
+
+  gap(sessionId: ChannelId, reason: Exclude<LogGap["reason"], "evicted">, message?: string) {
     this.channel(sessionId).gaps.add(
       reason,
       {
@@ -129,13 +151,15 @@ export class LogWindow {
     this.notify();
   }
 
-  append(sessionId: Session, log: PlatformLog) {
-    if (!sessionId && this.readable && this.state(undefined) === "starting") {
-      this.update(undefined, "active");
-    }
+  append(sessionId: ChannelId, log: PlatformLog) {
     const channel = this.channel(sessionId);
     const { source } = channel;
-    if (source.state !== "active") return;
+    if (source.source === "system" && this.readable && source.state === "starting") {
+      source.state = "active";
+    }
+    const replaying =
+      this.channels.has(unboundApp) && !("sessionId" in source) && source.state === "starting";
+    if (source.state !== "active" && !replaying) return;
     const received = Date.now();
     const metadata = {
       ...log,
@@ -143,9 +167,11 @@ export class LogWindow {
       receivedAt: new Date(received).toISOString(),
     };
     const entry: LogEntry =
-      source.source === "system"
-        ? { ...metadata, source: "system" }
-        : { ...metadata, source: "app", appId: source.appId, sessionId: source.sessionId };
+      "sessionId" in source
+        ? { ...metadata, source: "app", appId: source.appId, sessionId: source.sessionId }
+        : source.source === "system"
+          ? { ...metadata, source: "system" }
+          : { ...metadata, source: "app" };
     if (!this.buffer.append(entry, received)) {
       this.gap(sessionId, "loss", "Log entry exceeds the configured buffer capacity");
       return;
@@ -165,11 +191,13 @@ export class LogWindow {
     return () => {
       if (version !== this.generation)
         return { cursor, state: "unavailable", reason: "Log window closed or cleared" };
-      const { state, reason } = channel.source;
+      const { state, reason, lastSequence } = channel.source;
+      const evicted = lastSequence > sequence && (this.evicted.get("app")?.at ?? 0) > sequence;
       if (
         source.state !== "active" ||
         state !== "active" ||
-        !channel.gaps.between(sequence, this.sequence, 0).next().done
+        evicted ||
+        channel.gaps.hasAfter(sequence)
       ) {
         return { cursor, state, reason: reason ?? "Log coverage incomplete during input" };
       }
@@ -227,23 +255,32 @@ export class LogWindow {
       after: this.tail,
       since: 0,
     };
-    return this.page(range, this.tail, false).result(this.tail);
+    return this.page(range, this.tail, [], undefined).result(this.tail);
   }
 
   get retainedBytes() {
     return this.buffer.bytes + this.buffer.size;
   }
 
-  page(range: LogRange, until: number, exporting: boolean) {
+  page(
+    range: LogRange,
+    until: number,
+    previous: LogGap[],
+    matchesExport: ((entry: LogEntry) => boolean) | undefined,
+  ) {
     const { scope, sessionId, after, since } = range;
     const target = scope === "app" ? sessionId : undefined;
     const sessions = scope === "all" ? this.channels.keys() : [target];
     const sources: LogSource[] = [];
-    const histories = new Map<Session, LogGaps>();
+    const histories = new Map<ChannelId, PageHistory>();
+    const evicted = new Map(this.evicted);
+    const filteredThrough = { app: 0, system: 0 };
     for (const session of sessions) {
       const channel = this.channel(session);
-      sources.push({ ...channel.source });
-      histories.set(session, channel.gaps.snapshot());
+      const source = { ...channel.source };
+      if (this.coverageReason && !("sessionId" in source)) source.reason ??= this.coverageReason;
+      sources.push(source);
+      histories.set(session, channel.gaps.snapshot(range));
     }
     const state = scope === "all" ? this.streamState : this.state(target);
     const header = {
@@ -255,9 +292,30 @@ export class LogWindow {
     };
     const result = (end: number): LogsResult => {
       const gaps: LogGap[] = [];
+      for (const { source, at, received } of evicted.values()) {
+        if (scope !== "all" && scope !== source) continue;
+        if (end === after || at <= after || received < since) continue;
+        const gap = { reason: "evicted", resumeCursor: this.cursor(at, target) } as const;
+        if (source === "system") gaps.push({ ...gap, source });
+        else
+          gaps.push({
+            ...gap,
+            source,
+            ...(target && { sessionId: target }),
+            message: "Older logs in the shared app buffer may be missing",
+          });
+      }
       for (const [session, history] of histories) {
-        if (!exporting) history.refreshEviction(this.channel(session).gaps);
-        for (const { reason, at, message } of history.between(after, end, since)) {
+        for (const { reason, at, message } of history(end)) {
+          if (session === unboundApp) {
+            gaps.push({
+              source: "app",
+              reason: "loss",
+              resumeCursor: this.cursor(at, undefined),
+              ...(message && { message }),
+            });
+            continue;
+          }
           const resumeCursor = this.cursor(at, session);
           const gap = { reason, resumeCursor, ...(message && { message }) };
           gaps.push(
@@ -267,36 +325,38 @@ export class LogWindow {
       }
       return {
         ...header,
-        gaps,
+        ...((filteredThrough.app > end || filteredThrough.system > end) && { filteredThrough }),
+        gaps: mergeGaps(previous, gaps),
         entries: [],
         hasMore: end < until,
         endCursor: this.cursor(end, sessionId),
       };
     };
-    return {
-      result,
-      rows: (start: number) => this.buffer.read(start, until, since, histories),
-      progress: exporting ? this.watchExport(range, until, histories) : undefined,
+    const recordUnreadEviction = (gap: Eviction) => {
+      evicted.set(gap.source, gap);
+      if (matchesExport) progress.missed = true;
     };
-  }
-
-  private watchExport(range: LogRange, until: number, histories: Map<Session, LogGaps>) {
     const progress = {
-      scanned: range.after,
+      scanned: after,
       missed: false,
-      [Symbol.dispose]: () => {
-        this.evictions.delete(onEviction);
+      deferMatch: ({ source, sequence }: LogEntry) => {
+        const gap = this.evicted.get(source);
+        if (gap && gap.at >= sequence) recordUnreadEviction(gap);
       },
+      [Symbol.dispose]: () => this.readersInProgress.delete(onEviction),
     };
-    const onEviction: Eviction = (session, sequence, received) => {
-      if (sequence <= progress.scanned || sequence > until || received < range.since) return;
-      const history = histories.get(session);
-      if (!history) return;
-      history.evict(sequence, received);
-      progress.missed = true;
+    const onEviction: OnEviction = (session, gap, read) => {
+      if (gap.at <= progress.scanned || gap.at > until || gap.received < since) return;
+      if (progress.missed || !histories.has(session)) return;
+      if (matchesExport && !matchesExport(read())) {
+        // The other FIFO may still have a page of matches before this position.
+        filteredThrough[gap.source] = gap.at;
+        return;
+      }
+      recordUnreadEviction(gap);
     };
-    this.evictions.add(onEviction);
-    return progress;
+    if (after < until) this.readersInProgress.add(onEviction);
+    return { result, rows: this.buffer.read(after, until, since, histories), progress };
   }
 
   private notify() {
@@ -328,8 +388,10 @@ export class LogWindow {
     this.delivery.reset(this.cleared());
     this.unclassified = 0;
     this.buffer.clear();
+    this.evicted.clear();
     for (const [session, channel] of this.channels) {
-      if (channel.source.state === "disconnected" && session) this.channels.delete(session);
+      if (channel.source.state === "disconnected" && typeof session === "string")
+        this.channels.delete(session);
       else {
         channel.gaps.clear();
         channel.source.lastSequence = 0;

@@ -270,10 +270,21 @@ export function snapshotTarget({
   };
 }
 
-export type ScriptDefaults = CommandArgs<"run">["values"] & {
-  logBuffer?: string | undefined;
-  systemLogBuffer?: string | undefined;
-};
+export function scriptDefaults(
+  values: CommandArgs<"run">["values"],
+  env: Record<string, string | undefined>,
+) {
+  const inherited: Record<string, string | undefined> = {};
+  for (const option of commands.lock.options) {
+    if ("env" in option) inherited[option.env] = env[option.env];
+  }
+  for (const option of commands.run.options) {
+    if ("env" in option) inherited[option.env] = values[option.name];
+  }
+  return { timeout: values.timeout, env: inherited };
+}
+
+export type ScriptDefaults = ReturnType<typeof scriptDefaults>;
 
 export type ScriptOptions = readonly (Record<string, unknown> | undefined)[];
 
@@ -339,14 +350,5 @@ export function scriptArgs(
       throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option ${name}`);
     }
   }
-  return commandArgs(
-    { path, flags: { values, booleans }, positionals },
-    {
-      MOBILEUSE_DEVICE: defaults?.device,
-      MOBILEUSE_APP: defaults?.app,
-      MOBILEUSE_LOCK: defaults?.lock,
-      MOBILEUSE_LOG_BUFFER: defaults?.logBuffer,
-      MOBILEUSE_SYSTEM_LOG_BUFFER: defaults?.systemLogBuffer,
-    },
-  );
+  return commandArgs({ path, flags: { values, booleans }, positionals }, defaults?.env ?? {});
 }

@@ -48,7 +48,7 @@ function inputOperand(target: InputTarget) {
 export function createMobileUse(execution: Execution) {
   return {
     tree: (...args: Options<TreeOptions>) => snapshot(execution, args),
-    logs: (...args: Options<Omit<LogsParams, "continuation" | "until" | "export">>) =>
+    logs: (...args: Options<Omit<LogsParams, "continuation" | "until" | "exportAt">>) =>
       execution.call("logs", [], args),
     find: (...args: [criteria: WithTimeout<FindParams>]) => execution.call("find", [], args),
     locate: (ref: string, ...args: Options<Omit<LocateParams, "ref">>) =>

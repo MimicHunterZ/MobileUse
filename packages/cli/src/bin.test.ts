@@ -18,7 +18,7 @@ import { resolveMobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
 import { DaemonMethod, type JsonValue, MAX_FRAME_BYTES } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { commandArgs, parseArgv } from "./argv.ts";
+import { commandArgs, parseArgv, scriptDefaults } from "./argv.ts";
 import type { ScriptRequest } from "./code-mode/runner.ts";
 import { CommandSession } from "./execute.ts";
 import { runCli } from "./index.ts";
@@ -584,7 +584,7 @@ it("rejects new script commands while flushing logs after the result", async () 
   worker.send({
     source: "<inline>",
     pretty: false,
-    defaults: args.values,
+    defaults: scriptDefaults(args.values, {}),
     connection: { paths },
     code: `
       // Keep the worker alive in flush() until the parent receives our probe.

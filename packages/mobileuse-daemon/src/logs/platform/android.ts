@@ -1,9 +1,9 @@
 import { isUtf8 } from "node:buffer";
-import type { LogLevel } from "@mimichunterz/mobileuse-protocol";
+import { LOGS_PROBE_TAG, type LogLevel } from "@mimichunterz/mobileuse-protocol";
 import type { AdbExecutor } from "../../discovery/adb-backend.ts";
 import type { AndroidDevice } from "../../discovery/device.ts";
 import { openLogStream } from "./stream.ts";
-import type { LogAdapter, LogSink, LogStream } from "./types.ts";
+import type { LogAdapter, LogIdentity, LogSink, LogStream, PlatformLog } from "./types.ts";
 
 const levels = new Map<number, [string, LogLevel]>([
   [2, ["V", "verbose"]],
@@ -17,6 +17,7 @@ const buffers = new Map([
   [0, "main"],
   [3, "system"],
   [4, "crash"],
+  [7, "kernel"],
 ]);
 
 export const decodeAndroid: LogAdapter["decode"] = (emit, loss) => {
@@ -83,23 +84,10 @@ export const decodeAndroid: LogAdapter["decode"] = (emit, loss) => {
   };
 };
 
-const services = [
-  "system_server",
-  "surfaceflinger",
-  "audioserver",
-  "cameraserver",
-  "mediaserver",
-  "servicemanager",
-  "lmkd",
-  "tombstoned",
-  "statsd",
-  "incidentd",
-];
-
 interface Process {
   pid: number;
   uid: number;
-  name: string;
+  name?: string;
 }
 
 function startTicks(stat: string, pid: number): string | undefined {
@@ -127,6 +115,147 @@ export function androidProcess(snapshot: string): Process | undefined {
   return { pid, uid, name };
 }
 
+function appUid(uid: number | undefined) {
+  if (uid === undefined) return;
+  const id = uid % 100_000;
+  return id >= 10_000 ? id : undefined;
+}
+
+export function androidSystemProcess(record: LogIdentity) {
+  if (record.uid === undefined || appUid(record.uid) !== undefined) return;
+  return record.process ?? `pid-${record.pid}`;
+}
+
+const listProcesses = "toybox ps -A -o PID,UID,NAME";
+const listPackages = `cmd package list packages -U 2>/dev/null | grep '^package:.* uid:' ||
+  dumpsys package packages | grep -E '^  Package \\[|^    userId='`;
+
+export function androidProcesses(stdout: string) {
+  const processes = new Map<number, Process>();
+  const packages = new Map<number, string | null>();
+  let name: string | undefined;
+  for (const line of stdout.split("\n")) {
+    const row = /^\s*(\d+)\s+(\d+)\s+(\S+)/.exec(line);
+    if (row?.[3]) {
+      const pid = Number(row[1]);
+      processes.set(pid, { pid, uid: Number(row[2]), name: row[3] });
+      continue;
+    }
+    const installed = /^package:(\S+) uid:(\d+)/.exec(line);
+    const header = /^ {2}Package \[([^\]]+)\]/.exec(line);
+    if (header) name = header[1];
+    const app = installed?.[1] ?? name;
+    const uid = installed?.[2] ?? /^ {4}userId=(\d+)/.exec(line)?.[1];
+    if (!app || !uid) continue;
+    name = undefined;
+    const id = appUid(Number(uid));
+    if (id === undefined) continue;
+    const previous = packages.get(id);
+    packages.set(id, previous === undefined || previous === app ? app : null);
+  }
+  return { processes, packages };
+}
+
+export function describeAndroidProcess(
+  record: PlatformLog,
+  snapshot: ReturnType<typeof androidProcesses>,
+  cacheMissing: boolean,
+) {
+  const { pid, uid } = record;
+  const proc = snapshot.processes.get(pid);
+  const name = proc?.uid === uid ? proc?.name : undefined;
+  record.process = name ?? (pid ? `pid-${pid}` : "kernel");
+  const id = appUid(uid);
+  if (uid === undefined || id === undefined) return;
+  const appId = snapshot.packages.get(id) ?? name?.split(":")[0];
+  if (appId) record.appId = appId;
+  // A short-lived process may already have exited when ps runs.
+  if (cacheMissing && !name) snapshot.processes.set(pid, { pid, uid });
+}
+
+type AndroidEvent = PlatformLog | { reason: string; identity: LogIdentity | undefined };
+
+function processQuery(batch: AndroidEvent[], snapshot: ReturnType<typeof androidProcesses>) {
+  let refresh = false;
+  for (const event of batch) {
+    if ("reason" in event) continue;
+    const { pid, uid } = event;
+    const id = appUid(uid);
+    if (id === undefined || snapshot.processes.get(pid)?.uid === uid) continue;
+    if (!snapshot.packages.has(id)) return "packages";
+    refresh = true;
+  }
+  return refresh ? "processes" : undefined;
+}
+
+export function androidDecoder(
+  shell: string[],
+  runAdb: AdbExecutor,
+  sink: Pick<LogSink, "onSystemCoverage">,
+  history: NonNullable<LogSink["history"]>,
+): LogAdapter["decode"] {
+  return (emit, loss) => {
+    const batch: AndroidEvent[] = [];
+    const decoder = decodeAndroid(
+      (record) => batch.push(record),
+      (reason, identity) => {
+        // finish() can report a trailing partial frame outside of a batch.
+        if (!batch.length) loss(reason, identity);
+        else batch.push({ reason, identity });
+      },
+    );
+    let snapshot = androidProcesses("");
+    let retry = true;
+
+    async function refresh(includePackages: boolean, signal: AbortSignal | undefined) {
+      const command = includePackages ? `${listProcesses}\n${listPackages}` : listProcesses;
+      try {
+        const { stdout } = await runAdb([...shell, command], 4000, signal);
+        const next = androidProcesses(stdout);
+        if (!next.processes.size) throw new Error("Empty Android process list");
+        if (!includePackages) next.packages = snapshot.packages;
+        snapshot = next;
+        retry = false;
+        sink.onSystemCoverage(undefined);
+      } catch {
+        if (signal?.aborted) return;
+        retry = true;
+        sink.onSystemCoverage("Android process names unavailable");
+      }
+    }
+
+    return {
+      async push(chunk, signal) {
+        decoder.push(chunk);
+        let checked = false;
+        let cacheMissing = false;
+        for (const record of batch) {
+          if ("reason" in record) {
+            loss(record.reason, record.identity);
+            continue;
+          }
+          const replaying = history.isReplaying();
+          if (replaying && record.deviceTime === history.after) continue;
+          // A history marker can switch the rest of this same batch to live capture.
+          if (!checked && (retry || !replaying)) {
+            checked = true;
+            const query = retry ? "packages" : processQuery(batch, snapshot);
+            if (query) {
+              await refresh(query === "packages", signal);
+              if (signal?.aborted) return;
+              cacheMissing = !retry && !replaying;
+            }
+          }
+          describeAndroidProcess(record, snapshot, cacheMissing);
+          emit(record);
+        }
+        batch.length = 0;
+      },
+      finish: decoder.finish,
+    };
+  };
+}
+
 export function openAndroidLogs(
   device: AndroidDevice,
   adbPath: string,
@@ -134,36 +263,39 @@ export function openAndroidLogs(
   sink: LogSink,
 ): LogStream {
   const shell = ["-t", device.transportId, "shell", "-T"];
-  const systems = new Map<number, Process>();
-  return openLogStream(
+  const { history } = sink;
+  if (!history) throw new Error("Missing Android log history marker");
+  const resume = history.after ? ` -T ${history.after}` : "";
+  const writeMarker = `log -p i -t ${LOGS_PROBE_TAG} ${history.marker}`;
+  const stream = openLogStream(
     {
       platform: "android",
       command: adbPath,
-      args: [...shell, "logcat", "-B", "-b", "main", "-b", "system", "-b", "crash", "-T", "1"],
-      decode: decodeAndroid,
+      args: [...shell, `${writeMarker}; exec logcat -B${resume}`],
+      decode: androidDecoder(shell, runAdb, sink, history),
       async identify({ pid }, signal) {
-        // Read starttime on both sides of the UID lookup to reject PID reuse during verification.
-        const command = `cat /proc/${pid}/stat /proc/${pid}/status /proc/${pid}/stat || exit 1
-        for p in $(pidof ${services.join(" ")}); do
-          printf '\\000'
-          cat /proc/$p/stat /proc/$p/status /proc/$p/stat 2>/dev/null
-        done
-        true`;
+        // Read starttime on both sides of the UID lookup to reject PID reuse.
+        const command = `cd /proc/${pid} && cat stat status stat`;
         const { stdout } = await runAdb([...shell, command], 4000, signal);
-        signal.throwIfAborted();
-        const [target, ...others] = stdout.split("\0").map(androidProcess);
+        const target = androidProcess(stdout);
         if (target?.pid !== pid) throw new Error(`Could not verify Android log process ${pid}`);
-        systems.clear();
-        for (const proc of others) {
-          if (proc && proc.uid < 10000 && services.includes(proc.name)) systems.set(proc.pid, proc);
-        }
         return (record) => record.uid === target.uid;
       },
-      systemProcess(record) {
-        const service = systems.get(record.pid);
-        return service && service.uid === record.uid ? service.name : undefined;
-      },
+      systemProcess: androidSystemProcess,
     },
     sink,
   );
+  let retrying = false;
+  return {
+    ...stream,
+    async retryHistory() {
+      if (retrying) return;
+      retrying = true;
+      try {
+        await runAdb([...shell, writeMarker], 4000, stream.signal);
+      } finally {
+        retrying = false;
+      }
+    },
+  };
 }

@@ -1,14 +1,20 @@
+import { randomUUID } from "node:crypto";
 import { addAbortListener } from "node:events";
-import type { LogsParams, LogsResult, Platform } from "@mimichunterz/mobileuse-protocol";
+import {
+  DEFAULT_LOG_SCOPE,
+  type LogsParams,
+  type LogsResult,
+  type Platform,
+} from "@mimichunterz/mobileuse-protocol";
 import {
   RPC_RECEIPT_MARGIN_MS,
   RpcProtocolError,
   type RpcReplyOptions,
 } from "@mimichunterz/mobileuse-rpc";
 import { type ConnectedApp, matchesApp } from "../session/registry.ts";
-import type { LogBudget } from "./buffer.ts";
+import { type LogBudget, unboundApp } from "./buffer.ts";
 import type { LogSink, LogStream } from "./platform/types.ts";
-import { isProbe, LogProbe } from "./probe.ts";
+import { LogProbe, probeId } from "./probe.ts";
 import { readLogs, validateLogQuery } from "./query.ts";
 import { LogWindow } from "./window.ts";
 
@@ -23,11 +29,14 @@ type ResolveApp = (signal: AbortSignal) => Promise<ConnectedApp>;
 export class DeviceLogs {
   private readonly window: LogWindow;
   private readonly bindings = new Map<number, Binding>();
+  private readonly observing = new Set<LogProbe>();
   private readonly shutdown = new AbortController();
   private readonly open: (sink: LogSink) => LogStream;
   private readonly platform: Platform;
   private readonly probeTimeout: number;
   private stream: LogStream | undefined;
+  private lastDeviceTime: string | undefined;
+  private replaying = false;
   private readonly closing = new Set<Promise<void>>();
 
   constructor(
@@ -39,6 +48,7 @@ export class DeviceLogs {
   ) {
     this.window = new LogWindow(deviceId, budget);
     this.platform = platform;
+    if (platform === "android") this.window.includeDeviceApps();
     this.open = open;
     this.probeTimeout = probeTimeout;
   }
@@ -80,26 +90,51 @@ export class DeviceLogs {
     for (const { app } of this.bindings.values()) {
       if (this.window.state(app.sessionId) === "starting") return;
     }
-    this.window.update(undefined, "unavailable", "No confirmed platform log stream");
+    if (this.platform === "android") this.replaying = false;
+    else this.window.update(undefined, "unavailable", "No confirmed platform log stream");
   }
 
   private openStream() {
     const { window } = this;
     window.update(undefined, "starting");
+    this.replaying = this.platform === "android";
+    const marker = this.replaying ? randomUUID() : undefined;
     const stream = this.open({
+      ...(marker && {
+        history: {
+          marker,
+          ...(this.lastDeviceTime && { after: this.lastDeviceTime }),
+          isReplaying: () => this.replaying,
+        },
+      }),
       onRecord: (record, owner) => {
         if (stream !== this.stream) return;
+        if (marker) this.lastDeviceTime = record.deviceTime;
         const target = owner === "app" ? this.bindings.get(record.pid) : undefined;
-        if (isProbe(this.platform, record)) {
-          target?.probe?.accept(record.message);
+        const id = probeId(this.platform, record);
+        if (id) {
+          if (id === marker && window.streamState === "starting") {
+            this.replaying = false;
+            window.update(undefined, "active");
+          } else if (!marker || window.streamState === "active") target?.probe?.accept(id);
           return;
         }
-        if (target) window.append(target.app.sessionId, record);
-        else if (owner === "system") window.append(undefined, record);
-        else window.unclassified++;
+        if (target && window.state(target.app.sessionId) === "active") {
+          window.append(target.app.sessionId, record);
+        } else if (owner === "system") {
+          window.append(undefined, record);
+        } else if (marker) {
+          if (!record.appId) window.unclassified++;
+          window.append(unboundApp, record);
+        } else if (!target) {
+          window.unclassified++;
+        }
       },
       onLoss: (reason, source) => {
         if (stream === this.stream) this.loss(reason, source);
+      },
+      onSystemCoverage: (reason) => {
+        if (stream === this.stream) window.systemCoverage(reason);
       },
     });
     this.stream = stream;
@@ -113,10 +148,16 @@ export class DeviceLogs {
     return stream;
   }
 
-  private loss(reason: string, source: "system" | number | undefined) {
+  private loss(reason: string, source: "system" | "unbound" | number | undefined) {
+    if (source === "unbound") return this.window.gap(unboundApp, "loss", reason);
     if (typeof source === "number") {
       const selected = this.bindings.get(source);
-      if (selected) this.window.gap(selected.app.sessionId, "loss", reason);
+      if (
+        selected &&
+        (this.platform !== "android" || this.window.state(selected.app.sessionId) === "active")
+      )
+        this.window.gap(selected.app.sessionId, "loss", reason);
+      else if (this.platform === "android") this.window.gap(unboundApp, "loss", reason);
       return;
     }
     this.window.gap(undefined, "loss", reason);
@@ -124,13 +165,15 @@ export class DeviceLogs {
     for (const { app } of this.bindings.values()) this.window.gap(app.sessionId, "loss", reason);
   }
 
-  private start(binding: Binding) {
+  private start(binding?: Binding) {
     let stream = this.stream;
     if (!stream) {
       try {
         stream = this.openStream();
       } catch (error) {
-        this.unavailable(error instanceof Error ? error.message : String(error));
+        if (error instanceof RpcProtocolError && error.code === "DISCONNECTED")
+          this.deviceDisconnected();
+        else this.unavailable(error instanceof Error ? error.message : String(error));
         return;
       }
       for (const other of this.bindings.values()) {
@@ -138,10 +181,34 @@ export class DeviceLogs {
         other.probe = new LogProbe(other.app, stream, this.window);
         this.observe(other.probe);
       }
+    } else if (this.window.streamState === "starting") {
+      void stream.retryHistory?.().catch((error: unknown) => {
+        if (stream === this.stream && this.window.streamState === "starting")
+          this.window.gap(
+            undefined,
+            "unconfirmed",
+            error instanceof Error ? error.message : String(error),
+          );
+      });
     }
     if (this.window.state(undefined) === "unavailable") this.window.update(undefined, "starting");
+    if (!binding) return;
     binding.probe ??= new LogProbe(binding.app, stream, this.window);
     return binding.probe;
+  }
+
+  private async readHistory(signal: AbortSignal, deadline: number) {
+    this.start();
+    const current = this.window.guard(signal);
+    while (this.window.streamState === "starting") {
+      if (Date.now() >= deadline) {
+        this.replaying = false;
+        this.window.gap(undefined, "unconfirmed", "Android log history marker was not observed");
+        return;
+      }
+      await this.window.wait(signal, deadline);
+      current();
+    }
   }
 
   private stopStream() {
@@ -151,7 +218,7 @@ export class DeviceLogs {
   }
 
   deviceDisconnected() {
-    if (this.window.state(undefined) === "idle" || this.shutdown.signal.aborted) return;
+    if (this.shutdown.signal.aborted) return;
     this.stopStream();
     this.window.update(undefined, "disconnected", "Device disconnected");
     for (const binding of this.bindings.values()) this.detach(binding, "Device disconnected");
@@ -173,15 +240,18 @@ export class DeviceLogs {
   }
 
   private observe(probe: LogProbe) {
-    void probe
-      .confirm(this.shutdown.signal, Date.now() + this.probeTimeout)
-      .then(() => this.checkSystem());
+    if (this.observing.has(probe)) return;
+    this.observing.add(probe);
+    void probe.confirm(this.shutdown.signal, Date.now() + this.probeTimeout).then(() => {
+      this.observing.delete(probe);
+      this.checkSystem();
+    });
   }
 
   select(app: ConnectedApp) {
     if (this.shutdown.signal.aborted || app.connection.isClosed) return;
     const binding = this.attach(app);
-    if (binding.probe && this.window.state(app.sessionId) !== "unavailable") return;
+    if (this.window.state(app.sessionId) === "active") return;
     const probe = this.start(binding);
     if (probe) this.observe(probe);
   }
@@ -220,13 +290,33 @@ export class DeviceLogs {
     const { window } = this;
     const active = AbortSignal.any([signal, this.shutdown.signal]);
     active.throwIfAborted();
-    const { since, waitMs } = validateLogQuery(params);
+    const { since, waitMs, matches } = validateLogQuery(params);
+    const deadline = Date.now() + Math.max(1, timeoutMs - RPC_RECEIPT_MARGIN_MS);
+    if (this.platform === "ios" && params.filter)
+      throw new RpcProtocolError("UNSUPPORTED", "Logcat filters require Android");
+    const current = window.guard(active);
     if (params.clear) {
+      if (this.platform === "android") {
+        await this.readHistory(active, deadline);
+        current();
+        const state = window.streamState;
+        if (state !== "active") {
+          const code =
+            state === "starting"
+              ? "TIMEOUT"
+              : state === "disconnected"
+                ? "DISCONNECTED"
+                : "UNSUPPORTED";
+          throw new RpcProtocolError(
+            code,
+            "Cannot clear Android logs before confirming device history",
+            { state },
+          );
+        }
+      }
       window.clear();
       return window.position(undefined);
     }
-    const deadline = Date.now() + Math.max(1, timeoutMs - RPC_RECEIPT_MARGIN_MS);
-    const current = window.guard(active);
     if (params.mark) {
       const app = await resolve(active);
       current();
@@ -247,7 +337,7 @@ export class DeviceLogs {
       return result;
     }
     const after = params.after ? window.parse(params.after) : undefined;
-    const scope = params.scope ?? "app";
+    const scope = params.scope ?? DEFAULT_LOG_SCOPE;
     let sessionId = after?.sessionId;
     if (scope === "app" && (!sessionId || params.app)) {
       sessionId = this.history(params.app);
@@ -258,12 +348,22 @@ export class DeviceLogs {
         sessionId = app.sessionId;
       }
     }
+    if (this.platform === "android" && scope !== "app") {
+      if (!params.continuation) {
+        await this.readHistory(active, deadline - waitMs);
+        current();
+      } else if (!params.until && window.streamState === "starting") {
+        this.start();
+      }
+    }
     return readLogs(window, {
+      matches,
       range: { scope, sessionId, after: after?.sequence ?? 0, since },
       params,
       requestId,
       ...(reply && { reply }),
-      deadline: Math.min(deadline, Date.now() + waitMs),
+      deadline,
+      waitMs,
       signal: active,
     });
   }

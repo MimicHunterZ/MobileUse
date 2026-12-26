@@ -1,7 +1,7 @@
 import type { LogGap } from "@mimichunterz/mobileuse-protocol";
 import type { LogBuffer } from "./buffer.ts";
 
-type Reason = LogGap["reason"];
+type Reason = Exclude<LogGap["reason"], "evicted">;
 
 interface Gap {
   at: number;
@@ -13,39 +13,51 @@ interface Gap {
 function compact(history: Gap[], buffer: LogBuffer) {
   const rows = buffer.sequences();
   let next = rows.next();
-  const compacted: Gap[] = [];
+  const result: Gap[] = [];
   let start = 0;
   for (const gap of history) {
     while (!next.done && next.value < gap.at) {
       next = rows.next();
-      start = compacted.length;
+      start = result.length;
     }
-    if (compacted.length === start + 2) compacted[start + 1] = gap;
-    else compacted.push(gap);
+    if (result.length === start + 2) result[start + 1] = gap;
+    else result.push(gap);
   }
-  return compacted;
+  return result;
+}
+
+export function mergeGaps(previous: LogGap[], current: LogGap[]) {
+  if (!previous.length) return current;
+  if (!current.length) return previous;
+  const latest = new Map<string, LogGap>();
+  for (const gap of [...previous, ...current]) {
+    const session = "sessionId" in gap ? gap.sessionId : "";
+    latest.set(`${gap.source}:${session}:${gap.reason}`, gap);
+  }
+  return [...latest.values()];
 }
 
 export class LogGaps {
   private readonly byReason = new Map<Reason, Gap[]>();
 
-  snapshot() {
-    const snapshot = new LogGaps();
-    // Active pages can share append-only histories until compaction replaces them.
-    for (const [reason, history] of this.byReason) snapshot.byReason.set(reason, history);
-    return snapshot;
+  hasAfter(sequence: number) {
+    for (const history of this.byReason.values()) {
+      if ((history.at(-1)?.at ?? 0) > sequence) return true;
+    }
+    return false;
   }
 
-  refreshEviction(current: LogGaps) {
-    const eviction = current.byReason.get("evicted");
-    if (eviction) this.byReason.set("evicted", eviction);
+  snapshot({ after, since }: { after: number; since: number }) {
+    const histories = [...this.byReason];
+    return function* through(end: number) {
+      for (const [reason, history] of histories) {
+        const gap = history.findLast((g) => g.at <= end);
+        if (gap && gap.at > after && gap.received >= since) yield { ...gap, reason };
+      }
+    };
   }
 
-  evict(at: number, received: number) {
-    this.byReason.set("evicted", [{ at, received }]);
-  }
-
-  add(reason: Exclude<Reason, "evicted">, gap: Gap, buffer: LogBuffer) {
+  add(reason: Reason, gap: Gap, buffer: LogBuffer) {
     const history = this.byReason.get(reason);
     if (!history) {
       this.byReason.set(reason, [gap]);
@@ -54,13 +66,6 @@ export class LogGaps {
     history.push(gap);
     const maxCompacted = 2 * (buffer.size + 1);
     if (history.length > 2 * maxCompacted) this.byReason.set(reason, compact(history, buffer));
-  }
-
-  *between(after: number, until: number, since: number) {
-    for (const [reason, history] of this.byReason) {
-      const gap = reason === "evicted" ? history.at(-1) : history.findLast((g) => g.at <= until);
-      if (gap && gap.at > after && gap.received >= since) yield { ...gap, reason };
-    }
   }
 
   clear() {
