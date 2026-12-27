@@ -16,15 +16,24 @@ async function checkDoubleTap() {
   if (!entry) throw new Error("Missing Flutter doubletap scene");
   const { tagged } = await open(entry);
   const ref = `@${tagged("double").id}`;
-  const [first, second] = mobileuse(
+  // Start with the widely spaced pair. Wait for the app to classify each
+  // gesture before sending another at the same point. A delivery receipt
+  // alone does not tell us which two contacts Flutter paired.
+  const singles = mobileuse(
     "run",
-    `const first = await mobileuse.input.doubletap("${ref}")
-    return [first, await mobileuse.input.doubletap(first.point, { interval: 600 })]`,
+    `return await mobileuse.input.doubletap("${ref}", { interval: 600 })`,
     ...target,
   );
-  expect(checkDiff(first)).toMatchObject({ target: ref, delivery: "sent", via });
-  expect(checkDiff(second)).toMatchObject({ point: first.point, delivery: "sent", via });
-  await expect.poll(read).toEqual(["double", "single", "single"]);
+  expect(checkDiff(singles)).toMatchObject({ target: ref, delivery: "sent", via });
+  await expect.poll(read).toEqual(["single", "single"]);
+  const double = mobileuse(
+    "run",
+    `return await mobileuse.input.doubletap(${JSON.stringify(singles.point)})`,
+    ...target,
+  );
+  expect(checkDiff(double)).toMatchObject({ point: singles.point, delivery: "sent", via });
+  expect(double.ui.baseSnapshotId).toBe(singles.ui.snapshotId);
+  await expect.poll(read).toEqual(["single", "single", "double"]);
 
   const error = mobileuse.error(
     7,
@@ -40,5 +49,5 @@ async function checkDoubleTap() {
       data: { delivery: "unknown", release: "confirmed", completedTaps: 1 },
     },
   ]);
-  await expect.poll(read).toEqual(["double", "single", "single", "single"]);
+  await expect.poll(read).toEqual(["single", "single", "double", "single"]);
 }

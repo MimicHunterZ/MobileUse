@@ -41,8 +41,8 @@ it("maps script gesture arguments to the wire and retains confirmed partial prog
     const held = await g.drag("@12", "@25", { hold: 800, duration: 400, pause: 300 })
     await g.drag(held.point, "@25")
     await g.drag("@12", "down", { distance: 120 })
-    await g.doubletap("@12")
-    await g.doubletap(point, { interval: 600 })
+    const first = await g.doubletap("@12")
+    await g.doubletap(first.point, { interval: 600 })
     await g.doubletap("@12", { interval: 3000, timeout: "1500ms" })`;
   const result = await runCli(["run", script, "--app", "demo"], {
     paths,
