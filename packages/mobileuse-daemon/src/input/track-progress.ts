@@ -4,14 +4,24 @@ import type { PreparedTracks } from "./tracks.ts";
 
 export class TrackProgress {
   private readonly frames: PreparedTracks["frames"];
-  private readonly input: ActiveInput;
+  private active: ActiveInput | undefined;
   private next = 0;
   private elapsed = 0;
   private contacts: string | undefined;
 
-  constructor(gesture: PreparedTracks, input: ActiveInput) {
+  constructor(gesture: PreparedTracks) {
     this.frames = gesture.frames;
-    this.input = input;
+  }
+
+  readonly start = (input: ActiveInput) => {
+    this.active = input;
+    return this;
+  };
+
+  private get input() {
+    if (!this.active)
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Gesture progress before submission");
+    return this.active;
   }
 
   receive(line: string): "progress" | "terminal" {
@@ -49,7 +59,7 @@ export class TrackProgress {
     deadlineMs: number,
     release: (contacts: string, timeoutMs: number) => Promise<boolean>,
   ): Promise<never> {
-    if (!this.contacts) throw error;
+    if (!this.active || !this.contacts) throw error;
     const timeout = Math.max(200, deadlineMs - Date.now());
     const confirmed = await release(this.contacts, timeout).catch(() => false);
     this.input.report({ delivery: "unknown", release: confirmed ? "confirmed" : "unknown" });
@@ -62,7 +72,7 @@ export class TrackProgress {
     });
   }
 
-  finish(line: string, signal: AbortSignal) {
+  finish(line: string, signal: AbortSignal, cleanup?: Promise<unknown>) {
     const reason = signal.reason instanceof RpcProtocolError ? signal.reason : undefined;
     if (line === "expired" && this.next === 0) {
       this.contacts = undefined;
@@ -85,6 +95,7 @@ export class TrackProgress {
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Incomplete gesture receipt", {
         release: "unknown",
       });
+    this.input.report({ delivery: "sent", cleanup });
     return this.elapsed;
   }
 }

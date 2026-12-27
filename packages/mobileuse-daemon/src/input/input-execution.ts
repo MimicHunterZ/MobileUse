@@ -15,15 +15,20 @@ export interface InputExecutionContext {
   remaining(): number;
 }
 
+interface ConfirmedInput {
+  delivery: "sent";
+  cleanup: Promise<unknown> | undefined;
+}
+
 export interface ActiveInput {
-  report(progress: InputErrorData): void;
+  report(progress: InputErrorData | ConfirmedInput): void;
   checkBeforeSend(): void;
 }
 
 export interface InputSubmission {
   deadlineMs: number;
   signal: AbortSignal;
-  onSubmit(cleanup?: Promise<unknown>): ActiveInput;
+  onSubmit(): ActiveInput;
 }
 
 export interface PreparedInput<T> {
@@ -81,32 +86,33 @@ export async function executeInput<T>(
       appSignal?.throwIfAborted();
       appSignal?.addEventListener("abort", disconnect, { once: true });
       active.throwIfAborted();
-      let cleanup: Promise<unknown> | undefined;
+      let confirmed: ConfirmedInput | undefined;
       const result = await input.send({
         deadlineMs: deadline,
         signal: active,
-        onSubmit(settled) {
+        onSubmit() {
           submitted = true;
-          cleanup = settled;
           return {
             checkBeforeSend,
             report(value) {
-              progress = value;
+              if (value.delivery === "sent") confirmed = value;
+              else progress = value;
             },
           };
         },
       });
       try {
-        if (active.aborted || Date.now() >= deadline) {
+        if (!confirmed && (active.aborted || Date.now() >= deadline)) {
           const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
           throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
         }
         active.removeEventListener("abort", cancel);
         appSignal?.removeEventListener("abort", disconnect);
+        if (active.aborted) clearTimeout(timer);
         reply.resolve(input.afterSend ? await input.afterSend(result) : result);
       } finally {
         // Keep the device queue occupied without extending the caller's receipt deadline.
-        if (cleanup) await cleanup;
+        if (confirmed?.cleanup) await confirmed.cleanup;
       }
     });
     task.catch(reply.reject);

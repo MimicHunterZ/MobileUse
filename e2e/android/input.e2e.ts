@@ -340,8 +340,28 @@ async function gestureCounter() {
   return { button, point, downs, before: downs().length };
 }
 
-it.each(["idle", "sent"])(
-  "gesture preserves the right receipt when adb pauses after %s",
+it("gesture never starts when continue arrives after the original deadline", async () => {
+  const { point, downs, before } = await gestureCounter();
+  const gate = join(cli.home, "gesture-pause");
+  writeFileSync(gate, "continue");
+  try {
+    const tracks = JSON.stringify([
+      [
+        [0, ...point],
+        [80, ...point],
+      ],
+    ]);
+    const receipt = mobileuseJson("gesture", tracks, "--timeout", "3s").body;
+    expect(receipt.error.code).toBe("TIMEOUT");
+    await expect.poll(() => readFileSync(gate, "utf8"), { timeout: 3000 }).toBe("expired");
+    expect(downs()).toHaveLength(before);
+  } finally {
+    unlinkSync(gate);
+  }
+});
+
+it.each(["idle", "sent", "in-flight"])(
+  "gesture preserves the right receipt during an adb delay (%s)",
   async (phase) => {
     const { point, downs, before } = await gestureCounter();
     const tracks = [
@@ -358,7 +378,8 @@ it.each(["idle", "sent"])(
     const gate = join(cli.home, "gesture-pause");
     writeFileSync(gate, phase);
     try {
-      const proc = cli.start("gesture", JSON.stringify(tracks), "--timeout", "10s");
+      const app = phase === "in-flight" ? ["--app", APP_ID] : [];
+      const proc = cli.start("gesture", JSON.stringify(tracks), "--timeout", "10s", ...app);
       const response = text(proc.stdout);
       await expect.poll(() => readFileSync(gate, "utf8"), { timeout: 5000 }).toBe("paused");
       await expect.poll(downs).toHaveLength(before + tracks.length);
@@ -378,11 +399,17 @@ it.each(["idle", "sent"])(
           plannedDurationMs: 80,
           actualDurationMs: expect.any(Number),
         });
+        if (phase === "in-flight")
+          expect(receipt.data.ui).toMatchObject({ kind: "unavailable", code: "LOCK_REQUIRED" });
       }
-      expect(mobileuseJson("tap", point.join(","), "--timeout", "500ms").body.error).toMatchObject({
-        code: "TIMEOUT",
-        data: { delivery: "not_sent" },
-      });
+      if (phase !== "in-flight") {
+        expect(
+          mobileuseJson("tap", point.join(","), "--timeout", "500ms").body.error,
+        ).toMatchObject({
+          code: "TIMEOUT",
+          data: { delivery: "not_sent" },
+        });
+      }
       expect(downs()).toHaveLength(before + tracks.length);
     } finally {
       unlinkSync(gate);

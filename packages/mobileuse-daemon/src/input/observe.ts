@@ -27,6 +27,7 @@ export async function observeInput(
     },
   });
   try {
+    signal.throwIfAborted();
     requireForeground(app);
     const store = registry.snapshotStore(app);
     const { connection } = app;
