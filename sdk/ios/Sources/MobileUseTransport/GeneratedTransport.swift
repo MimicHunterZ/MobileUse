@@ -3098,11 +3098,6 @@ internal enum GeneratedRpcOutcome<Result, Deferred> {
     case deferred(Deferred)
 }
 
-internal enum GeneratedDispatchResult<Deferred> {
-    case immediate(RpcSuccessResponse)
-    case deferred(Deferred)
-}
-
 internal protocol GeneratedRpcHandler {
     associatedtype Deferred
     func handleUiGetTree(id: String, params: UiGetTreeParams) throws -> GeneratedRpcOutcome<UiGetTreeResult, Deferred>
@@ -3140,78 +3135,66 @@ internal enum GeneratedDispatcher {
     internal static func dispatch<Handler: GeneratedRpcHandler>(
         _ request: RpcRequest,
         to handler: Handler
-    ) throws -> GeneratedDispatchResult<Handler.Deferred> {
+    ) throws -> GeneratedRpcOutcome<RpcSuccessResponse, Handler.Deferred> {
+        func invoke<Params, Result>(
+            _ decode: (JsonValue) throws -> Params,
+            invalid: String,
+            handler: (String, Params) throws -> GeneratedRpcOutcome<Result, Handler.Deferred>,
+            encode: (Result) -> JsonValue
+        ) throws -> GeneratedRpcOutcome<RpcSuccessResponse, Handler.Deferred> {
+            guard let params = try? decode(.object(request.params ?? [:])) else {
+                throw CaptureError(.invalidArgs, invalid)
+            }
+            switch try handler(request.id, params) {
+            case .immediate(let result):
+                return .immediate(RpcSuccessResponse(id: request.id, result: encode(result)))
+            case .deferred(let work):
+                return .deferred(work)
+            }
+        }
         switch request.method {
         case ProtocolMethods.uiGetTree:
-            guard let params = try? GeneratedWireCodec.decodeUiGetTreeParams(.object(request.params ?? [:])) else {
-                throw CaptureError(.invalidArgs, "Invalid tree request")
-            }
-            switch try handler.handleUiGetTree(id: request.id, params: params) {
-            case .immediate(let result):
-                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeUiGetTreeResult(result)))
-            case .deferred(let deferred):
-                return .deferred(deferred)
-            }
+            return try invoke(
+                GeneratedWireCodec.decodeUiGetTreeParams,
+                invalid: "Invalid tree request",
+                handler: handler.handleUiGetTree
+            ) { result in GeneratedWireCodec.encodeUiGetTreeResult(result) }
         case ProtocolMethods.uiLocate:
-            guard let params = try? GeneratedWireCodec.decodeUiLocateParams(.object(request.params ?? [:])) else {
-                throw CaptureError(.invalidArgs, "Invalid locate request")
-            }
-            switch try handler.handleUiLocate(id: request.id, params: params) {
-            case .immediate(let result):
-                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeUiLocateResult(result)))
-            case .deferred(let deferred):
-                return .deferred(deferred)
-            }
+            return try invoke(
+                GeneratedWireCodec.decodeUiLocateParams,
+                invalid: "Invalid locate request",
+                handler: handler.handleUiLocate
+            ) { result in GeneratedWireCodec.encodeUiLocateResult(result) }
         case ProtocolMethods.runtimeResolve:
-            guard let params = try? GeneratedWireCodec.decodeIosEvalResolveParams(.object(request.params ?? [:])) else {
-                throw CaptureError(.invalidArgs, "Invalid eval resolve request")
-            }
-            switch try handler.handleRuntimeResolve(id: request.id, params: params) {
-            case .immediate(let result):
-                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeIosEvalResolveResult(result)))
-            case .deferred(let deferred):
-                return .deferred(deferred)
-            }
+            return try invoke(
+                GeneratedWireCodec.decodeIosEvalResolveParams,
+                invalid: "Invalid eval resolve request",
+                handler: handler.handleRuntimeResolve
+            ) { result in GeneratedWireCodec.encodeIosEvalResolveResult(result) }
         case ProtocolMethods.runtimeExecute:
-            guard let params = try? GeneratedWireCodec.decodeIosEvalExecuteParams(.object(request.params ?? [:])) else {
-                throw CaptureError(.invalidArgs, "Invalid eval execution request")
-            }
-            switch try handler.handleRuntimeExecute(id: request.id, params: params) {
-            case .immediate(let result):
-                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeEvalValue(result)))
-            case .deferred(let deferred):
-                return .deferred(deferred)
-            }
+            return try invoke(
+                GeneratedWireCodec.decodeIosEvalExecuteParams,
+                invalid: "Invalid eval execution request",
+                handler: handler.handleRuntimeExecute
+            ) { result in GeneratedWireCodec.encodeEvalValue(result) }
         case ProtocolMethods.runtimeRelease:
-            guard let params = try? GeneratedWireCodec.decodeEvalReleaseParams(.object(request.params ?? [:])) else {
-                throw CaptureError(.invalidArgs, "Invalid eval release request")
-            }
-            switch try handler.handleRuntimeRelease(id: request.id, params: params) {
-            case .immediate(let result):
-                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeEvalReleaseResult(result)))
-            case .deferred(let deferred):
-                return .deferred(deferred)
-            }
+            return try invoke(
+                GeneratedWireCodec.decodeEvalReleaseParams,
+                invalid: "Invalid eval release request",
+                handler: handler.handleRuntimeRelease
+            ) { result in GeneratedWireCodec.encodeEvalReleaseResult(result) }
         case ProtocolMethods.runtimeFlutterResolve:
-            guard let params = try? GeneratedWireCodec.decodeFlutterEvalResolveRpcParams(.object(request.params ?? [:])) else {
-                throw CaptureError(.invalidArgs, "Invalid Flutter eval resolve request")
-            }
-            switch try handler.handleRuntimeFlutterResolve(id: request.id, params: params) {
-            case .immediate(let result):
-                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeFlutterEvalResolveResult(result)))
-            case .deferred(let deferred):
-                return .deferred(deferred)
-            }
+            return try invoke(
+                GeneratedWireCodec.decodeFlutterEvalResolveRpcParams,
+                invalid: "Invalid Flutter eval resolve request",
+                handler: handler.handleRuntimeFlutterResolve
+            ) { result in GeneratedWireCodec.encodeFlutterEvalResolveResult(result) }
         case ProtocolMethods.runtimeFlutterRelease:
-            guard let params = try? GeneratedWireCodec.decodeEvalReleaseParams(.object(request.params ?? [:])) else {
-                throw CaptureError(.invalidArgs, "Invalid Flutter eval release request")
-            }
-            switch try handler.handleRuntimeFlutterRelease(id: request.id, params: params) {
-            case .immediate(let result):
-                return .immediate(RpcSuccessResponse(id: request.id, result: GeneratedWireCodec.encodeEvalReleaseResult(result)))
-            case .deferred(let deferred):
-                return .deferred(deferred)
-            }
+            return try invoke(
+                GeneratedWireCodec.decodeEvalReleaseParams,
+                invalid: "Invalid Flutter eval release request",
+                handler: handler.handleRuntimeFlutterRelease
+            ) { result in GeneratedWireCodec.encodeEvalReleaseResult(result) }
         default:
             throw CaptureError(.unsupported, "Unsupported method: \(request.method)")
         }
