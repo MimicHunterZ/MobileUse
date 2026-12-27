@@ -1,4 +1,8 @@
-import type { EvalErrorData, InputErrorData } from "@mimichunterz/mobileuse-protocol";
+import {
+  DaemonMethod,
+  type EvalErrorData,
+  type InputErrorData,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { CommandArgs } from "./argv.ts";
 import { listApps, listDevices, parseApps } from "./commands/devices.ts";
@@ -13,6 +17,7 @@ import {
   parseReleaseLock,
   releaseLock,
 } from "./commands/locks.ts";
+import { type LogConsumer, parseLogs, writeLogs } from "./commands/logs.ts";
 import { parseTree, tree } from "./commands/tree.ts";
 import { connectOrStartDaemon, type DaemonClient } from "./daemon-client.ts";
 
@@ -71,9 +76,20 @@ export class CommandSession {
     args: CommandArgs<RemotePath>,
     startedAt: number,
     onSent?: (receipt: InputErrorData | EvalErrorData) => void,
+    consume?: LogConsumer,
   ) {
     const { path, timeoutMs } = args;
     switch (path) {
+      case "logs": {
+        const params = parseLogs(args, startedAt);
+        const call = await this.connect();
+        const remaining = params.deadlineMs - Date.now();
+        if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Logs timed out before request");
+        return {
+          path,
+          data: await call(DaemonMethod.LOGS, params, remaining, undefined, consume ?? writeLogs),
+        };
+      }
       case "devices":
         return { path, data: await listDevices(await this.connect(), timeoutMs) };
       case "locks":

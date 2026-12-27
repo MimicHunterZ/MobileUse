@@ -14,6 +14,7 @@ import {
   EvalValueSchema,
   ObjectHandleSchema,
 } from "./eval.ts";
+import { LogsParamsSchema } from "./logs.ts";
 import {
   type PageNode,
   PageNodeSchema,
@@ -39,6 +40,7 @@ export const DaemonMethod = {
   LOCATE: "locate",
   INPUT: "input",
   EVAL: "eval",
+  LOGS: "logs",
 } as const;
 export type DaemonMethodName = (typeof DaemonMethod)[keyof typeof DaemonMethod];
 
@@ -609,6 +611,7 @@ export const daemonContracts = {
   [DaemonMethod.LOCATE]: { params: LocateParamsSchema, result: LocateResultSchema },
   [DaemonMethod.FIND]: { params: FindParamsSchema, result: FindResultSchema },
   [DaemonMethod.EVAL]: { params: EvalParamsSchema, result: EvalResultSchema },
+  [DaemonMethod.LOGS]: { params: LogsParamsSchema, result: EmptyParamsSchema },
   [DaemonMethod.INPUT]: { params: InputParamsSchema, result: InputResultSchema },
 } as const satisfies Record<DaemonMethodName, { params: TSchema; result: TSchema }>;
 

@@ -9,6 +9,8 @@ import type {
   LocateParams,
   LockAcquireParams,
   LockReleaseParams,
+  LogRecord,
+  LogsParams,
   TreeGetParams,
 } from "@mimichunterz/mobileuse-protocol";
 import type { commands } from "../definitions/runtime.ts";
@@ -24,6 +26,13 @@ type ScriptApi = Record<Exclude<RemotePath, InputPath>, ScriptCommand> & {
 
 type WithTimeout<T> = T & { timeout?: string };
 type Options<T> = [options?: WithTimeout<T> | undefined];
+type LogOptions = {
+  [K in keyof Omit<LogsParams, "deadlineMs" | "sinceMs">]: NonNullable<
+    LogsParams[K]
+  > extends (infer V)[]
+    ? V | readonly V[]
+    : LogsParams[K];
+} & { since?: string | readonly string[]; onRecord: (row: LogRecord) => unknown };
 type TreeOptions = Pick<TreeGetParams, "device" | "app" | "lock"> & { ref?: string };
 type EvalOptions = WithTimeout<Omit<EvalParams, "code" | "file" | "deadlineMs">> &
   ({ code: string; file?: never } | { file: string; code?: never });
@@ -47,6 +56,7 @@ function inputOperand(target: InputTarget) {
 
 export function createMobileUse(execution: Execution) {
   return {
+    logs: (...args: [options: WithTimeout<LogOptions>]) => execution.call("logs", [], args),
     tree: (...args: Options<TreeOptions>) => snapshot(execution, args),
     find: (...args: [criteria: WithTimeout<FindParams>]) => execution.call("find", [], args),
     locate: (ref: string, ...args: Options<Omit<LocateParams, "ref">>) =>

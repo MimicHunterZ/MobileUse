@@ -27,6 +27,11 @@ android {
     }
 
     buildTypes {
+        create("logs") {
+            applicationIdSuffix = ".logs"
+            isDebuggable = true
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
         }
@@ -47,6 +52,7 @@ tasks.named("preBuild") { dependsOn(scenarioAssets) }
 dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")
+    add("logsCompileOnly", "androidx.compose.runtime:runtime:1.7.8")
     releaseCompileOnly("androidx.compose.runtime:runtime:1.7.8")
     debugImplementation(project(":mobileuse-sdk"))
     debugImplementation(project(":mobileuse-compose"))

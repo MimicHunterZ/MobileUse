@@ -14,6 +14,8 @@ TS
 
 第二个示例的 `data` 为 `[4,6]`。脚本日志和直接写入的标准输出都进入 stderr，stdout 只含一个 JSON 信封。
 
+用 [mobileuse.logs](logs.md#在-code-mode-中处理) 逐条处理设备日志，按需返回筛选结果。
+
 ## 脚本文件与导入
 
 把下面的代码保存为 `task.ts`，运行 `mobileuse run --file task.ts`，返回的 `data` 为 `"task.ts"`。

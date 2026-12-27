@@ -2,7 +2,9 @@ import { globalOptions } from "./definitions/options.ts";
 import type { CommandSpec, Option } from "./definitions/types.ts";
 
 export function optionUsage(option: Option) {
-  return option.kind === "flag" ? `--${option.name}` : `--${option.name} ${option.value.syntax}`;
+  return option.kind === "flag"
+    ? `--${option.name}`
+    : `--${option.name} ${option.value.syntax}${option.multiple ? "..." : ""}`;
 }
 
 export function renderUsages(path: string, spec: CommandSpec): string[] {
@@ -10,7 +12,7 @@ export function renderUsages(path: string, spec: CommandSpec): string[] {
     const local = [...options, ...spec.options].filter(
       (option) =>
         !args.some((arg) => arg.alternative === option) &&
-        !globalOptions.some((shared) => option.name === shared.name),
+        !globalOptions.some((shared) => option === shared),
     );
     const times = local.flatMap((option) =>
       option.kind === "value" && option.value.unit === "ms" && option.default !== undefined

@@ -45,6 +45,10 @@ adb -s "$SERIAL" shell am start -S -W -n dev.mobileuse.snapshot_demo/.MainActivi
 SIMCTL_CHILD_MOBILEUSE_SCENE=groups xcrun simctl launch --terminate-running-process "$UDID" dev.mobileuse.iosSnapshotDemo
 ```
 
+## 设备日志
+
+用 `pnpm e2e android --suite logs` 和 `pnpm e2e ios --suite logs` 分别安装独立的无 SDK 测试应用。用 Logcat 和 `log show` 核对退出前的记录、进程归属、多行错误、产生时间、筛选和 Code Mode 回调。Flutter 使用 `pnpm e2e flutter --platform android --suite logs` 或 `pnpm e2e flutter --platform ios --suite logs`，通过原生求值写入可独立核对的宿主日志。实测结果见[按需设备日志验收](../docs/research/on-demand-logs.md)。
+
 ## 应用内求值
 
 用同一检出的 CLI 和 Debug SDK 验证[同步与异步求值](../docs/architecture/runtime.md#运行时与资源释放)。运行时指定设备，四条命令分别验证原生和 Flutter 宿主。

@@ -8,6 +8,7 @@
 | 安装或更新手册 | [skill install](../.agents/skills/mobileuse/references/skill-install.md) |
 | 选择设备和应用 | [devices](../.agents/skills/mobileuse/references/devices.md)、[apps](../.agents/skills/mobileuse/references/apps.md)、[全局参数与环境变量](../.agents/skills/mobileuse/SKILL.md#全局参数与环境变量) |
 | 管理设备锁 | [lock](../.agents/skills/mobileuse/references/lock.md)、[locks](../.agents/skills/mobileuse/references/locks.md)、[unlock](../.agents/skills/mobileuse/references/unlock.md) |
+| 查询设备日志 | [logs](../.agents/skills/mobileuse/references/logs.md) |
 | 查看界面与搜索控件 | [tree](../.agents/skills/mobileuse/references/tree.md)、[find](../.agents/skills/mobileuse/references/find.md) |
 | 在开发机执行 TypeScript 脚本 | [run](../.agents/skills/mobileuse/references/run.md) |
 | 定位源码与执行应用内代码 | [locate](../.agents/skills/mobileuse/references/locate.md)、[eval](../.agents/skills/mobileuse/references/eval.md) |
