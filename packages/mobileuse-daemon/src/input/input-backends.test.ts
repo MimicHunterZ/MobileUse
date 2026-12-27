@@ -87,7 +87,7 @@ it.skipIf(process.platform === "win32")(
     for (const gesture of [tap, hold, swipe]) {
       const screen = await backend.screen(android, undefined, signal, false, gesture.action);
       expect(
-        await backend.sendGesture(android, gesture, screen, {
+        await backend.sendPointGesture(android, gesture, screen, {
           deadlineMs,
           signal,
           onSubmit,
@@ -112,7 +112,7 @@ it.skipIf(process.platform === "win32")(
     const { signal } = controller;
     const onSubmit = vi.fn();
     const screen = await backend.screen(android, undefined, signal, false, "longpress");
-    const result = backend.sendGesture(android, hold, screen, {
+    const result = backend.sendPointGesture(android, hold, screen, {
       deadlineMs,
       signal,
       onSubmit,
@@ -188,9 +188,9 @@ it("sends the exact Indigo gesture frame and duration", async () => {
   const screen = await backend.screen(ios, undefined, signal, false);
   const onSubmit = vi.fn();
   for (const gesture of [tap, hold, swipe] satisfies PreparedGesture[]) {
-    expect(await backend.sendGesture(ios, gesture, screen, { deadlineMs, signal, onSubmit })).toBe(
-      "indigo",
-    );
+    expect(
+      await backend.sendPointGesture(ios, gesture, screen, { deadlineMs, signal, onSubmit }),
+    ).toBe("indigo");
   }
   expect(onSubmit).toHaveBeenCalledTimes(3);
   expect(read()).toEqual([
@@ -207,7 +207,7 @@ it("uses the Indigo release receipt when an already submitted hold is cancelled"
   const { signal } = controller;
   const screen = await backend.screen(ios, undefined, signal, false);
   const onSubmit = vi.fn();
-  const result = backend.sendGesture(ios, hold, screen, { deadlineMs, signal, onSubmit });
+  const result = backend.sendPointGesture(ios, hold, screen, { deadlineMs, signal, onSubmit });
   expect(onSubmit).toHaveBeenCalledOnce();
   controller.abort(new RpcProtocolError("TIMEOUT", "Expired"));
   await expect(result).rejects.toMatchObject({ code: "TIMEOUT", data: { release: "confirmed" } });
@@ -224,7 +224,7 @@ it("asks the replacement Indigo helper only to release the last acknowledged con
   const screen = await backend.screen(ios, undefined, signal, false);
   const onSubmit = vi.fn();
   await expect(
-    backend.sendGesture(ios, swipe, screen, { deadlineMs, signal, onSubmit }),
+    backend.sendPointGesture(ios, swipe, screen, { deadlineMs, signal, onSubmit }),
   ).rejects.toMatchObject({ code: "DISCONNECTED", data: { release: "confirmed" } });
   expect(onSubmit).toHaveBeenCalledOnce();
   expect(clients()).toBe(2);
@@ -340,7 +340,7 @@ child.on("exit", (code) => process.exit(code ?? 1));
       checkBeforeSend: vi.fn(),
     };
     await expect(
-      backend.sendGesture(android, { action: "doubletap", point, intervalMs: 125 }, screen, {
+      backend.sendPointGesture(android, { action: "doubletap", point, intervalMs: 125 }, screen, {
         deadlineMs,
         signal: new AbortController().signal,
         onSubmit: () => active,
@@ -356,7 +356,7 @@ child.on("exit", (code) => process.exit(code ?? 1));
     });
     const controller = new AbortController();
     const cancelError = new RpcProtocolError("LOCK_REQUIRED", "Lock lost");
-    const cancelled = backend.sendGesture(
+    const cancelled = backend.sendPointGesture(
       android,
       { action: "doubletap", point, intervalMs: 125 },
       screen,

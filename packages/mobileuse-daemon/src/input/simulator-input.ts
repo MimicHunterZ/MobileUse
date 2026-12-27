@@ -237,7 +237,7 @@ export class SimulatorInput implements InputBackend<IosDevice> {
     return (await replacement?.request(`release ${contact}`, signal)) === "released";
   }
 
-  async sendGesture(
+  async sendPointGesture(
     device: IosDevice,
     gesture: PointGesture,
     { width, height, rotation }: InputScreen,

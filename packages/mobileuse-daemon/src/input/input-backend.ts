@@ -45,7 +45,7 @@ export interface InputBackend<D extends DiscoveredDevice> {
     prepareAction?: PreparedGesture["action"],
   ): Promise<InputScreen>;
   /** Resolve on completed sending and release; report the transport actually used. */
-  sendGesture(
+  sendPointGesture(
     device: D,
     gesture: PointGesture,
     screen: InputScreen,

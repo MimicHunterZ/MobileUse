@@ -304,7 +304,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
             puts(_interrupted ? "released" : "failed_released");
             return NO;
         }
-        anchor = nowMs();
+        anchor = _lastSend;
         printf("frame %lu %.17g\n", (unsigned long)index++, anchor - start);
         previous = time;
     }
