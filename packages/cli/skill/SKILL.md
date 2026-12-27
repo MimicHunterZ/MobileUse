@@ -1,7 +1,7 @@
 ---
 
 name: mobileuse
-description: 使用 mobileuse 调试已接入 MobileUse 的 Android、iOS 模拟器和 Flutter 应用。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、执行应用内代码并核对操作结果。
+description: 使用 mobileuse 调试 Android、iOS 模拟器和 Flutter 应用。查设备日志无需接入 SDK。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、执行应用内代码并核对操作结果。
 metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}" }
 ---
 
@@ -17,7 +17,7 @@ metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}"
 
 ## 设备锁
 
-`tree`、`find`、`locate`、`eval` 和全部输入命令都需要设备锁。同一把锁可跨调用、跨应用复用，持锁命令从锁确定设备。指定的设备与锁冲突时返回 `INVALID_ARGS`。
+`logs`、`tree`、`find`、`locate`、`eval` 和全部输入命令都需要设备锁。同一把锁可跨调用、跨应用复用，持锁命令从锁确定设备。指定的设备与锁冲突时返回 `INVALID_ARGS`。
 
 已有任务锁时沿用原锁和释放约定。需要新锁时执行 `mobileuse lock`，成功后将 `data.lockId` 设为 `MOBILEUSE_LOCK`。持锁操作入队时续期，锁自然到期后已开始的操作继续执行，尚未开始或后续操作需重新申请锁。
 
@@ -43,9 +43,9 @@ CLI、`mobileuse-daemon` 和目标应用的 SDK 必须使用相同的协议版�
 
 用 `mobileuse --help` 查看已安装版本的全部用法。命令后加 `--help` 也会返回 `data.commands`，无需补齐目标或读取求值文件。
 
-显式选项优先于环境变量。重复选项（包括长短别名并用）、不适用的选项和多余的位置参数会触发 `INVALID_ARGS`。值与选项名冲突时可写成 `--id=--help`。
+显式选项优先于环境变量。除 [logs](references/logs.md) 的多值筛选项外，重复选项（包括长短别名并用）、不适用的选项和多余的位置参数会触发 `INVALID_ARGS`。值与选项名冲突时可写成 `--id=--help`。
 
-`tree` 和输入命令成功时默认输出紧凑文本，可用 `--format json` 获取 JSON 信封。`tree --format yaml` 输出裸 YAML。其他命令成功时返回 JSON。退出码 5 和 9 为预留映射。
+`tree` 和输入命令成功时默认输出紧凑文本，可用 `--format json` 获取 JSON 信封。`tree --format yaml` 输出裸 YAML。`logs` 逐行输出 JSON，错误写入 stderr。其他命令成功时返回 JSON。退出码 5 和 9 为预留映射。
 
 ## iOS 模拟器输入条件
 

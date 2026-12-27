@@ -24,6 +24,7 @@ flowchart TB
 
 | 需要解释的行为 | 机制 | 命令或接入 |
 |---|---|---|
+| 如何读取系统保留的日志，如何处理慢管道 | [设备日志](adr/0024-log-streaming.md) | [logs](../.agents/skills/mobileuse/references/logs.md) |
 | 不同窗口和框架的节点如何合并，坐标如何换算 | [UI 快照](architecture/ui-snapshot.md) | [Android](../sdk/android/README.md) · [iOS](../sdk/ios/README.md) |
 | 多引擎、混排与原生视图回挂 | [Flutter 引擎与通道](architecture/flutter.md) | [Flutter 接入](../sdk/flutter/README.md) |
 | 完整文件里的节点为何没有显示在终端 | [展示压缩](architecture/tree-compression.md) | [tree](../.agents/skills/mobileuse/references/tree.md) |
@@ -72,7 +73,7 @@ Android 依据已启动且未停止的 Activity 判断前台，iOS 依据应用�
 
 ## 4. 设备锁与命令调度
 
-同一设备的 `tree`、`find`、`locate`、`eval` 与输入共用串行队列。[异步求值](architecture/runtime.md#运行时与资源释放)挂起时，应用可以继续处理事件，该设备的后续命令仍需等待。不同设备可并行。设备与应用发现、锁管理可独立执行。目标选择见 [CLI 参数](../.agents/skills/mobileuse/SKILL.md#全局参数与环境变量)，调度取舍见 [ADR 0014](adr/0014-device-lock-and-command-execution.md)。
+同一设备的 `tree`、`find`、`locate`、`eval` 与输入共用串行队列。[异步求值](architecture/runtime.md#运行时与资源释放)挂起时，应用可以继续处理事件，该设备的后续命令仍需等待。不同设备可并行。设备与应用发现、锁管理和 `logs` 可独立执行。日志命令开始时校验并续期一次，主动解锁同时取消原锁下的采集。目标选择见 [CLI 参数](../.agents/skills/mobileuse/SKILL.md#全局参数与环境变量)，调度取舍见 [ADR 0014](adr/0014-device-lock-and-command-execution.md)。
 
 | 时机 | 对命令的影响 |
 |---|---|

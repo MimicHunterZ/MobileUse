@@ -413,6 +413,13 @@ describe("mobileuse CLI + mobileuse-daemon + fake Android SDK end-to-end", () =>
         }),
       ).rejects.toMatchObject({ code: "UNSUPPORTED", data: { execution: "not_started" } });
       checked.add(DaemonMethod.EVAL);
+      const logs = { lock, deadlineMs: 1 };
+      expect(protocol.checkSchema(protocol.LogsParamsSchema, logs)).toBe(true);
+      await expect(cli.request(DaemonMethod.LOGS, { ...logs, pid: [] })).rejects.toMatchObject({
+        code: "INVALID_ARGS",
+      });
+      await expect(cli.request(DaemonMethod.LOGS, logs)).rejects.toMatchObject({ code: "TIMEOUT" });
+      checked.add(DaemonMethod.LOGS);
       await request(
         DaemonMethod.LOCK_RELEASE,
         protocol.LockReleaseParamsSchema,

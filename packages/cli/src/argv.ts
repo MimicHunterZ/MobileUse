@@ -15,7 +15,7 @@ type ValueFlagName = Extract<Token, { kind: "value" }>["name"];
 type BoolFlagName = Extract<Token, { kind: "flag" }>["name"];
 
 interface ParsedFlags {
-  readonly values: Partial<Record<ValueFlagName, string>>;
+  readonly values: Partial<Record<ValueFlagName, string | string[]>>;
   readonly booleans: ReadonlySet<BoolFlagName>;
 }
 
@@ -35,9 +35,11 @@ type Values<S extends Spec> = {
   [O in Extract<
     S["options"][number] | S["usages"][number]["options"][number],
     { kind: "value" }
-  > as O["name"]]: O extends { default: string }
-    ? ParsedValue<O["value"]>
-    : ParsedValue<O["value"]> | undefined;
+  > as O["name"]]: O extends { multiple: true }
+    ? ParsedValue<O["value"]>[] | undefined
+    : O extends { default: string }
+      ? ParsedValue<O["value"]>
+      : ParsedValue<O["value"]> | undefined;
 };
 
 export type CommandArgs<P extends Path = Path> = {
@@ -107,7 +109,7 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
   const values: ParsedFlags["values"] = {};
   const booleans = new Set<BoolFlagName>();
   const explicit = new Set<string>();
-  let repeated: string | undefined;
+  const repeated = new Map<string, string>();
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
@@ -124,7 +126,7 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     const inline = name.length !== token.length;
     const option = tokens.get(name);
     if (!option) throw new ParseArgvError(`Unknown option: ${name}`, commandPath(positionals));
-    if (explicit.has(option.name)) repeated = name;
+    if (explicit.has(option.name)) repeated.set(option.name, name);
     explicit.add(option.name);
     if (option.kind === "flag") {
       if (inline)
@@ -139,11 +141,12 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     ) {
       throw new ParseArgvError(`Missing value for option ${name}`, commandPath(positionals));
     }
-    values[option.name] = value;
+    const previous = values[option.name];
+    if (Array.isArray(previous)) previous.push(value);
+    else values[option.name] = previous === undefined ? value : [previous, value];
   }
 
   const path = commandPath(positionals);
-  if (repeated) throw new ParseArgvError(`Repeated option: ${repeated}`, path);
   if (!path && positionals[0] !== undefined) {
     const command = positionals[0];
     const subcommand = positionals[1];
@@ -160,6 +163,10 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
   }
   const shape = path && path !== "daemon" && path !== "skill" ? shapes.get(path) : undefined;
   const allowed = [...queryOptions, ...(shape?.options ?? [prettyOption])];
+  for (const [key, name] of repeated) {
+    if (!allowed.some((option) => option.name === key && "multiple" in option && option.multiple))
+      throw new ParseArgvError(`Repeated option: ${name}`, path);
+  }
   for (const name of explicit) {
     if (!allowed.some((option) => option.name === name))
       throw new ParseArgvError(`Invalid ${path ?? "global"} option --${name}`, path);
@@ -224,17 +231,22 @@ export function commandArgs(
       flags.values[option.name] ??
       (inherited || ("default" in option ? option.default : undefined));
     if (raw === undefined) continue;
-    const value = parseValue(option.value, raw);
-    if (value === undefined)
-      throw new RpcProtocolError(
-        "INVALID_ARGS",
-        raw.length === 0
-          ? `Invalid ${path} option --${option.name}`
-          : `Expected --${option.name} ${option.value.syntax}`,
-      );
-    if ("duration" in option.value && option.value.duration === "ttl")
-      parseDurationMs(raw, option.name);
-    values[option.name] = value;
+    const parse = (item: string) => {
+      const value = parseValue(option.value, item);
+      if (value === undefined)
+        throw new RpcProtocolError(
+          "INVALID_ARGS",
+          item.length === 0
+            ? `Invalid ${path} option --${option.name}`
+            : `Expected --${option.name} ${option.value.syntax}`,
+        );
+      if ("duration" in option.value && option.value.duration === "ttl")
+        parseDurationMs(item, option.name);
+      return value;
+    };
+    if ("multiple" in option) values[option.name] = (Array.isArray(raw) ? raw : [raw]).map(parse);
+    else if (typeof raw === "string") values[option.name] = parse(raw);
+    else throw new RpcProtocolError("INVALID_ARGS", `Repeated option: --${option.name}`);
   }
   const timeoutMs = parseDurationMs(
     typeof values.timeout === "string" ? values.timeout : timeoutOption.default,
@@ -306,7 +318,16 @@ export function scriptArgs(
       if (path === "find" && item.name === "id") return name === "testId";
       return item.name === name;
     });
-    if (option?.kind === "value" && typeof value === "string") {
+    if (option?.kind === "value" && "multiple" in option) {
+      const entries = Array.isArray(value) ? Array.from(value) : [value];
+      const numeric = option.name === "pid" || option.name === "tid";
+      if (
+        !entries.length ||
+        entries.some((item) => typeof item !== "string" && !(numeric && typeof item === "number"))
+      )
+        throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option ${name}`);
+      values[option.name] = entries.map(String);
+    } else if (option?.kind === "value" && typeof value === "string") {
       values[option.name] = value;
     } else if (
       option?.kind === "value" &&

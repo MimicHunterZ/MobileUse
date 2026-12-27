@@ -32,6 +32,7 @@ import { bindDeviceInput } from "./input/input-dispatch.ts";
 import { InputRouter } from "./input/input-router.ts";
 import { LiveResolver } from "./input/live-resolver.ts";
 import { LockManager } from "./lock-manager.ts";
+import { type LogPeer, readLogs } from "./logs/query.ts";
 import { ensureMobileUseHome, type MobileUsePaths, resolveMobileUsePaths } from "./paths.ts";
 import { AppLink } from "./session/app-link.ts";
 import { Registry, rejectIncompatibleApps } from "./session/registry.ts";
@@ -47,6 +48,7 @@ type DaemonHandlers = {
     timeoutMs: number,
     signal: AbortSignal,
     reply: RpcReplyOptions,
+    peer: LogPeer,
   ) => Promise<DaemonResult<M>>;
 };
 
@@ -80,7 +82,7 @@ export class MobileUseDaemonServer {
   private readonly onStopRequested: MobileUseDaemonServerOptions["onStopRequested"];
   private server: Server | undefined;
   private stopping?: Promise<void>;
-  private readonly evaluations = new Set<ReturnType<typeof executeEval>>();
+  private readonly running = new Set<Promise<unknown>>();
   private readonly cliConnections = new Set<RpcConnection>();
   private startedAt = 0;
 
@@ -172,7 +174,7 @@ export class MobileUseDaemonServer {
       await new Promise<void>((resolve) => srv.close(() => resolve()));
     }
 
-    await Promise.allSettled(this.evaluations);
+    await Promise.allSettled(this.running);
     await this.appLink.stop();
     this.flutterEvalHost.frontendPool.dispose();
 
@@ -198,7 +200,7 @@ export class MobileUseDaemonServer {
       if (method === undefined) {
         throw new RpcProtocolError("UNSUPPORTED", `Unknown mobileuse-daemon method: ${req.method}`);
       }
-      return this.dispatchCliRequest(method, req, signal, reply) as Promise<JsonValue>;
+      return this.dispatchCliRequest(method, req, signal, reply, conn) as Promise<JsonValue>;
     });
   }
 
@@ -207,6 +209,7 @@ export class MobileUseDaemonServer {
     req: RpcRequest,
     signal: AbortSignal,
     reply: RpcReplyOptions,
+    connection: RpcConnection,
   ): Promise<DaemonResult<M>> {
     const checked = validateSchema<DaemonParams<M>>(
       daemonContracts[method].params,
@@ -228,7 +231,17 @@ export class MobileUseDaemonServer {
       req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
       signal,
       reply,
+      { connection, requestId: req.id },
     );
+  }
+
+  private async track<T>(task: Promise<T>) {
+    this.running.add(task);
+    try {
+      return await task;
+    } finally {
+      this.running.delete(task);
+    }
   }
 
   private readonly handlers: DaemonHandlers = {
@@ -317,6 +330,11 @@ export class MobileUseDaemonServer {
       return { locks: this.locks.list() };
     },
 
+    [DaemonMethod.LOGS]: async (params, _timeout, signal, _reply, peer) => {
+      const { deviceId, unlocked } = this.locks.authorize(params.lock, params.device);
+      const device = this.registry.resolveSingleDevice(deviceId);
+      return this.track(readLogs(device, params, signal, unlocked, peer));
+    },
     [DaemonMethod.TREE_GET]: (params, timeoutMs, signal, reply) =>
       this.snapshotQuery.tree(params, timeoutMs, signal, reply),
 
@@ -353,12 +371,7 @@ export class MobileUseDaemonServer {
           flutter: this.flutterEvalHost,
         },
       );
-      this.evaluations.add(evaluation);
-      try {
-        return await evaluation;
-      } finally {
-        this.evaluations.delete(evaluation);
-      }
+      return this.track(evaluation);
     },
     [DaemonMethod.LOCATE]: (params, timeoutMs, signal) =>
       this.snapshotQuery.locate(params, timeoutMs, signal),

@@ -10,6 +10,8 @@ import {
   RpcProtocolError,
 } from "@mimichunterz/mobileuse-rpc";
 
+import { bindLogConsumers, type LogConsumer } from "./commands/logs.ts";
+
 export type CallDaemon = ReturnType<typeof bindDaemon>;
 
 export class RequestWrite {
@@ -29,16 +31,20 @@ export function receiptTimeoutMs(remainingMs: number): number {
 }
 
 export function bindDaemon(rpc: RpcConnection) {
+  const consumers = bindLogConsumers(rpc);
   return async function callDaemon<M extends DaemonMethodName>(
     method: M,
     params: DaemonParams<NoInfer<M>>,
     timeoutMs: number,
     onSent?: () => void,
+    consume?: LogConsumer,
   ): Promise<DaemonResult<M>> {
-    const result = await rpc.request(method, params, {
+    const { requestId, response } = rpc.startRequest(method, params, {
       timeoutMs,
       ...(onSent && { onSent }),
     });
+    if (consume) consumers.set(requestId, consume);
+    const result = await response.finally(() => consumers.delete(requestId));
     if (!matchesDaemonResult(method, params, result)) {
       throw new RpcProtocolError(
         "PROTOCOL_MISMATCH",

@@ -1,0 +1,77 @@
+import { execFile, spawn } from "node:child_process";
+import { addAbortListener } from "node:events";
+import { promisify } from "node:util";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+
+const run = promisify(execFile);
+
+export async function output(file: string, args: string[], signal: AbortSignal, input?: string) {
+  signal.throwIfAborted();
+  const task = run(file, args, { maxBuffer: Infinity });
+  using _abort = addAbortListener(signal, () => task.child.kill("SIGKILL"));
+  if (input !== undefined) task.child.stdin?.end(input);
+  const { stdout } = await task;
+  signal.throwIfAborted();
+  return stdout;
+}
+
+export async function* readChunks(
+  file: string,
+  args: string[],
+  signal: AbortSignal,
+): AsyncGenerator<Buffer> {
+  signal.throwIfAborted();
+  const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"] });
+  let detail = "";
+  let started = false;
+  let timer: NodeJS.Timeout | undefined;
+  child.once("error", (error) => {
+    detail = error.message;
+  });
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    detail = chunk.trim();
+  });
+  const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
+  function interrupt() {
+    clearTimeout(timer);
+    child.kill(file === "xcrun" ? "SIGINT" : "SIGTERM");
+    timer = setTimeout(() => child.kill("SIGKILL"), 2000).unref();
+  }
+  function stop() {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    // simctl installs signal forwarding after spawn. An early interrupt orphans the simulator process.
+    if (file === "xcrun" && !started) {
+      child.stdout.once("data", interrupt);
+      timer = setTimeout(interrupt, 5000).unref();
+      child.stdout.resume();
+    } else interrupt();
+  }
+  using _abort = addAbortListener(signal, stop);
+  try {
+    for await (const chunk of child.stdout) {
+      started = true;
+      signal.throwIfAborted();
+      yield chunk;
+    }
+    const code = await closed;
+    signal.throwIfAborted();
+    if (code !== 0)
+      throw new RpcProtocolError("DISCONNECTED", `${file} logs failed: ${detail || code}`);
+  } finally {
+    if (!signal.aborted) stop();
+    await closed;
+    clearTimeout(timer);
+  }
+}
+
+export async function* lineBatches(chunks: AsyncIterable<Buffer>) {
+  const decoder = new TextDecoder();
+  let pending = "";
+  for await (const chunk of chunks) {
+    const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
+    pending = lines.pop() ?? "";
+    if (lines.length) yield lines;
+  }
+  pending += decoder.decode();
+  if (pending) yield [pending];
+}

@@ -95,6 +95,7 @@ import {
 export * from "./common.ts";
 export * from "./daemon.ts";
 export * from "./eval.ts";
+export * from "./logs.ts";
 export * from "./methods.ts";
 export * from "./rpc.ts";
 export * from "./session.ts";

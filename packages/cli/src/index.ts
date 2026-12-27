@@ -85,8 +85,15 @@ export async function runCli(
     }
 
     const session = new CommandSession(connection);
+    let pipeClosed = false;
+    const stop = (error: NodeJS.ErrnoException) => {
+      pipeClosed = error.code === "EPIPE";
+      session.close();
+    };
+    if (args.path === "logs") process.stdout.on("error", stop);
     try {
       const result = await session.execute(args, startedAt);
+      if (result.path === "logs") return { exitCode: 0, stdout: "" };
       if (result.path === "tree") {
         if ("text" in result.data) return { exitCode: 0, stdout: result.data.text };
         if ("yaml" in result.data) return { exitCode: 0, stdout: result.data.yaml };
@@ -96,8 +103,10 @@ export async function runCli(
       }
       return success(result.data);
     } catch (err) {
+      if (pipeClosed) return { exitCode: 0, stdout: "" };
       return jsonFailure(commandName, toProtocolError(err), startedAt, pretty);
     } finally {
+      if (args.path === "logs") process.stdout.off("error", stop);
       session.close();
     }
   } catch (err) {

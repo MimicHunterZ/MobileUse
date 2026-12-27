@@ -6,7 +6,7 @@ export interface ValueType {
   label?: string;
   minLength?: number;
   parse?: (raw: string) => unknown;
-  duration?: "timeout" | "ttl";
+  duration?: "timeout" | "ttl" | "since";
   description: string;
 }
 
@@ -16,7 +16,14 @@ export type Option = {
   description: string;
 } & (
   | { kind: "flag" }
-  | { kind: "value"; value: ValueType; env?: string; default?: string; runtimeDefault?: string }
+  | {
+      kind: "value";
+      multiple?: true;
+      value: ValueType;
+      env?: string;
+      default?: string;
+      runtimeDefault?: string;
+    }
 );
 
 export interface Usage {
@@ -31,6 +38,7 @@ export interface CommandSpec {
   usages: readonly [Usage, ...Usage[]];
   conditions: readonly string[];
   output:
+    | { format: "jsonl"; result: "logs"; fields: Readonly<Record<string, string>> }
     | { format: "dynamic"; result: "run" | "skill install"; description: string }
     | {
         format: "tree";

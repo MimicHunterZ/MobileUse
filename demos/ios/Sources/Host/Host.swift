@@ -12,7 +12,7 @@ struct Host: App {
         }
     }
 }
-#elseif !LOCATESCENE && !DEMO && !PAGES && !LIFECYCLE && !GEOMETRY && !LEGACYGEOMETRY && !OCCLUSION && !PERFORMANCE
+#elseif !CONSOLE && !LOCATESCENE && !DEMO && !PAGES && !LIFECYCLE && !GEOMETRY && !LEGACYGEOMETRY && !OCCLUSION && !PERFORMANCE
 @main
 final class Host: UIResponder, UIApplicationDelegate {
     var window: UIWindow?

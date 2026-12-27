@@ -8,6 +8,7 @@ import {
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type ScriptOptions, scriptArgs, scriptOptions } from "../argv.ts";
 import { scriptEvalArgs } from "../commands/eval.ts";
+import { scriptLogs } from "../commands/logs.ts";
 import {
   beforeSendFailure,
   type CommandResult,
@@ -59,9 +60,12 @@ export class Execution {
     const done = Promise.withResolvers<void>();
     this.pending.add(done.promise);
     try {
-      const args = this.parse(path, operands, options);
-      const result = await this.session.execute(args, startedAt, (data) =>
-        report({ command: path, status: "pending", data }),
+      const { args, consume } = this.parse(path, operands, options);
+      const result = await this.session.execute(
+        args,
+        startedAt,
+        (data) => report({ command: path, status: "pending", data }),
+        consume,
       );
       report({
         command: path,
@@ -96,12 +100,13 @@ export class Execution {
   private parse(path: RemotePath, operands: readonly string[], options: ScriptOptions) {
     try {
       const flags = scriptOptions(path, options);
+      const logs = path === "logs" ? scriptLogs(flags) : undefined;
       const args =
         path === "eval"
           ? scriptEvalArgs(flags, this.defaults)
-          : scriptArgs(path, operands, flags, this.defaults);
+          : scriptArgs(path, operands, logs?.filters ?? flags, this.defaults);
       if (args.path !== path) throw new Error("Unexpected command path");
-      return args;
+      return { args, consume: logs?.consume };
     } catch (cause) {
       throw beforeSendFailure(path, cause);
     }

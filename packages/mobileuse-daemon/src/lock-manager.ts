@@ -152,19 +152,26 @@ export class LockManager {
     return [...this.locksByDevice.values()].map((r) => this.toView(r, now));
   }
 
+  public authorize(
+    lock: string | undefined,
+    device: string | undefined,
+  ): { deviceId: string; unlocked: AbortSignal } {
+    const record = this.requireLock(lock, device);
+    record.expiresAt = this.nowFn() + record.ttlMs;
+    return { deviceId: record.deviceId, unlocked: record.unlock.signal };
+  }
+
   public enqueueLocked<T>(
     { lock, device }: { lock?: string; device?: string },
     signal: AbortSignal,
     task: (deviceId: string, unlocked: AbortSignal) => Promise<T>,
   ): Promise<T> {
-    const record = this.requireLock(lock, device);
-    record.expiresAt = this.nowFn() + record.ttlMs;
-    const { deviceId } = record;
+    const { deviceId, unlocked } = this.authorize(lock, device);
     const previous = this.queues.get(deviceId) ?? Promise.resolve();
     const run = previous.then(() => {
       signal.throwIfAborted();
       this.requireLock(lock, deviceId);
-      return task(deviceId, record.unlock.signal);
+      return task(deviceId, unlocked);
     });
     // `tail` only tracks queue position; the caller observes failures through `run`.
     const finish = () => {

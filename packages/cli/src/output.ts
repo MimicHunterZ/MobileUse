@@ -6,6 +6,7 @@ import { exitCodeForError, SUCCESS_EXIT_CODE } from "./exit-codes.ts";
 export interface CliRunResult {
   exitCode: number;
   stdout: string;
+  stderr?: string;
 }
 
 function formatJson(value: unknown, pretty: boolean): string {
@@ -41,8 +42,7 @@ export function jsonFailure(
   startedAt: number,
   pretty: boolean,
 ): CliRunResult {
-  return {
-    exitCode: exitCodeForError(error.code),
-    stdout: formatJson(failureEnvelope(command, error, Date.now() - startedAt), pretty),
-  };
+  const json = formatJson(failureEnvelope(command, error, Date.now() - startedAt), pretty);
+  const exitCode = exitCodeForError(error.code);
+  return command === "logs" ? { exitCode, stdout: "", stderr: json } : { exitCode, stdout: json };
 }

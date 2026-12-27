@@ -59,7 +59,7 @@ function globals() {
     ["参数", "环境变量", "默认值", "适用命令", "说明"],
     globalOptions.map((option) => {
       const paths = owners.filter(({ options }) =>
-        options.some(({ name }) => name === option.name),
+        options.some((candidate) => candidate === option),
       );
       const scope =
         queryOptions.some(({ name }) => name === option.name) || paths.length === owners.length
@@ -115,7 +115,7 @@ interface Schema {
   anyOf?: readonly Schema[];
 }
 
-type JsonOutput = Extract<CommandSpec["output"], { format: "json" | "tree" }>;
+type JsonOutput = Extract<CommandSpec["output"], { format: "json" | "tree" | "jsonl" }>;
 const results = {
   lock: protocol.LockViewSchema,
   locks: protocol.LockListResultSchema,
@@ -127,6 +127,7 @@ const results = {
   find: protocol.FindResultSchema,
   eval: protocol.EvalResultSchema,
   tree: protocol.TreeGetJsonResultSchema,
+  logs: protocol.LogRecordSchema,
   locate: protocol.LocateResultSchema,
 } satisfies Record<JsonOutput["result"], Schema>;
 
@@ -179,7 +180,7 @@ function outputFields(output: JsonOutput) {
           : typeof item.const;
       if (!type) throw new Error(`Missing output type for ${result}: ${path}`);
       rows.push([
-        code(`data.${path}`),
+        code(output.format === "jsonl" ? path : `data.${path}`),
         code(field.items ? `${type}[]` : type),
         offline && !(key in offline)
           ? "已连接"
@@ -256,7 +257,7 @@ function inputFailures(fields: (keyof protocol.InputErrorData)[]) {
 function reference(path: string, spec: CommandSpec, source: string) {
   const args = new Set(spec.usages.flatMap((usage) => usage.args));
   const local = commandOptions(spec).filter(
-    (option) => !globalOptions.some(({ name }) => name === option.name),
+    (option) => !globalOptions.some((shared) => shared === option),
   );
   const parameters = [
     ...Array.from(args, (arg) => [
@@ -300,9 +301,11 @@ function reference(path: string, spec: CommandSpec, source: string) {
               : []),
           ]
         : [
-            spec.output.format === "tree"
-              ? "成功时按 `--format` 输出。以下为 `--format json` 的字段，所有格式失败时均返回错误 JSON。"
-              : "成功时返回 JSON。",
+            spec.output.format === "jsonl"
+              ? "stdout 每行一条 JSON 记录，无匹配时为空。错误 JSON 写入 stderr。"
+              : spec.output.format === "tree"
+                ? "成功时按 `--format` 输出。以下为 `--format json` 的字段，所有格式失败时均返回错误 JSON。"
+                : "成功时返回 JSON。",
             ...(spec.output.format === "json" && spec.output.offline
               ? [`未连接时 ${code("data")} 为 ${code(JSON.stringify(spec.output.offline))}。`]
               : []),
