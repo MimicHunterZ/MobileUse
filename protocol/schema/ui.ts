@@ -6,6 +6,7 @@ import {
   RectSchema,
   ScreenInfoSchema,
 } from "./common.ts";
+import { strictObject } from "./objects.ts";
 
 export const NodeActionKindValues = [
   "click",
@@ -50,87 +51,60 @@ export const DragAxisSchema = Type.Union(
 );
 export type DragAxis = (typeof DragAxisValues)[number];
 
-export const LongClickActionParamsSchema = Type.Object(
-  {
-    minimumDurationMs: Type.Optional(Type.Number({ minimum: 0 })),
-  },
-  { $id: "LongClickActionParams", additionalProperties: false },
-);
+export const LongClickActionParamsSchema = strictObject("LongClickActionParams", {
+  minimumDurationMs: Type.Optional(Type.Number({ minimum: 0 })),
+});
 export type LongClickActionParams = Static<typeof LongClickActionParamsSchema>;
 
-export const DragActionParamsSchema = Type.Object(
-  {
-    axis: Type.Optional(DragAxisSchema),
-    minimumDistance: Type.Optional(Type.Number({ minimum: 0 })),
-  },
-  { $id: "DragActionParams", additionalProperties: false },
-);
+export const DragActionParamsSchema = strictObject("DragActionParams", {
+  axis: Type.Optional(DragAxisSchema),
+  minimumDistance: Type.Optional(Type.Number({ minimum: 0 })),
+});
 export type DragActionParams = Static<typeof DragActionParamsSchema>;
 
-export const LongPressDragActionParamsSchema = Type.Object(
-  {
-    minimumDurationMs: Type.Optional(Type.Number({ minimum: 0 })),
-    minimumDistance: Type.Optional(Type.Number({ minimum: 0 })),
-  },
-  { $id: "LongPressDragActionParams", additionalProperties: false },
-);
+export const LongPressDragActionParamsSchema = strictObject("LongPressDragActionParams", {
+  minimumDurationMs: Type.Optional(Type.Number({ minimum: 0 })),
+  minimumDistance: Type.Optional(Type.Number({ minimum: 0 })),
+});
 export type LongPressDragActionParams = Static<typeof LongPressDragActionParamsSchema>;
 
-export const SwipeActionParamsSchema = Type.Object(
-  {
-    direction: Type.Optional(SwipeDirectionSchema),
-  },
-  { $id: "SwipeActionParams", additionalProperties: false },
-);
+export const SwipeActionParamsSchema = strictObject("SwipeActionParams", {
+  direction: Type.Optional(SwipeDirectionSchema),
+});
 export type SwipeActionParams = Static<typeof SwipeActionParamsSchema>;
 
-export const ActionParamsSchema = Type.Object(
-  {
-    longClick: Type.Optional(LongClickActionParamsSchema),
-    drag: Type.Optional(DragActionParamsSchema),
-    longPressDrag: Type.Optional(LongPressDragActionParamsSchema),
-    swipe: Type.Optional(SwipeActionParamsSchema),
-  },
-  { $id: "ActionParams", additionalProperties: false },
-);
+export const ActionParamsSchema = strictObject("ActionParams", {
+  longClick: Type.Optional(LongClickActionParamsSchema),
+  drag: Type.Optional(DragActionParamsSchema),
+  longPressDrag: Type.Optional(LongPressDragActionParamsSchema),
+  swipe: Type.Optional(SwipeActionParamsSchema),
+});
 export type ActionParams = Static<typeof ActionParamsSchema>;
 
-export const NodeStateSchema = Type.Object(
-  {
-    enabled: Type.Boolean(),
-    checked: Type.Optional(Type.Boolean()),
-    selected: Type.Optional(Type.Boolean()),
-    focused: Type.Optional(Type.Boolean()),
-    scrollable: Type.Optional(Type.Boolean()),
-  },
-  { $id: "NodeState", additionalProperties: false },
-);
+export const NodeStateSchema = strictObject("NodeState", {
+  enabled: Type.Boolean(),
+  checked: Type.Optional(Type.Boolean()),
+  selected: Type.Optional(Type.Boolean()),
+  focused: Type.Optional(Type.Boolean()),
+  scrollable: Type.Optional(Type.Boolean()),
+});
 export type NodeState = Static<typeof NodeStateSchema>;
 
-export const NodeVisibilityHiddenSchema = Type.Object(
-  {
-    kind: Type.Literal("hidden"),
-  },
-  { $id: "NodeVisibilityHidden", additionalProperties: false },
-);
+export const NodeVisibilityHiddenSchema = strictObject("NodeVisibilityHidden", {
+  kind: Type.Literal("hidden"),
+});
 
-export const NodeVisibilityOffscreenSchema = Type.Object(
-  {
-    kind: Type.Literal("offscreen"),
-    direction: Type.Optional(OffscreenDirectionSchema),
-  },
-  { $id: "NodeVisibilityOffscreen", additionalProperties: false },
-);
+export const NodeVisibilityOffscreenSchema = strictObject("NodeVisibilityOffscreen", {
+  kind: Type.Literal("offscreen"),
+  direction: Type.Optional(OffscreenDirectionSchema),
+});
 
-export const NodeVisibilityBlockedSchema = Type.Object(
-  {
-    kind: Type.Literal("blocked"),
-    byId: Type.Integer(),
-    byName: Type.String(),
-    inferred: Type.Optional(Type.Boolean()),
-  },
-  { $id: "NodeVisibilityBlocked", additionalProperties: false },
-);
+export const NodeVisibilityBlockedSchema = strictObject("NodeVisibilityBlocked", {
+  kind: Type.Literal("blocked"),
+  byId: Type.Integer(),
+  byName: Type.String(),
+  inferred: Type.Optional(Type.Boolean()),
+});
 
 export const NodeVisibilitySchema = Type.Union(
   [NodeVisibilityHiddenSchema, NodeVisibilityOffscreenSchema, NodeVisibilityBlockedSchema],
@@ -258,23 +232,17 @@ export const OcclusionSchema = Type.Object(
 );
 export type Occlusion = Static<typeof OcclusionSchema>;
 
-export const TouchGeometrySchema = Type.Object(
-  {
-    clip: Type.Optional(RectSchema),
-    blockerIds: Type.Optional(Type.Array(Type.Integer())),
-    clipsChildren: Type.Optional(Type.Boolean()),
-  },
-  { $id: "TouchGeometry", additionalProperties: false },
-);
+export const TouchGeometrySchema = strictObject("TouchGeometry", {
+  clip: Type.Optional(RectSchema),
+  blockerIds: Type.Optional(Type.Array(Type.Integer())),
+  clipsChildren: Type.Optional(Type.Boolean()),
+});
 export type TouchGeometry = Static<typeof TouchGeometrySchema>;
 
-export const TouchWindowSchema = Type.Object(
-  {
-    displayId: Type.Integer(),
-    touchable: Type.Boolean(),
-  },
-  { $id: "TouchWindow", additionalProperties: false },
-);
+export const TouchWindowSchema = strictObject("TouchWindow", {
+  displayId: Type.Integer(),
+  touchable: Type.Boolean(),
+});
 export type TouchWindow = Static<typeof TouchWindowSchema>;
 
 export const IosNodeInfoSchema = Type.Object(
@@ -398,28 +366,22 @@ export const PageNodeSchema: TSchema = Type.Recursive(
   { $id: "PageNode" },
 );
 
-export const UiGetTreeParamsSchema = Type.Object(
-  {
-    includeHidden: Type.Optional(Type.Boolean()),
-    afterInput: Type.Optional(Type.Boolean()),
-    targetIds: Type.Optional(
-      Type.Array(Type.Integer({ minimum: 1, maximum: 0x7fffffff }), { minItems: 1 }),
-    ),
-  },
-  { $id: "UiGetTreeParams", additionalProperties: false },
-);
+export const UiGetTreeParamsSchema = strictObject("UiGetTreeParams", {
+  includeHidden: Type.Optional(Type.Boolean()),
+  afterInput: Type.Optional(Type.Boolean()),
+  targetIds: Type.Optional(
+    Type.Array(Type.Integer({ minimum: 1, maximum: 0x7fffffff }), { minItems: 1 }),
+  ),
+});
 export type UiGetTreeParams = Static<typeof UiGetTreeParamsSchema>;
 
-export const UiGetTreeResultSchema = Type.Object(
-  {
-    screen: ScreenInfoSchema,
-    maxLocalId: Type.Optional(Type.Integer({ minimum: 0, maximum: 0x7fffffff })),
-    roots: Type.Array(RawNodeSchema),
-    pages: Type.Optional(Type.Array(PageNodeSchema)),
-    truncated: Type.Optional(Type.Boolean()),
-  },
-  { $id: "UiGetTreeResult", additionalProperties: false },
-);
+export const UiGetTreeResultSchema = strictObject("UiGetTreeResult", {
+  screen: ScreenInfoSchema,
+  maxLocalId: Type.Optional(Type.Integer({ minimum: 0, maximum: 0x7fffffff })),
+  roots: Type.Array(RawNodeSchema),
+  pages: Type.Optional(Type.Array(PageNodeSchema)),
+  truncated: Type.Optional(Type.Boolean()),
+});
 export type UiGetTreeResult = {
   screen: Static<typeof ScreenInfoSchema>;
   roots: RawNode[];
@@ -428,27 +390,22 @@ export type UiGetTreeResult = {
   truncated?: boolean;
 };
 
-const strict = { additionalProperties: false } as const;
 const name = Type.String({ minLength: 1 });
 const line = Type.Integer({ minimum: 1 });
 
-export const UiLocateParamsSchema = Type.Object(
-  { localId: Type.Integer({ minimum: 1, maximum: 0x7fffffff }) },
-  { $id: "UiLocateParams", ...strict },
-);
+export const UiLocateParamsSchema = strictObject("UiLocateParams", {
+  localId: Type.Integer({ minimum: 1, maximum: 0x7fffffff }),
+});
 export type UiLocateParams = Static<typeof UiLocateParamsSchema>;
 
-export const ComposeCallSiteSchema = Type.Object(
-  {
-    file: name,
-    packageHash: Type.Integer(),
-    line,
-    offset: Type.Integer({ minimum: 0 }),
-    length: Type.Integer({ minimum: 0 }),
-    call: Type.String({ pattern: "\\S" }),
-  },
-  { $id: "ComposeCallSite", ...strict },
-);
+export const ComposeCallSiteSchema = strictObject("ComposeCallSite", {
+  file: name,
+  packageHash: Type.Integer(),
+  line,
+  offset: Type.Integer({ minimum: 0 }),
+  length: Type.Integer({ minimum: 0 }),
+  call: Type.String({ pattern: "\\S" }),
+});
 export const XmlSourceOriginSchema = Type.Union([Type.Literal("project"), Type.Literal("aar")], {
   $id: "XmlSourceOrigin",
 });
@@ -457,39 +414,36 @@ const iosPath = (suffix: string) =>
     pattern: `^(?:(?!\\.{1,2}/)[^/\\\\\\x00-\\x1f]+/)*[^/\\\\\\x00-\\x1f]+\\.${suffix}$`,
   });
 
-export const SwiftUICallSiteSchema = Type.Object(
-  { file: iosPath("swift"), line, column: line, call: name },
-  { $id: "SwiftUICallSite", ...strict },
-);
+export const SwiftUICallSiteSchema = strictObject("SwiftUICallSite", {
+  file: iosPath("swift"),
+  line,
+  column: line,
+  call: name,
+});
 
 const flutterSite = { line, column: line, call: name, local: Type.Boolean() };
-export const FlutterCallSiteSchema = Type.Object(
-  { file: name, ...flutterSite, depth: Type.Integer({ minimum: 0 }) },
-  { $id: "FlutterCallSite", ...strict },
-);
+export const FlutterCallSiteSchema = strictObject("FlutterCallSite", {
+  file: name,
+  ...flutterSite,
+  depth: Type.Integer({ minimum: 0 }),
+});
 
 // Engine-local channel data, consumed before the SDK publishes the tree.
-export const FlutterElementTableSchema = Type.Object(
-  {
-    isolateId: name,
-    viewId: Type.Integer({ minimum: 0 }),
-    byNode: Type.Array(Type.Integer({ minimum: 1 })),
-    retained: Type.Array(Type.Integer({ minimum: 1 })),
-  },
-  { $id: "FlutterElementTable", ...strict },
-);
-export const FlutterSourceSiteSchema = Type.Object(
-  { fileIndex: Type.Integer({ minimum: 0 }), ...flutterSite },
-  { $id: "FlutterSourceSite", ...strict },
-);
-export const FlutterSourceTableSchema = Type.Object(
-  {
-    files: Type.Array(name),
-    sites: Type.Array(FlutterSourceSiteSchema),
-    byNode: Type.Array(Type.Integer({ minimum: 0 })),
-  },
-  { $id: "FlutterSourceTable", ...strict },
-);
+export const FlutterElementTableSchema = strictObject("FlutterElementTable", {
+  isolateId: name,
+  viewId: Type.Integer({ minimum: 0 }),
+  byNode: Type.Array(Type.Integer({ minimum: 1 })),
+  retained: Type.Array(Type.Integer({ minimum: 1 })),
+});
+export const FlutterSourceSiteSchema = strictObject("FlutterSourceSite", {
+  fileIndex: Type.Integer({ minimum: 0 }),
+  ...flutterSite,
+});
+export const FlutterSourceTableSchema = strictObject("FlutterSourceTable", {
+  files: Type.Array(name),
+  sites: Type.Array(FlutterSourceSiteSchema),
+  byNode: Type.Array(Type.Integer({ minimum: 0 })),
+});
 
 export const FlutterChannel = {
   channel: "io.github.mimichunterz.mobileuse/tree",
@@ -522,83 +476,59 @@ export const FlutterSnapshotSchema = Type.Object(
 );
 
 export const sharedLocationSchemas = [
-  Type.Object(
-    {
-      kind: Type.Literal("compose"),
-      resolution: Type.Literal("live"),
-      calls: Type.Array(ComposeCallSiteSchema, { minItems: 1 }),
-    },
-    { $id: "ComposeLocation", ...strict },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("xml"),
-      resolution: Type.Literal("live"),
-      resource: name,
-      apkPath: Type.Optional(name),
-      candidateLine: Type.Optional(line),
-    },
-    { $id: "XmlLocation", ...strict },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("xmlSource"),
-      resolution: Type.Literal("live"),
-      resource: name,
-      origin: XmlSourceOriginSchema,
-      owner: name,
-      sourcePath: Type.String({
-        maxLength: 2048,
-        pattern:
-          "^(?:(?!\\.{1,2}/)[^/\\\\:\\x00-\\x1f\\x7f-\\x9f]+/)*layout(?:-[a-zA-Z0-9+_-]+)?/[a-z][a-z0-9_]*\\.xml$",
-      }),
-      line,
-    },
-    { $id: "XmlSourceLocation", ...strict },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("swiftUI"),
-      resolution: Type.Literal("snapshot"),
-      calls: Type.Array(SwiftUICallSiteSchema, { minItems: 1 }),
-    },
-    { $id: "SwiftUILocation", ...strict },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("flutter"),
-      resolution: Type.Literal("snapshot"),
-      calls: Type.Array(FlutterCallSiteSchema, { minItems: 1 }),
-    },
-    { $id: "FlutterLocation", ...strict },
-  ),
-  Type.Object(
-    {
-      kind: Type.Literal("interfaceBuilder"),
-      resolution: Type.Literal("live"),
-      sourcePath: iosPath("(?:storyboard|xib)"),
-      line,
-      objectId: name,
-    },
-    { $id: "InterfaceBuilderLocation", ...strict },
-  ),
-  Type.Object(
-    { kind: Type.Literal("unavailable"), reason: name },
-    { $id: "LocationUnavailable", ...strict },
-  ),
+  strictObject("ComposeLocation", {
+    kind: Type.Literal("compose"),
+    resolution: Type.Literal("live"),
+    calls: Type.Array(ComposeCallSiteSchema, { minItems: 1 }),
+  }),
+  strictObject("XmlLocation", {
+    kind: Type.Literal("xml"),
+    resolution: Type.Literal("live"),
+    resource: name,
+    apkPath: Type.Optional(name),
+    candidateLine: Type.Optional(line),
+  }),
+  strictObject("XmlSourceLocation", {
+    kind: Type.Literal("xmlSource"),
+    resolution: Type.Literal("live"),
+    resource: name,
+    origin: XmlSourceOriginSchema,
+    owner: name,
+    sourcePath: Type.String({
+      maxLength: 2048,
+      pattern:
+        "^(?:(?!\\.{1,2}/)[^/\\\\:\\x00-\\x1f\\x7f-\\x9f]+/)*layout(?:-[a-zA-Z0-9+_-]+)?/[a-z][a-z0-9_]*\\.xml$",
+    }),
+    line,
+  }),
+  strictObject("SwiftUILocation", {
+    kind: Type.Literal("swiftUI"),
+    resolution: Type.Literal("snapshot"),
+    calls: Type.Array(SwiftUICallSiteSchema, { minItems: 1 }),
+  }),
+  strictObject("FlutterLocation", {
+    kind: Type.Literal("flutter"),
+    resolution: Type.Literal("snapshot"),
+    calls: Type.Array(FlutterCallSiteSchema, { minItems: 1 }),
+  }),
+  strictObject("InterfaceBuilderLocation", {
+    kind: Type.Literal("interfaceBuilder"),
+    resolution: Type.Literal("live"),
+    sourcePath: iosPath("(?:storyboard|xib)"),
+    line,
+    objectId: name,
+  }),
+  strictObject("LocationUnavailable", { kind: Type.Literal("unavailable"), reason: name }),
 ] as const;
 
 export const UiLocateResultSchema = Type.Union(
   [
     ...sharedLocationSchemas,
-    Type.Object(
-      {
-        kind: Type.Literal("uiKitStack"),
-        resolution: Type.Literal("live"),
-        addresses: Type.Array(Type.String({ pattern: "^0x[0-9a-f]{1,16}$" }), { minItems: 1 }),
-      },
-      { $id: "UIKitCreationStack", ...strict },
-    ),
+    strictObject("UIKitCreationStack", {
+      kind: Type.Literal("uiKitStack"),
+      resolution: Type.Literal("live"),
+      addresses: Type.Array(Type.String({ pattern: "^0x[0-9a-f]{1,16}$" }), { minItems: 1 }),
+    }),
   ],
   { $id: "UiLocateResult" },
 );
