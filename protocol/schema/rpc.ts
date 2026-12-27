@@ -1,29 +1,24 @@
 import { type Static, Type } from "@sinclair/typebox";
 import { ErrorCodeSchema, JsonObjectSchema, type JsonValue, JsonValueSchema } from "./common.ts";
+import { strictObject } from "./objects.ts";
 
-export const RpcErrorSchema = Type.Object(
-  {
-    code: ErrorCodeSchema,
-    message: Type.String(),
-    data: Type.Optional(JsonObjectSchema),
-  },
-  { $id: "RpcError", additionalProperties: false },
-);
+export const RpcErrorSchema = strictObject("RpcError", {
+  code: ErrorCodeSchema,
+  message: Type.String(),
+  data: Type.Optional(JsonObjectSchema),
+});
 export type RpcError = {
   code: Static<typeof ErrorCodeSchema>;
   message: string;
   data?: Record<string, JsonValue>;
 };
 
-export const RpcRequestSchema = Type.Object(
-  {
-    id: Type.String({ minLength: 1 }),
-    method: Type.String({ minLength: 1 }),
-    params: Type.Optional(JsonObjectSchema),
-    timeoutMs: Type.Optional(Type.Integer({ minimum: 1 })),
-  },
-  { $id: "RpcRequest", additionalProperties: false },
-);
+export const RpcRequestSchema = strictObject("RpcRequest", {
+  id: Type.String({ minLength: 1 }),
+  method: Type.String({ minLength: 1 }),
+  params: Type.Optional(JsonObjectSchema),
+  timeoutMs: Type.Optional(Type.Integer({ minimum: 1 })),
+});
 export type RpcRequest = {
   id: string;
   method: string;
@@ -31,25 +26,19 @@ export type RpcRequest = {
   timeoutMs?: number;
 };
 
-export const RpcSuccessResponseSchema = Type.Object(
-  {
-    id: Type.String({ minLength: 1 }),
-    result: JsonValueSchema,
-  },
-  { $id: "RpcSuccessResponse", additionalProperties: false },
-);
+export const RpcSuccessResponseSchema = strictObject("RpcSuccessResponse", {
+  id: Type.String({ minLength: 1 }),
+  result: JsonValueSchema,
+});
 export type RpcSuccessResponse = {
   id: string;
   result: JsonValue;
 };
 
-export const RpcErrorResponseSchema = Type.Object(
-  {
-    id: Type.String({ minLength: 1 }),
-    error: RpcErrorSchema,
-  },
-  { $id: "RpcErrorResponse", additionalProperties: false },
-);
+export const RpcErrorResponseSchema = strictObject("RpcErrorResponse", {
+  id: Type.String({ minLength: 1 }),
+  error: RpcErrorSchema,
+});
 export type RpcErrorResponse = {
   id: string;
   error: RpcError;
@@ -60,21 +49,15 @@ export const RpcResponseSchema = Type.Union([RpcSuccessResponseSchema, RpcErrorR
 });
 export type RpcResponse = RpcSuccessResponse | RpcErrorResponse;
 
-export const RpcCancelSchema = Type.Object(
-  {
-    id: Type.String({ minLength: 1 }),
-  },
-  { $id: "RpcCancel", additionalProperties: false },
-);
+export const RpcCancelSchema = strictObject("RpcCancel", {
+  id: Type.String({ minLength: 1 }),
+});
 export type RpcCancel = Static<typeof RpcCancelSchema>;
 
-export const RpcEventSchema = Type.Object(
-  {
-    method: Type.String({ minLength: 1 }),
-    params: Type.Optional(JsonObjectSchema),
-  },
-  { $id: "RpcEvent", additionalProperties: false },
-);
+export const RpcEventSchema = strictObject("RpcEvent", {
+  method: Type.String({ minLength: 1 }),
+  params: Type.Optional(JsonObjectSchema),
+});
 export type RpcEvent = {
   method: string;
   params?: Record<string, JsonValue>;

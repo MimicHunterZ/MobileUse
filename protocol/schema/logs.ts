@@ -1,6 +1,6 @@
 import { type Static, Type } from "@sinclair/typebox";
+import { strict } from "./objects.ts";
 
-const strict = { additionalProperties: false } as const;
 const name = Type.String({ minLength: 1 });
 const id = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const levels = ["verbose", "debug", "info", "warn", "error", "fatal"] as const;

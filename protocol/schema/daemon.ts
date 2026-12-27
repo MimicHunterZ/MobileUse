@@ -15,6 +15,7 @@ import {
   ObjectHandleSchema,
 } from "./eval.ts";
 import { LogsParamsSchema } from "./logs.ts";
+import { strict, strictObject } from "./objects.ts";
 import {
   type PageNode,
   PageNodeSchema,
@@ -44,45 +45,33 @@ export const DaemonMethod = {
 } as const;
 export type DaemonMethodName = (typeof DaemonMethod)[keyof typeof DaemonMethod];
 
-const strict = { additionalProperties: false } as const;
-
-export const EmptyParamsSchema = Type.Object<Record<string, TNever>>(
-  {},
-  { $id: "EmptyParams", ...strict },
-);
+export const EmptyParamsSchema = strictObject<Record<string, TNever>>("EmptyParams", {});
 export type EmptyParams = Static<typeof EmptyParamsSchema>;
 
-export const CliHelloParamsSchema = Type.Object(
-  { protocol: Type.Integer() },
-  { $id: "CliHelloParams", ...strict },
-);
+export const CliHelloParamsSchema = strictObject("CliHelloParams", { protocol: Type.Integer() });
 export type CliHelloParams = Static<typeof CliHelloParamsSchema>;
 
-export const CliHelloResultSchema = Type.Object(
-  { protocol: Type.Integer(), daemonVersion: Type.String() },
-  { $id: "CliHelloResult", ...strict },
-);
+export const CliHelloResultSchema = strictObject("CliHelloResult", {
+  protocol: Type.Integer(),
+  daemonVersion: Type.String(),
+});
 export type CliHelloResult = Static<typeof CliHelloResultSchema>;
 
-export const DaemonStatusResultSchema = Type.Object(
-  {
-    running: Type.Literal(true),
-    version: Type.String(),
-    protocol: Type.Integer(),
-    pid: Type.Integer(),
-    uptimeMs: Type.Integer(),
-    devices: Type.Integer(),
-    apps: Type.Integer(),
-    locks: Type.Integer(),
-  },
-  { $id: "DaemonStatusResult", ...strict },
-);
+export const DaemonStatusResultSchema = strictObject("DaemonStatusResult", {
+  running: Type.Literal(true),
+  version: Type.String(),
+  protocol: Type.Integer(),
+  pid: Type.Integer(),
+  uptimeMs: Type.Integer(),
+  devices: Type.Integer(),
+  apps: Type.Integer(),
+  locks: Type.Integer(),
+});
 export type DaemonStatusResult = Static<typeof DaemonStatusResultSchema>;
 
-export const DaemonStopResultSchema = Type.Object(
-  { stopping: Type.Boolean() },
-  { $id: "DaemonStopResult", ...strict },
-);
+export const DaemonStopResultSchema = strictObject("DaemonStopResult", {
+  stopping: Type.Boolean(),
+});
 export type DaemonStopResult = Static<typeof DaemonStopResultSchema>;
 
 export const DeviceStateSchema = Type.Union(
@@ -91,57 +80,46 @@ export const DeviceStateSchema = Type.Union(
 );
 export type DeviceState = Static<typeof DeviceStateSchema>;
 
-export const LockViewSchema = Type.Object(
-  {
-    lockId: Type.String(),
-    deviceId: Type.String(),
-    note: Type.String(),
-    since: Type.String(),
-    expiresIn: Type.String(),
-  },
-  { $id: "LockView", ...strict },
-);
+export const LockViewSchema = strictObject("LockView", {
+  lockId: Type.String(),
+  deviceId: Type.String(),
+  note: Type.String(),
+  since: Type.String(),
+  expiresIn: Type.String(),
+});
 export type LockView = Static<typeof LockViewSchema>;
 
-export const DeviceViewSchema = Type.Object(
-  {
-    id: Type.String(),
-    platform: PlatformSchema,
-    model: Type.String(),
-    osVersion: Type.String(),
-    state: DeviceStateSchema,
-    lock: Type.Union([LockViewSchema, Type.Null()]),
-  },
-  { $id: "DeviceView", ...strict },
-);
+export const DeviceViewSchema = strictObject("DeviceView", {
+  id: Type.String(),
+  platform: PlatformSchema,
+  model: Type.String(),
+  osVersion: Type.String(),
+  state: DeviceStateSchema,
+  lock: Type.Union([LockViewSchema, Type.Null()]),
+});
 export type DeviceView = Static<typeof DeviceViewSchema>;
 
-export const DevicesListResultSchema = Type.Object(
-  { devices: Type.Array(DeviceViewSchema) },
-  { $id: "DevicesListResult", ...strict },
-);
+export const DevicesListResultSchema = strictObject("DevicesListResult", {
+  devices: Type.Array(DeviceViewSchema),
+});
 export type DevicesListResult = Static<typeof DevicesListResultSchema>;
 
-export const AppsListParamsSchema = Type.Object(
-  { device: Type.Optional(Type.String()) },
-  { $id: "AppsListParams", ...strict },
-);
+export const AppsListParamsSchema = strictObject("AppsListParams", {
+  device: Type.Optional(Type.String()),
+});
 export type AppsListParams = Static<typeof AppsListParamsSchema>;
 
-export const AppViewSchema = Type.Object(
-  {
-    target: Type.String(),
-    deviceId: Type.String(),
-    appId: Type.String(),
-    name: Type.String(),
-    version: Type.String(),
-    pid: Type.Integer(),
-    platform: PlatformSchema,
-    modules: Type.Array(Type.String()),
-    foreground: Type.Boolean(),
-  },
-  { $id: "AppView", ...strict },
-);
+export const AppViewSchema = strictObject("AppView", {
+  target: Type.String(),
+  deviceId: Type.String(),
+  appId: Type.String(),
+  name: Type.String(),
+  version: Type.String(),
+  pid: Type.Integer(),
+  platform: PlatformSchema,
+  modules: Type.Array(Type.String()),
+  foreground: Type.Boolean(),
+});
 export type AppView = Static<typeof AppViewSchema>;
 
 const AppProtocolMismatchSchema = Type.Object(
@@ -157,45 +135,36 @@ const AppProtocolMismatchSchema = Type.Object(
 );
 export type AppProtocolMismatch = Static<typeof AppProtocolMismatchSchema>;
 
-export const AppsListResultSchema = Type.Object(
-  {
-    apps: Type.Array(AppViewSchema),
-    protocolMismatches: Type.Optional(Type.Array(AppProtocolMismatchSchema)),
-  },
-  { $id: "AppsListResult", ...strict },
-);
+export const AppsListResultSchema = strictObject("AppsListResult", {
+  apps: Type.Array(AppViewSchema),
+  protocolMismatches: Type.Optional(Type.Array(AppProtocolMismatchSchema)),
+});
 export type AppsListResult = Static<typeof AppsListResultSchema>;
 
-export const LockAcquireParamsSchema = Type.Object(
-  {
-    device: Type.Optional(Type.String()),
-    ttl: Type.Optional(Type.String()),
-    note: Type.Optional(Type.String()),
-  },
-  { $id: "LockAcquireParams", ...strict },
-);
+export const LockAcquireParamsSchema = strictObject("LockAcquireParams", {
+  device: Type.Optional(Type.String()),
+  ttl: Type.Optional(Type.String()),
+  note: Type.Optional(Type.String()),
+});
 export type LockAcquireParams = Static<typeof LockAcquireParamsSchema>;
 
-export const LockReleaseParamsSchema = Type.Object(
-  {
-    lock: Type.Optional(Type.String()),
-    device: Type.Optional(Type.String()),
-    force: Type.Optional(Type.Boolean()),
-  },
-  { $id: "LockReleaseParams", ...strict },
-);
+export const LockReleaseParamsSchema = strictObject("LockReleaseParams", {
+  lock: Type.Optional(Type.String()),
+  device: Type.Optional(Type.String()),
+  force: Type.Optional(Type.Boolean()),
+});
 export type LockReleaseParams = Static<typeof LockReleaseParamsSchema>;
 
-export const LockReleaseResultSchema = Type.Object(
-  { released: Type.Boolean(), deviceId: Type.String(), lockId: Type.String() },
-  { $id: "LockReleaseResult", ...strict },
-);
+export const LockReleaseResultSchema = strictObject("LockReleaseResult", {
+  released: Type.Boolean(),
+  deviceId: Type.String(),
+  lockId: Type.String(),
+});
 export type LockReleaseResult = Static<typeof LockReleaseResultSchema>;
 
-export const LockListResultSchema = Type.Object(
-  { locks: Type.Array(LockViewSchema) },
-  { $id: "LockListResult", ...strict },
-);
+export const LockListResultSchema = strictObject("LockListResult", {
+  locks: Type.Array(LockViewSchema),
+});
 export type LockListResult = Static<typeof LockListResultSchema>;
 
 export const TreeFormatSchema = Type.Union(
@@ -207,183 +176,147 @@ export const TreeFormatSchema = Type.Union(
 export type TreeFormat = Static<typeof TreeFormatSchema>;
 export const DEFAULT_TREE_FORMAT = "text" satisfies TreeFormat;
 
-export const TreeGetParamsSchema = Type.Object(
-  {
-    lock: Type.Optional(Type.String()),
-    device: Type.Optional(Type.String()),
-    app: Type.Optional(Type.String()),
-    rootId: Type.Optional(Type.Integer({ minimum: 1 })),
-    full: Type.Optional(Type.Boolean()),
-    depth: Type.Optional(Type.Integer({ minimum: 1 })),
-    format: Type.Optional(TreeFormatSchema),
-  },
-  { $id: "TreeGetParams", ...strict },
-);
+export const TreeGetParamsSchema = strictObject("TreeGetParams", {
+  lock: Type.Optional(Type.String()),
+  device: Type.Optional(Type.String()),
+  app: Type.Optional(Type.String()),
+  rootId: Type.Optional(Type.Integer({ minimum: 1 })),
+  full: Type.Optional(Type.Boolean()),
+  depth: Type.Optional(Type.Integer({ minimum: 1 })),
+  format: Type.Optional(TreeFormatSchema),
+});
 export type TreeGetParams = Static<typeof TreeGetParamsSchema>;
 
-export const TreeGetYamlResultSchema = Type.Object(
-  {
-    snapshotId: Type.String(),
-    snapshotPath: Type.String(),
-    yaml: Type.String(),
-    truncated: Type.Optional(Type.Boolean()),
-  },
-  { $id: "TreeGetYamlResult", ...strict },
-);
+export const TreeGetYamlResultSchema = strictObject("TreeGetYamlResult", {
+  snapshotId: Type.String(),
+  snapshotPath: Type.String(),
+  yaml: Type.String(),
+  truncated: Type.Optional(Type.Boolean()),
+});
 export type TreeGetYamlResult = Static<typeof TreeGetYamlResultSchema>;
 
-export const TreeGetTextResultSchema = Type.Object(
-  {
-    snapshotId: Type.String(),
-    snapshotPath: Type.String(),
-    text: Type.String(),
-    truncated: Type.Optional(Type.Boolean()),
-  },
-  { $id: "TreeGetTextResult", ...strict },
-);
+export const TreeGetTextResultSchema = strictObject("TreeGetTextResult", {
+  snapshotId: Type.String(),
+  snapshotPath: Type.String(),
+  text: Type.String(),
+  truncated: Type.Optional(Type.Boolean()),
+});
 export type TreeGetTextResult = Static<typeof TreeGetTextResultSchema>;
 
 /** Non-zero fold/omit counts of one displayed node, mirroring the `+N ...` markers of the YAML view. */
-export const TreeCountersSchema = Type.Object(
-  {
-    folded: Type.Optional(Type.Integer()),
-    hidden: Type.Optional(Type.Integer()),
-    below: Type.Optional(Type.Integer()),
-    above: Type.Optional(Type.Integer()),
-    left: Type.Optional(Type.Integer()),
-    right: Type.Optional(Type.Integer()),
-    offscreen: Type.Optional(Type.Integer()),
-    deeper: Type.Optional(Type.Integer()),
-    nodes: Type.Optional(Type.Integer()),
-  },
-  { $id: "TreeCounters", ...strict },
-);
+export const TreeCountersSchema = strictObject("TreeCounters", {
+  folded: Type.Optional(Type.Integer()),
+  hidden: Type.Optional(Type.Integer()),
+  below: Type.Optional(Type.Integer()),
+  above: Type.Optional(Type.Integer()),
+  left: Type.Optional(Type.Integer()),
+  right: Type.Optional(Type.Integer()),
+  offscreen: Type.Optional(Type.Integer()),
+  deeper: Type.Optional(Type.Integer()),
+  nodes: Type.Optional(Type.Integer()),
+});
 export type TreeCounters = Static<typeof TreeCountersSchema>;
 
-export const TreeGetJsonResultSchema = Type.Object(
-  {
-    snapshotId: Type.String(),
-    snapshotPath: Type.String(),
-    screen: ScreenInfoSchema,
-    pages: Type.Optional(Type.Array(PageNodeSchema as TUnsafe<PageNode>)),
-    tree: Type.Array(RawNodeSchema as TUnsafe<RawNode>),
-    /** Keyed by ref (`"@12"`); only nodes with at least one non-zero counter appear. */
-    counters: Type.Optional(Type.Record(Type.String(), TreeCountersSchema)),
-    truncated: Type.Optional(Type.Boolean()),
-  },
-  { $id: "TreeGetJsonResult", ...strict },
-);
+export const TreeGetJsonResultSchema = strictObject("TreeGetJsonResult", {
+  snapshotId: Type.String(),
+  snapshotPath: Type.String(),
+  screen: ScreenInfoSchema,
+  pages: Type.Optional(Type.Array(PageNodeSchema as TUnsafe<PageNode>)),
+  tree: Type.Array(RawNodeSchema as TUnsafe<RawNode>),
+  /** Keyed by ref (`"@12"`); only nodes with at least one non-zero counter appear. */
+  counters: Type.Optional(Type.Record(Type.String(), TreeCountersSchema)),
+  truncated: Type.Optional(Type.Boolean()),
+});
 export type TreeGetJsonResult = Static<typeof TreeGetJsonResultSchema>;
 
 const evalTarget = Type.Union([Type.String({ pattern: "^@[1-9][0-9]*$" }), ObjectHandleSchema]);
-export const EvalParamsSchema = Type.Object(
-  {
-    lock: Type.Optional(Type.String()),
-    device: Type.Optional(Type.String()),
-    app: Type.Optional(Type.String()),
-    target: Type.Optional(evalTarget),
-    runtime: Type.Optional(EvalRuntimeSchema),
-    library: Type.Optional(Type.String({ minLength: 1 })),
-    thread: Type.Optional(EvalThreadSchema),
-    file: Type.Optional(Type.String({ minLength: 1 })),
-    code: Type.String({ minLength: 1 }),
-    deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
-  },
-  { $id: "EvalParams", ...strict },
-);
+export const EvalParamsSchema = strictObject("EvalParams", {
+  lock: Type.Optional(Type.String()),
+  device: Type.Optional(Type.String()),
+  app: Type.Optional(Type.String()),
+  target: Type.Optional(evalTarget),
+  runtime: Type.Optional(EvalRuntimeSchema),
+  library: Type.Optional(Type.String({ minLength: 1 })),
+  thread: Type.Optional(EvalThreadSchema),
+  file: Type.Optional(Type.String({ minLength: 1 })),
+  code: Type.String({ minLength: 1 }),
+  deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+});
 export type EvalParams = Static<typeof EvalParamsSchema>;
-export const EvalResultSchema = Type.Object(
-  {
-    target: Type.Optional(evalTarget),
-    thread: EvalThreadSchema,
-    value: EvalValueSchema.properties.value,
-  },
-  { $id: "EvalResult", ...strict },
-);
+export const EvalResultSchema = strictObject("EvalResult", {
+  target: Type.Optional(evalTarget),
+  thread: EvalThreadSchema,
+  value: EvalValueSchema.properties.value,
+});
 export type EvalResult = Static<typeof EvalResultSchema>;
 
-export const LocateParamsSchema = Type.Object(
-  {
-    lock: Type.Optional(Type.String()),
-    device: Type.Optional(Type.String()),
-    app: Type.Optional(Type.String()),
-    ref: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
-  },
-  { $id: "LocateParams", ...strict },
-);
+export const LocateParamsSchema = strictObject("LocateParams", {
+  lock: Type.Optional(Type.String()),
+  device: Type.Optional(Type.String()),
+  app: Type.Optional(Type.String()),
+  ref: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+});
 export type LocateParams = Static<typeof LocateParamsSchema>;
-export const LocateResultSchema = Type.Object(
-  {
-    ref: Type.String({ pattern: "^@[1-9][0-9]*$" }),
-    location: Type.Union([
-      ...sharedLocationSchemas,
-      Type.Object(
-        {
-          kind: Type.Literal("uiKit"),
-          resolution: Type.Literal("live"),
-          calls: Type.Array(
-            Type.Object(
-              {
-                sourcePath: Type.String({ minLength: 1 }),
-                line: Type.Integer({ minimum: 1 }),
-                symbol: Type.String({ minLength: 1 }),
-              },
-              strict,
-            ),
-            { minItems: 1 },
+export const LocateResultSchema = strictObject("LocateResult", {
+  ref: Type.String({ pattern: "^@[1-9][0-9]*$" }),
+  location: Type.Union([
+    ...sharedLocationSchemas,
+    Type.Object(
+      {
+        kind: Type.Literal("uiKit"),
+        resolution: Type.Literal("live"),
+        calls: Type.Array(
+          Type.Object(
+            {
+              sourcePath: Type.String({ minLength: 1 }),
+              line: Type.Integer({ minimum: 1 }),
+              symbol: Type.String({ minLength: 1 }),
+            },
+            strict,
           ),
-        },
-        strict,
-      ),
-    ]),
-  },
-  { $id: "LocateResult", ...strict },
-);
+          { minItems: 1 },
+        ),
+      },
+      strict,
+    ),
+  ]),
+});
 export type LocateResult = Static<typeof LocateResultSchema>;
 
-export const FindParamsSchema = Type.Object(
-  {
-    lock: Type.Optional(Type.String()),
-    device: Type.Optional(Type.String()),
-    app: Type.Optional(Type.String()),
-    /** Matches text, hint, label and value; case-insensitive substring unless `exact`. */
-    text: Type.Optional(Type.String({ minLength: 1 })),
-    /** Simple or fully qualified class name, exact. */
-    className: Type.Optional(Type.String({ minLength: 1 })),
-    testId: Type.Optional(Type.String({ minLength: 1 })),
-    exact: Type.Optional(Type.Boolean()),
-  },
-  { $id: "FindParams", ...strict },
-);
+export const FindParamsSchema = strictObject("FindParams", {
+  lock: Type.Optional(Type.String()),
+  device: Type.Optional(Type.String()),
+  app: Type.Optional(Type.String()),
+  /** Matches text, hint, label and value; case-insensitive substring unless `exact`. */
+  text: Type.Optional(Type.String({ minLength: 1 })),
+  /** Simple or fully qualified class name, exact. */
+  className: Type.Optional(Type.String({ minLength: 1 })),
+  testId: Type.Optional(Type.String({ minLength: 1 })),
+  exact: Type.Optional(Type.Boolean()),
+});
 export type FindParams = Static<typeof FindParamsSchema>;
 
-export const FindMatchSchema = Type.Object(
-  {
-    ref: Type.String(),
-    className: Type.String(),
-    text: Type.Optional(Type.String()),
-    hint: Type.Optional(Type.String()),
-    label: Type.Optional(Type.String()),
-    value: Type.Optional(Type.String()),
-    testId: Type.Optional(Type.String()),
-    disabled: Type.Optional(Type.Literal(true)),
-    actions: Type.Array(Type.String()),
-    /** Same wording as the tree view, e.g. `offscreen(below)` or `blocked? by @47 (DecorView)`. */
-    visibility: Type.Optional(Type.String()),
-    parent: Type.Optional(Type.String()),
-  },
-  { $id: "FindMatch", ...strict },
-);
+export const FindMatchSchema = strictObject("FindMatch", {
+  ref: Type.String(),
+  className: Type.String(),
+  text: Type.Optional(Type.String()),
+  hint: Type.Optional(Type.String()),
+  label: Type.Optional(Type.String()),
+  value: Type.Optional(Type.String()),
+  testId: Type.Optional(Type.String()),
+  disabled: Type.Optional(Type.Literal(true)),
+  actions: Type.Array(Type.String()),
+  /** Same wording as the tree view, e.g. `offscreen(below)` or `blocked? by @47 (DecorView)`. */
+  visibility: Type.Optional(Type.String()),
+  parent: Type.Optional(Type.String()),
+});
 export type FindMatch = Static<typeof FindMatchSchema>;
 
-export const FindResultSchema = Type.Object(
-  {
-    snapshotId: Type.Optional(Type.String()),
-    snapshotPath: Type.String(),
-    matches: Type.Array(FindMatchSchema),
-  },
-  { $id: "FindResult", ...strict },
-);
+export const FindResultSchema = strictObject("FindResult", {
+  snapshotId: Type.Optional(Type.String()),
+  snapshotPath: Type.String(),
+  matches: Type.Array(FindMatchSchema),
+});
 export type FindResult = Static<typeof FindResultSchema>;
 
 const pixel = Type.Number({ minimum: 0 });
