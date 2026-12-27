@@ -261,6 +261,7 @@ function coverage(gate: Gate) {
         return {
           app: b.app,
           platform: b.platform,
+          ...(b.platform === "ios" && { iosVersion: job.runtime === "26-0" ? "26.0.1" : "18.5" }),
           ...(job.runtime !== "offline" && { device: "target" }),
           expected: rows,
           passed: rows,
@@ -301,6 +302,9 @@ test("CI result requires each expected job, system, artifact, device, file and t
     { runs: [] },
     { runs: first.runs.map((run) => ({ ...run, app: "flutter" })) },
     { runs: first.runs.map((run) => ({ ...run, platform: "android" })) },
+    { runs: first.runs.map((run) => ({ ...run, iosVersion: "26.0.1" })) },
+    { runs: first.runs.map((run) => ({ ...run, iosVersion: "" })) },
+    { runs: first.runs.map((run, i) => (i ? { ...run, iosVersion: "18.5.1" } : run)) },
     { runs: first.runs.map((run) => ({ ...run, passed: [] })) },
     { runs: first.runs.map((run) => ({ ...run, expected: [], passed: [] })) },
   ])
