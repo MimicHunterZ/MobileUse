@@ -1,5 +1,6 @@
 """Check AndroidJUnitRunner results before accepting a hosted emulator run."""
 import json
+import os
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -24,6 +25,22 @@ expected = sorted(item["id"] for item in scenes if item["report"])
 actual = sorted(name.rsplit("[", 1)[-1].removesuffix("]") for cls, name in demo if cls == "CatalogSnapshotTest")
 if actual != expected:
     raise ValueError(f"Expected {expected}, got {actual}")
-if not any(cls == "ComposeHandleTest" for cls, _ in demo) or not any(cls == "A11yActionsTest" for cls, _ in sdk):
-    raise ValueError("Missing Compose handle or accessibility tests")
-print(f"Verified {len(demo) + len(sdk)} instrumentation tests including {len(actual)} catalog scenes")
+
+# These cases protect behaviors that the shorter CLI smoke cannot observe.
+# Losing one method must fail even if the rest of its class still runs.
+required = {
+    ("ComposeHandleTest", "measuredNodeAppearsOnlyAfterPlacement"),
+    ("ComposeHandleTest", "removedNodeIsStaleWhileHostRemainsAttached"),
+    ("ComposeHandleTest", "capturesGesturesWithoutMovingNestedSemanticsToTheRoot"),
+    ("ComposeHandleTest", "removingSemanticsAndDragInvalidatesHandlesOnPlacedLayouts"),
+}
+accessibility = {("A11yActionsTest", "readsRangeAndCustomActionsWithoutInferringScrollOrSwipe")}
+missing = required.difference(demo) | accessibility.difference(sdk)
+if missing:
+    raise ValueError(f"Missing required instrumentation tests: {sorted(missing)}")
+
+message = f"Verified {len(demo) + len(sdk)} instrumentation tests including {len(actual)} catalog scenes"
+print(message)
+if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+    with Path(summary).open("a", encoding="utf-8") as output:
+        output.write(f"#### Android instrumentation\n\n{message}.\n\n")
