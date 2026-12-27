@@ -40,7 +40,9 @@ it("identifies a terminated no-SDK host and preserves its category and sender", 
   expect(new Set(rows.map((event) => event.process))).toEqual(new Set(["Host", "SpringBoard"]));
   expect(history(cli, "--since", "30s", "--process", "Board", "--process", 'Host"\\')).toEqual([]);
   const row = checkHistory(cli, app, pid);
-  expect(history(cli, "--app", app, "--text", `Console-${pid} error`)).toContainEqual(row);
+  expect(
+    history(cli, "--app", app, "--text", `Console-${pid} error`, "--timeout", "90s"),
+  ).toContainEqual(row);
   expect(row).toMatchObject({
     source: "oslog",
     nativeLevel: "Error",
@@ -50,7 +52,9 @@ it("identifies a terminated no-SDK host and preserves its category and sender", 
     library: "Host",
   });
   expect(platform(pid)).toContain(JSON.stringify(row?.message));
-  expect(history(cli, "--app", "org.example.console", "--text", `Console-${pid}`)).toEqual([]);
+  expect(
+    history(cli, "--app", "org.example.console", "--since", "2m", "--text", `Console-${pid}`),
+  ).toEqual([]);
 });
 
 it("separates historical identities when two bundles share the same executable", async () => {
@@ -89,16 +93,36 @@ it("separates historical identities when two bundles share the same executable",
   sim("uninstall", device, first);
   installed.delete(first);
   expect(history(cli, "--app", second, ...filters(old))).toEqual([]);
-  expect(history(cli, "--pid", String(old), ...filters(old))).toMatchObject([
+  const removed = history(cli, "--app", first, ...filters(old));
+  expect(removed).toMatchObject([{ app: first, pid: old }]);
+  expect(history(cli, "--app", first, "--pid", String(old), ...filters(old))).toEqual(removed);
+  expect(history(cli, "--pid", String(old), ...filters(old))).toEqual(removed);
+
+  const b = await start(second);
+  const both = history(
+    cli,
+    "--app",
+    first,
+    "--app",
+    second,
+    ...filters(old),
+    "--text",
+    `Console-${b} error`,
+  );
+  expect(both).toMatchObject([
     { app: first, pid: old },
+    { app: second, pid: b },
   ]);
 
   install(first, "Renamed.app");
   const a = await start(first);
-  const b = await start(second);
   expect(history(cli, "--app", first, ...filters(a))).toMatchObject([{ app: first, pid: a }]);
   expect(history(cli, "--app", first, ...filters(b))).toEqual([]);
   expect(history(cli, "--app", second, ...filters(b))).toMatchObject([{ app: second, pid: b }]);
+  sim("uninstall", device, second);
+  installed.delete(second);
+  expect(history(cli, "--app", first, ...filters(old))).toEqual(removed);
+  expect(history(cli, "--app", first, ...filters(a))).toMatchObject([{ app: first, pid: a }]);
 });
 
 it("delivers the HOME background callback after readiness without replaying startup", async () => {

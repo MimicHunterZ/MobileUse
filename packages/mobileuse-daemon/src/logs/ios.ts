@@ -1,4 +1,4 @@
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import type { LogLevel, LogRecord } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { IosDevice } from "../discovery/device.ts";
@@ -16,12 +16,9 @@ const levels = new Map<string, LogLevel>([
 ]);
 
 const applicationDirectory = "/Containers/Bundle/Application/";
+const applicationPredicate = `processImagePath CONTAINS "${applicationDirectory}"`;
 const runningBoard =
   "/System/Library/PrivateFrameworks/RunningBoardServices.framework/RunningBoardServices";
-
-function executableSuffix(path: string) {
-  return `/${basename(dirname(path))}/${basename(path)}`;
-}
 
 async function installedApps(device: string, signal: AbortSignal) {
   const plist = await output("xcrun", ["simctl", "listapps", device], signal);
@@ -32,41 +29,6 @@ async function installedApps(device: string, signal: AbortSignal) {
     if (Path && CFBundleExecutable) paths.set(join(Path, CFBundleExecutable), app);
   }
   return paths;
-}
-
-// log show can report the path of a different bundle built from the same Mach-O.
-export async function applicationSuffixes(
-  paths: Map<string, string>,
-  apps: string[],
-  signal: AbortSignal,
-) {
-  const selected = new Set(
-    [...paths].filter(([, app]) => apps.includes(app)).map(([path]) => path),
-  );
-  const installed = [...paths.keys()].filter((path) => path.includes(applicationDirectory));
-  if ([...selected].some((path) => path.includes(applicationDirectory))) {
-    const ids = await output("xcrun", ["dwarfdump", "--uuid", ...installed], signal).catch(
-      (error) => {
-        signal.throwIfAborted();
-        if (error.code === 1 && installed.some((path) => error.stderr.includes(path)))
-          return error.stdout as string;
-        throw error;
-      },
-    );
-    const images = new Map<string, string[]>();
-    for (const line of ids.split("\n")) {
-      const [, uuid, path] = /^UUID: ([\dA-Fa-f-]+) \([^)]+\) (.+)$/.exec(line) ?? [];
-      if (!uuid || !path || !paths.has(path)) continue;
-      const group = images.get(uuid) ?? [];
-      group.push(path);
-      images.set(uuid, group);
-    }
-    for (const group of images.values()) {
-      if (!group.some((path) => selected.has(path))) continue;
-      for (const path of group) selected.add(path);
-    }
-  }
-  return [...new Set([...selected].map(executableSuffix))];
 }
 
 function decode(line: string) {
@@ -187,9 +149,8 @@ async function follow(
     await assertStopped(device, launch, signal);
   }
   const subscribed = Promise.withResolvers<void>();
-  const installed = `processImagePath CONTAINS "${applicationDirectory}"`;
   const checked = new Set<string>();
-  const sources = [installed, `NOT (${installed})`];
+  const sources = [applicationPredicate, `NOT (${applicationPredicate})`];
   let opened = 0;
   let observed = false;
   let ready = false;
@@ -223,7 +184,7 @@ async function follow(
         }
         continue;
       }
-      if (predicate === installed) {
+      if (predicate === applicationPredicate) {
         const count = checked.size;
         for (const { record, image, uuid } of batch) {
           if (image && !paths.has(image)) checked.add(`${record.pid}\0${image}\0${uuid}`);
@@ -245,6 +206,16 @@ async function follow(
     await Promise.allSettled(streams);
     throw error;
   }
+}
+
+export function appHistoryPredicate(paths: Map<string, string>, apps: string[]) {
+  // A historical process may belong to a removed or renamed application.
+  const candidates = [applicationPredicate];
+  for (const [path, app] of paths) {
+    if (!path.includes(applicationDirectory) && apps.includes(app))
+      candidates.push(`processImagePath == ${JSON.stringify(path)}`);
+  }
+  return `(${candidates.join(" OR ")})`;
 }
 
 function byPid(pids: number[]) {
@@ -277,16 +248,12 @@ export async function iosLogs(device: IosDevice, query: LogQuery) {
   const clauses = [];
   // On iOS 16, resolving the process name before a PID match scans the whole archive.
   if (params.pid) clauses.push(byPid(params.pid));
-  else if (params.process || params.app) {
-    const suffixes = params.app
-      ? await applicationSuffixes(paths, params.app, signal)
-      : params.process;
-    if (!suffixes?.length) return;
-    const predicates = suffixes.map(
-      (suffix) => `processImagePath ENDSWITH ${JSON.stringify(suffix)}`,
+  else if (params.process) {
+    const processes = params.process.map(
+      (name) => `processImagePath ENDSWITH ${JSON.stringify(name)}`,
     );
-    clauses.push(`(${predicates.join(" OR ")})`);
-  }
+    clauses.push(`(${processes.join(" OR ")})`);
+  } else if (params.app) clauses.push(appHistoryPredicate(paths, params.app));
   const start = since !== undefined && since > 0 ? `@${Math.floor(since / 1000)}` : undefined;
   const history = historyOwners();
   const checked = new Set<number>();

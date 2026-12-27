@@ -8,9 +8,9 @@ mobileuse logs --since 1m --level error | rg 'Exception|timeout'
 mobileuse logs --since 5m --timeout 60s > logs.jsonl
 ```
 
-系统可能已淘汰历史。Android 用 Logcat 中的 UID 和安装信息识别应用，已退出进程可能只有包名。iOS 模拟器按系统记录的进程身份识别第三方应用。仅指定 `--app` 时，根据当前安装信息查找候选日志。应用已卸载或更换可执行文件后，优先用原进程的 `--pid` 查询。系统没有保留身份时，去掉 `--app` 仍可按 PID 或正文查询。系统未保存的 Debug 消息和普通打印无法事后补回。
+系统可能已淘汰历史。Android 用 Logcat 中的 UID 和安装信息识别应用，已退出进程可能只有包名。iOS 模拟器按系统记录的进程身份识别第三方应用。只要身份记录仍在，应用卸载或改名重装后仍可用原 Bundle ID 查询历史。缺少身份时去掉 `--app`，按 PID 或正文查询。系统未保存的 Debug 消息和普通打印无法事后补回。
 
-查询同名进程时可用 `--pid` 核对。无结果时去掉依赖身份的条件或扩大时间范围。设备全部历史较长时可调大 `--timeout`。
+iOS 上仅指定 `--app` 时需要扫描系统保留的应用日志。较大的归档可能超过默认的 10s 期限。优先用 `--since` 限定时间范围，已知进程号时加上 `--pid`。需要完整历史时可显式延长期限，例如 `mobileuse logs --app com.example.shop --timeout 90s`。
 
 ## 实时监听
 
