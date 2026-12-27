@@ -32,13 +32,14 @@ function swiftUI(name: string, line: number, column: number, call: string) {
   };
 }
 
+// The first launch on a fresh simulator is separate from the SwiftPM build.
 test("locates a view declared directly in a WindowGroup", async () => {
   await run("LocateScene", [], (s) => {
     const { nodes } = s.capture(false);
     const text = one(nodes.filter((n) => n.text === "Window content"));
     assert.deepEqual(locate(s, text), swiftUI("Locate", 68, 13, "Text"));
   });
-});
+}, 300_000);
 
 test("keeps same-title buttons distinct across fresh queries", async () => {
   await run("Locate", ["-page", "buttons"], (s) => {

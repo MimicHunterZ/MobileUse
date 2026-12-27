@@ -6,7 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { MobileUse } from "../shared/cli.ts";
 
 import { oncePerRun, runDirectory, selectedDevice } from "../shared/run.ts";
-import { startPhase } from "../shared/timing.ts";
+import { measure, startPhase } from "../shared/timing.ts";
 export const device = selectedDevice();
 const demoRoot = join(import.meta.dirname, "../../demos/ios");
 const BUILD = join(import.meta.dirname, ".build");
@@ -152,11 +152,13 @@ export function install(device: string, host: string) {
 }
 export function launch(device: string, bundle: string, args: string[], mask?: number) {
   const env = { ...process.env, SIMCTL_CHILD_SWIFTUI_VIEW_DEBUG: mask?.toString() };
-  const result = execFileSync(
-    "xcrun",
-    ["simctl", "launch", "--terminate-running-process", device, bundle, ...args],
-    { env, encoding: "utf8" },
-  ).trim();
+  const result = measure(runDirectory(), `launch ${bundle}`, () =>
+    execFileSync(
+      "xcrun",
+      ["simctl", "launch", "--terminate-running-process", device, bundle, ...args],
+      { env, encoding: "utf8" },
+    ).trim(),
+  );
   const [id, pid] = result.split(": ");
   assert.equal(id, bundle);
   assert(Number(pid) > 0);

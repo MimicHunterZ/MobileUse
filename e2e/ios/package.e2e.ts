@@ -30,6 +30,11 @@ test("installed CLI starts its bundled daemon and dispatches one tap through Ind
       for (const name of ["node", "xcrun"])
         symlinkSync(output("which", name), join(cli.home, name));
       cli.env.PATH = cli.home;
+      // Check the installed daemon before CoreSimulator starts the first app.
+      // A cold app launch can take minutes. Do not retry a failed connection or tap.
+      const { locks } = measure(dir, "installed daemon start", () => cli("locks"));
+      assert.deepEqual(locks, []);
+      const daemon = cli("daemon", "status").pid;
       const pid = launch(device, bundle, ["-referenceTaps", "YES", "-recordCallbacks", "YES"]);
       try {
         const file = dataFile(device, bundle, `callbacks-${pid}`);
@@ -44,6 +49,7 @@ test("installed CLI starts its bundled daemon and dispatches one tap through Ind
           assert.equal(result.delivery, "sent");
           assert.equal(result.via, "indigo");
           assert.equal(result.target, key);
+          assert.equal(cli("daemon", "status").pid, daemon);
           assert(helperPid(cli, device) > 0);
           await expect
             .poll(() => (existsSync(file) ? readFileSync(file, "utf8") : ""), { timeout: 3000 })
@@ -64,4 +70,4 @@ test("installed CLI starts its bundled daemon and dispatches one tap through Ind
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 300_000);
