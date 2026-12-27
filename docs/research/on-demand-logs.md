@@ -9,18 +9,28 @@
 | 环境 | 证据 |
 |---|---|
 | Android API 24、37 | 用 `logcat -d -v raw` 核对主进程、`:worker` 和启动崩溃。启动异常保留在 crash 缓冲区，正文含完整 AndroidRuntime 堆栈。能按进程筛选 system_server。API 24 的 date 不支持毫秒格式，改读 AlarmManager 的 nowRTC。 |
-| iOS 16.0、26.5 模拟器 | 用 `log show` 按 PID 和子系统核对。多个应用的可执行文件都叫 Host，按安装路径识别应用。将子系统名传给 `--app` 查无结果，进程筛选可读 SpringBoard。 |
+| iOS 16.0、26.5 模拟器 | 用 `log show` 按 PID 和子系统核对。多个应用的可执行文件都叫 Host，按 RunningBoard 身份区分应用。将子系统名传给 `--app` 查无结果，进程筛选可读 SpringBoard。 |
 | Flutter Android、iOS | 在 Debug 示例中通过原生求值写入唯一标识，分别由 Logcat、统一日志和 CLI 读回相同正文及 PID。 |
 
 Android 的 `com.android.settings` 与其他包共享 UID。用 `dumpsys activity processes com.android.settings` 核对 PID、UID 和唯一的 `packageList` 成员。对同一 PID 的历史分别按进程名和包名查询，API 37 按包名从 0 条恢复到 78 条，与按进程名查询一致。API 24 两次均为 21 条。
 
-iOS 16 上同一进程历史的两次独立 `log show` 查询都返回 66 行。进程名和 PID 同时交给系统时耗时 18.55s，仅传 PID 时为 0.61s。指定 PID 时，系统只按 PID 预筛。未指定 PID 时，优先用应用的 `/<应用目录>.app/<可执行文件>` 后缀，其次用进程名后缀。守护进程再精确核对进程名、应用归属和其他条件。
+iOS 16 上同一进程历史的两次独立 `log show` 查询都返回 66 行。进程名和 PID 同时交给系统时耗时 18.55s，仅传 PID 时为 0.61s。指定 PID 时，系统只按 PID 预筛。未指定 PID 时，优先用当前安装应用的 `/<应用目录>.app/<可执行文件>` 后缀及共用同一映像 UUID 的其他应用后缀，其次用进程名后缀。守护进程再精确核对进程名、应用归属和其他条件。
 
 iOS 26.5 模拟器冷启动后，`mobileuse logs --since 30s --process SpringBoard` 曾超过默认的 10s 期限。加入路径预筛后，再次冷启动并按默认期限复测，iOS 26.5 在 4.106s 内返回 12,633 条，iOS 16.0 在 1.723s 内返回 8,060 条。
 
 另在 iOS 26.5 用 `log show` 固定时间窗口，在 `processImagePath ENDSWITH "SpringBoard"` 预筛前后各查一次全量日志。按时间、`machTimestamp`、PID、TID、路径和正文核对，保留重复次数。两次全量查询共有的 11,433 条 SpringBoard 记录均命中。计入 JSON 解析，预筛耗时 1.498s，两次全量查询分别耗时 3.551s 和 3.861s。
 
-Flutter iOS 重装后，`log show` 仍可能指向旧目录。Runner 的 arm64 UUID 与 `processImageUUID` 一致，按唯一映像 UUID 和应用内可执行文件路径可识别同包重装。不同包共用同一 Mach-O UUID 时也观察到旧目录。路径与当前安装不符且 UUID 对应多个包时，记录省略 `app`。受控实验在 `listapps` 与 `dwarfdump` 之间移除原路径，未按应用筛选时仍读到无归属的正文。
+Flutter iOS 同包重装后，`log show` 仍可能指向旧目录。早期实现核对 Runner 的 arm64 UUID 和应用内可执行文件路径。两份应用共用同一二进制时，旧日志可能指向另一份应用的当前路径，卸载其中一份还会让剩下的应用看似唯一。现在 `dwarfdump --uuid` 只扩展候选后缀。未指定应用或已指定 PID 时无需枚举映像。
+
+在 iOS 16.0、26.5 上用独立构建的 `readLogs` 和双向 RPC 核验无 SDK 的 Console 样例。修改 Bundle ID 后重新签名，保留二进制 UUID。用 `launchctl list`、按 PID 的 `log show` 和启动标记独立核对。
+
+| 场景 | 结果 |
+|---|---|
+| 只启动 A，安装 B 后卸载 A | 按 B 查询为空。按原 PID 回查，16.0 的 76045 和 26.5 的 76817 均归属 A。 |
+| 新构建同时安装 A、B 和改名目录的 C | 三个进程的历史均显示 A 的同一条路径。按 B 查询只命中对应的 Auth 记录，按 A 查不到 B 的启动标记。按 C 查询能读到 16.0 的 PID 76413 和 26.5 的 PID 77452 的首条错误。 |
+| 先启动 A，查询窗口内再让 A 转入后台 | 两版系统均可按 A 和 Login 回查后台回调。窗口前的启动日志不回传。 |
+
+仅采用 `RunningBoardServices` 发出的 `com.apple.runningboard` 子系统、`connection` 类别的身份事件。两版系统使用相同的 `Identity resolved as %{public}@` 格式串，16.0 的正文为 `application<包名>`，26.5 为 `app<包名((null))>`。26.5 先扫全归档的身份记录需要 16.63s，超过默认期限。16.0 同时按 PID、子系统和类别回查窗口前记录也曾耗时 40.15s。改用 PID 预筛并在本地核对来源，同一时间上界、同两个 PID 耗时 2.71s。
 
 在 API 37 上用 Code Mode 查历史。首个 `onRecord` 等待脚本捕获 `TIMEOUT` 后再返回，原先同批还有 280 次回调在超时后开始。复测将超时设为 500ms，分别让首个回调异步等待或同步阻塞至超时。两种情况和主动解锁都仅触发一次回调。[脚本用例](../../e2e/shared/logs.ts)中，`onRecord` 和异步 `onReady` 的异常分别定位到第 3 行的 `TypeError` 和第 5 行的 `RangeError`。
 
