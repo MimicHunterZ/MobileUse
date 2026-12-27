@@ -26,10 +26,19 @@ export interface DevicePlan {
 }
 
 const compact = "compact input diff and JSON share the last observed baseline";
-const scriptEval: Record<Demo, string> = {
-  android: "mobileuse run reports a Kotlin write still in flight when its worker exits",
-  ios: "mobileuse run binds Swift files to CLI references and reuses a script's object handle",
-  flutter: "mobileuse run records Dart writes and caught compile errors before an uncaught failure",
+const scriptTests: Partial<Record<SuiteId, string[]>> = {
+  "android/eval": ["mobileuse run reports a Kotlin write still in flight when its worker exits"],
+  "ios/eval": [
+    "mobileuse run binds Swift files to CLI references and reuses a script's object handle",
+  ],
+  "flutter/eval": [
+    "mobileuse run records Dart writes and caught compile errors before an uncaught failure",
+  ],
+  "ios/lifecycle": ["script rejects BACK and submits edited text with DELETE and ENTER"],
+  "ios/logs": [
+    "identifies a terminated no-SDK host and preserves its category and sender",
+    "preserves the console of a competing launch during readiness",
+  ],
 };
 const baseline = ["package", "input", "reconnect", "locate", "identity"];
 const groups: Record<string, string> = {
@@ -75,7 +84,28 @@ export function devicePlan(paths: string[]): DevicePlan {
     ios.add("session");
   }
 
+  // A direct edit or another consumer that needs the whole suite wins.
+  const subsets = new Map<string, string[]>();
   for (const { id, paths: reasons } of affected) {
+    const scripts = scriptTests[id];
+    if (!full && scripts && reasons.every(isCodeMode)) subsets.set(id, scripts);
+    if (
+      id === "android/catalog" &&
+      instrumentation &&
+      reasons.every((path) => /^sdk\/android\/mobileuse-(compose|sdk)\/src\/main\//.test(path))
+    ) {
+      // CatalogSnapshotTest checks every initial marker. Keep CLI evidence for
+      // nested toolkits and both interactive modal scenes.
+      subsets.set(id, [
+        "interop/round-trip",
+        "interop/nested-hosts",
+        "windows/native-dialog",
+        "windows/compose-modal",
+      ]);
+    }
+    if (id === "ios/catalog" && reasons.every((path) => path === "e2e/ios/PathCheck.swift"))
+      subsets.set(id, ["shapes"]);
+
     const [app, name] = id.split("/") as [Demo, string];
     if (id === "android/locate-apk") apk = true;
     else if (id === "flutter/release")
@@ -104,40 +134,15 @@ export function devicePlan(paths: string[]): DevicePlan {
     }
   }
 
-  // An edit to Eval itself (including its tests) wins over the script smoke.
-  function scriptOnly(app: Demo) {
-    const reasons = affected.find((item) => item.id === `${app}/eval`)?.paths;
-    return !full && reasons?.every(isCodeMode);
-  }
-
   function batchesFor(app: Demo, platform: Platform, names: string[]) {
-    const reasons = affected.find((item) => item.id === `${app}/catalog`)?.paths;
-    let sample: string[] | undefined;
-    if (app !== "flutter" && names.includes("catalog") && reasons?.length) {
-      if (
-        platform === "android" &&
-        instrumentation &&
-        reasons.every((path) => /^sdk\/android\/mobileuse-(compose|sdk)\/src\/main\//.test(path))
-      ) {
-        // Initial markers are already checked by CatalogSnapshotTest. Keep real
-        // CLI evidence for nested toolkits and both interactive modal scenes.
-        sample = [
-          "interop/round-trip",
-          "interop/nested-hosts",
-          "windows/native-dialog",
-          "windows/compose-modal",
-        ];
-      }
-      if (platform === "ios" && reasons.every((path) => path === "e2e/ios/PathCheck.swift"))
-        sample = ["shapes"];
+    const complete: string[] = [];
+    const batches: Batch[] = [];
+    for (const name of names) {
+      const only = subsets.get(`${app}/${name}`);
+      if (only) batches.push(batch(app, platform, [name], only));
+      else complete.push(name);
     }
-    const script = names.includes("eval") && scriptOnly(app);
-    const complete = names.filter(
-      (name) => !(sample && name === "catalog") && !(script && name === "eval"),
-    );
-    const batches = complete.length ? [batch(app, platform, complete)] : [];
-    if (sample) batches.push(batch(app, platform, ["catalog"], sample));
-    if (script) batches.push(batch(app, platform, ["eval"], [scriptEval[app]]));
+    if (complete.length) batches.unshift(batch(app, platform, complete));
     return batches;
   }
 
@@ -161,7 +166,7 @@ export function devicePlan(paths: string[]): DevicePlan {
     }
     for (const suite of [...ios].sort()) {
       if (runtime !== "26-0" && !both.has(suite)) continue;
-      add(suite === "eval" && scriptOnly("ios") ? "native" : (groups[suite] ?? "native"), suite);
+      add(subsets.has(`ios/${suite}`) ? "native" : (groups[suite] ?? "native"), suite);
     }
     // Reuse the locate runner for the session smoke instead of queuing a
     // sixth simulator behind the five already occupied Mac slots.

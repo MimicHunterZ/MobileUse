@@ -144,6 +144,34 @@ test.each([
   ).toEqual(["changes", ...jobs].sort());
 });
 
+test("the Apple host tests the decoder without a simulator and object handles target Eval", () => {
+  const bridge = "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter";
+  const decoder = workflowPlan([`${bridge}/Tests/FlutterSnapshotDecoderTests.swift`]);
+  expect(decoder.checks).toMatchObject({ ios: true, ios_bridge: false, dart: false });
+  expect(decoder.plan.jobs).toEqual([]);
+  expect(runs(`${bridge}/Sources/mobileuse_flutter/FlutterEvalBridge.swift`)).toEqual([
+    "26-0 flutter/eval",
+    "26-0 flutter/logs",
+  ]);
+  expect(runs("sdk/ios/Sources/MobileUseTransport/SessionObjects.swift")).toEqual([
+    "26-0 flutter/eval",
+    "26-0 flutter/logs",
+    "26-0 ios/eval",
+  ]);
+  const core = runs("sdk/ios/Sources/MobileUseCore/MobileUseCore.swift");
+  expect(core).toEqual(
+    expect.arrayContaining(["18-5 ios/startup", "26-0 ios/locate", "26-0 flutter/eval"]),
+  );
+  expect(core).not.toContain("26-0 ios/logs");
+  expect(runs("sdk/ios/Sources/MobileUseTransport/TreeResponse.swift")).toEqual([
+    "26-0 flutter/catalog",
+    "26-0 ios/catalog",
+    "26-0 ios/mixed",
+    "26-0 ios/session",
+    "26-0 ios/swiftui-tap",
+  ]);
+});
+
 test("packaging the Skill stays offline, while a runtime change checks the installed CLI", () => {
   const skill = workflowPlan([".agents/skills/mobileuse/SKILL.md"]);
   expect(skill.checks.tarball).toBe(true);
@@ -310,7 +338,19 @@ test("script-only edits cover each language while an Eval change takes priority 
     macMatrix(devicePlan([script]))
       .map((job) => job.id)
       .sort(),
-  ).toEqual(["flutter-ios-26-0", "ios-26-0-logs", "ios-26-0-native"]);
+  ).toEqual(["flutter-ios-26-0", "ios-26-0-native"]);
+  expect(runs(script)).not.toContain("26-0 flutter/logs");
+  const native = devicePlan([script]).jobs.find((job) => job.id === "ios-26-0-native");
+  expect(native?.batches.map((b) => [b.suites[0], b.only?.length])).toEqual([
+    ["eval", 1],
+    ["lifecycle", 1],
+    ["logs", 2],
+  ]);
+  const mixed = devicePlan([script, "e2e/shared/logs.ts"]);
+  expect(mixed.jobs.find((j) => j.id === "ios-26-0-logs")?.batches).toEqual([
+    { app: "ios", platform: "ios", suites: ["logs"] },
+  ]);
+  expect(runs(script, "e2e/shared/logs.ts")).toContain("26-0 flutter/logs");
   const ios = evalBatches("e2e/ios/eval.e2e.ts");
   expect(ios.filter((b) => !b.only).map((b) => b.app)).toEqual(["ios"]);
   for (const path of ["packages/cli/src/commands/eval.ts", "e2e/shared/eval.ts", "VERSION"]) {

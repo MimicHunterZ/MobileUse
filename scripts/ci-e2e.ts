@@ -131,6 +131,7 @@ function targets(path: string): SuiteId[] | "full" {
     /^packages\/[^/]+\/test\//.test(path) ||
     /^sdk\/android\/[^/]+\/src\/(androidTest|test)\//.test(path) ||
     /^demos\/android\/src\/androidTest\//.test(path) ||
+    path.startsWith("sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Tests/") ||
     /^(sdk\/ios\/locate\/prepare_test|scripts\/release_test|e2e\/distribution\/evidence_test)\.py$/.test(
       path,
     ) ||
@@ -198,6 +199,8 @@ function targets(path: string): SuiteId[] | "full" {
     return ["flutter/locate", "flutter/catalog", "flutter/input"];
   if (
     path === "sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart" ||
+    path ===
+      "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterEvalBridge.swift" ||
     /^demos\/flutter\/eval_/.test(path)
   )
     return ["flutter/eval", "flutter/logs"];
@@ -279,8 +282,28 @@ function targets(path: string): SuiteId[] | "full" {
       "flutter/input",
       "flutter/catalog",
     ];
-  if (/^sdk\/ios\/Sources\/.*\/(MobileUseEvalBridge|EvalEncoder)\.swift$/.test(path))
+  if (
+    /^sdk\/ios\/Sources\/MobileUseTransport\/(MobileUseEvalBridge|EvalEncoder|SessionObjects)\.swift$/.test(
+      path,
+    )
+  )
     return ["ios/eval", "flutter/eval", "flutter/logs"];
+  // Core owns the bootstrap reference, creation stacks, UI and Eval interfaces.
+  // The Console host links none of these, and helper restarts exercise the CLI.
+  if (path === "sdk/ios/Sources/MobileUseCore/MobileUseCore.swift")
+    return [
+      "ios/startup",
+      "ios/locate",
+      "ios/identity",
+      "ios/session",
+      "ios/mixed",
+      "ios/eval",
+      "flutter/catalog",
+      "flutter/locate",
+      "flutter/eval",
+    ];
+  if (path === "sdk/ios/Sources/MobileUseTransport/TreeResponse.swift")
+    return ["ios/session", "ios/mixed", "ios/catalog", "ios/swiftui-tap", "flutter/catalog"];
   if (
     /^sdk\/ios\/Sources\/MobileUseTransport\/(SimulatorServer|SimulatorSession)\.swift$/.test(path)
   )
@@ -363,7 +386,8 @@ function targets(path: string): SuiteId[] | "full" {
         "android/run-snapshot",
         "ios/lifecycle",
         "flutter/run-input",
-        ...logs,
+        "android/logs",
+        "ios/logs",
         ...evalSuites,
       ];
     if (/^(session\/|discovery\/|lock-manager\.|server\.)/.test(file))
