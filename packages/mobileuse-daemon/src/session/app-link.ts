@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { addAbortListener } from "node:events";
-import { createConnection, type Socket } from "node:net";
+import { createConnection } from "node:net";
 import {
   type AppProtocolMismatch,
   checkSchema,
@@ -16,7 +16,7 @@ import {
   type SessionRejectParams,
   type SessionWelcomeParams,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
+import { type HeartbeatOptions, RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import type { DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
 import type {
   AndroidDevice,
@@ -105,12 +105,11 @@ export class AppLink {
   private readonly simulators: SimctlBackend | undefined;
   private readonly registry: Registry;
   private readonly daemonVersion: string;
-  private readonly heartbeatIntervalMs: number;
-  private readonly heartbeatTimeoutMs: number;
+  private readonly heartbeat: HeartbeatOptions;
   private readonly initialDevicesTimeoutMs: number;
 
   private readonly pending = new Set<RpcConnection>();
-  private readonly heartbeatSuspensions = new Map<RpcConnection, number>();
+  private readonly heartbeatSuspensions = new WeakMap<RpcConnection, Set<symbol>>();
   private deviceWatch: DeviceWatch | undefined;
   private watchedDevices: AndroidDevice[] = [];
   private bootedSimulators: IosDevice[] = [];
@@ -127,8 +126,10 @@ export class AppLink {
     this.simulators = options.simulators;
     this.registry = registry;
     this.daemonVersion = options.daemonVersion;
-    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? 5000;
-    this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? 10_000;
+    this.heartbeat = {
+      intervalMs: options.heartbeatIntervalMs ?? 5000,
+      timeoutMs: options.heartbeatTimeoutMs ?? 10_000,
+    };
     this.initialDevicesTimeoutMs = options.initialDevicesTimeoutMs ?? 3000;
   }
 
@@ -180,28 +181,21 @@ export class AppLink {
     await this.backend.drainForwards();
   }
 
+  private syncHeartbeat({ connection, foreground }: ConnectedApp): void {
+    if (connection.isClosed) return;
+    // Suspended apps cannot answer pings. Transport closure still ends the session.
+    const paused = this.heartbeatSuspensions.get(connection)?.size;
+    connection.setHeartbeat(foreground && !paused ? this.heartbeat : undefined);
+  }
+
   public suspendHeartbeat(app: ConnectedApp): () => void {
-    const rpc = app.connection;
-    const next = (this.heartbeatSuspensions.get(rpc) ?? 0) + 1;
-    this.heartbeatSuspensions.set(rpc, next);
-    rpc.setHeartbeat(undefined);
-    let active = true;
+    const pauses = this.heartbeatSuspensions.get(app.connection) ?? new Set<symbol>();
+    const token = Symbol();
+    pauses.add(token);
+    this.heartbeatSuspensions.set(app.connection, pauses);
+    this.syncHeartbeat(app);
     return () => {
-      if (!active) return;
-      active = false;
-      const remaining = (this.heartbeatSuspensions.get(rpc) ?? 1) - 1;
-      if (remaining > 0) {
-        this.heartbeatSuspensions.set(rpc, remaining);
-        return;
-      }
-      this.heartbeatSuspensions.delete(rpc);
-      if (!rpc.isClosed) {
-        rpc.setHeartbeat(
-          app.foreground
-            ? { intervalMs: this.heartbeatIntervalMs, timeoutMs: this.heartbeatTimeoutMs }
-            : undefined,
-        );
-      }
+      if (pauses.delete(token) && !pauses.size) this.syncHeartbeat(app);
     };
   }
 
@@ -327,13 +321,8 @@ export class AppLink {
         endpoint.path !== undefined
           ? createConnection(endpoint.path)
           : createConnection({ host: endpoint.host, port: endpoint.port });
-      const heartbeat = {
-        intervalMs: this.heartbeatIntervalMs,
-        timeoutMs: this.heartbeatTimeoutMs,
-      };
       rpc = new RpcConnection(socket, {
         onClose: () => {
-          if (rpc) this.heartbeatSuspensions.delete(rpc);
           if (registered) this.registry.unregisterApp(socketKey);
         },
       });
@@ -341,7 +330,7 @@ export class AppLink {
       // The handshake belongs to both this probe and this socket. Registered sessions outlive it.
       const active = scan ? AbortSignal.any([scan, rpc.closedSignal]) : rpc.closedSignal;
       using _close = addAbortListener(active, () => rpc?.close());
-      const hello = await this.waitForHello(rpc, socket, HELLO_TIMEOUT_MS);
+      const hello = await this.waitForHello(rpc);
       active.throwIfAborted();
       if (!checkSchema(SessionIdentitySchema, hello)) return;
       if (hello.protocol !== PROTOCOL_VERSION) {
@@ -384,7 +373,7 @@ export class AppLink {
         connection: rpc,
         ...(forward && { forward }),
       };
-      if (app.foreground) rpc.setHeartbeat(heartbeat);
+      this.syncHeartbeat(app);
       rpc.onEvent(({ method, params }) => {
         if (method === SdkMethod.SESSION_FOREGROUND) {
           if (!checkSchema(SessionForegroundParamsSchema, params)) {
@@ -394,9 +383,7 @@ export class AppLink {
           if (app.foreground === params.foreground) return;
           app.foreground = params.foreground;
           if (!app.foreground) delete app.keyboard;
-          // Suspended apps cannot answer pings. Transport closure still ends the session.
-          const paused = (this.heartbeatSuspensions.get(app.connection) ?? 0) > 0;
-          app.connection.setHeartbeat(!paused && app.foreground ? heartbeat : undefined);
+          this.syncHeartbeat(app);
           return;
         }
         if (method !== SdkMethod.SESSION_KEYBOARD) return;
@@ -438,27 +425,23 @@ export class AppLink {
     }
   }
 
-  private waitForHello(rpc: RpcConnection, socket: Socket, timeoutMs: number): Promise<unknown> {
-    return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        clearTimeout(timer);
-        socket.off("close", onClose);
-        off();
-      };
-      const onClose = () => {
-        cleanup();
-        reject(new Error("Connection closed before session.hello"));
-      };
-      const timer = setTimeout(() => {
-        cleanup();
-        reject(new Error("Timed out waiting for session.hello"));
-      }, timeoutMs);
-      socket.once("close", onClose);
-      const off = rpc.onEvent((event) => {
-        if (event.method !== SdkMethod.SESSION_HELLO) return;
-        cleanup();
-        resolve(event.params);
-      });
+  private async waitForHello(rpc: RpcConnection): Promise<unknown> {
+    const hello = Promise.withResolvers<unknown>();
+    const off = rpc.onEvent((event) => {
+      if (event.method === SdkMethod.SESSION_HELLO) hello.resolve(event.params);
     });
+    using _closed = addAbortListener(rpc.closedSignal, () =>
+      hello.reject(new Error("Connection closed before session.hello")),
+    );
+    const timer = setTimeout(
+      () => hello.reject(new Error("Timed out waiting for session.hello")),
+      HELLO_TIMEOUT_MS,
+    );
+    try {
+      return await hello.promise;
+    } finally {
+      clearTimeout(timer);
+      off();
+    }
   }
 }
