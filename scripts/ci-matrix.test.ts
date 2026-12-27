@@ -21,6 +21,9 @@ test("all registered files select their own suite on every applicable host", () 
   for (const id of suiteIds) {
     const [app, name] = id.split("/");
     const plan = devicePlan([`e2e/${id}.e2e.ts`]);
+    for (const job of plan.jobs) {
+      for (const batch of job.batches) expect(batch.only, id).toBeUndefined();
+    }
     const actual = plan.jobs.flatMap((j) =>
       j.batches.flatMap((b) => b.suites.map((suite) => `${b.app}/${suite}`)),
     );
@@ -49,6 +52,40 @@ test("only native Eval and Flutter log producers need the debugger before simula
   expect(needsDebugger("e2e/ios/eval.e2e.ts")).toEqual(["ios-26-0-eval"]);
   expect(needsDebugger("e2e/flutter/eval.e2e.ts")).toEqual(["flutter-ios-26-0"]);
   expect(needsDebugger("e2e/flutter/logs.e2e.ts")).toEqual(["flutter-ios-26-0"]);
+});
+
+test("combining direct changes preserves every complete suite, including in Full CI", () => {
+  function wholeSuites(paths: string[]) {
+    const { jobs, manual } = devicePlan(paths);
+    const keys = [
+      ...manual.map((m) => `${m.host}/${m.id}`),
+      ...jobs.flatMap((job) =>
+        job.batches.flatMap((batch) =>
+          batch.only ? [] : batch.suites.map((name) => `${job.runtime}/${batch.app}/${name}`),
+        ),
+      ),
+    ];
+    const unique = new Set(keys);
+    expect(unique.size, paths.join(", ")).toBe(keys.length);
+    return unique;
+  }
+  const files = suiteIds.map((id) => `e2e/${id}.e2e.ts`);
+  const targets = files.map((file) => ({ file, keys: wholeSuites([file]) }));
+  for (const [index, a] of targets.entries()) {
+    for (const b of targets.slice(index)) {
+      const expected = [...a.keys, ...b.keys];
+      for (const paths of [
+        [a.file, b.file],
+        [a.file, b.file, "VERSION"],
+      ]) {
+        const actual = wholeSuites(paths);
+        expect(
+          expected.filter((key) => !actual.has(key)),
+          paths.join(", "),
+        ).toEqual([]);
+      }
+    }
+  }
 });
 
 test("the default gate includes the old simulator matrix, Android instrumentation and Flutter smoke", () => {
