@@ -18,105 +18,63 @@ const RAW_ESCAPE_MAP: Record<string, string> = {
   "\r": "\\r",
 };
 
-function isIdentChar(ch: string | undefined): boolean {
-  return ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
-}
-
-function isRawStringStart(code: string, i: number): boolean {
-  const next = code[i + 1];
-  return code[i] === "r" && (next === "'" || next === '"') && !isIdentChar(code[i - 1]);
-}
-
-function foldStringAt(code: string, i: number): { text: string; next: number } | null {
-  const isRaw = isRawStringStart(code, i);
-  const quoteIdx = isRaw ? i + 1 : i;
-  const quote = code.charAt(quoteIdx);
+function foldStringAt(code: string, start: number): { text: string; next: number } | null {
+  const raw = code[start] === "r" && !/[\w$]/.test(code.charAt(start - 1));
+  const offset = raw ? start + 1 : start;
+  const quote = code[offset];
   if (quote !== "'" && quote !== '"') return null;
-  const isTriple = code[quoteIdx + 1] === quote && code[quoteIdx + 2] === quote;
-  return scanDartString(code, i, quote, isRaw, isTriple);
-}
-
-function scanDartString(
-  code: string,
-  start: number,
-  quote: string,
-  isRaw: boolean,
-  isTriple: boolean,
-): { text: string; next: number } {
-  const closing = isTriple ? quote.repeat(3) : quote;
-  const unterminatedMsg = isTriple
+  const triple = code[offset + 1] === quote && code[offset + 2] === quote;
+  const closing = triple ? quote.repeat(3) : quote;
+  const error = triple
     ? "Unterminated Dart multiline string literal"
     : "Unterminated Dart string literal";
-  let i = start + (isRaw ? 1 : 0) + closing.length;
-
-  if (isTriple) {
+  let i = offset + closing.length;
+  if (triple) {
     // Dart strips an immediately following newline in multiline string literals.
-    if (code[i] === "\r" && code[i + 1] === "\n") i += 2;
-    else if (code[i] === "\n") i += 1;
+    if (code.startsWith("\r\n", i)) i += 2;
+    else if (code[i] === "\n") i++;
+  }
+  if (raw) {
+    const end = code.indexOf(closing, i);
+    if (end < 0) throw new RpcProtocolError("COMPILE_ERROR", error);
+    const content = code.slice(i, end);
+    if (!triple) {
+      if (/[\r\n]/.test(content)) throw new RpcProtocolError("COMPILE_ERROR", error);
+      return { text: code.slice(start, end + 1), next: end + 1 };
+    }
+    const escaped = content.replace(RAW_ESCAPE_RE, (ch) => RAW_ESCAPE_MAP[ch] ?? ch);
+    return { text: `"${escaped}"`, next: end + closing.length };
   }
 
-  if (isRaw) {
-    if (isTriple) {
-      const closeIdx = code.indexOf(closing, i);
-      if (closeIdx === -1) {
-        throw new RpcProtocolError("COMPILE_ERROR", unterminatedMsg);
-      }
-      const escaped = code
-        .slice(i, closeIdx)
-        .replace(RAW_ESCAPE_RE, (ch) => RAW_ESCAPE_MAP[ch] ?? ch);
-      return { text: `"${escaped}"`, next: closeIdx + 3 };
-    }
-    while (i < code.length) {
-      const ch = code.charAt(i);
-      if (ch === quote) return { text: code.slice(start, i + 1), next: i + 1 };
-      if (ch === "\n" || ch === "\r") {
-        throw new RpcProtocolError("COMPILE_ERROR", unterminatedMsg);
-      }
-      i += 1;
-    }
-    throw new RpcProtocolError("COMPILE_ERROR", unterminatedMsg);
-  }
-
-  let out = quote;
+  const special = /['"\\\r\n]|\$\{/g;
+  let text = quote;
   while (i < code.length) {
-    if (isTriple ? code.startsWith(closing, i) : code.charAt(i) === quote) {
-      return { text: `${out}${quote}`, next: i + closing.length };
+    special.lastIndex = i;
+    const token = special.exec(code);
+    if (!token) break;
+    text += code.slice(i, token.index);
+    i = special.lastIndex;
+    if (code.startsWith(closing, token.index)) {
+      return { text: text + quote, next: token.index + closing.length };
     }
-    const ch = code.charAt(i);
-    if (ch === "\\" && i + 1 < code.length) {
-      const escaped = code.charAt(i + 1);
-      if (escaped === "\r" || escaped === "\n") {
-        if (!isTriple) {
-          throw new RpcProtocolError("COMPILE_ERROR", unterminatedMsg);
-        }
-        if (escaped === "\r" && code[i + 2] === "\n") i += 1;
-        out += "\\n";
-      } else {
-        out += ch + escaped;
-      }
-      i += 2;
-      continue;
-    }
-    if (ch === "$" && code[i + 1] === "{") {
-      const expr = foldSegment(code, i + 2, true);
-      out += `\${${expr.text}}`;
+    if (token[0] === "${") {
+      const expr = foldSegment(code, i, true);
+      text += `\${${expr.text}}`;
       i = expr.next;
       continue;
     }
+    const escaped = token[0] === "\\";
+    const ch = escaped ? code.charAt(i++) : token[0];
     if (ch === "\r" || ch === "\n") {
-      if (!isTriple) {
-        throw new RpcProtocolError("COMPILE_ERROR", unterminatedMsg);
-      }
-      if (ch === "\r" && code[i + 1] === "\n") i += 1;
-      out += "\\n";
-    } else if (isTriple && ch === quote) {
-      out += `\\${quote}`;
+      if (!triple) throw new RpcProtocolError("COMPILE_ERROR", error);
+      if (ch === "\r" && code[i] === "\n") i++;
+      text += "\\n";
     } else {
-      out += ch;
+      if (escaped || ch === quote) text += "\\";
+      text += ch;
     }
-    i += 1;
   }
-  throw new RpcProtocolError("COMPILE_ERROR", unterminatedMsg);
+  throw new RpcProtocolError("COMPILE_ERROR", error);
 }
 
 function foldSegment(
@@ -131,7 +89,13 @@ function foldSegment(
   let outerBlock: boolean | undefined;
   let hasStatementSemicolon = false;
 
+  const syntax = /[{}()[\];'"\r\n]|r(?=['"])|\/(?=[/*])/g;
   while (i < code.length) {
+    syntax.lastIndex = i;
+    const token = syntax.exec(code);
+    if (!token) break;
+    out += code.slice(i, token.index);
+    i = token.index;
     const afterComment = skipCommentAt(code, i, "Dart");
     if (afterComment !== undefined) {
       out += " ";
@@ -150,15 +114,11 @@ function foldSegment(
     if (ch === "{") {
       outerBlock ??= !stopOnCloseBrace && out.trim().length === 0;
       braceDepth += 1;
-    } else if (ch === "}") {
-      if (stopOnCloseBrace) {
-        braceDepth -= 1;
-        if (braceDepth === 0) {
-          return { text: out, next: i + 1, hasStatementSemicolon };
-        }
-      } else if (braceDepth > 0) {
-        braceDepth -= 1;
-        if (braceDepth === 0) outerBlock = false;
+    } else if (ch === "}" && braceDepth > 0) {
+      braceDepth--;
+      if (braceDepth === 0) {
+        if (stopOnCloseBrace) return { text: out, next: i + 1, hasStatementSemicolon };
+        outerBlock = false;
       }
     } else if (ch === "(" || ch === "[") {
       parenBracketDepth += 1;
@@ -170,95 +130,52 @@ function foldSegment(
       (braceDepth === 0 || (braceDepth === 1 && outerBlock))
     ) {
       hasStatementSemicolon = true;
-    } else if (ch === "\r" || ch === "\n") {
-      out += " ";
-      i += 1;
-      continue;
     }
-
-    out += ch;
+    out += ch === "\r" || ch === "\n" ? " " : ch;
     i += 1;
   }
 
   if (stopOnCloseBrace) {
     throw new RpcProtocolError("COMPILE_ERROR", "Unterminated Dart string interpolation");
   }
-  return { text: out, next: i, hasStatementSemicolon };
+  return { text: out + code.slice(i), next: code.length, hasStatementSemicolon };
 }
 
-function isSwitchStatement(folded: string): boolean {
-  if (!/^switch\b/.test(folded)) return false;
-  let i = "switch".length;
-  while (i < folded.length && /\s/.test(folded.charAt(i))) i += 1;
-  if (folded[i] !== "(") return false;
-  let parenDepth = 0;
-  while (i < folded.length) {
-    const str = foldStringAt(folded, i);
+function isSwitchStatement(code: string): boolean {
+  const header = /^switch\s*\(/.exec(code);
+  if (!header) return false;
+  const tokens = /[(){}[\]'"]|(?<![\w$])r(?=['"])|=>|(?<![\w$])(?:case|default)(?![\w$])/g;
+  tokens.lastIndex = header[0].length;
+  let parens = 1;
+  let brackets = 0;
+  let braces = 0;
+  for (let token = tokens.exec(code); token; token = tokens.exec(code)) {
+    const str = foldStringAt(code, token.index);
     if (str) {
-      i = str.next;
+      tokens.lastIndex = str.next;
       continue;
     }
-    const ch = folded.charAt(i);
-    if (ch === "(") parenDepth += 1;
-    else if (ch === ")") {
-      parenDepth -= 1;
-      if (parenDepth === 0) {
-        i += 1;
-        break;
+    const ch = token[0];
+    if (braces === 0) {
+      if (ch === "(") parens++;
+      if (ch === ")" && --parens === 0) {
+        const body = /^\s*\{/.exec(code.slice(tokens.lastIndex));
+        if (!body) return false;
+        braces = 1;
+        tokens.lastIndex += body[0].length;
       }
-    }
-    i += 1;
-  }
-  if (parenDepth !== 0) return false;
-  while (i < folded.length && /\s/.test(folded.charAt(i))) i += 1;
-  if (folded[i] !== "{") return false;
-  i += 1;
-
-  let braceDepth = 1;
-  let nestedParen = 0;
-  let nestedBracket = 0;
-  while (i < folded.length) {
-    const str = foldStringAt(folded, i);
-    if (str) {
-      i = str.next;
       continue;
     }
-    const ch = folded.charAt(i);
-    switch (ch) {
-      case "(":
-        nestedParen += 1;
-        break;
-      case ")":
-        if (nestedParen > 0) nestedParen -= 1;
-        break;
-      case "[":
-        nestedBracket += 1;
-        break;
-      case "]":
-        if (nestedBracket > 0) nestedBracket -= 1;
-        break;
-      case "{":
-        braceDepth += 1;
-        break;
-      case "}":
-        braceDepth -= 1;
-        if (braceDepth === 0) {
-          return folded.slice(i + 1).trim().length === 0;
-        }
-        break;
-      default:
-        if (braceDepth === 1 && nestedParen === 0 && nestedBracket === 0) {
-          if (ch === "=" && folded[i + 1] === ">") return false;
-          if (
-            !isIdentChar(folded[i - 1]) &&
-            ((folded.startsWith("case", i) && !isIdentChar(folded[i + 4])) ||
-              (folded.startsWith("default", i) && !isIdentChar(folded[i + 7])))
-          ) {
-            return true;
-          }
-        }
+    if (ch === "(") parens++;
+    else if (ch === ")") parens = Math.max(0, parens - 1);
+    else if (ch === "[") brackets++;
+    else if (ch === "]") brackets = Math.max(0, brackets - 1);
+    else if (ch === "{") braces++;
+    else if (ch === "}") {
+      if (--braces === 0) return !code.slice(tokens.lastIndex).trim();
+    } else if (braces === 1 && !parens && !brackets) {
+      return ch !== "=>";
     }
-    i += 1;
   }
   return false;
 }
