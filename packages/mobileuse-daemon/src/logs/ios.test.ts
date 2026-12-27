@@ -26,8 +26,10 @@ for path in CommandLine.arguments.dropFirst(2) where predicate.evaluate(with: ["
     const result = execFileSync(
       "xcrun",
       ["swift", "-e", script, predicate, old, shared, renamed, settings, calendar],
-      { encoding: "utf8" },
+      { encoding: "utf8", timeout: 30_000 },
     );
     expect(result.trim().split("\n")).toEqual([old, shared, renamed, settings]);
   },
+  // The first Swift invocation builds the Foundation module cache on a clean runner.
+  35_000,
 );
