@@ -79,18 +79,14 @@ export function selectChecks(paths: string[]) {
 
 function changedFiles(): string[] {
   const { GITHUB_EVENT_NAME: name, GITHUB_EVENT_PATH: file } = process.env;
-  if (!file || (name !== "push" && name !== "pull_request")) return [];
+  if (name !== "pull_request" || !file) return [];
   try {
-    const event = JSON.parse(readFileSync(file, "utf8"));
-    const pr = name === "pull_request";
-    const base = pr ? event.pull_request.base.sha : event.before;
-    const head = pr ? event.pull_request.head.sha : event.after;
+    const { base, head } = JSON.parse(readFileSync(file, "utf8")).pull_request;
     const valid = (sha: unknown) => typeof sha === "string" && /^(?!0{40}$)[0-9a-f]{40}$/.test(sha);
-    if (!valid(base) || !valid(head) || event.forced) return [];
+    if (!valid(base.sha) || !valid(head.sha)) return [];
 
-    // Compare the entire PR from its merge base, or every commit in this push.
     // Treat moves as delete + add so both the old and new owners get checked.
-    const range = pr ? `${base}...${head}` : `${base}..${head}`;
+    const range = `${base.sha}...${head.sha}`;
     return execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", range, "--"], {
       encoding: "utf8",
     })

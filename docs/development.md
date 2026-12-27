@@ -24,11 +24,13 @@ mobileuse devices
 
 ## CI 检查范围
 
-[CI](../.github/workflows/ci.yml) 对 PR 比较分支共同祖先与 PR 最新提交，对 `main` 比较本次推送前后的提交。合并后仍独立检查 `main`。同一 PR 的新运行会取消旧运行，各次推送互不替换。
+日常改动通过 PR 合入 `main`。[CI](../.github/workflows/ci.yml) 比较两个分支的共同祖先与 PR 最新提交。同一 PR 推送新提交时，取消上一轮检查。合入前需与最新 `main` 同步并通过 `CI result`。该检查汇总所有作业的结果。按范围跳过的平台不影响合入，任何作业失败或取消都会阻止合入。
 
-[选择脚本](../scripts/ci-changes.ts) 合并所有变更文件涉及的检查，移动文件时同时考虑新旧路径。只改普通文档时，`Select checks` 在 Ubuntu 上校验版本、链接和索引。其他改动都执行 `pnpm run check`，再按依赖运行平台检查。例如 Compose 改动只加跑 Android，Android Core 改动还会验证 Flutter Android 桥接和最低版本宿主。CLI Skill 源文与生成文件随 CLI 检查。
+[选择脚本](../scripts/ci-changes.ts) 合并所有变更文件涉及的检查，移动文件时同时考虑新旧路径。只改普通文档时，`Select checks` 在 Ubuntu 上校验版本、链接和索引。其他改动都执行 `pnpm run check`，再按依赖运行平台检查。例如 Compose 改动只加跑 Android，Android Core 改动还会验证 Flutter Android 桥接和最低版本宿主。CLI Skill 源文与生成文件随 CLI 检查。共享协议、`VERSION`、CI 配置、未识别路径及无法可靠比较的改动执行全量检查。
 
-共享协议、`VERSION`、CI 配置、未识别路径及无法可靠比较的提交执行全量检查。需要主动跑全量时，在 Actions 选择 **CI → Run workflow**，或执行 `gh workflow run ci.yml --ref main`。这不会发布软件包。调整模块依赖时同步更新[分流用例](../scripts/ci-changes.test.ts)。
+普通 PR 合入后不再触发 CI。`main` 上修改 `VERSION` 时，自动对[待发布提交](release.md#等待-ci-并正式发布)执行全量检查。需要手动跑全量时，在 Actions 选择 **CI → Run workflow**，或执行 `gh workflow run ci.yml --ref main`。这不会发布软件包。
+
+新增检查作业时，将其加入 `result.needs`，并按依赖更新[分流用例](../scripts/ci-changes.test.ts)。分支保护依赖固定的检查名称 `CI result`。
 
 ## 读取界面并点击一次
 

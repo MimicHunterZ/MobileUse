@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
+import { parse } from "yaml";
 import { selectChecks } from "./ci-changes.ts";
 
 const full = ["android", "ios", "simulators", "dart", "flutter_android"];
@@ -74,7 +75,13 @@ test("mixed changes take the union, unknown and release inputs keep all checks",
   }
 });
 
-test("the Actions entry point compares complete pushes and PRs and keeps both sides of moves", () => {
+test("the required status covers every CI job, including new platform checks", () => {
+  const file = new URL("../.github/workflows/ci.yml", import.meta.url);
+  const { result, ...checks } = parse(readFileSync(file, "utf8")).jobs;
+  expect(result.needs.toSorted()).toEqual(Object.keys(checks).sort());
+});
+
+test("only PRs select checks from the complete diff, including both sides of moves", () => {
   const root = mkdtempSync(join(tmpdir(), "mobileuse-ci-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const cwd = join(root, "repo");
@@ -128,30 +135,29 @@ test("the Actions entry point compares complete pushes and PRs and keeps both si
     return selected;
   }
 
+  function pullRequest(base: string, head: string) {
+    return select("pull_request", { pull_request: { base: { sha: base }, head: { sha: head } } });
+  }
+
   git("init", "-q", "-b", "main");
   const before = commit("README.md");
   git("switch", "-q", "-c", "topic");
   const android = "sdk/android/mobileuse-compose/Node.kt";
   const first = commit(android);
   const head = commit("docs/guide.md");
-  expect(select("push", { before, after: head })).toEqual(["android"]);
-  expect(select("push", { before: first, after: head })).toEqual(["docs_only"]);
+  expect(pullRequest(first, head)).toEqual(["docs_only"]);
+  expect(select("push", { before, after: head })).toEqual(full);
+  expect(select("workflow_dispatch", {})).toEqual(full);
 
   git("switch", "-q", "main");
   const base = commit("sdk/ios/Tests/Case.swift");
-  expect(
-    select("pull_request", {
-      pull_request: { base: { sha: base }, head: { sha: head } },
-    }),
-  ).toEqual(["android"]);
+  expect(pullRequest(base, head)).toEqual(["android"]);
 
   git("switch", "-q", "topic");
   renameSync(join(cwd, android), join(cwd, "docs/moved.md"));
   const moved = commit("docs/another.md");
-  expect(select("push", { before: head, after: moved })).toEqual(["android"]);
-  expect(select("push", { before, after: head, forced: true })).toEqual(full);
-  expect(select("push", { before: "0".repeat(40), after: head })).toEqual(full);
-  expect(select("push", { before: "1".repeat(40), after: head })).toEqual(full);
+  expect(pullRequest(head, moved)).toEqual(["android"]);
+  expect(pullRequest("0".repeat(40), head)).toEqual(full);
+  expect(pullRequest("1".repeat(40), head)).toEqual(full);
   expect(select("pull_request", {})).toEqual(full);
-  expect(select("workflow_dispatch", {})).toEqual(full);
 });
