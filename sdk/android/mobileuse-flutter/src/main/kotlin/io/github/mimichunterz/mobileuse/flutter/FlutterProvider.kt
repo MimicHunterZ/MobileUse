@@ -161,17 +161,18 @@ public class FlutterProvider : NodeProvider {
             trace.withOwner(PerfKeys.providerOwner(id)) {
                 trace.measureOwnerMetric("flutterMerge") {
                     ctx.registry.retainVirtualKeys(id, host, snapshot.liveKeys)
-                    mergeRoots(engine, geometry, current, ctx, snapshot.roots, children) { localId ->
-                        val elementId = snapshot.elementIds[localId - 1]
+                    val ids = snapshot.preorder.associateBy(RawNode::id) { node ->
+                        val index = node.id - 1
                         ctx.registry.idForVirtual(
                             id,
                             host,
-                            snapshot.elementKeys[localId - 1],
-                            FlutterEvalHandle(attachment, elementId),
+                            snapshot.elementKeys[index],
+                            FlutterEvalHandle(attachment, snapshot.elementIds[index]),
                         ) {
-                            FlutterNodeHandle(attachment, snapshot.sources, localId)
+                            FlutterNodeHandle(attachment, snapshot.sources, node.id)
                         }
                     }
+                    mergeRoots(engine, geometry, current, ctx, snapshot, children, ids)
                 }
             }
         }
@@ -193,17 +194,11 @@ public class FlutterProvider : NodeProvider {
         geometry: ViewGeometry,
         current: TraversalContext,
         ctx: SnapshotContext,
-        roots: List<RawNode>,
+        snapshot: FlutterSnapshot,
         destination: MutableList<RawNode>,
-        registerId: (Int) -> Int,
+        ids: Map<Int, Int>,
     ) {
-        val nodes = mutableMapOf<Int, Pair<Int, RawNode>>()
-        fun register(node: RawNode) {
-            check(nodes.put(node.id, registerId(node.id) to node) == null)
-            node.children?.forEach(::register)
-        }
-        roots.forEach(::register)
-        ctx.trace?.incrementCounter("flutterNodes", nodes.size)
+        ctx.trace?.incrementCounter("flutterNodes", ids.size)
         val mounted = mutableSetOf<View>()
         fun clipOf(node: RawNode): RectPx {
             val raw = node.flutter?.clipRect ?: return current.clipRect
@@ -216,7 +211,7 @@ public class FlutterProvider : NodeProvider {
             val clip = clipOf(node)
             val visible = clip.intersect(bounds)
             val local = when (val value = node.visibility) {
-                is NodeVisibilityBlocked -> value.copy(byId = nodes.getValue(value.byId).first)
+                is NodeVisibilityBlocked -> value.copy(byId = ids.getValue(value.byId))
                 else -> value
             }
             val area = if (clip == current.clipRect) current else current.copy(clipRect = clip)
@@ -233,7 +228,8 @@ public class FlutterProvider : NodeProvider {
                 if (mounted.add(native)) {
                     val overlays = node.touch?.blockerIds
                         .orEmpty().map { id ->
-                            val (blockerId, blocker) = nodes.getValue(id)
+                            val blockerId = ids.getValue(id)
+                            val blocker = snapshot.preorder[id - 1]
                             val frame = geometry.screenPixels(blocker.bounds.toRectF()).intersect(clipOf(blocker))
                             OverlayBlocker(frame, blocker.simpleName) { blockerId }
                         }
@@ -253,7 +249,7 @@ public class FlutterProvider : NodeProvider {
                 TouchGeometry(clip = clipped, blockerIds = blockers)
             } else node.touch.takeIf { platformId == null }
             return node.copy(
-                id = nodes.getValue(node.id).first,
+                id = ids.getValue(node.id),
                 bounds = bounds.toRect(),
                 visibility = visibility,
                 flutter = node.flutter?.copy(clipRect = null),
@@ -261,6 +257,6 @@ public class FlutterProvider : NodeProvider {
                 children = nested.takeIf { it.isNotEmpty() },
             )
         }
-        roots.mapTo(destination, ::convert)
+        snapshot.roots.mapTo(destination, ::convert)
     }
 }

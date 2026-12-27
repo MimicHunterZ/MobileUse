@@ -164,6 +164,19 @@ class FlutterChannelTest {
     }
 
     @Test
+    fun `decoding indexes each nested node once and rejects out of order ids without source tracking`() {
+        val nested = root.copy(id = 3, simpleName = "Nested")
+        val branch = root.copy(id = 2, children = listOf(nested))
+        val sibling = root.copy(id = 4, simpleName = "Sibling")
+        val tree = root.copy(children = listOf(branch, sibling))
+        val ids = elements(22, 33, 44, 11)
+        val snapshot = decodeTree(payload(nodeMap(tree), disabled, ids)) {}
+        assertEquals(listOf(tree, branch, nested, sibling), snapshot.preorder)
+        val outOfOrder = tree.copy(children = listOf(branch.copy(children = listOf(sibling)), nested))
+        assertFailsWith<FlutterDecodeException> { decodeTree(payload(nodeMap(outOfOrder), disabled, ids)) {} }
+    }
+
+    @Test
     fun `retains repeated local sites and omits framework ancestors`() {
         val tree = (3 downTo 1).fold(root.copy(id = 4)) { child, id -> root.copy(id = id, children = listOf(child)) }
         val table = FlutterSourceTable(
