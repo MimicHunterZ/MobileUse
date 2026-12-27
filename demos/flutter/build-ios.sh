@@ -32,7 +32,12 @@ JS_CONFIG
 
 flutter pub add --offline --dev mobileuse_flutter --path="$sdk/flutter/mobileuse_flutter" ||
     flutter pub add --dev mobileuse_flutter --path="$sdk/flutter/mobileuse_flutter"
-printf '\nTRACK_WIDGET_CREATION=true\n' >> ios/Flutter/Debug.xcconfig
+# The platform view probes are compiled in Runner, outside the Swift package.
+cat >> ios/Flutter/Debug.xcconfig <<'XCCONFIG'
+
+TRACK_WIDGET_CREATION=true
+SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG
+XCCONFIG
 
 if [ "$pm" = "cocoapods" ] && [ "$linkage" = "static" ]; then
     if [ ! -f ios/Podfile ]; then
