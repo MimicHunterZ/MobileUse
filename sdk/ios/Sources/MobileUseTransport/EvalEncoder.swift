@@ -12,15 +12,7 @@ private protocol AnyOptional {
 
 extension Optional: AnyOptional {
     var unwrappedOptional: Any? {
-        switch self {
-        case .some(let wrapped):
-            if let inner = wrapped as? any AnyOptional {
-                return inner.unwrappedOptional
-            }
-            return wrapped
-        case .none:
-            return nil
-        }
+        map { $0 as Any }
     }
 }
 
@@ -34,25 +26,12 @@ extension Dictionary: AnyDictionary {
     }
 }
 
-private protocol AnySequenceCollection {
-    func collectElements() -> [Any]
-}
+private protocol AnySequenceCollection: Sequence {}
 
-extension Array: AnySequenceCollection {
-    func collectElements() -> [Any] { map { $0 as Any } }
-}
-
-extension ArraySlice: AnySequenceCollection {
-    func collectElements() -> [Any] { map { $0 as Any } }
-}
-
-extension ContiguousArray: AnySequenceCollection {
-    func collectElements() -> [Any] { map { $0 as Any } }
-}
-
-extension Set: AnySequenceCollection {
-    func collectElements() -> [Any] { map { $0 as Any } }
-}
+extension Array: AnySequenceCollection {}
+extension ArraySlice: AnySequenceCollection {}
+extension ContiguousArray: AnySequenceCollection {}
+extension Set: AnySequenceCollection {}
 
 @objc private protocol WeakBarrierReadable {
     var usesWeakReadAndWriteBarriers: Bool { get }
@@ -160,40 +139,20 @@ internal struct EvalEncoder {
             case .exitObject(let id):
                 activePath.remove(id)
             case .finishArray(let count):
-                if count == 0 {
-                    results.append(.array([]))
-                } else {
-                    let items = Array(results.suffix(count))
-                    results.removeLast(count)
-                    results.append(.array(items))
-                }
+                let items = Array(results.suffix(count))
+                results.removeLast(count)
+                results.append(.array(items))
             case .finishMapObject(let keys):
-                if keys.isEmpty {
-                    results.append(.object([:]))
-                } else {
-                    let values = results.suffix(keys.count)
-                    var dict = [String: EvalData](minimumCapacity: keys.count)
-                    for (key, val) in zip(keys, values) {
-                        dict[key] = val
-                    }
-                    results.removeLast(keys.count)
-                    results.append(.object(dict))
-                }
+                let dict = Dictionary(uniqueKeysWithValues: zip(keys, results.suffix(keys.count)))
+                results.removeLast(keys.count)
+                results.append(.object(dict))
             case .finishMapPairs(let count):
-                if count == 0 {
-                    results.append(.array([]))
-                } else {
-                    let flat = Array(results.suffix(count * 2))
-                    results.removeLast(count * 2)
-                    var pairs: [EvalData] = []
-                    pairs.reserveCapacity(count)
-                    var index = 0
-                    while index < flat.count {
-                        pairs.append(.array([flat[index], flat[index + 1]]))
-                        index += 2
-                    }
-                    results.append(.array(pairs))
+                let start = results.count - count * 2
+                let pairs = stride(from: start, to: results.count, by: 2).map { index in
+                    EvalData.array([results[index], results[index + 1]])
                 }
+                results.removeLast(count * 2)
+                results.append(.array(pairs))
             case .enter(let raw):
                 guard let value = Self.unwrap(raw) else {
                     results.append(.null)
@@ -227,7 +186,7 @@ internal struct EvalEncoder {
                 } else if let dict = value as? any AnyDictionary {
                     pushEntries(dict.collectEntries(), into: &frames)
                 } else if let seq = value as? any AnySequenceCollection {
-                    pushElements(seq.collectElements(), into: &frames)
+                    pushElements(seq.map { $0 as Any }, into: &frames)
                 } else {
                     let summary = EvalValueSummary(
                         type: Self.typeName(of: value),
