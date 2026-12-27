@@ -52,6 +52,7 @@ try {
   ]) {
     accessSync(join(dist, file), constants.R_OK);
   }
+  execFileSync("bash", [join(cli, "native/build-log-pipe.sh"), dist], { stdio: "inherit" });
   const skill = readFileSync(join(dist, "skills/mobileuse/SKILL.md"), "utf8");
   assert(skill.includes(`version: "${version}"`));
   copyFileSync(join(root, "LICENSE"), join(cwd, "LICENSE"));

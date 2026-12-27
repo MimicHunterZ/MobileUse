@@ -56,6 +56,8 @@ try {
     accessSync(join(pkg, "dist", name), constants.X_OK);
   for (const name of ["adb-watch.mjs", "worker.mjs", "mobileuse-drag.jar", "index.d.mts"])
     accessSync(join(pkg, "dist", name), constants.R_OK);
+  for (const arch of ["x64", "arm64", "ppc64", "s390x"])
+    accessSync(join(pkg, "dist", `mobileuse-log-pipe-${arch}.node`), constants.R_OK);
   // Compile against the installed declaration with no workspace path aliases or ambient types.
   writeFileSync(
     join(cwd, "consumer.mts"),

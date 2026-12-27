@@ -14,7 +14,11 @@
 
 Android 的 `com.android.settings` 与其他包共享 UID。用 `dumpsys activity processes com.android.settings` 核对 PID、UID 和唯一的 `packageList` 成员。对同一 PID 的历史分别按进程名和包名查询，API 37 按包名从 0 条恢复到 78 条，与按进程名查询一致。API 24 两次均为 21 条。
 
-iOS 16 上同一进程历史的两次独立 `log show` 查询都返回 66 行。进程名和 PID 同时交给系统时耗时 18.55s，仅传 PID 时为 0.61s。现在指定 PID 时由系统先筛 PID，守护进程再核对其他字段。仅指定应用时，先按 `/<应用目录>.app/<可执行文件>` 后缀筛选，再核对映像归属。
+iOS 16 上同一进程历史的两次独立 `log show` 查询都返回 66 行。进程名和 PID 同时交给系统时耗时 18.55s，仅传 PID 时为 0.61s。指定 PID 时，系统只按 PID 预筛。未指定 PID 时，优先用应用的 `/<应用目录>.app/<可执行文件>` 后缀，其次用进程名后缀。守护进程再精确核对进程名、应用归属和其他条件。
+
+iOS 26.5 模拟器冷启动后，`mobileuse logs --since 30s --process SpringBoard` 曾超过默认的 10s 期限。加入路径预筛后，再次冷启动并按默认期限复测，iOS 26.5 在 4.106s 内返回 12,633 条，iOS 16.0 在 1.723s 内返回 8,060 条。
+
+另在 iOS 26.5 用 `log show` 固定时间窗口，在 `processImagePath ENDSWITH "SpringBoard"` 预筛前后各查一次全量日志。按时间、`machTimestamp`、PID、TID、路径和正文核对，保留重复次数。两次全量查询共有的 11,433 条 SpringBoard 记录均命中。计入 JSON 解析，预筛耗时 1.498s，两次全量查询分别耗时 3.551s 和 3.861s。
 
 Flutter iOS 重装后，`log show` 仍可能指向旧目录。Runner 的 arm64 UUID 与 `processImageUUID` 一致，按唯一映像 UUID 和应用内可执行文件路径可识别同包重装。不同包共用同一 Mach-O UUID 时也观察到旧目录。路径与当前安装不符且 UUID 对应多个包时，记录省略 `app`。受控实验在 `listapps` 与 `dwarfdump` 之间移除原路径，未按应用筛选时仍读到无归属的正文。
 
@@ -29,6 +33,10 @@ iOS 26.5 模拟器执行 `mobileuse logs --since 20m --timeout 3m`，管道逐�
 iOS 16 上用 `mobileuse run` 启动 Flutter 应用并监听，通过 eval 向 stdout 写入 2,096,000 个 U+0001，不换行。100ms 后向 stderr 写入等长样本并换行，再过 2ms 向 stdout 写入 62,001 个换行和 `END115`。两条长行逐字匹配，随后收到 62,000 条空行和结束标记。单独核对 stdout 批次，原先整帧 21,380,445 字节，超过 16 MiB，未交付任何记录。拆分后三帧依次交付 15,500、15,501、31,001 条，合计 62,002 条，顺序与内容一致。
 
 macOS 上先关闭 stdout 管道的唯一读端，再执行 `logs --app "$app" --launch --follow`。CLI 未报告就绪，应用保持未运行。无匹配记录时将监听输出接到 `sleep 1`，CLI 约 1.1s 后退出。
+
+Linux 6.12.58 arm64（glibc 2.36，Node.js 24.21.0）上用 Shell 匿名管道测试。启动前或运行中关闭读端，零字节写入仍返回 0，[Node-API 模块](../../packages/cli/native/log-pipe.c)通过 `poll` 检出关闭并报告 `EPIPE`。静默时探测 10,005 次，未写入额外字节，文件描述符数量保持 19。写满 65,536 字节后再探测 1,000 次，均未误报，读回数据完整。
+
+Linux 测试环境禁止监听 Unix 套接字，CLI 仅验证到等待连接守护进程的阶段。启动 1s 后关闭读端，CLI 正常退出，总耗时 1,129ms。
 
 ## 实时监听
 

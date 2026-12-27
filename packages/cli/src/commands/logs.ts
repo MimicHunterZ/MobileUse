@@ -1,4 +1,3 @@
-import { fstatSync, writeSync } from "node:fs";
 import { parseDurationMs } from "@mimichunterz/mobileuse-daemon/client";
 import {
   checkSchema,
@@ -112,42 +111,3 @@ export function scriptLogs(options: Record<string, unknown>) {
     },
   };
 }
-
-const empty = Buffer.alloc(0);
-
-function probeLogPipe(): NodeJS.ErrnoException | undefined {
-  try {
-    writeSync(process.stdout.fd, empty);
-    return undefined;
-  } catch (error) {
-    if (error instanceof Error) return error;
-    throw error;
-  }
-}
-
-export function monitorLogPipe(stop: (error: NodeJS.ErrnoException) => void) {
-  const stat = fstatSync(process.stdout.fd);
-  if (!stat.isFIFO() && !stat.isSocket()) return;
-  // A quiet subscription never writes a record that would expose a closed reader.
-  return setInterval(() => {
-    const error = probeLogPipe();
-    if (error) stop(error);
-  }, 250).unref();
-}
-
-export const writeLogs: LogConsumer = async (payload) => {
-  if ("ready" in payload) {
-    const error = probeLogPipe();
-    if (error?.code === "EPIPE") return false;
-    if (error) throw error;
-    process.stderr.write(`${JSON.stringify(payload)}\n`);
-    return true;
-  }
-  const json = payload.records.map((record) => JSON.stringify(record)).join("\n");
-  return new Promise<boolean>((resolve, reject) => {
-    process.stdout.write(`${json}\n`, (error) => {
-      if (error) reject(error);
-      else resolve(true);
-    });
-  });
-};

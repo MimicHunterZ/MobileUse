@@ -17,7 +17,7 @@ import {
   parseReleaseLock,
   releaseLock,
 } from "./commands/locks.ts";
-import { type LogConsumer, parseLogs, writeLogs } from "./commands/logs.ts";
+import { type LogConsumer, parseLogs } from "./commands/logs.ts";
 import { parseTree, tree } from "./commands/tree.ts";
 import { connectOrStartDaemon, type DaemonClient } from "./daemon-client.ts";
 
@@ -90,6 +90,7 @@ export class CommandSession {
     const { path, timeoutMs } = args;
     switch (path) {
       case "logs": {
+        if (!consume) throw new RpcProtocolError("INTERNAL", "Missing log consumer");
         const params = parseLogs(args, startedAt);
         const call = await this.connectBefore(params.deadlineMs);
         const remaining = params.deadlineMs - Date.now();
@@ -97,7 +98,7 @@ export class CommandSession {
         return {
           path,
           data: await call(DaemonMethod.LOGS, params, remaining, undefined, {
-            consume: consume ?? writeLogs,
+            consume,
             deadlineMs: params.deadlineMs,
           }),
         };
