@@ -31,6 +31,24 @@ if (!job) {
   const directory = mkdtempSync(join(tmpdir(), "mobileuse-ci-"));
   const { id, runtime, instrumentation } = job;
   if (runtime !== "offline") assert(device, "A device is required by the plan");
+  // A cold Xcode tool search can take longer than the daemon's five-second
+  // lookup. Check the real debugger before starting the app or its log stream.
+  // The CLI still resolves the tool itself. Never retry a submitted evaluation.
+  if (
+    job.batches.some(
+      (b) =>
+        b.platform === "ios" &&
+        (b.suites.includes("eval") || (b.app === "flutter" && b.suites.includes("logs"))),
+    )
+  ) {
+    const start = performance.now();
+    const debuggerPath = execFileSync("xcrun", ["--find", "lldb-dap"], {
+      encoding: "utf8",
+      timeout: 60_000,
+    }).trim();
+    execFileSync(debuggerPath, ["--help"], { stdio: "ignore", timeout: 60_000 });
+    console.log(`[ci] LLDB preflight: ${Math.round(performance.now() - start)} ms`);
+  }
   if (runtime === "api-35") {
     assert(device);
     const sdk = execFileSync("adb", ["-s", device, "shell", "getprop", "ro.build.version.sdk"], {
