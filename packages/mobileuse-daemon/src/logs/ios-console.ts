@@ -87,7 +87,6 @@ export async function launchConsole(
     const pid = Number(id);
     if (bundle !== app || !Number.isSafeInteger(pid) || pid <= 0)
       throw new RpcProtocolError("DISCONNECTED", "Cannot confirm simulator launch", { app });
-    child.stdin.write("+");
     await verifyConsole(app, pid, terminals, signal);
     query.checkActive();
     const process = basename(executable);
@@ -101,7 +100,10 @@ export async function launchConsole(
         );
       }
     }
-    await Promise.all([read("stdout"), read("stderr"), ended.promise]);
+    const reading = Promise.all([read("stdout"), read("stderr"), ended.promise]);
+    // Keep the relay alive until both pipes have readers, even if the app already exited.
+    child.stdin.write("+");
+    await reading;
     signal.throwIfAborted();
   } finally {
     stop();
