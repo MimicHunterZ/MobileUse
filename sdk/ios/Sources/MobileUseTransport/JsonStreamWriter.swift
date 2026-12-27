@@ -30,28 +30,7 @@ struct JsonStreamWriter {
             bytes.append(0x30)
             return
         }
-        var magnitude: UInt64
-        if value < 0 {
-            bytes.append(0x2D)
-            magnitude = value == Int64.min ? UInt64(Int64.max) + 1 : UInt64(-value)
-        } else {
-            magnitude = UInt64(value)
-        }
-        var digits = (
-            UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-            UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-            UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0),
-            UInt8(0), UInt8(0), UInt8(0), UInt8(0), UInt8(0)
-        )
-        withUnsafeMutableBytes(of: &digits) { buf in
-            var idx = 20
-            while magnitude > 0 {
-                idx -= 1
-                buf[idx] = UInt8(0x30 + (magnitude % 10))
-                magnitude /= 10
-            }
-            bytes.append(contentsOf: buf[idx..<20])
-        }
+        bytes.append(contentsOf: String(value).utf8)
     }
 
     mutating func double(_ value: Double) throws {

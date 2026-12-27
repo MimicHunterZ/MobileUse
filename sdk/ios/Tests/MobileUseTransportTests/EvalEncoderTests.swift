@@ -105,6 +105,13 @@ func encodesScalarsCollectionsHandlesCyclesAndDeepNesting() throws {
     #expect(encoder.encode([1, 2, 3][1...2]) == .array([.int(2), .int(3)]))
     #expect(encoder.encode(["a": 1, "b": 2]) == .object(["a": .int(1), "b": .int(2)]))
     #expect(encoder.encode([1: "one"]) == .array([.array([.int(1), .string("one")])]))
+    let nested: String??? = .some(.some("nested"))
+    let containers: [Any] = [nested as Any, ContiguousArray<Int>(), [String: Bool](), Set([1]), [3: "last"]]
+    let expected: EvalData = .array([
+        .string("nested"), .array([]), .object([:]), .array([.int(1)]),
+        .array([.array([.int(3), .string("last")])]),
+    ])
+    #expect(encoder.encode(containers) == expected)
     let anyHashableMap: [AnyHashable: Any] = [1: "one"]
     #expect(encoder.encode(anyHashableMap) == .array([.array([.int(1), .string("one")])]))
     let anyHashableTrue: [AnyHashable: Any] = [true: "yes"]

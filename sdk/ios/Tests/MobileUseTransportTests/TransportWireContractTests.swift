@@ -175,6 +175,30 @@ import Testing
     }
 }
 
+@Test func dynamicValuesKeepSiblingOrderAndEmptyContainers() throws {
+    let source = #"[{"a":[null,[],{},false],"b":{}},[],{},-9223372036854775808,9223372036854775807,0,2.25,"a\nb"]"#
+    let json = try GeneratedWireCodec.parseJson(Data(source.utf8))
+    let ext = try GeneratedWireCodec.decodeExtValue(json)
+    let eval = try GeneratedWireCodec.decodeEvalData(json)
+    #expect(GeneratedWireCodec.encodeExtValue(ext) == json)
+    #expect(GeneratedWireCodec.encodeEvalData(eval) == json)
+    var writer = JsonStreamWriter(capacity: 0)
+    try GeneratedWireCodec.writeExtValue(ext, to: &writer)
+    #expect(try GeneratedWireCodec.parseJson(Data(writer.bytes)) == json)
+    writer = JsonStreamWriter(capacity: 0)
+    try GeneratedWireCodec.writeEvalData(eval, to: &writer)
+    #expect(try GeneratedWireCodec.parseJson(Data(writer.bytes)) == json)
+    let bytes = try GeneratedWireCodec.stringifyJson(json, capacity: 0)
+    #expect(try GeneratedWireCodec.parseJson(bytes) == json)
+    #expect(String(decoding: bytes, as: UTF8.self).contains("-9223372036854775808,9223372036854775807,0,2.25"))
+    #expect(throws: ProtocolDecodeError("Non-finite ExtValue.double")) {
+        _ = try GeneratedWireCodec.decodeExtValue(.array([.double(.nan)]))
+    }
+    #expect(throws: ProtocolDecodeError("Non-finite EvalData.double")) {
+        _ = try GeneratedWireCodec.decodeEvalData(.object(["bad": .double(.infinity)]))
+    }
+}
+
 @Test func evalDataAndExtValueEncodeDeepNestingIteratively() throws {
     let finished = DispatchSemaphore(value: 0)
     nonisolated(unsafe) var evalPrefix = ""

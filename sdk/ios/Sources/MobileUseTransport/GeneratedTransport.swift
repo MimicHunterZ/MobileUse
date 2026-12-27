@@ -242,25 +242,13 @@ internal enum GeneratedWireCodec {
         while let step = stack.popLast() {
             switch step {
             case .finishArray(let count):
-                if count == 0 {
-                    results.append(.array([]))
-                } else {
-                    let items = Array(results.suffix(count))
-                    results.removeLast(count)
-                    results.append(.array(items))
-                }
+                let items = Array(results.suffix(count))
+                results.removeLast(count)
+                results.append(.array(items))
             case .finishObject(let keys):
-                if keys.isEmpty {
-                    results.append(.object([:]))
-                } else {
-                    let values = results.suffix(keys.count)
-                    var dict = [String: ExtValue](minimumCapacity: keys.count)
-                    for (key, value) in zip(keys, values) {
-                        dict[key] = value
-                    }
-                    results.removeLast(keys.count)
-                    results.append(.object(dict))
-                }
+                let dict = Dictionary(uniqueKeysWithValues: zip(keys, results.suffix(keys.count)))
+                results.removeLast(keys.count)
+                results.append(.object(dict))
             case .enter(let current):
                 switch current {
                 case .null:
@@ -282,10 +270,9 @@ internal enum GeneratedWireCodec {
                         stack.append(.enter(items[index]))
                     }
                 case .object(let dict):
-                    let pairs = Array(dict)
-                    stack.append(.finishObject(pairs.map(\.key)))
-                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(pairs[index].value))
+                    stack.append(.finishObject(Array(dict.keys)))
+                    for value in dict.values.reversed() {
+                        stack.append(.enter(value))
                     }
                 }
             }
@@ -304,25 +291,13 @@ internal enum GeneratedWireCodec {
         while let step = stack.popLast() {
             switch step {
             case .finishArray(let count):
-                if count == 0 {
-                    results.append(.array([]))
-                } else {
-                    let items = Array(results.suffix(count))
-                    results.removeLast(count)
-                    results.append(.array(items))
-                }
+                let items = Array(results.suffix(count))
+                results.removeLast(count)
+                results.append(.array(items))
             case .finishObject(let keys):
-                if keys.isEmpty {
-                    results.append(.object([:]))
-                } else {
-                    let values = results.suffix(keys.count)
-                    var dict = [String: JsonValue](minimumCapacity: keys.count)
-                    for (key, value) in zip(keys, values) {
-                        dict[key] = value
-                    }
-                    results.removeLast(keys.count)
-                    results.append(.object(dict))
-                }
+                let dict = Dictionary(uniqueKeysWithValues: zip(keys, results.suffix(keys.count)))
+                results.removeLast(keys.count)
+                results.append(.object(dict))
             case .enter(let current):
                 switch current {
                 case .null:
@@ -341,10 +316,9 @@ internal enum GeneratedWireCodec {
                         stack.append(.enter(items[index]))
                     }
                 case .object(let dict):
-                    let pairs = Array(dict)
-                    stack.append(.finishObject(pairs.map(\.key)))
-                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(pairs[index].value))
+                    stack.append(.finishObject(Array(dict.keys)))
+                    for value in dict.values.reversed() {
+                        stack.append(.enter(value))
                     }
                 }
             }
@@ -355,20 +329,14 @@ internal enum GeneratedWireCodec {
     internal static func writeExtValue(_ root: ExtValue, to writer: inout JsonStreamWriter) throws {
         enum Step {
             case value(ExtValue)
-            case closeArray
-            case closeObject
-            case comma
+            case byte(UInt8)
             case objectKey(String)
         }
         var stack: [Step] = [.value(root)]
         while let step = stack.popLast() {
             switch step {
-            case .comma:
-                writer.byte(0x2C)
-            case .closeArray:
-                writer.byte(0x5D)
-            case .closeObject:
-                writer.byte(0x7D)
+            case .byte(let byte):
+                writer.byte(byte)
             case .objectKey(let key):
                 writer.string(key)
                 writer.byte(0x3A)
@@ -390,10 +358,10 @@ internal enum GeneratedWireCodec {
                         writer.byte(0x5D)
                         continue
                     }
-                    stack.append(.closeArray)
+                    stack.append(.byte(0x5D))
                     for index in stride(from: items.count - 1, through: 0, by: -1) {
                         stack.append(.value(items[index]))
-                        if index > 0 { stack.append(.comma) }
+                        if index > 0 { stack.append(.byte(0x2C)) }
                     }
                 case .object(let dict):
                     writer.byte(0x7B)
@@ -401,12 +369,12 @@ internal enum GeneratedWireCodec {
                         writer.byte(0x7D)
                         continue
                     }
-                    stack.append(.closeObject)
+                    stack.append(.byte(0x7D))
                     let pairs = Array(dict)
                     for index in stride(from: pairs.count - 1, through: 0, by: -1) {
                         stack.append(.value(pairs[index].value))
                         stack.append(.objectKey(pairs[index].key))
-                        if index > 0 { stack.append(.comma) }
+                        if index > 0 { stack.append(.byte(0x2C)) }
                     }
                 }
             }
@@ -450,25 +418,13 @@ internal enum GeneratedWireCodec {
         while let step = stack.popLast() {
             switch step {
             case .finishArray(let count):
-                if count == 0 {
-                    results.append(.array([]))
-                } else {
-                    let items = Array(results.suffix(count))
-                    results.removeLast(count)
-                    results.append(.array(items))
-                }
+                let items = Array(results.suffix(count))
+                results.removeLast(count)
+                results.append(.array(items))
             case .finishObject(let keys):
-                if keys.isEmpty {
-                    results.append(.object([:]))
-                } else {
-                    let values = results.suffix(keys.count)
-                    var dict = [String: EvalData](minimumCapacity: keys.count)
-                    for (key, value) in zip(keys, values) {
-                        dict[key] = value
-                    }
-                    results.removeLast(keys.count)
-                    results.append(.object(dict))
-                }
+                let dict = Dictionary(uniqueKeysWithValues: zip(keys, results.suffix(keys.count)))
+                results.removeLast(keys.count)
+                results.append(.object(dict))
             case .enter(let current):
                 switch current {
                 case .null:
@@ -490,10 +446,9 @@ internal enum GeneratedWireCodec {
                         stack.append(.enter(items[index]))
                     }
                 case .object(let dict):
-                    let pairs = Array(dict)
-                    stack.append(.finishObject(pairs.map(\.key)))
-                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(pairs[index].value))
+                    stack.append(.finishObject(Array(dict.keys)))
+                    for value in dict.values.reversed() {
+                        stack.append(.enter(value))
                     }
                 }
             }
@@ -512,25 +467,13 @@ internal enum GeneratedWireCodec {
         while let step = stack.popLast() {
             switch step {
             case .finishArray(let count):
-                if count == 0 {
-                    results.append(.array([]))
-                } else {
-                    let items = Array(results.suffix(count))
-                    results.removeLast(count)
-                    results.append(.array(items))
-                }
+                let items = Array(results.suffix(count))
+                results.removeLast(count)
+                results.append(.array(items))
             case .finishObject(let keys):
-                if keys.isEmpty {
-                    results.append(.object([:]))
-                } else {
-                    let values = results.suffix(keys.count)
-                    var dict = [String: JsonValue](minimumCapacity: keys.count)
-                    for (key, value) in zip(keys, values) {
-                        dict[key] = value
-                    }
-                    results.removeLast(keys.count)
-                    results.append(.object(dict))
-                }
+                let dict = Dictionary(uniqueKeysWithValues: zip(keys, results.suffix(keys.count)))
+                results.removeLast(keys.count)
+                results.append(.object(dict))
             case .enter(let current):
                 switch current {
                 case .null:
@@ -549,10 +492,9 @@ internal enum GeneratedWireCodec {
                         stack.append(.enter(items[index]))
                     }
                 case .object(let dict):
-                    let pairs = Array(dict)
-                    stack.append(.finishObject(pairs.map(\.key)))
-                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(pairs[index].value))
+                    stack.append(.finishObject(Array(dict.keys)))
+                    for value in dict.values.reversed() {
+                        stack.append(.enter(value))
                     }
                 case .handle(let value):
                     results.append(encodeEvalHandle(value))
@@ -567,20 +509,14 @@ internal enum GeneratedWireCodec {
     internal static func writeEvalData(_ root: EvalData, to writer: inout JsonStreamWriter) throws {
         enum Step {
             case value(EvalData)
-            case closeArray
-            case closeObject
-            case comma
+            case byte(UInt8)
             case objectKey(String)
         }
         var stack: [Step] = [.value(root)]
         while let step = stack.popLast() {
             switch step {
-            case .comma:
-                writer.byte(0x2C)
-            case .closeArray:
-                writer.byte(0x5D)
-            case .closeObject:
-                writer.byte(0x7D)
+            case .byte(let byte):
+                writer.byte(byte)
             case .objectKey(let key):
                 writer.string(key)
                 writer.byte(0x3A)
@@ -602,10 +538,10 @@ internal enum GeneratedWireCodec {
                         writer.byte(0x5D)
                         continue
                     }
-                    stack.append(.closeArray)
+                    stack.append(.byte(0x5D))
                     for index in stride(from: items.count - 1, through: 0, by: -1) {
                         stack.append(.value(items[index]))
-                        if index > 0 { stack.append(.comma) }
+                        if index > 0 { stack.append(.byte(0x2C)) }
                     }
                 case .object(let dict):
                     writer.byte(0x7B)
@@ -613,12 +549,12 @@ internal enum GeneratedWireCodec {
                         writer.byte(0x7D)
                         continue
                     }
-                    stack.append(.closeObject)
+                    stack.append(.byte(0x7D))
                     let pairs = Array(dict)
                     for index in stride(from: pairs.count - 1, through: 0, by: -1) {
                         stack.append(.value(pairs[index].value))
                         stack.append(.objectKey(pairs[index].key))
-                        if index > 0 { stack.append(.comma) }
+                        if index > 0 { stack.append(.byte(0x2C)) }
                     }
                 case .handle(let value):
                     try writeEvalHandle(value, to: &writer)
