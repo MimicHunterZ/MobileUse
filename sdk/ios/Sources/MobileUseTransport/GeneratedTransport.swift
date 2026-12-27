@@ -240,98 +240,48 @@ internal enum GeneratedWireCodec {
     }
 
     internal static func decodeExtValue(_ root: JsonValue) throws -> ExtValue {
-        enum Step {
-            case enter(JsonValue)
-            case finishArray(Int)
-            case finishObject([String])
-        }
-        var stack: [Step] = [.enter(root)]
-        var results: [ExtValue] = []
-        while let step = stack.popLast() {
-            switch step {
-            case .finishArray(let count):
-                let items = Array(results.suffix(count))
-                results.removeLast(count)
-                results.append(.array(items))
-            case .finishObject(let keys):
-                let dict = Dictionary(uniqueKeysWithValues: zip(keys, results.suffix(keys.count)))
-                results.removeLast(keys.count)
-                results.append(.object(dict))
-            case .enter(let current):
-                switch current {
-                case .null:
-                    results.append(.null)
-                case .bool(let value):
-                    results.append(.bool(value))
-                case .int(let value):
-                    results.append(.int(value))
-                case .double(let value):
-                    guard value.isFinite else {
-                        throw ProtocolDecodeError("Non-finite ExtValue.double")
-                    }
-                    results.append(.double(value))
-                case .string(let value):
-                    results.append(.string(value))
-                case .array(let items):
-                    stack.append(.finishArray(items.count))
-                    for index in stride(from: items.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(items[index]))
-                    }
-                case .object(let dict):
-                    stack.append(.finishObject(Array(dict.keys)))
-                    for value in dict.values.reversed() {
-                        stack.append(.enter(value))
-                    }
+        try JsonTree.map(root, array: ExtValue.array, object: ExtValue.object) { current in
+            switch current {
+            case .null:
+                return .scalar(.null)
+            case .bool(let value):
+                return .scalar(.bool(value))
+            case .int(let value):
+                return .scalar(.int(value))
+            case .double(let value):
+                guard value.isFinite else {
+                    throw ProtocolDecodeError("Non-finite ExtValue.double")
                 }
+                return .scalar(.double(value))
+            case .string(let value):
+                return .scalar(.string(value))
+            case .array(let items):
+                return .array(items)
+            case .object(let fields):
+                return .object(fields)
             }
         }
-        return results.last ?? .null
     }
 
     internal static func encodeExtValue(_ root: ExtValue) -> JsonValue {
-        enum Step {
-            case enter(ExtValue)
-            case finishArray(Int)
-            case finishObject([String])
-        }
-        var stack: [Step] = [.enter(root)]
-        var results: [JsonValue] = []
-        while let step = stack.popLast() {
-            switch step {
-            case .finishArray(let count):
-                let items = Array(results.suffix(count))
-                results.removeLast(count)
-                results.append(.array(items))
-            case .finishObject(let keys):
-                let dict = Dictionary(uniqueKeysWithValues: zip(keys, results.suffix(keys.count)))
-                results.removeLast(keys.count)
-                results.append(.object(dict))
-            case .enter(let current):
-                switch current {
-                case .null:
-                    results.append(.null)
-                case .bool(let value):
-                    results.append(.bool(value))
-                case .int(let value):
-                    results.append(.int(value))
-                case .double(let value):
-                    results.append(.double(value))
-                case .string(let value):
-                    results.append(.string(value))
-                case .array(let items):
-                    stack.append(.finishArray(items.count))
-                    for index in stride(from: items.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(items[index]))
-                    }
-                case .object(let dict):
-                    stack.append(.finishObject(Array(dict.keys)))
-                    for value in dict.values.reversed() {
-                        stack.append(.enter(value))
-                    }
-                }
+        JsonTree.map(root, array: JsonValue.array, object: JsonValue.object) { current in
+            switch current {
+            case .null:
+                return .scalar(.null)
+            case .bool(let value):
+                return .scalar(.bool(value))
+            case .int(let value):
+                return .scalar(.int(value))
+            case .double(let value):
+                return .scalar(.double(value))
+            case .string(let value):
+                return .scalar(.string(value))
+            case .array(let items):
+                return .array(items)
+            case .object(let fields):
+                return .object(fields)
             }
         }
-        return results.last ?? .null
     }
 
     internal static func writeExtValue(_ root: ExtValue, to writer: inout JsonStreamWriter) throws {
@@ -374,102 +324,52 @@ internal enum GeneratedWireCodec {
     }
 
     internal static func decodeEvalData(_ root: JsonValue) throws -> EvalData {
-        enum Step {
-            case enter(JsonValue)
-            case finishArray(Int)
-            case finishObject([String])
-        }
-        var stack: [Step] = [.enter(root)]
-        var results: [EvalData] = []
-        while let step = stack.popLast() {
-            switch step {
-            case .finishArray(let count):
-                let items = Array(results.suffix(count))
-                results.removeLast(count)
-                results.append(.array(items))
-            case .finishObject(let keys):
-                let dict = Dictionary(uniqueKeysWithValues: zip(keys, results.suffix(keys.count)))
-                results.removeLast(keys.count)
-                results.append(.object(dict))
-            case .enter(let current):
-                switch current {
-                case .null:
-                    results.append(.null)
-                case .bool(let value):
-                    results.append(.bool(value))
-                case .int(let value):
-                    results.append(.int(value))
-                case .double(let value):
-                    guard value.isFinite else {
-                        throw ProtocolDecodeError("Non-finite EvalData.double")
-                    }
-                    results.append(.double(value))
-                case .string(let value):
-                    results.append(.string(value))
-                case .array(let items):
-                    stack.append(.finishArray(items.count))
-                    for index in stride(from: items.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(items[index]))
-                    }
-                case .object(let dict):
-                    stack.append(.finishObject(Array(dict.keys)))
-                    for value in dict.values.reversed() {
-                        stack.append(.enter(value))
-                    }
+        try JsonTree.map(root, array: EvalData.array, object: EvalData.object) { current in
+            switch current {
+            case .null:
+                return .scalar(.null)
+            case .bool(let value):
+                return .scalar(.bool(value))
+            case .int(let value):
+                return .scalar(.int(value))
+            case .double(let value):
+                guard value.isFinite else {
+                    throw ProtocolDecodeError("Non-finite EvalData.double")
                 }
+                return .scalar(.double(value))
+            case .string(let value):
+                return .scalar(.string(value))
+            case .array(let items):
+                return .array(items)
+            case .object(let fields):
+                return .object(fields)
             }
         }
-        return results.last ?? .null
     }
 
     internal static func encodeEvalData(_ root: EvalData) -> JsonValue {
-        enum Step {
-            case enter(EvalData)
-            case finishArray(Int)
-            case finishObject([String])
-        }
-        var stack: [Step] = [.enter(root)]
-        var results: [JsonValue] = []
-        while let step = stack.popLast() {
-            switch step {
-            case .finishArray(let count):
-                let items = Array(results.suffix(count))
-                results.removeLast(count)
-                results.append(.array(items))
-            case .finishObject(let keys):
-                let dict = Dictionary(uniqueKeysWithValues: zip(keys, results.suffix(keys.count)))
-                results.removeLast(keys.count)
-                results.append(.object(dict))
-            case .enter(let current):
-                switch current {
-                case .null:
-                    results.append(.null)
-                case .bool(let value):
-                    results.append(.bool(value))
-                case .int(let value):
-                    results.append(.int(value))
-                case .double(let value):
-                    results.append(.double(value))
-                case .string(let value):
-                    results.append(.string(value))
-                case .array(let items):
-                    stack.append(.finishArray(items.count))
-                    for index in stride(from: items.count - 1, through: 0, by: -1) {
-                        stack.append(.enter(items[index]))
-                    }
-                case .object(let dict):
-                    stack.append(.finishObject(Array(dict.keys)))
-                    for value in dict.values.reversed() {
-                        stack.append(.enter(value))
-                    }
-                case .handle(let value):
-                    results.append(encodeEvalHandle(value))
-                case .summary(let value):
-                    results.append(encodeEvalValueSummary(value))
-                }
+        JsonTree.map(root, array: JsonValue.array, object: JsonValue.object) { current in
+            switch current {
+            case .null:
+                return .scalar(.null)
+            case .bool(let value):
+                return .scalar(.bool(value))
+            case .int(let value):
+                return .scalar(.int(value))
+            case .double(let value):
+                return .scalar(.double(value))
+            case .string(let value):
+                return .scalar(.string(value))
+            case .array(let items):
+                return .array(items)
+            case .object(let fields):
+                return .object(fields)
+            case .handle(let value):
+                return .scalar(encodeEvalHandle(value))
+            case .summary(let value):
+                return .scalar(encodeEvalValueSummary(value))
             }
         }
-        return results.last ?? .null
     }
 
     internal static func writeEvalData(_ root: EvalData, to writer: inout JsonStreamWriter) throws {
