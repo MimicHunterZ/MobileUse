@@ -27,6 +27,37 @@ bool release(String id) =>
     MobileUseEvalBridge.release(wire.EvalReleaseParams(pinId: id)).released;
 
 void main() {
+  test('captures siblings before a nested lazy value mutates its parent', () {
+    final list = <Object?>[];
+    final map = <Object?, Object?>{};
+    var reads = 0;
+    Iterable<Object?> changeParents() sync* {
+      reads++;
+      list.clear();
+      map.clear();
+      yield null;
+    }
+
+    list.addAll([changeParents(), 2]);
+    map.addAll({1: list, 'next': 3});
+    expect(jsonDecode(encodeEvalValue(map)), {
+      'value': [
+        [
+          1,
+          [
+            [null],
+            2,
+          ],
+        ],
+        ['next', 3],
+      ],
+      'handles': [],
+    });
+    expect(reads, 1);
+    expect(list, isEmpty);
+    expect(map, isEmpty);
+  });
+
   test(
     'rejects malformed extension params without consuming the prepared body',
     () async {
