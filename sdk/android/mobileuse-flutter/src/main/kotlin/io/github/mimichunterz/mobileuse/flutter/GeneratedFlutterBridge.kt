@@ -123,18 +123,12 @@ internal class FlutterSnapshotPayload private constructor(
         }
 
         private val allNodeActionKind = NodeActionKind.values()
-        private fun decodeNodeActionKind(value: FlutterJsonValue): NodeActionKind {
-            val raw = value.asString("NodeActionKind")
-            return allNodeActionKind.firstOrNull { it.wireValue == raw }
-                ?: throw FlutterDecodeException("Unknown NodeActionKind: $raw")
-        }
+        private fun decodeNodeActionKind(value: FlutterJsonValue): NodeActionKind =
+            value.asEnum("NodeActionKind", allNodeActionKind) { it.wireValue }
 
         private val allOffscreenDirection = OffscreenDirection.values()
-        private fun decodeOffscreenDirection(value: FlutterJsonValue): OffscreenDirection {
-            val raw = value.asString("OffscreenDirection")
-            return allOffscreenDirection.firstOrNull { it.wireValue == raw }
-                ?: throw FlutterDecodeException("Unknown OffscreenDirection: $raw")
-        }
+        private fun decodeOffscreenDirection(value: FlutterJsonValue): OffscreenDirection =
+            value.asEnum("OffscreenDirection", allOffscreenDirection) { it.wireValue }
 
         private val keysNodeState = setOf("enabled", "checked", "selected", "focused", "scrollable")
         private fun decodeNodeState(value: FlutterJsonValue): NodeState {
@@ -484,6 +478,12 @@ private fun FlutterJsonValue.asObject(label: String): FlutterJsonObject = expect
 private fun FlutterJsonValue.asArray(label: String): FlutterJsonArray = expect(label, "array")
 
 private fun FlutterJsonValue.asString(label: String): String = expect<FlutterJsonString>(label, "string").value
+
+private inline fun <T : Enum<T>> FlutterJsonValue.asEnum(label: String, entries: Array<T>, wireValue: (T) -> String): T {
+    val raw = asString(label)
+    return entries.firstOrNull { wireValue(it) == raw }
+        ?: throw FlutterDecodeException("Unknown $label: $raw")
+}
 
 private fun FlutterJsonValue.asBoolean(label: String): Boolean = expect<FlutterJsonBool>(label, "boolean").value
 
