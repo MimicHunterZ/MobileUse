@@ -1045,16 +1045,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    internal static func encodeEvalThread(_ value: EvalThread) -> JsonValue { .string(value.rawValue) }
-
-    internal static func decodeEvalThread(_ value: JsonValue) throws -> EvalThread {
-        let raw = try asString(value, "EvalThread")
-        guard let decoded = EvalThread(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown EvalThread: \(raw)")
-        }
-        return decoded
-    }
-
     internal static func encodeEvalUnbound(_ _: EvalUnbound) -> JsonValue {
         .object([
             "kind": .string("unbound"),
@@ -1124,24 +1114,6 @@ internal enum GeneratedWireCodec {
         default:
             throw ProtocolDecodeError("Unknown EvalTarget.kind: \(tag)")
         }
-    }
-
-    internal static func encodeAndroidEvalParams(_ value: AndroidEvalParams) -> JsonValue {
-        .object([
-            "dex": .array(value.dex.map { item in .string(item) }),
-            "target": encodeEvalTarget(value.target),
-            "thread": encodeEvalThread(value.thread),
-        ])
-    }
-
-    private static let keysAndroidEvalParams: Set<String> = ["dex", "target", "thread"]
-    internal static func decodeAndroidEvalParams(_ value: JsonValue) throws -> AndroidEvalParams {
-        let obj = try strictObject(value, "AndroidEvalParams", keysAndroidEvalParams)
-        return AndroidEvalParams(
-            dex: try asArray(try require("dex", in: obj, owner: "AndroidEvalParams"), "AndroidEvalParams.dex").map { item in try asString(item, "AndroidEvalParams.dex[]") },
-            target: try decodeEvalTarget(try require("target", in: obj, owner: "AndroidEvalParams")),
-            thread: try decodeEvalThread(try require("thread", in: obj, owner: "AndroidEvalParams"))
-        )
     }
 
     internal static func encodeIosEvalResolveParams(_ value: IosEvalResolveParams) -> JsonValue {
@@ -1236,24 +1208,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    internal static func encodeFlutterEvalResolveParams(_ value: FlutterEvalResolveParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["target"] = encodeEvalTarget(value.target)
-        fields["session"] = .int(Int64(value.session))
-        if let fieldValue = value.pinTtlMs { fields["pinTtlMs"] = .int(Int64(fieldValue)) }
-        return .object(fields)
-    }
-
-    private static let keysFlutterEvalResolveParams: Set<String> = ["target", "session", "pinTtlMs"]
-    internal static func decodeFlutterEvalResolveParams(_ value: JsonValue) throws -> FlutterEvalResolveParams {
-        let obj = try strictObject(value, "FlutterEvalResolveParams", keysFlutterEvalResolveParams)
-        return FlutterEvalResolveParams(
-            target: try decodeEvalTarget(try require("target", in: obj, owner: "FlutterEvalResolveParams")),
-            session: try asInt(try require("session", in: obj, owner: "FlutterEvalResolveParams"), "FlutterEvalResolveParams.session"),
-            pinTtlMs: try optional("pinTtlMs", in: obj) { raw in try asInt(raw, "FlutterEvalResolveParams.pinTtlMs") }
-        )
-    }
-
     internal static func encodeFlutterEvalResolveResult(_ value: FlutterEvalResolveResult) -> JsonValue {
         .object([
             "vmServiceUri": .string(value.vmServiceUri),
@@ -1269,20 +1223,6 @@ internal enum GeneratedWireCodec {
             vmServiceUri: try asString(try require("vmServiceUri", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
             isolateId: try asString(try require("isolateId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
             pinId: try asString(try require("pinId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.pinId")
-        )
-    }
-
-    internal static func encodeFlutterEvalCloseParams(_ value: FlutterEvalCloseParams) -> JsonValue {
-        .object([
-            "session": .int(Int64(value.session)),
-        ])
-    }
-
-    private static let keysFlutterEvalCloseParams: Set<String> = ["session"]
-    internal static func decodeFlutterEvalCloseParams(_ value: JsonValue) throws -> FlutterEvalCloseParams {
-        let obj = try strictObject(value, "FlutterEvalCloseParams", keysFlutterEvalCloseParams)
-        return FlutterEvalCloseParams(
-            session: try asInt(try require("session", in: obj, owner: "FlutterEvalCloseParams"), "FlutterEvalCloseParams.session")
         )
     }
 
@@ -1432,66 +1372,6 @@ internal enum GeneratedWireCodec {
             call: try asString(try require("call", in: obj, owner: "FlutterCallSite"), "FlutterCallSite.call"),
             local: try asBool(try require("local", in: obj, owner: "FlutterCallSite"), "FlutterCallSite.local"),
             depth: try asInt(try require("depth", in: obj, owner: "FlutterCallSite"), "FlutterCallSite.depth")
-        )
-    }
-
-    internal static func encodeFlutterElementTable(_ value: FlutterElementTable) -> JsonValue {
-        .object([
-            "isolateId": .string(value.isolateId),
-            "viewId": .int(Int64(value.viewId)),
-            "byNode": .array(value.byNode.map { item in .int(Int64(item)) }),
-            "retained": .array(value.retained.map { item in .int(Int64(item)) }),
-        ])
-    }
-
-    private static let keysFlutterElementTable: Set<String> = ["isolateId", "viewId", "byNode", "retained"]
-    internal static func decodeFlutterElementTable(_ value: JsonValue) throws -> FlutterElementTable {
-        let obj = try strictObject(value, "FlutterElementTable", keysFlutterElementTable)
-        return FlutterElementTable(
-            isolateId: try asString(try require("isolateId", in: obj, owner: "FlutterElementTable"), "FlutterElementTable.isolateId"),
-            viewId: try asInt(try require("viewId", in: obj, owner: "FlutterElementTable"), "FlutterElementTable.viewId"),
-            byNode: try asArray(try require("byNode", in: obj, owner: "FlutterElementTable"), "FlutterElementTable.byNode").map { item in try asInt(item, "FlutterElementTable.byNode[]") },
-            retained: try asArray(try require("retained", in: obj, owner: "FlutterElementTable"), "FlutterElementTable.retained").map { item in try asInt(item, "FlutterElementTable.retained[]") }
-        )
-    }
-
-    internal static func encodeFlutterSourceSite(_ value: FlutterSourceSite) -> JsonValue {
-        .object([
-            "fileIndex": .int(Int64(value.fileIndex)),
-            "line": .int(Int64(value.line)),
-            "column": .int(Int64(value.column)),
-            "call": .string(value.call),
-            "local": .bool(value.local),
-        ])
-    }
-
-    private static let keysFlutterSourceSite: Set<String> = ["fileIndex", "line", "column", "call", "local"]
-    internal static func decodeFlutterSourceSite(_ value: JsonValue) throws -> FlutterSourceSite {
-        let obj = try strictObject(value, "FlutterSourceSite", keysFlutterSourceSite)
-        return FlutterSourceSite(
-            fileIndex: try asInt(try require("fileIndex", in: obj, owner: "FlutterSourceSite"), "FlutterSourceSite.fileIndex"),
-            line: try asInt(try require("line", in: obj, owner: "FlutterSourceSite"), "FlutterSourceSite.line"),
-            column: try asInt(try require("column", in: obj, owner: "FlutterSourceSite"), "FlutterSourceSite.column"),
-            call: try asString(try require("call", in: obj, owner: "FlutterSourceSite"), "FlutterSourceSite.call"),
-            local: try asBool(try require("local", in: obj, owner: "FlutterSourceSite"), "FlutterSourceSite.local")
-        )
-    }
-
-    internal static func encodeFlutterSourceTable(_ value: FlutterSourceTable) -> JsonValue {
-        .object([
-            "files": .array(value.files.map { item in .string(item) }),
-            "sites": .array(value.sites.map { item in encodeFlutterSourceSite(item) }),
-            "byNode": .array(value.byNode.map { item in .int(Int64(item)) }),
-        ])
-    }
-
-    private static let keysFlutterSourceTable: Set<String> = ["files", "sites", "byNode"]
-    internal static func decodeFlutterSourceTable(_ value: JsonValue) throws -> FlutterSourceTable {
-        let obj = try strictObject(value, "FlutterSourceTable", keysFlutterSourceTable)
-        return FlutterSourceTable(
-            files: try asArray(try require("files", in: obj, owner: "FlutterSourceTable"), "FlutterSourceTable.files").map { item in try asString(item, "FlutterSourceTable.files[]") },
-            sites: try asArray(try require("sites", in: obj, owner: "FlutterSourceTable"), "FlutterSourceTable.sites").map { item in try decodeFlutterSourceSite(item) },
-            byNode: try asArray(try require("byNode", in: obj, owner: "FlutterSourceTable"), "FlutterSourceTable.byNode").map { item in try asInt(item, "FlutterSourceTable.byNode[]") }
         )
     }
 

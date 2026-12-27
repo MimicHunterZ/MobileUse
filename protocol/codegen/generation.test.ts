@@ -7,6 +7,7 @@ import {
   FlutterEvalCloseParamsSchema,
   FlutterSnapshotNodeSchema,
   FlutterSnapshotSchema,
+  FlutterSourceTableSchema,
   PROTOCOL_SCHEMAS,
   SDK_MODULES,
 } from "../schema/index.ts";
@@ -493,6 +494,46 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     // The generator also runs directly under Node, without a type-checking step.
     Reflect.deleteProperty(service, "serviceType");
     expect(generate).toThrow(/Android serviceType is required for ui/);
+  });
+
+  it("limits transport codecs to each platform and follows new RPC dependencies", () => {
+    const ir = buildIR(PROTOCOL_SCHEMAS);
+    const plan = buildGenerationPlan(ir, [], SDK_MODULES);
+    const kotlin = emitKotlinTransport(plan, constants);
+    const swift = emitSwiftTransport(plan, constants);
+    for (const code of [kotlin, swift]) {
+      expect(code).not.toContain("encodeFlutterSourceTable");
+      expect(code).not.toContain("decodeFlutterSourceSite");
+      expect(code).toContain("encodeEvalHandle");
+      expect(code).toContain("encodeEvalValueSummary");
+      expect(code).toContain("decodeSessionWelcomeParams");
+      expect(code).toContain("encodeSessionHelloParams");
+    }
+    expect(swift).toContain("decodeIosEvalExecuteParams");
+    expect(kotlin).not.toContain("decodeIosEvalExecuteParams");
+    expect(kotlin).toContain("decodeAndroidEvalParams");
+    expect(swift).not.toContain("decodeAndroidEvalParams");
+
+    const ui = SDK_MODULES.find((mod) => mod.key === "UI");
+    expect.assert(ui);
+    const methods = [
+      ...ui.methods,
+      {
+        key: "SOURCES",
+        name: "sources",
+        params: FlutterEvalCloseParamsSchema,
+        result: FlutterSourceTableSchema,
+        platforms: ["android"] as const,
+        streaming: false,
+        invalidArgsMessage: "Invalid source request",
+      },
+    ];
+    const extended = buildGenerationPlan(ir, [], [{ ...ui, methods }]);
+    const android = emitKotlinTransport(extended, constants);
+    expect(android).toContain("decodeFlutterEvalCloseParams");
+    expect(android).toContain("encodeFlutterSourceTable");
+    expect(android).toContain("decodeFlutterSourceSite");
+    expect(emitSwiftTransport(extended, constants)).not.toContain("encodeFlutterSourceTable");
   });
 
   it("rejects conflicting Android types for a shared service name", () => {
