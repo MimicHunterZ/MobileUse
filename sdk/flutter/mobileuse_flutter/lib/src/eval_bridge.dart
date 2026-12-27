@@ -43,65 +43,60 @@ String encodeEvalValue(Object? value) =>
     wire.EvalDataWriter.encode((out) => _writeEvalData(out, value));
 
 void _writeEvalData(wire.EvalDataWriter out, Object? root) {
-  final steps = <_EncodeStep>[_EnterStep(root)];
+  final steps = <Object?>[root];
   final ancestors = Set<Object>.identity();
 
   while (steps.isNotEmpty) {
-    final step = steps.removeLast();
-    switch (step) {
-      case _MapEntriesStep(:final entries, :final asObject):
+    final value = steps.removeLast();
+    switch (value) {
+      case _MapEntries(:final entries, :final asObject):
         if (!entries.moveNext()) continue;
         final entry = entries.current;
-        steps.add(step);
+        steps.add(value);
         if (asObject) {
           out.writeKey(entry.key as String);
-          steps.add(_EnterStep(entry.value));
+          steps.add(entry.value);
         } else {
           out.beginArray();
-          steps.add(const _EndPairStep());
-          steps.add(_EnterStep(entry.value));
-          steps.add(_EnterStep(entry.key));
+          steps.add(const _EndContainer(null));
+          steps.add(entry.value);
+          steps.add(entry.key);
         }
-      case _EndPairStep():
+      case _EndContainer(:final owner):
+        if (owner != null) ancestors.remove(owner);
         out.endContainer();
-      case _ExitContainerStep(:final container):
-        ancestors.remove(container);
-        out.endContainer();
-      case _EnterStep(:final value):
-        switch (value) {
-          case null:
-            out.writeNull();
-          case bool():
-            out.writeBool(value);
-          case String():
-            out.writeString(value);
-          case int() when value > _maxSafeJsInt || value < _minSafeJsInt:
-          case double() when !value.isFinite:
-            out.writeString(value.toString());
-          case num():
-            out.writeNumber(value);
-          case Iterable<Object?>() when ancestors.add(value):
-            out.beginArray();
-            steps.add(_ExitContainerStep(value));
-            final items = value is List<Object?>
-                ? value
-                : value.toList(growable: false);
-            for (var i = items.length - 1; i >= 0; i--) {
-              steps.add(_EnterStep(items[i]));
-            }
-          case Map<Object?, Object?>() when ancestors.add(value):
-            final entries = value.entries.toList(growable: false);
-            final asObject = _hasUniqueStringKeys(entries);
-            if (asObject) {
-              out.beginObject();
-            } else {
-              out.beginArray();
-            }
-            steps.add(_ExitContainerStep(value));
-            steps.add(_MapEntriesStep(entries.iterator, asObject));
-          default:
-            _writeHandle(out, value);
+      case null:
+        out.writeNull();
+      case bool():
+        out.writeBool(value);
+      case String():
+        out.writeString(value);
+      case int() when value > _maxSafeJsInt || value < _minSafeJsInt:
+      case double() when !value.isFinite:
+        out.writeString(value.toString());
+      case num():
+        out.writeNumber(value);
+      case Iterable<Object?>() when ancestors.add(value):
+        out.beginArray();
+        steps.add(_EndContainer(value));
+        final items = value is List<Object?>
+            ? value
+            : value.toList(growable: false);
+        for (var i = items.length - 1; i >= 0; i--) {
+          steps.add(items[i]);
         }
+      case Map<Object?, Object?>() when ancestors.add(value):
+        final entries = value.entries.toList(growable: false);
+        final asObject = _hasUniqueStringKeys(entries);
+        if (asObject) {
+          out.beginObject();
+        } else {
+          out.beginArray();
+        }
+        steps.add(_EndContainer(value));
+        steps.add(_MapEntries(entries.iterator, asObject));
+      default:
+        _writeHandle(out, value);
     }
   }
 }
@@ -125,28 +120,15 @@ bool _hasUniqueStringKeys(List<MapEntry<Object?, Object?>> entries) {
   return true;
 }
 
-sealed class _EncodeStep {
-  const _EncodeStep();
-}
-
-final class _EnterStep extends _EncodeStep {
-  const _EnterStep(this.value);
-  final Object? value;
-}
-
-final class _MapEntriesStep extends _EncodeStep {
-  const _MapEntriesStep(this.entries, this.asObject);
+final class _MapEntries {
+  const _MapEntries(this.entries, this.asObject);
   final Iterator<MapEntry<Object?, Object?>> entries;
   final bool asObject;
 }
 
-final class _EndPairStep extends _EncodeStep {
-  const _EndPairStep();
-}
-
-final class _ExitContainerStep extends _EncodeStep {
-  const _ExitContainerStep(this.container);
-  final Object container;
+final class _EndContainer {
+  const _EndContainer(this.owner);
+  final Object? owner;
 }
 
 abstract final class MobileUseEvalBridge {
