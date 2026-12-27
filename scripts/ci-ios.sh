@@ -4,8 +4,8 @@ set -euo pipefail
 # Use only the selected iPhone on the disposable runner.
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 : "${IOS_RUNTIME:?}" "${IOS_MODEL:?}"
-# The simulator and workspace build have no dependency on each other. There
-# is only one writer to dist, and both must finish before any tests are run.
+# Overlap the workspace build with Xcode and device discovery. Booting iOS
+# while compiling native helpers was much slower on the hosted Macs.
 prepare_workspace() {
   pnpm install --frozen-lockfile
   node e2e/shared/build.ts
@@ -20,14 +20,17 @@ cleanup() {
 trap cleanup EXIT
 xcodebuild -version
 /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/Info.plist
-udid=$(xcrun simctl list devices available --json |
+selected=$(xcrun simctl list devices available --json |
   jq -er --arg runtime "com.apple.CoreSimulator.SimRuntime.iOS-$IOS_RUNTIME" --arg name "$IOS_MODEL" \
     '[.devices[$runtime][] | select(.name == $name)] | if length == 1 then .[0].udid else error("Expected one simulator") end')
+selected_at=$SECONDS
+wait "$prepare_pid"
+prepare_pid=""
+udid=$selected
 export MOBILEUSE_E2E_DEVICE="$udid"
+echo "[ci] simulator selected after ${selected_at}s, starting boot after ${SECONDS}s"
 for attempt in 1 2 3; do
   if node scripts/ci-boot.ts "$udid" "$attempt"; then
-    wait "$prepare_pid"
-    prepare_pid=""
     echo "[ci] simulator and CLI ready after ${SECONDS}s"
     node scripts/ci-device.ts
     exit 0

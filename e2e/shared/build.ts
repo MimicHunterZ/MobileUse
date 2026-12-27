@@ -63,7 +63,7 @@ export function buildCli(root: string) {
   return "built";
 }
 
-// CI prepares dist concurrently with boot. The normal launcher rechecks this
+// CI prepares dist during device discovery. The normal launcher rechecks this
 // same stamp and output set before each batch.
 if (import.meta.main) {
   const root = join(import.meta.dirname, "../..");
