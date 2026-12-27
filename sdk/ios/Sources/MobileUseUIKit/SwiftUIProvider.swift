@@ -115,16 +115,10 @@ private final class SwiftUIFreezer {
         let inButton: Bool
     }
 
-    private struct BranchOverride {
-        let stackIndex: Int
-        let zIndex: Double
-        let allowsHit: Bool
-    }
-
-    private struct OrderedBranch {
-        let node: ParsedSwiftUINode
-        let override: BranchOverride
-        let conditional: Bool
+    private struct Branch {
+        let index: Int
+        let slot: StackSlot
+        var paintOrder: (Double, Int) { (slot.zIndex, index) }
     }
 
     private struct FrozenNode {
@@ -140,7 +134,6 @@ private final class SwiftUIFreezer {
     private let registry: NodeRegistry
     private let visibility: (CGRect, CGRect) -> NodeVisibility?
     private var hasResolvedLayout = false
-    private var candidates: [SwiftUIIdentity: Int] = [:]
 
     init(
         host: UIView,
@@ -161,14 +154,9 @@ private final class SwiftUIFreezer {
 
     func freeze(_ roots: [ParsedSwiftUINode]) throws -> [RawNode] {
         hasResolvedLayout = false
-        var pending = roots
-        while let node = pending.popLast() {
-            if let key = node.identity { candidates[key, default: 0] += 1 }
-            pending += node.children
-        }
         let frozen = try roots.map { root in
             let state = FreezeState(space: rootSpace, hidden: false, allowsHit: true, inButton: false)
-            return try freeze(root, state: state, branchOverride: nil).raw
+            return try freeze(root, state: state, branch: nil).raw
         }
         guard hasResolvedLayout else {
             throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing layout")
@@ -179,13 +167,13 @@ private final class SwiftUIFreezer {
     private func freeze(
         _ node: ParsedSwiftUINode,
         state: FreezeState,
-        branchOverride: BranchOverride?
+        branch: Branch?
     ) throws -> FrozenNode {
         try Task.checkCancellation()
         let id = registry.idForCandidate(
             provider: SwiftUIProvider.providerId, host: host,
             identity: node.identity,
-            ambiguous: node.identity.map { candidates[$0] != 1 } ?? false
+            ambiguous: node.ambiguousIdentity
         ) { identity in
             SwiftUINodeHandle(host: host, identity: identity, source: node.source)
         }
@@ -195,23 +183,20 @@ private final class SwiftUIFreezer {
             ios.mountCandidates = mountMeta.candidates
             ios.mountSource = mountMeta.source
         }
-        if let branchOverride {
-            ios.stackIndex = branchOverride.stackIndex
-            ios.zIndex = branchOverride.zIndex
+        if let branch {
+            ios.stackIndex = branch.index
+            ios.zIndex = branch.slot.zIndex
         }
-        let order = node.slots.isEmpty ? nil : orderedBranches(for: node)
+        let branches = node.slots.isEmpty ? nil : branchesByChild(node)
         if !node.slots.isEmpty {
-            ios.paintOrder = order == nil ? "ambiguous" : "zIndex+tuple"
+            ios.paintOrder = branches == nil ? "ambiguous" : "zIndex+tuple"
         }
-        let nodeAllowsHit = node.allowsHit && (branchOverride?.allowsHit ?? true)
+        let nodeAllowsHit = node.allowsHit && (branch?.slot.allowsHit ?? true)
         let allowsHit = state.allowsHit && nodeAllowsHit
         if !allowsHit && (node.isButton || !nodeAllowsHit) {
             ios.allowsHitTesting = false
         }
 
-        let childOverrides = Dictionary(
-            uniqueKeysWithValues: (order ?? []).map { (ObjectIdentifier($0.node), $0.override) }
-        )
         let childSpace: LayoutSpace
         if let scroll = mounts.scrollView(for: node) {
             childSpace = state.space.content(of: scroll)
@@ -220,20 +205,18 @@ private final class SwiftUIFreezer {
         } else {
             childSpace = state.space
         }
-        var nested: [RawNode] = []
-        var childTargets: [ObjectIdentifier: [Occlusion.StackMember]] = [:]
+        let childState = FreezeState(
+            space: childSpace,
+            hidden: hidden,
+            allowsHit: allowsHit,
+            inButton: state.inButton || node.isButton
+        )
         var frozenChildren: [FrozenNode] = []
-        for child in node.children {
-            let childState = FreezeState(
-                space: childSpace,
-                hidden: hidden,
-                allowsHit: allowsHit,
-                inButton: state.inButton || node.isButton
-            )
-            let frozen = try freeze(child, state: childState, branchOverride: childOverrides[ObjectIdentifier(child)])
-            nested.append(frozen.raw)
-            childTargets[ObjectIdentifier(child)] = frozen.targets
+        var nested: [RawNode] = []
+        for (index, child) in node.children.enumerated() {
+            let frozen = try freeze(child, state: childState, branch: branches?[index])
             frozenChildren.append(frozen)
+            nested.append(frozen.raw)
         }
         let native = mounts.nativeNode(for: node)
         if let native { nested.append(native) }
@@ -305,11 +288,12 @@ private final class SwiftUIFreezer {
         guard allowsHit, !resolvedHidden else {
             return FrozenNode(raw: raw, hitPath: hitPath, targets: [])
         }
-        if let order {
-            occlusion.stack(id, branches: order.map { branch in
+        if let branches {
+            let order = branches.indices.sorted { branches[$0].paintOrder < branches[$1].paintOrder }
+            occlusion.stack(id, branches: order.map { index in
                 Occlusion.StackBranch(
-                    targets: childTargets[ObjectIdentifier(branch.node)] ?? [],
-                    conditional: branch.conditional
+                    targets: frozenChildren[index].targets,
+                    conditional: branches[index].slot.conditional
                 )
             })
         }
@@ -353,31 +337,24 @@ private final class SwiftUIFreezer {
         return (.zero, "none")
     }
 
-    private func orderedBranches(for node: ParsedSwiftUINode) -> [OrderedBranch]? {
+    private func branchesByChild(_ node: ParsedSwiftUINode) -> [Branch]? {
         guard node.slots.count == node.children.count else { return nil }
-        var unmatched = node.children
-        var ordered = [Int: ParsedSwiftUINode]()
-        for index in node.slots.indices {
-            let slot = node.slots[index]
-            guard slot.storage != nil || slot.label != nil else { continue }
-            let matches = unmatched.filter { $0.matches(slot) }
+        var assigned = [Branch?](repeating: nil, count: node.children.count)
+        var unnamed: Branch?
+        for (index, slot) in node.slots.enumerated() {
+            let branch = Branch(index: index, slot: slot)
+            guard slot.storage != nil || slot.label != nil else {
+                guard unnamed == nil else { return nil }
+                unnamed = branch
+                continue
+            }
+            let matches = node.children.indices.filter {
+                assigned[$0] == nil && node.children[$0].matches(slot)
+            }
             guard matches.count == 1 else { return nil }
-            ordered[index] = matches[0]
-            unmatched.removeAll { $0 === matches[0] }
+            assigned[matches[0]] = branch
         }
-        if unmatched.count == 1, let index = node.slots.indices.first(where: { ordered[$0] == nil }) {
-            ordered[index] = unmatched[0]
-        }
-        guard ordered.count == node.slots.count else { return nil }
-        return node.slots.indices.sorted { node.slots[$0].zIndex < node.slots[$1].zIndex }.compactMap { index in
-            guard let branch = ordered[index] else { return nil }
-            let slot = node.slots[index]
-            return OrderedBranch(
-                node: branch,
-                override: BranchOverride(stackIndex: index, zIndex: slot.zIndex, allowsHit: slot.allowsHit),
-                conditional: slot.conditional
-            )
-        }
+        return assigned.compactMap { $0 ?? unnamed }
     }
 }
 

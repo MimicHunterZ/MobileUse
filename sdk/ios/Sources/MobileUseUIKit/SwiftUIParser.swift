@@ -9,6 +9,7 @@ import UIKit
 @MainActor
 final class ParsedSwiftUINode {
     let identity: SwiftUIIdentity?
+    fileprivate(set) var ambiguousIdentity = false
     let name: String
     fileprivate(set) var source: SwiftUICallSite?
     fileprivate(set) var displayName: String?
@@ -342,7 +343,8 @@ enum SwiftUIParser {
         return result
     }
 
-    private struct LayoutCoverage {
+    private struct ParseState {
+        var candidates: [SwiftUIIdentity: ParsedSwiftUINode] = [:]
         var sawPosition = false
         var sawSize = false
         var firstPartialType: Any.Type?
@@ -353,14 +355,14 @@ enum SwiftUIParser {
 
     #if MOBILEUSE_PERFORMANCE
     static func parse(_ records: [SwiftUIRecord], trace: PerformanceTrace?) throws -> [ParsedSwiftUINode] {
-        var coverage = LayoutCoverage()
-        defer { trace?.swiftuiRecords += coverage.recordCount }
-        return try parse(records, coverage: &coverage)
+        var state = ParseState()
+        defer { trace?.swiftuiRecords += state.recordCount }
+        return try parse(records, state: &state)
     }
     #else
     static func parse(_ records: [SwiftUIRecord]) throws -> [ParsedSwiftUINode] {
-        var coverage = LayoutCoverage()
-        return try parse(records, coverage: &coverage)
+        var state = ParseState()
+        return try parse(records, state: &state)
     }
     #endif
 
@@ -397,7 +399,7 @@ enum SwiftUIParser {
         return content
     }
 
-    private static func parse(_ records: [SwiftUIRecord], coverage: inout LayoutCoverage) throws -> [ParsedSwiftUINode] {
+    private static func parse(_ records: [SwiftUIRecord], state: inout ParseState) throws -> [ParsedSwiftUINode] {
         let nodes = try records.map { record in
             try read(
                 auxiliaryContent(record, among: records) ?? record,
@@ -409,10 +411,10 @@ enum SwiftUIParser {
                 parentMount: nil,
                 customViewName: nil,
                 transformState: TransformState(),
-                coverage: &coverage
+                state: &state
             )
         }
-        if let partialType = coverage.firstPartialType, !(coverage.sawPosition && coverage.sawSize) {
+        if let partialType = state.firstPartialType, !(state.sawPosition && state.sawSize) {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(partialType)")
         }
         return nodes
@@ -428,11 +430,11 @@ enum SwiftUIParser {
         parentMount: MountKind?,
         customViewName: String?,
         transformState: TransformState,
-        coverage: inout LayoutCoverage
+        state: inout ParseState
     ) throws -> ParsedSwiftUINode {
         try Task.checkCancellation()
         #if MOBILEUSE_PERFORMANCE
-        coverage.recordCount += 1
+        state.recordCount += 1
         #endif
         let data = record.properties
         let children = record.children
@@ -453,14 +455,14 @@ enum SwiftUIParser {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(type)")
         }
         let nextTransform = resolveTransform(data[.transform], rawOrigin: origin, state: transformState)
-        if origin != nil { coverage.sawPosition = true }
-        if size != nil { coverage.sawSize = true }
+        if origin != nil { state.sawPosition = true }
+        if size != nil { state.sawSize = true }
         let frame: CGRect?
         if let origin, let size {
             frame = nextTransform.current.apply(to: CGRect(origin: origin, size: size))
         } else {
-            if origin != nil || size != nil, coverage.firstPartialType == nil {
-                coverage.firstPartialType = type
+            if origin != nil || size != nil, state.firstPartialType == nil {
+                state.firstPartialType = type
             }
             frame = nil
         }
@@ -478,6 +480,10 @@ enum SwiftUIParser {
             sharedFrame: sharedFrame,
             parentMount: parentMount
         )
+        if let key = record.identity, let previous = state.candidates.updateValue(node, forKey: key) {
+            previous.ambiguousIdentity = true
+            node.ambiguousIdentity = true
+        }
         let source = environment == nil ? inheritedSource : environment?.mobileUseSource
         node.source = source
         let tagged = node.testID == nil ? identifierOwner : node
@@ -517,7 +523,7 @@ enum SwiftUIParser {
                 parentMount: node.mount,
                 customViewName: unary && !isButton ? currentCustomView : nil,
                 transformState: childTransform,
-                coverage: &coverage
+                state: &state
             )
             node.children.append(branch)
         }
