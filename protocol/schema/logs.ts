@@ -20,6 +20,7 @@ export const LogsParamsSchema = Type.Object(
     level: Type.Optional(Type.Array(level, { minItems: 1 })),
     text: Type.Optional(Type.Array(name, { minItems: 1 })),
     follow: Type.Optional(Type.Boolean()),
+    launch: Type.Optional(Type.Boolean()),
     sinceMs: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
     deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
   },

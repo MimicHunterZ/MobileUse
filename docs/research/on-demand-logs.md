@@ -25,3 +25,9 @@ iOS 26.5 模拟器执行 `mobileuse logs --since 20m --timeout 3m`，管道逐�
 - 持续输出与无匹配两种情况下，设置 4s 均按原期限返回 TIMEOUT。另在 iOS 模拟器的历史查询中保持管道打开且不读，2s 到期退出。未完成的末行可能在下游中断时只写出一部分。
 - 两个 Android 版本与两版 iOS 模拟器上分别执行 SIGTERM、停止读取并关闭管道、主动解锁。对照执行前和结束后的进程列表，Android 的 `logcat -B -T 1` 和模拟器的两路 `log stream` 均回到测试前状态。
 - Flutter iOS 重装后，`log show` 中相同二进制的路径仍指向旧安装目录。独立查询确认 Runner 的 arm64 UUID 与记录的 processImageUUID 一致。按当前路径优先、旧路径补充核对映像 UUID 和进程文件名后，同包重装复测通过。映像匹配多个已安装应用时省略无法确定的归属。
+
+## Android 启动采集
+
+API 24、37 的独立应用均在 Logcat 就绪后启动。系统可按包名解析测试应用的 Launcher Activity，API 37 直接把包名传给 `am start` 时仍会报无法解析。改为把系统返回的组件交给 `am start -n`，不要求 Activity 已显示。CLI 收到同一进程的首批 Login 记录及后续点击，与独立 Logcat 一致。再请求启动返回 DEVICE_BUSY，停止监听后原 PID 保持不变。在就绪回调中取消，应用保持未运行。
+
+在应用的 files 目录设置一次性崩溃标记后执行同一命令。启动阶段抛出的异常与 crash 缓冲区正文一致，包含完整调用栈。未依赖 SDK 连接或应用成功显示。

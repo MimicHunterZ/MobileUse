@@ -20,6 +20,7 @@ export function logsCommand(protocol: LogsProtocol) {
       lockOption,
       timeoutOption,
       { name: "follow", kind: "flag", description: "监听新增记录，就绪通知写入 stderr" },
+      { name: "launch", kind: "flag", description: "监听就绪后启动指定的 Android 应用" },
       {
         ...appOption,
         multiple: true,
@@ -67,6 +68,7 @@ export function logsCommand(protocol: LogsProtocol) {
     usages: [{ args: [], options: [] }],
     conditions: ["持有目标设备的锁。无需连接 SDK 或选定前台应用。"],
     constraints: [
+      "--launch 要求 --follow 和一个 --app。目标已运行时返回 DEVICE_BUSY，保留原进程。",
       "筛选项可重复，同一字段取并集，不同字段取交集。未指定应用时查询设备范围。缺少对应字段的记录不匹配该筛选项。",
       "默认读取系统仍保留的历史，读完退出。--follow 只读取新增记录，配合 --since 也不回放历史。",
       "--timeout 限制整次调用，收到消息不重置。到期返回 TIMEOUT（退出码 7），此前的记录仍可使用。",

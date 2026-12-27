@@ -22,6 +22,14 @@ kill "$listener"
 
 监听期间可用同一把锁操作设备。读取结束、管道关闭、取消、主动解锁或超时会停止本次采集。就绪后无输出可能是没有匹配的新增记录。监听不会自动启动应用。
 
+## 启动采集
+
+```sh
+mobileuse logs --app com.example.shop --launch --follow --timeout 30s
+```
+
+Android 在 Logcat 就绪后通过应用的启动入口打开目标。就绪表示监听通道可读，应用可能仍在启动。若已有进程，命令返回 `DEVICE_BUSY`，可去掉 `--launch` 监听后续输出。结束监听保留应用进程。查询启动崩溃时可按 `--tag AndroidRuntime` 查看堆栈。
+
 ## 在 Code Mode 中处理
 
 ```ts

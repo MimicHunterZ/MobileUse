@@ -49,6 +49,8 @@ it("reads an uninstrumented application, its worker and system records without o
     [{ pid: worker, process: name, app }],
   );
   expect(history(cli, "--process", "system_server", "--since", "2m").length).toBeGreaterThan(0);
+  // API 24 can resume the parent activity while its foreground worker is being stopped.
+  shell("input", "keyevent", "HOME");
   shell("am", "force-stop", app);
   await expect.poll(() => shell(`pidof ${app} || true`)).toBe("");
   const row = checkHistory(cli, app, pid);
@@ -129,4 +131,49 @@ it("reaps device logcat for busy or idle timeouts, cancellation, pipe closure an
       shell("log", "-t", "Traffic", "busy");
     },
   );
+});
+
+const start = ["--app", app, "--launch"];
+const pidOf = () => shell(`pidof ${app} || true`);
+
+it("launches only after readiness and leaves both new and existing processes running", async () => {
+  expect(pidOf()).toBe("");
+  const stopped = cli(
+    "run",
+    `await mobileuse.logs({app:"${app}",follow:true,launch:true,onReady(){return false},onRecord(){}});return true`,
+  );
+  expect(stopped).toBe(true);
+  expect(pidOf()).toBe("");
+  const trial = listen(cli, ...start, "--tag", "Login");
+  await trial.ready();
+  await expect.poll(() => trial.records, { timeout: 5000 }).toHaveLength(2);
+  const pid = Number(pidOf());
+  expect(pid).toBeGreaterThan(0);
+  expect(trial.records.map((row) => row.message)).toEqual([
+    `Console-${pid} info`,
+    `Console-${pid} warning`,
+  ]);
+  for (const row of trial.records) expect(native("Login:I")).toContain(row.message);
+  const busy = cli.raw("logs", ...start, "--follow");
+  expect(busy).toMatchObject({ code: 4, stdout: "" });
+  expect(JSON.parse(busy.stderr).error).toMatchObject({ code: "DEVICE_BUSY", data: { pid } });
+  expect(cli("tap", "240,540")).toMatchObject({ delivery: "sent" });
+  await expect
+    .poll(() => trial.records.at(-1)?.message, { timeout: 5000 })
+    .toBe(`Console-${pid} tap`);
+  trial.child.kill();
+  await trial.closed;
+  expect(Number(pidOf())).toBe(pid);
+});
+
+it("streams the crash of a launch that exits before SDK discovery", async () => {
+  failNextStart();
+  const trial = listen(cli, ...start, "--tag", "AndroidRuntime", "--text", "startup failure");
+  await trial.ready();
+  await expect
+    .poll(() => trial.records, { timeout: 8000 })
+    .toMatchObject([
+      { app, buffer: "crash", level: "error", message: expect.stringContaining("FATAL EXCEPTION") },
+    ]);
+  expect(native("AndroidRuntime:E")).toContain(trial.records[0]?.message);
 });

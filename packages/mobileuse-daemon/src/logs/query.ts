@@ -22,6 +22,9 @@ export interface LogPeer {
 export interface LogQuery {
   signal: AbortSignal;
   params: LogsParams;
+  launch: string | undefined;
+  checkActive(): void;
+  abort(error: Error): void;
   ready(): Promise<void>;
   send(records: LogRecord[], since: number | undefined): Promise<void>;
 }
@@ -53,6 +56,10 @@ export async function readLogs(
   unlocked: AbortSignal,
   { connection, requestId }: LogPeer,
 ) {
+  if (params.launch && (!params.follow || params.app?.length !== 1))
+    throw new RpcProtocolError("INVALID_ARGS", "--launch requires --follow and a single app");
+  if (params.launch && device.platform === "ios")
+    throw new RpcProtocolError("UNSUPPORTED", "Simulator console launch is unavailable");
   if (device.state !== "online")
     throw new RpcProtocolError("DISCONNECTED", "Log device is offline");
   const end = new AbortController();
@@ -84,6 +91,12 @@ export async function readLogs(
   const query: LogQuery = {
     signal,
     params,
+    launch: params.launch ? params.app?.[0] : undefined,
+    checkActive() {
+      signal.throwIfAborted();
+      if (Date.now() >= params.deadlineMs) throw timeout;
+    },
+    abort: (error) => end.abort(error),
     ready: () => deliver({ ready: true }),
     async send(batch, since) {
       signal.throwIfAborted();
