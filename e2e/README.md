@@ -145,6 +145,19 @@ pnpm e2e ios --suite input --device "$UDID"
 pnpm e2e android --device emulator-5554
 ```
 
+## 自定义手势验收
+
+[Android 输入用例](android/input.e2e.ts)验证原控件移动后的实时定位、从控件外开始、后段越界零输入、旧引用失效和多组触摸的采集次数。[SwiftUI 用例](ios/swiftui-tap.e2e.ts)验证错峰抬起后下一组双指缩放的实际回调。[UIKit 用例](ios/swipe.e2e.ts)在滚动开始后验证取消、超时、换锁和辅助进程退出时的释放与后续点击。
+
+[Flutter 多指场景](flutter/input.e2e.ts)分别记录指针编号、时间、位置和缩放旋转回调，用于核对两端宿主的多指轨迹和中断清理。各入口按顺序执行，使用已启动的测试设备。
+
+```sh
+pnpm e2e android --device "$SERIAL" --suite input --test 'gesture|queries targets'
+pnpm e2e ios --device "$UDID" --suite swiftui-tap --suite swipe --test 'gesture releases|UIKit gesture'
+pnpm e2e flutter --platform android --device "$SERIAL" --suite input --test '^gesture '
+pnpm e2e flutter --platform ios --device "$UDID" --suite input --test '^gesture '
+```
+
 ## 双击、长按与按键验收
 
 [Flutter 双端用例](flutter/input.e2e.ts)通过应用回调区分双击和两次单击。长按用例对照同一控件的按下、抬起时间和互斥回调，另用相邻按钮验证中断后的队列顺序和引用复用。四个环境的实测时长见[长按时序与中断](../docs/research/ui-input.md#长按时序与中断)。

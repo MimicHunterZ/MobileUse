@@ -8,6 +8,7 @@ import type { IosDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 import { DoubleTap } from "./doubletap.ts";
 import {
+  type GestureSubmission,
   type InputBackend,
   type InputExchange,
   receiveInputLine,
@@ -16,7 +17,9 @@ import {
 } from "./input-backend.ts";
 import type { InputScreen } from "./input-display.ts";
 import type { InputSubmission } from "./input-execution.ts";
-import type { PreparedGesture } from "./input-gesture.ts";
+import type { PointGesture } from "./input-gesture.ts";
+import { TrackProgress } from "./track-progress.ts";
+import type { PreparedTracks } from "./tracks.ts";
 
 const exec = promisify(execFile);
 const helper = fileURLToPath(new URL("./mobileuse-indigo", import.meta.url));
@@ -236,7 +239,7 @@ export class SimulatorInput implements InputBackend<IosDevice> {
 
   async sendGesture(
     device: IosDevice,
-    gesture: PreparedGesture,
+    gesture: PointGesture,
     { width, height, rotation }: InputScreen,
     options: InputSubmission,
   ): Promise<"indigo"> {
@@ -287,6 +290,46 @@ export class SimulatorInput implements InputBackend<IosDevice> {
       throw error;
     }
     return this.receipt(client, line, signal, "press");
+  }
+
+  async sendTracks(
+    device: IosDevice,
+    gesture: PreparedTracks,
+    { width, height, rotation }: InputScreen,
+    { signal, deadlineMs, onSubmit, revalidate }: GestureSubmission,
+  ) {
+    const client = this.clients.get(device.id);
+    if (!client) throw unavailable();
+    let progress: TrackProgress | undefined;
+    try {
+      const plan = `tracks ${gesture.peak} ${JSON.stringify(gesture.frames)}`;
+      if ((await client.request(plan, signal)) !== "ready")
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Expected simulator gesture readiness");
+      await revalidate();
+      if (this.clients.get(device.id) !== client) throw unavailable();
+      const line = await client.request(
+        `gesture ${width} ${height} ${rotation} ${deadlineMs}`,
+        signal,
+        {
+          onSubmit,
+          start(active) {
+            progress = new TrackProgress(gesture, active);
+            return progress;
+          },
+        },
+      );
+      if (line === "changed")
+        throw notSent(signal, "INVALID_ARGS", "Simulator changed before gesture");
+      if (!progress)
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Missing simulator gesture submission");
+      return { via: "indigo" as const, actualDurationMs: progress.finish(line, signal) };
+    } catch (error) {
+      client.close();
+      if (!progress) throw error;
+      return progress.recover(error, deadlineMs, (contacts, timeout) =>
+        this.releaseContact(device, contacts, AbortSignal.timeout(timeout)),
+      );
+    }
   }
 
   private receipt(

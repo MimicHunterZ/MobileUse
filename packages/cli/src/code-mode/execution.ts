@@ -9,6 +9,7 @@ import {
 import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type ScriptOptions, scriptArgs, scriptOptions } from "../argv.ts";
 import { scriptEvalArgs } from "../commands/eval.ts";
+import { scriptGestureArgs } from "../commands/input.ts";
 import { scriptLogs } from "../commands/logs.ts";
 import {
   beforeSendFailure,
@@ -23,9 +24,11 @@ type Action = InputParams["action"];
 type GestureResult = Extract<InputResult, { point: unknown }>;
 type InputData<A extends Action> = A extends "key"
   ? Extract<InputResult, { key: string }>
-  : A extends "swipe" | "drag"
-    ? GestureResult & Required<Pick<GestureResult, "end">>
-    : GestureResult & { end?: never };
+  : A extends "gesture"
+    ? Extract<InputResult, { action: "gesture" }>
+    : A extends "swipe" | "drag"
+      ? GestureResult & Required<Pick<GestureResult, "end">>
+      : GestureResult & { end?: never };
 type CommandData<P extends RemotePath> = P extends Action
   ? InputData<P>
   : Extract<CommandResult, { path: P }>["data"];
@@ -108,6 +111,7 @@ export class Execution {
   private parse(path: RemotePath, operands: readonly string[], options: ScriptOptions) {
     try {
       const flags = scriptOptions(path, options);
+      if (path === "gesture") return { args: scriptGestureArgs(flags, this.defaults) };
       const logs = path === "logs" ? scriptLogs(flags) : undefined;
       const args =
         path === "eval"

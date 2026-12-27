@@ -3,7 +3,8 @@ import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 import type { InputScreen } from "./input-display.ts";
 import type { ActiveInput, InputSubmission } from "./input-execution.ts";
-import type { PreparedGesture } from "./input-gesture.ts";
+import type { PointGesture, PreparedGesture } from "./input-gesture.ts";
+import type { PreparedTracks } from "./tracks.ts";
 
 export interface GestureSubmission extends InputSubmission {
   revalidate(): Promise<void>;
@@ -46,8 +47,14 @@ export interface InputBackend<D extends DiscoveredDevice> {
   /** Resolve on completed sending and release; report the transport actually used. */
   sendGesture(
     device: D,
-    gesture: PreparedGesture,
+    gesture: PointGesture,
     screen: InputScreen,
     options: GestureSubmission,
   ): Promise<InputResult["via"]>;
+  sendTracks(
+    device: D,
+    gesture: PreparedTracks,
+    screen: InputScreen,
+    options: GestureSubmission,
+  ): Promise<{ via: InputResult["via"]; actualDurationMs: number }>;
 }

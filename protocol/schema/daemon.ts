@@ -343,12 +343,13 @@ export const DeviceKeySchema = Type.Union([
 ]);
 export type DeviceKey = Static<typeof DeviceKeySchema>;
 
+const inputRef = Type.Object(
+  { ref: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }) },
+  strict,
+);
 const press = {
   ...input,
-  target: Type.Union([
-    coordinate,
-    Type.Object({ ref: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }) }, strict),
-  ]),
+  target: Type.Union([coordinate, inputRef]),
 };
 const displacement = {
   direction: Type.Union([
@@ -375,9 +376,26 @@ const drag = {
   durationMs: GestureDurationSchema,
   pauseMs: GestureDelaySchema,
 };
+export const GestureTracksSchema = Type.Array(
+  Type.Array(Type.Tuple([Type.Number({ minimum: 0 }), Type.Number(), Type.Number()]), {
+    minItems: 2,
+  }),
+  { minItems: 1 },
+);
+export type GestureTracks = Static<typeof GestureTracksSchema>;
+
 export const InputParamsSchema = Type.Union(
   [
     Type.Object({ ...input, action: Type.Literal("key"), key: DeviceKeySchema }, strict),
+    Type.Object(
+      {
+        ...input,
+        action: Type.Literal("gesture"),
+        target: Type.Optional(inputRef),
+        tracks: GestureTracksSchema,
+      },
+      strict,
+    ),
     Type.Object({ ...press, action: Type.Literal("tap") }, strict),
     Type.Object({ ...drag, end: press.target }, strict),
     Type.Object({ ...drag, ...displacement }, strict),
@@ -484,6 +502,17 @@ const gestureReceipt = {
 export const InputResultSchema = Type.Union(
   [
     Type.Object({ ...receipt, key: DeviceKeySchema }, strict),
+    Type.Object(
+      {
+        ...receipt,
+        action: Type.Literal("gesture"),
+        target: Type.Optional(reference),
+        release: Type.Literal("confirmed"),
+        plannedDurationMs: Type.Number({ exclusiveMinimum: 0 }),
+        actualDurationMs: Type.Number({ exclusiveMinimum: 0 }),
+      },
+      strict,
+    ),
     Type.Object(gestureReceipt, strict),
     Type.Object(
       {

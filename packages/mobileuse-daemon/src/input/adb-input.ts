@@ -4,7 +4,7 @@ import type { DeviceKey, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { AndroidDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
-import { sendDrag } from "./adb-drag.ts";
+import { sendDrag, sendTracks } from "./adb-drag.ts";
 import { adbError, adbShell } from "./adb-shell.ts";
 import { DoubleTap } from "./doubletap.ts";
 import {
@@ -17,7 +17,8 @@ import {
 } from "./input-backend.ts";
 import type { InputScreen } from "./input-display.ts";
 import type { ActiveInput, InputSubmission } from "./input-execution.ts";
-import type { PreparedGesture } from "./input-gesture.ts";
+import type { PointGesture, PreparedGesture } from "./input-gesture.ts";
+import type { PreparedTracks } from "./tracks.ts";
 
 const FLAG_NOT_TOUCHABLE = 0x10;
 
@@ -267,9 +268,23 @@ export class AdbInput implements InputBackend<AndroidDevice> {
     return { x: Math.fround(point.x), y: Math.fround(point.y) };
   }
 
+  public async sendTracks(
+    device: AndroidDevice,
+    gesture: PreparedTracks,
+    _screen: InputScreen,
+    options: GestureSubmission,
+  ) {
+    if (gesture.peak > 16)
+      throw new RpcProtocolError(
+        "UNSUPPORTED",
+        `Android allows 16 simultaneous contacts, got ${gesture.peak}`,
+      );
+    return sendTracks(this.adbPath, device, gesture, options);
+  }
+
   public async sendGesture(
     device: AndroidDevice,
-    gesture: PreparedGesture,
+    gesture: PointGesture,
     screen: AdbScreen,
     options: GestureSubmission,
   ): Promise<"adb"> {

@@ -67,7 +67,7 @@ TS
 
 ## 手势与按键
 
-以下每行独立执行。先设置 `MOBILEUSE_LOCK` 和 `MOBILEUSE_APP`，把引用和坐标换成当前页面的目标。可在各函数末尾的选项对象中指定 `device`、`app`、`lock` 和 `timeout`。手势时间用整数毫秒，`timeout` 需要单位。
+以下每行独立执行。先设置 `MOBILEUSE_LOCK` 和 `MOBILEUSE_APP`，把引用和坐标换成当前页面的目标。可在选项对象中指定 `device`、`app`、`lock` 和 `timeout`。手势时间以毫秒计，`timeout` 需要单位。
 
 ```sh
 mobileuse run 'return await mobileuse.input.doubletap("@12", { interval: 100 })'
@@ -77,10 +77,13 @@ mobileuse run 'return await mobileuse.input.swipe("@12", "up")'
 mobileuse run 'return await mobileuse.input.swipe({ x: 300, y: 900 }, { x: 600, y: 900 })'
 mobileuse run 'return await mobileuse.input.drag("@12", "@25", { hold: 800, duration: 400, pause: 300 })'
 mobileuse run 'return await mobileuse.input.drag("@12", "down", { distance: 0.25 })'
+mobileuse run 'return await mobileuse.input.gesture({ target: "@12", tracks: [[[0,0.35,0.5],[500,0.2,0.5]],[[0,0.65,0.5],[500,0.8,0.5]]] })'
 mobileuse run 'return await mobileuse.input.key("DELETE")'
 ```
 
 手势默认时长见[双击](doubletap.md)、[长按](longpress.md)、[滑动](swipe.md)和[拖动](drag.md)。只给滑动方向时从屏幕中心开始。按方向移动时，`distance` 用正整数表示像素，用 0 到 1 之间的小数表示比例。指定终点时再传 `distance` 会得到 `INVALID_ARGS` 和 `delivery=not_sent`。滑动的两个端点都要用坐标，拖动可混用引用和坐标。
+
+[自定义手势](gesture.md)接收一个选项对象，`tracks` 直接传数组。省略 `target` 使用全屏物理像素。多指操作在同一次调用中提交，分次调用会排队。按[旋转示例](gesture.md#在非正方形区域旋转)生成曲线。
 
 [按键](key.md)作用于当前焦点，`BACK` 仅支持 Android。确认输入框已聚焦后，依次退格、提交，再查询提交结果。
 

@@ -113,7 +113,7 @@ iOS 模拟器点击使用随 `mobileuse-daemon` 分发的 macOS 辅助程序，�
 
 ### 输入失败回执
 
-`tap`、`doubletap`、`longpress`、`swipe`、`drag` 和 `key` 失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../../GLOSSARY.md#ui-操作)。输入请求写入连接后，设备仍可能尚未收到输入。
+`tap`、`doubletap`、`longpress`、`swipe`、`drag`、`gesture` 和 `key` 失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../../GLOSSARY.md#ui-操作)。输入请求写入连接后，设备仍可能尚未收到输入。
 
 | 失败时机 | 错误码 | 回执 |
 |---|---|---|
@@ -200,6 +200,19 @@ Android 一次提交整条 `input swipe`，中断后等待设备完成抬起。i
 Android 的 `input swipe` 无法独立控制两端等待。[adb 后端](../../packages/mobileuse-daemon/src/input/adb-drag.ts)通过同一条 shell 连接传输并启动[短时辅助程序](../../packages/mobileuse-daemon/native/MobileUseDrag.java)，收到就绪通知后复核屏幕、焦点、系统占用区、会话和引用，通过后才发送继续指令。辅助程序通过系统输入服务发送同一按下时间的触摸事件，标准输入关闭时停止等待并尝试抬起，shell 退出时清理临时文件。构建 `mobileuse-daemon` 需要 JDK 17 以上和 Android SDK 平台、Build Tools（`ANDROID_HOME`）。发布包内含编译产物，使用时只需 adb。
 
 iOS 模拟器复用滑动的中断和释放流程。拖动的最后一次移动按完整帧间隔发送，避免 SimulatorKit 合并相邻移动事件。终点确认后才开始计时。
+
+### 自定义手势
+
+[`gesture`](../../.agents/skills/mobileuse/references/gesture.md) 一次提交全部轨迹。CLI 从参数或标准输入解析 JSON，Code Mode 复制数组，二者共用结构和时间顺序校验。按引用时依据原节点实时查询得到的完整 `bounds` 将整组坐标换算为屏幕 px。引用只提供坐标系，跳过点击选点、遮挡避让和滑动区间选择。所有显式关键点在量化前后都需落在当前屏幕内。
+
+[轨迹准备](../../packages/mobileuse-daemon/src/input/tracks.ts)按时间合并各指的关键点。每个时刻只传递退出的触点编号以及新开始或改变的线段，未改变的触点沿用原线段。同刻先释放再加入，复用已释放的编号。分配过的编号数量就是最大同时接触数。准备后复核屏幕、设备、会话、焦点、取消及剩余时间。首指按下后的每组触摸沿用同一次定位，设备队列覆盖整个时间轴，包括没有活动触点的空档。
+
+辅助程序按单调时钟计算所有活动触点的线性插值。显式关键点即使已经晚于计划也按顺序提交，下一区间从上一关键点确认后开始计时。这样折返、到达后停留、其他手指加入和组间空档一起顺延，总截止时间保持不变。辅助程序报告关键点序号及相对起点的实际耗时，[守护进程](../../packages/mobileuse-daemon/src/input/track-progress.ts)复核顺序与时长，使用最后一个关键点的实测值。绑定支持采集的应用时，整组成功后只观察一次。
+
+- [Android](../../packages/mobileuse-daemon/native/MobileUseGesture.java) 与 `drag` 共用 adb 传输和 `app_process` 注入。完整计划经标准输入传入。按 Android 单次 `MotionEvent` 的 16 指限制检查并发数。每个事件用当前数组索引编码增减动作，触点 ID 在整个接触期间保持不变。中断时发送包含活动触点的 `ACTION_CANCEL`。
+- [iOS 模拟器](../../packages/mobileuse-daemon/native/indigo-gesture.m) 对普通单指和双指使用原生 Indigo 构造器。三指以上或部分触点先退出时，按本机模板核对消息大小、记录数、坐标及触点状态。构造器会沿用上一条双指消息的第二指。扩展路径只取单指模板的聚合记录和第一指记录，独立填写每指身份、位置与释放状态。抬起时显式提交退出的触点，避免下一组触摸继承旧位置。模板不兼容时在首次按下前返回 `UNSUPPORTED`。
+
+按下前向守护进程报告可能活动的触点，每组全部释放后报告空闲。中断后只清理尚未结束的触点。辅助进程异常退出时，Android 按原 adb 连接尝试取消，iOS 在确认同次模拟器启动后尝试补发抬起。清理期间设备队列继续等待，不重放手势。结果未知时只有确认所有可能活动的触点均已释放才报告 `release=confirmed`。
 
 ### 长按与中断
 

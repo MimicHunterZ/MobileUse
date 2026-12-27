@@ -4,9 +4,12 @@ import type { InputScreen } from "./input-display.ts";
 import { swipePath } from "./swipe.ts";
 import { selectTapPoint } from "./tap-point.ts";
 import type { TargetGeometry } from "./target-resolver.ts";
+import { type PreparedTracks, prepareTracks } from "./tracks.ts";
 
 /** Screen px after device quantization. Each gesture has just its own timing and geometry. */
-export type PreparedGesture =
+export type PreparedGesture = PointGesture | PreparedTracks;
+
+export type PointGesture =
   | { action: "tap"; point: Point; durationMs?: never; end?: never }
   | { action: "doubletap"; point: Point; intervalMs: number; durationMs?: never; end?: never }
   | { action: "longpress"; point: Point; durationMs: number; end?: never }
@@ -26,6 +29,7 @@ export function prepareGesture(
   geometry: { start?: TargetGeometry; end?: TargetGeometry },
   quantize: (point: Point) => Point,
 ): PreparedGesture {
+  if (params.action === "gesture") return prepareTracks(params, screen, geometry.start, quantize);
   if (params.action === "swipe") {
     return {
       action: params.action,

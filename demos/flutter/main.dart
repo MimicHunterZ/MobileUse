@@ -821,6 +821,30 @@ Widget page(String scene) {
       );
     case 'eval':
       return const EvalProbePanel(key: ValueKey('eval-panel'));
+    case 'gesture':
+      void trace(String phase, PointerEvent event) {
+        final position = event.position;
+        record('$phase ${event.pointer} ${event.timeStamp.inMilliseconds} ${position.dx} ${position.dy}');
+      }
+      return Listener(
+        onPointerDown: (event) => trace('down', event),
+        onPointerMove: (event) => trace('move', event),
+        onPointerUp: (event) => trace('up', event),
+        onPointerCancel: (event) => trace('cancel', event),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => record('tap'),
+          onScaleUpdate: (event) => record('scale ${event.pointerCount} ${event.scale} ${event.rotation}'),
+          child: const Center(
+            child: SizedBox(
+              key: ValueKey('canvas'),
+              width: 200,
+              height: 140,
+              child: ColoredBox(color: Colors.teal),
+            ),
+          ),
+        ),
+      );
     default:
       return Center(
         child: Column(

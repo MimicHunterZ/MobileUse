@@ -10,6 +10,9 @@ import {
   FlutterEvalResolveParamsSchema,
   FlutterEvalResolveResultSchema,
   FlutterEvalResolveRpcParamsSchema,
+  type GestureTracks,
+  gestureDurationMs,
+  InputParamsSchema,
   IosEvalExecuteParamsSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
@@ -24,6 +27,7 @@ import {
   type LocateResult,
   matchesDaemonResult,
   matchesEvalError,
+  matchesInputError,
   type RpcMessage,
   SdkMethod,
   type SdkMethodName,
@@ -36,6 +40,67 @@ import {
 } from "./index.ts";
 
 describe("@mimichunterz/mobileuse-protocol", () => {
+  it("binds a gesture receipt to its device, reference, timeline and observation", () => {
+    const tracks: GestureTracks = [
+      [
+        [50, -0.2, 0.5],
+        [550.5, 1.2, 0.5],
+      ],
+      [
+        [0, 0.5, 0.5],
+        [200, 0.5, 0.5],
+      ],
+    ];
+    const input = { action: "gesture", device: "dev", tracks, deadlineMs: 1000 } as const;
+    const bound = { ...input, target: { ref: 12 } };
+    const result = {
+      action: "gesture",
+      deviceId: "dev",
+      via: "adb",
+      delivery: "sent",
+      plannedDurationMs: 550.5,
+      actualDurationMs: 574,
+      release: "confirmed",
+    };
+    const ui = { kind: "unavailable", code: "TIMEOUT", message: "Deadline" };
+    const observed = { ...result, target: "@12", ui };
+    const method = DaemonMethod.INPUT;
+    expect(checkSchema(InputParamsSchema, bound)).toBe(true);
+    expect(checkSchema(InputParamsSchema, { ...input, target: { x: 1, y: 2 } })).toBe(false);
+    expect(gestureDurationMs(tracks)).toBe(550.5);
+    expect(matchesDaemonResult(method, input, result)).toBe(true);
+    expect(matchesDaemonResult(method, bound, observed)).toBe(true);
+    expect(matchesDaemonResult(method, input, { ...result, ui })).toBe(false);
+    expect(matchesDaemonResult(method, bound, { ...result, target: "@12" })).toBe(false);
+    const tap = { action: "tap", target: { x: 1, y: 2 }, deadlineMs: 1000 } as const;
+    expect(matchesDaemonResult(method, tap, result)).toBe(false);
+    expect(
+      matchesDaemonResult(method, input, {
+        deviceId: "dev",
+        via: "adb",
+        delivery: "sent",
+        point: tap.target,
+      }),
+    ).toBe(false);
+    for (const patch of [
+      { deviceId: "other" },
+      { target: "@13" },
+      { plannedDurationMs: 200 },
+      { actualDurationMs: 550 },
+      { actualDurationMs: Number.POSITIVE_INFINITY },
+      { point: tap.target },
+      { delivery: "unknown" },
+      { release: "unknown" },
+    ])
+      expect(matchesDaemonResult(method, bound, { ...observed, ...patch })).toBe(false);
+    expect(matchesInputError("gesture", { delivery: "not_sent", release: "confirmed" })).toBe(
+      false,
+    );
+    expect(
+      matchesInputError("gesture", { delivery: "unknown", release: "confirmed", completedTaps: 1 }),
+    ).toBe(false);
+  });
+
   it("matches an input observation to the requested app, references and diff fields", () => {
     const point = { x: 12, y: 34 };
     const tap = { action: "tap", format: "json", target: point, deadlineMs: 1000 } as const;

@@ -46,9 +46,9 @@ test("SwiftUI horizontal drag and vertical scroll", () =>
     assert(events.includes("纵拖") || after < initial);
     rmSync(file);
   }));
-test("UIKit swipe interruption, lock expiry and recovery", () =>
-  run("Lifecycle", [], async (active) => {
-    const { tree, mobileuse, bundle, pid, query, expand } = active;
+test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery", (kind) =>
+  run("Lifecycle", [], async (session) => {
+    const { tree, mobileuse, bundle, pid, query, expand } = session;
     const pan = dataFile(device, bundle, `pan-${pid}`);
     rmSync(pan, { force: true });
     let view = tree();
@@ -70,24 +70,23 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
     assert(node(view, "marker").bounds.y < marker.bounds.y);
     for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
       const lock = (...args: string[]) => {
-        active.lock = mobileuse("lock", "-d", device, ...args).lockId;
+        session.lock = mobileuse("lock", "-d", device, ...args).lockId;
       };
       if (action === "expiry") {
-        mobileuse("unlock", "--lock", active.lock);
+        mobileuse("unlock", "--lock", session.lock);
         lock("--ttl", "1500ms");
       }
       const helper = action === "disconnect" ? helperPid(mobileuse, device) : 0;
       rmSync(pan, { force: true });
-      const args = [
-        "swipe",
-        scroll(),
-        "up",
-        "--distance",
-        "0.8",
-        "--duration",
-        "3000",
-        ...active.target,
-      ];
+      const args =
+        kind === "swipe"
+          ? ["swipe", scroll(), "up", "--distance", "0.8", "--duration", "3000", ...session.target]
+          : [
+              "gesture",
+              scroll(),
+              "[[[0,0.35,0.9],[3000,0.35,0.1]],[[0,0.65,0.9],[3000,0.65,0.1]]]",
+              ...session.target,
+            ];
       if (action === "timeout") args.push("--timeout", "1500ms");
       let baseline = view;
       const proc = mobileuse.start(...args);
@@ -103,7 +102,7 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
           lock();
         }
         if (action === "expiry") {
-          while (mobileuse("locks").locks.some((item: Json) => item.lockId === active.lock)) {
+          while (mobileuse("locks").locks.some((item: Json) => item.lockId === session.lock)) {
             assert.equal(proc.exitCode, null);
             await sleep(50);
           }
@@ -135,4 +134,5 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
       assert.notEqual(node(view, "toggle").state.checked, toggle.state.checked);
     }
     rmSync(pan);
-  }));
+  }),
+);

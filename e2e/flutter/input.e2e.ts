@@ -473,6 +473,127 @@ testScene("longpress", async (entry) => {
   });
 });
 
+testScene("gesture", async (entry) => {
+  const view = await open(entry);
+  const canvas = view.tagged("canvas");
+  const id = ref(canvas);
+  const { x, y, width, height } = canvas.bounds;
+  const { scale } = view.full.screen;
+  const { events, wait } = eventLog();
+  const trace = async (count: number) => {
+    const rows = await wait((rows) => rows.filter((r) => /^(up|cancel) /.test(r)).length >= count);
+    events.push(...rows);
+    const pointers = rows
+      .filter((r) => /^(down|move|up|cancel) /.test(r))
+      .map((row) => {
+        const [phase, pointer, time, x, y] = row.split(" ");
+        return { phase, pointer, time: Number(time), x: Number(x) * scale, y: Number(y) * scale };
+      });
+    const downs = pointers.filter((p) => p.phase === "down");
+    expect(downs).toHaveLength(count);
+    expect(new Set(downs.map((p) => p.pointer)).size).toBe(count);
+    const paths = downs.map(({ pointer }) => pointers.filter((p) => p.pointer === pointer));
+    for (const path of paths) {
+      expect(path[0]?.phase).toBe("down");
+      expect(path.slice(1, -1).every((p) => p.phase === "move")).toBe(true);
+      expect(path.at(-1)?.phase).toMatch(/^(up|cancel)$/);
+    }
+    return { paths, rows, pointers };
+  };
+  const invalid = "[[[0,0.5,0.5],[50,0.5,0.5]],[[60,1,0.5],[80,10,0.5]]]";
+  expect(mobileuse.error(2, "gesture", id, invalid, ...target)).toMatchObject({
+    code: "INVALID_ARGS",
+    data: { delivery: "not_sent" },
+  });
+  expect(read()).toEqual([]);
+  const arc = [-1, 1].map((sign) =>
+    Array.from({ length: 9 }, (_, i) => {
+      const theta = (Math.PI * i) / 16;
+      const radius = sign * width * (0.2 + i / 40);
+      return [
+        i * 70,
+        0.5 + (radius * Math.cos(theta)) / width,
+        0.5 + (radius * Math.sin(theta)) / height,
+      ];
+    }),
+  );
+  const input = JSON.stringify({ target: id, tracks: arc });
+  const result = mobileuse("run", `return await mobileuse.input.gesture(${input})`, ...target);
+  expect(checkDiff(result)).toMatchObject({
+    action: "gesture",
+    target: id,
+    via,
+    delivery: "sent",
+    release: "confirmed",
+    plannedDurationMs: 560,
+  });
+  expect(result.actualDurationMs).toBeGreaterThanOrEqual(560);
+  expect(result.ui.baseSnapshotId).toBe(view.snapshotId);
+  const transform = await trace(2);
+  expect(
+    transform.rows.some((row) => {
+      const [kind, count, zoom, angle] = row.split(" ");
+      return kind === "scale" && count === "2" && Number(zoom) > 1.4 && Math.abs(Number(angle)) > 1;
+    }),
+    transform.rows.join("\n"),
+  ).toBe(true);
+  for (const path of transform.paths) {
+    const first = path[0],
+      last = path.at(-1);
+    if (!first || !last) throw new Error("Missing gesture samples");
+    const sign = Math.sign(first.x - x - width / 2);
+    expect(Math.abs(first.x - (x + width * (0.5 + sign * 0.2)))).toBeLessThan(3);
+    expect(Math.abs(last.y - (y + height / 2 + sign * width * 0.4))).toBeLessThan(4);
+    expect(last.phase).toBe("up");
+  }
+  const trio = [
+    [
+      [0, -0.15, 0.5],
+      [420, 0.1, 0.5],
+    ],
+    [
+      [100, 0.5, 0.5],
+      [320, 0.5, 0.5],
+    ],
+    [
+      [200, 1.15, 0.5],
+      [620, 0.9, 0.5],
+    ],
+  ];
+  const sent = mobileuse("gesture", id, JSON.stringify(trio), ...target);
+  expect(sent.ui.baseSnapshotId).toBe(result.ui.snapshotId);
+  const { paths, pointers } = await trace(3);
+  const up = pointers.filter((p) => p.phase === "up").map((p) => p.pointer);
+  expect(up).toEqual([paths[1]?.[0]?.pointer, paths[0]?.[0]?.pointer, paths[2]?.[0]?.pointer]);
+  expect(
+    paths[2]?.some((p) => p.phase === "move" && p.time > (paths[0]?.at(-1)?.time ?? Infinity)),
+  ).toBe(true);
+  const moving = background(
+    "gesture",
+    id,
+    JSON.stringify(trio.map((track) => track.map(([t, x, y]) => [Number(t) * 6, x, y]))),
+  );
+  await wait((rows) => rows.filter((r) => r.startsWith("down ")).length === 3);
+  await moving.stop();
+  expect(mobileuse("tap", id, ...target).delivery).toBe("sent");
+  const stopped = await trace(4);
+  expect(stopped.pointers.filter((p) => p.phase !== "move").map((p) => p.phase)).toEqual([
+    "down",
+    "down",
+    "down",
+    ...Array(3).fill(ios ? "up" : "cancel"),
+    "down",
+    "up",
+  ]);
+  expect(stopped.rows.filter((row) => row === "tap")).toHaveLength(1);
+  await launch(entry);
+  expect(mobileuse.error(3, "gesture", id, JSON.stringify(arc), ...target)).toMatchObject({
+    code: "STALE_REF",
+    data: { delivery: "not_sent" },
+  });
+  expect(read()).toEqual([]);
+});
+
 testScene("drag", async (entry) => {
   const view = await open(entry);
   const source = view.tagged("source");

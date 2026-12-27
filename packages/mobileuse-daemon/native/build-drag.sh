@@ -9,5 +9,5 @@ if [[ ! -x "$d8" || ! -f "$android" ]]; then
   exit 1
 fi
 mkdir -p build/drag dist
-javac --release 17 -Xlint:all -Werror -cp "$android" -d build/drag native/MobileUseDrag.java
-"$d8" --min-api 24 --lib "$android" --output dist/mobileuse-drag.jar build/drag/MobileUseDrag.class
+javac --release 17 -Xlint:all -Werror -cp "$android" -d build/drag native/MobileUse{Touch,Drag,Gesture}.java
+"$d8" --min-api 24 --lib "$android" --output dist/mobileuse-drag.jar build/drag/MobileUse{Touch,Drag,Gesture*}.class
