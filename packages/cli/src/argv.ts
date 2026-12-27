@@ -166,7 +166,7 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
       path,
       typeof values.timeout === "string" && !repeated.has("timeout") ? values.timeout : undefined,
     );
-  if (invalid) throw path === "logs" ? invalidArgs(invalid.message) : invalid;
+  if (invalid) throw path === "logs" || path === "gesture" ? invalidArgs(invalid.message) : invalid;
   if (!path && positionals[0] !== undefined) {
     const command = positionals[0];
     const subcommand = positionals[1];

@@ -71,6 +71,17 @@ it("rejects malformed tracks and conflicting arguments before contacting the dae
   }
 });
 
+it.each([
+  ["--fingers=2", "gesture", "@12", inline],
+  ["gesture", "--fingers=2", "@12", inline],
+])("identifies the gesture even when an option is invalid: %s %s", async (...args) => {
+  const result = await runCli(args, { env: {} });
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    command: "gesture",
+    error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
+  });
+});
+
 it("rejects nonnumeric script points, absent tracks, invalid refs and stray flags without reading stdin", async () => {
   const script = `
     const tracks = [[[0,1,2],[1,3,4]]]
