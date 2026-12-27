@@ -5,6 +5,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveMobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
+import { DaemonMethod } from "@mimichunterz/mobileuse-protocol";
+import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import { expect, it } from "vitest";
 import { commandArgs, parseArgv, scriptArgs } from "./argv.ts";
 import { parseLogs } from "./commands/logs.ts";
@@ -77,19 +79,26 @@ it("includes the daemon startup wait in the log deadline", async () => {
 
 it("exits at the log deadline while the daemon handshake is pending", async () => {
   const home = mkdtempSync(join(tmpdir(), "mu-logs-"));
-  let received = false;
+  // Give the child time to reach the handshake on a busy host. The CLI must
+  // still exit before the independent three-second handshake limit.
+  const deadlineMs = 750;
+  const requests: string[] = [];
+  let receivedAt = 0;
   const server = createServer((socket) => {
-    socket.on("data", () => {
-      received = true;
+    const rpc = new RpcConnection(socket);
+    rpc.onRequest(async ({ method }, signal) => {
+      requests.push(method);
+      receivedAt = performance.now();
+      await once(signal, "abort");
+      return null;
     });
   });
   server.listen(resolveMobileUsePaths(home).socketPath);
   await once(server, "listening");
   try {
-    const start = performance.now();
     const child = spawn(
       process.execPath,
-      [join(import.meta.dirname, "bin.ts"), "logs", "--follow", "--timeout", "120ms"],
+      [join(import.meta.dirname, "bin.ts"), "logs", "--follow", "--timeout", `${deadlineMs}ms`],
       { env: { ...process.env, MOBILEUSE_HOME: home } },
     );
     let stderr = "";
@@ -97,9 +106,12 @@ it("exits at the log deadline while the daemon handshake is pending", async () =
       stderr += chunk;
     });
     expect(await once(child, "close")).toEqual([7, null]);
-    expect(received).toBe(true);
-    expect(JSON.parse(stderr).error.code).toBe("TIMEOUT");
-    expect(performance.now() - start).toBeLessThan(2000);
+    expect(requests).toEqual([DaemonMethod.CLI_HELLO]);
+    const { error, meta } = JSON.parse(stderr);
+    expect(error.code).toBe("TIMEOUT");
+    expect(meta.ms).toBeGreaterThanOrEqual(deadlineMs - 10);
+    expect(meta.ms).toBeLessThan(2000);
+    expect(performance.now() - receivedAt).toBeLessThan(2000);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(home, { recursive: true, force: true });
