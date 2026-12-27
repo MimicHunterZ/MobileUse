@@ -7,11 +7,14 @@ import { walkTree } from "./tree-walk.ts";
 
 interface Row {
   node: RawNode | PageNode;
-  display?: DisplayNode;
+  display: DisplayNode | undefined;
   parent: Row | undefined;
   listContext?: { list: Row; item: Row };
   index: number;
   clipped: string | undefined;
+  survivors: number;
+  previousRank?: number;
+  line?: DiffLine;
 }
 
 interface DiffLine {
@@ -26,16 +29,15 @@ function indexTree(raw: PixelTree) {
     const path: Row[] = [];
     for (const { node, depth, index } of walkTree(nodes)) {
       const parent = path[depth - 1];
-      const row: Row =
-        "node" in node
-          ? {
-              node: node.node,
-              display: node,
-              parent,
-              index,
-              clipped: clipToken(node.node, raw.screen, parent?.display?.node),
-            }
-          : { node, parent, index, clipped: undefined };
+      const display = "node" in node ? node : undefined;
+      const row: Row = {
+        node: "node" in node ? node.node : node,
+        display,
+        parent,
+        index,
+        clipped: display && clipToken(display.node, raw.screen, parent?.display?.node),
+        survivors: 0,
+      };
       if (parent?.display?.node.state.scrollable) {
         row.listContext = { list: parent, item: row };
       } else if (parent?.listContext) {
@@ -105,34 +107,16 @@ function changes(previous: Row, current: Row) {
   return fields;
 }
 
-// Compare surviving siblings only. Inserting an item does not move its successors.
-function siblingRanks(rows: Map<number, Row>, other: Map<number, Row>) {
-  const ranks = new Map<number, number>();
-  const counts = new Map<Row | undefined, number>();
-  for (const [id, { parent }] of rows) {
-    if (!other.has(id) || other.get(id)?.parent?.node.id !== parent?.node.id) continue;
-    const rank = counts.get(parent) ?? 0;
-    counts.set(parent, rank + 1);
-    ranks.set(id, rank);
-  }
-  return ranks;
-}
-
 export function diffLines(previous: PixelTree, current: PixelTree): string[] {
   const before = indexTree(previous);
   const after = indexTree(current);
-  const oldRanks = siblingRanks(before, after);
-  const ranks = siblingRanks(after, before);
   const roots: DiffLine[] = [];
-  const output = new Map<Row, DiffLine>();
   function context(row: Row, siblings?: DiffLine[]): DiffLine {
-    let line = output.get(row);
-    if (!line) {
-      line = { text: identity(row), children: [] };
-      output.set(row, line);
-      siblings?.push(line);
+    if (!row.line) {
+      row.line = { text: identity(row), children: [] };
+      siblings?.push(row.line);
     }
-    return line;
+    return row.line;
   }
 
   function removalGroup({ listContext }: Row): DiffLine[] {
@@ -148,9 +132,20 @@ export function diffLines(previous: PixelTree, current: PixelTree): string[] {
     return context(item, group.children).children;
   }
 
+  // Compare surviving siblings only. Inserting an item does not move its successors.
+  const oldRoot = { survivors: 0 };
+  const newRoot = { survivors: 0 };
   for (const [id, row] of before) {
-    if (after.has(id) || (row.parent && !after.has(row.parent.node.id))) continue;
-    removalGroup(row).push({ text: `- @${id}`, children: [] });
+    const next = after.get(id);
+    if (!next) {
+      if (!row.parent || after.has(row.parent.node.id)) {
+        removalGroup(row).push({ text: `- @${id}`, children: [] });
+      }
+      continue;
+    }
+    if (row.parent?.node.id === next.parent?.node.id) {
+      next.previousRank = (row.parent ?? oldRoot).survivors++;
+    }
   }
   for (const [id, row] of after) {
     const old = before.get(id);
@@ -161,10 +156,11 @@ export function diffLines(previous: PixelTree, current: PixelTree): string[] {
       context(row).text = (inherited ? "" : "+ ") + addedLine(row);
     } else {
       const fields = changes(old, row);
-      if (old.parent?.node.id !== parent?.node.id) {
+      if (row.previousRank === undefined) {
         fields.push(parent ? `parent=@${parent.node.id}` : "parent=null", `index=${row.index}`);
-      } else if (oldRanks.get(id) !== ranks.get(id)) {
-        fields.push(`index=${row.index}`);
+      } else {
+        const rank = (parent ?? newRoot).survivors++;
+        if (row.previousRank !== rank) fields.push(`index=${row.index}`);
       }
       const name = identity(row);
       if (!fields.length && name === identity(old)) continue;
@@ -187,17 +183,12 @@ export function diffLines(previous: PixelTree, current: PixelTree): string[] {
     screen.push(`windowOrigin=${origin ? `${origin.x},${origin.y}` : null}`);
   if (screen.length) lines.push(`~ screen ${screen.join(" ")}`);
   for (const row of after.values()) {
-    const line = output.get(row);
-    if (!line) continue;
+    if (!row.line) continue;
     const { listContext, parent: directParent } = row;
     const owner =
-      directParent && output.has(directParent)
-        ? directParent
-        : listContext?.item === row
-          ? listContext.list
-          : listContext?.item;
-    const parent = owner && output.get(owner);
-    (parent?.children ?? roots).push(line);
+      directParent?.line ??
+      (listContext?.item === row ? listContext.list : listContext?.item)?.line;
+    (owner?.children ?? roots).push(row.line);
   }
   for (const { node, depth } of walkTree(roots)) lines.push("  ".repeat(depth) + node.text);
   return lines;

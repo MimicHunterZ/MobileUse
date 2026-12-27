@@ -13,32 +13,27 @@ import type { TreeSnapshot } from "./snapshot-nodes.ts";
 
 type Fields = Record<string, JsonValue>;
 
-function checkReferences({ raw }: TreeSnapshot) {
+function visitRows(
+  { raw }: TreeSnapshot,
+  visit: ((ref: string, fields: Fields) => void) | undefined,
+) {
   const ids = new Set<number>();
-  for (const roots of [raw.roots, raw.pages ?? []]) {
-    for (const { node } of walkTree<RawNode | PageNode>(roots)) {
+  function collect(roots: (RawNode | PageNode)[], kind: "node" | "page") {
+    for (const { node, parent, index } of walkTree(roots)) {
       if (ids.has(node.id))
         throw new RpcProtocolError("AMBIGUOUS", `Duplicate reference @${node.id} in UI comparison`);
       ids.add(node.id);
-    }
-  }
-}
-
-function rows({ raw }: TreeSnapshot) {
-  const result = new Map<string, Fields>();
-  function collect(roots: (RawNode | PageNode)[], kind: "node" | "page") {
-    for (const { node, parent, index } of walkTree(roots)) {
+      if (!visit) continue;
       const { id, children: _, ...fields } = node;
-      const ref = `@${id}`;
-      result.set(ref, { kind, parent: parent ? `@${parent.id}` : null, index, ...fields });
+      visit(`@${id}`, { kind, parent: parent ? `@${parent.id}` : null, index, ...fields });
     }
   }
   collect(raw.roots, "node");
   collect(raw.pages ?? [], "page");
-  return result;
 }
 
 function equal(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
   const pending = [{ left, right }];
   for (let entry = pending.pop(); entry; entry = pending.pop()) {
     const { left: a, right: b } = entry;
@@ -74,9 +69,9 @@ export function describeChanges(
       snapshotPath,
       text: serializeTreeText(snapshotId, raw, format === "text" ? { snapshotPath } : {}),
     };
-  checkReferences(previous);
-  checkReferences(snapshot);
   if (format === "text") {
+    visitRows(previous, undefined);
+    visitRows(snapshot, undefined);
     const lines = snapshotLines(snapshotId, snapshotPath);
     const diff = diffLines(previous.raw, raw);
     lines.push(diff.length ? "diff:" : "diff: none");
@@ -89,22 +84,27 @@ export function describeChanges(
       text: `${lines.join("\n")}\n`,
     };
   }
-  const before = rows(previous);
+  const before = new Map<string, Fields>();
+  visitRows(previous, (ref, fields) => before.set(ref, fields));
   const added: Record<string, Fields> = {};
   const changed: Record<string, Fields> = {};
-  for (const [ref, fields] of rows(snapshot)) {
+  visitRows(snapshot, (ref, fields) => {
     const original = before.get(ref);
     if (!original) {
       added[ref] = fields;
-      continue;
+      return;
     }
     before.delete(ref);
     const update: Fields = {};
-    for (const field of new Set([...Object.keys(original), ...Object.keys(fields)])) {
+    for (const field of Object.keys(original)) {
       if (!equal(original[field], fields[field])) update[field] = fields[field] ?? null;
     }
+    for (const field of Object.keys(fields)) {
+      const value = fields[field];
+      if (value !== undefined && !Object.hasOwn(original, field)) update[field] = value;
+    }
     if (Object.keys(update).length) changed[ref] = update;
-  }
+  });
   return {
     kind: "diff",
     snapshotId,
