@@ -133,15 +133,16 @@ esac`;
     throw new RpcProtocolError("INTERNAL", result.trim(), { app });
 }
 
-function decode(header: Buffer, data: Buffer): AndroidLog {
+export function decodeLogcat(header: Buffer, data: Buffer): AndroidLog {
   const pid = header.readUInt32LE(4);
   const tid = header.readUInt32LE(8);
   const seconds = header.readUInt32LE(12);
   const ns = header.readUInt32LE(16);
   const buffer = header.readUInt32LE(20);
   const uid = header.readUInt32LE(24);
+  if (data.length < 2 || ns >= 1_000_000_000) throw new Error("Invalid binary Logcat record");
+  // logd can truncate the payload before the tag's NUL terminator.
   const end = data.indexOf(0, 1);
-  if (end < 0 || ns >= 1_000_000_000) throw new Error("Invalid binary Logcat record");
   const priority = data.readUInt8(0) - 2;
   const level = LogLevels[priority];
   return {
@@ -153,8 +154,11 @@ function decode(header: Buffer, data: Buffer): AndroidLog {
     buffer: buffers.get(buffer) ?? String(buffer),
     nativeLevel: "VDIWEF"[priority] ?? String(priority + 2),
     ...(level && { level }),
-    tag: data.toString("utf8", 1, end),
-    message: data.toString("utf8", end + 1, data.at(-1) === 0 ? data.length - 1 : data.length),
+    tag: data.toString("utf8", 1, end < 0 ? data.length : end),
+    message:
+      end < 0
+        ? ""
+        : data.toString("utf8", end + 1, data.at(-1) === 0 ? data.length - 1 : data.length),
   };
 }
 
@@ -195,7 +199,7 @@ export async function androidLogs(device: AndroidDevice, query: LogQuery) {
       if (header < 28) throw new Error(`Unsupported Logcat header length ${header}`);
       const end = offset + header + length;
       if (end > bytes.length) break;
-      const row = decode(
+      const row = decodeLogcat(
         bytes.subarray(offset, offset + header),
         bytes.subarray(offset + header, end),
       );

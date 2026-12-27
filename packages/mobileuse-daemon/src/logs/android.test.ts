@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseIdentities } from "./android.ts";
+import { decodeLogcat, parseIdentities } from "./android.ts";
 
 it("attributes a shared UID only to a live PID with one package on API 24", () => {
   const { identify } = parseIdentities(
@@ -54,4 +54,11 @@ package:${other} uid:10239`;
     expect(runningPid(app)).toBeUndefined();
     expect(runningPid(other)).toBe(3630);
   }
+});
+
+it("keeps a tag truncated by API 37 logd before its NUL terminator", () => {
+  const header = Buffer.from("e40f1c00310e0000310e000024b7306b24084f0c00000000d0070000", "hex");
+  const tag = "MU115LongTag-".padEnd(header.readUInt16LE(0) - 1, "X");
+  const data = Buffer.from(`\x06${tag}`);
+  expect(decodeLogcat(header, data)).toMatchObject({ pid: 3633, level: "error", tag, message: "" });
 });
