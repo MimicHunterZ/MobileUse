@@ -19,7 +19,9 @@ metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}"
 
 `logs`、`tree`、`find`、`locate`、`eval` 和全部输入命令都需要设备锁。同一把锁可跨调用、跨应用复用，持锁命令从锁确定设备。指定的设备与锁冲突时返回 `INVALID_ARGS`。
 
-已有任务锁时沿用原锁和释放约定。需要新锁时执行 `mobileuse lock`，成功后将 `data.lockId` 设为 `MOBILEUSE_LOCK`。持锁操作入队时续期，锁自然到期后已开始的操作继续执行，尚未开始或后续操作需重新申请锁。
+已有任务锁时沿用原锁和释放约定。需要新锁时执行 `mobileuse lock`，成功后将 `data.lockId` 设为 `MOBILEUSE_LOCK`。
+
+`logs` 不进入设备操作队列。开始采集时校验设备锁并续期一次，监听期间不持续续期。其他持锁命令在入队时续期。锁自然到期后，已开始的操作继续执行，尚未开始或后续操作需重新申请锁。
 
 任务结束后用 `mobileuse unlock` 释放本次申请的锁。归属不明时先用 `mobileuse locks` 核对，避免用 `unlock --force` 中断其他持有者的操作。
 
