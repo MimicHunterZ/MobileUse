@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import type { Demo, Platform } from "../e2e/shared/scenarios.ts";
+import type { Batch } from "../e2e/shared/selection.ts";
+import { type SuiteId, suitePlan } from "../e2e/suites.ts";
+import { nativeSide, planE2E } from "./ci-e2e.ts";
+
+export const runtimes = {
+  "18-5": "iPhone 16 Pro",
+  "26-0": "iPhone 17 Pro",
+} as const;
+
+type Runtime = keyof typeof runtimes;
+type Host = "ios" | "flutter-android";
+
+export interface DeviceJob {
+  id: string;
+  runtime: Runtime | "api-35" | "offline";
+  batches: Batch[];
+  instrumentation: boolean;
+}
+
+export interface DevicePlan {
+  full: boolean;
+  jobs: DeviceJob[];
+  manual: { id: SuiteId; host: Host; reason: string }[];
+}
+
+const compact = "compact input diff and JSON share the last observed baseline";
+const baseline = ["package", "input", "reconnect", "locate", "identity"];
+const groups: Record<string, string> = {
+  package: "input",
+  input: "input",
+  reconnect: "input",
+  locate: "locate",
+  identity: "locate",
+  eval: "eval",
+  logs: "logs",
+};
+const dual = new Set([...baseline, "occlusion", "swipe", "geometry"]);
+const flutterSides: Platform[] = ["android", "ios"];
+
+function batch(app: Demo, platform: Platform, suites: string[], only?: string[]): Batch {
+  suitePlan(app, platform, suites);
+  return { app, platform, suites, ...(only && { only }) };
+}
+
+// Keep the hosted release gate separate from the much larger manual device matrix.
+// During rollout the caller also supplies the previous CI flags for a union run.
+export function devicePlan(
+  paths: string[],
+  previous?: { android: boolean; simulators: boolean },
+): DevicePlan {
+  const { full, affected } = planE2E(paths);
+  const jobs: DeviceJob[] = [];
+  const manual: DevicePlan["manual"] = [];
+  const ios = new Set<string>();
+  const native = new Set<string>();
+  const flutter = new Set<string>();
+  const both = new Set(dual);
+  let apk = full || !!previous?.android;
+  let release = false;
+  const instrumentation =
+    full ||
+    !!previous?.android ||
+    paths.some((path) =>
+      /^(demos\/android\/(?!src\/logs\/)|sdk\/android\/(mobileuse-(core|sdk|compose)\/src\/(main|androidTest)\/|settings\.gradle))/.test(
+        path,
+      ),
+    );
+  const legacyIOS = full || !!previous?.simulators;
+  if (legacyIOS) for (const suite of baseline) ios.add(suite);
+  if (full || previous?.android) native.add("run");
+  if (full) {
+    flutter.add("run-input");
+    ios.add("session");
+  }
+
+  for (const { id, paths: reasons } of affected) {
+    const [app, name] = id.split("/") as [Demo, string];
+    if (id === "android/locate-apk") apk = true;
+    else if (id === "flutter/release")
+      release ||= reasons.some((path) => nativeSide(path) !== "ios");
+    else if (app === "android") native.add(name);
+    else if (app === "ios") {
+      const plan = suitePlan("ios", "ios", [name]);
+      if (plan.requiresPair) {
+        manual.push({
+          id,
+          host: "ios",
+          reason: plan.isolation ? "two iPhones and Android" : "two iPhones",
+        });
+      } else {
+        ios.add(name);
+        if (reasons.some((path) => /SwiftUI|\/indigo\.m$|\/orientation\.c$/.test(path)))
+          both.add(name);
+      }
+    } else {
+      for (const side of flutterSides) {
+        if (!reasons.some((path) => !nativeSide(path) || nativeSide(path) === side)) continue;
+        if (side === "android")
+          manual.push({ id, host: "flutter-android", reason: "ARM64 Android" });
+        else flutter.add(name);
+      }
+    }
+  }
+
+  function push(id: string, runtime: DeviceJob["runtime"], batches: Batch[], testSdk = false) {
+    if (batches.length || testSdk) jobs.push({ id, runtime, batches, instrumentation: testSdk });
+  }
+  if (apk) push("android-apk", "offline", [batch("android", "android", ["locate-apk"])]);
+  push(
+    "android-device",
+    "api-35",
+    native.size ? [batch("android", "android", [...native].sort())] : [],
+    instrumentation,
+  );
+  if (release) push("flutter-apk", "offline", [batch("flutter", "android", ["release"])]);
+  for (const runtime of Object.keys(runtimes) as Runtime[]) {
+    const buckets = new Map<string, string[]>();
+    function add(group: string, suite: string) {
+      const list = buckets.get(group) ?? [];
+      list.push(suite);
+      buckets.set(group, list);
+    }
+    for (const suite of [...ios].sort()) {
+      if (runtime !== "26-0" && !both.has(suite)) continue;
+      add(groups[suite] ?? "native", suite);
+    }
+    for (const [group, names] of buckets) {
+      const regular = names.filter((n) => n !== "reconnect");
+      const batches = regular.length ? [batch("ios", "ios", regular)] : [];
+      if (legacyIOS && runtime === "26-0" && group === "input" && !ios.has("swiftui-tap"))
+        batches.push(batch("ios", "ios", ["swiftui-tap"], [compact]));
+      // Reboot runs last and never shares the Vitest process with other suites.
+      if (names.includes("reconnect")) batches.push(batch("ios", "ios", ["reconnect"]));
+      push(`ios-${runtime}-${group}`, runtime, batches);
+    }
+  }
+  if (flutter.size)
+    push("flutter-ios-26-0", "26-0", [batch("flutter", "ios", [...flutter].sort())]);
+  if (full) {
+    for (const [id, host, reason] of [
+      ["flutter/run-input", "flutter-android", "ARM64 Android"],
+      ["ios/multi", "ios", "two iPhones"],
+      ["ios/isolation", "ios", "two iPhones and Android"],
+    ] as const)
+      if (!manual.some((item) => item.id === id && item.host === host))
+        manual.push({ id, host, reason });
+  }
+  assert.equal(new Set(jobs.map((job) => job.id)).size, jobs.length);
+  return { full, jobs, manual };
+}
+
+export function macMatrix(plan: DevicePlan) {
+  return plan.jobs.flatMap(({ id, runtime, batches }) => {
+    if (runtime === "offline" || runtime === "api-35") return [];
+    const suites = batches.flatMap((batch) => batch.suites);
+    return [
+      {
+        id,
+        runtime,
+        device: runtimes[runtime],
+        flutter: batches.some((batch) => batch.app === "flutter"),
+        tarball: suites.includes("package"),
+        pixels: suites.some((name) => ["catalog", "geometry", "layout"].includes(name)),
+      },
+    ];
+  });
+}

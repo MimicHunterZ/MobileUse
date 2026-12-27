@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { parseSync } from "rolldown/utils";
 import { expect, onTestFinished, test } from "vitest";
 import { planE2E, suiteIds } from "../../scripts/ci-e2e.ts";
 import { suitePlan } from "../suites.ts";
@@ -98,4 +99,43 @@ test("failed phases leave their duration and do not swallow the cause", () => {
     { name: "build", ok: true, ms: expect.any(Number) },
     { name: "install", ok: false, ms: expect.any(Number) },
   ]);
+});
+
+test("each shared fixture selects every suite that imports or re-exports it", () => {
+  const dependencies = new Map<string, string[]>();
+  function imports(file: string) {
+    const cached = dependencies.get(file);
+    if (cached) return cached;
+    const { module, errors } = parseSync(file, readFileSync(join(root, file), "utf8"));
+    expect(errors, file).toEqual([]);
+    const paths = [
+      ...module.staticImports.map((node) => node.moduleRequest.value),
+      ...module.staticExports.flatMap((node) =>
+        node.entries.map((item) => item.moduleRequest?.value),
+      ),
+    ].flatMap((name) =>
+      name?.startsWith(".") && name.endsWith(".ts") ? [join(dirname(file), name)] : [],
+    );
+    dependencies.set(file, paths);
+    return paths;
+  }
+  for (const id of suiteIds) {
+    const visited = new Set<string>();
+    const visit = (file: string) => {
+      for (const dependency of imports(file)) {
+        if (!dependency.startsWith("e2e/") || visited.has(dependency)) continue;
+        visited.add(dependency);
+        // Only the optional HTML export uses this module.
+        if (dependency === "e2e/review.ts") continue;
+        const plan = planE2E([dependency]);
+        if (!plan.full)
+          expect(
+            plan.affected.map((item) => item.id),
+            dependency,
+          ).toContain(id);
+        visit(dependency);
+      }
+    };
+    visit(`e2e/${id}.e2e.ts`);
+  }
 });
