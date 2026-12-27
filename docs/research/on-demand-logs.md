@@ -14,6 +14,8 @@
 
 Android 的 `com.android.settings` 与其他包共享 UID。用 `dumpsys activity processes com.android.settings` 核对 PID、UID 和唯一的 `packageList` 成员。对同一 PID 的历史分别按进程名和包名查询，API 37 按包名从 0 条恢复到 78 条，与按进程名查询一致。API 24 两次均为 21 条。
 
+API 37 上用 `adb shell log` 写入标签 `MU115LongTag-` 后接 5,000 个 `X` 的记录。`logcat -B` 帧头为 28 字节，4,068 字节的载荷只含优先级 6 和 4,067 字节的标签，平台在 NUL 分隔符前已截断。CLI 保留这段标签，正文为空。历史查询和实时监听均继续返回其他匹配记录。
+
 iOS 16 上同一进程历史的两次独立 `log show` 查询都返回 66 行。进程名和 PID 同时交给系统时耗时 18.55s，仅传 PID 时为 0.61s。指定 PID 时，系统只按 PID 预筛。未指定 PID 时，优先按进程名后缀预筛，仅有应用条件时读取第三方应用目录及目标系统应用的记录。守护进程再精确核对进程名、应用归属和其他条件。
 
 iOS 26.5 模拟器冷启动后，`mobileuse logs --since 30s --process SpringBoard` 曾超过默认的 10s 期限。加入路径预筛后，再次冷启动并按默认期限复测，iOS 26.5 在 4.106s 内返回 12,633 条，iOS 16.0 在 1.723s 内返回 8,060 条。
@@ -61,6 +63,8 @@ macOS 上先关闭 stdout 管道的唯一读端，再执行 `logs --app "$app" -
 
 macOS 上暂停读取伪终端，设置 500ms 超时。RPC 在 495～496ms 取消，`meta.ms` 为 501～502。父进程持有从端时，CLI 在 592ms 退出。CLI 关闭最后一个从端时，内核可能多用约 0.6s 排空输出。非阻塞关闭会丢失已排队数据，因此保留正常关闭方式。stderr 持续写满时可能收不到超时诊断，退出码仍为 7。
 
+将 stderr 接到预先写满的匿名管道。`logs --launch --timeout 500ms` 因参数错误在启动后约 581ms 退出，退出码为 2。未持锁时，`logs --follow --timeout 200ms` 约 309ms 退出，退出码为 4。错误输出沿用命令的截止时间，期限内恢复读取可收到完整诊断。
+
 Linux 6.12.58 arm64（glibc 2.36，Node.js 24.21.0）上用 Shell 匿名管道测试。启动前或运行中关闭读端，零字节写入仍返回 0，[Node-API 模块](../../packages/cli/native/log-pipe.c)通过 `poll` 检出关闭并报告 `EPIPE`。静默时探测 10,005 次，未写入额外字节，文件描述符数量保持 19。写满 65,536 字节后再探测 1,000 次，均未误报，读回数据完整。
 
 Linux 测试环境禁止监听 Unix 套接字，CLI 仅验证到等待连接守护进程的阶段。启动 1s 后关闭读端，CLI 正常退出，总耗时 1,129ms。
@@ -81,6 +85,8 @@ API 24、37 的独立应用均在 Logcat 就绪后启动。系统可按包名解
 
 API 37 上从 `onReady` 异步调用 adb，分别延迟 10、20、25ms 启动同包的 MainActivity。用 `dumpsys activity activities` 核对任务栈。原先 CLI 会再打开 LogActivity，复测均返回 `DEVICE_BUSY`，仅保留 MainActivity。在 API 24、37 上让同一守护进程的两个启动请求同时完成就绪回调，每次只有一个请求成功。
 
+在 API 24、37 上，两个 UID 不同的包使用同一全局进程名。旧版按进程名误拒绝第二个包的启动。按包归属判断后，两个进程可同时运行，分别重复启动均返回 `DEVICE_BUSY` 和对应包的 PID。
+
 在应用的 files 目录设置一次性崩溃标记后，用 `--launch --follow --tag AndroidRuntime` 采集启动日志。启动阶段抛出的异常与 crash 缓冲区正文一致，包含完整调用栈。未依赖 SDK 连接或应用成功显示。
 
 ## iOS 模拟器启动采集
@@ -91,6 +97,7 @@ API 37 上从 `onReady` 异步调用 adb，分别延迟 10、20、25ms 启动同
 |---|---|
 | 已运行和并发启动 | 已运行时返回 DEVICE_BUSY。在 Code Mode 的就绪回调中先用 simctl 启动并指定 stderr 文件，MobileUse 报告相同 PID，文件中仍有该进程的启动标识。 |
 | 校验期间退出 | iOS 16 上暂缓本次 `lsof`，独立确认进程的两个伪终端后用 `simctl terminate` 结束应用。再等 250ms 恢复校验，原先只收到两条统一日志，复测还收到 stdout 和 stderr 各一条。 |
+| 标准流首字符 | iOS 16 应用向 stdout 和 stderr 各写入 U+FEFF 和 2,100,000 个 `x`，次行写入 `DONE115`。用两个 `--text` 分别匹配 U+FEFF 后接 `x` 和 `DONE115`。旧版仅返回次行，复测两路首行的 2,100,001 个字符均逐字匹配，次行完整。 |
 | 长行和单路关闭 | 12,000 组中文与表情符号逐字匹配。3,000,000 个 U+0001 经 JSON 转义后超过 16 MiB，CLI 仍输出一条记录。stderr 关闭时交付无换行末行，stdout 继续可读。 |
 | 终端排空 | 分别在终端校验中和交付后取消，另测解锁、关闭管道和超时。每次均通过 HOME 触发应用回调，用独立文件读回两个 `write` 的结果，均为 6 字节，原 PID 仍在。应用退出后转发进程数恢复到启动前。 |
 
