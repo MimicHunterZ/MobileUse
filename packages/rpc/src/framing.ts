@@ -18,13 +18,12 @@ export function decodeFrameText(payload: Uint8Array): string {
  * 4-byte Big-Endian unsigned length + payload bytes.
  */
 export function encodeFrame(payload: Uint8Array | string, maxFrameBytes = MAX_FRAME_BYTES): Buffer {
-  const body = typeof payload === "string" ? Buffer.from(payload, "utf8") : Buffer.from(payload);
-  if (body.byteLength > maxFrameBytes) {
-    throw new FrameTooLargeError(body.byteLength, maxFrameBytes);
-  }
-  const frame = Buffer.allocUnsafe(HEADER_BYTES + body.byteLength);
-  frame.writeUInt32BE(body.byteLength, 0);
-  body.copy(frame, HEADER_BYTES);
+  const length = typeof payload === "string" ? Buffer.byteLength(payload) : payload.byteLength;
+  if (length > maxFrameBytes) throw new FrameTooLargeError(length, maxFrameBytes);
+  const frame = Buffer.allocUnsafe(HEADER_BYTES + length);
+  frame.writeUInt32BE(length, 0);
+  if (typeof payload === "string") frame.write(payload, HEADER_BYTES, "utf8");
+  else frame.set(payload, HEADER_BYTES);
   return frame;
 }
 

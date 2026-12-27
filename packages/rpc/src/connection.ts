@@ -5,7 +5,6 @@ import {
   isRpcMessage,
   type JsonValue,
   MAX_FRAME_BYTES,
-  type RpcCancel,
   type RpcErrorResponse,
   type RpcEvent,
   type RpcMessage,
@@ -125,7 +124,7 @@ export class RpcConnection {
 
     this.stream.on("data", this.handleData);
     this.stream.on("end", this.handleStreamEnd);
-    this.stream.on("close", this.handleStreamClose);
+    this.stream.on("close", this.handleStreamEnd);
     this.stream.on("error", this.handleStreamError);
   }
 
@@ -214,11 +213,7 @@ export class RpcConnection {
       return;
     }
     validateMethod(method);
-    const event: RpcEvent = {
-      method,
-      ...(params !== undefined ? { params } : {}),
-    };
-    this.sendRaw(event);
+    this.sendRaw(params === undefined ? { method } : { method, params });
   }
 
   public sendCancel(id: string): void {
@@ -226,8 +221,7 @@ export class RpcConnection {
       return;
     }
     if (typeof id !== "string" || !id) throw new TypeError("RPC id must be a nonempty string");
-    const cancel: RpcCancel = { id };
-    this.sendRaw(cancel);
+    this.sendRaw({ id });
   }
 
   public close(reason?: Error): void {
@@ -255,17 +249,14 @@ export class RpcConnection {
 
     this.stream.off("data", this.handleData);
     this.stream.off("end", this.handleStreamEnd);
-    this.stream.off("close", this.handleStreamClose);
+    this.stream.off("close", this.handleStreamEnd);
     this.stream.off("error", this.handleStreamError);
 
     for (const id of this.pendingOutbound.keys()) {
       this.takePending(id)?.reject(disconnectErr);
     }
 
-    for (const [id, controller] of this.activeInbound) {
-      this.activeInbound.delete(id);
-      controller.abort();
-    }
+    for (const id of this.activeInbound.keys()) this.cancelInbound(id);
 
     if (!this.stream.destroyed) {
       this.stream.destroy();
@@ -293,38 +284,28 @@ export class RpcConnection {
       }
     }
 
-    if (this.heartbeatInterval) {
-      clearInterval(this.heartbeatInterval);
-      this.heartbeatInterval = undefined;
-    }
-    if (this.heartbeatTimeout) {
-      clearTimeout(this.heartbeatTimeout);
-      this.heartbeatTimeout = undefined;
-    }
+    clearInterval(this.heartbeatInterval);
+    clearTimeout(this.heartbeatTimeout);
+    this.heartbeatInterval = undefined;
+    this.heartbeatTimeout = undefined;
 
     if (!opts || this.isClosed) return;
     const { intervalMs, timeoutMs } = opts;
     this.heartbeatInterval = setInterval(() => {
-      if (this.isClosed) {
-        return;
-      }
-      if (this.heartbeatTimeout) {
-        // Previous ping still unacknowledged
-        return;
-      }
+      if (this.isClosed || this.heartbeatTimeout) return;
       this.heartbeatTimeout = setTimeout(() => {
         this.heartbeatTimeout = undefined;
         this.close(
           new RpcProtocolError("DISCONNECTED", `Heartbeat pong not received within ${timeoutMs}ms`),
         );
       }, timeoutMs);
-      this.sendHeartbeat(SdkMethod.PING, Date.now());
+      this.writeOrClose(() => this.sendEvent(SdkMethod.PING, { ts: Date.now() }));
     }, intervalMs);
   }
 
-  private sendHeartbeat(method: typeof SdkMethod.PING | typeof SdkMethod.PONG, ts: number): void {
+  private writeOrClose(write: () => void): void {
     try {
-      this.sendEvent(method, { ts });
+      write();
     } catch (error) {
       this.close(asError(error));
     }
@@ -361,28 +342,27 @@ export class RpcConnection {
   };
 
   private dispatchMessage(message: RpcMessage): void {
-    const classified = classifyRpcMessage(message);
-
-    switch (classified.kind) {
+    const { kind, value } = classifyRpcMessage(message);
+    switch (kind) {
       case "request":
-        void this.handleInboundRequest(classified.value).catch((error: unknown) => {
-          this.close(asError(error));
-        });
+        void this.handleInboundRequest(value).catch((error: unknown) => this.close(asError(error)));
         break;
       case "successResponse":
-        this.handleSuccessResponse(classified.value);
+        this.takePending(value.id)?.resolve(value.result);
         break;
-      case "errorResponse":
-        this.handleErrorResponse(classified.value);
+      case "errorResponse": {
+        const { code, message, data } = value.error;
+        this.takePending(value.id)?.reject(new RpcRemoteError(code, message, data));
         break;
+      }
       case "cancel":
-        this.handleCancel(classified.value);
+        this.cancelInbound(value.id);
         break;
       case "event":
-        this.handleEvent(classified.value);
+        this.handleEvent(value);
         break;
       default:
-        classified satisfies never;
+        kind satisfies never;
     }
   }
 
@@ -446,39 +426,22 @@ export class RpcConnection {
     if (this.isClosed) {
       return;
     }
-    const response: RpcErrorResponse = {
-      id,
-      error: {
-        code,
-        message,
-        ...(data !== undefined ? { data } : {}),
-      },
-    };
-    try {
-      this.sendRaw(response);
-    } catch (error) {
-      if (error instanceof FrameTooLargeError) {
-        try {
-          this.sendRaw({ id, error: { ...response.error, message: error.message } });
-          return;
-        } catch (failure) {
-          this.close(asError(failure));
-          return;
-        }
+    const error = { code, message, ...(data !== undefined ? { data } : {}) };
+    this.writeOrClose(() => {
+      try {
+        this.sendRaw({ id, error });
+      } catch (failure) {
+        if (!(failure instanceof FrameTooLargeError)) throw failure;
+        this.sendRaw({ id, error: { ...error, message: failure.message } });
       }
-      this.close(asError(error));
-    }
+    });
   }
 
   private cancelPending(id: string, reason: Error): void {
     const pending = this.takePending(id);
     if (!pending) return;
     pending.reject(reason);
-    try {
-      this.sendCancel(id);
-    } catch (error) {
-      this.close(asError(error));
-    }
+    this.writeOrClose(() => this.sendCancel(id));
   }
 
   private takePending(id: string): PendingOutbound | undefined {
@@ -490,35 +453,23 @@ export class RpcConnection {
     return pending;
   }
 
-  private handleSuccessResponse(res: RpcSuccessResponse): void {
-    this.takePending(res.id)?.resolve(res.result);
-  }
-
-  private handleErrorResponse(res: RpcErrorResponse): void {
-    this.takePending(res.id)?.reject(
-      new RpcRemoteError(res.error.code, res.error.message, res.error.data),
-    );
-  }
-
-  private handleCancel(cancel: RpcCancel): void {
-    const controller = this.activeInbound.get(cancel.id);
-    if (controller) {
-      this.activeInbound.delete(cancel.id);
-      controller.abort();
-    }
+  private cancelInbound(id: string): void {
+    const controller = this.activeInbound.get(id);
+    this.activeInbound.delete(id);
+    controller?.abort();
   }
 
   private handleEvent(event: RpcEvent): void {
     if (event.method === SdkMethod.PING) {
       const { ts } = event.params ?? {};
-      this.sendHeartbeat(SdkMethod.PONG, typeof ts === "number" ? ts : Date.now());
+      this.writeOrClose(() =>
+        this.sendEvent(SdkMethod.PONG, { ts: typeof ts === "number" ? ts : Date.now() }),
+      );
       return;
     }
     if (event.method === SdkMethod.PONG) {
-      if (this.heartbeatTimeout) {
-        clearTimeout(this.heartbeatTimeout);
-        this.heartbeatTimeout = undefined;
-      }
+      clearTimeout(this.heartbeatTimeout);
+      this.heartbeatTimeout = undefined;
       return;
     }
     for (const listener of this.eventListeners) {
@@ -528,10 +479,6 @@ export class RpcConnection {
   }
 
   private readonly handleStreamEnd = (): void => {
-    this.close();
-  };
-
-  private readonly handleStreamClose = (): void => {
     this.close();
   };
 
