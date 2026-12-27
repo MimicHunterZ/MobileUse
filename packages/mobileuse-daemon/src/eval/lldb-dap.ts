@@ -1,31 +1,14 @@
 import { type ChildProcessByStdio, execFile, spawn } from "node:child_process";
-import { addAbortListener } from "node:events";
 import type { Readable, Writable } from "node:stream";
 import { promisify } from "node:util";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { pendingReply } from "./pending.ts";
 
 const execFileAsync = promisify(execFile);
 const DETACH_GRACE_MS = 1500;
 const KILL_GRACE_MS = 500;
 
 let cachedLldbDap: Promise<string> | undefined;
-
-function waitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const cleanup = addAbortListener(signal, () => reject(signal.reason));
-    promise.then(
-      (value) => {
-        cleanup[Symbol.dispose]();
-        resolve(value);
-      },
-      (err) => {
-        cleanup[Symbol.dispose]();
-        reject(err);
-      },
-    );
-  });
-}
 
 export async function resolveLldbDap(
   overridePath: string | undefined,
@@ -53,7 +36,9 @@ export async function resolveLldbDap(
         `lldb-dap not found (${err instanceof Error ? err.message : String(err)})`,
       );
     });
-  return waitWithAbort(cachedLldbDap, signal);
+  const wait = pendingReply<string>(signal, undefined);
+  void cachedLldbDap.then(wait.resolve, wait.reject);
+  return wait.promise;
 }
 
 type DapMessage =
@@ -144,22 +129,12 @@ export class DapFailureError extends Error {
   }
 }
 
-interface EventWaiter {
-  resolve: (body: Record<string, unknown>) => void;
-  reject: (err: Error) => void;
-}
+type DapReply = PromiseWithResolvers<Record<string, unknown>>;
 
 export class LldbDapClient {
   private readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
-  private readonly pending = new Map<
-    number,
-    {
-      command: string;
-      resolve: (body: Record<string, unknown>) => void;
-      reject: (err: Error) => void;
-    }
-  >();
-  private readonly eventWaiters = new Map<string, EventWaiter[]>();
+  private readonly pending = new Map<number, DapReply & { command: string }>();
+  private readonly eventWaiters = new Map<string, Set<DapReply>>();
   private readonly seenEvents = new Map<string, Record<string, unknown>>();
   private readonly closedPromise: Promise<void>;
   private buffer: Buffer = Buffer.alloc(0);
@@ -332,37 +307,14 @@ export class LldbDapClient {
     if (this.terminatedError && event !== "terminated" && event !== "exited") {
       return Promise.reject(this.terminatedError);
     }
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const waiter: EventWaiter = {
-        resolve: (body) => {
-          if (settled) return;
-          settled = true;
-          cleanup[Symbol.dispose]();
-          resolve(body);
-        },
-        reject: (err) => {
-          if (settled) return;
-          settled = true;
-          cleanup[Symbol.dispose]();
-          reject(err);
-        },
-      };
-      const cleanup = addAbortListener(signal, () => {
-        if (settled) return;
-        settled = true;
-        const list = this.eventWaiters.get(event);
-        if (list) {
-          const idx = list.indexOf(waiter);
-          if (idx >= 0) list.splice(idx, 1);
-          if (list.length === 0) this.eventWaiters.delete(event);
-        }
-        reject(signal.reason);
-      });
-      const list = this.eventWaiters.get(event) ?? [];
-      list.push(waiter);
-      this.eventWaiters.set(event, list);
+    const waiters = this.eventWaiters.get(event) ?? new Set<DapReply>();
+    const waiter: DapReply = pendingReply(signal, () => {
+      waiters.delete(waiter);
+      if (!waiters.size) this.eventWaiters.delete(event);
     });
+    waiters.add(waiter);
+    this.eventWaiters.set(event, waiters);
+    return waiter.promise;
   }
 
   request(
@@ -384,44 +336,29 @@ export class LldbDapClient {
     const payload = JSON.stringify({ seq, type: "request", command, arguments: args });
     const packet = `Content-Length: ${Buffer.byteLength(payload, "utf8")}\r\n\r\n${payload}`;
 
-    return new Promise((resolve, reject) => {
-      const cleanup = addAbortListener(signal, () => {
-        if (this.pending.delete(seq)) {
-          reject(signal.reason);
-        }
-      });
-      this.pending.set(seq, {
-        command,
-        resolve: (body) => {
-          cleanup[Symbol.dispose]();
-          resolve(body);
-        },
-        reject: (err) => {
-          cleanup[Symbol.dispose]();
-          reject(err);
-        },
-      });
+    const reply = pendingReply<Record<string, unknown>>(signal, () => this.pending.delete(seq));
+    this.pending.set(seq, { command, ...reply });
+    try {
       onWrite?.();
       this.child.stdin.write(packet, (err) => {
         if (err && this.pending.delete(seq)) {
-          cleanup[Symbol.dispose]();
-          reject(
+          reply.reject(
             new RpcProtocolError("DISCONNECTED", `Failed writing DAP request: ${err.message}`),
           );
         }
       });
-    });
+    } catch (error) {
+      this.pending.delete(seq);
+      reply.reject(error);
+    }
+    return reply.promise;
   }
 
   private async waitForClose(timeoutMs: number): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const grace = Promise.withResolvers<void>();
+    const timer = setTimeout(grace.resolve, timeoutMs);
     try {
-      await Promise.race([
-        this.closedPromise,
-        new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, timeoutMs);
-        }),
-      ]);
+      await Promise.race([this.closedPromise, grace.promise]);
     } finally {
       clearTimeout(timer);
     }

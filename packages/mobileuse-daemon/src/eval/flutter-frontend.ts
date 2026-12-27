@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { CachedKernelArtifact } from "./flutter-kernel.ts";
 import type { FlutterSdkInfo } from "./flutter-toolchain.ts";
+import { pendingReply } from "./pending.ts";
 
 export interface CompileExpressionParams {
   expression?: string;
@@ -252,18 +253,11 @@ export class FrontendServerProcess {
     if (this.exited) {
       throw this.exitError("frontend_server exited");
     }
-    await new Promise<void>((resolve, reject) => {
-      const onAbort = () => {
-        if (this.waiter === onWake) this.waiter = null;
-        reject(signal.reason);
-      };
-      const onWake = () => {
-        signal.removeEventListener("abort", onAbort);
-        resolve();
-      };
-      this.waiter = onWake;
-      signal.addEventListener("abort", onAbort, { once: true });
+    const line = pendingReply<void>(signal, () => {
+      this.waiter = null;
     });
+    this.waiter = line.resolve;
+    await line.promise;
     const next = this.lines.shift();
     if (next !== undefined) return next;
     throw this.exitError("frontend_server exited unexpectedly");
