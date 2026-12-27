@@ -1,7 +1,13 @@
 import { getDaemonMetadata, type MobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
 import type { JsonValue } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { commandArgs, ParseArgvError, parseArgv } from "./argv.ts";
+import {
+  commandArgs,
+  diagnosticTimeoutMs,
+  ParseArgvError,
+  type ParsedArgs,
+  parseArgv,
+} from "./argv.ts";
 import { runScript } from "./code-mode/runner.ts";
 import { parseDaemon } from "./commands/daemon.ts";
 import { inputText } from "./commands/input.ts";
@@ -33,10 +39,11 @@ export async function runCli(
   const startedAt = Date.now();
   const env = options.env ?? process.env;
   let commandName = "mobileuse";
+  let parsed: ParsedArgs | undefined;
   let pretty = argv.includes("--pretty");
 
   try {
-    const parsed = parseArgv(argv);
+    parsed = parseArgv(argv);
     commandName = parsed.path ?? commandName;
     pretty = parsed.flags.booleans.has("pretty");
 
@@ -105,12 +112,25 @@ export async function runCli(
       return success(result.data);
     } catch (err) {
       if (pipeError?.code === "EPIPE") return { exitCode: 0, stdout: "" };
-      return jsonFailure(commandName, toProtocolError(pipeError ?? err), startedAt, pretty);
+      return jsonFailure(
+        commandName,
+        toProtocolError(pipeError ?? err),
+        startedAt,
+        pretty,
+        args.timeoutMs,
+      );
     } finally {
       session.close();
     }
   } catch (err) {
     if (err instanceof ParseArgvError && err.command !== undefined) commandName = err.command;
-    return jsonFailure(commandName, beforeSendFailure(commandName, err), startedAt, pretty);
+    const timeout = err instanceof ParseArgvError ? err.timeout : parsed?.flags.values.timeout;
+    return jsonFailure(
+      commandName,
+      beforeSendFailure(commandName, err),
+      startedAt,
+      pretty,
+      diagnosticTimeoutMs(timeout),
+    );
   }
 }

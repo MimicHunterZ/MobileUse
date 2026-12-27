@@ -65,12 +65,16 @@ export class CommandSession {
   }
 
   private async connectBefore(deadlineMs: number) {
-    const remaining = deadlineMs - Date.now();
     const timeout = new RpcProtocolError("TIMEOUT", "Logs timed out before request");
-    if (remaining <= 0) throw timeout;
+    function timeLeft() {
+      const remaining = deadlineMs - Date.now();
+      if (remaining <= 0) throw timeout;
+      return remaining;
+    }
     const expired = Promise.withResolvers<never>();
-    using _timer = setTimeout(() => expired.reject(timeout), remaining);
-    return await Promise.race([this.connect(), expired.promise]);
+    using _timer = setTimeout(() => expired.reject(timeout), timeLeft());
+    const call = await Promise.race([this.connect(), expired.promise]);
+    return { call, remaining: timeLeft() };
   }
 
   close() {
@@ -88,9 +92,7 @@ export class CommandSession {
       case "logs": {
         if (!consume) throw new RpcProtocolError("INTERNAL", "Missing log consumer");
         const params = parseLogs(args, startedAt);
-        const call = await this.connectBefore(params.deadlineMs);
-        const remaining = params.deadlineMs - Date.now();
-        if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Logs timed out before request");
+        const { call, remaining } = await this.connectBefore(params.deadlineMs);
         return {
           path,
           data: await call(DaemonMethod.LOGS, params, remaining, undefined, {
