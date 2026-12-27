@@ -3,6 +3,7 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { CompileExpressionParams } from "./flutter-frontend.ts";
+import { pendingReply } from "./pending.ts";
 
 export class VmRpcError extends Error {
   public readonly code: number;
@@ -24,16 +25,8 @@ export type VmWsProbeResult =
   | { readonly kind: "redirect"; readonly wsUri: string }
   | { readonly kind: "unreachable" };
 
-function tryParseUrl(raw: string, base?: URL): URL | null {
-  try {
-    return base ? new URL(raw, base) : new URL(raw);
-  } catch {
-    return null;
-  }
-}
-
 export function parseVmServiceUrl(rawUri: string): { url: URL; port: number } {
-  const parsed = tryParseUrl(rawUri);
+  const parsed = URL.parse(rawUri);
   if (!parsed) {
     throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid Flutter VM Service URI: ${rawUri}`);
   }
@@ -51,15 +44,9 @@ export function formatVmServiceWsUri(url: URL, host: string, port: number): stri
   return rewritten.toString();
 }
 
-function normalizeRedirectWsUri(
-  location: string,
-  baseWsUri: string,
-  isSecure: boolean,
-): string | null {
-  const baseUrl = tryParseUrl(baseWsUri);
-  if (!baseUrl) return null;
-  baseUrl.protocol = isSecure ? "https:" : "http:";
-  const target = tryParseUrl(location, baseUrl);
+function normalizeRedirectWsUri(location: string, baseUrl: URL): string | null {
+  baseUrl.protocol = baseUrl.protocol === "wss:" ? "https:" : "http:";
+  const target = URL.parse(location, baseUrl.href);
   if (!target) return null;
   if (target.protocol === "http:") {
     target.protocol = "ws:";
@@ -81,7 +68,7 @@ export async function probeVmServiceWsUri(
   signal: AbortSignal,
 ): Promise<VmWsProbeResult> {
   signal.throwIfAborted();
-  const probeUrl = tryParseUrl(wsUri);
+  const probeUrl = URL.parse(wsUri);
   if (!probeUrl) {
     return { kind: "unreachable" };
   }
@@ -92,68 +79,47 @@ export async function probeVmServiceWsUri(
 
   // Send a valid RFC 6455 Upgrade handshake: raw Dart vm-service crashes its service isolate
   // with an uncaught WebSocketException if /ws receives a plain non-Upgrade HTTP GET.
-  return await new Promise<VmWsProbeResult>((resolve, reject) => {
-    const requestFn = isSecure ? httpsRequest : httpRequest;
-    const req = requestFn({
-      hostname: probeUrl.hostname,
-      port: probeUrl.port || (isSecure ? 443 : 80),
-      path: `${probeUrl.pathname}${probeUrl.search}`,
-      method: "GET",
-      headers: {
-        Connection: "Upgrade",
-        Upgrade: "websocket",
-        "Sec-WebSocket-Version": "13",
-        "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
-      },
-    });
-
-    let settled = false;
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener("abort", onAbort);
-      fn();
-    };
-    const onAbort = () => {
-      req.destroy();
-      finish(() => reject(signal.reason));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-
-    req.on("upgrade", (_res, socket) => {
-      try {
-        socket.end(WS_CLIENT_CLOSE_FRAME);
-      } catch {
-        socket.destroy();
-      }
-      finish(() => resolve({ kind: "ready", wsUri }));
-    });
-    req.on("response", (res) => {
-      const status = res.statusCode ?? 0;
-      const location = typeof res.headers.location === "string" ? res.headers.location : null;
-      res.resume();
-      const isRedirect =
-        status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
-      if (isRedirect && location) {
-        const redirected = normalizeRedirectWsUri(location, wsUri, isSecure);
-        if (redirected) {
-          finish(() => resolve({ kind: "redirect", wsUri: redirected }));
-          return;
-        }
-      }
-      finish(() => resolve({ kind: "unreachable" }));
-    });
-    req.on("error", () => {
-      finish(() => {
-        if (signal.aborted) {
-          reject(signal.reason);
-        } else {
-          resolve({ kind: "unreachable" });
-        }
-      });
-    });
-    req.end();
+  const requestFn = isSecure ? httpsRequest : httpRequest;
+  const req = requestFn({
+    hostname: probeUrl.hostname,
+    port: probeUrl.port || (isSecure ? 443 : 80),
+    path: `${probeUrl.pathname}${probeUrl.search}`,
+    method: "GET",
+    headers: {
+      Connection: "Upgrade",
+      Upgrade: "websocket",
+      "Sec-WebSocket-Version": "13",
+      "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
+    },
   });
+
+  const reply = pendingReply<VmWsProbeResult>(signal, () => req.destroy());
+  req.on("upgrade", (_res, socket) => {
+    try {
+      socket.end(WS_CLIENT_CLOSE_FRAME);
+    } catch {
+      socket.destroy();
+    }
+    reply.resolve({ kind: "ready", wsUri });
+  });
+  req.on("response", (res) => {
+    const { location } = res.headers;
+    res.resume();
+    if (location && [301, 302, 303, 307, 308].includes(res.statusCode ?? 0)) {
+      const redirected = normalizeRedirectWsUri(location, probeUrl);
+      if (redirected) {
+        reply.resolve({ kind: "redirect", wsUri: redirected });
+        return;
+      }
+    }
+    reply.resolve({ kind: "unreachable" });
+  });
+  req.on("error", () => {
+    if (signal.aborted) reply.reject(signal.reason);
+    else reply.resolve({ kind: "unreachable" });
+  });
+  req.end();
+  return reply.promise;
 }
 
 function isVmObject(value: unknown): value is Record<string, unknown> {
@@ -224,10 +190,7 @@ export class VmServiceClient {
     string,
     Set<(event: Record<string, unknown>) => void>
   >();
-  private readonly pending = new Map<
-    string,
-    { resolve: (value: unknown) => void; reject: (error: unknown) => void; cleanup: () => void }
-  >();
+  private readonly pending = new Map<string, PromiseWithResolvers<unknown>>();
   private readonly wsUrl: string;
 
   constructor(wsUrl: string) {
@@ -271,50 +234,33 @@ export class VmServiceClient {
 
   public async connect(signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();
-    await new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(this.wsUrl);
-      this.ws = ws;
-      let settled = false;
-
-      const finish = (fn: () => void) => {
-        if (settled) return;
-        settled = true;
-        signal.removeEventListener("abort", onAbort);
-        fn();
-      };
-
-      const onAbort = () => {
-        finish(() => {
-          try {
-            ws.close();
-          } catch {
-            // Ignore close errors.
-          }
-          reject(signal.reason);
-        });
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-
-      ws.addEventListener("open", () => finish(resolve));
-      ws.addEventListener("error", () =>
-        finish(() =>
-          reject(
-            new RpcProtocolError("DISCONNECTED", `Failed to connect to VM Service ${this.wsUrl}`),
-          ),
-        ),
-      );
-      ws.addEventListener("close", () => {
-        const closedErr = new RpcProtocolError("DISCONNECTED", "Dart VM Service connection closed");
-        this.disconnected.abort(closedErr);
-        finish(() => reject(closedErr));
-        for (const entry of this.pending.values()) {
-          entry.cleanup();
-          entry.reject(closedErr);
-        }
-        this.pending.clear();
-      });
-      ws.addEventListener("message", (event) => this.handleMessage(event.data));
+    const ws = new WebSocket(this.wsUrl);
+    this.ws = ws;
+    const opened = pendingReply<void>(signal, () => {
+      try {
+        ws.close();
+      } catch {
+        // Cancellation already owns the connection failure.
+      }
     });
+    ws.addEventListener("open", () => opened.resolve(), { once: true });
+    ws.addEventListener(
+      "error",
+      () =>
+        opened.reject(
+          new RpcProtocolError("DISCONNECTED", `Failed to connect to VM Service ${this.wsUrl}`),
+        ),
+      { once: true },
+    );
+    ws.addEventListener("close", () => {
+      const error = new RpcProtocolError("DISCONNECTED", "Dart VM Service connection closed");
+      this.disconnected.abort(error);
+      opened.reject(error);
+      for (const reply of this.pending.values()) reply.reject(error);
+      this.pending.clear();
+    });
+    ws.addEventListener("message", (event) => this.handleMessage(event.data));
+    await opened.promise;
   }
 
   public async call<T = Record<string, unknown>>(
@@ -328,28 +274,17 @@ export class VmServiceClient {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       throw new RpcProtocolError("DISCONNECTED", "Dart VM Service is not connected");
     }
-    return await new Promise<T>((resolve, reject) => {
-      const id = String(this.nextId++);
-      const onAbort = () => {
-        this.pending.delete(id);
-        reject(signal.reason);
-      };
-      const cleanup = () => signal.removeEventListener("abort", onAbort);
-      signal.addEventListener("abort", onAbort, { once: true });
-      this.pending.set(id, {
-        resolve: resolve as (v: unknown) => void,
-        reject,
-        cleanup,
-      });
-      try {
-        ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
-        onSent?.();
-      } catch (err) {
-        this.pending.delete(id);
-        cleanup();
-        reject(err);
-      }
-    });
+    const id = String(this.nextId++);
+    const reply = pendingReply<unknown>(signal, () => this.pending.delete(id));
+    this.pending.set(id, reply);
+    try {
+      ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+      onSent?.();
+    } catch (error) {
+      this.pending.delete(id);
+      reply.reject(error);
+    }
+    return (await reply.promise) as T;
   }
 
   public async close(): Promise<void> {
@@ -421,7 +356,6 @@ export class VmServiceClient {
     } else if (!isVmObject(result)) return;
 
     this.pending.delete(id);
-    entry.cleanup();
     if (failure) entry.reject(failure);
     else entry.resolve(result);
   }
