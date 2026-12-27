@@ -32,107 +32,59 @@ function skipTrivia(code: string, start: number): number {
   return offset;
 }
 
-function stripComments(segment: string): string {
-  let out = "";
-  let i = 0;
-  while (i < segment.length) {
-    const afterComment = skipCommentAt(segment, i, "Swift");
-    if (afterComment !== undefined) {
-      i = afterComment;
-      out += " ";
-      continue;
-    }
-    out += segment[i];
-    i += 1;
+function isPlatformImport(statement: string): boolean {
+  let text = "";
+  for (let i = 0; i < statement.length; ) {
+    const next = skipCommentAt(statement, i, "Swift");
+    text += next === undefined ? statement[i] : " ";
+    i = next ?? i + 1;
   }
-  return out;
+  return /^import\s+(?:Foundation|UIKit)\s*;?$/.test(text);
 }
 
-function isRedundantPlatformImport(statement: string): boolean {
-  const normalized = stripComments(statement).replace(/;$/, "").trim().replace(/\s+/g, " ");
-  return normalized === "import Foundation" || normalized === "import UIKit";
-}
-
-function skipImportModifiers(code: string, start: number): number {
-  let offset = start;
+function afterImportKeyword(code: string, offset: number): number | undefined {
   let sawAccess = false;
   while (offset < code.length) {
     ATTR_RE.lastIndex = offset;
-    if (ATTR_RE.exec(code)) {
+    ACCESS_RE.lastIndex = offset;
+    if (ATTR_RE.test(code)) {
       offset = skipTrivia(code, ATTR_RE.lastIndex);
-      continue;
+    } else if (!sawAccess && ACCESS_RE.test(code)) {
+      sawAccess = true;
+      offset = skipTrivia(code, ACCESS_RE.lastIndex);
+    } else {
+      IMPORT_RE.lastIndex = offset;
+      return IMPORT_RE.test(code) ? IMPORT_RE.lastIndex : undefined;
     }
-    if (!sawAccess) {
-      ACCESS_RE.lastIndex = offset;
-      if (ACCESS_RE.exec(code)) {
-        sawAccess = true;
-        offset = skipTrivia(code, ACCESS_RE.lastIndex);
-        continue;
-      }
-    }
-    break;
+  }
+  return undefined;
+}
+
+function importEnd(code: string, offset: number): number {
+  while (offset < code.length) {
+    const ch = code[offset];
+    if (ch === ";") return offset + 1;
+    if (ch === "\r" || ch === "\n" || code.startsWith("//", offset)) break;
+    const next = skipCommentAt(code, offset, "Swift");
+    // A newline in a Swift block comment also terminates the statement.
+    if (next !== undefined && /[\r\n]/.test(code.slice(offset, next))) break;
+    offset = next ?? offset + 1;
   }
   return offset;
 }
 
-function scanImportStatementEnd(
-  code: string,
-  start: number,
-): { stmtEnd: number; nextOffset: number } {
-  let offset = start;
-  while (offset < code.length) {
-    const ch = code[offset];
-    if (ch === "\n" || ch === "\r") {
-      return { stmtEnd: offset, nextOffset: offset };
-    }
-    if (ch === ";") {
-      return { stmtEnd: offset + 1, nextOffset: offset + 1 };
-    }
-    const afterComment = skipCommentAt(code, offset, "Swift");
-    if (afterComment !== undefined) {
-      if (code[offset + 1] === "/") {
-        return { stmtEnd: offset, nextOffset: afterComment };
-      }
-      // In Swift, a block comment containing a newline acts as a statement terminator.
-      if (/[\r\n]/.test(code.slice(offset + 2, afterComment - 2))) {
-        return { stmtEnd: offset, nextOffset: afterComment };
-      }
-      offset = afterComment;
-      continue;
-    }
-    offset += 1;
-  }
-  return { stmtEnd: offset, nextOffset: offset };
-}
-
 export function parseSwiftSnippet(code: string): ParsedSwiftSnippet {
   const imports: string[] = [];
-  let offset = 0;
-
+  let offset = skipTrivia(code, 0);
   while (offset < code.length) {
-    offset = skipTrivia(code, offset);
-    const stmtStart = offset;
-    const afterModifiers = skipImportModifiers(code, offset);
-
-    IMPORT_RE.lastIndex = afterModifiers;
-    if (!IMPORT_RE.exec(code)) {
-      offset = stmtStart;
-      break;
-    }
-
-    const { stmtEnd, nextOffset } = scanImportStatementEnd(code, IMPORT_RE.lastIndex);
-    offset = nextOffset;
-    const rawStmt = code.slice(stmtStart, stmtEnd).trim();
-    if (rawStmt && !isRedundantPlatformImport(rawStmt)) {
-      imports.push(rawStmt);
-    }
+    const start = afterImportKeyword(code, offset);
+    if (start === undefined) return { imports, body: code.slice(offset) };
+    const end = importEnd(code, start);
+    const statement = code.slice(offset, end).trim();
+    if (!isPlatformImport(statement)) imports.push(statement);
+    offset = skipTrivia(code, end);
   }
-
-  const body = code.slice(offset);
-  if (skipTrivia(body, 0) >= body.length) {
-    throw new RpcProtocolError("INVALID_ARGS", "Expected a Swift snippet");
-  }
-  return { imports, body };
+  throw new RpcProtocolError("INVALID_ARGS", "Expected a Swift snippet");
 }
 
 export function formatSwiftSnippet(
