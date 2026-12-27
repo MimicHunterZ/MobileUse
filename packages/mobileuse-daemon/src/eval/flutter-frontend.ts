@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,30 +21,159 @@ export interface CompileExpressionParams {
   isStatic?: boolean;
 }
 
+function launchFrontend(sdk: FlutterSdkInfo, kernelBlobPath: string, packageConfigPath: string) {
+  const workDir = mkdtempSync(join(tmpdir(), "mobileuse-flutter-fs-"));
+  const outputDillPath = join(workDir, "expr_out.dill");
+  const sdkRoot = sdk.patchedSdkRoot.endsWith("/") ? sdk.patchedSdkRoot : `${sdk.patchedSdkRoot}/`;
+
+  const args = [
+    sdk.frontendServerSnapshot,
+    "--sdk-root",
+    sdkRoot,
+    "--incremental",
+    "--no-print-incremental-dependencies",
+    "--target=flutter",
+    "--packages",
+    packageConfigPath,
+    "--initialize-from-dill",
+    kernelBlobPath,
+    "--assume-initialize-from-dill-up-to-date",
+    "--output-dill",
+    outputDillPath,
+  ];
+  const cleanup = () => rmSync(workDir, { recursive: true, force: true });
+  let proc: ChildProcessWithoutNullStreams;
+  try {
+    proc = spawn(sdk.dartaotruntime, args, { cwd: workDir });
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+  const stderr: string[] = [];
+  let stdout = "";
+  let waiting: PromiseWithResolvers<void> | undefined;
+  let ended = false;
+  let spawnError: Error | undefined;
+  proc.stdin.on("error", () => {
+    // The pipe can close before a failed spawn or exit is reported.
+  });
+  proc.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    if (ended) return;
+    stdout += chunk;
+    if (chunk.includes("\n")) waiting?.resolve();
+  });
+  proc.stderr.on("data", (chunk: Buffer) => {
+    stderr.push(chunk.toString("utf8"));
+    if (stderr.length > 32) stderr.shift();
+  });
+  function finish(error?: Error) {
+    ended = true;
+    if (error) spawnError = error;
+    waiting?.resolve();
+  }
+  proc.on("error", finish);
+  proc.once("exit", () => finish());
+
+  function exitError(prefix: string) {
+    const message = spawnError
+      ? `Failed to start frontend_server: ${spawnError.message}`
+      : `${prefix} (code=${proc.exitCode}): ${stderr.join("").slice(0, 300)}`;
+    return new RpcProtocolError("INTERNAL", message);
+  }
+
+  async function nextLine(signal: AbortSignal) {
+    let end = stdout.indexOf("\n");
+    if (end < 0) {
+      signal.throwIfAborted();
+      if (ended) throw exitError("frontend_server exited");
+      waiting = pendingReply<void>(signal, undefined);
+      try {
+        await waiting.promise;
+      } finally {
+        waiting = undefined;
+      }
+      end = stdout.indexOf("\n");
+      if (end < 0) throw exitError("frontend_server exited unexpectedly");
+    }
+    const line = stdout.slice(0, end);
+    stdout = stdout.slice(end + 1);
+    return line.endsWith("\r") ? line.slice(0, -1) : line;
+  }
+
+  async function readResult(
+    expectSources: boolean,
+    signal: AbortSignal,
+  ): Promise<{ outputFile: string | null; errorCount: number; diags: string[] }> {
+    let key: string | null = null;
+    let readingSources = false;
+    const diags: string[] = [];
+    while (true) {
+      const line = await nextLine(signal);
+      if (!key && line.startsWith("result ")) {
+        key = line.slice("result ".length).trim();
+        continue;
+      }
+      if (key && line.startsWith(key)) {
+        if (expectSources && !readingSources) {
+          readingSources = true;
+          continue;
+        }
+        const rest = line.slice(key.length).trim();
+        const lastSpace = rest.lastIndexOf(" ");
+        if (lastSpace < 0) {
+          return { outputFile: null, errorCount: Number.parseInt(rest, 10) || -1, diags };
+        }
+        const outputFile = rest.slice(0, lastSpace);
+        const errorCount = Number.parseInt(rest.slice(lastSpace + 1), 10);
+        return { outputFile, errorCount, diags };
+      }
+      if (!readingSources) diags.push(line);
+    }
+  }
+
+  function stop() {
+    if (!ended) {
+      finish();
+      try {
+        proc.stdin.write("quit\n");
+      } catch {
+        // Ignore pipe write errors during shutdown.
+      }
+      setTimeout(() => {
+        if (proc.exitCode !== null || proc.signalCode !== null) return;
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // Ignore kill races.
+        }
+      }, 300).unref();
+    }
+    cleanup();
+  }
+
+  return {
+    stdin: proc.stdin,
+    stderr,
+    readResult,
+    stop,
+    get alive() {
+      return !ended;
+    },
+  };
+}
+
 export class FrontendServerProcess {
-  private proc: ChildProcess | null = null;
-  private workDir: string | null = null;
-  private buf = "";
-  private readonly lines: string[] = [];
-  private waiter: (() => void) | null = null;
-  private readonly stderrChunks: string[] = [];
-  private exited = false;
-  private exitCode: number | null = null;
-  private spawnError: Error | null = null;
+  private current: ReturnType<typeof launchFrontend> | undefined;
+  private initializedRoot: string | undefined;
   private queue: Promise<unknown> = Promise.resolve();
-  private initializedRoot: string | null = null;
-  private readonly sdk: FlutterSdkInfo;
-  private readonly kernelBlobPath: string;
-  private readonly packageConfigPath: string;
+  private readonly launch: () => ReturnType<typeof launchFrontend>;
 
   constructor(sdk: FlutterSdkInfo, kernelBlobPath: string, packageConfigPath: string) {
-    this.sdk = sdk;
-    this.kernelBlobPath = kernelBlobPath;
-    this.packageConfigPath = packageConfigPath;
+    this.launch = () => launchFrontend(sdk, kernelBlobPath, packageConfigPath);
   }
 
   public isAlive(): boolean {
-    return this.proc !== null && !this.exited;
+    return this.current?.alive === true;
   }
 
   public async ensureInitialized(rootLibraryUri: string, signal: AbortSignal): Promise<void> {
@@ -53,12 +182,11 @@ export class FrontendServerProcess {
       if (this.isAlive() && this.initializedRoot === rootLibraryUri) return;
       signal.throwIfAborted();
       this.stop();
-      this.startProcess();
+      this.current = this.launch();
+      const { stdin, readResult } = this.current;
       try {
-        const stdin = this.proc?.stdin;
-        if (!stdin) throw new RpcProtocolError("INTERNAL", "frontend_server stdin unavailable");
         stdin.write(`compile ${rootLibraryUri}\n`);
-        const res = await this.readResult(true, signal);
+        const res = await readResult(true, signal);
         if (res.errorCount !== 0) {
           throw new RpcProtocolError(
             "COMPILE_ERROR",
@@ -77,36 +205,33 @@ export class FrontendServerProcess {
   public compileExpression(params: CompileExpressionParams, signal: AbortSignal): Promise<string> {
     return this.enqueue(async () => {
       signal.throwIfAborted();
-      const stdin = this.proc?.stdin;
-      if (!this.isAlive() || !stdin) {
+      if (!this.current?.alive) {
         throw new RpcProtocolError("INTERNAL", "frontend_server process is not running");
       }
+      const { stdin, stderr, readResult } = this.current;
       const key = randomUUID();
       const exprSingleLine = String(params.expression ?? "").replace(/\r?\n/g, " ");
       const payload = [
         `compile-expression ${key}`,
         exprSingleLine,
-        ...(params.definitions ?? []),
-        key,
-        ...(params.definitionTypes ?? []),
-        key,
-        ...(params.typeDefinitions ?? []),
-        key,
-        ...(params.typeBounds ?? []),
-        key,
-        ...(params.typeDefaults ?? []),
-        key,
+        ...[
+          params.definitions,
+          params.definitionTypes,
+          params.typeDefinitions,
+          params.typeBounds,
+          params.typeDefaults,
+        ].flatMap((items) => [...(items ?? []), key]),
         params.libraryUri ?? "",
         params.klass ?? "",
         params.method ?? "",
         String(Boolean(params.isStatic)),
         "",
       ].join("\n");
-      let res: { outputFile: string | null; errorCount: number; diags: string[] };
+      let res: Awaited<ReturnType<typeof readResult>>;
       try {
-        this.stderrChunks.length = 0;
+        stderr.length = 0;
         stdin.write(payload);
-        res = await this.readResult(false, signal);
+        res = await readResult(false, signal);
       } catch (err) {
         // Abort, timeout, or process exit can leave unread stdout bytes; recycle the process.
         this.stop();
@@ -115,7 +240,7 @@ export class FrontendServerProcess {
       if (res.errorCount !== 0 || !res.outputFile) {
         const details =
           res.diags.join("\n").trim() ||
-          this.stderrChunks.join("").trim() ||
+          stderr.join("").trim() ||
           `Expression compilation failed (errorCount=${res.errorCount})`;
         throw new RpcProtocolError("COMPILE_ERROR", details);
       }
@@ -124,39 +249,10 @@ export class FrontendServerProcess {
   }
 
   public stop(): void {
-    const proc = this.proc;
-    const wasRunning = proc !== null && !this.exited;
-    this.proc = null;
-    this.initializedRoot = null;
-    this.exited = true;
-    this.wake();
-    if (wasRunning) {
-      try {
-        proc.stdin?.write("quit\n");
-      } catch {
-        // Ignore pipe write errors during shutdown.
-      }
-      const killTimer = setTimeout(() => {
-        try {
-          if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
-        } catch {
-          // Ignore kill races.
-        }
-      }, 300);
-      killTimer.unref();
-    }
-    if (this.workDir) {
-      rmSync(this.workDir, { recursive: true, force: true });
-      this.workDir = null;
-    }
-  }
-
-  private wake(): void {
-    const w = this.waiter;
-    if (w) {
-      this.waiter = null;
-      w();
-    }
+    const current = this.current;
+    this.current = undefined;
+    this.initializedRoot = undefined;
+    current?.stop();
   }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -166,133 +262,6 @@ export class FrontendServerProcess {
       () => undefined,
     );
     return next;
-  }
-
-  private startProcess(): void {
-    this.buf = "";
-    this.lines.length = 0;
-    this.stderrChunks.length = 0;
-    this.exited = false;
-    this.exitCode = null;
-    this.spawnError = null;
-    this.workDir = mkdtempSync(join(tmpdir(), "mobileuse-flutter-fs-"));
-    const outputDillPath = join(this.workDir, "expr_out.dill");
-    const sdkRoot = this.sdk.patchedSdkRoot.endsWith("/")
-      ? this.sdk.patchedSdkRoot
-      : `${this.sdk.patchedSdkRoot}/`;
-
-    const args = [
-      this.sdk.frontendServerSnapshot,
-      "--sdk-root",
-      sdkRoot,
-      "--incremental",
-      "--no-print-incremental-dependencies",
-      "--target=flutter",
-      "--packages",
-      this.packageConfigPath,
-      "--initialize-from-dill",
-      this.kernelBlobPath,
-      "--assume-initialize-from-dill-up-to-date",
-      "--output-dill",
-      outputDillPath,
-    ];
-    const proc = spawn(this.sdk.dartaotruntime, args, {
-      cwd: this.workDir,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    this.proc = proc;
-    proc.stdin.on("error", () => {
-      // Ignore EPIPE when the process fails to start or exits before stdin drains.
-    });
-    proc.stdout.on("data", (chunk: Buffer) => {
-      if (this.proc !== proc) return;
-      const parts = (this.buf + chunk.toString("utf8")).split("\n");
-      this.buf = parts.pop() ?? "";
-      if (parts.length === 0) return;
-      for (const part of parts) {
-        this.lines.push(part.endsWith("\r") ? part.slice(0, -1) : part);
-      }
-      this.wake();
-    });
-    proc.stderr.on("data", (chunk: Buffer) => {
-      if (this.proc !== proc) return;
-      this.stderrChunks.push(chunk.toString("utf8"));
-      if (this.stderrChunks.length > 32) this.stderrChunks.shift();
-    });
-    proc.on("error", (err) => {
-      if (this.proc !== proc) return;
-      this.exited = true;
-      this.spawnError = err;
-      this.wake();
-    });
-    proc.on("exit", (code) => {
-      if (this.proc !== proc) return;
-      this.exited = true;
-      this.exitCode = code;
-      this.wake();
-    });
-  }
-
-  private exitError(prefix: string): RpcProtocolError {
-    if (this.spawnError) {
-      return new RpcProtocolError(
-        "INTERNAL",
-        `Failed to start frontend_server: ${this.spawnError.message}`,
-      );
-    }
-    return new RpcProtocolError(
-      "INTERNAL",
-      `${prefix} (code=${this.exitCode}): ${this.stderrChunks.join("").slice(0, 300)}`,
-    );
-  }
-
-  private async nextLine(signal: AbortSignal): Promise<string> {
-    const queued = this.lines.shift();
-    if (queued !== undefined) return queued;
-    signal.throwIfAborted();
-    if (this.exited) {
-      throw this.exitError("frontend_server exited");
-    }
-    const line = pendingReply<void>(signal, () => {
-      this.waiter = null;
-    });
-    this.waiter = line.resolve;
-    await line.promise;
-    const next = this.lines.shift();
-    if (next !== undefined) return next;
-    throw this.exitError("frontend_server exited unexpectedly");
-  }
-
-  private async readResult(
-    expectSources: boolean,
-    signal: AbortSignal,
-  ): Promise<{ outputFile: string | null; errorCount: number; diags: string[] }> {
-    let key: string | null = null;
-    let state: 0 | 1 = 0;
-    const diags: string[] = [];
-    while (true) {
-      const line = await this.nextLine(signal);
-      if (!key && line.startsWith("result ")) {
-        key = line.slice("result ".length).trim();
-        continue;
-      }
-      if (key && line.startsWith(key)) {
-        if (expectSources && state === 0) {
-          state = 1;
-          continue;
-        }
-        const rest = line.slice(key.length).trim();
-        if (!rest) return { outputFile: null, errorCount: -1, diags };
-        const lastSpace = rest.lastIndexOf(" ");
-        if (lastSpace < 0) {
-          return { outputFile: null, errorCount: Number.parseInt(rest, 10) || -1, diags };
-        }
-        const outputFile = rest.slice(0, lastSpace);
-        const errorCount = Number.parseInt(rest.slice(lastSpace + 1), 10);
-        return { outputFile, errorCount, diags };
-      }
-      if (state === 0) diags.push(line);
-    }
   }
 }
 
