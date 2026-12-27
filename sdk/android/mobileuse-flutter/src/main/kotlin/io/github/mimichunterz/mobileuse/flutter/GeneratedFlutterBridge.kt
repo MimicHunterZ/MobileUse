@@ -319,6 +319,10 @@ private class FlutterJsonNumber(val raw: String, private val numericValue: BigDe
     fun toInt(): Int = numericValue.intValueExact()
     fun toLong(): Long = numericValue.longValueExact()
     fun toDouble(): Double = numericValue.toDouble()
+
+    companion object {
+        fun parse(raw: String): FlutterJsonNumber = FlutterJsonNumber(raw, BigDecimal(raw))
+    }
 }
 private data class FlutterJsonString(val value: String) : FlutterJsonValue
 private data class FlutterJsonArray(val items: List<FlutterJsonValue>) : FlutterJsonValue
@@ -328,15 +332,7 @@ private data class FlutterJsonObject(val entries: Map<String, FlutterJsonValue>)
 }
 
 private object FlutterJsonCodec {
-    fun parse(input: String): FlutterJsonValue {
-        val parser = Parser(input)
-        val value = parser.parseValue()
-        parser.skipWhitespace()
-        if (!parser.isAtEnd()) {
-            throw FlutterDecodeException("Unexpected trailing character at index ${parser.index}")
-        }
-        return value
-    }
+    fun parse(input: String): FlutterJsonValue = FlutterJsonParser(input).parse()
 
     fun asObject(value: FlutterJsonValue, label: String): FlutterJsonObject =
         value as? FlutterJsonObject ?: throw FlutterDecodeException("Expected object for $label, got ${value::class.simpleName}")
@@ -400,172 +396,137 @@ private object FlutterJsonCodec {
         sb.append('"')
         return sb.toString()
     }
+}
 
-    private class Parser(private val src: String) {
-        var index: Int = 0
+private class FlutterJsonParser(private val src: String) {
+    private var index = 0
 
-        fun isAtEnd(): Boolean = index >= src.length
+    fun parse(): FlutterJsonValue {
+        val value = parseValue()
+        skipWhitespace()
+        if (!isAtEnd()) throw FlutterDecodeException("Unexpected trailing character at index $index")
+        return value
+    }
 
-        fun skipWhitespace() {
-            while (index < src.length && src[index] in " \t\r\n") index++
+    private fun isAtEnd(): Boolean = index >= src.length
+
+    private fun skipWhitespace() {
+        while (!isAtEnd() && src[index] in " \t\r\n") index++
+    }
+
+    private fun consume(char: Char): Boolean {
+        if (isAtEnd() || src[index] != char) return false
+        index++
+        return true
+    }
+
+    private fun parseValue(): FlutterJsonValue {
+        skipWhitespace()
+        if (isAtEnd()) throw FlutterDecodeException("Unexpected end of JSON input")
+        return when (src[index]) {
+            '{' -> parseObject()
+            '[' -> parseArray()
+            '"' -> FlutterJsonString(parseString())
+            't' -> literal("true", FlutterJsonBool(true))
+            'f' -> literal("false", FlutterJsonBool(false))
+            'n' -> literal("null", FlutterJsonNull)
+            '-', in '0'..'9' -> parseNumber()
+            else -> throw FlutterDecodeException("Unexpected character '${src[index]}' at index $index")
         }
+    }
 
-        fun parseValue(): FlutterJsonValue {
+    private inline fun container(close: Char, kind: String, readItem: () -> Unit) {
+        index++
+        skipWhitespace()
+        if (consume(close)) return
+        do {
+            readItem()
             skipWhitespace()
-            if (isAtEnd()) throw FlutterDecodeException("Unexpected end of JSON input")
-            return when (src[index]) {
-                '{' -> parseObject()
-                '[' -> parseArray()
-                '"' -> FlutterJsonString(parseString())
-                't' -> {
-                    expectLiteral("true")
-                    FlutterJsonBool(true)
-                }
-                'f' -> {
-                    expectLiteral("false")
-                    FlutterJsonBool(false)
-                }
-                'n' -> {
-                    expectLiteral("null")
-                    FlutterJsonNull
-                }
-                '-', in '0'..'9' -> parseNumber()
-                else -> throw FlutterDecodeException("Unexpected character '${src[index]}' at index $index")
-            }
-        }
+            if (consume(close)) return
+            if (isAtEnd()) throw FlutterDecodeException("Unterminated $kind")
+        } while (consume(','))
+        throw FlutterDecodeException("Expected ',' or '$close' at index $index")
+    }
 
-        private fun parseObject(): FlutterJsonObject {
-            index++
+    private fun parseObject(): FlutterJsonObject {
+        val map = LinkedHashMap<String, FlutterJsonValue>()
+        container('}', "object") {
             skipWhitespace()
-            val map = LinkedHashMap<String, FlutterJsonValue>()
-            if (!isAtEnd() && src[index] == '}') {
-                index++
-                return FlutterJsonObject(map)
-            }
-            while (true) {
-                skipWhitespace()
-                if (isAtEnd() || src[index] != '"') {
-                    throw FlutterDecodeException("Expected string key at index $index")
-                }
-                val key = parseString()
-                skipWhitespace()
-                if (isAtEnd() || src[index] != ':') {
-                    throw FlutterDecodeException("Expected ':' after key '$key' at index $index")
-                }
-                index++
-                map[key] = parseValue()
-                skipWhitespace()
-                if (isAtEnd()) throw FlutterDecodeException("Unterminated object")
-                when (src[index]) {
-                    ',' -> index++
-                    '}' -> {
-                        index++
-                        return FlutterJsonObject(map)
-                    }
-                    else -> throw FlutterDecodeException("Expected ',' or '}' at index $index")
-                }
-            }
-        }
-
-        private fun parseArray(): FlutterJsonArray {
-            index++
+            if (isAtEnd() || src[index] != '"') throw FlutterDecodeException("Expected string key at index $index")
+            val key = parseString()
             skipWhitespace()
-            val list = ArrayList<FlutterJsonValue>()
-            if (!isAtEnd() && src[index] == ']') {
-                index++
-                return FlutterJsonArray(list)
-            }
-            while (true) {
-                list.add(parseValue())
-                skipWhitespace()
-                if (isAtEnd()) throw FlutterDecodeException("Unterminated array")
-                when (src[index]) {
-                    ',' -> index++
-                    ']' -> {
-                        index++
-                        return FlutterJsonArray(list)
-                    }
-                    else -> throw FlutterDecodeException("Expected ',' or ']' at index $index")
-                }
-            }
+            if (!consume(':')) throw FlutterDecodeException("Expected ':' after key '$key' at index $index")
+            map[key] = parseValue()
         }
+        return FlutterJsonObject(map)
+    }
 
-        private fun parseString(): String {
-            index++
-            val sb = StringBuilder()
-            while (!isAtEnd()) {
-                when (val ch = src[index++]) {
-                    '"' -> return sb.toString()
-                    '\\' -> {
-                        if (isAtEnd()) throw FlutterDecodeException("Unterminated escape sequence")
-                        when (val esc = src[index++]) {
-                            '"' -> sb.append('"')
-                            '\\' -> sb.append('\\')
-                            '/' -> sb.append('/')
-                            'b' -> sb.append('\b')
-                            'f' -> sb.append('\u000C')
-                            'n' -> sb.append('\n')
-                            'r' -> sb.append('\r')
-                            't' -> sb.append('\t')
-                            'u' -> {
-                                if (index + 4 > src.length) {
-                                    throw FlutterDecodeException("Incomplete \\u escape at index $index")
-                                }
-                                val hex = src.substring(index, index + 4)
-                                val code = hex.toIntOrNull(16)
-                                    ?: throw FlutterDecodeException("Invalid \\u escape: \\u$hex")
-                                sb.append(code.toChar())
-                                index += 4
+    private fun parseArray(): FlutterJsonArray {
+        val list = ArrayList<FlutterJsonValue>()
+        container(']', "array") { list.add(parseValue()) }
+        return FlutterJsonArray(list)
+    }
+
+    private fun parseString(): String {
+        index++
+        val sb = StringBuilder()
+        while (!isAtEnd()) {
+            when (val ch = src[index++]) {
+                '"' -> return sb.toString()
+                '\\' -> {
+                    if (isAtEnd()) throw FlutterDecodeException("Unterminated escape sequence")
+                    when (val esc = src[index++]) {
+                        '"', '\\', '/' -> sb.append(esc)
+                        'b' -> sb.append('\b')
+                        'f' -> sb.append('\u000C')
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        'u' -> {
+                            if (index + 4 > src.length) {
+                                throw FlutterDecodeException("Incomplete \\u escape at index $index")
                             }
-                            else -> throw FlutterDecodeException("Invalid escape '\\$esc' at index ${index - 1}")
+                            val hex = src.substring(index, index + 4)
+                            val code = hex.toIntOrNull(16)
+                                ?: throw FlutterDecodeException("Invalid \\u escape: \\u$hex")
+                            sb.append(code.toChar())
+                            index += 4
                         }
-                    }
-                    else -> {
-                        if (ch.code < 0x20) {
-                            throw FlutterDecodeException("Unescaped control char in string at index ${index - 1}")
-                        }
-                        sb.append(ch)
+                        else -> throw FlutterDecodeException("Invalid escape '\\$esc' at index ${index - 1}")
                     }
                 }
-            }
-            throw FlutterDecodeException("Unterminated string")
-        }
-
-        private fun parseNumber(): FlutterJsonNumber {
-            val start = index
-            if (src[index] == '-') index++
-            if (isAtEnd() || src[index] !in '0'..'9') {
-                throw FlutterDecodeException("Invalid number at index $start")
-            }
-            if (src[index] == '0') {
-                index++
-            } else {
-                while (!isAtEnd() && src[index] in '0'..'9') index++
-            }
-            if (!isAtEnd() && src[index] == '.') {
-                index++
-                if (isAtEnd() || src[index] !in '0'..'9') {
-                    throw FlutterDecodeException("Invalid fractional number at index $start")
+                else -> {
+                    if (ch.code < 0x20) {
+                        throw FlutterDecodeException("Unescaped control char in string at index ${index - 1}")
+                    }
+                    sb.append(ch)
                 }
-                while (!isAtEnd() && src[index] in '0'..'9') index++
             }
-            if (!isAtEnd() && (src[index] == 'e' || src[index] == 'E')) {
-                index++
-                if (!isAtEnd() && (src[index] == '+' || src[index] == '-')) index++
-                if (isAtEnd() || src[index] !in '0'..'9') {
-                    throw FlutterDecodeException("Invalid exponent in number at index $start")
-                }
-                while (!isAtEnd() && src[index] in '0'..'9') index++
-            }
-            val raw = src.substring(start, index)
-            return FlutterJsonNumber(raw, BigDecimal(raw))
         }
+        throw FlutterDecodeException("Unterminated string")
+    }
 
-        private fun expectLiteral(literal: String) {
-            if (!src.startsWith(literal, index)) {
-                throw FlutterDecodeException("Expected '$literal' at index $index")
-            }
-            index += literal.length
+    private fun parseNumber(): FlutterJsonNumber {
+        val start = index
+        consume('-')
+        if (!consume('0')) digits(start, "number")
+        if (consume('.')) digits(start, "fractional number")
+        if (consume('e') || consume('E')) {
+            if (!consume('+')) consume('-')
+            digits(start, "exponent in number")
         }
+        return FlutterJsonNumber.parse(src.substring(start, index))
+    }
+
+    private fun digits(start: Int, kind: String) {
+        val first = index
+        while (!isAtEnd() && src[index] in '0'..'9') index++
+        if (first == index) throw FlutterDecodeException("Invalid $kind at index $start")
+    }
+
+    private fun literal(text: String, value: FlutterJsonValue): FlutterJsonValue {
+        if (!src.startsWith(text, index)) throw FlutterDecodeException("Expected '$text' at index $index")
+        index += text.length
+        return value
     }
 }

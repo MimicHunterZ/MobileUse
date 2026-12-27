@@ -101,6 +101,13 @@ function emitFlutterBridgeSource(
     ...emitKotlinObjectChecks(FLUTTER_SNAPSHOT_DECODE_TARGET),
     "",
     ...kotlinTemplates.flutterJsonParser,
+    "",
+    ...kotlinTemplates.jsonParser.map((line) =>
+      line
+        .replace("internal class JsonParser", "private class JsonParser")
+        .replace(/\bJson[A-Z]\w*/g, "Flutter$&")
+        .replaceAll("ProtocolDecodeException", "FlutterDecodeException"),
+    ),
   );
 
   return `${lines.join("\n").trimEnd()}\n`;
