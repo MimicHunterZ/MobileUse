@@ -21,7 +21,14 @@ log="$RUNNER_TEMP/emulator.log"
   -no-audio -no-boot-anim -gpu swiftshader_indirect -no-metrics > "$log" 2>&1 &
 emulator_pid=$!
 cleanup() {
-  if [[ $? -ne 0 ]]; then tail -60 "$log"; fi
+  if [[ $? -ne 0 ]]; then
+    tail -30 "$log"
+    # Collect only input routing, power state and demo touches on this disposable AVD.
+    timeout 5 adb -s "$ANDROID_SERIAL" shell dumpsys power | grep -E 'mWakefulness=|mStayOn=' || true
+    timeout 5 adb -s "$ANDROID_SERIAL" shell dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp=|mShowingLockscreen=' || true
+    timeout 5 adb -s "$ANDROID_SERIAL" shell dumpsys input | grep -A 3 'FocusedWindows:' || true
+    timeout 5 adb -s "$ANDROID_SERIAL" logcat -d -v brief -s DemoTap:I InputDispatcher:W | tail -30 || true
+  fi
   if kill -0 "$emulator_pid" 2>/dev/null; then
     timeout 10 adb -s "$ANDROID_SERIAL" emu kill || kill "$emulator_pid" || true
   fi
@@ -36,6 +43,12 @@ until [[ $(timeout 5 adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2
   sleep 2
 done
 echo "Android ready after ${SECONDS}s"
+# Instrumentation can spend several minutes on initial states without input.
+# Keep this disposable display interactive for the subsequent real CLI taps.
+adb -s "$ANDROID_SERIAL" shell svc power stayon true
 adb -s "$ANDROID_SERIAL" shell input keyevent KEYCODE_WAKEUP
 adb -s "$ANDROID_SERIAL" shell wm dismiss-keyguard
+adb -s "$ANDROID_SERIAL" shell settings put global heads_up_notifications_enabled 0
+adb -s "$ANDROID_SERIAL" shell settings put global window_animation_scale 0
+adb -s "$ANDROID_SERIAL" shell settings put global transition_animation_scale 0
 "$@"
