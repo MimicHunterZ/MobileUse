@@ -296,6 +296,16 @@ jobs:
       - uses: subosito/flutter-action@v2
         if: matrix.flutter
         with: *flutter-toolchain
+      # The first tool lookup right after boot can stall for over a minute.
+      # Resolve and launch the debugger before starting CoreSimulator.
+      - name: Check LLDB before simulator boot
+        if: matrix.lldb
+        timeout-minutes: 3
+        run: |
+          debugger=$(xcrun --find lldb-dap)
+          test -x "$debugger"
+          "$debugger" --help > /dev/null
+          echo "[ci] LLDB ready after ${SECONDS}s"
       - name: Prepare pixel checks
         if: matrix.pixels
         run: command -v magick || brew install imagemagick

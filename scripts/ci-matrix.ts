@@ -168,6 +168,11 @@ export function macMatrix(plan: DevicePlan) {
         runtime,
         device: runtimes[runtime],
         flutter: batches.some((batch) => batch.app === "flutter"),
+        lldb: batches.some(
+          (batch) =>
+            batch.suites.includes("eval") ||
+            (batch.app === "flutter" && batch.suites.includes("logs")),
+        ),
         tarball: suites.includes("package"),
         pixels: suites.some((name) => ["catalog", "geometry", "layout"].includes(name)),
       },
