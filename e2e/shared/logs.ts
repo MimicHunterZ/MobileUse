@@ -60,7 +60,9 @@ export function checkLogCallbacks(cli: MobileUse) {
       throw new RangeError("ready")
     }
   })`;
-  const marker = `const marker = Object.create(null)
+  const marker = `const { proxy, revoke } = Proxy.revocable({}, {})
+  const marker = Object.create(proxy)
+  revoke()
   try {
     await mobileuse.logs({ follow: true, onRecord() {}, onReady() { throw marker } })
   } catch (error) {
@@ -69,7 +71,7 @@ export function checkLogCallbacks(cli: MobileUse) {
   for (const [script, name, line] of [
     [record, "TypeError", 3],
     [ready, "RangeError", 5],
-    [marker, "Error", 5],
+    [marker, "Error", 7],
   ] as const) {
     expect(cli.error(1, "run", script)).toMatchObject({
       code: "INTERNAL",
@@ -82,6 +84,27 @@ export function checkLogCallbacks(cli: MobileUse) {
       },
     });
   }
+
+  const { deviceId } = cli("locks").locks[0];
+  const nested = `await mobileuse.logs({
+    follow: true, onRecord() {},
+    async onReady() {
+      try { await mobileuse.lock({ device: ${JSON.stringify(deviceId)} }) }
+      catch (error) {
+        error.code = "INTERNAL"
+        error.data.deviceId = error.cause.data.deviceId = "changed"
+        throw error
+      }
+    }
+  })`;
+  expect(cli.error(1, "run", nested).data.commands).toMatchObject(
+    ["logs", "lock"].map((command) => ({
+      command,
+      status: "failed",
+      code: "DEVICE_BUSY",
+      data: { deviceId },
+    })),
+  );
 
   for (const wait of [
     "await gate.promise",
