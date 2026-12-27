@@ -8,6 +8,7 @@ import {
   MAX_FRAME_BYTES,
 } from "@mimichunterz/mobileuse-protocol";
 import {
+  FrameTooLargeError,
   MAX_RPC_TIMEOUT_MS,
   type RpcConnection,
   RpcProtocolError,
@@ -51,12 +52,45 @@ function matches(p: LogsParams, row: LogRecord, since: number | undefined) {
   );
 }
 
+export async function sendLogPacket(
+  peer: LogPeer,
+  payload: LogDelivery["payload"],
+  signal: AbortSignal,
+): Promise<boolean> {
+  signal.throwIfAborted();
+  let request: ReturnType<RpcConnection["startRequest"]>;
+  try {
+    request = peer.connection.startRequest(
+      LOGS_DELIVER,
+      { requestId: peer.requestId, payload },
+      { signal, timeoutMs: 0 },
+    );
+  } catch (error) {
+    // RPC rejects an oversized frame before writing it. Never retry a sent request.
+    if (
+      !(error instanceof FrameTooLargeError) ||
+      !("records" in payload) ||
+      payload.records.length < 2
+    )
+      throw error;
+    const { records } = payload;
+    const mid = Math.floor(records.length / 2);
+    if (!(await sendLogPacket(peer, { records: records.slice(0, mid) }, signal))) return false;
+    return sendLogPacket(peer, { records: records.slice(mid) }, signal);
+  }
+  const ack = await request.response;
+  signal.throwIfAborted();
+  if (typeof ack !== "boolean")
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid log acknowledgement");
+  return ack;
+}
+
 export async function readLogs(
   device: DiscoveredDevice,
   params: LogsParams,
   request: AbortSignal,
   unlocked: AbortSignal,
-  { connection, requestId }: LogPeer,
+  peer: LogPeer,
 ) {
   if (params.launch && (!params.follow || params.app?.length !== 1))
     throw new RpcProtocolError("INVALID_ARGS", "--launch requires --follow and a single app");
@@ -73,16 +107,8 @@ export async function readLogs(
   const done = new Error("Log consumer finished");
   let pending = Promise.resolve();
   async function packet(payload: LogDelivery["payload"]) {
+    if (!(await sendLogPacket(peer, payload, signal))) end.abort(done);
     signal.throwIfAborted();
-    const ack = await connection.request(
-      LOGS_DELIVER,
-      { requestId, payload },
-      { signal, timeoutMs: 0 },
-    );
-    if (ack === false) end.abort(done);
-    signal.throwIfAborted();
-    if (ack !== true)
-      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid log acknowledgement");
   }
   function deliver(payload: LogPayload) {
     // A single console line can exceed a frame. Allow six bytes per escaped code unit plus metadata.
