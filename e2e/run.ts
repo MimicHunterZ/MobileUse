@@ -7,6 +7,13 @@ import { locateToolchain } from "./android/build-locate.ts";
 import { buildCli } from "./shared/build.ts";
 import { type RunEnvironment, runEnv } from "./shared/run.ts";
 import { loadScenarios } from "./shared/scenarios.ts";
+import {
+  checkSelection,
+  collect,
+  exactPattern,
+  readBatch,
+  verifyResults,
+} from "./shared/selection.ts";
 import { measure, startPhase } from "./shared/timing.ts";
 import { suitePlan } from "./suites.ts";
 
@@ -21,6 +28,7 @@ const { positionals, values } = parseArgs({
     "second-device": { type: "string" },
     "android-device": { type: "string" },
     suite: { type: "string", multiple: true },
+    plan: { type: "string" },
     "dry-run": { type: "boolean" },
     case: { type: "string" },
     test: { type: "string" },
@@ -31,7 +39,7 @@ const { positionals, values } = parseArgs({
   },
 });
 const usage = `pnpm e2e <android|ios|flutter> [--platform android|ios] [--device ID]
-         [--list | --suite NAME ... | --case SCENE | --full] [--test PATTERN] [--dry-run]
+         [--list | --suite NAME ... | --case SCENE | --plan FILE | --full] [--test PATTERN] [--dry-run]
          [--second-device UDID] [--android-device SERIAL]
 pnpm review <android|ios|flutter> [--platform android|ios] [--device ID] [--list | --case SCENE]
 pnpm review --from path/to/review.html`;
@@ -51,8 +59,11 @@ function devices(platform: string): string[] {
       .flatMap((line) => line.match(/^(\S+)\s+device$/)?.[1] ?? []);
   }
   const { devices } = JSON.parse(output("xcrun", "simctl", "list", "devices", "booted", "--json"));
+  const { MOBILEUSE_E2E_IOS_RUNTIME: runtime } = process.env;
   return Object.entries<{ udid: string }[]>(devices)
-    .filter(([key]) => key.includes(".iOS-"))
+    .filter(([key]) =>
+      runtime ? key === `com.apple.CoreSimulator.SimRuntime.iOS-${runtime}` : key.includes(".iOS-"),
+    )
     .flatMap(([, items]) => items.map((item) => item.udid));
 }
 
@@ -86,10 +97,16 @@ async function main() {
   assert(platform === "ios" || platform === "android", "Flutter requires --platform android|ios");
   assert(app === "flutter" || !values.platform, usage);
   assert(
-    [values.suite, values.case, values.full].filter((x) => x !== undefined).length <= 1,
+    [values.suite, values.case, values.full, values.plan].filter((x) => x !== undefined).length <=
+      1,
     usage,
   );
-  assert(!review || (!values.suite && !values.test && !values.full), usage);
+  assert(!review || (!values.suite && !values.test && !values.full && !values.plan), usage);
+  assert(!values.plan || !values.test, usage);
+  const batch = values.plan
+    ? readBatch(JSON.parse(readFileSync(values.plan, "utf8")), app, platform)
+    : undefined;
+  const pattern = batch?.only ? exactPattern(batch.only) : values.test;
   if (values.list || values.case !== undefined) {
     const scenes = loadScenarios(app, platform).filter((scene) => scene.report);
     if (values.list) {
@@ -108,7 +125,7 @@ async function main() {
   const plan = suitePlan(
     app,
     platform,
-    review || values.case !== undefined ? ["catalog"] : values.suite,
+    review || values.case !== undefined ? ["catalog"] : (batch?.suites ?? values.suite),
     values.full,
   );
   const { selected, requiresPair, isolation, offline } = plan;
@@ -116,7 +133,7 @@ async function main() {
   assert(!values["android-device"] || isolation, "--android-device requires isolation");
   if (values["dry-run"]) {
     assert(!review && !values.test, "--dry-run lists suites without running a test filter");
-    console.log(JSON.stringify({ ...plan, scene: values.case }));
+    console.log(JSON.stringify({ ...plan, scene: values.case, only: batch?.only }));
     return;
   }
   const second = requiresPair
@@ -167,6 +184,7 @@ async function main() {
         second,
         android,
         selected,
+        only: batch?.only,
         args,
         xmlLocate:
           app === "android" && selected.some((name) => name === "locate" || name === "locate-apk")
@@ -192,6 +210,12 @@ async function main() {
     built(false);
     throw error;
   }
+  const files = selected.map((name) => `e2e/${app}/${name}.e2e.ts`);
+  const filters = [...files, ...(pattern ? ["-t", pattern] : [])];
+  const expected = measure(dir, "collect", () => collect(root, env, filters));
+  // A local free-form filter across the default set may select only one file.
+  checkSelection(expected, values.test && !values.suite ? [] : files, batch?.only);
+  writeFileSync(join(dir, "expected.json"), JSON.stringify(expected, null, 2));
   const finished = startPhase(dir, "vitest");
   const result = spawnSync(
     "pnpm",
@@ -204,8 +228,8 @@ async function main() {
       "--reporter=default",
       "--reporter=json",
       `--outputFile.json=${join(dir, "results.json")}`,
-      ...selected.map((name) => `e2e/${app}/${name}.e2e.ts`),
-      ...(values.test ? ["-t", values.test] : []),
+      "--allowOnly=false",
+      ...filters,
     ],
     { cwd: root, env, stdio: "inherit" },
   );
@@ -216,7 +240,18 @@ async function main() {
     return;
   }
   const results = JSON.parse(readFileSync(join(dir, "results.json"), "utf8"));
-  assert(results.numPassedTests > 0, "No tests matched the selection");
+  const passed = verifyResults(root, expected, results, Boolean(pattern));
+  const { MOBILEUSE_E2E_RECEIPT: receipt } = process.env;
+  if (receipt) {
+    assert(batch, "CI receipts require a plan");
+    const timings = readFileSync(join(dir, "timings.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    writeFileSync(receipt, JSON.stringify({ app, platform, device, expected, passed, timings }), {
+      flag: "wx",
+    });
+  }
   if (report) assert(existsSync(report), `Missing report: ${report}`);
 }
 await main();

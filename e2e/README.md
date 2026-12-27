@@ -14,7 +14,7 @@
 
 ## 定向执行
 
-[套件清单](suites.ts)同时供本地入口和 CI 分流使用。重复传入 `--suite` 可在同一轮运行多个套件。`--dry-run` 只输出所选套件和设备要求，不安装、不连接设备。
+[套件清单](suites.ts)同时供本地入口和 CI 分流使用。重复传入 `--suite` 可在同一轮运行多个套件。显式选择的每个文件都必须有测试命中。`--dry-run` 只输出所选套件和设备要求，不安装、不连接设备。
 
 ```sh
 pnpm e2e ios --suite logs --suite locate --dry-run
@@ -30,6 +30,14 @@ pnpm e2e ios --suite swiftui-tap
 pnpm e2e flutter --platform ios --suite input
 pnpm e2e flutter --platform android --case groups
 ```
+
+CI 使用 `--plan FILE` 传递一个宿主的一组测试。例如把下列 JSON 保存为 `/tmp/ios.json`，执行 `pnpm e2e ios --device "$UDID" --plan /tmp/ios.json`。只选部分测试时，`only` 填同一文件内的完整用例名数组。去掉 `only` 就运行套件中所有适用的用例。
+
+```json
+{"app":"ios","platform":"ios","suites":["swiftui-tap"],"only":["compact input diff and JSON share the last observed baseline"]}
+```
+
+执行器在同一宿主环境中收集真实注册项，逐个比较 `expected.json` 与 `results.json` 的文件名、完整用例名和通过状态。主机、设备、运行系统或执行集合不匹配时，CI 不接受这份结果。
 
 三个平台共用 `catalog` 套件。运行 `pnpm e2e android --list`、`pnpm e2e ios --list` 或 `pnpm e2e flutter --platform ios --list` 可查看该平台支持的 `--case`，无需构建或连接设备。`pnpm review` 使用相同的选择方式。`--suite` 选择套件，`--test` 按 Vitest 测试名正则筛选。
 

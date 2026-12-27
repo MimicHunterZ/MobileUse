@@ -42,7 +42,9 @@ it("reads a Flutter host through the same platform history", async () => {
   );
 });
 
-it.runIf(ios)("captures Dart standard streams on a fresh Flutter launch", async () => {
+if (ios) it("captures Dart standard streams on a fresh Flutter launch", captureDartStreams);
+
+async function captureDartStreams() {
   const id = randomUUID();
   const stream = listen(mobileuse, ...target, "--launch", "--text", id, "--timeout", "60s");
   await stream.ready();
@@ -85,4 +87,4 @@ it.runIf(ios)("captures Dart standard streams on a fresh Flutter launch", async 
     await stream.closed;
     simctl("terminate", device, app);
   }
-});
+}
