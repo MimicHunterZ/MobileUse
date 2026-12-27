@@ -153,13 +153,18 @@ export async function run(
       "acquire device",
       () => mobileuse("lock", "-d", device).lockId,
     );
+    let active: Session | undefined;
     try {
       const pid = launch(device, bundle, args, mask);
       launched = true;
       await waitApp(mobileuse, device, bundle, pid);
-      await verify(session(mobileuse, pid, bundle, lock));
+      active = session(mobileuse, pid, bundle, lock);
+      await verify(active);
     } finally {
-      mobileuse("unlock", "--lock", lock);
+      // Interruption scenarios replace the lock in the live CLI target.
+      const lockId = active?.target.at(-1) ?? lock;
+      const result = mobileuse("unlock", "--lock", lockId);
+      assert(result.released && result.lockId === lockId && result.deviceId === device);
     }
   } finally {
     try {
