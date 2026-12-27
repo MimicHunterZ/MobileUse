@@ -1,9 +1,17 @@
 import { afterAll, expect, it } from "vitest";
-import { catalog, checkDiff, mobileuse, open, read, target, via } from "./fixture.ts";
+import { catalog, checkDiff, ios, mobileuse, open, read, target, via } from "./fixture.ts";
 
 afterAll(() => mobileuse?.close());
 
-it("doubletap distinguishes a double click from two singles and reports interrupted progress", async () => {
+// This can be the first cold app launch when run as the only CI smoke.
+// The command deadlines and callback assertions are independent of that setup.
+it(
+  "doubletap distinguishes a double click from two singles and reports interrupted progress",
+  checkDoubleTap,
+  ios ? 300_000 : undefined,
+);
+
+async function checkDoubleTap() {
   const entry = catalog.find((item) => item.id === "doubletap");
   if (!entry) throw new Error("Missing Flutter doubletap scene");
   const { tagged } = await open(entry);
@@ -33,4 +41,4 @@ it("doubletap distinguishes a double click from two singles and reports interrup
     },
   ]);
   await expect.poll(read).toEqual(["double", "single", "single", "single"]);
-});
+}
