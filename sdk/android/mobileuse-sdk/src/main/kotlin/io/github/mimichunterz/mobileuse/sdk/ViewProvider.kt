@@ -95,35 +95,23 @@ internal class ViewProvider(
     ): RawNode? {
         if (!ctx.isActive()) return null
         val trace = ctx.trace
-        if (target is MountedView) {
-            return trace.withOwner(PerfKeys.OWNER_VIEW) {
-                snapshotView(target.view, ctx, traversal, target.geometry)
-            }
-        }
-        val delegate = delegates.firstOrNull { it.claims(target) }
+        val delegate = if (target is MountedView) null else delegates.firstOrNull { it.claims(target) }
         if (delegate != null) {
             return trace.withOwner(PerfKeys.providerOwner(delegate.id)) {
                 delegate.snapshot(target, ctx, traversal)
             }
         }
         return trace.withOwner(PerfKeys.OWNER_VIEW) {
-            dispatchNative(target, ctx, traversal, parent, geometry, parentVisibility)
+            when {
+                target is MountedView -> snapshotView(target.view, ctx, traversal, target.geometry)
+                target !is View -> snapshotVirtualNode(
+                    target, requireNotNull(parent), requireNotNull(geometry).bounds, parentVisibility, ctx, traversal,
+                )
+                parent != null && geometry != null && target.parent === parent ->
+                    snapshotView(target, ctx, traversal, geometry.child(parent, target))
+                else -> snapshot(target, ctx, traversal)
+            }
         }
-    }
-
-    private fun dispatchNative(
-        target: Any,
-        ctx: SnapshotContext,
-        traversal: TraversalContext,
-        parent: View?,
-        geometry: ViewGeometry?,
-        parentVisibility: NodeVisibility?,
-    ): RawNode? {
-        if (target !is View) {
-            return snapshotVirtualNode(target, requireNotNull(parent), requireNotNull(geometry).bounds, parentVisibility, ctx, traversal)
-        }
-        if (parent == null || geometry == null || target.parent !== parent) return snapshot(target, ctx, traversal)
-        return snapshotView(target, ctx, traversal, geometry.child(parent, target))
     }
 
     private fun snapshotView(
@@ -142,45 +130,34 @@ internal class ViewProvider(
         val fields = A11ySupport.readView(view, ctx)
         val scrollable = fields.state.scrollable == true
 
-        // Extract semantic fields (NodeAdapter -> built-in descriptors -> accessibility fallback)
-        var role: String? = null
-        var text: String? = null
-        var label: String? = null
-        var hint: String? = null
-        var value: String? = null
-        var source: String? = null
-        var testId = resolveTestId(view)
-
+        val testId = resolveTestId(view)
         val resolved = ctx.adapters.describe(view)
+        val text: String?
+        val label: String?
+        val hint: String?
+        val value: String?
         if (resolved != null) {
-            role = resolved.role
             text = resolved.text
             label = resolved.label
             hint = resolved.hint
             value = resolved.value
-            resolved.testId?.let { testId = it }
-            source = resolved.source
         } else {
-            if (view is TextView) {
-                text = view.text?.toString()?.takeIf { it.isNotEmpty() }
-                hint = view.hint?.toString()?.takeIf { it.isNotEmpty() }
-            }
-            label = view.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
-
-            if (text == null) text = fields.text
-            if (hint == null) hint = fields.hint
+            val textView = view as? TextView
+            text = textView?.text?.toString()?.ifEmpty { null } ?: fields.text
+            hint = textView?.hint?.toString()?.ifEmpty { null } ?: fields.hint
+            val description = view.contentDescription?.toString()?.ifEmpty { null } ?: fields.label
+            label = description?.takeUnless { it == text }
             value = fields.value
-            if (label == null) label = fields.label
-            if (label == text) label = null
         }
         val clipRect = view.clipBounds?.let { traversal.clipRect.intersect(geometry.map(RectF(it))) } ?: traversal.clipRect
         val current = traversal.copy(clipRect = clipRect, accumulatedAlpha = effectiveAlpha)
         val intercepts = isTouchBlockingCandidate(view)
         val checkOverlay = fields.actions.isNotEmpty() || intercepts || (view is TextView && !text.isNullOrEmpty())
         val visibility = current.visibility(boundsRect, checkOverlay, ctx.registry)
-        val childrenNodes = ArrayList<RawNode>()
-        val above = mutableListOf<OverlayBlocker>()
-        if (visibility !is NodeVisibilityHidden && ctx.isActive()) {
+        var childrenNodes: List<RawNode>? = null
+        var above: List<OverlayBlocker> = emptyList()
+        val hasChildren = view is ViewGroup || resolved != null || fields.childIds.isNotEmpty()
+        if (visibility !is NodeVisibilityHidden && ctx.isActive() && hasChildren) {
             val overflow = view is ViewGroup && !view.clipChildren
             var clip = if (overflow) current.clipRect else current.clipRect.intersect(boundsRect)
             if (view is ViewGroup && view.clipToPadding &&
@@ -200,26 +177,26 @@ internal class ViewProvider(
                     dispatch(target, ctx, childTraversal, view, geometry, visibility)
                 },
             )
-            if (view is ViewGroup) {
+            val result = ArrayList<RawNode>()
+            if (view is ViewGroup && view.childCount > 0) {
+                val blockers = mutableListOf<OverlayBlocker>()
+                above = blockers
                 val children = Array(view.childCount) { view.getChildAt(it) }
                 val drawOrder = view.touchOrder()
                 val nodes = arrayOfNulls<RawNode>(children.size)
                 for (pos in drawOrder.indices.reversed()) {
                     if (!ctx.isActive()) break
                     val index = drawOrder[pos]
-                    nodes[index] = next.snapshotChild(children[index], next.forChild(above))
+                    nodes[index] = next.snapshotChild(children[index], next.forChild(blockers))
                 }
-                nodes.filterNotNullTo(childrenNodes)
+                nodes.filterNotNullTo(result)
             }
             if (resolved != null) {
-                for (child in ctx.adapters.children(view)) {
-                    if (!ctx.isActive()) break
-                    if (child is View && child.parent === view) continue
-                    next.snapshotChild(child, next)?.let(childrenNodes::add)
-                }
+                appendAdapterChildren(view, ctx, next, result)
             } else if (ctx.isActive()) {
-                childrenNodes.addAll(A11ySupport.snapshotVirtualChildren(view, fields.childIds, next, ctx))
+                result.addAll(A11ySupport.snapshotVirtualChildren(view, fields.childIds, next, ctx))
             }
+            childrenNodes = result.takeIf { it.isNotEmpty() }
         }
 
         val touch = current.touchBounds(boundsRect.intersect(current.clipRect))
@@ -242,23 +219,23 @@ internal class ViewProvider(
             id = id,
             className = className,
             simpleName = simpleName,
-            role = role,
+            role = resolved?.role,
             text = text,
             label = label,
             hint = hint,
             value = value,
-            testId = testId,
+            testId = resolved?.testId ?: testId,
             bounds = boundsRect.toRect(),
             state = fields.state,
             visibility = visibility,
             actions = fields.actions,
             origin = "view",
-            source = source,
+            source = resolved?.source,
             touch = geometryInfo,
             window = window,
             hitPath = path,
             ext = resolved?.ext,
-            children = childrenNodes.takeIf { it.isNotEmpty() },
+            children = childrenNodes,
         )
     }
 
@@ -272,6 +249,19 @@ internal class ViewProvider(
                         view.javaClass.getMethod(it, MotionEvent::class.java).declaringClass.classLoader !== View::class.java.classLoader
                     }
                 })
+    }
+
+    private fun appendAdapterChildren(
+        target: Any,
+        ctx: SnapshotContext,
+        traversal: TraversalContext,
+        result: MutableList<RawNode>,
+    ) {
+        for (child in ctx.adapters.children(target)) {
+            if (!ctx.isActive()) break
+            if (target is View && child is View && child.parent === target) continue
+            traversal.snapshotChild(child, traversal)?.let(result::add)
+        }
     }
 
     private fun snapshotVirtualNode(
@@ -290,20 +280,10 @@ internal class ViewProvider(
 
         val resolved = ctx.adapters.describe(target)
         val childrenNodes = if (resolved != null && ctx.isActive()) {
-            val nested = ctx.adapters.children(target)
-            if (nested.isEmpty()) {
-                null
-            } else {
-                val list = ArrayList<RawNode>(nested.size)
-                for (child in nested) {
-                    if (!ctx.isActive()) break
-                    traversal.snapshotChild(child, traversal)?.let(list::add)
-                }
-                list.takeIf { it.isNotEmpty() }
-            }
-        } else {
-            null
-        }
+            val children = ArrayList<RawNode>()
+            appendAdapterChildren(target, ctx, traversal, children)
+            children.takeIf { it.isNotEmpty() }
+        } else null
 
         return RawNode(
             id = id,
