@@ -124,19 +124,11 @@ internal struct FlutterSnapshotPayload: Sendable {
     }
 
     private static func decodeNodeActionKind(_ value: FlutterJsonValue) throws -> NodeActionKind {
-        let raw = try FlutterJsonCodec.asString(value, "NodeActionKind")
-        guard let decoded = NodeActionKind(rawValue: raw) else {
-            throw FlutterDecodeError("Unknown NodeActionKind: \(raw)")
-        }
-        return decoded
+        try FlutterJsonCodec.asEnum(value, "NodeActionKind")
     }
 
     private static func decodeOffscreenDirection(_ value: FlutterJsonValue) throws -> OffscreenDirection {
-        let raw = try FlutterJsonCodec.asString(value, "OffscreenDirection")
-        guard let decoded = OffscreenDirection(rawValue: raw) else {
-            throw FlutterDecodeError("Unknown OffscreenDirection: \(raw)")
-        }
-        return decoded
+        try FlutterJsonCodec.asEnum(value, "OffscreenDirection")
     }
 
     private static let keysNodeState: Set<String> = ["enabled", "checked", "selected", "focused", "scrollable"]
@@ -423,6 +415,14 @@ private enum FlutterJsonCodec {
             throw FlutterDecodeError("Expected string for \(label)")
         }
         return text
+    }
+
+    static func asEnum<T: RawRepresentable>(_ value: FlutterJsonValue, _ label: String) throws -> T where T.RawValue == String {
+        let raw = try asString(value, label)
+        guard let decoded = T(rawValue: raw) else {
+            throw FlutterDecodeError("Unknown \(label): \(raw)")
+        }
+        return decoded
     }
 
     static func asBool(_ value: FlutterJsonValue, _ label: String) throws -> Bool {

@@ -86,11 +86,7 @@ export function emitSwiftTypeDecoder(def: PlanType, cfg: SwiftDecoderConfig): st
     case "stringEnum":
       return [
         `    ${cfg.visibility} static func decode${def.name}(_ value: ${cfg.valueType}) throws -> ${def.name} {`,
-        `        let raw = try ${h}asString(value, "${def.name}")`,
-        `        guard let decoded = ${def.name}(rawValue: raw) else {`,
-        `            throw ${cfg.errorType}("Unknown ${def.name}: \\(raw)")`,
-        "        }",
-        "        return decoded",
+        `        try ${h}asEnum(value, "${def.name}")`,
         "    }",
       ];
     case "discriminatedUnion": {
@@ -222,6 +218,14 @@ export function emitSwiftJsonPrimitives({
     `            throw ${errorType}("Expected string for \\(label)")`,
     "        }",
     "        return text",
+    "    }",
+    "",
+    `    ${modifier} func asEnum<T: RawRepresentable>(_ value: ${valueType}, _ label: String) throws -> T where T.RawValue == String {`,
+    "        let raw = try asString(value, label)",
+    "        guard let decoded = T(rawValue: raw) else {",
+    `            throw ${errorType}("Unknown \\(label): \\(raw)")`,
+    "        }",
+    "        return decoded",
     "    }",
     "",
     `    ${modifier} func asBool(_ value: ${valueType}, _ label: String) throws -> Bool {`,

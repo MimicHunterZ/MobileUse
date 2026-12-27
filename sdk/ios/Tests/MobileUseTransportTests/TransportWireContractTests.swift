@@ -234,6 +234,18 @@ import Testing
     #expect(extNonNull)
 }
 
+@Test func enumDecodingKeepsWireValuesAndReportsTheDeclaredType() throws {
+    for code in ErrorCode.allCases {
+        #expect(try GeneratedWireCodec.decodeErrorCode(.string(code.rawValue)) == code)
+    }
+    #expect(throws: ProtocolDecodeError("Unknown ErrorCode: invalidArgs")) {
+        _ = try GeneratedWireCodec.decodeErrorCode(.string("invalidArgs"))
+    }
+    #expect(throws: ProtocolDecodeError("Expected string for ScreenUnit")) {
+        _ = try GeneratedWireCodec.decodeScreenUnit(.int(1))
+    }
+}
+
 @Test func strictVariantsCheckKeysBeforeReadingTheRequiredLiteral() throws {
     let invalid = [
         (#"{"kind":"node","unexpected":true}"#, "Unexpected field in EvalUnbound"),

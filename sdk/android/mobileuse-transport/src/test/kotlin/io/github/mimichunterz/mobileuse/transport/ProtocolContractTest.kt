@@ -37,6 +37,18 @@ class ProtocolContractTest {
     }
 
     @Test
+    fun `enum mismatch errors identify the declared type and offending value`() {
+        val unknown = assertFailsWith<ProtocolDecodeException> {
+            GeneratedWireCodec.decodeErrorCode(JsonString("invalidArgs"))
+        }
+        assertEquals("Unknown ErrorCode: invalidArgs", unknown.message)
+        val wrongType = assertFailsWith<ProtocolDecodeException> {
+            GeneratedWireCodec.decodeScreenUnit(JsonNumber.of(1))
+        }
+        assertEquals("Expected string for ScreenUnit, got JsonNumber", wrongType.message)
+    }
+
+    @Test
     fun `wire round trip distinguishes null results from cancellation and requests from events`() {
         val messages = listOf(
             RpcRequest("1", ProtocolMethods.UI_GET_TREE, null, null),

@@ -170,6 +170,14 @@ internal enum GeneratedWireCodec {
         return text
     }
 
+    private static func asEnum<T: RawRepresentable>(_ value: JsonValue, _ label: String) throws -> T where T.RawValue == String {
+        let raw = try asString(value, label)
+        guard let decoded = T(rawValue: raw) else {
+            throw ProtocolDecodeError("Unknown \(label): \(raw)")
+        }
+        return decoded
+    }
+
     private static func asBool(_ value: JsonValue, _ label: String) throws -> Bool {
         guard case .bool(let flag) = value else {
             throw ProtocolDecodeError("Expected boolean for \(label)")
@@ -568,31 +576,19 @@ internal enum GeneratedWireCodec {
     internal static func encodeErrorCode(_ value: ErrorCode) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeErrorCode(_ value: JsonValue) throws -> ErrorCode {
-        let raw = try asString(value, "ErrorCode")
-        guard let decoded = ErrorCode(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown ErrorCode: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "ErrorCode")
     }
 
     internal static func encodePlatform(_ value: Platform) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodePlatform(_ value: JsonValue) throws -> Platform {
-        let raw = try asString(value, "Platform")
-        guard let decoded = Platform(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown Platform: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "Platform")
     }
 
     internal static func encodeScreenUnit(_ value: ScreenUnit) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeScreenUnit(_ value: JsonValue) throws -> ScreenUnit {
-        let raw = try asString(value, "ScreenUnit")
-        guard let decoded = ScreenUnit(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown ScreenUnit: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "ScreenUnit")
     }
 
     internal static func encodePoint(_ value: Point) -> JsonValue {
@@ -1298,11 +1294,7 @@ internal enum GeneratedWireCodec {
     internal static func encodeEvalExecution(_ value: EvalExecution) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeEvalExecution(_ value: JsonValue) throws -> EvalExecution {
-        let raw = try asString(value, "EvalExecution")
-        guard let decoded = EvalExecution(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown EvalExecution: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "EvalExecution")
     }
 
     internal static func encodeEvalErrorData(_ value: EvalErrorData) -> JsonValue {
@@ -1404,11 +1396,7 @@ internal enum GeneratedWireCodec {
     internal static func encodeXmlSourceOrigin(_ value: XmlSourceOrigin) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeXmlSourceOrigin(_ value: JsonValue) throws -> XmlSourceOrigin {
-        let raw = try asString(value, "XmlSourceOrigin")
-        guard let decoded = XmlSourceOrigin(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown XmlSourceOrigin: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "XmlSourceOrigin")
     }
 
     internal static func encodeComposeLocation(_ value: ComposeLocation) -> JsonValue {
@@ -1618,41 +1606,25 @@ internal enum GeneratedWireCodec {
     internal static func encodeNodeActionKind(_ value: NodeActionKind) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeNodeActionKind(_ value: JsonValue) throws -> NodeActionKind {
-        let raw = try asString(value, "NodeActionKind")
-        guard let decoded = NodeActionKind(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown NodeActionKind: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "NodeActionKind")
     }
 
     internal static func encodeOffscreenDirection(_ value: OffscreenDirection) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeOffscreenDirection(_ value: JsonValue) throws -> OffscreenDirection {
-        let raw = try asString(value, "OffscreenDirection")
-        guard let decoded = OffscreenDirection(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown OffscreenDirection: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "OffscreenDirection")
     }
 
     internal static func encodeSwipeDirection(_ value: SwipeDirection) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeSwipeDirection(_ value: JsonValue) throws -> SwipeDirection {
-        let raw = try asString(value, "SwipeDirection")
-        guard let decoded = SwipeDirection(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown SwipeDirection: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "SwipeDirection")
     }
 
     internal static func encodeDragAxis(_ value: DragAxis) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeDragAxis(_ value: JsonValue) throws -> DragAxis {
-        let raw = try asString(value, "DragAxis")
-        guard let decoded = DragAxis(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown DragAxis: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "DragAxis")
     }
 
     internal static func encodeLongClickActionParams(_ value: LongClickActionParams) -> JsonValue {
@@ -2669,11 +2641,7 @@ internal enum GeneratedWireCodec {
     internal static func encodeGesturePriority(_ value: GesturePriority) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeGesturePriority(_ value: JsonValue) throws -> GesturePriority {
-        let raw = try asString(value, "GesturePriority")
-        guard let decoded = GesturePriority(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown GesturePriority: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "GesturePriority")
     }
 
     internal static func encodeGestureBinding(_ value: GestureBinding) -> JsonValue {
@@ -2708,21 +2676,13 @@ internal enum GeneratedWireCodec {
     internal static func encodeOcclusionCoverage(_ value: OcclusionCoverage) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeOcclusionCoverage(_ value: JsonValue) throws -> OcclusionCoverage {
-        let raw = try asString(value, "OcclusionCoverage")
-        guard let decoded = OcclusionCoverage(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown OcclusionCoverage: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "OcclusionCoverage")
     }
 
     internal static func encodeOcclusionSource(_ value: OcclusionSource) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeOcclusionSource(_ value: JsonValue) throws -> OcclusionSource {
-        let raw = try asString(value, "OcclusionSource")
-        guard let decoded = OcclusionSource(rawValue: raw) else {
-            throw ProtocolDecodeError("Unknown OcclusionSource: \(raw)")
-        }
-        return decoded
+        try asEnum(value, "OcclusionSource")
     }
 
     internal static func encodeOcclusionBlocker(_ value: OcclusionBlocker) -> JsonValue {

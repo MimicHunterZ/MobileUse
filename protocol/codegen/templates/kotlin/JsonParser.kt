@@ -140,6 +140,12 @@ private fun JsonValue.asArray(label: String): JsonArray = expect(label, "array")
 
 private fun JsonValue.asString(label: String): String = expect<JsonString>(label, "string").value
 
+private inline fun <T : Enum<T>> JsonValue.asEnum(label: String, entries: Array<T>, wireValue: (T) -> String): T {
+    val raw = asString(label)
+    return entries.firstOrNull { wireValue(it) == raw }
+        ?: throw ProtocolDecodeException("Unknown $label: $raw")
+}
+
 private fun JsonValue.asBoolean(label: String): Boolean = expect<JsonBool>(label, "boolean").value
 
 private fun JsonValue.asDouble(label: String): Double = expect<JsonNumber>(label, "number").toDouble()
