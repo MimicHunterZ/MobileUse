@@ -121,45 +121,8 @@ private suspend fun invokeEvalMethod(channel: FlutterEvalChannel, call: FlutterE
 
 internal class FlutterSources(
     private val table: FlutterSourceTable,
-    roots: List<RawNode>,
-    elementCount: Int,
-    checkActive: () -> Unit,
+    private val parents: IntArray,
 ) {
-    private val parents = IntArray(table.byNode.size)
-
-    init {
-        if (table.byNode.isEmpty() && (table.sites.isNotEmpty() || table.files.isNotEmpty())) {
-            throw FlutterDecodeException("Invalid Flutter source table")
-        }
-        for (file in table.files) {
-            checkActive()
-            if (file.isEmpty()) throw FlutterDecodeException("Invalid Flutter source file")
-        }
-        for (site in table.sites) {
-            checkActive()
-            if (site.fileIndex !in table.files.indices || site.line <= 0 || site.column <= 0 || site.call.isEmpty()) {
-                throw FlutterDecodeException("Invalid Flutter source site")
-            }
-        }
-        var count = 0
-        fun visit(node: RawNode, parent: Int) {
-            checkActive()
-            count++
-            if (node.id != count) throw FlutterDecodeException("Unexpected Flutter node id: ${node.id}")
-            if (parents.isNotEmpty()) {
-                if (count > parents.size) throw FlutterDecodeException("Missing Flutter source entry")
-                if (table.byNode[count - 1] !in 0..table.sites.size) {
-                    throw FlutterDecodeException("Invalid Flutter source index")
-                }
-                parents[count - 1] = parent
-            }
-            node.children?.forEach { visit(it, node.id) }
-        }
-        roots.forEach { visit(it, 0) }
-        if (count != elementCount) throw FlutterDecodeException("Mismatched Flutter element count")
-        if (parents.isNotEmpty() && count != parents.size) throw FlutterDecodeException("Extra Flutter source entry")
-    }
-
     fun locate(id: Int, checkActive: () -> Unit): UiLocateResult {
         if (parents.isEmpty()) return LocationUnavailable("Flutter widget creation tracking is disabled")
         val calls = mutableListOf<FlutterCallSite>()
@@ -183,6 +146,7 @@ internal class FlutterSources(
 
 internal data class FlutterSnapshot(
     val roots: List<RawNode>,
+    val preorder: List<RawNode>,
     val sources: FlutterSources,
     val isolateId: String,
     val elementIds: List<Int>,
@@ -207,6 +171,39 @@ internal fun decodeTree(json: String, checkActive: () -> Unit): FlutterSnapshot 
     }
     val keys = elements.byNode.map(::register)
     elements.retained.forEach(::register)
-    val sources = FlutterSources(table, roots, keys.size, checkActive)
-    return FlutterSnapshot(roots, sources, elements.isolateId, elements.byNode, keys, liveKeys)
+
+    if (table.byNode.isEmpty() && (table.sites.isNotEmpty() || table.files.isNotEmpty())) {
+        throw FlutterDecodeException("Invalid Flutter source table")
+    }
+    for (file in table.files) {
+        checkActive()
+        if (file.isEmpty()) throw FlutterDecodeException("Invalid Flutter source file")
+    }
+    for (site in table.sites) {
+        checkActive()
+        if (site.fileIndex !in table.files.indices || site.line <= 0 || site.column <= 0 || site.call.isEmpty()) {
+            throw FlutterDecodeException("Invalid Flutter source site")
+        }
+    }
+    val parents = IntArray(table.byNode.size)
+    val preorder = ArrayList<RawNode>(keys.size)
+    fun visit(node: RawNode, parent: Int) {
+        checkActive()
+        preorder.add(node)
+        if (node.id != preorder.size) throw FlutterDecodeException("Unexpected Flutter node id: ${node.id}")
+        if (parents.isNotEmpty()) {
+            if (node.id > parents.size) throw FlutterDecodeException("Missing Flutter source entry")
+            if (table.byNode[node.id - 1] !in 0..table.sites.size) {
+                throw FlutterDecodeException("Invalid Flutter source index")
+            }
+            parents[node.id - 1] = parent
+        }
+        node.children?.forEach { visit(it, node.id) }
+    }
+    roots.forEach { visit(it, 0) }
+    if (preorder.size != keys.size) throw FlutterDecodeException("Mismatched Flutter element count")
+    if (parents.isNotEmpty() && preorder.size != parents.size) throw FlutterDecodeException("Extra Flutter source entry")
+    return FlutterSnapshot(
+        roots, preorder, FlutterSources(table, parents), elements.isolateId, elements.byNode, keys, liveKeys,
+    )
 }
