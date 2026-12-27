@@ -6,6 +6,7 @@ export type LogsProtocol = Pick<typeof import("@mimichunterz/mobileuse-protocol"
 
 const id = {
   syntax: "<id>",
+  numeric: true,
   description: "非负十进制整数",
   parse(raw: string) {
     return /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : undefined;
