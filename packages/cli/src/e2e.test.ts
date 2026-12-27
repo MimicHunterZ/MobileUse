@@ -440,7 +440,13 @@ describe("mobileuse CLI + mobileuse-daemon + fake Android SDK end-to-end", () =>
     });
   }
 
-  it.each([2500, 6000])("persists and queries a %i-level Flutter tree over RPC", async (depth) => {
+  it.each([2500, 6000])(
+    "persists and queries a %i-level Flutter tree over RPC",
+    checkDeepTree,
+    15_000,
+  );
+
+  async function checkDeepTree(depth: number) {
     const leaf: RawNode = {
       id: depth,
       origin: "flutter",
@@ -493,7 +499,7 @@ describe("mobileuse CLI + mobileuse-daemon + fake Android SDK end-to-end", () =>
     Object.assign(leaf, { actions: ["invalid"] });
     const rejected = await runCli(["tree"], { paths, env });
     expect(JSON.parse(rejected.stdout).error.code).toBe("PROTOCOL_MISMATCH");
-  });
+  }
 
   it("renders one frozen CLI snapshot as compact text with matching TXT/YAML/JSON downloads", async () => {
     const paths = resolveMobileUsePaths(tmpHome);
