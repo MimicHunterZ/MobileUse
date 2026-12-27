@@ -1,5 +1,6 @@
-import { fstatSync, writeSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
+import { ReadStream } from "node:tty";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LogConsumer } from "./commands/logs.ts";
 
@@ -22,29 +23,68 @@ function pipeCheck(): (() => void) | undefined {
   }
 }
 
+function terminalOutput(output: NodeJS.WriteStream & { fd: number }, signal?: AbortSignal) {
+  if (!output.isTTY || process.platform === "win32") return;
+  // tty.WriteStream forces blocking writes. A write-only tty.ReadStream uses the async socket path.
+  const path = process.platform === "linux" ? "/proc/self/fd" : "/dev/fd";
+  const fd = openSync(
+    `${path}/${output.fd}`,
+    constants.O_WRONLY | constants.O_NOCTTY | constants.O_NONBLOCK,
+  );
+  try {
+    return new ReadStream(fd, { readable: false, writable: true, signal });
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+
+function brokenPipe(error: unknown) {
+  return error instanceof Error && "code" in error && error.code === "EPIPE";
+}
+
+export async function writeLogStatus(text: string, expired: boolean, signal?: AbortSignal) {
+  const terminal = terminalOutput(process.stderr, signal);
+  const output = terminal ?? process.stderr;
+  const sent = Promise.withResolvers<void>();
+  output.once("error", sent.reject);
+  try {
+    output.write(text, (error) => {
+      if (!error) sent.resolve();
+    });
+    // An unread ready message can still occupy stderr when the command expires.
+    if (expired && output.writableLength) return;
+    await sent.promise;
+  } catch (error) {
+    if (!brokenPipe(error)) throw error;
+  } finally {
+    output.off("error", sent.reject);
+    terminal?.destroy();
+  }
+}
+
 export function monitorLogPipe(stop: (error: NodeJS.ErrnoException) => void) {
   const check = pipeCheck();
-  function probe(): NodeJS.ErrnoException | undefined {
-    try {
-      check?.();
-      return undefined;
-    } catch (error) {
-      if (error instanceof Error) return error;
-      throw error;
-    }
-  }
+  const terminal = terminalOutput(process.stdout);
+  const output = terminal ?? process.stdout;
+  const end = new AbortController();
 
-  const consume: LogConsumer = async (payload) => {
+  const consume: LogConsumer = async (payload, checkActive) => {
     if ("ready" in payload) {
-      const error = probe();
-      if (error?.code === "EPIPE") return false;
-      if (error) throw error;
-      process.stderr.write(`${JSON.stringify(payload)}\n`);
-      return true;
+      try {
+        check?.();
+        await writeLogStatus(`${JSON.stringify(payload)}\n`, false, end.signal);
+        checkActive();
+        check?.();
+        return true;
+      } catch (error) {
+        if (brokenPipe(error)) return false;
+        throw error;
+      }
     }
     const json = payload.records.map((record) => JSON.stringify(record)).join("\n");
     return new Promise<boolean>((resolve, reject) => {
-      process.stdout.write(`${json}\n`, (error) => {
+      output.write(`${json}\n`, (error) => {
         if (error) reject(error);
         else resolve(true);
       });
@@ -55,15 +95,21 @@ export function monitorLogPipe(stop: (error: NodeJS.ErrnoException) => void) {
   const timer =
     check &&
     setInterval(() => {
-      const error = probe();
-      if (error) stop(error);
+      try {
+        check();
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        stop(error);
+      }
     }, 250).unref();
-  process.stdout.on("error", stop);
+  output.on("error", stop);
   return {
     consume,
     [Symbol.dispose]() {
       clearInterval(timer);
-      process.stdout.off("error", stop);
+      end.abort();
+      output.off("error", stop);
+      terminal?.destroy();
     },
   };
 }
