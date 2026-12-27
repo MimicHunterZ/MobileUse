@@ -205,6 +205,8 @@ jobs:
     name: iOS / Swift SDK
     needs: changes
     if: needs.changes.outputs.ios == 'true'
+    outputs:
+      bridge: ${{ steps.bridge.outcome }}
     runs-on: macos-15
     timeout-minutes: 15
     env:
@@ -217,14 +219,12 @@ jobs:
         if: needs.changes.outputs.ios_bridge == 'true'
         run: python3 scripts/protocol-compile-probes/check.py swift
       - uses: subosito/flutter-action@v2
-        if: needs.changes.outputs.ios_bridge == 'true'
-        with:
-          flutter-version: "3.47.6"
-          channel: stable
-          cache: true
+        if: fromJSON(needs.changes.outputs.gate).iosBridge == 'ios'
+        with: *flutter-toolchain
       - name: Verify single-module Swift compilation including the Flutter bridge
-        if: needs.changes.outputs.ios_bridge == 'true'
-        run: flutter precache --ios && bash scripts/check-flutter-bridge.sh ios
+        id: bridge
+        if: fromJSON(needs.changes.outputs.gate).iosBridge == 'ios'
+        run: &check-ios-bridge flutter precache --ios && bash scripts/check-flutter-bridge.sh ios
 
   mac-host:
     name: Darwin backends and CLI package
@@ -316,6 +316,10 @@ jobs:
       - uses: subosito/flutter-action@v2
         if: matrix.flutter
         with: *flutter-toolchain
+      - name: Verify single-module Swift compilation including the Flutter bridge
+        id: bridge
+        if: matrix.id == fromJSON(needs.changes.outputs.gate).iosBridge
+        run: *check-ios-bridge
       # The first tool lookup right after boot can stall for over a minute.
       # Resolve and launch the debugger before starting CoreSimulator.
       - name: Check LLDB before simulator boot
@@ -335,6 +339,8 @@ jobs:
           name: cli-tarball
           path: artifacts/npm
       - name: Run selected simulator checks
+        env:
+          CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
         run: |
           if [[ "${{ matrix.tarball }}" == "true" ]]; then
             export MOBILEUSE_E2E_TARBALL="$PWD/artifacts/npm/mimichunterz-mobileuse-$(cat VERSION).tgz"
