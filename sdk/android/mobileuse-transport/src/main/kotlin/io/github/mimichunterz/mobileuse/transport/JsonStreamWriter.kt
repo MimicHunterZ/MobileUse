@@ -163,15 +163,17 @@ internal class JsonStreamWriter internal constructor(
         byte(0x22)
     }
 
-    internal fun jsonValue(root: JsonValue) {
+    internal fun jsonValue(value: JsonValue) = jsonValue(value, escapeUnpaired = false)
+
+    internal fun jsonValue(root: JsonValue, escapeUnpaired: Boolean) {
         DeepRecursiveFunction<JsonValue, Unit> { value ->
             when (value) {
                 JsonNull -> raw("null")
                 is JsonBool -> bool(value.value)
                 is JsonNumber -> raw(value.raw)
-                is JsonString -> string(value.value, escapeUnpaired = true)
+                is JsonString -> string(value.value, escapeUnpaired)
                 is JsonArray -> array(value.items) { callRecursive(it) }
-                is JsonObject -> jsonObject(value.entries, escapeUnpaired = true) { callRecursive(it) }
+                is JsonObject -> jsonObject(value.entries, escapeUnpaired) { callRecursive(it) }
             }
         }(root)
     }

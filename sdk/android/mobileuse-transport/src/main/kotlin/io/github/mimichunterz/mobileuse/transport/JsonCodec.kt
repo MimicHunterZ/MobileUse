@@ -68,7 +68,7 @@ internal object JsonCodec {
 
     fun encode(value: JsonValue): ByteArray {
         val writer = JsonStreamWriter(256, null)
-        writer.jsonValue(value)
+        writer.jsonValue(value, escapeUnpaired = true)
         return writer.toByteArray()
     }
 
