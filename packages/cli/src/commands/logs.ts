@@ -3,6 +3,7 @@ import { parseDurationMs } from "@mimichunterz/mobileuse-daemon/client";
 import {
   checkSchema,
   LOGS_DELIVER,
+  type LogDeliveryResult,
   LogDeliverySchema,
   type LogPayload,
   type LogsParams,
@@ -12,7 +13,10 @@ import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rp
 import type { CommandArgs } from "../argv.ts";
 import { commands } from "../definitions/runtime.ts";
 
-export type LogConsumer = (payload: LogPayload, checkActive: () => void) => Promise<boolean>;
+export type LogConsumer = (
+  payload: LogPayload,
+  checkActive: () => void,
+) => Promise<LogDeliveryResult>;
 export type LogSubscription = { consume: LogConsumer; deadlineMs: number };
 
 export function parseLogs(
@@ -52,7 +56,7 @@ export function parseLogs(
 
 export function bindLogConsumers(rpc: RpcConnection) {
   const consumers = new Map<string, LogSubscription & { prefix: string }>();
-  rpc.onRequest(async ({ method, params }, signal) => {
+  rpc.onRequest(async ({ method, params }, signal): Promise<LogDeliveryResult> => {
     if (method !== LOGS_DELIVER || !checkSchema(LogDeliverySchema, params))
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid log delivery");
     const { requestId, payload } = params;

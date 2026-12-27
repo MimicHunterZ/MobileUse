@@ -67,3 +67,6 @@ export const LogDeliverySchema = Type.Object(
   strict,
 );
 export type LogDelivery = Static<typeof LogDeliverySchema>;
+
+export const LogDeliveryResultSchema = Type.Boolean();
+export type LogDeliveryResult = Static<typeof LogDeliveryResultSchema>;

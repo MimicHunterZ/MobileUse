@@ -1,6 +1,9 @@
 import {
+  checkSchema,
   LOGS_DELIVER,
   type LogDelivery,
+  type LogDeliveryResult,
+  LogDeliveryResultSchema,
   LogLevels,
   type LogPayload,
   type LogRecord,
@@ -56,7 +59,7 @@ export async function sendLogPacket(
   peer: LogPeer,
   payload: LogDelivery["payload"],
   signal: AbortSignal,
-): Promise<boolean> {
+): Promise<LogDeliveryResult> {
   signal.throwIfAborted();
   let request: ReturnType<RpcConnection["startRequest"]>;
   try {
@@ -80,7 +83,7 @@ export async function sendLogPacket(
   }
   const ack = await request.response;
   signal.throwIfAborted();
-  if (typeof ack !== "boolean")
+  if (!checkSchema(LogDeliveryResultSchema, ack))
     throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid log acknowledgement");
   return ack;
 }
