@@ -54,10 +54,12 @@ export type CommandArgs<P extends Path = Path> = {
 
 export class ParseArgvError extends RpcProtocolError {
   readonly command: string | undefined;
+  readonly timeout: string | undefined;
 
-  constructor(message: string, command: string | undefined) {
+  constructor(message: string, command: string | undefined, timeout?: string) {
     super("INVALID_ARGS", message);
     this.command = command;
+    this.timeout = timeout;
   }
 }
 
@@ -155,7 +157,13 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
   }
 
   const path = commandPath(positionals);
-  if (invalid) throw path === "logs" ? new ParseArgvError(invalid.message, path) : invalid;
+  const invalidArgs = (message: string) =>
+    new ParseArgvError(
+      message,
+      path,
+      typeof values.timeout === "string" && !repeated.has("timeout") ? values.timeout : undefined,
+    );
+  if (invalid) throw path === "logs" ? invalidArgs(invalid.message) : invalid;
   if (!path && positionals[0] !== undefined) {
     const command = positionals[0];
     const subcommand = positionals[1];
@@ -174,15 +182,15 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
   const allowed = [...queryOptions, ...(shape?.options ?? [prettyOption])];
   for (const [key, name] of repeated) {
     if (!allowed.some((option) => option.name === key && "multiple" in option && option.multiple))
-      throw new ParseArgvError(`Repeated option: ${name}`, path);
+      throw invalidArgs(`Repeated option: ${name}`);
   }
   for (const name of explicit) {
     if (!allowed.some((option) => option.name === name))
-      throw new ParseArgvError(`Invalid ${path ?? "global"} option --${name}`, path);
+      throw invalidArgs(`Invalid ${path ?? "global"} option --${name}`);
   }
   if (shape) {
     const extra = positionals[shape.words.length + shape.maxArgs];
-    if (extra !== undefined) throw new ParseArgvError(`Unexpected argument: ${extra}`, path);
+    if (extra !== undefined) throw invalidArgs(`Unexpected argument: ${extra}`);
   }
   return { path, flags: { values, booleans }, positionals };
 }
@@ -216,6 +224,26 @@ function matchUsage(
     if (parsed.length === args.length) return { operands: parsed, options };
   }
   return undefined;
+}
+
+function commandTimeoutMs(raw: unknown) {
+  const timeoutMs = parseDurationMs(
+    typeof raw === "string" ? raw : timeoutOption.default,
+    timeoutOption.name,
+  );
+  if (timeoutMs > MAX_RPC_TIMEOUT_MS)
+    throw new RpcProtocolError("INVALID_ARGS", `--timeout must not exceed ${MAX_RPC_TIMEOUT_MS}ms`);
+  return timeoutMs;
+}
+
+export function diagnosticTimeoutMs(raw: string | string[] | undefined) {
+  try {
+    return commandTimeoutMs(raw);
+  } catch (error) {
+    // Invalid timeout syntax must not replace the original argument error.
+    if (!(error instanceof RpcProtocolError) || error.code !== "INVALID_ARGS") throw error;
+    return commandTimeoutMs(undefined);
+  }
 }
 
 export function commandArgs(
@@ -257,12 +285,7 @@ export function commandArgs(
     else if (typeof raw === "string") values[option.name] = parse(raw);
     else throw new RpcProtocolError("INVALID_ARGS", `Repeated option: --${option.name}`);
   }
-  const timeoutMs = parseDurationMs(
-    typeof values.timeout === "string" ? values.timeout : timeoutOption.default,
-    timeoutOption.name,
-  );
-  if (timeoutMs > MAX_RPC_TIMEOUT_MS)
-    throw new RpcProtocolError("INVALID_ARGS", `--timeout must not exceed ${MAX_RPC_TIMEOUT_MS}ms`);
+  const timeoutMs = commandTimeoutMs(values.timeout);
   return { path, operands, values, booleans: flags.booleans, timeoutMs } as CommandArgs;
 }
 

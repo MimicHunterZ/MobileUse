@@ -43,7 +43,11 @@ function brokenPipe(error: unknown) {
   return error instanceof Error && "code" in error && error.code === "EPIPE";
 }
 
-export async function writeLogStatus(text: string, expired: boolean, signal?: AbortSignal) {
+export async function writeLogStatus(
+  text: string,
+  deadlineMs: number | undefined,
+  signal?: AbortSignal,
+) {
   const terminal = terminalOutput(process.stderr, signal);
   const output = terminal ?? process.stderr;
   const sent = Promise.withResolvers<void>();
@@ -52,8 +56,10 @@ export async function writeLogStatus(text: string, expired: boolean, signal?: Ab
     output.write(text, (error) => {
       if (!error) sent.resolve();
     });
-    // An unread ready message can still occupy stderr when the command expires.
-    if (expired && output.writableLength) return;
+    const remaining =
+      deadlineMs !== undefined && output.writableLength ? deadlineMs - Date.now() : undefined;
+    if (remaining !== undefined && remaining <= 0) return;
+    using _timer = remaining === undefined ? undefined : setTimeout(sent.resolve, remaining);
     await sent.promise;
   } catch (error) {
     if (!brokenPipe(error)) throw error;
@@ -73,7 +79,7 @@ export function monitorLogPipe(stop: (error: NodeJS.ErrnoException) => void) {
     if ("ready" in payload) {
       try {
         check?.();
-        await writeLogStatus(`${JSON.stringify(payload)}\n`, false, end.signal);
+        await writeLogStatus(`${JSON.stringify(payload)}\n`, undefined, end.signal);
         checkActive();
         check?.();
         return true;

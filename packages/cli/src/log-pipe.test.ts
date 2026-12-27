@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -73,6 +73,7 @@ async function startLogs(program: string, prefix: string[], timeout: string) {
     signal,
     send: (payload: LogPayload) => rpc.request(LOGS_DELIVER, { requestId: id, payload }),
     finish: finish.resolve,
+    disconnect: () => rpc.close(),
     release: () => shell.stdin.end("release\n"),
     output: shell.stdout,
     result,
@@ -155,7 +156,7 @@ try:
     if mode.endswith("-close"):
         sys.stdin.readline()
         child.stdout.close()
-    if mode == "drain":
+    if mode == "drain" or mode.endswith("-resume"):
         sys.stdin.readline()
     elif mode != "live":
         sys.exit(child.wait(timeout=1.8))
@@ -176,6 +177,48 @@ finally:
         child.kill()
         child.wait()
 `;
+
+it.each([["--launch"], ["--unknown"], ["--level", "notice"]])(
+  "limits blocked log argument errors to the requested deadline (%s)",
+  (...args) => {
+    const started = performance.now();
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        outputDriver,
+        "full-pipe",
+        process.execPath,
+        join(import.meta.dirname, "bin.ts"),
+        "logs",
+        ...args,
+        "--timeout=200ms",
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(2);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(200);
+  },
+);
+
+it("only waits for the time left after a disconnect", async () => {
+  const logs = await startLogs("python3", ["-c", outputDriver, "full-pipe"], "1s");
+  await setTimeout(500);
+  const disconnected = performance.now();
+  logs.disconnect();
+  expect((await logs.result).code).toBe(8);
+  expect(performance.now() - disconnected).toBeLessThan(850);
+});
+
+it("flushes the original error when stderr resumes before the deadline", async () => {
+  const logs = await startLogs("python3", ["-c", outputDriver, "full-pipe-resume"], "2s");
+  logs.disconnect();
+  expect(await Promise.race([logs.result, setTimeout(150)])).toBeUndefined();
+  logs.release();
+  const { code, stdout } = await logs.result;
+  expect(code).toBe(8);
+  expect(JSON.parse(stdout.replace(/^x+/, "")).error.code).toBe("DISCONNECTED");
+});
 
 it.each(["pipe", "tty", "pipe-close", "tty-close"])(
   "cancels a pending ready message with full stderr (%s)",

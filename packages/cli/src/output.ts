@@ -7,6 +7,7 @@ export interface CliRunResult {
   exitCode: number;
   stdout: string;
   stderr?: string;
+  stderrDeadlineMs?: number;
 }
 
 function formatJson(value: unknown, pretty: boolean): string {
@@ -41,8 +42,11 @@ export function jsonFailure(
   error: RpcProtocolError,
   startedAt: number,
   pretty: boolean,
+  timeoutMs: number,
 ): CliRunResult {
   const json = formatJson(failureEnvelope(command, error, Date.now() - startedAt), pretty);
   const exitCode = exitCodeForError(error.code);
-  return command === "logs" ? { exitCode, stdout: "", stderr: json } : { exitCode, stdout: json };
+  return command === "logs"
+    ? { exitCode, stdout: "", stderr: json, stderrDeadlineMs: startedAt + timeoutMs }
+    : { exitCode, stdout: json };
 }
