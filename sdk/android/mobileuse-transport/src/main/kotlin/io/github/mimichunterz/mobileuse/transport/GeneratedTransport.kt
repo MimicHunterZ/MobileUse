@@ -2622,32 +2622,24 @@ internal object GeneratedWireCodec {
         decodeSessionRejectParams(JsonObject(event.params.orEmpty()))
 
     internal fun decodeUiGetTreeParams(params: Map<String, JsonValue>?): UiGetTreeParams {
-        val entries = params.orEmpty()
-        val query = decodeUiGetTreeParams(JsonObject(entries))
-        val targets = query.targetIds
-        if (entries.keys != encodeUiGetTreeParams(query).entries.keys ||
-            (targets != null && (targets.isEmpty() || targets.any { it <= 0 }))
-        ) {
+        val query = decodeUiGetTreeParams(JsonObject(params.orEmpty()))
+        if (query.targetIds?.let { ids -> ids.isEmpty() || ids.any { it <= 0 } } == true) {
             throw ProtocolDecodeException("Invalid tree request")
         }
         return query
     }
 
     internal fun decodeUiLocateParams(params: Map<String, JsonValue>?): UiLocateParams {
-        val entries = params.orEmpty()
-        val query = decodeUiLocateParams(JsonObject(entries))
-        if (query.localId <= 0 || entries.keys != encodeUiLocateParams(query).entries.keys) {
+        val query = decodeUiLocateParams(JsonObject(params.orEmpty()))
+        if (query.localId <= 0) {
             throw ProtocolDecodeException("Invalid locate request")
         }
         return query
     }
 
     internal fun decodeAndroidEvalParams(params: Map<String, JsonValue>?): AndroidEvalParams {
-        val entries = params.orEmpty()
-        val query = decodeAndroidEvalParams(JsonObject(entries))
-        if (encodeAndroidEvalParams(query).entries != entries ||
-            query.dex.isEmpty() || query.dex.any { it.isEmpty() }
-        ) {
+        val query = decodeAndroidEvalParams(JsonObject(params.orEmpty()))
+        if (query.dex.isEmpty() || query.dex.any { it.isEmpty() }) {
             throw ProtocolDecodeException("Invalid eval request")
         }
         return query

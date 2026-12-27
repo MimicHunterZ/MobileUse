@@ -107,66 +107,34 @@ export function emitKotlinTransport(
     );
   }
 
-  if (byName.has("RpcEvent") && byName.has("PingParams")) {
-    lines.push(
-      "    internal fun decodePingParams(event: RpcEvent): PingParams =",
-      "        decodePingParams(JsonObject(event.params.orEmpty()))",
-      "",
-    );
+  if (byName.has("RpcEvent")) {
+    for (const name of ["PingParams", "SessionRejectParams"]) {
+      if (!byName.has(name)) continue;
+      lines.push(
+        `    internal fun decode${name}(event: RpcEvent): ${name} =`,
+        `        decode${name}(JsonObject(event.params.orEmpty()))`,
+        "",
+      );
+    }
   }
 
-  if (byName.has("RpcEvent") && byName.has("SessionRejectParams")) {
+  const paramDecoders = new Set<string>();
+  for (const [name, request, invalid] of [
+    [
+      "UiGetTreeParams",
+      "tree",
+      "query.targetIds?.let { ids -> ids.isEmpty() || ids.any { it <= 0 } } == true",
+    ],
+    ["UiLocateParams", "locate", "query.localId <= 0"],
+    ["AndroidEvalParams", "eval", "query.dex.isEmpty() || query.dex.any { it.isEmpty() }"],
+  ] as const) {
+    if (!byName.has(name)) continue;
+    paramDecoders.add(name);
     lines.push(
-      "    internal fun decodeSessionRejectParams(event: RpcEvent): SessionRejectParams =",
-      "        decodeSessionRejectParams(JsonObject(event.params.orEmpty()))",
-      "",
-    );
-  }
-
-  const specializedParamDecoders = new Set<string>();
-  if (byName.has("UiGetTreeParams")) {
-    specializedParamDecoders.add("UiGetTreeParams");
-    lines.push(
-      "    internal fun decodeUiGetTreeParams(params: Map<String, JsonValue>?): UiGetTreeParams {",
-      "        val entries = params.orEmpty()",
-      "        val query = decodeUiGetTreeParams(JsonObject(entries))",
-      "        val targets = query.targetIds",
-      "        if (entries.keys != encodeUiGetTreeParams(query).entries.keys ||",
-      "            (targets != null && (targets.isEmpty() || targets.any { it <= 0 }))",
-      "        ) {",
-      '            throw ProtocolDecodeException("Invalid tree request")',
-      "        }",
-      "        return query",
-      "    }",
-      "",
-    );
-  }
-
-  if (byName.has("UiLocateParams")) {
-    specializedParamDecoders.add("UiLocateParams");
-    lines.push(
-      "    internal fun decodeUiLocateParams(params: Map<String, JsonValue>?): UiLocateParams {",
-      "        val entries = params.orEmpty()",
-      "        val query = decodeUiLocateParams(JsonObject(entries))",
-      "        if (query.localId <= 0 || entries.keys != encodeUiLocateParams(query).entries.keys) {",
-      '            throw ProtocolDecodeException("Invalid locate request")',
-      "        }",
-      "        return query",
-      "    }",
-      "",
-    );
-  }
-
-  if (byName.has("AndroidEvalParams")) {
-    specializedParamDecoders.add("AndroidEvalParams");
-    lines.push(
-      "    internal fun decodeAndroidEvalParams(params: Map<String, JsonValue>?): AndroidEvalParams {",
-      "        val entries = params.orEmpty()",
-      "        val query = decodeAndroidEvalParams(JsonObject(entries))",
-      "        if (encodeAndroidEvalParams(query).entries != entries ||",
-      "            query.dex.isEmpty() || query.dex.any { it.isEmpty() }",
-      "        ) {",
-      '            throw ProtocolDecodeException("Invalid eval request")',
+      `    internal fun decode${name}(params: Map<String, JsonValue>?): ${name} {`,
+      `        val query = decode${name}(JsonObject(params.orEmpty()))`,
+      `        if (${invalid}) {`,
+      `            throw ProtocolDecodeException("Invalid ${request} request")`,
       "        }",
       "        return query",
       "    }",
@@ -176,8 +144,8 @@ export function emitKotlinTransport(
 
   for (const mod of rpcModules) {
     for (const m of mod.methods) {
-      if (m.streaming || specializedParamDecoders.has(m.paramsType)) continue;
-      specializedParamDecoders.add(m.paramsType);
+      if (m.streaming || paramDecoders.has(m.paramsType)) continue;
+      paramDecoders.add(m.paramsType);
       lines.push(
         `    internal fun decode${m.paramsType}(params: Map<String, JsonValue>?): ${m.paramsType} =`,
         `        decode${m.paramsType}(JsonObject(params.orEmpty()))`,
